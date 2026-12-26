@@ -18,7 +18,7 @@ public sealed class Cn115ExplorerClub(PvfExplorerClubCatalog catalog, SqliteExpl
 
 	private readonly ExplorerCurrencyRule[] currencies = catalog.Shops.Values.Select((ExplorerClubShop s) => new ExplorerCurrencyRule(s.Index, s.Maximum, s.ExperiencePerPoint, s.PointsPerStep, s.ResetPoints)).ToArray();
 
-	public PvfExplorerCollectionCatalog? CollectionCatalog { get; init; }
+	public PvfExplorerCollectionCatalog? CollectionCatalog { get; set; }
 
 	private string Period => clock.GetUtcNow().ToOffset(TimeSpan.FromHours(8)).AddHours(-6.0)
 		.ToString("yyyyMM", CultureInfo.InvariantCulture);
@@ -159,9 +159,52 @@ public sealed class Cn115ExplorerClub(PvfExplorerClubCatalog catalog, SqliteExpl
 	}
 
 	public byte[]? Query(GameConnectionState connection, long account, ExplorerQueryCn115 request)
+        => QueryCore(connection, account, request, false);
+
+    public Cn115TownPresence? TownPresence { get; set; }
+
+    public byte[]? QueryVisible(GameConnectionState viewer, ExplorerQueryCn115 request)
+    {
+        var stamp = viewer.Session.ReadIdentity();
+        if (!viewer.Session.Owns(stamp) || request.Mode > 2 || request.Character == stamp.Character ||
+            TownPresence?.VisibleAccount(viewer, request.Character) is not long target) return null;
+        IReadOnlyList<CharacterRecord> targetChars = characters.List(target);
+        if (!targetChars.Any(c => c.Id == request.Character)) return null;
+        if (request.Mode == 2)
+        {
+            HashSet<long> registered = store.RegisteredCharacters(target).ToHashSet();
+            ExplorerCharacterCn115[] registeredList = (from c in targetChars
+                where registered.Contains(c.Id)
+                orderby c.Job, c.Growth
+                select ProjectCharacter(viewer, c)).ToArray();
+            ExplorerClassCn115[] attained = (from c in targetChars
+                where c.Growth > 0
+                group c by (Job: c.Job, Growth: c.Growth) into g
+                orderby g.Key.Job, g.Key.Growth
+                select new ExplorerClassCn115(g.Key.Job, g.Key.Growth, g.Max((CharacterRecord c) => c.Awakening))).ToArray();
+            if (!viewer.Session.Owns(stamp) || TownPresence.VisibleAccount(viewer, request.Character) != target) return null;
+            return ExplorerClubCn115.Roster(request, viewer.Cn115ServerNo, viewer.Cn115ChannelNo, ExplorerCollectionCn115.Roster(registeredList, attained));
+        }
+        if (store.VisibleOverview(target, request.Character) is not { } overview) return null;
+        var level = catalog.Project(overview.Experience);
+        var created = DateTimeOffset.Parse(overview.CreatedAt, CultureInfo.InvariantCulture).ToOffset(TimeSpan.FromHours(8));
+        if (!viewer.Session.Owns(stamp) || TownPresence.VisibleAccount(viewer, request.Character) != target) return null;
+        return checked(ExplorerClubCn115.Overview(request, viewer.Cn115ServerNo, viewer.Cn115ChannelNo,
+            (uint)(created.Year * 10000 + created.Month * 100 + created.Day), overview.Name,
+            new ExplorerOverviewCn115(level.Level, level.Experience, (ushort)targetChars.Count, new Dictionary<byte,(uint,uint)>(), new Dictionary<uint,uint>())));
+    }
+
+    internal Task SendRosterOverviewAsync(GameConnectionState connection, long account, ushort actor, CancellationToken ct)
+    {
+        if (connection.Session.AccountId != account || connection.Session.SelectedCharacterId.HasValue) return Task.CompletedTask;
+        var overview = QueryCore(connection, account, new ExplorerQueryCn115(actor, 0u), true);
+        return overview == null ? Task.CompletedTask : SendAsync(connection, 0, 1331, overview[1..], ct);
+    }
+
+    private byte[]? QueryCore(GameConnectionState connection, long account, ExplorerQueryCn115 request, bool forRoster)
 	{
 		IReadOnlyList<CharacterRecord> readOnlyList = characters.List(account);
-		if (request.Character != connection.Session.SelectedCharacterId || !readOnlyList.Any((CharacterRecord c) => c.Id == request.Character))
+		if ((!forRoster && request.Character != connection.Session.SelectedCharacterId) || !readOnlyList.Any((CharacterRecord c) => c.Id == request.Character))
 		{
 			return null;
 		}
@@ -218,7 +261,7 @@ public sealed class Cn115ExplorerClub(PvfExplorerClubCatalog catalog, SqliteExpl
 			return ExplorerPurchaseStatus.Invalid;
 		}
 		inventory.BuildBags(connection, character);
-		Cn115StackGrantPlanner.Plan plan = delivery.Plan(inventory.Items(character), new _003C_003Ez__ReadOnlySingleElementList<(uint, uint)>((order.Item, order.Quantity)));
+		Cn115StackGrantPlanner.Plan plan = delivery.Plan(inventory.Items(character), new _003C_003Ez__ReadOnlySingleElementList<(uint, uint)>((order.Item, order.Quantity)), avatarLastSlot: inventory.AvatarLastSlot(character));
 		if ((object)plan == null)
 		{
 			return ExplorerPurchaseStatus.Inventory;

@@ -8,44 +8,9 @@ namespace DNF115CN.Game.Protocol;
 
 public static class Cn115TotalWarState
 {
-	public static byte[] Build(TotalWarRun run, DateTimeOffset now, Cn115TotalWarWireOptions options, bool closingScene = false)
+	public static byte[] Build(TotalWarRun run, DateTimeOffset now, Cn115TotalWarWireOptions options, bool closingScene = false, bool suppressSuccessMovie = false)
 	{
-		int num;
-		if (closingScene)
-		{
-			num = 4;
-		}
-		else
-		{
-			int num2;
-			switch (run.State)
-			{
-			case TotalWarRun.RunState.Countdown:
-				num2 = 1;
-				break;
-			case TotalWarRun.RunState.Fighting:
-			case TotalWarRun.RunState.Suspended:
-				num2 = 2;
-				break;
-			case TotalWarRun.RunState.Succeeded:
-				num2 = 3;
-				break;
-			case TotalWarRun.RunState.Result:
-				num2 = 5;
-				break;
-			default:
-				num2 = 4;
-				break;
-			}
-			num = num2;
-		}
-		int num3 = num;
-		int substate = num3 switch
-		{
-			5 => 2,
-			3 => 1,
-			_ => 0,
-		};
+		(int num3, int substate) = Cn110TotalWarSettlementState.Select(run.State, closingScene, suppressSuccessMovie);
 		TotalWarRun.RunState state = run.State;
 		bool flag = (uint)state <= 2u;
 		int remainingSeconds = (flag ? run.Remaining(now) : 0);

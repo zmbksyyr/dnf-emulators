@@ -12,7 +12,7 @@ public static class AzureMainCn115
 
 	public sealed record NativeFields(byte Flag8, uint Word13, uint Word17, byte Flag21)
 	{
-		public static NativeFields ConstructorDefaults { get; } = new NativeFields(0, 0u, 0u, 5);
+		public static NativeFields ConstructorDefaults { get; } = new NativeFields(0, 0u, 0u, 0);
 	}
 
 	public sealed record Snapshot(uint Phase, uint Outcome, uint Seconds, ulong KrakenValue, short NativeCoinWord, uint RemainingCoins, IReadOnlyList<Room> Cleared, NativeFields Native);

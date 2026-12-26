@@ -64,7 +64,7 @@ public sealed class SqliteEmblemUpgradeStore(SqliteConnectionFactory factory)
 			}
 			else
 			{
-				sqliteCommand.CommandText = "INSERT INTO character_emblem_upgrade VALUES($c,$g,$next) ON CONFLICT(character_id,grade) DO UPDATE SET points=$next";
+				sqliteCommand.CommandText = "INSERT INTO character_emblem_upgrade(character_id,grade,points) VALUES($c,$g,$next) ON CONFLICT(character_id,grade) DO UPDATE SET points=$next";
 				sqliteCommand.ExecuteNonQuery();
 				flag3 = true;
 			}

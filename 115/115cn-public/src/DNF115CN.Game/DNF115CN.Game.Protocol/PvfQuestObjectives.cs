@@ -21,13 +21,16 @@ public static class PvfQuestObjectives
 
 	public sealed record UseItem(uint Item, int Count) : Objective;
 
-	public sealed record TownRange(int Town, int Area, int X, int Y, int Width, int Height) : Objective;
+	public sealed record TownRange(int Town, int Area, int X, int Y, int Width, int Height) : Objective
+    {
+        public DungeonEntrance? Scenario { get; init; }
+    }
 
 	public sealed record DungeonEntrance(int Dungeon, int Town, int Area);
 
 	public sealed record NpcRange(int Npc, int RangeX, int RangeY) : Objective
 	{
-		public DungeonEntrance? Scenario { get; init; }
+		public DungeonEntrance? Scenario { get; set; }
 	}
 
 	public sealed record ClearMap(int Dungeon, int Difficulty, int Map) : Objective;
@@ -38,7 +41,10 @@ public static class PvfQuestObjectives
 
 	public sealed record ClearDungeon(DungeonTarget[] Alternatives, int Count) : Objective;
 
-	public sealed record Hunt(int Dungeon, int Difficulty, int Monster, int Count) : Objective;
+	public sealed record Hunt(int Dungeon, int Difficulty, int Monster, int Count) : Objective
+    {
+        public DungeonTarget[] Alternatives { get; init; } = Array.Empty<DungeonTarget>();
+    }
 
 	public sealed record CheckpointTarget(int Monster, int X, int Y);
 
@@ -48,14 +54,14 @@ public static class PvfQuestObjectives
 
 	public sealed record Collect(ItemNeed[] Items, int? Npc) : Objective
 	{
-		public int? Dungeon { get; init; }
+		public int? Dungeon { get; set; }
 
-		public int Difficulty { get; init; } = -1;
+		public int Difficulty { get; set; } = -1;
 	}
 
 	public sealed record Cinematic(int Scene, int? Dungeon, int Difficulty) : Objective
 	{
-		public (int Town, int Area)? Entrance { get; init; }
+		public (int Town, int Area)? Entrance { get; set; }
 	}
 
 	public sealed record ParseResult(string Type, Objective? Rule, string? UnsupportedReason);
@@ -68,7 +74,7 @@ public static class PvfQuestObjectives
 
 	public readonly record struct Consumption(long Instance, int Count);
 
-	public static ParseResult Read(JsonElement sections)
+	public static ParseResult Read(JsonElement sections, bool allowMultiDungeonHunt = false)
 	{
 		string type = "unknown";
 		if (sections.ValueKind != JsonValueKind.Object || !sections.TryGetProperty("[type]", out var value) || value.ValueKind != JsonValueKind.Array || value.GetArrayLength() == 0 || value[0].ValueKind != JsonValueKind.Array || value[0].GetArrayLength() != 1 || value[0][0].ValueKind != JsonValueKind.String)
@@ -102,7 +108,8 @@ public static class PvfQuestObjectives
 		{
 			return Reject("Missing or noninteger targets");
 		}
-		if (flag && (array2 == null || array2.Length != 2 || array2[0] <= 0 || array2[1] < -1))
+        bool multiHunt = allowMultiDungeonHunt && type == "[hunt monster]" && Cn110MultiDungeonHunt.ValidTargets(array2);
+		if (flag && !multiHunt && (array2 == null || array2.Length != 2 || array2[0] <= 0 || array2[1] < -1))
 		{
 			return Reject("Unsupported dungeon restriction");
 		}
@@ -163,8 +170,7 @@ public static class PvfQuestObjectives
 		{
 			if (!flag && array != null && array.Length == 6 && array[0] >= 0 && array[1] >= 0 && array[4] > 0 && array[5] > 0)
 			{
-				objective = new TownRange(array[0], array[1], array[2], array[3], array[4], array[5]);
-				break;
+				return Cn110QuestScenarios.ParseTownRange(sections, value, array);
 			}
 			if (flag || array == null || array.Length != 3 || array[0] <= 0 || array[1] <= 0 || array[2] <= 0)
 			{
@@ -362,6 +368,7 @@ public static class PvfQuestObjectives
 				break;
 			}
 			IL_0b9d:
+            if (multiHunt) return Cn110MultiDungeonHunt.Parse(type, array, array2!);
 			if (array2 != null && ((array[0] != -1 && array2[0] != array[0]) || (array[1] != -1 && array2[1] != -1 && array2[1] != array[1])))
 			{
 				return Reject("Conflicting hunt dungeon restrictions");
@@ -388,6 +395,7 @@ public static class PvfQuestObjectives
 
 	public static DungeonEntrance? Arrival(Objective? rule)
 	{
+        if (rule is TownRange townRange) return townRange.Scenario;
 		if (rule is Cinematic { Dungeon: var dungeon } cinematic)
 		{
 			if (dungeon.HasValue)
@@ -457,14 +465,7 @@ public static class PvfQuestObjectives
 		return remaining - 1;
 	}
 
-	public static bool Matches(Hunt rule, Run run, int monster)
-	{
-		if ((rule.Dungeon == -1 || rule.Dungeon == run.Dungeon) && (rule.Difficulty == -1 || rule.Difficulty == run.Difficulty))
-		{
-			return rule.Monster == monster;
-		}
-		return false;
-	}
+	public static bool Matches(Hunt rule, Run run, int monster) => Cn110MultiDungeonHunt.Matches(rule, run, monster);
 
 	public static bool Matches(Cinematic rule, int observedScene, Run? run)
 	{

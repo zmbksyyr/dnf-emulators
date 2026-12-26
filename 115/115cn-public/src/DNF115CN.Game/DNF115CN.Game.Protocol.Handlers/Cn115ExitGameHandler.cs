@@ -9,7 +9,7 @@ using DNF115CN.Protocol.Game;
 
 namespace DNF115CN.Game.Protocol.Handlers;
 
-public sealed class Cn115ExitGameHandler(Cn115BootstrapOptions options, IProtocolLog log) : IGameMessageHandler
+public sealed class Cn115ExitGameHandler(Cn115BootstrapOptions options, IProtocolLog log, Cn115ChannelHandoffs? handoffs = null) : IGameMessageHandler
 {
 	private readonly byte[] reply = ExitGameCn115.Success(options.ExitGameReplyValue);
 
@@ -18,6 +18,8 @@ public sealed class Cn115ExitGameHandler(Cn115BootstrapOptions options, IProtoco
 	public ushort OpCode => 3;
 
 	public Func<GameConnectionState, ushort, CancellationToken, Task>? BeforeExit { get; set; }
+
+	public Action<GameConnectionState, byte>? OnExitDestination { get; set; }
 
 	public async Task HandleAsync(GameConnectionState connection, ReadOnlyMemory<byte> frame, CancellationToken ct)
 	{
@@ -45,15 +47,23 @@ public sealed class Cn115ExitGameHandler(Cn115BootstrapOptions options, IProtoco
 			log.Write(ProtocolLogLevel.Warn, "EXIT", "Exit request rejected: " + ex.Message, connection.ConnectionId);
 			return;
 		}
-		if (connection.LastExitSequence != header.Sequence)
+		var identity = connection.Session.ReadIdentity();
+		bool newRequest = connection.LastExitSequence != header.Sequence;
+		if (newRequest)
 		{
 			if (BeforeExit != null)
 			{
 				await BeforeExit(connection, header.Sequence, ct);
 			}
-			connection.LastExitSequence = header.Sequence;
+			if (connection.Session.ReadIdentity().Authentication != identity.Authentication)
+                return;
+            connection.LastExitSequence = header.Sequence;
+            OnExitDestination?.Invoke(connection, destination);
+            if (handoffs?.Leave(connection, destination == 1) == true)
+                log.Write(ProtocolLogLevel.Info, "EXIT", $"Channel handoff armed; port={connection.LocalPort} server={connection.Cn115ServerNo} channel={connection.Cn115ChannelNo}", connection.ConnectionId);
 		}
 		await connection.Sink.SendAsync(GamePacketCn115.Seal(Category, OpCode, Cn115PacketCipher.Transform(keys, OpCode, reply, encrypt: true)), "CN115 exit acknowledgement; client owns close", ct);
+
 		log.Write(ProtocolLogLevel.Info, "EXIT", ((destination == 0) ? "Exit game" : "Leave channel") + " acknowledged; waiting for client disconnect", connection.ConnectionId);
 	}
 }

@@ -10,24 +10,22 @@ public static class SkinSlotCn115
 
 	public const ushort Command = 857;
 
-	public const uint AuraAction = 101u;
+	public const uint AuraAction = 125u;
+
+	public const uint LegacyAuraAction = 101u;
 
 	public const uint CreatureAction = 224u;
 
 	public static bool Handles(uint action)
 	{
-		if (action == 101 || action == 224)
-		{
-			return true;
-		}
-		return false;
+		return action is 125u or 101u or 224u;
 	}
 
 	public static ushort Slot(uint action)
 	{
 		return action switch
 		{
-			101u => (ushort)11,
+			125u or 101u => (ushort)11,
 			224u => (ushort)33,
 			_ => throw new InvalidDataException("Unsupported skin-slot action"),
 		};

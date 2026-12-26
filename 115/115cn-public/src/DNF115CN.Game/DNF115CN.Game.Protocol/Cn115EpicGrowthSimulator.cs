@@ -18,7 +18,7 @@ namespace DNF115CN.Game.Protocol;
 
 public sealed class Cn115EpicGrowthSimulator
 {
-	private sealed record Run(long Started, int Difficulty);
+	private sealed record Run(long CharacterId, long StartedMs, int Difficulty);
 
 	private sealed class State
 	{
@@ -92,6 +92,10 @@ public sealed class Cn115EpicGrowthSimulator
 
 	private sealed record Outcome(ushort Error, uint[] Words, Push Push = Push.None, Reward? Mail = null, bool Changed = true, EpicGrowthSimulatorCn115.State? Prelude = null, bool FatigueBuff = false);
 
+	private const long ClearTimeJitterMs = 500L;
+
+	private readonly object runGate = new();
+
 	private const int MailLifetimeSeconds = 2592000;
 
 	private const int BagStep = 12;
@@ -126,13 +130,15 @@ public sealed class Cn115EpicGrowthSimulator
 
 	private readonly ConditionalWeakTable<GameConnectionState, Run> runs = new ConditionalWeakTable<GameConnectionState, Run>();
 
-	public TimeProvider Clock { get; init; } = TimeProvider.System;
+	public TimeProvider Clock { get; set; } = TimeProvider.System;
 
-	public Random Random { get; init; } = System.Random.Shared;
+	public Random Random { get; set; } = System.Random.Shared;
 
-	public Func<GameConnectionState, CharacterRecord, CancellationToken, Task>? FatigueBuffBought { get; init; }
+	public Func<GameConnectionState, CharacterRecord, CancellationToken, Task>? FatigueBuffBought { get; set; }
 
 	private long Now => Clock.GetUtcNow().ToUnixTimeSeconds();
+
+	private long NowMs => Clock.GetUtcNow().ToUnixTimeMilliseconds();
 
 	public Cn115EpicGrowthSimulator(SqliteActivityEventStore store, Func<uint, uint, IReadOnlyList<MailAttachment>?> plan, Func<PvfEpicGrowthSimulator?> rules, Func<IReadOnlyCollection<ushort>> active, Cn115FatigueOptions day, IProtocolLog log)
 	{
@@ -172,6 +178,8 @@ public sealed class Cn115EpicGrowthSimulator
 
 	public async Task SendTownAsync(GameConnectionState connection, CharacterRecord character, CancellationToken ct)
 	{
+        var projectionOwnerR1680 = Cn110ProjectionIdentityR1680.Capture(connection, character);
+        if (!Cn110ProjectionIdentityR1680.Owns(connection, character, projectionOwnerR1680)) return;
 		PvfEpicGrowthSimulator pvfEpicGrowthSimulator = Active();
 		if ((object)pvfEpicGrowthSimulator == null)
 		{
@@ -204,18 +212,38 @@ public sealed class Cn115EpicGrowthSimulator
 		}
 		else
 		{
+            Cn110ActivityProjectionBatchR880 growthProjectionR880 =
+                store.CaptureProjectionBatchR880(character.AccountId, character.Id, 2662, pvfEpicGrowthSimulator.Edition);
 			await SendAsync(connection, 2323, EpicGrowthSimulatorCn115.Build(Snapshot(state, pvfEpicGrowthSimulator, now)), ct);
+            if (!Cn110ProjectionIdentityR1680.Owns(connection, character, projectionOwnerR1680)) return;
+            store.AdvanceProjectionBatchR880(growthProjectionR880, 1, true, now);
 		}
 	}
 
 	public async Task<bool> HandleAsync(GameConnectionState connection, CharacterRecord character, ushort opcode, ActivityEventCn115.Command command, CancellationToken ct)
 	{
+        var projectionOwnerR1680 = Cn110ProjectionIdentityR1680.Capture(connection, character);
+        if (!Cn110ProjectionIdentityR1680.Owns(connection, character, projectionOwnerR1680)) return false;
 		if (opcode == 681 && command.Event == 2662)
 		{
 			PvfEpicGrowthSimulator r = Active();
 			if ((object)r != null)
 			{
 				uint sub = command.Word(0);
+				Run? claimedRun = null;
+				if (sub == 2)
+				{
+					long nowMs = NowMs;
+					long minClearMs = Math.Max(0L, r.MinimumClearSeconds * 1000L - ClearTimeJitterMs);
+					lock (runGate)
+					{
+						if (runs.TryGetValue(connection, out Run? value) && value.CharacterId == character.Id && character.Level >= r.RestrictLevel && nowMs - value.StartedMs >= minClearMs)
+						{
+							runs.Remove(connection);
+							claimedRun = value;
+						}
+					}
+				}
 				Func<State, long, Outcome> func;
 				switch (sub)
 				{
@@ -223,7 +251,7 @@ public sealed class Cn115EpicGrowthSimulator
 					func = (State state, long now) => StartRun(connection, character, state, r, now);
 					break;
 				case 2u:
-					func = (State state, long now) => EndRun(connection, state, r, now);
+					func = (State state, long now) => EndRun(connection, character, claimedRun, state, r, now);
 					break;
 				case 7u:
 				case 9u:
@@ -241,6 +269,9 @@ public sealed class Cn115EpicGrowthSimulator
 					break;
 				case 13u:
 					func = (State state, long _) => ClaimBookReward(state, r, command.Word(1), command.Word(2));
+					break;
+				case 14u:
+					func = (State _, long _) => new Outcome(0, new uint[1] { 14u }, Push.Missions, null, Changed: false);
 					break;
 				case 16u:
 					func = (State state, long _) => SynthesizeStones(state, r, Materials(command, 5));
@@ -263,79 +294,174 @@ public sealed class Cn115EpicGrowthSimulator
 				{
 					return false;
 				}
-				await ExecuteAsync(connection, character, r, sub, func2, ct);
+				await ExecuteAsync(connection, character, r, sub, func2, ct, claimedRun);
 				return true;
 			}
 		}
 		return false;
 	}
 
-	private async Task ExecuteAsync(GameConnectionState connection, CharacterRecord character, PvfEpicGrowthSimulator r, uint sub, Func<State, long, Outcome> change, CancellationToken ct)
+	private void RestoreRun(GameConnectionState connection, Run? claimedRun)
 	{
-		long now = Now;
-		for (int i = 0; i < 3; i++)
+		if (claimedRun == null)
 		{
-			(ActivityEventRecord, State) tuple = Load(character.AccountId, r, now);
-			ActivityEventRecord item = tuple.Item1;
-			State state = tuple.Item2;
-			bool flag = (object)item == null || item.Edition != r.Edition;
-			bool flag2 = Roll(state, r, now);
-			EpicGrowthSimulatorCn115.State state2 = ((flag2 && !flag) ? Snapshot(state, r, now) : null);
-			Outcome outcome = change(state, now);
-			if (outcome.Error != 0)
+			return;
+		}
+		lock (runGate)
+		{
+			if (!runs.TryGetValue(connection, out _))
 			{
-				log.Write(ProtocolLogLevel.Info, "ACTIVITY", $"event2662 sub={sub} refused code={outcome.Error}", connection.ConnectionId);
-				await SendAsync(connection, 1, 681, ActivityEventCn115.Failure(681, outcome.Error, 2662u, new ReadOnlySpan<uint>((uint)sub)), ct);
-				return;
+				runs.AddOrUpdate(connection, claimedRun);
 			}
-			if (outcome.Changed | flag2 | flag)
+		}
+	}
+
+	private async Task ExecuteAsync(GameConnectionState connection, CharacterRecord character, PvfEpicGrowthSimulator r, uint sub, Func<State, long, Outcome> change, CancellationToken ct, Run? claimedRun = null)
+	{
+		bool committed = false;
+		try
+		{
+			var projectionOwnerR1680 = Cn110ProjectionIdentityR1680.Capture(connection, character);
+			if (!Cn110ProjectionIdentityR1680.Owns(connection, character, projectionOwnerR1680)) return;
+			long now = Now;
+			for (int i = 0; i < 3; i++)
 			{
-				string state3 = Serialize(state);
-				Reward mail = outcome.Mail;
-				if ((object)mail != null)
+				string projectionClaimR149 = null;
+				(ActivityEventRecord, State) tuple = Load(character.AccountId, r, now);
+				ActivityEventRecord item = tuple.Item1;
+				State state = tuple.Item2;
+				bool flag = (object)item == null || item.Edition != r.Edition;
+				bool flag2 = Roll(state, r, now);
+				EpicGrowthSimulatorCn115.State state2 = ((flag2 && !flag) ? Snapshot(state, r, now) : null);
+				Outcome outcome = change(state, now);
+				if (outcome.Error != 0)
 				{
-					ActivityRewardMail activityRewardMail = Mail(character.AccountId, r, mail);
-					ActivityClaimStatus activityClaimStatus = (((object)activityRewardMail == null) ? ActivityClaimStatus.Conflict : store.Claim(character.AccountId, character.Id, 2662, r.Edition, item?.Revision ?? 0, state3, mail.Key, Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { r.Edition, mail.Key, mail.Items }))), activityRewardMail, now));
-					if (activityClaimStatus == ActivityClaimStatus.Stale)
+					log.Write(ProtocolLogLevel.Info, "ACTIVITY", $"event2662 sub={sub} refused code={outcome.Error}", connection.ConnectionId);
+					await SendAsync(connection, 1, 681, ActivityEventCn115.Failure(681, outcome.Error, 2662u, new ReadOnlySpan<uint>((uint)sub)), ct);
+					return;
+				}
+				if (outcome.Changed | flag2 | flag)
+				{
+					string state3 = Serialize(state);
+					Reward mail = outcome.Mail;
+					if ((object)mail != null)
+					{
+						ActivityRewardMail activityRewardMail = Mail(character.AccountId, r, mail);
+						ActivityClaimStatus activityClaimStatus = (((object)activityRewardMail == null) ? ActivityClaimStatus.Conflict : store.Claim(character.AccountId, character.Id, 2662, r.Edition, item?.Revision ?? 0, state3, mail.Key, Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { r.Edition, mail.Key, mail.Items }))), activityRewardMail, now));
+						if (activityClaimStatus == ActivityClaimStatus.Stale)
+						{
+							continue;
+						}
+						log.Write(ProtocolLogLevel.Info, "ACTIVITY", $"event2662 sub={sub} {mail.Key} result={activityClaimStatus}", connection.ConnectionId);
+						if (Cn110GrowthRewardReplayR65.IsCommitted(activityClaimStatus)) projectionClaimR149 = mail.Key;
+						if (!Cn110GrowthRewardReplayR65.IsCommitted(activityClaimStatus))
+						{
+							ushort error = (ushort)((activityClaimStatus == ActivityClaimStatus.MailboxFull) ? 118 : 8);
+							await SendAsync(connection, 1, 681, ActivityEventCn115.Failure(681, error, 2662u, new ReadOnlySpan<uint>((uint)sub)), ct);
+							return;
+						}
+					}
+					else if (!store.Save(character.AccountId, 2662, r.Edition, item?.Revision ?? 0, state3, now))
 					{
 						continue;
 					}
-					log.Write(ProtocolLogLevel.Info, "ACTIVITY", $"event2662 sub={sub} {mail.Key} result={activityClaimStatus}", connection.ConnectionId);
-					if (activityClaimStatus != ActivityClaimStatus.Applied)
+				}
+				committed = true;
+				EpicGrowthSimulatorCn115.State state4 = outcome.Prelude ?? state2;
+				int projectionStageR500 = projectionClaimR149 != null
+					? store.ProjectionStageR440(character.AccountId, character.Id, 2662, r.Edition, projectionClaimR149)
+					: -1;
+				if (projectionClaimR149 == null || projectionStageR500 < 1)
+				{
+					if ((object)state4 != null)
 					{
-						ushort error = (ushort)((activityClaimStatus == ActivityClaimStatus.MailboxFull) ? 118 : 8);
-						await SendAsync(connection, 1, 681, ActivityEventCn115.Failure(681, error, 2662u, new ReadOnlySpan<uint>((uint)sub)), ct);
-						return;
+						await SendAsync(connection, 2323, EpicGrowthSimulatorCn115.Build(state4), ct);
+					}
+					if (!Cn110ProjectionIdentityR1680.Owns(connection, character, projectionOwnerR1680)) return;
+					if (projectionClaimR149 != null)
+						store.AdvanceProjectionR119(character.AccountId, character.Id, 2662, r.Edition, projectionClaimR149, 1, now);
+				}
+				EpicGrowthSimulatorCn115.State projectionStateR820 = Snapshot(state, r, now);
+				if (projectionClaimR149 == null)
+				{
+					await PushAsync(connection, projectionStateR820, outcome.Push, ct);
+					await SendAsync(connection, 1, 681, ActivityEventCn115.Success(681, 2662u, outcome.Words), ct);
+				}
+				else
+				{
+					bool fullStateR820 = outcome.Push.HasFlag(Push.State);
+					if (projectionStageR500 < 2)
+					{
+						if (fullStateR820)
+							await SendAsync(connection, 2323, EpicGrowthSimulatorCn115.Build(projectionStateR820), ct);
+						else if (outcome.Push.HasFlag(Push.Inventory))
+							await SendAsync(connection, 2324, EpicGrowthSimulatorCn115.Inventory(projectionStateR820), ct);
+						if (!Cn110ProjectionIdentityR1680.Owns(connection, character, projectionOwnerR1680)) return;
+						store.AdvanceProjectionR820(character.AccountId, character.Id, 2662, r.Edition, projectionClaimR149, 2, now);
+					}
+					if (fullStateR820)
+					{
+						store.AdvanceProjectionR820(character.AccountId, character.Id, 2662, r.Edition, projectionClaimR149, 6, now);
+					}
+					else
+					{
+						if (projectionStageR500 < 3)
+						{
+							if (outcome.Push.HasFlag(Push.Book))
+								await SendAsync(connection, 2325, EpicGrowthSimulatorCn115.Book(projectionStateR820), ct);
+							if (!Cn110ProjectionIdentityR1680.Owns(connection, character, projectionOwnerR1680)) return;
+							store.AdvanceProjectionR820(character.AccountId, character.Id, 2662, r.Edition, projectionClaimR149, 3, now);
+						}
+						if (projectionStageR500 < 4)
+						{
+							if (outcome.Push.HasFlag(Push.Missions))
+								await SendAsync(connection, 2326, EpicGrowthSimulatorCn115.MissionList(projectionStateR820), ct);
+							if (!Cn110ProjectionIdentityR1680.Owns(connection, character, projectionOwnerR1680)) return;
+							store.AdvanceProjectionR820(character.AccountId, character.Id, 2662, r.Edition, projectionClaimR149, 4, now);
+						}
+						if (projectionStageR500 < 5)
+						{
+							if (outcome.Push.HasFlag(Push.Box))
+								await SendAsync(connection, 3005, EpicGrowthSimulatorCn115.TreasureBox(projectionStateR820), ct);
+							if (!Cn110ProjectionIdentityR1680.Owns(connection, character, projectionOwnerR1680)) return;
+							store.AdvanceProjectionR820(character.AccountId, character.Id, 2662, r.Edition, projectionClaimR149, 5, now);
+						}
+						if (projectionStageR500 < 6)
+						{
+							if (outcome.Push.HasFlag(Push.Oath))
+								await SendAsync(connection, 3006, EpicGrowthSimulatorCn115.Oath(projectionStateR820), ct);
+							if (!Cn110ProjectionIdentityR1680.Owns(connection, character, projectionOwnerR1680)) return;
+							store.AdvanceProjectionR820(character.AccountId, character.Id, 2662, r.Edition, projectionClaimR149, 6, now);
+						}
+					}
+					if (projectionStageR500 < 7)
+					{
+						await SendAsync(connection, 1, 681, ActivityEventCn115.Success(681, 2662u, outcome.Words), ct);
+						if (!Cn110ProjectionIdentityR1680.Owns(connection, character, projectionOwnerR1680)) return;
+						store.AdvanceProjectionR820(character.AccountId, character.Id, 2662, r.Edition, projectionClaimR149, 7, now);
+					}
+					store.CompleteProjectionR440(character.AccountId, character.Id, 2662, r.Edition, projectionClaimR149, 7);
+				}
+				if (outcome.FatigueBuff)
+				{
+					Func<GameConnectionState, CharacterRecord, CancellationToken, Task> fatigueBuffBought = FatigueBuffBought;
+					if (fatigueBuffBought != null)
+					{
+						await fatigueBuffBought(connection, character, ct);
 					}
 				}
-				else if (!store.Save(character.AccountId, 2662, r.Edition, item?.Revision ?? 0, state3, now))
-				{
-					continue;
-				}
+				return;
 			}
-			if (sub == 2)
-			{
-				runs.Remove(connection);
-			}
-			EpicGrowthSimulatorCn115.State state4 = outcome.Prelude ?? state2;
-			if ((object)state4 != null)
-			{
-				await SendAsync(connection, 2323, EpicGrowthSimulatorCn115.Build(state4), ct);
-			}
-			await PushAsync(connection, Snapshot(state, r, now), outcome.Push, ct);
-			await SendAsync(connection, 1, 681, ActivityEventCn115.Success(681, 2662u, outcome.Words), ct);
-			if (outcome.FatigueBuff)
-			{
-				Func<GameConnectionState, CharacterRecord, CancellationToken, Task> fatigueBuffBought = FatigueBuffBought;
-				if (fatigueBuffBought != null)
-				{
-					await fatigueBuffBought(connection, character, ct);
-				}
-			}
-			return;
+			log.Write(ProtocolLogLevel.Warn, "ACTIVITY", $"event2662 sub={sub} for account {character.AccountId} lost three concurrent updates", connection.ConnectionId);
+			await SendAsync(connection, 1, 681, ActivityEventCn115.Failure(681, 8, 2662u, new ReadOnlySpan<uint>((uint)sub)), ct);
 		}
-		log.Write(ProtocolLogLevel.Warn, "ACTIVITY", $"event2662 sub={sub} for account {character.AccountId} lost three concurrent updates", connection.ConnectionId);
-		await SendAsync(connection, 1, 681, ActivityEventCn115.Failure(681, 8, 2662u, new ReadOnlySpan<uint>((uint)sub)), ct);
+		finally
+		{
+			if (!committed)
+			{
+				RestoreRun(connection, claimedRun);
+			}
+		}
 	}
 
 	private static Outcome Fail(uint sub, ushort code = 8)
@@ -353,16 +479,19 @@ public sealed class Cn115EpicGrowthSimulator
 		{
 			return Fail(1u, 118);
 		}
-		runs.AddOrUpdate(connection, new Run(now, Array.IndexOf(r.Difficulties, r.DifficultyFor(SetPoints(state, r, state.Set)))));
+		lock (runGate)
+		{
+			runs.AddOrUpdate(connection, new Run(character.Id, NowMs, Array.IndexOf(r.Difficulties, r.DifficultyFor(SetPoints(state, r, state.Set)))));
+		}
 		return new Outcome(0, new uint[2] { 1u, 0u }, Push.None, null, Changed: false);
 	}
 
-	private Outcome EndRun(GameConnectionState connection, State state, PvfEpicGrowthSimulator r, long now)
+	private Outcome EndRun(GameConnectionState connection, CharacterRecord character, Run? value, State state, PvfEpicGrowthSimulator r, long now)
 	{
 		Push push = Push.Missions | Push.Box | Push.Oath;
-		if (!runs.TryGetValue(connection, out Run value) || now - value.Started < r.MinimumClearSeconds)
+		if (value == null || value.CharacterId != character.Id || character.Level < r.RestrictLevel)
 		{
-			log.Write(ProtocolLogLevel.Warn, "ACTIVITY", $"event2662 run end without a {r.MinimumClearSeconds}s run", connection.ConnectionId);
+			log.Write(ProtocolLogLevel.Warn, "ACTIVITY", $"event2662 run end without a valid {r.MinimumClearSeconds}s run", connection.ConnectionId);
 			return new Outcome(0, new uint[6]
 			{
 				2u,
@@ -412,7 +541,7 @@ public sealed class Cn115EpicGrowthSimulator
 		}
 		if (num == 3)
 		{
-			state.Seals += weighted.Count;
+			state.Seals += Cn110ActivityReliefR1700.EpicGrowth(weighted.Count);
 		}
 		state.Runs++;
 		AddOathExp(state, r, difficulty.ClearExp);
@@ -572,6 +701,12 @@ public sealed class Cn115EpicGrowthSimulator
 	private Outcome ClaimMissionReward(State state, PvfEpicGrowthSimulator r, uint id, uint choice)
 	{
 		PvfEpicGrowthSimulator.Mission mission = r.MissionFor((int)id);
+		if ((object)mission != null && id < 41 && Cn110GrowthRewardReplayR65.CanReplayMission(state.Claimed[id], mission.Reward, mission.Item))
+		{
+			string key = mission.Daily ? $"mission:{id}:{state.Day}" : $"mission:{id}";
+			return new Outcome(0, new uint[4] { 11u, id, Seals(state), 0u }, Push.Missions,
+				new Reward(key, new ActivityRewardItem[1] { new ActivityRewardItem(mission.Item, (uint)mission.Count) }));
+		}
 		if ((object)mission == null || id >= 41 || state.Claimed[id] || Progress(state, r, mission) < mission.Value)
 		{
 			return Fail(11u, 8);
@@ -612,6 +747,10 @@ public sealed class Cn115EpicGrowthSimulator
 			push |= Push.Oath;
 			break;
 		case "set drop buff":
+			if (state.Potion >= 0)
+			{
+				return Fail(11u, 8);
+			}
 			if (mission.Select.Contains((int)choice))
 			{
 				PvfEpicGrowthSimulator.Item item = r.Find((int)choice);
@@ -646,9 +785,20 @@ public sealed class Cn115EpicGrowthSimulator
 
 	private Outcome ClaimBookReward(State state, PvfEpicGrowthSimulator r, uint set, uint tier)
 	{
+		PvfEpicGrowthSimulator.BookReward existing = set < 12 && tier < 3
+			? r.BookRewards.FirstOrDefault((PvfEpicGrowthSimulator.BookReward b) => b.Set == set && b.Tier == tier)
+			: null;
+		if ((object)existing != null && Cn110GrowthRewardReplayR65.CanReplayBook(state.BookClaimed[set], tier))
+		{
+			return new Outcome(0, new uint[6] { 13u, set, tier, Seals(state), 0u, (uint)state.Extractions },
+				Push.Book, new Reward($"book:{set}:{tier}", new ActivityRewardItem[1]
+				{
+					new ActivityRewardItem(existing.Item, existing.Count)
+				}));
+		}
 		if (set < 12 && tier < 3 && (state.BookClaimed[set] & (uint)(1 << (int)tier)) == 0)
 		{
-			PvfEpicGrowthSimulator.BookReward bookReward = r.BookRewards.FirstOrDefault((PvfEpicGrowthSimulator.BookReward b) => b.Set == set && b.Tier == tier);
+			PvfEpicGrowthSimulator.BookReward bookReward = existing;
 			if ((object)bookReward != null && r.GradeGroup(SetPoints(state, r, (int)set)) >= PvfEpicGrowthSimulator.Rank(bookReward.Grade))
 			{
 				state.BookClaimed[set] |= (uint)(1 << (int)tier);
@@ -1014,6 +1164,7 @@ public sealed class Cn115EpicGrowthSimulator
 
 	private static void AddOathExp(State state, PvfEpicGrowthSimulator r, int exp)
 	{
+		exp = Cn110ActivityReliefR1700.EpicGrowth(exp);
 		state.OathExp += Math.Max(0, exp);
 		while (true)
 		{
@@ -1160,7 +1311,16 @@ public sealed class Cn115EpicGrowthSimulator
 		ActivityRewardItem[] items = reward.Items;
 		foreach (ActivityRewardItem activityRewardItem in items)
 		{
-			IReadOnlyList<MailAttachment> readOnlyList = plan(activityRewardItem.Item, activityRewardItem.Count);
+			IReadOnlyList<MailAttachment>? readOnlyList;
+			try
+			{
+				readOnlyList = plan(activityRewardItem.Item, activityRewardItem.Count);
+			}
+			catch (InvalidDataException ex)
+			{
+				log.Write(ProtocolLogLevel.Warn, "ACTIVITY", $"event2662 mail plan rejected item={activityRewardItem.Item} x{activityRewardItem.Count}: {ex.Message}");
+				return null;
+			}
 			if (readOnlyList == null || readOnlyList.Count <= 0)
 			{
 				return null;

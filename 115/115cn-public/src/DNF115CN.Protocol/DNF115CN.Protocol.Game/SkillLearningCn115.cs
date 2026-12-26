@@ -12,7 +12,7 @@ public static class SkillLearningCn115
 
 	public sealed record Learn(byte Page, Change[] Changes, byte Automatic, byte Mode, byte[]? Enhancement, byte[]? Evolution)
 	{
-		public int? EvolutionRows { get; init; }
+		public int? EvolutionRows { get; set; }
 	}
 
 	public sealed record Learned(byte Slot, ushort Id, byte Level);

@@ -8,8 +8,10 @@ using DNF115CN.Persistence;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class PvfQuestChain
+public sealed partial class PvfQuestChain
 {
+	private readonly Cn110ExpertJobs? expertJobs;
+
 	private readonly PvfSkillCatalog? professions;
 
 	private readonly Cn115ShopInventory? delivery;
@@ -32,6 +34,14 @@ public sealed class PvfQuestChain
 		"[normaly repeat]", "[special daily]", "[common unique]", "[system]", "[arad odyssey]"
 	};
 
+    public bool IsFirstAwakeningQuest(CharacterRecord owner, uint id)
+    {
+        return id <= ushort.MaxValue && quests.TryGetValue((ushort)id, out var record)
+            && record.Sections.TryGetProperty("[deprecated awakening quest]", out var marker)
+            && marker.ValueKind == JsonValueKind.Array && marker.GetArrayLength() > 0
+            && !InvalidTargets(record.Sections) && MatchesCharacter(owner, record.Sections);
+    }
+
 	public PvfOdysseyCatalog? Odyssey { get; set; }
 
 	public PvfTownQuestContext? TownContext { get; }
@@ -43,6 +53,8 @@ public sealed class PvfQuestChain
 	public IReadOnlySet<ushort> SupportedQuestIds => _supported;
 
 	public IReadOnlyDictionary<ushort, string> ExcludedQuestIds => _excluded;
+
+	public Func<CharacterRecord, uint>? NabelQuestFame { get; set; }
 
 	public Func<long, long, IReadOnlyDictionary<ushort, byte>>? AnswerSource { get; set; }
 
@@ -112,8 +124,8 @@ public sealed class PvfQuestChain
 		HashSet<ushort> hashSet = rules.Overrides.Concat(slotQuests).ToHashSet();
 		List<ushort> list = (from p in quests.Where((KeyValuePair<ushort, PvfContentRecord> p) =>
 			{
-				string value4 = default;
 				int num3;
+				string value4 = default;
 				if (p.Key < ushort.MaxValue && !cleared.Contains(p.Key) && (!rules.Excluded.Contains(p.Key) || slotQuests.Contains(p.Key)))
 				{
 					int? num2 = MinimumLevel(p.Value.Sections);
@@ -186,7 +198,7 @@ public sealed class PvfQuestChain
 			foreach (ushort id in array)
 			{
 				JsonElement sections = quests[id].Sections;
-				if ((!hashSet.Contains(id) && !MeetsPrerequisites(sections, cleared.ToArray())) || (sections.TryGetProperty("[pre required quest answer]", out var value) && !value.EnumerateArray().Any((JsonElement g) => g.GetArrayLength() == 2 && g[0].TryGetUInt16(out var value4) && g[1].TryGetByte(out var value5) && cleared.Contains(value4) && chosen.TryGetValue(value4, out var value6) && value6 == value5)) || CollisionIds(sections).Any((ushort c) => c != id && (cleared.Contains(c) || active.Any((QuestRecord q) => q.Id == c))))
+				if ((!hashSet.Contains(id) && !MeetsPrerequisites(id, cleared)) || (sections.TryGetProperty("[pre required quest answer]", out var value) && !value.EnumerateArray().Any((JsonElement g) => g.GetArrayLength() == 2 && g[0].TryGetUInt16(out var value4) && g[1].TryGetByte(out var value5) && cleared.Contains(value4) && chosen.TryGetValue(value4, out var value6) && value6 == value5)) || CollisionIds(sections).Any((ushort c) => c != id && (cleared.Contains(c) || active.Any((QuestRecord q) => q.Id == c))))
 				{
 					continue;
 				}
@@ -239,10 +251,14 @@ public sealed class PvfQuestChain
 
 	private bool TryCapturedTrainingQuestionAnswer(ushort id, int choices, out byte answer)
 	{
-		answer = 1;
+		// Job variants of Zelba 17 expose two choices. Use the first authored route
+		// only when the matching follow-up still declares that answer in the current PVF.
+		answer = id is 3869 or 23134 ? (byte)0 : (byte)1;
 		var (num, key) = id switch
 		{
 			3868 => (3, (ushort)3871),
+			3869 => (2, (ushort)3872),
+			23134 => (2, (ushort)23135),
 			12884 => (2, (ushort)12885),
 			22987 => (3, (ushort)22991),
 			_ => (0, (ushort)0),
@@ -272,8 +288,9 @@ public sealed class PvfQuestChain
 		return false;
 	}
 
-	public PvfQuestChain(PvfContentStore content, PvfSkillCatalog? professions = null, IReadOnlySet<ushort>? adventureQuests = null, IReadOnlySet<uint>? adventureDungeons = null, Cn115ShopInventory? delivery = null, PvfTownQuestContext? townContext = null, PvfQuestTravel? travel = null)
+	public PvfQuestChain(PvfContentStore content, PvfSkillCatalog? professions = null, IReadOnlySet<ushort>? adventureQuests = null, IReadOnlySet<uint>? adventureDungeons = null, Cn115ShopInventory? delivery = null, PvfTownQuestContext? townContext = null, PvfQuestTravel? travel = null, Cn110ExpertJobs? expertJobs = null)
 	{
+		this.expertJobs = expertJobs;
 		this.professions = professions;
 		this.delivery = delivery;
 		TownContext = townContext;
@@ -393,7 +410,7 @@ public sealed class PvfQuestChain
 			return null;
 		}
 		ushort[] array = (quests[previous].Sections.TryGetProperty("[relation quest]", out var value) ? (from v in value.EnumerateArray().SelectMany((JsonElement g) => g.EnumerateArray())
-			where v.TryGetUInt16(out var _)
+			where v.ValueKind == JsonValueKind.Number && v.TryGetUInt16(out var _)
 			select v.GetUInt16()).Distinct().ToArray() : Array.Empty<ushort>());
 		ushort[] obj = ((array.Length != 0) ? array : _supported.Where((ushort quest) => Follows(quest, previous, completed)).ToArray());
 		List<(ushort, byte)> list = new List<(ushort, byte)>();
@@ -440,7 +457,7 @@ public sealed class PvfQuestChain
 
 	public bool Follows(ushort quest, ushort previous, IReadOnlyList<uint> completed)
 	{
-		if (!quests.TryGetValue(quest, out PvfContentRecord value) || !completed.Contains(previous) || !MeetsPrerequisites(value.Sections, completed))
+		if (!quests.TryGetValue(quest, out PvfContentRecord value) || !completed.Contains(previous) || !MeetsPrerequisites(quest, completed))
 		{
 			return false;
 		}
@@ -472,6 +489,7 @@ public sealed class PvfQuestChain
 	public uint InitialRemaining(ushort quest)
 	{
 		PvfQuestObjectives.Objective objective = Objective(quest);
+        if (objective is Cn110RaidClearQuest raidClear) return raidClear.Count;
 		checked
 		{
 			if (!(objective is PvfQuestObjectives.Hunt hunt))
@@ -503,6 +521,9 @@ public sealed class PvfQuestChain
 		return Objective(quest) is PvfQuestObjectives.MeetNpc;
 	}
 
+    public QuestMaterialDrop? SpiralMaterial(int raid, int sourcePhase) =>
+        Cn110SpiralQuest.Read(quests.GetValueOrDefault(Cn110SpiralQuest.Quest), raid, sourcePhase);
+
 	public QuestMaterialDrop[] MaterialDrops(ushort quest)
 	{
 		if (!quests.TryGetValue(quest, out PvfContentRecord value))
@@ -528,7 +549,11 @@ public sealed class PvfQuestChain
 
 	public bool MatchesAdventure(ushort quest, uint dungeon, uint map, int cinematicScene, uint huntMonster = 0u)
 	{
+        if (Objective(quest) is PvfQuestObjectives.TownRange range)
+            return Cn110QuestScenarios.MatchesAdventure(range, dungeon, map, cinematicScene);
 		PvfQuestObjectives.Objective objective = Objective(quest);
+        if (objective is PvfQuestObjectives.ClearDungeon { Alternatives.Length: 1 } clearDungeon)
+            return cinematicScene == 0 && map != 0 && clearDungeon.Alternatives[0].Dungeon == dungeon;
 		if (!(objective is PvfQuestObjectives.ClearMap clearMap))
 		{
 			if (!(objective is PvfQuestObjectives.Hunt hunt))
@@ -578,6 +603,8 @@ public sealed class PvfQuestChain
 		{
 			return parseResult.UnsupportedReason ?? "Unsupported objective";
 		}
+        if (parseResult.Rule is Cn110ExpertPractice.ExpertEnchant && expertJobs == null)
+            return "No expert practice runtime";
 		if (parseResult.Rule is PvfQuestObjectives.DazzlementEvent)
 		{
 			IReadOnlySet<uint>? readOnlySet = adventureDungeons;
@@ -606,6 +633,8 @@ public sealed class PvfQuestChain
 				return "No current PVF town position for NPC range";
 			}
 		}
+        if (parseResult.Rule is PvfQuestObjectives.TownRange { Scenario: not null } && !adventureQuests.Contains((ushort)record.Id))
+            return "No verified range scenario quest dungeon route";
 		if (parseResult.Rule is PvfQuestObjectives.NpcRange { Scenario: not null } && !adventureQuests.Contains((ushort)record.Id))
 		{
 			return "No verified NPC scenario quest dungeon route";
@@ -646,7 +675,11 @@ public sealed class PvfQuestChain
 		IL_02c6:
 		checked
 		{
-			if (parseResult.Rule is PvfQuestObjectives.ClearDungeon clearDungeon && adventureDungeons != null && !clearDungeon.Alternatives.Any((PvfQuestObjectives.DungeonTarget t) => t.Dungeon == -1 || adventureDungeons.Contains((uint)t.Dungeon)))
+			if (ConquestGuides.ContainsKey(record.Id) && (parseResult.Rule is not PvfQuestObjectives.ClearDungeon guideObjective ||
+                !GuideThreshold(record, guideObjective).HasValue))
+                return "Invalid conquest guide identity, fame or clear condition";
+            if (parseResult.Rule is PvfQuestObjectives.ClearDungeon clearDungeon && adventureDungeons != null &&
+                record.Id != EmberGuide && !ConquestGuides.ContainsKey(record.Id) && !clearDungeon.Alternatives.Any((PvfQuestObjectives.DungeonTarget t) => t.Dungeon == -1 || adventureDungeons.Contains((uint)t.Dungeon)))
 			{
 				return "No supported dungeon profile for clear objective";
 			}
@@ -654,6 +687,8 @@ public sealed class PvfQuestChain
 			{
 				return "No supported dungeon profile for hunt";
 			}
+            if (parseResult.Rule is PvfQuestObjectives.Hunt multiHunt && !Cn110MultiDungeonHunt.Supported(multiHunt, adventureDungeons))
+                return "No supported dungeon profiles for multi-dungeon hunt";
 			if (InvalidTargets(sections))
 			{
 				return "Invalid target-character rule";
@@ -678,8 +713,13 @@ public sealed class PvfQuestChain
 		}
 	}
 
-	private static PvfQuestObjectives.ParseResult ReadObjective(PvfContentRecord record)
-	{
+	private PvfQuestObjectives.ParseResult ReadObjective(PvfContentRecord record)
+    {
+        if (record.Id == EmberGuide) return ReadEmberGuide(record);
+        if (Cn110RaidClearQuest.Read(record) is { } raidClear)
+            return new PvfQuestObjectives.ParseResult("[raid phase clear]", raidClear, null);
+        if (Cn110StoryReading.Matches(record))
+            return new PvfQuestObjectives.ParseResult("[play only]", new Cn110StoryReading.Reading(), null);
 		JsonElement sections = record.Sections;
 		if (record.Id == 12476 && record.Path.Replace('\\', '/').Equals("n_quest/towers/tower_of_grave/tower_of_grave_2.qst", StringComparison.OrdinalIgnoreCase) && SingleString(sections, "[type]", out string value) && value == "[hunt enemy]" && Integers(sections, "[sub type]").SequenceEqual(new _003C_003Ez__ReadOnlySingleElementList<int>(0)) && Integers(sections, "[int data]").SequenceEqual(new _003C_003Ez__ReadOnlyArray<int>(new int[5] { -1, -1, 109079575, 3, 1 })) && Integers(sections, "[dungeon info]").SequenceEqual(new _003C_003Ez__ReadOnlyArray<int>(new int[2] { 100002473, -1 })) && Integers(sections, "[pre required quest]").SequenceEqual(new _003C_003Ez__ReadOnlySingleElementList<int>(12475)))
 		{
@@ -690,7 +730,9 @@ public sealed class PvfQuestChain
 		{
 			return new PvfQuestObjectives.ParseResult(value2, new PvfQuestObjectives.DazzlementEvent(checked((ushort)record.Id)), null);
 		}
-		return PvfQuestObjectives.Read(sections);
+        if (Cn110ExpertPractice.Matches(record, quests))
+            return new PvfQuestObjectives.ParseResult("[custom quest]", new Cn110ExpertPractice.ExpertEnchant(), null);
+		return PvfQuestObjectives.Read(sections, Cn110MultiDungeonHunt.Enabled(record.Path));
 	}
 
 	private static bool IsEpic(JsonElement sections)
@@ -730,8 +772,19 @@ public sealed class PvfQuestChain
 			return Array.Empty<int>();
 		}
 		return from jsonElement in value.EnumerateArray().SelectMany((JsonElement @group) => @group.EnumerateArray())
-			where jsonElement.TryGetInt32(out var _)
+			where jsonElement.ValueKind == JsonValueKind.Number && jsonElement.TryGetInt32(out var _)
 			select jsonElement.GetInt32();
+	}
+
+	internal static bool IsNoneRewardType(JsonElement sections)
+	{
+		if (!sections.TryGetProperty("[reward type]", out var value) || value.ValueKind != JsonValueKind.Array || value.GetArrayLength() == 0)
+		{
+			return false;
+		}
+		string[] array = (from @group in value.EnumerateArray()
+			select (@group.GetArrayLength() != 1 || @group[0].ValueKind != JsonValueKind.String) ? null : @group[0].GetString()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+		return array.Length == 1 && string.Equals(array[0], "[none]", StringComparison.OrdinalIgnoreCase);
 	}
 
 	internal static string? RewardType(JsonElement sections)
@@ -746,7 +799,7 @@ public sealed class PvfQuestChain
 		{
 			return null;
 		}
-		return array[0];
+		return string.Equals(array[0], "[none]", StringComparison.OrdinalIgnoreCase) ? "[item]" : array[0];
 	}
 
 	internal static int? SlotExpansionIndex(JsonElement sections)
@@ -760,6 +813,13 @@ public sealed class PvfQuestChain
 
 	private string? RewardReason(JsonElement sections)
 	{
+        if (RewardType(sections) == "[expert job]")
+        {
+            byte? job = Cn110ExpertJobCatalog.QuestJob(sections);
+            if (!job.HasValue) return "Unsupported expert job reward";
+            return expertJobs?.Catalog.Initial(job.Value) != null ? null : "No expert-job runtime";
+        }
+		if (Cn110HellChallengeReward.Matches(sections)) return null;
 		string text = RewardType(sections);
 		if (text == "[slot expansion]")
 		{
@@ -773,7 +833,11 @@ public sealed class PvfQuestChain
 		{
 			return "Reward type is not implemented";
 		}
-		if (!sections.TryGetProperty("[reward int data]", out var groups) || groups.GetArrayLength() == 0 || groups.EnumerateArray().Skip(1).Any((JsonElement group) => !JsonElement.DeepEquals(group, groups[0])))
+		if (!sections.TryGetProperty("[reward int data]", out var groups) || groups.GetArrayLength() == 0)
+		{
+			return IsNoneRewardType(sections) ? null : "Missing or ambiguous reward rows";
+		}
+		if (groups.EnumerateArray().Skip(1).Any((JsonElement group) => !JsonElement.DeepEquals(group, groups[0])))
 		{
 			return "Missing or ambiguous reward rows";
 		}
@@ -823,6 +887,8 @@ public sealed class PvfQuestChain
 
 	private bool MatchesCharacter(CharacterRecord character, JsonElement sections)
 	{
+        if (Cn110ExpertJobCatalog.QuestJob(sections) is byte expertJob && expertJobs?.Prepare(character, expertJob) == null)
+            return false;
 		string text = professions?.For(character.Job).JobToken;
 		if (sections.TryGetProperty("[non target character]", out var value))
 		{
@@ -854,7 +920,7 @@ public sealed class PvfQuestChain
 		if (sections.TryGetProperty("[grow type]", out var value3))
 		{
 			HashSet<int> hashSet2 = (from jsonElement in value3.EnumerateArray().SelectMany((JsonElement @group) => @group.EnumerateArray())
-				where jsonElement.TryGetInt32(out var _)
+				where jsonElement.ValueKind == JsonValueKind.Number && jsonElement.TryGetInt32(out var _)
 				select jsonElement.GetInt32()).ToHashSet();
 			if (hashSet2.Count != 0 && !hashSet2.Contains(-1) && !hashSet2.Contains(character.Growth))
 			{
@@ -890,24 +956,20 @@ public sealed class PvfQuestChain
 		return true;
 	}
 
-	private static bool MeetsPrerequisites(JsonElement sections, IReadOnlyList<uint> completed)
-	{
-		if (!sections.TryGetProperty("[pre required quest]", out var value))
-		{
-			return true;
-		}
-		uint[][] array = (from @group in value.EnumerateArray()
-			select (from jsonElement in @group.EnumerateArray()
-				where jsonElement.TryGetUInt32(out var _)
-				select jsonElement.GetUInt32()).ToArray() into @group
-			where @group.Length != 0
-			select @group).ToArray();
-		if (array.Length != 0)
-		{
-			return array.Any((uint[] group) => group.All(completed.Contains));
-		}
-		return true;
-	}
+    private readonly ConcurrentDictionary<ushort, uint[][]> prerequisiteGroups = new();
+
+    private bool MeetsPrerequisites(ushort quest, IEnumerable<uint> completed)
+    {
+        var groups = prerequisiteGroups.GetOrAdd(quest, static (id, records) =>
+        {
+            if (!records[id].Sections.TryGetProperty("[pre required quest]", out var value))
+                return Array.Empty<uint[]>();
+            return value.EnumerateArray()
+                .Select(group => group.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Number && x.TryGetUInt32(out _)).Select(x => x.GetUInt32()).ToArray())
+                .Where(group => group.Length > 0).ToArray();
+        }, quests);
+        return groups.Length == 0 || groups.Any(group => group.All(completed.Contains));
+    }
 
 	private static IEnumerable<ushort> CollisionIds(JsonElement sections)
 	{
@@ -917,7 +979,7 @@ public sealed class PvfQuestChain
 		}
 		foreach (JsonElement item in value.EnumerateArray().SelectMany((JsonElement group) => group.EnumerateArray()))
 		{
-			if (item.TryGetUInt16(out var value2))
+			if (item.ValueKind == JsonValueKind.Number && item.TryGetUInt16(out var value2))
 			{
 				yield return value2;
 			}
@@ -937,9 +999,10 @@ public sealed class PvfQuestChain
 		return true;
 	}
 
-	public bool CanAccept(CharacterRecord character, ushort quest, IReadOnlyList<uint> completed, IReadOnlyList<QuestRecord>? active = null)
+	public bool CanAccept(CharacterRecord character, ushort quest, IReadOnlyList<uint> completed, IReadOnlyList<QuestRecord>? active = null, bool readingStoryBook = false)
 	{
-		if (!character.TutorialCompleted || completed.Contains(quest) || !Supports(quest))
+		if (IsStoryBook(quest) && !readingStoryBook && StoryBookUnlocked?.Invoke(character.AccountId, character.Id, quest) != true) return false;
+        if (!character.TutorialCompleted || completed.Contains(quest) || !Supports(quest))
 		{
 			return false;
 		}
@@ -968,7 +1031,13 @@ public sealed class PvfQuestChain
 		{
 			return false;
 		}
-		if (MeetsPrerequisites(pvfContentRecord.Sections, completed) && AnswerAllows(character, quest, completed))
+		if (quest == EmberGuide && (NabelQuestFame?.Invoke(character) ?? 0) < EmberFame) return false;
+        if (ConquestGuides.ContainsKey(quest) && Objective(quest) is PvfQuestObjectives.ClearDungeon guide &&
+            GuideThreshold(pvfContentRecord, guide) is uint threshold && (NabelQuestFame?.Invoke(character) ?? 0) < threshold)
+            return false;
+        if (quest is 22947 or 22948 && (NabelQuestFame?.Invoke(character) ?? 0) < Cn110RaidClearQuest.NabelMinimumFame)
+            return false;
+        if (MeetsPrerequisites(quest, completed) && AnswerAllows(character, quest, completed))
 		{
 			return !Collides(quest, completed, active);
 		}
@@ -980,7 +1049,7 @@ public sealed class PvfQuestChain
 		return PastStoryCompletion(character, completed, active, includeCurrentLevel: false);
 	}
 
-	public IReadOnlyList<ushort> PastStoryCompletion(CharacterRecord character, IReadOnlyList<uint> completed, IReadOnlyList<QuestRecord> active, bool includeCurrentLevel)
+	public IReadOnlyList<ushort> PastStoryCompletion(CharacterRecord character, IReadOnlyList<uint> completed, IReadOnlyList<QuestRecord> active, bool includeCurrentLevel, IReadOnlySet<ushort>? sameLevelHistory = null)
 	{
 		if (!character.TutorialCompleted || character.Level <= 1)
 		{
@@ -996,7 +1065,7 @@ public sealed class PvfQuestChain
 					if (num3.HasValue)
 					{
 						int valueOrDefault = num3.GetValueOrDefault();
-						if (valueOrDefault < character.Level || (includeCurrentLevel && valueOrDefault == character.Level))
+						if (valueOrDefault < character.Level || (valueOrDefault == character.Level && (includeCurrentLevel || sameLevelHistory?.Contains(pair.Key) == true)))
 						{
 							return !InvalidTargets(pair.Value.Sections);
 						}
@@ -1014,7 +1083,7 @@ public sealed class PvfQuestChain
 			foreach (ushort num2 in array)
 			{
 				JsonElement sections = quests[num2].Sections;
-				if (MatchesCharacter(character, sections) && MeetsPrerequisites(sections, list) && !Collides(num2, list, active))
+				if (MatchesCharacter(character, sections) && MeetsPrerequisites(num2, list) && !Collides(num2, list, active))
 				{
 					list.Add(num2);
 					list3.Add(num2);
@@ -1086,7 +1155,7 @@ public sealed class PvfQuestChain
 			if (num.HasValue)
 			{
 				int valueOrDefault = num.GetValueOrDefault();
-				if (valueOrDefault <= character.Level && !InvalidTargets(value.Sections) && MatchesCharacter(character, value.Sections) && MeetsPrerequisites(value.Sections, completed))
+				if (valueOrDefault <= character.Level && !InvalidTargets(value.Sections) && MatchesCharacter(character, value.Sections) && MeetsPrerequisites(quest, completed))
 				{
 					return !Collides(quest, completed, active);
 				}
@@ -1098,5 +1167,380 @@ public sealed class PvfQuestChain
 	public ulong[] Available(CharacterRecord character, IReadOnlyList<uint> completed, IReadOnlyList<QuestRecord> active)
 	{
 		return ((IEnumerable<ushort>)_supported.Where((ushort quest) => !active.Any((QuestRecord q) => q.Id == quest) && CanAccept(character, quest, completed, active)).Order()).Select((Func<ushort, ulong>)((ushort quest) => quest)).ToArray();
+	}
+
+	public sealed record QuestAcceptDiagnostics(bool Supported, bool CanAccept, string? BlockReason, ushort[] BlockingCollisions, ushort[] MissingPrerequisites);
+
+	public sealed record QuestCascadePlan(ushort[] Uncomplete, ushort[] Abandon);
+
+	private Dictionary<ushort, List<ushort>>? reverseDependencies;
+
+	private Dictionary<ushort, List<ushort>> GetReverseDependencies()
+	{
+		if (reverseDependencies != null)
+		{
+			return reverseDependencies;
+		}
+		var map = new Dictionary<ushort, List<ushort>>();
+		foreach (KeyValuePair<ushort, PvfContentRecord> pair in quests)
+		{
+			HashSet<ushort> deps = new HashSet<ushort>();
+			if (pair.Value.Sections.TryGetProperty("[pre required quest]", out JsonElement preElem))
+			{
+				foreach (JsonElement item in preElem.EnumerateArray().SelectMany((JsonElement g) => g.EnumerateArray()))
+				{
+					if (item.ValueKind == JsonValueKind.Number && item.TryGetUInt16(out ushort depId) && depId > 0 && depId < ushort.MaxValue)
+					{
+						deps.Add(depId);
+					}
+				}
+			}
+			if (pair.Value.Sections.TryGetProperty("[pre required quest answer]", out JsonElement ansElem))
+			{
+				foreach (JsonElement group in ansElem.EnumerateArray())
+				{
+					if (group.GetArrayLength() >= 1 && group[0].ValueKind == JsonValueKind.Number && group[0].TryGetUInt16(out ushort depId) && depId > 0 && depId < ushort.MaxValue)
+					{
+						deps.Add(depId);
+					}
+				}
+			}
+			foreach (ushort depId in deps)
+			{
+				if (!map.TryGetValue(depId, out List<ushort>? list))
+				{
+					list = new List<ushort>();
+					map[depId] = list;
+				}
+				list.Add(pair.Key);
+			}
+		}
+		reverseDependencies = map;
+		return map;
+	}
+
+	public bool IsAccountScopedQuest(ushort quest)
+	{
+		if (quest == 23146 || IsStoryBook(quest))
+		{
+			return true;
+		}
+		return quests.TryGetValue(quest, out PvfContentRecord? rec) && rec.Sections.TryGetProperty("[synchronization server group account quest]", out JsonElement _);
+	}
+
+	public (ushort[] Collisions, ushort[] Dependents) InspectQuestRelations(ushort quest, IReadOnlySet<uint> completed, IReadOnlySet<ushort> active)
+	{
+		ushort[] blockingCollisions = collisions.TryGetValue(quest, out HashSet<ushort>? collSet)
+			? collSet.Where((ushort c) => c != quest && (completed.Contains(c) || active.Contains(c))).Order().ToArray()
+			: Array.Empty<ushort>();
+
+		Dictionary<ushort, List<ushort>> rev = GetReverseDependencies();
+		ushort[] dependents = rev.TryGetValue(quest, out List<ushort>? depList)
+			? depList.Where((ushort d) => d != quest && (completed.Contains(d) || active.Contains(d))).Distinct().Order().ToArray()
+			: Array.Empty<ushort>();
+		return (blockingCollisions, dependents);
+	}
+
+	public Dictionary<ushort, byte> DefaultQuestionAnswers(IEnumerable<ushort> completedQuests, IReadOnlyDictionary<ushort, byte>? existingAnswers = null)
+	{
+		HashSet<ushort> batch = completedQuests.ToHashSet();
+		Dictionary<ushort, byte> result = new Dictionary<ushort, byte>();
+		foreach (ushort qid in batch)
+		{
+			if (!quests.TryGetValue(qid, out PvfContentRecord? rec) || !rec.Sections.TryGetProperty("[pre required quest answer]", out JsonElement ansElem))
+			{
+				continue;
+			}
+			foreach (JsonElement g in ansElem.EnumerateArray())
+			{
+				if (g.GetArrayLength() == 2 && g[0].TryGetUInt16(out ushort preId) && g[1].TryGetByte(out byte requiredAns) && batch.Contains(preId))
+				{
+					if (existingAnswers == null || !existingAnswers.ContainsKey(preId))
+					{
+						result.TryAdd(preId, requiredAns);
+					}
+				}
+			}
+		}
+		foreach (ushort qid in batch)
+		{
+			if (result.ContainsKey(qid) || (existingAnswers != null && existingAnswers.ContainsKey(qid)))
+			{
+				continue;
+			}
+			if (!quests.TryGetValue(qid, out PvfContentRecord? rec) || !SingleString(rec.Sections, "[type]", out string? qType) || qType != "[question]")
+			{
+				continue;
+			}
+			if (rec.Sections.TryGetProperty("[question info]", out JsonElement qInfo) && qInfo.GetArrayLength() == 1 && qInfo[0].GetArrayLength() >= 4)
+			{
+				int choices = qInfo[0].GetArrayLength() - 2;
+				if (TryCapturedTrainingQuestionAnswer(qid, choices, out byte captured))
+				{
+					result[qid] = captured;
+					continue;
+				}
+			}
+			// Fallback: pick first authored answer referenced by any follower, else 0.
+			byte fallback = 0;
+			if (GetReverseDependencies().TryGetValue(qid, out List<ushort>? followers))
+			{
+				foreach (ushort fId in followers.Order())
+				{
+					if (quests.TryGetValue(fId, out PvfContentRecord? fRec) && fRec.Sections.TryGetProperty("[pre required quest answer]", out JsonElement fAns))
+					{
+						foreach (JsonElement g in fAns.EnumerateArray())
+						{
+							if (g.GetArrayLength() == 2 && g[0].TryGetUInt16(out ushort p) && p == qid && g[1].TryGetByte(out byte a))
+							{
+								fallback = a;
+								goto FoundFallback;
+							}
+						}
+					}
+				}
+			}
+			FoundFallback:
+			result[qid] = fallback;
+		}
+		return result;
+	}
+
+	public Dictionary<ushort, byte> BackfillMissingPreAnswers(IEnumerable<ushort> uncompletedQuests, IReadOnlySet<uint> remainingCompleted, IReadOnlyDictionary<ushort, byte>? existingAnswers)
+	{
+		Dictionary<ushort, byte> backfill = new Dictionary<ushort, byte>();
+		foreach (ushort qid in uncompletedQuests)
+		{
+			if (!quests.TryGetValue(qid, out PvfContentRecord? rec) || !rec.Sections.TryGetProperty("[pre required quest answer]", out JsonElement ansElem))
+			{
+				continue;
+			}
+			foreach (JsonElement g in ansElem.EnumerateArray())
+			{
+				if (g.GetArrayLength() == 2 && g[0].TryGetUInt16(out ushort preId) && g[1].TryGetByte(out byte requiredAns))
+				{
+					if (remainingCompleted.Contains(preId) && (existingAnswers == null || !existingAnswers.ContainsKey(preId)))
+					{
+						backfill.TryAdd(preId, requiredAns);
+					}
+				}
+			}
+		}
+		return backfill;
+	}
+
+	public QuestCascadePlan PlanCascadeUncomplete(IEnumerable<ushort> roots, IReadOnlyCollection<uint> completed, IReadOnlyList<QuestRecord> active)
+	{
+		HashSet<uint> remainingCompleted = completed.ToHashSet();
+		HashSet<ushort> activeIds = active.Select((QuestRecord q) => q.Id).ToHashSet();
+		HashSet<ushort> uncomplete = new HashSet<ushort>();
+		HashSet<ushort> abandon = new HashSet<ushort>();
+		Queue<ushort> queue = new Queue<ushort>();
+
+		foreach (ushort root in roots)
+		{
+			if (remainingCompleted.Remove(root) && uncomplete.Add(root))
+			{
+				queue.Enqueue(root);
+			}
+		}
+
+		Dictionary<ushort, List<ushort>> rev = GetReverseDependencies();
+		while (queue.Count > 0)
+		{
+			ushort current = queue.Dequeue();
+			// 1. Any colliding quest that is currently completed or active blocks re-accepting `current`.
+			if (collisions.TryGetValue(current, out HashSet<ushort>? collSet))
+			{
+				foreach (ushort collId in collSet)
+				{
+					if (collId == current) continue;
+					if (remainingCompleted.Remove(collId) && uncomplete.Add(collId))
+					{
+						queue.Enqueue(collId);
+					}
+					if (activeIds.Remove(collId))
+					{
+						abandon.Add(collId);
+					}
+				}
+			}
+			// 2. Any downstream quest whose prerequisites or pre-answer are no longer met without `current`.
+			if (rev.TryGetValue(current, out List<ushort>? depList))
+			{
+				foreach (ushort depId in depList)
+				{
+					if (depId == current) continue;
+					bool stillCompleted = remainingCompleted.Contains(depId);
+					bool stillActive = activeIds.Contains(depId);
+					if (!stillCompleted && !stillActive) continue;
+
+					bool prereqBroken = !MeetsPrerequisites(depId, remainingCompleted);
+					bool preAnswerBroken = quests.TryGetValue(depId, out PvfContentRecord? depRec)
+						&& depRec.Sections.TryGetProperty("[pre required quest answer]", out JsonElement ansElem)
+						&& !ansElem.EnumerateArray().Any((JsonElement g) => g.GetArrayLength() == 2 && g[0].TryGetUInt16(out ushort p) && remainingCompleted.Contains(p));
+
+					if (prereqBroken || preAnswerBroken)
+					{
+						if (stillCompleted && remainingCompleted.Remove(depId) && uncomplete.Add(depId))
+						{
+							queue.Enqueue(depId);
+						}
+						if (stillActive && activeIds.Remove(depId))
+						{
+							abandon.Add(depId);
+						}
+					}
+				}
+			}
+		}
+		return new QuestCascadePlan(uncomplete.Order().ToArray(), abandon.Order().ToArray());
+	}
+
+	public bool IsHiddenOrNonQuestBook(ushort quest)
+	{
+		return _excluded.TryGetValue(quest, out string? exReason)
+			&& (exReason == "Hidden from the ordinary quest list" || exReason == "Not an ordinary quest-book grade");
+	}
+
+	public QuestAcceptDiagnostics ExplainAcceptBlock(
+		CharacterRecord character,
+		ushort quest,
+		IReadOnlySet<uint> completedSet,
+		IReadOnlySet<ushort> activeSet,
+		IReadOnlyDictionary<ushort, byte>? preloadedAnswers = null,
+		uint? preloadedFame = null,
+		Func<ushort, bool>? storyBookUnlockedOverride = null)
+	{
+		if (!quests.TryGetValue(quest, out PvfContentRecord? record))
+		{
+			return new QuestAcceptDiagnostics(false, false, "任务不在当前 PVF 目录中", Array.Empty<ushort>(), Array.Empty<ushort>());
+		}
+		bool supported = Supports(quest);
+		if (!supported)
+		{
+			string detail;
+			if (_excluded.TryGetValue(quest, out string? exReason) && !string.IsNullOrWhiteSpace(exReason))
+			{
+				detail = exReason switch
+				{
+					"Hidden from the ordinary quest list" => "PVF 标记为隐藏或历史活动任务，游戏普通任务栏不展示",
+					"Not an ordinary quest-book grade" => "属于称号簿、地下城与生活等独立系统分类，非普通任务栏接取",
+					_ => $"服务端暂未实现该任务目标（{exReason}），取消后无法在游戏内重新接取",
+				};
+			}
+			else
+			{
+				detail = "服务端暂未实现该任务目标，取消后无法在游戏内重新接取";
+			}
+			return new QuestAcceptDiagnostics(false, false, detail, Array.Empty<ushort>(), Array.Empty<ushort>());
+		}
+		if (!character.TutorialCompleted)
+		{
+			return new QuestAcceptDiagnostics(true, false, "需先完成序章/赛丽亚房间教程", Array.Empty<ushort>(), Array.Empty<ushort>());
+		}
+		if (character.Level < 2)
+		{
+			return new QuestAcceptDiagnostics(true, false, "角色等级需 ≥ 2 才能接取任务", Array.Empty<ushort>(), Array.Empty<ushort>());
+		}
+		if (IsStoryBook(quest))
+		{
+			bool unlocked = storyBookUnlockedOverride != null
+				? storyBookUnlockedOverride(quest)
+				: StoryBookUnlocked?.Invoke(character.AccountId, character.Id, quest) == true;
+			if (!unlocked)
+			{
+				return new QuestAcceptDiagnostics(true, false, "需先在游戏内使用对应故事簿道具解锁", Array.Empty<ushort>(), Array.Empty<ushort>());
+			}
+		}
+		if (SingleString(record.Sections, "[grade]", out string? gradeVal) && gradeVal == "[arad odyssey]")
+		{
+			if (!character.IsOdyssey || Odyssey == null)
+			{
+				return new QuestAcceptDiagnostics(true, false, "仅限阿拉德探险模式未毕业角色接取", Array.Empty<ushort>(), Array.Empty<ushort>());
+			}
+		}
+		else if (Odyssey != null && !Odyssey.CanAccept(character, quest) && !OdysseyBranchChoices(character.Level, character.Job).Contains(quest))
+		{
+			return new QuestAcceptDiagnostics(true, false, "阿拉德探险阶段角色无法接取该普通任务", Array.Empty<ushort>(), Array.Empty<ushort>());
+		}
+		if (!MatchesCharacter(character, record.Sections))
+		{
+			return new QuestAcceptDiagnostics(true, false, "当前角色职业、转职或觉醒阶段与任务要求不匹配", Array.Empty<ushort>(), Array.Empty<ushort>());
+		}
+		if (record.Sections.TryGetProperty("[level]", out JsonElement levelElem) && levelElem.GetArrayLength() > 0 && levelElem[0].GetArrayLength() >= 2)
+		{
+			int minLv = levelElem[0][0].GetInt32();
+			int maxLv = levelElem[0][1].GetInt32();
+			if (character.Level < minLv || character.Level > maxLv)
+			{
+				return new QuestAcceptDiagnostics(true, false, $"角色等级需在 Lv.{minLv}–{maxLv} 区间（当前 Lv.{character.Level}）", Array.Empty<ushort>(), Array.Empty<ushort>());
+			}
+		}
+		uint fame = preloadedFame ?? NabelQuestFame?.Invoke(character) ?? 0u;
+		if (quest == EmberGuide && fame < EmberFame)
+		{
+			return new QuestAcceptDiagnostics(true, false, $"名望不足（需要 {EmberFame}，当前 {fame}）", Array.Empty<ushort>(), Array.Empty<ushort>());
+		}
+		if (ConquestGuides.ContainsKey(quest) && Objective(quest) is PvfQuestObjectives.ClearDungeon guide && GuideThreshold(record, guide) is uint threshold && fame < threshold)
+		{
+			return new QuestAcceptDiagnostics(true, false, $"名望不足（需要 {threshold}，当前 {fame}）", Array.Empty<ushort>(), Array.Empty<ushort>());
+		}
+		if (quest is 22947 or 22948 && fame < Cn110RaidClearQuest.NabelMinimumFame)
+		{
+			return new QuestAcceptDiagnostics(true, false, $"名望不足（需要 {Cn110RaidClearQuest.NabelMinimumFame}，当前 {fame}）", Array.Empty<ushort>(), Array.Empty<ushort>());
+		}
+
+		if (!MeetsPrerequisites(quest, completedSet))
+		{
+			var groups = prerequisiteGroups.GetValueOrDefault(quest) ?? Array.Empty<uint[]>();
+			ushort[] missing = groups.Length > 0
+				? groups[0].Where((uint id) => id <= ushort.MaxValue && !completedSet.Contains(id)).Select((uint id) => (ushort)id).ToArray()
+				: Array.Empty<ushort>();
+			string hint = missing.Length > 0
+				? "前置任务未完成：" + string.Join("、", missing.Take(5).Select((ushort m) => $"#{m}"))
+				: "前置任务未完成";
+			return new QuestAcceptDiagnostics(true, false, hint, Array.Empty<ushort>(), missing);
+		}
+
+		if (record.Sections.TryGetProperty("[pre required quest answer]", out JsonElement preAnsElem))
+		{
+			IReadOnlyDictionary<ushort, byte>? answers = preloadedAnswers ?? AnswerSource?.Invoke(character.AccountId, character.Id);
+			bool answerOk = answers != null && preAnsElem.EnumerateArray().Any((JsonElement g) =>
+				g.GetArrayLength() == 2 && g[0].TryGetUInt16(out ushort preQ) && g[1].TryGetByte(out byte reqA)
+				&& completedSet.Contains(preQ) && answers.TryGetValue(preQ, out byte actualA) && actualA == reqA);
+			if (!answerOk)
+			{
+				List<string> expected = new List<string>();
+				foreach (JsonElement g in preAnsElem.EnumerateArray())
+				{
+					if (g.GetArrayLength() == 2 && g[0].TryGetUInt16(out ushort preQ) && g[1].TryGetByte(out byte reqA))
+					{
+						if (!completedSet.Contains(preQ))
+							expected.Add($"#{preQ}(未完成)");
+						else if (answers == null || !answers.TryGetValue(preQ, out byte actualA))
+							expected.Add($"#{preQ}(缺少问答记录)");
+						else
+							expected.Add($"#{preQ}(已选分支{actualA}，需分支{reqA})");
+					}
+				}
+				string ansHint = expected.Count > 0
+					? "前置问答分支未满足：" + string.Join(" / ", expected.Take(3))
+					: "前置问答分支未满足";
+				return new QuestAcceptDiagnostics(true, false, ansHint, Array.Empty<ushort>(), Array.Empty<ushort>());
+			}
+		}
+
+		if (collisions.TryGetValue(quest, out HashSet<ushort>? collSet))
+		{
+			ushort[] blocking = collSet.Where((ushort c) => c != quest && (completedSet.Contains(c) || activeSet.Contains(c))).Order().ToArray();
+			if (blocking.Length > 0)
+			{
+				string collHint = "与互斥任务冲突：" + string.Join("、", blocking.Take(5).Select((ushort b) => $"#{b}"));
+				return new QuestAcceptDiagnostics(true, false, collHint, blocking, Array.Empty<ushort>());
+			}
+		}
+
+		return new QuestAcceptDiagnostics(true, true, null, Array.Empty<ushort>(), Array.Empty<ushort>());
 	}
 }

@@ -1,5 +1,6 @@
 using System;
 using System.Buffers.Binary;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using DNF115CN.Game.Diagnostics;
@@ -55,7 +56,16 @@ public sealed class Cn115AbandonQuestHandler(ICharacterStore characters, Cn115Pr
 			return;
 		}
 		PvfQuestChain? chain = progression.Chain;
-		if (chain == null || !chain.CanAbandon(quest) || !progression.Store.AbandonQuest(valueOrDefault, valueOrDefault2, quest))
+		if (chain == null || !chain.CanAbandon(quest))
+		{
+			return;
+		}
+		ushort sequence = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
+		QuestWireMutationR135? mutation = progression.Store is SqliteCharacterStore sqlite
+			? sqlite.AbandonQuestR135(valueOrDefault, valueOrDefault2, quest, sequence, SHA256.HashData(array))
+			: (progression.Store.AbandonQuest(valueOrDefault, valueOrDefault2, quest)
+				? new QuestWireMutationR135(true, false, 0) : null);
+		if (mutation?.Success != true)
 		{
 			return;
 		}
@@ -89,6 +99,6 @@ public sealed class Cn115AbandonQuestHandler(ICharacterStore characters, Cn115Pr
 		};
 		BinaryPrimitives.WriteUInt16LittleEndian(array2.AsSpan(1), quest);
 		await connection.Sink.SendAsync(GamePacketCn115.Seal(1, 32, Cn115PacketCipher.Transform(cn115KeyMaterial, 32, array2, encrypt: true)), "CN115 persisted quest abandonment", ct);
-		log.Write(ProtocolLogLevel.Info, "QUEST", $"Abandoned active quest={quest}; no completion or reward", connection.ConnectionId);
+		log.Write(ProtocolLogLevel.Info, "QUEST", mutation.Replay ? $"Replayed abandonment quest={quest}" : $"Abandoned active quest={quest}; no completion or reward", connection.ConnectionId);
 	}
 }

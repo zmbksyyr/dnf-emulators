@@ -103,6 +103,12 @@ public sealed class Cn115GmConsole(SqliteGmConsoleStore console, SqliteInventory
 		return new GmCategoryView(categories, new _003C_003Ez__ReadOnlyList<GmRarityOption>(list), index.Jobs(), index.Total, index.ResolvedNames);
 	}
 
+	public GmBrowseRow? Find(uint item)
+	{
+		ItemIndexRow? row = index?.Find(item);
+		return row != null ? Project(row) : null;
+	}
+
 	public GmBrowsePage Browse(ItemIndexFilter filter, int limit, int offset)
 	{
 		if (index == null)

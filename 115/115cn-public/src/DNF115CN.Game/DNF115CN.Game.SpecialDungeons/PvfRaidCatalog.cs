@@ -178,7 +178,7 @@ public sealed class PvfRaidCatalog
 				Coins = DungeonInteger(id, "coin limit", int.MaxValue)
 			},
 		Ozma = (IsOzma ? (from t in read("contents/2021/ozma_raid/etc/clientozmascript.cos")
-			select new { t.Kind, t.Bits, t.Text }).ToArray() : Enumerable.Empty<PvfToken>().Select(t => new { t.Kind, t.Bits, t.Text }).ToArray()),
+			select (object)new { t.Kind, t.Bits, t.Text }).ToArray() : Array.Empty<object>()),
 		Engravings = SanityEngravings,
 		OzmaBossMaps = OzmaBossMaps,
 		OzmaSoloExits = from p in OzmaSoloThresholds

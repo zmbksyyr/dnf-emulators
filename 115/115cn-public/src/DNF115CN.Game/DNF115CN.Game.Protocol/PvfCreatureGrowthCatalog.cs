@@ -69,7 +69,12 @@ public sealed class PvfCreatureGrowthCatalog
 		}
 		try
 		{
-			return Read(item);
+			Rule? rule = Read(item);
+			if ((object?)rule == null)
+			{
+				unavailable.TryAdd(item, "not a creature");
+			}
+			return rule;
 		}
 		catch (Exception ex) when ((ex is InvalidDataException || ex is KeyNotFoundException || ex is InvalidOperationException || ex is FileNotFoundException) ? true : false)
 		{
@@ -99,7 +104,7 @@ public sealed class PvfCreatureGrowthCatalog
 		{
 			throw new InvalidDataException("Invalid species growth limits");
 		}
-		string text = strings.Expand(s.GetProperty("[name]")[0][0].GetString());
+		string text = Cn110ItemBulk.CreatureName(strings.Expand(s.GetProperty("[name]")[0][0].GetString()), pvfContentRecord.Sections, strings.Expand);
 		Encoding encoding = CodePagesEncodingProvider.Instance.GetEncoding(936);
 		while (encoding.GetByteCount(text) >= 30)
 		{

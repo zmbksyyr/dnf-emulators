@@ -37,19 +37,19 @@ public sealed class Cn115WatcherPreparation(WatcherRunStore runs, SqliteSpecialD
 
 	private readonly Dictionary<string, SpecialDungeonOwner> active = new Dictionary<string, SpecialDungeonOwner>();
 
-	public TimeProvider Clock { get; init; } = TimeProvider.System;
+	public TimeProvider Clock { get; set; } = TimeProvider.System;
 
-	public SemaphoreSlim? OperationGate { get; init; }
+	public SemaphoreSlim? OperationGate { get; set; }
 
-	public Func<int, uint, int?>? ChooseIntruder { get; init; }
+	public Func<int, uint, int?>? ChooseIntruder { get; set; }
 
-	public Cn115WatcherRandomPolicy LocalRandom { get; init; } = new Cn115WatcherRandomPolicy();
+	public Cn115WatcherRandomPolicy LocalRandom { get; set; } = new Cn115WatcherRandomPolicy();
 
-	public Cn115GmDropRules? GmDrops { get; init; }
+	public Cn115GmDropRules? GmDrops { get; set; }
 
-	public Cn115WatcherRewards? Rewards { get; init; }
+	public Cn115WatcherRewards? Rewards { get; set; }
 
-	public Func<WatcherRun, QuestAdventureProfile, byte[], byte[][]>? RollGround { get; init; }
+	public Func<WatcherRun, QuestAdventureProfile, byte[], byte[][]>? RollGround { get; set; }
 
 	public async Task<bool> GmMoveRoomAsync(GameConnectionState c, GmRoomTarget target, CancellationToken ct)
 	{
@@ -106,6 +106,7 @@ public sealed class Cn115WatcherPreparation(WatcherRunStore runs, SqliteSpecialD
 			case 70:
 			case 71:
 			case 72:
+			case 1426:
 				flag2 = true;
 				break;
 			default:
@@ -143,26 +144,26 @@ public sealed class Cn115WatcherPreparation(WatcherRunStore runs, SqliteSpecialD
 				{
 					if ((object)savedSpecialDungeon != null)
 					{
-						WatcherRun? watcherRun = runs.Find(owner, savedSpecialDungeon.RunId, Clock.GetUtcNow());
+						WatcherRun watcherRun = runs.Find(owner, savedSpecialDungeon.RunId, Clock.GetUtcNow());
 						if (watcherRun == null || watcherRun.State != WatcherRun.RunState.Ready)
 						{
-							goto IL_0523;
+							goto IL_05e4;
 						}
 					}
 					await Enter(c, (int)valueOrDefault.Dungeon, frame, ct);
 					return true;
 				}
 			}
-			goto IL_0523;
-			IL_107f:
+			goto IL_05e4;
+			IL_0539:
 			WatcherBattle battle;
 			WatcherRun run;
 			if (opcode == 45 && body.Length == 128)
 			{
 				await Move(c, run, battle, frame, body, ct);
 			}
-			goto end_IL_0183;
-			IL_0523:
+			goto end_IL_0194;
+			IL_05e4:
 			if (savedSpecialDungeon?.Content != "watcher")
 			{
 				return true;
@@ -194,8 +195,13 @@ public sealed class Cn115WatcherPreparation(WatcherRunStore runs, SqliteSpecialD
 			{
 				return true;
 			}
-			if ((opcode == 42 && frame.Length == 13) || (opcode == 72 && run.State == WatcherRun.RunState.Cleared && body.Length == 16 && body[0] == 1 && body[1] <= 2 && body[2] == 1 && ((ReadOnlySpan<byte>)body.AsSpan(3)).IndexOfAnyExcept((byte)0) < 0))
+			bool flag5 = opcode == 72 && run.State == WatcherRun.RunState.Cleared && body.Length == 16 && body[0] == 1 && body[1] <= 2 && body[2] <= 1 && ((ReadOnlySpan<byte>)body.AsSpan(3)).IndexOfAnyExcept((byte)0) < 0;
+			if ((opcode == 42 && frame.Length == 13) | flag5)
 			{
+				if (flag5 && !Cn110AdvancedResultExitGuardR216.CanExit(c, owner.Account, owner.Character, c.ConnectionId, id, run.Attempt, battle.RewardSent))
+				{
+					return true;
+				}
 				if (run.State == WatcherRun.RunState.Cleared && !Claim(run))
 				{
 					return true;
@@ -241,7 +247,7 @@ public sealed class Cn115WatcherPreparation(WatcherRunStore runs, SqliteSpecialD
 			}
 			if (run.State == WatcherRun.RunState.Cleared && battle.ClearSent)
 			{
-				if (opcode == 46 && body.Length == 64)
+				if (opcode == 46 && Cn110SettlementRequest.HasSupportedBodyLength(body.Length))
 				{
 					await adventure.CardsWatcherAsync(battle, run, ct);
 				}
@@ -252,8 +258,9 @@ public sealed class Cn115WatcherPreparation(WatcherRunStore runs, SqliteSpecialD
 				else if (run.Variant.RewardCard && battle.RewardSent && opcode == 70 && body.Length == 0)
 				{
 					await Send(c, 1, 70, DungeonCardSelectionCn115.Layout(new _003C_003Ez__ReadOnlySingleElementList<byte>(0)), ct);
+					await adventure.SendSettlementCardsClosed261Async(c, state.Profile.Id, ct);
 				}
-				else if (run.Variant.RewardCard && battle.RewardSent && opcode == 71 && DungeonCardSelectionCn115.FreeRequest(body) == 0 && Claim(run))
+				else if (run.Variant.RewardCard && battle.RewardSent && ((opcode == 71 && DungeonCardSelectionCn115.FreeRequest(body) == 0) || (opcode == 1426 && body.Length == 0)) && Claim(run))
 				{
 					await inventory.SendBagsAsync(c, characters.Find(owner.Account, owner.Character), ct);
 					await Send(c, 1, 71, DungeonCardSelectionCn115.Selection(new _003C_003Ez__ReadOnlySingleElementList<DungeonCardSelectionCn115.Member>(new DungeonCardSelectionCn115.Member(0, FreeClaimed: true, PaidClaimed: false, run.Dead, Array.Empty<DungeonCardSelectionCn115.Item>()))), ct);
@@ -266,17 +273,17 @@ public sealed class Cn115WatcherPreparation(WatcherRunStore runs, SqliteSpecialD
 			}
 			if (opcode != 39)
 			{
-				goto IL_107f;
+				goto IL_0539;
 			}
 			int num = body.Length;
 			if (num < 88 || num > 512 || body.Length % 8 != 0)
 			{
-				goto IL_107f;
+				goto IL_0539;
 			}
 			await MonsterDied(c, run, battle, BinaryPrimitives.ReadUInt16LittleEndian(body), ct);
-			end_IL_0183:;
+			end_IL_0194:;
 		}
-		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
+		catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? 1 : 0) != 0)
 		{
 			log.Write(ProtocolLogLevel.Warn, "WATCHER", $"C{opcode} rejected: {ex.Message}", c.ConnectionId);
 		}
@@ -321,7 +328,7 @@ public sealed class Cn115WatcherPreparation(WatcherRunStore runs, SqliteSpecialD
 						num += readOnlySpan.Length;
 						ReadOnlySpan<byte[]> readOnlySpan2 = new ReadOnlySpan<byte[]>(array3);
 						readOnlySpan2.CopyTo(new Span<byte[]>(array4).Slice(num, readOnlySpan2.Length));
-						_ = num + readOnlySpan2.Length;
+						_ = readOnlySpan2.Length;
 						array = array4;
 					}
 				}
@@ -396,6 +403,7 @@ public sealed class Cn115WatcherPreparation(WatcherRunStore runs, SqliteSpecialD
 			return;
 		}
 		await adventure.SendTotalWarPickup(c, specialDungeonCommitResult.Response, ct);
+		await inventory.AfterGroundPickupAsync(c, player, groundPickup, ct);
 		await inventory.SendBagsAsync(c, player, ct);
 		battle.QuestsPending = true;
 		await Advance(c, battle.RunId, ct);
@@ -432,30 +440,30 @@ public sealed class Cn115WatcherPreparation(WatcherRunStore runs, SqliteSpecialD
 		switch (num)
 		{
 		case -1:
-			if (num2 != 0)
+			if (num2 == 0)
 			{
-				goto default;
+				entryDirection = 0;
+				break;
 			}
-			entryDirection = 0;
-			break;
+			goto default;
 		case 1:
-			if (num2 != 0)
+			if (num2 == 0)
 			{
-				goto default;
+				entryDirection = 1;
+				break;
 			}
-			entryDirection = (byte)1;
-			break;
+			goto default;
 		case 0:
 			if (num2 != -1)
 			{
-				if (num2 != 1)
+				if (num2 == 1)
 				{
-					goto default;
+					entryDirection = 3;
+					break;
 				}
-				entryDirection = (byte)3;
-				break;
+				goto default;
 			}
-			entryDirection = (byte)2;
+			entryDirection = 2;
 			break;
 		default:
 			entryDirection = null;
@@ -519,8 +527,7 @@ public sealed class Cn115WatcherPreparation(WatcherRunStore runs, SqliteSpecialD
 	private static Task Send(GameConnectionState c, byte category, ushort opcode, byte[] body, CancellationToken ct)
 	{
 		int num = opcode % 14;
-		bool flag = (((uint)(num - 2) <= 2u || num == 9 || num == 12) ? true : false);
-		int num2 = (flag ? 16 : 8);
+		int num2 = (((uint)(num - 2) <= 2u || num == 9 || num == 12) ? 16 : 8);
 		byte[] array = new byte[(body.Length + num2 - 1) / num2 * num2];
 		body.CopyTo(array, 0);
 		return c.Sink.SendAsync(GamePacketCn115.Seal(category, opcode, Cn115PacketCipher.Transform(c.Cn115KeyMaterial, opcode, array, encrypt: true)), "CN115 Watcher", ct);
@@ -602,7 +609,7 @@ public sealed class Cn115WatcherPreparation(WatcherRunStore runs, SqliteSpecialD
 
 	private void StartTimer()
 	{
-		if (OperationGate != null && timer == null)
+		if (OperationGate != null && timer == null && !stopping.IsCancellationRequested)
 		{
 			timer = Tick();
 		}
@@ -616,41 +623,58 @@ public sealed class Cn115WatcherPreparation(WatcherRunStore runs, SqliteSpecialD
 		{
 			while (await ticks.WaitForNextTickAsync(stopping.Token))
 			{
-				await OperationGate.WaitAsync(stopping.Token);
 				try
 				{
-					ExpireDisconnected();
-					GameConnectionState[] array = battles.Values.Select((WatcherBattle b) => b.Connection).Concat(pending.Values.Select(((SpecialDungeonOwner Owner, GameConnectionState Connection) p) => p.Connection)).Distinct()
-						.ToArray();
-					foreach (GameConnectionState c in array)
+					await OperationGate.WaitAsync(stopping.Token);
+					try
 					{
-						try
+						ExpireDisconnected();
+						GameConnectionState[] array = battles.Values.Select((WatcherBattle b) => b.Connection).Concat(pending.Values.Select(((SpecialDungeonOwner Owner, GameConnectionState Connection) p) => p.Connection)).Distinct()
+							.ToArray();
+						GameConnectionState[] array2 = array;
+						foreach (GameConnectionState c in array2)
 						{
-							await ReconcileAsync(c, stopping.Token);
-						}
-						catch (Exception ex) when (!(ex is OperationCanceledException))
-						{
-							Warn(c, ex);
+							try
+							{
+								await ReconcileAsync(c, stopping.Token);
+							}
+							catch (Exception ex) when (!(ex is OperationCanceledException && stopping.IsCancellationRequested))
+							{
+								Warn(c, ex);
+							}
 						}
 					}
+					finally
+					{
+						OperationGate.Release();
+					}
 				}
-				finally
+				catch (Exception ex) when (!(ex is OperationCanceledException && stopping.IsCancellationRequested))
 				{
-					OperationGate.Release();
+					log.Write(ProtocolLogLevel.Error, "WATCHER", "Tick loop exception: " + ex);
 				}
 			}
 		}
 		catch (OperationCanceledException) when (stopping.IsCancellationRequested)
 		{
 		}
+		catch (Exception ex)
+		{
+			log.Write(ProtocolLogLevel.Error, "WATCHER", "Tick loop terminated unexpectedly: " + ex);
+		}
+		finally
+		{
+			timer = null;
+		}
 	}
 
 	public async ValueTask DisposeAsync()
 	{
 		await stopping.CancelAsync();
-		if (timer != null)
+		Task? loop = timer;
+		if (loop != null)
 		{
-			await timer;
+			await loop;
 		}
 		stopping.Dispose();
 	}
@@ -754,7 +778,7 @@ public sealed class Cn115WatcherPreparation(WatcherRunStore runs, SqliteSpecialD
 			}
 			else
 			{
-				if (watcherRun.State == WatcherRun.RunState.Cleared)
+				if (watcherRun.State == WatcherRun.RunState.Cleared && !watcherRun.Claimed)
 				{
 					continue;
 				}
@@ -775,7 +799,12 @@ public sealed class Cn115WatcherPreparation(WatcherRunStore runs, SqliteSpecialD
 		}
 	}
 
-	public async Task ReconcileAsync(GameConnectionState c, CancellationToken ct)
+	public Task ReconcileAsync(GameConnectionState c, CancellationToken ct)
+	{
+		return ReconcileAsync(c, ct, null);
+	}
+
+	public async Task ReconcileAsync(GameConnectionState c, CancellationToken ct, ActiveSpecialDungeonLookup? activeRuns)
 	{
 		KeyValuePair<string, (SpecialDungeonOwner, GameConnectionState)>[] array = pending.Where((KeyValuePair<string, (SpecialDungeonOwner Owner, GameConnectionState Connection)> p) => p.Value.Connection == c).ToArray();
 		for (int num = 0; num < array.Length; num++)
@@ -787,7 +816,8 @@ public sealed class Cn115WatcherPreparation(WatcherRunStore runs, SqliteSpecialD
 			}
 		}
 		WatcherBattle[] array2 = battles.Values.Where((WatcherBattle b) => b.Connection == c).ToArray();
-		foreach (WatcherBattle battle in array2)
+		WatcherBattle[] array3 = array2;
+		foreach (WatcherBattle battle in array3)
 		{
 			if (Live(c) && Owner(c) == battle.Owner)
 			{
@@ -805,8 +835,8 @@ public sealed class Cn115WatcherPreparation(WatcherRunStore runs, SqliteSpecialD
 				{
 					c.QuestAdventure = null;
 				}
-				(string, int, int, int)[] array3 = pendingLoot.Keys.Where(((string Run, int Room, int Layer, int Slot) k) => k.Run == battle.RunId).ToArray();
-				foreach ((string, int, int, int) key in array3)
+				(string, int, int, int)[] array4 = pendingLoot.Keys.Where(((string Run, int Room, int Layer, int Slot) k) => k.Run == battle.RunId).ToArray();
+				foreach ((string, int, int, int) key in array4)
 				{
 					pendingLoot.Remove(key);
 				}
@@ -818,18 +848,18 @@ public sealed class Cn115WatcherPreparation(WatcherRunStore runs, SqliteSpecialD
 			return;
 		}
 		SpecialDungeonOwner owner = Owner(c);
-		SavedSpecialDungeon savedSpecialDungeon = counters.Find(owner.Account, owner.Character);
-		if (savedSpecialDungeon?.Content != "watcher")
+		ActiveSpecialDungeon activeSpecialDungeon = counters.FindActive(owner.Account, owner.Character, activeRuns);
+		if (activeSpecialDungeon?.Content != "watcher")
 		{
 			return;
 		}
 		DateTimeOffset now = Clock.GetUtcNow();
-		WatcherRun watcherRun2 = runs.Find(owner, savedSpecialDungeon.RunId, now);
-		if (watcherRun2.Closed || watcherRun2.Server != c.Cn115ServerNo || watcherRun2.Channel != c.Cn115ChannelNo || (c.QuestAdventure != null && c.QuestAdventure.Watcher?.RunId != savedSpecialDungeon.RunId))
+		WatcherRun watcherRun2 = runs.Find(owner, activeSpecialDungeon.RunId, now);
+		if (watcherRun2.Closed || watcherRun2.Server != c.Cn115ServerNo || watcherRun2.Channel != c.Cn115ChannelNo || (c.QuestAdventure != null && c.QuestAdventure.Watcher?.RunId != activeSpecialDungeon.RunId))
 		{
 			return;
 		}
-		active[savedSpecialDungeon.RunId] = owner;
+		active[activeSpecialDungeon.RunId] = owner;
 		if (!watcherRun2.Owns(new WatcherRun.Character(owner.Account, owner.Character), c.ConnectionId))
 		{
 			if (watcherRun2.Connection != 0L)
@@ -837,7 +867,7 @@ public sealed class Cn115WatcherPreparation(WatcherRunStore runs, SqliteSpecialD
 				return;
 			}
 			string text3 = $"reconnect:{process}:{c.ConnectionId}:{watcherRun2.Attempt}:{watcherRun2.DisconnectedAt?.UtcTicks}";
-			if ((object)runs.Execute(owner, savedSpecialDungeon.RunId, text3, Encoding.UTF8.GetBytes(text3), now, (WatcherRun r) =>
+			if ((object)runs.Execute(owner, activeSpecialDungeon.RunId, text3, Encoding.UTF8.GetBytes(text3), now, (WatcherRun r) =>
 			{
 				if (!r.Reconnect(new WatcherRun.Character(owner.Account, owner.Character), c.ConnectionId, now))
 				{
@@ -848,12 +878,12 @@ public sealed class Cn115WatcherPreparation(WatcherRunStore runs, SqliteSpecialD
 			{
 				return;
 			}
-			watcherRun2 = Owned(c, savedSpecialDungeon.RunId);
+			watcherRun2 = Owned(c, activeSpecialDungeon.RunId);
 		}
 		if (watcherRun2.State == WatcherRun.RunState.Suspended)
 		{
 			string text4 = $"resume:{watcherRun2.Attempt}:{c.ConnectionId}";
-			if ((object)runs.Execute(owner, savedSpecialDungeon.RunId, text4, Encoding.UTF8.GetBytes(text4), now, (WatcherRun r) =>
+			if ((object)runs.Execute(owner, activeSpecialDungeon.RunId, text4, Encoding.UTF8.GetBytes(text4), now, (WatcherRun r) =>
 			{
 				if (!r.Resume(c.ConnectionId))
 				{
@@ -866,7 +896,7 @@ public sealed class Cn115WatcherPreparation(WatcherRunStore runs, SqliteSpecialD
 			}
 		}
 		StartTimer();
-		await Advance(c, savedSpecialDungeon.RunId, ct);
+		await Advance(c, activeSpecialDungeon.RunId, ct);
 	}
 
 	private bool Disconnect(SpecialDungeonOwner owner, string id, long connection)
@@ -942,8 +972,7 @@ public sealed class Cn115WatcherPreparation(WatcherRunStore runs, SqliteSpecialD
 		SpecialDungeonOwner owner = Owner(run);
 		active[id] = owner;
 		WatcherRun.RunState state = run.State;
-		bool flag = ((state == WatcherRun.RunState.Fighting || state == WatcherRun.RunState.Cleared) ? true : false);
-		if (!flag || !FreezeGold(run))
+		if ((state != WatcherRun.RunState.Fighting && state != WatcherRun.RunState.Cleared) || 1 == 0 || !FreezeGold(run))
 		{
 			return;
 		}

@@ -90,13 +90,7 @@ public sealed class PvfLegacyHellRewards
 		return list.ToArray();
 		long[][] Pool(int r)
 		{
-			return (from e in equipment
-				where e[2] == r && e[1] >= Math.Max(1, profile.BasisLevel - window[1]) && e[1] <= profile.BasisLevel + window[2] && e[3] > 0
-				select new long[2]
-				{
-					e[0],
-					e[3]
-				}).ToArray();
+			return Cn110LegacyHellRules.EquipmentPool(equipment, r, profile.BasisLevel, window[1], window[2]);
 		}
 	}
 }

@@ -6,7 +6,7 @@ using System.Text.Json;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class PvfEquipment115
+public sealed partial class PvfEquipment115
 {
 	public sealed record SetPoint(int Set, int Points);
 
@@ -22,7 +22,7 @@ public sealed class PvfEquipment115
 	{
 		using Stream stream = PvfAuditFixtures.Open("equipment-115.json");
 		return new PvfEquipment115(stream);
-	});
+	}, System.Threading.LazyThreadSafetyMode.PublicationOnly);
 
 	public static PvfEquipment115 Default
 	{
@@ -128,7 +128,7 @@ public sealed class PvfEquipment115
 				uint[] subArray = Numbers(node)[1..];
 				uint[] rates = Numbers(Child(item2, "rates"));
 				int num3 = Enumerable.Range(0, rates.Length / 2).Single((int num4) => rates[num4 * 2] == awakening);
-				return new AwakeningQuote(@int, checked((int)rates[num3 * 2 + 1]), Cost(subArray, awakening), Cost(Numbers(Child(item2, "refund materials")), awakening), array2);
+				return new AwakeningQuote(@int, checked((int)rates[num3 * 2 + 1]), Cost(subArray, awakening, allowShortTerminalRow: array2.Length == 0 && awakening == @int), Cost(Numbers(Child(item2, "refund materials")), awakening), array2);
 			}
 		}
 		return null;
@@ -136,16 +136,32 @@ public sealed class PvfEquipment115
 		{
 			return jsonElement.GetProperty("children").EnumerateArray().Single((JsonElement n) => n.GetProperty("name").GetString() == name);
 		}
-		static Material[] Cost(uint[] numbers, int wanted)
+		static Material[] Cost(uint[] numbers, int wanted, bool allowShortTerminalRow = false)
 		{
 			int num4 = 0;
 			while (num4 < numbers.Length)
 			{
 				uint num5 = numbers[num4++];
-				int num6 = checked((int)numbers[num4++]);
-				if (num6 > (numbers.Length - num4) / 2)
+				if (num4 >= numbers.Length)
 				{
 					throw new InvalidDataException("Invalid awakening materials");
+				}
+				int num6 = checked((int)numbers[num4++]);
+				int remaining = numbers.Length - num4;
+				int availablePairs = remaining / 2;
+				if (num6 < 0 || num6 > availablePairs)
+				{
+					// Real PVF Block #21 ([115, "epic", 5]) declares 3 pairs on the non-upgradable L3 row
+					// while only supplying 2 complete pairs (4 trailing values). Allow graceful parsing of
+					// that terminal row without weakening validation on upgradable or odd/corrupted tables.
+					if (allowShortTerminalRow && num5 == wanted && num6 > 0 && availablePairs > 0 && remaining % 2 == 0)
+					{
+						num6 = availablePairs;
+					}
+					else
+					{
+						throw new InvalidDataException("Invalid awakening materials");
+					}
 				}
 				Material[] array3 = new Material[num6];
 				for (int j = 0; j < num6; j++)

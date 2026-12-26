@@ -45,9 +45,9 @@ public sealed class Cn115DazzlementPreparation(DazzlementRunStore runs, SqliteSp
 
 	private int disconnectSeconds => options.DisconnectSeconds;
 
-	public TimeProvider Clock { get; init; } = TimeProvider.System;
+	public TimeProvider Clock { get; set; } = TimeProvider.System;
 
-	public SemaphoreSlim? OperationGate { get; init; }
+	public SemaphoreSlim? OperationGate { get; set; }
 
 	public async Task<bool> HandleBattleRequestAsync(GameConnectionState c, ushort opcode, ReadOnlyMemory<byte> frame, CancellationToken ct)
 	{
@@ -71,6 +71,7 @@ public sealed class Cn115DazzlementPreparation(DazzlementRunStore runs, SqliteSp
 			case 70:
 			case 71:
 			case 72:
+			case 1426:
 			case 1584:
 				flag2 = true;
 				break;
@@ -129,23 +130,91 @@ public sealed class Cn115DazzlementPreparation(DazzlementRunStore runs, SqliteSp
 				{
 					if ((object)saved != null)
 					{
-						DazzlementRun? dazzlementRun = runs.Find(owner, saved.RunId, Clock.GetUtcNow());
+						DazzlementRun dazzlementRun = runs.Find(owner, saved.RunId, Clock.GetUtcNow());
 						if (dazzlementRun == null || dazzlementRun.State != DazzlementRun.RunState.Ready)
 						{
-							goto IL_063b;
+							goto IL_0653;
 						}
 					}
 					await Enter(c, checked((int)valueOrDefault2.Dungeon), frame, ct);
 					return true;
 				}
 			}
-			goto IL_063b;
-			IL_063b:
+			goto IL_0653;
+			IL_1040:
+			string id;
+			QuestAdventureState state;
+			DazzlementBattle battle;
+			int num2;
+			if (opcode == 45 && body.Length == 128)
+			{
+				string key = $"move:{process}:{c.ConnectionId}:{BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11))}";
+				if ((object)counters.FindReceipt(owner.Account, owner.Character, id, key, body) != null)
+				{
+					return true;
+				}
+				byte[] prefix = state.CurrentRoom.Map.Prefix;
+				int x = body[0];
+				int y = body[1];
+				if ((object)runs.Execute(owner, id, key, body, Clock.GetUtcNow(), (DazzlementRun r) =>
+				{
+					if (!r.Move(c.ConnectionId, battle.Attempt, x, y))
+					{
+						throw new InvalidDataException("Dazzlement door unavailable");
+					}
+					return new DazzlementRunStore.Transition(new byte[1] { 1 });
+				}) == null)
+				{
+					return true;
+				}
+				Dictionary<string, (byte[], int?)> dictionary = pendingMoves;
+				string key2 = id;
+				byte[] item = MoveMapCn115.Placement(body);
+				num2 = x - prefix[0];
+				int num3 = y - prefix[1];
+				int? item2;
+				switch (num2)
+				{
+				case -1:
+					if (num3 == 0)
+					{
+						item2 = 0;
+						break;
+					}
+					goto default;
+				case 1:
+					if (num3 == 0)
+					{
+						item2 = 1;
+						break;
+					}
+					goto default;
+				case 0:
+					if (num3 != -1)
+					{
+						if (num3 == 1)
+						{
+							item2 = 3;
+							break;
+						}
+						goto default;
+					}
+					item2 = 2;
+					break;
+				default:
+					item2 = null;
+					break;
+				}
+				dictionary[key2] = (item, item2);
+				await Advance(c, id, ct);
+			}
+			goto end_IL_01b9;
+			IL_0653:
 			if (saved?.Content != "dazzlement")
 			{
 				return true;
 			}
-			string id = saved.RunId;
+			id = saved.RunId;
 			DazzlementRun dazzlementRun2 = Owned(c, id);
 			if (opcode == 42 && frame.Length == 13 && dazzlementRun2.State == DazzlementRun.RunState.Ready)
 			{
@@ -167,14 +236,25 @@ public sealed class Cn115DazzlementPreparation(DazzlementRunStore runs, SqliteSp
 			}
 			await Advance(c, id, ct);
 			dazzlementRun2 = Owned(c, id);
-			DazzlementBattle battle = c.QuestAdventure?.Dazzlement;
+			battle = c.QuestAdventure?.Dazzlement;
 			if (battle == null || battle.RunId != id || battle.Attempt != dazzlementRun2.Attempt || !battle.EntrySent || !battle.RoomSent)
 			{
 				return true;
 			}
-			if ((opcode == 42 && frame.Length == 13) || (opcode == 72 && dazzlementRun2.State == DazzlementRun.RunState.Succeeded && body.Length == 16 && body[0] == 1 && body[1] <= 2 && body[2] == 1 && ((ReadOnlySpan<byte>)body.AsSpan(3)).IndexOfAnyExcept((byte)0) < 0))
+			ushort num4 = opcode;
+			bool flag4 = (((uint)(num4 - 69) <= 1u || num4 == 1426) ? true : false);
+			if (flag4 && frame.Length == 13 && dazzlementRun2.State == DazzlementRun.RunState.Succeeded && battle.RewardSent && adventure != null)
+			{
+				await adventure.AcknowledgeSeonCardAsync(c, (ushort)((opcode == 1426) ? 71 : opcode), ct);
+				return true;
+			}
+			if ((opcode == 42 && frame.Length == 13) || (opcode == 72 && dazzlementRun2.State == DazzlementRun.RunState.Succeeded && body.Length == 16 && body[0] == 1 && body[1] <= 2 && body[2] <= 1 && ((ReadOnlySpan<byte>)body.AsSpan(3)).IndexOfAnyExcept((byte)0) < 0))
 			{
 				if (dazzlementRun2.State == DazzlementRun.RunState.Succeeded && !dazzlementRun2.Claimed)
+				{
+					return true;
+				}
+				if (!Cn110LegacyAdvancedExitGuardR234.CanExitEarnedResult(dazzlementRun2.State == DazzlementRun.RunState.Succeeded, battle.RewardSent))
 				{
 					return true;
 				}
@@ -207,19 +287,19 @@ public sealed class Cn115DazzlementPreparation(DazzlementRunStore runs, SqliteSp
 				await Advance(c, id, ct);
 				return true;
 			}
-			QuestAdventureState state = battle.State;
+			state = battle.State;
 			if (!state.Loaded || state.Room != dazzlementRun2.Encounter.Room || dazzlementRun2.State != DazzlementRun.RunState.Fighting || dazzlementRun2.Dead)
 			{
 				return true;
 			}
 			if (opcode != 39)
 			{
-				goto IL_0f08;
+				goto IL_1040;
 			}
-			int num2 = body.Length;
+			num2 = body.Length;
 			if (num2 < 88 || num2 > 512 || body.Length % 8 != 0)
 			{
-				goto IL_0f08;
+				goto IL_1040;
 			}
 			ushort actor = BinaryPrimitives.ReadUInt16LittleEndian(body);
 			byte[][] records = state.CurrentRoom.Map.Records;
@@ -231,8 +311,8 @@ public sealed class Cn115DazzlementPreparation(DazzlementRunStore runs, SqliteSp
 			if (dazzlementRun2.Encounter.ActorAlive(state.Room, -1, slot))
 			{
 				uint monster = BinaryPrimitives.ReadUInt32LittleEndian(records[slot].AsSpan(8));
-				string key = $"kill:{state.Room}:{slot}";
-				if ((object)runs.Execute(owner, id, key, Encoding.UTF8.GetBytes($"{key}:{monster}"), Clock.GetUtcNow(), (DazzlementRun r) =>
+				string key3 = $"kill:{state.Room}:{slot}";
+				if ((object)runs.Execute(owner, id, key3, Encoding.UTF8.GetBytes($"{key3}:{monster}"), Clock.GetUtcNow(), (DazzlementRun r) =>
 				{
 					if (!r.Kill(c.ConnectionId, battle.Attempt, slot, monster, Clock.GetUtcNow()))
 					{
@@ -240,7 +320,7 @@ public sealed class Cn115DazzlementPreparation(DazzlementRunStore runs, SqliteSp
 					}
 					return new DazzlementRunStore.Transition(new byte[1] { 1 })
 					{
-						Quests = adventure.DazzlementQuestPlan(r, monster, id + ":" + key, r.State == DazzlementRun.RunState.Succeeded)
+						Quests = adventure.DazzlementQuestPlan(r, monster, id + ":" + key3, r.State == DazzlementRun.RunState.Succeeded)
 					};
 				}) == null)
 				{
@@ -249,73 +329,9 @@ public sealed class Cn115DazzlementPreparation(DazzlementRunStore runs, SqliteSp
 				battle.QuestsPending = true;
 			}
 			await Advance(c, id, ct);
-			goto end_IL_01ac;
-			IL_0f08:
-			if (opcode == 45 && body.Length == 128)
-			{
-				string key2 = $"move:{process}:{c.ConnectionId}:{BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11))}";
-				if ((object)counters.FindReceipt(owner.Account, owner.Character, id, key2, body) != null)
-				{
-					return true;
-				}
-				byte[] prefix = state.CurrentRoom.Map.Prefix;
-				int x = body[0];
-				int y = body[1];
-				if ((object)runs.Execute(owner, id, key2, body, Clock.GetUtcNow(), (DazzlementRun r) =>
-				{
-					if (!r.Move(c.ConnectionId, battle.Attempt, x, y))
-					{
-						throw new InvalidDataException("Dazzlement door unavailable");
-					}
-					return new DazzlementRunStore.Transition(new byte[1] { 1 });
-				}) == null)
-				{
-					return true;
-				}
-				Dictionary<string, (byte[], int?)> dictionary = pendingMoves;
-				string key3 = id;
-				byte[] item = MoveMapCn115.Placement(body);
-				num2 = x - prefix[0];
-				int num3 = y - prefix[1];
-				int? item2;
-				switch (num2)
-				{
-				case -1:
-					if (num3 != 0)
-					{
-						goto default;
-					}
-					item2 = 0;
-					break;
-				case 1:
-					if (num3 != 0)
-					{
-						goto default;
-					}
-					item2 = 1;
-					break;
-				case 0:
-					if (num3 != -1)
-					{
-						if (num3 != 1)
-						{
-							goto default;
-						}
-						item2 = 3;
-						break;
-					}
-					item2 = 2;
-					break;
-				default:
-					item2 = null;
-					break;
-				}
-				dictionary[key3] = (item, item2);
-				await Advance(c, id, ct);
-			}
-			end_IL_01ac:;
+			end_IL_01b9:;
 		}
-		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
+		catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? 1 : 0) != 0)
 		{
 			log.Write(ProtocolLogLevel.Warn, "DAZZLEMENT", $"C{opcode} rejected: {ex.Message}", c.ConnectionId);
 		}
@@ -364,8 +380,7 @@ public sealed class Cn115DazzlementPreparation(DazzlementRunStore runs, SqliteSp
 	private static Task Send(GameConnectionState c, byte category, ushort opcode, byte[] body, CancellationToken ct)
 	{
 		int num = opcode % 14;
-		bool flag = (((uint)(num - 2) <= 2u || num == 9 || num == 12) ? true : false);
-		int num2 = (flag ? 16 : 8);
+		int num2 = (((uint)(num - 2) <= 2u || num == 9 || num == 12) ? 16 : 8);
 		byte[] array = new byte[(body.Length + num2 - 1) / num2 * num2];
 		body.CopyTo(array, 0);
 		return c.Sink.SendAsync(GamePacketCn115.Seal(category, opcode, Cn115PacketCipher.Transform(c.Cn115KeyMaterial, opcode, array, encrypt: true)), "CN115 Dazzlement", ct);
@@ -431,7 +446,7 @@ public sealed class Cn115DazzlementPreparation(DazzlementRunStore runs, SqliteSp
 
 	private void StartTimer()
 	{
-		if (OperationGate != null && timer == null)
+		if (OperationGate != null && !stopping.IsCancellationRequested && timer == null)
 		{
 			timer = Tick();
 		}
@@ -440,7 +455,6 @@ public sealed class Cn115DazzlementPreparation(DazzlementRunStore runs, SqliteSp
 	private async Task Tick()
 	{
 		using PeriodicTimer ticks = new PeriodicTimer(TimeSpan.FromMilliseconds(250L), Clock);
-		_ = 2;
 		try
 		{
 			while (await ticks.WaitForNextTickAsync(stopping.Token))
@@ -451,17 +465,22 @@ public sealed class Cn115DazzlementPreparation(DazzlementRunStore runs, SqliteSp
 					SettleActive();
 					GameConnectionState[] array = battles.Values.Select((DazzlementBattle b) => b.Connection).Concat(pending.Values.Select(((SpecialDungeonOwner Owner, GameConnectionState Connection) p) => p.Connection)).Distinct()
 						.ToArray();
-					foreach (GameConnectionState c in array)
+					GameConnectionState[] array2 = array;
+					foreach (GameConnectionState c in array2)
 					{
 						try
 						{
 							await ReconcileAsync(c, stopping.Token);
 						}
-						catch (Exception ex) when (!(ex is OperationCanceledException))
+						catch (Exception ex) when (!(ex is OperationCanceledException && stopping.IsCancellationRequested))
 						{
 							Warn(c, ex);
 						}
 					}
+				}
+				catch (Exception ex) when (!(ex is OperationCanceledException && stopping.IsCancellationRequested))
+				{
+					log.Write(ProtocolLogLevel.Error, "DAZZLEMENT", "Timer tick failed: " + ex.Message, 0L);
 				}
 				finally
 				{
@@ -472,14 +491,23 @@ public sealed class Cn115DazzlementPreparation(DazzlementRunStore runs, SqliteSp
 		catch (OperationCanceledException) when (stopping.IsCancellationRequested)
 		{
 		}
+		catch (Exception ex)
+		{
+			log.Write(ProtocolLogLevel.Error, "DAZZLEMENT", "Timer loop terminated unexpectedly: " + ex.Message, 0L);
+		}
+		finally
+		{
+			timer = null;
+		}
 	}
 
 	public async ValueTask DisposeAsync()
 	{
 		await stopping.CancelAsync();
-		if (timer != null)
+		Task? loop = timer;
+		if (loop != null)
 		{
-			await timer;
+			await loop;
 		}
 		stopping.Dispose();
 	}
@@ -587,8 +615,9 @@ public sealed class Cn115DazzlementPreparation(DazzlementRunStore runs, SqliteSp
 				if (dazzlementRun.State == DazzlementRun.RunState.Succeeded && !dazzlementRun.Claimed)
 				{
 					runs.Deposit(specialDungeonOwner2, text2, rewards, now, adventure.DazzlementEventPlan(specialDungeonOwner2, 6402, catalog.OpenSlots(dazzlementRun.Floor) > catalog.OpenSlots(dazzlementRun.Before)));
+					dazzlementRun = runs.Find(specialDungeonOwner2, text2, now) ?? dazzlementRun;
 				}
-				if (dazzlementRun.State == DazzlementRun.RunState.Succeeded)
+				if (dazzlementRun.State == DazzlementRun.RunState.Succeeded && !dazzlementRun.Claimed)
 				{
 					continue;
 				}
@@ -613,7 +642,12 @@ public sealed class Cn115DazzlementPreparation(DazzlementRunStore runs, SqliteSp
 		}
 	}
 
-	public async Task ReconcileAsync(GameConnectionState c, CancellationToken ct)
+	public Task ReconcileAsync(GameConnectionState c, CancellationToken ct)
+	{
+		return ReconcileAsync(c, ct, null);
+	}
+
+	public async Task ReconcileAsync(GameConnectionState c, CancellationToken ct, ActiveSpecialDungeonLookup? activeRuns)
 	{
 		if (!Live(c))
 		{
@@ -630,7 +664,8 @@ public sealed class Cn115DazzlementPreparation(DazzlementRunStore runs, SqliteSp
 			}
 		}
 		DazzlementBattle[] array2 = battles.Values.Where((DazzlementBattle dazzlementBattle) => dazzlementBattle.Connection == c).ToArray();
-		foreach (DazzlementBattle b in array2)
+		DazzlementBattle[] array3 = array2;
+		foreach (DazzlementBattle b in array3)
 		{
 			if (Live(c) && Owner(c) == b.Owner)
 			{
@@ -656,10 +691,10 @@ public sealed class Cn115DazzlementPreparation(DazzlementRunStore runs, SqliteSp
 			return;
 		}
 		SpecialDungeonOwner owner = Owner(c);
-		SavedSpecialDungeon savedSpecialDungeon = counters.Find(owner.Account, owner.Character);
-		if (savedSpecialDungeon?.Content != "dazzlement")
+		ActiveSpecialDungeon activeSpecialDungeon = counters.FindActive(owner.Account, owner.Character, activeRuns);
+		if (activeSpecialDungeon?.Content != "dazzlement")
 		{
-			if ((object)savedSpecialDungeon == null && c.QuestAdventure == null)
+			if ((object)activeSpecialDungeon == null && c.QuestAdventure == null)
 			{
 				await PublishRoster(c, ct);
 				await PublishStash(c, runs.TownStash(owner, Clock.GetUtcNow()), ct);
@@ -667,12 +702,12 @@ public sealed class Cn115DazzlementPreparation(DazzlementRunStore runs, SqliteSp
 			return;
 		}
 		DateTimeOffset now = Clock.GetUtcNow();
-		DazzlementRun dazzlementRun2 = runs.Find(owner, savedSpecialDungeon.RunId, now);
-		if (dazzlementRun2.Closed || dazzlementRun2.Server != c.Cn115ServerNo || dazzlementRun2.Channel != c.Cn115ChannelNo || (c.QuestAdventure != null && c.QuestAdventure.Dazzlement?.RunId != savedSpecialDungeon.RunId))
+		DazzlementRun dazzlementRun2 = runs.Find(owner, activeSpecialDungeon.RunId, now);
+		if (dazzlementRun2.Closed || dazzlementRun2.Server != c.Cn115ServerNo || dazzlementRun2.Channel != c.Cn115ChannelNo || (c.QuestAdventure != null && c.QuestAdventure.Dazzlement?.RunId != activeSpecialDungeon.RunId))
 		{
 			return;
 		}
-		active[savedSpecialDungeon.RunId] = owner;
+		active[activeSpecialDungeon.RunId] = owner;
 		if (!dazzlementRun2.Owns(owner, c.ConnectionId))
 		{
 			if (dazzlementRun2.Connection != 0L)
@@ -680,7 +715,7 @@ public sealed class Cn115DazzlementPreparation(DazzlementRunStore runs, SqliteSp
 				return;
 			}
 			string text3 = $"reconnect:{process}:{c.ConnectionId}:{dazzlementRun2.Attempt}:{dazzlementRun2.DisconnectedAt?.UtcTicks}";
-			if ((object)runs.Execute(owner, savedSpecialDungeon.RunId, text3, Encoding.UTF8.GetBytes(text3), now, (DazzlementRun r) =>
+			if ((object)runs.Execute(owner, activeSpecialDungeon.RunId, text3, Encoding.UTF8.GetBytes(text3), now, (DazzlementRun r) =>
 			{
 				if (!r.Reconnect(owner, c.ConnectionId, now))
 				{
@@ -693,7 +728,7 @@ public sealed class Cn115DazzlementPreparation(DazzlementRunStore runs, SqliteSp
 			}
 		}
 		StartTimer();
-		await Advance(c, savedSpecialDungeon.RunId, ct);
+		await Advance(c, activeSpecialDungeon.RunId, ct);
 	}
 
 	private bool Disconnect(SpecialDungeonOwner owner, string id, long connection)
@@ -726,7 +761,7 @@ public sealed class Cn115DazzlementPreparation(DazzlementRunStore runs, SqliteSp
 		SpecialDungeonOwner owner = run.Owner;
 		active[id] = owner;
 		DazzlementRun.RunState state = run.State;
-		if ((state != DazzlementRun.RunState.Fighting && state != DazzlementRun.RunState.Succeeded) || 1 == 0)
+		if (state != DazzlementRun.RunState.Fighting && state != DazzlementRun.RunState.Succeeded)
 		{
 			return;
 		}
@@ -835,6 +870,7 @@ public sealed class Cn115DazzlementPreparation(DazzlementRunStore runs, SqliteSp
 			await Send(c, 0, 1595, DazzlementCn115.Result(run.ElapsedMilliseconds, (uint)run.Floor, list), ct);
 			battle.RewardSent = true;
 			battle.State.Settled = true;
+			await adventure.NotifyCn110ContentCompletionAsync(c, owner.Account, owner.Character, battle.State, "dazzlement", ct);
 		}
 		await PublishLife(battle, run, force: false, ct);
 		if (battle.QuestsPending)

@@ -32,7 +32,7 @@ public static class SkinStorageCn115
 		return new Selection(BinaryPrimitives.ReadUInt32LittleEndian(body), BinaryPrimitives.ReadUInt32LittleEndian(body.Slice(4)), array);
 	}
 
-	public static byte[] Selected(uint category, IReadOnlyList<uint> ids, ReadOnlySpan<byte> trailer)
+	public static byte[] Selected(uint category, IReadOnlyList<uint> ids, ReadOnlySpan<byte> trailer, IReadOnlyList<uint>? raidFrames = null)
 	{
 		int num = Width(category);
 		if (ids.Count != num)
@@ -64,18 +64,29 @@ public static class SkinStorageCn115
 			}
 			return array3;
 		}
-		byte[] array7 = Allocate(1 + 4 * num + ((category == 0) ? 2 : 0), trailer);
+		int raidCount = (category == 0 && raidFrames != null) ? raidFrames.Count : 0;
+		byte[] array7 = Allocate(1 + 4 * num + ((category == 0) ? (2 + 4 * raidCount) : 0), trailer);
 		array7[0] = checked((byte)category);
 		for (int num5 = 0; num5 < num; num5++)
 		{
 			BinaryPrimitives.WriteUInt32LittleEndian(array7.AsSpan(1 + num5 * 4), ids[num5]);
+		}
+		if (category == 0 && raidCount > 0 && raidFrames != null)
+		{
+			int at = 1 + 4 * num;
+			BinaryPrimitives.WriteUInt16LittleEndian(array7.AsSpan(at), checked((ushort)raidCount));
+			at += 2;
+			for (int i = 0; i < raidCount; i++)
+			{
+				BinaryPrimitives.WriteUInt32LittleEndian(array7.AsSpan(at + i * 4), raidFrames[i]);
+			}
 		}
 		return array7;
 	}
 
 	public static byte[] Owned(byte page, IReadOnlyList<uint> character, IReadOnlyList<uint> account, ReadOnlySpan<byte> trailer)
 	{
-		bool flag = (uint)page <= 2u;
+		bool flag = page is 0 or 1 or 2 or 3 or 7 or 8;
 		if (!flag || character.Count > 65535 || account.Count > 65535 || character.Concat(account).Any((uint id) => (id == 0 || id == uint.MaxValue) ? true : false) || character.Distinct().Count() != character.Count || account.Distinct().Count() != account.Count)
 		{
 			throw new ArgumentException("Invalid permanent skin page");
@@ -106,6 +117,7 @@ public static class SkinStorageCn115
 		byte[] array = Allocate(89, trailer);
 		array[0] = 1;
 		BinaryPrimitives.WriteUInt32LittleEndian(array.AsSpan(1), request.Category);
+		BinaryPrimitives.WriteUInt32LittleEndian(array.AsSpan(5), request.Context);
 		for (int i = 0; i < 20; i++)
 		{
 			BinaryPrimitives.WriteUInt32LittleEndian(array.AsSpan(9 + i * 4), request.Ids[i]);
@@ -115,18 +127,14 @@ public static class SkinStorageCn115
 
 	public static int Width(uint category)
 	{
-		switch (category)
+		return category switch
 		{
-		case 0u:
-			return 3;
-		case 1u:
-			return 20;
-		case 2u:
-		case 6u:
-			return 1;
-		default:
-			throw new InvalidDataException("Skin category is not implemented");
-		}
+			0u => 3,
+			1u => 20,
+			2u or 6u or 7u or 8u => 1,
+			3u => 4,
+			_ => throw new InvalidDataException("Skin category is not implemented"),
+		};
 	}
 
 	private static byte[] Allocate(int semantic, ReadOnlySpan<byte> trailer)

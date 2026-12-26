@@ -113,7 +113,7 @@ public sealed class PvfWeiyangDisjointCatalog
 		}
 	}
 
-	public Reward Quote(PvfContentRecord source)
+	public Reward Quote(PvfContentRecord source, byte sealedFlag = 1)
 	{
 		if (PvfEquipmentRules.Read(source)?.Type != "[odd]")
 		{
@@ -165,9 +165,13 @@ public sealed class PvfWeiyangDisjointCatalog
 				{
 					text3 = "trade";
 				}
+				else if (text2 == "[sealing]")
+				{
+					text3 = sealedFlag == 1 ? "sealing" : "trade";
+				}
 				else
 				{
-					text3 = ((!(text2 == "[sealing]")) ? "" : "sealing");
+					text3 = "";
 				}
 				text4 = text3;
 			}

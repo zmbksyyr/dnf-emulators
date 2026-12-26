@@ -16,7 +16,7 @@ public sealed class GriefRunStore(SqliteSpecialDungeonStore store, SqliteInvento
 
 	public sealed record Transition(byte[] Response)
 	{
-		public IReadOnlyList<SpecialDungeonQuestProgress> Quests { get; init; } = Array.Empty<SpecialDungeonQuestProgress>();
+		public IReadOnlyList<SpecialDungeonQuestProgress> Quests { get; set; } = Array.Empty<SpecialDungeonQuestProgress>();
 	}
 
 	public const string Content = "grief";
@@ -25,7 +25,7 @@ public sealed class GriefRunStore(SqliteSpecialDungeonStore store, SqliteInvento
 
 	private readonly string process = Guid.NewGuid().ToString("N");
 
-	public Cn115GmDropRules? GmDrops { get; init; }
+	public Cn115GmDropRules? GmDrops { get; set; }
 
 	private byte[] Serialize(GriefRun run)
 	{
@@ -282,6 +282,10 @@ public sealed class GriefRunStore(SqliteSpecialDungeonStore store, SqliteInvento
 
 	private GriefRun Decode(SavedSpecialDungeon saved, DateTimeOffset now)
 	{
+		if (saved.Content != Content)
+		{
+			throw new InvalidDataException("Another special run owns this character");
+		}
 		Envelope envelope = JsonSerializer.Deserialize<Envelope>(saved.Payload) ?? throw Bad("checkpoint");
 		GriefRun run = GriefRun.Restore(rules, scene(envelope.State.Before + 1), envelope.State, now, envelope.Process != process);
 		if (saved.RunId != run.Id.ToString("N") || saved.RulesHash != rules.Fingerprint || saved.Closed != run.Closed || saved.Owners.Any((SpecialDungeonOwner o) => o != run.Owner) || (!saved.Closed && saved.Owners.Length != 1))

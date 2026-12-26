@@ -47,23 +47,40 @@ public sealed class Cn115EmblemUpgradeHandler(ICharacterStore characters, Cn115E
 		{
 			return;
 		}
+		LogicalSession.IdentityStamp stamp = c.Session.ReadIdentity();
+		if (stamp.Account != characterRecord.AccountId || stamp.Character != characterRecord.Id || !c.Session.Owns(stamp))
+		{
+			return;
+		}
 		byte[] response;
 		try
 		{
-			if (frame.Length != 45 || c.SceneEntrySent || c.QuestAdventure != null)
+			if (frame.Length != 45 || (c.SceneEntrySent && !c.TutorialReturnSent) || c.QuestDungeonMenu || c.QuestAdventure != null)
 			{
 				throw new InvalidDataException("Emblem upgrade requires town and exact request body");
 			}
 			byte[] identity = Cn115PacketCipher.Transform(keys, OpCode, frame.Span.Slice(13), encrypt: false);
-			response = service.Execute(characterRecord, $"emblem-upgrade:{instance}:{c.ConnectionId}:{BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11))}", identity).Response;
-			log.Write(ProtocolLogLevel.Info, "EMBLEM-UPGRADE", "Current PVF fees/grade weights; nonofficial local uniform pool and character guarantee rule", c.ConnectionId);
+			ushort sequence = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
+			string operationKey = Cn110EquipmentConfigWireReplayR142.EmblemUpgradeKey(valueOrDefault, valueOrDefault2, sequence, identity);
+			if (!c.Session.Owns(stamp))
+			{
+				return;
+			}
+			response = service.Execute(characterRecord, operationKey, identity).Response;
+			log.Write(ProtocolLogLevel.Info, "EMBLEM-UPGRADE", "Current PVF fees/grade weights; canonical output pool and character guarantee rule", c.ConnectionId);
 		}
 		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
 		{
 			log.Write(ProtocolLogLevel.Warn, "EMBLEM-UPGRADE", "Not applied: " + ex.Message, c.ConnectionId);
 			response = EmblemUpgradeCn115.Failure(options.EmblemUpgradeFailureCode);
 		}
-		await inventory.SendBagsAsync(c, characterRecord, ct);
-		await c.Sink.SendAsync(GamePacketCn115.Seal(1, OpCode, Cn115PacketCipher.Transform(keys, OpCode, response, encrypt: true)), "CN115 emblem upgrade result", ct);
+		if (c.Session.Owns(stamp))
+		{
+			await inventory.SendBagsAsync(c, characterRecord, ct);
+			if (c.Session.Owns(stamp))
+			{
+				await c.Sink.SendAsync(GamePacketCn115.Seal(1, OpCode, Cn115PacketCipher.Transform(keys, OpCode, response, encrypt: true)), "CN115 emblem upgrade result", ct);
+			}
+		}
 	}
 }

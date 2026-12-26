@@ -16,21 +16,23 @@ public sealed class TotalWarRunStore(SqliteSpecialDungeonStore store, SqliteInve
 
 	public sealed record Envelope(string Process, string Period, TotalWarRun.Checkpoint State)
 	{
-		public DungeonAccessSettings? RewardAccess { get; init; }
+		public DungeonAccessSettings? RewardAccess { get; set; }
 	}
 
 	public const string Content = "special:TotalWar";
 
 	private readonly string process = Guid.NewGuid().ToString("N");
 
-	public Cn115GmDropRules? GmDrops { get; init; }
+	public Cn115GmDropRules? GmDrops { get; set; }
+
+	public RaidSquadFriendlyOptions SquadFriendly { get; set; } = RaidSquadFriendlyOptions.Official;
 
 	public DungeonAccessSettings Access => GmDrops?.Access ?? new DungeonAccessSettings();
 
 	public SpecialDungeonCommitResult? Start(SpecialDungeonOwner actor, TotalWarRun run, string period, string key, byte[] identity, byte[] response)
 	{
 		SpecialDungeonOwner[] array = Owners(run);
-		TotalWarRun.Restore(rules, run.Capture(), run.ReadyAt, disconnect: false);
+		TotalWarRun.Restore(rules, run.Capture(), run.ReadyAt, disconnect: false, SquadFriendly);
 		if (run.State != TotalWarRun.RunState.Countdown || actor.Character != run.Leader || !array.Contains(actor) || string.IsNullOrWhiteSpace(period))
 		{
 			throw new InvalidDataException("Invalid Total War admission");
@@ -124,7 +126,7 @@ public sealed class TotalWarRunStore(SqliteSpecialDungeonStore store, SqliteInve
 		{
 			throw new InvalidDataException("Total War battle use is unavailable");
 		}
-		TotalWarRun.Restore(rules, totalWarRun.Capture(), now, disconnect: false);
+		TotalWarRun.Restore(rules, totalWarRun.Capture(), now, disconnect: false, SquadFriendly);
 		return new SpecialDungeonCheckpoint(id, "special:TotalWar", totalWarRun.RulesHash, savedSpecialDungeon.Revision, Serialize(totalWarRun, JsonSerializer.Deserialize<Envelope>(savedSpecialDungeon.Payload).Period));
 	}
 
@@ -163,7 +165,7 @@ public sealed class TotalWarRunStore(SqliteSpecialDungeonStore store, SqliteInve
 		{
 			return null;
 		}
-		TotalWarRun.Restore(rules, run.Capture(), now, disconnect: false);
+		TotalWarRun.Restore(rules, run.Capture(), now, disconnect: false, SquadFriendly);
 		return inventory.CommitSpecialDungeon(actor, new SpecialDungeonCheckpoint(id, "special:TotalWar", run.RulesHash, savedSpecialDungeon.Revision, Serialize(run, JsonSerializer.Deserialize<Envelope>(savedSpecialDungeon.Payload).Period)), Owners(run), text, bytes, response, new _003C_003Ez__ReadOnlySingleElementList<SpecialDungeonEconomy>(new SpecialDungeonEconomy(actor, num3, 0u, num2, Array.Empty<EquipmentMaterialConsumption>(), Array.Empty<EquipmentSharedConsumption>(), grant?.Plan.NewItems ?? Array.Empty<CashShopDelivery>(), grant?.Plan.Updates ?? Array.Empty<InventoryStackUpdate>(), Array.Empty<SpecialDungeonUsage>())));
 	}
 
@@ -208,18 +210,19 @@ public sealed class TotalWarRunStore(SqliteSpecialDungeonStore store, SqliteInve
 		{
 			throw new InvalidDataException("Total War economy is outside settlement");
 		}
-		TotalWarRun.Restore(rules, totalWarRun.Capture(), now, disconnect: false);
+		TotalWarRun.Restore(rules, totalWarRun.Capture(), now, disconnect: false, SquadFriendly);
 		return inventory.CommitSpecialDungeon(actor, new SpecialDungeonCheckpoint(id, "special:TotalWar", totalWarRun.RulesHash, savedSpecialDungeon.Revision, Serialize(totalWarRun, period), totalWarRun.Closed), Owners(totalWarRun), key, identity, transition2.Response, transition2.Economy);
 	}
 
 	private TotalWarRun Decode(SavedSpecialDungeon saved, DateTimeOffset now)
 	{
+		EnsureTotalWarContent(saved);
 		Envelope envelope = JsonSerializer.Deserialize<Envelope>(saved.Payload) ?? throw new InvalidDataException("Missing Total War checkpoint");
 		if (saved.Content != "special:TotalWar" || string.IsNullOrWhiteSpace(envelope.Period) || saved.RunId != envelope.State.Id.ToString("N") || saved.RulesHash != envelope.State.RulesHash || !saved.Owners.ToHashSet().SetEquals(envelope.State.Members.Select((TotalWarRun.Member m) => new SpecialDungeonOwner(m.Account, m.Character))))
 		{
 			throw new InvalidDataException("Total War checkpoint identity mismatch");
 		}
-		TotalWarRun totalWarRun = TotalWarRun.Restore(rules, envelope.State, now, envelope.Process != process);
+		TotalWarRun totalWarRun = TotalWarRun.Restore(rules, envelope.State, now, envelope.Process != process, SquadFriendly);
 		if (totalWarRun.Closed != saved.Closed)
 		{
 			throw new InvalidDataException("Total War stored closure mismatch");
@@ -231,12 +234,25 @@ public sealed class TotalWarRunStore(SqliteSpecialDungeonStore store, SqliteInve
 	{
 		SpecialDungeonOwner specialDungeonOwner = Owners(run)[0];
 		SavedSpecialDungeon savedSpecialDungeon = store.Find(specialDungeonOwner.Account, specialDungeonOwner.Character, run.Id.ToString("N"));
-		Envelope envelope = (((object)savedSpecialDungeon == null) ? null : JsonSerializer.Deserialize<Envelope>(savedSpecialDungeon.Payload));
+		Envelope? envelope = null;
+		if ((object)savedSpecialDungeon != null)
+		{
+			EnsureTotalWarContent(savedSpecialDungeon);
+			envelope = JsonSerializer.Deserialize<Envelope>(savedSpecialDungeon.Payload);
+		}
 		if ((object)envelope == null || envelope.State.RewardDraw.Length == 0)
 		{
 			return Access;
 		}
 		return envelope.RewardAccess ?? new DungeonAccessSettings();
+	}
+
+	private static void EnsureTotalWarContent(SavedSpecialDungeon saved)
+	{
+		if (saved.Content != Content)
+		{
+			throw new InvalidDataException("Another special run owns this character");
+		}
 	}
 
 	private byte[] Serialize(TotalWarRun run, string period)

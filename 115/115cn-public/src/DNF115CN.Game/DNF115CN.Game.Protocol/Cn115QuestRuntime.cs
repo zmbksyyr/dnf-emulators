@@ -8,7 +8,7 @@ namespace DNF115CN.Game.Protocol;
 
 public sealed class Cn115QuestRuntime(SqliteCharacterStore characters, PvfQuestChain chain, Cn115Inventory? inventory)
 {
-	public Cn115DevilContracts? DevilContracts { get; init; }
+	public Cn115DevilContracts? DevilContracts { get; set; }
 
 	public bool CheckpointRetired(CharacterRecord character, PvfQuestObjectives.Run run, ushort boundQuest, int monster, int gridX, int gridY)
 	{
@@ -218,7 +218,7 @@ public sealed class Cn115QuestRuntime(SqliteCharacterStore characters, PvfQuestC
 		bool flag = false;
 		foreach (var (questRecord, objective) in Active(character))
 		{
-			if (questRecord.Remaining != 0 && objective is PvfQuestObjectives.TownRange rule && PvfQuestObjectives.Contains(rule, position))
+			if (questRecord.Remaining != 0 && objective is PvfQuestObjectives.TownRange { Scenario: null } rule && PvfQuestObjectives.Contains(rule, position))
 			{
 				flag |= characters.CompleteQuestObjective(character.AccountId, character.Id, questRecord.Id);
 			}
@@ -314,7 +314,7 @@ public sealed class Cn115QuestRuntime(SqliteCharacterStore characters, PvfQuestC
 			{
 				if (objective is PvfQuestObjectives.Collect { Npc: not null })
 				{
-					return value == 16 && mode <= 1;
+					return (value == 16 && mode <= 1) || (value == 32 && mode == 0);
 				}
 				return value == 0 && mode == 0;
 			}
@@ -357,6 +357,13 @@ public sealed class Cn115QuestRuntime(SqliteCharacterStore characters, PvfQuestC
 			return true;
 		}
 		PvfQuestObjectives.Objective objective = chain.Objective(quest);
+        if (objective is Cn110StoryReading.Reading)
+            return !run.HasValue && position.HasValue && chain.IsStoryBook(quest) &&
+                chain.StoryBookUnlocked?.Invoke(character.AccountId, character.Id, quest) == true &&
+                characters.CompleteQuestObjective(character.AccountId, character.Id, quest);
+        if (objective is PvfQuestObjectives.TownRange { Scenario: { } entrance })
+            return Cn110QuestScenarios.CanComplete(entrance, run) &&
+                characters.CompleteQuestObjective(character.AccountId, character.Id, quest);
 		int num;
 		bool flag;
 		int num3;

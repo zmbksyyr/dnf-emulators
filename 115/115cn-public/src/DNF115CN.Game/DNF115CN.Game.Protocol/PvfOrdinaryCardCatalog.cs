@@ -26,6 +26,8 @@ public sealed class PvfOrdinaryCardCatalog
 
 	private readonly ConcurrentDictionary<uint, int> rarities = new ConcurrentDictionary<uint, int>();
 
+	public Cn110WeaponBias? WeaponBias { get; set; }
+
 	public Data Tables { get; }
 
 	public int Rarity(uint id)
@@ -40,6 +42,7 @@ public sealed class PvfOrdinaryCardCatalog
 	public PvfOrdinaryCardCatalog(PvfGameContent content, Cn115GmDropRules? gm = null)
 	{
 		this.content = content;
+		WeaponBias = Cn110WeaponBias.ForContent(content);
 		this.gm = gm;
 		ordinary = new PvfOrdinaryRewards(content.OrdinaryRewards, 1L).Tables;
 		PvfDungeonDrops.Data dungeonDrops = ordinary.DungeonDrops;
@@ -240,13 +243,13 @@ public sealed class PvfOrdinaryCardCatalog
 		return (decimal)Math.Clamp((double)((array != null) ? array[2] : 0) * num + (double)Tables.DifficultyBonus[run.Difficulty], 0.0, 10000.0) / 100m;
 	}
 
-	public PvfContentRewardRecipe.Selection[] Roll(QuestAdventureProfile run, int visited, bool paid, Random random)
+	public PvfContentRewardRecipe.Selection[] Roll(QuestAdventureProfile run, int visited, bool paid, Random random, CharacterRecord? character = null, DropRateState? frozenDropRates = null)
 	{
 		if (run.DisableCardReward || run.IsWeiyang)
 		{
 			return Array.Empty<PvfContentRewardRecipe.Selection>();
 		}
-		DropRateState state = gm?.Snapshot;
+		DropRateState state = frozenDropRates ?? gm?.Snapshot;
 		DungeonDropProfile configured = state?.Profile(run.Id, run.Difficulty);
 		bool normal105 = content.Documents.Index("dungeon").TryGetValue((int)run.Id, out string value) && PvfGmDropCatalog.IsNormal105(value);
 		Dictionary<int, decimal> items = (((object)configured != null && configured.Custom) ? configured.CardEquipmentItems : null);
@@ -278,6 +281,7 @@ public sealed class PvfOrdinaryCardCatalog
 					if (num2 >= 0)
 					{
 						num = PvfMonsterDrops.Choose(Cn115GmDropRules.ItemPool(Pool(run.BasisLevel, num2), items), random);
+						if (items == null) num = WeaponBias?.Rebalance(num, Pool(run.BasisLevel, num2), random, character) ?? num;
 					}
 				}
 			}
@@ -308,7 +312,8 @@ public sealed class PvfOrdinaryCardCatalog
 		return Array.Empty<PvfContentRewardRecipe.Selection>();
 		uint Choose(long[][] pool)
 		{
-			return Cn115GmDropRules.Choose(pool, Rarity, (int r) => state?.CardQuality(run.Id, run.Difficulty, r, normal105), items, random, (object)configured != null && configured.Custom);
+			uint selected = Cn115GmDropRules.Choose(pool, Rarity, (int r) => state?.CardQuality(run.Id, run.Difficulty, r, normal105), items, random, (object)configured != null && configured.Custom);
+			return items == null ? WeaponBias?.Rebalance(selected, pool, random, character) ?? selected : selected;
 		}
 	}
 }

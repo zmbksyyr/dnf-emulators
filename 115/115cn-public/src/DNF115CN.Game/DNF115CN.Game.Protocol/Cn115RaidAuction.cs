@@ -59,7 +59,7 @@ public sealed class Cn115RaidAuction(PvfModernRaidCatalog catalog, PvfRaidReward
 		{
 			int raidId = modernRaidRun.RaidId;
 			bool flag2 = ((raidId == 8 || raidId == 11) ? true : false);
-			flag = !flag2 && !modernRaidRun.IsInae;
+			flag = !flag2 && !modernRaidRun.IsInae && !(modernRaidRun.IsNabel && modernRaidRun.HasAuction);
 		}
 		PvfRaidAuctionRules.Timing auctionTiming;
 		long[] array;
@@ -102,6 +102,13 @@ public sealed class Cn115RaidAuction(PvfModernRaidCatalog catalog, PvfRaidReward
 						list.AddRange(from d in rewards.Resolve(new _003C_003Ez__ReadOnlySingleElementList<Cn115ContentRewards.Request>(new Cn115ContentRewards.Request(checked((uint)reward.Recipe), 1u, "bidding_item")), random)
 							select d.Item);
 					}
+                    var weekly = catalog[modernRaidRun.RaidId].WeeklyAuction?.Value;
+                    if (weekly != null && list.Count < prices.MaximumItems && weekly.LotCount(text, random) != 0)
+                    {
+                        uint item = weekly.Candidate(runs.AdmissionPeriod(actor, id));
+                        if (Cn110WeeklyAuction.TryResolve(item, rewards, random) is { } extra)
+                            list.Add(extra);
+                    }
 				}
 				goto IL_0340;
 			}
@@ -130,7 +137,7 @@ public sealed class Cn115RaidAuction(PvfModernRaidCatalog catalog, PvfRaidReward
 		{
 			return false;
 		}
-		if (!modernRaidRun.Owns(actor.Account, actor.Character, connection))
+		if (!modernRaidRun.Owns(actor.Account, actor.Character, connection) || modernRaidRun.Members.Any(m => m.Character == actor.Character && m.ExitAfterAuction))
 		{
 			return false;
 		}
@@ -184,7 +191,7 @@ public sealed class Cn115RaidAuction(PvfModernRaidCatalog catalog, PvfRaidReward
 		{
 			int raidId = run.RaidId;
 			bool flag3 = ((raidId == 8 || raidId == 11) ? true : false);
-			flag2 = !flag3 && !run.IsInae;
+			flag2 = !flag3 && !run.IsInae && !(run.IsNabel && run.HasAuction);
 		}
 		if (!flag2)
 		{
@@ -200,5 +207,88 @@ public sealed class Cn115RaidAuction(PvfModernRaidCatalog catalog, PvfRaidReward
 	private static SpecialDungeonOwner[] Owners(ModernRaidRun run)
 	{
 		return run.Members.Select((ModernRaidRun.Member m) => new SpecialDungeonOwner(m.Account, m.Character)).ToArray();
+	}
+
+	private PvfRaidAuctionRules.Timing MichaelaHardTiming()
+	{
+		if (catalog.Entries.TryGetValue(15, out var mDef) && mDef.AuctionTiming != null)
+		{
+			return mDef.AuctionTiming;
+		}
+		if (catalog.Entries.TryGetValue(8, out var bDef) && bDef.AuctionTiming != null)
+		{
+			return bDef.AuctionTiming;
+		}
+		return new PvfRaidAuctionRules.Timing(5, 3, 15, 5, 3, 0.2, 5);
+	}
+
+	public RaidAuction? OpenMichaelaHard(long[] bidderCharacters, DateTimeOffset now, Random random, int probabilityBps = 3500)
+	{
+		if (bidderCharacters.Length == 0)
+		{
+			return null;
+		}
+		if (probabilityBps <= 0 || random.Next(10000) >= probabilityBps)
+		{
+			return null;
+		}
+		RaidRules.Reward[] pool;
+		try
+		{
+			pool = rewardsCatalog.ModernPhase(15, "hard", 0).Where((RaidRules.Reward r) => r.Kind == "bidding_item").ToArray();
+			if (pool.Length == 0)
+			{
+				pool = rewardsCatalog.ModernPhase(15, "normal", 0).Where((RaidRules.Reward r) => r.Kind == "bidding_item").ToArray();
+			}
+		}
+		catch (Exception ex) when (ex is KeyNotFoundException or InvalidDataException)
+		{
+			return null;
+		}
+		if (pool.Length == 0)
+		{
+			return null;
+		}
+		long totalWeight = pool.Sum((RaidRules.Reward r) => (long)Math.Max(0, r.Weight));
+		if (totalWeight <= 0)
+		{
+			return null;
+		}
+		int count = Math.Clamp(random.Next(1, 5), 1, prices.MaximumItems);
+		List<MailAttachment> list = new List<MailAttachment>();
+		for (int i = 0; i < count; i++)
+		{
+			long ticket = random.NextInt64(totalWeight);
+			RaidRules.Reward chosen = pool.First((RaidRules.Reward r) => (ticket -= Math.Max(0, r.Weight)) < 0);
+			list.AddRange(rewards.Resolve(
+				new _003C_003Ez__ReadOnlySingleElementList<Cn115ContentRewards.Request>(
+					new Cn115ContentRewards.Request(checked((uint)chosen.Recipe), 1u, "bidding_item")),
+				random).Select((Cn115ContentRewards.Draw d) => d.Item));
+		}
+		list = list.Where((MailAttachment item) => item.Item != 1).Take(prices.MaximumItems).ToList();
+		if (list.Count == 0)
+		{
+			return null;
+		}
+		return new RaidAuction(Fingerprint, bidderCharacters, list, now, MichaelaHardTiming());
+	}
+
+	public bool BidMichaelaHard(SpecialDungeonOwner actor, string runId, SqliteSpecialDungeonStore store, string requestKey, byte[] identity, bool quick, int amount, DateTimeOffset now, RaidAuction auction, SpecialDungeonOwner[] owners)
+	{
+		return economy.BidStandalone(actor, runId, quick, amount, now, auction, owners, MichaelaHardTiming());
+	}
+
+	public bool AdvanceMichaelaHard(SpecialDungeonOwner actor, string runId, SqliteSpecialDungeonStore store, DateTimeOffset now, RaidAuction auction, SpecialDungeonOwner[] owners)
+	{
+		if (auction.State == RaidAuction.Stage.Complete || now < auction.Due)
+		{
+			return false;
+		}
+		PvfRaidAuctionRules.Timing timing = MichaelaHardTiming();
+		if (auction.State != RaidAuction.Stage.Bidding)
+		{
+			return auction.Advance(now, timing);
+		}
+		return economy.SettleStandalone(runId, now, auction, owners, timing);
 	}
 }

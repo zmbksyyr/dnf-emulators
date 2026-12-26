@@ -6,7 +6,7 @@ using System.Text.Json;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class PvfWeiyangFusionCatalog
+public sealed partial class PvfWeiyangFusionCatalog
 {
 	public int[] TradeRawWeights { get; }
 
@@ -91,35 +91,7 @@ public sealed class PvfWeiyangFusionCatalog
 
 	public void ValidateNormalOptionMutation(ReadOnlySpan<byte> before, ReadOnlySpan<byte> after)
 	{
-		if (before.Length != 8 || after.Length != 8)
-		{
-			throw Bad("Fusion requires two complete eight-option lists");
-		}
-		HashSet<byte> hashSet = SingleAdditionalOptions.Concat(PartyAdditionalOptions).ToHashSet();
-		int[] oldCounts = new int[256];
-		int[] newCounts = new int[256];
-		ReadOnlySpan<byte> readOnlySpan = before;
-		for (int i = 0; i < readOnlySpan.Length; i++)
-		{
-			byte b = readOnlySpan[i];
-			if (b != 0 && !hashSet.Contains(b))
-			{
-				oldCounts[b]++;
-			}
-		}
-		ReadOnlySpan<byte> readOnlySpan2 = after;
-		for (int i = 0; i < readOnlySpan2.Length; i++)
-		{
-			byte b2 = readOnlySpan2[i];
-			if (b2 != 0 && !hashSet.Contains(b2))
-			{
-				newCounts[b2]++;
-			}
-		}
-		if (oldCounts.Sum() != newCounts.Sum() || Enumerable.Range(1, 255).Sum((int id) => Math.Max(0, oldCounts[id] - newCounts[id])) > 1)
-		{
-			throw Bad("Fragment fusion must preserve the normal option count and reroll at most one property");
-		}
+		ValidateFragmentSlots(before, after);
 	}
 
 	private static JsonElement[] Section(JsonElement[] rows, string start, string end, bool allowRepeatedClosing = false)

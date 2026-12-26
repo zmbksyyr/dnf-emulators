@@ -47,16 +47,26 @@ public sealed class Cn115AvatarDisjointHandler(ICharacterStore characters, Cn115
 		{
 			return;
 		}
+		LogicalSession.IdentityStamp stamp = connection.Session.ReadIdentity();
+		if (stamp.Account != character.AccountId || stamp.Character != character.Id || !connection.Session.Owns(stamp))
+		{
+			return;
+		}
 		byte[] array;
 		try
 		{
-			if (connection.SceneEntrySent || connection.QuestAdventure != null)
+			if ((connection.SceneEntrySent && !connection.TutorialReturnSent) || connection.QuestDungeonMenu || connection.QuestAdventure != null)
 			{
 				throw new InvalidDataException("Avatar disjoint requires town");
 			}
 			byte[] identity = Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, frame.Span.Slice(13), encrypt: false);
 			ushort value = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
-			array = service.Execute(character, $"avatar-disjoint:{instance}:{connection.ConnectionId}:{value}", identity).Response;
+			string operationKey = Cn110EquipmentUtilityWireReplayR360.AvatarDisjoint(valueOrDefault, valueOrDefault2, value, identity);
+			if (!connection.Session.Owns(stamp))
+			{
+				return;
+			}
+			array = service.Execute(character, operationKey, identity).Response;
 			log.Write(ProtocolLogLevel.Info, "AVATAR-DISJOINT", "Current CN PVF grade weights and counts; nonofficial local uniform pool rule", connection.ConnectionId);
 		}
 		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
@@ -64,7 +74,13 @@ public sealed class Cn115AvatarDisjointHandler(ICharacterStore characters, Cn115
 			log.Write(ProtocolLogLevel.Warn, "AVATAR-DISJOINT", "Not applied: " + ex.Message, connection.ConnectionId);
 			array = AvatarDisjointCn115.Failure(23);
 		}
-		await connection.Sink.SendAsync(GamePacketCn115.Seal(1, OpCode, Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, array, encrypt: true)), "CN115 avatar disjoint result", ct);
-		await inventory.SendBagsAsync(connection, character, ct);
+		if (connection.Session.Owns(stamp))
+		{
+			await connection.Sink.SendAsync(GamePacketCn115.Seal(1, OpCode, Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, array, encrypt: true)), "CN115 avatar disjoint result", ct);
+			if (connection.Session.Owns(stamp))
+			{
+				await inventory.SendBagsAsync(connection, character, ct);
+			}
+		}
 	}
 }

@@ -45,23 +45,42 @@ public sealed class Cn115MagicSealHandler(ICharacterStore characters, Cn115Magic
 		{
 			return;
 		}
+		var stamp = connection.Session.ReadIdentity();
+		if (stamp.Account != character.AccountId || stamp.Character != character.Id || !connection.Session.Owns(stamp)) return;
 		try
 		{
+			if (connection.QuestAdventure != null || connection.QuestDungeonMenu || (connection.SceneEntrySent && !connection.TutorialReturnSent))
+			{
+				throw new InvalidDataException("Magic unseal requires town");
+			}
 			MagicSealCn115.Request request = MagicSealCn115.ParseRequest(Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, frame.Span.Slice(13), encrypt: false));
+			if (request.Slot < 9) throw new InvalidDataException("Invalid unseal equipment slot");
 			ushort item = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
 			if (!connection.MagicSealRequests.Contains((valueOrDefault2, item)))
 			{
 				Cn115MagicSeal.Result result = service.Unseal(character, request.Slot);
+				if (connection.MagicSealRequests.Count > 256)
+				{
+					connection.MagicSealRequests.Clear();
+				}
 				connection.MagicSealRequests.Add((valueOrDefault2, item));
-				byte[] array = MagicSealCn115.BagUpdate(result.Slot, result.State);
-				await connection.Sink.SendAsync(GamePacketCn115.Seal(0, 14, Cn115PacketCipher.Transform(cn115KeyMaterial, 14, array, encrypt: true)), "CN115 magic unseal item update", ct);
 				log.Write(ProtocolLogLevel.Info, "MAGIC-UNSEAL-393", $"item={result.Item} instance={result.Instance} slot={result.Slot} cost={result.Cost} replay={result.Replay} manager={request.ManagerState}", connection.ConnectionId);
 			}
-			await inventory.SendBagsAsync(connection, character, ct);
+			await inventory.SendEquipmentEditSlotsAsync(connection, character, stamp,
+                new ItemAddress(0, request.Slot), new ItemAddress(0, 0), ct);
+            if (connection.Session.Owns(stamp))
+                await connection.Sink.SendAsync(GamePacketCn115.Seal(1, OpCode,
+                    Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, Cn110EquipmentEditWire.UnsealCompleted(), true)),
+                    "CN115 magic unseal completed", ct);
 		}
 		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
 		{
 			log.Write(ProtocolLogLevel.Warn, "MAGIC-UNSEAL-393", "Not applied: " + ex.Message, connection.ConnectionId);
+			if (connection.Session.Owns(stamp))
+			{
+				byte[] refused = { 0, 19, 0, 0, 0, 0, 0, 0 };
+				await connection.Sink.SendAsync(GamePacketCn115.Seal(1, OpCode, Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, refused, encrypt: true)), "CN115 magic unseal refused", ct);
+			}
 		}
 	}
 }

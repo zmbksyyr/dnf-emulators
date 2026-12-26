@@ -16,7 +16,7 @@ public sealed class Cn115AsrahanLibraryGauge(PvfAsrahanLibraryCatalog catalog, S
 {
 	private readonly string process = Guid.NewGuid().ToString("N");
 
-	public TimeProvider Clock { get; init; } = TimeProvider.System;
+	public TimeProvider Clock { get; set; } = TimeProvider.System;
 
 	public InventoryUseResult Use(GameConnectionState c, CharacterRecord character, string key, byte[] identity)
 	{
@@ -87,7 +87,8 @@ public sealed class Cn115AsrahanLibraryGauge(PvfAsrahanLibraryCatalog catalog, S
 		byte[] body;
 		try
 		{
-			body = Use(c, character, $"asrahanLibrary-box:{process}:{c.ConnectionId}:{sequence}", identity).Response;
+			string operationKey = Cn110ServiceDurableWireReplayR420.Gauge(character.AccountId, character.Id, "asrahan-library", sequence, identity);
+			body = Use(c, character, operationKey, identity).Response;
 		}
 		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
 		{

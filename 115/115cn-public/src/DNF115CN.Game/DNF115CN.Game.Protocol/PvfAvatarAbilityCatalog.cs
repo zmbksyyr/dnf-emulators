@@ -55,6 +55,8 @@ public sealed class PvfAvatarAbilityCatalog
 		}
 	}
 
+	internal bool IsFixed(int identity) => cases.TryGetValue(identity, out var options) && options.Count == 0;
+
 	public bool Allows(int identity, byte option, string? job = null)
 	{
 		if (cases.TryGetValue(identity, out HashSet<byte> value) && value.Contains(option))

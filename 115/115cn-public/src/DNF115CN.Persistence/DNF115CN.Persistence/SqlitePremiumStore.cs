@@ -22,6 +22,15 @@ public sealed class SqlitePremiumStore(SqliteConnectionFactory factory)
 		return list.ToArray();
 	}
 
+	public void Extend(long account, IReadOnlyList<PremiumGrant> grants, long now)
+	{
+		Validate(grants, now);
+		using SqliteConnection sqliteConnection = factory.Open();
+		using SqliteTransaction sqliteTransaction = sqliteConnection.BeginTransaction(deferred: false);
+		Apply(sqliteConnection, sqliteTransaction, account, grants, now);
+		sqliteTransaction.Commit();
+	}
+
 	internal static void Validate(IReadOnlyList<PremiumGrant> grants, long now)
 	{
 		if (grants.Count > 255 || now < 0 || grants.Any((PremiumGrant g) => g.Type == 0 || g.Seconds <= 0) || grants.Select((PremiumGrant g) => g.Type).Distinct().Count() != grants.Count)
@@ -43,7 +52,7 @@ public sealed class SqlitePremiumStore(SqliteConnectionFactory factory)
 			sqliteCommand.CommandText = "SELECT until_seconds FROM account_premium WHERE account_id=$account AND premium_type=$type";
 			long val = ((sqliteCommand.ExecuteScalar() is long num) ? num : 0);
 			sqliteCommand.Parameters["$until"].Value = checked(Math.Max(now, val) + grant.Seconds);
-			sqliteCommand.CommandText = "INSERT INTO account_premium VALUES($account,$type,$until) ON CONFLICT(account_id,premium_type) DO UPDATE SET until_seconds=$until";
+			sqliteCommand.CommandText = "INSERT INTO account_premium(account_id,premium_type,until_seconds) VALUES($account,$type,$until) ON CONFLICT(account_id,premium_type) DO UPDATE SET until_seconds=$until";
 			sqliteCommand.ExecuteNonQuery();
 		}
 	}

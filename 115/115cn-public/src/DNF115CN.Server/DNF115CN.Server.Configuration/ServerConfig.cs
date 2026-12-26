@@ -45,9 +45,7 @@ public sealed class ServerConfig
 
 	public int HttpPort { get; set; } = 7000;
 
-	// Off by default: the GM console only answers loopback. Turned on in the public test
-	// deploy so players can reach /gm over the internet (anyone who connects can GM any account).
-	public bool GmPublicAccess { get; set; }
+	public bool LocalEnhancedGm { get; set; }
 
 	public string ClientProfile { get; set; } = "unspecified";
 
@@ -83,9 +81,12 @@ public sealed class ServerConfig
 		string[] array = new string[3] { "Script.pvf", "DNF.exe", "sk.dat" };
 		foreach (string text3 in array)
 		{
-			if (!File.Exists(Path.Combine(text2, text3)))
+			string candidate = Path.Combine(text2, text3);
+			bool exists = File.Exists(candidate) || (Directory.Exists(text2) &&
+				Directory.EnumerateFiles(text2).Any(f => string.Equals(Path.GetFileName(f), text3, StringComparison.OrdinalIgnoreCase)));
+			if (!exists)
 			{
-				throw new FileNotFoundException("客户端PVF源不完整：" + text3, Path.Combine(text2, text3));
+				throw new FileNotFoundException("客户端PVF源不完整：" + text3, candidate);
 			}
 		}
 		return text2;
@@ -229,7 +230,7 @@ public sealed class ServerConfig
 
 	public AccountOptions BuildAccountOptions()
 	{
-		return new AccountOptions(Login.AutoRegister, Login.TokenMode, Login.FixedToken, Login.SessionTtlMinutes);
+		return new AccountOptions(Login.AutoRegister, Login.TokenMode, Login.FixedToken, Login.SessionTtlMinutes, Login.LoginTicketTtlSeconds);
 	}
 
 	public static IPAddress? FindPrivateIPv4()
@@ -245,6 +246,16 @@ public sealed class ServerConfig
 				}
 				NetworkInterfaceType networkInterfaceType = networkInterface.NetworkInterfaceType;
 				if ((networkInterfaceType == NetworkInterfaceType.Loopback || networkInterfaceType == NetworkInterfaceType.Tunnel) ? true : false)
+				{
+					continue;
+				}
+				string nicName = networkInterface.Name ?? string.Empty;
+				if (nicName.StartsWith("docker", StringComparison.OrdinalIgnoreCase) ||
+					nicName.StartsWith("veth", StringComparison.OrdinalIgnoreCase) ||
+					nicName.StartsWith("br-", StringComparison.OrdinalIgnoreCase) ||
+					nicName.StartsWith("virbr", StringComparison.OrdinalIgnoreCase) ||
+					nicName.StartsWith("cni", StringComparison.OrdinalIgnoreCase) ||
+					nicName.StartsWith("flannel", StringComparison.OrdinalIgnoreCase))
 				{
 					continue;
 				}

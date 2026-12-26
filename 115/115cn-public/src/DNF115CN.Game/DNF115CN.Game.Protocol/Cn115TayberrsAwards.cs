@@ -28,8 +28,8 @@ public sealed class Cn115TayberrsAwards(PvfTayberrsCatalog catalog, TayberrsRunS
 		{
 			CharacterRecord characterRecord = characters.Find(m.Account, m.Character) ?? throw new InvalidDataException("Missing Tayberrs reward owner");
 			bool flag = run.Eligible(m.Character);
-			List<Cn115ContentRewards.Draw> list = (flag ? pool.RollFree(run.Mode.Dungeon, m.Dead, random).ToList() : new List<Cn115ContentRewards.Draw>());
-			Cn115ContentRewards.Draw[] array = (flag ? pool.RollPaid(characterRecord.Level, random, run.Mode.Dungeon) : Array.Empty<Cn115ContentRewards.Draw>());
+			List<Cn115ContentRewards.Draw> list = (flag ? pool.RollFree(run.Mode.Dungeon, m.Dead, random, characterRecord).ToList() : new List<Cn115ContentRewards.Draw>());
+			Cn115ContentRewards.Draw[] array = (flag ? pool.RollPaid(characterRecord.Level, random, run.Mode.Dungeon, characterRecord) : Array.Empty<Cn115ContentRewards.Draw>());
 			if (flag && !run.Encounter.Scene.Profile.DisableCardReward)
 			{
 				uint num = clearGold(characterRecord, run.Encounter.Scene.Profile, random);
@@ -88,7 +88,7 @@ public sealed class Cn115TayberrsAwards(PvfTayberrsCatalog catalog, TayberrsRunS
 		{
 			return false;
 		}
-		Cn115ContentRewards.Delivery delivery = rewards.AllocateWithMail(storage.List(owner.Account, owner.Character), paid ? cards.Paid : cards.Free);
+		Cn115ContentRewards.Delivery delivery = rewards.AllocateWithMail(storage.List(owner.Account, owner.Character), paid ? cards.Paid : cards.Free, avatarLastSlot: rewards.AvatarLastSlot(owner.Account, owner.Character));
 		if ((object)delivery == null)
 		{
 			return false;

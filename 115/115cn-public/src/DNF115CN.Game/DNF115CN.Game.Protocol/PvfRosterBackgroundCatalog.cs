@@ -89,27 +89,16 @@ public sealed class PvfRosterBackgroundCatalog
 		Backgrounds = hashSet;
 	}
 
-	public RosterBackgroundUnlock Ticket(PvfContentRecord item, DateTimeOffset now)
+	public RosterBackgroundUnlock Ticket(PvfContentRecord item, DateTimeOffset now, bool permanent = false)
 	{
 		JsonElement[] array = PvfUpgradeTicket.Values(item, "[action type]");
 		JsonElement[] array2 = PvfUpgradeTicket.Values(item, "[action expiration info]");
-		JsonElement[] source = PvfUpgradeTicket.Values(item, "[action usable place]");
-		if (array.Length != 3 || array[0].GetString() != "[change bg select character]" || array[1].GetInt32() != 1 || !array[2].TryGetUInt16(out var value) || !Backgrounds.Contains(new RosterBackgroundRecord(1, value)) || array2.Length == 0 || source.Any((JsonElement v) =>
-		{
-			bool flag;
-			switch (v.GetString())
-			{
-			case "[village]":
-			case "[seria room]":
-			case "[dont use assult]":
-				flag = true;
-				break;
-			default:
-				flag = false;
-				break;
-			}
-			return !flag;
-		}))
+		bool validPlaces = !item.Sections.TryGetProperty("[action usable place]", out var places) ||
+			(places.ValueKind == JsonValueKind.Array && places.GetArrayLength() != 0 &&
+			 places.EnumerateArray().All((JsonElement row) => row.ValueKind == JsonValueKind.Array && row.GetArrayLength() != 0 &&
+				 row.EnumerateArray().All((JsonElement v) => v.ValueKind == JsonValueKind.String &&
+					 v.GetString() is "[village]" or "[seria room]" or "[dont use assult]")));
+		if (array.Length != 3 || array[0].GetString() != "[change bg select character]" || array[1].GetInt32() != 1 || !array[2].TryGetUInt16(out var value) || !Backgrounds.Contains(new RosterBackgroundRecord(1, value)) || array2.Length == 0 || !validPlaces)
 		{
 			throw new InvalidDataException("Unsupported current background ticket");
 		}
@@ -129,7 +118,7 @@ public sealed class PvfRosterBackgroundCatalog
 			{
 				if (array2.Length == 2 && array2[1].TryGetInt32(out var value2) && value2 > 0)
 				{
-					num = now.ToUnixTimeSeconds() + unchecked((long)value2) * 86400L;
+					num = permanent ? 0L : now.ToUnixTimeSeconds() + unchecked((long)value2) * 86400L;
 					break;
 				}
 				goto default;
@@ -138,7 +127,7 @@ public sealed class PvfRosterBackgroundCatalog
 			{
 				if (array2.Length == 2 && DateTime.TryParseExact(array2[1].GetString(), "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var result))
 				{
-					num = new DateTimeOffset(DateTime.SpecifyKind(result, DateTimeKind.Unspecified), TimeSpan.FromHours(8)).ToUnixTimeSeconds();
+					num = permanent ? 0L : new DateTimeOffset(DateTime.SpecifyKind(result, DateTimeKind.Unspecified), TimeSpan.FromHours(8)).ToUnixTimeSeconds();
 					break;
 				}
 				goto default;

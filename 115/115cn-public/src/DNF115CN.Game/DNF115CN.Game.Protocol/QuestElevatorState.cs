@@ -5,6 +5,8 @@ namespace DNF115CN.Game.Protocol;
 
 public sealed class QuestElevatorState
 {
+	private readonly byte _stages;
+
 	public byte Stages { get; }
 
 	public byte Counter { get; private set; }
@@ -15,7 +17,7 @@ public sealed class QuestElevatorState
 	{
 		get
 		{
-			if (Counter >= stages_P)
+			if (Counter >= _stages)
 			{
 				return 2;
 			}
@@ -23,21 +25,19 @@ public sealed class QuestElevatorState
 		}
 	}
 
-	private byte stages_P;
-
 	public QuestElevatorState(byte stages)
 	{
-		stages_P = stages;
-		if (stages_P != 4)
+		_stages = stages;
+		if (_stages != 4)
 		{
 			throw new ArgumentOutOfRangeException("stages");
 		}
-		Stages = stages_P;
+		Stages = _stages;
 	}
 
 	public byte[]? Tick()
 	{
-		if (!Completed && Counter < stages_P)
+		if (!Completed && Counter < _stages)
 		{
 			return ElevatorCn115.Build(++Counter, 0);
 		}

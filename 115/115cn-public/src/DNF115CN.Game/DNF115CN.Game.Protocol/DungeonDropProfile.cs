@@ -4,19 +4,19 @@ namespace DNF115CN.Game.Protocol;
 
 public sealed record DungeonDropProfile(int DungeonId, int? Difficulty, bool Custom, DropPercentages Ground, DropPercentages Cards)
 {
-	public WisdomRewardRates? Wisdom { get; init; }
+	public WisdomRewardRates? Wisdom { get; set; }
 
-	public CosmoRewardRates? Cosmo { get; init; }
+	public CosmoRewardRates? Cosmo { get; set; }
 
-	public ArbitratorRewardRates? Arbitrator { get; init; }
+	public ArbitratorRewardRates? Arbitrator { get; set; }
 
-	public Dictionary<int, int>? GaebolgSecurityWeights { get; init; }
+	public Dictionary<int, int>? GaebolgSecurityWeights { get; set; }
 
-	public WisdomMaterialRule[]? SpecialGroundMaterials { get; init; }
+	public WisdomMaterialRule[]? SpecialGroundMaterials { get; set; }
 
-	public WisdomMaterialRule[]? SpecialClearMaterials { get; init; }
+	public WisdomMaterialRule[]? SpecialClearMaterials { get; set; }
 
-	public Dictionary<int, decimal>? GroundEquipmentItems { get; init; }
+	public Dictionary<int, decimal>? GroundEquipmentItems { get; set; }
 
-	public Dictionary<int, decimal>? CardEquipmentItems { get; init; }
+	public Dictionary<int, decimal>? CardEquipmentItems { get; set; }
 }

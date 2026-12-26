@@ -42,13 +42,44 @@ public sealed class Cn115ArbitratorPreparation(Cn115PartyDirectory parties, Arbi
 
 	private readonly HashSet<(string Run, long Connection)> pendingQuests = new HashSet<(string, long)>();
 
-	public TimeProvider Clock { get; init; } = TimeProvider.System;
+	public TimeProvider Clock { get; set; } = TimeProvider.System;
 
-	public SemaphoreSlim? OperationGate { get; init; }
+	public SemaphoreSlim? OperationGate { get; set; }
 
-	public Func<Cn115PartyDirectory.Snapshot, CancellationToken, Task>? PublishParty { get; init; }
+	public Func<Cn115PartyDirectory.Snapshot, CancellationToken, Task>? PublishParty { get; set; }
 
 	public Cn115ArbitratorGauge Gauge { get; } = gauge;
+
+	internal bool ClaimsPartySelection(GameConnectionState c, ReadOnlyMemory<byte> frame)
+	{
+		if (frame.Length == 45)
+		{
+			byte[] cn115KeyMaterial = c.Cn115KeyMaterial;
+			if (cn115KeyMaterial != null && cn115KeyMaterial.Length == 334 && c.QuestAdventure == null)
+			{
+				Cn115PartyDirectory.Snapshot snapshot = parties.Find(c);
+				if ((object)snapshot != null)
+				{
+					PartyCn115.CreateRequest options = snapshot.Options;
+					if ((object)options != null && options.Mode == 0 && !snapshot.Closing && Cn115PartyDirectory.HumanMemberCount(snapshot) > 1)
+					{
+						ReadOnlySpan<byte> span = frame.Span;
+						Cn115DungeonEntry? cn115DungeonEntry = Cn115DungeonEntry.Parse(Cn115PacketCipher.Transform(cn115KeyMaterial, 16, span.Slice(13, span.Length - 13), encrypt: false), allowLegacyHell: true);
+						if (cn115DungeonEntry.HasValue)
+						{
+							Cn115DungeonEntry valueOrDefault = cn115DungeonEntry.GetValueOrDefault();
+							if (valueOrDefault.Quest == 0)
+							{
+								return valueOrDefault.Dungeon == catalog.Dungeon;
+							}
+						}
+						return false;
+					}
+				}
+			}
+		}
+		return false;
+	}
 
 	public async Task<bool> HandleBattleRequestAsync(GameConnectionState c, ushort opcode, ReadOnlyMemory<byte> frame, CancellationToken ct)
 	{
@@ -72,6 +103,7 @@ public sealed class Cn115ArbitratorPreparation(Cn115PartyDirectory parties, Arbi
 				case 70:
 				case 71:
 				case 72:
+				case 1426:
 					flag = true;
 					break;
 				default:
@@ -104,48 +136,43 @@ public sealed class Cn115ArbitratorPreparation(Cn115PartyDirectory parties, Arbi
 						{
 							if ((object)savedSpecialDungeon != null)
 							{
-								ArbitratorRun? arbitratorRun = runs.Find(Owner(c), savedSpecialDungeon.RunId, Clock.GetUtcNow());
+								ArbitratorRun arbitratorRun = runs.Find(Owner(c), savedSpecialDungeon.RunId, Clock.GetUtcNow());
 								if (arbitratorRun == null || arbitratorRun.State != ArbitratorRun.RunState.Ready)
 								{
-									goto IL_05ac;
+									goto IL_080b;
 								}
+							}
+							if (!c.QuestDungeonMenu && ClaimsPartySelection(c, frame) && c.Session.SelectedCharacterId == parties.Find(c)?.Leader && admission.AtGate(c))
+							{
+								await adventure.MenuTayberrsAsync(c, template(0, valueOrDefault.Difficulty).Profile, ct);
 							}
 							await Enter(c, valueOrDefault.Difficulty, frame, ct);
 							return true;
 						}
 					}
-					goto IL_05ac;
-					IL_11e8:
-					byte[] array;
-					ArbitratorRun arbitratorRun2;
-					QuestAdventureState state;
-					if (opcode == 45 && array.Length == 128)
-					{
-						await Move(c, arbitratorRun2, state, frame, array, ct);
-					}
-					goto end_IL_0482;
-					IL_06da:
+					goto IL_080b;
+					IL_0804:
 					return true;
-					IL_05ac:
+					IL_080b:
 					if (savedSpecialDungeon?.Content != "arbitrator")
 					{
 						return true;
 					}
 					string id = savedSpecialDungeon.RunId;
 					await AdvanceAsync(id, ct);
-					arbitratorRun2 = OwnedRun(c, id);
+					ArbitratorRun arbitratorRun2 = OwnedRun(c, id);
 					SpecialDungeonOwner owner = Owner(c);
-					state = c.QuestAdventure;
+					QuestAdventureState state = c.QuestAdventure;
 					if (state == null)
 					{
-						goto IL_06da;
+						goto IL_0804;
 					}
 					ArbitratorBattle arbitrator = state.Arbitrator;
 					if (arbitrator == null || arbitrator.RunId != id || arbitrator.Attempt != arbitratorRun2.Attempt)
 					{
-						goto IL_06da;
+						goto IL_0804;
 					}
-					ArbitratorBattle.Participant p = arbitrator.Members.SingleOrDefault((ArbitratorBattle.Participant participant) => participant.Connection == c && participant.State == state);
+					ArbitratorBattle.Participant p = arbitrator.Members.SingleOrDefault((ArbitratorBattle.Participant participant2) => participant2.Connection == c && participant2.State == state);
 					if ((object)p == null || !p.EntrySent || !p.RoomSent)
 					{
 						return true;
@@ -153,9 +180,7 @@ public sealed class Cn115ArbitratorPreparation(Cn115PartyDirectory parties, Arbi
 					flag = opcode == 42 && frame.Length == 13 && owner.Character == arbitratorRun2.Leader;
 					if (flag)
 					{
-						ArbitratorRun.RunState state2 = arbitratorRun2.State;
-						bool flag3 = (uint)(state2 - 1) <= 1u;
-						flag = flag3;
+						flag = (uint)(arbitratorRun2.State - 1) <= 1u;
 					}
 					if (flag)
 					{
@@ -198,13 +223,12 @@ public sealed class Cn115ArbitratorPreparation(Cn115PartyDirectory parties, Arbi
 						await AdvanceAsync(id, ct);
 						return true;
 					}
-					array = Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false);
+					byte[] array = ((frame.Length == 13) ? Array.Empty<byte>() : Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false));
 					flag = opcode == 37 && array.Length == 16 && ((ReadOnlySpan<byte>)array.AsSpan()).IndexOfAnyExcept((byte)0) < 0;
 					if (flag)
 					{
 						ArbitratorRun.RunState state2 = arbitratorRun2.State;
-						bool flag3 = ((state2 == ArbitratorRun.RunState.Fighting || state2 == ArbitratorRun.RunState.Succeeded) ? true : false);
-						flag = flag3;
+						flag = ((state2 == ArbitratorRun.RunState.Fighting || state2 == ArbitratorRun.RunState.Succeeded) ? true : false);
 					}
 					if (flag)
 					{
@@ -217,27 +241,49 @@ public sealed class Cn115ArbitratorPreparation(Cn115PartyDirectory parties, Arbi
 						return true;
 					}
 					ushort num = opcode;
-					if ((num == 46 || (uint)(num - 69) <= 3u) ? true : false)
+					if (((num == 46 || (uint)(num - 69) <= 3u || num == 1426) ? 1 : 0) != 0)
 					{
 						if (arbitratorRun2.State != ArbitratorRun.RunState.Succeeded || !arbitratorRun2.Settled || !p.ClearSent)
 						{
 							return true;
 						}
-						if (opcode == 46 && array.Length == 64)
+						if (opcode == 46 && Cn110SettlementRequest.HasSupportedBodyLength(array.Length))
 						{
 							await adventure.CardsArbitratorAsync(p, DungeonRewardsCn115.NoCardCompletion(0u, 0u), ct);
 							p.RewardSent = true;
 							return true;
 						}
-						if (opcode == 72 && array.Length == 16 && array[0] == 1 && array[1] <= 2 && array[2] == 1 && ((ReadOnlySpan<byte>)array.AsSpan(3)).IndexOfAnyExcept((byte)0) < 0)
+						ushort num2 = opcode;
+						bool flag3 = (((uint)(num2 - 69) <= 1u || num2 == 1426) ? true : false);
+						if (flag3 && frame.Length == 13 && p.RewardSent)
 						{
+							await adventure.AcknowledgeArbitratorCardsAsync(c, (ushort)((opcode == 1426) ? 71 : opcode), ct);
+							return true;
+						}
+						if (opcode == 72 && array.Length == 16 && array[0] == 1 && array[1] <= 2 && array[2] <= 1 && ((ReadOnlySpan<byte>)array.AsSpan(3)).IndexOfAnyExcept((byte)0) < 0)
+						{
+							if (!Cn110AdvancedResultExitGuardR216.CanExit(c, owner.Account, owner.Character, c.ConnectionId, id, arbitratorRun2.Attempt, p.RewardSent))
+							{
+								return true;
+							}
+							ArbitratorBattle.Participant[] fanout = ((owner.Character == arbitratorRun2.Leader) ? arbitrator.Members.Where((ArbitratorBattle.Participant m) => m != p && m.Connection.QuestAdventure == m.State && !m.Connection.Disconnected.IsCancellationRequested && m.Connection.Session.AccountId == m.Account && m.Connection.Session.SelectedCharacterId == m.Character && Cn110AdvancedResultExitGuardR216.CanExit(m.Connection, m.Account, m.Character, m.Connection.ConnectionId, id, arbitratorRun2.Attempt, m.RewardSent)).ToArray() : Array.Empty<ArbitratorBattle.Participant>());
 							string text2 = $"exit:{owner.Character}";
 							SaveReturn(arbitratorRun2, owner.Character);
+							ArbitratorBattle.Participant[] array2 = fanout;
+							foreach (ArbitratorBattle.Participant participant in array2)
+							{
+								SaveReturn(arbitratorRun2, participant.Character);
+							}
 							if ((object)runs.Execute(owner, id, text2, Encoding.UTF8.GetBytes(text2), Clock.GetUtcNow(), (ArbitratorRun next) =>
 							{
 								if (!next.Exit(owner.Character))
 								{
 									throw new InvalidDataException("Arbitrator result exit changed");
+								}
+								ArbitratorBattle.Participant[] array4 = fanout;
+								foreach (ArbitratorBattle.Participant participant2 in array4)
+								{
+									next.Exit(participant2.Character);
 								}
 								return new ArbitratorRunStore.Transition(new byte[1] { 1 }, Array.Empty<SpecialDungeonEconomy>());
 							}) == null)
@@ -246,16 +292,33 @@ public sealed class Cn115ArbitratorPreparation(Cn115PartyDirectory parties, Arbi
 							}
 							p.ExitOption = array[1];
 							await inventory.SendBagsAsync(c, characters.Find(owner.Account, owner.Character), ct);
+							ArbitratorBattle.Participant[] array3 = fanout;
+							foreach (ArbitratorBattle.Participant tm in array3)
+							{
+								tm.ExitOption = array[1];
+								try
+								{
+									await inventory.SendBagsAsync(tm.Connection, characters.Find(tm.Account, tm.Character), ct);
+								}
+								catch (Exception ex) when (ex is IOException || (ex is OperationCanceledException && !ct.IsCancellationRequested))
+								{
+									log.Write(ProtocolLogLevel.Warn, "ARBITRATOR", "Party exit bag sync retained: " + ex.Message, tm.Connection.ConnectionId);
+								}
+							}
 							await AdvanceAsync(id, ct);
+							if (arbitratorRun2.Members.Count == 1 && p.ExitOption == 0 && c.QuestAdventure == null && counters.Find(owner.Account, owner.Character) == null && admission.AtGate(c))
+							{
+								await adventure.MenuTayberrsAsync(c, p.State.Profile, ct);
+								await Enter(c, arbitratorRun2.Difficulty, frame, ct);
+							}
 						}
 						return true;
 					}
 					flag = opcode == 43 && array.Length == 24;
 					if (flag)
 					{
-						ArbitratorRun.RunState state2 = arbitratorRun2.State;
-						bool flag3 = ((state2 == ArbitratorRun.RunState.Fighting || state2 == ArbitratorRun.RunState.Succeeded) ? true : false);
-						flag = flag3;
+						ArbitratorRun.RunState state3 = arbitratorRun2.State;
+						flag = ((state3 == ArbitratorRun.RunState.Fighting || state3 == ArbitratorRun.RunState.Succeeded) ? true : false);
 					}
 					if (flag)
 					{
@@ -268,19 +331,29 @@ public sealed class Cn115ArbitratorPreparation(Cn115PartyDirectory parties, Arbi
 					}
 					if (opcode != 39)
 					{
-						goto IL_11e8;
+						goto IL_074f;
 					}
-					int num2 = array.Length;
-					if (num2 < 88 || num2 > 512 || array.Length % 8 != 0)
+					int num5 = array.Length;
+					if (num5 < 88 || num5 > 512 || array.Length % 8 != 0)
 					{
-						goto IL_11e8;
+						goto IL_074f;
 					}
 					await MonsterDied(c, arbitratorRun2, state, BinaryPrimitives.ReadUInt16LittleEndian(array), ct);
-					end_IL_0482:;
+					goto end_IL_04c6;
+					IL_074f:
+					if (opcode == 45 && array.Length == 128)
+					{
+						await Move(c, arbitratorRun2, state, frame, array, ct);
+					}
+					end_IL_04c6:;
 				}
-				catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? true : false)
+				catch (Exception ex2) when (((ex2 is InvalidDataException || ex2 is ArgumentException || ex2 is OverflowException) ? 1 : 0) != 0)
 				{
-					log.Write(ProtocolLogLevel.Warn, "ARBITRATOR", $"C{opcode} rejected: {ex.Message}", c.ConnectionId);
+					log.Write(ProtocolLogLevel.Warn, "ARBITRATOR", $"C{opcode} rejected: {ex2.Message}", c.ConnectionId);
+					if (opcode == 16 && c.QuestAdventure == null)
+					{
+						await Send(c, 1, 16, Cn115DungeonEntry.Failure(), ct);
+					}
 				}
 				return true;
 			}
@@ -375,6 +448,10 @@ public sealed class Cn115ArbitratorPreparation(Cn115PartyDirectory parties, Arbi
 			{
 				Warn(e, p.Connection);
 			}
+			catch (OperationCanceledException ex) when (Cn110PartyDeathFanoutR66.IsDisconnectedRecipient(ex, p.Connection, ct))
+			{
+				Warn(ex, p.Connection);
+			}
 		}
 		await AdvanceAsync(battle.RunId, ct);
 	}
@@ -410,30 +487,30 @@ public sealed class Cn115ArbitratorPreparation(Cn115PartyDirectory parties, Arbi
 		switch (num)
 		{
 		case -1:
-			if (num2 != 0)
+			if (num2 == 0)
 			{
-				goto default;
+				b = 0;
+				break;
 			}
-			b = 0;
-			break;
+			goto default;
 		case 1:
-			if (num2 != 0)
+			if (num2 == 0)
 			{
-				goto default;
+				b = 1;
+				break;
 			}
-			b = (byte)1;
-			break;
+			goto default;
 		case 0:
 			if (num2 != -1)
 			{
-				if (num2 != 1)
+				if (num2 == 1)
 				{
-					goto default;
+					b = 3;
+					break;
 				}
-				b = (byte)3;
-				break;
+				goto default;
 			}
-			b = (byte)2;
+			b = 2;
 			break;
 		default:
 			b = null;
@@ -505,6 +582,10 @@ public sealed class Cn115ArbitratorPreparation(Cn115PartyDirectory parties, Arbi
 		SpecialDungeonOwner owner = Owner(c);
 		DateTimeOffset now = Clock.GetUtcNow();
 		Cn115PartyDirectory.Snapshot snapshot = parties.Find(c);
+		if (Cn115PartyDirectory.IsCompanionOnlyParty(snapshot))
+		{
+			snapshot = null;
+		}
 		if ((object)snapshot != null && (snapshot.Options.Mode != 0 || snapshot.Leader != owner.Character || snapshot.Closing))
 		{
 			throw new InvalidDataException("Arbitrator requires the ordinary party leader");
@@ -517,7 +598,7 @@ public sealed class Cn115ArbitratorPreparation(Cn115PartyDirectory parties, Arbi
 		ArbitratorRun arbitratorRun;
 		if ((object)savedSpecialDungeon == null)
 		{
-			if (snapshot?.RunId != null)
+			if ((object)snapshot != null && snapshot.RunId != null)
 			{
 				throw new InvalidDataException("Party belongs to another run");
 			}
@@ -534,9 +615,9 @@ public sealed class Cn115ArbitratorPreparation(Cn115PartyDirectory parties, Arbi
 			{
 				Entry = new ArbitratorRun.EntryContext(c.Cn115ServerNo, c.Cn115ChannelNo, ((object)snapshot == null) ? null : new LegionRun.RecruitmentState(snapshot.Server, snapshot.Channel, snapshot.Options), returns)
 			};
-			admission.Quote(c, arbitratorRun, array, now);
+			SpecialDungeonEconomy[] payment = admission.Quote(c, arbitratorRun, array, now);
 			string key = $"create:{process}:{c.ConnectionId}:{BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11))}";
-			if ((object)runs.Create(owner, arbitratorRun, key, frame.ToArray(), new byte[1] { 1 }, now) == null)
+			if ((object)runs.Create(owner, arbitratorRun, key, frame.ToArray(), new byte[1] { 1 }, now, payment) == null)
 			{
 				throw new InvalidDataException("Arbitrator creation conflict");
 			}
@@ -554,6 +635,21 @@ public sealed class Cn115ArbitratorPreparation(Cn115PartyDirectory parties, Arbi
 			}
 		}
 		string text = arbitratorRun.Id.ToString("N");
+		if (arbitratorRun.State == ArbitratorRun.RunState.Ready)
+		{
+			SpecialDungeonEconomy[] payment2 = admission.Quote(c, arbitratorRun, array, now);
+			if ((object)runs.Execute(owner, text, "admission", "admission"u8.ToArray(), now, (ArbitratorRun next) =>
+			{
+				if (!next.Start(owner.Character, now))
+				{
+					throw new InvalidDataException("Arbitrator start changed");
+				}
+				return new ArbitratorRunStore.Transition(new byte[1] { 1 }, payment2);
+			}) == null)
+			{
+				throw new InvalidDataException("Arbitrator admission conflict");
+			}
+		}
 		active[text] = owner;
 		Cn115PartyDirectory.Member[] array2 = array;
 		foreach (Cn115PartyDirectory.Member member in array2)
@@ -564,18 +660,6 @@ public sealed class Cn115ArbitratorPreparation(Cn115PartyDirectory parties, Arbi
 		{
 			parties.BindRun(c, text);
 		}
-		SpecialDungeonEconomy[] payment = admission.Quote(c, arbitratorRun, array, now);
-		if ((object)runs.Execute(owner, text, "admission", "admission"u8.ToArray(), now, (ArbitratorRun next) =>
-		{
-			if (!next.Start(owner.Character, now))
-			{
-				throw new InvalidDataException("Arbitrator start changed");
-			}
-			return new ArbitratorRunStore.Transition(new byte[1] { 1 }, payment);
-		}) == null)
-		{
-			throw new InvalidDataException("Arbitrator admission conflict");
-		}
 		StartTimer();
 		await AdvanceAsync(text, ct);
 	}
@@ -583,8 +667,7 @@ public sealed class Cn115ArbitratorPreparation(Cn115PartyDirectory parties, Arbi
 	private static Task Send(GameConnectionState c, byte category, ushort opcode, byte[] body, CancellationToken ct)
 	{
 		int num = opcode % 14;
-		bool flag = (((uint)(num - 2) <= 2u || num == 9 || num == 12) ? true : false);
-		int num2 = (flag ? 16 : 8);
+		int num2 = (((uint)(num - 2) <= 2u || num == 9 || num == 12) ? 16 : 8);
 		byte[] array = new byte[(body.Length + num2 - 1) / num2 * num2];
 		body.CopyTo(array, 0);
 		return c.Sink.SendAsync(GamePacketCn115.Seal(category, opcode, Cn115PacketCipher.Transform(c.Cn115KeyMaterial, opcode, array, encrypt: true)), "CN115 Arbitrator", ct);
@@ -672,6 +755,10 @@ public sealed class Cn115ArbitratorPreparation(Cn115PartyDirectory parties, Arbi
 				{
 					log.Write(ProtocolLogLevel.Warn, "ARBITRATOR", "Committed life retained: " + ex.Message, recipient.Connection.ConnectionId);
 				}
+				catch (OperationCanceledException ex2) when (Cn110PartyLifeProjectionR70.IsDisconnectedRecipient(ex2, recipient.Connection, ct))
+				{
+					log.Write(ProtocolLogLevel.Warn, "ARBITRATOR", "Committed life retained: " + ex2.Message, recipient.Connection.ConnectionId);
+				}
 			}
 		}
 	}
@@ -705,10 +792,16 @@ public sealed class Cn115ArbitratorPreparation(Cn115PartyDirectory parties, Arbi
 		StartTimer();
 	}
 
-	public async Task ReconcileAsync(GameConnectionState c, CancellationToken ct)
+	public Task ReconcileAsync(GameConnectionState c, CancellationToken ct)
+	{
+		return ReconcileAsync(c, ct, null);
+	}
+
+	public async Task ReconcileAsync(GameConnectionState c, CancellationToken ct, ActiveSpecialDungeonLookup? activeRuns)
 	{
 		string[] array = active.Keys.ToArray();
-		foreach (string id in array)
+		string[] array2 = array;
+		foreach (string id in array2)
 		{
 			await AdvanceAsync(id, ct);
 		}
@@ -733,7 +826,7 @@ public sealed class Cn115ArbitratorPreparation(Cn115PartyDirectory parties, Arbi
 		{
 			return;
 		}
-		SavedSpecialDungeon saved = counters.Find(account, actor);
+		ActiveSpecialDungeon saved = counters.FindActive(account, actor, activeRuns);
 		if (saved?.Content != "arbitrator")
 		{
 			return;
@@ -857,6 +950,10 @@ public sealed class Cn115ArbitratorPreparation(Cn115PartyDirectory parties, Arbi
 				{
 					Warn(e, p.Connection);
 				}
+				catch (OperationCanceledException ex) when (Cn110PartyExitRecoveryR78.IsDisconnectedRecipient(ex, p.Connection, ct))
+				{
+					Warn(ex, p.Connection);
+				}
 			}
 		}
 		if (run.State == ArbitratorRun.RunState.Suspended && battle != null)
@@ -867,7 +964,7 @@ public sealed class Cn115ArbitratorPreparation(Cn115PartyDirectory parties, Arbi
 			}
 		}
 		ArbitratorRun.RunState state = run.State;
-		if ((state == ArbitratorRun.RunState.Fighting || state == ArbitratorRun.RunState.Succeeded) ? true : false)
+		if (((state == ArbitratorRun.RunState.Fighting || state == ArbitratorRun.RunState.Succeeded) ? 1 : 0) != 0)
 		{
 			Cn115PartyDirectory.Member[] online = Online(run);
 			if (online.Length != 0)
@@ -927,6 +1024,10 @@ public sealed class Cn115ArbitratorPreparation(Cn115PartyDirectory parties, Arbi
 					{
 						Warn(e2, p2.Connection);
 					}
+					catch (OperationCanceledException ex2) when (Cn110PartyEntryProjectionR71.IsDisconnectedRecipient(ex2, p2.Connection, ct))
+					{
+						Warn(ex2, p2.Connection);
+					}
 				}
 				if (battle.Members.Count == online.Length && online.Length == Enumerable.Count(run.Members, (ArbitratorRun.Member m) => !m.Expired && !run.Exited.Contains(m.Character)) && battle.Members.All((ArbitratorBattle.Participant participant) => participant.EntrySent && participant.RoomSent && participant.LoadingRequested))
 				{
@@ -941,6 +1042,11 @@ public sealed class Cn115ArbitratorPreparation(Cn115PartyDirectory parties, Arbi
 						{
 							p3.State.Loaded = false;
 							Warn(e3, p3.Connection);
+						}
+						catch (OperationCanceledException ex3) when (Cn110PartyLoadRecoveryR76.IsDisconnectedRecipient(ex3, p3.Connection, ct))
+						{
+							p3.State.Loaded = false;
+							Warn(ex3, p3.Connection);
 						}
 					}
 				}
@@ -962,19 +1068,30 @@ public sealed class Cn115ArbitratorPreparation(Cn115PartyDirectory parties, Arbi
 					{
 						Warn(e4, p3.Connection);
 					}
+					catch (OperationCanceledException ex4) when (Cn110PartyProjectionIsolationR62.IsRecipientDisconnect(ex4, p3.Connection, ct))
+					{
+						Warn(ex4, p3.Connection);
+					}
 				}
 			}
 		}
 		if (battle != null)
 		{
 			await PublishQuests(run, ct);
-			foreach (ArbitratorBattle.Participant item3 in battle.Members.Where((ArbitratorBattle.Participant participant) => run.Owns(participant.Account, participant.Character, participant.Connection.ConnectionId)))
+			foreach (ArbitratorBattle.Participant p3 in battle.Members.Where((ArbitratorBattle.Participant participant) => run.Owns(participant.Account, participant.Character, participant.Connection.ConnectionId)))
 			{
-				await Gauge.ReconcileAsync(item3.Connection, ct);
+				try
+				{
+					await Gauge.ReconcileAsync(p3.Connection, ct);
+				}
+				catch (OperationCanceledException ex5) when (Cn110PartyGaugeReconcileR83.IsDisconnectedRecipient(ex5, p3.Connection, ct))
+				{
+					Warn(ex5, p3.Connection);
+				}
 			}
-			foreach (ArbitratorBattle.Participant item4 in battle.Members.Where((ArbitratorBattle.Participant participant) => participant.State.Loaded && run.Owns(participant.Account, participant.Character, participant.Connection.ConnectionId)))
+			foreach (ArbitratorBattle.Participant item3 in battle.Members.Where((ArbitratorBattle.Participant participant) => participant.State.Loaded && run.Owns(participant.Account, participant.Character, participant.Connection.ConnectionId)))
 			{
-				await PublishLife(run, item4, force: false, ct);
+				await PublishLife(run, item3, force: false, ct);
 			}
 			foreach (ArbitratorBattle.Participant p4 in battle.Members.Where((ArbitratorBattle.Participant participant) => run.Closed || run.Exited.Contains(participant.Character)))
 			{
@@ -986,25 +1103,66 @@ public sealed class Cn115ArbitratorPreparation(Cn115PartyDirectory parties, Arbi
 				{
 					Warn(e5, p4.Connection);
 				}
+				catch (OperationCanceledException ex6) when (Cn110PartyProjectionIsolationR62.IsRecipientDisconnect(ex6, p4.Connection, ct))
+				{
+					Warn(ex6, p4.Connection);
+				}
 			}
 		}
-		if (run.Closed && (battle == null || battle.Members.All((ArbitratorBattle.Participant participant) => participant.Connection.QuestAdventure != participant.State || participant.Connection.Disconnected.IsCancellationRequested)))
+		if (!run.Closed || (battle != null && !battle.Members.All((ArbitratorBattle.Participant participant) => participant.Connection.QuestAdventure != participant.State || participant.Connection.Disconnected.IsCancellationRequested)))
 		{
-			parties.ReleaseRun(id, disband: false);
-			active.Remove(id);
-			battles.Remove(id);
-			admissionViews.RemoveWhere(((string Run, long Connection) k) => k.Run == id);
-			(string, int, int, int)[] array2 = pendingLoot.Keys.Where(((string Run, int Room, int Layer, int Slot) k) => k.Run == id).ToArray();
-			foreach ((string, int, int, int) key2 in array2)
+			return;
+		}
+		parties.ReleaseRun(id, disband: false);
+		active.Remove(id);
+		battles.Remove(id);
+		admissionViews.RemoveWhere(((string Run, long Connection) k) => k.Run == id);
+		(string, int, int, int)[] array2 = pendingLoot.Keys.Where(((string Run, int Room, int Layer, int Slot) k) => k.Run == id).ToArray();
+		foreach ((string, int, int, int) key2 in array2)
+		{
+			pendingLoot.Remove(key2);
+		}
+		(string, long, long, long)[] array3 = lifeViews.Keys.Where(((string Run, long Attempt, long Connection, long Character) k) => k.Run == id).ToArray();
+		foreach ((string, long, long, long) key3 in array3)
+		{
+			lifeViews.Remove(key3);
+		}
+		pendingQuests.RemoveWhere(((string Run, long Connection) k) => k.Run == id);
+		if (run.Members.Count <= 1 || battle == null || run.State != ArbitratorRun.RunState.Complete)
+		{
+			return;
+		}
+		foreach (ArbitratorBattle.Participant item4 in battle.Members.Where((ArbitratorBattle.Participant m) =>
+		{
+			byte? exitOption = m.ExitOption;
+			if (exitOption.HasValue)
 			{
-				pendingLoot.Remove(key2);
+				byte valueOrDefault = exitOption.GetValueOrDefault();
+				if ((uint)valueOrDefault <= 1u)
+				{
+					return true;
+				}
 			}
-			(string, long, long, long)[] array3 = lifeViews.Keys.Where(((string Run, long Attempt, long Connection, long Character) k) => k.Run == id).ToArray();
-			foreach ((string, long, long, long) key3 in array3)
+			return false;
+		}))
+		{
+			GameConnectionState connection = item4.Connection;
+			Cn115PartyDirectory.Snapshot snapshot = parties.Find(connection);
+			if (!connection.Disconnected.IsCancellationRequested && connection.Session.AccountId == item4.Account && connection.Session.SelectedCharacterId == item4.Character && connection.QuestAdventure == null && !connection.QuestDungeonMenu && !(connection.PreviousQuestSettlement != item4.State.Profile) && !(snapshot == null) && snapshot.RunId == null && !snapshot.Members.Any((Cn115PartyDirectory.Member m) => !run.Members.Any((ArbitratorRun.Member r) => r.Character == m.Character)) && admission.AtGate(connection))
 			{
-				lifeViews.Remove(key3);
+				try
+				{
+					await adventure.MenuTayberrsAsync(connection, item4.State.Profile, ct);
+				}
+				catch (IOException e6)
+				{
+					Warn(e6, connection);
+				}
+				catch (OperationCanceledException ex7) when (Cn110PartyExitRecoveryR78.IsDisconnectedRecipient(ex7, connection, ct))
+				{
+					Warn(ex7, connection);
+				}
 			}
-			pendingQuests.RemoveWhere(((string Run, long Connection) k) => k.Run == id);
 		}
 	}
 
@@ -1033,7 +1191,8 @@ public sealed class Cn115ArbitratorPreparation(Cn115PartyDirectory parties, Arbi
 				try
 				{
 					string[] array = active.Keys.ToArray();
-					foreach (string id in array)
+					string[] array2 = array;
+					foreach (string id in array2)
 					{
 						try
 						{
@@ -1081,13 +1240,16 @@ public sealed class Cn115ArbitratorPreparation(Cn115PartyDirectory parties, Arbi
 		List<ArbitratorRun.GroundDrop> list = new List<ArbitratorRun.GroundDrop>();
 		foreach (ArbitratorBattle.Participant p in battle.Members.Where((ArbitratorBattle.Participant participant) => participant.State.Loaded && participant.Connection.QuestAdventure == participant.State && run.Owns(participant.Account, participant.Character, participant.Connection.ConnectionId)))
 		{
-			foreach (byte[] item in run.PreparedRewards.Single((ArbitratorRun.Reward r) => r.Character == p.Character).Items.Select((Cn115ContentRewards.Draw d) => d.Item.State.ToArray()))
+			foreach (MailAttachment item in run.PreparedRewards.Single((ArbitratorRun.Reward r) => r.Character == p.Character).Items.Select((Cn115ContentRewards.Draw d) => d.Item))
 			{
 				if (num == uint.MaxValue)
 				{
 					throw new InvalidDataException("Arbitrator ground object keys exhausted");
 				}
-				list.Add(new ArbitratorRun.GroundDrop(p.Character, num++, room, layer, slot, item));
+				list.Add(new ArbitratorRun.GroundDrop(p.Character, num++, room, layer, slot, item.State.ToArray())
+				{
+					Instance = Cn110GroundInstance.Copy(item)
+				});
 			}
 		}
 		foreach (ArbitratorBattle.Participant member in battle.Members)
@@ -1134,7 +1296,7 @@ public sealed class Cn115ArbitratorPreparation(Cn115PartyDirectory parties, Arbi
 		CharacterRecord player = characters.Find(owner.Account, owner.Character) ?? throw new InvalidDataException("Missing Arbitrator loot owner");
 		uint num = BinaryPrimitives.ReadUInt32LittleEndian(groundDrop.Core.AsSpan(2));
 		uint gold = ((num == 0) ? BinaryPrimitives.ReadUInt32LittleEndian(groundDrop.Core.AsSpan(6)) : 0u);
-		Cn115Inventory.GroundPickup groundPickup = ((!groundDrop.PickedSlot.HasValue && num != 0) ? inventory.PlanGroundPickup(player, groundDrop.Core) : null);
+		Cn115Inventory.GroundPickup groundPickup = ((!groundDrop.PickedSlot.HasValue && num != 0) ? inventory.PlanGroundPickup(player, groundDrop.Core, Cn110GroundInstance.Resolve(groundDrop.Core, groundDrop.Instance, run.PreparedRewards.Single((ArbitratorRun.Reward r) => r.Character == owner.Character).Items.Select((Cn115ContentRewards.Draw d) => d.Item))) : null);
 		if (num != 0 && !groundDrop.PickedSlot.HasValue && (object)groundPickup == null)
 		{
 			await Send(c, 1, 43, DungeonDropCn115.PickupFailure(4), ct);
@@ -1149,6 +1311,7 @@ public sealed class Cn115ArbitratorPreparation(Cn115PartyDirectory parties, Arbi
 			return;
 		}
 		await adventure.SendTotalWarPickup(c, specialDungeonCommitResult.Response, ct);
+		await inventory.AfterGroundPickupAsync(c, player, groundPickup, ct);
 		await inventory.SendBagsAsync(c, player, ct);
 		pendingQuests.Add((run.Id.ToString("N"), c.ConnectionId));
 		await PublishQuests(run, ct);
@@ -1179,6 +1342,10 @@ public sealed class Cn115ArbitratorPreparation(Cn115PartyDirectory parties, Arbi
 				catch (IOException ex)
 				{
 					log.Write(ProtocolLogLevel.Warn, "ARBITRATOR", "Quest projection retained: " + ex.Message, c.ConnectionId);
+				}
+				catch (OperationCanceledException ex2) when (Cn110PartyQuestProjectionR68.IsDisconnectedRecipient(ex2, c, ct))
+				{
+					log.Write(ProtocolLogLevel.Warn, "ARBITRATOR", "Quest projection retained: " + ex2.Message, c.ConnectionId);
 				}
 			}
 		}

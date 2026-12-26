@@ -91,7 +91,11 @@ public sealed class OculusEncounter
 		PvfLegacyRaidScene pvfLegacyRaidScene = PvfOculusAdventure.Compose(rules, oculusBoard, template);
 		if (JsonSerializer.Serialize(pvfLegacyRaidScene) != JsonSerializer.Serialize(saved.Combat.Scene))
 		{
-			throw Bad("changed encounter scene");
+			// Only admit a saved scene produced by the exact previous builder for this board.
+            var legacy = PvfOculusAdventure.Compose(rules, oculusBoard, template, legacy: true);
+            if (JsonSerializer.Serialize(legacy) != JsonSerializer.Serialize(saved.Combat.Scene))
+                throw Bad("changed encounter scene");
+            saved = saved with { Combat = saved.Combat with { Scene = pvfLegacyRaidScene } };
 		}
 		SemiraidEncounter semiraidEncounter = SemiraidEncounter.Restore(saved.Combat);
 		OculusEncounter oculusEncounter = new OculusEncounter(oculusBoard, semiraidEncounter);

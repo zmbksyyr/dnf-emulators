@@ -4,8 +4,10 @@ using System.Runtime.InteropServices;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class Cn115BootstrapOptions
+public sealed partial class Cn115BootstrapOptions
 {
+	private bool? configuredVaultMaterials;
+
 	public ushort DevilContractOpaqueHeader { get; set; }
 
 	public uint[] DevilContractOpaqueRows { get; set; } = new uint[8];
@@ -30,9 +32,14 @@ public sealed class Cn115BootstrapOptions
 
 	public ushort SkinSlotFailureCode { get; set; } = 1;
 
-	public byte KnightShieldSuccessOpaqueByte { get; init; }
+	public byte KnightShieldSuccessOpaqueByte { get; set; }
 
 	public bool LocalAutoPickup { get; set; }
+
+	// Optional compatibility replies from our 1.1.0 build, never replace real gameplay.
+	public bool GapProtocolEnabled { get; set; }
+
+	public bool DefaultIgnoreItemPeriodLimits { get; set; }
 
 	public string OculusAdditionalCountersHex { get; set; } = new string('0', 16);
 
@@ -157,7 +164,11 @@ public sealed class Cn115BootstrapOptions
 
 	public uint[] RandomBoxEventItems { get; set; } = Array.Empty<uint>();
 
-	public ushort[] ActivityEventIds { get; set; } = new ushort[9] { 510, 521, 662, 2833, 388, 331, 390, 2966, 387 };
+	public ushort[] ActivityEventIds { get; set; } = new ushort[12]
+	{
+		510, 521, 662, 2833, 388, 331, 390, 2966, 387, 2666,
+		2762, 2763
+	};
 
 	public string? DanjinCatalogPath { get; set; }
 
@@ -207,9 +218,9 @@ public sealed class Cn115BootstrapOptions
 
 	public ushort SoleEquipmentFailureCode { get; set; } = 1;
 
-	public ushort EmblemDisjointFailureCode { get; set; } = 105;
+	public ushort EmblemDisjointFailureCode { get; set; } = 1;
 
-	public ushort EmblemUpgradeFailureCode { get; set; } = 105;
+	public ushort EmblemUpgradeFailureCode { get; set; } = 1;
 
 	public byte NpcFavorOpaqueByte { get; set; }
 
@@ -263,7 +274,7 @@ public sealed class Cn115BootstrapOptions
 
 	public short ShopMaterialFirstSlot { get; set; } = 121;
 
-	public short ShopMaterialLastSlot { get; set; } = 184;
+	public short ShopMaterialLastSlot { get; set; } = 176;
 
 	public short ShopEmblemLastSlot { get; set; } = 360;
 
@@ -310,6 +321,20 @@ public sealed class Cn115BootstrapOptions
 	public bool ReturnTownWaitForClientReady { get; set; }
 
 	public bool SelectionStorageInitializationEnabled { get; set; }
+
+	public bool ArmoryUseVaultMaterials
+	{
+		get
+		{
+			return configuredVaultMaterials == true;
+		}
+		set
+		{
+			configuredVaultMaterials = value;
+		}
+	}
+
+	internal bool PermitSelectedVaultMaterials => configuredVaultMaterials != false;
 
 	public ushort SelectionStorageCapacity { get; set; }
 
@@ -383,8 +408,6 @@ public sealed class Cn115BootstrapOptions
 
 	public bool SceneEntryEnabled { get; set; }
 
-	public bool GapProtocolEnabled { get; set; }
-
 	public bool LoadingReplyEnabled { get; set; }
 
 	public bool MonsterDeathEnabled { get; set; }
@@ -436,6 +459,8 @@ public sealed class Cn115BootstrapOptions
 	public string AbyssPartyStateHex { get; set; }
 
 	public string AbyssCounterStateHex { get; set; }
+
+	public string EndkeeperReentryStateHex { get; set; }
 
 	public string QuestProgressTrailerHex { get; set; }
 
@@ -540,7 +565,7 @@ public sealed class Cn115BootstrapOptions
 		CollectionsMarshal.SetCount(list, num);
 		CollectionsMarshal.AsSpan(list)[0] = 0;
 		SupportedCreationJobs = list;
-		CreationFailureStatus = 105;
+		CreationFailureStatus = 18;
 		RosterEntryPrefixHex = "00000000010000";
 		ExitSummaryStatisticsHex = new string('0', 256);
 		ReturnSelectionReplyHex = "01000000000000000000000000000000";
@@ -599,8 +624,9 @@ public sealed class Cn115BootstrapOptions
 		QuestAdventurePath = "config/quest-adventure.json";
 		TownCatalogPath = "config/town-areas.json";
 		TownQuestContextPath = "config/town-quest-context.json";
-		AbyssPartyStateHex = new string('0', 32) + "04" + new string('0', 104);
+		AbyssPartyStateHex = new string('0', 138);
 		AbyssCounterStateHex = new string('0', 32) + "0A000000";
+		EndkeeperReentryStateHex = "0001000000000100000000000000000000000000000000000000";
 		QuestProgressTrailerHex = "000000000000000000";
 		QuestFinishTrailerHex = "0000000000";
 		QuestFinishType = 3;

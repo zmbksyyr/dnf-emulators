@@ -37,9 +37,9 @@ public sealed class Cn115InflorescencePreparation(InflorescenceRunStore runs, Sq
 
 	private Task? timer;
 
-	public TimeProvider Clock { get; init; } = TimeProvider.System;
+	public TimeProvider Clock { get; set; } = TimeProvider.System;
 
-	public SemaphoreSlim? OperationGate { get; init; }
+	public SemaphoreSlim? OperationGate { get; set; }
 
 	public async Task<bool> HandleBattleRequestAsync(GameConnectionState c, ushort opcode, ReadOnlyMemory<byte> frame, CancellationToken ct)
 	{
@@ -60,6 +60,7 @@ public sealed class Cn115InflorescencePreparation(InflorescenceRunStore runs, Sq
 			case 70:
 			case 71:
 			case 72:
+			case 1426:
 			case 2302:
 			case 2303:
 				flag2 = true;
@@ -95,24 +96,24 @@ public sealed class Cn115InflorescencePreparation(InflorescenceRunStore runs, Sq
 			string id = c.QuestAdventure?.Inflorescence?.RunId ?? ((savedSpecialDungeon?.Content == "infinite-inflorescence") ? savedSpecialDungeon.RunId : null);
 			if (id == null)
 			{
-				goto IL_0318;
+				goto IL_097e;
 			}
 			InflorescenceRun inflorescenceRun = runs.Find(specialDungeonOwner, id, Clock.GetUtcNow());
 			if (inflorescenceRun == null || !inflorescenceRun.Owns(specialDungeonOwner, c.ConnectionId))
 			{
-				goto IL_0318;
+				goto IL_097e;
 			}
 			await Advance(c, id, ct);
 			InflorescenceRun inflorescenceRun2 = Owned(c, id);
 			QuestAdventureState questAdventure = c.QuestAdventure;
 			if (questAdventure == null)
 			{
-				goto IL_03f7;
+				goto IL_0977;
 			}
 			InflorescenceBattle inflorescence = questAdventure.Inflorescence;
 			if (inflorescence == null || inflorescence.RunId != id || inflorescence.Generation != inflorescenceRun2.Generation || !inflorescence.EntrySent || !inflorescence.RoomSent)
 			{
-				goto IL_03f7;
+				goto IL_0977;
 			}
 			if (opcode == 42 && frame.Length == 13)
 			{
@@ -133,10 +134,10 @@ public sealed class Cn115InflorescencePreparation(InflorescenceRunStore runs, Sq
 			{
 			case 2302:
 				await Move(inflorescence, body, ct);
-				goto end_IL_014b;
+				goto end_IL_0153;
 			case 2303:
 				await GiveUp(inflorescence, ct);
-				goto end_IL_014b;
+				goto end_IL_0153;
 			case 39:
 			{
 				int num = body.Length;
@@ -145,28 +146,37 @@ public sealed class Cn115InflorescencePreparation(InflorescenceRunStore runs, Sq
 					break;
 				}
 				await Died(inflorescence, BinaryPrimitives.ReadUInt16LittleEndian(body), ct);
-				goto end_IL_014b;
+				goto end_IL_0153;
 			}
 			}
 			if (inflorescenceRun2.Finished == InflorescenceRun.Outcome.Cleared && inflorescence.ClearSent)
 			{
-				if (opcode == 46 && body.Length == 64 && !questAdventure.Settled)
+				if (opcode == 46 && Cn110SettlementRequest.HasSupportedBodyLength(body.Length) && !questAdventure.Settled)
 				{
 					await adventure.CardsInflorescenceAsync(inflorescence, ct);
 				}
-				else if (opcode == 72 && body.Length == 16 && body[0] == 1 && body[1] <= 2 && body[2] == 1 && ((ReadOnlySpan<byte>)body.AsSpan(3)).IndexOfAnyExcept((byte)0) < 0)
+				else
 				{
-					await Leave(inflorescence, body[1], ct);
+					ushort num2 = opcode;
+					bool flag5 = (((uint)(num2 - 69) <= 1u || num2 == 1426) ? true : false);
+					if (flag5 && frame.Length == 13 && adventure != null)
+					{
+						await adventure.AcknowledgeSeonCardAsync(c, (ushort)((opcode == 1426) ? 71 : opcode), ct);
+					}
+					else if (opcode == 72 && body.Length == 16 && body[0] == 1 && body[1] <= 2 && body[2] <= 1 && ((ReadOnlySpan<byte>)body.AsSpan(3)).IndexOfAnyExcept((byte)0) < 0)
+					{
+						await Leave(inflorescence, body[1], ct);
+					}
 				}
 			}
-			goto end_IL_014b;
-			IL_03f7:
+			goto end_IL_0153;
+			IL_0977:
 			return true;
-			IL_0318:
+			IL_097e:
 			return true;
-			end_IL_014b:;
+			end_IL_0153:;
 		}
-		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
+		catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? 1 : 0) != 0)
 		{
 			log.Write(ProtocolLogLevel.Warn, "INFLORESCENCE", $"C{opcode} rejected: {ex.Message}", c.ConnectionId);
 		}
@@ -184,7 +194,7 @@ public sealed class Cn115InflorescencePreparation(InflorescenceRunStore runs, Sq
 			}
 			await Enter(c, ct);
 		}
-		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
+		catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? 1 : 0) != 0)
 		{
 			reason = ex.Message;
 		}
@@ -217,7 +227,7 @@ public sealed class Cn115InflorescencePreparation(InflorescenceRunStore runs, Sq
 				throw new InvalidDataException("Infinite Inflorescence move conflict");
 			}
 		}
-		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
+		catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? 1 : 0) != 0)
 		{
 			await Send(c, 1, 2302, InfiniteInflorescenceCn115.Failure(19), ct);
 			log.Write(ProtocolLogLevel.Warn, "INFLORESCENCE", $"C2302 node={node} rejected: {ex.Message}", c.ConnectionId);
@@ -394,15 +404,14 @@ public sealed class Cn115InflorescencePreparation(InflorescenceRunStore runs, Sq
 	private static Task Send(GameConnectionState c, byte category, ushort opcode, byte[] body, CancellationToken ct)
 	{
 		int num = opcode % 14;
-		bool flag = (((uint)(num - 2) <= 2u || num == 9 || num == 12) ? true : false);
 		int num2;
-		if (flag)
+		if ((uint)(num - 2) > 2u && num != 9 && num != 12)
 		{
-			num2 = 16;
+			num2 = ((opcode % 14 == 10) ? 4 : 8);
 		}
 		else
 		{
-			num2 = ((opcode % 14 == 10) ? 4 : 8);
+			num2 = 16;
 		}
 		byte[] array = new byte[(body.Length + num2 - 1) / num2 * num2];
 		body.CopyTo(array, 0);
@@ -451,7 +460,7 @@ public sealed class Cn115InflorescencePreparation(InflorescenceRunStore runs, Sq
 				throw new InvalidDataException("Infinite Inflorescence admission conflict");
 			}
 		}
-		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
+		catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? 1 : 0) != 0)
 		{
 			Cancel(specialDungeonOwner, text);
 			throw;
@@ -504,7 +513,8 @@ public sealed class Cn115InflorescencePreparation(InflorescenceRunStore runs, Sq
 					SettleActive();
 					GameConnectionState[] array = battles.Values.Select((InflorescenceBattle b) => b.Connection).Concat(pending.Values.Select(((SpecialDungeonOwner Owner, GameConnectionState Connection) p) => p.Connection)).Distinct()
 						.ToArray();
-					foreach (GameConnectionState c in array)
+					GameConnectionState[] array2 = array;
+					foreach (GameConnectionState c in array2)
 					{
 						try
 						{
@@ -544,9 +554,7 @@ public sealed class Cn115InflorescencePreparation(InflorescenceRunStore runs, Sq
 		bool flag = c.QuestAdventure != state || inflorescenceBattle.Connection != c || inflorescenceBattle.Generation != inflorescenceRun.Generation || !state.Loaded || !inflorescenceRun.Loaded || state.Settled;
 		if (!flag)
 		{
-			InflorescenceRun.RunState state2 = inflorescenceRun.State;
-			bool flag2 = (uint)(state2 - 1) <= 1u;
-			flag = !flag2;
+			flag = (uint)(inflorescenceRun.State - 1) > 1u;
 		}
 		if (flag)
 		{
@@ -658,7 +666,7 @@ public sealed class Cn115InflorescencePreparation(InflorescenceRunStore runs, Sq
 					}
 					if (inflorescenceRun.State != InflorescenceRun.RunState.Exploring)
 					{
-						goto IL_014b;
+						goto IL_0143;
 					}
 					if (inflorescenceRun.DisconnectExpired(now) || inflorescenceRun.TimedOut(now))
 					{
@@ -672,16 +680,16 @@ public sealed class Cn115InflorescencePreparation(InflorescenceRunStore runs, Sq
 							return new InflorescenceRunStore.Transition(new byte[1] { 1 });
 						}) != null)
 						{
-							goto IL_014b;
+							goto IL_0143;
 						}
 					}
 					continue;
 				}
 				continue;
-				IL_014b:
+				IL_0143:
 				Close(owner, text2, now);
 			}
-			catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
+			catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? 1 : 0) != 0)
 			{
 				log.Write(ProtocolLogLevel.Warn, "INFLORESCENCE", "Pending settlement retained: " + ex.Message);
 			}
@@ -707,7 +715,12 @@ public sealed class Cn115InflorescencePreparation(InflorescenceRunStore runs, Sq
 		return true;
 	}
 
-	public async Task ReconcileAsync(GameConnectionState c, CancellationToken ct)
+	public Task ReconcileAsync(GameConnectionState c, CancellationToken ct)
+	{
+		return ReconcileAsync(c, ct, null);
+	}
+
+	public async Task ReconcileAsync(GameConnectionState c, CancellationToken ct, ActiveSpecialDungeonLookup? activeRuns)
 	{
 		KeyValuePair<string, (SpecialDungeonOwner, GameConnectionState)>[] array = pending.Where((KeyValuePair<string, (SpecialDungeonOwner Owner, GameConnectionState Connection)> p) => p.Value.Connection == c).ToArray();
 		for (int num = 0; num < array.Length; num++)
@@ -719,7 +732,8 @@ public sealed class Cn115InflorescencePreparation(InflorescenceRunStore runs, Sq
 			}
 		}
 		InflorescenceBattle[] array2 = battles.Values.Where((InflorescenceBattle b) => b.Connection == c).ToArray();
-		foreach (InflorescenceBattle inflorescenceBattle in array2)
+		InflorescenceBattle[] array3 = array2;
+		foreach (InflorescenceBattle inflorescenceBattle in array3)
 		{
 			if (Live(c) && Owner(c) == inflorescenceBattle.Owner)
 			{
@@ -740,14 +754,14 @@ public sealed class Cn115InflorescencePreparation(InflorescenceRunStore runs, Sq
 			return;
 		}
 		SpecialDungeonOwner specialDungeonOwner = Owner(c);
-		SavedSpecialDungeon savedSpecialDungeon = counters.Find(specialDungeonOwner.Account, specialDungeonOwner.Character);
-		if (!(savedSpecialDungeon?.Content != "infinite-inflorescence"))
+		ActiveSpecialDungeon activeSpecialDungeon = counters.FindActive(specialDungeonOwner.Account, specialDungeonOwner.Character, activeRuns);
+		if (!(activeSpecialDungeon?.Content != "infinite-inflorescence"))
 		{
 			DateTimeOffset utcNow = Clock.GetUtcNow();
-			InflorescenceRun inflorescenceRun = runs.Find(specialDungeonOwner, savedSpecialDungeon.RunId, utcNow);
-			if (!inflorescenceRun.Closed && !inflorescenceRun.Owns(specialDungeonOwner, c.ConnectionId) && inflorescenceRun.Connection == 0L && (c.QuestAdventure == null || !(c.QuestAdventure.Inflorescence?.RunId != savedSpecialDungeon.RunId)))
+			InflorescenceRun inflorescenceRun = runs.Find(specialDungeonOwner, activeSpecialDungeon.RunId, utcNow);
+			if (!inflorescenceRun.Closed && !inflorescenceRun.Owns(specialDungeonOwner, c.ConnectionId) && inflorescenceRun.Connection == 0L && (c.QuestAdventure == null || !(c.QuestAdventure.Inflorescence?.RunId != activeSpecialDungeon.RunId)))
 			{
-				await CloseOnLogin(c, specialDungeonOwner, savedSpecialDungeon.RunId, inflorescenceRun, utcNow, ct);
+				await CloseOnLogin(c, specialDungeonOwner, activeSpecialDungeon.RunId, inflorescenceRun, utcNow, ct);
 			}
 		}
 	}
@@ -811,6 +825,10 @@ public sealed class Cn115InflorescencePreparation(InflorescenceRunStore runs, Sq
 		catch (IOException e)
 		{
 			Warn(c, e);
+		}
+		catch (OperationCanceledException ex) when (Cn110PendingActionRecoveryR80.IsDisconnectedRecipient(ex, c, ct))
+		{
+			Warn(c, ex);
 		}
 	}
 
@@ -894,8 +912,7 @@ public sealed class Cn115InflorescencePreparation(InflorescenceRunStore runs, Sq
 		await PublishInfo(b, run, ct);
 		await SpawnActors(b, run, ct);
 		state = run.State;
-		bool flag = (uint)(state - 2) <= 1u;
-		if (flag && !b.RewardSent)
+		if ((uint)(state - 2) <= 1u && !b.RewardSent)
 		{
 			await Send(c, 0, 2677, InfiniteInflorescenceCn115.Reward(Shown(run)), ct);
 			b.RewardSent = true;
@@ -954,7 +971,7 @@ public sealed class Cn115InflorescencePreparation(InflorescenceRunStore runs, Sq
 		InflorescenceRun.Actor[] spawn = run.Actors.Where((InflorescenceRun.Actor a) => !a.Dead && !b.ActorsSent.Contains(a.Sequence)).ToArray();
 		if (spawn.Length != 0)
 		{
-			BakalBattleCn115.Monster[] monsters = spawn.Select((InflorescenceRun.Actor a) => new BakalBattleCn115.Monster(-1, -1, a.Sequence, checked((uint)a.Monster), checked((byte)catalog.BasisLevel), (byte)((a.Role == InflorescenceRun.Role.Boss) ? 3 : 0), -1, -1)
+			BakalBattleCn115.Monster[] monsters = spawn.Select((InflorescenceRun.Actor a) => new BakalBattleCn115.Monster(-1, -1, a.Sequence, checked((uint)a.Monster), checked((byte)catalog.BasisLevel), (byte)((a.Role == InflorescenceRun.Role.Boss) ? 3u : 0u), -1, -1)
 			{
 				NativeTail = Convert.FromHexString("FFFFFFFF00000000")
 			}).ToArray();

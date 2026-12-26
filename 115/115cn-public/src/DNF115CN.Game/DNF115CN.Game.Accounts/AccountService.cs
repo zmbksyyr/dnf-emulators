@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Security.Cryptography;
+using System.Text;
 using DNF115CN.Persistence;
 using DNF115CN.Persistence.Model;
 
@@ -14,6 +16,19 @@ public sealed class AccountService(IAccountStore store, AccountOptions options)
 	public const int SaltBytes = 16;
 
 	public const int HashBytes = 32;
+
+	private static readonly ConcurrentDictionary<string, byte> VerifiedLogins = new ConcurrentDictionary<string, byte>();
+
+    public bool UsesRandomLoginTickets => options.TokenMode != TokenMode.Fixed;
+
+    internal bool ChannelLoginStillCurrent(LoginSessionRecord session)
+    {
+        var owner = store.FindAccount(session.AccountName);
+        // MarkLogin and the launch ticket share the same issue timestamp. An
+        // active game connection can outlast its launch ticket but a newer
+        // launcher login or an account disable must supersede it.
+        return owner is { Disabled: false } && owner.AccountId == session.AccountId && owner.LastLogin == session.IssuedAt;
+    }
 
 	public int AccountCount => store.CountAccounts();
 
@@ -72,41 +87,11 @@ public sealed class AccountService(IAccountStore store, AccountOptions options)
 		return LoginOutcome.BadPassword;
 	}
 
-	public LoginOutcome ChangePassword(string account, string password, string newPassword)
-	{
-		if (!IsValidAccountName(account) || !IsValidPassword(password) || !IsValidPassword(newPassword))
-		{
-			return LoginOutcome.Invalid;
-		}
-		AccountRecord accountRecord = store.FindAccount(account);
-		if ((object)accountRecord == null)
-		{
-			return LoginOutcome.UnknownAccount;
-		}
-		if (accountRecord.Disabled)
-		{
-			return LoginOutcome.Disabled;
-		}
-		byte[] left = Convert.FromHexString(accountRecord.HashHex);
-		byte[] right = Rfc2898DeriveBytes.Pbkdf2(password, Convert.FromHexString(accountRecord.SaltHex), accountRecord.Iterations, HashAlgorithmName.SHA256, left.Length);
-		if (!CryptographicOperations.FixedTimeEquals(left, right))
-		{
-			return LoginOutcome.BadPassword;
-		}
-		byte[] salt = RandomNumberGenerator.GetBytes(16);
-		store.UpdatePassword(accountRecord.AccountId, Convert.ToHexString(salt), Convert.ToHexString(Derive(newPassword, salt)), 100000);
-		return LoginOutcome.Ok;
-	}
-
-	// GM portal verifies without auto-registration or replacing the game login session.
+	// The original three-in-one GM page verifies an existing account without creating a new session.
 	public long? VerifyGmAccount(string account, string password)
 	{
-		if (!IsValidAccountName(account) || !IsValidPassword(password)) return null;
-		AccountRecord record = store.FindAccount(account);
-		if (record == null || record.Disabled) return null;
-		byte[] expected = Convert.FromHexString(record.HashHex);
-		byte[] actual = Rfc2898DeriveBytes.Pbkdf2(password, Convert.FromHexString(record.SaltHex), record.Iterations, HashAlgorithmName.SHA256, expected.Length);
-		return CryptographicOperations.FixedTimeEquals(expected, actual) ? record.AccountId : null;
+		var result = VerifyCredentials(account, password);
+		return result.Outcome == LoginOutcome.Ok ? result.Account?.AccountId : null;
 	}
 
 	public LoginAttempt Login(string account, string password)
@@ -138,22 +123,123 @@ public sealed class AccountService(IAccountStore store, AccountOptions options)
 				return new LoginAttempt(LoginOutcome.Disabled, null);
 			}
 			byte[] array = Convert.FromHexString(accountRecord.HashHex);
-			byte[] array2 = Rfc2898DeriveBytes.Pbkdf2(password, Convert.FromHexString(accountRecord.SaltHex), accountRecord.Iterations, HashAlgorithmName.SHA256, array.Length);
-			if (!CryptographicOperations.FixedTimeEquals(array, array2))
+			string cacheKey = VerifiedKey(accountRecord, password);
+			if (!VerifiedLogins.ContainsKey(cacheKey))
 			{
-				return new LoginAttempt(LoginOutcome.BadPassword, null);
+				byte[] array2 = Rfc2898DeriveBytes.Pbkdf2(password, Convert.FromHexString(accountRecord.SaltHex), accountRecord.Iterations, HashAlgorithmName.SHA256, array.Length);
+				if (!CryptographicOperations.FixedTimeEquals(array, array2))
+				{
+					return new LoginAttempt(LoginOutcome.BadPassword, null);
+				}
+				if (VerifiedLogins.Count >= 64)
+				{
+					VerifiedLogins.Clear();
+				}
+				VerifiedLogins.TryAdd(cacheKey, 0);
 			}
 		}
 		DateTimeOffset now = DateTimeOffset.Now;
-		LoginSessionRecord session = new LoginSessionRecord(NewToken(), accountRecord.AccountId, accountRecord.AccountName, now, now.AddMinutes(Math.Max(1, options.SessionTtlMinutes)), null, null);
+		LoginSessionRecord session = new LoginSessionRecord(NewToken(), accountRecord.AccountId, accountRecord.AccountName, now, now.AddSeconds(Math.Clamp(options.LoginTicketTtlSeconds, 30, 900)), null, null, null);
 		store.ReplaceSession(session);
 		store.MarkLogin(accountRecord.AccountId, now);
 		return new LoginAttempt(outcome, session);
 	}
 
+	/// <summary>
+	/// Verifies account credentials without issuing or revoking any login_session ticket
+	/// and without updating LastLogin. Used by launcher auxiliary endpoints (e.g. AI Party UI)
+	/// so they never invalidate a booting or active game client session.
+	/// </summary>
+	public (LoginOutcome Outcome, AccountRecord? Account) VerifyCredentials(string account, string password)
+	{
+		if (!IsValidAccountName(account) || !IsValidPassword(password))
+		{
+			return (LoginOutcome.Invalid, null);
+		}
+		AccountRecord? accountRecord = store.FindAccount(account);
+		if (accountRecord == null)
+		{
+			return (LoginOutcome.UnknownAccount, null);
+		}
+		if (accountRecord.Disabled)
+		{
+			return (LoginOutcome.Disabled, null);
+		}
+		byte[] expectedHash = Convert.FromHexString(accountRecord.HashHex);
+		string cacheKey = VerifiedKey(accountRecord, password);
+		if (!VerifiedLogins.ContainsKey(cacheKey))
+		{
+			byte[] actualHash = Rfc2898DeriveBytes.Pbkdf2(
+				password,
+				Convert.FromHexString(accountRecord.SaltHex),
+				accountRecord.Iterations,
+				HashAlgorithmName.SHA256,
+				expectedHash.Length);
+			if (!CryptographicOperations.FixedTimeEquals(expectedHash, actualHash))
+			{
+				return (LoginOutcome.BadPassword, null);
+			}
+			if (VerifiedLogins.Count >= 64)
+			{
+				VerifiedLogins.Clear();
+			}
+			VerifiedLogins.TryAdd(cacheKey, 0);
+		}
+		return (LoginOutcome.Ok, accountRecord);
+	}
+
+	public LoginOutcome ChangePassword(string account, string currentPassword, string newPassword)
+	{
+		if (!IsValidAccountName(account) || !IsValidPassword(currentPassword) || !IsValidPassword(newPassword))
+		{
+			return LoginOutcome.Invalid;
+		}
+		AccountRecord? accountRecord = store.FindAccount(account);
+		if (accountRecord == null)
+		{
+			return LoginOutcome.UnknownAccount;
+		}
+		if (accountRecord.Disabled)
+		{
+			return LoginOutcome.Disabled;
+		}
+		byte[] expectedHash = Convert.FromHexString(accountRecord.HashHex);
+		byte[] actualHash = Rfc2898DeriveBytes.Pbkdf2(
+			currentPassword,
+			Convert.FromHexString(accountRecord.SaltHex),
+			accountRecord.Iterations,
+			HashAlgorithmName.SHA256,
+			expectedHash.Length);
+		if (!CryptographicOperations.FixedTimeEquals(expectedHash, actualHash))
+		{
+			return LoginOutcome.BadPassword;
+		}
+		byte[] newSalt = RandomNumberGenerator.GetBytes(SaltBytes);
+		string newSaltHex = Convert.ToHexString(newSalt);
+		string newHashHex = Convert.ToHexString(Derive(newPassword, newSalt));
+		if (!store.UpdatePassword(accountRecord.AccountId, newSaltHex, newHashHex, Iterations))
+		{
+			return LoginOutcome.Disabled;
+		}
+		string accountPrefix = accountRecord.AccountId.ToString("x") + "|";
+		foreach (string key in VerifiedLogins.Keys.ToArray())
+		{
+			if (key.StartsWith(accountPrefix, StringComparison.Ordinal))
+			{
+				VerifiedLogins.TryRemove(key, out _);
+			}
+		}
+		return LoginOutcome.Ok;
+	}
+
 	public LoginSessionRecord? FindSession(string token)
 	{
 		return store.FindSession(NormalizeToken(token));
+	}
+
+	public LoginSessionRecord? RedeemLoginTicket(string token, DateTimeOffset at)
+	{
+		return store.RedeemSession(NormalizeToken(token), at);
 	}
 
 	public void AttachProcess(string token, uint processId)
@@ -193,5 +279,11 @@ public sealed class AccountService(IAccountStore store, AccountOptions options)
 	private static byte[] Derive(string password, byte[] salt)
 	{
 		return Rfc2898DeriveBytes.Pbkdf2(password, salt, 100000, HashAlgorithmName.SHA256, 32);
+	}
+
+	private static string VerifiedKey(AccountRecord account, string password)
+	{
+		byte[] bytes = SHA256.HashData(Encoding.UTF8.GetBytes(password));
+		return account.AccountId.ToString("x") + "|" + account.Iterations.ToString() + "|" + account.SaltHex + "|" + account.HashHex + "|" + Convert.ToHexString(bytes);
 	}
 }

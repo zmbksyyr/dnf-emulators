@@ -90,7 +90,7 @@ public sealed class SqliteExplorerStore(SqliteConnectionFactory factory)
 		}
 		using SqliteCommand sqliteCommand = db.CreateCommand();
 		sqliteCommand.Transaction = tx;
-		sqliteCommand.CommandText = "INSERT INTO account_explorer_collection_receipt VALUES($a,$o,$c,$b,$s,$i)";
+		sqliteCommand.CommandText = "INSERT INTO account_explorer_collection_receipt(account_id,operation,character_id,book,slot,item) VALUES($a,$o,$c,$b,$s,$i)";
 		sqliteCommand.Parameters.AddWithValue("$a", account);
 		sqliteCommand.Parameters.AddWithValue("$o", operation);
 		sqliteCommand.Parameters.AddWithValue("$c", character);
@@ -215,7 +215,7 @@ public sealed class SqliteExplorerStore(SqliteConnectionFactory factory)
 		}
 		sqliteCommand.Parameters.AddWithValue("$book", book);
 		sqliteCommand.Parameters.AddWithValue("$canonical", canonical);
-		sqliteCommand.CommandText = "INSERT INTO account_explorer_collection_item VALUES($a,$book,$canonical)";
+		sqliteCommand.CommandText = "INSERT INTO account_explorer_collection_item(account_id,book,item) VALUES($a,$book,$canonical)";
 		sqliteCommand.ExecuteNonQuery();
 		sqliteCommand.Parameters.AddWithValue("$group", 0);
 		ExplorerCollectionPlan[] array3 = array;
@@ -230,13 +230,30 @@ public sealed class SqliteExplorerStore(SqliteConnectionFactory factory)
 				}
 			}
 			sqliteCommand.Parameters["$group"].Value = explorerCollectionPlan.Group;
-			sqliteCommand.CommandText = "INSERT INTO account_explorer_collection_group VALUES($a,$book,$group)";
+			sqliteCommand.CommandText = "INSERT INTO account_explorer_collection_group(account_id,book,group_id) VALUES($a,$book,$group)";
 			sqliteCommand.ExecuteNonQuery();
 		}
 		SaveBookReceipt(sqliteConnection, sqliteTransaction, account, character, book, expected.Address.Slot, canonical, operation);
 		sqliteTransaction.Commit();
 		return ExplorerRegistrationStatus.Applied;
 	}
+
+    public (byte[] Name, long Experience, string CreatedAt)? VisibleOverview(long account, long character)
+    {
+        using var db = factory.Open();
+        using var command = db.CreateCommand();
+        command.CommandText = """
+            SELECT COALESCE(e.name, X''), COALESCE((SELECT SUM(experience) FROM account_explorer_contribution WHERE account_id=a.account_id),0), a.created_at
+            FROM account a
+            JOIN character c USING(account_id)
+            LEFT JOIN account_explorer e USING(account_id)
+            WHERE a.account_id=$a AND c.character_id=$c
+            """;
+        command.Parameters.AddWithValue("$a", account);
+        command.Parameters.AddWithValue("$c", character);
+        using var reader = command.ExecuteReader();
+        return reader.Read() ? ((byte[])reader[0], reader.GetInt64(1), reader.GetString(2)) : null;
+    }
 
 	public long? ContributedExperience(long account)
 	{
@@ -393,7 +410,7 @@ public sealed class SqliteExplorerStore(SqliteConnectionFactory factory)
 			sqliteCommand2.CommandText = "INSERT INTO character_item(character_id,grant_key,item_id,space,slot,state,sockets,auxiliary) VALUES($c,$key,$item,$space,$slot,$state,$sockets,$aux)";
 			sqliteCommand2.ExecuteNonQuery();
 		}
-		sqliteCommand.CommandText = "INSERT INTO account_explorer_purchase VALUES($a,$s,$i,$p,$q)\n    ON CONFLICT(account_id,shop,item,period) DO UPDATE SET quantity=quantity+$q;\nINSERT INTO account_explorer_receipt VALUES($a,$op,$c,$s,$i,$q,$cost,$p);";
+		sqliteCommand.CommandText = "INSERT INTO account_explorer_purchase(account_id,shop,item,period,quantity) VALUES($a,$s,$i,$p,$q)\n    ON CONFLICT(account_id,shop,item,period) DO UPDATE SET quantity=quantity+$q;\nINSERT INTO account_explorer_receipt(account_id,operation,character_id,shop,item,quantity,cost,period) VALUES($a,$op,$c,$s,$i,$q,$cost,$p);";
 		sqliteCommand.ExecuteNonQuery();
 		SqliteAccountMaterialStore.Normalize(sqliteConnection, sqliteTransaction, account);
 		sqliteTransaction.Commit();
@@ -465,7 +482,7 @@ public sealed class SqliteExplorerStore(SqliteConnectionFactory factory)
 			sqliteCommand.Parameters.AddWithValue("$points", num2);
 			sqliteCommand.Parameters.AddWithValue("$r", num3);
 			sqliteCommand.Parameters.AddWithValue("$e", num);
-			sqliteCommand.CommandText = "INSERT INTO account_explorer_wallet VALUES($a,$s,$p,$points,$r,$e)\n    ON CONFLICT(account_id,shop) DO UPDATE SET period=$p,points=$points,remainder=$r,checkpoint=$e";
+			sqliteCommand.CommandText = "INSERT INTO account_explorer_wallet(account_id,shop,period,points,remainder,checkpoint) VALUES($a,$s,$p,$points,$r,$e)\n    ON CONFLICT(account_id,shop) DO UPDATE SET period=$p,points=$points,remainder=$r,checkpoint=$e";
 			sqliteCommand.ExecuteNonQuery();
 		}
 	}

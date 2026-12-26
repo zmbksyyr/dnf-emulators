@@ -18,9 +18,9 @@ public sealed class PvfInaeCatalog
 
 	public sealed record Callback(string? Object, int Symbol, string Operation, int? Value, bool MemberSeat)
 	{
-		public bool RestoresHp { get; init; }
+		public bool RestoresHp { get; set; }
 
-		public bool RestoresRigidity { get; init; }
+		public bool RestoresRigidity { get; set; }
 	}
 
 	public const string ObjectPath = "contents/2025/inaeduskwar/etc/inaeduskwarobject.cos";

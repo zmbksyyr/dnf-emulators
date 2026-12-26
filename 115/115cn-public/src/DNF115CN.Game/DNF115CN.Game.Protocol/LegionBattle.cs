@@ -6,7 +6,7 @@ using DNF115CN.Protocol.Game;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class LegionBattle(string runId, long attempt, PvfLegionStageProfile rules)
+public sealed class LegionBattle
 {
 	public sealed record Participant(long Account, long Character, byte Seat, GameConnectionState Connection, QuestAdventureState State)
 	{
@@ -44,11 +44,24 @@ public sealed class LegionBattle(string runId, long attempt, PvfLegionStageProfi
 		}
 	}
 
-	public string RunId { get; } = runId;
+	public sealed record MonsterState(int Room, int Layer, ushort Actor, uint Code, byte Level, byte Rank, long BaseMaxHp, int HpMultiplier, long EffectiveMaxHp);
 
-	public long Attempt { get; } = attempt;
+	public LegionBattle(string runId, long attempt, PvfLegionStageProfile rules, int hpMultiplier = 1)
+	{
+		RunId = runId;
+		Attempt = attempt;
+		Rules = rules;
+		HpMultiplier = Math.Clamp(hpMultiplier, 1, 10);
+		InitializeMonsters();
+	}
 
-	public PvfLegionStageProfile Rules { get; } = rules;
+	public string RunId { get; }
+
+	public long Attempt { get; }
+
+	public PvfLegionStageProfile Rules { get; }
+
+	public int HpMultiplier { get; }
 
 	internal Dictionary<(int, int), HashSet<ushort>> Deaths { get; } = new Dictionary<(int, int), HashSet<ushort>>();
 
@@ -56,9 +69,67 @@ public sealed class LegionBattle(string runId, long attempt, PvfLegionStageProfi
 
 	internal List<DynamicActor> DynamicActors { get; } = new List<DynamicActor>();
 
+	internal List<MonsterState> MonsterStates { get; } = new List<MonsterState>();
+
 	public IReadOnlyList<DynamicActor> Monsters => DynamicActors.AsReadOnly();
 
+	public IReadOnlyList<MonsterState> InitializedMonsters => MonsterStates.AsReadOnly();
+
 	public IReadOnlyList<Participant> Members => Roster.AsReadOnly();
+
+	internal void InitializeMonsters()
+	{
+		MonsterStates.Clear();
+		if (Rules?.Profile?.Rooms == null)
+		{
+			return;
+		}
+		for (int roomIndex = 0; roomIndex < Rules.Profile.Rooms.Length; roomIndex++)
+		{
+			QuestAdventureRoom[] scenes = Rules.Profile.Rooms[roomIndex].Scenes.ToArray();
+			for (int sceneIndex = 0; sceneIndex < scenes.Length; sceneIndex++)
+			{
+				QuestAdventureRoom scene = scenes[sceneIndex];
+				int layer = sceneIndex - 1;
+				foreach (byte[] rec in scene.Map.Records)
+				{
+					if (rec.Length < 21)
+					{
+						continue;
+					}
+					uint team = BinaryPrimitives.ReadUInt32LittleEndian(rec.AsSpan(17));
+					ushort actor = BinaryPrimitives.ReadUInt16LittleEndian(rec.AsSpan(6));
+					if (team == 0 || scene.NonBlockingEntities.Contains(actor))
+					{
+						continue;
+					}
+					uint code = BinaryPrimitives.ReadUInt32LittleEndian(rec.AsSpan(8));
+					byte level = rec[12];
+					byte rank = rec[13];
+					long baseHp = Rules.ResolveBaseMonsterHp(code, level);
+					long effectiveHp = checked(baseHp * HpMultiplier);
+					MonsterStates.Add(new MonsterState(roomIndex, layer, actor, code, level, rank, baseHp, HpMultiplier, effectiveHp));
+				}
+			}
+		}
+		foreach (DynamicActor dyn in DynamicActors)
+		{
+			long baseHp = Rules.ResolveBaseMonsterHp(dyn.Code, dyn.Level);
+			long effectiveHp = checked(baseHp * HpMultiplier);
+			MonsterStates.Add(new MonsterState(dyn.Room, -1, dyn.Actor, dyn.Code, dyn.Level, dyn.Rank, baseHp, HpMultiplier, effectiveHp));
+		}
+	}
+
+	public MonsterState? FindMonster(ushort actor)
+	{
+		return MonsterStates.FirstOrDefault((MonsterState m) => m.Actor == actor);
+	}
+
+	public MonsterState? FindBoss(uint bossCode)
+	{
+		return MonsterStates.FirstOrDefault((MonsterState m) => m.Code == bossCode && m.Rank == 3)
+			?? MonsterStates.FirstOrDefault((MonsterState m) => m.Code == bossCode);
+	}
 
 	public byte[]? DynamicDeathRecord(QuestAdventureState state, ushort actor)
 	{
@@ -69,13 +140,13 @@ public sealed class LegionBattle(string runId, long attempt, PvfLegionStageProfi
 		return DynamicActors.SingleOrDefault((DynamicActor a) => a.Room == state.Room && a.Actor == actor)?.DeathRecord();
 	}
 
-	public bool KilledSource(QuestAdventureState state, uint code)
+	public bool HasRelicSource(QuestAdventureState state, uint code)
 	{
 		if (state.Legion == this && state.Layer == -1)
 		{
-			if (!DynamicActors.Any((DynamicActor a) => a.Room == state.Room && a.Code == code && state.Dead.Contains(a.Actor)))
+			if (!DynamicActors.Any((DynamicActor a) => a.Room == state.Room && a.Code == code))
 			{
-				return state.CurrentRoom.Map.Records.Any((byte[] a) => BinaryPrimitives.ReadUInt32LittleEndian(a.AsSpan(8)) == code && state.Dead.Contains(BinaryPrimitives.ReadUInt16LittleEndian(a.AsSpan(6))));
+				return state.CurrentRoom.Map.Records.Any((byte[] a) => BinaryPrimitives.ReadUInt32LittleEndian(a.AsSpan(8)) == code);
 			}
 			return true;
 		}

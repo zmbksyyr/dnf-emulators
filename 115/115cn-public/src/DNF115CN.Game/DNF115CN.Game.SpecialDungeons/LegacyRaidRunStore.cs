@@ -13,16 +13,22 @@ namespace DNF115CN.Game.SpecialDungeons;
 
 public sealed class LegacyRaidRunStore(SqliteSpecialDungeonStore store, SqliteInventoryStore inventory, Func<int, PvfRaidCatalog> catalog)
 {
+	internal Cn115QuestAdventure? AdmissionEngine { get; set; }
+
 	public sealed record Envelope(string Process, string Week, string Day, RaidRun.Checkpoint State)
 	{
-		public Dictionary<int, DungeonAccessSettings>? RewardAccess { get; init; }
+		public Dictionary<int, DungeonAccessSettings>? RewardAccess { get; set; }
+
+		public string AdmissionIdentityR183 { get; set; } = "";
 	}
 
 	public sealed record Transition(byte[] Response, IReadOnlyList<SpecialDungeonEconomy> Economy);
 
 	private readonly string process = Guid.NewGuid().ToString("N");
 
-	public Cn115GmDropRules? GmDrops { get; init; }
+	public Cn115GmDropRules? GmDrops { get; set; }
+
+	public RaidSquadFriendlyOptions SquadFriendly { get; set; } = RaidSquadFriendlyOptions.Official;
 
 	public DungeonAccessSettings Access => GmDrops?.Access ?? new DungeonAccessSettings();
 
@@ -51,7 +57,7 @@ public sealed class LegacyRaidRunStore(SqliteSpecialDungeonStore store, SqliteIn
 			return specialDungeonCommitResult;
 		}
 		RaidRun.Checkpoint checkpoint = preparing.PaidStartCheckpoint(now);
-		RaidRun raidRun = RaidRun.Restore(catalog(preparing.RaidType), checkpoint, now, disconnect: false);
+		RaidRun raidRun = RaidRun.Restore(catalog(preparing.RaidType), checkpoint, now, disconnect: false, SquadFriendly);
 		SpecialDungeonOwner[] array = Owners(raidRun);
 		if (raidRun.State != RaidRun.Status.Fighting || !raidRun.Paid || raidRun.PhaseIndex != 0 || checkpoint.Rewards.Count != 0 || admission.Count != array.Length || !admission.Select((SpecialDungeonEconomy e) => e.Owner).ToHashSet().SetEquals(array) || admission.Any((SpecialDungeonEconomy e) => e.Usage.Count != 0 || e.GoldReward != 0 || e.Deliveries.Count != 0 || e.StackUpdates.Count != 0 || (object)e.Mail != null || (object)e.Fatigue != null))
 		{
@@ -75,7 +81,8 @@ public sealed class LegacyRaidRunStore(SqliteSpecialDungeonStore store, SqliteIn
 			});
 		}
 		SpecialDungeonCheckpoint state = new SpecialDungeonCheckpoint(raidRun.Id.ToString("N"), Content(raidRun.RaidType), raidRun.Pvf.RulesFingerprint, -1L, Encode(raidRun, week, day));
-		return inventory.CommitSpecialDungeon(actor, state, array, key, identity, response, list);
+		return Cn115QuestAdventure.CommitRaidEntry(AdmissionEngine, now, plan =>
+			inventory.CommitSpecialDungeonDetailed(actor, state, array, key, identity, response, list, orphanReleases: plan));
 	}
 
 	private SpecialDungeonUsage[] AdmissionUsage(RaidRun run, SpecialDungeonOwner owner, string week, string day)
@@ -148,6 +155,128 @@ public sealed class LegacyRaidRunStore(SqliteSpecialDungeonStore store, SqliteIn
 		return null;
 	}
 
+	internal SpecialDungeonReclaimTarget? TryPrepareReclaimTarget(
+		SpecialDungeonLockOccupancy block,
+		DateTimeOffset now,
+		Func<string, bool> hasLiveInMemoryMember)
+	{
+		if (!block.IsSpecialDungeon || !block.Content.StartsWith("legacy-raid:", StringComparison.Ordinal))
+		{
+			return null;
+		}
+		Envelope? envelope;
+		try
+		{
+			envelope = JsonSerializer.Deserialize<Envelope>(block.Payload);
+		}
+		catch (JsonException)
+		{
+			return null;
+		}
+		if (envelope?.State?.Members == null || string.IsNullOrWhiteSpace(envelope.Process) ||
+			string.IsNullOrWhiteSpace(envelope.Week) || string.IsNullOrWhiteSpace(envelope.Day))
+		{
+			return null;
+		}
+		RaidRun.Checkpoint state = envelope.State;
+		try
+		{
+			Cn110RaidAdmissionIdentityR183.Verify(envelope.AdmissionIdentityR183,
+				Cn110RaidAdmissionIdentityR183.Legacy(state, envelope.Week, envelope.Day));
+		}
+		catch (InvalidDataException)
+		{
+			return null;
+		}
+		PvfRaidCatalog rule;
+		try
+		{
+			rule = catalog(state.RaidType);
+		}
+		catch (KeyNotFoundException)
+		{
+			return null;
+		}
+		if (block.RunId != state.Id.ToString("N") ||
+			block.Content != Content(state.RaidType) ||
+			block.RulesHash != state.RulesHash ||
+			state.RulesHash != rule.RulesFingerprint ||
+			!state.Paid)
+		{
+			return null;
+		}
+		SpecialDungeonOwner[] expectedOwners = state.Members
+			.Select((RaidRun.MemberCheckpoint m) => new SpecialDungeonOwner(m.Account, m.Character))
+			.ToArray();
+		if (block.ActiveRunOwners.Count == 0 ||
+			block.ActiveRunOwners.Any((SpecialDungeonOwner o) => !expectedOwners.Contains(o)))
+		{
+			return null;
+		}
+		RaidRun probe;
+		try
+		{
+			probe = RaidRun.Restore(rule, state, now, disconnect: false, SquadFriendly);
+		}
+		catch (InvalidDataException)
+		{
+			return null;
+		}
+		if ((probe.State == RaidRun.Status.Closed) != block.Closed || hasLiveInMemoryMember(block.RunId))
+		{
+			return null;
+		}
+		if (block.Closed)
+		{
+			return new SpecialDungeonReclaimTarget(
+				block.Owner,
+				block.RunId,
+				block.Content,
+				block.RulesHash,
+				block.Revision,
+				ExpectAlreadyClosed: true,
+				block.ActiveRunOwners);
+		}
+		probe.ExpireDisconnected(now);
+		bool allMembersSettledOrExpired = probe.Members.All((RaidRun.Member m) =>
+			m.Expired || (probe.Released.Contains(m.Character) && (probe.Departures.GetValueOrDefault(m.Character)?.Saved ?? false)));
+		bool auctionSettled = probe.Auction == null || probe.Auction.State == RaidAuction.Stage.Complete;
+		if (probe.State is RaidRun.Status.Failed or RaidRun.Status.Succeeded &&
+			allMembersSettledOrExpired &&
+			auctionSettled &&
+			!probe.Departures.Values.Any((RaidRun.Departure d) => !d.Saved))
+		{
+			probe.Close();
+		}
+		if (probe.State != RaidRun.Status.Closed || !auctionSettled)
+		{
+			return null;
+		}
+		RaidRun.Checkpoint closedState = probe.Capture();
+		try
+		{
+			RaidRun.Restore(rule, closedState, now, disconnect: false, SquadFriendly);
+		}
+		catch (InvalidDataException)
+		{
+			return null;
+		}
+		byte[] closedPayload = JsonSerializer.SerializeToUtf8Bytes(new Envelope(envelope.Process, envelope.Week, envelope.Day, closedState)
+		{
+			RewardAccess = envelope.RewardAccess,
+			AdmissionIdentityR183 = Cn110RaidAdmissionIdentityR183.Legacy(closedState, envelope.Week, envelope.Day)
+		});
+		return new SpecialDungeonReclaimTarget(
+			block.Owner,
+			block.RunId,
+			block.Content,
+			block.RulesHash,
+			block.Revision,
+			ExpectAlreadyClosed: false,
+			block.ActiveRunOwners,
+			closedPayload);
+	}
+
 	public string AdmissionWeek(SpecialDungeonOwner actor, string id)
 	{
 		return Read(store.Find(actor.Account, actor.Character, id) ?? throw new InvalidDataException("Missing owned legacy raid")).Week;
@@ -176,14 +305,14 @@ public sealed class LegacyRaidRunStore(SqliteSpecialDungeonStore store, SqliteIn
 					throw new InvalidDataException("Legacy auction operation is stale");
 				}
 				ValidateTransition(item, before, item.Capture(), item2.Week, Array.Empty<SpecialDungeonEconomy>());
-				RaidRun.Restore(catalog(item.RaidType), item.Capture(), now, disconnect: false);
+				RaidRun.Restore(catalog(item.RaidType), item.Capture(), now, disconnect: false, SquadFriendly);
 				return new SpecialDungeonCheckpoint(id, savedSpecialDungeon.Content, savedSpecialDungeon.RulesHash, savedSpecialDungeon.Revision, Encode(item, item2.Week, item2.Day));
 			}
 		}
 		throw new InvalidDataException("Legacy auction is not available");
 	}
 
-	public RaidRun[] RecoverOpen(int raid, DateTimeOffset now)
+	public (RaidRun Run, SpecialDungeonOwner Owner)[] RecoverOpen(int raid, DateTimeOffset now)
 	{
 		return store.OpenRuns(Content(raid)).Select(((string RunId, SpecialDungeonOwner Owner) saved) =>
 		{
@@ -192,7 +321,7 @@ public sealed class LegacyRaidRunStore(SqliteSpecialDungeonStore store, SqliteIn
 			{
 				throw new InvalidDataException("Legacy raid recovery conflicted");
 			}
-			return Find(saved.Owner, saved.RunId, now);
+			return (Find(saved.Owner, saved.RunId, now) ?? throw new InvalidDataException("Missing recovered legacy raid"), saved.Owner);
 		}).ToArray();
 	}
 
@@ -219,7 +348,7 @@ public sealed class LegacyRaidRunStore(SqliteSpecialDungeonStore store, SqliteIn
 		Transition transition2 = transition(run);
 		RaidRun.Checkpoint checkpoint = run.Capture();
 		ValidateTransition(run, before, checkpoint, item.Week, transition2.Economy);
-		RaidRun.Restore(catalog(run.RaidType), checkpoint, now, disconnect: false);
+		RaidRun.Restore(catalog(run.RaidType), checkpoint, now, disconnect: false, SquadFriendly);
 		return inventory.CommitSpecialDungeon(actor, new SpecialDungeonCheckpoint(id, savedSpecialDungeon.Content, savedSpecialDungeon.RulesHash, savedSpecialDungeon.Revision, Encode(run, item.Week, item.Day), run.State == RaidRun.Status.Closed)
 		{
 			ReleasedOwners = (from o in Owners(run)
@@ -328,12 +457,16 @@ public sealed class LegacyRaidRunStore(SqliteSpecialDungeonStore store, SqliteIn
 		}
 		RaidRun.Checkpoint checkpoint = item.Capture();
 		ValidateTransition(item, before, checkpoint, item2.Week, Array.Empty<SpecialDungeonEconomy>());
-		RaidRun.Restore(catalog(item.RaidType), checkpoint, now, disconnect: false);
+		RaidRun.Restore(catalog(item.RaidType), checkpoint, now, disconnect: false, SquadFriendly);
 		return new SpecialDungeonCheckpoint(id, savedSpecialDungeon.Content, savedSpecialDungeon.RulesHash, savedSpecialDungeon.Revision, Encode(item, item2.Week, item2.Day));
 	}
 
 	private static Envelope Read(SavedSpecialDungeon saved)
 	{
+		if (!saved.Content.StartsWith("legacy-raid:", StringComparison.Ordinal))
+		{
+			throw new InvalidDataException("Another special run owns this character");
+		}
 		Envelope envelope = JsonSerializer.Deserialize<Envelope>(saved.Payload) ?? throw new InvalidDataException("Missing legacy raid checkpoint");
 		if (string.IsNullOrWhiteSpace(envelope.Process) || string.IsNullOrWhiteSpace(envelope.Week) || string.IsNullOrWhiteSpace(envelope.Day))
 		{
@@ -346,11 +479,13 @@ public sealed class LegacyRaidRunStore(SqliteSpecialDungeonStore store, SqliteIn
 	{
 		Envelope envelope = Read(saved);
 		RaidRun.Checkpoint state = envelope.State;
+		Cn110RaidAdmissionIdentityR183.Verify(envelope.AdmissionIdentityR183,
+			Cn110RaidAdmissionIdentityR183.Legacy(state, envelope.Week, envelope.Day));
 		if (saved.RunId != state.Id.ToString("N") || saved.Content != Content(state.RaidType) || saved.RulesHash != state.RulesHash || !state.Paid || saved.Closed != (state.State == RaidRun.Status.Closed) || !saved.Owners.ToHashSet().SetEquals(state.Members.Select((RaidRun.MemberCheckpoint m) => new SpecialDungeonOwner(m.Account, m.Character))))
 		{
 			throw new InvalidDataException("Legacy raid checkpoint differs from stored ownership");
 		}
-		return (Run: RaidRun.Restore(catalog(state.RaidType), state, now, envelope.Process != process), Envelope: envelope);
+		return (Run: RaidRun.Restore(catalog(state.RaidType), state, now, envelope.Process != process, SquadFriendly), Envelope: envelope);
 	}
 
 	private DungeonAccessSettings RewardAccess(RaidRun run, int phase)
@@ -370,7 +505,8 @@ public sealed class LegacyRaidRunStore(SqliteSpecialDungeonStore store, SqliteIn
 		RaidRun.Checkpoint checkpoint = run.Capture();
 		return JsonSerializer.SerializeToUtf8Bytes(new Envelope(process, week, day, checkpoint)
 		{
-			RewardAccess = checkpoint.Rewards.Keys.ToDictionary((int phase) => phase, (int phase) => RewardAccess(run, phase))
+			RewardAccess = checkpoint.Rewards.Keys.ToDictionary((int phase) => phase, (int phase) => RewardAccess(run, phase)),
+			AdmissionIdentityR183 = Cn110RaidAdmissionIdentityR183.Legacy(checkpoint, week, day)
 		});
 	}
 
@@ -412,7 +548,7 @@ public sealed class LegacyRaidRunStore(SqliteSpecialDungeonStore store, SqliteIn
 		{
 			return null;
 		}
-		RaidRun.Restore(catalog(item.RaidType), item.Capture(), now, disconnect: false);
+		RaidRun.Restore(catalog(item.RaidType), item.Capture(), now, disconnect: false, SquadFriendly);
 		return inventory.CommitSpecialDungeon(actor, new SpecialDungeonCheckpoint(id, savedSpecialDungeon.Content, savedSpecialDungeon.RulesHash, savedSpecialDungeon.Revision, Encode(item, item2.Week, item2.Day)), Owners(item), text, bytes, response, new _003C_003Ez__ReadOnlySingleElementList<SpecialDungeonEconomy>(new SpecialDungeonEconomy(actor, num3, 0u, num2, Array.Empty<EquipmentMaterialConsumption>(), Array.Empty<EquipmentSharedConsumption>(), grant?.Plan.NewItems ?? Array.Empty<CashShopDelivery>(), grant?.Plan.Updates ?? Array.Empty<InventoryStackUpdate>(), Array.Empty<SpecialDungeonUsage>())));
 	}
 }

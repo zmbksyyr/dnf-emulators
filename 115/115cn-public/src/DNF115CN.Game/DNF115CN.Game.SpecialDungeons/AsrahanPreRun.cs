@@ -9,31 +9,31 @@ using DNF115CN.Protocol.Game;
 
 namespace DNF115CN.Game.SpecialDungeons;
 
-public sealed class AsrahanPreRun
+public sealed partial class AsrahanPreRun
 {
 	public sealed record Award(long Character, uint Recipe, int NativeFlag, Cn115ContentRewards.Draw[] Items);
 
 	public sealed record Checkpoint(Guid Id, AsrahanPrePlan.Checkpoint Plan, GrowthPolicy? Growth, string Week, uint Seed, long Leader, RunState State, RunState? SuspendedState, long Attempt, Member[] Members, SemiraidEncounter.Checkpoint Encounter, DateTimeOffset? ReadyAt, DateTimeOffset? AdmittedAt, DateTimeOffset? Deadline, DateTimeOffset? SucceededAt, DateTimeOffset? ReturnAt, bool Published, int Beast, int GrowthAmount, int Retreats, int[] Defeated, long[] Eligible, Award[] Rewards, long[] Claims, long[] Exited)
 	{
-		public GroundDrop[] Ground { get; init; } = Array.Empty<GroundDrop>();
+		public GroundDrop[] Ground { get; set; } = Array.Empty<GroundDrop>();
 
-		public SemiraidEncounter.Death[] Rolled { get; init; } = Array.Empty<SemiraidEncounter.Death>();
+		public SemiraidEncounter.Death[] Rolled { get; set; } = Array.Empty<SemiraidEncounter.Death>();
 
-		public EntryContext? Entry { get; init; }
+		public EntryContext? Entry { get; set; }
 
-		public VoteState? Vote { get; init; }
+		public VoteState? Vote { get; set; }
 
-		public bool Refunded { get; init; }
+		public bool Refunded { get; set; }
 
-		public long ActorAttempt { get; init; }
+		public long ActorAttempt { get; set; }
 
-		public int ActorStart { get; init; }
+		public int ActorStart { get; set; }
 
-		public int ActorNext { get; init; }
+		public int ActorNext { get; set; }
 
-		public int[] CollectedOrbs { get; init; } = Array.Empty<int>();
+		public int[] CollectedOrbs { get; set; } = Array.Empty<int>();
 
-		public Dictionary<long, int> HeldOrbs { get; init; } = new Dictionary<long, int>();
+		public Dictionary<long, int> HeldOrbs { get; set; } = new Dictionary<long, int>();
 	}
 
 	public enum RunState
@@ -49,27 +49,27 @@ public sealed class AsrahanPreRun
 		Abandoned
 	}
 
-	public sealed record Member(long Account, long Character, long Connection, byte Seat)
+	public sealed partial record Member(long Account, long Character, long Connection, byte Seat)
 	{
-		public DateTimeOffset? DisconnectedAt { get; init; }
+		public DateTimeOffset? DisconnectedAt { get; set; }
 
-		public bool Expired { get; init; }
+		public bool Expired { get; set; }
 
-		public bool Loaded { get; init; }
+		public bool Loaded { get; set; }
 
-		public bool Dead { get; init; }
+		public bool Dead { get; set; }
 
-		public bool AutomaticRevive { get; init; }
+		public bool AutomaticRevive { get; set; }
 
-		public int LifeGeneration { get; init; }
+		public int LifeGeneration { get; set; }
 
-		public int Coins { get; init; }
+		public int Coins { get; set; }
 
-		public int PotionsUsed { get; init; }
+		public int PotionsUsed { get; set; }
 
-		public ushort X { get; init; }
+		public ushort X { get; set; }
 
-		public ushort Y { get; init; }
+		public ushort Y { get; set; }
 	}
 
 	public sealed record GrowthPolicy(int Named, int Harmony, int Maximum, string Source);
@@ -326,7 +326,7 @@ public sealed class AsrahanPreRun
 			}
 			flag = flag2;
 		}
-		if (flag || (s.State == RunState.Suspended && !s.SuspendedState.HasValue) || s.Members.Any((Member m) => m.Connection < 0 || m.Connection == 0 != m.DisconnectedAt.HasValue || (m.Expired && m.Connection != 0L) || (m.Loaded && (m.Connection == 0L || m.Expired || !s.Published)) || m.LifeGeneration < 0 || m.PotionsUsed < 0 || m.Coins < 0 || m.Coins > m.LifeGeneration || (m.Dead && m.LifeGeneration == 0) || (m.AutomaticRevive && (m.Dead || m.LifeGeneration == 0 || m.Coins >= m.LifeGeneration))) || (from m in s.Members
+		if (flag || (s.State == RunState.Suspended && !s.SuspendedState.HasValue) || s.Members.Any((Member m) => m.Connection < 0 || (m.VoluntaryDeparture && !m.Expired) || m.Connection == 0 != m.DisconnectedAt.HasValue || (m.Expired && m.Connection != 0L) || (m.Loaded && (m.Connection == 0L || m.Expired || !s.Published)) || m.LifeGeneration < 0 || m.PotionsUsed < 0 || m.Coins < 0 || m.Coins > m.LifeGeneration || (m.Dead && m.LifeGeneration == 0) || (m.AutomaticRevive && (m.Dead || m.LifeGeneration == 0 || m.Coins >= m.LifeGeneration))) || (from m in s.Members
 			where m.Connection != 0
 			select m.Connection).Distinct().Count() != s.Members.Count((Member m) => m.Connection != 0) || new long[3][] { s.Eligible, s.Claims, s.Exited }.Any((long[] list) => list.Distinct().Count() != list.Length || list.Any((long m) => !run.members.ContainsKey(m))) || s.Defeated.Length != s.Defeated.Distinct().Count() || s.Defeated.Any((int b) => !rules.Bosses.ContainsKey(b)))
 		{
@@ -694,7 +694,7 @@ public sealed class AsrahanPreRun
 
 	public bool Kill(long actor, long connection, long attempt, int room, int slot, uint monster, DateTimeOffset now)
 	{
-		if (!Live(actor, connection, attempt, now) || members[actor].Dead || !AllLoaded())
+		if (!Live(actor, connection, attempt, now) || !AllLoaded())
 		{
 			return false;
 		}

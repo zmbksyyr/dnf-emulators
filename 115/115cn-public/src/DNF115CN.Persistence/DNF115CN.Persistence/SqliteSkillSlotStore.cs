@@ -57,6 +57,14 @@ public sealed class SqliteSkillSlotStore(SqliteConnectionFactory factory)
 				sqliteCommand.ExecuteNonQuery();
 			}
 		}
+        var owner = new SqliteCharacterStore(factory).Find(account, character)
+            ?? throw new InvalidDataException("Skill character is not owned");
+        var pages = new[]
+        {
+            new SkillPageRecord(array.Where(r => r.Page == 0).Select(r => new LearnedSkillRecord(r.Slot, r.SkillId, 1)).ToArray(), new byte[21], new byte[40], 0),
+            new SkillPageRecord(array.Where(r => r.Page == 1).Select(r => new LearnedSkillRecord(r.Slot, r.SkillId, 1)).ToArray(), new byte[21], new byte[40], 0)
+        };
+        Cn110SkillAtomicReplayR140.CommitAmbient(sqliteConnection, sqliteTransaction, account, character, owner, pages);
 		sqliteTransaction.Commit();
 		return array;
 	}

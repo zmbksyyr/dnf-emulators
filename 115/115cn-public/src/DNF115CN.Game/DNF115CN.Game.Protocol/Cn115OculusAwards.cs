@@ -60,7 +60,7 @@ public sealed class Cn115OculusAwards(PvfOculusCatalog catalog, OculusRunStore r
 					}
 				}
 			}
-			List<Cn115ContentRewards.Draw> list2 = rewards.Resolve(list.Select((PvfDungeonSpecialRewardCatalog.Root r) => new Cn115ContentRewards.Request(r.Recipe, r.Count, Kind(r))).ToArray(), random, (uint)run.Mode.Dungeon, run.Mode.Difficulty).ToList();
+			List<Cn115ContentRewards.Draw> list2 = rewards.ResolveOwned(m.Account, m.Character, list.Select((PvfDungeonSpecialRewardCatalog.Root r) => new Cn115ContentRewards.Request(r.Recipe, r.Count, Kind(r))).ToArray(), random, (uint)run.Mode.Dungeon, run.Mode.Difficulty).ToList();
 			if (flag && !run.Encounter.Scene.Profile.DisableCardReward)
 			{
 				uint? num = OrdinaryClearGold?.Invoke(run.Encounter.Scene.Profile, specialDungeonOwner, random);
@@ -166,22 +166,18 @@ public sealed class Cn115OculusAwards(PvfOculusCatalog catalog, OculusRunStore r
 		MemberDraw[] members = draw.Members;
 		foreach (MemberDraw memberDraw in members)
 		{
-			Cn115ContentRewards.Delivery delivery = rewards.AllocateWithMail(storage.List(memberDraw.Owner.Account, memberDraw.Owner.Character), memberDraw.Items);
-			if ((object)delivery == null)
-			{
-				return false;
-			}
+			Cn115ContentRewards.Delivery delivery = rewards.AllocateWithMail(storage.List(memberDraw.Owner.Account, memberDraw.Owner.Character), memberDraw.Items, avatarLastSlot: rewards.AvatarLastSlot(memberDraw.Owner.Account, memberDraw.Owner.Character));
 			uint num2 = checked((uint)storage.Gold(memberDraw.Owner.Account, memberDraw.Owner.Character));
-			if ((ulong)((long)num2 + (long)delivery.Direct.Gold) > 4294967295uL)
-			{
-				return false;
-			}
+			uint grantedGold = ((object)delivery == null) ? 0u : (uint)Math.Min((ulong)delivery.Direct.Gold, (ulong)(uint.MaxValue - num2));
+			CashShopDelivery[] newItems = ((object)delivery == null) ? Array.Empty<CashShopDelivery>() : delivery.Direct.Inventory.NewItems;
+			InventoryStackUpdate[] updates = ((object)delivery == null) ? Array.Empty<InventoryStackUpdate>() : delivery.Direct.Inventory.Updates;
+			MailAttachment[] mailItems = ((object)delivery == null) ? Array.Empty<MailAttachment>() : delivery.Mail;
 			long num3 = now.ToUnixTimeSeconds();
 			Guid request = new Guid(SHA256.HashData(Encoding.UTF8.GetBytes($"oculus-mail:{id}:{memberDraw.Owner.Character}")).AsSpan(0, 16));
-			plans.Add(new SpecialDungeonEconomy(memberDraw.Owner, num2, 0u, delivery.Direct.Gold, Array.Empty<EquipmentMaterialConsumption>(), Array.Empty<EquipmentSharedConsumption>(), delivery.Direct.Inventory.NewItems, delivery.Direct.Inventory.Updates, memberDraw.Usage)
+			plans.Add(new SpecialDungeonEconomy(memberDraw.Owner, num2, 0u, grantedGold, Array.Empty<EquipmentMaterialConsumption>(), Array.Empty<EquipmentSharedConsumption>(), newItems, updates, memberDraw.Usage)
 			{
 				Experience = (oculusRun.Participants.Contains(memberDraw.Owner.Character) ? ClearExperience?.Invoke(oculusRun.Encounter.Scene.Profile, memberDraw.Owner) : null),
-				Mail = ((delivery.Mail.Length == 0) ? null : new SpecialDungeonMail(request, "洞察之眼奖励", num3, checked(num3 + 2592000), delivery.Mail))
+				Mail = ((mailItems.Length == 0) ? null : new SpecialDungeonMail(request, "洞察之眼奖励", num3, checked(num3 + 2592000), mailItems))
 			});
 		}
 		byte[] payload = JsonSerializer.SerializeToUtf8Bytes(plans);

@@ -7,6 +7,7 @@ using DNF115CN.Game.Diagnostics;
 using DNF115CN.Game.Sessions;
 using DNF115CN.Persistence;
 using DNF115CN.Protocol.Game;
+using Microsoft.Data.Sqlite;
 
 namespace DNF115CN.Game.Protocol.Handlers;
 
@@ -46,7 +47,9 @@ public sealed class Cn115ForgingHandler(ICharacterStore characters, Cn115Forging
 		{
 			return;
 		}
-		byte[] array;
+		var stamp = connection.Session.ReadIdentity();
+        if (stamp.Account != character.AccountId || stamp.Character != character.Id || !connection.Session.Owns(stamp)) return;
+        byte[] array;
 		try
 		{
 			if (connection.QuestAdventure != null || (connection.SceneEntrySent && !connection.TutorialReturnSent))
@@ -55,17 +58,27 @@ public sealed class Cn115ForgingHandler(ICharacterStore characters, Cn115Forging
 			}
 			byte[] identity = Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, frame.Span.Slice(13), encrypt: false);
 			ushort value = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
-			InventoryUseResult inventoryUseResult = service.Use(character, $"forging:{instance}:{connection.ConnectionId}:{value}", identity);
+			InventoryUseResult inventoryUseResult = service.Use(character, Cn110EconomicWireReplayR131.Forging(character.AccountId,character.Id,value,identity), identity);
 			array = inventoryUseResult.Response;
 			log.Write(ProtocolLogLevel.Info, "FORGING", $"Committed replay={inventoryUseResult.Replayed} old={array[7]} new={array[9]} result={array[8]}", connection.ConnectionId);
 		}
-		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? true : false)
+		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
 		{
 			log.Write(ProtocolLogLevel.Warn, "FORGING", "Not consumed: " + ex.Message, connection.ConnectionId);
 			array = ForgingCn115.Failure(options.ForgingFailureCode);
 		}
-		await connection.Sink.SendAsync(GamePacketCn115.Seal(1, OpCode, Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, array, encrypt: true)), "CN115 forging result", ct);
-		await inventory.SendBagsAsync(connection, character, ct);
-		await inventory.RefreshAsync(connection, character, ct);
+		if (!connection.Session.Owns(stamp)) return;
+        await connection.Sink.SendAsync(GamePacketCn115.Seal(1, OpCode, Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, array, encrypt: true)), "CN115 forging result", ct);
+		if (!connection.Session.Owns(stamp)) return;
+        if (array.Length == 16 && array[0] == 1)
+        {
+            ItemAddress target = new(array[10], BinaryPrimitives.ReadInt16LittleEndian(array.AsSpan(11)));
+            ItemAddress material = new(0, BinaryPrimitives.ReadInt16LittleEndian(array.AsSpan(1)));
+            await inventory.SendEquipmentEditSlotsAsync(connection, character, stamp, [target, material], ct, forging: true);
+        }
+        else
+            await inventory.SendBagsAsync(connection, character, ct);
+        if (connection.Session.Owns(stamp))
+            await inventory.RefreshAsync(connection, character, ct);
 	}
 }

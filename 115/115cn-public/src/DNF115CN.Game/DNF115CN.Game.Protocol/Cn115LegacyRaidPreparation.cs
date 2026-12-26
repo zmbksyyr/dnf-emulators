@@ -5,6 +5,7 @@ using System.Data.Common;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -19,8 +20,9 @@ using DNF115CN.Pvf;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOnlyDictionary<int, PvfRaidCatalog> catalogs, LegacyRaidRunStore runs, Cn115LegacyRaidAdmission admission, Cn115RaidProjection projection, IProtocolLog log) : IAsyncDisposable
+public sealed partial class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOnlyDictionary<int, PvfRaidCatalog> catalogs, LegacyRaidRunStore runs, Cn115LegacyRaidAdmission admission, Cn115RaidProjection projection, IProtocolLog log) : IAsyncDisposable
 {
+
 	private sealed class Room(RaidBattle battle, PvfLegacyRaidScene scene, int phase)
 	{
 		public RaidBattle Battle = battle;
@@ -35,6 +37,8 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 
 		public bool NavigationRetreat;
 
+		public HashSet<(long Character, long Connection, int Generation)> NavigationAcks = new HashSet<(long, long, int)>();
+
 		public bool Direct;
 
 		public GameConnectionState? CrossingAck;
@@ -48,6 +52,8 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 		public HashSet<(long Character, int Generation, long Connection)> OzmaDeaths = new HashSet<(long, int, long)>();
 
 		public HashSet<(long Connection, int Room, int Layer, int Generation, ushort Actor)> OzmaBossDeaths = new HashSet<(long, int, int, int, ushort)>();
+
+		public HashSet<(long Connection, int Room, int Layer, int Generation, ushort Actor)> SirocoBossDeaths = new HashSet<(long, int, int, int, ushort)>();
 
 		public HashSet<(int Room, int Layer, int Generation, ushort Actor, long Groggy)> FiendDeaths = new HashSet<(int, int, int, ushort, long)>();
 	}
@@ -81,6 +87,10 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 	{
 		public Cn115RaidMapOrderDelivery MapOrders = new Cn115RaidMapOrderDelivery();
 
+		public Cn110LegacyRaidLifeDeliveryR94 Life = new Cn110LegacyRaidLifeDeliveryR94();
+
+		public HashSet<(string Encounter, int Room, int Layer, int Generation, ushort Actor)> GroundDeaths = new HashSet<(string, int, int, int, ushort)>();
+
 		public FiendBoardDelivery? FiendBoard;
 
 		public byte[] Roster = Array.Empty<byte>();
@@ -100,6 +110,8 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 		public bool Inventory;
 
 		public byte[][]? Symbols;
+
+		public Cn110LegacyRaidSymbolDeliveryR102 SymbolDelivery = new Cn110LegacyRaidSymbolDeliveryR102();
 
 		public Dictionary<(int Kind, int Key), int> Timers = new Dictionary<(int, int), int>();
 
@@ -135,6 +147,8 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 		public bool Delivered;
 
 		public ushort Opcode = 657;
+
+		public byte NetworkStage;
 
 		public byte Direction;
 	}
@@ -193,6 +207,8 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 
 		public bool Waiting;
 
+		public bool ProgressR182;
+
 		public byte[] FiendState = Array.Empty<byte>();
 
 		public int NextCard;
@@ -209,6 +225,8 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 
 		public int AuctionStarted = -1;
 
+		public Cn110LegacyRaidAuctionStartDeliveryR106 AuctionStart = new Cn110LegacyRaidAuctionStartDeliveryR106();
+
 		public long AuctionRevision = -1L;
 
 		public long AuctionWalletRevision = -1L;
@@ -220,7 +238,10 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 
 	private sealed record RosterProjection(long Revision, RosterMemberVersion[] Members, byte[] Body, DateTimeOffset Expires);
 
-	private sealed record TownDelivery(GameConnectionState Connection, long Account, long Character, Cn115TownAreaRequest Request, string? PreyRun = null, bool Initialize = false);
+	private sealed record TownDelivery(GameConnectionState Connection, long Account, long Character, Cn115TownAreaRequest Request, string? PreyRun = null, bool Initialize = false)
+	{
+		public Cn110LegacyRaidTownRestoreDeliveryR108 Restore = new Cn110LegacyRaidTownRestoreDeliveryR108();
+	}
 
 	private Cn115QuestAdventure? adventure;
 
@@ -274,21 +295,23 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 
 	private readonly Dictionary<long, TownDelivery> townDeliveries = new Dictionary<long, TownDelivery>();
 
+	private readonly Dictionary<long, Cn110LegacyRaidRecruitmentDepartureDeliveryR93> recruitmentDepartures = new Dictionary<long, Cn110LegacyRaidRecruitmentDepartureDeliveryR93>();
+
 	public Cn115LegacyRaidAuction? Auction { get; private set; }
 
-	public Func<int, int> Random { get; init; } = System.Random.Shared.Next;
+	public Func<int, int> Random { get; set; } = System.Random.Shared.Next;
 
-	public TimeProvider Clock { get; init; } = TimeProvider.System;
+	public TimeProvider Clock { get; set; } = TimeProvider.System;
 
-	public SemaphoreSlim? OperationGate { get; init; }
+	public SemaphoreSlim? OperationGate { get; set; }
 
-	public TimeSpan VoteLifetime { get; init; } = TimeSpan.FromSeconds(21L);
+	public TimeSpan VoteLifetime { get; set; } = TimeSpan.FromSeconds(21L);
 
-	public PvfDungeonPotionCatalog? PotionRules { get; init; }
+	public PvfDungeonPotionCatalog? PotionRules { get; set; }
 
-	public Func<QuestAdventureProfile, byte[], byte[][]>? RollGround { get; init; }
+	public Func<QuestAdventureProfile, byte[], byte[][]>? RollGround { get; set; }
 
-	public TimeSpan PreyCardPresentation { get; init; } = TimeSpan.FromSeconds(4L);
+	public TimeSpan PreyCardPresentation { get; set; } = TimeSpan.FromSeconds(4L);
 
 	public Cn115LegacyRaidAwards? Awards { get; private set; }
 
@@ -302,16 +325,7 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 				RaidBattle raid = state.Raid;
 				if (raid != null && rooms.TryGetValue((raid.RunId, raid.Party), out Room value) && value.Battle == raid)
 				{
-					IEnumerable<RaidBattle.Participant> enumerable;
-					if (!value.Scene.IndividualMovement)
-					{
-						IEnumerable<RaidBattle.Participant> members = raid.Members;
-						enumerable = members;
-					}
-					else
-					{
-						enumerable = raid.Members.Where((RaidBattle.Participant p) => p.Connection == c);
-					}
+					IEnumerable<RaidBattle.Participant> enumerable = (value.Scene.IndividualMovement ? raid.Members.Where((RaidBattle.Participant p) => p.Connection == c) : raid.Members);
 					IEnumerable<RaidBattle.Participant> source = enumerable;
 					if (!GmRoomTarget.PartyReady(c, source.Select((RaidBattle.Participant p) => (Connection: p.Connection, State: p.State, Account: p.Account, Character: p.Character))))
 					{
@@ -359,15 +373,16 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 			byte[] array = Cn115PacketCipher.Transform(cn115KeyMaterial, 1902, frame.Span.Slice(13), encrypt: false);
 			RaidAuctionCn115.Request request = RaidAuctionCn115.ParseBid(array);
 			SpecialDungeonOwner owner = new SpecialDungeonOwner(c.Session.AccountId.Value, c.Session.SelectedCharacterId.Value);
-			string key = $"bid:{process}:{c.ConnectionId}:{owner.Character}:{BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11))}";
-			if (!Auction.Bid(owner, c.ConnectionId, id, key, array[..5], request.Quick, request.Amount, Clock.GetUtcNow()))
+			string text = $"bid:{process}:{c.ConnectionId}:{owner.Character}:{BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11))}";
+			if (!Auction.Bid(owner, c.ConnectionId, id, text, array[..5], request.Quick, request.Amount, Clock.GetUtcNow()))
 			{
-				await TrySend(c, 1, 1902, projection.AuctionFailure(), ct);
+				byte[] auctionFailureBodyR1100 = projection.AuctionFailure();
+				await PublishLegacyWireR1100Async(raidRun, c, "r1100:auction-failure:" + text, 1902, auctionFailureBodyR1100, () => TrySend(c, 1, 1902, auctionFailureBodyR1100, ct));
 			}
 			sent.AuctionRevision = -1L;
 			await Publish(runs.Find(owner, id, Clock.GetUtcNow()), ct);
 		}
-		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is DbException) ? true : false)
+		catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is DbException) ? 1 : 0) != 0)
 		{
 			log.Write(ProtocolLogLevel.Warn, "LEGACY-RAID", "C1902 rejected: " + ex.Message, c.ConnectionId);
 			await TrySend(c, 1, 1902, projection.AuctionFailure(), ct);
@@ -388,7 +403,7 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 			return run;
 		}
 		Auction.Advance(actor, id, Clock.GetUtcNow());
-		return runs.Find(actor, id, Clock.GetUtcNow());
+		return runs.Find(actor, id, Clock.GetUtcNow()) ?? run;
 	}
 
 	private async Task PublishAuction(RaidRun run, CancellationToken ct)
@@ -414,19 +429,24 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 				continue;
 			}
 			ResultDelivery sent = ResultFor(run, c);
-			if (!sent.Cards || !sent.Waiting || sent.AuctionComplete || !(await PublishAuctionModel(run, c, sent, ct)))
+			bool flag = !sent.Cards || !sent.Waiting || sent.AuctionComplete;
+			if (!flag)
+			{
+				flag = !(await PublishAuctionModel(run, c, sent, ct));
+			}
+			if (flag)
 			{
 				continue;
 			}
-			bool flag;
 			if (auction.State == RaidAuction.Stage.Preview)
 			{
-				flag = sent.AuctionState != auction.State;
-				if (flag)
+				bool flag2 = sent.AuctionState != auction.State;
+				if (flag2)
 				{
-					flag = await TrySend(c, 0, 574, RaidCommandCn115.EncodeState(7, phase), ct);
+					byte[] auctionPreviewStateBodyR1100 = RaidCommandCn115.EncodeState(7, phase);
+					flag2 = await PublishLegacyWireR1100Async(run, c, "r1100:auction-preview", 574, auctionPreviewStateBodyR1100, () => TrySend(c, 0, 574, auctionPreviewStateBodyR1100, ct));
 				}
-				if (flag)
+				if (flag2)
 				{
 					sent.AuctionState = auction.State;
 				}
@@ -434,20 +454,19 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 			}
 			if (auction.State == RaidAuction.Stage.Ready)
 			{
-				flag = sent.AuctionState != auction.State;
-				if (flag)
+				bool flag2 = sent.AuctionState != auction.State;
+				if (flag2)
 				{
-					flag = await TrySend(c, 0, 574, RaidCommandCn115.EncodeState(8, phase), ct);
+					byte[] auctionReadyBodyR1100 = RaidCommandCn115.EncodeState(8, phase);
+					flag2 = await PublishLegacyWireR1100Async(run, c, "r1100:auction-ready", 574, auctionReadyBodyR1100, () => TrySend(c, 0, 574, auctionReadyBodyR1100, ct));
 				}
-				if (flag)
+				if (flag2)
 				{
 					sent.AuctionState = auction.State;
 				}
 				continue;
 			}
-			RaidAuction.Stage state = auction.State;
-			flag = (uint)(state - 9) <= 1u;
-			if (flag && auction.Index >= sent.AuctionBase)
+			if ((uint)(auction.State - 9) <= 1u && auction.Index >= sent.AuctionBase)
 			{
 				if (sent.AuctionStarted != auction.Index)
 				{
@@ -456,13 +475,17 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 						sent.AuctionPreview = false;
 						continue;
 					}
-					if (!(await TrySend(c, 0, 574, RaidCommandCn115.EncodeState(9, phase), ct)))
+					Cn110RaidAuctionWirePublishR530 cn110RaidAuctionWirePublishR = await PublishLegacyAuctionWireR530Async(run, c, "start", new (ushort, byte[])[2]
 					{
-						continue;
-					}
-					if (!(await TrySend(c, 0, 2059, projection.AuctionStart(auction.Current, Auction.Minimum), ct)))
+						(574, RaidCommandCn115.EncodeState(9, phase)),
+						(2059, projection.AuctionStart(auction.Current, Auction.Minimum))
+					}, (ushort opcode, byte[] body) => PublishLegacyWireR1160Async(run, c, $"r1160:auction-start:{auction.Index}:{opcode}", opcode, body, () => TrySend(c, 0, opcode, body, ct)));
+					if (!cn110RaidAuctionWirePublishR.Complete)
 					{
-						sent.AuctionPreview = false;
+						if (cn110RaidAuctionWirePublishR.Cursor >= 1)
+						{
+							sent.AuctionPreview = false;
+						}
 						continue;
 					}
 					sent.AuctionStarted = auction.Index;
@@ -482,30 +505,43 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 							log.Write(ProtocolLogLevel.Warn, "LEGACY-RAID", "Auction balance delivery retained: " + ex.Message, c.ConnectionId);
 							continue;
 						}
+						catch (OperationCanceledException ex2) when (Cn110LegacyRaidDeliveryR69.IsDisconnectedRecipient(ex2, c, ct))
+						{
+							log.Write(ProtocolLogLevel.Warn, "LEGACY-RAID", "Auction balance delivery retained: " + ex2.Message, c.ConnectionId);
+							continue;
+						}
 					}
-					if (!(await TrySend(c, 1, 1902, projection.AuctionUpdate(run, sent.AuctionBase, Clock.GetUtcNow()), ct)))
+					byte[] auctionUpdateBodyR1100 = projection.AuctionUpdate(run, sent.AuctionBase, Clock.GetUtcNow());
+					if (!(await PublishLegacyWireR1100Async(run, c, $"r1100:auction-update:{auction.Revision}", 1902, auctionUpdateBodyR1100, () => TrySend(c, 1, 1902, auctionUpdateBodyR1100, ct))))
 					{
 						continue;
 					}
 					sent.AuctionRevision = auction.Revision;
+					if (auction.State == RaidAuction.Stage.Bidding && !ConfirmAuctionProjectionR174(run, c))
+					{
+						continue;
+					}
 				}
 			}
-			state = auction.State;
-			flag = (uint)(state - 10) <= 1u;
-			if (flag && sent.AuctionState != auction.State)
+			if ((uint)(auction.State - 10) <= 1u && sent.AuctionState != auction.State)
 			{
-				if (!(await TrySend(c, 0, 574, RaidCommandCn115.EncodeState((byte)auction.State, phase), ct)))
+				byte[] auctionStateBodyR1100 = RaidCommandCn115.EncodeState((byte)auction.State, phase);
+				if (!(await PublishLegacyWireR1100Async(run, c, $"r1100:auction-state:{(byte)auction.State}", 574, auctionStateBodyR1100, () => TrySend(c, 0, 574, auctionStateBodyR1100, ct))))
 				{
 					continue;
 				}
 				sent.AuctionState = auction.State;
+				if (auction.State >= RaidAuction.Stage.Bidding && !ConfirmAuctionProjectionR174(run, c))
+				{
+					continue;
+				}
 			}
-			if (auction.State == RaidAuction.Stage.Complete)
+			if (auction.State == RaidAuction.Stage.Complete && ConfirmLegacyResultR168(run, c, auction: true))
 			{
 				sent.AuctionComplete = true;
 			}
 		}
-		if (auction.State != RaidAuction.Stage.Complete || !run.Members.All((RaidRun.Member m) => m.Expired || run.Released.Contains(m.Character) || (m.Connection > 0 && results.TryGetValue((id, m.Connection, run.PhaseIndex, run.ResultStartedAt), out ResultDelivery value) && value.AuctionComplete)))
+		if (auction.State != RaidAuction.Stage.Complete || !run.Members.All((RaidRun.Member m) => m.Expired || (run.Released.Contains(m.Character) && run.DepartureDeliveredR370(m.Character)) || (m.Connection > 0 && run.ResultDeliveredR370(m.Character, auction: true) && results.TryGetValue((id, m.Connection, run.PhaseIndex, run.ResultStartedAt), out ResultDelivery value) && value.AuctionComplete)))
 		{
 			return;
 		}
@@ -523,56 +559,92 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 			return;
 		}
 		run = runs.Find(actor, id, Clock.GetUtcNow());
-		if (run.State != RaidRun.Status.Closed)
+		if (run.State == RaidRun.Status.Closed)
 		{
-			return;
+			Cn115RaidDirectory.Snapshot snapshot2 = raids.ReturnToRecruitment(run);
+			active.Remove(id);
+			(string, long)[] array = deliveries.Keys.Where(((string Run, long Connection) k) => k.Run == id).ToArray();
+			foreach ((string, long) key in array)
+			{
+				deliveries.Remove(key);
+			}
+			(string, long, int, DateTimeOffset?)[] array2 = results.Keys.Where(((string Run, long Connection, int Phase, DateTimeOffset? Started) k) => k.Run == id).ToArray();
+			foreach ((string, long, int, DateTimeOffset?) key2 in array2)
+			{
+				results.Remove(key2);
+			}
+			if ((object)snapshot2 != null)
+			{
+				await DeliverRecruitmentDepartureR93(snapshot2, ct);
+			}
 		}
-		Cn115RaidDirectory.Snapshot recruitment = raids.ReturnToRecruitment(run);
-		active.Remove(id);
-		(string, long)[] array = deliveries.Keys.Where(((string Run, long Connection) k) => k.Run == id).ToArray();
-		foreach ((string, long) key in array)
+	}
+
+	private async Task DeliverRecruitmentDepartureR93(Cn115RaidDirectory.Snapshot recruitment, CancellationToken ct)
+	{
+		byte[] roster = RaidRosterCn115.EncodeFull(projection.Record(recruitment));
+		byte[] waiting = RaidCommandCn115.EncodeState(0, -1);
+		foreach (Cn115RaidDirectory.Member member in recruitment.Members.Where(Current))
 		{
-			deliveries.Remove(key);
+			long connection = member.Connection.ConnectionId;
+			Cn110LegacyRaidRecruitmentDepartureDeliveryR93 cn110LegacyRaidRecruitmentDepartureDeliveryR = new Cn110LegacyRaidRecruitmentDepartureDeliveryR93(member.Connection, roster, waiting);
+			recruitmentDepartures[connection] = cn110LegacyRaidRecruitmentDepartureDeliveryR;
+			if (await cn110LegacyRaidRecruitmentDepartureDeliveryR.PublishAsync((byte[] body) => TrySend(member.Connection, 0, 578, body, ct), (byte[] body) => TrySend(member.Connection, 0, 574, body, ct)))
+			{
+				recruitmentDepartures.Remove(connection);
+			}
 		}
-		(string, long, int, DateTimeOffset?)[] array2 = results.Keys.Where(((string Run, long Connection, int Phase, DateTimeOffset? Started) k) => k.Run == id).ToArray();
-		foreach ((string, long, int, DateTimeOffset?) key2 in array2)
+		Schedule();
+	}
+
+	private async Task RetryRecruitmentDeparturesR93(CancellationToken ct)
+	{
+		KeyValuePair<long, Cn110LegacyRaidRecruitmentDepartureDeliveryR93>[] array = recruitmentDepartures.ToArray();
+		KeyValuePair<long, Cn110LegacyRaidRecruitmentDepartureDeliveryR93>[] array2 = array;
+		for (int i = 0; i < array2.Length; i++)
 		{
-			results.Remove(key2);
-		}
-		if ((object)recruitment == null)
-		{
-			return;
-		}
-		foreach (Cn115RaidDirectory.Member member3 in recruitment.Members.Where(Current))
-		{
-			await TrySend(member3.Connection, 0, 578, RaidRosterCn115.EncodeFull(projection.Record(recruitment)), ct);
-			await TrySend(member3.Connection, 0, 574, RaidCommandCn115.EncodeState(0, -1), ct);
+			KeyValuePair<long, Cn110LegacyRaidRecruitmentDepartureDeliveryR93> entry = array2[i];
+			Cn110LegacyRaidRecruitmentDepartureDeliveryR93 value = entry.Value;
+			GameConnectionState c = value.Connection;
+			if (c.Disconnected.IsCancellationRequested)
+			{
+				recruitmentDepartures.Remove(entry.Key);
+			}
+			else if (await value.PublishAsync((byte[] body) => TrySend(c, 0, 578, body, ct), (byte[] body) => TrySend(c, 0, 574, body, ct)))
+			{
+				recruitmentDepartures.Remove(entry.Key);
+			}
 		}
 	}
 
 	private async Task<bool> PublishAuctionModel(RaidRun run, GameConnectionState c, ResultDelivery sent, CancellationToken ct)
 	{
 		RaidAuction auction = run.Auction;
-		if (!sent.AuctionMembers)
+		if (sent.AuctionMembers && sent.AuctionPreview)
 		{
-			if (!(await TrySend(c, 0, 2061, projection.AuctionMembers(run), ct)))
-			{
-				return false;
-			}
+			return true;
+		}
+		int first = auction.Index + ((auction.State == RaidAuction.Stage.Settled) ? 1 : 0);
+		Cn110RaidAuctionWirePublishR530 cn110RaidAuctionWirePublishR = await PublishLegacyAuctionWireR530Async(run, c, "model", new (ushort, byte[])[2]
+		{
+			(2061, projection.AuctionMembers(run)),
+			(2060, projection.AuctionPreview(auction, first))
+		}, (ushort opcode, byte[] body) => PublishLegacyWireR1160Async(run, c, $"r1160:auction-model:{first}:{opcode}", opcode, body, () => TrySend(c, 0, opcode, body, ct)));
+		if (cn110RaidAuctionWirePublishR.Cursor >= 1)
+		{
 			sent.AuctionMembers = true;
 		}
-		if (!sent.AuctionPreview)
+		if (cn110RaidAuctionWirePublishR.Cursor >= 2)
 		{
-			int first = auction.Index + ((auction.State == RaidAuction.Stage.Settled) ? 1 : 0);
-			if (!(await TrySend(c, 0, 2060, projection.AuctionPreview(auction, first), ct)))
-			{
-				return false;
-			}
 			sent.AuctionPreview = true;
 			sent.AuctionBase = first;
 			sent.AuctionStarted = first - 1;
 			sent.AuctionState = null;
 			sent.AuctionRevision = -1L;
+		}
+		if (!cn110RaidAuctionWirePublishR.Complete)
+		{
+			return false;
 		}
 		return true;
 	}
@@ -584,6 +656,7 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 			throw new InvalidOperationException("Legacy raid scenes already attached");
 		}
 		adventure = engine;
+		runs.AdmissionEngine = engine;
 		scene = build;
 		mazeCount = mazes;
 		choices = layouts;
@@ -611,12 +684,17 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 			throw new InvalidDataException("Legacy party leader is required");
 		}
 		Cn115RaidDirectory.Snapshot raid = raids.Find(c);
+		if ((object)raid == null)
+		{
+			throw new InvalidDataException("Legacy battle requires an active raid roster");
+		}
 		Cn115RaidDirectory.Member[] array = (from p in run.Members
 			where !p.Expired && p.Party == m.Party
-			select raid.Members.Single((Cn115RaidDirectory.Member r) => r.Account == p.Account && r.Character == p.Character) into p
+			select raid.Members.SingleOrDefault((Cn115RaidDirectory.Member r) => r.Account == p.Account && r.Character == p.Character) into p
+			where (object)p != null
 			orderby (p.Character != run.PartyLeader(m.Party)) ? 1 : 0, p.Seat
 			select p).ToArray();
-		if (array.Any((Cn115RaidDirectory.Member p) =>
+		if (array.Length != Enumerable.Count(run.Members, (RaidRun.Member p) => !p.Expired && p.Party == m.Party) || array.Any((Cn115RaidDirectory.Member p) =>
 		{
 			if (Current(p))
 			{
@@ -760,7 +838,8 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 								if (array.Length == 0)
 								{
 									Cn115RaidDirectory.Member[] array2 = Party(c, run);
-									foreach (Cn115RaidDirectory.Member member in array2)
+									Cn115RaidDirectory.Member[] array3 = array2;
+									foreach (Cn115RaidDirectory.Member member in array3)
 									{
 										await adventure.CancelLegacyRaidMenuAsync(member.Connection, ct);
 									}
@@ -774,8 +853,8 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 								{
 									return true;
 								}
-								Cn115RaidDirectory.Member[] array3 = Party(c, run);
-								if (array3.Any((Cn115RaidDirectory.Member m) => m.Connection.QuestAdventure != null))
+								Cn115RaidDirectory.Member[] array4 = Party(c, run);
+								if (array4.Any((Cn115RaidDirectory.Member m) => m.Connection.QuestAdventure != null))
 								{
 									return true;
 								}
@@ -785,13 +864,14 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 									return true;
 								}
 								QuestAdventureProfile profile = scene(run.Pvf, num2, 0, 0).Profile;
-								Cn115RaidDirectory.Member[] array4 = array3;
-								foreach (Cn115RaidDirectory.Member member2 in array4)
+								Cn115RaidDirectory.Member[] array5 = array4;
+								foreach (Cn115RaidDirectory.Member member2 in array5)
 								{
 									adventure.ValidateLegacyRaidMember(member2.Connection, profile);
 								}
-								Cn115RaidDirectory.Member[] array2 = array3;
-								foreach (Cn115RaidDirectory.Member member3 in array2)
+								Cn115RaidDirectory.Member[] array6 = array4;
+								Cn115RaidDirectory.Member[] array3 = array6;
+								foreach (Cn115RaidDirectory.Member member3 in array3)
 								{
 									await adventure.OpenLegacyRaidAsync(member3.Connection, profile, ct);
 								}
@@ -817,12 +897,12 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 							state = c.QuestAdventure;
 							if (state == null)
 							{
-								goto IL_0dd0;
+								goto IL_1d82;
 							}
 							RaidBattle battle = state.Raid;
 							if (battle == null || battle.RunId != id || !rooms.TryGetValue((id, battle.Party), out room) || room.Battle != battle || !battle.Members.Any((RaidBattle.Participant p) => p.Connection == c && p.State == state && p.Character == c.Session.SelectedCharacterId))
 							{
-								goto IL_0dd0;
+								goto IL_1d82;
 							}
 							RaidBattle.Participant participant = battle.Members.Single((RaidBattle.Participant p) => p.Connection == c);
 							if (opcode == 37 && array.Length == 16)
@@ -841,16 +921,25 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 										}
 									}
 								}
-								await PublishDungeonPotions(run, c, ct);
+								if (!(await PublishDungeonPotions(run, c, ct)))
+								{
+									return true;
+								}
 								foreach (ushort item in state.CurrentRoom.Map.Records.Select(Actor).Where(state.Dead.Contains))
 								{
 									await SendGroundDeath(run, participant, item, ct);
 								}
+								(string, long) key = (id, c.ConnectionId);
+								if (!deliveries.TryGetValue(key, out Delivery value))
+								{
+									deliveries.Add(key, value = new Delivery());
+								}
 								foreach (RaidBattle.Participant item2 in battle.Members.Where((RaidBattle.Participant p) => p.State.Room == state.Room && p.State.Layer == state.Layer && (object)p.State.Life != null))
 								{
 									DungeonCharacterLife life = item2.State.Life;
-									await TrySend(c, 0, 32, CharacterLifeCn115.State((ushort)item2.Character, !life.Dead, life.X, life.Y), ct);
+									value.Life.Enqueue(CharacterLifeCn115.State((ushort)item2.Character, !life.Dead, life.X, life.Y));
 								}
+								await value.Life.PublishPendingAsync((byte[] body) => PublishLegacyWireR760Async(run, c, "r760:load-life", 32, body, () => TrySend(c, 0, 32, body, ct)));
 								await RetryRooms(ct, id);
 								return true;
 							}
@@ -863,20 +952,18 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 						}
 						if (flag)
 						{
-							RaidRun.Status state2 = run.State;
-							bool flag2 = (uint)(state2 - 2) <= 1u;
-							flag = flag2;
+							flag = (uint)(run.State - 2) <= 1u;
 						}
 						if (flag)
 						{
 							await PickGround(c, run, state, array, ct);
 							return true;
 						}
-						int num3;
+						int num5;
 						if (state.Loaded && opcode == 39)
 						{
-							num3 = array.Length;
-							if (num3 >= 88 && num3 <= 512 && array.Length % 8 == 0 && state.Dead.Contains(BinaryPrimitives.ReadUInt16LittleEndian(array)))
+							num5 = array.Length;
+							if (num5 >= 88 && num5 <= 512 && array.Length % 8 == 0 && state.Dead.Contains(BinaryPrimitives.ReadUInt16LittleEndian(array)))
 							{
 								await MonsterDied(c, run, room, state, BinaryPrimitives.ReadUInt16LittleEndian(array), ct);
 								return true;
@@ -884,25 +971,27 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 						}
 						if (!state.Loaded)
 						{
-							goto IL_1660;
+							goto IL_1d89;
 						}
 						DungeonCharacterLife life2 = state.Life;
 						if (((object)life2 != null && life2.Dead) || state.Clear || run.State != RaidRun.Status.Fighting)
 						{
-							goto IL_1660;
+							goto IL_1d89;
 						}
 						if (opcode != 39)
 						{
-							goto IL_173c;
+							goto IL_184e;
 						}
-						num3 = array.Length;
-						if (num3 < 88 || num3 > 512 || array.Length % 8 != 0)
+						num5 = array.Length;
+						if (num5 < 88 || num5 > 512 || array.Length % 8 != 0)
 						{
-							goto IL_173c;
+							goto IL_184e;
 						}
 						await MonsterDied(c, run, room, state, BinaryPrimitives.ReadUInt16LittleEndian(array), ct);
-						goto end_IL_05d3;
-						IL_173c:
+						goto end_IL_0608;
+						IL_1d89:
+						return true;
+						IL_184e:
 						if (opcode == 45 && array.Length == 128)
 						{
 							await Move(c, run, room, state, array, ct);
@@ -913,27 +1002,27 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 							{
 							case 654:
 								await Symbol(c, run, room, state, array, BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11)), ct);
-								goto end_IL_05d3;
+								goto end_IL_0608;
 							case 1546:
 								await ReportFiendBoss(c, run, room, state, array, BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11)), ct);
-								goto end_IL_05d3;
+								goto end_IL_0608;
 							case 1901:
 								if (run.Sanity == null)
 								{
 									break;
 								}
 								await MoveOzmaInner(c, run, room, state, array, BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11)), ct);
-								goto end_IL_05d3;
+								goto end_IL_0608;
 							}
 							if (opcode == 1899 && run.Sanity != null)
 							{
-								byte value = OzmaRaidCn115.ParseSpend(array);
+								byte value2 = OzmaRaidCn115.ParseSpend(array);
 								long character = c.Session.SelectedCharacterId.Value;
-								string key = $"sanity:{state.RunId}:{process}:{c.ConnectionId}:{BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11))}";
-								if ((object)runs.Execute(new SpecialDungeonOwner(c.Session.AccountId.Value, character), id, key, array, Clock.GetUtcNow(), (RaidRun next) =>
+								string key2 = $"sanity:{state.RunId}:{process}:{c.ConnectionId}:{BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11))}";
+								if ((object)runs.Execute(new SpecialDungeonOwner(c.Session.AccountId.Value, character), id, key2, array, Clock.GetUtcNow(), (RaidRun next) =>
 								{
-									OzmaSanity? sanity = next.Sanity;
-									if (sanity == null || !sanity.Spend(character, value))
+									OzmaSanity sanity = next.Sanity;
+									if (sanity == null || !sanity.Spend(character, value2))
 									{
 										throw new InvalidDataException("Sanity report cannot increase the owned gauge");
 									}
@@ -944,14 +1033,12 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 								}
 							}
 						}
-						goto end_IL_05d3;
-						IL_0dd0:
+						goto end_IL_0608;
+						IL_1d82:
 						return true;
-						IL_1660:
-						return true;
-						end_IL_05d3:;
+						end_IL_0608:;
 					}
-					catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is DbException) ? true : false)
+					catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is DbException) ? 1 : 0) != 0)
 					{
 						log.Write(ProtocolLogLevel.Warn, "LEGACY-RAID", $"C{opcode} battle rejected: {ex.Message}", c.ConnectionId);
 					}
@@ -964,7 +1051,7 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 
 	private async Task EnterBattle(GameConnectionState c, RaidRun run, int dungeon, byte difficulty, ReadOnlyMemory<byte> frame, byte[] body, CancellationToken ct, string? encounter = null, BakalBattleCn115.Crossing? crossing = null)
 	{
-		(long, ushort, ushort) key = (c.ConnectionId, (ushort)(((object)crossing == null) ? 16 : 2062), (ushort)((encounter == null) ? BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11)) : 0));
+		(long, ushort, ushort) key = (c.ConnectionId, (ushort)(((object)crossing == null) ? 16u : 2062u), (ushort)((encounter == null) ? BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11)) : 0));
 		if (encounter == null && entries.TryGetValue(key, out var previous))
 		{
 			if (!((ReadOnlySpan<byte>)previous.Body.AsSpan()).SequenceEqual((ReadOnlySpan<byte>)body) || previous.Battle.RunId != run.Id.ToString("N"))
@@ -974,7 +1061,8 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 			bool flag = (object)crossing != null;
 			if (flag)
 			{
-				flag = !(await TrySend(c, 1, 2062, BakalBattleCn115.CrossingAccepted(), ct));
+				byte[] entryReplayBodyR1140 = BakalBattleCn115.CrossingAccepted();
+				flag = !(await PublishLegacyWireR1140Async(run, c, $"r1140:entry-replay:{key.Item3}", 2062, entryReplayBodyR1140, () => TrySend(c, 1, 2062, entryReplayBodyR1140, ct)));
 			}
 			if (!flag)
 			{
@@ -1027,14 +1115,14 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 					if (source != null && !array.Any((Cn115RaidDirectory.Member m) => m.Connection.QuestAdventure?.Raid != source) && run.Pvf.OzmaDirectMoveMatches(checked((int)questAdventure.CurrentRoom.Map.MapId), crossing, pvfLegacyRaidScene.Profile.Difficulty))
 					{
 						difficulty = pvfLegacyRaidScene.Profile.Difficulty;
-						goto IL_051e;
+						goto IL_0594;
 					}
 				}
 			}
 			throw new InvalidDataException("Ozma crossing differs from the owned map gate");
 		}
-		goto IL_051e;
-		IL_051e:
+		goto IL_0594;
+		IL_0594:
 		if (difficulty != pvfLegacyRaidScene.Profile.Difficulty)
 		{
 			throw new InvalidDataException("Legacy dungeon difficulty differs from PVF");
@@ -1102,32 +1190,28 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 							if (!returnAt.HasValue && frame.Length == 29)
 							{
 								RaidRun raidRun = OwnedRun(c, text);
-								PvfRaidKind kind = raidRun.Pvf.Kind;
-								bool flag = (uint)kind <= 1u;
-								if (!flag || raidRun.State != RaidRun.Status.Fighting || raidRun.Battles.GetValueOrDefault(raid.Party) != (int)questAdventure.Profile.Id)
+								if ((uint)raidRun.Pvf.Kind > 1u || raidRun.State != RaidRun.Status.Fighting || raidRun.Battles.GetValueOrDefault(raid.Party) != (int)questAdventure.Profile.Id)
 								{
 									return false;
 								}
 								byte[] array = Cn115PacketCipher.Transform(cn115KeyMaterial, 72, frame.Span.Slice(13), encrypt: false);
-								byte b = array[0];
-								flag = (uint)(b - 1) <= 1u;
-								if (!flag || array[1] != 2 || array[2] != 1)
+								if ((uint)(array[0] - 1) > 1u || array[1] != 2 || array[2] > 1)
 								{
 									return true;
 								}
 								try
 								{
 									Party(c, raidRun);
-									if (array[0] != 2)
-									{
-										await Retreat(c, raidRun, value, ct, navigation: true);
-									}
-									else
+									if (array[0] == 2)
 									{
 										await adventure.AcknowledgeLegionResult(c, 2, 2, ct);
 									}
+									else
+									{
+										await Retreat(c, raidRun, value, ct, navigation: true);
+									}
 								}
-								catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is IOException || ex is DbException) ? true : false)
+								catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is IOException || ex is DbException) ? 1 : 0) != 0)
 								{
 									log.Write(ProtocolLogLevel.Warn, "LEGACY-RAID", "C72 retreat retained: " + ex.Message, c.ConnectionId);
 								}
@@ -1158,6 +1242,7 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 				return new LegacyRaidRunStore.Transition(new byte[1] { 1 }, Array.Empty<SpecialDungeonEconomy>());
 			}) == null)
 			{
+				log.Write(ProtocolLogLevel.Warn, "LEGACY-RAID", "Retreat skipped due to revision conflict for run " + battle.RunId, c.ConnectionId);
 				return;
 			}
 		}
@@ -1179,14 +1264,22 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 			GameConnectionState crossingAck = room.CrossingAck;
 			if (crossingAck != null)
 			{
-				if (!(await TrySend(crossingAck, 1, 2062, BakalBattleCn115.CrossingAccepted(), ct)))
+				RaidBattle.Participant participant = b.Members.Single((RaidBattle.Participant participant2) => participant2.Connection == crossingAck);
+				RaidRun raidRun = runs.Find(new SpecialDungeonOwner(participant.Account, participant.Character), b.RunId, Clock.GetUtcNow());
+				byte[] crossingBodyR1140 = BakalBattleCn115.CrossingAccepted();
+				bool flag = raidRun == null;
+				if (!flag)
+				{
+					flag = !(await PublishLegacyWireR1140Async(raidRun, crossingAck, $"r1140:room-crossing:{b.Party}", 2062, crossingBodyR1140, () => TrySend(crossingAck, 1, 2062, crossingBodyR1140, ct)));
+				}
+				if (flag)
 				{
 					continue;
 				}
 				room.CrossingAck = null;
 			}
 			DateTimeOffset? returnAt;
-			foreach (RaidBattle.Participant p in b.Members.Where((RaidBattle.Participant participant) => !participant.Connection.Disconnected.IsCancellationRequested && participant.Connection.QuestAdventure == participant.State))
+			foreach (RaidBattle.Participant p in b.Members.Where((RaidBattle.Participant participant2) => !participant2.Connection.Disconnected.IsCancellationRequested && participant2.Connection.QuestAdventure == participant2.State))
 			{
 				try
 				{
@@ -1194,72 +1287,76 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 					returnAt = room.ReturnAt;
 					if (!returnAt.HasValue)
 					{
-						goto IL_052f;
+						goto IL_0618;
 					}
 					DateTimeOffset valueOrDefault = returnAt.GetValueOrDefault();
 					if (!(Clock.GetUtcNow() >= valueOrDefault))
 					{
-						goto IL_052f;
+						goto IL_0618;
 					}
 					RaidRun run = runs.Find(new SpecialDungeonOwner(p.Account, p.Character), b.RunId, Clock.GetUtcNow());
 					if (run == null)
 					{
-						goto IL_0371;
+						goto IL_074f;
 					}
 					if (!(await SeedPreyReturnWorld(run, p.Connection, ct)))
 					{
 						continue;
 					}
 					RestoreLegacyTown(run, p.Connection, p.Character);
-					goto IL_0371;
-					IL_05b0:
+					goto IL_074f;
+					IL_04f0:
 					byte? b2;
 					byte? difficultyOverride = b2;
-					if (!room.Direct)
-					{
-						await adventure.EnterLegacyRaidAsync(p, ct, difficultyOverride);
-					}
-					else
+					if (room.Direct)
 					{
 						await adventure.EnterRaidAsync(p, ct, difficultyOverride);
 					}
+					else
+					{
+						await adventure.EnterLegacyRaidAsync(p, ct, difficultyOverride);
+					}
 					continue;
-					IL_052f:
+					IL_0618:
 					if (!p.EntrySent)
 					{
-						RaidRun raidRun = runs.Find(new SpecialDungeonOwner(p.Account, p.Character), b.RunId, Clock.GetUtcNow());
-						if (raidRun != null)
+						RaidRun raidRun2 = runs.Find(new SpecialDungeonOwner(p.Account, p.Character), b.RunId, Clock.GetUtcNow());
+						if (raidRun2 != null)
 						{
-							PvfRaidCatalog pvf = raidRun.Pvf;
+							PvfRaidCatalog pvf = raidRun2.Pvf;
 							if (pvf != null && pvf.IsOzma)
 							{
-								b2 = checked((byte)raidRun.Chaos);
-								goto IL_05b0;
+								b2 = checked((byte)raidRun2.Chaos);
+								goto IL_04f0;
 							}
 						}
 						b2 = null;
-						goto IL_05b0;
+						goto IL_04f0;
 					}
 					if (!p.RoomSent)
 					{
 						await adventure.SendRaidRoomAsync(p, retry: true, ct);
 					}
 					continue;
-					IL_0371:
+					IL_074f:
 					if (room.NavigationRetreat)
 					{
-						await adventure.AcknowledgeLegionResult(p.Connection, 1, 2, ct);
+						await Cn110LegacyRaidNavigationAckDeliveryR105.PublishAsync((p.Character, p.Connection.ConnectionId, p.State.RoomGeneration), room.NavigationAcks, () => adventure.AcknowledgeLegionResult(p.Connection, 1, 2, ct));
 					}
 					await adventure.ReturnLegacyRaidAsync(p, room.AcknowledgeRetreat, ct);
-					RaidRun raidRun2 = runs.Find(new SpecialDungeonOwner(p.Account, p.Character), b.RunId, Clock.GetUtcNow());
-					if (raidRun2 != null)
+					RaidRun raidRun3 = runs.Find(new SpecialDungeonOwner(p.Account, p.Character), b.RunId, Clock.GetUtcNow());
+					if (raidRun3 != null)
 					{
-						await PublishOzmaSanity(raidRun2, p.Connection, ct, force: true);
+						await PublishOzmaSanity(raidRun3, p.Connection, ct, force: true);
 					}
 				}
 				catch (IOException ex)
 				{
 					log.Write(ProtocolLogLevel.Warn, "LEGACY-RAID", "Committed room retained: " + ex.Message, p.Connection.ConnectionId);
+				}
+				catch (OperationCanceledException ex2) when (Cn110LegacyRaidDeliveryR69.IsDisconnectedRecipient(ex2, p.Connection, ct))
+				{
+					log.Write(ProtocolLogLevel.Warn, "LEGACY-RAID", "Committed room retained: " + ex2.Message, p.Connection.ConnectionId);
 				}
 			}
 			returnAt = room.ReturnAt;
@@ -1268,7 +1365,7 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 				continue;
 			}
 			DateTimeOffset valueOrDefault2 = returnAt.GetValueOrDefault();
-			if (Clock.GetUtcNow() >= valueOrDefault2 && b.Members.All((RaidBattle.Participant participant) => participant.Connection.QuestAdventure != participant.State || participant.Connection.Disconnected.IsCancellationRequested))
+			if (Clock.GetUtcNow() >= valueOrDefault2 && b.Members.All((RaidBattle.Participant participant2) => participant2.Connection.QuestAdventure != participant2.State || participant2.Connection.Disconnected.IsCancellationRequested))
 			{
 				Room room2 = PrepareOzmaAreaReturn(room);
 				if (room2 != null)
@@ -1306,7 +1403,7 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 		{
 			return false;
 		}
-		byte[][] array = state.CurrentRoom.Map.Records.Where((byte[] row) => (!state.CurrentRoom.NonBlockingEntities.Contains(Actor(row)) || state.CurrentRoom.ClearSignalEntities.Contains(Actor(row))) && ((state.Profile.HuntMonster == 0) ? (row[13] == 3) : (Monster(row) == state.Profile.HuntMonster))).ToArray();
+		byte[][] array = state.CurrentRoom.Map.Records.Where((byte[] row) => (!state.CurrentRoom.NonBlockingEntities.Contains(Actor(row)) || state.CurrentRoom.ClearSignalEntities.Contains(Actor(row))) && ((state.Profile.HuntMonster != 0) ? (Monster(row) == state.Profile.HuntMonster) : (row[13] == 3))).ToArray();
 		if (array.Length != 0)
 		{
 			return array.All((byte[] row) => Actor(row) == pending || state.Dead.Contains(Actor(row)));
@@ -1336,77 +1433,84 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 						room.FiendDeaths.Add((state.Room, state.Layer, state.RoomGeneration, actor, valueOrDefault));
 					}
 				}
+				return;
 			}
-			else if ((run.Pvf.IsOzma & bossDeath) && (state.CurrentRoom.Map.MapId == state.Profile.ClearMap || run.Pvf.OzmaBossMap((int)state.CurrentRoom.Map.MapId)) && !run.Phase.BossCompletionReady((int)state.Profile.Id))
+			if ((run.Pvf.IsOzma & bossDeath) && (state.CurrentRoom.Map.MapId == state.Profile.ClearMap || run.Pvf.OzmaBossMap((int)state.CurrentRoom.Map.MapId)) && !run.Phase.BossCompletionReady((int)state.Profile.Id))
 			{
-				if (run.Phase.Rules.SharedBossDamage.ContainsKey((int)state.Profile.Id) && run.Phase.Symbol("ozma 2phase") == 1 && run.Phase.Symbol("ozma deathless buff") == 0)
+				if (run.Phase.Rules.SharedBossDamage.ContainsKey((int)state.Profile.Id))
 				{
 					room.OzmaBossDeaths.Add((c.ConnectionId, state.Room, state.Layer, state.RoomGeneration, actor));
 				}
+				return;
 			}
-			else
+			if (((run.Pvf.Kind == PvfRaidKind.Siroco) & bossDeath) && state.CurrentRoom.Map.MapId == state.Profile.ClearMap && !run.Phase.BossCompletionReady((int)state.Profile.Id))
 			{
-				if (((run.Pvf.Kind == PvfRaidKind.Siroco) & bossDeath) && state.CurrentRoom.Map.MapId == state.Profile.ClearMap && !run.Phase.BossCompletionReady((int)state.Profile.Id))
+				if (run.Phase.Rules.SharedBossDamage.ContainsKey((int)state.Profile.Id) || run.Phase.BossDefeatSymbol((int)state.Profile.Id) != null)
+				{
+					room.SirocoBossDeaths.Add((c.ConnectionId, state.Room, state.Layer, state.RoomGeneration, actor));
+				}
+				return;
+			}
+			RaidBattle battle = room.Battle;
+			if (!state.Dead.Contains(actor))
+			{
+				string text = $"kill:{GroundEncounter(state)}:{state.Room}:{state.Layer}:{actor}:{run.OzmaInner.GetValueOrDefault(c.Session.SelectedCharacterId.Value)?.Deadline.ToUnixTimeMilliseconds()}";
+				bool cleared = Defeated(state, actor);
+				bool completedPrey = false;
+				RaidRun.GroundDrop[] drops = RollGroundDeath(run, battle, state, record, text);
+				HashSet<long> participants = (from participant in battle.Members
+					where participant.State.Loaded && participant.Connection.QuestAdventure == participant.State && !participant.Connection.Disconnected.IsCancellationRequested
+					select participant.Character).ToHashSet();
+				if ((object)runs.Execute(new SpecialDungeonOwner(c.Session.AccountId.Value, c.Session.SelectedCharacterId.Value), battle.RunId, text, Encoding.UTF8.GetBytes(text), Clock.GetUtcNow(), (RaidRun next) =>
+				{
+					if (next.State != RaidRun.Status.Fighting || next.Battles.GetValueOrDefault(battle.Party) != state.Profile.Id)
+					{
+						throw new InvalidDataException("Legacy death belongs to an inactive battle");
+					}
+					next.AddGroundDrops(battle.Party, (int)state.Profile.Id, GroundEncounter(state), state.Room, state.Layer, actor, drops);
+					if (next.Pvf.IsOzma & bossDeath)
+					{
+						next.Phase.BossKilled((int)Monster(record));
+					}
+					if (cleared && !next.Pvf.OzmaArea((int)state.Profile.Id))
+					{
+						completedPrey = next.Complete(battle.Party, (int)state.Profile.Id, participants, Clock.GetUtcNow()) && next.Pvf.IsPrey;
+					}
+					next.SynchronizePhase(Clock.GetUtcNow());
+					return new LegacyRaidRunStore.Transition(new byte[1] { 1 }, Array.Empty<SpecialDungeonEconomy>());
+				}) == null)
 				{
 					return;
 				}
-				RaidBattle battle = room.Battle;
-				if (!state.Dead.Contains(actor))
+				if (completedPrey)
 				{
-					string text = $"kill:{GroundEncounter(state)}:{state.Room}:{state.Layer}:{actor}:{run.OzmaInner.GetValueOrDefault(c.Session.SelectedCharacterId.Value)?.Deadline.ToUnixTimeMilliseconds()}";
-					bool cleared = Defeated(state, actor);
-					bool completedPrey = false;
-					RaidRun.GroundDrop[] drops = RollGroundDeath(run, battle, state, record, text);
-					HashSet<long> participants = (from participant in battle.Members
-						where participant.State.Loaded && participant.Connection.QuestAdventure == participant.State && !participant.Connection.Disconnected.IsCancellationRequested
-						select participant.Character).ToHashSet();
-					if ((object)runs.Execute(new SpecialDungeonOwner(c.Session.AccountId.Value, c.Session.SelectedCharacterId.Value), battle.RunId, text, Encoding.UTF8.GetBytes(text), Clock.GetUtcNow(), (RaidRun next) =>
-					{
-						if (next.State != RaidRun.Status.Fighting || next.Battles.GetValueOrDefault(battle.Party) != state.Profile.Id)
-						{
-							throw new InvalidDataException("Legacy death belongs to an inactive battle");
-						}
-						next.AddGroundDrops(battle.Party, (int)state.Profile.Id, GroundEncounter(state), state.Room, state.Layer, actor, drops);
-						if (next.Pvf.IsOzma & bossDeath)
-						{
-							next.Phase.BossKilled((int)Monster(record));
-						}
-						if (cleared && !next.Pvf.OzmaArea((int)state.Profile.Id))
-						{
-							completedPrey = next.Complete(battle.Party, (int)state.Profile.Id, participants, Clock.GetUtcNow()) && next.Pvf.IsPrey;
-						}
-						next.SynchronizePhase(Clock.GetUtcNow());
-						return new LegacyRaidRunStore.Transition(new byte[1] { 1 }, Array.Empty<SpecialDungeonEconomy>());
-					}) == null)
-					{
-						return;
-					}
-					if (completedPrey)
-					{
-						QueuePreyNotice(run, battle, 4);
-					}
-					state.Dead.Add(actor);
-					pendingGround.Remove(text);
+					QueuePreyNotice(run, battle, 4);
 				}
-				latency.Mark("commit");
-				RaidRun current = OwnedRun(c, battle.RunId);
-				latency.Mark("read");
-				foreach (RaidBattle.Participant p in battle.Members.Where((RaidBattle.Participant participant) => participant.State.Room == state.Room && participant.State.Layer == state.Layer && participant.State.Loaded && participant.Connection.QuestAdventure == participant.State))
-				{
-					try
-					{
-						await SendGroundDeath(current, p, actor, ct);
-					}
-					catch (IOException ex)
-					{
-						log.Write(ProtocolLogLevel.Warn, "LEGACY-RAID", "Death acknowledgement retained: " + ex.Message, p.Connection.ConnectionId);
-					}
-				}
-				latency.Mark("ack");
-				ReconcileRooms(current);
-				await Publish(current, ct);
-				await RetryRooms(ct);
+				state.Dead.Add(actor);
+				pendingGround.Remove(text);
 			}
+			latency.Mark("commit");
+			RaidRun current = OwnedRun(c, battle.RunId);
+			latency.Mark("read");
+			foreach (RaidBattle.Participant p in battle.Members.Where((RaidBattle.Participant participant) => participant.State.Room == state.Room && participant.State.Layer == state.Layer && participant.State.Loaded && participant.Connection.QuestAdventure == participant.State))
+			{
+				try
+				{
+					await SendGroundDeath(current, p, actor, ct);
+				}
+				catch (IOException ex)
+				{
+					log.Write(ProtocolLogLevel.Warn, "LEGACY-RAID", "Death acknowledgement retained: " + ex.Message, p.Connection.ConnectionId);
+				}
+				catch (OperationCanceledException ex2) when (Cn110LegacyRaidDeliveryR69.IsDisconnectedRecipient(ex2, p.Connection, ct))
+				{
+					log.Write(ProtocolLogLevel.Warn, "LEGACY-RAID", "Death acknowledgement retained: " + ex2.Message, p.Connection.ConnectionId);
+				}
+			}
+			latency.Mark("ack");
+			ReconcileRooms(current);
+			await Publish(current, ct);
+			await RetryRooms(ct);
 		}
 	}
 
@@ -1421,19 +1525,13 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 		{
 			Party(c, run);
 		}
-		RaidBattle.Participant[] array = (room.Scene.IndividualMovement ? room.Battle.Members.Where((RaidBattle.Participant p) => p.Connection == c).ToArray() : room.Battle.Members.ToArray());
-		if (array.Any((RaidBattle.Participant p) =>
+		DungeonCharacterLife life = state.Life;
+		if ((object)life != null && life.Dead)
 		{
-			if (p.Connection.QuestAdventure == p.State && p.State.Loaded)
-			{
-				DungeonCharacterLife life = p.State.Life;
-				if (((object)life == null || !life.Dead) && p.State.Room == state.Room)
-				{
-					return p.State.Layer != state.Layer;
-				}
-			}
-			return true;
-		}))
+			return;
+		}
+		RaidBattle.Participant[] array = (room.Scene.IndividualMovement ? room.Battle.Members.Where((RaidBattle.Participant p) => p.Connection == c).ToArray() : room.Battle.Members.ToArray());
+		if (array.Any((RaidBattle.Participant p) => p.Connection.QuestAdventure != p.State || !p.State.Loaded || p.State.Room != state.Room || p.State.Layer != state.Layer))
 		{
 			return;
 		}
@@ -1491,28 +1589,28 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 			switch (num4)
 			{
 			case -1:
-				if (num5 != 0)
+				if (num5 == 0)
 				{
-					goto default;
+					tuple = (4, 1, 0);
+					break;
 				}
-				tuple = (4, 1, 0);
-				break;
+				goto default;
 			case 1:
-				if (num5 != 0)
+				if (num5 == 0)
 				{
-					goto default;
+					tuple = (1, 4, 1);
+					break;
 				}
-				tuple = (1, 4, 1);
-				break;
+				goto default;
 			case 0:
 				if (num5 != -1)
 				{
-					if (num5 != 1)
+					if (num5 == 1)
 					{
-						goto default;
+						tuple = (8, 2, 3);
+						break;
 					}
-					tuple = (8, 2, 3);
-					break;
+					goto default;
 				}
 				tuple = (2, 8, 2);
 				break;
@@ -1590,19 +1688,19 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 				if (Clock.GetUtcNow() >= valueOrDefault)
 				{
 					num = ((run.Phase.Symbol(symbol) == 0) ? 1 : 0);
-					goto IL_0228;
+					goto IL_022b;
 				}
 			}
 		}
 		num = 0;
-		goto IL_0228;
-		IL_0228:
+		goto IL_022b;
+		IL_022b:
 		bool soloGroggy = (byte)num != 0;
 		string key = $"symbol:{process}:{state.RunId}:{c.ConnectionId}:{sequence}";
 		if ((object)runs.Execute(new SpecialDungeonOwner(c.Session.AccountId.Value, actor), room.Battle.RunId, key, body, Clock.GetUtcNow(), checked((RaidRun next) =>
 		{
 			int dungeon = (int)state.Profile.Id;
-			bool num2;
+			bool flag;
 			if (!next.Pvf.IsOzma)
 			{
 				if (!next.Pvf.IsPrey)
@@ -1613,36 +1711,36 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 						{
 							if (!(symbol == next.Pvf.DamageSymbol(dungeon)) || change.Value < next.Phase.Symbol(symbol) || change.Value > 10000 || next.Pvf.IsOzma)
 							{
-								goto IL_0174;
+								goto IL_01b2;
 							}
-							num2 = next.Phase.ApplyBattleSymbol(symbol, change.Value);
+							flag = next.Phase.ApplyBattleSymbol(symbol, change.Value);
 						}
 						else
 						{
-							num2 = next.Phase.ApplyBattleSymbol(symbol, 1);
+							flag = next.Phase.ApplyBattleSymbol(symbol, 1);
 						}
 					}
 					else
 					{
-						num2 = next.Phase.ApplyBattleSymbol(symbol, 1);
+						flag = next.Phase.ApplyBattleSymbol(symbol, 1);
 					}
 				}
 				else
 				{
-					num2 = next.Phase.ReportPreyBoss(dungeon, room.Battle.Party, symbol, change.Value);
+					flag = next.Phase.ReportPreyBoss(dungeon, room.Battle.Party, symbol, change.Value);
 				}
 			}
 			else
 			{
-				num2 = next.ReportOzmaSymbol(actor, dungeon, (int)state.CurrentRoom.Map.MapId, symbol, change.Value, boss);
+				flag = next.ReportOzmaSymbol(actor, dungeon, (int)state.CurrentRoom.Map.MapId, symbol, change.Value, boss);
 			}
-			if (num2)
+			if (flag)
 			{
 				next.SynchronizePhase(Clock.GetUtcNow());
 				return new LegacyRaidRunStore.Transition(new byte[1] { 1 }, Array.Empty<SpecialDungeonEconomy>());
 			}
-			goto IL_0174;
-			IL_0174:
+			goto IL_01b2;
+			IL_01b2:
 			throw new InvalidDataException("Legacy symbol is not an owned boss report");
 		})) != null)
 		{
@@ -1656,9 +1754,15 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 
 	private void ReconcileRooms(RaidRun run)
 	{
-		foreach (Room item in from p in rooms
-			where p.Key.Run == run.Id.ToString("N")
-			select p.Value)
+		foreach (Room item in rooms.Where((KeyValuePair<(string Run, byte Party), Room> p) =>
+		{
+			KeyValuePair<(string, byte), Room> keyValuePair = p;
+			return keyValuePair.Key.Item1 == run.Id.ToString("N");
+		}).Select((KeyValuePair<(string Run, byte Party), Room> p) =>
+		{
+			KeyValuePair<(string, byte), Room> keyValuePair = p;
+			return keyValuePair.Value;
+		}))
 		{
 			DateTimeOffset? returnAt = item.ReturnAt;
 			if (returnAt.HasValue)
@@ -1687,9 +1791,15 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 		{
 			return;
 		}
-		foreach (Room item in from p in rooms
-			where p.Key.Run == run.Id.ToString("N")
-			select p.Value)
+		foreach (Room item in rooms.Where((KeyValuePair<(string Run, byte Party), Room> p) =>
+		{
+			KeyValuePair<(string, byte), Room> keyValuePair = p;
+			return keyValuePair.Key.Item1 == run.Id.ToString("N");
+		}).Select((KeyValuePair<(string Run, byte Party), Room> p) =>
+		{
+			KeyValuePair<(string, byte), Room> keyValuePair = p;
+			return keyValuePair.Value;
+		}))
 		{
 			RaidBattle battle = item.Battle;
 			int num = checked((int)battle.Profile.Id);
@@ -1718,10 +1828,9 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 
 	private static bool Current(Cn115RaidDirectory.Member m)
 	{
-		GameConnectionState connection = m.Connection;
-		if (connection != null && !connection.Disconnected.IsCancellationRequested && connection.Session.State == SessionState.CharacterSelected && connection.Session.AccountId == m.Account && connection.Session.SelectedCharacterId == m.Character)
+		if (m.Current)
 		{
-			byte[] cn115KeyMaterial = connection.Cn115KeyMaterial;
+			byte[] cn115KeyMaterial = m.Connection.Cn115KeyMaterial;
 			if (cn115KeyMaterial != null)
 			{
 				return cn115KeyMaterial.Length == 334;
@@ -1764,6 +1873,8 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 			RaidCommandCn115.StartRequest startRequest = null;
 			switch (opcode)
 			{
+			default:
+				return;
 			case 658:
 				RaidCommandCn115.ParseLegacyStart(array);
 				break;
@@ -1774,8 +1885,6 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 					throw new InvalidDataException("Unmapped legacy vote action");
 				}
 				break;
-			default:
-				return;
 			}
 			Cn115RaidDirectory.Snapshot snapshot = raids.Find(c);
 			(long, long, ushort, ushort) key = (c.ConnectionId, character, opcode, BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11)));
@@ -1785,18 +1894,19 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 				{
 					throw new InvalidDataException("Legacy start replay differs");
 				}
-				await TrySend(c, 1, opcode, new byte[1] { 1 }, ct);
+				byte[] replayAckBodyR1640 = new byte[1] { 1 };
+				await PublishLegacyCommittedWireR1640Async(snapshot.Key, c, $"r1640:start-replay:{opcode}", opcode, replayAckBodyR1640, () => TrySend(c, 1, opcode, replayAckBodyR1640, ct));
 				await ReconcileAsync(c, ct);
 				return;
 			}
-			string id = snapshot.RunId;
-			if (id != null)
+			string runId = snapshot.RunId;
+			if (runId != null)
 			{
 				if (opcode != 658)
 				{
 					throw new InvalidDataException("An admitted legacy raid cannot restart a vote");
 				}
-				SpecialDungeonOwner owner = new SpecialDungeonOwner(account, character);
+				SpecialDungeonOwner actor = new SpecialDungeonOwner(account, character);
 				string key2 = $"continue:{process}:{c.ConnectionId}:{key.Item4}";
 				LegacyRaidRunStore legacyRaidRunStore = runs;
 				byte[] bytes = BitConverter.GetBytes(opcode);
@@ -1808,8 +1918,8 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 				num += readOnlySpan.Length;
 				ReadOnlySpan<byte> readOnlySpan2 = new ReadOnlySpan<byte>(array2);
 				readOnlySpan2.CopyTo(new Span<byte>(array3).Slice(num, readOnlySpan2.Length));
-				_ = num + readOnlySpan2.Length;
-				if ((object)legacyRaidRunStore.Execute(owner, id, key2, array3, Clock.GetUtcNow(), (RaidRun run) =>
+				_ = readOnlySpan2.Length;
+				if ((object)legacyRaidRunStore.Execute(actor, runId, key2, array3, Clock.GetUtcNow(), (RaidRun run) =>
 				{
 					RaidRun.Member member2 = run.Find(character);
 					if ((object)member2 == null || member2.Expired || member2.DisconnectedAt.HasValue || member2.Connection != c.ConnectionId || !run.Continue(character, Clock.GetUtcNow()))
@@ -1822,8 +1932,10 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 					throw new InvalidDataException("Legacy continuation conflicted");
 				}
 				receipts.Add(key, new Receipt(snapshot.Key, array));
-				await TrySend(c, 1, opcode, new byte[1] { 1 }, ct);
-				await Publish(runs.Find(owner, id, Clock.GetUtcNow()), ct);
+				RaidRun continuedRunR1100 = runs.Find(actor, runId, Clock.GetUtcNow());
+				byte[] continuationBodyR1100 = new byte[1] { 1 };
+				await PublishLegacyWireR1100Async(continuedRunR1100, c, $"r1100:continuation:{key.Item4}", opcode, continuationBodyR1100, () => TrySend(c, 1, opcode, continuationBodyR1100, ct));
+				await Publish(continuedRunR1100, ct);
 				return;
 			}
 			bool isFiendWar = catalogs[snapshot.Options.Raid].IsFiendWar;
@@ -1860,7 +1972,7 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 			await TrySend(c, 1, opcode, new byte[1] { 1 }, ct);
 			Schedule();
 		}
-		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? true : false)
+		catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? 1 : 0) != 0)
 		{
 			log.Write(ProtocolLogLevel.Warn, "LEGACY-RAID", $"C{opcode} rejected: {ex.Message}", c.ConnectionId);
 		}
@@ -1869,7 +1981,8 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 	private async Task ProcessPending(CancellationToken ct)
 	{
 		Pending[] array = pending.Values.ToArray();
-		foreach (Pending start in array)
+		Pending[] array2 = array;
+		foreach (Pending start in array2)
 		{
 			if (start.Committed)
 			{
@@ -1899,7 +2012,7 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 			RaidStartVote vote2 = start.Vote;
 			if (vote2 != null)
 			{
-				byte[] body = RaidVoteCn115.EncodeStart(vote2.Members.Select((RaidStartVote.Member member) => new RaidVoteCn115.Member(checked((ushort)member.Character), vote2.Ballots.TryGetValue(member.Character, out var value2) ? (value2 ? RaidVoteCn115.Ballot.Agree : RaidVoteCn115.Ballot.Reject) : RaidVoteCn115.Ballot.Waiting)).ToArray(), vote2.State != RaidStartVote.VoteState.Pending, vote2.Mode, 0);
+				byte[] body = RaidVoteCn115.EncodeStart(vote2.Members.Select((RaidStartVote.Member member3) => new RaidVoteCn115.Member(checked((ushort)member3.Character), vote2.Ballots.TryGetValue(member3.Character, out var value2) ? (value2 ? RaidVoteCn115.Ballot.Agree : RaidVoteCn115.Ballot.Reject) : RaidVoteCn115.Ballot.Waiting)).ToArray(), vote2.State != RaidStartVote.VoteState.Pending, vote2.Mode, 0);
 				foreach (Cn115RaidDirectory.Member item in start.Roster.Members.Where(Current))
 				{
 					GameConnectionState c = item.Connection;
@@ -1911,7 +2024,12 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 						}
 						start.Opened.Add(c.ConnectionId);
 					}
-					if ((!start.Votes.TryGetValue(c.ConnectionId, out byte[] value) || !((ReadOnlySpan<byte>)value.AsSpan()).SequenceEqual((ReadOnlySpan<byte>)body)) && await TrySend(c, 0, 2344, body, ct))
+					bool flag = !start.Votes.TryGetValue(c.ConnectionId, out byte[] value) || !((ReadOnlySpan<byte>)value.AsSpan()).SequenceEqual((ReadOnlySpan<byte>)body);
+					if (flag)
+					{
+						flag = await TrySend(c, 0, 2344, body, ct);
+					}
+					if (flag)
 					{
 						start.Votes[c.ConnectionId] = body;
 					}
@@ -1920,12 +2038,26 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 			if (start.Cancelled)
 			{
 				raids.SetLegacyPreparing(start.Roster.Key, start.Roster.Revision, preparing: false);
+				HashSet<long> connectedIds = (from member3 in start.Roster.Members.Where(Current)
+					select member3.Connection.ConnectionId).ToHashSet();
+				start.PreparingState.RemoveWhere((long cid) => !connectedIds.Contains(cid));
+				ushort cancelOp = (ushort)(start.Candidate.Pvf.IsFiendWar ? 1511u : 574u);
+				byte[] body = (start.Candidate.Pvf.IsFiendWar ? FiendWarCn115.EncodeState(0, 0, success: false) : RaidCommandCn115.EncodeState(0, -1));
 				foreach (Cn115RaidDirectory.Member m in start.Roster.Members.Where(Current))
 				{
-					if (start.PreparingState.Remove(m.Connection.ConnectionId) && !(await TrySend(m.Connection, 0, 574, RaidCommandCn115.EncodeState(0, -1), ct)))
+					bool flag = start.PreparingState.Remove(m.Connection.ConnectionId);
+					if (flag)
+					{
+						flag = !(await TrySend(m.Connection, 0, cancelOp, body, ct));
+					}
+					if (flag)
 					{
 						start.PreparingState.Add(m.Connection.ConnectionId);
 					}
+				}
+				if (start.PreparingState.Count == 0 && pending.GetValueOrDefault(start.Roster.Key) == start)
+				{
+					pending.Remove(start.Roster.Key);
 				}
 				continue;
 			}
@@ -1943,14 +2075,19 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 			{
 				continue;
 			}
-			if (preyTravel != null && start.Candidate.Pvf.IsPrey && (object)current != null && current.Members.All((Cn115RaidDirectory.Member member) => Current(member) && start.ShipReady.GetValueOrDefault(member.Character) == member.Connection.ConnectionId && member.Connection.QuestTownId == preyTravel.Town && member.Connection.QuestTownArea == preyTravel.Waiting))
+			if (preyTravel != null && start.Candidate.Pvf.IsPrey && (object)current != null && current.Members.All((Cn115RaidDirectory.Member member3) => Current(member3) && start.ShipReady.GetValueOrDefault(member3.Character) == member3.Connection.ConnectionId && member3.Connection.QuestTownId == preyTravel.Town && member3.Connection.QuestTownArea == preyTravel.Waiting))
 			{
 				start.Candidate.CompletePreyPreparation(now);
 			}
 			foreach (Cn115RaidDirectory.Member item2 in start.Roster.Members.Where(Current))
 			{
 				GameConnectionState c = item2.Connection;
-				if (!start.Countdown.Contains(c.ConnectionId) && await TrySend(c, 0, (ushort)(start.Candidate.Pvf.IsFiendWar ? 1511 : 574), start.Candidate.Pvf.IsFiendWar ? FiendWarCn115.EncodeState(1, 0, success: false) : RaidCommandCn115.EncodeState(1, -1), ct))
+				bool flag = !start.Countdown.Contains(c.ConnectionId);
+				if (flag)
+				{
+					flag = await TrySend(c, 0, (ushort)(start.Candidate.Pvf.IsFiendWar ? 1511u : 574u), start.Candidate.Pvf.IsFiendWar ? FiendWarCn115.EncodeState(1, 0, success: false) : RaidCommandCn115.EncodeState(1, -1), ct);
+				}
+				if (flag)
 				{
 					start.PreparingState.Add(c.ConnectionId);
 					if (await TrySend(c, 0, 581, Array.Empty<byte>(), ct))
@@ -1966,18 +2103,40 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 			RaidRun raidRun = null;
 			try
 			{
-				GameConnectionState connection = start.Roster.Members.Single((Cn115RaidDirectory.Member member) => member.Character == start.Roster.Leader).Connection;
-				RaidRun raidRun2 = admission.Commit(connection, start.Roster, start.Candidate, now);
-				start.Committed = true;
-				active[raidRun2.Id.ToString("N")] = new SpecialDungeonOwner(connection.Session.AccountId.Value, start.Roster.Leader);
-				pending.Remove(start.Roster.Key);
-				raidRun = raidRun2;
+				Cn115RaidDirectory.Member member = start.Roster.Members.SingleOrDefault((Cn115RaidDirectory.Member member3) => member3.Character == start.Roster.Leader);
+				GameConnectionState gameConnectionState = member?.Connection;
+				if ((object)member != null && Current(member) && gameConnectionState != null)
+				{
+					long? accountId = gameConnectionState.Session.AccountId;
+					if (accountId.HasValue)
+					{
+						long valueOrDefault = accountId.GetValueOrDefault();
+						RaidRun raidRun2 = admission.Commit(gameConnectionState, start.Roster, start.Candidate, now);
+						start.Committed = true;
+						active[raidRun2.Id.ToString("N")] = new SpecialDungeonOwner(valueOrDefault, start.Roster.Leader);
+						pending.Remove(start.Roster.Key);
+						raidRun = raidRun2;
+						goto IL_0e9c;
+					}
+				}
+				start.Cancelled = true;
 			}
-			catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? true : false)
+			catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? 1 : 0) != 0)
 			{
 				start.Cancelled = true;
 				log.Write(ProtocolLogLevel.Warn, "LEGACY-RAID", "Unpaid admission cancelled: " + ex.Message);
+				if (ex.Message == "Another special run owns this character")
+				{
+					Cn115RaidDirectory.Member member2 = start.Roster.Members.FirstOrDefault((Cn115RaidDirectory.Member member3) => member3.Character == start.Roster.Leader && Current(member3));
+					if ((object)member2 != null)
+					{
+						await TrySend(member2.Connection, 0, 488, Cn110RaidWave3.Notice("攻坚战未开启：有队员仍在其他副本中。请先结束原副本，团本进度可用 #raid status 查看。"), ct);
+					}
+				}
+				goto IL_0e9c;
 			}
+			continue;
+			IL_0e9c:
 			if (raidRun != null)
 			{
 				await Publish(raidRun, ct);
@@ -2001,7 +2160,7 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 
 	private void Schedule()
 	{
-		if (OperationGate != null && !stopping.IsCancellationRequested && (pending.Count != 0 || active.Count != 0) && loop == null)
+		if (OperationGate != null && !stopping.IsCancellationRequested && (pending.Count != 0 || active.Count != 0 || recruitmentDepartures.Count != 0) && loop == null)
 		{
 			loop = Tick();
 		}
@@ -2010,37 +2169,57 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 	private async Task Tick()
 	{
 		using PeriodicTimer timer = new PeriodicTimer(TimeSpan.FromSeconds(1L), Clock);
-		_ = 2;
 		try
 		{
 			while (await timer.WaitForNextTickAsync(stopping.Token))
 			{
-				await OperationGate.WaitAsync(stopping.Token);
 				try
 				{
-					await AdvanceAsync(stopping.Token);
+					SemaphoreSlim? gate = OperationGate;
+					if (gate == null)
+					{
+						continue;
+					}
+					await gate.WaitAsync(stopping.Token);
+					try
+					{
+						await AdvanceAsync(stopping.Token);
+					}
+					finally
+					{
+						gate.Release();
+					}
 				}
-				catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is IOException || ex is OverflowException || ex is DbException) ? true : false)
+				catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+				{
+					break;
+				}
+				catch (Exception ex)
 				{
 					log.Write(ProtocolLogLevel.Warn, "LEGACY-RAID", "Scheduler retained state: " + ex.Message);
-				}
-				finally
-				{
-					OperationGate.Release();
 				}
 			}
 		}
 		catch (OperationCanceledException) when (stopping.IsCancellationRequested)
 		{
 		}
+		catch (Exception ex)
+		{
+			log.Write(ProtocolLogLevel.Warn, "LEGACY-RAID", "Scheduler loop stopped unexpectedly: " + ex.Message);
+		}
+		finally
+		{
+			loop = null;
+		}
 	}
 
 	public async ValueTask DisposeAsync()
 	{
 		await stopping.CancelAsync();
-		if (loop != null)
+		Task? running = loop;
+		if (running != null)
 		{
-			await loop;
+			await running;
 		}
 		stopping.Dispose();
 	}
@@ -2079,7 +2258,7 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 				throw new InvalidDataException("Previous raid departure conflicted");
 			}
 			RaidRun raidRun = SaveDepartures(runs.Find(owner, runId, Clock.GetUtcNow()));
-			RaidRun.Departure? valueOrDefault2 = raidRun.Departures.GetValueOrDefault(owner.Character);
+			RaidRun.Departure valueOrDefault2 = raidRun.Departures.GetValueOrDefault(owner.Character);
 			if ((object)valueOrDefault2 == null || !valueOrDefault2.Saved)
 			{
 				throw new InvalidDataException("Previous raid departure location is pending");
@@ -2102,39 +2281,43 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 			{
 				long character = accountId.GetValueOrDefault();
 				byte[] cn115KeyMaterial = c.Cn115KeyMaterial;
-				if (cn115KeyMaterial != null && cn115KeyMaterial.Length == 334 && frame.Length == opcode switch
+				bool flag = cn115KeyMaterial != null && cn115KeyMaterial.Length == 334;
+				if (flag)
 				{
-					36 => 45,
-					72 => 29,
-					_ => 21,
-				})
+					int length = frame.Length;
+					flag = length == opcode switch
+					{
+						36 => 45,
+						72 => 29,
+						_ => 21,
+					};
+				}
+				if (flag)
 				{
 					(long, long, ushort, ushort) key = (c.ConnectionId, character, opcode, BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11)));
-					bool flag = departures.TryGetValue(key, out LeaveDelivery pending);
-					if (!flag && (!Owns(c) || raids.Find(c)?.RunId == null))
+					bool flag2 = departures.TryGetValue(key, out LeaveDelivery pending);
+					if (!flag2 && (!Owns(c) || raids.Find(c)?.RunId == null))
 					{
 						return false;
 					}
 					try
 					{
 						byte[] array = Cn115PacketCipher.Transform(cn115KeyMaterial, opcode, frame.Span.Slice(13), encrypt: false);
-						bool flag2 = opcode == 657 && RaidCommandCn115.ParseLeave(array) != character;
-						if (!flag2)
+						bool flag3 = opcode == 657 && RaidCommandCn115.ParseLeave(array) != character;
+						if (!flag3)
 						{
-							bool flag3 = opcode == 72;
-							if (flag3)
+							bool flag4 = opcode == 72;
+							if (flag4)
 							{
-								byte b = array[0];
-								bool flag4 = (uint)(b - 1) <= 1u;
-								flag3 = !flag4 || array[1] != 2 || array[2] != 1;
+								flag4 = (uint)(array[0] - 1) > 1u || array[1] != 2 || array[2] > 1;
 							}
-							flag2 = flag3;
+							flag3 = flag4;
 						}
-						if (flag2 || (opcode != 657 && c.QuestAdventure != null) || c.PendingReturnTownCharacterId.HasValue || c.Disconnected.IsCancellationRequested || adventure == null || exitPosition == null)
+						if (flag3 || (opcode != 657 && c.QuestAdventure != null) || c.PendingReturnTownCharacterId.HasValue || c.Disconnected.IsCancellationRequested || adventure == null || exitPosition == null)
 						{
 							return true;
 						}
-						if (flag)
+						if (flag2)
 						{
 							if (!((ReadOnlySpan<byte>)pending.Identity.AsSpan()).SequenceEqual((ReadOnlySpan<byte>)array))
 							{
@@ -2152,43 +2335,38 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 							string runId = raids.Find(c).RunId;
 							RaidRun raidRun = OwnedRun(c, runId);
 							ResultDelivery resultDelivery = ResultFor(raidRun, c);
-							flag2 = opcode != 657;
-							if (flag2)
+							flag3 = opcode != 657;
+							if (flag3)
 							{
 								ushort num = opcode;
-								bool flag3 = ((num == 36 || num == 72) ? true : false);
-								bool flag4 = flag3;
-								if (flag4)
+								bool flag5 = ((num == 36 || num == 72) ? true : false);
+								if (flag5)
 								{
 									PvfRaidKind kind = raidRun.Pvf.Kind;
-									bool flag5 = (((uint)kind <= 1u || kind == PvfRaidKind.FiendWar) ? true : false);
-									flag4 = flag5;
+									flag5 = (((uint)kind <= 1u || kind == PvfRaidKind.FiendWar) ? true : false);
 								}
-								flag2 = !flag4;
+								flag3 = !flag5;
 							}
-							if (flag2 && (!raidRun.Pvf.IsPrey || opcode != 36))
+							if (flag3 && (!raidRun.Pvf.IsPrey || opcode != 36))
 							{
 								return false;
 							}
-							flag2 = opcode == 36;
-							if (flag2)
+							flag3 = opcode == 36;
+							if (flag3)
 							{
-								PvfRaidKind kind = raidRun.Pvf.Kind;
-								bool flag4 = (uint)kind <= 1u;
-								flag2 = flag4;
+								flag3 = (uint)raidRun.Pvf.Kind <= 1u;
 							}
-							if (flag2 && !resultDelivery.Waiting)
+							if (flag3 && !resultDelivery.Waiting)
 							{
 								return true;
 							}
-							flag2 = opcode == 657;
-							if (flag2)
+							flag3 = opcode == 657;
+							if (flag3)
 							{
 								RaidRun.Status state = raidRun.State;
-								bool flag4 = (((uint)(state - 1) <= 1u || state == RaidRun.Status.Intermission) ? true : false);
-								flag2 = flag4;
+								flag3 = (((uint)(state - 1) <= 1u || state == RaidRun.Status.Intermission) ? true : false);
 							}
-							bool withdrawal = flag2;
+							bool withdrawal = flag3;
 							if (!withdrawal && raidRun.Pvf.IsPrey && raidRun.State != RaidRun.Status.Failed && !resultDelivery.Waiting)
 							{
 								return true;
@@ -2202,14 +2380,12 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 							byte direction = 0;
 							if (opcode == 36)
 							{
-								flag2 = !Cn115TownMovementRequests.TryParseSetUserArea(array, out var request) || request.TownId != position.TownId;
-								if (!flag2)
+								flag3 = !Cn115TownMovementRequests.TryParseSetUserArea(array, out var request) || request.TownId != position.TownId;
+								if (!flag3)
 								{
-									uint areaId = request.AreaId;
-									bool flag4 = areaId <= 1;
-									flag2 = !flag4;
+									flag3 = request.AreaId > 1;
 								}
-								if (flag2 || !adventure.CanMoveLegacyTown(c, request))
+								if (flag3 || !adventure.CanMoveLegacyTown(c, request))
 								{
 									return true;
 								}
@@ -2250,7 +2426,7 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 							await Publish(runs.Find(value, pending.Run, Clock.GetUtcNow()), ct);
 						}
 					}
-					catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? true : false)
+					catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? 1 : 0) != 0)
 					{
 						log.Write(ProtocolLogLevel.Warn, "LEGACY-RAID", "C657 rejected: " + ex.Message, c.ConnectionId);
 					}
@@ -2324,17 +2500,21 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 				{
 					continue;
 				}
-				RaidRun? raidRun = runs.Find(pending.Owner, pending.Run, Clock.GetUtcNow());
-				if (raidRun == null || raidRun.Departures.GetValueOrDefault(pending.Owner.Character)?.Saved != true)
+				RaidRun raidRun = runs.Find(pending.Owner, pending.Run, Clock.GetUtcNow());
+				if (raidRun == null)
 				{
 					continue;
 				}
-				bool flag = !(await TrySend(c, 0, 9, PartyCn115.EncodeDisband((ushort)pending.Key, c.Cn115ServerNo, c.Cn115ChannelNo), ct));
-				if (!flag)
+				RaidRun.Departure? valueOrDefault = raidRun.Departures.GetValueOrDefault(pending.Owner.Character);
+				if ((object)valueOrDefault == null || !valueOrDefault.Saved)
 				{
-					flag = !(await TrySend(c, 0, 578, RaidCommandCn115.Remove(pending.Key), ct));
+					continue;
 				}
-				if (flag)
+				byte[] departureDisbandBodyR720 = PartyCn115.EncodeDisband((ushort)pending.Key, c.Cn115ServerNo, c.Cn115ChannelNo);
+				byte[] departureRemoveBodyR720 = RaidCommandCn115.Remove(pending.Key);
+				Cn110LegacyRaidDepartureNetworkR107.Result result = await Cn110LegacyRaidDepartureNetworkR107.PublishAsync(pending.NetworkStage, () => PublishLegacyWireR720Async(raidRun, c, "r720:departure-disband", 9, departureDisbandBodyR720, () => TrySend(c, 0, 9, departureDisbandBodyR720, ct)), () => PublishLegacyWireR720Async(raidRun, c, "r720:departure-remove", 578, departureRemoveBodyR720, () => TrySend(c, 0, 578, departureRemoveBodyR720, ct)));
+				pending.NetworkStage = result.Stage;
+				if (!result.Complete)
 				{
 					continue;
 				}
@@ -2346,15 +2526,16 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 					if (pending.Opcode == 72)
 					{
 						await adventure.AcknowledgeLegionResult(c, 1, 2, ct);
-						pending.Delivered = true;
+						pending.Delivered = ConfirmLegacyDepartureR168(raidRun, pending.Owner, c.ConnectionId);
 						continue;
 					}
-					flag = pending.Opcode == 36;
+					bool flag = pending.Opcode == 36;
 					if (!flag)
 					{
-						flag = await TrySend(c, 1, 657, RaidCommandCn115.LeaveResponse(0), ct);
+						byte[] departureResponseBodyR720 = RaidCommandCn115.LeaveResponse(0);
+						flag = await PublishLegacyWireR720Async(raidRun, c, "r720:departure-response", 657, departureResponseBodyR720, () => TrySend(c, 1, 657, departureResponseBodyR720, ct));
 					}
-					if (flag)
+					if (flag && ConfirmLegacyDepartureR168(raidRun, pending.Owner, c.ConnectionId))
 					{
 						pending.Delivered = true;
 					}
@@ -2362,6 +2543,10 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 				catch (IOException ex)
 				{
 					log.Write(ProtocolLogLevel.Warn, "LEGACY-RAID", "Result departure retained: " + ex.Message, c.ConnectionId);
+				}
+				catch (OperationCanceledException ex2) when (Cn110LegacyRaidDeliveryR69.IsDisconnectedRecipient(ex2, c, ct))
+				{
+					log.Write(ProtocolLogLevel.Warn, "LEGACY-RAID", "Result departure retained: " + ex2.Message, c.ConnectionId);
 				}
 			}
 		}
@@ -2374,7 +2559,19 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 			RaidRun.Departure valueOrDefault = run.Departures.GetValueOrDefault(m.Character);
 			return (object)valueOrDefault != null && valueOrDefault.Withdrawn && valueOrDefault.Saved;
 		});
-		if ((!flag && run.State != RaidRun.Status.Succeeded) || (!flag && run.Pvf.HasAuction(run.Rules.Mode, run.Chaos)) || !run.Members.All((RaidRun.Member m) => m.Expired || (run.Departures.GetValueOrDefault(m.Character)?.Saved ?? false)))
+		if ((!flag && run.State != RaidRun.Status.Succeeded) || (!flag && run.Pvf.HasAuction(run.Rules.Mode, run.Chaos)) || !run.Members.All((RaidRun.Member m) =>
+		{
+			if (!m.Expired)
+			{
+				RaidRun.Departure? valueOrDefault = run.Departures.GetValueOrDefault(m.Character);
+				if ((object)valueOrDefault != null && valueOrDefault.Saved && run.ResultDeliveredR370(m.Character, auction: false))
+				{
+					return run.DepartureDeliveredR370(m.Character);
+				}
+				return false;
+			}
+			return true;
+		}))
 		{
 			return Task.CompletedTask;
 		}
@@ -2392,6 +2589,7 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 		{
 			raids.ReturnToRecruitment(runs.Find(actor, id, Clock.GetUtcNow()));
 			active.Remove(id);
+			CompleteLegacyRecoveryR168(id);
 			(string, long, int, DateTimeOffset?)[] array = results.Keys.Where(((string Run, long Connection, int Phase, DateTimeOffset? Started) k) => k.Run == id).ToArray();
 			foreach ((string, long, int, DateTimeOffset?) key in array)
 			{
@@ -2443,15 +2641,22 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 		}
 		string id = run.Id.ToString("N");
 		RaidRun.Member member = run.Members.First();
-		Room[] array = (from p in rooms
-			where p.Key.Run == id
-			select p.Value).ToArray();
-		foreach (Room room in array)
+		Room[] array = rooms.Where((KeyValuePair<(string Run, byte Party), Room> p) =>
 		{
-			(int Room, int Layer, int Generation, ushort Actor, long Groggy)[] array2 = room.FiendDeaths.ToArray();
-			for (int num2 = 0; num2 < array2.Length; num2++)
+			KeyValuePair<(string, byte), Room> keyValuePair = p;
+			return keyValuePair.Key.Item1 == id;
+		}).Select((KeyValuePair<(string Run, byte Party), Room> p) =>
+		{
+			KeyValuePair<(string, byte), Room> keyValuePair = p;
+			return keyValuePair.Value;
+		}).ToArray();
+		Room[] array2 = array;
+		foreach (Room room in array2)
+		{
+			(int Room, int Layer, int Generation, ushort Actor, long Groggy)[] array3 = room.FiendDeaths.ToArray();
+			for (int num2 = 0; num2 < array3.Length; num2++)
 			{
-				(int Room, int Layer, int Generation, ushort Actor, long Groggy) death = array2[num2];
+				(int Room, int Layer, int Generation, ushort Actor, long Groggy) death = array3[num2];
 				RaidRun raidRun = run;
 				int num3 = checked((int)room.Battle.Profile.Id);
 				if (raidRun.State != RaidRun.Status.Fighting || raidRun.Phase.FiendWarGroggyStarted != death.Groggy || !raidRun.Phase.FiendWarBossInDamagePhase(num3) || raidRun.Battles.GetValueOrDefault(room.Battle.Party) != num3)
@@ -2502,9 +2707,7 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 							return true;
 						}
 						byte[] body = Cn115PacketCipher.Transform(cn115KeyMaterial, 72, frame.Span.Slice(13), encrypt: false);
-						byte b = body[0];
-						bool flag = (uint)(b - 1) <= 1u;
-						if (!flag || body[1] != 2 || body[2] != 1)
+						if ((uint)(body[0] - 1) > 1u || body[1] != 2 || body[2] > 1)
 						{
 							return true;
 						}
@@ -2530,11 +2733,14 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 						{
 							RestoreFiendWarTown(run, c, owner.Character);
 							await Cn115TownQuestRefresh.RestoreUserStateAsync(c, owner.Character, ct);
-							await adventure.MoveLegacyTownAsync(c, new Cn115TownAreaRequest(c.QuestTownId.Value, c.QuestTownArea, c.QuestTownX, c.QuestTownY, 0, Array.Empty<byte>()), ct);
+							if (c.QuestTownId.HasValue)
+							{
+								await adventure.MoveLegacyTownAsync(c, new Cn115TownAreaRequest(c.QuestTownId.Value, c.QuestTownArea, c.QuestTownX, c.QuestTownY, 0, Array.Empty<byte>()), ct);
+							}
 						}
 						return true;
 					}
-					catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is IOException || ex is DbException) ? true : false)
+					catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is IOException || ex is DbException) ? 1 : 0) != 0)
 					{
 						log.Write(ProtocolLogLevel.Warn, "LEGACY-RAID", "Fiend C72 return retained: " + ex.Message, c.ConnectionId);
 						return true;
@@ -2567,7 +2773,8 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 				{
 					if (value2.Raid == snapshot.Key && ((ReadOnlySpan<byte>)value2.Body.AsSpan()).SequenceEqual((ReadOnlySpan<byte>)body))
 					{
-						await TrySend(c, 1, 1562, new byte[1] { 1 }, ct);
+						byte[] replaySignalAckBodyR1640 = new byte[1] { 1 };
+						await PublishLegacyCommittedWireR1640Async(snapshot.Key, c, "r1640:fiend-signal-replay", 1562, replaySignalAckBodyR1640, () => TrySend(c, 1, 1562, replaySignalAckBodyR1640, ct));
 					}
 					return true;
 				}
@@ -2580,9 +2787,11 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 				receipts.Add(key, new Receipt(snapshot.Key, body));
 				foreach (Cn115RaidDirectory.Member item in snapshot.Members.Where(Current))
 				{
-					await TrySend(item.Connection, 0, 1542, new byte[1] { body[0] }, ct);
+					byte[] signalBodyR1640 = new byte[1] { body[0] };
+					await PublishLegacyCommittedWireR1640Async(snapshot.Key, item.Connection, $"r1640:fiend-signal:{snapshot.Leader}:{body[0]}", 1542, signalBodyR1640, () => TrySend(item.Connection, 0, 1542, signalBodyR1640, ct));
 				}
-				await TrySend(c, 1, 1562, new byte[1] { 1 }, ct);
+				byte[] signalAckBodyR1640 = new byte[1] { 1 };
+				await PublishLegacyCommittedWireR1640Async(snapshot.Key, c, "r1640:fiend-signal-ack", 1562, signalAckBodyR1640, () => TrySend(c, 1, 1562, signalAckBodyR1640, ct));
 				return true;
 			}
 		}
@@ -2630,12 +2839,12 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 		return false;
 	}
 
-	private async Task PublishFiendWar(RaidRun run, GameConnectionState c, Delivery sent, CancellationToken ct)
+	private async Task<bool> PublishFiendWar(RaidRun run, GameConnectionState c, Delivery sent, CancellationToken ct)
 	{
 		RaidPhase phase = run.Phase;
 		if (phase == null)
 		{
-			return;
+			return false;
 		}
 		FiendBoardDelivery old = sent.FiendBoard ?? (sent.FiendBoard = new FiendBoardDelivery());
 		DateTimeOffset now = Clock.GetUtcNow();
@@ -2660,9 +2869,10 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 					{
 						Operation = 2u
 					}).Concat(users.Except(old.Users)).ToArray();
-				if (!(await TrySend(c, 0, 1513, FiendWarCn115.EncodeUsers(rows), ct)))
+				byte[] usersBodyR700 = FiendWarCn115.EncodeUsers(rows);
+				if (!(await PublishLegacyWireR700Async(run, c, "fiend-users", 1513, usersBodyR700, () => TrySend(c, 0, 1513, usersBodyR700, ct))))
 				{
-					return;
+					return false;
 				}
 				old.Users = users;
 			}
@@ -2673,9 +2883,10 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 					{
 						Operation = 2u
 					}).Concat(monsters.Except(old.Monsters)).ToArray();
-				if (!(await TrySend(c, 0, 1514, FiendWarCn115.EncodeMonsters(rows2), ct)))
+				byte[] monstersBodyR700 = FiendWarCn115.EncodeMonsters(rows2);
+				if (!(await PublishLegacyWireR700Async(run, c, "fiend-monsters", 1514, monstersBodyR700, () => TrySend(c, 0, 1514, monstersBodyR700, ct))))
 				{
-					return;
+					return false;
 				}
 				old.Monsters = monsters;
 			}
@@ -2686,36 +2897,37 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 					{
 						Operation = 2u
 					}).Concat(enemies.Except(old.Enemies)).ToArray();
-				if (!(await TrySend(c, 0, 1515, FiendWarCn115.EncodeEnemies(rows3), ct)))
+				byte[] enemiesBodyR700 = FiendWarCn115.EncodeEnemies(rows3);
+				if (!(await PublishLegacyWireR700Async(run, c, "fiend-enemies", 1515, enemiesBodyR700, () => TrySend(c, 0, 1515, enemiesBodyR700, ct))))
 				{
-					return;
+					return false;
 				}
 				old.Enemies = enemies;
 			}
 			List<FiendWarCn115.Timer> timers = new List<FiendWarCn115.Timer>();
 			if (run.State == RaidRun.Status.Fighting)
 			{
-				foreach (RaidPhase.TimerView item in phase.Timers.Where((RaidPhase.TimerView t) => t.DueMilliseconds > now.ToUnixTimeMilliseconds()))
+				foreach (RaidPhase.TimerView item2 in phase.Timers.Where((RaidPhase.TimerView t) => t.DueMilliseconds > now.ToUnixTimeMilliseconds()))
 				{
-					byte? b = item.Kind switch
+					byte? b = unchecked(item2.Kind switch
 					{
-						1000 => unchecked((byte?)(byte)0),
-						1001 => (byte)10,
-						1002 => (byte)1,
-						1003 => (byte)4,
-						1004 => (byte)5,
-						1005 => (byte)6,
-						1006 => (byte)2,
-						1007 => (byte)3,
-						1008 => (byte)7,
-						1009 => (byte)8,
-						1010 => (byte)9,
-						_ => null,
-					};
+						1000 => (byte?)(byte)0,
+						1001 => (byte?)(byte)10,
+						1002 => (byte?)(byte)1,
+						1003 => (byte?)(byte)4,
+						1004 => (byte?)(byte)5,
+						1005 => (byte?)(byte)6,
+						1006 => (byte?)(byte)2,
+						1007 => (byte?)(byte)3,
+						1008 => (byte?)(byte)7,
+						1009 => (byte?)(byte)8,
+						1010 => (byte?)(byte)9,
+						_ => (byte?)null,
+					});
 					if (b.HasValue)
 					{
 						byte valueOrDefault = b.GetValueOrDefault();
-						timers.Add(new FiendWarCn115.Timer((byte)item.Key, valueOrDefault, (uint)unchecked(item.DueMilliseconds / 1000), (uint)Math.Ceiling((double)(item.DueMilliseconds - now.ToUnixTimeMilliseconds()) / 1000.0)));
+						timers.Add(new FiendWarCn115.Timer((byte)item2.Key, valueOrDefault, (uint)unchecked(item2.DueMilliseconds / 1000), (uint)Math.Ceiling((double)(item2.DueMilliseconds - now.ToUnixTimeMilliseconds()) / 1000.0)));
 					}
 				}
 				foreach (var (party, dateTimeOffset2) in run.BattleDeadlines.Where((KeyValuePair<byte, DateTimeOffset> p) => p.Value > now))
@@ -2733,11 +2945,12 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 			bool flag = array.Length != 0;
 			if (flag)
 			{
-				flag = !(await TrySend(c, 0, 1516, FiendWarCn115.EncodeTimers(array), ct));
+				byte[] fiendTimersBodyR700 = FiendWarCn115.EncodeTimers(array);
+				flag = !(await PublishLegacyWireR700Async(run, c, "fiend-timers", 1516, fiendTimersBodyR700, () => TrySend(c, 0, 1516, fiendTimersBodyR700, ct)));
 			}
 			if (flag)
 			{
-				return;
+				return false;
 			}
 			old.Timers = timers.ToArray();
 			RaidPhase.Effect[] warnings = ((run.State == RaidRun.Status.Fighting) ? phase.FiendWarWarnings : Array.Empty<RaidPhase.Effect>());
@@ -2746,36 +2959,50 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 			flag = array2.Length != 0;
 			if (flag)
 			{
-				flag = !(await TrySend(c, 0, 1512, FiendWarCn115.EncodeWarnings(array2), ct));
+				byte[] warningsBodyR700 = FiendWarCn115.EncodeWarnings(array2);
+				flag = !(await PublishLegacyWireR700Async(run, c, "fiend-warnings", 1512, warningsBodyR700, () => TrySend(c, 0, 1512, warningsBodyR700, ct)));
 			}
 			if (flag)
 			{
-				return;
+				return false;
 			}
 			old.Warnings = warnings;
-			(int Id, int Value)[] symbols = (from s in phase.Symbols
-				where run.Pvf.Symbols.ContainsKey(s.Key)
-				select (Id: run.Pvf.Symbols[s.Key], Value: s.Value) into s
-				orderby s.Id
-				select s).ToArray();
-			foreach ((int, int)[] item2 in symbols.Except(old.Symbols).Chunk(255))
-			{
-				if (!(await TrySend(c, 0, 1518, FiendWarCn115.EncodeSymbols(item2), ct)))
+			Cn110LegacyFiendSymbolDeliveryR100.Result result = await Cn110LegacyFiendSymbolDeliveryR100.PublishAsync((from s in phase.Symbols.Where((KeyValuePair<string, int> s) =>
 				{
-					return;
-				}
+					IReadOnlyDictionary<string, int> symbols = run.Pvf.Symbols;
+					KeyValuePair<string, int> keyValuePair2 = s;
+					return symbols.ContainsKey(keyValuePair2.Key);
+				}).Select((KeyValuePair<string, int> s) =>
+				{
+					IReadOnlyDictionary<string, int> symbols = run.Pvf.Symbols;
+					KeyValuePair<string, int> keyValuePair2 = s;
+					int item = symbols[keyValuePair2.Key];
+					keyValuePair2 = s;
+					return (Id: item, Value: keyValuePair2.Value);
+				})
+				orderby s.Id
+				select s).ToArray(), old.Symbols, 255, ((int Id, int Value)[] chunk) =>
+			{
+				byte[] fiendSymbolsBodyR700 = FiendWarCn115.EncodeSymbols(chunk);
+				return PublishLegacyWireR700Async(run, c, "fiend-symbols", 1518, fiendSymbolsBodyR700, () => TrySend(c, 0, 1518, fiendSymbolsBodyR700, ct));
+			});
+			old.Symbols = result.Confirmed;
+			if (!result.Complete)
+			{
+				return false;
 			}
-			old.Symbols = symbols;
 			RaidPhase.MerchantVisit merchant = ((run.State == RaidRun.Status.Fighting) ? phase.FiendWarMerchant : null);
 			if (!old.Initialized || old.Merchant != merchant)
 			{
-				if (!(await TrySend(c, 0, 1517, FiendWarCn115.EncodeMerchant((byte)(merchant?.Area ?? 0), (uint)Math.Max(0.0, Math.Ceiling((double)((merchant?.UntilMilliseconds ?? now.ToUnixTimeMilliseconds()) - now.ToUnixTimeMilliseconds()) / 1000.0))), ct)))
+				byte[] merchantBodyR700 = FiendWarCn115.EncodeMerchant((byte)(merchant?.Area ?? 0), (uint)Math.Max(0.0, Math.Ceiling((double)((merchant?.UntilMilliseconds ?? now.ToUnixTimeMilliseconds()) - now.ToUnixTimeMilliseconds()) / 1000.0)));
+				if (!(await PublishLegacyWireR700Async(run, c, "fiend-merchant", 1517, merchantBodyR700, () => TrySend(c, 0, 1517, merchantBodyR700, ct))))
 				{
-					return;
+					return false;
 				}
 				old.Merchant = merchant;
 			}
 			old.Initialized = true;
+			return true;
 		}
 	}
 
@@ -2788,22 +3015,24 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 		FiendWarCn115.BossReport report = FiendWarCn115.ParseBoss(body);
 		int dungeon = checked((int)state.Profile.Id);
 		PvfRaidCatalog.FiendWarBossController controller = run.Pvf.FiendWarBossControllers.SingleOrDefault((PvfRaidCatalog.FiendWarBossController b) => state.CurrentRoom.Map.Records.Any((byte[] r) => Monster(r) == b.Monster));
-		if ((object)controller != null)
+		if ((object)controller == null)
 		{
-			SpecialDungeonOwner owner = new SpecialDungeonOwner(c.Session.AccountId.Value, c.Session.SelectedCharacterId.Value);
-			string key = $"fiend-boss:{process}:{state.RunId}:{state.RoomGeneration}:{c.ConnectionId}:{sequence}";
-			if ((object)runs.Execute(owner, room.Battle.RunId, key, body, Clock.GetUtcNow(), (RaidRun next) =>
+			return;
+		}
+		SpecialDungeonOwner owner = new SpecialDungeonOwner(c.Session.AccountId.Value, c.Session.SelectedCharacterId.Value);
+		string key = $"fiend-boss:{process}:{state.RunId}:{state.RoomGeneration}:{c.ConnectionId}:{sequence}";
+		if ((object)runs.Execute(owner, room.Battle.RunId, key, body, Clock.GetUtcNow(), (RaidRun next) =>
+		{
+			if (!next.Phase.ReportFiendWarBoss(dungeon, room.Battle.Party, report.Kind, report.Value, controller.GroggyMilliseconds))
 			{
-				if (!next.Phase.ReportFiendWarBoss(dungeon, room.Battle.Party, report.Kind, report.Value, controller.GroggyMilliseconds))
-				{
-					throw new InvalidDataException("Fiend War report does not match the owned boss state");
-				}
-				return new LegacyRaidRunStore.Transition(new byte[1] { 1 }, Array.Empty<SpecialDungeonEconomy>());
-			}) != null)
-			{
-				await TrySend(c, 1, 1546, new byte[1] { 1 }, ct);
-				await Advance(room.Battle.RunId, owner, ct);
+				throw new InvalidDataException("Fiend War report does not match the owned boss state");
 			}
+			return new LegacyRaidRunStore.Transition(new byte[1] { 1 }, Array.Empty<SpecialDungeonEconomy>());
+		}) != null)
+		{
+			byte[] fiendBossAckBodyR1160 = new byte[1] { 1 };
+			await PublishLegacyWireR1160Async(run, c, $"r1160:fiend-boss-ack:{sequence}", 1546, fiendBossAckBodyR1160, () => TrySend(c, 1, 1546, fiendBossAckBodyR1160, ct));
+			await Advance(room.Battle.RunId, owner, ct);
 		}
 	}
 
@@ -2829,7 +3058,7 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 						{
 							limits = PotionRules;
 						}
-						if (limits != null && ((object)rule.Hp != null || (object)rule.Mp != null || (object)rule.Cure != null || clientStatPotion))
+						if (limits != null && (((object)rule.Hp != null || (object)rule.Mp != null || (object)rule.Cure != null) | clientStatPotion))
 						{
 							PvfConsumableRules.Recovery hp = rule.Hp;
 							if ((object)hp == null || hp.Target == "myself")
@@ -2876,39 +3105,37 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 		}
 	}
 
-	private async Task PublishDungeonPotions(RaidRun run, GameConnectionState c, CancellationToken ct)
+	private async Task<bool> PublishDungeonPotions(RaidRun run, GameConnectionState c, CancellationToken ct)
 	{
 		if (PotionRules == null || run.State != RaidRun.Status.Fighting)
 		{
-			return;
+			return true;
 		}
 		QuestAdventureState questAdventure = c.QuestAdventure;
 		if (questAdventure == null)
 		{
-			return;
+			return true;
 		}
 		RaidBattle raid = questAdventure.Raid;
 		if (raid == null || !questAdventure.Loaded || run.Battles.GetValueOrDefault(raid.Party) != questAdventure.Profile.Id)
 		{
-			return;
+			return true;
 		}
 		long? selectedCharacterId = c.Session.SelectedCharacterId;
 		if (!selectedCharacterId.HasValue)
 		{
-			return;
+			return true;
 		}
 		long valueOrDefault = selectedCharacterId.GetValueOrDefault();
 		int valueOrDefault2 = PotionRules.Dungeons.GetValueOrDefault(checked((int)questAdventure.Profile.Id));
-		(string, long actor, long ConnectionId) key = (GroundEncounter(questAdventure), actor: valueOrDefault, ConnectionId: c.ConnectionId);
-		if (valueOrDefault2 > 0 && !potionViews.Contains(key))
+		if (valueOrDefault2 <= 0)
 		{
-			byte[] array = new byte[4];
-			BinaryPrimitives.WriteInt32LittleEndian(array, run.DungeonPotionsRemaining(valueOrDefault, key.Item1, valueOrDefault2));
-			if (await TrySend(c, 0, 1584, array, ct))
-			{
-				potionViews.Add(key);
-			}
+			return true;
 		}
+		(string, long actor, long ConnectionId) key = (GroundEncounter(questAdventure), actor: valueOrDefault, ConnectionId: c.ConnectionId);
+		byte[] array = new byte[4];
+		BinaryPrimitives.WriteInt32LittleEndian(array, run.DungeonPotionsRemaining(valueOrDefault, key.Item1, valueOrDefault2));
+		return await Cn110LegacyRaidPotionDeliveryR96.PublishAsync(key, potionViews, () => PublishLegacyWireR700Async(run, c, "dungeon-potion:" + key.Item1, 1584, array, () => TrySend(c, 0, 1584, array, ct)));
 	}
 
 	private RaidRun OwnedScene(GameConnectionState c, QuestAdventureState state)
@@ -2965,10 +3192,18 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 
 	public async Task NotifyLifeAsync(GameConnectionState c, QuestAdventureState state, DungeonCharacterLife life, CancellationToken ct)
 	{
-		OwnedScene(c, state);
+		RaidRun run = OwnedScene(c, state);
+		string id = run.Id.ToString("N");
+		byte[] body = CharacterLifeCn115.State(checked((ushort)life.Character), !life.Dead, life.X, life.Y);
 		foreach (RaidBattle.Participant item in state.Raid.Members.Where((RaidBattle.Participant p) => p.State.Room == state.Room && p.State.Layer == state.Layer && p.State.Loaded && p.Connection.QuestAdventure == p.State))
 		{
-			await TrySend(item.Connection, 0, 32, CharacterLifeCn115.State(checked((ushort)life.Character), !life.Dead, life.X, life.Y), ct);
+			(string, long) key = (id, item.Connection.ConnectionId);
+			if (!deliveries.TryGetValue(key, out Delivery value))
+			{
+				deliveries.Add(key, value = new Delivery());
+			}
+			value.Life.Enqueue(body);
+			await value.Life.PublishPendingAsync((byte[] packet) => PublishLegacyWireR760Async(run, item.Connection, $"r760:room-life:{life.Character}", 32, packet, () => TrySend(item.Connection, 0, 32, packet, ct)));
 		}
 	}
 
@@ -2976,14 +3211,14 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 	{
 		foreach (int key in catalogs.Keys)
 		{
-			RaidRun[] array = runs.RecoverOpen(key, Clock.GetUtcNow());
-			foreach (RaidRun raidRun in array)
+			(RaidRun, SpecialDungeonOwner)[] array = runs.RecoverOpen(key, Clock.GetUtcNow());
+			for (int i = 0; i < array.Length; i++)
 			{
+				var (raidRun, value) = array[i];
 				if ((object)raidRun.Recruitment != null)
 				{
 					raids.RestoreRun(raidRun);
-					RaidRun.Member member = raidRun.Members.First();
-					active[raidRun.Id.ToString("N")] = new SpecialDungeonOwner(member.Account, member.Character);
+					active[raidRun.Id.ToString("N")] = value;
 				}
 			}
 		}
@@ -2993,6 +3228,7 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 	public async Task ReconcileAsync(GameConnectionState c, CancellationToken ct)
 	{
 		await RetryDepartures(ct);
+		await RetryRecruitmentDeparturesR93(ct);
 		DateTimeOffset now = Clock.GetUtcNow();
 		if (!c.Disconnected.IsCancellationRequested && c.Session.State == SessionState.CharacterSelected)
 		{
@@ -3010,7 +3246,7 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 						if ((object)snapshot != null)
 						{
 							string id = snapshot.RunId;
-							if (id != null && active.ContainsKey(id) && snapshot.Server == c.Cn115ServerNo && snapshot.Channel == c.Cn115ChannelNo)
+							if (id != null && active.ContainsKey(id) && raids.SameEntry(snapshot.Server, snapshot.Channel, c.Cn115ServerNo, c.Cn115ChannelNo))
 							{
 								SpecialDungeonOwner owner = new SpecialDungeonOwner(account, character);
 								RaidRun raidRun = runs.Find(owner, id, now);
@@ -3097,6 +3333,7 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 	public async Task AdvanceAsync(CancellationToken ct)
 	{
 		await RetryDepartures(ct);
+		await RetryRecruitmentDeparturesR93(ct);
 		await ProcessPending(ct);
 		await RetryTowns(ct);
 		KeyValuePair<string, SpecialDungeonOwner>[] array = active.ToArray();
@@ -3107,9 +3344,9 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 			{
 				await Advance(pair.Key, pair.Value, ct);
 			}
-			catch (DbException ex)
+			catch (Exception ex) when (!(ex is OperationCanceledException) || !ct.IsCancellationRequested)
 			{
-				log.Write(ProtocolLogLevel.Warn, "LEGACY-RAID", "Run " + pair.Key + " retained for database retry: " + ex.Message);
+				log.Write(ProtocolLogLevel.Warn, "LEGACY-RAID", "Run " + pair.Key + " retained for retry: " + ex.Message);
 			}
 		}
 	}
@@ -3121,70 +3358,82 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 		RaidRun raidRun = runs.Find(owner, id, now);
 		latency.Mark("read");
 		RaidRun.RecruitmentState recruitmentState = raidRun?.Recruitment;
-		if ((object)recruitmentState == null || raidRun.State == RaidRun.Status.Closed)
+		if (raidRun != null && raidRun.State == RaidRun.Status.Closed)
 		{
-			return;
-		}
-		Cn115RaidDirectory.Snapshot raid = raids.Find(recruitmentState.Key);
-		if ((object)raid == null)
-		{
-			return;
-		}
-		string text = $"tick:{process}:{++tick}";
-		List<Room> arrivals = new List<Room>();
-		List<RaidBattle> completed = new List<RaidBattle>();
-		List<(RaidBattle.Participant Actor, RaidRun.OzmaInnerVisit? Visit, DungeonCharacterLife? Death)> innerMoves = new List<(RaidBattle.Participant, RaidRun.OzmaInnerVisit, DungeonCharacterLife)>();
-		if ((object)runs.Execute(owner, id, text, Encoding.UTF8.GetBytes(text), now, (RaidRun run) =>
-		{
-			foreach (RaidRun.Member member in run.Members.Where((RaidRun.Member m) => m.Connection > 0 && !m.DisconnectedAt.HasValue && !run.Released.Contains(m.Character)))
+			if (raids.FindRun(id) != null)
 			{
-				if (!raid.Members.Any((Cn115RaidDirectory.Member m) => m.Account == member.Account && m.Character == member.Character && m.Connection?.ConnectionId == member.Connection && Current(m)))
+				raids.ReturnToRecruitment(raidRun);
+			}
+			active.Remove(id);
+			CompleteLegacyExitStateR370(id);
+		}
+		else
+		{
+			if ((object)recruitmentState == null)
+			{
+				return;
+			}
+			Cn115RaidDirectory.Snapshot raid = raids.FindRun(id);
+			if ((object)raid == null)
+			{
+				return;
+			}
+			string text = $"tick:{process}:{++tick}";
+			List<Room> arrivals = new List<Room>();
+			List<RaidBattle> completed = new List<RaidBattle>();
+			List<(RaidBattle.Participant Actor, RaidRun.OzmaInnerVisit? Visit, DungeonCharacterLife? Death)> innerMoves = new List<(RaidBattle.Participant, RaidRun.OzmaInnerVisit, DungeonCharacterLife)>();
+			if ((object)runs.Execute(owner, id, text, Encoding.UTF8.GetBytes(text), now, (RaidRun run) =>
+			{
+				foreach (RaidRun.Member member in run.Members.Where((RaidRun.Member m) => m.Connection > 0 && !m.DisconnectedAt.HasValue && !run.Released.Contains(m.Character)))
 				{
-					run.Disconnect(member.Character, member.Connection, now);
+					if (!raid.Members.Any((Cn115RaidDirectory.Member m) => m.Account == member.Account && m.Character == member.Character && m.Connection?.ConnectionId == member.Connection && Current(m)))
+					{
+						run.Disconnect(member.Character, member.Connection, now);
+					}
+				}
+				run.ExpireDisconnected(now);
+				run.Advance(now, run.RewardFor(run.PhaseIndex)?.Committed ?? false);
+				AdvanceOzmaInner(run, now, innerMoves);
+				arrivals = PreparePreyArrivals(run, now);
+				CompleteResolvedRooms(run, now, completed);
+				return new LegacyRaidRunStore.Transition(new byte[1] { 1 }, Array.Empty<SpecialDungeonEconomy>());
+			}) == null)
+			{
+				return;
+			}
+			latency.Mark("commit");
+			RaidRun current = runs.Find(owner, id, now);
+			foreach (RaidBattle item in completed)
+			{
+				QueuePreyNotice(current, item, 4);
+			}
+			latency.Mark("reread");
+			foreach (var (participant, ozmaInnerVisit, dungeonCharacterLife) in innerMoves)
+			{
+				if ((object)ozmaInnerVisit != null)
+				{
+					SetOzmaRoom(participant, ozmaInnerVisit.ReturnRoom, ozmaInnerVisit.ReturnLayer);
+				}
+				if ((object)dungeonCharacterLife != null)
+				{
+					participant.State.Life = dungeonCharacterLife;
 				}
 			}
-			run.ExpireDisconnected(now);
-			run.Advance(now, run.RewardFor(run.PhaseIndex)?.Committed ?? false);
-			AdvanceOzmaInner(run, now, innerMoves);
-			arrivals = PreparePreyArrivals(run, now);
-			CompleteResolvedRooms(run, now, completed);
-			return new LegacyRaidRunStore.Transition(new byte[1] { 1 }, Array.Empty<SpecialDungeonEconomy>());
-		}) == null)
-		{
-			return;
-		}
-		latency.Mark("commit");
-		RaidRun current = runs.Find(owner, id, now);
-		foreach (RaidBattle item in completed)
-		{
-			QueuePreyNotice(current, item, 4);
-		}
-		latency.Mark("reread");
-		foreach (var (participant, ozmaInnerVisit, dungeonCharacterLife) in innerMoves)
-		{
-			if ((object)ozmaInnerVisit != null)
+			foreach (Room item2 in arrivals)
 			{
-				SetOzmaRoom(participant, ozmaInnerVisit.ReturnRoom, ozmaInnerVisit.ReturnLayer);
+				rooms.Add((id, item2.Battle.Party), item2);
+				Cn115QuestAdventure.BindRaid(item2.Battle, 0, Array.Empty<byte>());
+				QueuePreyNotice(current, item2.Battle, 1);
 			}
-			if ((object)dungeonCharacterLife != null)
-			{
-				participant.State.Life = dungeonCharacterLife;
-			}
+			current = await CompleteSirocoBossDeaths(await CompleteOzmaBossDeaths(await CompleteFiendDeaths(current, ct), ct), ct);
+			latency.Mark("pendingDeaths");
+			ReconcileRooms(current);
+			await Publish(current, ct);
+			await RetryRooms(ct);
+			await EnterWorldEncounters(current, ct);
+			latency.Mark("publish");
+			await RetryTowns(ct);
 		}
-		foreach (Room item2 in arrivals)
-		{
-			rooms.Add((id, item2.Battle.Party), item2);
-			Cn115QuestAdventure.BindRaid(item2.Battle, 0, Array.Empty<byte>());
-			QueuePreyNotice(current, item2.Battle, 1);
-		}
-		current = await CompleteOzmaBossDeaths(await CompleteFiendDeaths(current, ct), ct);
-		latency.Mark("pendingDeaths");
-		ReconcileRooms(current);
-		await Publish(current, ct);
-		await RetryRooms(ct);
-		await EnterWorldEncounters(current, ct);
-		latency.Mark("publish");
-		await RetryTowns(ct);
 	}
 
 	private async Task Publish(RaidRun run, CancellationToken ct)
@@ -3198,6 +3447,7 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 		run = SaveDepartures(run);
 		run = AdvanceAuction(run);
 		Cn115RaidDirectory.Snapshot raid = raids.SynchronizeRun(run);
+		await RecoverLegacyDeparturesR168(run, raid, ct);
 		string id = run.Id.ToString("N");
 		byte[] nativeState = RaidCommandCn115.EncodeState(raid.NativeState, raid.NativePhase);
 		RaidPhase phase = run.Phase;
@@ -3213,27 +3463,59 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 					continue;
 				}
 				await ReturnFiendResultToBase(run, c, item.Character, ct);
-				await PublishDungeonPotions(run, c, ct);
+				if (!(await PublishDungeonPotions(run, c, ct)))
+				{
+					continue;
+				}
 				if (!deliveries.TryGetValue((id, c.ConnectionId), out Delivery sent))
 				{
 					deliveries.Add((id, c.ConnectionId), sent = new Delivery());
 				}
+				if (!(await sent.Life.PublishPendingAsync((byte[] body) => PublishLegacyWireR700Async(run, c, "life", 32, body, () => TrySend(c, 0, 32, body, ct)))))
+				{
+					continue;
+				}
+				RaidRun.Status state = run.State;
+				bool flag = ((state == RaidRun.Status.Fighting || state == RaidRun.Status.Intermission) ? true : false);
+				if (flag && !ConfirmLegacyCombatResourceR294(run, c))
+				{
+					continue;
+				}
 				byte[] roster = (run.Pvf.IsFiendWar ? FiendRoster(run, raid) : RaidRosterCn115.EncodeFull(projection.Record(raid)));
 				if (!((ReadOnlySpan<byte>)sent.Roster.AsSpan()).SequenceEqual((ReadOnlySpan<byte>)roster))
 				{
-					if (!(await TrySend(c, 0, 578, roster, ct)))
+					if (!(await PublishLegacyWireR700Async(run, c, "roster", 578, roster, () => TrySend(c, 0, 578, roster, ct))))
 					{
 						continue;
 					}
 					sent.Roster = roster;
 				}
-				if (!(await PublishPreyWorld(run, c, sent, ct)) || !(await PublishSirocoWorld(run, c, sent, ct)) || !(await PublishOzmaSymbols(run, c, sent, ct)))
+				flag = !(await PublishPreyWorld(run, c, sent, ct));
+				if (!flag)
+				{
+					flag = !(await PublishSirocoWorld(run, c, sent, ct));
+				}
+				bool flag2 = flag;
+				if (!flag2)
+				{
+					flag2 = !(await PublishOzmaSymbols(run, c, sent, ct));
+				}
+				if (flag2)
 				{
 					continue;
 				}
 				byte[] result;
-				while (sent.PreyNotices.TryPeek(out result) && await TrySend(c, 0, 571, result, ct))
+				while (true)
 				{
+					flag2 = sent.PreyNotices.TryPeek(out result);
+					if (flag2)
+					{
+						flag2 = await PublishLegacyWireR760Async(run, c, "r760:prey-notice", 571, result, () => TrySend(c, 0, 571, result, ct));
+					}
+					if (!flag2)
+					{
+						break;
+					}
 					sent.PreyNotices.Dequeue();
 				}
 				if (sent.PreyNotices.Count != 0)
@@ -3241,26 +3523,29 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 					continue;
 				}
 				bool result2 = await PublishResult(run, c, sent, ct);
-				if (!(await sent.MapOrders.Publish(run.RaidType, run.MapOrders, (byte[] body2) => TrySend(c, 0, 1778, body2, ct))))
+				ResultDelivery resultDelivery = ResultFor(run, c);
+				bool flag3 = (resultDelivery.Waiting && (run.State == RaidRun.Status.Failed || resultDelivery.Cards)) || (run.State == RaidRun.Status.Intermission && resultDelivery.Cards);
+				if (((result2 & flag3) && !ConfirmLegacyResultR168(run, c, auction: false)) || !(await sent.MapOrders.Publish(run.RaidType, run.MapOrders, (byte[] body2) => PublishLegacyWireR700Async(run, c, "map-orders", 1778, body2, () => TrySend(c, 0, 1778, body2, ct)))))
 				{
 					continue;
 				}
 				if (!result2 && !((ReadOnlySpan<byte>)sent.State.AsSpan()).SequenceEqual((ReadOnlySpan<byte>)nativeState))
 				{
-					if (!(await TrySend(c, 0, unchecked((ushort)(run.Pvf.IsFiendWar ? 1511 : 574)), run.Pvf.IsFiendWar ? FiendWarCn115.EncodeState(raid.NativeState, (byte)Math.Max(0, unchecked((int)raid.NativePhase)), success: false) : nativeState, ct)))
+					ushort stateOpcodeR700 = unchecked((ushort)(run.Pvf.IsFiendWar ? 1511u : 574u));
+					byte[] stateBodyR700 = (run.Pvf.IsFiendWar ? FiendWarCn115.EncodeState(raid.NativeState, (byte)Math.Max(0, unchecked((int)raid.NativePhase)), success: false) : nativeState);
+					if (!(await PublishLegacyWireR700Async(run, c, "native-state", stateOpcodeR700, stateBodyR700, () => TrySend(c, 0, stateOpcodeR700, stateBodyR700, ct))))
 					{
 						continue;
 					}
 					sent.State = nativeState;
 				}
-				byte[] array = new byte[2] { 0, 1 };
-				foreach (byte clock in array)
+				if (!(await Cn110LegacyRaidClockDeliveryR95.PublishAsync(new byte[2] { 0, 1 }.Select((byte clock) => new KeyValuePair<byte, DateTimeOffset?>(clock, ((clock == 0 && run.State == RaidRun.Status.Fighting) || (clock == 1 && run.State == RaidRun.Status.Intermission)) ? new DateTimeOffset?(run.Deadline) : ((DateTimeOffset?)null))).ToArray(), sent.Clocks, (byte clock, DateTimeOffset? due) =>
 				{
-					DateTimeOffset? due = (((clock == 0 && run.State == RaidRun.Status.Fighting) || (clock == 1 && run.State == RaidRun.Status.Intermission)) ? new DateTimeOffset?(run.Deadline) : ((DateTimeOffset?)null));
-					if ((!sent.Clocks.TryGetValue(clock, out var value) || !(value == due)) && await TrySend(c, 0, 584, projection.LegacyClock(clock, due, Clock.GetUtcNow()), ct))
-					{
-						sent.Clocks[clock] = due;
-					}
+					byte[] legacyClockBodyR760 = projection.LegacyClock(clock, due, Clock.GetUtcNow());
+					return PublishLegacyWireR760Async(run, c, $"r760:clock:{clock}", 584, legacyClockBodyR760, () => TrySend(c, 0, 584, legacyClockBodyR760, ct));
+				})))
+				{
+					continue;
 				}
 				if (!sent.Inventory)
 				{
@@ -3274,45 +3559,51 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 						log.Write(ProtocolLogLevel.Warn, "LEGACY-RAID", "Admission bag retained: " + ex.Message, c.ConnectionId);
 						continue;
 					}
+					catch (OperationCanceledException ex2) when (Cn110LegacyRaidDeliveryR69.IsDisconnectedRecipient(ex2, c, ct))
+					{
+						log.Write(ProtocolLogLevel.Warn, "LEGACY-RAID", "Admission bag retained: " + ex2.Message, c.ConnectionId);
+						continue;
+					}
 				}
 				if (run.Pvf.IsFiendWar)
 				{
-					await PublishFiendWar(run, c, sent, ct);
+					if (await PublishFiendWar(run, c, sent, ct) && ConfirmLegacyWorldR170(run, c))
+					{
+					}
 					continue;
 				}
 				if (run.Pvf.Kind != PvfRaidKind.Siroco && !run.Pvf.IsPrey && !run.Pvf.IsOzma && symbols != null && (sent.Symbols == null || symbols.Length != sent.Symbols.Length || symbols.Where((byte[] array5, int i) => !((ReadOnlySpan<byte>)array5.AsSpan()).SequenceEqual((ReadOnlySpan<byte>)sent.Symbols[i])).Any()))
 				{
-					bool complete = true;
-					byte[][] array2 = symbols;
-					foreach (byte[] body in array2)
-					{
-						if (!(await TrySend(c, 0, 570, body, ct)))
-						{
-							complete = false;
-							break;
-						}
-					}
-					sent.Symbols = (complete ? symbols : null);
-					if (!complete)
+					if (!(await sent.SymbolDelivery.PublishAsync(symbols, (byte[] body) => PublishLegacyWireR700Async(run, c, "symbols", 570, body, () => TrySend(c, 0, 570, body, ct)))))
 					{
 						continue;
 					}
+					sent.Symbols = symbols;
 				}
-				if (run.Phase == null)
+				if (run.Phase == null || !(await PublishPreyOrders(run, c, sent, ct)) || !(await PublishOzmaSanity(run, c, ct)))
 				{
 					continue;
 				}
-				await PublishPreyOrders(run, c, sent, ct);
-				if (!(await PublishOzmaSanity(run, c, ct)))
+				LegacyRaidWorldCn115.Party[] participants = run.Battles.OrderBy((KeyValuePair<byte, int> p) =>
 				{
-					continue;
-				}
-				LegacyRaidWorldCn115.Party[] participants = (from p in run.Battles
-					orderby p.Key
-					select new LegacyRaidWorldCn115.Party(p.Value, 2, (from m in run.Members
-						where !m.Expired && m.Party == p.Key
+					KeyValuePair<byte, int> keyValuePair = p;
+					return keyValuePair.Key;
+				}).Select((KeyValuePair<byte, int> p) =>
+				{
+					KeyValuePair<byte, int> keyValuePair = p;
+					return new LegacyRaidWorldCn115.Party(keyValuePair.Value, 2, (from m in run.Members.Where((RaidRun.Member m) =>
+						{
+							if (!m.Expired)
+							{
+								byte party = m.Party;
+								KeyValuePair<byte, int> keyValuePair2 = p;
+								return party == keyValuePair2.Key;
+							}
+							return false;
+						})
 						orderby m.Character
-						select (ushort)m.Character).ToArray())).ToArray();
+						select (ushort)m.Character).ToArray());
+				}).ToArray();
 				if (!((ReadOnlySpan<byte>)LegacyRaidWorldCn115.EncodeParticipants(participants).AsSpan()).SequenceEqual((ReadOnlySpan<byte>)LegacyRaidWorldCn115.EncodeParticipants(sent.Participants)))
 				{
 					IEnumerable<LegacyRaidWorldCn115.Party> collection = from p in sent.Participants.Concat(participants)
@@ -3324,7 +3615,8 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 					List<LegacyRaidWorldCn115.Party> list = new List<LegacyRaidWorldCn115.Party>();
 					list.AddRange(collection);
 					list.AddRange(participants);
-					if (!(await cn115LegacyRaidPreparation.TrySend(c2, 0, 571, LegacyRaidWorldCn115.EncodeParticipants(new _003C_003Ez__ReadOnlyList<LegacyRaidWorldCn115.Party>(list)), ct)))
+					byte[] participantsBodyR700 = LegacyRaidWorldCn115.EncodeParticipants(new _003C_003Ez__ReadOnlyList<LegacyRaidWorldCn115.Party>(list));
+					if (!(await cn115LegacyRaidPreparation.PublishLegacyWireR700Async(run, c2, "participants", 571, participantsBodyR700, () => cn115LegacyRaidPreparation.TrySend(c2, 0, 571, participantsBodyR700, ct))))
 					{
 						continue;
 					}
@@ -3332,25 +3624,25 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 				}
 				LegacyRaidWorldCn115.DungeonState[] dungeons = run.Phase.States.OrderBy((KeyValuePair<int, string> p) => p.Key).Select((KeyValuePair<int, string> p) =>
 				{
-					int key2 = p.Key;
-					byte state;
+					int key = p.Key;
+					byte state2;
 					if (run.Pvf.IsOzma)
 					{
-						state = OzmaRaidCn115.DungeonState(p.Value);
+						state2 = OzmaRaidCn115.DungeonState(p.Value);
 					}
 					else
 					{
-						byte b = ((!run.Pvf.IsPrey) ? (p.Value switch
+						byte b = (run.Pvf.IsPrey ? PreyCn115.DungeonState(p.Value) : (p.Value switch
 						{
 							"open" => (byte)0,
 							"clear" => (byte)1,
 							"close" => (byte)2,
 							"hide" => (byte)3,
 							_ => throw new InvalidDataException("Unmapped raid board state"),
-						}) : PreyCn115.DungeonState(p.Value));
-						state = b;
+						}));
+						state2 = b;
 					}
-					return new LegacyRaidWorldCn115.DungeonState(key2, state);
+					return new LegacyRaidWorldCn115.DungeonState(key, state2);
 				}).ToArray();
 				byte[] board = LegacyRaidWorldCn115.EncodeBoard((byte)run.PhaseIndex, dungeons, run.Battles.GetValueOrDefault(owned.Party));
 				if (run.Pvf.IsOzma)
@@ -3360,7 +3652,8 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 					{
 						foreach (RaidPhase.OzmaStateChange change in run.Phase.OzmaStateChanges.Where((RaidPhase.OzmaStateChange p) => p.Revision > sent.OzmaBoardRevision))
 						{
-							if (!(await TrySend(c, 0, 573, LegacyRaidWorldCn115.EncodeDungeon(OzmaRaidCn115.DungeonState(change.Previous), new LegacyRaidWorldCn115.DungeonState(change.Dungeon, OzmaRaidCn115.DungeonState(change.State))), ct)))
+							byte[] ozmaDungeonBodyR760 = LegacyRaidWorldCn115.EncodeDungeon(OzmaRaidCn115.DungeonState(change.Previous), new LegacyRaidWorldCn115.DungeonState(change.Dungeon, OzmaRaidCn115.DungeonState(change.State)));
+							if (!(await PublishLegacyWireR760Async(run, c, $"r760:ozma-dungeon:{change.Revision}", 573, ozmaDungeonBodyR760, () => TrySend(c, 0, 573, ozmaDungeonBodyR760, ct))))
 							{
 								complete = false;
 								break;
@@ -3375,7 +3668,7 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 				}
 				if (!((ReadOnlySpan<byte>)sent.Board.AsSpan()).SequenceEqual((ReadOnlySpan<byte>)board))
 				{
-					if (!(await TrySend(c, 0, 572, board, ct)))
+					if (!(await PublishLegacyWireR700Async(run, c, "board", 572, board, () => TrySend(c, 0, 572, board, ct))))
 					{
 						continue;
 					}
@@ -3388,41 +3681,24 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 				}
 				else
 				{
-					LegacyRaidWorldCn115.DungeonState[] array3 = dungeons;
-					foreach (LegacyRaidWorldCn115.DungeonState dungeon in array3)
+					KeyValuePair<int, byte>[] next = dungeons.Select((LegacyRaidWorldCn115.DungeonState dungeon) => new KeyValuePair<int, byte>(dungeon.Dungeon, dungeon.State)).ToArray();
+					if (!(await Cn110LegacyRaidDungeonDeliveryR97.PublishAsync(run.PhaseIndex, next, sent.Dungeons, (int dungeon, byte state2) =>
 					{
-						(int PhaseIndex, int Dungeon) key = (PhaseIndex: run.PhaseIndex, Dungeon: dungeon.Dungeon);
-						if (!sent.Dungeons.TryGetValue(key, out var value2) || value2 != dungeon.State)
-						{
-							if (!(await TrySend(c, 0, 573, LegacyRaidWorldCn115.EncodeDungeon((byte)run.PhaseIndex, dungeon), ct)))
-							{
-								break;
-							}
-							sent.Dungeons[key] = dungeon.State;
-						}
+						byte[] dungeonBodyR700 = LegacyRaidWorldCn115.EncodeDungeon((byte)run.PhaseIndex, new LegacyRaidWorldCn115.DungeonState(dungeon, state2));
+						return PublishLegacyWireR700Async(run, c, $"dungeon:{dungeon}", 573, dungeonBodyR700, () => TrySend(c, 0, 573, dungeonBodyR700, ct));
+					})))
+					{
+						continue;
 					}
 				}
-				RaidWorldCn115.TimerValue[] array4 = Cn115RaidWorldProjection.Timers(run.Phase, sent.Timers.Keys.ToArray());
-				foreach (RaidWorldCn115.TimerValue timer in array4)
+				if (await Cn110LegacyRaidTimerDeliveryR98.PublishAsync(Cn115RaidWorldProjection.Timers(run.Phase, sent.Timers.Keys.ToArray()), sent.Timers, (RaidWorldCn115.TimerValue timer) => timer.Kind, (RaidWorldCn115.TimerValue timer) => timer.Key, (RaidWorldCn115.TimerValue timer) => timer.Deadline, (RaidWorldCn115.TimerValue timer) => timer.Remaining == 0, (RaidWorldCn115.TimerValue timer) =>
 				{
-					(int PhaseIndex, int Dungeon) key = (PhaseIndex: timer.Kind, Dungeon: timer.Key);
-					if (!sent.Timers.TryGetValue(key, out var value3) || value3 != timer.Deadline)
-					{
-						if (!(await TrySend(c, 0, 583, RaidWorldCn115.EncodeTimer(timer), ct)))
-						{
-							break;
-						}
-						if (timer.Remaining == 0)
-						{
-							sent.Timers.Remove(key);
-						}
-						else
-						{
-							sent.Timers[key] = timer.Deadline;
-						}
-					}
+					byte[] timerBodyR700 = RaidWorldCn115.EncodeTimer(timer);
+					return PublishLegacyWireR700Async(run, c, $"timer:{timer.Kind}:{timer.Key}", 583, timerBodyR700, () => TrySend(c, 0, 583, timerBodyR700, ct));
+				}) && (run.State is not (RaidRun.Status.Fighting or RaidRun.Status.Intermission) || ConfirmLegacyWorldR170(run, c)))
+				{
+					QueuePreyReturn(run, c);
 				}
-				QueuePreyReturn(run, c);
 			}
 			await CloseFailed(run, ct);
 			await PublishAuction(run, ct);
@@ -3450,11 +3726,17 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 	private Task SendGroundDeath(RaidRun run, RaidBattle.Participant p, ushort actor, CancellationToken ct)
 	{
 		QuestAdventureState state = p.State;
+		string encounter = GroundEncounter(state);
 		DungeonDropCn115.Drop[] drops = (from d in run.GroundDrops
-			where d.Character == p.Character && d.Encounter == GroundEncounter(state) && d.Room == state.Room && d.Layer == state.Layer && d.Monster == actor && !d.PickedSlot.HasValue
+			where d.Character == p.Character && d.Encounter == encounter && d.Room == state.Room && d.Layer == state.Layer && d.Monster == actor && !d.PickedSlot.HasValue
 			select checked(new DungeonDropCn115.Drop(d.Key, d.Core, 0u, (ushort)p.Character, (ushort)p.Character))).ToArray();
 		bool boss = state.CurrentRoom.Map.Records.Any((byte[] r) => Actor(r) == actor && r[13] == 3);
-		return adventure.SendTotalWarLootDeath(p.Connection, actor, drops, boss, ct);
+		(string, long) key = (run.Id.ToString("N"), p.Connection.ConnectionId);
+		if (!deliveries.TryGetValue(key, out Delivery value))
+		{
+			deliveries.Add(key, value = new Delivery());
+		}
+		return Cn110LegacyRaidGroundDeathDeliveryR103.PublishAsync((encounter, state.Room, state.Layer, state.RoomGeneration, actor), value.GroundDeaths, () => adventure.SendTotalWarLootDeath(p.Connection, actor, drops, boss, ct));
 	}
 
 	private async Task PickGround(GameConnectionState c, RaidRun run, QuestAdventureState state, byte[] body, CancellationToken ct)
@@ -3490,6 +3772,7 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 			return;
 		}
 		await adventure.SendTotalWarPickup(c, specialDungeonCommitResult.Response, ct);
+		await groundInventory.AfterGroundPickupAsync(c, character, groundPickup, ct);
 		await groundInventory.SendBagsAsync(c, character, ct);
 	}
 
@@ -3536,12 +3819,13 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 				});
 				if ((object)saved != null)
 				{
-					await Publish(OwnedRun(c, text), ct);
-					await TrySend(c, 1, 1635, saved.Response, ct);
+					RaidRun mapOrderRunR1100 = OwnedRun(c, text);
+					await Publish(mapOrderRunR1100, ct);
+					await PublishLegacyWireR1100Async(mapOrderRunR1100, c, "r1100:map-order-response", 1635, saved.Response, () => TrySend(c, 1, 1635, saved.Response, ct));
 				}
 			}
 		}
-		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is DbException) ? true : false)
+		catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is DbException) ? 1 : 0) != 0)
 		{
 			log.Write(ProtocolLogLevel.Warn, "LEGACY-RAID", "Map order rejected: " + ex.Message, c.ConnectionId);
 		}
@@ -3557,7 +3841,8 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 				bool initial = sent.OzmaSymbolPhase != run.PhaseIndex;
 				if (initial)
 				{
-					if (!(await TrySend(c, 0, 570, RaidWorldCn115.EncodeSymbols(Array.Empty<RaidWorldCn115.Symbol>(), reset: true), ct)))
+					byte[] ozmaResetBodyR760 = RaidWorldCn115.EncodeSymbols(Array.Empty<RaidWorldCn115.Symbol>(), reset: true);
+					if (!(await PublishLegacyWireR760Async(run, c, "r760:ozma-symbol-reset", 570, ozmaResetBodyR760, () => TrySend(c, 0, 570, ozmaResetBodyR760, ct))))
 					{
 						return false;
 					}
@@ -3566,10 +3851,17 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 					sent.OzmaSets.Clear();
 				}
 				List<KeyValuePair<string, int>> list = new List<KeyValuePair<string, int>>();
-				foreach (KeyValuePair<string, int> item in from p in phase.Symbols
-					where run.Pvf.Symbols.ContainsKey(p.Key)
-					orderby run.Pvf.Symbols[p.Key]
-					select p)
+				foreach (KeyValuePair<string, int> item in phase.Symbols.Where((KeyValuePair<string, int> p) =>
+				{
+					IReadOnlyDictionary<string, int> symbols = run.Pvf.Symbols;
+					KeyValuePair<string, int> keyValuePair2 = p;
+					return symbols.ContainsKey(keyValuePair2.Key);
+				}).OrderBy((KeyValuePair<string, int> p) =>
+				{
+					IReadOnlyDictionary<string, int> symbols = run.Pvf.Symbols;
+					KeyValuePair<string, int> keyValuePair2 = p;
+					return symbols[keyValuePair2.Key];
+				}))
 				{
 					int key = run.Pvf.Symbols[item.Key];
 					long valueOrDefault = phase.AuthoredSets.GetValueOrDefault(item.Key);
@@ -3586,7 +3878,8 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 				}
 				foreach (KeyValuePair<string, int>[] chunk in list.Chunk(255))
 				{
-					if (!(await TrySend(c, 0, 570, RaidWorldCn115.EncodeSymbols(chunk.Select((KeyValuePair<string, int> p) => new RaidWorldCn115.Symbol(run.Pvf.Symbols[p.Key], p.Value)).ToArray()), ct)))
+					byte[] ozmaSymbolsBodyR760 = RaidWorldCn115.EncodeSymbols(chunk.Select((KeyValuePair<string, int> p) => new RaidWorldCn115.Symbol(run.Pvf.Symbols[p.Key], p.Value)).ToArray());
+					if (!(await PublishLegacyWireR760Async(run, c, "r760:ozma-symbols", 570, ozmaSymbolsBodyR760, () => TrySend(c, 0, 570, ozmaSymbolsBodyR760, ct))))
 					{
 						return false;
 					}
@@ -3639,7 +3932,7 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 					{
 						return true;
 					}
-					if (!(await TrySend(c, 0, 2058, body, ct)))
+					if (!(await PublishLegacyWireR760Async(run, c, "r760:ozma-sanity", 2058, body, () => TrySend(c, 0, 2058, body, ct))))
 					{
 						return false;
 					}
@@ -3651,6 +3944,41 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 		return false;
 	}
 
+	private static RaidBattle.Participant? SelectQueuedBossDeathReporter(Room room, (long Connection, int Room, int Layer, int Generation, ushort Actor) death, out bool anyMemberInRoom)
+	{
+		anyMemberInRoom = false;
+		RaidBattle.Participant? originalAlive = null;
+		RaidBattle.Participant? anyAlive = null;
+		RaidBattle.Participant? anyLoaded = null;
+		foreach (RaidBattle.Participant p in room.Battle.Members)
+		{
+			if (p.Connection.QuestAdventure != p.State || p.Connection.Disconnected.IsCancellationRequested || p.State.Room != death.Room || p.State.Layer != death.Layer || p.State.RoomGeneration != death.Generation)
+			{
+				continue;
+			}
+			anyMemberInRoom = true;
+			if (!p.State.Loaded)
+			{
+				continue;
+			}
+			DungeonCharacterLife? life = p.State.Life;
+			if ((object)life == null || !life.Dead)
+			{
+				if (p.Connection.ConnectionId == death.Connection)
+				{
+					originalAlive = p;
+					break;
+				}
+				anyAlive ??= p;
+			}
+			else
+			{
+				anyLoaded ??= p;
+			}
+		}
+		return originalAlive ?? anyAlive ?? anyLoaded;
+	}
+
 	private async Task<RaidRun> CompleteOzmaBossDeaths(RaidRun run, CancellationToken ct)
 	{
 		if (!run.Pvf.IsOzma)
@@ -3659,39 +3987,79 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 		}
 		string id = run.Id.ToString("N");
 		RaidRun.Member owner = run.Members.First();
-		Room[] array = (from p in rooms
-			where p.Key.Run == id
-			select p.Value).ToArray();
-		foreach (Room room in array)
+		Room[] array = rooms.Where((KeyValuePair<(string Run, byte Party), Room> p) =>
 		{
-			(long Connection, int Room, int Layer, int Generation, ushort Actor)[] array2 = room.OzmaBossDeaths.ToArray();
-			for (int num2 = 0; num2 < array2.Length; num2++)
+			KeyValuePair<(string, byte), Room> keyValuePair = p;
+			return keyValuePair.Key.Item1 == id;
+		}).Select((KeyValuePair<(string Run, byte Party), Room> p) =>
+		{
+			KeyValuePair<(string, byte), Room> keyValuePair = p;
+			return keyValuePair.Value;
+		}).ToArray();
+		Room[] array2 = array;
+		foreach (Room room in array2)
+		{
+			(long Connection, int Room, int Layer, int Generation, ushort Actor)[] array3 = room.OzmaBossDeaths.ToArray();
+			for (int num2 = 0; num2 < array3.Length; num2++)
 			{
-				(long Connection, int Room, int Layer, int Generation, ushort Actor) death = array2[num2];
+				(long Connection, int Room, int Layer, int Generation, ushort Actor) death = array3[num2];
 				int num3 = checked((int)room.Battle.Profile.Id);
-				RaidBattle.Participant reporter = room.Battle.Members.FirstOrDefault((RaidBattle.Participant p) =>
-				{
-					if (p.Connection.ConnectionId == death.Connection && p.Connection.QuestAdventure == p.State && p.State.Loaded)
-					{
-						DungeonCharacterLife life = p.State.Life;
-						if (((object)life == null || !life.Dead) && !p.Connection.Disconnected.IsCancellationRequested && p.State.Room == death.Room && p.State.Layer == death.Layer)
-						{
-							return p.State.RoomGeneration == death.Generation;
-						}
-					}
-					return false;
-				});
-				if (reporter == null || run.State != RaidRun.Status.Fighting || room.Phase != run.PhaseIndex || run.Battles.GetValueOrDefault(room.Battle.Party) != num3 || run.Phase.Symbol("ozma 2phase") != 1 || run.Phase.Symbol("ozma deathless buff") != 0)
+				RaidBattle.Participant? reporter = SelectQueuedBossDeathReporter(room, death, out bool anyMemberInRoom);
+				if (!anyMemberInRoom || run.State != RaidRun.Status.Fighting || run.Phase == null || room.Phase != run.PhaseIndex || run.Battles.GetValueOrDefault(room.Battle.Party) != num3)
 				{
 					room.OzmaBossDeaths.Remove(death);
 				}
-				else if (run.Phase.BossCompletionReady(num3))
+				else if (reporter != null && run.Phase.BossCompletionReady(num3))
 				{
 					await MonsterDied(reporter.Connection, run, room, reporter.State, death.Actor, ct);
-					run = runs.Find(new SpecialDungeonOwner(owner.Account, owner.Character), id, Clock.GetUtcNow());
+					run = runs.Find(new SpecialDungeonOwner(owner.Account, owner.Character), id, Clock.GetUtcNow()) ?? run;
 					if (reporter.State.Dead.Contains(death.Actor))
 					{
 						room.OzmaBossDeaths.Remove(death);
+					}
+				}
+			}
+		}
+		return run;
+	}
+
+	private async Task<RaidRun> CompleteSirocoBossDeaths(RaidRun run, CancellationToken ct)
+	{
+		if (run.Pvf.Kind != PvfRaidKind.Siroco)
+		{
+			return run;
+		}
+		string id = run.Id.ToString("N");
+		RaidRun.Member owner = run.Members.First();
+		Room[] array = rooms.Where((KeyValuePair<(string Run, byte Party), Room> p) =>
+		{
+			KeyValuePair<(string, byte), Room> keyValuePair = p;
+			return keyValuePair.Key.Item1 == id;
+		}).Select((KeyValuePair<(string Run, byte Party), Room> p) =>
+		{
+			KeyValuePair<(string, byte), Room> keyValuePair = p;
+			return keyValuePair.Value;
+		}).ToArray();
+		Room[] array2 = array;
+		foreach (Room room in array2)
+		{
+			(long Connection, int Room, int Layer, int Generation, ushort Actor)[] array3 = room.SirocoBossDeaths.ToArray();
+			for (int num2 = 0; num2 < array3.Length; num2++)
+			{
+				(long Connection, int Room, int Layer, int Generation, ushort Actor) death = array3[num2];
+				int num3 = checked((int)room.Battle.Profile.Id);
+				RaidBattle.Participant? reporter = SelectQueuedBossDeathReporter(room, death, out bool anyMemberInRoom);
+				if (!anyMemberInRoom || run.State != RaidRun.Status.Fighting || run.Phase == null || room.Phase != run.PhaseIndex || run.Battles.GetValueOrDefault(room.Battle.Party) != num3)
+				{
+					room.SirocoBossDeaths.Remove(death);
+				}
+				else if (reporter != null && run.Phase.BossCompletionReady(num3))
+				{
+					await MonsterDied(reporter.Connection, run, room, reporter.State, death.Actor, ct);
+					run = runs.Find(new SpecialDungeonOwner(owner.Account, owner.Character), id, Clock.GetUtcNow()) ?? run;
+					if (reporter.State.Dead.Contains(death.Actor))
+					{
+						room.SirocoBossDeaths.Remove(death);
 					}
 				}
 			}
@@ -3708,7 +4076,8 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 			{
 				throw new InvalidDataException("Ozma previous-area replay differs");
 			}
-			if (await TrySend(c, 1, 2062, BakalBattleCn115.CrossingAccepted(), ct))
+			byte[] ozmaReturnBodyR1140 = BakalBattleCn115.CrossingAccepted();
+			if (await PublishLegacyWireR1140Async(run, c, $"r1140:ozma-return:{key.Item3}", 2062, ozmaReturnBodyR1140, () => TrySend(c, 1, 2062, ozmaReturnBodyR1140, ct)))
 			{
 				if (rooms.TryGetValue((previous.Battle.RunId, previous.Battle.Party), out Room value) && value.Battle == previous.Battle && value.CrossingAck == c)
 				{
@@ -3881,9 +4250,15 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 		{
 			return;
 		}
-		foreach (Room item2 in from p in rooms
-			where p.Key.Run == run.Id.ToString("N")
-			select p.Value)
+		foreach (Room item2 in rooms.Where((KeyValuePair<(string Run, byte Party), Room> p) =>
+		{
+			KeyValuePair<(string, byte), Room> keyValuePair = p;
+			return keyValuePair.Key.Item1 == run.Id.ToString("N");
+		}).Select((KeyValuePair<(string Run, byte Party), Room> p) =>
+		{
+			KeyValuePair<(string, byte), Room> keyValuePair = p;
+			return keyValuePair.Value;
+		}))
 		{
 			RaidBattle battle = item2.Battle;
 			if (run.Battles.GetValueOrDefault(battle.Party) != battle.Profile.Id)
@@ -3959,6 +4334,7 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 
 	private async Task PublishOzmaDeaths(CancellationToken ct)
 	{
+		HashSet<long> blocked = new HashSet<long>();
 		foreach (Room room in rooms.Values.Where((Room r) => r.Battle.IndependentRooms))
 		{
 			foreach (RaidBattle.Participant actor in room.Battle.Members.Where((RaidBattle.Participant p) => p.State.Life?.Dead ?? false))
@@ -3966,16 +4342,12 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 				foreach (RaidBattle.Participant item in room.Battle.Members.Where((RaidBattle.Participant p) => p.Connection.QuestAdventure == p.State && !p.Connection.Disconnected.IsCancellationRequested))
 				{
 					DungeonCharacterLife life = actor.State.Life;
-					(long Character, int Generation, long ConnectionId) key = (Character: actor.Character, Generation: life.Generation, ConnectionId: item.Connection.ConnectionId);
-					bool flag = !room.OzmaDeaths.Contains(key);
-					if (flag)
+					await Cn110LegacyOzmaDeathDeliveryR104.PublishAsync((actor.Character, life.Generation, item.Connection.ConnectionId), room.OzmaDeaths, item.Connection.ConnectionId, blocked, () =>
 					{
-						flag = await TrySend(item.Connection, 0, 32, CharacterLifeCn115.State(checked((ushort)actor.Character), alive: false, life.X, life.Y), ct);
-					}
-					if (flag)
-					{
-						room.OzmaDeaths.Add(key);
-					}
+						byte[] ozmaDeathBodyR1160 = CharacterLifeCn115.State(checked((ushort)actor.Character), alive: false, life.X, life.Y);
+						RaidRun raidRun = runs.Find(new SpecialDungeonOwner(item.Account, item.Character), room.Battle.RunId, Clock.GetUtcNow());
+						return (raidRun != null) ? PublishLegacyWireR1160Async(raidRun, item.Connection, $"r1160:ozma-death:{actor.Character}:{life.Generation}", 32, ozmaDeathBodyR1160, () => TrySend(item.Connection, 0, 32, ozmaDeathBodyR1160, ct)) : TrySend(item.Connection, 0, 32, ozmaDeathBodyR1160, ct);
+					});
 				}
 			}
 		}
@@ -4048,7 +4420,8 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 		{
 			if (!sent.Timers.TryGetValue((1, 150), out var value) || value != timer.Deadline)
 			{
-				if (!(await TrySend(c, 0, 583, RaidWorldCn115.EncodeTimer(timer), ct)))
+				byte[] preyTimerBodyR700 = RaidWorldCn115.EncodeTimer(timer);
+				if (!(await PublishLegacyWireR700Async(run, c, "prey-clock", 583, preyTimerBodyR700, () => TrySend(c, 0, 583, preyTimerBodyR700, ct))))
 				{
 					return false;
 				}
@@ -4057,25 +4430,22 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 		}
 		if (!sent.PreySymbolsInitialized)
 		{
-			if (!(await TrySend(c, 0, 570, snapshot[0], ct)))
+			if (!(await PublishLegacyWireR700Async(run, c, "prey-symbol-reset", 570, snapshot[0], () => TrySend(c, 0, 570, snapshot[0], ct))))
 			{
 				return false;
 			}
 			sent.PreySymbolsInitialized = true;
 		}
-		IEnumerable<RaidWorldCn115.Symbol> source = (from p in current
-			where !sent.PreySymbols.TryGetValue(p.Key, out var value2) || value2 != p.Value
-			select new RaidWorldCn115.Symbol(p.Key, p.Value)).Concat(from k in sent.PreySymbols.Keys
-			where !current.ContainsKey(k)
-			select new RaidWorldCn115.Symbol(k, 0));
-		foreach (RaidWorldCn115.Symbol[] item2 in source.OrderBy((RaidWorldCn115.Symbol p) => p.Id).Chunk(255))
+		Cn110LegacyPreySymbolDeliveryR101.Result result = await Cn110LegacyPreySymbolDeliveryR101.PublishAsync(current, sent.PreySymbols, 255, (RaidWorldCn115.Symbol[] chunk) =>
 		{
-			if (!(await TrySend(c, 0, 570, RaidWorldCn115.EncodeSymbols(item2), ct)))
-			{
-				return false;
-			}
+			byte[] preySymbolsBodyR700 = RaidWorldCn115.EncodeSymbols(chunk);
+			return PublishLegacyWireR700Async(run, c, "prey-symbols", 570, preySymbolsBodyR700, () => TrySend(c, 0, 570, preySymbolsBodyR700, ct));
+		});
+		sent.PreySymbols = result.Confirmed;
+		if (!result.Complete)
+		{
+			return false;
 		}
-		sent.PreySymbols = current;
 		sent.Symbols = snapshot;
 		return true;
 	}
@@ -4086,8 +4456,13 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 		{
 			return;
 		}
+		Cn115RaidDirectory.Snapshot snapshot = raids.Find(run.Key);
+		if ((object)snapshot == null)
+		{
+			return;
+		}
 		byte[] item = LegacyRaidWorldCn115.EncodeParticipants(new _003C_003Ez__ReadOnlySingleElementList<LegacyRaidWorldCn115.Party>(checked(new LegacyRaidWorldCn115.Party((int)battle.Profile.Id, operation, battle.Members.Select((RaidBattle.Participant p) => (ushort)p.Character).ToArray()))));
-		foreach (Cn115RaidDirectory.Member item2 in raids.Find(run.Key).Members.Where(Current))
+		foreach (Cn115RaidDirectory.Member item2 in snapshot.Members.Where(Current))
 		{
 			(string, long) key = (run.Id.ToString("N"), item2.Connection.ConnectionId);
 			if (!deliveries.TryGetValue(key, out Delivery value))
@@ -4134,34 +4509,28 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 			});
 			if ((object)saved != null)
 			{
-				await Publish(OwnedRun(c, text), ct);
-				await TrySend(c, 1, 1635, saved.Response, ct);
+				RaidRun preyOrderRunR1100 = OwnedRun(c, text);
+				await Publish(preyOrderRunR1100, ct);
+				await PublishLegacyWireR1100Async(preyOrderRunR1100, c, "r1100:prey-order-response", 1635, saved.Response, () => TrySend(c, 1, 1635, saved.Response, ct));
 			}
 		}
-		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is DbException) ? true : false)
+		catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is DbException) ? 1 : 0) != 0)
 		{
 			log.Write(ProtocolLogLevel.Warn, "LEGACY-RAID", "Prey mark rejected: " + ex.Message, c.ConnectionId);
 		}
 	}
 
-	private async Task PublishPreyOrders(RaidRun run, GameConnectionState c, Delivery sent, CancellationToken ct)
+	private Task<bool> PublishPreyOrders(RaidRun run, GameConnectionState c, Delivery sent, CancellationToken ct)
 	{
 		if (!run.Pvf.IsPrey)
 		{
-			return;
+			return Task.FromResult(result: true);
 		}
-		for (int party = 0; party < run.Rules.MaximumParties; party++)
+		return Cn110LegacyPreyOrderDeliveryR99.PublishAsync(run.Rules.MaximumParties, (int party) => (run.State == RaidRun.Status.Fighting) ? run.PreyOrders.GetValueOrDefault(party) : 0, sent.PreyOrders, (int party, int area) =>
 		{
-			int area = ((run.State == RaidRun.Status.Fighting) ? run.PreyOrders.GetValueOrDefault(party) : 0);
-			if (!sent.PreyOrders.TryGetValue(party, out var value) || value != area)
-			{
-				if (!(await TrySend(c, 0, 1583, PreyCn115.EncodeMark(new PreyCn115.Mark((area != 0) ? 1 : 2, party, area)), ct)))
-				{
-					break;
-				}
-				sent.PreyOrders[party] = area;
-			}
-		}
+			byte[] preyOrderBodyR760 = PreyCn115.EncodeMark(new PreyCn115.Mark((area != 0) ? 1 : 2, party, area));
+			return PublishLegacyWireR760Async(run, c, $"r760:prey-order:{party}", 1583, preyOrderBodyR760, () => TrySend(c, 0, 1583, preyOrderBodyR760, ct));
+		});
 	}
 
 	private async Task<bool> HandlePreyTown(GameConnectionState c, Cn115RaidDirectory.Snapshot raid, ReadOnlyMemory<byte> frame, CancellationToken ct)
@@ -4202,9 +4571,7 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 			bool flag = raidRun.HasResult;
 			if (flag)
 			{
-				uint areaId = move.AreaId;
-				bool flag2 = areaId <= 1;
-				flag = flag2;
+				flag = move.AreaId <= 1;
 			}
 			if (flag)
 			{
@@ -4226,7 +4593,7 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 			}
 			await RetryTowns(ct);
 		}
-		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? true : false)
+		catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? 1 : 0) != 0)
 		{
 			log.Write(ProtocolLogLevel.Warn, "LEGACY-RAID", "Prey C36 rejected: " + ex.Message, c.ConnectionId);
 		}
@@ -4239,19 +4606,19 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 		{
 			if (((ReadOnlySpan<byte>)value.State.AsSpan()).SequenceEqual((ReadOnlySpan<byte>)RaidCommandCn115.EncodeState(raids.Find(run.Key).NativeState, raids.Find(run.Key).NativePhase)))
 			{
-				goto IL_00b1;
+				goto IL_00b3;
 			}
 			if (run.HasResult && value.State.Length == 2 && value.State[1] == run.PhaseIndex)
 			{
 				byte b = value.State[0];
 				if (b >= 2 && b <= 6)
 				{
-					goto IL_00b1;
+					goto IL_00b3;
 				}
 			}
 		}
 		return false;
-		IL_00b1:
+		IL_00b3:
 		return value.Symbols != null;
 	}
 
@@ -4270,26 +4637,26 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 		bool flag = c.QuestTownId == raidTownPosition.TownId && preyTravel.IsDeck(checked((int)c.QuestTownArea));
 		if (!force)
 		{
-			bool num;
+			bool flag2;
 			if (raidTownPosition.AreaId != 3)
 			{
 				if (c.QuestTownId != raidTownPosition.TownId)
 				{
-					goto IL_014f;
+					goto IL_0151;
 				}
-				num = c.QuestTownArea == raidTownPosition.AreaId;
+				flag2 = c.QuestTownArea == raidTownPosition.AreaId;
 			}
 			else
 			{
-				num = flag;
+				flag2 = flag;
 			}
-			if (num)
+			if (flag2)
 			{
 				return;
 			}
 		}
-		goto IL_014f;
-		IL_014f:
+		goto IL_0151;
+		IL_0151:
 		townDeliveries[c.ConnectionId] = new TownDelivery(c, member.Account, member.Character, checked(new Cn115TownAreaRequest((uint)raidTownPosition.TownId, (uint)raidTownPosition.AreaId, (ushort)raidTownPosition.X, (ushort)raidTownPosition.Y, 0, Array.Empty<byte>())), run.Id.ToString("N"), Initialize: true);
 	}
 
@@ -4325,10 +4692,16 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 									continue;
 								}
 								Cn115RaidDirectory.Snapshot roster = raids.Find(run.Key);
+								if ((object)roster == null)
+								{
+									continue;
+								}
 								Cn115RaidDirectory.Member[] array3 = (from m in run.Members
 									where !m.Expired && m.Party == party
-									select roster.Members.Single((Cn115RaidDirectory.Member r) => r.Character == m.Character)).ToArray();
-								if (array3.Any((Cn115RaidDirectory.Member m) =>
+									select roster.Members.SingleOrDefault((Cn115RaidDirectory.Member r) => r.Character == m.Character) into r
+									where (object)r != null
+									select r).ToArray();
+								if (array3.Length != Enumerable.Count(run.Members, (RaidRun.Member m) => !m.Expired && m.Party == party) || array3.Any((Cn115RaidDirectory.Member m) =>
 								{
 									if (Current(m))
 									{
@@ -4445,7 +4818,8 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 				bool flag = !sent.Skip;
 				if (flag)
 				{
-					flag = await TrySend(c, 0, 586, Array.Empty<byte>(), ct);
+					byte[] movieBodyR1140 = Array.Empty<byte>();
+					flag = await PublishLegacyWireR1140Async(raidRun, c, "r1140:legacy-movie-skip", 586, movieBodyR1140, () => TrySend(c, 0, 586, movieBodyR1140, ct));
 				}
 				if (flag)
 				{
@@ -4468,7 +4842,7 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 				await Publish(OwnedRun(c, text), ct);
 			}
 		}
-		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? true : false)
+		catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? 1 : 0) != 0)
 		{
 			log.Write(ProtocolLogLevel.Warn, "LEGACY-RAID", "C651 rejected: " + ex.Message, c.ConnectionId);
 		}
@@ -4478,14 +4852,14 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 	{
 		if (run.State == RaidRun.Status.PhaseResult && Awards != null)
 		{
-			RaidRun.PhaseReward? phaseReward = run.RewardFor(run.PhaseIndex);
+			RaidRun.PhaseReward phaseReward = run.RewardFor(run.PhaseIndex);
 			if ((object)phaseReward == null || !phaseReward.Committed)
 			{
 				RaidRun.Member member = run.Members.First();
 				SpecialDungeonOwner actor = new SpecialDungeonOwner(member.Account, member.Character);
 				string id = run.Id.ToString("N");
 				Awards.Complete(actor, id, Clock.GetUtcNow(), System.Random.Shared);
-				return runs.Find(actor, id, Clock.GetUtcNow());
+				return runs.Find(actor, id, Clock.GetUtcNow()) ?? run;
 			}
 		}
 		return run;
@@ -4509,18 +4883,24 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 			if (!run.MovieFinished.Contains(c.Session.SelectedCharacterId.Value))
 			{
 				uint elapsed = (uint)Math.Clamp((run.ResultStartedAt.Value - run.PhaseStartedAt).TotalSeconds, 0.0, 4294967295.0);
-				if (!sent.Report)
+				byte[] report = projection.Result(run.State != RaidRun.Status.Failed, phase, elapsed);
+				byte[] resultStateR490 = RaidCommandCn115.EncodeState(3, phase);
+				byte[] fiendStateR490 = (run.Pvf.IsFiendWar ? FiendWarCn115.EncodeState(3, (byte)phase, run.State != RaidRun.Status.Failed) : null);
+				LegacyResultHeaderR490 legacyResultHeaderR = await PublishLegacyResultHeaderR490Async(run, c, report, resultStateR490, fiendStateR490, (ushort opcode, byte[] body) => PublishLegacyWireR1160Async(run, c, $"r1160:legacy-result-header:{opcode}", opcode, body, () => TrySend(c, 0, opcode, body, ct)));
+				run = legacyResultHeaderR.Run;
+				if (legacyResultHeaderR.Stage >= 1)
 				{
-					if (!(await TrySend(c, 0, 588, projection.Result(run.State != RaidRun.Status.Failed, phase, elapsed), ct)))
-					{
-						return true;
-					}
 					sent.Report = true;
 				}
-				if (await State(3))
+				if (legacyResultHeaderR.Stage >= 2)
 				{
-					sent.Movie = true;
+					delivery.State = resultStateR490;
 				}
+				if (legacyResultHeaderR.Stage >= 3 && fiendStateR490 != null)
+				{
+					sent.FiendState = fiendStateR490;
+				}
+				sent.Movie = legacyResultHeaderR.Complete;
 				return true;
 			}
 			if (run.State == RaidRun.Status.Failed)
@@ -4531,11 +4911,12 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 				}
 				return true;
 			}
-			RaidRun.PhaseReward? phaseReward = run.RewardFor(run.PhaseIndex);
+			RaidRun.PhaseReward phaseReward = run.RewardFor(run.PhaseIndex);
 			if ((object)phaseReward == null || !phaseReward.Committed || Awards == null)
 			{
 				return true;
 			}
+			RestoreLegacyPhaseRewardR312(run, c, sent);
 			if (run.Pvf.IsPrey && run.PhaseIndex == 0)
 			{
 				sent.Cards = true;
@@ -4546,7 +4927,8 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 				return true;
 			}
 		}
-		bool flag3;
+		bool flag4;
+		bool flag2;
 		if (!sent.Cards)
 		{
 			try
@@ -4586,34 +4968,40 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 					sent.Inventory = true;
 				}
 				byte[][] cards = projection.Cards(Awards.Read(run, run.PhaseIndex), run.Pvf.IsFiendWar ? c.Session.SelectedCharacterId : ((long?)null));
-				while (sent.NextCard < cards.Length)
+				LegacyCardPublishR430 legacyCardPublishR = await PublishResultCardsR430Async(run, c, cards, (byte[] body) => PublishLegacyWireR1160Async(run, c, "r1160:legacy-result-card", 587, body, () => TrySend(c, 0, 587, body, ct)));
+				run = legacyCardPublishR.Run;
+				sent.NextCard = legacyCardPublishR.Cursor;
+				if (!legacyCardPublishR.Complete)
 				{
-					if (!(await TrySend(c, 0, 587, cards[sent.NextCard], ct)))
-					{
-						return true;
-					}
-					sent.NextCard++;
+					return true;
 				}
 				if (await State(4))
 				{
 					sent.Cards = true;
+					flag2 = run.State == RaidRun.Status.Succeeded;
+					if (flag2)
+					{
+						flag2 = !(await PublishLegacyRaidFinalProgressR182Async(run, c, sent, ct));
+					}
+					if (flag2)
+					{
+						return true;
+					}
 					if (run.Pvf.IsPrey)
 					{
 						sent.CardOpenedAt = Clock.GetUtcNow();
 					}
-					bool flag = run.State == RaidRun.Status.Succeeded;
-					if (flag)
-					{
-						PvfRaidKind kind = run.Pvf.Kind;
-						bool flag2 = (uint)kind <= 1u;
-						flag = flag2;
-					}
-					flag3 = flag;
+					bool flag3 = run.State == RaidRun.Status.Succeeded;
 					if (flag3)
 					{
-						flag3 = await State(6);
+						flag3 = (uint)run.Pvf.Kind <= 1u || run.Pvf.IsFiendWar;
 					}
-					if (flag3)
+					flag4 = flag3;
+					if (flag4)
+					{
+						flag4 = await State(6);
+					}
+					if (flag4)
 					{
 						sent.Waiting = true;
 					}
@@ -4623,30 +5011,51 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 			{
 				log.Write(ProtocolLogLevel.Warn, "LEGACY-RAID", "Committed cards retained: " + ex.Message, c.ConnectionId);
 			}
+			catch (OperationCanceledException ex2) when (Cn110LegacyRaidDeliveryR69.IsDisconnectedRecipient(ex2, c, ct))
+			{
+				log.Write(ProtocolLogLevel.Warn, "LEGACY-RAID", "Committed cards retained: " + ex2.Message, c.ConnectionId);
+			}
+			return true;
+		}
+		flag2 = run.State == RaidRun.Status.Succeeded;
+		if (flag2)
+		{
+			flag2 = !(await PublishLegacyRaidFinalProgressR182Async(run, c, sent, ct));
+		}
+		if (flag2)
+		{
 			return true;
 		}
 		if (run.State == RaidRun.Status.Intermission)
 		{
 			await State(5);
 		}
-		flag3 = run.State == RaidRun.Status.Succeeded;
-		if (flag3)
+		flag4 = run.State == RaidRun.Status.Succeeded;
+		if (flag4)
 		{
-			PvfRaidKind kind = run.Pvf.Kind;
-			bool flag = (uint)kind <= 1u;
-			flag3 = flag;
+			flag4 = (uint)run.Pvf.Kind <= 1u || run.Pvf.IsFiendWar;
 		}
-		if (flag3 && await State(6))
+		flag2 = flag4;
+		if (flag2)
+		{
+			flag2 = await State(6);
+		}
+		if (flag2)
 		{
 			sent.Waiting = true;
 		}
 		if (run.Pvf.IsPrey && run.State == RaidRun.Status.Succeeded)
 		{
-			DateTimeOffset? cardOpenedAt = sent.CardOpenedAt;
-			if (cardOpenedAt.HasValue)
+			DateTimeOffset? cardOpenedAt2 = sent.CardOpenedAt;
+			if (cardOpenedAt2.HasValue)
 			{
-				DateTimeOffset valueOrDefault = cardOpenedAt.GetValueOrDefault();
-				if (Clock.GetUtcNow() >= valueOrDefault + PreyCardPresentation && preyTravel != null && c.QuestTownId == preyTravel.Town && c.QuestTownArea == preyTravel.Waiting && await State(6))
+				DateTimeOffset valueOrDefault = cardOpenedAt2.GetValueOrDefault();
+				flag2 = Clock.GetUtcNow() >= valueOrDefault + PreyCardPresentation && preyTravel != null && c.QuestTownId == preyTravel.Town && c.QuestTownArea == preyTravel.Waiting;
+				if (flag2)
+				{
+					flag2 = await State(6);
+				}
+				if (flag2)
 				{
 					sent.Waiting = true;
 				}
@@ -4658,7 +5067,7 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 			byte[] body = RaidCommandCn115.EncodeState(state, phase);
 			if (!((ReadOnlySpan<byte>)delivery.State.AsSpan()).SequenceEqual((ReadOnlySpan<byte>)body))
 			{
-				if (!(await TrySend(c, 0, 574, body, ct)))
+				if (!(await PublishLegacyWireR1140Async(run, c, $"r1140:legacy-result-state:{state}", 574, body, () => TrySend(c, 0, 574, body, ct))))
 				{
 					return false;
 				}
@@ -4669,7 +5078,7 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 				byte[] fiend = FiendWarCn115.EncodeState(state, checked((byte)phase), run.State != RaidRun.Status.Failed);
 				if (!((ReadOnlySpan<byte>)sent.FiendState.AsSpan()).SequenceEqual((ReadOnlySpan<byte>)fiend))
 				{
-					if (!(await TrySend(c, 0, 1511, fiend, ct)))
+					if (!(await PublishLegacyWireR1140Async(run, c, $"r1140:fiend-result-state:{state}", 1511, fiend, () => TrySend(c, 0, 1511, fiend, ct))))
 					{
 						return false;
 					}
@@ -4682,7 +5091,7 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 
 	private async Task CloseFailed(RaidRun run, CancellationToken ct)
 	{
-		if (run.State != RaidRun.Status.Failed || !run.Members.All((RaidRun.Member m) => m.Expired || run.Released.Contains(m.Character) || (m.Connection > 0 && results.TryGetValue((run.Id.ToString("N"), m.Connection, run.PhaseIndex, run.ResultStartedAt), out ResultDelivery value) && value.Waiting)))
+		if (run.State != RaidRun.Status.Failed || !run.Members.All((RaidRun.Member m) => m.Expired || (run.Released.Contains(m.Character) && run.DepartureDeliveredR370(m.Character)) || (m.Connection > 0 && run.ResultDeliveredR370(m.Character, auction: false) && results.TryGetValue((run.Id.ToString("N"), m.Connection, run.PhaseIndex, run.ResultStartedAt), out ResultDelivery value) && value.Waiting)))
 		{
 			return;
 		}
@@ -4696,20 +5105,15 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 				throw new InvalidDataException("Legacy failure changed");
 			}
 			return new LegacyRaidRunStore.Transition(new byte[1] { 1 }, Array.Empty<SpecialDungeonEconomy>());
-		}) == null)
+		}) != null)
 		{
-			return;
-		}
-		Cn115RaidDirectory.Snapshot recruitment = raids.ReturnToRecruitment(runs.Find(actor, text, Clock.GetUtcNow()));
-		active.Remove(text);
-		if ((object)recruitment == null)
-		{
-			return;
-		}
-		foreach (Cn115RaidDirectory.Member member2 in recruitment.Members.Where(Current))
-		{
-			await TrySend(member2.Connection, 0, 578, RaidRosterCn115.EncodeFull(projection.Record(recruitment)), ct);
-			await TrySend(member2.Connection, 0, 574, RaidCommandCn115.EncodeState(0, -1), ct);
+			Cn115RaidDirectory.Snapshot snapshot = raids.ReturnToRecruitment(runs.Find(actor, text, Clock.GetUtcNow()));
+			active.Remove(text);
+			CompleteLegacyExitStateR370(text);
+			if ((object)snapshot != null)
+			{
+				await DeliverRecruitmentDepartureR93(snapshot, ct);
+			}
 		}
 	}
 
@@ -4722,9 +5126,15 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 			return value.Body;
 		}
 		byte[] array2 = RaidRosterCn115.EncodeFull(projection.Record(raid));
-		string[] array3 = (from p in fiendRosters
-			where p.Value.Expires <= Clock.GetUtcNow()
-			select p.Key).ToArray();
+		string[] array3 = fiendRosters.Where((KeyValuePair<string, RosterProjection> p) =>
+		{
+			KeyValuePair<string, RosterProjection> keyValuePair = p;
+			return keyValuePair.Value.Expires <= Clock.GetUtcNow();
+		}).Select((KeyValuePair<string, RosterProjection> p) =>
+		{
+			KeyValuePair<string, RosterProjection> keyValuePair = p;
+			return keyValuePair.Key;
+		}).ToArray();
 		foreach (string key2 in array3)
 		{
 			fiendRosters.Remove(key2);
@@ -4746,17 +5156,14 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 					try
 					{
 						RaidRun run = OwnedRun(c, id);
-						PvfRaidKind kind = run.Pvf.Kind;
-						bool flag = (uint)kind <= 1u;
-						bool flag2 = !flag;
+						bool flag = (uint)run.Pvf.Kind > 1u;
 						RaidRun.Status state;
-						if (!flag2)
+						if (!flag)
 						{
 							state = run.State;
-							bool flag3 = (((uint)(state - 2) <= 2u || state == RaidRun.Status.Succeeded) ? true : false);
-							flag2 = !flag3;
+							flag = ((uint)(state - 2) > 2u && state != RaidRun.Status.Succeeded) || 1 == 0;
 						}
-						if (flag2)
+						if (flag)
 						{
 							return false;
 						}
@@ -4765,9 +5172,7 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 							return true;
 						}
 						byte[] body = Cn115PacketCipher.Transform(cn115KeyMaterial, 72, frame.Span.Slice(13), encrypt: false);
-						byte b = body[0];
-						flag2 = (uint)(b - 1) <= 1u;
-						if (!flag2 || body[1] != 2 || body[2] != 1)
+						if ((uint)(body[0] - 1) > 1u || body[1] != 2 || body[2] > 1)
 						{
 							return true;
 						}
@@ -4775,7 +5180,7 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 						await Advance(id, owner, ct);
 						run = OwnedRun(c, id);
 						state = run.State;
-						if (((uint)(state - 2) > 2u && state != RaidRun.Status.Succeeded) || 1 == 0)
+						if ((uint)(state - 2) > 2u && state != RaidRun.Status.Succeeded)
 						{
 							return false;
 						}
@@ -4793,14 +5198,14 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 									RaidBattle raid = state2.Raid;
 									if (raid != null && rooms.TryGetValue((id, raid.Party), out Room value) && value.Battle == raid && value.Phase == run.PhaseIndex && raid.Members.Any((RaidBattle.Participant p) => p.Connection == c && p.State == state2))
 									{
-										goto IL_0447;
+										goto IL_042b;
 									}
 								}
 							}
 							return false;
 						}
-						goto IL_0447;
-						IL_0447:
+						goto IL_042b;
+						IL_042b:
 						await adventure.AcknowledgeLegionResult(c, body[0], body[1], ct);
 						if (body[0] == 2)
 						{
@@ -4821,7 +5226,7 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 						}
 						return true;
 					}
-					catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is IOException || ex is DbException) ? true : false)
+					catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is IOException || ex is DbException) ? 1 : 0) != 0)
 					{
 						log.Write(ProtocolLogLevel.Warn, "LEGACY-RAID", "Linked C72 return retained: " + ex.Message, c.ConnectionId);
 						return true;
@@ -4841,7 +5246,8 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 			{
 				if (sent.SirocoSymbolPhase != run.PhaseIndex)
 				{
-					if (!(await TrySend(c, 0, 570, RaidWorldCn115.EncodeSymbols(Array.Empty<RaidWorldCn115.Symbol>(), reset: true), ct)))
+					byte[] sirocoResetBodyR1140 = RaidWorldCn115.EncodeSymbols(Array.Empty<RaidWorldCn115.Symbol>(), reset: true);
+					if (!(await PublishLegacyWireR1140Async(run, c, $"r1140:siroco-reset:{run.PhaseIndex}", 570, sirocoResetBodyR1140, () => TrySend(c, 0, 570, sirocoResetBodyR1140, ct))))
 					{
 						return false;
 					}
@@ -4875,14 +5281,42 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 				{
 					view[item2.Key] = 0;
 				}
-				KeyValuePair<string, int>[] source = (from p in view
-					where run.Pvf.Symbols.ContainsKey(p.Key)
-					where !sent.SirocoSymbols.TryGetValue(run.Pvf.Symbols[p.Key], out var value2) || value2 != p.Value || phase.AuthoredSets.GetValueOrDefault(p.Key) != sent.SirocoSets.GetValueOrDefault(p.Key)
-					orderby run.Pvf.Symbols[p.Key]
-					select p).ToArray();
+				KeyValuePair<string, int>[] source = view.Where((KeyValuePair<string, int> p) =>
+				{
+					IReadOnlyDictionary<string, int> symbols = run.Pvf.Symbols;
+					KeyValuePair<string, int> keyValuePair2 = p;
+					return symbols.ContainsKey(keyValuePair2.Key);
+				}).Where((KeyValuePair<string, int> p) =>
+				{
+					Dictionary<int, int> sirocoSymbols = sent.SirocoSymbols;
+					IReadOnlyDictionary<string, int> symbols = run.Pvf.Symbols;
+					KeyValuePair<string, int> keyValuePair2 = p;
+					if (sirocoSymbols.TryGetValue(symbols[keyValuePair2.Key], out var value2))
+					{
+						int num2 = value2;
+						keyValuePair2 = p;
+						if (num2 == keyValuePair2.Value)
+						{
+							IReadOnlyDictionary<string, long> authoredSets = phase.AuthoredSets;
+							keyValuePair2 = p;
+							long valueOrDefault = authoredSets.GetValueOrDefault(keyValuePair2.Key);
+							Dictionary<string, long> sirocoSets = sent.SirocoSets;
+							keyValuePair2 = p;
+							return valueOrDefault != sirocoSets.GetValueOrDefault(keyValuePair2.Key);
+						}
+					}
+					return true;
+				}).OrderBy((KeyValuePair<string, int> p) =>
+				{
+					IReadOnlyDictionary<string, int> symbols = run.Pvf.Symbols;
+					KeyValuePair<string, int> keyValuePair2 = p;
+					return symbols[keyValuePair2.Key];
+				})
+					.ToArray();
 				foreach (KeyValuePair<string, int>[] chunk in source.Chunk(255))
 				{
-					if (!(await TrySend(c, 0, 570, RaidWorldCn115.EncodeSymbols(chunk.Select((KeyValuePair<string, int> p) => new RaidWorldCn115.Symbol(run.Pvf.Symbols[p.Key], p.Value)).ToArray()), ct)))
+					byte[] sirocoSymbolsBodyR1140 = RaidWorldCn115.EncodeSymbols(chunk.Select((KeyValuePair<string, int> p) => new RaidWorldCn115.Symbol(run.Pvf.Symbols[p.Key], p.Value)).ToArray());
+					if (!(await PublishLegacyWireR1140Async(run, c, $"r1140:siroco-symbols:{run.PhaseIndex}:{chunk[0].Key}", 570, sirocoSymbolsBodyR1140, () => TrySend(c, 0, 570, sirocoSymbolsBodyR1140, ct))))
 					{
 						return false;
 					}
@@ -4911,8 +5345,7 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 				{
 					return await HandlePreyTown(c, snapshot, frame, ct);
 				}
-				PvfRaidKind kind = catalogs[snapshot.Options.Raid].Kind;
-				if ((uint)kind <= 1u)
+				if ((uint)catalogs[snapshot.Options.Raid].Kind <= 1u)
 				{
 					string runId = snapshot.RunId;
 					if (runId != null && OwnedRun(c, runId).HasResult)
@@ -4949,12 +5382,12 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 				{
 					if (adventure == null || OperationGate == null)
 					{
-						goto IL_04c9;
+						goto IL_0b84;
 					}
 					byte[] cn115KeyMaterial2 = c.Cn115KeyMaterial;
 					if (cn115KeyMaterial2 == null || cn115KeyMaterial2.Length != 334 || frame.Length != 45)
 					{
-						goto IL_04c9;
+						goto IL_0b84;
 					}
 					byte[] body = Cn115PacketCipher.Transform(cn115KeyMaterial2, 36, frame.Span.Slice(13), encrypt: false);
 					if (!Cn115TownMovementRequests.TryParseSetUserArea(body, out var request2) || !adventure.CanMoveLegacyTown(c, request2))
@@ -4967,12 +5400,10 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 					RaidRun raidRun = OwnedRun(c, id);
 					advanced = elapsed.ElapsedMilliseconds;
 					bool flag = raidRun.HasResult;
-					uint areaId;
 					bool flag2;
 					if (flag)
 					{
-						areaId = request2.AreaId;
-						flag2 = areaId <= 1;
+						flag2 = request2.AreaId <= 1;
 						flag = flag2;
 					}
 					if (flag)
@@ -4981,14 +5412,11 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 					}
 					FiendWarRules.Variant rules = raidRun.Pvf.FiendWarVariant(raidRun.IsSolo);
 					RaidRun.Member member = raidRun.Find(owner.Character);
-					areaId = request2.AreaId;
-					flag = areaId <= 1;
+					flag = request2.AreaId <= 1;
 					flag2 = flag;
 					if (!flag2)
 					{
-						uint questTownArea = c.QuestTownArea;
-						bool flag3 = questTownArea <= 1;
-						flag2 = flag3;
+						flag2 = c.QuestTownArea <= 1;
 					}
 					bool supplyVisit = flag2;
 					if (raidRun.State != RaidRun.Status.Fighting || c.QuestAdventure != null || c.QuestDungeonMenu || request2.TownId != rules.Town || c.QuestTownId != rules.Town || request2.AreaId > int.MaxValue || (!supplyVisit && c.QuestTownArea != raidRun.FiendWarAreaFor(member.Party)))
@@ -5029,12 +5457,12 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 					arrived = elapsed.ElapsedMilliseconds;
 					await Publish(OwnedRun(c, id), ct);
 					await EnterWorldEncounters(OwnedRun(c, id), ct);
-					goto end_IL_0489;
-					IL_04c9:
+					goto end_IL_0478;
+					IL_0b84:
 					return true;
-					end_IL_0489:;
+					end_IL_0478:;
 				}
-				catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? true : false)
+				catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? 1 : 0) != 0)
 				{
 					log.Write(ProtocolLogLevel.Warn, "LEGACY-RAID", "C36 rejected: " + ex.Message, c.ConnectionId);
 				}
@@ -5069,25 +5497,25 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 				string preyRun = item.PreyRun;
 				if (preyRun == null)
 				{
-					goto IL_0266;
+					goto IL_0284;
 				}
 				RaidRun raidRun = runs.Find(new SpecialDungeonOwner(item.Account, item.Character), preyRun, Clock.GetUtcNow());
-				if (raidRun == null || !PreyViewReady(raidRun, c))
+				if (raidRun != null && PreyViewReady(raidRun, c))
 				{
-					continue;
+					goto IL_0284;
 				}
-				if (item.Initialize)
-				{
-					await Cn115TownQuestRefresh.RestoreUserStateAsync(c, item.Character, ct);
-				}
-				goto IL_0266;
-				IL_0266:
-				await adventure.MoveLegacyTownAsync(c, item.Request, ct);
+				continue;
+				IL_0284:
+				await item.Restore.PublishAsync(item.Initialize, () => Cn115TownQuestRefresh.RestoreUserStateAsync(c, item.Character, ct), () => adventure.MoveLegacyTownAsync(c, item.Request, ct));
 				townDeliveries.Remove(pair.Key);
 			}
 			catch (IOException ex)
 			{
 				log.Write(ProtocolLogLevel.Warn, "LEGACY-RAID", "Owned town movement retained: " + ex.Message, c.ConnectionId);
+			}
+			catch (OperationCanceledException ex2) when (Cn110LegacyRaidDeliveryR69.IsDisconnectedRecipient(ex2, c, ct))
+			{
+				log.Write(ProtocolLogLevel.Warn, "LEGACY-RAID", "Owned town movement retained: " + ex2.Message, c.ConnectionId);
 			}
 		}
 	}
@@ -5103,7 +5531,8 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 		byte[] array = (from m in run.Members
 			where !m.Expired && m.Party > 0
 			select m.Party).Distinct().ToArray();
-		foreach (byte party in array)
+		byte[] array2 = array;
+		foreach (byte party in array2)
 		{
 			if (run.Battles.ContainsKey(party) || rooms.ContainsKey((id, party)))
 			{
@@ -5115,14 +5544,20 @@ public sealed class Cn115LegacyRaidPreparation(Cn115RaidDirectory raids, IReadOn
 				continue;
 			}
 			Cn115RaidDirectory.Snapshot raid = raids.Find(run.Key);
-			Cn115RaidDirectory.Member[] source = (from m in run.Members
-				where !m.Expired && m.Party == party
-				select raid.Members.Single((Cn115RaidDirectory.Member r) => r.Character == m.Character)).ToArray();
-			if (source.Any((Cn115RaidDirectory.Member m) => !Current(m) || townDeliveries.ContainsKey(m.Connection.ConnectionId) || m.Connection.QuestAdventure != null || m.Connection.QuestDungeonMenu || m.Connection.QuestTownId != rules.Town || m.Connection.QuestTownArea != area))
+			if ((object)raid == null)
 			{
 				continue;
 			}
-			GameConnectionState leader = source.SingleOrDefault((Cn115RaidDirectory.Member m) => m.Character == run.PartyLeader(party))?.Connection;
+			Cn115RaidDirectory.Member[] array3 = (from m in run.Members
+				where !m.Expired && m.Party == party
+				select raid.Members.SingleOrDefault((Cn115RaidDirectory.Member r) => r.Character == m.Character) into r
+				where (object)r != null
+				select r).ToArray();
+			if (array3.Length != Enumerable.Count(run.Members, (RaidRun.Member m) => !m.Expired && m.Party == party) || array3.Any((Cn115RaidDirectory.Member m) => !Current(m) || townDeliveries.ContainsKey(m.Connection.ConnectionId) || m.Connection.QuestAdventure != null || m.Connection.QuestDungeonMenu || m.Connection.QuestTownId != rules.Town || m.Connection.QuestTownArea != area))
+			{
+				continue;
+			}
+			GameConnectionState leader = array3.SingleOrDefault((Cn115RaidDirectory.Member m) => m.Character == run.PartyLeader(party))?.Connection;
 			if (leader != null)
 			{
 				int dungeon = rules.Areas.Single((FiendWarRules.Area a) => a.Id == area).Dungeon;

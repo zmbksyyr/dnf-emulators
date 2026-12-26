@@ -11,11 +11,11 @@ public sealed class Cn115WeiyangLoot(PvfWeiyangCatalog catalog, PvfWeiyangReward
 {
 	public sealed record Selection(int Group, int Entry, uint Quality, string? Trade = null, WeiyangOddCn115.Option[]? OddOptions = null, byte[]? CompassData = null);
 
-	public Func<WeiyangRunInfo, string, PvfWeiyangRewardCatalog.DropGroup[], IReadOnlyList<Selection>>? Draws { get; init; }
+	public Func<WeiyangRunInfo, string, PvfWeiyangRewardCatalog.DropGroup[], IReadOnlyList<Selection>>? Draws { get; set; }
 
-	public Func<WeiyangRunInfo, string, IReadOnlyList<(uint Item, uint Count)>>? ExtraMaterials { get; init; }
+	public Func<WeiyangRunInfo, string, IReadOnlyList<(uint Item, uint Count)>>? ExtraMaterials { get; set; }
 
-	public Func<WeiyangRunInfo, byte[], PvfWeiyangRewardCatalog.DropGroup[]?>? TreasureGroups { get; init; }
+	public Func<WeiyangRunInfo, byte[], PvfWeiyangRewardCatalog.DropGroup[]?>? TreasureGroups { get; set; }
 
 	public byte[][] Generate(WeiyangRunInfo run, byte[] actor)
 	{

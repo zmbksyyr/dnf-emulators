@@ -39,17 +39,17 @@ public sealed class Cn115RubyCursePreparation(RubyCurseRunStore runs, SqliteSpec
 
 	private Task? timer;
 
-	public Func<QuestAdventureProfile, byte[], byte[][]>? RollGround { get; init; }
+	public Func<QuestAdventureProfile, byte[], byte[][]>? RollGround { get; set; }
 
-	public TimeProvider Clock { get; init; } = TimeProvider.System;
+	public TimeProvider Clock { get; set; } = TimeProvider.System;
 
-	public SemaphoreSlim? OperationGate { get; init; }
+	public SemaphoreSlim? OperationGate { get; set; }
 
-	public ushort FailureCode { get; init; }
+	public ushort FailureCode { get; set; }
 
-	public Func<int, int, uint, int>? HiddenSelection { get; init; }
+	public Func<int, int, uint, int>? HiddenSelection { get; set; }
 
-	public Cn115RubyCurseRandomPolicy LocalRandom { get; init; } = new Cn115RubyCurseRandomPolicy();
+	public Cn115RubyCurseRandomPolicy LocalRandom { get; set; } = new Cn115RubyCurseRandomPolicy();
 
 	public async Task<bool> GmMoveRoomAsync(GameConnectionState c, GmRoomTarget target, CancellationToken ct)
 	{
@@ -59,7 +59,7 @@ public sealed class Cn115RubyCursePreparation(RubyCurseRunStore runs, SqliteSpec
 			if (battle != null && battle.State == c.QuestAdventure)
 			{
 				RubyCurseRun rubyCurseRun = Owned(c, battle.RunId);
-				if ((object)runs.Battle(rubyCurseRun.Owner, battle.RunId, target.Receipt, target.Identity, (RubyCurseRun next) => (!next.Move(c.ConnectionId, battle.Attempt, target.X, target.Y, nextLayer: false, allowUncleared: true)) ? null : new RubyCurseRunStore.BattleChange(new byte[1] { 1 })) == null)
+				if ((object)runs.Battle(rubyCurseRun.Owner, battle.RunId, target.Receipt, target.Identity, (RubyCurseRun next) => next.Move(c.ConnectionId, battle.Attempt, target.X, target.Y, nextLayer: false, allowUncleared: true) ? new RubyCurseRunStore.BattleChange(new byte[1] { 1 }) : null) == null)
 				{
 					return false;
 				}
@@ -98,6 +98,7 @@ public sealed class Cn115RubyCursePreparation(RubyCurseRunStore runs, SqliteSpec
 			case 70:
 			case 71:
 			case 72:
+			case 1426:
 				flag2 = true;
 				break;
 			default:
@@ -132,7 +133,7 @@ public sealed class Cn115RubyCursePreparation(RubyCurseRunStore runs, SqliteSpec
 			Cn115DungeonEntry? cn115DungeonEntry = ((opcode == 16 && frame.Length == 45) ? Cn115DungeonEntry.Parse(body) : ((Cn115DungeonEntry?)null));
 			RubyCurseRun rubyCurseRun;
 			RubyCurseBattle battle;
-			int num3;
+			ushort num3;
 			checked
 			{
 				bool flag4 = cn115DungeonEntry.HasValue && ((object)catalog.FindFloor((int)cn115DungeonEntry.Value.Dungeon) != null || catalog.HiddenDungeons.ContainsKey((int)cn115DungeonEntry.Value.Dungeon));
@@ -172,7 +173,7 @@ public sealed class Cn115RubyCursePreparation(RubyCurseRunStore runs, SqliteSpec
 					{
 						return true;
 					}
-					if ((object)runs.Battle(owner, saved.RunId, "exit", new byte[1] { 1 }, (RubyCurseRun r) => (!r.Close(c.ConnectionId)) ? null : new RubyCurseRunStore.BattleChange(new byte[1] { 1 })) == null)
+					if ((object)runs.Battle(owner, saved.RunId, "exit", new byte[1] { 1 }, (RubyCurseRun r) => r.Close(c.ConnectionId) ? new RubyCurseRunStore.BattleChange(new byte[1] { 1 }) : null) == null)
 					{
 						return true;
 					}
@@ -181,61 +182,68 @@ public sealed class Cn115RubyCursePreparation(RubyCurseRunStore runs, SqliteSpec
 					battles.Remove(saved.RunId);
 					return true;
 				}
-				if (opcode == 72 && rubyCurseRun.State == RubyCurseRun.RunState.Cleared && body.Length == 16 && body[0] == 1 && body[1] <= 2 && body[2] == 1 && ((ReadOnlySpan<byte>)body.AsSpan(3)).IndexOfAnyExcept((byte)0) < 0)
-				{
-					if (!FreezeReward(rubyCurseRun))
-					{
-						return true;
-					}
-					if ((object)runs.Battle(owner, saved.RunId, "exit", new byte[1] { 1 }, (RubyCurseRun r) => (!r.Close(c.ConnectionId)) ? null : new RubyCurseRunStore.BattleChange(new byte[1] { 1 })) == null)
-					{
-						return true;
-					}
-					battle.ExitOption = body[1];
-					await Return(battle, runs.Find(owner, saved.RunId), ct);
-					battles.Remove(saved.RunId);
-					return true;
-				}
-				if (opcode == 37 && body.Length == 16 && ((ReadOnlySpan<byte>)body.AsSpan()).IndexOfAnyExcept((byte)0) < 0)
-				{
-					battle.LoadingRequested = true;
-					await Advance(c, saved.RunId, ct);
-					return true;
-				}
-				QuestAdventureState state2 = battle.State;
-				if (!state2.Loaded || state2.Room != rubyCurseRun.Encounter.Room || state2.Layer != rubyCurseRun.Encounter.Layer)
-				{
-					return true;
-				}
-				if (opcode == 43 && body.Length == 24)
-				{
-					await PickLoot(c, rubyCurseRun, battle, body, ct);
-					return true;
-				}
-				if (rubyCurseRun.State != RubyCurseRun.RunState.Fighting || rubyCurseRun.Dead)
-				{
-					return true;
-				}
-				if (opcode != 39)
-				{
-					goto IL_0cfd;
-				}
-				num3 = body.Length;
+				num3 = opcode;
 			}
-			if (num3 < 88 || num3 > 512 || body.Length % 8 != 0)
+			bool flag5 = (((uint)(num3 - 69) <= 1u || num3 == 1426) ? true : false);
+			if (flag5 && frame.Length == 13 && rubyCurseRun.State == RubyCurseRun.RunState.Cleared && adventure != null)
 			{
-				goto IL_0cfd;
+				await adventure.AcknowledgeSeonCardAsync(c, (ushort)((opcode == 1426) ? 71 : opcode), ct);
+				return true;
+			}
+			if (opcode == 72 && rubyCurseRun.State == RubyCurseRun.RunState.Cleared && body.Length == 16 && body[0] == 1 && body[1] <= 2 && body[2] <= 1 && ((ReadOnlySpan<byte>)body.AsSpan(3)).IndexOfAnyExcept((byte)0) < 0)
+			{
+				if (!FreezeReward(rubyCurseRun))
+				{
+					return true;
+				}
+				if ((object)runs.Battle(owner, saved.RunId, "exit", new byte[1] { 1 }, (RubyCurseRun r) => r.Close(c.ConnectionId) ? new RubyCurseRunStore.BattleChange(new byte[1] { 1 }) : null) == null)
+				{
+					return true;
+				}
+				battle.ExitOption = body[1];
+				await Return(battle, runs.Find(owner, saved.RunId), ct);
+				battles.Remove(saved.RunId);
+				return true;
+			}
+			if (opcode == 37 && body.Length == 16 && ((ReadOnlySpan<byte>)body.AsSpan()).IndexOfAnyExcept((byte)0) < 0)
+			{
+				battle.LoadingRequested = true;
+				await Advance(c, saved.RunId, ct);
+				return true;
+			}
+			QuestAdventureState state2 = battle.State;
+			if (!state2.Loaded || state2.Room != rubyCurseRun.Encounter.Room || state2.Layer != rubyCurseRun.Encounter.Layer)
+			{
+				return true;
+			}
+			if (opcode == 43 && body.Length == 24)
+			{
+				await PickLoot(c, rubyCurseRun, battle, body, ct);
+				return true;
+			}
+			if (rubyCurseRun.State != RubyCurseRun.RunState.Fighting || rubyCurseRun.Dead)
+			{
+				return true;
+			}
+			if (opcode != 39)
+			{
+				goto IL_0df3;
+			}
+			int num4 = body.Length;
+			if (num4 < 88 || num4 > 512 || body.Length % 8 != 0)
+			{
+				goto IL_0df3;
 			}
 			await MonsterDied(c, rubyCurseRun, battle, BinaryPrimitives.ReadUInt16LittleEndian(body), ct);
-			goto end_IL_017d;
-			IL_0cfd:
+			goto end_IL_018c;
+			IL_0df3:
 			if (opcode == 45 && body.Length == 128)
 			{
 				await Move(c, rubyCurseRun, battle, frame, body, ct);
 			}
-			end_IL_017d:;
+			end_IL_018c:;
 		}
-		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
+		catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? 1 : 0) != 0)
 		{
 			log.Write(ProtocolLogLevel.Warn, "RUBY", $"C{opcode} rejected: {ex.Message}", c.ConnectionId);
 		}
@@ -349,6 +357,7 @@ public sealed class Cn115RubyCursePreparation(RubyCurseRunStore runs, SqliteSpec
 			return;
 		}
 		await adventure.SendTotalWarPickup(c, specialDungeonCommitResult.Response, ct);
+		await inventory.AfterGroundPickupAsync(c, player, groundPickup, ct);
 		await inventory.SendBagsAsync(c, player, ct);
 		battle.QuestsPending = true;
 		await Advance(c, battle.RunId, ct);
@@ -366,7 +375,7 @@ public sealed class Cn115RubyCursePreparation(RubyCurseRunStore runs, SqliteSpec
 		int x = body[0];
 		int y = body[1];
 		bool layer = x == prefix[0] && y == prefix[1];
-		if ((object)runs.Battle(run.Owner, battle.RunId, key, body, (RubyCurseRun r) => (!r.Move(c.ConnectionId, battle.Attempt, x, y, layer)) ? null : new RubyCurseRunStore.BattleChange(new byte[1] { 1 })) == null)
+		if ((object)runs.Battle(run.Owner, battle.RunId, key, body, (RubyCurseRun r) => r.Move(c.ConnectionId, battle.Attempt, x, y, layer) ? new RubyCurseRunStore.BattleChange(new byte[1] { 1 }) : null) == null)
 		{
 			return;
 		}
@@ -376,30 +385,30 @@ public sealed class Cn115RubyCursePreparation(RubyCurseRunStore runs, SqliteSpec
 		switch (num)
 		{
 		case -1:
-			if (num2 != 0)
+			if (num2 == 0)
 			{
-				goto default;
+				b = 0;
+				break;
 			}
-			b = 0;
-			break;
+			goto default;
 		case 1:
-			if (num2 != 0)
+			if (num2 == 0)
 			{
-				goto default;
+				b = 1;
+				break;
 			}
-			b = (byte)1;
-			break;
+			goto default;
 		case 0:
 			if (num2 != -1)
 			{
-				if (num2 != 1)
+				if (num2 == 1)
 				{
-					goto default;
+					b = 3;
+					break;
 				}
-				b = (byte)3;
-				break;
+				goto default;
 			}
-			b = (byte)2;
+			b = 2;
 			break;
 		default:
 			b = null;
@@ -463,8 +472,7 @@ public sealed class Cn115RubyCursePreparation(RubyCurseRunStore runs, SqliteSpec
 	private static Task Send(GameConnectionState c, byte category, ushort opcode, byte[] body, CancellationToken ct)
 	{
 		int num = opcode % 14;
-		bool flag = (((uint)(num - 2) <= 2u || num == 9 || num == 12) ? true : false);
-		int num2 = (flag ? 16 : 8);
+		int num2 = (((uint)(num - 2) <= 2u || num == 9 || num == 12) ? 16 : 8);
 		byte[] array = new byte[(body.Length + num2 - 1) / num2 * num2];
 		body.CopyTo(array, 0);
 		return c.Sink.SendAsync(GamePacketCn115.Seal(category, opcode, Cn115PacketCipher.Transform(c.Cn115KeyMaterial, opcode, array, encrypt: true)), "CN115 Ruby", ct);
@@ -546,7 +554,7 @@ public sealed class Cn115RubyCursePreparation(RubyCurseRunStore runs, SqliteSpec
 	private void CloseTown(GameConnectionState c, string id)
 	{
 		RubyCurseRun rubyCurseRun = runs.Find(Owner(c), id);
-		if (rubyCurseRun == null || rubyCurseRun.State != RubyCurseRun.RunState.Town || (object)runs.Battle(Owner(c), id, "town-close", new byte[1] { 1 }, (RubyCurseRun r) => (!r.Close(c.ConnectionId)) ? null : new RubyCurseRunStore.BattleChange(new byte[1] { 1 })) != null)
+		if (rubyCurseRun == null || rubyCurseRun.State != RubyCurseRun.RunState.Town || (object)runs.Battle(Owner(c), id, "town-close", new byte[1] { 1 }, (RubyCurseRun r) => r.Close(c.ConnectionId) ? new RubyCurseRunStore.BattleChange(new byte[1] { 1 }) : null) != null)
 		{
 			return;
 		}
@@ -559,8 +567,7 @@ public sealed class Cn115RubyCursePreparation(RubyCurseRunStore runs, SqliteSpec
 		if (!flag)
 		{
 			ushort num = opcode;
-			bool flag2 = ((num == 1720 || num == 1876) ? true : false);
-			flag = !flag2;
+			flag = (num != 1720 && num != 1876) || 1 == 0;
 		}
 		if (flag)
 		{
@@ -602,13 +609,13 @@ public sealed class Cn115RubyCursePreparation(RubyCurseRunStore runs, SqliteSpec
 				}, ct);
 				return;
 			}
-			bool flag3 = views.TryGetValue(c.ConnectionId, out var view) && view.Character == owner.Character && view.Period == week;
+			bool flag2 = views.TryGetValue(c.ConnectionId, out var view) && view.Character == owner.Character && view.Period == week;
 			string text = c.QuestAdventure?.RubyCurse?.RunId;
 			if (text != null && Owned(c, text).Period != week)
 			{
-				flag3 = false;
+				flag2 = false;
 			}
-			if (flag3 && text == null)
+			if (flag2 && text == null)
 			{
 				string text2;
 				town = (text2 = TownRun(c, week));
@@ -616,16 +623,16 @@ public sealed class Cn115RubyCursePreparation(RubyCurseRunStore runs, SqliteSpec
 			}
 			SpecialDungeonCommitResult specialDungeonCommitResult = null;
 			string key2 = Operation(c, frame.Span, $"{process}:account:{opcode}");
-			if (flag3 && text != null)
+			if (flag2 && text != null)
 			{
 				specialDungeonCommitResult = ((opcode == 1720) ? runs.Claim(owner, text, key2, array, c.ConnectionId, view.Revision, array2, (int[] items) => awards.Quote(owner, week, view.Revision, items, Clock.GetUtcNow()), (RubyCurseRun _, RubyCurseAccount _) => new byte[1] { 1 }) : runs.Compound(owner, text, key2, array, c.ConnectionId, view.Revision, array2, (RubyCurseRun _, RubyCurseAccount _) => new byte[1] { 1 }));
 			}
-			byte[] response = (((object)specialDungeonCommitResult == null) ? new byte[3]
+			byte[] response = (((object)specialDungeonCommitResult != null) ? new byte[1] { 1 } : new byte[3]
 			{
 				0,
 				(byte)FailureCode,
 				(byte)(FailureCode >> 8)
-			} : new byte[1] { 1 });
+			});
 			if (replies.Count >= 512)
 			{
 				replies.Remove(replies.Keys.First());
@@ -643,7 +650,7 @@ public sealed class Cn115RubyCursePreparation(RubyCurseRunStore runs, SqliteSpec
 			await Snapshot(c, ct, force: true);
 			await Send(c, 1, opcode, response, ct);
 		}
-		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
+		catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? 1 : 0) != 0)
 		{
 			log.Write(ProtocolLogLevel.Warn, "RUBY", $"C{opcode} rejected: {ex.Message}", c.ConnectionId);
 		}
@@ -673,6 +680,14 @@ public sealed class Cn115RubyCursePreparation(RubyCurseRunStore runs, SqliteSpec
 			if (rubyCurseRun.Period != text)
 			{
 				return;
+			}
+			if (rubyCurseRun.State == RubyCurseRun.RunState.Cleared && !rubyCurseRun.RewardCommitted)
+			{
+				if (!FreezeReward(rubyCurseRun))
+				{
+					return;
+				}
+				rubyCurseRun = Owned(c, id);
 			}
 			requested = projection.ResolvePortal(rubyCurseRun, runs.Account(specialDungeonOwner, text).State, requested);
 			if (requested == 0)
@@ -731,7 +746,8 @@ public sealed class Cn115RubyCursePreparation(RubyCurseRunStore runs, SqliteSpec
 				{
 					GameConnectionState[] array = battles.Values.Select((RubyCurseBattle b) => b.Connection).Concat(pendingEntries.Values.Select(((SpecialDungeonOwner Owner, GameConnectionState Connection) e) => e.Connection)).Distinct()
 						.ToArray();
-					foreach (GameConnectionState c in array)
+					GameConnectionState[] array2 = array;
+					foreach (GameConnectionState c in array2)
 					{
 						try
 						{
@@ -794,7 +810,7 @@ public sealed class Cn115RubyCursePreparation(RubyCurseRunStore runs, SqliteSpec
 		{
 			throw new InvalidDataException("Ruby death is not owned");
 		}
-		if ((object)runs.Battle(run.Owner, state.RubyCurse.RunId, $"death:{run.Attempt}:{death.Generation}", JsonSerializer.SerializeToUtf8Bytes(death), (RubyCurseRun r) => (!r.Die(c.ConnectionId, run.Attempt, death.Generation, death.X, death.Y)) ? null : new RubyCurseRunStore.BattleChange(new byte[1] { 1 })) == null)
+		if ((object)runs.Battle(run.Owner, state.RubyCurse.RunId, $"death:{run.Attempt}:{death.Generation}", JsonSerializer.SerializeToUtf8Bytes(death), (RubyCurseRun r) => r.Die(c.ConnectionId, run.Attempt, death.Generation, death.X, death.Y) ? new RubyCurseRunStore.BattleChange(new byte[1] { 1 }) : null) == null)
 		{
 			throw new InvalidDataException("Ruby death conflict");
 		}
@@ -829,7 +845,12 @@ public sealed class Cn115RubyCursePreparation(RubyCurseRunStore runs, SqliteSpec
 		}
 	}
 
-	public async Task ReconcileAsync(GameConnectionState c, CancellationToken ct)
+	public Task ReconcileAsync(GameConnectionState c, CancellationToken ct)
+	{
+		return ReconcileAsync(c, ct, null);
+	}
+
+	public async Task ReconcileAsync(GameConnectionState c, CancellationToken ct, ActiveSpecialDungeonLookup? activeRuns)
 	{
 		KeyValuePair<string, (SpecialDungeonOwner, GameConnectionState)>[] array = pendingEntries.Where((KeyValuePair<string, (SpecialDungeonOwner Owner, GameConnectionState Connection)> e) => e.Value.Connection == c).ToArray();
 		for (int num = 0; num < array.Length; num++)
@@ -843,7 +864,7 @@ public sealed class Cn115RubyCursePreparation(RubyCurseRunStore runs, SqliteSpec
 			if (rubyCurseRun != null && !rubyCurseRun.Closed && rubyCurseRun.Connection == c.ConnectionId)
 			{
 				string text3 = $"disconnect:{process}:{c.ConnectionId}:{rubyCurseRun.Attempt}";
-				if ((object)runs.Battle(tuple2.Item1, text2, text3, Encoding.UTF8.GetBytes(text3), (RubyCurseRun r) => (!r.Disconnect(c.ConnectionId)) ? null : new RubyCurseRunStore.BattleChange(new byte[1] { 1 })) == null)
+				if ((object)runs.Battle(tuple2.Item1, text2, text3, Encoding.UTF8.GetBytes(text3), (RubyCurseRun r) => r.Disconnect(c.ConnectionId) ? new RubyCurseRunStore.BattleChange(new byte[1] { 1 }) : null) == null)
 				{
 					continue;
 				}
@@ -851,7 +872,8 @@ public sealed class Cn115RubyCursePreparation(RubyCurseRunStore runs, SqliteSpec
 			pendingEntries.Remove(text2);
 		}
 		RubyCurseBattle[] array2 = battles.Values.Where((RubyCurseBattle b) => b.Connection == c).ToArray();
-		foreach (RubyCurseBattle battle in array2)
+		RubyCurseBattle[] array3 = array2;
+		foreach (RubyCurseBattle battle in array3)
 		{
 			SpecialDungeonOwner owner = new SpecialDungeonOwner(c.Session.AccountId ?? (-1), c.Session.SelectedCharacterId ?? (-1));
 			RubyCurseRun rubyCurseRun2 = runs.Find(owner, battle.RunId);
@@ -871,15 +893,15 @@ public sealed class Cn115RubyCursePreparation(RubyCurseRunStore runs, SqliteSpec
 				if (rubyCurseRun2 != null && !rubyCurseRun2.Closed && rubyCurseRun2.Connection == c.ConnectionId)
 				{
 					string text4 = $"disconnect:{process}:{c.ConnectionId}:{rubyCurseRun2.Attempt}";
-					if ((object)runs.Battle(owner2, battle.RunId, text4, Encoding.UTF8.GetBytes(text4), (RubyCurseRun r) => (!r.Disconnect(c.ConnectionId)) ? null : new RubyCurseRunStore.BattleChange(new byte[1] { 1 })) == null)
+					if ((object)runs.Battle(owner2, battle.RunId, text4, Encoding.UTF8.GetBytes(text4), (RubyCurseRun r) => r.Disconnect(c.ConnectionId) ? new RubyCurseRunStore.BattleChange(new byte[1] { 1 }) : null) == null)
 					{
 						continue;
 					}
 				}
 				battles.Remove(battle.RunId);
 				views.Remove(c.ConnectionId);
-				(long, long, ushort, ushort)[] array3 = replies.Keys.Where(((long Connection, long Character, ushort Opcode, ushort Sequence) k) => k.Connection == c.ConnectionId).ToArray();
-				foreach ((long, long, ushort, ushort) key in array3)
+				(long, long, ushort, ushort)[] array4 = replies.Keys.Where(((long Connection, long Character, ushort Opcode, ushort Sequence) k) => k.Connection == c.ConnectionId).ToArray();
+				foreach ((long, long, ushort, ushort) key in array4)
 				{
 					replies.Remove(key);
 				}
@@ -894,7 +916,7 @@ public sealed class Cn115RubyCursePreparation(RubyCurseRunStore runs, SqliteSpec
 			return;
 		}
 		SpecialDungeonOwner actor = Owner(c);
-		SavedSpecialDungeon saved = counters.Find(actor.Account, actor.Character);
+		ActiveSpecialDungeon saved = counters.FindActive(actor.Account, actor.Character, activeRuns);
 		if (saved?.Content == "ruby-curse")
 		{
 			RubyCurseRun rubyCurseRun3 = runs.Find(actor, saved.RunId);
@@ -909,7 +931,7 @@ public sealed class Cn115RubyCursePreparation(RubyCurseRunStore runs, SqliteSpec
 					return;
 				}
 				string text5 = $"reconnect:{process}:{c.ConnectionId}:{rubyCurseRun3.Attempt}";
-				if ((object)runs.Battle(actor, saved.RunId, text5, Encoding.UTF8.GetBytes(text5), (RubyCurseRun r) => (!r.Reconnect(actor, c.ConnectionId)) ? null : new RubyCurseRunStore.BattleChange(new byte[1] { 1 })) == null)
+				if ((object)runs.Battle(actor, saved.RunId, text5, Encoding.UTF8.GetBytes(text5), (RubyCurseRun r) => r.Reconnect(actor, c.ConnectionId) ? new RubyCurseRunStore.BattleChange(new byte[1] { 1 }) : null) == null)
 				{
 					return;
 				}
@@ -918,7 +940,7 @@ public sealed class Cn115RubyCursePreparation(RubyCurseRunStore runs, SqliteSpec
 			if (rubyCurseRun3.State == RubyCurseRun.RunState.Suspended)
 			{
 				string text6 = $"resume:{process}:{c.ConnectionId}:{rubyCurseRun3.Attempt}";
-				if ((object)runs.Battle(actor, saved.RunId, text6, Encoding.UTF8.GetBytes(text6), (RubyCurseRun r) => (!r.Resume(c.ConnectionId)) ? null : new RubyCurseRunStore.BattleChange(new byte[1] { 1 })) == null)
+				if ((object)runs.Battle(actor, saved.RunId, text6, Encoding.UTF8.GetBytes(text6), (RubyCurseRun r) => r.Resume(c.ConnectionId) ? new RubyCurseRunStore.BattleChange(new byte[1] { 1 }) : null) == null)
 				{
 					return;
 				}
@@ -926,7 +948,7 @@ public sealed class Cn115RubyCursePreparation(RubyCurseRunStore runs, SqliteSpec
 			}
 			if (rubyCurseRun3.Period != period(Clock.GetUtcNow()))
 			{
-				if (!FreezeReward(rubyCurseRun3) || (object)runs.Battle(actor, saved.RunId, "period-close", new byte[1] { 1 }, (RubyCurseRun r) => (!r.Close(c.ConnectionId)) ? null : new RubyCurseRunStore.BattleChange(new byte[1] { 1 })) == null)
+				if (!FreezeReward(rubyCurseRun3) || (object)runs.Battle(actor, saved.RunId, "period-close", new byte[1] { 1 }, (RubyCurseRun r) => r.Close(c.ConnectionId) ? new RubyCurseRunStore.BattleChange(new byte[1] { 1 }) : null) == null)
 				{
 					return;
 				}
@@ -974,8 +996,7 @@ public sealed class Cn115RubyCursePreparation(RubyCurseRunStore runs, SqliteSpec
 		}
 		RubyCurseRun run = Owned(c, id);
 		RubyCurseRun.RunState state = run.State;
-		bool flag = ((state == RubyCurseRun.RunState.Fighting || state == RubyCurseRun.RunState.Cleared) ? true : false);
-		if (!flag || !FreezeReward(run))
+		if ((state != RubyCurseRun.RunState.Fighting && state != RubyCurseRun.RunState.Cleared) || 1 == 0 || !FreezeReward(run))
 		{
 			return;
 		}
@@ -984,7 +1005,7 @@ public sealed class Cn115RubyCursePreparation(RubyCurseRunStore runs, SqliteSpec
 		{
 			int first = Math.Max(checked((int)run.Owner.Character + 1), c.NextOrdinaryMonster);
 			string text = $"actors:{run.Attempt}";
-			if ((object)runs.Battle(run.Owner, id, text, Encoding.UTF8.GetBytes(text), (RubyCurseRun r) => (!r.ReserveActors(c.ConnectionId, first)) ? null : new RubyCurseRunStore.BattleChange(new byte[1] { 1 })) == null)
+			if ((object)runs.Battle(run.Owner, id, text, Encoding.UTF8.GetBytes(text), (RubyCurseRun r) => r.ReserveActors(c.ConnectionId, first) ? new RubyCurseRunStore.BattleChange(new byte[1] { 1 }) : null) == null)
 			{
 				return;
 			}
@@ -1065,11 +1086,12 @@ public sealed class Cn115RubyCursePreparation(RubyCurseRunStore runs, SqliteSpec
 					if (!battle.Chests.TryGetValue(chest, out RubyCurseBattle.ChestView value))
 					{
 						uint num2 = Math.Max(c.NextOrdinaryDrop, run.DropNext);
-						if ((num2 == 0 || num2 == uint.MaxValue) ? true : false)
+						if (((num2 == 0 || num2 == uint.MaxValue) ? 1 : 0) != 0)
 						{
 							throw new InvalidDataException("Ruby chest object keys exhausted");
 						}
-						value = (battle.Chests[chest] = new RubyCurseBattle.ChestView(num2, null));
+						RubyCurseBattle.ChestView chestView = (battle.Chests[chest] = new RubyCurseBattle.ChestView(num2, null));
+						value = chestView;
 						c.NextOrdinaryDrop = num2 + 1;
 					}
 					if (!value.CollectAfter.HasValue)
@@ -1098,12 +1120,7 @@ public sealed class Cn115RubyCursePreparation(RubyCurseRunStore runs, SqliteSpec
 		{
 			var (chest2, chestView2) = array[i];
 			DateTimeOffset? collectAfter = chestView2.CollectAfter;
-			if (!collectAfter.HasValue)
-			{
-				continue;
-			}
-			DateTimeOffset valueOrDefault = collectAfter.GetValueOrDefault();
-			if (!(valueOrDefault > Clock.GetUtcNow()))
+			if (collectAfter.HasValue && !(collectAfter.GetValueOrDefault() > Clock.GetUtcNow()))
 			{
 				string key = $"chest:{chest2.Floor}:{chest2.HiddenDungeon}:{chest2.Index}";
 				if ((object)runs.Collect(run.Owner, battle.RunId, key, JsonSerializer.SerializeToUtf8Bytes(chest2), battle.Connection.ConnectionId, chest2, (RubyCurseRun _, RubyCurseAccount _) => new byte[1] { 1 }) != null)

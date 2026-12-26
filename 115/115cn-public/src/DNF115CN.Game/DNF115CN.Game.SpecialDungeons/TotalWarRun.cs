@@ -13,15 +13,15 @@ public sealed class TotalWarRun
 {
 	public sealed record Checkpoint(int Version, Guid Id, string RulesHash, long Leader, RunState State, DateTimeOffset ReadyAt, DateTimeOffset? StartedAt, DateTimeOffset? Deadline, DateTimeOffset? FinishedAt, DateTimeOffset? ReentryAt, long Attempt, int Retreats, int CoinsUsed, PvfTotalWarCatalog.Cell Position, Member[] Members, TotalWarBattlefield.Checkpoint Battlefield, byte[] RewardDraw, byte[] FrozenReward, long[] MovieFinished, long[] Acknowledgements, DateTimeOffset? AbandonDeadline, long[] AbandonVotes)
 	{
-		public RecruitmentState? Recruitment { get; init; }
+		public RecruitmentState? Recruitment { get; set; }
 
-		public SceneSet? Scenes { get; init; }
+		public SceneSet? Scenes { get; set; }
 
-		public SceneDeath[] SceneDeaths { get; init; } = Array.Empty<SceneDeath>();
+		public SceneDeath[] SceneDeaths { get; set; } = Array.Empty<SceneDeath>();
 
-		public long PotionEpoch { get; init; }
+		public long PotionEpoch { get; set; }
 
-		public GroundDrop[] GroundDrops { get; init; } = Array.Empty<GroundDrop>();
+		public GroundDrop[] GroundDrops { get; set; } = Array.Empty<GroundDrop>();
 	}
 
 	public enum RunState
@@ -37,21 +37,21 @@ public sealed class TotalWarRun
 
 	public sealed record Member(long Account, long Character, long Connection, byte Seat)
 	{
-		public DateTimeOffset? DisconnectedAt { get; init; }
+		public DateTimeOffset? DisconnectedAt { get; set; }
 
-		public bool Expired { get; init; }
+		public bool Expired { get; set; }
 
-		public bool Dead { get; init; }
+		public bool Dead { get; set; }
 
-		public int LifeGeneration { get; init; }
+		public int LifeGeneration { get; set; }
 
-		public ushort X { get; init; }
+		public ushort X { get; set; }
 
-		public ushort Y { get; init; }
+		public ushort Y { get; set; }
 
-		public int PotionsUsed { get; init; }
+		public int PotionsUsed { get; set; }
 
-		public int[] DragonKills { get; init; } = Array.Empty<int>();
+		public int[] DragonKills { get; set; } = Array.Empty<int>();
 	}
 
 	public sealed record GroundDrop(long Character, uint Key, PvfTotalWarCatalog.Cell Cell, int MonsterSlot, byte[] Core, short? PickedSlot = null);
@@ -201,6 +201,8 @@ public sealed class TotalWarRun
 
 	public IReadOnlySet<SceneDeath> SceneDeaths => sceneDeaths.ToHashSet();
 
+	public RaidSquadFriendlyOptions SquadFriendly { get; set; } = RaidSquadFriendlyOptions.Official;
+
 	public Checkpoint Capture()
 	{
 		return new Checkpoint(1, Id, RulesHash, Leader, State, ReadyAt, StartedAt, Deadline, FinishedAt, ReentryAt, Attempt, Retreats, CoinsUsed, Position, Members.ToArray(), Battlefield.Capture(), RewardDraw, FrozenReward, movieFinished.Order().ToArray(), acknowledgements.Order().ToArray(), AbandonDeadline, abandonVotes.Order().ToArray())
@@ -249,8 +251,9 @@ public sealed class TotalWarRun
 		groundDrops.AddRange(saved.GroundDrops.Select(CopyGround));
 	}
 
-	public static TotalWarRun Restore(PvfTotalWarCatalog rules, Checkpoint saved, DateTimeOffset now, bool disconnect = true)
+	public static TotalWarRun Restore(PvfTotalWarCatalog rules, Checkpoint saved, DateTimeOffset now, bool disconnect = true, RaidSquadFriendlyOptions? squadFriendly = null)
 	{
+		RaidSquadFriendlyOptions effectiveSquad = squadFriendly ?? RaidSquadFriendlyOptions.Official;
 		ValidateRoster(rules, saved.Leader, saved.Members);
 		RunState state = saved.State;
 		bool flag = (uint)(state - 3) <= 2u;
@@ -280,7 +283,10 @@ public sealed class TotalWarRun
 		if (startedAt.HasValue)
 		{
 			DateTimeOffset valueOrDefault = startedAt.GetValueOrDefault();
-			if (valueOrDefault < saved.ReadyAt || saved.Deadline != valueOrDefault.AddSeconds(rules.TimeLimit))
+			int expectedLimit = effectiveSquad.EffectiveRaidDurationSeconds(rules.TimeLimit);
+			bool deadlineMatches = saved.Deadline == valueOrDefault.AddSeconds(expectedLimit)
+				|| (effectiveSquad.Enabled && saved.Deadline == valueOrDefault.AddSeconds(rules.TimeLimit));
+			if (valueOrDefault < saved.ReadyAt || !deadlineMatches)
 			{
 				goto IL_02c7;
 			}
@@ -314,7 +320,10 @@ public sealed class TotalWarRun
 		{
 			throw new InvalidDataException("Invalid Total War run checkpoint");
 		}
-		TotalWarRun totalWarRun = new TotalWarRun(rules, saved);
+		TotalWarRun totalWarRun = new TotalWarRun(rules, saved)
+		{
+			SquadFriendly = effectiveSquad
+		};
 		if ((!saved.StartedAt.HasValue) ? (saved.Battlefield.Patrols.Length != 0) : (!saved.Battlefield.Patrols.Select((TotalWarBattlefield.Patrol p) => p.Id).ToHashSet().SetEquals(saved.Battlefield.Cells.Where((TotalWarCn115.Cell c) => c.Brute != 0).Select((Func<TotalWarCn115.Cell, int>)((TotalWarCn115.Cell c) => c.Brute)))))
 		{
 			throw new InvalidDataException("Total War patrol clocks differ from active actors");
@@ -428,7 +437,7 @@ public sealed class TotalWarRun
 			return false;
 		}
 		StartedAt = now;
-		Deadline = now.AddSeconds(rules.TimeLimit);
+		Deadline = now.AddSeconds(SquadFriendly.EffectiveRaidDurationSeconds(rules.TimeLimit));
 		State = RunState.Fighting;
 		Attempt++;
 		Battlefield.StartPatrols(now);
@@ -514,7 +523,7 @@ public sealed class TotalWarRun
 
 	public TotalWarBattlefield.Kill? RecordKill(long actor, long attempt, PvfTotalWarCatalog.Cell cell, int monster, DateTimeOffset now)
 	{
-		if (!Live(actor, attempt, now) || cell != Position || members[actor].Dead)
+		if (!Live(actor, attempt, now) || cell != Position)
 		{
 			return null;
 		}
@@ -584,7 +593,7 @@ public sealed class TotalWarRun
 		{
 			Retreats++;
 		}
-		ReentryAt = now.AddSeconds(rules.RetrySeconds[Math.Min(Retreats - 1, rules.RetrySeconds.Length - 1)]);
+		ReentryAt = now.AddSeconds(SquadFriendly.EffectiveRetreatRetrySeconds(rules.RetrySeconds[Math.Min(Retreats - 1, rules.RetrySeconds.Length - 1)]));
 		State = RunState.Suspended;
 		AdvancePatrols(now);
 		ResetLife();
@@ -1125,7 +1134,7 @@ public sealed class TotalWarRun
 
 	public bool RecordSceneKill(long actor, long attempt, PvfTotalWarCatalog.Cell cell, int slot, int monster, DateTimeOffset now)
 	{
-		if (!Live(actor, attempt, now) || members[actor].Dead || Position != cell || !SceneActorAlive(cell, slot))
+		if (!Live(actor, attempt, now) || Position != cell || !SceneActorAlive(cell, slot))
 		{
 			return false;
 		}

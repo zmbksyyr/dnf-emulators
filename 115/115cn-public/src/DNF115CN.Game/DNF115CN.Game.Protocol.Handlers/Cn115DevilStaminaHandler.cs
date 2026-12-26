@@ -40,7 +40,8 @@ public sealed class Cn115DevilStaminaHandler(SqliteInventoryStore store, Cn115De
 			return;
 		}
 		byte[] subArray = Cn115PacketCipher.Transform(cn115KeyMaterial, 9, frame.Span.Slice(13), encrypt: false)[..2];
-		string key = $"devil-stamina:{instance}:{c.ConnectionId}:{BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11))}";
+		ushort sequenceR360 = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
+		string key = Cn110EquipmentUtilityWireReplayR360.DevilStamina(account, valueOrDefault, sequenceR360, subArray);
 		byte[] array = new byte[16]
 		{
 			0, 10, 0, 0, 0, 0, 0, 0, 0, 0,

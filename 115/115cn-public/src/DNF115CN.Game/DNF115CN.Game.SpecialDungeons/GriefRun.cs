@@ -25,11 +25,11 @@ public sealed class GriefRun
 
 	public sealed record Checkpoint(Guid Id, SpecialDungeonOwner Owner, ReturnTown Town, byte Server, byte Channel, int DisconnectSeconds, int Before, uint Seed, long Connection, long Attempt, long ActorAttempt, int ActorStart, int ActorNext, RunState State, DateTimeOffset? StartedAt, DateTimeOffset? LoadedAt, DateTimeOffset? CompletedAt, DateTimeOffset? DisconnectedAt, bool Dead, int LifeGeneration, ushort LifeX, ushort LifeY, bool Claimed, PvfGriefCatalog.Reward[] Rewards, SemiraidEncounter.Checkpoint Encounter)
 	{
-		public bool RoomLoaded { get; init; }
+		public bool RoomLoaded { get; set; }
 
-		public Cn115GmMaterialRules? GmMaterials { get; init; }
+		public Cn115GmMaterialRules? GmMaterials { get; set; }
 
-		public DungeonAccessSettings? GmAccess { get; init; }
+		public DungeonAccessSettings? GmAccess { get; set; }
 	}
 
 	private readonly PvfGriefCatalog rules;
@@ -351,7 +351,7 @@ public sealed class GriefRun
 
 	public bool Reconnect(SpecialDungeonOwner owner, long connection, DateTimeOffset now)
 	{
-		if (Closed || owner != Owner || connection <= 0 || (Connection != 0L && Connection != connection) || Expire(now))
+		if (Closed || owner != Owner || connection <= 0 || (Connection != 0L && Connection != connection) || (State != RunState.Succeeded && Expire(now)))
 		{
 			return false;
 		}
@@ -371,13 +371,21 @@ public sealed class GriefRun
 
 	public bool Expire(DateTimeOffset now)
 	{
-		if (!Closed && State != RunState.Succeeded)
+		if (!Closed)
 		{
 			DateTimeOffset? disconnectedAt = DisconnectedAt;
 			if (disconnectedAt.HasValue && !(now < disconnectedAt.GetValueOrDefault().AddSeconds(DisconnectSeconds)))
 			{
-				State = RunState.Abandoned;
-				return true;
+				if (State != RunState.Succeeded)
+				{
+					State = RunState.Abandoned;
+					return true;
+				}
+				if (Claimed)
+				{
+					State = RunState.Complete;
+					return true;
+				}
 			}
 		}
 		return false;

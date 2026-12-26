@@ -19,11 +19,26 @@ public static class CreatureWorldCn115
 			throw new InvalidDataException("Missing creature appearance");
 		}
 		uint num = BinaryPrimitives.ReadUInt32LittleEndian(tail.Slice(35));
-		if (num >= 31 || tail.Length != 261 + num)
+		if (num >= 31 || tail.Length < 261 + num)
+		{
+			throw new InvalidDataException("Unrecognized creature name or entity tail");
+		}
+		uint num2 = BinaryPrimitives.ReadUInt32LittleEndian(tail.Slice((int)(46 + num)));
+		if (num2 >= 64 || tail.Length != 261 + num + num2)
 		{
 			throw new InvalidDataException("Unrecognized creature name or entity tail");
 		}
 		return new Entry(BinaryPrimitives.ReadUInt32LittleEndian(tail.Slice(31)), tail.Slice(39, (int)num).ToArray(), tail[(int)(39 + num)] != 0);
+	}
+
+	public static int VariableOffset(ReadOnlySpan<byte> tail)
+	{
+		Entry entry = Read(tail);
+		checked
+		{
+			int num = (int)BinaryPrimitives.ReadUInt32LittleEndian(tail.Slice(46 + entry.Name.Length));
+			return entry.Name.Length + num;
+		}
 	}
 
 	public static byte[] Apply(ReadOnlySpan<byte> tail, uint item, ReadOnlySpan<byte> name)
@@ -37,7 +52,7 @@ public static class CreatureWorldCn115
 		{
 			throw new InvalidDataException("Unsupported variable mode0 prefix");
 		}
-		byte[] array = new byte[261 + name.Length];
+		byte[] array = new byte[tail.Length - entry.Name.Length + name.Length];
 		tail.Slice(0, 31).CopyTo(array);
 		BinaryPrimitives.WriteUInt32LittleEndian(array.AsSpan(31), item);
 		BinaryPrimitives.WriteInt32LittleEndian(array.AsSpan(35), name.Length);

@@ -7,7 +7,7 @@ using DNF115CN.Persistence;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class PvfFameCatalog
+public sealed partial class PvfFameCatalog
 {
 	private readonly Dictionary<(string Type, uint Grade), uint> _values = new Dictionary<(string, uint), uint>();
 
@@ -60,16 +60,15 @@ public sealed class PvfFameCatalog
 					}
 					(string, uint) key = (text, property[i][1].GetUInt32());
 					uint uInt = property[i + 1][1].GetUInt32();
-					if (_values.TryGetValue(key, out var value) && value != uInt)
-					{
-						throw new InvalidDataException("Conflicting fame table entry");
-					}
+                    // Original PVF allows later declarations to override an earlier grade.
+                    // Keep malformed row validation above; only valid duplicate keys use last-wins.
 					_values[key] = uInt;
 				}
 				i--;
 			}
 		}
 		ReadForging(property);
+		ReadPrecision(property);
 	}
 
 	private void ReadForging(JsonElement tokens)
@@ -247,7 +246,7 @@ public sealed class PvfFameCatalog
 			}
 			else
 			{
-				num2 = ((num < 0) ? AdjustedEquipmentDefault(item) : LegacyArmorDefault(item));
+				num2 = EquipmentDefault(item);
 			}
 		}
 		else
@@ -264,20 +263,13 @@ public sealed class PvfFameCatalog
 					throw new InvalidDataException($"Invalid fame table for {item.Id}");
 				}
 				(string, uint) tuple2 = (item2[0].GetString(), value3);
-				if (tuple.HasValue)
-				{
-					(string, uint) valueOrDefault = tuple.GetValueOrDefault();
-					(string, uint) tuple3 = valueOrDefault;
-					(string, uint) tuple4 = tuple2;
-					if (tuple3.Item1 != tuple4.Item1 || tuple3.Item2 != tuple4.Item2)
-					{
-						throw new InvalidDataException($"Conflicting fame tables for {item.Id}");
-					}
-				}
 				tuple = tuple2;
 			}
-			num2 = catalog?._values.GetValueOrDefault(tuple.Value) ?? 0;
+			num2 = PvfNpcShopCatalog.Scalar(item, "[fame value]");
+            if (num2 == 0) num2 = PvfNpcShopCatalog.Scalar(item, "[unique option fame value]");
+            if (num2 == 0) num2 = catalog?._values.GetValueOrDefault(tuple.Value) ?? 0;
 		}
+		if (num2 == 0) num2 = EquipmentDefault(item);
 		return checked((uint)Math.Max(0L, num2 + num));
 	}
 
@@ -334,7 +326,10 @@ public sealed class PvfFameCatalog
 		{
 			return 0u;
 		}
-		ReadOnlySpan<float> readOnlySpan = new float[9] { 0.5f, 0.55f, 0.6f, 0.65f, 1f, 0.65f, 0.72f, 1.25f, 1.25f };
+		if (num2 is > 0 and < 100 && num3 is 2 or 3 or 4 or 6 ||
+            num2 == 100 && num3 is 2 or 3 or 6)
+            return LegacyArmorDefault(item);
+        ReadOnlySpan<float> readOnlySpan = new float[9] { 0.5f, 0.55f, 0.6f, 0.65f, 1f, 0.65f, 0.72f, 1.25f, 1.25f };
 		checked
 		{
 			return (uint)MathF.Ceiling(MathF.Ceiling(MathF.Pow(0.65f, unchecked(21 - ((int)num2 / 5 + 1))) * 464f) * readOnlySpan[(int)num3]);
@@ -344,20 +339,33 @@ public sealed class PvfFameCatalog
 	private static uint LegacyArmorDefault(PvfContentRecord item)
 	{
 		JsonElement sections = item.Sections;
-		if (PvfNpcShopCatalog.Scalar(item, "[minimum level]") != 90 || PvfNpcShopCatalog.Scalar(item, "[rarity]") != 4 || PvfNpcShopCatalog.Scalar(item, "[grade]") != 96 || PvfNpcShopCatalog.Scalar(item, "[equipment damage]") != 3995 || !sections.TryGetProperty("[equipment type]", out var value) || value.GetArrayLength() != 1 || value[0].GetArrayLength() == 0)
+		if (!sections.TryGetProperty("[equipment type]", out var value) || value.GetArrayLength() != 1 || value[0].GetArrayLength() == 0)
 		{
 			return 0u;
 		}
 		int num;
 		switch (value[0][0].GetString())
 		{
+		case "[support]":
 		case "[coat]":
 		case "[pants]":
 		case "[waist]":
 			num = 5425;
 			break;
-		case "[shoulder]":
-			num = 6510;
+		case "[ring]":
+        case "[amulet]":
+        case "[earring]":
+        case "[wrist]":
+            num = 4384;
+            break;
+        case "[weapon]":
+            num = 6580;
+            break;
+        case "[magic stone]":
+            num = 3078;
+            break;
+        case "[shoulder]":
+            num = 6510;
 			break;
 		case "[shoes]":
 			num = 6264;
@@ -376,7 +384,7 @@ public sealed class PvfFameCatalog
 		{
 			foreach (JsonElement item2 in value2.EnumerateArray())
 			{
-				if (item2.GetArrayLength() == 4 && item2[1].ValueKind == JsonValueKind.String && item2[1].GetString() == "skill attack bonus rate" && item2[2].GetString() == "%")
+				if (item2.ValueKind == JsonValueKind.Array && item2.GetArrayLength() == 4 && item2[1].ValueKind == JsonValueKind.String && item2[1].GetString() == "skill attack bonus rate" && item2[2].ValueKind == JsonValueKind.String && item2[2].GetString() == "%" && item2[3].ValueKind == JsonValueKind.Number)
 				{
 					num3 *= 1f + item2[3].GetSingle() * 0.01f;
 				}
@@ -386,7 +394,7 @@ public sealed class PvfFameCatalog
 		string[] array = new string[5] { "[fire attack]", "[water attack]", "[light attack]", "[dark attack]", "[all elemental attack]" };
 		foreach (string propertyName in array)
 		{
-			if (sections.TryGetProperty(propertyName, out var value3) && value3.GetArrayLength() == 1 && value3[0].GetArrayLength() == 1)
+			if (sections.TryGetProperty(propertyName, out var value3) && value3.ValueKind == JsonValueKind.Array && value3.GetArrayLength() == 1 && value3[0].ValueKind == JsonValueKind.Array && value3[0].GetArrayLength() == 1 && value3[0][0].ValueKind == JsonValueKind.Number)
 			{
 				num4 = Math.Max(num4, value3[0][0].GetSingle());
 			}

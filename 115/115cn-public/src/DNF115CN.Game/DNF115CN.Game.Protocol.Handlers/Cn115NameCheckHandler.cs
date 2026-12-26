@@ -14,6 +14,8 @@ namespace DNF115CN.Game.Protocol.Handlers;
 
 public sealed class Cn115NameCheckHandler(ICharacterStore store, Cn115BootstrapOptions options, IProtocolLog log) : IGameMessageHandler
 {
+	private const ushort DuplicateNameStatus = 24;
+
 	public byte Category => 1;
 
 	public ushort OpCode => 684;
@@ -32,7 +34,10 @@ public sealed class Cn115NameCheckHandler(ICharacterStore store, Cn115BootstrapO
 
 	public async Task HandleAsync(GameConnectionState connection, ReadOnlyMemory<byte> frame, CancellationToken ct)
 	{
-		if (!options.CreationEnabled || connection.Session.State != SessionState.RosterReady)
+		var stamp = connection.Session.ReadIdentity();
+		if (stamp.Account == null || (stamp.State != SessionState.RosterReady &&
+			(stamp.State != SessionState.CharacterSelected || stamp.Character == null || connection.QuestAdventure != null ||
+			connection.QuestDungeonMenu || (connection.SceneEntrySent && !connection.TutorialReturnSent))))
 		{
 			return;
 		}
@@ -67,10 +72,10 @@ public sealed class Cn115NameCheckHandler(ICharacterStore store, Cn115BootstrapO
 			};
 			if (exists)
 			{
-				BinaryPrimitives.WriteUInt16LittleEndian(array.AsSpan(1), options.CreationFailureStatus);
+				BinaryPrimitives.WriteUInt16LittleEndian(array.AsSpan(1), DuplicateNameStatus);
 			}
 			await connection.Sink.SendAsync(GamePacketCn115.Seal(1, 684, Cn115PacketCipher.Transform(cn115KeyMaterial, 684, array, encrypt: true)), "CN115 name check result", ct).ConfigureAwait(continueOnCapturedContext: false);
-			if (!exists)
+			if (!exists && options.CreationEnabled && stamp.State == SessionState.RosterReady && connection.Session.ReadIdentity() == stamp)
 			{
 				connection.CheckedCharacterName = name;
 			}

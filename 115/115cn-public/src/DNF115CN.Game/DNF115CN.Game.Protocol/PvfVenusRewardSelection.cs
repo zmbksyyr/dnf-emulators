@@ -14,7 +14,7 @@ public static class PvfVenusRewardSelection
 		if (!(rule.Name != "Venus Legion") && !(run.Content != rule.Name) && !(run.RulesHash != rule.RulesHash) && rule.LateRules != null)
 		{
 			LegionRun.VenusProgress venus = run.Venus;
-			if ((object)venus != null && venus.Choice <= 2)
+			if ((object)venus != null && (venus.Choice is <= 2 or 4))
 			{
 				num = ((!run.IsTerminalStage) ? 1 : 0);
 				goto IL_0087;
@@ -41,7 +41,13 @@ public static class PvfVenusRewardSelection
 		}
 		PvfLateLegionCatalog.Operation operation = rule.LateRules.VenusOperations.Values.Single((PvfLateLegionCatalog.Operation o) => o.Difficulty == run.Difficulty);
 		List<Cn115ContentRewards.Request> result = new List<Cn115ContentRewards.Request>();
-		foreach (IGrouping<string, PvfLegionCatalog.Reward> item in from r in disconnected ? rule.DisconnectRewards : rule.Rewards[(run.Capture().Participants.Length == 1) ? "solo" : "party"]
+		string rewardBucket = (run.LocalMatch || run.Capture().Participants.Length == 1) ? "solo" : "party";
+		IEnumerable<PvfLegionCatalog.Reward> rewardPool = disconnected
+			? rule.DisconnectRewards
+			: (rule.Rewards.TryGetValue(rewardBucket, out var primaryPool) && primaryPool.Any(r => r.Difficulty == run.Difficulty && r.Kind == "basic")
+				? primaryPool
+				: rule.Rewards["solo"]);
+		foreach (IGrouping<string, PvfLegionCatalog.Reward> item in from r in rewardPool
 			where r.Difficulty == run.Difficulty && r.Kind == "basic"
 			group r by r.Kind)
 		{

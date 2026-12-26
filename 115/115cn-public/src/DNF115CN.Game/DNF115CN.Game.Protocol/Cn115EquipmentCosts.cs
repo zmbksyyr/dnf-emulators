@@ -11,15 +11,16 @@ public sealed class Cn115EquipmentCosts(SqliteInventoryStore store, Cn115ShopInv
 {
 	public sealed record Plan(uint Gold, uint GoldCost, EquipmentMaterialConsumption[] Materials, EquipmentSharedConsumption[] Shared, (uint Item, uint Count)[] Credits)
 	{
-		public EquipmentAccountGoldConsumption? AccountGold { get; init; }
+		public EquipmentAccountGoldConsumption? AccountGold { get; set; }
 	}
 
 	public Plan Quote(CharacterRecord character, IReadOnlyList<InventoryItemRecord> items, IReadOnlyDictionary<uint, long> costs, bool useAccountVaultGold = false)
 	{
 		IReadOnlyDictionary<uint, uint> dictionary = store.SharedMaterials(character.AccountId);
+		long goldCostValue = costs.GetValueOrDefault(0u);
 		checked
 		{
-			Cn115EquipmentGold.Plan plan = Cn115EquipmentGold.Quote(store, character, (uint)costs.GetValueOrDefault(0u), useAccountVaultGold);
+			Cn115EquipmentGold.Plan plan = Cn115EquipmentGold.Quote(store, character, goldCostValue > 0 ? (uint)goldCostValue : 0u, useAccountVaultGold);
 			List<EquipmentMaterialConsumption> list = new List<EquipmentMaterialConsumption>();
 			List<EquipmentSharedConsumption> list2 = new List<EquipmentSharedConsumption>();
 			foreach (KeyValuePair<uint, long> item2 in costs.Where((KeyValuePair<uint, long> c) => c.Key != 0 && c.Value > 0))
@@ -49,7 +50,7 @@ public sealed class Cn115EquipmentCosts(SqliteInventoryStore store, Cn115ShopInv
 				{
 					second = store.AccountCommonItems(character.AccountId);
 				}
-				foreach (InventoryItemRecord item3 in from i in items.Concat(second).DistinctBy((InventoryItemRecord i) => i.Instance)
+				foreach (InventoryItemRecord item3 in from i in items.Concat(second).DistinctBy((InventoryItemRecord i) => ((byte)(SqliteAccountCommonItemStore.IsAccountSpace(i.Address.Space) ? i.Address.Space : 0), i.Instance))
 					where i.Item == item && Cn115MaterialInventory.CanConsume(i, rule)
 					orderby i.Address.Slot
 					select i)

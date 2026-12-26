@@ -56,12 +56,12 @@ public sealed class PvfNoblesseDuskCatalog
 
 	public PvfNoblesseDuskCatalog(Func<string, IReadOnlyList<PvfToken>> read, Func<string, int, string> resolve, PvfHigherDungeonAdmission admission)
 	{
-		string text = default;
 		PvfNoblesseDuskCatalog pvfNoblesseDuskCatalog = this;
 		Common = new PvfSeonDungeon("contents/2023/noblessecodesemiraid/etc/noblessecodesemiraid.cos", "noblesse code semiraid", "NOBLESSE CODE SEMIRAID", read, resolve, admission, "contents/2023/noblessecodesemiraid/etc/noblessecodesemiraid_clientonly.cos");
 		IReadOnlyList<PvfToken> main = Common.Main;
 		IReadOnlyList<PvfToken> tokens = Common.Read("contents/2023/noblessecodesemiraid/etc/noblessecodesemiraid_clientonly.cos");
 		Dictionary<int, Attribute> attributes = new Dictionary<int, Attribute>();
+		string text = default;
 		foreach (PvfToken[] item in PvfSpecialFields.Field(main, "attribute list").Chunk(6))
 		{
 			int num;

@@ -30,6 +30,7 @@ public static class ChannelDirectoryBuilder
 			{
 				string value = (channel.WireName.StartsWith('#') ? channel.WireName : ("#" + channel.WireName));
 				binaryWriter.Write(FixedAscii(value, 20));
+				// Captured CN 1.0.9 response: capacity, then current population.
 				binaryWriter.Write((uint)channel.MaxUsers);
 				binaryWriter.Write((uint)channel.CurrentUsers);
 				binaryWriter.Write(FixedAscii(channel.Host, 32, 31));
@@ -112,6 +113,9 @@ public static class ChannelDirectoryBuilder
 	private static void WriteRecord(BinaryWriter w, ChannelEndpoint ch, string name)
 	{
 		w.Write(FixedAscii(name, 20));
+		// Dynamic CN 56.0.21.0 evidence: the 48-byte bare layout reads
+		// capacity first, then live population. Reversing these fields makes
+		// an empty 0/600 directory appear as a full 600/0 directory.
 		w.Write((uint)ch.MaxUsers);
 		w.Write((uint)ch.CurrentUsers);
 		w.Write(FixedAscii(ch.Host, 16, 15));

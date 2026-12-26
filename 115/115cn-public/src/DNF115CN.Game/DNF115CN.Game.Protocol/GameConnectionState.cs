@@ -1,6 +1,9 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.Security.Cryptography;
 using System.Threading;
+using System.Threading.Tasks;
 using DNF115CN.Game.Sessions;
 using DNF115CN.Persistence;
 using DNF115CN.Protocol.Framing;
@@ -11,21 +14,84 @@ namespace DNF115CN.Game.Protocol;
 public sealed class GameConnectionState(long connectionId, int localPort, IPacketSink sink, LogicalSession session)
 {
 	private CharacterProjectionSink? projectionSink;
+	private IPacketSink? townProjectionSink;
 
 	private readonly CancellationTokenSource _disconnected = new CancellationTokenSource();
 
 	private QuestAdventureState? questAdventure;
 
-	public long ConnectionId { get; } = connectionId;
+    internal (long Character, DateTimeOffset Until)? RecentDungeonAbandon { get; set; }
+
+	internal IReadOnlyDictionary<int, long>? PublishedRoster { get; set; }
+    internal bool HadHiddenCharacters { get; set; }
+    internal Cn110RaidCounterView? AsrahanRaidCounterView { get; set; }
+    internal (LogicalSession.IdentityStamp Owner, string Week, int Limit)? TotalWarEntryView { get; set; }
+
+    public long ConnectionId { get; } = connectionId;
 
 	public int LocalPort { get; } = localPort;
 
-	public bool LocalPeer { get; init; }
+	internal Func<GameConnectionState, long, CancellationToken, Task>? RestoreTownBuffBindings { get; set; }
+
+	public Func<GameConnectionState, long, long, CancellationToken, Task>? RestoreTownCompanionSelection { get; set; }
+
+	/// <summary>
+	/// True while a companion-only town party (1 human leader + 1..3 offline same-account AI companions)
+	/// has had its client-side town party frame temporarily dissolved before dungeon entry so DNF.exe
+	/// enters solo (allowing gf115_elite_companion.dll to activate mode=2 AI companions) and automatically
+	/// restores the native town party HUD on town return.
+	/// </summary>
+	public bool CompanionTownPartySuspended { get; set; }
+
+	public Action<GameConnectionState, QuestAdventureState>? BindAiCompanionRun { get; set; }
+
+	// Standalone raid-board scenes have no QuestAdventureState. Empty id denotes a noncombat field.
+	internal string? BoardAiRunId { get; set; }
+
+	internal long? AiCompanionLoginInitializedCharId { get; set; }
+
+	/// <summary>
+	/// True once this client process has completed at least one dungeon load (C37), ensuring
+	/// ACE/TenProtect has decrypted dungeon-only code pages and gf115_elite_companion.dll has
+	/// installed its N28/N29/StartMap hooks.
+	/// </summary>
+	internal bool AiCompanionHooksWarmed { get; set; }
+
+	internal bool AiCompanionDungeonSelectionArmed { get; set; }
+
+	internal DateTimeOffset AiCompanionLastColdStartRearmUtc { get; set; }
+
+	internal (long LeaderCharacterId, long[] CompanionIds)? PendingAiCompanionDeployment { get; set; }
+
+    public bool LocalPeer { get; set; }
+
+    public System.Net.IPAddress? PeerAddress { get; init; }
+    public System.Net.IPAddress? PeerPublicAddress { get; set; }
+    public System.Net.IPAddress? PeerLocalAddress { get; set; }
+    public ushort? PeerUdpPort { get; set; }
+    public byte PeerNatType { get; set; }
+    public uint? PeerUdpMtu { get; set; }
+    public ulong RelaySessionKey { get; set; } = AllocateRelaySessionKey();
+    internal string? LastUdpEndpointHex { get; set; }
+    internal Cn115ChannelHandoffs.Proof? ChannelProof { get; set; }
+
+    private static ulong AllocateRelaySessionKey()
+    {
+        Span<byte> bytes = stackalloc byte[8];
+        ulong value;
+        do
+        {
+            RandomNumberGenerator.Fill(bytes);
+            value = BinaryPrimitives.ReadUInt64LittleEndian(bytes);
+        } while (value == 0);
+        return value;
+    }
 
 	public IPacketSink Sink
 	{
 		get
 		{
+			if (townProjectionSink != null) return townProjectionSink;
 			if (projectionSink != null)
 			{
 				return projectionSink;
@@ -34,11 +100,13 @@ public sealed class GameConnectionState(long connectionId, int localPort, IPacke
 		}
 	}
 
+	internal LogicalSession.IdentityStamp? FullInventorySent { get; set; }
+
 	public long CharacterProjectionRevision => projectionSink?.Revision ?? 0;
 
 	public CancellationToken Disconnected => _disconnected.Token;
 
-	public Action? CloseTransport { get; init; }
+	public Action? CloseTransport { get; set; }
 
 	public LogicalSession Session { get; } = session;
 
@@ -124,12 +192,15 @@ public sealed class GameConnectionState(long connectionId, int localPort, IPacke
 		{
 			if (value != null && value != questAdventure)
 			{
+				RecentDungeonAbandon = null;
 				GmUsage?.Capture(this, value);
+				BindAiCompanionRun?.Invoke(this, value);
 			}
 			if (value != null && value != questAdventure)
 			{
 				ResetArtifactAvatar?.Invoke();
 			}
+			if (value != null) BoardAiRunId = null;
 			questAdventure = value;
 		}
 	}
@@ -182,6 +253,8 @@ public sealed class GameConnectionState(long connectionId, int localPort, IPacke
 
 	public Dictionary<ushort, PendingNpcRangeCallback> PendingNpcRangeCallbacks { get; } = new Dictionary<ushort, PendingNpcRangeCallback>();
 
+	public HashSet<long> ProjectedSocialCompanionIds { get; } = new HashSet<long>();
+
 	public ushort? LastReturnSelectionSequence { get; set; }
 
 	public ushort? LastExitSequence { get; set; }
@@ -198,6 +271,8 @@ public sealed class GameConnectionState(long connectionId, int localPort, IPacke
 
 	public uint? ExplorerLevelSent { get; set; }
 
+	public (long Character, Cn110GuildCombatBonus Bonus)? LastGuildCombatBonusSent { get; set; }
+
 	public long? SkillSlotsReadyCharacter { get; set; }
 
 	public long? HotkeysReadyCharacter { get; set; }
@@ -206,6 +281,7 @@ public sealed class GameConnectionState(long connectionId, int localPort, IPacke
 
 	public long? RaidReadyCharacter { get; set; }
 
+	public ushort? ChatShortcutSequence { get; set; }
 	public ushort? HotkeySequence { get; set; }
 
 	public byte[]? HotkeyRequest { get; set; }
@@ -230,6 +306,12 @@ public sealed class GameConnectionState(long connectionId, int localPort, IPacke
 
 	public bool StreamBroken { get; set; }
 
+	public void TrackTownProjection(Action<ReadOnlyMemory<byte>> observe)
+	{
+		TrackCharacterProjection();
+		townProjectionSink ??= new TownProjectionSink(projectionSink!, observe);
+	}
+
 	public void TrackCharacterProjection()
 	{
 		if (projectionSink == null)
@@ -237,6 +319,8 @@ public sealed class GameConnectionState(long connectionId, int localPort, IPacke
 			projectionSink = new CharacterProjectionSink(sink);
 		}
 	}
+
+	public System.Threading.Tasks.Task SendTownPeerAsync(ReadOnlyMemory<byte> frame, string description, CancellationToken ct) => sink.SendAsync(frame, description, ct);
 
 	public void CancelPendingOperations()
 	{
@@ -258,6 +342,7 @@ public sealed class GameConnectionState(long connectionId, int localPort, IPacke
 		ArbitratorGaugeView = null;
 		AsrahanLibraryGaugeView = null;
 		HotkeysReadyCharacter = null;
+		ChatShortcutSequence = null;
 		HotkeySequence = null;
 		HotkeyRequest = null;
 		HotkeyReply = null;
@@ -265,6 +350,7 @@ public sealed class GameConnectionState(long connectionId, int localPort, IPacke
 		RaidReadyCharacter = null;
 		CheckedCharacterName = null;
 		DungeonSelectionCharacterId = null;
+		RecentDungeonAbandon = null;
 		CombatLevelSent = null;
 		ExplorerLevelSent = null;
 		SkillLevelSent = null;
@@ -291,6 +377,13 @@ public sealed class GameConnectionState(long connectionId, int localPort, IPacke
 		TutorialSettlementKeyRequested = false;
 		TutorialReturnSent = false;
 		QuestAdventure = null;
+		PendingAiCompanionDeployment = null;
+		BoardAiRunId = null;
+		AiCompanionLoginInitializedCharId = null;
+		AiCompanionDungeonSelectionArmed = false;
+		CompanionTownPartySuspended = false;
+		PendingAiCompanionDeployment = null;
+		ProjectedSocialCompanionIds.Clear();
 		PendingQuestContinuation = null;
 		SelectedWeiyangCompass = null;
 		WeiyangRecoveryPending = false;
@@ -311,5 +404,6 @@ public sealed class GameConnectionState(long connectionId, int localPort, IPacke
 		PastQuestsPending = false;
 		PendingNpcRangeCallbacks.Clear();
 		PendingTownTeleport = null;
+		ProjectedSocialCompanionIds.Clear();
 	}
 }

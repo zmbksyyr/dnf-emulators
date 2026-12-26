@@ -60,7 +60,8 @@ public sealed class Cn115CubeContractHandler(ICharacterStore characters, Cn115Cu
 				throw new InvalidDataException("Cube selection outside a ready scene");
 			}
 			byte b = service.Current(account, id);
-			InventoryUseResult inventoryUseResult = service.Select(character, request, questAdventure?.RunId ?? "", $"cube:{instance}:{connection.ConnectionId}:{value}");
+			string requestKey = Cn110AccountServiceWireReplayR148.CubeContract(account, id, value, request.Opaque, request.Selection);
+            InventoryUseResult inventoryUseResult = service.Select(character, request, questAdventure?.RunId ?? "", requestKey);
 			array = inventoryUseResult?.Response ?? CubeContractCn115.Failure(options.CubeContractFailureCode);
 			changed = (object)inventoryUseResult != null && !inventoryUseResult.Replayed && b != request.Selection;
 			if ((object)inventoryUseResult != null)

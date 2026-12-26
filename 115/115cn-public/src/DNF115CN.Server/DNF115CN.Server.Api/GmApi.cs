@@ -55,7 +55,9 @@ public static class GmApi
 		{
 			return false;
 		}
-		if (!IPAddress.TryParse(context.Request.Host.Host, out IPAddress address) || !IPAddress.IsLoopback(address))
+		string requestHost = context.Request.Host.Host;
+		if (!string.Equals(requestHost, "localhost", StringComparison.OrdinalIgnoreCase) &&
+			(!IPAddress.TryParse(requestHost, out IPAddress address) || !IPAddress.IsLoopback(address)))
 		{
 			return false;
 		}
@@ -125,7 +127,7 @@ public static class GmApi
 		RouteGroupBuilder routeGroupBuilder = app.MapGroup("/gm");
 		routeGroupBuilder.AddEndpointFilter(async (EndpointFilterInvocationContext context, EndpointFilterDelegate next) =>
 		{
-			if (!composition.Config.GmPublicAccess && !IsLocal(context.HttpContext))
+			if (!IsLocal(context.HttpContext))
 			{
 				return Results.StatusCode(403);
 			}
@@ -197,6 +199,21 @@ public static class GmApi
 		});
 		GmToolApi.Map(routeGroupBuilder, composition);
 		GmDungeonRulesApi.Map(routeGroupBuilder, composition);
+		GmLocalExtraApi.Map(routeGroupBuilder, composition);
+        const string extraComboPath = "/characters/{characterId:long}/extra-combos";
+        routeGroupBuilder.MapGet(extraComboPath, (long characterId, long accountId) =>
+            composition.ExtraComboSkills is { } skills
+                ? Results.Bytes(skills.ExtraComboSnapshot(accountId, characterId), "application/octet-stream")
+                : Results.StatusCode(503));
+        routeGroupBuilder.MapPost(extraComboPath, async (HttpRequest request, long characterId, long accountId) =>
+        {
+            if (composition.ExtraComboSkills is not { } skills) return Results.StatusCode(503);
+            if (request.ContentLength != 24 || !string.Equals(request.ContentType, "application/octet-stream", StringComparison.OrdinalIgnoreCase))
+                return Results.BadRequest();
+            byte[] body = new byte[24];
+            await request.Body.ReadExactlyAsync(body, request.HttpContext.RequestAborted);
+            return Results.Bytes(skills.SaveExtraCombo(accountId, characterId, body), "application/octet-stream");
+        });
 		GmDropRulesApi.Map(routeGroupBuilder, composition);
 		GmActivitiesApi.Map(routeGroupBuilder, composition);
 		string baseDirectory = AppContext.BaseDirectory;
@@ -235,7 +252,7 @@ public static class GmApi
 			administration = (composition.Administration != null),
 			experienceTable = (composition.Administration?.HasExperienceTable ?? false),
 			questChain = (composition.Administration?.HasQuestChain ?? false),
-			maximumLevel = (byte)150,
+			maximumLevel = Cn115GmAdministration.MaximumLevel,
 			sharedMaterials = SqliteAccountMaterialStore.ItemIds,
 			professions = composition.Administration?.ProfessionNames(),
 			pvf = composition.Content?.Source.Fingerprint,
@@ -285,6 +302,45 @@ public static class GmApi
 		routeGroupBuilder.MapGet("/characters", (Func<long?, IResult>)((long? accountId) => Console(composition, (Cn115GmConsole console) => Results.Json(console.Characters(accountId ?? (-1))))));
 		routeGroupBuilder.MapGet("/characters/{characterId:long}/inventory", (Func<long, long, IResult>)((long characterId, long accountId) => Console(composition, (Cn115GmConsole console) => ((object)console.Character(accountId, characterId) != null) ? Results.Json(console.Inventory(accountId, characterId)) : Results.NotFound())));
 		routeGroupBuilder.MapGet("/characters/{characterId:long}/quests", (Func<long, long, IResult>)((long characterId, long accountId) => Console(composition, (Cn115GmConsole console) => ((object)console.Character(accountId, characterId) != null) ? Results.Json(console.Quests(accountId, characterId)) : Results.NotFound())));
+		routeGroupBuilder.MapGet("/characters/{characterId:long}/titlebook", (Func<long, long, IResult>)((long characterId, long accountId) => Console(composition, (Cn115GmConsole console) =>
+		{
+			if ((object)console.Character(accountId, characterId) == null)
+			{
+				return Results.NotFound();
+			}
+			Cn115TitleWire110Store? store = composition.TitleBookStore;
+			if (store == null)
+			{
+				return Results.Json(new { characterId, count = 0, entries = Array.Empty<object>(), canonical = Array.Empty<object>() });
+			}
+			IReadOnlyList<Cn115TitleBookOwnedRow> owned = store.OwnedEntries(characterId);
+			IReadOnlyList<Cn115CanonicalTitleEntry110> canonical = store.CanonicalBookEntries(characterId);
+			IReadOnlyDictionary<uint, string> names = console.Names(owned.Select(x => (uint)x.ItemId).Concat(canonical.Select(x => x.ItemId)).Distinct().ToArray());
+			return Results.Json(new
+			{
+				characterId,
+				count = owned.Count,
+				canonicalCount = canonical.Count,
+				entries = owned.Select(x => new
+				{
+					itemId = x.ItemId,
+					name = names.GetValueOrDefault((uint)x.ItemId, x.ItemId.ToString()),
+					obtainedAt = x.ObtainedAt,
+					displaySlot = x.DisplaySlot,
+					bookSlot = x.BookSlot,
+					category = x.BookSlot.HasValue ? x.BookSlot.Value / Cn115TitleWire110Store.CategoryStride : (int?)null,
+					index = x.BookSlot.HasValue ? x.BookSlot.Value % Cn115TitleWire110Store.CategoryStride : (int?)null
+				}),
+				canonical = canonical.Select(x => new
+				{
+					slot = x.Slot,
+					category = x.Category,
+					index = x.Index,
+					itemId = x.ItemId,
+					name = names.GetValueOrDefault(x.ItemId, x.ItemId.ToString())
+				})
+			});
+		})));
 		routeGroupBuilder.MapGet("/items", (Func<string, IResult>)((string q) => Console(composition, (Cn115GmConsole console) => Results.Json(console.Search(q)))));
 		routeGroupBuilder.MapGet("/items/categories", (Func<IResult>)(() => Console(composition, (Cn115GmConsole console) => Results.Json(console.Categories()))));
 		routeGroupBuilder.MapGet("/items/browse", (Func<string, string, string, int?, int?, int?, int?, string, int?, int?, IResult>)((string? q, string? kind, string? type, int? rarity, int? minLevel, int? maxLevel, int? setIndex, string? job, int? limit, int? offset) => Console(composition, (Cn115GmConsole console) => (!console.HasIndex) ? Results.Problem("PVF物品索引尚未加载。", null, 503) : Results.Json(console.Browse(new ItemIndexFilter(q, kind, type, rarity, minLevel.GetValueOrDefault(), maxLevel.GetValueOrDefault(), setIndex, null, job), limit ?? 50, offset.GetValueOrDefault())))));

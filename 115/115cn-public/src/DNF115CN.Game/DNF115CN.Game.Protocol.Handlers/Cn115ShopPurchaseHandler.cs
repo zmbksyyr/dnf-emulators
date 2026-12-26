@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -15,40 +16,52 @@ namespace DNF115CN.Game.Protocol.Handlers;
 
 public sealed class Cn115ShopPurchaseHandler : IGameMessageHandler
 {
+	private readonly Cn115CashShopCatalog _catalog;
+	private readonly Cn115ShopInventory _delivery;
+	private readonly SqliteCashShopStore _cash;
+	private readonly ICharacterStore _characters;
+	private readonly Cn115Inventory _inventory;
+	private readonly Cn115CashBalanceHandler _balances;
+	private readonly IProtocolLog _log;
+	private readonly Cn115Premiums? _premiums;
+	private readonly Cn115Storage? _storage;
+	private readonly Cn115PassEvents? _passes;
+	private readonly Cn115BoostUpPass? _boostUpPass;
+
 	private readonly string instance;
 
 	private readonly Cn115ShopPurchaseGifts? purchaseGifts;
+
+	public Cn110CharacterNameStore? CharacterNames { get; set; }
+
+	public Cn115GmDropRules? GmDrops { get; set; }
+
+    // Phase9: exact test commodity -> existing atomic R47 account-day gift transaction.
+    public Cn110DailyGiftR47? SystemMallGift { get; set; }
+    public Cn115CashBalanceHandler? SystemMallGiftBalance { get; set; }
+    // Phase9 option: 156-fatigue recovery potion, unlimited purchases, one gold each.
+    public uint SystemMallFatigueItem { get; set; }
 
 	public byte Category => 1;
 
 	public ushort OpCode => 64;
 
-	private Cn115CashShopCatalog catalog_P;
-	private Cn115ShopInventory delivery_P;
-	private SqliteCashShopStore cash_P;
-	private ICharacterStore characters_P;
-	private Cn115Inventory inventory_P;
-	private Cn115CashBalanceHandler balances_P;
-	private IProtocolLog log_P;
-	private Cn115Premiums? premiums_P;
-	private Cn115Storage? storage_P;
-	private Cn115PassEvents? passes_P;
-
-	public Cn115ShopPurchaseHandler(Cn115CashShopCatalog catalog, Cn115ShopInventory delivery, SqliteCashShopStore cash, ICharacterStore characters, Cn115Inventory inventory, Cn115CashBalanceHandler balances, IProtocolLog log, Cn115Premiums? premiums = null, Cn115Storage? storage = null, Cn115PassEvents? passes = null)
+	public Cn115ShopPurchaseHandler(Cn115CashShopCatalog catalog, Cn115ShopInventory delivery, SqliteCashShopStore cash, ICharacterStore characters, Cn115Inventory inventory, Cn115CashBalanceHandler balances, IProtocolLog log, Cn115Premiums? premiums = null, Cn115Storage? storage = null, Cn115PassEvents? passes = null, Cn115BoostUpPass? boostUpPass = null)
 	{
-		catalog_P = catalog;
-		delivery_P = delivery;
-		cash_P = cash;
-		characters_P = characters;
-		inventory_P = inventory;
-		balances_P = balances;
-		log_P = log;
-		premiums_P = premiums;
-		storage_P = storage;
-		passes_P = passes;
+		_catalog = catalog;
+		_delivery = delivery;
+		_cash = cash;
+		_characters = characters;
+		_inventory = inventory;
+		_balances = balances;
+		_log = log;
+		_premiums = premiums;
+		_storage = storage;
+		_passes = passes;
+		_boostUpPass = boostUpPass;
 		instance = Guid.NewGuid().ToString("N");
-		PvfShopPurchaseGiftCatalog pvfShopPurchaseGiftCatalog = catalog_P.PurchaseGifts;
-		purchaseGifts = ((pvfShopPurchaseGiftCatalog != null) ? new Cn115ShopPurchaseGifts(pvfShopPurchaseGiftCatalog, delivery_P, cash_P) : null);
+		PvfShopPurchaseGiftCatalog pvfShopPurchaseGiftCatalog = _catalog.PurchaseGifts;
+		purchaseGifts = ((pvfShopPurchaseGiftCatalog != null) ? new Cn115ShopPurchaseGifts(pvfShopPurchaseGiftCatalog, _delivery, _cash) : null);
 	}
 
 	public async Task HandleAsync(GameConnectionState connection, ReadOnlyMemory<byte> frame, CancellationToken ct)
@@ -74,7 +87,7 @@ public sealed class Cn115ShopPurchaseHandler : IGameMessageHandler
 			return;
 		}
 		long id = accountId.GetValueOrDefault();
-		CharacterRecord character = characters_P.Find(account, id);
+		CharacterRecord character = _characters.Find(account, id);
 		if ((object)character == null)
 		{
 			return;
@@ -90,31 +103,93 @@ public sealed class Cn115ShopPurchaseHandler : IGameMessageHandler
 			return;
 		}
 		ushort sequence = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
-		HashSet<byte> expandedPersonalStorage = new HashSet<byte>();
+		var storageIdentity = connection.Session.ReadIdentity();
+        if (storageIdentity.Account != account || storageIdentity.Character != id || !connection.Session.Owns(storageIdentity)) return;
+        HashSet<byte> expandedPersonalStorage = new HashSet<byte>();
 		bool equipmentChanged = false;
 		bool passBought = false;
+		bool boostUpPassBought = false;
 		for (int index = 0; index < cart.Entries.Count; index++)
 		{
 			CashShopCn115.PurchaseEntry entry = cart.Entries[index];
-			string key = $"shop:{instance}:{connection.ConnectionId}:{sequence}:{index}";
 			byte[] requestIdentity = JsonSerializer.SerializeToUtf8Bytes(new
 			{
 				Flag = cart.Flag,
 				Entry = entry
 			});
+            string key = Cn110AccountServiceWireReplayR148.CashShop(account, id, sequence, index, requestIdentity);
 			try
 			{
-				IReadOnlyList<CashShopCn115.Bonus> bonuses = catalog_P.Bonuses.ForPurchase(entry.Commodity, entry.Quantity);
+                if (entry.Commodity == 15900001u)
+                {
+                    // Never route an arbitrary cash-shop purchase to the free wallet reward.
+                    // Exact isolated Phase9 commodity only; R47 enforces 1 gold and daily quota atomically.
+                    // Validate against the same native no-options layout accepted below
+                    // for ordinary cash-shop purchases. 0xFFFF markers are expected.
+                    bool validGiftOptions = entry.Options.Length == 46 &&
+                        entry.Options[0] == 0 && entry.Options[1] == 0 &&
+                        BinaryPrimitives.ReadUInt32LittleEndian(entry.Options.AsSpan(2, 4)) == 0;
+                    if (validGiftOptions)
+                    {
+                        for (int optionAt = 6; optionAt < 46; optionAt += 10)
+                        {
+                            if (BinaryPrimitives.ReadUInt16LittleEndian(entry.Options.AsSpan(optionAt + 4, 2)) != ushort.MaxValue ||
+                                BinaryPrimitives.ReadUInt32LittleEndian(entry.Options.AsSpan(optionAt + 6, 4)) != 0)
+                            {
+                                validGiftOptions = false;
+                                break;
+                            }
+                        }
+                    }
+                    if (SystemMallGift == null || SystemMallGiftBalance == null || cart.Flag != 0 ||
+                        entry.Quantity != 1 || entry.Selection.Length != 3 ||
+                        entry.Selection.Any(b => b != 0) || !validGiftOptions)
+                    {
+                        _log.Write(ProtocolLogLevel.Warn, "SHOP-GIFT",
+                            $"Phase9 gift rejected by request gate: enabled={SystemMallGift != null && SystemMallGiftBalance != null} " +
+                            $"cartFlag={cart.Flag} qty={entry.Quantity} selection={Convert.ToHexString(entry.Selection)} " +
+                            $"optionsLength={entry.Options.Length} validOptions={validGiftOptions}", connection.ConnectionId);
+                        await SendFailure(25, entry.Commodity, entry.Quantity);
+                        continue;
+                    }
+                    string giftRequestKey = Cn110DailyGiftRequestR111.Key(
+                        SystemMallGift.Today(), id, requestIdentity);
+                    var daily = SystemMallGift.PurchaseReplaySafe(account, id, giftRequestKey,
+                        Convert.ToHexString(SHA256.HashData(requestIdentity)));
+                    if (daily.Status is not (Cn110DailyGiftR47.PurchaseStatus.Applied or Cn110DailyGiftR47.PurchaseStatus.Replayed))
+                    {
+                        _log.Write(ProtocolLogLevel.Info, "SHOP-GIFT",
+                            $"System mall daily gift rejected: {daily.Status}", connection.ConnectionId);
+                        await SendFailure(daily.Status == Cn110DailyGiftR47.PurchaseStatus.AlreadyBought
+                            ? (ushort)20 : (ushort)25, entry.Commodity, entry.Quantity);
+                        continue;
+                    }
+                    if (!connection.Session.Owns(storageIdentity)) return;
+                    await SendSuccess(BuildSuccess(entry, Array.Empty<CashShopCn115.Bonus>()));
+                    if (!connection.Session.Owns(storageIdentity)) return;
+                    await SystemMallGiftBalance.SendAsync(connection, account, ct);
+                    if (!connection.Session.Owns(storageIdentity)) return;
+                    await _inventory.SendGroundGoldAsync(connection, character, ct);
+                    _log.Write(ProtocolLogLevel.Info, "SHOP-GIFT",
+                        $"System mall daily gift applied account={account} character={id} gold={daily.Gold} cash={daily.Cash}",
+                        connection.ConnectionId);
+                    continue;
+                }
+				IReadOnlyList<CashShopCn115.Bonus> bonuses = _catalog.Bonuses.ForPurchase(entry.Commodity, entry.Quantity);
 				byte[] response = BuildSuccess(entry, bonuses);
-				CashShopResult cashShopResult = cash_P.FindPurchase(account, id, key, requestIdentity);
+				CashShopResult cashShopResult = _cash.FindPurchase(account, id, key, requestIdentity);
 				if ((object)cashShopResult != null && cashShopResult.Status == CashShopStatus.Replayed)
 				{
-					PvfPersonalStorageCatalog.Upgrade upgrade = catalog_P.PersonalStorage?.Find(entry.Commodity);
+					PvfPersonalStorageCatalog.Upgrade upgrade = _catalog.PersonalStorage?.Find(entry.Commodity);
 					if ((object)upgrade != null)
 					{
 						expandedPersonalStorage.Add(upgrade.Space);
 					}
-					equipmentChanged |= catalog_P.Find(entry.Commodity)?.Section == "visual";
+					var replayProduct = _catalog.Find(entry.Commodity);
+					var replaySection = replayProduct?.Section;
+                    equipmentChanged |= replaySection == "visual";
+                    passBought |= replaySection == "package pass" && replayProduct != null && _passes != null && _passes.IsPassCertificate(replayProduct.Item);
+                    boostUpPassBought |= replaySection == "package pass" && replayProduct != null && _boostUpPass != null && _boostUpPass.IsCertificateItem(replayProduct.Item);
 					await SendSuccess(response);
 					continue;
 				}
@@ -123,9 +198,22 @@ public sealed class Cn115ShopPurchaseHandler : IGameMessageHandler
 					await SendFailure(25, entry.Commodity, entry.Quantity);
 					continue;
 				}
-				Cn115CashShopCatalog.Product product = catalog_P.Find(entry.Commodity);
-				StorageExpansionGrant storageExpansionGrant = (((object)product == null) ? null : checked(storage_P?.AccountPurchase(character, product.Commodity, product.Count * entry.Quantity) ?? storage_P?.PersonalPurchase(character, product.Commodity, product.Count * entry.Quantity, catalog_P.PersonalStorage)));
-				ActivityStateGrant activityStateGrant = ((!(product?.Section == "package pass")) ? null : passes_P?.PaidTier(product.Item));
+                Cn115CashShopCatalog.Product product = entry.Commodity == 15900002u && SystemMallFatigueItem == 10362564u
+                    ? new Cn115CashShopCatalog.Product(15900002u, 10362564u, 1u, 0, 1,
+                        "item event third category", false, false, false, null, Array.Empty<JsonElement>())
+                    : _catalog.Find(entry.Commodity);
+                bool isRenameTicket = product != null && Cn110CharacterRename.IsTicket(_delivery.Stackable(product.Item));
+                if (isRenameTicket &&
+                    CharacterNames?.InCooldown(account, id, DateTimeOffset.UtcNow.ToUnixTimeSeconds()) == true)
+                    throw new InvalidDataException("Character rename has a 90-day cooldown");
+				AvatarExpansionGrant avatarExpansionGrant = product != null && _inventory.AvatarCapacity?.Rule(product.Item) != null
+                    ? _inventory.AvatarCapacity.Plan(character, product.Item, checked(product.Count * entry.Quantity)) : null;
+                StorageExpansionGrant storageExpansionGrant = (((object)product == null) ? null : checked(_storage?.AccountPurchase(character, product.Commodity, product.Count * entry.Quantity) ?? _storage?.PersonalPurchase(character, product.Commodity, product.Count * entry.Quantity, _catalog.PersonalStorage)));
+				bool isPassCertificate = product?.Section == "package pass" && _passes != null && _passes.IsPassCertificate(product.Item);
+				bool isBoostUpPassCertificate = product?.Section == "package pass" && _boostUpPass != null && _boostUpPass.IsCertificateItem(product.Item);
+				ActivityStateGrant activityStateGrant = isPassCertificate
+					? _passes?.PaidTier(product!.Item)
+					: (isBoostUpPassCertificate ? _boostUpPass?.PaidTierGrant(character, product!.Item) : null);
 				bool flag = cart.Flag != 0 || (object)product == null || product.PointsOnly;
 				uint item;
 				if (!flag)
@@ -137,11 +225,23 @@ public sealed class Cn115ShopPurchaseHandler : IGameMessageHandler
 						bool flag3 = ((item - 2660296 <= 1 || item == 2683675) ? true : false);
 						flag2 = !flag3;
 					}
-					flag = flag2 && (object)storageExpansionGrant == null && !delivery_P.IsSkinSlotTicket(product.Item);
+					flag = flag2 && (object)storageExpansionGrant == null && (object)avatarExpansionGrant == null && !_delivery.IsSkinSlotTicket(product.Item) && !isRenameTicket && !Cn110TownConsumables.IsOwl(_delivery.Stackable(product.Item)) && _inventory.CharacterSlotCapacity?.Rule(product.Item) == null && (_inventory.AvatarPresets == null || !Cn110AvatarPresets.IsExpansionTicket(_delivery.Stackable(product.Item)));
 				}
-				if (flag || product.Section == "privilege service" || (product.Section == "package pass" && ((object)activityStateGrant == null || passes_P.OwnsPaidTier(account))) || (product.Cash > 0 && product.Gold > 0) || (product.Cash == 0 && product.Gold == 0L) || (product.SinglePurchaseOnly && entry.Quantity != 1))
+				if (!flag && isPassCertificate && _passes != null &&
+                    (activityStateGrant == null || _passes.OwnsPaidTier(account)))
+                {
+                    await SendFailure(20, entry.Commodity, entry.Quantity);
+                    continue;
+                }
+				if (!flag && isBoostUpPassCertificate && _boostUpPass != null &&
+                    (activityStateGrant == null || _boostUpPass.OwnsPaidTier(account, id)))
+                {
+                    await SendFailure(20, entry.Commodity, entry.Quantity);
+                    continue;
+                }
+                if (flag || product.Section == "privilege service" || ((isPassCertificate || isBoostUpPassCertificate) && activityStateGrant == null) || (product.Cash > 0 && product.Gold > 0) || (product.Cash == 0 && product.Gold == 0L) || (product.SinglePurchaseOnly && entry.Quantity != 1))
 				{
-					log_P.Write(ProtocolLogLevel.Warn, "SHOP", $"Rejected commodity={entry.Commodity} section={product?.Section ?? "missing"}: unsupported checkout policy", connection.ConnectionId);
+					_log.Write(ProtocolLogLevel.Warn, "SHOP", $"Rejected commodity={entry.Commodity} section={product?.Section ?? "missing"}: unsupported checkout policy", connection.ConnectionId);
 					await SendFailure(25, entry.Commodity, entry.Quantity);
 					continue;
 				}
@@ -156,14 +256,15 @@ public sealed class Cn115ShopPurchaseHandler : IGameMessageHandler
 						throw new InvalidDataException("Purchase requires an option service");
 					}
 				}
+				uint avatarExpiry = 0;
 				Dictionary<uint, byte> avatarOptions = null;
 				if (product.Section == "avatar")
 				{
 					if (product.Raw[2].GetInt32() != entry.Selection[2] || entry.Selection[0] != 0)
 					{
-						throw new InvalidDataException("Avatar duration requires a supported permanent selection");
+						throw new InvalidDataException("Avatar duration does not match the selected commodity");
 					}
-					inventory_P.RequirePermanentAvatar(product.Item, entry.Selection[2]);
+					avatarExpiry = _inventory.CashAvatarExpiry(product.Item, entry.Selection[2]);
 					avatarOptions = new Dictionary<uint, byte> { [product.Item] = entry.Selection[1] };
 				}
 				int price;
@@ -180,10 +281,10 @@ public sealed class Cn115ShopPurchaseHandler : IGameMessageHandler
 					{
 						throw new InvalidDataException("Name tag purchase has unsupported selection");
 					}
-					cashEquipmentActivation = ((product.Section == "visual") ? inventory_P.PlanNameTag(character, product, entry.Quantity) : null);
+					cashEquipmentActivation = ((product.Section == "visual") ? _inventory.PlanNameTag(character, product, entry.Quantity) : null);
 					if ((object)cashEquipmentActivation != null)
 					{
-						inventory_P.BuildRefresh(connection, character);
+						_inventory.BuildRefresh(connection, character);
 					}
 					inventoryExpansionGrant = null;
 					item = product.Item;
@@ -196,7 +297,7 @@ public sealed class Cn115ShopPurchaseHandler : IGameMessageHandler
 						2660297u => (ushort)16,
 						_ => (ushort)24,
 					};
-					ushort num3 = inventory_P.Expansion(character);
+					ushort num3 = _inventory.Expansion(character);
 					if (num != 1 || num3 + 8 != num2)
 					{
 						throw new InvalidDataException("Inventory expansion requires the next stage and quantity one");
@@ -205,10 +306,10 @@ public sealed class Cn115ShopPurchaseHandler : IGameMessageHandler
 				}
 				CashPurchaseLimit limit = null;
 				int[] restriction = product.Restriction;
-				if (restriction != null)
+				if (restriction != null && GmDrops?.Access.IgnoreItemPeriodLimits != true)
 				{
 					int num4 = restriction[2];
-					flag = (uint)num4 <= 1u;
+					flag = num4 is 0 or 1 or 101 or 102 || (num4 == 90 && isRenameTicket);
 					bool flag2 = !flag;
 					if (!flag2)
 					{
@@ -220,11 +321,11 @@ public sealed class Cn115ShopPurchaseHandler : IGameMessageHandler
 					{
 						throw new InvalidDataException("Unverified purchase-limit period");
 					}
-					string window = ((restriction[2] == 0) ? "once" : ("daily:" + DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).AddHours(-6.0).ToString("yyyy-MM-dd")));
+					string window = Cn110ShopItemWindows.Window(num4, DateTimeOffset.UtcNow);
 					limit = new CashPurchaseLimit(restriction[4] == 1, window, restriction[3], entry.Quantity);
 				}
-				inventory_P.BuildBags(connection, character);
-				PremiumGrant premiumGrant = catalog_P.Premiums?.Find(product.Item);
+				_inventory.BuildBags(connection, character);
+				PremiumGrant premiumGrant = _catalog.Premiums?.Find(product.Item);
 				DevilContractGrant[] array;
 				if (product.Section == "selectable character premium")
 				{
@@ -232,15 +333,15 @@ public sealed class Cn115ShopPurchaseHandler : IGameMessageHandler
 				}
 				else
 				{
-					array = ((product.Section == "charac premium package") ? PvfDevilContractCatalog.ResolvePackage(product, entry.Quantity, catalog_P, delivery_P) : Array.Empty<DevilContractGrant>());
+					array = ((product.Section == "charac premium package") ? PvfDevilContractCatalog.ResolvePackage(product, entry.Quantity, _catalog, _delivery) : Array.Empty<DevilContractGrant>());
 				}
-				if (array.Length != 0 && (catalog_P.DevilContracts == null || premiums_P?.DevilContracts == null))
+				if (array.Length != 0 && (_catalog.DevilContracts == null || _premiums?.DevilContracts == null))
 				{
 					throw new InvalidDataException("Devil contract runtime is not configured");
 				}
 				if (array.Any((DevilContractGrant g) => g.Slot == 2))
 				{
-					switch (premiums_P?.DevilContracts?.QuestAssistantBonusPercent)
+					switch (_premiums?.DevilContracts?.QuestAssistantBonusPercent)
 					{
 					default:
 						throw new InvalidDataException("Quest helper material bonus requires an explicit local rule before purchase");
@@ -347,11 +448,15 @@ public sealed class Cn115ShopPurchaseHandler : IGameMessageHandler
 						break;
 					}
 				}
-				if (product.Section == "premium" && (object)premiumGrant == null)
+				if (product.Section == "premium" && (object)premiumGrant == null && !isRenameTicket)
 				{
-					throw new InvalidDataException("Premium product has no validated duration");
+					var boxDefinition = _delivery.Stackable(product.Item);
+					if (boxDefinition == null || PvfStackableInventoryRules.Read(boxDefinition).Type != "[booster]")
+						throw new InvalidDataException("Premium product has no validated duration");
+					if (!_inventory.ItemsNeverExpire && boxDefinition.Sections.TryGetProperty("[daily delete item]", out _))
+						throw new InvalidDataException("Premium package daily expiry is not supported");
 				}
-				if ((object)premiumGrant != null && premiums_P == null)
+				if ((object)premiumGrant != null && _premiums == null)
 				{
 					throw new InvalidDataException("Premium runtime is not configured");
 				}
@@ -360,20 +465,22 @@ public sealed class Cn115ShopPurchaseHandler : IGameMessageHandler
 					Seconds = checked(premiumGrant.Seconds * num)
 				} });
 				List<(uint, uint)> list = new List<(uint, uint)>();
-				if ((object)premiumGrant == null && array.Length == 0 && (object)inventoryExpansionGrant == null && (object)storageExpansionGrant == null && (object)cashEquipmentActivation == null && (object)activityStateGrant == null)
+				if ((object)premiumGrant == null && array.Length == 0 && (object)inventoryExpansionGrant == null && (object)storageExpansionGrant == null && (object)avatarExpansionGrant == null && (object)cashEquipmentActivation == null && (object)activityStateGrant == null)
 				{
 					list.Add((product.Item, num));
 				}
 				list.AddRange(bonuses.Select((CashShopCn115.Bonus b) => (Item: b.Item, Quantity: b.Quantity)));
-				Cn115StackGrantPlanner.Plan plan = delivery_P.Plan(inventory_P.Items(character), list, avatarOptions);
+				Cn115StackGrantPlanner.Plan plan = _delivery.Plan(_inventory.Items(character), list, avatarOptions, avatarLastSlot: _inventory.AvatarLastSlot(character));
 				if ((object)plan == null)
 				{
 					await SendFailure(4, entry.Commodity, entry.Quantity);
 					continue;
 				}
+				if (avatarExpiry != 0)
+					Cn115Inventory.StampPurchasedAvatars(plan.NewItems, product.Item, num, avatarExpiry);
 				long num6 = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 				CashPurchaseGift purchaseGift = purchaseGifts?.Plan(account, key, entry.Commodity, entry.Quantity, num6);
-				CashShopResult result = cash_P.Purchase(account, id, key, product.Commodity, price, plan.NewItems, goldPrice, plan.Updates, requestIdentity, limit, array2, num6, inventoryExpansionGrant, purchaseGift, storageExpansionGrant, null, cashEquipmentActivation, array, activityStateGrant);
+				CashShopResult result = _cash.Purchase(account, id, key, product.Commodity, price, plan.NewItems, goldPrice, plan.Updates, requestIdentity, limit, array2, num6, inventoryExpansionGrant, purchaseGift, storageExpansionGrant, null, cashEquipmentActivation, array, activityStateGrant, avatarExpansionGrant, renameTicket: isRenameTicket);
 				CashShopStatus status = result.Status;
 				if ((uint)status > 1u)
 				{
@@ -384,7 +491,13 @@ public sealed class Cn115ShopPurchaseHandler : IGameMessageHandler
 					}
 					else
 					{
-						error = ((result.Status == CashShopStatus.InventoryConflict) ? 4 : 25);
+						error = result.Status switch
+                        {
+                            CashShopStatus.InsufficientGold => 10,
+                            CashShopStatus.PurchaseLimit => 20,
+                            CashShopStatus.InventoryConflict => 4,
+                            _ => 25
+                        };
 					}
 					await SendFailure((ushort)error, entry.Commodity, entry.Quantity);
 				}
@@ -405,45 +518,56 @@ public sealed class Cn115ShopPurchaseHandler : IGameMessageHandler
 					{
 						expandedPersonalStorage.Add(storageExpansionGrant.Space);
 					}
-					equipmentChanged |= (object)cashEquipmentActivation != null;
-					passBought |= (object)activityStateGrant != null;
+					if (storageExpansionGrant?.Space == 12 && result.Status == CashShopStatus.Applied && connection.Session.Owns(storageIdentity))
+                    {
+                        await connection.Sink.SendAsync(GamePacketCn115.Seal(1, 306,
+                            Cn115PacketCipher.Transform(keys, 306, StorageCommandCn115.UpgradeSuccess(306), encrypt: true)),
+                            "CN115 committed account storage expansion", ct);
+                    }
+                    equipmentChanged |= (object)cashEquipmentActivation != null;
+					passBought |= isPassCertificate && (object)activityStateGrant != null;
+					boostUpPassBought |= isBoostUpPassCertificate && (object)activityStateGrant != null;
 					await SendSuccess(response);
 				}
-				log_P.Write(ProtocolLogLevel.Info, "SHOP", $"Purchase commodity={entry.Commodity} quantity={entry.Quantity} result={result.Status} bonuses=[{string.Join(',', bonuses.Select((CashShopCn115.Bonus b) => $"{b.Item}x{b.Quantity}"))}]", connection.ConnectionId);
+				_log.Write(ProtocolLogLevel.Info, "SHOP", $"Purchase commodity={entry.Commodity} quantity={entry.Quantity} result={result.Status} bonuses=[{string.Join(',', bonuses.Select((CashShopCn115.Bonus b) => $"{b.Item}x{b.Quantity}"))}]", connection.ConnectionId);
 				if ((object)purchaseGift != null)
 				{
-					log_P.Write(ProtocolLogLevel.Info, "SHOP-GIFT", $"account={account} character={id} key={key} result={result.Status} count={purchaseGift.ExpectedCount}->{purchaseGift.ExpectedCount + purchaseGift.Quantity} mail=[{string.Join(',', purchaseGift.Mail?.Attachments.Select((MailAttachment a) => $"{a.Item}x{a.Quantity}") ?? Array.Empty<string>())}]", connection.ConnectionId);
+					_log.Write(ProtocolLogLevel.Info, "SHOP-GIFT", $"account={account} character={id} key={key} result={result.Status} count={purchaseGift.ExpectedCount}->{purchaseGift.ExpectedCount + purchaseGift.Quantity} mail=[{string.Join(',', purchaseGift.Mail?.Attachments.Select((MailAttachment a) => $"{a.Item}x{a.Quantity}") ?? Array.Empty<string>())}]", connection.ConnectionId);
 				}
 			}
 			catch (Exception ex2) when ((ex2 is InvalidDataException || ex2 is OverflowException || ex2 is ArgumentException) ? true : false)
 			{
-				log_P.Write(ProtocolLogLevel.Warn, "SHOP", $"Rejected commodity={entry.Commodity}: {ex2.Message}", connection.ConnectionId);
+				_log.Write(ProtocolLogLevel.Warn, "SHOP", $"Rejected commodity={entry.Commodity}: {ex2.Message}", connection.ConnectionId);
 				await SendFailure(25, entry.Commodity, entry.Quantity);
 			}
 		}
-		await balances_P.SendAsync(connection, account, ct);
-		await inventory_P.SendBagsAsync(connection, character, ct);
+		await _balances.SendAsync(connection, account, ct);
+		await _inventory.SendBagsAsync(connection, character, ct);
 		if (equipmentChanged)
 		{
-			await inventory_P.RefreshAsync(connection, character, ct);
+			await _inventory.RefreshAsync(connection, character, ct);
 		}
-		if (premiums_P != null)
+		if (_premiums != null)
 		{
-			await premiums_P.SendAsync(connection, account, ct);
+			await _premiums.SendAsync(connection, account, ct);
 		}
-		if (passBought)
+		if (passBought && _passes != null)
 		{
-			await passes_P.SendStateAsync(connection, account, ct);
+			await _passes.SendStateAsync(connection, account, ct);
 		}
-		if (storage_P == null)
+		if (boostUpPassBought && _boostUpPass != null)
+		{
+			await _boostUpPass.EnsurePurchaseRewardAndNotifyAsync(connection, character, ct);
+		}
+		if (_storage == null)
 		{
 			return;
 		}
 		foreach (byte item2 in expandedPersonalStorage)
 		{
-			await storage_P.SendPersonalCapacityAsync(connection, character, item2, ct);
+			await _storage.SendPersonalCapacityAsync(connection, character, item2, ct);
 		}
-		await storage_P.SendAsync(connection, character, ct);
+		await _storage.SendAsync(connection, character, ct);
 		byte[] BuildSuccess(CashShopCn115.PurchaseEntry purchaseEntry, IReadOnlyList<CashShopCn115.Bonus> bonuses2)
 		{
 			byte[] array3 = CashShopCn115.BuildSuccess(new CashShopCn115.PurchaseResult(0, uint.MaxValue, purchaseEntry.Commodity, purchaseEntry.Quantity, purchaseEntry.Quantity, uint.MaxValue, bonuses2, checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds()), 0u, purchaseEntry.Quantity, 0), new byte[5]);
@@ -451,7 +575,11 @@ public sealed class Cn115ShopPurchaseHandler : IGameMessageHandler
 		}
 		Task SendFailure(ushort error2, uint commodity, uint quantity)
 		{
-			return connection.Sink.SendAsync(GamePacketCn115.Seal(1, 64, Cn115PacketCipher.Transform(keys, 64, CashShopCn115.BuildFailure(error2, commodity, quantity, new byte[5]), encrypt: true)), "CN115 rejected shop purchase; no charge", ct);
+			// Native 151ca80 uses the same S64 layout for reasons 10 and 20.
+            // The deployed Protocol DLL accepts only the three older template reasons.
+            byte[] body = CashShopCn115.BuildFailure(error2 is 10 or 20 ? (ushort)25 : error2, commodity, quantity, new byte[5]);
+            BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(1), error2);
+            return connection.Sink.SendAsync(GamePacketCn115.Seal(1, 64, Cn115PacketCipher.Transform(keys, 64, body, encrypt: true)), "CN115 rejected shop purchase; no charge", ct);
 		}
 		Task SendSuccess(byte[] array3)
 		{

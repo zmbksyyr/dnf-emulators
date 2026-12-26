@@ -93,10 +93,11 @@ public sealed class PvfAmplificationCatalog
 			throw new InvalidDataException("Amplification random value is not level/weight pairs");
 		}
 		List<RandomLevel> list = new List<RandomLevel>(array.Length / 2);
+		int value2 = default;
 		int value3 = default;
 		for (int i = 0; i < array.Length; i += 2)
 		{
-			bool flag = !array[i].TryGetInt32(out var value2) || !array[i + 1].TryGetInt32(out value3);
+			bool flag = array[i].ValueKind != JsonValueKind.Number || !array[i].TryGetInt32(out value2) || array[i + 1].ValueKind != JsonValueKind.Number || !array[i + 1].TryGetInt32(out value3);
 			if (!flag)
 			{
 				bool flag2 = ((value2 < 0 || value2 > 31) ? true : false);

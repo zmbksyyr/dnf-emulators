@@ -49,10 +49,21 @@ public static class PvfStackableInventoryRules
 		{
 			return Array.Empty<JsonElement>();
 		}
-		if (groups.ValueKind != JsonValueKind.Array || groups.GetArrayLength() == 0 || groups[0].ValueKind != JsonValueKind.Array || groups.EnumerateArray().Any((JsonElement g) => !JsonElement.DeepEquals(g, groups[0])))
+		if (groups.ValueKind != JsonValueKind.Array || groups.GetArrayLength() == 0)
 		{
 			throw new InvalidDataException("Ambiguous inventory section: " + name);
 		}
-		return groups[0].EnumerateArray().ToArray();
+		for (int i = groups.GetArrayLength() - 1; i >= 0; i--)
+		{
+			if (groups[i].ValueKind == JsonValueKind.Array && groups[i].GetArrayLength() > 0)
+			{
+				return groups[i].EnumerateArray().ToArray();
+			}
+		}
+		if (groups[groups.GetArrayLength() - 1].ValueKind != JsonValueKind.Array)
+		{
+			throw new InvalidDataException("Ambiguous inventory section: " + name);
+		}
+		return Array.Empty<JsonElement>();
 	}
 }

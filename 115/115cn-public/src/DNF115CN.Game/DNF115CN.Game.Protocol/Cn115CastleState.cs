@@ -11,6 +11,7 @@ public static class Cn115CastleState
 	public static byte[] Build(CastleRun run, PvfCastleCatalog rules, DateTimeOffset now)
 	{
 		DestroyedCastleCn115.Snapshot snapshot = DestroyedCastleCn115.Defaults() with { };
+		DestroyedCastleCn115.Snapshot snapshot2 = snapshot;
 		int state;
 		switch (run.State)
 		{
@@ -31,10 +32,8 @@ public static class Cn115CastleState
 			state = 5;
 			break;
 		}
-		snapshot = snapshot with
-		{
-			State = state
-		};
+		snapshot = snapshot with { State = state };
+		DestroyedCastleCn115.Snapshot snapshot3 = snapshot;
 		int result;
 		if (run.State == CastleRun.RunState.Abandoned)
 		{
@@ -46,10 +45,7 @@ public static class Cn115CastleState
 			bool flag = (uint)(state2 - 3) <= 2u;
 			result = (flag ? 1 : 0);
 		}
-		snapshot = snapshot with
-		{
-			Result = result
-		};
+		snapshot = snapshot with { Result = result };
 		DateTimeOffset? startedAt = run.StartedAt;
 		int elapsedSeconds;
 		if (startedAt.HasValue)
@@ -61,19 +57,10 @@ public static class Cn115CastleState
 		{
 			elapsedSeconds = 0;
 		}
-		snapshot = snapshot with
-		{
-			ElapsedSeconds = elapsedSeconds
-		};
+		snapshot = snapshot with { ElapsedSeconds = elapsedSeconds };
 		startedAt = run.ReentryAt;
-		snapshot = snapshot with
-		{
-			RetryDeadline = (startedAt.HasValue ? checked((int)startedAt.GetValueOrDefault().ToUnixTimeSeconds()) : 0)
-		};
-		snapshot = snapshot with
-		{
-			BossFlags = NamedFlags(run, rules)
-		};
+		snapshot = snapshot with { RetryDeadline = (startedAt.HasValue ? checked((int)startedAt.GetValueOrDefault().ToUnixTimeSeconds()) : 0) };
+		snapshot = snapshot with { BossFlags = NamedFlags(run, rules) };
 		return DestroyedCastleCn115.State(snapshot);
 	}
 

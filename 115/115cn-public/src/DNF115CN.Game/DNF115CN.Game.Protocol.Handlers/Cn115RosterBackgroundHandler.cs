@@ -56,12 +56,13 @@ public sealed class Cn115RosterBackgroundHandler(Cn115RosterBackgrounds backgrou
 			}
 			else
 			{
+                _ = Cn110AccountUnlockWireReplayR145.RosterBackgroundSelection(valueOrDefault, num, array);
 				backgrounds.Select(valueOrDefault, RosterBackgroundCn115.Parse(array));
 				connection.RosterBackgroundSequence = num;
 				connection.RosterBackgroundRequest = array;
 			}
 		}
-		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
+		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is InvalidOperationException || ex is OverflowException || ex is SqliteException) ? true : false)
 		{
 			log.Write(ProtocolLogLevel.Warn, "ROSTER-BG", "Background selection rejected: " + ex.Message, connection.ConnectionId);
 		}

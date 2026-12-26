@@ -9,7 +9,10 @@ namespace DNF115CN.Protocol.Game;
 
 public static class SystemMailCn115
 {
-	public static long[] ReadClaim(ReadOnlySpan<byte> body)
+	private static readonly Encoding SenderEncoding = CodePagesEncodingProvider.Instance.GetEncoding(
+        936, new EncoderReplacementFallback("?"), DecoderFallback.ExceptionFallback)!;
+
+    public static long[] ReadClaim(ReadOnlySpan<byte> body)
 	{
 		if (body.Length < 16 || body[0] != 0)
 		{
@@ -33,11 +36,14 @@ public static class SystemMailCn115
 		return array;
 	}
 
-	public static byte[] Open()
-	{
+	public static byte[] Open() => Open(0);
+
+    public static byte[] Open(byte mailbox)
+    {
+        if (mailbox > 1) throw new ArgumentOutOfRangeException(nameof(mailbox));
 		return new byte[16]
 		{
-			1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+			1, mailbox, 0, 0, 0, 0, 0, 0, 0, 0,
 			0, 0, 0, 0, 0, 0
 		};
 	}
@@ -105,7 +111,7 @@ public static class SystemMailCn115
 		binaryWriter.Write((byte)0);
 		foreach (WireMailCn115 mail in mails)
 		{
-			byte[] bytes = Encoding.UTF8.GetBytes(mail.Sender);
+			byte[] bytes = SenderEncoding.GetBytes(mail.Sender);
 			bool flag = mail.Id <= 0 || (mail.Item == 0 && (mail.Gold == 0 || mail.Avatar || mail.Creature)) || (mail.Item != 0 && mail.Quantity == 0) || mail.State.Length != 212;
 			if (!flag)
 			{

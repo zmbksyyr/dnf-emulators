@@ -24,14 +24,14 @@ public sealed class Cn115AvatarDisjoint(SqliteInventoryStore store, Cn115Invento
 		checked
 		{
 			InventoryItemRecord source2 = source.SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(1, (short)request.Slot));
-			if ((object)source2 != null && source2.Item == request.Item && source2.State.Length == 212 && BinaryPrimitives.ReadUInt32LittleEndian(source2.State.AsSpan(2)) == source2.Item && source2.Sockets.Length == 0 && source2.Auxiliary.Length == 0)
+			if ((object)source2 != null && source2.Item == request.Item && source2.State.Length == 212 && BinaryPrimitives.ReadUInt32LittleEndian(source2.State.AsSpan(2)) == source2.Item && Cn110EquipmentWave2.EmptyAvatarAttachments(source2))
 			{
 				byte[] fusion = source2.Fusion;
 				if (fusion == null || fusion.Length <= 0)
 				{
 					if (inventory.Shape(source2.Item) == TownEquipmentCn115.Shape.Avatar)
 					{
-						Cn115ShopInventory.SlotRange slotRange = delivery.Destination(source2.Item);
+						Cn115ShopInventory.SlotRange slotRange = delivery.Destination(source2.Item, avatarLastSlot: inventory.AvatarLastSlot(character));
 						if ((object)slotRange != null && slotRange.Space == 1 && request.Slot >= slotRange.First && request.Slot <= slotRange.Last)
 						{
 							PvfContentRecord pvfContentRecord = inventory.Equipment(source2.Item) ?? throw new InvalidDataException("Missing avatar PVF");

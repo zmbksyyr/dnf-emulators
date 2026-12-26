@@ -13,7 +13,7 @@ namespace DNF115CN.Game.Protocol;
 
 public sealed class Cn115AsrahanLibraryRewards(PvfAsrahanLibraryCatalog rules, PvfAsrahanLibraryRewards pools, Cn115ContentRewards rewards, SqliteAsrahanLibraryProgressStore progress, Cn115AsrahanLibraryOptions options, Cn115Inventory inventory, PvfEquipmentOptions equipmentOptions, PvfOptionSystemsCatalog growth)
 {
-	public Cn115GmDropRules? GmDrops { get; init; }
+	public Cn115GmDropRules? GmDrops { get; set; }
 
 	private static Random Draw(uint seed, long actor, string scope)
 	{

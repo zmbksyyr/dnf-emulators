@@ -18,7 +18,7 @@ public sealed class Cn115ReturnSelectionHandler : IGameMessageHandler
 
 	public ushort OpCode => 7;
 
-	public Func<GameConnectionState, ushort, CancellationToken, Task>? BeforeReturnSelection { get; init; }
+	public Func<GameConnectionState, ushort, CancellationToken, Task>? BeforeReturnSelection { get; set; }
 
 	public Cn115ReturnSelectionHandler(Cn115BootstrapOptions options, IProtocolLog log)
 	{
@@ -53,6 +53,7 @@ public sealed class Cn115ReturnSelectionHandler : IGameMessageHandler
 			if (!replay)
 			{
 				connection.ResetCharacterState();
+				Cn115OathSelection.ResetConnection(connection);
 				connection.Session.TryAdvance(SessionState.RosterReady);
 				connection.LastReturnSelectionSequence = sequence;
 				connection.ReturnRosterPending = true;

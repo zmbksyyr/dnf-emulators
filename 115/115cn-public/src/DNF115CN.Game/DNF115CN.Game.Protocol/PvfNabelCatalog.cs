@@ -16,23 +16,23 @@ public sealed class PvfNabelCatalog
 
 	public sealed record ObjectDefinition(string Id, int Type)
 	{
-		public int MaxLevel { get; init; }
+		public int MaxLevel { get; set; }
 
-		public int StartingLevel { get; init; }
+		public int StartingLevel { get; set; }
 
-		public int StaticHp { get; init; }
+		public int StaticHp { get; set; }
 
-		public int[] KeepHpWhenOffBattle { get; init; } = Array.Empty<int>();
+		public int[] KeepHpWhenOffBattle { get; set; } = Array.Empty<int>();
 
-		public HpLock[] HpLocks { get; init; } = Array.Empty<HpLock>();
+		public HpLock[] HpLocks { get; set; } = Array.Empty<HpLock>();
 
-		public string? CreateLevelReference { get; init; }
+		public string? CreateLevelReference { get; set; }
 
-		public PlacingRule[] OnCreate { get; init; } = Array.Empty<PlacingRule>();
+		public PlacingRule[] OnCreate { get; set; } = Array.Empty<PlacingRule>();
 
-		public PlacingRule[] OnMove { get; init; } = Array.Empty<PlacingRule>();
+		public PlacingRule[] OnMove { get; set; } = Array.Empty<PlacingRule>();
 
-		public PlacingRule[] OnAttack { get; init; } = Array.Empty<PlacingRule>();
+		public PlacingRule[] OnAttack { get; set; } = Array.Empty<PlacingRule>();
 
 		public int[] AimRules { get; set; } = Array.Empty<int>();
 
@@ -154,6 +154,10 @@ public sealed class PvfNabelCatalog
 	{
 		if (options.Count >= 2)
 		{
+			if (options.Count >= 5 && options[4] == 3)
+			{
+				return "match";
+			}
 			if (options[1] == 0)
 			{
 				if (options[0] == 0)

@@ -17,7 +17,11 @@ public sealed class Cn115QuestFinishHandler(ICharacterStore characters, Cn115Pro
 
 	public ushort OpCode => 34;
 
-	public Cn115SpecEvents? SpecEvents { get; init; }
+	public Cn115SpecEvents? SpecEvents { get; set; }
+
+	public Cn110ExpertJobs? ExpertJobs { get; set; }
+
+	public Cn115AiCompanionService? AiCompanions { get; set; }
 
 	public async Task HandleAsync(GameConnectionState connection, ReadOnlyMemory<byte> frame, CancellationToken ct)
 	{
@@ -78,8 +82,16 @@ public sealed class Cn115QuestFinishHandler(ICharacterStore characters, Cn115Pro
 			}
 			QuestItemConsumption[] items = questMaterialConsumption.Items;
 			PvfQuestRewards.Reward reward = rewards.Read(quest, characterRecord);
+            Cn110ExpertJobGrant? expertGrant = null;
+            if (reward.ExpertJob is byte expertJob)
+            {
+                expertGrant = ExpertJobs?.Prepare(characterRecord, expertJob);
+                if (expertGrant == null) return;
+                // Validate all job-specific output before consuming quest materials.
+                ExpertJobs!.StatePayload(characterRecord, new(expertJob, 0, expertGrant.MachineLevel, expertGrant.Endurance));
+            }
 			List<QuestCompletionCn115.Reward> list = new List<QuestCompletionCn115.Reward>();
-			int num = premiums?.ExperienceBonusPercent(valueOrDefault) ?? 0;
+			int num = checked((premiums?.ExperienceBonusPercent(valueOrDefault) ?? 0) + inventory.ExperiencePotionPercent(characterRecord, quest:true));
 			List<QuestRewardRecord> list2;
 			byte[] response;
 			CharacterRecord characterRecord2;
@@ -101,7 +113,8 @@ public sealed class Cn115QuestFinishHandler(ICharacterStore characters, Cn115Pro
 						Experience = progression.Chain.CompletionExperience(quest, characterRecord, progression.Store.CompletedQuests(valueOrDefault, id), progression.Store.ActiveQuests(valueOrDefault, id), reward.Experience, rewards, options.SupportedTownMaximumLevel)
 					};
 				}
-				list2 = new List<QuestRewardRecord>();
+				reward = reward with { Experience = Cn110CharacterBulk.QuestExperience(characterRecord.Experience, reward.Experience, rewards.MaximumExperience(options.SupportedTownMaximumLevel)) };
+                list2 = new List<QuestRewardRecord>();
 				if (reward.Gold > 0)
 				{
 					byte[] array2 = new byte[13];
@@ -124,7 +137,7 @@ public sealed class Cn115QuestFinishHandler(ICharacterStore characters, Cn115Pro
 					})
 					where (object)result2 != null
 					select (result2)).ToArray();
-				Cn115StackGrantPlanner.Plan plan = delivery.Plan(stored, reward.Items.Select((PvfQuestRewards.Item item3) => (Id: item3.Id, (uint)item3.Count)).ToArray(), null, null, options.QuestEquipmentQuality, allowQuestItems: true);
+				Cn115StackGrantPlanner.Plan plan = delivery.Plan(stored, reward.Items.Select((PvfQuestRewards.Item item3) => (Id: item3.Id, (uint)item3.Count)).ToArray(), null, null, options.QuestEquipmentQuality, allowQuestItems: true, avatarLastSlot: inventory.AvatarLastSlot(characterRecord));
 				if ((object)plan == null)
 				{
 					log.Write(ProtocolLogLevel.Warn, "QUEST", "Quest inventory is full; no reward committed", connection.ConnectionId);
@@ -173,6 +186,11 @@ public sealed class Cn115QuestFinishHandler(ICharacterStore characters, Cn115Pro
 					Experience = reward.Experience,
 					Rewards = list.ToArray()
 				});
+                if (expertGrant != null)
+                {
+                    if (list.Count != 0) throw new System.IO.InvalidDataException("Expert job completion cannot carry reward rows");
+                    response = Cn110ExpertJobs.Completion(quest, reply.Type, reward.Experience, expertGrant.Job);
+                }
 				long experience = characterRecord.Experience + reward.Experience;
 				characterRecord2 = characterRecord with
 				{
@@ -203,13 +221,13 @@ public sealed class Cn115QuestFinishHandler(ICharacterStore characters, Cn115Pro
 				}
 			}
 			slots = (byte)num4;
-			if (items.Length == 0 && questMaterialConsumption.Shared.Count == 0 && array4.Length == 0 && slots == 0)
+			if (progression.Store is not SqliteCharacterStore && items.Length == 0 && questMaterialConsumption.Shared.Count == 0 && array4.Length == 0 && slots == 0 && expertGrant == null && !chain.IsStoryBook(quest))
 			{
 				result = progression.Store.FinishQuest(valueOrDefault, id, quest, reward.Experience, characterRecord2.Level, response, list2);
 			}
 			else
 			{
-				result = ((progression.Store is SqliteCharacterStore sqliteCharacterStore2) ? sqliteCharacterStore2.FinishQuest(valueOrDefault, id, quest, reward.Experience, characterRecord2.Level, response, list2, items, array4, slots, questMaterialConsumption.Shared) : null);
+				result = ((progression.Store is SqliteCharacterStore sqliteCharacterStore2) ? sqliteCharacterStore2.FinishQuest(valueOrDefault, id, quest, reward.Experience, characterRecord2.Level, response, list2, items, array4, slots, questMaterialConsumption.Shared, expertGrant, storyBook: chain.IsStoryBook(quest), expectedExperience: characterRecord.Experience) : null);
 			}
 		}
 		if ((object)result == null || result.Response.Length == 0)
@@ -244,10 +262,19 @@ public sealed class Cn115QuestFinishHandler(ICharacterStore characters, Cn115Pro
 		list3.AddRange(GamePacketCn115.Seal(1, 34, Cn115PacketCipher.Transform(cn115KeyMaterial, 34, result.Response, encrypt: true)));
 		list3.AddRange(progression.BuildCompletedQuestsFrame(connection, result.Character));
 		list3.AddRange(flag ? Array.Empty<byte>() : array5);
-		byte[] array6 = list3.ToArray();
+		bool leveled = result.FirstDelivery && result.Character.Level != characterRecord.Level;
+        if (leveled) await progression.SendExperienceAsync(connection, result.Character, ct);
+        byte[] array6 = list3.ToArray();
 		await connection.Sink.SendAsync(array6, "CN115 committed quest delivery and successor snapshot", ct);
+        if (chain.IsStoryBook(quest) && inventory.StoryBooks != null) await inventory.StoryBooks.RestoreAsync(connection, result.Character, ct);
+        if (ExpertJobs != null)
+        {
+            await ExpertJobs.SendAsync(connection, result.Character, ct);
+            if (result.Response.Length == 16 && result.Response[8] == 20 && result.Response[9] is >= 1 and <= 4)
+                await connection.Sink.SendAsync(inventory.BuildAppearance(connection, result.Character), "CN115 granted expert job identity", ct);
+        }
 		await inventory.SendBagsAsync(connection, result.Character, ct);
-		await progression.SendExperienceAsync(connection, result.Character, ct);
+		if (!leveled) await progression.SendExperienceAsync(connection, result.Character, ct);
 		if (slots != 0)
 		{
 			await connection.Sink.SendAsync(inventory.BuildStats(connection, result.Character), "CN115 equipment slot unlock stats", ct);
@@ -267,12 +294,22 @@ public sealed class Cn115QuestFinishHandler(ICharacterStore characters, Cn115Pro
 				}
 			}
 		}
-		if (result.FirstDelivery)
+		Cn115SpecEvents specEvents = SpecEvents;
+		if (specEvents != null)
 		{
-			Cn115SpecEvents specEvents = SpecEvents;
-			if (specEvents != null)
+			await specEvents.RecordCompletionAsync(connection, result.Character, "clear quest",
+				new int[1] { quest }, Cn110DefaultSpecReceiptR72.QuestContent,
+				Cn110DefaultSpecReceiptR72.QuestRun(quest), ct);
+		}
+		if (result.FirstDelivery && AiCompanions != null)
+		{
+			AiCompanionQuestSyncSummary aiQuestSync = AiCompanions.OnLeaderFinishQuest(valueOrDefault, id, quest);
+			foreach (string notice in aiQuestSync.LevelUpMessages)
 			{
-				await specEvents.RecordAsync(connection, result.Character, "clear quest", new int[1] { quest }, ct);
+				if (connection.Cn115KeyMaterial is { Length: 334 })
+				{
+					await Cn115RaidRecruitment.Send(connection, 0, 488, Cn110RaidWave3.Notice(notice), ct);
+				}
 			}
 		}
 	}

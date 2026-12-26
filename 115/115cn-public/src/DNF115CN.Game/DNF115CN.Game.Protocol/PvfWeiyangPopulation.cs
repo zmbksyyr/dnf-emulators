@@ -6,21 +6,8 @@ using DNF115CN.Pvf;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed record PvfWeiyangPopulation(int CommonCount, int FollowerCount, int[] Common, int[] Followers, (int X, int Y)[] Altars, bool UseCharacterLevel)
+public sealed partial record PvfWeiyangPopulation(int CommonCount, int FollowerCount, int[] Common, int[] Followers, (int X, int Y)[] Altars, bool UseCharacterLevel)
 {
-	public int CommonCountFor(ReadOnlySpan<byte> compass)
-	{
-		if (CommonCount != 0)
-		{
-			if (compass.Length != 212)
-			{
-				throw Bad("Incomplete compass");
-			}
-			return Math.Max(CommonCount, compass[137]);
-		}
-		return 0;
-	}
-
 	public static PvfWeiyangPopulation Read(JsonElement document)
 	{
 		JsonElement[] tokens = document.EnumerateArray().ToArray();

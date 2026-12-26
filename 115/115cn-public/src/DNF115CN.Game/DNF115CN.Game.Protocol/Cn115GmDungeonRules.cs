@@ -7,19 +7,19 @@ using System.Text.Json;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class Cn115GmDungeonRules(string path, PvfGmDungeonCatalog catalog)
+public sealed partial class Cn115GmDungeonRules(string path, PvfGmDungeonCatalog catalog)
 {
 	public sealed record Dungeon(int Id, string Path, string Category, int? MinLevel, int[] OrdinaryMazeIndexes);
 
 	public sealed record CatalogData(Dungeon[] Dungeons);
 
-	public sealed record Rule(Guid Id, string Name, bool Enabled, string Mode, int MinLevel, int MaxLevel, int[] DungeonIds, int[] ExcludedIds, int Percent, int MaxRows, int BossHpBar = 0, int SmallHpBar = 0, string HpMode = "custom", string RowsMode = "custom", int AttackPercent = 100, int AttackSpeedPercent = 100, int MoveSpeedPercent = 100, int DefensePercent = 100, string AttackMode = "pvf", string AttackSpeedMode = "pvf", string MoveSpeedMode = "pvf", string DefenseMode = "pvf", int AttackWaitPercent = 100, int SightPercent = 100, string AttackWaitMode = "pvf", string SightMode = "pvf", int WarlikePercent = 100, int SkillCooldownPercent = 100, string WarlikeMode = "pvf", string SkillCooldownMode = "pvf", int BossAttackWaitPercent = 100, int BossSightPercent = 100, int BossWarlikePercent = 100, int BossSkillCooldownPercent = 100, string BossAttackWaitMode = "pvf", string BossSightMode = "pvf", string BossWarlikeMode = "pvf", string BossSkillCooldownMode = "pvf", int HitRecoveryPercent = 100, string HitRecoveryMode = "pvf", int HitResistancePercent = 100, string HitResistanceMode = "pvf", int HitResistanceIncreaseTimePercent = 100, string HitResistanceIncreaseTimeMode = "pvf", int HitResistanceDecreaseTimePercent = 100, string HitResistanceDecreaseTimeMode = "pvf", int BossHitRecoveryPercent = 100, string BossHitRecoveryMode = "pvf", int BossHitResistancePercent = 100, string BossHitResistanceMode = "pvf", int BossHitResistanceIncreaseTimePercent = 100, string BossHitResistanceIncreaseTimeMode = "pvf", int BossHitResistanceDecreaseTimePercent = 100, string BossHitResistanceDecreaseTimeMode = "pvf", string ReviveMode = "pvf", int ReviveLimit = 3, string PotionMode = "pvf", int PotionLimit = 5);
+	public sealed partial record Rule(Guid Id, string Name, bool Enabled, string Mode, int MinLevel, int MaxLevel, int[] DungeonIds, int[] ExcludedIds, int Percent, int MaxRows, int BossHpBar = 0, int SmallHpBar = 0, string HpMode = "custom", string RowsMode = "custom", int AttackPercent = 100, int AttackSpeedPercent = 100, int MoveSpeedPercent = 100, int DefensePercent = 100, string AttackMode = "pvf", string AttackSpeedMode = "pvf", string MoveSpeedMode = "pvf", string DefenseMode = "pvf", int AttackWaitPercent = 100, int SightPercent = 100, string AttackWaitMode = "pvf", string SightMode = "pvf", int WarlikePercent = 100, int SkillCooldownPercent = 100, string WarlikeMode = "pvf", string SkillCooldownMode = "pvf", int BossAttackWaitPercent = 100, int BossSightPercent = 100, int BossWarlikePercent = 100, int BossSkillCooldownPercent = 100, string BossAttackWaitMode = "pvf", string BossSightMode = "pvf", string BossWarlikeMode = "pvf", string BossSkillCooldownMode = "pvf", int HitRecoveryPercent = 100, string HitRecoveryMode = "pvf", int HitResistancePercent = 100, string HitResistanceMode = "pvf", int HitResistanceIncreaseTimePercent = 100, string HitResistanceIncreaseTimeMode = "pvf", int HitResistanceDecreaseTimePercent = 100, string HitResistanceDecreaseTimeMode = "pvf", int BossHitRecoveryPercent = 100, string BossHitRecoveryMode = "pvf", int BossHitResistancePercent = 100, string BossHitResistanceMode = "pvf", int BossHitResistanceIncreaseTimePercent = 100, string BossHitResistanceIncreaseTimeMode = "pvf", int BossHitResistanceDecreaseTimePercent = 100, string BossHitResistanceDecreaseTimeMode = "pvf", string ReviveMode = "pvf", int ReviveLimit = 3, string PotionMode = "pvf", int PotionLimit = 5);
 
 	public sealed record State(int SchemaVersion, Guid Revision, string CatalogVersion, Rule[] Rules);
 
 	public sealed record SaveRequest(Guid Revision, string CatalogVersion, Rule[] Rules);
 
-	public sealed record Match(int Id, Guid? RuleId, string Reason, int Percent, int MaxRows, int[] Mazes, int BossHpBar = 0, int SmallHpBar = 0, int AttackPercent = 100, int AttackSpeedPercent = 100, int MoveSpeedPercent = 100, int DefensePercent = 100, int AttackWaitPercent = 100, int SightPercent = 100, int WarlikePercent = 100, int SkillCooldownPercent = 100, int BossAttackWaitPercent = 100, int BossSightPercent = 100, int BossWarlikePercent = 100, int BossSkillCooldownPercent = 100, int HitRecoveryPercent = 100, int HitResistancePercent = 100, int HitResistanceIncreaseTimePercent = 100, int HitResistanceDecreaseTimePercent = 100, int BossHitRecoveryPercent = 100, int BossHitResistancePercent = 100, int BossHitResistanceIncreaseTimePercent = 100, int BossHitResistanceDecreaseTimePercent = 100);
+	public sealed partial record Match(int Id, Guid? RuleId, string Reason, int Percent, int MaxRows, int[] Mazes, int BossHpBar = 0, int SmallHpBar = 0, int AttackPercent = 100, int AttackSpeedPercent = 100, int MoveSpeedPercent = 100, int DefensePercent = 100, int AttackWaitPercent = 100, int SightPercent = 100, int WarlikePercent = 100, int SkillCooldownPercent = 100, int BossAttackWaitPercent = 100, int BossSightPercent = 100, int BossWarlikePercent = 100, int BossSkillCooldownPercent = 100, int HitRecoveryPercent = 100, int HitResistancePercent = 100, int HitResistanceIncreaseTimePercent = 100, int HitResistanceDecreaseTimePercent = 100, int BossHitRecoveryPercent = 100, int BossHitResistancePercent = 100, int BossHitResistanceIncreaseTimePercent = 100, int BossHitResistanceDecreaseTimePercent = 100);
 
 	private static readonly JsonSerializerOptions Json = new JsonSerializerOptions(JsonSerializerDefaults.Web)
 	{
@@ -55,22 +55,18 @@ public sealed class Cn115GmDungeonRules(string path, PvfGmDungeonCatalog catalog
 		{
 			throw new InvalidOperationException("规则文件损坏，已停止写入。请检查文件或备份。");
 		}
-		if (state.SchemaVersion != 1 || state.CatalogVersion != CatalogVersion)
-		{
-			throw new InvalidOperationException("规则文件版本或副本目录已变化，请复核旧规则文件后迁移；不会自动覆盖。");
-		}
-		Validate(state.Rules);
-		return state;
+		return AlignCatalog(state);
 	}
 
-	public void Validate(Rule[]? rules)
+	public void Validate(Rule[]? rules) => ValidateRules(rules, Dungeons.Select(d => d.Id).ToHashSet(), false);
+
+	private static void ValidateRules(Rule[]? rules, HashSet<int> known, bool allowRemovedIds)
 	{
 		if (rules == null || rules.Length > 32)
 		{
 			throw new ArgumentException("最多保存32条规则。");
 		}
 		HashSet<Guid> hashSet = new HashSet<Guid>();
-		HashSet<int> known = Dungeons.Select((Dungeon x) => x.Id).ToHashSet();
 		foreach (Rule rule in rules)
 		{
 			bool flag = (object)rule == null;
@@ -306,7 +302,7 @@ public sealed class Cn115GmDungeonRules(string path, PvfGmDungeonCatalog catalog
 				bool flag2 = ((hpMode == "pvf" || hpMode == "custom") ? true : false);
 				flag30 = !flag2;
 			}
-			if (flag30 || rule.DungeonIds == null || rule.ExcludedIds == null || rule.DungeonIds.Concat(rule.ExcludedIds).Any((int id) => !known.Contains(id)) || rule.DungeonIds.Distinct().Count() != rule.DungeonIds.Length || rule.ExcludedIds.Distinct().Count() != rule.ExcludedIds.Length || (rule.Mode == "selected" && rule.DungeonIds.Length == 0))
+			if (flag30 || !ValidBossFactor(rule.BossHpMode, rule.BossHpPercent) || !ValidBossFactor(rule.BossDefenseMode, rule.BossDefensePercent) || rule.DungeonIds == null || rule.ExcludedIds == null || rule.DungeonIds.Concat(rule.ExcludedIds).Any((int id) => !allowRemovedIds && !known.Contains(id)) || rule.DungeonIds.Distinct().Count() != rule.DungeonIds.Length || rule.ExcludedIds.Distinct().Count() != rule.ExcludedIds.Length || (rule.Mode == "selected" && rule.DungeonIds.Length == 0))
 			{
 				throw new ArgumentException("规则无效：复活币/恢复药次数须为1至9999，模式须为原版/禁止/自定义；名称1至60字，等级1至200，倍率至少1（最多两位小数），血条为正整数；数值需在32位整数存储范围内，绑定/排除项须为有效副本且不能重复；指定副本不能为空。");
 			}
@@ -409,7 +405,7 @@ public sealed class Cn115GmDungeonRules(string path, PvfGmDungeonCatalog catalog
 			}
 			if (flag)
 			{
-				return new Match(d.Id, rule.Id, "draft-match", (rule.HpMode == "pvf") ? 100 : rule.Percent, (!(rule.RowsMode == "pvf")) ? rule.MaxRows : 0, d.OrdinaryMazeIndexes, rule.BossHpBar, rule.SmallHpBar, (rule.AttackMode == "pvf") ? 100 : rule.AttackPercent, (rule.AttackSpeedMode == "pvf") ? 100 : rule.AttackSpeedPercent, (rule.MoveSpeedMode == "pvf") ? 100 : rule.MoveSpeedPercent, (rule.DefenseMode == "pvf") ? 100 : rule.DefensePercent, (rule.AttackWaitMode == "pvf") ? 100 : rule.AttackWaitPercent, (rule.SightMode == "pvf") ? 100 : rule.SightPercent, (rule.WarlikeMode == "pvf") ? 100 : rule.WarlikePercent, (rule.SkillCooldownMode == "pvf") ? 100 : rule.SkillCooldownPercent, (rule.BossAttackWaitMode == "pvf") ? 100 : rule.BossAttackWaitPercent, (rule.BossSightMode == "pvf") ? 100 : rule.BossSightPercent, (rule.BossWarlikeMode == "pvf") ? 100 : rule.BossWarlikePercent, (rule.BossSkillCooldownMode == "pvf") ? 100 : rule.BossSkillCooldownPercent, (rule.HitRecoveryMode == "pvf") ? 100 : rule.HitRecoveryPercent, (rule.HitResistanceMode == "pvf") ? 100 : rule.HitResistancePercent, (rule.HitResistanceIncreaseTimeMode == "pvf") ? 100 : rule.HitResistanceIncreaseTimePercent, (rule.HitResistanceDecreaseTimeMode == "pvf") ? 100 : rule.HitResistanceDecreaseTimePercent, (rule.BossHitRecoveryMode == "pvf") ? 100 : rule.BossHitRecoveryPercent, (rule.BossHitResistanceMode == "pvf") ? 100 : rule.BossHitResistancePercent, (rule.BossHitResistanceIncreaseTimeMode == "pvf") ? 100 : rule.BossHitResistanceIncreaseTimePercent, (rule.BossHitResistanceDecreaseTimeMode == "pvf") ? 100 : rule.BossHitResistanceDecreaseTimePercent);
+				return WithBossFactors(new Match(d.Id, rule.Id, "draft-match", (rule.HpMode == "pvf") ? 100 : rule.Percent, (!(rule.RowsMode == "pvf")) ? rule.MaxRows : 0, d.OrdinaryMazeIndexes, rule.BossHpBar, rule.SmallHpBar, (rule.AttackMode == "pvf") ? 100 : rule.AttackPercent, (rule.AttackSpeedMode == "pvf") ? 100 : rule.AttackSpeedPercent, (rule.MoveSpeedMode == "pvf") ? 100 : rule.MoveSpeedPercent, (rule.DefenseMode == "pvf") ? 100 : rule.DefensePercent, (rule.AttackWaitMode == "pvf") ? 100 : rule.AttackWaitPercent, (rule.SightMode == "pvf") ? 100 : rule.SightPercent, (rule.WarlikeMode == "pvf") ? 100 : rule.WarlikePercent, (rule.SkillCooldownMode == "pvf") ? 100 : rule.SkillCooldownPercent, (rule.BossAttackWaitMode == "pvf") ? 100 : rule.BossAttackWaitPercent, (rule.BossSightMode == "pvf") ? 100 : rule.BossSightPercent, (rule.BossWarlikeMode == "pvf") ? 100 : rule.BossWarlikePercent, (rule.BossSkillCooldownMode == "pvf") ? 100 : rule.BossSkillCooldownPercent, (rule.HitRecoveryMode == "pvf") ? 100 : rule.HitRecoveryPercent, (rule.HitResistanceMode == "pvf") ? 100 : rule.HitResistancePercent, (rule.HitResistanceIncreaseTimeMode == "pvf") ? 100 : rule.HitResistanceIncreaseTimePercent, (rule.HitResistanceDecreaseTimeMode == "pvf") ? 100 : rule.HitResistanceDecreaseTimePercent, (rule.BossHitRecoveryMode == "pvf") ? 100 : rule.BossHitRecoveryPercent, (rule.BossHitResistanceMode == "pvf") ? 100 : rule.BossHitResistancePercent, (rule.BossHitResistanceIncreaseTimeMode == "pvf") ? 100 : rule.BossHitResistanceIncreaseTimePercent, (rule.BossHitResistanceDecreaseTimeMode == "pvf") ? 100 : rule.BossHitResistanceDecreaseTimePercent), rule);
 			}
 		}
 		return new Match(d.Id, null, "no-match", 100, 0, Array.Empty<int>());
@@ -447,19 +443,24 @@ public sealed class Cn115GmDungeonRules(string path, PvfGmDungeonCatalog catalog
 
 	public byte[] Policy(State state, int dungeonId, int version = 2)
 	{
-		Dungeon dungeon = Array.Find(Dungeons, (Dungeon d) => d.Id == dungeonId);
+		return DungeonPolicy(state, Array.Find(Dungeons, d => d.Id == dungeonId), dungeonId, version);
+	}
+
+	private static byte[] DungeonPolicy(State state, Dungeon? dungeon, int dungeonId, int version)
+	{
 		Match match = (((object)dungeon == null) ? null : Evaluate(dungeon, state.Rules));
 		uint revision = ((!(state.Revision == Guid.Empty)) ? BitConverter.ToUInt32(state.Revision.ToByteArray()) : 0u);
 		if (!(match?.RuleId).HasValue)
 		{
-			return EncodePolicy(dungeonId, 100, 0, revision, version);
+			return EmptyPolicy(dungeonId, revision, version);
 		}
-		return EncodePolicy(dungeonId, match.Percent, match.MaxRows, revision, version, match.BossHpBar, match.SmallHpBar, match.AttackPercent, match.AttackSpeedPercent, match.MoveSpeedPercent, match.DefensePercent, match.AttackWaitPercent, match.SightPercent, match.WarlikePercent, match.SkillCooldownPercent, match.BossAttackWaitPercent, match.BossSightPercent, match.BossWarlikePercent, match.BossSkillCooldownPercent, match.HitRecoveryPercent, match.HitResistancePercent, match.HitResistanceIncreaseTimePercent, match.HitResistanceDecreaseTimePercent, match.BossHitRecoveryPercent, match.BossHitResistancePercent, match.BossHitResistanceIncreaseTimePercent, match.BossHitResistanceDecreaseTimePercent);
+		var record = EncodePolicy(dungeonId, match.Percent, match.MaxRows, revision, version == 10 ? 9 : version, match.BossHpBar, match.SmallHpBar, match.AttackPercent, match.AttackSpeedPercent, match.MoveSpeedPercent, match.DefensePercent, match.AttackWaitPercent, match.SightPercent, match.WarlikePercent, match.SkillCooldownPercent, match.BossAttackWaitPercent, match.BossSightPercent, match.BossWarlikePercent, match.BossSkillCooldownPercent, match.HitRecoveryPercent, match.HitResistancePercent, match.HitResistanceIncreaseTimePercent, match.HitResistanceDecreaseTimePercent, match.BossHitRecoveryPercent, match.BossHitResistancePercent, match.BossHitResistanceIncreaseTimePercent, match.BossHitResistanceDecreaseTimePercent);
+		return version == 10 ? ExtendPolicy(record, match.BossHpPercent, match.BossDefensePercent) : record;
 	}
 
 	public static byte[] NoPolicy(int dungeonId, int version = 2)
 	{
-		return EncodePolicy(dungeonId, 100, 0, 0u, version);
+		return EmptyPolicy(dungeonId, 0u, version);
 	}
 
 	private static byte[] EncodePolicy(int dungeonId, int percent, int maxRows, uint revision, int version = 2, int bossHpBar = 0, int smallHpBar = 0, int attackPercent = 100, int attackSpeedPercent = 100, int moveSpeedPercent = 100, int defensePercent = 100, int attackWaitPercent = 100, int sightPercent = 100, int warlikePercent = 100, int skillCooldownPercent = 100, int bossAttackWaitPercent = 100, int bossSightPercent = 100, int bossWarlikePercent = 100, int bossSkillCooldownPercent = 100, int hitRecoveryPercent = 100, int hitResistancePercent = 100, int hitResistanceIncreaseTimePercent = 100, int hitResistanceDecreaseTimePercent = 100, int bossHitRecoveryPercent = 100, int bossHitResistancePercent = 100, int bossHitResistanceIncreaseTimePercent = 100, int bossHitResistanceDecreaseTimePercent = 100)
@@ -550,7 +551,7 @@ public sealed class Cn115GmDungeonRules(string path, PvfGmDungeonCatalog catalog
 		BinaryPrimitives.WriteInt32LittleEndian(array2.AsSpan(4), array.Length);
 		for (int num = 0; num < array.Length; num++)
 		{
-			Policy(state, array[num].Id, 9).CopyTo(array2, 8 + num * 108);
+			DungeonPolicy(state, array[num], array[num].Id, 9).CopyTo(array2, 8 + num * 108);
 		}
 		return array2;
 	}

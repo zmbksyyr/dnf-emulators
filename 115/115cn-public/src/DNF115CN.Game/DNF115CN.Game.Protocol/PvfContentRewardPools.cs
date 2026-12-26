@@ -8,7 +8,7 @@ using DNF115CN.Pvf;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class PvfContentRewardPools(Func<uint, PvfContentRecord?> stackable, Func<string, IReadOnlyList<PvfToken>> read)
+public sealed partial class PvfContentRewardPools(Func<uint, PvfContentRecord?> stackable, Func<string, IReadOnlyList<PvfToken>> read)
 {
 	public const string Path = "etc/dungeondroptablebygroup.etc";
 
@@ -17,23 +17,9 @@ public sealed class PvfContentRewardPools(Func<uint, PvfContentRecord?> stackabl
 	private IReadOnlyList<PvfToken>[]? tables;
 
 	public PvfContentRewardRecipe.Selection[] Expand(PvfContentRewardRecipe.Selection selected, Random random)
-	{
-		PvfBoosterTable.Group pool = Pool(selected);
-		if ((object)pool == null)
-		{
-			return new PvfContentRewardRecipe.Selection[1] { selected };
-		}
-		uint count = selected.Count;
-		if ((count > 1024 || count == 0) ? true : false)
-		{
-			throw new InvalidDataException("Excessive virtual reward quantity");
-		}
-		return Enumerable.Range(0, checked((int)selected.Count)).Select((int _) =>
-		{
-			PvfBoosterTable.Candidate candidate = PvfBoosterTable.Pick(pool, random.Next(pool.Candidates.Sum((PvfBoosterTable.Candidate c) => c.Weight)));
-			return new PvfContentRewardRecipe.Selection(candidate.Item, candidate.Quantity, selected.Equipment);
-		}).ToArray();
-	}
+    {
+        return Expand(selected, random, null);
+    }
 
 	public PvfContentRewardRecipe.Selection[] Candidates(PvfContentRewardRecipe.Selection selected)
 	{

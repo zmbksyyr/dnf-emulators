@@ -11,9 +11,9 @@ namespace DNF115CN.Game.Protocol;
 
 public sealed class Cn115AssaultAdmission(PvfAssaultCatalog catalog, PvfDungeonTownGates gates, SqliteCharacterStore characters, SqliteInventoryStore inventory, PvfContentStore content, Cn115Fatigue fatigue, AssaultRunStore runs, Func<DateTimeOffset, AssaultRunStore.Period> period, bool neverExpire)
 {
-	public byte Reserved0 { get; init; }
+	public byte Reserved0 { get; set; }
 
-	public byte Reserved1 { get; init; }
+	public byte Reserved1 { get; set; }
 
 	public bool AtGate(GameConnectionState c)
 	{
@@ -43,6 +43,7 @@ public sealed class Cn115AssaultAdmission(PvfAssaultCatalog catalog, PvfDungeonT
 
 	public SpecialDungeonEconomy[] Quote(GameConnectionState leader, AssaultRun run, IReadOnlyList<Cn115PartyDirectory.Member> roster, DateTimeOffset now)
 	{
+		Cn110PartyDungeonSettlement.CheckAdmission(leader, roster);
 		PvfAssaultCatalog.Mission mission = run.Mission;
 		bool flag = run.State != AssaultRun.RunState.Ready || leader.Session.SelectedCharacterId != run.Leader || !leader.QuestDungeonMenu;
 		if (!flag)

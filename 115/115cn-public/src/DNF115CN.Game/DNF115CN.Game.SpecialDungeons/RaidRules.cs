@@ -17,7 +17,7 @@ public static class RaidRules
 
 	public sealed record Dungeon(int Id, string Type, string InitialState, string HpSymbol, int Hp, int PartyLimit, int ReturnSeconds, int RetrySeconds)
 	{
-		public int RetryGroup { get; init; }
+		public int RetryGroup { get; set; }
 	}
 
 	public sealed record Reward(string Kind, int Index, int Weight, int Recipe, int Grade, int? Extra);
@@ -26,9 +26,9 @@ public static class RaidRules
 
 	public sealed record PreyPhaseRules(int MaximumShipHp, int Drain, int DefenceFailure, int[] ArmorBoundaries, IReadOnlyDictionary<int, int> SingleRoutes, IReadOnlyDictionary<int, int> DefenceWeights)
 	{
-		public int[] FinalRoute { get; init; } = Array.Empty<int>();
+		public int[] FinalRoute { get; set; } = Array.Empty<int>();
 
-		public IReadOnlyDictionary<int, int[]> BoardDungeons { get; init; } = new Dictionary<int, int[]>();
+		public IReadOnlyDictionary<int, int[]> BoardDungeons { get; set; } = new Dictionary<int, int[]>();
 
 		public bool Allows(int area, int dungeon)
 		{
@@ -46,13 +46,13 @@ public static class RaidRules
 
 	public sealed record Phase(int Index, Dungeon[] Dungeons, Reward[] Rewards, Rule[] Rules, int RequiredClears)
 	{
-		public bool IsOzma { get; init; }
+		public bool IsOzma { get; set; }
 
-		public bool IsPrey { get; init; }
+		public bool IsPrey { get; set; }
 
-		public PreyPhaseRules? Prey { get; init; }
+		public PreyPhaseRules? Prey { get; set; }
 
-		public FiendWarRules.Variant? FiendWar { get; init; }
+		public FiendWarRules.Variant? FiendWar { get; set; }
 
 		public int[] BossForms { get; set; } = Array.Empty<int>();
 
@@ -67,6 +67,6 @@ public static class RaidRules
 
 	public sealed record Variant(Mode Mode, int MaximumParties, Phase[] Phases)
 	{
-		public PvfModernRaidCatalog.EntryCost[] EntryCosts { get; init; } = Array.Empty<PvfModernRaidCatalog.EntryCost>();
+		public PvfModernRaidCatalog.EntryCost[] EntryCosts { get; set; } = Array.Empty<PvfModernRaidCatalog.EntryCost>();
 	}
 }

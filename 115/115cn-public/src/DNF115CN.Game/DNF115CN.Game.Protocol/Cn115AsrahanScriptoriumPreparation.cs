@@ -38,9 +38,9 @@ public sealed class Cn115AsrahanScriptoriumPreparation(AsrahanScriptoriumRunStor
 
 	private readonly Dictionary<string, int> townDeliveries = new Dictionary<string, int>();
 
-	public TimeProvider Clock { get; init; } = TimeProvider.System;
+	public TimeProvider Clock { get; set; } = TimeProvider.System;
 
-	public SemaphoreSlim? OperationGate { get; init; }
+	public SemaphoreSlim? OperationGate { get; set; }
 
 	public async Task<bool> HandleBattleRequestAsync(GameConnectionState c, ushort opcode, ReadOnlyMemory<byte> frame, CancellationToken ct)
 	{
@@ -62,6 +62,7 @@ public sealed class Cn115AsrahanScriptoriumPreparation(AsrahanScriptoriumRunStor
 			case 70:
 			case 71:
 			case 72:
+			case 1426:
 			case 2200:
 			case 2201:
 				flag2 = true;
@@ -85,19 +86,19 @@ public sealed class Cn115AsrahanScriptoriumPreparation(AsrahanScriptoriumRunStor
 		{
 			if ((object)savedSpecialDungeon == null)
 			{
-				goto IL_0203;
+				goto IL_14b7;
 			}
 			if (savedSpecialDungeon.Content == "asrahan-scriptorium")
 			{
-				AsrahanScriptoriumRun? asrahanScriptoriumRun = runs.Find(owner, savedSpecialDungeon.RunId);
+				AsrahanScriptoriumRun asrahanScriptoriumRun = runs.Find(owner, savedSpecialDungeon.RunId);
 				if (asrahanScriptoriumRun != null && asrahanScriptoriumRun.State == AsrahanScriptoriumRun.RunState.Ready)
 				{
-					goto IL_0203;
+					goto IL_14b7;
 				}
 			}
 		}
-		goto IL_032a;
-		IL_032a:
+		goto IL_0203;
+		IL_0203:
 		if (!(savedSpecialDungeon?.Content == "asrahan-scriptorium") && c.QuestAdventure?.AsrahanScriptorium == null && cn115DungeonEntry?.Dungeon != catalog.Dungeon)
 		{
 			return false;
@@ -111,20 +112,20 @@ public sealed class Cn115AsrahanScriptoriumPreparation(AsrahanScriptoriumRunStor
 				{
 					if ((object)savedSpecialDungeon != null)
 					{
-						AsrahanScriptoriumRun? asrahanScriptoriumRun2 = runs.Find(owner, savedSpecialDungeon.RunId);
+						AsrahanScriptoriumRun asrahanScriptoriumRun2 = runs.Find(owner, savedSpecialDungeon.RunId);
 						if (asrahanScriptoriumRun2 == null || asrahanScriptoriumRun2.State != AsrahanScriptoriumRun.RunState.Ready)
 						{
-							goto IL_0515;
+							goto IL_0416;
 						}
 					}
 					await Enter(c, ct);
 					return true;
 				}
 			}
-			goto IL_0515;
-			IL_06c5:
+			goto IL_0416;
+			IL_040f:
 			return true;
-			IL_0515:
+			IL_0416:
 			string id = c.QuestAdventure?.AsrahanScriptorium?.RunId ?? ((savedSpecialDungeon?.Content == "asrahan-scriptorium") ? savedSpecialDungeon.RunId : null);
 			if (id == null)
 			{
@@ -135,12 +136,12 @@ public sealed class Cn115AsrahanScriptoriumPreparation(AsrahanScriptoriumRunStor
 			QuestAdventureState questAdventure = c.QuestAdventure;
 			if (questAdventure == null)
 			{
-				goto IL_06c5;
+				goto IL_040f;
 			}
 			AsrahanScriptoriumBattle b = questAdventure.AsrahanScriptorium;
 			if (b == null || b.RunId != id || b.Generation != run.Generation || !b.EntrySent || !b.RoomSent)
 			{
-				goto IL_06c5;
+				goto IL_040f;
 			}
 			if (opcode == 42 && frame.Length == 13)
 			{
@@ -148,8 +149,7 @@ public sealed class Cn115AsrahanScriptoriumPreparation(AsrahanScriptoriumRunStor
 				{
 					return true;
 				}
-				AsrahanScriptoriumRun.RunState state = run.State;
-				if ((uint)(state - 5) > 1u)
+				if ((uint)(run.State - 5) > 1u)
 				{
 					string text = $"leave:{run.Generation}";
 					if ((object)runs.Execute(owner, id, text, Encoding.UTF8.GetBytes(text), (AsrahanScriptoriumRun r) =>
@@ -192,9 +192,7 @@ public sealed class Cn115AsrahanScriptoriumPreparation(AsrahanScriptoriumRunStor
 				flag = !b.KeySent || run.Dead;
 				if (!flag)
 				{
-					AsrahanScriptoriumRun.RunState state = run.State;
-					bool flag2 = (uint)(state - 2) <= 2u;
-					flag = !flag2;
+					flag = (uint)(run.State - 2) > 2u;
 				}
 				if (flag)
 				{
@@ -227,9 +225,7 @@ public sealed class Cn115AsrahanScriptoriumPreparation(AsrahanScriptoriumRunStor
 				flag = !b.ExclusionsSent;
 				if (!flag)
 				{
-					AsrahanScriptoriumRun.RunState state = run.State;
-					bool flag2 = (uint)(state - 3) <= 1u;
-					flag = !flag2;
+					flag = (uint)(run.State - 3) > 1u;
 				}
 				if (flag)
 				{
@@ -275,7 +271,7 @@ public sealed class Cn115AsrahanScriptoriumPreparation(AsrahanScriptoriumRunStor
 					AsrahanScriptoriumBattle asrahanScriptoriumBattle = adventure.PrepareAsrahanScriptorium(c, run2, template().Profile, this);
 					asrahanScriptoriumBattle.EntrySent = true;
 					asrahanScriptoriumBattle.Placement = MoveMapCn115.Placement(array);
-					asrahanScriptoriumBattle.State.EntryDirection = (byte)1;
+					asrahanScriptoriumBattle.State.EntryDirection = 1;
 					battles[id] = asrahanScriptoriumBattle;
 					await Advance(c, id, ct);
 					return true;
@@ -315,34 +311,43 @@ public sealed class Cn115AsrahanScriptoriumPreparation(AsrahanScriptoriumRunStor
 			}
 			if (run.AllFloorsCleared && b.ClearSent)
 			{
-				if (opcode == 46 && array.Length == 64)
+				if (opcode == 46 && Cn110SettlementRequest.HasSupportedBodyLength(array.Length))
 				{
 					await adventure.CardsAsrahanScriptoriumAsync(b, ct);
 				}
-				else if (opcode == 72 && array.Length == 16 && array[0] == 1 && array[1] <= 2 && array[2] == 1 && ((ReadOnlySpan<byte>)array.AsSpan(3)).IndexOfAnyExcept((byte)0) < 0)
+				else
 				{
-					if (!run.Closed)
+					ushort num2 = opcode;
+					bool flag4 = (((uint)(num2 - 69) <= 1u || num2 == 1426) ? true : false);
+					if (flag4 && frame.Length == 13 && adventure != null)
 					{
-						RequestExit(c, b);
+						await adventure.AcknowledgeSeonCardAsync(c, (ushort)((opcode == 1426) ? 71 : opcode), ct);
 					}
-					b.ExitPending = true;
-					b.ExitOption = array[1];
-					await Advance(c, id, ct);
+					else if (opcode == 72 && array.Length == 16 && array[0] == 1 && array[1] <= 2 && array[2] <= 1 && ((ReadOnlySpan<byte>)array.AsSpan(3)).IndexOfAnyExcept((byte)0) < 0)
+					{
+						if (!run.Closed)
+						{
+							RequestExit(c, b);
+						}
+						b.ExitPending = true;
+						b.ExitOption = array[1];
+						await Advance(c, id, ct);
+					}
 				}
 			}
 		}
-		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? true : false)
+		catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? 1 : 0) != 0)
 		{
 			log.Write(ProtocolLogLevel.Warn, "SCRIPTORIUM", $"C{opcode} rejected: {ex.Message}", c.ConnectionId);
 		}
 		return true;
-		IL_0203:
+		IL_14b7:
 		if (c.QuestAdventure == null && admission.AtGate(c) && adventure != null && Cn115DungeonEntry.IsMenuRequest(Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false), c.PreviousQuestSettlement?.Id))
 		{
 			await adventure.MenuTayberrsAsync(c, template().Profile, ct);
 			return true;
 		}
-		goto IL_032a;
+		goto IL_0203;
 	}
 
 	private void RequestExit(GameConnectionState c, AsrahanScriptoriumBattle b)
@@ -404,15 +409,14 @@ public sealed class Cn115AsrahanScriptoriumPreparation(AsrahanScriptoriumRunStor
 	private static Task Send(GameConnectionState c, byte category, ushort opcode, byte[] body, CancellationToken ct)
 	{
 		int num = opcode % 14;
-		bool flag = (((uint)(num - 2) <= 2u || num == 9 || num == 12) ? true : false);
 		int num2;
-		if (flag)
+		if ((uint)(num - 2) > 2u && num != 9 && num != 12)
 		{
-			num2 = 16;
+			num2 = ((opcode % 14 == 10) ? 4 : 8);
 		}
 		else
 		{
-			num2 = ((opcode % 14 == 10) ? 4 : 8);
+			num2 = 16;
 		}
 		byte[] array = new byte[(body.Length + num2 - 1) / num2 * num2];
 		body.CopyTo(array, 0);
@@ -485,7 +489,8 @@ public sealed class Cn115AsrahanScriptoriumPreparation(AsrahanScriptoriumRunStor
 					SettleActive();
 					GameConnectionState[] array = battles.Values.Select((AsrahanScriptoriumBattle b) => b.Connection).Concat(pending.Values.Select(((SpecialDungeonOwner Owner, GameConnectionState Connection) p) => p.Connection)).Distinct()
 						.ToArray();
-					foreach (GameConnectionState c in array)
+					GameConnectionState[] array2 = array;
+					foreach (GameConnectionState c in array2)
 					{
 						try
 						{
@@ -635,7 +640,12 @@ public sealed class Cn115AsrahanScriptoriumPreparation(AsrahanScriptoriumRunStor
 		}
 	}
 
-	public async Task ReconcileAsync(GameConnectionState c, CancellationToken ct)
+	public Task ReconcileAsync(GameConnectionState c, CancellationToken ct)
+	{
+		return ReconcileAsync(c, ct, null);
+	}
+
+	public async Task ReconcileAsync(GameConnectionState c, CancellationToken ct, ActiveSpecialDungeonLookup? activeRuns)
 	{
 		KeyValuePair<string, (SpecialDungeonOwner, GameConnectionState)>[] array = pending.Where((KeyValuePair<string, (SpecialDungeonOwner Owner, GameConnectionState Connection)> p) => p.Value.Connection == c).ToArray();
 		string key;
@@ -651,7 +661,8 @@ public sealed class Cn115AsrahanScriptoriumPreparation(AsrahanScriptoriumRunStor
 			}
 		}
 		AsrahanScriptoriumBattle[] array2 = battles.Values.Where((AsrahanScriptoriumBattle b) => b.Connection == c).ToArray();
-		foreach (AsrahanScriptoriumBattle asrahanScriptoriumBattle in array2)
+		AsrahanScriptoriumBattle[] array3 = array2;
+		foreach (AsrahanScriptoriumBattle asrahanScriptoriumBattle in array3)
 		{
 			if (Live(c) && Owner(c) == asrahanScriptoriumBattle.Owner)
 			{
@@ -677,10 +688,11 @@ public sealed class Cn115AsrahanScriptoriumPreparation(AsrahanScriptoriumRunStor
 			await inventory.SendBagsAsync(c, characters.Find(owner.Account, owner.Character), ct);
 			deliveryViewsPending.Remove(owner);
 		}
-		KeyValuePair<string, (SpecialDungeonOwner Owner, GameConnectionState Connection)>[] array3 = pending.Where((KeyValuePair<string, (SpecialDungeonOwner Owner, GameConnectionState Connection)> p) => p.Value.Connection == c && p.Value.Owner == owner).ToArray();
-		foreach (KeyValuePair<string, (SpecialDungeonOwner, GameConnectionState)> keyValuePair in array3)
+		KeyValuePair<string, (SpecialDungeonOwner, GameConnectionState)>[] array4 = pending.Where((KeyValuePair<string, (SpecialDungeonOwner Owner, GameConnectionState Connection)> p) => p.Value.Connection == c && p.Value.Owner == owner).ToArray();
+		KeyValuePair<string, (SpecialDungeonOwner Owner, GameConnectionState Connection)>[] array5 = array4;
+		foreach (KeyValuePair<string, (SpecialDungeonOwner, GameConnectionState)> keyValuePair2 in array5)
 		{
-			keyValuePair.Deconstruct(out key, out value);
+			keyValuePair2.Deconstruct(out key, out value);
 			string id = key;
 			AsrahanScriptoriumRun asrahanScriptoriumRun = runs.Find(owner, id);
 			if (asrahanScriptoriumRun != null && asrahanScriptoriumRun.ExitRequested)
@@ -688,21 +700,21 @@ public sealed class Cn115AsrahanScriptoriumPreparation(AsrahanScriptoriumRunStor
 				await Advance(c, id, ct);
 			}
 		}
-		SavedSpecialDungeon savedSpecialDungeon = counters.Find(owner.Account, owner.Character);
-		if (savedSpecialDungeon?.Content != "asrahan-scriptorium")
+		ActiveSpecialDungeon activeSpecialDungeon = counters.FindActive(owner.Account, owner.Character, activeRuns);
+		if (activeSpecialDungeon?.Content != "asrahan-scriptorium")
 		{
 			return;
 		}
-		AsrahanScriptoriumRun asrahanScriptoriumRun2 = runs.Find(owner, savedSpecialDungeon.RunId);
-		if (asrahanScriptoriumRun2.Closed || asrahanScriptoriumRun2.Server != c.Cn115ServerNo || asrahanScriptoriumRun2.Channel != c.Cn115ChannelNo || (c.QuestAdventure != null && c.QuestAdventure.AsrahanScriptorium?.RunId != savedSpecialDungeon.RunId))
+		AsrahanScriptoriumRun asrahanScriptoriumRun2 = runs.Find(owner, activeSpecialDungeon.RunId);
+		if (asrahanScriptoriumRun2.Closed || asrahanScriptoriumRun2.Server != c.Cn115ServerNo || asrahanScriptoriumRun2.Channel != c.Cn115ChannelNo || (c.QuestAdventure != null && c.QuestAdventure.AsrahanScriptorium?.RunId != activeSpecialDungeon.RunId))
 		{
 			return;
 		}
-		active[savedSpecialDungeon.RunId] = owner;
+		active[activeSpecialDungeon.RunId] = owner;
 		if (asrahanScriptoriumRun2.State == AsrahanScriptoriumRun.RunState.Ready && asrahanScriptoriumRun2.Period != Cn115AsrahanScriptoriumOptions.Week(Clock.GetUtcNow()))
 		{
 			string text2 = "cancel-stale-ready";
-			if ((object)runs.Execute(owner, savedSpecialDungeon.RunId, text2, Encoding.UTF8.GetBytes(text2), (AsrahanScriptoriumRun r) =>
+			if ((object)runs.Execute(owner, activeSpecialDungeon.RunId, text2, Encoding.UTF8.GetBytes(text2), (AsrahanScriptoriumRun r) =>
 			{
 				if (!r.CancelReady())
 				{
@@ -711,8 +723,8 @@ public sealed class Cn115AsrahanScriptoriumPreparation(AsrahanScriptoriumRunStor
 				return new AsrahanScriptoriumRunStore.Transition(new byte[1] { 1 });
 			}) != null)
 			{
-				pending.Remove(savedSpecialDungeon.RunId);
-				active.Remove(savedSpecialDungeon.RunId);
+				pending.Remove(activeSpecialDungeon.RunId);
+				active.Remove(activeSpecialDungeon.RunId);
 			}
 			return;
 		}
@@ -723,7 +735,7 @@ public sealed class Cn115AsrahanScriptoriumPreparation(AsrahanScriptoriumRunStor
 				return;
 			}
 			string text3 = $"reconnect:{process}:{c.ConnectionId}:{asrahanScriptoriumRun2.Generation}";
-			if ((object)runs.Execute(owner, savedSpecialDungeon.RunId, text3, Encoding.UTF8.GetBytes(text3), (AsrahanScriptoriumRun r) =>
+			if ((object)runs.Execute(owner, activeSpecialDungeon.RunId, text3, Encoding.UTF8.GetBytes(text3), (AsrahanScriptoriumRun r) =>
 			{
 				if (!r.Reconnect(owner, c.ConnectionId))
 				{
@@ -735,9 +747,9 @@ public sealed class Cn115AsrahanScriptoriumPreparation(AsrahanScriptoriumRunStor
 				return;
 			}
 		}
-		pending[savedSpecialDungeon.RunId] = (owner, c);
+		pending[activeSpecialDungeon.RunId] = (owner, c);
 		StartTimer();
-		await Advance(c, savedSpecialDungeon.RunId, ct);
+		await Advance(c, activeSpecialDungeon.RunId, ct);
 	}
 
 	private bool Disconnect(SpecialDungeonOwner owner, string id, long connection)
@@ -768,6 +780,10 @@ public sealed class Cn115AsrahanScriptoriumPreparation(AsrahanScriptoriumRunStor
 		{
 			Warn(c, e);
 		}
+		catch (OperationCanceledException ex) when (Cn110PendingActionRecoveryR80.IsDisconnectedRecipient(ex, c, ct))
+		{
+			Warn(c, ex);
+		}
 	}
 
 	private async Task AdvanceCore(GameConnectionState c, string id, CancellationToken ct)
@@ -779,7 +795,7 @@ public sealed class Cn115AsrahanScriptoriumPreparation(AsrahanScriptoriumRunStor
 		AsrahanScriptoriumRun run = Owned(c, id);
 		active[id] = run.Owner;
 		AsrahanScriptoriumRun.RunState state = run.State;
-		if ((state == AsrahanScriptoriumRun.RunState.Ready || state == AsrahanScriptoriumRun.RunState.Cancelled) ? true : false)
+		if (((state == AsrahanScriptoriumRun.RunState.Ready || state == AsrahanScriptoriumRun.RunState.Cancelled) ? 1 : 0) != 0)
 		{
 			return;
 		}
@@ -871,12 +887,12 @@ public sealed class Cn115AsrahanScriptoriumPreparation(AsrahanScriptoriumRunStor
 			if (choices != null && !b.ExcludedSent)
 			{
 				hashSet = gate.System.Concat(choices).ToHashSet();
-				goto IL_0a72;
+				goto IL_0a6a;
 			}
 		}
 		hashSet = new HashSet<int>();
-		goto IL_0a72;
-		IL_0a72:
+		goto IL_0a6a;
+		IL_0a6a:
 		HashSet<int> restoredKeys = hashSet;
 		await PublishRewards(b, run.Rewards.Rows.Where((AsrahanScriptoriumLedger.Row r) => !r.Returned || restoredKeys.Contains(r.Key)).ToArray(), ct);
 		byte[] phase = AsrahanScriptoriumCn115.State(run.Encounter.SpecialCompleted, run.Encounter.NativeRareKind);
@@ -898,8 +914,7 @@ public sealed class Cn115AsrahanScriptoriumPreparation(AsrahanScriptoriumRunStor
 			}
 		}
 		state = run.State;
-		bool flag = (uint)(state - 2) <= 2u;
-		if (flag && !b.KeySent)
+		if ((uint)(state - 2) <= 2u && !b.KeySent)
 		{
 			await Send(c, 0, 2524, AsrahanScriptoriumCn115.KeyReady(), ct);
 			b.KeySent = true;

@@ -45,7 +45,7 @@ public sealed class Cn115SpiritHeavenAdmission(PvfSpiritHeavenCatalog rules, Pvf
 					if (!c.Disconnected.IsCancellationRequested)
 					{
 						byte[] cn115KeyMaterial = c.Cn115KeyMaterial;
-						if (cn115KeyMaterial != null && cn115KeyMaterial.Length == 334 && (object)parties.Find(c) == null && run.Owns(new SpecialDungeonOwner(valueOrDefault, valueOrDefault2), c.ConnectionId) && run.State == SpiritHeavenRun.RunState.Ready && c.Cn115ServerNo == run.Server && c.Cn115ChannelNo == run.Channel && c.QuestAdventure == null && c.QuestDungeonMenu && (!c.SceneEntrySent || c.TutorialReturnSent))
+						if (cn115KeyMaterial != null && cn115KeyMaterial.Length == 334 && (parties.Find(c) is not { } pComp || Cn115PartyDirectory.IsCompanionOnlyParty(pComp)) && run.Owns(new SpecialDungeonOwner(valueOrDefault, valueOrDefault2), c.ConnectionId) && run.State == SpiritHeavenRun.RunState.Ready && c.Cn115ServerNo == run.Server && c.Cn115ChannelNo == run.Channel && c.QuestAdventure == null && c.QuestDungeonMenu && (!c.SceneEntrySent || c.TutorialReturnSent))
 						{
 							CharacterRecord player = characters.Find(valueOrDefault, valueOrDefault2);
 							if ((object)player != null && player.TutorialCompleted && player.Level >= rules.Level)

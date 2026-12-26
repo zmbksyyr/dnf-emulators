@@ -6,6 +6,7 @@ namespace Dnf115;
 
 internal static class Program
 {
+    internal static bool RestartAfterUpdate { get; set; }
     /// <summary>控制台的编译版本。</summary>
     public static string Build { get; } =
         (typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "dev").Split('+')[0];
@@ -18,7 +19,7 @@ internal static class Program
         if (args is ["--host-server", var root, var config, var client]) return ServerHost.Run(root, config, client);
         if (args is ["--make-login", var address, var folder, ..])
         {
-            // 给不在这台电脑上的服务器做登录器，例如云服务器。它的登录密钥要和本机的一致。加 --gm 显示网页 GM 入口。
+            // 给不在这台电脑上的服务器做登录器，例如云服务器。加 --gm 显示网页 GM 入口。
             new Core(paths, Settings.Load(paths.SettingsPath)).MakeLogin(Path.GetFullPath(folder), address, null, args.Contains("--gm"));
             return 0;
         }
@@ -29,16 +30,42 @@ internal static class Program
         using var single = new Mutex(false, "DnfConsole.Single." + key);
         bool mine;
         try { mine = single.WaitOne(0); } catch (AbandonedMutexException) { mine = true; }
+        bool updateOnly = args is ["--apply-server-update"];
         if (!mine)
         {
+            if (updateOnly) return 2;
             MessageBox.Show("控制台已在运行。", "DOF 115 台改控制台", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return 0;
+        }
+        // The old updater has handed the signed release to this process. Finish
+        // the server installation before Core decides which schema to open.
+        try
+        {
+            bool included = ServerUpdate.Apply(paths);
+            if (updateOnly) return included ? 0 : 3;
+        }
+        catch (Exception e)
+        {
+            if (!updateOnly)
+                MessageBox.Show(e is Trouble t ? t.Message :
+                    "服务端更新未完成，不会启动混合版本。请先停止本目录服务、检查空间及写入权限，再重新打开控制台。",
+                    "DOF 115 台改更新未完成", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return 4;
         }
         Directory.CreateDirectory(paths.ConsoleDir);
         CrashLog.Install(paths.ConsoleDir);
         ApplicationConfiguration.Initialize();
         Application.Run(new ConsoleWindow(new Core(paths, Settings.Load(paths.SettingsPath)), args.Contains("--play-default")));
         single.ReleaseMutex();
+        if (RestartAfterUpdate)
+        {
+            try
+            {
+                var exe = Path.Combine(paths.Root, "DNF115控制台.exe");
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe) { WorkingDirectory = paths.Root, UseShellExecute = true })?.Dispose();
+            }
+            catch { MessageBox.Show("更新已安装，请手动重新打开 DNF115控制台.exe。", "DOF 115 台改控制台"); }
+        }
         return 0;
     }
 }
@@ -61,6 +88,8 @@ internal sealed class AppPaths
     public string ServerConfig => Path.Combine(ServerRoot, "config", "server.json");
     /// <summary>每次开服重新生成。要和 server.json 同目录，里面的相对路径才对。</summary>
     public string DerivedConfig => Path.Combine(ServerRoot, "config", TestData == null ? "server.console.json" : "server.console-test.json");
+    /// <summary>有频道端口绑不上时才生成的频道目录，和 DerivedConfig 同目录。</summary>
+    public string DerivedServers => Path.Combine(ServerRoot, "config", TestData == null ? "servers.console.json" : "servers.console-test.json");
     public string SettingsPath => Path.Combine(ConsoleDir, "console.json");
     public string DataDir => TestData ?? Path.Combine(ServerRoot, "data");
     public string Database => Path.Combine(DataDir, "dnf115cn.db");

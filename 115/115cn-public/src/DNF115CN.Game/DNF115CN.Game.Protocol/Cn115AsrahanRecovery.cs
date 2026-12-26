@@ -16,7 +16,9 @@ public sealed class Cn115AsrahanRecovery(PvfAsrahanPreCatalog catalog, SqliteSpe
 {
 	private readonly string process = Guid.NewGuid().ToString("N");
 
-	public TimeProvider Clock { get; init; } = TimeProvider.System;
+	public TimeProvider Clock { get; set; } = TimeProvider.System;
+
+	internal Task RefreshAsync(GameConnectionState c, CancellationToken ct) => refresh(c, ct);
 
 	public InventoryUseResult Use(GameConnectionState c, CharacterRecord character, string key, byte[] identity)
 	{
@@ -47,7 +49,9 @@ public sealed class Cn115AsrahanRecovery(PvfAsrahanPreCatalog catalog, SqliteSpe
 		string s = period(utcNow);
 		int num2 = counters.Usage(character.AccountId, character.Id, "asrahan-pre", s, rule.Counter, catalog.Dungeon);
 		int num3 = counters.Usage(character.AccountId, character.Id, "asrahan-pre", s, rule.Credit, catalog.Dungeon);
-		if (num == 0 || num2 - num3 < rule.Amount)
+		int recoverable = num2 - num3;
+		int creditAmount = rule.Amount < 0 ? recoverable : rule.Amount;
+		if (num == 0 || creditAmount <= 0 || recoverable < creditAmount)
 		{
 			throw new InvalidDataException("No spent quota to recover");
 		}
@@ -78,7 +82,7 @@ public sealed class Cn115AsrahanRecovery(PvfAsrahanPreCatalog catalog, SqliteSpe
 			obj = null;
 		}
 		InventoryUseCooldown cooldown = (InventoryUseCooldown)obj;
-		return storage.UseOnce(character.AccountId, character.Id, key, identity, inventoryItemRecord, array, Array.Empty<InventoryGrant>(), EtcItemCn115.Result(r, 0), null, cooldown, null, 0L, null, null, null, null, null, null, null, null, null, null, new SpecialDungeonQuotaCredit("asrahan-pre", s, catalog.Dungeon, rule.Counter, rule.Credit, num2, num3, rule.Amount, validUntil), null, null, null, null, null, 0) ?? throw new InvalidDataException("Quota/item/cooldown conflict");
+		return storage.UseOnce(character.AccountId, character.Id, key, identity, inventoryItemRecord, array, Array.Empty<InventoryGrant>(), EtcItemCn115.Result(r, 0), null, cooldown, null, 0L, null, null, null, null, null, null, null, null, null, null, new SpecialDungeonQuotaCredit("asrahan-pre", s, catalog.Dungeon, rule.Counter, rule.Credit, num2, num3, creditAmount, validUntil), null, null, null, null, null, 0) ?? throw new InvalidDataException("Quota/item/cooldown conflict");
 	}
 
 	public async Task UseAsync(GameConnectionState c, CharacterRecord character, EtcItemCn115.Request request, byte[] identity, ushort sequence, CancellationToken ct)
@@ -86,7 +90,8 @@ public sealed class Cn115AsrahanRecovery(PvfAsrahanPreCatalog catalog, SqliteSpe
 		byte[] body;
 		try
 		{
-			body = Use(c, character, $"asrahan-recovery:{process}:{c.ConnectionId}:{sequence}", identity).Response;
+			string operationKey = Cn110ServiceDurableWireReplayR420.AsrahanRecovery(character.AccountId, character.Id, sequence, identity);
+			body = Use(c, character, operationKey, identity).Response;
 		}
 		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
 		{

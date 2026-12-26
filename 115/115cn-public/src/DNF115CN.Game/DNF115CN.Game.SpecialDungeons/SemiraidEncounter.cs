@@ -16,10 +16,10 @@ public sealed class SemiraidEncounter
 	public sealed record Checkpoint(PvfLegacyRaidScene Scene, int Room, Dictionary<int, int> Layers, Death[] Deaths)
 	{
 		[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-		public bool RequireClear { get; init; }
+		public bool RequireClear { get; set; }
 
 		[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-		public ushort Quest { get; init; }
+		public ushort Quest { get; set; }
 	}
 
 	private readonly PvfLegacyRaidScene scene;

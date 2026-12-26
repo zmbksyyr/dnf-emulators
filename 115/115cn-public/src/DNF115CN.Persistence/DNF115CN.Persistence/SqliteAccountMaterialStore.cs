@@ -25,8 +25,11 @@ public sealed class SqliteAccountMaterialStore(SqliteConnectionFactory factory)
 		checked
 		{
 			using SqliteConnection sqliteConnection = factory.Open();
-			using SqliteTransaction sqliteTransaction = sqliteConnection.BeginTransaction(deferred: false);
-			Normalize(sqliteConnection, sqliteTransaction, account);
+			using SqliteTransaction sqliteTransaction = sqliteConnection.BeginTransaction(deferred: true);
+			if (HasPendingNormalization(sqliteConnection, sqliteTransaction, account))
+			{
+				Normalize(sqliteConnection, sqliteTransaction, account);
+			}
 			using SqliteCommand sqliteCommand = sqliteConnection.CreateCommand();
 			sqliteCommand.Transaction = sqliteTransaction;
 			sqliteCommand.CommandText = "SELECT item_id,count FROM account_material WHERE account_id=$account";
@@ -44,9 +47,24 @@ public sealed class SqliteAccountMaterialStore(SqliteConnectionFactory factory)
 		}
 	}
 
+	private static bool HasPendingNormalization(SqliteConnection connection, SqliteTransaction transaction, long account)
+	{
+		using SqliteCommand sqliteCommand = connection.CreateCommand();
+		sqliteCommand.Transaction = transaction;
+		sqliteCommand.CommandText = "SELECT EXISTS(SELECT 1 FROM character_item i JOIN character c USING(character_id) WHERE c.account_id=$account AND (i.space IN(44,45) OR (i.space IN(0,36) AND i.item_id IN(" + string.Join(',', ItemIds) + "))))";
+		sqliteCommand.Parameters.AddWithValue("$account", account);
+		return Convert.ToInt32(sqliteCommand.ExecuteScalar() ?? ((object)0)) != 0;
+	}
+
 	internal static void Normalize(SqliteConnection connection, SqliteTransaction transaction, long account)
 	{
-		SqliteAccountCommonItemStore.NormalizeAll(connection, transaction, account);
+		if (!TryNormalize(connection, transaction, account))
+			throw new InvalidDataException("Account common staging changed during normalization");
+	}
+
+	internal static bool TryNormalize(SqliteConnection connection, SqliteTransaction transaction, long account)
+	{
+		if (!SqliteAccountCommonItemStore.TryNormalizeAll(connection, transaction, account)) return false;
 		using SqliteCommand sqliteCommand = connection.CreateCommand();
 		sqliteCommand.Transaction = transaction;
 		sqliteCommand.CommandText = "SELECT i.instance_id,i.character_id,i.grant_key,i.item_id,i.state FROM character_item i JOIN character c USING(character_id) WHERE c.account_id=$account AND i.space IN(0,36) AND i.item_id IN(" + string.Join(',', ItemIds) + ")";
@@ -68,7 +86,7 @@ public sealed class SqliteAccountMaterialStore(SqliteConnectionFactory factory)
 		{
 			using SqliteCommand sqliteCommand2 = connection.CreateCommand();
 			sqliteCommand2.Transaction = transaction;
-			sqliteCommand2.CommandText = "INSERT OR IGNORE INTO account_material_source VALUES($character,$key,$item)";
+			sqliteCommand2.CommandText = "INSERT OR IGNORE INTO account_material_source(character_id,grant_key,item_id) VALUES($character,$key,$item)";
 			sqliteCommand2.Parameters.AddWithValue("$character", item.Item2);
 			sqliteCommand2.Parameters.AddWithValue("$key", item.Item3);
 			sqliteCommand2.Parameters.AddWithValue("$item", item.Item4);
@@ -90,6 +108,7 @@ public sealed class SqliteAccountMaterialStore(SqliteConnectionFactory factory)
 			sqliteCommand3.Parameters.AddWithValue("$instance", item.Item1);
 			sqliteCommand3.ExecuteNonQuery();
 		}
+		return true;
 	}
 
 	internal static void Add(SqliteConnection connection, SqliteTransaction transaction, long account, uint item, uint count)
@@ -100,7 +119,7 @@ public sealed class SqliteAccountMaterialStore(SqliteConnectionFactory factory)
 		}
 		using SqliteCommand sqliteCommand = connection.CreateCommand();
 		sqliteCommand.Transaction = transaction;
-		sqliteCommand.CommandText = "INSERT INTO account_material VALUES($account,$item,$count) ON CONFLICT(account_id,item_id) DO UPDATE SET count=count+$count";
+		sqliteCommand.CommandText = "INSERT INTO account_material(account_id,item_id,count) VALUES($account,$item,$count) ON CONFLICT(account_id,item_id) DO UPDATE SET count=count+$count";
 		sqliteCommand.Parameters.AddWithValue("$account", account);
 		sqliteCommand.Parameters.AddWithValue("$item", item);
 		sqliteCommand.Parameters.AddWithValue("$count", count);

@@ -1,0 +1,13 @@
+.guild-hall-card{padding:18px;border:1px solid var(--border);border-radius:8px;background:var(--canvas);margin-bottom:22px}
+.guild-hall-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:16px}
+.guild-hall-heading button{flex:none;white-space:nowrap}
+.guild-hall-heading h4{margin:0 0 6px;font-size:15px}
+.guild-hall-heading p{margin:0;line-height:1.6}
+.guild-hall-card>p{margin:12px 0;line-height:1.6}
+.guild-hall-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;align-items:end}
+.guild-hall-form label{display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--text-muted)}
+.guild-hall-form input{width:100%;box-sizing:border-box}
+.guild-hall-actions{display:flex;flex-wrap:wrap;gap:8px;grid-column:1/-1}
+.guild-hall-npcs{width:100%;border-collapse:collapse;margin-top:14px;font-size:13px}
+.guild-hall-npcs th,.guild-hall-npcs td{padding:6px 8px;border-bottom:1px solid var(--border);text-align:left}
+.guild-hall-npcs th{color:var(--text-muted);font-weight:600}

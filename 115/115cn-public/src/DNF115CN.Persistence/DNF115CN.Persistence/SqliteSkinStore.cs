@@ -62,11 +62,28 @@ public sealed class SqliteSkinStore(SqliteConnectionFactory factory)
 		}
 	}
 
+	internal static void EnsureExtendedTables(SqliteConnection db, SqliteTransaction? tx = null)
+	{
+		using SqliteCommand sqliteCommand = db.CreateCommand();
+		sqliteCommand.Transaction = tx;
+		sqliteCommand.CommandText = "CREATE TABLE IF NOT EXISTS character_skin_selection_ext(\n    character_id INTEGER NOT NULL REFERENCES character(character_id) ON DELETE CASCADE,\n    category INTEGER NOT NULL CHECK(category IN (3,7,8)),\n    skin_ids BLOB NOT NULL CHECK(typeof(skin_ids)='blob' AND length(skin_ids) IN (4,16)),\n    PRIMARY KEY(character_id,category));\nCREATE TABLE IF NOT EXISTS character_skin_raid_frame(\n    character_id INTEGER NOT NULL REFERENCES character(character_id) ON DELETE CASCADE,\n    skin_id INTEGER NOT NULL CHECK(skin_id BETWEEN 1 AND 4294967294),\n    PRIMARY KEY(character_id,skin_id));";
+		sqliteCommand.ExecuteNonQuery();
+	}
+
 	public uint[]? Selected(long account, long character, uint category)
 	{
 		using SqliteConnection sqliteConnection = factory.Open();
+		if (category is 3 or 7 or 8)
+		{
+			EnsureExtendedTables(sqliteConnection);
+		}
 		using SqliteCommand sqliteCommand = sqliteConnection.CreateCommand();
-		sqliteCommand.CommandText = ((category == 1) ? "SELECT s.skin_ids FROM character_skin_cutscene s JOIN character c USING(character_id) WHERE c.account_id=$a AND c.character_id=$c" : "SELECT s.skin_ids FROM character_skin_selection s JOIN character c USING(character_id) WHERE c.account_id=$a AND c.character_id=$c AND s.category=$g");
+		sqliteCommand.CommandText = category switch
+		{
+			1u => "SELECT s.skin_ids FROM character_skin_cutscene s JOIN character c USING(character_id) WHERE c.account_id=$a AND c.character_id=$c",
+			3u or 7u or 8u => "SELECT s.skin_ids FROM character_skin_selection_ext s JOIN character c USING(character_id) WHERE c.account_id=$a AND c.character_id=$c AND s.category=$g",
+			_ => "SELECT s.skin_ids FROM character_skin_selection s JOIN character c USING(character_id) WHERE c.account_id=$a AND c.character_id=$c AND s.category=$g",
+		};
 		sqliteCommand.Parameters.AddWithValue("$a", account);
 		sqliteCommand.Parameters.AddWithValue("$c", character);
 		sqliteCommand.Parameters.AddWithValue("$g", category);
@@ -82,11 +99,71 @@ public sealed class SqliteSkinStore(SqliteConnectionFactory factory)
 		return array2;
 	}
 
+	public uint[] SelectedRaidFrames(long account, long character)
+	{
+		using SqliteConnection sqliteConnection = factory.Open();
+		EnsureExtendedTables(sqliteConnection);
+		using SqliteCommand sqliteCommand = sqliteConnection.CreateCommand();
+		sqliteCommand.CommandText = "SELECT s.skin_id FROM character_skin_raid_frame s JOIN character c USING(character_id) WHERE c.account_id=$a AND c.character_id=$c ORDER BY s.skin_id";
+		sqliteCommand.Parameters.AddWithValue("$a", account);
+		sqliteCommand.Parameters.AddWithValue("$c", character);
+		using SqliteDataReader reader = sqliteCommand.ExecuteReader();
+		List<uint> list = new List<uint>();
+		while (reader.Read())
+		{
+			list.Add(checked((uint)reader.GetInt64(0)));
+		}
+		return list.ToArray();
+	}
+
+	public bool UpdateRaidFrame(long account, long character, uint skinId, bool add, uint? defaultRaidFrame)
+	{
+		if (skinId == 0 || skinId == uint.MaxValue)
+		{
+			return false;
+		}
+		using SqliteConnection sqliteConnection = factory.Open();
+		using SqliteTransaction sqliteTransaction = sqliteConnection.BeginTransaction(deferred: false);
+		EnsureExtendedTables(sqliteConnection, sqliteTransaction);
+		using SqliteCommand sqliteCommand = sqliteConnection.CreateCommand();
+		sqliteCommand.Transaction = sqliteTransaction;
+		sqliteCommand.Parameters.AddWithValue("$a", account);
+		sqliteCommand.Parameters.AddWithValue("$c", character);
+		sqliteCommand.Parameters.AddWithValue("$s", skinId);
+		sqliteCommand.CommandText = "SELECT 1 FROM character WHERE account_id=$a AND character_id=$c";
+		if (sqliteCommand.ExecuteScalar() == null)
+		{
+			return false;
+		}
+		if (add && (!defaultRaidFrame.HasValue || skinId != defaultRaidFrame.Value))
+		{
+			sqliteCommand.CommandText = "SELECT 1 FROM character_skin WHERE character_id=$c AND skin_id=$s UNION SELECT 1 FROM account_skin WHERE account_id=$a AND skin_id=$s";
+			if (sqliteCommand.ExecuteScalar() == null)
+			{
+				return false;
+			}
+		}
+		sqliteCommand.CommandText = add
+			? "INSERT OR IGNORE INTO character_skin_raid_frame(character_id,skin_id) VALUES($c,$s)"
+			: "DELETE FROM character_skin_raid_frame WHERE character_id=$c AND skin_id=$s";
+		sqliteCommand.ExecuteNonQuery();
+		sqliteTransaction.Commit();
+		return true;
+	}
+
 	public bool Select(long account, long character, uint category, uint[] ids, IReadOnlySet<uint> defaults)
 	{
-		uint num = category;
-		bool flag = ((num <= 2 || num == 6) ? true : false);
-		if (!flag || ids.Length != ((category == 0) ? 3 : ((category != 1) ? 1 : 20)) || ids.Any((uint i) => i == uint.MaxValue || (category != 1 && i == 0)))
+		int expectedLength = category switch
+		{
+			0u => 3,
+			1u => 20,
+			2u or 6u or 7u or 8u => 1,
+			3u => 4,
+			_ => -1,
+		};
+		bool zeroAllowed = category is 1u or 3u;
+		bool flag = expectedLength > 0;
+		if (!flag || ids.Length != expectedLength || ids.Any((uint i) => i == uint.MaxValue || (!zeroAllowed && i == 0)))
 		{
 			return false;
 		}
@@ -97,6 +174,10 @@ public sealed class SqliteSkinStore(SqliteConnectionFactory factory)
 		using (SqliteConnection sqliteConnection = factory.Open())
 		{
 			using SqliteTransaction sqliteTransaction = sqliteConnection.BeginTransaction(deferred: false);
+			if (category is 3u or 7u or 8u)
+			{
+				EnsureExtendedTables(sqliteConnection, sqliteTransaction);
+			}
 			using SqliteCommand sqliteCommand = sqliteConnection.CreateCommand();
 			sqliteCommand.Transaction = sqliteTransaction;
 			sqliteCommand.Parameters.AddWithValue("$a", account);
@@ -127,7 +208,12 @@ public sealed class SqliteSkinStore(SqliteConnectionFactory factory)
 				}
 				sqliteCommand.Parameters.AddWithValue("$g", category);
 				sqliteCommand.Parameters.AddWithValue("$b", array);
-				sqliteCommand.CommandText = ((category == 1) ? "INSERT INTO character_skin_cutscene VALUES($c,$b) ON CONFLICT(character_id) DO UPDATE SET skin_ids=$b" : "INSERT INTO character_skin_selection VALUES($c,$g,$b) ON CONFLICT(character_id,category) DO UPDATE SET skin_ids=$b");
+				sqliteCommand.CommandText = category switch
+				{
+					1u => "INSERT INTO character_skin_cutscene(character_id,skin_ids) VALUES($c,$b) ON CONFLICT(character_id) DO UPDATE SET skin_ids=$b",
+					3u or 7u or 8u => "INSERT INTO character_skin_selection_ext(character_id,category,skin_ids) VALUES($c,$g,$b) ON CONFLICT(character_id,category) DO UPDATE SET skin_ids=$b",
+					_ => "INSERT INTO character_skin_selection(character_id,category,skin_ids) VALUES($c,$g,$b) ON CONFLICT(character_id,category) DO UPDATE SET skin_ids=$b",
+				};
 				sqliteCommand.ExecuteNonQuery();
 				sqliteTransaction.Commit();
 				flag = true;
@@ -143,13 +229,22 @@ public sealed class SqliteSkinStore(SqliteConnectionFactory factory)
 		sqliteCommand.Transaction = tx;
 		sqliteCommand.Parameters.AddWithValue("$a", account);
 		sqliteCommand.Parameters.AddWithValue("$c", character);
-		sqliteCommand.Parameters.AddWithValue("$s", skin.Skin);
-		sqliteCommand.CommandText = "SELECT 1 FROM account_skin WHERE account_id=$a AND skin_id=$s";
-		if (sqliteCommand.ExecuteScalar() != null)
+		SqliteParameter skinParam = sqliteCommand.Parameters.AddWithValue("$s", 0);
+		int unlocked = 0;
+		foreach (uint skinId in skin.AllSkins())
 		{
-			return false;
+			skinParam.Value = skinId;
+			sqliteCommand.CommandText = "SELECT 1 FROM account_skin WHERE account_id=$a AND skin_id=$s";
+			if (sqliteCommand.ExecuteScalar() != null)
+			{
+				continue;
+			}
+			sqliteCommand.CommandText = (skin.AccountWide ? "INSERT OR IGNORE INTO account_skin(account_id,skin_id) VALUES($a,$s)" : "INSERT OR IGNORE INTO character_skin(character_id,skin_id) VALUES($c,$s)");
+			if (sqliteCommand.ExecuteNonQuery() == 1)
+			{
+				unlocked++;
+			}
 		}
-		sqliteCommand.CommandText = (skin.AccountWide ? "INSERT OR IGNORE INTO account_skin VALUES($a,$s)" : "INSERT OR IGNORE INTO character_skin VALUES($c,$s)");
-		return sqliteCommand.ExecuteNonQuery() == 1;
+		return unlocked > 0;
 	}
 }

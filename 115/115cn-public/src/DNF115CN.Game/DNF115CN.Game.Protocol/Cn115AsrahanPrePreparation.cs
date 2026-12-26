@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -16,9 +17,9 @@ using DNF115CN.Protocol.Game;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, AsrahanPreRunStore runs, SqliteSpecialDungeonStore counters, PvfAsrahanPreCatalog rules, Func<AsrahanPrePlan, PvfLegacyRaidScene> template, SqliteCharacterStore characters, SqliteInventoryStore storage, Cn115Inventory inventory, Cn115AsrahanPreChannel channel, Cn115ContentRewards rewards, Func<DateTimeOffset, string> period, Func<int, string, AsrahanPrePlan> makePlan, AsrahanPreRun.GrowthPolicy? growth, int voteSeconds, IProtocolLog log) : IAsyncDisposable
+public sealed partial class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, AsrahanPreRunStore runs, SqliteSpecialDungeonStore counters, PvfAsrahanPreCatalog rules, Func<AsrahanPrePlan, PvfLegacyRaidScene> template, SqliteCharacterStore characters, SqliteInventoryStore storage, Cn115Inventory inventory, Cn115AsrahanPreChannel channel, Cn115ContentRewards rewards, Func<DateTimeOffset, string> period, Func<int, string, AsrahanPrePlan> makePlan, AsrahanPreRun.GrowthPolicy? growth, int voteSeconds, IProtocolLog log) : IAsyncDisposable
 {
-	private sealed class Departure(Cn115PartyDirectory.Snapshot party, Cn115PartyDirectory.Member member)
+	private sealed partial class Departure(Cn115PartyDirectory.Snapshot party, Cn115PartyDirectory.Member member)
 	{
 		public Cn115PartyDirectory.Snapshot Party = party;
 
@@ -57,29 +58,27 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 
 	private readonly HashSet<(string Run, long Connection)> pendingQuests = new HashSet<(string, long)>();
 
-	private readonly Dictionary<(long Connection, long Character), byte[]> entranceViews = new Dictionary<(long, long), byte[]>();
-
 	private readonly Dictionary<(string Run, long Connection), byte[]> informationViews = new Dictionary<(string, long), byte[]>();
 
 	private readonly Dictionary<(string Run, long Connection), (Guid Vote, byte[] Body)> voteViews = new Dictionary<(string, long), (Guid, byte[])>();
 
 	private readonly Dictionary<(string Run, long Connection), bool> beastViews = new Dictionary<(string, long), bool>();
 
-	public TimeProvider Clock { get; init; } = TimeProvider.System;
+	public TimeProvider Clock { get; set; } = TimeProvider.System;
 
-	public SemaphoreSlim? OperationGate { get; init; }
+	public SemaphoreSlim? OperationGate { get; set; }
 
-	public Func<Cn115PartyDirectory.Snapshot, CancellationToken, Task>? PublishParty { get; init; }
+	public Func<Cn115PartyDirectory.Snapshot, CancellationToken, Task>? PublishParty { get; set; }
 
 	public Cn115AsrahanPreChannel Channel => channel;
 
 	public Cn115AsrahanRecovery? RecoveryItems { get; set; }
 
-	public PvfDungeonPotionCatalog? PotionRules { get; init; }
+	public PvfDungeonPotionCatalog? PotionRules { get; set; }
 
-	public Func<QuestAdventureProfile, byte[], byte[][]>? RollGround { get; init; }
+	public Func<QuestAdventureProfile, byte[], byte[][]>? RollGround { get; set; }
 
-	public Random GroundRandom { get; init; } = Random.Shared;
+	public Random GroundRandom { get; set; } = Random.Shared;
 
 	public async Task<bool> HandleBattleRequestAsync(GameConnectionState c, ushort opcode, ReadOnlyMemory<byte> frame, CancellationToken ct)
 	{
@@ -98,6 +97,7 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 		case 70:
 		case 71:
 		case 72:
+		case 1426:
 			flag = true;
 			break;
 		default:
@@ -127,14 +127,43 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 					SpecialDungeonOwner owner = Owner(c);
 					DateTimeOffset now = Clock.GetUtcNow();
 					QuestAdventureState state = c.QuestAdventure;
+					bool flag3;
+					if (flag2 && state == null && asrahanPreRun.State == AsrahanPreRun.RunState.Retreated && owner.Character == asrahanPreRun.Leader && c.QuestTownId == rules.Waiting.Town && c.QuestTownArea == rules.Waiting.Index && parties.Find(c)?.RunId == id)
+					{
+						AsrahanPreRun.VoteState vote = asrahanPreRun.Vote;
+						flag3 = vote == null || vote.Kind != 0;
+						if (!flag3)
+						{
+							AsrahanPreRun.VoteResult result = vote.Result;
+							bool flag4 = (uint)result <= 1u;
+							flag3 = !flag4;
+						}
+						if (flag3)
+						{
+							string key = RequestKey(c, frame, "reenter-map");
+							if (!Commit(owner, id, key, now, (AsrahanPreRun next) =>
+							{
+								if (!next.OpenVote(owner.Character, c.ConnectionId, 0, now, voteSeconds))
+								{
+									throw new InvalidDataException("Mist reentry vote unavailable");
+								}
+							}))
+							{
+								return true;
+							}
+						}
+						StartTimer();
+						await AdvanceAsync(id, ct);
+						return true;
+					}
 					if (state == null)
 					{
-						goto IL_03ca;
+						goto IL_13b1;
 					}
 					AsrahanPreBattle battle = state.AsrahanPre;
 					if (battle == null || battle.RunId != id || battle.Attempt != asrahanPreRun.Attempt)
 					{
-						goto IL_03ca;
+						goto IL_13b1;
 					}
 					AsrahanPreBattle.Participant participant = battle.Members.SingleOrDefault((AsrahanPreBattle.Participant m) => m.Connection == c && m.State == state);
 					if ((object)participant == null || !participant.EntrySent || !participant.RoomSent)
@@ -143,14 +172,19 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 					}
 					if (opcode == 42 && frame.Length == 13)
 					{
-						string key = RequestKey(c, frame, "leave-dungeon");
+						string key2 = RequestKey(c, frame, "leave-dungeon");
 						if (asrahanPreRun.State == AsrahanPreRun.RunState.Succeeded)
 						{
-							if (!participant.RewardSent || (object)runs.Claim(owner, id, rewards, now) == null)
+							flag3 = !participant.RewardSent;
+							if (!flag3)
+							{
+								flag3 = !(await PrepareMistClaimAsync(runs, rewards, SpiralQuest, characters, owner, id, now, () => c.Session.AccountId == owner.Account && c.Session.SelectedCharacterId == owner.Character && !c.Disconnected.IsCancellationRequested, () => Task.CompletedTask));
+							}
+							if (flag3)
 							{
 								return true;
 							}
-							if (!Commit(owner, id, key, now, (AsrahanPreRun next) =>
+							if (!Commit(owner, id, key2, now, (AsrahanPreRun next) =>
 							{
 								if (!next.Exit(owner.Character))
 								{
@@ -161,7 +195,7 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 								return true;
 							}
 						}
-						else if (!Commit(owner, id, key, now, (AsrahanPreRun next) =>
+						else if (!Commit(owner, id, key2, now, (AsrahanPreRun next) =>
 						{
 							if (!next.Retreat(owner.Character, c.ConnectionId, now))
 							{
@@ -176,12 +210,83 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 						return true;
 					}
 					byte[] array = Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false);
+					ushort num = opcode;
+					flag3 = (((uint)(num - 69) <= 1u || num == 1426) ? true : false);
+					if (flag3 && frame.Length == 13 && asrahanPreRun.State == AsrahanPreRun.RunState.Succeeded && participant.RewardSent && adventure != null)
+					{
+						await adventure.AcknowledgeSeonCardAsync(c, (ushort)((opcode == 1426) ? 71 : opcode), ct);
+						return true;
+					}
+					flag3 = opcode == 72 && array.Length == 16;
+					if (flag3)
+					{
+						byte b = array[0];
+						bool flag4 = (uint)(b - 1) <= 1u;
+						flag3 = flag4;
+					}
+					if (flag3 && array[1] <= 3 && array[2] <= 1 && ((ReadOnlySpan<byte>)array.AsSpan(3)).IndexOfAnyExcept((byte)0) < 0 && adventure != null)
+					{
+						if (array[0] == 2 || array[1] == 3)
+						{
+							await adventure.AcknowledgeLegionResult(c, array[0], array[1], ct);
+							return true;
+						}
+						string key2 = RequestKey(c, frame, "leave-dungeon");
+						if (asrahanPreRun.State == AsrahanPreRun.RunState.Succeeded)
+						{
+							byte b = array[1];
+							flag3 = (uint)(b - 1) <= 1u;
+							bool flag4 = !flag3 || !participant.RewardSent;
+							if (!flag4)
+							{
+								flag4 = !(await PrepareMistClaimAsync(runs, rewards, SpiralQuest, characters, owner, id, now, () => c.Session.AccountId == owner.Account && c.Session.SelectedCharacterId == owner.Character && !c.Disconnected.IsCancellationRequested, () => Task.CompletedTask));
+							}
+							if (flag4)
+							{
+								return true;
+							}
+							bool leader = parties.Find(c)?.Leader == owner.Character;
+							AsrahanPreBattle.Participant[] returning = battle.Members.Where((AsrahanPreBattle.Participant p) => ((p.Connection == c) | leader) && p.Connection.QuestAdventure == p.State && p.RewardSent).ToArray();
+							if (!Commit(owner, id, key2, now, (AsrahanPreRun next) =>
+							{
+								AsrahanPreBattle.Participant[] array3 = returning;
+								foreach (AsrahanPreBattle.Participant participant3 in array3)
+								{
+									if (!next.Exit(participant3.Character))
+									{
+										throw new InvalidDataException("Asrahan Pre result exit changed");
+									}
+								}
+							}))
+							{
+								return true;
+							}
+							AsrahanPreBattle.Participant[] array2 = returning;
+							foreach (AsrahanPreBattle.Participant participant2 in array2)
+							{
+								await adventure.AcknowledgeLegionResult(participant2.Connection, 1, array[1], ct);
+							}
+							await AdvanceAsync(id, ct);
+							return true;
+						}
+						if (asrahanPreRun.State == AsrahanPreRun.RunState.Fighting && array[1] == 2 && Commit(owner, id, key2, now, (AsrahanPreRun next) =>
+						{
+							if (!next.Retreat(owner.Character, c.ConnectionId, now))
+							{
+								throw new InvalidDataException("Asrahan Pre retreat requires loaded captain");
+							}
+						}))
+						{
+							await adventure.AcknowledgeLegionResult(c, 1, 2, ct);
+							await AdvanceAsync(id, ct);
+						}
+						return true;
+					}
 					flag = opcode == 37 && array.Length == 16 && ((ReadOnlySpan<byte>)array.AsSpan()).IndexOfAnyExcept((byte)0) < 0;
 					if (flag)
 					{
 						AsrahanPreRun.RunState state2 = asrahanPreRun.State;
-						bool flag3 = ((state2 == AsrahanPreRun.RunState.Fighting || state2 == AsrahanPreRun.RunState.Succeeded) ? true : false);
-						flag = flag3;
+						flag = ((state2 == AsrahanPreRun.RunState.Fighting || state2 == AsrahanPreRun.RunState.Succeeded) ? true : false);
 					}
 					if (flag)
 					{
@@ -196,9 +301,8 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 					flag = opcode == 43 && array.Length == 24;
 					if (flag)
 					{
-						AsrahanPreRun.RunState state2 = asrahanPreRun.State;
-						bool flag3 = ((state2 == AsrahanPreRun.RunState.Fighting || state2 == AsrahanPreRun.RunState.Succeeded) ? true : false);
-						flag = flag3;
+						AsrahanPreRun.RunState state3 = asrahanPreRun.State;
+						flag = ((state3 == AsrahanPreRun.RunState.Fighting || state3 == AsrahanPreRun.RunState.Succeeded) ? true : false);
 					}
 					if (flag)
 					{
@@ -211,29 +315,27 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 					}
 					if (opcode != 39)
 					{
-						goto IL_0985;
+						goto IL_13b8;
 					}
-					int num = array.Length;
-					if (num < 88 || num > 512 || array.Length % 8 != 0)
+					int num3 = array.Length;
+					if (num3 < 88 || num3 > 512 || array.Length % 8 != 0)
 					{
-						goto IL_0985;
+						goto IL_13b8;
 					}
 					await MonsterDied(c, asrahanPreRun, state, BinaryPrimitives.ReadUInt16LittleEndian(array), ct);
-					goto end_IL_0284;
-					IL_03ca:
-					return true;
-					IL_0985:
+					goto end_IL_02e1;
+					IL_13b8:
 					if (opcode == 45 && array.Length == 128)
 					{
 						byte[] prefix = state.CurrentRoom.Map.Prefix;
 						int x = array[0];
 						int y = array[1];
-						string key2 = RequestKey(c, frame, "move");
-						if (owner.Character != asrahanPreRun.Leader || (object)counters.FindReceipt(owner.Account, owner.Character, id, key2, array) != null)
+						string key3 = RequestKey(c, frame, "move");
+						if (owner.Character != asrahanPreRun.Leader || (object)counters.FindReceipt(owner.Account, owner.Character, id, key3, array) != null)
 						{
 							return true;
 						}
-						if ((object)runs.Execute(owner, id, key2, array, now, (AsrahanPreRun next) =>
+						if ((object)runs.Execute(owner, id, key3, array, now, (AsrahanPreRun next) =>
 						{
 							if (!next.Move(owner.Character, c.ConnectionId, battle.Attempt, x, y, now))
 							{
@@ -244,42 +346,42 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 						{
 							return true;
 						}
-						num = x - prefix[0];
-						int num2 = y - prefix[1];
-						byte? b;
-						switch (num)
+						num3 = x - prefix[0];
+						int num4 = y - prefix[1];
+						byte? b2;
+						switch (num3)
 						{
 						case -1:
-							if (num2 != 0)
+							if (num4 == 0)
 							{
-								goto default;
-							}
-							b = 0;
-							break;
-						case 1:
-							if (num2 != 0)
-							{
-								goto default;
-							}
-							b = (byte)1;
-							break;
-						case 0:
-							if (num2 != -1)
-							{
-								if (num2 != 1)
-								{
-									goto default;
-								}
-								b = (byte)3;
+								b2 = 0;
 								break;
 							}
-							b = (byte)2;
+							goto default;
+						case 1:
+							if (num4 == 0)
+							{
+								b2 = 1;
+								break;
+							}
+							goto default;
+						case 0:
+							if (num4 != -1)
+							{
+								if (num4 == 1)
+								{
+									b2 = 3;
+									break;
+								}
+								goto default;
+							}
+							b2 = 2;
 							break;
 						default:
-							b = null;
+							b2 = null;
 							break;
 						}
-						byte? entryDirection = b;
+						byte? entryDirection = b2;
 						foreach (AsrahanPreBattle.Participant member in battle.Members)
 						{
 							member.State.EntryDirection = entryDirection;
@@ -288,9 +390,12 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 						}
 						await AdvanceAsync(id, ct);
 					}
-					end_IL_0284:;
+					goto end_IL_02e1;
+					IL_13b1:
+					return true;
+					end_IL_02e1:;
 				}
-				catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? true : false)
+				catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? 1 : 0) != 0)
 				{
 					log.Write(ProtocolLogLevel.Warn, "ASRAHAN-PRE", $"C{opcode} rejected: {ex.Message}", c.ConnectionId);
 				}
@@ -364,6 +469,10 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 			{
 				Warn(e, p.Connection);
 			}
+			catch (OperationCanceledException ex) when (Cn110PartyDeathFanoutR66.IsDisconnectedRecipient(ex, p.Connection, ct))
+			{
+				Warn(ex, p.Connection);
+			}
 		}
 		await AdvanceAsync(battle.RunId, ct);
 	}
@@ -396,7 +505,7 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 			long valueOrDefault = selectedCharacterId.GetValueOrDefault();
 			if (departures.ContainsKey((c.ConnectionId, valueOrDefault)))
 			{
-				goto IL_0067;
+				goto IL_0064;
 			}
 		}
 		Cn115PartyDirectory.Snapshot snapshot = parties.Find(c);
@@ -404,8 +513,8 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 		{
 			return c.QuestAdventure?.AsrahanPre != null;
 		}
-		goto IL_0067;
-		IL_0067:
+		goto IL_0064;
+		IL_0064:
 		return true;
 	}
 
@@ -518,7 +627,7 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 			asrahanPreRun = OwnedRun(c, id);
 		}
 		AsrahanPreRun.RunState state = asrahanPreRun.State;
-		if ((state != AsrahanPreRun.RunState.Ready && state != AsrahanPreRun.RunState.Retreated) || 1 == 0)
+		if (state != AsrahanPreRun.RunState.Ready && state != AsrahanPreRun.RunState.Retreated)
 		{
 			return;
 		}
@@ -537,20 +646,7 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 		}
 		active[id] = owner;
 		AsrahanPreRun.VoteState vote = asrahanPreRun.Vote;
-		bool flag;
-		if ((object)vote != null)
-		{
-			AsrahanPreRun.VoteResult result = vote.Result;
-			if ((uint)result <= 1u)
-			{
-				flag = true;
-				goto IL_0439;
-			}
-		}
-		flag = false;
-		goto IL_0439;
-		IL_0439:
-		if (flag)
+		if (((object)vote != null && (uint)vote.Result <= 1u) ? true : false)
 		{
 			await Send(c, 1, 2145, new byte[1] { 1 }, ct);
 			await AdvanceAsync(id, ct);
@@ -574,7 +670,7 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 
 	public async Task<bool> HandleRequestAsync(GameConnectionState c, ushort opcode, ReadOnlyMemory<byte> frame, CancellationToken ct)
 	{
-		if (!Owns(c))
+		if (!Owns(c) && (opcode != 13 || !HasResultDeparture(c, frame)))
 		{
 			return false;
 		}
@@ -673,7 +769,7 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 					}
 					}
 				}
-				catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? true : false)
+				catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? 1 : 0) != 0)
 				{
 					log.Write(ProtocolLogLevel.Warn, "ASRAHAN-PRE", $"C{opcode} rejected: {ex.Message}", c.ConnectionId);
 				}
@@ -686,8 +782,7 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 	private static Task Send(GameConnectionState c, byte category, ushort opcode, byte[] body, CancellationToken ct)
 	{
 		int num = opcode % 14;
-		bool flag = (((uint)(num - 2) <= 2u || num == 9 || num == 12) ? true : false);
-		int num2 = (flag ? 16 : 8);
+		int num2 = (((uint)(num - 2) <= 2u || num == 9 || num == 12) ? 16 : 8);
 		byte[] array = new byte[(body.Length + num2 - 1) / num2 * num2];
 		body.CopyTo(array, 0);
 		return c.Sink.SendAsync(GamePacketCn115.Seal(category, opcode, Cn115PacketCipher.Transform(c.Cn115KeyMaterial, opcode, array, encrypt: true)), "CN115 Asrahan Pre", ct);
@@ -700,7 +795,11 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 
 	private async Task<bool> LeaveAsync(GameConnectionState c, ReadOnlyMemory<byte> frame, CancellationToken ct)
 	{
-		if (frame.Length != 13 || adventure == null)
+		if ((frame.Length != 13 && frame.Length != 21) || adventure == null)
+		{
+			return true;
+		}
+		if (await ReplayResultDeparture(c, frame, ct))
 		{
 			return true;
 		}
@@ -716,11 +815,18 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 		{
 			return true;
 		}
+		if (await LeaveResultParty(c, party, frame, ct))
+		{
+			return true;
+		}
+		if (await LeaveGeneralParty(c, party, frame, ct))
+		{
+			return true;
+		}
 		string runId = party.RunId;
 		if (runId != null)
 		{
-			AsrahanPreRun.RunState state = OwnedRun(c, runId).State;
-			if ((uint)state > 1u)
+			if ((uint)OwnedRun(c, runId).State > 1u)
 			{
 				return true;
 			}
@@ -737,7 +843,7 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 			await AdvanceAsync(runId, ct);
 		}
 		parties.Leave(c);
-		departures[endpoint] = new Departure(party, party.Members.Single((Cn115PartyDirectory.Member m) => m.Character == owner.Character));
+		departures[endpoint] = CreateDeparture(party, party.Members.Single((Cn115PartyDirectory.Member m) => m.Character == owner.Character));
 		StartTimer();
 		await RetryDepartures(ct);
 		return true;
@@ -752,10 +858,9 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 			Departure d = entry.Value;
 			Cn115PartyDirectory.Member m = d.Member;
 			GameConnectionState c = m.Connection;
-			if (c.Disconnected.IsCancellationRequested || c.Session.AccountId != m.Account || c.Session.SelectedCharacterId != m.Character)
+			if (c.Disconnected.IsCancellationRequested || !c.Session.Owns(d.Identity) || parties.Find(c) != null)
 			{
-				departures.Remove(entry.Key);
-				continue;
+				d.Step = 3;
 			}
 			try
 			{
@@ -769,11 +874,34 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 					await Send(c, 0, 9, PartyCn115.EncodeDisband(d.Party.Id, d.Party.Server, d.Party.Channel), ct);
 					d.Step++;
 				}
-				if (d.Step == 2)
+				if (d.Step != 2)
+				{
+					goto IL_04f4;
+				}
+				if (c.QuestAdventure != null)
+				{
+					continue;
+				}
+				if (!d.Result)
+				{
+					string runId = d.Party.RunId;
+					if (runId != null)
+					{
+						AsrahanPreRun asrahanPreRun = runs.Find(Owner(c), runId, Clock.GetUtcNow());
+						if (asrahanPreRun != null)
+						{
+							await Send(c, 0, 2434, AsrahanPreCn115.Beasts(open: false, asrahanPreRun.Plan.OfferedBeasts), ct);
+							await Send(c, 0, 2432, new byte[132], ct);
+						}
+					}
+				}
+				if (!d.Result)
 				{
 					await adventure.ReturnLegionCampAsync(m, new PvfLegionCatalog.Area(rules.Recruiting.Town, rules.Recruiting.Index, rules.Recruiting.X, rules.Recruiting.Y), ct);
-					d.Step++;
 				}
+				d.Step++;
+				goto IL_04f4;
+				IL_04f4:
 				if (PublishParty != null)
 				{
 					Cn115PartyDirectory.Snapshot snapshot = (from p in d.Party.Members
@@ -789,6 +917,10 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 			catch (IOException e)
 			{
 				Warn(e, c);
+			}
+			catch (OperationCanceledException ex) when (Cn110PartyExitRecoveryR78.IsDisconnectedRecipient(ex, c, ct))
+			{
+				Warn(ex, c);
 			}
 		}
 	}
@@ -879,6 +1011,10 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 			{
 				Warn(e, recipient.Connection);
 			}
+			catch (OperationCanceledException ex) when (Cn110AsrahanPreDeliveryR75.IsDisconnectedRecipient(ex, recipient.Connection, ct))
+			{
+				Warn(ex, recipient.Connection);
+			}
 		}
 		foreach (AsrahanPreRun.Member item in run.Members.Where((AsrahanPreRun.Member m) => !m.Expired && m.LifeGeneration > 0))
 		{
@@ -892,9 +1028,13 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 					await Send(recipient.Connection, 0, 32, body, ct);
 					lifeViews[key] = life;
 				}
-				catch (IOException ex)
+				catch (IOException ex2)
 				{
-					log.Write(ProtocolLogLevel.Warn, "ASRAHAN-PRE", "Committed life retained: " + ex.Message, recipient.Connection.ConnectionId);
+					log.Write(ProtocolLogLevel.Warn, "ASRAHAN-PRE", "Committed life retained: " + ex2.Message, recipient.Connection.ConnectionId);
+				}
+				catch (OperationCanceledException ex3) when (Cn110PartyLifeProjectionR70.IsDisconnectedRecipient(ex3, recipient.Connection, ct))
+				{
+					log.Write(ProtocolLogLevel.Warn, "ASRAHAN-PRE", "Committed life retained: " + ex3.Message, recipient.Connection.ConnectionId);
 				}
 			}
 		}
@@ -925,10 +1065,16 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 		StartTimer();
 	}
 
-	public async Task ReconcileAsync(GameConnectionState c, CancellationToken ct)
+	public Task ReconcileAsync(GameConnectionState c, CancellationToken ct)
+	{
+		return ReconcileAsync(c, ct, null);
+	}
+
+	public async Task ReconcileAsync(GameConnectionState c, CancellationToken ct, ActiveSpecialDungeonLookup? activeRuns)
 	{
 		string[] array = active.Keys.ToArray();
-		foreach (string id in array)
+		string[] array2 = array;
+		foreach (string id in array2)
 		{
 			await AdvanceAsync(id, ct);
 		}
@@ -957,7 +1103,7 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 		{
 			await Recruitment(c, ct);
 		}
-		SavedSpecialDungeon saved = counters.Find(account, actor);
+		ActiveSpecialDungeon saved = counters.FindActive(account, actor, activeRuns);
 		if (saved?.Content != "asrahan-pre")
 		{
 			return;
@@ -965,7 +1111,7 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 		DateTimeOffset now = Clock.GetUtcNow();
 		SpecialDungeonOwner specialDungeonOwner = new SpecialDungeonOwner(account, actor);
 		AsrahanPreRun run = runs.Find(specialDungeonOwner, saved.RunId, now);
-		if (run.Closed)
+		if (run.Closed || run.Exited.Contains(actor))
 		{
 			return;
 		}
@@ -1130,8 +1276,7 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 		}
 		battles.TryGetValue(id, out AsrahanPreBattle battle);
 		AsrahanPreRun.RunState state = run.State;
-		bool flag = ((state == AsrahanPreRun.RunState.Retreated || (uint)(state - 7) <= 1u) ? true : false);
-		if (flag && battle != null)
+		if (((state == AsrahanPreRun.RunState.Retreated || (uint)(state - 7) <= 1u) ? 1 : 0) != 0 && battle != null)
 		{
 			foreach (AsrahanPreBattle.Participant p in battle.Members)
 			{
@@ -1143,6 +1288,10 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 				{
 					Warn(e, p.Connection);
 				}
+				catch (OperationCanceledException ex2) when (Cn110AsrahanPreDeliveryR75.IsDisconnectedRecipient(ex2, p.Connection, ct))
+				{
+					Warn(ex2, p.Connection);
+				}
 			}
 		}
 		if (run.State == AsrahanPreRun.RunState.Suspended && battle != null)
@@ -1153,7 +1302,7 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 			}
 		}
 		state = run.State;
-		if ((state == AsrahanPreRun.RunState.Fighting || state == AsrahanPreRun.RunState.Succeeded) ? true : false)
+		if (((state == AsrahanPreRun.RunState.Fighting || state == AsrahanPreRun.RunState.Succeeded) ? 1 : 0) != 0)
 		{
 			Cn115PartyDirectory.Member[] online = Online(run);
 			if (online.Length != 0)
@@ -1189,6 +1338,7 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 							p2.EntrySent = true;
 							p2.State.EntryDirection = participant.State.EntryDirection;
 							p2.State.AsrahanPrePlacement = participant.State.AsrahanPrePlacement;
+							p2.State.AiCompanionsSynced = false;
 						}
 					}
 				}
@@ -1196,7 +1346,10 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 				Cn115PartyDirectory.Member[] array = online;
 				foreach (Cn115PartyDirectory.Member member in array)
 				{
-					Cn115QuestAdventure.RebindAsrahanPre(battle, member, run);
+					if (!battle.Members.Any((AsrahanPreBattle.Participant participant2) => participant2.Connection == member.Connection && participant2.Character == member.Character && participant2.ResultWaiting))
+					{
+						Cn115QuestAdventure.RebindAsrahanPre(battle, member, run);
+					}
 				}
 				Cn115QuestAdventure.RefreshAsrahanPre(battle, run);
 				if (!run.Published && run.State == AsrahanPreRun.RunState.Fighting)
@@ -1230,6 +1383,10 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 					{
 						Warn(e2, p.Connection);
 					}
+					catch (OperationCanceledException ex3) when (Cn110AsrahanPreDeliveryR75.IsDisconnectedRecipient(ex3, p.Connection, ct))
+					{
+						Warn(ex3, p.Connection);
+					}
 				}
 				if (battle.Members.Count == online.Length && (run.State == AsrahanPreRun.RunState.Succeeded || online.Length == Enumerable.Count(run.Members, (AsrahanPreRun.Member m) => !m.Expired)) && battle.Members.All((AsrahanPreBattle.Participant participant2) => participant2.EntrySent && participant2.RoomSent && participant2.LoadingRequested))
 				{
@@ -1254,6 +1411,11 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 							p3.State.Loaded = false;
 							Warn(e3, p3.Connection);
 						}
+						catch (OperationCanceledException ex4) when (Cn110AsrahanPreDeliveryR75.IsDisconnectedRecipient(ex4, p3.Connection, ct))
+						{
+							p3.State.Loaded = false;
+							Warn(ex4, p3.Connection);
+						}
 					}
 				}
 			}
@@ -1263,28 +1425,24 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 			await PublishQuests(run, ct);
 			foreach (AsrahanPreBattle.Participant p in battle.Members.Where((AsrahanPreBattle.Participant participant2) => participant2.State.Loaded && run.Owns(participant2.Account, participant2.Character, participant2.Connection.ConnectionId)))
 			{
-				await PublishLife(run, p, force: false, ct);
-				if (run.State != AsrahanPreRun.RunState.Succeeded || !run.RewardsFrozen)
+				if (!p.ResultWaiting)
 				{
-					continue;
+					await PublishLife(run, p, force: false, ct);
 				}
-				try
+				if (run.State == AsrahanPreRun.RunState.Succeeded && run.RewardsFrozen)
 				{
-					if (!p.ClearSent)
+					try
 					{
-						await adventure.ClearAsrahanPreAsync(p, ct);
-						p.ClearSent = true;
+						await PublishMistResult(run, p, now, ct);
 					}
-					if (!p.RewardSent && (object)runs.Claim(new SpecialDungeonOwner(p.Account, p.Character), id, rewards, now) != null)
+					catch (IOException e4)
 					{
-						await inventory.SendBagsAsync(p.Connection, characters.Find(p.Account, p.Character), ct);
-						await Send(p.Connection, 0, 2433, awards.View(run), ct);
-						p.RewardSent = true;
+						Warn(e4, p.Connection);
 					}
-				}
-				catch (IOException e4)
-				{
-					Warn(e4, p.Connection);
+					catch (OperationCanceledException ex5) when (Cn110AsrahanPreDeliveryR75.IsDisconnectedRecipient(ex5, p.Connection, ct))
+					{
+						Warn(ex5, p.Connection);
+					}
 				}
 			}
 			foreach (AsrahanPreBattle.Participant p in battle.Members.Where((AsrahanPreBattle.Participant participant2) => run.Closed || run.Exited.Contains(participant2.Character)))
@@ -1296,6 +1454,10 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 				catch (IOException e5)
 				{
 					Warn(e5, p.Connection);
+				}
+				catch (OperationCanceledException ex6) when (Cn110AsrahanPreDeliveryR75.IsDisconnectedRecipient(ex6, p.Connection, ct))
+				{
+					Warn(ex6, p.Connection);
 				}
 			}
 		}
@@ -1323,7 +1485,9 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 				{
 					departures.TryAdd((item.Connection.ConnectionId, item.Character), new Departure(snapshot2, item)
 					{
-						Step = 1
+						Step = 1,
+						Identity = item.Connection.Session.ReadIdentity(),
+						Result = ((run.State == AsrahanPreRun.RunState.Succeeded || run.State == AsrahanPreRun.RunState.Complete) && run.Exited.Contains(item.Character))
 					});
 				}
 				if (snapshot3.Members.Length != 0 && PublishParty != null)
@@ -1332,9 +1496,9 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 					{
 						await PublishParty(snapshot3, ct);
 					}
-					catch (IOException ex2)
+					catch (IOException ex7)
 					{
-						log.Write(ProtocolLogLevel.Warn, "ASRAHAN-PRE", ex2.Message, 0L);
+						log.Write(ProtocolLogLevel.Warn, "ASRAHAN-PRE", ex7.Message, 0L);
 					}
 				}
 			}
@@ -1401,7 +1565,8 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 				{
 					await RetryDepartures(stopping.Token);
 					string[] array = active.Keys.ToArray();
-					foreach (string id in array)
+					string[] array2 = array;
+					foreach (string id in array2)
 					{
 						try
 						{
@@ -1550,6 +1715,7 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 			return;
 		}
 		await adventure.SendTotalWarPickup(c, specialDungeonCommitResult.Response, ct);
+		await inventory.AfterGroundPickupAsync(c, player, groundPickup, ct);
 		await inventory.SendBagsAsync(c, player, ct);
 		pendingQuests.Add((run.Id.ToString("N"), c.ConnectionId));
 		await PublishQuests(run, ct);
@@ -1581,36 +1747,39 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 				{
 					log.Write(ProtocolLogLevel.Warn, "ASRAHAN-PRE", "Quest projection retained: " + ex.Message, c.ConnectionId);
 				}
+				catch (OperationCanceledException ex2) when (Cn110PartyQuestProjectionR68.IsDisconnectedRecipient(ex2, c, ct))
+				{
+					log.Write(ProtocolLogLevel.Warn, "ASRAHAN-PRE", "Quest projection retained: " + ex2.Message, c.ConnectionId);
+				}
 			}
 		}
 	}
 
 	private async Task Entrance(GameConnectionState c, CancellationToken ct)
 	{
-		if (channel.Matches(c))
+		if (!channel.Matches(c))
 		{
-			SpecialDungeonOwner specialDungeonOwner = Owner(c);
+			c.AsrahanRaidCounterView = null;
+			return;
+		}
+		LogicalSession.IdentityStamp identityStamp = c.Session.ReadIdentity();
+		long? account = identityStamp.Account;
+		if (!account.HasValue)
+		{
+			return;
+		}
+		long valueOrDefault = account.GetValueOrDefault();
+		account = identityStamp.Character;
+		if (!account.HasValue)
+		{
+			return;
+		}
+		long valueOrDefault2 = account.GetValueOrDefault();
+		if (c.Session.Owns(identityStamp))
+		{
+			SpecialDungeonOwner owner = new SpecialDungeonOwner(valueOrDefault, valueOrDefault2);
 			string week = period(Clock.GetUtcNow());
-			byte[] array = AsrahanPreCn115.EntryCounts(rules.Dungeon, checked((byte)runs.RemainingEntries(specialDungeonOwner, week)));
-			byte[] reward = AsrahanPreCn115.RewardCounts(runs.DisplayedRewards(specialDungeonOwner, week));
-			byte[] array2 = array;
-			byte[] array3 = reward;
-			int num = 0;
-			byte[] array4 = new byte[array2.Length + array3.Length];
-			ReadOnlySpan<byte> readOnlySpan = new ReadOnlySpan<byte>(array2);
-			readOnlySpan.CopyTo(new Span<byte>(array4).Slice(num, readOnlySpan.Length));
-			num += readOnlySpan.Length;
-			ReadOnlySpan<byte> readOnlySpan2 = new ReadOnlySpan<byte>(array3);
-			readOnlySpan2.CopyTo(new Span<byte>(array4).Slice(num, readOnlySpan2.Length));
-			_ = num + readOnlySpan2.Length;
-			byte[] current = array4;
-			(long ConnectionId, long Character) key = (ConnectionId: c.ConnectionId, Character: specialDungeonOwner.Character);
-			if (!entranceViews.TryGetValue(key, out byte[] value) || !((ReadOnlySpan<byte>)value.AsSpan()).SequenceEqual((ReadOnlySpan<byte>)current))
-			{
-				await Send(c, 0, 537, array, ct);
-				await Send(c, 0, 1434, reward, ct);
-				entranceViews[key] = current;
-			}
+			await new Cn110RaidCounterView(identityStamp, c.Cn115ServerNo, c.Cn115ChannelNo, week, rules.Dungeon, checked((byte)runs.RemainingEntries(owner, week)), runs.DisplayedRewards(owner, week)).PublishAsync(c, (ushort opcode, byte[] body) => Send(c, 0, opcode, body, ct));
 		}
 	}
 
@@ -1618,6 +1787,7 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 	{
 		if (adventure == null || !channel.CanEnter(c) || c.QuestAdventure != null)
 		{
+			c.AsrahanRaidCounterView = null;
 			return;
 		}
 		Cn115PartyDirectory.Snapshot snapshot = parties.Find(c);
@@ -1655,7 +1825,7 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 			num = 3;
 			break;
 		}
-		int state = num;
+		int num2 = num;
 		DateTimeOffset? dateTimeOffset = runState switch
 		{
 			AsrahanPreRun.RunState.Countdown => run.ReadyAt,
@@ -1665,17 +1835,23 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 		};
 		checked
 		{
-			int countdown;
+			int num3;
 			if (dateTimeOffset.HasValue)
 			{
 				DateTimeOffset valueOrDefault = dateTimeOffset.GetValueOrDefault();
-				countdown = Math.Max(0, (int)Math.Ceiling((valueOrDefault - now).TotalSeconds));
+				num3 = Math.Max(0, (int)Math.Ceiling((valueOrDefault - now).TotalSeconds));
 			}
 			else
 			{
-				countdown = 0;
+				num3 = 0;
 			}
-			return AsrahanPreCn115.Info(new AsrahanPreCn115.Information(state, 0, countdown, (byte)run.UsedCoins, (byte)run.CoinLimit, run.Retreats, (int)(run.Deadline?.ToUnixTimeSeconds() ?? 0), run.SelectedBeast, run.BeastProgress, run.FinalUnlocked, run.Plan.BossOrder, run.Plan.BossOrder.Select((int b) => (!run.Defeated.Contains(b)) ? b : 0).ToArray(), run.Plan.MemoryKeys, (from m in Enumerable.Range(1, 4)
+			int state = num2;
+			int countdown = num3;
+			byte usedCoins = (byte)run.UsedCoins;
+			byte coinLimit = (byte)run.CoinLimit;
+			int retreats = run.Retreats;
+			bool flag = unchecked((uint)(runState - 3)) <= 1u;
+			return AsrahanPreCn115.Info(new AsrahanPreCn115.Information(state, 0, countdown, usedCoins, coinLimit, retreats, flag ? ((int)(run.Deadline?.ToUnixTimeSeconds() ?? 0)) : 0, run.SelectedBeast, run.BeastProgress, run.FinalUnlocked, run.Plan.BossOrder, run.Plan.BossOrder.Select((int b) => (!run.Defeated.Contains(b)) ? b : 0).ToArray(), run.Plan.MemoryKeys, (from m in Enumerable.Range(1, 4)
 				select run.Memories.Contains(m) ? m : 0).ToArray(), run.Weather(actor), 0));
 		}
 	}
@@ -1685,7 +1861,8 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 		string id = run.Id.ToString("N");
 		DateTimeOffset now = Clock.GetUtcNow();
 		Cn115PartyDirectory.Member[] array = Online(run);
-		foreach (Cn115PartyDirectory.Member member in array)
+		Cn115PartyDirectory.Member[] array2 = array;
+		foreach (Cn115PartyDirectory.Member member in array2)
 		{
 			GameConnectionState c = member.Connection;
 			(string id, long ConnectionId) key = (id: id, ConnectionId: c.ConnectionId);
@@ -1722,13 +1899,13 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 						AsrahanPreRun.VoteResult.Cancelled => 3,
 						_ => 2,
 					};
-					int[] array2 = new int[8];
+					int[] array3 = new int[8];
 					AsrahanPreRun.VoteMember[] members = vote.Members;
 					foreach (AsrahanPreRun.VoteMember voteMember in members)
 					{
-						array2[voteMember.Seat] = voteMember.Choice;
+						array3[voteMember.Seat] = voteMember.Choice;
 					}
-					byte[] update = DungeonVoteCn115.Update(status, array2);
+					byte[] update = DungeonVoteCn115.Update(status, array3);
 					if (previous.Vote != vote.Id || !((ReadOnlySpan<byte>)previous.Body.AsSpan()).SequenceEqual((ReadOnlySpan<byte>)update))
 					{
 						await Send(c, 0, 2175, update, ct);
@@ -1740,6 +1917,10 @@ public sealed class Cn115AsrahanPrePreparation(Cn115PartyDirectory parties, Asra
 			catch (IOException e)
 			{
 				Warn(e, c);
+			}
+			catch (OperationCanceledException ex) when (Cn110AsrahanPreDeliveryR75.IsDisconnectedRecipient(ex, c, ct))
+			{
+				Warn(ex, c);
 			}
 		}
 	}

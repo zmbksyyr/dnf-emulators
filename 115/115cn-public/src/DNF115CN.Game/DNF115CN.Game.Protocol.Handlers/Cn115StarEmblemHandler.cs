@@ -48,38 +48,71 @@ public sealed class Cn115StarEmblemHandler(ICharacterStore characters, Cn115Inve
 		{
 			return;
 		}
+        var r44Identity = connection.Session.ReadIdentity();
+        if (r44Identity.Account != character.AccountId || r44Identity.Character != character.Id ||
+            !connection.Session.Owns(r44Identity)) return;
 		byte[] identity = Cn115PacketCipher.Transform(keys, OpCode, frame.Span.Slice(13), encrypt: false);
-		string key = $"star:{instance}:{connection.ConnectionId}:{BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11))}";
+		ushort sequence = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
+        string key = Cn110EquipmentConfigWireReplayR142.StarEmblemKey(valueOrDefault, valueOrDefault2, sequence, identity);
 		Cn115StarEmblems.Result result;
 		try
 		{
+			if (connection.QuestAdventure != null || connection.QuestDungeonMenu || (connection.SceneEntrySent && !connection.TutorialReturnSent))
+			{
+				throw new InvalidDataException("Star emblem exchange requires town");
+			}
 			inventory.BuildAppearance(connection, character);
+            if (!connection.Session.Owns(r44Identity)) return;
 			result = stars.Apply(character, key, identity);
 		}
 		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
 		{
 			log.Write(ProtocolLogLevel.Warn, "STAR", "Not applied: " + ex.Message, connection.ConnectionId);
+            if (!connection.Session.Owns(r44Identity)) return;
 			await inventory.SendBagsAsync(connection, character, ct);
+			if (connection.Session.Owns(r44Identity))
+			{
+				await inventory.RefreshAsync(connection, character, ct);
+				if (connection.Session.Owns(r44Identity))
+				{
+					byte[] failure = StarEmblemCn115.Failure(19, Convert.FromHexString(options.StarEmblemTrailerHex));
+					await connection.Sink.SendAsync(GamePacketCn115.Seal(1, 2407, Cn115PacketCipher.Transform(keys, 2407, failure, encrypt: true)), "CN115 star emblem rejected", ct);
+				}
+			}
 			return;
 		}
+		bool sentFullBags = false;
 		if (result.ChangedCores.Length != 0)
 		{
-			byte[] array = StarEmblemCn115.BagDelta(result.ChangedCores, Convert.FromHexString(options.StarEmblemTrailerHex));
-			using MemoryStream output = new MemoryStream();
-			using (ZLibStream zLibStream = new ZLibStream(output, CompressionLevel.Optimal, leaveOpen: true))
+			if (result.ChangedCores.Length > 255)
 			{
-				zLibStream.Write(array);
+				if (!connection.Session.Owns(r44Identity)) return;
+				await inventory.SendBagsAsync(connection, character, ct);
+				sentFullBags = true;
 			}
-			byte[] array2 = output.ToArray();
-			byte[] array3 = new byte[(array2.Length + 15) / 16 * 16];
-			array2.CopyTo(array3, 0);
-			await connection.Sink.SendAsync(GamePacketCn115.Seal(0, 1669, Cn115PacketCipher.Transform(keys, 1669, array3, encrypt: true), compressed: true), "CN115 star emblem bag delta", ct);
+			else
+			{
+				byte[] array = StarEmblemCn115.BagDelta(result.ChangedCores, Convert.FromHexString(options.StarEmblemTrailerHex));
+				using MemoryStream output = new MemoryStream();
+				using (ZLibStream zLibStream = new ZLibStream(output, CompressionLevel.Optimal, leaveOpen: true))
+				{
+					zLibStream.Write(array);
+				}
+				byte[] array2 = output.ToArray();
+				byte[] array3 = new byte[(array2.Length + 15) / 16 * 16];
+				array2.CopyTo(array3, 0);
+				if (!connection.Session.Owns(r44Identity)) return;
+				await connection.Sink.SendAsync(GamePacketCn115.Seal(0, 1669, Cn115PacketCipher.Transform(keys, 1669, array3, encrypt: true), compressed: true), "CN115 star emblem bag delta", ct);
+			}
 		}
-		if (result.Replayed)
+		if (result.Replayed && !sentFullBags)
 		{
+            if (!connection.Session.Owns(r44Identity)) return;
 			await inventory.SendBagsAsync(connection, character, ct);
 		}
-		await connection.Sink.SendAsync(inventory.BuildAppearance(connection, character), "CN115 saved star emblem state", ct);
+        if (!connection.Session.Owns(r44Identity)) return;
+		await inventory.RefreshAsync(connection, character, ct);
+        if (!connection.Session.Owns(r44Identity)) return;
 		await connection.Sink.SendAsync(GamePacketCn115.Seal(1, 2407, Cn115PacketCipher.Transform(keys, 2407, result.Response, encrypt: true)), "CN115 star emblem result", ct);
 		log.Write(ProtocolLogLevel.Info, "STAR", $"Saved star exchange; replay={result.Replayed}; changedSlots={result.ChangedCores.Length}", connection.ConnectionId);
 	}

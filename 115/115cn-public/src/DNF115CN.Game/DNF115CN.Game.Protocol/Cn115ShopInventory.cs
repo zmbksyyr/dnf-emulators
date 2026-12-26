@@ -15,6 +15,8 @@ public sealed class Cn115ShopInventory(PvfContentStore stackables, Cn115Inventor
 
 	public bool UsesAccountCommonItems => equipment.AccountCommonItemsEnabled;
 
+	public uint DefaultStackLimit => options.ShopDefaultStackLimit;
+
 	public PvfContentRecord? Stackable(uint item)
 	{
 		return stackables.FindStackable(item);
@@ -38,7 +40,7 @@ public sealed class Cn115ShopInventory(PvfContentStore stackables, Cn115Inventor
 		}
 	}
 
-	public SlotRange Destination(uint item)
+	public SlotRange Destination(uint item, int? avatarLastSlot = null)
 	{
 		if (item == 1)
 		{
@@ -47,20 +49,20 @@ public sealed class Cn115ShopInventory(PvfContentStore stackables, Cn115Inventor
 		PvfEquipmentRules.Rule rule = equipment.Rule(item);
 		if ((object)rule != null)
 		{
-			return EquipmentDestination(item, rule);
+			return EquipmentDestination(item, rule, avatarLastSlot);
 		}
-		return StackableDestination(item, PvfStackableInventoryRules.Read(Stackable(item) ?? throw new InvalidDataException($"Missing item {item}")));
+		return StackableDestination(equipment.AccountCommonItemsEnabled, options, item, PvfStackableInventoryRules.Read(Stackable(item) ?? throw new InvalidDataException($"Missing item {item}")));
 	}
 
-	private SlotRange EquipmentDestination(uint item, PvfEquipmentRules.Rule rule)
+	private SlotRange EquipmentDestination(uint item, PvfEquipmentRules.Rule rule, int? avatarLastSlot = null)
 	{
 		TownEquipmentCn115.Shape shape = equipment.Shape(item);
-		byte b = (byte)((shape == TownEquipmentCn115.Shape.Avatar) ? 1 : ((shape == TownEquipmentCn115.Shape.Creature || rule.Type.StartsWith("[artifact ", StringComparison.Ordinal)) ? 7 : 0));
+		byte b = (byte)((shape == TownEquipmentCn115.Shape.Avatar) ? 1u : ((shape == TownEquipmentCn115.Shape.Creature || rule.Type.StartsWith("[artifact ", StringComparison.Ordinal)) ? 7u : 0u));
 		int num = ((b == 0) ? 9 : 0);
 		int num2 = b switch
 		{
 			7 => options.CreatureBagLastSlot,
-			1 => options.AvatarBagLastSlot,
+			1 => Math.Min(639, avatarLastSlot ?? options.AvatarBagLastSlot),
 			_ => options.EquipmentBagLastSlot,
 		};
 		if (b == 7)
@@ -79,11 +81,11 @@ public sealed class Cn115ShopInventory(PvfContentStore stackables, Cn115Inventor
 		return checked(new SlotRange(b, (short)num, (short)num2));
 	}
 
-	private SlotRange StackableDestination(uint item, PvfStackableInventoryRules.Rule rule)
+	internal static SlotRange StackableDestination(bool accountCommonEnabled, Cn115BootstrapOptions options, uint item, PvfStackableInventoryRules.Rule rule)
 	{
-		if (equipment.AccountCommonItemsEnabled && (rule.AccountCommon || rule.AccountInventory))
+		if (accountCommonEnabled && (rule.AccountCommon || rule.AccountInventory))
 		{
-			byte space = (byte)(rule.AccountInventory ? 44 : 45);
+			byte space = (byte)(rule.AccountInventory ? 44u : 45u);
 			return new SlotRange(space, 0, SqliteAccountCommonItemStore.MaximumSlot(space));
 		}
 		if (SqliteAccountMaterialStore.Contains(item))
@@ -130,19 +132,31 @@ public sealed class Cn115ShopInventory(PvfContentStore stackables, Cn115Inventor
 		bool flag = rule.Type == "[premium]" || (!allowQuest && rule.Type == "[quest]");
 		if (!flag)
 		{
-			bool flag2 = ((item - 2660296 <= 2 || item == 2683675) ? true : false);
-			flag = flag2;
+			flag = ((item - 2660296 <= 2 || item == 2683675) ? true : false);
 		}
 		if (flag)
 		{
 			return "Non-inventory purchase type " + rule.Type;
 		}
+		if (Cn110VirtualItemRemediation.IsWorldMapRewardPreview(pvfContentRecord))
+		{
+			return "Non-inventory worldmap reward preview item";
+		}
 		return null;
 	}
 
-	public Cn115StackGrantPlanner.Plan? Plan(IReadOnlyList<InventoryItemRecord> stored, IReadOnlyList<(uint Item, uint Count)> rewards, IReadOnlyDictionary<uint, byte>? avatarOptions = null, IReadOnlyList<MailAttachment>? preserved = null, uint? equipmentQuality = null, bool allowQuestItems = false, Func<uint, byte[], byte[]>? initializeState = null)
+	public Cn115StackGrantPlanner.Plan? Plan(IReadOnlyList<InventoryItemRecord> stored, IReadOnlyList<(uint Item, uint Count)> rewards, IReadOnlyDictionary<uint, byte>? avatarOptions = null, IReadOnlyList<MailAttachment>? preserved = null, uint? equipmentQuality = null, bool allowQuestItems = false, Func<uint, byte[], byte[]>? initializeState = null, int? avatarLastSlot = null, bool quickSlotFallback = false)
 	{
-		stored = stored.Where((InventoryItemRecord i) => !SqliteAccountCommonItemStore.IsAccountSpace(i.Address.Space)).ToArray();
+		return PlanCore(stored.Where((InventoryItemRecord i) => !SqliteAccountCommonItemStore.IsAccountSpace(i.Address.Space)).ToArray(), rewards, avatarOptions, preserved, equipmentQuality, allowQuestItems, initializeState, avatarLastSlot, quickSlotFallback);
+	}
+
+	internal Cn115StackGrantPlanner.Plan? PlanDisjoint(IReadOnlyList<InventoryItemRecord> stored, IReadOnlyList<(uint Item, uint Count)> rewards)
+	{
+		return PlanCore(stored, rewards);
+	}
+
+	private Cn115StackGrantPlanner.Plan? PlanCore(IReadOnlyList<InventoryItemRecord> stored, IReadOnlyList<(uint Item, uint Count)> rewards, IReadOnlyDictionary<uint, byte>? avatarOptions = null, IReadOnlyList<MailAttachment>? preserved = null, uint? equipmentQuality = null, bool allowQuestItems = false, Func<uint, byte[], byte[]>? initializeState = null, int? avatarLastSlot = null, bool quickSlotFallback = false)
+	{
 		List<Cn115StackGrantPlanner.Grant> list = new List<Cn115StackGrantPlanner.Grant>();
 		List<CashShopDelivery> list2 = new List<CashShopDelivery>();
 		HashSet<ItemAddress> hashSet = stored.Select((InventoryItemRecord i) => i.Address).ToHashSet();
@@ -175,7 +189,7 @@ public sealed class Cn115ShopInventory(PvfContentStore stackables, Cn115Inventor
 			if ((object)rule != null)
 			{
 				TownEquipmentCn115.Shape shape = equipment.Shape(item);
-				SlotRange slotRange = EquipmentDestination(item, rule);
+				SlotRange slotRange = EquipmentDestination(item, rule, avatarLastSlot);
 				byte space = slotRange.Space;
 				int first = slotRange.First;
 				int last = slotRange.Last;
@@ -196,13 +210,13 @@ public sealed class Cn115ShopInventory(PvfContentStore stackables, Cn115Inventor
 					ItemAddress itemAddress = new ItemAddress(space, checked((short)num3));
 					hashSet.Add(itemAddress);
 					byte[] array2;
-					if ((object)mailAttachment != null)
+					if ((object)mailAttachment == null)
 					{
-						array2 = mailAttachment.State.ToArray();
+						array2 = ((shape == TownEquipmentCn115.Shape.Avatar) ? equipment.NewAvatarState(item, (avatarOptions != null && avatarOptions.TryGetValue(item, out var value)) ? new byte?(value) : ((byte?)null)) : equipment.NewItemState(item, equipmentQuality ?? options.ShopEquipmentQuality));
 					}
 					else
 					{
-						array2 = ((shape == TownEquipmentCn115.Shape.Avatar) ? equipment.NewAvatarState(item, (avatarOptions != null && avatarOptions.TryGetValue(item, out var value)) ? new byte?(value) : ((byte?)null)) : equipment.NewItemState(item, equipmentQuality ?? options.ShopEquipmentQuality));
+						array2 = mailAttachment.State.ToArray();
 					}
 					if (initializeState != null)
 					{
@@ -222,8 +236,13 @@ public sealed class Cn115ShopInventory(PvfContentStore stackables, Cn115Inventor
 			{
 				throw new InvalidDataException(text);
 			}
-			PvfStackableInventoryRules.Rule rule2 = PvfStackableInventoryRules.Read(Stackable(item));
-			SlotRange slotRange2 = StackableDestination(item, rule2);
+			PvfContentRecord pvfContentRecord = Stackable(item);
+			if (Cn110VirtualItemRemediation.IsVirtualSmartDrop(pvfContentRecord))
+			{
+				throw new InvalidDataException($"Cannot deliver virtual drop carrier item={item} into inventory");
+			}
+			PvfStackableInventoryRules.Rule rule2 = PvfStackableInventoryRules.Read(pvfContentRecord);
+			SlotRange slotRange2 = StackableDestination(equipment.AccountCommonItemsEnabled, options, item, rule2);
 			if (rule2.Type == "[compass]")
 			{
 				if (item2 > 100)
@@ -249,6 +268,7 @@ public sealed class Cn115ShopInventory(PvfContentStore stackables, Cn115Inventor
 					{
 						BinaryPrimitives.WriteUInt32LittleEndian(array3.AsSpan(6), 1u);
 					}
+					array3 = equipment.PrepareCompassCore(item, array3, (object)mailAttachment == null);
 					list2.Add(new CashShopDelivery(item, itemAddress2, array3, mailAttachment?.Sockets.ToArray() ?? Array.Empty<byte>(), mailAttachment?.Auxiliary.ToArray() ?? Array.Empty<byte>())
 					{
 						Fusion = mailAttachment?.Fusion?.ToArray(),
@@ -261,23 +281,23 @@ public sealed class Cn115ShopInventory(PvfContentStore stackables, Cn115Inventor
 			BinaryPrimitives.WriteUInt32LittleEndian(array4.AsSpan(2), item);
 			if (options.LocalPermanentItems)
 			{
-				PvfDevilContractCatalog? devilContracts = equipment.DevilContracts;
+				PvfDevilContractCatalog devilContracts = equipment.DevilContracts;
 				if (devilContracts == null || !devilContracts.QuestHelpers.Contains(item))
 				{
 					Cn115ItemExpiration.MarkPermanent(array4, rule2.ExpirationLocal.HasValue || rule2.MonthlyDeletion);
-					goto IL_0557;
+					goto IL_05a5;
 				}
 			}
-			Cn115ItemExpiration.FillMissing(array4, rule2.ExpirationLocal);
-			goto IL_0557;
-			IL_0557:
+			Cn115ItemExpiration.FillMissing(array4, Cn110WeeklyEquipmentExpiry.Deadline(pvfContentRecord, rule2.ExpirationLocal, DateTimeOffset.UtcNow));
+			goto IL_05a5;
+			IL_05a5:
 			if (initializeState != null)
 			{
 				array4 = initializeState(item, array4);
 			}
 			bool flag = SqliteAccountMaterialStore.Contains(item);
 			bool flag2 = slotRange2.Space == 0 && Cn115StackableSlots.CanPlace(rule2, 3, options);
-			list.Add(new Cn115StackGrantPlanner.Grant(item, item2, slotRange2.Space, slotRange2.First, slotRange2.Last, rule2.StackLimit ?? (flag ? int.MaxValue : options.ShopDefaultStackLimit), array4, (short)(flag2 ? 3 : 0), (short)(flag2 ? 8 : (-1))));
+			list.Add(Cn110StackPlacement.GroundRange(new Cn115StackGrantPlanner.Grant(item, item2, slotRange2.Space, slotRange2.First, slotRange2.Last, rule2.StackLimit ?? (flag ? int.MaxValue : options.ShopDefaultStackLimit), array4, (short)(flag2 ? 3 : 0), (short)(flag2 ? 8 : (-1))), options, quickSlotFallback));
 		}
 		Cn115StackGrantPlanner.Plan plan = Cn115StackGrantPlanner.Build(stored.Concat(list2.Select((CashShopDelivery i, int n) => new InventoryItemRecord(-1 - n, i.Item, i.Address, i.State, i.Sockets, i.Auxiliary))).ToArray(), list);
 		if ((object)plan != null)

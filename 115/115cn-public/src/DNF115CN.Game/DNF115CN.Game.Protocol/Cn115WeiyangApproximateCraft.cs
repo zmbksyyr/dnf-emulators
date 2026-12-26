@@ -3,12 +3,13 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using DNF115CN.Persistence;
 using DNF115CN.Protocol.Game;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class Cn115WeiyangApproximateCraft
+public sealed partial class Cn115WeiyangApproximateCraft
 {
 	private readonly Cn115Inventory inventory;
 
@@ -56,17 +57,7 @@ public sealed class Cn115WeiyangApproximateCraft
 		return new Cn115WeiyangCraftDecisions
 		{
 			RealOptions = (PvfWeiyangCompoundOutcomeCatalog.Odd output, InventoryItemRecord a, InventoryItemRecord b) => Inherited(output, a, b, real: true),
-			VirtualOutcome = (PvfWeiyangCompoundOutcomeCatalog _, IReadOnlyList<PvfWeiyangCompoundOutcomeCatalog.Odd> candidates, InventoryItemRecord a, InventoryItemRecord b) =>
-			{
-				HashSet<PvfWeiyangOddCatalog.Mount> colors = inventory.OddMounts(a.Item).Concat(inventory.OddMounts(b.Item)).ToHashSet();
-				PvfWeiyangCompoundOutcomeCatalog.Odd[] array = candidates.Where((PvfWeiyangCompoundOutcomeCatalog.Odd o) => o.Mounts.All(colors.Contains)).ToArray();
-				if (array.Length == 0)
-				{
-					throw new InvalidDataException("No current PVF virtual output for source colors");
-				}
-				PvfWeiyangCompoundOutcomeCatalog.Odd odd = array[random.Next(array.Length)];
-				return (Item: odd.Item, Options: Inherited(odd, a, b, real: false));
-			},
+			VirtualOutcome = ChooseVirtualOutcome,
 			SealingItem = (InventoryItemRecord source, IReadOnlyList<PvfWeiyangCompoundOutcomeCatalog.Odd> candidates) =>
 			{
 				uint rarity = PvfNpcShopCatalog.Scalar(inventory.Equipment(source.Item), "[rarity]");
@@ -127,30 +118,12 @@ public sealed class Cn115WeiyangApproximateCraft
 				}
 				int num3 = Math.Min(@int * int2, checked(num + num2));
 				byte[] array3 = source.State.ToArray();
-				int num4 = num3 / int2 / options.MagicPerAdditionalMonster - num / int2 / options.MagicPerAdditionalMonster;
-				array3[137] = checked((byte)Math.Min(255, Math.Max(pvfWeiyangPopulation.CommonCount, array3[137]) + num4));
 				BinaryPrimitives.WriteUInt16LittleEndian(array3.AsSpan(138), (ushort)num3);
+				array3[137] = checked((byte)pvfWeiyangPopulation.CommonCountFor(array3, value.Item1));
 				return array3;
 			}
 		}
 		throw new InvalidDataException("Invalid jade fusion input");
-	}
-
-	private WeiyangOddCn115.Option[] Inherited(PvfWeiyangCompoundOutcomeCatalog.Odd output, InventoryItemRecord a, InventoryItemRecord b, bool real)
-	{
-		IReadOnlyDictionary<byte, PvfWeiyangOddCatalog.Rule> rules = (real ? odds.Real : odds.Virtual);
-		WeiyangOddCn115.Option[] pool = (from o in WeiyangOddCn115.Read(a.State, real).Concat(WeiyangOddCn115.Read(b.State, real))
-			where o.Id != 0 && rules.TryGetValue(o.Id, out PvfWeiyangOddCatalog.Rule value) && o.Value >= value.Minimum && o.Value <= value.Maximum
-			select o).ToArray();
-		return Enumerable.Range(0, output.Options).Select((int i) =>
-		{
-			WeiyangOddCn115.Option[] array = pool.Where((WeiyangOddCn115.Option o) => real || rules[o.Id].Color == output.Mounts[i]).ToArray();
-			if (array.Length == 0)
-			{
-				throw new InvalidDataException("No valid inherited odd option for output color");
-			}
-			return array[random.Next(array.Length)];
-		}).ToArray();
 	}
 
 	private T Pick<T>(IReadOnlyList<T> pool, Func<T, int> weight)
@@ -173,46 +146,24 @@ public sealed class Cn115WeiyangApproximateCraft
 
 	private byte[] RerollFragment(InventoryItemRecord source, InventoryItemRecord material, PvfWeiyangRewardCatalog.Floor floor, PvfWeiyangFusionCatalog fusion)
 	{
-		if (material.Address.Space != 0 || !fusion.MaterialItems.Contains(material.Item))
-		{
-			throw new InvalidDataException("Fragment fusion requires a current PVF fragment");
-		}
-		byte[] values = source.State.AsSpan(128, 8).ToArray();
-		HashSet<byte> extras = fusion.SingleAdditionalOptions.Concat(fusion.PartyAdditionalOptions).ToHashSet();
-		int[] array = (from i in Enumerable.Range(0, 8)
-			where values[i] != 0 && !extras.Contains(values[i])
-			select i).ToArray();
-		if (array.Length == 0)
-		{
-			throw new InvalidDataException("Compass has no normal property to reroll");
-		}
-		int slot = array[random.Next(array.Length)];
-		HashSet<byte> others = values.Where((byte _, int i) => i != slot).ToHashSet();
-		PvfWeiyangRewardCatalog.CompassGroup[] pool = floor.Compasses.Where((PvfWeiyangRewardCatalog.CompassGroup g) => g.RawWeight > 0 && !g.Choices.Any((PvfWeiyangRewardCatalog.CompassChoice c) => others.Contains(c.Option))).ToArray();
-		PvfWeiyangRewardCatalog.CompassGroup compassGroup = Pick(pool, (PvfWeiyangRewardCatalog.CompassGroup g) => g.RawWeight);
-		values[slot] = Pick(compassGroup.Choices, (PvfWeiyangRewardCatalog.CompassChoice c) => c.RawWeight).Option;
-		return values;
+		return RollFragmentOptions(source, material, floor, fusion);
 	}
 
 	private Cn115WeiyangCompassCompoundDecision CompoundCompasses(IReadOnlyList<InventoryItemRecord> sources, PvfWeiyangCatalog _)
 	{
 		(PvfWeiyangCatalog.Floor Floor, PvfWeiyangCatalog.Route Route) source = catalog.Routes[(int)sources[0].Item];
 		PvfWeiyangCatalog.Dungeon dungeon = catalog.Dungeons[source.Route.Dungeon];
-		IGrouping<int, (PvfWeiyangCatalog.Floor, PvfWeiyangCatalog.Route)>[] pool = (from r in catalog.Routes.Values.Where(((PvfWeiyangCatalog.Floor Floor, PvfWeiyangCatalog.Route Route) r) =>
-			{
-				if (r.Floor.Number >= source.Floor.Number && r.Floor.Number <= Math.Min(18, source.Floor.Number + 2) && catalog.Dungeons[r.Route.Dungeon].PartyLimit == dungeon.PartyLimit && catalog.Dungeons[r.Route.Dungeon].Type == "miang devil palace")
-				{
-					PvfContentRecord pvfContentRecord = inventory.Stackable((uint)r.Route.Item);
-					if ((object)pvfContentRecord != null)
-					{
-						return PvfUpgradeTicket.Values(pvfContentRecord, "[attach type]").Length == 0;
-					}
-				}
-				return false;
-			}).ToArray()
-			group r by r.Floor.Number into g
-			where options.CompassFloorWeights[g.Key - source.Floor.Number] > 0
-			select g).ToArray();
+		int tradableCount = sources.Count(s =>
+		{
+			PvfContentRecord? def = inventory.Stackable(s.Item);
+			return def != null && PvfUpgradeTicket.Values(def, "[attach type]").Length == 0;
+		});
+		bool produceTradable = tradableCount == sources.Count || (tradableCount > 0 && random.Next(sources.Count) < tradableCount);
+		IGrouping<int, (PvfWeiyangCatalog.Floor, PvfWeiyangCatalog.Route)>[] pool = FilterPool(strictTrade: true);
+		if (pool.Length == 0)
+		{
+			pool = FilterPool(strictTrade: false);
+		}
 		(PvfWeiyangCatalog.Floor, PvfWeiyangCatalog.Route)[] array = Pick(pool, (IGrouping<int, (PvfWeiyangCatalog.Floor Floor, PvfWeiyangCatalog.Route Route)> g) => options.CompassFloorWeights[g.Key - source.Floor.Number]).OrderBy(((PvfWeiyangCatalog.Floor Floor, PvfWeiyangCatalog.Route Route) r) => r.Route.Item).ToArray();
 		(PvfWeiyangCatalog.Floor, PvfWeiyangCatalog.Route) tuple = array[random.Next(array.Length)];
 		List<PvfWeiyangRewardCatalog.CompassGroup> list = rewards.Floors[tuple.Item1.Number].Compasses.Where((PvfWeiyangRewardCatalog.CompassGroup g) => g.RawWeight > 0).ToList();
@@ -224,7 +175,33 @@ public sealed class Cn115WeiyangApproximateCraft
 			list.Remove(compassGroup);
 		}
 		tail.CopyTo(array2, 8);
-		array2[9] = checked((byte)PvfWeiyangPopulation.Read(catalog.Scripts.GetProperty(catalog.Dungeons[tuple.Item2.Dungeon].Path).GetProperty("tokens")).CommonCount);
-		return new Cn115WeiyangCompassCompoundDecision((uint)tuple.Item2.Item, array2, 1u, options.CompassGoldCost);
+		InitializeCompoundPopulation(tuple.Item2.Item, array2);
+		uint goldCost = options.CompassGoldCost != 0 ? options.CompassGoldCost : checked((uint)(tuple.Item1.Number * 10000));
+		return new Cn115WeiyangCompassCompoundDecision((uint)tuple.Item2.Item, array2, 1u, goldCost);
+
+		IGrouping<int, (PvfWeiyangCatalog.Floor, PvfWeiyangCatalog.Route)>[] FilterPool(bool strictTrade) =>
+			(from r in catalog.Routes.Values.Where(((PvfWeiyangCatalog.Floor Floor, PvfWeiyangCatalog.Route Route) r) =>
+				{
+					if (r.Floor.Number >= source.Floor.Number && r.Floor.Number <= Math.Min(18, source.Floor.Number + 2) && catalog.Dungeons[r.Route.Dungeon].PartyLimit == dungeon.PartyLimit && catalog.Dungeons[r.Route.Dungeon].Type == "miang devil palace")
+					{
+						PvfContentRecord? pvfContentRecord = inventory.Stackable((uint)r.Route.Item);
+						if ((object)pvfContentRecord != null)
+						{
+							return strictTrade
+								? MatchesTrade(pvfContentRecord)
+								: PvfUpgradeTicket.Values(pvfContentRecord, "[attach type]").Length != 0;
+						}
+					}
+					return false;
+				}).ToArray()
+				group r by r.Floor.Number into g
+				where options.CompassFloorWeights[g.Key - source.Floor.Number] > 0
+				select g).ToArray();
+
+		bool MatchesTrade(PvfContentRecord def)
+		{
+			JsonElement[] attach = PvfUpgradeTicket.Values(def, "[attach type]");
+			return produceTradable ? attach.Length == 0 : attach.Length != 0;
+		}
 	}
 }

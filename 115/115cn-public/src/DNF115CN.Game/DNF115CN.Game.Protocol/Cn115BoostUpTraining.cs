@@ -27,50 +27,52 @@ public sealed class Cn115BoostUpTraining(SqliteBoostUpTrainingStore progress, Sq
 
 	private readonly ConcurrentDictionary<string, BoostUpTrainingState> battles = new ConcurrentDictionary<string, BoostUpTrainingState>();
 
-	private readonly ConcurrentDictionary<long, (long Character, string Run)> supportApcBindings = new ConcurrentDictionary<long, (long, string)>();
+	private readonly ConcurrentDictionary<long, (long Character, string Run, byte Step)> supportApcBindings = new();
 
 	public Cn115BoostUpCapsules? Capsules { get; set; }
 
+	public Cn115BoostUpPass? BoostUpPass { get; set; }
+
 	public PvfBoostUpTrainingModeCatalog Catalog => catalog;
 
-	public PvfBoostUpTrainingEnrollmentCatalog? Enrollment { get; init; }
+	public PvfBoostUpTrainingEnrollmentCatalog? Enrollment { get; set; }
 
-	public PvfBoostUpTrainingQuestClear? QuestClear { get; init; }
+	public PvfBoostUpTrainingQuestClear? QuestClear { get; set; }
 
-	public PvfQuestChain? QuestChain { get; init; }
+	public PvfQuestChain? QuestChain { get; set; }
 
-	public CharacterLocation Spawn { get; init; }
+	public CharacterLocation Spawn { get; set; }
 
-	public CharacterLocation? CompletedExit { get; init; }
+	public CharacterLocation? CompletedExit { get; set; }
 
-	public PvfBoostUpTrainingEquipmentBoxCatalog? EquipmentBoxes { get; init; }
+	public PvfBoostUpTrainingEquipmentBoxCatalog? EquipmentBoxes { get; set; }
 
-	public PvfBoostUpTrainingItemRestrictions? Restrictions { get; init; }
+	public PvfBoostUpTrainingItemRestrictions? Restrictions { get; set; }
 
-	public PvfBoostUpTrainingEquipmentGroups? Groups { get; init; }
+	public PvfBoostUpTrainingEquipmentGroups? Groups { get; set; }
 
-	public SqliteSkillStore? SkillStore { get; init; }
+	public SqliteSkillStore? SkillStore { get; set; }
 
-	public SqlitePremiumStore? PremiumStore { get; init; }
+	public SqlitePremiumStore? PremiumStore { get; set; }
 
-	public PvfOdysseyCatalog? OdysseyGrowth { get; init; }
+	public Cn115Odyssey? Odyssey { get; set; }
 
-	public TimeProvider Time { get; init; } = TimeProvider.System;
+	public TimeProvider Time { get; set; } = TimeProvider.System;
 
-	public Func<byte, long>? MinimumExperience { get; init; }
+	public Func<byte, long>? MinimumExperience { get; set; }
 
-	public Cn115Progression? Progression { get; init; }
+	public Cn115Progression? Progression { get; set; }
 
-	public Cn115BootstrapOptions? Options { get; init; }
+	public Cn115BootstrapOptions? Options { get; set; }
 
-	public IProtocolLog? Log { get; init; }
+	public IProtocolLog? Log { get; set; }
 
-	public PvfBoostUpTrainingSupportApc? SupportApc { get; init; }
+	public PvfBoostUpTrainingSupportApc? SupportApc { get; set; }
 
 	public BoostUpGuideCn115.Entry[] AccountList(long account)
 	{
 		return (from character in characters.List(account)
-			select (character: character, state: State(character)) into row
+			select (character: character, state: progress.Read(character.AccountId, character.Id)) into row
 			where (object)row.state != null
 			select new BoostUpGuideCn115.Entry(2, checked((uint)row.character.Slot), (byte)(row.state.Completed ? 3 : row.state.Branch), 0)).ToArray();
 	}
@@ -145,16 +147,26 @@ public sealed class Cn115BoostUpTraining(SqliteBoostUpTrainingStore progress, Sq
 		{
 			uint index = BoostUpCapsuleCn115.ParseClaim(Cn115PacketCipher.Transform(cn115KeyMaterial, 2300, frame.Span.Slice(13), encrypt: false));
 			ActivityClaimStatus status = capsules.Claim(characterRecord, index);
-			if ((object)State(characterRecord) != null)
-			{
-				await SendStateAsync(c, characterRecord, ct);
-			}
-			else
-			{
-				await SendCapsuleStateAsync(c, characterRecord, capsules, ct);
-			}
 			bool granted = (uint)status <= 1u;
-			await Send(c, 1, 2300, BoostUpCapsuleCn115.BuildReply(granted), ct);
+            int projectionStageR500 = granted ? capsules.ProjectionStageR500(characterRecord, index) : -1;
+            if (!granted || projectionStageR500 < 1)
+            {
+				if ((object)State(characterRecord) != null)
+				{
+					await SendStateAsync(c, characterRecord, ct);
+				}
+				else
+				{
+					await SendCapsuleStateAsync(c, characterRecord, capsules, ct);
+				}
+                if (granted) capsules.AdvanceProjectionR500(characterRecord, index, 1);
+            }
+            if (!granted || projectionStageR500 < 2)
+            {
+				await Send(c, 1, 2300, BoostUpCapsuleCn115.BuildReply(granted), ct);
+                if (granted) capsules.AdvanceProjectionR500(characterRecord, index, 2);
+            }
+            if (granted) capsules.CompleteProjectionR500(characterRecord, index, 2);
 		}
 	}
 
@@ -171,13 +183,13 @@ public sealed class Cn115BoostUpTraining(SqliteBoostUpTrainingStore progress, Sq
 			return inventoryUseResult;
 		}
 		PvfBoostUpTrainingEnrollmentCatalog pvfBoostUpTrainingEnrollmentCatalog = Enrollment ?? throw new InvalidDataException("Training enrollment catalog is unavailable");
-		if ((object)State(character) != null || character.Level > pvfBoostUpTrainingEnrollmentCatalog.Level || !pvfBoostUpTrainingEnrollmentCatalog.AllowsBranch(character, (byte)request.TargetSpace) || inventory.Fame(character) >= pvfBoostUpTrainingEnrollmentCatalog.FameLimit || character.TownId != 38 || character.AreaId != 1 || !character.TutorialCompleted || Time.GetUtcNow() < pvfBoostUpTrainingEnrollmentCatalog.Begins || Time.GetUtcNow() >= pvfBoostUpTrainingEnrollmentCatalog.Ends)
+		if ((object)State(character) != null || character.Level > pvfBoostUpTrainingEnrollmentCatalog.Level || !pvfBoostUpTrainingEnrollmentCatalog.AllowsBranch(character, (byte)request.TargetSpace) || inventory.Fame(character) >= pvfBoostUpTrainingEnrollmentCatalog.FameLimit || character.TownId != 38 || character.AreaId != 1 || !character.TutorialCompleted || (!inventory.ItemsNeverExpire && (Time.GetUtcNow() < pvfBoostUpTrainingEnrollmentCatalog.Begins || Time.GetUtcNow() >= pvfBoostUpTrainingEnrollmentCatalog.Ends)))
 		{
 			throw new InvalidDataException("Training capsule eligibility failed");
 		}
 		InventoryItemRecord inventoryItemRecord = inventory.Items(character).SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(request.SourceSpace, request.SourceSlot)) ?? throw new InvalidDataException("Training capsule is not owned");
 		PvfContentRecord? pvfContentRecord = delivery.Stackable(inventoryItemRecord.Item) ?? throw new InvalidDataException("Missing training capsule definition");
-		if (!pvfContentRecord.Sections.TryGetProperty("[action type]", out var value) || value.GetArrayLength() != 1 || value[0].GetArrayLength() != 1 || value[0][0].GetString() != "[boost up mode capsule]")
+		if (!pvfContentRecord.Sections.TryGetProperty("[action type]", out var value) || value.GetArrayLength() != 1 || value[0].GetArrayLength() < 1 || value[0][0].ValueKind != System.Text.Json.JsonValueKind.String || value[0][0].GetString() != "[boost up mode capsule]")
 		{
 			throw new InvalidDataException("Owned item is not a training capsule");
 		}
@@ -207,7 +219,7 @@ public sealed class Cn115BoostUpTraining(SqliteBoostUpTrainingStore progress, Sq
 		{
 			val = MinimumExperience?.Invoke((byte)catalog.GoalLevel) ?? character.Experience;
 			b = character.Awakening;
-			PvfOdysseyCatalog odysseyGrowth = OdysseyGrowth;
+			PvfOdysseyCatalog odysseyGrowth = Odyssey?.Catalog;
 			if (odysseyGrowth != null)
 			{
 				PvfSkillCatalog.Profession profession = inventory.Skills?.Catalog.For(character.Job) ?? throw new InvalidDataException("Training profession catalog unavailable");
@@ -254,13 +266,14 @@ public sealed class Cn115BoostUpTraining(SqliteBoostUpTrainingStore progress, Sq
 		}
 		IL_052a:
 		BoostUpTrainingQuestPlan boostUpTrainingQuestPlan2 = boostUpTrainingQuestPlan;
-		return items.UseOnce(character.AccountId, character.Id, key, identity, inventoryItemRecord, array, Array.Empty<InventoryGrant>(), EtcItemCn115.Result(request, 0), null, null, null, 0L, null, null, inventoryTravelUpdate, null, null, null, null, null, null, null, null, null, null, null, null, null, 0, new BoostUpTrainingStart(state, character.Level, character.Experience, checked((byte)catalog.GoalLevel), Math.Max(val, character.Experience), boostUpTrainingQuestPlan2.Completed, pvfBoostUpTrainingEnrollmentCatalog.SlotUnlocks, pvfBoostUpTrainingEnrollmentCatalog.Ends.ToUnixTimeSeconds(), character.Growth, character.Awakening, b, readOnlyDictionary, boostUpTrainingQuestPlan2.Answers, QuestClear?.Identity)) ?? throw new InvalidDataException("Training capsule or character changed before commit");
+		long validUntil = inventory.ItemsNeverExpire ? 0L : pvfBoostUpTrainingEnrollmentCatalog.Ends.ToUnixTimeSeconds();
+		return items.UseOnce(character.AccountId, character.Id, key, identity, inventoryItemRecord, array, Array.Empty<InventoryGrant>(), EtcItemCn115.Result(request, 0), null, null, null, 0L, null, null, inventoryTravelUpdate, null, null, null, null, null, null, null, null, null, null, null, null, null, 0, new BoostUpTrainingStart(state, character.Level, character.Experience, checked((byte)catalog.GoalLevel), Math.Max(val, character.Experience), boostUpTrainingQuestPlan2.Completed, pvfBoostUpTrainingEnrollmentCatalog.SlotUnlocks, validUntil, character.Growth, character.Awakening, b, readOnlyDictionary, boostUpTrainingQuestPlan2.Answers, QuestClear?.Identity)) ?? throw new InvalidDataException("Training capsule or character changed before commit");
 	}
 
 	public BoostUpTrainingState? State(CharacterRecord character)
 	{
 		BoostUpTrainingState boostUpTrainingState = progress.Read(character.AccountId, character.Id);
-		if ((object)boostUpTrainingState != null && boostUpTrainingState.Fingerprint != catalog.Fingerprint)
+		if ((object)boostUpTrainingState != null && !boostUpTrainingState.Completed && boostUpTrainingState.Fingerprint != catalog.Fingerprint)
 		{
 			throw new InvalidDataException("Training PVF revision changed");
 		}
@@ -338,7 +351,7 @@ public sealed class Cn115BoostUpTraining(SqliteBoostUpTrainingStore progress, Sq
 		bool capacityRejected = false;
 		if (!items.PayBoostUpTrainingClaim(character.AccountId, character.Id, state, step.Mission.Type == "none", response, (IReadOnlyList<InventoryItemRecord> stored) =>
 		{
-			Cn115StackGrantPlanner.Plan plan = delivery.Plan(stored, state.FrozenRewards.Select((MailAttachment r) => (Item: r.Item, Quantity: r.Quantity)).ToArray(), null, state.FrozenRewards);
+			Cn115StackGrantPlanner.Plan plan = delivery.Plan(stored, state.FrozenRewards.Select((MailAttachment r) => (Item: r.Item, Quantity: r.Quantity)).ToArray(), null, state.FrozenRewards, avatarLastSlot: inventory.AvatarLastSlot(character));
 			if ((object)plan == null)
 			{
 				capacityRejected = true;
@@ -444,7 +457,7 @@ public sealed class Cn115BoostUpTraining(SqliteBoostUpTrainingStore progress, Sq
 			array3[num2] = source2;
 			array = array3;
 		}
-		if ((object)delivery.Plan(array, selection.Items.Select((PvfBoostUpTrainingEquipmentBoxCatalog.Equipment i) => (Item: i.Item, 1u)).ToArray()) == null)
+		if ((object)delivery.Plan(array, selection.Items.Select((PvfBoostUpTrainingEquipmentBoxCatalog.Equipment i) => (Item: i.Item, 1u)).ToArray(), avatarLastSlot: inventory.AvatarLastSlot(character)) == null)
 		{
 			throw new InvalidDataException("Training equipment set does not fit the bag");
 		}
@@ -463,7 +476,7 @@ public sealed class Cn115BoostUpTraining(SqliteBoostUpTrainingStore progress, Sq
 				State = restriction.ApplyResult(definition, d.Item.Item, state, inventory.ItemsNeverExpire)
 			};
 		}).ToArray();
-		Cn115StackGrantPlanner.Plan plan = delivery.Plan(array, array4.Select((MailAttachment i) => (Item: i.Item, Quantity: i.Quantity)).ToArray(), null, array4) ?? throw new InvalidDataException("Training equipment capacity changed");
+		Cn115StackGrantPlanner.Plan plan = delivery.Plan(array, array4.Select((MailAttachment i) => (Item: i.Item, Quantity: i.Quantity)).ToArray(), null, array4, avatarLastSlot: inventory.AvatarLastSlot(character)) ?? throw new InvalidDataException("Training equipment capacity changed");
 		byte[] array5 = ((num == 1) ? null : source2.State.ToArray());
 		if (array5 != null)
 		{
@@ -748,7 +761,7 @@ public sealed class Cn115BoostUpTraining(SqliteBoostUpTrainingStore progress, Sq
 			owners.TryRemove(item);
 		}
 		observations.TryRemove(c.ConnectionId, out MissionSnapshot _);
-		supportApcBindings.TryRemove(c.ConnectionId, out (long, string) _);
+		supportApcBindings.TryRemove(c.ConnectionId, out _);
 		QuestAdventureState questAdventure = c.QuestAdventure;
 		if (questAdventure != null)
 		{
@@ -773,7 +786,10 @@ public sealed class Cn115BoostUpTraining(SqliteBoostUpTrainingStore progress, Sq
 			Cn115BoostUpCapsules capsules = Capsules;
 			if (capsules != null && capsules.Available)
 			{
+                Cn110ActivityProjectionBatchR880 capsuleProjectionR900 =
+                    capsules.CaptureLoginStateProjectionR900(character);
 				await SendCapsuleStateAsync(c, character, capsules, ct);
+                capsules.MarkLoginStateProjectionR900(capsuleProjectionR900);
 			}
 		}
 		await EnsureSupportApcAsync(c, character, ct);
@@ -869,6 +885,7 @@ public sealed class Cn115BoostUpTraining(SqliteBoostUpTrainingStore progress, Sq
 		}
 		await inventory.SendBagsAsync(c, character, ct);
 		await SendStateAsync(c, character, ct);
+		await EnsureSupportApcAsync(c, character, ct);
 		await Send(c, 1, opcode, response, ct);
 	}
 
@@ -896,7 +913,7 @@ public sealed class Cn115BoostUpTraining(SqliteBoostUpTrainingStore progress, Sq
 	public async Task UseAsync(GameConnectionState c, CharacterRecord character, byte[] identity, ushort sequence, CancellationToken ct)
 	{
 		EtcItemCn115.Request request = EtcItemCn115.Parse(identity);
-		string key = $"training-item:{instance}:{c.ConnectionId}:{sequence}";
+		string key = Cn110GeneralDurableWireReplayR400.TrainingItem(character.AccountId, character.Id, sequence, identity);
 		InventoryUseResult saved;
 		try
 		{
@@ -917,19 +934,30 @@ public sealed class Cn115BoostUpTraining(SqliteBoostUpTrainingStore progress, Sq
 		CharacterRecord current = characters.Find(character.AccountId, character.Id) ?? throw new InvalidDataException("Training character disappeared after commit");
 		if (request.Action == 374)
 		{
+			if (Odyssey is { } odyssey && current.IsOdyssey && current.Level >= odyssey.Catalog.MaximumLevel)
+            {
+                current = odyssey.PrepareSelection(current);
+                await c.Sink.SendAsync(inventory.BuildAppearance(c, current), "CN115 training capsule graduation", ct);
+                await odyssey.SendAccountAsync(c, ct);
+            }
 			owners[(current.AccountId, current.Id)] = c.ConnectionId;
 			c.QuestTownId = current.TownId;
 			c.QuestTownArea = current.AreaId;
 			c.QuestTownX = current.X;
 			c.QuestTownY = current.Y;
-			await SendStateAsync(c, current, ct);
-			await SendAccountListAsync(c, ct);
+			await Send(c, 0, StoryDigestCn115.Notification, StoryDigestCn115.Snapshot(current.Level), ct);
+			// Send NOTI 342 (CLEAR_QUEST_LIST) before S2638 activates BoostUp on the client; otherwise
+			// FUN_143569bc0 erases Seria's Room's type 3 right-door warp and FUN_14356ba30 skips
+			// re-injecting it because BoostUp blocks FUN_147046280(0x69) (and live boostup.evt sets
+			// [event release guide index] -1 so FUN_140bb3a20 never runs on graduation).
 			Cn115Progression quests = Progression;
 			if (quests != null)
 			{
 				await quests.SendCompletedQuestsAsync(c, current, ct);
 				await quests.SendQuestsAsync(c, current, ct);
 			}
+			await SendStateAsync(c, current, ct);
+			await SendAccountListAsync(c, ct);
 		}
 		await inventory.SendBagsAsync(c, current, ct);
 		await Send(c, 1, 507, saved.Response, ct);
@@ -952,6 +980,10 @@ public sealed class Cn115BoostUpTraining(SqliteBoostUpTrainingStore progress, Sq
 				await Cn115TownQuestRefresh.SendAsync(c, current.Id, current.TownState, options, ct);
 			}
 			await Cn115TownQuestRefresh.RestoreUserStateAsync(c, current.Id, ct);
+			if (BoostUpPass != null)
+			{
+				await BoostUpPass.SendTownAsync(c, current, ct);
+			}
 		}
 	}
 
@@ -1067,7 +1099,9 @@ public sealed class Cn115BoostUpTraining(SqliteBoostUpTrainingStore progress, Sq
 	public bool BindBattle(GameConnectionState c, CharacterRecord character, QuestAdventureState run)
 	{
 		BoostUpTrainingState boostUpTrainingState = State(character);
-		if (Owns(c, character) && (object)boostUpTrainingState != null && CanEnterBattle(character, run.Profile.Id))
+		if (Owns(c, character) && (object)boostUpTrainingState != null &&
+			(CanEnterBattle(character, run.Profile.Id) ||
+			 (run.Profile.IsBoostUpTraining && run.Clear && run.Settled))) // R246 settled replay bind
 		{
 			return battles.TryAdd(run.RunId, boostUpTrainingState);
 		}
@@ -1180,16 +1214,9 @@ public sealed class Cn115BoostUpTraining(SqliteBoostUpTrainingStore progress, Sq
 							goto IL_0120;
 						}
 					}
-					(long Id, string Run) binding = (Id: character.Id, Run: boostUpTrainingState.Run);
-					if (supportApcBindings.TryGetValue(c.ConnectionId, out (long, string) value))
-					{
-						(long, string) tuple = value;
-						(long, string) tuple2 = binding;
-						if (tuple.Item1 == tuple2.Item1 && tuple.Item2 == tuple2.Item2)
-						{
-							return true;
-						}
-					}
+					var binding = (character.Id, boostUpTrainingState.Run, boostUpTrainingState.Step);
+					if (supportApcBindings.TryGetValue(c.ConnectionId, out var previous) && previous == binding)
+						return true;
 					ushort uid = checked((ushort)character.Id);
 					await SendSupportSelectionAsync(c, BoostUpApcCn115.Selection(supportApc.SpecialIndex), ct);
 					await Send(c, 0, 1382, BoostUpApcCn115.Owner(uid), ct);
@@ -1254,7 +1281,7 @@ public sealed class Cn115BoostUpTraining(SqliteBoostUpTrainingStore progress, Sq
 		case 2334:
 			if (c.QuestAdventure == null && BoostUpApcCn115.IsRequest(array) && (object)SupportApc != null)
 			{
-				supportApcBindings.TryRemove(c.ConnectionId, out (long, string) _);
+				supportApcBindings.TryRemove(c.ConnectionId, out _);
 				await Send(c, 1, opcode, BoostUpApcCn115.Accepted(), ct);
 				await EnsureSupportApcAsync(c, character, ct);
 			}

@@ -10,6 +10,9 @@ namespace DNF115CN.Game.Protocol;
 
 public sealed class Cn115EquipmentAwakening(SqliteInventoryStore store, SqliteAccountMaterialStore shared, PvfContentStore equipment, PvfContentStore stackables, Cn115BootstrapOptions options)
 {
+    public PvfEquipment115? Catalog { private get; init; }
+	public Cn110EquipmentBulkPayments? BulkPayments { get; init; }
+	public Cn115Inventory? Inventory { get; init; }
 	public InventoryUseResult Awaken(CharacterRecord character, string key, byte[] identity)
 	{
 		EquipmentAwakeningCn115.Request request = EquipmentAwakeningCn115.Parse(identity);
@@ -18,13 +21,13 @@ public sealed class Cn115EquipmentAwakening(SqliteInventoryStore store, SqliteAc
 		{
 			return inventoryUseResult;
 		}
-		if (request.Action != 0)
+		if (request.Action != 0 && !(request.Action == 1 && BulkPayments != null))
 		{
 			throw new InvalidDataException("Equipment awakening reset/refund is not connected yet");
 		}
 		byte space = request.Space;
 		bool flag = ((space == 0 || space == 3) ? true : false);
-		if (!flag || request.Slot < 0)
+		if (!flag || request.Slot < 0 || (space == 0 && request.Slot < 9))
 		{
 			throw new InvalidDataException("Invalid equipment awakening address");
 		}
@@ -32,11 +35,19 @@ public sealed class Cn115EquipmentAwakening(SqliteInventoryStore store, SqliteAc
 		IReadOnlyList<InventoryItemRecord> source = store.ListWithAccountCommonItems(character.AccountId, character.Id);
 		InventoryItemRecord inventoryItemRecord = source.SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(request.Space, request.Slot)) ?? throw new InvalidDataException("Missing owned awakening equipment");
 		byte b = EquipmentAwakeningCn115.Level(inventoryItemRecord.State);
-		if (BinaryPrimitives.ReadUInt32LittleEndian(inventoryItemRecord.State.AsSpan(2)) != inventoryItemRecord.Item || (object)equipment.FindEquipment(inventoryItemRecord.Item) == null)
+		// Native FUN_144b67620 / sub_144b6ee80 allow journal-only (State[123] & 0x10) and
+		// sort-locked (State[96] != 0) equipment in-place; retain seal, security lock, and expiry guards.
+		if (BinaryPrimitives.ReadUInt32LittleEndian(inventoryItemRecord.State.AsSpan(2)) != inventoryItemRecord.Item
+			|| (object)equipment.FindEquipment(inventoryItemRecord.Item) == null
+			|| inventoryItemRecord.State[13] != 0
+			|| inventoryItemRecord.State[109] != 0
+			|| Cn115ItemExpiration.IsExpired(inventoryItemRecord.State, null, DateTimeOffset.UtcNow, options.LocalPermanentItems))
 		{
-			throw new InvalidDataException("Invalid awakening equipment identity");
+			throw new InvalidDataException("Invalid, locked, sealed or expired awakening equipment");
 		}
-		PvfEquipment115.AwakeningQuote awakeningQuote = PvfEquipment115.Default.Quote(inventoryItemRecord.Item, b, request.MaterialGroup) ?? throw new InvalidDataException("Equipment or material group has no awakening rule");
+		if (request.Action == 1 && BulkPayments is { } refunds)
+            return refunds.ResetAwakening(character, key, identity, request, inventoryItemRecord, source, Catalog);
+        PvfEquipment115.AwakeningQuote awakeningQuote = (Catalog ?? PvfEquipment115.Default).Quote(inventoryItemRecord.Item, b, request.MaterialGroup) ?? throw new InvalidDataException("Equipment or material group has no awakening rule");
 		bool flag2 = b == awakeningQuote.Maximum;
 		if (flag2 ? (!awakeningQuote.Upgrades.Contains(request.ResultItem)) : (request.ResultItem != inventoryItemRecord.Item))
 		{
@@ -46,7 +57,31 @@ public sealed class Cn115EquipmentAwakening(SqliteInventoryStore store, SqliteAc
 		{
 			throw new InvalidDataException("Unsupported awakening outcome rule");
 		}
-		uint num = checked((uint)store.Gold(character.AccountId, character.Id));
+		if (request.Space == 3 && flag2 && Inventory != null)
+		{
+			byte[] state = EquipmentAwakeningCn115.Apply(inventoryItemRecord.State, 0, request.ResultItem, upgrade: true);
+			if (!Inventory.CanPlace(character, inventoryItemRecord with
+			{
+				Item = request.ResultItem,
+				State = state
+			}, inventoryItemRecord.Address))
+			{
+				throw new InvalidDataException("Character cannot wear the awakened equipment");
+			}
+		}
+		if (BulkPayments is { } bulk)
+        {
+            var costs = awakeningQuote.Materials.GroupBy(m => m.Item).ToDictionary(g => g.Key, g => g.Sum(m => (long)m.Count));
+            var payment = bulk.QuoteSelected(character, source, costs, useAlternatives: true);
+            var bag = payment.Bag;
+            byte[] updated = EquipmentAwakeningCn115.Apply(inventoryItemRecord.State,
+                flag2 ? (byte)0 : checked((byte)(b + 1)), request.ResultItem, flag2);
+            return store.EnhanceOnce(character.AccountId, character.Id, key, identity, inventoryItemRecord, updated,
+                bag.Materials, bag.Gold, bag.GoldCost, bag.Shared, EquipmentAwakeningCn115.Success(), request.ResultItem,
+                accountGold: bag.AccountGold, vaultMaterials: payment.Vault, vaultInitialCapacity: bulk.Capacity)
+                ?? throw new InvalidDataException("Awakening equipment or materials changed before commit");
+        }
+        uint num = checked((uint)store.Gold(character.AccountId, character.Id));
 		uint num2 = 0u;
 		List<EquipmentMaterialConsumption> list = new List<EquipmentMaterialConsumption>();
 		List<EquipmentSharedConsumption> list2 = new List<EquipmentSharedConsumption>();
@@ -103,7 +138,7 @@ public sealed class Cn115EquipmentAwakening(SqliteInventoryStore store, SqliteAc
 		}
 		if (num < num2)
 		{
-			throw new InvalidDataException("Insufficient awakening gold");
+			throw Cn115EquipmentGold.Insufficient("Insufficient awakening gold", num2, false);
 		}
 		byte[] replacement = EquipmentAwakeningCn115.Apply(inventoryItemRecord.State, (byte)((!flag2) ? checked((byte)(b + 1)) : 0), request.ResultItem, flag2);
 		return store.EnhanceOnce(character.AccountId, character.Id, key, identity, inventoryItemRecord, replacement, list, num, num2, list2, EquipmentAwakeningCn115.Success(), request.ResultItem) ?? throw new InvalidDataException("Awakening equipment or materials changed before commit");

@@ -12,9 +12,9 @@ namespace DNF115CN.Game.Protocol;
 
 public sealed class Cn115LegacyRaidAdmission(Cn115RaidDirectory raids, IReadOnlyDictionary<int, PvfRaidCatalog> catalogs, PvfSpecialChannelCatalog channels, LegacyRaidRunStore runs, SqliteInventoryStore storage, ICharacterStore characters, PvfContentStore items)
 {
-	public TimeSpan GameUtcOffset { get; init; } = TimeSpan.FromHours(8);
+	public TimeSpan GameUtcOffset { get; set; } = TimeSpan.FromHours(8);
 
-	public TimeSpan ResetClock { get; init; }
+	public TimeSpan ResetClock { get; set; }
 
 	public bool FiendWarSinglePlayerEnabled { get; set; }
 
@@ -22,7 +22,9 @@ public sealed class Cn115LegacyRaidAdmission(Cn115RaidDirectory raids, IReadOnly
 
 	public bool OzmaSinglePlayerEnabled { get; set; }
 
-	public Random Random { get; init; } = System.Random.Shared;
+	public RaidSquadFriendlyOptions SquadFriendly { get; set; } = RaidSquadFriendlyOptions.Official;
+
+	public Random Random { get; set; } = System.Random.Shared;
 
 	public Func<GameConnectionState, bool>? WaitingRoomAllowed { get; set; }
 
@@ -41,6 +43,7 @@ public sealed class Cn115LegacyRaidAdmission(Cn115RaidDirectory raids, IReadOnly
 		Cn115RaidDirectory.Member member = raid.Members.Single((Cn115RaidDirectory.Member m) => m.Character == raid.Leader);
 		RaidRun raidRun = new RaidRun(value, mode, raid.Key, new RaidRun.Member(member.Account, member.Character, 0, member.Connection.ConnectionId), Random.Next(2))
 		{
+			SquadFriendly = SquadFriendly,
 			FiendWarSinglePlayer = (FiendWarSinglePlayerEnabled && value.IsFiendWar && mode == RaidRules.Mode.Normal && raid.Members.Length == 1)
 		};
 		RaidRun raidRun2 = raidRun;
@@ -67,8 +70,25 @@ public sealed class Cn115LegacyRaidAdmission(Cn115RaidDirectory raids, IReadOnly
 		}
 		foreach (Cn115RaidDirectory.Member item2 in raid.Members.OrderBy((Cn115RaidDirectory.Member m) => m.Seat))
 		{
-			if (!(value.IsPrey ? run.AssignPrey(raid.Leader, item2.Character, item2.PreySlot) : run.Assign(raid.Leader, item2.Character, (value.IsFiendWar && item2.Party == 0) ? (from p in Enumerable.Range(1, run.Rules.MaximumParties)
-				select (byte)p).FirstOrDefault((byte p) => run.Members.All((RaidRun.Member member3) => member3.Party != p)) : item2.Party)))
+			byte assignedParty = item2.Party;
+			if (!value.IsPrey && value.IsFiendWar && assignedParty == 0)
+			{
+				if (run.IsSolo)
+				{
+					assignedParty = 1;
+				}
+				else
+				{
+					assignedParty = (from p in Enumerable.Range(1, run.Rules.MaximumParties)
+						select (byte)p).FirstOrDefault((byte p) => run.Members.All((RaidRun.Member member3) => member3.Party != p));
+					if (assignedParty == 0)
+					{
+						assignedParty = (from p in Enumerable.Range(1, run.Rules.MaximumParties)
+							select (byte)p).FirstOrDefault((byte p) => run.Members.Count((RaidRun.Member member3) => member3.Party == p) < 4);
+					}
+				}
+			}
+			if (!(value.IsPrey ? run.AssignPrey(raid.Leader, item2.Character, item2.PreySlot) : run.Assign(raid.Leader, item2.Character, assignedParty)))
 			{
 				throw new InvalidDataException("Legacy formation differs from current PVF");
 			}
@@ -104,10 +124,10 @@ public sealed class Cn115LegacyRaidAdmission(Cn115RaidDirectory raids, IReadOnly
 			Cn115RaidDirectory.Member member = members[num];
 			CharacterRecord characterRecord = characters.Find(member.Account, member.Character) ?? throw new InvalidDataException("Missing legacy raid character");
 			GameConnectionState connection = member.Connection;
-			if (connection != null && !connection.Disconnected.IsCancellationRequested && connection.Session.State == SessionState.CharacterSelected && connection.Session.AccountId == member.Account && connection.Session.SelectedCharacterId == member.Character)
+			if (member.Current && connection != null)
 			{
 				byte[] cn115KeyMaterial = connection.Cn115KeyMaterial;
-				if (cn115KeyMaterial != null && cn115KeyMaterial.Length == 334 && connection.Cn115ServerNo == raid.Server && connection.Cn115ChannelNo == raid.Channel && connection.QuestAdventure == null && !connection.QuestDungeonMenu && (!connection.SceneEntrySent || connection.TutorialReturnSent) && (connection.QuestTownId ?? characterRecord.TownId) == array[0] && ((!connection.QuestTownId.HasValue) ? characterRecord.AreaId : connection.QuestTownArea) == array[1])
+				if (cn115KeyMaterial != null && cn115KeyMaterial.Length == 334 && raids.SameEntry(raid.Server, raid.Channel, connection.Cn115ServerNo, connection.Cn115ChannelNo) && connection.QuestAdventure == null && !connection.QuestDungeonMenu && (!connection.SceneEntrySent || connection.TutorialReturnSent) && (connection.QuestTownId ?? characterRecord.TownId) == array[0] && ((!connection.QuestTownId.HasValue) ? characterRecord.AreaId : connection.QuestTownArea) == array[1])
 				{
 					Func<GameConnectionState, bool>? waitingRoomAllowed = WaitingRoomAllowed;
 					if (waitingRoomAllowed == null || waitingRoomAllowed(connection))

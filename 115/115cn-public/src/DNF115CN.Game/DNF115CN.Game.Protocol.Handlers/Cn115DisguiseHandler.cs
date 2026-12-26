@@ -52,7 +52,11 @@ public sealed class Cn115DisguiseHandler(ushort opcode, ICharacterStore characte
 				{
 					return;
 				}
-				flag = disguises.Activate(c, characterRecord, DisguiseCn115.Parse(Cn115PacketCipher.Transform(cn115KeyMaterial, opcode, frame.Span.Slice(13), encrypt: false)));
+				byte[] identity = Cn115PacketCipher.Transform(cn115KeyMaterial, opcode, frame.Span.Slice(13), encrypt: false);
+                var disguise = Cn110AccountItemRules.ParseDisguise(identity);
+                flag = disguises.Activate(c, characterRecord, disguise) ||
+                    disguises.AccountItems?.ActivateToy(c, characterRecord, disguise, identity,
+                        System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11))) == true;
 			}
 			else
 			{
@@ -71,7 +75,7 @@ public sealed class Cn115DisguiseHandler(ushort opcode, ICharacterStore characte
 				log.Write(ProtocolLogLevel.Warn, "DISGUISE", "No matching committed, unexpired potion use", c.ConnectionId);
 			}
 		}
-		catch (InvalidDataException ex)
+		catch (Exception ex) when (ex is InvalidDataException or ArgumentException or Microsoft.Data.Sqlite.SqliteException or OverflowException)
 		{
 			log.Write(ProtocolLogLevel.Warn, "DISGUISE", ex.Message, c.ConnectionId);
 		}

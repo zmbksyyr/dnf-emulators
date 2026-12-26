@@ -17,17 +17,9 @@ public static class PvfEquipmentRules
 		if (!num.HasValue && !item.Sections.TryGetProperty("[minimum level]", out var value) && jsonElement.HasValue)
 		{
 			JsonElement valueOrDefault = jsonElement.GetValueOrDefault();
-			if (valueOrDefault.GetArrayLength() > 0)
+			if (valueOrDefault.GetArrayLength() > 0 && valueOrDefault[0].ValueKind == JsonValueKind.String)
 			{
-				value = valueOrDefault[0];
-				if (value.ValueKind == JsonValueKind.String)
-				{
-					value = valueOrDefault[0];
-					if (value.GetString().StartsWith("[artifact ", StringComparison.Ordinal))
-					{
-						num = 0;
-					}
-				}
+				num = 0;
 			}
 		}
 		int? durability = Number(First(item.Sections, "[durability]"));
@@ -36,52 +28,48 @@ public static class PvfEquipmentRules
 		{
 			return null;
 		}
-		JsonElement valueOrDefault2 = default;
-		JsonElement valueOrDefault3 = default;
-		int num3;
-		if (jsonElement.HasValue)
-		{
-			valueOrDefault2 = jsonElement.GetValueOrDefault();
-			if (valueOrDefault2.GetArrayLength() >= 1)
-			{
-				value = valueOrDefault2[0];
-				if (value.ValueKind == JsonValueKind.String && jsonElement2.HasValue)
-				{
-					valueOrDefault3 = jsonElement2.GetValueOrDefault();
-					if (valueOrDefault3.GetArrayLength() != 0)
-					{
-						num3 = (valueOrDefault3.EnumerateArray().Any((JsonElement v) => v.ValueKind != JsonValueKind.String) ? 1 : 0);
-						goto IL_017d;
-					}
-				}
-			}
-		}
-		num3 = 1;
-		goto IL_017d;
-		IL_017d:
-		bool flag = (byte)num3 != 0;
-		if (!flag)
-		{
-			bool flag2 = ((!num.HasValue || num.GetValueOrDefault() < 0) ? true : false);
-			flag = flag2;
-		}
-		if (flag || (durability.HasValue && durability.GetValueOrDefault() < 0) || (item.Sections.TryGetProperty("[durability]", out value) && !durability.HasValue))
+		if (!jsonElement.HasValue || jsonElement.Value.GetArrayLength() < 1 || jsonElement.Value[0].ValueKind != JsonValueKind.String)
 		{
 			return null;
 		}
-		return new Rule(valueOrDefault2[0].GetString(), num.Value, (from v in valueOrDefault3.EnumerateArray()
-			select v.GetString()).ToArray(), durability, num2.GetValueOrDefault());
+		string[] jobs;
+		if (jsonElement2.HasValue)
+		{
+			JsonElement valueOrDefault3 = jsonElement2.GetValueOrDefault();
+			if (valueOrDefault3.GetArrayLength() == 0 || valueOrDefault3.EnumerateArray().Any((JsonElement v) => v.ValueKind != JsonValueKind.String))
+			{
+				return null;
+			}
+			jobs = (from v in valueOrDefault3.EnumerateArray()
+				select v.GetString()!).ToArray();
+		}
+		else if (!item.Sections.TryGetProperty("[usable job]", out value))
+		{
+			jobs = ["[all]"];
+		}
+		else
+		{
+			return null;
+		}
+		if (!num.HasValue || num.GetValueOrDefault() < 0 || (durability.HasValue && durability.GetValueOrDefault() < 0) || (item.Sections.TryGetProperty("[durability]", out value) && !durability.HasValue))
+		{
+			return null;
+		}
+		return new Rule(jsonElement.Value[0].GetString()!, num.Value, jobs, durability, num2.GetValueOrDefault());
 		static JsonElement? First(JsonElement sections, string label)
 		{
 			if (sections.ValueKind != JsonValueKind.Object || !sections.TryGetProperty(label, out var groups) || groups.ValueKind != JsonValueKind.Array || groups.GetArrayLength() == 0 || groups.EnumerateArray().Any((JsonElement g) => g.ValueKind != JsonValueKind.Array))
 			{
 				return null;
 			}
-			if (groups.EnumerateArray().Any((JsonElement g) => g.GetRawText() != groups[0].GetRawText()))
+			for (int i = groups.GetArrayLength() - 1; i >= 0; i--)
 			{
-				return null;
+				if (groups[i].GetArrayLength() > 0)
+				{
+					return groups[i];
+				}
 			}
-			return groups[0];
+			return groups[groups.GetArrayLength() - 1];
 		}
 		static int? Number(JsonElement? rows)
 		{

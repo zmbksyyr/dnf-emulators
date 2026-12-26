@@ -19,6 +19,8 @@ public sealed class Cn115CharacterLifeHandler(ushort opcode, ICharacterStore cha
 
 	public ushort OpCode => opcode;
 
+	public Cn115AiDungeonLearningService? DungeonLearning { get; set; }
+
 	public async Task HandleAsync(GameConnectionState c, ReadOnlyMemory<byte> frame, CancellationToken ct)
 	{
 		long account = default;
@@ -78,6 +80,74 @@ public sealed class Cn115CharacterLifeHandler(ushort opcode, ICharacterStore cha
 			}
 			byte[] array = Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false);
 			QuestAdventureState run = c.QuestAdventure;
+			if ((run == null || !run.Loaded || run.Settled || run.Clear || run.DeferredLayerMove || c.WeiyangRecoveryPending) && raids != null && raids.IsDiregieRoom(c.ConnectionId))
+			{
+				if (opcode == 40)
+				{
+					var (dx, dy) = CharacterLifeCn115.Death(array);
+					if (raids.BeginDiregieDeath(c, id, dx, dy))
+					{
+						byte[] deathState = CharacterLifeCn115.State((ushort)id, alive: false, dx, dy);
+						foreach (GameConnectionState peer in raids.GetDiregieRoomPartyConnections(c))
+						{
+							await SendTo(peer, 0, 32, deathState);
+						}
+						log.Write(ProtocolLogLevel.Info, "REVIVE", $"Diregie death character={id} position={dx},{dy}", c.ConnectionId);
+						DungeonLearning?.OnPlayerDied(0, raids.GetDiregieRoomPartyConnections(c).Select(p => p.Session.AccountId.GetValueOrDefault()).Where(a => a > 0));
+						await raids.TryBanishDiregieSalgeiferWipeAsync(c, ct);
+						return;
+					}
+				}
+				else if (opcode == 41)
+				{
+					ushort targetActor = CharacterLifeCn115.Actor(array);
+					if (raids.CanDiregieRevive(c, targetActor, out ushort rx, out ushort ry, out string diregieRunKey, out int deathGen))
+					{
+						if (catalog != null)
+						{
+							Cn115CashShopCatalog.Product? product = catalog.Find(100004u);
+							if (product == null || product.Item != 1 || product.Count != 1 || product.Section != "coin" || product.Cash <= 0 || product.Gold != 0L || product.PointsOnly || product.Restriction != null)
+							{
+								await Reject("single-coin price unavailable");
+								return;
+							}
+							InventoryItemRecord? coinItem = inventory.Items(character).SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(0, 1));
+							var payResult = cash.Revive(account, id, $"diregie-revive:{diregieRunKey}:{targetActor}:{deathGen}", coinItem, product.Commodity, product.Cash, null, null, c.GmUsage?.Prepare(c, revive: true), false);
+							if ((uint)payResult.Status > 1u)
+							{
+								await Reject(payResult.Status.ToString());
+								return;
+							}
+							durableEffectCommitted = true;
+						}
+						if (!raids.CommitDiregieRevive(c, targetActor))
+						{
+							await Reject("diregie revive already consumed");
+							return;
+						}
+						byte[] aliveState = CharacterLifeCn115.State(targetActor, alive: true, rx, ry);
+						foreach (GameConnectionState peer in raids.GetDiregieRoomPartyConnections(c))
+						{
+							await SendTo(peer, 0, 32, aliveState);
+						}
+						await Send(1, 41, CharacterLifeCn115.Success(targetActor));
+						byte[] coinState = new byte[212];
+						BinaryPrimitives.WriteInt16LittleEndian(coinState, 1);
+						BinaryPrimitives.WriteUInt32LittleEndian(coinState.AsSpan(2), 1u);
+						InventoryItemRecord? reviveCoin = inventory.Items(character).SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(0, 1) && i.Item == 1);
+						if (reviveCoin != null)
+						{
+							coinState = reviveCoin.State;
+						}
+						await Send(0, 14, CharacterLifeCn115.CoinUpdate(coinState));
+						await balances.SendAsync(c, account, ct);
+						log.Write(ProtocolLogLevel.Info, "REVIVE", $"Diregie revived actor={targetActor} by={id} position={rx},{ry}", c.ConnectionId);
+						return;
+					}
+				}
+				await Reject("no loaded active dungeon");
+				return;
+			}
 			if (run == null || !run.Loaded || run.Settled || run.Clear || run.DeferredLayerMove || c.WeiyangRecoveryPending)
 			{
 				await Reject("no loaded active dungeon");
@@ -177,6 +247,10 @@ public sealed class Cn115CharacterLifeHandler(ushort opcode, ICharacterStore cha
 				}
 				if (run.Life != life3)
 				{
+					run.Conquest115?.Preparation.RecordDeath(c, run, life3);
+				}
+				if (run.Life != life3)
+				{
 					run.AsrahanPre?.Preparation.RecordDeath(c, run, life3);
 				}
 				if (run.Life != life3)
@@ -190,6 +264,10 @@ public sealed class Cn115CharacterLifeHandler(ushort opcode, ICharacterStore cha
 				if (run.Life != life3)
 				{
 					run.Inflorescence?.Preparation.RecordDeath(c, run, life3);
+				}
+				if (run.Life != life3 && run.MichaelaLobbyId != null)
+				{
+					raids?.RecordMichaelaDeath(c, run);
 				}
 				if (run.Life != life3 && run.Profile.IsWeiyang)
 				{
@@ -207,6 +285,8 @@ public sealed class Cn115CharacterLifeHandler(ushort opcode, ICharacterStore cha
 				}
 				run.Life = life3;
 				run.LifeRequests.Add(item);
+				DungeonLearning?.OnPlayerDied((int)run.Profile.Id, new long[] { account });
+				Cn115QuestAdventure.ObserveSpecialRulesLifeR143(run); // R143 revive observer
 				if (run.Legion != null)
 				{
 					await legions.NotifyLifeAsync(c, run, life3, ct);
@@ -327,35 +407,50 @@ public sealed class Cn115CharacterLifeHandler(ushort opcode, ICharacterStore cha
 																		}
 																		else
 																		{
-																			AsrahanPreBattle asrahanPre = run.AsrahanPre;
-																			if (asrahanPre != null)
+																			Conquest115Battle? conquest115 = run.Conquest115;
+																			if (conquest115 != null)
 																			{
-																				await asrahanPre.Preparation.NotifyLifeAsync(c, run, life3, ct);
+																				await conquest115.Preparation.NotifyLifeAsync(c, run, life3, ct);
 																			}
 																			else
 																			{
-																				RubyCurseBattle rubyCurse = run.RubyCurse;
-																				if (rubyCurse != null)
+																				AsrahanPreBattle asrahanPre = run.AsrahanPre;
+																				if (asrahanPre != null)
 																				{
-																					await rubyCurse.Preparation.NotifyLifeAsync(c, run, life3, ct);
+																					await asrahanPre.Preparation.NotifyLifeAsync(c, run, life3, ct);
 																				}
 																				else
 																				{
-																					WatcherBattle watcher = run.Watcher;
-																					if (watcher != null)
+																					RubyCurseBattle rubyCurse = run.RubyCurse;
+																					if (rubyCurse != null)
 																					{
-																						await watcher.Preparation.NotifyLifeAsync(c, run, life3, ct);
+																						await rubyCurse.Preparation.NotifyLifeAsync(c, run, life3, ct);
 																					}
 																					else
 																					{
-																						InflorescenceBattle inflorescence = run.Inflorescence;
-																						if (inflorescence == null)
+																						WatcherBattle watcher = run.Watcher;
+																						if (watcher != null)
 																						{
-																							await Send(0, 32, CharacterLifeCn115.State((ushort)id, alive: false, life3.X, life3.Y));
+																							await watcher.Preparation.NotifyLifeAsync(c, run, life3, ct);
 																						}
 																						else
 																						{
-																							await inflorescence.Preparation.NotifyLifeAsync(c, run, life3, ct);
+																							InflorescenceBattle inflorescence = run.Inflorescence;
+																							if (inflorescence == null)
+																							{
+																								if (run.MichaelaLobbyId != null && raids != null)
+																								{
+																									await raids.NotifySpecialRaidLifeAsync(c, run, life3, ct);
+																								}
+																								else
+																								{
+																									await Send(0, 32, CharacterLifeCn115.State((ushort)id, alive: false, life3.X, life3.Y));
+																								}
+																							}
+																							else
+																							{
+																								await inflorescence.Preparation.NotifyLifeAsync(c, run, life3, ct);
+																							}
 																						}
 																					}
 																				}
@@ -378,21 +473,32 @@ public sealed class Cn115CharacterLifeHandler(ushort opcode, ICharacterStore cha
 				log.Write(ProtocolLogLevel.Info, "REVIVE", $"Death character={id} dungeon={run.Profile.Id} map={run.CurrentRoom.Map.MapId} generation={life3.Generation} position={life3.X},{life3.Y}", c.ConnectionId);
 				return;
 			}
+			bool freeRevive = (character.IsOdyssey && run.Profile.IsOdyssey) || run.Profile.AutoRevivalDungeon || run.Profile.IsPractice;
+			ushort reviveActor = CharacterLifeCn115.Actor(array);
+			QuestAdventureState targetRun = run;
+			if (reviveActor != id && run.Raid != null)
+			{
+				RaidBattle.Participant? teammate = run.Raid.Members.FirstOrDefault((RaidBattle.Participant m) => m.Character == reviveActor && m.State.Room == run.Room && m.State.Loaded && m.Connection.QuestAdventure == m.State);
+				if (teammate != null)
+				{
+					targetRun = teammate.State;
+				}
+			}
 			DungeonCharacterLife dead;
 			InventoryItemRecord coin;
 			DungeonCharacterLife alive;
 			byte[] body;
 			byte[] response;
 			CashShopResult result;
-			if (CharacterLifeCn115.Actor(array) == id)
+			if (reviveActor == id || (run.Raid != null && targetRun != run))
 			{
-				dead = run.Life;
+				dead = targetRun.Life;
 				if ((object)dead != null && dead.Dead && !run.LifeRequests.Contains(item))
 				{
 					SpecialDungeonCheckpoint specialDungeon = ((run.Legion == null) ? null : (legions ?? throw new InvalidDataException("Legion life service is unavailable")).PrepareRevive(c, run, dead));
 					if (run.Raid != null)
 					{
-						specialDungeon = (raids ?? throw new InvalidDataException("Raid life service is unavailable")).PrepareRevive(c, run, dead);
+						specialDungeon = (raids ?? throw new InvalidDataException("Raid life service is unavailable")).PrepareRevive(c, targetRun, dead);
 					}
 					if (run.TotalWar != null)
 					{
@@ -476,6 +582,11 @@ public sealed class Cn115CharacterLifeHandler(ushort opcode, ICharacterStore cha
 					{
 						specialDungeon = storm2.Preparation.PrepareRevive(c, run, dead);
 					}
+					Conquest115Battle? conquest115_2 = run.Conquest115;
+					if (conquest115_2 != null)
+					{
+						specialDungeon = conquest115_2.Preparation.PrepareRevive(c, run, dead);
+					}
 					AsrahanPreBattle asrahanPre2 = run.AsrahanPre;
 					if (asrahanPre2 != null)
 					{
@@ -496,29 +607,53 @@ public sealed class Cn115CharacterLifeHandler(ushort opcode, ICharacterStore cha
 					{
 						specialDungeon = inflorescence2.Preparation.PrepareRevive(c, run, dead);
 					}
-					bool? flag3 = run.CurrentRoom.CanRebirth ?? mapCanRebirth?.Invoke(run.CurrentRoom.Map.MapId);
-					if (flag3 != true && (flag3 != false || run.Raid == null || !(raids?.UsesPreyBattleCoins(c, run) ?? false)))
+					if (!Cn115QuestAdventure.CanSpecialRuleReviveR143(run, out bool specialRebirthOverride))
+					{
+						await Reject("special dungeon revive limit reached");
+						return;
+					}
+					if (run.MichaelaLobbyId != null && raids != null)
+					{
+						if (!raids.CanMichaelaRevive(c, run, out bool michaelaRebirthOverride))
+						{
+							await Reject("michaela phase coin limit reached");
+							return;
+						}
+						if (michaelaRebirthOverride)
+							specialRebirthOverride = true;
+					}
+					bool? flag3 = targetRun.CurrentRoom.CanRebirth ?? mapCanRebirth?.Invoke(targetRun.CurrentRoom.Map.MapId);
+					if (flag3 == false && specialDungeon != null && run.Meister != null && meister?.AllowsVehicleRebirth(c,run) == true)
+                        flag3 = true;
+                    if (flag3 == false && (specialRebirthOverride || run.Profile.AutoRevivalDungeon))
+                        flag3 = true;
+                    bool verifiedLegionRevive = (run.Legion != null || run.Conquest115 != null) && specialDungeon != null;
+                    if (flag3 != true && !(flag3 == false && verifiedLegionRevive) &&
+                        (flag3 != false || run.Raid == null || !(raids?.UsesPreyBattleCoins(c, run) ?? false)))
 					{
 						await Reject("map forbids rebirth or has no verified rule");
 						return;
 					}
-					Cn115CashShopCatalog.Product product = catalog.Find(100004u);
-					if ((object)product == null || product.Item != 1 || product.Count != 1 || !(product.Section == "coin") || product.Cash <= 0 || product.Gold != 0L || product.PointsOnly || product.Restriction != null)
+					Cn115CashShopCatalog.Product product = freeRevive ? null : catalog.Find(100004u);
+					if (!freeRevive && ((object)product == null || product.Item != 1 || product.Count != 1 || !(product.Section == "coin") || product.Cash <= 0 || product.Gold != 0L || product.PointsOnly || product.Restriction != null))
 					{
 						await Reject("single-coin price unavailable");
 						return;
 					}
-					coin = inventory.Items(character).SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(0, 1));
+					coin = freeRevive ? null : inventory.Items(character).SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(0, 1));
 					alive = dead with
 					{
 						Dead = false
 					};
-					body = CharacterLifeCn115.State((ushort)id, alive: true, dead.X, dead.Y);
-					response = CharacterLifeCn115.Success((ushort)id);
-					result = cash.Revive(account, id, $"revive:{run.RunId}:{dead.Generation}", coin, product.Commodity, product.Cash, run.Profile.IsWeiyang ? run.Checkpoint(closed: false, (QuestAdventureState r) =>
+					body = CharacterLifeCn115.State(reviveActor, alive: true, dead.X, dead.Y);
+					response = CharacterLifeCn115.Success(reviveActor);
+					string reviveReceipt = reviveActor == id
+						? $"revive:{run.RunId}:{dead.Generation}"
+						: $"revive:{run.RunId}:{reviveActor}:{dead.Generation}";
+					result = cash.Revive(account, id, reviveReceipt, coin, product?.Commodity ?? 0u, product?.Cash ?? 0, run.Profile.IsWeiyang ? run.Checkpoint(closed: false, (QuestAdventureState r) =>
 					{
 						r.Life = alive;
-					}) : null, specialDungeon, c.GmUsage?.Prepare(c, revive: true));
+					}) : null, specialDungeon, c.GmUsage?.Prepare(c, revive: true), freeRevive);
 					CashShopStatus status = result.Status;
 					if ((uint)status > 1u)
 					{
@@ -547,7 +682,7 @@ public sealed class Cn115CharacterLifeHandler(ushort opcode, ICharacterStore cha
 						await Reject("revive receipt belongs to a closed run or another death generation");
 						return;
 					}
-					run.Life = alive;
+					targetRun.Life = alive;
 					if (run.Profile.IsWeiyang)
 					{
 						run.Revision++;
@@ -559,6 +694,8 @@ public sealed class Cn115CharacterLifeHandler(ushort opcode, ICharacterStore cha
 			return;
 			IL_2aa3:
 			run.LifeRequests.Add(item);
+			Cn115QuestAdventure.ObserveSpecialRulesLifeR143(run); // R143 revive observer
+			await inventory.SyncGuildCombatBonusIfChangedAsync(c, character, ct);
 			if (run.Legion != null)
 			{
 				await legions.NotifyLifeAsync(c, run, alive, ct);
@@ -679,35 +816,50 @@ public sealed class Cn115CharacterLifeHandler(ushort opcode, ICharacterStore cha
 																	}
 																	else
 																	{
-																		AsrahanPreBattle asrahanPre3 = run.AsrahanPre;
-																		if (asrahanPre3 != null)
+																		Conquest115Battle? conquest115_3 = run.Conquest115;
+																		if (conquest115_3 != null)
 																		{
-																			await asrahanPre3.Preparation.NotifyLifeAsync(c, run, alive, ct);
+																			await conquest115_3.Preparation.NotifyLifeAsync(c, run, alive, ct);
 																		}
 																		else
 																		{
-																			RubyCurseBattle rubyCurse3 = run.RubyCurse;
-																			if (rubyCurse3 != null)
+																			AsrahanPreBattle asrahanPre3 = run.AsrahanPre;
+																			if (asrahanPre3 != null)
 																			{
-																				await rubyCurse3.Preparation.NotifyLifeAsync(c, run, alive, ct);
+																				await asrahanPre3.Preparation.NotifyLifeAsync(c, run, alive, ct);
 																			}
 																			else
 																			{
-																				WatcherBattle watcher3 = run.Watcher;
-																				if (watcher3 != null)
+																				RubyCurseBattle rubyCurse3 = run.RubyCurse;
+																				if (rubyCurse3 != null)
 																				{
-																					await watcher3.Preparation.NotifyLifeAsync(c, run, alive, ct);
+																					await rubyCurse3.Preparation.NotifyLifeAsync(c, run, alive, ct);
 																				}
 																				else
 																				{
-																					InflorescenceBattle inflorescence3 = run.Inflorescence;
-																					if (inflorescence3 == null)
+																					WatcherBattle watcher3 = run.Watcher;
+																					if (watcher3 != null)
 																					{
-																						await Send(0, 32, body);
+																						await watcher3.Preparation.NotifyLifeAsync(c, run, alive, ct);
 																					}
 																					else
 																					{
-																						await inflorescence3.Preparation.NotifyLifeAsync(c, run, alive, ct);
+																						InflorescenceBattle inflorescence3 = run.Inflorescence;
+																						if (inflorescence3 == null)
+																						{
+																							if (run.MichaelaLobbyId != null && raids != null)
+																							{
+																								await raids.NotifySpecialRaidLifeAsync(c, run, alive, ct);
+																							}
+																							else
+																							{
+																								await Send(0, 32, body);
+																							}
+																						}
+																						else
+																						{
+																							await inflorescence3.Preparation.NotifyLifeAsync(c, run, alive, ct);
+																						}
 																					}
 																				}
 																			}
@@ -738,7 +890,7 @@ public sealed class Cn115CharacterLifeHandler(ushort opcode, ICharacterStore cha
 			}
 			await Send(0, 14, CharacterLifeCn115.CoinUpdate(array2));
 			await balances.SendAsync(c, account, ct);
-			log.Write(ProtocolLogLevel.Info, "REVIVE", $"Revived character={id} dungeon={run.Profile.Id} generation={dead.Generation} payment={(((object)coin != null && BinaryPrimitives.ReadUInt32LittleEndian(coin.State.AsSpan(6)) != 0) ? "coin" : "cash")} result={result.Status}", c.ConnectionId);
+			log.Write(ProtocolLogLevel.Info, "REVIVE", $"Revived character={id} dungeon={run.Profile.Id} generation={dead.Generation} payment={(freeRevive ? "free" : ((object)coin != null && BinaryPrimitives.ReadUInt32LittleEndian(coin.State.AsSpan(6)) != 0) ? "coin" : "cash")} result={result.Status}", c.ConnectionId);
 		}
 		catch (Exception ex) when (((Func<bool>)delegate
 		{
@@ -769,6 +921,26 @@ public sealed class Cn115CharacterLifeHandler(ushort opcode, ICharacterStore cha
 		Task Send(byte category, ushort op, byte[] array3)
 		{
 			return c.Sink.SendAsync(GamePacketCn115.Seal(category, op, Cn115PacketCipher.Transform(keys, op, array3, encrypt: true)), "CN115 character life", ct);
+		}
+		async Task SendTo(GameConnectionState peer, byte category, ushort op, byte[] array3)
+		{
+			if (peer == c)
+			{
+				await Send(category, op, array3);
+				return;
+			}
+			if (peer.StreamBroken || peer.Disconnected.IsCancellationRequested || peer.Cn115KeyMaterial is not { Length: 334 } peerKeys)
+			{
+				return;
+			}
+			try
+			{
+				await peer.Sink.SendAsync(GamePacketCn115.Seal(category, op, Cn115PacketCipher.Transform(peerKeys, op, array3, encrypt: true)), "CN115 character life", ct);
+			}
+			catch (Exception ex) when (ex is IOException || (ex is OperationCanceledException && !ct.IsCancellationRequested))
+			{
+				log.Write(ProtocolLogLevel.Warn, "REVIVE", $"Peer N{op} skipped: {ex.Message}", peer.ConnectionId);
+			}
 		}
 	}
 }

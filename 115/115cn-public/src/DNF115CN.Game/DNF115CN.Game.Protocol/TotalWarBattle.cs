@@ -4,9 +4,9 @@ using System.Collections.Generic;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class TotalWarBattle(string runId, long attempt, QuestAdventureProfile profile)
+public sealed partial class TotalWarBattle(string runId, long attempt, QuestAdventureProfile profile)
 {
-	public sealed record Participant(long Account, long Character, byte Seat, GameConnectionState Connection, QuestAdventureState State)
+	public sealed partial record Participant(long Account, long Character, byte Seat, GameConnectionState Connection, QuestAdventureState State)
 	{
 		public bool EntrySent { get; set; }
 

@@ -15,6 +15,7 @@
     <ApplicationDefaultFont>Microsoft YaHei UI, 9.75pt</ApplicationDefaultFont>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
+    <CETCompat>false</CETCompat>
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
@@ -22,6 +23,17 @@
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <InformationalVersion Condition="'$(InformationalVersion)'==''">$(Version)</InformationalVersion>
   </PropertyGroup>
+  <ItemGroup Condition="Exists('$(MSBuildProjectDirectory)\..\..\..\..\src\Expanded\config\bootstrap.json')">
+    <EmbeddedResource Include="..\..\..\..\src\Expanded\config\bootstrap.json" LogicalName="expanded.bootstrap" />
+  </ItemGroup>
+  <!-- 自行发布时显式指定更新源和验签公钥；常规公开版不连接任何更新源。 -->
+  <ItemGroup Condition="'$(UpdateSourceFile)' != '' And '$(UpdateVerifyKey)' != ''">
+    <EmbeddedResource Include="$(UpdateSourceFile)" LogicalName="update.cdn" />
+    <EmbeddedResource Include="$(UpdateVerifyKey)" LogicalName="update.verify" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(ServerUpdateBundle)' != ''">
+    <EmbeddedResource Include="$(ServerUpdateBundle)" LogicalName="expanded.server.zip" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.9" />
     <!-- 和服务端一样钉住新版 SQLite 原生库（旧版有安全公告） -->

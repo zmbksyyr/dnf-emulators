@@ -101,6 +101,9 @@ public static class Cn115IspinsState
 			}
 			num2 = (flag3 ? 1 : 0);
 		}
-		return IspinsStateCn115.Encode(new IspinsStateCn115.State(ushort.MaxValue, selectedSlot, num, num2, flag ? (-1) : run.Phase, 1, stages, operations, 0, 0, checked((ushort)run.Reselections)));
+		// Client FUN_145726c60 reads N2255 offset +0..1 as used dungeon retries and formats
+		// remaining retries as (maxRetries - (short)NativePrefix) / maxRetries.
+		ushort retryCount = (flag ? ushort.MaxValue : checked((ushort)run.Retries));
+		return IspinsStateCn115.Encode(new IspinsStateCn115.State(retryCount, selectedSlot, num, num2, flag ? (-1) : run.Phase, 1, stages, operations, 0, 0, checked((ushort)run.Reselections)));
 	}
 }

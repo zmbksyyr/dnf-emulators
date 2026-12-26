@@ -34,7 +34,7 @@ public sealed class SqliteBlackDiamondStore(SqliteConnectionFactory factory)
 		long num = checked(Math.Max(extension.NowSeconds, Convert.ToInt64(sqliteCommand.ExecuteScalar() ?? ((object)0L))) + extension.Seconds);
 		DateTimeOffset.FromUnixTimeSeconds(num);
 		sqliteCommand.Parameters.AddWithValue("$until", num);
-		sqliteCommand.CommandText = "INSERT INTO account_black_diamond VALUES($a,$until) ON CONFLICT(account_id) DO UPDATE SET until_seconds=$until";
+		sqliteCommand.CommandText = "INSERT INTO account_black_diamond(account_id,until_seconds) VALUES($a,$until) ON CONFLICT(account_id) DO UPDATE SET until_seconds=$until";
 		sqliteCommand.ExecuteNonQuery();
 	}
 

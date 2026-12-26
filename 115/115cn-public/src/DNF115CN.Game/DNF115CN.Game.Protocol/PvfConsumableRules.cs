@@ -13,15 +13,18 @@ public static class PvfConsumableRules
 
 	public sealed record Recovery(bool Percent, int Amount, int Duration, string Target);
 
-	public sealed record StatusRecovery(string Status, int Level, string Target);
+	public sealed record StatusRecovery(string Status, int Level, string Target) { public bool Exceptional { get; init; } }
 
 	public sealed record Rule(uint Item, string Type, int MinimumLevel, uint? StackLimit, int CooldownMilliseconds, int? CooldownGroup, DateTime? ExpirationLocal, string[] Jobs, PackageItem[] Package, Recovery? Hp, Recovery? Mp, string[] UnhandledSections)
 	{
-		public StatusRecovery? Cure { get; init; }
+		public StatusRecovery? Cure { get; set; }
+        public StatusRecovery[] Cures { get; set; } = Array.Empty<StatusRecovery>();
 
-		public Recovery? Sanity { get; init; }
+		public Recovery? Sanity { get; set; }
 
-		public int[] Dungeons { get; init; } = Array.Empty<int>();
+		public int[] Dungeons { get; set; } = Array.Empty<int>();
+        public int[] ExcludedDungeons { get; set; } = Array.Empty<int>();
+        public int[] ExclusiveDungeons { get; set; } = Array.Empty<int>();
 	}
 
 	private static readonly HashSet<string> DescriptiveSections = new HashSet<string>(StringComparer.Ordinal)
@@ -37,7 +40,7 @@ public static class PvfConsumableRules
 		JsonElement sections = source.Sections;
 		PvfStackableInventoryRules.Rule rule = PvfStackableInventoryRules.Read(source);
 		int num = Number(sections, "[minimum level]", 0);
-		int num2 = Number(sections, "[cool time]", 0);
+		int num2 = Cn110ConsumableRestrictions.LastNumber(sections, "[cool time]", 0);
 		if (num < 0 || num2 < 0)
 		{
 			throw new InvalidDataException("Negative item rule");
@@ -70,9 +73,9 @@ public static class PvfConsumableRules
 		}
 		Recovery recovery = ReadRecovery(sections, "[hp recovery]");
 		Recovery recovery2 = ReadRecovery(sections, "[mp recovery]");
-		bool recoveryPrice = rule.Type == "[waste]" && ((object)recovery != null || (object)recovery2 != null) && RecoveryPurchasePrice(source);
+		bool recoveryPrice = Cn110ConsumableSceneRules.SupportsPurchasePrice(rule.Type, source, recovery, recovery2) && RecoveryPurchasePrice(source);
 		bool emptyDungeonLimit = sections.TryGetProperty("[stackable dungeon limit]", out var value3) && Values(sections, "[stackable dungeon limit]").Length == 0;
-		return new Rule(rule.Item, rule.Type, num, rule.StackLimit, num2, sections.TryGetProperty("[cooltime group]", out value3) ? new int?(Number(sections, "[cooltime group]", 0)) : ((int?)null), rule.ExpirationLocal, source2.Select((JsonElement j) => j.GetString()).ToArray(), list.ToArray(), recovery, recovery2, (from p in sections.EnumerateObject()
+		return new Rule(rule.Item, rule.Type, num, rule.StackLimit, num2, sections.TryGetProperty("[cooltime group]", out value3) ? new int?(Cn110ConsumableRestrictions.LastNumber(sections, "[cooltime group]", 0)) : ((int?)null), rule.ExpirationLocal, source2.Select((JsonElement j) => j.GetString()).ToArray(), list.ToArray(), recovery, recovery2, (from p in sections.EnumerateObject()
 			select p.Name).Where((string n) =>
 		{
 			bool flag3 = !DescriptiveSections.Contains(n) && !((n == "[need material]") & recoveryPrice) && !((n == "[stackable dungeon limit]") & emptyDungeonLimit);
@@ -97,12 +100,15 @@ public static class PvfConsumableRules
 				}
 				flag3 = !flag4;
 			}
-			return flag3;
+			return flag3 && !Cn110WeeklyEquipmentExpiry.Supports(source, n) && !(n == "[monthly delete]" && Cn110ConsumableRestrictions.PermanentMonthlyDelete(sections, permanentItems));
 		}).ToArray())
 		{
-			Cure = ReadStatusRecovery(sections),
+			Cure = Cn110CombatPotions.Cures(sections).FirstOrDefault(),
+            Cures = Cn110CombatPotions.Cures(sections),
 			Sanity = ReadRecovery(sections, "[sanity recovery]"),
-			Dungeons = ReadDungeons(sections)
+			Dungeons = ReadDungeons(sections),
+            ExcludedDungeons = Cn110ConsumableRestrictions.DungeonList(sections, Cn110ConsumableRestrictions.ExcludedTag, false),
+            ExclusiveDungeons = Cn110ConsumableRestrictions.DungeonList(sections, Cn110ConsumableRestrictions.ExclusiveTag, true)
 		};
 	}
 

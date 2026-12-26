@@ -46,19 +46,19 @@ public sealed class Cn115StormPreparation(Cn115PartyDirectory parties, StormRunS
 
 	private readonly HashSet<(string Run, long Connection)> pendingQuests = new HashSet<(string, long)>();
 
-	public TimeProvider Clock { get; init; } = TimeProvider.System;
+	public TimeProvider Clock { get; set; } = TimeProvider.System;
 
-	public SemaphoreSlim? OperationGate { get; init; }
+	public SemaphoreSlim? OperationGate { get; set; }
 
-	public Func<Cn115PartyDirectory.Snapshot, CancellationToken, Task>? PublishParty { get; init; }
+	public Func<Cn115PartyDirectory.Snapshot, CancellationToken, Task>? PublishParty { get; set; }
 
-	public Cn115ContentRewards? Rewards { get; init; }
+	public Cn115ContentRewards? Rewards { get; set; }
 
 	public Cn115StormAwards? Awards { get; private set; }
 
-	public Func<QuestAdventureProfile, byte[], byte[][]>? RollGround { get; init; }
+	public Func<QuestAdventureProfile, byte[], byte[][]>? RollGround { get; set; }
 
-	public Random GroundRandom { get; init; } = Random.Shared;
+	public Random GroundRandom { get; set; } = Random.Shared;
 
 	public async Task<bool> GmMoveRoomAsync(GameConnectionState c, GmRoomTarget target, CancellationToken ct)
 	{
@@ -157,18 +157,18 @@ public sealed class Cn115StormPreparation(Cn115PartyDirectory parties, StormRunS
 						{
 							if ((object)savedSpecialDungeon != null)
 							{
-								StormRun? stormRun = runs.Find(Owner(c), savedSpecialDungeon.RunId, Clock.GetUtcNow());
+								StormRun stormRun = runs.Find(Owner(c), savedSpecialDungeon.RunId, Clock.GetUtcNow());
 								if (stormRun == null || stormRun.State != StormRun.RunState.Ready)
 								{
-									goto IL_05d0;
+									goto IL_0936;
 								}
 							}
 							await Enter(c, value.Dungeon, frame, ct);
 							return true;
 						}
 					}
-					goto IL_05d0;
-					IL_1787:
+					goto IL_0936;
+					IL_05f2:
 					byte[] array;
 					StormRun run;
 					QuestAdventureState state;
@@ -176,46 +176,29 @@ public sealed class Cn115StormPreparation(Cn115PartyDirectory parties, StormRunS
 					{
 						await Move(c, run, state, frame, array, ct);
 					}
-					goto end_IL_04ae;
-					IL_10ce:
-					SpecialDungeonOwner owner;
-					string id;
-					if (!Awards.Claim(owner, id, Clock.GetUtcNow()))
-					{
-						return true;
-					}
-					run = OwnedRun(c, id);
-					await inventory.SendBagsAsync(c, characters.Find(owner.Account, owner.Character), ct);
-					StormBattle battle;
-					foreach (StormBattle.Participant item in battle.Members.Where((StormBattle.Participant m) => m.State.Settled && run.Owns(m.Account, m.Character, m.Connection.ConnectionId)))
-					{
-						await Send(item.Connection, 1, 71, Awards.Selection(run), ct);
-					}
-					goto IL_151c;
-					IL_0720:
+					goto end_IL_04cf;
+					IL_092f:
 					return true;
-					IL_151c:
-					return true;
-					IL_05d0:
+					IL_0936:
 					if (savedSpecialDungeon?.Content != "storm")
 					{
 						return true;
 					}
-					id = savedSpecialDungeon.RunId;
+					string id = savedSpecialDungeon.RunId;
 					await AdvanceAsync(id, ct);
 					run = OwnedRun(c, id);
-					owner = Owner(c);
+					SpecialDungeonOwner owner = Owner(c);
 					state = c.QuestAdventure;
 					if (state == null)
 					{
-						goto IL_0720;
+						goto IL_0928;
 					}
-					battle = state.Storm;
+					StormBattle battle = state.Storm;
 					if (battle == null || battle.RunId != id || battle.Attempt != run.Attempt)
 					{
-						goto IL_0720;
+						goto IL_0928;
 					}
-					StormBattle.Participant p = battle.Members.SingleOrDefault((StormBattle.Participant participant) => participant.Connection == c && participant.State == state);
+					StormBattle.Participant p = battle.Members.SingleOrDefault((StormBattle.Participant participant2) => participant2.Connection == c && participant2.State == state);
 					if ((object)p == null || !p.EntrySent || !p.RoomSent)
 					{
 						return true;
@@ -223,9 +206,7 @@ public sealed class Cn115StormPreparation(Cn115PartyDirectory parties, StormRunS
 					flag = opcode == 42 && frame.Length == 13 && owner.Character == run.Leader;
 					if (flag)
 					{
-						StormRun.RunState state2 = run.State;
-						bool flag3 = (uint)(state2 - 1) <= 1u;
-						flag = flag3;
+						flag = (uint)(run.State - 1) <= 1u;
 					}
 					if (flag)
 					{
@@ -277,8 +258,7 @@ public sealed class Cn115StormPreparation(Cn115PartyDirectory parties, StormRunS
 					if (flag)
 					{
 						StormRun.RunState state2 = run.State;
-						bool flag3 = ((state2 == StormRun.RunState.Fighting || state2 == StormRun.RunState.Succeeded) ? true : false);
-						flag = flag3;
+						flag = ((state2 == StormRun.RunState.Fighting || state2 == StormRun.RunState.Succeeded) ? true : false);
 					}
 					if (flag)
 					{
@@ -291,13 +271,13 @@ public sealed class Cn115StormPreparation(Cn115PartyDirectory parties, StormRunS
 						return true;
 					}
 					ushort num = opcode;
-					if ((num == 46 || (uint)(num - 69) <= 3u || num == 1426) ? true : false)
+					if (((num == 46 || (uint)(num - 69) <= 3u || num == 1426) ? 1 : 0) != 0)
 					{
 						if (run.State != StormRun.RunState.Succeeded || !run.CardsFrozen || !p.ClearSent)
 						{
 							return true;
 						}
-						if (opcode == 46 && array.Length == 64)
+						if (opcode == 46 && Cn110SettlementRequest.HasSupportedBodyLength(array.Length))
 						{
 							await adventure.CardsStormAsync(p, Awards.View(run, owner.Character, Convert.FromHexString(battle.Profile.RewardsHex)), ct);
 							p.RewardSent = true;
@@ -311,8 +291,7 @@ public sealed class Cn115StormPreparation(Cn115PartyDirectory parties, StormRunS
 						if (flag)
 						{
 							num = opcode;
-							bool flag3 = (((uint)(num - 69) <= 2u || num == 1426) ? true : false);
-							flag = flag3;
+							flag = (((uint)(num - 69) <= 2u || num == 1426) ? true : false);
 						}
 						if (flag)
 						{
@@ -325,38 +304,46 @@ public sealed class Cn115StormPreparation(Cn115PartyDirectory parties, StormRunS
 						else if (opcode == 70 && array.Length == 0)
 						{
 							await Send(c, 1, 70, Awards.Layout(run), ct);
+							await adventure.SendSettlementCardsClosed261Async(c, battle.Profile.Id, ct);
 						}
 						else
 						{
 							if (opcode == 71)
 							{
 								byte? b = DungeonCardSelectionCn115.FreeRequest(array);
-								if (b.HasValue)
+								if (b.HasValue && b.GetValueOrDefault() == p.Seat)
 								{
-									byte valueOrDefault2 = b.GetValueOrDefault();
-									if (valueOrDefault2 == p.Seat)
-									{
-										goto IL_10ce;
-									}
+									goto IL_06a7;
 								}
 							}
 							if (opcode == 1426 && array.Length == 0)
 							{
-								goto IL_10ce;
+								goto IL_06a7;
 							}
-							if (opcode == 72 && array.Length == 16 && array[0] == 1 && array[1] <= 2 && array[2] == 1 && ((ReadOnlySpan<byte>)array.AsSpan(3)).IndexOfAnyExcept((byte)0) < 0)
+							if (opcode == 72 && array.Length == 16 && array[0] == 1 && array[1] <= 2 && array[2] <= 1 && ((ReadOnlySpan<byte>)array.AsSpan(3)).IndexOfAnyExcept((byte)0) < 0)
 							{
 								if (!Awards.Claim(owner, id, Clock.GetUtcNow()))
 								{
 									return true;
 								}
+								StormBattle.Participant[] fanout = ((owner.Character == run.Leader) ? battle.Members.Where((StormBattle.Participant m) => m != p && m.Connection.QuestAdventure == m.State && (m.RewardSent || !run.Variant.ResultBoard) && !m.Connection.Disconnected.IsCancellationRequested && m.Connection.Session.AccountId == m.Account && m.Connection.Session.SelectedCharacterId == m.Character && Awards.Claim(new SpecialDungeonOwner(m.Account, m.Character), id, Clock.GetUtcNow())).ToArray() : Array.Empty<StormBattle.Participant>());
 								string text2 = $"exit:{owner.Character}";
 								SaveReturn(run, owner.Character);
+								StormBattle.Participant[] array2 = fanout;
+								foreach (StormBattle.Participant participant in array2)
+								{
+									SaveReturn(run, participant.Character);
+								}
 								if ((object)runs.Execute(owner, id, text2, Encoding.UTF8.GetBytes(text2), Clock.GetUtcNow(), (StormRun next) =>
 								{
 									if (!next.Exit(owner.Character))
 									{
 										throw new InvalidDataException("Storm result exit changed");
+									}
+									StormBattle.Participant[] array4 = fanout;
+									foreach (StormBattle.Participant participant2 in array4)
+									{
+										next.Exit(participant2.Character);
 									}
 									return new StormRunStore.Transition(new byte[1] { 1 }, Array.Empty<SpecialDungeonEconomy>());
 								}) == null)
@@ -365,17 +352,29 @@ public sealed class Cn115StormPreparation(Cn115PartyDirectory parties, StormRunS
 								}
 								p.ExitOption = array[1];
 								await inventory.SendBagsAsync(c, characters.Find(owner.Account, owner.Character), ct);
+								StormBattle.Participant[] array3 = fanout;
+								foreach (StormBattle.Participant item in array3)
+								{
+									item.ExitOption = array[1];
+									try
+									{
+										await inventory.SendBagsAsync(item.Connection, characters.Find(item.Account, item.Character), ct);
+									}
+									catch (Exception ex) when (ex is IOException || (ex is OperationCanceledException && !ct.IsCancellationRequested))
+									{
+										Warn(ex, item.Connection);
+									}
+								}
 								await AdvanceAsync(id, ct);
 							}
 						}
-						goto IL_151c;
+						goto IL_092f;
 					}
 					flag = opcode == 43 && array.Length == 24;
 					if (flag)
 					{
-						StormRun.RunState state2 = run.State;
-						bool flag3 = ((state2 == StormRun.RunState.Fighting || state2 == StormRun.RunState.Succeeded) ? true : false);
-						flag = flag3;
+						StormRun.RunState state3 = run.State;
+						flag = ((state3 == StormRun.RunState.Fighting || state3 == StormRun.RunState.Succeeded) ? true : false);
 					}
 					if (flag)
 					{
@@ -388,19 +387,45 @@ public sealed class Cn115StormPreparation(Cn115PartyDirectory parties, StormRunS
 					}
 					if (opcode != 39)
 					{
-						goto IL_1787;
+						goto IL_05f2;
 					}
-					int num2 = array.Length;
-					if (num2 < 88 || num2 > 512 || array.Length % 8 != 0)
+					int num4 = array.Length;
+					if (num4 < 88 || num4 > 512 || array.Length % 8 != 0)
 					{
-						goto IL_1787;
+						goto IL_05f2;
 					}
 					await MonsterDied(c, run, state, BinaryPrimitives.ReadUInt16LittleEndian(array), ct);
-					end_IL_04ae:;
+					goto end_IL_04cf;
+					IL_0928:
+					return true;
+					IL_06a7:
+					if (!Awards.Claim(owner, id, Clock.GetUtcNow()))
+					{
+						return true;
+					}
+					run = OwnedRun(c, id);
+					await inventory.SendBagsAsync(c, characters.Find(owner.Account, owner.Character), ct);
+					foreach (StormBattle.Participant item in battle.Members.Where((StormBattle.Participant m) => m.State.Settled && run.Owns(m.Account, m.Character, m.Connection.ConnectionId)))
+					{
+						try
+						{
+							await Send(item.Connection, 1, 71, Awards.Selection(run), ct);
+						}
+						catch (IOException e)
+						{
+							Warn(e, item.Connection);
+						}
+						catch (OperationCanceledException ex2) when (Cn110StormCardSelectionR84.IsDisconnectedRecipient(ex2, item.Connection, ct))
+						{
+							Warn(ex2, item.Connection);
+						}
+					}
+					goto IL_092f;
+					end_IL_04cf:;
 				}
-				catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? true : false)
+				catch (Exception ex3) when (((ex3 is InvalidDataException || ex3 is ArgumentException || ex3 is OverflowException) ? 1 : 0) != 0)
 				{
-					log.Write(ProtocolLogLevel.Warn, "STORM", $"C{opcode} rejected: {ex.Message}", c.ConnectionId);
+					log.Write(ProtocolLogLevel.Warn, "STORM", $"C{opcode} rejected: {ex3.Message}", c.ConnectionId);
 				}
 				return true;
 			}
@@ -450,11 +475,19 @@ public sealed class Cn115StormPreparation(Cn115PartyDirectory parties, StormRunS
 				{
 					next.AddGroundDrops(room, layer, slot, drops);
 				}
-				SpecialDungeonEconomy[] economy = (from keyValuePair in adventure.StormKillExperience(battle, next, record)
-					select new SpecialDungeonEconomy(keyValuePair.Key, checked((uint)storage.Gold(keyValuePair.Key.Account, keyValuePair.Key.Character)), 0u, 0u, Array.Empty<EquipmentMaterialConsumption>(), Array.Empty<EquipmentSharedConsumption>(), Array.Empty<CashShopDelivery>(), Array.Empty<InventoryStackUpdate>(), Array.Empty<SpecialDungeonUsage>())
-					{
-						Experience = keyValuePair.Value
-					}).ToArray();
+				SpecialDungeonEconomy[] economy = adventure.StormKillExperience(battle, next, record).Select((KeyValuePair<SpecialDungeonOwner, SpecialDungeonExperience> keyValuePair) =>
+				{
+					KeyValuePair<SpecialDungeonOwner, SpecialDungeonExperience> keyValuePair2 = keyValuePair;
+					SpecialDungeonOwner key2 = keyValuePair2.Key;
+					SqliteInventoryStore sqliteInventoryStore = storage;
+					keyValuePair2 = keyValuePair;
+					long account = keyValuePair2.Key.Account;
+					keyValuePair2 = keyValuePair;
+					SpecialDungeonEconomy specialDungeonEconomy = new SpecialDungeonEconomy(key2, checked((uint)sqliteInventoryStore.Gold(account, keyValuePair2.Key.Character)), 0u, 0u, Array.Empty<EquipmentMaterialConsumption>(), Array.Empty<EquipmentSharedConsumption>(), Array.Empty<CashShopDelivery>(), Array.Empty<InventoryStackUpdate>(), Array.Empty<SpecialDungeonUsage>());
+					keyValuePair2 = keyValuePair;
+					specialDungeonEconomy.Experience = keyValuePair2.Value;
+					return specialDungeonEconomy;
+				}).ToArray();
 				return new StormRunStore.Transition(new byte[1] { 1 }, economy)
 				{
 					Quests = adventure.StormQuestPlan(battle, next, record, battle.RunId + ":" + key)
@@ -480,6 +513,10 @@ public sealed class Cn115StormPreparation(Cn115PartyDirectory parties, StormRunS
 			catch (IOException e)
 			{
 				Warn(e, p.Connection);
+			}
+			catch (OperationCanceledException ex) when (Cn110PartyDeathFanoutR66.IsDisconnectedRecipient(ex, p.Connection, ct))
+			{
+				Warn(ex, p.Connection);
 			}
 		}
 		await AdvanceAsync(battle.RunId, ct);
@@ -516,30 +553,30 @@ public sealed class Cn115StormPreparation(Cn115PartyDirectory parties, StormRunS
 		switch (num)
 		{
 		case -1:
-			if (num2 != 0)
+			if (num2 == 0)
 			{
-				goto default;
+				b = 0;
+				break;
 			}
-			b = 0;
-			break;
+			goto default;
 		case 1:
-			if (num2 != 0)
+			if (num2 == 0)
 			{
-				goto default;
+				b = 1;
+				break;
 			}
-			b = (byte)1;
-			break;
+			goto default;
 		case 0:
 			if (num2 != -1)
 			{
-				if (num2 != 1)
+				if (num2 == 1)
 				{
-					goto default;
+					b = 3;
+					break;
 				}
-				b = (byte)3;
-				break;
+				goto default;
 			}
-			b = (byte)2;
+			b = 2;
 			break;
 		default:
 			b = null;
@@ -612,6 +649,10 @@ public sealed class Cn115StormPreparation(Cn115PartyDirectory parties, StormRunS
 		SpecialDungeonOwner owner = Owner(c);
 		DateTimeOffset now = Clock.GetUtcNow();
 		Cn115PartyDirectory.Snapshot snapshot = parties.Find(c);
+		if (Cn115PartyDirectory.IsCompanionOnlyParty(snapshot))
+		{
+			snapshot = null;
+		}
 		if ((object)snapshot != null && (snapshot.Options.Mode != 0 || snapshot.Leader != owner.Character || snapshot.Closing))
 		{
 			throw new InvalidDataException("Storm requires the ordinary party leader");
@@ -624,7 +665,7 @@ public sealed class Cn115StormPreparation(Cn115PartyDirectory parties, StormRunS
 		StormRun stormRun;
 		if ((object)savedSpecialDungeon == null)
 		{
-			if (snapshot?.RunId != null)
+			if ((object)snapshot != null && snapshot.RunId != null)
 			{
 				throw new InvalidDataException("Party belongs to another run");
 			}
@@ -688,8 +729,7 @@ public sealed class Cn115StormPreparation(Cn115PartyDirectory parties, StormRunS
 	private static Task Send(GameConnectionState c, byte category, ushort opcode, byte[] body, CancellationToken ct)
 	{
 		int num = opcode % 14;
-		bool flag = (((uint)(num - 2) <= 2u || num == 9 || num == 12) ? true : false);
-		int num2 = (flag ? 16 : 8);
+		int num2 = (((uint)(num - 2) <= 2u || num == 9 || num == 12) ? 16 : 8);
 		byte[] array = new byte[(body.Length + num2 - 1) / num2 * num2];
 		body.CopyTo(array, 0);
 		return c.Sink.SendAsync(GamePacketCn115.Seal(category, opcode, Cn115PacketCipher.Transform(c.Cn115KeyMaterial, opcode, array, encrypt: true)), "CN115 Storm", ct);
@@ -777,6 +817,10 @@ public sealed class Cn115StormPreparation(Cn115PartyDirectory parties, StormRunS
 				{
 					log.Write(ProtocolLogLevel.Warn, "STORM", "Committed life retained: " + ex.Message, recipient.Connection.ConnectionId);
 				}
+				catch (OperationCanceledException ex2) when (Cn110PartyLifeProjectionR70.IsDisconnectedRecipient(ex2, recipient.Connection, ct))
+				{
+					log.Write(ProtocolLogLevel.Warn, "STORM", "Committed life retained: " + ex2.Message, recipient.Connection.ConnectionId);
+				}
 			}
 		}
 	}
@@ -834,10 +878,16 @@ public sealed class Cn115StormPreparation(Cn115PartyDirectory parties, StormRunS
 		StartTimer();
 	}
 
-	public async Task ReconcileAsync(GameConnectionState c, CancellationToken ct)
+	public Task ReconcileAsync(GameConnectionState c, CancellationToken ct)
+	{
+		return ReconcileAsync(c, ct, null);
+	}
+
+	public async Task ReconcileAsync(GameConnectionState c, CancellationToken ct, ActiveSpecialDungeonLookup? activeRuns)
 	{
 		string[] array = active.Keys.ToArray();
-		foreach (string id in array)
+		string[] array2 = array;
+		foreach (string id in array2)
 		{
 			await AdvanceAsync(id, ct);
 		}
@@ -866,7 +916,7 @@ public sealed class Cn115StormPreparation(Cn115PartyDirectory parties, StormRunS
 		{
 			await Entrance(c, ct);
 		}
-		SavedSpecialDungeon saved = counters.Find(account, actor);
+		ActiveSpecialDungeon saved = counters.FindActive(account, actor, activeRuns);
 		if (saved?.Content != "storm")
 		{
 			return;
@@ -990,6 +1040,10 @@ public sealed class Cn115StormPreparation(Cn115PartyDirectory parties, StormRunS
 				{
 					Warn(e, p.Connection);
 				}
+				catch (OperationCanceledException ex) when (Cn110PartyExitRecoveryR78.IsDisconnectedRecipient(ex, p.Connection, ct))
+				{
+					Warn(ex, p.Connection);
+				}
 			}
 		}
 		if (run.State == StormRun.RunState.Suspended && battle != null)
@@ -1000,7 +1054,7 @@ public sealed class Cn115StormPreparation(Cn115PartyDirectory parties, StormRunS
 			}
 		}
 		StormRun.RunState state = run.State;
-		if ((state == StormRun.RunState.Fighting || state == StormRun.RunState.Succeeded) ? true : false)
+		if (((state == StormRun.RunState.Fighting || state == StormRun.RunState.Succeeded) ? 1 : 0) != 0)
 		{
 			Cn115PartyDirectory.Member[] online = Online(run);
 			if (online.Length != 0)
@@ -1060,6 +1114,10 @@ public sealed class Cn115StormPreparation(Cn115PartyDirectory parties, StormRunS
 					{
 						Warn(e2, p2.Connection);
 					}
+					catch (OperationCanceledException ex2) when (Cn110PartyEntryProjectionR71.IsDisconnectedRecipient(ex2, p2.Connection, ct))
+					{
+						Warn(ex2, p2.Connection);
+					}
 				}
 				if (battle.Members.Count == online.Length && online.Length == Enumerable.Count(run.Members, (StormRun.Member m) => !m.Expired && !run.Exited.Contains(m.Character)) && battle.Members.All((StormBattle.Participant participant) => participant.EntrySent && participant.RoomSent && participant.LoadingRequested))
 				{
@@ -1074,6 +1132,11 @@ public sealed class Cn115StormPreparation(Cn115PartyDirectory parties, StormRunS
 						{
 							p2.State.Loaded = false;
 							Warn(e3, p2.Connection);
+						}
+						catch (OperationCanceledException ex3) when (Cn110PartyLoadRecoveryR76.IsDisconnectedRecipient(ex3, p2.Connection, ct))
+						{
+							p2.State.Loaded = false;
+							Warn(ex3, p2.Connection);
 						}
 					}
 				}
@@ -1095,6 +1158,10 @@ public sealed class Cn115StormPreparation(Cn115PartyDirectory parties, StormRunS
 					{
 						Warn(e4, p2.Connection);
 					}
+					catch (OperationCanceledException ex4) when (Cn110PartyProjectionIsolationR62.IsRecipientDisconnect(ex4, p2.Connection, ct))
+					{
+						Warn(ex4, p2.Connection);
+					}
 				}
 			}
 		}
@@ -1114,6 +1181,10 @@ public sealed class Cn115StormPreparation(Cn115PartyDirectory parties, StormRunS
 				catch (IOException e5)
 				{
 					Warn(e5, p3.Connection);
+				}
+				catch (OperationCanceledException ex5) when (Cn110PartyProjectionIsolationR62.IsRecipientDisconnect(ex5, p3.Connection, ct))
+				{
+					Warn(ex5, p3.Connection);
 				}
 			}
 		}
@@ -1153,7 +1224,6 @@ public sealed class Cn115StormPreparation(Cn115PartyDirectory parties, StormRunS
 	private async Task TickLoop()
 	{
 		using PeriodicTimer timer = new PeriodicTimer(TimeSpan.FromSeconds(1L), Clock);
-		_ = 2;
 		try
 		{
 			while (await timer.WaitForNextTickAsync(stopping.Token))
@@ -1162,17 +1232,22 @@ public sealed class Cn115StormPreparation(Cn115PartyDirectory parties, StormRunS
 				try
 				{
 					string[] array = active.Keys.ToArray();
-					foreach (string id in array)
+					string[] array2 = array;
+					foreach (string id in array2)
 					{
 						try
 						{
 							await AdvanceAsync(id, stopping.Token);
 						}
-						catch (Exception ex) when (!(ex is OperationCanceledException))
+						catch (Exception ex) when (!(ex is OperationCanceledException && stopping.IsCancellationRequested))
 						{
 							log.Write(ProtocolLogLevel.Warn, "STORM", "Timer retained " + id + ": " + ex.Message, 0L);
 						}
 					}
+				}
+				catch (Exception ex) when (!(ex is OperationCanceledException && stopping.IsCancellationRequested))
+				{
+					log.Write(ProtocolLogLevel.Error, "STORM", "Timer tick failed: " + ex.Message, 0L);
 				}
 				finally
 				{
@@ -1183,14 +1258,23 @@ public sealed class Cn115StormPreparation(Cn115PartyDirectory parties, StormRunS
 		catch (OperationCanceledException) when (stopping.IsCancellationRequested)
 		{
 		}
+		catch (Exception ex)
+		{
+			log.Write(ProtocolLogLevel.Error, "STORM", "Timer loop terminated unexpectedly: " + ex.Message, 0L);
+		}
+		finally
+		{
+			timerLoop = null;
+		}
 	}
 
 	public async ValueTask DisposeAsync()
 	{
 		await stopping.CancelAsync();
-		if (timerLoop != null)
+		Task? loop = timerLoop;
+		if (loop != null)
 		{
-			await timerLoop;
+			await loop;
 		}
 		stopping.Dispose();
 	}
@@ -1311,6 +1395,7 @@ public sealed class Cn115StormPreparation(Cn115PartyDirectory parties, StormRunS
 			return;
 		}
 		await adventure.SendTotalWarPickup(c, specialDungeonCommitResult.Response, ct);
+		await inventory.AfterGroundPickupAsync(c, player, groundPickup, ct);
 		await inventory.SendBagsAsync(c, player, ct);
 		pendingQuests.Add((run.Id.ToString("N"), c.ConnectionId));
 		await PublishQuests(run, ct);
@@ -1341,6 +1426,10 @@ public sealed class Cn115StormPreparation(Cn115PartyDirectory parties, StormRunS
 				catch (IOException ex)
 				{
 					log.Write(ProtocolLogLevel.Warn, "STORM", "Quest projection retained: " + ex.Message, c.ConnectionId);
+				}
+				catch (OperationCanceledException ex2) when (Cn110PartyQuestProjectionR68.IsDisconnectedRecipient(ex2, c, ct))
+				{
+					log.Write(ProtocolLogLevel.Warn, "STORM", "Quest projection retained: " + ex2.Message, c.ConnectionId);
 				}
 			}
 		}

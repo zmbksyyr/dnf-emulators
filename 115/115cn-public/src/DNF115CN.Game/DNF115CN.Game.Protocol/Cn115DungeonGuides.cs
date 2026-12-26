@@ -19,7 +19,7 @@ public sealed class Cn115DungeonGuides(SqliteDungeonGuideStore store, IProtocolL
 
 	public ushort OpCode => 1774;
 
-	public Cn115CharacterOptions? CharacterOptions { get; init; }
+	public Cn115CharacterOptions? CharacterOptions { get; set; }
 
 	public byte OculusImage(long account, long character)
 	{

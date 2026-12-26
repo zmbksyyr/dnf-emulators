@@ -8,6 +8,13 @@ public static class BlackDiamondCn115
 {
 	public const byte PremiumType = 56;
 
+	public static void WriteRosterFlag(Span<byte> tail, bool active)
+	{
+		if (tail.Length != 93)
+			throw new ArgumentException("Invalid CN115 roster tail", nameof(tail));
+		tail[23] = active ? (byte)1 : (byte)0;
+	}
+
 	public static byte[][] SelectionPrivileges(long remainingSeconds)
 	{
 		if (remainingSeconds <= 0)

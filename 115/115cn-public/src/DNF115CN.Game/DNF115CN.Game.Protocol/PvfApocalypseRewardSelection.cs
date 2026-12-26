@@ -14,7 +14,7 @@ public static class PvfApocalypseRewardSelection
 		if (!(rule.Name != "Apocalypse") && !(run.Content != rule.Name) && !(run.RulesHash != rule.RulesHash) && rule.LateRules != null)
 		{
 			LegionRun.ApocalypseProgress apocalypse = run.Apocalypse;
-			if ((object)apocalypse != null && apocalypse.Choice <= 2 && apocalypse.Role == 1)
+			if ((object)apocalypse != null && (apocalypse.Choice is <= 2 or 4) && run.HasValidApocalypseRoles())
 			{
 				num = ((!run.IsTerminalStage) ? 1 : 0);
 				goto IL_0090;
@@ -42,7 +42,13 @@ public static class PvfApocalypseRewardSelection
 		}
 		PvfLateLegionCatalog.Operation operation = rule.LateRules.ApocalypseSelectedOperation(run.Apocalypse.Choice);
 		List<Cn115ContentRewards.Request> result = new List<Cn115ContentRewards.Request>();
-		foreach (IGrouping<string, PvfLegionCatalog.Reward> item in from r in disconnected ? rule.DisconnectRewards : rule.Rewards[(run.Capture().Participants.Length == 1) ? "solo" : "party"]
+		string rewardBucket = (run.LocalMatch || run.Capture().Participants.Length == 1) ? "solo" : "party";
+		IEnumerable<PvfLegionCatalog.Reward> rewardPool = disconnected
+			? rule.DisconnectRewards
+			: (rule.Rewards.TryGetValue(rewardBucket, out var primaryPool) && primaryPool.Any(r => r.Difficulty == run.Difficulty && r.Kind == "basic")
+				? primaryPool
+				: rule.Rewards["solo"]);
+		foreach (IGrouping<string, PvfLegionCatalog.Reward> item in from r in rewardPool
 			where r.Difficulty == run.Difficulty && r.Kind == "basic"
 			group r by r.Kind)
 		{

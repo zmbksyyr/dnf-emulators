@@ -16,20 +16,28 @@ public sealed class ServerLog : IProtocolLog, IDisposable
 
 	private readonly int _dumpMaxBytes;
 
+	private readonly bool _logPackets;
+
 	private StreamWriter? _main;
 
 	private StreamWriter? _packets;
 
 	private string _day = string.Empty;
 
+	private long _lastFlushTimestamp;
+
 	public WireCapture? Capture { get; }
+
+	public RequestLatency Latency { get; }
 
 	public ConcurrentQueue<string> Recent { get; } = new ConcurrentQueue<string>();
 
-	public ServerLog(string directory, int dumpMaxBytes, bool captureWire = false, string clientProfile = "unspecified")
+	public ServerLog(string directory, int dumpMaxBytes, bool captureWire = false, string clientProfile = "unspecified", bool logPackets = false)
 	{
 		_directory = directory;
+		Latency = new RequestLatency(directory);
 		_dumpMaxBytes = dumpMaxBytes;
+		_logPackets = logPackets;
 		Directory.CreateDirectory(directory);
 		if (captureWire)
 		{
@@ -39,21 +47,34 @@ public sealed class ServerLog : IProtocolLog, IDisposable
 
 	public void Write(LogLevel level, string tag, string message, long? connectionId = null)
 	{
+		using var latencyWrite = RequestLatency.Measure(RequestLatency.Cost.Log);
 		string text = $"[{DateTime.Now:HH:mm:ss.fff}] {level.ToString().ToUpperInvariant(),-5} {tag,-14} {((!connectionId.HasValue) ? "" : $"c{connectionId} ")}{message}";
 		using (_gate.EnterScope())
 		{
 			EnsureWriters();
-			Console.ForegroundColor = level switch
+			if (!Console.IsOutputRedirected)
 			{
-				LogLevel.Error => ConsoleColor.Red,
-				LogLevel.Warn => ConsoleColor.Yellow,
-				LogLevel.Debug => ConsoleColor.DarkGray,
-				_ => ConsoleColor.Gray,
-			};
-			Console.WriteLine(text);
-			Console.ResetColor();
-			_main.WriteLine(text);
-			_main.Flush();
+				Console.ForegroundColor = level switch
+				{
+					LogLevel.Error => ConsoleColor.Red,
+					LogLevel.Warn => ConsoleColor.Yellow,
+					LogLevel.Debug => ConsoleColor.DarkGray,
+					_ => ConsoleColor.Gray,
+				};
+				Console.WriteLine(text);
+				Console.ResetColor();
+			}
+			else if (level >= LogLevel.Info)
+			{
+				Console.WriteLine(text);
+			}
+			_main!.WriteLine(text);
+			long now = System.Diagnostics.Stopwatch.GetTimestamp();
+			if (level >= LogLevel.Warn || System.Diagnostics.Stopwatch.GetElapsedTime(_lastFlushTimestamp, now).TotalMilliseconds >= 250.0)
+			{
+				_main.Flush();
+				_lastFlushTimestamp = now;
+			}
 		}
 		Recent.Enqueue(text);
 		string result;
@@ -64,8 +85,13 @@ public sealed class ServerLog : IProtocolLog, IDisposable
 
 	public void Dump(long connectionId, string direction, string protocol, string description, ReadOnlySpan<byte> data)
 	{
+		if (!_logPackets)
+		{
+			return;
+		}
 		string message = $"{direction} {protocol} {description} {data.Length}B hex={Hex.Of((data.Length <= 48) ? data : data.Slice(0, 48))}{((data.Length > 48) ? "..." : "")}";
 		Write(LogLevel.Info, "PACKET", message, connectionId);
+		using var latencyDump = RequestLatency.Measure(RequestLatency.Cost.Log);
 		StringBuilder stringBuilder = new StringBuilder();
 		StringBuilder.AppendInterpolatedStringHandler handler = new StringBuilder.AppendInterpolatedStringHandler(9, 6, stringBuilder);
 		handler.AppendLiteral("[");
@@ -85,8 +111,13 @@ public sealed class ServerLog : IProtocolLog, IDisposable
 		using (_gate.EnterScope())
 		{
 			EnsureWriters();
-			_packets.WriteLine(stringBuilder2.ToString());
-			_packets.Flush();
+			_packets!.WriteLine(stringBuilder2.ToString());
+			long now = System.Diagnostics.Stopwatch.GetTimestamp();
+			if (System.Diagnostics.Stopwatch.GetElapsedTime(_lastFlushTimestamp, now).TotalMilliseconds >= 250.0)
+			{
+				_packets.Flush();
+				_lastFlushTimestamp = now;
+			}
 		}
 	}
 
@@ -116,6 +147,7 @@ public sealed class ServerLog : IProtocolLog, IDisposable
 
 	public void Dispose()
 	{
+		Latency.Dispose();
 		using (_gate.EnterScope())
 		{
 			_main?.Dispose();

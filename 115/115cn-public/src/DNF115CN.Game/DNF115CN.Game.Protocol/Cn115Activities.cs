@@ -46,6 +46,8 @@ public sealed class Cn115Activities
 
 	private readonly uint color;
 
+	private readonly bool localPermanentItems;
+
 	private readonly object gate = new object();
 
 	private readonly ConditionalWeakTable<GameConnectionState, Delivery> deliveries = new ConditionalWeakTable<GameConnectionState, Delivery>();
@@ -58,10 +60,19 @@ public sealed class Cn115Activities
 
 	public PvfActivityCatalog? Catalog => catalog();
 
-	public Cn115Activities(string databasePath, IEnumerable<ushort> defaults, Func<PvfActivityCatalog?> catalog, Func<DateTimeOffset>? clock = null, uint color = 0u)
+	public Cn115Activities(string databasePath, IEnumerable<ushort> defaults, Func<PvfActivityCatalog?> catalog, Func<DateTimeOffset>? clock = null, uint color = 0u, bool localPermanentItems = false)
 	{
-		this.defaults = defaults.Distinct().Order().ToArray();
+		var enabled = defaults.ToHashSet();
+		// The band board uses authored missions from Honey Time and the growth simulator.
+		if (enabled.Contains(388) && enabled.Contains(2833))
+		{
+			var entries = catalog();
+			foreach (ushort source in new ushort[] { 313, 2662 })
+				if (entries?.Find(source) != null) enabled.Add(source);
+		}
+		this.defaults = enabled.Order().ToArray();
 		this.color = color;
+		this.localPermanentItems = localPermanentItems;
 		this.catalog = catalog;
 		this.clock = clock ?? ((Func<DateTimeOffset>)(() => DateTimeOffset.UtcNow));
 		file = new AtomicJsonSettings<ActivityState>(databasePath + ".activities.json", () => new ActivityState(Guid.Empty, Array.Empty<ActivitySetting>()), (ActivityState s) => s.Revision, (ActivityState s, Guid revision) => s with
@@ -118,6 +129,7 @@ public sealed class Cn115Activities
 		Dictionary<int, ActivitySetting> dictionary = state.Activities.ToDictionary((ActivitySetting a) => a.Id);
 		PvfActivityCatalog pvfActivityCatalog = null;
 		List<ActiveEventCn115> list = new List<ActiveEventCn115>();
+		List<long> authoredBoundaries = new List<long>();
 		foreach (int item in ((IEnumerable<ushort>)defaults).Select((Func<ushort, int>)((ushort d) => d)).Concat(dictionary.Keys).Distinct()
 			.Order())
 		{
@@ -127,7 +139,25 @@ public sealed class Cn115Activities
 			case "default":
 				if (defaults.Contains((ushort)item))
 				{
-					list.Add(new ActiveEventCn115((ushort)item, color, Array.Empty<byte>(), Array.Empty<byte>()));
+					pvfActivityCatalog ??= catalog();
+					PvfActivityCatalog.Activity? authored = pvfActivityCatalog?.Find(item);
+					Cn110ActivityDefaultWindowR58 window = Cn110ActivityCalendarR58.Resolve(authored, now);
+					bool permanentTraining = ((item == 662 && authored?.Window == Cn110ItemBulk.CalendarWindow(item)) || item is 331 or 388 or 510 or 2762 or 2763 or 2966) && localPermanentItems && window.Authored && (window.StartsAt == 0 || now >= window.StartsAt) && now < PermanentEndsAt;
+					ActiveEventDetailsCn115? details = null;
+					if (window.Authored)
+					{
+						long endsAt = permanentTraining ? Math.Max(window.EndsAt, (long)PermanentEndsAt) : window.EndsAt;
+						if (window.StartsAt > 0) authoredBoundaries.Add(window.StartsAt);
+						if (endsAt > 0) authoredBoundaries.Add(endsAt);
+						if (!window.Active && !permanentTraining) break;
+						var setting = new ActivitySetting(item, "default", null, null, null, true, 0, 0);
+						details = Details(authored, setting, window.StartsAt, endsAt);
+					}
+					// Training remains fail-closed unless its exact native window and
+					// complete authored period are present.
+					if (item == 662 && (!window.Authored ||
+						authored?.Window != Cn110ItemBulk.CalendarWindow(item))) break;
+					list.Add(new ActiveEventCn115((ushort)item, color, Array.Empty<byte>(), Array.Empty<byte>(), details));
 				}
 				break;
 			case "on":
@@ -153,7 +183,7 @@ public sealed class Cn115Activities
 		{
 			a.StartsAt.Value,
 			a.EndsAt.Value
-		}).ToArray();
+		}).Concat(authoredBoundaries).ToArray();
 		long validFrom = source.Where((long b) => b <= now).DefaultIfEmpty(long.MinValue).Max();
 		long validUntil = source.Where((long b) => b > now).DefaultIfEmpty(long.MaxValue).Min();
 		byte[] array = ActiveEventsCn115.BuildDetailed(list);

@@ -100,6 +100,17 @@ public sealed class PvfBoostUpTrainingItemRestrictions
 		return rule.Properties.Contains(property, StringComparer.Ordinal);
 	}
 
+	public Func<CharacterRecord, bool>? ActiveTraining { get; set; }
+
+	public bool BlocksAmplification(CharacterRecord owner, InventoryItemRecord item) =>
+		Restricts(item, "restrict amplify") && (ActiveTraining?.Invoke(owner) ?? true);
+
+	public void RequireUpgradeAllowed(CharacterRecord owner, InventoryItemRecord item, bool amplification)
+	{
+		if (!amplification) RequireAllowed(item, "restrict upgrade");
+		else if (BlocksAmplification(owner, item)) throw new InvalidDataException("Training item operation is restricted");
+	}
+
 	public void RequireAllowed(InventoryItemRecord item, params string[] properties)
 	{
 		if (properties.Any((string property) => Restricts(item, property)))
@@ -262,7 +273,6 @@ public sealed class PvfBoostUpTrainingItemRestrictions
 		{
 			throw new InvalidDataException("Invalid training result restriction group");
 		}
-		Find(value2);
-		return value2;
+		return rules.ContainsKey(value2) ? (byte?)value2 : null;
 	}
 }

@@ -9,19 +9,22 @@ using DNF115CN.Game.Protocol;
 
 namespace DNF115CN.Game.SpecialDungeons;
 
-public sealed class OculusRun
+public sealed partial class OculusRun
 {
 	public sealed record Checkpoint(Guid Id, string RulesHash, int Mode, long Leader, RunState State, Member[] Members, OculusEncounter.Checkpoint Encounter, DateTimeOffset? StartedAt, DateTimeOffset? SucceededAt, long Attempt, int CoinsUsed, long[] Participants, long[] Movies, long[] Acknowledgements, byte[] RewardDraw, byte[] RewardPlan)
 	{
-		public LegionRun.RecruitmentState? Recruitment { get; init; }
+		public bool EntryUsageReserved { get; set; }
+		public bool? AdmissionCommitted { get; set; }
 
-		public GroundDrop[] Ground { get; init; } = Array.Empty<GroundDrop>();
+		public LegionRun.RecruitmentState? Recruitment { get; set; }
 
-		public SemiraidEncounter.Death[] RolledDeaths { get; init; } = Array.Empty<SemiraidEncounter.Death>();
+		public GroundDrop[] Ground { get; set; } = Array.Empty<GroundDrop>();
 
-		public ExperienceTotal[] Experience { get; init; } = Array.Empty<ExperienceTotal>();
+		public SemiraidEncounter.Death[] RolledDeaths { get; set; } = Array.Empty<SemiraidEncounter.Death>();
 
-		public int ItemTimeBonusSeconds { get; init; }
+		public ExperienceTotal[] Experience { get; set; } = Array.Empty<ExperienceTotal>();
+
+		public int ItemTimeBonusSeconds { get; set; }
 	}
 
 	public enum RunState
@@ -38,17 +41,17 @@ public sealed class OculusRun
 
 	public sealed record Member(long Account, long Character, long Connection, byte Seat)
 	{
-		public DateTimeOffset? DisconnectedAt { get; init; }
+		public DateTimeOffset? DisconnectedAt { get; set; }
 
-		public bool Expired { get; init; }
+		public bool Expired { get; set; }
 
-		public bool Dead { get; init; }
+		public bool Dead { get; set; }
 
-		public int LifeGeneration { get; init; }
+		public int LifeGeneration { get; set; }
 
-		public ushort X { get; init; }
+		public ushort X { get; set; }
 
-		public ushort Y { get; init; }
+		public ushort Y { get; set; }
 	}
 
 	public sealed record ExperienceTotal(long Character, uint Kills, uint Boss, uint Clear);
@@ -97,7 +100,7 @@ public sealed class OculusRun
 
 	public int ItemTimeBonusSeconds { get; private set; }
 
-	public DateTimeOffset? Deadline => StartedAt?.AddSeconds(checked(Mode.Seconds + Board.TimeBonusSeconds + ItemTimeBonusSeconds));
+	public DateTimeOffset? Deadline => Cn110ChallengeAdmission.OculusDeadline(ReadyAt, Mode.Seconds, Board.TimeBonusSeconds, ItemTimeBonusSeconds);
 
 	public DateTimeOffset? SucceededAt { get; private set; }
 
@@ -148,6 +151,8 @@ public sealed class OculusRun
 	{
 		return new Checkpoint(Id, RulesHash, Mode.Id, Leader, State, Members.ToArray(), Encounter.Capture(), StartedAt, SucceededAt, Attempt, CoinsUsed, participants.Order().ToArray(), movies.Order().ToArray(), acknowledgements.Order().ToArray(), RewardDraw, RewardPlan)
 		{
+			EntryUsageReserved = EntryUsageReserved,
+			AdmissionCommitted = AdmissionCommitted,
 			Recruitment = Recruitment,
 			Ground = GroundDrops.ToArray(),
 			RolledDeaths = (from d in rolledDeaths
@@ -193,6 +198,8 @@ public sealed class OculusRun
 		{
 			run.experience.Add(experienceTotal.Character, experienceTotal);
 		}
+		Cn110ChallengeAdmission.ValidateSaved(saved.AdmissionCommitted, (int)saved.State);
+		run.AdmissionCommitted = saved.AdmissionCommitted;
 		run.StartedAt = saved.StartedAt;
 		if (saved.ItemTimeBonusSeconds < 0 || saved.ItemTimeBonusSeconds > int.MaxValue - run.Mode.Seconds - run.Board.TimeBonusSeconds || (saved.ItemTimeBonusSeconds != 0 && (saved.Attempt == 0L || !saved.StartedAt.HasValue)))
 		{
@@ -225,6 +232,7 @@ public sealed class OculusRun
 		}
 		run.Id = saved.Id;
 		run.State = saved.State;
+		run.RestoreEntryReservation(saved.EntryUsageReserved);
 		run.SucceededAt = saved.SucceededAt;
 		run.Attempt = saved.Attempt;
 		run.CoinsUsed = saved.CoinsUsed;
@@ -410,30 +418,6 @@ public sealed class OculusRun
 		return true;
 	}
 
-	public bool Suspend(long actor, long connection, long attempt, DateTimeOffset now)
-	{
-		Advance(now);
-		if (!Current(actor, connection, attempt) || actor != Leader)
-		{
-			return false;
-		}
-		State = RunState.Suspended;
-		Attempt++;
-		return true;
-	}
-
-	public bool Resume(long actor, DateTimeOffset now)
-	{
-		Advance(now);
-		if (State != RunState.Suspended || actor != Leader || !AllOnline())
-		{
-			return false;
-		}
-		State = RunState.Fighting;
-		Attempt++;
-		return true;
-	}
-
 	public bool Disconnect(long actor, long connection, DateTimeOffset now)
 	{
 		if (Closed || !Online(actor) || members[actor].Connection != connection)
@@ -506,6 +490,7 @@ public sealed class OculusRun
 			Attempt++;
 			return;
 		}
+		SuspendExhaustedParty();
 		if (State == RunState.Countdown)
 		{
 			DateTimeOffset? disconnectedAt = ReadyAt;
@@ -552,6 +537,8 @@ public sealed class OculusRun
 		movies.Add(actor);
 		return true;
 	}
+
+	internal bool FinishedMovie(long actor) => movies.Contains(actor);
 
 	public bool MovieReady(long actor, DateTimeOffset now)
 	{
@@ -658,14 +645,6 @@ public sealed class OculusRun
 			return Math.Max(0, (int)(valueOrDefault - (SucceededAt ?? now)).TotalSeconds);
 		}
 		return Mode.Seconds;
-	}
-
-	public byte Prayer(DateTimeOffset now)
-	{
-		checked
-		{
-			return (byte)Math.Clamp(100 - unchecked(checked(Remaining(now) * 100) / Mode.Seconds), 0, 100);
-		}
 	}
 
 	private static InvalidDataException Bad(string why)

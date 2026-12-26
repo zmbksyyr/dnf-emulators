@@ -11,10 +11,16 @@ public sealed class PvfSpecialChannelCatalog
 {
 	public sealed record Entry(int Channel, int? UnlockQuest, int? MinimumLevel, int? OpenEvent, int? MinimumGrowth)
 	{
-		public int? EnterQuestBitPosition { get; init; }
+		public int? EnterQuestBitPosition { get; set; }
+
+		public int? AccountEnterQuestBitPosition { get; set; }
+
+		public bool OpenByQuestAccept { get; set; }
 	}
 
 	public const string EntryPath = "etc/enterablespecialchannel.cos";
+
+	public const string CsDetailsPath = "etc/cs_channeldetails.cos";
 
 	public const string TownPath = "etc/channeltownlist.cos";
 
@@ -25,25 +31,34 @@ public sealed class PvfSpecialChannelCatalog
 	public IReadOnlyDictionary<int, int> Towns { get; }
 
 	public DayOfWeek WeeklyResetDay { get; }
+    private readonly Lazy<IReadOnlyDictionary<int, ushort>> csRaidEvents;
+    public ushort RaidOpenEvent(int type) => csRaidEvents.Value.TryGetValue(type, out ushort id) ? id :
+        throw new InvalidDataException($"Missing CS channel open event for {type}");
 
 	public PvfSpecialChannelCatalog(Func<string, IReadOnlyList<PvfToken>> read)
 	{
-		Dictionary<int, Entry> dictionary = new Dictionary<int, Entry>();
+		csRaidEvents = new(() => Cn110RaidChannelEvents.Read(read));
+        Dictionary<int, Entry> dictionary = new Dictionary<int, Entry>();
 		foreach (IReadOnlyList<PvfToken> item in PvfSpecialFields.Blocks(PvfSpecialFields.Blocks(read("etc/enterablespecialchannel.cos"), "entarable quest by channel").Single(), "channel"))
 		{
 			int num = PvfSpecialFields.Integer(item, "type");
 			int? num2 = PvfSpecialFields.OptionalInteger(item, "quest index");
 			int? num3 = PvfSpecialFields.OptionalInteger(item, "limit level");
 			int? num4 = PvfSpecialFields.OptionalInteger(item, "limit grow");
+			int? num5 = PvfSpecialFields.OptionalInteger(item, "account enter quest bit position");
+			bool openByQuestAccept = item.Any((PvfToken t) => t.Kind == 3 && t.Label == "open by quest accept");
 			Entry value = new Entry(num, (num2.HasValue && num2.GetValueOrDefault() > 0) ? num2 : ((int?)null), num3, PvfSpecialFields.OptionalInteger(item, "open event"), num4)
 			{
-				EnterQuestBitPosition = PvfSpecialFields.OptionalInteger(item, "enter quest bit position")
+				EnterQuestBitPosition = PvfSpecialFields.OptionalInteger(item, "enter quest bit position"),
+				AccountEnterQuestBitPosition = num5,
+				OpenByQuestAccept = openByQuestAccept
 			};
-			if (num < 0 || num3 < 1 || num2 < -1 || num4 < 0 || !dictionary.TryAdd(num, value))
+			if (num < 0 || num3 < 1 || num2 < -1 || num4 < 0 || (num5.HasValue && (num5.GetValueOrDefault() < 0 || num5.GetValueOrDefault() > 31)) || !dictionary.TryAdd(num, value))
 			{
 				throw new InvalidDataException("Invalid special-channel admission");
 			}
 		}
+		SupplementMissingMinimumLevelsFromCsDetails(read, dictionary);
 		Entries = dictionary;
 		Dictionary<int, int> dictionary2 = new Dictionary<int, int>();
 		foreach (IReadOnlyList<PvfToken> item2 in PvfSpecialFields.Blocks(read("etc/channeltownlist.cos"), "channel info"))
@@ -95,5 +110,46 @@ public sealed class PvfSpecialChannelCatalog
 		DateTime dateTime = now.ToOffset(utcOffset).DateTime - resetClock;
 		int num = resetDay ?? ((int)WeeklyResetDay);
 		return dateTime.Date.AddDays(-((int)(dateTime.DayOfWeek - num + 7) % 7)).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+	}
+
+	private static void SupplementMissingMinimumLevelsFromCsDetails(Func<string, IReadOnlyList<PvfToken>> read, Dictionary<int, Entry> entries)
+	{
+		IReadOnlyList<PvfToken> details;
+		try
+		{
+			details = read(CsDetailsPath);
+		}
+		catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or KeyNotFoundException or NotSupportedException or InvalidOperationException or InvalidDataException)
+		{
+			return;
+		}
+		if (details == null || details.Count == 0)
+		{
+			return;
+		}
+		try
+		{
+			foreach (IReadOnlyList<PvfToken> row in PvfSpecialFields.Blocks(details, "channel info"))
+			{
+				int? type = PvfSpecialFields.OptionalInteger(row, "type");
+				if (!type.HasValue || type.Value < 0 || entries.ContainsKey(type.Value))
+				{
+					continue;
+				}
+				IReadOnlyList<PvfToken>? condition = PvfSpecialFields.Blocks(row, "enterable condition").FirstOrDefault();
+				if (condition == null)
+				{
+					continue;
+				}
+				int? level = PvfSpecialFields.OptionalInteger(condition, "level") ?? PvfSpecialFields.OptionalInteger(condition, "limit level");
+				if (level is >= 1)
+				{
+					entries.TryAdd(type.Value, new Entry(type.Value, null, level.Value, null, null));
+				}
+			}
+		}
+		catch (InvalidDataException)
+		{
+		}
 	}
 }

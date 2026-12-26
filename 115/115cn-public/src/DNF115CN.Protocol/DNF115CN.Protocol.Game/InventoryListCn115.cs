@@ -9,7 +9,7 @@ public static class InventoryListCn115
 {
 	public sealed record Item(byte[] Core, byte[] Sockets, byte[] Auxiliary)
 	{
-		public uint AvatarSuffix { get; init; }
+		public uint AvatarSuffix { get; set; }
 
 		public short Slot => BinaryPrimitives.ReadInt16LittleEndian(Core);
 

@@ -34,6 +34,12 @@ public sealed class PvfAzureMainCatalog
 
 	public int BasisLevel { get; }
 
+	public int RequiredFame { get; }
+
+	public int Capacity { get; }
+
+	public int RewardSeconds { get; }
+
 	public int Fatigue { get; }
 
 	public int TimeLimitSeconds { get; }
@@ -78,6 +84,9 @@ public sealed class PvfAzureMainCatalog
 		CounterDungeon = Positive(readOnlyList, "incount dungeon index");
 		MinimumLevel = Positive(readOnlyList, "need level");
 		BasisLevel = Positive(readOnlyList2, "basis level");
+		RequiredFame = PvfApostateCastleCatalog.ReadRequiredFame(read("etc/dungeonetc/antievilinfo.etc"), Dungeon);
+		Capacity = Positive(readOnlyList, "member limit for client");
+		RewardSeconds = PvfSpecialFields.OptionalInteger(readOnlyList, "reward time") ?? 2;
 		if (MinimumLevel != Positive(readOnlyList2, "minimum required level") || BasisLevel > 255)
 		{
 			throw Bad("levels");

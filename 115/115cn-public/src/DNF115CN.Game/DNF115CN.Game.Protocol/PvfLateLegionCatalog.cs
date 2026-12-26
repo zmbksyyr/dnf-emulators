@@ -12,19 +12,19 @@ public sealed class PvfLateLegionCatalog
 {
 	public sealed record Operation(int Id, int Type, int Symbol, string Difficulty, string MemberKind, int RecommendedFame, int FixedValue, int[] CoinPairs, PvfLegionCatalog.CardReward[] Rewards, PvfLegionCatalog.CardReward[] DisconnectRewards, PvfLegionCatalog.CardReward[] HonorRewards)
 	{
-		public string? Formula { get; init; }
+		public string? Formula { get; set; }
 
-		public int? FormulaValue { get; init; }
+		public int? FormulaValue { get; set; }
 
-		public IReadOnlyDictionary<int, int> PhaseSeconds { get; init; } = new Dictionary<int, int>();
+		public IReadOnlyDictionary<int, int> PhaseSeconds { get; set; } = new Dictionary<int, int>();
 
-		public int[][] GateScheduleRows { get; init; } = Array.Empty<int[]>();
+		public int[][] GateScheduleRows { get; set; } = Array.Empty<int[]>();
 
-		public int[][] GateFlowRows { get; init; } = Array.Empty<int[]>();
+		public int[][] GateFlowRows { get; set; } = Array.Empty<int[]>();
 
-		public PvfCompiledCell[] GateCloseWarnings { get; init; } = Array.Empty<PvfCompiledCell>();
+		public PvfCompiledCell[] GateCloseWarnings { get; set; } = Array.Empty<PvfCompiledCell>();
 
-		public int[] FinalDamageRates { get; init; } = Array.Empty<int>();
+		public int[] FinalDamageRates { get; set; } = Array.Empty<int>();
 	}
 
 	public sealed record Relic(byte Id, uint Monster, string Formula, IReadOnlyDictionary<int, int> FinalDamageRates, int TargetType, uint TargetMonster);

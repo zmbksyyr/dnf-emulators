@@ -14,23 +14,16 @@ public static class PvfTrainingRoom
 
 	public static bool Matches(int dungeon, string path)
 	{
-		if ((long)dungeon == 5000)
-		{
-			return string.Equals(path.Replace('\\', '/'), "dungeon/poongjintrainingroom/poongjintrainingroom.dgn", StringComparison.OrdinalIgnoreCase);
-		}
-		return false;
+		return Cn110TrainingRooms.Matches(dungeon, path);
 	}
 
 	public static QuestAdventureProfile Apply(IReadOnlyList<PvfToken> tokens, QuestAdventureProfile profile)
 	{
-		if (profile.Id != 5000 || profile.Quest != 0 || profile.Rooms.Length != 1 || profile.Rooms[0].Map.MapId != 36250 || profile.Rooms[0].Map.Records.Length != 0 || profile.Rooms[0].Layers.Length != 0 || profile.Rooms[0].WarpTargets.Length != 0 || profile.Rooms[0].Map.Prefix[0] != 0 || profile.Rooms[0].Map.Prefix[1] != 0 || Enumerable.Count(tokens, (PvfToken t) => t.Kind == 3 && t.Text == "[maze info]") != 1)
-		{
-			throw new InvalidDataException("Unsupported practice room layout");
-		}
+		Cn110TrainingRooms.Configure(tokens, profile);
 		byte[] array = Convert.FromHexString(profile.RequestHex);
 		array[8] = 1;
 		byte[] array2 = Convert.FromHexString(profile.InfoHex);
-		if (array2[7] != 0 || array2[8] != 0 || array2[9] != 0)
+		if (array2[7] != 0 || array2[8] != profile.Rooms[0].Map.Prefix[0] || array2[9] != 0)
 		{
 			throw new InvalidDataException("Unsupported practice maze");
 		}

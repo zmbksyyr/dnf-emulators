@@ -6,7 +6,7 @@ using DNF115CN.Protocol.Game;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class Cn115WeiyangApproximateLoot
+public sealed partial class Cn115WeiyangApproximateLoot
 {
 	private readonly PvfWeiyangCatalog catalog;
 
@@ -92,10 +92,10 @@ public sealed class Cn115WeiyangApproximateLoot
 			{
 				throw new InvalidDataException("Compass option count exceeds its wire layout");
 			}
-			long num = options.BossMaterials.Where((Cn115WeiyangLootOptions.Material r) => floor.Number >= r.FirstFloor && floor.Number <= r.LastFloor).Sum((Cn115WeiyangLootOptions.Material r) => ((long)r.ChancePerMillion * (long)((!(r.TicketKind == "party")) ? 1 : 5) + 999999) / 1000000);
+			long num = options.BossMaterials.Where((Cn115WeiyangLootOptions.Material r) => floor.Number >= r.FirstFloor && floor.Number <= r.LastFloor).Sum((Cn115WeiyangLootOptions.Material r) => MaximumDrawCount(r.ChancePerMillion, 1000000, r.TicketKind == "party"));
 			foreach (PvfWeiyangRewardCatalog.DropGroup[] value in floor.Drops.Values)
 			{
-				if (num + value.Sum((PvfWeiyangRewardCatalog.DropGroup g) => (((IEnumerable<PvfWeiyangRewardCatalog.Drop>)g.Entries).Sum((Func<PvfWeiyangRewardCatalog.Drop, long>)((PvfWeiyangRewardCatalog.Drop e) => e.RawWeight)) * 5 + options.WeightDenominator - 1) / options.WeightDenominator) > 255)
+				if (num + value.Sum((PvfWeiyangRewardCatalog.DropGroup g) => MaximumDrawCount(g.Entries.Sum(e => (long)e.RawWeight), options.WeightDenominator)) > 255)
 				{
 					throw new InvalidDataException("Approximate Weiyang loot can exceed the ground packet budget");
 				}
@@ -169,18 +169,6 @@ public sealed class Cn115WeiyangApproximateLoot
 		throw new InvalidDataException("Invalid PVF reward weights");
 	}
 
-	private long Boost(WeiyangRunInfo run, string effect, long weight)
-	{
-		int num = (options.ApplyAdditionalDropEffects ? (from e in compass.Effects(run.Compass.State)
-			where e.Kind == effect
-			select e).Sum((PvfWeiyangCompassCatalog.Effect e) => e.Value) : 0);
-		if ((num < 0 || num > 400) ? true : false)
-		{
-			throw new InvalidDataException("Unsupported approximate additional-drop effect");
-		}
-		return checked(weight * (100 + num)) / 100;
-	}
-
 	public IReadOnlyList<Cn115WeiyangLoot.Selection> Draw(WeiyangRunInfo run, string actor, PvfWeiyangRewardCatalog.DropGroup[] groups)
 	{
 		string text = TicketKind(run);
@@ -201,7 +189,7 @@ public sealed class Cn115WeiyangApproximateLoot
 			}
 			bool flag = array.All(((PvfWeiyangRewardCatalog.Drop row, int index) x) => outputs.Real.Concat(outputs.Virtual).Any((PvfWeiyangCompoundOutcomeCatalog.Odd o) => o.Item == x.row.Item));
 			long weight = ((IEnumerable<(PvfWeiyangRewardCatalog.Drop, int)>)array).Sum((Func<(PvfWeiyangRewardCatalog.Drop, int), long>)(((PvfWeiyangRewardCatalog.Drop row, int index) x) => x.row.RawWeight));
-			int num = ((actor == "[treasure]") ? 1 : RollCount(Boost(run, flag ? "OddAdditionalDrop" : "CompassAdditionalDrop", weight), options.WeightDenominator, random));
+			int num = ((actor == "[treasure]") ? 1 : DrawCount(run, flag ? "OddAdditionalDrop" : "CompassAdditionalDrop", weight, options.WeightDenominator));
 			if (((text == "trial" && actor == "[boss]") & flag) && options.TrialBossGuaranteesJades)
 			{
 				num = Math.Max(1, num);
@@ -216,13 +204,7 @@ public sealed class Cn115WeiyangApproximateLoot
 				(PvfWeiyangCatalog.Floor, PvfWeiyangCatalog.Route) value;
 				if (array2.Length != 0)
 				{
-					PvfWeiyangCompoundOutcomeCatalog.Odd odd = array2.FirstOrDefault((PvfWeiyangCompoundOutcomeCatalog.Odd o) => o.Trade == "trade");
-					string seal = ((random.Next(1000000) < options.SealedChancePerMillion) ? "seal" : "unseal");
-					if ((object)odd == null)
-					{
-						odd = array2.Single((PvfWeiyangCompoundOutcomeCatalog.Odd o) => o.Trade == seal);
-					}
-					PvfWeiyangCompoundOutcomeCatalog.Odd odd2 = odd;
+					PvfWeiyangCompoundOutcomeCatalog.Odd odd2 = DropTemplate(array2);
 					bool flag2 = outputs.Real.Contains(odd2);
 					List<WeiyangOddCn115.Option> list2 = new List<WeiyangOddCn115.Option>();
 					for (int num3 = 0; num3 < odd2.Options; num3++)
@@ -236,13 +218,13 @@ public sealed class Cn115WeiyangApproximateLoot
 						}) : "[real]");
 						string key = text2;
 						PvfWeiyangRewardCatalog.OddBand oddBand = Pick(rewards.Floors[run.Floor].Odds[key].Bands, (PvfWeiyangRewardCatalog.OddBand b) => b.RawWeight);
-						list2.Add(new WeiyangOddCn115.Option(oddBand.Option, random.Next(oddBand.Minimum, oddBand.Maximum + 1)));
+						list2.Add(new WeiyangOddCn115.Option(oddBand.Option, RollDropValue(random, oddBand.Minimum, oddBand.Maximum, flag2)));
 					}
 					list.Add(new Cn115WeiyangLoot.Selection(i, tuple.Item2, options.Quality, odd2.Trade, list2.ToArray()));
 				}
 				else if (catalog.Routes.TryGetValue(checked((int)item), out value))
 				{
-					list.Add(new Cn115WeiyangLoot.Selection(i, tuple.Item2, 0u, null, null, NewCompass(value.Item1.Number)));
+					list.Add(new Cn115WeiyangLoot.Selection(i, tuple.Item2, 0u, null, null, NewCompass(checked((int)item))));
 				}
 				else
 				{
@@ -251,25 +233,6 @@ public sealed class Cn115WeiyangApproximateLoot
 			}
 		}
 		return list;
-	}
-
-	private byte[] NewCompass(int floor)
-	{
-		List<PvfWeiyangRewardCatalog.CompassGroup> list = rewards.Floors[floor].Compasses.Where((PvfWeiyangRewardCatalog.CompassGroup g) => g.RawWeight > 0 && g.Choices.Any((PvfWeiyangRewardCatalog.CompassChoice c) => c.RawWeight > 0)).ToList();
-		int optionCount = catalog.Floors[floor].OptionCount;
-		if (list.Count < optionCount)
-		{
-			throw new InvalidDataException("Insufficient distinct compass effect groups");
-		}
-		byte[] array = new byte[16];
-		tail.CopyTo(array, 8);
-		for (int num = 0; num < optionCount; num++)
-		{
-			PvfWeiyangRewardCatalog.CompassGroup compassGroup = Pick(list, (PvfWeiyangRewardCatalog.CompassGroup g) => g.RawWeight);
-			list.Remove(compassGroup);
-			array[num] = Pick(compassGroup.Choices, (PvfWeiyangRewardCatalog.CompassChoice c) => c.RawWeight).Option;
-		}
-		return array;
 	}
 
 	public IReadOnlyList<(uint Item, uint Count)> Materials(WeiyangRunInfo run, string actor)
@@ -285,7 +248,7 @@ public sealed class Cn115WeiyangApproximateLoot
 		{
 			if (run.Floor >= material.FirstFloor && run.Floor <= material.LastFloor && (!(material.TicketKind != "any") || !(material.TicketKind != text)))
 			{
-				int num = RollCount((material.TicketKind == "party") ? Boost(run, "PartyCompassAdditionalDrop", material.ChancePerMillion) : material.ChancePerMillion, 1000000, random);
+				int num = (material.TicketKind == "party") ? DrawCount(run, "PartyCompassAdditionalDrop", material.ChancePerMillion, 1000000) : RollCount(material.ChancePerMillion, 1000000, random);
 				for (int j = 0; j < num; j++)
 				{
 					list.Add((material.Item, checked((uint)random.Next(material.MinimumCount, material.MaximumCount + 1))));

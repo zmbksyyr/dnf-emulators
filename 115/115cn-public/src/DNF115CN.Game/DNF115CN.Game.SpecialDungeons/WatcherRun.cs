@@ -12,7 +12,7 @@ public sealed class WatcherRun
 {
 	public sealed record Checkpoint(Guid Id, Character Owner, ReturnTown Town, byte Server, byte Channel, int Maze, uint Seed, int DisconnectSeconds, long Connection, long Attempt, long ActorAttempt, int ActorStart, int ActorNext, RunState State, DateTimeOffset? StartedAt, DateTimeOffset? ClearedAt, DateTimeOffset? DisconnectedAt, bool Dead, int LifeGeneration, int Revives, ushort LifeX, ushort LifeY, uint MonsterExperience, uint BossExperience, uint? ClearGold, bool Claimed, WatcherEncounter.Checkpoint Battle, GroundDrop[] Ground, SemiraidEncounter.Death[] RolledDeaths, uint DropNext, int RewardTier = 0)
 	{
-		public Cn115WatcherGmRewards? GmRewards { get; init; }
+		public Cn115WatcherGmRewards? GmRewards { get; set; }
 	}
 
 	public enum RunState
@@ -403,7 +403,10 @@ public sealed class WatcherRun
 
 	public bool Reconnect(Character owner, long connection, DateTimeOffset now)
 	{
-		Advance(now);
+		if (State != RunState.Cleared)
+		{
+			Advance(now);
+		}
 		if (Closed || owner != Owner || connection <= 0 || (Connection != 0L && Connection != connection))
 		{
 			return false;
@@ -430,12 +433,19 @@ public sealed class WatcherRun
 
 	public void Advance(DateTimeOffset now)
 	{
-		if (!Closed && State != RunState.Cleared)
+		if (!Closed)
 		{
 			DateTimeOffset? disconnectedAt = DisconnectedAt;
 			if (disconnectedAt.HasValue && now >= disconnectedAt.GetValueOrDefault().AddSeconds(DisconnectSeconds))
 			{
-				State = RunState.Abandoned;
+				if (State != RunState.Cleared)
+				{
+					State = RunState.Abandoned;
+				}
+				else if (Claimed)
+				{
+					State = RunState.Complete;
+				}
 			}
 		}
 	}

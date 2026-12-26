@@ -88,14 +88,7 @@ public sealed class Cn115RandomBoxes
 	{
 		bool flag = connection.Session.State != SessionState.CharacterSelected;
 		ushort num;
-		if (!flag)
-		{
-			int length = frame.Length;
-			num = opcode;
-			bool flag2 = ((num == 208 || num == 1122) ? true : false);
-			flag = length != (flag2 ? 29 : 21);
-		}
-		if (flag)
+		if (flag) // Authenticated malformed opens receive an opcode-specific S reply below.
 		{
 			return;
 		}
@@ -137,6 +130,11 @@ public sealed class Cn115RandomBoxes
 		{
 			throw new ArgumentOutOfRangeException("opcode");
 		}
+		if (frame.Length != (opcode is 208 or 1122 ? 29 : 21))
+		{
+			await SendFailure();
+			return;
+		}
 		byte[] array = Transform(frame.Span.Slice(13), decrypt: true);
 		if (opcode == 2040)
 		{
@@ -147,8 +145,12 @@ public sealed class Cn115RandomBoxes
 		{
 			array.AsSpan((opcode == 208) ? 5 : 15).Clear();
 		}
-		string key = $"seal:{opcode}:{instance}:{connection.ConnectionId}:{BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11))}";
+		string key = Cn110RandomWireReplayR133.Sealed(account,valueOrDefault,opcode,BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11)),array);
 		byte[] array2;
+		Cn110SealedItemUse.Snapshot? before = null;
+		Cn110SealedItemUse.Snapshot Snapshot() => new(inventory.Items(character), store.Gold(account, valueOrDefault), inventory.SharedMaterials(character));
+		Task SendFailure() => connection.Sink.SendAsync(GamePacketCn115.Seal(1, opcode,
+			Transform(Cn110SealedItemUse.Failure(opcode, options.RandomBoxFailureCode), decrypt: false)), "CN115 rejected sealed item", ct);
 		try
 		{
 			InventoryUseResult inventoryUseResult = store.FindUse(account, valueOrDefault, key, array);
@@ -179,7 +181,8 @@ public sealed class Cn115RandomBoxes
 					notebook = (flag ? SealingRemovalCn115.Parse(opcode, array) : null);
 					slot = request?.Slot ?? notebook?.Slot ?? request2.Slot;
 					count = (int)(notebook?.Count ?? request2?.Count ?? 1);
-					readOnlyList = inventory.Items(character);
+					before = Snapshot();
+					readOnlyList = before.Items;
 					source = readOnlyList.SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(0, (short)slot)) ?? throw new InvalidDataException("Sealed item is not in the owned bag slot");
 					if ((object)request2 != null && source.Item != request2.Item)
 					{
@@ -212,6 +215,7 @@ public sealed class Cn115RandomBoxes
 							}
 							if ((object)notebook != null)
 							{
+								if (Cn110SealedItemUse.WithoutKey(notebook, source, readOnlyList2)) goto IL_0743;
 								material = readOnlyList.SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(0, (short)notebook.MaterialSlot));
 								if ((object)material != null && material.Instance != source.Instance && readOnlyList2.Count == 2)
 								{
@@ -266,7 +270,7 @@ public sealed class Cn115RandomBoxes
 				box.Goods.Candidates,
 				box.Grades.SelectMany((PvfDanjinCatalog.Grade g) => g.Items.Candidates).ToArray()
 			} : new PvfBoosterTable.Candidate[1][] { pvfRandomBoxTable.Reward.Candidates });
-			if (!Cn115SealedItemCapacity.Fits(delivery, options, stored, source2.Select((PvfBoosterTable.Candidate[] g) => g.Where((PvfBoosterTable.Candidate c) => (object)premiumCatalog?.Find(c.Item) == null).ToArray()).ToArray(), count))
+			if (opcode != 2040 && !Cn115SealedItemCapacity.Fits(delivery, options, stored, source2.Select((PvfBoosterTable.Candidate[] g) => g.Where((PvfBoosterTable.Candidate c) => (object)premiumCatalog?.Find(c.Item) == null).ToArray()).ToArray(), count, inventory.AvatarLastSlot(character)))
 			{
 				throw new InvalidDataException("No room for possible sealed-item rewards");
 			}
@@ -300,7 +304,13 @@ public sealed class Cn115RandomBoxes
 			{
 				throw new InvalidDataException("Missing premium runtime");
 			}
-			Cn115StackGrantPlanner.Plan plan = delivery.Plan(stored, list.Where(((uint Item, uint Count) r) => (object)premiumCatalog?.Find(r.Item) == null).ToArray()) ?? throw new InvalidDataException("Sealed-item reward inventory full");
+			var rolledItems = list.Where(((uint Item, uint Count) r) => premiumCatalog?.Find(r.Item) == null).ToArray();
+			int avatarLastSlot = inventory.AvatarLastSlot(character);
+			SpecialDungeonMail? overflow = null;
+			Cn115StackGrantPlanner.Plan plan = delivery.Plan(stored, rolledItems, avatarLastSlot: avatarLastSlot)
+				?? (opcode == 2040 && LotteryRewards != null
+					? Cn110SealedItemUse.AllocateJar(LotteryRewards, stored, rolledItems, character, avatarLastSlot, key, out overflow)
+					: throw new InvalidDataException("Sealed-item reward inventory full"));
 			(InventoryConsumption, InventoryConsumption[], InventoryStackUpdate[]) tuple = cn115ItemExchange.Resolve(source, plan);
 			if ((object)request != null)
 			{
@@ -353,7 +363,7 @@ public sealed class Cn115RandomBoxes
 				obj = null;
 			}
 			InventoryUseCooldown cooldown = (InventoryUseCooldown)obj;
-			InventoryUseResult inventoryUseResult2 = store.UseOnce(account, valueOrDefault, key, array, source, tuple.Item1.Remaining, plan.NewItems.Select((CashShopDelivery i) => new InventoryGrant(i.Item, i.Address, i.State)).ToArray(), array2, tuple.Item3, cooldown, array3, num5 / 1000, tuple.Item2, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, 0) ?? throw new InvalidDataException("Sealed-item inventory or cooldown changed before commit");
+			InventoryUseResult inventoryUseResult2 = store.UseOnce(account, valueOrDefault, key, array, source, tuple.Item1.Remaining, Array.Empty<InventoryGrant>(), array2, tuple.Item3, cooldown, array3, num5 / 1000, tuple.Item2, mail: overflow, fullDeliveries: plan.NewItems) ?? throw new InvalidDataException("Sealed-item inventory or cooldown changed before commit");
 			array2 = inventoryUseResult2.Response;
 			log.Write(ProtocolLogLevel.Info, "ITEM", $"Sealed item opened opcode={opcode} item={source.Item} count={count} rewards={list.Count} replay={inventoryUseResult2.Replayed}", connection.ConnectionId);
 			goto end_IL_028f;
@@ -378,7 +388,8 @@ public sealed class Cn115RandomBoxes
 			array2 = array5;
 		}
 		await connection.Sink.SendAsync(GamePacketCn115.Seal(1, opcode, Transform(array2, decrypt: false)), "CN115 sealed-item result", ct);
-		await inventory.SendBagsAsync(connection, character, ct);
+		if (before == null || !await Cn110SealedItemUse.SendChangesAsync(connection, before, Snapshot(), ct))
+			await inventory.SendBagsAsync(connection, character, ct);
 		if (premiums != null)
 		{
 			await premiums.SendAsync(connection, account, ct);
@@ -451,10 +462,12 @@ public sealed class Cn115RandomBoxes
 			{
 				throw new InvalidDataException("Undeliverable lottery reward: " + text2);
 			}
-			if (((object)inventory.Rule(item) != null) ? (candidate.Count != 1) : (PvfStackableInventoryRules.Read(delivery.Stackable(item)).Type == "[virtual]"))
-			{
-				throw new InvalidDataException("Lottery reward needs a different projection");
-			}
+			if (inventory.Rule(item) != null && candidate.Count != 1)
+				throw new InvalidDataException("C27 cannot display multiple equipment instances");
+			if (IsVirtual(item))
+				Cn110VirtualLottery.Validate(script, delivery.Stackable(item)!);
+			if (IsVirtual(item) && (candidate.Count != 1 || LotteryRewards?.CarrierPools == null))
+				throw new InvalidDataException("C27 virtual lottery needs a verified pool and a single draw");
 		}
 		Cn115DevilContracts cn115DevilContracts = premiums?.DevilContracts;
 		DevilContractUse devilContractUse = ((cn115DevilContracts != null && cn115DevilContracts.Catalog.DoubleJarItems.Contains(source.Item)) ? cn115DevilContracts.PlanUse(character.AccountId, character.Id, 1) : null);
@@ -462,8 +475,10 @@ public sealed class Cn115RandomBoxes
 			select table.Pick(random(table.Candidates.Sum((PvfContentRewardRecipe.Candidate c) => c.Weight)))).ToArray();
 		PvfContentRewardRecipe.Candidate candidate2 = array[0];
 		uint reward = (uint)candidate2.Item;
-		PvfContentRewardRecipe.Selection[] array2 = array.Select((PvfContentRewardRecipe.Candidate p) => new PvfContentRewardRecipe.Selection((uint)p.Item, p.Count, ((object)inventory.Rule((uint)p.Item) == null) ? null : table.Equipment)).ToArray();
-		object obj = LotteryRewards?.ResolveSelections(array2, "lottery", Random.Shared);
+		bool IsVirtual(uint id) => delivery.Stackable(id) is { } definition &&
+			PvfStackableInventoryRules.Read(definition).Type == "[virtual]";
+		PvfContentRewardRecipe.Selection[] array2 = array.Select((PvfContentRewardRecipe.Candidate p) => new PvfContentRewardRecipe.Selection((uint)p.Item, p.Count, (inventory.Rule((uint)p.Item) != null || IsVirtual((uint)p.Item)) ? table.Equipment : null)).ToArray();
+		object obj = Cn110VirtualLottery.Resolve(LotteryRewards, array2, character, array2.Any(s => IsVirtual(s.Item)));
 		if (obj == null)
 		{
 			if (!array2.All((PvfContentRewardRecipe.Selection s) => (object)s.Equipment == null))
@@ -473,6 +488,19 @@ public sealed class Cn115RandomBoxes
 			obj = null;
 		}
 		Cn115ContentRewards.Draw[] array3 = (Cn115ContentRewards.Draw[])obj;
+		// S27 contains one physical item core. A selected carrier must expand to one
+		// actual item per draw; never serialize the carrier ID or grant it to the bag.
+		uint displayCount = candidate2.Count;
+		if (array2.Any(s => IsVirtual(s.Item)))
+		{
+			if (array3 == null || array3.Length != array2.Length)
+				throw new InvalidDataException("Unsupported virtual lottery quantity");
+			for (int i = 0; i < array2.Length; i++)
+				if (IsVirtual(array2[i].Item) && (array3[i].Item.Item == 1 || IsVirtual(array3[i].Item.Item)))
+					throw new InvalidDataException("Unsupported virtual lottery projection");
+			reward = array3[0].Item.Item;
+			displayCount = array3[0].Item.Quantity;
+		}
 		Dictionary<uint, long> dictionary = new Dictionary<uint, long>();
 		if (table.GoldCost != 0)
 		{
@@ -497,7 +525,7 @@ public sealed class Cn115RandomBoxes
 		EquipmentMaterialConsumption[] array5 = array4;
 		Dictionary<long, uint> spent = array5.ToDictionary((EquipmentMaterialConsumption m) => m.Item.Instance, (EquipmentMaterialConsumption m) => m.Count);
 		InventoryItemRecord[] stored2 = stored.Where((InventoryItemRecord i) => !spent.TryGetValue(i.Instance, out var value) || value < BinaryPrimitives.ReadUInt32LittleEndian(i.State.AsSpan(6))).ToArray();
-		Cn115StackGrantPlanner.Plan plan2 = ((array3 == null) ? delivery.Plan(stored2, array.Select((PvfContentRewardRecipe.Candidate p) => ((uint)p.Item, Count: p.Count)).ToArray()) : delivery.Plan(stored2, array3.Select((Cn115ContentRewards.Draw d) => (Item: d.Item.Item, Quantity: d.Item.Quantity)).ToArray(), null, array3.Select((Cn115ContentRewards.Draw d) => d.Item).ToArray())) ?? throw new InvalidDataException("Lottery reward inventory full");
+		Cn115StackGrantPlanner.Plan plan2 = ((array3 == null) ? delivery.Plan(stored2, array.Select((PvfContentRewardRecipe.Candidate p) => ((uint)p.Item, Count: p.Count)).ToArray(), avatarLastSlot: inventory.AvatarLastSlot(character)) : delivery.Plan(stored2, array3.Select((Cn115ContentRewards.Draw d) => (Item: d.Item.Item, Quantity: d.Item.Quantity)).ToArray(), null, array3.Select((Cn115ContentRewards.Draw d) => d.Item).ToArray(), avatarLastSlot: inventory.AvatarLastSlot(character))) ?? throw new InvalidDataException("Lottery reward inventory full");
 		if (plan2.Updates.Any((InventoryStackUpdate u) => spent.ContainsKey(u.Before.Instance)))
 		{
 			throw new InvalidDataException("Lottery reward overlaps its cost");
@@ -511,7 +539,7 @@ public sealed class Cn115RandomBoxes
 		{
 			throw new InvalidDataException("C27 requires a reward slot");
 		}
-		byte[] response = RandomBoxCn115.Success(classic.Slot, array6[0], candidate2.Count, (object)inventory.Rule(reward) != null && inventory.Shape(reward) == TownEquipmentCn115.Shape.Avatar);
+		byte[] response = RandomBoxCn115.Success(classic.Slot, array6[0], displayCount, (object)inventory.Rule(reward) != null && inventory.Shape(reward) == TownEquipmentCn115.Shape.Avatar);
 		inventory.BuildBags(connection, character);
 		long num2 = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 		object obj2;
@@ -545,7 +573,7 @@ public sealed class Cn115RandomBoxes
 		IReadOnlyList<CashShopDelivery> newItems = plan2.NewItems;
 		IReadOnlyList<EquipmentReplacement> replacements = plan2.Updates.Select((InventoryStackUpdate u) => new EquipmentReplacement(u.Before, u.After)).ToArray();
 		DevilContractUse devilUse = devilContractUse;
-		return new LotteryOpening(sqliteInventoryStore.EnhanceOnce(accountId, id, key, request, null, null, array5, gold, goldCost, shared, response, null, cooldown, newItems, replacements, null, null, null, null, null, null, null, returnDestroyedFusion: false, devilUse) ?? throw new InvalidDataException("Lottery inventory, gold or cooldown changed before commit"), reward, candidate2.Count);
+		return new LotteryOpening(sqliteInventoryStore.EnhanceOnce(accountId, id, key, request, null, null, array5, gold, goldCost, shared, response, null, cooldown, newItems, replacements, null, null, null, null, null, null, null, returnDestroyedFusion: false, devilUse) ?? throw new InvalidDataException("Lottery inventory, gold or cooldown changed before commit"), reward, displayCount);
 	}
 
 	private void ValidateUse(GameConnectionState connection, CharacterRecord character, PvfContentRecord script, PvfConsumableRules.Rule rules)

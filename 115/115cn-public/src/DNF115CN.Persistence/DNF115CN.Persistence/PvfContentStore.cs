@@ -206,7 +206,7 @@ public sealed class PvfContentStore
 	{
 		if (runtime != null)
 		{
-			return runtime.Index("equipment").Keys.Select((Func<int, long>)((int i) => i)).ToHashSet();
+			return runtime.IndexWithExpire("equipment").Keys.Select((Func<int, long>)((int i) => i)).ToHashSet();
 		}
 		using SqliteConnection sqliteConnection = Open();
 		using SqliteCommand sqliteCommand = sqliteConnection.CreateCommand();
@@ -248,8 +248,11 @@ public sealed class PvfContentStore
 
 	private PvfContentRecord? RuntimeFind(string kind, long id)
 	{
+		IReadOnlyDictionary<int, string> index = (kind is "equipment" or "stackable")
+			? runtime.IndexWithExpire(kind)
+			: runtime.Index(kind);
 		bool flag = ((id < 0 || id > int.MaxValue) ? true : false);
-		if (flag || !runtime.Index(kind).TryGetValue((int)id, out string path))
+		if (flag || !index.TryGetValue((int)id, out string path))
 		{
 			return null;
 		}
@@ -304,7 +307,7 @@ public sealed class PvfContentStore
 		string[] array = new string[2] { "equipment", "stackable" };
 		foreach (string kind in array)
 		{
-			foreach (int item in runtime.Index(kind).Keys.Order())
+			foreach (int item in runtime.IndexWithExpire(kind).Keys.Order())
 			{
 				PvfContentRecord pvfContentRecord = RuntimeFind(kind, item);
 				if ((object)pvfContentRecord != null)

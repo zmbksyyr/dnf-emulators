@@ -13,7 +13,13 @@ public static class RaidApplicationCn115
 
 	public sealed record Reply(ushort Actor, uint Decision, byte NativeTail);
 
+	public sealed record PeerRequest(ushort Target, uint DisplayValue, uint DisplayRating, uint NativeValue);
+
 	public sealed record Applicant(ushort Actor, byte Server, byte Channel, uint DisplayValue, uint Fame, ushort Level, sbyte Job, byte Growth, byte[] Name, byte[] NativeProfile);
+
+	public const ushort PeerRequestOpcode = 10;
+
+	public const ushort PeerNoticeOpcode = 7;
 
 	public const ushort Apply = 814;
 
@@ -74,6 +80,55 @@ public static class RaidApplicationCn115
 			throw new InvalidDataException("Invalid applicant actor");
 		}
 		return new Reply(num, BinaryPrimitives.ReadUInt32LittleEndian(body.Slice(3)), body[7]);
+	}
+
+	public static PeerRequest ParsePeerRequest(ReadOnlySpan<byte> body)
+	{
+		if (body.Length < 15 || body[2] != Mode)
+		{
+			throw new InvalidDataException("Invalid CN raid peer request");
+		}
+		ushort target = BinaryPrimitives.ReadUInt16LittleEndian(body);
+		if (target == 0 || target == ushort.MaxValue)
+		{
+			throw new InvalidDataException("Invalid raid peer target");
+		}
+		return new PeerRequest(
+			target,
+			BinaryPrimitives.ReadUInt32LittleEndian(body.Slice(3)),
+			BinaryPrimitives.ReadUInt32LittleEndian(body.Slice(7)),
+			BinaryPrimitives.ReadUInt32LittleEndian(body.Slice(11)));
+	}
+
+	public static byte[] EncodePeerNotice(ushort sender, uint displayValue, uint fame, int? channelType = null)
+	{
+		if (sender == 0 || sender == ushort.MaxValue)
+		{
+			throw new ArgumentOutOfRangeException(nameof(sender));
+		}
+		int extra = (channelType is 64 or 65 ? 2 : 0) + (channelType is 76 or 78 ? 3 : 0);
+		byte[] body = new byte[25 + extra];
+		BinaryPrimitives.WriteUInt16LittleEndian(body, sender);
+		body[2] = Mode;
+		BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(3), displayValue);
+		BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(17), fame);
+		return body;
+	}
+
+	public static byte[] PeerResponse()
+	{
+		return new byte[1] { 1 };
+	}
+
+	public static byte[] PeerFailure(ushort code = 0)
+	{
+		return new byte[4]
+		{
+			0,
+			(byte)code,
+			(byte)(code >> 8),
+			Mode
+		};
 	}
 
 	public static byte[] EncodeNotice(Applicant applicant, bool remove = false)

@@ -17,7 +17,7 @@ using DNF115CN.Protocol.Game;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class Cn115TotalWarPreparation(Cn115PartyDirectory parties, TotalWarRunStore runs, SqliteSpecialDungeonStore counters, PvfTotalWarCatalog rules, IProtocolLog log) : IAsyncDisposable
+public sealed partial class Cn115TotalWarPreparation(Cn115PartyDirectory parties, TotalWarRunStore runs, SqliteSpecialDungeonStore counters, PvfTotalWarCatalog rules, IProtocolLog log) : IAsyncDisposable
 {
 	private sealed class Departure(Cn115PartyDirectory.Snapshot party, Cn115PartyDirectory.Member member)
 	{
@@ -56,31 +56,31 @@ public sealed class Cn115TotalWarPreparation(Cn115PartyDirectory parties, TotalW
 
 	private readonly Dictionary<(string Run, PvfTotalWarCatalog.Cell Cell, int Slot), TotalWarRun.GroundDrop[]> pendingLoot = new Dictionary<(string, PvfTotalWarCatalog.Cell, int), TotalWarRun.GroundDrop[]>();
 
-	public SemaphoreSlim? OperationGate { get; init; }
+	public SemaphoreSlim? OperationGate { get; set; }
 
-	public PvfSpecialChannelCatalog? Channels { get; init; }
+	public PvfSpecialChannelCatalog? Channels { get; set; }
 
-	public SqliteCharacterStore? Characters { get; init; }
+	public SqliteCharacterStore? Characters { get; set; }
 
-	public Cn115Inventory? Inventory { get; init; }
+	public Cn115Inventory? Inventory { get; set; }
 
-	public Cn115TotalWarWireOptions Wire { get; init; } = new Cn115TotalWarWireOptions();
+	public Cn115TotalWarWireOptions Wire { get; set; } = new Cn115TotalWarWireOptions();
 
-	public TimeSpan GameUtcOffset { get; init; } = TimeSpan.FromHours(8);
+	public TimeSpan GameUtcOffset { get; set; } = TimeSpan.FromHours(8);
 
-	public TimeSpan ResetClock { get; init; }
+	public TimeSpan ResetClock { get; set; }
 
 	public Cn115TotalWarAwards? Awards { get; set; }
 
-	public Func<Cn115PartyDirectory.Snapshot, CancellationToken, Task>? PublishParty { get; init; }
+	public Func<Cn115PartyDirectory.Snapshot, CancellationToken, Task>? PublishParty { get; set; }
 
-	public TimeProvider Clock { get; init; } = TimeProvider.System;
+	public TimeProvider Clock { get; set; } = TimeProvider.System;
 
 	public Func<TotalWarRun, CancellationToken, Task>? Publish { get; set; }
 
-	public PvfDungeonPotionCatalog? PotionRules { get; init; }
+	public PvfDungeonPotionCatalog? PotionRules { get; set; }
 
-	public Func<QuestAdventureProfile, byte[], byte[][]>? RollGround { get; init; }
+	public Func<QuestAdventureProfile, byte[], byte[][]>? RollGround { get; set; }
 
 	public async Task<bool> GmMoveRoomAsync(GameConnectionState c, GmRoomTarget target, CancellationToken ct)
 	{
@@ -216,13 +216,9 @@ public sealed class Cn115TotalWarPreparation(Cn115PartyDirectory parties, TotalW
 						throw new InvalidDataException("Total War retry changed");
 					}
 				}
-				else
+				else if ((uint)totalWarRun.State > 1u)
 				{
-					TotalWarRun.RunState state = totalWarRun.State;
-					if ((uint)state > 1u)
-					{
-						throw new InvalidDataException("Total War already ended");
-					}
+					throw new InvalidDataException("Total War already ended");
 				}
 			}
 			else
@@ -230,6 +226,7 @@ public sealed class Cn115TotalWarPreparation(Cn115PartyDirectory parties, TotalW
 				ValidateAdmission(party, initial: true);
 				TotalWarRun totalWarRun2 = new TotalWarRun(rules, character, party.Members.Select((Cn115PartyDirectory.Member m) => new TotalWarRun.Member(m.Account, m.Character, m.Connection.ConnectionId, m.Seat)).ToArray(), BinaryPrimitives.ReadUInt64LittleEndian(RandomNumberGenerator.GetBytes(8)), now)
 				{
+					SquadFriendly = runs.SquadFriendly,
 					Recruitment = new TotalWarRun.RecruitmentState(party.Server, party.Channel, party.Options)
 				};
 				QuestAdventureProfile source = scenes(totalWarRun2);
@@ -241,12 +238,20 @@ public sealed class Cn115TotalWarPreparation(Cn115PartyDirectory parties, TotalW
 					throw new InvalidDataException("Total War weekly admission exhausted");
 				}
 				party = parties.BindRun(c, totalWarRun2.Id.ToString("N"));
+				Cn115PartyDirectory.Member[] members = party.Members;
+				foreach (Cn115PartyDirectory.Member member in members)
+				{
+					if (member.Connection != null)
+					{
+						member.Connection.TotalWarEntryView = null;
+					}
+				}
 			}
 			await SendResponse(c, 2065, new byte[1] { 1 }, ct);
 			await AdvanceAsync(party, ct);
 			StartTimer();
 		}
-		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? true : false)
+		catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? 1 : 0) != 0)
 		{
 			log.Write(ProtocolLogLevel.Warn, "TOTAL-WAR", "C2065 rejected: " + ex.Message, c.ConnectionId);
 			await SendResponse(c, 2065, TotalWarCn115.StartFailure(Wire.StartFailureCode, Wire.StartFailureReason, Wire.StartMemberReasons), ct);
@@ -288,8 +293,7 @@ public sealed class Cn115TotalWarPreparation(Cn115PartyDirectory parties, TotalW
 	private static async Task SendResponse(GameConnectionState c, ushort opcode, byte[] body, CancellationToken ct)
 	{
 		int num = opcode % 14;
-		bool flag = (((uint)(num - 2) <= 2u || num == 9 || num == 12) ? true : false);
-		int num2 = (flag ? 16 : 8);
+		int num2 = (((((uint)(num - 2) <= 2u || num == 9 || num == 12) ? 1 : 0) != 0) ? 16 : 8);
 		byte[] array = new byte[(body.Length + num2 - 1) / num2 * num2];
 		body.CopyTo(array, 0);
 		await c.Sink.SendAsync(GamePacketCn115.Seal(1, opcode, Cn115PacketCipher.Transform(c.Cn115KeyMaterial, opcode, array, encrypt: true)), $"CN115 Total War S{opcode}", ct);
@@ -369,6 +373,7 @@ public sealed class Cn115TotalWarPreparation(Cn115PartyDirectory parties, TotalW
 					case 70:
 					case 71:
 					case 72:
+					case 1426:
 						flag = true;
 						break;
 					default:
@@ -385,19 +390,72 @@ public sealed class Cn115TotalWarPreparation(Cn115PartyDirectory parties, TotalW
 						TotalWarRun run = OwnedRun(c, id);
 						await RetryReturns(run, ct);
 						await RetryRooms(run, ct);
+						if (opcode == 46)
+						{
+							await HandleTotalWarClearAsync(c, party, run, frame, ct);
+							return true;
+						}
 						switch (opcode)
 						{
 						case 72:
 							await HandleNavigation(c, party, run, frame, ct);
 							return true;
+						case 69:
+						case 70:
+						case 71:
+						case 1426:
+							if (run.State == TotalWarRun.RunState.Result && resultViews.Contains((id, c.ConnectionId)) && adventure != null)
+							{
+								ushort num = opcode;
+								bool flag2 = (((uint)(num - 69) <= 1u || num == 1426) ? true : false);
+								if (flag2 && frame.Length == 13)
+								{
+									await adventure.AcknowledgeSeonCardAsync(c, (ushort)((opcode == 1426) ? 71 : opcode), ct);
+								}
+								else if (opcode == 71 && frame.Length == 21 && ((ReadOnlySpan<byte>)Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false).AsSpan()).IndexOfAnyExcept((byte)0) < 0)
+								{
+									await adventure.AcknowledgeSeonCardAsync(c, 71, ct);
+								}
+							}
+							return true;
+						case 42:
+							if (frame.Length == 13 && run.State == TotalWarRun.RunState.Result && resultViews.Contains((id, c.ConnectionId)))
+							{
+								SpecialDungeonOwner resultOwner = new SpecialDungeonOwner(c.Session.AccountId.Value, c.Session.SelectedCharacterId.Value);
+								Cn115PartyDirectory.Member[] resultFanout = ((party.Leader == resultOwner.Character) ? party.Members.Where((Cn115PartyDirectory.Member m) => m.Character != resultOwner.Character && m.Connection != null && !m.Connection.Disconnected.IsCancellationRequested && m.Connection.Session.AccountId == m.Account && m.Connection.Session.SelectedCharacterId == m.Character && resultViews.Contains((id, m.Connection.ConnectionId))).ToArray() : Array.Empty<Cn115PartyDirectory.Member>());
+								string text2 = $"result-return:{resultOwner.Character}";
+								if ((object)runs.Execute(resultOwner, id, text2, Encoding.UTF8.GetBytes(text2), Clock.GetUtcNow(), (TotalWarRun next) =>
+								{
+									if (!next.Acknowledge(resultOwner.Character))
+									{
+										throw new InvalidDataException("Total War result owner changed");
+									}
+									Cn115PartyDirectory.Member[] array3 = resultFanout;
+									foreach (Cn115PartyDirectory.Member member2 in array3)
+									{
+										if (next.State == TotalWarRun.RunState.Result)
+										{
+											next.Acknowledge(member2.Character);
+										}
+									}
+									return new TotalWarRunStore.Transition(new byte[1] { 1 }, Array.Empty<SpecialDungeonEconomy>());
+								}) != null)
+								{
+									returning[(id, resultOwner.Character)] = 42;
+									await AdvanceAsync(party, ct);
+									await RetryReturns(OwnedRun(c, id), ct);
+								}
+								return true;
+							}
+							break;
 						case 15:
 						{
 							if (frame.Length != 21 || adventure == null || scenes == null)
 							{
 								return true;
 							}
-							byte[] array2 = Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false);
-							if (BinaryPrimitives.ReadInt32LittleEndian(array2) != rules.Dungeon || ((ReadOnlySpan<byte>)array2.AsSpan(4)).ContainsAnyExcept((byte)0) || c.Session.SelectedCharacterId != run.Leader)
+							byte[] array = Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false);
+							if (BinaryPrimitives.ReadInt32LittleEndian(array) != rules.Dungeon || ((ReadOnlySpan<byte>)array.AsSpan(4)).ContainsAnyExcept((byte)0) || c.Session.SelectedCharacterId != run.Leader)
 							{
 								return true;
 							}
@@ -421,88 +479,96 @@ public sealed class Cn115TotalWarPreparation(Cn115PartyDirectory parties, TotalW
 							await AdvanceAsync(party, ct);
 							return true;
 						}
-						default:
-							if (run.State == TotalWarRun.RunState.Fighting || (opcode == 43 && run.State == TotalWarRun.RunState.Succeeded))
-							{
-								DateTimeOffset utcNow = Clock.GetUtcNow();
-								DateTimeOffset? deadline = run.Deadline;
-								if (!(utcNow >= deadline))
-								{
-									QuestAdventureState state = c.QuestAdventure;
-									if (state != null)
-									{
-										TotalWarBattle totalWar = state.TotalWar;
-										if (totalWar != null && !(totalWar.RunId != id) && totalWar.Attempt == run.Attempt && totalWar.Members.Any((TotalWarBattle.Participant p) => p.Connection == c && p.State == state) && adventure != null && frame.Length >= 13)
-										{
-											if (opcode == 42 && frame.Length == 13)
-											{
-												await Retreat(c, run, totalWar, ct, 42);
-												return true;
-											}
-											switch (opcode)
-											{
-											case 37:
-											case 39:
-											case 43:
-											case 45:
-												flag = true;
-												break;
-											default:
-												flag = false;
-												break;
-											}
-											if (!flag)
-											{
-												return true;
-											}
-											byte[] array = Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false);
-											TotalWarBattle.Participant member = totalWar.Members.Single((TotalWarBattle.Participant p) => p.Connection == c);
-											if (!member.EntrySent || !member.RoomSent)
-											{
-												return true;
-											}
-											if (opcode == 37 && array.Length == 16)
-											{
-												Cn115QuestAdventure.RefreshTotalWar(totalWar, run);
-												await adventure.LoadTotalWarAsync(member, ct);
-												foreach (ushort item in member.State.Dead)
-												{
-													await SendLootDeath(run, member, item, ct);
-												}
-												await adventure.SpawnTotalWarPatrolsAsync(member, run, ct);
-												await RestoreLife(run, member, ct);
-												return true;
-											}
-											if (!state.Loaded || run.Members.Single((TotalWarRun.Member m) => m.Character == member.Character).Dead || TotalWarBattle.Cell(state.CurrentRoom) != run.Position)
-											{
-												return true;
-											}
-											if (opcode == 39)
-											{
-												int num = array.Length;
-												if (num >= 88 && num <= 512 && array.Length % 8 == 0)
-												{
-													await MonsterDied(c, run, state, BinaryPrimitives.ReadUInt16LittleEndian(array), ct);
-													break;
-												}
-											}
-											if (opcode == 45 && array.Length == 128)
-											{
-												await Move(c, run, state, frame, array, ct);
-											}
-											else if (opcode == 43 && array.Length == 24)
-											{
-												await PickLoot(c, run, state, array, ct);
-											}
-											break;
-										}
-									}
-								}
-							}
+						}
+						if (run.State != TotalWarRun.RunState.Fighting && (opcode != 43 || run.State != TotalWarRun.RunState.Succeeded))
+						{
+							goto IL_1344;
+						}
+						DateTimeOffset utcNow = Clock.GetUtcNow();
+						DateTimeOffset? deadline = run.Deadline;
+						if (utcNow >= deadline)
+						{
+							goto IL_1344;
+						}
+						QuestAdventureState state = c.QuestAdventure;
+						if (state == null)
+						{
+							goto IL_1344;
+						}
+						TotalWarBattle totalWar = state.TotalWar;
+						if (totalWar == null || totalWar.RunId != id || totalWar.Attempt != run.Attempt || !totalWar.Members.Any((TotalWarBattle.Participant p) => p.Connection == c && p.State == state) || adventure == null || frame.Length < 13)
+						{
+							goto IL_1344;
+						}
+						if (opcode == 42 && frame.Length == 13)
+						{
+							await Retreat(c, run, totalWar, ct, 42);
 							return true;
 						}
+						switch (opcode)
+						{
+						case 37:
+						case 39:
+						case 43:
+						case 45:
+							flag = true;
+							break;
+						default:
+							flag = false;
+							break;
+						}
+						if (!flag)
+						{
+							return true;
+						}
+						byte[] array2 = Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false);
+						TotalWarBattle.Participant member = totalWar.Members.Single((TotalWarBattle.Participant p) => p.Connection == c);
+						if (!member.EntrySent || !member.RoomSent)
+						{
+							return true;
+						}
+						if (opcode == 37 && array2.Length == 16)
+						{
+							Cn115QuestAdventure.RefreshTotalWar(totalWar, run);
+							await adventure.LoadTotalWarAsync(member, ct);
+							foreach (ushort item in member.State.Dead)
+							{
+								await SendLootDeath(run, member, item, ct);
+							}
+							await adventure.SpawnTotalWarPatrolsAsync(member, run, ct);
+							await RestoreLife(run, member, ct);
+							return true;
+						}
+						if (!state.Loaded || run.Members.Single((TotalWarRun.Member m) => m.Character == member.Character).Dead || TotalWarBattle.Cell(state.CurrentRoom) != run.Position)
+						{
+							return true;
+						}
+						if (opcode != 39)
+						{
+							goto IL_11fa;
+						}
+						int num2 = array2.Length;
+						if (num2 < 88 || num2 > 512 || array2.Length % 8 != 0)
+						{
+							goto IL_11fa;
+						}
+						await MonsterDied(c, run, state, BinaryPrimitives.ReadUInt16LittleEndian(array2), ct);
+						goto end_IL_01d5;
+						IL_11fa:
+						if (opcode == 45 && array2.Length == 128)
+						{
+							await Move(c, run, state, frame, array2, ct);
+						}
+						else if (opcode == 43 && array2.Length == 24)
+						{
+							await PickLoot(c, run, state, array2, ct);
+						}
+						goto end_IL_01d5;
+						IL_1344:
+						return true;
+						end_IL_01d5:;
 					}
-					catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? true : false)
+					catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? 1 : 0) != 0)
 					{
 						log.Write(ProtocolLogLevel.Warn, "TOTAL-WAR", $"C{opcode} rejected: {ex.Message}", c.ConnectionId);
 					}
@@ -567,6 +633,10 @@ public sealed class Cn115TotalWarPreparation(Cn115PartyDirectory parties, TotalW
 				{
 					log.Write(ProtocolLogLevel.Warn, "TOTAL-WAR", "Committed death retained: " + ex.Message, p.Connection.ConnectionId);
 				}
+				catch (OperationCanceledException ex2) when (Cn110SharedDeathFanoutR67.IsDisconnectedRecipient(ex2, p.Connection, ct))
+				{
+					log.Write(ProtocolLogLevel.Warn, "TOTAL-WAR", "Committed death retained: " + ex2.Message, p.Connection.ConnectionId);
+				}
 			}
 		}
 		if (Publish != null)
@@ -602,28 +672,28 @@ public sealed class Cn115TotalWarPreparation(Cn115PartyDirectory parties, TotalW
 			switch (num2)
 			{
 			case -1:
-				if (num3 != 0)
+				if (num3 == 0)
 				{
-					goto default;
+					num4 = 0;
+					break;
 				}
-				num4 = 0;
-				break;
+				goto default;
 			case 1:
-				if (num3 != 0)
+				if (num3 == 0)
 				{
-					goto default;
+					num4 = 1;
+					break;
 				}
-				num4 = 1;
-				break;
+				goto default;
 			case 0:
 				if (num3 != -1)
 				{
-					if (num3 != 1)
+					if (num3 == 1)
 					{
-						goto default;
+						num4 = 3;
+						break;
 					}
-					num4 = 3;
-					break;
+					goto default;
 				}
 				num4 = 2;
 				break;
@@ -718,7 +788,7 @@ public sealed class Cn115TotalWarPreparation(Cn115PartyDirectory parties, TotalW
 			{
 				if (!p.EntrySent)
 				{
-					await adventure.EnterTotalWarAsync(p, ct);
+					await adventure.EnterTotalWarAsync(p, Cn115TotalWarState.Build(run, Clock.GetUtcNow(), Wire), TotalWarCn115.Gauges(run.Battlefield.Gauges), ct);
 				}
 				else if (!p.RoomSent)
 				{
@@ -728,6 +798,10 @@ public sealed class Cn115TotalWarPreparation(Cn115PartyDirectory parties, TotalW
 			catch (IOException ex)
 			{
 				log.Write(ProtocolLogLevel.Warn, "TOTAL-WAR", "Committed room retained: " + ex.Message, p.Connection.ConnectionId);
+			}
+			catch (OperationCanceledException ex2) when (Cn110PartySceneProjectionR79.IsDisconnectedRecipient(ex2, p.Connection, ct))
+			{
+				log.Write(ProtocolLogLevel.Warn, "TOTAL-WAR", "Committed room retained: " + ex2.Message, p.Connection.ConnectionId);
 			}
 		}
 	}
@@ -765,6 +839,10 @@ public sealed class Cn115TotalWarPreparation(Cn115PartyDirectory parties, TotalW
 			catch (IOException ex)
 			{
 				log.Write(ProtocolLogLevel.Warn, "TOTAL-WAR", "Committed retreat retained: " + ex.Message, p.Connection.ConnectionId);
+			}
+			catch (OperationCanceledException ex2) when (Cn110PartyResultIsolationR63.IsDisconnectedRecipient(ex2, p.Connection, ct))
+			{
+				log.Write(ProtocolLogLevel.Warn, "TOTAL-WAR", "Committed retreat retained: " + ex2.Message, p.Connection.ConnectionId);
 			}
 		}
 	}
@@ -911,6 +989,10 @@ public sealed class Cn115TotalWarPreparation(Cn115PartyDirectory parties, TotalW
 			{
 				log.Write(ProtocolLogLevel.Warn, "TOTAL-WAR", "Departure retained: " + ex.Message, c.ConnectionId);
 			}
+			catch (OperationCanceledException ex2) when (Cn110PartyDepartureRecoveryR77.IsDisconnectedRecipient(ex2, c, ct))
+			{
+				log.Write(ProtocolLogLevel.Warn, "TOTAL-WAR", "Departure retained: " + ex2.Message, c.ConnectionId);
+			}
 		}
 	}
 
@@ -1024,8 +1106,7 @@ public sealed class Cn115TotalWarPreparation(Cn115PartyDirectory parties, TotalW
 		try
 		{
 			int num = opcode % 14;
-			bool flag = (((uint)(num - 2) <= 2u || num == 9 || num == 12) ? true : false);
-			int num2 = (flag ? 16 : 8);
+			int num2 = (((((uint)(num - 2) <= 2u || num == 9 || num == 12) ? 1 : 0) != 0) ? 16 : 8);
 			byte[] array = new byte[(body.Length + num2 - 1) / num2 * num2];
 			body.CopyTo(array, 0);
 			await c.Sink.SendAsync(GamePacketCn115.Seal(0, opcode, Cn115PacketCipher.Transform(c.Cn115KeyMaterial, opcode, array, encrypt: true)), $"CN115 Total War N{opcode}", ct);
@@ -1034,6 +1115,11 @@ public sealed class Cn115TotalWarPreparation(Cn115PartyDirectory parties, TotalW
 		catch (IOException ex)
 		{
 			log.Write(ProtocolLogLevel.Warn, "TOTAL-WAR", "Committed state retained: " + ex.Message, c.ConnectionId);
+			return false;
+		}
+		catch (OperationCanceledException ex2) when (Cn110PendingActionRecoveryR80.IsDisconnectedRecipient(ex2, c, ct))
+		{
+			log.Write(ProtocolLogLevel.Warn, "TOTAL-WAR", "Committed state retained: " + ex2.Message, c.ConnectionId);
 			return false;
 		}
 	}
@@ -1087,7 +1173,7 @@ public sealed class Cn115TotalWarPreparation(Cn115PartyDirectory parties, TotalW
 		}
 		if (!run.Closed)
 		{
-			TotalWarRun totalWarRun = TotalWarRun.Restore(rules, run.Capture(), now, disconnect: false);
+			TotalWarRun totalWarRun = TotalWarRun.Restore(rules, run.Capture(), now, disconnect: false, runs.SquadFriendly);
 			bool flag = totalWarRun.Tick(now);
 			bool starting = totalWarRun.State == TotalWarRun.RunState.Countdown && totalWarRun.Start(totalWarRun.Leader, now);
 			if (flag | starting)
@@ -1160,20 +1246,26 @@ public sealed class Cn115TotalWarPreparation(Cn115PartyDirectory parties, TotalW
 		if (run.State == TotalWarRun.RunState.Result)
 		{
 			Cn115PartyDirectory.Member[] members = party.Members;
-			foreach (Cn115PartyDirectory.Member member2 in members)
+			Cn115PartyDirectory.Member[] array3 = members;
+			foreach (Cn115PartyDirectory.Member member2 in array3)
 			{
 				GameConnectionState connection = member2.Connection;
 				if (connection != null && run.Owns(member2.Account, member2.Character, connection.ConnectionId))
 				{
-					await PresentResult(connection, run, ct);
+					try
+					{
+						await PresentResult(connection, run, ct);
+					}
+					catch (OperationCanceledException ex) when (Cn110PartyResultIsolationR63.IsDisconnectedRecipient(ex, connection, ct))
+					{
+						log.Write(ProtocolLogLevel.Warn, "TOTAL-WAR", "Committed result retained: " + ex.Message, connection.ConnectionId);
+					}
 				}
 			}
 		}
 		else
 		{
-			TotalWarRun.RunState state = run.State;
-			bool flag2 = (uint)(state - 5) <= 1u;
-			if (flag2 && battles.TryGetValue(id, out battle))
+			if ((uint)(run.State - 5) <= 1u && battles.TryGetValue(id, out battle))
 			{
 				foreach (TotalWarBattle.Participant member3 in battle.Members)
 				{
@@ -1190,9 +1282,13 @@ public sealed class Cn115TotalWarPreparation(Cn115PartyDirectory parties, TotalW
 					{
 						await adventure.SpawnTotalWarPatrolsAsync(p, run, ct);
 					}
-					catch (IOException ex)
+					catch (IOException ex2)
 					{
-						log.Write(ProtocolLogLevel.Warn, "TOTAL-WAR", "Committed patrol retained: " + ex.Message, p.Connection.ConnectionId);
+						log.Write(ProtocolLogLevel.Warn, "TOTAL-WAR", "Committed patrol retained: " + ex2.Message, p.Connection.ConnectionId);
+					}
+					catch (OperationCanceledException ex3) when (Cn110PartySceneProjectionR79.IsDisconnectedRecipient(ex3, p.Connection, ct))
+					{
+						log.Write(ProtocolLogLevel.Warn, "TOTAL-WAR", "Committed patrol retained: " + ex3.Message, p.Connection.ConnectionId);
 					}
 				}
 			}
@@ -1206,23 +1302,28 @@ public sealed class Cn115TotalWarPreparation(Cn115PartyDirectory parties, TotalW
 		{
 			parties.ReleaseRun(id, party.Members.Length == 0);
 			battles.Remove(id);
-			(string, long, ushort)[] array3 = projected.Keys.Where(((string Run, long Connection, ushort Opcode) k) => k.Run == id).ToArray();
-			foreach ((string, long, ushort) key in array3)
+			(string, long, ushort)[] array4 = projected.Keys.Where(((string Run, long Connection, ushort Opcode) k) => k.Run == id).ToArray();
+			foreach ((string, long, ushort) key in array4)
 			{
 				projected.Remove(key);
 			}
 			resultViews.RemoveWhere(((string Run, long Connection) k) => k.Run == id);
 			potionViews.RemoveWhere(((string Run, long Attempt, long Connection, long Epoch) k) => k.Run == id);
 			dirtyRosters.Remove(id);
-			(string, PvfTotalWarCatalog.Cell, int)[] array4 = pendingLoot.Keys.Where(((string Run, PvfTotalWarCatalog.Cell Cell, int Slot) k) => k.Run == id).ToArray();
-			foreach ((string, PvfTotalWarCatalog.Cell, int) key2 in array4)
+			(string, PvfTotalWarCatalog.Cell, int)[] array5 = pendingLoot.Keys.Where(((string Run, PvfTotalWarCatalog.Cell Cell, int Slot) k) => k.Run == id).ToArray();
+			foreach ((string, PvfTotalWarCatalog.Cell, int) key2 in array5)
 			{
 				pendingLoot.Remove(key2);
 			}
 		}
 	}
 
-	public async Task ReconcileAsync(GameConnectionState connection, CancellationToken ct)
+	public Task ReconcileAsync(GameConnectionState connection, CancellationToken ct)
+	{
+		return ReconcileAsync(connection, ct, null);
+	}
+
+	public async Task ReconcileAsync(GameConnectionState connection, CancellationToken ct, ActiveSpecialDungeonLookup? activeRuns)
 	{
 		await RetryDepartures(ct);
 		DateTimeOffset now = Clock.GetUtcNow();
@@ -1279,12 +1380,51 @@ public sealed class Cn115TotalWarPreparation(Cn115PartyDirectory parties, TotalW
 			return;
 		}
 		SpecialDungeonOwner actor2 = new SpecialDungeonOwner(account, character);
-		SavedSpecialDungeon savedSpecialDungeon = counters.Find(account, character);
-		if (savedSpecialDungeon?.Content != "special:TotalWar")
+		if (connection.QuestTownId == rules.Recruiting.Town && (connection.QuestTownArea == rules.Recruiting.Index || connection.QuestTownArea == rules.Waiting.Index))
+		{
+			LogicalSession.IdentityStamp stamp = connection.Session.ReadIdentity();
+			(LogicalSession.IdentityStamp stamp, string, int) view = (stamp: stamp, Period(now), runs.Access.WeeklyLimit(rules.WeeklyEntries));
+			(LogicalSession.IdentityStamp, string, int)? totalWarEntryView = connection.TotalWarEntryView;
+			(LogicalSession.IdentityStamp, string, int) tuple = view;
+			bool hasValue = totalWarEntryView.HasValue;
+			int num;
+			if (!hasValue)
+			{
+				num = 1;
+			}
+			else if (!hasValue)
+			{
+				num = 0;
+			}
+			else
+			{
+				(LogicalSession.IdentityStamp, string, int) valueOrDefault = totalWarEntryView.GetValueOrDefault();
+				num = ((valueOrDefault.Item1 != tuple.Item1 || valueOrDefault.Item2 != tuple.Item2 || valueOrDefault.Item3 != tuple.Item3) ? 1 : 0);
+			}
+			if (num != 0)
+			{
+				byte[] body = Cn110TotalWarEntries.Build(counters, actor2, rules.Dungeon, view.Item2, view.Item3);
+				hasValue = connection.Session.Owns(stamp);
+				if (hasValue)
+				{
+					hasValue = await TrySend(connection, 537, body, ct);
+				}
+				if (hasValue && connection.Session.Owns(stamp))
+				{
+					connection.TotalWarEntryView = view;
+				}
+			}
+		}
+		else
+		{
+			connection.TotalWarEntryView = null;
+		}
+		ActiveSpecialDungeon activeSpecialDungeon = counters.FindActive(account, character, activeRuns);
+		if (activeSpecialDungeon?.Content != "special:TotalWar")
 		{
 			return;
 		}
-		TotalWarRun totalWarRun = runs.Find(actor2, savedSpecialDungeon.RunId, now);
+		TotalWarRun totalWarRun = runs.Find(actor2, activeSpecialDungeon.RunId, now);
 		if (totalWarRun.Closed)
 		{
 			return;
@@ -1295,12 +1435,12 @@ public sealed class Cn115TotalWarPreparation(Cn115PartyDirectory parties, TotalW
 			return;
 		}
 		Cn115PartyDirectory.Snapshot snapshot = parties.Find(connection);
-		if (totalWarRun.Owns(account, character, connection.ConnectionId) && snapshot?.RunId == savedSpecialDungeon.RunId)
+		if (totalWarRun.Owns(account, character, connection.ConnectionId) && snapshot?.RunId == activeSpecialDungeon.RunId)
 		{
 			await AdvanceAsync(snapshot, ct);
 			return;
 		}
-		if ((object)snapshot != null && snapshot.RunId != savedSpecialDungeon.RunId)
+		if ((object)snapshot != null && snapshot.RunId != activeSpecialDungeon.RunId)
 		{
 			throw new InvalidDataException("Total War recovery conflicts with recruitment");
 		}
@@ -1311,11 +1451,11 @@ public sealed class Cn115TotalWarPreparation(Cn115PartyDirectory parties, TotalW
 			{
 				throw new InvalidDataException("Total War is owned by another connection");
 			}
-			Cn115PartyDirectory.Snapshot restored = parties.RestoreRun(connection, savedSpecialDungeon.RunId, recruitment.Server, recruitment.Channel, totalWarRun.Leader, recruitment.Options, (from member2 in totalWarRun.Members
+			Cn115PartyDirectory.Snapshot restored = parties.RestoreRun(connection, activeSpecialDungeon.RunId, recruitment.Server, recruitment.Channel, totalWarRun.Leader, recruitment.Options, (from member2 in totalWarRun.Members
 				where !member2.Expired
 				select new Cn115PartyDirectory.SavedMember(member2.Account, member2.Character, member2.Seat)).ToArray());
 			string text2 = $"reconnect:{process}:{character}:{connection.ConnectionId}:{member.DisconnectedAt.Value.UtcTicks}";
-			if ((object)runs.Execute(actor2, savedSpecialDungeon.RunId, text2, Encoding.UTF8.GetBytes(text2), now, (TotalWarRun next) =>
+			if ((object)runs.Execute(actor2, activeSpecialDungeon.RunId, text2, Encoding.UTF8.GetBytes(text2), now, (TotalWarRun next) =>
 			{
 				if (!next.Reconnect(account, character, connection.ConnectionId, now))
 				{
@@ -1332,78 +1472,6 @@ public sealed class Cn115TotalWarPreparation(Cn115PartyDirectory parties, TotalW
 			}
 			await AdvanceAsync(restored, ct);
 			StartTimer();
-		}
-	}
-
-	private async Task PublishState(TotalWarRun run, CancellationToken ct)
-	{
-		string id = run.Id.ToString("N");
-		Cn115PartyDirectory.Snapshot snapshot = parties.FindRun(id);
-		if ((object)snapshot == null || run.State == TotalWarRun.RunState.Result)
-		{
-			return;
-		}
-		byte[] state = Cn115TotalWarState.Build(run, Clock.GetUtcNow(), Wire);
-		byte[] gauges = TotalWarCn115.Gauges(run.Battlefield.Gauges);
-		Cn115PartyDirectory.Member[] members = snapshot.Members;
-		foreach (Cn115PartyDirectory.Member member in members)
-		{
-			GameConnectionState c = member.Connection;
-			if (c == null || !run.Owns(member.Account, member.Character, c.ConnectionId))
-			{
-				continue;
-			}
-			(ushort, byte[])[] array = new (ushort, byte[])[2]
-			{
-				(2282, state),
-				(2283, gauges)
-			};
-			for (int j = 0; j < array.Length; j++)
-			{
-				(ushort, byte[]) tuple = array[j];
-				ushort item = tuple.Item1;
-				byte[] body = tuple.Item2;
-				(string id, long ConnectionId, ushort opcode) key = (id: id, ConnectionId: c.ConnectionId, opcode: item);
-				if ((!projected.TryGetValue(key, out byte[] value) || !((ReadOnlySpan<byte>)value.AsSpan()).SequenceEqual((ReadOnlySpan<byte>)body)) && await TrySend(c, item, body, ct))
-				{
-					projected[key] = body;
-				}
-			}
-		}
-	}
-
-	private async Task PresentResult(GameConnectionState c, TotalWarRun run, CancellationToken ct)
-	{
-		(string, long ConnectionId) key = (run.Id.ToString("N"), ConnectionId: c.ConnectionId);
-		if (resultViews.Contains(key) || Awards == null || Inventory == null || Characters == null)
-		{
-			return;
-		}
-		try
-		{
-			if (!(await TrySend(c, 2282, Cn115TotalWarState.Build(run, Clock.GetUtcNow(), Wire, closingScene: true), ct)))
-			{
-				return;
-			}
-			QuestAdventureState questAdventure = c.QuestAdventure;
-			if (questAdventure != null)
-			{
-				TotalWarBattle totalWar = questAdventure.TotalWar;
-				if (totalWar != null && adventure != null)
-				{
-					await adventure.ReturnTotalWarAsync(totalWar.Members.Single((TotalWarBattle.Participant p) => p.Connection == c), acknowledge: false, ct);
-				}
-			}
-			CharacterRecord character = Characters.Find(c.Session.AccountId.Value, c.Session.SelectedCharacterId.Value) ?? throw new InvalidDataException("Missing Total War reward owner");
-			await Inventory.SendBagsAsync(c, character, ct);
-			if (await TrySend(c, 2284, Awards.View(run), ct) && await TrySend(c, 2282, Cn115TotalWarState.Build(run, Clock.GetUtcNow(), Wire), ct))
-			{
-				resultViews.Add(key);
-			}
-		}
-		catch (IOException ex)
-		{
-			log.Write(ProtocolLogLevel.Warn, "TOTAL-WAR", "Result retained for retry: " + ex.Message, c.ConnectionId);
 		}
 	}
 
@@ -1597,6 +1665,7 @@ public sealed class Cn115TotalWarPreparation(Cn115PartyDirectory parties, TotalW
 			return;
 		}
 		await adventure.SendTotalWarPickup(c, specialDungeonCommitResult.Response, ct);
+		await Inventory.AfterGroundPickupAsync(c, player, groundPickup, ct);
 		await Inventory.SendBagsAsync(c, player, ct);
 	}
 
@@ -1647,7 +1716,7 @@ public sealed class Cn115TotalWarPreparation(Cn115PartyDirectory parties, TotalW
 			}
 			await SendResponse(c, 1736, new byte[1] { 1 }, ct);
 		}
-		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? true : false)
+		catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? 1 : 0) != 0)
 		{
 			log.Write(ProtocolLogLevel.Warn, "TOTAL-WAR", "C1736 rejected: " + ex.Message, c.ConnectionId);
 		}
@@ -1660,16 +1729,12 @@ public sealed class Cn115TotalWarPreparation(Cn115PartyDirectory parties, TotalW
 			return;
 		}
 		byte[] array = Cn115PacketCipher.Transform(c.Cn115KeyMaterial, 72, frame.Span.Slice(13), encrypt: false);
-		byte b = array[0];
-		bool flag = (uint)(b - 1) <= 1u;
-		bool flag2 = !flag;
-		if (!flag2)
+		bool flag = (uint)(array[0] - 1) > 1u;
+		if (!flag)
 		{
-			byte b2 = array[1];
-			bool flag3 = (uint)(b2 - 2) <= 1u;
-			flag2 = !flag3;
+			flag = (uint)(array[1] - 2) > 1u;
 		}
-		if (flag2 || array[2] != 1 || ((ReadOnlySpan<byte>)array.AsSpan(3)).ContainsAnyExcept((byte)0))
+		if (flag || array[2] > 1 || ((ReadOnlySpan<byte>)array.AsSpan(3)).ContainsAnyExcept((byte)0))
 		{
 			return;
 		}
@@ -1701,6 +1766,7 @@ public sealed class Cn115TotalWarPreparation(Cn115PartyDirectory parties, TotalW
 			return;
 		}
 		SpecialDungeonOwner owner = new SpecialDungeonOwner(c.Session.AccountId.Value, c.Session.SelectedCharacterId.Value);
+		Cn115PartyDirectory.Member[] fanout = ((party.Leader == owner.Character) ? party.Members.Where((Cn115PartyDirectory.Member m) => m.Character != owner.Character && m.Connection != null && !m.Connection.Disconnected.IsCancellationRequested && m.Connection.Session.AccountId == m.Account && m.Connection.Session.SelectedCharacterId == m.Character && resultViews.Contains((text, m.Connection.ConnectionId))).ToArray() : Array.Empty<Cn115PartyDirectory.Member>());
 		string text2 = $"result-return:{owner.Character}";
 		if ((object)runs.Execute(owner, text, text2, Encoding.UTF8.GetBytes(text2), Clock.GetUtcNow(), (TotalWarRun next) =>
 		{
@@ -1708,11 +1774,37 @@ public sealed class Cn115TotalWarPreparation(Cn115PartyDirectory parties, TotalW
 			{
 				throw new InvalidDataException("Total War result owner changed");
 			}
+			Cn115PartyDirectory.Member[] array3 = fanout;
+			foreach (Cn115PartyDirectory.Member member2 in array3)
+			{
+				if (next.State == TotalWarRun.RunState.Result)
+				{
+					next.Acknowledge(member2.Character);
+				}
+			}
 			return new TotalWarRunStore.Transition(new byte[1] { 1 }, Array.Empty<SpecialDungeonEconomy>());
-		}) != null)
+		}) == null)
 		{
-			await adventure.AcknowledgeLegionResult(c, array[0], array[1], ct);
-			await AdvanceAsync(party, ct);
+			return;
 		}
+		await adventure.AcknowledgeLegionResult(c, array[0], array[1], ct);
+		Cn115PartyDirectory.Member[] array2 = fanout;
+		foreach (Cn115PartyDirectory.Member member in array2)
+		{
+			GameConnectionState tc = member.Connection;
+			try
+			{
+				await adventure.AcknowledgeLegionResult(tc, array[0], array[1], ct);
+			}
+			catch (IOException ex)
+			{
+				log.Write(ProtocolLogLevel.Warn, "TOTAL-WAR", "Committed return ACK retained: " + ex.Message, tc.ConnectionId);
+			}
+			catch (OperationCanceledException ex2) when (Cn110PartyResultIsolationR63.IsDisconnectedRecipient(ex2, tc, ct))
+			{
+				log.Write(ProtocolLogLevel.Warn, "TOTAL-WAR", "Committed return ACK retained: " + ex2.Message, tc.ConnectionId);
+			}
+		}
+		await AdvanceAsync(party, ct);
 	}
 }

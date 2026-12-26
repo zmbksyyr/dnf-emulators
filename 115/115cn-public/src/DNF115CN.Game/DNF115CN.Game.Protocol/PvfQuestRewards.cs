@@ -11,7 +11,7 @@ public sealed class PvfQuestRewards
 {
 	public sealed record Item(uint Id, int Count);
 
-	public sealed record Reward(uint Experience, long Gold, Item[] Items, int? SlotExpansion = null);
+	public sealed record Reward(uint Experience, long Gold, Item[] Items, int? SlotExpansion = null, byte? ExpertJob = null);
 
 	private readonly PvfContentStore _content;
 
@@ -109,7 +109,27 @@ public sealed class PvfQuestRewards
 		return 0L;
 	}
 
-	public Reward Read(ushort quest, CharacterRecord character)
+	internal static IEnumerable<Item> FixedItemRows(JsonElement rows, CharacterRecord character)
+    {
+        for (int index = 0; index < rows.GetArrayLength();)
+        {
+            uint item = rows[index++].GetUInt32();
+            bool applicable = true;
+            if (index < rows.GetArrayLength() && rows[index].ValueKind == JsonValueKind.String &&
+                rows[index].GetString() == "[job]")
+            {
+                index++;
+                int job = rows[index++].GetInt32();
+                int growth = rows[index++].GetInt32();
+                applicable = (job < 0 || job == character.Job) && (growth < 0 || growth == character.Growth);
+            }
+            int count = rows[index++].GetInt32();
+            if (count < 0) throw new InvalidDataException("Negative quest reward count");
+            if (applicable) yield return new Item(item, count);
+        }
+    }
+
+    public Reward Read(ushort quest, CharacterRecord character)
 	{
 		PvfContentRecord record = _content.FindQuest(quest) ?? throw new InvalidDataException("Missing quest configuration");
 		bool flag = First("[grade]")[0].GetString() == "[epic]";
@@ -127,7 +147,7 @@ public sealed class PvfQuestRewards
 			@int = value2.GetInt32();
 		}
 		int num = @int;
-		bool flag2 = !flag && record.Sections.TryGetProperty("[ignore quest level 4 exp]", out value2);
+		bool flag2 = !flag && HasNonZeroIgnoreQuestLevelForExp(record.Sections);
 		if (flag2)
 		{
 			num = character.Level;
@@ -173,10 +193,17 @@ public sealed class PvfQuestRewards
 		JsonElement jsonElement2;
 		List<Item> list;
 		long gold;
-		int num6;
 		checked
 		{
 			experience = (uint)unchecked(checked(array2[num * 2].GetInt64() * num2.Value * int2) / 10000);
+			if (HasNotGiveExpAttribute(record.Sections))
+			{
+				experience = 0u;
+			}
+            if (Cn110ExpertJobCatalog.QuestJob(record.Sections) is byte expertJob)
+                return new Reward(experience, 0, [], ExpertJob: expertJob);
+			if (Cn110HellChallengeReward.Matches(record.Sections))
+				return new Reward(experience, 0L, Array.Empty<Item>());
 			int? num4 = PvfQuestChain.SlotExpansionIndex(record.Sections);
 			if (num4.HasValue)
 			{
@@ -187,33 +214,20 @@ public sealed class PvfQuestRewards
 			{
 				throw new InvalidDataException("Unsupported quest reward type");
 			}
+			if (PvfQuestChain.IsNoneRewardType(record.Sections) && (!record.Sections.TryGetProperty("[reward int data]", out var noneRewardGroups) || noneRewardGroups.GetArrayLength() == 0))
+			{
+				return new Reward(experience, 0L, Array.Empty<Item>());
+			}
 			flag3 = record.Sections.TryGetProperty("[gold multiple]", out var value3) && value3[0][0].GetInt32() > 0;
 			num5 = (flag3 ? value3[0][0].GetInt32() : 100);
 			jsonElement2 = First("[reward int data]");
 			list = new List<Item>();
 			gold = 0L;
-			num6 = 0;
 		}
-		while (num6 < jsonElement2.GetArrayLength())
+		foreach (Item row in FixedItemRows(jsonElement2, character))
 		{
-			uint uInt = jsonElement2[num6++].GetUInt32();
-			bool flag4 = true;
-			if (num6 < jsonElement2.GetArrayLength() && jsonElement2[num6].ValueKind == JsonValueKind.String && jsonElement2[num6].GetString() == "[job]")
-			{
-				num6++;
-				int int3 = jsonElement2[num6++].GetInt32();
-				int int4 = jsonElement2[num6++].GetInt32();
-				flag4 = (int3 < 0 || int3 == character.Job) && (int4 < 0 || int4 == character.Growth);
-			}
-			int int5 = jsonElement2[num6++].GetInt32();
-			if (int5 < 0)
-			{
-				throw new InvalidDataException("Negative quest reward count");
-			}
-			if (!flag4)
-			{
-				continue;
-			}
+			uint uInt = row.Id;
+			int int5 = row.Count;
 			if (uInt == 0)
 			{
 				if (flag && int5 != 0)
@@ -243,5 +257,47 @@ public sealed class PvfQuestRewards
 			}
 			return groups[0];
 		}
+	}
+
+	private static bool HasNonZeroIgnoreQuestLevelForExp(JsonElement sections)
+	{
+		if (!sections.TryGetProperty("[ignore quest level 4 exp]", out JsonElement groups) || groups.ValueKind != JsonValueKind.Array || groups.GetArrayLength() == 0)
+		{
+			return false;
+		}
+		JsonElement firstGroup = groups[0];
+		if (firstGroup.ValueKind != JsonValueKind.Array || firstGroup.GetArrayLength() == 0)
+		{
+			return false;
+		}
+		JsonElement firstValue = firstGroup[0];
+		return firstValue.ValueKind == JsonValueKind.Number && firstValue.TryGetInt32(out int flagValue) && flagValue != 0;
+	}
+
+	private static bool HasNotGiveExpAttribute(JsonElement sections)
+	{
+		if (!sections.TryGetProperty("[attribute]", out JsonElement groups) || groups.ValueKind != JsonValueKind.Array)
+		{
+			return false;
+		}
+		foreach (JsonElement group in groups.EnumerateArray())
+		{
+			if (group.ValueKind != JsonValueKind.Array)
+			{
+				continue;
+			}
+			foreach (JsonElement element in group.EnumerateArray())
+			{
+				if (element.ValueKind == JsonValueKind.String)
+				{
+					string? text = element.GetString();
+					if (string.Equals(text, "not give exp quest", StringComparison.OrdinalIgnoreCase) || string.Equals(text, "[not give exp quest]", StringComparison.OrdinalIgnoreCase))
+					{
+						return true;
+					}
+				}
+			}
+		}
+		return false;
 	}
 }

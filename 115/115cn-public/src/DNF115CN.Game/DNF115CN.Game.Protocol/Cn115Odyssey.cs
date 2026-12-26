@@ -15,11 +15,17 @@ public sealed class Cn115Odyssey(PvfOdysseyCatalog catalog, SqliteOdysseyStore s
 {
 	public PvfOdysseyCatalog Catalog => catalog;
 
+	public long MinimumExperience(byte level) => experience.MinimumExperience(level);
+
 	public Func<long, uint>? AdventurerLevel { get; set; }
 
-	public byte AccountEntryOpaquePrefix { get; init; }
+	public byte AccountEntryOpaquePrefix { get; set; }
 
-	public Func<GameConnectionState, int?>? ChannelType { get; init; }
+	public Func<GameConnectionState, int?>? ChannelType { get; set; }
+
+	public Cn115GmDropRules? GmDrops { get; set; }
+
+	public bool CreationLimitsWaived => GmDrops?.Access.IgnoreOdysseyMonthlyCreationLimits ?? false;
 
 	public bool CanUseChannel(GameConnectionState connection)
 	{
@@ -111,6 +117,10 @@ public sealed class Cn115Odyssey(PvfOdysseyCatalog catalog, SqliteOdysseyStore s
 				await progression.SendQuestsAsync(connection, graduated, ct);
 				await inventory.SendBagsAsync(connection, graduated, ct);
 				await SendAccountAsync(connection, ct);
+				if (connection.Cn115KeyMaterial is { Length: 334 })
+				{
+					await Handlers.Cn115StoryDigestHandler.SendSnapshotAsync(connection, graduated.Level, ct);
+				}
 			}
 		}
 	}
@@ -323,8 +333,20 @@ public sealed class Cn115Odyssey(PvfOdysseyCatalog catalog, SqliteOdysseyStore s
 			byte[] cn115KeyMaterial = connection.Cn115KeyMaterial;
 			if (cn115KeyMaterial != null && cn115KeyMaterial.Length == 334)
 			{
-				OdysseyAccountStatus odysseyAccountStatus = store.ReadAccount(valueOrDefault);
-				byte[] array = OdysseyAccountCn115.Build(odysseyAccountStatus.MonthlyCreated, odysseyAccountStatus.Characters.Select((CharacterRecord c) => new OdysseyAccountCn115.Entry(AccountEntryOpaquePrefix, c.Job, c.Level, c.Growth, c.Awakening, c.NameBytes)).ToArray());
+				uint monthlyCreated;
+				OdysseyAccountCn115.Entry[] entries;
+				if (CreationLimitsWaived)
+				{
+					monthlyCreated = 0u;
+					entries = Array.Empty<OdysseyAccountCn115.Entry>();
+				}
+				else
+				{
+					OdysseyAccountStatus odysseyAccountStatus = store.ReadAccount(valueOrDefault, limit: OdysseyAccountCn115.Capacity);
+					monthlyCreated = odysseyAccountStatus.MonthlyCreated;
+					entries = odysseyAccountStatus.Characters.Select((CharacterRecord c) => new OdysseyAccountCn115.Entry(AccountEntryOpaquePrefix, c.Job, c.Level, c.Growth, c.Awakening, c.NameBytes)).ToArray();
+				}
+				byte[] array = OdysseyAccountCn115.Build(monthlyCreated, entries);
 				using MemoryStream memoryStream = new MemoryStream();
 				using (ZLibStream zLibStream = new ZLibStream(memoryStream, CompressionLevel.Optimal, leaveOpen: true))
 				{

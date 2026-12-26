@@ -13,9 +13,9 @@ using Microsoft.Data.Sqlite;
 
 namespace DNF115CN.Game.Protocol.Handlers;
 
-public sealed class Cn115WeiyangCraftHandler(ushort op, ICharacterStore characters, Cn115WeiyangCraftRequests service, Cn115Inventory inventory, SqliteInventoryStore store, IProtocolLog log, ushort failureCode = 105) : IGameMessageHandler
+public sealed class Cn115WeiyangCraftHandler(ushort op, ICharacterStore characters, Cn115WeiyangCraftRequests service, Cn115Inventory inventory, SqliteInventoryStore store, IProtocolLog log, ushort failureCode = 1) : IGameMessageHandler
 {
-	public Cn115Storage? Storage { get; init; }
+	public Cn115Storage? Storage { get; set; }
 
 	public byte Category => 1;
 
@@ -60,34 +60,54 @@ public sealed class Cn115WeiyangCraftHandler(ushort op, ICharacterStore characte
 		{
 			return;
 		}
+		LogicalSession.IdentityStamp stamp = connection.Session.ReadIdentity();
+		if (stamp.Account != character.AccountId || stamp.Character != character.Id || !connection.Session.Owns(stamp))
+		{
+			return;
+		}
 		IReadOnlyList<InventoryItemRecord> before = null;
 		bool committed = false;
 		uint goldBefore = 0u;
+		ushort sequence = 0;
 		byte[] response;
 		try
 		{
-			if (connection.SceneEntrySent || connection.QuestAdventure != null)
+			if ((connection.SceneEntrySent && !connection.TutorialReturnSent) || connection.QuestDungeonMenu || connection.QuestAdventure != null)
 			{
 				throw new InvalidDataException("Weiyang craft requires town");
 			}
 			byte[] array = Cn115PacketCipher.Transform(keys, OpCode, frame.Span.Slice(13), encrypt: false);
-			ushort sequence = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
+			sequence = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
 			before = inventory.Items(character);
 			goldBefore = checked((uint)store.Gold(account, id));
 			Cn115WeiyangCraftIntent intent = Cn115WeiyangCraftViews.Intent(connection, character, OpCode, sequence, array, service, store);
+			if (!connection.Session.Owns(stamp))
+			{
+				return;
+			}
 			InventoryUseResult inventoryUseResult = service.ExecutePrepared(character, intent);
 			response = inventoryUseResult.Response;
 			committed = true;
 		}
 		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
 		{
+			Cn115WeiyangCraftViews.ClearIntent(connection, id, OpCode, sequence);
 			log.Write(ProtocolLogLevel.Warn, "WEIYANG-CRAFT", $"C{OpCode} not applied: {ex.Message}", connection.ConnectionId);
 			response = WeiyangCraftCn115.Failure(failureCode);
-			if (OpCode == 1784 && Storage != null)
+			if (!connection.Session.Owns(stamp))
 			{
-				await Storage.SendAccountAsync(connection, character, ct);
+				return;
 			}
+			if (OpCode is 1784 or 1823 && Storage != null)
+            {
+                if (OpCode == 1784) await Storage.SendAsync(connection, character, ct);
+                else await Storage.SendAccountAsync(connection, character, ct);
+            }
 			await inventory.SendBagsAsync(connection, character, ct);
+		}
+		if (!connection.Session.Owns(stamp))
+		{
+			return;
 		}
 		if (committed)
 		{
@@ -133,10 +153,11 @@ public sealed class Cn115WeiyangCraftHandler(ushort op, ICharacterStore characte
 			{
 				await Delta(item4.Address, item4.State);
 			}
-			if (OpCode == 1784 && Storage != null)
-			{
-				await Storage.SendAccountAsync(connection, character, ct);
-			}
+			if (OpCode is 1784 or 1823 && Storage != null)
+            {
+                if (OpCode == 1784) await Storage.SendAsync(connection, character, ct);
+                else await Storage.SendAccountAsync(connection, character, ct);
+            }
 			await inventory.SendBagsAsync(connection, character, ct);
 		}
 		byte[] array3 = new byte[16];

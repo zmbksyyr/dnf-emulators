@@ -16,16 +16,16 @@ public sealed class AsrahanScriptoriumRunStore(SqliteSpecialDungeonStore store, 
 
 	public sealed record Transition(byte[] Response)
 	{
-		public SpecialDungeonExperience? Experience { get; init; }
+		public SpecialDungeonExperience? Experience { get; set; }
 
-		public IReadOnlyList<SpecialDungeonQuestProgress> Quests { get; init; } = Array.Empty<SpecialDungeonQuestProgress>();
+		public IReadOnlyList<SpecialDungeonQuestProgress> Quests { get; set; } = Array.Empty<SpecialDungeonQuestProgress>();
 	}
 
 	public const string Content = "asrahan-scriptorium";
 
 	private readonly string process = Guid.NewGuid().ToString("N");
 
-	public Cn115GmDropRules? GmDrops { get; init; }
+	public Cn115GmDropRules? GmDrops { get; set; }
 
 	public int WeeklyEntryLimit => (GmDrops?.Access ?? new DungeonAccessSettings()).WeeklyLimit(options.WeeklyEntries);
 
@@ -309,6 +309,10 @@ public sealed class AsrahanScriptoriumRunStore(SqliteSpecialDungeonStore store, 
 
 	private AsrahanScriptoriumRun Decode(SavedSpecialDungeon saved)
 	{
+		if (saved.Content != Content)
+		{
+			throw new InvalidDataException("Another special run owns this character");
+		}
 		Envelope envelope = JsonSerializer.Deserialize<Envelope>(saved.Payload) ?? throw Bad("checkpoint");
 		AsrahanScriptoriumRun run = AsrahanScriptoriumRun.Restore(rules, options, envelope.State, envelope.Process != process);
 		if (saved.RunId != run.Id.ToString("N") || saved.RulesHash != rules.Fingerprint || saved.Closed != run.Closed || saved.Owners.Any((SpecialDungeonOwner o) => o != run.Owner) || (!saved.Closed && saved.Owners.Length != 1))

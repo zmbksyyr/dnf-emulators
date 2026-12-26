@@ -1,0 +1,308 @@
+{
+  "source": "Existing local DNF artwork; copied without pixel edits. Rights remain with their owners.",
+  "assets": [
+    {
+      "file": "blade-master.png",
+      "npk": "sprite_interface2_adventurer2018.NPK",
+      "img": "sprite/interface2/adventurer2018/advillustcard_neo.img",
+      "frame": 1,
+      "size": [
+        246,
+        341
+      ],
+      "imgSha256": "e02a29d10e483200633e650a3f9d71d7e5b6c12a1db3d0b5ead6b89bb6edf6f9",
+      "pngSha256": "7ba84bf7fc5626515b427384021796f13f832fb8fa9a97c5d8cca355261f4043",
+      "role": "极诣·剑魂",
+      "identityEvidence": "Visual review of the in-game neo class-card atlas"
+    },
+    {
+      "file": "elementalist.png",
+      "npk": "sprite_interface2_adventurer2018.NPK",
+      "img": "sprite/interface2/adventurer2018/advillustcard_neo.img",
+      "frame": 16,
+      "size": [
+        246,
+        341
+      ],
+      "imgSha256": "e02a29d10e483200633e650a3f9d71d7e5b6c12a1db3d0b5ead6b89bb6edf6f9",
+      "pngSha256": "93e6c7be284afb527c5cd6f2ddf71b974f0a4849547946e9908c83cadbaa9bf4",
+      "role": "知源·元素师",
+      "identityEvidence": "Visual review of the in-game neo class-card atlas"
+    },
+    {
+      "file": "traveler.png",
+      "npk": "sprite_interface2_adventurer2018.NPK",
+      "img": "sprite/interface2/adventurer2018/advillustcard_neo.img",
+      "frame": 74,
+      "size": [
+        246,
+        341
+      ],
+      "imgSha256": "e02a29d10e483200633e650a3f9d71d7e5b6c12a1db3d0b5ead6b89bb6edf6f9",
+      "pngSha256": "6a38dc085c1e968e3a7e45435a137e0dd7ecb7775563ade13660f6a4208cfead",
+      "role": "聆风·旅人",
+      "identityEvidence": "Visual review of the in-game neo class-card atlas"
+    },
+    {
+      "file": "archer-cover.png",
+      "npk": "sprite_interface2_charactercreatever2_characterillust.NPK",
+      "img": "sprite/interface2/charactercreatever2/characterillust/archer.img",
+      "frame": 0,
+      "size": [
+        557,
+        778
+      ],
+      "imgSha256": "316ca557c15e49e3fd2e2a61d445598ff9fa1ef12c53f35d96960702f2b31c0e",
+      "pngSha256": "2d39b92f741c57a490ab72528b6529ff0f9061b2c0a3ead6c7eccb251b7ea5ee",
+      "role": "Archer character creation artwork, decorative cover"
+    },
+    {
+      "file": "dnf-logo.png",
+      "source": "Tools/Launcher/DNF115CN.Launcher/OfficialUI/assets/app-logo-login-mqasHnSv.png",
+      "pngSha256": "bbb8810b17ad2e8c4518ca067c83a0d408a9f38736caee4164eb51867f98cf77"
+    },
+    {
+      "file": "arad-world.jpg",
+      "source": "Tools/Launcher/DNF115CN.Launcher/OfficialUI/assets/bg-default-Bg1qvOgr.jpg",
+      "pngSha256": "e18151032399b30d256e12cd351db8dd59f2037a8937b4f522253bb167e66418"
+    },
+    {
+      "file": "ghostblade.png",
+      "npk": "sprite_interface2_adventurer2018.NPK",
+      "img": "sprite/interface2/adventurer2018/advillustcard_neo.img",
+      "frame": 5,
+      "size": [
+        246,
+        341
+      ],
+      "imgSha256": "e02a29d10e483200633e650a3f9d71d7e5b6c12a1db3d0b5ead6b89bb6edf6f9",
+      "pngSha256": "55adaea77ba6a48dbbe3a7d979cbd2040ca7b39bc0419a81fbebd524e7dcd5bc",
+      "role": "极诣·剑影",
+      "identityEvidence": "Visual review of native neo atlas frame 5, fifth male slayer advancement"
+    },
+    {
+      "file": "class-slayerm.png",
+      "npk": "sprite_interface2_charactercreatever2_characterillust.NPK",
+      "img": "sprite/interface2/charactercreatever2/characterillust/slayerm.img",
+      "frame": 0,
+      "size": [
+        783,
+        600
+      ],
+      "imgSha256": "738f07883b3a8604b8396186a38d5e57eb5d7c137386df184088fce00c703311",
+      "pngSha256": "1d22e1faa0915804296afa0c665255de891f9d2ff195ef15cf05f164ab81e5c0",
+      "role": "slayerm base class illustration",
+      "identityEvidence": "Native named character creation IMG; base class fallback only"
+    },
+    {
+      "file": "class-fighterf.png",
+      "npk": "sprite_interface2_charactercreatever2_characterillust.NPK",
+      "img": "sprite/interface2/charactercreatever2/characterillust/fighterf.img",
+      "frame": 0,
+      "size": [
+        429,
+        588
+      ],
+      "imgSha256": "19a727562a1289fd514e7c6b6435e5f8be34a1c1c96ab1e67e2c1d378002fa8d",
+      "pngSha256": "04436adfdc72bdcd064a146f484fe8f2e867fb65e8c8970dbdb0e9a3f298aa23",
+      "role": "fighterf base class illustration",
+      "identityEvidence": "Native named character creation IMG; base class fallback only"
+    },
+    {
+      "file": "class-gunnerm.png",
+      "npk": "sprite_interface2_charactercreatever2_characterillust.NPK",
+      "img": "sprite/interface2/charactercreatever2/characterillust/gunnerm.img",
+      "frame": 0,
+      "size": [
+        513,
+        566
+      ],
+      "imgSha256": "d688eee0f4922e07396735ba8a2d0bf432259f3d88f83dd708c5725c94f47396",
+      "pngSha256": "7b8e0413f9c54b3a19a68d8704fcdfd024b509fd49051b4cdef01b8c769f8007",
+      "role": "gunnerm base class illustration",
+      "identityEvidence": "Native named character creation IMG; base class fallback only"
+    },
+    {
+      "file": "class-magef.png",
+      "npk": "sprite_interface2_charactercreatever2_characterillust.NPK",
+      "img": "sprite/interface2/charactercreatever2/characterillust/magef.img",
+      "frame": 0,
+      "size": [
+        441,
+        560
+      ],
+      "imgSha256": "df76516220c837c91db6370e4b8e86b4b8fb734296a52ac53d214c5d386809e7",
+      "pngSha256": "8f612d8eadc1a3d1b32d81b86ce5dfab3ef179d159acd7d3dc05bc4993a275af",
+      "role": "magef base class illustration",
+      "identityEvidence": "Native named character creation IMG; base class fallback only"
+    },
+    {
+      "file": "class-priestm.png",
+      "npk": "sprite_interface2_charactercreatever2_characterillust.NPK",
+      "img": "sprite/interface2/charactercreatever2/characterillust/priestm.img",
+      "frame": 0,
+      "size": [
+        533,
+        585
+      ],
+      "imgSha256": "e0d198577a87cfd7ff31383f0dc9ae8959ebeb3c02bf84f24324416d83044505",
+      "pngSha256": "853523c49233e52ab22145cea97ec1c6df90cfeffa9e84c5d7abc2253a9917ad",
+      "role": "priestm base class illustration",
+      "identityEvidence": "Native named character creation IMG; base class fallback only"
+    },
+    {
+      "file": "class-gunnerf.png",
+      "npk": "sprite_interface2_charactercreatever2_characterillust.NPK",
+      "img": "sprite/interface2/charactercreatever2/characterillust/gunnerf.img",
+      "frame": 0,
+      "size": [
+        587,
+        550
+      ],
+      "imgSha256": "9a6f3c4275007a4206b65acc1541a5e5343f674298cd25b840049173017226af",
+      "pngSha256": "b5b7e710710729eee62abd7fd7b7ecd824eced91bff14535d0cfb6590eb708b2",
+      "role": "gunnerf base class illustration",
+      "identityEvidence": "Native named character creation IMG; base class fallback only"
+    },
+    {
+      "file": "class-thief.png",
+      "npk": "sprite_interface2_charactercreatever2_characterillust.NPK",
+      "img": "sprite/interface2/charactercreatever2/characterillust/thief.img",
+      "frame": 0,
+      "size": [
+        423,
+        569
+      ],
+      "imgSha256": "93d8641ecfa8599f383faf80dc03166f21d807117866fb0cdb6b31b52737c207",
+      "pngSha256": "f2935626c6840be81d9067fba63be672666374eeb9dfd71d3721564aa372a0a3",
+      "role": "thief base class illustration",
+      "identityEvidence": "Native named character creation IMG; base class fallback only"
+    },
+    {
+      "file": "class-fighterm.png",
+      "npk": "sprite_interface2_charactercreatever2_characterillust.NPK",
+      "img": "sprite/interface2/charactercreatever2/characterillust/fighterm.img",
+      "frame": 0,
+      "size": [
+        492,
+        563
+      ],
+      "imgSha256": "cdd3f89841e2ba8814fe361bbb97eb70988b5691f53d25d060a6f716a7ff2ef7",
+      "pngSha256": "930cd412bbd004d37784907cfac6a9184db836ee173c2e199c608aeb501b1966",
+      "role": "fighterm base class illustration",
+      "identityEvidence": "Native named character creation IMG; base class fallback only"
+    },
+    {
+      "file": "class-magem.png",
+      "npk": "sprite_interface2_charactercreatever2_characterillust.NPK",
+      "img": "sprite/interface2/charactercreatever2/characterillust/magem.img",
+      "frame": 0,
+      "size": [
+        755,
+        575
+      ],
+      "imgSha256": "b0dc2a7b50e67e7d1e2a5137c810fcc5a75da51a5dd7d4f67fc6defed400ac09",
+      "pngSha256": "3dfd3df1f788b5bebdefb757c47088c0166668b99996a7723b152d1d52f75599",
+      "role": "magem base class illustration",
+      "identityEvidence": "Native named character creation IMG; base class fallback only"
+    },
+    {
+      "file": "class-darkknight.png",
+      "npk": "sprite_interface2_charactercreatever2_characterillust.NPK",
+      "img": "sprite/interface2/charactercreatever2/characterillust/darkknight.img",
+      "frame": 0,
+      "size": [
+        633,
+        557
+      ],
+      "imgSha256": "88ea0189340f50552dfa2b0cc9879bec98b725be4d572a3f0b07c2e1f8fea4fe",
+      "pngSha256": "b396292371718abb79acce7ec321d3f0a5e872a82cb11f630caef696e657f94c",
+      "role": "darkknight base class illustration",
+      "identityEvidence": "Native named character creation IMG; base class fallback only"
+    },
+    {
+      "file": "class-creator.png",
+      "npk": "sprite_interface2_charactercreatever2_characterillust.NPK",
+      "img": "sprite/interface2/charactercreatever2/characterillust/creator.img",
+      "frame": 0,
+      "size": [
+        584,
+        552
+      ],
+      "imgSha256": "3b69e10934b50b88fa9c15de7b79dda1e1a7394353fb7a824d1b2bba4b09f3f7",
+      "pngSha256": "a74a195733d7f5bf15e9969acda51e0b81f55db6bb4f2996e12cb812af4e4eb9",
+      "role": "creator base class illustration",
+      "identityEvidence": "Native named character creation IMG; base class fallback only"
+    },
+    {
+      "file": "class-slayerf.png",
+      "npk": "sprite_interface2_charactercreatever2_characterillust.NPK",
+      "img": "sprite/interface2/charactercreatever2/characterillust/slayerf.img",
+      "frame": 0,
+      "size": [
+        712,
+        583
+      ],
+      "imgSha256": "0b8cf7412440a7fc431c3618362a52dc1d9199ede65787e58fce2317f18c7252",
+      "pngSha256": "93540ece324d89cc4ebe3a4dd3a72cbbeca068ba1597d56623b4f69845de486e",
+      "role": "slayerf base class illustration",
+      "identityEvidence": "Native named character creation IMG; base class fallback only"
+    },
+    {
+      "file": "class-knight.png",
+      "npk": "sprite_interface2_charactercreatever2_characterillust.NPK",
+      "img": "sprite/interface2/charactercreatever2/characterillust/knight.img",
+      "frame": 0,
+      "size": [
+        423,
+        550
+      ],
+      "imgSha256": "7cad2b2299a8fc05ae53c8a5a074b0a353197071dc30e1fbc6f2134474ba5690",
+      "pngSha256": "d24a3372ff6e4dbb0bf4cc2c03b61030a0ca2c387d1bb5faa29c1d1ca0177978",
+      "role": "knight base class illustration",
+      "identityEvidence": "Native named character creation IMG; base class fallback only"
+    },
+    {
+      "file": "class-demoniclancer.png",
+      "npk": "sprite_interface2_charactercreatever2_characterillust.NPK",
+      "img": "sprite/interface2/charactercreatever2/characterillust/demoniclancer.img",
+      "frame": 0,
+      "size": [
+        389,
+        600
+      ],
+      "imgSha256": "eaea3ceb24153dc091b869da00baadae1500d5c18222f37ec8477912a8f74e07",
+      "pngSha256": "b43173df4a77415f5e714112318e3cfdca01c392a011131a556b5b8b2a8081ff",
+      "role": "demoniclancer base class illustration",
+      "identityEvidence": "Native named character creation IMG; base class fallback only"
+    },
+    {
+      "file": "class-priestf.png",
+      "npk": "sprite_interface2_charactercreatever2_characterillust.NPK",
+      "img": "sprite/interface2/charactercreatever2/characterillust/priestf.img",
+      "frame": 0,
+      "size": [
+        566,
+        600
+      ],
+      "imgSha256": "7efbf528c9f7a0877ad954591f669cd8bd06057cf81b16acbb7730853d1380f9",
+      "pngSha256": "f9db7352386d3e0537a08ad002a8e5fe9a41b1750c2f0edba445b311e414ccd4",
+      "role": "priestf base class illustration",
+      "identityEvidence": "Native named character creation IMG; base class fallback only"
+    },
+    {
+      "file": "class-gunblader.png",
+      "npk": "sprite_interface2_charactercreatever2_characterillust.NPK",
+      "img": "sprite/interface2/charactercreatever2/characterillust/gunblader.img",
+      "frame": 0,
+      "size": [
+        720,
+        557
+      ],
+      "imgSha256": "ff0168da417aec788b578ddf9f1c3c949a88a9001b5bc71dbd55a7add05518cb",
+      "pngSha256": "fd3b6a7926e4f265859bcc0fe8e84d9a905c220f0540db570b40e96abdb8ae23",
+      "role": "gunblader base class illustration",
+      "identityEvidence": "Native named character creation IMG; base class fallback only"
+    }
+  ]
+}

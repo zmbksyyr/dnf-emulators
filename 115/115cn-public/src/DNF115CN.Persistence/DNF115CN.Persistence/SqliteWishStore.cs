@@ -52,7 +52,7 @@ public sealed class SqliteWishStore(SqliteConnectionFactory factory)
 		sqliteCommand.Parameters.AddWithValue("$k", kind);
 		sqliteCommand.CommandText = "DELETE FROM character_wish_item WHERE character_id=$c AND kind=$k";
 		sqliteCommand.ExecuteNonQuery();
-		sqliteCommand.CommandText = "INSERT INTO character_wish_item VALUES($c,$k,$s,$i)";
+		sqliteCommand.CommandText = "INSERT INTO character_wish_item(character_id,kind,slot,item_id) VALUES($c,$k,$s,$i)";
 		sqliteCommand.Parameters.AddWithValue("$s", 0);
 		sqliteCommand.Parameters.AddWithValue("$i", 0L);
 		for (int num = 0; num < items.Count; num++)

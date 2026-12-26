@@ -21,26 +21,26 @@ public sealed class SemiraidRun
 
 	public sealed record Member(long Account, long Character, long Connection, byte Seat)
 	{
-		public DateTimeOffset? DisconnectedAt { get; init; }
+		public DateTimeOffset? DisconnectedAt { get; set; }
 
-		public bool Expired { get; init; }
+		public bool Expired { get; set; }
 
-		public bool Dead { get; init; }
+		public bool Dead { get; set; }
 
-		public int LifeGeneration { get; init; }
+		public int LifeGeneration { get; set; }
 
-		public ushort X { get; init; }
+		public ushort X { get; set; }
 
-		public ushort Y { get; init; }
+		public ushort Y { get; set; }
 	}
 
 	public sealed record Checkpoint(Guid Id, string RulesHash, int Mode, long Leader, RunState State, Member[] Members, SemiraidBoard.Checkpoint Board, DateTimeOffset? StartedAt, DateTimeOffset? Deadline, DateTimeOffset? ReturnAt, DateTimeOffset? SucceededAt, long[] Participants, long[] MovieFinished, long[] Acknowledged, byte[] RewardDraw, byte[] RewardPlan)
 	{
-		public LegionRun.RecruitmentState? Recruitment { get; init; }
+		public LegionRun.RecruitmentState? Recruitment { get; set; }
 
-		public SemiraidEncounter.Checkpoint? Encounter { get; init; }
+		public SemiraidEncounter.Checkpoint? Encounter { get; set; }
 
-		public GroundDrop[] Ground { get; init; } = Array.Empty<GroundDrop>();
+		public GroundDrop[] Ground { get; set; } = Array.Empty<GroundDrop>();
 	}
 
 	public sealed record GroundDrop(long Character, uint Key, long Attempt, int Dungeon, int Room, int Layer, int MonsterSlot, byte[] Core, short? PickedSlot = null);
@@ -124,6 +124,8 @@ public sealed class SemiraidRun
 
 	public IReadOnlyList<GroundDrop> GroundDrops => groundDrops.Select(CopyGround).ToArray();
 
+	public RaidSquadFriendlyOptions SquadFriendly { get; set; } = RaidSquadFriendlyOptions.Official;
+
 	public SemiraidRun(PvfSemiraidCatalog catalog, int mode, long leader, IReadOnlyList<Member> roster, Random random)
 	{
 		this.catalog = catalog;
@@ -175,7 +177,7 @@ public sealed class SemiraidRun
 			return false;
 		}
 		StartedAt = now;
-		Deadline = now.AddSeconds(Mode.Seconds);
+		Deadline = now.AddSeconds(SquadFriendly.EffectiveRaidDurationSeconds(Mode.Seconds));
 		State = RunState.Running;
 		return true;
 	}
@@ -214,7 +216,7 @@ public sealed class SemiraidRun
 	public bool Kill(long actor, long connection, long attempt, int room, int layer, int slot, uint monster, IReadOnlyCollection<long> actors, DateTimeOffset now)
 	{
 		Advance(now);
-		if (State != RunState.Running || !Board.ActiveDungeon.HasValue || Board.Attempt != attempt || Encounter == null || !Online(actor) || members[actor].Connection != connection || members[actor].Dead || !actors.Contains(actor) || actors.Distinct().Count() != actors.Count || actors.Any((long a) => !Online(a)) || !Encounter.Kill(room, layer, slot, monster))
+		if (State != RunState.Running || !Board.ActiveDungeon.HasValue || Board.Attempt != attempt || Encounter == null || !Online(actor) || members[actor].Connection != connection || !actors.Contains(actor) || actors.Distinct().Count() != actors.Count || actors.Any((long a) => !Online(a)) || !Encounter.Kill(room, layer, slot, monster))
 		{
 			return false;
 		}
@@ -431,7 +433,8 @@ public sealed class SemiraidRun
 
 	public bool Acknowledge(long actor, long connection, DateTimeOffset now)
 	{
-		if (State != RunState.Result || !Online(actor) || members[actor].Connection != connection || !MovieReady(actor, now))
+		if (State != RunState.Result || !Online(actor) || members[actor].Connection != connection || !MovieReady(actor, now) ||
+			Cn110SemiraidGroundSettlementR228.HasPendingPersonalGround(GroundDrops, actor)) // R228
 		{
 			return false;
 		}
@@ -467,15 +470,19 @@ public sealed class SemiraidRun
 		};
 	}
 
-	public static SemiraidRun Restore(PvfSemiraidCatalog catalog, Checkpoint s, DateTimeOffset now, bool disconnect = true)
+	public static SemiraidRun Restore(PvfSemiraidCatalog catalog, Checkpoint s, DateTimeOffset now, bool disconnect = true, bool preserveActiveEncounter = false, RaidSquadFriendlyOptions? squadFriendly = null) // R222
 	{
+		RaidSquadFriendlyOptions effectiveSquad = squadFriendly ?? RaidSquadFriendlyOptions.Official;
 		Member[] roster = s.Members.Select((Member m, int i) => m with
 		{
 			Connection = i + 1,
 			DisconnectedAt = null,
 			Expired = false
 		}).ToArray();
-		SemiraidRun run = new SemiraidRun(catalog, s.Mode, s.Leader, roster, new Random(0));
+		SemiraidRun run = new SemiraidRun(catalog, s.Mode, s.Leader, roster, new Random(0))
+		{
+			SquadFriendly = effectiveSquad
+		};
 		if (s.Id == Guid.Empty || s.RulesHash != catalog.Fingerprint || !Enum.IsDefined(s.State) || s.Board.Mode != s.Mode || s.Members.Any((Member m) => m.Connection < 0 || m.Connection == 0 != m.DisconnectedAt.HasValue || (m.Expired && m.Connection != 0L) || m.LifeGeneration < 0 || (m.Dead && m.LifeGeneration == 0)) || (from m in s.Members
 			where m.Connection > 0
 			select m.Connection).Distinct().Count() != s.Members.Count((Member m) => m.Connection > 0) || !s.StartedAt.HasValue != !s.Deadline.HasValue)
@@ -486,7 +493,10 @@ public sealed class SemiraidRun
 		if (startedAt.HasValue)
 		{
 			DateTimeOffset valueOrDefault = startedAt.GetValueOrDefault();
-			if (s.Deadline != valueOrDefault.AddSeconds(run.Mode.Seconds))
+			int expectedLimit = effectiveSquad.EffectiveRaidDurationSeconds(run.Mode.Seconds);
+			bool deadlineMatches = s.Deadline == valueOrDefault.AddSeconds(expectedLimit)
+				|| (effectiveSquad.Enabled && s.Deadline == valueOrDefault.AddSeconds(run.Mode.Seconds));
+			if (!deadlineMatches)
 			{
 				goto IL_025a;
 			}
@@ -538,7 +548,7 @@ public sealed class SemiraidRun
 					};
 				}
 			}
-			if (run.Board.ActiveDungeon.HasValue)
+			if (!preserveActiveEncounter && run.Board.ActiveDungeon.HasValue) // R222
 			{
 				run.Board.Retreat(run.Board.Attempt);
 				run.Encounter = null;
@@ -617,8 +627,8 @@ public sealed class SemiraidRun
 	{
 		Advance(now);
 		RunState state = State;
-		bool flag = (uint)(state - 1) <= 1u;
-		if (!flag || rewardDraw.Length != 0 || Encounter == null || Board.Attempt != attempt || !Online(actor) || members[actor].Connection != connection || members[actor].Dead || slot < 0)
+		bool flag = state == RunState.Running || state == RunState.Succeeded || state == RunState.Result; // R228
+		if (!flag || acknowledged.Contains(actor) || Encounter == null || Board.Attempt != attempt || !Online(actor) || members[actor].Connection != connection || (members[actor].Dead && State != RunState.Result) || slot < 0)
 		{
 			return false;
 		}

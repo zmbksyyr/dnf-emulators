@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -8,17 +9,13 @@ namespace DNF115CN.Game.Protocol;
 
 public sealed class PvfLegionAdventure(PvfGameContent content, PvfAdventureEnvelope envelope, IReadOnlyDictionary<string, int>? clearDelaysMilliseconds = null)
 {
-	private readonly Dictionary<int, PvfLegionStageProfile> stages = new Dictionary<int, PvfLegionStageProfile>();
+	private readonly ConcurrentDictionary<int, PvfLegionStageProfile> stages = new ConcurrentDictionary<int, PvfLegionStageProfile>();
 
-	private readonly Dictionary<int, int> deathAnimations = new Dictionary<int, int>();
+	private readonly ConcurrentDictionary<int, int> deathAnimations = new ConcurrentDictionary<int, int>();
 
 	public PvfLegionStageProfile Stage(PvfLegionCatalog.Stage stage)
 	{
-		if (stages.TryGetValue(stage.Dungeon, out PvfLegionStageProfile value))
-		{
-			return value;
-		}
-		return stages[stage.Dungeon] = new PvfAdventureBuilder(content, new PvfAdventureTemplates(envelope, envelope, new Dictionary<string, int[]>())).BuildLegion(stage, envelope);
+		return stages.GetOrAdd(stage.Dungeon, _ => new PvfAdventureBuilder(content, new PvfAdventureTemplates(envelope, envelope, new Dictionary<string, int[]>())).BuildLegion(stage, envelope));
 	}
 
 	public int DeathMilliseconds(PvfLegionCatalog.Stage stage)

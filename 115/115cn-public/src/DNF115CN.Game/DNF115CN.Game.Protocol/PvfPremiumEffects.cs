@@ -28,6 +28,15 @@ public sealed class PvfPremiumEffects
 		return equipment.GetValueOrDefault((type, rarity));
 	}
 
+	public byte[] KnownContractTypes => skills.Keys
+		.Concat(experience.Keys)
+		.Concat(equipment.Keys.Select(((byte Type, int Rarity) k) => k.Type))
+		.Append(PvfCubeContractCatalog.PremiumType)
+		.Where((byte t) => t > 0)
+		.Distinct()
+		.Order()
+		.ToArray();
+
 	public PvfPremiumEffects(JsonElement tokens)
 	{
 		JsonElement[] array = tokens.EnumerateArray().ToArray();

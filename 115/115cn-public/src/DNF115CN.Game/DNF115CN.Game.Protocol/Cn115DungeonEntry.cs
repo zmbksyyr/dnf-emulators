@@ -3,7 +3,7 @@ using System.Buffers.Binary;
 
 namespace DNF115CN.Game.Protocol;
 
-public readonly record struct Cn115DungeonEntry(uint Dungeon, ushort Quest, byte Difficulty = 0, byte Mode = 0)
+public readonly record struct Cn115DungeonEntry(uint Dungeon, ushort Quest, byte Difficulty = 0, byte Mode = 0, bool Practice = false)
 {
 	public static bool IsMenuRequest(ReadOnlySpan<byte> body, uint? previousDungeon)
 	{
@@ -35,7 +35,7 @@ public readonly record struct Cn115DungeonEntry(uint Dungeon, ushort Quest, byte
 		};
 	}
 
-	public static Cn115DungeonEntry? Parse(ReadOnlySpan<byte> body, bool allowLegacyHell = false, bool allowTrainingRoom = false)
+	public static Cn115DungeonEntry? Parse(ReadOnlySpan<byte> body, bool allowLegacyHell = false, bool allowTrainingRoom = false, bool allowPractice = false)
 	{
 		if (body.Length != 32)
 		{
@@ -49,10 +49,14 @@ public readonly record struct Cn115DungeonEntry(uint Dungeon, ushort Quest, byte
 			return null;
 		}
 		array[7] = body[7];
-		if (allowTrainingRoom && BinaryPrimitives.ReadUInt32LittleEndian(body) == 5000 && body[7] == 0)
+		if (allowTrainingRoom && Cn110TrainingRooms.IsTrainingId(BinaryPrimitives.ReadUInt32LittleEndian(body)) && body[7] == 0)
 		{
 			array[8] = 1;
 		}
+		bool practice = allowPractice && body[8] == 1 && body[7] == 0 &&
+            BinaryPrimitives.ReadUInt16LittleEndian(body.Slice(16)) == 0 &&
+            !(allowTrainingRoom && Cn110TrainingRooms.IsTrainingId(BinaryPrimitives.ReadUInt32LittleEndian(body)));
+        if (practice) array[8] = 1;
 		body.Slice(0, 5).CopyTo(array);
 		body.Slice(16, 2).CopyTo(array.AsSpan(16));
 		if (!body.SequenceEqual(array))
@@ -62,7 +66,7 @@ public readonly record struct Cn115DungeonEntry(uint Dungeon, ushort Quest, byte
 		uint num = BinaryPrimitives.ReadUInt32LittleEndian(body);
 		if (num != 0)
 		{
-			return new Cn115DungeonEntry(num, BinaryPrimitives.ReadUInt16LittleEndian(body.Slice(16)), body[4], body[7]);
+			return new Cn115DungeonEntry(num, BinaryPrimitives.ReadUInt16LittleEndian(body.Slice(16)), body[4], body[7], practice);
 		}
 		return null;
 	}

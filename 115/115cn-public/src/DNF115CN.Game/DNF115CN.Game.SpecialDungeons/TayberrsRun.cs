@@ -12,17 +12,17 @@ public sealed class TayberrsRun
 {
 	public sealed record Checkpoint(Guid Id, string RulesHash, int Dungeon, int DisconnectSeconds, long Leader, long Attempt, RunState State, Member[] Members, SemiraidEncounter.Checkpoint Encounter, DateTimeOffset? StartedAt, DateTimeOffset? SucceededAt, long[] Participants, bool CardsFrozen, Cards[] Cards, long[] FreeClaims, long[] PaidClaims, long[] Exited)
 	{
-		public GroundDrop[] Ground { get; init; } = Array.Empty<GroundDrop>();
+		public GroundDrop[] Ground { get; set; } = Array.Empty<GroundDrop>();
 
-		public SemiraidEncounter.Death[] RolledDeaths { get; init; } = Array.Empty<SemiraidEncounter.Death>();
+		public SemiraidEncounter.Death[] RolledDeaths { get; set; } = Array.Empty<SemiraidEncounter.Death>();
 
-		public EntryContext? Entry { get; init; }
+		public EntryContext? Entry { get; set; }
 
-		public long ActorAttempt { get; init; }
+		public long ActorAttempt { get; set; }
 
-		public int ActorStart { get; init; }
+		public int ActorStart { get; set; }
 
-		public int ActorNext { get; init; }
+		public int ActorNext { get; set; }
 	}
 
 	public enum RunState
@@ -37,23 +37,23 @@ public sealed class TayberrsRun
 
 	public sealed record Member(long Account, long Character, long Connection, byte Seat)
 	{
-		public DateTimeOffset? DisconnectedAt { get; init; }
+		public DateTimeOffset? DisconnectedAt { get; set; }
 
-		public bool Expired { get; init; }
+		public bool Expired { get; set; }
 
-		public bool Dead { get; init; }
+		public bool Dead { get; set; }
 
-		public int LifeGeneration { get; init; }
+		public int LifeGeneration { get; set; }
 
-		public int CoinsUsed { get; init; }
+		public int CoinsUsed { get; set; }
 
-		public uint MonsterExperience { get; init; }
+		public uint MonsterExperience { get; set; }
 
-		public uint BossExperience { get; init; }
+		public uint BossExperience { get; set; }
 
-		public ushort X { get; init; }
+		public ushort X { get; set; }
 
-		public ushort Y { get; init; }
+		public ushort Y { get; set; }
 	}
 
 	public sealed record Cards(long Character, byte Level, bool Eligible, Cn115ContentRewards.Draw[] Free, Cn115ContentRewards.Draw[] Paid, uint Price);
@@ -92,7 +92,7 @@ public sealed class TayberrsRun
 
 	private readonly HashSet<SemiraidEncounter.Death> rolledDeaths = new HashSet<SemiraidEncounter.Death>();
 
-	public EntryContext? Entry { get; init; }
+	public EntryContext? Entry { get; set; }
 
 	public Guid Id { get; private set; } = Guid.NewGuid();
 
@@ -512,14 +512,14 @@ public sealed class TayberrsRun
 
 	public void Advance(DateTimeOffset now)
 	{
-		if (Closed || State == RunState.Succeeded)
+		if (Closed)
 		{
 			return;
 		}
 		Member[] array = members.Values.ToArray();
 		foreach (Member member in array)
 		{
-			if (!member.Expired)
+			if (!member.Expired && !exited.Contains(member.Character))
 			{
 				DateTimeOffset? disconnectedAt = member.DisconnectedAt;
 				if (disconnectedAt.HasValue && now >= disconnectedAt.GetValueOrDefault().AddSeconds(DisconnectSeconds))
@@ -530,6 +530,18 @@ public sealed class TayberrsRun
 					};
 				}
 			}
+		}
+		if (State == RunState.Succeeded)
+		{
+			if (members.Values.All((Member m) => m.Expired || exited.Contains(m.Character)))
+			{
+				State = RunState.Complete;
+			}
+			else if (members[Leader].Expired || exited.Contains(Leader))
+			{
+				Leader = Members.First((Member m) => !m.Expired && !exited.Contains(m.Character)).Character;
+			}
+			return;
 		}
 		if (members.Values.All((Member m) => m.Expired))
 		{

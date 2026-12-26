@@ -11,7 +11,7 @@ public sealed class TotalWarBattlefield
 {
 	public sealed record Checkpoint(TotalWarCn115.Cell[] Cells, int[] Gauges, int[] InitialGauges, int[] Dragons, int[] Named, int[] Hidden, int[] Brutes, ulong RandomState)
 	{
-		public Patrol[] Patrols { get; init; } = Array.Empty<Patrol>();
+		public Patrol[] Patrols { get; set; } = Array.Empty<Patrol>();
 	}
 
 	public sealed record Kill(int Monster, int? Dragon, bool ResetPotions, bool ClearRegion);

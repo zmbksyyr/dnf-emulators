@@ -93,12 +93,12 @@ public sealed class SqliteCubeContractStore(SqliteConnectionFactory factory)
 			sqliteCommand.Parameters.AddWithValue("$now", now);
 			sqliteCommand.Parameters.AddWithValue("$run", dungeonRun);
 			sqliteCommand.Parameters.AddWithValue("$changes", (dungeonRun.Length != 0) ? checked(num2 + 1) : 0);
-			sqliteCommand.CommandText = "INSERT INTO character_cube_contract VALUES($c,$selection,$now,$run,$changes)\r\nON CONFLICT(character_id) DO UPDATE SET selection=excluded.selection,changed_at=excluded.changed_at,\r\n    dungeon_run=excluded.dungeon_run,dungeon_changes=excluded.dungeon_changes";
+			sqliteCommand.CommandText = "INSERT INTO character_cube_contract(character_id,selection,changed_at,dungeon_run,dungeon_changes) VALUES($c,$selection,$now,$run,$changes)\r\nON CONFLICT(character_id) DO UPDATE SET selection=excluded.selection,changed_at=excluded.changed_at,\r\n    dungeon_run=excluded.dungeon_run,dungeon_changes=excluded.dungeon_changes";
 			sqliteCommand.ExecuteNonQuery();
 		}
 		sqliteCommand.Parameters.AddWithValue("$hash", array);
 		sqliteCommand.Parameters.AddWithValue("$response", response);
-		sqliteCommand.CommandText = "INSERT INTO character_item_use VALUES($c,$key,$hash,$response)";
+		sqliteCommand.CommandText = "INSERT INTO character_item_use(character_id,operation_key,request_hash,response) VALUES($c,$key,$hash,$response)";
 		sqliteCommand.ExecuteNonQuery();
 		sqliteTransaction.Commit();
 		return new InventoryUseResult(Replayed: false, response.ToArray());

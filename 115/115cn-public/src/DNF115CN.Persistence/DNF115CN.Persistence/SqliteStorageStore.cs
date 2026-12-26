@@ -8,7 +8,7 @@ using Microsoft.Data.Sqlite;
 
 namespace DNF115CN.Persistence;
 
-public sealed class SqliteStorageStore(SqliteConnectionFactory factory, ushort initialCapacity = 24)
+public sealed partial class SqliteStorageStore(SqliteConnectionFactory factory, ushort initialCapacity = 24)
 {
 	public StorageSnapshot Read(long account, long character)
 	{
@@ -307,7 +307,7 @@ public sealed class SqliteStorageStore(SqliteConnectionFactory factory, ushort i
 				q.Parameters.AddWithValue("$capacity", shared);
 				q.Parameters.AddWithValue("$gold", (long)(change.AccountGold ?? storageSnapshot.AccountGold));
 				q.Parameters.AddWithValue("$wallet", (long)(change.CharacterGold ?? storageSnapshot.CharacterGold));
-				q.CommandText = "INSERT INTO character_storage_capacity VALUES($character,2,$first) ON CONFLICT(character_id,space) DO UPDATE SET capacity=$first;\r\nINSERT INTO character_storage_capacity VALUES($character,49,$second) ON CONFLICT(character_id,space) DO UPDATE SET capacity=$second;\r\nINSERT INTO account_storage VALUES($account,$capacity,$gold) ON CONFLICT(account_id) DO UPDATE SET capacity=$capacity,gold=$gold;\r\nINSERT INTO character_wallet(character_id,gold) VALUES($character,$wallet) ON CONFLICT(character_id) DO UPDATE SET gold=$wallet;";
+				q.CommandText = "INSERT INTO character_storage_capacity(character_id,space,capacity) VALUES($character,2,$first) ON CONFLICT(character_id,space) DO UPDATE SET capacity=$first;\r\nINSERT INTO character_storage_capacity(character_id,space,capacity) VALUES($character,49,$second) ON CONFLICT(character_id,space) DO UPDATE SET capacity=$second;\r\nINSERT INTO account_storage(account_id,capacity,gold) VALUES($account,$capacity,$gold) ON CONFLICT(account_id) DO UPDATE SET capacity=$capacity,gold=$gold;\r\nINSERT INTO character_wallet(character_id,gold) VALUES($character,$wallet) ON CONFLICT(character_id) DO UPDATE SET gold=$wallet;";
 				q.ExecuteNonQuery();
 				StorageSnapshot storageSnapshot2 = Read(sqliteConnection, sqliteTransaction, account, character);
 				q.Parameters.AddWithValue("$fingerprint", array);
@@ -315,7 +315,7 @@ public sealed class SqliteStorageStore(SqliteConnectionFactory factory, ushort i
 				q.Parameters.AddWithValue("$before", storageSnapshot.Revision);
 				q.Parameters.AddWithValue("$after", storageSnapshot2.Revision);
 				q.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-				q.CommandText = "INSERT INTO storage_operation VALUES($account,$key,$character,$fingerprint,$response,$before,$after,$now)";
+				q.CommandText = "INSERT INTO storage_operation(account_id,operation_key,character_id,fingerprint,response,before_revision,after_revision,created_at) VALUES($account,$key,$character,$fingerprint,$response,$before,$after,$now)";
 				q.ExecuteNonQuery();
 				sqliteTransaction.Commit();
 				return new StorageReceipt(Replayed: false, change.Response.ToArray(), storageSnapshot2);
@@ -339,7 +339,13 @@ public sealed class SqliteStorageStore(SqliteConnectionFactory factory, ushort i
 			q.Parameters["$item"].Value = (long)item.Item;
 			q.Parameters["$space"].Value = item.Address.Space;
 			q.Parameters["$slot"].Value = item.Address.Slot;
-			q.Parameters["$state"].Value = item.State;
+			byte[] state = item.State;
+            if (state.Length == 212 && System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(state) != item.Address.Slot)
+            {
+                state = state.ToArray();
+                System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(state, item.Address.Slot);
+            }
+            q.Parameters["$state"].Value = state;
 			q.Parameters["$sockets"].Value = item.Sockets;
 			q.Parameters["$aux"].Value = item.Auxiliary;
 			q.Parameters["$grant"].Value = $"storage:{item.Instance}";

@@ -56,7 +56,8 @@ public sealed class Cn115BuffSwapHandler(ICharacterStore characters, Cn115BuffSw
 			}
 			byte[] identity = Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, frame.Span.Slice(13), encrypt: false);
 			ushort value = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
-			array = service.Edit(c, $"buff:{instance}:{connection.ConnectionId}:{value}", identity).Response;
+			string operationKey = Cn110NativeUtilityWireReplayR321.BuffSwap(valueOrDefault, valueOrDefault2, value, identity);
+			array = service.Edit(c, operationKey, identity).Response;
 		}
 		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
 		{

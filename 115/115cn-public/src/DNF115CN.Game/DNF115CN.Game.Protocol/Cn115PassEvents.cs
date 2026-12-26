@@ -14,7 +14,7 @@ using DNF115CN.Protocol.Game;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class Cn115PassEvents
+public sealed partial class Cn115PassEvents
 {
 	private sealed record Daily(long Count, bool Done);
 
@@ -40,6 +40,8 @@ public sealed class Cn115PassEvents
 
 		public Dictionary<long, Ledger> Fatigue { get; set; } = new Dictionary<long, Ledger>();
 
+		public Dictionary<long, Ledger> PlayTasks { get; set; } = new Dictionary<long, Ledger>();
+
 		public ulong Free { get; set; }
 
 		public ulong Paid { get; set; }
@@ -50,6 +52,8 @@ public sealed class Cn115PassEvents
 	public const int FatigueMission = 3;
 
 	public const int DungeonMission = 0;
+
+	public const int DailyPlayTaskMission = 70;
 
 	private const int MailLifetimeSeconds = 2592000;
 
@@ -69,11 +73,15 @@ public sealed class Cn115PassEvents
 
 	private readonly TimeSpan reset;
 
-	public TimeProvider Clock { get; init; } = TimeProvider.System;
+	public TimeProvider Clock { get; set; } = TimeProvider.System;
 
-	public int RecommendedMinimumLevel { get; init; } = 115;
+	public int RecommendedMinimumLevel { get; set; } = 115;
 
-	public Func<long, long, CharacterFatigueState?>? FatigueLedger { get; init; }
+	public Func<long, long, CharacterFatigueState?>? FatigueLedger { get; set; }
+
+	public Func<long, long, (int Day, int Completed)>? DailyPlayTaskLedger { get; set; }
+
+	public bool LocalPermanentItems { get; set; }
 
 	private DateTimeOffset Now => Clock.GetUtcNow();
 
@@ -145,6 +153,11 @@ public sealed class Cn115PassEvents
 	private bool Roll(State state, PvfPassEvent pass)
 	{
 		int num = pass.DayIndex(Now);
+		if (LocalPermanentItems && num < 0 && Now >= pass.SeasonStart && pass.DailyMissions.Length >= 4)
+		{
+			int totalDays = pass.DailyMissions.Length / 4;
+			num = (int)(((Now - pass.SeasonStart).Ticks / TimeSpan.TicksPerDay) % totalDays);
+		}
 		int num2 = ((num < 0) ? (-1) : (num / 7));
 		bool result = false;
 		if (state.Day != num)
@@ -163,16 +176,28 @@ public sealed class Cn115PassEvents
 		return result;
 	}
 
-	private static long Grant(State state, PvfPassEvent pass, long exp)
+	private long EffectiveCap(State state, PvfPassEvent pass)
 	{
-		long num = Math.Clamp(Math.Min(pass.CapFor(state.Week), pass.MaximumExp) - state.Exp, 0L, exp);
+		int week = Math.Max(state.Week, 0);
+		if (LocalPermanentItems && pass.DayIndex(Now) < 0 && Now >= pass.SeasonStart)
+		{
+			int elapsedWeek = (int)((Now - pass.SeasonStart).Ticks / TimeSpan.TicksPerDay) / 7;
+			week = Math.Max(week, elapsedWeek);
+		}
+		return pass.CapFor(week);
+	}
+
+	private long Grant(State state, PvfPassEvent pass, long exp)
+	{
+		long num = Math.Clamp(Math.Min(EffectiveCap(state, pass), pass.MaximumExp) - state.Exp, 0L, exp);
 		state.Exp += num;
 		state.WeekExp += num;
 		return num;
 	}
 
-	private static bool Advance(State state, PvfPassEvent pass, int type, long amount)
+	private bool Advance(State state, PvfPassEvent pass, int type, long amount)
 	{
+		amount = Cn110ActivityReliefR1700.Progress(amount);
 		bool result = false;
 		foreach (PvfPassEvent.Mission item in from m in pass.DailyFor(state.Day).Select(pass.Find).OfType<PvfPassEvent.Mission>()
 			where m.Type == type
@@ -224,9 +249,14 @@ public sealed class Cn115PassEvents
 			return Observe(state, pass, character.AccountId, character.Id).Changed | flag;
 		});
 		State saved = Load(character.AccountId, pass).State;
+        Cn110ActivityProjectionBatchR880 passProjectionR880 =
+            store.CaptureProjectionBatchR880(character.AccountId, character.Id, pass.Event, pass.Edition);
 		await SendStateAsync(connection, pass, saved, ct);
+        store.AdvanceProjectionBatchR880(passProjectionR880, 1, false, Now.ToUnixTimeSeconds());
 		await SendMissionsAsync(connection, pass, saved, ct);
+        store.AdvanceProjectionBatchR880(passProjectionR880, 2, false, Now.ToUnixTimeSeconds());
 		await SendRewardsAsync(connection, pass, saved, ct);
+        store.AdvanceProjectionBatchR880(passProjectionR880, 3, true, Now.ToUnixTimeSeconds());
 	}
 
 	public Task SendStateAsync(GameConnectionState connection, long account, CancellationToken ct)
@@ -256,7 +286,7 @@ public sealed class Cn115PassEvents
 			.ToArray();
 		PassEventCn115.Row[] repeat = (from id in pass.RepeatFor(current.Week).Take(8)
 			select new PassEventCn115.Row((ushort)id, (uint)Math.Min(current.Repeat.GetValueOrDefault(id), 4294967295L), Completed: false)).ToArray();
-		byte[] body = PassEventCn115.BuildMissions((uint)pass.Event, (uint)Math.Min(current.WeekExp, 4294967295L), (uint)pass.CapFor(Math.Max(current.Week, 0)), daily, repeat);
+		byte[] body = PassEventCn115.BuildMissions((uint)pass.Event, (uint)Math.Min(current.WeekExp, 4294967295L), (uint)EffectiveCap(current, pass), daily, repeat);
 		return Send(connection, 0, 2997, body, $"CN115 activity{pass.Event} pass missions", ct);
 	}
 
@@ -286,28 +316,61 @@ public sealed class Cn115PassEvents
 
 	private (bool Changed, bool Advanced) Observe(State state, PvfPassEvent pass, long account, long character)
 	{
-		CharacterFatigueState characterFatigueState = FatigueLedger?.Invoke(account, character);
-		if ((object)characterFatigueState == null)
-		{
-			return (Changed: false, Advanced: false);
-		}
+		bool changed = false;
+		bool advanced = false;
 		string today = GameDay(Now);
-		Ledger valueOrDefault = state.Fatigue.GetValueOrDefault(character);
-		int num = ((characterFatigueState.Day == today) ? characterFatigueState.Used : 0);
-		if ((object)valueOrDefault != null && valueOrDefault.Day == today && valueOrDefault.Used == num)
+
+		CharacterFatigueState characterFatigueState = FatigueLedger?.Invoke(account, character);
+		if ((object)characterFatigueState != null)
 		{
-			return (Changed: false, Advanced: false);
+			Ledger valueOrDefault = state.Fatigue.GetValueOrDefault(character);
+			int num = ((characterFatigueState.Day == today) ? characterFatigueState.Used : 0);
+			if (!((object)valueOrDefault != null && valueOrDefault.Day == today && valueOrDefault.Used == num))
+			{
+				int num2 = num - ((valueOrDefault?.Day == today) ? valueOrDefault.Used : 0);
+				state.Fatigue[character] = new Ledger(today, num);
+				long[] array = (from f in state.Fatigue
+					where f.Value.Day != today
+					select f.Key).ToArray();
+				foreach (long key in array)
+				{
+					state.Fatigue.Remove(key);
+				}
+				changed = true;
+				if (num2 > 0 && Advance(state, pass, 3, num2))
+				{
+					advanced = true;
+				}
+			}
 		}
-		int num2 = num - ((valueOrDefault?.Day == today) ? valueOrDefault.Used : 0);
-		state.Fatigue[character] = new Ledger(today, num);
-		long[] array = (from f in state.Fatigue
-			where f.Value.Day != today
-			select f.Key).ToArray();
-		foreach (long key in array)
+
+		if (DailyPlayTaskLedger != null)
 		{
-			state.Fatigue.Remove(key);
+			(int playDay, int completed) = DailyPlayTaskLedger(account, character);
+			if (playDay > 0 && completed > 0)
+			{
+				string playDayKey = playDay.ToString(CultureInfo.InvariantCulture);
+				Ledger? prev = state.PlayTasks.GetValueOrDefault(character);
+				int prevCount = prev?.Day == playDayKey ? prev.Used : 0;
+				if (completed > prevCount)
+				{
+					int delta = completed - prevCount;
+					state.PlayTasks[character] = new Ledger(playDayKey, completed);
+					long[] stale = state.PlayTasks.Where(p => p.Value.Day != playDayKey).Select(p => p.Key).ToArray();
+					foreach (long key in stale)
+					{
+						state.PlayTasks.Remove(key);
+					}
+					changed = true;
+					if (Advance(state, pass, DailyPlayTaskMission, delta))
+					{
+						advanced = true;
+					}
+				}
+			}
 		}
-		return (Changed: true, Advanced: num2 > 0 && Advance(state, pass, 3, num2));
+
+		return (Changed: changed, Advanced: advanced);
 	}
 
 	public async Task ObserveFatigueAsync(GameConnectionState connection, CancellationToken ct)
@@ -391,6 +454,7 @@ public sealed class Cn115PassEvents
 			return;
 		}
 		int granted = 0;
+		List<string> projected = new List<string>();
 		ActivityClaimStatus activityClaimStatus = ActivityClaimStatus.Conflict;
 		State item = Load(character.AccountId, pvfPassEvent).State;
 		int item2 = pvfPassEvent.LevelOf(item.Exp).Level;
@@ -425,9 +489,10 @@ public sealed class Cn115PassEvents
 					switch (activityClaimStatus)
 					{
 					case ActivityClaimStatus.Applied:
-						granted++;
-						break;
 					case ActivityClaimStatus.Replayed:
+						granted++;
+						projected.Add(Cn110PassRewardReplayR66.Key(claim.Tier, item3));
+						break;
 					case ActivityClaimStatus.Conflict:
 						break;
 					default:
@@ -440,8 +505,19 @@ public sealed class Cn115PassEvents
 			}
 		}
 		log.Write(ProtocolLogLevel.Info, "ACTIVITY", $"event{pvfPassEvent.Event} claim tier={claim.Tier} level={claim.Level} all={claim.All} paid={granted} last={activityClaimStatus}", connection.ConnectionId);
-		await SendRewardsAsync(connection, pvfPassEvent, Load(character.AccountId, pvfPassEvent).State, ct);
-		await Send(connection, 1, 2486, PassEventCn115.BuildReply(granted > 0), "CN115 pass claim reply", ct);
+		bool rewardsPendingR440 = projected.Count == 0 || projected.Any(key => store.ProjectionStageR440(character.AccountId, character.Id, pvfPassEvent.Event, pvfPassEvent.Edition, key) < 1);
+		if (rewardsPendingR440)
+		{
+			await SendRewardsAsync(connection, pvfPassEvent, Load(character.AccountId, pvfPassEvent).State, ct);
+			foreach (string key in projected) store.AdvanceProjectionR119(character.AccountId, character.Id, pvfPassEvent.Event, pvfPassEvent.Edition, key, 1, Now.ToUnixTimeSeconds());
+		}
+		bool replyPendingR440 = projected.Count == 0 || projected.Any(key => store.ProjectionStageR440(character.AccountId, character.Id, pvfPassEvent.Event, pvfPassEvent.Edition, key) < 2);
+		if (replyPendingR440)
+		{
+			await Send(connection, 1, 2486, PassEventCn115.BuildReply(granted > 0), "CN115 pass claim reply", ct);
+			foreach (string key in projected) store.AdvanceProjectionR119(character.AccountId, character.Id, pvfPassEvent.Event, pvfPassEvent.Edition, key, 2, Now.ToUnixTimeSeconds());
+		}
+		foreach (string key in projected) store.CompleteProjectionR440(character.AccountId, character.Id, pvfPassEvent.Event, pvfPassEvent.Edition, key, 2);
 	}
 
 	private ActivityClaimStatus Claim(CharacterRecord character, PvfPassEvent pass, int tier, int level, PvfPassEvent.Reward reward)
@@ -454,7 +530,8 @@ public sealed class Cn115PassEvents
 			ulong num = (ulong)(1L << level - 1);
 			if ((((tier == 0) ? item2.Free : item2.Paid) & num) != 0L)
 			{
-				return ActivityClaimStatus.Conflict;
+				string replayKey = Cn110PassRewardReplayR66.Key(tier, level);
+				return Cn110PassRewardReplayR66.Replay(store, character.AccountId, character.Id, pass, replayKey, reward);
 			}
 			if (tier == 0)
 			{
@@ -464,26 +541,26 @@ public sealed class Cn115PassEvents
 			{
 				item2.Paid |= num;
 			}
-			string text = $"{((tier == 0) ? "free" : "paid")}:{level}";
+			string text = Cn110PassRewardReplayR66.Key(tier, level);
 			IReadOnlyList<MailAttachment> readOnlyList = plan(reward.Item, reward.Count);
 			if (readOnlyList == null || readOnlyList.Count <= 0)
 			{
 				return ActivityClaimStatus.Conflict;
 			}
 			ActivityRewardMail mail = new ActivityRewardMail(new Guid(SHA256.HashData(Encoding.UTF8.GetBytes($"pass|{character.AccountId}|{pass.Event}|{pass.Edition}|{text}")).AsSpan(0, 16)), Cn115ActivityEvents.Sender(pass.Title, pass.Event), readOnlyList, checked(Now.ToUnixTimeSeconds() + 2592000));
-			ActivityClaimStatus activityClaimStatus = store.Claim(character.AccountId, character.Id, pass.Event, pass.Edition, item?.Revision ?? 0, JsonSerializer.Serialize(item2, Json), text, Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
-			{
-				Event = pass.Event,
-				Edition = pass.Edition,
-				key = text,
-				reward = reward
-			}))), mail, Now.ToUnixTimeSeconds());
+			ActivityClaimStatus activityClaimStatus = store.Claim(character.AccountId, character.Id, pass.Event, pass.Edition, item?.Revision ?? 0, JsonSerializer.Serialize(item2, Json), text, Cn110PassRewardReplayR66.Fingerprint(pass, text, reward), mail, Now.ToUnixTimeSeconds());
 			if (activityClaimStatus != ActivityClaimStatus.Stale)
 			{
 				return activityClaimStatus;
 			}
 		}
 		return ActivityClaimStatus.Stale;
+	}
+
+	public bool IsPassCertificate(uint item)
+	{
+		PvfPassEvents? all = scripts();
+		return all != null && all.Passes.Any((PvfPassEvent p) => p.Certificate == item);
 	}
 
 	public ActivityStateGrant? PaidTier(uint item)

@@ -16,10 +16,12 @@ public sealed class OriginRunStore(SqliteSpecialDungeonStore store, SqliteInvent
 
 	public sealed record Transition(byte[] Response)
 	{
-		public IReadOnlyList<SpecialDungeonQuestProgress> Quests { get; init; } = Array.Empty<SpecialDungeonQuestProgress>();
+		public IReadOnlyList<SpecialDungeonQuestProgress> Quests { get; set; } = Array.Empty<SpecialDungeonQuestProgress>();
 	}
 
 	public const string Content = "origin";
+
+	public Cn115GmDropRules? GmDrops { get; init; }
 
 	private const string KeptPeriod = "kept";
 
@@ -51,7 +53,9 @@ public sealed class OriginRunStore(SqliteSpecialDungeonStore store, SqliteInvent
 
 	public (int Daily, int Weekly) Entries(SpecialDungeonOwner owner, DateTimeOffset now)
 	{
-		return (Daily: store.Usage(owner.Account, owner.Character, "origin", Day(now), DailyEntryCounter(now), -1), Weekly: store.Usage(owner.Account, owner.Character, "origin", Week(now), "entry", -1));
+		var access = GmDrops?.Access ?? new DungeonAccessSettings();
+        return (access.IgnoreDailyEntryLimits ? 0 : Usage(owner, Day(now), DailyEntryCounter(now)),
+            access.IgnoreWeeklyEntryLimits ? 0 : Usage(owner, Week(now), "entry"));
 	}
 
 	private int Usage(SpecialDungeonOwner owner, string period, string counter, int stage = -1)
@@ -173,16 +177,22 @@ public sealed class OriginRunStore(SqliteSpecialDungeonStore store, SqliteInvent
 		{
 			return null;
 		}
-		var (value, value2) = Entries(actor, now);
+		var access = GmDrops?.Access ?? new DungeonAccessSettings();
+        var usage = new List<SpecialDungeonUsage> { KeptUnchanged(originRun.Carried) };
+        foreach (var limit in EntryLimits(now, rules.DailyLimit, rules.WeeklyLimit, access))
+            usage.Add(limit with { ExpectedCount = Usage(actor, limit.Period, limit.Counter) });
 		Validate(originRun, now);
-		SpecialDungeonEconomy item = new SpecialDungeonEconomy(actor, checked((uint)inventory.Gold(actor.Account, actor.Character)), 0u, 0u, Array.Empty<EquipmentMaterialConsumption>(), Array.Empty<EquipmentSharedConsumption>(), Array.Empty<CashShopDelivery>(), Array.Empty<InventoryStackUpdate>(), new _003C_003Ez__ReadOnlyArray<SpecialDungeonUsage>(new SpecialDungeonUsage[3]
-		{
-			new SpecialDungeonUsage(originRun.Day, DailyEntryCounter(now), -1, 1, rules.DailyLimit, value),
-			new SpecialDungeonUsage(originRun.Week, "entry", -1, 1, rules.WeeklyLimit, value2),
-			KeptUnchanged(originRun.Carried)
-		}));
+		SpecialDungeonEconomy item = new SpecialDungeonEconomy(actor, checked((uint)inventory.Gold(actor.Account, actor.Character)), 0u, 0u, Array.Empty<EquipmentMaterialConsumption>(), Array.Empty<EquipmentSharedConsumption>(), Array.Empty<CashShopDelivery>(), Array.Empty<InventoryStackUpdate>(), usage);
 		return inventory.CommitSpecialDungeon(actor, new SpecialDungeonCheckpoint(id, "origin", rules.Fingerprint, savedSpecialDungeon.Revision, Serialize(originRun)), new _003C_003Ez__ReadOnlySingleElementList<SpecialDungeonOwner>(actor), "entry", bytes, new byte[1] { 1 }, new _003C_003Ez__ReadOnlySingleElementList<SpecialDungeonEconomy>(item));
 	}
+
+	internal static IEnumerable<SpecialDungeonUsage> EntryLimits(DateTimeOffset now, int daily, int weekly, DungeonAccessSettings access)
+    {
+        if (!access.IgnoreDailyEntryLimits)
+            yield return new SpecialDungeonUsage(Day(now), DailyEntryCounter(now), -1, 1, daily);
+        if (!access.IgnoreWeeklyEntryLimits)
+            yield return new SpecialDungeonUsage(Week(now), "entry", -1, 1, weekly);
+    }
 
 	public OriginRun[] RecoverOpen(DateTimeOffset now)
 	{
@@ -338,6 +348,10 @@ public sealed class OriginRunStore(SqliteSpecialDungeonStore store, SqliteInvent
 
 	private OriginRun Decode(SavedSpecialDungeon saved, DateTimeOffset now)
 	{
+		if (saved.Content != Content)
+		{
+			throw new InvalidDataException("Another special run owns this character");
+		}
 		Envelope envelope = JsonSerializer.Deserialize<Envelope>(saved.Payload) ?? throw Bad("checkpoint");
 		OriginRun run = OriginRun.Restore(rules, scenes, envelope.State, now, envelope.Process != process);
 		if (saved.RunId != run.Id.ToString("N") || saved.RulesHash != rules.Fingerprint || saved.Closed != run.Closed || saved.Owners.Any((SpecialDungeonOwner o) => o != run.Owner) || (!saved.Closed && saved.Owners.Length != 1))

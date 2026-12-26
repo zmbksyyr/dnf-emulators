@@ -8,7 +8,7 @@ using DNF115CN.Persistence;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class Cn115LegacyHell(PvfGameContent content, PvfAdventureTemplates templates, SqliteInventoryStore store, SqliteCharacterStore characters, PvfContentStore stackables, Cn115BootstrapOptions options)
+public sealed partial class Cn115LegacyHell(PvfGameContent content, PvfAdventureTemplates templates, SqliteInventoryStore store, SqliteCharacterStore characters, PvfContentStore stackables, Cn115BootstrapOptions options)
 {
 	public sealed record Prepared(QuestAdventureProfile Profile, LegacyHellRun Run, Cn115EquipmentPayment.Plan Payment);
 
@@ -71,17 +71,13 @@ public sealed class Cn115LegacyHell(PvfGameContent content, PvfAdventureTemplate
 		{
 			throw new InvalidDataException("Unsupported Hell entry context");
 		}
-		PvfLegacyHellCatalog.Route route = Catalog.FindRoute((int)profile.Id, Convert.FromHexString(profile.InfoHex)[7]) ?? throw new InvalidDataException("No current Hell route");
-		IReadOnlyList<uint> completed = characters.CompletedQuests(player.AccountId, player.Id);
-		PvfLegacyHellCatalog.World[] array = Catalog.Worlds.Where((PvfLegacyHellCatalog.World w) => w.Dungeons.Contains((int)profile.Id) && Gates.Allows(w.Id, connection.QuestTownId ?? player.TownId, connection.QuestTownId.HasValue ? connection.QuestTownArea : player.AreaId, player.Level, completed) && w.Quests.All((int q) => q > 0 && completed.Contains((uint)q))).ToArray();
-		if (array.Length != 1)
-		{
-			throw new InvalidDataException("Hell world-map gate or prerequisite quest is not available");
-		}
-		PvfLegacyHellCatalog.World world = array[0];
+		int maze = Convert.FromHexString(profile.InfoHex)[7];
+		PvfLegacyHellCatalog.Route route = Catalog.FindRoute((int)profile.Id, maze) ?? throw new InvalidDataException("No current Hell route");
+		PvfLegacyHellCatalog.World world = Cn110LegacyHellWorldAdmission.Resolve(
+			Catalog, Gates, characters, connection, player, profile.Id, maze);
 		IReadOnlyList<InventoryItemRecord> items = store.List(player.AccountId, player.Id);
 		Cn115EquipmentPayment.Plan plan = null;
-		if (route.Cost == 0)
+		if (Cn110LegacyHellRules.FreeEntryMaterials(GmDrops) || route.Cost == 0)
 		{
 			plan = new Cn115EquipmentPayment.Plan(checked((uint)store.Gold(player.AccountId, player.Id)), 0u, Array.Empty<EquipmentMaterialConsumption>(), Array.Empty<EquipmentSharedConsumption>());
 		}
@@ -112,6 +108,40 @@ public sealed class Cn115LegacyHell(PvfGameContent content, PvfAdventureTemplate
 		Rewards.Roll(profile, selection.Mode, 0, random);
 		LegacyHellRun legacyHellRun = new LegacyHellRun(route, selection, Catalog.Difficulties[selection.Difficulty].Columns[0]);
 		return new Prepared(legacyHellRun.Populate(profile), legacyHellRun, plan);
+	}
+
+	public bool CommitPartyR184(
+		string runId,
+		IReadOnlyList<(CharacterRecord Player, Prepared Entry)> entries,
+		byte[] identity)
+	{
+		if (!Guid.TryParseExact(runId, "N", out _) || entries.Count is < 2 or > 4)
+		{
+			throw new InvalidDataException("Invalid LegacyHell party admission receipt");
+		}
+		var economy = entries.Select(row =>
+		{
+			Cn115EquipmentPayment.Plan payment = row.Entry.Payment;
+			return new SpecialDungeonEconomy(
+				new SpecialDungeonOwner(row.Player.AccountId, row.Player.Id),
+				payment.GoldBefore,
+				payment.GoldCost,
+				0u,
+				payment.Materials,
+				payment.Shared,
+				Array.Empty<CashShopDelivery>(),
+				Array.Empty<InventoryStackUpdate>(),
+				Array.Empty<SpecialDungeonUsage>());
+		}).ToArray();
+		SpecialDungeonOwner[] roster = economy.Select(row => row.Owner).ToArray();
+		var checkpoint = new SpecialDungeonCheckpoint(
+			runId,
+			"legacy-hell-party-r184",
+			content.Source.Fingerprint,
+			-1,
+			identity,
+			Closed: true);
+		return store.CommitSpecialDungeon(roster[0], checkpoint, roster, "entry", identity, new byte[] { 1 }, economy) != null;
 	}
 
 	public bool Pay(CharacterRecord player, Prepared prepared, string runId)

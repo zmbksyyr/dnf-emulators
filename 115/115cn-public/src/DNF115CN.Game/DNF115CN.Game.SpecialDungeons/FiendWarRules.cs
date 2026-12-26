@@ -11,12 +11,12 @@ public static class FiendWarRules
 
 	public sealed record Variant(bool Guide, int Town, int WaitingArea, int MemberMax, int DurationSeconds, int RequiredClears, Area[] Areas, RaidRules.Reward[] Rewards, RaidRules.Rule[] Rules)
 	{
-		public PvfModernRaidCatalog.EntryCost[] EntryCosts { get; init; } = Array.Empty<PvfModernRaidCatalog.EntryCost>();
+		public PvfModernRaidCatalog.EntryCost[] EntryCosts { get; set; } = Array.Empty<PvfModernRaidCatalog.EntryCost>();
 
-		public int[][] EnemyWeights { get; init; } = Array.Empty<int[]>();
+		public int[][] EnemyWeights { get; set; } = Array.Empty<int[]>();
 
-		public int[][] MerchantWeights { get; init; } = Array.Empty<int[]>();
+		public int[][] MerchantWeights { get; set; } = Array.Empty<int[]>();
 
-		public int[][] MerchantPositions { get; init; } = Array.Empty<int[]>();
+		public int[][] MerchantPositions { get; set; } = Array.Empty<int[]>();
 	}
 }

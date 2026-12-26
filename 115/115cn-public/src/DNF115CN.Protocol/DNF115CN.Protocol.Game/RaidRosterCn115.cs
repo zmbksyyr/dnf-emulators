@@ -77,6 +77,17 @@ public static class RaidRosterCn115
 		return memoryStream.ToArray();
 	}
 
+	public static byte[] EncodeRecord(Record record)
+	{
+		Validate(record);
+		using MemoryStream memoryStream = new MemoryStream();
+		using BinaryWriter binaryWriter = new BinaryWriter(memoryStream);
+		binaryWriter.Write(record.Key);
+		binaryWriter.Write(2u);
+		WriteRecord(binaryWriter, record);
+		return memoryStream.ToArray();
+	}
+
 	public static byte[] EncodeInspection(byte mode, Record record)
 	{
 		Validate(record);

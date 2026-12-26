@@ -46,6 +46,9 @@ public sealed class Cn115EquipmentUpgradeHandler(ICharacterStore characters, Cn1
 		{
 			return;
 		}
+		var r44Identity = connection.Session.ReadIdentity();
+        if (r44Identity.Account != character.AccountId || r44Identity.Character != character.Id ||
+            !connection.Session.Owns(r44Identity)) return;
 		byte[] array = null;
 		Cn115EquipmentUpgrade.Outcome outcome = null;
 		byte[] array2;
@@ -53,7 +56,9 @@ public sealed class Cn115EquipmentUpgradeHandler(ICharacterStore characters, Cn1
 		{
 			array = Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, frame.Span.Slice(13), encrypt: false);
 			EquipmentUpgradeCn115.Request request = EquipmentUpgradeCn115.Parse(array);
-			string key = $"upgrade:{instance}:{connection.ConnectionId}:{BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11))}";
+			ushort sequenceR322 = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
+			string key = Cn110ArmoryWireReplayR322.Upgrade(valueOrDefault, valueOrDefault2, sequenceR322, array);
+            if (!connection.Session.Owns(r44Identity)) return;
 			outcome = service.Upgrade(character, key, request);
 			array2 = outcome.Result.Response;
 			log.Write(ProtocolLogLevel.Info, "UPGRADE", $"Upgraded mode={request.Mode} {outcome.Before}->{outcome.After} at {request.Space}/{request.Slot} replay={outcome.Result.Replayed}", connection.ConnectionId);
@@ -65,12 +70,17 @@ public sealed class Cn115EquipmentUpgradeHandler(ICharacterStore characters, Cn1
 		}
 		byte[] array3 = new byte[(array2.Length + 7) & -8];
 		array2.CopyTo(array3, 0);
+        if (!connection.Session.Owns(r44Identity)) return;
 		await connection.Sink.SendAsync(GamePacketCn115.Seal(1, OpCode, Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, array3, encrypt: true)), "CN115 equipment upgrade result", ct);
 		if ((object)outcome != null)
 		{
+            if (!connection.Session.Owns(r44Identity)) return;
 			await inventory.SendBagsAsync(connection, character, ct);
+            if (!connection.Session.Owns(r44Identity)) return;
+            if (service.BulkPayments?.SelectedStorage(character) is { } vault) await vault.SendAsync(connection, character, ct);
 			if (outcome.Worn)
 			{
+                if (!connection.Session.Owns(r44Identity)) return;
 				await inventory.RefreshAsync(connection, character, ct);
 			}
 		}

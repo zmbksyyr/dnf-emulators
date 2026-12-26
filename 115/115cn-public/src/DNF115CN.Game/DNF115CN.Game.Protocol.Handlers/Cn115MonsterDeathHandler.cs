@@ -23,19 +23,22 @@ public sealed class Cn115MonsterDeathHandler : IGameMessageHandler
 
 	private readonly PvfTutorialCatalog? _tutorial;
 
+	private readonly Cn115RaidPreparation? _raidPreparation;
+
 	private readonly byte[] _trailer;
 
 	public byte Category => 1;
 
 	public ushort OpCode => 39;
 
-	public Cn115MonsterDeathHandler(ICharacterStore characters, Cn115BootstrapOptions options, IProtocolLog log, Cn115Progression? progression = null, PvfTutorialCatalog? tutorial = null)
+	public Cn115MonsterDeathHandler(ICharacterStore characters, Cn115BootstrapOptions options, IProtocolLog log, Cn115Progression? progression = null, PvfTutorialCatalog? tutorial = null, Cn115RaidPreparation? raidPreparation = null)
 	{
 		_characters = characters;
 		_options = options;
 		_log = log;
 		_progression = progression;
 		_tutorial = tutorial;
+		_raidPreparation = raidPreparation;
 		_trailer = Convert.FromHexString(options.MonsterDeathTrailerHex);
 		if (options.MonsterDeathEnabled && (!options.LoadingReplyEnabled || _trailer.Length != 5))
 		{
@@ -49,6 +52,10 @@ public sealed class Cn115MonsterDeathHandler : IGameMessageHandler
 
 	public async Task HandleAsync(GameConnectionState connection, ReadOnlyMemory<byte> frame, CancellationToken ct)
 	{
+		if (_raidPreparation != null && await _raidPreparation.HandleDiregieMonsterDeathAsync(connection, frame, ct))
+		{
+			return;
+		}
 		long? accountId;
 		if (_options.MonsterDeathEnabled && connection.LoadingReplySent && frame.Length >= 21 && frame.Length <= 525 && (frame.Length - 13) % 8 == 0 && connection.Session.State == SessionState.CharacterSelected)
 		{

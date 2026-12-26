@@ -22,6 +22,8 @@ public sealed class PvfEquipmentPointCatalog
 
 	private readonly PvfEquipment115 equipment;
 
+	internal PvfEquipment115 Equipment => equipment;
+
 	public int OathRowCount => oath.Count;
 
 	public PvfEquipmentPointCatalog(PvfContentSource source, PvfEquipment115 equipment)

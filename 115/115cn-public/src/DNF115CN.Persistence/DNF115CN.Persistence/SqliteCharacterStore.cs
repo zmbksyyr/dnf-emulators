@@ -6,7 +6,7 @@ using Microsoft.Data.Sqlite;
 
 namespace DNF115CN.Persistence;
 
-public sealed class SqliteCharacterStore(SqliteConnectionFactory factory) : ICharacterStore, ICharacterProgressStore, ITutorialFlagStore, ICharacterLocationStore, ICharacterDeletionStore, ICharacterOrderStore
+public sealed partial class SqliteCharacterStore(SqliteConnectionFactory factory) : ICharacterStore, ICharacterProgressStore, ITutorialFlagStore, ICharacterLocationStore, ICharacterDeletionStore, ICharacterOrderStore
 {
 	internal const string Columns = "character_id, account_id, slot, name, name_bytes, job, growth, level, experience, tutorial_completed, awakening, town_id, area_id, town_x, town_y, town_state, equipment_slot_flags, odyssey_created, odyssey_graduated, creation_options, fixed_slot";
 
@@ -66,7 +66,7 @@ public sealed class SqliteCharacterStore(SqliteConnectionFactory factory) : ICha
 
 	public bool AddTutorialFlag(long accountId, long characterId, byte flag)
 	{
-		if (flag > 101)
+		if (flag >= 101)
 		{
 			return false;
 		}
@@ -110,7 +110,7 @@ public sealed class SqliteCharacterStore(SqliteConnectionFactory factory) : ICha
 		if (previousVillage.HasValue)
 		{
 			CharacterLocation valueOrDefault = previousVillage.GetValueOrDefault();
-			sqliteCommand.CommandText = "INSERT INTO character_previous_village VALUES($character,$town,$area,$x,$y,$state)\r\nON CONFLICT(character_id) DO UPDATE SET town_id=excluded.town_id,area_id=excluded.area_id,\r\n    x=excluded.x,y=excluded.y,state=excluded.state;";
+			sqliteCommand.CommandText = "INSERT INTO character_previous_village(character_id,town_id,area_id,x,y,state) VALUES($character,$town,$area,$x,$y,$state)\r\nON CONFLICT(character_id) DO UPDATE SET town_id=excluded.town_id,area_id=excluded.area_id,\r\n    x=excluded.x,y=excluded.y,state=excluded.state;";
 			sqliteCommand.Parameters["$town"].Value = valueOrDefault.TownId;
 			sqliteCommand.Parameters["$area"].Value = valueOrDefault.AreaId;
 			sqliteCommand.Parameters["$x"].Value = valueOrDefault.X;
@@ -202,7 +202,19 @@ public sealed class SqliteCharacterStore(SqliteConnectionFactory factory) : ICha
 		}
 		using SqliteConnection sqliteConnection = factory.Open();
 		using SqliteCommand sqliteCommand = sqliteConnection.CreateCommand();
-		sqliteCommand.CommandText = "INSERT INTO character_quest(character_id,quest_id,remaining)\r\nSELECT character_id,$quest,$remaining FROM character\r\nWHERE character_id=$id AND account_id=$account AND level>=2 AND tutorial_completed=1\r\nAND NOT EXISTS(SELECT 1 FROM character_finished_quest WHERE character_id=$id AND quest_id=$quest)\r\nAND ((SELECT count(*) FROM character_quest WHERE character_id=$id)<30\r\n    OR EXISTS(SELECT 1 FROM character_quest WHERE character_id=$id AND quest_id=$quest))\r\nON CONFLICT(character_id,quest_id) DO UPDATE SET remaining=character_quest.remaining";
+		sqliteCommand.CommandText = """
+            INSERT INTO character_quest(character_id,quest_id,remaining)
+            SELECT character_id,$quest,$remaining FROM character
+            WHERE character_id=$id AND account_id=$account AND level>=2 AND tutorial_completed=1
+              AND NOT EXISTS(SELECT 1 FROM character_finished_quest WHERE character_id=$id AND quest_id=$quest)
+              AND ($quest != 23146 OR NOT EXISTS(SELECT 1 FROM character_finished_quest f JOIN character c USING(character_id) WHERE c.account_id=$account AND f.quest_id=23146))
+              AND NOT EXISTS(SELECT 1 FROM account_story_book b WHERE b.account_id=$account AND b.quest_id=$quest
+                  AND (b.completed_at IS NOT NULL OR EXISTS(SELECT 1 FROM character_finished_quest f
+                      JOIN character c USING(character_id) WHERE c.account_id=$account AND f.quest_id=$quest)))
+              AND ((SELECT count(*) FROM character_quest WHERE character_id=$id)<30
+                   OR EXISTS(SELECT 1 FROM character_quest WHERE character_id=$id AND quest_id=$quest))
+            ON CONFLICT(character_id,quest_id) DO UPDATE SET remaining=character_quest.remaining
+            """;
 		sqliteCommand.Parameters.AddWithValue("$quest", quest);
 		sqliteCommand.Parameters.AddWithValue("$remaining", remaining);
 		sqliteCommand.Parameters.AddWithValue("$id", character);
@@ -256,7 +268,7 @@ public sealed class SqliteCharacterStore(SqliteConnectionFactory factory) : ICha
 	{
 		using SqliteConnection sqliteConnection = factory.Open();
 		using SqliteCommand sqliteCommand = sqliteConnection.CreateCommand();
-		sqliteCommand.CommandText = "SELECT EXISTS(SELECT 1 FROM character WHERE name=$name)";
+		sqliteCommand.CommandText = "SELECT EXISTS(SELECT 1 FROM character WHERE name=$name) OR EXISTS(SELECT 1 FROM released_character_name WHERE name=$name AND reusable_at>unixepoch())";
 		sqliteCommand.Parameters.AddWithValue("$name", name);
 		return Convert.ToInt32(sqliteCommand.ExecuteScalar()) != 0;
 	}
@@ -266,7 +278,7 @@ public sealed class SqliteCharacterStore(SqliteConnectionFactory factory) : ICha
 		return Create(accountId, name, nameBytes, job, growth, capacity, Array.Empty<byte>(), odyssey: false, 0, 0);
 	}
 
-	public CharacterCreateResult Create(long accountId, string name, byte[] nameBytes, byte job, byte growth, int capacity, byte[] creationOptions, bool odyssey, int maximumActive, int maximumMonthly)
+	public CharacterCreateResult Create(long accountId, string name, byte[] nameBytes, byte job, byte growth, int capacity, byte[] creationOptions, bool odyssey, int maximumActive, int maximumMonthly, bool ignoreOdysseyLimits = false)
 	{
 		ArgumentNullException.ThrowIfNull(nameBytes, "nameBytes");
 		bool flag = string.IsNullOrWhiteSpace(name) || name.Length > 12 || name.Any(char.IsControl);
@@ -282,7 +294,7 @@ public sealed class SqliteCharacterStore(SqliteConnectionFactory factory) : ICha
 			bool flag2 = ((capacity < 1 || capacity > 1024) ? true : false);
 			flag3 = flag2;
 		}
-		if (flag3 || creationOptions.Length > 32 || (odyssey && (maximumActive < 1 || maximumMonthly < 1)))
+		if (flag3 || creationOptions.Length > 32 || (odyssey && !ignoreOdysseyLimits && (maximumActive < 1 || maximumMonthly < 1)))
 		{
 			throw new ArgumentException("Invalid local character fields");
 		}
@@ -291,7 +303,7 @@ public sealed class SqliteCharacterStore(SqliteConnectionFactory factory) : ICha
 		using SqliteCommand sqliteCommand = sqliteConnection.CreateCommand();
 		sqliteCommand.Transaction = sqliteTransaction;
 		DateTimeOffset now = DateTimeOffset.Now;
-		if (odyssey)
+		if (odyssey && !ignoreOdysseyLimits)
 		{
 			sqliteCommand.Parameters.AddWithValue("$account", accountId);
 			sqliteCommand.Parameters.AddWithValue("$month", now.ToString("yyyy-MM", CultureInfo.InvariantCulture));
@@ -307,7 +319,7 @@ public sealed class SqliteCharacterStore(SqliteConnectionFactory factory) : ICha
 			}
 			sqliteCommand.Parameters.Clear();
 		}
-		sqliteCommand.CommandText = "SELECT EXISTS(SELECT 1 FROM character WHERE name=$name)";
+		sqliteCommand.CommandText = "SELECT EXISTS(SELECT 1 FROM character WHERE name=$name) OR EXISTS(SELECT 1 FROM released_character_name WHERE name=$name AND reusable_at>unixepoch())";
 		sqliteCommand.Parameters.AddWithValue("$name", name);
 		if (Convert.ToInt32(sqliteCommand.ExecuteScalar()) != 0)
 		{
@@ -349,12 +361,19 @@ public sealed class SqliteCharacterStore(SqliteConnectionFactory factory) : ICha
 			sqliteCommand.CommandText = "INSERT INTO account_odyssey_creation(account_id,month,character_id) VALUES($account,$month,$id)";
 			sqliteCommand.ExecuteNonQuery();
 		}
+        var created = new CharacterCreateResult(CharacterCreateOutcome.Created,
+            new CharacterRecord(num2, accountId, i, name, nameBytes.ToArray(), job, growth, 1, 0L,
+                TutorialCompleted: false, 0, 38u, 0u, 1677, 222, 5, 0, odyssey,
+                OdysseyGraduated: false, creationOptions.ToArray(), 0));
+        Cn110CharacterLifecycleReplayR143.CommitCreate(sqliteConnection, sqliteTransaction, created);
 		sqliteTransaction.Commit();
-		return new CharacterCreateResult(CharacterCreateOutcome.Created, new CharacterRecord(num2, accountId, i, name, nameBytes.ToArray(), job, growth, 1, 0L, TutorialCompleted: false, 0, 38u, 0u, 1677, 222, 5, 0, odyssey, OdysseyGraduated: false, creationOptions.ToArray(), 0));
+        return created;
 	}
 
-	public CharacterDeletionResult? Delete(long accountId, byte[] exactName)
-	{
+	public CharacterDeletionResult? Delete(long accountId, byte[] exactName) => Delete(accountId, exactName, null, null);
+
+    public CharacterDeletionResult? Delete(long accountId, byte[] exactName, long? expectedId, int? expectedSlot)
+    {
 		ArgumentNullException.ThrowIfNull(exactName, "exactName");
 		int num = exactName.Length;
 		if ((num < 1 || num > 12) ? true : false)
@@ -365,7 +384,9 @@ public sealed class SqliteCharacterStore(SqliteConnectionFactory factory) : ICha
 		using SqliteTransaction sqliteTransaction = sqliteConnection.BeginTransaction(deferred: false);
 		using SqliteCommand sqliteCommand = sqliteConnection.CreateCommand();
 		sqliteCommand.Transaction = sqliteTransaction;
-		sqliteCommand.CommandText = "SELECT character_id FROM character WHERE account_id=$account AND name_bytes=$name";
+		sqliteCommand.CommandText = "SELECT character_id FROM character WHERE account_id=$account AND name_bytes=$name AND ($expectedId IS NULL OR character_id=$expectedId) AND ($expectedSlot IS NULL OR slot=$expectedSlot)";
+        sqliteCommand.Parameters.AddWithValue("$expectedId", (object?)expectedId ?? DBNull.Value);
+        sqliteCommand.Parameters.AddWithValue("$expectedSlot", (object?)expectedSlot ?? DBNull.Value);
 		sqliteCommand.Parameters.AddWithValue("$account", accountId);
 		sqliteCommand.Parameters.AddWithValue("$name", exactName);
 		if (!(sqliteCommand.ExecuteScalar() is long num2))
@@ -373,11 +394,19 @@ public sealed class SqliteCharacterStore(SqliteConnectionFactory factory) : ICha
 			return null;
 		}
 		sqliteCommand.Parameters.AddWithValue("$id", num2);
-		sqliteCommand.CommandText = "SELECT EXISTS(SELECT 1 FROM special_dungeon_member m JOIN special_dungeon_run r USING(run_id) WHERE m.character_id=$id AND r.closed=0)";
+		sqliteCommand.CommandText = "SELECT EXISTS(SELECT 1 FROM special_dungeon_member m JOIN special_dungeon_run r USING(run_id) WHERE m.character_id=$id AND r.closed=0) OR EXISTS(SELECT 1 FROM cn110_material_market_r30 WHERE seller=$id)";
 		if (Convert.ToInt32(sqliteCommand.ExecuteScalar()) != 0)
 		{
 			return null;
 		}
+        // R45: per-character grant provenance has no character FK; account storage is shared.
+        // Remove only the deleted character's origin records in this same deletion transaction.
+        // Keep account-scoped storage items and immutable operation receipts.
+        // A deleted character cannot remain the account's representative; account friendships persist.
+        sqliteCommand.CommandText = "UPDATE cn110_pal_profile SET representative=NULL WHERE account_id=$account AND representative=$id";
+        sqliteCommand.ExecuteNonQuery();
+        sqliteCommand.CommandText = "DELETE FROM storage_grant_origin WHERE account_id=$account AND character_id=$id";
+        sqliteCommand.ExecuteNonQuery();
 		sqliteCommand.CommandText = "DELETE FROM shop_purchase_limit WHERE account_id=$account AND scope_character=$id";
 		sqliteCommand.ExecuteNonQuery();
 		sqliteCommand.CommandText = "DELETE FROM character WHERE account_id=$account AND character_id=$id";
@@ -412,8 +441,10 @@ public sealed class SqliteCharacterStore(SqliteConnectionFactory factory) : ICha
 				};
 			}
 		}
+        var deleted = new CharacterDeletionResult(num2, list);
+        Cn110CharacterLifecycleReplayR143.CommitDelete(sqliteConnection, sqliteTransaction, accountId, deleted);
 		sqliteTransaction.Commit();
-		return new CharacterDeletionResult(num2, list);
+        return deleted;
 	}
 
 	public CharacterRecord? CompleteOrdinaryDungeon(long account, long character, string run, uint dungeon, uint experience, byte level)
@@ -459,6 +490,7 @@ public sealed class SqliteCharacterStore(SqliteConnectionFactory factory) : ICha
 		sqliteCommand.Parameters.AddWithValue("$experience", experience);
 		sqliteCommand.CommandText = "INSERT INTO character_dungeon_run(character_id,run_id,dungeon_id,experience) VALUES($id,$run,$dungeon,$experience);\nUPDATE character SET experience=$total,level=$level WHERE character_id=$id;";
 		sqliteCommand.ExecuteNonQuery();
+        factory.PlayTasks?.Record(sqliteConnection, sqliteTransaction, account, character, PlayGoalR28.Clear);
 		sqliteTransaction.Commit();
 		return characterRecord with
 		{
@@ -703,7 +735,7 @@ public sealed class SqliteCharacterStore(SqliteConnectionFactory factory) : ICha
 		{
 			return false;
 		}
-		sqliteCommand.CommandText = "INSERT INTO character_quest_answer VALUES($id,$quest,$answer); UPDATE character_quest SET remaining=0 WHERE character_id=$id AND quest_id=$quest;";
+		sqliteCommand.CommandText = "INSERT INTO character_quest_answer(character_id,quest_id,answer) VALUES($id,$quest,$answer); UPDATE character_quest SET remaining=0 WHERE character_id=$id AND quest_id=$quest;";
 		sqliteCommand.ExecuteNonQuery();
 		sqliteTransaction.Commit();
 		return true;
@@ -733,7 +765,7 @@ public sealed class SqliteCharacterStore(SqliteConnectionFactory factory) : ICha
 		{
 			return num2;
 		}
-		sqliteCommand.CommandText = "INSERT OR IGNORE INTO character_quest_event VALUES($id,$quest,$event)";
+		sqliteCommand.CommandText = "INSERT OR IGNORE INTO character_quest_event(character_id,quest_id,event_key) VALUES($id,$quest,$event)";
 		if (sqliteCommand.ExecuteNonQuery() != 1)
 		{
 			return (uint)num;
@@ -803,7 +835,7 @@ public sealed class SqliteCharacterStore(SqliteConnectionFactory factory) : ICha
 		{
 			return 0u;
 		}
-		sqliteCommand.CommandText = "INSERT OR IGNORE INTO character_quest_event VALUES($id,$quest,$event)";
+		sqliteCommand.CommandText = "INSERT OR IGNORE INTO character_quest_event(character_id,quest_id,event_key) VALUES($id,$quest,$event)";
 		sqliteCommand.ExecuteNonQuery();
 		sqliteCommand.CommandText = "SELECT count(*) FROM character_quest_event WHERE character_id=$id AND quest_id=$quest";
 		long num2 = Convert.ToInt64(sqliteCommand.ExecuteScalar());
@@ -864,7 +896,7 @@ public sealed class SqliteCharacterStore(SqliteConnectionFactory factory) : ICha
 	{
 		using SqliteConnection sqliteConnection = factory.Open();
 		using SqliteCommand sqliteCommand = sqliteConnection.CreateCommand();
-		sqliteCommand.CommandText = "SELECT f.quest_id FROM character_finished_quest f JOIN character c USING(character_id) WHERE c.account_id=$account AND c.character_id=$id ORDER BY f.quest_id";
+		sqliteCommand.CommandText = "SELECT f.quest_id FROM character_finished_quest f JOIN character c USING(character_id) WHERE c.account_id=$account AND c.character_id=$id UNION SELECT 23146 AS quest_id WHERE EXISTS(SELECT 1 FROM character_finished_quest f JOIN character c USING(character_id) WHERE c.account_id=$account AND f.quest_id=23146) AND EXISTS(SELECT 1 FROM character WHERE account_id=$account AND character_id=$id) UNION SELECT b.quest_id FROM account_story_book b WHERE b.account_id=$account AND b.completed_at IS NOT NULL AND EXISTS(SELECT 1 FROM character WHERE account_id=$account AND character_id=$id) ORDER BY quest_id";
 		sqliteCommand.Parameters.AddWithValue("$account", account);
 		sqliteCommand.Parameters.AddWithValue("$id", character);
 		using SqliteDataReader sqliteDataReader = sqliteCommand.ExecuteReader();
@@ -902,7 +934,7 @@ public sealed class SqliteCharacterStore(SqliteConnectionFactory factory) : ICha
 		return FinishQuest(account, character, quest, experience, level, response, rewards, consumed.Items, Array.Empty<InventoryStackUpdate>(), 0, consumed.Shared);
 	}
 
-	public QuestFinishResult? FinishQuest(long account, long character, ushort quest, uint experience, byte level, byte[] response, IReadOnlyList<QuestRewardRecord> rewards, IReadOnlyList<QuestItemConsumption> consumed, IReadOnlyList<InventoryStackUpdate> updates, byte equipmentSlots = 0, IReadOnlyDictionary<uint, uint>? sharedCosts = null)
+	public QuestFinishResult? FinishQuest(long account, long character, ushort quest, uint experience, byte level, byte[] response, IReadOnlyList<QuestRewardRecord> rewards, IReadOnlyList<QuestItemConsumption> consumed, IReadOnlyList<InventoryStackUpdate> updates, byte equipmentSlots = 0, IReadOnlyDictionary<uint, uint>? sharedCosts = null, Cn110ExpertJobGrant? expertJob = null, bool storyBook = false, long? expectedExperience = null)
 	{
 		if (sharedCosts != null && sharedCosts.Any((KeyValuePair<uint, uint> c) =>
 		{
@@ -1011,13 +1043,20 @@ public sealed class SqliteCharacterStore(SqliteConnectionFactory factory) : ICha
 		if (sqliteCommand.ExecuteScalar() is byte[] response2)
 		{
 			return new QuestFinishResult(characterRecord, response2, FirstDelivery: false);
-		}
+        }
+        if (quest == 23146)
+        {
+            sqliteCommand.CommandText = "SELECT 1 FROM character_finished_quest f JOIN character c USING(character_id) WHERE c.account_id=$account AND f.quest_id=23146 LIMIT 1";
+            if (sqliteCommand.ExecuteScalar() != null) return null;
+        }
+        if (expectedExperience.HasValue && expectedExperience.Value != characterRecord.Experience) return null;
 		sqliteCommand.CommandText = "SELECT remaining FROM character_quest WHERE character_id=$id AND quest_id=$quest";
 		if (!(sqliteCommand.ExecuteScalar() is long num) || num != 0L)
 		{
 			return null;
 		}
-		if (sharedCosts != null && sharedCosts.Count > 0)
+		if (!Cn110StoryBookStore.Complete(sqliteConnection, sqliteTransaction, account, character, quest, storyBook)) return null;
+        if (sharedCosts != null && sharedCosts.Count > 0)
 		{
 			SqliteAccountMaterialStore.Normalize(sqliteConnection, sqliteTransaction, account);
 			foreach (var (num4, num5) in sharedCosts)
@@ -1074,14 +1113,21 @@ public sealed class SqliteCharacterStore(SqliteConnectionFactory factory) : ICha
 		{
 			throw new ArgumentException("Quest reward cannot lower character level");
 		}
+        if (expertJob != null)
+        {
+            if (rewards.Count != 0 || equipmentSlots != 0)
+                throw new ArgumentException("Expert job completion cannot carry other reward rows");
+            if (!Cn110ExpertJobStore.Grant(sqliteConnection, sqliteTransaction, character, expertJob)) return null;
+        }
 		sqliteCommand.CommandText = "INSERT INTO character_finished_quest(character_id,quest_id,response) VALUES($id,$quest,$response)";
 		sqliteCommand.Parameters.AddWithValue("$response", response);
 		sqliteCommand.ExecuteNonQuery();
+        factory.PlayTasks?.Record(sqliteConnection, sqliteTransaction, account, character, PlayGoalR28.Quest);
 		for (int num7 = 0; num7 < rewards.Count; num7++)
 		{
 			using SqliteCommand sqliteCommand4 = sqliteConnection.CreateCommand();
 			sqliteCommand4.Transaction = sqliteTransaction;
-			sqliteCommand4.CommandText = "INSERT INTO character_quest_reward VALUES($id,$quest,$ordinal,$item,$state)";
+			sqliteCommand4.CommandText = "INSERT INTO character_quest_reward(character_id,quest_id,ordinal,item_id,state) VALUES($id,$quest,$ordinal,$item,$state)";
 			sqliteCommand4.Parameters.AddWithValue("$id", character);
 			sqliteCommand4.Parameters.AddWithValue("$quest", quest);
 			sqliteCommand4.Parameters.AddWithValue("$ordinal", num7);
@@ -1091,11 +1137,12 @@ public sealed class SqliteCharacterStore(SqliteConnectionFactory factory) : ICha
 			QuestInventoryGrant inventory = rewards[num7].Inventory;
 			if ((object)inventory != null)
 			{
+				string grantKey = ResolveQuestGrantKey(sqliteConnection, sqliteTransaction, character, quest, num7);
 				using SqliteCommand sqliteCommand5 = sqliteConnection.CreateCommand();
 				sqliteCommand5.Transaction = sqliteTransaction;
 				sqliteCommand5.CommandText = "INSERT INTO character_item(character_id,grant_key,item_id,space,slot,state,sockets,auxiliary)\r\nVALUES($id,$key,$item,$space,$slot,$state,$sockets,$auxiliary)";
 				sqliteCommand5.Parameters.AddWithValue("$id", character);
-				sqliteCommand5.Parameters.AddWithValue("$key", $"quest:{quest}:{num7}");
+				sqliteCommand5.Parameters.AddWithValue("$key", grantKey);
 				sqliteCommand5.Parameters.AddWithValue("$item", rewards[num7].Item);
 				sqliteCommand5.Parameters.AddWithValue("$space", inventory.Address.Space);
 				sqliteCommand5.Parameters.AddWithValue("$slot", inventory.Address.Slot);
@@ -1106,16 +1153,20 @@ public sealed class SqliteCharacterStore(SqliteConnectionFactory factory) : ICha
 			}
 			if (rewards[num7].Gold > 0)
 			{
+				long rewardGold = Math.Min(rewards[num7].Gold, (long)uint.MaxValue);
 				using SqliteCommand sqliteCommand6 = sqliteConnection.CreateCommand();
 				sqliteCommand6.Transaction = sqliteTransaction;
-				sqliteCommand6.CommandText = "INSERT INTO character_wallet(character_id,gold) VALUES($id,$gold) ON CONFLICT(character_id) DO UPDATE SET gold=gold+$gold";
+				sqliteCommand6.CommandText = "INSERT INTO character_wallet(character_id,gold) VALUES($id,$gold) ON CONFLICT(character_id) DO UPDATE SET gold=MIN(4294967295,MIN(4294967295,MAX(0,gold))+$gold)";
 				sqliteCommand6.Parameters.AddWithValue("$id", character);
-				sqliteCommand6.Parameters.AddWithValue("$gold", rewards[num7].Gold);
+				sqliteCommand6.Parameters.AddWithValue("$gold", rewardGold);
 				sqliteCommand6.ExecuteNonQuery();
 			}
 		}
+		SqliteOdysseyStore.ClearGmUncompleted(sqliteConnection, sqliteTransaction, character, quest);
 		sqliteCommand.CommandText = "UPDATE character SET experience=$total,level=$level,equipment_slot_flags=equipment_slot_flags|$slots WHERE character_id=$id; DELETE FROM character_quest WHERE character_id=$id AND quest_id=$quest;";
-		sqliteCommand.Parameters.AddWithValue("$total", num6);
+		if (quest == 23146)
+            sqliteCommand.CommandText += " DELETE FROM character_quest WHERE quest_id=23146 AND character_id IN (SELECT character_id FROM character WHERE account_id=$account);";
+        sqliteCommand.Parameters.AddWithValue("$total", num6);
 		sqliteCommand.Parameters.AddWithValue("$level", level);
 		sqliteCommand.Parameters.AddWithValue("$slots", equipmentSlots);
 		sqliteCommand.ExecuteNonQuery();
@@ -1130,6 +1181,15 @@ public sealed class SqliteCharacterStore(SqliteConnectionFactory factory) : ICha
 	}
 
 	public QuestSkipResult? SkipQuests(long account, long character, Func<CharacterRecord, IReadOnlyList<uint>, IReadOnlyList<QuestRecord>, IReadOnlyList<ushort>> plan)
+        => SkipQuests(account, character, (owner, completed, active, _) => plan(owner, completed, active));
+
+    public QuestSkipResult? SkipQuests(long account, long character,
+        Func<CharacterRecord, IReadOnlyList<uint>, IReadOnlyList<QuestRecord>, IReadOnlySet<ushort>, IReadOnlyList<ushort>> plan)
+        => SkipQuestsWithMaterials(account, character, null, plan);
+
+    public QuestSkipResult? SkipQuestsWithMaterials(long account, long character,
+        Func<CharacterRecord, IReadOnlyList<uint>, IReadOnlyList<QuestRecord>, IReadOnlyList<ushort>, IReadOnlyList<InventoryItemRecord>, QuestSkipMaterialPlan?>? materials,
+        Func<CharacterRecord, IReadOnlyList<uint>, IReadOnlyList<QuestRecord>, IReadOnlySet<ushort>, IReadOnlyList<ushort>> plan)
 	{
 		checked
 		{
@@ -1167,7 +1227,11 @@ public sealed class SqliteCharacterStore(SqliteConnectionFactory factory) : ICha
 					list.Add(new QuestRecord((ushort)sqliteDataReader3.GetInt32(0), (uint)sqliteDataReader3.GetInt64(1)));
 				}
 			}
-			ushort[] array = (from id in plan(characterRecord, completed, list).Distinct()
+			var siblingHistory = new HashSet<ushort>();
+            sqliteCommand.CommandText = "SELECT DISTINCT f.quest_id FROM character_finished_quest f JOIN character c USING(character_id) WHERE c.account_id=$account AND c.character_id<>$id AND f.quest_id BETWEEN 1 AND 65534";
+            using (var reader = sqliteCommand.ExecuteReader())
+                while (reader.Read()) siblingHistory.Add(checked((ushort)reader.GetInt32(0)));
+            ushort[] array = (from id in plan(characterRecord, completed, list, siblingHistory).Distinct()
 				where !completed.Contains(id)
 				select id).ToArray();
 			if (array.Any((ushort id) => (id == 0 || id == ushort.MaxValue) ? true : false))
@@ -1178,7 +1242,15 @@ public sealed class SqliteCharacterStore(SqliteConnectionFactory factory) : ICha
 			{
 				return new QuestSkipResult(characterRecord, Array.Empty<ushort>());
 			}
-			SqliteParameter sqliteParameter = sqliteCommand.Parameters.Add("$quest", SqliteType.Integer);
+			bool inventoryChanged = false;
+            if (materials != null)
+            {
+                var bag = SqliteInventoryStore.ReadPastQuestBag(sqliteConnection, sqliteTransaction, character);
+                var grant = materials(characterRecord, completed, list, array, bag);
+                if (grant == null || !SqliteInventoryStore.ApplyPastQuestMaterials(sqliteConnection, sqliteTransaction, character, array[0], grant)) return null;
+                inventoryChanged = grant.Items.Length != 0 || grant.Updates.Length != 0;
+            }
+            SqliteParameter sqliteParameter = sqliteCommand.Parameters.Add("$quest", SqliteType.Integer);
 			sqliteCommand.Parameters.AddWithValue("$response", Array.Empty<byte>());
 			sqliteCommand.CommandText = "INSERT INTO character_finished_quest(character_id,quest_id,response) VALUES($id,$quest,$response);\r\nDELETE FROM character_quest WHERE character_id=$id AND quest_id=$quest;";
 			ushort[] array2 = array;
@@ -1188,11 +1260,14 @@ public sealed class SqliteCharacterStore(SqliteConnectionFactory factory) : ICha
 				sqliteCommand.ExecuteNonQuery();
 			}
 			sqliteTransaction.Commit();
-			return new QuestSkipResult(characterRecord, array);
+			return new QuestSkipResult(characterRecord, array) { InventoryChanged = inventoryChanged };
 		}
 	}
 
-	public DungeonSettlementResult? SettleDungeon(long account, long character, string run, uint dungeon, Func<CharacterRecord, long, DungeonExperienceGrant> calculate, IReadOnlyList<DungeonQuestProgress> quests, CreatureExperienceGrant? creature = null, AdventureCheckpoint? adventure = null)
+	public DungeonSettlementResult? SettleDungeon(long account, long character, string run, uint dungeon, Func<CharacterRecord, long, DungeonExperienceGrant> calculate, IReadOnlyList<DungeonQuestProgress> quests, CreatureExperienceGrant? creature = null, AdventureCheckpoint? adventure = null, SubjugationProgress? subjugation = null) =>
+        SettleTimedDungeon(null, account, character, run, dungeon, calculate, quests, creature, adventure, subjugation);
+
+    public DungeonSettlementResult? SettleTimedDungeon(Cn110OrdinaryTime? timing, long account, long character, string run, uint dungeon, Func<CharacterRecord, long, DungeonExperienceGrant> calculate, IReadOnlyList<DungeonQuestProgress> quests, CreatureExperienceGrant? creature = null, AdventureCheckpoint? adventure = null, SubjugationProgress? subjugation = null)
 	{
 		if (!Guid.TryParseExact(run, "N", out var _) || dungeon == 0 || quests.Select((DungeonQuestProgress q) => q.Quest).Distinct().Count() != quests.Count || quests.Any((DungeonQuestProgress q) => q.Expected == 0 || q.Remaining >= q.Expected))
 		{
@@ -1261,6 +1336,16 @@ public sealed class SqliteCharacterStore(SqliteConnectionFactory factory) : ICha
 			sqliteCommand.Parameters.AddWithValue("$level", dungeonExperienceGrant.Level);
 			sqliteCommand.CommandText = "INSERT INTO character_dungeon_run(character_id,run_id,dungeon_id,experience) VALUES($c,$r,$d,$e);\r\nUPDATE character SET experience=$total,level=$level WHERE character_id=$c;";
 			sqliteCommand.ExecuteNonQuery();
+			timing?.Save(sqliteCommand);
+            factory.PlayTasks?.Record(sqliteConnection, sqliteTransaction, account, character, PlayGoalR28.Clear, timing is { Milliseconds: >0 and <=180000 });
+            if (timing != null && characterRecord.Level>=115)
+                factory.PlayTasks?.RecordMist(sqliteConnection,sqliteTransaction,account,character,
+                    FormattableString.Invariant($"dungeon:{dungeon}:{timing.Difficulty}"));
+			if (subjugation != null)
+            {
+                if (!Cn110SubjugationStore.Advance(sqliteConnection, sqliteTransaction, account, character, subjugation)) return null;
+                factory.PlayTasks?.RecordSubjugationMist(sqliteConnection, sqliteTransaction, account, character, subjugation);
+            }
 			if ((object)creature != null && !SqliteCreatureStore.Award(sqliteConnection, sqliteTransaction, account, character, creature))
 			{
 				return null;
@@ -1347,5 +1432,29 @@ public sealed class SqliteCharacterStore(SqliteConnectionFactory factory) : ICha
 			Experience = adjustment.TotalExperience,
 			Level = adjustment.Level
 		};
+	}
+
+	private static string ResolveQuestGrantKey(SqliteConnection connection, SqliteTransaction transaction, long character, ushort quest, int ordinal)
+	{
+		string baseKey = $"quest:{quest}:{ordinal}";
+		using SqliteCommand check = connection.CreateCommand();
+		check.Transaction = transaction;
+		check.CommandText = "SELECT 1 FROM character_item WHERE character_id=$id AND grant_key=$key";
+		check.Parameters.AddWithValue("$id", character);
+		check.Parameters.AddWithValue("$key", baseKey);
+		if (check.ExecuteScalar() == null)
+		{
+			return baseKey;
+		}
+		for (int attempt = 1; attempt <= 1024; attempt++)
+		{
+			string candidate = $"{baseKey}:r{attempt}";
+			check.Parameters["$key"].Value = candidate;
+			if (check.ExecuteScalar() == null)
+			{
+				return candidate;
+			}
+		}
+		return $"{baseKey}:r{Guid.NewGuid():N}";
 	}
 }

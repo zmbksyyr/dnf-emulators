@@ -23,7 +23,8 @@ public sealed class Cn115ArtifactAvatars(Cn115Inventory inventory)
 		{
 			return null;
 		}
-		InventoryItemRecord[] array = (from i in inventory.Items(character).Where((InventoryItemRecord i) =>
+		IReadOnlyList<InventoryItemRecord> items = inventory.Items(character);
+		InventoryItemRecord[] array = (from i in items.Where((InventoryItemRecord i) =>
 			{
 				if (i.Address.Space == 3)
 				{
@@ -42,14 +43,23 @@ public sealed class Cn115ArtifactAvatars(Cn115Inventory inventory)
 		{
 			return null;
 		}
+		IReadOnlyDictionary<long, long> links = inventory.AppearanceLinks(character);
+		Dictionary<long, InventoryItemRecord>? byInstance = links.Count > 0 ? items.ToDictionary((InventoryItemRecord i) => i.Instance) : null;
 		int? num = null;
 		int value2 = default;
 		for (int num2 = 0; num2 < 8; num2++)
 		{
 			InventoryItemRecord inventoryItemRecord = array[num2];
-			PvfEquipmentRules.Rule rule = inventory.Rule(inventoryItemRecord.Item);
-			PvfContentRecord pvfContentRecord = inventory.Equipment(inventoryItemRecord.Item);
-			bool flag = inventoryItemRecord.Address.Slot != num2 || (object)rule == null || (object)pvfContentRecord == null || !PvfEquipmentRules.MeetsBaseRequirements(rule, character.Level, text, Parts[num2]) || Cn115ItemExpiration.IsExpired(inventoryItemRecord.State, null, DateTimeOffset.UtcNow, inventory.ItemsNeverExpire) || !pvfContentRecord.Sections.TryGetProperty("[unique avatar type]", out var value) || value.GetArrayLength() != 1 || value[0].GetArrayLength() != 1 || !value[0][0].TryGetInt32(out value2);
+			InventoryItemRecord appearance = inventoryItemRecord;
+			if (inventory.IsClone(inventoryItemRecord.Item) && byInstance != null &&
+				links.TryGetValue(inventoryItemRecord.Instance, out long lookId) &&
+				byInstance.TryGetValue(lookId, out InventoryItemRecord? lookItem))
+			{
+				appearance = lookItem;
+			}
+			PvfEquipmentRules.Rule rule = inventory.Rule(appearance.Item);
+			PvfContentRecord pvfContentRecord = inventory.Equipment(appearance.Item);
+			bool flag = inventoryItemRecord.Address.Slot != num2 || (object)rule == null || (object)pvfContentRecord == null || !PvfEquipmentRules.MeetsBaseRequirements(rule, character.Level, text, Parts[num2]) || Cn115ItemExpiration.IsExpired(inventoryItemRecord.State, null, DateTimeOffset.UtcNow, inventory.ItemsNeverExpire) || Cn115ItemExpiration.IsExpired(appearance.State, null, DateTimeOffset.UtcNow, inventory.ItemsNeverExpire) || !pvfContentRecord.Sections.TryGetProperty("[unique avatar type]", out var value) || value.GetArrayLength() != 1 || value[0].GetArrayLength() != 1 || !value[0][0].TryGetInt32(out value2);
 			if (!flag)
 			{
 				bool flag2 = ((value2 < 0 || value2 > 127) ? true : false);
@@ -87,6 +97,7 @@ public sealed class Cn115ArtifactAvatars(Cn115Inventory inventory)
 			if (tuple.HasValue)
 			{
 				(sbyte, long[]) valueOrDefault = tuple.GetValueOrDefault();
+				c.ResetArtifactAvatar?.Invoke();
 				active[character.Id] = new Active(c, form, valueOrDefault.Item1, valueOrDefault.Item2);
 				c.ResetArtifactAvatar = () =>
 				{

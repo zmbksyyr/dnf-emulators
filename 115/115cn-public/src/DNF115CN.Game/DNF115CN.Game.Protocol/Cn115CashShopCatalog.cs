@@ -10,18 +10,30 @@ public sealed class Cn115CashShopCatalog
 {
 	public sealed record Product(uint Commodity, uint Item, uint Count, int Cash, long Gold, string Section, bool SinglePurchaseOnly, bool CashOnly, bool PointsOnly, int[]? Restriction, JsonElement[] Raw);
 
+	public sealed record ExtraProductEntry(uint Commodity, uint Item, uint Count, int Cash, long Gold, string Section, string Note);
+
+	public const string ExtraProductsEnvVar = "DFO_SHOP_EXTRA";
+
 	private static readonly HashSet<string> Standard = new HashSet<string>(StringComparer.Ordinal)
 	{
 		"avatar", "coin", "item", "item etc", "item second", "extend", "avatar cube", "item event second category", "item event", "item event third category",
 		"item mod or ext", "avatar dye", "material", "recoveryitem", "premium", "selectable character premium", "privilege service", "creature", "community item", "visual",
-		"charac premium package"
+		"charac premium package", "package related"
 	};
 
 	private static readonly HashSet<string> Packages = new HashSet<string>(StringComparer.Ordinal) { "community package", "regular package", "package", "season package", "package pass" };
 
 	private readonly Dictionary<uint, Product> products = new Dictionary<uint, Product>();
 
+	private readonly List<ExtraProductEntry> extraProducts = new List<ExtraProductEntry>();
+
 	public IReadOnlyCollection<Product> Products => products.Values;
+
+	public IReadOnlyList<ExtraProductEntry> ExtraProducts => extraProducts;
+
+	public int ExtraProductsLoaded => extraProducts.Count;
+
+	public string? ExtraProductsSource { get; private set; }
 
 	public IReadOnlySet<uint> AmbiguousCommodities { get; }
 
@@ -46,11 +58,16 @@ public sealed class Cn115CashShopCatalog
 	public PvfPersonalStorageCatalog? PersonalStorage { get; }
 
 	public Cn115CashShopCatalog(string path)
-		: this(PvfCatalogInput.Read(path))
+		: this(PvfCatalogInput.Read(path), null)
 	{
 	}
 
 	public Cn115CashShopCatalog(JsonElement source)
+		: this(source, null)
+	{
+	}
+
+	public Cn115CashShopCatalog(JsonElement source, string? extraProductsPath)
 	{
 		if (!source.GetProperty("scripts").TryGetProperty("etc/chn_cerashop_multibonus.etc", out var value))
 		{
@@ -177,6 +194,7 @@ public sealed class Cn115CashShopCatalog
 		}
 		AmbiguousCommodities = hashSet4;
 		OtherSections = dictionary2;
+		LoadExtraProducts(extraProductsPath);
 		if (source.GetProperty("scripts").TryGetProperty("etc/(r)cerashop_devtest.etc", out var value8))
 		{
 			PersonalStorage = new PvfPersonalStorageCatalog(value8, Products);
@@ -189,6 +207,98 @@ public sealed class Cn115CashShopCatalog
 			}
 			return value9.Select((JsonElement v) => v.GetUInt32()).ToHashSet();
 		}
+	}
+
+	private void LoadExtraProducts(string? explicitPath)
+	{
+		string? path = ResolveExtraProductsPath(explicitPath);
+		if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+		{
+			return;
+		}
+		try
+		{
+			using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(path));
+			if (!doc.RootElement.TryGetProperty("products", out JsonElement array) || array.ValueKind != JsonValueKind.Array)
+			{
+				return;
+			}
+			int loaded = 0;
+			foreach (JsonElement item in array.EnumerateArray())
+			{
+				if (!item.TryGetProperty("commodity", out JsonElement cEl) || !cEl.TryGetUInt32(out uint commodity) || commodity == 0)
+				{
+					continue;
+				}
+				if (!item.TryGetProperty("item", out JsonElement iEl) || !iEl.TryGetUInt32(out uint itemId) || itemId == 0)
+				{
+					continue;
+				}
+				if (products.ContainsKey(commodity) || AmbiguousCommodities.Contains(commodity))
+				{
+					continue;
+				}
+				uint count = item.TryGetProperty("count", out JsonElement cntEl) && cntEl.TryGetUInt32(out uint parsedCount) && parsedCount > 0 ? parsedCount : 1u;
+				int cash = item.TryGetProperty("cash", out JsonElement cashEl) && cashEl.TryGetInt32(out int parsedCash) && parsedCash >= 0 ? parsedCash : 0;
+				long gold = item.TryGetProperty("gold", out JsonElement goldEl) && goldEl.TryGetInt64(out long parsedGold) && parsedGold >= 0 ? parsedGold : 0L;
+				// Match Cn115ShopPurchaseHandler checkout policy: exactly one of cash or gold must be > 0.
+				if ((cash == 0 && gold == 0L) || (cash > 0 && gold > 0L))
+				{
+					continue;
+				}
+				string section = item.TryGetProperty("section", out JsonElement secEl) ? (secEl.GetString() ?? "extra") : "extra";
+				string note = item.TryGetProperty("note", out JsonElement noteEl) ? (noteEl.GetString() ?? string.Empty) : string.Empty;
+				products.Add(commodity, new Product(commodity, itemId, count, cash, gold, section, SinglePurchaseOnly: false, CashOnly: false, PointsOnly: false, null, Array.Empty<JsonElement>()));
+				extraProducts.Add(new ExtraProductEntry(commodity, itemId, count, cash, gold, section, note));
+				loaded++;
+			}
+			if (loaded > 0)
+			{
+				ExtraProductsSource = path;
+				Console.Error.WriteLine($"[shop] extra products loaded: {loaded} from {path}");
+			}
+		}
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+		{
+			Console.Error.WriteLine("[shop] extra products ignored: " + ex.GetType().Name + ": " + ex.Message);
+		}
+	}
+
+	private static string? ResolveExtraProductsPath(string? explicitPath)
+	{
+		if (explicitPath != null)
+		{
+			string trimmed = explicitPath.Trim();
+			return IsDisabledMarker(trimmed) ? null : trimmed;
+		}
+		string? env = Environment.GetEnvironmentVariable(ExtraProductsEnvVar);
+		if (!string.IsNullOrWhiteSpace(env))
+		{
+			string trimmed = env.Trim();
+			return IsDisabledMarker(trimmed) ? null : trimmed;
+		}
+		string[] candidates =
+		{
+			Path.Combine(AppContext.BaseDirectory, "config", "shop-extra.json"),
+			Path.Combine(Directory.GetCurrentDirectory(), "config", "shop-extra.json")
+		};
+		foreach (string candidate in candidates)
+		{
+			if (File.Exists(candidate))
+			{
+				return candidate;
+			}
+		}
+		return null;
+	}
+
+	private static bool IsDisabledMarker(string value)
+	{
+		return value.Length == 0
+			|| value.Equals("0", StringComparison.Ordinal)
+			|| value.Equals("off", StringComparison.OrdinalIgnoreCase)
+			|| value.Equals("none", StringComparison.OrdinalIgnoreCase)
+			|| value.Equals("false", StringComparison.OrdinalIgnoreCase);
 	}
 
 	public Product? Find(uint commodity)

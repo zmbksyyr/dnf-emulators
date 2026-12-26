@@ -23,7 +23,7 @@ public sealed class Cn115RosterBackgrounds(PvfRosterBackgroundCatalog catalog, S
 		"[bidding start price]", "[mileage item version]", "[action target]", "[overlap skin storage check]", "[usable period]"
 	};
 
-	public TimeProvider Clock { get; init; } = TimeProvider.System;
+	public TimeProvider Clock { get; set; } = TimeProvider.System;
 
 	public void Select(long account, RosterBackgroundCn115.Selection selection)
 	{
@@ -61,7 +61,7 @@ public sealed class Cn115RosterBackgrounds(PvfRosterBackgroundCatalog catalog, S
 		InventoryItemRecord inventoryItemRecord = items.List(character.AccountId, character.Id).SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(0, r.SourceSlot)) ?? throw new InvalidDataException("Missing owned background ticket");
 		PvfContentRecord pvfContentRecord = stackables.FindStackable(inventoryItemRecord.Item) ?? throw new InvalidDataException("Background ticket PVF missing");
 		DateTimeOffset utcNow = Clock.GetUtcNow();
-		RosterBackgroundUnlock rosterBackground = catalog.Ticket(pvfContentRecord, utcNow);
+		RosterBackgroundUnlock rosterBackground = catalog.Ticket(pvfContentRecord, utcNow, inventory.ItemsNeverExpire);
 		PvfConsumableRules.Rule rule = PvfConsumableRules.Read(pvfContentRecord, inventory.ItemsNeverExpire);
 		if (rule.Type != "[waste]" || rule.UnhandledSections.Any((string s) => !Metadata.Contains(s)) || rule.Package.Length != 0 || (object)rule.Hp != null || (object)rule.Mp != null || (object)rule.Cure != null || (object)rule.Sanity != null || rule.Dungeons.Length != 0 || character.Level < rule.MinimumLevel || inventoryItemRecord.State.Length != 212 || (rule.Jobs.Length != 0 && !rule.Jobs.Contains("[all]") && !rule.Jobs.Contains(inventory.JobToken(character))) || Cn115ItemExpiration.IsExpired(inventoryItemRecord.State, rule.ExpirationLocal, utcNow, inventory.ItemsNeverExpire))
 		{
@@ -132,7 +132,7 @@ public sealed class Cn115RosterBackgrounds(PvfRosterBackgroundCatalog catalog, S
 			{
 				throw new InvalidDataException("Background ticket requires town");
 			}
-			inventoryUseResult = Use(character, $"roster-bg:{instance}:{connection.ConnectionId}:{sequence}", identity);
+			inventoryUseResult = Use(character, Cn110AccountUnlockWireReplayR145.RosterBackgroundTicket(character.AccountId, character.Id, sequence, identity), identity);
 		}
 		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
 		{

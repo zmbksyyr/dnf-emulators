@@ -23,7 +23,8 @@ public sealed class DazzlementRun
 
 	public sealed record Checkpoint(Guid Id, SpecialDungeonOwner Owner, ReturnTown Town, byte Server, byte Channel, int DisconnectSeconds, string Period, int Before, int Dungeon, uint Seed, long Connection, long Attempt, long ActorAttempt, int ActorStart, int ActorNext, RunState State, DateTimeOffset? StartedAt, DateTimeOffset? LoadedAt, DateTimeOffset? CompletedAt, DateTimeOffset? DisconnectedAt, bool RoomLoaded, bool Dead, int LifeGeneration, ushort LifeX, ushort LifeY, bool Claimed, PvfDazzlementCatalog.Reward[] Rewards, SemiraidEncounter.Checkpoint Encounter)
 	{
-		public Cn115DazzlementGmRewards? GmRewards { get; init; }
+		public bool DailyEntryWaived { get; set; }
+        public Cn115DazzlementGmRewards? GmRewards { get; set; }
 	}
 
 	private readonly PvfDazzlementCatalog rules;
@@ -34,7 +35,8 @@ public sealed class DazzlementRun
 
 	public Cn115DazzlementGmRewards? GmRewards => gmRewards?.Copy(rules, Dungeon);
 
-	public string Period { get; }
+	public bool DailyEntryWaived { get; internal set; }
+    public string Period { get; }
 
 	public int Dungeon { get; }
 
@@ -344,7 +346,7 @@ public sealed class DazzlementRun
 
 	public bool Reconnect(SpecialDungeonOwner owner, long connection, DateTimeOffset now)
 	{
-		if (Closed || owner != Owner || connection <= 0 || (Connection != 0L && Connection != connection) || Expire(now))
+		if (Closed || owner != Owner || connection <= 0 || (Connection != 0L && Connection != connection) || (State != RunState.Succeeded && Expire(now)))
 		{
 			return false;
 		}
@@ -364,23 +366,34 @@ public sealed class DazzlementRun
 
 	public bool Expire(DateTimeOffset now)
 	{
-		if (!Closed && State != RunState.Succeeded)
+		if (Closed)
 		{
-			DateTimeOffset? disconnectedAt = DisconnectedAt;
-			if (disconnectedAt.HasValue && !(now < disconnectedAt.GetValueOrDefault().AddSeconds(DisconnectSeconds)))
-			{
-				State = RunState.Abandoned;
-				return true;
-			}
+			return false;
 		}
-		return false;
+		DateTimeOffset? disconnectedAt = DisconnectedAt;
+		if (!disconnectedAt.HasValue || now < disconnectedAt.GetValueOrDefault().AddSeconds(DisconnectSeconds))
+		{
+			return false;
+		}
+		if (State == RunState.Succeeded)
+		{
+			if (!Claimed)
+			{
+				return false;
+			}
+			State = RunState.Complete;
+			return true;
+		}
+		State = RunState.Abandoned;
+		return true;
 	}
 
 	public Checkpoint Capture()
 	{
 		return new Checkpoint(Id, Owner, Town, Server, Channel, DisconnectSeconds, Period, Before, Dungeon, Seed, Connection, Attempt, ActorAttempt, ActorStart, ActorNext, State, StartedAt, LoadedAt, CompletedAt, DisconnectedAt, RoomLoaded, Dead, LifeGeneration, LifeX, LifeY, Claimed, Rewards, Encounter.Capture())
 		{
-			GmRewards = GmRewards
+			DailyEntryWaived = DailyEntryWaived,
+            GmRewards = GmRewards
 		};
 	}
 
@@ -391,7 +404,8 @@ public sealed class DazzlementRun
 		{
 			throw Bad("authored scene changed");
 		}
-		dazzlementRun.gmRewards = saved.GmRewards?.Copy(rules, dazzlementRun.Dungeon);
+		dazzlementRun.DailyEntryWaived = saved.DailyEntryWaived;
+        dazzlementRun.gmRewards = saved.GmRewards?.Copy(rules, dazzlementRun.Dungeon);
 		dazzlementRun.Encounter = SemiraidEncounter.Restore(saved.Encounter);
 		RunState state = saved.State;
 		bool flag = (uint)(state - 3) <= 1u;

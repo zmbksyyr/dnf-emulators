@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using DNF115CN.Game.Diagnostics;
+using DNF115CN.Game.Protocol.Handlers;
 using DNF115CN.Game.Sessions;
 using DNF115CN.Game.SpecialDungeons;
 using DNF115CN.Persistence;
@@ -13,19 +14,19 @@ using DNF115CN.Protocol.Game;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class Cn115RaidRecruitment(Cn115RaidDirectory raids, Cn115PartyDirectory parties, PvfModernRaidCatalog catalog, ICharacterStore characters, Cn115RaidProjection projection, IProtocolLog log, SqliteInventoryStore? storage = null)
+public sealed partial class Cn115RaidRecruitment(Cn115RaidDirectory raids, Cn115PartyDirectory parties, PvfModernRaidCatalog catalog, ICharacterStore characters, Cn115RaidProjection projection, IProtocolLog log, SqliteInventoryStore? storage = null)
 {
-	private sealed record ApplicationActor(GameConnectionState Connection, long Account, long Character, byte Server, byte Channel);
+	private sealed record ApplicationActor(GameConnectionState Connection, long Account, long Character, byte Server, byte Channel, LogicalSession.IdentityStamp Stamp);
 
 	private sealed record Application(ApplicationActor Applicant, ApplicationActor Leader, uint Raid, byte[] Profile, DateTimeOffset Expires);
 
-	private sealed record ApplicationReceipt(ApplicationActor Applicant, byte[] Identity, uint[] Raids);
+	private sealed record ApplicationReceipt(ApplicationActor Applicant, byte[] Identity, Application[] Requests);
 
 	private sealed record DecisionReceipt(Application Application, byte[] Identity, bool Joined);
 
-	private sealed record LeaveReceipt(byte[] Identity, uint Key);
+	private sealed record LeaveReceipt(ApplicationActor Actor, byte[] Identity, uint Key);
 
-	private sealed record RosterAck(GameConnectionState Connection, long Account, long Character, uint Raid, ushort Opcode, ushort Sequence, byte[] Body, long? AdmittedCharacter);
+	private sealed record RosterAck(ApplicationActor Owner, uint Raid, ushort Opcode, ushort Sequence, byte[] Body, long? AdmittedCharacter);
 
 	private readonly Dictionary<(uint Raid, long Character), Application> applications = new Dictionary<(uint, long), Application>();
 
@@ -33,7 +34,6 @@ public sealed class Cn115RaidRecruitment(Cn115RaidDirectory raids, Cn115PartyDir
 
 	private readonly Dictionary<(long Connection, long Character, ushort Sequence), DecisionReceipt> decisionReceipts = new Dictionary<(long, long, ushort), DecisionReceipt>();
 
-	private readonly HashSet<(GameConnectionState Leader, GameConnectionState Applicant)> usedApplications = new HashSet<(GameConnectionState, GameConnectionState)>();
 
 	private readonly HashSet<Application> removals = new HashSet<Application>();
 
@@ -43,28 +43,38 @@ public sealed class Cn115RaidRecruitment(Cn115RaidDirectory raids, Cn115PartyDir
 
 	private readonly Dictionary<(long Connection, ushort Opcode, ushort Sequence), RosterAck> pendingRosterAcks = new Dictionary<(long, ushort, ushort), RosterAck>();
 
-	public Cn115GmDropRules? GmDrops { get; init; }
+	public Cn115GmDropRules? GmDrops { get; set; }
 
-	public TimeProvider Clock { get; init; } = TimeProvider.System;
+	public Cn115AiCompanionService? AiCompanions { get; set; }
+
+	public Cn115TownPresence? TownPresence { get; set; }
+
+	public Cn115NativeFriends? NativeFriends { get; set; }
+
+	public TimeProvider Clock { get; set; } = TimeProvider.System;
 
 	public Cn115LegacyRaidPreparation? Legacy { get; set; }
 
 	public Cn115RaidPreparation? Modern { get; set; }
 
-	public Cn115RaidModuleRegistry Modules { get; init; } = Cn115RaidModuleRegistry.Empty;
+	public Cn115RaidModuleRegistry Modules { get; set; } = Cn115RaidModuleRegistry.Empty;
 
-	public PvfContentStore? EntryItems { get; init; }
+	public Func<byte[], Cn115RaidDirectory.Limits>? MichaelaRecruitment { get; set; }
 
-	public IReadOnlyDictionary<int, PvfRaidCatalog> LegacyRaids { get; init; } = new Dictionary<int, PvfRaidCatalog>();
+	public Func<byte[], Cn115RaidDirectory.Limits>? DiregieRecruitment { get; set; }
+
+    public PvfContentStore? EntryItems { get; set; }
+
+	public IReadOnlyDictionary<int, PvfRaidCatalog> LegacyRaids { get; set; } = new Dictionary<int, PvfRaidCatalog>();
 
 	private static ApplicationActor Actor(GameConnectionState c)
 	{
-		return new ApplicationActor(c, c.Session.AccountId.Value, c.Session.SelectedCharacterId.Value, c.Cn115ServerNo, c.Cn115ChannelNo);
+		return new ApplicationActor(c, c.Session.AccountId.Value, c.Session.SelectedCharacterId.Value, c.Cn115ServerNo, c.Cn115ChannelNo, c.Session.ReadIdentity());
 	}
 
 	private static bool Current(ApplicationActor actor)
 	{
-		if (actor.Connection.Session.State == SessionState.CharacterSelected && actor.Connection.Session.AccountId == actor.Account && actor.Connection.Session.SelectedCharacterId == actor.Character && actor.Connection.Cn115ServerNo == actor.Server && actor.Connection.Cn115ChannelNo == actor.Channel && !actor.Connection.Disconnected.IsCancellationRequested)
+		if (actor.Connection.Session.Owns(actor.Stamp) && !actor.Connection.StreamBroken && actor.Connection.Session.State == SessionState.CharacterSelected && actor.Connection.Session.AccountId == actor.Account && actor.Connection.Session.SelectedCharacterId == actor.Character && actor.Connection.Cn115ServerNo == actor.Server && actor.Connection.Cn115ChannelNo == actor.Channel && !actor.Connection.Disconnected.IsCancellationRequested)
 		{
 			byte[] cn115KeyMaterial = actor.Connection.Cn115KeyMaterial;
 			if (cn115KeyMaterial != null)
@@ -91,11 +101,28 @@ public sealed class Cn115RaidRecruitment(Cn115RaidDirectory raids, Cn115PartyDir
 
 	private bool AvailableApplicant(ApplicationActor a)
 	{
-		if (Current(a) && InTown(a) && !parties.Contains(a.Account, a.Character))
+		if (Current(a) && InTown(a) && !parties.ContainsNonCompanionParty(a.Account, a.Character))
 		{
 			return !raids.Contains(a.Account, a.Character);
 		}
 		return false;
+	}
+
+	private async Task RetireCompanionTownPartyIfPresentAsync(GameConnectionState targetConn, string reason, CancellationToken ct)
+	{
+		if (parties.Find(targetConn) is { RunId: null, Closing: false, Options.Mode: 0 } companionOnly &&
+			Cn115PartyDirectory.IsCompanionOnlyParty(companionOnly))
+		{
+			parties.Leave(targetConn);
+			targetConn.CompanionTownPartySuspended = false;
+			if (!targetConn.Disconnected.IsCancellationRequested && !targetConn.StreamBroken && targetConn.Cn115KeyMaterial is { Length: 334 })
+			{
+				byte[] disband = new byte[16];
+				PartyCn115.EncodeDisband(companionOnly.Id, companionOnly.Server, companionOnly.Channel).CopyTo(disband, 0);
+				await Send(targetConn, 0, PartyCn115.Roster, disband, ct);
+			}
+			log.Write(ProtocolLogLevel.Info, "RAID", $"Retired companion-only town party id={companionOnly.Id} before {reason}", targetConn.ConnectionId);
+		}
 	}
 
 	private bool CurrentLeader(Application application)
@@ -128,11 +155,11 @@ public sealed class Cn115RaidRecruitment(Cn115RaidDirectory raids, Cn115PartyDir
 				{
 					throw new InvalidDataException("Raid application replay differs");
 				}
-				Application[] array = value.Raids.Select((uint item) => applications.GetValueOrDefault((item, actor.Character)) ?? throw new InvalidDataException("Raid application has ended")).ToArray();
+				Application[] array = value.Requests;
 				Application[] array2 = array;
 				foreach (Application application in array2)
 				{
-					if (!CurrentLeader(application) || application.Expires <= Clock.GetUtcNow())
+					if (!ReferenceEquals(applications.GetValueOrDefault((application.Raid, actor.Character)), application) || !CurrentLeader(application) || application.Expires <= Clock.GetUtcNow())
 					{
 						throw new InvalidDataException("Raid application expired");
 					}
@@ -149,12 +176,21 @@ public sealed class Cn115RaidRecruitment(Cn115RaidDirectory raids, Cn115PartyDir
 				DateTimeOffset expires = Clock.GetUtcNow() + projection.ApplicationLifetime;
 				Application[] array4 = request.Targets.Select((RaidApplicationCn115.Target target) =>
 				{
-					if (target.Server != actor.Server || target.Channel != actor.Channel)
+					if (!raids.SameEntry(actor.Server, actor.Channel, target.Server, target.Channel))
 					{
 						throw new InvalidDataException("Cross-channel raid migration is not registered");
 					}
 					uint num3 = RaidRosterCn115.MakeKey(target.Key, target.Server, target.Channel);
-					Cn115RaidDirectory.Snapshot group = raids.Inspect(c, num3);
+					Cn115RaidDirectory.Snapshot? group = raids.Inspect(c, num3);
+					if ((object)group == null)
+					{
+						group = raids.Recruitments(target.Server, target.Channel)
+							.FirstOrDefault((Cn115RaidDirectory.Snapshot r) => r.Leader == target.Key && raids.SameEntry(actor.Server, actor.Channel, r.Server, r.Channel));
+						if ((object)group != null)
+						{
+							num3 = group.Key;
+						}
+					}
 					if ((object)group == null || group.RunId != null || group.Members.Length >= group.Limits.Members)
 					{
 						throw new InvalidDataException("Raid is no longer recruiting");
@@ -173,19 +209,15 @@ public sealed class Cn115RaidRecruitment(Cn115RaidDirectory raids, Cn115PartyDir
 						}
 						return value3;
 					}
-					if (usedApplications.Contains((applicationActor.Connection, c)))
-					{
-						throw new InvalidDataException("Application relationship retired on these transports");
-					}
 					return application7;
 				}).ToArray();
 				Application[] array2 = array4;
 				foreach (Application application3 in array2)
 				{
 					applications[(application3.Raid, actor.Character)] = application3;
-					usedApplications.Add((application3.Leader.Connection, c));
+					PersistApplicationR171(application3, identity);
 				}
-				applicationReceipts[key] = new ApplicationReceipt(actor, identity.ToArray(), array4.Select((Application a) => a.Raid).ToArray());
+				applicationReceipts[key] = new ApplicationReceipt(actor, identity.ToArray(), array4);
 				Application[] array3 = array4;
 				foreach (Application application4 in array3)
 				{
@@ -211,6 +243,8 @@ public sealed class Cn115RaidRecruitment(Cn115RaidDirectory raids, Cn115PartyDir
 				{
 					throw new InvalidDataException("Raid consent replay differs");
 				}
+				if (applications.TryGetValue((value2.Application.Raid, reply.Actor), out var fresh) && !ReferenceEquals(fresh, value2.Application))
+					throw new InvalidDataException("Decision belongs to a previous raid application");
 				if (value2.Joined)
 				{
 					Cn115RaidDirectory.Snapshot snapshot = raids.Find(value2.Application.Applicant.Connection);
@@ -238,9 +272,11 @@ public sealed class Cn115RaidRecruitment(Cn115RaidDirectory raids, Cn115PartyDir
 			Cn115RaidDirectory.Snapshot admitted = null;
 			if (reply.Decision == 0)
 			{
+				await RetireCompanionTownPartyIfPresentAsync(application5.Applicant.Connection, "C814 raid application accept", ct);
 				RaidRosterCn115.EncodeMember(projection.Member(application5.Applicant.Account, application5.Applicant.Character, 0));
 				raids.Invite(c, application5.Applicant.Account, application5.Applicant.Character, application5.Expires);
 				admitted = raids.Accept(application5.Applicant.Connection, application5.Raid, Clock.GetUtcNow());
+				published.Remove((admitted.Key, application5.Applicant.Connection.ConnectionId));
 			}
 			decisionReceipts[key] = new DecisionReceipt(application5, identity.ToArray(), (object)admitted != null);
 			Application[] array2 = applications.Values.Where((Application a) => ((object)admitted == null) ? (a == application5) : (a.Applicant == application5.Applicant)).ToArray();
@@ -271,6 +307,7 @@ public sealed class Cn115RaidRecruitment(Cn115RaidDirectory raids, Cn115PartyDir
 	private void Retire(Application application)
 	{
 		applications.Remove((application.Raid, application.Applicant.Character));
+		RemoveApplicationR171(application);
 		removals.Add(application);
 	}
 
@@ -299,7 +336,6 @@ public sealed class Cn115RaidRecruitment(Cn115RaidDirectory raids, Cn115PartyDir
 		{
 			decisionReceipts.Remove(key2);
 		}
-		usedApplications.RemoveWhere(((GameConnectionState Leader, GameConnectionState Applicant) pair) => pair.Leader.Disconnected.IsCancellationRequested || pair.Applicant.Disconnected.IsCancellationRequested);
 	}
 
 	private async Task FlushApplicationRemovalsAsync(CancellationToken ct)
@@ -307,7 +343,7 @@ public sealed class Cn115RaidRecruitment(Cn115RaidDirectory raids, Cn115PartyDir
 		Application[] array = removals.ToArray();
 		foreach (Application application in array)
 		{
-			if (Current(application.Leader))
+			if (Current(application.Leader) && !(applications.TryGetValue((application.Raid, application.Applicant.Character), out var newer) && newer.Leader == application.Leader))
 			{
 				byte[] array2 = application.Profile.ToArray();
 				array2[58] = 1;
@@ -354,7 +390,9 @@ public sealed class Cn115RaidRecruitment(Cn115RaidDirectory raids, Cn115PartyDir
 		{
 			return cn115RaidModule.Limits(request);
 		}
-		if (LegacyRaids.TryGetValue(request.Raid, out PvfRaidCatalog value))
+		if (Cn110SoloRaidRecruitmentR1726.IsKnownRaid(request.Raid))
+			return Cn110SoloRaidRecruitmentR1726.Resolve(request, MichaelaRecruitment, DiregieRecruitment);
+        if (LegacyRaids.TryGetValue(request.Raid, out PvfRaidCatalog value))
 		{
 			RaidRules.Variant variant = LegacyVariant(request);
 			RaidRules.Mode mode = variant.Mode;
@@ -369,11 +407,22 @@ public sealed class Cn115RaidRecruitment(Cn115RaidDirectory raids, Cn115PartyDir
 		{
 			throw new InvalidDataException("Unregistered raid");
 		}
-		if (value2.Nabel != null && PvfNabelCatalog.ModeFromOptions(request.NativeOptions) == "single")
+		if (value2.Nabel != null)
 		{
-			return new Cn115RaidDirectory.Limits(1, 1, 1);
+			string nabelMode = PvfNabelCatalog.ModeFromOptions(request.NativeOptions);
+			if (nabelMode == "single")
+			{
+				return new Cn115RaidDirectory.Limits(1, 1, 1);
+			}
+			if (nabelMode == "match")
+			{
+				return new Cn115RaidDirectory.Limits(4, 1, 4);
+			}
 		}
-		return new Cn115RaidDirectory.Limits(value2.RaidMemberMax, Math.Max(value2.RaidPartyMax, value2.HardRaidPartyMax.GetValueOrDefault()), value2.PartyMemberMax);
+		return new Cn115RaidDirectory.Limits(value2.RaidMemberMax, Math.Max(value2.RaidPartyMax, value2.HardRaidPartyMax.GetValueOrDefault()), value2.PartyMemberMax)
+		{
+			Prey = request.Raid == 13
+		};
 	}
 
 	public async Task HandleAsync(GameConnectionState c, ushort opcode, ReadOnlyMemory<byte> frame, CancellationToken ct)
@@ -398,6 +447,7 @@ public sealed class Cn115RaidRecruitment(Cn115RaidDirectory raids, Cn115PartyDir
 		{
 			return;
 		}
+		await EnsureRaidLobbyR171Async(c, ct);
 		byte[] keys = c.Cn115KeyMaterial;
 		if (keys == null || keys.Length != 334 || frame.Length <= 13)
 		{
@@ -407,7 +457,10 @@ public sealed class Cn115RaidRecruitment(Cn115RaidDirectory raids, Cn115PartyDir
 		{
 			try
 			{
-				bool flag = opcode == 657 && Modern != null;
+				if (opcode == 657 && raids.Find(c) is { Options.Raid: PvfMichaelaCatalog.RaidId, RunId: not null } activeMichaela &&
+                    leaves.TryGetValue((c.ConnectionId,character,BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11))),out var earlierLeave)
+                    && earlierLeave.Key != activeMichaela.Key) return;
+                bool flag = opcode == 657 && Modern != null;
 				if (flag)
 				{
 					flag = await Modern.HandleNabelLeaveAsync(c, frame, ct);
@@ -441,6 +494,10 @@ public sealed class Cn115RaidRecruitment(Cn115RaidDirectory raids, Cn115PartyDir
 				byte[] identity = Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false);
 				ushort sequence = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
 				ushort num = opcode;
+				if (num == RaidApplicationCn115.PeerRequestOpcode)
+				{
+					return;
+				}
 				if ((num == 11 || num == 814) ? true : false)
 				{
 					await HandleApplicationAsync(c, opcode, identity, sequence, ct);
@@ -460,8 +517,17 @@ public sealed class Cn115RaidRecruitment(Cn115RaidDirectory raids, Cn115PartyDir
 					{
 						ICn115RaidModule cn115RaidModule = Modules.Find(snapshot2.Options.Raid);
 						IReadOnlyList<PvfModernRaidCatalog.EntryCost> readOnlyList;
-						if (cn115RaidModule == null)
-						{
+						if (cn115RaidModule == null && Cn110SoloRaidRecruitmentR1726.IsKnownRaid(snapshot2.Options.Raid))
+                        {
+                            // Both Michaela (15) and Diregie (14) support solo and raid lobbies
+                            // without requiring legacy entry tickets; report CanPay=true for all online members.
+                            list.AddRange(snapshot2.Members.Select(m => new RaidEntryCostCn115.Member(
+                                checked((ushort)m.Character), m.Current, 0)));
+                            await Send(c, 0, 585, RaidEntryCostCn115.Encode(list), ct);
+                            break;
+                        }
+                        if (cn115RaidModule == null)
+                        {
 							if (!LegacyRaids.ContainsKey(snapshot2.Options.Raid))
 							{
 								readOnlyList = catalog[snapshot2.Options.Raid].CostsFor(snapshot2.Options.NativeOptions[1] != 0);
@@ -506,11 +572,45 @@ public sealed class Cn115RaidRecruitment(Cn115RaidDirectory raids, Cn115PartyDir
 					RaidCommandCn115.InspectRequest inspectRequest = RaidCommandCn115.ParseInspect(identity);
 					Cn115RaidDirectory.Snapshot raid = raids.Inspect(c, inspectRequest.Key) ?? throw new InvalidDataException("Raid inspection target is unavailable on this channel");
 					await Send(c, 1, opcode, RaidRosterCn115.EncodeInspection(inspectRequest.Mode, projection.Record(raid)), ct);
+                    if (Modern?.WeeklyAuctionPreview(raid.Options.Raid, Clock.GetUtcNow()) is uint weekly && EntryItems != null)
+                    {
+                        var names = EntryItems.ItemNames([(long)weekly]);
+                        string name = names.TryGetValue(weekly, out var item) ? item.Name : weekly.ToString();
+                        await Send(c, 0, 488, Cn110RaidWave3.Notice($"本周竞拍候选：{name}"), ct);
+                    }
 					break;
 				}
 				case 656:
 				{
 					RaidCommandCn115.CreateRequest request2 = RaidCommandCn115.ParseCreate(identity);
+					log.Write(ProtocolLogLevel.Info, "RAID", $"C656 create raid={request2.Raid} options={Convert.ToHexString(request2.NativeOptions)} identityLen={identity.Length}", c.ConnectionId);
+					bool localDiregieSingleR1740 = request2.Raid == PvfDiregieCatalog.RaidId &&
+						Cn110SoloRaidRecruitmentR1726.IsDedicatedSoloOptions(request2.NativeOptions);
+					bool diregieRuntimeRegistered = Modules.Find(request2.Raid) != null || localDiregieSingleR1740 ||
+						(Modern != null ? Modern.HasDiregieRuntimeR1740 : DiregieRecruitment != null);
+					if (!Cn110SoloRaidRuntimeGateR1728.CanCreate(request2.Raid,
+						diregieRuntimeRegistered,
+						request2.NativeOptions[0] != 0))
+					{
+						log.Write(ProtocolLogLevel.Warn, "RAID", "C656 Diregie rejected: runtime module is not registered", c.ConnectionId);
+						await Send(c, 0, 488, Cn110RaidWave3.Notice(Cn110SoloRaidRuntimeGateR1728.DiregieUnavailableNotice), ct);
+						break;
+					}
+					if (Modern != null)
+					{
+						await Modern.ReleaseLocalSoloBeforeCreateR1782Async(c, request2.Raid, parties, ct);
+						await Modern.FlushPendingMichaelaSettlementTeardownAsync(c, ct);
+					}
+					if (parties.Find(c) is { RunId: null, Closing: false } companionOnlyTownParty &&
+						Cn115PartyDirectory.IsCompanionOnlyParty(companionOnlyTownParty))
+					{
+						parties.Leave(c);
+						c.CompanionTownPartySuspended = false;
+						byte[] disband = new byte[16];
+						PartyCn115.EncodeDisband(companionOnlyTownParty.Id, companionOnlyTownParty.Server, companionOnlyTownParty.Channel).CopyTo(disband, 0);
+						await Send(c, 0, PartyCn115.Roster, disband, ct);
+						log.Write(ProtocolLogLevel.Info, "RAID", $"Retired companion-only town party before C656 target={request2.Raid}", c.ConnectionId);
+					}
 					if (parties.Contains(account, character))
 					{
 						throw new InvalidDataException("Another group owns this member");
@@ -527,7 +627,7 @@ public sealed class Cn115RaidRecruitment(Cn115RaidDirectory raids, Cn115PartyDir
 						await Modern.ReleasePreviousChannelAsync(c, sequence, identity, ct);
 					}
 					await Modules.ReleasePreviousChannelAsync(c, sequence, identity, ct);
-					Cn115RaidDirectory.Snapshot snapshot3 = raids.Create(c, request2, limits, sequence, identity);
+					Cn115RaidDirectory.Snapshot snapshot3 = raids.CreateAtomicR1737(c, request2, limits, sequence, identity);
 					RetainRosterAck(c, snapshot3.Key, opcode, sequence, RaidCommandCn115.CreateResponse(snapshot3.Key));
 					if (await PublishAsync(snapshot3, force: true, ct))
 					{
@@ -537,14 +637,173 @@ public sealed class Cn115RaidRecruitment(Cn115RaidDirectory raids, Cn115PartyDir
 				}
 				case 661:
 				{
-					bool flag2 = (raids.Find(c)?.Limits.Prey ?? false) && identity.Length >= 4 && BinaryPrimitives.ReadUInt32LittleEndian(identity) == 2;
-					RaidCommandCn115.FormationRequest formationRequest = (flag2 ? RaidCommandCn115.ParsePreyFormation(identity) : RaidCommandCn115.ParseFormation(identity));
-					Cn115RaidDirectory.Snapshot raid2 = (flag2 ? raids.AssignPrey(c, formationRequest.Actor, formationRequest.Party) : raids.AssignParty(c, formationRequest.Actor, formationRequest.Party));
+					Cn115RaidDirectory.Snapshot? ownedRaid = raids.Find(c);
+					RaidCommandCn115.FormationRequest formationRequest = RaidCommandCn115.ParseFormationAny(identity);
+					if (formationRequest.Action == 1 && AiCompanions != null &&
+						formationRequest.Actor != character &&
+						characters.Find(account, formationRequest.Actor) is { } kickCompanion)
+					{
+						int[] slots = AiCompanions.RemoveCompanionSelection(account, character, kickCompanion.Id, out bool removed, out int totalSelected);
+						await Cn115EliteCompanionWire.SendSync522Async(
+							c,
+							EliteCompanionWireCn115.BuildSelection522(EliteCompanionWireCn115.Mode, slots),
+							"AI-PARTY-RAID-KICK",
+							log,
+							ct);
+						if (TownPresence != null)
+						{
+							await TownPresence.ReconcileAsync(ct);
+						}
+						if (NativeFriends != null)
+						{
+							await NativeFriends.SyncAsync(c, ct, force: true);
+						}
+						await Send(c, 1, opcode, RaidCommandCn115.FormationResponse(), ct);
+						string kickMsg = removed
+							? $"[AI假人] 已将 {kickCompanion.Name} 移出攻坚随行编队（当前 {totalSelected}/3）"
+							: $"[AI假人] {kickCompanion.Name} 当前不在攻坚随行编队中";
+						await Cn115ChatHandler.SendLocalChatNoticeAsync(c, checked((ushort)character), kickMsg, ct);
+						log.Write(ProtocolLogLevel.Info, "AI-PARTY",
+							$"Raid kick companion via C661(action=1) leader={character} companion={kickCompanion.Id}({kickCompanion.Name}) removed={removed} remaining={totalSelected}/3",
+							c.ConnectionId);
+						break;
+					}
+					if (formationRequest.Action == 1 &&
+						formationRequest.Actor != character &&
+						ownedRaid is { RunId: null } &&
+						ownedRaid.Leader == character &&
+						ownedRaid.Members.FirstOrDefault((Cn115RaidDirectory.Member m) => m.Character == formationRequest.Actor) is { } kickMember &&
+						kickMember.Character != character)
+					{
+						if (kickMember.Current && kickMember.Connection is { } kickConn)
+						{
+							ApplicationActor? kickedActor =
+								kickConn.Session.AccountId == kickMember.Account &&
+								kickConn.Session.SelectedCharacterId == kickMember.Character
+									? Actor(kickConn)
+									: null;
+							Cn115RaidDirectory.Departure departure = raids.Leave(kickConn);
+							published.Remove((departure.Before.Key, kickConn.ConnectionId));
+							if (kickedActor != null)
+							{
+								bool KickedStillDeparted() => Current(kickedActor) && InTown(kickedActor) && raids.Find(kickConn) == null && parties.Find(kickConn) == null;
+								try
+								{
+									if (KickedStillDeparted())
+									{
+										await Send(kickConn, 0, 9, PartyCn115.EncodeDisband(unchecked((ushort)departure.Before.Key), kickConn.Cn115ServerNo, kickConn.Cn115ChannelNo), ct);
+										if (KickedStillDeparted())
+										{
+											await Send(kickConn, 0, 578, RaidCommandCn115.Remove(departure.Before.Key), ct);
+										}
+									}
+								}
+								catch (Exception ex) when (ex is IOException || (ex is OperationCanceledException && !ct.IsCancellationRequested))
+								{
+									log.Write(ProtocolLogLevel.Warn, "RAID", "Kicked member departure notice skipped: " + ex.Message, kickConn.ConnectionId);
+								}
+							}
+							if (departure.After is { } remaining)
+							{
+								await PublishAsync(remaining, force: true, ct);
+							}
+							await Send(c, 1, opcode, RaidCommandCn115.FormationResponse(), ct);
+							log.Write(ProtocolLogLevel.Info, "RAID",
+								$"Raid kick member via C661(action=1) raid={departure.Before.Key} leader={character} kicked={kickMember.Character} remaining={departure.After?.Members.Length ?? 0}",
+								c.ConnectionId);
+							break;
+						}
+						if (!kickMember.Current && kickMember.Account != account &&
+							raids.PurgeStaleMembership(c, kickMember.Account, kickMember.Character))
+						{
+							if (kickMember.Connection is { } oldConn)
+							{
+								published.Remove((ownedRaid.Key, oldConn.ConnectionId));
+							}
+							if (raids.Find(c) is { } updated)
+							{
+								await PublishAsync(updated, force: true, ct);
+							}
+							await Send(c, 1, opcode, RaidCommandCn115.FormationResponse(), ct);
+							log.Write(ProtocolLogLevel.Info, "RAID",
+								$"Raid kick offline member via C661(action=1) raid={ownedRaid.Key} leader={character} kicked={kickMember.Character}",
+								c.ConnectionId);
+							break;
+						}
+					}
+					bool isPreyAssign = (ownedRaid?.Limits.Prey ?? false) && formationRequest.Action == 2;
+					bool isInaeFallbackSlotAssign = !isPreyAssign && ownedRaid?.Options.Raid == 13 && formationRequest.Action == 2;
+					if (!isPreyAssign && !isInaeFallbackSlotAssign && formationRequest.Action != 0)
+					{
+						log.Write(ProtocolLogLevel.Warn, "RAID",
+							$"C661 unmapped formation action raid={ownedRaid?.Options.Raid} action={formationRequest.Action} actor={formationRequest.Actor} party={formationRequest.Party} hex={Convert.ToHexString(identity)}",
+							c.ConnectionId);
+						await Send(c, 1, opcode, RaidCommandCn115.FormationFailure(), ct);
+						break;
+					}
+					Cn115RaidDirectory.Snapshot raid2;
+					if (isPreyAssign)
+					{
+						raid2 = raids.AssignPrey(c, formationRequest.Actor, formationRequest.Party);
+					}
+					else if (isInaeFallbackSlotAssign)
+					{
+						uint slot = formationRequest.Party;
+						if (slot != 0 && (slot / 10 < 1 || slot / 10 > ownedRaid!.Limits.Parties || slot % 10 < 1 || slot % 10 > ownedRaid.Limits.PartyMembers))
+						{
+							throw new InvalidDataException("Prey formation slot is unavailable");
+						}
+						raid2 = raids.AssignParty(c, formationRequest.Actor, slot / 10);
+					}
+					else
+					{
+						raid2 = raids.AssignParty(c, formationRequest.Actor, formationRequest.Party);
+					}
 					RaidRosterCn115.Member[] members2 = projection.Record(raid2).Members;
 					await Send(c, 0, 578, RaidRosterCn115.EncodeMembers(raid2.Key, members2, raid2.Options.NativeFilter, Array.Empty<RaidRosterCn115.Auxiliary>()), ct);
 					published[(raid2.Key, c.ConnectionId)] = RaidRosterCn115.EncodeFull(projection.Record(raid2));
 					await PublishAsync(raid2, force: true, ct, c);
 					await Send(c, 1, opcode, RaidCommandCn115.FormationResponse(), ct);
+					break;
+				}
+				case 883:
+				{
+					// Client RaidManager::QueryMemberRaidStatus (sub_14369c2d0) sends C883(u8 channel, u16 actorId, u8 server)
+					// before populating the Raid channel right/left-click popup menu (0x87 invite / 0x90 apply / 0x91 kick)
+					// and when receiving N7(mode=10) raid invitations.
+					// Replying S883 (sub_144f6d700: u8 ok=1, u32 raidKey, u16 leaderActor, u8 memberCount, u8[3] 0)
+					// populates RaidManager +0x2dc/+0x2e0/+0x2e2 and unlocks menu actions and C1353 raid inspection.
+					if (identity.Length < 4)
+					{
+						break;
+					}
+					byte targetChannel = identity[0];
+					ushort targetActor = BinaryPrimitives.ReadUInt16LittleEndian(identity.AsSpan(1));
+					byte targetServer = identity[3];
+					Cn115RaidDirectory.Snapshot? targetRaid = null;
+					if (targetActor != character && characters.Find(account, targetActor) != null)
+					{
+						Cn115RaidDirectory.Snapshot? myRaid = raids.Find(c);
+						if (myRaid != null && AiCompanions != null &&
+							AiCompanions.GetActiveCompanions(account, character).Any(ch => ch.Id == targetActor))
+						{
+							targetRaid = myRaid;
+						}
+					}
+					else
+					{
+						targetRaid = raids.FindByMember(targetServer, targetChannel, targetActor);
+					}
+					uint targetRaidKey = targetRaid?.Key ?? 0u;
+					ushort targetLeader = targetRaid != null ? checked((ushort)targetRaid.Leader) : (ushort)0;
+					byte targetMembers = targetRaid != null ? checked((byte)targetRaid.Members.Length) : (byte)0;
+					byte[] reply = new byte[11];
+					reply[0] = 1;
+					BinaryPrimitives.WriteUInt32LittleEndian(reply.AsSpan(1, 4), targetRaidKey);
+					BinaryPrimitives.WriteUInt16LittleEndian(reply.AsSpan(5, 2), targetLeader);
+					reply[7] = targetMembers;
+					await Send(c, 1, 883, reply, ct);
+					log.Write(ProtocolLogLevel.Info, "RAID", $"C883 query server={targetServer} channel={targetChannel} target={targetActor} raidKey={targetRaidKey} leader={targetLeader} members={targetMembers}", c.ConnectionId);
 					break;
 				}
 				case 657:
@@ -556,8 +815,21 @@ public sealed class Cn115RaidRecruitment(Cn115RaidDirectory raids, Cn115PartyDir
 					(long, long, ushort) key = (c.ConnectionId, character, sequence);
 					if (!leaves.TryGetValue(key, out LeaveReceipt receipt))
 					{
+						if (raids.Find(c) == null && Modern != null &&
+							await Modern.FlushPendingMichaelaSettlementTeardownAsync(c, ct))
+						{
+							log.Write(ProtocolLogLevel.Info, "RAID", $"C657 flushed deferred Michaela settlement teardown for char={character}", c.ConnectionId);
+							await Send(c, 1, opcode, RaidCommandCn115.LeaveResponse(0), ct);
+							break;
+						}
+						if (raids.Find(c) == null && parties.Find(c) == null && InTown(Actor(c)))
+						{
+							log.Write(ProtocolLogLevel.Debug, "RAID", $"C657 idempotent leave for char={character} (no active raid owned)", c.ConnectionId);
+							await Send(c, 1, opcode, RaidCommandCn115.LeaveResponse(0), ct);
+							break;
+						}
 						Cn115RaidDirectory.Departure departure = raids.Leave(c);
-						receipt = new LeaveReceipt(identity.ToArray(), departure.Before.Key);
+						receipt = new LeaveReceipt(Actor(c), identity.ToArray(), departure.Before.Key);
 						leaves.Add(key, receipt);
 						Cn115RaidDirectory.Snapshot after = departure.After;
 						if ((object)after != null)
@@ -569,12 +841,12 @@ public sealed class Cn115RaidRecruitment(Cn115RaidDirectory raids, Cn115PartyDir
 					{
 						throw new InvalidDataException("Raid leave replay differs");
 					}
-					Cn115RaidDirectory.Snapshot snapshot = raids.Find(c);
-					if ((object)snapshot == null || snapshot.Key == receipt.Key)
+					bool StillDeparted() => Current(receipt.Actor) && InTown(receipt.Actor) && raids.Find(c) == null && parties.Find(c) == null;
+					if (StillDeparted())
 					{
 						await Send(c, 0, 9, PartyCn115.EncodeDisband(unchecked((ushort)receipt.Key), c.Cn115ServerNo, c.Cn115ChannelNo), ct);
-						await Send(c, 0, 578, RaidCommandCn115.Remove(receipt.Key), ct);
-						await Send(c, 1, opcode, RaidCommandCn115.LeaveResponse(0), ct);
+						if (StillDeparted()) await Send(c, 0, 578, RaidCommandCn115.Remove(receipt.Key), ct);
+						if (StillDeparted()) await Send(c, 1, opcode, RaidCommandCn115.LeaveResponse(0), ct);
 					}
 					break;
 				}
@@ -583,23 +855,58 @@ public sealed class Cn115RaidRecruitment(Cn115RaidDirectory raids, Cn115PartyDir
 			catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? true : false)
 			{
 				log.Write(ProtocolLogLevel.Warn, "RAID", $"C{opcode} rejected: {ex.Message}", c.ConnectionId);
+				if (opcode == RaidApplicationCn115.PeerRequestOpcode)
+				{
+					await Send(c, 1, opcode, RaidApplicationCn115.PeerFailure(), ct);
+				}
+				if (opcode == 656 && (ex.Message.Contains("Earned raid result", StringComparison.Ordinal) ||
+					ex.Message.Contains("Another group owns", StringComparison.Ordinal) ||
+					ex.Message.Contains("Previous raid", StringComparison.Ordinal) ||
+					ex.Message.Contains("already recruited", StringComparison.Ordinal)))
+				{
+					await Send(c, 0, 488, Cn110RaidWave3.Notice("无法创建攻坚队：当前角色仍在其他队伍或未完成结算的攻坚队中，请先退队或完成结算。"), ct);
+				}
 			}
 		}
 	}
 
 	public async Task<bool> PublishAsync(Cn115RaidDirectory.Snapshot raid, bool force, CancellationToken ct, GameConnectionState? except = null)
 	{
-		byte[] body = RaidRosterCn115.EncodeFull(projection.Record(raid));
+		if (raid.RunId == null && !raids.CurrentRecruitment(raid)) return false;
+		var record = projection.Record(raid);
+		byte[] body = RaidRosterCn115.EncodeFull(record);
+		byte[]? bindMembers = null;
 		bool delivered = true;
 		Cn115RaidDirectory.Member[] members = raid.Members;
 		foreach (Cn115RaidDirectory.Member member in members)
 		{
+			if (raid.RunId == null && !raids.CurrentRecruitment(raid)) return false;
 			GameConnectionState c = member.Connection;
-			if (c != null && c != except && !c.Disconnected.IsCancellationRequested && c.Session.AccountId == member.Account && c.Session.SelectedCharacterId == member.Character && c.Session.State == SessionState.CharacterSelected && (force || !published.TryGetValue((raid.Key, c.ConnectionId), out byte[] value) || !((ReadOnlySpan<byte>)value.AsSpan()).SequenceEqual((ReadOnlySpan<byte>)body)))
+			if (member.Current && c != null && c != except && !c.Disconnected.IsCancellationRequested && c.Session.AccountId == member.Account && c.Session.SelectedCharacterId == member.Character && c.Session.State == SessionState.CharacterSelected && (force || !published.TryGetValue((raid.Key, c.ConnectionId), out byte[] value) || !((ReadOnlySpan<byte>)value.AsSpan()).SequenceEqual((ReadOnlySpan<byte>)body)))
 			{
 				try
 				{
+					if (Modern != null)
+					{
+						await Modern.FlushPendingMichaelaSettlementTeardownAsync(c, ct);
+					}
 					await Send(c, 0, 578, body, ct);
+					// N578/0 fills the directory but its self lookup may fail (name + realm).
+					// N578/3 binds the existing record to the local RaidManager (143683737).
+					// Never bind an observer, a paid run, or a different server/channel.
+					if (raid.RunId == null && member.Character != raid.Leader &&
+						c.Cn115ServerNo == raid.Server && c.Cn115ChannelNo == raid.Channel &&
+						!published.ContainsKey((raid.Key, c.ConnectionId)))
+					{
+						if (!raids.CurrentRecruitment(raid) || !member.Current || c.Disconnected.IsCancellationRequested ||
+							c.Session.AccountId != member.Account || c.Session.SelectedCharacterId != member.Character)
+							return false;
+						bindMembers ??= RaidRosterCn115.EncodeMembers(raid.Key, record.Members,
+							raid.Options.NativeFilter, Array.Empty<RaidRosterCn115.Auxiliary>());
+						await Send(c, 0, 578, bindMembers, ct);
+						log.Write(ProtocolLogLevel.Info, "RAID",
+							$"Recruitment N578/0+3 raid={raid.Key} actor={member.Character} members={record.Members.Length}", c.ConnectionId);
+					}
 					published[(raid.Key, c.ConnectionId)] = body;
 				}
 				catch (Exception ex) when (ex is IOException || (ex is OperationCanceledException && !ct.IsCancellationRequested))
@@ -616,6 +923,7 @@ public sealed class Cn115RaidRecruitment(Cn115RaidDirectory raids, Cn115PartyDir
 	{
 		if (!c.Disconnected.IsCancellationRequested && c.Session.State == SessionState.CharacterSelected)
 		{
+			await EnsureRaidLobbyR171Async(c, ct);
 			long? selectedCharacterId = c.Session.SelectedCharacterId;
 			if (selectedCharacterId.HasValue)
 			{
@@ -656,9 +964,9 @@ public sealed class Cn115RaidRecruitment(Cn115RaidDirectory raids, Cn115PartyDir
 		RosterAck[] array2 = pendingRosterAcks.Values.ToArray();
 		foreach (RosterAck ack in array2)
 		{
-			GameConnectionState owner = ack.Connection;
+			GameConnectionState owner = ack.Owner.Connection;
 			Cn115RaidDirectory.Snapshot snapshot2 = raids.Find(owner);
-			if (owner.Session.AccountId == ack.Account && owner.Session.SelectedCharacterId == ack.Character && snapshot2?.Key == ack.Raid)
+			if (Current(ack.Owner) && snapshot2?.Key == ack.Raid)
 			{
 				long? selectedCharacterId = ack.AdmittedCharacter;
 				if (selectedCharacterId.HasValue)
@@ -701,14 +1009,17 @@ public sealed class Cn115RaidRecruitment(Cn115RaidDirectory raids, Cn115PartyDir
 
 	private void RetainRosterAck(GameConnectionState c, uint raid, ushort opcode, ushort sequence, byte[] body, long? admittedCharacter = null)
 	{
-		pendingRosterAcks[(c.ConnectionId, opcode, sequence)] = new RosterAck(c, c.Session.AccountId.Value, c.Session.SelectedCharacterId.Value, raid, opcode, sequence, body, admittedCharacter);
+		pendingRosterAcks[(c.ConnectionId, opcode, sequence)] = new RosterAck(Actor(c), raid, opcode, sequence, body, admittedCharacter);
 	}
 
 	private async Task CompleteRosterAckAsync(GameConnectionState c, ushort opcode, ushort sequence, CancellationToken ct)
 	{
 		if (pendingRosterAcks.TryGetValue((c.ConnectionId, opcode, sequence), out RosterAck value))
 		{
-			await Send(c, 1, opcode, value.Body, ct);
+			var roster = raids.Find(c);
+			if (Current(value.Owner) && roster?.Key == value.Raid && raids.CurrentRecruitment(roster) &&
+				(value.AdmittedCharacter == null || roster.Members.Any(m => m.Character == value.AdmittedCharacter)))
+				await Send(c, 1, opcode, value.Body, ct);
 			pendingRosterAcks.Remove((c.ConnectionId, opcode, sequence));
 		}
 	}

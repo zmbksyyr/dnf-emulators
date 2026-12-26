@@ -10,15 +10,16 @@ namespace DNF115CN.Game.Protocol;
 
 public sealed class Cn115Disguises(Cn115Inventory inventory, TimeProvider? time = null)
 {
-	private sealed record Active(GameConnectionState Owner, uint Item, uint Monster, DateTimeOffset Until, bool Applied);
+	private sealed record Active(GameConnectionState Owner, uint Item, uint Monster, DateTimeOffset Until, bool Applied, byte Kind = 2);
 
 	private readonly ConcurrentDictionary<long, Active> active = new ConcurrentDictionary<long, Active>();
 
 	private readonly TimeProvider clock = time ?? TimeProvider.System;
+    public Cn110AccountItems? AccountItems { get; set; }
 
-	public void Arm(GameConnectionState c, CharacterRecord character, uint item, PvfClientDisguise.Rule rule)
+	public void Arm(GameConnectionState c, CharacterRecord character, uint item, PvfClientDisguise.Rule rule, byte kind = 2)
 	{
-		active[character.Id] = new Active(c, item, rule.Monster, clock.GetUtcNow().AddSeconds(rule.Seconds), Applied: false);
+		active[character.Id] = new Active(c, item, rule.Monster, clock.GetUtcNow().AddSeconds(rule.Seconds), Applied: false, Kind: kind);
 		c.ResetDisguise = () =>
 		{
 			if (active.TryGetValue(character.Id, out Active value) && value.Owner == c)
@@ -39,7 +40,7 @@ public sealed class Cn115Disguises(Cn115Inventory inventory, TimeProvider? time 
 
 	public bool Activate(GameConnectionState c, CharacterRecord character, DisguiseCn115.Request request)
 	{
-		if (!active.TryGetValue(character.Id, out Active value) || c != value.Owner || !Owned(character, value) || clock.GetUtcNow() >= value.Until || value.Item != request.Item || value.Monster != request.Monster)
+		if (!active.TryGetValue(character.Id, out Active value) || c != value.Owner || !Owned(character, value) || clock.GetUtcNow() >= value.Until || value.Item != request.Item || value.Monster != request.Monster || value.Kind != request.Kind)
 		{
 			return false;
 		}
@@ -61,7 +62,7 @@ public sealed class Cn115Disguises(Cn115Inventory inventory, TimeProvider? time 
 	public byte[] Project(CharacterRecord character, byte[] tail)
 	{
 		uint monster = ((active.TryGetValue(character.Id, out Active value) && Owned(character, value) && value.Applied && clock.GetUtcNow() < value.Until) ? value.Monster : 0u);
-		return DisguiseCn115.Tail(tail, monster);
+		return Cn110AccountItemRules.DisguiseTail(tail, value?.Kind ?? 2, monster);
 	}
 
 	public async Task SendAsync(GameConnectionState c, CharacterRecord character, CancellationToken ct)

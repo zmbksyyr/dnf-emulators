@@ -3,7 +3,7 @@ using System.Threading;
 
 namespace DNF115CN.Game.Sessions;
 
-public sealed class LogicalSession(string key)
+public sealed partial class LogicalSession(string key)
 {
 	private readonly Lock _gate = new Lock();
 
@@ -69,10 +69,12 @@ public sealed class LogicalSession(string key)
 	{
 		using (_gate.EnterScope())
 		{
+			authenticationGeneration++;
 			AccountId = accountId;
 			AccountName = accountName;
 			Token = token;
 			SelectedCharacterId = null;
+			selectionGeneration++;
 			if (_state < SessionState.Handshaken)
 			{
 				_state = SessionState.Handshaken;
@@ -98,6 +100,7 @@ public sealed class LogicalSession(string key)
 			if (to == SessionState.RosterReady)
 			{
 				SelectedCharacterId = null;
+			selectionGeneration++;
 			}
 			LastSeenAt = DateTimeOffset.Now;
 			return true;
@@ -112,6 +115,7 @@ public sealed class LogicalSession(string key)
 			{
 				return false;
 			}
+			selectionGeneration++;
 			SelectedCharacterId = characterId;
 			_state = SessionState.CharacterSelected;
 			LastSeenAt = DateTimeOffset.Now;

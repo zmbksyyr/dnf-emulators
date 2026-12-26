@@ -23,14 +23,15 @@ public static class GmDungeonRulesApi
 			throw new InvalidOperationException("PVF尚未加载。");
 		});
 		RouteGroupBuilder endpoints = parent.MapGroup("/dungeon-difficulty/rules");
-		endpoints.MapGet("/catalog", () => new
+		endpoints.MapGet("/catalog", (Func<object>)(() => new
 		{
+			catalogVersion = catalog.Value.Fingerprint,
 			dungeons = catalog.Value.Dungeons
-		});
+		}));
 		endpoints.MapGet("/details", (Func<object>)(() => catalog.Value.Details));
 		endpoints.MapGet("/state", (Func<object>)(() => State(store.Value.Read())));
 		endpoints.MapPut("/state", (Func<Cn115GmDungeonRules.SaveRequest, object>)((Cn115GmDungeonRules.SaveRequest request) => State(store.Value.Save(request))));
-		endpoints.MapPost("/preview", (Cn115GmDungeonRules.SaveRequest request) =>
+		endpoints.MapPost("/preview", (Func<Cn115GmDungeonRules.SaveRequest, object>)((Cn115GmDungeonRules.SaveRequest request) =>
 		{
 			store.Value.Validate(request.Rules);
 			if (request.CatalogVersion != catalog.Value.Fingerprint)
@@ -45,8 +46,8 @@ public static class GmDungeonRulesApi
 					where m.RuleId.HasValue
 					select m
 			};
-		});
-		endpoints.MapGet("/policies", (Func<IResult>)(() => Results.Bytes(store.Value.PolicyBundle(store.Value.Read()), "application/octet-stream")));
+		}));
+		endpoints.MapGet("/policies", (Func<HttpContext, IResult>)(ctx => Results.Bytes(store.Value.PolicyBundle(store.Value.Read(), ctx.Request.Query["version"] == "10" ? 10 : 9), "application/octet-stream")));
 		object State(Cn115GmDungeonRules.State state)
 		{
 			GmNativeRuntime.Status status = GmNativeRuntime.Read(c.Config);
@@ -54,6 +55,7 @@ public static class GmDungeonRulesApi
 			{
 				state = state,
 				runtimeConnected = status.Connected,
+				separateMonsterStatsSupported = true,
 				bossHpBarSupported = true,
 				extendedHpOptionsSupported = true,
 				combatMultipliersSupported = true,

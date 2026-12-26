@@ -10,7 +10,7 @@ using DNF115CN.Protocol.Game;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class Cn115AvatarRecast(SqliteInventoryStore store, Cn115Inventory inventory, Cn115ShopInventory delivery, PvfAvatarRecastCatalog catalog, Func<int, int, int>? random = null)
+public sealed class Cn115AvatarRecast(SqliteInventoryStore store, Cn115Inventory inventory, Cn115ShopInventory delivery, PvfAvatarRecastCatalog catalog, Func<int, int, int>? random = null, uint rareRecastGoldCost = 5000000u)
 {
 	public const int LocalCloneChancePerTenThousand = 500;
 
@@ -38,7 +38,7 @@ public sealed class Cn115AvatarRecast(SqliteInventoryStore store, Cn115Inventory
 			InventoryItemRecord inventoryItemRecord = source.SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(1, checked((short)input.Slot)));
 			PvfAvatarRecastCatalog.Part value2;
 			int num3;
-			if ((object)inventoryItemRecord != null && inventoryItemRecord.Item == input.Item && inventoryItemRecord.State.Length == 212 && BinaryPrimitives.ReadUInt32LittleEndian(inventoryItemRecord.State.AsSpan(2)) == inventoryItemRecord.Item && inventoryItemRecord.Sockets.Length == 0 && inventoryItemRecord.Auxiliary.Length == 0)
+			if ((object)inventoryItemRecord != null && inventoryItemRecord.Item == input.Item && inventoryItemRecord.State.Length == 212 && BinaryPrimitives.ReadUInt32LittleEndian(inventoryItemRecord.State.AsSpan(2)) == inventoryItemRecord.Item && !Cn110InventorySortLocks.Locked(inventoryItemRecord.State) && inventoryItemRecord.State[109] == 0 && Cn110EquipmentWave2.EmptyAvatarAttachments(inventoryItemRecord))
 			{
 				byte[] fusion = inventoryItemRecord.Fusion;
 				if ((fusion == null || fusion.Length <= 0) && !readOnlyDictionary.ContainsKey(inventoryItemRecord.Instance) && !readOnlyDictionary.Values.Contains(inventoryItemRecord.Instance))
@@ -68,23 +68,15 @@ public sealed class Cn115AvatarRecast(SqliteInventoryStore store, Cn115Inventory
 					bool flag = (byte)num2 != 0;
 					if (!flag)
 					{
-						bool flag2;
-						switch (array[0].GetString())
-						{
-						case "[free]":
-						case "[trade]":
-						case "[avatar trade]":
-							flag2 = true;
-							break;
-						default:
-							flag2 = false;
-							break;
-						}
-						flag = !flag2;
+						bool isClearAvatar = PvfUpgradeTicket.Values(pvfContentRecord, "[item category]")
+							.Any((JsonElement v) => v.ValueKind == JsonValueKind.String && v.GetString() == "clear avatar");
+						string? attachType = array[0].GetString();
+						bool allowedAttach = (attachType is "[free]" or "[avatar trade]") && !(request.Mode == 1 && isClearAvatar);
+						flag = !allowedAttach;
 					}
 					if (!flag)
 					{
-						Cn115ShopInventory.SlotRange slotRange = delivery.Destination(inventoryItemRecord.Item);
+						Cn115ShopInventory.SlotRange slotRange = delivery.Destination(inventoryItemRecord.Item, inventory.AvatarLastSlot(character));
 						if ((object)slotRange != null && slotRange.Space == 1 && input.Slot >= slotRange.First)
 						{
 							num3 = ((input.Slot > slotRange.Last) ? 1 : 0);
@@ -120,6 +112,16 @@ public sealed class Cn115AvatarRecast(SqliteInventoryStore store, Cn115Inventory
 		{
 			throw new InvalidDataException("Invalid recast ability selection");
 		}
+		if (request.Mode == 1 && part.Alternatives.Length == 0)
+		{
+			throw new InvalidDataException("Rare avatar recast requires alternative appearance targets");
+		}
+		uint goldCost = request.Mode == 1 ? rareRecastGoldCost : 0u;
+		uint currentGold = checked((uint)store.Gold(character.AccountId, character.Id));
+		if (currentGold < goldCost)
+		{
+			throw new InvalidDataException("Insufficient gold for rare avatar recast");
+		}
 		uint num5 = part.CloneItem;
 		if (part.Alternatives.Length != 0 && Draw(10000) >= 500)
 		{
@@ -137,16 +139,16 @@ public sealed class Cn115AvatarRecast(SqliteInventoryStore store, Cn115Inventory
 		HashSet<long> consumed = list.Select((InventoryItemRecord s) => s.Instance).ToHashSet();
 		checked
 		{
-			Cn115StackGrantPlanner.Plan plan = delivery.Plan(source.Where((InventoryItemRecord i) => !consumed.Contains(i.Instance)).ToArray(), new _003C_003Ez__ReadOnlySingleElementList<(uint, uint)>((num5, 1u)), new Dictionary<uint, byte> { [num5] = (byte)request.Option }) ?? throw new InvalidDataException("Full avatar bag");
+			Cn115StackGrantPlanner.Plan plan = delivery.Plan(source.Where((InventoryItemRecord i) => !consumed.Contains(i.Instance)).ToArray(), new _003C_003Ez__ReadOnlySingleElementList<(uint, uint)>((num5, 1u)), new Dictionary<uint, byte> { [num5] = (byte)request.Option }, avatarLastSlot: inventory.AvatarLastSlot(character)) ?? throw new InvalidDataException("Full avatar bag");
 			if (plan.NewItems.Length != 1 || plan.Updates.Length != 0 || plan.NewItems[0].Address.Space != 1)
 			{
 				throw new InvalidDataException("Recast did not plan one avatar");
 			}
-			return store.DisjointOnce(character.AccountId, character.Id, key, identity, list, plan.NewItems, plan.Updates, (uint)store.Gold(character.AccountId, character.Id), new byte[1] { 1 }, null, null, requireUnreferencedSources: true, (IReadOnlyList<InventoryItemRecord> inserted) =>
+			return store.DisjointOnce(character.AccountId, character.Id, key, identity, list, plan.NewItems, plan.Updates, currentGold, new byte[1] { 1 }, null, null, requireUnreferencedSources: true, (IReadOnlyList<InventoryItemRecord> inserted) =>
 			{
 				InventoryItemRecord inventoryItemRecord2 = inserted.Single();
 				return AvatarRecastCn115.Success(request, (ushort)inventoryItemRecord2.Address.Slot, inventoryItemRecord2.Item, (uint)inventoryItemRecord2.Instance);
-			}) ?? throw new InvalidDataException("Avatar recast source or inventory changed before commit");
+			}, goldCost: goldCost) ?? throw new InvalidDataException("Avatar recast source or inventory changed before commit");
 		}
 		int Draw(int maximum)
 		{

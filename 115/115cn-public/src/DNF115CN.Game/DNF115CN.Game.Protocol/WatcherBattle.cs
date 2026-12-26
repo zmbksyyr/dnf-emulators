@@ -41,9 +41,9 @@ public sealed class WatcherBattle(string id, long attempt, GameConnectionState c
 
 	public DungeonCharacterLife? LifeSent { get; set; }
 
-	public int IntruderRoom { get; init; } = -1;
+	public int IntruderRoom { get; set; } = -1;
 
-	public int IntruderSlot { get; init; } = -1;
+	public int IntruderSlot { get; set; } = -1;
 
 	public bool SpawnSent { get; set; }
 

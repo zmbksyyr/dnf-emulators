@@ -10,18 +10,24 @@ namespace DNF115CN.Game.Protocol;
 
 public sealed class Cn115EquipmentFusion(SqliteInventoryStore store, Cn115Inventory inventory, Cn115ShopInventory delivery)
 {
-	public PvfContentStore? MaterialCatalog { get; init; }
+	public PvfContentStore? MaterialCatalog { get; set; }
 
-	public IReadOnlyDictionary<uint, uint> FusionCosts { get; init; } = new Dictionary<uint, uint>();
+	public IReadOnlyDictionary<uint, uint> FusionCosts { get; set; } = new Dictionary<uint, uint>();
 
-	public IReadOnlyDictionary<uint, uint> SeparationCosts { get; init; } = new Dictionary<uint, uint>();
+	public IReadOnlyDictionary<uint, uint> SeparationCosts { get; set; } = new Dictionary<uint, uint>();
 
 	private InventoryItemRecord Owned(CharacterRecord character, IReadOnlyList<InventoryItemRecord> rows, ItemAddress address, uint item)
 	{
 		InventoryItemRecord inventoryItemRecord = rows.SingleOrDefault((InventoryItemRecord i) => i.Address == address && i.Item == item) ?? throw new InvalidDataException("Fusion equipment no longer occupies the selected slot");
-		if (inventoryItemRecord.State.Length != 212 || BinaryPrimitives.ReadUInt32LittleEndian(inventoryItemRecord.State.AsSpan(2)) != item || !inventory.CanPlace(character, inventoryItemRecord, address) || Cn115ItemExpiration.IsExpired(inventoryItemRecord.State, null, DateTimeOffset.UtcNow, inventory.ItemsNeverExpire))
+		if (inventoryItemRecord.State.Length != 212
+			|| BinaryPrimitives.ReadUInt32LittleEndian(inventoryItemRecord.State.AsSpan(2)) != item
+			|| inventoryItemRecord.State[13] != 0
+			|| inventoryItemRecord.State[109] != 0
+			|| Cn110InventorySortLocks.Locked(inventoryItemRecord.State)
+			|| !inventory.CanPlace(character, inventoryItemRecord, address)
+			|| Cn115ItemExpiration.IsExpired(inventoryItemRecord.State, null, DateTimeOffset.UtcNow, inventory.ItemsNeverExpire))
 		{
-			throw new InvalidDataException("Invalid or expired fusion equipment");
+			throw new InvalidDataException("Invalid, locked, sealed or expired fusion equipment");
 		}
 		return inventoryItemRecord;
 	}

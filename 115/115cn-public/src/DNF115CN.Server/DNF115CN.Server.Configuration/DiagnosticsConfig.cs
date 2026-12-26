@@ -8,5 +8,7 @@ public sealed class DiagnosticsConfig
 
 	public int DumpMaxBytes { get; set; } = 2048;
 
-	public bool DumpRawReads { get; set; } = true;
+	public bool DumpRawReads { get; set; } = false;
+
+	public bool LogPackets { get; set; } = false;
 }

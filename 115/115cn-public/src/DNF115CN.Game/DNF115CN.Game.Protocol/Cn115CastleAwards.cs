@@ -26,7 +26,7 @@ public sealed class Cn115CastleAwards(PvfCastleCatalog rules, CastleRunStore run
 		return new Draw(run.Id, run.Attempt, run.Difficulty, run.Members.Select((CastleRun.Member m) =>
 		{
 			PvfDungeonSpecialRewardCatalog.Root root = (run.Participants.Contains(m.Character) ? rules.Rewards.RollNormal(rules.Dungeon, run.Difficulty, 0, random) : null);
-			return new MemberDraw(new SpecialDungeonOwner(m.Account, m.Character), m.Seat, root?.Recipe ?? 0, ((object)root == null) ? Array.Empty<Cn115ContentRewards.Draw>() : rewards.Resolve(new _003C_003Ez__ReadOnlySingleElementList<Cn115ContentRewards.Request>(new Cn115ContentRewards.Request(root.Recipe, root.Count, "normal")), random, (uint)rules.Dungeon, run.Difficulty));
+			return new MemberDraw(new SpecialDungeonOwner(m.Account, m.Character), m.Seat, root?.Recipe ?? 0, ((object)root == null) ? Array.Empty<Cn115ContentRewards.Draw>() : rewards.ResolveOwned(m.Account, m.Character, new _003C_003Ez__ReadOnlySingleElementList<Cn115ContentRewards.Request>(new Cn115ContentRewards.Request(root.Recipe, root.Count, "normal")), random, (uint)rules.Dungeon, run.Difficulty));
 		}).ToArray());
 	}
 
@@ -52,14 +52,13 @@ public sealed class Cn115CastleAwards(PvfCastleCatalog rules, CastleRunStore run
 
 	public byte[] View(CastleRun run, byte[] envelope, uint killExperience = 0u, uint bossExperience = 0u)
 	{
-		return DungeonRewardsCn115.FreeCards(envelope, killExperience, bossExperience, Read(run).Members.SelectMany((MemberDraw m) => m.Items.Select((Cn115ContentRewards.Draw d) => new DungeonRewardsCn115.FreeCard(m.Seat, (d.Item.Item != 1) ? d.Item.Item : 0u, d.Item.Quantity, d.Item.State.AsSpan(154, 21).ToArray()))).ToArray());
+		return DungeonRewardsCn115.FreeCards(envelope, killExperience, bossExperience, DungeonRewardsCn115.EnsureLeadingGoldPerSeat(Read(run).Members.SelectMany((MemberDraw m) => m.Items.Select((Cn115ContentRewards.Draw d) => new DungeonRewardsCn115.FreeCard(m.Seat, (d.Item.Item != 1) ? d.Item.Item : 0u, d.Item.Quantity, d.Item.State.AsSpan(154, 21).ToArray()))).ToArray()));
 	}
 
 	public bool Complete(SpecialDungeonOwner owner, string id, DateTimeOffset now, Random random)
 	{
 		CastleRun castleRun = runs.Find(owner, id, now) ?? throw new InvalidDataException("Missing owned castle rewards");
-		CastleRun.RunState state = castleRun.State;
-		if ((uint)(state - 4) <= 1u)
+		if ((uint)(castleRun.State - 4) <= 1u)
 		{
 			return true;
 		}
@@ -88,22 +87,17 @@ public sealed class Cn115CastleAwards(PvfCastleCatalog rules, CastleRunStore run
 		MemberDraw[] members = draw.Members;
 		foreach (MemberDraw memberDraw in members)
 		{
-			Cn115ContentRewards.Delivery delivery = rewards.AllocateWithMail(storage.List(memberDraw.Owner.Account, memberDraw.Owner.Character), memberDraw.Items);
-			if ((object)delivery == null)
-			{
-				return false;
-			}
+			Cn115ContentRewards.Delivery delivery = rewards.AllocateWithMail(storage.List(memberDraw.Owner.Account, memberDraw.Owner.Character), memberDraw.Items, rewards.AvatarLastSlot(memberDraw.Owner.Account, memberDraw.Owner.Character));
 			uint num2 = checked((uint)storage.Gold(memberDraw.Owner.Account, memberDraw.Owner.Character));
-			Cn115ContentRewards.Prepared direct = delivery.Direct;
-			if ((ulong)((long)num2 + (long)direct.Gold) > 4294967295uL)
-			{
-				return false;
-			}
+			uint goldReward = (uint)(((object)delivery != null) ? Math.Min((ulong)delivery.Direct.Gold, (ulong)(uint.MaxValue - num2)) : 0u);
+			CashShopDelivery[] deliveries = (((object)delivery == null) ? Array.Empty<CashShopDelivery>() : delivery.Direct.Inventory.NewItems);
+			InventoryStackUpdate[] stackUpdates = (((object)delivery == null) ? Array.Empty<InventoryStackUpdate>() : delivery.Direct.Inventory.Updates);
+			MailAttachment[] array = (((object)delivery == null) ? Array.Empty<MailAttachment>() : delivery.Mail);
 			long num3 = now.ToUnixTimeSeconds();
 			Guid request = new Guid(SHA256.HashData(Encoding.UTF8.GetBytes($"castle-mail:{id}:{memberDraw.Owner.Character}")).AsSpan(0, 16));
-			plans.Add(new SpecialDungeonEconomy(memberDraw.Owner, num2, 0u, direct.Gold, Array.Empty<EquipmentMaterialConsumption>(), Array.Empty<EquipmentSharedConsumption>(), direct.Inventory.NewItems, direct.Inventory.Updates, Array.Empty<SpecialDungeonUsage>())
+			plans.Add(new SpecialDungeonEconomy(memberDraw.Owner, num2, 0u, goldReward, Array.Empty<EquipmentMaterialConsumption>(), Array.Empty<EquipmentSharedConsumption>(), deliveries, stackUpdates, Array.Empty<SpecialDungeonUsage>())
 			{
-				Mail = ((delivery.Mail.Length == 0) ? null : new SpecialDungeonMail(request, "寂静城奖励", num3, checked(num3 + 2592000), delivery.Mail))
+				Mail = ((array.Length == 0) ? null : new SpecialDungeonMail(request, "寂静城奖励", num3, checked(num3 + 2592000), array))
 			});
 		}
 		byte[] payload = JsonSerializer.SerializeToUtf8Bytes(plans);

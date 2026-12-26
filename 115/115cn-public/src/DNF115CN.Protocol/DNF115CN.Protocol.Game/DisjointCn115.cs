@@ -44,7 +44,7 @@ public static class DisjointCn115
 		if (!flag2)
 		{
 			int count2 = rewards.Count;
-			bool flag3 = ((count2 > 255 || count2 == 0) ? true : false);
+			bool flag3 = ((count2 > 255) ? true : false);
 			flag2 = flag3;
 		}
 		if (flag2)

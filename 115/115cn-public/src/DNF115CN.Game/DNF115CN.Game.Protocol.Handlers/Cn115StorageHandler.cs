@@ -48,6 +48,13 @@ public sealed class Cn115StorageHandler(ushort op, ICharacterStore characters, C
 		{
 			return;
 		}
+        // R46: bind every storage transaction and all follow-up snapshots to the same
+        // authenticated character generation. A committed request may finish after a
+        // reconnect/reselect; in that case keep the durable commit but never leak its
+        // success/snapshots into the newer character session.
+        var r46Identity = connection.Session.ReadIdentity();
+        if (r46Identity.Account != character.AccountId || r46Identity.Character != character.Id ||
+            !connection.Session.Owns(r46Identity)) return;
 		num = op;
 		bool flag2;
 		if ((uint)(num - 305) <= 1u)
@@ -77,11 +84,14 @@ public sealed class Cn115StorageHandler(ushort op, ICharacterStore characters, C
 		bool replied = false;
 		try
 		{
-			string key = $"storage:{instance}:{connection.ConnectionId}:{op}:{BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11))}";
+			byte[] storageIdentityR321 = Cn115PacketCipher.Transform(keys, op, frame.Span.Slice(13), encrypt: false);
+			ushort sequenceR321 = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
+			string key = Cn110NativeUtilityWireReplayR321.Storage(valueOrDefault, valueOrDefault2, op, sequenceR321, storageIdentityR321);
 			StorageReceipt storageReceipt;
+            if (!connection.Session.Owns(r46Identity)) return;
 			if (op == 20)
 			{
-				byte[] array = Cn115PacketCipher.Transform(keys, op, frame.Span.Slice(13), encrypt: false);
+				byte[] array = storageIdentityR321;
 				if (array.Length != 0 && array[0] < 128)
 				{
 					sorting = array[0];
@@ -98,12 +108,14 @@ public sealed class Cn115StorageHandler(ushort op, ICharacterStore characters, C
 				}
 				else
 				{
-					uint amount = StorageCommandCn115.GoldAmount(Cn115PacketCipher.Transform(keys, op, frame.Span.Slice(13), encrypt: false));
+					uint amount = StorageCommandCn115.GoldAmount(storageIdentityR321);
 					storageReceipt = storage.Gold(valueOrDefault, valueOrDefault2, amount, op == 307, key, null, StorageCommandCn115.GoldSuccess(amount));
 				}
 			}
+            if (!connection.Session.Owns(r46Identity)) return;
 			await connection.Sink.SendAsync(GamePacketCn115.Seal(1, op, Cn115PacketCipher.Transform(keys, op, storageReceipt.Response, encrypt: true)), $"CN115 committed storage C{op}", ct);
 			replied = true;
+            if (!connection.Session.Owns(r46Identity)) return;
 			await inventory.SendBagsAsync(connection, character, ct);
 			if (!sorting.HasValue)
 			{
@@ -116,6 +128,7 @@ public sealed class Cn115StorageHandler(ushort op, ICharacterStore characters, C
 			}
 			goto end_IL_01c4;
 			IL_0562:
+            if (!connection.Session.Owns(r46Identity)) return;
 			await storage.SendAsync(connection, character, ct);
 			end_IL_01c4:;
 		}

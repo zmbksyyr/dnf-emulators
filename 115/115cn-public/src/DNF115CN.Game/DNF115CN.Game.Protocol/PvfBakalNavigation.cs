@@ -22,7 +22,7 @@ public sealed class PvfBakalNavigation
 
 	public sealed record Route(int Dungeon, int Map, int Object, Destination Target)
 	{
-		public int TargetMap { get; init; }
+		public int TargetMap { get; set; }
 	}
 
 	public IReadOnlyDictionary<int, Slot> Slots { get; }

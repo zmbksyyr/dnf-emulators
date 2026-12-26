@@ -19,7 +19,7 @@ using DNF115CN.Pvf;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegionCatalog catalog, PvfSpecialChannelCatalog channels, LegionRunStore runs, SqliteSpecialDungeonStore counters, SqliteInventoryStore storage, SqliteCharacterStore characters, Cn115Inventory inventory, Func<string, int> countdown, IProtocolLog log) : IAsyncDisposable
+public sealed partial class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegionCatalog catalog, PvfSpecialChannelCatalog channels, LegionRunStore runs, SqliteSpecialDungeonStore counters, SqliteInventoryStore storage, SqliteCharacterStore characters, Cn115Inventory inventory, Func<string, int> countdown, IProtocolLog log) : IAsyncDisposable
 {
 	private sealed record LeaveReceipt(long Character, ushort Sequence);
 
@@ -81,7 +81,7 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 		public byte[]? PendingReturn;
 	}
 
-	private sealed class TownReturn(Cn115PartyDirectory.Member owner, LegionBattle.Participant? scene, bool acknowledgeExit, bool abandon, bool navigationExit)
+	private sealed class TownReturn(Cn115PartyDirectory.Member owner, LegionBattle.Participant? scene, bool acknowledgeExit, bool abandon, bool navigationExit, bool townBeforeReturn = false)
 	{
 		public Cn115PartyDirectory.Member Owner = owner;
 
@@ -92,6 +92,8 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 		public bool Abandon = abandon;
 
 		public bool NavigationExit = navigationExit;
+
+		public bool TownBeforeReturn = townBeforeReturn;
 
 		public int Step;
 	}
@@ -108,9 +110,13 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 
 	private readonly string process = Guid.NewGuid().ToString("N");
 
+	private readonly Cn110LegionPhaseRecoveryWait phaseRecoveryWait = new();
+
 	private readonly Dictionary<string, DateTimeOffset> timers = new Dictionary<string, DateTimeOffset>();
 
 	private readonly CancellationTokenSource stopping = new CancellationTokenSource();
+
+	private int disposed;
 
 	private Task? timerLoop;
 
@@ -134,28 +140,34 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 
 	private readonly Dictionary<(string Run, long Character), TownReturn> townReturns = new Dictionary<(string, long), TownReturn>();
 
-	public TimeProvider Clock { get; init; } = TimeProvider.System;
+	public TimeProvider Clock { get; set; } = TimeProvider.System;
 
-	public SemaphoreSlim? OperationGate { get; init; }
+	public SemaphoreSlim? OperationGate { get; set; }
 
-	public TimeSpan GameUtcOffset { get; init; } = TimeSpan.FromHours(8);
+	public TimeSpan GameUtcOffset { get; set; } = TimeSpan.FromHours(8);
 
-	public TimeSpan ResetClock { get; init; }
+	public TimeSpan ResetClock { get; set; }
 
-	public ushort FailureCode { get; init; } = 19;
+	public ushort FailureCode { get; set; } = 19;
 
-	public bool EnableCloisterMorosAcceptanceRotation { get; init; }
+	public bool EnableCloisterMorosAcceptanceRotation { get; set; }
 
-	public PvfDungeonPotionCatalog? PotionRules { get; init; }
+	public PvfDungeonPotionCatalog? PotionRules { get; set; }
 
-	public Func<Cn115PartyDirectory.Snapshot, CancellationToken, Task>? PublishParty { get; init; }
+	public Func<Cn115PartyDirectory.Snapshot, CancellationToken, Task>? PublishParty { get; set; }
 
 	public Cn115LegionAwards? Awards { get; set; }
+
+	public Action<CharacterRecord, int, string, string>? SeasonClear { get; set; }
+
+	public Func<GameConnectionState, CharacterRecord, CancellationToken, Task>? SeasonNotify { get; set; }
+
+	public Cn115RaidPreparation? Raids { get; set; }
 
 	private async Task HandleModernOperation(GameConnectionState c, SpecialDungeonOwner actor, Cn115PartyDirectory.Snapshot party, LegionCommandCn115.OperationRequest request, string key, byte[] identity, CancellationToken ct)
 	{
 		string id = party.RunId;
-		bool flag = id == null || party.Members.Length != 1 || party.Leader != actor.Character || party.Options.Mode != 38 || request.Content != 107;
+		bool flag = id == null || party.Leader != actor.Character || party.Options.Mode != 38 || request.Content != 107;
 		if (!flag)
 		{
 			int action = request.Action;
@@ -171,7 +183,7 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 		}
 		if (flag3)
 		{
-			throw new InvalidDataException("Invalid solo Apocalypse operation action");
+			throw new InvalidDataException("Invalid Apocalypse operation action");
 		}
 		LegionRun legionRun = RequiredRun(actor, id, c.ConnectionId);
 		if ((object)legionRun.Apocalypse == null)
@@ -180,23 +192,24 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 		}
 		if ((object)counters.FindReceipt(actor.Account, actor.Character, id, key, identity) == null)
 		{
-			if (c.QuestAdventure != null || c.QuestTownId != catalog.Definitions[legionRun.Content].Waiting.Town || c.QuestTownArea != catalog.Definitions[legionRun.Content].Waiting.Index)
-			{
-				throw new InvalidDataException("Apocalypse operation requires its waiting area");
-			}
+			PvfLegionCatalog.Definition definition = catalog.Definitions[legionRun.Content];
+			ValidateParty(party, definition);
 			if (request.Action == 2)
 			{
 				if (request.Auxiliary > 2)
 				{
-					throw new InvalidDataException("Apocalypse matching is outside solo preparation");
+					throw new InvalidDataException("Apocalypse matching is outside ordinary preparation");
 				}
-				PvfLegionCatalog.Definition definition = catalog.Definitions[legionRun.Content];
 				PvfLateLegionCatalog.Operation operation = definition.LateRules.ApocalypseSelectedOperation(request.Auxiliary);
-				PvfLegionCatalog.Admission admission = definition.Admissions.Single((PvfLegionCatalog.Admission a) => a.Difficulty == operation.Difficulty && a.Members == "solo");
-				CharacterRecord characterRecord = characters.Find(actor.Account, actor.Character);
-				if ((object)characterRecord == null || characterRecord.Level < definition.MinimumLevel || inventory.Fame(characterRecord) < admission.Fame)
+				string memberBucket = (party.Members.Length == 1) ? "solo" : "party";
+				PvfLegionCatalog.Admission admission = definition.Admissions.Single((PvfLegionCatalog.Admission a) => a.Difficulty == operation.Difficulty && a.Members == memberBucket);
+				if (party.Members.Any((Cn115PartyDirectory.Member m) =>
 				{
-					throw new InvalidDataException("Apocalypse difficulty requires the owned character's level and fame");
+					CharacterRecord? characterRecord = characters.Find(m.Account, m.Character);
+					return (object)characterRecord == null || characterRecord.Level < definition.MinimumLevel || inventory.Fame(characterRecord) < admission.Fame;
+				}))
+				{
+					throw new InvalidDataException("Apocalypse difficulty requires every owned member's level and fame");
 				}
 			}
 		}
@@ -212,19 +225,27 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 		}) ?? throw new InvalidDataException("Apocalypse operation ownership conflict");
 		legionRun = RequiredRun(actor, id, c.ConnectionId);
 		Schedule(party, legionRun);
-		await SendMember(c, 0, 2864, Cn115LegionState.Build(legionRun), ct);
-		if (!saved.Replayed || counters.Find(actor.Account, actor.Character, id)?.Revision == saved.Revision)
+		if (saved.Replayed)
 		{
-			await SendMember(c, 1, 2355, saved.Response, ct);
+			await SendMember(c, 0, 2864, Cn115LegionState.Build(legionRun), ct);
+			if (counters.Find(actor.Account, actor.Character, id)?.Revision == saved.Revision)
+			{
+				await SendMember(c, 1, 2355, saved.Response, ct);
+			}
+		}
+		else
+		{
+			await Broadcast(party, 0, 2864, Cn115LegionState.Build(legionRun), ct);
+			await Broadcast(party, 1, 2355, saved.Response, ct);
 		}
 	}
 
 	private async Task HandleModernRole(GameConnectionState c, SpecialDungeonOwner actor, Cn115PartyDirectory.Snapshot party, LegionCommandCn115.RoleRequest request, string key, byte[] identity, CancellationToken ct)
 	{
 		string runId = party.RunId;
-		if (runId == null || party.Members.Length != 1 || party.Leader != actor.Character || party.Options.Mode != 38 || request.Content != 107)
+		if (runId == null || party.Options.Mode != 38 || request.Content != 107)
 		{
-			throw new InvalidDataException("Invalid solo Apocalypse role owner");
+			throw new InvalidDataException("Invalid Apocalypse role owner");
 		}
 		LegionRun legionRun = RequiredRun(actor, runId, c.ConnectionId);
 		if ((object)legionRun.Apocalypse == null)
@@ -239,10 +260,19 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 				LegionBattle legion = questAdventure.Legion;
 				if (legion != null && !(legion.RunId != runId) && legion.Attempt == legionRun.Attempt && OwnedBattle(c, questAdventure).Phase == 0)
 				{
-					if (legionRun.Apocalypse.Role != 0)
+					if (legionRun.ApocalypseMemberRole(actor.Character) != 0)
 					{
 						await SendMember(c, 1, 2356, LegionCommandCn115.Failure(1), ct);
 						return;
+					}
+					if (request.Role is 1u or 2u)
+					{
+						int cap = catalog.Definitions[legionRun.Content].LateRules!.ApocalypseRoleCapacity(legionRun.Members.Count, request.Role);
+						if (cap > 0 && legionRun.ApocalypseMemberRoles().Count((uint r) => r == request.Role) >= cap)
+						{
+							await SendMember(c, 1, 2356, LegionCommandCn115.Failure(1), ct);
+							return;
+						}
 					}
 					goto IL_01f3;
 				}
@@ -255,12 +285,19 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 		{
 			if (!next.SelectApocalypseRole(actor.Character, request.Role))
 			{
-				throw new InvalidDataException("Apocalypse solo role is unavailable");
+				throw new InvalidDataException("Apocalypse role is unavailable");
 			}
 			return new LegionRunStore.Transition(LegionCommandCn115.RoleResponse(), Array.Empty<SpecialDungeonEconomy>());
 		}) ?? throw new InvalidDataException("Apocalypse role ownership conflict");
 		legionRun = RequiredRun(actor, runId, c.ConnectionId);
-		await SendMember(c, 0, 2864, Cn115LegionState.Build(legionRun), ct);
+		if (saved.Replayed)
+		{
+			await SendMember(c, 0, 2864, Cn115LegionState.Build(legionRun), ct);
+		}
+		else
+		{
+			await Broadcast(party, 0, 2864, Cn115LegionState.Build(legionRun), ct);
+		}
 		await SendMember(c, 1, 2356, saved.Response, ct);
 	}
 
@@ -302,7 +339,8 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 		foreach (Cn115PartyDirectory.Member member in members)
 		{
 			GameConnectionState c = member.Connection;
-			if (c != null && run.Owns(member.Account, member.Character, c.ConnectionId) && View(run, c).GateBoard != board)
+			if (c != null && run.Owns(member.Account, member.Character, c.ConnectionId) && c.QuestAdventure is { Loaded: true, Legion: { } scene }
+			    && scene.RunId == runId && scene.Attempt == run.Attempt && View(run, c).GateBoard != board)
 			{
 				try
 				{
@@ -310,6 +348,9 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 					View(run, c).GateBoard = board;
 				}
 				catch (IOException)
+				{
+				}
+				catch (OperationCanceledException ex) when (Cn110LegionPhaseProjectionR81.IsDisconnectedRecipient(ex, c, ct))
 				{
 				}
 			}
@@ -344,13 +385,6 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 			}
 			run = runs.Find(owner, id, now);
 		}
-		Cn115PartyDirectory.Member member = party.Members.Single();
-		GameConnectionState c = member.Connection;
-		if (c == null || c.Disconnected.IsCancellationRequested || !run.Owns(member.Account, member.Character, c.ConnectionId))
-		{
-			Schedule(party, run);
-			return;
-		}
 		LegionRun.ApocalypseProgress apocalypse = run.Apocalypse;
 		if ((object)apocalypse != null && apocalypse.GateCamp)
 		{
@@ -359,72 +393,133 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 		}
 		if (run.State == LegionRun.RunState.PhaseComplete)
 		{
-			QuestAdventureState questAdventure = c.QuestAdventure;
-			if (questAdventure != null && questAdventure.Loaded)
+			Schedule(party, run);
+			Cn115PartyDirectory.Member[] members = party.Members;
+			foreach (Cn115PartyDirectory.Member member in members)
 			{
-				LegionBattle legion = questAdventure.Legion;
-				if (legion != null && !(legion.RunId != id) && legion.Attempt == run.Attempt)
+				GameConnectionState? c = member.Connection;
+				if (c == null || c.Disconnected.IsCancellationRequested || !run.Owns(member.Account, member.Character, c.ConnectionId))
 				{
-					questAdventure.Settled = true;
-					try
+					continue;
+				}
+				QuestAdventureState? questAdventure = c.QuestAdventure;
+				if (questAdventure == null || !questAdventure.Loaded)
+				{
+					continue;
+				}
+				LegionBattle? legion = questAdventure.Legion;
+				if (legion == null || legion.RunId != id || legion.Attempt != run.Attempt)
+				{
+					continue;
+				}
+				questAdventure.Settled = true;
+				Presentation apocView = View(run, c);
+				if (!apocView.Life)
+				{
+					bool lifeDelivered = true;
+					foreach (LegionBattle.Participant item in legion.Members.Where((LegionBattle.Participant m) => m.State.Room == questAdventure.Room && m.State.Layer == questAdventure.Layer))
 					{
-						if (!View(run, c).PhaseState)
-						{
-							await Send(c, 0, 2864, Cn115LegionState.PhaseClear(run), ct);
-							View(run, c).PhaseState = true;
-						}
-					}
-					catch (IOException)
-					{
-						Schedule(party, run);
-						return;
-					}
-					if (run.ApocalypseAwaitingGate)
-					{
-						if (!View(run, c).NextPhaseState)
+						LegionRun.Life? deadLife = run.MemberLife(item.Character);
+						if ((object)deadLife != null && deadLife.Dead)
 						{
 							try
 							{
-								await Send(c, 0, 2864, Cn115LegionState.Build(run), ct);
-								View(run, c).NextPhaseState = true;
+								await SendBattleState(c, 32, CharacterLifeCn115.State(checked((ushort)item.Character), alive: true, deadLife.X, deadLife.Y), ct);
 							}
 							catch (IOException)
 							{
+								lifeDelivered = false;
+							}
+							catch (OperationCanceledException ex) when (Cn110LegionPhaseProjectionR81.IsDisconnectedRecipient(ex, c, ct))
+							{
+								lifeDelivered = false;
 							}
 						}
-						Schedule(party, run);
-						return;
 					}
-					string text2 = $"apocalypse-next:{run.Phase}:{run.Attempt}";
-					if ((object)runs.Execute(owner, id, text2, Encoding.UTF8.GetBytes(text2), now, (LegionRun next) =>
+					DungeonCharacterLife? currentLife = questAdventure.Life;
+					if ((object)currentLife != null && currentLife.Dead)
 					{
-						if (!next.AdvanceApocalypseIntermediate(next.Leader))
-						{
-							throw new InvalidDataException("Apocalypse CTP continuation changed");
-						}
-						return new LegionRunStore.Transition(new byte[1] { 1 }, Array.Empty<SpecialDungeonEconomy>());
-					}) == null)
-					{
-						return;
+						questAdventure.Life = currentLife with { Dead = false };
 					}
-					run = runs.Find(owner, id, now);
-					goto IL_0548;
+					apocView.Life = lifeDelivered;
+				}
+				if (!apocView.PhaseState)
+				{
+					try
+					{
+						await Send(c, 0, 2864, Cn115LegionState.PhaseClear(run), ct);
+						apocView.PhaseState = true;
+					}
+					catch (IOException)
+					{
+					}
+					catch (OperationCanceledException ex) when (Cn110LegionPhaseProjectionR81.IsDisconnectedRecipient(ex, c, ct))
+					{
+					}
+				}
+				if (run.ApocalypseAwaitingGate && apocView.PhaseState && !apocView.NextPhaseState)
+				{
+					try
+					{
+						await Send(c, 0, 2864, Cn115LegionState.Build(run), ct);
+						apocView.NextPhaseState = true;
+					}
+					catch (IOException)
+					{
+					}
+					catch (OperationCanceledException ex) when (Cn110LegionPhaseProjectionR81.IsDisconnectedRecipient(ex, c, ct))
+					{
+					}
 				}
 			}
-			Schedule(party, run);
-			return;
-		}
-		goto IL_0548;
-		IL_0548:
-		if (run.Phase > 0 && run.State == LegionRun.RunState.Ready && !View(run, c).NextPhaseState)
-		{
-			try
+			if (run.ApocalypseAwaitingGate)
 			{
-				await Send(c, 0, 2864, Cn115LegionState.Build(run), ct);
-				View(run, c).NextPhaseState = true;
+				Schedule(party, run);
+				return;
 			}
-			catch (IOException)
+			if (run.ActiveMembers.Any((LegionRun.Member m) =>
 			{
+				GameConnectionState? conn = party.Members.SingleOrDefault((Cn115PartyDirectory.Member p) => p.Character == m.Character)?.Connection;
+				return conn == null || conn.Disconnected.IsCancellationRequested || !run.Owns(m.Account, m.Character, conn.ConnectionId) || !View(run, conn).PhaseState;
+			}))
+			{
+				return;
+			}
+			string text2 = $"apocalypse-next:{run.Phase}:{run.Attempt}";
+			if ((object)runs.Execute(owner, id, text2, Encoding.UTF8.GetBytes(text2), now, (LegionRun next) =>
+			{
+				if (!next.AdvanceApocalypseIntermediate(next.Leader))
+				{
+					throw new InvalidDataException("Apocalypse CTP continuation changed");
+				}
+				return new LegionRunStore.Transition(new byte[1] { 1 }, Array.Empty<SpecialDungeonEconomy>());
+			}) == null)
+			{
+				return;
+			}
+			run = runs.Find(owner, id, now);
+			log.Write(ProtocolLogLevel.Info, "LEGION", $"Apocalypse advanced intermediate phase={run.Phase} attempt={run.Attempt} state={run.State} party={party.Id}", 0L);
+		}
+		if (run.Phase > 0 && run.State == LegionRun.RunState.Ready)
+		{
+			Cn115PartyDirectory.Member[] members = party.Members;
+			foreach (Cn115PartyDirectory.Member member in members)
+			{
+				GameConnectionState? c = member.Connection;
+				if (c != null && !c.Disconnected.IsCancellationRequested && run.Owns(member.Account, member.Character, c.ConnectionId) && !View(run, c).NextPhaseState)
+				{
+					try
+					{
+						await Send(c, 0, 2864, Cn115LegionState.Build(run), ct);
+						View(run, c).NextPhaseState = true;
+					}
+					catch (IOException)
+					{
+					}
+					catch (OperationCanceledException ex) when (Cn110LegionPhaseProjectionR81.IsDisconnectedRecipient(ex, c, ct))
+					{
+					}
+				}
 			}
 		}
 		Schedule(party, run);
@@ -432,7 +527,7 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 
 	private void QueueApocalypseCampRecovery(GameConnectionState c, Cn115PartyDirectory.Snapshot party, LegionRun run)
 	{
-		bool flag = (object)run.Apocalypse == null || party.Members.Length != 1 || c.QuestAdventure != null || battles.ContainsKey(run.Id.ToString("N"));
+		bool flag = (object)run.Apocalypse == null || c.QuestAdventure != null || battles.ContainsKey(run.Id.ToString("N"));
 		if (!flag)
 		{
 			LegionRun.RunState state = run.State;
@@ -444,7 +539,7 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 			return;
 		}
 		PvfLegionCatalog.Area waiting = catalog.Definitions[run.Content].Waiting;
-		if (c.QuestTownId != waiting.Town || c.QuestTownArea != waiting.Index || c.QuestTownX != waiting.X || c.QuestTownY != waiting.Y)
+		if (!Cn110WaitingRoomPolicy.InArea(c, waiting.Town, waiting.Index))
 		{
 			apocalypseCampReturns[(run.Id.ToString("N"), c.Session.SelectedCharacterId.Value)] = party.Members.Single((Cn115PartyDirectory.Member m) => m.Connection == c);
 		}
@@ -505,7 +600,7 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 				LegionRun run = RequiredRun(actor, runId, c.ConnectionId);
 				DateTimeOffset utcNow = Clock.GetUtcNow();
 				LegionRun.ApocalypseProgress apocalypse = run.Apocalypse;
-				if ((object)apocalypse != null && apocalypse.Choice > 2)
+				if ((object)apocalypse != null && apocalypse.Choice is not (<= 2 or 4))
 				{
 					throw new InvalidDataException("Apocalypse entry requires its selected CTP operation");
 				}
@@ -532,21 +627,37 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 				}
 				else if (run.ApocalypseAwaitingGate && run.Apocalypse.GateCamp)
 				{
-					if (c.QuestAdventure != null)
-					{
-						throw new InvalidDataException("Apocalypse gate recovery requires camp");
-					}
+					ValidateParty(party, catalog.Definitions[run.Content]);
 					SpecialDungeonCommitResult saved = runs.Execute(actor, runId, key, identity, utcNow, (LegionRun next) =>
 					{
-						if (!next.ApocalypseGateCamp(actor.Character, camp: false))
+						if (!next.ApocalypseGateCamp(actor.Character, camp: false, now: utcNow))
 						{
 							throw new InvalidDataException("Apocalypse gate camp changed");
 						}
 						return new LegionRunStore.Transition(LegionCommandCn115.StageResponse(2045, 0, 107, next.Phase, 0), Array.Empty<SpecialDungeonEconomy>());
 					}) ?? throw new InvalidDataException("Apocalypse gate camp owner changed");
 					run = RequiredRun(actor, runId, c.ConnectionId);
-					await RestoreBattleAsync(c, party, run, ct);
-					await SendMember(c, 1, 2045, saved.Response, ct);
+					foreach (Cn115PartyDirectory.Member member in party.Members)
+					{
+						GameConnectionState? mc = member.Connection;
+						if (mc == null || mc.Disconnected.IsCancellationRequested || !run.Owns(member.Account, member.Character, mc.ConnectionId))
+						{
+							continue;
+						}
+						try
+						{
+							await RestoreBattleAsync(mc, party, run, ct, previousFirstBossClock: true);
+						}
+						catch (IOException ex)
+						{
+							log.Write(ProtocolLogLevel.Warn, "LEGION", "Apocalypse gate camp restore send failed: " + ex.Message, mc.ConnectionId);
+						}
+						catch (OperationCanceledException ex) when (Cn110PartySceneProjectionR79.IsDisconnectedRecipient(ex, mc, ct))
+						{
+							log.Write(ProtocolLogLevel.Warn, "LEGION", "Apocalypse gate camp restore send failed: " + ex.Message, mc.ConnectionId);
+						}
+					}
+					await Broadcast(party, 1, 2045, saved.Response, ct);
 					Schedule(party, run);
 				}
 				else
@@ -561,6 +672,7 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 				return;
 			}
 		}
+		log.Write(ProtocolLogLevel.Warn, "LEGION", $"C2045 rejected pre-check: party={party.Id} runId={party.RunId ?? "<null>"} leader={party.Leader} caller={actor.Character} mode={party.Options.Mode} reqContent={request.First} reqPhase={request.Second}", c.ConnectionId);
 		throw new InvalidDataException("Legion entry requires its owned leader and battle engine");
 	}
 
@@ -577,9 +689,9 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 				throw new InvalidDataException("Apocalypse gate is not earned");
 			}
 		}
-		PvfLegionStageProfile pvfLegionStageProfile = battleStage(run.Stage);
+		PvfLegionStageProfile pvfLegionStageProfile = Cn110ApocalypseScene.Select(battleStage(run.Stage), run);
 		deathMilliseconds(run.Stage);
-		LegionBattle battle = adventure.PrepareLegion(party, pvfLegionStageProfile, text, checked(run.Attempt + 1));
+		LegionBattle battle = adventure.PrepareLegion(party, pvfLegionStageProfile, text, checked(run.Attempt + 1), run.ApocalypseHpMultiplier);
 		bool flag;
 		switch (run.Content)
 		{
@@ -634,6 +746,7 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 			{
 				throw new InvalidDataException("Legion entry changed");
 			}
+			next.BeginBattleR208(battle); // R208 atomically admits exact remapped scene
 			return new LegionRunStore.Transition(response, Array.Empty<SpecialDungeonEconomy>());
 		}) ?? throw new InvalidDataException("Legion entry conflict");
 		if (committed.Replayed)
@@ -644,6 +757,7 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 		Cn115QuestAdventure.BindLegion(battle);
 		run = RequiredRun(actor, text, c.ConnectionId);
 		Schedule(party, run);
+		log.Write(ProtocolLogLevel.Info, "LEGION", $"Entered stage content={run.Content} phase={run.Phase} attempt={run.Attempt} dungeon={run.Stage.Dungeon} hpMult={battle.HpMultiplier} members=[{string.Join(",", battle.Members.Select(m => $"{m.Character}:seat{m.Seat}:preserve={m.PreservePreviousScene}"))}]", c.ConnectionId);
 		if (apocalypseGate.HasValue)
 		{
 			await Broadcast(party, 0, 2864, Cn115LegionState.Build(run), ct);
@@ -657,6 +771,10 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 				await SendBattleEntryAsync(member, run, ct);
 			}
 			catch (IOException ex)
+			{
+				log.Write(ProtocolLogLevel.Warn, "LEGION", "Paid battle entry send failed: " + ex.Message, member.Connection.ConnectionId);
+			}
+			catch (OperationCanceledException ex) when (Cn110PartySceneProjectionR79.IsDisconnectedRecipient(ex, member.Connection, ct))
 			{
 				log.Write(ProtocolLogLevel.Warn, "LEGION", "Paid battle entry send failed: " + ex.Message, member.Connection.ConnectionId);
 			}
@@ -687,7 +805,7 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 		}
 		if (!member.EntrySent)
 		{
-			await adventure.EnterLegionAsync(member, ct, () => Send(member.Connection, 0, Cn115LegionState.Notification(run), Cn115LegionState.SceneEntry(run), ct));
+			await adventure.EnterLegionAsync(member, ct, () => Send(member.Connection, 0, Cn115LegionState.Notification(run), Cn115LegionState.SceneEntry(run, previousFirstBossClock: true), ct));
 		}
 		byte[] deferredEntryResponse = member.DeferredEntryResponse;
 		if (deferredEntryResponse != null)
@@ -762,10 +880,12 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 			}
 			goto IL_05e6;
 			IL_05e6:
+			log.Write(ProtocolLogLevel.Info, "LEGION", $"Crossed C2062 content={run.Content} phase={run.Phase} dungeon={request.Dungeon} state={run.State}", c.ConnectionId);
 			await SendMember(c, 1, 2062, BakalBattleCn115.CrossingAccepted(), ct);
 		}
 		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? true : false)
 		{
+			log.Write(ProtocolLogLevel.Warn, "LEGION", $"C2062 rejected: {ex.Message} content={run.Content} phase={run.Phase} state={run.State} expectedDungeon={run.Stage.Dungeon}", c.ConnectionId);
 			await SendMember(c, 1, 2062, LegionCommandCn115.Failure(FailureCode), ct);
 		}
 	}
@@ -798,6 +918,11 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 						}
 						else
 						{
+							if (state == LegionRun.RunState.Defeated && Clock.GetUtcNow() >= run.ClearReadyAt)
+							{
+								await CompleteStage(party, run, ct);
+								run = runs.Find(actor, runId, Clock.GetUtcNow()) ?? run;
+							}
 							await ReturnResult(c, party, run, frame, ct);
 						}
 					}
@@ -845,7 +970,21 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 				{
 					return false;
 				}
-				if (frame.Length != 13 || run.Leader != actor.Character || run.State != LegionRun.RunState.Fighting)
+				if (frame.Length != 13)
+				{
+					return true;
+				}
+				if (run.State == LegionRun.RunState.Defeated && Clock.GetUtcNow() >= run.ClearReadyAt)
+				{
+					await CompleteStage(party, run, ct);
+					run = runs.Find(actor, runId, Clock.GetUtcNow()) ?? run;
+				}
+				if (run.State == LegionRun.RunState.Result)
+				{
+					await ReturnResultCoreAsync(c, party, run, sendC72Ack: false, c72State: 1, c72Option: 2, acknowledgeC42Exit: true, ct);
+					return true;
+				}
+				if (run.Leader != actor.Character || run.State != LegionRun.RunState.Fighting)
 				{
 					return true;
 				}
@@ -949,6 +1088,7 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 			}
 		}
 		state.Dead.Add(actorId);
+		PersistBattleSceneR208(c, battle, "death"); // R208 durable ordinary/boss death scene
 		foreach (LegionBattle.Participant p in battle.Members.Where((LegionBattle.Participant participant) => participant.State.Room == state.Room && participant.State.Layer == state.Layer && participant.State.Loaded && participant.Connection.QuestAdventure == participant.State && (first || participant.Connection == c)))
 		{
 			try
@@ -959,11 +1099,16 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 			{
 				log.Write(ProtocolLogLevel.Warn, "LEGION", "Committed monster death send failed: " + ex.Message, p.Connection.ConnectionId);
 			}
+			catch (OperationCanceledException ex) when (Cn110PartySceneProjectionR79.IsDisconnectedRecipient(ex, p.Connection, ct))
+			{
+				log.Write(ProtocolLogLevel.Warn, "LEGION", "Committed monster death send failed: " + ex.Message, p.Connection.ConnectionId);
+			}
 		}
 		if (first & boss)
 		{
 			Cn115PartyDirectory.Snapshot party = parties.Find(c);
 			legionRun = RequiredRun(actor, battle.RunId, c.ConnectionId);
+			log.Write(ProtocolLogLevel.Info, "LEGION", $"Boss defeated content={legionRun.Content} phase={legionRun.Phase} attempt={legionRun.Attempt} boss={monster} killer={actor.Character} state={legionRun.State}", c.ConnectionId);
 			Schedule(party, legionRun);
 		}
 		await RetryBossQuests(RequiredRun(actor, battle.RunId, c.ConnectionId), ct);
@@ -1086,8 +1231,20 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 		{
 			log.Write(ProtocolLogLevel.Warn, "LEGION", $"C{opcode} rejected: {ex.Message}", c.ConnectionId);
 			await Send(c, 1, opcode, LegionCommandCn115.Failure(FailureCode), ct);
+			if (EntryRefusal(ex.Message) is { } notice)
+				await SendMember(c, 0, 488, Cn110RaidWave3.Notice(notice), ct);
 		}
 	}
+
+	internal static string? EntryRefusal(string reason) => reason switch
+	{
+		"An owned member is not eligible in the legion waiting area" =>
+			"军团入场失败：请全员回到对应等候区，检查等级、名望及前置任务。",
+		"Legion weekly entries are exhausted before recruitment" or
+		"Ispins weekly entries are exhausted before recruitment" => "有队员本周的军团入场次数已用完。",
+		"Ispins weekly phase rewards are exhausted before recruitment" => "有队员本周的伊斯大陆阶段奖励次数已用完。",
+		_ => null
+	};
 
 	private void Preflight(Cn115PartyDirectory.Snapshot party, PvfLegionCatalog.Definition rule, PvfLegionRoute.Route route)
 	{
@@ -1126,17 +1283,10 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 			throw new InvalidDataException("Legion preparation requires the dispatch gate");
 		}
 		PvfLegionCatalog.Definition definition = catalog.Definitions[Cn115LegionState.Content(party.Options.Mode)];
-		if (definition.Name == "Apocalypse" && (adventure == null || Awards == null || battleStage == null || deathMilliseconds == null))
+		if (party.Options.NativeByte5 == 4) LegionRun.ValidateLocalMatch(definition);
+		if ((definition.Name == "Apocalypse" || party.Options.NativeByte5 == 4) && (adventure == null || Awards == null || battleStage == null || deathMilliseconds == null))
 		{
 			throw new InvalidDataException("Apocalypse admission requires its complete battle and reward composition");
-		}
-		if (definition.Name == "Apocalypse" && party.Members.Length != 1)
-		{
-			throw new InvalidDataException("Apocalypse preparation currently requires its owned solo role");
-		}
-		if (definition.Name == "Venus Legion" && party.Members.Length != 1)
-		{
-			throw new InvalidDataException("Venus party member-kind projection needs CN evidence");
 		}
 		ValidateParty(party, definition);
 		DateTimeOffset utcNow = Clock.GetUtcNow();
@@ -1193,14 +1343,79 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 			throw new InvalidDataException("Legion admission requires its declared cost implementation");
 		}
 		byte[] array = LegionCommandCn115.StartResponse(0);
-		if ((object)runs.Start(actor, run, Period(definition.Name, utcNow), key, identity, array, admission) == null)
+		string period = Period(definition.Name, utcNow);
+		SpecialDungeonCommitAttempt attempt = runs.StartDetailed(actor, run, period, key, identity, array, admission);
+		if ((object)attempt.Result == null)
 		{
-			throw new InvalidDataException("Legion admission was exhausted or changed");
+			SpecialDungeonOrphanReleasePlan? plan = null;
+			string? raidBlockingNotice = null;
+			if (attempt.FailureReason is SpecialDungeonRejectReason.OccupiedBySpecialDungeon or SpecialDungeonRejectReason.OccupiedByAdventure &&
+				attempt.BlockingLocks is { Count: > 0 } blocking)
+			{
+				plan = Cn115QuestAdventure.BuildOrphanReleasePlan(
+					blocking,
+					utcNow,
+					(block, ts) => EvaluateReclaimableLegionLock(block, ts) ?? Raids?.EvaluateReclaimableRaidLock(block, ts),
+					(block, ts) => adventure?.EvaluateReclaimableAdventureLock(block, ts));
+				if (plan == null)
+				{
+					raidBlockingNotice = Raids?.DescribeBlockingRaidLockNoticeR1797(blocking);
+				}
+			}
+			if (plan == null)
+			{
+				await RejectLegionAdmission(c, attempt, raidBlockingNotice, ct);
+				return;
+			}
+			SpecialDungeonCommitAttempt retry = runs.StartDetailed(actor, run, period, key, identity, array, admission, plan);
+			if ((object)retry.Result == null)
+			{
+				string? retryNotice = retry.BlockingLocks is { Count: > 0 } retryBlocking
+					? Raids?.DescribeBlockingRaidLockNoticeR1797(retryBlocking)
+					: null;
+				await RejectLegionAdmission(c, retry, retryNotice, ct);
+				return;
+			}
+			CleanupReclaimedRuntimeLocks(plan);
+			log.Write(ProtocolLogLevel.Warn, "LEGION", $"Atomically reclaimed {plan.SpecialDungeons.Count + plan.Adventures.Count} expired lock(s) before starting legion={definition.Name}", c.ConnectionId);
 		}
 		party = parties.BindRun(c, run.Id.ToString("N"));
 		Schedule(party, run);
+		log.Write(ProtocolLogLevel.Info, "LEGION", $"Started content={definition.Name} party={party.Id} run={run.Id:N} members=[{string.Join(",", party.Members.Select(m => $"{m.Character}:seat{m.Seat}"))}]", c.ConnectionId);
 		await SendMember(c, 1, 2043, array, ct);
 		await Broadcast(party, 0, Cn115LegionState.Notification(run), Cn115LegionState.Build(run), ct);
+	}
+
+	private async Task RejectLegionAdmission(GameConnectionState c, SpecialDungeonCommitAttempt attempt, string? notice, CancellationToken ct)
+	{
+		if (attempt.BlockingLocks is { Count: > 0 } locks)
+		{
+			string summary = string.Join("; ", locks.Select(b =>
+				$"char={b.Owner.Character} sd={b.IsSpecialDungeon} content={(b.IsSpecialDungeon ? b.Content : "adventure")} run={b.RunId} closed={b.Closed} rev={b.Revision}"));
+			log.Write(ProtocolLogLevel.Warn, "LEGION", $"Admission blocked ({attempt.FailureReason}): {summary}", c.ConnectionId);
+			notice ??= DescribeGenericBlockingLock(locks);
+		}
+		notice ??= attempt.FailureReason switch
+		{
+			SpecialDungeonRejectReason.UsageLimitOrCounterConflict => "军团入场失败：请检查全员本周的剩余入场次数。",
+			SpecialDungeonRejectReason.OccupiedByAdventure or SpecialDungeonRejectReason.OccupiedBySpecialDungeon =>
+				"军团入场失败：有队员仍在其他副本中，请先结束原副本。",
+			_ => "军团入场失败：队伍或角色状态已变化，请重新确认后再试。"
+		};
+		await SendMember(c, 0, 488, Cn110RaidWave3.Notice(notice), ct);
+		throw new InvalidDataException($"Legion admission was exhausted or changed: {attempt.FailureReason}");
+	}
+
+	private static string DescribeGenericBlockingLock(IReadOnlyList<SpecialDungeonLockOccupancy> locks)
+	{
+		SpecialDungeonLockOccupancy first = locks[0];
+		if (!first.IsSpecialDungeon)
+		{
+			string advKind = QuestAdventureState.IsTunerR167(first.Payload) ? "深渊/调律副本" : "普通/剧情副本";
+			return $"军团入场失败：角色 #{first.Owner.Character} 仍有未结束的副本占用（{advKind}）。如需立即放弃旧进度并解锁，请在聊天框输入 #unlock。";
+		}
+		string kind = string.IsNullOrWhiteSpace(first.Content) ? "特殊副本" : first.Content;
+		return $"军团入场失败：角色 #{first.Owner.Character} 仍有未结束的副本占用（{kind}），请先结束原副本。";
 	}
 
 	private void ValidateParty(Cn115PartyDirectory.Snapshot party, PvfLegionCatalog.Definition rule, bool continuation = false)
@@ -1409,6 +1624,28 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 			return;
 		}
 		await RetryBattleEntryAsync(run, ct);
+		if (run.LocalMatch && run.Phase == 0 && run.Attempt == 0 && run.State is LegionRun.RunState.Waiting or LegionRun.RunState.Selecting or LegionRun.RunState.Ready)
+		{
+			Schedule(party, run);
+			var owner = party.Members.SingleOrDefault(m => m.Character == actor.Character)?.Connection;
+			if (owner == null || owner.Disconnected.IsCancellationRequested || owner.Session.State != SessionState.CharacterSelected || !run.Owns(actor.Account, actor.Character, owner.ConnectionId)) return;
+			ValidateParty(party, catalog.Definitions[run.Content]);
+			if (run.State != LegionRun.RunState.Ready)
+			{
+				const string select = "local-match:select";
+				if (runs.Execute(actor, id, select, Encoding.UTF8.GetBytes(select), now, next =>
+				{
+					if (!next.SelectLocalMatch()) throw new InvalidDataException("Local match operation changed");
+					return new LegionRunStore.Transition(Cn115LegionState.Build(next), Array.Empty<SpecialDungeonEconomy>());
+				}) == null) throw new InvalidDataException("Local match owner changed");
+				run = RequiredRun(actor, id, owner.ConnectionId);
+			}
+			if (PublishParty != null) await PublishParty(party, ct);
+			await Broadcast(party, 0, Cn115LegionState.Notification(run), Cn115LegionState.Build(run), ct);
+			const string enter = "local-match:initial-enter";
+			await EnterStage(owner, actor, party, run, enter, Encoding.UTF8.GetBytes(enter), acknowledge: false, ct);
+			return;
+		}
 		await RefreshApocalypseGateBoard(party, run, ct);
 		bool flag = (object)run.Apocalypse != null;
 		LegionRun.RunState state;
@@ -1428,13 +1665,7 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 			await CompleteApocalypseIntermediate(party, run, ct);
 			return;
 		}
-		flag = (object)run.Venus != null && !run.IsTerminalStage;
-		if (flag)
-		{
-			state = run.State;
-			bool flag2 = ((state == LegionRun.RunState.Defeated || state == LegionRun.RunState.PhaseComplete) ? true : false);
-			flag = flag2;
-		}
+		flag = (object)run.Venus != null && ((!run.IsTerminalStage && (run.State == LegionRun.RunState.Defeated || run.State == LegionRun.RunState.PhaseComplete)) || (run.Phase > 0 && run.State == LegionRun.RunState.Ready && run.Venus.PreviousPhase == run.Phase - 1 && run.Venus.PreviousAttempt == run.Attempt));
 		if (flag)
 		{
 			await CompleteVenusIntermediate(party, run, ct);
@@ -1516,7 +1747,7 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 			dateTimeOffset = run.ReadyAt;
 			break;
 		case LegionRun.RunState.Ready:
-			if (((object)run.Apocalypse != null || (run.Content == "ForestOfAwakeningHard" && catalog.Definitions[run.Content].RewardOnlyLastPhase)) && run.Phase > 0 && party.Members.Any((Cn115PartyDirectory.Member m) =>
+			if (((object)run.Apocalypse != null || ((object)run.Venus != null && run.Venus.PreviousPhase == run.Phase - 1 && run.Venus.PreviousAttempt == run.Attempt) || (run.Content == "ForestOfAwakeningHard" && catalog.Definitions[run.Content].RewardOnlyLastPhase)) && run.Phase > 0 && party.Members.Any((Cn115PartyDirectory.Member m) =>
 			{
 				GameConnectionState connection = m.Connection;
 				return connection != null && !connection.Disconnected.IsCancellationRequested && connection.Session.State == SessionState.CharacterSelected && connection.Session.AccountId == m.Account && connection.Session.SelectedCharacterId == m.Character && run.Owns(m.Account, m.Character, connection.ConnectionId) && !View(run, connection).NextPhaseState;
@@ -1540,6 +1771,8 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 			dateTimeOffset = run.SelectionDeadline;
 			break;
 		}
+		if (run.LocalMatch && run.Phase == 0 && run.Attempt == 0 && run.State is LegionRun.RunState.Waiting or LegionRun.RunState.Ready or LegionRun.RunState.Selecting)
+			dateTimeOffset = Clock.GetUtcNow().AddSeconds(1);
 		DateTimeOffset? dateTimeOffset2 = dateTimeOffset;
 		string id = run.Id.ToString("N");
 		dateTimeOffset = run.DisconnectDeadline;
@@ -1581,45 +1814,63 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 	private async Task Tick()
 	{
 		using PeriodicTimer timer = new PeriodicTimer(TimeSpan.FromMilliseconds(100L), Clock);
-		_ = 4;
 		try
 		{
 			while (await timer.WaitForNextTickAsync(stopping.Token))
 			{
-				await OperationGate.WaitAsync(stopping.Token);
 				try
 				{
-					await RetryRecruitmentReturns(stopping.Token);
-					await RetryDepartures(stopping.Token);
-					string[] array = (from t in timers
-						where t.Value <= Clock.GetUtcNow()
-						select t.Key).ToArray();
-					foreach (string id in array)
+					await OperationGate!.WaitAsync(stopping.Token);
+					try
 					{
-						Cn115PartyDirectory.Snapshot snapshot = parties.FindRun(id);
-						if ((object)snapshot == null)
+						await RetryRecruitmentReturns(stopping.Token);
+						await RetryDepartures(stopping.Token);
+						string[] array = (from t in timers
+							where t.Value <= Clock.GetUtcNow()
+							select t.Key).ToArray();
+						foreach (string id in array)
 						{
-							timers.Remove(id);
-							continue;
-						}
-						try
-						{
-							await AdvanceParty(snapshot, stopping.Token);
-						}
-						catch (Exception ex) when (!(ex is OperationCanceledException))
-						{
-							log.Write(ProtocolLogLevel.Warn, "LEGION", "Preparation timer " + id + ": " + ex.Message, 0L);
+							Cn115PartyDirectory.Snapshot? snapshot = parties.FindRun(id);
+							if ((object?)snapshot == null)
+							{
+								timers.Remove(id);
+								continue;
+							}
+							try
+							{
+								await AdvanceParty(snapshot, stopping.Token);
+							}
+							catch (Exception ex) when (!(ex is OperationCanceledException) || !stopping.IsCancellationRequested)
+							{
+								log.Write(ProtocolLogLevel.Warn, "LEGION", "Preparation timer " + id + ": " + ex.Message, 0L);
+							}
 						}
 					}
+					finally
+					{
+						OperationGate.Release();
+					}
 				}
-				finally
+				catch (OperationCanceledException) when (stopping.IsCancellationRequested)
 				{
-					OperationGate.Release();
+					break;
+				}
+				catch (Exception ex)
+				{
+					log.Write(ProtocolLogLevel.Warn, "LEGION", "Preparation timer tick failed: " + ex.Message, 0L);
 				}
 			}
 		}
 		catch (OperationCanceledException) when (stopping.IsCancellationRequested)
 		{
+		}
+		catch (Exception ex)
+		{
+			log.Write(ProtocolLogLevel.Warn, "LEGION", "Preparation timer loop stopped unexpectedly: " + ex.Message, 0L);
+		}
+		finally
+		{
+			timerLoop = null;
 		}
 	}
 
@@ -1649,10 +1900,15 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 
 	public async ValueTask DisposeAsync()
 	{
-		await stopping.CancelAsync();
-		if (timerLoop != null)
+		if (Interlocked.Exchange(ref disposed, 1) != 0)
 		{
-			await timerLoop;
+			return;
+		}
+		await stopping.CancelAsync();
+		Task? loop = timerLoop;
+		if (loop != null)
+		{
+			await loop;
 		}
 		timers.Clear();
 		townReturns.Clear();
@@ -1661,12 +1917,15 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 		departures.Clear();
 		battles.Clear();
 		presentations.Clear();
-		potionViews.Clear();
+		lock (potionViews) { potionViews.Clear(); }
 		stopping.Dispose();
 	}
 
 	private static Task Send(GameConnectionState c, byte category, ushort opcode, byte[] body, CancellationToken ct)
 	{
+		// System notices are not legion commands; use the common notice framing.
+		if (category == 0 && opcode == 488)
+			return Cn115RaidRecruitment.Send(c, category, opcode, body, ct);
 		bool flag;
 		switch (opcode)
 		{
@@ -1705,7 +1964,7 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 				}
 				else
 				{
-					bool flag2 = ((opcode == 2059 || opcode == 2062) ? true : false);
+					bool flag2 = opcode is 2059 or 2062 or 488;
 					num3 = (flag2 ? 16 : LegionCommandCn115.BlockSize(opcode));
 				}
 				num2 = num3;
@@ -1779,7 +2038,22 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 				throw new InvalidDataException("Selection departure was not persisted");
 			}
 			LegionRun legionRun2 = runs.Find(actor, runId, now);
+			HashSet<long> expiredCharacters = (from m in legionRun2.Members
+				where m.Expired
+				select m.Character).ToHashSet();
 			Cn115PartyDirectory.Snapshot snapshot2 = parties.PruneRun(runId, legionRun2.Leader, legionRun2.ActiveMembers.Select((LegionRun.Member m) => m.Character).ToHashSet());
+			if (battles.TryGetValue(runId, out LegionBattle activeBattle))
+			{
+				LegionBattle.Participant[] departedParticipants = activeBattle.Members.Where((LegionBattle.Participant m) => expiredCharacters.Contains(m.Character)).ToArray();
+				foreach (LegionBattle.Participant participant in departedParticipants)
+				{
+					if (participant.Connection.QuestAdventure == participant.State)
+					{
+						participant.Connection.QuestAdventure = null;
+					}
+					activeBattle.Roster.Remove(participant);
+				}
+			}
 			ReleaseRuntime(snapshot2, legionRun2);
 			Schedule(snapshot2, legionRun2);
 			if (snapshot2.Members.Length != 0 && PublishParty != null)
@@ -1806,7 +2080,7 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 			return true;
 		}
 		Cn115PartyDirectory.Snapshot party = parties.Find(c);
-		if ((object)party != null && !party.Closing && party.Server == c.Cn115ServerNo && party.Channel == c.Cn115ChannelNo)
+		if (Cn110WaitingRoomPolicy.OwnsParty(c, party))
 		{
 			return array.Any((PvfLegionCatalog.Definition rule) => rule.Name == Cn115LegionState.Content(party.Options.Mode));
 		}
@@ -2010,7 +2284,7 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 				value.Roster.Remove(participant);
 			}
 		}
-		potionViews.RemoveWhere(((string Run, long Attempt, long Character, long Connection) k) => k.Run == id && expired.Contains(k.Character));
+		lock (potionViews) { potionViews.RemoveWhere(((string Run, long Attempt, long Character, long Connection) k) => k.Run == id && expired.Contains(k.Character)); }
 		(string, long, long, long)[] array2 = presentations.Keys.Where(((string Run, long Attempt, long Character, long Connection) k) => k.Run == id && expired.Contains(k.Character)).ToArray();
 		foreach ((string, long, long, long) key in array2)
 		{
@@ -2032,6 +2306,7 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 		string text = Cn115LegionState.Content(request.Mode);
 		if (text != null && SupportedMode(request.Mode) && (request.Action != 1 || parties.Find(c)?.RunId == null))
 		{
+			if (request.NativeByte5 == 4) LegionRun.ValidateLocalMatch(catalog.Definitions[text]);
 			ValidateWeeklyEntryEligibility(c, text);
 			if (text == "Ispins")
 			{
@@ -2115,13 +2390,18 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 			string week = Period(name, now);
 			ushort usedEntries = (ushort)((!runs.Access.IgnoreWeeklyEntryLimits) ? checked((ushort)Math.Min(rule.WeeklyEntries, counters.Usage(account, character, "legion:" + name, week, "entry", -1))) : 0);
 			ushort[] stageRewards = (from stage in Enumerable.Range(0, rule.Stages.Length)
-				select (ushort)((!runs.Access.IgnoreRewardLimits) ? checked((ushort)Math.Min(rule.PhaseRewardCount, Math.Max(counters.Usage(account, character, "legion:" + name, week, "reward", stage), (name == "Apocalypse") ? apocalypseClears[stage] : 0))) : 0)).ToArray();
+				select (ushort)((!runs.Access.IgnoreRewardLimits) ? checked((ushort)Math.Min(rule.PhaseRewardCount, Math.Max(counters.Usage(account, character, "legion:" + name, week, "reward", stage), (name == "Apocalypse") ? Math.Max(0, apocalypseClears[stage] - counters.Usage(account, character, "legion:Apocalypse", week, "reward-reset", stage)) : 0))) : 0)).ToArray();
 			int[] order = ((active != null && !active.Closed && active.Content == name) ? active.Capture().Order : Array.Empty<int>());
 			return new LegionEligibilityCn115.Entry(LegionPartyCn115.Find(Cn115LegionState.Mode(name)).CommandContent, usedEntries, stageRewards, order);
 		}).ToArray());
 	}
 
 	private int[] ApocalypseClearCounts(long account, long character, string week)
+	{
+		return CountApocalypseClears(counters, (DateTimeOffset at) => Period("Apocalypse", at), account, character, week);
+	}
+
+	internal static int[] CountApocalypseClears(SqliteSpecialDungeonStore counters, Func<DateTimeOffset, string> periodFor, long account, long character, string week)
 	{
 		int[] array = new int[6];
 		foreach (byte[] item in counters.OwnedPayloads(account, character, "legion:Apocalypse"))
@@ -2150,7 +2430,7 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 							{
 								throw new InvalidDataException("Apocalypse clear lacks its saved phase mark");
 							}
-							if (Period("Apocalypse", DateTimeOffset.FromUnixTimeSeconds(apocalypse.PhaseMarks[num2])) == week)
+							if (periodFor(DateTimeOffset.FromUnixTimeSeconds(apocalypse.PhaseMarks[num2])) == week)
 							{
 								array[clearedStage.Index]++;
 							}
@@ -2203,6 +2483,7 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 						case 12:
 						case 13:
 						case 72:
+						case 507:
 						case 2043:
 						case 2044:
 						case 2046:
@@ -2315,12 +2596,36 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 					continue;
 				}
 				questAdventure.Settled = true;
-				if (!View(run, c).PhaseState)
+				Presentation intermediateView = View(run, c);
+				if (!intermediateView.Life)
+				{
+					foreach (LegionBattle.Participant item in legion.Members.Where((LegionBattle.Participant m) => m.State.Room == questAdventure.Room && m.State.Layer == questAdventure.Layer))
+					{
+						LegionRun.Life deadLife = run.MemberLife(item.Character);
+						if ((object)deadLife != null && deadLife.Dead)
+						{
+							try
+							{
+								await SendBattleState(c, 32, CharacterLifeCn115.State(checked((ushort)item.Character), alive: true, deadLife.X, deadLife.Y), ct);
+							}
+							catch (Exception ex) when (ex is IOException || (ex is OperationCanceledException && !ct.IsCancellationRequested))
+							{
+							}
+						}
+					}
+					DungeonCharacterLife currentLife = questAdventure.Life;
+					if ((object)currentLife != null && currentLife.Dead)
+					{
+						questAdventure.Life = currentLife with { Dead = false };
+					}
+					intermediateView.Life = true;
+				}
+				if (!intermediateView.PhaseState)
 				{
 					try
 					{
 						await Send(c, 0, Cn115LegionState.Notification(run), Cn115LegionState.PhaseClear(run), ct);
-						View(run, c).PhaseState = true;
+						intermediateView.PhaseState = true;
 					}
 					catch (Exception ex) when (ex is IOException || (ex is OperationCanceledException && !ct.IsCancellationRequested))
 					{
@@ -2480,6 +2785,7 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 		{
 			return;
 		}
+		PersistBattleSceneR208(c, battle, "loaded"); // R208 durable per-member room acknowledgement
 		if (state.Clear)
 		{
 			pendingBossQuests.Add((battle.RunId, battle.Attempt, owner.Character, c.ConnectionId));
@@ -2494,7 +2800,9 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 			LegionRun.Life life = run.MemberLife(item.Character);
 			if ((object)life != null)
 			{
-				await SendBattleState(c, 32, CharacterLifeCn115.State(checked((ushort)item.Character), run.State == LegionRun.RunState.Result || !life.Dead, life.X, life.Y), ct);
+				// Death stays in the run for revive accounting, not in the cleared phase's HUD.
+				bool alive = !life.Dead || run.State is LegionRun.RunState.Result or LegionRun.RunState.PhaseComplete;
+				await SendBattleState(c, 32, CharacterLifeCn115.State(checked((ushort)item.Character), alive, life.X, life.Y), ct);
 			}
 		}
 		LegionRun.RunState state2 = run.State;
@@ -2509,7 +2817,9 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 				return;
 			}
 			(string RunId, long Attempt, long Character, long ConnectionId) key = (RunId: battle.RunId, Attempt: battle.Attempt, Character: owner.Character, ConnectionId: c.ConnectionId);
-			if (!potionViews.Contains(key))
+			bool alreadySentPotionView;
+			lock (potionViews) { alreadySentPotionView = potionViews.Contains(key); }
+			if (!alreadySentPotionView)
 			{
 				int? num = PotionMaximum(run, PotionRules);
 				byte[] array = new byte[4];
@@ -2526,7 +2836,7 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 				}
 				BinaryPrimitives.WriteInt32LittleEndian(destination, value);
 				await SendBattleState(c, 1584, array, ct);
-				potionViews.Add(key);
+				lock (potionViews) { potionViews.Add(key); }
 			}
 		}
 	}
@@ -2563,7 +2873,9 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 		recovered = true;
 	}
 
-	public async Task ReconcileAsync(GameConnectionState connection, CancellationToken ct)
+	public Task ReconcileAsync(GameConnectionState connection, CancellationToken ct) => ReconcileAsync(connection, ct, null);
+
+	public async Task ReconcileAsync(GameConnectionState connection, CancellationToken ct, ActiveSpecialDungeonLookup? activeRuns)
 	{
 		pendingBossQuests.RemoveWhere(((string Run, long Attempt, long Character, long Connection) k) => !battles.ContainsKey(k.Run));
 		await RetryRecruitmentReturns(ct);
@@ -2632,7 +2944,7 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 			return;
 		}
 		SpecialDungeonOwner actor = new SpecialDungeonOwner(account, character);
-		SavedSpecialDungeon saved = counters.Find(account, character);
+		var saved = counters.FindActive(account, character, activeRuns);
 		if ((object)saved == null || !SupportedContents.Any((string content) => saved.Content == "legion:" + content))
 		{
 			return;
@@ -2703,7 +3015,7 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 		await AdvanceParty(restored, ct);
 	}
 
-	private async Task<bool> RestoreBattleAsync(GameConnectionState c, Cn115PartyDirectory.Snapshot party, LegionRun run, CancellationToken ct)
+	private async Task<bool> RestoreBattleAsync(GameConnectionState c, Cn115PartyDirectory.Snapshot party, LegionRun run, CancellationToken ct, bool previousFirstBossClock = false)
 	{
 		LegionRun.ApocalypseProgress apocalypse = run.Apocalypse;
 		if ((object)apocalypse != null && apocalypse.GateCamp)
@@ -2741,6 +3053,12 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 		}
 		if (!battles.TryGetValue(text, out LegionBattle value2))
 		{
+			if (TryRestoreBattleR208(run, out value2)) // R208 exact remapped battle
+			{
+				battles.Add(text, value2);
+			}
+			else
+			{
 			if (run.State == LegionRun.RunState.Fighting)
 			{
 				throw new InvalidDataException("Live legion room is missing");
@@ -2751,7 +3069,7 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 			{
 				Leader = member.Character,
 				Members = new Cn115PartyDirectory.Member[1] { member }
-			}, battleStage(run.Stage), text, run.Attempt);
+			}, Cn110ApocalypseScene.Select(battleStage(run.Stage), run), text, run.Attempt, run.ApocalypseHpMultiplier);
 			value2.Roster.Clear();
 			battles.Add(text, value2);
 			int room;
@@ -2778,8 +3096,10 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 					deaths[key] = first.Concat(second).ToHashSet();
 				}
 			}
+			}
 		}
 		LegionBattle.Participant participant = Cn115QuestAdventure.RebindLegion(value2, party.Members.Single((Cn115PartyDirectory.Member m) => m.Connection == c), run);
+		if (run.BattleSnapshotR208 is not null) ApplyRestoredMemberR208(run, participant);
 		checked
 		{
 			if ((object)run.Apocalypse != null)
@@ -2794,7 +3114,7 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 					participant.State.Settled = true;
 				}
 			}
-			await adventure.EnterLegionAsync(participant, ct, () => Send(c, 0, Cn115LegionState.Notification(run), Cn115LegionState.SceneEntry(run), ct));
+			await adventure.EnterLegionAsync(participant, ct, () => Send(c, 0, Cn115LegionState.Notification(run), Cn115LegionState.SceneEntry(run, previousFirstBossClock), ct));
 			return true;
 		}
 	}
@@ -2895,38 +3215,57 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 
 	private async Task PhaseSynchronization(GameConnectionState c, SpecialDungeonOwner actor, LegionRun run, ReadOnlyMemory<byte> frame, CancellationToken ct)
 	{
-		QuestAdventureState scene = default;
-		LegionBattle battle = default;
 		try
 		{
-			int num;
+			QuestAdventureState? scene = null;
+			LegionBattle? battle = null;
 			if (frame.Length == 21)
 			{
 				scene = c.QuestAdventure;
 				if (scene != null && scene.Loaded)
 				{
 					battle = scene.Legion;
-					if (battle != null && !(battle.RunId != run.Id.ToString("N")) && battle.Attempt == run.Attempt)
+					if (battle == null || battle.RunId != run.Id.ToString("N") || battle.Attempt != run.Attempt ||
+						!battle.Members.Any((LegionBattle.Participant m) => m.Connection == c && m.State == scene && m.Character == actor.Character && m.Account == actor.Account))
 					{
-						num = ((!battle.Members.Any((LegionBattle.Participant m) => m.Connection == c && m.State == scene && m.Character == actor.Character && m.Account == actor.Account)) ? 1 : 0);
-						goto IL_014e;
+						battle = null;
 					}
 				}
 			}
-			num = 1;
-			goto IL_014e;
-			IL_01fa:
+			if (scene == null || battle == null ||
+				run.State is not (LegionRun.RunState.Fighting or LegionRun.RunState.Defeated or LegionRun.RunState.PhaseComplete or LegionRun.RunState.Result))
+			{
+				throw new InvalidDataException("Phase synchronization lacks its owned live scene");
+			}
 			LegionBattleCn115.PhaseRequest phaseRequest = LegionBattleCn115.ParsePhaseRequest(Cn115PacketCipher.Transform(c.Cn115KeyMaterial, 2059, frame.Span.Slice(13), encrypt: false));
-			PvfLegionStageProfile.PhaseRecoveryRule phaseRecovery = battle.Rules.PhaseRecovery;
-			if ((object)phaseRecovery != null && (phaseRequest.HpPerMille != phaseRecovery.HpPerMille || phaseRequest.MpPerMille != phaseRecovery.MpPerMille))
+			if (run.State is LegionRun.RunState.Defeated or LegionRun.RunState.PhaseComplete or LegionRun.RunState.Result)
+			{
+				if (phaseRequest.HpPerMille > 1000 || phaseRequest.MpPerMille > 1000)
+				{
+					throw new InvalidDataException("Invalid legion phase recovery rates");
+				}
+				if (!run.Owns(actor.Account, actor.Character, c.ConnectionId) || run.Attempt != battle.Attempt)
+				{
+					throw new InvalidDataException("Phase synchronization ownership changed");
+				}
+				await SendMember(c, 1, 2059, LegionBattleCn115.PhaseAccepted(), ct);
+				return;
+			}
+			PvfLegionStageProfile.PhaseRecoveryRule? phaseRecovery = battle.Rules.PhaseRecovery;
+			if ((object?)phaseRecovery != null && !IsAllowedPhaseRecoveryRate(battle.Rules, run, phaseRecovery, phaseRequest))
 			{
 				throw new InvalidDataException("Legion callback differs from its owned ACT rates");
 			}
-			PvfLegionStageProfile.PhaseRecoveryRule phaseRecovery2 = battle.Rules.PhaseRecovery;
-			if ((object)phaseRecovery2 != null && phaseRecovery2.MaximumTagCount == 1)
+			if ((object?)phaseRecovery != null && phaseRecovery.MaximumTagCount == 1)
 			{
 				await RecoverOwnedPhase(c, actor, run, scene, battle, phaseRequest, ct);
 				return;
+			}
+			DungeonCharacterLife? sceneLife = scene.Life;
+			LegionRun.Life? runLife = run.MemberLife(actor.Character);
+			if (((object?)sceneLife != null && sceneLife.Dead) || ((object?)runLife != null && runLife.Dead))
+			{
+				throw new InvalidDataException("Phase synchronization lacks its owned live scene");
 			}
 			byte[] array = new byte[4];
 			BinaryPrimitives.WriteUInt16LittleEndian(array, phaseRequest.HpPerMille);
@@ -2948,64 +3287,54 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 			{
 				throw new InvalidDataException("Phase synchronization checkpoint conflict");
 			}
-			SpecialDungeonCommitResult specialDungeonCommitResult2 = specialDungeonCommitResult;
-			await SendMember(c, 1, 2059, specialDungeonCommitResult2.Response, ct);
-			return;
-			IL_014e:
-			bool flag = (byte)num != 0;
-			if (!flag)
-			{
-				LegionRun.RunState state = run.State;
-				bool flag2 = (((uint)(state - 4) <= 1u || state == LegionRun.RunState.PhaseComplete) ? true : false);
-				flag = !flag2;
-			}
-			if (!flag)
-			{
-				phaseRecovery2 = battle.Rules.PhaseRecovery;
-				if ((object)phaseRecovery2 != null && phaseRecovery2.MaximumTagCount == 1)
-				{
-					goto IL_01fa;
-				}
-				DungeonCharacterLife life = scene.Life;
-				if ((object)life == null || !life.Dead)
-				{
-					LegionRun.Life life2 = run.MemberLife(actor.Character);
-					if ((object)life2 == null || !life2.Dead)
-					{
-						goto IL_01fa;
-					}
-				}
-			}
-			throw new InvalidDataException("Phase synchronization lacks its owned live scene");
+			await SendMember(c, 1, 2059, specialDungeonCommitResult.Response, ct);
 		}
 		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? true : false)
 		{
+			log.Write(ProtocolLogLevel.Warn, "LEGION", $"C2059 rejected: {ex.Message} content={run.Content} phase={run.Phase} state={run.State}", c.ConnectionId);
 			await SendMember(c, 1, 2059, LegionCommandCn115.Failure(FailureCode), ct);
 		}
+	}
+
+	private bool IsAllowedPhaseRecoveryRate(PvfLegionStageProfile rules, LegionRun run, PvfLegionStageProfile.PhaseRecoveryRule rule, LegionBattleCn115.PhaseRequest request)
+	{
+		if (request.HpPerMille == rule.HpPerMille && request.MpPerMille == rule.MpPerMille)
+		{
+			return true;
+		}
+		if (!PvfAdventureBuilder.TryGetAllowedLegionPhaseRecoveryRates(rules.Profile.Id, rules.Boss, out (ushort HpPerMille, ushort MpPerMille)[] allowed) &&
+			battleStage != null)
+		{
+			try
+			{
+				battleStage(run.Stage);
+			}
+			catch (Exception ex) when (ex is InvalidDataException || ex is FileNotFoundException || ex is OverflowException)
+			{
+			}
+			PvfAdventureBuilder.TryGetAllowedLegionPhaseRecoveryRates(rules.Profile.Id, rules.Boss, out allowed);
+		}
+		return allowed != null && allowed.Any(((ushort HpPerMille, ushort MpPerMille) pair) => pair.HpPerMille == request.HpPerMille && pair.MpPerMille == request.MpPerMille);
 	}
 
 	private async Task RecoverOwnedPhase(GameConnectionState c, SpecialDungeonOwner actor, LegionRun run, QuestAdventureState scene, LegionBattle battle, LegionBattleCn115.PhaseRequest request, CancellationToken ct)
 	{
 		PvfLegionStageProfile.PhaseRecoveryRule rule = battle.Rules.PhaseRecovery ?? throw new InvalidDataException("Missing authored legion recovery");
-		if (run.State != LegionRun.RunState.Fighting || rule.MaximumTagCount != 1 || request.HpPerMille != rule.HpPerMille || request.MpPerMille != rule.MpPerMille)
+		if (run.State != LegionRun.RunState.Fighting || rule.MaximumTagCount != 1 || !IsAllowedPhaseRecoveryRate(battle.Rules, run, rule, request))
 		{
 			throw new InvalidDataException("Legion recovery differs from its owned ACT tag");
 		}
-		LegionRun.PhaseRecoveryUse phaseRecoveryUse = run.PhaseRecovered(actor.Character);
-		if ((object)phaseRecoveryUse != null)
+		LegionRun.PhaseRecoveryUse? phaseRecoveryUse = run.PhaseRecovered(actor.Character);
+		if ((object?)phaseRecoveryUse != null)
 		{
-			if (!(phaseRecoveryUse.SourceHash != rule.SourceHash) && phaseRecoveryUse.Generation == (run.MemberLife(actor.Character)?.Generation ?? 0))
+			LegionRun.Life? life = run.MemberLife(actor.Character);
+			if ((object?)life != null && life.Dead)
 			{
-				LegionRun.Life life = run.MemberLife(actor.Character);
-				if ((object)life == null || !life.Dead)
-				{
-					goto IL_01c7;
-				}
+				throw new InvalidDataException("Legion recovery tag was consumed before this death");
 			}
-			throw new InvalidDataException("Legion recovery tag was consumed before this death");
+			await SendMember(c, 1, 2059, LegionBattleCn115.PhaseAccepted(), ct);
+			return;
 		}
-		goto IL_01c7;
-		IL_01c7:
 		string value = (((object)run.Venus == null) ? "legion-phase-recovery" : "venus-phase-recovery");
 		string key = $"{value}:{run.Attempt}:{actor.Character}";
 		byte[] bytes = Encoding.UTF8.GetBytes($"{rule.SourceHash}:{rule.HpPerMille}:{rule.MpPerMille}");
@@ -3026,7 +3355,7 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 		}
 		if (num)
 		{
-			byte[] state = CharacterLifeCn115.State(checked((ushort)actor.Character), alive: true, rule.HpPerMille, rule.MpPerMille);
+			byte[] state = CharacterLifeCn115.State(checked((ushort)actor.Character), alive: true, request.HpPerMille, request.MpPerMille);
 			state[2] = 3;
 			foreach (LegionBattle.Participant m in battle.Members.Where((LegionBattle.Participant participant) => participant.Connection != c && participant.State.Loaded && participant.State.Room == scene.Room && participant.State.Layer == scene.Layer && participant.Connection.QuestAdventure == participant.State && run.Owns(participant.Account, participant.Character, participant.Connection.ConnectionId)))
 			{
@@ -3035,6 +3364,10 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 					await SendBattleState(m.Connection, 32, state, ct);
 				}
 				catch (IOException ex)
+				{
+					log.Write(ProtocolLogLevel.Warn, "LEGION", "Committed Legion recovery send failed: " + ex.Message, m.Connection.ConnectionId);
+				}
+				catch (OperationCanceledException ex) when (Cn110PartySceneProjectionR79.IsDisconnectedRecipient(ex, m.Connection, ct))
 				{
 					log.Write(ProtocolLogLevel.Warn, "LEGION", "Committed Legion recovery send failed: " + ex.Message, m.Connection.ConnectionId);
 				}
@@ -3191,6 +3524,7 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 				run = runs.Find(actor, text, now);
 			}
 		}
+		bool justCompleted = run.State == LegionRun.RunState.Defeated;
 		if (run.State == LegionRun.RunState.Defeated && !Awards.Complete(actor, text, Period(run.Content, now), now, Random.Shared))
 		{
 			timers[text] = now.AddSeconds(1.0);
@@ -3200,6 +3534,55 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 		if (run.State != LegionRun.RunState.Result)
 		{
 			return;
+		}
+		if (justCompleted && run.IsTerminalStage)
+		{
+			if (SeasonClear != null)
+			{
+				int raidArea = Cn115LegionState.NativeContent(run.Content);
+				foreach (LegionRun.Member m in run.Members)
+				{
+					if (m.Expired)
+					{
+						continue;
+					}
+					CharacterRecord? seasonRecord = characters.Find(m.Account, m.Character);
+					if (seasonRecord != null)
+					{
+						try
+						{
+							SeasonClear(seasonRecord, raidArea, run.Difficulty, text);
+						}
+						catch (Exception ex)
+						{
+							log.Write(ProtocolLogLevel.Warn, "CN115-SEASON", "Legion season clear callback failed: " + ex.Message);
+						}
+					}
+				}
+			}
+			if (SeasonNotify != null)
+			{
+				foreach (Cn115PartyDirectory.Member member2 in party.Members)
+				{
+					GameConnectionState? c = member2.Connection;
+					if (c == null || c.Disconnected.IsCancellationRequested || c.Session.SelectedCharacterId != member2.Character || c.Session.AccountId != member2.Account || !run.Owns(member2.Account, member2.Character, c.ConnectionId))
+					{
+						continue;
+					}
+					CharacterRecord? seasonRecord = characters.Find(member2.Account, member2.Character);
+					if (seasonRecord != null)
+					{
+						try
+						{
+							await SeasonNotify(c, seasonRecord, ct).ConfigureAwait(false);
+						}
+						catch (Exception ex)
+						{
+							log.Write(ProtocolLogLevel.Warn, "CN115-SEASON", "Legion season notify failed: " + ex.Message, c.ConnectionId);
+						}
+					}
+				}
+			}
 		}
 		Schedule(party, run);
 		Cn115PartyDirectory.Member[] members = party.Members;
@@ -3230,12 +3613,16 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 		if (participants.Any((long id) =>
 		{
 			GameConnectionState gameConnectionState = party.Members.SingleOrDefault((Cn115PartyDirectory.Member m) => m.Character == id)?.Connection;
-			return gameConnectionState == null || gameConnectionState.Disconnected.IsCancellationRequested || !run.Owns(gameConnectionState.Session.AccountId.Value, id, gameConnectionState.ConnectionId) || !View(run, gameConnectionState).Result;
+			return gameConnectionState == null || gameConnectionState.Disconnected.IsCancellationRequested || gameConnectionState.Session.AccountId is not long account || !run.Owns(account, id, gameConnectionState.ConnectionId) || !View(run, gameConnectionState).Result;
 		}))
 		{
 			return;
 		}
-		Cn115PartyDirectory.Member member = party.Members.Single((Cn115PartyDirectory.Member m) => m.Character == run.Leader);
+		Cn115PartyDirectory.Member member = party.Members.SingleOrDefault((Cn115PartyDirectory.Member m) => m.Character == run.Leader);
+		if ((object)member == null)
+		{
+			return;
+		}
 		SpecialDungeonOwner actor = new SpecialDungeonOwner(member.Account, member.Character);
 		string runId = run.Id.ToString("N");
 		string text = $"direct-phase:{run.Phase}:{run.Attempt}";
@@ -3317,6 +3704,7 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 		{
 			CharacterRecord character = characters.Find(c.Session.AccountId.Value, c.Session.SelectedCharacterId.Value) ?? throw new InvalidDataException("Missing reward owner");
 			await inventory.SendBagsAsync(c, character, ct);
+            await adventure.RefreshLegionRewardQuests(c, character, ct);
 			view.Inventory = true;
 		}
 		await PresentAwards(c, run, view, ct);
@@ -3328,6 +3716,10 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 		if (run.IsTerminalStage && !view.RewardRequested)
 		{
 			return;
+		}
+		if (c.QuestAdventure == null)
+		{
+			view.MovieFinished = true;
 		}
 		if (run.IsTerminalStage && !view.MovieFinished)
 		{
@@ -3364,8 +3756,65 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 		{
 			await Send(c, 0, Cn115LegionState.Notification(run), Cn115LegionState.Build(run), ct);
 		}
+		if (run.IsTerminalStage && c.QuestAdventure is { Legion: not null } completionState)
+		{
+			await adventure.NotifyCn110ContentCompletionAsync(
+				c, c.Session.AccountId.Value, c.Session.SelectedCharacterId.Value,
+				completionState, Cn110LegionTerminalCompletionR57.For(run.Content), ct);
+		}
+		ConfirmMemberResultR200(c, run); // R200 durable per-member projection receipt
 		view.Result = true;
 		await ReturnPendingResult(c, run, view, ct);
+		if (run.IsTerminalStage && c.QuestAdventure == null)
+		{
+			Cn115PartyDirectory.Snapshot? townParty = parties.Find(c);
+			string id = run.Id.ToString("N");
+			if ((object)townParty != null && townParty.RunId == id)
+			{
+				SpecialDungeonOwner owner = new SpecialDungeonOwner(c.Session.AccountId.Value, c.Session.SelectedCharacterId.Value);
+				string text = $"result-return:{run.Phase}:{run.Attempt}:{owner.Character}";
+				if ((object)runs.Execute(owner, id, text, Encoding.UTF8.GetBytes(text), Clock.GetUtcNow(), (LegionRun next) =>
+				{
+					bool acked = next.Acknowledge(owner.Character);
+					if (owner.Character == next.Leader)
+					{
+						foreach (long participantId in next.Capture().Participants)
+						{
+							GameConnectionState? mc = townParty.Members.SingleOrDefault((Cn115PartyDirectory.Member m) => m.Character == participantId)?.Connection;
+							if (mc == null || mc.QuestAdventure == null || mc.Disconnected.IsCancellationRequested)
+							{
+								if (next.Acknowledge(participantId))
+								{
+									acked = true;
+								}
+							}
+						}
+					}
+					bool advanced = next.Advance(next.Leader);
+					if (!acked && !advanced)
+					{
+						throw new InvalidDataException("Legion result already acknowledged");
+					}
+					return new LegionRunStore.Transition(new byte[1] { 1 }, Array.Empty<SpecialDungeonEconomy>());
+				}) != null)
+				{
+					LegionRun? current = runs.Find(owner, id, Clock.GetUtcNow());
+					if (current != null && current.State != LegionRun.RunState.Result)
+					{
+						ReleaseRuntime(townParty, current);
+						Schedule(townParty, current);
+						if (!current.Closed)
+						{
+							await Broadcast(townParty, 0, Cn115LegionState.Notification(current), Cn115LegionState.Build(current), ct);
+						}
+						if (PublishParty != null)
+						{
+							await PublishParty(parties.Find(c), ct);
+						}
+					}
+				}
+			}
+		}
 	}
 
 	private async Task ReturnPendingResult(GameConnectionState c, LegionRun run, Presentation view, CancellationToken ct)
@@ -3409,14 +3858,70 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 			throw new InvalidDataException("Reward request differs from the committed stage");
 		}
 		View(run, c).RewardRequested = true;
+		bool isLeader = actor.Character == run.Leader;
+		if (isLeader)
+		{
+			// DNF(1).exe sub_145b52c30 only sends C2046 from the party leader (sub_1435489c0 IsPartyLeader).
+			// Propagate RewardRequested to all live owned teammates so they also advance to finalMovie/Result.
+			foreach (Cn115PartyDirectory.Member member in party.Members)
+			{
+				GameConnectionState? mc = member.Connection;
+				if (mc != null && !ReferenceEquals(mc, c) && !mc.Disconnected.IsCancellationRequested && mc.Session.State == SessionState.CharacterSelected && mc.Session.AccountId == member.Account && mc.Session.SelectedCharacterId == member.Character && run.Owns(member.Account, member.Character, mc.ConnectionId))
+				{
+					View(run, mc).RewardRequested = true;
+				}
+			}
+		}
 		if (ContinuesInDungeon(run.Content) || run.IsTerminalStage)
 		{
 			await PresentResult(c, run, ct);
+			if (isLeader)
+			{
+				await PresentResultForTeammatesAsync(c, party, run, forceFinishMovie: false, ct);
+			}
 		}
 		await SendMember(c, 1, 2046, LegionCommandCn115.StageResponse(2046, 0, request.First, run.RewardPhase, checked((byte)run.RewardStageIndex)), ct);
 		if (!ContinuesInDungeon(run.Content) && !run.IsTerminalStage)
 		{
 			await PresentResult(c, run, ct);
+			if (isLeader)
+			{
+				await PresentResultForTeammatesAsync(c, party, run, forceFinishMovie: false, ct);
+			}
+		}
+	}
+
+	private async Task PresentResultForTeammatesAsync(GameConnectionState leader, Cn115PartyDirectory.Snapshot party, LegionRun run, bool forceFinishMovie, CancellationToken ct)
+	{
+		string runId = run.Id.ToString("N");
+		SpecialDungeonOwner leaderOwner = new SpecialDungeonOwner(leader.Session.AccountId!.Value, leader.Session.SelectedCharacterId!.Value);
+		foreach (Cn115PartyDirectory.Member member in party.Members)
+		{
+			GameConnectionState? mc = member.Connection;
+			if (mc == null || ReferenceEquals(mc, leader) || mc.Disconnected.IsCancellationRequested || mc.Session.State != SessionState.CharacterSelected || mc.Session.AccountId != member.Account || mc.Session.SelectedCharacterId != member.Character)
+			{
+				continue;
+			}
+			LegionRun? latest = runs.Find(leaderOwner, runId, Clock.GetUtcNow());
+			if (latest == null || latest.State != LegionRun.RunState.Result || !latest.Owns(member.Account, member.Character, mc.ConnectionId))
+			{
+				continue;
+			}
+			Presentation memberView = View(latest, mc);
+			memberView.RewardRequested = true;
+			if (forceFinishMovie)
+			{
+				memberView.MovieFinished = true;
+				memberView.PendingReturn = null;
+			}
+			try
+			{
+				await PresentResult(mc, latest, ct);
+			}
+			catch (Exception ex) when (ex is IOException || (ex is OperationCanceledException && !ct.IsCancellationRequested))
+			{
+				log.Write(ProtocolLogLevel.Warn, "LEGION", $"Committed teammate result retained after transport failure character={member.Character}: {ex.Message}", mc.ConnectionId);
+			}
 		}
 	}
 
@@ -3469,86 +3974,177 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 		byte[] array = Cn115PacketCipher.Transform(c.Cn115KeyMaterial, 72, frame.Span.Slice(13), encrypt: false);
 		byte b = array[0];
 		bool flag = (uint)(b - 1) <= 1u;
-		if (!flag || array[2] != 1)
+		// DNF(1).exe Legion C72 senders (sub_147389e10, sub_145b30f00, sub_145b37aa0) send byte[2] == 0 or 1.
+		if (!flag || array[2] > 1)
 		{
+			log.Write(ProtocolLogLevel.Warn, "LEGION", $"Ignored unexpected C72 result payload={Convert.ToHexString(array)} content={run.Content} state={run.State}", c.ConnectionId);
 			return;
 		}
 		Presentation presentation = View(run, c);
-		bool flag2 = run.IsTerminalStage && presentation.BaseReward && presentation.OperationReward && presentation.PhaseState && array[0] == 1 && array[1] == 2;
-		if (!presentation.Result & flag2)
-		{
-			Presentation presentation2 = presentation;
-			if (presentation2.PendingReturn == null)
-			{
-				presentation2.PendingReturn = frame.ToArray();
-			}
-		}
-		else
+		if (array[0] == 2 || array[1] == 3)
 		{
 			if (!presentation.Result && (!run.IsTerminalStage || !presentation.Movie || !presentation.OperationReward || array[0] != 2 || array[1] != 2))
 			{
 				return;
 			}
-			if (array[0] == 2 || array[1] == 3)
+			await adventure.AcknowledgeLegionResult(c, array[0], array[1], ct);
+			return;
+		}
+		if (array[1] != 2)
+		{
+			log.Write(ProtocolLogLevel.Warn, "LEGION", $"Ignored non-return C72 result option={array[1]} payload={Convert.ToHexString(array)} content={run.Content}", c.ConnectionId);
+			return;
+		}
+		await ReturnResultCoreAsync(c, party, run, sendC72Ack: true, c72State: array[0], c72Option: array[1], acknowledgeC42Exit: false, ct);
+	}
+
+	private async Task ReturnResultCoreAsync(GameConnectionState c, Cn115PartyDirectory.Snapshot party, LegionRun run, bool sendC72Ack, byte c72State, byte c72Option, bool acknowledgeC42Exit, CancellationToken ct)
+	{
+		if (adventure == null || run.State != LegionRun.RunState.Result)
+		{
+			return;
+		}
+		Presentation presentation = View(run, c);
+		string id = run.Id.ToString("N");
+		SpecialDungeonOwner owner = new SpecialDungeonOwner(c.Session.AccountId.Value, c.Session.SelectedCharacterId.Value);
+		bool isLeader = owner.Character == run.Leader;
+		// If the player explicitly clicks Return to Town (C72 or ESC C42) before C2046/C1646 or movie timeout completes,
+		// flush any pending reward/result presentation immediately rather than deadlocking in PendingReturn.
+		if (!presentation.Result)
+		{
+			presentation.PendingReturn = null;
+			if (run.IsTerminalStage)
 			{
-				await adventure.AcknowledgeLegionResult(c, array[0], array[1], ct);
+				presentation.RewardRequested = true;
+				presentation.MovieFinished = true;
 			}
-			else
+			await PresentResult(c, run, ct);
+			run = runs.Find(owner, id, Clock.GetUtcNow());
+			if (run == null || run.State != LegionRun.RunState.Result)
 			{
-				if (array[1] != 2)
+				if (sendC72Ack)
 				{
-					return;
+					await SendReturnResultAckAsync(c, c72State, c72Option, ct);
 				}
-				string id = run.Id.ToString("N");
-				SpecialDungeonOwner owner = new SpecialDungeonOwner(c.Session.AccountId.Value, c.Session.SelectedCharacterId.Value);
-				string text = $"result-return:{run.Phase}:{run.Attempt}:{owner.Character}";
-				if ((object)runs.Execute(owner, id, text, Encoding.UTF8.GetBytes(text), Clock.GetUtcNow(), (LegionRun next) =>
+				return;
+			}
+		}
+		if (isLeader)
+		{
+			await PresentResultForTeammatesAsync(c, party, run, forceFinishMovie: true, ct);
+			run = runs.Find(owner, id, Clock.GetUtcNow());
+			if (run == null || run.State != LegionRun.RunState.Result)
+			{
+				if (sendC72Ack)
 				{
-					if (!next.Acknowledge(owner.Character))
+					await SendReturnResultAckAsync(c, c72State, c72Option, ct);
+				}
+				return;
+			}
+		}
+		if (run.Capture().Acknowledgements.Contains(owner.Character) && c.QuestAdventure == null && !isLeader)
+		{
+			if (sendC72Ack)
+			{
+				await SendReturnResultAckAsync(c, c72State, c72Option, ct);
+			}
+			return;
+		}
+		string text = $"result-return:{run.Phase}:{run.Attempt}:{owner.Character}";
+		if ((object)runs.Execute(owner, id, text, Encoding.UTF8.GetBytes(text), Clock.GetUtcNow(), (LegionRun next) =>
+		{
+			bool acked = next.Acknowledge(owner.Character);
+			if (owner.Character == next.Leader)
+			{
+				// DNF(1).exe 0x1475269b0 / 0x1473a2ad0 only send C72 from the party leader.
+				foreach (long participantId in next.Capture().Participants)
+				{
+					if (next.Acknowledge(participantId))
 					{
-						throw new InvalidDataException("Legion result already acknowledged");
+						acked = true;
 					}
-					next.Advance(next.Leader);
-					return new LegionRunStore.Transition(new byte[1] { 1 }, Array.Empty<SpecialDungeonEconomy>());
-				}) == null)
-				{
-					return;
 				}
-				presentation.PendingReturn = null;
-				try
+			}
+			bool advanced = next.Advance(next.Leader);
+			if (!acked && !advanced)
+			{
+				throw new InvalidDataException("Legion result already acknowledged");
+			}
+			return new LegionRunStore.Transition(new byte[1] { 1 }, Array.Empty<SpecialDungeonEconomy>());
+		}) == null)
+		{
+			return;
+		}
+		presentation.PendingReturn = null;
+		if (sendC72Ack)
+		{
+			await SendReturnResultAckAsync(c, c72State, c72Option, ct);
+			if (isLeader)
+			{
+				foreach (Cn115PartyDirectory.Member member in party.Members)
 				{
-					await adventure.AcknowledgeLegionResult(c, array[0], array[1], ct);
-				}
-				catch (IOException ex)
-				{
-					log.Write(ProtocolLogLevel.Warn, "LEGION", "Committed return ACK send failed: " + ex.Message, c.ConnectionId);
-				}
-				LegionRun current = runs.Find(owner, id, Clock.GetUtcNow());
-				QueueTownReturn(party, owner.Character, acknowledgeExit: false, abandon: false);
-				await RetryTownReturns(party, current, ct);
-				if (current.State != LegionRun.RunState.Result)
-				{
-					ReleaseRuntime(party, current);
-					Schedule(party, current);
-					if (!current.Closed)
+					GameConnectionState? mc = member.Connection;
+					if (mc != null && !ReferenceEquals(mc, c) && !mc.Disconnected.IsCancellationRequested && mc.Session.State == SessionState.CharacterSelected && mc.Session.AccountId == member.Account && mc.Session.SelectedCharacterId == member.Character && mc.QuestAdventure != null)
 					{
-						await Broadcast(party, 0, Cn115LegionState.Notification(current), Cn115LegionState.Build(current), ct);
-					}
-					if (PublishParty != null)
-					{
-						await PublishParty(parties.Find(c), ct);
+						await SendReturnResultAckAsync(mc, c72State, c72Option, ct);
 					}
 				}
 			}
 		}
+		LegionRun current = runs.Find(owner, id, Clock.GetUtcNow());
+		if (isLeader)
+		{
+			foreach (Cn115PartyDirectory.Member member in party.Members)
+			{
+				QueueTownReturn(party, member.Character, acknowledgeExit: acknowledgeC42Exit && member.Character == owner.Character, abandon: false, navigationExit: false, townBeforeReturn: true);
+			}
+		}
+		else
+		{
+			QueueTownReturn(party, owner.Character, acknowledgeExit: acknowledgeC42Exit, abandon: false, navigationExit: false, townBeforeReturn: true);
+		}
+		await RetryTownReturns(party, current, ct);
+		if (current.State != LegionRun.RunState.Result)
+		{
+			ReleaseRuntime(party, current);
+			Schedule(party, current);
+			if (!current.Closed)
+			{
+				await Broadcast(party, 0, Cn115LegionState.Notification(current), Cn115LegionState.Build(current), ct);
+			}
+			if (PublishParty != null && parties.Find(c) is { } updatedParty)
+			{
+				await PublishParty(updatedParty, ct);
+			}
+		}
 	}
 
-	private void QueueTownReturn(Cn115PartyDirectory.Snapshot party, long character, bool acknowledgeExit, bool abandon, bool navigationExit = false)
+	private async Task SendReturnResultAckAsync(GameConnectionState c, byte state, byte option, CancellationToken ct)
+	{
+		try
+		{
+			await adventure!.AcknowledgeLegionResult(c, state, option, ct);
+		}
+		catch (IOException ex)
+		{
+			log.Write(ProtocolLogLevel.Warn, "LEGION", "Committed return ACK send failed: " + ex.Message, c.ConnectionId);
+		}
+		catch (OperationCanceledException ex) when (Cn110CommittedReturnAckR82.IsDisconnectedRecipient(ex, c, ct))
+		{
+			log.Write(ProtocolLogLevel.Warn, "LEGION", "Committed return ACK send failed: " + ex.Message, c.ConnectionId);
+		}
+	}
+
+	private void QueueTownReturn(Cn115PartyDirectory.Snapshot party, long character, bool acknowledgeExit, bool abandon, bool navigationExit = false, bool townBeforeReturn = false)
 	{
 		string runId = party.RunId;
-		Cn115PartyDirectory.Member member = party.Members.Single((Cn115PartyDirectory.Member m) => m.Character == character);
+		Cn115PartyDirectory.Member member = party.Members.SingleOrDefault((Cn115PartyDirectory.Member m) => m.Character == character);
+		if ((object)member == null)
+		{
+			return;
+		}
 		LegionBattle.Participant scene = battles.GetValueOrDefault(runId)?.Members.SingleOrDefault((LegionBattle.Participant m) => m.Character == character && m.Connection == member.Connection);
-		townReturns.TryAdd((runId, character), new TownReturn(member, scene, acknowledgeExit, abandon, navigationExit));
+		townReturns.TryAdd((runId, character), new TownReturn(member, scene, acknowledgeExit, abandon, navigationExit, townBeforeReturn));
 	}
 
 	private async Task RetryTownReturns(Cn115PartyDirectory.Snapshot party, LegionRun run, CancellationToken ct)
@@ -3612,7 +4208,7 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 				{
 					if ((object)p.Scene != null)
 					{
-						await adventure.ReturnLegionAsync(p.Scene, p.AcknowledgeExit, ct, p.NavigationExit);
+						await adventure.ReturnLegionAsync(p.Scene, p.AcknowledgeExit, ct, p.NavigationExit || p.TownBeforeReturn);
 					}
 					p.Step++;
 				}
@@ -3636,6 +4232,7 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 	private void ReleaseRuntime(Cn115PartyDirectory.Snapshot party, LegionRun run)
 	{
 		string id = run.Id.ToString("N");
+		if (run.State != LegionRun.RunState.Fighting) phaseRecoveryWait.Clear(id);
 		if (townReturns.Keys.Any(((string Run, long Character) k) => k.Run == id))
 		{
 			Schedule(party, run);
@@ -3651,7 +4248,7 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 			{
 				presentations.Remove(key);
 			}
-			potionViews.RemoveWhere(((string Run, long Attempt, long Character, long Connection) k) => k.Run == id);
+			lock (potionViews) { potionViews.RemoveWhere(((string Run, long Attempt, long Character, long Connection) k) => k.Run == id); }
 			if (run.Closed)
 			{
 				timers.Remove(id);
@@ -3721,16 +4318,23 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 		}
 		int maximum = PvfLegionOperation.CoinLimit(catalog.Definitions[run.Content], run, battle.Rules.CoinLimit);
 		DateTimeOffset now = Clock.GetUtcNow();
+		bool allowPhaseRecovery = true;
 		if (!run.BattleExpired(now, battle.Rules.TimeoutSeconds, maximum))
 		{
-			return false;
+			if (!run.BattleExpired(now, battle.Rules.TimeoutSeconds, maximum, allowPhaseRecovery: false))
+			{
+				phaseRecoveryWait.Clear(text);
+				return false;
+			}
+			if (!phaseRecoveryWait.Elapsed(text, run.Attempt, now)) return false;
+			allowPhaseRecovery = false;
 		}
 		LegionRun.Member member = run.Members.First();
 		SpecialDungeonOwner actor = new SpecialDungeonOwner(member.Account, member.Character);
 		string text2 = $"battle-failed:{run.Attempt}";
 		if ((object)runs.Execute(actor, text, text2, Encoding.UTF8.GetBytes(text2), now, (LegionRun next) =>
 		{
-			if (!next.FailBattle(run.Attempt, now, battle.Rules.TimeoutSeconds, maximum))
+			if (!next.FailBattle(run.Attempt, now, battle.Rules.TimeoutSeconds, maximum, allowPhaseRecovery))
 			{
 				throw new InvalidDataException("Battle expiry changed");
 			}
@@ -3811,6 +4415,7 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 		})) ?? throw new InvalidDataException("Venus difficulty ownership conflict");
 		legionRun = RequiredRun(actor, id, c.ConnectionId);
 		Schedule(party, legionRun);
+		log.Write(ProtocolLogLevel.Info, "LEGION", $"Venus selection action={request.First} choice={legionRun.Venus?.Choice} submode={legionRun.Venus?.Submode} state={legionRun.State} party={party.Id} replayed={saved.Replayed}", c.ConnectionId);
 		if (saved.Replayed)
 		{
 			await SendMember(c, 0, 2655, Cn115LegionState.Build(legionRun), ct);
@@ -3844,9 +4449,9 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 						{
 							byte relic = nativeFlag.GetValueOrDefault();
 							LegionRun legionRun = OwnedBattle(c, questAdventure);
-							if ((object)legionRun.Venus == null || legion.RunId != runId || !legion.KilledSource(questAdventure, (uint)request.First))
+							if ((object)legionRun.Venus == null || legion.RunId != runId || !legion.HasRelicSource(questAdventure, (uint)request.First))
 							{
-								throw new InvalidDataException("Relic source was not killed in this owned scene");
+								throw new InvalidDataException("Relic source is not installed in this owned scene");
 							}
 							SpecialDungeonCommitResult saved = runs.Execute(actor, runId, key, identity, Clock.GetUtcNow(), (LegionRun next) =>
 							{
@@ -3899,48 +4504,78 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 			}
 			run = runs.Find(owner, id, now);
 		}
-		if (run.State != LegionRun.RunState.PhaseComplete)
+		if (run.State == LegionRun.RunState.PhaseComplete)
 		{
-			return;
-		}
-		Schedule(party, run);
-		Cn115PartyDirectory.Member[] members = party.Members;
-		foreach (Cn115PartyDirectory.Member member in members)
-		{
-			GameConnectionState c = member.Connection;
-			if (c == null || c.Disconnected.IsCancellationRequested || !run.Owns(member.Account, member.Character, c.ConnectionId))
+			Schedule(party, run);
+			Cn115PartyDirectory.Member[] members = party.Members;
+			foreach (Cn115PartyDirectory.Member member in members)
 			{
-				continue;
-			}
-			QuestAdventureState questAdventure = c.QuestAdventure;
-			if (questAdventure == null || !questAdventure.Loaded)
-			{
-				continue;
-			}
-			LegionBattle legion = questAdventure.Legion;
-			if (legion == null || legion.Attempt != run.Attempt)
-			{
-				continue;
-			}
-			questAdventure.Settled = true;
-			if (!View(run, c).PhaseState)
-			{
-				try
+				GameConnectionState c = member.Connection;
+				if (c == null || c.Disconnected.IsCancellationRequested || !run.Owns(member.Account, member.Character, c.ConnectionId))
 				{
-					await SendMember(c, 0, 2655, Cn115LegionState.PhaseClear(run), ct);
-					View(run, c).PhaseState = true;
+					continue;
 				}
-				catch (IOException)
+				QuestAdventureState questAdventure = c.QuestAdventure;
+				if (questAdventure == null || !questAdventure.Loaded)
 				{
+					continue;
+				}
+				LegionBattle legion = questAdventure.Legion;
+				if (legion == null || legion.RunId != id || legion.Attempt != run.Attempt)
+				{
+					continue;
+				}
+				questAdventure.Settled = true;
+				Presentation venusView = View(run, c);
+				if (!venusView.Life)
+				{
+					foreach (LegionBattle.Participant item in legion.Members.Where((LegionBattle.Participant m) => m.State.Room == questAdventure.Room && m.State.Layer == questAdventure.Layer))
+					{
+						LegionRun.Life deadLife = run.MemberLife(item.Character);
+						if ((object)deadLife != null && deadLife.Dead)
+						{
+							try
+							{
+								await SendBattleState(c, 32, CharacterLifeCn115.State(checked((ushort)item.Character), alive: true, deadLife.X, deadLife.Y), ct);
+							}
+							catch (IOException)
+							{
+							}
+							catch (OperationCanceledException ex) when (Cn110LegionPhaseProjectionR81.IsDisconnectedRecipient(ex, c, ct))
+							{
+							}
+						}
+					}
+					DungeonCharacterLife currentLife = questAdventure.Life;
+					if ((object)currentLife != null && currentLife.Dead)
+					{
+						questAdventure.Life = currentLife with { Dead = false };
+					}
+					venusView.Life = true;
+				}
+				if (!venusView.PhaseState)
+				{
+					try
+					{
+						await Send(c, 0, 2655, Cn115LegionState.PhaseClear(run), ct);
+						venusView.PhaseState = true;
+					}
+					catch (IOException)
+					{
+					}
+					catch (OperationCanceledException ex) when (Cn110LegionPhaseProjectionR81.IsDisconnectedRecipient(ex, c, ct))
+					{
+					}
 				}
 			}
-		}
-		if (!run.ActiveMembers.Any((LegionRun.Member m) =>
-		{
-			GameConnectionState gameConnectionState = party.Members.SingleOrDefault((Cn115PartyDirectory.Member p) => p.Character == m.Character)?.Connection;
-			return gameConnectionState == null || gameConnectionState.Disconnected.IsCancellationRequested || !run.Owns(m.Account, m.Character, gameConnectionState.ConnectionId) || !View(run, gameConnectionState).PhaseState;
-		}))
-		{
+			if (run.ActiveMembers.Any((LegionRun.Member m) =>
+			{
+				GameConnectionState gameConnectionState = party.Members.SingleOrDefault((Cn115PartyDirectory.Member p) => p.Character == m.Character)?.Connection;
+				return gameConnectionState == null || gameConnectionState.Disconnected.IsCancellationRequested || !run.Owns(m.Account, m.Character, gameConnectionState.ConnectionId) || !View(run, gameConnectionState).PhaseState;
+			}))
+			{
+				return;
+			}
 			string text2 = $"venus-next:{run.Phase}:{run.Attempt}";
 			if ((object)runs.Execute(owner, id, text2, Encoding.UTF8.GetBytes(text2), now, (LegionRun next) =>
 			{
@@ -3949,13 +4584,36 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 					throw new InvalidDataException("Venus continuous stage changed");
 				}
 				return new LegionRunStore.Transition(new byte[1] { 1 }, Array.Empty<SpecialDungeonEconomy>());
-			}) != null)
+			}) == null)
 			{
-				run = runs.Find(owner, id, now);
-				await Broadcast(party, 0, 2655, Cn115LegionState.Build(run), ct);
-				Schedule(party, run);
+				return;
+			}
+			run = runs.Find(owner, id, now);
+			log.Write(ProtocolLogLevel.Info, "LEGION", $"Venus advanced intermediate phase={run.Phase} attempt={run.Attempt} state={run.State} party={party.Id}", 0L);
+		}
+		if (run.State == LegionRun.RunState.Ready && run.Phase > 0 && run.Venus is { } venusState && venusState.PreviousPhase == run.Phase - 1 && venusState.PreviousAttempt == run.Attempt)
+		{
+			Cn115PartyDirectory.Member[] members = party.Members;
+			foreach (Cn115PartyDirectory.Member member in members)
+			{
+				GameConnectionState c = member.Connection;
+				if (c != null && !c.Disconnected.IsCancellationRequested && run.Owns(member.Account, member.Character, c.ConnectionId) && !View(run, c).NextPhaseState)
+				{
+					try
+					{
+						await Send(c, 0, 2655, Cn115LegionState.Build(run), ct);
+						View(run, c).NextPhaseState = true;
+					}
+					catch (IOException)
+					{
+					}
+					catch (OperationCanceledException ex) when (Cn110LegionPhaseProjectionR81.IsDisconnectedRecipient(ex, c, ct))
+					{
+					}
+				}
 			}
 		}
+		Schedule(party, run);
 	}
 
 	private async Task HandleVenusEnd(GameConnectionState c, SpecialDungeonOwner actor, Cn115PartyDirectory.Snapshot party, LegionCommandCn115.Request request, CancellationToken ct)
@@ -3975,13 +4633,19 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 		if ((object)counters.FindReceipt(actor.Account, actor.Character, runId, text, bytes) == null)
 		{
 			QuestAdventureState questAdventure = c.QuestAdventure;
-			if (questAdventure == null || !questAdventure.Loaded || OwnedBattle(c, questAdventure).Attempt != legionRun.Attempt)
+			bool inBattle = legionRun.State == LegionRun.RunState.Fighting;
+			if (inBattle && (questAdventure == null || !questAdventure.Loaded || OwnedBattle(c, questAdventure).Attempt != legionRun.Attempt))
 			{
 				throw new InvalidDataException("Venus end requires its installed fourth battle");
 			}
-			if ((object)runs.Execute(actor, runId, text, bytes, Clock.GetUtcNow(), (LegionRun next) =>
+			if (!inBattle && (legionRun.State != LegionRun.RunState.Ready || questAdventure != null))
 			{
-				if (!next.EndVenusFourth(actor.Character, Clock.GetUtcNow()))
+				throw new InvalidDataException("Venus end requires waiting area or installed fourth battle");
+			}
+			DateTimeOffset now = Clock.GetUtcNow();
+			if ((object)runs.Execute(actor, runId, text, bytes, now, (LegionRun next) =>
+			{
+				if (!next.EndVenusFourth(actor.Character, now))
 				{
 					throw new InvalidDataException("Venus end is not available");
 				}
@@ -4002,5 +4666,54 @@ public sealed class Cn115LegionPreparation(Cn115PartyDirectory parties, PvfLegio
 		Schedule(party, legionRun);
 		await CompleteStage(party, legionRun, ct);
 		await SendMember(c, 1, 2294, new byte[1] { 1 }, ct);
+	}
+
+	internal bool HasLiveRuntimeForRun(string runId)
+	{
+		if (battles.TryGetValue(runId, out LegionBattle battle) &&
+			battle.Members.Any((LegionBattle.Participant m) => !m.Connection.StreamBroken && !m.Connection.Disconnected.IsCancellationRequested && ReferenceEquals(m.Connection.QuestAdventure, m.State)))
+		{
+			return true;
+		}
+		Cn115PartyDirectory.Snapshot? existingParty = parties.FindRun(runId);
+		if ((object)existingParty != null &&
+			existingParty.Members.Any((Cn115PartyDirectory.Member m) => m.Connection != null && !m.Connection.StreamBroken && !m.Connection.Disconnected.IsCancellationRequested))
+		{
+			return true;
+		}
+		return false;
+	}
+
+	internal SpecialDungeonReclaimTarget? EvaluateReclaimableLegionLock(SpecialDungeonLockOccupancy block, DateTimeOffset now) =>
+		runs.TryPrepareReclaimTarget(block, now, HasLiveRuntimeForRun);
+
+	internal void CleanupReclaimedLegionRuntime(string runId)
+	{
+		phaseRecoveryWait.Clear(runId);
+		battles.Remove(runId);
+		(string, long, long, long)[] array = presentations.Keys.Where(((string Run, long Attempt, long Character, long Connection) k) => k.Run == runId).ToArray();
+		foreach ((string, long, long, long) key in array)
+		{
+			presentations.Remove(key);
+		}
+		lock (potionViews) { potionViews.RemoveWhere(((string Run, long Attempt, long Character, long Connection) k) => k.Run == runId); }
+		timers.Remove(runId);
+		if ((object)parties.FindRun(runId) != null)
+		{
+			parties.ReleaseRun(runId, true);
+		}
+	}
+
+	private void CleanupReclaimedRuntimeLocks(SpecialDungeonOrphanReleasePlan plan)
+	{
+		foreach (SpecialDungeonReclaimTarget sd in plan.SpecialDungeons)
+		{
+			CleanupReclaimedLegionRuntime(sd.RunId);
+			Raids?.CleanupReclaimedRaidRuntime(sd.RunId);
+		}
+		foreach (AdventureReclaimTarget adv in plan.Adventures)
+		{
+			adventure?.CleanupReclaimedTunerRuntime(adv.RunId, adv.Owner);
+		}
 	}
 }

@@ -32,6 +32,8 @@ public sealed class Cn115TutorialSettlementHandler : IGameMessageHandler
 
 	public ushort OpCode => 46;
 
+	public Cn115Odyssey? Odyssey { get; set; }
+
 	public Cn115TutorialSettlementHandler(ICharacterStore characters, Cn115BootstrapOptions options, Cn115Progression? progression = null, PvfTutorialCatalog? tutorial = null, IProtocolLog? log = null)
 	{
 		_characters = characters;
@@ -52,7 +54,7 @@ public sealed class Cn115TutorialSettlementHandler : IGameMessageHandler
 		long valueOrDefault = default;
 		long valueOrDefault2 = default;
 		int num2;
-		if (_options.TutorialSettlementEnabled && connection.TutorialClearSent && !connection.TutorialSettlementSent && frame.Length == 77 && connection.LoadingReplySent && connection.SceneRoomIndex == PvfTutorialCatalog.LastRoom(connection.TutorialDungeonId, _tutorial, _options.TutorialLastRoomIndex) && connection.Session.State == SessionState.CharacterSelected)
+		if (_options.TutorialSettlementEnabled && connection.TutorialClearSent && !connection.TutorialSettlementSent && Cn110SettlementRequest.HasSupportedFrameLength(frame.Length) && connection.LoadingReplySent && connection.SceneRoomIndex == PvfTutorialCatalog.LastRoom(connection.TutorialDungeonId, _tutorial, _options.TutorialLastRoomIndex) && connection.Session.State == SessionState.CharacterSelected)
 		{
 			long? accountId = connection.Session.AccountId;
 			if (accountId.HasValue)
@@ -101,7 +103,13 @@ public sealed class Cn115TutorialSettlementHandler : IGameMessageHandler
 					byte[] array2 = buffer.ToArray();
 					byte[] padded = new byte[(array2.Length + 7) & -8];
 					array2.CopyTo(padded, 0);
-					CharacterRecord completed = _progression?.Complete(connection);
+					CharacterRecord completed = (Odyssey != null && _progression != null && characterRecord.CreatedAsOdyssey)
+						? (_progression.Store.CompleteTutorial(valueOrDefault, valueOrDefault2, Math.Max(_progression.MinimumTutorialFinalExperience, Odyssey.MinimumExperience(2))) ?? _progression.Complete(connection))
+						: _progression?.Complete(connection);
+					if (Odyssey != null && (object)completed != null && completed.CreatedAsOdyssey)
+					{
+						completed = Odyssey.PrepareSelection(completed);
+					}
 					connection.TutorialSettlementSent = true;
 					await connection.Sink.SendAsync(GamePacketCn115.Seal(0, 34, Cn115PacketCipher.Transform(keys, 34, array, encrypt: true)), "CN115 tutorial result with local actor (captured opaque fields)", ct).ConfigureAwait(continueOnCapturedContext: false);
 					await connection.Sink.SendAsync(GamePacketCn115.Seal(0, 35, Cn115PacketCipher.Transform(keys, 35, padded, encrypt: true), compressed: true), "CN115 captured tutorial reward display; no inventory grant", ct).ConfigureAwait(continueOnCapturedContext: false);
@@ -109,6 +117,10 @@ public sealed class Cn115TutorialSettlementHandler : IGameMessageHandler
 					{
 						await _progression.SendExperienceAsync(connection, completed, ct).ConfigureAwait(continueOnCapturedContext: false);
 						await _progression.SendQuestsAsync(connection, completed, ct).ConfigureAwait(continueOnCapturedContext: false);
+					}
+					if (Odyssey != null && (object)completed != null && completed.CreatedAsOdyssey)
+					{
+						await Odyssey.SendProgressAsync(connection, completed, ct).ConfigureAwait(continueOnCapturedContext: false);
 					}
 					return;
 				}

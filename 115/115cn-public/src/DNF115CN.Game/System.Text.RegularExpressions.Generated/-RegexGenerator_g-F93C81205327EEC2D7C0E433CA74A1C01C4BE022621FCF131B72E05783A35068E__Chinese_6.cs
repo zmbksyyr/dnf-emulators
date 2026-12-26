@@ -23,7 +23,7 @@ internal sealed class _003CRegexGenerator_g_003EF93C81205327EEC2D7C0E433CA74A1C0
 				int num = runtextpos;
 				if ((uint)num < (uint)inputSpan.Length)
 				{
-					int num2 = inputSpan.Slice(num).IndexOfAnyInRange('一', '\u9fff');
+					int num2 = inputSpan.Slice(num).IndexOfAnyInRange('一', '鿿');
 					if (num2 >= 0)
 					{
 						runtextpos = num + num2;
@@ -45,7 +45,7 @@ internal sealed class _003CRegexGenerator_g_003EF93C81205327EEC2D7C0E433CA74A1C0
 
 	private _003CRegexGenerator_g_003EF93C81205327EEC2D7C0E433CA74A1C01C4BE022621FCF131B72E05783A35068E__Chinese_6()
 	{
-		pattern = "[一-\u9fff]";
+		pattern = "[一-鿿]";
 		roptions = RegexOptions.None;
 		Regex.ValidateMatchTimeout(_003CRegexGenerator_g_003EF93C81205327EEC2D7C0E433CA74A1C01C4BE022621FCF131B72E05783A35068E__Utilities.s_defaultTimeout);
 		internalMatchTimeout = _003CRegexGenerator_g_003EF93C81205327EEC2D7C0E433CA74A1C01C4BE022621FCF131B72E05783A35068E__Utilities.s_defaultTimeout;

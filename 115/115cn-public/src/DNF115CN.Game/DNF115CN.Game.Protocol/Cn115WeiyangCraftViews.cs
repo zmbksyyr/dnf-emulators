@@ -24,15 +24,14 @@ public static class Cn115WeiyangCraftViews
 		views.GetOrCreateValue(connection).State = state;
 	}
 
-	public static InventoryCraftState State(GameConnectionState connection, CharacterRecord character, SqliteInventoryStore store)
+	internal static InventoryCraftState? Delivered(GameConnectionState connection, CharacterRecord character)
 	{
-		InventoryCraftState state = views.GetOrCreateValue(connection).State;
-		if ((object)state == null || state.Account != character.AccountId || state.Character != character.Id)
-		{
-			throw new InvalidDataException("Craft requires a successfully delivered owned inventory view");
-		}
-		return state;
+		var state = views.GetOrCreateValue(connection).State;
+		return state != null && state.Account == character.AccountId && state.Character == character.Id ? state : null;
 	}
+
+	public static InventoryCraftState State(GameConnectionState connection, CharacterRecord character, SqliteInventoryStore store) =>
+		Delivered(connection, character) ?? throw new InvalidDataException("Craft requires a successfully delivered owned inventory view");
 
 	public static Cn115WeiyangCraftIntent Intent(GameConnectionState connection, CharacterRecord character, ushort op, ushort sequence, ReadOnlySpan<byte> body, Cn115WeiyangCraftRequests service, SqliteInventoryStore store)
 	{
@@ -48,8 +47,20 @@ public static class Cn115WeiyangCraftViews
 			return value;
 		}
 		Cn115WeiyangCraftIntent cn115WeiyangCraftIntent = service.PrepareIntent(character, op, array, State(connection, character, store));
+		if (orCreateValue.Requests.Count >= 64)
+		{
+			orCreateValue.Requests.Clear();
+		}
 		orCreateValue.Requests.Add(key, cn115WeiyangCraftIntent);
 		return cn115WeiyangCraftIntent;
+	}
+
+	public static void ClearIntent(GameConnectionState connection, long characterId, ushort op, ushort sequence)
+	{
+		if (views.TryGetValue(connection, out View? value))
+		{
+			value.Requests.Remove((characterId, op, sequence));
+		}
 	}
 
 	internal static string Key(ushort op, byte[] identity, InventoryCraftState state)

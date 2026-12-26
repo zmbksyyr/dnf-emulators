@@ -11,6 +11,9 @@ namespace DNF115CN.Game.Protocol;
 
 public sealed class Cn115Forging(SqliteInventoryStore store, PvfContentStore equipment, PvfContentStore stackables, Cn115Inventory inventory, PvfForgingCatalog catalog, Func<int, int>? random = null, TimeProvider? time = null)
 {
+	private static readonly (int Offset, int Length)[] ForgingStateRanges = [(EquipmentForgingCn115.LevelOffset, 1)];
+
+	public Func<long, byte, int>? GuildForgingBonusPercent { get; set; }
 	public InventoryUseResult Use(CharacterRecord character, string key, byte[] identity)
 	{
 		ForgingCn115.Request r = ForgingCn115.Parse(identity);
@@ -28,16 +31,26 @@ public sealed class Cn115Forging(SqliteInventoryStore store, PvfContentStore equ
 		IReadOnlyList<InventoryItemRecord> source = store.List(character.AccountId, character.Id);
 		InventoryItemRecord inventoryItemRecord = source.SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(r.Space, r.Slot)) ?? throw new InvalidDataException("Missing owned forging target");
 		InventoryItemRecord inventoryItemRecord2 = source.SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(0, r.MaterialSlot)) ?? throw new InvalidDataException("Missing owned forging material");
-		if (inventoryItemRecord.Item != r.Item || inventoryItemRecord2.Instance == inventoryItemRecord.Instance || inventoryItemRecord.State.Length != 212 || inventoryItemRecord2.State.Length != 212 || inventoryItemRecord2.Sockets.Length != 0 || inventoryItemRecord2.Auxiliary.Length != 0)
+		DateTimeOffset utcNow = (time ?? TimeProvider.System).GetUtcNow();
+		if (inventoryItemRecord.Item != r.Item
+			|| inventoryItemRecord2.Instance == inventoryItemRecord.Instance
+			|| inventoryItemRecord.State.Length != 212
+			|| BinaryPrimitives.ReadUInt32LittleEndian(inventoryItemRecord.State.AsSpan(2)) != inventoryItemRecord.Item
+			|| inventoryItemRecord.State[13] != 0
+			|| inventoryItemRecord.State[109] != 0
+			|| Cn110InventorySortLocks.Locked(inventoryItemRecord.State)
+			|| Cn115ItemExpiration.IsExpired(inventoryItemRecord.State, null, utcNow, inventory.ItemsNeverExpire)
+			|| inventoryItemRecord2.State.Length != 212
+			|| inventoryItemRecord2.Sockets.Length != 0
+			|| inventoryItemRecord2.Auxiliary.Length != 0)
 		{
 			throw new InvalidDataException("Forging instance mismatch");
 		}
 		inventory.TrainingRestrictions?.RequireAllowed(inventoryItemRecord, "restrict separate");
 		PvfContentRecord target = equipment.FindEquipment(inventoryItemRecord.Item) ?? throw new InvalidDataException("Missing weapon PVF");
 		byte b = EquipmentForgingCn115.Read(inventoryItemRecord.State);
-		PvfForgingCatalog.UpgradeQuote upgradeQuote = catalog.Quote(target, b);
+		catalog.RequireWeapon(target, b);
 		PvfContentRecord source2 = stackables.FindStackable(inventoryItemRecord2.Item) ?? throw new InvalidDataException("Missing forging material PVF");
-		DateTimeOffset utcNow = (time ?? TimeProvider.System).GetUtcNow();
 		PvfStackableInventoryRules.Rule rule = PvfStackableInventoryRules.Read(source2);
 		if (!Cn115MaterialInventory.CanConsume(inventoryItemRecord2, rule) || BinaryPrimitives.ReadUInt32LittleEndian(inventoryItemRecord2.State.AsSpan(2)) != inventoryItemRecord2.Item || Cn115ItemExpiration.IsExpired(inventoryItemRecord2.State, rule.ExpirationLocal, utcNow, inventory.ItemsNeverExpire))
 		{
@@ -51,17 +64,25 @@ public sealed class Cn115Forging(SqliteInventoryStore store, PvfContentStore equ
 		byte b2;
 		checked
 		{
-			if (r.Mode == 0)
-			{
-				if (inventoryItemRecord2.Item != upgradeQuote.Item)
+			bool fixedTicket = source2.Sections.TryGetProperty(Cn110ForgingTicket.Tag, out _);
+            bool portable = !fixedTicket && Cn110ForgingTicket.IsPortable(source2);
+            var quote = fixedTicket ? null : catalog.Quote(target, b);
+            var outcome = fixedTicket ? Cn110ForgingTicket.Read(source2, target, b, catalog.Maximum)
+                : (Level: checked((byte)(b + 1)), Weight: quote!.SuccessWeight);
+            if (!fixedTicket && !portable)
+            {
+				if (r.Mode != 0 || inventoryItemRecord2.Item != quote!.Item)
 				{
 					throw new InvalidDataException("Wrong forging material");
 				}
-				num = upgradeQuote.Count;
+				num = quote.Count;
 			}
 			else
 			{
-				PvfConsumableRules.Rule rule2 = PvfPortableForging.Require(source2, target, b, character, inventory.JobToken(character), inventory.ItemsNeverExpire);
+				string job = inventory.JobToken(character) ?? throw new InvalidDataException("Missing forging profession token");
+                var rule2 = fixedTicket
+                    ? PvfPortableForging.RequireEligibility(source2, target, character, job, inventory.ItemsNeverExpire, true)
+                    : PvfPortableForging.Require(source2, target, b, character, job, inventory.ItemsNeverExpire);
 				num = 1u;
 				if (rule2.CooldownMilliseconds > 0)
 				{
@@ -91,8 +112,11 @@ public sealed class Cn115Forging(SqliteInventoryStore store, PvfContentStore equ
 			{
 				throw new InvalidDataException("Invalid forging roll");
 			}
-			flag2 = num4 < upgradeQuote.SuccessWeight;
-			b2 = (flag2 ? ((byte)(b + 1)) : b);
+			int guildForgingBoost = fixedTicket
+				? 0
+				: ((GuildForgingBonusPercent ?? inventory.GuildForgingBonusPercent)?.Invoke(character.Id, b) ?? 0) * 100;
+			flag2 = num4 < Math.Min(10000, outcome.Weight + guildForgingBoost);
+			b2 = flag2 ? outcome.Level : b;
 		}
 		byte[] response = ForgingCn115.Success(r, num3 - num, b, b2, flag2);
 		SqliteInventoryStore sqliteInventoryStore = store;
@@ -102,6 +126,6 @@ public sealed class Cn115Forging(SqliteInventoryStore store, PvfContentStore equ
 		_003C_003Ez__ReadOnlySingleElementList<EquipmentMaterialConsumption> materials = new _003C_003Ez__ReadOnlySingleElementList<EquipmentMaterialConsumption>(new EquipmentMaterialConsumption(inventoryItemRecord2, num));
 		EquipmentSharedConsumption[] shared = Array.Empty<EquipmentSharedConsumption>();
 		InventoryUseCooldown cooldown = inventoryUseCooldown;
-		return sqliteInventoryStore.EnhanceOnce(accountId, id, key, identity, inventoryItemRecord, replacement, materials, expectedGold, 0u, shared, response, null, cooldown) ?? throw new InvalidDataException("Forging source or target changed before commit");
+		return sqliteInventoryStore.EnhanceOnce(accountId, id, key, identity, inventoryItemRecord, replacement, materials, expectedGold, 0u, shared, response, null, cooldown, allowedStateByteRanges: ForgingStateRanges) ?? throw new InvalidDataException("Forging source or target changed before commit");
 	}
 }

@@ -5,23 +5,23 @@ namespace DNF115CN.Game.Protocol;
 
 public sealed record DropPercentages(decimal? Equipment = null, decimal? Material = null, decimal? Card = null)
 {
-	public decimal? Common { get; init; }
+	public decimal? Common { get; set; }
 
-	public decimal? Uncommon { get; init; }
+	public decimal? Uncommon { get; set; }
 
-	public decimal? Rare { get; init; }
+	public decimal? Rare { get; set; }
 
-	public decimal? Unique { get; init; }
+	public decimal? Unique { get; set; }
 
-	public decimal? Epic { get; init; }
+	public decimal? Epic { get; set; }
 
-	public decimal? Chronicle { get; init; }
+	public decimal? Chronicle { get; set; }
 
-	public decimal? Legendary { get; init; }
+	public decimal? Legendary { get; set; }
 
-	public decimal? Mythic { get; init; }
+	public decimal? Mythic { get; set; }
 
-	public decimal? Primeval { get; init; }
+	public decimal? Primeval { get; set; }
 
 	public decimal? Quality(int rarity)
 	{

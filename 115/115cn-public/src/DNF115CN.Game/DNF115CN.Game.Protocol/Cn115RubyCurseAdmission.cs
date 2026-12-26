@@ -45,7 +45,7 @@ public sealed class Cn115RubyCurseAdmission(PvfRubyCurseCatalog catalog, PvfDung
 						if (!c.Disconnected.IsCancellationRequested)
 						{
 							byte[] cn115KeyMaterial = c.Cn115KeyMaterial;
-							if (cn115KeyMaterial != null && cn115KeyMaterial.Length == 334 && (object)parties.Find(c) == null)
+							if (cn115KeyMaterial != null && cn115KeyMaterial.Length == 334 && (parties.Find(c) is not { } pComp || Cn115PartyDirectory.IsCompanionOnlyParty(pComp)))
 							{
 								CharacterRecord characterRecord = characters.Find(valueOrDefault, valueOrDefault2);
 								if ((object)characterRecord != null && characterRecord.TutorialCompleted && characterRecord.Level >= catalog.MinimumLevel && (continuing || (c.QuestAdventure == null && c.QuestDungeonMenu && gates.Allows(catalog.World, c.QuestTownId ?? characterRecord.TownId, c.QuestTownId.HasValue ? c.QuestTownArea : characterRecord.AreaId, characterRecord.Level, characters.CompletedQuests(valueOrDefault, valueOrDefault2)))))

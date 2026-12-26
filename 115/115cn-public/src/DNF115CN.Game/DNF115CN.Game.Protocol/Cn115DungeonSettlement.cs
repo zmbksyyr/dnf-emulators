@@ -7,13 +7,19 @@ namespace DNF115CN.Game.Protocol;
 
 public sealed class Cn115DungeonSettlement(SqliteCharacterStore characters, PvfDungeonExperience experience, PvfExplorerClubCatalog explorer, PvfQuestRewards rewards, byte maximumLevel)
 {
-	public Cn115Creatures? Creatures { get; init; }
+	public Cn115Inventory? ExperiencePotionInventory { get; set; }
 
-	public Cn115Premiums? Premiums { get; init; }
+    public Cn115Creatures? Creatures { get; set; }
 
-	public Func<long, long?>? AccountExperience { get; init; }
+	public Cn115Premiums? Premiums { get; set; }
 
-	public Cn115Odyssey? Odyssey { get; init; }
+	public Func<long, long?>? AccountExperience { get; set; }
+
+	public Cn115Odyssey? Odyssey { get; set; }
+
+	public Action<CharacterRecord, uint, byte, string>? SeasonClear { get; set; }
+
+	public Func<long, int>? GuildDungeonExpBonusPercent { get; set; }
 
 	public uint MonsterExperience(uint basis, QuestAdventureProfile profile, long account)
 	{
@@ -33,7 +39,9 @@ public sealed class Cn115DungeonSettlement(SqliteCharacterStore characters, PvfD
 			{
 				int key = (int)explorer.Project(accountExperience).Level;
 				(uint, uint) tuple = experience.Calculate(profile.BasisLevel, profile.Difficulty, profile.ExperienceWeight, explorer.Benefits.Levels[key].ClearExperiencePercent);
-				num = Cn115Premiums.ApplyExperienceBonus(tuple.Item1, premiumPercent) + Cn115Premiums.ApplyExperienceBonus(tuple.Item2, premiumPercent);
+				int guildExpPercent = GuildDungeonExpBonusPercent?.Invoke(current.Id) ?? 0;
+				int clearPercent = checked(premiumPercent + guildExpPercent + (ExperiencePotionInventory?.ExperiencePotionPercent(current, quest:false) ?? 0));
+                num = Cn115Premiums.ApplyExperienceBonus(tuple.Item1, clearPercent) + Cn115Premiums.ApplyExperienceBonus(tuple.Item2, premiumPercent);
 			}
 			num = (uint)Math.Min(num, Math.Max(0L, rewards.MaximumExperience(maximumLevel) - current.Experience));
 			return new DungeonExperienceGrant(num, (num == 0) ? current.Level : rewards.Level(current.Experience + num));
@@ -61,9 +69,15 @@ public sealed class Cn115DungeonSettlement(SqliteCharacterStore characters, PvfD
 		{
 			return null;
 		}
+		if (run.Profile.IsPractice) return new DungeonSettlementResult(character, 0, !run.Settled);
 		if (character.IsOdyssey && Odyssey != null && Odyssey.Catalog.ClearLevels.ContainsKey(run.Profile.Id))
 		{
-			return Odyssey.Complete(character, run, quests, validate);
+			DungeonSettlementResult? odysseyResult = Odyssey.Complete(character, run, quests, validate);
+			if (odysseyResult != null && odysseyResult.Applied && !run.Profile.IsPractice)
+			{
+				SeasonClear?.Invoke(odysseyResult.Character, run.Profile.Id, run.Profile.Difficulty, run.RunId);
+			}
+			return odysseyResult;
 		}
 		int premiumPercent = Premiums?.ExperienceBonusPercent(character.AccountId) ?? 0;
 		AdventureCheckpoint adventureCheckpoint = (run.Profile.IsWeiyang ? run.Checkpoint(closed: false, (QuestAdventureState next) =>
@@ -71,7 +85,7 @@ public sealed class Cn115DungeonSettlement(SqliteCharacterStore characters, PvfD
 			next.Settled = true;
 			next.ClearGold = 0u;
 		}) : null);
-		DungeonSettlementResult dungeonSettlementResult = characters.SettleDungeon(character.AccountId, character.Id, run.RunId, run.Profile.Id, (CharacterRecord current, long accountExperience) =>
+		Func<CharacterRecord, long, DungeonExperienceGrant> calculate = (CharacterRecord current, long accountExperience) =>
 		{
 			DungeonExperienceGrant dungeonExperienceGrant = Calculate(current, run.Profile, accountExperience, premiumPercent);
 			validate(current with
@@ -80,10 +94,20 @@ public sealed class Cn115DungeonSettlement(SqliteCharacterStore characters, PvfD
 				Level = dungeonExperienceGrant.Level
 			});
 			return dungeonExperienceGrant;
-		}, quests, Creatures?.Prepare(character, run), adventureCheckpoint);
+		};
+		DungeonSettlementResult dungeonSettlementResult = run.Subjugation?.EntryRoster is { Length: > 1 }
+			? characters.SettleSubjugationParty(run.OrdinaryClock?.Result, character.AccountId, character.Id,
+				run.RunId, run.Profile.Id, calculate, quests, run.Subjugation)
+			: characters.SettleTimedDungeon(run.OrdinaryClock?.Result, character.AccountId, character.Id,
+				run.RunId, run.Profile.Id, calculate, quests, null /* creature XP is committed with fatigue */,
+				adventureCheckpoint, run.Subjugation);
 		if ((object)adventureCheckpoint != null && (object)dungeonSettlementResult != null && dungeonSettlementResult.Applied)
 		{
 			run.Revision++;
+		}
+		if ((object)dungeonSettlementResult != null && dungeonSettlementResult.Applied && !run.Profile.IsPractice)
+		{
+			SeasonClear?.Invoke(dungeonSettlementResult.Character, run.Profile.Id, run.Profile.Difficulty, run.RunId);
 		}
 		return dungeonSettlementResult;
 	}

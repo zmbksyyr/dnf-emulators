@@ -4,7 +4,7 @@ using Microsoft.Data.Sqlite;
 
 namespace DNF115CN.Persistence;
 
-public sealed class SqliteCharacterOptionStore(SqliteConnectionFactory factory)
+public sealed partial class SqliteCharacterOptionStore(SqliteConnectionFactory factory)
 {
 	public CharacterOptionRecord[] Read(long account, long character)
 	{
@@ -61,7 +61,7 @@ public sealed class SqliteCharacterOptionStore(SqliteConnectionFactory factory)
 			}
 			else
 			{
-				sqliteCommand.CommandText = "INSERT INTO character_client_option VALUES($c,$g,$k,$v) ON CONFLICT(character_id,option_group,option_key) DO UPDATE SET option_value=excluded.option_value";
+				sqliteCommand.CommandText = "INSERT INTO character_client_option(character_id,option_group,option_key,option_value) VALUES($c,$g,$k,$v) ON CONFLICT(character_id,option_group,option_key) DO UPDATE SET option_value=excluded.option_value";
 				sqliteCommand.Parameters.AddWithValue("$g", group);
 				sqliteCommand.Parameters.AddWithValue("$k", 0);
 				sqliteCommand.Parameters.AddWithValue("$v", 0);

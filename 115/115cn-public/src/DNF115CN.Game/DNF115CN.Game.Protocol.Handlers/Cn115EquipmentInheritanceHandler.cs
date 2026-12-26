@@ -45,20 +45,29 @@ public sealed class Cn115EquipmentInheritanceHandler(ICharacterStore characters,
 		CharacterRecord character = characters.Find(valueOrDefault, valueOrDefault2);
 		if ((object)character != null)
 		{
+            var r44Identity = connection.Session.ReadIdentity();
+            if (r44Identity.Account != character.AccountId || r44Identity.Character != character.Id ||
+                !connection.Session.Owns(r44Identity)) return;
 			byte[] response;
 			try
 			{
 				byte[] identity = Cn115PacketCipher.Transform(keys, OpCode, frame.Span.Slice(13), encrypt: false);
 				ushort value = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
-				response = service.Use(character, $"inherit:{instance}:{connection.ConnectionId}:{value}", identity).Response;
+                if (!connection.Session.Owns(r44Identity)) return;
+				response = service.Use(character, Cn110EconomicWireReplayR131.Inheritance(character.AccountId,character.Id,value,identity), identity).Response;
 			}
 			catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
 			{
 				log.Write(ProtocolLogLevel.Warn, "INHERIT", "Not applied: " + ex.Message, connection.ConnectionId);
 				response = EquipmentInheritCn115.Failure(options.InheritanceFailureCode);
 			}
+            if (!connection.Session.Owns(r44Identity)) return;
 			await inventory.SendBagsAsync(connection, character, ct);
+            if (!connection.Session.Owns(r44Identity)) return;
+            if (service.BulkPayments?.SelectedStorage(character) is { } storage) await storage.SendAsync(connection, character, ct);
+            if (!connection.Session.Owns(r44Identity)) return;
 			await inventory.RefreshAsync(connection, character, ct);
+            if (!connection.Session.Owns(r44Identity)) return;
 			await connection.Sink.SendAsync(GamePacketCn115.Seal(1, OpCode, Cn115PacketCipher.Transform(keys, OpCode, response, encrypt: true)), "CN115 equipment inheritance result", ct);
 		}
 	}

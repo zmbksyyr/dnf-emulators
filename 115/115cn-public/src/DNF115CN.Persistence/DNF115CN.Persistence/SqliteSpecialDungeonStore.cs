@@ -7,7 +7,7 @@ using Microsoft.Data.Sqlite;
 
 namespace DNF115CN.Persistence;
 
-public sealed class SqliteSpecialDungeonStore(SqliteConnectionFactory factory)
+public sealed partial class SqliteSpecialDungeonStore(SqliteConnectionFactory factory)
 {
 	internal static void MigrateAccountUsage(SqliteConnection db, SqliteTransaction tx)
 	{
@@ -30,25 +30,32 @@ public sealed class SqliteSpecialDungeonStore(SqliteConnectionFactory factory)
 		return Convert.ToInt32(sqliteCommand.ExecuteScalar() ?? ((object)0));
 	}
 
-	public IReadOnlyList<(string RunId, SpecialDungeonOwner Owner)> OpenRuns(string content)
+	public void SaveMichaelaRuntimeR1800(string runId, string stateJson)
 	{
-		using SqliteConnection sqliteConnection = factory.Open();
-		using SqliteCommand sqliteCommand = sqliteConnection.CreateCommand();
-		sqliteCommand.CommandText = "SELECT r.run_id,m.account_id,m.character_id FROM special_dungeon_run r JOIN special_dungeon_member m USING(run_id) WHERE r.closed=0 AND r.content=$content ORDER BY r.run_id,m.character_id";
-		sqliteCommand.Parameters.AddWithValue("$content", content);
-		List<(string, SpecialDungeonOwner)> list = new List<(string, SpecialDungeonOwner)>();
-		string text = null;
-		using SqliteDataReader sqliteDataReader = sqliteCommand.ExecuteReader();
-		while (sqliteDataReader.Read())
-		{
-			string text2 = sqliteDataReader.GetString(0);
-			if (!(text2 == text))
-			{
-				text = text2;
-				list.Add((text2, new SpecialDungeonOwner(sqliteDataReader.GetInt64(1), sqliteDataReader.GetInt64(2))));
-			}
-		}
-		return list;
+		using SqliteConnection db = factory.Open();
+		using SqliteCommand cmd = db.CreateCommand();
+		cmd.CommandText = "CREATE TABLE IF NOT EXISTS cn110_michaela_runtime_r1800(run_id TEXT PRIMARY KEY, state_json TEXT NOT NULL); INSERT INTO cn110_michaela_runtime_r1800(run_id, state_json) VALUES($id, $json) ON CONFLICT(run_id) DO UPDATE SET state_json=excluded.state_json";
+		cmd.Parameters.AddWithValue("$id", runId);
+		cmd.Parameters.AddWithValue("$json", stateJson);
+		cmd.ExecuteNonQuery();
+	}
+
+	public string? LoadMichaelaRuntimeR1800(string runId)
+	{
+		using SqliteConnection db = factory.Open();
+		using SqliteCommand cmd = db.CreateCommand();
+		cmd.CommandText = "CREATE TABLE IF NOT EXISTS cn110_michaela_runtime_r1800(run_id TEXT PRIMARY KEY, state_json TEXT NOT NULL); SELECT state_json FROM cn110_michaela_runtime_r1800 WHERE run_id=$id";
+		cmd.Parameters.AddWithValue("$id", runId);
+		return cmd.ExecuteScalar() as string;
+	}
+
+	public void DeleteMichaelaRuntimeR1800(string runId)
+	{
+		using SqliteConnection db = factory.Open();
+		using SqliteCommand cmd = db.CreateCommand();
+		cmd.CommandText = "CREATE TABLE IF NOT EXISTS cn110_michaela_runtime_r1800(run_id TEXT PRIMARY KEY, state_json TEXT NOT NULL); DELETE FROM cn110_michaela_runtime_r1800 WHERE run_id=$id";
+		cmd.Parameters.AddWithValue("$id", runId);
+		cmd.ExecuteNonQuery();
 	}
 
 	internal static void ValidateUpdate(SpecialDungeonCheckpoint? state)

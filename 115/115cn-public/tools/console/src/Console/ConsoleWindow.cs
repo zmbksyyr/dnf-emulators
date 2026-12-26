@@ -19,7 +19,7 @@ internal sealed partial class ConsoleWindow : Stage
     Job? _job;
     (Page Page, string Title, Trouble What, Action Retry)? _trouble;
     string _found = "", _publicIp = "", _note = "";
-    bool _manualPlay;
+    Mode _clientFor = Mode.Lan;
     bool _searching, _polling, _busy, _closing;
     double _shown; int _ticks;
     string _picked = "", _account = "";
@@ -36,10 +36,25 @@ internal sealed partial class ConsoleWindow : Stage
         RefreshSingle();
         _page = Page.Single;
         _tick.Tick += (_, _) => Tick();
-        Shown += (_, _) =>
+        Shown += async (_, _) =>
         {
             if (!ShowInTaskbar) return; // --shots 不启动服务或修改用户设置
             _core.Emit($"控制台 {AppInfo.CurrentText}（{Program.Build}）打开");
+            // Do this before the first-run shortcut can decide to create a new account.
+            if (_core.Expanded && !File.Exists(_core.P.Database))
+            {
+                bool imported = false;
+                if (!await Work(async () => imported = await Task.Run(() => LegacyImport.TryAuto(_core.P))) || IsDisposed)
+                    return;
+                if (imported)
+                {
+                    RefreshSingle();
+                    _note = "已复制旧存档，需要升级时会先自动备份";
+                    _core.Emit(_note, LogKind.Ok);
+                    Rebuild();
+                }
+            }
+            if (!playDefault && _feed != null && S.CheckUpdatesOnStart) CheckUpdates(automatic: true);
             if (playDefault) PlaySingle(manual: false);
         };
         Rebuild();
@@ -78,7 +93,7 @@ internal sealed partial class ConsoleWindow : Stage
     void Side()
     {
         Add(R(0, 0, 216, H), (p, _) => p.Glass(R(0, 0, 216, H), Color.FromArgb(0xB3, 0x12, 0x16, 0x1D), 0));
-        Label("DOF 115 台改", 28, 26, 180, 28, 19, bold: true);
+        Label(_core.Expanded ? "DOF 115 台改 R3" : "DOF 115 台改", 28, 26, 180, 28, 19, bold: true);
         var (text, color) = _job != null && !_status.Ready || _status.Starting ? ("正在启动", Ink.Gold) : _trouble != null && !_status.Ready ? ("服务器异常", Ink.Bad)
             : _status.Ready ? ("服务器运行中", Ink.Green) : _status.ServerPid != null ? ("服务器无响应", Ink.Gold) : ("服务器未启动", Color.FromArgb(0xAE, 0xB5, 0xC0));
         Add(R(28, 60, 180, 24), (p, _) => { p.Fill(R(28, 68, 8, 8), color, 2); p.Text(text, R(44, 60, 160, 24), 14, Ink.Mute, false); });
@@ -88,13 +103,13 @@ internal sealed partial class ConsoleWindow : Stage
         y += 20;
         Nav("users", "账号角色", Page.Accounts); Nav("web", "网页 GM", Page.Gm);
         Item("ticket", "CDK 兑换", null, false, false, "敬请期待");
-        Nav("tune", "设置", Page.Settings);
+        Item("tune", "设置", () => Go(Page.Settings), _page is Page.Settings or Page.More or Page.Background,
+            false, _available != null ? "新" : null, _available != null);
         y = H - 20 - 46;
         Item("down", "导出诊断包", ExportDiagnostics, false, false);
 
         void Nav(string icon, string name, Page page, bool big = false) =>
-            Item(icon, name, () => Go(page), _page == page || page == Page.Single && _page == Page.Client ||
-                page == Page.Settings && (_page is Page.More or Page.Background), big);
+            Item(icon, name, () => Go(page), _page == page || _page == Page.Client && page == (_clientFor == Mode.Public ? Page.Public : Page.Lan), big);
         void Item(string icon, string name, Action? click, bool on, bool big, string? tail = null, bool badge = false)
         {
             float top = y, h = big ? 52 : 46;
@@ -120,7 +135,7 @@ internal sealed partial class ConsoleWindow : Stage
         Rebuild();
     }
 
-    // ───────── 仅在请求进入游戏后选择客户端 ─────────
+    // ───────── 仅在启动局域网、公网服务器时检测游戏位置 ─────────
     void ClientPage()
     {
         if (_searching)
@@ -134,20 +149,21 @@ internal sealed partial class ConsoleWindow : Stage
             Card("找到游戏", "");
             Label("游戏位置", InX, CardY + 146, InW, 24, 14, Ink.Mute);
             Para(_found, InX, CardY + 174, InW, 18, 32, Ink.Text);
-            CardMain("使用并继续登录", () => UseClient(_found));
+            CardMain("使用并启动服务器", () => UseClient(_found));
             CardSecond("选择其他位置", PickClient);
         }
         else
         {
-            Card("选择游戏位置", "仅本机登录游戏需要");
+            Card("选择游戏位置", _clientFor == Mode.Public ? "公网" : "局域网");
             Para("请选择完整的 DOF 115 台改游戏文件夹，也就是 DNF.exe 所在的位置。", InX, CardY + 140, InW, 16, 28, Ink.Text);
             Rule(InX, CardY + 214, InW);
-            Para("只开服不用选游戏位置。\n返回后点「仅启动服务器」即可。", InX, CardY + 234, InW);
+            Para("这台电脑只开服、不玩游戏时不用选。", InX, CardY + 234, InW);
+            Link("不选，直接启动服务器", InX, CardY + 264, () => StartServer(_clientFor, checkClient: false));
             if (_note.Length > 0) Para(_note, InX, CardY + 312, InW, color: Ink.Red);
             CardMain("选择游戏文件夹", PickClient);
             CardSecond("自动查找游戏", Search);
         }
-        Link("返回", InX + InW, CardY + 44, () => Go(Page.Single), right: true);
+        Link("返回", InX + InW, CardY + 44, () => Go(_clientFor == Mode.Public ? Page.Public : Page.Lan), right: true);
     }
 
     async void Search()
@@ -164,9 +180,25 @@ internal sealed partial class ConsoleWindow : Stage
     {
         S.ClientFolder = folder; S.Save();
         if (_page != Page.Client) { Rebuild(); return; }
-        Go(Page.Single);
-        PlaySingle(_manualPlay);
+        StartServer(_clientFor);
     }
+
+    /// <summary>单机不检测也不搜索，没有可用位置时只让用户自己选一次。</summary>
+    void PickAndPlay(bool manual)
+    {
+        using var d = new FolderBrowserDialog { Description = "选择游戏文件夹（DNF.exe 所在的文件夹）", UseDescriptionForTitle = true, InitialDirectory = S.ClientFolder };
+        if (d.ShowDialog(this) != DialogResult.OK) return;
+        if (Core.FindFullClient(d.SelectedPath, 3) is not { } folder)
+        {
+            NeedClient(manual, GameRun.Problem(d.SelectedPath) ?? "游戏文件夹缺少 ImagePacks2，请选择完整客户端。");
+            return;
+        }
+        S.ClientFolder = folder; S.Save();
+        PlaySingle(manual);
+    }
+
+    void NeedClient(bool manual, string text) =>
+        Tell("请选择游戏位置", text, "选择游戏文件夹", () => { CloseDialog(); PickAndPlay(manual); });
 
     void PickClient()
     {
@@ -342,12 +374,10 @@ internal sealed partial class ConsoleWindow : Stage
     async void PlaySingle(bool manual)
     {
         if (_job != null || _busy || DialogOpen) return;
-        // 只有明确请求登录才查找游戏，必须在首次建号、开服、保存账号之前完成。
+        // 不检测、不搜索，只取要启动的位置。必须在首次建号、开服、保存账号之前完成。
         if (_core.ClientDir() is not { } client)
         {
-            _manualPlay = manual;
-            _found = "";
-            Go(Page.Client);
+            NeedClient(manual, "请选择 DNF.exe 所在的 DOF 115 台改游戏文件夹，只需要选一次。");
             return;
         }
         GameRun.Client = client;
@@ -403,7 +433,7 @@ internal sealed partial class ConsoleWindow : Stage
         Card(mine ? "服务器运行中" : lan ? "局域网" : "公网", mine ? lan ? "局域网" : "公网" : lan ? "同一局域网内联机" : "互联网联机");
         GmLink();
         Label("服务器 IP", InX, CardY + 146, 160, 24, 14, Ink.Mute);
-        if (!lan) Link("复制端口", InX + InW, CardY + 147, () => { Copy(Core.PortsText); Tell("已复制", "请在云服务器安全组或路由器端口转发中放行：\n" + Core.PortsText.Replace("\r\n", "\n")); }, right: true);
+        if (!lan) Link("复制端口", InX + InW, CardY + 147, () => { Copy(_core.OpenPorts); Tell("已复制", "请在云服务器安全组或路由器端口转发中放行：\n" + _core.OpenPorts.Replace("\r\n", "\n")); }, right: true);
         else if (!mine && Core.LocalAddresses().Count > 1) Link("更换", InX + InW, CardY + 147, () =>
             DropDown(InX, CardY + 176, InW, Core.LocalAddresses().Take(10).Select(a => (a, a == ip, (Action)(() => { S.LanAddress = a; S.Save(); Rebuild(); })))), right: true);
         Label(ip.Length > 0 ? ip : lan ? "未联网" : "正在获取", InX, CardY + 170, InW, 44, 28, bold: true);
@@ -425,8 +455,15 @@ internal sealed partial class ConsoleWindow : Stage
         if (_status.ServerPid != null) CardSecond("停止服务器", StopServer);
     }
 
-    void StartServer(Mode mode)
+    void StartServer(Mode mode, bool checkClient = true)
     {
+        if (_job != null || _busy) return;
+        if (checkClient && _core.ClientDir() == null)
+        {
+            _clientFor = mode; _found = _note = "";
+            Go(Page.Client);
+            return;
+        }
         Start(mode == Mode.Lan ? Page.Lan : Page.Public, false, async stop =>
         {
             // 在重启现有服务器或改防火墙之前，先确认有可用的开服数据。
@@ -439,7 +476,7 @@ internal sealed partial class ConsoleWindow : Stage
             }
             if (!await _core.AllowFirewall()) _core.Emit("Windows 防火墙放行失败，玩家连不上时请检查防火墙设置。", LogKind.Warn);
             await _core.StartServer(mode, stop);
-        }, () => StartServer(mode));
+        }, () => StartServer(mode, checkClient));
     }
 
     async void FindPublicIp()
@@ -756,17 +793,31 @@ internal sealed partial class ConsoleWindow : Stage
         PageFrame("设置", null, null);
         float right = PageX + PageW - 36;
         _setY = CardY + 12;
-        ButtonLeft("更改", right, SetRow("游戏位置", string.IsNullOrEmpty(S.ClientFolder) ? "进入游戏时自动查找，开服无需设置" : S.ClientFolder), 44, PickClient);
+        ButtonLeft("更改", right, SetRow("游戏位置", string.IsNullOrEmpty(S.ClientFolder) ? "未设置，启动局域网或公网服务器时检测" : S.ClientFolder), 44, PickClient);
         ButtonLeft("更换", right, SetRow("背景图", "控制台和登录器的背景"), 44, () => Go(Page.Background));
         SetRow("开服数据", "单机、局域网和公网均使用服务端自带的数据，与游戏位置无关");
         ButtonLeft("敬请期待", right, SetRow("真 16:9 宽屏", "扩展游戏画面视野", placeholder: true), 44, null);
-        ButtonLeft("备份", right, SetRow("备份存档", "服务器运行时也可以备份"), 44, async () =>
+        if (_core.Expanded && !File.Exists(_core.P.Database))
+            ButtonLeft("选择", right, SetRow("迁移旧存档", "自动查找同级旧版，也可选择原安装目录"), 44, async () =>
+            {
+                using var picker = new FolderBrowserDialog { Description = "选择旧版三合一根目录（包含 DNF115控制台.exe）", UseDescriptionForTitle = true };
+                if (picker.ShowDialog(this) != DialogResult.OK) return;
+                string folder = picker.SelectedPath;
+                if (await Work(() => Task.Run(() => LegacyImport.Copy(_core.P, folder))))
+                {
+                    RefreshSingle();
+                    Go(Page.Settings);
+                    Tell("旧存档已复制", "原目录保留。下次开服如需升级存档，会先自动备份。");
+                }
+            });
+        else ButtonLeft("备份", right, SetRow("备份存档", "服务器运行时也可以备份"), 44, async () =>
         {
             string folder = "";
             if (await Work(() => Task.Run(() => folder = _core.Backup()))) Tell("备份完成", folder, "打开文件夹", () => OpenFolder(folder));
         });
         Link("更多设置", PageX + 36, _setY + 26, () => Go(Page.More));
-        Label("版本 " + AppInfo.CurrentText, right - 300, _setY + 26, 300, 24, 14, Ink.Mute, align: ContentAlignment.MiddleRight);
+        var x = _feed == null ? right : UpdateButton(right, _setY + 16);
+        Label("版本 " + AppInfo.CurrentText, x - 200, _setY + 26, 180, 24, 14, Ink.Mute, align: ContentAlignment.MiddleRight);
     }
 
     void MorePage()
@@ -775,7 +826,28 @@ internal sealed partial class ConsoleWindow : Stage
         float right = PageX + PageW - 36;
         _setY = CardY + 12;
         Check("", right - 18, SetRow("允许多开", "用不同账号同时开多个游戏窗口，关闭此项不影响已打开的窗口") + 10, S.MultiOpen, () => { S.MultiOpen = !S.MultiOpen; S.Save(); Rebuild(); });
-        ButtonLeft("敬请期待", right, SetRow("自动更新", "控制台和玩家登录器版本更新", placeholder: true), 44, null);
+        if (_feed == null) SetRow("自动更新", "此版本未配置更新源", placeholder: true);
+        else
+        {
+            float updateY = SetRow("自动更新", _updateNote);
+            float updateX = UpdateButton(right, updateY);
+            Check("启动时检查", updateX - 132, updateY + 10, S.CheckUpdatesOnStart, () =>
+            {
+                S.CheckUpdatesOnStart = !S.CheckUpdatesOnStart;
+                S.Save();
+                Rebuild();
+            });
+        }
+        if (_core.Expanded)
+        {
+            float gmY = SetRow("本机增强 GM", "重启服务端后生效，浏览器访问 http://127.0.0.1:7002/");
+            Check("", right - 18, gmY + 10, S.LocalEnhancedGm, () =>
+            {
+                S.LocalEnhancedGm = !S.LocalEnhancedGm;
+                S.Save();
+                Rebuild();
+            });
+        }
         ButtonLeft("查看", right, SetRow("运行日志", "控制台、服务器和启动游戏的记录"), 44, LogDialog);
         float y = SetRow("打开文件夹", "");
         float x = ButtonLeft("程序", right, y, 44, () => OpenFolder(_core.P.Root)) - 12;

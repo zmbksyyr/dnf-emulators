@@ -35,9 +35,9 @@ public sealed class Cn115SpiritHeavenPreparation(SpiritHeavenRunStore runs, Sqli
 
 	private Task? timer;
 
-	public TimeProvider Clock { get; init; } = TimeProvider.System;
+	public TimeProvider Clock { get; set; } = TimeProvider.System;
 
-	public SemaphoreSlim? OperationGate { get; init; }
+	public SemaphoreSlim? OperationGate { get; set; }
 
 	public async Task<bool> GmMoveRoomAsync(GameConnectionState c, GmRoomTarget target, CancellationToken ct)
 	{
@@ -94,6 +94,7 @@ public sealed class Cn115SpiritHeavenPreparation(SpiritHeavenRunStore runs, Sqli
 			case 70:
 			case 71:
 			case 72:
+			case 1426:
 			case 1519:
 				flag2 = true;
 				break;
@@ -131,23 +132,113 @@ public sealed class Cn115SpiritHeavenPreparation(SpiritHeavenRunStore runs, Sqli
 				{
 					if ((object)savedSpecialDungeon != null)
 					{
-						SpiritHeavenRun? spiritHeavenRun = runs.Find(owner, savedSpecialDungeon.RunId, Clock.GetUtcNow());
+						SpiritHeavenRun spiritHeavenRun = runs.Find(owner, savedSpecialDungeon.RunId, Clock.GetUtcNow());
 						if (spiritHeavenRun == null || spiritHeavenRun.State != SpiritHeavenRun.RunState.Ready)
 						{
-							goto IL_04d9;
+							goto IL_04e8;
 						}
 					}
 					await Enter(c, valueOrDefault.Difficulty, frame, ct);
 					return true;
 				}
 			}
-			goto IL_04d9;
-			IL_04d9:
+			goto IL_04e8;
+			IL_0ec4:
+			string id;
+			QuestAdventureState state;
+			SpiritHeavenBattle battle;
+			int num;
+			if (opcode == 45 && body.Length == 128)
+			{
+				string key = $"move:{process}:{c.ConnectionId}:{BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11))}";
+				if ((object)counters.FindReceipt(owner.Account, owner.Character, id, key, body) != null)
+				{
+					return true;
+				}
+				byte[] prefix = state.CurrentRoom.Map.Prefix;
+				int x = body[0];
+				int y = body[1];
+				if ((object)runs.Execute(owner, id, key, body, Clock.GetUtcNow(), (SpiritHeavenRun r) =>
+				{
+					if (!r.Move(c.ConnectionId, battle.Attempt, x, y, Clock.GetUtcNow()))
+					{
+						throw new InvalidDataException("Spirit Heaven door unavailable");
+					}
+					return new SpiritHeavenRunStore.Transition(new byte[1] { 1 });
+				}) == null)
+				{
+					return true;
+				}
+				QuestAdventureState questAdventureState = state;
+				num = x - prefix[0];
+				int num2 = y - prefix[1];
+				byte? entryDirection;
+				switch (num)
+				{
+				case -1:
+					if (num2 == 0)
+					{
+						entryDirection = 0;
+						break;
+					}
+					goto default;
+				case 1:
+					if (num2 == 0)
+					{
+						entryDirection = 1;
+						break;
+					}
+					goto default;
+				case 0:
+					if (num2 != -1)
+					{
+						if (num2 == 1)
+						{
+							entryDirection = 3;
+							break;
+						}
+						goto default;
+					}
+					entryDirection = 2;
+					break;
+				default:
+					entryDirection = null;
+					break;
+				}
+				questAdventureState.EntryDirection = entryDirection;
+				battle.Placement = MoveMapCn115.Placement(body);
+				state.Loaded = false;
+				battle.RoomSent = false;
+				battle.LoadingRequested = false;
+				battle.DeathsSent.Clear();
+				battle.LifeSent = null;
+				battle.TimerSent = null;
+				await Advance(c, id, ct);
+			}
+			else if (opcode == 1519 && body.Length == 8)
+			{
+				SpiritHeavenCn115.Report report = SpiritHeavenCn115.ParseReport(body);
+				if (report.Passive == 0)
+				{
+					return true;
+				}
+				string text = $"pickup:{state.Room}";
+				runs.Execute(owner, id, text, Encoding.UTF8.GetBytes($"{text}:{report.Passive}"), Clock.GetUtcNow(), (SpiritHeavenRun r) =>
+				{
+					if (!r.Pickup(c.ConnectionId, battle.Attempt, report.Passive, Clock.GetUtcNow()))
+					{
+						throw new InvalidDataException("Spirit Heaven pickup unavailable");
+					}
+					return new SpiritHeavenRunStore.Transition(new byte[1] { 1 });
+				});
+			}
+			goto end_IL_0192;
+			IL_04e8:
 			if (savedSpecialDungeon?.Content != "spirit-heaven")
 			{
 				return true;
 			}
-			string id = savedSpecialDungeon.RunId;
+			id = savedSpecialDungeon.RunId;
 			SpiritHeavenRun spiritHeavenRun2 = Owned(c, id);
 			if (opcode == 42 && frame.Length == 13 && spiritHeavenRun2.State == SpiritHeavenRun.RunState.Ready)
 			{
@@ -169,12 +260,19 @@ public sealed class Cn115SpiritHeavenPreparation(SpiritHeavenRunStore runs, Sqli
 			}
 			await Advance(c, id, ct);
 			spiritHeavenRun2 = Owned(c, id);
-			SpiritHeavenBattle battle = c.QuestAdventure?.SpiritHeaven;
+			battle = c.QuestAdventure?.SpiritHeaven;
 			if (battle == null || battle.RunId != id || battle.Attempt != spiritHeavenRun2.Attempt || !battle.EntrySent || !battle.RoomSent)
 			{
 				return true;
 			}
-			if ((opcode == 42 && frame.Length == 13) || (opcode == 72 && spiritHeavenRun2.State == SpiritHeavenRun.RunState.Succeeded && body.Length == 16 && body[0] == 1 && body[1] <= 2 && body[2] == 1 && ((ReadOnlySpan<byte>)body.AsSpan(3)).IndexOfAnyExcept((byte)0) < 0))
+			ushort num3 = opcode;
+			bool flag5 = (((uint)(num3 - 69) <= 1u || num3 == 1426) ? true : false);
+			if (flag5 && frame.Length == 13 && spiritHeavenRun2.State == SpiritHeavenRun.RunState.Succeeded && adventure != null)
+			{
+				await adventure.AcknowledgeSeonCardAsync(c, (ushort)((opcode == 1426) ? 71 : opcode), ct);
+				return true;
+			}
+			if ((opcode == 42 && frame.Length == 13) || (opcode == 72 && spiritHeavenRun2.State == SpiritHeavenRun.RunState.Succeeded && body.Length == 16 && body[0] == 1 && body[1] <= 2 && body[2] <= 1 && ((ReadOnlySpan<byte>)body.AsSpan(3)).IndexOfAnyExcept((byte)0) < 0))
 			{
 				if (spiritHeavenRun2.State == SpiritHeavenRun.RunState.Succeeded && !spiritHeavenRun2.Claimed)
 				{
@@ -209,19 +307,19 @@ public sealed class Cn115SpiritHeavenPreparation(SpiritHeavenRunStore runs, Sqli
 				await Advance(c, id, ct);
 				return true;
 			}
-			QuestAdventureState state = battle.State;
+			state = battle.State;
 			if (!state.Loaded || state.Room != spiritHeavenRun2.Encounter.Room || spiritHeavenRun2.State != SpiritHeavenRun.RunState.Fighting || spiritHeavenRun2.Dead)
 			{
 				return true;
 			}
 			if (opcode != 39)
 			{
-				goto IL_0dd7;
+				goto IL_0ec4;
 			}
-			int num = body.Length;
+			num = body.Length;
 			if (num < 88 || num > 512 || body.Length % 8 != 0)
 			{
-				goto IL_0dd7;
+				goto IL_0ec4;
 			}
 			ushort actor = BinaryPrimitives.ReadUInt16LittleEndian(body);
 			byte[][] records = state.CurrentRoom.Map.Records;
@@ -233,8 +331,8 @@ public sealed class Cn115SpiritHeavenPreparation(SpiritHeavenRunStore runs, Sqli
 			if (spiritHeavenRun2.Encounter.ActorAlive(state.Room, -1, slot))
 			{
 				uint monster = BinaryPrimitives.ReadUInt32LittleEndian(records[slot].AsSpan(8));
-				string key = $"kill:{state.Room}:{slot}";
-				if ((object)runs.Execute(owner, id, key, Encoding.UTF8.GetBytes($"{key}:{monster}"), Clock.GetUtcNow(), (SpiritHeavenRun r) =>
+				string key2 = $"kill:{state.Room}:{slot}";
+				if ((object)runs.Execute(owner, id, key2, Encoding.UTF8.GetBytes($"{key2}:{monster}"), Clock.GetUtcNow(), (SpiritHeavenRun r) =>
 				{
 					if (!r.Kill(c.ConnectionId, battle.Attempt, state.Room, slot, monster, Clock.GetUtcNow()))
 					{
@@ -242,7 +340,7 @@ public sealed class Cn115SpiritHeavenPreparation(SpiritHeavenRunStore runs, Sqli
 					}
 					return new SpiritHeavenRunStore.Transition(new byte[1] { 1 })
 					{
-						Quests = adventure.SpiritHeavenQuestPlan(r, monster, id + ":" + key, clear: false)
+						Quests = adventure.SpiritHeavenQuestPlan(r, monster, id + ":" + key2, clear: false)
 					};
 				}) == null)
 				{
@@ -251,95 +349,9 @@ public sealed class Cn115SpiritHeavenPreparation(SpiritHeavenRunStore runs, Sqli
 				battle.QuestsPending = true;
 			}
 			await Advance(c, id, ct);
-			goto end_IL_0188;
-			IL_0dd7:
-			if (opcode == 45 && body.Length == 128)
-			{
-				string key2 = $"move:{process}:{c.ConnectionId}:{BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11))}";
-				if ((object)counters.FindReceipt(owner.Account, owner.Character, id, key2, body) != null)
-				{
-					return true;
-				}
-				byte[] prefix = state.CurrentRoom.Map.Prefix;
-				int x = body[0];
-				int y = body[1];
-				if ((object)runs.Execute(owner, id, key2, body, Clock.GetUtcNow(), (SpiritHeavenRun r) =>
-				{
-					if (!r.Move(c.ConnectionId, battle.Attempt, x, y, Clock.GetUtcNow()))
-					{
-						throw new InvalidDataException("Spirit Heaven door unavailable");
-					}
-					return new SpiritHeavenRunStore.Transition(new byte[1] { 1 });
-				}) == null)
-				{
-					return true;
-				}
-				QuestAdventureState questAdventureState = state;
-				num = x - prefix[0];
-				int num2 = y - prefix[1];
-				byte? entryDirection;
-				switch (num)
-				{
-				case -1:
-					if (num2 != 0)
-					{
-						goto default;
-					}
-					entryDirection = 0;
-					break;
-				case 1:
-					if (num2 != 0)
-					{
-						goto default;
-					}
-					entryDirection = (byte)1;
-					break;
-				case 0:
-					if (num2 != -1)
-					{
-						if (num2 != 1)
-						{
-							goto default;
-						}
-						entryDirection = (byte)3;
-						break;
-					}
-					entryDirection = (byte)2;
-					break;
-				default:
-					entryDirection = null;
-					break;
-				}
-				questAdventureState.EntryDirection = entryDirection;
-				battle.Placement = MoveMapCn115.Placement(body);
-				state.Loaded = false;
-				battle.RoomSent = false;
-				battle.LoadingRequested = false;
-				battle.DeathsSent.Clear();
-				battle.LifeSent = null;
-				battle.TimerSent = null;
-				await Advance(c, id, ct);
-			}
-			else if (opcode == 1519 && body.Length == 8)
-			{
-				SpiritHeavenCn115.Report report = SpiritHeavenCn115.ParseReport(body);
-				if (report.Passive == 0)
-				{
-					return true;
-				}
-				string text = $"pickup:{state.Room}";
-				runs.Execute(owner, id, text, Encoding.UTF8.GetBytes($"{text}:{report.Passive}"), Clock.GetUtcNow(), (SpiritHeavenRun r) =>
-				{
-					if (!r.Pickup(c.ConnectionId, battle.Attempt, report.Passive, Clock.GetUtcNow()))
-					{
-						throw new InvalidDataException("Spirit Heaven pickup unavailable");
-					}
-					return new SpiritHeavenRunStore.Transition(new byte[1] { 1 });
-				});
-			}
-			end_IL_0188:;
+			end_IL_0192:;
 		}
-		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
+		catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? 1 : 0) != 0)
 		{
 			log.Write(ProtocolLogLevel.Warn, "SPIRIT-HEAVEN", $"C{opcode} rejected: {ex.Message}", c.ConnectionId);
 		}
@@ -388,8 +400,7 @@ public sealed class Cn115SpiritHeavenPreparation(SpiritHeavenRunStore runs, Sqli
 	private static Task Send(GameConnectionState c, byte category, ushort opcode, byte[] body, CancellationToken ct)
 	{
 		int num = opcode % 14;
-		bool flag = (((uint)(num - 2) <= 2u || num == 9 || num == 12) ? true : false);
-		int num2 = (flag ? 16 : 8);
+		int num2 = (((uint)(num - 2) <= 2u || num == 9 || num == 12) ? 16 : 8);
 		byte[] array = new byte[(body.Length + num2 - 1) / num2 * num2];
 		body.CopyTo(array, 0);
 		return c.Sink.SendAsync(GamePacketCn115.Seal(category, opcode, Cn115PacketCipher.Transform(c.Cn115KeyMaterial, opcode, array, encrypt: true)), "CN115 Spirit Heaven", ct);
@@ -455,7 +466,7 @@ public sealed class Cn115SpiritHeavenPreparation(SpiritHeavenRunStore runs, Sqli
 
 	private void StartTimer()
 	{
-		if (OperationGate != null && timer == null)
+		if (OperationGate != null && !stopping.IsCancellationRequested && timer == null)
 		{
 			timer = Tick();
 		}
@@ -464,7 +475,6 @@ public sealed class Cn115SpiritHeavenPreparation(SpiritHeavenRunStore runs, Sqli
 	private async Task Tick()
 	{
 		using PeriodicTimer ticks = new PeriodicTimer(TimeSpan.FromMilliseconds(250L), Clock);
-		_ = 2;
 		try
 		{
 			while (await ticks.WaitForNextTickAsync(stopping.Token))
@@ -475,17 +485,22 @@ public sealed class Cn115SpiritHeavenPreparation(SpiritHeavenRunStore runs, Sqli
 					SettleActive();
 					GameConnectionState[] array = battles.Values.Select((SpiritHeavenBattle b) => b.Connection).Concat(pending.Values.Select(((SpecialDungeonOwner Owner, GameConnectionState Connection) p) => p.Connection)).Distinct()
 						.ToArray();
-					foreach (GameConnectionState c in array)
+					GameConnectionState[] array2 = array;
+					foreach (GameConnectionState c in array2)
 					{
 						try
 						{
 							await ReconcileAsync(c, stopping.Token);
 						}
-						catch (Exception ex) when (!(ex is OperationCanceledException))
+						catch (Exception ex) when (!(ex is OperationCanceledException && stopping.IsCancellationRequested))
 						{
 							Warn(c, ex);
 						}
 					}
+				}
+				catch (Exception ex) when (!(ex is OperationCanceledException && stopping.IsCancellationRequested))
+				{
+					log.Write(ProtocolLogLevel.Error, "SPIRIT-HEAVEN", "Timer tick failed: " + ex.Message, 0L);
 				}
 				finally
 				{
@@ -496,14 +511,23 @@ public sealed class Cn115SpiritHeavenPreparation(SpiritHeavenRunStore runs, Sqli
 		catch (OperationCanceledException) when (stopping.IsCancellationRequested)
 		{
 		}
+		catch (Exception ex)
+		{
+			log.Write(ProtocolLogLevel.Error, "SPIRIT-HEAVEN", "Timer loop terminated unexpectedly: " + ex.Message, 0L);
+		}
+		finally
+		{
+			timer = null;
+		}
 	}
 
 	public async ValueTask DisposeAsync()
 	{
 		await stopping.CancelAsync();
-		if (timer != null)
+		Task? loop = timer;
+		if (loop != null)
 		{
-			await timer;
+			await loop;
 		}
 		stopping.Dispose();
 	}
@@ -636,8 +660,9 @@ public sealed class Cn115SpiritHeavenPreparation(SpiritHeavenRunStore runs, Sqli
 				if (spiritHeavenRun.State == SpiritHeavenRun.RunState.Succeeded && !spiritHeavenRun.Claimed)
 				{
 					runs.Claim(actor, id, rewards, now);
+					spiritHeavenRun = runs.Find(actor, id, now) ?? spiritHeavenRun;
 				}
-				if (spiritHeavenRun.Battle.LoadedAt.HasValue)
+				if (spiritHeavenRun.Battle.LoadedAt.HasValue && !(spiritHeavenRun.State == SpiritHeavenRun.RunState.Succeeded && spiritHeavenRun.Claimed))
 				{
 					continue;
 				}
@@ -662,7 +687,12 @@ public sealed class Cn115SpiritHeavenPreparation(SpiritHeavenRunStore runs, Sqli
 		}
 	}
 
-	public async Task ReconcileAsync(GameConnectionState c, CancellationToken ct)
+	public Task ReconcileAsync(GameConnectionState c, CancellationToken ct)
+	{
+		return ReconcileAsync(c, ct, null);
+	}
+
+	public async Task ReconcileAsync(GameConnectionState c, CancellationToken ct, ActiveSpecialDungeonLookup? activeRuns)
 	{
 		KeyValuePair<string, (SpecialDungeonOwner, GameConnectionState)>[] array = pending.Where((KeyValuePair<string, (SpecialDungeonOwner Owner, GameConnectionState Connection)> p) => p.Value.Connection == c).ToArray();
 		for (int num = 0; num < array.Length; num++)
@@ -674,7 +704,8 @@ public sealed class Cn115SpiritHeavenPreparation(SpiritHeavenRunStore runs, Sqli
 			}
 		}
 		SpiritHeavenBattle[] array2 = battles.Values.Where((SpiritHeavenBattle spiritHeavenBattle) => spiritHeavenBattle.Connection == c).ToArray();
-		foreach (SpiritHeavenBattle b in array2)
+		SpiritHeavenBattle[] array3 = array2;
+		foreach (SpiritHeavenBattle b in array3)
 		{
 			if (Live(c) && Owner(c) == b.Owner)
 			{
@@ -700,18 +731,18 @@ public sealed class Cn115SpiritHeavenPreparation(SpiritHeavenRunStore runs, Sqli
 			return;
 		}
 		SpecialDungeonOwner owner = Owner(c);
-		SavedSpecialDungeon savedSpecialDungeon = counters.Find(owner.Account, owner.Character);
-		if (savedSpecialDungeon?.Content != "spirit-heaven")
+		ActiveSpecialDungeon activeSpecialDungeon = counters.FindActive(owner.Account, owner.Character, activeRuns);
+		if (activeSpecialDungeon?.Content != "spirit-heaven")
 		{
 			return;
 		}
 		DateTimeOffset now = Clock.GetUtcNow();
-		SpiritHeavenRun spiritHeavenRun2 = runs.Find(owner, savedSpecialDungeon.RunId, now);
-		if (spiritHeavenRun2.Closed || spiritHeavenRun2.Server != c.Cn115ServerNo || spiritHeavenRun2.Channel != c.Cn115ChannelNo || (c.QuestAdventure != null && c.QuestAdventure.SpiritHeaven?.RunId != savedSpecialDungeon.RunId))
+		SpiritHeavenRun spiritHeavenRun2 = runs.Find(owner, activeSpecialDungeon.RunId, now);
+		if (spiritHeavenRun2.Closed || spiritHeavenRun2.Server != c.Cn115ServerNo || spiritHeavenRun2.Channel != c.Cn115ChannelNo || (c.QuestAdventure != null && c.QuestAdventure.SpiritHeaven?.RunId != activeSpecialDungeon.RunId))
 		{
 			return;
 		}
-		active[savedSpecialDungeon.RunId] = owner;
+		active[activeSpecialDungeon.RunId] = owner;
 		if (!spiritHeavenRun2.Owns(owner, c.ConnectionId))
 		{
 			if (spiritHeavenRun2.Connection != 0L)
@@ -719,7 +750,7 @@ public sealed class Cn115SpiritHeavenPreparation(SpiritHeavenRunStore runs, Sqli
 				return;
 			}
 			string text3 = $"reconnect:{process}:{c.ConnectionId}:{spiritHeavenRun2.Attempt}:{spiritHeavenRun2.DisconnectedAt?.UtcTicks}";
-			if ((object)runs.Execute(owner, savedSpecialDungeon.RunId, text3, Encoding.UTF8.GetBytes(text3), now, (SpiritHeavenRun r) =>
+			if ((object)runs.Execute(owner, activeSpecialDungeon.RunId, text3, Encoding.UTF8.GetBytes(text3), now, (SpiritHeavenRun r) =>
 			{
 				if (!r.Reconnect(owner, c.ConnectionId, now))
 				{
@@ -732,7 +763,7 @@ public sealed class Cn115SpiritHeavenPreparation(SpiritHeavenRunStore runs, Sqli
 			}
 		}
 		StartTimer();
-		await Advance(c, savedSpecialDungeon.RunId, ct);
+		await Advance(c, activeSpecialDungeon.RunId, ct);
 	}
 
 	private bool Disconnect(SpecialDungeonOwner owner, string id, long connection)
@@ -765,7 +796,7 @@ public sealed class Cn115SpiritHeavenPreparation(SpiritHeavenRunStore runs, Sqli
 		SpecialDungeonOwner owner = run.Owner;
 		active[id] = owner;
 		SpiritHeavenRun.RunState state = run.State;
-		if ((state != SpiritHeavenRun.RunState.Fighting && state != SpiritHeavenRun.RunState.Succeeded) || 1 == 0)
+		if (state != SpiritHeavenRun.RunState.Fighting && state != SpiritHeavenRun.RunState.Succeeded)
 		{
 			return;
 		}
@@ -845,20 +876,11 @@ public sealed class Cn115SpiritHeavenPreparation(SpiritHeavenRunStore runs, Sqli
 			GameConnectionState c2 = c;
 			byte rank = run.Battle.Rank;
 			int score = run.Battle.Score;
-			IReadOnlyList<SpiritHeavenCn115.Reward> readOnlyList2;
-			if ((object)reward != null)
-			{
-				IReadOnlyList<SpiritHeavenCn115.Reward> readOnlyList = new _003C_003Ez__ReadOnlySingleElementList<SpiritHeavenCn115.Reward>(new SpiritHeavenCn115.Reward((uint)reward.Item, (uint)reward.Count));
-				readOnlyList2 = readOnlyList;
-			}
-			else
-			{
-				IReadOnlyList<SpiritHeavenCn115.Reward> readOnlyList = Array.Empty<SpiritHeavenCn115.Reward>();
-				readOnlyList2 = readOnlyList;
-			}
-			await Send(c2, 0, 1477, SpiritHeavenCn115.Result(0, rank, (uint)score, readOnlyList2), ct);
+			IReadOnlyList<SpiritHeavenCn115.Reward> readOnlyList = (((object)reward == null) ? ((IReadOnlyList<SpiritHeavenCn115.Reward>)Array.Empty<SpiritHeavenCn115.Reward>()) : ((IReadOnlyList<SpiritHeavenCn115.Reward>)new _003C_003Ez__ReadOnlySingleElementList<SpiritHeavenCn115.Reward>(new SpiritHeavenCn115.Reward((uint)reward.Item, (uint)reward.Count))));
+			await Send(c2, 0, 1477, SpiritHeavenCn115.Result(0, rank, (uint)score, readOnlyList), ct);
 			battle.RewardSent = true;
 			battle.State.Settled = true;
+			await adventure.NotifyCn110ContentCompletionAsync(c, owner.Account, owner.Character, battle.State, "spirit-heaven", ct);
 		}
 		await PublishLife(battle, run, force: false, ct);
 		if (battle.QuestsPending)

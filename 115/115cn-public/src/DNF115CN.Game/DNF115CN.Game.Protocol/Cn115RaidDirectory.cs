@@ -9,29 +9,36 @@ using DNF115CN.Protocol.Game;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class Cn115RaidDirectory
+public sealed partial class Cn115RaidDirectory
 {
 	public sealed record Limits(int Members, int Parties, int PartyMembers = 4)
 	{
-		public bool Prey { get; init; }
+		public bool Prey { get; set; }
 	}
 
 	public sealed record Member(long Account, long Character, byte Seat, byte Party, GameConnectionState? Connection)
 	{
-		public byte PreySlot { get; init; }
+        internal LogicalSession.IdentityStamp? Stamp { get; init; } = Connection?.Session.ReadIdentity();
 
-		public DateTimeOffset? RecoveryUntil { get; init; }
+        internal bool Current => Connection != null && !Connection.StreamBroken && !Connection.Disconnected.IsCancellationRequested
+            && Stamp is { } stamp && stamp.Account == Account && stamp.Character == Character && Connection.Session.Owns(stamp);
 
-		public ModernRaidRun.RetryTimer[] Retries { get; init; } = Array.Empty<ModernRaidRun.RetryTimer>();
+		public byte PreySlot { get; set; }
 
-		public OzmaSanity.Actor? Sanity { get; init; }
+		public DateTimeOffset? RecoveryUntil { get; set; }
+
+		public ModernRaidRun.RetryTimer[] Retries { get; set; } = Array.Empty<ModernRaidRun.RetryTimer>();
+
+		public OzmaSanity.Actor? Sanity { get; set; }
 	}
 
 	public sealed record Snapshot(uint Key, byte Server, byte Channel, long Leader, Limits Limits, RaidCommandCn115.CreateRequest Options, Member[] Members, string? RunId, long Revision)
 	{
-		public byte NativeState { get; init; }
+		public byte NativeState { get; set; }
 
-		public sbyte NativePhase { get; init; } = -1;
+		public sbyte NativePhase { get; set; } = -1;
+
+		public Guid LobbyR171 { get; init; }
 	}
 
 	public sealed record Departure(Snapshot Before, Snapshot? After);
@@ -47,6 +54,8 @@ public sealed class Cn115RaidDirectory
 		public long Leader = leader;
 
 		public long Revision;
+
+		public Guid LobbyR171 = Guid.NewGuid();
 
 		public Limits Limits = limits;
 
@@ -72,7 +81,8 @@ public sealed class Cn115RaidDirectory
 				}).ToArray(), RunId, Revision)
 			{
 				NativeState = NativeState,
-				NativePhase = NativePhase
+				NativePhase = NativePhase,
+				LobbyR171 = LobbyR171
 			};
 		}
 	}
@@ -83,14 +93,110 @@ public sealed class Cn115RaidDirectory
 
 	private readonly Dictionary<(long Connection, long Character, ushort Sequence), (byte[] Request, uint Key)> receipts = new Dictionary<(long, long, ushort), (byte[], uint)>();
 
-	private ushort nextId = 1;
+
+
+
+    public Func<byte, byte, byte, byte, bool> RecruitmentScope { get; init; } = (s, c, s2, c2) => s == s2 && c == c2;
+    internal bool SameEntry(byte server, byte channel, byte otherServer, byte otherChannel) =>
+        channel == otherChannel && RecruitmentScope(server, channel, otherServer, otherChannel);
+
+    public Func<byte, byte, ushort>? ReserveRaidId { get; init; }
+    private ushort nextId = 1;
+
+	private static bool BlocksAccountOrCharacter(Group g, long account, long character)
+	{
+		// 1.1.0 Ch.8 #9: 离线待结算的团本（!Current 且处于结算期 NativeState==3）不阻塞同账号其他角色建队。
+		return g.Members.Any((Member m) =>
+			m.Character == character
+			|| (m.Account == account && (m.Current || g.RunId == null || g.NativeState != 3)));
+	}
 
 	public bool Contains(long account, long character)
 	{
 		using (gate.EnterScope())
 		{
-			return groups.Values.Any((Group g) => g.Members.Any((Member m) => m.Account == account || m.Character == character));
+			return groups.Values.Any((Group g) => BlocksAccountOrCharacter(g, account, character));
 		}
+	}
+
+	/// <summary>
+	/// 清理断开或失效连接残留的旧攻坚队成员身份（仅移除 !m.Current 且不属于当前连接的记录，并触发持久化同步）。
+	/// </summary>
+	public bool PurgeStaleMembership(GameConnectionState c, long account, long character)
+	{
+		List<(uint Key, Snapshot? After)> mutations = new List<(uint, Snapshot?)>();
+		using (gate.EnterScope())
+		{
+			PurgeStaleMembershipLocked(c, account, character, mutations);
+		}
+		foreach (var (k, after) in mutations)
+		{
+			DurableMutationR171?.Invoke(k, after);
+		}
+		return mutations.Count > 0;
+	}
+
+	private bool PurgeStaleMembershipLocked(GameConnectionState c, long account, long character, List<(uint Key, Snapshot? After)>? mutations)
+	{
+		bool removed = false;
+		foreach (uint key in groups.Keys.ToArray())
+		{
+			if (!groups.TryGetValue(key, out Group? group) || group.RunId != null)
+			{
+				continue;
+			}
+			if (!group.Members.Any((Member m) => m.Account == account || m.Character == character))
+			{
+				continue;
+			}
+			bool unpaidOtherChannel = !SameEntry(group.Server, group.Channel, c.Cn115ServerNo, c.Cn115ChannelNo);
+			int count = group.Members.RemoveAll((Member m) =>
+				(m.Account == account || m.Character == character) &&
+				((!m.Current && m.Connection != c) || unpaidOtherChannel));
+			if (count <= 0)
+			{
+				continue;
+			}
+			removed = true;
+			group.Revision++;
+			Snapshot? after = AfterDeparture(group);
+			mutations?.Add((key, after));
+			if (mutations == null)
+			{
+				DurableMutationR171?.Invoke(key, after);
+			}
+		}
+		return removed;
+	}
+
+	internal bool ReleaseStaleRunMember(string runId, long account, long character)
+	{
+		Snapshot? after = null;
+		uint mutatedKey = 0;
+		bool removed = false;
+		using (gate.EnterScope())
+		{
+			Group? group = groups.Values.SingleOrDefault((Group g) => g.RunId == runId);
+			if (group == null)
+			{
+				return false;
+			}
+			int count = group.Members.RemoveAll((Member m) =>
+				m.Account == account && m.Character == character && !m.Current);
+			if (count <= 0)
+			{
+				return false;
+			}
+			removed = true;
+			mutatedKey = group.Key;
+			group.Revision++;
+			after = AfterDeparture(group);
+		}
+		if (removed)
+		{
+			DurableMutationR171?.Invoke(mutatedKey, after);
+		}
+		return removed;
 	}
 
 	public Snapshot? Find(GameConnectionState c)
@@ -125,13 +231,29 @@ public sealed class Cn115RaidDirectory
 		}
 	}
 
+	public Snapshot? FindByMember(byte server, long character)
+	{
+		using (gate.EnterScope())
+		{
+			return groups.Values.FirstOrDefault((Group g) => g.Server == server && g.Members.Any((Member m) => m.Character == character))?.Capture();
+		}
+	}
+
+	public Snapshot? FindByMember(byte server, byte channel, long character)
+	{
+		using (gate.EnterScope())
+		{
+			return groups.Values.FirstOrDefault((Group g) => SameEntry(g.Server, g.Channel, server, channel) && g.Members.Any((Member m) => m.Character == character))?.Capture();
+		}
+	}
+
 	public Snapshot? FindPreviousChannelMembership(GameConnectionState c)
 	{
 		using (gate.EnterScope())
 		{
 			Identity(c, out var account, out var character);
 			Group obj = groups.Values.SingleOrDefault((Group g) => g.Members.Any((Member m) => m.Account == account && m.Character == character));
-			if (obj == null || (obj.Server == c.Cn115ServerNo && obj.Channel == c.Cn115ChannelNo))
+			if (obj == null || SameEntry(obj.Server, obj.Channel, c.Cn115ServerNo, c.Cn115ChannelNo))
 			{
 				return null;
 			}
@@ -154,7 +276,7 @@ public sealed class Cn115RaidDirectory
 				}
 				return value.Capture();
 			}
-			if (run.Closed || run.Members.Any((ModernRaidRun.Member m) => !m.Withdrawn && Contains(m.Account, m.Character)))
+			if (run.Closed || run.Members.Any((ModernRaidRun.Member m) => !run.ReleasedFromRecruitment(m) && Contains(m.Account, m.Character)))
 			{
 				throw new InvalidDataException("Recovered raid members already belong to another group");
 			}
@@ -163,7 +285,7 @@ public sealed class Cn115RaidDirectory
 				RunId = text
 			};
 			obj.Members.AddRange(from m in run.Members
-				where !m.Withdrawn
+				where !run.ReleasedFromRecruitment(m)
 				select new Member(m.Account, m.Character, m.Seat, m.Party, null));
 			groups.Add(obj.Key, obj);
 			return SynchronizeRun(run);
@@ -177,14 +299,15 @@ public sealed class Cn115RaidDirectory
 			Identity(c, out var account, out var character);
 			Group obj = groups.Values.SingleOrDefault((Group g) => g.RunId == runId) ?? throw new InvalidDataException("Unknown raid run");
 			int num = obj.Members.FindIndex((Member m) => m.Account == account && m.Character == character);
-			if (num >= 0 && obj.Server == c.Cn115ServerNo && obj.Channel == c.Cn115ChannelNo)
+			if (num >= 0 && SameEntry(obj.Server, obj.Channel, c.Cn115ServerNo, c.Cn115ChannelNo))
 			{
 				GameConnectionState connection = obj.Members[num].Connection;
 				if (connection == null || connection == c || !Owns(obj.Members[num], connection))
 				{
 					obj.Members[num] = obj.Members[num] with
 					{
-						Connection = c
+						Connection = c,
+                        Stamp = c.Session.ReadIdentity()
 					};
 					obj.Revision++;
 					return obj.Capture();
@@ -199,17 +322,20 @@ public sealed class Cn115RaidDirectory
 		using (gate.EnterScope())
 		{
 			Group group = groups.Values.SingleOrDefault((Group g) => g.RunId == run.Id.ToString("N")) ?? throw new InvalidDataException("Unknown raid run");
-			if (group.Members.RemoveAll((Member m) => run.Members.Single((ModernRaidRun.Member r) => r.Character == m.Character).Withdrawn) > 0)
+			if (run.Members.Any(m => !run.ReleasedFromRecruitment(m)) &&
+				group.Members.RemoveAll(m => run.ReleasedFromRecruitment(run.Members.Single(r => r.Character == m.Character))) > 0)
 			{
 				group.Revision++;
 			}
-			if (group.Leader != run.Leader)
+			long projectedLeader = group.Members.Any(m => m.Character == run.Leader)
+				? run.Leader : group.Members.MinBy(m => m.Seat)!.Character;
+			if (group.Leader != projectedLeader)
 			{
-				group.Leader = run.Leader;
+				group.Leader = projectedLeader;
 				group.Revision++;
 			}
 			bool hasValue = run.Capture().PhaseStartedAt.HasValue;
-			bool flag = run.RaidId == 8 || run.IsNabel || run.IsInae;
+			bool flag = run.RaidId == 8 || run.RaidId == 11 || run.RaidId == 14 || run.IsNabel || run.IsInae;
 			if (flag)
 			{
 				ModernRaidRun.RunState state = run.State;
@@ -279,13 +405,18 @@ public sealed class Cn115RaidDirectory
 		using (gate.EnterScope())
 		{
 			Group obj = groups.Values.Single((Group g) => g.RunId == run.Id.ToString("N"));
-			obj.Members.RemoveAll((Member m) => run.Members.Single((ModernRaidRun.Member r) => r.Character == m.Character).Expired);
+			obj.Members.RemoveAll(m => !RecruitingSeat(obj, m) || run.Members.Any(r => r.Character == m.Character && (r.Expired || r.ExitAfterAuction)));
+            if (obj.Members.Count > 0 && obj.Members.All(m => m.Character != obj.Leader))
+                obj.Leader = obj.Members.OrderBy(m => m.Seat).First().Character;
 			if (obj.Members.Count == 0)
 			{
 				groups.Remove(obj.Key);
+				DurableMutationR171?.Invoke(obj.Key, null);
 				return null;
 			}
 			obj.RunId = null;
+			// Binding the run permanently closed the old lobby. Keep the team key, not the lobby ID.
+			obj.LobbyR171 = Guid.NewGuid();
 			obj.NativeState = 0;
 			obj.NativePhase = -1;
 			obj.Revision++;
@@ -298,7 +429,9 @@ public sealed class Cn115RaidDirectory
 				};
 			}
 			obj.Leader = (obj.Members.Any((Member m) => m.Character == run.Leader) ? run.Leader : obj.Members.OrderBy((Member m) => m.Seat).First().Character);
-			return obj.Capture();
+			Snapshot durableR171 = obj.Capture();
+			DurableMutationR171?.Invoke(obj.Key, durableR171);
+			return durableR171;
 		}
 	}
 
@@ -312,12 +445,25 @@ public sealed class Cn115RaidDirectory
 		}
 	}
 
+	internal bool CurrentRecruitment(Snapshot expected)
+	{
+		using (gate.EnterScope())
+		{
+			return groups.TryGetValue(expected.Key, out var group) && group.RunId == null &&
+				group.Revision == expected.Revision && group.Leader == expected.Leader &&
+				group.Members.All(m => RecruitingSeat(group, m));
+		}
+	}
+
+	private bool RecruitingSeat(Group group, Member member) =>
+		member.Current && SameEntry(group.Server, group.Channel, member.Connection!.Cn115ServerNo, member.Connection.Cn115ChannelNo);
+
 	public Snapshot[] Recruitments(byte server, byte channel)
 	{
 		using (gate.EnterScope())
 		{
 			return (from g in groups.Values
-				where g.Server == server && g.Channel == channel && g.RunId == null && g.Members.All((Member m) => Owns(m, m.Connection))
+				where SameEntry(server, channel, g.Server, g.Channel) && g.RunId == null && g.Members.All(m => RecruitingSeat(g, m))
 				orderby g.Key
 				select g.Capture()).ToArray();
 		}
@@ -328,7 +474,7 @@ public sealed class Cn115RaidDirectory
 		using (gate.EnterScope())
 		{
 			Group value;
-			return (groups.TryGetValue(key, out value) && value.Server == c.Cn115ServerNo && value.Channel == c.Cn115ChannelNo && (value.RunId == null || value.Members.Any((Member m) => Owns(m, c))) && value.Members.All((Member m) => Owns(m, m.Connection))) ? value.Capture() : null;
+			return (groups.TryGetValue(key, out value) && SameEntry(c.Cn115ServerNo, c.Cn115ChannelNo, value.Server, value.Channel) && (value.RunId == null ? value.Members.All(m => RecruitingSeat(value, m)) : value.Members.Any(m => Owns(m, c)) && value.Members.All(m => m.Current))) ? value.Capture() : null;
 		}
 	}
 
@@ -383,7 +529,11 @@ public sealed class Cn115RaidDirectory
 			{
 				return groups[value.Item2].Capture();
 			}
-			if (Contains(account, character))
+			if (groups.Values.Any((Group g) => g.Members.Any((Member m) => m.Account == account || m.Character == character)))
+			{
+				PurgeStaleMembershipLocked(c, account, character, null);
+			}
+			if (groups.Values.Any((Group g) => BlocksAccountOrCharacter(g, account, character)))
 			{
 				throw new InvalidDataException("Character or account is already recruited");
 			}
@@ -391,7 +541,9 @@ public sealed class Cn115RaidDirectory
 			obj.Members.Add(new Member(account, character, 0, 0, c));
 			groups.Add(obj.Key, obj);
 			receipts.Add(key, (request.ToArray(), obj.Key));
-			return obj.Capture();
+			Snapshot durableR171 = obj.Capture();
+			DurableMutationR171?.Invoke(obj.Key, durableR171);
+			return durableR171;
 		}
 	}
 
@@ -408,7 +560,7 @@ public sealed class Cn115RaidDirectory
 				bool flag2 = ((character <= 0 || character >= 65535) ? true : false);
 				flag = flag2;
 			}
-			if (flag || obj.Members.Count >= obj.Limits.Members || Contains(account, character))
+			if (flag || !obj.Members.All(m => RecruitingSeat(obj, m)) || obj.Members.Count >= obj.Limits.Members || Contains(account, character))
 			{
 				throw new InvalidDataException("Raid invite cannot reserve this member");
 			}
@@ -421,7 +573,7 @@ public sealed class Cn115RaidDirectory
 		using (gate.EnterScope())
 		{
 			Identity(c, out var account, out var character);
-			if (!groups.TryGetValue(key, out Group group) || group.Server != c.Cn115ServerNo || group.Channel != c.Cn115ChannelNo || !group.Invitations.TryGetValue((account, character), out var value) || now >= value || !group.Members.Any((Member m) => m.Character == group.Leader && Owns(m, m.Connection)) || group.Members.Count >= group.Limits.Members || Contains(account, character))
+			if (!groups.TryGetValue(key, out Group group) || !SameEntry(group.Server, group.Channel, c.Cn115ServerNo, c.Cn115ChannelNo) || !group.Invitations.TryGetValue((account, character), out var value) || now >= value || !group.Members.All(m => RecruitingSeat(group, m)) || group.Members.Count >= group.Limits.Members || Contains(account, character))
 			{
 				throw new InvalidDataException("Missing current raid invitation, identity or capacity");
 			}
@@ -430,7 +582,9 @@ public sealed class Cn115RaidDirectory
 			group.Members.Add(new Member(account, character, seat, 0, c));
 			group.Invitations.Remove((account, character));
 			group.Revision++;
-			return group.Capture();
+			Snapshot durableR171 = group.Capture();
+			DurableMutationR171?.Invoke(group.Key, durableR171);
+			return durableR171;
 		}
 	}
 
@@ -441,7 +595,7 @@ public sealed class Cn115RaidDirectory
 			Group group = Required(actor);
 			RequireRecruiting(group);
 			int num = group.Members.FindIndex((Member m) => m.Character == target);
-			bool flag = num < 0 || party > group.Limits.Parties || !Owns(group.Members[num], group.Members[num].Connection);
+			bool flag = num < 0 || party > group.Limits.Parties || !group.Members.All(m => RecruitingSeat(group, m));
 			if (!flag)
 			{
 				bool flag2 = actor.Session.SelectedCharacterId != group.Leader;
@@ -478,7 +632,9 @@ public sealed class Cn115RaidDirectory
 				};
 				group.Revision++;
 			}
-			return group.Capture();
+			Snapshot durableR171 = group.Capture();
+			DurableMutationR171?.Invoke(group.Key, durableR171);
+			return durableR171;
 		}
 	}
 
@@ -519,7 +675,9 @@ public sealed class Cn115RaidDirectory
 				};
 				obj.Revision++;
 			}
-			return obj.Capture();
+			Snapshot durableR171 = obj.Capture();
+			DurableMutationR171?.Invoke(obj.Key, durableR171);
+			return durableR171;
 		}
 	}
 
@@ -533,7 +691,9 @@ public sealed class Cn115RaidDirectory
 			obj.Members.RemoveAll((Member m) => Owns(m, c));
 			obj.Invitations.Clear();
 			obj.Revision++;
-			return new Departure(before, AfterDeparture(obj));
+			Snapshot? afterR171 = AfterDeparture(obj);
+			DurableMutationR171?.Invoke(before.Key, afterR171);
+			return new Departure(before, afterR171);
 		}
 	}
 
@@ -543,7 +703,7 @@ public sealed class Cn115RaidDirectory
 		{
 			Group obj = Required(c);
 			RequireLeader(obj, c);
-			if (string.IsNullOrWhiteSpace(runId) || (obj.RunId != null && obj.RunId != runId) || obj.Members.Any((Member m) => !Owns(m, m.Connection)))
+			if (string.IsNullOrWhiteSpace(runId) || (obj.RunId != null && obj.RunId != runId) || obj.Members.Any(m => !RecruitingSeat(obj, m)))
 			{
 				throw new InvalidDataException("Raid run cannot own stale members");
 			}
@@ -555,7 +715,9 @@ public sealed class Cn115RaidDirectory
 				obj.Revision++;
 				obj.Invitations.Clear();
 			}
-			return obj.Capture();
+			Snapshot durableR171 = obj.Capture();
+			DurableMutationR171?.Invoke(obj.Key, durableR171);
+			return durableR171;
 		}
 	}
 
@@ -577,7 +739,7 @@ public sealed class Cn115RaidDirectory
 				if (obj.RunId == null)
 				{
 					Snapshot before = obj.Capture();
-					if (obj.Members.RemoveAll((Member m) => !Owns(m, m.Connection)) != 0)
+					if (PruneRecruitmentR171(obj, now))
 					{
 						obj.Revision++;
 						obj.Invitations.Clear();
@@ -591,6 +753,10 @@ public sealed class Cn115RaidDirectory
 			foreach ((long, long, ushort) key2 in array3)
 			{
 				receipts.Remove(key2);
+			}
+			foreach (Departure departure in list)
+			{
+				DurableMutationR171?.Invoke(departure.Before.Key, departure.After);
 			}
 			return list.ToArray();
 		}
@@ -614,7 +780,7 @@ public sealed class Cn115RaidDirectory
 	{
 		for (int i = 0; i < 65534; i++)
 		{
-			ushort local = nextId;
+			ushort local = ReserveRaidId?.Invoke(server, channel) ?? nextId;
 			nextId = (ushort)((nextId == 65534) ? 1 : ((ushort)(nextId + 1)));
 			uint num = RaidRosterCn115.MakeKey(local, server, channel);
 			if (!groups.ContainsKey(num))
@@ -648,18 +814,14 @@ public sealed class Cn115RaidDirectory
 
 	private static bool Owns(Member m, GameConnectionState? c)
 	{
-		if (c != null && m.Connection == c && !c.Disconnected.IsCancellationRequested && c.Session.State == SessionState.CharacterSelected && c.Session.AccountId == m.Account)
-		{
-			return c.Session.SelectedCharacterId == m.Character;
-		}
-		return false;
+		return m.Connection == c && m.Current;
 	}
 
 	private static void Identity(GameConnectionState c, out long account, out long character)
 	{
 		account = c.Session.AccountId ?? (-1);
 		character = c.Session.SelectedCharacterId.GetValueOrDefault();
-		bool flag = c.Disconnected.IsCancellationRequested || c.Session.State != SessionState.CharacterSelected || account < 0;
+		bool flag = c.StreamBroken || c.Disconnected.IsCancellationRequested || c.Session.State != SessionState.CharacterSelected || account < 0;
 		if (!flag)
 		{
 			long num = character;
@@ -690,13 +852,16 @@ public sealed class Cn115RaidDirectory
 		using (gate.EnterScope())
 		{
 			Group obj = groups.Values.Single((Group g) => g.RunId == run.Id.ToString("N"));
-			obj.Members.RemoveAll((Member m) => run.Find(m.Character).Expired || run.Released.Contains(m.Character));
+			obj.Members.RemoveAll((Member m) => !RecruitingSeat(obj, m) || run.Find(m.Character).Expired || run.Released.Contains(m.Character));
 			if (obj.Members.Count == 0)
 			{
 				groups.Remove(obj.Key);
+				DurableMutationR171?.Invoke(obj.Key, null);
 				return null;
 			}
 			obj.RunId = null;
+			// Legacy runs also close their recruitment record on bind.
+			obj.LobbyR171 = Guid.NewGuid();
 			obj.NativeState = 0;
 			obj.NativePhase = -1;
 			obj.Revision++;
@@ -710,7 +875,9 @@ public sealed class Cn115RaidDirectory
 				};
 			}
 			obj.Leader = (obj.Members.Any((Member m) => m.Character == run.Leader) ? run.Leader : obj.Members.OrderBy((Member m) => m.Seat).First().Character);
-			return obj.Capture();
+			Snapshot durableR171 = obj.Capture();
+			DurableMutationR171?.Invoke(obj.Key, durableR171);
+			return durableR171;
 		}
 	}
 
@@ -722,6 +889,7 @@ public sealed class Cn115RaidDirectory
 			{
 				value.NativeState = (preparing ? ((byte)1) : ((byte)0));
 				value.NativePhase = -1;
+				DurableMutationR171?.Invoke(value.Key, value.Capture());
 			}
 		}
 	}

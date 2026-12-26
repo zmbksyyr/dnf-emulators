@@ -26,7 +26,6 @@ public sealed record PvfBoostUpTrainingEnrollmentCatalog(byte Level, uint FameLi
 
 	public static PvfBoostUpTrainingEnrollmentCatalog Build(IReadOnlyList<PvfToken> tokens, Func<uint, PvfContentRecord?> item, Func<ushort, int?> slotExpansion)
 	{
-		ushort value2 = default;
 		PvfToken[] head = tokens.TakeWhile((PvfToken t) => t.Text != "[step info]").ToArray();
 		PvfToken[] array = Values("[event period]");
 		if (array.Length != 2)
@@ -49,6 +48,7 @@ public sealed record PvfBoostUpTrainingEnrollmentCatalog(byte Level, uint FameLi
 		List<ushort> list = new List<ushort>();
 		byte b = 0;
 		PvfToken[] array4 = Block("quest clear item");
+		ushort value2 = default;
 		foreach (PvfToken pvfToken in array4)
 		{
 			int num;

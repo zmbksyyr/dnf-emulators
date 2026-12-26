@@ -17,9 +17,9 @@ public sealed class Cn115DisjointHandler(ICharacterStore characters, SqliteInven
 {
 	private readonly string instance = Guid.NewGuid().ToString("N");
 
-	public Cn115BoostUpTraining? Training { get; init; }
+	public Cn115BoostUpTraining? Training { get; set; }
 
-	public Func<int, int>? Draw { get; init; }
+	public Func<int, int>? Draw { get; set; }
 
 	public byte Category => 1;
 
@@ -53,8 +53,11 @@ public sealed class Cn115DisjointHandler(ICharacterStore characters, SqliteInven
 		{
 			return;
 		}
+		var r44Identity = connection.Session.ReadIdentity();
+        if (r44Identity.Account != character.AccountId || r44Identity.Character != character.Id ||
+            !connection.Session.Owns(r44Identity)) return;
 		byte[] array = Cn115PacketCipher.Transform(keys, OpCode, frame.Span.Slice(13), encrypt: false);
-		string key = $"disjoint:{instance}:{connection.ConnectionId}:{BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11))}";
+        string key = Cn110EconomicWireReplayR130.Resolve(valueOrDefault,valueOrDefault2,"disjoint",BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11)),array);
 		bool journalWindow = false;
 		checked
 		{
@@ -87,7 +90,7 @@ public sealed class Cn115DisjointHandler(ICharacterStore characters, SqliteInven
 						throw new InvalidDataException($"NPC {request.Npc} has no PVF [disjoint item] role");
 					}
 					store.SharedMaterials(valueOrDefault);
-					IReadOnlyList<InventoryItemRecord> owned = inventory.Items(character);
+					IReadOnlyList<InventoryItemRecord> owned = inventory.MaterialItems(character);
 					array2 = request.Slots.Select((ushort slot) => owned.SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(request.Space, (short)slot)) ?? throw new InvalidDataException("Disjoint source missing")).ToArray();
 					dictionary = new Dictionary<uint, uint>();
 					Dictionary<uint, uint> dictionary2 = new Dictionary<uint, uint>();
@@ -97,7 +100,8 @@ public sealed class Cn115DisjointHandler(ICharacterStore characters, SqliteInven
 					InventoryItemRecord[] array3 = array2;
 					foreach (InventoryItemRecord inventoryItemRecord in array3)
 					{
-						if (inventoryItemRecord.State.Length != 212 || inventoryItemRecord.State[10] != 0 || (request.Space == 0 && inventoryItemRecord.Address.Slot < 9))
+						if (inventoryItemRecord.State.Length != 212 || inventoryItemRecord.State[109] != 0 || Cn110InventorySortLocks.Locked(inventoryItemRecord.State) || (request.Space == 0 && inventoryItemRecord.State[13] != 0) || Cn115ItemExpiration.IsExpired(inventoryItemRecord.State, null, DateTimeOffset.UtcNow, inventory.ItemsNeverExpire) ||
+                            (request.Space == 0 ? (inventoryItemRecord.State[10] & 0xe0) != 0 : inventoryItemRecord.State[10] != 0) || (request.Space == 0 && inventoryItemRecord.Address.Slot < 9))
 						{
 							throw new InvalidDataException("Source requires separate disjoint handling");
 						}
@@ -123,6 +127,13 @@ public sealed class Cn115DisjointHandler(ICharacterStore characters, SqliteInven
 						goto IL_04d5;
 						IL_04d5:
 						PvfContentRecord pvfContentRecord = equipment.FindEquipment(inventoryItemRecord.Item) ?? throw new InvalidDataException("Source is not equipment");
+						bool journalOnlyFlag = PvfPackageResultFlags.DisjointsOnlyEquipmentJournal(inventoryItemRecord.State);
+						bool registersArmory = Cn110DisjointExtensions.RegistersArmory(request.Space, flag3, pvfContentRecord);
+						(uint, uint)? trainingJournalNotice = flag2 ? Training!.TrainingJournalNotice(character, inventoryItemRecord, pvfContentRecord) : null;
+						if (journalOnlyFlag && !registersArmory && !trainingJournalNotice.HasValue)
+						{
+							throw new InvalidDataException("Item permits equipment-journal disjoint only");
+						}
 						if (request.Space == 47)
 						{
 							(short, short)? tuple = inventory.OddBagRange(inventoryItemRecord.Item);
@@ -131,7 +142,7 @@ public sealed class Cn115DisjointHandler(ICharacterStore characters, SqliteInven
 								(short, short) valueOrDefault3 = tuple.GetValueOrDefault();
 								if (inventoryItemRecord.Address.Slot >= valueOrDefault3.Item1 && inventoryItemRecord.Address.Slot <= valueOrDefault3.Item2)
 								{
-									PvfWeiyangDisjointCatalog.Reward reward = weiyang.Quote(pvfContentRecord);
+									PvfWeiyangDisjointCatalog.Reward reward = weiyang.Quote(pvfContentRecord, inventoryItemRecord.State[13]);
 									list.Add(reward);
 									dictionary[reward.Item] = dictionary.GetValueOrDefault(reward.Item) + reward.Count;
 									continue;
@@ -143,9 +154,9 @@ public sealed class Cn115DisjointHandler(ICharacterStore characters, SqliteInven
 						{
 							throw new InvalidDataException("Odd source is outside its dedicated bag");
 						}
-						if (flag3)
+						if (registersArmory)
 						{
-							uint num2 = PvfEquipmentArmory.Default.Maximum(pvfContentRecord);
+							uint num2 = inventory.Armory.Catalog.Maximum(pvfContentRecord);
 							if (num2 != 0)
 							{
 								uint item = inventoryItemRecord.Item;
@@ -154,23 +165,22 @@ public sealed class Cn115DisjointHandler(ICharacterStore characters, SqliteInven
 								dictionary3[item] = new ArmoryAddition(item2, ((object)valueOrDefault4 == null) ? 1u : (valueOrDefault4.Quantity + 1), num2);
 							}
 						}
-						foreach (var item5 in rules.Roll(pvfContentRecord, sellPermille, Draw, flag3, PvfBoostUpTrainingItemRestrictions.ZeroPrice(inventoryItemRecord.State), PvfPackageResultFlags.BansTradableSoul(inventoryItemRecord.State)))
+						if (!journalOnlyFlag && !(pvfBoostUpTrainingItemRestrictions?.JournalOnly(inventoryItemRecord) ?? false))
 						{
-							uint item3 = item5.Item;
-							uint item4 = item5.Count;
-							dictionary[item3] = dictionary.GetValueOrDefault(item3) + item4;
-						}
-						if (flag2)
-						{
-							(uint, uint)? tuple2 = Training.TrainingJournalNotice(character, inventoryItemRecord, pvfContentRecord);
-							if (tuple2.HasValue)
+							foreach (var item5 in rules.Roll(pvfContentRecord, sellPermille, Draw, flag3, PvfBoostUpTrainingItemRestrictions.ZeroPrice(inventoryItemRecord.State), PvfPackageResultFlags.BansTradableSoul(inventoryItemRecord.State), inventoryItemRecord.State))
 							{
-								(uint, uint) valueOrDefault5 = tuple2.GetValueOrDefault();
-								dictionary2[valueOrDefault5.Item1] = dictionary2.GetValueOrDefault(valueOrDefault5.Item1) + valueOrDefault5.Item2;
+								uint item3 = item5.Item;
+								uint item4 = item5.Count;
+								dictionary[item3] = dictionary.GetValueOrDefault(item3) + item4;
 							}
 						}
+						if (trainingJournalNotice.HasValue)
+						{
+							(uint, uint) valueOrDefault5 = trainingJournalNotice.GetValueOrDefault();
+							dictionary2[valueOrDefault5.Item1] = dictionary2.GetValueOrDefault(valueOrDefault5.Item1) + valueOrDefault5.Item2;
+						}
 					}
-					Cn115StackGrantPlanner.Plan plan = delivery.Plan(owned, dictionary.Select((KeyValuePair<uint, uint> p) => (Key: p.Key, Value: p.Value)).ToArray()) ?? throw new InvalidDataException("Disjoint rewards do not fit inventory");
+					Cn115StackGrantPlanner.Plan plan = delivery.PlanDisjoint(owned, dictionary.Select((KeyValuePair<uint, uint> p) => (Key: p.Key, Value: p.Value)).ToArray()) ?? throw new InvalidDataException("Disjoint rewards do not fit inventory");
 					List<DisjointCn115.Reward> list2 = new List<DisjointCn115.Reward>();
 					CashShopDelivery[] newItems = plan.NewItems;
 					foreach (CashShopDelivery cashShopDelivery in newItems)
@@ -210,6 +220,7 @@ public sealed class Cn115DisjointHandler(ICharacterStore characters, SqliteInven
 				response = inventoryUseResult.Response;
 				goto end_IL_0187;
 				IL_09b3:
+                if (!connection.Session.Owns(r44Identity)) return;
 				if ((object)sqliteInventoryStore.DisjointOnce(valueOrDefault, valueOrDefault2, key, array, array2, newItems2, updates2, num3, response2, armory, collection, requireUnreferencedSources: false, null, (BoostUpTrainingState?)trainingMission) == null)
 				{
 					throw new InvalidDataException("Inventory changed before disjoint commit");
@@ -222,17 +233,22 @@ public sealed class Cn115DisjointHandler(ICharacterStore characters, SqliteInven
 				log.Write(ProtocolLogLevel.Warn, "DISJOINT", "Not applied: " + ex.Message, connection.ConnectionId);
 				response = DisjointCn115.Failure();
 			}
+            if (!connection.Session.Owns(r44Identity)) return;
 			if (!journalWindow)
 			{
 				await connection.Sink.SendAsync(GamePacketCn115.Seal(1, 26, Cn115PacketCipher.Transform(keys, 26, response, encrypt: true)), "CN115 disjoint result", ct);
 			}
+            if (!connection.Session.Owns(r44Identity)) return;
 			await inventory.SendBagsAsync(connection, character, ct);
+            if (!connection.Session.Owns(r44Identity)) return;
 			await inventory.Armory.SendAsync(connection, character, ct);
 			Cn115OptionCollection optionCollection = inventory.OptionCollection;
 			if (optionCollection != null)
 			{
+                if (!connection.Session.Owns(r44Identity)) return;
 				await optionCollection.SendAsync(connection, character, ct);
 			}
+            if (!connection.Session.Owns(r44Identity)) return;
 			if (journalWindow)
 			{
 				await connection.Sink.SendAsync(GamePacketCn115.Seal(1, 26, Cn115PacketCipher.Transform(keys, 26, response, encrypt: true)), "CN115 disjoint result", ct);

@@ -67,6 +67,42 @@ public sealed class PvfDocuments(PvfContentSource source)
 		return indexes.GetOrAdd(kind, (string k) => PvfTokens.List(source.Read("list/" + k + ".lst")));
 	}
 
+	public IReadOnlyDictionary<int, string> IndexWithExpire(string kind)
+	{
+		return indexes.GetOrAdd("__with_expire:" + kind, _ =>
+		{
+			IReadOnlyDictionary<int, string> primary = Index(kind);
+			if (kind is not ("equipment" or "stackable"))
+			{
+				return primary;
+			}
+			string expirePath = "list/" + kind + "_expire.lst";
+			if (!source.Contains(expirePath))
+			{
+				return primary;
+			}
+			IReadOnlyDictionary<int, string> expired = PvfTokens.List(source.Read(expirePath));
+			if (expired.Count == 0)
+			{
+				return primary;
+			}
+			Dictionary<int, string> merged = new Dictionary<int, string>(primary.Count + expired.Count);
+			foreach (KeyValuePair<int, string> entry in primary)
+			{
+				merged[entry.Key] = entry.Value;
+			}
+			bool added = false;
+			foreach (KeyValuePair<int, string> entry in expired)
+			{
+				if (merged.TryAdd(entry.Key, entry.Value))
+				{
+					added = true;
+				}
+			}
+			return added ? merged : primary;
+		});
+	}
+
 	public string Resolve(string kind, string relative)
 	{
 		relative = relative.Replace('\\', '/').Trim('/').ToLowerInvariant();

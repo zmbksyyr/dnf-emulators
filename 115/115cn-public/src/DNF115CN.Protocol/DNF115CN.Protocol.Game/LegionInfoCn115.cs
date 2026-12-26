@@ -5,19 +5,19 @@ using System.Linq;
 
 namespace DNF115CN.Protocol.Game;
 
-public static class LegionInfoCn115
+public static partial class LegionInfoCn115
 {
-	public sealed record State(byte OperationChoice, int Status, int Outcome, int Stage, int Following)
+	public sealed partial record State(byte OperationChoice, int Status, int Outcome, int Stage, int Following)
 	{
-		public int NativeContentId { get; init; } = 107;
+		public int NativeContentId { get; set; } = 107;
 
-		public IReadOnlyList<uint>? MemberRoles { get; init; }
+		public IReadOnlyList<uint>? MemberRoles { get; set; }
 
-		public IReadOnlyList<bool>? ShortcutOpen { get; init; }
+		public IReadOnlyList<bool>? ShortcutOpen { get; set; }
 
-		public IReadOnlyList<uint>? PhaseMarks { get; init; }
+		public IReadOnlyList<uint>? PhaseMarks { get; set; }
 
-		public IReadOnlyList<long>? PhaseClearMilliseconds { get; init; }
+		public IReadOnlyList<long>? PhaseClearMilliseconds { get; set; }
 	}
 
 	public const ushort InfoNotification = 2864;
@@ -43,9 +43,10 @@ public static class LegionInfoCn115
 							byte[] array = new byte[206];
 							BinaryPrimitives.WriteUInt16LittleEndian(array, content);
 							Span<byte> body = array.AsSpan(2);
-							LateLegionStateCn115.WriteHeader(body, new LateLegionStateCn115.Header(ushort.MaxValue, state.OperationChoice, state.Status, state.Outcome, state.Stage, state.Following));
+							LateLegionStateCn115.WriteHeader(body, new LateLegionStateCn115.Header(state.ReentryGeneration, state.OperationChoice, state.Status, state.Outcome, state.Stage, state.Following));
 							BinaryPrimitives.WriteInt32LittleEndian(body.Slice(23), state.NativeContentId);
 							BinaryPrimitives.WriteInt32LittleEndian(body.Slice(99), -1);
+                            BinaryPrimitives.WriteUInt32LittleEndian(body.Slice(200), state.FirstBossEnteredAt);
 							for (int num = 0; num < 4; num++)
 							{
 								BinaryPrimitives.WriteUInt32LittleEndian(body.Slice(107 + num * 4), state.MemberRoles?[num] ?? 0);
@@ -84,7 +85,8 @@ public static class LegionInfoCn115
 	{
 		return Encode(content, new State(byte.MaxValue, 14, 4, -1, -1)
 		{
-			NativeContentId = -1
+			NativeContentId = -1,
+            ReentryGeneration = ushort.MaxValue
 		}, Array.Empty<(byte, int, int)>());
 	}
 }

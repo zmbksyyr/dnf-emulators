@@ -35,11 +35,16 @@ public sealed class Cn115StoryDigestHandler(SqliteStoryDigestStore store, IProto
 						{
 							return Task.CompletedTask;
 						}
+						var owner = connection.Session.ReadIdentity();
+						if (owner.Account != valueOrDefault || owner.Character != valueOrDefault2 || !connection.Session.Owns(owner))
+							return Task.CompletedTask;
 						uint? num = store.Accept(valueOrDefault, valueOrDefault2);
 						if (num.HasValue)
 						{
 							uint valueOrDefault3 = num.GetValueOrDefault();
 							log.Write(ProtocolLogLevel.Info, "STORY-DIGEST", $"Accepted playback; saved level={valueOrDefault3}", connection.ConnectionId);
+							return Cn110ClientPreferences.SendAsync(connection, owner, 0, StoryDigestCn115.Notification,
+								StoryDigestCn115.Snapshot(valueOrDefault3), false, ct);
 						}
 						return Task.CompletedTask;
 					}

@@ -72,7 +72,7 @@ public sealed class SqliteArbitratorEntitlementStore(SqliteConnectionFactory fac
 		sqliteCommand.Parameters.AddWithValue("$before", JsonSerializer.Serialize(arbitratorEntitlements));
 		sqliteCommand.Parameters.AddWithValue("$after", JsonSerializer.Serialize(arbitratorEntitlements2));
 		sqliteCommand.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O"));
-		sqliteCommand.CommandText = "INSERT INTO account_arbitrator_entitlement VALUES($account,$contract,$pc,$pass,$discount,$revision)\nON CONFLICT(account_id) DO UPDATE SET contract_until=$contract,pc_room_until=$pc,arad_pass_until=$pass,stone_reduction=$discount,revision=$revision;\nINSERT INTO account_arbitrator_entitlement_audit VALUES($account,$revision,$before,$after,$now);";
+		sqliteCommand.CommandText = "INSERT INTO account_arbitrator_entitlement(account_id,contract_until,pc_room_until,arad_pass_until,stone_reduction,revision) VALUES($account,$contract,$pc,$pass,$discount,$revision)\nON CONFLICT(account_id) DO UPDATE SET contract_until=$contract,pc_room_until=$pc,arad_pass_until=$pass,stone_reduction=$discount,revision=$revision;\nINSERT INTO account_arbitrator_entitlement_audit(account_id,revision,before_json,after_json,created_at) VALUES($account,$revision,$before,$after,$now);";
 		sqliteCommand.ExecuteNonQuery();
 		sqliteTransaction.Commit();
 		return arbitratorEntitlements2;

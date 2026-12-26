@@ -78,14 +78,8 @@ public sealed class WatcherEncounter
 					readOnlySpan.CopyTo(new Span<byte[]>(array2).Slice(num, readOnlySpan.Length));
 					num += readOnlySpan.Length;
 					array2[num] = array;
-					body = body with
-					{
-						Records = array2
-					};
-					questAdventureRoom2 = questAdventureRoom2 with
-					{
-						BodyHex = Convert.ToHexString(StartMapCn115.Build(body, questAdventureRoom.Compressed))
-					};
+					body = body with { Records = array2 };
+					questAdventureRoom2 = questAdventureRoom2 with { BodyHex = Convert.ToHexString(StartMapCn115.Build(body, questAdventureRoom.Compressed)) };
 					rooms[intruderRoom] = questAdventureRoom2;
 				}
 			}

@@ -47,7 +47,7 @@ public sealed class Cn115QuestTravel(SqliteInventoryStore items, SqliteCharacter
 				select q.Id).ToArray();
 			long num = clock.GetUtcNow().ToUnixTimeMilliseconds();
 			response = EtcItemCn115.Result(request, 0, 0u);
-			string key = $"quest-travel:{instance}:{c.ConnectionId}:{sequence}";
+			string key = Cn110GeneralDurableWireReplayR400.QuestTravel(character.AccountId, character.Id, sequence, identity);
 			InventoryTravelUpdate travel = new InventoryTravelUpdate(character, new CharacterLocation(destination.Town, destination.Area, destination.X, destination.Y, character.TownState), readOnlyList, completed, array);
 			InventoryUseResult inventoryUseResult = items.UseOnce(character.AccountId, character.Id, key, identity, source, source.State, Array.Empty<InventoryGrant>(), response, null, new InventoryUseCooldown($"item:{source.Item}", num, checked(num + rule.CooldownMilliseconds)), null, 0L, null, null, travel, null, null, null, null, null, null, null, null, null, null, null, null, null, 0) ?? throw new InvalidDataException("Quest travel cooldown or saved-state conflict");
 			response = inventoryUseResult.Response;

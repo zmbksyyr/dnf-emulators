@@ -14,7 +14,7 @@ public sealed class ArbitratorRunStore(SqliteSpecialDungeonStore store, SqliteIn
 {
 	public sealed record Transition(byte[] Response, IReadOnlyList<SpecialDungeonEconomy> Economy)
 	{
-		public IReadOnlyList<SpecialDungeonQuestProgress> Quests { get; init; } = Array.Empty<SpecialDungeonQuestProgress>();
+		public IReadOnlyList<SpecialDungeonQuestProgress> Quests { get; set; } = Array.Empty<SpecialDungeonQuestProgress>();
 	}
 
 	public sealed record Envelope(string Process, ArbitratorRun.Checkpoint State);
@@ -23,9 +23,9 @@ public sealed class ArbitratorRunStore(SqliteSpecialDungeonStore store, SqliteIn
 
 	private readonly string process = Guid.NewGuid().ToString("N");
 
-	public Cn115GmDropRules? GmDrops { get; init; }
+	public Cn115GmDropRules? GmDrops { get; set; }
 
-	public Cn115ArbitratorQualifications? Qualifications { get; init; }
+	public Cn115ArbitratorQualifications? Qualifications { get; set; }
 
 	private static SpecialDungeonOwner[] Owners(ArbitratorRun run)
 	{
@@ -49,7 +49,7 @@ public sealed class ArbitratorRunStore(SqliteSpecialDungeonStore store, SqliteIn
 		ArbitratorRun.Restore(catalog, scene(run.Maze, run.Difficulty), run.Capture(), now, disconnect: false);
 	}
 
-	public SpecialDungeonCommitResult? Create(SpecialDungeonOwner actor, ArbitratorRun run, string key, byte[] identity, byte[] response, DateTimeOffset now)
+	public SpecialDungeonCommitResult? Create(SpecialDungeonOwner actor, ArbitratorRun run, string key, byte[] identity, byte[] response, DateTimeOffset now, IReadOnlyList<SpecialDungeonEconomy>? payment = null)
 	{
 		Validate(run, now);
 		SpecialDungeonOwner[] array = Owners(run);
@@ -57,7 +57,13 @@ public sealed class ArbitratorRunStore(SqliteSpecialDungeonStore store, SqliteIn
 		{
 			throw Bad("creation owner/state");
 		}
-		return inventory.CommitSpecialDungeon(actor, new SpecialDungeonCheckpoint(run.Id.ToString("N"), "arbitrator", run.RulesHash, -1L, Serialize(run)), array, key, identity, response, Array.Empty<SpecialDungeonEconomy>());
+		if (payment != null)
+        {
+            ValidateAdmission(run, array, payment, now);
+            if (!run.Start(actor.Character, now)) throw Bad("creation admission changed");
+            Validate(run, now);
+        }
+        return inventory.CommitSpecialDungeon(actor, new SpecialDungeonCheckpoint(run.Id.ToString("N"), "arbitrator", run.RulesHash, -1L, Serialize(run)), array, key, identity, response, payment ?? Array.Empty<SpecialDungeonEconomy>());
 	}
 
 	public ArbitratorRun? Find(SpecialDungeonOwner actor, string? id, DateTimeOffset now)
@@ -125,70 +131,7 @@ public sealed class ArbitratorRunStore(SqliteSpecialDungeonStore store, SqliteIn
 		{
 			if (flag)
 			{
-				if (transition2.Economy.Count != owners.Length)
-				{
-					throw Bad("incomplete admission roster");
-				}
-				foreach (SpecialDungeonEconomy e in transition2.Economy)
-				{
-					ArbitratorRun.Reward reward = run.PreparedRewards.Single((ArbitratorRun.Reward p) => p.Character == e.Owner.Character);
-					ArbitratorProgressChange arbitratorProgressChange = new ArbitratorProgressChange(reward.Before, reward.Before.Gauge, reward.Before.Safety, catalog.MaximumGauge, catalog.SafetyMaximum);
-					if (e.GoldCost != 0 || e.GoldReward != 0 || e.Deliveries.Count != 0 || e.StackUpdates.Count != 0 || (object)e.Mail != null || (object)e.Experience != null || (object)e.CharacterBinding != null || (object)e.RubyCurse != null || (object)e.WatcherGauge != null || e.Usage.Count != 0 || e.ArbitratorProgress != arbitratorProgressChange)
-					{
-						throw Bad("admission economics");
-					}
-					Dictionary<int, long> costs = (from m in e.Materials.Select((EquipmentMaterialConsumption m) => ((int Item, long Count))(Item: (int)m.Item.Item, Count: m.Count)).Concat(e.Shared.Select((EquipmentSharedConsumption m) => ((int Item, long Count))(Item: (int)m.Item, Count: m.Count)))
-						group m by m.Item).ToDictionary((IGrouping<int, (int Item, long Count)> g) => g.Key, (IGrouping<int, (int Item, long Count)> g) => g.Sum(((int Item, long Count) m) => m.Count));
-					PvfArbitratorCatalog.Pass pass = ((costs.Count == 1) ? catalog.Passes.SingleOrDefault((PvfArbitratorCatalog.Pass p) => costs.TryGetValue(p.Item, out var value) && value == p.Count) : null);
-					bool num = GmDrops?.Access.FreeEntryMaterials ?? false;
-					int num2 = Qualifications?.Cost(e.Owner.Account, now) ?? catalog.StoneCost;
-					bool num3;
-					if (!num)
-					{
-						if (!costs.Keys.Any(((IEnumerable<int>)catalog.UnavailableItems).Contains))
-						{
-							if ((object)pass != null)
-							{
-								goto IL_0675;
-							}
-							if (!costs.Keys.Any((int i) => !catalog.Stones.Contains(i)))
-							{
-								num3 = costs.Values.Sum() != num2;
-								goto IL_0668;
-							}
-						}
-						goto IL_066a;
-					}
-					num3 = costs.Count != 0;
-					goto IL_0668;
-					IL_0668:
-					if (num3)
-					{
-						goto IL_066a;
-					}
-					goto IL_0675;
-					IL_066a:
-					throw Bad("ticket/stone quote");
-					IL_0675:
-					if ((object)pass != null && pass.FatigueFree)
-					{
-						if ((object)e.Fatigue != null)
-						{
-							throw Bad("free fatigue ticket");
-						}
-						continue;
-					}
-					CharacterFatigueConsumption fatigue = e.Fatigue;
-					if ((object)fatigue == null || (object)SqliteFatigueStore.Project(fatigue) == null)
-					{
-						throw Bad("fatigue quote");
-					}
-					int available = fatigue.Available;
-					if (available < catalog.MinimumFatigue || fatigue.Cost != Math.Min(catalog.Fatigue, available))
-					{
-						throw Bad("fatigue bounds");
-					}
-				}
+				ValidateAdmission(run, owners, transition2.Economy, now);
 			}
 			else if (flag3)
 			{
@@ -215,10 +158,10 @@ public sealed class ArbitratorRunStore(SqliteSpecialDungeonStore store, SqliteIn
 				SemiraidEncounter.Death death = run.Encounter.Deaths.Single((SemiraidEncounter.Death d) => !before.Encounter.Deaths.Contains(d));
 				foreach (ArbitratorRun.Member member in run.Members)
 				{
-					string[] array = (run.Eligible(member.Character) ? run.PreparedRewards.Single((ArbitratorRun.Reward p) => p.Character == member.Character).Items.Select((Cn115ContentRewards.Draw d) => Convert.ToHexString(d.Item.State)).Order().ToArray() : Array.Empty<string>());
+					string[] array = (run.Eligible(member.Character) ? run.PreparedRewards.Single((ArbitratorRun.Reward p) => p.Character == member.Character).Items.Select((Cn115ContentRewards.Draw d) => Cn110GroundInstance.Fingerprint(d.Item)).Order().ToArray() : Array.Empty<string>());
 					if (!(from d in source
 						where d.Character == member.Character
-						select Convert.ToHexString(d.Core)).Order().ToArray().SequenceEqual(array))
+						select Cn110GroundInstance.Fingerprint(d.Core, d.Instance)).Order().ToArray().SequenceEqual(array))
 					{
 						throw Bad("prepared clear instances");
 					}
@@ -242,6 +185,77 @@ public sealed class ArbitratorRunStore(SqliteSpecialDungeonStore store, SqliteIn
 		}
 	}
 
+	private void ValidateAdmission(ArbitratorRun run, SpecialDungeonOwner[] owners, IReadOnlyList<SpecialDungeonEconomy> payment, DateTimeOffset now)
+	{
+		checked
+		{
+			if (payment.Count != owners.Length || !payment.Select(e => e.Owner).ToHashSet().SetEquals(owners))
+			{
+				throw Bad("incomplete admission roster");
+			}
+			foreach (SpecialDungeonEconomy e in payment)
+			{
+				ArbitratorRun.Reward reward = run.PreparedRewards.Single((ArbitratorRun.Reward p) => p.Character == e.Owner.Character);
+				ArbitratorProgressChange arbitratorProgressChange = new ArbitratorProgressChange(reward.Before, reward.Before.Gauge, reward.Before.Safety, catalog.MaximumGauge, catalog.SafetyMaximum);
+				if (e.GoldCost != 0 || e.GoldReward != 0 || e.Deliveries.Count != 0 || e.StackUpdates.Count != 0 || (object)e.Mail != null || (object)e.Experience != null || (object)e.CharacterBinding != null || (object)e.RubyCurse != null || (object)e.WatcherGauge != null || e.Usage.Count != 0 || e.ArbitratorProgress != arbitratorProgressChange)
+				{
+					throw Bad("admission economics");
+				}
+				Dictionary<int, long> costs = (from m in e.Materials.Select((EquipmentMaterialConsumption m) => ((int Item, long Count))(Item: (int)m.Item.Item, Count: m.Count)).Concat(e.Shared.Select((EquipmentSharedConsumption m) => ((int Item, long Count))(Item: (int)m.Item, Count: m.Count)))
+					group m by m.Item).ToDictionary((IGrouping<int, (int Item, long Count)> g) => g.Key, (IGrouping<int, (int Item, long Count)> g) => g.Sum(((int Item, long Count) m) => m.Count));
+				PvfArbitratorCatalog.Pass pass = ((costs.Count == 1) ? catalog.Passes.SingleOrDefault((PvfArbitratorCatalog.Pass p) => costs.TryGetValue(p.Item, out var value) && value == p.Count) : null);
+				bool num = GmDrops?.Access.FreeEntryMaterials ?? false;
+				int num2 = Qualifications?.Cost(e.Owner.Account, now) ?? catalog.StoneCost;
+				bool num3;
+				if (!num)
+				{
+					if (!costs.Keys.Any(((IEnumerable<int>)catalog.UnavailableItems).Contains))
+					{
+						if ((object)pass != null)
+						{
+							goto IL_0675;
+						}
+						if (!costs.Keys.Any((int i) => !catalog.Stones.Contains(i)))
+						{
+							num3 = costs.Values.Sum() != num2;
+							goto IL_0668;
+						}
+					}
+					goto IL_066a;
+				}
+				num3 = costs.Count != 0;
+				goto IL_0668;
+				IL_0668:
+				if (num3)
+				{
+					goto IL_066a;
+				}
+				goto IL_0675;
+				IL_066a:
+				throw Bad("ticket/stone quote");
+				IL_0675:
+				if ((object)pass != null && pass.FatigueFree)
+				{
+					if ((object)e.Fatigue != null)
+					{
+						throw Bad("free fatigue ticket");
+					}
+					continue;
+				}
+				CharacterFatigueConsumption fatigue = e.Fatigue;
+				if ((object)fatigue == null || (object)SqliteFatigueStore.Project(fatigue) == null)
+				{
+					throw Bad("fatigue quote");
+				}
+				int available = fatigue.Available;
+				if (available < catalog.MinimumFatigue || fatigue.Cost != Math.Min(catalog.Fatigue, available))
+				{
+					throw Bad("fatigue bounds");
+				}
+			}
+		}
+	}
+
 	public SpecialDungeonCheckpoint PrepareBattleUse(SpecialDungeonOwner actor, string id, DateTimeOffset now, Func<ArbitratorRun, bool> update)
 	{
 		SavedSpecialDungeon savedSpecialDungeon = store.Find(actor.Account, actor.Character, id);
@@ -261,6 +275,10 @@ public sealed class ArbitratorRunStore(SqliteSpecialDungeonStore store, SqliteIn
 
 	private ArbitratorRun Decode(SavedSpecialDungeon saved, DateTimeOffset now)
 	{
+		if (saved.Content != Content)
+		{
+			throw new InvalidDataException("Another special run owns this character");
+		}
 		Envelope envelope = JsonSerializer.Deserialize<Envelope>(saved.Payload) ?? throw Bad("missing checkpoint");
 		HashSet<SpecialDungeonOwner> hashSet = envelope.State.Members.Select((ArbitratorRun.Member m) => new SpecialDungeonOwner(m.Account, m.Character)).ToHashSet();
 		if (saved.RunId != envelope.State.Id.ToString("N") || saved.RulesHash != envelope.State.RulesHash || envelope.State.DisconnectSeconds != disconnectSeconds || !(saved.Closed ? saved.Owners.ToHashSet().IsSubsetOf(hashSet) : saved.Owners.ToHashSet().SetEquals(hashSet)))
@@ -315,7 +333,7 @@ public sealed class ArbitratorRunStore(SqliteSpecialDungeonStore store, SqliteIn
 		}
 		uint num = BinaryPrimitives.ReadUInt32LittleEndian(groundDrop.Core.AsSpan(2));
 		uint num2 = ((num == 0) ? BinaryPrimitives.ReadUInt32LittleEndian(groundDrop.Core.AsSpan(6)) : 0u);
-		if (num == 0 != ((object)grant == null) || ((object)grant != null && !Cn115GroundPickupValidation.Matches(groundDrop.Core, grant, slot)) || !run.PickGround(actor.Character, connection, attempt, key, slot))
+		if (num == 0 != ((object)grant == null) || ((object)grant != null && !Cn110GroundInstance.Matches(groundDrop.Core, Cn110GroundInstance.Resolve(groundDrop.Core, groundDrop.Instance, run.PreparedRewards.Single(r => r.Character == actor.Character).Items.Select(d => d.Item)), grant, slot)) || !run.PickGround(actor.Character, connection, attempt, key, slot))
 		{
 			return null;
 		}

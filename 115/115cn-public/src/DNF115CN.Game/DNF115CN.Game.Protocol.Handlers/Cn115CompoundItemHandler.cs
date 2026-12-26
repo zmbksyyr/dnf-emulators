@@ -16,6 +16,8 @@ namespace DNF115CN.Game.Protocol.Handlers;
 
 public sealed class Cn115CompoundItemHandler(ICharacterStore characters, SqliteInventoryStore store, Cn115Inventory inventory, Cn115ShopInventory delivery, Cn115BootstrapOptions options, IProtocolLog log, TimeProvider? time = null) : IGameMessageHandler
 {
+	public Cn110EquipmentRecipes? EquipmentRecipes { get; init; }
+
 	private readonly string instance = Guid.NewGuid().ToString("N");
 
 	private readonly TimeProvider clock = time ?? TimeProvider.System;
@@ -59,7 +61,8 @@ public sealed class Cn115CompoundItemHandler(ICharacterStore characters, SqliteI
 				}
 				byte[] array = Cn115PacketCipher.Transform(keys, OpCode, frame.Span.Slice(13), encrypt: false);
 				CompoundItemCn115.Request request = CompoundItemCn115.Parse(array);
-				string key = $"compound:{instance}:{c.ConnectionId}:{BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11))}";
+				ushort sequenceR360 = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
+				string key = Cn110EquipmentUtilityWireReplayR360.Compound(valueOrDefault, valueOrDefault2, sequenceR360, array);
 				InventoryUseResult inventoryUseResult = store.FindUse(valueOrDefault, valueOrDefault2, key, array);
 				if ((object)inventoryUseResult != null)
 				{
@@ -71,6 +74,12 @@ public sealed class Cn115CompoundItemHandler(ICharacterStore characters, SqliteI
 					IReadOnlyList<InventoryItemRecord> readOnlyList = inventory.MaterialItems(characterRecord);
 					InventoryItemRecord inventoryItemRecord = readOnlyList.SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(0, request.Slot)) ?? throw new InvalidDataException("Recipe source is missing");
 					PvfContentRecord? source = delivery.Stackable(inventoryItemRecord.Item) ?? throw new InvalidDataException("Recipe PVF is missing");
+                    if (EquipmentRecipes != null && Cn110EquipmentRecipes.Supports(source))
+                    {
+                        response = EquipmentRecipes.Use(characterRecord, key, array).Response;
+                    }
+                    else
+                    {
 					PvfCompoundItemRules.Rule rule = PvfCompoundItemRules.Read(source);
 					JsonElement[] array2 = PvfCompoundItemRules.Values(source, "[action usable place]");
 					if (array2.Length != 0 && !array2.Any((JsonElement v) => v.ValueKind == JsonValueKind.String && v.GetString() == "[village]"))
@@ -97,7 +106,7 @@ public sealed class Cn115CompoundItemHandler(ICharacterStore characters, SqliteI
 					{
 						throw new InvalidDataException("Insufficient shared recipe material");
 					}
-					(uint, uint)[] required = source2.Where(((uint Item, uint Count) m) => m.Item != 0 && !SqliteAccountMaterialStore.Contains(m.Item)).Append((inventoryItemRecord.Item, 1u)).GroupBy(((uint Item, uint) m) => m.Item)
+					(uint, uint)[] required = source2.Where(((uint Item, uint Count) m) => m.Item != 0 && !SqliteAccountMaterialStore.Contains(m.Item)).Append((inventoryItemRecord.Item, request.Count)).GroupBy(((uint Item, uint) m) => m.Item)
 						.Select((IGrouping<uint, (uint Item, uint)> g) => (Key: g.Key, (uint)g.Sum(((uint Item, uint) m) => m.Item2)))
 						.ToArray();
 					Func<InventoryItemRecord, bool> canConsume = Usable;
@@ -107,7 +116,7 @@ public sealed class Cn115CompoundItemHandler(ICharacterStore characters, SqliteI
 					{
 						throw new InvalidDataException("Unsupported recipe output category");
 					}
-					Cn115StackGrantPlanner.Plan plan = delivery.Plan(cn115ItemExchange.AfterCosts(), array4) ?? throw new InvalidDataException("Recipe output inventory is full");
+					Cn115StackGrantPlanner.Plan plan = delivery.Plan(cn115ItemExchange.AfterCosts(), array4, avatarLastSlot: inventory.AvatarLastSlot(characterRecord)) ?? throw new InvalidDataException("Recipe output inventory is full");
 					(InventoryConsumption, InventoryConsumption[], InventoryStackUpdate[]) tuple = cn115ItemExchange.Resolve(inventoryItemRecord, plan);
 					byte[][] array5 = plan.NewItems.Select((CashShopDelivery i) => (Address: i.Address, State: i.State)).Concat(plan.Updates.Select((InventoryStackUpdate i) => (Address: i.Before.Address, After: i.After))).Select(((ItemAddress Address, byte[]) i) =>
 					{
@@ -126,6 +135,7 @@ public sealed class Cn115CompoundItemHandler(ICharacterStore characters, SqliteI
 					IReadOnlyList<EquipmentReplacement> replacements = array6;
 					response = sqliteInventoryStore.EnhanceOnce(valueOrDefault, valueOrDefault2, key, array, inventoryItemRecord, remaining, materials, num2, num, array3, response2, null, null, newItems, replacements)?.Response ?? throw new InvalidDataException("Recipe inventory changed");
 					log.Write(ProtocolLogLevel.Info, "COMPOUND", $"Created recipe={inventoryItemRecord.Item} count={request.Count} outputRows={array5.Length}; atomic", c.ConnectionId);
+                    }
 				}
 			}
 			catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
@@ -134,6 +144,7 @@ public sealed class Cn115CompoundItemHandler(ICharacterStore characters, SqliteI
 				response = CompoundItemCn115.Failure(19);
 			}
 			await inventory.SendBagsAsync(c, characterRecord, ct);
+            if (EquipmentRecipes != null) await EquipmentRecipes.SendStorageAsync(c, characterRecord, ct);
 		}
 		byte[] array7 = new byte[(response.Length + 7) / 8 * 8];
 		response.CopyTo(array7, 0);

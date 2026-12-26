@@ -46,7 +46,7 @@ public static class PreflightCheck
 		}
 		else if (!IsLocalAddress(advertise))
 		{
-			findings.Add(new PreflightFinding(PreflightSeverity.Error, "advertiseAddress", $"广播地址 {advertise} 不属于本机任何网卡，客户端会连到一个到不了的地址"));
+			findings.Add(new PreflightFinding(PreflightSeverity.Warning, "advertiseAddress", $"广播地址 {advertise} 不属于本机直接网卡，建议使用本机回环地址 127.0.0.2"));
 		}
 		else
 		{

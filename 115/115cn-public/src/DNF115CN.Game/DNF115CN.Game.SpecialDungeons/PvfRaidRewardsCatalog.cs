@@ -11,11 +11,11 @@ public sealed class PvfRaidRewardsCatalog
 {
 	public sealed record Definition(int Raid, int RepresentativeDungeon, IReadOnlyDictionary<RaidRules.Mode, RaidRules.Reward[][]> Modes)
 	{
-		public IReadOnlyDictionary<string, RaidRules.Reward[]> Difficulties { get; init; } = new Dictionary<string, RaidRules.Reward[]>();
+		public IReadOnlyDictionary<string, RaidRules.Reward[]> Difficulties { get; set; } = new Dictionary<string, RaidRules.Reward[]>();
 
-		public IReadOnlyDictionary<RaidRules.Mode, RaidRules.Reward[][]> TingModes { get; init; } = new Dictionary<RaidRules.Mode, RaidRules.Reward[][]>();
+		public IReadOnlyDictionary<RaidRules.Mode, RaidRules.Reward[][]> TingModes { get; set; } = new Dictionary<RaidRules.Mode, RaidRules.Reward[][]>();
 
-		public IReadOnlyDictionary<string, RaidRules.Reward[]> TingDifficulties { get; init; } = new Dictionary<string, RaidRules.Reward[]>();
+		public IReadOnlyDictionary<string, RaidRules.Reward[]> TingDifficulties { get; set; } = new Dictionary<string, RaidRules.Reward[]>();
 	}
 
 	public const string Path = "contents/system/raidsystem/raidreward.etc";

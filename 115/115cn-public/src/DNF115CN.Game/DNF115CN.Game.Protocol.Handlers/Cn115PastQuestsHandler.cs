@@ -89,18 +89,24 @@ public sealed class Cn115PastQuestsHandler(bool prepare, ICharacterStore charact
 		QuestSkipResult result;
 		try
 		{
-			result = sqliteCharacterStore.SkipQuests(account, id, progression.Chain.PastStoryCompletion);
+			result = sqliteCharacterStore.SkipQuestsWithMaterials(account, id,
+                progression.Chain.PastStoryMaterials,
+                (owner, done, active, history) =>
+                progression.Chain.PastStoryCompletion(owner, done, active, includeCurrentLevel: false, sameLevelHistory: owner.Level == options.SupportedTownMaximumLevel ? history : null));
 		}
-		catch (Exception ex) when ((ex is SqliteException || ex is ArgumentException) ? true : false)
+		catch (Exception ex) when (ex is SqliteException or ArgumentException or System.IO.InvalidDataException or OverflowException)
 		{
 			log.Write(ProtocolLogLevel.Warn, "QUEST-PAST", $"C2279 character={id} rolled back: {ex.Message}; retry allowed", connection.ConnectionId);
 			return;
 		}
 		if ((object)result == null)
-		{
+        {
+            log.Write(ProtocolLogLevel.Warn, "QUEST-PAST", $"C2279 character={id} no commit (quest material capacity or stale state); retry allowed", connection.ConnectionId);
 			return;
 		}
 		CharacterRecord row = result.Character;
+        if (result.InventoryChanged && progression.Inventory != null)
+            await progression.Inventory.SendBagsAsync(connection, row, ct);
 		await connection.Sink.SendAsync(progression.BuildCompletedQuestsFrame(connection, row), "CN115 past quests completed list", ct);
 		await progression.SendProgressAsync(connection, row, ct);
 		await connection.Sink.SendAsync(progression.BuildQuestListFrame(connection, row), "CN115 past quests available list", ct);
@@ -114,7 +120,7 @@ public sealed class Cn115PastQuestsHandler(bool prepare, ICharacterStore charact
 				log.Write(ProtocolLogLevel.Info, "QUEST-TOWN-GATES", $"Refreshed town={town} area={connection.QuestTownArea} after past quests", connection.ConnectionId);
 			}
 		}
-		log.Write(ProtocolLogLevel.Info, "QUEST-PAST", $"C2279 character={id} level={row.Level} completed={result.Completed.Count} active={progression.Store.ActiveQuests(account, id).Count} rewards=none", connection.ConnectionId);
+		log.Write(ProtocolLogLevel.Info, "QUEST-PAST", $"C2279 character={id} level={row.Level} completed={result.Completed.Count} active={progression.Store.ActiveQuests(account, id).Count} rewards=quest-materials-only inventoryChanged={result.InventoryChanged}", connection.ConnectionId);
 		return;
 		IL_015f:
 		array = null;

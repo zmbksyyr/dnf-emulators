@@ -7,7 +7,7 @@ using DNF115CN.Protocol.Game;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class Cn115Fatigue
+public sealed partial class Cn115Fatigue
 {
 	private readonly SqliteFatigueStore store;
 
@@ -21,13 +21,15 @@ public sealed class Cn115Fatigue
 
 	private readonly TimeSpan reset;
 
-	public TimeProvider Clock { get; init; } = TimeProvider.System;
+	public Func<long, long, uint, CreatureExperienceGrant?>? PrepareCreatureExperience { get; set; }
 
-	public Cn115GmDropRules? GmDrops { get; init; }
+	public TimeProvider Clock { get; set; } = TimeProvider.System;
 
-	public Cn115Premiums? Premiums { get; init; }
+	public Cn115GmDropRules? GmDrops { get; set; }
 
-	public Cn115BlackDiamond? BlackDiamond { get; init; }
+	public Cn115Premiums? Premiums { get; set; }
+
+	public Cn115BlackDiamond? BlackDiamond { get; set; }
 
 	public Cn115Fatigue(SqliteFatigueStore store, Cn115FatigueOptions policy)
 	{
@@ -88,6 +90,12 @@ public sealed class Cn115Fatigue
 		return 0;
 	}
 
+	private CreatureExperienceGrant? ResolveCreatureExperience(long account, long character, CharacterFatigueConsumption consumption)
+	{
+		int amount = consumption.CreatureExperienceAmount;
+		return amount <= 0 ? null : PrepareCreatureExperience?.Invoke(account, character, checked((uint)amount));
+	}
+
 	public CharacterFatigueConsumption? Quote(long account, long character, ushort cost, DateTimeOffset now)
 	{
 		bool flag = GmDrops?.Access.InfiniteFatigue ?? false;
@@ -100,7 +108,8 @@ public sealed class Cn115Fatigue
 		};
 		if ((object)SqliteFatigueStore.Project(characterFatigueConsumption) != null)
 		{
-			return characterFatigueConsumption;
+			characterFatigueConsumption.CreatureExperience = ResolveCreatureExperience(account, character, characterFatigueConsumption);
+            return characterFatigueConsumption;
 		}
 		return null;
 	}
@@ -141,7 +150,8 @@ public sealed class Cn115Fatigue
 		});
 		if ((object)SqliteFatigueStore.Project(characterFatigueConsumption) != null)
 		{
-			return characterFatigueConsumption;
+			characterFatigueConsumption.CreatureExperience = ResolveCreatureExperience(account, character, characterFatigueConsumption);
+            return characterFatigueConsumption;
 		}
 		return null;
 	}

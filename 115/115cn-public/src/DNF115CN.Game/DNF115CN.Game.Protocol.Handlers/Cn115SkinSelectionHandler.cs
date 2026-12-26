@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using DNF115CN.Game.Diagnostics;
@@ -44,15 +45,31 @@ public sealed class Cn115SkinSelectionHandler(ICharacterStore characters, Cn115S
 		{
 			return;
 		}
+		LogicalSession.IdentityStamp expected = connection.Session.ReadIdentity();
+		if (expected.Account != characterRecord.AccountId || expected.Character != characterRecord.Id || !connection.Session.Owns(expected))
+		{
+			return;
+		}
+		byte[] plain = Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, frame.Span.Slice(13), encrypt: false);
 		try
 		{
-			SkinStorageCn115.Selection request = skins.Select(characterRecord, Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, frame.Span.Slice(13), encrypt: false));
-			await skins.SendSelectionAsync(connection, request, ct);
-			log.Write(ProtocolLogLevel.Info, "SKINS", $"Saved selection character={id} category={request.Category}", connection.ConnectionId);
+			SkinStorageCn115.Selection request = skins.Select(characterRecord, plain);
+			if (connection.Session.Owns(expected))
+			{
+				await skins.SendSelectionAsync(connection, characterRecord, request, ct);
+				log.Write(ProtocolLogLevel.Info, "SKINS", $"Saved selection character={id} category={request.Category} context={request.Context}", connection.ConnectionId);
+			}
 		}
 		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is SqliteException) ? true : false)
 		{
-			log.Write(ProtocolLogLevel.Warn, "SKINS", "Selection not applied: " + ex.Message, connection.ConnectionId);
+			string details = string.Empty;
+			if (plain.Length == 88)
+			{
+				SkinStorageCn115.Selection selection = SkinStorageCn115.Parse(plain);
+				string ids = string.Join(",", selection.Ids.Select((uint v, int idx) => (idx, v)).Where(p => p.v != 0).Select(p => $"{p.idx}={p.v}"));
+				details = $" (category={selection.Category}, context={selection.Context}, ids=[{ids}])";
+			}
+			log.Write(ProtocolLogLevel.Warn, "SKINS", $"Selection not applied{details}: {ex.Message}", connection.ConnectionId);
 		}
 	}
 }

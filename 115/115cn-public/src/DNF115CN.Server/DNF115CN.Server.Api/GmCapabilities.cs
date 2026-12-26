@@ -52,7 +52,7 @@ public static class GmCapabilities
 		new GmCapability("quest.ready", "任务", "标记可交", "POST", "/characters/{id}/quests/{quest}/ready", Implemented: true, "清零目标计数，玩家回城正常交付即可拿到真实奖励"),
 		new GmCapability("quest.complete", "任务", "完成当前主线任务", "POST", "/characters/{id}/complete-quest", Implemented: true, "按PVF校验当前等级及以下的主线与真实前置、职业和冲突；仅完成标记，不发奖励"),
 		new GmCapability("quest.chain", "任务", "完成当前及低等级主线", "POST", "/characters/{id}/complete-main-quests", Implemented: true, "复用任务手册规划：重复扫描至不动点，不越过职业、前置或冲突，不发奖励"),
-		new GmCapability("titlebook.list", "成就", "称号簿", "GET", "/characters/{id}/titlebook", Implemented: false, "DOF 115 台改 未实现称号簿"),
+		new GmCapability("titlebook.list", "成就", "称号簿", "GET", "/characters/{id}/titlebook", Implemented: true, "已接通 DOF 115 台改 称号簿（C404/C405 存取与 space=100 持久化）"),
 		new GmCapability("achievement.list", "成就", "成就", "GET", "/characters/{id}/achievements", Implemented: false, "DOF 115 台改 未实现成就"),
 		new GmCapability("wardrobe.lab", "时装", "试衣间与分层预览", "GET", "/wardrobe", Implemented: false, "图层命名已能从 [variation]+[layer variation] 推出（如 393 + cap_a → sm_cap39300a.img），但合成一个人物还缺：图层 z 序语义、_mask 与调色板规则、ANI 帧表、各职业基础体型图层。这些没有 DOF 115 台改 依据，合出来极可能是错的，因此不做——宁可没有预览，也不给一张错的")
 	});

@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 
 [assembly: InternalsVisibleTo("DNF115CN.Game.Tests")]
+[assembly: InternalsVisibleTo("DNF115CN.Integration.Tests")]
 [assembly: AssemblyCompany("DNF115CN.Game")]
 [assembly: AssemblyConfiguration("Release")]
 [assembly: AssemblyFileVersion("1.0.0.0")]

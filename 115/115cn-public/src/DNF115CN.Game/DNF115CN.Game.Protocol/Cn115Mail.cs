@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using DNF115CN.Game.Sessions;
@@ -11,11 +12,11 @@ using DNF115CN.Protocol.Game;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class Cn115Mail(SqliteInventoryStore store, Cn115Inventory inventory, Cn115ShopInventory delivery, PvfContentStore? equipmentContent = null, PvfContentStore? stackableContent = null, PvfAmplificationCatalog? amplification = null, PvfForgingCatalog? forging = null)
+public sealed partial class Cn115Mail(SqliteInventoryStore store, Cn115Inventory inventory, Cn115ShopInventory delivery, PvfContentStore? equipmentContent = null, PvfContentStore? stackableContent = null, PvfAmplificationCatalog? amplification = null, PvfForgingCatalog? forging = null)
 {
 	public const int DeliveryLifetimeSeconds = 2592000;
 
-	public Lazy<Cn115GmWeiyang>? Weiyang { get; init; }
+	public Lazy<Cn115GmWeiyang>? Weiyang { get; set; }
 
 	public bool HasAmplification => amplification != null;
 
@@ -62,6 +63,12 @@ public sealed class Cn115Mail(SqliteInventoryStore store, Cn115Inventory invento
 		return store.CancelMail(account, character, id);
 	}
 
+    public Task RefreshAlarmAsync(GameConnectionState connection, CancellationToken ct)
+    {
+        connection.MailPollAt = 0;
+        return NotifyAsync(connection, ReadOnlyMemory<byte>.Empty, ct);
+    }
+
 	public async Task NotifyAsync(GameConnectionState connection, ReadOnlyMemory<byte> frame, CancellationToken ct)
 	{
 		if (connection.Session.State != SessionState.CharacterSelected)
@@ -95,9 +102,7 @@ public sealed class Cn115Mail(SqliteInventoryStore store, Cn115Inventory invento
 			return;
 		}
 		connection.MailPollAt = now + 2;
-		long[] array = (from m in List(valueOrDefault, valueOrDefault2)
-			where m.Status == 0 && m.ExpiresAt > now
-			select m.Id).ToArray();
+		long[] array = store.PendingMailIds(valueOrDefault, valueOrDefault2, now);
 		string signature = string.Join(',', array);
 		if (!(connection.MailSnapshot == signature))
 		{
@@ -163,7 +168,7 @@ public sealed class Cn115Mail(SqliteInventoryStore store, Cn115Inventory invento
 			{
 				avatarOptions = null;
 			}
-			CashShopDelivery[] newItems = (cn115ShopInventory.Plan(stored, rewards, (IReadOnlyDictionary<uint, byte>?)avatarOptions) ?? throw new InvalidDataException("Delivery exceeds per-item capacity")).NewItems;
+			CashShopDelivery[] newItems = (cn115ShopInventory.Plan(stored, rewards, (IReadOnlyDictionary<uint, byte>?)avatarOptions, equipmentQuality: item2.Quality, allowQuestItems: true) ?? throw new InvalidDataException("Delivery exceeds per-item capacity")).NewItems;
 			foreach (CashShopDelivery cashShopDelivery in newItems)
 			{
 				byte[] array;
@@ -191,11 +196,50 @@ public sealed class Cn115Mail(SqliteInventoryStore store, Cn115Inventory invento
 				{
 					array2 = PvfEquipmentOptions.Default.Select(item2.Item, array2, customOptionIds);
 				}
+				// 礼包/装扮盒这类道具的 PVF 里写死了 [expiration date]，客户端照样按那个日期判过期，
+				// 实例到期写成 0（永久）也救不回来。GM 发放时直接把实例到期改写成远期，
+				// 让盒子和里面的东西都按永久显示、可用。
+				if (!flag2 && HasFixedExpiration(item2.Item))
+				{
+					byte[] array3 = (byte[])array2.Clone();
+					if (Cn115ItemExpiration.Extend(array3, Cn115ItemExpiration.PermanentUntil))
+					{
+						array2 = array3;
+					}
+				}
 				list.Add(new MailAttachment(cashShopDelivery.Item, flag2 ? 1u : BinaryPrimitives.ReadUInt32LittleEndian(array2.AsSpan(6)), array2, cashShopDelivery.Sockets, cashShopDelivery.Auxiliary));
 			}
 		}
 		long num = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 		return store.QueueMail(account, character, requestId, "GM", list, num, num + 2592000);
+	}
+
+	public bool SendAttachments(long account, long character, Guid requestId, IReadOnlyList<MailAttachment> attachments)
+	{
+		if (attachments == null || attachments.Count < 1 || attachments.Count > 100)
+		{
+			throw new InvalidDataException("Use 1-100 mail attachments");
+		}
+		long num = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+		return store.QueueMail(account, character, requestId, "GM", attachments, num, num + 2592000);
+	}
+
+	/// <summary>该道具的 PVF 脚本是否写死了绝对到期日（[expiration date]）。</summary>
+	private bool HasFixedExpiration(uint item)
+	{
+		if (stackableContent == null)
+		{
+			return false;
+		}
+		try
+		{
+			PvfContentRecord? pvfContentRecord = stackableContent.FindStackable(item);
+			return (object?)pvfContentRecord != null && pvfContentRecord.Sections.TryGetProperty("[expiration date]", out JsonElement _);
+		}
+		catch (Exception)
+		{
+			return false;
+		}
 	}
 
 	private (byte Reinforce, byte AmplifyType, ushort AmplifyValue)? Enhancement(GmMailItem item, bool equipment)
@@ -229,9 +273,30 @@ public sealed class Cn115Mail(SqliteInventoryStore store, Cn115Inventory invento
 	{
 		return store.ClaimMail(account, character, ids, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), (IReadOnlyList<InventoryItemRecord> stored, IReadOnlyList<MailAttachment> attachments) =>
 		{
-			Cn115StackGrantPlanner.Plan plan = delivery.Plan(stored, attachments.Select((MailAttachment a) => (Item: a.Item, Quantity: a.Quantity)).ToArray(), null, attachments);
-			return ((object)plan != null) ? new MailDeliveryPlan(plan.NewItems, plan.Updates) : null;
+			Cn115StackGrantPlanner.Plan? plan = delivery.Plan(stored, attachments.Select((MailAttachment a) => (Item: a.Item, Quantity: a.Quantity)).ToArray(), null, attachments, allowQuestItems: true, avatarLastSlot: inventory.AvatarLastSlot(account, character));
+			// Existing stack updates must only change count (InventoryStackUpdates.Validate rejects state[10..] mutations).
+			return ((object?)plan != null) ? new MailDeliveryPlan(ExtendFixedExpirations(plan.NewItems), plan.Updates) : null;
 		});
+	}
+
+	private CashShopDelivery[] ExtendFixedExpirations(CashShopDelivery[] items)
+	{
+		for (int i = 0; i < items.Length; i++)
+		{
+			CashShopDelivery cashShopDelivery = items[i];
+			if (cashShopDelivery.State.Length == 212 && HasFixedExpiration(cashShopDelivery.Item))
+			{
+				byte[] array = (byte[])cashShopDelivery.State.Clone();
+				if (Cn115ItemExpiration.MarkPermanent(array, dated: true))
+				{
+					items[i] = cashShopDelivery with
+					{
+						State = array
+					};
+				}
+			}
+		}
+		return items;
 	}
 
 	public byte[] BuildList(long account, long character)

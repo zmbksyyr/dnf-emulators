@@ -4,7 +4,7 @@ using Microsoft.Data.Sqlite;
 
 namespace DNF115CN.Persistence;
 
-public sealed class SqliteActivityEventStore(SqliteConnectionFactory factory)
+public sealed partial class SqliteActivityEventStore(SqliteConnectionFactory factory)
 {
 	internal static void Migrate(SqliteConnection connection, SqliteTransaction transaction)
 	{
@@ -12,6 +12,8 @@ public sealed class SqliteActivityEventStore(SqliteConnectionFactory factory)
 		sqliteCommand.Transaction = transaction;
 		sqliteCommand.CommandText = "CREATE TABLE IF NOT EXISTS account_activity_event(\r\n    account_id INTEGER NOT NULL REFERENCES account(account_id) ON DELETE CASCADE,\r\n    event_id INTEGER NOT NULL CHECK(event_id BETWEEN 1 AND 65535),\r\n    edition TEXT NOT NULL CHECK(length(edition) BETWEEN 1 AND 128),\r\n    state TEXT NOT NULL CHECK(json_valid(state)),\r\n    revision INTEGER NOT NULL CHECK(revision >= 1),\r\n    updated_at INTEGER NOT NULL,\r\n    PRIMARY KEY(account_id, event_id));\r\nCREATE TABLE IF NOT EXISTS account_activity_event_claim(\r\n    account_id INTEGER NOT NULL REFERENCES account(account_id) ON DELETE CASCADE,\r\n    event_id INTEGER NOT NULL CHECK(event_id BETWEEN 1 AND 65535),\r\n    edition TEXT NOT NULL,\r\n    claim_key TEXT NOT NULL CHECK(length(claim_key) BETWEEN 1 AND 256),\r\n    character_id INTEGER NOT NULL,\r\n    fingerprint TEXT NOT NULL,\r\n    created_at INTEGER NOT NULL,\r\n    PRIMARY KEY(account_id, event_id, edition, claim_key));";
 		sqliteCommand.ExecuteNonQuery();
+		MigrateProjectionOutboxR119(connection, transaction);
+		MigrateEditionLifecycleR151(connection, transaction);
 	}
 
 	public ActivityEventRecord? Find(long account, int eventId)
@@ -81,6 +83,9 @@ public sealed class SqliteActivityEventStore(SqliteConnectionFactory factory)
 		sqliteCommand.Parameters.AddWithValue("$now", now);
 		sqliteCommand.CommandText = "INSERT INTO account_activity_event_claim(account_id,event_id,edition,claim_key,character_id,fingerprint,created_at)\r\nVALUES($account,$event,$edition,$key,$character,$fingerprint,$now)";
 		sqliteCommand.ExecuteNonQuery();
+		ArchiveMismatchedProjectionR151(sqliteConnection, sqliteTransaction, account, eventId, edition, now);
+		PruneExpiredProjectionR120(sqliteConnection, sqliteTransaction, account, eventId, edition, now);
+		EnqueueProjectionR119(sqliteConnection, sqliteTransaction, account, character, eventId, edition, claimKey, now);
 		sqliteTransaction.Commit();
 		return ActivityClaimStatus.Applied;
 	}
@@ -104,6 +109,7 @@ public sealed class SqliteActivityEventStore(SqliteConnectionFactory factory)
 		{
 			return false;
 		}
+		FreezeEditionBeforeWriteR151(connection, transaction, account, eventId, edition, now);
 		using SqliteCommand sqliteCommand = connection.CreateCommand();
 		sqliteCommand.Transaction = transaction;
 		sqliteCommand.Parameters.AddWithValue("$account", account);

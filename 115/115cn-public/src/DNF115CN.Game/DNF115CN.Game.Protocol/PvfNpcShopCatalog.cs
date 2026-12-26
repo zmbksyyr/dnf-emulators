@@ -9,11 +9,19 @@ namespace DNF115CN.Game.Protocol;
 
 public sealed class PvfNpcShopCatalog
 {
-	public sealed record Offer(uint Item, uint Amount, IReadOnlyDictionary<uint, uint>? Materials);
+	public sealed record Offer(uint Item, uint Amount, IReadOnlyDictionary<uint, uint>? Materials, bool RequiresBoundMaterialItem = false, uint LimitItem = 0, uint RefundItem = 0);
 
 	private readonly Dictionary<uint, (uint Npc, HashSet<uint> Items)> shops = new Dictionary<uint, (uint, HashSet<uint>)>();
 
+	private readonly HashSet<uint> ignoreAreaShops = new HashSet<uint>();
+
 	private readonly Dictionary<uint, Dictionary<uint, uint>> raidMerchantRows = new Dictionary<uint, Dictionary<uint, uint>>();
+
+	private readonly Dictionary<uint, HashSet<uint>> restrictedShelfEntries = new();
+
+	private readonly Dictionary<uint, HashSet<uint>> preyWaitBoundRows = new();
+
+	private readonly Dictionary<uint, Dictionary<uint, uint>> indexedShopRows = new();
 
 	private readonly HashSet<uint> preyMerchantNpcs = new HashSet<uint>();
 
@@ -41,15 +49,23 @@ public sealed class PvfNpcShopCatalog
 			{
 				continue;
 			}
-			JsonElement property3 = value.GetProperty("tokens");
+			JsonElement property3 = Cn110NpcCommerce.CatalogTokens(value.GetProperty("tokens"));
+			property3 = Cn110RaidShopRows.Banner(property3);
+			bool restrictedShelf = Cn110RaidShopRows.RestrictedShelf(text);
+			HashSet<uint> restrictedEntries = new();
+			if (restrictedShelf && !Cn110RaidShopRows.Read(property3, out property3, out restrictedEntries)) continue;
+			bool preyWait = text == "itemshop/prey_wait.shp";
+			HashSet<uint> boundRows = new();
+			if (preyWait) property3 = Cn110ItemBulk.PreyWaitTokens(property3, out boundRows);
 			uint num = 0u;
+			bool ignoreArea = false;
 			HashSet<uint> hashSet = new HashSet<uint>();
 			bool flag = true;
 			HashSet<string> hashSet2 = new HashSet<string>
 			{
 				"[NPC]", "[type]", "[sell info]", "[/sell info]", "[tab]", "[/tab]", "[sell item list]", "[/sell item list]", "[item]", "[/item]",
 				"[index]", "[message]", "[ignore verification of the area]", "[show account common inventory item on itemshop]", "[do not parsing for route usage file db]", "[/show account common inventory item on itemshop]", "[show inventory item on itemshop]", "[/show inventory item on itemshop]", "[purchase amount]", "[need material]",
-				"[/need material]", "[use category]"
+				"[/need material]", "[replace purchase limit]", "[replace refund purchase item]", "[use category]", "[tab name]", "[/tab name]", "[npc role name]", "[category entry]", "[/category entry]", "[id]"
 			};
 			for (int j = 0; j < property3.GetArrayLength(); j++)
 			{
@@ -62,9 +78,13 @@ public sealed class PvfNpcShopCatalog
 				{
 					flag = false;
 				}
-				if (text2 == "[use category]" && (j + 1 >= property3.GetArrayLength() || property3[j + 1][0].GetInt32() != 6 || property3[j + 1][1].GetString() != "basic job"))
+				if (text2 == "[use category]" && (j + 1 >= property3.GetArrayLength() || property3[j + 1][0].GetInt32() != 6 || !Cn110NpcCommerce.Category(property3[j + 1][1].GetString())))
 				{
 					flag = false;
+				}
+				if (text2 == "[ignore verification of the area]")
+				{
+					ignoreArea = true;
 				}
 				if (j + 1 >= property3.GetArrayLength())
 				{
@@ -88,7 +108,8 @@ public sealed class PvfNpcShopCatalog
 					case "[armor shop]":
 					case "[stackable shop]":
 					case "[accessory shop]":
-					case "[etc shop]":
+					case "[expert shop]":
+                        case "[etc shop]":
 						flag3 = true;
 						break;
 					default:
@@ -102,11 +123,24 @@ public sealed class PvfNpcShopCatalog
 					flag = false;
 				}
 			}
-			if (!flag || num == 0 || hashSet.Count == 0 || !ReadMaterialOffers(uInt, property3))
+			if (!flag || hashSet.Count == 0 || !ReadMaterialOffers(uInt, property3, num == 0 || restrictedShelf))
 			{
 				continue;
 			}
+			if (preyWait)
+			{
+				var exactRows = Cn110ItemBulk.ShopRows(property3, hashSet);
+				if (exactRows == null || !boundRows.IsSubsetOf(exactRows.Keys)) continue;
+				preyWaitBoundRows.Add(uInt, boundRows);
+			}
+			if (restrictedShelf) restrictedShelfEntries.Add(uInt, restrictedEntries);
 			shops.Add(uInt, (num, hashSet));
+			if (ignoreArea)
+			{
+				ignoreAreaShops.Add(uInt);
+			}
+			if (num != 0 && Cn110ItemBulk.ShopRows(property3, hashSet) is { } indexedRows)
+				indexedShopRows.Add(uInt, indexedRows);
 			if ((!(text == "itemshop/fiendwar_secret_kr.shp") && !(text == "itemshop/prey_merchant.shp")) || 1 == 0)
 			{
 				continue;
@@ -129,7 +163,7 @@ public sealed class PvfNpcShopCatalog
 
 	public bool Offers(uint shop, uint npc, uint item)
 	{
-		if (shops.TryGetValue(shop, out (uint, HashSet<uint>) value) && value.Item1 == npc)
+		if (shops.TryGetValue(shop, out (uint, HashSet<uint>) value) && (value.Item1 == npc || (npc == 0 && ignoreAreaShops.Contains(shop))))
 		{
 			return value.Item2.Contains(item);
 		}
@@ -142,7 +176,7 @@ public sealed class PvfNpcShopCatalog
 		{
 			return fallback;
 		}
-		if (value.GetArrayLength() != 1 || value[0].GetArrayLength() != 1 || !value[0][0].TryGetUInt32(out var value2))
+		if (value.ValueKind != JsonValueKind.Array || value.GetArrayLength() != 1 || value[0].ValueKind != JsonValueKind.Array || value[0].GetArrayLength() != 1 || value[0][0].ValueKind != JsonValueKind.Number || !value[0][0].TryGetUInt32(out var value2))
 		{
 			throw new InvalidDataException($"Invalid {tag} for {item.Id}");
 		}
@@ -278,30 +312,35 @@ public sealed class PvfNpcShopCatalog
 
 	public Offer? PurchaseOffer(uint shop, uint npc, uint item, uint row, byte mode = 7)
 	{
-		bool flag = ((mode == 7 || mode == 18) ? true : false);
+		bool flag = mode is 0 or 3 or 4 or 7 or 9 or 16 or 18;
+		if (restrictedShelfEntries.TryGetValue(shop, out var blocked) && (blocked.Contains(item) || blocked.Contains(row))) return null;
+		bool preyWait = preyWaitBoundRows.TryGetValue(shop, out var boundRows);
+		if ((mode is 9 or 16 || preyWait) && (!indexedShopRows.TryGetValue(shop, out var rows) || !rows.TryGetValue(row, out uint offeredItem) || offeredItem != item)) return null;
 		if (!flag || (mode == 18 && (!raidMerchantRows.TryGetValue(shop, out Dictionary<uint, uint> value) || value.GetValueOrDefault(row) != item)))
 		{
 			return null;
 		}
-		if (!Offers(shop, npc, item))
+		if (mode == 4 ? (!shops.TryGetValue(shop, out var overviewShop) || (overviewShop.Npc != 0 && !ignoreAreaShops.Contains(shop)) || !overviewShop.Items.Contains(item)) : !Offers(shop, npc, item))
 		{
 			return null;
 		}
 		if (!materialOffers.TryGetValue(shop, out Dictionary<uint, Offer> value2))
 		{
-			return new Offer(item, 1u, null);
+			return new Offer(item, 1u, null, preyWait && boundRows!.Contains(row));
 		}
-		if (!value2.TryGetValue(row, out var value3) || value3.Item != item)
+		if (!value2.TryGetValue(row, out var value3) || value3.Item != item || value3.RefundItem != 0)
 		{
 			return null;
 		}
-		return value3;
+		return preyWait && boundRows!.Contains(row) ? value3 with { RequiresBoundMaterialItem = true } : value3;
 	}
 
-	private bool ReadMaterialOffers(uint shop, JsonElement tokens)
+	private bool ReadMaterialOffers(uint shop, JsonElement tokens, bool overview = false)
 	{
 		JsonElement[] array = tokens.EnumerateArray().ToArray();
-		if (!array.Any((JsonElement t) => t[0].GetInt32() == 3 && t[1].GetString() == "[need material]"))
+		int replacementCount = array.Count(t => t[0].GetInt32() == 3 && t[1].GetString() == "[replace purchase limit]");
+		int refundCount = array.Count(t => t[0].GetInt32() == 3 && t[1].GetString() == "[replace refund purchase item]");
+		if (!overview && replacementCount == 0 && refundCount == 0 && !array.Any((JsonElement t) => t[0].GetInt32() == 3 && t[1].GetString() == "[need material]"))
 		{
 			return !array.Any((JsonElement t) => t[0].GetInt32() == 3 && t[1].GetString() == "[purchase amount]");
 		}
@@ -320,6 +359,8 @@ public sealed class PvfNpcShopCatalog
 			}
 			uint num3 = 0u;
 			uint num4 = 1u;
+			uint limitItem = 0;
+			uint refundItem = 0;
 			Dictionary<uint, uint> dictionary2 = null;
 			HashSet<string> hashSet = new HashSet<string>();
 			while (++num2 < array.Length && (array[num2][0].GetInt32() != 3 || !(array[num2][1].GetString() == "[/item]")))
@@ -333,7 +374,7 @@ public sealed class PvfNpcShopCatalog
 				{
 					return false;
 				}
-				if ((text == "[index]" || text == "[purchase amount]") ? true : false)
+				if (text is "[index]" or "[purchase amount]" or "[replace purchase limit]" or "[replace refund purchase item]")
 				{
 					if (++num2 >= array.Length || array[num2][0].GetInt32() != 0 || !array[num2][1].TryGetUInt32(out var value2) || value2 == 0)
 					{
@@ -342,6 +383,18 @@ public sealed class PvfNpcShopCatalog
 					if (text == "[index]")
 					{
 						num3 = value2;
+					}
+					else if (text == "[replace purchase limit]")
+					{
+						if (value2 == uint.MaxValue) return false;
+						limitItem = value2;
+						replacementCount--;
+					}
+					else if (text == "[replace refund purchase item]")
+					{
+						if (value2 == uint.MaxValue) return false;
+						refundItem = value2;
+						refundCount--;
 					}
 					else
 					{
@@ -374,12 +427,12 @@ public sealed class PvfNpcShopCatalog
 				}
 				return false;
 			}
-			if (num2 >= array.Length || num3 == 0 || num4 > 9999 || (dictionary2 != null && dictionary2.ContainsKey(num3)) || !dictionary.TryAdd(value, new Offer(num3, num4, dictionary2)))
+			if (num2 >= array.Length || num3 == 0 || num4 > 9999 || (dictionary2 != null && dictionary2.ContainsKey(num3)) || !dictionary.TryAdd(value, new Offer(num3, num4, dictionary2, LimitItem: limitItem, RefundItem: refundItem)))
 			{
 				return false;
 			}
 		}
-		if (dictionary.Count == 0 || num != array.Count((JsonElement t) => t[0].GetInt32() == 3 && t[1].GetString() == "[need material]"))
+		if (dictionary.Count == 0 || replacementCount != 0 || refundCount != 0 || num != array.Count((JsonElement t) => t[0].GetInt32() == 3 && t[1].GetString() == "[need material]"))
 		{
 			return false;
 		}

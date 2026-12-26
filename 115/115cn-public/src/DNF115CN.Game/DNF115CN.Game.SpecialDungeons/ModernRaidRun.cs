@@ -10,79 +10,95 @@ using DNF115CN.Pvf;
 
 namespace DNF115CN.Game.SpecialDungeons;
 
-public sealed class ModernRaidRun
+public sealed partial class ModernRaidRun
 {
 	public sealed record Checkpoint(int Version, Guid Id, int RaidId, string Content, string RulesHash, string Difficulty, long Leader, RunState State, int PhaseIndex, Member[] Members, ModernRaidPhase.Checkpoint Phase, int[] ActiveDungeons, long[] Participants, long[] Acknowledgements, DateTimeOffset ReadyAt, DateTimeOffset? Deadline, DateTimeOffset? PhaseBreakAt, byte[] FrozenReward, byte[] RewardDraw)
 	{
-		public RecruitmentState? Recruitment { get; init; }
+		public RecruitmentState? Recruitment { get; set; }
 
-		public RaidMapOrders.Snapshot? MapOrders { get; init; }
+		public RaidMapOrders.Snapshot? MapOrders { get; set; }
 
-		public DateTimeOffset? PhaseStartedAt { get; init; }
+		public DateTimeOffset? PhaseStartedAt { get; set; }
 
-		public Dictionary<int, long[]> BattleMembers { get; init; } = new Dictionary<int, long[]>();
+		public Dictionary<int, long[]> BattleMembers { get; set; } = new Dictionary<int, long[]>();
 
-		public Dictionary<long, int[]> ClearCounts { get; init; } = new Dictionary<long, int[]>();
+		public Dictionary<long, int[]> ClearCounts { get; set; } = new Dictionary<long, int[]>();
 
-		public WorldBattle[] WorldBattles { get; init; } = Array.Empty<WorldBattle>();
+		public WorldBattle[] WorldBattles { get; set; } = Array.Empty<WorldBattle>();
 
-		public int PartyStateVersion { get; init; }
+		public int PartyStateVersion { get; set; }
 
-		public PartyState[] Parties { get; init; } = Array.Empty<PartyState>();
+		public PartyState[] Parties { get; set; } = Array.Empty<PartyState>();
 
-		public long[] DeadMembers { get; init; } = Array.Empty<long>();
+		public long[] DeadMembers { get; set; } = Array.Empty<long>();
 
-		public byte? BakalFinaleParty { get; init; }
+		public byte? BakalFinaleParty { get; set; }
 
-		public long[] MovieFinished { get; init; } = Array.Empty<long>();
+		public long[] MovieFinished { get; set; } = Array.Empty<long>();
 
-		public RaidAuction.Checkpoint? Auction { get; init; }
+		public RaidAuction.Checkpoint? Auction { get; set; }
 
-		public Dictionary<long, int> PotionsUsed { get; init; } = new Dictionary<long, int>();
+		public Dictionary<long, int> PotionsUsed { get; set; } = new Dictionary<long, int>();
 
-		public Dictionary<long, int> PotionsGranted { get; init; } = new Dictionary<long, int>();
+		public Dictionary<long, int> PotionsGranted { get; set; } = new Dictionary<long, int>();
 
-		public Dictionary<long, DungeonPotionUse> DungeonPotions { get; init; } = new Dictionary<long, DungeonPotionUse>();
+		public Dictionary<long, DungeonPotionUse> DungeonPotions { get; set; } = new Dictionary<long, DungeonPotionUse>();
 
-		public BakalBuffState.Checkpoint? BakalBuffs { get; init; }
+		public BakalBuffState.Checkpoint? BakalBuffs { get; set; }
 
-		public MistChoice[] MistChoices { get; init; } = Array.Empty<MistChoice>();
+		public MistChoice[] MistChoices { get; set; } = Array.Empty<MistChoice>();
 
-		public MistActor[] MistActors { get; init; } = Array.Empty<MistActor>();
+		public MistActor[] MistActors { get; set; } = Array.Empty<MistActor>();
 
-		public MistStaticBattle[] MistStaticBattles { get; init; } = Array.Empty<MistStaticBattle>();
+		public MistStaticBattle[] MistStaticBattles { get; set; } = Array.Empty<MistStaticBattle>();
 
-		public MistDungeonClear[] MistDungeonClears { get; init; } = Array.Empty<MistDungeonClear>();
+		public MistDungeonClear[] MistDungeonClears { get; set; } = Array.Empty<MistDungeonClear>();
 
-		public MistRoomPosition[] MistRooms { get; init; } = Array.Empty<MistRoomPosition>();
+		public MistRoomPosition[] MistRooms { get; set; } = Array.Empty<MistRoomPosition>();
 
-		public MistRelay[] MistRelays { get; init; } = Array.Empty<MistRelay>();
+		public MistRelay[] MistRelays { get; set; } = Array.Empty<MistRelay>();
 
-		public long MistActorSerial { get; init; }
+		public long MistActorSerial { get; set; }
 
-		public int MistLastActor { get; init; }
+		public int MistLastActor { get; set; }
 
-		public Dictionary<long, byte> MistElements { get; init; } = new Dictionary<long, byte>();
+		public Dictionary<long, byte> MistElements { get; set; } = new Dictionary<long, byte>();
 
-		public MistBeastPulse[] MistBeastPulses { get; init; } = Array.Empty<MistBeastPulse>();
+		public MistBeastPulse[] MistBeastPulses { get; set; } = Array.Empty<MistBeastPulse>();
 
-		public long MistBeastPulseSerial { get; init; }
+		public long MistBeastPulseSerial { get; set; }
 
-		public InaeVisit[] InaeVisits { get; init; } = Array.Empty<InaeVisit>();
+		public MistWeatherPulse[] MistWeatherPulses { get; set; } = Array.Empty<MistWeatherPulse>();
 
-		public long InaeMoveSerial { get; init; }
+		public long MistWeatherPulseSerial { get; set; }
 
-		public int InaeAppliedPenalty { get; init; }
+		public MistTerminusPulse[] MistTerminusPulses { get; set; } = Array.Empty<MistTerminusPulse>();
 
-		public int InaeAppliedCoins { get; init; }
+		public long MistTerminusPulseSerial { get; set; }
 
-		public long InaeAppliedPause { get; init; }
+		public Dictionary<string, int> MistDamageOffsets { get; set; } = new Dictionary<string, int>();
 
-		public long InaeVanityGeneration { get; init; }
+		public Dictionary<string, int> MistDamageLastReported { get; set; } = new Dictionary<string, int>();
 
-		public InaePendingMove[] InaePendingMoves { get; init; } = Array.Empty<InaePendingMove>();
+		public InaeVisit[] InaeVisits { get; set; } = Array.Empty<InaeVisit>();
 
-		public Dictionary<long, long> InaePhaseRevives { get; init; } = new Dictionary<long, long>();
+		public long InaeMoveSerial { get; set; }
+
+		public int InaeAppliedPenalty { get; set; }
+
+		public int InaeAppliedCoins { get; set; }
+
+		public long InaeAppliedPause { get; set; }
+
+		public long InaeVanityGeneration { get; set; }
+
+		public InaePendingMove[] InaePendingMoves { get; set; } = Array.Empty<InaePendingMove>();
+
+		public Dictionary<long, long> InaePhaseRevives { get; set; } = new Dictionary<long, long>();
+
+        public InaeMapVoteR178[] InaeMapVotesR178 { get; set; } = Array.Empty<InaeMapVoteR178>();
+
+        public Dictionary<long, Cn110ModernRaidProgressCommitR311> ProgressCommitR311 { get; set; } = new();
 	}
 
 	public sealed record RecruitmentState(uint Key, byte Server, byte Channel, RaidCommandCn115.CreateRequest Options, Guid Vote, byte Mode);
@@ -103,22 +119,88 @@ public sealed class ModernRaidRun
 
 	public sealed record Member(long Account, long Character, long Connection, DateTimeOffset? DisconnectedAt = null)
 	{
-		public byte Seat { get; init; } = byte.MaxValue;
+		public byte Seat { get; set; } = byte.MaxValue;
 
-		public byte Party { get; init; }
+		public byte Party { get; set; }
 
-		public bool Expired { get; init; }
+		public bool Expired { get; set; }
 
-		public bool Withdrawn { get; init; }
+		public bool Withdrawn { get; set; }
+        public bool ExitAfterAuction { get; init; }
+
+        public string? AuctionDepartureProcessR125 { get; init; }
+
+        public long AuctionDepartureConnectionR125 { get; init; }
+
+        public int AuctionDeparturePhaseR125 { get; init; } = -1;
+
+
+        public string? BakalProjectionProcessR169 { get; init; }
+
+        public long BakalProjectionConnectionR169 { get; init; }
+
+        public int BakalProjectionPhaseR169 { get; init; } = -1;
+
+        public string? BakalProjectionDigestR169 { get; init; }
+
+
+        public string? CombatResourceProcessR172 { get; init; }
+
+        public long CombatResourceConnectionR172 { get; init; }
+
+        public int CombatResourcePhaseR172 { get; init; } = -1;
+
+        public string? CombatResourceDigestR172 { get; init; }
+
+        public string? AuctionProjectionProcessR174 { get; init; }
+        public long AuctionProjectionConnectionR174 { get; init; }
+        public int AuctionProjectionPhaseR174 { get; init; } = -1;
+        public long AuctionProjectionRevisionR174 { get; init; } = -1;
+        public RaidAuction.Stage AuctionProjectionStageR174 { get; init; }
+        public string? AuctionProjectionDigestR174 { get; init; }
+
+        public string? FailureDeliveryProcessR175 { get; init; }
+        public long FailureDeliveryConnectionR175 { get; init; }
+        public int FailureDeliveryPhaseR175 { get; init; } = -1;
+        public long FailurePhaseStartedR175 { get; init; } = long.MinValue;
+        public long FailureDeadlineR175 { get; init; } = long.MinValue;
+
+        public string? NabelWorldProcessR176 { get; init; }
+        public long NabelWorldConnectionR176 { get; init; }
+        public int NabelWorldPhaseR176 { get; init; } = -1;
+        public string? NabelWorldDigestR176 { get; init; }
+
+        public string? InaeWorldProcessR177 { get; init; }
+        public long InaeWorldConnectionR177 { get; init; }
+        public int InaeWorldPhaseR177 { get; init; } = -1;
+        public string? InaeWorldDigestR177 { get; init; }
+
+        public string? ResultCardProcessR390 { get; init; }
+        public long ResultCardConnectionR390 { get; init; }
+        public int ResultCardPhaseR390 { get; init; } = -1;
+        public string? ResultCardDigestR390 { get; init; }
+        public int ResultCardCountR390 { get; init; }
+        public int ResultCardCursorR390 { get; init; }
+
+        public string? ResultHeaderProcessR490 { get; init; }
+        public long ResultHeaderConnectionR490 { get; init; }
+        public int ResultHeaderPhaseR490 { get; init; } = -1;
+        public string? ResultHeaderDigestR490 { get; init; }
+        public byte ResultHeaderPacketCountR490 { get; init; }
+        public byte ResultHeaderStageR490 { get; init; }
+
+        public Dictionary<string, Cn110RaidAuctionWireR530> AuctionWireR530 { get; init; } = new();
+
+        public Dictionary<string, Cn110RaidWireIdentityR700> WireIdentityR700 { get; init; } = new();
 	}
 
 	public sealed record InaeVisit(long Character, int Location, long Serial, DateTimeOffset? IntrusionAvailableAt)
 	{
-		public int Map { get; init; }
+		public int Map { get; set; }
 
-		public int HomeLocation { get; init; }
+		public int HomeLocation { get; set; }
 
-		public int HomeMap { get; init; }
+		public int HomeMap { get; set; }
 	}
 
 	public sealed record InaePendingMove(long Character, int SourceLocation, int SourceMap, int TargetLocation, byte NativeFlag, bool Stock, bool Airship);
@@ -144,25 +226,25 @@ public sealed class ModernRaidRun
 
 	public sealed record PartyState(byte Party, int? Location, int CoinsUsed)
 	{
-		public int CoinsGranted { get; init; }
+		public int CoinsGranted { get; set; }
 
-		public int? ReturnCampArea { get; init; }
+		public int? ReturnCampArea { get; set; }
 
-		public long ReturnSerial { get; init; }
+		public long ReturnSerial { get; set; }
 
-		public int RetreatCount { get; init; }
+		public int RetreatCount { get; set; }
 
-		public DateTimeOffset? RecoveryUntil { get; init; }
+		public DateTimeOffset? RecoveryUntil { get; set; }
 
-		public RetryTimer[] Retries { get; init; } = Array.Empty<RetryTimer>();
+		public RetryTimer[] Retries { get; set; } = Array.Empty<RetryTimer>();
 
-		public string? NabelBattle { get; init; }
+		public string? NabelBattle { get; set; }
 
-		public int? NabelLastField { get; init; }
+		public int? NabelLastField { get; set; }
 
-		public long NabelMoveSerial { get; init; }
+		public long NabelMoveSerial { get; set; }
 
-		public bool NabelEntered { get; init; }
+		public bool NabelEntered { get; set; }
 	}
 
 	public sealed record RetryTimer(int Group, DateTimeOffset Until);
@@ -194,6 +276,8 @@ public sealed class ModernRaidRun
 	private DateTimeOffset readyAt;
 
 	private DateTimeOffset? deadline;
+
+	public RaidSquadFriendlyOptions SquadFriendly { get; private set; } = RaidSquadFriendlyOptions.Official;
 
 	private DateTimeOffset? phaseBreakAt;
 
@@ -245,6 +329,10 @@ public sealed class ModernRaidRun
 
 	private readonly Dictionary<int, MistStaticBattle> mistStaticBattles = new Dictionary<int, MistStaticBattle>();
 
+	private readonly Dictionary<string, int> mistDamageOffsets = new Dictionary<string, int>(StringComparer.Ordinal);
+
+	private readonly Dictionary<string, int> mistDamageLastReported = new Dictionary<string, int>(StringComparer.Ordinal);
+
 	private readonly HashSet<long> movieFinished = new HashSet<long>();
 
 	public const int NabelHomeLocation = 90;
@@ -265,7 +353,7 @@ public sealed class ModernRaidRun
 
 	public BakalBuffState? BakalBuffs { get; private set; }
 
-	public RecruitmentState? Recruitment { get; init; }
+	public RecruitmentState? Recruitment { get; set; }
 
 	public Guid Id { get; private set; } = Guid.NewGuid();
 
@@ -314,7 +402,7 @@ public sealed class ModernRaidRun
 			{
 				if (IsNabel)
 				{
-					return !(Difficulty == "single");
+					return Difficulty == "hard" && rules.AuctionProbability > 0;
 				}
 				return true;
 			}
@@ -331,6 +419,11 @@ public sealed class ModernRaidRun
 
 	public IReadOnlySet<int> ActiveDungeons => activeDungeons.Concat(worldBattles.Values.Select((WorldBattle b) => b.Dungeon)).Concat(mistRelays.Values.Select((MistRelay r) => r.Dungeon)).ToHashSet();
 
+	internal static bool ReleasedFromRecruitment(Member member, RunState state, bool participated) =>
+		member.Withdrawn || member.Expired;
+
+	internal bool ReleasedFromRecruitment(Member member) => ReleasedFromRecruitment(member, State, participants.Contains(member.Character));
+
 	public IReadOnlyCollection<long> Participants => participants;
 
 	public IReadOnlyCollection<long> Acknowledgements => acknowledgements;
@@ -346,6 +439,8 @@ public sealed class ModernRaidRun
 	public IReadOnlyDictionary<long, InaePendingMove> InaePendingMoves => inaePending;
 
 	public bool IsInae => rules.Inae != null;
+
+    internal uint? MonsterPieceReward => Cn110RaidMonsterPieces.Select(rules.MonsterPieceRewards, IsNabel, IsInae, Difficulty);
 
 	public IReadOnlyDictionary<long, InaeVisit> InaeVisits => inaeVisits;
 
@@ -615,6 +710,12 @@ public sealed class ModernRaidRun
 			MistElements = mistElements.ToDictionary(),
 			MistBeastPulses = mistBeastPulses.ToArray(),
 			MistBeastPulseSerial = mistBeastPulseSerial,
+			MistWeatherPulses = mistWeatherPulses.ToArray(),
+			MistWeatherPulseSerial = mistWeatherPulseSerial,
+			MistTerminusPulses = mistTerminusPulses.ToArray(),
+			MistTerminusPulseSerial = mistTerminusPulseSerial,
+			MistDamageOffsets = mistDamageOffsets.ToDictionary((KeyValuePair<string, int> p) => p.Key, (KeyValuePair<string, int> p) => p.Value, StringComparer.Ordinal),
+			MistDamageLastReported = mistDamageLastReported.ToDictionary((KeyValuePair<string, int> p) => p.Key, (KeyValuePair<string, int> p) => p.Value, StringComparer.Ordinal),
 			InaeVisits = inaeVisits.Values.ToArray(),
 			InaeMoveSerial = inaeMoveSerial,
 			InaeAppliedPenalty = inaeAppliedPenalty,
@@ -622,14 +723,21 @@ public sealed class ModernRaidRun
 			InaeAppliedPause = inaeAppliedPause,
 			InaeVanityGeneration = inaeVanityGeneration,
 			InaePendingMoves = inaePending.Values.ToArray(),
-			InaePhaseRevives = inaePhaseRevives.ToDictionary()
+			InaePhaseRevives = inaePhaseRevives.ToDictionary(),
+            InaeMapVotesR178 = inaeMapVotesR178.Values.Select(vote => vote with
+            {
+                RequestBody = vote.RequestBody.ToArray(),
+                Members = vote.Members.ToArray()
+            }).ToArray(),
+            ProgressCommitR311 = new Dictionary<long, Cn110ModernRaidProgressCommitR311>(progressCommitR311)
 		};
 	}
 
-	private ModernRaidRun(PvfModernRaidCatalog.Entry rules, Checkpoint saved)
+	private ModernRaidRun(PvfModernRaidCatalog.Entry rules, Checkpoint saved, RaidSquadFriendlyOptions? squadFriendly = null)
 	{
 		ModernRaidRun modernRaidRun = this;
 		this.rules = rules;
+		SquadFriendly = squadFriendly ?? RaidSquadFriendlyOptions.Official;
 		Id = saved.Id;
 		Difficulty = saved.Difficulty;
 		Leader = saved.Leader;
@@ -663,7 +771,7 @@ public sealed class ModernRaidRun
 		participants.UnionWith(saved.Participants);
 		acknowledgements.UnionWith(saved.Acknowledgements);
 		movieFinished.UnionWith(saved.MovieFinished);
-		phase = ModernRaidPhase.Restore(phases[phaseIndex], saved.Phase);
+		phase = ModernRaidPhase.Restore(phases[phaseIndex], saved.Phase, SquadFriendly);
 		RestoreWorldBattles(saved);
 		InitializeParties();
 		RestoreMistRelays(saved);
@@ -675,7 +783,31 @@ public sealed class ModernRaidRun
 		RestoreMistDungeonClears(saved);
 		RestoreMistRooms(saved);
 		RestoreMistBeasts(saved);
+		RestoreMistWeatherTimeline(saved);
+		RestoreMistTerminusTimeline(saved);
+		if (saved.MistDamageOffsets != null)
+		{
+			foreach (KeyValuePair<string, int> entry in saved.MistDamageOffsets)
+			{
+				if (!string.IsNullOrWhiteSpace(entry.Key) && entry.Value >= 0)
+				{
+					mistDamageOffsets[entry.Key] = entry.Value;
+				}
+			}
+		}
+		if (saved.MistDamageLastReported != null)
+		{
+			foreach (KeyValuePair<string, int> entry in saved.MistDamageLastReported)
+			{
+				if (!string.IsNullOrWhiteSpace(entry.Key) && entry.Value >= 0)
+				{
+					mistDamageLastReported[entry.Key] = entry.Value;
+				}
+			}
+		}
 		RestoreInaeVisits(saved);
+        RestoreInaeMapVotesR178(saved);
+        RestoreProgressCommitR311(saved.ProgressCommitR311);
 		mapOrders.Restore(RaidId, PhaseIndex, saved.MapOrders);
 		if (rules.BakalMonsters == null != ((object)saved.BakalBuffs == null))
 		{
@@ -718,7 +850,7 @@ public sealed class ModernRaidRun
 		}
 	}
 
-	public static ModernRaidRun Restore(PvfModernRaidCatalog.Entry rules, Checkpoint saved, DateTimeOffset now, bool disconnect = true)
+	public static ModernRaidRun Restore(PvfModernRaidCatalog.Entry rules, Checkpoint saved, DateTimeOffset now, bool disconnect = true, RaidSquadFriendlyOptions? squadFriendly = null)
 	{
 		PvfModernRaidCatalog.Phase[] selectedPhases = rules.PhasesFor(saved.Difficulty);
 		RecruitmentState recruitment = saved.Recruitment;
@@ -739,7 +871,9 @@ public sealed class ModernRaidRun
 				bool flag3 = ((num2 < 1 || num2 > 255) ? true : false);
 				flag4 = flag3;
 			}
-			flag = flag4 || ((ReadOnlySpan<byte>)recruitment.Options.Title).Contains((byte)0) || recruitment.Options.NativeOptions[1] != 0 != (saved.Difficulty == "hard");
+			bool hardOption = recruitment.Options.NativeOptions[1] != 0
+				|| ((rules.Id == 14 || rules.Id == 15) && recruitment.Options.NativeOptions[4] == 1);
+			flag = flag4 || ((ReadOnlySpan<byte>)recruitment.Options.Title).Contains((byte)0) || hardOption != (saved.Difficulty == "hard");
 		}
 		if (flag)
 		{
@@ -759,6 +893,19 @@ public sealed class ModernRaidRun
 		{
 			throw new InvalidDataException("Invalid modern raid checkpoint identity");
 		}
+		ValidateNabelAuctionRecoveryR125(saved);
+        ValidateAuctionProjectionR174(saved);
+        ValidateFailureDeliveryR175(saved);
+        ValidateNabelWorldProjectionR176(saved);
+        ValidateInaeWorldProjectionR177(saved);
+        ValidateResultCardCursorR390(saved);
+        ValidateResultHeaderR490(saved);
+        ValidateAuctionWireR530(saved);
+        ValidateWireIdentityR700(saved);
+        ValidateInaeMapVotesR178(saved);
+        ValidateProgressCommitR311(saved);
+		ValidateBakalProjectionR169(saved);
+		ValidateCombatResourceDeliveryR172(saved);
 		if (saved.Phase.RulesFingerprint != selectedPhases[saved.PhaseIndex].RulesFingerprint)
 		{
 			throw new InvalidDataException("Modern raid checkpoint phase rules differ");
@@ -786,7 +933,7 @@ public sealed class ModernRaidRun
 		{
 			throw new InvalidDataException("Inconsistent modern raid checkpoint transition");
 		}
-		ModernRaidRun modernRaidRun = new ModernRaidRun(rules, saved);
+		ModernRaidRun modernRaidRun = new ModernRaidRun(rules, saved, squadFriendly);
 		if (disconnect)
 		{
 			Member[] array = modernRaidRun.members.Values.ToArray();
@@ -822,6 +969,7 @@ public sealed class ModernRaidRun
 				{
 					modernRaidRun.CancelInaeMove(character);
 				}
+				modernRaidRun.ClearInaeMapVotesR178();
 				modernRaidRun.UpdateInaeOccupancy();
 			}
 			PartyState[] array4 = modernRaidRun.parties.Values.ToArray();
@@ -879,13 +1027,18 @@ public sealed class ModernRaidRun
 		return false;
 	}
 
-	public ModernRaidRun(PvfModernRaidCatalog.Entry rules, string difficulty, long leader, IReadOnlyList<Member> roster, DateTimeOffset now)
+	public static bool AllowSmallGroupStart { get; set; }
+
+	private int EffectiveMinimumStart => AllowSmallGroupStart ? 1 : rules.RaidStartMinimumMember;
+
+	public ModernRaidRun(PvfModernRaidCatalog.Entry rules, string difficulty, long leader, IReadOnlyList<Member> roster, DateTimeOffset now, RaidSquadFriendlyOptions? squadFriendly = null)
 	{
 		this.rules = rules ?? throw new ArgumentNullException("rules");
+		SquadFriendly = squadFriendly ?? RaidSquadFriendlyOptions.Official;
 		Difficulty = NormalizeDifficulty(difficulty, rules);
 		phases = rules.PhasesFor(Difficulty);
 		Leader = leader;
-		if (phases.Length == 0 || rules.RulesFingerprint.Length != 64 || rules.RulesFingerprint.Any((char c) => !Uri.IsHexDigit(c)) || roster.Count < 1 || roster.Count > rules.RaidMemberMax || roster.Count < rules.RaidStartMinimumMember || !roster.Any((Member m) => m.Character == leader) || roster.Any((Member m) => m.Account < 0 || m.Character <= 0 || m.Connection <= 0 || m.DisconnectedAt.HasValue || m.Expired) || roster.Select((Member m) => m.Account).Distinct().Count() != roster.Count || roster.Select((Member m) => m.Character).Distinct().Count() != roster.Count || roster.Select((Member m) => m.Connection).Distinct().Count() != roster.Count)
+		if (phases.Length == 0 || rules.RulesFingerprint.Length != 64 || rules.RulesFingerprint.Any((char c) => !Uri.IsHexDigit(c)) || roster.Count < 1 || roster.Count > rules.RaidMemberMax || roster.Count < EffectiveMinimumStart || !roster.Any((Member m) => m.Character == leader) || roster.Any((Member m) => m.Account < 0 || m.Character <= 0 || m.Connection <= 0 || m.DisconnectedAt.HasValue || m.Expired) || roster.Select((Member m) => m.Account).Distinct().Count() != roster.Count || roster.Select((Member m) => m.Character).Distinct().Count() != roster.Count || roster.Select((Member m) => m.Connection).Distinct().Count() != roster.Count)
 		{
 			throw new ArgumentException("Invalid modern raid roster or rules", "roster");
 		}
@@ -906,7 +1059,7 @@ public sealed class ModernRaidRun
 		}
 		InitializeParties();
 		phaseIndex = 0;
-		phase = new ModernRaidPhase(phases[0], now, BitConverter.ToUInt32(Id.ToByteArray()));
+		phase = new ModernRaidPhase(phases[0], now, BitConverter.ToUInt32(Id.ToByteArray()), SquadFriendly);
 		PvfBakalMonsterCatalog bakalMonsters = rules.BakalMonsters;
 		if (bakalMonsters != null)
 		{
@@ -926,7 +1079,7 @@ public sealed class ModernRaidRun
 			bool flag2 = (uint)state <= 1u;
 			flag = !flag2;
 		}
-		if (flag || now < readyAt || !IsConnected(actor) || ConnectedCount < rules.RaidStartMinimumMember)
+		if (flag || now < readyAt || !IsConnected(actor) || ConnectedCount < EffectiveMinimumStart)
 		{
 			return false;
 		}
@@ -934,7 +1087,7 @@ public sealed class ModernRaidRun
 		if (!dateTimeOffset.HasValue)
 		{
 			phaseStartedAt = now;
-			phase = new ModernRaidPhase(phases[phaseIndex], now, BitConverter.ToUInt32(Id.ToByteArray()));
+			phase = new ModernRaidPhase(phases[phaseIndex], now, BitConverter.ToUInt32(Id.ToByteArray()), SquadFriendly);
 			int num = PhaseSeconds();
 			deadline = ((num > 0) ? new DateTimeOffset?(now.AddSeconds(num)) : ((DateTimeOffset?)null));
 			StartNabel();
@@ -1021,6 +1174,7 @@ public sealed class ModernRaidRun
 		if (IsInae)
 		{
 			CancelInaeMove(character);
+			PruneInaeMapVotesR178();
 			UpdateInaeOccupancy();
 		}
 		ExpireBattles();
@@ -1073,7 +1227,79 @@ public sealed class ModernRaidRun
 		}
 		activeDungeons.Remove(dungeon);
 		battleMembers.Remove(dungeon);
+		foreach (long key in (from p in mistRooms
+			where p.Value.Dungeon == dungeon
+			select p.Key).ToArray())
+		{
+			mistRooms.Remove(key);
+		}
 		SynchronizePhase(now);
+		return true;
+	}
+
+	public bool ClearDiregieFinalPhase(long actor, DateTimeOffset now)
+	{
+		bool inActiveFight = State == RunState.Fighting || (State == RunState.Waiting && phaseStartedAt.HasValue);
+		bool hasConnectedMember = IsConnected(actor) || members.Keys.Any(IsConnected);
+		if (RaidId != 14 || !members.TryGetValue(actor, out Member actorMember) || actorMember.Expired || !hasConnectedMember || !inActiveFight || !phase.ClearPhase())
+		{
+			return false;
+		}
+		HashSet<long> clearedActors = new HashSet<long> { actor };
+		foreach (KeyValuePair<long, Member> entry in members)
+		{
+			if (!entry.Value.Expired)
+			{
+				clearedActors.Add(entry.Key);
+			}
+		}
+		foreach (long item in clearedActors)
+		{
+			if (members.TryGetValue(item, out Member member) && !member.Expired)
+			{
+				participants.Add(item);
+				clearCounts[item][phaseIndex] = Math.Max(clearCounts[item][phaseIndex] + 1, Phase.MinimalDungeonClearCount);
+			}
+		}
+		activeDungeons.Clear();
+		battleMembers.Clear();
+		worldBattles.Clear();
+		deadMembers.Clear();
+		deadline = null;
+		phaseBreakAt = now;
+		State = RunState.Succeeded;
+		return true;
+	}
+
+	public bool ClearMichaelaPhase(long actor, DateTimeOffset now)
+	{
+		if (RaidId != 15 || !IsConnected(actor) || deadMembers.Contains(actor) || State != RunState.Fighting)
+		{
+			return false;
+		}
+		HashSet<long> clearedActors = new HashSet<long> { actor };
+		foreach (KeyValuePair<long, Member> entry in members)
+		{
+			if (!entry.Value.Expired)
+			{
+				clearedActors.Add(entry.Key);
+			}
+		}
+		foreach (long item in clearedActors)
+		{
+			if (members.TryGetValue(item, out Member member) && !member.Expired)
+			{
+				participants.Add(item);
+				clearCounts[item][phaseIndex] = Math.Max(clearCounts[item][phaseIndex] + 1, Phase.MinimalDungeonClearCount);
+			}
+		}
+		activeDungeons.Clear();
+		battleMembers.Clear();
+		worldBattles.Clear();
+		deadMembers.Clear();
+		deadline = null;
+		phaseBreakAt = now;
+		State = RunState.Succeeded;
 		return true;
 	}
 
@@ -1119,6 +1345,12 @@ public sealed class ModernRaidRun
 		}
 		activeDungeons.Remove(dungeon);
 		battleMembers.Remove(dungeon);
+		foreach (long key in (from p in mistRooms
+			where p.Value.Dungeon == dungeon
+			select p.Key).ToArray())
+		{
+			mistRooms.Remove(key);
+		}
 		SynchronizePhase(now);
 		return true;
 	}
@@ -1134,7 +1366,7 @@ public sealed class ModernRaidRun
 		bool flag = (uint)state <= 1u;
 		if (flag && now >= readyAt)
 		{
-			if (IsConnected(Leader) && ConnectedCount >= rules.RaidStartMinimumMember)
+			if (IsConnected(Leader) && ConnectedCount >= EffectiveMinimumStart)
 			{
 				Start(Leader, now);
 			}
@@ -1172,17 +1404,22 @@ public sealed class ModernRaidRun
 		{
 			if (phaseIndex == phases.Length - 1)
 			{
+				ClearInaeMapVotesR178();
 				State = RunState.Succeeded;
 				return;
 			}
 			phaseIndex++;
 			mapOrders.Reset(phaseIndex);
-			phase = new ModernRaidPhase(phases[phaseIndex], now, phase.Capture().RandomState);
+			phase = new ModernRaidPhase(phases[phaseIndex], now, phase.Capture().RandomState, SquadFriendly);
 			phaseStartedAt = now;
 			activeDungeons.Clear();
 			battleMembers.Clear();
 			worldBattles.Clear();
 			mistRelays.Clear();
+			mistRooms.Clear();
+			mistDamageOffsets.Clear();
+			mistDamageLastReported.Clear();
+			ClearInaeMapVotesR178();
 			deadMembers.Clear();
 			phaseBreakAt = null;
 			int num = PhaseSeconds();
@@ -1344,6 +1581,10 @@ public sealed class ModernRaidRun
 			battleMembers.Clear();
 			worldBattles.Clear();
 			mistRelays.Clear();
+			mistRooms.Clear();
+			mistDamageOffsets.Clear();
+			mistDamageLastReported.Clear();
+			ClearInaeMapVotesR178();
 			deadMembers.Clear();
 			ResetNabelParties();
 		}
@@ -1477,8 +1718,66 @@ public sealed class ModernRaidRun
 				battleMembers[keyValuePair.Key] = array2;
 			}
 		}
+		foreach (KeyValuePair<long, MistRoomPosition> entry in mistRooms.ToArray())
+		{
+			if (!activeDungeons.Contains(entry.Value.Dungeon)
+				|| !battleMembers.TryGetValue(entry.Value.Dungeon, out long[] inDungeon)
+				|| !inDungeon.Contains(entry.Key)
+				|| !members.TryGetValue(entry.Key, out Member memberState)
+				|| memberState.Expired)
+			{
+				mistRooms.Remove(entry.Key);
+			}
+		}
 		ExpireMistTerminusRooms();
 		ExpireMistMuRooms();
+		foreach (int inactiveDungeon in mistActors.Keys.Where((int d) => !activeDungeons.Contains(d)).ToArray())
+		{
+			mistActors.Remove(inactiveDungeon);
+		}
+		foreach (int inactiveDungeon in mistStaticBattles.Keys.Where((int d) => !activeDungeons.Contains(d)).ToArray())
+		{
+			mistStaticBattles.Remove(inactiveDungeon);
+		}
+		ExpireNabelParties();
+	}
+
+	private void ExpireNabelParties()
+	{
+		if (!IsNabel || State is not (RunState.Fighting or RunState.Waiting))
+		{
+			return;
+		}
+		bool changed = false;
+		PartyState[] array = parties.Values.ToArray();
+		foreach (PartyState partyState in array)
+		{
+			if (PartyCharacters(partyState.Party).Any())
+			{
+				continue;
+			}
+			if (partyState.NabelBattle != null || partyState.Location.HasValue ||
+				phase.Symbol($"party{partyState.Party} location") != 0 ||
+				phase.Symbol($"party{partyState.Party} playing dungeon") != 0 ||
+				phase.Symbol($"is active party{partyState.Party}") != 0)
+			{
+				ReleaseNabelHold(partyState.Party);
+				parties[partyState.Party] = parties[partyState.Party] with
+				{
+					Location = null,
+					NabelBattle = null
+				};
+				phase.SetNabelParty(partyState.Party, 0, 0);
+				changed = true;
+			}
+		}
+		if (changed)
+		{
+			byte[] activeParties = (from p in parties.Keys
+				where PartyCharacters(p).Any()
+				select p).ToArray();
+			phase.ActivateNabelParties(activeParties);
+		}
 	}
 
 	private bool IsConnected(long actor)
@@ -1557,7 +1856,7 @@ public sealed class ModernRaidRun
 		{
 			return;
 		}
-		foreach (WorldBattle item in worldBattles.Values.Where((WorldBattle b) => phase.Symbols.TryGetValue(b.Monster + " hp", out var value) && value == 0))
+		foreach (WorldBattle item in worldBattles.Values.Where((WorldBattle b) => phase.Symbols.TryGetValue(b.Monster + " hp", out var value) && value <= 1))
 		{
 			GrantBakalBuffs(item, now);
 			foreach (long item2 in item.Members.Where((long id) => !members[id].Expired))
@@ -1569,6 +1868,8 @@ public sealed class ModernRaidRun
 		battleMembers.Clear();
 		worldBattles.Clear();
 		mistRelays.Clear();
+		mistRooms.Clear();
+		ClearInaeMapVotesR178();
 		State = RunState.PhaseResult;
 		deadMembers.Clear();
 		ResetNabelParties();
@@ -1578,11 +1879,10 @@ public sealed class ModernRaidRun
 
 	private int PhaseSeconds()
 	{
-		if (!Difficulty.Equals("hard", StringComparison.OrdinalIgnoreCase))
-		{
-			return rules.PhaseTimeOver.GetValueOrDefault();
-		}
-		return rules.HardPhaseTimeOver ?? rules.PhaseTimeOver.GetValueOrDefault();
+		int raw = (!Difficulty.Equals("hard", StringComparison.OrdinalIgnoreCase))
+			? rules.PhaseTimeOver.GetValueOrDefault()
+			: (rules.HardPhaseTimeOver ?? rules.PhaseTimeOver.GetValueOrDefault());
+		return raw > 0 ? SquadFriendly.EffectiveRaidDurationSeconds(raw) : raw;
 	}
 
 	private static string NormalizeDifficulty(string difficulty, PvfModernRaidCatalog.Entry rules)
@@ -1751,6 +2051,7 @@ public sealed class ModernRaidRun
 					HomeLocation = (flag2 ? location : value.HomeLocation),
 					HomeMap = (flag2 ? map : value.HomeMap)
 				};
+				PruneInaeMapVotesR178();
 				phase.ApplySymbol($"player{members[character].Seat + 1} location", location);
 				participants.Add(character);
 				UpdateInaeOccupancy();
@@ -1840,6 +2141,7 @@ public sealed class ModernRaidRun
 		}
 		CancelInaeMove(character);
 		inaeVisits.Remove(character);
+		phase.ResetInaeCharacterDamage(character);
 		UpdateInaeOccupancy();
 		int dungeon = InaeLocation(value.Location).DungeonIndex;
 		if (!inaeVisits.Values.Any((InaeVisit v) =>
@@ -1906,10 +2208,11 @@ public sealed class ModernRaidRun
 		{
 			return false;
 		}
+		long normalized = (damage == long.MinValue) ? long.MaxValue : Math.Abs(damage);
 		PvfInaeCatalog.ObjectRule objectRule = InaeRules.Objects.Values.SingleOrDefault((PvfInaeCatalog.ObjectRule o) => o.Type == type && o.Monsters.Contains(monster));
 		if ((object)objectRule != null && phase.InaeObjects.TryGetValue(objectRule.Id, out ModernRaidPhase.InaeObject value2) && value2.Location == value.Location)
 		{
-			return phase.ReportInaeDamage(character, objectRule.Id, value2.Generation, damage);
+			return phase.ReportInaeDamage(character, objectRule.Id, value2.Generation, normalized);
 		}
 		return false;
 	}
@@ -2028,6 +2331,7 @@ public sealed class ModernRaidRun
 					phase.ApplySymbol($"player{members[item.Character].Seat + 1} location", item.HomeLocation);
 					phase.EnterMap(item.HomeMap);
 				}
+				PruneInaeMapVotesR178();
 				UpdateInaeOccupancy();
 			}
 		}
@@ -2047,6 +2351,7 @@ public sealed class ModernRaidRun
 				};
 				phase.ApplySymbol($"player{members[num].Seat + 1} location", value.Location);
 				inaeVanityGeneration = value.Generation;
+				PruneInaeMapVotesR178();
 				UpdateInaeOccupancy();
 			}
 		}
@@ -2055,7 +2360,12 @@ public sealed class ModernRaidRun
 		DateTimeOffset? dateTimeOffset = deadline;
 		if (dateTimeOffset.HasValue)
 		{
-			deadline = dateTimeOffset.GetValueOrDefault().AddSeconds(inaeAppliedPenalty - inaePenaltySeconds).AddMilliseconds(inaePausedMilliseconds - inaeAppliedPause);
+			DateTimeOffset updated = dateTimeOffset.GetValueOrDefault().AddSeconds(inaeAppliedPenalty - inaePenaltySeconds).AddMilliseconds(inaePausedMilliseconds - inaeAppliedPause);
+			if (SquadFriendly.BlocksWipeFailure && updated <= phase.Now.AddSeconds(60))
+			{
+				updated = phase.Now.AddSeconds(60);
+			}
+			deadline = updated;
 		}
 		inaeAppliedPenalty = inaePenaltySeconds;
 		inaeAppliedPause = inaePausedMilliseconds;
@@ -2220,19 +2530,8 @@ public sealed class ModernRaidRun
 		{
 			return false;
 		}
-		string text = mistActors.GetValueOrDefault(dungeon)?.Type ?? Phase.Dungeons.SingleOrDefault((PvfModernRaidCatalog.Dungeon d) => d.Index == dungeon)?.Type;
-		switch (text)
-		{
-		case null:
-		case "terminus":
-		case "terminus2":
-			flag = true;
-			break;
-		default:
-			flag = false;
-			break;
-		}
-		if (flag || value3 != $"{text} party{value2.Party} damage")
+		string? text = mistActors.GetValueOrDefault(dungeon)?.Type ?? Phase.Dungeons.SingleOrDefault((PvfModernRaidCatalog.Dungeon d) => d.Index == dungeon)?.Type;
+		if (text == null || value3 != $"{text} party{value2.Party} damage")
 		{
 			return false;
 		}
@@ -2241,19 +2540,76 @@ public sealed class ModernRaidRun
 		{
 			num = phase.Symbol("monster max hp");
 		}
-		if (num <= 0 || change.Value > num || change.Value < phase.Symbol(value3) || (text == "mu" && !WithinInitialMuLock(actor, dungeon, change.Value, num)))
+		if (num <= 0 || change.Value > num)
 		{
 			return false;
 		}
-		if (change.Value != phase.Symbol(value3) && rules.Symbols.Ids.ContainsKey(text + " hp backup"))
+		int currentCommitted = phase.Symbol(value3);
+		int offset = currentCommitted == 0 ? 0 : mistDamageOffsets.GetValueOrDefault(value3);
+		int lastReported = currentCommitted == 0 ? 0 : mistDamageLastReported.GetValueOrDefault(value3);
+		int effectiveValue;
+		if (change.Value == 0)
+		{
+			effectiveValue = currentCommitted;
+		}
+		else
+		{
+			if (change.Value < lastReported)
+			{
+				offset = currentCommitted;
+			}
+			else if (offset == 0 && lastReported == 0 && currentCommitted > 0 && change.Value < currentCommitted)
+			{
+				offset = currentCommitted;
+			}
+			mistDamageOffsets[value3] = offset;
+			mistDamageLastReported[value3] = change.Value;
+			effectiveValue = (int)Math.Min((long)num, (long)offset + change.Value);
+		}
+		if (text == "mu")
+		{
+			if (!WithinInitialMuLock(actor, dungeon, effectiveValue, num, out int clampedValue))
+			{
+				return false;
+			}
+			effectiveValue = clampedValue;
+		}
+		int nextValue = Math.Max(currentCommitted, effectiveValue);
+		if (nextValue == currentCommitted)
+		{
+			return true;
+		}
+		if (rules.Symbols.Ids.ContainsKey(text + " hp backup"))
 		{
 			phase.ApplySymbol(text + " hp backup", phase.Symbol(text + " hp"));
 		}
-		if (!phase.ApplySymbol(value3, change.Value))
+		if (!phase.ApplySymbol(value3, nextValue))
 		{
 			return false;
 		}
 		SynchronizePhase(now);
+		return true;
+	}
+
+	public bool ReportMistKeyPatternResult(long actor, int dungeon, int result, DateTimeOffset now)
+	{
+		if (RaidId != 11 || !CanAct(actor, now) || State != RunState.Fighting || !activeDungeons.Contains(dungeon) || !battleMembers.TryGetValue(dungeon, out long[] value) || !value.Contains(actor))
+		{
+			return false;
+		}
+		if (result <= 0)
+		{
+			return true;
+		}
+		if (phase.Symbol("floor") == 3 && phase.Symbol("mu hp lock") > 0)
+		{
+			int nextLock = Math.Max(0, phase.Symbol("mu hp lock") - 1);
+			if (!phase.ApplySymbol("mu hp lock", nextLock))
+			{
+				return false;
+			}
+			SynchronizePhase(now);
+		}
 		return true;
 	}
 
@@ -2384,7 +2740,7 @@ public sealed class ModernRaidRun
 			partyState = partyState with
 			{
 				RetreatCount = num,
-				RecoveryUntil = now.AddSeconds(rules.RevivalTime[num - 1])
+				RecoveryUntil = now.AddSeconds(SquadFriendly.EffectiveRetreatRetrySeconds(rules.RevivalTime[num - 1]))
 			};
 		}
 		int? memberRetryTime = dungeon2.MemberRetryTime;
@@ -2395,7 +2751,7 @@ public sealed class ModernRaidRun
 			{
 				int group = dungeon2.RetryTimeGroup ?? dungeon2.Index;
 				RetryTimer retryTimer = partyState.Retries.SingleOrDefault((RetryTimer t) => t.Group == group);
-				DateTimeOffset dateTimeOffset = now.AddSeconds(valueOrDefault);
+				DateTimeOffset dateTimeOffset = now.AddSeconds(SquadFriendly.EffectiveRetreatRetrySeconds(valueOrDefault));
 				if ((object)retryTimer != null && retryTimer.Until > dateTimeOffset)
 				{
 					dateTimeOffset = retryTimer.Until;
@@ -2473,6 +2829,9 @@ public sealed class ModernRaidRun
 			return false;
 		}
 		mistLastActor = wire.Actor;
+		string damageKey = $"{text} party{members[actor].Party} damage";
+		mistDamageOffsets[damageKey] = phase.Symbol(damageKey);
+		mistDamageLastReported[damageKey] = 0;
 		bool defeated = MistFirstFloorTypes.Contains(text) && phase.Symbols.TryGetValue(text + " hp", out var value) && value == 0;
 		mistActors.Add(dungeon, new MistActor(dungeon, checked(++mistActorSerial), text, wire with
 		{
@@ -2491,33 +2850,30 @@ public sealed class ModernRaidRun
 
 	public bool DefeatMistActor(long actor, int dungeon, int instance, long generation, DateTimeOffset now)
 	{
-		MistActor value = default;
-		bool flag = RaidId != 11 || !CanAct(actor, now) || !mistActors.TryGetValue(dungeon, out value);
-		if (!flag)
-		{
-			bool flag2;
-			switch (value.Type)
-			{
-			case "mu":
-			case "terminus":
-			case "terminus2":
-				flag2 = true;
-				break;
-			default:
-				flag2 = false;
-				break;
-			}
-			flag = flag2;
-		}
-		if (flag || value.Wire.Actor != instance || value.Generation != generation || !battleMembers.TryGetValue(dungeon, out long[] value2) || !value2.Contains(actor) || phase.Symbol(value.Type + " hp") != 0)
+		if (RaidId != 11 || !CanAct(actor, now) || !mistActors.TryGetValue(dungeon, out MistActor value) || value.Wire.Actor != instance || value.Generation != generation || !battleMembers.TryGetValue(dungeon, out long[] value2) || !value2.Contains(actor))
 		{
 			return false;
+		}
+		if (value.Type == "mu" && phase.Symbol("mu dungeon phase") == 1 && phase.Symbol("mu hp lock") > 0)
+		{
+			return false;
+		}
+		string hpSymbol = value.Type + " hp";
+		int hp = phase.Symbol(hpSymbol);
+		if (hp > 1)
+		{
+			return false;
+		}
+		if (hp == 1)
+		{
+			phase.ApplySymbol(hpSymbol, 0);
 		}
 		if (value.Defeated)
 		{
 			return true;
 		}
 		SettleMistDefeat(value);
+		SynchronizePhase(now);
 		return true;
 	}
 
@@ -2574,7 +2930,7 @@ public sealed class ModernRaidRun
 			{
 				string type = a.Type;
 				bool flag3 = ((type == "terminus" || type == "terminus2") ? true : false);
-				flag2 = flag3 && (!PvfMistRaidAdventure.IsInitialTerminus(a.Dungeon, a.Type) || a.Defeated || !PvfMistRaidAdventure.InitialActorCodeMatches(rules.Symbols, a.Dungeon, a.Wire.Code) || phase.Symbol("floor") != 3 || phase.Symbol("mu dungeon phase") != 1);
+				flag2 = flag3 && (!PvfMistRaidAdventure.IsInitialTerminus(a.Dungeon, a.Type) || !PvfMistRaidAdventure.InitialActorCodeMatches(rules.Symbols, a.Dungeon, a.Wire.Code) || phase.Symbol("floor") != 3 || phase.Symbol("mu dungeon phase") != 1);
 			}
 			return flag2 || a.Wire.Actor <= members.Keys.Max() || a.Wire.Actor > 65535 || a.Wire.Code == 0 || a.Wire.NativeTail.Length != 8;
 		}))
@@ -2849,6 +3205,8 @@ public sealed class ModernRaidRun
 		{
 			return;
 		}
+		ApplyMistWeatherTimeline();
+		ApplyMistTerminusTimeline();
 		ReleaseMistTerminusReadiness(lostRoomsOnly: true);
 		ReleaseMistMuBattleState(lostRoomsOnly: true);
 		phase.InitializeMistMuIdleClock();
@@ -2965,32 +3323,55 @@ public sealed class ModernRaidRun
 		}
 	}
 
-	private bool WithinInitialMuLock(long actor, int dungeon, int cumulative, int maximum)
+	private bool WithinInitialMuLock(long actor, int dungeon, int cumulative, int maximum, out int clamped)
 	{
-		if (dungeon == 100003667 && phase.Symbol("floor") == 3 && phase.Symbol("mu dungeon phase") == 1 && mistActors.TryGetValue(dungeon, out MistActor value) && !(value.Type != "mu") && !value.Defeated)
+		clamped = cumulative;
+		if (phase.Symbol("floor") != 3)
 		{
-			PvfMistMuHpLocks mistMuHpLocks = Phase.MistMuHpLocks;
-			if (mistMuHpLocks != null)
+			return false;
+		}
+		if (mistActors.TryGetValue(dungeon, out MistActor value) && (value.Type != "mu" || value.Defeated))
+		{
+			return false;
+		}
+		if (phase.Symbol("mu dungeon phase") != 1)
+		{
+			clamped = Math.Clamp(cumulative, 0, maximum);
+			return true;
+		}
+		int num = phase.Symbol("mu hp lock");
+		if (num <= 0)
+		{
+			clamped = Math.Clamp(cumulative, 0, maximum);
+			return true;
+		}
+		PvfMistMuHpLocks? mistMuHpLocks = Phase.MistMuHpLocks;
+		if (mistMuHpLocks == null)
+		{
+			clamped = Math.Clamp(cumulative, 0, maximum);
+			return true;
+		}
+		IReadOnlyList<int> readOnlyList = mistMuHpLocks.ForPhase(1);
+		if (readOnlyList.Count == 0)
+		{
+			clamped = Math.Clamp(cumulative, 0, maximum);
+			return true;
+		}
+		int lockThreshold = readOnlyList[Math.Min(num, readOnlyList.Count) - 1];
+		int party = members[actor].Party;
+		long otherParties = 0L;
+		for (int i = 1; i <= 3; i++)
+		{
+			if (i != party)
 			{
-				int num = phase.Symbol("mu hp lock");
-				IReadOnlyList<int> readOnlyList = mistMuHpLocks.ForPhase(1);
-				if (num <= 0 || num > readOnlyList.Count)
-				{
-					return false;
-				}
-				int party = members[actor].Party;
-				long num2 = cumulative;
-				for (int i = 1; i <= 3; i++)
-				{
-					if (i != party)
-					{
-						num2 += phase.Symbol($"mu party{i} damage");
-					}
-				}
-				return maximum - num2 >= readOnlyList[num - 1];
+				otherParties += phase.Symbol($"mu party{i} damage");
 			}
 		}
-		return false;
+		int currentParty = phase.Symbol($"mu party{party} damage");
+		long maxForParty = Math.Max(0L, (long)maximum - lockThreshold - otherParties);
+		int cap = (int)Math.Clamp(Math.Max(currentParty, maxForParty), 0L, maximum);
+		clamped = Math.Clamp(cumulative, 0, cap);
+		return true;
 	}
 
 	public bool ReadyMistMu(long actor, int dungeon, int instance, long generation, DateTimeOffset now)
@@ -3220,6 +3601,9 @@ public sealed class ModernRaidRun
 				return false;
 			}
 			mistLastActor = ((IEnumerable<MistStaticActor>)array).Max((Func<MistStaticActor, int>)((MistStaticActor a) => a.Instance));
+			string staticDamageKey = $"lopes party{leader.Party} damage";
+			mistDamageOffsets[staticDamageKey] = phase.Symbol(staticDamageKey);
+			mistDamageLastReported[staticDamageKey] = 0;
 			mistStaticBattles[num] = new MistStaticBattle(num, ++mistActorSerial, "lopes", array);
 			return true;
 		}
@@ -3241,14 +3625,25 @@ public sealed class ModernRaidRun
 
 	public bool DefeatMistStatic(long actor, int dungeon, int instance, long generation, DateTimeOffset now)
 	{
-		if (!CanAct(actor, now) || !mistStaticBattles.TryGetValue(dungeon, out MistStaticBattle value) || value.Generation != generation || !value.Actors.Any((MistStaticActor a) => a.Instance == instance) || !activeDungeons.Contains(dungeon) || !battleMembers.TryGetValue(dungeon, out long[] value2) || !value2.Contains(actor) || phase.Symbol(value.Type + " hp") != 0)
+		if (!CanAct(actor, now) || !mistStaticBattles.TryGetValue(dungeon, out MistStaticBattle value) || value.Generation != generation || !value.Actors.Any((MistStaticActor a) => a.Instance == instance) || !activeDungeons.Contains(dungeon) || !battleMembers.TryGetValue(dungeon, out long[] value2) || !value2.Contains(actor))
 		{
 			return false;
+		}
+		string hpSymbol = value.Type + " hp";
+		int hp = phase.Symbol(hpSymbol);
+		if (hp > 1)
+		{
+			return false;
+		}
+		if (hp == 1)
+		{
+			phase.ApplySymbol(hpSymbol, 0);
 		}
 		mistStaticBattles[dungeon] = value with
 		{
 			Defeated = true
 		};
+		SynchronizePhase(now);
 		return true;
 	}
 
@@ -3380,7 +3775,8 @@ public sealed class ModernRaidRun
 	{
 		if (IsNabel && CanAct(actor, now) && IsPartyLeader(actor))
 		{
-			PvfModernRaidCatalog.Location location2 = NabelLocation(location);
+			if (NabelParty(actor)?.RecoveryUntil > now) return false;
+            PvfModernRaidCatalog.Location location2 = NabelLocation(location);
 			if ((object)location2 != null && !phase.IsNabelLocked(location))
 			{
 				byte party = members[actor].Party;
@@ -3406,7 +3802,8 @@ public sealed class ModernRaidRun
 	{
 		if (IsNabel && CanAct(actor, now) && IsPartyLeader(actor))
 		{
-			PvfNabelCatalog.ObjectDefinition objectDefinition = NabelDefinition(id);
+			if (NabelParty(actor)?.RecoveryUntil > now) return false;
+            PvfNabelCatalog.ObjectDefinition objectDefinition = NabelDefinition(id);
 			if ((object)objectDefinition != null && objectDefinition.BattleDungeon > 0)
 			{
 				byte party = members[actor].Party;
@@ -3452,12 +3849,52 @@ public sealed class ModernRaidRun
 		{
 			clearCounts[item][phaseIndex]++;
 		}
-		parties[value.Party] = parties[value.Party] with
+		int addCoin = Math.Max(0, NabelDefinition(id)?.ClearDungeonAddPartyCoin ?? 0);
+		PartyState updatedParty = parties[value.Party];
+		parties[value.Party] = updatedParty with
 		{
-			NabelBattle = null
+			NabelBattle = null,
+			CoinsGranted = checked(updatedParty.CoinsGranted + addCoin)
 		};
 		SynchronizePhase(now);
 		return true;
+	}
+
+	public bool ReportNabelSymbol(long actor, BakalBattleCn115.SymbolChange change, DateTimeOffset now)
+	{
+		if (!IsNabel || !CanAct(actor, now) || State != RunState.Fighting || change.Operation > 2 || !rules.Symbols.Names.TryGetValue(change.Id, out string? name))
+		{
+			return false;
+		}
+		if (!IsAllowedClientNabelSymbol(name))
+		{
+			return false;
+		}
+		int current = phase.Symbol(name);
+		int nextValue = change.Operation switch
+		{
+			0 => change.Value,
+			1 => checked(current + change.Value),
+			2 => checked(current - change.Value),
+			_ => current
+		};
+		if (!phase.ApplySymbol(name, nextValue))
+		{
+			return false;
+		}
+		SynchronizePhase(now);
+		return true;
+	}
+
+	private static bool IsAllowedClientNabelSymbol(string name)
+	{
+		return name == "intro movie end"
+			|| name.StartsWith("eldirh achieve pattern", StringComparison.Ordinal)
+			|| name.StartsWith("first nabel", StringComparison.Ordinal)
+			|| name.StartsWith("first anima", StringComparison.Ordinal)
+			|| name.StartsWith("first eldirh", StringComparison.Ordinal)
+			|| name.EndsWith(" damage total", StringComparison.Ordinal)
+			|| name.EndsWith(" eat count", StringComparison.Ordinal);
 	}
 
 	public bool ReportNabelDamage(long actor, string id, long total, DateTimeOffset now)
@@ -3481,7 +3918,15 @@ public sealed class ModernRaidRun
 			return true;
 		}
 		ReleaseNabelHold(party);
-		parties[party] = parties[party] with
+		PartyState retreated = Cn110RaidWave3.Retreat(parties[party], rules.RevivalTime, now);
+		if (retreated.RetreatCount > 0 && rules.RevivalTime.Length >= retreated.RetreatCount)
+		{
+			retreated = retreated with
+			{
+				RecoveryUntil = now.AddSeconds(SquadFriendly.EffectiveRetreatRetrySeconds(rules.RevivalTime[retreated.RetreatCount - 1]))
+			};
+		}
+		parties[party] = retreated with
 		{
 			Location = null,
 			NabelBattle = null
@@ -3616,6 +4061,16 @@ public sealed class ModernRaidRun
 		return null;
 	}
 
+	public int NabelRemainingPartyCoins(byte party)
+	{
+		int? coinLimit = CoinLimit;
+		if (!coinLimit.HasValue || coinLimit.GetValueOrDefault() < 0)
+		{
+			return 0;
+		}
+		return Math.Max(0, RemainingCoins(party).GetValueOrDefault());
+	}
+
 	private void InitializeParties()
 	{
 		foreach (byte item in (from m in members.Values
@@ -3677,14 +4132,37 @@ public sealed class ModernRaidRun
 		return false;
 	}
 
+	// A disconnected member keeps a roster slot during the reconnect grace
+	// period but cannot move a Nabel squad. Use the same choice for the
+	// automatic home entry and its committed movement transition.
+	public static Member? ResolveNabelLeader(IEnumerable<Member> roster, byte party, long raidLeader)
+	{
+		if (party == 0) return null;
+		return roster.Where(m => m.Party == party && !m.Expired && !m.Withdrawn &&
+				m.Connection > 0 && !m.DisconnectedAt.HasValue)
+			.OrderByDescending(m => m.Character == raidLeader)
+			.ThenBy(m => m.Seat).FirstOrDefault();
+	}
+
 	private bool IsPartyLeader(long actor)
 	{
 		if (members.TryGetValue(actor, out Member member) && member.Party > 0)
 		{
-			return (from m in members.Values
+			if (IsNabel)
+				return ResolveNabelLeader(members.Values, member.Party, Leader)?.Character == actor;
+			Member[] squad = (from m in members.Values
 				where !m.Expired && m.Party == member.Party
 				orderby m.Seat
-				select m).First().Character == actor;
+				select m).ToArray();
+			if (squad.Length == 0)
+			{
+				return false;
+			}
+			if (squad.Any((Member m) => m.Character == Leader))
+			{
+				return actor == Leader;
+			}
+			return squad[0].Character == actor;
 		}
 		return false;
 	}
@@ -3782,17 +4260,22 @@ public sealed class ModernRaidRun
 
 	public bool RevivePartyMember(long actor, int dungeon, int map, DateTimeOffset now)
 	{
-		if (CanAct(actor, now) && State == RunState.Fighting && deadMembers.Contains(actor) && AtOwnedBakalRoom(actor, dungeon, map))
+		return RevivePartyMember(actor, actor, dungeon, map, now);
+	}
+
+	public bool RevivePartyMember(long payer, long target, int dungeon, int map, DateTimeOffset now)
+	{
+		if (CanAct(payer, now) && State == RunState.Fighting && deadMembers.Contains(target) && members.TryGetValue(payer, out Member payerMember) && members.TryGetValue(target, out Member targetMember) && !targetMember.Expired && payerMember.Party > 0 && payerMember.Party == targetMember.Party && AtOwnedBakalRoom(target, dungeon, map))
 		{
-			int? num = RemainingCoins(members[actor].Party);
+			int? num = RemainingCoins(payerMember.Party);
 			if (num.HasValue && num.GetValueOrDefault() > 0)
 			{
-				byte party = members[actor].Party;
+				byte party = payerMember.Party;
 				parties[party] = parties[party] with
 				{
 					CoinsUsed = checked(parties[party].CoinsUsed + 1)
 				};
-				deadMembers.Remove(actor);
+				deadMembers.Remove(target);
 				return true;
 			}
 		}
@@ -3990,7 +4473,7 @@ public sealed class ModernRaidRun
 			value = value with
 			{
 				RetreatCount = num,
-				RecoveryUntil = now.AddSeconds(rules.RevivalTime[num - 1])
+				RecoveryUntil = now.AddSeconds(SquadFriendly.EffectiveRetreatRetrySeconds(rules.RevivalTime[num - 1]))
 			};
 		}
 		int? memberRetryTime = dungeon2.MemberRetryTime;
@@ -4005,7 +4488,7 @@ public sealed class ModernRaidRun
 					int group = memberRetryTime.GetValueOrDefault();
 					if (group >= 0)
 					{
-						DateTimeOffset dateTimeOffset = now.AddSeconds(valueOrDefault);
+						DateTimeOffset dateTimeOffset = now.AddSeconds(SquadFriendly.EffectiveRetreatRetrySeconds(valueOrDefault));
 						RetryTimer retryTimer = value.Retries.SingleOrDefault((RetryTimer t) => t.Group == group);
 						if ((object)retryTimer != null && retryTimer.Until > dateTimeOffset)
 						{
@@ -4030,8 +4513,18 @@ public sealed class ModernRaidRun
 		if (flag)
 		{
 			int raidId = RaidId;
-			bool flag2 = ((raidId == 8 || raidId == 11) ? true : false);
-			flag = flag2 || (party.RetreatCount == 0 && party.Retries.Length == 0);
+			if (raidId == 8 || raidId == 11)
+			{
+				flag = true;
+			}
+			else if (IsNabel)
+			{
+				flag = party.Retries.Length == 0;
+			}
+			else
+			{
+				flag = party.RetreatCount == 0 && party.Retries.Length == 0;
+			}
 		}
 		return flag;
 	}
@@ -4295,9 +4788,15 @@ public sealed class ModernRaidRun
 		}
 		ModernRaidPhase.Checkpoint checkpoint = phase.Capture();
 		bool flag = phase.Symbols.TryGetValue(battle.Monster + " hp", out var value);
-		if (flag && value > 0)
+		if (flag && value > 1)
 		{
 			return false;
+		}
+		if (flag && value == 1)
+		{
+			phase.ApplySymbol(battle.Monster + " hp", 0);
+			value = 0;
+			checkpoint = phase.Capture();
 		}
 		if (checkpoint.WorldGenerations.TryGetValue(location, out var value2))
 		{
@@ -4404,7 +4903,7 @@ public sealed class ModernRaidRun
 		if (CanAct(actor, now))
 		{
 			PvfBakalEncounters.PalaceSettings palaceSettings = rules.BakalEncounters?.Palace;
-			if ((object)palaceSettings != null && !(phase.DungeonStates.GetValueOrDefault(palaceSettings.Dungeon) != "clear") && phase.Symbol("bakal hp") == 0 && members.TryGetValue(actor, out Member member) && member.Party != 0)
+			if ((object)palaceSettings != null && !(phase.DungeonStates.GetValueOrDefault(palaceSettings.Dungeon) != "clear") && phase.Symbol("bakal hp") <= 1 && members.TryGetValue(actor, out Member member) && member.Party != 0)
 			{
 				byte? bakalFinaleParty = BakalFinaleParty;
 				bool flag;
@@ -4438,6 +4937,10 @@ public sealed class ModernRaidRun
 					{
 						Location = null
 					};
+					if (phase.Symbol("bakal hp") == 1)
+					{
+						phase.ApplySymbol("bakal hp", 0);
+					}
 					return phase.ApplySymbol("bakal phase", 2);
 				}
 			}
@@ -4454,7 +4957,7 @@ public sealed class ModernRaidRun
 			{
 				int num = phase.Symbol("bakal hp");
 				int num2 = phase.Symbol("monster max hp");
-				if (num2 <= 0 || num <= 0 || (long)num * 100L >= num2 * ((long)palaceSettings.PhaseHpPercent + 1L))
+				if (num2 <= 0 || num < 0 || (long)num * 100L >= num2 * ((long)palaceSettings.PhaseHpPercent + 1L))
 				{
 					return false;
 				}
@@ -4466,7 +4969,7 @@ public sealed class ModernRaidRun
 
 	public bool ReportWorldDamage(long actor, int location, long generation, int symbol, int value, DateTimeOffset now)
 	{
-		if (!CanAct(actor, now) || RaidId != 8 || !IsPartyLeader(actor) || deadMembers.Contains(actor) || !worldBattles.TryGetValue(location, out WorldBattle value2) || value2.Generation != generation || !value2.Members.Contains(actor) || !rules.Symbols.Names.TryGetValue(symbol, out string value3) || value3 != $"{value2.Monster} party{value2.Party} damage" || !phase.Symbols.TryGetValue("monster max hp", out var value4) || value4 <= 0 || value > value4 || value < 0)
+		if (!CanAct(actor, now) || RaidId != 8 || !worldBattles.TryGetValue(location, out WorldBattle value2) || value2.Generation != generation || !value2.Members.Contains(actor) || !rules.Symbols.Names.TryGetValue(symbol, out string value3) || value3 != $"{value2.Monster} party{value2.Party} damage" || !phase.Symbols.TryGetValue("monster max hp", out var value4) || value4 <= 0 || value > value4 || value < 0)
 		{
 			return false;
 		}

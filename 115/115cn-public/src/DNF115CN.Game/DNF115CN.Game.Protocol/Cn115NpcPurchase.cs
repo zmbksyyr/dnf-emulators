@@ -13,7 +13,7 @@ public static class Cn115NpcPurchase
 {
 	public sealed record Payment(uint Gold, PurchaseMaterials? Materials, IReadOnlyList<InventoryItemRecord> Remaining)
 	{
-		public CashPurchaseLimit? Limit { get; init; }
+		public CashPurchaseLimit? Limit { get; set; }
 	}
 
 	public static IReadOnlyDictionary<uint, uint>? MaterialCosts(PvfContentRecord item, uint count, bool purchaseLimitHandled = false)
@@ -51,9 +51,9 @@ public static class Cn115NpcPurchase
 		return dictionary;
 	}
 
-	public static Payment Plan(PvfContentRecord item, uint count, IReadOnlyList<InventoryItemRecord> owned, IReadOnlyDictionary<uint, uint> balances, Cn115ShopInventory delivery, bool neverExpire, string? purchaseDay = null, IReadOnlyDictionary<uint, uint>? offerCosts = null, string? purchaseWeek = null)
+	public static Payment Plan(PvfContentRecord item, uint count, IReadOnlyList<InventoryItemRecord> owned, IReadOnlyDictionary<uint, uint> balances, Cn115ShopInventory delivery, bool neverExpire, string? purchaseDay = null, IReadOnlyDictionary<uint, uint>? offerCosts = null, string? purchaseWeek = null, NpcCarryCalendar? calendar = null)
 	{
-		CashPurchaseLimit cashPurchaseLimit = DailyLimit(item, count, purchaseDay, purchaseWeek);
+		CashPurchaseLimit cashPurchaseLimit = DailyLimit(item, count, purchaseDay, purchaseWeek, calendar);
 		IReadOnlyDictionary<uint, uint> readOnlyDictionary = MaterialCosts(item, count, (object)cashPurchaseLimit != null);
 		IReadOnlyDictionary<uint, uint> readOnlyDictionary2 = offerCosts ?? readOnlyDictionary;
 		if (readOnlyDictionary2 != null && (readOnlyDictionary2.Count == 0 || readOnlyDictionary2.Any((KeyValuePair<uint, uint> p) =>
@@ -136,51 +136,32 @@ public static class Cn115NpcPurchase
 		};
 	}
 
-	public static CashPurchaseLimit? DailyLimit(PvfContentRecord item, uint count, string? day, string? week = null)
+	public static CashPurchaseLimit? DailyLimit(PvfContentRecord item, uint count, string? day, string? week = null, NpcCarryCalendar? calendar = null)
 	{
-		if (!item.Sections.TryGetProperty("[purchase limit]", out var value))
-		{
+		if (item.Sections.TryGetProperty("[purchase carry over]", out _) && !item.Sections.TryGetProperty("[purchase limit]", out _))
+			throw new InvalidDataException("NPC carry-over requires a validated calendar");
+		if (!item.Sections.TryGetProperty("[purchase limit]", out var field))
 			return null;
-		}
-		bool flag = value.GetArrayLength() != 1 || value[0].GetArrayLength() != 3 || value[0][0].ValueKind != JsonValueKind.String;
-		string text;
-		if (!flag)
+		if (field.ValueKind != JsonValueKind.Array || field.GetArrayLength() != 1 ||
+		    field[0].ValueKind != JsonValueKind.Array || field[0].GetArrayLength() != 3)
+			throw new InvalidDataException("Unsupported NPC purchase-limit shape");
+		var row = field[0];
+		if (row[0].ValueKind != JsonValueKind.String || row[1].ValueKind != JsonValueKind.String ||
+		    row[2].ValueKind != JsonValueKind.Number || !row[2].TryGetInt32(out int maximum) || maximum <= 0 || count == 0)
+			throw new InvalidDataException("Invalid NPC purchase limit");
+		string? scope = row[0].GetString();
+		if (scope is not ("character" or "account" or "integration"))
+			throw new InvalidDataException("Unknown NPC purchase-limit scope");
+		bool validDay = DateOnly.TryParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date);
+		string window = row[1].GetString() switch
 		{
-			text = value[0][0].GetString();
-			bool flag2 = ((text == "character" || text == "account") ? true : false);
-			flag = !flag2;
-		}
-		bool flag3 = flag || value[0][1].ValueKind != JsonValueKind.String;
-		if (!flag3)
-		{
-			bool flag2;
-			switch (value[0][1].GetString())
-			{
-			case "daily":
-			case "weekly":
-			case "accumulate":
-				flag2 = true;
-				break;
-			default:
-				flag2 = false;
-				break;
-			}
-			flag3 = !flag2;
-		}
-		if (flag3 || value[0][2].ValueKind != JsonValueKind.Number || !value[0][2].TryGetInt32(out var value2) || value2 <= 0 || count == 0 || (value[0][1].GetString() == "daily" && !DateOnly.TryParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var result)) || (value[0][1].GetString() == "weekly" && !DateOnly.TryParseExact(week, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out result)))
-		{
-			throw new InvalidDataException("Unsupported NPC purchase-limit scope/period");
-		}
-		string text2 = value[0][1].GetString();
-		if (text2 == "daily")
-		{
-			text = "npc:daily:" + day;
-		}
-		else
-		{
-			text = ((!(text2 == "weekly")) ? "npc:accumulate" : ("npc:weekly:" + week));
-		}
-		string window = text;
-		return new CashPurchaseLimit(value[0][0].GetString() == "account", window, value2, count);
+			"daily" when validDay => "daily:" + day,
+			"weekly" when DateOnly.TryParseExact(week, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)
+				=> "weekly:" + week,
+			"monthly" when validDay => "monthly:" + date.ToString("yyyy-MM", CultureInfo.InvariantCulture),
+			"accumulate" => "accumulate",
+			_ => throw new InvalidDataException("Unsupported NPC purchase period or calendar")
+		};
+		return Cn110NpcCarry.Apply(item, new CashPurchaseLimit(scope != "character", (scope == "integration" ? "npc:integration:" : "npc:") + window, maximum, count), calendar);
 	}
 }

@@ -2,7 +2,7 @@ using System;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed record DungeonAccessSettings(bool IgnoreDailyEntryLimits = false, bool IgnoreRewardLimits = false, bool FreeEntryMaterials = false, bool IgnoreWeeklyEntryLimits = false, bool InfiniteFatigue = false)
+public sealed record DungeonAccessSettings(bool IgnoreDailyEntryLimits = false, bool IgnoreRewardLimits = false, bool FreeEntryMaterials = false, bool IgnoreWeeklyEntryLimits = false, bool InfiniteFatigue = false, bool IgnoreOdysseyMonthlyCreationLimits = false, bool IgnoreItemPeriodLimits = false)
 {
 	public int DailyLimit(int native, int refunded = 0)
 	{

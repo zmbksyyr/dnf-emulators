@@ -66,8 +66,9 @@ internal abstract partial class Stage : Form
         KeyPreview = true;
         BackColor = Color.FromArgb(0x11, 0x11, 0x11);
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
-        using (var g = CreateGraphics()) _k = g.DpiX / 96f;
-        var area = Screen.PrimaryScreen!.WorkingArea;
+        // 不能用 CreateGraphics：它会提前建窗口，按默认小尺寸居中，之后再放大就偏到右下角
+        using (var g = Graphics.FromHwnd(IntPtr.Zero)) _k = g.DpiX / 96f;
+        var area = Screen.FromPoint(Cursor.Position).WorkingArea; // CenterScreen 也是按鼠标所在的屏幕居中
         _k = Math.Min(_k, Math.Min(area.Width * 0.96f / W, area.Height * 0.96f / H));
         ClientSize = new Size((int)Math.Round(W * _k), (int)Math.Round(H * _k));
         try { Icon = Icon.ExtractAssociatedIcon(AppInfo.ExecutablePath); } catch { }

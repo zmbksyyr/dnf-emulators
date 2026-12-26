@@ -32,7 +32,7 @@ public sealed class PvfOptionSystemsCatalog
 		using Stream utf8Json = PvfAuditFixtures.Open("option-systems.json");
 		using JsonDocument jsonDocument = JsonDocument.Parse(utf8Json);
 		return new PvfOptionSystemsCatalog(jsonDocument.RootElement);
-	});
+	}, System.Threading.LazyThreadSafetyMode.PublicationOnly);
 
 	public Stone[] Stones { get; }
 
@@ -267,7 +267,9 @@ public sealed class PvfOptionSystemsCatalog
 
 	public uint Fame(int equipmentLevel, ulong experience)
 	{
-		return fame.GetValueOrDefault(((equipmentLevel == 110) ? 110 : 0, Level(equipmentLevel, experience)));
+		int kind = equipmentLevel == 110 ? 110 : 0;
+		// Some resource sets omit one curve. Only its optional fame bonus is absent.
+		return levels.ContainsKey(kind) ? fame.GetValueOrDefault((kind, Level(equipmentLevel, experience))) : 0;
 	}
 
 	public IReadOnlyDictionary<uint, uint> LevelTransferCosts(int sourceLevel, int targetLevel)

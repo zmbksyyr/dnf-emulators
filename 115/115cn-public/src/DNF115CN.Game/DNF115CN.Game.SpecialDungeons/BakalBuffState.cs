@@ -16,15 +16,15 @@ public sealed class BakalBuffState
 
 	public sealed record Checkpoint(uint RandomState, Dictionary<string, string> Pairs, Reward[] Rewards, Active[] Active, Dictionary<string, int> Charges)
 	{
-		public Cast[] Cooldowns { get; init; } = Array.Empty<Cast>();
+		public Cast[] Cooldowns { get; set; } = Array.Empty<Cast>();
 
-		public Dictionary<byte, DateTimeOffset> SharedCooldowns { get; init; } = new Dictionary<byte, DateTimeOffset>();
+		public Dictionary<byte, DateTimeOffset> SharedCooldowns { get; set; } = new Dictionary<byte, DateTimeOffset>();
 
-		public long CastSerial { get; init; }
+		public long CastSerial { get; set; }
 
-		public string? LastUsed { get; init; }
+		public string? LastUsed { get; set; }
 
-		public byte LastParty { get; init; }
+		public byte LastParty { get; set; }
 	}
 
 	private readonly PvfBakalMonsterCatalog rules;

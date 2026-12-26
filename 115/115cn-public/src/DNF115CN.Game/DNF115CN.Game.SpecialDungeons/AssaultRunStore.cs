@@ -16,19 +16,19 @@ public sealed class AssaultRunStore(SqliteSpecialDungeonStore store, SqliteInven
 
 	public sealed record Transition(byte[] Response, IReadOnlyList<SpecialDungeonEconomy> Economy)
 	{
-		public IReadOnlyList<SpecialDungeonQuestProgress> Quests { get; init; } = Array.Empty<SpecialDungeonQuestProgress>();
+		public IReadOnlyList<SpecialDungeonQuestProgress> Quests { get; set; } = Array.Empty<SpecialDungeonQuestProgress>();
 	}
 
 	public sealed record Envelope(string Process, AssaultRun.Checkpoint State)
 	{
-		public DungeonAccessSettings? EntryAccess { get; init; }
+		public DungeonAccessSettings? EntryAccess { get; set; }
 	}
 
 	public const string Content = "assault";
 
 	private readonly string process = Guid.NewGuid().ToString("N");
 
-	public Cn115GmDropRules? GmDrops { get; init; }
+	public Cn115GmDropRules? GmDrops { get; set; }
 
 	public DungeonAccessSettings Access => GmDrops?.Access ?? new DungeonAccessSettings();
 
@@ -44,7 +44,12 @@ public sealed class AssaultRunStore(SqliteSpecialDungeonStore store, SqliteInven
 	{
 		SpecialDungeonOwner specialDungeonOwner = Owners(run)[0];
 		SavedSpecialDungeon savedSpecialDungeon = store.Find(specialDungeonOwner.Account, specialDungeonOwner.Character, run.Id.ToString("N"));
-		Envelope envelope = (((object)savedSpecialDungeon == null) ? null : JsonSerializer.Deserialize<Envelope>(savedSpecialDungeon.Payload));
+		Envelope? envelope = null;
+		if ((object)savedSpecialDungeon != null)
+		{
+			EnsureContent(savedSpecialDungeon);
+			envelope = JsonSerializer.Deserialize<Envelope>(savedSpecialDungeon.Payload);
+		}
 		if (!(envelope?.State.StartedAt).HasValue)
 		{
 			return Access;
@@ -276,6 +281,7 @@ public sealed class AssaultRunStore(SqliteSpecialDungeonStore store, SqliteInven
 
 	private AssaultRun Decode(SavedSpecialDungeon saved, DateTimeOffset now)
 	{
+		EnsureContent(saved);
 		Envelope envelope = JsonSerializer.Deserialize<Envelope>(saved.Payload) ?? throw Bad("missing checkpoint");
 		HashSet<SpecialDungeonOwner> hashSet = envelope.State.Members.Select((AssaultRun.Member m) => new SpecialDungeonOwner(m.Account, m.Character)).ToHashSet();
 		if (saved.RunId != envelope.State.Id.ToString("N") || saved.RulesHash != envelope.State.RulesHash || envelope.State.DisconnectSeconds != disconnectSeconds || !(saved.Closed ? saved.Owners.ToHashSet().IsSubsetOf(hashSet) : saved.Owners.ToHashSet().SetEquals(hashSet)))
@@ -288,6 +294,14 @@ public sealed class AssaultRunStore(SqliteSpecialDungeonStore store, SqliteInven
 			throw Bad("checkpoint closure");
 		}
 		return assaultRun;
+	}
+
+	private static void EnsureContent(SavedSpecialDungeon saved)
+	{
+		if (saved.Content != Content)
+		{
+			throw new InvalidDataException("Another special run owns this character");
+		}
 	}
 
 	private static bool HasGrant(SpecialDungeonEconomy e)

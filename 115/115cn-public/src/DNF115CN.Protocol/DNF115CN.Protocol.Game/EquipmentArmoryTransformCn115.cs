@@ -50,7 +50,7 @@ public static class EquipmentArmoryTransformCn115
 			}
 		}
 		int num4 = BinaryPrimitives.ReadInt32LittleEndian(body.Slice(104));
-		if (list.Count == 0 || num4 <= 0 || (from c in list
+		if (list.Count == 0 || (num4 <= 0 && list.Any(c => c.Space == 36)) || (from c in list
 			where c.Space != 36
 			select (Space: c.Space, Slot: c.Slot)).Distinct().Count() != Enumerable.Count(list, (Choice c) => c.Space != 36))
 		{

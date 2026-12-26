@@ -9,7 +9,7 @@ namespace DNF115CN.Persistence;
 
 public sealed class SqliteOdysseyStore(SqliteConnectionFactory factory)
 {
-	public OdysseyAccountStatus ReadAccount(long account, DateTimeOffset? now = null)
+	public OdysseyAccountStatus ReadAccount(long account, DateTimeOffset? now = null, int? limit = null)
 	{
 		using SqliteConnection sqliteConnection = factory.Open();
 		using SqliteTransaction sqliteTransaction = sqliteConnection.BeginTransaction();
@@ -19,7 +19,8 @@ public sealed class SqliteOdysseyStore(SqliteConnectionFactory factory)
 		sqliteCommand.Parameters.AddWithValue("$month", (now ?? DateTimeOffset.Now).ToString("yyyy-MM", CultureInfo.InvariantCulture));
 		sqliteCommand.CommandText = "SELECT COUNT(*) FROM account_odyssey_creation WHERE account_id=$a AND month=$month";
 		uint monthlyCreated = checked((uint)Convert.ToInt64(sqliteCommand.ExecuteScalar()));
-		sqliteCommand.CommandText = "SELECT character_id, account_id, slot, name, name_bytes, job, growth, level, experience, tutorial_completed, awakening, town_id, area_id, town_x, town_y, town_state, equipment_slot_flags, odyssey_created, odyssey_graduated, creation_options, fixed_slot FROM character WHERE account_id=$a AND odyssey_created=1 AND odyssey_graduated=0 ORDER BY slot";
+		sqliteCommand.CommandText = "SELECT character_id, account_id, slot, name, name_bytes, job, growth, level, experience, tutorial_completed, awakening, town_id, area_id, town_x, town_y, town_state, equipment_slot_flags, odyssey_created, odyssey_graduated, creation_options, fixed_slot FROM character WHERE account_id=$a AND odyssey_created=1 AND odyssey_graduated=0 ORDER BY slot,character_id LIMIT $limit";
+        sqliteCommand.Parameters.AddWithValue("$limit", limit is null ? -1 : Math.Max(0, limit.Value));
 		List<CharacterRecord> list = new List<CharacterRecord>();
 		using (SqliteDataReader sqliteDataReader = sqliteCommand.ExecuteReader())
 		{
@@ -131,7 +132,7 @@ public sealed class SqliteOdysseyStore(SqliteConnectionFactory factory)
 			uint num = (uint)(odysseyGrowth.Experience - odysseyProgress.Character.Experience);
 			sqliteCommand.Parameters.AddWithValue("$exp", num);
 			sqliteCommand.Parameters.AddWithValue("$source", source);
-			sqliteCommand.CommandText = "INSERT INTO character_dungeon_run(character_id,run_id,dungeon_id,experience) VALUES($c,$r,$d,$exp);\r\nINSERT OR IGNORE INTO character_odyssey_completed VALUES($c,$d,$r,$source);";
+			sqliteCommand.CommandText = "INSERT INTO character_dungeon_run(character_id,run_id,dungeon_id,experience) VALUES($c,$r,$d,$exp);\r\nINSERT OR IGNORE INTO character_odyssey_completed(character_id,dungeon_id,run_id,source) VALUES($c,$d,$r,$source);";
 			sqliteCommand.ExecuteNonQuery();
 			foreach (DungeonQuestProgress quest in quests)
 			{
@@ -199,8 +200,23 @@ public sealed class SqliteOdysseyStore(SqliteConnectionFactory factory)
 		sqliteCommand.Parameters.AddWithValue("$graduate", current.OdysseyGraduated | graduate);
 		sqliteCommand.CommandText = "UPDATE character SET experience=$exp,level=$level,awakening=$awake,equipment_slot_flags=$slots,odyssey_graduated=$graduate WHERE character_id=$c";
 		sqliteCommand.ExecuteNonQuery();
+		if (growth.Level >= 1)
+		{
+			using SqliteCommand digestCommand = db.CreateCommand();
+			digestCommand.Transaction = tx;
+			digestCommand.Parameters.AddWithValue("$c", current.Id);
+			digestCommand.Parameters.AddWithValue("$level", growth.Level);
+			digestCommand.Parameters.AddWithValue("$digestNow", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+			digestCommand.CommandText = "INSERT INTO character_story_digest(character_id,last_level,updated_at) VALUES($c,$level,$digestNow) ON CONFLICT(character_id) DO UPDATE SET updated_at=CASE WHEN excluded.last_level>last_level THEN excluded.updated_at ELSE updated_at END, last_level=MAX(last_level,excluded.last_level)";
+			digestCommand.ExecuteNonQuery();
+		}
+		HashSet<ushort> gmUncompleted = ReadGmUncompleted(db, tx, current.Id);
 		foreach (ushort item in growth.ClearQuests.Distinct())
 		{
+			if (gmUncompleted.Contains(item))
+			{
+				continue;
+			}
 			sqliteCommand.Parameters.AddWithValue("$q", item);
 			sqliteCommand.CommandText = "DELETE FROM character_quest WHERE character_id=$c AND quest_id=$q; INSERT OR IGNORE INTO character_finished_quest(character_id,quest_id,response) VALUES($c,$q,X'')";
 			sqliteCommand.ExecuteNonQuery();
@@ -231,5 +247,71 @@ public sealed class SqliteOdysseyStore(SqliteConnectionFactory factory)
 				sqliteCommand.Parameters.RemoveAt(parameterName);
 			}
 		}
+	}
+
+	private static bool HasGmUncompletedTable(SqliteConnection db, SqliteTransaction tx)
+	{
+		using SqliteCommand cmd = db.CreateCommand();
+		cmd.Transaction = tx;
+		cmd.CommandText = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='character_odyssey_gm_uncompleted'";
+		return cmd.ExecuteScalar() != null;
+	}
+
+	private static void EnsureGmUncompletedTable(SqliteConnection db, SqliteTransaction tx)
+	{
+		using SqliteCommand cmd = db.CreateCommand();
+		cmd.Transaction = tx;
+		cmd.CommandText = """
+			CREATE TABLE IF NOT EXISTS character_odyssey_gm_uncompleted(
+			    character_id INTEGER NOT NULL REFERENCES character(character_id) ON DELETE CASCADE,
+			    quest_id INTEGER NOT NULL CHECK(quest_id BETWEEN 1 AND 65534),
+			    PRIMARY KEY(character_id, quest_id)
+			);
+			""";
+		cmd.ExecuteNonQuery();
+	}
+
+	private static HashSet<ushort> ReadGmUncompleted(SqliteConnection db, SqliteTransaction tx, long character)
+	{
+		HashSet<ushort> result = new HashSet<ushort>();
+		if (!HasGmUncompletedTable(db, tx))
+		{
+			return result;
+		}
+		using SqliteCommand cmd = db.CreateCommand();
+		cmd.Transaction = tx;
+		cmd.CommandText = "SELECT quest_id FROM character_odyssey_gm_uncompleted WHERE character_id=$c";
+		cmd.Parameters.AddWithValue("$c", character);
+		using SqliteDataReader reader = cmd.ExecuteReader();
+		while (reader.Read())
+		{
+			result.Add(checked((ushort)reader.GetInt32(0)));
+		}
+		return result;
+	}
+
+	internal static void RecordGmUncompleted(SqliteConnection db, SqliteTransaction tx, long character, ushort quest)
+	{
+		EnsureGmUncompletedTable(db, tx);
+		using SqliteCommand cmd = db.CreateCommand();
+		cmd.Transaction = tx;
+		cmd.CommandText = "INSERT OR IGNORE INTO character_odyssey_gm_uncompleted(character_id, quest_id) VALUES($c, $q)";
+		cmd.Parameters.AddWithValue("$c", character);
+		cmd.Parameters.AddWithValue("$q", quest);
+		cmd.ExecuteNonQuery();
+	}
+
+	internal static void ClearGmUncompleted(SqliteConnection db, SqliteTransaction tx, long character, ushort quest)
+	{
+		if (!HasGmUncompletedTable(db, tx))
+		{
+			return;
+		}
+		using SqliteCommand cmd = db.CreateCommand();
+		cmd.Transaction = tx;
+		cmd.CommandText = "DELETE FROM character_odyssey_gm_uncompleted WHERE character_id=$c AND quest_id=$q";
+		cmd.Parameters.AddWithValue("$c", character);
+		cmd.Parameters.AddWithValue("$q", quest);
+		cmd.ExecuteNonQuery();
 	}
 }

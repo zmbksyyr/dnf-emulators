@@ -11,7 +11,7 @@ namespace DNF115CN.Game.Protocol;
 
 public sealed class Cn115AsrahanLibraryAdmission(PvfAsrahanLibraryCatalog catalog, PvfDungeonTownGates gates, SqliteCharacterStore characters, SqliteInventoryStore storage, SqliteAsrahanLibraryProgressStore progress, PvfContentStore content, Cn115Inventory inventory, Cn115Fatigue fatigue, bool neverExpire)
 {
-	public Cn115GmDropRules? GmDrops { get; init; }
+	public Cn115GmDropRules? GmDrops { get; set; }
 
 	public bool AtGate(GameConnectionState c)
 	{

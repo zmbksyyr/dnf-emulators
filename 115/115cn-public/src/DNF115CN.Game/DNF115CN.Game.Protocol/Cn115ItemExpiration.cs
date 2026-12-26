@@ -1,12 +1,13 @@
 using System;
 using System.Buffers.Binary;
 using System.IO;
+using DNF115CN.Persistence;
 
 namespace DNF115CN.Game.Protocol;
 
 public static class Cn115ItemExpiration
 {
-	public const int Offset = 56;
+	public const int Offset = InventoryStackCompatibility.ExpirationOffset;
 
 	public static bool IsExpired(ReadOnlySpan<byte> state, DateTime? fixedDate, DateTimeOffset now, bool permanent)
 	{
@@ -42,22 +43,37 @@ public static class Cn115ItemExpiration
 		return true;
 	}
 
-	// 本服改动（非 1.0.3 行为）：1.1.0 客户端把带 PVF 日期物品的到期字段 0 当成已过期，
-	// 永不过期时改写成远期时间 2037-01-01。见 docs/决策.md 2026-11-03。
-	public const uint PermanentTimestamp = 2114380800u;
+	/// <summary>
+	/// 客户端对带 [expiration date] 的道具按脚本里的绝对日期判过期，实例里写 0 也照样显示"已超过使用期限"。
+	/// 2037-12-31 00:00 UTC：仍在客户端的有符号秒范围内，够用到任何礼包下架之后。
+	/// </summary>
+	public const uint PermanentUntil = InventoryStackCompatibility.PermanentUntil;
+
+	// Old saves already use 2037-01-01. Preserve that marker byte for byte; the
+	// CN56 client treats zero on PVF-dated stacks as expired even in permanent mode.
+	public const uint LegacyPermanentUntil = InventoryStackCompatibility.LegacyPermanentUntil;
 
 	public static bool MarkPermanent(Span<byte> state, bool dated)
+	{
+		if (state.Length != 212) throw new InvalidDataException("Invalid inventory row size");
+		uint value = BinaryPrimitives.ReadUInt32LittleEndian(state.Slice(Offset));
+		if (value == LegacyPermanentUntil || (value == 0 && !dated)) return false;
+		return Extend(state, PermanentUntil);
+	}
+
+	/// <summary>把实例到期改写成远期；已经比目标更晚的保持原样。</summary>
+	public static bool Extend(Span<byte> state, uint until)
 	{
 		if (state.Length != 212)
 		{
 			throw new InvalidDataException("Invalid inventory row size");
 		}
 		uint num = BinaryPrimitives.ReadUInt32LittleEndian(state.Slice(56));
-		if (num == PermanentTimestamp || (!dated && num == 0))
+		if (num != 0 && num >= until)
 		{
 			return false;
 		}
-		BinaryPrimitives.WriteUInt32LittleEndian(state.Slice(56), PermanentTimestamp);
+		BinaryPrimitives.WriteUInt32LittleEndian(state.Slice(56), until);
 		return true;
 	}
 

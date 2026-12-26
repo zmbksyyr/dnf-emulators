@@ -19,7 +19,7 @@ public sealed class AzureMainRunStore(SqliteSpecialDungeonStore store, SqliteInv
 
 	private readonly string process = Guid.NewGuid().ToString("N");
 
-	public Cn115GmDropRules? GmDrops { get; init; }
+	public Cn115GmDropRules? GmDrops { get; set; }
 
 	private DungeonAccessSettings Access => GmDrops?.Access ?? new DungeonAccessSettings();
 
@@ -45,7 +45,7 @@ public sealed class AzureMainRunStore(SqliteSpecialDungeonStore store, SqliteInv
 			throw Bad("week key");
 		}
 		int num = Usage(owner, week, counter);
-		int num2 = Access.WeeklyLimit(limit);
+		int num2 = counter == "reward" ? Access.RewardLimit(limit) : Access.WeeklyLimit(limit);
 		if (num >= num2)
 		{
 			throw Bad("exhausted " + counter);
@@ -195,20 +195,16 @@ public sealed class AzureMainRunStore(SqliteSpecialDungeonStore store, SqliteInv
 			return false;
 		}
 		Cn115ContentRewards.Delivery delivery = rewards.AllocateWithMail(inventory.List(owner.Account, owner.Character), azureMainRun.Rewards);
-		if ((object)delivery == null)
-		{
-			return false;
-		}
 		uint num = checked((uint)inventory.Gold(owner.Account, owner.Character));
-		if ((ulong)((long)num + (long)delivery.Direct.Gold) > 4294967295uL)
-		{
-			return false;
-		}
+		uint grantedGold = ((object)delivery == null) ? 0u : (uint)Math.Min((ulong)delivery.Direct.Gold, (ulong)(uint.MaxValue - num));
+		CashShopDelivery[] newItems = ((object)delivery == null) ? Array.Empty<CashShopDelivery>() : delivery.Direct.Inventory.NewItems;
+		InventoryStackUpdate[] updates = ((object)delivery == null) ? Array.Empty<InventoryStackUpdate>() : delivery.Direct.Inventory.Updates;
+		MailAttachment[] mailItems = ((object)delivery == null) ? Array.Empty<MailAttachment>() : delivery.Mail;
 		Guid request = new Guid(SHA256.HashData(Encoding.UTF8.GetBytes("azure-main:" + id)).AsSpan(0, 16));
 		long num2 = now.ToUnixTimeSeconds();
-		SpecialDungeonEconomy item = new SpecialDungeonEconomy(owner, num, 0u, delivery.Direct.Gold, Array.Empty<EquipmentMaterialConsumption>(), Array.Empty<EquipmentSharedConsumption>(), delivery.Direct.Inventory.NewItems, delivery.Direct.Inventory.Updates, Array.Empty<SpecialDungeonUsage>())
+		SpecialDungeonEconomy item = new SpecialDungeonEconomy(owner, num, 0u, grantedGold, Array.Empty<EquipmentMaterialConsumption>(), Array.Empty<EquipmentSharedConsumption>(), newItems, updates, Array.Empty<SpecialDungeonUsage>())
 		{
-			Mail = ((delivery.Mail.Length == 0) ? null : new SpecialDungeonMail(request, "蔚蓝号奖励", num2, checked(num2 + 2592000), delivery.Mail))
+			Mail = ((mailItems.Length == 0) ? null : new SpecialDungeonMail(request, "蔚蓝号奖励", num2, checked(num2 + 2592000), mailItems))
 		};
 		if (!azureMainRun.Claim(owner))
 		{
@@ -225,6 +221,10 @@ public sealed class AzureMainRunStore(SqliteSpecialDungeonStore store, SqliteInv
 
 	private AzureMainRun Decode(SavedSpecialDungeon saved, DateTimeOffset now)
 	{
+		if (saved.Content != Content)
+		{
+			throw new InvalidDataException("Another special run owns this character");
+		}
 		Envelope envelope = JsonSerializer.Deserialize<Envelope>(saved.Payload) ?? throw Bad("empty checkpoint");
 		if (saved.RunId != envelope.State.Id.ToString("N") || saved.RulesHash != envelope.State.RulesHash || !saved.Owners.SequenceEqual(new ReadOnlySpan<SpecialDungeonOwner>(envelope.State.Owner)) || saved.Closed != envelope.State.Exited)
 		{

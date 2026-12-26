@@ -58,7 +58,8 @@ public sealed class Cn115DiamondVendingHandler(ICharacterStore characters, Sqlit
 			byte[] array = Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, frame.Span.Slice(13), encrypt: false);
 			DiamondVendingCn115.Request request = DiamondVendingCn115.Parse(array);
 			array.AsSpan(11).Clear();
-			string key = $"vending:{instance}:{c.ConnectionId}:{BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11))}";
+			ushort sequence = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
+            string key = Cn110AccountServiceWireReplayR148.BlackDiamondVending(account, valueOrDefault, sequence, array);
 			InventoryUseResult inventoryUseResult = store.FindUse(account, valueOrDefault, key, array);
 			if ((object)inventoryUseResult != null)
 			{
@@ -124,7 +125,7 @@ public sealed class Cn115DiamondVendingHandler(ICharacterStore characters, Sqlit
 						} into g
 						group g by g.Type into g
 						select new PremiumGrant(g.Key, g.Sum((PremiumGrant x) => x.Seconds))).ToArray();
-					plan = delivery.Plan(cn115ItemExchange.AfterCosts(), rewards) ?? throw new InvalidDataException("Vending reward inventory full");
+					plan = delivery.Plan(cn115ItemExchange.AfterCosts(), rewards, avatarLastSlot: inventory.AvatarLastSlot(character)) ?? throw new InvalidDataException("Vending reward inventory full");
 					tuple = cn115ItemExchange.Resolve(inventoryItemRecord, plan);
 				}
 				Dictionary<uint, Queue<(byte[], uint)>> dictionary = (from i in plan.NewItems.Select((CashShopDelivery i) => (Item: i.Item, State: i.State, Count: ((object)inventory.Rule(i.Item) != null) ? 1u : BinaryPrimitives.ReadUInt32LittleEndian(i.State.AsSpan(6)))).Concat(plan.Updates.Select((InventoryStackUpdate u) => (Item: u.Before.Item, After: u.After, BinaryPrimitives.ReadUInt32LittleEndian(u.After.AsSpan(6)) - BinaryPrimitives.ReadUInt32LittleEndian(u.Before.State.AsSpan(6)))))

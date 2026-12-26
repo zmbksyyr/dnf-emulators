@@ -10,9 +10,10 @@ using DNF115CN.Protocol.Game;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class Cn115UpgradeTickets(SqliteInventoryStore store, PvfContentStore equipment, PvfContentStore stackables, Cn115Inventory inventory, Cn115BootstrapOptions options, Func<int, int>? random = null, PvfPortableAmplification? portable = null, TimeProvider? time = null, PvfPortableReinforcement? reinforcement = null, PvfPaidUpgrade? paid = null)
+public sealed partial class Cn115UpgradeTickets(SqliteInventoryStore store, PvfContentStore equipment, PvfContentStore stackables, Cn115Inventory inventory, Cn115BootstrapOptions options, Func<int, int>? random = null, PvfPortableAmplification? portable = null, TimeProvider? time = null, PvfPortableReinforcement? reinforcement = null, PvfPaidUpgrade? paid = null)
 {
-	private sealed record Protection(InventoryItemRecord Item, byte Floor, bool Super);
+	public Func<long, byte, byte, int>? GuildUpgradeBonusPercent { get; set; }
+	private sealed record Protection(InventoryItemRecord Item, byte Floor, bool Super, (bool Regular, long Expiry, short Slot) Priority);
 
 	private sealed record DestructionPlan(CashShopDelivery[] NewItems, EquipmentReplacement[] Updates, UpgradeTicketCn115.DestructionReward[] Rewards);
 
@@ -20,7 +21,8 @@ public sealed class Cn115UpgradeTickets(SqliteInventoryStore store, PvfContentSt
 	{
 		"[equipment reinforcement ticket]", "[equipment amplify reinforcement ticket]", "[check usable itemlevel]", "[reinforcement usable item list]", "[possible equipment part]", "[unused rarity]", "[action usable place]", "[trade limit]", "[trade only auction]", "[fatiguetime monthly delete]",
 		"[icon marks]", "[need material]", "[impossible contents]", "[item category]", "[purchase limit]", "[hide booster info]", "[name2]", "[open confirm ui path]", "[open confirm input message]", "[explain alpha]",
-		"[mileage item version]"
+		"[mileage item version]", "[usable period]", "[able expire by em]", "[usable expired item]", "[advanced enchant item by ticket window type]", "[trade limit max]", "[possible job and grow type]", "[mod attr available level]", "[used trade type]", "[maximum level]",
+		"[daily delete item]", "[possible events]", "[event id]", "[attr]"
 	};
 
 	public InventoryUseResult Use(CharacterRecord character, string key, byte[] identity)
@@ -31,31 +33,28 @@ public sealed class Cn115UpgradeTickets(SqliteInventoryStore store, PvfContentSt
 		{
 			return inventoryUseResult;
 		}
-		bool flag = r.Mode > 1;
-		if (!flag)
-		{
-			byte targetSpace = r.TargetSpace;
-			bool flag2 = ((targetSpace == 0 || targetSpace == 3) ? true : false);
-			flag = !flag2;
-		}
-		if (flag || r.SourceSpace != 0 || r.SourceSlot < 0 || r.TargetSlot < 0 || r.ProtectionSlot < -1)
+		bool sourceFromVault = r.SourceSpace is 2 or 12 or 49;
+		bool flag = r.Mode > 1 || r.TargetSpace is not (0 or 3) || (!sourceFromVault && r.SourceSpace != 0);
+		if (flag || r.SourceSlot < 0 || r.TargetSlot < 0 || r.ProtectionSlot < -1)
 		{
 			throw new InvalidDataException("Unsupported upgrade ticket positions or protection");
 		}
 		IReadOnlyList<InventoryItemRecord> readOnlyList = store.List(character.AccountId, character.Id);
-		InventoryItemRecord inventoryItemRecord = readOnlyList.SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(0, r.SourceSlot));
+		InventoryItemRecord? inventoryItemRecord = sourceFromVault
+			? FindVaultItem(character, r.SourceSpace, r.SourceSlot)
+			: readOnlyList.SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(0, r.SourceSlot));
 		InventoryItemRecord inventoryItemRecord2 = readOnlyList.SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(r.TargetSpace, r.TargetSlot)) ?? throw new InvalidDataException("Missing owned target");
 		if (inventoryItemRecord2.Item != r.TargetItem)
 		{
 			throw new InvalidDataException("Upgrade target identity mismatch");
 		}
-		inventory.TrainingRestrictions?.RequireAllowed(inventoryItemRecord2, (r.Mode == 1) ? "restrict amplify" : "restrict upgrade");
+		inventory.TrainingRestrictions?.RequireUpgradeAllowed(character, inventoryItemRecord2, r.Mode == 1);
 		int num = r.SourceSlot - 363;
-		uint num2 = inventoryItemRecord?.Item ?? ((num >= 0 && num < SqliteAccountMaterialStore.ItemIds.Count) ? SqliteAccountMaterialStore.ItemIds[num] : 0);
+		uint num2 = inventoryItemRecord?.Item ?? ((!sourceFromVault && num >= 0 && num < SqliteAccountMaterialStore.ItemIds.Count) ? SqliteAccountMaterialStore.ItemIds[num] : 0u);
 		PvfPaidUpgrade? pvfPaidUpgrade = paid;
 		if (pvfPaidUpgrade != null && pvfPaidUpgrade.IsMaterial(r.Mode, num2, r.Safe))
 		{
-			return UsePaid(character, key, identity, r, readOnlyList, inventoryItemRecord, num2, inventoryItemRecord2);
+			return UsePaid(character, key, identity, r, readOnlyList, inventoryItemRecord, num2, inventoryItemRecord2, sourceFromVault);
 		}
 		if (r.Safe)
 		{
@@ -65,9 +64,17 @@ public sealed class Cn115UpgradeTickets(SqliteInventoryStore store, PvfContentSt
 		{
 			throw new InvalidDataException("Missing owned ticket");
 		}
-		if (inventoryItemRecord2.Item != r.TargetItem || inventoryItemRecord.Instance == inventoryItemRecord2.Instance || inventoryItemRecord.State.Length != 212 || inventoryItemRecord2.State.Length != 212)
+		if (inventoryItemRecord2.Item != r.TargetItem
+			|| (!sourceFromVault && inventoryItemRecord.Instance == inventoryItemRecord2.Instance)
+			|| inventoryItemRecord.State.Length != 212
+			|| (sourceFromVault && (inventoryItemRecord.Sockets.Length != 0 || inventoryItemRecord.Auxiliary.Length != 0 || inventoryItemRecord.Fusion is { Length: > 0 } || BinaryPrimitives.ReadUInt32LittleEndian(inventoryItemRecord.State.AsSpan(2)) != inventoryItemRecord.Item))
+			|| inventoryItemRecord2.State.Length != 212
+			|| inventoryItemRecord2.State[13] != 0
+			|| inventoryItemRecord2.State[109] != 0
+			|| Cn110InventorySortLocks.Locked(inventoryItemRecord2.State)
+			|| Cn115ItemExpiration.IsExpired(inventoryItemRecord2.State, null, (time ?? TimeProvider.System).GetUtcNow(), options.LocalPermanentItems))
 		{
-			throw new InvalidDataException("Upgrade target identity mismatch");
+			throw new InvalidDataException("Upgrade target identity, lock, seal or expiration mismatch");
 		}
 		PvfContentRecord script = stackables.FindStackable(inventoryItemRecord.Item) ?? throw new InvalidDataException("Ticket PVF missing");
 		EquipmentEnhancementCn115.State state = EquipmentEnhancementCn115.Read(inventoryItemRecord2.State);
@@ -75,7 +82,7 @@ public sealed class Cn115UpgradeTickets(SqliteInventoryStore store, PvfContentSt
 		bool flag4 = PvfPortableReinforcement.Matches(script);
 		bool isPortable = flag3 | flag4;
 		PvfContentRecord pvfContentRecord = equipment.FindEquipment(inventoryItemRecord2.Item) ?? throw new InvalidDataException("Target is not equipment");
-		Protection protection = ((r.ProtectionSlot == -1) ? null : RequireProtection(character, readOnlyList, r, inventoryItemRecord, state.Reinforcement));
+		Protection protection = SelectProtection(character, readOnlyList, r, sourceFromVault ? inventoryItemRecord2 : inventoryItemRecord, state.Reinforcement, isPortable);
 		if ((object)protection != null && !isPortable)
 		{
 			throw new InvalidDataException("Fixed tickets do not use protection");
@@ -100,31 +107,39 @@ public sealed class Cn115UpgradeTickets(SqliteInventoryStore store, PvfContentSt
 		}
 		PvfConsumableRules.Rule rule = PvfConsumableRules.Read(script, inventory.ItemsNeverExpire);
 		uint num3 = BinaryPrimitives.ReadUInt32LittleEndian(inventoryItemRecord.State.AsSpan(6));
-		if (num3 == 0 || pvfUpgradeTicket.Mode != r.Mode || character.Level < rule.MinimumLevel || Cn115ItemExpiration.IsExpired(inventoryItemRecord.State, rule.ExpirationLocal, (time ?? TimeProvider.System).GetUtcNow(), options.LocalPermanentItems) || (rule.Jobs.Length != 0 && !rule.Jobs.Contains("[all]") && !rule.Jobs.Contains(inventory.JobToken(character))) || rule.UnhandledSections.Any((string s) => !SupportedSections.Contains(s) && (!isPortable || !PvfPortableAmplification.SupportsMetadata(script, s, inventory.ItemsNeverExpire))))
+		if (num3 == 0 || pvfUpgradeTicket.Mode != r.Mode || character.Level < rule.MinimumLevel || Cn115ItemExpiration.IsExpired(inventoryItemRecord.State, rule.ExpirationLocal, (time ?? TimeProvider.System).GetUtcNow(), options.LocalPermanentItems) || (rule.Jobs.Length != 0 && !rule.Jobs.Contains("[all]") && !rule.Jobs.Contains(inventory.JobToken(character))) || rule.UnhandledSections.Any((string s) => !SupportedSections.Contains(s) && !Cn110WeeklyEquipmentExpiry.Supports(script, s) && (!isPortable || !PvfPortableAmplification.SupportsMetadata(script, s, inventory.ItemsNeverExpire))))
 		{
 			throw new InvalidDataException("Ticket eligibility or additional rule not satisfied");
+		}
+		if (!MeetsCharacterRestrictions(script, character, out string? restrictionFailure))
+		{
+			throw new InvalidDataException(restrictionFailure ?? "Ticket eligibility or additional rule not satisfied");
 		}
 		JsonElement[] array = PvfUpgradeTicket.Values(script, "[action usable place]");
 		if (array.Length != 0 && !array.Any((JsonElement p) =>
 		{
-			string text = p.GetString();
+			if (p.ValueKind != JsonValueKind.String)
+			{
+				return false;
+			}
+			string? text = p.GetString();
 			return (text == "[village]" || text == "[seria room]") ? true : false;
 		}))
 		{
 			throw new InvalidDataException("Ticket cannot be used in town");
 		}
 		pvfUpgradeTicket.RequireTarget(script, pvfContentRecord);
-		if (flag3 && (PvfUpgradeTicket.Values(pvfContentRecord, "[rarity]").Single().GetInt32() < 2 || PvfUpgradeTicket.Values(pvfContentRecord, "[impossible contents]").Any((JsonElement v) => v.GetString() == "amplify upgrade")))
+		if (pvfUpgradeTicket.Mode == 1 && PvfUpgradeTicket.AllValues(pvfContentRecord, "[impossible contents]").Any((JsonElement v) => v.ValueKind == JsonValueKind.String && v.GetString() is "amplify upgrade" or "amplify" or "amplification"))
+		{
+			throw new InvalidDataException("Equipment does not allow amplification");
+		}
+		if (pvfUpgradeTicket.Mode == 0 && PvfUpgradeTicket.AllValues(pvfContentRecord, "[impossible contents]").Any((JsonElement v) => v.ValueKind == JsonValueKind.String && v.GetString() is "upgrade" or "reinforce"))
+		{
+			throw new InvalidDataException("Equipment does not allow reinforcement");
+		}
+		if (flag3 && PvfUpgradeTicket.Values(pvfContentRecord, "[rarity]").Single().GetInt32() < 2)
 		{
 			throw new InvalidDataException("Equipment does not allow portable amplification");
-		}
-		if (flag4 && PvfUpgradeTicket.Values(pvfContentRecord, "[impossible contents]").Any((JsonElement v) =>
-		{
-			string text = v.GetString();
-			return (text == "upgrade" || text == "reinforce") ? true : false;
-		}))
-		{
-			throw new InvalidDataException("Equipment does not allow portable reinforcement");
 		}
 		if (pvfUpgradeTicket.Mode == 0)
 		{
@@ -144,14 +159,18 @@ public sealed class Cn115UpgradeTickets(SqliteInventoryStore store, PvfContentSt
 		{
 			throw new InvalidDataException("Ticket would not increase the target level");
 		}
-		DestructionPlan destructionPlan = (((object)step != null && step.Penalty == 3 && (object)protection == null) ? PlanDestruction(readOnlyList, inventoryItemRecord2, new _003C_003Ez__ReadOnlySingleElementList<EquipmentMaterialConsumption>(new EquipmentMaterialConsumption(inventoryItemRecord, 1u)), r.Mode, state.Reinforcement, pvfContentRecord) : null);
-		int num4 = (isPortable ? 100000 : 100);
+		var potion = isPortable ? Cn110UpgradePotions.Snapshot(store, stackables, character, r.Mode,
+            (time ?? TimeProvider.System).GetUtcNow().ToUnixTimeMilliseconds(), inventory.ItemsNeverExpire, script) : null;
+        int num4 = (isPortable ? 100000 : 100);
 		int num5 = (random ?? new Func<int, int>(RandomNumberGenerator.GetInt32))(num4);
 		if (num5 < 0 || num5 >= num4)
 		{
 			throw new InvalidDataException("Invalid upgrade roll");
 		}
-		bool flag5 = num5 < (((object)step == null) ? pvfUpgradeTicket.Percent : (num4 - step.FailureWeight));
+		int guildBoostPortable = (isPortable && (object)step != null)
+			? ((GuildUpgradeBonusPercent ?? inventory.GuildUpgradeBonusPercent)?.Invoke(character.Id, r.Mode, state.Reinforcement) ?? 0) * 1000
+			: 0;
+		bool flag5 = num5 < (((object)step == null) ? pvfUpgradeTicket.Percent : Math.Min(num4, Cn110UpgradePotions.Threshold(num4 - step.FailureWeight, potion) + guildBoostPortable));
 		byte b = (((object)step != null && step.Penalty == 2) ? ((byte)Math.Max(0, state.Reinforcement - step.Decrease)) : state.Reinforcement);
 		bool flag6 = !flag5 && (object)protection != null && (((object)step != null && step.Penalty == 3) || (protection.Super && b < protection.Floor));
 		if (flag6)
@@ -159,12 +178,18 @@ public sealed class Cn115UpgradeTickets(SqliteInventoryStore store, PvfContentSt
 			b = protection.Floor;
 		}
 		bool flag7 = !flag5 && (object)step != null && step.Penalty == 3 && !flag6;
+		DestructionPlan? destructionPlan = flag7 ? PlanDestruction(readOnlyList, inventoryItemRecord2, sourceFromVault ? Array.Empty<EquipmentMaterialConsumption>() : new EquipmentMaterialConsumption[1] { new EquipmentMaterialConsumption(inventoryItemRecord, 1u) }, r.Mode, state.Reinforcement, pvfContentRecord) : null;
 		EquipmentEnhancementCn115.State state2 = state with
 		{
 			Reinforcement = (flag5 ? pvfUpgradeTicket.Level : b)
 		};
+		byte[] nextState = EquipmentEnhancementCn115.Apply(inventoryItemRecord2.State, state2);
+		if (state2.Reinforcement != state.Reinforcement)
+		{
+			nextState.AsSpan(175, 10).Clear();
+		}
 		uint num6 = checked((uint)store.Gold(character.AccountId, character.Id));
-		byte[] response = UpgradeTicketCn115.Success(r, num3 - 1, state.Reinforcement, state2.Reinforcement, flag5, num6, isPortable ? ResultExtension(inventoryItemRecord2.State) : Convert.FromHexString(options.UpgradeTicketStateExtension), Convert.FromHexString(options.UpgradeTicketResultTrailer), (!isPortable) ? ((byte)1) : ((byte)0), (byte)(flag6 ? 2 : ((byte)(step?.Penalty ?? 1))), (short)(flag6 ? protection.Item.Address.Slot : (-1)), flag7 ? destructionPlan.Rewards : null);
+		byte[] response = UpgradeTicketCn115.Success(r, num3 - 1, state.Reinforcement, state2.Reinforcement, flag5, num6, ResultExtension(nextState), Convert.FromHexString(options.UpgradeTicketResultTrailer), (!isPortable) ? ((byte)1) : ((byte)0), (byte)(flag6 ? 2 : ((byte)(step?.Penalty ?? 1))), (short)(flag6 ? protection.Item.Address.Slot : (-1)), flag7 ? destructionPlan.Rewards : null);
 		long num7 = (time ?? TimeProvider.System).GetUtcNow().ToUnixTimeMilliseconds();
 		object obj;
 		if (!isPortable || rule.CooldownMilliseconds <= 0)
@@ -187,18 +212,23 @@ public sealed class Cn115UpgradeTickets(SqliteInventoryStore store, PvfContentSt
 			obj = new InventoryUseCooldown(key2, num7, checked(num7 + rule.CooldownMilliseconds));
 		}
 		InventoryUseCooldown inventoryUseCooldown = (InventoryUseCooldown)obj;
-		EquipmentMaterialConsumption[] materials = ((!flag6) ? new EquipmentMaterialConsumption[1]
-		{
-			new EquipmentMaterialConsumption(inventoryItemRecord, 1u)
-		} : new EquipmentMaterialConsumption[2]
-		{
-			new EquipmentMaterialConsumption(inventoryItemRecord, 1u),
-			new EquipmentMaterialConsumption(protection.Item, 1u)
-		});
+		IReadOnlyList<EquipmentMaterialConsumption>? vaultMaterials = sourceFromVault
+			? new EquipmentMaterialConsumption[1] { new EquipmentMaterialConsumption(inventoryItemRecord, 1u) }
+			: null;
+		EquipmentMaterialConsumption[] materials = sourceFromVault
+			? (flag6 ? new EquipmentMaterialConsumption[1] { new EquipmentMaterialConsumption(protection.Item, 1u) } : Array.Empty<EquipmentMaterialConsumption>())
+			: ((!flag6) ? new EquipmentMaterialConsumption[1]
+			{
+				new EquipmentMaterialConsumption(inventoryItemRecord, 1u)
+			} : new EquipmentMaterialConsumption[2]
+			{
+				new EquipmentMaterialConsumption(inventoryItemRecord, 1u),
+				new EquipmentMaterialConsumption(protection.Item, 1u)
+			});
 		SqliteInventoryStore sqliteInventoryStore = store;
 		long accountId = character.AccountId;
 		long id = character.Id;
-		byte[] replacement = (flag7 ? null : EquipmentEnhancementCn115.Apply(inventoryItemRecord2.State, state2));
+		byte[] replacement = (flag7 ? null : nextState);
 		EquipmentSharedConsumption[] shared = Array.Empty<EquipmentSharedConsumption>();
 		InventoryUseCooldown cooldown = inventoryUseCooldown;
 		IReadOnlyList<CashShopDelivery> deliveries = (flag7 ? destructionPlan.NewItems : null);
@@ -214,14 +244,20 @@ public sealed class Cn115UpgradeTickets(SqliteInventoryStore store, PvfContentSt
 			num8 = 0;
 		}
 		flag = (byte)num8 != 0;
-		return sqliteInventoryStore.EnhanceOnce(accountId, id, key, identity, inventoryItemRecord2, replacement, materials, num6, 0u, shared, response, null, cooldown, deliveries, replacements, null, null, null, null, null, null, null, flag) ?? throw new InvalidDataException("Ticket or target changed before commit");
+		return sqliteInventoryStore.EnhanceOnce(accountId, id, key, identity, inventoryItemRecord2, replacement, materials, num6, 0u, shared, response, null, cooldown, deliveries, replacements, flag7 ? inventory.Armory.DestructionCredit(character, pvfContentRecord) : null, null, null, null, null, null, null, flag, vaultMaterials: vaultMaterials, vaultInitialCapacity: options.SelectionStorageCapacity, potionCheck: potion) ?? throw new InvalidDataException("Ticket or target changed before commit");
 	}
 
-	private InventoryUseResult UsePaid(CharacterRecord character, string key, byte[] identity, UpgradeTicketCn115.Request r, IReadOnlyList<InventoryItemRecord> items, InventoryItemRecord? source, uint material, InventoryItemRecord target)
+	private InventoryUseResult UsePaid(CharacterRecord character, string key, byte[] identity, UpgradeTicketCn115.Request r, IReadOnlyList<InventoryItemRecord> items, InventoryItemRecord? source, uint material, InventoryItemRecord target, bool sourceFromVault)
 	{
-		if (target.Item != r.TargetItem || target.State.Length != 212 || source?.Instance == target.Instance)
+		if (target.Item != r.TargetItem
+			|| target.State.Length != 212
+			|| (!sourceFromVault && source?.Instance == target.Instance)
+			|| target.State[13] != 0
+			|| target.State[109] != 0
+			|| Cn110InventorySortLocks.Locked(target.State)
+			|| Cn115ItemExpiration.IsExpired(target.State, null, (time ?? TimeProvider.System).GetUtcNow(), options.LocalPermanentItems))
 		{
-			throw new InvalidDataException("Paid-upgrade target identity mismatch");
+			throw new InvalidDataException("Paid-upgrade target identity, lock, seal or expiration mismatch");
 		}
 		EquipmentEnhancementCn115.State state = EquipmentEnhancementCn115.Read(target.State);
 		byte amplifyType;
@@ -244,7 +280,7 @@ public sealed class Cn115UpgradeTickets(SqliteInventoryStore store, PvfContentSt
 		{
 			throw new InvalidDataException("Safe upgrade does not consume protection");
 		}
-		Protection protection = ((r.ProtectionSlot == -1) ? null : RequireProtection(character, items, r, source ?? target, state.Reinforcement));
+		Protection protection = SelectProtection(character, items, r, sourceFromVault ? target : (source ?? target), state.Reinforcement, !r.Safe);
 		PvfContentRecord pvfContentRecord = equipment.FindEquipment(target.Item) ?? throw new InvalidDataException("Equipment PVF missing");
 		amplifyType = state.Reinforcement;
 		int num = ((amplifyType >= 4 && amplifyType <= 13) ? (175 + state.Reinforcement - 4) : (-1));
@@ -259,9 +295,10 @@ public sealed class Cn115UpgradeTickets(SqliteInventoryStore store, PvfContentSt
 			throw new InvalidDataException("Insufficient upgrade gold");
 		}
 		List<EquipmentMaterialConsumption> list = new List<EquipmentMaterialConsumption>();
+		IReadOnlyList<EquipmentMaterialConsumption>? vaultMaterials = null;
 		EquipmentSharedConsumption[] array = Array.Empty<EquipmentSharedConsumption>();
 		uint remaining;
-		if (SqliteAccountMaterialStore.Contains(material))
+		if (!sourceFromVault && SqliteAccountMaterialStore.Contains(material))
 		{
 			if ((object)source != null)
 			{
@@ -281,7 +318,7 @@ public sealed class Cn115UpgradeTickets(SqliteInventoryStore store, PvfContentSt
 		else
 		{
 			PvfStackableInventoryRules.Rule rule = PvfStackableInventoryRules.Read(stackables.FindStackable(material) ?? throw new InvalidDataException("Material PVF missing"));
-			if ((object)source == null || source.State.Length != 212 || source.Sockets.Length != 0 || source.Auxiliary.Length != 0 || BinaryPrimitives.ReadUInt32LittleEndian(source.State.AsSpan(2)) != material || !Cn115MaterialInventory.CanConsume(source, rule) || Cn115ItemExpiration.IsExpired(source.State, rule.ExpirationLocal, (time ?? TimeProvider.System).GetUtcNow(), options.LocalPermanentItems))
+			if ((object)source == null || source.State.Length != 212 || source.Sockets.Length != 0 || source.Auxiliary.Length != 0 || source.Fusion is { Length: > 0 } || BinaryPrimitives.ReadUInt32LittleEndian(source.State.AsSpan(2)) != material || !Cn115MaterialInventory.CanConsume(source, rule) || Cn115ItemExpiration.IsExpired(source.State, rule.ExpirationLocal, (time ?? TimeProvider.System).GetUtcNow(), options.LocalPermanentItems))
 			{
 				throw new InvalidDataException("Invalid owned upgrade material");
 			}
@@ -291,15 +328,26 @@ public sealed class Cn115UpgradeTickets(SqliteInventoryStore store, PvfContentSt
 				throw new InvalidDataException("Insufficient upgrade material");
 			}
 			remaining = num3 - quote.Count;
-			list.Add(new EquipmentMaterialConsumption(source, quote.Count));
+			if (sourceFromVault)
+			{
+				vaultMaterials = new EquipmentMaterialConsumption[1] { new EquipmentMaterialConsumption(source, quote.Count) };
+			}
+			else
+			{
+				list.Add(new EquipmentMaterialConsumption(source, quote.Count));
+			}
 		}
-		DestructionPlan destructionPlan = ((quote.Outcome.Penalty == 3 && (object)protection == null) ? PlanDestruction(items, target, list, r.Mode, state.Reinforcement, pvfContentRecord) : null);
-		int num4 = (random ?? new Func<int, int>(RandomNumberGenerator.GetInt32))(100000);
+		var potion = r.Safe ? null : Cn110UpgradePotions.Snapshot(store, stackables, character, r.Mode,
+            (time ?? TimeProvider.System).GetUtcNow().ToUnixTimeMilliseconds(), inventory.ItemsNeverExpire);
+        int num4 = (random ?? new Func<int, int>(RandomNumberGenerator.GetInt32))(100000);
 		if ((num4 < 0 || num4 >= 100000) ? true : false)
 		{
 			throw new InvalidDataException("Invalid paid-upgrade roll");
 		}
-		bool flag3 = num4 < 100000 - quote.Outcome.FailureWeight;
+		int guildBoostPaid = r.Safe
+			? 0
+			: ((GuildUpgradeBonusPercent ?? inventory.GuildUpgradeBonusPercent)?.Invoke(character.Id, r.Mode, state.Reinforcement) ?? 0) * 1000;
+		bool flag3 = num4 < Math.Min(100000, Cn110UpgradePotions.Threshold(100000 - quote.Outcome.FailureWeight, potion) + guildBoostPaid);
 		byte b = ((quote.Outcome.Penalty == 2) ? ((byte)Math.Max(0, state.Reinforcement - quote.Outcome.Decrease)) : state.Reinforcement);
 		bool flag4 = !flag3 && (object)protection != null && (quote.Outcome.Penalty == 3 || (protection.Super && b < protection.Floor));
 		if (flag4)
@@ -308,6 +356,7 @@ public sealed class Cn115UpgradeTickets(SqliteInventoryStore store, PvfContentSt
 			list.Add(new EquipmentMaterialConsumption(protection.Item, 1u));
 		}
 		bool flag5 = !flag3 && quote.Outcome.Penalty == 3 && !flag4;
+		DestructionPlan? destructionPlan = flag5 ? PlanDestruction(items, target, list, r.Mode, state.Reinforcement, pvfContentRecord) : null;
 		EquipmentEnhancementCn115.State state2 = state with
 		{
 			Reinforcement = (flag3 ? checked((byte)(state.Reinforcement + 1)) : b)
@@ -316,6 +365,10 @@ public sealed class Cn115UpgradeTickets(SqliteInventoryStore store, PvfContentSt
 		if (r.Safe && num >= 0)
 		{
 			array2[num] = (byte)((!flag3) ? ((byte)Math.Min(255, array2[num] + quote.FailureIncrement)) : 0);
+		}
+		else if (!r.Safe && state2.Reinforcement != state.Reinforcement)
+		{
+			array2.AsSpan(175, 10).Clear();
 		}
 		byte[] array3 = ResultExtension(array2);
 		byte[] response = UpgradeTicketCn115.Success(r, remaining, state.Reinforcement, state2.Reinforcement, flag3, 0u, array3, Convert.FromHexString(options.UpgradeTicketResultTrailer), 0, (byte)(flag4 ? 2 : ((byte)quote.Outcome.Penalty)), (short)(flag4 ? protection.Item.Address.Slot : (-1)), flag5 ? destructionPlan.Rewards : null);
@@ -338,7 +391,7 @@ public sealed class Cn115UpgradeTickets(SqliteInventoryStore store, PvfContentSt
 			num5 = 0;
 		}
 		flag = (byte)num5 != 0;
-		return sqliteInventoryStore.EnhanceOnce(accountId, id, key, identity, target, replacement, list, num2, gold, shared, response, null, null, deliveries, replacements, null, null, null, null, null, null, null, flag) ?? throw new InvalidDataException("Paid-upgrade state changed before commit");
+		return sqliteInventoryStore.EnhanceOnce(accountId, id, key, identity, target, replacement, list, num2, gold, shared, response, null, null, deliveries, replacements, flag5 ? inventory.Armory.DestructionCredit(character, pvfContentRecord) : null, null, null, null, null, null, null, flag, vaultMaterials: vaultMaterials, vaultInitialCapacity: options.SelectionStorageCapacity, potionCheck: potion) ?? throw new InvalidDataException("Paid-upgrade state changed before commit");
 	}
 
 	private static byte[] ResultExtension(byte[] state)
@@ -419,24 +472,90 @@ public sealed class Cn115UpgradeTickets(SqliteInventoryStore store, PvfContentSt
 		return new DestructionPlan(array2, plan.Updates.Select((InventoryStackUpdate u) => new EquipmentReplacement(u.Before, u.After)).ToArray(), array3);
 	}
 
-	private Protection RequireProtection(CharacterRecord character, IReadOnlyList<InventoryItemRecord> items, UpgradeTicketCn115.Request request, InventoryItemRecord source, byte level)
+	private Protection? ReadProtection(CharacterRecord character, InventoryItemRecord inventoryItemRecord, UpgradeTicketCn115.Request request, InventoryItemRecord source, byte level)
 	{
-		InventoryItemRecord inventoryItemRecord = items.SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(0, request.ProtectionSlot)) ?? throw new InvalidDataException("Missing selected protection ticket");
-		PvfContentRecord script = stackables.FindStackable(inventoryItemRecord.Item) ?? throw new InvalidDataException("Missing protection PVF");
-		JsonElement[] array = PvfUpgradeTicket.Values(script, "[action type]");
+		var script = stackables.FindStackable(inventoryItemRecord.Item);
+        if (script == null || !script.Sections.TryGetProperty("[action type]", out var rows) ||
+            rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() != 1 ||
+            rows[0].ValueKind != JsonValueKind.Array || rows[0].GetArrayLength() is < 1 or > 2 ||
+            rows[0][0].ValueKind != JsonValueKind.String) return null;
+        JsonElement[] array = rows[0].EnumerateArray().ToArray();
 		string text = ((request.Mode == 0) ? "[protect equipment]" : "[amplify protect equipment]");
 		string text2 = ((request.Mode == 0) ? "[new protect equipment]" : "[new amplify protect equipment]");
 		bool flag = array.Length == 2 && array[0].GetString() == text2;
 		if ((array.Length != 1 || !(array[0].GetString() == text)) && !flag)
 		{
-			throw new InvalidDataException("Protection type does not match upgrade");
+			return null; // Different protection type.
 		}
-		byte b = (byte)(flag ? array[1].GetByte() : 0);
+		byte b = 0;
+        if (flag && (array[1].ValueKind != JsonValueKind.Number || !array[1].TryGetByte(out b))) return null;
 		PvfConsumableRules.Rule rule = PvfConsumableRules.Read(script, inventory.ItemsNeverExpire);
-		if (inventoryItemRecord.Instance == source.Instance || inventoryItemRecord.State.Length != 212 || BinaryPrimitives.ReadUInt32LittleEndian(inventoryItemRecord.State.AsSpan(2)) != inventoryItemRecord.Item || BinaryPrimitives.ReadUInt32LittleEndian(inventoryItemRecord.State.AsSpan(6)) == 0 || inventoryItemRecord.Sockets.Length != 0 || inventoryItemRecord.Auxiliary.Length != 0 || !Cn115MaterialInventory.CanConsume(inventoryItemRecord, PvfStackableInventoryRules.Read(script)) || level <= b || b > 31 || character.Level < rule.MinimumLevel || Cn115ItemExpiration.IsExpired(inventoryItemRecord.State, rule.ExpirationLocal, (time ?? TimeProvider.System).GetUtcNow(), options.LocalPermanentItems) || (rule.Jobs.Length != 0 && !rule.Jobs.Contains("[all]") && !rule.Jobs.Contains(inventory.JobToken(character))) || rule.UnhandledSections.Any((string s) => !SupportedSections.Contains(s) && !PvfPortableAmplification.SupportsMetadata(script, s, inventory.ItemsNeverExpire)))
+		if ((source.Address.Space == 0 && inventoryItemRecord.Instance == source.Instance) || inventoryItemRecord.State.Length != 212 || BinaryPrimitives.ReadUInt32LittleEndian(inventoryItemRecord.State.AsSpan(2)) != inventoryItemRecord.Item || BinaryPrimitives.ReadUInt32LittleEndian(inventoryItemRecord.State.AsSpan(6)) == 0 || inventoryItemRecord.Sockets.Length != 0 || inventoryItemRecord.Auxiliary.Length != 0 || !Cn115MaterialInventory.CanConsume(inventoryItemRecord, PvfStackableInventoryRules.Read(script)) || level <= b || b > 31 || character.Level < rule.MinimumLevel || Cn115ItemExpiration.IsExpired(inventoryItemRecord.State, rule.ExpirationLocal, (time ?? TimeProvider.System).GetUtcNow(), options.LocalPermanentItems) || (rule.Jobs.Length != 0 && !rule.Jobs.Contains("[all]") && !rule.Jobs.Contains(inventory.JobToken(character))) || rule.UnhandledSections.Any((string s) => !SupportedSections.Contains(s) && !Cn110WeeklyEquipmentExpiry.Supports(script, s) && !PvfPortableAmplification.SupportsMetadata(script, s, inventory.ItemsNeverExpire)) || !MeetsCharacterRestrictions(script, character, out _))
 		{
-			throw new InvalidDataException("Protection ticket is not usable");
+			return null; // Ineligible protection instance.
 		}
-		return new Protection(inventoryItemRecord, b, flag);
+		return new Protection(inventoryItemRecord, b, flag, ProtectionPriority(flag, inventoryItemRecord.Address.Slot,
+            inventoryItemRecord.State, rule.ExpirationLocal, options.LocalPermanentItems));
+	}
+
+	private InventoryItemRecord? FindVaultItem(CharacterRecord character, byte space, short slot)
+	{
+		StorageSnapshot? snapshot = inventory.EquipmentVault?.Storage?.Read(character.AccountId, character.Id);
+		if (snapshot == null)
+		{
+			return null;
+		}
+		int capacity = space switch
+		{
+			2 => snapshot.FirstCapacity,
+			49 => snapshot.SecondCapacity,
+			12 => snapshot.AccountCapacity,
+			_ => 0
+		};
+		if (slot < 0 || slot >= capacity)
+		{
+			return null;
+		}
+		return snapshot.Items.SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(space, slot));
+	}
+
+	private bool MeetsCharacterRestrictions(PvfContentRecord script, CharacterRecord character, out string? failureReason)
+	{
+		if (script.Sections.TryGetProperty("[maximum level]", out _))
+		{
+			JsonElement[] maxLevelValues = PvfUpgradeTicket.Values(script, "[maximum level]");
+			if (maxLevelValues.Length != 0)
+			{
+				if (maxLevelValues.Length != 1 || maxLevelValues[0].ValueKind != JsonValueKind.Number || !maxLevelValues[0].TryGetInt32(out int maxLevel) || maxLevel < 0)
+				{
+					failureReason = "Invalid ticket maximum level rule";
+					return false;
+				}
+				if (maxLevel > 0 && character.Level > maxLevel)
+				{
+					failureReason = "Character level exceeds ticket maximum level";
+					return false;
+				}
+			}
+		}
+		if (script.Sections.TryGetProperty("[possible job and grow type]", out _))
+		{
+			JsonElement[] allowedJobs = PvfUpgradeTicket.Values(script, "[possible job and grow type]");
+			if (allowedJobs.Length != 0)
+			{
+				if (allowedJobs.Length % 2 != 0)
+				{
+					failureReason = "Invalid ticket profession restriction";
+					return false;
+				}
+				if (!PvfEnchantmentRules.MatchesJobAndGrow(allowedJobs, character, inventory.JobToken(character)))
+				{
+					failureReason = "Ticket profession restriction";
+					return false;
+				}
+			}
+		}
+		failureReason = null;
+		return true;
 	}
 }

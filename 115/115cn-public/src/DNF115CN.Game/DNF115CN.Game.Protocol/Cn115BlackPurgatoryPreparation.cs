@@ -16,7 +16,7 @@ using DNF115CN.Protocol.Game;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, BlackPurgatoryRunStore runs, SqliteSpecialDungeonStore counters, PvfBlackPurgatoryCatalog catalog, Func<int, int, PvfLegacyRaidScene> template, SqliteCharacterStore characters, SqliteInventoryStore storage, Cn115Inventory inventory, Cn115Fatigue fatigue, Func<DateTimeOffset, BlackPurgatoryRunStore.Period> period, IProtocolLog log) : IAsyncDisposable
+public sealed partial class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, BlackPurgatoryRunStore runs, SqliteSpecialDungeonStore counters, PvfBlackPurgatoryCatalog catalog, Func<int, int, PvfLegacyRaidScene> template, SqliteCharacterStore characters, SqliteInventoryStore storage, Cn115Inventory inventory, Cn115Fatigue fatigue, Func<DateTimeOffset, BlackPurgatoryRunStore.Period> period, IProtocolLog log) : IAsyncDisposable
 {
 	private sealed record PendingAction(GameConnectionState Connection, long Character, long Attempt, int Room, int Rescues, ushort Opcode, int Used, byte[] Response);
 
@@ -55,7 +55,7 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 
 	private readonly HashSet<(string Run, long Connection)> admissionViews = new HashSet<(string, long)>();
 
-	private readonly HashSet<(string Run, long Character)> returned = new HashSet<(string, long)>();
+	private readonly HashSet<(string Run, long Connection, long Character)> returned = new HashSet<(string, long, long)>();
 
 	private readonly Dictionary<(long Connection, long Character), byte[]> entranceViews = new Dictionary<(long, long), byte[]>();
 
@@ -65,31 +65,29 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 
 	private readonly HashSet<(string Run, long Connection)> pendingQuests = new HashSet<(string, long)>();
 
-	public TimeProvider Clock { get; init; } = TimeProvider.System;
+	public TimeProvider Clock { get; set; } = TimeProvider.System;
 
-	public SemaphoreSlim? OperationGate { get; init; }
+	public SemaphoreSlim? OperationGate { get; set; }
 
-	public Func<Cn115PartyDirectory.Snapshot, CancellationToken, Task>? PublishParty { get; init; }
+	public Func<Cn115PartyDirectory.Snapshot, CancellationToken, Task>? PublishParty { get; set; }
 
-	public Func<SpecialDungeonOwner, int, bool>? RewardCondition { get; init; }
+	public Func<SpecialDungeonOwner, int, bool>? RewardCondition { get; set; }
 
-	public ushort StartFailureCode { get; init; }
+	public ushort StartFailureCode { get; set; }
 
-	public uint NativeStateValue { get; init; }
+	public uint NativeStateValue { get; set; }
 
-	public Cn115BlackPurgatoryChannel? Channel { get; init; }
+	public Cn115BlackPurgatoryChannel? Channel { get; set; }
 
 	public Cn115BlackPurgatoryAwards? Awards { get; private set; }
 
-	public Func<QuestAdventureProfile, byte[], byte[][]>? RollGround { get; init; }
+	public Func<QuestAdventureProfile, byte[], byte[][]>? RollGround { get; set; }
 
-	public Random GroundRandom { get; init; } = Random.Shared;
+	public Random GroundRandom { get; set; } = Random.Shared;
 
 	public async Task<bool> HandleActionAsync(GameConnectionState c, ushort opcode, ReadOnlyMemory<byte> frame, CancellationToken ct)
 	{
-		ushort num = opcode;
-		bool flag = (uint)(num - 1853) <= 1u;
-		if (!flag || !Owns(c))
+		if ((uint)(opcode - 1853) > 1u || !Owns(c))
 		{
 			return false;
 		}
@@ -135,7 +133,7 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 							await RetryActions(run, ct);
 							await PublishState(run, ct);
 						}
-						catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? true : false)
+						catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? 1 : 0) != 0)
 						{
 							log.Write(ProtocolLogLevel.Warn, "BLACK-PURGATORY", $"C{opcode} rejected: {ex.Message}", c.ConnectionId);
 						}
@@ -179,6 +177,10 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 				{
 					log.Write(ProtocolLogLevel.Warn, "BLACK-PURGATORY", "Committed action retained: " + ex.Message, c.ConnectionId);
 				}
+				catch (OperationCanceledException ex2) when (Cn110PendingActionRecoveryR80.IsDisconnectedRecipient(ex2, c, ct))
+				{
+					log.Write(ProtocolLogLevel.Warn, "BLACK-PURGATORY", "Committed action retained: " + ex2.Message, c.ConnectionId);
+				}
 			}
 		}
 	}
@@ -209,6 +211,7 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 					case 70:
 					case 71:
 					case 72:
+					case 1426:
 					case 1646:
 						flag = true;
 						break;
@@ -241,7 +244,7 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 								{
 									return true;
 								}
-								goto IL_0341;
+								goto IL_15b3;
 							}
 							Cn115DungeonEntry? cn115DungeonEntry = Cn115DungeonEntry.Parse(array);
 							if (cn115DungeonEntry.HasValue)
@@ -249,7 +252,7 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 								Cn115DungeonEntry valueOrDefault = cn115DungeonEntry.GetValueOrDefault();
 								if (valueOrDefault.Quest == 0 && valueOrDefault.Dungeon == run.Mode.Dungeon && valueOrDefault.Difficulty == run.Mode.Difficulty)
 								{
-									goto IL_0341;
+									goto IL_15b3;
 								}
 							}
 							return true;
@@ -259,9 +262,7 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 							flag = frame.Length != 21 || Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false)[0] != 1;
 							if (!flag)
 							{
-								BlackPurgatoryRun.RunState state = run.State;
-								bool flag2 = (uint)(state - 4) <= 1u;
-								flag = !flag2;
+								flag = (uint)(run.State - 4) > 1u;
 							}
 							if (!flag)
 							{
@@ -269,7 +270,7 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 								if (questAdventure != null)
 								{
 									BlackPurgatoryBattle blackPurgatory = questAdventure.BlackPurgatory;
-									if (blackPurgatory != null && questAdventure.Loaded && !(blackPurgatory.RunId != id) && blackPurgatory.Attempt == run.Attempt)
+									if (blackPurgatory != null && questAdventure.Loaded && !(blackPurgatory.RunId != id) && blackPurgatory.Members.Any((BlackPurgatoryBattle.Participant p) => p.Connection == c && p.State == questAdventure && p.Delivery.ClearSentAt.HasValue) && blackPurgatory.Attempt == run.Attempt)
 									{
 										string text = $"movie:{run.Attempt}:{owner.Character}";
 										runs.Execute(owner, id, text, Encoding.UTF8.GetBytes(text), now, (BlackPurgatoryRun next) =>
@@ -288,19 +289,18 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 							return true;
 						}
 						num = opcode;
-						if ((num == 46 || (uint)(num - 69) <= 3u) ? true : false)
+						bool flag2 = opcode == 42 && frame.Length == 13 && run.State == BlackPurgatoryRun.RunState.Result;
+						if (flag2 || num == 46 || (uint)(num - 69) <= 3u || num == 1426)
 						{
 							flag = opcode == 72 && frame.Length == 29;
 							if (flag)
 							{
-								BlackPurgatoryRun.RunState state = run.State;
-								bool flag2 = (uint)(state - 2) <= 1u;
-								flag = flag2;
+								flag = (uint)(run.State - 2) <= 1u;
 							}
 							if (flag)
 							{
 								byte[] array2 = Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false);
-								if (array2[0] == 1 && array2[1] == 2 && array2[2] == 1)
+								if (array2[0] == 1 && array2[1] == 2 && array2[2] <= 1)
 								{
 									await Retreat(c, party, run, opcode, ct);
 								}
@@ -314,17 +314,19 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 							{
 							case 46:
 								return true;
+							case 42:
 							case 72:
 							{
-								if (frame.Length != 29)
+								if (!flag2 && frame.Length != 29)
 								{
 									return true;
 								}
-								byte[] array3 = Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false);
-								if (array3[0] != 1 || array3[1] != 2 || array3[2] != 1)
+								byte[] array3 = (flag2 ? Array.Empty<byte>() : Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false));
+								if (!flag2 && (array3[0] != 1 || array3[1] != 2 || array3[2] > 1))
 								{
 									return true;
 								}
+								Cn115PartyDirectory.Member[] fanout = ((!flag2 && party.Leader == owner.Character) ? party.Members.Where((Cn115PartyDirectory.Member m) => m.Character != owner.Character && m.Connection != null && !m.Connection.Disconnected.IsCancellationRequested && m.Connection.Session.AccountId == m.Account && m.Connection.Session.SelectedCharacterId == m.Character && resultViews.Contains((id, m.Connection.ConnectionId)) && !run.Acknowledgements.Contains(m.Character)).ToArray() : Array.Empty<Cn115PartyDirectory.Member>());
 								string text2 = $"ack:{owner.Character}";
 								if ((object)runs.Execute(owner, id, text2, Encoding.UTF8.GetBytes(text2), now, (BlackPurgatoryRun next) =>
 								{
@@ -332,19 +334,58 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 									{
 										throw new InvalidDataException("BlackPurgatory result owner changed");
 									}
+									Cn115PartyDirectory.Member[] array5 = fanout;
+									foreach (Cn115PartyDirectory.Member member2 in array5)
+									{
+										if (next.State == BlackPurgatoryRun.RunState.Result && !next.Acknowledgements.Contains(member2.Character))
+										{
+											next.Acknowledge(member2.Character, member2.Connection.ConnectionId, now);
+										}
+									}
 									return new BlackPurgatoryRunStore.Transition(new byte[1] { 1 }, Array.Empty<SpecialDungeonEconomy>());
 								}) == null)
 								{
 									return true;
 								}
-								await adventure.AcknowledgeLegionResult(c, array3[0], array3[1], ct);
+								if (flag2)
+								{
+									BlackPurgatoryBattle blackPurgatoryBattle = c.QuestAdventure?.BlackPurgatory;
+									if (blackPurgatoryBattle != null && adventure != null)
+									{
+										BlackPurgatoryBattle.Participant participant = blackPurgatoryBattle.Members.SingleOrDefault((BlackPurgatoryBattle.Participant m) => m.Connection == c && m.State == c.QuestAdventure);
+										if ((object)participant != null)
+										{
+											try
+											{
+												participant.Delivery.ReturnAckSent = true;
+												await adventure.ReturnBlackPurgatoryAsync(participant, acknowledge: true, ct);
+												if (c.QuestAdventure == null)
+												{
+													returned.Add((id, c.ConnectionId, owner.Character));
+												}
+											}
+											catch (IOException ex)
+											{
+												log.Write(ProtocolLogLevel.Warn, "BLACK-PURGATORY", "Committed return ACK retained: " + ex.Message, c.ConnectionId);
+											}
+											catch (OperationCanceledException ex2) when (Cn110CommittedReturnAckR82.IsDisconnectedRecipient(ex2, c, ct))
+											{
+												log.Write(ProtocolLogLevel.Warn, "BLACK-PURGATORY", "Committed return ACK retained: " + ex2.Message, c.ConnectionId);
+											}
+										}
+									}
+								}
 								await AdvanceAsync(party, ct);
 								return true;
 							}
 							default:
 								num = opcode;
 								flag = (uint)(num - 69) <= 1u;
-								if ((flag && frame.Length == 13) || (opcode == 71 && frame.Length == 21 && ((ReadOnlySpan<byte>)Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false).AsSpan()).IndexOfAnyExcept((byte)0) < 0))
+								if (opcode == 1426 && frame.Length == 13)
+								{
+									await adventure.AcknowledgeSeonCardAsync(c, 71, ct);
+								}
+								else if ((flag && frame.Length == 13) || (opcode == 71 && frame.Length == 21 && ((ReadOnlySpan<byte>)Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false).AsSpan()).IndexOfAnyExcept((byte)0) < 0))
 								{
 									await adventure.AcknowledgeSeonCardAsync(c, opcode, ct);
 								}
@@ -354,35 +395,31 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 						flag = opcode == 37;
 						if (flag)
 						{
-							BlackPurgatoryRun.RunState state = run.State;
-							bool flag2 = (uint)(state - 4) <= 1u;
-							flag = flag2;
+							flag = (uint)(run.State - 4) <= 1u;
 						}
 						flag = !flag && run.State != BlackPurgatoryRun.RunState.Fighting;
 						if (flag)
 						{
-							bool flag2 = opcode == 43;
-							if (flag2)
+							bool flag3 = opcode == 43;
+							if (flag3)
 							{
-								BlackPurgatoryRun.RunState state = run.State;
-								bool flag3 = (uint)(state - 4) <= 1u;
-								flag2 = flag3;
+								flag3 = (uint)(run.State - 4) <= 1u;
 							}
-							flag = !flag2;
+							flag = !flag3;
 						}
 						if (flag || run.Acknowledgements.Contains(owner.Character) || (run.State == BlackPurgatoryRun.RunState.Fighting && run.Deadline <= now))
 						{
-							goto IL_0c07;
+							goto IL_15ac;
 						}
 						QuestAdventureState state2 = c.QuestAdventure;
 						if (state2 == null)
 						{
-							goto IL_0c07;
+							goto IL_15ac;
 						}
 						BlackPurgatoryBattle blackPurgatory2 = state2.BlackPurgatory;
 						if (blackPurgatory2 == null || blackPurgatory2.RunId != id || blackPurgatory2.Attempt != run.Attempt || adventure == null || frame.Length < 13)
 						{
-							goto IL_0c07;
+							goto IL_15ac;
 						}
 						BlackPurgatoryBattle.Participant member = blackPurgatory2.Members.SingleOrDefault((BlackPurgatoryBattle.Participant p) => p.Connection == c && p.State == state2);
 						if ((object)member == null || !member.EntrySent || !member.RoomSent)
@@ -414,28 +451,16 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 						}
 						if (opcode != 39)
 						{
-							goto IL_10da;
+							goto IL_144f;
 						}
 						int num3 = array4.Length;
 						if (num3 < 88 || num3 > 512 || array4.Length % 8 != 0)
 						{
-							goto IL_10da;
+							goto IL_144f;
 						}
 						await MonsterDied(c, run, state2, BinaryPrimitives.ReadUInt16LittleEndian(array4), ct);
-						goto end_IL_015f;
-						IL_10da:
-						if (opcode == 43 && array4.Length == 24)
-						{
-							await PickLoot(c, run, state2, array4, ct);
-						}
-						else if (opcode == 45 && array4.Length == 128)
-						{
-							await Move(c, run, state2, frame, array4, ct);
-						}
-						goto end_IL_015f;
-						IL_0c07:
-						return true;
-						IL_0341:
+						goto end_IL_019a;
+						IL_15b3:
 						if (run.State == BlackPurgatoryRun.RunState.Suspended)
 						{
 							Admission(party, run, now, initial: false);
@@ -453,11 +478,22 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 							}
 						}
 						return true;
-						end_IL_015f:;
+						IL_15ac:
+						return true;
+						IL_144f:
+						if (opcode == 43 && array4.Length == 24)
+						{
+							await PickLoot(c, run, state2, array4, ct);
+						}
+						else if (opcode == 45 && array4.Length == 128)
+						{
+							await Move(c, run, state2, frame, array4, ct);
+						}
+						end_IL_019a:;
 					}
-					catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? true : false)
+					catch (Exception ex3) when (((ex3 is InvalidDataException || ex3 is ArgumentException || ex3 is OverflowException) ? 1 : 0) != 0)
 					{
-						log.Write(ProtocolLogLevel.Warn, "BLACK-PURGATORY", $"C{opcode} rejected: {ex.Message}", c.ConnectionId);
+						log.Write(ProtocolLogLevel.Warn, "BLACK-PURGATORY", $"C{opcode} rejected: {ex3.Message}", c.ConnectionId);
 					}
 					return true;
 				}
@@ -519,6 +555,10 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 			{
 				log.Write(ProtocolLogLevel.Warn, "BLACK-PURGATORY", "Committed death retained: " + ex.Message, p.Connection.ConnectionId);
 			}
+			catch (OperationCanceledException ex2) when (Cn110PartyDeathFanoutR66.IsDisconnectedRecipient(ex2, p.Connection, ct))
+			{
+				log.Write(ProtocolLogLevel.Warn, "BLACK-PURGATORY", "Committed death retained: " + ex2.Message, p.Connection.ConnectionId);
+			}
 		}
 		await PublishState(run, ct);
 		await PublishQuests(run, ct);
@@ -545,28 +585,28 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 		switch (num2)
 		{
 		case -1:
-			if (num3 != 0)
+			if (num3 == 0)
 			{
-				goto default;
+				num4 = 0;
+				break;
 			}
-			num4 = 0;
-			break;
+			goto default;
 		case 1:
-			if (num3 != 0)
+			if (num3 == 0)
 			{
-				goto default;
+				num4 = 1;
+				break;
 			}
-			num4 = 1;
-			break;
+			goto default;
 		case 0:
 			if (num3 != -1)
 			{
-				if (num3 != 1)
+				if (num3 == 1)
 				{
-					goto default;
+					num4 = 3;
+					break;
 				}
-				num4 = 3;
-				break;
+				goto default;
 			}
 			num4 = 2;
 			break;
@@ -618,13 +658,13 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 		{
 			return;
 		}
-		if (opcode != 72)
+		if (opcode == 72)
 		{
-			await Send(c, 1, 42, new byte[1] { 1 }, ct);
+			await adventure.AcknowledgeLegionResult(c, 1, 2, ct);
 		}
 		else
 		{
-			await adventure.AcknowledgeLegionResult(c, 1, 2, ct);
+			await Send(c, 1, 42, new byte[1] { 1 }, ct);
 		}
 		await AdvanceAsync(party, ct);
 	}
@@ -852,9 +892,9 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 				blackPurgatoryRun = OwnedRun(c, text);
 			}
 			BlackPurgatoryRun.RunState state = blackPurgatoryRun.State;
-			if ((state == BlackPurgatoryRun.RunState.Ready || state == BlackPurgatoryRun.RunState.Suspended) ? true : false)
+			if (((state == BlackPurgatoryRun.RunState.Ready || state == BlackPurgatoryRun.RunState.Suspended) ? 1 : 0) != 0)
 			{
-				Admission(party, blackPurgatoryRun, now, blackPurgatoryRun.State == BlackPurgatoryRun.RunState.Ready);
+				SpecialDungeonEconomy[] admissionPayment = Admission(party, blackPurgatoryRun, now, blackPurgatoryRun.State == BlackPurgatoryRun.RunState.Ready);
 				string text3 = $"start:{blackPurgatoryRun.Attempt}";
 				if ((object)runs.Execute(owner, text, text3, Encoding.UTF8.GetBytes(text3), now, (BlackPurgatoryRun next) =>
 				{
@@ -862,7 +902,7 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 					{
 						throw new InvalidDataException("BlackPurgatory countdown/retry changed");
 					}
-					return new BlackPurgatoryRunStore.Transition(new byte[1] { 1 }, Array.Empty<SpecialDungeonEconomy>());
+					return new BlackPurgatoryRunStore.Transition(new byte[1] { 1 }, admissionPayment);
 				}) == null)
 				{
 					throw new InvalidDataException("BlackPurgatory start conflict");
@@ -880,7 +920,7 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 			await AdvanceAsync(party, ct);
 			StartTimer();
 		}
-		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? true : false)
+		catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? 1 : 0) != 0)
 		{
 			log.Write(ProtocolLogLevel.Warn, "BLACK-PURGATORY", "C1852 rejected: " + ex.Message, c.ConnectionId);
 			await Send(c, 1, 1852, LegionCommandCn115.Failure(StartFailureCode), ct);
@@ -890,8 +930,7 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 	private static Task Send(GameConnectionState c, byte category, ushort opcode, byte[] body, CancellationToken ct)
 	{
 		int num = opcode % 14;
-		bool flag = (((uint)(num - 2) <= 2u || num == 9 || num == 12) ? true : false);
-		int num2 = (flag ? 16 : 8);
+		int num2 = (((uint)(num - 2) <= 2u || num == 9 || num == 12) ? 16 : 8);
 		byte[] array = new byte[(body.Length + num2 - 1) / num2 * num2];
 		body.CopyTo(array, 0);
 		return c.Sink.SendAsync(GamePacketCn115.Seal(category, opcode, Cn115PacketCipher.Transform(c.Cn115KeyMaterial, opcode, array, encrypt: true)), $"CN115 BlackPurgatory {category}/{opcode}", ct);
@@ -947,24 +986,33 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 								if (state != null && !state.Loaded)
 								{
 									num = ((c.QuestAdventure == participant.State) ? 1 : 0);
-									goto IL_0246;
+									goto IL_02c2;
 								}
 							}
 							num = 0;
-							goto IL_0246;
+							goto IL_02c2;
 						}
 						if (c.QuestAdventure != null || c.QuestTownId != catalog.Recruiting.Town)
 						{
 							return true;
 						}
 						parties.Leave(c);
-						goto IL_0394;
+						goto IL_037b;
 					}
 				}
 			}
 		}
 		return true;
-		IL_0246:
+		IL_037b:
+		departures[key] = new Departure(party, party.Members.Single((Cn115PartyDirectory.Member m) => m.Character == actor), participant);
+		StartTimer();
+		await RetryDepartures(ct);
+		if (party.RunId != null)
+		{
+			await AdvanceAsync(party, ct);
+		}
+		return true;
+		IL_02c2:
 		bool pendingLoad = (byte)num != 0;
 		if ((c.QuestAdventure != null && !pendingLoad) || (blackPurgatoryRun.State == BlackPurgatoryRun.RunState.Result && !blackPurgatoryRun.Acknowledgements.Contains(actor)))
 		{
@@ -982,16 +1030,7 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 		{
 			return true;
 		}
-		goto IL_0394;
-		IL_0394:
-		departures[key] = new Departure(party, party.Members.Single((Cn115PartyDirectory.Member m) => m.Character == actor), participant);
-		StartTimer();
-		await RetryDepartures(ct);
-		if (party.RunId != null)
-		{
-			await AdvanceAsync(party, ct);
-		}
-		return true;
+		goto IL_037b;
 	}
 
 	private async Task RetryDepartures(CancellationToken ct)
@@ -1049,6 +1088,10 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 			catch (IOException ex)
 			{
 				log.Write(ProtocolLogLevel.Warn, "BLACK-PURGATORY", "Departure retained: " + ex.Message, c.ConnectionId);
+			}
+			catch (OperationCanceledException ex2) when (Cn110PartyDepartureRecoveryR77.IsDisconnectedRecipient(ex2, c, ct))
+			{
+				log.Write(ProtocolLogLevel.Warn, "BLACK-PURGATORY", "Departure retained: " + ex2.Message, c.ConnectionId);
 			}
 		}
 	}
@@ -1168,6 +1211,10 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 				{
 					log.Write(ProtocolLogLevel.Warn, "BLACK-PURGATORY", "Committed life retained: " + ex.Message, recipient.Connection.ConnectionId);
 				}
+				catch (OperationCanceledException ex2) when (Cn110PartyLifeProjectionR70.IsDisconnectedRecipient(ex2, recipient.Connection, ct))
+				{
+					log.Write(ProtocolLogLevel.Warn, "BLACK-PURGATORY", "Committed life retained: " + ex2.Message, recipient.Connection.ConnectionId);
+				}
 			}
 		}
 	}
@@ -1228,7 +1275,7 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 			{
 				SpecialDungeonEconomy[] payment = Array.Empty<SpecialDungeonEconomy>();
 				bool rejected = false;
-				if (flag)
+				if (flag && !run.HasCommittedAdmission)
 				{
 					try
 					{
@@ -1275,7 +1322,7 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 			battle.Roster.RemoveAll((BlackPurgatoryBattle.Participant participant) => !run.Owns(participant.Account, participant.Character, participant.Connection.ConnectionId));
 		}
 		BlackPurgatoryRun.RunState state = run.State;
-		if ((state == BlackPurgatoryRun.RunState.Fighting || (uint)(state - 4) <= 1u) ? true : false)
+		if (((state == BlackPurgatoryRun.RunState.Fighting || (uint)(state - 4) <= 1u) ? 1 : 0) != 0)
 		{
 			Cn115PartyDirectory.Member[] array = party.Members.Where((Cn115PartyDirectory.Member m) =>
 			{
@@ -1291,7 +1338,10 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 						Members = array
 					}, run.Encounter.Scene.Profile, run, this);
 					battles[id] = battle;
-					returned.RemoveWhere(((string Run, long Character) k) => k.Run == id);
+					if (run.State == BlackPurgatoryRun.RunState.Fighting)
+					{
+						returned.RemoveWhere(((string Run, long Connection, long Character) k) => k.Run == id);
+					}
 				}
 				Cn115PartyDirectory.Member[] array2 = array;
 				foreach (Cn115PartyDirectory.Member member in array2)
@@ -1325,16 +1375,20 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 					{
 						log.Write(ProtocolLogLevel.Warn, "BLACK-PURGATORY", "Committed entry retained: " + ex2.Message, p.Connection.ConnectionId);
 					}
+					catch (OperationCanceledException ex3) when (Cn110PartyEntryProjectionR71.IsDisconnectedRecipient(ex3, p.Connection, ct))
+					{
+						log.Write(ProtocolLogLevel.Warn, "BLACK-PURGATORY", "Committed entry retained: " + ex3.Message, p.Connection.ConnectionId);
+					}
 				}
 			}
 		}
 		if (run.State == BlackPurgatoryRun.RunState.Succeeded && Awards.Complete(owner, id, period(run.StartedAt.Value), now, Random.Shared, RewardCondition))
 		{
 			run = runs.Find(owner, id, now);
-			Cn115PartyDirectory.Member[] array2 = party.Members;
-			for (int num = 0; num < array2.Length; num++)
+			Cn115PartyDirectory.Member[] members = party.Members;
+			for (int num2 = 0; num2 < members.Length; num2++)
 			{
-				GameConnectionState connection = array2[num].Connection;
+				GameConnectionState connection = members[num2].Connection;
 				if (connection != null)
 				{
 					pendingQuests.Add((id, connection.ConnectionId));
@@ -1343,22 +1397,29 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 		}
 		if (run.State == BlackPurgatoryRun.RunState.Result && battle != null)
 		{
-			foreach (BlackPurgatoryBattle.Participant p in battle.Members.Where((BlackPurgatoryBattle.Participant participant) => run.Owns(participant.Account, participant.Character, participant.Connection.ConnectionId) && !run.Acknowledgements.Contains(participant.Character)))
+			foreach (BlackPurgatoryBattle.Participant p2 in battle.Members.Where((BlackPurgatoryBattle.Participant participant) => run.Owns(participant.Account, participant.Character, participant.Connection.ConnectionId) && !run.Acknowledgements.Contains(participant.Character)))
 			{
-				(string id, long ConnectionId) key = (id: id, ConnectionId: p.Connection.ConnectionId);
-				if (p.State.Loaded && run.MovieReady(p.Character, now) && !resultViews.Contains(key))
+				(string id, long ConnectionId) key = (id: id, ConnectionId: p2.Connection.ConnectionId);
+				if (!p2.State.Loaded || resultViews.Contains(key))
 				{
-					try
+					continue;
+				}
+				try
+				{
+					if (await adventure.PresentPartyMovieResult(p2.Connection, p2.State, p2.Account, p2.Character, p2.Delivery, Clock, catalog.MovieSeconds, run.FinishedMovie(p2.Character), () => inventory.SendBagsAsync(p2.Connection, characters.Find(p2.Account, p2.Character), ct), () => Awards.View(run, Convert.FromHexString(battle.Profile.RewardsHex)), ct))
 					{
-						await inventory.SendBagsAsync(p.Connection, characters.Find(p.Account, p.Character), ct);
-						await adventure.PresentSeonCardsAsync(p.Connection, battle.Profile, Awards.View(run, Convert.FromHexString(battle.Profile.RewardsHex)), ct);
-						p.State.Settled = true;
+						p2.State.Settled = true;
+						await adventure.NotifyCn110ContentCompletionAsync(p2.Connection, p2.Account, p2.Character, p2.State, "black-purgatory", ct);
 						resultViews.Add(key);
 					}
-					catch (IOException ex3)
-					{
-						log.Write(ProtocolLogLevel.Warn, "BLACK-PURGATORY", "Committed cards retained: " + ex3.Message, p.Connection.ConnectionId);
-					}
+				}
+				catch (IOException ex4)
+				{
+					log.Write(ProtocolLogLevel.Warn, "BLACK-PURGATORY", "Committed cards retained: " + ex4.Message, p2.Connection.ConnectionId);
+				}
+				catch (OperationCanceledException ex5) when (Cn110PartySettlementProjectionR74.IsDisconnectedRecipient(ex5, p2.Connection, ct))
+				{
+					log.Write(ProtocolLogLevel.Warn, "BLACK-PURGATORY", "Committed cards retained: " + ex5.Message, p2.Connection.ConnectionId);
 				}
 			}
 		}
@@ -1372,25 +1433,70 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 				bool flag2 = run.Owns(participant.Account, participant.Character, participant.Connection.ConnectionId);
 				if (flag2)
 				{
-					BlackPurgatoryRun.RunState state2 = run.State;
-					bool flag3 = ((state2 == BlackPurgatoryRun.RunState.Suspended || (uint)(state2 - 6) <= 1u) ? true : false);
-					flag2 = flag3 || run.Acknowledgements.Contains(participant.Character);
+					BlackPurgatoryRun.RunState state3 = run.State;
+					flag2 = state3 == BlackPurgatoryRun.RunState.Suspended || (uint)(state3 - 6) <= 1u || run.Acknowledgements.Contains(participant.Character);
 				}
 				return flag2;
 			}))
 			{
-				if (!returned.Contains((id, p.Character)))
+				if (p.Connection.QuestAdventure != p.State || returned.Contains((id, p.Connection.ConnectionId, p.Character)))
 				{
-					try
+					continue;
+				}
+				try
+				{
+					if (run.Acknowledgements.Contains(p.Character) && !p.Delivery.ReturnAckSent && p.Connection.QuestAdventure == p.State && p.Connection.Session.AccountId == p.Account && p.Connection.Session.SelectedCharacterId == p.Character && !p.Connection.Disconnected.IsCancellationRequested)
 					{
-						await adventure.ReturnBlackPurgatoryAsync(p, acknowledge: false, ct);
-						returned.Add((id, p.Character));
+						await adventure.AcknowledgeLegionResult(p.Connection, 1, 2, ct);
+						p.Delivery.ReturnAckSent = true;
 					}
-					catch (IOException ex4)
+					await adventure.ReturnBlackPurgatoryAsync(p, acknowledge: false, ct);
+					returned.Add((id, p.Connection.ConnectionId, p.Character));
+				}
+				catch (IOException ex6)
+				{
+					delivered = false;
+					log.Write(ProtocolLogLevel.Warn, "BLACK-PURGATORY", "Committed return retained: " + ex6.Message, p.Connection.ConnectionId);
+				}
+				catch (OperationCanceledException ex7) when (Cn110PartyReturnRetentionR72.IsDisconnectedRecipient(ex7, p.Connection, ct))
+				{
+					delivered = false;
+					log.Write(ProtocolLogLevel.Warn, "BLACK-PURGATORY", "Committed return retained: " + ex7.Message, p.Connection.ConnectionId);
+				}
+			}
+		}
+		BlackPurgatoryRun.RunState state2 = run.State;
+		if ((uint)(state2 - 5) <= 1u)
+		{
+			Cn115PartyDirectory.Member[] members2 = party.Members;
+			foreach (Cn115PartyDirectory.Member member2 in members2)
+			{
+				GameConnectionState c = member2.Connection;
+				if (c == null || c.QuestAdventure != null || !run.Acknowledgements.Contains(member2.Character) || !run.Owns(member2.Account, member2.Character, c.ConnectionId))
+				{
+					continue;
+				}
+				(string id, long ConnectionId, long Character) key2 = (id: id, ConnectionId: c.ConnectionId, Character: member2.Character);
+				if (returned.Contains(key2))
+				{
+					continue;
+				}
+				try
+				{
+					if (await adventure.RestoreMovieWaitingRoom(member2, catalog.Recruiting.Town, WaitingArea((uint)run.Mode.Dungeon), ct))
 					{
-						delivered = false;
-						log.Write(ProtocolLogLevel.Warn, "BLACK-PURGATORY", "Committed return retained: " + ex4.Message, p.Connection.ConnectionId);
+						returned.Add(key2);
 					}
+				}
+				catch (IOException ex8)
+				{
+					delivered = false;
+					log.Write(ProtocolLogLevel.Warn, "BlackPurgatory", "Waiting room recovery retained: " + ex8.Message, c.ConnectionId);
+				}
+				catch (OperationCanceledException ex9) when (Cn110PartyReturnRetentionR72.IsDisconnectedRecipient(ex9, c, ct))
+				{
+					delivered = false;
+					log.Write(ProtocolLogLevel.Warn, "BlackPurgatory", "Waiting room recovery retained: " + ex9.Message, c.ConnectionId);
 				}
 			}
 		}
@@ -1399,25 +1505,26 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 			return;
 		}
 		parties.ReleaseRun(id, disband: false);
+		countdownSent.RemoveWhere(((string Run, long Connection) k) => k.Run == id);
 		battles.Remove(id);
 		(string, long)[] array3 = projected.Keys.Where(((string Run, long Connection) k) => k.Run == id).ToArray();
-		foreach ((string, long) key2 in array3)
+		foreach ((string, long) key3 in array3)
 		{
-			projected.Remove(key2);
+			projected.Remove(key3);
 		}
 		resultViews.RemoveWhere(((string Run, long Connection) k) => k.Run == id);
 		admissionViews.RemoveWhere(((string Run, long Connection) k) => k.Run == id);
-		returned.RemoveWhere(((string Run, long Character) k) => k.Run == id);
+		returned.RemoveWhere(((string Run, long Connection, long Character) k) => k.Run == id);
 		pendingQuests.RemoveWhere(((string Run, long Connection) k) => k.Run == id);
 		(string, int, int)[] array4 = pendingLoot.Keys.Where(((string Run, int Room, int Slot) k) => k.Run == id).ToArray();
-		foreach ((string, int, int) key3 in array4)
+		foreach ((string, int, int) key4 in array4)
 		{
-			pendingLoot.Remove(key3);
+			pendingLoot.Remove(key4);
 		}
 		(string, long, long, long)[] array5 = lifeViews.Keys.Where(((string Run, long Attempt, long Connection, long Character) k) => k.Run == id).ToArray();
-		foreach ((string, long, long, long) key4 in array5)
+		foreach ((string, long, long, long) key5 in array5)
 		{
-			lifeViews.Remove(key4);
+			lifeViews.Remove(key5);
 		}
 		if (PublishParty == null)
 		{
@@ -1436,7 +1543,7 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 
 	internal async Task Fields(GameConnectionState c, BlackPurgatoryRun run, CancellationToken ct)
 	{
-		await Send(c, 0, 1994, Cn115BlackPurgatoryState.State(run, Clock.GetUtcNow(), NativeStateValue, resultViews.Contains((run.Id.ToString("N"), c.ConnectionId))), ct);
+		await SendBlackPurgatoryState(c, run, ct);
 		await Send(c, 0, 1995, Cn115BlackPurgatoryState.Invasions(run), ct);
 		await Send(c, 0, 1996, Cn115BlackPurgatoryState.Placements(run), ct);
 		await Send(c, 0, 1997, Cn115BlackPurgatoryState.Apcs(run), ct);
@@ -1452,15 +1559,15 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 		}
 		bool delivered = true;
 		Cn115PartyDirectory.Member[] members = snapshot.Members;
-		foreach (Cn115PartyDirectory.Member member in members)
+		Cn115PartyDirectory.Member[] array = members;
+		foreach (Cn115PartyDirectory.Member member in array)
 		{
 			GameConnectionState c = member.Connection;
 			if (c == null || !run.Owns(member.Account, member.Character, c.ConnectionId) || run.Acknowledgements.Contains(member.Character))
 			{
 				continue;
 			}
-			BlackPurgatoryRun.RunState state = run.State;
-			if ((uint)(state - 4) <= 1u)
+			if ((uint)(run.State - 4) <= 1u)
 			{
 				QuestAdventureState questAdventure = c.QuestAdventure;
 				if (questAdventure == null || questAdventure.BlackPurgatory == null || !questAdventure.Loaded)
@@ -1473,9 +1580,9 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 			{
 				continue;
 			}
-			byte[][] array = Cn115BlackPurgatoryState.Entrance(catalog, counters, new SpecialDungeonOwner(member.Account, member.Character), period(Clock.GetUtcNow()), runs.Access);
+			byte[][] array2 = Cn115BlackPurgatoryState.Entrance(catalog, counters, new SpecialDungeonOwner(member.Account, member.Character), period(Clock.GetUtcNow()), runs.Access);
 			List<byte> list = new List<byte>();
-			list.AddRange(array.SelectMany((byte[] b) => b));
+			list.AddRange(array2.SelectMany((byte[] b) => b));
 			list.AddRange(Cn115BlackPurgatoryState.State(run, Clock.GetUtcNow(), NativeStateValue, resultViews.Contains((id, c.ConnectionId))));
 			list.AddRange(Cn115BlackPurgatoryState.Placements(run));
 			list.AddRange(Cn115BlackPurgatoryState.Invasions(run));
@@ -1483,10 +1590,11 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 			byte[] body = list.ToArray();
 			try
 			{
-				if (!projected.TryGetValue((id, c.ConnectionId), out byte[] value) || !((ReadOnlySpan<byte>)value.AsSpan()).SequenceEqual((ReadOnlySpan<byte>)body))
+				if ((run.State == BlackPurgatoryRun.RunState.Countdown && !countdownSent.Contains((id, c.ConnectionId))) || !projected.TryGetValue((id, c.ConnectionId), out byte[] value) || !((ReadOnlySpan<byte>)value.AsSpan()).SequenceEqual((ReadOnlySpan<byte>)body))
 				{
-					byte[][] array2 = array;
-					foreach (byte[] body2 in array2)
+					byte[][] array3 = array2;
+					byte[][] array4 = array3;
+					foreach (byte[] body2 in array4)
 					{
 						await Send(c, 0, 537, body2, ct);
 					}
@@ -1499,11 +1607,21 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 				delivered = false;
 				log.Write(ProtocolLogLevel.Warn, "BLACK-PURGATORY", "State retained: " + ex.Message, c.ConnectionId);
 			}
+			catch (OperationCanceledException ex2) when (Cn110PartySettlementProjectionR74.IsDisconnectedRecipient(ex2, c, ct))
+			{
+				delivered = false;
+				log.Write(ProtocolLogLevel.Warn, "BLACK-PURGATORY", "State retained: " + ex2.Message, c.ConnectionId);
+			}
 		}
 		return delivered;
 	}
 
-	public async Task ReconcileAsync(GameConnectionState connection, CancellationToken ct)
+	public Task ReconcileAsync(GameConnectionState connection, CancellationToken ct)
+	{
+		return ReconcileAsync(connection, ct, null);
+	}
+
+	public async Task ReconcileAsync(GameConnectionState connection, CancellationToken ct, ActiveSpecialDungeonLookup? activeRuns)
 	{
 		DateTimeOffset now = Clock.GetUtcNow();
 		foreach (Cn115PartyDirectory.Snapshot item in parties.PaidRuns().Where(Matches))
@@ -1563,13 +1681,13 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 			return;
 		}
 		await RecruitmentAsync(connection, ct);
-		SavedSpecialDungeon savedSpecialDungeon = counters.Find(account, character);
-		if (savedSpecialDungeon?.Content != "black-purgatory")
+		ActiveSpecialDungeon activeSpecialDungeon = counters.FindActive(account, character, activeRuns);
+		if (activeSpecialDungeon?.Content != "black-purgatory")
 		{
 			return;
 		}
 		SpecialDungeonOwner actor2 = new SpecialDungeonOwner(account, character);
-		BlackPurgatoryRun blackPurgatoryRun2 = runs.Find(actor2, savedSpecialDungeon.RunId, now);
+		BlackPurgatoryRun blackPurgatoryRun2 = runs.Find(actor2, activeSpecialDungeon.RunId, now);
 		if (blackPurgatoryRun2.Closed)
 		{
 			return;
@@ -1580,23 +1698,23 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 			return;
 		}
 		Cn115PartyDirectory.Snapshot snapshot = parties.Find(connection);
-		if (blackPurgatoryRun2.Owns(account, character, connection.ConnectionId) && snapshot?.RunId == savedSpecialDungeon.RunId)
+		if (blackPurgatoryRun2.Owns(account, character, connection.ConnectionId) && snapshot?.RunId == activeSpecialDungeon.RunId)
 		{
 			await AdvanceAsync(snapshot, ct);
 			return;
 		}
-		if ((object)snapshot != null && snapshot.RunId != savedSpecialDungeon.RunId)
+		if ((object)snapshot != null && snapshot.RunId != activeSpecialDungeon.RunId)
 		{
 			throw new InvalidDataException("BlackPurgatory recovery conflicts with recruitment");
 		}
 		BlackPurgatoryRun.Member member = blackPurgatoryRun2.Members.Single((BlackPurgatoryRun.Member member2) => member2.Account == account && member2.Character == character);
 		if (!member.Expired && member.DisconnectedAt.HasValue)
 		{
-			Cn115PartyDirectory.Snapshot restored = parties.RestoreRun(connection, savedSpecialDungeon.RunId, recruitment.Server, recruitment.Channel, blackPurgatoryRun2.Leader, recruitment.Options, (from member2 in blackPurgatoryRun2.Members
+			Cn115PartyDirectory.Snapshot restored = parties.RestoreRun(connection, activeSpecialDungeon.RunId, recruitment.Server, recruitment.Channel, blackPurgatoryRun2.Leader, recruitment.Options, (from member2 in blackPurgatoryRun2.Members
 				where !member2.Expired
 				select new Cn115PartyDirectory.SavedMember(member2.Account, member2.Character, member2.Seat)).ToArray());
 			string text2 = $"reconnect:{process}:{character}:{connection.ConnectionId}:{member.DisconnectedAt.Value.UtcTicks}";
-			if ((object)runs.Execute(actor2, savedSpecialDungeon.RunId, text2, Encoding.UTF8.GetBytes(text2), now, (BlackPurgatoryRun next) =>
+			if ((object)runs.Execute(actor2, activeSpecialDungeon.RunId, text2, Encoding.UTF8.GetBytes(text2), now, (BlackPurgatoryRun next) =>
 			{
 				if (!next.Reconnect(account, character, connection.ConnectionId, now))
 				{
@@ -1639,7 +1757,8 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 		if (!entranceViews.TryGetValue(key, out byte[] value) || !((ReadOnlySpan<byte>)value.AsSpan()).SequenceEqual((ReadOnlySpan<byte>)fingerprint))
 		{
 			byte[][] array2 = array;
-			foreach (byte[] body in array2)
+			byte[][] array3 = array2;
+			foreach (byte[] body in array3)
 			{
 				await Send(c, 0, 537, body, ct);
 			}
@@ -1813,6 +1932,7 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 			return;
 		}
 		await adventure.SendTotalWarPickup(c, specialDungeonCommitResult.Response, ct);
+		await inventory.AfterGroundPickupAsync(c, player, groundPickup, ct);
 		await inventory.SendBagsAsync(c, player, ct);
 		pendingQuests.Add((run.Id.ToString("N"), c.ConnectionId));
 		await PublishQuests(run, ct);
@@ -1836,7 +1956,8 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 			return connection != null && connection.ConnectionId == k.Connection && run.Owns(m.Account, m.Character, connection.ConnectionId);
 		}));
 		Cn115PartyDirectory.Member[] members = party.Members;
-		foreach (Cn115PartyDirectory.Member member in members)
+		Cn115PartyDirectory.Member[] array = members;
+		foreach (Cn115PartyDirectory.Member member in array)
 		{
 			GameConnectionState c = member.Connection;
 			if (c != null && pendingQuests.Contains((id, c.ConnectionId)) && run.Owns(member.Account, member.Character, c.ConnectionId))
@@ -1849,6 +1970,10 @@ public sealed class Cn115BlackPurgatoryPreparation(Cn115PartyDirectory parties, 
 				catch (IOException ex)
 				{
 					log.Write(ProtocolLogLevel.Warn, "BLACK-PURGATORY", "Quest projection retained: " + ex.Message, c.ConnectionId);
+				}
+				catch (OperationCanceledException ex2) when (Cn110PartyQuestProjectionR68.IsDisconnectedRecipient(ex2, c, ct))
+				{
+					log.Write(ProtocolLogLevel.Warn, "BLACK-PURGATORY", "Quest projection retained: " + ex2.Message, c.ConnectionId);
 				}
 			}
 		}

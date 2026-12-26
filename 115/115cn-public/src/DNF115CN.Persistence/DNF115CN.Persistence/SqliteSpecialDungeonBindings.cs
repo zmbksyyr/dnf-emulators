@@ -54,7 +54,7 @@ public sealed class SqliteSpecialDungeonBindings(SqliteConnectionFactory factory
 		{
 			return false;
 		}
-		sqliteCommand.CommandText = "INSERT INTO special_dungeon_account_character VALUES($a,$g,$p,$c)";
+		sqliteCommand.CommandText = "INSERT INTO special_dungeon_account_character(account_id,group_id,period,character_id) VALUES($a,$g,$p,$c)";
 		sqliteCommand.Parameters.AddWithValue("$c", owner.Character);
 		return sqliteCommand.ExecuteNonQuery() == 1;
 	}

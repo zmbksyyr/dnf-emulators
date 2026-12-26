@@ -13,11 +13,11 @@ public sealed class PvfMistRaidTravel(Func<string, IReadOnlyList<PvfToken>> read
 {
 	public sealed record Destination(int Dungeon, int Difficulty, int X, int Y, int SpawnX, int SpawnY, int Width, int Height)
 	{
-		public int SourceObject { get; init; }
+		public int SourceObject { get; set; }
 
-		public int TargetMap { get; init; }
+		public int TargetMap { get; set; }
 
-		public byte ContinuationMask { get; init; }
+		public byte ContinuationMask { get; set; }
 	}
 
 	private readonly Dictionary<string, IReadOnlyList<PvfToken>> scripts = new Dictionary<string, IReadOnlyList<PvfToken>>(StringComparer.Ordinal);

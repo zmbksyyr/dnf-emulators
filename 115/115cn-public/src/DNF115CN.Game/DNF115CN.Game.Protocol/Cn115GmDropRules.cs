@@ -13,15 +13,18 @@ public sealed class Cn115GmDropRules
 
 	private DropRateState current;
 
-	public Func<uint, bool> IsNormal105 { get; init; } = (uint _) => false;
+	public Func<uint, bool> IsNormal105 { get; set; } = (uint _) => false;
 
 	public DropRateState Snapshot => Volatile.Read(in current);
 
 	public DungeonAccessSettings Access => Snapshot.Access;
 
-	public Cn115GmDropRules(string databasePath, Action<DropRateState>? validate = null)
+	public Cn115GmDropRules(string databasePath, Action<DropRateState>? validate = null, DungeonAccessSettings? defaultAccess = null)
 	{
-		file = new AtomicJsonSettings<DropRateState>(databasePath + ".drop-rates.json", () => new DropRateState(Guid.Empty, new DropPercentages(), Array.Empty<DungeonDropOverride>(), new WisdomRewardRates(0m, 0m)), (DropRateState s) => s.Revision, (DropRateState s, Guid revision) => s with
+		file = new AtomicJsonSettings<DropRateState>(databasePath + ".drop-rates.json", () => new DropRateState(Guid.Empty, new DropPercentages(), Array.Empty<DungeonDropOverride>(), new WisdomRewardRates(0m, 0m))
+		{
+			Access = defaultAccess ?? new DungeonAccessSettings()
+		}, (DropRateState s) => s.Revision, (DropRateState s, Guid revision) => s with
 		{
 			Revision = revision
 		}, (DropRateState s) =>

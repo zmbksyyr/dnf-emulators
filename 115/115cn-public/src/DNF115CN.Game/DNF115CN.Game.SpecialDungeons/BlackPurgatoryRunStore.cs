@@ -16,23 +16,23 @@ public sealed class BlackPurgatoryRunStore(SqliteSpecialDungeonStore store, Sqli
 
 	public sealed record Transition(byte[] Response, IReadOnlyList<SpecialDungeonEconomy> Economy)
 	{
-		public IReadOnlyList<SpecialDungeonQuestProgress> Quests { get; init; } = Array.Empty<SpecialDungeonQuestProgress>();
+		public IReadOnlyList<SpecialDungeonQuestProgress> Quests { get; set; } = Array.Empty<SpecialDungeonQuestProgress>();
 	}
 
 	public sealed record Envelope(string Process, BlackPurgatoryRun.Checkpoint State, string? BindingRules = null)
 	{
-		public DungeonAccessSettings? RewardAccess { get; init; }
+		public DungeonAccessSettings? RewardAccess { get; set; }
 	}
 
 	public const string Content = "black-purgatory";
 
 	private readonly string process = Guid.NewGuid().ToString("N");
 
-	public Cn115GmDropRules? GmDrops { get; init; }
+	public Cn115GmDropRules? GmDrops { get; set; }
 
 	public DungeonAccessSettings Access => GmDrops?.Access ?? new DungeonAccessSettings();
 
-	public Cn115SingleDungeonBindings? Bindings { get; init; }
+	public Cn115SingleDungeonBindings? Bindings { get; set; }
 
 	private static SpecialDungeonOwner[] Owners(BlackPurgatoryRun run)
 	{
@@ -46,7 +46,12 @@ public sealed class BlackPurgatoryRunStore(SqliteSpecialDungeonStore store, Sqli
 	{
 		SpecialDungeonOwner specialDungeonOwner = Owners(run)[0];
 		SavedSpecialDungeon savedSpecialDungeon = store.Find(specialDungeonOwner.Account, specialDungeonOwner.Character, run.Id.ToString("N"));
-		Envelope envelope = (((object)savedSpecialDungeon == null) ? null : JsonSerializer.Deserialize<Envelope>(savedSpecialDungeon.Payload));
+		Envelope? envelope = null;
+		if ((object)savedSpecialDungeon != null)
+		{
+			EnsureContent(savedSpecialDungeon);
+			envelope = JsonSerializer.Deserialize<Envelope>(savedSpecialDungeon.Payload);
+		}
 		if ((object)envelope == null || envelope.State.RewardDraw.Length == 0)
 		{
 			return Access;
@@ -190,6 +195,8 @@ public sealed class BlackPurgatoryRunStore(SqliteSpecialDungeonStore store, Sqli
 		BlackPurgatoryRun run = Decode(savedSpecialDungeon, now);
 		BlackPurgatoryRun.Checkpoint checkpoint = run.Capture();
 		Transition transition2 = transition(run);
+		Cn110ChallengeAdmission.ValidateUnchanged(checkpoint.AdmissionCommitted, run.AdmissionCommitted);
+		bool admission = Cn110ChallengeAdmission.RequiresPayment(checkpoint.AdmissionCommitted, (int)checkpoint.State, (int)run.State);
 		SpecialDungeonOwner[] array = Owners(run);
 		bool flag = checkpoint.State == BlackPurgatoryRun.RunState.Ready && run.State == BlackPurgatoryRun.RunState.Countdown;
 		bool flag2 = checkpoint.State == BlackPurgatoryRun.RunState.Countdown && run.State == BlackPurgatoryRun.RunState.Fighting;
@@ -222,7 +229,7 @@ public sealed class BlackPurgatoryRunStore(SqliteSpecialDungeonStore store, Sqli
 		{
 			throw Bad("skipped durable transition");
 		}
-		if (flag2 | flag3)
+		if (admission | flag3)
 		{
 			if (transition2.Economy.Count != array.Length || !transition2.Economy.Select((SpecialDungeonEconomy e) => e.Owner).ToHashSet().SetEquals(array))
 			{
@@ -236,7 +243,7 @@ public sealed class BlackPurgatoryRunStore(SqliteSpecialDungeonStore store, Sqli
 			{
 				if (item.GoldCost == 0 && item.Materials.Count == 0 && item.Shared.Count == 0)
 				{
-					if (!flag2)
+					if (!admission)
 					{
 						goto IL_03dc;
 					}
@@ -253,8 +260,8 @@ public sealed class BlackPurgatoryRunStore(SqliteSpecialDungeonStore store, Sqli
 				IL_03dc:
 				if (!flag3 || ((object)item.Fatigue == null && (object)item.Experience == null && (run.Participants.Contains(item.Owner.Character) || (item.GoldReward == 0 && item.Deliveries.Count == 0 && item.StackUpdates.Count == 0 && (object)item.Mail == null && (object)item.Experience == null))))
 				{
-					ValidateUsage(run, item, flag2);
-					if (item.CharacterBinding != ((!flag2) ? null : Bindings?.Quote(run.Mode.Dungeon, now)))
+					ValidateUsage(run, item, admission);
+					if (item.CharacterBinding != ((!admission) ? null : Bindings?.Quote(run.Mode.Dungeon, now)))
 					{
 						throw Bad("guide character roster");
 					}
@@ -273,6 +280,7 @@ public sealed class BlackPurgatoryRunStore(SqliteSpecialDungeonStore store, Sqli
 		{
 			throw Bad("quests without death");
 		}
+		if (admission) run.CommitAdmission();
 		Validate(run, now);
 		return inventory.CommitSpecialDungeon(actor, new SpecialDungeonCheckpoint(id, "black-purgatory", run.RulesHash, savedSpecialDungeon.Revision, Serialize(run), run.Closed)
 		{
@@ -315,6 +323,7 @@ public sealed class BlackPurgatoryRunStore(SqliteSpecialDungeonStore store, Sqli
 
 	private BlackPurgatoryRun Decode(SavedSpecialDungeon saved, DateTimeOffset now)
 	{
+		EnsureContent(saved);
 		Envelope envelope = JsonSerializer.Deserialize<Envelope>(saved.Payload) ?? throw Bad("missing checkpoint");
 		if (envelope.BindingRules != Bindings?.Fingerprint)
 		{
@@ -336,6 +345,14 @@ public sealed class BlackPurgatoryRunStore(SqliteSpecialDungeonStore store, Sqli
 	private static InvalidDataException Bad(string why)
 	{
 		return new InvalidDataException("Invalid BlackPurgatory storage " + why);
+	}
+
+	private static void EnsureContent(SavedSpecialDungeon saved)
+	{
+		if (saved.Content != Content)
+		{
+			throw new InvalidDataException("Another special run owns this character");
+		}
 	}
 
 	public SpecialDungeonCommitResult? PickGround(SpecialDungeonOwner actor, string id, long connection, long attempt, uint key, short slot, Cn115Inventory.GroundPickup? grant, byte[] response, DateTimeOffset now)

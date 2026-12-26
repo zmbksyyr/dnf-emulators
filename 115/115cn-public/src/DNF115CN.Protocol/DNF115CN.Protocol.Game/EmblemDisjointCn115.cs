@@ -14,14 +14,14 @@ public static class EmblemDisjointCn115
 
 	public static Source[] Parse(ReadOnlySpan<byte> body)
 	{
-		if (body.Length < 16 || body.Length % 8 != 0)
+		if (body.Length < 16 || body.Length % 16 != 0)
 		{
 			throw new InvalidDataException("Invalid emblem disjoint size");
 		}
 		int num = body[0];
 		int num2 = 1 + num * 12;
 		bool flag = ((num > 56 || num == 0) ? true : false);
-		if (flag || body.Length != (num2 + 7) / 8 * 8 || body.Slice(num2).IndexOfAnyExcept((byte)0) >= 0)
+		if (flag || body.Length != (num2 + 15) / 16 * 16)
 		{
 			throw new InvalidDataException("Invalid emblem disjoint count or padding");
 		}

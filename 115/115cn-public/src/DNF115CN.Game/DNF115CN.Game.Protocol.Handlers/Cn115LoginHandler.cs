@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -10,51 +11,87 @@ using DNF115CN.Protocol.Game;
 
 namespace DNF115CN.Game.Protocol.Handlers;
 
-public sealed class Cn115LoginHandler(AccountService accounts, byte[] secret, IProtocolLog log, TimeProvider? clock = null, Cn115BootstrapFlow? bootstrap = null) : IGameMessageHandler
+public sealed class Cn115LoginHandler(AccountService accounts, IProtocolLog log,
+    TimeProvider? clock = null, Cn115BootstrapFlow? bootstrap = null,
+    byte[]? legacySecret = null, Cn115ChannelHandoffs? handoffs = null) : IGameMessageHandler
 {
-	public byte Category => 1;
+    public byte Category => 1;
+    public ushort OpCode => 1;
 
-	public ushort OpCode => 1;
-
-	public async Task HandleAsync(GameConnectionState connection, ReadOnlyMemory<byte> frame, CancellationToken ct)
-	{
-		ct.ThrowIfCancellationRequested();
-		byte[] cn115KeyMaterial = connection.Cn115KeyMaterial;
-		if (cn115KeyMaterial == null || cn115KeyMaterial.Length != 334 || frame.Length <= 13 || (frame.Length - 13) % 8 != 0)
-		{
-			return;
-		}
-		int num = secret.Length;
-		if ((num < 32 || num > 64) ? true : false)
-		{
-			log.Write(ProtocolLogLevel.Warn, "LOGIN", "Local JWT verifier is not configured; no account accepted", connection.ConnectionId);
-			return;
-		}
-		try
-		{
-			LoginRequestCn115.Prefix prefix = LoginRequestCn115.Parse(Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, frame.Span.Slice(13), encrypt: false));
-			if (!LocalLoginJwt.TryRead(new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true).GetString(prefix.PlatformData), secret, (clock ?? TimeProvider.System).GetUtcNow(), out LocalLoginJwt.Credentials credentials))
-			{
-				log.Write(ProtocolLogLevel.Warn, "LOGIN", "Local JWT validation failed; no account accepted", connection.ConnectionId);
-				return;
-			}
-			LoginAttempt loginAttempt = accounts.Login(credentials.Account, credentials.Password);
-			LoginSessionRecord session = loginAttempt.Session;
-			if ((object)session == null)
-			{
-				log.Write(ProtocolLogLevel.Warn, "LOGIN", $"Local account verification failed: {loginAttempt.Outcome}", connection.ConnectionId);
-				return;
-			}
-			connection.Session.Authenticate(session.AccountId, session.AccountName, session.Token);
-			log.Write(ProtocolLogLevel.Info, "LOGIN", "Local account authenticated", connection.ConnectionId);
-			if (bootstrap != null)
-			{
-				await bootstrap.SendAsync(connection, ct).ConfigureAwait(continueOnCapturedContext: false);
-			}
-		}
-		catch (Exception ex) when ((ex is InvalidDataException || ex is DecoderFallbackException) ? true : false)
-		{
-			log.Write(ProtocolLogLevel.Warn, "LOGIN", "Malformed local login request; no account accepted", connection.ConnectionId);
-		}
-	}
+    public async Task HandleAsync(GameConnectionState connection, ReadOnlyMemory<byte> frame,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        byte[]? keys = connection.Cn115KeyMaterial;
+        if (keys == null || keys.Length != 334 || frame.Length <= 13 || (frame.Length - 13) % 8 != 0)
+            return;
+        try
+        {
+            LoginRequestCn115.Prefix prefix = LoginRequestCn115.Parse(
+                Cn115PacketCipher.Transform(keys,OpCode,frame.Span[13..],false));
+            string text = new UTF8Encoding(false,true).GetString(prefix.PlatformData);
+            DateTimeOffset now = (clock ?? TimeProvider.System).GetUtcNow();
+            string material = text;
+            LoginSessionRecord? session = handoffs == null
+                ? null : await handoffs.TakeAsync(connection,material,ct).ConfigureAwait(false);
+            bool transferred = session != null;
+            if (!transferred) text = RemoteTicketEnvelope.Unwrap(accounts,material,now);
+            bool oneTimeTicket;
+            if (transferred)
+                oneTimeTicket = true;
+            else if (text.Length == 32 && text.All(Uri.IsHexDigit))
+            {
+                session = accounts.RedeemLoginTicket(text,now);
+                oneTimeTicket = true;
+            }
+            else if (legacySecret is { Length: >= 32 and <= 64 } &&
+                LocalLoginJwt.TryRead(text,legacySecret,now,out LocalLoginJwt.Credentials credentials))
+            {
+                session = accounts.Login(credentials.Account,credentials.Password).Session;
+                oneTimeTicket = false;
+            }
+            else
+            {
+                log.Write(ProtocolLogLevel.Warn,"LOGIN",
+                    "Login material is neither a valid one-time ticket nor an enabled legacy JWT",
+                    connection.ConnectionId);
+                return;
+            }
+            if (session == null)
+            {
+                string reason = "Loopback legacy JWT did not resolve to an active local account";
+                string suffix = "";
+                if (oneTimeTicket)
+                {
+                    bool redeemed = accounts.FindSession(text)?.RedeemedAt != null;
+                    reason = redeemed
+                        ? "One-time login ticket already used"
+                        : "One-time login ticket unknown or expired";
+                    if (redeemed)
+                    {
+                        suffix = "; channel handoff rejected: " +
+                            (handoffs?.DescribeRejected(connection, material) ?? "handoff service disabled") +
+                            "; a restarted client must request a fresh /api/login ticket";
+                    }
+                }
+                log.Write(ProtocolLogLevel.Warn,"LOGIN",
+                    $"{reason}; port={connection.LocalPort} server={connection.Cn115ServerNo} " +
+                    $"channel={connection.Cn115ChannelNo}{suffix}",connection.ConnectionId);
+                return;
+            }
+            connection.Session.Authenticate(session.AccountId,session.AccountName,session.Token);
+            connection.ChannelProof = handoffs != null && oneTimeTicket && accounts.UsesRandomLoginTickets
+                ? Cn115ChannelHandoffs.Capture(session,material) : null;
+            log.Write(ProtocolLogLevel.Info,"LOGIN",transferred
+                ? $"Channel handoff accepted; port={connection.LocalPort} server={connection.Cn115ServerNo} channel={connection.Cn115ChannelNo}"
+                : oneTimeTicket ? "One-time login ticket redeemed; local account authenticated"
+                : "Loopback legacy JWT accepted; local account authenticated",connection.ConnectionId);
+            if (bootstrap != null) await bootstrap.SendAsync(connection,ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or DecoderFallbackException)
+        {
+            log.Write(ProtocolLogLevel.Warn,"LOGIN","Malformed local login request; no account accepted",
+                connection.ConnectionId);
+        }
+    }
 }

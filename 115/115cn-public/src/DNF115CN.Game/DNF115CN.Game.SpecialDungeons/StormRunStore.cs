@@ -15,7 +15,7 @@ public sealed class StormRunStore(SqliteSpecialDungeonStore store, SqliteInvento
 {
 	public sealed record Transition(byte[] Response, IReadOnlyList<SpecialDungeonEconomy> Economy)
 	{
-		public IReadOnlyList<SpecialDungeonQuestProgress> Quests { get; init; } = Array.Empty<SpecialDungeonQuestProgress>();
+		public IReadOnlyList<SpecialDungeonQuestProgress> Quests { get; set; } = Array.Empty<SpecialDungeonQuestProgress>();
 	}
 
 	public sealed record Envelope(string Process, StormRun.Checkpoint State);
@@ -24,7 +24,7 @@ public sealed class StormRunStore(SqliteSpecialDungeonStore store, SqliteInvento
 
 	private readonly string process = Guid.NewGuid().ToString("N");
 
-	public Cn115GmDropRules? GmDrops { get; init; }
+	public Cn115GmDropRules? GmDrops { get; set; }
 
 	public DungeonAccessSettings Access => GmDrops?.Access ?? new DungeonAccessSettings();
 
@@ -54,22 +54,26 @@ public sealed class StormRunStore(SqliteSpecialDungeonStore store, SqliteInvento
 		{
 			return null;
 		}
-		Cn115ContentRewards.Delivery delivery = rewards.AllocateWithMail(inventory.List(actor.Account, actor.Character), card.Items);
+		Cn115ContentRewards.Delivery? delivery = rewards.AllocateWithMail(inventory.List(actor.Account, actor.Character), card.Items);
 		if ((object)delivery == null)
 		{
 			return null;
 		}
 		uint num = checked((uint)inventory.Gold(actor.Account, actor.Character));
 		ulong num2 = (ulong)delivery.Direct.Gold + (ulong)card.Gold;
-		if (num + num2 > uint.MaxValue)
+		if (num2 > (ulong)(uint.MaxValue - num))
 		{
 			return null;
 		}
+		uint grantedGold = (uint)num2;
+		CashShopDelivery[] newItems = delivery.Direct.Inventory.NewItems;
+		InventoryStackUpdate[] updates = delivery.Direct.Inventory.Updates;
+		MailAttachment[] mailItems = delivery.Mail;
 		long num3 = now.ToUnixTimeSeconds();
 		Guid request = new Guid(SHA256.HashData(Encoding.UTF8.GetBytes($"storm-mail:{id}:{actor.Character}")).AsSpan(0, 16));
-		SpecialDungeonEconomy item = new SpecialDungeonEconomy(actor, num, 0u, (uint)num2, Array.Empty<EquipmentMaterialConsumption>(), Array.Empty<EquipmentSharedConsumption>(), delivery.Direct.Inventory.NewItems, delivery.Direct.Inventory.Updates, Array.Empty<SpecialDungeonUsage>())
+		SpecialDungeonEconomy item = new SpecialDungeonEconomy(actor, num, 0u, grantedGold, Array.Empty<EquipmentMaterialConsumption>(), Array.Empty<EquipmentSharedConsumption>(), newItems, updates, Array.Empty<SpecialDungeonUsage>())
 		{
-			Mail = ((delivery.Mail.Length == 0) ? null : new SpecialDungeonMail(request, "风暴奖励", num3, checked(num3 + 2592000), delivery.Mail))
+			Mail = ((mailItems.Length == 0) ? null : new SpecialDungeonMail(request, "风暴奖励", num3, checked(num3 + 2592000), mailItems))
 		};
 		Validate(stormRun, now);
 		return inventory.CommitSpecialDungeon(actor, new SpecialDungeonCheckpoint(id, "storm", stormRun.RulesHash, savedSpecialDungeon.Revision, Serialize(stormRun)), Owners(stormRun), text, bytes, new byte[1] { 1 }, new _003C_003Ez__ReadOnlySingleElementList<SpecialDungeonEconomy>(item));
@@ -320,6 +324,10 @@ public sealed class StormRunStore(SqliteSpecialDungeonStore store, SqliteInvento
 
 	private StormRun Decode(SavedSpecialDungeon saved, DateTimeOffset now)
 	{
+		if (saved.Content != Content)
+		{
+			throw new InvalidDataException("Another special run owns this character");
+		}
 		Envelope envelope = JsonSerializer.Deserialize<Envelope>(saved.Payload) ?? throw Bad("missing checkpoint");
 		HashSet<SpecialDungeonOwner> hashSet = envelope.State.Members.Select((StormRun.Member m) => new SpecialDungeonOwner(m.Account, m.Character)).ToHashSet();
 		if (saved.RunId != envelope.State.Id.ToString("N") || saved.RulesHash != envelope.State.RulesHash || envelope.State.DisconnectSeconds != disconnectSeconds || !(saved.Closed ? saved.Owners.ToHashSet().IsSubsetOf(hashSet) : saved.Owners.ToHashSet().SetEquals(hashSet)))

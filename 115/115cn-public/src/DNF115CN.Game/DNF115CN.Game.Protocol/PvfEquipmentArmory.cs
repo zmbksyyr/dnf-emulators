@@ -19,7 +19,7 @@ public sealed class PvfEquipmentArmory
 	{
 		using Stream stream = PvfAuditFixtures.Open("equipment-armory.json");
 		return new PvfEquipmentArmory(stream);
-	});
+	}, System.Threading.LazyThreadSafetyMode.PublicationOnly);
 
 	public static PvfEquipmentArmory Default
 	{
@@ -139,12 +139,12 @@ public sealed class PvfEquipmentArmory
 		{
 			int @int = values[at++].GetInt32();
 			string text2 = values[at++].GetString();
-			at++;
+			int mode = values[at++].GetInt32();
 			int int2 = values[at++].GetInt32();
 			PvfEquipment115.Material[] item2 = (from i in Enumerable.Range(0, int2)
 				select new PvfEquipment115.Material(values[at + i * 2].GetUInt32(), values[at + i * 2 + 1].GetUInt32())).ToArray();
 			at += int2 * 2;
-			if (@int == rule.MinimumLevel && text2 == text)
+			if (@int == rule.MinimumLevel && text2 == text && (text != "primeval" || mode == 1))
 			{
 				matches.Add(item2);
 			}

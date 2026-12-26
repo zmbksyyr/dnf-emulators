@@ -29,7 +29,7 @@ public sealed class Cn115WeiyangInstances(Cn115Inventory inventory, PvfWeiyangOd
 				for (int i = 0; i < options.Count; i++)
 				{
 					WeiyangOddCn115.Option option = options[i];
-					if (!(flag ? odds.Real : odds.Virtual).TryGetValue(option.Id, out PvfWeiyangOddCatalog.Rule value) || option.Id == 0 || option.Value < value.Minimum || option.Value > value.Maximum || (!flag && value.Color != result.Mounts[i]))
+					if (!(flag ? odds.Real : odds.Virtual).TryGetValue(option.Id, out PvfWeiyangOddCatalog.Rule value) || option.Id == 0 || option.Value < value.Minimum || option.Value > value.Maximum || (flag && value.Minimum < 0 && option.Value == 0) || (!flag && value.Color != result.Mounts[i]))
 					{
 						throw new InvalidDataException("Generated odd option/value/color is outside current PVF");
 					}

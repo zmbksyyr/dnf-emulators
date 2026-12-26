@@ -21,6 +21,7 @@ public sealed class GameConnectionHandler(ServerLog log, GameDispatcher dispatch
 		logicalSession.Attach();
 		GameConnectionState gameConnectionState = new GameConnectionState(connection.Id, connection.LocalPort, writer, logicalSession)
 		{
+			PeerAddress = (connection.Remote as IPEndPoint)?.Address.MapToIPv6(),
 			LocalPeer = (connection.Remote is IPEndPoint iPEndPoint && IPAddress.IsLoopback(iPEndPoint.Address.IsIPv4MappedToIPv6 ? iPEndPoint.Address.MapToIPv4() : iPEndPoint.Address)),
 			CloseTransport = () =>
 			{
@@ -44,6 +45,7 @@ public sealed class GameConnectionHandler(ServerLog log, GameDispatcher dispatch
 
 	public async Task OnDataAsync(Connection connection, ReadOnlyMemory<byte> data, SocketFrameWriter writer, CancellationToken ct)
 	{
+		long latencyReadStarted = System.Diagnostics.Stopwatch.GetTimestamp();
 		GameConnectionState state = (GameConnectionState)connection.State;
 		if (dumpRawReads || state.StreamBroken)
 		{
@@ -67,8 +69,15 @@ public sealed class GameConnectionHandler(ServerLog log, GameDispatcher dispatch
 		}
 		foreach (byte[] item in readOnlyList)
 		{
-			log.Dump(connection.Id, "C2S", "game", $"frame {GameHeaderC2S.Parse(item)}", item);
-			await dispatcher.DispatchAsync(state, item, ct).ConfigureAwait(continueOnCapturedContext: false);
+            var latencyHeader = GameHeaderC2S.Parse(item);
+            using var latency = log.Latency.Begin(connection.Id, connection.LocalPort, latencyHeader.Category,
+                latencyHeader.OpCode, latencyHeader.Sequence, latencyReadStarted);
+            try
+            {
+                log.Dump(connection.Id, "C2S", "game", $"frame {latencyHeader}", item);
+                await dispatcher.DispatchAsync(state, item, ct).ConfigureAwait(continueOnCapturedContext: false);
+            }
+            catch (Exception error) { latency?.Failed(error); throw; }
 		}
 	}
 

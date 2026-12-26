@@ -10,11 +10,15 @@ using Microsoft.Data.Sqlite;
 
 namespace DNF115CN.Persistence;
 
-public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
+public sealed partial class SqliteInventoryStore(SqliteConnectionFactory factory)
 {
 	private const string Columns = "instance_id,item_id,space,slot,state,sockets,auxiliary,fusion,avatar_suffix";
 
-	public TimeProvider Clock { get; init; } = TimeProvider.System;
+	private static long ClampGold(long gold) => Math.Clamp(gold, 0L, (long)uint.MaxValue);
+
+	private static uint ClampGoldToUInt32(long gold) => (uint)Math.Clamp(gold, 0L, (long)uint.MaxValue);
+
+	public TimeProvider Clock { get; set; } = TimeProvider.System;
 
 	public AccountVaultGoldBalance? AccountVaultGold(long account, long character)
 	{
@@ -24,7 +28,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 		sqliteCommand.Parameters.AddWithValue("$account", account);
 		sqliteCommand.Parameters.AddWithValue("$character", character);
 		using SqliteDataReader sqliteDataReader = sqliteCommand.ExecuteReader();
-		return sqliteDataReader.Read() ? checked(new AccountVaultGoldBalance((ushort)sqliteDataReader.GetInt32(0), (uint)sqliteDataReader.GetInt64(1))) : null;
+		return sqliteDataReader.Read() ? new AccountVaultGoldBalance(checked((ushort)sqliteDataReader.GetInt32(0)), ClampGoldToUInt32(sqliteDataReader.GetInt64(1))) : null;
 	}
 
 	public bool SetGold(long account, long character, long gold)
@@ -56,6 +60,46 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 			}
 		}
 		return flag;
+	}
+
+	public bool ApplyStandaloneAuctionEconomy(IReadOnlyList<SpecialDungeonEconomy> economy)
+	{
+		if (economy.Count == 0)
+		{
+			return true;
+		}
+		using SqliteConnection db = factory.Open();
+		using SqliteTransaction tx = db.BeginTransaction(deferred: false);
+		foreach (SpecialDungeonEconomy entry in economy)
+		{
+			long account = entry.Owner.Account;
+			long character = entry.Owner.Character;
+			if (entry.GoldCost != 0 || entry.GoldReward != 0)
+			{
+				using SqliteCommand sel = db.CreateCommand();
+				sel.Transaction = tx;
+				sel.Parameters.AddWithValue("$c", character);
+				sel.CommandText = "SELECT COALESCE((SELECT gold FROM character_wallet WHERE character_id=$c),0)";
+				long actualGold = ClampGold(Convert.ToInt64(sel.ExecuteScalar()));
+				if (actualGold != entry.ExpectedGold || actualGold < entry.GoldCost)
+				{
+					return false;
+				}
+				long nextGold = Math.Clamp(actualGold - (long)entry.GoldCost + entry.GoldReward, 0L, (long)uint.MaxValue);
+				using SqliteCommand upd = db.CreateCommand();
+				upd.Transaction = tx;
+				upd.Parameters.AddWithValue("$c", character);
+				upd.Parameters.AddWithValue("$next", nextGold);
+				upd.CommandText = "INSERT INTO character_wallet(character_id,gold) VALUES($c,$next) ON CONFLICT(character_id) DO UPDATE SET gold=$next";
+				upd.ExecuteNonQuery();
+			}
+			if (entry.Mail is { } mail && !QueueMail(db, tx, account, character, mail.Request, mail.Sender, mail.Attachments, mail.CreatedAt, mail.ExpiresAt))
+			{
+				return false;
+			}
+		}
+		tx.Commit();
+		return true;
 	}
 
 	public bool SetSharedMaterial(long account, uint item, uint count)
@@ -178,14 +222,14 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 		{
 			return false;
 		}
-		sqliteCommand.CommandText = "INSERT OR IGNORE INTO character_armory_state VALUES($character,1)";
+		sqliteCommand.CommandText = "INSERT OR IGNORE INTO character_armory_state(character_id,initialized) VALUES($character,1)";
 		if (sqliteCommand.ExecuteNonQuery() == 1)
 		{
 			foreach (ArmoryItemRecord item2 in initial)
 			{
 				using SqliteCommand sqliteCommand2 = sqliteConnection.CreateCommand();
 				sqliteCommand2.Transaction = sqliteTransaction;
-				sqliteCommand2.CommandText = "INSERT OR IGNORE INTO character_armory_item VALUES($character,$item,$quantity)";
+				sqliteCommand2.CommandText = "INSERT OR IGNORE INTO character_armory_item(character_id,item_id,quantity) VALUES($character,$item,$quantity)";
 				sqliteCommand2.Parameters.AddWithValue("$character", character);
 				sqliteCommand2.Parameters.AddWithValue("$item", item2.Item);
 				sqliteCommand2.Parameters.AddWithValue("$quantity", item2.Quantity);
@@ -206,7 +250,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 			sqliteCommand.Parameters.AddWithValue("$item", addition.Item);
 			sqliteCommand.Parameters.AddWithValue("$quantity", addition.Quantity);
 			sqliteCommand.Parameters.AddWithValue("$maximum", addition.Maximum);
-			sqliteCommand.CommandText = "INSERT INTO character_armory_item VALUES($character,$item,$quantity) ON CONFLICT(character_id,item_id) DO UPDATE SET quantity=quantity+$quantity WHERE quantity<=$maximum-$quantity";
+			sqliteCommand.CommandText = "INSERT INTO character_armory_item(character_id,item_id,quantity) VALUES($character,$item,MIN($quantity,$maximum)) ON CONFLICT(character_id,item_id) DO UPDATE SET quantity=MAX(quantity,MIN($maximum,quantity+$quantity))";
 			if (sqliteCommand.ExecuteNonQuery() != 1)
 			{
 				return false;
@@ -236,7 +280,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 				{
 					return false;
 				}
-				sqliteCommand.CommandText = "INSERT OR IGNORE INTO character_armory_item VALUES($character,$item,$next)";
+				sqliteCommand.CommandText = "INSERT OR IGNORE INTO character_armory_item(character_id,item_id,quantity) VALUES($character,$item,$next)";
 				if (sqliteCommand.ExecuteNonQuery() != 1)
 				{
 					return false;
@@ -360,7 +404,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 							sqliteCommand.Parameters.AddWithValue("$run", expected.Run);
 							sqliteCommand.Parameters.AddWithValue("$step", expected.Step);
 							sqliteCommand.Parameters.AddWithValue("$reply", response);
-							sqliteCommand.CommandText = "INSERT INTO character_boostup_training_claim VALUES($c,$run,$step,$reply)";
+							sqliteCommand.CommandText = "INSERT INTO character_boostup_training_claim(character_id,run_id,step,response) VALUES($c,$run,$step,$reply)";
 							sqliteCommand.ExecuteNonQuery();
 							sqliteTransaction.Commit();
 							flag = true;
@@ -388,12 +432,58 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 		return Convert.ToInt64(sqliteCommand.ExecuteScalar());
 	}
 
-	public InventoryCraftState ReadCraftState(long account, long character)
-	{
+    // One snapshot for the slots named by a CN equipment edit. No vault or inventory-wide scan.
+    public IReadOnlyDictionary<ItemAddress, (byte[]? State, uint Balance)> ReadEquipmentEditSlots(
+        long account, long character, IReadOnlyList<ItemAddress> addresses)
+    {
+        using var db = factory.Open();
+        using var command = db.CreateCommand();
+        command.Parameters.AddWithValue("$character", character);
+        command.Parameters.AddWithValue("$account", account);
+        var rows = new List<string>();
+        foreach (var address in addresses.Distinct())
+        {
+            int i = rows.Count;
+            int index = address.Slot - 363;
+            uint material = address.Space == 0 && index >= 0 && index < SqliteAccountMaterialStore.ItemIds.Count
+                ? SqliteAccountMaterialStore.ItemIds[index] : 0u;
+            rows.Add($"($s{i},$n{i},$m{i})");
+            command.Parameters.AddWithValue($"$s{i}", address.Space);
+            command.Parameters.AddWithValue($"$n{i}", address.Slot);
+            command.Parameters.AddWithValue($"$m{i}", material);
+        }
+        var result = new Dictionary<ItemAddress, (byte[]?, uint)>();
+        if (rows.Count == 0) return result;
+        command.CommandText = $"""
+            WITH wanted(space,slot,material) AS (VALUES {string.Join(",", rows)})
+            SELECT w.space,w.slot,i.state,
+                   CASE WHEN w.space=0 AND w.slot=0 THEN COALESCE(g.gold,0) ELSE COALESCE(m.count,0) END
+            FROM wanted w JOIN character c ON c.character_id=$character AND c.account_id=$account
+            LEFT JOIN character_item i ON i.character_id=c.character_id AND i.space=w.space AND i.slot=w.slot
+            LEFT JOIN character_wallet g ON g.character_id=c.character_id AND w.space=0 AND w.slot=0
+            LEFT JOIN account_material m ON m.account_id=c.account_id AND w.material<>0 AND m.item_id=w.material
+            """;
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+            result.Add(new((byte)reader.GetInt32(0), (short)reader.GetInt32(1)),
+                (reader.IsDBNull(2) ? null : (byte[])reader[2], ClampGoldToUInt32(reader.GetInt64(3))));
+        if (result.Count != rows.Count) throw new InvalidDataException("Equipment edit has no owned character");
+        return result;
+    }
+
+    public InventoryCraftState ReadCraftState(long account, long character) =>
+        ReadCraftState(account, character, null);
+
+    // A main-bag/worn refresh does not deliver a vault balance or craft-space revisions.
+    public InventoryCraftState RefreshItemsAndGold(InventoryCraftState delivered) =>
+        ReadCraftState(delivered.Account, delivered.Character, delivered);
+
+    private InventoryCraftState ReadCraftState(long account, long character, InventoryCraftState? delivered)
+    {
 		SqliteConnection db = factory.Open();
 		try
 		{
-			SqliteTransaction tx = db.BeginTransaction(deferred: false);
+			SqliteTransaction tx = db.BeginTransaction(deferred: delivered != null);
 			try
 			{
 				using SqliteCommand sqliteCommand = db.CreateCommand();
@@ -415,19 +505,20 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 					}
 				}
 				sqliteCommand.CommandText = "SELECT COALESCE((SELECT gold FROM character_wallet WHERE character_id=$character),0)";
-				uint gold;
+				uint gold = ClampGoldToUInt32(Convert.ToInt64(sqliteCommand.ExecuteScalar()));
 				AccountVaultGoldBalance accountVault;
-				checked
+                if (delivered != null)
+                {
+                    tx.Commit();
+                    return delivered with { Items = list, Gold = gold };
+                }
+				sqliteCommand.CommandText = "SELECT capacity,gold FROM account_storage WHERE account_id=$account";
+				accountVault = null;
+				using (SqliteDataReader sqliteDataReader2 = sqliteCommand.ExecuteReader())
 				{
-					gold = (uint)Convert.ToInt64(sqliteCommand.ExecuteScalar());
-					sqliteCommand.CommandText = "SELECT capacity,gold FROM account_storage WHERE account_id=$account";
-					accountVault = null;
-					using (SqliteDataReader sqliteDataReader2 = sqliteCommand.ExecuteReader())
+					if (sqliteDataReader2.Read())
 					{
-						if (sqliteDataReader2.Read())
-						{
-							accountVault = new AccountVaultGoldBalance((ushort)sqliteDataReader2.GetInt32(0), (uint)sqliteDataReader2.GetInt64(1));
-						}
+						accountVault = new AccountVaultGoldBalance(checked((ushort)sqliteDataReader2.GetInt32(0)), ClampGoldToUInt32(sqliteDataReader2.GetInt64(1)));
 					}
 				}
 				Dictionary<long, long> revisions = list.Where((InventoryItemRecord i) =>
@@ -468,7 +559,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 			}
 			using SqliteCommand sqliteCommand = db.CreateCommand();
 			sqliteCommand.Transaction = tx;
-			sqliteCommand.CommandText = "INSERT INTO character_item_use VALUES($character,$key,$hash,X'01')";
+			sqliteCommand.CommandText = "INSERT INTO character_item_use(character_id,operation_key,request_hash,response) VALUES($character,$key,$hash,X'01')";
 			sqliteCommand.Parameters.AddWithValue("$character", character);
 			sqliteCommand.Parameters.AddWithValue("$key", CraftPrefix(revision.Instance) + revision.Expected);
 			sqliteCommand.Parameters.AddWithValue("$hash", requestHash);
@@ -591,7 +682,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 		sqliteCommand.CommandText = "SELECT w.gold FROM character_wallet w JOIN character c USING(character_id) WHERE c.character_id=$id AND c.account_id=$account";
 		sqliteCommand.Parameters.AddWithValue("$id", character);
 		sqliteCommand.Parameters.AddWithValue("$account", account);
-		return (sqliteCommand.ExecuteScalar() is long num) ? num : 0;
+		return (sqliteCommand.ExecuteScalar() is long num) ? ClampGold(num) : 0;
 	}
 
 	private static InventoryItemRecord Read(SqliteDataReader reader)
@@ -749,7 +840,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 		return flag3;
 	}
 
-	public bool GrantOnce(long account, long character, string grantKey, IReadOnlyList<InventoryGrant> grants, byte fallbackSpace, short firstSlot, short lastSlot)
+	public bool GrantOnce(long account, long character, string grantKey, IReadOnlyList<InventoryGrant> grants, byte fallbackSpace, short firstSlot, short lastSlot, bool missingStartingGear = false)
 	{
 		if (string.IsNullOrWhiteSpace(grantKey) || grants.Count == 0 || firstSlot < 0 || lastSlot < firstSlot || grants.Any((InventoryGrant g) =>
 		{
@@ -793,8 +884,23 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 				hashSet.Add(checked(new ItemAddress((byte)sqliteDataReader.GetInt32(0), (short)sqliteDataReader.GetInt32(1))));
 			}
 		}
-		List<ItemAddress> list = new List<ItemAddress>();
-		foreach (InventoryGrant grant in grants)
+		if (missingStartingGear)
+        {
+            sqliteCommand.CommandText = "SELECT level,tutorial_completed,EXISTS(SELECT 1 FROM character_inventory_grant WHERE character_id=$id AND grant_key='slayer-starting-equipment-v1') FROM character WHERE account_id=$account AND character_id=$id";
+            using var owner = sqliteCommand.ExecuteReader();
+            if (!owner.Read() || (owner.GetInt32(0) > 1 && owner.GetInt32(1) != 0 && owner.GetInt32(2) == 0)) return true;
+            bool hasLegacy = owner.GetInt32(2) != 0;
+            owner.Close();
+            var legacy = new HashSet<uint> { 101030782, 400080184, 400180181, 400130181, 400280186, 400230179 };
+            sqliteCommand.CommandText = "SELECT item_id FROM character_item WHERE character_id=$id";
+            using var rows = sqliteCommand.ExecuteReader();
+            var owned = new HashSet<uint>();
+            while (rows.Read()) owned.Add(checked((uint)rows.GetInt64(0)));
+            grants = grants.Where(g => !hashSet.Contains(g.PreferredAddress) && !owned.Contains(g.Item) &&
+                !(hasLegacy && legacy.Contains(g.Item))).ToArray();
+        }
+        List<ItemAddress> list = new List<ItemAddress>();
+        foreach (InventoryGrant grant in grants)
 		{
 			ItemAddress item = grant.PreferredAddress;
 			if (hashSet.Contains(item))
@@ -832,8 +938,22 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 		return true;
 	}
 
-	public bool Swap(long account, long character, ItemAddress left, uint expectedLeft, ItemAddress right, uint expectedRight, Func<InventoryItemRecord, ItemAddress, bool> canPlace, string? operationKey = null, byte[]? requestIdentity = null, byte[]? response = null, Func<InventoryItemRecord, InventoryItemRecord?, InventoryItemRecord?, ItemAddress, long?>? projectAppearance = null, Func<InventoryItemRecord, ItemAddress, byte[]?>? projectState = null)
-	{
+	public bool Swap(long account, long character, ItemAddress left, uint expectedLeft, ItemAddress right, uint expectedRight, Func<InventoryItemRecord, ItemAddress, bool> canPlace, string? operationKey = null, byte[]? requestIdentity = null, byte[]? response = null, Func<InventoryItemRecord, InventoryItemRecord?, InventoryItemRecord?, ItemAddress, long?>? projectAppearance = null, Func<InventoryItemRecord, ItemAddress, byte[]?>? projectState = null, bool allowLinkedAvatarBagMove = false, Func<IReadOnlyList<InventoryItemRecord>, bool>? validateWorn = null) =>
+        SwapCore(account, character, left, expectedLeft, right, expectedRight, canPlace, operationKey, requestIdentity, response, projectAppearance, projectState, allowLinkedAvatarBagMove, null, null, out _, validateWorn);
+
+    public byte[]? UnequipToBag(long account, long character, ItemAddress worn, uint item, ItemAddress bag, short lastBagSlot,
+        Func<InventoryItemRecord, ItemAddress, bool> canPlace, string operationKey, byte[] requestIdentity,
+        Func<short, byte[]> responseForSlot, Func<InventoryItemRecord, ItemAddress, byte[]?> projectState)
+    {
+        if (worn.Space != 3 || item == 0 || bag.Space != 0 || bag.Slot < 9 || bag.Slot > lastBagSlot)
+            return null;
+        return SwapCore(account, character, worn, item, bag, 0, canPlace, operationKey, requestIdentity, responseForSlot(bag.Slot),
+            null, projectState, false, lastBagSlot, responseForSlot, out var committed) ? committed : null;
+    }
+
+	private bool SwapCore(long account, long character, ItemAddress left, uint expectedLeft, ItemAddress right, uint expectedRight, Func<InventoryItemRecord, ItemAddress, bool> canPlace, string? operationKey, byte[]? requestIdentity, byte[]? response, Func<InventoryItemRecord, InventoryItemRecord?, InventoryItemRecord?, ItemAddress, long?>? projectAppearance, Func<InventoryItemRecord, ItemAddress, byte[]?>? projectState, bool allowLinkedAvatarBagMove, short? lastBagSlot, Func<short, byte[]>? responseForSlot, out byte[]? committedResponse, Func<IReadOnlyList<InventoryItemRecord>, bool>? validateWorn = null)
+    {
+        committedResponse = null;
 		long character2 = character;
 		Func<InventoryItemRecord, InventoryItemRecord?, InventoryItemRecord?, ItemAddress, long?> projectAppearance2 = projectAppearance;
 		Func<InventoryItemRecord, ItemAddress, bool> canPlace2 = canPlace;
@@ -856,7 +976,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 		}
 		goto IL_0080;
 		IL_0080:
-		if (left.Slot < 0 || right.Slot < 0 || left == right)
+		if (left.Slot < 0 || right.Slot < 0 || left == right || allowLinkedAvatarBagMove && (left.Space != 1 || right.Space != 1))
 		{
 			return false;
 		}
@@ -878,19 +998,42 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 				{
 					return false;
 				}
-				a = Find(left);
-				b = Find(right);
 				if (operationKey != null)
 				{
 					sqliteCommand.Parameters.AddWithValue("$key", operationKey);
 					sqliteCommand.Parameters.AddWithValue("$hash", SHA256.HashData(requestIdentity));
 					sqliteCommand.Parameters.AddWithValue("$response", response);
-					sqliteCommand.CommandText = "SELECT request_hash FROM character_item_use WHERE character_id=$id AND operation_key=$key";
-					if (sqliteCommand.ExecuteScalar() is byte[] array)
-					{
-						return ((ReadOnlySpan<byte>)array.AsSpan()).SequenceEqual((ReadOnlySpan<byte>)SHA256.HashData(requestIdentity));
-					}
-				}
+                    sqliteCommand.CommandText = "SELECT request_hash,response FROM character_item_use WHERE character_id=$id AND operation_key=$key";
+                    using var receipt = sqliteCommand.ExecuteReader();
+                    if (receipt.Read())
+                    {
+                        if (!((byte[])receipt[0]).AsSpan().SequenceEqual(SHA256.HashData(requestIdentity)))
+                            return false;
+                        committedResponse = (byte[])receipt[1];
+                        return true;
+                    }
+                }
+                a = Find(left);
+                b = Find(right);
+                if (lastBagSlot.HasValue && b != null && a?.Item == expectedLeft)
+                {
+                    // The incoming hint was empty on the client. Choose a still-empty ordinary
+                    // equipment slot while holding the same write transaction as the move.
+                    sqliteCommand.CommandText = "SELECT slot FROM character_item WHERE character_id=$id AND space=0 AND slot BETWEEN 9 AND $last ORDER BY slot";
+                    sqliteCommand.Parameters.AddWithValue("$last", lastBagSlot.Value);
+                    int next = 9;
+                    using (var slots = sqliteCommand.ExecuteReader())
+                    {
+                        while (slots.Read() && slots.GetInt32(0) == next)
+                            next++;
+                    }
+                    if (next > lastBagSlot.Value)
+                        return false;
+                    right = new ItemAddress(0, (short)next);
+                    b = null;
+                    response = responseForSlot!(right.Slot);
+                    sqliteCommand.Parameters["$response"].Value = response;
+                }
 				if ((a?.Item ?? 0) != expectedLeft || (b?.Item ?? 0) != expectedRight || ((object)a == null && (object)b == null) || ((object)a != null && !canPlace2(a, right)) || ((object)b != null && !canPlace2(b, left)))
 				{
 					return false;
@@ -898,7 +1041,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 				sqliteCommand.CommandText = "SELECT EXISTS(SELECT 1 FROM character_item_appearance WHERE look_instance IN ($a,$b))";
 				sqliteCommand.Parameters.AddWithValue("$a", a?.Instance ?? (-1));
 				sqliteCommand.Parameters.AddWithValue("$b", b?.Instance ?? (-1));
-				if (Convert.ToInt32(sqliteCommand.ExecuteScalar()) != 0)
+				if (Convert.ToInt32(sqliteCommand.ExecuteScalar()) != 0 && !allowLinkedAvatarBagMove)
 				{
 					return false;
 				}
@@ -912,7 +1055,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 				{
 					return false;
 				}
-				List<(InventoryItemRecord, byte[])> list = new List<(InventoryItemRecord, byte[])>();
+				List<(InventoryItemRecord, byte[], short)> list = new List<(InventoryItemRecord, byte[], short)>();
 				(InventoryItemRecord, ItemAddress)[] array2 = new (InventoryItemRecord, ItemAddress)[2]
 				{
 					(a, right),
@@ -932,7 +1075,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 						{
 							throw new InvalidDataException("Movement state projection changed item identity");
 						}
-						list.Add((inventoryItemRecord, array3));
+						list.Add((inventoryItemRecord, array3, arg.Slot));
 					}
 				}
 				sqliteCommand.CommandText = "DELETE FROM character_item_appearance WHERE base_instance IN ($a,$b)";
@@ -950,16 +1093,37 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 				{
 					return false;
 				}
-				foreach (var (inventoryItemRecord2, value) in list)
+				foreach (var (inventoryItemRecord2, value, destinationSlot) in list)
 				{
+					byte[] afterState = value.ToArray();
+					BinaryPrimitives.WriteInt16LittleEndian(afterState.AsSpan(0, 2), destinationSlot);
+					byte[] beforeState = inventoryItemRecord2.State.ToArray();
+					BinaryPrimitives.WriteInt16LittleEndian(beforeState.AsSpan(0, 2), destinationSlot);
 					using SqliteCommand sqliteCommand2 = connection.CreateCommand();
 					sqliteCommand2.Transaction = transaction;
 					sqliteCommand2.CommandText = "UPDATE character_item SET state=$state WHERE character_id=$character AND instance_id=$instance AND state=$before";
-					sqliteCommand2.Parameters.AddWithValue("$state", value);
+					sqliteCommand2.Parameters.AddWithValue("$state", afterState);
 					sqliteCommand2.Parameters.AddWithValue("$character", character2);
 					sqliteCommand2.Parameters.AddWithValue("$instance", inventoryItemRecord2.Instance);
-					sqliteCommand2.Parameters.AddWithValue("$before", inventoryItemRecord2.State);
+					sqliteCommand2.Parameters.AddWithValue("$before", beforeState);
 					if (sqliteCommand2.ExecuteNonQuery() != 1)
+					{
+						return false;
+					}
+				}
+				if (validateWorn != null && (left.Space == 3 || right.Space == 3))
+				{
+					List<InventoryItemRecord> worn = new List<InventoryItemRecord>();
+					using SqliteCommand wornCommand = connection.CreateCommand();
+					wornCommand.Transaction = transaction;
+					wornCommand.Parameters.AddWithValue("$character", character2);
+					wornCommand.CommandText = "SELECT instance_id,item_id,space,slot,state,sockets,auxiliary,fusion,avatar_suffix FROM character_item WHERE character_id=$character AND space=3 ORDER BY slot";
+					using SqliteDataReader wornReader = wornCommand.ExecuteReader();
+					while (wornReader.Read())
+					{
+						worn.Add(Read(wornReader));
+					}
+					if (!validateWorn(worn))
 					{
 						return false;
 					}
@@ -993,6 +1157,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 					sqliteCommand.ExecuteNonQuery();
 				}
 				transaction.Commit();
+                committedResponse = response;
 				return true;
 			}
 			finally
@@ -1075,7 +1240,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 		}
 	}
 
-	public InventoryUseResult? DisjointOnce(long account, long character, string key, byte[] identity, IReadOnlyList<InventoryItemRecord> sources, IReadOnlyList<CashShopDelivery> rewards, IReadOnlyList<InventoryStackUpdate> updates, uint expectedGold, byte[] response, IReadOnlyList<ArmoryAddition>? armory = null, IReadOnlyList<OptionCollectionChange>? collection = null, bool requireUnreferencedSources = false, Func<IReadOnlyList<InventoryItemRecord>, byte[]>? responseForRewards = null, BoostUpTrainingState? trainingMission = null)
+	public InventoryUseResult? DisjointOnce(long account, long character, string key, byte[] identity, IReadOnlyList<InventoryItemRecord> sources, IReadOnlyList<CashShopDelivery> rewards, IReadOnlyList<InventoryStackUpdate> updates, uint expectedGold, byte[] response, IReadOnlyList<ArmoryAddition>? armory = null, IReadOnlyList<OptionCollectionChange>? collection = null, bool requireUnreferencedSources = false, Func<IReadOnlyList<InventoryItemRecord>, byte[]>? responseForRewards = null, BoostUpTrainingState? trainingMission = null, Cn110ExpertJobChange? expertChange = null, InventoryItemRecord? retainedTool = null, uint goldCost = 0u)
 	{
 		int length = key.Length;
 		bool flag = ((length > 128 || length == 0) ? true : false);
@@ -1100,11 +1265,11 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 			bool flag3 = ((num > 255 || num == 0) ? true : false);
 			flag5 = flag3;
 		}
-		if (flag5 || sources.Any((InventoryItemRecord s) =>
+		if (flag5 || goldCost > expectedGold || sources.Any((InventoryItemRecord s) =>
 		{
 			byte[] fusion = s.Fusion;
 			return fusion != null && fusion.Length > 0;
-		}) || sources.Select((InventoryItemRecord s) => s.Instance).Distinct().Count() != sources.Count || rewards.Count > 1024 || rewards.Any((CashShopDelivery r) => r.State.Length != 212) || updates.Any((InventoryStackUpdate u) => sources.Any((InventoryItemRecord s) => s.Instance == u.Before.Instance)))
+		}) || sources.Select((InventoryItemRecord s) => s.Instance).Distinct().Count() != sources.Count || rewards.Count > 1024 || rewards.Any((CashShopDelivery r) => r.State.Length != 212) || updates.Any((InventoryStackUpdate u) => !SqliteAccountCommonItemStore.IsAccountSpace(u.Before.Address.Space) && sources.Any((InventoryItemRecord s) => s.Instance == u.Before.Instance)))
 		{
 			throw new ArgumentException("Invalid disjoint transaction");
 		}
@@ -1121,7 +1286,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 		{
 			uint item = a.Item;
 			bool flag6 = ((item > int.MaxValue || item == 0) ? true : false);
-			return flag6 || a.Quantity == 0 || a.Maximum > int.MaxValue || a.Quantity > a.Maximum;
+			return flag6 || a.Quantity == 0 || a.Maximum > int.MaxValue || a.Maximum == 0 || a.Quantity > int.MaxValue;
 		}) || armory.Select((ArmoryAddition a) => a.Item).Distinct().Count() != armory.Count)
 		{
 			throw new ArgumentException("Invalid armory additions");
@@ -1149,10 +1314,28 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 			}
 		}
 		sqliteCommand.CommandText = "SELECT COALESCE((SELECT gold FROM character_wallet WHERE character_id=$character),0)";
-		if (Convert.ToUInt32(sqliteCommand.ExecuteScalar()) != expectedGold)
+		long rawGold = Convert.ToInt64(sqliteCommand.ExecuteScalar());
+		if (ClampGoldToUInt32(rawGold) != expectedGold)
 		{
 			return null;
 		}
+		if (goldCost != 0)
+		{
+			using SqliteCommand goldCommand = sqliteConnection.CreateCommand();
+			goldCommand.Transaction = sqliteTransaction;
+			goldCommand.CommandText = "UPDATE character_wallet SET gold=$after WHERE character_id=$character AND gold=$expected";
+			goldCommand.Parameters.AddWithValue("$character", character);
+			goldCommand.Parameters.AddWithValue("$expected", rawGold);
+			goldCommand.Parameters.AddWithValue("$after", (long)(expectedGold - goldCost));
+			if (goldCommand.ExecuteNonQuery() != 1)
+			{
+				return null;
+			}
+		}
+        if (retainedTool != null && (sources.Any(s => s.Instance == retainedTool.Instance) ||
+            updates.Any(u => u.Before.Instance == retainedTool.Instance) || rewards.Any(r => r.Address == retainedTool.Address) ||
+            !Cn110ExpertExtractionTransactions.RetainedToolMatches(sqliteConnection, sqliteTransaction, character, retainedTool))) return null;
+        if (expertChange != null && !Cn110ExpertJobTransactions.Apply(sqliteConnection, sqliteTransaction, account, character, expertChange)) return null;
 		foreach (InventoryItemRecord source in sources)
 		{
 			using SqliteCommand sqliteCommand2 = sqliteConnection.CreateCommand();
@@ -1175,10 +1358,12 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 				return null;
 			}
 		}
-		if (!InventoryStackUpdates.Apply(sqliteConnection, sqliteTransaction, character, updates))
-		{
+		var bagUpdates = updates.Where(u => !SqliteAccountCommonItemStore.IsAccountSpace(u.Before.Address.Space)).ToArray();
+		if (!InventoryStackUpdates.Apply(sqliteConnection, sqliteTransaction, character, bagUpdates))
 			return null;
-		}
+		foreach (var update in updates.Where(u => SqliteAccountCommonItemStore.IsAccountSpace(u.Before.Address.Space)))
+			if (!SqliteAccountCommonItemStore.Replace(sqliteConnection, sqliteTransaction, account, update.Before, update.After))
+				return null;
 		List<InventoryItemRecord> list = new List<InventoryItemRecord>();
 		for (int num2 = 0; num2 < rewards.Count; num2++)
 		{
@@ -1200,10 +1385,21 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 			sqliteCommand3.Parameters.AddWithValue("$auxiliary", cashShopDelivery.Auxiliary);
 			sqliteCommand3.CommandText = "INSERT INTO character_item(character_id,grant_key,item_id,space,slot,state,sockets,auxiliary) VALUES($character,$key,$item,$space,$slot,$state,$sockets,$auxiliary)";
 			sqliteCommand3.ExecuteNonQuery();
-			if (responseForRewards != null)
+			bool accountSlot = SqliteAccountCommonItemStore.IsAccountSpace(cashShopDelivery.Address.Space);
+			if (accountSlot && (cashShopDelivery.Item != BinaryPrimitives.ReadUInt32LittleEndian(cashShopDelivery.State.AsSpan(2))
+				|| BinaryPrimitives.ReadUInt32LittleEndian(cashShopDelivery.State.AsSpan(6)) is 0 or > int.MaxValue
+				|| cashShopDelivery.Sockets.Length != 0 || cashShopDelivery.Auxiliary.Length != 0
+				|| cashShopDelivery.Fusion is { Length: > 0 } || cashShopDelivery.AvatarSuffix != 0))
+				return null;
+			if (accountSlot || responseForRewards != null)
 			{
 				sqliteCommand3.CommandText = "SELECT last_insert_rowid()";
-				list.Add(new InventoryItemRecord(Convert.ToInt64(sqliteCommand3.ExecuteScalar()), cashShopDelivery.Item, cashShopDelivery.Address, cashShopDelivery.State.ToArray(), cashShopDelivery.Sockets.ToArray(), cashShopDelivery.Auxiliary.ToArray()));
+				long instance = Convert.ToInt64(sqliteCommand3.ExecuteScalar());
+				if (accountSlot && !SqliteAccountCommonItemStore.PlacePlannedGrant(sqliteConnection, sqliteTransaction,
+					account, character, instance, cashShopDelivery.Address.Space))
+					return null;
+				if (responseForRewards != null)
+					list.Add(new InventoryItemRecord(instance, cashShopDelivery.Item, cashShopDelivery.Address, cashShopDelivery.State.ToArray(), cashShopDelivery.Sockets.ToArray(), cashShopDelivery.Auxiliary.ToArray()));
 			}
 		}
 		if (!AddArmory(sqliteConnection, sqliteTransaction, character, armory) || !ChangeCollection(sqliteConnection, sqliteTransaction, character, collection))
@@ -1222,7 +1418,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 		}
 		sqliteCommand.Parameters.AddWithValue("$hash", array);
 		sqliteCommand.Parameters.AddWithValue("$response", response);
-		sqliteCommand.CommandText = "INSERT INTO character_item_use VALUES($character,$key,$hash,$response)";
+		sqliteCommand.CommandText = "INSERT INTO character_item_use(character_id,operation_key,request_hash,response) VALUES($character,$key,$hash,$response)";
 		sqliteCommand.ExecuteNonQuery();
 		if ((object)trainingMission != null && (trainingMission.Step != 9 || !SqliteBoostUpTrainingStore.CompleteMission(sqliteConnection, sqliteTransaction, account, character, trainingMission)))
 		{
@@ -1232,9 +1428,21 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 		return new InventoryUseResult(Replayed: false, response.ToArray());
 	}
 
-	public bool ApplyDungeonReward(long account, long character, string key, long expectedExperience, uint experience, byte level, uint gold, InventoryGrant? item = null, IReadOnlyList<CashShopDelivery>? deliveries = null, IReadOnlyList<InventoryStackUpdate>? stackUpdates = null, AdventureCheckpoint? adventure = null, IReadOnlyList<InventoryItemRecord>? expectedInventory = null, IReadOnlyList<QuestRecord>? expectedQuests = null, uint goldCost = 0u, DevilContractUse? devilUse = null)
+	public bool HasCharacterGrant(long account, long character, string key)
+    {
+        using var db = factory.Open();
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "SELECT 1 FROM character_inventory_grant g JOIN character c USING(character_id) WHERE c.account_id=$a AND c.character_id=$c AND g.grant_key=$k";
+        cmd.Parameters.AddWithValue("$a", account);
+        cmd.Parameters.AddWithValue("$c", character);
+        cmd.Parameters.AddWithValue("$k", key);
+        return cmd.ExecuteScalar() != null;
+    }
+
+    public bool ApplyDungeonReward(long account, long character, string key, long expectedExperience, uint experience, byte level, uint gold, InventoryGrant? item = null, IReadOnlyList<CashShopDelivery>? deliveries = null, IReadOnlyList<InventoryStackUpdate>? stackUpdates = null, AdventureCheckpoint? adventure = null, IReadOnlyList<InventoryItemRecord>? expectedInventory = null, IReadOnlyList<QuestRecord>? expectedQuests = null, uint goldCost = 0u, DevilContractUse? devilUse = null, CharacterFatigueConsumption? fatigue = null, SpecialDungeonMail? mail = null)
 	{
 		SqliteAdventureStore.Validate(adventure);
+        if (fatigue != null) SqliteFatigueStore.Validate(fatigue);
 		if ((object)devilUse != null)
 		{
 			SqliteDevilContractStore.Validate(devilUse);
@@ -1277,6 +1485,8 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 		{
 			return false;
 		}
+        if (fatigue != null && !SqliteFatigueStore.Apply(sqliteConnection, sqliteTransaction,
+            new SpecialDungeonOwner(account, character), fatigue)) return false;
 		if (expectedInventory != null)
 		{
 			sqliteCommand.CommandText = "SELECT instance_id,item_id,space,slot,state,sockets,auxiliary,fusion,avatar_suffix FROM character_item WHERE character_id=$id ORDER BY instance_id";
@@ -1320,12 +1530,13 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 		if (gold != 0 || goldCost != 0)
 		{
 			sqliteCommand.CommandText = "SELECT COALESCE((SELECT gold FROM character_wallet WHERE character_id=$id),0)";
-			long num2 = Convert.ToInt64(sqliteCommand.ExecuteScalar());
-			if (num2 < goldCost || num2 - goldCost > 4294967295L - (long)gold)
+			long num2 = ClampGold(Convert.ToInt64(sqliteCommand.ExecuteScalar()));
+			if (num2 < goldCost)
 			{
 				return false;
 			}
-			sqliteCommand.Parameters.AddWithValue("$gold", num2 - goldCost + gold);
+			long nextGold = ClampGold(num2 - (long)goldCost + gold);
+			sqliteCommand.Parameters.AddWithValue("$gold", nextGold);
 			sqliteCommand.CommandText = "INSERT INTO character_wallet(character_id,gold) VALUES($id,$gold)\nON CONFLICT(character_id) DO UPDATE SET gold=excluded.gold;";
 			sqliteCommand.ExecuteNonQuery();
 		}
@@ -1374,12 +1585,27 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 		}
 		sqliteCommand.CommandText = "INSERT INTO character_inventory_grant(character_id,grant_key) VALUES($id,$key)";
 		sqliteCommand.ExecuteNonQuery();
+        if (!QueueCardMail(sqliteConnection, sqliteTransaction, account, character, mail)) return false;
+        if (factory.PlayTasks is { } tasks && Cn110PlayTasksR28.OrdinaryReceipt(key) is { } goal)
+            tasks.Record(sqliteConnection, sqliteTransaction, account, character, goal);
 		SqliteAccountMaterialStore.Normalize(sqliteConnection, sqliteTransaction, account);
 		sqliteTransaction.Commit();
 		return true;
 	}
 
-	public InventoryUseResult? EnhanceOnce(long account, long character, string key, byte[] identity, InventoryItemRecord? target, byte[]? replacement, IReadOnlyList<EquipmentMaterialConsumption> materials, uint expectedGold, uint goldCost, IReadOnlyList<EquipmentSharedConsumption> shared, byte[] response, uint? replacementItem = null, InventoryUseCooldown? cooldown = null, IReadOnlyList<CashShopDelivery>? deliveries = null, IReadOnlyList<EquipmentReplacement>? replacements = null, IReadOnlyList<ArmoryChange>? armory = null, IReadOnlyList<OptionCollectionChange>? collection = null, byte[]? replacementFusion = null, NpcFavorChange? npcFavor = null, IReadOnlyList<EquipmentRelocation>? relocations = null, EmblemUpgradeProgressChange? emblemProgress = null, EquipmentAccountGoldConsumption? accountGold = null, bool returnDestroyedFusion = false, DevilContractUse? devilUse = null, CharacterFatigueConsumption? fatigue = null, BoostUpTrainingState? trainingMission = null, IReadOnlyList<InventoryCraftRevision>? craftRevisions = null)
+	public int SacrosanctUpgradeCount(long account)
+	{
+		using SqliteConnection sqliteConnection = factory.Open();
+		using SqliteCommand sqliteCommand = sqliteConnection.CreateCommand();
+		sqliteCommand.CommandText = "CREATE TABLE IF NOT EXISTS account_sacrosanct_upgrade(account_id INTEGER PRIMARY KEY REFERENCES account(account_id) ON DELETE CASCADE, count INTEGER NOT NULL CHECK(count >= 0))";
+		sqliteCommand.ExecuteNonQuery();
+		sqliteCommand.Parameters.AddWithValue("$account", account);
+		sqliteCommand.CommandText = "SELECT count FROM account_sacrosanct_upgrade WHERE account_id=$account";
+		object obj = sqliteCommand.ExecuteScalar();
+		return (obj != null && obj != DBNull.Value) ? Convert.ToInt32(obj) : 0;
+	}
+
+	public InventoryUseResult? EnhanceOnce(long account, long character, string key, byte[] identity, InventoryItemRecord? target, byte[]? replacement, IReadOnlyList<EquipmentMaterialConsumption> materials, uint expectedGold, uint goldCost, IReadOnlyList<EquipmentSharedConsumption> shared, byte[] response, uint? replacementItem = null, InventoryUseCooldown? cooldown = null, IReadOnlyList<CashShopDelivery>? deliveries = null, IReadOnlyList<EquipmentReplacement>? replacements = null, IReadOnlyList<ArmoryChange>? armory = null, IReadOnlyList<OptionCollectionChange>? collection = null, byte[]? replacementFusion = null, NpcFavorChange? npcFavor = null, IReadOnlyList<EquipmentRelocation>? relocations = null, EmblemUpgradeProgressChange? emblemProgress = null, EquipmentAccountGoldConsumption? accountGold = null, bool returnDestroyedFusion = false, DevilContractUse? devilUse = null, CharacterFatigueConsumption? fatigue = null, BoostUpTrainingState? trainingMission = null, IReadOnlyList<InventoryCraftRevision>? craftRevisions = null, byte[]? replacementAuxiliary = null, SubjugationProgress? subjugation = null, ArmoryExtractionQuota? extractionQuota = null, IReadOnlyList<EquipmentMaterialConsumption>? vaultMaterials = null, ushort vaultInitialCapacity = 24, Cn110ExpertJobChange? expertJob = null, Cn110UpgradePotionCheck? potionCheck = null, Cn110MonsterGrade? monsterGrade = null, bool allowMaterialMetadata = false, AdventureCheckpoint? adventureR380 = null, DiregieUnlockChange? diregieUnlock = null, int? sacrosanctAccountLimit = null, SpecialDungeonMail? mail = null, IReadOnlyList<(int Offset, int Length)>? allowedStateByteRanges = null)
 	{
 		if (deliveries == null)
 		{
@@ -1402,7 +1628,9 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 			relocations = Array.Empty<EquipmentRelocation>();
 		}
 		ValidateCollection(collection);
-		if (craftRevisions == null)
+		if (replacementAuxiliary != null && (target == null || replacement == null || replacementAuxiliary.Length > 65536))
+            throw new ArgumentException("Invalid replacement appearance data");
+        if (craftRevisions == null)
 		{
 			craftRevisions = Array.Empty<InventoryCraftRevision>();
 		}
@@ -1422,6 +1650,11 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 		{
 			SqliteFatigueStore.Validate(fatigue);
 		}
+        SqliteAdventureStore.Validate(adventureR380); // R380 atomic paid entry
+        if (diregieUnlock != null)
+        {
+            SqliteDiregieUnlockStore.Validate(diregieUnlock);
+        }
 		bool flag = string.IsNullOrWhiteSpace(key) || key.Length > 128;
 		if (!flag)
 		{
@@ -1453,7 +1686,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 			}
 			flag4 = flag2;
 		}
-		bool flag7 = flag4 || ((object)target == null && (replacement != null || (deliveries.Count == 0 && replacements.Count == 0 && relocations.Count == 0 && collection.Count == 0 && (object)npcFavor == null && (object)devilUse == null && (object)fatigue == null))) || (replacement != null && (replacement.Length != 212 || BinaryPrimitives.ReadUInt32LittleEndian(replacement.AsSpan(2)) != (replacementItem ?? target.Item)));
+		bool flag7 = flag4 || ((object)target == null && (replacement != null || (deliveries.Count == 0 && replacements.Count == 0 && relocations.Count == 0 && collection.Count == 0 && (object)npcFavor == null && (object)devilUse == null && (object)fatigue == null && monsterGrade == null))) || (replacement != null && (replacement.Length != 212 || BinaryPrimitives.ReadUInt32LittleEndian(replacement.AsSpan(2)) != (replacementItem ?? target.Item)));
 		if (!flag7)
 		{
 			bool flag2;
@@ -1469,14 +1702,16 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 			}
 			flag7 = flag2;
 		}
-		if (flag7 || (replacementItem.HasValue && replacement == null) || materials.Count > 64 || materials.Select((EquipmentMaterialConsumption m) => m.Item.Instance).Distinct().Count() != materials.Count || materials.Any((EquipmentMaterialConsumption m) => m.Item.Instance == target?.Instance || m.Item.State.Length != 212 || (m.Item.Address.Space != 0 && !SqliteAccountCommonItemStore.IsAccountSpace(m.Item.Address.Space)) || m.Item.Sockets.Length != 0 || m.Item.Auxiliary.Length != 0 || m.Count == 0 || m.Count > BinaryPrimitives.ReadUInt32LittleEndian(m.Item.State.AsSpan(6))) || shared.Select((EquipmentSharedConsumption m) => m.Item).Distinct().Count() != shared.Count || shared.Any((EquipmentSharedConsumption m) => !SqliteAccountMaterialStore.Contains(m.Item) || m.Count == 0 || m.Count > m.Expected) || goldCost > expectedGold)
+		(byte Table, long Instance)? targetKey = target is null ? null : RowKey(target);
+		if (flag7 || (replacementItem.HasValue && replacement == null) || materials.Count > 64 || materials.Select((EquipmentMaterialConsumption m) => RowKey(m.Item)).Distinct().Count() != materials.Count || materials.Any((EquipmentMaterialConsumption m) => (targetKey.HasValue && RowKey(m.Item) == targetKey.Value) || m.Item.State.Length != 212 || (m.Item.Address.Space != 0 && !SqliteAccountCommonItemStore.IsAccountSpace(m.Item.Address.Space)) || (!allowMaterialMetadata && (m.Item.Sockets.Length != 0 || m.Item.Auxiliary.Length != 0)) || m.Count == 0 || m.Count > BinaryPrimitives.ReadUInt32LittleEndian(m.Item.State.AsSpan(6))) || shared.Select((EquipmentSharedConsumption m) => m.Item).Distinct().Count() != shared.Count || shared.Any((EquipmentSharedConsumption m) => !SqliteAccountMaterialStore.Contains(m.Item) || m.Count == 0 || m.Count > m.Expected) || goldCost > expectedGold)
 		{
 			throw new ArgumentException("Invalid equipment enhancement transaction");
 		}
-		if (replacements.Count > 64 || replacements.Select((EquipmentReplacement r) => r.Before.Instance).Distinct().Count() != replacements.Count || replacements.Any((EquipmentReplacement r) =>
+		if (replacements.Count > 128 || replacements.Select((EquipmentReplacement r) => RowKey(r.Before)).Distinct().Count() != replacements.Count || replacements.Any((EquipmentReplacement r) =>
 		{
 			byte[] fusion = r.Fusion;
-			bool flag8 = (fusion != null && fusion.Length > 262144) || (r.Fusion != null && (r.After == null || SqliteAccountCommonItemStore.IsAccountSpace(r.Before.Address.Space))) || r.Before.Instance == target?.Instance || materials.Any((EquipmentMaterialConsumption m) => m.Item.Instance == r.Before.Instance) || r.Before.State.Length != 212;
+			var rKey = RowKey(r.Before);
+			bool flag8 = (fusion != null && fusion.Length > 262144) || (r.Fusion != null && (r.After == null || SqliteAccountCommonItemStore.IsAccountSpace(r.Before.Address.Space))) || (targetKey.HasValue && rKey == targetKey.Value) || materials.Any((EquipmentMaterialConsumption m) => RowKey(m.Item) == rKey) || r.Before.State.Length != 212;
 			if (!flag8)
 			{
 				bool flag9 = r.After != null;
@@ -1507,7 +1742,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 		{
 			throw new ArgumentException("Invalid armory changes");
 		}
-		if (relocations.Count > 64 || relocations.Select((EquipmentRelocation r) => r.Before.Instance).Distinct().Count() != relocations.Count || relocations.Select((EquipmentRelocation r) => r.Destination).Distinct().Count() != relocations.Count || relocations.Any((EquipmentRelocation r) => r.Before.Instance <= 0 || r.Before.State.Length != 212 || r.Destination.Slot < 0 || r.Before.Address.Space == byte.MaxValue || r.Destination.Space == byte.MaxValue || r.Before.Address == r.Destination || r.Before.Instance == target?.Instance || replacements.Any((EquipmentReplacement v) => v.Before.Instance == r.Before.Instance) || materials.Any((EquipmentMaterialConsumption v) => v.Item.Instance == r.Before.Instance) || deliveries.Any((CashShopDelivery v) => v.Address == r.Destination)))
+		if (relocations.Count > 64 || relocations.Select((EquipmentRelocation r) => RowKey(r.Before)).Distinct().Count() != relocations.Count || relocations.Select((EquipmentRelocation r) => r.Destination).Distinct().Count() != relocations.Count || relocations.Any((EquipmentRelocation r) => r.Before.Instance <= 0 || r.Before.State.Length != 212 || (r.AfterState != null && (r.AfterState.Length != 212 || BinaryPrimitives.ReadUInt32LittleEndian(r.AfterState.AsSpan(2)) != r.Before.Item)) || r.Destination.Slot < 0 || r.Before.Address.Space == byte.MaxValue || r.Destination.Space == byte.MaxValue || r.Before.Address == r.Destination || (targetKey.HasValue && RowKey(r.Before) == targetKey.Value) || replacements.Any((EquipmentReplacement v) => RowKey(v.Before) == RowKey(r.Before)) || materials.Any((EquipmentMaterialConsumption v) => RowKey(v.Item) == RowKey(r.Before)) || deliveries.Any((CashShopDelivery v) => v.Address == r.Destination)))
 		{
 			throw new ArgumentException("Invalid equipment relocations");
 		}
@@ -1555,6 +1790,42 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 		{
 			throw new ArgumentException("Invalid equipment account-vault gold consumption");
 		}
+		if (allowedStateByteRanges != null && (object)target != null && replacement != null)
+		{
+			if (target.State.Length != 212 || replacement.Length != 212)
+			{
+				throw new ArgumentException("Invalid equipment enhancement transaction");
+			}
+			for (int rangeIndex = 0; rangeIndex < allowedStateByteRanges.Count; rangeIndex++)
+			{
+				(int Offset, int Length) range = allowedStateByteRanges[rangeIndex];
+				if (range.Offset < 0 || range.Length <= 0 || (long)range.Offset + range.Length > 212)
+				{
+					throw new ArgumentException($"Invalid allowed state byte range ({range.Offset}, {range.Length})");
+				}
+			}
+			for (int i = 0; i < 212; i++)
+			{
+				if (target.State[i] == replacement[i])
+				{
+					continue;
+				}
+				bool allowed = false;
+				for (int rangeIndex = 0; rangeIndex < allowedStateByteRanges.Count; rangeIndex++)
+				{
+					(int Offset, int Length) range = allowedStateByteRanges[rangeIndex];
+					if (i >= range.Offset && i < range.Offset + range.Length)
+					{
+						allowed = true;
+						break;
+					}
+				}
+				if (!allowed)
+				{
+					throw new ArgumentException($"State mutation outside allowed byte ranges at offset {i}");
+				}
+			}
+		}
 		SqliteConnection connection = factory.Open();
 		SqliteTransaction transaction;
 		try
@@ -1581,12 +1852,15 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 						return ((ReadOnlySpan<byte>)array2.AsSpan()).SequenceEqual((ReadOnlySpan<byte>)(byte[])sqliteDataReader[0]) ? new InventoryUseResult(Replayed: true, (byte[])sqliteDataReader[1]) : null;
 					}
 				}
-				if (!AdvanceCraftRevisions(connection, transaction, character, craftRevisions, array2))
+				if (monsterGrade != null && !AdvanceMonsterGrade(connection,transaction,character,monsterGrade)) return null;
+                if (potionCheck != null && ReadUpgradePotion(connection, transaction, account, character, potionCheck.Mode, potionCheck.Now) != potionCheck.Effect) return null;
+                if (!AdvanceCraftRevisions(connection, transaction, character, craftRevisions, array2))
 				{
 					return null;
 				}
 				sqliteCommand.CommandText = "SELECT COALESCE((SELECT gold FROM character_wallet WHERE character_id=$character),0)";
-				if (Convert.ToUInt32(sqliteCommand.ExecuteScalar()) != expectedGold)
+				long actualEnhanceGold = Convert.ToInt64(sqliteCommand.ExecuteScalar());
+				if (ClampGoldToUInt32(actualEnhanceGold) != expectedGold)
 				{
 					return null;
 				}
@@ -1594,6 +1868,9 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 				{
 					return null;
 				}
+				if (subjugation != null && !Cn110SubjugationStore.Matches(connection, transaction, account, character, subjugation)) return null;
+                if (!Cn110ArmoryTransactions.Apply(connection, transaction, account, character, extractionQuota, vaultMaterials, vaultInitialCapacity)) return null;
+                if (expertJob != null && !Cn110ExpertJobTransactions.Apply(connection, transaction, account, character, expertJob)) return null;
 				if ((object)fatigue != null && !SqliteFatigueStore.Apply(connection, transaction, new SpecialDungeonOwner(account, character), fatigue))
 				{
 					return null;
@@ -1607,10 +1884,10 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 					{
 						return null;
 					}
-					sqliteCommand.CommandText = "INSERT INTO character_item_cooldown VALUES($character,$cooldown,$until) ON CONFLICT(character_id,cooldown_key) DO UPDATE SET until_ms=$until";
+					sqliteCommand.CommandText = "INSERT INTO character_item_cooldown(character_id,cooldown_key,until_ms) VALUES($character,$cooldown,$until) ON CONFLICT(character_id,cooldown_key) DO UPDATE SET until_ms=$until";
 					sqliteCommand.ExecuteNonQuery();
 				}
-				if ((object)target != null && !Replace(target, replacement, replacementFusion))
+				if ((object)target != null && !Replace(target, replacement, replacementFusion, replacementAuxiliary))
 				{
 					return null;
 				}
@@ -1664,8 +1941,9 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 				}
 				if (goldCost != 0)
 				{
-					sqliteCommand.Parameters.AddWithValue("$cost", goldCost);
-					sqliteCommand.CommandText = "UPDATE character_wallet SET gold=gold-$cost WHERE character_id=$character";
+					sqliteCommand.Parameters.AddWithValue("$afterGold", (long)(expectedGold - goldCost));
+					sqliteCommand.Parameters.AddWithValue("$rawGold", actualEnhanceGold);
+					sqliteCommand.CommandText = "UPDATE character_wallet SET gold=$afterGold WHERE character_id=$character AND gold=$rawGold";
 					if (sqliteCommand.ExecuteNonQuery() != 1)
 					{
 						return null;
@@ -1710,9 +1988,34 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 					sqliteCommand4.ExecuteNonQuery();
 				}
 				SqliteAccountMaterialStore.Normalize(connection, transaction, account);
+                if (adventureR380 != null && !SqliteAdventureStore.Apply(connection, transaction, character, adventureR380)) return null; // R380
+                if (diregieUnlock != null && !SqliteDiregieUnlockStore.Apply(connection, transaction, character, diregieUnlock)) return null;
+				if (sacrosanctAccountLimit.HasValue)
+				{
+					int limit = sacrosanctAccountLimit.GetValueOrDefault();
+					if (limit <= 0)
+					{
+						return null;
+					}
+					using SqliteCommand sacrosanctCommand = connection.CreateCommand();
+					sacrosanctCommand.Transaction = transaction;
+					sacrosanctCommand.CommandText = "CREATE TABLE IF NOT EXISTS account_sacrosanct_upgrade(account_id INTEGER PRIMARY KEY REFERENCES account(account_id) ON DELETE CASCADE, count INTEGER NOT NULL CHECK(count >= 0))";
+					sacrosanctCommand.ExecuteNonQuery();
+					sacrosanctCommand.Parameters.AddWithValue("$account", account);
+					sacrosanctCommand.Parameters.AddWithValue("$limit", limit);
+					sacrosanctCommand.CommandText = "INSERT INTO account_sacrosanct_upgrade(account_id, count) VALUES($account, 1) ON CONFLICT(account_id) DO UPDATE SET count = count + 1 WHERE count < $limit";
+					if (sacrosanctCommand.ExecuteNonQuery() != 1)
+					{
+						return null;
+					}
+				}
+				if (mail != null && !QueueMail(connection, transaction, account, character, mail.Request, mail.Sender, mail.Attachments, mail.CreatedAt, mail.ExpiresAt))
+				{
+					return null;
+				}
 				sqliteCommand.Parameters.AddWithValue("$hash", array2);
 				sqliteCommand.Parameters.AddWithValue("$response", response);
-				sqliteCommand.CommandText = "INSERT INTO character_item_use VALUES($character,$key,$hash,$response)";
+				sqliteCommand.CommandText = "INSERT INTO character_item_use(character_id,operation_key,request_hash,response) VALUES($character,$key,$hash,$response)";
 				sqliteCommand.ExecuteNonQuery();
 				if ((object)trainingMission != null && (trainingMission.Step != 10 || !SqliteBoostUpTrainingStore.CompleteMission(connection, transaction, account, character, trainingMission)))
 				{
@@ -1736,7 +2039,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 				((IDisposable)connection).Dispose();
 			}
 		}
-		bool Replace(InventoryItemRecord before, byte[]? after, byte[]? fusion = null)
+		bool Replace(InventoryItemRecord before, byte[]? after, byte[]? fusion = null, byte[]? auxiliary = null)
 		{
 			if (SqliteAccountCommonItemStore.IsAccountSpace(before.Address.Space))
 			{
@@ -1775,7 +2078,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 			IL_0199:
 			using SqliteCommand sqliteCommand5 = connection.CreateCommand();
 			sqliteCommand5.Transaction = transaction;
-			sqliteCommand5.CommandText = ((after == null) ? "DELETE FROM character_item" : "UPDATE character_item SET state=$after,item_id=$afterItem,fusion=$afterFusion") + " WHERE character_id=$character AND instance_id=$instance AND item_id=$item AND space=$space AND slot=$slot AND state=$before AND sockets=$sockets AND auxiliary=$auxiliary AND fusion=$beforeFusion";
+			sqliteCommand5.CommandText = ((after == null) ? "DELETE FROM character_item" : "UPDATE character_item SET state=$after,item_id=$afterItem,fusion=$afterFusion,auxiliary=$afterAuxiliary") + " WHERE character_id=$character AND instance_id=$instance AND item_id=$item AND space=$space AND slot=$slot AND state=$before AND sockets=$sockets AND auxiliary=$auxiliary AND fusion=$beforeFusion";
 			sqliteCommand5.Parameters.AddWithValue("$character", character);
 			sqliteCommand5.Parameters.AddWithValue("$instance", before.Instance);
 			sqliteCommand5.Parameters.AddWithValue("$item", before.Item);
@@ -1790,8 +2093,13 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 				sqliteCommand5.Parameters.AddWithValue("$after", after);
 				sqliteCommand5.Parameters.AddWithValue("$afterItem", BinaryPrimitives.ReadUInt32LittleEndian(after.AsSpan(2)));
 				sqliteCommand5.Parameters.AddWithValue("$afterFusion", fusion ?? before.Fusion ?? Array.Empty<byte>());
+                sqliteCommand5.Parameters.AddWithValue("$afterAuxiliary", auxiliary ?? before.Auxiliary);
 			}
 			return sqliteCommand5.ExecuteNonQuery() == 1;
+		}
+		static (byte Table, long Instance) RowKey(InventoryItemRecord inventoryItemRecord)
+		{
+			return (Table: (byte)(SqliteAccountCommonItemStore.IsAccountSpace(inventoryItemRecord.Address.Space) ? inventoryItemRecord.Address.Space : 0), Instance: inventoryItemRecord.Instance);
 		}
 	}
 
@@ -1843,8 +2151,9 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 		}
 		if (characterRecord with
 		{
-			NameBytes = before.NameBytes
-		} != before || !((ReadOnlySpan<byte>)characterRecord.NameBytes.AsSpan()).SequenceEqual((ReadOnlySpan<byte>)before.NameBytes))
+			NameBytes = before.NameBytes, CreationOptions = before.CreationOptions
+		} != before || !characterRecord.NameBytes.AsSpan().SequenceEqual(before.NameBytes)
+			|| !characterRecord.CreationOptions.AsSpan().SequenceEqual(before.CreationOptions))
 		{
 			return null;
 		}
@@ -1921,6 +2230,26 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 			}), sqliteDataReader.GetString(6), sqliteDataReader.GetInt64(7), sqliteDataReader.GetInt64(8), sqliteDataReader.GetInt32(9)));
 		}
 		return list;
+	}
+
+	public int GetWeiyangFunding(long characterId)
+	{
+		using SqliteConnection connection = factory.Open();
+		using SqliteCommand cmd = connection.CreateCommand();
+		cmd.CommandText = "CREATE TABLE IF NOT EXISTS cn110_weiyang_funding(character_id INTEGER PRIMARY KEY REFERENCES character(character_id) ON DELETE CASCADE, pledged_gold INTEGER NOT NULL DEFAULT 0); SELECT pledged_gold FROM cn110_weiyang_funding WHERE character_id=$c";
+		cmd.Parameters.AddWithValue("$c", characterId);
+		object? val = cmd.ExecuteScalar();
+		return val is long l ? checked((int)l) : 0;
+	}
+
+	public void SetWeiyangFunding(long characterId, int amount)
+	{
+		using SqliteConnection connection = factory.Open();
+		using SqliteCommand cmd = connection.CreateCommand();
+		cmd.CommandText = "CREATE TABLE IF NOT EXISTS cn110_weiyang_funding(character_id INTEGER PRIMARY KEY REFERENCES character(character_id) ON DELETE CASCADE, pledged_gold INTEGER NOT NULL DEFAULT 0); INSERT INTO cn110_weiyang_funding(character_id, pledged_gold) VALUES($c, $a) ON CONFLICT(character_id) DO UPDATE SET pledged_gold=excluded.pledged_gold";
+		cmd.Parameters.AddWithValue("$c", characterId);
+		cmd.Parameters.AddWithValue("$a", amount);
+		cmd.ExecuteNonQuery();
 	}
 
 	public bool QueueMail(long account, long character, Guid request, string sender, IReadOnlyList<MailAttachment> attachments, long now, long expires)
@@ -2031,7 +2360,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 						throw new InvalidDataException("Mailbox is full");
 					}
 					sqliteCommand.Parameters.AddWithValue("$hash", text);
-					sqliteCommand.CommandText = "INSERT INTO gm_mail_request VALUES($request,$hash,$character,$now)";
+					sqliteCommand.CommandText = "INSERT INTO gm_mail_request(request_id,fingerprint,character_id,created_at) VALUES($request,$hash,$character,$now)";
 					sqliteCommand.ExecuteNonQuery();
 					sqliteCommand.Parameters.AddWithValue("$sender", sender);
 					sqliteCommand.Parameters.AddWithValue("$expires", expires);
@@ -2160,7 +2489,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 							}
 							sqliteCommand.CommandText = "SELECT COALESCE((SELECT gold FROM character_wallet WHERE character_id=$character),0)";
 							long num2 = Convert.ToInt64(sqliteCommand.ExecuteScalar());
-							if (num2 >= 0 && unchecked((ulong)(num2 + (long)num)) <= 4294967295uL)
+							if (num2 >= 0 && num2 <= 4294967295L - (long)num)
 							{
 								sqliteCommand.Parameters.AddWithValue("$gold", num2 + (long)num);
 								sqliteCommand.CommandText = "INSERT INTO character_wallet(character_id,gold) VALUES($character,$gold) ON CONFLICT(character_id) DO UPDATE SET gold=$gold";
@@ -2238,11 +2567,11 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 								goto end_IL_069d;
 							}
 						}
-						SqliteAccountMaterialStore.Normalize(sqliteConnection, sqliteTransaction, account);
+						if (!SqliteAccountMaterialStore.TryNormalize(sqliteConnection, sqliteTransaction, account))
+							return false;
 						sqliteTransaction.Commit();
 						flag = true;
 						break;
-						continue;
 						end_IL_069d:
 						break;
 					}
@@ -2414,7 +2743,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 				{
 					return false;
 				}
-				sqliteCommand.CommandText = "INSERT OR IGNORE INTO character_option_collection VALUES($character,$part,$option,$next)";
+				sqliteCommand.CommandText = "INSERT OR IGNORE INTO character_option_collection(character_id,part,option_id,quantity) VALUES($character,$part,$option,$next)";
 				if (sqliteCommand.ExecuteNonQuery() != 1)
 				{
 					return false;
@@ -2562,7 +2891,13 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 			{
 				return false;
 			}
-			sqliteCommand3.CommandText = "UPDATE character_item SET space=$space,slot=$slot WHERE character_id=$character AND instance_id=$instance AND space=255 AND slot=$temporary";
+			byte[] state = (equipmentRelocation.AfterState ?? equipmentRelocation.Before.State).ToArray();
+			if (state.Length >= 2)
+			{
+				BinaryPrimitives.WriteInt16LittleEndian(state.AsSpan(0, 2), equipmentRelocation.Destination.Slot);
+			}
+			sqliteCommand3.Parameters.AddWithValue("$state", state);
+			sqliteCommand3.CommandText = "UPDATE character_item SET space=$space,slot=$slot,state=$state WHERE character_id=$character AND instance_id=$instance AND space=255 AND slot=$temporary";
 			if (sqliteCommand3.ExecuteNonQuery() != 1)
 			{
 				return false;
@@ -2625,7 +2960,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 			}
 		}
 		sqliteCommand.CommandText = "SELECT COALESCE((SELECT gold FROM character_wallet WHERE character_id=$character),0)";
-		if (Convert.ToUInt32(sqliteCommand.ExecuteScalar()) != expectedGold)
+		if (ClampGoldToUInt32(Convert.ToInt64(sqliteCommand.ExecuteScalar())) != expectedGold)
 		{
 			return null;
 		}
@@ -2657,11 +2992,11 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 			}
 		}
 		sqliteCommand.Parameters.AddWithValue("$gold", num2);
-		sqliteCommand.CommandText = "INSERT INTO character_wallet VALUES($character,$gold) ON CONFLICT(character_id) DO UPDATE SET gold=$gold";
+		sqliteCommand.CommandText = "INSERT INTO character_wallet(character_id,gold) VALUES($character,$gold) ON CONFLICT(character_id) DO UPDATE SET gold=$gold";
 		sqliteCommand.ExecuteNonQuery();
 		sqliteCommand.Parameters.AddWithValue("$hash", array);
 		sqliteCommand.Parameters.AddWithValue("$response", response);
-		sqliteCommand.CommandText = "INSERT INTO character_item_use VALUES($character,$key,$hash,$response)";
+		sqliteCommand.CommandText = "INSERT INTO character_item_use(character_id,operation_key,request_hash,response) VALUES($character,$key,$hash,$response)";
 		sqliteCommand.ExecuteNonQuery();
 		sqliteTransaction.Commit();
 		return new InventoryUseResult(Replayed: false, response.ToArray());
@@ -2817,7 +3152,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 			}
 			sqliteCommand.Parameters.AddWithValue("$hash", array);
 			sqliteCommand.Parameters.AddWithValue("$body", response);
-			sqliteCommand.CommandText = "INSERT INTO character_item_use VALUES($c,$key,$hash,$body)";
+			sqliteCommand.CommandText = "INSERT INTO character_item_use(character_id,operation_key,request_hash,response) VALUES($c,$key,$hash,$body)";
 			sqliteCommand.ExecuteNonQuery();
 			sqliteTransaction.Commit();
 			return new InventoryUseResult(Replayed: false, response.ToArray());
@@ -2893,9 +3228,27 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 		return flag;
 	}
 
-	public SpecialDungeonCommitResult? CommitSpecialDungeon(SpecialDungeonOwner actor, SpecialDungeonCheckpoint state, IReadOnlyList<SpecialDungeonOwner> roster, string key, byte[] identity, byte[] response, IReadOnlyList<SpecialDungeonEconomy> economy, IReadOnlyList<SpecialDungeonQuestProgress>? quests = null, bool requireActiveReplay = false)
+	public SpecialDungeonCommitResult? CommitSpecialDungeon(SpecialDungeonOwner actor, SpecialDungeonCheckpoint state, IReadOnlyList<SpecialDungeonOwner> roster, string key, byte[] identity, byte[] response, IReadOnlyList<SpecialDungeonEconomy> economy, IReadOnlyList<SpecialDungeonQuestProgress>? quests = null, bool requireActiveReplay = false, string? playClearCounter = null, IReadOnlyList<SqliteAdventureStore.TunerCheckpointR167>? adventureR410 = null) =>
+		CommitSpecialDungeonDetailed(actor, state, roster, key, identity, response, economy, quests, requireActiveReplay, playClearCounter, adventureR410, orphanReleases: null).Result;
+
+	public SpecialDungeonCommitAttempt CommitSpecialDungeonDetailed(SpecialDungeonOwner actor, SpecialDungeonCheckpoint state, IReadOnlyList<SpecialDungeonOwner> roster, string key, byte[] identity, byte[] response, IReadOnlyList<SpecialDungeonEconomy> economy, IReadOnlyList<SpecialDungeonQuestProgress>? quests = null, bool requireActiveReplay = false, string? playClearCounter = null, IReadOnlyList<SqliteAdventureStore.TunerCheckpointR167>? adventureR410 = null, SpecialDungeonOrphanReleasePlan? orphanReleases = null)
 	{
 		ValidateSpecialDungeon(actor, state, roster, key, identity, response, economy);
+		ValidateOrphanReleasePlan(state, orphanReleases);
+        if (adventureR410 != null)
+        {
+            if (state.ExpectedRevision != -1 || adventureR410.Count != roster.Count ||
+                adventureR410.Select(member => member.Owner).Distinct().Count() != adventureR410.Count ||
+                !adventureR410.Select(member => member.Owner).ToHashSet().SetEquals(roster))
+                throw new ArgumentException("Invalid R410 tuner atomic admission roster");
+            foreach (SqliteAdventureStore.TunerCheckpointR167 member in adventureR410)
+            {
+                SqliteAdventureStore.Validate(member.Checkpoint);
+                if (member.Checkpoint.ExpectedRevision != -1 || member.Checkpoint.Closed ||
+                    member.Checkpoint.RunId != state.RunId)
+                    throw new ArgumentException("Invalid R410 tuner atomic admission checkpoint");
+            }
+        }
 		if (quests == null)
 		{
 			quests = Array.Empty<SpecialDungeonQuestProgress>();
@@ -2927,7 +3280,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 			using SqliteCommand sqliteCommand = SpecialStatement(sqliteConnection, sqliteTransaction, "SELECT EXISTS(SELECT 1 FROM character WHERE character_id=$c AND account_id=$a)", ("$c", item2.Character), ("$a", item2.Account));
 			if (Convert.ToInt32(sqliteCommand.ExecuteScalar()) != 1)
 			{
-				return null;
+				return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.CharacterUnavailable);
 			}
 		}
 		using (SqliteCommand sqliteCommand2 = SpecialStatement(sqliteConnection, sqliteTransaction, "SELECT account_id,character_id FROM special_dungeon_member WHERE run_id=$r", ("$r", state.RunId)))
@@ -2942,7 +3295,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 			}
 			if ((hashSet.Count != 0 && !hashSet.SetEquals(roster)) || (hashSet.Count == 0 && state.ExpectedRevision >= 0))
 			{
-				return null;
+				return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.RunRosterConflict);
 			}
 		}
 		using (SqliteCommand sqliteCommand3 = SpecialStatement(sqliteConnection, sqliteTransaction, "SELECT content,rules_hash FROM special_dungeon_run WHERE run_id=$r", ("$r", state.RunId)))
@@ -2950,7 +3303,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 			using SqliteDataReader sqliteDataReader2 = sqliteCommand3.ExecuteReader();
 			if (sqliteDataReader2.Read() && (sqliteDataReader2.GetString(0) != state.Content || sqliteDataReader2.GetString(1) != state.RulesHash))
 			{
-				return null;
+				return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.RunRulesConflict);
 			}
 		}
 		byte[] array = SHA256.HashData(identity);
@@ -2962,7 +3315,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 			{
 				if (!((ReadOnlySpan<byte>)array.AsSpan()).SequenceEqual((ReadOnlySpan<byte>)(byte[])sqliteDataReader3[0]))
 				{
-					return null;
+					return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.ReceiptConflict);
 				}
 				specialDungeonCommitResult = new SpecialDungeonCommitResult(Replayed: true, sqliteDataReader3.GetInt64(1), (byte[])sqliteDataReader3[2]);
 			}
@@ -2974,37 +3327,84 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 				using SqliteCommand sqliteCommand5 = SpecialStatement(sqliteConnection, sqliteTransaction, "SELECT EXISTS(SELECT 1 FROM special_dungeon_run WHERE run_id=$r AND closed=0)", ("$r", state.RunId));
 				if (Convert.ToInt32(sqliteCommand5.ExecuteScalar()) != 1)
 				{
-					return null;
+					return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.ReplayNotActive);
 				}
 				foreach (SpecialDungeonOwner item3 in roster)
 				{
 					using SqliteCommand sqliteCommand6 = SpecialStatement(sqliteConnection, sqliteTransaction, "SELECT EXISTS(SELECT 1 FROM special_dungeon_member WHERE run_id=$r AND character_id=$c AND account_id=$a AND active=1)", ("$r", state.RunId), ("$c", item3.Character), ("$a", item3.Account));
 					if (Convert.ToInt32(sqliteCommand6.ExecuteScalar()) != 1)
 					{
-						return null;
+						return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.ReplayNotActive);
 					}
 				}
 			}
-			return specialDungeonCommitResult;
+			return new SpecialDungeonCommitAttempt(specialDungeonCommitResult);
+		}
+
+		if (orphanReleases != null && (orphanReleases.SpecialDungeons.Count > 0 || orphanReleases.Adventures.Count > 0))
+		{
+			if (!ApplyOrphanReleasePlan(sqliteConnection, sqliteTransaction, orphanReleases))
+			{
+				return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.OrphanReclaimConflict);
+			}
+		}
+
+		if (state.ActivateMembers)
+		{
+			if (state.ExpectedRevision < 0 || state.Closed || state.ReleasedOwners.Count != 0 ||
+				state.Content is not ("subjugation-party:anton" or "subjugation-party:luke"))
+				throw new ArgumentException("Invalid reserved member activation");
+			using SqliteCommand ready = SpecialStatement(sqliteConnection, sqliteTransaction, """
+				SELECT count(*) FROM special_dungeon_member m
+				WHERE m.run_id=$r AND m.active=0
+				  AND EXISTS(SELECT 1 FROM special_dungeon_receipt p
+				    WHERE p.run_id=$r AND p.operation_key='party-ready-all')
+				  AND EXISTS(SELECT 1 FROM special_dungeon_receipt p
+				    WHERE p.run_id=$r AND p.operation_key='party-economy-quote')
+				""", ("$r", state.RunId));
+			if (Convert.ToInt32(ready.ExecuteScalar()) != roster.Count) return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.ReservedActivationConflict);
+			IReadOnlyList<SpecialDungeonLockOccupancy> reservedBlocks = CollectBlockingLocks(sqliteConnection, sqliteTransaction, roster);
+			if (reservedBlocks.Count > 0)
+			{
+				return new SpecialDungeonCommitAttempt(
+					null,
+					reservedBlocks.Any(b => b.IsSpecialDungeon) ? SpecialDungeonRejectReason.OccupiedBySpecialDungeon : SpecialDungeonRejectReason.OccupiedByAdventure,
+					reservedBlocks);
+			}
+			SubjugationPartyIntent? intent = JsonSerializer.Deserialize<SubjugationPartyIntent>(state.Payload);
+			if (intent == null || intent.RunId != state.RunId ||
+				!intent.Roster.Select(s => new SpecialDungeonOwner(s.Account, s.Character)).ToHashSet().SetEquals(roster))
+				return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.ReservedActivationConflict);
+			var progress = new SubjugationProgress(intent.Content, intent.Day, intent.Stage, intent.StageCount)
+				{ EntryRoster = intent.Roster };
+			if (!Cn110SubjugationStore.Matches(sqliteConnection, sqliteTransaction,
+				actor.Account, actor.Character, progress)) return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.ReservedActivationConflict);
 		}
 		if (state.ExpectedRevision == -1)
 		{
-			foreach (SpecialDungeonOwner item4 in roster)
+			IReadOnlyList<SpecialDungeonLockOccupancy> blockingLocks = CollectBlockingLocks(sqliteConnection, sqliteTransaction, roster);
+			if (blockingLocks.Count > 0)
 			{
-				using SqliteCommand sqliteCommand7 = SpecialStatement(sqliteConnection, sqliteTransaction, "SELECT EXISTS(SELECT 1 FROM special_dungeon_member WHERE character_id=$c AND active=1) OR EXISTS(SELECT 1 FROM character_adventure_state WHERE character_id=$c AND closed=0)", ("$c", item4.Character));
-				if (Convert.ToInt32(sqliteCommand7.ExecuteScalar()) != 0)
-				{
-					return null;
-				}
+				return new SpecialDungeonCommitAttempt(
+					null,
+					blockingLocks.Any(b => b.IsSpecialDungeon) ? SpecialDungeonRejectReason.OccupiedBySpecialDungeon : SpecialDungeonRejectReason.OccupiedByAdventure,
+					blockingLocks);
 			}
-			using SqliteCommand sqliteCommand8 = SpecialStatement(sqliteConnection, sqliteTransaction, "INSERT OR IGNORE INTO special_dungeon_run VALUES($r,$c,$h,0,$p,$closed)", ("$r", state.RunId), ("$c", state.Content), ("$h", state.RulesHash), ("$p", state.Payload), ("$closed", state.Closed ? 1 : 0));
+            if (adventureR410 != null)
+            {
+                foreach (SqliteAdventureStore.TunerCheckpointR167 member in adventureR410)
+                    if (!SqliteAdventureStore.Apply(sqliteConnection, sqliteTransaction,
+                        member.Owner.Character, member.Checkpoint))
+                        return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.OccupiedByAdventure, CollectBlockingLocks(sqliteConnection, sqliteTransaction, roster));
+            }
+			using SqliteCommand sqliteCommand8 = SpecialStatement(sqliteConnection, sqliteTransaction, "INSERT OR IGNORE INTO special_dungeon_run(run_id,content,rules_hash,revision,payload,closed) VALUES($r,$c,$h,0,$p,$closed)", ("$r", state.RunId), ("$c", state.Content), ("$h", state.RulesHash), ("$p", state.Payload), ("$closed", state.Closed ? 1 : 0));
 			if (sqliteCommand8.ExecuteNonQuery() != 1)
 			{
-				return null;
+				return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.RunAlreadyExists);
 			}
 			foreach (SpecialDungeonOwner item5 in roster)
 			{
-				using SqliteCommand sqliteCommand9 = SpecialStatement(sqliteConnection, sqliteTransaction, "INSERT INTO special_dungeon_member VALUES($r,$c,$a,1)", ("$r", state.RunId), ("$c", item5.Character), ("$a", item5.Account));
+				using SqliteCommand sqliteCommand9 = SpecialStatement(sqliteConnection, sqliteTransaction, "INSERT INTO special_dungeon_member(run_id,character_id,account_id,active) VALUES($r,$c,$a,1)", ("$r", state.RunId), ("$c", item5.Character), ("$a", item5.Account));
 				sqliteCommand9.ExecuteNonQuery();
 			}
 		}
@@ -3013,7 +3413,14 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 			using SqliteCommand sqliteCommand10 = SpecialStatement(sqliteConnection, sqliteTransaction, "UPDATE special_dungeon_run SET revision=revision+1,payload=$p,closed=$closed\r\nWHERE run_id=$r AND content=$c AND rules_hash=$h AND revision=$v AND closed=0", ("$r", state.RunId), ("$c", state.Content), ("$h", state.RulesHash), ("$v", state.ExpectedRevision), ("$p", state.Payload), ("$closed", state.Closed ? 1 : 0));
 			if (sqliteCommand10.ExecuteNonQuery() != 1)
 			{
-				return null;
+				return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.VersionOrClosedConflict);
+			}
+			if (state.ActivateMembers)
+			{
+				using SqliteCommand activate = SpecialStatement(sqliteConnection, sqliteTransaction,
+					"UPDATE special_dungeon_member SET active=1 WHERE run_id=$r AND active=0",
+					("$r", state.RunId));
+				if (activate.ExecuteNonQuery() != roster.Count) return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.ReservedActivationConflict);
 			}
 		}
 		foreach (SpecialDungeonQuestProgress quest in quests)
@@ -3022,17 +3429,17 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 			using SqliteCommand sqliteCommand11 = SpecialStatement(sqliteConnection, sqliteTransaction, "UPDATE character_quest SET remaining=$next WHERE character_id=$c AND quest_id=$q AND remaining=$before", ("$c", quest.Owner.Character), ("$q", progress.Quest), ("$before", progress.Expected), ("$next", progress.Remaining));
 			if (sqliteCommand11.ExecuteNonQuery() != 1)
 			{
-				return null;
+				return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.QuestStateConflict);
 			}
 			string huntEvent = quest.HuntEvent;
 			if (huntEvent == null)
 			{
 				continue;
 			}
-			using SqliteCommand sqliteCommand12 = SpecialStatement(sqliteConnection, sqliteTransaction, "INSERT OR IGNORE INTO character_quest_event VALUES($c,$q,$event)", ("$c", quest.Owner.Character), ("$q", progress.Quest), ("$event", huntEvent));
+			using SqliteCommand sqliteCommand12 = SpecialStatement(sqliteConnection, sqliteTransaction, "INSERT OR IGNORE INTO character_quest_event(character_id,quest_id,event_key) VALUES($c,$q,$event)", ("$c", quest.Owner.Character), ("$q", progress.Quest), ("$event", huntEvent));
 			if (sqliteCommand12.ExecuteNonQuery() != 1)
 			{
-				return null;
+				return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.QuestStateConflict);
 			}
 		}
 		foreach (SpecialDungeonEconomy item6 in economy)
@@ -3048,7 +3455,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 				}
 				if (!SqliteAsrahanLibraryProgressStore.Apply(sqliteConnection, sqliteTransaction, item6.Owner, asrahanLibraryProgress))
 				{
-					return null;
+					return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.EconomyOrInventoryConflict);
 				}
 			}
 			DazzlementChange dazzlement = item6.Dazzlement;
@@ -3061,7 +3468,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 				}
 				if (!SqliteDazzlementStore.Apply(sqliteConnection, sqliteTransaction, item6.Owner, dazzlement))
 				{
-					return null;
+					return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.EconomyOrInventoryConflict);
 				}
 			}
 			ArbitratorProgressChange arbitratorProgress = item6.ArbitratorProgress;
@@ -3073,7 +3480,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 				}
 				if (!SqliteArbitratorProgressStore.Apply(sqliteConnection, sqliteTransaction, item6.Owner, arbitratorProgress))
 				{
-					return null;
+					return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.EconomyOrInventoryConflict);
 				}
 			}
 			WatcherGaugeChange watcherGauge = item6.WatcherGauge;
@@ -3085,7 +3492,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 				}
 				if (!SqliteWatcherGaugeStore.Apply(sqliteConnection, sqliteTransaction, item6.Owner, watcherGauge))
 				{
-					return null;
+					return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.EconomyOrInventoryConflict);
 				}
 			}
 			RubyCurseAccountChange rubyCurse = item6.RubyCurse;
@@ -3097,7 +3504,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 				}
 				if (!SqliteRubyCurseStore.Apply(sqliteConnection, sqliteTransaction, account, rubyCurse))
 				{
-					return null;
+					return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.EconomyOrInventoryConflict);
 				}
 			}
 			SpecialDungeonCharacterBinding characterBinding = item6.CharacterBinding;
@@ -3121,7 +3528,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 				}
 				if (!SqliteSpecialDungeonBindings.Apply(sqliteConnection, sqliteTransaction, item6.Owner, characterBinding))
 				{
-					return null;
+					return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.UsageLimitOrCounterConflict);
 				}
 			}
 			SpecialDungeonExperience experience = item6.Experience;
@@ -3134,19 +3541,19 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 					using SqliteCommand sqliteCommand13 = SpecialStatement(sqliteConnection, sqliteTransaction, "SELECT COALESCE(SUM(experience),0) FROM account_explorer_contribution WHERE account_id=$a", ("$a", account));
 					if (Convert.ToInt64(sqliteCommand13.ExecuteScalar()) != valueOrDefault)
 					{
-						return null;
+						return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.EconomyOrInventoryConflict);
 					}
 				}
 				using SqliteCommand sqliteCommand14 = SpecialStatement(sqliteConnection, sqliteTransaction, "UPDATE character SET experience=$next,level=$level WHERE account_id=$a AND character_id=$c AND experience=$before AND level=$old", ("$a", account), ("$c", character), ("$before", experience.ExpectedExperience), ("$old", experience.ExpectedLevel), ("$next", checked(experience.ExpectedExperience + experience.Amount)), ("$level", experience.Level));
 				if (sqliteCommand14.ExecuteNonQuery() != 1)
 				{
-					return null;
+					return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.EconomyOrInventoryConflict);
 				}
 			}
 			CharacterFatigueConsumption fatigue = item6.Fatigue;
 			if ((object)fatigue != null && !SqliteFatigueStore.Apply(sqliteConnection, sqliteTransaction, item6.Owner, fatigue))
 			{
-				return null;
+				return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.EconomyOrInventoryConflict);
 			}
 			foreach (SpecialDungeonUsage item7 in item6.Usage)
 			{
@@ -3160,7 +3567,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 					using SqliteCommand sqliteCommand15 = SpecialStatement(sqliteConnection, sqliteTransaction, $"SELECT count FROM {value}\r\nWHERE {value2}=$c AND content=$content AND period=$period AND counter=$counter AND stage=$stage", ("$c", num), ("$content", state.Content), ("$period", item7.Period), ("$counter", item7.Counter), ("$stage", item7.Stage));
 					if (Convert.ToInt32(sqliteCommand15.ExecuteScalar() ?? ((object)0)) != valueOrDefault2)
 					{
-						return null;
+						return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.UsageLimitOrCounterConflict);
 					}
 				}
 				if (item7.Amount == 0)
@@ -3170,19 +3577,20 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 				using SqliteCommand sqliteCommand16 = SpecialStatement(sqliteConnection, sqliteTransaction, $"INSERT INTO {value} VALUES($c,$content,$period,$counter,$stage,$amount)\r\nON CONFLICT({value2},content,period,counter,stage) DO UPDATE SET count=count+$amount\r\nWHERE count <= $maximum-$amount", ("$c", num), ("$content", state.Content), ("$period", item7.Period), ("$counter", item7.Counter), ("$stage", item7.Stage), ("$amount", item7.Amount), ("$maximum", item7.Maximum));
 				if (sqliteCommand16.ExecuteNonQuery() != 1)
 				{
-					return null;
+					return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.UsageLimitOrCounterConflict);
 				}
 			}
 			using (SqliteCommand sqliteCommand17 = SpecialStatement(sqliteConnection, sqliteTransaction, "SELECT COALESCE((SELECT gold FROM character_wallet WHERE character_id=$c),0)", ("$c", character)))
 			{
-				if (Convert.ToInt64(sqliteCommand17.ExecuteScalar()) != item6.ExpectedGold)
+				if (ClampGold(Convert.ToInt64(sqliteCommand17.ExecuteScalar())) != item6.ExpectedGold)
 				{
-					return null;
+					return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.EconomyOrInventoryConflict);
 				}
 			}
 			if (item6.GoldCost != 0 || item6.GoldReward != 0)
 			{
-				using SqliteCommand sqliteCommand18 = SpecialStatement(sqliteConnection, sqliteTransaction, "INSERT INTO character_wallet(character_id,gold) VALUES($c,$next) ON CONFLICT(character_id) DO UPDATE SET gold=$next", ("$c", character), ("$next", (long)item6.ExpectedGold - (long)item6.GoldCost + item6.GoldReward));
+				long nextGold = ClampGold((long)item6.ExpectedGold - (long)item6.GoldCost + item6.GoldReward);
+				using SqliteCommand sqliteCommand18 = SpecialStatement(sqliteConnection, sqliteTransaction, "INSERT INTO character_wallet(character_id,gold) VALUES($c,$next) ON CONFLICT(character_id) DO UPDATE SET gold=$next", ("$c", character), ("$next", nextGold));
 				sqliteCommand18.ExecuteNonQuery();
 			}
 			SqliteAccountMaterialStore.Normalize(sqliteConnection, sqliteTransaction, account);
@@ -3191,15 +3599,28 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 				using SqliteCommand sqliteCommand19 = SpecialStatement(sqliteConnection, sqliteTransaction, "UPDATE account_material SET count=count-$count WHERE account_id=$a AND item_id=$item AND count=$before", ("$a", account), ("$item", item8.Item), ("$before", item8.Expected), ("$count", item8.Count));
 				if (sqliteCommand19.ExecuteNonQuery() != 1)
 				{
-					return null;
+					return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.EconomyOrInventoryConflict);
 				}
 			}
-			foreach (InventoryItemRecord instanceConsumption in item6.InstanceConsumptions)
+			if (item6.TunerPass is { } pass)
+            {
+                bool sharedPass = SqliteAccountCommonItemStore.IsAccountSpace(pass.Address.Space);
+                string table = pass.Address.Space switch { 0 => "character_item", 44 => "account_inventory_item",
+                    45 => "account_common_item", _ => throw new InvalidDataException("Invalid tuner pass storage") };
+                string ownerColumn = sharedPass ? "account_id" : "character_id";
+                string location = sharedPass ? "" : " AND space=0";
+                using var held = SpecialStatement(sqliteConnection, sqliteTransaction,
+                    $"SELECT EXISTS(SELECT 1 FROM {table} WHERE {ownerColumn}=$owner AND slot=$slot AND instance_id=$i AND item_id=$item AND state=$state{location})",
+                    ("$owner", sharedPass ? account : character), ("$slot",pass.Address.Slot), ("$i",pass.Instance),
+                    ("$item",pass.Item), ("$state",pass.State));
+                if (Convert.ToInt32(held.ExecuteScalar()) != 1) return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.EconomyOrInventoryConflict);
+            }
+            foreach (InventoryItemRecord instanceConsumption in item6.InstanceConsumptions)
 			{
 				using SqliteCommand sqliteCommand20 = SpecialStatement(sqliteConnection, sqliteTransaction, "DELETE FROM character_item WHERE character_id=$c AND instance_id=$i AND item_id=$item AND space=$space AND slot=$slot AND state=$before AND sockets=$sockets AND auxiliary=$aux AND fusion=$fusion", ("$c", character), ("$i", instanceConsumption.Instance), ("$item", instanceConsumption.Item), ("$space", instanceConsumption.Address.Space), ("$slot", instanceConsumption.Address.Slot), ("$before", instanceConsumption.State), ("$sockets", instanceConsumption.Sockets), ("$aux", instanceConsumption.Auxiliary), ("$fusion", instanceConsumption.Fusion ?? Array.Empty<byte>()));
 				if (sqliteCommand20.ExecuteNonQuery() != 1)
 				{
-					return null;
+					return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.EconomyOrInventoryConflict);
 				}
 			}
 			foreach (EquipmentMaterialConsumption material in item6.Materials)
@@ -3212,19 +3633,19 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 				{
 					if (!SqliteAccountCommonItemStore.Replace(sqliteConnection, sqliteTransaction, account, item, (num2 == 0) ? null : array2))
 					{
-						return null;
+						return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.EconomyOrInventoryConflict);
 					}
 					continue;
 				}
 				using SqliteCommand sqliteCommand21 = SpecialStatement(sqliteConnection, sqliteTransaction, ((num2 == 0) ? "DELETE FROM character_item" : "UPDATE character_item SET state=$next") + " WHERE character_id=$c AND instance_id=$i AND item_id=$item AND space=$space AND slot=$slot AND state=$before AND sockets=$sockets AND auxiliary=$aux AND fusion=$fusion", ("$c", character), ("$i", item.Instance), ("$item", item.Item), ("$space", item.Address.Space), ("$slot", item.Address.Slot), ("$before", item.State), ("$sockets", item.Sockets), ("$aux", item.Auxiliary), ("$fusion", item.Fusion ?? Array.Empty<byte>()), ("$next", array2));
 				if (sqliteCommand21.ExecuteNonQuery() != 1)
 				{
-					return null;
+					return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.EconomyOrInventoryConflict);
 				}
 			}
 			if (!InventoryStackUpdates.Apply(sqliteConnection, sqliteTransaction, character, item6.StackUpdates))
 			{
-				return null;
+				return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.EconomyOrInventoryConflict);
 			}
 			for (int num3 = 0; num3 < item6.Deliveries.Count; num3++)
 			{
@@ -3234,13 +3655,13 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 					using SqliteCommand sqliteCommand22 = SpecialStatement(sqliteConnection, sqliteTransaction, "SELECT COALESCE((SELECT count FROM account_material WHERE account_id=$a AND item_id=$item),0)", ("$a", account), ("$item", cashShopDelivery.Item));
 					if (Convert.ToInt64(sqliteCommand22.ExecuteScalar()) + BinaryPrimitives.ReadUInt32LittleEndian(cashShopDelivery.State.AsSpan(6)) > int.MaxValue)
 					{
-						return null;
+						return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.EconomyOrInventoryConflict);
 					}
 				}
 				using SqliteCommand sqliteCommand23 = SpecialStatement(sqliteConnection, sqliteTransaction, "SELECT EXISTS(SELECT 1 FROM character_item WHERE character_id=$c AND space=$space AND slot=$slot)", ("$c", character), ("$space", cashShopDelivery.Address.Space), ("$slot", cashShopDelivery.Address.Slot));
 				if (Convert.ToInt32(sqliteCommand23.ExecuteScalar()) != 0)
 				{
-					return null;
+					return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.EconomyOrInventoryConflict);
 				}
 				sqliteCommand23.CommandText = "INSERT INTO character_item(character_id,grant_key,item_id,space,slot,state,sockets,auxiliary,fusion,avatar_suffix) VALUES($c,$grant,$item,$space,$slot,$state,$sockets,$aux,$fusion,$avatarSuffix)";
 				sqliteCommand23.Parameters.AddWithValue("$grant", $"special:{state.RunId}:{key}:{num3}");
@@ -3262,14 +3683,25 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 			{
 				if (!QueueMail(sqliteConnection, sqliteTransaction, account, character, mail.Request, mail.Sender, mail.Attachments, mail.CreatedAt, mail.ExpiresAt))
 				{
-					return null;
+					return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.EconomyOrInventoryConflict);
 				}
 			}
 			catch (InvalidDataException ex) when (ex.Message == "Mailbox is full")
 			{
-				return null;
+				return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.EconomyOrInventoryConflict);
 			}
 		}
+		if (!Cn110DungeonEntryLedger.Apply(sqliteConnection, sqliteTransaction, state, roster, economy)) return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.UsageLimitOrCounterConflict);
+        if (playClearCounter != null && factory.PlayTasks is { } playTasks)
+        {
+            var qualified=economy.Where(plan=>plan.Usage.Any(u=>u.Counter==playClearCounter && !u.CheckOnly && u.Amount>0)).ToArray();
+            string source=FormattableString.Invariant($"{state.Content}:{qualified.Length}");
+            foreach (var plan in qualified)
+            {
+                playTasks.Record(sqliteConnection,sqliteTransaction,plan.Owner.Account,plan.Owner.Character,PlayGoalR28.Clear);
+                playTasks.RecordMist(sqliteConnection,sqliteTransaction,plan.Owner.Account,plan.Owner.Character,source);
+            }
+        }
 		long num4 = state.ExpectedRevision + 1;
 		if (state.Closed)
 		{
@@ -3283,16 +3715,176 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 				using SqliteCommand sqliteCommand25 = SpecialStatement(sqliteConnection, sqliteTransaction, "UPDATE special_dungeon_member SET active=0 WHERE run_id=$r AND character_id=$c AND account_id=$a", ("$r", state.RunId), ("$c", releasedOwner.Character), ("$a", releasedOwner.Account));
 				if (sqliteCommand25.ExecuteNonQuery() != 1)
 				{
-					return null;
+					return new SpecialDungeonCommitAttempt(null, SpecialDungeonRejectReason.RunRosterConflict);
 				}
 			}
 		}
-		using (SqliteCommand sqliteCommand26 = SpecialStatement(sqliteConnection, sqliteTransaction, "INSERT INTO special_dungeon_receipt VALUES($r,$k,$hash,$v,$response)", ("$r", state.RunId), ("$k", key), ("$hash", array), ("$v", num4), ("$response", response)))
+		using (SqliteCommand sqliteCommand26 = SpecialStatement(sqliteConnection, sqliteTransaction, "INSERT INTO special_dungeon_receipt(run_id,operation_key,request_hash,revision,response) VALUES($r,$k,$hash,$v,$response)", ("$r", state.RunId), ("$k", key), ("$hash", array), ("$v", num4), ("$response", response)))
 		{
 			sqliteCommand26.ExecuteNonQuery();
 		}
 		sqliteTransaction.Commit();
-		return new SpecialDungeonCommitResult(Replayed: false, num4, response.ToArray());
+		return new SpecialDungeonCommitAttempt(new SpecialDungeonCommitResult(Replayed: false, num4, response.ToArray()));
+	}
+
+	private static void ValidateOrphanReleasePlan(SpecialDungeonCheckpoint state, SpecialDungeonOrphanReleasePlan? plan)
+	{
+		if (plan == null || (plan.SpecialDungeons.Count == 0 && plan.Adventures.Count == 0))
+		{
+			return;
+		}
+		if (state.ExpectedRevision != -1)
+		{
+			throw new ArgumentException("Orphan release plan requires a fresh admission");
+		}
+		HashSet<string> seenRuns = new HashSet<string>(StringComparer.Ordinal);
+		foreach (SpecialDungeonReclaimTarget t in plan.SpecialDungeons)
+		{
+			if (!Guid.TryParseExact(t.RunId, "N", out Guid parsed) || parsed == Guid.Empty || t.RunId == state.RunId ||
+				string.IsNullOrWhiteSpace(t.ExpectedContent) || t.ExpectedContent.Length > 80 ||
+				t.ExpectedRulesHash.Length != 64 || t.ExpectedRulesHash.Any(c => !Uri.IsHexDigit(c)) ||
+				t.ExpectedRevision < 0 || t.MemberOwnersToDeactivate.Count == 0 ||
+				t.MemberOwnersToDeactivate.Distinct().Count() != t.MemberOwnersToDeactivate.Count ||
+				(t.UpdatedClosedPayload is { Length: 0 or > 2097152 }) ||
+				!seenRuns.Add(t.RunId))
+			{
+				throw new ArgumentException("Invalid special dungeon orphan reclaim target");
+			}
+		}
+		HashSet<long> seenChars = new HashSet<long>();
+		foreach (AdventureReclaimTarget a in plan.Adventures)
+		{
+			if (string.IsNullOrWhiteSpace(a.RunId) || a.RunId.Length > 64 || a.ExpectedRevision < 0 ||
+				(a.UpdatedClosedPayload is { Length: 0 or > 2097152 }) ||
+				!seenChars.Add(a.Owner.Character))
+			{
+				throw new ArgumentException("Invalid adventure orphan reclaim target");
+			}
+		}
+	}
+
+	private static bool ApplyOrphanReleasePlan(SqliteConnection db, SqliteTransaction tx, SpecialDungeonOrphanReleasePlan plan)
+	{
+		foreach (SpecialDungeonReclaimTarget t in plan.SpecialDungeons)
+		{
+			using (SqliteCommand check = SpecialStatement(db, tx,
+				"SELECT content,rules_hash,revision,closed FROM special_dungeon_run WHERE run_id=$r",
+				("$r", t.RunId)))
+			{
+				using SqliteDataReader reader = check.ExecuteReader();
+				if (!reader.Read() ||
+					reader.GetString(0) != t.ExpectedContent ||
+					reader.GetString(1) != t.ExpectedRulesHash ||
+					reader.GetInt64(2) != t.ExpectedRevision ||
+					reader.GetBoolean(3) != t.ExpectAlreadyClosed)
+				{
+					return false;
+				}
+			}
+			foreach (SpecialDungeonOwner owner in t.MemberOwnersToDeactivate)
+			{
+				using SqliteCommand deactivate = SpecialStatement(db, tx,
+					"UPDATE special_dungeon_member SET active=0 WHERE run_id=$r AND character_id=$c AND account_id=$a AND active=1",
+					("$r", t.RunId), ("$c", owner.Character), ("$a", owner.Account));
+				if (deactivate.ExecuteNonQuery() != 1)
+				{
+					return false;
+				}
+			}
+			if (!t.ExpectAlreadyClosed)
+			{
+				using SqliteCommand closeRun = SpecialStatement(db, tx,
+					"UPDATE special_dungeon_run SET revision=revision+1,payload=COALESCE($p,payload),closed=1 " +
+					"WHERE run_id=$r AND content=$c AND rules_hash=$h AND revision=$v AND closed=0 " +
+					"AND NOT EXISTS(SELECT 1 FROM special_dungeon_member m WHERE m.run_id=$r AND m.active=1)",
+					("$r", t.RunId), ("$c", t.ExpectedContent), ("$h", t.ExpectedRulesHash),
+					("$v", t.ExpectedRevision), ("$p", (object)t.UpdatedClosedPayload ?? DBNull.Value));
+				if (closeRun.ExecuteNonQuery() != 1)
+				{
+					return false;
+				}
+			}
+			else
+			{
+				using SqliteCommand remainingActive = SpecialStatement(db, tx,
+					"SELECT EXISTS(SELECT 1 FROM special_dungeon_member m WHERE m.run_id=$r AND m.active=1)",
+					("$r", t.RunId));
+				if (Convert.ToInt32(remainingActive.ExecuteScalar()) != 0)
+				{
+					return false;
+				}
+			}
+		}
+		foreach (AdventureReclaimTarget a in plan.Adventures)
+		{
+			using SqliteCommand closeAdv = SpecialStatement(db, tx,
+				"UPDATE character_adventure_state SET revision=revision+1,payload=COALESCE($p,payload),closed=1 " +
+				"WHERE character_id=$c AND run_id=$r AND revision=$v AND closed=0 " +
+				"AND EXISTS(SELECT 1 FROM character WHERE character_id=$c AND account_id=$a)",
+				("$c", a.Owner.Character), ("$a", a.Owner.Account), ("$r", a.RunId),
+				("$v", a.ExpectedRevision), ("$p", (object)a.UpdatedClosedPayload ?? DBNull.Value));
+			if (closeAdv.ExecuteNonQuery() != 1)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	private static IReadOnlyList<SpecialDungeonLockOccupancy> CollectBlockingLocks(SqliteConnection db, SqliteTransaction tx, IReadOnlyList<SpecialDungeonOwner> roster)
+	{
+		List<SpecialDungeonLockOccupancy> blocks = new List<SpecialDungeonLockOccupancy>();
+		foreach (SpecialDungeonOwner owner in roster)
+		{
+			using (SqliteCommand sd = SpecialStatement(db, tx,
+				"SELECT m.account_id,r.run_id,r.content,r.rules_hash,r.revision,r.payload,r.closed " +
+				"FROM special_dungeon_member m JOIN special_dungeon_run r ON r.run_id=m.run_id " +
+				"WHERE m.character_id=$c AND m.active=1",
+				("$c", owner.Character)))
+			{
+				using SqliteDataReader reader = sd.ExecuteReader();
+				if (reader.Read())
+				{
+					string runId = reader.GetString(1);
+					SpecialDungeonOwner memberOwner = new SpecialDungeonOwner(reader.GetInt64(0), owner.Character);
+					string content = reader.GetString(2);
+					string rulesHash = reader.GetString(3);
+					long revision = reader.GetInt64(4);
+					byte[] payload = (byte[])reader[5];
+					bool closed = reader.GetBoolean(6);
+					List<SpecialDungeonOwner> activeOwners = new List<SpecialDungeonOwner>();
+					using SqliteCommand activeCmd = SpecialStatement(db, tx,
+						"SELECT account_id,character_id FROM special_dungeon_member WHERE run_id=$r AND active=1 ORDER BY character_id",
+						("$r", runId));
+					using SqliteDataReader activeReader = activeCmd.ExecuteReader();
+					while (activeReader.Read())
+					{
+						activeOwners.Add(new SpecialDungeonOwner(activeReader.GetInt64(0), activeReader.GetInt64(1)));
+					}
+					blocks.Add(new SpecialDungeonLockOccupancy(memberOwner, true, runId, content, rulesHash, revision, payload, closed, activeOwners));
+				}
+			}
+			using (SqliteCommand adv = SpecialStatement(db, tx,
+				"SELECT run_id,revision,payload,closed FROM character_adventure_state WHERE character_id=$c AND closed=0",
+				("$c", owner.Character)))
+			{
+				using SqliteDataReader reader = adv.ExecuteReader();
+				if (reader.Read())
+				{
+					blocks.Add(new SpecialDungeonLockOccupancy(
+						owner,
+						false,
+						reader.GetString(0),
+						string.Empty,
+						string.Empty,
+						reader.GetInt64(1),
+						(byte[])reader[2],
+						reader.GetBoolean(3),
+						new[] { owner }));
+				}
+			}
+		}
+		return blocks;
 	}
 
 	private static SqliteCommand SpecialStatement(SqliteConnection db, SqliteTransaction tx, string sql, params (string Key, object Value)[] parameters)
@@ -3396,7 +3988,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 			{
 				throw new ArgumentException("Invalid special dungeon experience");
 			}
-			if (e.GoldCost > e.ExpectedGold || (long)e.ExpectedGold - (long)e.GoldCost + e.GoldReward > uint.MaxValue || e.Materials.Count > 1024 || e.Materials.Select((EquipmentMaterialConsumption m) => m.Item.Instance).Distinct().Count() != e.Materials.Count || e.Materials.Any((EquipmentMaterialConsumption m) =>
+			if (e.GoldCost > e.ExpectedGold || e.Materials.Count > 1024 || e.Materials.Select((EquipmentMaterialConsumption m) => m.Item.Instance).Distinct().Count() != e.Materials.Count || e.Materials.Any((EquipmentMaterialConsumption m) =>
 			{
 				int num2;
 				if (m.Item.Instance > 0 && ((m.Item.Address.Space == 0 && m.Item.Address.Slot >= 2) || (SqliteAccountCommonItemStore.IsAccountSpace(m.Item.Address.Space) && m.Item.Address.Slot >= 0 && m.Item.Address.Slot <= SqliteAccountCommonItemStore.MaximumSlot(m.Item.Address.Space))) && m.Item.State.Length == 212)
@@ -3593,7 +4185,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 			BinaryPrimitives.WriteUInt32LittleEndian(array3.AsSpan(6), 1u);
 			sqliteCommand.Parameters.AddWithValue("$item", source.Item);
 			sqliteCommand.Parameters.AddWithValue("$state", array3);
-			sqliteCommand.CommandText = "INSERT INTO character_star_emblem VALUES($character,$group,$slot,$item,$state)";
+			sqliteCommand.CommandText = "INSERT INTO character_star_emblem(character_id,star_group,star_slot,item_id,state) VALUES($character,$group,$slot,$item,$state)";
 			sqliteCommand.ExecuteNonQuery();
 		}
 		if (!InventoryStackUpdates.Apply(sqliteConnection, sqliteTransaction, character, updates))
@@ -3619,7 +4211,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 		}
 		sqliteCommand.Parameters.AddWithValue("$hash", array);
 		sqliteCommand.Parameters.AddWithValue("$response", response);
-		sqliteCommand.CommandText = "INSERT INTO character_item_use VALUES($character,$key,$hash,$response)";
+		sqliteCommand.CommandText = "INSERT INTO character_item_use(character_id,operation_key,request_hash,response) VALUES($character,$key,$hash,$response)";
 		sqliteCommand.ExecuteNonQuery();
 		sqliteTransaction.Commit();
 		return new InventoryUseResult(Replayed: false, response.ToArray());
@@ -3743,11 +4335,15 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 		return new InventoryUseResult(Replayed: true, (byte[])sqliteDataReader[1]);
 	}
 
-	public InventoryUseResult? UseOnce(long account, long character, string key, byte[] requestIdentity, InventoryItemRecord source, byte[]? remaining, IReadOnlyList<InventoryGrant> rewards, byte[] response, IReadOnlyList<InventoryStackUpdate>? stackUpdates = null, InventoryUseCooldown? cooldown = null, IReadOnlyList<PremiumGrant>? premiums = null, long nowSeconds = 0L, IReadOnlyList<InventoryConsumption>? materials = null, AdventureCheckpoint? adventure = null, InventoryTravelUpdate? travel = null, IReadOnlyList<EquipmentSharedConsumption>? sharedMaterials = null, SkinUnlock? skinUnlock = null, SpecialDungeonCheckpoint? specialDungeon = null, SpecialDungeonMail? mail = null, IReadOnlyList<CashShopDelivery>? fullDeliveries = null, WatcherGaugeChange? watcherGauge = null, ArbitratorProgressChange? arbitratorProgress = null, SpecialDungeonQuotaCredit? quotaCredit = null, AsrahanLibraryProgressChange? asrahanLibraryProgress = null, DungeonUsageDebit? dungeonUsage = null, CreatureSatietyChange? creatureSatiety = null, RosterBackgroundUnlock? rosterBackground = null, CharacterFatigueRecovery? fatigueRecovery = null, byte equipmentSlotUnlock = 0, BoostUpTrainingStart? boostUpTraining = null, BoostUpTrainingState? boostUpTrainingExpected = null)
+	public InventoryUseResult? UseOnce(long account, long character, string key, byte[] requestIdentity, InventoryItemRecord source, byte[]? remaining, IReadOnlyList<InventoryGrant> rewards, byte[] response, IReadOnlyList<InventoryStackUpdate>? stackUpdates = null, InventoryUseCooldown? cooldown = null, IReadOnlyList<PremiumGrant>? premiums = null, long nowSeconds = 0L, IReadOnlyList<InventoryConsumption>? materials = null, AdventureCheckpoint? adventure = null, InventoryTravelUpdate? travel = null, IReadOnlyList<EquipmentSharedConsumption>? sharedMaterials = null, SkinUnlock? skinUnlock = null, SpecialDungeonCheckpoint? specialDungeon = null, SpecialDungeonMail? mail = null, IReadOnlyList<CashShopDelivery>? fullDeliveries = null, WatcherGaugeChange? watcherGauge = null, ArbitratorProgressChange? arbitratorProgress = null, SpecialDungeonQuotaCredit? quotaCredit = null, AsrahanLibraryProgressChange? asrahanLibraryProgress = null, DungeonUsageDebit? dungeonUsage = null, CreatureSatietyChange? creatureSatiety = null, RosterBackgroundUnlock? rosterBackground = null, CharacterFatigueRecovery? fatigueRecovery = null, byte equipmentSlotUnlock = 0, BoostUpTrainingStart? boostUpTraining = null, BoostUpTrainingState? boostUpTrainingExpected = null, CharacterNameChange? characterName = null, ushort moodUnlock = 0, AvatarExpansionGrant? avatarExpansion = null, AvatarPresetExpansion? avatarPreset = null, StoryBookUnlock? storyBook = null, Cn110UpgradePotionEffect? upgradePotion = null, Cn110CreatureNameChange? creatureName = null, Cn110MonsterPiece? monsterPiece = null, bool markExperiencePotion = false, CharacterCapacityGrant? characterCapacity = null, InventoryExpansionGrant? inventoryExpansion = null)
 	{
 		if (equipmentSlotUnlock != 0 && (equipmentSlotUnlock & (equipmentSlotUnlock - 1)) != 0)
 		{
 			throw new ArgumentException("An item may unlock only one equipment slot");
+		}
+		if (inventoryExpansion != null && (inventoryExpansion.Expected is not (0 or 8 or 16) || inventoryExpansion.Target != inventoryExpansion.Expected + 8))
+		{
+			throw new ArgumentException("Invalid inventory expansion");
 		}
 		SqliteAdventureStore.Validate(adventure);
 		if ((object)fatigueRecovery != null)
@@ -3782,8 +4378,7 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 		bool flag;
 		if ((object)skinUnlock != null)
 		{
-			uint skin = skinUnlock.Skin;
-			if (skin == 0 || skin == uint.MaxValue)
+			if (skinUnlock.AllSkins().Any((uint skin) => skin == 0 || skin == uint.MaxValue))
 			{
 				flag = true;
 				goto IL_00af;
@@ -3879,11 +4474,24 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 				{
 					return null;
 				}
-				sqliteCommand.CommandText = "INSERT INTO character_item_cooldown VALUES($character,$cooldown,$until) ON CONFLICT(character_id,cooldown_key) DO UPDATE SET until_ms=$until";
+				sqliteCommand.CommandText = "INSERT INTO character_item_cooldown(character_id,cooldown_key,until_ms) VALUES($character,$cooldown,$until) ON CONFLICT(character_id,cooldown_key) DO UPDATE SET until_ms=$until";
 				sqliteCommand.ExecuteNonQuery();
 			}
+			if (markExperiencePotion)
+            {
+                if (cooldown == null || (cooldown.Key != "group:99" && cooldown.Key != "group:326") || source.Address.Space != 0) return null;
+                sqliteCommand.Parameters.AddWithValue("$effectKey", FormattableString.Invariant($"experience-potion:{source.Item}"));
+                sqliteCommand.CommandText = "INSERT INTO character_item_cooldown(character_id,cooldown_key,until_ms) VALUES($character,$effectKey,$until) ON CONFLICT(character_id,cooldown_key) DO UPDATE SET until_ms=$until";
+                sqliteCommand.ExecuteNonQuery();
+            }
+            if (monsterPiece != null && !AddMonsterPiece(sqliteConnection,sqliteTransaction,character,monsterPiece)) return null;
+            if (upgradePotion != null && !ActivateUpgradePotion(sqliteConnection, sqliteTransaction, account, character, upgradePotion, cooldown, source)) return null;
+            if (creatureName != null && !RenameCreature(sqliteConnection, sqliteTransaction, account, character, creatureName)) return null;
+            if (characterName != null && !Cn110CharacterNameStore.Apply(sqliteConnection, sqliteTransaction, account, character, characterName)) return null;
 			sqliteCommand.Parameters.AddWithValue("$instance", source.Instance);
-			sqliteCommand.CommandText = "SELECT instance_id,item_id,space,slot,state,sockets,auxiliary,fusion,avatar_suffix FROM character_item WHERE character_id=$character AND instance_id=$instance";
+            sqliteCommand.CommandText = source.Address.Space == 12
+                ? "SELECT instance_id,item_id,12,slot,state,sockets,auxiliary,fusion,avatar_suffix FROM account_storage_item JOIN account_storage USING(account_id) WHERE account_id=$account AND instance_id=$instance AND slot<capacity"
+                : "SELECT instance_id,item_id,space,slot,state,sockets,auxiliary,fusion,avatar_suffix FROM character_item WHERE character_id=$character AND instance_id=$instance";
 			InventoryItemRecord inventoryItemRecord;
 			using (SqliteDataReader sqliteDataReader2 = sqliteCommand.ExecuteReader())
 			{
@@ -3898,14 +4506,18 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 				return null;
 			}
 			if (remaining == null)
-			{
-				sqliteCommand.CommandText = "DELETE FROM character_item WHERE character_id=$character AND instance_id=$instance";
-			}
-			else
-			{
-				sqliteCommand.Parameters.AddWithValue("$remaining", remaining);
-				sqliteCommand.CommandText = "UPDATE character_item SET state=$remaining WHERE character_id=$character AND instance_id=$instance";
-			}
+            {
+                sqliteCommand.CommandText = source.Address.Space == 12
+                    ? "DELETE FROM account_storage_item WHERE account_id=$account AND instance_id=$instance"
+                    : "DELETE FROM character_item WHERE character_id=$character AND instance_id=$instance";
+            }
+            else
+            {
+                sqliteCommand.Parameters.AddWithValue("$remaining", remaining);
+                sqliteCommand.CommandText = source.Address.Space == 12
+                    ? "UPDATE account_storage_item SET state=$remaining WHERE account_id=$account AND instance_id=$instance"
+                    : "UPDATE character_item SET state=$remaining WHERE character_id=$character AND instance_id=$instance";
+            }
 			sqliteCommand.ExecuteNonQuery();
 			foreach (InventoryConsumption material in materials)
 			{
@@ -3991,6 +4603,8 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 			{
 				return null;
 			}
+            if (travel != null && travel.Before.TownId != travel.Destination.TownId)
+                factory.PlayTasks?.Record(sqliteConnection, sqliteTransaction, account, character, PlayGoalR28.Travel);
 			if ((object)watcherGauge != null && !SqliteWatcherGaugeStore.Apply(sqliteConnection, sqliteTransaction, new SpecialDungeonOwner(account, character), watcherGauge))
 			{
 				return null;
@@ -4007,6 +4621,22 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 			{
 				return null;
 			}
+			if (adventure?.EntryGuests is { } guests)
+			{
+				if (guests.Length is < 1 or > 3 || adventure.ExpectedRevision != -1 || adventure.Closed)
+					throw new ArgumentException("Invalid shared ticket admission");
+				foreach (var guest in guests)
+				{
+					using var owner = sqliteConnection.CreateCommand();
+					owner.Transaction = sqliteTransaction;
+					owner.CommandText = "SELECT 1 FROM character WHERE account_id=$a AND character_id=$c";
+					owner.Parameters.AddWithValue("$a", guest.Account);
+					owner.Parameters.AddWithValue("$c", guest.Character);
+					if (guest.Account == account || owner.ExecuteScalar() == null ||
+						!SqliteAdventureStore.Apply(sqliteConnection, sqliteTransaction, guest.Character, adventure))
+						return null;
+				}
+			}
 			if ((object)specialDungeon != null && !SqliteSpecialDungeonStore.ApplyUpdate(sqliteConnection, sqliteTransaction, account, character, specialDungeon))
 			{
 				return null;
@@ -4020,7 +4650,27 @@ public sealed class SqliteInventoryStore(SqliteConnectionFactory factory)
 				return null;
 			}
 			SqlitePremiumStore.Apply(sqliteConnection, sqliteTransaction, account, premiums, nowSeconds);
-			if ((object)skinUnlock != null && !SqliteSkinStore.Unlock(sqliteConnection, sqliteTransaction, account, character, skinUnlock))
+			if (storyBook != null && (storyBook.Item != source.Item || remaining != null || rewards.Count != 0 ||
+                !Cn110StoryBookStore.Unlock(sqliteConnection, sqliteTransaction, account, character, storyBook))) return null;
+            if (avatarPreset != null && !Cn110AvatarPresetStore.Expand(sqliteConnection, sqliteTransaction, account, character, avatarPreset)) return null;
+            if (avatarExpansion != null && !Cn110AvatarCapacityStore.Apply(sqliteConnection, sqliteTransaction, account, character, avatarExpansion)) return null;
+            if (characterCapacity != null && !Cn110CharacterCapacityR1791.Apply(sqliteConnection, sqliteTransaction, account, characterCapacity)) return null;
+            if (inventoryExpansion != null)
+            {
+                using SqliteCommand invExpCmd = sqliteConnection.CreateCommand();
+                invExpCmd.Transaction = sqliteTransaction;
+                invExpCmd.Parameters.AddWithValue("$character", character);
+                invExpCmd.CommandText = "SELECT COALESCE((SELECT expansion FROM character_inventory_capacity WHERE character_id=$character),0)";
+                if (Convert.ToInt32(invExpCmd.ExecuteScalar()) != inventoryExpansion.Expected)
+                {
+                    return null;
+                }
+                invExpCmd.Parameters.AddWithValue("$target", inventoryExpansion.Target);
+                invExpCmd.CommandText = "INSERT INTO character_inventory_capacity(character_id,expansion) VALUES($character,$target) ON CONFLICT(character_id) DO UPDATE SET expansion=$target";
+                invExpCmd.ExecuteNonQuery();
+            }
+            if (moodUnlock != 0 && !Cn110MoodStore.Unlock(sqliteConnection, sqliteTransaction, account, moodUnlock)) return null;
+            if ((object)skinUnlock != null && !SqliteSkinStore.Unlock(sqliteConnection, sqliteTransaction, account, character, skinUnlock))
 			{
 				return null;
 			}

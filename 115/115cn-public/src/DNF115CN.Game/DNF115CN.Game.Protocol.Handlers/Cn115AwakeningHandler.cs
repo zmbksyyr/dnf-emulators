@@ -57,15 +57,19 @@ public sealed class Cn115AwakeningHandler(ICharacterStore characters, Cn115Skill
 		}
 		ushort num = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
 		ushort distance = (ushort)(num - valueOrDefault3);
-		if (distance >= 32768)
-		{
-			return;
-		}
 		byte[] response;
 		try
 		{
 			byte[] array = Cn115PacketCipher.Transform(keys, OpCode, frame.Span.Slice(13), encrypt: false);
-			if (distance == 0)
+            string replayKeyR141 = Cn110SkillReplayR141.Resolve(valueOrDefault, valueOrDefault2, OpCode, num, array);
+            byte[]? durableR141 = Cn110SkillWireReplayR139.Replay(valueOrDefault, valueOrDefault2, replayKeyR141);
+            if (durableR141 != null)
+            {
+                response = durableR141;
+                character = characters.Find(valueOrDefault, valueOrDefault2) ?? character;
+            }
+            else if (distance >= 32768) return;
+			else if (distance == 0)
 			{
 				if (connection.SkillSlotOperation != OpCode)
 				{
@@ -85,15 +89,17 @@ public sealed class Cn115AwakeningHandler(ICharacterStore characters, Cn115Skill
 			}
 			else
 			{
-				character = skills.Awaken(valueOrDefault, valueOrDefault2, AwakeningCn115.ParseTarget(array));
-				response = AwakeningCn115.Success();
+                response = AwakeningCn115.Success();
+                using (Cn110SkillAtomicReplayR140.Begin(valueOrDefault, valueOrDefault2, replayKeyR141, (_, _) => response))
+                    character = skills.Awaken(valueOrDefault, valueOrDefault2, AwakeningCn115.ParseTarget(array));
+                Cn110SkillWireReplayR139.Commit(valueOrDefault, valueOrDefault2, replayKeyR141, response);
 				connection.SkillSlotSequence = num;
 				connection.SkillSlotOperation = OpCode;
 				connection.SkillSlotRequest = array;
 				connection.SkillSlotResponse = response;
 			}
 		}
-		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
+		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException || ex is InvalidOperationException) ? true : false)
 		{
 			log.Write(ProtocolLogLevel.Warn, "AWAKENING", "Awakening not applied: " + ex.Message, connection.ConnectionId);
 			return;

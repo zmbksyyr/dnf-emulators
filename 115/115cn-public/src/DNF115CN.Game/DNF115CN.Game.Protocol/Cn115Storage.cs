@@ -12,7 +12,7 @@ using DNF115CN.Protocol.Game;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class Cn115Storage(SqliteStorageStore store, Cn115Inventory inventory, Cn115ShopInventory delivery, Cn115BootstrapOptions options, PvfStorageRules? rules = null)
+public sealed partial class Cn115Storage(SqliteStorageStore store, Cn115Inventory inventory, Cn115ShopInventory delivery, Cn115BootstrapOptions options, PvfStorageRules? rules = null)
 {
 	public PvfStorageRules? Rules => rules;
 
@@ -85,23 +85,17 @@ public sealed class Cn115Storage(SqliteStorageStore store, Cn115Inventory invent
 			}
 			if (address.Space == 12)
 			{
+				if (item.Fusion is { Length: > 0 } || EquipmentFusionCn115.StoneId(item.State) != 0)
+				{
+					return false;
+				}
 				if (rules != null && s.AccountCapacity != 0)
 				{
 					PvfBoostUpTrainingItemRestrictions? trainingRestrictions = inventory.TrainingRestrictions;
 					if (trainingRestrictions == null || !trainingRestrictions.Restricts(item, "restrict cargo transport"))
 					{
-						bool flag = !pvfContentRecord.Sections.TryGetProperty("[attach type]", out var value2) || value2.GetArrayLength() != 1 || value2[0].GetArrayLength() != 1;
-						if (!flag)
-						{
-							string text = value2[0][0].GetString();
-							bool flag2 = ((text == "[free]" || text == "[account]") ? true : false);
-							flag = !flag2;
-						}
-						if (flag)
-						{
-							return false;
-						}
-						goto IL_01fe;
+						if (!AllowsAccountStorage(pvfContentRecord, rule != null)) return false;
+                        goto IL_01fe;
 					}
 				}
 				return false;
@@ -109,7 +103,7 @@ public sealed class Cn115Storage(SqliteStorageStore store, Cn115Inventory invent
 			goto IL_01fe;
 		}
 		byte space = address.Space;
-		if ((space != 0 && space != 7) || 1 == 0)
+		if (space != 0 && space != 7 && space != 48)
 		{
 			return false;
 		}
@@ -146,14 +140,18 @@ public sealed class Cn115Storage(SqliteStorageStore store, Cn115Inventory invent
 		{
 			throw new InvalidDataException("Storage contents changed");
 		}
-		if (((object)inventoryItemRecord != null && !CanPlace(character, s, inventoryItemRecord, to)) || ((object)inventoryItemRecord2 != null && !CanPlace(character, s, inventoryItemRecord2, from)))
+		SelectBeadSlot(character, s, inventoryItemRecord, r.Count, ref to, ref inventoryItemRecord2);
+		bool swap = r.Count == 0 || inventoryItemRecord == null || inventory.Rule(inventoryItemRecord.Item) != null ||
+            (inventoryItemRecord2 != null && inventoryItemRecord2.Item != inventoryItemRecord.Item);
+        if ((inventoryItemRecord != null && !CanPlace(character, s, inventoryItemRecord, to)) ||
+            (swap && inventoryItemRecord2 != null && !CanPlace(character, s, inventoryItemRecord2, from)))
 		{
 			throw new InvalidDataException("Item cannot be stored at destination");
 		}
 		List<StorageItemChange> list = new List<StorageItemChange>();
 		List<InventoryItemRecord> list2 = new List<InventoryItemRecord>();
 		uint num = (((object)inventoryItemRecord == null || (object)inventory.Rule(inventoryItemRecord.Item) != null) ? 1u : BinaryPrimitives.ReadUInt32LittleEndian(inventoryItemRecord.State.AsSpan(6)));
-		if (r.Count == 0 || (object)inventoryItemRecord == null || (object)inventory.Rule(inventoryItemRecord.Item) != null || ((object)inventoryItemRecord2 != null && inventoryItemRecord2.Item != inventoryItemRecord.Item))
+		if (swap)
 		{
 			if (r.Count != 0 && ((object)inventoryItemRecord == null || r.Count != num))
 			{
@@ -213,7 +211,7 @@ public sealed class Cn115Storage(SqliteStorageStore store, Cn115Inventory invent
 				}
 				else
 				{
-					if (!((ReadOnlySpan<byte>)inventoryItemRecord.State.AsSpan(10)).SequenceEqual((ReadOnlySpan<byte>)inventoryItemRecord2.State.AsSpan(10)))
+					if (!Cn110StackCompatibility.Items(inventoryItemRecord, inventoryItemRecord2))
 					{
 						throw new InvalidDataException("Different instance metadata cannot merge");
 					}
@@ -248,7 +246,7 @@ public sealed class Cn115Storage(SqliteStorageStore store, Cn115Inventory invent
 				where x.Address.Space == space
 				select new StorageItemChange(x.Instance, x with
 				{
-					Address = new ItemAddress(space, inverse[x.Address.Slot])
+					Address = new ItemAddress(space, Cn110InventorySortLocks.SortDestination(x, inverse[x.Address.Slot]))
 				})).ToArray(), Array.Empty<InventoryItemRecord>(), response ?? Array.Empty<byte>());
 		});
 	}
@@ -294,6 +292,8 @@ public sealed class Cn115Storage(SqliteStorageStore store, Cn115Inventory invent
 		case 2:
 		case 49:
 			return (0, 264);
+		case 47:
+			return Cn110WeiyangBagSort.Window(category);
 		case 12:
 			return (0, count);
 		}
@@ -310,7 +310,7 @@ public sealed class Cn115Storage(SqliteStorageStore store, Cn115Inventory invent
 			{
 				return new StoragePlan(Array.Empty<StorageItemChange>(), Array.Empty<InventoryItemRecord>(), response);
 			}
-			if (request.Space == 1 && to.Length > options.AvatarBagLastSlot + 1)
+			if (request.Space == 1 && to.Length > inventory.AvatarLastSlot(character) + 1)
 			{
 				throw new InvalidDataException("C20 exceeds the owned avatar container capacity");
 			}
@@ -349,7 +349,7 @@ public sealed class Cn115Storage(SqliteStorageStore store, Cn115Inventory invent
 				where x.Address.Space == request.Space && x.Address.Slot >= first && x.Address.Slot < end && to[x.Address.Slot] != x.Address.Slot
 				select new StorageItemChange(x.Instance, x with
 				{
-					Address = new ItemAddress(request.Space, to[x.Address.Slot])
+					Address = new ItemAddress(request.Space, Cn110InventorySortLocks.SortDestination(x, to[x.Address.Slot]))
 				})).ToArray(), Array.Empty<InventoryItemRecord>(), response);
 		});
 	}

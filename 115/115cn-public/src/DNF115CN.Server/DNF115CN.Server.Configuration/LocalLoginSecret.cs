@@ -14,7 +14,12 @@ public static class LocalLoginSecret
 		{
 			return Encoding.UTF8.GetBytes(environmentVariable);
 		}
-		string text = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DNF115CN");
+		string baseFolder = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+		if (string.IsNullOrWhiteSpace(baseFolder))
+		{
+			baseFolder = Path.Combine(AppContext.BaseDirectory, "data");
+		}
+		string text = Path.Combine(baseFolder, "DNF115CN");
 		Directory.CreateDirectory(text);
 		string path = Path.Combine(text, "local-login.key");
 		if (!File.Exists(path))

@@ -11,7 +11,7 @@ public static class Cn115EquipmentPayment
 {
 	public sealed record Plan(uint GoldBefore, uint GoldCost, EquipmentMaterialConsumption[] Materials, EquipmentSharedConsumption[] Shared);
 
-	public static Plan Quote(SqliteInventoryStore store, CharacterRecord character, PvfContentStore stackables, IReadOnlyList<InventoryItemRecord> items, IReadOnlyDictionary<uint, uint> costs, bool neverExpire, DateTimeOffset now, InventoryItemRecord? ticket = null)
+	public static Plan Quote(SqliteInventoryStore store, CharacterRecord character, PvfContentStore stackables, IReadOnlyList<InventoryItemRecord> items, IReadOnlyDictionary<uint, uint> costs, bool neverExpire, DateTimeOffset now, InventoryItemRecord? ticket = null, bool allowMaterialMetadata = false)
 	{
 		uint num = checked((uint)store.Gold(character.AccountId, character.Id));
 		uint valueOrDefault = costs.GetValueOrDefault(0u);
@@ -22,7 +22,11 @@ public static class Cn115EquipmentPayment
 		List<EquipmentMaterialConsumption> list = new List<EquipmentMaterialConsumption>();
 		List<EquipmentSharedConsumption> list2 = new List<EquipmentSharedConsumption>();
 		IReadOnlyDictionary<uint, uint> dictionary = (costs.Keys.Any(SqliteAccountMaterialStore.Contains) ? store.SharedMaterials(character.AccountId) : null);
-		InventoryItemRecord[] source = items.Concat(store.AccountCommonItems(character.AccountId)).DistinctBy((InventoryItemRecord i) => i.Instance).ToArray();
+		// Character and account-common items are stored in separate SQLite tables.
+		// Their instance IDs can overlap, so deduplicate only within the same
+		// inventory space. Otherwise a normal bag item can shadow a valid pass.
+		InventoryItemRecord[] source = items.Concat(store.AccountCommonItems(character.AccountId))
+			.DistinctBy((InventoryItemRecord i) => (i.Address.Space, i.Instance)).ToArray();
 		foreach (KeyValuePair<uint, uint> item in costs.Where((KeyValuePair<uint, uint> c) => c.Key != 0 && c.Value != 0))
 		{
 			var (id, num4) = item;
@@ -31,7 +35,7 @@ public static class Cn115EquipmentPayment
 				uint valueOrDefault2 = dictionary.GetValueOrDefault(id);
 				if (valueOrDefault2 < num4)
 				{
-					throw new InvalidDataException("Insufficient shared equipment materials");
+					throw new InvalidDataException($"Insufficient shared equipment materials: item={id} required={num4} available={valueOrDefault2}");
 				}
 				list2.Add(new EquipmentSharedConsumption(id, valueOrDefault2, num4));
 				continue;
@@ -44,7 +48,7 @@ public static class Cn115EquipmentPayment
 				orderby i.Address.Slot
 				select i)
 			{
-				if (item2.State.Length != 212 || item2.Sockets.Length != 0 || item2.Auxiliary.Length != 0 || BinaryPrimitives.ReadUInt32LittleEndian(item2.State.AsSpan(2)) != id || Cn115ItemExpiration.IsExpired(item2.State, rule.ExpirationLocal, now, neverExpire))
+				if (item2.State.Length != 212 || (!allowMaterialMetadata && (item2.Sockets.Length != 0 || item2.Auxiliary.Length != 0)) || BinaryPrimitives.ReadUInt32LittleEndian(item2.State.AsSpan(2)) != id || Cn115ItemExpiration.IsExpired(item2.State, rule.ExpirationLocal, now, neverExpire))
 				{
 					continue;
 				}
@@ -63,7 +67,7 @@ public static class Cn115EquipmentPayment
 			{
 				continue;
 			}
-			throw new InvalidDataException("Insufficient usable carried equipment materials");
+			throw new InvalidDataException($"Insufficient usable carried equipment materials: item={id} required={num4} available={num4 - num5}");
 		}
 		return new Plan(num, valueOrDefault, list.ToArray(), list2.ToArray());
 	}

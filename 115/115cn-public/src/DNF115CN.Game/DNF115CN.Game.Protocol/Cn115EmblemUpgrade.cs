@@ -13,6 +13,7 @@ namespace DNF115CN.Game.Protocol;
 
 public sealed class Cn115EmblemUpgrade(SqliteInventoryStore store, SqliteEmblemUpgradeStore progress, Cn115ShopInventory delivery, PvfEmblemUpgradeCatalog catalog, Cn115BootstrapOptions options, Func<int, int, int>? random = null)
 {
+	public Func<long, int>? GuildEmblemBonusPercent { get; set; }
 	private int Roll(int min, int max)
 	{
 		int num = (random ?? new Func<int, int, int>(RandomNumberGenerator.GetInt32))(min, max);
@@ -85,7 +86,11 @@ public sealed class Cn115EmblemUpgrade(SqliteInventoryStore store, SqliteEmblemU
 		{
 			throw new InvalidDataException("Insufficient emblem units");
 		}
-		PvfEmblemUpgradeCatalog.Guarantee guarantee = catalog.Guarantees.SingleOrDefault((PvfEmblemUpgradeCatalog.Guarantee g) => g.Grade == group.Grade) ?? throw new InvalidDataException("Missing current guarantee rule");
+		PvfEmblemUpgradeCatalog.Guarantee? guarantee = catalog.Guarantees.SingleOrDefault((PvfEmblemUpgradeCatalog.Guarantee g) => g.Grade == group.Grade);
+		if (request.Mode == 0 && guarantee == null)
+		{
+			throw new InvalidDataException("Missing current guarantee rule");
+		}
 		int valueOrDefault2 = progress.Read(character.AccountId, character.Id).GetValueOrDefault(group.Grade);
 		int num = group.Grade;
 		if (request.Mode == 0 && valueOrDefault2 >= 100)
@@ -95,15 +100,47 @@ public sealed class Cn115EmblemUpgrade(SqliteInventoryStore store, SqliteEmblemU
 		else
 		{
 			int num2 = Roll(0, 10000);
+			int guildBonusWeight = Math.Clamp((GuildEmblemBonusPercent?.Invoke(character.Id) ?? 0) * 100, 0, 5000);
 			PvfEmblemUpgradeCatalog.Chance[] results = upgrade.Results;
-			foreach (PvfEmblemUpgradeCatalog.Chance chance in results)
+			if (guildBonusWeight > 0 && results.Any(c => c.Grade > group.Grade) && results.Any(c => c.Grade <= group.Grade))
 			{
-				if (num2 < chance.Weight)
+				int nonUpTotal = results.Where(c => c.Grade <= group.Grade).Sum(c => c.Weight);
+				int shift = Math.Min(guildBonusWeight, nonUpTotal);
+				int remainTake = shift;
+				int remainGive = shift;
+				foreach (PvfEmblemUpgradeCatalog.Chance chance in results)
 				{
-					num = chance.Grade;
-					break;
+					int w = chance.Weight;
+					if (chance.Grade <= group.Grade && remainTake > 0)
+					{
+						int take = Math.Min(w, remainTake);
+						w -= take;
+						remainTake -= take;
+					}
+					else if (chance.Grade > group.Grade && remainGive > 0)
+					{
+						w += remainGive;
+						remainGive = 0;
+					}
+					if (num2 < w)
+					{
+						num = chance.Grade;
+						break;
+					}
+					num2 -= w;
 				}
-				num2 -= chance.Weight;
+			}
+			else
+			{
+				foreach (PvfEmblemUpgradeCatalog.Chance chance in results)
+				{
+					if (num2 < chance.Weight)
+					{
+						num = chance.Grade;
+						break;
+					}
+					num2 -= chance.Weight;
+				}
 			}
 		}
 		bool flag = num > group.Grade;
@@ -122,7 +159,7 @@ public sealed class Cn115EmblemUpgrade(SqliteInventoryStore store, SqliteEmblemU
 			{
 				throw new InvalidDataException("Missing current result pool");
 			}
-			num4 = value[Roll(0, value.Length)];
+			num4 = value[0];
 		}
 		EmblemUpgradeProgressChange emblemUpgradeProgressChange = ((request.Mode == 0) ? new EmblemUpgradeProgressChange(group.Grade, valueOrDefault2, (!flag) ? Math.Min(100, checked(valueOrDefault2 + Roll(guarantee.Points[0], guarantee.Points[1] + 1))) : 0) : null);
 		List<EquipmentReplacement> list = new List<EquipmentReplacement>();

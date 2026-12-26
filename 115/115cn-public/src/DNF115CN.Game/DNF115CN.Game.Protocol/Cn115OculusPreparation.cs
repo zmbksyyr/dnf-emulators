@@ -17,7 +17,7 @@ using Microsoft.Data.Sqlite;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRunStore runs, SqliteSpecialDungeonStore counters, PvfOculusCatalog catalog, Func<int, PvfOculusTemplate> template, SqliteCharacterStore characters, SqliteInventoryStore storage, Cn115Inventory inventory, Cn115Fatigue fatigue, Func<DateTimeOffset, OculusRunStore.Period> period, IProtocolLog log) : IAsyncDisposable
+public sealed partial class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRunStore runs, SqliteSpecialDungeonStore counters, PvfOculusCatalog catalog, Func<int, PvfOculusTemplate> template, SqliteCharacterStore characters, SqliteInventoryStore storage, Cn115Inventory inventory, Cn115Fatigue fatigue, Func<DateTimeOffset, OculusRunStore.Period> period, IProtocolLog log) : IAsyncDisposable
 {
 	private sealed class Departure(Cn115PartyDirectory.Snapshot party, Cn115PartyDirectory.Member member, OculusBattle.Participant? battle)
 	{
@@ -52,7 +52,7 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 
 	private readonly HashSet<(string Run, long Connection)> admissionViews = new HashSet<(string, long)>();
 
-	private readonly HashSet<(string Run, long Character)> returned = new HashSet<(string, long)>();
+	private readonly HashSet<(string Run, long Connection, long Character)> returned = new HashSet<(string, long, long)>();
 
 	private readonly Dictionary<(long Connection, long Character), byte[]> entranceViews = new Dictionary<(long, long), byte[]>();
 
@@ -62,29 +62,29 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 
 	private readonly HashSet<(string Run, long Connection)> pendingQuests = new HashSet<(string, long)>();
 
-	public TimeProvider Clock { get; init; } = TimeProvider.System;
+	public TimeProvider Clock { get; set; } = TimeProvider.System;
 
-	public SemaphoreSlim? OperationGate { get; init; }
+	public SemaphoreSlim? OperationGate { get; set; }
 
-	public Func<Cn115PartyDirectory.Snapshot, CancellationToken, Task>? PublishParty { get; init; }
+	public Func<Cn115PartyDirectory.Snapshot, CancellationToken, Task>? PublishParty { get; set; }
 
-	public Func<SpecialDungeonOwner, int, bool>? RewardCondition { get; init; }
+	public Func<SpecialDungeonOwner, int, bool>? RewardCondition { get; set; }
 
-	public ushort StartFailureCode { get; init; }
+	public ushort StartFailureCode { get; set; }
 
-	public byte[] NativeAdditionalCounters { get; init; } = new byte[8];
+	public byte[] NativeAdditionalCounters { get; set; } = new byte[8];
 
-	public Func<SpecialDungeonOwner, byte>? GuideImage { get; init; }
+	public Func<SpecialDungeonOwner, byte>? GuideImage { get; set; }
 
-	public Cn115OculusChannel? Channel { get; init; }
+	public Cn115OculusChannel? Channel { get; set; }
 
 	public Cn115OculusAwards? Awards { get; private set; }
 
-	public Func<QuestAdventureProfile, byte[], byte[][]>? RollGround { get; init; }
+	public Func<QuestAdventureProfile, byte[], byte[][]>? RollGround { get; set; }
 
-	public Random GroundRandom { get; init; } = Random.Shared;
+	public Random GroundRandom { get; set; } = Random.Shared;
 
-	public Func<uint, PvfContentRecord?>? TimeItemSource { get; init; }
+	public Func<uint, PvfContentRecord?>? TimeItemSource { get; set; }
 
 	public async Task<bool> GmMoveRoomAsync(GameConnectionState c, GmRoomTarget target, CancellationToken ct)
 	{
@@ -143,6 +143,7 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 					case 70:
 					case 71:
 					case 72:
+					case 1426:
 					case 1646:
 						flag = true;
 						break;
@@ -175,7 +176,7 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 								{
 									return true;
 								}
-								goto IL_0341;
+								goto IL_167f;
 							}
 							Cn115DungeonEntry? cn115DungeonEntry = Cn115DungeonEntry.Parse(array);
 							if (cn115DungeonEntry.HasValue)
@@ -183,7 +184,7 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 								Cn115DungeonEntry valueOrDefault = cn115DungeonEntry.GetValueOrDefault();
 								if (valueOrDefault.Quest == 0 && valueOrDefault.Dungeon == run.Mode.Dungeon && valueOrDefault.Difficulty == run.Mode.Difficulty)
 								{
-									goto IL_0341;
+									goto IL_167f;
 								}
 							}
 							return true;
@@ -193,9 +194,7 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 							flag = frame.Length != 21 || Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false)[0] != 1;
 							if (!flag)
 							{
-								OculusRun.RunState state = run.State;
-								bool flag2 = (uint)(state - 4) <= 1u;
-								flag = !flag2;
+								flag = (uint)(run.State - 4) > 1u;
 							}
 							if (!flag)
 							{
@@ -203,7 +202,7 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 								if (questAdventure != null)
 								{
 									OculusBattle oculus = questAdventure.Oculus;
-									if (oculus != null && questAdventure.Loaded && !(oculus.RunId != id) && oculus.Attempt == run.Attempt)
+									if (oculus != null && questAdventure.Loaded && !(oculus.RunId != id) && oculus.Members.Any((OculusBattle.Participant p) => p.Connection == c && p.State == questAdventure && p.Delivery.ClearSentAt.HasValue) && oculus.Attempt == run.Attempt)
 									{
 										string text = $"movie:{run.Attempt}:{owner.Character}";
 										runs.Execute(owner, id, text, Encoding.UTF8.GetBytes(text), now, (OculusRun next) =>
@@ -222,19 +221,18 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 							return true;
 						}
 						num = opcode;
-						if ((num == 46 || (uint)(num - 69) <= 3u) ? true : false)
+						bool flag2 = opcode == 42 && frame.Length == 13 && run.State == OculusRun.RunState.Result;
+						if (flag2 || num == 46 || (uint)(num - 69) <= 3u || num == 1426)
 						{
 							flag = opcode == 72 && frame.Length == 29;
 							if (flag)
 							{
-								OculusRun.RunState state = run.State;
-								bool flag2 = (uint)(state - 2) <= 1u;
-								flag = flag2;
+								flag = (uint)(run.State - 2) <= 1u;
 							}
 							if (flag)
 							{
 								byte[] array2 = Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false);
-								if (array2[0] == 1 && array2[1] == 2 && array2[2] == 1)
+								if (array2[0] == 1 && array2[1] == 2 && array2[2] <= 1)
 								{
 									await Retreat(c, party, run, opcode, ct);
 								}
@@ -248,17 +246,19 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 							{
 							case 46:
 								return true;
+							case 42:
 							case 72:
 							{
-								if (frame.Length != 29)
+								if (!flag2 && frame.Length != 29)
 								{
 									return true;
 								}
-								byte[] array3 = Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false);
-								if (array3[0] != 1 || array3[1] != 2 || array3[2] != 1)
+								byte[] array3 = (flag2 ? Array.Empty<byte>() : Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false));
+								if (!flag2 && (array3[0] != 1 || array3[1] != 2 || array3[2] > 1))
 								{
 									return true;
 								}
+								Cn115PartyDirectory.Member[] fanout = ((!flag2 && party.Leader == owner.Character) ? party.Members.Where((Cn115PartyDirectory.Member m) => m.Character != owner.Character && m.Connection != null && !m.Connection.Disconnected.IsCancellationRequested && m.Connection.Session.AccountId == m.Account && m.Connection.Session.SelectedCharacterId == m.Character && resultViews.Contains((id, m.Connection.ConnectionId)) && !run.Acknowledgements.Contains(m.Character)).ToArray() : Array.Empty<Cn115PartyDirectory.Member>());
 								string text2 = $"ack:{owner.Character}";
 								if ((object)runs.Execute(owner, id, text2, Encoding.UTF8.GetBytes(text2), now, (OculusRun next) =>
 								{
@@ -266,57 +266,97 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 									{
 										throw new InvalidDataException("Oculus result owner changed");
 									}
+									Cn115PartyDirectory.Member[] array5 = fanout;
+									foreach (Cn115PartyDirectory.Member member2 in array5)
+									{
+										if (next.State == OculusRun.RunState.Result && !next.Acknowledgements.Contains(member2.Character))
+										{
+											next.Acknowledge(member2.Character, member2.Connection.ConnectionId, now);
+										}
+									}
 									return new OculusRunStore.Transition(new byte[1] { 1 }, Array.Empty<SpecialDungeonEconomy>());
 								}) == null)
 								{
 									return true;
 								}
-								await adventure.AcknowledgeLegionResult(c, array3[0], array3[1], ct);
+								if (flag2)
+								{
+									OculusBattle oculusBattle = c.QuestAdventure?.Oculus;
+									if (oculusBattle != null && adventure != null)
+									{
+										OculusBattle.Participant participant = oculusBattle.Members.SingleOrDefault((OculusBattle.Participant m) => m.Connection == c && m.State == c.QuestAdventure);
+										if ((object)participant != null)
+										{
+											try
+											{
+												participant.Delivery.ReturnAckSent = true;
+												await adventure.ReturnOculusAsync(participant, acknowledge: true, ct);
+												if (c.QuestAdventure == null)
+												{
+													returned.Add((id, c.ConnectionId, owner.Character));
+												}
+											}
+											catch (IOException ex)
+											{
+												log.Write(ProtocolLogLevel.Warn, "OCULUS", "Committed return ACK retained: " + ex.Message, c.ConnectionId);
+											}
+											catch (OperationCanceledException ex2) when (Cn110CommittedReturnAckR82.IsDisconnectedRecipient(ex2, c, ct))
+											{
+												log.Write(ProtocolLogLevel.Warn, "OCULUS", "Committed return ACK retained: " + ex2.Message, c.ConnectionId);
+											}
+										}
+									}
+								}
 								await AdvanceAsync(party, ct);
 								return true;
 							}
 							default:
 								num = opcode;
 								flag = (uint)(num - 69) <= 1u;
-								if ((flag && frame.Length == 13) || (opcode == 71 && frame.Length == 21 && ((ReadOnlySpan<byte>)Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false).AsSpan()).IndexOfAnyExcept((byte)0) < 0))
+								if (opcode == 1426 && frame.Length == 13)
+								{
+									await adventure.AcknowledgeSeonCardAsync(c, 71, ct);
+								}
+								else if ((flag && frame.Length == 13) || (opcode == 71 && frame.Length == 21 && ((ReadOnlySpan<byte>)Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false).AsSpan()).IndexOfAnyExcept((byte)0) < 0))
 								{
 									await adventure.AcknowledgeSeonCardAsync(c, opcode, ct);
 								}
 								return true;
 							}
 						}
+						if (opcode == 42 && frame.Length == 13 && run.State == OculusRun.RunState.Suspended)
+						{
+							await Retreat(c, party, run, opcode, ct);
+							return true;
+						}
 						flag = opcode == 37;
 						if (flag)
 						{
-							OculusRun.RunState state = run.State;
-							bool flag2 = (uint)(state - 4) <= 1u;
-							flag = flag2;
+							flag = (uint)(run.State - 4) <= 1u;
 						}
 						flag = !flag && run.State != OculusRun.RunState.Fighting;
 						if (flag)
 						{
-							bool flag2 = opcode == 43;
-							if (flag2)
+							bool flag3 = opcode == 43;
+							if (flag3)
 							{
-								OculusRun.RunState state = run.State;
-								bool flag3 = (uint)(state - 4) <= 1u;
-								flag2 = flag3;
+								flag3 = (uint)(run.State - 4) <= 1u;
 							}
-							flag = !flag2;
+							flag = !flag3;
 						}
 						if (flag || run.Acknowledgements.Contains(owner.Character) || (run.State == OculusRun.RunState.Fighting && run.Deadline <= now))
 						{
-							goto IL_0c07;
+							goto IL_1678;
 						}
 						QuestAdventureState state2 = c.QuestAdventure;
 						if (state2 == null)
 						{
-							goto IL_0c07;
+							goto IL_1678;
 						}
 						OculusBattle oculus2 = state2.Oculus;
 						if (oculus2 == null || oculus2.RunId != id || oculus2.Attempt != run.Attempt || adventure == null || frame.Length < 13)
 						{
-							goto IL_0c07;
+							goto IL_1678;
 						}
 						OculusBattle.Participant member = oculus2.Members.SingleOrDefault((OculusBattle.Participant p) => p.Connection == c && p.State == state2);
 						if ((object)member == null || !member.EntrySent || !member.RoomSent)
@@ -348,16 +388,16 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 						}
 						if (opcode != 39)
 						{
-							goto IL_10da;
+							goto IL_151b;
 						}
 						int num3 = array4.Length;
 						if (num3 < 88 || num3 > 512 || array4.Length % 8 != 0)
 						{
-							goto IL_10da;
+							goto IL_151b;
 						}
 						await MonsterDied(c, run, state2, BinaryPrimitives.ReadUInt16LittleEndian(array4), ct);
-						goto end_IL_015f;
-						IL_10da:
+						goto end_IL_019e;
+						IL_151b:
 						if (opcode == 43 && array4.Length == 24)
 						{
 							await PickLoot(c, run, state2, array4, ct);
@@ -366,10 +406,8 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 						{
 							await Move(c, run, state2, frame, array4, ct);
 						}
-						goto end_IL_015f;
-						IL_0c07:
-						return true;
-						IL_0341:
+						goto end_IL_019e;
+						IL_167f:
 						if (run.State == OculusRun.RunState.Suspended)
 						{
 							Admission(party, run, now, initial: false);
@@ -387,11 +425,13 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 							}
 						}
 						return true;
-						end_IL_015f:;
+						IL_1678:
+						return true;
+						end_IL_019e:;
 					}
-					catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? true : false)
+					catch (Exception ex3) when (((ex3 is InvalidDataException || ex3 is ArgumentException || ex3 is OverflowException) ? 1 : 0) != 0)
 					{
-						log.Write(ProtocolLogLevel.Warn, "OCULUS", $"C{opcode} rejected: {ex.Message}", c.ConnectionId);
+						log.Write(ProtocolLogLevel.Warn, "OCULUS", $"C{opcode} rejected: {ex3.Message}", c.ConnectionId);
 					}
 					return true;
 				}
@@ -427,11 +467,19 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 				{
 					next.AddGroundDrops(room, slot, drops);
 				}
-				SpecialDungeonEconomy[] economy = (from e in adventure.OculusKillExperience(battle, next, record)
-					select new SpecialDungeonEconomy(e.Key, checked((uint)storage.Gold(e.Key.Account, e.Key.Character)), 0u, 0u, Array.Empty<EquipmentMaterialConsumption>(), Array.Empty<EquipmentSharedConsumption>(), Array.Empty<CashShopDelivery>(), Array.Empty<InventoryStackUpdate>(), Array.Empty<SpecialDungeonUsage>())
-					{
-						Experience = e.Value
-					}).ToArray();
+				SpecialDungeonEconomy[] economy = adventure.OculusKillExperience(battle, next, record).Select((KeyValuePair<SpecialDungeonOwner, SpecialDungeonExperience> e) =>
+				{
+					KeyValuePair<SpecialDungeonOwner, SpecialDungeonExperience> keyValuePair = e;
+					SpecialDungeonOwner key = keyValuePair.Key;
+					SqliteInventoryStore sqliteInventoryStore = storage;
+					keyValuePair = e;
+					long account = keyValuePair.Key.Account;
+					keyValuePair = e;
+					SpecialDungeonEconomy specialDungeonEconomy = new SpecialDungeonEconomy(key, checked((uint)sqliteInventoryStore.Gold(account, keyValuePair.Key.Character)), 0u, 0u, Array.Empty<EquipmentMaterialConsumption>(), Array.Empty<EquipmentSharedConsumption>(), Array.Empty<CashShopDelivery>(), Array.Empty<InventoryStackUpdate>(), Array.Empty<SpecialDungeonUsage>());
+					keyValuePair = e;
+					specialDungeonEconomy.Experience = keyValuePair.Value;
+					return specialDungeonEconomy;
+				}).ToArray();
 				return new OculusRunStore.Transition(new byte[1] { 1 }, economy)
 				{
 					Quests = adventure.OculusQuestPlan(battle, next, record, $"{battle.RunId}:oculus:{room}:{slot}")
@@ -457,6 +505,10 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 			catch (IOException ex)
 			{
 				log.Write(ProtocolLogLevel.Warn, "OCULUS", "Committed death retained: " + ex.Message, p.Connection.ConnectionId);
+			}
+			catch (OperationCanceledException ex2) when (Cn110PartyDeathFanoutR66.IsDisconnectedRecipient(ex2, p.Connection, ct))
+			{
+				log.Write(ProtocolLogLevel.Warn, "OCULUS", "Committed death retained: " + ex2.Message, p.Connection.ConnectionId);
 			}
 		}
 		await PublishState(run, ct);
@@ -484,28 +536,28 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 		switch (num2)
 		{
 		case -1:
-			if (num3 != 0)
+			if (num3 == 0)
 			{
-				goto default;
+				num4 = 0;
+				break;
 			}
-			num4 = 0;
-			break;
+			goto default;
 		case 1:
-			if (num3 != 0)
+			if (num3 == 0)
 			{
-				goto default;
+				num4 = 1;
+				break;
 			}
-			num4 = 1;
-			break;
+			goto default;
 		case 0:
 			if (num3 != -1)
 			{
-				if (num3 != 1)
+				if (num3 == 1)
 				{
-					goto default;
+					num4 = 3;
+					break;
 				}
-				num4 = 3;
-				break;
+				goto default;
 			}
 			num4 = 2;
 			break;
@@ -557,13 +609,13 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 		{
 			return;
 		}
-		if (opcode != 72)
+		if (opcode == 72)
 		{
-			await Send(c, 1, 42, new byte[1] { 1 }, ct);
+			await adventure.AcknowledgeLegionResult(c, 1, 2, ct);
 		}
 		else
 		{
-			await adventure.AcknowledgeLegionResult(c, 1, 2, ct);
+			await Send(c, 1, 42, new byte[1] { 1 }, ct);
 		}
 		await AdvanceAsync(party, ct);
 	}
@@ -826,9 +878,9 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 				oculusRun = OwnedRun(c, text);
 			}
 			OculusRun.RunState state = oculusRun.State;
-			if ((state == OculusRun.RunState.Ready || state == OculusRun.RunState.Suspended) ? true : false)
+			if (((state == OculusRun.RunState.Ready || state == OculusRun.RunState.Suspended) ? 1 : 0) != 0)
 			{
-				Admission(party, oculusRun, now, oculusRun.State == OculusRun.RunState.Ready);
+				SpecialDungeonEconomy[] admissionPayment = Admission(party, oculusRun, now, oculusRun.State == OculusRun.RunState.Ready);
 				string text3 = $"start:{oculusRun.Attempt}";
 				if ((object)runs.Execute(owner, text, text3, Encoding.UTF8.GetBytes(text3), now, (OculusRun next) =>
 				{
@@ -836,7 +888,7 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 					{
 						throw new InvalidDataException("Oculus countdown/retry changed");
 					}
-					return new OculusRunStore.Transition(new byte[1] { 1 }, Array.Empty<SpecialDungeonEconomy>());
+					return new OculusRunStore.Transition(new byte[1] { 1 }, admissionPayment);
 				}) == null)
 				{
 					throw new InvalidDataException("Oculus start conflict");
@@ -854,7 +906,7 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 			await AdvanceAsync(party, ct);
 			StartTimer();
 		}
-		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? true : false)
+		catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? 1 : 0) != 0)
 		{
 			log.Write(ProtocolLogLevel.Warn, "OCULUS", "C1737 rejected: " + ex.Message, c.ConnectionId);
 			await Send(c, 1, 1737, LegionCommandCn115.Failure(StartFailureCode), ct);
@@ -864,19 +916,28 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 	private static Task Send(GameConnectionState c, byte category, ushort opcode, byte[] body, CancellationToken ct)
 	{
 		int num = opcode % 14;
-		bool flag = (((uint)(num - 2) <= 2u || num == 9 || num == 12) ? true : false);
-		int num2 = (flag ? 16 : 8);
+		int num2 = (((uint)(num - 2) <= 2u || num == 9 || num == 12) ? 16 : 8);
 		byte[] array = new byte[(body.Length + num2 - 1) / num2 * num2];
 		body.CopyTo(array, 0);
 		return c.Sink.SendAsync(GamePacketCn115.Seal(category, opcode, Cn115PacketCipher.Transform(c.Cn115KeyMaterial, opcode, array, encrypt: true)), $"CN115 Oculus {category}/{opcode}", ct);
 	}
 
-	public async Task<bool> HandleLeaveAsync(GameConnectionState c, ReadOnlyMemory<byte> frame, CancellationToken ct)
+	public Task<bool> HandleLeaveAsync(GameConnectionState c, ReadOnlyMemory<byte> frame, CancellationToken ct)
+	{
+		if (frame.Length != 13)
+		{
+			return Task.FromResult(Owns(c));
+		}
+		return LeaveCampAsync(c, ct);
+	}
+
+	private async Task<bool> LeaveCampAsync(GameConnectionState c, CancellationToken ct)
 	{
 		if (!Owns(c))
 		{
 			return false;
 		}
+		long? accountId = c.Session.AccountId;
 		long valueOrDefault;
 		long actor;
 		(long, long) key;
@@ -885,60 +946,56 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 		string runId;
 		OculusRun oculusRun;
 		int num;
-		if (frame.Length == 13)
+		if (accountId.HasValue)
 		{
-			long? accountId = c.Session.AccountId;
+			valueOrDefault = accountId.GetValueOrDefault();
+			accountId = c.Session.SelectedCharacterId;
 			if (accountId.HasValue)
 			{
-				valueOrDefault = accountId.GetValueOrDefault();
-				accountId = c.Session.SelectedCharacterId;
-				if (accountId.HasValue)
+				actor = accountId.GetValueOrDefault();
+				byte[] cn115KeyMaterial = c.Cn115KeyMaterial;
+				if (cn115KeyMaterial != null && cn115KeyMaterial.Length == 334 && adventure != null)
 				{
-					actor = accountId.GetValueOrDefault();
-					byte[] cn115KeyMaterial = c.Cn115KeyMaterial;
-					if (cn115KeyMaterial != null && cn115KeyMaterial.Length == 334 && adventure != null)
+					key = (c.ConnectionId, actor);
+					if (departures.ContainsKey(key))
 					{
-						key = (c.ConnectionId, actor);
-						if (departures.ContainsKey(key))
-						{
-							await RetryDepartures(ct);
-							return true;
-						}
-						party = parties.Find(c);
-						if ((object)party == null || !Matches(party))
-						{
-							return true;
-						}
-						participant = null;
-						runId = party.RunId;
-						if (runId != null)
-						{
-							oculusRun = OwnedRun(c, runId);
-							participant = battles.GetValueOrDefault(runId)?.Members.SingleOrDefault((OculusBattle.Participant p) => p.Connection == c);
-							if ((object)participant != null)
-							{
-								QuestAdventureState state = participant.State;
-								if (state != null && !state.Loaded)
-								{
-									num = ((c.QuestAdventure == participant.State) ? 1 : 0);
-									goto IL_0246;
-								}
-							}
-							num = 0;
-							goto IL_0246;
-						}
-						if (c.QuestAdventure != null || c.QuestTownId != catalog.Modes[party.Options.ModeValue].Recruiting.Town)
-						{
-							return true;
-						}
-						parties.Leave(c);
-						goto IL_03af;
+						await RetryDepartures(ct);
+						return true;
 					}
+					party = parties.Find(c);
+					if ((object)party == null || !Matches(party))
+					{
+						return true;
+					}
+					participant = null;
+					runId = party.RunId;
+					if (runId != null)
+					{
+						oculusRun = OwnedRun(c, runId);
+						participant = battles.GetValueOrDefault(runId)?.Members.SingleOrDefault((OculusBattle.Participant p) => p.Connection == c);
+						if ((object)participant != null)
+						{
+							QuestAdventureState state = participant.State;
+							if (state != null && !state.Loaded)
+							{
+								num = ((c.QuestAdventure == participant.State) ? 1 : 0);
+								goto IL_027f;
+							}
+						}
+						num = 0;
+						goto IL_027f;
+					}
+					if (c.QuestAdventure != null || !InCamp(c, catalog.Modes[party.Options.ModeValue]))
+					{
+						return true;
+					}
+					parties.Leave(c);
+					goto IL_0338;
 				}
 			}
 		}
 		return true;
-		IL_0246:
+		IL_027f:
 		bool pendingLoad = (byte)num != 0;
 		if ((c.QuestAdventure != null && !pendingLoad) || (oculusRun.State == OculusRun.RunState.Result && !oculusRun.Acknowledgements.Contains(actor)))
 		{
@@ -956,8 +1013,8 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 		{
 			return true;
 		}
-		goto IL_03af;
-		IL_03af:
+		goto IL_0338;
+		IL_0338:
 		departures[key] = new Departure(party, party.Members.Single((Cn115PartyDirectory.Member m) => m.Character == actor), participant);
 		StartTimer();
 		await RetryDepartures(ct);
@@ -1023,6 +1080,10 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 			catch (IOException ex)
 			{
 				log.Write(ProtocolLogLevel.Warn, "OCULUS", "Departure retained: " + ex.Message, c.ConnectionId);
+			}
+			catch (OperationCanceledException ex2) when (Cn110PartyDepartureRecoveryR77.IsDisconnectedRecipient(ex2, c, ct))
+			{
+				log.Write(ProtocolLogLevel.Warn, "OCULUS", "Departure retained: " + ex2.Message, c.ConnectionId);
 			}
 		}
 	}
@@ -1142,6 +1203,10 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 				{
 					log.Write(ProtocolLogLevel.Warn, "OCULUS", "Committed life retained: " + ex.Message, recipient.Connection.ConnectionId);
 				}
+				catch (OperationCanceledException ex2) when (Cn110PartyLifeProjectionR70.IsDisconnectedRecipient(ex2, recipient.Connection, ct))
+				{
+					log.Write(ProtocolLogLevel.Warn, "OCULUS", "Committed life retained: " + ex2.Message, recipient.Connection.ConnectionId);
+				}
 			}
 		}
 	}
@@ -1202,7 +1267,7 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 			{
 				SpecialDungeonEconomy[] payment = Array.Empty<SpecialDungeonEconomy>();
 				bool rejected = false;
-				if (flag)
+				if (flag && !run.HasCommittedAdmission)
 				{
 					try
 					{
@@ -1249,7 +1314,7 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 			battle.Roster.RemoveAll((OculusBattle.Participant participant) => !run.Owns(participant.Account, participant.Character, participant.Connection.ConnectionId));
 		}
 		OculusRun.RunState state = run.State;
-		if ((state == OculusRun.RunState.Fighting || (uint)(state - 4) <= 1u) ? true : false)
+		if (((state == OculusRun.RunState.Fighting || (uint)(state - 4) <= 1u) ? 1 : 0) != 0)
 		{
 			Cn115PartyDirectory.Member[] array = party.Members.Where((Cn115PartyDirectory.Member m) =>
 			{
@@ -1265,7 +1330,10 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 						Members = array
 					}, run.Encounter.Scene.Profile, run, this);
 					battles[id] = battle;
-					returned.RemoveWhere(((string Run, long Character) k) => k.Run == id);
+					if (run.State == OculusRun.RunState.Fighting)
+					{
+						returned.RemoveWhere(((string Run, long Connection, long Character) k) => k.Run == id);
+					}
 				}
 				Cn115PartyDirectory.Member[] array2 = array;
 				foreach (Cn115PartyDirectory.Member member in array2)
@@ -1299,16 +1367,20 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 					{
 						log.Write(ProtocolLogLevel.Warn, "OCULUS", "Committed entry retained: " + ex2.Message, p.Connection.ConnectionId);
 					}
+					catch (OperationCanceledException ex3) when (Cn110PartyEntryProjectionR71.IsDisconnectedRecipient(ex3, p.Connection, ct))
+					{
+						log.Write(ProtocolLogLevel.Warn, "OCULUS", "Committed entry retained: " + ex3.Message, p.Connection.ConnectionId);
+					}
 				}
 			}
 		}
 		if (run.State == OculusRun.RunState.Succeeded && Awards.Complete(owner, id, period(run.StartedAt.Value), now, Random.Shared, RewardCondition))
 		{
 			run = runs.Find(owner, id, now);
-			Cn115PartyDirectory.Member[] array2 = party.Members;
-			for (int num = 0; num < array2.Length; num++)
+			Cn115PartyDirectory.Member[] members = party.Members;
+			for (int num2 = 0; num2 < members.Length; num2++)
 			{
-				GameConnectionState connection = array2[num].Connection;
+				GameConnectionState connection = members[num2].Connection;
 				if (connection != null)
 				{
 					pendingQuests.Add((id, connection.ConnectionId));
@@ -1317,23 +1389,30 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 		}
 		if (run.State == OculusRun.RunState.Result && battle != null)
 		{
-			foreach (OculusBattle.Participant p in battle.Members.Where((OculusBattle.Participant participant) => run.Owns(participant.Account, participant.Character, participant.Connection.ConnectionId) && !run.Acknowledgements.Contains(participant.Character)))
+			foreach (OculusBattle.Participant p2 in battle.Members.Where((OculusBattle.Participant participant) => run.Owns(participant.Account, participant.Character, participant.Connection.ConnectionId) && !run.Acknowledgements.Contains(participant.Character)))
 			{
-				(string id, long ConnectionId) key = (id: id, ConnectionId: p.Connection.ConnectionId);
-				if (p.State.Loaded && run.MovieReady(p.Character, now) && !resultViews.Contains(key))
+				(string id, long ConnectionId) key = (id: id, ConnectionId: p2.Connection.ConnectionId);
+				if (!p2.State.Loaded || resultViews.Contains(key))
 				{
-					try
+					continue;
+				}
+				try
+				{
+					OculusRun.ExperienceTotal experienceTotal = run.Experience(p2.Character);
+					if (await adventure.PresentPartyMovieResult(p2.Connection, p2.State, p2.Account, p2.Character, p2.Delivery, Clock, catalog.MovieSeconds, run.FinishedMovie(p2.Character), () => inventory.SendBagsAsync(p2.Connection, characters.Find(p2.Account, p2.Character), ct), () => Awards.View(run, Convert.FromHexString(battle.Profile.RewardsHex), experienceTotal.Kills, experienceTotal.Boss), ct))
 					{
-						await inventory.SendBagsAsync(p.Connection, characters.Find(p.Account, p.Character), ct);
-						OculusRun.ExperienceTotal experienceTotal = run.Experience(p.Character);
-						await adventure.PresentSeonCardsAsync(p.Connection, battle.Profile, Awards.View(run, Convert.FromHexString(battle.Profile.RewardsHex), experienceTotal.Kills, experienceTotal.Boss), ct);
-						p.State.Settled = true;
+						p2.State.Settled = true;
+						await adventure.NotifyCn110ContentCompletionAsync(p2.Connection, p2.Account, p2.Character, p2.State, "oculus", ct);
 						resultViews.Add(key);
 					}
-					catch (IOException ex3)
-					{
-						log.Write(ProtocolLogLevel.Warn, "OCULUS", "Committed cards retained: " + ex3.Message, p.Connection.ConnectionId);
-					}
+				}
+				catch (IOException ex4)
+				{
+					log.Write(ProtocolLogLevel.Warn, "OCULUS", "Committed cards retained: " + ex4.Message, p2.Connection.ConnectionId);
+				}
+				catch (OperationCanceledException ex5) when (Cn110PartySettlementProjectionR74.IsDisconnectedRecipient(ex5, p2.Connection, ct))
+				{
+					log.Write(ProtocolLogLevel.Warn, "OCULUS", "Committed cards retained: " + ex5.Message, p2.Connection.ConnectionId);
 				}
 			}
 		}
@@ -1346,25 +1425,70 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 				bool flag2 = run.Owns(participant.Account, participant.Character, participant.Connection.ConnectionId);
 				if (flag2)
 				{
-					OculusRun.RunState state2 = run.State;
-					bool flag3 = ((state2 == OculusRun.RunState.Suspended || (uint)(state2 - 6) <= 1u) ? true : false);
-					flag2 = flag3 || run.Acknowledgements.Contains(participant.Character);
+					OculusRun.RunState state3 = run.State;
+					flag2 = state3 == OculusRun.RunState.Suspended || (uint)(state3 - 6) <= 1u || run.Acknowledgements.Contains(participant.Character);
 				}
 				return flag2;
 			}))
 			{
-				if (!returned.Contains((id, p.Character)))
+				if (p.Connection.QuestAdventure != p.State || returned.Contains((id, p.Connection.ConnectionId, p.Character)))
 				{
-					try
+					continue;
+				}
+				try
+				{
+					if (run.Acknowledgements.Contains(p.Character) && !p.Delivery.ReturnAckSent && p.Connection.QuestAdventure == p.State && p.Connection.Session.AccountId == p.Account && p.Connection.Session.SelectedCharacterId == p.Character && !p.Connection.Disconnected.IsCancellationRequested)
 					{
-						await adventure.ReturnOculusAsync(p, acknowledge: false, ct);
-						returned.Add((id, p.Character));
+						await adventure.AcknowledgeLegionResult(p.Connection, 1, 2, ct);
+						p.Delivery.ReturnAckSent = true;
 					}
-					catch (IOException ex4)
+					await adventure.ReturnOculusAsync(p, acknowledge: false, ct);
+					returned.Add((id, p.Connection.ConnectionId, p.Character));
+				}
+				catch (IOException ex6)
+				{
+					delivered = false;
+					log.Write(ProtocolLogLevel.Warn, "OCULUS", "Committed return retained: " + ex6.Message, p.Connection.ConnectionId);
+				}
+				catch (OperationCanceledException ex7) when (Cn110PartyReturnRetentionR72.IsDisconnectedRecipient(ex7, p.Connection, ct))
+				{
+					delivered = false;
+					log.Write(ProtocolLogLevel.Warn, "OCULUS", "Committed return retained: " + ex7.Message, p.Connection.ConnectionId);
+				}
+			}
+		}
+		OculusRun.RunState state2 = run.State;
+		if ((uint)(state2 - 5) <= 1u)
+		{
+			Cn115PartyDirectory.Member[] members2 = party.Members;
+			foreach (Cn115PartyDirectory.Member member2 in members2)
+			{
+				GameConnectionState c = member2.Connection;
+				if (c == null || c.QuestAdventure != null || !run.Acknowledgements.Contains(member2.Character) || !run.Owns(member2.Account, member2.Character, c.ConnectionId))
+				{
+					continue;
+				}
+				(string id, long ConnectionId, long Character) key2 = (id: id, ConnectionId: c.ConnectionId, Character: member2.Character);
+				if (returned.Contains(key2))
+				{
+					continue;
+				}
+				try
+				{
+					if (await adventure.RestoreMovieWaitingRoom(member2, run.Mode.Recruiting.Town, WaitingArea((uint)run.Mode.Dungeon), ct))
 					{
-						delivered = false;
-						log.Write(ProtocolLogLevel.Warn, "OCULUS", "Committed return retained: " + ex4.Message, p.Connection.ConnectionId);
+						returned.Add(key2);
 					}
+				}
+				catch (IOException ex8)
+				{
+					delivered = false;
+					log.Write(ProtocolLogLevel.Warn, "Oculus", "Waiting room recovery retained: " + ex8.Message, c.ConnectionId);
+				}
+				catch (OperationCanceledException ex9) when (Cn110PartyReturnRetentionR72.IsDisconnectedRecipient(ex9, c, ct))
+				{
+					delivered = false;
+					log.Write(ProtocolLogLevel.Warn, "Oculus", "Waiting room recovery retained: " + ex9.Message, c.ConnectionId);
 				}
 			}
 		}
@@ -1374,24 +1498,30 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 		}
 		parties.ReleaseRun(id, disband: false);
 		battles.Remove(id);
-		(string, long)[] array3 = projected.Keys.Where(((string Run, long Connection) k) => k.Run == id).ToArray();
-		foreach ((string, long) key2 in array3)
+		(string, long)[] array3 = stateViews.Keys.Where(((string Run, long Connection) k) => k.Run == id).ToArray();
+		foreach ((string, long) key3 in array3)
 		{
-			projected.Remove(key2);
+			stateViews.Remove(key3);
+		}
+		(string, long)[] array4 = projected.Keys.Where(((string Run, long Connection) k) => k.Run == id).ToArray();
+		foreach ((string, long) key4 in array4)
+		{
+			projected.Remove(key4);
+			stateViews.Remove(key4);
 		}
 		resultViews.RemoveWhere(((string Run, long Connection) k) => k.Run == id);
 		admissionViews.RemoveWhere(((string Run, long Connection) k) => k.Run == id);
-		returned.RemoveWhere(((string Run, long Character) k) => k.Run == id);
+		returned.RemoveWhere(((string Run, long Connection, long Character) k) => k.Run == id);
 		pendingQuests.RemoveWhere(((string Run, long Connection) k) => k.Run == id);
-		(string, int, int)[] array4 = pendingLoot.Keys.Where(((string Run, int Room, int Slot) k) => k.Run == id).ToArray();
-		foreach ((string, int, int) key3 in array4)
+		(string, int, int)[] array5 = pendingLoot.Keys.Where(((string Run, int Room, int Slot) k) => k.Run == id).ToArray();
+		foreach ((string, int, int) key5 in array5)
 		{
-			pendingLoot.Remove(key3);
+			pendingLoot.Remove(key5);
 		}
-		(string, long, long, long)[] array5 = lifeViews.Keys.Where(((string Run, long Attempt, long Connection, long Character) k) => k.Run == id).ToArray();
-		foreach ((string, long, long, long) key4 in array5)
+		(string, long, long, long)[] array6 = lifeViews.Keys.Where(((string Run, long Attempt, long Connection, long Character) k) => k.Run == id).ToArray();
+		foreach ((string, long, long, long) key6 in array6)
 		{
-			lifeViews.Remove(key4);
+			lifeViews.Remove(key6);
 		}
 		if (PublishParty == null)
 		{
@@ -1408,10 +1538,14 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 		}
 	}
 
-	internal async Task Fields(GameConnectionState c, OculusRun run, CancellationToken ct)
+	internal async Task Fields(GameConnectionState c, OculusRun run, CancellationToken ct, bool enteringRoom = false)
 	{
+		if (enteringRoom)
+		{
+			await SendEntranceImage(c, ct);
+		}
 		await Send(c, 0, 1762, Cn115OculusState.Grid(run), ct);
-		await Send(c, 0, 1763, Cn115OculusState.State(run, Clock.GetUtcNow(), resultViews.Contains((run.Id.ToString("N"), c.ConnectionId))), ct);
+		await SendOculusState(c, run, ct);
 	}
 
 	private async Task<bool> PublishState(OculusRun run, CancellationToken ct)
@@ -1424,15 +1558,15 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 		}
 		bool delivered = true;
 		Cn115PartyDirectory.Member[] members = snapshot.Members;
-		foreach (Cn115PartyDirectory.Member member in members)
+		Cn115PartyDirectory.Member[] array = members;
+		foreach (Cn115PartyDirectory.Member member in array)
 		{
 			GameConnectionState c = member.Connection;
 			if (c == null || !run.Owns(member.Account, member.Character, c.ConnectionId) || run.Acknowledgements.Contains(member.Character))
 			{
 				continue;
 			}
-			OculusRun.RunState state = run.State;
-			if ((uint)(state - 4) <= 1u)
+			if ((uint)(run.State - 4) <= 1u)
 			{
 				QuestAdventureState questAdventure = c.QuestAdventure;
 				if (questAdventure == null || questAdventure.Oculus == null || !questAdventure.Loaded)
@@ -1446,21 +1580,21 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 				continue;
 			}
 			byte[] counts = Cn115OculusState.Counts(catalog, counters, new SpecialDungeonOwner(member.Account, member.Character), period(Clock.GetUtcNow()), NativeAdditionalCounters, GuideImage?.Invoke(new SpecialDungeonOwner(member.Account, member.Character)) ?? 0, runs.Access);
-			byte[] array = counts;
-			byte[] array2 = Cn115OculusState.Grid(run);
-			byte[] array3 = Cn115OculusState.State(run, Clock.GetUtcNow(), resultViews.Contains((id, c.ConnectionId)));
+			byte[] array2 = counts;
+			byte[] array3 = Cn115OculusState.Grid(run);
+			byte[] array4 = Cn115OculusState.State(run, Clock.GetUtcNow(), resultViews.Contains((id, c.ConnectionId)));
 			int num = 0;
-			byte[] array4 = new byte[array.Length + array2.Length + array3.Length];
-			ReadOnlySpan<byte> readOnlySpan = new ReadOnlySpan<byte>(array);
-			readOnlySpan.CopyTo(new Span<byte>(array4).Slice(num, readOnlySpan.Length));
+			byte[] array5 = new byte[array2.Length + array3.Length + array4.Length];
+			ReadOnlySpan<byte> readOnlySpan = new ReadOnlySpan<byte>(array2);
+			readOnlySpan.CopyTo(new Span<byte>(array5).Slice(num, readOnlySpan.Length));
 			num += readOnlySpan.Length;
-			ReadOnlySpan<byte> readOnlySpan2 = new ReadOnlySpan<byte>(array2);
-			readOnlySpan2.CopyTo(new Span<byte>(array4).Slice(num, readOnlySpan2.Length));
+			ReadOnlySpan<byte> readOnlySpan2 = new ReadOnlySpan<byte>(array3);
+			readOnlySpan2.CopyTo(new Span<byte>(array5).Slice(num, readOnlySpan2.Length));
 			num += readOnlySpan2.Length;
-			ReadOnlySpan<byte> readOnlySpan3 = new ReadOnlySpan<byte>(array3);
-			readOnlySpan3.CopyTo(new Span<byte>(array4).Slice(num, readOnlySpan3.Length));
-			_ = num + readOnlySpan3.Length;
-			byte[] body = array4;
+			ReadOnlySpan<byte> readOnlySpan3 = new ReadOnlySpan<byte>(array4);
+			readOnlySpan3.CopyTo(new Span<byte>(array5).Slice(num, readOnlySpan3.Length));
+			_ = readOnlySpan3.Length;
+			byte[] body = array5;
 			try
 			{
 				await SendTimeItemCountsAsync(c, ct);
@@ -1476,11 +1610,21 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 				delivered = false;
 				log.Write(ProtocolLogLevel.Warn, "OCULUS", "State retained: " + ex.Message, c.ConnectionId);
 			}
+			catch (OperationCanceledException ex2) when (Cn110PartySettlementProjectionR74.IsDisconnectedRecipient(ex2, c, ct))
+			{
+				delivered = false;
+				log.Write(ProtocolLogLevel.Warn, "OCULUS", "State retained: " + ex2.Message, c.ConnectionId);
+			}
 		}
 		return delivered;
 	}
 
-	public async Task ReconcileAsync(GameConnectionState connection, CancellationToken ct)
+	public Task ReconcileAsync(GameConnectionState connection, CancellationToken ct)
+	{
+		return ReconcileAsync(connection, ct, null);
+	}
+
+	public async Task ReconcileAsync(GameConnectionState connection, CancellationToken ct, ActiveSpecialDungeonLookup? activeRuns)
 	{
 		DateTimeOffset now = Clock.GetUtcNow();
 		foreach (Cn115PartyDirectory.Snapshot item in parties.PaidRuns().Where(Matches))
@@ -1541,13 +1685,13 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 		}
 		await SendTimeItemCountsAsync(connection, ct);
 		await RecruitmentAsync(connection, ct);
-		SavedSpecialDungeon savedSpecialDungeon = counters.Find(account, character);
-		if (savedSpecialDungeon?.Content != "oculus")
+		ActiveSpecialDungeon activeSpecialDungeon = counters.FindActive(account, character, activeRuns);
+		if (activeSpecialDungeon?.Content != "oculus")
 		{
 			return;
 		}
 		SpecialDungeonOwner actor2 = new SpecialDungeonOwner(account, character);
-		OculusRun oculusRun2 = runs.Find(actor2, savedSpecialDungeon.RunId, now);
+		OculusRun oculusRun2 = runs.Find(actor2, activeSpecialDungeon.RunId, now);
 		if (oculusRun2.Closed)
 		{
 			return;
@@ -1558,23 +1702,23 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 			return;
 		}
 		Cn115PartyDirectory.Snapshot snapshot = parties.Find(connection);
-		if (oculusRun2.Owns(account, character, connection.ConnectionId) && snapshot?.RunId == savedSpecialDungeon.RunId)
+		if (oculusRun2.Owns(account, character, connection.ConnectionId) && snapshot?.RunId == activeSpecialDungeon.RunId)
 		{
 			await AdvanceAsync(snapshot, ct);
 			return;
 		}
-		if ((object)snapshot != null && snapshot.RunId != savedSpecialDungeon.RunId)
+		if ((object)snapshot != null && snapshot.RunId != activeSpecialDungeon.RunId)
 		{
 			throw new InvalidDataException("Oculus recovery conflicts with recruitment");
 		}
 		OculusRun.Member member = oculusRun2.Members.Single((OculusRun.Member member2) => member2.Account == account && member2.Character == character);
 		if (!member.Expired && member.DisconnectedAt.HasValue)
 		{
-			Cn115PartyDirectory.Snapshot restored = parties.RestoreRun(connection, savedSpecialDungeon.RunId, recruitment.Server, recruitment.Channel, oculusRun2.Leader, recruitment.Options, (from member2 in oculusRun2.Members
+			Cn115PartyDirectory.Snapshot restored = parties.RestoreRun(connection, activeSpecialDungeon.RunId, recruitment.Server, recruitment.Channel, oculusRun2.Leader, recruitment.Options, (from member2 in oculusRun2.Members
 				where !member2.Expired
 				select new Cn115PartyDirectory.SavedMember(member2.Account, member2.Character, member2.Seat)).ToArray());
 			string text2 = $"reconnect:{process}:{character}:{connection.ConnectionId}:{member.DisconnectedAt.Value.UtcTicks}";
-			if ((object)runs.Execute(actor2, savedSpecialDungeon.RunId, text2, Encoding.UTF8.GetBytes(text2), now, (OculusRun next) =>
+			if ((object)runs.Execute(actor2, activeSpecialDungeon.RunId, text2, Encoding.UTF8.GetBytes(text2), now, (OculusRun next) =>
 			{
 				if (!next.Reconnect(account, character, connection.ConnectionId, now))
 				{
@@ -1631,7 +1775,6 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 	private async Task TickLoop()
 	{
 		using PeriodicTimer timer = new PeriodicTimer(TimeSpan.FromSeconds(1L), Clock);
-		_ = 3;
 		try
 		{
 			while (await timer.WaitForNextTickAsync(stopping.Token))
@@ -1646,11 +1789,15 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 						{
 							await AdvanceAsync(party, stopping.Token);
 						}
-						catch (Exception ex) when (!(ex is OperationCanceledException))
+						catch (Exception ex) when (!(ex is OperationCanceledException && stopping.IsCancellationRequested))
 						{
 							log.Write(ProtocolLogLevel.Warn, "OCULUS", "Timer retained " + party.RunId + ": " + ex.Message, 0L);
 						}
 					}
+				}
+				catch (Exception ex) when (!(ex is OperationCanceledException && stopping.IsCancellationRequested))
+				{
+					log.Write(ProtocolLogLevel.Error, "OCULUS", "Timer tick failed: " + ex.Message, 0L);
 				}
 				finally
 				{
@@ -1661,14 +1808,23 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 		catch (OperationCanceledException) when (stopping.IsCancellationRequested)
 		{
 		}
+		catch (Exception ex)
+		{
+			log.Write(ProtocolLogLevel.Error, "OCULUS", "Timer loop terminated unexpectedly: " + ex.Message, 0L);
+		}
+		finally
+		{
+			timerLoop = null;
+		}
 	}
 
 	public async ValueTask DisposeAsync()
 	{
 		await stopping.CancelAsync();
-		if (timerLoop != null)
+		Task? loop = timerLoop;
+		if (loop != null)
 		{
-			await timerLoop;
+			await loop;
 		}
 		stopping.Dispose();
 	}
@@ -1780,6 +1936,7 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 			return;
 		}
 		await adventure.SendTotalWarPickup(c, specialDungeonCommitResult.Response, ct);
+		await inventory.AfterGroundPickupAsync(c, player, groundPickup, ct);
 		await inventory.SendBagsAsync(c, player, ct);
 		pendingQuests.Add((run.Id.ToString("N"), c.ConnectionId));
 		await PublishQuests(run, ct);
@@ -1803,7 +1960,8 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 			return connection != null && connection.ConnectionId == k.Connection && run.Owns(m.Account, m.Character, connection.ConnectionId);
 		}));
 		Cn115PartyDirectory.Member[] members = party.Members;
-		foreach (Cn115PartyDirectory.Member member in members)
+		Cn115PartyDirectory.Member[] array = members;
+		foreach (Cn115PartyDirectory.Member member in array)
 		{
 			GameConnectionState c = member.Connection;
 			if (c != null && pendingQuests.Contains((id, c.ConnectionId)) && run.Owns(member.Account, member.Character, c.ConnectionId))
@@ -1816,6 +1974,10 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 				catch (IOException ex)
 				{
 					log.Write(ProtocolLogLevel.Warn, "OCULUS", "Quest projection retained: " + ex.Message, c.ConnectionId);
+				}
+				catch (OperationCanceledException ex2) when (Cn110PartyQuestProjectionR68.IsDisconnectedRecipient(ex2, c, ct))
+				{
+					log.Write(ProtocolLogLevel.Warn, "OCULUS", "Quest projection retained: " + ex2.Message, c.ConnectionId);
 				}
 			}
 		}
@@ -1842,15 +2004,18 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 		}
 		long num = Clock.GetUtcNow().ToUnixTimeMilliseconds();
 		List<ItemUseCountsCn115.Count> list = new List<ItemUseCountsCn115.Count>();
-		foreach (var (text2, num3) in storage.ItemUseCooldowns(valueOrDefault, character).OrderBy((KeyValuePair<string, long> r) => r.Key, StringComparer.Ordinal))
+		if (fatigue.GmDrops?.Access.IgnoreItemPeriodLimits != true)
 		{
-			if (text2.StartsWith("daily-item:", StringComparison.Ordinal))
+			foreach (var (text2, num3) in storage.ItemUseCooldowns(valueOrDefault, character).OrderBy((KeyValuePair<string, long> r) => r.Key, StringComparer.Ordinal))
 			{
-				if (!uint.TryParse(text2.AsSpan(11), out var result))
+				if (text2.StartsWith("daily-item:", StringComparison.Ordinal))
 				{
-					throw new InvalidDataException("Invalid saved daily item identity");
+					if (!uint.TryParse(text2.AsSpan(11), out var result))
+					{
+						throw new InvalidDataException("Invalid saved daily item identity");
+					}
+					list.Add(new ItemUseCountsCn115.Count(result, (num3 > num) ? ((byte)1) : ((byte)0)));
 				}
-				list.Add(new ItemUseCountsCn115.Count(result, (num3 > num) ? ((byte)1) : ((byte)0)));
 			}
 		}
 		byte[] body = ItemUseCountsCn115.Snapshot(list, Array.Empty<ItemUseCountsCn115.Count>(), Array.Empty<ItemUseCountsCn115.Count>());
@@ -1882,7 +2047,7 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 			if ((object)inventoryUseResult != null)
 			{
 				body = inventoryUseResult.Response;
-				goto IL_0541;
+				goto IL_0566;
 			}
 			QuestAdventureState state = c.QuestAdventure;
 			if (state != null)
@@ -1901,7 +2066,7 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 							string text = inventory.JobToken(character);
 							if (text == null || !use.Jobs.Contains(text))
 							{
-								goto IL_0397;
+								goto IL_056f;
 							}
 						}
 						if (use.Dungeons.Contains(checked((int)state.Profile.Id)))
@@ -1919,23 +2084,23 @@ public sealed class Cn115OculusPreparation(Cn115PartyDirectory parties, OculusRu
 							}
 							SpecialDungeonCheckpoint specialDungeon = runs.PrepareBattleUse(Owner(c), battle.RunId, now, (OculusRun run) => run.Owns(character.AccountId, character.Id, c.ConnectionId) && use.Dungeons.Contains(run.Mode.Dungeon) && run.UseTimeItem(character.Id, c.ConnectionId, battle.Attempt, state.Room, rule.Percentage, now));
 							inventory.BuildBags(c, character);
-							InventoryUseCooldown cooldown = new InventoryUseCooldown($"daily-item:{inventoryItemRecord.Item}", now.ToUnixTimeMilliseconds(), fatigue.NextReset(now).ToUnixTimeMilliseconds());
-							body = storage.UseOnce(character.AccountId, character.Id, key, identity, inventoryItemRecord, array, Array.Empty<InventoryGrant>(), EtcItemCn115.Result(request, 0), null, cooldown, null, 0L, null, null, null, null, null, specialDungeon, null, null, null, null, null, null, null, null, null, null, 0)?.Response ?? throw new InvalidDataException("Time item daily limit or saved-state conflict");
-							goto IL_0541;
+							InventoryUseCooldown? cooldown = fatigue.GmDrops?.Access.IgnoreItemPeriodLimits == true
+								? null
+								: new InventoryUseCooldown($"daily-item:{inventoryItemRecord.Item}", now.ToUnixTimeMilliseconds(), fatigue.NextReset(now).ToUnixTimeMilliseconds());
+							body = storage.UseOnce(character.AccountId, character.Id, key, identity, inventoryItemRecord, array, Array.Empty<InventoryGrant>(), EtcItemCn115.Result(request, 0), null, cooldown, null, 0L, null, null, null, null, null, specialDungeon, null, null, null, null, null, null, null, null, null, null, 0, null, null, null, 0)?.Response ?? throw new InvalidDataException("Time item daily limit or saved-state conflict");
+							goto IL_0566;
 						}
 					}
-					goto IL_0397;
+					goto IL_056f;
 				}
 			}
 			throw new InvalidDataException("Oculus time item requires a loaded owned battle");
-			IL_0541:
-			committed = true;
-			goto end_IL_00d0;
-			IL_0397:
+			IL_056f:
 			throw new InvalidDataException("Time item is unavailable in this mode");
-			end_IL_00d0:;
+			IL_0566:
+			committed = true;
 		}
-		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
+		catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? 1 : 0) != 0)
 		{
 			log.Write(ProtocolLogLevel.Warn, "OCULUS", "Time item retained: " + ex.Message, c.ConnectionId);
 			body = EtcItemCn115.Result(request, failureCode);

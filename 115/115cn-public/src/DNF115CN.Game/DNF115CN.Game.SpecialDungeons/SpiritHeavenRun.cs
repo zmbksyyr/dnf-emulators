@@ -275,7 +275,7 @@ public sealed class SpiritHeavenRun
 		{
 			return false;
 		}
-		if (Expire(now))
+		if (State != RunState.Succeeded && Expire(now))
 		{
 			return false;
 		}
@@ -294,14 +294,24 @@ public sealed class SpiritHeavenRun
 
 	public bool Expire(DateTimeOffset now)
 	{
-		if (!Closed && !Battle.LoadedAt.HasValue)
+		if (Closed)
 		{
-			DateTimeOffset? disconnectedAt = DisconnectedAt;
-			if (disconnectedAt.HasValue && !(now < disconnectedAt.GetValueOrDefault().AddSeconds(DisconnectSeconds)))
-			{
-				State = RunState.Abandoned;
-				return true;
-			}
+			return false;
+		}
+		DateTimeOffset? disconnectedAt = DisconnectedAt;
+		if (!disconnectedAt.HasValue || now < disconnectedAt.GetValueOrDefault().AddSeconds(DisconnectSeconds))
+		{
+			return false;
+		}
+		if (State == RunState.Succeeded && Claimed)
+		{
+			State = RunState.Complete;
+			return true;
+		}
+		if (!Battle.LoadedAt.HasValue)
+		{
+			State = RunState.Abandoned;
+			return true;
 		}
 		return false;
 	}

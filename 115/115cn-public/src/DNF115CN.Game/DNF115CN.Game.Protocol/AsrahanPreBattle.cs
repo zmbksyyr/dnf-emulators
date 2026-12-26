@@ -12,6 +12,8 @@ public sealed class AsrahanPreBattle(string id, long attempt, QuestAdventureProf
 
 		public bool ClearSent { get; set; }
 
+		public bool ResultWaiting { get; set; }
+
 		public bool RewardSent { get; set; }
 
 		public byte? EntryDirection { get; set; }

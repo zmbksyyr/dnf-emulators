@@ -48,15 +48,15 @@ public sealed class Cn115AssaultPreparation(Cn115PartyDirectory parties, Assault
 
 	private readonly Dictionary<long, Selected> selections = new Dictionary<long, Selected>();
 
-	public TimeProvider Clock { get; init; } = TimeProvider.System;
+	public TimeProvider Clock { get; set; } = TimeProvider.System;
 
-	public SemaphoreSlim? OperationGate { get; init; }
+	public SemaphoreSlim? OperationGate { get; set; }
 
-	public Func<Cn115PartyDirectory.Snapshot, CancellationToken, Task>? PublishParty { get; init; }
+	public Func<Cn115PartyDirectory.Snapshot, CancellationToken, Task>? PublishParty { get; set; }
 
 	public Cn115AssaultAwards? Awards { get; private set; }
 
-	public Func<QuestAdventureProfile, byte[], byte[][]>? RollGround { get; init; }
+	public Func<QuestAdventureProfile, byte[], byte[][]>? RollGround { get; set; }
 
 	public async Task<bool> HandleBattleRequestAsync(GameConnectionState c, ushort opcode, ReadOnlyMemory<byte> frame, CancellationToken ct)
 	{
@@ -80,6 +80,7 @@ public sealed class Cn115AssaultPreparation(Cn115PartyDirectory parties, Assault
 				case 70:
 				case 71:
 				case 72:
+				case 1426:
 					flag = true;
 					break;
 				default:
@@ -115,48 +116,63 @@ public sealed class Cn115AssaultPreparation(Cn115PartyDirectory parties, Assault
 						{
 							if ((object)savedSpecialDungeon != null)
 							{
-								AssaultRun? assaultRun = runs.Find(Owner(c), savedSpecialDungeon.RunId, Clock.GetUtcNow());
+								AssaultRun assaultRun = runs.Find(Owner(c), savedSpecialDungeon.RunId, Clock.GetUtcNow());
 								if (assaultRun == null || assaultRun.State != AssaultRun.RunState.Ready)
 								{
-									goto IL_0547;
+									goto IL_068b;
 								}
 							}
 							await Enter(c, value.Dungeon, frame, ct);
 							return true;
 						}
 					}
-					goto IL_0547;
-					IL_13bd:
-					byte[] array;
-					AssaultRun run;
-					QuestAdventureState state;
-					if (opcode == 45 && array.Length == 128)
+					goto IL_068b;
+					IL_1286:
+					SpecialDungeonOwner owner;
+					string id;
+					if (!Awards.Claim(owner, id, Clock.GetUtcNow()))
 					{
-						await Move(c, run, state, frame, array, ct);
+						return true;
 					}
-					goto end_IL_03e6;
-					IL_1152:
-					return true;
-					IL_0547:
+					AssaultRun run = OwnedRun(c, id);
+					await inventory.SendBagsAsync(c, characters.Find(owner.Account, owner.Character), ct);
+					AssaultBattle battle;
+					foreach (AssaultBattle.Participant item in battle.Members.Where((AssaultBattle.Participant m) => m.State.Settled && run.Owns(m.Account, m.Character, m.Connection.ConnectionId)))
+					{
+						try
+						{
+							await Send(item.Connection, 1, 71, Awards.Selection(run), ct);
+						}
+						catch (IOException e)
+						{
+							Warn(e, item.Connection);
+						}
+						catch (OperationCanceledException ex) when (Cn110CardSelectionFanoutR64.IsDisconnectedRecipient(ex, item.Connection, ct))
+						{
+							Warn(ex, item.Connection);
+						}
+					}
+					goto IL_0684;
+					IL_068b:
 					if ((object)savedSpecialDungeon == null)
 					{
 						return true;
 					}
-					string id = savedSpecialDungeon.RunId;
+					id = savedSpecialDungeon.RunId;
 					await AdvanceAsync(id, ct);
 					run = OwnedRun(c, id);
-					SpecialDungeonOwner owner = Owner(c);
-					state = c.QuestAdventure;
+					owner = Owner(c);
+					QuestAdventureState state = c.QuestAdventure;
 					if (state == null)
 					{
-						goto IL_0681;
+						goto IL_1d07;
 					}
-					AssaultBattle battle = state.Assault;
+					battle = state.Assault;
 					if (battle == null || battle.RunId != id || battle.Attempt != run.Attempt)
 					{
-						goto IL_0681;
+						goto IL_1d07;
 					}
-					AssaultBattle.Participant p = battle.Members.SingleOrDefault((AssaultBattle.Participant participant) => participant.Connection == c && participant.State == state);
+					AssaultBattle.Participant p = battle.Members.SingleOrDefault((AssaultBattle.Participant participant2) => participant2.Connection == c && participant2.State == state);
 					if ((object)p == null || !p.EntrySent || !p.RoomSent)
 					{
 						return true;
@@ -164,9 +180,7 @@ public sealed class Cn115AssaultPreparation(Cn115PartyDirectory parties, Assault
 					flag = opcode == 42 && frame.Length == 13 && owner.Character == run.Leader;
 					if (flag)
 					{
-						AssaultRun.RunState state2 = run.State;
-						bool flag3 = (uint)(state2 - 1) <= 1u;
-						flag = flag3;
+						flag = (uint)(run.State - 1) <= 1u;
 					}
 					if (flag)
 					{
@@ -189,13 +203,36 @@ public sealed class Cn115AssaultPreparation(Cn115PartyDirectory parties, Assault
 						}
 						return true;
 					}
-					array = Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false);
+					if (opcode == 42 && frame.Length == 13 && run.State == AssaultRun.RunState.Succeeded && run.CardsFrozen)
+					{
+						if (!Awards.Claim(owner, id, Clock.GetUtcNow()))
+						{
+							return true;
+						}
+						SaveReturn(run, owner.Character);
+						string text = $"exit:{owner.Character}";
+						if ((object)runs.Execute(owner, id, text, Encoding.UTF8.GetBytes(text), Clock.GetUtcNow(), (AssaultRun next) =>
+						{
+							if (!next.Exit(owner.Character))
+							{
+								throw new InvalidDataException("Assault clear exit changed");
+							}
+							return new AssaultRunStore.Transition(new byte[1] { 1 }, Array.Empty<SpecialDungeonEconomy>());
+						}) == null)
+						{
+							return true;
+						}
+						await inventory.SendBagsAsync(c, characters.Find(owner.Account, owner.Character), ct);
+						await Send(c, 1, 42, new byte[1] { 1 }, ct);
+						await AdvanceAsync(id, ct);
+						return true;
+					}
+					byte[] array = Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false);
 					flag = opcode == 37 && array.Length == 16 && ((ReadOnlySpan<byte>)array.AsSpan()).IndexOfAnyExcept((byte)0) < 0;
 					if (flag)
 					{
 						AssaultRun.RunState state2 = run.State;
-						bool flag3 = ((state2 == AssaultRun.RunState.Fighting || state2 == AssaultRun.RunState.Succeeded) ? true : false);
-						flag = flag3;
+						flag = ((state2 == AssaultRun.RunState.Fighting || state2 == AssaultRun.RunState.Succeeded) ? true : false);
 					}
 					if (flag)
 					{
@@ -208,13 +245,13 @@ public sealed class Cn115AssaultPreparation(Cn115PartyDirectory parties, Assault
 						return true;
 					}
 					ushort num = opcode;
-					if ((num == 46 || (uint)(num - 69) <= 3u) ? true : false)
+					if (((num == 46 || (uint)(num - 69) <= 3u || num == 1426) ? 1 : 0) != 0)
 					{
 						if (run.State != AssaultRun.RunState.Succeeded || !run.CardsFrozen || !p.ClearSent)
 						{
 							return true;
 						}
-						if (opcode == 46 && array.Length == 64)
+						if (opcode == 46 && Cn110SettlementRequest.HasSupportedBodyLength(array.Length))
 						{
 							await adventure.CardsAssaultAsync(p, Awards.View(run, owner.Character, Convert.FromHexString(battle.Profile.RewardsHex)), ct);
 							p.RewardSent = true;
@@ -230,7 +267,7 @@ public sealed class Cn115AssaultPreparation(Cn115PartyDirectory parties, Assault
 						}
 						else if (opcode == 70 && array.Length == 0)
 						{
-							await Send(c, 1, 70, Awards.Layout(run), ct);
+							await Cn110PartyDungeonSettlement.OpenFreeCards(c, owner, () => Awards.Claim(owner, id, Clock.GetUtcNow()), Awards.Layout(run), () => Awards.Selection(OwnedRun(c, id)), () => inventory.SendBagsAsync(c, characters.Find(owner.Account, owner.Character), ct), (ushort code, byte[] payload) => Send(c, 1, code, payload, ct), () => adventure.SendSettlementCardsClosed261Async(c, battle.Profile.Id, ct));
 						}
 						else
 						{
@@ -242,33 +279,38 @@ public sealed class Cn115AssaultPreparation(Cn115PartyDirectory parties, Assault
 									byte valueOrDefault2 = b.GetValueOrDefault();
 									if (valueOrDefault2 == p.Seat)
 									{
-										if (!Awards.Claim(owner, id, Clock.GetUtcNow()))
-										{
-											return true;
-										}
-										run = OwnedRun(c, id);
-										await inventory.SendBagsAsync(c, characters.Find(owner.Account, owner.Character), ct);
-										foreach (AssaultBattle.Participant item in battle.Members.Where((AssaultBattle.Participant m) => m.State.Settled && run.Owns(m.Account, m.Character, m.Connection.ConnectionId)))
-										{
-											await Send(item.Connection, 1, 71, Awards.Selection(run), ct);
-										}
-										goto IL_1152;
+										goto IL_1286;
 									}
 								}
 							}
-							if (opcode == 72 && array.Length == 16 && array[0] == 1 && array[1] <= 2 && array[2] == 1 && ((ReadOnlySpan<byte>)array.AsSpan(3)).IndexOfAnyExcept((byte)0) < 0)
+							if (opcode == 1426 && array.Length == 0)
+							{
+								goto IL_1286;
+							}
+							if (opcode == 72 && array.Length == 16 && array[0] == 1 && array[1] <= 2 && array[2] <= 1 && ((ReadOnlySpan<byte>)array.AsSpan(3)).IndexOfAnyExcept((byte)0) < 0)
 							{
 								if (!Awards.Claim(owner, id, Clock.GetUtcNow()))
 								{
 									return true;
 								}
-								string text = $"exit:{owner.Character}";
+								AssaultBattle.Participant[] fanout = ((owner.Character == run.Leader) ? battle.Members.Where((AssaultBattle.Participant m) => m != p && m.Connection.QuestAdventure == m.State && m.RewardSent && !m.Connection.Disconnected.IsCancellationRequested && m.Connection.Session.AccountId == m.Account && m.Connection.Session.SelectedCharacterId == m.Character && Awards.Claim(new SpecialDungeonOwner(m.Account, m.Character), id, Clock.GetUtcNow())).ToArray() : Array.Empty<AssaultBattle.Participant>());
+								string text2 = $"exit:{owner.Character}";
 								SaveReturn(run, owner.Character);
-								if ((object)runs.Execute(owner, id, text, Encoding.UTF8.GetBytes(text), Clock.GetUtcNow(), (AssaultRun next) =>
+								AssaultBattle.Participant[] array2 = fanout;
+								foreach (AssaultBattle.Participant participant in array2)
+								{
+									SaveReturn(run, participant.Character);
+								}
+								if ((object)runs.Execute(owner, id, text2, Encoding.UTF8.GetBytes(text2), Clock.GetUtcNow(), (AssaultRun next) =>
 								{
 									if (!next.Exit(owner.Character))
 									{
 										throw new InvalidDataException("Assault result exit changed");
+									}
+									AssaultBattle.Participant[] array4 = fanout;
+									foreach (AssaultBattle.Participant participant2 in array4)
+									{
+										next.Exit(participant2.Character);
 									}
 									return new AssaultRunStore.Transition(new byte[1] { 1 }, Array.Empty<SpecialDungeonEconomy>());
 								}) == null)
@@ -277,17 +319,29 @@ public sealed class Cn115AssaultPreparation(Cn115PartyDirectory parties, Assault
 								}
 								p.ExitOption = array[1];
 								await inventory.SendBagsAsync(c, characters.Find(owner.Account, owner.Character), ct);
+								AssaultBattle.Participant[] array3 = fanout;
+								foreach (AssaultBattle.Participant item in array3)
+								{
+									item.ExitOption = array[1];
+									try
+									{
+										await inventory.SendBagsAsync(item.Connection, characters.Find(item.Account, item.Character), ct);
+									}
+									catch (Exception ex2) when (ex2 is IOException || (ex2 is OperationCanceledException && !ct.IsCancellationRequested))
+									{
+										Warn(ex2, item.Connection);
+									}
+								}
 								await AdvanceAsync(id, ct);
 							}
 						}
-						goto IL_1152;
+						goto IL_0684;
 					}
 					flag = opcode == 43 && array.Length == 24;
 					if (flag)
 					{
-						AssaultRun.RunState state2 = run.State;
-						bool flag3 = ((state2 == AssaultRun.RunState.Fighting || state2 == AssaultRun.RunState.Succeeded) ? true : false);
-						flag = flag3;
+						AssaultRun.RunState state3 = run.State;
+						flag = ((state3 == AssaultRun.RunState.Fighting || state3 == AssaultRun.RunState.Succeeded) ? true : false);
 					}
 					if (flag)
 					{
@@ -300,22 +354,30 @@ public sealed class Cn115AssaultPreparation(Cn115PartyDirectory parties, Assault
 					}
 					if (opcode != 39)
 					{
-						goto IL_13bd;
+						goto IL_05c0;
 					}
-					int num2 = array.Length;
-					if (num2 < 88 || num2 > 512 || array.Length % 8 != 0)
+					int num4 = array.Length;
+					if (num4 < 88 || num4 > 512 || array.Length % 8 != 0)
 					{
-						goto IL_13bd;
+						goto IL_05c0;
 					}
 					await MonsterDied(c, run, state, BinaryPrimitives.ReadUInt16LittleEndian(array), ct);
-					goto end_IL_03e6;
-					IL_0681:
+					goto end_IL_042e;
+					IL_1d07:
 					return true;
-					end_IL_03e6:;
+					IL_05c0:
+					if (opcode == 45 && array.Length == 128)
+					{
+						await Move(c, run, state, frame, array, ct);
+					}
+					goto end_IL_042e;
+					IL_0684:
+					return true;
+					end_IL_042e:;
 				}
-				catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? true : false)
+				catch (Exception ex3) when (((ex3 is InvalidDataException || ex3 is ArgumentException || ex3 is OverflowException) ? 1 : 0) != 0)
 				{
-					log.Write(ProtocolLogLevel.Warn, "ASSAULT", $"C{opcode} rejected: {ex.Message}", c.ConnectionId);
+					log.Write(ProtocolLogLevel.Warn, "ASSAULT", $"C{opcode} rejected: {ex3.Message}", c.ConnectionId);
 				}
 				return true;
 			}
@@ -365,11 +427,19 @@ public sealed class Cn115AssaultPreparation(Cn115PartyDirectory parties, Assault
 				{
 					next.AddGroundDrops(room, layer, slot, drops);
 				}
-				SpecialDungeonEconomy[] economy = (from keyValuePair in adventure.AssaultKillExperience(battle, next, record)
-					select new SpecialDungeonEconomy(keyValuePair.Key, checked((uint)storage.Gold(keyValuePair.Key.Account, keyValuePair.Key.Character)), 0u, 0u, Array.Empty<EquipmentMaterialConsumption>(), Array.Empty<EquipmentSharedConsumption>(), Array.Empty<CashShopDelivery>(), Array.Empty<InventoryStackUpdate>(), Array.Empty<SpecialDungeonUsage>())
-					{
-						Experience = keyValuePair.Value
-					}).ToArray();
+				SpecialDungeonEconomy[] economy = adventure.AssaultKillExperience(battle, next, record).Select((KeyValuePair<SpecialDungeonOwner, SpecialDungeonExperience> keyValuePair) =>
+				{
+					KeyValuePair<SpecialDungeonOwner, SpecialDungeonExperience> keyValuePair2 = keyValuePair;
+					SpecialDungeonOwner key2 = keyValuePair2.Key;
+					SqliteInventoryStore sqliteInventoryStore = storage;
+					keyValuePair2 = keyValuePair;
+					long account = keyValuePair2.Key.Account;
+					keyValuePair2 = keyValuePair;
+					SpecialDungeonEconomy specialDungeonEconomy = new SpecialDungeonEconomy(key2, checked((uint)sqliteInventoryStore.Gold(account, keyValuePair2.Key.Character)), 0u, 0u, Array.Empty<EquipmentMaterialConsumption>(), Array.Empty<EquipmentSharedConsumption>(), Array.Empty<CashShopDelivery>(), Array.Empty<InventoryStackUpdate>(), Array.Empty<SpecialDungeonUsage>());
+					keyValuePair2 = keyValuePair;
+					specialDungeonEconomy.Experience = keyValuePair2.Value;
+					return specialDungeonEconomy;
+				}).ToArray();
 				return new AssaultRunStore.Transition(new byte[1] { 1 }, economy)
 				{
 					Quests = adventure.AssaultQuestPlan(battle, next, record, battle.RunId + ":" + key)
@@ -395,6 +465,10 @@ public sealed class Cn115AssaultPreparation(Cn115PartyDirectory parties, Assault
 			catch (IOException e)
 			{
 				Warn(e, p.Connection);
+			}
+			catch (OperationCanceledException ex) when (Cn110PartyDeathFanoutR66.IsDisconnectedRecipient(ex, p.Connection, ct))
+			{
+				Warn(ex, p.Connection);
 			}
 		}
 		await AdvanceAsync(battle.RunId, ct);
@@ -431,30 +505,30 @@ public sealed class Cn115AssaultPreparation(Cn115PartyDirectory parties, Assault
 		switch (num)
 		{
 		case -1:
-			if (num2 != 0)
+			if (num2 == 0)
 			{
-				goto default;
+				b = 0;
+				break;
 			}
-			b = 0;
-			break;
+			goto default;
 		case 1:
-			if (num2 != 0)
+			if (num2 == 0)
 			{
-				goto default;
+				b = 1;
+				break;
 			}
-			b = (byte)1;
-			break;
+			goto default;
 		case 0:
 			if (num2 != -1)
 			{
-				if (num2 != 1)
+				if (num2 == 1)
 				{
-					goto default;
+					b = 3;
+					break;
 				}
-				b = (byte)3;
-				break;
+				goto default;
 			}
-			b = (byte)2;
+			b = 2;
 			break;
 		default:
 			b = null;
@@ -527,6 +601,10 @@ public sealed class Cn115AssaultPreparation(Cn115PartyDirectory parties, Assault
 		SpecialDungeonOwner owner = Owner(c);
 		DateTimeOffset now = Clock.GetUtcNow();
 		Cn115PartyDirectory.Snapshot snapshot = parties.Find(c);
+		if (Cn115PartyDirectory.IsCompanionOnlyParty(snapshot))
+		{
+			snapshot = null;
+		}
 		if ((object)snapshot != null && (snapshot.Options.Mode != 0 || snapshot.Leader != owner.Character || snapshot.Closing))
 		{
 			throw new InvalidDataException("Assault requires the ordinary party leader");
@@ -539,7 +617,7 @@ public sealed class Cn115AssaultPreparation(Cn115PartyDirectory parties, Assault
 		AssaultRun assaultRun;
 		if ((object)savedSpecialDungeon == null)
 		{
-			if (snapshot?.RunId != null)
+			if ((object)snapshot != null && snapshot.RunId != null)
 			{
 				throw new InvalidDataException("Party belongs to another run");
 			}
@@ -602,8 +680,7 @@ public sealed class Cn115AssaultPreparation(Cn115PartyDirectory parties, Assault
 	private static Task Send(GameConnectionState c, byte category, ushort opcode, byte[] body, CancellationToken ct)
 	{
 		int num = opcode % 14;
-		bool flag = (((uint)(num - 2) <= 2u || num == 9 || num == 12) ? true : false);
-		int num2 = (flag ? 16 : 8);
+		int num2 = (((uint)(num - 2) <= 2u || num == 9 || num == 12) ? 16 : 8);
 		byte[] array = new byte[(body.Length + num2 - 1) / num2 * num2];
 		body.CopyTo(array, 0);
 		return c.Sink.SendAsync(GamePacketCn115.Seal(category, opcode, Cn115PacketCipher.Transform(c.Cn115KeyMaterial, opcode, array, encrypt: true)), "CN115 Assault", ct);
@@ -691,6 +768,10 @@ public sealed class Cn115AssaultPreparation(Cn115PartyDirectory parties, Assault
 				{
 					log.Write(ProtocolLogLevel.Warn, "ASSAULT", "Committed life retained: " + ex.Message, recipient.Connection.ConnectionId);
 				}
+				catch (OperationCanceledException ex2) when (Cn110PartyLifeProjectionR70.IsDisconnectedRecipient(ex2, recipient.Connection, ct))
+				{
+					log.Write(ProtocolLogLevel.Warn, "ASSAULT", "Committed life retained: " + ex2.Message, recipient.Connection.ConnectionId);
+				}
 			}
 		}
 	}
@@ -736,10 +817,16 @@ public sealed class Cn115AssaultPreparation(Cn115PartyDirectory parties, Assault
 		StartTimer();
 	}
 
-	public async Task ReconcileAsync(GameConnectionState c, CancellationToken ct)
+	public Task ReconcileAsync(GameConnectionState c, CancellationToken ct)
+	{
+		return ReconcileAsync(c, ct, null);
+	}
+
+	public async Task ReconcileAsync(GameConnectionState c, CancellationToken ct, ActiveSpecialDungeonLookup? activeRuns)
 	{
 		string[] array = active.Keys.ToArray();
-		foreach (string id in array)
+		string[] array2 = array;
+		foreach (string id in array2)
 		{
 			await AdvanceAsync(id, ct);
 		}
@@ -768,7 +855,7 @@ public sealed class Cn115AssaultPreparation(Cn115PartyDirectory parties, Assault
 		{
 			await Entrance(c, ct);
 		}
-		SavedSpecialDungeon saved = counters.Find(account, actor);
+		ActiveSpecialDungeon saved = counters.FindActive(account, actor, activeRuns);
 		if (saved?.Content != "assault")
 		{
 			return;
@@ -782,6 +869,15 @@ public sealed class Cn115AssaultPreparation(Cn115PartyDirectory parties, Assault
 		}
 		AssaultRun.EntryContext entry = run.Entry;
 		if ((object)entry == null || entry.Server != c.Cn115ServerNo || entry.Channel != c.Cn115ChannelNo)
+		{
+			return;
+		}
+		Cn115PartyDirectory.Snapshot snapshot = parties.Find(c);
+		if (Cn115PartyDirectory.IsCompanionOnlyParty(snapshot))
+		{
+			snapshot = null;
+		}
+		if (snapshot != null && snapshot.RunId != saved.RunId)
 		{
 			return;
 		}
@@ -892,6 +988,10 @@ public sealed class Cn115AssaultPreparation(Cn115PartyDirectory parties, Assault
 				{
 					Warn(e, p.Connection);
 				}
+				catch (OperationCanceledException ex) when (Cn110PartyExitRecoveryR78.IsDisconnectedRecipient(ex, p.Connection, ct))
+				{
+					Warn(ex, p.Connection);
+				}
 			}
 		}
 		if (run.State == AssaultRun.RunState.Suspended && battle != null)
@@ -902,7 +1002,7 @@ public sealed class Cn115AssaultPreparation(Cn115PartyDirectory parties, Assault
 			}
 		}
 		AssaultRun.RunState state = run.State;
-		if ((state == AssaultRun.RunState.Fighting || state == AssaultRun.RunState.Succeeded) ? true : false)
+		if (((state == AssaultRun.RunState.Fighting || state == AssaultRun.RunState.Succeeded) ? 1 : 0) != 0)
 		{
 			Cn115PartyDirectory.Member[] online = Online(run);
 			if (online.Length != 0)
@@ -962,21 +1062,28 @@ public sealed class Cn115AssaultPreparation(Cn115PartyDirectory parties, Assault
 					{
 						Warn(e2, p2.Connection);
 					}
-				}
-				if (battle.Members.Count == online.Length && online.Length == Enumerable.Count(run.Members, (AssaultRun.Member m) => !m.Expired && !run.Exited.Contains(m.Character)) && battle.Members.All((AssaultBattle.Participant participant) => participant.EntrySent && participant.RoomSent && participant.LoadingRequested))
-				{
-					foreach (AssaultBattle.Participant p2 in battle.Members.Where((AssaultBattle.Participant participant) => !participant.State.Loaded))
+					catch (OperationCanceledException ex2) when (Cn110PartyEntryProjectionR71.IsDisconnectedRecipient(ex2, p2.Connection, ct))
 					{
-						try
-						{
-							await adventure.LoadAssaultAsync(p2, ct);
-							await ReplayRoom(run, p2, ct);
-						}
-						catch (IOException e3)
-						{
-							p2.State.Loaded = false;
-							Warn(e3, p2.Connection);
-						}
+						Warn(ex2, p2.Connection);
+					}
+				}
+				bool partyReady = battle.Members.Count == online.Length && online.Length == Enumerable.Count(run.Members, (AssaultRun.Member m) => !m.Expired && !run.Exited.Contains(m.Character)) && battle.Members.All((AssaultBattle.Participant participant) => participant.EntrySent && participant.RoomSent && participant.LoadingRequested);
+				foreach (AssaultBattle.Participant p2 in battle.Members.Where((AssaultBattle.Participant participant) => !participant.State.Loaded && Cn110PartyDungeonSettlement.CanLoad(run.State == AssaultRun.RunState.Succeeded, partyReady, participant.EntrySent, participant.RoomSent, participant.LoadingRequested, Live(participant.Connection, run.Members.Single((AssaultRun.Member m) => m.Character == participant.Character)) && run.Owns(participant.Account, participant.Character, participant.Connection.ConnectionId) && participant.Connection.QuestAdventure == participant.State)))
+				{
+					try
+					{
+						await adventure.LoadAssaultAsync(p2, ct);
+						await ReplayRoom(run, p2, ct);
+					}
+					catch (IOException e3)
+					{
+						p2.State.Loaded = false;
+						Warn(e3, p2.Connection);
+					}
+					catch (OperationCanceledException ex3) when (Cn110PartyLoadRecoveryR76.IsDisconnectedRecipient(ex3, p2.Connection, ct))
+					{
+						p2.State.Loaded = false;
+						Warn(ex3, p2.Connection);
 					}
 				}
 			}
@@ -997,6 +1104,10 @@ public sealed class Cn115AssaultPreparation(Cn115PartyDirectory parties, Assault
 					{
 						Warn(e4, p2.Connection);
 					}
+					catch (OperationCanceledException ex4) when (Cn110PartyLoadRecoveryR76.IsDisconnectedRecipient(ex4, p2.Connection, ct))
+					{
+						Warn(ex4, p2.Connection);
+					}
 				}
 			}
 		}
@@ -1016,6 +1127,10 @@ public sealed class Cn115AssaultPreparation(Cn115PartyDirectory parties, Assault
 				catch (IOException e5)
 				{
 					Warn(e5, p3.Connection);
+				}
+				catch (OperationCanceledException ex5) when (Cn110PartyLoadRecoveryR76.IsDisconnectedRecipient(ex5, p3.Connection, ct))
+				{
+					Warn(ex5, p3.Connection);
 				}
 			}
 		}
@@ -1055,7 +1170,6 @@ public sealed class Cn115AssaultPreparation(Cn115PartyDirectory parties, Assault
 	private async Task TickLoop()
 	{
 		using PeriodicTimer timer = new PeriodicTimer(TimeSpan.FromSeconds(1L), Clock);
-		_ = 2;
 		try
 		{
 			while (await timer.WaitForNextTickAsync(stopping.Token))
@@ -1064,17 +1178,22 @@ public sealed class Cn115AssaultPreparation(Cn115PartyDirectory parties, Assault
 				try
 				{
 					string[] array = active.Keys.ToArray();
-					foreach (string id in array)
+					string[] array2 = array;
+					foreach (string id in array2)
 					{
 						try
 						{
 							await AdvanceAsync(id, stopping.Token);
 						}
-						catch (Exception ex) when (!(ex is OperationCanceledException))
+						catch (Exception ex) when (!(ex is OperationCanceledException && stopping.IsCancellationRequested))
 						{
 							log.Write(ProtocolLogLevel.Warn, "ASSAULT", "Timer retained " + id + ": " + ex.Message, 0L);
 						}
 					}
+				}
+				catch (Exception ex) when (!(ex is OperationCanceledException && stopping.IsCancellationRequested))
+				{
+					log.Write(ProtocolLogLevel.Error, "ASSAULT", "Timer tick failed: " + ex.Message, 0L);
 				}
 				finally
 				{
@@ -1085,14 +1204,23 @@ public sealed class Cn115AssaultPreparation(Cn115PartyDirectory parties, Assault
 		catch (OperationCanceledException) when (stopping.IsCancellationRequested)
 		{
 		}
+		catch (Exception ex)
+		{
+			log.Write(ProtocolLogLevel.Error, "ASSAULT", "Timer loop terminated unexpectedly: " + ex.Message, 0L);
+		}
+		finally
+		{
+			timerLoop = null;
+		}
 	}
 
 	public async ValueTask DisposeAsync()
 	{
 		await stopping.CancelAsync();
-		if (timerLoop != null)
+		Task? loop = timerLoop;
+		if (loop != null)
 		{
-			await timerLoop;
+			await loop;
 		}
 		stopping.Dispose();
 	}
@@ -1181,6 +1309,7 @@ public sealed class Cn115AssaultPreparation(Cn115PartyDirectory parties, Assault
 			return;
 		}
 		await adventure.SendTotalWarPickup(c, specialDungeonCommitResult.Response, ct);
+		await inventory.AfterGroundPickupAsync(c, player, groundPickup, ct);
 		await inventory.SendBagsAsync(c, player, ct);
 		pendingQuests.Add((run.Id.ToString("N"), c.ConnectionId));
 		await PublishQuests(run, ct);
@@ -1211,6 +1340,10 @@ public sealed class Cn115AssaultPreparation(Cn115PartyDirectory parties, Assault
 				catch (IOException ex)
 				{
 					log.Write(ProtocolLogLevel.Warn, "ASSAULT", "Quest projection retained: " + ex.Message, c.ConnectionId);
+				}
+				catch (OperationCanceledException ex2) when (Cn110PartyQuestProjectionR68.IsDisconnectedRecipient(ex2, c, ct))
+				{
+					log.Write(ProtocolLogLevel.Warn, "ASSAULT", "Quest projection retained: " + ex2.Message, c.ConnectionId);
 				}
 			}
 		}
@@ -1243,6 +1376,10 @@ public sealed class Cn115AssaultPreparation(Cn115PartyDirectory parties, Assault
 			int? num = AssaultCn115.ParseSelection(Cn115PacketCipher.Transform(cn115KeyMaterial, 1539, frame.Span.Slice(13), encrypt: false));
 			CharacterRecord player = characters.Find(specialDungeonOwner.Account, specialDungeonOwner.Character);
 			Cn115PartyDirectory.Snapshot snapshot = parties.Find(c);
+			if (Cn115PartyDirectory.IsCompanionOnlyParty(snapshot))
+			{
+				snapshot = null;
+			}
 			if (!num.HasValue || (object)player == null || !player.TutorialCompleted || !admission.AtGate(c) || c.QuestAdventure != null || (object)counters.Find(specialDungeonOwner.Account, specialDungeonOwner.Character) != null || ((object)snapshot != null && (snapshot.Leader != specialDungeonOwner.Character || snapshot.Options.Mode != 0 || snapshot.Closing || snapshot.RunId != null)) || !characters.CompletedQuests(specialDungeonOwner.Account, specialDungeonOwner.Character).Contains(6119u))
 			{
 				throw new InvalidDataException("Assault selection owner/gate/unlock");
@@ -1265,7 +1402,7 @@ public sealed class Cn115AssaultPreparation(Cn115PartyDirectory parties, Assault
 			await Entrance(c, ct);
 			await Send(c, 1, 1539, AssaultCn115.Selection(dungeon, catalog.Missions[dungeon].Kind), ct);
 		}
-		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? true : false)
+		catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? 1 : 0) != 0)
 		{
 			log.Write(ProtocolLogLevel.Warn, "ASSAULT", ex.Message, c.ConnectionId);
 			await Send(c, 1, 1539, AssaultCn115.Failure(), ct);

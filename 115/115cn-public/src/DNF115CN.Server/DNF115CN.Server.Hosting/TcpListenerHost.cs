@@ -90,7 +90,7 @@ public sealed class TcpListenerHost(IPAddress bind, ServerLog log) : IAsyncDispo
 			long key = Interlocked.Increment(ref _nextHandlerKey);
 			Task task = HandleAsync(socket, definition, ct);
 			_handlers[key] = task;
-			task.ContinueWith((Task _) => _handlers.TryRemove(key, out Task _), TaskScheduler.Default);
+			_ = task.ContinueWith((Task _) => _handlers.TryRemove(key, out Task _), TaskScheduler.Default);
 		}
 	}
 
@@ -168,7 +168,7 @@ public sealed class TcpListenerHost(IPAddress bind, ServerLog log) : IAsyncDispo
 			}
 			catch (Exception ex6)
 			{
-				log.Write(LogLevel.Error, "HANDLER", "未处理异常 " + ex6.GetType().Name + ": " + ex6.Message, id);
+				log.Write(LogLevel.Error, "HANDLER", $"未处理异常 {ex6.GetType().Name}: {ex6.Message}\n{ex6}", id);
 			}
 		}
 		finally

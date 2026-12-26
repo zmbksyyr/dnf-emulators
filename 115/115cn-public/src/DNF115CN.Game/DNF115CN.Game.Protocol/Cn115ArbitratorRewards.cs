@@ -13,7 +13,7 @@ namespace DNF115CN.Game.Protocol;
 
 public sealed class Cn115ArbitratorRewards(PvfArbitratorCatalog catalog, PvfArbitratorRewards pools, Cn115ContentRewards rewards, SqliteArbitratorProgressStore progress, Cn115ArbitratorOptions options, Cn115Inventory inventory, PvfEquipmentOptions equipmentOptions, PvfOptionSystemsCatalog growth, Func<uint, PvfContentRewardRecipe> recipe)
 {
-	public Cn115GmDropRules? GmDrops { get; init; }
+	public Cn115GmDropRules? GmDrops { get; set; }
 
 	public static uint SafetyRecipe(int effective)
 	{

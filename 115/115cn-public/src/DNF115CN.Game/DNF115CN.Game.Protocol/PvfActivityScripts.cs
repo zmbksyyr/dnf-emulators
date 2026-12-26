@@ -30,85 +30,61 @@ internal static class PvfActivityScripts
 	private static readonly string[] DateFormats = new string[5] { "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd H:mm:ss", "yyyy-MM-dd HH:mm", "yyyy-MM-dd H:mm", "yyyy-MM-dd" };
 
 	private static readonly TimeSpan ChinaOffset = TimeSpan.FromHours(8);
-
-	[GeneratedRegex("<(\\d{1,4})::([^<>]{1,200})>")]
 	[GeneratedCode("System.Text.RegularExpressions.Generator", "10.0.14.42308")]
 	private static Regex Reference()
 	{
 		return _003CRegexGenerator_g_003EF93C81205327EEC2D7C0E433CA74A1C01C4BE022621FCF131B72E05783A35068E__Reference_5.Instance;
 	}
-
-	[GeneratedRegex("[一-\u9fff]")]
 	[GeneratedCode("System.Text.RegularExpressions.Generator", "10.0.14.42308")]
 	private static Regex Chinese()
 	{
 		return _003CRegexGenerator_g_003EF93C81205327EEC2D7C0E433CA74A1C01C4BE022621FCF131B72E05783A35068E__Chinese_6.Instance;
 	}
-
-	[GeneratedRegex("[%@/=<>]|第\\d|\\d+次|\\d+周|\\(男\\)|\\(女\\)")]
 	[GeneratedCode("System.Text.RegularExpressions.Generator", "10.0.14.42308")]
 	private static Regex NotTitleText()
 	{
 		return _003CRegexGenerator_g_003EF93C81205327EEC2D7C0E433CA74A1C01C4BE022621FCF131B72E05783A35068E__NotTitleText_7.Instance;
 	}
-
-	[GeneratedRegex("^chn_name_|synergy|dice|dialog|tech_|mission|monster|npc|boss|hint|explain|desc|^(?!.*event).*_name$", RegexOptions.IgnoreCase)]
 	[GeneratedCode("System.Text.RegularExpressions.Generator", "10.0.14.42308")]
 	private static Regex NotTitleKey()
 	{
 		return _003CRegexGenerator_g_003EF93C81205327EEC2D7C0E433CA74A1C01C4BE022621FCF131B72E05783A35068E__NotTitleKey_8.Instance;
 	}
-
-	[GeneratedRegex("event.*(name|title)|(name|title).*event", RegexOptions.IgnoreCase)]
 	[GeneratedCode("System.Text.RegularExpressions.Generator", "10.0.14.42308")]
 	private static Regex EventTitleKey()
 	{
 		return _003CRegexGenerator_g_003EF93C81205327EEC2D7C0E433CA74A1C01C4BE022621FCF131B72E05783A35068E__EventTitleKey_9.Instance;
 	}
-
-	[GeneratedRegex("mail.*title", RegexOptions.IgnoreCase)]
 	[GeneratedCode("System.Text.RegularExpressions.Generator", "10.0.14.42308")]
 	private static Regex MailTitleKey()
 	{
 		return _003CRegexGenerator_g_003EF93C81205327EEC2D7C0E433CA74A1C01C4BE022621FCF131B72E05783A35068E__MailTitleKey_10.Instance;
 	}
-
-	[GeneratedRegex("title|name", RegexOptions.IgnoreCase)]
 	[GeneratedCode("System.Text.RegularExpressions.Generator", "10.0.14.42308")]
 	private static Regex TitleKey()
 	{
 		return _003CRegexGenerator_g_003EF93C81205327EEC2D7C0E433CA74A1C01C4BE022621FCF131B72E05783A35068E__TitleKey_11.Instance;
 	}
-
-	[GeneratedRegex("^[A-Za-z][A-Za-z0-9_]{3,}$")]
 	[GeneratedCode("System.Text.RegularExpressions.Generator", "10.0.14.42308")]
 	private static Regex BareKey()
 	{
 		return _003CRegexGenerator_g_003EF93C81205327EEC2D7C0E433CA74A1C01C4BE022621FCF131B72E05783A35068E__BareKey_12.Instance;
 	}
-
-	[GeneratedRegex("^[\\[<【《“\"「(（]?\\s*([^\\]>】》”\"」)）]{2,30}?)\\s*[\\]>】》”\"」)）]?\\s*(?:活动)?(?:第\\d+天)?(?:任务)?(?:尊享礼遇|礼遇)?奖励已送达")]
 	[GeneratedCode("System.Text.RegularExpressions.Generator", "10.0.14.42308")]
 	private static Regex MailDelivered()
 	{
 		return _003CRegexGenerator_g_003EF93C81205327EEC2D7C0E433CA74A1C01C4BE022621FCF131B72E05783A35068E__MailDelivered_13.Instance;
 	}
-
-	[GeneratedRegex("^\\d{4}-\\d{2}-\\d{2}$")]
 	[GeneratedCode("System.Text.RegularExpressions.Generator", "10.0.14.42308")]
 	private static Regex DateOnly()
 	{
 		return _003CRegexGenerator_g_003EF93C81205327EEC2D7C0E433CA74A1C01C4BE022621FCF131B72E05783A35068E__DateOnly_14.Instance;
 	}
-
-	[GeneratedRegex("^\\d{1,2}:\\d{2}(:\\d{2})?$")]
 	[GeneratedCode("System.Text.RegularExpressions.Generator", "10.0.14.42308")]
 	private static Regex TimeOnly()
 	{
 		return _003CRegexGenerator_g_003EF93C81205327EEC2D7C0E433CA74A1C01C4BE022621FCF131B72E05783A35068E__TimeOnly_15.Instance;
 	}
-
-	[GeneratedRegex("^\\d{4,6}_")]
 	[GeneratedCode("System.Text.RegularExpressions.Generator", "10.0.14.42308")]
 	private static Regex DatePrefix()
 	{
@@ -152,7 +128,8 @@ internal static class PvfActivityScripts
 					nameSource = "代号";
 					text4 = text3;
 				}
-				(string Window, string Source) tuple4 = Window(text2, value, exists);
+				(string Window, string Source) tuple4 = Cn110ItemBulk.CalendarWindow(valueOrDefault) is { } nativeWindow
+					? (nativeWindow, "原生活动窗口") : Window(text2, value, exists);
 				string item = tuple4.Window;
 				string item2 = tuple4.Source;
 				(long, long)? tuple5 = ((readOnlyList == null) ? (((long, long)?)null) : Period(readOnlyList));
@@ -249,7 +226,6 @@ internal static class PvfActivityScripts
 
 	private static (string Name, string Source, string Hint) Name(IReadOnlyList<PvfToken> tokens, Button? button, Func<int, string, string?> find)
 	{
-		string text5 = default;
 		(int, string)? tuple = button?.Tooltip;
 		if (tuple.HasValue)
 		{
@@ -301,6 +277,7 @@ internal static class PvfActivityScripts
 				return (Name: item4.Item4, Source: "活动标题", Hint: "");
 			}
 		}
+		string text5 = default;
 		foreach (var item5 in list)
 		{
 			string item2 = item5.Item2;

@@ -38,7 +38,7 @@ public sealed class SqliteGmStore(SqliteConnectionFactory factory)
 				characterRecord = SqliteCharacterStore.Read(sqliteDataReader);
 			}
 			Dictionary<string, object[][]> dictionary = new Dictionary<string, object[][]>();
-			string[] array = new string[3] { "account_cash", "account_material", "account_black_diamond" };
+			string[] array = new string[4] { "account_cash", "account_material", "account_black_diamond", "account_story_book" };
 			foreach (string text in array)
 			{
 				sqliteCommand.CommandText = "SELECT * FROM " + text + " WHERE account_id=$account ORDER BY rowid";
@@ -48,7 +48,7 @@ public sealed class SqliteGmStore(SqliteConnectionFactory factory)
 				{
 					object[] array2 = new object[sqliteDataReader2.FieldCount];
 					sqliteDataReader2.GetValues(array2);
-					list.Add(array2);
+					list.Add(array2.Select((object v) => (!(v is DBNull)) ? v : null).ToArray());
 				}
 				dictionary.Add(text, list.ToArray());
 			}
@@ -93,7 +93,7 @@ public sealed class SqliteGmStore(SqliteConnectionFactory factory)
 					list4.Add(new GmStoredItem(sqliteDataReader5.GetInt64(0), (uint)sqliteDataReader5.GetInt64(1), (byte)sqliteDataReader5.GetInt32(2), (short)sqliteDataReader5.GetInt32(3), BinaryPrimitives.ReadUInt16LittleEndian(((byte[])sqliteDataReader5[4]).AsSpan(11))));
 				}
 			}
-			sqliteCommand.CommandText = "SELECT quest_id FROM character_finished_quest WHERE character_id=$id ORDER BY quest_id";
+			sqliteCommand.CommandText = "SELECT f.quest_id FROM character_finished_quest f WHERE f.character_id=$id UNION SELECT 23146 AS quest_id WHERE EXISTS(SELECT 1 FROM character_finished_quest f JOIN character c USING(character_id) WHERE c.account_id=$account AND f.quest_id=23146) UNION SELECT b.quest_id FROM account_story_book b WHERE b.account_id=$account AND b.completed_at IS NOT NULL ORDER BY quest_id";
 			List<uint> list5 = new List<uint>();
 			using (SqliteDataReader sqliteDataReader6 = sqliteCommand.ExecuteReader())
 			{
@@ -293,6 +293,7 @@ public sealed class SqliteGmStore(SqliteConnectionFactory factory)
 					q.Parameters["$target"].Value = id;
 					Exec("DELETE FROM character_item WHERE character_id=$id AND instance_id=$target");
 				}
+				bool mutatedQuests = false;
 				foreach (ushort item in (gmChange.CompleteQuests ?? Array.Empty<ushort>()).Distinct())
 				{
 					if ((item == 0 || item == ushort.MaxValue) ? true : false)
@@ -302,6 +303,8 @@ public sealed class SqliteGmStore(SqliteConnectionFactory factory)
 					q.Parameters["$target"].Value = item;
 					Exec("INSERT OR IGNORE INTO character_finished_quest(character_id,quest_id,response) VALUES($id,$target,X'')");
 					Exec("DELETE FROM character_quest WHERE character_id=$id AND quest_id=$target");
+					SqliteOdysseyStore.ClearGmUncompleted(sqliteConnection, sqliteTransaction, character, item);
+					mutatedQuests = true;
 				}
 				q.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
 				ushort[] array = gmChange.ReadyQuests ?? Array.Empty<ushort>();
@@ -313,6 +316,7 @@ public sealed class SqliteGmStore(SqliteConnectionFactory factory)
 					}
 					q.Parameters["$target"].Value = id2;
 					Exec("UPDATE character_quest SET remaining=0 WHERE character_id=$id AND quest_id=$target");
+					mutatedQuests = true;
 				}
 				array = gmChange.AbandonQuests ?? Array.Empty<ushort>();
 				foreach (ushort id3 in array)
@@ -325,7 +329,9 @@ public sealed class SqliteGmStore(SqliteConnectionFactory factory)
 					Exec("DELETE FROM character_quest WHERE character_id=$id AND quest_id=$target");
 					Exec("DELETE FROM character_quest_event WHERE character_id=$id AND quest_id=$target");
 					Exec("DELETE FROM character_quest_answer WHERE character_id=$id AND quest_id=$target");
+					mutatedQuests = true;
 				}
+				HashSet<ushort> accountWideUncomplete = (gmChange.AccountScopedUncompleteQuests ?? Array.Empty<ushort>()).ToHashSet();
 				array = gmChange.UncompleteQuests ?? Array.Empty<ushort>();
 				foreach (ushort num3 in array)
 				{
@@ -334,9 +340,78 @@ public sealed class SqliteGmStore(SqliteConnectionFactory factory)
 						throw new InvalidDataException("任务尚未完成。");
 					}
 					q.Parameters["$target"].Value = num3;
+					Exec("DELETE FROM character_quest_reward WHERE character_id=$id AND quest_id=$target");
 					Exec("DELETE FROM character_finished_quest WHERE character_id=$id AND quest_id=$target");
 					Exec("DELETE FROM character_quest_event WHERE character_id=$id AND quest_id=$target");
 					Exec("DELETE FROM character_quest_answer WHERE character_id=$id AND quest_id=$target");
+					if (num3 == 23146 || accountWideUncomplete.Contains(num3))
+					{
+						Exec("DELETE FROM character_finished_quest WHERE quest_id=$target AND character_id IN (SELECT character_id FROM character WHERE account_id=$account)");
+						Exec("UPDATE account_story_book SET completed_at=NULL WHERE account_id=$account AND quest_id=$target");
+					}
+					else
+					{
+						Exec("UPDATE account_story_book SET completed_at=NULL WHERE account_id=$account AND quest_id=$target");
+						Exec("DELETE FROM character_finished_quest WHERE quest_id=$target AND character_id IN (SELECT character_id FROM character WHERE account_id=$account) AND EXISTS(SELECT 1 FROM account_story_book WHERE account_id=$account AND quest_id=$target)");
+					}
+					if (gmSnapshot.Character.CreatedAsOdyssey)
+					{
+						SqliteOdysseyStore.RecordGmUncompleted(sqliteConnection, sqliteTransaction, character, num3);
+					}
+					mutatedQuests = true;
+				}
+				if (gmChange.AcceptQuests is { Length: > 0 })
+				{
+					int activeCount = gmSnapshot.Active.Length - (gmChange.AbandonQuests?.Distinct().Count() ?? 0);
+					HashSet<ushort> existingActive = gmSnapshot.Active.Select((QuestRecord row) => row.Id).Except(gmChange.AbandonQuests ?? Array.Empty<ushort>()).ToHashSet();
+					HashSet<uint> effectiveCompleted = gmSnapshot.Completed.Except((gmChange.UncompleteQuests ?? Array.Empty<ushort>()).Select((ushort x) => (uint)x)).ToHashSet();
+					q.Parameters.AddWithValue("$remaining", 0L);
+					foreach (QuestRecord accept in gmChange.AcceptQuests)
+					{
+						if (accept.Id is 0 or ushort.MaxValue)
+						{
+							throw new InvalidDataException("无效任务ID。");
+						}
+						if (effectiveCompleted.Contains(accept.Id))
+						{
+							throw new InvalidDataException($"任务 #{accept.Id} 已完成，无法接取。");
+						}
+						if (existingActive.Contains(accept.Id))
+						{
+							continue;
+						}
+						if (activeCount >= 30)
+						{
+							throw new InvalidDataException("角色进行中任务栏已满（最多 30 个）。");
+						}
+						q.Parameters["$target"].Value = accept.Id;
+						q.Parameters["$remaining"].Value = (long)accept.Remaining;
+						Exec("INSERT INTO character_quest(character_id,quest_id,remaining) VALUES($id,$target,$remaining)");
+						existingActive.Add(accept.Id);
+						activeCount++;
+						mutatedQuests = true;
+					}
+					q.Parameters.RemoveAt("$remaining");
+				}
+				if (gmChange.QuestAnswers is { Count: > 0 })
+				{
+					q.Parameters.AddWithValue("$answer", 0);
+					foreach (KeyValuePair<ushort, byte> answerEntry in gmChange.QuestAnswers)
+					{
+						if (answerEntry.Key is 0 or ushort.MaxValue)
+						{
+							continue;
+						}
+						q.Parameters["$target"].Value = answerEntry.Key;
+						q.Parameters["$answer"].Value = answerEntry.Value;
+						Exec("INSERT INTO character_quest_answer(character_id,quest_id,answer) VALUES($id,$target,$answer) ON CONFLICT(character_id,quest_id) DO UPDATE SET answer=excluded.answer");
+						mutatedQuests = true;
+					}
+					q.Parameters.RemoveAt("$answer");
+				}
+				if (mutatedQuests)
+				{
+					SqliteCharacterStore.ClearQuestWireReplayR135(sqliteConnection, sqliteTransaction, account, character);
 				}
 				foreach (long item2 in (gmChange.DeleteMail ?? Array.Empty<long>()).Distinct())
 				{

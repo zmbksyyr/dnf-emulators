@@ -59,7 +59,13 @@ public sealed class Cn115SkillSlotHandler(ICharacterStore characters, Cn115Skill
 		ushort distance = (ushort)(num - valueOrDefault3);
 		byte[] array = Cn115PacketCipher.Transform(cn115KeyMaterial, 28, frame.Span.Slice(13), encrypt: false);
 		byte[] array2;
-		if (distance == 0)
+        string replayKeyR139 = Cn110SkillWireReplayR139.Resolve(valueOrDefault, valueOrDefault2, 28, num, array);
+        byte[]? durableR139 = Cn110SkillWireReplayR139.Replay(valueOrDefault, valueOrDefault2, replayKeyR139);
+        if (durableR139 != null)
+        {
+            array2 = durableR139;
+        }
+		else if (distance == 0)
 		{
 			if (connection.SkillSlotOperation != 28)
 			{
@@ -87,9 +93,11 @@ public sealed class Cn115SkillSlotHandler(ICharacterStore characters, Cn115Skill
 			{
 				SkillSlotCn115.Move move = SkillSlotCn115.Parse(array);
 				array2 = SkillSlotCn115.Success(move, Convert.FromHexString(options.SkillSlotTrailerHex));
-				slots.Move(valueOrDefault, valueOrDefault2, move);
+                using (Cn110SkillAtomicReplayR140.Begin(valueOrDefault, valueOrDefault2, replayKeyR139, (_, _) => array2))
+                    slots.Move(valueOrDefault, valueOrDefault2, move);
+                Cn110SkillWireReplayR139.Commit(valueOrDefault, valueOrDefault2, replayKeyR139, array2);
 			}
-			catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is SqliteException) ? true : false)
+			catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is SqliteException || ex is InvalidOperationException) ? true : false)
 			{
 				log.Write(ProtocolLogLevel.Warn, "SKILLS", "Slot move not applied: " + ex.Message, connection.ConnectionId);
 				return;

@@ -7,10 +7,10 @@ namespace DNF115CN.Persistence;
 public sealed record MailAttachment(uint Item, uint Quantity, byte[] State, byte[] Sockets, byte[] Auxiliary)
 {
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-	public byte[]? Fusion { get; init; }
+	public byte[]? Fusion { get; set; }
 
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-	public uint AvatarSuffix { get; init; }
+	public uint AvatarSuffix { get; set; }
 
 	public static MailAttachment Gold(uint amount)
 	{

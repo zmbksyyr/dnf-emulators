@@ -14,14 +14,14 @@ public sealed class SeonRunStore(SqliteSpecialDungeonStore store, SqliteInventor
 {
 	public sealed record Transition(byte[] Response, IReadOnlyList<SpecialDungeonEconomy> Economy)
 	{
-		public IReadOnlyList<SpecialDungeonQuestProgress> Quests { get; init; } = Array.Empty<SpecialDungeonQuestProgress>();
+		public IReadOnlyList<SpecialDungeonQuestProgress> Quests { get; set; } = Array.Empty<SpecialDungeonQuestProgress>();
 	}
 
 	public sealed record Envelope(string Process, SeonRun.Checkpoint State);
 
 	private readonly string process = Guid.NewGuid().ToString("N");
 
-	public Cn115GmDropRules? GmDrops { get; init; }
+	public Cn115GmDropRules? GmDrops { get; set; }
 
 	public DungeonAccessSettings Access => GmDrops?.Access ?? new DungeonAccessSettings();
 
@@ -239,6 +239,10 @@ public sealed class SeonRunStore(SqliteSpecialDungeonStore store, SqliteInventor
 
 	private SeonRun Decode(SavedSpecialDungeon saved, DateTimeOffset now)
 	{
+		if (saved.Content != Content)
+		{
+			throw new InvalidDataException("Another special run owns this character");
+		}
 		Envelope envelope = JsonSerializer.Deserialize<Envelope>(saved.Payload) ?? throw new InvalidDataException("Missing Seon checkpoint");
 		if (saved.RunId != envelope.State.Id.ToString("N") || saved.RulesHash != envelope.State.RulesHash || !saved.Owners.ToHashSet().SetEquals(envelope.State.Members.Select((SeonRun.Member m) => new SpecialDungeonOwner(m.Account, m.Character))))
 		{

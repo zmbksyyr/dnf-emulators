@@ -37,13 +37,17 @@ public sealed class Cn115DevilContracts(SqliteDevilContractStore store, SqliteIn
 
 	public Cn115ShopInventory? Delivery { get; set; }
 
-	public IProtocolLog Log { get; init; } = NullProtocolLog.Instance;
+	public Cn115RaidPreparation? Preparation { get; set; }
 
-	public ushort OpaqueHeader { get; init; }
+	public IProtocolLog Log { get; set; } = NullProtocolLog.Instance;
 
-	public uint[] OpaqueRows { get; init; } = new uint[8];
+	public ushort OpaqueHeader { get; set; }
 
-	public int? QuestAssistantBonusPercent { get; init; }
+	public uint[] OpaqueRows { get; set; } = new uint[8];
+
+	public int? QuestAssistantBonusPercent { get; set; }
+
+	public Cn115GmDropRules? GmDrops { get; set; }
 
 	public uint QuestMaterialCount(long account, long character, uint count, Random random)
 	{
@@ -86,7 +90,7 @@ public sealed class Cn115DevilContracts(SqliteDevilContractStore store, SqliteIn
 	public DevilContractUse? PlanUse(long account, long character, byte slot, int? limit = null)
 	{
 		DateTimeOffset utcNow = Clock.GetUtcNow();
-		int num = limit ?? catalog.DailyLimit(slot);
+		int num = limit ?? (GmDrops?.Access.IgnoreItemPeriodLimits == true ? 255 : catalog.DailyLimit(slot));
 		DevilContractState devilContractState = store.List(account, character, Day(utcNow)).SingleOrDefault((DevilContractState s) => s.Slot == slot);
 		if (num <= 0 || (object)devilContractState == null || devilContractState.UntilSeconds <= utcNow.ToUnixTimeSeconds() || devilContractState.Used >= num)
 		{
@@ -187,6 +191,10 @@ public sealed class Cn115DevilContracts(SqliteDevilContractStore store, SqliteIn
 
 	public async Task HandleAsync(GameConnectionState connection, ReadOnlyMemory<byte> frame, CancellationToken ct)
 	{
+		if (frame.Length != 93 && Preparation != null && await Preparation.HandleDiregieLoadAsync(connection, 897, frame, ct))
+		{
+			return;
+		}
 		if (connection.Session.State != SessionState.CharacterSelected)
 		{
 			return;

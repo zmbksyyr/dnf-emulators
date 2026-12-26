@@ -28,7 +28,7 @@ public sealed class Cn115RubyCurseAwards(SqliteInventoryStore inventory, Cn115Co
 
 	private SpecialDungeonEconomy? Allocate(SpecialDungeonOwner owner, Cn115ContentRewards.Draw[] draws, string identity, DateTimeOffset now)
 	{
-		Cn115ContentRewards.Delivery delivery = rewards.AllocateWithMail(inventory.List(owner.Account, owner.Character), draws);
+		Cn115ContentRewards.Delivery delivery = rewards.AllocateWithMail(inventory.List(owner.Account, owner.Character), draws, avatarLastSlot: rewards.AvatarLastSlot(owner.Account, owner.Character));
 		if ((object)delivery == null)
 		{
 			return null;

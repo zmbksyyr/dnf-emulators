@@ -6,15 +6,15 @@ namespace DNF115CN.Server.Hosting;
 
 public sealed class Connection
 {
-	public required long Id { get; init; }
+	public required long Id { get; set; }
 
-	public required ListenerRole Role { get; init; }
+	public required ListenerRole Role { get; set; }
 
-	public required int LocalPort { get; init; }
+	public required int LocalPort { get; set; }
 
-	public required EndPoint? Remote { get; init; }
+	public required EndPoint? Remote { get; set; }
 
-	public required Socket Socket { get; init; }
+	public required Socket Socket { get; set; }
 
 	public DateTimeOffset AcceptedAt { get; } = DateTimeOffset.Now;
 

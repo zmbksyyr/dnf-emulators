@@ -8,6 +8,8 @@ namespace DNF115CN.Game.Protocol.Handlers;
 
 public sealed class Cn115BoostUpTrainingHandler(ushort opcode, Cn115BoostUpTraining training, IProtocolLog log) : IGameMessageHandler
 {
+	public Cn115AiCompanionService? AiCompanions { get; set; }
+
 	public byte Category => 1;
 
 	public ushort OpCode => opcode;
@@ -16,6 +18,10 @@ public sealed class Cn115BoostUpTrainingHandler(ushort opcode, Cn115BoostUpTrain
 	{
 		try
 		{
+			if (opcode == 1811 && AiCompanions != null && await AiCompanions.TryHandleTagInfoRequestAsync(c, frame, ct))
+			{
+				return;
+			}
 			ushort num = opcode;
 			if ((num == 1811 || num == 2334) ? true : false)
 			{
@@ -39,5 +45,17 @@ public sealed class Cn115BoostUpTrainingHandler(ushort opcode, Cn115BoostUpTrain
 		{
 			log.Write(ProtocolLogLevel.Warn, "TRAINING", "Guide retained: " + ex2.Message, c.ConnectionId);
 		}
+	}
+}
+
+public sealed class Cn115AiCompanionTagHandler(Cn115AiCompanionService aiCompanions) : IGameMessageHandler
+{
+	public byte Category => 1;
+
+	public ushort OpCode => 1811;
+
+	public async Task HandleAsync(GameConnectionState c, ReadOnlyMemory<byte> frame, CancellationToken ct)
+	{
+		await aiCompanions.TryHandleTagInfoRequestAsync(c, frame, ct).ConfigureAwait(false);
 	}
 }

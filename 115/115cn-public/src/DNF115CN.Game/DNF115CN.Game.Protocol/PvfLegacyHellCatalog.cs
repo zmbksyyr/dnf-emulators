@@ -153,7 +153,7 @@ public sealed class PvfLegacyHellCatalog
 				return (World)null;
 			}
 			pvfLegacyHellCatalog.Read("stackable", num2.Value);
-			return new World(p.Key, num2.Value, PvfSpecialFields.Integers(tokens3, "hell quest"), (from e in PvfGmWorldmap.Entries(tokens3, known, quests)
+			return new World(p.Key, num2.Value, Cn110LegacyHellRules.CurrentQuests(PvfSpecialFields.Integers(tokens3, "hell quest"), quests), (from e in PvfGmWorldmap.Entries(tokens3, known, quests)
 				select e.Dungeon).Distinct().ToArray(), passes.Where((int[] r) => !exceptions.Any((int[] e) => e[0] == p.Key && e[1] == r[0])).ToArray());
 		}).OfType<World>()
 			.ToArray();

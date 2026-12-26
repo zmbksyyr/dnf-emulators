@@ -28,7 +28,8 @@ public sealed class SocketFrameWriter(Connection connection, ServerLog log, Time
 		{
 			return;
 		}
-		await _gate.WaitAsync(ct).ConfigureAwait(continueOnCapturedContext: false);
+		using (RequestLatency.Measure(RequestLatency.Cost.WriteGate))
+			await _gate.WaitAsync(ct).ConfigureAwait(continueOnCapturedContext: false);
 		try
 		{
 			if (minimumGap > TimeSpan.Zero && _lastWrite != 0L)
@@ -36,13 +37,16 @@ public sealed class SocketFrameWriter(Connection connection, ServerLog log, Time
 				TimeSpan timeSpan = minimumGap - Stopwatch.GetElapsedTime(_lastWrite);
 				if (timeSpan > TimeSpan.Zero)
 				{
-					await Task.Delay(timeSpan, ct).ConfigureAwait(continueOnCapturedContext: false);
+					using (RequestLatency.Measure(RequestLatency.Cost.WriteGap))
+						await Task.Delay(timeSpan, ct).ConfigureAwait(continueOnCapturedContext: false);
 				}
 			}
 			int num;
 			for (int sent = 0; sent < frame.Length; sent += num)
 			{
-				num = await connection.Socket.SendAsync(frame.Slice(sent), SocketFlags.None, ct).ConfigureAwait(continueOnCapturedContext: false);
+				using (RequestLatency.Measure(RequestLatency.Cost.SocketSend))
+					num = await connection.Socket.SendAsync(frame.Slice(sent), SocketFlags.None, ct).ConfigureAwait(continueOnCapturedContext: false);
+				if (num > 0) RequestLatency.Sent(num);
 				if (num == 0)
 				{
 					throw new IOException("Socket send 返回 0 字节。");

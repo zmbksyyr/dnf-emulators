@@ -4,7 +4,7 @@ using System.IO;
 
 namespace DNF115CN.Protocol.Game;
 
-public static class LegionCommandCn115
+public static partial class LegionCommandCn115
 {
 	public sealed record Request(byte NativePrefix, int First, int? Second, byte? NativeFlag);
 
@@ -90,32 +90,6 @@ public static class LegionCommandCn115
 			return 10;
 		case 2356:
 			return 9;
-		default:
-			throw new ArgumentOutOfRangeException("opcode");
-		}
-	}
-
-	public static int BlockSize(ushort opcode)
-	{
-		switch (opcode)
-		{
-		case 2043:
-		case 2044:
-		case 2045:
-		case 2080:
-		case 2143:
-		case 2227:
-			return 8;
-		case 2046:
-		case 2047:
-		case 2291:
-			return 16;
-		case 2292:
-			return 4;
-		case 2294:
-		case 2355:
-		case 2356:
-			return 16;
 		default:
 			throw new ArgumentOutOfRangeException("opcode");
 		}

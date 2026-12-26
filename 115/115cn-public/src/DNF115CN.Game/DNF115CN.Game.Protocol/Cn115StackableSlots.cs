@@ -28,7 +28,7 @@ public static class Cn115StackableSlots
 	public static byte Space(PvfStackableInventoryRules.Rule rule)
 	{
 		string type = rule.Type;
-		if (!(type == "[feed]"))
+		if (type != "[feed]" && type != "[creature]")
 		{
 			if (type == "[compass]")
 			{
@@ -44,7 +44,8 @@ public static class Cn115StackableSlots
 		return rule.Type switch
 		{
 			"[compass]" => (First: (short)0, Last: (short)99),
-			"[feed]" => (First: (short)376, Last: (short)431),
+			"[feed]" or "[creature]" => (First: PetFoodFirst, Last: PetFoodLast),
+			"[quest]" => (First: (short)177, Last: (short)232),
 			"[avatar emblem]" => (First: (short)289, Last: options.ShopEmblemLastSlot),
 			"[material expert job]" => (First: (short)233, Last: (short)288),
 			"[material]" => (First: options.ShopMaterialFirstSlot, Last: options.ShopMaterialLastSlot),

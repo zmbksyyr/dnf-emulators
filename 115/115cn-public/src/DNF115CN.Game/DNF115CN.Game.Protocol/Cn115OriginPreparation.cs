@@ -37,9 +37,9 @@ public sealed class Cn115OriginPreparation(OriginRunStore runs, SqliteSpecialDun
 
 	private Task? timer;
 
-	public TimeProvider Clock { get; init; } = TimeProvider.System;
+	public TimeProvider Clock { get; set; } = TimeProvider.System;
 
-	public SemaphoreSlim? OperationGate { get; init; }
+	public SemaphoreSlim? OperationGate { get; set; }
 
 	public async Task<bool> HandleBattleRequestAsync(GameConnectionState c, ushort opcode, ReadOnlyMemory<byte> frame, CancellationToken ct)
 	{
@@ -62,6 +62,7 @@ public sealed class Cn115OriginPreparation(OriginRunStore runs, SqliteSpecialDun
 			case 70:
 			case 71:
 			case 72:
+			case 1426:
 			case 2433:
 			case 2434:
 				flag2 = true;
@@ -147,14 +148,47 @@ public sealed class Cn115OriginPreparation(OriginRunStore runs, SqliteSpecialDun
 					return true;
 				}
 				break;
+			case 69:
+			case 70:
+			case 1426:
+				if (frame.Length == 13 && originRun.State == OriginRun.RunState.Result && adventure != null)
+				{
+					await adventure.AcknowledgeSeonCardAsync(c, (ushort)((opcode == 1426) ? 71 : opcode), ct);
+					return true;
+				}
+				break;
+			case 72:
+			{
+				bool flag5 = body.Length == 16;
+				if (flag5)
+				{
+					byte b = body[0];
+					bool flag6 = (uint)(b - 1) <= 1u;
+					flag5 = flag6;
+				}
+				if (flag5 && body[1] <= 3 && body[2] <= 1 && ((ReadOnlySpan<byte>)body.AsSpan(3)).IndexOfAnyExcept((byte)0) < 0 && adventure != null)
+				{
+					if (body[0] == 2 || body[1] == 3)
+					{
+						await adventure.AcknowledgeLegionResult(c, body[0], body[1], ct);
+						return true;
+					}
+					byte b = body[1];
+					if ((uint)(b - 1) <= 1u)
+					{
+						await Leave(battle, originRun, ct, body[1]);
+						return true;
+					}
+				}
+				break;
+			}
 			}
 			QuestAdventureState state = battle.State;
 			flag = !state.Loaded || state.Room != originRun.Encounter.Room;
 			if (!flag)
 			{
 				OriginRun.RunState state2 = originRun.State;
-				bool flag2 = ((state2 == OriginRun.RunState.Fighting || state2 == OriginRun.RunState.Result) ? true : false);
-				flag = !flag2;
+				flag = (state2 != OriginRun.RunState.Fighting && state2 != OriginRun.RunState.Result) || 1 == 0;
 			}
 			if (flag || originRun.Dead)
 			{
@@ -204,7 +238,7 @@ public sealed class Cn115OriginPreparation(OriginRunStore runs, SqliteSpecialDun
 					battle.QuestsPending = true;
 				}
 				await Advance(c, id, ct);
-				goto end_IL_018f;
+				goto end_IL_01a0;
 			}
 			}
 			if (opcode == 45 && body.Length == 128)
@@ -230,9 +264,9 @@ public sealed class Cn115OriginPreparation(OriginRunStore runs, SqliteSpecialDun
 				pendingMoves[id] = (MoveMapCn115.Placement(body), null);
 				await Advance(c, id, ct);
 			}
-			end_IL_018f:;
+			end_IL_01a0:;
 		}
-		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
+		catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? 1 : 0) != 0)
 		{
 			log.Write(ProtocolLogLevel.Warn, "ORIGIN", $"C{opcode} rejected: {ex.Message}", c.ConnectionId);
 		}
@@ -249,19 +283,19 @@ public sealed class Cn115OriginPreparation(OriginRunStore runs, SqliteSpecialDun
 			{
 				if ((object)saved == null)
 				{
-					goto IL_00a5;
+					goto IL_00a3;
 				}
 				if (!(saved.Content != "origin"))
 				{
-					OriginRun? originRun = runs.Find(Owner(c), saved.RunId, Clock.GetUtcNow());
+					OriginRun originRun = runs.Find(Owner(c), saved.RunId, Clock.GetUtcNow());
 					if (originRun != null && originRun.State == OriginRun.RunState.Ready)
 					{
-						goto IL_00a5;
+						goto IL_00a3;
 					}
 				}
 			}
 			throw new InvalidDataException("Tower of Origin entry shape or another expedition");
-			IL_00a5:
+			IL_00a3:
 			var (num, num2) = runs.Entries(Owner(c), Clock.GetUtcNow());
 			if (num >= catalog.DailyLimit || num2 >= catalog.WeeklyLimit)
 			{
@@ -270,7 +304,7 @@ public sealed class Cn115OriginPreparation(OriginRunStore runs, SqliteSpecialDun
 			}
 			await Enter(c, frame, ct);
 		}
-		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
+		catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? 1 : 0) != 0)
 		{
 			reason = ex.Message;
 		}
@@ -285,7 +319,7 @@ public sealed class Cn115OriginPreparation(OriginRunStore runs, SqliteSpecialDun
 		GameConnectionState c = battle.Connection;
 		if (run.Offer.Count == 0 || (card != -1 && !run.Offer.Contains(card)))
 		{
-			ushort code = (ushort)((run.Offer.Count == 0) ? 19 : 21);
+			ushort code = (ushort)((run.Offer.Count == 0) ? 19u : 21u);
 			await Send(c, 1, 2433, OriginCn115.Failure(code), ct);
 			log.Write(ProtocolLogLevel.Warn, "ORIGIN", $"C2433 rejected card={card} offer=[{string.Join(',', run.Offer)}]", c.ConnectionId);
 			return;
@@ -342,7 +376,7 @@ public sealed class Cn115OriginPreparation(OriginRunStore runs, SqliteSpecialDun
 			select checked(((uint)a.Item, (uint)a.Count))).ToArray());
 	}
 
-	private async Task Leave(OriginBattle battle, OriginRun run, CancellationToken ct)
+	private async Task Leave(OriginBattle battle, OriginRun run, CancellationToken ct, byte? c72Option = null)
 	{
 		GameConnectionState c = battle.Connection;
 		SpecialDungeonOwner owner = run.Owner;
@@ -353,7 +387,7 @@ public sealed class Cn115OriginPreparation(OriginRunStore runs, SqliteSpecialDun
 			{
 				return;
 			}
-			log.Write(ProtocolLogLevel.Warn, "ORIGIN", $"C42 before a choice: committed {run.AbnormalOutcome}", c.ConnectionId);
+			log.Write(ProtocolLogLevel.Warn, "ORIGIN", $"C{(c72Option.HasValue ? 72 : 42)} before a choice: committed {run.AbnormalOutcome}", c.ConnectionId);
 		}
 		if ((object)runs.Execute(owner, id, "exit", new byte[1] { 1 }, Clock.GetUtcNow(), (OriginRun r) =>
 		{
@@ -364,7 +398,14 @@ public sealed class Cn115OriginPreparation(OriginRunStore runs, SqliteSpecialDun
 			return new OriginRunStore.Transition(new byte[1] { 1 });
 		}) != null)
 		{
-			await Send(c, 1, 42, new byte[1] { 1 }, ct);
+			if (!c72Option.HasValue || adventure == null)
+			{
+				await Send(c, 1, 42, new byte[1] { 1 }, ct);
+			}
+			else
+			{
+				await adventure.AcknowledgeLegionResult(c, 1, c72Option.Value, ct);
+			}
 			await inventory.SendBagsAsync(c, characters.Find(owner.Account, owner.Character), ct);
 			await Return(battle, runs.Find(owner, id, Clock.GetUtcNow()), ct);
 			battles.Remove(id);
@@ -413,8 +454,7 @@ public sealed class Cn115OriginPreparation(OriginRunStore runs, SqliteSpecialDun
 	private static Task Send(GameConnectionState c, byte category, ushort opcode, byte[] body, CancellationToken ct)
 	{
 		int num = opcode % 14;
-		bool flag = (((uint)(num - 2) <= 2u || num == 9 || num == 12) ? true : false);
-		int num2 = (flag ? 16 : 8);
+		int num2 = (((uint)(num - 2) <= 2u || num == 9 || num == 12) ? 16 : 8);
 		byte[] array = new byte[(body.Length + num2 - 1) / num2 * num2];
 		body.CopyTo(array, 0);
 		return c.Sink.SendAsync(GamePacketCn115.Seal(category, opcode, Cn115PacketCipher.Transform(c.Cn115KeyMaterial, opcode, array, encrypt: true)), "CN115 Tower of Origin", ct);
@@ -472,7 +512,7 @@ public sealed class Cn115OriginPreparation(OriginRunStore runs, SqliteSpecialDun
 
 	private void StartTimer()
 	{
-		if (OperationGate != null && timer == null)
+		if (OperationGate != null && !stopping.IsCancellationRequested && timer == null)
 		{
 			timer = Tick();
 		}
@@ -481,7 +521,6 @@ public sealed class Cn115OriginPreparation(OriginRunStore runs, SqliteSpecialDun
 	private async Task Tick()
 	{
 		using PeriodicTimer ticks = new PeriodicTimer(TimeSpan.FromMilliseconds(250L), Clock);
-		_ = 2;
 		try
 		{
 			while (await ticks.WaitForNextTickAsync(stopping.Token))
@@ -492,17 +531,22 @@ public sealed class Cn115OriginPreparation(OriginRunStore runs, SqliteSpecialDun
 					SettleActive();
 					GameConnectionState[] array = battles.Values.Select((OriginBattle b) => b.Connection).Concat(pending.Values.Select(((SpecialDungeonOwner Owner, GameConnectionState Connection) p) => p.Connection)).Distinct()
 						.ToArray();
-					foreach (GameConnectionState c in array)
+					GameConnectionState[] array2 = array;
+					foreach (GameConnectionState c in array2)
 					{
 						try
 						{
 							await ReconcileAsync(c, stopping.Token);
 						}
-						catch (Exception ex) when (!(ex is OperationCanceledException))
+						catch (Exception ex) when (!(ex is OperationCanceledException && stopping.IsCancellationRequested))
 						{
 							Warn(c, ex);
 						}
 					}
+				}
+				catch (Exception ex) when (!(ex is OperationCanceledException && stopping.IsCancellationRequested))
+				{
+					log.Write(ProtocolLogLevel.Error, "ORIGIN", "Timer tick failed: " + ex.Message, 0L);
 				}
 				finally
 				{
@@ -513,14 +557,23 @@ public sealed class Cn115OriginPreparation(OriginRunStore runs, SqliteSpecialDun
 		catch (OperationCanceledException) when (stopping.IsCancellationRequested)
 		{
 		}
+		catch (Exception ex)
+		{
+			log.Write(ProtocolLogLevel.Error, "ORIGIN", "Timer loop terminated unexpectedly: " + ex.Message, 0L);
+		}
+		finally
+		{
+			timer = null;
+		}
 	}
 
 	public async ValueTask DisposeAsync()
 	{
 		await stopping.CancelAsync();
-		if (timer != null)
+		Task? loop = timer;
+		if (loop != null)
 		{
-			await timer;
+			await loop;
 		}
 		stopping.Dispose();
 	}
@@ -677,16 +730,16 @@ public sealed class Cn115OriginPreparation(OriginRunStore runs, SqliteSpecialDun
 				{
 					if (!originRun.StartedAt.HasValue || originRun.Finished != OriginRun.Outcome.None || originRun.AbnormalOutcome == OriginRun.Outcome.None)
 					{
-						goto IL_010e;
+						goto IL_010b;
 					}
 					if ((object)runs.Finish(actor, text2, null, rewards, Response, now) != null)
 					{
 						originRun = runs.Find(actor, text2, now);
-						goto IL_010e;
+						goto IL_010b;
 					}
 				}
 				continue;
-				IL_010e:
+				IL_010b:
 				string text3 = $"expire:{originRun.Attempt}";
 				runs.Execute(actor, text2, text3, Encoding.UTF8.GetBytes(text3), now, (OriginRun r) =>
 				{
@@ -697,14 +750,19 @@ public sealed class Cn115OriginPreparation(OriginRunStore runs, SqliteSpecialDun
 					return new OriginRunStore.Transition(new byte[1] { 1 });
 				});
 			}
-			catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? true : false)
+			catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? 1 : 0) != 0)
 			{
 				log.Write(ProtocolLogLevel.Warn, "ORIGIN", "Pending settlement retained: " + ex.Message);
 			}
 		}
 	}
 
-	public async Task ReconcileAsync(GameConnectionState c, CancellationToken ct)
+	public Task ReconcileAsync(GameConnectionState c, CancellationToken ct)
+	{
+		return ReconcileAsync(c, ct, null);
+	}
+
+	public async Task ReconcileAsync(GameConnectionState c, CancellationToken ct, ActiveSpecialDungeonLookup? activeRuns)
 	{
 		KeyValuePair<string, (SpecialDungeonOwner, GameConnectionState)>[] array = pending.Where((KeyValuePair<string, (SpecialDungeonOwner Owner, GameConnectionState Connection)> p) => p.Value.Connection == c).ToArray();
 		for (int num = 0; num < array.Length; num++)
@@ -716,7 +774,8 @@ public sealed class Cn115OriginPreparation(OriginRunStore runs, SqliteSpecialDun
 			}
 		}
 		OriginBattle[] array2 = battles.Values.Where((OriginBattle originBattle) => originBattle.Connection == c).ToArray();
-		foreach (OriginBattle b in array2)
+		OriginBattle[] array3 = array2;
+		foreach (OriginBattle b in array3)
 		{
 			if (Live(c) && Owner(c) == b.Owner)
 			{
@@ -742,29 +801,29 @@ public sealed class Cn115OriginPreparation(OriginRunStore runs, SqliteSpecialDun
 			return;
 		}
 		SpecialDungeonOwner specialDungeonOwner = Owner(c);
-		SavedSpecialDungeon savedSpecialDungeon = counters.Find(specialDungeonOwner.Account, specialDungeonOwner.Character);
-		if (savedSpecialDungeon?.Content != "origin")
+		ActiveSpecialDungeon activeSpecialDungeon = counters.FindActive(specialDungeonOwner.Account, specialDungeonOwner.Character, activeRuns);
+		if (activeSpecialDungeon?.Content != "origin")
 		{
 			return;
 		}
 		DateTimeOffset utcNow = Clock.GetUtcNow();
-		OriginRun originRun2 = runs.Find(specialDungeonOwner, savedSpecialDungeon.RunId, utcNow);
-		if (originRun2.Closed || originRun2.Server != c.Cn115ServerNo || originRun2.Channel != c.Cn115ChannelNo || (c.QuestAdventure != null && c.QuestAdventure.Origin?.RunId != savedSpecialDungeon.RunId))
+		OriginRun originRun2 = runs.Find(specialDungeonOwner, activeSpecialDungeon.RunId, utcNow);
+		if (originRun2.Closed || originRun2.Server != c.Cn115ServerNo || originRun2.Channel != c.Cn115ChannelNo || (c.QuestAdventure != null && c.QuestAdventure.Origin?.RunId != activeSpecialDungeon.RunId))
 		{
 			return;
 		}
-		active[savedSpecialDungeon.RunId] = specialDungeonOwner;
+		active[activeSpecialDungeon.RunId] = specialDungeonOwner;
 		if (!originRun2.Owns(specialDungeonOwner, c.ConnectionId))
 		{
 			if (originRun2.Connection == 0L)
 			{
-				await CloseOnLogin(c, specialDungeonOwner, savedSpecialDungeon.RunId, originRun2, utcNow, ct);
+				await CloseOnLogin(c, specialDungeonOwner, activeSpecialDungeon.RunId, originRun2, utcNow, ct);
 			}
 		}
 		else
 		{
 			StartTimer();
-			await Advance(c, savedSpecialDungeon.RunId, ct);
+			await Advance(c, activeSpecialDungeon.RunId, ct);
 		}
 	}
 
@@ -832,7 +891,7 @@ public sealed class Cn115OriginPreparation(OriginRunStore runs, SqliteSpecialDun
 		SpecialDungeonOwner owner = run.Owner;
 		active[id] = owner;
 		OriginRun.RunState state = run.State;
-		if ((state != OriginRun.RunState.Fighting && state != OriginRun.RunState.Result) || 1 == 0)
+		if (state != OriginRun.RunState.Fighting && state != OriginRun.RunState.Result)
 		{
 			return;
 		}

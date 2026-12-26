@@ -17,7 +17,7 @@ using Microsoft.Data.Sqlite;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class Cn115GravePreparation(GraveRunStore runs, SqliteSpecialDungeonStore counters, PvfGraveCatalog catalog, Func<int, bool, PvfLegacyRaidScene> template, Cn115GraveAdmission admission, SqliteCharacterStore characters, Cn115Inventory inventory, Cn115ContentRewards rewards, Cn115GraveOptions options, IProtocolLog log) : IAsyncDisposable
+public sealed partial class Cn115GravePreparation(GraveRunStore runs, SqliteSpecialDungeonStore counters, PvfGraveCatalog catalog, Func<int, bool, PvfLegacyRaidScene> template, Cn115GraveAdmission admission, SqliteCharacterStore characters, Cn115Inventory inventory, Cn115ContentRewards rewards, Cn115GraveOptions options, IProtocolLog log) : IAsyncDisposable
 {
 	private readonly string process = Guid.NewGuid().ToString("N");
 
@@ -41,11 +41,11 @@ public sealed class Cn115GravePreparation(GraveRunStore runs, SqliteSpecialDunge
 
 	private Task? timer;
 
-	public TimeProvider Clock { get; init; } = TimeProvider.System;
+	public TimeProvider Clock { get; set; } = TimeProvider.System;
 
-	public SemaphoreSlim? OperationGate { get; init; }
+	public SemaphoreSlim? OperationGate { get; set; }
 
-	public Cn115SingleDungeonBindings? AccountBindings { get; init; }
+	public Cn115SingleDungeonBindings? AccountBindings { get; set; }
 
 	public GmRoomTarget? GmRoomTarget(GameConnectionState c, string direction)
 	{
@@ -118,6 +118,7 @@ public sealed class Cn115GravePreparation(GraveRunStore runs, SqliteSpecialDunge
 			case 70:
 			case 71:
 			case 72:
+			case 1426:
 			case 1893:
 			case 1894:
 				flag2 = true;
@@ -174,18 +175,18 @@ public sealed class Cn115GravePreparation(GraveRunStore runs, SqliteSpecialDunge
 				{
 					if ((object)saved != null)
 					{
-						GraveRun? graveRun2 = runs.Find(owner, saved.RunId, Clock.GetUtcNow());
+						GraveRun graveRun2 = runs.Find(owner, saved.RunId, Clock.GetUtcNow());
 						if (graveRun2 == null || graveRun2.State != GraveRun.RunState.Ready)
 						{
-							goto IL_05f8;
+							goto IL_0816;
 						}
 					}
 					await Enter(c, checked((int)valueOrDefault.Dungeon), frame, ct);
 					return true;
 				}
 			}
-			goto IL_05f8;
-			IL_0ed9:
+			goto IL_0816;
+			IL_0607:
 			string id;
 			GraveBattle battle;
 			if (opcode == 45 && body.Length == 128)
@@ -211,8 +212,8 @@ public sealed class Cn115GravePreparation(GraveRunStore runs, SqliteSpecialDunge
 				pendingMoves[id] = (MoveMapCn115.Placement(body), 2);
 				await Advance(c, id, ct);
 			}
-			goto end_IL_01aa;
-			IL_05f8:
+			goto end_IL_01b7;
+			IL_0816:
 			if (saved?.Content != "grave")
 			{
 				return true;
@@ -255,8 +256,17 @@ public sealed class Cn115GravePreparation(GraveRunStore runs, SqliteSpecialDunge
 				GraveCn115.ParseResultRequest(body);
 				await Finish(battle, opcode, null, ct);
 				return true;
+			case 69:
+			case 70:
+			case 1426:
+				if (frame.Length == 13 && graveRun3.State == GraveRun.RunState.Finished && graveRun3.ResultCommitted && adventure != null)
+				{
+					await adventure.AcknowledgeSeonCardAsync(c, (ushort)((opcode == 1426) ? 71 : opcode), ct);
+					return true;
+				}
+				break;
 			case 72:
-				if (graveRun3.State == GraveRun.RunState.Finished && graveRun3.ResultCommitted && body.Length == 16 && body[0] == 1 && body[1] <= 2 && body[2] == 1 && ((ReadOnlySpan<byte>)body.AsSpan(3)).IndexOfAnyExcept((byte)0) < 0)
+				if (graveRun3.State == GraveRun.RunState.Finished && graveRun3.ResultCommitted && body.Length == 16 && body[0] == 1 && body[1] <= 2 && body[2] <= 1 && ((ReadOnlySpan<byte>)body.AsSpan(3)).IndexOfAnyExcept((byte)0) < 0)
 				{
 					await Finish(battle, opcode, body[1], ct);
 					return true;
@@ -276,12 +286,12 @@ public sealed class Cn115GravePreparation(GraveRunStore runs, SqliteSpecialDunge
 			}
 			if (opcode != 39)
 			{
-				goto IL_0ed9;
+				goto IL_0607;
 			}
 			int num = body.Length;
 			if (num < 88 || num > 512 || body.Length % 8 != 0)
 			{
-				goto IL_0ed9;
+				goto IL_0607;
 			}
 			ushort actor = BinaryPrimitives.ReadUInt16LittleEndian(body);
 			byte[][] records = state.CurrentRoom.Map.Records;
@@ -311,9 +321,9 @@ public sealed class Cn115GravePreparation(GraveRunStore runs, SqliteSpecialDunge
 				battle.QuestsPending = true;
 			}
 			await Advance(c, id, ct);
-			end_IL_01aa:;
+			end_IL_01b7:;
 		}
-		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
+		catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? 1 : 0) != 0)
 		{
 			log.Write(ProtocolLogLevel.Warn, "GRAVE", $"C{opcode} rejected: {ex.Message}", c.ConnectionId);
 		}
@@ -362,8 +372,7 @@ public sealed class Cn115GravePreparation(GraveRunStore runs, SqliteSpecialDunge
 	private static Task Send(GameConnectionState c, byte category, ushort opcode, byte[] body, CancellationToken ct)
 	{
 		int num = opcode % 14;
-		bool flag = (((uint)(num - 2) <= 2u || num == 9 || num == 12) ? true : false);
-		int num2 = (flag ? 16 : 8);
+		int num2 = (((uint)(num - 2) <= 2u || num == 9 || num == 12) ? 16 : 8);
 		byte[] array = new byte[(body.Length + num2 - 1) / num2 * num2];
 		body.CopyTo(array, 0);
 		return c.Sink.SendAsync(GamePacketCn115.Seal(category, opcode, Cn115PacketCipher.Transform(c.Cn115KeyMaterial, opcode, array, encrypt: true)), "CN115 Grave", ct);
@@ -449,7 +458,8 @@ public sealed class Cn115GravePreparation(GraveRunStore runs, SqliteSpecialDunge
 					SettleActive();
 					GameConnectionState[] array = battles.Values.Select((GraveBattle b) => b.Connection).Concat(pending.Values.Select(((SpecialDungeonOwner Owner, GameConnectionState Connection) p) => p.Connection)).Distinct()
 						.ToArray();
-					foreach (GameConnectionState c in array)
+					GameConnectionState[] array2 = array;
+					foreach (GameConnectionState c in array2)
 					{
 						try
 						{
@@ -577,24 +587,24 @@ public sealed class Cn115GravePreparation(GraveRunStore runs, SqliteSpecialDunge
 				}
 				if (!graveRun.PendingFloor)
 				{
-					goto IL_00c1;
+					goto IL_00f6;
 				}
 				if ((object)runs.ClaimFloor(actor, text2, graveRun.Cleared, rewards, now) == null)
 				{
 					continue;
 				}
 				graveRun = runs.Find(actor, text2, now);
-				goto IL_00c1;
-				IL_0179:
+				goto IL_00f6;
+				IL_00c3:
 				if (graveRun.State == GraveRun.RunState.Finished && !graveRun.ResultCommitted)
 				{
 					runs.ClaimResult(actor, text2, rewards, now);
 				}
 				continue;
-				IL_00c1:
+				IL_00f6:
 				if (!graveRun.Settle(now))
 				{
-					goto IL_0179;
+					goto IL_00c3;
 				}
 				string text3 = $"settle:{graveRun.Attempt}:{graveRun.End}";
 				if ((object)runs.Execute(actor, text2, text3, Encoding.UTF8.GetBytes(text3), now, (GraveRun r) =>
@@ -606,95 +616,13 @@ public sealed class Cn115GravePreparation(GraveRunStore runs, SqliteSpecialDunge
 					continue;
 				}
 				graveRun = runs.Find(actor, text2, now);
-				goto IL_0179;
+				goto IL_00c3;
 			}
 			catch (Exception ex) when (!(ex is OperationCanceledException))
 			{
 				log.Write(ProtocolLogLevel.Warn, "GRAVE", "Pending settlement retained: " + ex.Message);
 			}
 		}
-	}
-
-	public async Task ReconcileAsync(GameConnectionState c, CancellationToken ct)
-	{
-		if (!Live(c))
-		{
-			rosterSent.Remove(c.ConnectionId);
-			bindingsSent.Remove(c.ConnectionId);
-		}
-		KeyValuePair<string, (SpecialDungeonOwner, GameConnectionState)>[] array = pending.Where((KeyValuePair<string, (SpecialDungeonOwner Owner, GameConnectionState Connection)> p) => p.Value.Connection == c).ToArray();
-		for (int num = 0; num < array.Length; num++)
-		{
-			var (text2, tuple2) = array[num];
-			if ((!Live(c) || !(Owner(c) == tuple2.Item1)) && Disconnect(tuple2.Item1, text2, c.ConnectionId))
-			{
-				pending.Remove(text2);
-			}
-		}
-		GraveBattle[] array2 = battles.Values.Where((GraveBattle graveBattle) => graveBattle.Connection == c).ToArray();
-		foreach (GraveBattle b in array2)
-		{
-			if (Live(c) && Owner(c) == b.Owner)
-			{
-				GraveRun graveRun = runs.Find(b.Owner, b.RunId, Clock.GetUtcNow());
-				if (graveRun != null && graveRun.Closed)
-				{
-					await Return(b, graveRun, ct);
-					battles.Remove(b.RunId);
-				}
-			}
-			else if (Disconnect(b.Owner, b.RunId, c.ConnectionId))
-			{
-				battles.Remove(b.RunId);
-				if (c.QuestAdventure == b.State)
-				{
-					c.QuestAdventure = null;
-				}
-			}
-		}
-		SettleActive();
-		if (!Live(c) || adventure == null)
-		{
-			return;
-		}
-		SpecialDungeonOwner owner = Owner(c);
-		SavedSpecialDungeon savedSpecialDungeon = counters.Find(owner.Account, owner.Character);
-		if (savedSpecialDungeon?.Content != "grave")
-		{
-			if ((object)savedSpecialDungeon == null && c.QuestAdventure == null)
-			{
-				await PublishRoster(c, ct);
-			}
-			return;
-		}
-		DateTimeOffset now = Clock.GetUtcNow();
-		GraveRun graveRun2 = runs.Find(owner, savedSpecialDungeon.RunId, now);
-		if (graveRun2.Closed || graveRun2.Server != c.Cn115ServerNo || graveRun2.Channel != c.Cn115ChannelNo || (c.QuestAdventure != null && c.QuestAdventure.Grave?.RunId != savedSpecialDungeon.RunId))
-		{
-			return;
-		}
-		active[savedSpecialDungeon.RunId] = owner;
-		if (!graveRun2.Owns(owner, c.ConnectionId))
-		{
-			if (graveRun2.Connection != 0L)
-			{
-				return;
-			}
-			string text3 = $"reconnect:{process}:{c.ConnectionId}:{graveRun2.Attempt}:{graveRun2.DisconnectedAt?.UtcTicks}";
-			if ((object)runs.Execute(owner, savedSpecialDungeon.RunId, text3, Encoding.UTF8.GetBytes(text3), now, (GraveRun r) =>
-			{
-				if (!r.Reconnect(owner, c.ConnectionId, now))
-				{
-					throw new InvalidDataException("Grave reconnect expired");
-				}
-				return new GraveRunStore.Transition(new byte[1] { 1 });
-			}) == null)
-			{
-				return;
-			}
-		}
-		StartTimer();
-		await Advance(c, savedSpecialDungeon.RunId, ct);
 	}
 
 	private bool Disconnect(SpecialDungeonOwner owner, string id, long connection)
@@ -727,7 +655,7 @@ public sealed class Cn115GravePreparation(GraveRunStore runs, SqliteSpecialDunge
 		SpecialDungeonOwner owner = run.Owner;
 		active[id] = owner;
 		GraveRun.RunState state = run.State;
-		if ((state != GraveRun.RunState.Fighting && state != GraveRun.RunState.Finished) || 1 == 0)
+		if (state != GraveRun.RunState.Fighting && state != GraveRun.RunState.Finished)
 		{
 			return;
 		}
@@ -861,7 +789,7 @@ public sealed class Cn115GravePreparation(GraveRunStore runs, SqliteSpecialDunge
 		{
 			SpecialDungeonOwner owner = Owner(c);
 			DateTimeOffset now = Clock.GetUtcNow();
-			AccountSingleDungeonCn115.Bound[] rows = (from r in AccountBindings.Bound(owner.Account, now, (PvfSingleDungeonCatalog.Group g) => (!g.Dungeons.Contains(catalog.Dungeon)) ? null : runs.Roster(owner.Account, GraveRun.Week(now)))
+			AccountSingleDungeonCn115.Bound[] rows = (from r in AccountBindings.Bound(owner.Account, now, (PvfSingleDungeonCatalog.Group g) => g.Dungeons.Contains(catalog.Dungeon) ? runs.Roster(owner.Account, GraveRun.Week(now)) : null)
 				select (Group: r.Group, Player: characters.Find(owner.Account, r.Character)) into r
 				where (object)r.Player != null
 				select new AccountSingleDungeonCn115.Bound(checked((uint)r.Group), r.Player.NameBytes)).ToArray();
@@ -900,11 +828,7 @@ public sealed class Cn115GravePreparation(GraveRunStore runs, SqliteSpecialDunge
 
 	private Task PublishFloor(GameConnectionState c, GraveRun run, GraveRun.Award[] awards, CancellationToken ct)
 	{
-		CharacterRecord characterRecord = characters.Find(run.Owner.Account, run.Owner.Character) ?? throw new InvalidDataException("Missing Grave reward owner");
-		checked
-		{
-			return Send(c, 0, 2045, GraveCn115.Clear(characterRecord.NameBytes, (byte)run.Cleared, (byte)runs.Best(run.Owner, run.Period), (ushort)runs.Coins(run.Owner.Account, run.Period), awards.Select((GraveRun.Award r) => unchecked(new GraveCn115.Item((uint)r.Item, (uint)r.Count))).ToArray()), ct);
-		}
+		return SendCommittedFloor(c, run, awards, ct);
 	}
 
 	private async Task Finish(GraveBattle battle, ushort opcode, byte? exit, CancellationToken ct)
@@ -933,10 +857,10 @@ public sealed class Cn115GravePreparation(GraveRunStore runs, SqliteSpecialDunge
 		await inventory.SendBagsAsync(c, characters.Find(owner.Account, owner.Character), ct);
 		if (opcode == 1894)
 		{
-			await Send(c, 1, opcode, GraveCn115.Result(run.RankGrants.Select((GraveRun.Award r) => ((object)r != null) ? new GraveCn115.Item((uint)r.Item, (uint)r.Count) : null).ToArray()), ct);
+			await Send(c, 1, opcode, GraveCn115.Result(run.RankGrants.Select((GraveRun.Award r) => ((object)r == null) ? null : new GraveCn115.Item((uint)r.Item, (uint)r.Count)).ToArray()), ct);
 			battle.State.Settled = true;
 		}
-		else if ((object)runs.Execute(owner, id, "exit", new byte[1] { 1 }, Clock.GetUtcNow(), (GraveRun r) =>
+		else if (Cn110LegacyAdvancedExitGuardR234.CanExitEarnedResult(run.State == GraveRun.RunState.Finished && run.ResultCommitted, battle.State.Settled) && (object)runs.Execute(owner, id, "exit", new byte[1] { 1 }, Clock.GetUtcNow(), (GraveRun r) =>
 		{
 			if (!r.Exit(c.ConnectionId))
 			{

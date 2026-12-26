@@ -9,7 +9,7 @@ using DNF115CN.Persistence;
 
 namespace DNF115CN.Game.SpecialDungeons;
 
-public sealed class GraveRun
+public sealed partial class GraveRun
 {
 	public enum RunState
 	{
@@ -39,7 +39,7 @@ public sealed class GraveRun
 
 	public sealed record Checkpoint(Guid Id, SpecialDungeonOwner Owner, ReturnTown Town, byte Server, byte Channel, string Period, string Policy, uint Seed, long Connection, long Attempt, long ActorAttempt, int ActorStart, int ActorNext, int Stage, RunState State, EndReason End, DateTimeOffset? StartedAt, DateTimeOffset? LoadedAt, DateTimeOffset? StageLoadedAt, DateTimeOffset? CompletedAt, DateTimeOffset? DisconnectedAt, bool RoomLoaded, bool Dead, int LifeGeneration, ushort LifeX, ushort LifeY, bool ResultCommitted, Award?[] RankGrants, Floor[] Floors, SemiraidEncounter.Checkpoint Encounter)
 	{
-		public Cn115GmMaterialRules? GmMaterials { get; init; }
+		public Cn115GmMaterialRules? GmMaterials { get; set; }
 	}
 
 	private readonly PvfGraveCatalog rules;
@@ -62,9 +62,9 @@ public sealed class GraveRun
 
 	public ReturnTown Town { get; }
 
-	public byte Server { get; }
+	public byte Server { get; private set; }
 
-	public byte Channel { get; }
+	public byte Channel { get; private set; }
 
 	public string Period { get; }
 
@@ -541,27 +541,6 @@ public sealed class GraveRun
 		return true;
 	}
 
-	public bool Reconnect(SpecialDungeonOwner owner, long connection, DateTimeOffset now)
-	{
-		if (Closed || owner != Owner || connection <= 0 || (Connection != 0L && Connection != connection))
-		{
-			return false;
-		}
-		Settle(now);
-		if (DisconnectedAt.HasValue && StartedAt.HasValue)
-		{
-			Attempt++;
-		}
-		Connection = connection;
-		DisconnectedAt = null;
-		RoomLoaded = false;
-		if (State == RunState.Suspended)
-		{
-			State = RunState.Fighting;
-		}
-		return true;
-	}
-
 	public Checkpoint Capture()
 	{
 		return new Checkpoint(Id, Owner, Town, Server, Channel, Period, Policy, Seed, Connection, Attempt, ActorAttempt, ActorStart, ActorNext, Stage, State, End, StartedAt, LoadedAt, StageLoadedAt, CompletedAt, DisconnectedAt, RoomLoaded, Dead, LifeGeneration, LifeX, LifeY, ResultCommitted, RankGrants, Floors, Encounter.Capture())
@@ -665,7 +644,7 @@ public sealed class GraveRun
 		}).Any() && (saved.Floors.Length == 0 || saved.Stage != saved.Floors.Length || saved.StageLoadedAt.HasValue))
 		{
 			Floor floor = saved.Floors.LastOrDefault();
-			if (((object)floor == null || floor.Committed || saved.Stage == saved.Floors.Length) && saved.ActorAttempt >= 0 && saved.ActorAttempt <= saved.Attempt && (saved.ActorAttempt != 0L || (saved.ActorStart == 0 && saved.ActorNext == 0)) && (saved.ActorAttempt <= 0 || (saved.ActorStart > saved.Owner.Character && saved.ActorNext == saved.ActorStart + num && saved.ActorNext <= 65536)) && saved.LifeGeneration == (saved.Dead ? 1 : 0) && (!saved.Dead || (saved.StageLoadedAt.HasValue && saved.Stage != saved.Floors.Length)) && (saved.End != EndReason.Cleared || saved.Floors.Length == rules.MaxStage) && (!saved.ResultCommitted || flag2) && (saved.State != RunState.Complete || saved.ResultCommitted) && (saved.ResultCommitted || saved.RankGrants.Length == 0))
+			if (((object)floor == null || floor.Committed || saved.Stage == saved.Floors.Length) && Cn110SpecialDungeonTransitions.ActorRange(saved.ActorAttempt, saved.Attempt, saved.Owner.Character, saved.ActorStart, saved.ActorNext, num) && saved.LifeGeneration == (saved.Dead ? 1 : 0) && (!saved.Dead || (saved.StageLoadedAt.HasValue && saved.Stage != saved.Floors.Length)) && (saved.End != EndReason.Cleared || saved.Floors.Length == rules.MaxStage) && (!saved.ResultCommitted || flag2) && (saved.State != RunState.Complete || saved.ResultCommitted) && (saved.ResultCommitted || saved.RankGrants.Length == 0))
 			{
 				run.Id = saved.Id;
 				run.Connection = saved.Connection;

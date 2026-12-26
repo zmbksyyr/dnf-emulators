@@ -10,7 +10,7 @@ public static class PvfClientUnlimitedBuff
 {
 	public sealed record Rule(bool QuickSlotOnly);
 
-	private static readonly HashSet<string> Tags = new HashSet<string> { "[quick slot auto use item]", "[cooltime maintenance]", "[hide stat change]", "[hide booster info]" };
+	private static readonly HashSet<string> Tags = new HashSet<string> { "[booster selection is check same stackable item in inventory]", "[quick slot auto use item]", "[cooltime maintenance]", "[hide stat change]", "[hide booster info]" };
 
 	public static bool Handles(string tag)
 	{
@@ -27,9 +27,10 @@ public static class PvfClientUnlimitedBuff
 		JsonElement[] array2 = Values("[cooltime maintenance]");
 		JsonElement[] array3 = Values("[hide stat change]");
 		JsonElement[] array4 = Values("[hide booster info]");
+		JsonElement[]? duplicateCheck = Values("[booster selection is check same stackable item in inventory]");
 		int result = 0;
 		int result2 = 0;
-		if ((array != null && (array.Length != 2 || !Integer(array[0], out result) || !Integer(array[1], out result2) || (result != 0 && result2 != 1))) || (array2 != null && (array2.Length != 3 || !array2.All(Flag))) || (array3 != null && array3.Length != 0) || (array4 != null && (array4.Length != 1 || !Flag(array4[0]))))
+		if ((duplicateCheck != null && (duplicateCheck.Length != 1 || !Flag(duplicateCheck[0]))) || (array != null && (array.Length != 2 || !Integer(array[0], out result) || !Integer(array[1], out result2) || (result != 0 && result2 != 1))) || (array2 != null && (array2.Length != 3 || !array2.All(Flag))) || (array3 != null && array3.Length != 0) || (array4 != null && (array4.Length != 1 || !Flag(array4[0]))))
 		{
 			throw new InvalidDataException("Unverified unlimited item lifecycle metadata");
 		}

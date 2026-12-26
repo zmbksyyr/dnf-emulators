@@ -5,23 +5,23 @@ namespace DNF115CN.Game.Protocol;
 
 public sealed record ArbitratorRewardRates(decimal EquipmentPercent = 10m, decimal MaterialPercent = 100m)
 {
-	public WisdomMaterialRule[]? Materials { get; init; }
+	public WisdomMaterialRule[]? Materials { get; set; }
 
-	public int EnergyEquipmentCount { get; init; } = 1;
+	public int EnergyEquipmentCount { get; set; } = 1;
 
-	public decimal SafetyTwoPercent { get; init; } = 100m;
+	public decimal SafetyTwoPercent { get; set; } = 100m;
 
-	public decimal SafetyThreePercent { get; init; }
+	public decimal SafetyThreePercent { get; set; }
 
-	public decimal SafetyFourPercent { get; init; }
+	public decimal SafetyFourPercent { get; set; }
 
-	public byte EnergyType { get; init; }
+	public byte EnergyType { get; set; }
 
-	public byte SafetyTwoType { get; init; }
+	public byte SafetyTwoType { get; set; }
 
-	public byte SafetyThreeType { get; init; }
+	public byte SafetyThreeType { get; set; }
 
-	public byte SafetyFourType { get; init; }
+	public byte SafetyFourType { get; set; }
 
 	public void Validate()
 	{

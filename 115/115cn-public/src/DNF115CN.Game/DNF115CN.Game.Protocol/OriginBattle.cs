@@ -37,7 +37,7 @@ public sealed class OriginBattle(string id, long attempt, GameConnectionState co
 
 	public DungeonCharacterLife? LifeSent { get; set; }
 
-	public bool FromMenu { get; init; }
+	public bool FromMenu { get; set; }
 
 	public byte[]? InfoSent { get; set; }
 

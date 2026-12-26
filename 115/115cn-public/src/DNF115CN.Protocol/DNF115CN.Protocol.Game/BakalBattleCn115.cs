@@ -10,11 +10,11 @@ public static class BakalBattleCn115
 {
 	public sealed record Monster(sbyte X, sbyte Y, int Actor, uint Code, byte Level, byte Rank, int SpawnX, int SpawnY)
 	{
-		public byte NativeFlag { get; init; }
+		public byte NativeFlag { get; set; }
 
-		public int NativeValue { get; init; } = 100;
+		public int NativeValue { get; set; } = 100;
 
-		public byte[] NativeTail { get; init; } = new byte[8];
+		public byte[] NativeTail { get; set; } = new byte[8];
 	}
 
 	public sealed record Movement(byte NativePrefix, int X, int Y, byte[] Placement)

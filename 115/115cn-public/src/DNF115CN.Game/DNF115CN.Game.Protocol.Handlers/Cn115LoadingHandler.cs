@@ -27,6 +27,8 @@ public sealed class Cn115LoadingHandler : IGameMessageHandler
 
 	public ushort OpCode => 37;
 
+	public Cn115RaidPreparation? Preparation { get; set; }
+
 	public Cn115LoadingHandler(ICharacterStore characters, Cn115BootstrapOptions options, IProtocolLog log, PvfTutorialCatalog? tutorial = null)
 	{
 		_characters = characters;
@@ -43,6 +45,10 @@ public sealed class Cn115LoadingHandler : IGameMessageHandler
 
 	public async Task HandleAsync(GameConnectionState connection, ReadOnlyMemory<byte> frame, CancellationToken ct)
 	{
+		if (Preparation != null && await Preparation.HandleDiregieLoadAsync(connection, 37, frame, ct))
+		{
+			return;
+		}
 		if (!_options.LoadingReplyEnabled || !connection.SceneEntrySent || connection.LoadingReplySent || connection.TutorialReturnSent || frame.Length != 29 || connection.Session.State != SessionState.CharacterSelected)
 		{
 			return;
@@ -79,6 +85,7 @@ public sealed class Cn115LoadingHandler : IGameMessageHandler
 			return;
 		}
 		connection.LoadingReplySent = true;
+		connection.AiCompanionHooksWarmed = true;
 		await connection.Sink.SendAsync(GamePacketCn115.Seal(1, 37, Cn115PacketCipher.Transform(keys, 37, _ack, encrypt: true)), "CN115 first-room loading ACK (configured trailer)", ct).ConfigureAwait(continueOnCapturedContext: false);
 		byte[] array = new byte[16];
 		Cn115PacketCipher.Transform(keys, 30, _result, encrypt: true).CopyTo(array, 0);

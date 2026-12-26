@@ -11,48 +11,32 @@ public static class Cn115CheckpointQuests
 
 	public static bool Verified(ushort quest, PvfQuestObjectives.Objective? objective)
 	{
-		PvfQuestObjectives.Checkpoints checkpoints = objective as PvfQuestObjectives.Checkpoints;
-		bool flag = (object)checkpoints != null && checkpoints.Difficulty == -1;
-		bool flag2;
-		if (flag)
+		if (objective is not PvfQuestObjectives.Checkpoints checkpoints
+			|| checkpoints.Difficulty != -1
+			|| checkpoints.Dungeon <= 0
+			|| checkpoints.Targets.Length == 0
+			|| checkpoints.Targets.Length > 9)
 		{
-			int dungeon = checkpoints.Dungeon;
-			if (quest != 23053)
-			{
-				if (quest != 23105 || dungeon != 100005232)
-				{
-					goto IL_00da;
-				}
-				flag2 = checkpoints.Targets.SequenceEqual(new PvfQuestObjectives.CheckpointTarget[2]
-				{
-					new PvfQuestObjectives.CheckpointTarget(109019626, 8, 2),
-					new PvfQuestObjectives.CheckpointTarget(109019630, -1, -1)
-				});
-			}
-			else
-			{
-				if (dungeon != 100005114)
-				{
-					goto IL_00da;
-				}
-				flag2 = checkpoints.Targets.SequenceEqual(new PvfQuestObjectives.CheckpointTarget[3]
-				{
-					new PvfQuestObjectives.CheckpointTarget(109019626, 7, 3),
-					new PvfQuestObjectives.CheckpointTarget(109019627, 7, 1),
-					new PvfQuestObjectives.CheckpointTarget(109019630, -1, -1)
-				});
-			}
-			goto IL_00dc;
+			return false;
 		}
-		goto IL_00de;
-		IL_00de:
-		return flag;
-		IL_00dc:
-		flag = flag2;
-		goto IL_00de;
-		IL_00da:
-		flag2 = false;
-		goto IL_00dc;
+		PvfQuestObjectives.CheckpointTarget last = checkpoints.Targets[^1];
+		if (last.Monster != 109019630 || last.X != -1 || last.Y != -1)
+		{
+			return false;
+		}
+		for (int i = 0; i < checkpoints.Targets.Length; i++)
+		{
+			PvfQuestObjectives.CheckpointTarget t = checkpoints.Targets[i];
+			if (t.Monster <= 0 || !CapturedActor((uint)t.Monster))
+			{
+				return false;
+			}
+			if (i < checkpoints.Targets.Length - 1 && (t.X < 0 || t.Y < 0))
+			{
+				return false;
+			}
+		}
+		return true;
 	}
 
 	public static uint ProgressMask(ushort quest, PvfQuestObjectives.Checkpoints points)
@@ -66,21 +50,17 @@ public static class Cn115CheckpointQuests
 
 	public static uint TargetFlag(int index)
 	{
-		return index switch
+		// Verified from CN115 client (sub_147ac2f70 / sub_147ad0fd0 / sub_147aedd20):
+		// uint32 trigger encodes up to 9 x 3-bit slots (bits 0..26), slot i at 1u << (i * 3).
+		if (index < 0 || index >= 9)
 		{
-			0 => 1u,
-			1 => 8u,
-			2 => 64u,
-			_ => throw new ArgumentOutOfRangeException("index"),
-		};
+			throw new ArgumentOutOfRangeException("index");
+		}
+		return 1u << (index * 3);
 	}
 
 	public static bool CapturedActor(uint code)
 	{
-		if (code - 109019626 <= 1 || code == 109019630)
-		{
-			return true;
-		}
-		return false;
+		return code >= 109019626u && code <= 109019630u;
 	}
 }

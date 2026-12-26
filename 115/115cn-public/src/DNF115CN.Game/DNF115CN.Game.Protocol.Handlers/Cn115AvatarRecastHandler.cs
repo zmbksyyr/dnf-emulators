@@ -47,24 +47,40 @@ public sealed class Cn115AvatarRecastHandler(ICharacterStore characters, Cn115Av
 		{
 			return;
 		}
+		LogicalSession.IdentityStamp stamp = connection.Session.ReadIdentity();
+		if (stamp.Account != character.AccountId || stamp.Character != character.Id || !connection.Session.Owns(stamp))
+		{
+			return;
+		}
 		byte[] array;
 		try
 		{
-			if (connection.SceneEntrySent || connection.QuestAdventure != null)
+			if ((connection.SceneEntrySent && !connection.TutorialReturnSent) || connection.QuestDungeonMenu || connection.QuestAdventure != null)
 			{
 				throw new InvalidDataException("Avatar recast requires town");
 			}
 			byte[] identity = Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, frame.Span.Slice(13), encrypt: false);
 			ushort value = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
-			array = service.Execute(character, $"avatar-recast:{instance}:{connection.ConnectionId}:{value}", identity).Response;
-			log.Write(ProtocolLogLevel.Info, "AVATAR-RECAST", "Current CN job/part targets and relative weights; nonofficial local clone chance 5%; 100% verified clone fallback when alternative pool is absent", connection.ConnectionId);
+			string operationKey = Cn110EquipmentUtilityWireReplayR360.AvatarRecast(valueOrDefault, valueOrDefault2, value, identity);
+			if (!connection.Session.Owns(stamp))
+			{
+				return;
+			}
+			array = service.Execute(character, operationKey, identity).Response;
+			log.Write(ProtocolLogLevel.Info, "AVATAR-RECAST", "Current CN job/part targets and relative weights; nonofficial local clone chance 5%", connection.ConnectionId);
 		}
 		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
 		{
 			log.Write(ProtocolLogLevel.Warn, "AVATAR-RECAST", "Not applied: " + ex.Message, connection.ConnectionId);
 			array = AvatarRecastCn115.Failure(23);
 		}
-		await connection.Sink.SendAsync(GamePacketCn115.Seal(1, OpCode, Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, array, encrypt: true)), "CN115 avatar recast result", ct);
-		await inventory.SendBagsAsync(connection, character, ct);
+		if (connection.Session.Owns(stamp))
+		{
+			await connection.Sink.SendAsync(GamePacketCn115.Seal(1, OpCode, Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, array, encrypt: true)), "CN115 avatar recast result", ct);
+			if (connection.Session.Owns(stamp))
+			{
+				await inventory.SendBagsAsync(connection, character, ct);
+			}
+		}
 	}
 }

@@ -49,7 +49,9 @@ public sealed class Cn115KnightShieldsHandler(ICharacterStore characters, Cn115K
 			try
 			{
 				byte[] body = Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, frame.Span.Slice(13), encrypt: false);
-				response = shields.Favorites(character, $"shield-fav:{instance}:{connection.ConnectionId}:{BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11))}", body).Response;
+				ushort sequenceR321 = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
+				string operationKey = Cn110NativeUtilityWireReplayR321.ShieldFavorites(valueOrDefault, valueOrDefault2, sequenceR321, body);
+				response = shields.Favorites(character, operationKey, body).Response;
 			}
 			catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
 			{

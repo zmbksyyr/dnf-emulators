@@ -5,9 +5,9 @@ namespace DNF115CN.Game.Protocol;
 
 public sealed record WisdomRewardRates(decimal EpicPercent, decimal MythicPercent)
 {
-	public WisdomMaterialRule[] Materials { get; init; } = Array.Empty<WisdomMaterialRule>();
+	public WisdomMaterialRule[] Materials { get; set; } = Array.Empty<WisdomMaterialRule>();
 
-	public decimal WishEpicPercent { get; init; } = 25m;
+	public decimal WishEpicPercent { get; set; } = 25m;
 
 	public void Validate()
 	{

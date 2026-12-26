@@ -46,7 +46,7 @@ public static class PvfLegionOperation
 			if (!(run.Content != rule.Name) && !(run.RulesHash != rule.RulesHash))
 			{
 				LegionRun.ApocalypseProgress apocalypse = run.Apocalypse;
-				if ((object)apocalypse != null && apocalypse.Choice <= 2 && apocalypse.Role == 1 && run.IsTerminalStage && run.Apocalypse.PhaseMarks[run.Phase] != 0)
+				if ((object)apocalypse != null && (apocalypse.Choice is <= 2 or 4) && run.HasValidApocalypseRoles() && run.IsTerminalStage && run.Apocalypse.PhaseMarks[run.Phase] != 0)
 				{
 					state = run.State;
 					if ((uint)(state - 5) <= 3u)
@@ -149,12 +149,13 @@ public static class PvfLegionOperation
 			if (!(run.Content != rule.Name) && !(run.RulesHash != rule.RulesHash))
 			{
 				LegionRun.VenusProgress venus = run.Venus;
-				if ((object)venus != null && venus.Choice <= 2 && rule.LateRules != null)
+				if ((object)venus != null && (venus.Choice is <= 2 or 4) && rule.LateRules != null)
 				{
 					string difficulty = venus.Choice switch
 					{
 						0 => "normal",
 						1 => "expert",
+						4 => "match",
 						_ => "master",
 					};
 					int[] coinPairs = rule.LateRules.VenusOperations.Values.Single((PvfLateLegionCatalog.Operation o) => o.Difficulty == difficulty).CoinPairs;
@@ -186,7 +187,7 @@ public static class PvfLegionOperation
 			if (!(run.Content != rule.Name) && !(run.RulesHash != rule.RulesHash))
 			{
 				LegionRun.ApocalypseProgress apocalypse = run.Apocalypse;
-				if ((object)apocalypse != null && apocalypse.Choice <= 2 && rule.LateRules != null)
+				if ((object)apocalypse != null && (apocalypse.Choice is <= 2 or 4) && rule.LateRules != null)
 				{
 					return rule.LateRules.ApocalypseCoinLimit(apocalypse.Choice, checked((sbyte)run.StageIndex));
 				}

@@ -17,6 +17,9 @@ public sealed class SqliteBuffSwapStore(SqliteConnectionFactory factory)
 		sqliteCommand.ExecuteNonQuery();
 	}
 
+    public static bool HasLearnedSkill(SkillPageRecord[]? pages, ushort skill) =>
+        pages is { Length: 2 } && pages.Any(page => page.Skills.Any(row => row.Id == skill && row.Level > 0));
+
 	public BuffSwapRecord? Read(long account, long character)
 	{
 		checked
@@ -87,7 +90,7 @@ public sealed class SqliteBuffSwapStore(SqliteConnectionFactory factory)
 		{
 			sqliteCommand.CommandText = "SELECT state FROM character_skill_state WHERE character_id=$c";
 			SkillPageRecord[] array2 = ((sqliteCommand.ExecuteScalar() is string json) ? JsonSerializer.Deserialize<SkillPageRecord[]>(json) : null);
-			if (array2 == null || array2.Length != 2 || !array2[0].Skills.Any((LearnedSkillRecord s) => s.Id == skill && s.Level > 0))
+			if (!HasLearnedSkill(array2, skill))
 			{
 				return null;
 			}
@@ -110,7 +113,7 @@ public sealed class SqliteBuffSwapStore(SqliteConnectionFactory factory)
 		}
 		sqliteCommand.Parameters.AddWithValue("$skill", skill);
 		sqliteCommand.Parameters.AddWithValue("$target", target);
-		sqliteCommand.CommandText = "INSERT INTO character_buff_swap VALUES($c,$skill) ON CONFLICT(character_id) DO UPDATE SET skill=excluded.skill";
+		sqliteCommand.CommandText = "INSERT INTO character_buff_swap(character_id,skill) VALUES($c,$skill) ON CONFLICT(character_id) DO UPDATE SET skill=excluded.skill";
 		sqliteCommand.ExecuteNonQuery();
 		if (target != 50)
 		{
@@ -118,13 +121,13 @@ public sealed class SqliteBuffSwapStore(SqliteConnectionFactory factory)
 			sqliteCommand.ExecuteNonQuery();
 			if ((object)source != null)
 			{
-				sqliteCommand.CommandText = "INSERT INTO character_buff_item VALUES($c,$target,$instance)";
+				sqliteCommand.CommandText = "INSERT INTO character_buff_item(character_id,target,instance_id) VALUES($c,$target,$instance)";
 				sqliteCommand.ExecuteNonQuery();
 			}
 		}
 		sqliteCommand.Parameters.AddWithValue("$hash", array);
 		sqliteCommand.Parameters.AddWithValue("$response", response);
-		sqliteCommand.CommandText = "INSERT INTO character_item_use VALUES($c,$key,$hash,$response)";
+		sqliteCommand.CommandText = "INSERT INTO character_item_use(character_id,operation_key,request_hash,response) VALUES($c,$key,$hash,$response)";
 		sqliteCommand.ExecuteNonQuery();
 		sqliteTransaction.Commit();
 		return new InventoryUseResult(Replayed: false, response.ToArray());

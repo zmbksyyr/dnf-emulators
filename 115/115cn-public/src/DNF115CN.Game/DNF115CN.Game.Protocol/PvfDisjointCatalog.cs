@@ -12,7 +12,9 @@ public sealed class PvfDisjointCatalog
 
 	public sealed record LevelGroup(int Lower, int Upper, double CubeDivisor, double[] CubeMultipliers, RewardRow[] Additional, RewardRow[] Souls)
 	{
-		public RewardRow[]? BanTradableSouls { get; init; }
+		public RewardRow[]? ExtraSouls { get; init; }
+
+		public RewardRow[]? BanTradableSouls { get; set; }
 	}
 
 	public sealed record FixedReward(uint Item, uint Count);
@@ -22,6 +24,8 @@ public sealed class PvfDisjointCatalog
 	public IReadOnlyList<LevelGroup> Groups { get; }
 
 	public IReadOnlyDictionary<uint, FixedReward[]> Independent { get; }
+
+	public IReadOnlyDictionary<uint, FixedReward[]> Fusion { get; }
 
 	public IReadOnlyDictionary<uint, FixedReward[]> Events { get; }
 
@@ -89,6 +93,7 @@ public sealed class PvfDisjointCatalog
 			throw new InvalidDataException("Incomplete disjoint groups");
 		}
 		Groups = list;
+		Fusion = Cn110DisjointExtensions.ReadFusion(tokens);
 		JsonElement[] tokens2 = tokens.EnumerateArray().ToArray();
 		Dictionary<uint, FixedReward[]> dictionary2 = new Dictionary<uint, FixedReward[]>();
 		Dictionary<uint, WeightedReward[]> dictionary3 = new Dictionary<uint, WeightedReward[]>();
@@ -175,7 +180,7 @@ public sealed class PvfDisjointCatalog
 		Registration = dictionary3;
 	}
 
-	private static int[] Numbers(IEnumerable<JsonElement> tokens)
+	internal static int[] Numbers(IEnumerable<JsonElement> tokens)
 	{
 		return tokens.Select((JsonElement t) =>
 		{
@@ -187,7 +192,7 @@ public sealed class PvfDisjointCatalog
 		}).ToArray();
 	}
 
-	private static IEnumerable<JsonElement[]> Blocks(JsonElement[] tokens, string opening)
+	internal static IEnumerable<JsonElement[]> Blocks(JsonElement[] tokens, string opening)
 	{
 		string closing = "[/" + opening.Substring(1);
 		for (int i = 0; i < tokens.Length; i++)
@@ -231,9 +236,13 @@ public sealed class PvfDisjointCatalog
 		{
 			throw new InvalidDataException("Invalid disjoint group bounds or cube constants");
 		}
-		return new LevelGroup((int)array[0], (int)array[1], array2[0], array2[1..], Rows(Values("[additional result]"), Values("[additional result const]"), array2.Length - 1), Rows(Values("[additional result expand]"), Values("[additional result expand const]"), array2.Length - 1))
+		bool extra = sections.ContainsKey("[additional result sub expand]");
+        if (extra != sections.ContainsKey("[additional result sub expand const]"))
+            throw new InvalidDataException("Incomplete additional disjoint pool");
+        return new LevelGroup((int)array[0], (int)array[1], array2[0], array2[1..], Rows(Values("[additional result]"), Values("[additional result const]"), array2.Length - 1), Rows(Values("[additional result expand]"), Values("[additional result expand const]"), array2.Length - 1))
 		{
-			BanTradableSouls = (sections.ContainsKey("[additional result expand by ban tradable option]") ? Rows(Values("[additional result expand by ban tradable option]"), Values("[additional result expand const]"), array2.Length - 1) : null)
+			ExtraSouls = extra ? Rows(Values("[additional result sub expand]"), Values("[additional result sub expand const]"), array2.Length - 1) : null,
+            BanTradableSouls = (sections.ContainsKey("[additional result expand by ban tradable option]") ? Rows(Values("[additional result expand by ban tradable option]"), Values("[additional result expand const]"), array2.Length - 1) : null)
 		};
 		double[] Values(string name)
 		{

@@ -57,7 +57,8 @@ public sealed class Cn115NpcFavorHandler(ICharacterStore characters, Cn115NpcFav
 			byte[] array = Cn115PacketCipher.Transform(keys, OpCode, frame.Span.Slice(13), encrypt: false);
 			NpcFavorCn115.Request request = NpcFavorCn115.Parse(array);
 			ushort value = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
-			InventoryUseResult inventoryUseResult = service.Execute(characterRecord, $"favor:{instance}:{connection.ConnectionId}:{value}", array);
+			string operationKey = Cn110GeneralDurableWireReplayR400.NpcFavor(valueOrDefault, valueOrDefault2, value, array);
+			InventoryUseResult inventoryUseResult = service.Execute(characterRecord, operationKey, array);
 			response = inventoryUseResult.Response;
 			log.Write(ProtocolLogLevel.Info, "NPC-FAVOR", $"NPC={request.Npc} operation={request.Operation} replay={inventoryUseResult.Replayed}; " + "PVF costs/thresholds; nonofficial local uniform point roll, CN-midnight quota reset, final-threshold dye unlock", connection.ConnectionId);
 		}

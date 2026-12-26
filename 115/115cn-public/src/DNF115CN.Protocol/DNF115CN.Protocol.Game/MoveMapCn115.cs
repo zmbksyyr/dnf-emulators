@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.IO;
 
 namespace DNF115CN.Protocol.Game;
@@ -12,6 +13,13 @@ public static class MoveMapCn115
 	public const int PlacementOffset = 100;
 
 	public const int PlacementLength = 18;
+
+	public static byte[] Failure(ushort error = 0)
+	{
+		byte[] body = new byte[8];
+		BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(1), error);
+		return body;
+	}
 
 	public static byte[] Placement(ReadOnlySpan<byte> request)
 	{

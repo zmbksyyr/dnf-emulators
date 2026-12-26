@@ -46,6 +46,7 @@ public sealed class Cn115WeiyangCraftRequests(Cn115WeiyangCraft economics, Sqlit
 			throw new InvalidDataException("Craft snapshot belongs to another character");
 		}
 		HashSet<ItemAddress> addresses = new HashSet<ItemAddress>();
+		uint? compoundMaterial = null;
 		byte materialSpace = 0;
 		int materialSlot;
 		bool flag2;
@@ -70,6 +71,7 @@ public sealed class Cn115WeiyangCraftRequests(Cn115WeiyangCraft economics, Sqlit
 			addresses.Add(new ItemAddress(47, (short)compound.FirstSlot));
 			addresses.Add(new ItemAddress(47, (short)compound.SecondSlot));
 			materialSlot = compound.MaterialSlot;
+			compoundMaterial = economics.RequestedCompoundMaterial(compound);
 			break;
 		}
 		case 1785:
@@ -126,7 +128,7 @@ public sealed class Cn115WeiyangCraftRequests(Cn115WeiyangCraft economics, Sqlit
 			bool flag = materialSlot == -1;
 			if (flag)
 			{
-				bool flag3 = ((op == 1785 || op == 1823) ? true : false);
+				bool flag3 = ((op == 1784 || op == 1785 || op == 1823) ? true : false);
 				flag = !flag3;
 			}
 			flag2 = flag;
@@ -135,13 +137,17 @@ public sealed class Cn115WeiyangCraftRequests(Cn115WeiyangCraft economics, Sqlit
 		{
 			throw new InvalidDataException("Invalid craft material slot");
 		}
-		InventoryItemRecord material = ((materialSlot == -1) ? null : (state.Items.SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(materialSpace, (short)materialSlot)) ?? throw new InvalidDataException("Selected craft material is absent from client inventory view")));
+		InventoryItemRecord material = materialSlot == -1 ? null :
+            state.Items.SingleOrDefault(i => i.Address == new ItemAddress(materialSpace, (short)materialSlot));
+        if (materialSlot != -1 && ((material == null && !compoundMaterial.HasValue) ||
+            (material != null && compoundMaterial.HasValue && material.Item != compoundMaterial.Value)))
+            throw new InvalidDataException("Selected material does not match current craft recipe");
 		if (materialSpace == 47 && (object)material != null)
 		{
 			addresses.Add(material.Address);
 		}
 		InventoryItemRecord[] array3 = (from i in state.Items
-			where addresses.Contains(i.Address) || (materialSpace == 0 && i.Address.Space == 0 && i.Item == material?.Item)
+			where addresses.Contains(i.Address) || (materialSpace == 0 && i.Address.Space == 0 && i.Item == (compoundMaterial ?? material?.Item))
 			select i with
 			{
 				State = i.State.ToArray(),
@@ -291,6 +297,68 @@ public sealed class Cn115WeiyangCraftRequests(Cn115WeiyangCraft economics, Sqlit
 		return "trade";
 	}
 
+	private static bool IsBoundRecord(PvfContentRecord? record, byte sealedFlag)
+	{
+		if (record == null)
+		{
+			return false;
+		}
+		JsonElement[] attach = PvfUpgradeTicket.Values(record, "[attach type]");
+		if (attach.Length != 1)
+		{
+			return false;
+		}
+		return attach[0].GetString() switch
+		{
+			"[trade]" or "[trade delete]" or "[account]" or "[account equipped not trade]" or "[equipped]" => true,
+			"[sealing]" => sealedFlag == 0,
+			_ => false,
+		};
+	}
+
+	private uint ResolveBoundCompass(uint compassItem, bool materialIsBound)
+	{
+		if (!materialIsBound || IsBoundRecord(inventory.Stackable(compassItem), 0))
+		{
+			return compassItem;
+		}
+		if (!catalog.Routes.TryGetValue(checked((int)compassItem), out (PvfWeiyangCatalog.Floor Floor, PvfWeiyangCatalog.Route Route) routeInfo))
+		{
+			throw new InvalidDataException("Compass route missing");
+		}
+		int? partyLimit = catalog.Dungeons[routeInfo.Route.Dungeon].PartyLimit;
+		uint? accountCompass = null;
+		uint? boundCompass = null;
+		foreach (PvfWeiyangCatalog.Route route in routeInfo.Floor.Routes)
+		{
+			PvfWeiyangCatalog.Dungeon dungeon = catalog.Dungeons[route.Dungeon];
+			if (dungeon.Type != "miang devil palace" || dungeon.PartyLimit != partyLimit)
+			{
+				continue;
+			}
+			PvfContentRecord? routeDef = inventory.Stackable((uint)route.Item);
+			if (routeDef == null)
+			{
+				continue;
+			}
+			JsonElement[] attach = PvfUpgradeTicket.Values(routeDef, "[attach type]");
+			if (attach.Length != 1)
+			{
+				continue;
+			}
+			string? kind = attach[0].GetString();
+			if (kind == "[account]" && !accountCompass.HasValue)
+			{
+				accountCompass = (uint)route.Item;
+			}
+			else if ((kind == "[trade]" || kind == "[trade delete]") && !boundCompass.HasValue)
+			{
+				boundCompass = (uint)route.Item;
+			}
+		}
+		return accountCompass ?? boundCompass ?? throw new InvalidDataException("Cannot fuse bound material into tradable compass without a bound compass equivalent");
+	}
+
 	private InventoryUseResult Fuse(CharacterRecord character, string key, WeiyangCraftCn115.CompassFusion request, InventoryCraftState snapshot)
 	{
 		int slot = request.Slot;
@@ -308,14 +376,29 @@ public sealed class Cn115WeiyangCraftRequests(Cn115WeiyangCraft economics, Sqlit
 		}
 		IReadOnlyList<InventoryItemRecord> items = snapshot.Items;
 		InventoryItemRecord inventoryItemRecord = items.SingleOrDefault((InventoryItemRecord r) => r.Address == new ItemAddress(48, (short)request.Slot));
+		if ((object)inventoryItemRecord == null || inventoryItemRecord.Item != request.Item || inventoryItemRecord.State.Length != 212 || inventoryItemRecord.State[109] != 0 || Cn110InventorySortLocks.Locked(inventoryItemRecord.State) || !catalog.Routes.TryGetValue(checked((int)inventoryItemRecord.Item), out (PvfWeiyangCatalog.Floor, PvfWeiyangCatalog.Route) value))
+		{
+			throw new InvalidDataException("Owned current fusion compass is absent or locked");
+		}
+		if (catalog.Dungeons[value.Item2.Dungeon].Type != "miang devil palace")
+		{
+			throw new InvalidDataException("Damaged or trial compasses cannot be fused");
+		}
 		if (request.UnverifiedTail == 47)
 		{
 			InventoryItemRecord inventoryItemRecord2 = items.SingleOrDefault((InventoryItemRecord r) => r.Address == new ItemAddress(47, (short)request.MaterialSlot));
-			if ((object)inventoryItemRecord == null || inventoryItemRecord.Item != request.Item || (object)inventoryItemRecord2 == null)
+			if ((object)inventoryItemRecord2 == null || inventoryItemRecord2.State.Length != 212 || inventoryItemRecord2.State[109] != 0 || Cn110InventorySortLocks.Locked(inventoryItemRecord2.State))
 			{
-				throw new InvalidDataException("Owned fusion compass/jade is absent");
+				throw new InvalidDataException("Owned fusion jade is absent or locked");
 			}
 			byte[] resolvedCore = draws.JadeCompass?.Invoke(inventoryItemRecord, inventoryItemRecord2) ?? throw new InvalidDataException("Unresolved Weiyang generation rule: fusion.jade-population");
+			bool materialIsBound = IsBoundRecord(inventory.Equipment(inventoryItemRecord2.Item), inventoryItemRecord2.State[13]);
+			uint targetCompass = ResolveBoundCompass(inventoryItemRecord.Item, materialIsBound);
+			if (targetCompass != inventoryItemRecord.Item)
+			{
+				resolvedCore = resolvedCore.ToArray();
+				BinaryPrimitives.WriteUInt32LittleEndian(resolvedCore.AsSpan(2), targetCompass);
+			}
 			return economics.JadeCompassFusionOnce(character, key, request, resolvedCore, snapshot) ?? throw new InvalidDataException("Jade fusion inventory changed before atomic commit");
 		}
 		if (request.UnverifiedTail != 0)
@@ -323,9 +406,9 @@ public sealed class Cn115WeiyangCraftRequests(Cn115WeiyangCraft economics, Sqlit
 			throw new InvalidDataException("Unsupported fusion material inventory");
 		}
 		InventoryItemRecord inventoryItemRecord3 = items.SingleOrDefault((InventoryItemRecord r) => r.Address == new ItemAddress(0, (short)request.MaterialSlot));
-		if ((object)inventoryItemRecord == null || inventoryItemRecord.Item != request.Item || (object)inventoryItemRecord3 == null || !fusion.MaterialItems.Contains(inventoryItemRecord3.Item) || !catalog.Routes.TryGetValue(checked((int)inventoryItemRecord.Item), out (PvfWeiyangCatalog.Floor, PvfWeiyangCatalog.Route) value))
+		if ((object)inventoryItemRecord3 == null || !fusion.MaterialItems.Contains(inventoryItemRecord3.Item))
 		{
-			throw new InvalidDataException("Owned current fusion compass/material is absent");
+			throw new InvalidDataException("Owned current fusion material is absent");
 		}
 		PvfWeiyangRewardCatalog.Floor floor = rewards.Floors[value.Item1.Number];
 		HashSet<byte> hashSet = (from c in floor.Compasses.Where((PvfWeiyangRewardCatalog.CompassGroup g) => g.RawWeight > 0).SelectMany((PvfWeiyangRewardCatalog.CompassGroup g) => g.Choices.Where((PvfWeiyangRewardCatalog.CompassChoice c) => c.RawWeight > 0))
@@ -334,6 +417,12 @@ public sealed class Cn115WeiyangCraftRequests(Cn115WeiyangCraft economics, Sqlit
 		byte[] options = draws.CompassOptions?.Invoke(inventoryItemRecord, inventoryItemRecord3, floor, fusion) ?? throw new InvalidDataException("Unresolved Weiyang generation rule: fusion.normal-slot-selection/outcome/additional-event");
 		byte[] array = Cn115WeiyangInstances.Compass(inventoryItemRecord, options, hashSet);
 		fusion.ValidateNormalOptionMutation(inventoryItemRecord.State.AsSpan(128, 8), array.AsSpan(128, 8));
+		bool matIsBound = IsBoundRecord(inventory.Stackable(inventoryItemRecord3.Item), 0);
+		uint resolvedCompass = ResolveBoundCompass(inventoryItemRecord.Item, matIsBound);
+		if (resolvedCompass != inventoryItemRecord.Item)
+		{
+			BinaryPrimitives.WriteUInt32LittleEndian(array.AsSpan(2), resolvedCompass);
+		}
 		return economics.CompassFusionOnce(character, key, request, fusion, array, snapshot) ?? throw new InvalidDataException("Fusion inventory changed before atomic commit");
 	}
 
@@ -345,9 +434,14 @@ public sealed class Cn115WeiyangCraftRequests(Cn115WeiyangCraft economics, Sqlit
 			throw new InvalidDataException("Invalid unsealed source slot");
 		}
 		InventoryItemRecord source = snapshot.Items.SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(47, (short)request.Slot));
-		if ((object)source == null || source.Item != request.Item || source.State.Length != 212 || source.State[13] != 0 || BinaryPrimitives.ReadUInt32LittleEndian(source.State.AsSpan(2)) != source.Item)
+		if ((object)source == null || source.Item != request.Item || source.State.Length != 212 || source.State[13] != 0 || BinaryPrimitives.ReadUInt32LittleEndian(source.State.AsSpan(2)) != source.Item || Cn110InventorySortLocks.Locked(source.State) || source.State[109] != 0)
 		{
-			throw new InvalidDataException("Owned unsealed source is absent");
+			throw new InvalidDataException("Owned unsealed source is absent or locked");
+		}
+		JsonElement[] sourceAttach = PvfUpgradeTicket.Values(inventory.Equipment(source.Item) ?? throw new InvalidDataException("Missing odd metadata"), "[attach type]");
+		if (sourceAttach.Length != 1 || sourceAttach[0].GetString() != "[sealing]")
+		{
+			throw new InvalidDataException("Untradeable odd cannot be sealed");
 		}
 		bool flag = source.Address.Slot < 100;
 		WeiyangOddCn115.Option[] options = (from o in WeiyangOddCn115.Read(source.State, flag)
@@ -366,6 +460,7 @@ public sealed class Cn115WeiyangCraftRequests(Cn115WeiyangCraft economics, Sqlit
 			throw new InvalidDataException("Sealing output is not an equivalent PVF sealed candidate");
 		}
 		byte[] array2 = source.State.ToArray();
+		BinaryPrimitives.WriteInt16LittleEndian(array2, source.Address.Slot);
 		BinaryPrimitives.WriteUInt32LittleEndian(array2.AsSpan(2), selected);
 		array2[13] = 1;
 		Cn115WeiyangCraft.SealingPlan plan = economics.PrepareSealing(character, request, pvfWeiyangSealingCatalog, array2, snapshot);

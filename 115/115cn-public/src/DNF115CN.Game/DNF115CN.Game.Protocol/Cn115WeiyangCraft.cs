@@ -11,25 +11,31 @@ namespace DNF115CN.Game.Protocol;
 
 public sealed class Cn115WeiyangCraft(PvfContentStore content, PvfWeiyangCompoundCostCatalog costs, Cn115Inventory inventory, SqliteInventoryStore store)
 {
-	public sealed record FusionPlan(long Account, long Character, byte[] Identity, InventoryItemRecord Source, EquipmentMaterialConsumption Material, uint ExpectedGold, byte[] Replacement, byte[] Response)
+	public Cn115Storage? Vault { get; init; }
+    public ushort InitialVaultCapacity { get; init; } = 24;
+
+    public sealed record FusionPlan(long Account, long Character, byte[] Identity, InventoryItemRecord Source, EquipmentMaterialConsumption Material, uint ExpectedGold, byte[] Replacement, byte[] Response)
 	{
-		public IReadOnlyList<InventoryCraftRevision> Revisions { get; init; } = Array.Empty<InventoryCraftRevision>();
+		public IReadOnlyList<InventoryCraftRevision> Revisions { get; set; } = Array.Empty<InventoryCraftRevision>();
 	}
 
 	public sealed record Plan(long Account, long Character, byte[] Identity, InventoryItemRecord First, InventoryItemRecord Second, EquipmentMaterialConsumption[] Materials, uint ExpectedGold, uint GoldCost, CashShopDelivery Output, byte[] Response)
 	{
-		public IReadOnlyList<InventoryCraftRevision> Revisions { get; init; } = Array.Empty<InventoryCraftRevision>();
+		public IReadOnlyList<InventoryCraftRevision> Revisions { get; set; } = Array.Empty<InventoryCraftRevision>();
 
-		public EquipmentAccountGoldConsumption? AccountGold { get; init; }
+		public EquipmentMaterialConsumption[] VaultMaterials { get; init; } = [];
+        public EquipmentAccountGoldConsumption? AccountGold { get; set; }
 	}
 
 	public sealed record SealingPlan(long Account, long Character, byte[] Identity, InventoryItemRecord Source, EquipmentMaterialConsumption[] Materials, uint ExpectedGold, byte[] Replacement, byte[] Response, InventoryCraftRevision Revision);
 
-	public sealed record CompassCompoundPlan(long Account, long Character, byte[] Identity, InventoryItemRecord[] Sources, uint ExpectedGold, uint GoldCost, CashShopDelivery Output, byte[] Response, InventoryCraftRevision[] Revisions);
+	public sealed record CompassCompoundPlan(long Account, long Character, byte[] Identity, InventoryItemRecord[] Sources, uint ExpectedGold, uint GoldCost, CashShopDelivery Output, byte[] Response, InventoryCraftRevision[] Revisions)
+    {
+        public EquipmentAccountGoldConsumption? AccountGold { get; init; }
+    }
 
 	public FusionPlan PrepareCompassFusion(CharacterRecord character, WeiyangCraftCn115.CompassFusion request, PvfWeiyangFusionCatalog rules, byte[] resolvedCore, InventoryCraftState? snapshot = null)
 	{
-		PvfContentRecord pvfContentRecord2 = default;
 		byte[] identity = WeiyangCraftCn115.BuildCompassFusion(request);
 		bool flag = request.UnverifiedTail != 0;
 		if (!flag)
@@ -57,15 +63,18 @@ public sealed class Cn115WeiyangCraft(PvfContentStore content, PvfWeiyangCompoun
 		IReadOnlyList<InventoryItemRecord> items = inventoryCraftState.Items;
 		InventoryItemRecord inventoryItemRecord = items.SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(48, (short)request.Slot));
 		InventoryItemRecord inventoryItemRecord2;
+		PvfContentRecord pvfContentRecord2 = default;
 		int num;
-		if ((object)inventoryItemRecord != null && inventoryItemRecord.Item == request.Item && inventoryItemRecord.State.Length == 212 && BinaryPrimitives.ReadUInt32LittleEndian(inventoryItemRecord.State.AsSpan(2)) == inventoryItemRecord.Item)
+		if ((object)inventoryItemRecord != null && inventoryItemRecord.Item == request.Item && inventoryItemRecord.State.Length == 212 && BinaryPrimitives.ReadUInt32LittleEndian(inventoryItemRecord.State.AsSpan(2)) == inventoryItemRecord.Item && inventoryItemRecord.State[109] == 0 && !Cn110InventorySortLocks.Locked(inventoryItemRecord.State))
 		{
 			PvfContentRecord pvfContentRecord = content.FindStackable(inventoryItemRecord.Item);
 			if ((object)pvfContentRecord != null && !(PvfStackableInventoryRules.Read(pvfContentRecord).Type != "[compass]"))
 			{
-				if (resolvedCore.Length != 212 || BinaryPrimitives.ReadUInt32LittleEndian(resolvedCore.AsSpan(2)) != inventoryItemRecord.Item)
+				uint resolvedItem = resolvedCore.Length == 212 ? BinaryPrimitives.ReadUInt32LittleEndian(resolvedCore.AsSpan(2)) : 0u;
+				PvfContentRecord? resolvedDef = resolvedItem == inventoryItemRecord.Item ? pvfContentRecord : content.FindStackable(resolvedItem);
+				if (resolvedCore.Length != 212 || resolvedDef == null || PvfStackableInventoryRules.Read(resolvedDef).Type != "[compass]")
 				{
-					throw new InvalidDataException("Fusion must preserve the complete same-item compass identity");
+					throw new InvalidDataException("Fusion must preserve a valid compass identity");
 				}
 				rules.ValidateNormalOptionMutation(inventoryItemRecord.State.AsSpan(128, 8), resolvedCore.AsSpan(128, 8));
 				inventoryItemRecord2 = items.SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(0, (short)request.MaterialSlot));
@@ -83,13 +92,14 @@ public sealed class Cn115WeiyangCraft(PvfContentStore content, PvfWeiyangCompoun
 				goto IL_0294;
 			}
 		}
-		throw new InvalidDataException("Fusion compass is absent, foreign or changed");
+		throw new InvalidDataException("Fusion compass is absent, locked, foreign or changed");
 		IL_0294:
 		flag3 = (byte)num != 0;
 		if (!flag3)
 		{
-			string type = PvfStackableInventoryRules.Read(pvfContentRecord2).Type;
-			flag = ((type == "[material]" || type == "[material expert job]") ? true : false);
+			PvfStackableInventoryRules.Rule rule = PvfStackableInventoryRules.Read(pvfContentRecord2);
+			string type = rule.Type;
+			flag = (type == "[material]" || type == "[material expert job]") && !Cn115ItemExpiration.IsExpired(inventoryItemRecord2.State, rule.ExpirationLocal, DateTimeOffset.UtcNow, inventory.ItemsNeverExpire);
 			flag3 = !flag;
 		}
 		if (flag3)
@@ -121,7 +131,9 @@ public sealed class Cn115WeiyangCraft(PvfContentStore content, PvfWeiyangCompoun
 		EquipmentSharedConsumption[] shared = Array.Empty<EquipmentSharedConsumption>();
 		byte[] response = plan.Response;
 		IReadOnlyList<InventoryCraftRevision> revisions = plan.Revisions;
-		return sqliteInventoryStore.EnhanceOnce(accountId, id, operationKey, identity, source, replacement, materials, expectedGold, 0u, shared, response, null, null, null, null, null, null, null, null, null, null, null, returnDestroyedFusion: false, null, null, null, revisions);
+		uint resolvedItem = BinaryPrimitives.ReadUInt32LittleEndian(replacement.AsSpan(2));
+		uint? replacementItem = resolvedItem != source.Item ? resolvedItem : null;
+		return sqliteInventoryStore.EnhanceOnce(accountId, id, operationKey, identity, source, replacement, materials, expectedGold, 0u, shared, response, replacementItem, null, null, null, null, null, null, null, null, null, null, returnDestroyedFusion: false, null, null, null, revisions);
 	}
 
 	public InventoryUseResult? CompassFusionOnce(CharacterRecord character, string operationKey, WeiyangCraftCn115.CompassFusion request, PvfWeiyangFusionCatalog rules, byte[] resolvedCore, InventoryCraftState? snapshot = null)
@@ -155,15 +167,17 @@ public sealed class Cn115WeiyangCraft(PvfContentStore content, PvfWeiyangCompoun
 			}
 			InventoryItemRecord inventoryItemRecord = snapshot.Items.SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(48, (short)request.Slot));
 			InventoryItemRecord inventoryItemRecord2 = snapshot.Items.SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(47, (short)request.MaterialSlot));
-			if ((object)inventoryItemRecord != null && inventoryItemRecord.Item == request.Item && (object)inventoryItemRecord2 != null && inventoryItemRecord.State.Length == 212 && inventoryItemRecord2.State.Length == 212 && resolvedCore.Length == 212 && BinaryPrimitives.ReadUInt32LittleEndian(inventoryItemRecord.State.AsSpan(2)) == inventoryItemRecord.Item && BinaryPrimitives.ReadUInt32LittleEndian(inventoryItemRecord2.State.AsSpan(2)) == inventoryItemRecord2.Item)
+			if ((object)inventoryItemRecord != null && inventoryItemRecord.Item == request.Item && (object)inventoryItemRecord2 != null && inventoryItemRecord.State.Length == 212 && inventoryItemRecord2.State.Length == 212 && resolvedCore.Length == 212 && BinaryPrimitives.ReadUInt32LittleEndian(inventoryItemRecord.State.AsSpan(2)) == inventoryItemRecord.Item && BinaryPrimitives.ReadUInt32LittleEndian(inventoryItemRecord2.State.AsSpan(2)) == inventoryItemRecord2.Item && inventoryItemRecord.State[109] == 0 && !Cn110InventorySortLocks.Locked(inventoryItemRecord.State) && inventoryItemRecord2.State[109] == 0 && !Cn110InventorySortLocks.Locked(inventoryItemRecord2.State))
 			{
 				PvfContentRecord pvfContentRecord = content.FindStackable(inventoryItemRecord.Item);
-				if ((object)pvfContentRecord != null && !(PvfStackableInventoryRules.Read(pvfContentRecord).Type != "[compass]"))
+				uint resolvedItem = BinaryPrimitives.ReadUInt32LittleEndian(resolvedCore.AsSpan(2));
+				PvfContentRecord? resolvedDef = resolvedItem == inventoryItemRecord.Item ? pvfContentRecord : content.FindStackable(resolvedItem);
+				if ((object)pvfContentRecord != null && !(PvfStackableInventoryRules.Read(pvfContentRecord).Type != "[compass]") && resolvedDef != null && PvfStackableInventoryRules.Read(resolvedDef).Type == "[compass]")
 				{
 					PvfWeiyangOddCatalog.Mount[] array = inventory.OddMounts(inventoryItemRecord2.Item);
 					if (array != null && array.Length > 0 && !array.Contains(PvfWeiyangOddCatalog.Mount.Real, null))
 					{
-						if (!((ReadOnlySpan<byte>)inventoryItemRecord.State.AsSpan(0, 137)).SequenceEqual((ReadOnlySpan<byte>)resolvedCore.AsSpan(0, 137)) || !((ReadOnlySpan<byte>)inventoryItemRecord.State.AsSpan(140)).SequenceEqual((ReadOnlySpan<byte>)resolvedCore.AsSpan(140)) || resolvedCore[137] < inventoryItemRecord.State[137] || BinaryPrimitives.ReadUInt16LittleEndian(resolvedCore.AsSpan(138)) <= BinaryPrimitives.ReadUInt16LittleEndian(inventoryItemRecord.State.AsSpan(138)))
+						if (!((ReadOnlySpan<byte>)inventoryItemRecord.State.AsSpan(0, 2)).SequenceEqual((ReadOnlySpan<byte>)resolvedCore.AsSpan(0, 2)) || !((ReadOnlySpan<byte>)inventoryItemRecord.State.AsSpan(6, 131)).SequenceEqual((ReadOnlySpan<byte>)resolvedCore.AsSpan(6, 131)) || !((ReadOnlySpan<byte>)inventoryItemRecord.State.AsSpan(140)).SequenceEqual((ReadOnlySpan<byte>)resolvedCore.AsSpan(140)) || resolvedCore[137] < inventoryItemRecord.State[137] || BinaryPrimitives.ReadUInt16LittleEndian(resolvedCore.AsSpan(138)) <= BinaryPrimitives.ReadUInt16LittleEndian(inventoryItemRecord.State.AsSpan(138)))
 						{
 							throw new InvalidDataException("Jade fusion may only increase population and accumulated power");
 						}
@@ -183,7 +197,8 @@ public sealed class Cn115WeiyangCraft(PvfContentStore content, PvfWeiyangCompoun
 							new InventoryCraftRevision(inventoryItemRecord.Instance, snapshot.Revisions[inventoryItemRecord.Instance]),
 							new InventoryCraftRevision(inventoryItemRecord2.Instance, snapshot.Revisions[inventoryItemRecord2.Instance])
 						});
-						return sqliteInventoryStore.EnhanceOnce(accountId, id, key, identity2, inventoryItemRecord, replacement, materials, gold, 0u, shared, response, null, null, null, replacements, null, null, null, null, null, null, null, returnDestroyedFusion: false, null, null, null, craftRevisions);
+						uint? replacementItem = resolvedItem != inventoryItemRecord.Item ? resolvedItem : null;
+						return sqliteInventoryStore.EnhanceOnce(accountId, id, key, identity2, inventoryItemRecord, replacement, materials, gold, 0u, shared, response, replacementItem, null, null, replacements, null, null, null, null, null, null, null, returnDestroyedFusion: false, null, null, null, craftRevisions);
 					}
 				}
 			}
@@ -210,9 +225,18 @@ public sealed class Cn115WeiyangCraft(PvfContentStore content, PvfWeiyangCompoun
 		return (Real: array.Length == 1 && array[0] == PvfWeiyangOddCatalog.Mount.Real, Rarity: item3);
 	}
 
-	public Plan PrepareCompound(CharacterRecord character, WeiyangCraftCn115.Compound request, CashShopDelivery resolved, InventoryCraftState? snapshot = null)
+	internal uint RequestedCompoundMaterial(WeiyangCraftCn115.Compound request)
+    {
+        var first = Describe(request.FirstItem);
+        var second = Describe(request.SecondItem);
+        var required = costs.Quote(first.Real, first.Rarity, second.Rarity, (PvfWeiyangCompoundCostCatalog.CostMode)request.CostMode)
+            .Where(row => row.Item != 0 && row.Count > 0).ToArray();
+        if (required.Length != 1) throw new InvalidDataException("Invalid compound material recipe");
+        return required[0].Item;
+    }
+
+    public Plan PrepareCompound(CharacterRecord character, WeiyangCraftCn115.Compound request, CashShopDelivery resolved, InventoryCraftState? snapshot = null)
 	{
-		PvfContentRecord pvfContentRecord = default;
 		byte[] identity = WeiyangCraftCn115.BuildCompound(request);
 		InventoryCraftState inventoryCraftState = snapshot ?? store.ReadCraftState(character.AccountId, character.Id);
 		if (inventoryCraftState.Account != character.AccountId || inventoryCraftState.Character != character.Id)
@@ -239,98 +263,23 @@ public sealed class Cn115WeiyangCraft(PvfContentStore content, PvfWeiyangCompoun
 		}
 		PvfWeiyangCompoundCostCatalog.Cost[] source = costs.Quote(tuple.Item1, tuple.Item2, tuple2.Item2, (PvfWeiyangCompoundCostCatalog.CostMode)request.CostMode);
 		PvfWeiyangCompoundCostCatalog.Cost[] array = source.Where((PvfWeiyangCompoundCostCatalog.Cost c) => c.Item != 0 && c.Count > 0).ToArray();
-		bool flag = array.Length != 1;
-		if (!flag)
-		{
-			int materialSlot = request.MaterialSlot;
-			bool flag2 = ((materialSlot < 0 || materialSlot > 32767) ? true : false);
-			flag = flag2;
-		}
-		if (flag)
-		{
-			throw new InvalidDataException("Compound material plan is unsupported");
-		}
-		InventoryItemRecord material = stored.SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(0, (short)request.MaterialSlot));
-		int num;
-		if ((object)material != null && material.Item == array[0].Item && material.State.Length == 212 && BinaryPrimitives.ReadUInt32LittleEndian(material.State.AsSpan(2)) == material.Item && material.Sockets.Length == 0 && material.Auxiliary.Length == 0)
-		{
-			byte[] fusion = material.Fusion;
-			if (fusion == null || fusion.Length <= 0)
-			{
-				pvfContentRecord = content.FindStackable(material.Item);
-				num = (((object)pvfContentRecord == null) ? 1 : 0);
-				goto IL_0335;
-			}
-		}
-		num = 1;
-		goto IL_0335;
-		IL_0335:
-		flag = (byte)num != 0;
-		if (!flag)
-		{
-			string type = PvfStackableInventoryRules.Read(pvfContentRecord).Type;
-			bool flag2 = ((type == "[material]" || type == "[material expert job]") ? true : false);
-			flag = !flag2;
-		}
-		if (flag)
-		{
-			throw new InvalidDataException("Selected compound material is missing or invalid");
-		}
-		List<EquipmentMaterialConsumption> list = new List<EquipmentMaterialConsumption>();
-		uint num2 = checked((uint)array[0].Count);
-		foreach (InventoryItemRecord item in from i in stored.Where((InventoryItemRecord i) =>
-			{
-				if (i.Item == material.Item && i.Address.Space == 0 && i.State.Length == 212 && i.Address.Slot >= 2 && i.Sockets.Length == 0 && i.Auxiliary.Length == 0)
-				{
-					byte[] fusion2 = i.Fusion;
-					if (fusion2 == null || fusion2.Length <= 0)
-					{
-						return BinaryPrimitives.ReadUInt32LittleEndian(i.State.AsSpan(2)) == i.Item;
-					}
-				}
-				return false;
-			})
-			orderby (i.Instance != material.Instance) ? 1 : 0, i.Address.Slot
-			select i)
-		{
-			uint num3 = Math.Min(BinaryPrimitives.ReadUInt32LittleEndian(item.State.AsSpan(6)), num2);
-			if (num3 != 0)
-			{
-				list.Add(new EquipmentMaterialConsumption(item, num3));
-				num2 -= num3;
-			}
-			if (num2 == 0)
-			{
-				break;
-			}
-		}
-		if (num2 != 0)
-		{
-			throw new InvalidDataException("Insufficient compound material");
-		}
-		uint gold = inventoryCraftState.Gold;
-		uint num4 = checked((uint)source.Where((PvfWeiyangCompoundCostCatalog.Cost c) => c.Item == 0).Sum((Func<PvfWeiyangCompoundCostCatalog.Cost, long>)((PvfWeiyangCompoundCostCatalog.Cost c) => c.Count)));
-		EquipmentAccountGoldConsumption accountGold = null;
-		if (num4 > gold)
-		{
-			uint num5 = num4 - gold;
-			AccountVaultGoldBalance accountVault = inventoryCraftState.AccountVault;
-			if ((object)accountVault == null || accountVault.Capacity <= 0 || accountVault.Gold < num5)
-			{
-				throw new InvalidDataException("Insufficient carried and account-vault compound gold");
-			}
-			accountGold = new EquipmentAccountGoldConsumption(accountVault.Capacity, accountVault.Gold, num5);
-			num4 = gold;
-		}
-		CashShopDelivery cashShopDelivery = resolved with
+		if (array.Length != 1) throw new InvalidDataException("Compound material plan is unsupported");
+        var cost = array[0];
+        var materials = Cn110SpecialDungeonTransitions.CompoundMaterials(inventoryCraftState, Vault, content,
+            request.MaterialSlot, checked((uint)cost.Item), checked((uint)cost.Count), inventory.ItemsNeverExpire);
+        uint gold = inventoryCraftState.Gold;
+        uint price = checked((uint)source.Where(c => c.Item == 0).Sum(c => (long)c.Count));
+        var accountGold = Cn110SpecialDungeonTransitions.SplitGold(inventoryCraftState, price, out uint num4);
+        CashShopDelivery cashShopDelivery = resolved with
 		{
 			State = resolved.State.ToArray(),
 			Sockets = resolved.Sockets.ToArray(),
 			Auxiliary = resolved.Auxiliary.ToArray()
 		};
 		BinaryPrimitives.WriteInt16LittleEndian(cashShopDelivery.State, cashShopDelivery.Address.Slot);
-		return new Plan(character.AccountId, character.Id, identity, inventoryItemRecord, inventoryItemRecord2, list.ToArray(), gold, num4, cashShopDelivery, WeiyangCraftCn115.BuildResult(new WeiyangCraftCn115.Result(0, cashShopDelivery.Address.Slot)))
+		return new Plan(character.AccountId, character.Id, identity, inventoryItemRecord, inventoryItemRecord2, materials.Bag, gold, num4, cashShopDelivery, WeiyangCraftCn115.BuildResult(new WeiyangCraftCn115.Result(0, cashShopDelivery.Address.Slot)))
 		{
+			VaultMaterials = materials.Vault,
 			AccountGold = accountGold,
 			Revisions = new _003C_003Ez__ReadOnlyArray<InventoryCraftRevision>(new InventoryCraftRevision[2]
 			{
@@ -345,9 +294,9 @@ public sealed class Cn115WeiyangCraft(PvfContentStore content, PvfWeiyangCompoun
 				throw new InvalidDataException("Compound source must be in the unequipped odd bag");
 			}
 			InventoryItemRecord inventoryItemRecord3 = stored.SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(47, (short)slot)) ?? throw new InvalidDataException("Compound source is absent or foreign");
-			if (inventoryItemRecord3.Item != item || inventoryItemRecord3.State.Length != 212 || BinaryPrimitives.ReadUInt32LittleEndian(inventoryItemRecord3.State.AsSpan(2)) != item)
+			if (inventoryItemRecord3.Item != item || inventoryItemRecord3.State.Length != 212 || BinaryPrimitives.ReadUInt32LittleEndian(inventoryItemRecord3.State.AsSpan(2)) != item || inventoryItemRecord3.State[109] != 0 || Cn110InventorySortLocks.Locked(inventoryItemRecord3.State))
 			{
-				throw new InvalidDataException("Compound source identity changed");
+				throw new InvalidDataException("Compound source identity changed or locked");
 			}
 			return inventoryItemRecord3;
 		}
@@ -373,7 +322,7 @@ public sealed class Cn115WeiyangCraft(PvfContentStore content, PvfWeiyangCompoun
 		IReadOnlyList<EquipmentReplacement> replacements = new _003C_003Ez__ReadOnlySingleElementList<EquipmentReplacement>(new EquipmentReplacement(plan.Second, null));
 		IReadOnlyList<InventoryCraftRevision> revisions = plan.Revisions;
 		EquipmentAccountGoldConsumption accountGold = plan.AccountGold;
-		return sqliteInventoryStore.EnhanceOnce(accountId, id, operationKey, identity, first, null, materials, expectedGold, goldCost, shared, response, null, null, deliveries, replacements, null, null, null, null, null, null, accountGold, returnDestroyedFusion: false, null, null, null, revisions);
+		return sqliteInventoryStore.EnhanceOnce(accountId, id, operationKey, identity, first, null, materials, expectedGold, goldCost, shared, response, null, null, deliveries, replacements, null, null, null, null, null, null, accountGold, returnDestroyedFusion: false, null, null, null, revisions, vaultMaterials: plan.VaultMaterials, vaultInitialCapacity: InitialVaultCapacity);
 	}
 
 	public InventoryUseResult? CompoundOnce(CharacterRecord character, string operationKey, WeiyangCraftCn115.Compound request, CashShopDelivery resolved, InventoryCraftState? snapshot = null)
@@ -431,19 +380,22 @@ public sealed class Cn115WeiyangCraft(PvfContentStore content, PvfWeiyangCompoun
 			num = 1;
 		}
 		bool flag = (byte)num != 0;
+		DateTimeOffset now = DateTimeOffset.UtcNow;
+		PvfStackableInventoryRules.Rule? matRule = null;
 		if (!flag)
 		{
-			string type = PvfStackableInventoryRules.Read(pvfContentRecord).Type;
-			bool flag2 = ((type == "[material]" || type == "[material expert job]") ? true : false);
-			flag = !flag2;
+			matRule = PvfStackableInventoryRules.Read(pvfContentRecord);
+			string type = matRule.Type;
+			flag = (type != "[material]" && type != "[material expert job]") || Cn115ItemExpiration.IsExpired(selected.State, matRule.ExpirationLocal, now, inventory.ItemsNeverExpire);
 		}
 		if (flag)
 		{
-			throw new InvalidDataException("Selected authored material is absent or invalid");
+			throw new InvalidDataException("Selected authored material is absent, expired or invalid");
 		}
 		uint num2 = checked((uint)count);
 		List<EquipmentMaterialConsumption> list = new List<EquipmentMaterialConsumption>();
-		foreach (InventoryItemRecord item2 in from i in state.Items.Where(Valid)
+		foreach (InventoryItemRecord item2 in from i in state.Items
+			where Valid(i) && !Cn115ItemExpiration.IsExpired(i.State, matRule!.ExpirationLocal, now, inventory.ItemsNeverExpire)
 			orderby (i.Instance != selected.Instance) ? 1 : 0, i.Address.Slot
 			select i)
 		{
@@ -489,9 +441,14 @@ public sealed class Cn115WeiyangCraft(PvfContentStore content, PvfWeiyangCompoun
 			throw new InvalidDataException("Invalid owned sealing snapshot or source slot");
 		}
 		InventoryItemRecord inventoryItemRecord = inventoryCraftState.Items.SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(47, (short)request.Slot));
-		if ((object)inventoryItemRecord == null || inventoryItemRecord.Item != request.Item || inventoryItemRecord.State.Length != 212 || BinaryPrimitives.ReadUInt32LittleEndian(inventoryItemRecord.State.AsSpan(2)) != inventoryItemRecord.Item || inventoryItemRecord.State[13] != 0)
+		if ((object)inventoryItemRecord == null || inventoryItemRecord.Item != request.Item || inventoryItemRecord.State.Length != 212 || BinaryPrimitives.ReadUInt32LittleEndian(inventoryItemRecord.State.AsSpan(2)) != inventoryItemRecord.Item || inventoryItemRecord.State[13] != 0 || Cn110InventorySortLocks.Locked(inventoryItemRecord.State) || inventoryItemRecord.State[109] != 0)
 		{
-			throw new InvalidDataException("Unequipped unsealed source identity is invalid");
+			throw new InvalidDataException("Unequipped unsealed source identity is invalid or locked");
+		}
+		JsonElement[] sourceAttach = PvfUpgradeTicket.Values(content.FindEquipment(inventoryItemRecord.Item) ?? throw new InvalidDataException("Missing source odd metadata"), "[attach type]");
+		if (sourceAttach.Length != 1 || sourceAttach[0].GetString() != "[sealing]")
+		{
+			throw new InvalidDataException("Sealing source is not a PVF sealing item");
 		}
 		(bool, string) tuple = Describe(inventoryItemRecord.Item);
 		if (tuple.Item1 != inventoryItemRecord.Address.Slot < 100 || resolvedCore.Length != 212 || resolvedCore[13] != 1)
@@ -546,7 +503,7 @@ public sealed class Cn115WeiyangCraft(PvfContentStore content, PvfWeiyangCompoun
 				throw new InvalidDataException("Invalid compass compound slot");
 			}
 			InventoryItemRecord inventoryItemRecord = state.Items.SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(48, (short)input.Slot));
-			if ((object)inventoryItemRecord != null && inventoryItemRecord.Item == input.Item && inventoryItemRecord.State.Length == 212 && BinaryPrimitives.ReadUInt32LittleEndian(inventoryItemRecord.State.AsSpan(2)) == inventoryItemRecord.Item && catalog.Routes.ContainsKey(checked((int)inventoryItemRecord.Item)))
+			if ((object)inventoryItemRecord != null && inventoryItemRecord.Item == input.Item && inventoryItemRecord.State.Length == 212 && BinaryPrimitives.ReadUInt32LittleEndian(inventoryItemRecord.State.AsSpan(2)) == inventoryItemRecord.Item && inventoryItemRecord.State[109] == 0 && !Cn110InventorySortLocks.Locked(inventoryItemRecord.State) && catalog.Routes.ContainsKey(checked((int)inventoryItemRecord.Item)))
 			{
 				PvfContentRecord pvfContentRecord2 = content.FindStackable(inventoryItemRecord.Item);
 				if ((object)pvfContentRecord2 != null && !(PvfStackableInventoryRules.Read(pvfContentRecord2).Type != "[compass]"))
@@ -561,7 +518,8 @@ public sealed class Cn115WeiyangCraft(PvfContentStore content, PvfWeiyangCompoun
 			throw new InvalidDataException("Compass compound requires four distinct instances");
 		}
 		catalog.ValidateCompassCompoundOutput(array.Select((InventoryItemRecord i) => i.Item).ToArray(), resolved.Item);
-		if (resolvedGoldCost <= state.Gold && resolved.Instance == 0L && resolved.Address.Space == 48 && array.Any((InventoryItemRecord i) => i.Address == resolved.Address) && resolved.State.Length == 212 && BinaryPrimitives.ReadUInt32LittleEndian(resolved.State.AsSpan(2)) == resolved.Item && catalog.Routes.ContainsKey(checked((int)resolved.Item)))
+		var accountGold = Cn110SpecialDungeonTransitions.SplitGold(state, resolvedGoldCost, out uint carried);
+        if (resolved.Instance == 0L && resolved.Address.Space == 48 && array.Any((InventoryItemRecord i) => i.Address == resolved.Address) && resolved.State.Length == 212 && BinaryPrimitives.ReadUInt32LittleEndian(resolved.State.AsSpan(2)) == resolved.Item && catalog.Routes.ContainsKey(checked((int)resolved.Item)))
 		{
 			PvfContentRecord pvfContentRecord = content.FindStackable(resolved.Item);
 			if ((object)pvfContentRecord != null && !(PvfStackableInventoryRules.Read(pvfContentRecord).Type != "[compass]") && resolved.Sockets.Length == 0 && resolved.Auxiliary.Length == 0)
@@ -576,7 +534,7 @@ public sealed class Cn115WeiyangCraft(PvfContentStore content, PvfWeiyangCompoun
 						Auxiliary = Array.Empty<byte>()
 					};
 					BinaryPrimitives.WriteInt16LittleEndian(cashShopDelivery.State, cashShopDelivery.Address.Slot);
-					return new CompassCompoundPlan(character.AccountId, character.Id, WeiyangCraftCn115.BuildCompassCompound(request), array, state.Gold, resolvedGoldCost, cashShopDelivery, WeiyangCraftCn115.BuildResult(new WeiyangCraftCn115.Result(0, cashShopDelivery.Address.Slot)), array.Select((InventoryItemRecord i) => new InventoryCraftRevision(i.Instance, state.Revisions[i.Instance])).ToArray());
+					return new CompassCompoundPlan(character.AccountId, character.Id, WeiyangCraftCn115.BuildCompassCompound(request), array, state.Gold, carried, cashShopDelivery, WeiyangCraftCn115.BuildResult(new WeiyangCraftCn115.Result(0, cashShopDelivery.Address.Slot)), array.Select((InventoryItemRecord i) => new InventoryCraftRevision(i.Instance, state.Revisions[i.Instance])).ToArray()) { AccountGold = accountGold };
 				}
 			}
 		}
@@ -603,6 +561,6 @@ public sealed class Cn115WeiyangCraft(PvfContentStore content, PvfWeiyangCompoun
 			select new EquipmentReplacement(i, null)).ToArray();
 		IReadOnlyList<CashShopDelivery> deliveries = new _003C_003Ez__ReadOnlySingleElementList<CashShopDelivery>(plan.Output);
 		IReadOnlyList<InventoryCraftRevision> revisions = plan.Revisions;
-		return sqliteInventoryStore.EnhanceOnce(accountId, id, key, identity, target, null, materials, expectedGold, goldCost, shared, response, null, null, deliveries, replacements, null, null, null, null, null, null, null, returnDestroyedFusion: false, null, null, null, revisions);
+		return sqliteInventoryStore.EnhanceOnce(accountId, id, key, identity, target, null, materials, expectedGold, goldCost, shared, response, null, null, deliveries, replacements, null, null, null, null, null, null, plan.AccountGold, returnDestroyedFusion: false, null, null, null, revisions);
 	}
 }

@@ -5,29 +5,45 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using DNF115CN.Game.Diagnostics;
+using DNF115CN.Game.Protocol.Handlers;
+using DNF115CN.Game.Sessions;
 using DNF115CN.Persistence;
 using DNF115CN.Protocol.Game;
+using Microsoft.Data.Sqlite;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore content, Cn115BootstrapOptions options, PvfAvatarAbilityCatalog? avatarAbilities = null, Cn115Premiums? premiums = null, PvfContentStore? stackables = null, PvfFameCatalog? fameCatalog = null, TimeProvider? time = null)
+public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfContentStore content, Cn115BootstrapOptions options, PvfAvatarAbilityCatalog? avatarAbilities = null, Cn115Premiums? premiums = null, PvfContentStore? stackables = null, PvfFameCatalog? fameCatalog = null, TimeProvider? time = null, PvfEquipmentArmory? armoryCatalog = null, PvfEquipmentOptions? equipmentOptions = null)
 {
+
 	public sealed record GroundPickup(Cn115StackGrantPlanner.Plan Plan, short Slot);
 
 	private readonly ConcurrentDictionary<uint, PvfEquipmentRules.Rule> _rules = new ConcurrentDictionary<uint, PvfEquipmentRules.Rule>();
+
+	private readonly ConcurrentDictionary<uint, byte> _ruleMisses = new ConcurrentDictionary<uint, byte>();
 
 	private readonly ConcurrentDictionary<uint, bool> _clones = new ConcurrentDictionary<uint, bool>();
 
 	private readonly ConcurrentDictionary<uint, uint> _fame = new ConcurrentDictionary<uint, uint>();
 
+	internal SqliteInventoryStore Store => store;
+
 	public Cn115Skills? Skills { get; set; }
+
+	public Cn110TutorialRewards? TutorialRewards { get; set; }
+
+	public Cn110ExpertJobs? ExpertJobs { get; set; }
 
 	public Cn115ArtifactAvatars? ArtifactAvatars { get; set; }
 
 	public Cn115Disguises? Disguises { get; set; }
+
+	public Cn110AccountItems? AccountItems { get; set; }
 
 	public Cn115RosterUnlocks? RosterUnlocks { get; set; }
 
@@ -37,15 +53,47 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 
 	public Func<CharacterRecord, uint>? ExplorerLevel { get; set; }
 
+	public Func<CharacterRecord, long?>? AccountExperience { get; set; }
+
 	public PvfMagicSealCatalog? MagicSeals { get; set; }
 
-	public Cn115EquipmentArmory Armory { get; } = new Cn115EquipmentArmory(store, options);
+	public Cn115EquipmentArmory Armory { get; } = new Cn115EquipmentArmory(store, options, armoryCatalog);
 
 	public Cn115OptionCollection? OptionCollection { get; set; }
 
 	public PvfOptionSystemsCatalog? OptionSystems { get; set; }
 
 	public PvfSoleEquipmentCatalog? SoleEquipment { get; set; }
+
+	public PvfEquipmentPointCatalog? EquipmentPoints { get; set; }
+
+	public Cn115FameMaximumStore? FameMaximum { get; set; }
+
+	public Func<CharacterRecord, Cn110GuildCombatBonus>? GuildCombatBonus { get; set; }
+
+	public Func<CharacterRecord, Cn110GuildCombatBonus>? DungeonCombatBonus { get; set; }
+
+	public Func<CharacterRecord, GuildIdentityCn115.Entry?>? GuildEntityIdentity { get; set; }
+
+	public bool CanBuildAppearance
+	{
+		get
+		{
+			if (options.TownEntityStateHex.Length == 328)
+			{
+				return options.TownEntityTailHex.Length >= 522;
+			}
+			return false;
+		}
+	}
+
+	public Func<long, byte, byte, int>? GuildUpgradeBonusPercent { get; set; }
+
+	public Func<long, byte, int>? GuildForgingBonusPercent { get; set; }
+
+	public PvfSymbolFameCatalog? SymbolFame { get; set; }
+
+	public PvfSeasonFameCatalog? SeasonFame { get; set; }
 
 	public Cn115KnightShields? KnightShields { get; set; }
 
@@ -57,9 +105,15 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 
 	public Cn115OathSelection? OathSelection { get; set; }
 
+	public Cn115Season? SeasonLevel { get; set; }
+
+	public Cn115SkyExploration? SkyExploration { get; set; }
+
 	public Cn115BuffSwap? BuffSwap { get; set; }
 
 	public Cn115EmblemUpgrade? EmblemUpgrade { get; set; }
+
+	public Cn115SymbolEmblemResonance? SymbolEmblemResonance { get; set; }
 
 	public bool AccountCommonItemsEnabled { get; set; }
 
@@ -68,6 +122,22 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 	public PvfDevilContractCatalog? DevilContracts { get; set; }
 
 	public PvfWeiyangOddCatalog? WeiyangOdds { get; set; }
+
+	public PvfWeiyangFameCatalog? WeiyangFame { get; set; }
+
+	public PvfCharacterStats? CharacterStats { get; set; }
+
+	public bool CanBuildStats
+	{
+		get
+		{
+			if ((CharacterStats != null || PvfGameContent.Current != null) && options.TownCombatHex.Length == 174 && options.TownStatsStateHex.Length == 504)
+			{
+				return options.TownStatsFooterHex.Length == 38;
+			}
+			return false;
+		}
+	}
 
 	private static bool IsQuickSlot(ItemAddress address)
 	{
@@ -81,6 +151,45 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 			return false;
 		}
 		return false;
+	}
+
+	internal bool IsOrdinaryEquipmentMove(ItemMoveCn115.Request move)
+	{
+		bool flag = move.Bag == 0 && move.OtherBag == 3;
+		if ((!flag && (move.Bag != 3 || move.OtherBag != 0)) || move.AppearanceFlag != 0 || move.Count > 1)
+		{
+			return false;
+		}
+		short num = (flag ? move.Slot : move.OtherSlot);
+		short num2 = (flag ? move.OtherSlot : move.Slot);
+		bool flag2 = num >= 9 && num <= options.EquipmentBagLastSlot;
+		if (flag2)
+		{
+			bool flag3;
+			switch (num2)
+			{
+			case 12:
+			case 13:
+			case 14:
+			case 15:
+			case 16:
+			case 17:
+			case 18:
+			case 19:
+			case 20:
+			case 21:
+			case 22:
+			case 23:
+			case 25:
+				flag3 = true;
+				break;
+			default:
+				flag3 = false;
+				break;
+			}
+			flag2 = flag3;
+		}
+		return flag2;
 	}
 
 	public bool ChangesQuickCharm(ItemMoveCn115.Request move)
@@ -123,7 +232,9 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 		{
 			return Items(character);
 		}
-		return store.ListWithAccountCommonItems(character.AccountId, character.Id);
+		return (from i in store.ListWithAccountCommonItems(character.AccountId, character.Id)
+			where i.Address.Space != 254
+			select i).ToArray();
 	}
 
 	public bool EnsureAccountCommonItems(CharacterRecord character)
@@ -137,7 +248,7 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 				if (i.Address.Space == 0 && i.Address.Slot >= 3 && i.State.Length == 212 && i.Sockets.Length == 0 && i.Auxiliary.Length == 0 && i.AvatarSuffix == 0)
 				{
 					byte[] fusion = i.Fusion;
-					if (fusion == null || fusion.Length <= 0)
+					if (fusion == null || fusion.Length == 0)
 					{
 						PvfContentRecord pvfContentRecord = stackables.FindStackable(i.Item);
 						if ((object)pvfContentRecord != null && (pvfContentRecord.Sections.TryGetProperty("[stack in account common item inventory]", out var value) || pvfContentRecord.Sections.TryGetProperty("[stack in account inventory]", out value)))
@@ -153,7 +264,7 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 				}
 				return false;
 			}).ToArray()
-			group i by (byte)((!PvfStackableInventoryRules.Read(stackables.FindStackable(i.Item)).AccountInventory) ? 45 : 44))
+			group i by (byte)((!PvfStackableInventoryRules.Read(stackables.FindStackable(i.Item)).AccountInventory) ? 45u : 44u))
 		{
 			if (!store.ImportAccountCommonItems(character.AccountId, character.Id, item.ToArray(), item.Key))
 			{
@@ -168,6 +279,11 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 		return content.FindEquipment(item);
 	}
 
+	internal IReadOnlyDictionary<long, long> AppearanceLinks(CharacterRecord character)
+	{
+		return store.AppearanceLinks(character.AccountId, character.Id);
+	}
+
 	public PvfContentRecord? Stackable(uint item)
 	{
 		return stackables?.FindStackable(item);
@@ -175,56 +291,115 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 
 	public uint Fame(CharacterRecord character)
 	{
-		PvfEquipmentRules.Rule rule2 = default;
-		ulong num = 0uL;
+		return Fame(character, Items(character));
+	}
+
+	private uint Fame(CharacterRecord character, IReadOnlyList<InventoryItemRecord> items)
+	{
+		ulong num = Cn110EquipmentWave2.EmblemFame(store.StarEmblems(character.AccountId, character.Id), Stackable, fameCatalog, (time ?? TimeProvider.System).GetUtcNow(), ItemsNeverExpire);
+		byte[] array = store.EmblemResonanceSymbolsR1724(character.AccountId, character.Id);
+		if (array != null)
+		{
+			if (SymbolFame != null)
+			{
+				num += SymbolFame.Fame(array);
+			}
+			else if (SymbolEmblemResonance != null && array.Length == SymbolEmblemResonanceCn115.SymbolsSize)
+			{
+				num += SymbolEmblemResonance.Catalog.TotalFame(array);
+			}
+		}
+		if (SeasonFame != null)
+		{
+			num += SeasonFame.Fame(AccountExperience?.Invoke(character), character.Level);
+		}
+		num += OathReinforcementContributionR1790(character);
+		num += Cn110FameSetR1722.Calculate(EquipmentPoints, items);
 		ulong num2 = 0uL;
-		foreach (InventoryItemRecord item in Items(character).Where((InventoryItemRecord i) =>
+		PvfEquipmentRules.Rule rule = null;
+		foreach (InventoryItemRecord item in items.Where((InventoryItemRecord i) =>
 		{
 			bool flag3 = i.Address.Space == 3;
 			if (flag3)
 			{
 				short slot = i.Address.Slot;
-				bool flag4 = ((slot == 11 || slot == 33) ? true : false);
-				flag3 = !flag4;
+				flag3 = (slot != 11 && slot != 33) || 1 == 0;
 			}
-			return flag3 || (IsQuickSlot(i.Address) && Rule(i.Item)?.Type == "[charm]");
+			return flag3 || (i.Address == new ItemAddress(47, 200) && Rule(i.Item)?.Type == "[odd]" && OddMounts(i.Item).SequenceEqual(new PvfWeiyangOddCatalog.Mount[1] { PvfWeiyangOddCatalog.Mount.Real }, null) && CanPlaceOdd(character, i, i.Address)) || (IsQuickSlot(i.Address) && Rule(i.Item)?.Type == "[charm]");
 		}))
 		{
 			PvfContentRecord source = content.FindEquipment(item.Item);
-			if ((object)source == null)
+			if ((object)source == null || (!ItemsNeverExpire && Cn115ItemExpiration.IsExpired(item.State, null, (time ?? TimeProvider.System).GetUtcNow(), permanent: false)))
 			{
 				continue;
 			}
 			ulong num3 = _fame.GetOrAdd(item.Item, (uint _) => PvfFameCatalog.BaseValue(source, fameCatalog));
-			num3 += UpgradeFame(item, source);
-			PvfSoleEquipmentCatalog.Rule rule = SoleEquipment?.Find(item.Item);
-			if ((object)rule != null && item.State.Length == 212)
+			byte[] fusion = item.Fusion;
+			if (fusion != null && fusion.Length > 0)
 			{
-				num3 += rule.Fame[Math.Min(SoleEquipmentCn115.Quality(item.State), rule.Maximum)];
+				try
+				{
+					InventoryItemRecord inventoryItemRecord = FusionItemSnapshot.Restore(item.Fusion);
+					PvfContentRecord fusedSource = content.FindEquipment(inventoryItemRecord.Item);
+					if (fusedSource != null)
+					{
+						num3 += _fame.GetOrAdd(inventoryItemRecord.Item, (uint _) => PvfFameCatalog.BaseValue(fusedSource, fameCatalog));
+					}
+				}
+				catch (InvalidDataException)
+				{
+				}
+			}
+			num3 += fameCatalog?.EnchantmentValue(item, stackables) ?? 0;
+			num3 += UpgradeFame(item, source);
+			if (item.Address.Space == 3 && item.Sockets.Length == 30 && stackables != null)
+			{
+				for (int num4 = 2; num4 < 30; num4 += 6)
+				{
+					uint num5 = BinaryPrimitives.ReadUInt32LittleEndian(item.Sockets.AsSpan(num4, 4));
+					if (num5 != 0)
+					{
+						PvfContentRecord pvfContentRecord = stackables.FindStackable(num5);
+						if ((object)pvfContentRecord != null)
+						{
+							num3 += PvfFameCatalog.BaseValue(pvfContentRecord, fameCatalog);
+						}
+					}
+				}
+			}
+			if (item.Address == new ItemAddress(47, 200) && WeiyangFame != null)
+			{
+				num3 += WeiyangFame.OptionFame(source, item.State);
+			}
+			PvfSoleEquipmentCatalog.Rule rule2 = SoleEquipment?.Find(item.Item);
+			if ((object)rule2 != null && item.State.Length == 212)
+			{
+				byte b = Math.Min(SoleEquipmentCn115.Quality(item.State), rule2.Maximum);
+				num3 += ((fameCatalog != null && fameCatalog.TryPrecisionValue(item.Item, b, out var fame)) ? fame : rule2.Fame[b]);
 			}
 			PvfOptionSystemsCatalog optionSystems = OptionSystems;
 			bool flag = optionSystems != null;
-			bool flag2;
-			if (flag)
+			if (!flag)
 			{
-				rule2 = Rule(item.Item);
-				if ((object)rule2 != null)
-				{
-					int minimumLevel = rule2.MinimumLevel;
-					if (minimumLevel == 105 || minimumLevel == 110)
-					{
-						flag2 = true;
-						goto IL_0132;
-					}
-				}
-				flag2 = false;
-				goto IL_0132;
+				goto IL_042d;
 			}
-			goto IL_0136;
-			IL_0136:
+			rule = Rule(item.Item);
+			bool flag2;
+			if ((object)rule != null)
+			{
+				int minimumLevel = rule.MinimumLevel;
+				if (minimumLevel == 105 || minimumLevel == 110)
+				{
+					flag2 = true;
+					goto IL_04d7;
+				}
+			}
+			flag2 = false;
+			goto IL_04d7;
+			IL_042d:
 			if (flag && item.State.Length == 212)
 			{
-				num3 += optionSystems.Fame(rule2.MinimumLevel, EquipmentOptionStateCn115.Experience(item.State));
+				num3 += optionSystems.Fame(rule.MinimumLevel, EquipmentOptionStateCn115.Experience(item.State));
 			}
 			PvfEquipmentRules.Rule rule3 = Rule(item.Item);
 			if ((object)rule3 != null && rule3.Type == "[charm]")
@@ -240,16 +415,16 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 				num += num3;
 			}
 			continue;
-			IL_0132:
+			IL_04d7:
 			flag = flag2;
-			goto IL_0136;
+			goto IL_042d;
 		}
 		return (uint)Math.Min(num + num2, 4294967295uL);
 	}
 
 	private uint UpgradeFame(InventoryItemRecord item, PvfContentRecord source)
 	{
-		if (!options.UpgradeFame.Enabled || item.State.Length != 212)
+		if (!options.UpgradeFame.Enabled || item.State.Length != 212 || source.Sections.TryGetProperty("[fame value exclusion]", out var value))
 		{
 			return 0u;
 		}
@@ -265,7 +440,20 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 		byte reinforcement = state.Reinforcement;
 		byte amplifyType = state.AmplifyType;
 		uint val = PvfFameCatalog.UpgradeValue(upgradeFame, minimumLevel, type, reinforcement, amplifyType >= 1 && amplifyType <= 4);
-		uint val2 = ((!source.Sections.TryGetProperty("[fame value exclusion]", out var _) && PvfForgingCatalog.AllowsWeapon(source)) ? (fameCatalog?.ForgingValue(options.UpgradeFame, rule.MinimumLevel, rule.Type, EquipmentForgingCn115.Read(item.State)) ?? 0) : 0u);
+		uint val2 = ((!source.Sections.TryGetProperty("[fame value exclusion]", out value) && PvfForgingCatalog.AllowsWeapon(source)) ? (fameCatalog?.ForgingValue(options.UpgradeFame, rule.MinimumLevel, rule.Type, EquipmentForgingCn115.Read(item.State)) ?? 0) : 0u);
+		if (minimumLevel >= 115 && minimumLevel <= 119 && !source.Sections.TryGetProperty("[fame value exclusion]", out value))
+		{
+			val = PvfFameCatalog.NativeUpgradeValue115(minimumLevel, type, reinforcement, amplifyType >= 1 && amplifyType <= 4);
+			int step = ((type == "[weapon]" && PvfForgingCatalog.AllowsWeapon(source)) ? (fameCatalog?.ForgingEquivalent(minimumLevel, EquipmentForgingCn115.Read(item.State)) ?? 0) : 0);
+			val2 = PvfFameCatalog.NativeUpgradeValue115(minimumLevel, type, step, amplified: false);
+		}
+		if (minimumLevel < 115 && source.Sections.TryGetProperty("[rarity]", out value) && !source.Sections.TryGetProperty("[fame value exclusion]", out value))
+		{
+			uint rarity = PvfNpcShopCatalog.Scalar(source, "[rarity]");
+			val = PvfFameCatalog.LegacyUpgradeValue(minimumLevel, rarity, type, reinforcement, amplifyType >= 1 && amplifyType <= 4);
+			int step2 = ((type == "[weapon]" && PvfForgingCatalog.AllowsWeapon(source)) ? (fameCatalog?.ForgingEquivalent(minimumLevel, EquipmentForgingCn115.Read(item.State)) ?? 0) : 0);
+			val2 = PvfFameCatalog.LegacyUpgradeValue(minimumLevel, rarity, type, step2, amplified: false);
+		}
 		return Math.Max(val, val2);
 	}
 
@@ -273,7 +461,7 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 	{
 		return _clones.GetOrAdd(id, (uint item) =>
 		{
-			PvfContentRecord? pvfContentRecord = content.FindEquipment(item);
+			PvfContentRecord pvfContentRecord = content.FindEquipment(item);
 			JsonElement value;
 			return (object)pvfContentRecord != null && pvfContentRecord.Sections.TryGetProperty("[item category]", out value) && value.EnumerateArray().Any((JsonElement group) => group.EnumerateArray().Any((JsonElement v) => v.ValueKind == JsonValueKind.String && v.GetString() == "clear avatar"));
 		});
@@ -285,11 +473,19 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 		{
 			return value;
 		}
+		if (_ruleMisses.ContainsKey(id))
+		{
+			return null;
+		}
 		PvfContentRecord pvfContentRecord = content.FindEquipment(id);
 		PvfEquipmentRules.Rule rule = (((object)pvfContentRecord == null) ? null : PvfEquipmentRules.Read(pvfContentRecord));
 		if ((object)rule != null)
 		{
 			_rules.TryAdd(id, rule);
+		}
+		else
+		{
+			_ruleMisses.TryAdd(id, 0);
 		}
 		return rule;
 	}
@@ -311,8 +507,42 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 	public IReadOnlyList<InventoryItemRecord> Items(CharacterRecord character)
 	{
 		return (from i in store.List(character.AccountId, character.Id)
-			where !IsExpiredNameTag(i)
+			where i.Address.Space != 254 && !IsExpiredNameTag(i)
 			select i).ToArray();
+	}
+
+	internal Cn115StackGrantPlanner.Plan? PlanStackableReward(CharacterRecord character, uint item, uint count)
+	{
+		if (stackables == null || item == 0 || count == 0)
+		{
+			return null;
+		}
+		Cn115ShopInventory cn115ShopInventory = new Cn115ShopInventory(stackables, this, options);
+		if (cn115ShopInventory.Reject(item) != null)
+		{
+			return null;
+		}
+		PvfContentRecord pvfContentRecord = stackables.FindStackable(item);
+		if (pvfContentRecord == null)
+		{
+			return null;
+		}
+		PvfStackableInventoryRules.Rule rule = PvfStackableInventoryRules.Read(pvfContentRecord);
+		Cn115ShopInventory.SlotRange dest = Cn115ShopInventory.StackableDestination(AccountCommonItemsEnabled, options, item, rule);
+		if (SqliteAccountCommonItemStore.IsAccountSpace(dest.Space))
+		{
+			IReadOnlyList<InventoryItemRecord> readOnlyList = (from i in store.AccountCommonItems(character.AccountId)
+				where i.Address.Space == dest.Space
+				select i).ToArray();
+			if (!readOnlyList.Any((InventoryItemRecord i) => i.Item == item && (long)BinaryPrimitives.ReadUInt32LittleEndian(i.State.AsSpan(6)) + (long)count <= int.MaxValue) && readOnlyList.Count >= SqliteAccountCommonItemStore.MaximumSlot(dest.Space) + 1)
+			{
+				return null;
+			}
+		}
+		IReadOnlyList<InventoryItemRecord> stored = Items(character);
+		(uint, uint)[] rewards = new (uint, uint)[1] { (item, count) };
+		int? avatarLastSlot = AvatarLastSlot(character);
+		return cn115ShopInventory.Plan(stored, rewards, null, null, null, allowQuestItems: false, null, avatarLastSlot);
 	}
 
 	public IReadOnlyDictionary<uint, uint> SharedMaterials(CharacterRecord character)
@@ -332,7 +562,11 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 		{
 			if (item.State.Length == 212 && (object)Rule(item.Item) != null)
 			{
-				byte[] array = PvfEquipmentOptions.Default.FillMissing(item.Item, item.State);
+				byte[] array = (equipmentOptions ?? PvfEquipmentOptions.Default).FillMissing(item.Item, item.State);
+				if (Cn110InventorySortLocks.Worn(item.Address) && Cn110InventorySortLocks.Locked(array))
+				{
+					array = Cn110InventorySortLocks.Set(array, enabled: false);
+				}
 				if (!((ReadOnlySpan<byte>)array.AsSpan()).SequenceEqual((ReadOnlySpan<byte>)item.State))
 				{
 					list.Add(new InventoryStateUpdate(item.Instance, item.State, array));
@@ -403,8 +637,7 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 		foreach (InventoryItemRecord item in AccountCommonItemsEnabled ? MaterialItems(character) : Items(character))
 		{
 			byte space = item.Address.Space;
-			bool flag = ((space == 0 || space == 7 || (uint)(space - 44) <= 1u) ? true : false);
-			if (!flag || item.State.Length != 212 || (!ItemsNeverExpire && BinaryPrimitives.ReadUInt32LittleEndian(item.State.AsSpan(56)) != 0))
+			if ((space != 0 && space != 7 && (uint)(space - 44) > 1u) || item.State.Length != 212 || (!ItemsNeverExpire && BinaryPrimitives.ReadUInt32LittleEndian(item.State.AsSpan(56)) != 0))
 			{
 				continue;
 			}
@@ -413,7 +646,7 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 			{
 				continue;
 			}
-			PvfDevilContractCatalog? devilContracts = DevilContracts;
+			PvfDevilContractCatalog devilContracts = DevilContracts;
 			if (devilContracts != null && devilContracts.QuestHelpers.Contains(item.Item))
 			{
 				continue;
@@ -424,8 +657,12 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 				PvfStackableInventoryRules.Rule rule = PvfStackableInventoryRules.Read(pvfContentRecord);
 				if (!SqliteAccountCommonItemStore.IsAccountSpace(item.Address.Space) || Cn115MaterialInventory.CanConsume(item, rule))
 				{
-					DateTime? localExpiration = rule.ExpirationLocal ?? (rule.MonthlyDeletion ? new DateTime?(Cn115ItemExpiration.NextMonthlyDeletion((time ?? TimeProvider.System).GetUtcNow().ToOffset(TimeSpan.FromHours(8)).DateTime)) : ((DateTime?)null));
-					if (ItemsNeverExpire ? Cn115ItemExpiration.MarkPermanent(array, localExpiration.HasValue) : Cn115ItemExpiration.FillMissing(array, localExpiration))
+					DateTime? dateTime = rule.ExpirationLocal ?? (rule.MonthlyDeletion ? new DateTime?(Cn115ItemExpiration.NextMonthlyDeletion((time ?? TimeProvider.System).GetUtcNow().ToOffset(TimeSpan.FromHours(8)).DateTime)) : ((DateTime?)null));
+					if (!ItemsNeverExpire)
+					{
+						dateTime = Cn110WeeklyEquipmentExpiry.Deadline(pvfContentRecord, dateTime, (time ?? TimeProvider.System).GetUtcNow());
+					}
+					if (ItemsNeverExpire ? Cn115ItemExpiration.MarkPermanent(array, dateTime.HasValue) : Cn115ItemExpiration.FillMissing(array, dateTime))
 					{
 						(SqliteAccountCommonItemStore.IsAccountSpace(item.Address.Space) ? list2 : list).Add(new InventoryStateUpdate(item.Instance, item.State, array));
 					}
@@ -446,9 +683,9 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 		throw new InvalidOperationException("Common inventory changed during expiration repair; retry the snapshot");
 	}
 
-	public bool ApplyOrdinaryReward(CharacterRecord character, string key, uint experience, byte level, uint gold, InventoryGrant? item = null, AdventureCheckpoint? adventure = null, QuestMaterialPlan? materials = null)
+	public bool ApplyOrdinaryReward(CharacterRecord character, string key, uint experience, byte level, uint gold, InventoryGrant? item = null, AdventureCheckpoint? adventure = null, QuestMaterialPlan? materials = null, CharacterFatigueConsumption? fatigue = null)
 	{
-		return store.ApplyDungeonReward(character.AccountId, character.Id, key, character.Experience, experience, level, gold, item, materials?.Grant.NewItems, materials?.Grant.Updates, adventure, materials?.Inventory, materials?.Quests);
+		return store.ApplyDungeonReward(character.AccountId, character.Id, key, character.Experience, experience, level, gold, item, materials?.Grant.NewItems, materials?.Grant.Updates, adventure, materials?.Inventory, materials?.Quests, 0u, null, fatigue);
 	}
 
 	public InventoryGrant? PlanDroppedEquipment(CharacterRecord character, byte[] core)
@@ -479,9 +716,9 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 		return null;
 	}
 
-	public bool ApplyCardReward(CharacterRecord character, string key, uint gold, uint price, Cn115StackGrantPlanner.Plan plan, IReadOnlyList<InventoryItemRecord> expected, DevilContractUse? devilUse = null)
+	public bool ApplyCardReward(CharacterRecord character, string key, uint gold, uint price, Cn115StackGrantPlanner.Plan plan, IReadOnlyList<InventoryItemRecord> expected, DevilContractUse? devilUse = null, SpecialDungeonMail? mail = null)
 	{
-		return store.ApplyDungeonReward(character.AccountId, character.Id, key, character.Experience, 0u, character.Level, gold, null, plan.NewItems, plan.Updates, null, expected, null, price, devilUse);
+		return store.ApplyDungeonReward(character.AccountId, character.Id, key, character.Experience, 0u, character.Level, gold, null, plan.NewItems, plan.Updates, null, expected, null, price, devilUse, null, mail);
 	}
 
 	public byte[] NewGroundState(uint item, uint count, Random? random = null)
@@ -512,8 +749,9 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 		return array;
 	}
 
-	public GroundPickup? PlanGroundPickup(CharacterRecord character, byte[] core)
+	public GroundPickup? PlanGroundPickup(CharacterRecord character, byte[] core, MailAttachment? preserved = null)
 	{
+		Cn110GroundInstance.Require(core, preserved);
 		if (core.Length != 212)
 		{
 			return null;
@@ -521,7 +759,12 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 		uint num = BinaryPrimitives.ReadUInt32LittleEndian(core.AsSpan(2));
 		if ((object)Rule(num) != null)
 		{
-			Cn115StackGrantPlanner.Plan plan = new Cn115ShopInventory(stackables ?? content, this, options).Plan(Items(character), new _003C_003Ez__ReadOnlySingleElementList<(uint, uint)>((num, 1u)), null, new _003C_003Ez__ReadOnlySingleElementList<MailAttachment>(new MailAttachment(num, 1u, core, Array.Empty<byte>(), Array.Empty<byte>())));
+			Cn115ShopInventory cn115ShopInventory = new Cn115ShopInventory(stackables ?? content, this, options);
+			IReadOnlyList<InventoryItemRecord> stored = Items(character);
+			_003C_003Ez__ReadOnlySingleElementList<(uint, uint)> rewards = new _003C_003Ez__ReadOnlySingleElementList<(uint, uint)>((num, 1u));
+			_003C_003Ez__ReadOnlySingleElementList<MailAttachment> preserved2 = new _003C_003Ez__ReadOnlySingleElementList<MailAttachment>(preserved ?? new MailAttachment(num, 1u, core, Array.Empty<byte>(), Array.Empty<byte>()));
+			int? avatarLastSlot = AvatarLastSlot(character);
+			Cn115StackGrantPlanner.Plan plan = cn115ShopInventory.Plan(stored, rewards, null, preserved2, null, allowQuestItems: false, null, avatarLastSlot);
 			CashShopDelivery cashShopDelivery = plan?.NewItems.SingleOrDefault();
 			if ((object)cashShopDelivery != null)
 			{
@@ -536,7 +779,12 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 		}
 		if (PvfStackableInventoryRules.Read(pvfContentRecord).Type == "[compass]")
 		{
-			Cn115StackGrantPlanner.Plan plan2 = new Cn115ShopInventory(stackables, this, options).Plan(Items(character), new _003C_003Ez__ReadOnlySingleElementList<(uint, uint)>((num, 1u)), null, new _003C_003Ez__ReadOnlySingleElementList<MailAttachment>(new MailAttachment(num, 1u, core, Array.Empty<byte>(), Array.Empty<byte>())));
+			Cn115ShopInventory cn115ShopInventory2 = new Cn115ShopInventory(stackables, this, options);
+			IReadOnlyList<InventoryItemRecord> stored2 = Items(character);
+			_003C_003Ez__ReadOnlySingleElementList<(uint, uint)> rewards2 = new _003C_003Ez__ReadOnlySingleElementList<(uint, uint)>((num, 1u));
+			_003C_003Ez__ReadOnlySingleElementList<MailAttachment> preserved3 = new _003C_003Ez__ReadOnlySingleElementList<MailAttachment>(preserved ?? new MailAttachment(num, 1u, core, Array.Empty<byte>(), Array.Empty<byte>()));
+			int? avatarLastSlot = AvatarLastSlot(character);
+			Cn115StackGrantPlanner.Plan plan2 = cn115ShopInventory2.Plan(stored2, rewards2, null, preserved3, null, allowQuestItems: false, null, avatarLastSlot);
 			CashShopDelivery cashShopDelivery2 = plan2?.NewItems.SingleOrDefault();
 			if ((object)cashShopDelivery2 == null)
 			{
@@ -549,13 +797,12 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 		{
 			return null;
 		}
-		Cn115StackGrantPlanner.Plan plan3 = new Cn115ShopInventory(stackables, this, options).Plan(Items(character), new _003C_003Ez__ReadOnlySingleElementList<(uint, uint)>((num, num2)), null, new _003C_003Ez__ReadOnlySingleElementList<MailAttachment>(new MailAttachment(num, num2, core, Array.Empty<byte>(), Array.Empty<byte>())), null, allowQuestItems: true);
+		Cn115StackGrantPlanner.Plan plan3 = new Cn115ShopInventory(stackables, this, options).Plan(Items(character), new _003C_003Ez__ReadOnlySingleElementList<(uint, uint)>((num, num2)), null, new _003C_003Ez__ReadOnlySingleElementList<MailAttachment>(preserved ?? new MailAttachment(num, num2, core, Array.Empty<byte>(), Array.Empty<byte>())), null, allowQuestItems: true, null, AvatarLastSlot(character), quickSlotFallback: true);
 		if ((object)plan3 == null)
 		{
 			return null;
 		}
-		InventoryStackUpdate? inventoryStackUpdate = plan3.Updates.FirstOrDefault();
-		short? num3 = (((object)inventoryStackUpdate != null) ? new short?(inventoryStackUpdate.Before.Address.Slot) : plan3.NewItems.FirstOrDefault()?.Address.Slot);
+		short? num3 = GroundDestination(plan3, options.ShopConsumableFirstSlot, options.ShopConsumableLastSlot);
 		if (num3.HasValue)
 		{
 			return new GroundPickup(plan3, num3.Value);
@@ -570,20 +817,35 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 
 	public bool EnsureStartingEquipment(CharacterRecord character)
 	{
-		InventoryGrant[] array = new (short, uint)[6]
+		PvfGameContent current = PvfGameContent.Current;
+		checked
 		{
-			(12, 101030782u),
-			(14, 400080184u),
-			(15, 400180181u),
-			(16, 400130181u),
-			(17, 400280186u),
-			(18, 400230179u)
-		}.Where(((short Slot, uint Item) item) => CanWearAtStart(character, item.Item, item.Slot)).Select(((short Slot, uint Item) item) => new InventoryGrant(item.Item, new ItemAddress(3, item.Slot), NewItemState(item.Item, 999999995u))).ToArray();
-		if (array.Length == 0)
-		{
-			return true;
+			if (current != null)
+			{
+				InventoryGrant[] array = (from g in Cn110StartingEquipment.For(current).Read(character)
+					where CanWearAtStart(character, g.Item, g.Slot)
+					select new InventoryGrant(g.Item, new ItemAddress(3, g.Slot), NewItemState(g.Item, 999999995u))).ToArray();
+				if (array.Length != 0)
+				{
+					return store.GrantOnce(character.AccountId, character.Id, "pvf-starting-equipment-v1", array, 0, 9, (short)options.EquipmentBagLastSlot, missingStartingGear: true);
+				}
+				return true;
+			}
+			InventoryGrant[] array2 = new (short, uint)[6]
+			{
+				(12, 101030782u),
+				(14, 400080184u),
+				(15, 400180181u),
+				(16, 400130181u),
+				(17, 400280186u),
+				(18, 400230179u)
+			}.Where(((short Slot, uint Item) item) => CanWearAtStart(character, item.Item, item.Slot)).Select(((short Slot, uint Item) item) => new InventoryGrant(item.Item, new ItemAddress(3, item.Slot), NewItemState(item.Item, 999999995u))).ToArray();
+			if (array2.Length == 0)
+			{
+				return true;
+			}
+			return store.GrantOnce(character.AccountId, character.Id, "slayer-starting-equipment-v1", array2, 0, 9, (short)options.EquipmentBagLastSlot);
 		}
-		return store.GrantOnce(character.AccountId, character.Id, "slayer-starting-equipment-v1", array, 0, 9, checked((short)options.EquipmentBagLastSlot));
 	}
 
 	private bool CanWearAtStart(CharacterRecord character, uint item, short slot)
@@ -629,7 +891,7 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 
 	public byte[] NewItemState(uint id, uint quality)
 	{
-		return NewItemState(id, quality, (byte[] core) => PvfEquipmentOptions.Default.FillMissing(id, core));
+		return NewItemState(id, quality, (byte[] core) => (equipmentOptions ?? PvfEquipmentOptions.Default).FillMissing(id, core));
 	}
 
 	public byte[] NewItemState(uint id, uint quality, Func<byte[], byte[]> initializeOptions)
@@ -645,6 +907,16 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 			throw new InvalidDataException("Equipment creation changed its instance identity");
 		}
 		return array2;
+	}
+
+	internal bool PackageAvatarHasFixedOption(uint id)
+	{
+		PvfContentRecord pvfContentRecord = content.FindEquipment(id);
+		if (pvfContentRecord != null)
+		{
+			return PvfAvatarOptions.HasNoSelection(pvfContentRecord, avatarAbilities);
+		}
+		return false;
 	}
 
 	public byte[] NewAvatarState(uint id, byte? option = null)
@@ -689,7 +961,7 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 			return false;
 		}
 		TownEquipmentCn115.Shape shape = Shape(item.Item);
-		if (rule.Type == "[name tag]" && Cn115ItemExpiration.IsExpired(item.State, null, (time ?? TimeProvider.System).GetUtcNow(), ItemsNeverExpire))
+		if ((rule.Type == "[name tag]" || (address.Space == 3 && shape == TownEquipmentCn115.Shape.Avatar)) && !ItemsNeverExpire && Cn115ItemExpiration.IsExpired(item.State, null, (time ?? TimeProvider.System).GetUtcNow(), permanent: false))
 		{
 			return false;
 		}
@@ -722,7 +994,7 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 		{
 			if (shape == TownEquipmentCn115.Shape.Avatar && address.Slot >= 0)
 			{
-				return address.Slot <= options.AvatarBagLastSlot;
+				return address.Slot <= AvatarLastSlot(character);
 			}
 			return false;
 		}
@@ -736,8 +1008,7 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 			if (text != null)
 			{
 				string type = rule.Type;
-				bool flag = ((type == "[oath]" || type == "[primer]") ? true : false);
-				if (flag && (character.Level < 115 || !Cn115EquipmentSlots.PrimerFits(address.Slot, rule.Type, PvfNpcShopCatalog.Scalar(content.FindEquipment(item.Item), "[rarity]"))))
+				if ((type == "[oath]" || type == "[primer]") && (character.Level < 115 || !Cn115EquipmentSlots.PrimerFits(address.Slot, rule.Type, PvfNpcShopCatalog.Scalar(content.FindEquipment(item.Item), "[rarity]"))))
 				{
 					return false;
 				}
@@ -772,53 +1043,121 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 
 	public bool Move(CharacterRecord character, ItemMoveCn115.Request move, string? operationKey = null)
 	{
+		if (operationKey != null)
+		{
+			return MoveWithResponse(character, move, operationKey) != null;
+		}
+		return MoveExact(character, move, null);
+	}
+
+	public byte[]? MoveWithResponse(CharacterRecord character, ItemMoveCn115.Request move, string operationKey)
+	{
+		bool wornFirst = move.Bag == 3 && move.Item != 0 && move.OtherBag == 0 && move.OtherItem == 0;
+		bool flag = move.OtherBag == 3 && move.OtherItem != 0 && move.Bag == 0 && move.Item == 0;
+		short num = (wornFirst ? move.OtherSlot : move.Slot);
+		byte[] trailer = Convert.FromHexString(options.EquipmentMoveTrailerHex);
+		if ((wornFirst | flag) && move.AppearanceFlag == 0 && move.Count <= 1 && num >= 9 && num <= options.EquipmentBagLastSlot)
+		{
+			ItemAddress worn = new ItemAddress(3, wornFirst ? move.Slot : move.OtherSlot);
+			uint item = (wornFirst ? move.Item : move.OtherItem);
+			return store.UnequipToBag(character.AccountId, character.Id, worn, item, new ItemAddress(0, num), checked((short)options.EquipmentBagLastSlot), (InventoryItemRecord row, ItemAddress address) => CanPlace(character, row, address), operationKey, ItemMoveCn115.BuildRequest(move), (short slot) => ItemMoveCn115.BuildSuccess(wornFirst ? move with
+			{
+				OtherSlot = slot
+			} : move with
+			{
+				Slot = slot
+			}, trailer), ProjectSortLockAndSeal);
+		}
+		if (!MoveExact(character, move, operationKey))
+		{
+			return null;
+		}
+		return ItemMoveCn115.BuildSuccess(move, trailer);
+	}
+
+	private bool MoveExact(CharacterRecord character, ItemMoveCn115.Request move, string? operationKey)
+	{
+		ItemAddress left = new ItemAddress(move.Bag, move.Slot);
+		ItemAddress right = new ItemAddress(move.OtherBag, move.OtherSlot);
+		if (IsOrdinaryEquipmentMove(move) && (move.Item == 0 || Rule(move.Item) != null) && (move.OtherItem == 0 || Rule(move.OtherItem) != null))
+		{
+			return Swap();
+		}
 		if (operationKey != null && (object)store.FindUse(character.AccountId, character.Id, operationKey, ItemMoveCn115.BuildRequest(move)) != null)
 		{
 			return true;
 		}
 		IReadOnlyList<InventoryItemRecord> readOnlyList = Items(character);
-		ItemAddress left = new ItemAddress(move.Bag, move.Slot);
-		ItemAddress right = new ItemAddress(move.OtherBag, move.OtherSlot);
 		InventoryItemRecord inventoryItemRecord = readOnlyList.SingleOrDefault((InventoryItemRecord i) => i.Address == left);
 		InventoryItemRecord inventoryItemRecord2 = readOnlyList.SingleOrDefault((InventoryItemRecord i) => i.Address == right);
 		if (move.Count != 0)
 		{
-			bool num;
+			bool flag;
 			if ((object)inventoryItemRecord != null)
 			{
-				num = !WholeSource(inventoryItemRecord);
+				flag = !WholeSource(inventoryItemRecord);
 			}
 			else
 			{
 				if (move.Count != 1 || (object)inventoryItemRecord2 == null)
 				{
-					goto IL_0106;
+					goto IL_0369;
 				}
-				num = (object)Rule(inventoryItemRecord2.Item) == null;
+				flag = (object)Rule(inventoryItemRecord2.Item) == null;
 			}
-			if (num)
+			if (flag)
 			{
-				goto IL_0106;
+				goto IL_0369;
 			}
 		}
 		if (move.Bag == 1 && move.OtherBag == 3 && (object)inventoryItemRecord != null && (object)inventoryItemRecord2 != null && IsClone(inventoryItemRecord2.Item))
 		{
 			if (move.AppearanceFlag == 1 && move.Item == 0 && move.OtherItem == inventoryItemRecord.Item)
 			{
-				return store.SetAppearance(character.AccountId, character.Id, inventoryItemRecord2.Instance, inventoryItemRecord.Instance, clear: true, (InventoryItemRecord original, InventoryItemRecord look) => original.Address == right && look.Address == left && look.Item == move.OtherItem);
+				return store.SetAvatarAppearanceOnce(character.AccountId, character.Id, inventoryItemRecord2.Instance, inventoryItemRecord.Instance, clear: true, (InventoryItemRecord original, InventoryItemRecord look) => original.Address == right && look.Address == left && look.Item == move.OtherItem && IsClone(original.Item) && !IsClone(look.Item) && Rule(original.Item)?.Type == Rule(look.Item)?.Type, operationKey, ItemMoveCn115.BuildRequest(move), ItemMoveCn115.BuildSuccess(move, Convert.FromHexString(options.EquipmentMoveTrailerHex)));
 			}
 			if (move.AppearanceFlag == 0 && move.Item == inventoryItemRecord.Item && move.OtherItem == inventoryItemRecord2.Item && !IsClone(inventoryItemRecord.Item))
 			{
-				return store.SetAppearance(character.AccountId, character.Id, inventoryItemRecord2.Instance, inventoryItemRecord.Instance, clear: false, (InventoryItemRecord original, InventoryItemRecord look) => original.Address == right && look.Address == left && original.Item == move.OtherItem && look.Item == move.Item && CanPlace(character, look, right) && Rule(original.Item)?.Type == Rule(look.Item)?.Type);
+				return store.SetAvatarAppearanceOnce(character.AccountId, character.Id, inventoryItemRecord2.Instance, inventoryItemRecord.Instance, clear: false, (InventoryItemRecord original, InventoryItemRecord look) => original.Address == right && look.Address == left && original.Item == move.OtherItem && look.Item == move.Item && IsClone(original.Item) && !IsClone(look.Item) && CanPlace(character, look, right) && Rule(original.Item)?.Type == Rule(look.Item)?.Type, operationKey, ItemMoveCn115.BuildRequest(move), ItemMoveCn115.BuildSuccess(move, Convert.FromHexString(options.EquipmentMoveTrailerHex)));
 			}
 		}
 		if (move.AppearanceFlag != 0)
 		{
 			return false;
 		}
-		return Creatures?.TryHatchOnEquip(character, move, readOnlyList, operationKey) ?? store.Swap(character.AccountId, character.Id, new ItemAddress(move.Bag, move.Slot), move.Item, new ItemAddress(move.OtherBag, move.OtherSlot), move.OtherItem, (InventoryItemRecord item, ItemAddress address) => (move.Count == 0 || item.Address != left || WholeSource(item)) && CanPlaceMovedItem(character, item, address), operationKey, (operationKey == null) ? null : ItemMoveCn115.BuildRequest(move), (operationKey == null) ? null : ItemMoveCn115.BuildSuccess(move, Convert.FromHexString(options.EquipmentMoveTrailerHex)), InheritAvatarAppearance, UnsealWornOdd);
-		IL_0106:
+		return Creatures?.TryHatchOnEquip(character, move, readOnlyList, operationKey) ?? Swap();
+		IL_0369:
 		return false;
+		bool Swap()
+		{
+			return store.Swap(character.AccountId, character.Id, left, move.Item, right, move.OtherItem, (InventoryItemRecord item, ItemAddress address) => (move.Count == 0 || item.Address != left || WholeSource(item)) && CanPlaceMovedItem(character, item, address), operationKey, (operationKey == null) ? null : ItemMoveCn115.BuildRequest(move), (operationKey == null) ? null : ItemMoveCn115.BuildSuccess(move, Convert.FromHexString(options.EquipmentMoveTrailerHex)), InheritAvatarAppearance, ProjectSortLockAndSeal, move.Bag == 1 && move.OtherBag == 1, ValidateWornUniqueness);
+		}
+		bool ValidateWornUniqueness(IReadOnlyList<InventoryItemRecord> wornAfter)
+		{
+			HashSet<uint> hashSet = new HashSet<uint>();
+			HashSet<string> hashSet2 = new HashSet<string>(StringComparer.Ordinal);
+			foreach (InventoryItemRecord item in wornAfter)
+			{
+				PvfEquipmentRules.Rule rule = Rule(item.Item);
+				if (rule != null && rule.Type == "[amalgamation stone]")
+				{
+					if (!hashSet.Add(item.Item))
+					{
+						return false;
+					}
+					PvfContentRecord pvfContentRecord = Equipment(item.Item);
+					if (pvfContentRecord != null && pvfContentRecord.Sections.TryGetProperty("[amalgamation part]", out var value) && value.ValueKind == JsonValueKind.Array && value.GetArrayLength() >= 1 && value[0].ValueKind == JsonValueKind.Array && value[0].GetArrayLength() >= 1 && value[0][0].ValueKind == JsonValueKind.String)
+					{
+						string text = value[0][0].GetString();
+						if (!string.IsNullOrEmpty(text) && !hashSet2.Add(text))
+						{
+							return false;
+						}
+					}
+				}
+			}
+			return true;
+		}
 		bool WholeSource(InventoryItemRecord item)
 		{
 			if ((object)Rule(item.Item) == null)
@@ -842,7 +1181,7 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 		if (item.State.Length == 212 && item.Sockets.Length == 0 && item.Auxiliary.Length == 0)
 		{
 			byte[] fusion = item.Fusion;
-			if ((fusion == null || fusion.Length <= 0) && BinaryPrimitives.ReadUInt32LittleEndian(item.State.AsSpan(2)) == item.Item)
+			if ((fusion == null || fusion.Length == 0) && BinaryPrimitives.ReadUInt32LittleEndian(item.State.AsSpan(2)) == item.Item)
 			{
 				PvfContentRecord pvfContentRecord = Stackable(item.Item);
 				if ((object)pvfContentRecord != null)
@@ -875,12 +1214,29 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 
 	public byte[][] Worn(CharacterRecord character)
 	{
+		return Worn(character, Items(character));
+	}
+
+	public TownSlayerStatsCn115.OddItem[] WornOdds(CharacterRecord character)
+	{
+		return WornOdds(character, Items(character));
+	}
+
+	private TownSlayerStatsCn115.OddItem[] WornOdds(CharacterRecord character, IReadOnlyList<InventoryItemRecord> items)
+	{
+		return (from item in items
+			where item.Address.Space == 47 && item.Address.Slot >= 200 && item.Address.Slot <= 208 && item.State.Length == 212 && item.Item != 0 && item.Item != uint.MaxValue && Rule(item.Item)?.Type == "[odd]"
+			orderby item.Address.Slot
+			select new TownSlayerStatsCn115.OddItem(checked((byte)item.Address.Slot), item.Item, item.State.AsSpan(128, 16).ToArray())).ToArray();
+	}
+
+	private byte[][] Worn(CharacterRecord character, IReadOnlyList<InventoryItemRecord> items)
+	{
 		byte[] suffix = Convert.FromHexString(options.EquipmentStateSuffixHex);
 		if (suffix.Length != 151)
 		{
 			throw new InvalidDataException("Invalid configured equipment suffix");
 		}
-		IReadOnlyList<InventoryItemRecord> items = Items(character);
 		IReadOnlyDictionary<long, long> links = store.AppearanceLinks(character.AccountId, character.Id);
 		if (Creatures != null)
 		{
@@ -897,7 +1253,11 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 			EquipmentInstanceCn115.ProjectPrefix(item.State, array);
 			if (links.TryGetValue(item.Instance, out var linked))
 			{
-				BinaryPrimitives.WriteUInt32LittleEndian(array.AsSpan(24), items.Single((InventoryItemRecord i) => i.Instance == linked).Item);
+				InventoryItemRecord inventoryItemRecord = items.FirstOrDefault((InventoryItemRecord i) => i.Instance == linked);
+				if ((object)inventoryItemRecord != null)
+				{
+					BinaryPrimitives.WriteUInt32LittleEndian(array.AsSpan(24), inventoryItemRecord.Item);
+				}
 			}
 			TownEquipmentCn115.Shape shape = Shape(item.Item);
 			return TownEquipmentCn115.Build(new TownEquipmentCn115.Item[1]
@@ -909,7 +1269,11 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 
 	public TownSlayerEntityCn115.Equipment[] Appearance(CharacterRecord character)
 	{
-		IReadOnlyList<InventoryItemRecord> items = Items(character);
+		return Appearance(character, Items(character));
+	}
+
+	private TownSlayerEntityCn115.Equipment[] Appearance(CharacterRecord character, IReadOnlyList<InventoryItemRecord> items)
+	{
 		IReadOnlyDictionary<long, long> links = store.AppearanceLinks(character.AccountId, character.Id);
 		bool shield = character.Job == 12;
 		return items.Where((InventoryItemRecord i) =>
@@ -920,9 +1284,7 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 				bool flag2 = i.Address.Slot <= 13;
 				if (!flag2)
 				{
-					short slot = i.Address.Slot;
-					bool flag3 = (uint)(slot - 27) <= 4u;
-					flag2 = flag3;
+					flag2 = (uint)(i.Address.Slot - 27) <= 4u;
 				}
 				flag = flag2 || (shield && i.Address.Slot == 24);
 			}
@@ -932,7 +1294,11 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 			byte[] array = new byte[26];
 			if (links.TryGetValue(item.Instance, out var look))
 			{
-				BinaryPrimitives.WriteUInt32LittleEndian(array.AsSpan(13), items.Single((InventoryItemRecord i) => i.Instance == look).Item);
+				InventoryItemRecord inventoryItemRecord = items.FirstOrDefault((InventoryItemRecord i) => i.Instance == look);
+				if ((object)inventoryItemRecord != null && ValidCloneSource(item, inventoryItemRecord))
+				{
+					BinaryPrimitives.WriteUInt32LittleEndian(array.AsSpan(13), inventoryItemRecord.Item);
+				}
 			}
 			if (Shape(item.Item) != TownEquipmentCn115.Shape.Avatar)
 			{
@@ -950,8 +1316,25 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 
 	public byte[] EntityTail(CharacterRecord character)
 	{
-		byte[] tail = StarEmblemCn115.Apply(Convert.FromHexString(options.TownEntityTailHex), (from s in store.StarEmblems(character.AccountId, character.Id)
+		DateTimeOffset now = (time ?? TimeProvider.System).GetUtcNow();
+		byte[] tail = StarEmblemCn115.Apply(Convert.FromHexString(options.TownEntityTailHex), (from s in store.StarEmblems(character.AccountId, character.Id).Where((StarEmblemRecord s) =>
+			{
+				PvfContentRecord pvfContentRecord = Stackable(s.Item);
+				return (object)pvfContentRecord != null && !Cn115ItemExpiration.IsExpired(s.State, PvfStackableInventoryRules.Read(pvfContentRecord).ExpirationLocal, now, ItemsNeverExpire);
+			})
 			select new StarEmblemCn115.Entry(s.Group, s.Slot, s.Item)).ToArray());
+		if (SymbolEmblemResonance != null)
+		{
+			tail = StarEmblemCn115.ApplyEntityTail(tail, SymbolEmblemResonance.ReadSymbols(character));
+		}
+		else
+		{
+			byte[]? storedSymbols = store.EmblemResonanceSymbolsR1724(character.AccountId, character.Id);
+			if (storedSymbols != null && storedSymbols.Length == SymbolEmblemResonanceCn115.SymbolsSize)
+			{
+				tail = StarEmblemCn115.ApplyEntityTail(tail, storedSymbols);
+			}
+		}
 		tail = OdysseyIdentityCn115.Entity(tail, character.IsOdyssey);
 		if (BlackDiamond != null)
 		{
@@ -959,35 +1342,77 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 		}
 		tail = NameTagEntity(character, tail);
 		tail = Creatures?.WorldAppearance(character, tail) ?? tail;
-		return Disguises?.Project(character, tail) ?? tail;
+		GuildIdentityCn115.Entry entry = GuildEntityIdentity?.Invoke(character);
+		if ((object)entry != null && entry.GuildId != 0)
+		{
+			tail = GuildIdentityCn115.Apply(tail, entry.GuildId, entry.NameBytes, entry.Mark, entry.Rank, entry.Emblem);
+		}
+		tail = ExpertJobs?.ProjectTail(character, tail) ?? tail;
+		tail = AccountItems?.ProjectMood(character, tail) ?? tail;
+		tail = Disguises?.Project(character, tail) ?? tail;
+		if (SeasonLevel != null)
+		{
+			tail = SeasonLevelCn115.ApplyEntityTail(tail, SeasonLevel.CurrentLevel(character));
+		}
+		return tail;
+	}
+
+	public byte[] EntityTail(CharacterRecord character, byte serverNo)
+	{
+		return ApplyEntityTailServerNo(EntityTail(character), serverNo);
+	}
+
+	public static byte[] ApplyEntityTailServerNo(byte[] tail, byte serverNo)
+	{
+		int offset = checked(99 + CreatureWorldCn115.VariableOffset(tail));
+		byte normalized = Cn115NativeGuildService.NormalizeServerNo(serverNo);
+		if (tail[offset] == normalized)
+		{
+			return tail;
+		}
+		byte[] array = (byte[])tail.Clone();
+		array[offset] = normalized;
+		return array;
 	}
 
 	public byte[] EntityState(CharacterRecord character)
 	{
-		byte[] array = FameStateCn115.Entity(Convert.FromHexString(options.TownEntityStateHex), Fame(character));
-		array = RosterUnlocks?.ProjectEntity(character.AccountId, character.Id, array) ?? array;
+		return EntityState(character, Fame(character));
+	}
+
+	private byte[] EntityState(CharacterRecord character, uint fame)
+	{
+		byte[] array = FameStateCn115.Entity(Convert.FromHexString(options.TownEntityStateHex), fame);
+		array = RosterUnlocks?.ProjectEntity(character.AccountId, character.Id, array, character.Level) ?? array;
 		return ArtifactAvatars?.Project(character, array) ?? array;
 	}
 
 	public byte[] BuildAppearance(GameConnectionState connection, CharacterRecord character)
 	{
-		byte[] array = TownSlayerEntityCn115.Build(new TownSlayerEntityCn115.Body(connection.Cn115ServerNo, connection.Cn115ChannelNo, EntityState(character), checked((ushort)character.Id), character.NameBytes, new byte[5]
+		return BuildAppearance(connection, character, null, null);
+	}
+
+	private byte[] BuildAppearance(GameConnectionState connection, CharacterRecord character, IReadOnlyList<InventoryItemRecord>? items, uint? fame)
+	{
+		byte[] array = TownSlayerEntityCn115.Build(new TownSlayerEntityCn115.Body(connection.Cn115ServerNo, connection.Cn115ChannelNo, EntityState(character, fame ?? Fame(character)), checked((ushort)character.Id), character.NameBytes, new byte[5]
 		{
 			character.Job,
 			AwakeningCn115.PackGrowth(character.Growth, character.Awakening),
 			character.Level,
 			0,
 			0
-		}, Appearance(character), EntityTail(character)));
+		}, Appearance(character, items ?? Items(character)), EntityTail(character, connection.Cn115ServerNo)));
 		return Cn115PacketCipher.BuildOp2(connection.Cn115KeyMaterial, array, compressed: true);
 	}
 
 	public byte[][] BuildRefresh(GameConnectionState connection, CharacterRecord character)
 	{
+		IReadOnlyList<InventoryItemRecord> items = Items(character);
+		uint value = Fame(character, items);
 		byte[][] array = new byte[2][]
 		{
-			BuildAppearance(connection, character),
-			BuildStats(connection, character)
+			BuildAppearance(connection, character, items, value),
+			BuildStats(connection, character, items, value)
 		};
 		if (connection.QuestAdventure == null && !connection.QuestDungeonMenu && (!connection.SceneEntrySent || connection.TutorialReturnSent))
 		{
@@ -1006,15 +1431,38 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 
 	public byte[] BuildStats(GameConnectionState connection, CharacterRecord character)
 	{
-		byte[] cn115KeyMaterial = connection.Cn115KeyMaterial;
+		return BuildStats(connection, character, null, null);
+	}
+
+	public byte[] BuildInspectMode3(GameConnectionState connection, CharacterRecord character)
+	{
+		byte[]? cn115KeyMaterial = connection.Cn115KeyMaterial;
+		byte[] array = TownSlayerStatsCn115.BuildInspectMode3(BuildStatsBody(connection, character, null, null, out var _, out var _), Shape);
+		return Cn115PacketCipher.BuildOp2(cn115KeyMaterial, array, compressed: true);
+	}
+
+	private byte[] BuildStats(GameConnectionState connection, CharacterRecord character, IReadOnlyList<InventoryItemRecord>? items, uint? refreshFame)
+	{
+		byte[]? cn115KeyMaterial = connection.Cn115KeyMaterial;
+		byte[] array = TownSlayerStatsCn115.Build(BuildStatsBody(connection, character, items, refreshFame, out var explorerLevelSent, out var appliedGuildBonus), Shape);
+		if (connection.Session.SelectedCharacterId == character.Id)
+		{
+			connection.ExplorerLevelSent = explorerLevelSent;
+			connection.LastGuildCombatBonusSent = (character.Id, appliedGuildBonus);
+		}
+		return Cn115PacketCipher.BuildOp2(cn115KeyMaterial, array, compressed: true);
+	}
+
+	private TownSlayerStatsCn115.Body BuildStatsBody(GameConnectionState connection, CharacterRecord character, IReadOnlyList<InventoryItemRecord>? items, uint? refreshFame, out uint? explorerLevelSent, out Cn110GuildCombatBonus appliedGuildBonus)
+	{
 		byte[] array = Convert.FromHexString(options.TownStatsFooterHex);
-		uint? explorerLevelSent = ExplorerLevel?.Invoke(character);
+		explorerLevelSent = ExplorerLevel?.Invoke(character);
 		if (explorerLevelSent.HasValue)
 		{
 			uint valueOrDefault = explorerLevelSent.GetValueOrDefault();
 			array = ExplorerEffectCn115.Footer(array, valueOrDefault);
 		}
-		uint fame = Fame(character);
+		uint fame = refreshFame ?? Fame(character);
 		byte[] skills = Convert.FromHexString(options.TownSkillsHex);
 		if (skills.Length % 3 != 0)
 		{
@@ -1022,18 +1470,71 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 		}
 		byte[][] skills2 = (from i in Enumerable.Range(0, skills.Length / 3)
 			select skills.AsSpan(i * 3, 3).ToArray()).ToArray();
-		byte[] array2 = TownSlayerStatsCn115.Build(checked(new TownSlayerStatsCn115.Body(connection.Cn115ServerNo, connection.Cn115ChannelNo, EquipmentSlotLocksCn115.Stats(FameStateCn115.Stats(Convert.FromHexString(options.TownStatsStateHex), fame), character.EquipmentSlots), (ushort)character.Id, (ulong)character.Experience, PvfCharacterStats.Default.Build(character, Convert.FromHexString(options.TownCombatHex)), EquipmentSlotLocksCn115.ExtraEquipment(character.EquipmentSlots), Worn(character), NameTagStats(character), new byte[8], byte.MaxValue, Skills?.Stats(character) ?? new TownSlayerStatsCn115.SkillPage[2]
+		byte[] combat = BuildCombatVector(character, out appliedGuildBonus);
+		IReadOnlyList<InventoryItemRecord> items2 = items ?? Items(character);
+		byte[] statsState = EquipmentSlotLocksCn115.Stats(FameStateCn115.Stats(Convert.FromHexString(options.TownStatsStateHex), fame), character.EquipmentSlots);
+		OathSelection?.ApplyStatsState(character, statsState, items2);
+		return checked(new TownSlayerStatsCn115.Body(connection.Cn115ServerNo, connection.Cn115ChannelNo, statsState, (ushort)character.Id, (ulong)character.Experience, combat, EquipmentSlotLocksCn115.ExtraEquipment(character.EquipmentSlots), Worn(character, items2), NameTagStats(character), new byte[8], byte.MaxValue, Skills?.Stats(character) ?? new TownSlayerStatsCn115.SkillPage[2]
 		{
 			new TownSlayerStatsCn115.SkillPage(skills2, new byte[53]),
 			new TownSlayerStatsCn115.SkillPage(skills2, new byte[53])
-		}, Creatures?.WornLevel(character) ?? 0, Array.Empty<byte[]>(), array)), Shape);
-		connection.ExplorerLevelSent = explorerLevelSent;
-		return Cn115PacketCipher.BuildOp2(cn115KeyMaterial, array2, compressed: true);
+		}, Creatures?.WornLevel(character) ?? 0, Array.Empty<byte[]>(), array, WornOdds(character, items2)));
 	}
 
-	public async Task RefreshAsync(GameConnectionState connection, CharacterRecord character, CancellationToken ct)
+	public byte[] BuildCombatVector(CharacterRecord character, out Cn110GuildCombatBonus bonus)
 	{
+		Cn110GuildCombatBonus guild = GuildCombatBonus?.Invoke(character) ?? Cn110GuildCombatBonus.Zero;
+		Cn110GuildCombatBonus dungeon = DungeonCombatBonus?.Invoke(character) ?? Cn110GuildCombatBonus.Zero;
+		bonus = guild.Combine(dungeon);
+		return (CharacterStats ?? PvfCharacterStats.Default).Build(character, Convert.FromHexString(options.TownCombatHex), bonus);
+	}
+
+	public async Task SyncGuildCombatBonusIfChangedAsync(GameConnectionState connection, CharacterRecord character, CancellationToken ct)
+	{
+		if (GuildCombatBonus == null && DungeonCombatBonus == null)
+		{
+			return;
+		}
+		var identity = connection.Session.ReadIdentity();
+		if (identity.Account != character.AccountId || identity.Character != character.Id ||
+			!connection.Session.Owns(identity) || connection.StreamBroken || connection.Disconnected.IsCancellationRequested)
+		{
+			return;
+		}
+		byte[] cn115KeyMaterial = connection.Cn115KeyMaterial;
+		if (cn115KeyMaterial == null || cn115KeyMaterial.Length != 334)
+		{
+			return;
+		}
+		Cn110GuildCombatBonus other = (GuildCombatBonus?.Invoke(character) ?? Cn110GuildCombatBonus.Zero)
+			.Combine(DungeonCombatBonus?.Invoke(character) ?? Cn110GuildCombatBonus.Zero);
+		(long, Cn110GuildCombatBonus)? lastGuildCombatBonusSent = connection.LastGuildCombatBonusSent;
+		if (lastGuildCombatBonusSent.HasValue)
+		{
+			(long, Cn110GuildCombatBonus) valueOrDefault = lastGuildCombatBonusSent.GetValueOrDefault();
+			if (valueOrDefault.Item1 == character.Id && valueOrDefault.Item2.EqualsStats(other))
+			{
+				return;
+			}
+		}
+		connection.TrackCharacterProjection();
+		byte[] array = BuildStats(connection, character);
+		if (!connection.Session.Owns(identity) || connection.StreamBroken || connection.Disconnected.IsCancellationRequested)
+		{
+			return;
+		}
+		await connection.Sink.SendAsync(array, "CN115 guild combat buff stats sync", ct);
+		if (OathSelection != null && connection.Session.Owns(identity) && !connection.StreamBroken && !connection.Disconnected.IsCancellationRequested)
+		{
+			await OathSelection.SendAsync(connection, character, ct);
+		}
+	}
+
+	public async Task RefreshAsync(GameConnectionState connection, CharacterRecord character, CancellationToken ct, bool includeBuffSwap = true, bool includeOath = true)
+	{
+		connection.TrackCharacterProjection();
 		byte[][] frames = BuildRefresh(connection, character);
+		await SendAvatarSourcePositionsAsync(connection, character, ct);
 		await connection.Sink.SendAsync(frames[0], "CN115 saved equipment appearance", ct);
 		await connection.Sink.SendAsync(frames[1], "CN115 saved equipment stats", ct);
 		if (frames.Length == 3)
@@ -1044,31 +1545,61 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 		{
 			await Creatures.SendGrowthAsync(connection, character, ct);
 		}
-		if (OathSelection != null)
+		if (includeOath && OathSelection != null)
 		{
 			await OathSelection.SendAsync(connection, character, ct);
 		}
-		if (BuffSwap != null)
+		if (includeBuffSwap && BuffSwap != null)
 		{
 			await BuffSwap.SendAsync(connection, character, force: false, ct);
+		}
+		if (FameMaximum != null)
+		{
+			byte[] cn115KeyMaterial = connection.Cn115KeyMaterial;
+			if (cn115KeyMaterial != null && cn115KeyMaterial.Length == 334)
+			{
+				byte[] array = Cn115FameMaximumWire.BuildForCharacter(this, FameMaximum, character);
+				await connection.Sink.SendAsync(GamePacketCn115.Seal(0, 2257, Cn115PacketCipher.Transform(connection.Cn115KeyMaterial, 2257, array, encrypt: true)), "CN115 refreshed fame maximum", ct);
+			}
 		}
 	}
 
 	public byte[][] BuildBags(GameConnectionState connection, CharacterRecord character, IReadOnlyList<InventoryItemRecord>? owned = null, uint? gold = null)
 	{
-		IReadOnlyDictionary<uint, uint> shared = store.SharedMaterials(character.AccountId);
+		return BuildBags(connection, character, owned, gold, mainBagOnly: false);
+	}
+
+	private byte[][] BuildBags(GameConnectionState connection, CharacterRecord character, IReadOnlyList<InventoryItemRecord>? owned, uint? gold, bool mainBagOnly)
+	{
 		IReadOnlyList<InventoryItemRecord> readOnlyList = owned ?? Items(character);
+		QuestAdventureState questAdventure = connection.QuestAdventure;
+		if (questAdventure != null && questAdventure.Clear)
+		{
+			IReadOnlyDictionary<uint, uint> freeRetryCosts = questAdventure.FreeRetryCosts;
+			if (freeRetryCosts != null)
+			{
+				Cn110TunerBattle tunerBattle = questAdventure.TunerBattle;
+				if (tunerBattle != null)
+				{
+					List<Cn110TunerBattle.Participant> members = tunerBattle.Members;
+					if (members != null && members.Count == 1 && tunerBattle.Members[0].Current && tunerBattle.Members[0].Player.Id == character.Id)
+					{
+						readOnlyList = RetryBagView(readOnlyList, freeRetryCosts);
+					}
+				}
+			}
+		}
 		if (Creatures != null)
 		{
 			readOnlyList = Creatures.Project(character, readOnlyList);
 		}
-		if (AccountCommonItemsEnabled)
+		if (!mainBagOnly && AccountCommonItemsEnabled)
 		{
-			IReadOnlyList<InventoryItemRecord> readOnlyList2 = readOnlyList;
+			InventoryItemRecord[] filteredCharItems = readOnlyList.Where((InventoryItemRecord i) => !SqliteAccountCommonItemStore.IsAccountSpace(i.Address.Space)).ToArray();
 			IReadOnlyList<InventoryItemRecord> readOnlyList3 = store.AccountCommonItems(character.AccountId);
 			int num = 0;
-			InventoryItemRecord[] array = new InventoryItemRecord[readOnlyList2.Count + readOnlyList3.Count];
-			foreach (InventoryItemRecord item2 in readOnlyList2)
+			InventoryItemRecord[] array = new InventoryItemRecord[filteredCharItems.Length + readOnlyList3.Count];
+			foreach (InventoryItemRecord item2 in filteredCharItems)
 			{
 				array[num] = item2;
 				num++;
@@ -1081,20 +1612,45 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 			readOnlyList = new _003C_003Ez__ReadOnlyArray<InventoryItemRecord>(array);
 		}
 		List<byte[]> list = new List<byte[]>();
-		byte[] array2 = ((!AccountCommonItemsEnabled) ? new byte[6] { 0, 1, 7, 36, 47, 48 } : new byte[8] { 0, 1, 7, 36, 44, 45, 47, 48 });
+		byte[] array2;
+		if (mainBagOnly)
+		{
+			array2 = new byte[1];
+		}
+		else
+		{
+			array2 = (AccountCommonItemsEnabled ? new byte[8] { 0, 1, 7, 36, 44, 45, 47, 48 } : new byte[6] { 0, 1, 7, 36, 47, 48 });
+		}
 		foreach (byte space in array2)
 		{
-			InventoryListCn115.Item[] array3 = readOnlyList.Where((InventoryItemRecord i) => i.Address.Space == space).Select((InventoryItemRecord i) =>
+			HashSet<short> seenSlots = new HashSet<short>();
+			if (space == 0)
 			{
-				byte[] array10 = i.State.ToArray();
+				seenSlots.Add(0);
+			}
+			InventoryListCn115.Item[] array3 = readOnlyList.Where((InventoryItemRecord inventoryItemRecord) =>
+			{
+				if (inventoryItemRecord.Address.Space != space)
+				{
+					return false;
+				}
+				short sl = inventoryItemRecord.Address.Slot;
+				if (sl < 0 || (space == 44 && sl >= 64) || (space == 45 && sl >= 50))
+				{
+					return false;
+				}
+				return seenSlots.Add(sl);
+			}).Select((InventoryItemRecord inventoryItemRecord) =>
+			{
+				byte[] array10 = inventoryItemRecord.State.ToArray();
 				if (array10.Length != 212)
 				{
 					throw new InvalidDataException("Invalid stored inventory state");
 				}
-				BinaryPrimitives.WriteInt16LittleEndian(array10, i.Address.Slot);
-				return new InventoryListCn115.Item(array10, (space == 1) ? i.Sockets : Array.Empty<byte>(), (space == 1) ? i.Auxiliary : Array.Empty<byte>())
+				BinaryPrimitives.WriteInt16LittleEndian(array10, inventoryItemRecord.Address.Slot);
+				return new InventoryListCn115.Item(array10, (space == 1) ? inventoryItemRecord.Sockets : Array.Empty<byte>(), (space == 1) ? inventoryItemRecord.Auxiliary : Array.Empty<byte>())
 				{
-					AvatarSuffix = ((space == 1) ? i.AvatarSuffix : 0u)
+					AvatarSuffix = ((space == 1) ? inventoryItemRecord.AvatarSuffix : 0u)
 				};
 			}).ToArray();
 			if (space == 0)
@@ -1114,6 +1670,7 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 			}
 			if (space == 36)
 			{
+				IReadOnlyDictionary<uint, uint> shared = store.SharedMaterials(character.AccountId);
 				array3 = SqliteAccountMaterialStore.ItemIds.Select((uint num3, int index) =>
 				{
 					byte[] array10 = new byte[212];
@@ -1123,7 +1680,7 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 					return new InventoryListCn115.Item(array10, Array.Empty<byte>(), Array.Empty<byte>());
 				}).ToArray();
 			}
-			byte[] array7 = InventoryListCn115.Build(new InventoryListCn115.Body(space, (ushort)((space == 0) ? Expansion(character) : 0), array3));
+			byte[] array7 = InventoryListCn115.Build(new InventoryListCn115.Body(space, (ushort)((space == 0) ? Expansion(character) : ((space == 1) ? AvatarWireExpansion(character, readOnlyList) : 0)), array3));
 			using MemoryStream memoryStream = new MemoryStream();
 			using (ZLibStream zLibStream = new ZLibStream(memoryStream, CompressionLevel.Optimal, leaveOpen: true))
 			{
@@ -1137,8 +1694,152 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 		return list.ToArray();
 	}
 
-	public async Task SendBagsAsync(GameConnectionState connection, CharacterRecord character, CancellationToken ct)
+	internal async Task<bool> TryRefreshOrdinaryMoveAsync(GameConnectionState connection, CharacterRecord character, byte[] committed, CancellationToken ct)
 	{
+		ItemAddress itemAddress = new ItemAddress(committed[1], BinaryPrimitives.ReadInt16LittleEndian(committed.AsSpan(2)));
+		ItemAddress itemAddress2 = new ItemAddress(committed[8], BinaryPrimitives.ReadInt16LittleEndian(committed.AsSpan(9)));
+		ItemAddress worn;
+		ItemAddress bag;
+		if (itemAddress.Space != 0)
+		{
+			ItemAddress itemAddress3 = itemAddress2;
+			ItemAddress itemAddress4 = itemAddress;
+			worn = itemAddress4;
+			bag = itemAddress3;
+		}
+		else
+		{
+			ItemAddress itemAddress4 = itemAddress;
+			ItemAddress itemAddress3 = itemAddress2;
+			worn = itemAddress3;
+			bag = itemAddress4;
+		}
+		bool flag = bag.Space != 0 || bag.Slot < 9 || bag.Slot > options.EquipmentBagLastSlot || worn.Space != 3;
+		if (!flag)
+		{
+			bool flag2;
+			switch (worn.Slot)
+			{
+			case 12:
+			case 13:
+			case 14:
+			case 15:
+			case 16:
+			case 17:
+			case 18:
+			case 19:
+			case 20:
+			case 21:
+			case 22:
+			case 23:
+			case 25:
+				flag2 = true;
+				break;
+			default:
+				flag2 = false;
+				break;
+			}
+			flag = !flag2;
+		}
+		if (flag)
+		{
+			return false;
+		}
+		LogicalSession.IdentityStamp stamp = connection.Session.ReadIdentity();
+		if (stamp.Account != character.AccountId || stamp.Character != character.Id || !connection.Session.Owns(stamp))
+		{
+			return true;
+		}
+		InventoryCraftState delivered = Cn115WeiyangCraftViews.Delivered(connection, character);
+		if (delivered == null || connection.FullInventorySent != stamp)
+		{
+			return false;
+		}
+		InventoryCraftState fresh = store.RefreshItemsAndGold(delivered);
+		Dictionary<long, InventoryItemRecord> known = delivered.Items.ToDictionary((InventoryItemRecord i) => i.Instance);
+		if (fresh.Items.Count != known.Count || !fresh.Items.All(OnlyThisMove))
+		{
+			return false;
+		}
+		byte[] array = BuildBags(connection, character, fresh.Items, fresh.Gold, mainBagOnly: true)[0];
+		if (!connection.Session.Owns(stamp))
+		{
+			return true;
+		}
+		connection.FullInventorySent = null;
+		await connection.Sink.SendAsync(array, "CN115 equipment move main bag", ct);
+		if (!connection.Session.Owns(stamp))
+		{
+			return true;
+		}
+		await RefreshAsync(connection, character, ct);
+		if (connection.Session.Owns(stamp) && (object)delivered == Cn115WeiyangCraftViews.Delivered(connection, character))
+		{
+			Cn115WeiyangCraftViews.Remember(connection, fresh);
+			connection.FullInventorySent = stamp;
+		}
+		return true;
+		bool OnlyThisMove(InventoryItemRecord row)
+		{
+			if (!known.TryGetValue(row.Instance, out var value) || value.Item != row.Item)
+			{
+				return false;
+			}
+			bool flag3 = value.Address == bag || value.Address == worn;
+			bool flag4 = row.Address == bag || row.Address == worn;
+			if (flag3 | flag4)
+			{
+				return flag3 & flag4;
+			}
+			if (row.Address == value.Address && row.AvatarSuffix == value.AvatarSuffix && ((ReadOnlySpan<byte>)row.State.AsSpan()).SequenceEqual((ReadOnlySpan<byte>)value.State) && ((ReadOnlySpan<byte>)row.Sockets.AsSpan()).SequenceEqual((ReadOnlySpan<byte>)value.Sockets) && ((ReadOnlySpan<byte>)row.Auxiliary.AsSpan()).SequenceEqual((ReadOnlySpan<byte>)value.Auxiliary))
+			{
+				return ((ReadOnlySpan<byte>)row.Fusion.AsSpan()).SequenceEqual((ReadOnlySpan<byte>)value.Fusion);
+			}
+			return false;
+		}
+	}
+
+	internal async Task SendGroundGoldAsync(GameConnectionState connection, CharacterRecord character, CancellationToken ct)
+	{
+		LogicalSession.IdentityStamp stamp = connection.Session.ReadIdentity();
+		if (stamp.Account != character.AccountId || stamp.Character != character.Id || !connection.Session.Owns(stamp))
+		{
+			return;
+		}
+		InventoryCraftState delivered = Cn115WeiyangCraftViews.Delivered(connection, character);
+		if (delivered == null)
+		{
+			await SendBagsAsync(connection, character, ct);
+			return;
+		}
+		InventoryCraftState fresh = store.ReadCraftState(character.AccountId, character.Id);
+		byte[] array = BuildBags(connection, character, fresh.Items, fresh.Gold, mainBagOnly: true)[0];
+		if (!connection.Session.Owns(stamp))
+		{
+			return;
+		}
+		await connection.Sink.SendAsync(array, "CN115 ground gold main bag", ct);
+		if (connection.Session.Owns(stamp) && (object)delivered == Cn115WeiyangCraftViews.Delivered(connection, character))
+		{
+			InventoryItemRecord[] items = fresh.Items.Where((InventoryItemRecord i) => i.Address.Space == 0).Concat(delivered.Items.Where((InventoryItemRecord i) => i.Address.Space != 0)).ToArray();
+			Cn115WeiyangCraftViews.Remember(connection, delivered with
+			{
+				Gold = fresh.Gold,
+				Items = items
+			});
+		}
+	}
+
+	public Task SendBagsAsync(GameConnectionState connection, CharacterRecord character, CancellationToken ct)
+	{
+		return SendBagsAsync(connection, character, ct, includeSymbolResonance: true);
+	}
+
+	public async Task SendBagsAsync(GameConnectionState connection, CharacterRecord character, CancellationToken ct, bool includeSymbolResonance)
+	{
+		LogicalSession.IdentityStamp stamp = connection.Session.ReadIdentity();
+		connection.FullInventorySent = null;
+		ReconcileUnavailableItems(character);
 		EnsureFixedExpirations(character);
 		EnsureAccountCommonItems(character);
 		EnsureWeiyangSlots(character);
@@ -1154,14 +1855,27 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 		}
 		InventoryCraftState craftView = store.ReadCraftState(character.AccountId, character.Id);
 		byte[][] array = BuildBags(connection, character, craftView.Items, craftView.Gold);
-		foreach (byte[] array2 in array)
+		byte[][] array2 = array;
+		foreach (byte[] array3 in array2)
 		{
-			await connection.Sink.SendAsync(array2, "CN115 owned inventory snapshot", ct);
+			await connection.Sink.SendAsync(array3, "CN115 owned inventory snapshot", ct);
 		}
-		Cn115WeiyangCraftViews.Remember(connection, craftView);
+		await SendAvatarSourcePositionsAsync(connection, character, ct);
 		if (EmblemUpgrade != null)
 		{
 			await EmblemUpgrade.SendAsync(connection, character, ct);
+		}
+		if (includeSymbolResonance && SymbolEmblemResonance != null)
+		{
+			await SymbolEmblemResonance.SendAsync(connection, character, ct);
+		}
+		if (connection.Session.ReadIdentity() == stamp)
+		{
+			Cn115WeiyangCraftViews.Remember(connection, craftView);
+			if (stamp.Account == character.AccountId && stamp.Character == character.Id && connection.Session.Owns(stamp))
+			{
+				connection.FullInventorySent = stamp;
+			}
 		}
 	}
 
@@ -1264,15 +1978,15 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 			if (!(Rule(inventoryItemRecord.Item)?.Type != "[name tag]") && inventoryItemRecord.Sockets.Length == 0 && inventoryItemRecord.Auxiliary.Length == 0)
 			{
 				byte[] fusion = inventoryItemRecord.Fusion;
-				if (fusion == null || fusion.Length <= 0)
+				if (fusion == null || fusion.Length == 0)
 				{
-					goto IL_0108;
+					goto IL_0106;
 				}
 			}
 			throw new InvalidDataException("Unexpected name tag slot contents");
 		}
-		goto IL_0108;
-		IL_0108:
+		goto IL_0106;
+		IL_0106:
 		byte[] array = ((inventoryItemRecord?.Item == product.Item) ? inventoryItemRecord.State.ToArray() : NewItemState(product.Item, options.ShopEquipmentQuality));
 		BinaryPrimitives.WriteInt16LittleEndian(array, address.Slot);
 		long val = (time ?? TimeProvider.System).GetUtcNow().ToUnixTimeSeconds();
@@ -1359,8 +2073,7 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 		if (!flag)
 		{
 			short slot = destination.Slot;
-			bool flag2 = ((slot < 200 || slot > 208) ? true : false);
-			flag = flag2;
+			flag = ((slot < 200 || slot > 208) ? true : false);
 		}
 		if (!flag && item.State.Length == 212 && item.State[13] == 1)
 		{
@@ -1382,8 +2095,16 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 			PvfContentRecord pvfContentRecord = content.FindEquipment(item);
 			if ((object)pvfContentRecord != null && pvfContentRecord.Sections.TryGetProperty("[mounting slot]", out var value) && value.GetArrayLength() == 1)
 			{
-				PvfWeiyangOddCatalog.Mount?[] array = (from v in value[0].EnumerateArray()
-					select (v.ValueKind != JsonValueKind.String) ? ((PvfWeiyangOddCatalog.Mount?)null) : PvfWeiyangOddCatalog.Mounting(v.GetString())).ToArray();
+				PvfWeiyangOddCatalog.Mount?[] array = value[0].EnumerateArray().Select((JsonElement v) =>
+				{
+					JsonElement jsonElement = v;
+					if (jsonElement.ValueKind == JsonValueKind.String)
+					{
+						jsonElement = v;
+						return PvfWeiyangOddCatalog.Mounting(jsonElement.GetString());
+					}
+					return (PvfWeiyangOddCatalog.Mount?)null;
+				}).ToArray();
 				if (array.Length == 0 || array.Any((PvfWeiyangOddCatalog.Mount? v) => !v.HasValue) || array.Distinct().Count() != array.Length || (array.Length > 1 && array.Contains(PvfWeiyangOddCatalog.Mount.Real, null)))
 				{
 					return Array.Empty<PvfWeiyangOddCatalog.Mount>();
@@ -1413,7 +2134,7 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 		}))
 		{
 			PvfWeiyangOddCatalog.Mount[] array = OddMounts(item.Item);
-			if (array != null && array.Length > 0 && !array.Contains(PvfWeiyangOddCatalog.Mount.Real, null) && array.Any((PvfWeiyangOddCatalog.Mount m) =>
+			if (array != null && array.Length != 0 && !array.Contains(PvfWeiyangOddCatalog.Mount.Real, null) && array.Any((PvfWeiyangOddCatalog.Mount m) =>
 			{
 				(short, short) tuple = PvfWeiyangOddCatalog.WornRange(m);
 				return item.Address.Slot >= tuple.Item1 && item.Address.Slot <= tuple.Item2;
@@ -1463,7 +2184,8 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 		{
 			return null;
 		}
-		return ((short, short))(array.Contains(PvfWeiyangOddCatalog.Mount.Real, null) ? (0, 99) : (100, 199));
+		(int, int) tuple = (array.Contains(PvfWeiyangOddCatalog.Mount.Real, null) ? (0, 99) : (100, 199));
+		return ((short)tuple.Item1, (short)tuple.Item2);
 	}
 
 	public bool EnsureWeiyangSlots(CharacterRecord character)
@@ -1512,11 +2234,11 @@ public sealed class Cn115Inventory(SqliteInventoryStore store, PvfContentStore c
 			hashSet.Add(itemAddress);
 			list.Add((item, itemAddress));
 		}
-		if (list.Count != 0)
+		if (list.Count != 0 && !store.Relocate(character.AccountId, character.Id, list))
 		{
-			return store.Relocate(character.AccountId, character.Id, list);
+			return false;
 		}
-		return true;
+		return EnsureCompassStates(character);
 		bool Compass(uint item)
 		{
 			PvfContentRecord pvfContentRecord = stackables?.FindStackable(item);

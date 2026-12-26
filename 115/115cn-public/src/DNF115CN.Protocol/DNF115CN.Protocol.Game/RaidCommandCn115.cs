@@ -173,13 +173,21 @@ public static class RaidCommandCn115
 
 	public static FormationRequest ParseFormation(ReadOnlySpan<byte> body)
 	{
-		Extent(body, 12, BlockSize(661));
-		uint num = BinaryPrimitives.ReadUInt32LittleEndian(body);
-		if (num != 0)
+		FormationRequest request = ParseFormationAny(body);
+		if (request.Action != 0)
 		{
 			throw new InvalidDataException("Unmapped CN raid formation action");
 		}
-		return new FormationRequest(num, BinaryPrimitives.ReadUInt32LittleEndian(body.Slice(4)), BinaryPrimitives.ReadUInt32LittleEndian(body.Slice(8)));
+		return request;
+	}
+
+	public static FormationRequest ParseFormationAny(ReadOnlySpan<byte> body)
+	{
+		Extent(body, 12, BlockSize(661));
+		return new FormationRequest(
+			BinaryPrimitives.ReadUInt32LittleEndian(body),
+			BinaryPrimitives.ReadUInt32LittleEndian(body.Slice(4)),
+			BinaryPrimitives.ReadUInt32LittleEndian(body.Slice(8)));
 	}
 
 	public static byte[] EncodeFormation(uint actor, uint party)
@@ -193,6 +201,11 @@ public static class RaidCommandCn115
 	public static byte[] FormationResponse()
 	{
 		return new byte[1] { 1 };
+	}
+
+	public static byte[] FormationFailure()
+	{
+		return new byte[1] { 0 };
 	}
 
 	public static byte[] CreateResponse(uint raidKey)
@@ -214,6 +227,15 @@ public static class RaidCommandCn115
 			state,
 			(byte)phase
 		};
+	}
+
+	/// <summary>1.1.0 狄瑞吉(14)/米歇尔(15) 8 字节 S574 格式，phase 使用 32 位有符号整数避免 -1 截断为 255。</summary>
+	public static byte[] EncodeState8(byte state, int phase)
+	{
+		byte[] body = new byte[8];
+		BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(0), state);
+		BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(4), phase);
+		return body;
 	}
 
 	public static byte[] Remove(uint raidKey)

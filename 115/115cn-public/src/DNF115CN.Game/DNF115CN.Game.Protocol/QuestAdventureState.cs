@@ -11,7 +11,7 @@ using DNF115CN.Protocol.Game;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class QuestAdventureState
+public sealed partial class QuestAdventureState
 {
 	private sealed record DeadRoom(int Room, int Layer, ushort[] Actors);
 
@@ -19,39 +19,55 @@ public sealed class QuestAdventureState
 
 	private sealed record Scene(int Room, int Layer);
 
-	private sealed record Snapshot(int Version, string RunId, QuestAdventureProfile Profile, WeiyangRunInfo Weiyang, int Room, bool Loaded, bool Clear, bool Settled, byte[]? PendingObjectiveRequest, Dictionary<int, int> Layers, DeadRoom[] Dead, Scene[] Visited, int[] ReturnedScenes, bool DeferredLayerMove, byte? EntryDirection, SavedDrop[] Drops, uint[] Picked, uint MonsterExperience, uint BossExperience, uint? ClearGold, bool ClearGoldClaimed, Dictionary<ushort, uint[]> DeathDrops, DungeonCharacterLife? Life = null);
+	private sealed record Snapshot(int Version, string RunId, QuestAdventureProfile Profile, WeiyangRunInfo Weiyang, int Room, bool Loaded, bool Clear, bool Settled, byte[]? PendingObjectiveRequest, Dictionary<int, int> Layers, DeadRoom[] Dead, Scene[] Visited, int[] ReturnedScenes, bool DeferredLayerMove, byte? EntryDirection, SavedDrop[] Drops, uint[] Picked, uint MonsterExperience, uint BossExperience, uint? ClearGold, bool ClearGoldClaimed, Dictionary<ushort, uint[]> DeathDrops, DungeonCharacterLife? Life = null, uint MonsterKills = 0, uint BossKills = 0);
 
 	private readonly Dictionary<(int, int), HashSet<ushort>> _dead;
 
-	public Cn115PartyRun? Party { get; set; }
+	internal string? MichaelaLobbyId { get; set; }
 
-	public ArbitratorBattle? Arbitrator { get; init; }
+    internal Cn110MineBattleR33.Run? MineRun { get; set; }
+
+    internal Cn115BorderlineRuntime.ActiveBattle? BorderlineBattle { get; set; }
+
+    internal Cn110ParadoxBattlesR26.Battle? ParadoxBattle { get; set; }
+
+    internal Cn110TunerBattle? TunerBattle { get; set; }
+
+	public ArbitratorBattle? Arbitrator { get; set; }
 
 	public byte[] ArbitratorPlacement { get; set; }
 
-	public AsrahanLibraryBattle? AsrahanLibrary { get; init; }
+	public AsrahanLibraryBattle? AsrahanLibrary { get; set; }
 
 	public byte[] AsrahanLibraryPlacement { get; set; }
 
-	public AsrahanPreBattle? AsrahanPre { get; init; }
+	public AsrahanPreBattle? AsrahanPre { get; set; }
 
 	public byte[] AsrahanPrePlacement { get; set; }
 
+	public Conquest115Battle? Conquest115 { get; set; }
+
+	public byte[]? Conquest115Placement { get; set; }
+
 	public AsrahanScriptoriumBattle? AsrahanScriptorium { get; set; }
 
-	public AssaultBattle? Assault { get; init; }
+	public AssaultBattle? Assault { get; set; }
 
 	public byte[] AssaultPlacement { get; set; }
 
-	public BlackPurgatoryBattle? BlackPurgatory { get; init; }
+	public BlackPurgatoryBattle? BlackPurgatory { get; set; }
 
 	public byte[] BlackPurgatoryPlacement { get; set; }
 
-	public CastleBattle? Castle { get; init; }
+	public CastleBattle? Castle { get; set; }
 
 	public byte[] CastlePlacement { get; set; }
 
-	public string RunId { get; init; }
+	public SubjugationProgress? Subjugation { get; set; }
+
+	internal Cn110SubjugationPartyCombatR120? SubjugationParty { get; set; }
+
+	public string RunId { get; set; }
 
 	public QuestAdventureProfile Profile { get; }
 
@@ -59,33 +75,64 @@ public sealed class QuestAdventureState
 
 	public bool Loaded { get; set; }
 
-	public bool Clear { get; set; }
+	internal Cn110OrdinaryClock? OrdinaryClock { get; set; }
+    private bool clear;
+    public bool Clear
+    {
+        get => clear;
+        set
+        {
+            if (value && !clear) OrdinaryClock?.Finish(Profile.Difficulty);
+            clear = value;
+        }
+    }
 
 	public bool Settled { get; set; }
 
+	public bool AiCompanionsSynced { get; set; }
+
+	internal bool RestoreAiRoster { get; private set; }
+
+	internal byte[]? LastN28Body { get; set; }
+
+	internal long? FirstN28Timestamp { get; set; }
+
+	internal byte LastInstallLayered { get; set; }
+
+	internal byte[]? LastInstallNativePlacement { get; set; }
+
+	internal bool LastInstallSendStatus { get; set; } = true;
+
+	public void PrepareAiReconnect()
+	{
+		// A restored party can reuse an existing state but the new client has no tag objects.
+		AiCompanionsSynced = false;
+		RestoreAiRoster = true;
+	}
+
 	public bool TerminalSceneReached { get; set; }
 
-	public LegionBattle? Legion { get; init; }
+	public LegionBattle? Legion { get; set; }
 
-	public RaidBattle? Raid { get; init; }
+	public RaidBattle? Raid { get; set; }
 
-	public byte PartySeat { get; init; }
+	public byte PartySeat { get; set; }
 
 	public DungeonCharacterLife? Life { get; set; }
 
 	public HashSet<string> LifeRequests { get; }
 
-	public QuestTournamentRun? Tournament { get; init; }
+	public QuestTournamentRun? Tournament { get; set; }
 
-	public LegacyHellRun? LegacyHell { get; init; }
+	public LegacyHellRun? LegacyHell { get; set; }
 
-	public WisdomRun? Wisdom { get; init; }
+	public WisdomRun? Wisdom { get; set; }
 
 	public byte[]? PendingObjectiveRequest { get; set; }
 
 	public byte[]? PendingOdysseyExitRequest { get; set; }
 
-	private Dictionary<(int, int), HashSet<ushort>> Deaths => AsrahanLibrary?.Deaths ?? AsrahanPre?.Deaths ?? Arbitrator?.Deaths ?? Storm?.Deaths ?? Assault?.Deaths ?? Tayberrs?.Deaths ?? BlackPurgatory?.Deaths ?? Oculus?.Deaths ?? Seon?.Deaths ?? Castle?.Deaths ?? Meister?.Deaths ?? TotalWar?.Deaths ?? Raid?.Deaths ?? Legion?.Deaths ?? _dead;
+	private Dictionary<(int, int), HashSet<ushort>> Deaths => BorderlineBattle?.Deaths ?? Conquest115?.Deaths ?? SubjugationParty?.Deaths ?? AsrahanLibrary?.Deaths ?? AsrahanPre?.Deaths ?? Arbitrator?.Deaths ?? Storm?.Deaths ?? Assault?.Deaths ?? Tayberrs?.Deaths ?? BlackPurgatory?.Deaths ?? Oculus?.Deaths ?? Seon?.Deaths ?? Castle?.Deaths ?? Meister?.Deaths ?? TotalWar?.Deaths ?? Raid?.Deaths ?? Legion?.Deaths ?? _dead;
 
 	public Dictionary<int, int> LayerCursors { get; }
 
@@ -100,6 +147,8 @@ public sealed class QuestAdventureState
 			LayerCursors[Room] = value;
 		}
 	}
+
+	public Cn110OrdinaryFatigue.Rule? OrdinaryFatigue { get; set; }
 
 	public QuestAdventureRoom CurrentRoom
 	{
@@ -119,6 +168,8 @@ public sealed class QuestAdventureState
 
 	public bool DeferredLayerMove { get; set; }
 
+	public byte[]? DeferredLayerPlacement { get; set; }
+
 	public HashSet<ushort> Dead
 	{
 		get
@@ -137,17 +188,27 @@ public sealed class QuestAdventureState
 
 	public Dictionary<uint, int> DropLayers { get; }
 
+	public Dictionary<(int Room, int Layer), StartMapCn115.SpecialPassiveObjectItem[]> SpecialPassiveRoomItems { get; }
+
 	public Dictionary<ushort, DungeonDropCn115.Drop[]> PendingDeathDrops { get; }
 
 	public Dictionary<ushort, QuestMaterialRoll[]> PendingMaterialRolls { get; }
 
 	public HashSet<int> ClearedPhysicalRooms { get; }
 
+	internal Cn110AdvancedResult? AdvancedResult { get; set; }
+
 	public HashSet<uint> PickedDrops { get; }
+
+    internal Dictionary<uint, byte[]> PickupReplies { get; } = new();
 
 	public uint MonsterExperience { get; set; }
 
+	public uint MonsterKills { get; set; }
+
 	public uint BossExperience { get; set; }
+
+	public uint BossKills { get; set; }
 
 	public uint? ClearGold { get; set; }
 
@@ -155,7 +216,17 @@ public sealed class QuestAdventureState
 
 	public Cn115OrdinaryCards.Plan? Cards { get; set; }
 
-	public PvfAbyssRewards.Prepared? Abyss { get; init; }
+	public PvfAbyssRewards.Prepared? Abyss { get; set; }
+
+	public bool BoundaryHiddenSelected { get; set; }
+
+	public int BoundaryHiddenPart { get; set; } = -1;
+
+	public int BoundaryHiddenSet { get; set; } = -1;
+
+	public Cn115EndkeeperOmen.OmenDecision? EndkeeperOmen { get; set; }
+
+	public bool EndkeeperOmenCommitted { get; set; }
 
 	public Dictionary<ushort, uint[]> DeathDrops { get; }
 
@@ -164,6 +235,30 @@ public sealed class QuestAdventureState
 	public Dictionary<(int Room, ushort Actor), byte[]> DeferredBaseDeaths { get; }
 
 	public Dictionary<(int Room, int Layer), QuestElevatorState> Elevators { get; }
+
+    // C39 normally stops after the client applies N38. A single late packet is common.
+    // Track retries only in the affected story room, scoped to this run and room visit.
+    private int stalledVisit = -1;
+    private Dictionary<ushort, DateTimeOffset>? stalledActors;
+    private bool storyRoomRecovered;
+
+    internal bool TryRecoverStoryRoom(ushort actor, DateTimeOffset now)
+    {
+        if (storyRoomRecovered || !Loaded || Clear || Settled || Life?.Dead == true ||
+            Profile.Id != 7 || Profile.Quest != 3149 || !Profile.Graph ||
+            Room != 2 || Layer != -1 || !Dead.Contains(actor)) return false;
+
+        if (stalledVisit != RoomGeneration)
+        {
+            stalledVisit = RoomGeneration;
+            stalledActors = new();
+        }
+        if (stalledActors!.TryAdd(actor, now) ||
+            now - stalledActors[actor] < TimeSpan.FromSeconds(10)) return false;
+
+        storyRoomRecovered = true;
+        return true;
+    }
 
 	public int RoomGeneration { get; set; }
 
@@ -194,11 +289,11 @@ public sealed class QuestAdventureState
 
 	public byte[] LegionPlacement { get; set; }
 
-	public MeisterBattle? Meister { get; init; }
+	public MeisterBattle? Meister { get; set; }
 
 	public byte[] MeisterPlacement { get; set; }
 
-	public OculusBattle? Oculus { get; init; }
+	public OculusBattle? Oculus { get; set; }
 
 	public byte[] OculusPlacement { get; set; }
 
@@ -208,21 +303,21 @@ public sealed class QuestAdventureState
 
 	public RubyCurseBattle? RubyCurse { get; set; }
 
-	public SeonBattle? Seon { get; init; }
+	public SeonBattle? Seon { get; set; }
 
 	public byte[] SeonPlacement { get; set; }
 
 	public SpiritHeavenBattle? SpiritHeaven { get; set; }
 
-	public StormBattle? Storm { get; init; }
+	public StormBattle? Storm { get; set; }
 
 	public byte[] StormPlacement { get; set; }
 
-	public TayberrsBattle? Tayberrs { get; init; }
+	public TayberrsBattle? Tayberrs { get; set; }
 
 	public byte[] TayberrsPlacement { get; set; }
 
-	public TotalWarBattle? TotalWar { get; init; }
+	public TotalWarBattle? TotalWar { get; set; }
 
 	public byte[] TotalWarPlacement { get; set; }
 
@@ -236,7 +331,7 @@ public sealed class QuestAdventureState
 
 	public long Revision { get; set; }
 
-	public WeiyangRunInfo? Weiyang { get; init; }
+	public WeiyangRunInfo? Weiyang { get; set; }
 
 	public QuestAdventureState(QuestAdventureProfile profile)
 	{
@@ -255,6 +350,7 @@ public sealed class QuestAdventureState
 		ReturnedScenes = new HashSet<int>();
 		Drops = new Dictionary<uint, (int, DungeonDropCn115.Drop)>();
 		DropLayers = new Dictionary<uint, int>();
+		SpecialPassiveRoomItems = new Dictionary<(int, int), StartMapCn115.SpecialPassiveObjectItem[]>();
 		PendingDeathDrops = new Dictionary<ushort, DungeonDropCn115.Drop[]>();
 		PendingMaterialRolls = new Dictionary<ushort, QuestMaterialRoll[]>();
 		ClearedPhysicalRooms = new HashSet<int>();
@@ -304,7 +400,7 @@ public sealed class QuestAdventureState
 			orderby p.Room, p.Layer
 			select new Scene(p.Room, p.Layer)).ToArray(), ReturnedScenes.Order().ToArray(), DeferredLayerMove, EntryDirection, (from p in Drops
 			orderby p.Key
-			select new SavedDrop(p.Value.Room, p.Value.Drop)).ToArray(), PickedDrops.Order().ToArray(), MonsterExperience, BossExperience, ClearGold, ClearGoldClaimed, new Dictionary<ushort, uint[]>(DeathDrops), Life));
+			select new SavedDrop(p.Value.Room, p.Value.Drop)).ToArray(), PickedDrops.Order().ToArray(), MonsterExperience, BossExperience, ClearGold, ClearGoldClaimed, new Dictionary<ushort, uint[]>(DeathDrops), Life, MonsterKills, BossKills));
 	}
 
 	public AdventureCheckpoint Checkpoint(bool closed = false, Action<QuestAdventureState>? project = null)
@@ -348,7 +444,9 @@ public sealed class QuestAdventureState
 			DeferredLayerMove = data.DeferredLayerMove,
 			EntryDirection = data.EntryDirection,
 			MonsterExperience = data.MonsterExperience,
+			MonsterKills = data.MonsterKills,
 			BossExperience = data.BossExperience,
+			BossKills = data.BossKills,
 			ClearGold = data.ClearGold,
 			ClearGoldClaimed = data.ClearGoldClaimed,
 			Life = data.Life

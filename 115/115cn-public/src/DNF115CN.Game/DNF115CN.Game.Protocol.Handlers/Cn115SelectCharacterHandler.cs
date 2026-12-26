@@ -64,27 +64,31 @@ public sealed class Cn115SelectCharacterHandler : IGameMessageHandler
 
 	private readonly Cn115StoryDigestHandler? _storyDigest;
 
-	public Cn115ExplorerClub? ExplorerClub { get; init; }
+	public Cn115ExplorerClub? ExplorerClub { get; set; }
 
-	public Cn115BoostUpTraining? Training { get; init; }
+	public Cn115BoostUpTraining? Training { get; set; }
 
-	public Cn115Odyssey? Odyssey { get; init; }
+	public Cn115Odyssey? Odyssey { get; set; }
 
-	public Cn115Storage? Storage { get; init; }
+	public Cn110ExpertJobs? ExpertJobs { get; set; }
 
-	public Cn115Skins? Skins { get; init; }
+	public Cn115Storage? Storage { get; set; }
 
-	public Cn115Hotkeys? Hotkeys { get; init; }
+	public Cn115Skins? Skins { get; set; }
 
-	public Cn115ClientSettingsHandler? ClientSettings { get; init; }
+	public Cn115Hotkeys? Hotkeys { get; set; }
 
-	public Cn115Fatigue? Fatigue { get; init; }
+	public Cn115ClientSettingsHandler? ClientSettings { get; set; }
 
-	public Cn115BlackDiamond? BlackDiamond { get; init; }
+	public Cn115Fatigue? Fatigue { get; set; }
 
-	public Cn115WishItemsHandler? Wishes { get; init; }
+	public Cn115BlackDiamond? BlackDiamond { get; set; }
 
-	public Cn115ActivityEvents? ActivityEvents { get; init; }
+	public Cn115WishItemsHandler? Wishes { get; set; }
+
+	public Cn115ActivityEvents? ActivityEvents { get; set; }
+
+	public Cn115ConquestEntrySync? ConquestEntries { get; set; }
 
 	public byte Category => 1;
 
@@ -92,7 +96,17 @@ public sealed class Cn115SelectCharacterHandler : IGameMessageHandler
 
 	public Func<GameConnectionState, CharacterRecord, CancellationToken, Task>? RestoreAdventureAsync { get; set; }
 
-	public Func<GameConnectionState, CharacterRecord, CharacterRecord?>? ProjectChannelTown { get; init; }
+	public Func<GameConnectionState, CharacterRecord, CancellationToken, Task>? AfterTownInitializedAsync { get; set; }
+
+	public Func<GameConnectionState, CharacterRecord, CharacterRecord?>? ProjectChannelTown { get; set; }
+
+	public Func<GameConnectionState, CharacterRecord, string?>? SpecialChannelRejectionNotice { get; set; }
+
+	public Func<long, long, bool>? RetryClubReward { get; set; }
+
+	public Func<long, int>? AccountCapacityR1795 { get; set; }
+
+	public Action<CharacterRecord>? RemediateStoredItems { get; set; }
 
 	public Cn115SelectCharacterHandler(ICharacterStore characters, IAccountStore accounts, Cn115BootstrapOptions options, IProtocolLog log, Cn115Progression? progression = null, Cn115Inventory? inventory = null, Cn115Premiums? premiums = null, Cn115SkillSlots? skillSlots = null, Cn115RandomBoxes? randomBoxes = null, SqliteUiGuideStore? uiGuides = null, Cn115DefaultSkins? defaultSkins = null, Cn115SynopsisReadHandler? synopsis = null, Cn115StoryDigestHandler? storyDigest = null)
 	{
@@ -116,7 +130,7 @@ public sealed class Cn115SelectCharacterHandler : IGameMessageHandler
 			StorageInitializationCn115.Build(2, options.SelectionStorageCapacity);
 		}
 		byte supportedTownMaximumLevel = options.SupportedTownMaximumLevel;
-		if ((supportedTownMaximumLevel < 1 || supportedTownMaximumLevel > 115) ? true : false)
+		if (supportedTownMaximumLevel < 1 || supportedTownMaximumLevel > 115)
 		{
 			throw new ArgumentException("Town restoration is only supported through the captured level-nine form");
 		}
@@ -186,7 +200,7 @@ public sealed class Cn115SelectCharacterHandler : IGameMessageHandler
 			return;
 		}
 		ushort slot = BinaryPrimitives.ReadUInt16LittleEndian(array);
-		CharacterRecord character = _characters.List(accountId2).FirstOrDefault((CharacterRecord row) => row.Slot == slot);
+		CharacterRecord character = _characters.List(accountId2).FirstOrDefault((CharacterRecord row) => row.Slot == slot && slot < (AccountCapacityR1795?.Invoke(accountId2) ?? BinaryPrimitives.ReadUInt16LittleEndian(Convert.FromHexString(_options.RosterHeaderHex).AsSpan(3))) && (connection.PublishedRoster == null || (connection.PublishedRoster.TryGetValue(slot, out var value) && row.Id == value)));
 		AccountRecord accountRecord = _accounts.FindAccount(accountName);
 		if ((object)character == null || (object)accountRecord == null || accountRecord.AccountId != accountId2)
 		{
@@ -200,12 +214,31 @@ public sealed class Cn115SelectCharacterHandler : IGameMessageHandler
 		}
 		if (character.IsOdyssey && character.Level < (Odyssey?.Catalog.MaximumLevel ?? 115))
 		{
-			Cn115Odyssey? odyssey = Odyssey;
+			Cn115Odyssey odyssey = Odyssey;
 			if (odyssey == null || !odyssey.CanUseChannel(connection))
 			{
 				_log.Write(ProtocolLogLevel.Warn, "SELECT", "Odyssey character cannot enter this native channel type", connection.ConnectionId);
 				return;
 			}
+		}
+		IReadOnlyList<byte> second = (_characters as ITutorialFlagStore)?.TutorialFlags(accountId2, character.Id) ?? Array.Empty<byte>();
+		bool flag = !character.TutorialCompleted;
+		if (flag)
+		{
+			bool flag2 = second.Contains<byte>(31);
+			if (!flag2)
+			{
+				byte job = character.Job;
+				bool flag3 = (uint)(job - 9) <= 1u;
+				flag2 = flag3 && second.Contains<byte>(66);
+			}
+			flag = flag2;
+		}
+		if (flag && _progression != null)
+		{
+			long finalExperience = Math.Max(_options.TutorialFinalExperience, (!character.CreatedAsOdyssey) ? 0 : (Odyssey?.MinimumExperience(2) ?? 0));
+			character = _progression.Store.CompleteTutorial(accountId2, character.Id, finalExperience) ?? character;
+			_log.Write(ProtocolLogLevel.Info, "TUTORIAL", $"Auto-healed skipped-tutorial character={character.Id} level={character.Level} tutorialCompleted={character.TutorialCompleted}", connection.ConnectionId);
 		}
 		character = Training?.PrepareSelection(character) ?? character;
 		if ((object)Training?.State(character) == null)
@@ -219,6 +252,11 @@ public sealed class Cn115SelectCharacterHandler : IGameMessageHandler
 		}
 		character = _progression?.RepairStoryExperience(character) ?? character;
 		uint storyDigestLevel = _storyDigest?.Read(accountId2, character.Id) ?? 0;
+		BoostUpTrainingState boostUpTrainingState = Training?.State(character);
+		if (((object)boostUpTrainingState != null && !boostUpTrainingState.Completed) || character.CreatedAsOdyssey)
+		{
+			storyDigestLevel = Math.Max(storyDigestLevel, character.Level);
+		}
 		byte[] array2 = _prefix.ToArray();
 		checked
 		{
@@ -237,7 +275,6 @@ public sealed class Cn115SelectCharacterHandler : IGameMessageHandler
 				select (Id: q.Id, Remaining: q.Remaining)).ToArray());
 			byte[][] lastSlots = (from _ in Enumerable.Range(0, 160)
 				select emptySlot).ToArray();
-			IReadOnlyList<byte> second = (_characters as ITutorialFlagStore)?.TutorialFlags(accountId2, character.Id) ?? Array.Empty<byte>();
 			byte[] array3 = (character.TutorialCompleted ? Convert.FromHexString(_options.CompletedTutorialFlagsHex) : _flags).Concat(second).Distinct().Order()
 				.ToArray();
 			if (array3.Length > 101)
@@ -247,9 +284,14 @@ public sealed class Cn115SelectCharacterHandler : IGameMessageHandler
 			byte[][] privileges = (from row in (_premiums?.SelectionPrivileges(accountId2) ?? Array.Empty<byte[]>()).Concat(BlackDiamond?.SelectionPrivileges(accountId2) ?? Array.Empty<byte[]>())
 				group row by row[0] into @group
 				select @group.OrderByDescending((byte[] row) => BinaryPrimitives.ReadInt64LittleEndian(row.AsSpan(1))).First()).ToArray();
-			CharacterRecord characterRecord = ((ProjectChannelTown == null) ? character : (ProjectChannelTown(connection, character) ?? throw new InvalidDataException("Special channel admission changed during selection")));
+			uint num = ((ProjectChannelTown == null) ? character : (ProjectChannelTown(connection, character) ?? throw new InvalidDataException("Special channel admission changed during selection"))).TownId;
+			Cn115BoostUpTraining training = Training;
+			if (training != null && num == training.Catalog.Town && _progression != null && character.TutorialCompleted && _options.TownEntityEnabled && _options.TownStatsEnabled && (_skillSlots?.Learning != null || character.Job == 0) && character.Level >= 1 && character.Level <= _options.SupportedTownMaximumLevel)
+			{
+				num = 38u;
+			}
 			byte[] context = RoleSelectionCn115.BuildContext(_context, (from q in source.Skip(30)
-				select (Id: q.Id, Remaining: q.Remaining)).ToArray(), characterRecord.TownId);
+				select (Id: q.Id, Remaining: q.Remaining)).ToArray(), num);
 			byte[] array4 = RoleSelectionCn115.Build(new RoleSelectionCn115.Body(array2, privileges, 0u, firstSlots, context, 0, array3, new byte[7], lastSlots, 0, Array.Empty<byte[]>()));
 			using MemoryStream output = new MemoryStream();
 			using (ZLibStream zLibStream = new ZLibStream(output, CompressionLevel.Optimal, leaveOpen: true))
@@ -264,7 +306,13 @@ public sealed class Cn115SelectCharacterHandler : IGameMessageHandler
 			connection.ResetArtifactAvatar?.Invoke();
 			connection.ResetDisguise?.Invoke();
 			connection.Session.SelectCharacter(character.Id);
+			RetryClubReward?.Invoke(accountId2, character.Id);
+			LogicalSession.IdentityStamp timerOwner = connection.Session.ReadIdentity();
 			_inventory?.ArtifactAvatars?.Reset(character.Id);
+			if (ExpertJobs != null)
+			{
+				await ExpertJobs.SendAsync(connection, character, ct);
+			}
 			if (Odyssey != null)
 			{
 				await Odyssey.SendProgressAsync(connection, character, ct);
@@ -273,6 +321,7 @@ public sealed class Cn115SelectCharacterHandler : IGameMessageHandler
 			connection.ClientSettingsReadyCharacter = null;
 			connection.RaidReadyCharacter = null;
 			connection.HotkeySequence = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
+			connection.ChatShortcutSequence = connection.HotkeySequence;
 			connection.HotkeyRequest = null;
 			connection.HotkeyReply = null;
 			if (_storyDigest != null)
@@ -299,6 +348,7 @@ public sealed class Cn115SelectCharacterHandler : IGameMessageHandler
 				_randomBoxes.ActivateStoredContracts(character);
 				await _randomBoxes.SendEventsAsync(connection, ct);
 			}
+			RemediateStoredItems?.Invoke(character);
 			Cn115SpecEvents cn115SpecEvents = ActivityEvents?.SpecEvents;
 			if (cn115SpecEvents != null)
 			{
@@ -306,6 +356,15 @@ public sealed class Cn115SelectCharacterHandler : IGameMessageHandler
 			}
 			if (_inventory != null)
 			{
+				Cn110TutorialRewards tutorialRewards = _inventory.TutorialRewards;
+				if (tutorialRewards != null)
+				{
+					foreach (byte item in second.Where(tutorialRewards.HasRule))
+					{
+						tutorialRewards.TryGrant(character, item);
+					}
+				}
+				_inventory.RestoreMisplacedQuestItems(character);
 				await _inventory.SendBagsAsync(connection, character, ct);
 				await _inventory.Armory.SendAsync(connection, character, ct);
 				Cn115NpcFavor npcFavor = _inventory.NpcFavor;
@@ -326,7 +385,8 @@ public sealed class Cn115SelectCharacterHandler : IGameMessageHandler
 			else if (_options.SelectionStorageInitializationEnabled)
 			{
 				byte[] array5 = new byte[2] { 2, 49 };
-				foreach (byte b in array5)
+				byte[] array6 = array5;
+				foreach (byte b in array6)
 				{
 					await connection.Sink.SendAsync(GamePacketCn115.Seal(0, 13, Cn115PacketCipher.Transform(keys, 13, StorageInitializationCn115.Build(b, _options.SelectionStorageCapacity), encrypt: true)), $"CN115 storage initialization space={b} capacity={_options.SelectionStorageCapacity} count=0", ct);
 				}
@@ -341,8 +401,24 @@ public sealed class Cn115SelectCharacterHandler : IGameMessageHandler
 			}
 			if (_uiGuides != null)
 			{
-				byte[] array6 = UiGuideCn115.Build(_uiGuides.Read(accountId2, character.Id), Convert.FromHexString(_options.UiGuideTrailerHex));
-				await connection.Sink.SendAsync(GamePacketCn115.Seal(0, 426, Cn115PacketCipher.Transform(keys, 426, array6, encrypt: true)), "CN115 saved UI guides", ct);
+				byte[] array7 = UiGuideCn115.Build(_uiGuides.Read(accountId2, character.Id), Convert.FromHexString(_options.UiGuideTrailerHex));
+				await connection.Sink.SendAsync(GamePacketCn115.Seal(0, 426, Cn115PacketCipher.Transform(keys, 426, array7, encrypt: true)), "CN115 saved UI guides", ct);
+			}
+			if (_inventory?.StoryBooks != null)
+			{
+				await _inventory.StoryBooks.RestoreAsync(connection, character, ct);
+			}
+			if (_inventory?.AccountItems != null)
+			{
+				await _inventory.AccountItems.RestoreAsync(connection, character, ct);
+			}
+			if (_inventory != null)
+			{
+				await _inventory.SendMonsterBookAsync(connection, character, null, ct);
+			}
+			if (_inventory != null)
+			{
+				await _inventory.SendUpgradePotionTimersAsync(connection, character, timerOwner, 0u, _log, ct);
 			}
 			if (Skins != null)
 			{
@@ -359,7 +435,7 @@ public sealed class Cn115SelectCharacterHandler : IGameMessageHandler
 			_log.Write(ProtocolLogLevel.Info, "SELECT", $"Selected local slot={slot} id={character.Id}; awaiting town request", connection.ConnectionId);
 			if (!_options.ReturnTownWaitForClientReady || !connection.LastReturnSelectionSequence.HasValue)
 			{
-				await SendTownInitializationAsync(connection, character, keys, ct);
+				await SendTownInitializationAsync(connection, character, keys, ct, timerOwner);
 				return;
 			}
 			connection.PendingReturnTownCharacterId = character.Id;
@@ -396,7 +472,7 @@ public sealed class Cn115SelectCharacterHandler : IGameMessageHandler
 			return;
 		}
 		ushort num = (ushort)(BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11)) - connection.PendingReturnTownSequence);
-		if ((num < 32768 && num != 0) || 1 == 0)
+		if (num < 32768 && num != 0)
 		{
 			CharacterRecord characterRecord = _characters.List(valueOrDefault).FirstOrDefault((CharacterRecord row) => row.Id == characterId);
 			if ((object)characterRecord != null)
@@ -414,8 +490,47 @@ public sealed class Cn115SelectCharacterHandler : IGameMessageHandler
 		return connection.Sink.SendAsync(GamePacketCn115.Seal(0, 124, array), "CN115 town completion UI checks", ct);
 	}
 
-	private async Task SendTownInitializationAsync(GameConnectionState connection, CharacterRecord character, byte[] keys, CancellationToken ct)
+	private async Task SendTownInitializationAsync(GameConnectionState connection, CharacterRecord character, byte[] keys, CancellationToken ct, LogicalSession.IdentityStamp? expected = null)
 	{
+		LogicalSession.IdentityStamp skillOwner = expected ?? connection.Session.ReadIdentity();
+		if (!connection.Session.Owns(skillOwner) || skillOwner.Account != character.AccountId || skillOwner.Character != character.Id)
+		{
+			return;
+		}
+		connection.RestoreTownBuffBindings = async (GameConnectionState c, long actor, CancellationToken token) =>
+		{
+			Cn115BuffSwap cn115BuffSwap = _inventory?.BuffSwap;
+			if (cn115BuffSwap != null && c.Session.SelectedCharacterId == actor)
+			{
+				long? accountId = c.Session.AccountId;
+				if (accountId.HasValue)
+				{
+					long valueOrDefault2 = accountId.GetValueOrDefault();
+					CharacterRecord characterRecord = _characters.Find(valueOrDefault2, actor);
+					if ((object)characterRecord != null)
+					{
+						await cn115BuffSwap.SendAsync(c, characterRecord, force: true, token);
+					}
+				}
+			}
+		};
+		Cn115TownQuestRefresh.BindTownOathSelection(connection, async (GameConnectionState c, long actor, CancellationToken token) =>
+		{
+			Cn115OathSelection? oathSelection = _inventory?.OathSelection;
+			if (oathSelection != null && c.Session.SelectedCharacterId == actor)
+			{
+				long? accountId = c.Session.AccountId;
+				if (accountId.HasValue)
+				{
+					CharacterRecord? characterRecord = _characters.Find(accountId.GetValueOrDefault(), actor);
+					if (characterRecord != null)
+					{
+						await oathSelection.SendAsync(c, characterRecord, token, force: true);
+					}
+				}
+			}
+		});
+		string? specialRejectionNotice = SpecialChannelRejectionNotice?.Invoke(connection, character);
 		if (ProjectChannelTown != null)
 		{
 			character = ProjectChannelTown(connection, character) ?? throw new InvalidDataException("Special channel admission changed during selection");
@@ -423,6 +538,14 @@ public sealed class Cn115SelectCharacterHandler : IGameMessageHandler
 		if (ExplorerClub != null)
 		{
 			await ExplorerClub.SendSnapshotAsync(connection, character.AccountId, character.Id, ct);
+		}
+		if (_inventory?.SeasonLevel != null && connection.Session.Owns(skillOwner))
+		{
+			await _inventory.SeasonLevel.SendAsync(connection, character, ct);
+		}
+		if (_inventory?.SkyExploration != null && connection.Session.Owns(skillOwner))
+		{
+			await _inventory.SkyExploration.SendAsync(connection, character, ct);
 		}
 		if (_options.TownEntityEnabled && (_skillSlots?.Learning != null || character.Job == 0) && character.Level >= 1 && character.Level <= _options.SupportedTownMaximumLevel)
 		{
@@ -434,35 +557,74 @@ public sealed class Cn115SelectCharacterHandler : IGameMessageHandler
 				character.Level,
 				0,
 				0
-			}, _inventory?.Appearance(character) ?? Array.Empty<TownSlayerEntityCn115.Equipment>(), _inventory?.EntityTail(character) ?? OdysseyIdentityCn115.Entity(_entityTail, character.IsOdyssey)));
+			}, _inventory?.Appearance(character) ?? Array.Empty<TownSlayerEntityCn115.Equipment>(), _inventory?.EntityTail(character, connection.Cn115ServerNo) ?? Cn115Inventory.ApplyEntityTailServerNo(OdysseyIdentityCn115.Entity(_entityTail, character.IsOdyssey), connection.Cn115ServerNo)));
 			await connection.Sink.SendAsync(Cn115PacketCipher.BuildOp2(keys, array, compressed: true), "CN115 single Slayer mode0 (configured state/tail; town initialization incomplete)", ct).ConfigureAwait(continueOnCapturedContext: false);
 			_log.Write(ProtocolLogLevel.Info, "TOWN", $"Sent mode0 for local object={character.Id}", connection.ConnectionId);
 			if (_options.TownStatsEnabled)
 			{
+				if (!connection.Session.Owns(skillOwner))
+				{
+					return;
+				}
+				Cn115Skills learning = _skillSlots?.Learning;
+				SkillPageRecord[] skillPages = learning?.Read(character);
 				if (_options.TownSkillInfoEnabled)
 				{
-					byte[] obj = _skillSlots?.Build(connection.Session.AccountId.Value, character.Id, character.Level) ?? _skillInfo;
+					byte[] obj = ((learning != null) ? learning.Build(character, skillPages) : (_skillSlots?.Build(connection.Session.AccountId.Value, character.Id, character.Level) ?? _skillInfo));
 					byte[] array2 = new byte[(obj.Length + 7) / 8 * 8];
 					obj.CopyTo(array2, 0);
+					if (!connection.Session.Owns(skillOwner))
+					{
+						return;
+					}
 					await connection.Sink.SendAsync(GamePacketCn115.Seal(0, 19, Cn115PacketCipher.Transform(keys, 19, array2, encrypt: true)), "CN115 initial skill pages/slots/commands", ct).ConfigureAwait(continueOnCapturedContext: false);
+					if (!connection.Session.Owns(skillOwner))
+					{
+						return;
+					}
 					connection.SkillSlotsReadyCharacter = character.Id;
 					connection.SkillLevelSent = character.Level;
-					Cn115Skills learning = _skillSlots?.Learning;
 					if (learning != null)
 					{
-						await learning.RestorePresetAsync(connection, character, ct);
-						await learning.RestoreCombosAsync(connection, character, ct);
+						await learning.RestorePresetAsync(connection, character, ct, skillPages);
+						if (!connection.Session.Owns(skillOwner))
+						{
+							return;
+						}
+						await learning.RestoreCombosAsync(connection, character, ct, skillPages);
+						if (!connection.Session.Owns(skillOwner))
+						{
+							return;
+						}
+						await learning.RestoreSwitchesAsync(connection, character, ct, skillPages);
+						if (!connection.Session.Owns(skillOwner))
+						{
+							return;
+						}
+						await learning.RestoreEquipmentSkillAsync(connection, character, ct, skillPages);
+						if (!connection.Session.Owns(skillOwner))
+						{
+							return;
+						}
+						if (learning.Guides != null)
+						{
+							await learning.Guides.RestoreAsync(connection, character, ct);
+						}
 					}
 					_log.Write(ProtocolLogLevel.Info, "SKILLS", $"Sent notification19 object={character.Id} pages=2 skills={_skills.Length / 3}", connection.ConnectionId);
 				}
 				byte[][] skills = (from i in Enumerable.Range(0, _skills.Length / 3)
 					select _skills.AsSpan(i * 3, 3).ToArray()).ToArray();
-				TownSlayerStatsCn115.SkillPage[] pages = _skillSlots?.Learning?.Stats(character) ?? new TownSlayerStatsCn115.SkillPage[2]
+				if (!connection.Session.Owns(skillOwner))
+				{
+					return;
+				}
+				TownSlayerStatsCn115.SkillPage[] pages = learning?.Stats(character, skillPages) ?? new TownSlayerStatsCn115.SkillPage[2]
 				{
 					new TownSlayerStatsCn115.SkillPage(skills, new byte[53]),
 					new TownSlayerStatsCn115.SkillPage(skills, new byte[53])
 				};
-				Cn115ExplorerClub? explorerClub = ExplorerClub;
+				Cn115ExplorerClub explorerClub = ExplorerClub;
 				uint? explorerLevel = ((explorerClub != null) ? new uint?(explorerClub.EffectLevel(character.AccountId)) : _inventory?.ExplorerLevel?.Invoke(character));
 				byte[] array3;
 				if (explorerLevel.HasValue)
@@ -475,9 +637,15 @@ public sealed class Cn115SelectCharacterHandler : IGameMessageHandler
 					array3 = _statsFooter;
 				}
 				byte[] footer = array3;
+				Cn110GuildCombatBonus cn110GuildCombatBonus = _inventory?.GuildCombatBonus?.Invoke(character) ?? Cn110GuildCombatBonus.Zero;
+				byte[] combat = PvfCharacterStats.Default.Build(character, _combat, cn110GuildCombatBonus);
 				checked
 				{
-					byte[] array4 = TownSlayerStatsCn115.Build(new TownSlayerStatsCn115.Body(connection.Cn115ServerNo, connection.Cn115ChannelNo, EquipmentSlotLocksCn115.Stats(FameStateCn115.Stats(_statsState, fame), character.EquipmentSlots), (ushort)character.Id, (ulong)character.Experience, PvfCharacterStats.Default.Build(character, _combat), EquipmentSlotLocksCn115.ExtraEquipment(character.EquipmentSlots), _inventory?.Worn(character) ?? Array.Empty<byte[]>(), _inventory?.NameTagStats(character) ?? new byte[25], new byte[8], byte.MaxValue, pages, (_inventory?.Creatures?.WornLevel(character)).GetValueOrDefault(), Array.Empty<byte[]>(), footer), (_inventory == null) ? null : new Func<uint, TownEquipmentCn115.Shape>(_inventory.Shape));
+					connection.TrackCharacterProjection();
+					byte[] statsState = EquipmentSlotLocksCn115.Stats(FameStateCn115.Stats(_statsState, fame), character.EquipmentSlots);
+					_inventory?.OathSelection?.ApplyStatsState(character, statsState);
+					byte[] array4 = TownSlayerStatsCn115.Build(new TownSlayerStatsCn115.Body(connection.Cn115ServerNo, connection.Cn115ChannelNo, statsState, (ushort)character.Id, (ulong)character.Experience, combat, EquipmentSlotLocksCn115.ExtraEquipment(character.EquipmentSlots), _inventory?.Worn(character) ?? Array.Empty<byte[]>(), _inventory?.NameTagStats(character) ?? new byte[25], new byte[8], byte.MaxValue, pages, (_inventory?.Creatures?.WornLevel(character)).GetValueOrDefault(), ConquestEntries?.BuildTownStatsIncountRows(character.AccountId, character.Id) ?? Array.Empty<byte[]>(), footer, _inventory?.WornOdds(character) ?? Array.Empty<TownSlayerStatsCn115.OddItem>()), (_inventory == null) ? null : new Func<uint, TownEquipmentCn115.Shape>(_inventory.Shape));
+					connection.LastGuildCombatBonusSent = (character.Id, cn110GuildCombatBonus);
 					await connection.Sink.SendAsync(Cn115PacketCipher.BuildOp2(keys, array4, compressed: true), "CN115 mode1 PVF character combat and saved equipment/skills", ct).ConfigureAwait(continueOnCapturedContext: false);
 					Cn115Fatigue fatigue = Fatigue;
 					if (fatigue != null)
@@ -498,7 +666,7 @@ public sealed class Cn115SelectCharacterHandler : IGameMessageHandler
 					Cn115OathSelection cn115OathSelection = _inventory?.OathSelection;
 					if (cn115OathSelection != null)
 					{
-						await cn115OathSelection.SendAsync(connection, character, ct);
+						await cn115OathSelection.SendAsync(connection, character, ct, force: true);
 					}
 					connection.CombatLevelSent = character.Level;
 					connection.ExplorerLevelSent = explorerLevel;
@@ -506,7 +674,7 @@ public sealed class Cn115SelectCharacterHandler : IGameMessageHandler
 					_log.Write(ProtocolLogLevel.Info, "TOWN", $"Sent mode1 for local object={character.Id}; town completion pending", connection.ConnectionId);
 					if (_progression != null)
 					{
-						await _progression.SendExperienceAsync(connection, character, ct).ConfigureAwait(continueOnCapturedContext: false);
+						await _progression.SendExperienceAsync(connection, character, ct, character.Level < _options.SupportedTownMaximumLevel).ConfigureAwait(continueOnCapturedContext: false);
 						await _progression.SendCompletedQuestsAsync(connection, character, ct).ConfigureAwait(continueOnCapturedContext: false);
 						await _progression.SendQuestsAsync(connection, character, ct).ConfigureAwait(continueOnCapturedContext: false);
 					}
@@ -522,6 +690,10 @@ public sealed class Cn115SelectCharacterHandler : IGameMessageHandler
 					if (cn115KnightShields != null)
 					{
 						await cn115KnightShields.SendAsync(connection, character, ct);
+					}
+					if (ConquestEntries != null && connection.Session.Owns(skillOwner))
+					{
+						await ConquestEntries.SendAsync(connection, character, ct).ConfigureAwait(continueOnCapturedContext: false);
 					}
 					if (_options.TownCompleteEnabled)
 					{
@@ -571,9 +743,37 @@ public sealed class Cn115SelectCharacterHandler : IGameMessageHandler
 		{
 			await Hotkeys.RestoreAsync(connection, character.AccountId, character.Id, ct);
 		}
+		if (_inventory?.GoldCarry != null)
+		{
+			await _inventory.GoldCarry.RestoreAsync(connection, character, ct);
+		}
+		if (_inventory?.AvatarPresets != null)
+		{
+			await _inventory.AvatarPresets.RestoreAsync(connection, character, ct);
+		}
+		if (_inventory != null)
+		{
+			await _inventory.SendAvatarSourcePositionsAsync(connection, character, ct);
+		}
+		if (ExpertJobs != null)
+		{
+			await ExpertJobs.SendAsync(connection, character, ct);
+		}
 		if (Odyssey != null)
 		{
 			await Odyssey.SendProgressAsync(connection, character, ct);
+		}
+		if (connection.QuestAdventure == null && connection.CombatLevelSent.HasValue)
+		{
+			await connection.RestoreTownBuffBindings(connection, character.Id, ct);
+		}
+		if (AfterTownInitializedAsync != null && connection.Session.Owns(skillOwner))
+		{
+			await AfterTownInitializedAsync(connection, character, ct);
+		}
+		if (connection.TutorialReturnSent && specialRejectionNotice is { Length: > 0 } && connection.Session.Owns(skillOwner))
+		{
+			await connection.Sink.SendAsync(GamePacketCn115.Seal(0, 488, Cn115PacketCipher.Transform(keys, 488, SkillLearningCn115.Pad(Cn110RaidWave3.Notice(specialRejectionNotice), 16), encrypt: true)), "CN115 special channel fallback notice", ct).ConfigureAwait(continueOnCapturedContext: false);
 		}
 	}
 }

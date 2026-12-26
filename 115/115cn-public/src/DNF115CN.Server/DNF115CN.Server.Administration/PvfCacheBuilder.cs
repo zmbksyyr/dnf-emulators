@@ -19,19 +19,20 @@ public static class PvfCacheBuilder
 
 	public static async Task<int> BuildAsync(ServerConfig config, TextWriter output)
 	{
+		var clock = System.Diagnostics.Stopwatch.StartNew();
 		try
 		{
-			Progress(output, 0, "校验客户端文件");
+			Progress(output, clock, 0, "校验客户端文件");
 			using PvfGameContent pvfGameContent = new PvfGameContent(await PvfContentSource.OpenAsync(config.RequireClientDirectory(), config.ResolvePvfCacheDirectory()));
-			Progress(output, 8, "读取物品与任务目录");
+			Progress(output, clock, 8, "读取物品与任务目录");
 			pvfGameContent.Documents.Index("equipment");
 			pvfGameContent.Documents.Index("stackable");
 			pvfGameContent.Documents.Index("quest");
-			Progress(output, 15, "读取角色与装备数据");
+			Progress(output, clock, 15, "读取角色与装备数据");
 			pvfGameContent.GetPvfCharacterStats();
 			pvfGameContent.GetPvfEquipmentArmory();
 			pvfGameContent.GetPvfEquipment115();
-			Progress(output, 22, "读取客户端串表");
+			Progress(output, clock, 22, "读取客户端串表");
 			PvfStringTable strings = new PvfStringTable(pvfGameContent.Documents);
 			int reported = -1;
 			PvfItemIndex pvfItemIndex = new PvfItemIndex(pvfGameContent.Documents, strings, (int done, int num2) =>
@@ -40,12 +41,12 @@ public static class PvfCacheBuilder
 				if (num != reported)
 				{
 					reported = num;
-					Progress(output, Math.Min(99, num), $"建立物品索引 {done:N0} / {num2:N0}");
+					Progress(output, clock, Math.Min(99, num), $"建立物品索引 {done:N0} / {num2:N0}");
 				}
 			});
-			Progress(output, 25, "建立物品索引");
+			Progress(output, clock, 25, "建立物品索引");
 			int total = pvfItemIndex.Total;
-			Progress(output, 100, "PVF 缓存已建立");
+			Progress(output, clock, 100, "PVF 缓存已建立");
 			Result(output, pvfGameContent.Source, complete: true, total);
 			return 0;
 		}
@@ -71,14 +72,17 @@ public static class PvfCacheBuilder
 		}
 	}
 
-	private static void Progress(TextWriter output, int percent, string message)
+	private static void Progress(TextWriter output, System.Diagnostics.Stopwatch clock, int percent, string message)
 	{
 		IFormatProvider invariantCulture = CultureInfo.InvariantCulture;
-		DefaultInterpolatedStringHandler handler = new DefaultInterpolatedStringHandler(10, 2, invariantCulture);
+		DefaultInterpolatedStringHandler handler = new DefaultInterpolatedStringHandler(16, 3, invariantCulture);
 		handler.AppendLiteral("PROGRESS ");
 		handler.AppendFormatted(percent);
 		handler.AppendLiteral(" ");
 		handler.AppendFormatted(message);
+		handler.AppendLiteral(" [");
+		handler.AppendFormatted(clock.Elapsed.TotalSeconds, "F1");
+		handler.AppendLiteral("s]");
 		output.WriteLine(string.Create(invariantCulture, ref handler));
 	}
 

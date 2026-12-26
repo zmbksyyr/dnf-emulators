@@ -74,7 +74,9 @@ public sealed class ChannelScriptCatalog
 		return entries.GetValueOrDefault((Resolve(server), channel));
 	}
 
-	private int Resolve(int server)
+	internal bool SameServer(int left, int right) => Resolve(left) == Resolve(right);
+
+	internal int Resolve(int server)
 	{
 		HashSet<int> hashSet = new HashSet<int>();
 		int value;
@@ -93,22 +95,16 @@ public sealed class ChannelScriptCatalog
 	{
 		return int.Parse(row.Groups[group].Value, CultureInfo.InvariantCulture);
 	}
-
-	[GeneratedRegex("^\\s*\\[server\\]\\s+(\\d+)\\s*$")]
 	[GeneratedCode("System.Text.RegularExpressions.Generator", "10.0.14.42308")]
 	private static Regex ServerLine()
 	{
 		return _003CRegexGenerator_g_003EF93C81205327EEC2D7C0E433CA74A1C01C4BE022621FCF131B72E05783A35068E__ServerLine_0.Instance;
 	}
-
-	[GeneratedRegex("^\\s*\\[twins\\]\\s+(\\d+)\\s+(\\d+)\\s*$")]
 	[GeneratedCode("System.Text.RegularExpressions.Generator", "10.0.14.42308")]
 	private static Regex TwinLine()
 	{
 		return _003CRegexGenerator_g_003EF93C81205327EEC2D7C0E433CA74A1C01C4BE022621FCF131B72E05783A35068E__TwinLine_1.Instance;
 	}
-
-	[GeneratedRegex("^\\s*(\\d+)\\s+`[^`]*`\\s+(\\d+)\\s+`(\\[[^`]+\\])`(?:\\s|$)")]
 	[GeneratedCode("System.Text.RegularExpressions.Generator", "10.0.14.42308")]
 	private static Regex ChannelLine()
 	{

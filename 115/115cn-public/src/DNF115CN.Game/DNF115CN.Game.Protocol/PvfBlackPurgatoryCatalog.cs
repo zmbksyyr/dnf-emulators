@@ -24,13 +24,13 @@ public sealed class PvfBlackPurgatoryCatalog
 
 	public sealed record Mode(int Id, int Dungeon, int MinimumMembers, int Fatigue, int Seconds, int WarningSeconds, int RetryItem, int[] RetreatSeconds, int ResetSkillLimit, int ResetSkillObject, int Boss, int[] DarkMonsters, int[] Followers, int[] Chieftains, int[] NamedMonsters, int RescueTrigger, int[] SelectedApcs, Apc[] Apcs, Maze[] Mazes)
 	{
-		public int Level { get; init; }
+		public int Level { get; set; }
 
-		public int CoinLimit { get; init; }
+		public int CoinLimit { get; set; }
 
-		public int Difficulty { get; init; }
+		public int Difficulty { get; set; }
 
-		public int CounterDungeon { get; init; }
+		public int CounterDungeon { get; set; }
 	}
 
 	public const string Path = "etc/semiraid/blackpurgatory/blackpurgatory.etc";

@@ -16,7 +16,7 @@ public sealed class TayberrsRunStore(SqliteSpecialDungeonStore store, SqliteInve
 
 	public sealed record Transition(byte[] Response, IReadOnlyList<SpecialDungeonEconomy> Economy)
 	{
-		public IReadOnlyList<SpecialDungeonQuestProgress> Quests { get; init; } = Array.Empty<SpecialDungeonQuestProgress>();
+		public IReadOnlyList<SpecialDungeonQuestProgress> Quests { get; set; } = Array.Empty<SpecialDungeonQuestProgress>();
 	}
 
 	public sealed record Envelope(string Process, TayberrsRun.Checkpoint State, string? BindingRules);
@@ -25,11 +25,11 @@ public sealed class TayberrsRunStore(SqliteSpecialDungeonStore store, SqliteInve
 
 	private readonly string process = Guid.NewGuid().ToString("N");
 
-	public Cn115GmDropRules? GmDrops { get; init; }
+	public Cn115GmDropRules? GmDrops { get; set; }
 
 	public DungeonAccessSettings Access => GmDrops?.Access ?? new DungeonAccessSettings();
 
-	public Cn115SingleDungeonBindings? Bindings { get; init; }
+	public Cn115SingleDungeonBindings? Bindings { get; set; }
 
 	public int Usage(SpecialDungeonOwner owner, string period, string counter)
 	{
@@ -246,6 +246,10 @@ public sealed class TayberrsRunStore(SqliteSpecialDungeonStore store, SqliteInve
 
 	private TayberrsRun Decode(SavedSpecialDungeon saved, DateTimeOffset now)
 	{
+		if (saved.Content != Content)
+		{
+			throw new InvalidDataException("Another special run owns this character");
+		}
 		Envelope envelope = JsonSerializer.Deserialize<Envelope>(saved.Payload) ?? throw Bad("missing checkpoint");
 		HashSet<SpecialDungeonOwner> hashSet = envelope.State.Members.Select((TayberrsRun.Member m) => new SpecialDungeonOwner(m.Account, m.Character)).ToHashSet();
 		if (saved.RunId != envelope.State.Id.ToString("N") || saved.RulesHash != envelope.State.RulesHash || envelope.State.DisconnectSeconds != disconnectSeconds || envelope.BindingRules != Bindings?.Fingerprint || !(saved.Closed ? saved.Owners.ToHashSet().IsSubsetOf(hashSet) : saved.Owners.ToHashSet().SetEquals(hashSet)))

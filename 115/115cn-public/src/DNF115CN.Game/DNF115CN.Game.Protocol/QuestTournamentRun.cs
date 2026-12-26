@@ -8,7 +8,7 @@ using DNF115CN.Protocol.Game;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class QuestTournamentRun
+public sealed partial class QuestTournamentRun
 {
 	public TournamentParticipant[][] Rounds { get; }
 
@@ -17,6 +17,8 @@ public sealed class QuestTournamentRun
 	public uint Seed { get; }
 
 	public int CompletedRounds { get; set; }
+
+    public uint RewardExperience { get; set; }
 
 	public bool CardsOpened { get; set; }
 

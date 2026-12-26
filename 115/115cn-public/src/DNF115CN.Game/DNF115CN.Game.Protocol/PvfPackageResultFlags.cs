@@ -5,32 +5,21 @@ using DNF115CN.Persistence;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed record PvfPackageResultFlags(bool ZeroPrice, bool BanTradableSoul)
+public sealed record PvfPackageResultFlags(bool ZeroPrice, bool BanTradableSoul, bool DisjointOnlyEquipmentJournal = false)
 {
-	public bool Any
-	{
-		get
-		{
-			if (!ZeroPrice)
-			{
-				return BanTradableSoul;
-			}
-			return true;
-		}
-	}
+	public bool Any => ZeroPrice || BanTradableSoul || DisjointOnlyEquipmentJournal;
 
 	public static bool Handles(string section)
 	{
-		if (section == "[zero price]" || section == "[ban tradable soul by disjoint]")
-		{
-			return true;
-		}
-		return false;
+		return section is "[zero price]" or "[ban tradable soul by disjoint]" or "[set disjoint only equipment journal]";
 	}
 
 	public static PvfPackageResultFlags Read(PvfContentRecord source)
 	{
-		return new PvfPackageResultFlags(Flag(source, "[zero price]"), Flag(source, "[ban tradable soul by disjoint]"));
+		return new PvfPackageResultFlags(
+			Flag(source, "[zero price]"),
+			Flag(source, "[ban tradable soul by disjoint]"),
+			Flag(source, "[set disjoint only equipment journal]"));
 	}
 
 	public byte[] Apply(byte[] state, bool ordinaryEquipment)
@@ -48,7 +37,11 @@ public sealed record PvfPackageResultFlags(bool ZeroPrice, bool BanTradableSoul)
 		{
 			array[187] |= 2;
 		}
-		if (BanTradableSoul & ordinaryEquipment)
+		if (DisjointOnlyEquipmentJournal && ordinaryEquipment)
+		{
+			array[123] |= 16;
+		}
+		if (BanTradableSoul && ordinaryEquipment)
 		{
 			array[123] |= 128;
 		}
@@ -60,6 +53,15 @@ public sealed record PvfPackageResultFlags(bool ZeroPrice, bool BanTradableSoul)
 		if (state.Length == 212)
 		{
 			return (state[123] & 0x80) != 0;
+		}
+		return false;
+	}
+
+	public static bool DisjointsOnlyEquipmentJournal(ReadOnlySpan<byte> state)
+	{
+		if (state.Length == 212)
+		{
+			return (state[123] & 0x10) != 0;
 		}
 		return false;
 	}

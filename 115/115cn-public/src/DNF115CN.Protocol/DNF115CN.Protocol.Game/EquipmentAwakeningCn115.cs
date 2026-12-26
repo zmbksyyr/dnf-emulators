@@ -36,7 +36,8 @@ public static class EquipmentAwakeningCn115
 		array[197] = level;
 		if (upgrade)
 		{
-			array[123] &= 207;
+			// Native FUN_144b67620 clears both journal-only (0x10) and bit 0x20 on promotion.
+			array[123] &= 0xCF;
 		}
 		return array;
 	}

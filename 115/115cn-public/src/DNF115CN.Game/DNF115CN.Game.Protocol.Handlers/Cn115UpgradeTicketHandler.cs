@@ -7,6 +7,7 @@ using DNF115CN.Game.Diagnostics;
 using DNF115CN.Game.Sessions;
 using DNF115CN.Persistence;
 using DNF115CN.Protocol.Game;
+using Microsoft.Data.Sqlite;
 
 namespace DNF115CN.Game.Protocol.Handlers;
 
@@ -46,7 +47,11 @@ public sealed class Cn115UpgradeTicketHandler(ICharacterStore characters, Cn115U
 		{
 			return;
 		}
-		byte[] array;
+		var stamp = connection.Session.ReadIdentity();
+        if (stamp.Account != character.AccountId || stamp.Character != character.Id || !connection.Session.Owns(stamp)) return;
+        bool destroyed = false;
+        bool vaultSource = false;
+        byte[] array;
 		try
 		{
 			if (connection.QuestAdventure != null || (connection.SceneEntrySent && !connection.TutorialReturnSent))
@@ -54,22 +59,38 @@ public sealed class Cn115UpgradeTicketHandler(ICharacterStore characters, Cn115U
 				throw new InvalidDataException("Upgrade ticket requires town");
 			}
 			byte[] identity = Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, frame.Span.Slice(13), encrypt: false);
+			vaultSource = identity.Length > 8 && Cn115Storage.IsStorage(identity[8]);
 			ushort value = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
-			InventoryUseResult inventoryUseResult = service.Use(character, $"ticket:{instance}:{connection.ConnectionId}:{value}", identity);
+			string operationKey = Cn110EquipmentUtilityWireReplayR360.UpgradeTicket(valueOrDefault, valueOrDefault2, value, identity);
+			InventoryUseResult inventoryUseResult = service.Use(character, operationKey, identity);
 			array = inventoryUseResult.Response;
 			log.Write(ProtocolLogLevel.Info, "ENHANCE", $"Upgrade ticket committed replay={inventoryUseResult.Replayed} sourceSlot={BinaryPrimitives.ReadInt16LittleEndian(array.AsSpan(2))} remaining={BinaryPrimitives.ReadUInt32LittleEndian(array.AsSpan(4))} method={array[10]} old={array[11]} result={array[12]} new={array[13]}", connection.ConnectionId);
-			if (array[12] == 3)
+			destroyed = !inventoryUseResult.Replayed && array[12] == 3;
+            if (array[12] == 3)
 			{
 				log.Write(ProtocolLogLevel.Info, "LOCAL-RULE", "Nonofficial destruction compensation formula; an attached ordinary fusion stone returns as its original complete instance.", connection.ConnectionId);
 			}
 		}
-		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? true : false)
+		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
 		{
 			log.Write(ProtocolLogLevel.Warn, "ENHANCE", "Upgrade ticket not consumed: " + ex.Message, connection.ConnectionId);
 			array = UpgradeTicketCn115.Failure(options.UpgradeTicketFailureCode);
 		}
-		await connection.Sink.SendAsync(GamePacketCn115.Seal(1, OpCode, Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, array, encrypt: true)), "CN115 upgrade ticket result", ct);
-		await inventory.SendBagsAsync(connection, character, ct);
-		await inventory.RefreshAsync(connection, character, ct);
+		if (!connection.Session.Owns(stamp)) return;
+        await connection.Sink.SendAsync(GamePacketCn115.Seal(1, OpCode, Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, array, encrypt: true)), "CN115 upgrade ticket result", ct);
+		if (destroyed && connection.Session.Owns(stamp))
+            await connection.Sink.SendAsync(Cn110EquipmentWave2.DestructionNotice(cn115KeyMaterial), "CN115 equipment destroyed", ct);
+        if (!connection.Session.Owns(stamp)) return;
+        var slots = Cn110EquipmentEditWire.UpgradeSlots(array, vaultSource);
+        if (slots == null)
+            await inventory.SendBagsAsync(connection, character, ct);
+        else
+            await inventory.SendEquipmentEditSlotsAsync(connection, character, stamp, slots, ct);
+        if (connection.Session.Owns(stamp))
+            await inventory.RefreshAsync(connection, character, ct);
+        if (vaultSource && array.Length > 0 && array[0] == 1 && connection.Session.Owns(stamp) && inventory.EquipmentVault?.Storage is { } storage)
+            await storage.SendAsync(connection, character, ct);
+        if (destroyed && connection.Session.Owns(stamp))
+            await inventory.Armory.SendAsync(connection, character, ct);
 	}
 }

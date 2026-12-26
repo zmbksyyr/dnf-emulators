@@ -10,19 +10,55 @@ using DNF115CN.Protocol.Game;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class Cn115Skills(SqliteSkillStore store, PvfSkillCatalog catalog, ICharacterStore characters, Cn115BootstrapOptions options, Cn115Premiums? premiums = null)
+public sealed partial class Cn115Skills(SqliteSkillStore store, PvfSkillCatalog catalog, ICharacterStore characters, Cn115BootstrapOptions options, Cn115Premiums? premiums = null)
 {
 	private readonly byte[] awakeningLevels = AwakeningLevels(options);
 
+    public PvfQuestChain? AwakeningQuests { get; init; }
+
 	public PvfSkillCatalog Catalog => catalog;
+
+    public Cn115GmDropRules? GmRules { get; init; }
+    public bool EarlyCustomization => GmRules?.Snapshot.EarlySkillCustomization == true;
+    private bool CanCustomize(CharacterRecord character) => CustomizationUnlocked(character, EarlyCustomization);
+
+    private SkillPageRecord VisiblePage(CharacterRecord character, SkillPageRecord page)
+    {
+        if (!CanCustomize(character))
+            return page with { Points = 0, Enhancement = new byte[21], Evolution = new byte[40] };
+        int active = ActiveEvolutions(page.Evolution);
+        if (page.Points != 0 || active <= (EarlyCustomization ? 8 : options.SkillCustomizationPoints)) return page;
+        int budget = CustomizationBudget(character);
+        if (active <= budget) return page;
+        var visible = (byte[])page.Evolution.Clone();
+        for (int i = 0; i < visible.Length; i += 8)
+        {
+            if (!IsActiveEvolution(visible.AsSpan(i)) || --budget >= 0) continue;
+            Array.Clear(visible, i, 8);
+            visible[i + 2] = 3;
+            visible[i + 7] = 1;
+        }
+        return page with { Evolution = visible };
+    }
+
+	public sealed record ComboSaveResult(bool Sanitized, string? Summary);
 
 	public void SaveCombos(CharacterRecord character, ComboSkillsCn115.Page request)
 	{
+		_ = SaveCombosWithReport(character, request);
+	}
+
+	public ComboSaveResult SaveCombosWithReport(CharacterRecord character, ComboSkillsCn115.Page request)
+	{
+		List<string>? skipped = null;
+		byte job = character.Job;
 		Change(character, (CharacterRecord current, SkillPageRecord[] pages) =>
 		{
+			job = current.Job;
+			skipped = null;
 			if (request.Index > 1)
 			{
-				throw new InvalidDataException("Invalid combo page");
+				throw new InvalidDataException($"Invalid combo page {request.Index}");
 			}
 			PvfSkillCatalog.Profession profession = catalog.For(current.Job);
 			HashSet<ushort> hashSet = (from s in profession.Skills
@@ -30,7 +66,7 @@ public sealed class Cn115Skills(SqliteSkillStore store, PvfSkillCatalog catalog,
 				select s.Id).ToHashSet();
 			if (hashSet.Count == 0 || request.Cells.Length > hashSet.Count)
 			{
-				throw new InvalidDataException("Profession has no matching combo cells");
+				throw new InvalidDataException($"Profession {current.Job} has no matching combo cells (slots={hashSet.Count}, requested={request.Cells.Length})");
 			}
 			SkillPageRecord skillPageRecord = pages[request.Index];
 			HashSet<ushort> known = skillPageRecord.Skills.Select((LearnedSkillRecord s) => s.Id).ToHashSet();
@@ -39,10 +75,40 @@ public sealed class Cn115Skills(SqliteSkillStore store, PvfSkillCatalog catalog,
 			ComboSkillsCn115.Cell[] cells = request.Cells;
 			foreach (ComboSkillsCn115.Cell cell in cells)
 			{
-				if (!hashSet.Contains(cell.Skill) || !known.Contains(cell.Skill) || !dictionary.TryAdd(cell.Skill, cell.Chain.ToArray()) || cell.Chain.Length > 255 || cell.Chain.Any((ushort id) => !known.Contains(id) || !profession.ById.TryGetValue(id, out PvfSkillCatalog.Skill value) || value.Passive || value.ComboSet != null || !used.Add(id)))
+				if (!hashSet.Contains(cell.Skill) || !known.Contains(cell.Skill) || cell.Chain.Length > 255 || dictionary.ContainsKey(cell.Skill))
 				{
-					throw new InvalidDataException("Combo arrangement contains unavailable or duplicate skills");
+					throw new InvalidDataException($"Combo slot {cell.Skill} is unavailable or duplicated on job={current.Job} page={request.Index}");
 				}
+				List<ushort> chain = new List<ushort>(cell.Chain.Length);
+				foreach (ushort id in cell.Chain)
+				{
+					if (!profession.ById.TryGetValue(id, out PvfSkillCatalog.Skill? value))
+					{
+						throw new InvalidDataException($"Unknown combo skill {id} in slot {cell.Skill} on job={current.Job} page={request.Index}");
+					}
+					if (!known.Contains(id))
+					{
+						(skipped ??= new List<string>()).Add($"unlearned:{id}@{cell.Skill}");
+						continue;
+					}
+					if (value.Passive)
+					{
+						(skipped ??= new List<string>()).Add($"passive:{id}@{cell.Skill}");
+						continue;
+					}
+					if (value.ComboSet != null)
+					{
+						(skipped ??= new List<string>()).Add($"comboset:{id}@{cell.Skill}");
+						continue;
+					}
+					if (!used.Add(id))
+					{
+						(skipped ??= new List<string>()).Add($"dup:{id}@{cell.Skill}");
+						continue;
+					}
+					chain.Add(id);
+				}
+				dictionary[cell.Skill] = chain.ToArray();
 			}
 			pages[request.Index] = skillPageRecord with
 			{
@@ -50,6 +116,9 @@ public sealed class Cn115Skills(SqliteSkillStore store, PvfSkillCatalog catalog,
 			};
 			return pages;
 		});
+		return skipped == null
+			? new ComboSaveResult(false, null)
+			: new ComboSaveResult(true, $"job={job} page={request.Index} stripped=[{string.Join(", ", skipped)}]");
 	}
 
 	public void ClearCombos(CharacterRecord character, byte page)
@@ -67,15 +136,15 @@ public sealed class Cn115Skills(SqliteSkillStore store, PvfSkillCatalog catalog,
 		return page.Combos.Where((KeyValuePair<ushort, ushort[]> c) => known.Contains(c.Key)).ToDictionary((KeyValuePair<ushort, ushort[]> c) => c.Key, (KeyValuePair<ushort, ushort[]> c) => c.Value.Where(known.Contains).ToArray());
 	}
 
-	public async Task RestoreCombosAsync(GameConnectionState connection, CharacterRecord character, CancellationToken ct)
+	public async Task RestoreCombosAsync(GameConnectionState connection, CharacterRecord character, CancellationToken ct, SkillPageRecord[]? pages = null)
 	{
 		if (!catalog.For(character.Job).Skills.Any((PvfSkillCatalog.Skill s) => s.ComboSet != null))
 		{
 			return;
 		}
-		ComboSkillsCn115.Page[] array = (from row in Read(character).Select((SkillPageRecord p, int i) => (p: p, i: i))
+		ComboSkillsCn115.Page[] array = (from row in (pages ?? Read(character)).Select((SkillPageRecord p, int i) => (p: p, i: i))
 			where row.p.Combos != null
-			select new ComboSkillsCn115.Page((byte)row.i, row.p.Combos.Select((KeyValuePair<ushort, ushort[]> c) => new ComboSkillsCn115.Cell(c.Key, c.Value)).ToArray())).ToArray();
+			select new ComboSkillsCn115.Page((byte)row.i, row.p.Combos.OrderBy((KeyValuePair<ushort, ushort[]> c) => c.Key).Select((KeyValuePair<ushort, ushort[]> c) => new ComboSkillsCn115.Cell(c.Key, c.Value)).ToArray())).ToArray();
 		if (array.Length != 0)
 		{
 			byte[] array2 = SkillLearningCn115.Pad(ComboSkillsCn115.Restore(array), 8);
@@ -111,13 +180,16 @@ public sealed class Cn115Skills(SqliteSkillStore store, PvfSkillCatalog catalog,
 		foreach (KeyValuePair<ushort, byte> item in source.OrderBy((KeyValuePair<ushort, byte> g) => profession.ById[g.Key].ComboSet == null))
 		{
 			PvfSkillCatalog.Skill skill = profession.ById[item.Key];
-			bool quick = !skill.Passive && (skill.Command.Length != 0 || skill.ComboSet != null);
+			bool quick = DefaultQuickSlot(skill);
 			list.Add(new LearnedSkillRecord(Allocate(list, quick), item.Key, item.Value));
 		}
-		return new SkillPageRecord(list.OrderBy((LearnedSkillRecord s) => s.Slot).ToArray(), CustomizationUnlocked(character) ? EmptyOptions(7) : new byte[21], CustomizationUnlocked(character) ? EmptyOptions(8) : new byte[40], Points(character, new byte[40]));
+		return new SkillPageRecord(list.OrderBy((LearnedSkillRecord s) => s.Slot).ToArray(), CanCustomize(character) ? EmptyOptions(7) : new byte[21], CanCustomize(character) ? EmptyOptions(8) : new byte[40], Points(character, new byte[40]));
 	}
 
-	private static byte Allocate(IReadOnlyList<LearnedSkillRecord> rows, bool quick)
+	private static bool DefaultQuickSlot(PvfSkillCatalog.Skill skill) =>
+        !skill.Passive && (skill.Command.Length != 0 || skill.ComboSet != null);
+
+    private static byte Allocate(IReadOnlyList<LearnedSkillRecord> rows, bool quick)
 	{
 		HashSet<byte> hashSet = rows.Select((LearnedSkillRecord s) => s.Slot).ToHashSet();
 		if (quick)
@@ -151,7 +223,9 @@ public sealed class Cn115Skills(SqliteSkillStore store, PvfSkillCatalog catalog,
 				LearnedSkillRecord learnedSkillRecord = initial.Skills.SingleOrDefault((LearnedSkillRecord s) => s.Id == row.SkillId);
 				if ((object)learnedSkillRecord == null)
 				{
-					throw new InvalidDataException("Legacy slot skill is absent from profession grants");
+					// A catalog removed with a MOD can leave rows in the older slot-only save.
+                    if (!catalog.For(character.Job).ById.ContainsKey(row.SkillId)) continue;
+                    throw new InvalidDataException("Legacy slot skill is absent from profession grants");
 				}
 				rows.Add(learnedSkillRecord with
 				{
@@ -162,7 +236,7 @@ public sealed class Cn115Skills(SqliteSkillStore store, PvfSkillCatalog catalog,
 			{
 				rows.Add(item with
 				{
-					Slot = Allocate(rows, !catalog.For(character.Job).ById[item.Id].Passive && (catalog.For(character.Job).ById[item.Id].Command.Length != 0 || catalog.For(character.Job).ById[item.Id].ComboSet != null))
+					Slot = Allocate(rows, DefaultQuickSlot(catalog.For(character.Job).ById[item.Id]))
 				});
 			}
 			return initial with
@@ -202,16 +276,18 @@ public sealed class Cn115Skills(SqliteSkillStore store, PvfSkillCatalog catalog,
 				Awakening = target
 			};
 			return (Awakening: target, Pages: Reconcile(character2, pages));
-		}).Character;
+		}, (owner, id) => AwakeningQuests?.IsFirstAwakeningQuest(owner, id) == true).Character;
 	}
 
-	private SkillPageRecord[] Reconcile(CharacterRecord character, SkillPageRecord[] pages)
+	public Handlers.Cn110SkillGuides? Guides { get; set; }
+
+    private SkillPageRecord[] Reconcile(CharacterRecord character, SkillPageRecord[] pages)
 	{
 		Dictionary<ushort, byte> free = catalog.FreeSkills(character, character.Awakening, Bonus(character));
 		IReadOnlyDictionary<ushort, PvfSkillCatalog.Skill> rules = catalog.For(character.Job).ById;
 		return pages.Select((SkillPageRecord page) =>
 		{
-			List<LearnedSkillRecord> rows = page.Skills.ToList();
+			List<LearnedSkillRecord> rows = page.Skills.Where(skill => rules.ContainsKey(skill.Id)).ToList();
 			foreach (KeyValuePair<ushort, byte> grant in free)
 			{
 				int num = rows.FindIndex((LearnedSkillRecord s) => s.Id == grant.Key);
@@ -224,7 +300,7 @@ public sealed class Cn115Skills(SqliteSkillStore store, PvfSkillCatalog catalog,
 				}
 				else
 				{
-					rows.Add(new LearnedSkillRecord(Allocate(rows, quick: false), grant.Key, grant.Value));
+					rows.Add(new LearnedSkillRecord(Allocate(rows, DefaultQuickSlot(rules[grant.Key])), grant.Key, grant.Value));
 				}
 			}
 			for (int num2 = rows.Count - 1; num2 >= 0; num2--)
@@ -299,16 +375,12 @@ public sealed class Cn115Skills(SqliteSkillStore store, PvfSkillCatalog catalog,
 			byte[] array3 = skillPageRecord.Evolution.ToArray();
 			ClearMissingOptions(array2, 7, skillPageRecord.Skills);
 			ClearMissingOptions(array3, 8, skillPageRecord.Skills);
-			if (CustomizationUnlocked(character))
+			if (CanCustomize(character))
 			{
 				NormalizeEmptyOptions(array2, 7);
 				NormalizeEmptyOptions(array3, 8);
 			}
-			else
-			{
-				Array.Clear(array2);
-				Array.Clear(array3);
-			}
+            // Keep valid choices dormant if the GM disables early customization.
 			return skillPageRecord with
 			{
 				Enhancement = array2,
@@ -342,12 +414,63 @@ public sealed class Cn115Skills(SqliteSkillStore store, PvfSkillCatalog catalog,
 
 	public SkillPageRecord[] Read(CharacterRecord character)
 	{
-		return Change(character, (CharacterRecord _, SkillPageRecord[] p) => p);
+		// Login and inspection must not persist a filtered view over a legacy build.
+		var (fresh, saved, slots) = store.ReadReadOnly(character.AccountId, character.Id);
+		if (saved != null || slots.Length != 0)
+		{
+			return Preview(fresh, saved ?? Initialize(fresh, slots));
+		}
+		return Change(character, (CharacterRecord _, SkillPageRecord[] p) => p).Select(p => VisiblePage(character, p)).ToArray();
+	}
+
+	/// <summary>
+	/// Pure read-only skill page view (never takes a SQLite write lock).
+	/// Safe for high-frequency tactics building, BuffSwap inspection, and N1382 snapshots.
+	/// </summary>
+	public SkillPageRecord[] ReadReadOnly(CharacterRecord character)
+	{
+		var (fresh, saved, legacySlots) = store.ReadReadOnly(character.AccountId, character.Id);
+		SkillPageRecord[] pages = saved ?? Initialize(fresh, legacySlots);
+		return Preview(fresh, pages);
+	}
+
+	public byte SelectPreferredSkillPageIndex(CharacterRecord character, SkillPageRecord[] pages)
+	{
+		if (pages.Length < 2)
+		{
+			return 0;
+		}
+		int sp0 = SpentSp(character, pages[0]);
+		int sp1 = SpentSp(character, pages[1]);
+		if (sp0 <= 0 && sp1 > 0)
+		{
+			return 1;
+		}
+		return 0;
+	}
+
+	internal int SpentSp(CharacterRecord character, SkillPageRecord page)
+	{
+		Dictionary<ushort, byte> free = catalog.FreeSkills(character, character.Awakening, Bonus(character));
+		IReadOnlyDictionary<ushort, PvfSkillCatalog.Skill> byId = catalog.For(character.Job).ById;
+		int spent = 0;
+		foreach (LearnedSkillRecord learned in page.Skills)
+		{
+			if (!byId.TryGetValue(learned.Id, out PvfSkillCatalog.Skill? sk))
+			{
+				continue;
+			}
+			for (int lv = free.GetValueOrDefault(learned.Id) + 1; lv <= learned.Level; lv++)
+			{
+				spent = checked(spent + sk.CostAt(lv));
+			}
+		}
+		return spent;
 	}
 
 	public SkillPageRecord[] Preview(CharacterRecord character, SkillPageRecord[] prepared)
 	{
-		return Reconcile(character, prepared);
+		return Reconcile(character, prepared).Select(p => VisiblePage(character, p)).ToArray();
 	}
 
 	public ushort RemainingSp(CharacterRecord character, SkillPageRecord page)
@@ -371,11 +494,20 @@ public sealed class Cn115Skills(SqliteSkillStore store, PvfSkillCatalog catalog,
 		return checked((ushort)num2);
 	}
 
-	public (SkillPageRecord Page, SkillLearningCn115.Learned[] Changes, bool CustomizationKept) Learn(CharacterRecord character, SkillLearningCn115.Learn request, bool completeCustomization = true)
+	public (SkillPageRecord Page, SkillLearningCn115.Learned[] Changes, bool CustomizationKept) Learn(CharacterRecord character, SkillLearningCn115.Learn request, bool completeCustomization = true,
+        string? replayKeyR140 = null, byte[]? responseTrailerR140 = null)
 	{
 		List<SkillLearningCn115.Learned> changed = new List<SkillLearningCn115.Learned>();
 		bool kept = false;
-		return (Page: Change(character, (CharacterRecord current, SkillPageRecord[] pages) =>
+        using var replayScopeR140 = replayKeyR140 == null ? null : Cn110SkillAtomicReplayR140.Begin(character.AccountId, character.Id, replayKeyR140,
+            (current, pages) =>
+            {
+                if (responseTrailerR140 == null) throw new InvalidOperationException("Missing skill replay trailer");
+                var page = VisiblePage(current, pages[request.Page]);
+                var wire = kept ? request with { Evolution = page.Evolution } : request;
+                return SkillLearningCn115.Success(wire, RemainingSp(current, page), 0, changed.ToArray(), page.Points, responseTrailerR140);
+            });
+		return (Page: VisiblePage(character, Change(character, (CharacterRecord current, SkillPageRecord[] pages) =>
 		{
 			SkillPageRecord skillPageRecord = pages[request.Page];
 			List<LearnedSkillRecord> list = skillPageRecord.Skills.ToList();
@@ -417,7 +549,8 @@ public sealed class Cn115Skills(SqliteSkillStore store, PvfSkillCatalog catalog,
 					}
 				}
 			}
-			kept = !completeCustomization && request.EvolutionRows == 5 && ActiveEvolutions(skillPageRecord.Evolution) > 5;
+			var previousEvolution = skillPageRecord.Evolution;
+            kept = !completeCustomization && request.EvolutionRows == 5 && ActiveEvolutions(skillPageRecord.Evolution) > 5;
 			byte[] array = (kept ? null : request.Evolution);
 			ValidateOptions(current, request.Enhancement, 7, list);
 			ValidateOptions(current, array, 8, list);
@@ -429,7 +562,9 @@ public sealed class Cn115Skills(SqliteSkillStore store, PvfSkillCatalog catalog,
 			};
 			ClearMissingOptions(skillPageRecord.Enhancement, 7, skillPageRecord.Skills);
 			ClearMissingOptions(skillPageRecord.Evolution, 8, skillPageRecord.Skills);
-			if (ActiveEvolutions(skillPageRecord.Evolution) > CustomizationBudget(current))
+			int selected = ActiveEvolutions(skillPageRecord.Evolution);
+            if (array != null && selected > CustomizationBudget(current) &&
+                selected >= ActiveEvolutions(previousEvolution) && !array.AsSpan().SequenceEqual(previousEvolution))
 			{
 				throw new InvalidDataException("Insufficient skill customization points");
 			}
@@ -441,7 +576,7 @@ public sealed class Cn115Skills(SqliteSkillStore store, PvfSkillCatalog catalog,
 			RemainingSp(current, skillPageRecord);
 			pages[request.Page] = skillPageRecord;
 			return pages;
-		})[request.Page], Changes: changed.ToArray(), CustomizationKept: kept);
+		})[request.Page]), Changes: changed.ToArray(), CustomizationKept: kept);
 	}
 
 	public void Reset(CharacterRecord character, byte page)
@@ -466,7 +601,11 @@ public sealed class Cn115Skills(SqliteSkillStore store, PvfSkillCatalog catalog,
 				Enhancement = enhancement,
 				Evolution = evolution,
 				Commands = pages[page].Commands,
+				SkillSwitches = pages[page].SkillSwitches?.ToArray(),
+                EquipmentSkillSlots = pages[page].EquipmentSkillSlots?.ToArray(),
+                EquipmentSkillCommands = pages[page].EquipmentSkillCommands?.ToArray(),
 				Preset = pages[page].Preset,
+                ComboPresets = pages[page].ComboPresets,
 				Combos = ((pages[page].Combos == null) ? null : new Dictionary<ushort, ushort[]>()),
 				Points = Points(current, evolution)
 			};
@@ -529,8 +668,13 @@ public sealed class Cn115Skills(SqliteSkillStore store, PvfSkillCatalog catalog,
 	public byte[] Build(long account, long character)
 	{
 		CharacterRecord owned = Owned(account, character);
-		IReadOnlyDictionary<ushort, PvfSkillCatalog.Skill> rules = catalog.For(owned.Job).ById;
-		return InitialSkillInfoCn115.BuildState(owned.Level, (from page in Read(owned)
+        return Build(owned, Read(owned));
+    }
+
+    internal byte[] Build(CharacterRecord owned, SkillPageRecord[] pages)
+    {
+        IReadOnlyDictionary<ushort, PvfSkillCatalog.Skill> rules = catalog.For(owned.Job).ById;
+		return InitialSkillInfoCn115.BuildState(owned.Level, (from page in pages
 			select new InitialSkillInfoCn115.Page(RemainingSp(owned, page), 0u, page.Skills.Select((LearnedSkillRecord s) => new InitialSkillInfoCn115.Skill(s.Slot, s.Id, s.Level, page.Commands?.GetValueOrDefault(s.Id) ?? rules[s.Id].Command)).ToArray(), page.Points, page.Enhancement, page.Evolution)).ToArray());
 	}
 
@@ -539,9 +683,9 @@ public sealed class Cn115Skills(SqliteSkillStore store, PvfSkillCatalog catalog,
 		return GamePacketCn115.Seal(0, 19, Cn115PacketCipher.Transform(keys, 19, SkillLearningCn115.Pad(Build(character.AccountId, character.Id), 8), encrypt: true));
 	}
 
-	public TownSlayerStatsCn115.SkillPage[] Stats(CharacterRecord character)
+	public TownSlayerStatsCn115.SkillPage[] Stats(CharacterRecord character, SkillPageRecord[]? pages = null)
 	{
-		return Read(character).Select((SkillPageRecord page) =>
+		return (pages ?? Read(character)).Select((SkillPageRecord page) =>
 		{
 			byte[] array = new byte[53];
 			for (int i = 0; i < 3; i++)
@@ -560,6 +704,49 @@ public sealed class Cn115Skills(SqliteSkillStore store, PvfSkillCatalog catalog,
 			}).ToArray(), array);
 		}).ToArray();
 	}
+
+    internal void SaveEquipmentSkillPreference(CharacterRecord character, ushort opcode, byte[] body)
+    {
+        bool commands = opcode == 2257;
+        if (opcode is not (2255 or 2257) || body.Length != (commands ? 96 : 88) || body[1] != (commands ? 10 : 40))
+            throw new InvalidDataException("Invalid equipment skill preference header");
+        byte[] state = body.AsSpan(2, 80).ToArray();
+        ValidateEquipmentSkillData(state, commands);
+        Change(character, (_, pages) => pages.Select(page => commands
+            ? page with { EquipmentSkillCommands = state.ToArray() }
+            : page with { EquipmentSkillSlots = state.ToArray() }).ToArray());
+    }
+
+    private static void ValidateEquipmentSkillData(byte[]? state, bool commands)
+    {
+        if (state == null) return;
+        if (state.Length != 80) throw new InvalidDataException("Invalid equipment skill data length");
+        if (commands)
+            for (int i = 2; i < state.Length; i += 8)
+                if (state[i] > 5) throw new InvalidDataException("Invalid equipment skill command length");
+    }
+
+    internal void ClearEquipmentSkillCommands(CharacterRecord character) =>
+        Change(character, (_, pages) => pages.Select(page => page with { EquipmentSkillCommands = null }).ToArray());
+
+    public Task RestoreEquipmentSkillAsync(GameConnectionState connection, CharacterRecord character,
+        CancellationToken ct, SkillPageRecord[]? pages = null)
+    {
+        var stamp = connection.Session.ReadIdentity();
+        if (stamp.Account != character.AccountId || stamp.Character != character.Id ||
+            connection.Cn115KeyMaterial is not { Length: 334 } keys) return Task.CompletedTask;
+        pages ??= Read(character);
+        var snapshot = new byte[160];
+        var slots = pages.Select(p => p.EquipmentSkillSlots).FirstOrDefault(s => s != null);
+        var commands = pages.Select(p => p.EquipmentSkillCommands).FirstOrDefault(s => s != null);
+        ValidateEquipmentSkillData(slots, false);
+        ValidateEquipmentSkillData(commands, true);
+        slots?.CopyTo(snapshot, 0);
+        commands?.CopyTo(snapshot, 80);
+        if (!connection.Session.Owns(stamp)) return Task.CompletedTask;
+        return connection.Sink.SendAsync(GamePacketCn115.Seal(0, 2609, Cn115PacketCipher.Transform(keys, 2609, snapshot, true)),
+            "CN115 equipment skill bindings", ct);
+    }
 
 	public void SaveCommands(CharacterRecord character, Dictionary<ushort, byte[]> commands)
 	{
@@ -601,9 +788,9 @@ public sealed class Cn115Skills(SqliteSkillStore store, PvfSkillCatalog catalog,
 		});
 	}
 
-	public async Task RestorePresetAsync(GameConnectionState connection, CharacterRecord character, CancellationToken ct)
+	public async Task RestorePresetAsync(GameConnectionState connection, CharacterRecord character, CancellationToken ct, SkillPageRecord[]? pages = null)
 	{
-		SkillPageRecord[] array = Read(character);
+		SkillPageRecord[] array = pages ?? Read(character);
 		if (!array.All((SkillPageRecord p) => p.Preset == null))
 		{
 			byte[] preset = array.First((SkillPageRecord p) => p.Preset != null).Preset;
@@ -614,23 +801,36 @@ public sealed class Cn115Skills(SqliteSkillStore store, PvfSkillCatalog catalog,
 
 	public async Task SendAsync(GameConnectionState connection, CharacterRecord character, string description, CancellationToken ct)
 	{
-		await connection.Sink.SendAsync(Notification(character, connection.Cn115KeyMaterial), description, ct);
-		await RestorePresetAsync(connection, character, ct);
-		await RestoreCombosAsync(connection, character, ct);
+		var stamp = connection.Session.ReadIdentity();
+        if (stamp.Account != character.AccountId || stamp.Character != character.Id) return;
+        character = Owned(character.AccountId, character.Id);
+        var pages = Read(character);
+        var packet = GamePacketCn115.Seal(0, 19, Cn115PacketCipher.Transform(connection.Cn115KeyMaterial, 19,
+            SkillLearningCn115.Pad(Build(character, pages), 8), encrypt: true));
+        if (!connection.Session.Owns(stamp)) return;
+        await connection.Sink.SendAsync(packet, description, ct);
+        if (!connection.Session.Owns(stamp)) return;
+        await RestorePresetAsync(connection, character, ct, pages);
+        if (!connection.Session.Owns(stamp)) return;
+        await RestoreCombosAsync(connection, character, ct, pages);
+        if (!connection.Session.Owns(stamp)) return;
+        await RestoreSwitchesAsync(connection, character, ct, pages);
+        if (!connection.Session.Owns(stamp)) return;
+        if (Guides != null) await Guides.RestoreAsync(connection, character, ct);
 	}
 
-	public static bool CustomizationUnlocked(CharacterRecord character)
+	public static bool CustomizationUnlocked(CharacterRecord character, bool early = false)
 	{
-		return character.Awakening == 3;
+		return character.Awakening == 3 || (early && character.Level >= 1);
 	}
 
-	public static int CustomizationBudget(CharacterRecord character, int basePoints, int bonus)
+	public static int CustomizationBudget(CharacterRecord character, int basePoints, int bonus, bool early = false)
 	{
-		if (!CustomizationUnlocked(character))
+		if (!CustomizationUnlocked(character, early))
 		{
 			return 0;
 		}
-		return Math.Max(0, checked(basePoints + bonus));
+		return (int)Math.Clamp((long)(early ? 8 : basePoints) + bonus, 0L, int.MaxValue);
 	}
 
 	public static uint RemainingCustomizationPoints(int budget, byte[]? evolution)
@@ -675,7 +875,7 @@ public sealed class Cn115Skills(SqliteSkillStore store, PvfSkillCatalog catalog,
 		{
 			num = bytes.Length != 21;
 		}
-		if (!num && CustomizationUnlocked(character))
+		if (!num && CanCustomize(character))
 		{
 			IReadOnlyDictionary<ushort, PvfSkillCatalog.Skill> byId = catalog.For(character.Job).ById;
 			HashSet<ushort> hashSet = new HashSet<ushort>();
@@ -709,10 +909,12 @@ public sealed class Cn115Skills(SqliteSkillStore store, PvfSkillCatalog catalog,
 					continue;
 				}
 				PvfSkillCatalog.Skill skill = byId[id];
-				if (!skill.Passive && skill.ComboSet == null)
+				if (skill.ComboSet == null)
 				{
-					PvfSkillCatalog.VariationRule variation = skill.Variation;
-					if ((object)variation == null || ((width == 7) ? variation.Intensions : variation.Options).Contains((int)num2))
+					var variation = skill.Variation;
+					bool allowed = variation == null ? !skill.Passive
+						: (width == 7 ? variation.Intensions : variation.Options).Contains((int)num2);
+					if (allowed)
 					{
 						continue;
 					}
@@ -723,7 +925,7 @@ public sealed class Cn115Skills(SqliteSkillStore store, PvfSkillCatalog catalog,
 		}
 		goto IL_003a;
 		IL_003a:
-		throw new InvalidDataException("Skill customization requires third awakening and complete slots");
+		throw new InvalidDataException("Skill customization requires third awakening or the GM early unlock, and complete slots");
 	}
 
 	private uint Points(CharacterRecord character, byte[] evolution)
@@ -733,23 +935,19 @@ public sealed class Cn115Skills(SqliteSkillStore store, PvfSkillCatalog catalog,
 
 	private int CustomizationBudget(CharacterRecord character)
 	{
-		return CustomizationBudget(character, options.SkillCustomizationPoints, store.GmBonus(character.AccountId, character.Id).Customization);
+		return CustomizationBudget(character, options.SkillCustomizationPoints, store.GmBonus(character.AccountId, character.Id).Customization, EarlyCustomization);
 	}
 
-	private static int ActiveEvolutions(byte[] evolution)
-	{
-		return Enumerable.Range(0, evolution.Length / 8).Count((int i) =>
-		{
-			bool flag = BinaryPrimitives.ReadUInt16LittleEndian(evolution.AsSpan(i * 8)) != 0;
-			if (flag)
-			{
-				uint num = BinaryPrimitives.ReadUInt32LittleEndian(evolution.AsSpan(i * 8 + 2));
-				bool flag2 = num - 1 <= 1;
-				flag = flag2;
-			}
-			return flag;
-		});
-	}
+    private static bool IsActiveEvolution(ReadOnlySpan<byte> row) =>
+        BinaryPrimitives.ReadUInt16LittleEndian(row) != 0 && BinaryPrimitives.ReadUInt32LittleEndian(row[2..]) is 1 or 2;
+
+    internal static int ActiveEvolutions(byte[] evolution)
+    {
+        int active = 0;
+        for (int i = 0; i < evolution.Length; i += 8)
+            if (IsActiveEvolution(evolution.AsSpan(i))) active++;
+        return active;
+    }
 
 	private static void NormalizeEmptyOptions(byte[] bytes, int width)
 	{

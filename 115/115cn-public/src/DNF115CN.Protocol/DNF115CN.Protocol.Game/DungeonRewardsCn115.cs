@@ -12,6 +12,51 @@ public static class DungeonRewardsCn115
 
 	public sealed record AdditionalCard(byte Seat, uint Item, uint Count);
 
+	public static FreeCard[] EnsureLeadingGoldPerSeat(IReadOnlyList<FreeCard> cards)
+	{
+		if (cards.Count == 0)
+		{
+			return Array.Empty<FreeCard>();
+		}
+		List<FreeCard> list = new List<FreeCard>(cards.Count + 8);
+		for (byte b = 0; b < 8; b++)
+		{
+			bool flag = false;
+			ulong num = 0uL;
+			foreach (FreeCard card in cards)
+			{
+				if (card.Seat == b)
+				{
+					flag = true;
+					uint item = card.Item;
+					if (item <= 1)
+					{
+						num += card.Count;
+					}
+				}
+			}
+			if (flag)
+			{
+				list.Add(new FreeCard(b, 0u, (uint)Math.Min(num, 4294967295uL), new byte[21]));
+				foreach (FreeCard card2 in cards)
+				{
+					bool flag2 = card2.Seat == b;
+					if (flag2)
+					{
+						uint item = card2.Item;
+						bool flag3 = item <= 1;
+						flag2 = !flag3;
+					}
+					if (flag2)
+					{
+						list.Add(card2);
+					}
+				}
+			}
+		}
+		return list.ToArray();
+	}
+
 	public static byte[] NoCardCompletion(uint kills, uint boss)
 	{
 		if (boss > kills)
@@ -36,8 +81,7 @@ public static class DungeonRewardsCn115
 			if (!flag)
 			{
 				uint item = c.Item;
-				bool flag2 = ((item == 0 || item == uint.MaxValue) ? true : false);
-				flag = flag2;
+				flag = ((item == 0 || item == uint.MaxValue) ? true : false);
 			}
 			return flag || c.Count == 0;
 		}) || (from c in additional

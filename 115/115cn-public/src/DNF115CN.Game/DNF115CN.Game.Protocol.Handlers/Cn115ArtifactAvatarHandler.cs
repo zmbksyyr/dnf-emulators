@@ -43,24 +43,40 @@ public sealed class Cn115ArtifactAvatarHandler(ICharacterStore characters, Cn115
 		{
 			return;
 		}
+		LogicalSession.IdentityStamp stamp = c.Session.ReadIdentity();
+		if (stamp.Account != characterRecord.AccountId || stamp.Character != characterRecord.Id || !c.Session.Owns(stamp))
+		{
+			return;
+		}
 		byte? form = ArtifactAvatarCn115.Request(Cn115PacketCipher.Transform(keys, OpCode, frame.Span.Slice(13), encrypt: false));
 		(long, ushort) item = (id, BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11)));
-		if (!c.ArtifactAvatarRequests.Contains(item))
+		if (c.ArtifactAvatarRequests.Contains(item))
 		{
-			if (!form.HasValue || !avatars.Set(c, characterRecord, form.Value))
-			{
-				log.Write(ProtocolLogLevel.Warn, "ARTIFACT-AVATAR", "Rejected state, town or equipped PVF set", c.ConnectionId);
-				return;
-			}
-			c.ArtifactAvatarRequests.Add(item);
+			return;
+		}
+		if (!form.HasValue || !avatars.Set(c, characterRecord, form.Value))
+		{
+			log.Write(ProtocolLogLevel.Warn, "ARTIFACT-AVATAR", "Rejected state, town or equipped PVF set", c.ConnectionId);
+			return;
+		}
+		if (c.ArtifactAvatarRequests.Count >= 256)
+		{
+			c.ArtifactAvatarRequests.Clear();
+		}
+		c.ArtifactAvatarRequests.Add(item);
+		if (c.Session.Owns(stamp))
+		{
 			await c.Sink.SendAsync(inventory.BuildAppearance(c, characterRecord), "CN115 artifact avatar form", ct);
 			byte[] array = new byte[16]
 			{
 				1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 				0, 0, 0, 0, 0, 0
 			};
-			await c.Sink.SendAsync(GamePacketCn115.Seal(1, OpCode, Cn115PacketCipher.Transform(keys, OpCode, array, encrypt: true)), "CN115 artifact avatar accepted", ct);
-			log.Write(ProtocolLogLevel.Info, "ARTIFACT-AVATAR", $"character={id} form={form}; owned complete PVF set", c.ConnectionId);
+			if (c.Session.Owns(stamp))
+			{
+				await c.Sink.SendAsync(GamePacketCn115.Seal(1, OpCode, Cn115PacketCipher.Transform(keys, OpCode, array, encrypt: true)), "CN115 artifact avatar accepted", ct);
+				log.Write(ProtocolLogLevel.Info, "ARTIFACT-AVATAR", $"character={id} form={form}; owned complete PVF set", c.ConnectionId);
+			}
 		}
 	}
 }

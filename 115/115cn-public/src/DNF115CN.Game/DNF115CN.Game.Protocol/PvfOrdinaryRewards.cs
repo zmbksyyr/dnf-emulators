@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using DNF115CN.Persistence;
 
 namespace DNF115CN.Game.Protocol;
 
@@ -11,15 +12,15 @@ public sealed class PvfOrdinaryRewards
 {
 	public sealed record Data(uint[] Experience, int[][] Rates, int[][] Rarity, double[][] TypeBonus, int[][] Gold, int[][] GradeWindows, long[][] Items)
 	{
-		public double ClearGoldMultiplier { get; init; }
+		public double ClearGoldMultiplier { get; set; }
 
-		public double[]? ClearGoldMultipliers { get; init; }
+		public double[]? ClearGoldMultipliers { get; set; }
 
-		public double[][]? DifficultyBonus { get; init; }
+		public double[][]? DifficultyBonus { get; set; }
 
-		public PvfMonsterDrops.Sources? DropSources { get; init; }
+		public PvfMonsterDrops.Sources? DropSources { get; set; }
 
-		public PvfDungeonDrops.Data? DungeonDrops { get; init; }
+		public PvfDungeonDrops.Data? DungeonDrops { get; set; }
 	}
 
 	public sealed record Reward(uint Item, uint Count);
@@ -32,11 +33,13 @@ public sealed class PvfOrdinaryRewards
 
 	private readonly PvfDungeonDrops? _dungeons;
 
-	public Cn115GmDropRules? GmDrops { get; init; }
+	public Cn115GmDropRules? GmDrops { get; set; }
 
-	public Func<uint, int>? EquipmentRarity { get; init; }
+	public Func<uint, int>? EquipmentRarity { get; set; }
 
-	public Func<uint, bool>? IsStackable { get; init; }
+	public Func<uint, bool>? IsStackable { get; set; }
+
+	public Cn110WeaponBias? WeaponBias { get; set; }
 
 	public Data Tables => _data;
 
@@ -146,7 +149,7 @@ public sealed class PvfOrdinaryRewards
 		return Roll(0u, level, rank, 0, level, 0u, random);
 	}
 
-	public IReadOnlyList<Reward> Roll(uint monster, byte level, byte rank, byte difficulty, byte dungeonLevel, uint dungeon, Random random, bool includeItems = true, bool includeGold = true)
+	public IReadOnlyList<Reward> Roll(uint monster, byte level, byte rank, byte difficulty, byte dungeonLevel, uint dungeon, Random random, bool includeItems = true, bool includeGold = true, CharacterRecord? character = null, DropRateState? frozenDropRates = null)
 	{
 		if (level == 0 || rank > 3 || difficulty > 4)
 		{
@@ -156,7 +159,7 @@ public sealed class PvfOrdinaryRewards
 		byte goldLevel = _dungeons?.GoldBasis(dungeon, level) ?? level;
 		int[] goldRates = _data.Rates.SingleOrDefault((int[] r) => goldLevel >= r[0] && goldLevel <= r[1]);
 		List<Reward> list = new List<Reward>();
-		DropRateState gm = GmDrops?.Snapshot;
+		DropRateState gm = frozenDropRates ?? GmDrops?.Snapshot;
 		bool normal105 = GmDrops?.IsNormal105(dungeon) ?? false;
 		DungeonDropProfile dungeonDropProfile = gm?.Profile(dungeon, difficulty);
 		int[] array = _data.Gold.LastOrDefault((int[] r) => r[0] <= goldLevel);
@@ -181,7 +184,7 @@ public sealed class PvfOrdinaryRewards
 				uint num2 = ((num == 2 && (object)gm != null && EquipmentRarity != null) ? Cn115GmDropRules.Choose(array2, EquipmentRarity, (int r) => gm.Quality(dungeon, difficulty, r, normal105), ((object)dungeonDropProfile != null && dungeonDropProfile.Custom) ? dungeonDropProfile.GroundEquipmentItems : null, random, dungeonDropProfile?.Custom ?? false) : PvfMonsterDrops.Choose(array2, random));
 				if (num == 2 && num2 != 0)
 				{
-					list.Add(new Reward(num2, 1u));
+					list.Add(new Reward(Bias(num2, array2), 1u));
 				}
 				else if (num == 1)
 				{
@@ -202,7 +205,7 @@ public sealed class PvfOrdinaryRewards
 						}).ToArray(), ((object)dungeonDropProfile != null && dungeonDropProfile.Custom) ? dungeonDropProfile.GroundEquipmentItems : null), random);
 					if (num4 != 0)
 					{
-						list.Add(new Reward(num4, 1u));
+						list.Add(new Reward(Bias(num4, EquipmentWeights(level, num3)), 1u));
 					}
 				}
 				continue;
@@ -221,7 +224,7 @@ public sealed class PvfOrdinaryRewards
 			{
 				if ((num6 -= array5[3]) < 0)
 				{
-					list.Add(new Reward(checked((uint)array5[0]), 1u));
+					list.Add(new Reward(num == 2 ? Bias(checked((uint)array5[0]), array3.Select(r => new long[] { r[0], r[3] }).ToArray()) : checked((uint)array5[0]), 1u));
 					break;
 				}
 			}
@@ -247,6 +250,9 @@ public sealed class PvfOrdinaryRewards
 			}
 		}
 		return list;
+        uint Bias(uint selected, long[][] pool) =>
+            dungeonDropProfile?.Custom == true && dungeonDropProfile.GroundEquipmentItems != null
+                ? selected : WeaponBias?.Rebalance(selected, pool, random, character) ?? selected;
 		double Bonus(int channel)
 		{
 			double[][]? difficultyBonus = _data.DifficultyBonus;

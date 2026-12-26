@@ -43,9 +43,9 @@ public sealed class Cn115TutorialReturnHandler : IGameMessageHandler
 
 	public async Task HandleAsync(GameConnectionState connection, ReadOnlyMemory<byte> frame, CancellationToken ct)
 	{
-		byte[] cn115KeyMaterial = default;
 		long valueOrDefault = default;
 		long valueOrDefault2 = default;
+		byte[] cn115KeyMaterial = default;
 		int num2;
 		if (_options.TutorialSettlementEnabled && connection.TutorialSettlementSent && !connection.TutorialReturnSent && frame.Length == 45 && connection.Session.State == SessionState.CharacterSelected)
 		{

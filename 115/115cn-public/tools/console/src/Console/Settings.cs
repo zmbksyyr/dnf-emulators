@@ -11,6 +11,8 @@ internal sealed class Settings
 {
     /// <summary>游戏文件夹（DNF.exe 可以在它的子目录里，控制台自己找）。</summary>
     public string ClientFolder { get; set; } = "";
+    public bool CheckUpdatesOnStart { get; set; } = true;
+    public bool LocalEnhancedGm { get; set; }
     /// <summary>允许用不同账号同时启动多个游戏窗口。</summary>
     public bool MultiOpen { get; set; } = true;
     /// <summary>仅“设为默认”改变启动时选中的账号。切换下拉框不会改变它。</summary>

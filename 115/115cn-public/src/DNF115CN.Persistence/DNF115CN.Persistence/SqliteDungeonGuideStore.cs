@@ -58,7 +58,7 @@ public sealed class SqliteDungeonGuideStore(SqliteConnectionFactory factory)
 		{
 			using SqliteCommand sqliteCommand = sqliteConnection.CreateCommand();
 			sqliteCommand.Transaction = sqliteTransaction;
-			sqliteCommand.CommandText = "INSERT INTO character_dungeon_setting VALUES($c,$k,$v)\nON CONFLICT(character_id,setting_key) DO UPDATE SET setting_value=excluded.setting_value";
+			sqliteCommand.CommandText = "INSERT INTO character_dungeon_setting(character_id,setting_key,setting_value) VALUES($c,$k,$v)\nON CONFLICT(character_id,setting_key) DO UPDATE SET setting_value=excluded.setting_value";
 			sqliteCommand.Parameters.AddWithValue("$c", character);
 			sqliteCommand.Parameters.AddWithValue("$k", entry.Key);
 			sqliteCommand.Parameters.AddWithValue("$v", entry.Value);
@@ -78,7 +78,7 @@ public sealed class SqliteDungeonGuideStore(SqliteConnectionFactory factory)
 		}
 		using SqliteCommand sqliteCommand = sqliteConnection.CreateCommand();
 		sqliteCommand.Transaction = sqliteTransaction;
-		sqliteCommand.CommandText = "INSERT INTO character_dungeon_setting VALUES($c,105,$v)\nON CONFLICT(character_id,setting_key) DO UPDATE SET setting_value=(setting_value & 65533) | $v";
+		sqliteCommand.CommandText = "INSERT INTO character_dungeon_setting(character_id,setting_key,setting_value) VALUES($c,105,$v)\nON CONFLICT(character_id,setting_key) DO UPDATE SET setting_value=(setting_value & 65533) | $v";
 		sqliteCommand.Parameters.AddWithValue("$c", character);
 		sqliteCommand.Parameters.AddWithValue("$v", hidden ? 2 : 0);
 		sqliteCommand.ExecuteNonQuery();

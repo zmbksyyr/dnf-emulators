@@ -12,7 +12,7 @@ namespace DNF115CN.Game.Protocol;
 
 public sealed class Cn115GmAdministration(SqliteCharacterStore characters, SqliteInventoryStore items, SqliteCashShopStore cash, PvfQuestRewards? rewards = null, PvfQuestChain? chain = null, IProtocolLog? log = null)
 {
-	public const byte MaximumLevel = 150;
+	public const byte MaximumLevel = 115;
 
 	private static readonly string[] StatNames = new string[19]
 	{
@@ -24,27 +24,27 @@ public sealed class Cn115GmAdministration(SqliteCharacterStore characters, Sqlit
 
 	public bool HasQuestChain => chain != null;
 
-	public SqliteGmStore? Operations { get; init; }
+	public SqliteGmStore? Operations { get; set; }
 
-	public PvfSkillCatalog? SkillCatalog { get; init; }
+	public PvfSkillCatalog? SkillCatalog { get; set; }
 
-	public SqliteSkillStore? SkillPreferences { get; init; }
+	public SqliteSkillStore? SkillPreferences { get; set; }
 
-	public PvfContentStore? Content { get; init; }
+	public PvfContentStore? Content { get; set; }
 
-	public Cn115BootstrapOptions? Bootstrap { get; init; }
+	public Cn115BootstrapOptions? Bootstrap { get; set; }
 
-	public PvfStringTable? Strings { get; init; }
+	public PvfStringTable? Strings { get; set; }
 
 	private SqliteGmStore Store => Operations ?? throw new InvalidDataException("GM事务未启用。");
 
-	public Cn115Storage? Storage { get; init; }
+	public Cn115Storage? Storage { get; set; }
 
-	public Func<IReadOnlyCollection<uint>, IReadOnlyDictionary<uint, string>>? StorageNames { get; init; }
+	public Func<IReadOnlyCollection<uint>, IReadOnlyDictionary<uint, string>>? StorageNames { get; set; }
 
-	public Cn115Skills? Skills { get; init; }
+	public Cn115Skills? Skills { get; set; }
 
-	public Cn115BlackDiamond? BlackDiamond { get; init; }
+	public Cn115BlackDiamond? BlackDiamond { get; set; }
 
 	private void Record(string action, string detail)
 	{
@@ -57,9 +57,9 @@ public sealed class Cn115GmAdministration(SqliteCharacterStore characters, Sqlit
 		{
 			return GmWriteResult.Fail("经验表未加载，无法换算等级对应的经验。");
 		}
-		if ((level < 1 || level > 150) ? true : false)
+		if (level is < 1 or > MaximumLevel)
 		{
-			return GmWriteResult.Fail($"等级必须在 1 到 {150} 之间。");
+			return GmWriteResult.Fail($"等级必须在 1 到 {MaximumLevel} 之间。");
 		}
 		long experience = ((level == 1) ? 0 : checked(rewards.MaximumExperience((byte)(level - 1)) + 1));
 		CharacterRecord characterRecord = characters.SetProgress(account, character, (byte)level, experience);
@@ -195,6 +195,7 @@ public sealed class Cn115GmAdministration(SqliteCharacterStore characters, Sqlit
 		{
 			return GmWriteResult.Fail("接受失败：需等级≥2、已完成序章且任务栏未满（30）。");
 		}
+		characters.ClearQuestWireReplayR135(account, character);
 		Record("quest-accept", $"account={account} character={character} quest={quest}");
 		return GmWriteResult.Done(new
 		{
@@ -208,6 +209,7 @@ public sealed class Cn115GmAdministration(SqliteCharacterStore characters, Sqlit
 		{
 			return GmWriteResult.Fail("这个任务不在进行中，或者已经完成。");
 		}
+		characters.ClearQuestWireReplayR135(account, character);
 		Record("quest-ready", $"account={account} character={character} quest={quest}");
 		return GmWriteResult.Done(new
 		{
@@ -224,11 +226,14 @@ public sealed class Cn115GmAdministration(SqliteCharacterStore characters, Sqlit
 		return 0;
 	}
 
+	private bool EarlyCustomization => Skills?.EarlyCustomization == true;
+    private int BaseCustomization => EarlyCustomization ? 8 : Bootstrap?.SkillCustomizationPoints ?? 0;
+
 	private int MaximumAdditionalCustomization(GmSnapshot snapshot)
 	{
-		if (Bootstrap != null && Cn115Skills.CustomizationUnlocked(snapshot.Character))
+		if (Bootstrap != null && Cn115Skills.CustomizationUnlocked(snapshot.Character, EarlyCustomization))
 		{
-			return Math.Max(0, int.MaxValue - Bootstrap.SkillCustomizationPoints - snapshot.CustomizationBonus);
+			return Math.Max(0, int.MaxValue - BaseCustomization - snapshot.CustomizationBonus);
 		}
 		return 0;
 	}
@@ -368,9 +373,9 @@ public sealed class Cn115GmAdministration(SqliteCharacterStore characters, Sqlit
 		}
 		case "add-customization":
 		{
-			if (!Cn115Skills.CustomizationUnlocked(s.Character))
+			if (!Cn115Skills.CustomizationUnlocked(s.Character, EarlyCustomization))
 			{
-				throw new InvalidDataException("技能定制点需要先完成三次觉醒。");
+				throw new InvalidDataException("技能定制点需要三次觉醒，或开启GM的1级技能进化。");
 			}
 			if (r.Value <= 0 || r.Value > MaximumAdditionalCustomization(s))
 			{
@@ -386,7 +391,8 @@ public sealed class Cn115GmAdministration(SqliteCharacterStore characters, Sqlit
 				throw new InvalidDataException("任务目录未加载。");
 			}
 			ushort[] completeQuests = chain.PastStoryCompletion(s.Character, s.Completed, s.Active, includeCurrentLevel: true).ToArray();
-			return new GmChange(null, null, 0, 0, 0, null, completeQuests);
+			Dictionary<ushort, byte> answers = chain.DefaultQuestionAnswers(completeQuests, characters.QuestAnswers(s.Character.AccountId, s.Character.Id));
+			return new GmChange(null, null, 0, 0, 0, null, completeQuests, QuestAnswers: answers.Count > 0 ? answers : null);
 		}
 		case "complete-quest":
 		{
@@ -401,7 +407,8 @@ public sealed class Cn115GmAdministration(SqliteCharacterStore characters, Sqlit
 				throw new InvalidDataException("该任务不满足当前角色的PVF主线、等级、前置或冲突要求。");
 			}
 			ushort[] completeQuests = new ushort[1] { (ushort)r.Value };
-			return new GmChange(null, null, 0, 0, 0, null, completeQuests);
+			Dictionary<ushort, byte> answers = chain.DefaultQuestionAnswers(completeQuests, characters.QuestAnswers(s.Character.AccountId, s.Character.Id));
+			return new GmChange(null, null, 0, 0, 0, null, completeQuests, QuestAnswers: answers.Count > 0 ? answers : null);
 		}
 		case "inventory-delete":
 		{
@@ -543,13 +550,27 @@ public sealed class Cn115GmAdministration(SqliteCharacterStore characters, Sqlit
 		return Store.Snapshot(account, character);
 	}
 
-	public object ToolProgress(long account, long character, bool online)
+	private (int Available, int MinSp, int MaxSp, int MinTp) PointBounds(GmSnapshot snapshot, SkillPageRecord[] pages)
+    {
+        int total = (SkillCatalog?.TotalSp(snapshot.Character.Level) ?? 0) + snapshot.SpBonus;
+        var remaining = Skills == null || pages.Length == 0 ? new[] { total }
+            : pages.Select(p => (int)Skills.RemainingSp(snapshot.Character, p)).ToArray();
+        int current = remaining[0];
+        int minSp = current - Math.Min(snapshot.SpBonus, remaining.Min());
+        int minTp = Math.Max(0, pages.Select(p => Cn115Skills.ActiveEvolutions(p.Evolution)).DefaultIfEmpty(0).Max()
+            - BaseCustomization);
+        return (current, minSp, current + MaximumAdditionalSp(snapshot), minTp);
+    }
+
+    public object ToolProgress(long account, long character, bool online)
 	{
 		GmSnapshot gmSnapshot = Store.Snapshot(account, character);
 		PvfSkillCatalog.Profession profession = SkillCatalog?.For(gmSnapshot.Character.Job);
 		IReadOnlyList<ushort> readOnlyList = chain?.PastStoryCompletion(gmSnapshot.Character, gmSnapshot.Completed, gmSnapshot.Active, includeCurrentLevel: true) ?? Array.Empty<ushort>();
 		int num = (SkillCatalog?.TotalSp(gmSnapshot.Character.Level) ?? 0) + gmSnapshot.SpBonus;
-		SkillPageRecord skillPageRecord = SkillPreferences?.Saved(account, character)?.FirstOrDefault();
+		var pages = SkillPreferences?.Saved(account, character) ?? Array.Empty<SkillPageRecord>();
+        var bounds = PointBounds(gmSnapshot, pages);
+        SkillPageRecord skillPageRecord = pages.FirstOrDefault();
 		int num2 = 0;
 		if ((object)skillPageRecord != null && SkillCatalog != null && (object)profession != null)
 		{
@@ -566,7 +587,7 @@ public sealed class Cn115GmAdministration(SqliteCharacterStore characters, Sqlit
 				}
 			}
 		}
-		int num3 = Cn115Skills.CustomizationBudget(gmSnapshot.Character, Bootstrap?.SkillCustomizationPoints ?? 0, gmSnapshot.CustomizationBonus);
+		int num3 = Cn115Skills.CustomizationBudget(gmSnapshot.Character, BaseCustomization, gmSnapshot.CustomizationBonus, EarlyCustomization);
 		return new
 		{
 			Revision = gmSnapshot.Revision,
@@ -592,9 +613,15 @@ public sealed class Cn115GmAdministration(SqliteCharacterStore characters, Sqlit
 			totalTp = num3,
 			remainingTp = Cn115Skills.RemainingCustomizationPoints(num3, skillPageRecord?.Evolution),
 			maxAdditionalTp = MaximumAdditionalCustomization(gmSnapshot),
-			customizationUnlocked = Cn115Skills.CustomizationUnlocked(gmSnapshot.Character),
+            absoluteSpAvailable = Skills != null && SkillCatalog != null && SkillPreferences != null,
+            absoluteTpAvailable = Bootstrap != null && SkillPreferences != null,
+            minimumRemainingSp = bounds.MinSp,
+            maximumRemainingSp = bounds.MaxSp,
+            minimumBonusTp = bounds.MinTp,
+            maximumBonusTp = gmSnapshot.CustomizationBonus + MaximumAdditionalCustomization(gmSnapshot),
+			customizationUnlocked = Cn115Skills.CustomizationUnlocked(gmSnapshot.Character, EarlyCustomization),
 			pointLabel = "技能定制点",
-			maximumLevel = (byte)150,
+			maximumLevel = MaximumLevel,
 			blackDiamondUntil = (BlackDiamond?.Until(account) ?? 0),
 			blackDiamondActive = (BlackDiamond?.Active(account) ?? false),
 			baseStats = PvfCharacterStats.Default.Calculate(gmSnapshot.Character.Job, gmSnapshot.Character.Growth, gmSnapshot.Character.Level)
@@ -607,7 +634,27 @@ public sealed class Cn115GmAdministration(SqliteCharacterStore characters, Sqlit
 		{
 			switch (action)
 			{
-			case "black-diamond":
+			// The stock 1.0.3 proxy only forwards known actions. R17 selects absolute mode
+            // explicitly and encodes the target as a negative value so older servers reject it.
+            case "add-sp" when r.ListType == 17:
+            case "add-tp" when r.ListType == 17:
+            {
+                if (r.Value >= 0 || r.Value < int.MinValue || SkillPreferences == null)
+                    throw new ArgumentException("无效的绝对点数请求。");
+                var bounds = PointBounds(s, SkillPreferences.Saved(r.AccountId, character) ?? Array.Empty<SkillPageRecord>());
+                int target = checked((int)(-1L - r.Value));
+                if (action == "add-sp")
+                {
+                    if (Skills == null || SkillCatalog == null || target < bounds.MinSp || target > bounds.MaxSp)
+                        throw new InvalidDataException("目标SP超出额度，或会破坏已保存配点。");
+                    return new GmChange(null, null, 0, target - bounds.Available);
+                }
+                if (Bootstrap == null || !Cn115Skills.CustomizationUnlocked(s.Character, EarlyCustomization) || target < bounds.MinTp
+                    || target > s.CustomizationBonus + MaximumAdditionalCustomization(s))
+                    throw new InvalidDataException("额外技能定制点超出额度，或会破坏已保存方案。");
+                return new GmChange(null, null, 0, 0, target - s.CustomizationBonus);
+            }
+            case "black-diamond":
 			{
 				bool flag = BlackDiamond == null;
 				if (!flag)
@@ -626,7 +673,7 @@ public sealed class Cn115GmAdministration(SqliteCharacterStore characters, Sqlit
 			case "level":
 			{
 				long value = r.Value;
-				bool flag = ((value < 1 || value > 150) ? true : false);
+				bool flag = value is < 1 or > MaximumLevel;
 				if (flag || rewards == null)
 				{
 					throw new ArgumentException("等级或经验表无效。");
@@ -701,20 +748,63 @@ public sealed class Cn115GmAdministration(SqliteCharacterStore characters, Sqlit
 	{
 		GmSnapshot gmSnapshot = Store.Snapshot(account, character);
 		Dictionary<long, QuestRecord> active = ((IEnumerable<QuestRecord>)gmSnapshot.Active).ToDictionary((Func<QuestRecord, long>)((QuestRecord q) => q.Id));
-		HashSet<long> complete = ((IEnumerable<uint>)gmSnapshot.Completed).Select((Func<uint, long>)((uint q) => q)).ToHashSet();
+		HashSet<uint> completeSet = gmSnapshot.Completed.ToHashSet();
+		HashSet<ushort> activeSet = gmSnapshot.Active.Select((QuestRecord q) => q.Id).ToHashSet();
+		IReadOnlyDictionary<ushort, byte> preloadedAnswers = characters.QuestAnswers(account, character);
+		uint? preloadedFame = chain?.NabelQuestFame?.Invoke(gmSnapshot.Character);
 		return new
 		{
 			Revision = gmSnapshot.Revision,
 			canEdit = !online,
+			isOdyssey = gmSnapshot.Character.CreatedAsOdyssey,
 			quests = (from q in (Content?.QuestRecords() ?? Array.Empty<PvfContentRecord>()).Select((PvfContentRecord q) =>
 				{
 					long id = q.Id;
+					ushort qid = id is > 0 and < ushort.MaxValue ? (ushort)id : (ushort)0;
 					string name = Strings?.Expand(QuestText(q.Sections, "[name]")) ?? QuestText(q.Sections, "[name]");
 					string description = Strings?.Expand(QuestText(q.Sections, "[explain]")) ?? "";
 					int level = QuestNumbers(q.Sections, "[level]").FirstOrDefault();
 					string grade = QuestText(q.Sections, "[grade]").Split('\n')[0].Trim(new char[4] { '[', ']', '\r', ' ' });
 					int[] prerequisites = QuestNumbers(q.Sections, "[pre required quest]");
-					string status = (complete.Contains(q.Id) ? "completed" : ((!active.TryGetValue(q.Id, out var value)) ? "available" : ((value.Remaining == 0) ? "ready" : "active")));
+					bool isCompleted = qid > 0 && completeSet.Contains(qid);
+					string status = (isCompleted ? "completed" : ((!active.TryGetValue(q.Id, out var value)) ? "available" : ((value.Remaining == 0) ? "ready" : "active")));
+					bool supported = qid > 0 && (chain?.Supports(qid) ?? false);
+					bool canAccept = false;
+					string? blockReason = null;
+					string? reacceptWarning = null;
+					int[] collisions = Array.Empty<int>();
+					int[] dependents = Array.Empty<int>();
+					bool isAccountScoped = qid > 0 && (chain?.IsAccountScopedQuest(qid) ?? false);
+					bool nonQuestBook = qid > 0 && (chain?.IsHiddenOrNonQuestBook(qid) ?? false);
+					if (chain != null && qid > 0)
+					{
+						var relations = chain.InspectQuestRelations(qid, completeSet, activeSet);
+						collisions = relations.Collisions.Select((ushort x) => (int)x).ToArray();
+						dependents = relations.Dependents.Select((ushort x) => (int)x).ToArray();
+						if (status == "available")
+						{
+							var diag = chain.ExplainAcceptBlock(gmSnapshot.Character, qid, completeSet, activeSet, preloadedAnswers, preloadedFame);
+							supported = diag.Supported;
+							canAccept = diag.CanAccept;
+							blockReason = diag.BlockReason;
+						}
+						else if (status == "completed")
+						{
+							HashSet<uint> simulatedCompleted = new HashSet<uint>(completeSet);
+							simulatedCompleted.Remove(qid);
+							Dictionary<ushort, byte> simulatedAnswers = new Dictionary<ushort, byte>(preloadedAnswers);
+							foreach (KeyValuePair<ushort, byte> bf in chain.BackfillMissingPreAnswers(new ushort[1] { qid }, simulatedCompleted, simulatedAnswers))
+							{
+								simulatedAnswers.TryAdd(bf.Key, bf.Value);
+							}
+							var simDiag = chain.ExplainAcceptBlock(gmSnapshot.Character, qid, simulatedCompleted, activeSet, simulatedAnswers, preloadedFame);
+							supported = simDiag.Supported;
+							if (!simDiag.CanAccept && !string.IsNullOrWhiteSpace(simDiag.BlockReason))
+							{
+								reacceptWarning = simDiag.BlockReason;
+							}
+						}
+					}
 					return new
 					{
 						questId = id,
@@ -724,7 +814,15 @@ public sealed class Cn115GmAdministration(SqliteCharacterStore characters, Sqlit
 						grade = grade,
 						prerequisites = prerequisites,
 						status = status,
-						trigger = active.GetValueOrDefault(q.Id)?.Remaining
+						trigger = active.GetValueOrDefault(q.Id)?.Remaining,
+						supported = supported,
+						canAccept = canAccept,
+						blockReason = blockReason,
+						reacceptWarning = reacceptWarning,
+						collisions = collisions,
+						dependents = dependents,
+						isAccountScoped = isAccountScoped,
+						nonQuestBook = nonQuestBook
 					};
 				})
 				orderby q.level, q.questId
@@ -776,10 +874,49 @@ public sealed class Cn115GmAdministration(SqliteCharacterStore characters, Sqlit
 					}
 				}
 				ushort[] planned = hashSet.Order().ToArray();
-				return Store.Apply(r.AccountId, character, r.RequestId, r.Revision, "tool-quests", r, (GmSnapshot _) =>
+				return Store.Apply(r.AccountId, character, r.RequestId, r.Revision, "tool-quests", r, (GmSnapshot snap) =>
 				{
 					switch (r.Action)
 					{
+					case "accept":
+					{
+						if (chain == null)
+						{
+							throw new InvalidDataException("任务链配置未加载。");
+						}
+						if (!snap.Character.TutorialCompleted || snap.Character.Level < 2)
+						{
+							throw new InvalidDataException("接受任务需要已完成序章且角色等级 ≥ 2。");
+						}
+						HashSet<uint> completedSet = snap.Completed.ToHashSet();
+						HashSet<ushort> activeSet = snap.Active.Select((QuestRecord q) => q.Id).ToHashSet();
+						IReadOnlyDictionary<ushort, byte> savedAnswers = characters.QuestAnswers(r.AccountId, character);
+						uint? fame = chain.NabelQuestFame?.Invoke(snap.Character);
+						List<QuestRecord> toAccept = new List<QuestRecord>();
+						foreach (ushort qid in planned)
+						{
+							if (completedSet.Contains(qid))
+							{
+								throw new InvalidDataException($"任务 #{qid} 已完成，请先取消完成再接取。");
+							}
+							if (activeSet.Contains(qid))
+							{
+								continue;
+							}
+							var diag = chain.ExplainAcceptBlock(snap.Character, qid, completedSet, activeSet, savedAnswers, fame);
+							if (!diag.CanAccept)
+							{
+								throw new InvalidDataException($"任务 #{qid} 暂不能接取：{diag.BlockReason ?? "PVF 准入条件不满足"}");
+							}
+							toAccept.Add(new QuestRecord(qid, chain.InitialRemaining(qid)));
+							activeSet.Add(qid);
+						}
+						if (toAccept.Count == 0)
+						{
+							throw new InvalidDataException("所选任务已在任务栏进行中。");
+						}
+						return new GmChange(AcceptQuests: toAccept.ToArray());
+					}
 					case "ready":
 					{
 						ushort[] completeQuests = planned;
@@ -792,14 +929,52 @@ public sealed class Cn115GmAdministration(SqliteCharacterStore characters, Sqlit
 					}
 					case "uncomplete":
 					{
-						ushort[] completeQuests = planned;
-						return new GmChange(null, null, 0, 0, 0, null, null, null, null, null, null, null, null, null, null, null, completeQuests);
+						ushort[] uncompleteQuests = planned;
+						ushort[]? abandonQuests = null;
+						if (r.Cascade && chain != null)
+						{
+							var cascade = chain.PlanCascadeUncomplete(planned, snap.Completed, snap.Active);
+							if (cascade.Uncomplete.Length > 0)
+							{
+								uncompleteQuests = cascade.Uncomplete;
+							}
+							if (cascade.Abandon.Length > 0)
+							{
+								abandonQuests = cascade.Abandon;
+							}
+						}
+						ushort[] accountScoped = chain != null
+							? uncompleteQuests.Where((ushort q) => chain.IsAccountScopedQuest(q)).ToArray()
+							: uncompleteQuests.Where((ushort q) => q == 23146).ToArray();
+						Dictionary<ushort, byte>? backfillAnswers = null;
+						if (chain != null)
+						{
+							HashSet<uint> remainingCompleted = snap.Completed.Except(uncompleteQuests.Select((ushort x) => (uint)x)).ToHashSet();
+							Dictionary<ushort, byte> existingAnswers = characters.QuestAnswers(r.AccountId, character).ToDictionary((KeyValuePair<ushort, byte> kv) => kv.Key, (KeyValuePair<ushort, byte> kv) => kv.Value);
+							foreach (ushort uq in uncompleteQuests)
+							{
+								existingAnswers.Remove(uq);
+							}
+							Dictionary<ushort, byte> filled = chain.BackfillMissingPreAnswers(uncompleteQuests, remainingCompleted, existingAnswers);
+							if (filled.Count > 0)
+							{
+								backfillAnswers = filled;
+							}
+						}
+						return new GmChange(
+							AbandonQuests: abandonQuests,
+							UncompleteQuests: uncompleteQuests,
+							QuestAnswers: backfillAnswers,
+							AccountScopedUncompleteQuests: accountScoped.Length > 0 ? accountScoped : null);
 					}
 					case "complete":
 					case "complete-chain":
 					{
 						ushort[] completeQuests = planned;
-						return new GmChange(null, null, 0, 0, 0, null, completeQuests);
+						Dictionary<ushort, byte>? answers = chain != null
+							? chain.DefaultQuestionAnswers(completeQuests, characters.QuestAnswers(r.AccountId, character))
+							: null;
+						return new GmChange(null, null, 0, 0, 0, null, completeQuests, QuestAnswers: answers is { Count: > 0 } ? answers : null);
 					}
 					default:
 						throw new ArgumentException("未知任务管理操作。");
@@ -832,7 +1007,7 @@ public sealed class Cn115GmAdministration(SqliteCharacterStore characters, Sqlit
 			return Array.Empty<int>();
 		}
 		return (from v in value.EnumerateArray().SelectMany((JsonElement r) => r.EnumerateArray())
-			where v.TryGetInt32(out var _)
+			where v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var _)
 			select v.GetInt32()).ToArray();
 	}
 

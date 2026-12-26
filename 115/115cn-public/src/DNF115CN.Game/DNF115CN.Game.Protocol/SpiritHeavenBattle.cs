@@ -40,9 +40,9 @@ public sealed class SpiritHeavenBattle(string id, long attempt, GameConnectionSt
 
 	public DungeonCharacterLife? LifeSent { get; set; }
 
-	public SpiritHeavenCn115.Cell[] Cells { get; init; } = Array.Empty<SpiritHeavenCn115.Cell>();
+	public SpiritHeavenCn115.Cell[] Cells { get; set; } = Array.Empty<SpiritHeavenCn115.Cell>();
 
-	public bool FromMenu { get; init; }
+	public bool FromMenu { get; set; }
 
 	public bool RewardSent { get; set; }
 

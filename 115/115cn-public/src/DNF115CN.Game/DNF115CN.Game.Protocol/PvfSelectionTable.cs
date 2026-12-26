@@ -33,16 +33,26 @@ public sealed class PvfSelectionTable
 		PvfEmblemListCatalog emblems2 = emblems;
 		PvfSelectionTable pvfSelectionTable = this;
 		int value2 = default;
-		bool flag = !source.Sections.TryGetProperty("[booster selection num]", out var value) || value.GetArrayLength() != 1 || value[0].GetArrayLength() != 1 || !value[0][0].TryGetInt32(out value2);
+		bool flag = !source.Sections.TryGetProperty("[booster selection num]", out var value) || value.GetArrayLength() != 1 || value[0].GetArrayLength() != 1 || value[0][0].ValueKind != JsonValueKind.Number || !value[0][0].TryGetInt32(out value2);
 		if (!flag)
 		{
 			flag = ((value2 < 0 || value2 > 255) ? true : false);
 		}
-		if (flag)
+		bool implicitAvatarSet = !source.Sections.TryGetProperty("[booster selection num]", out _);
+		if (flag && !implicitAvatarSet)
 		{
 			throw new InvalidDataException("Invalid selection count");
 		}
 		SelectionCount = value2;
+		bool hasCategoryCheck = false;
+		if (source.Sections.TryGetProperty("[booster category check]", out var categoryCheck))
+		{
+			if (categoryCheck.GetArrayLength() != 1 || categoryCheck[0].GetArrayLength() != 0)
+			{
+				throw new InvalidDataException("Invalid booster category check flag");
+			}
+			hasCategoryCheck = true;
+		}
 		string tag = null;
 		List<JsonElement> values = new List<JsonElement>();
 		List<Candidate> active = null;
@@ -65,7 +75,7 @@ public sealed class PvfSelectionTable
 		}
 		Flush();
 		Close();
-		if (categories.Count == 0)
+		if (categories.Count == 0 || (implicitAvatarSet && categories.Values.Any(rows => rows.Count == 0 || rows.Any(row => !row.Avatar))))
 		{
 			throw new InvalidDataException("Incomplete selection categories");
 		}
@@ -82,7 +92,7 @@ public sealed class PvfSelectionTable
 			if (tag == "[booster select category]")
 			{
 				Close();
-				if (values.Count != 2 || !values[0].TryGetByte(out var value3) || !values[1].TryGetByte(out var value4))
+				if (values.Count != 2 || values[0].ValueKind != JsonValueKind.Number || !values[0].TryGetByte(out var value3) || values[1].ValueKind != JsonValueKind.Number || !values[1].TryGetByte(out var value4))
 				{
 					throw new InvalidDataException("Invalid selection category");
 				}
@@ -98,6 +108,14 @@ public sealed class PvfSelectionTable
 					throw new InvalidDataException("Unmatched category close");
 				}
 				Close();
+			}
+			else if (active == null && tag == "[booster category check]")
+			{
+				if (values.Count != 0)
+				{
+					throw new InvalidDataException("Invalid booster category check flag");
+				}
+				hasCategoryCheck = true;
 			}
 			else if (active != null && tag != null && !tag.StartsWith("[/", StringComparison.Ordinal))
 			{
@@ -118,7 +136,7 @@ public sealed class PvfSelectionTable
 				{
 					if (tag == "[booster equipment grade]")
 					{
-						if (values.Count != 1 || !values[0].TryGetByte(out var value5) || value5 > 5 || equipmentGrade.HasValue)
+						if (values.Count != 1 || values[0].ValueKind != JsonValueKind.Number || !values[0].TryGetByte(out var value5) || value5 > 6 || equipmentGrade.HasValue)
 						{
 							throw new InvalidDataException("Invalid selection equipment grade");
 						}
@@ -130,7 +148,7 @@ public sealed class PvfSelectionTable
 						if ((text == "[booster equipment upgrade]" || text == "[booster equipment separate]") ? true : false)
 						{
 							ref byte? reference = ref tag == "[booster equipment upgrade]" ? ref reinforcement : ref refinement;
-							if (values.Count == 1 && values[0].TryGetByte(out var value6) && value6 <= ((tag == "[booster equipment upgrade]") ? 31 : 8))
+							if (values.Count == 1 && values[0].ValueKind == JsonValueKind.Number && values[0].TryGetByte(out var value6) && value6 <= ((tag == "[booster equipment upgrade]") ? 31 : 8))
 							{
 								byte? b = reference;
 								if (!b.HasValue)
@@ -143,7 +161,7 @@ public sealed class PvfSelectionTable
 						}
 						if (tag == "[emblem list]")
 						{
-							if (emblems2 == null || values.Count != 4 || !values[0].TryGetUInt32(out var copies) || copies == 0)
+							if (emblems2 == null || values.Count != 4 || values[0].ValueKind != JsonValueKind.Number || !values[0].TryGetUInt32(out var copies) || copies == 0)
 							{
 								throw new InvalidDataException("Invalid or unavailable emblem selection list");
 							}
@@ -155,26 +173,32 @@ public sealed class PvfSelectionTable
 							text = tag;
 							flag2 = ((text == "[avatar]" || text == "[special avatar]") ? true : false);
 							bool flag3 = flag2;
-							int num = (flag3 ? 4 : 2);
+							bool isCategoryCheckStackable = hasCategoryCheck && tag == "[stackable]";
+							int num = (flag3 ? 4 : (isCategoryCheckStackable ? 5 : 2));
 							if ((!flag3 && !Rewards.Contains(tag)) || values.Count % num != 0)
 							{
 								throw new InvalidDataException("Unsupported selection reward group: " + tag);
 							}
 							for (int num2 = 0; num2 < values.Count; num2 += num)
 							{
-								flag2 = !values[num2].TryGetUInt32(out var value7);
+								uint value7 = default;
+								flag2 = values[num2].ValueKind != JsonValueKind.Number || !values[num2].TryGetUInt32(out value7);
 								if (!flag2)
 								{
 									bool flag4 = ((value7 == 0 || value7 == uint.MaxValue) ? true : false);
 									flag2 = flag4;
 								}
-								if (flag2 || !values[num2 + 1].TryGetUInt32(out var value8) || value8 == 0)
+								if (flag2 || values[num2 + 1].ValueKind != JsonValueKind.Number || !values[num2 + 1].TryGetUInt32(out var value8) || value8 == 0)
 								{
 									throw new InvalidDataException("Invalid selected reward");
 								}
-								if (flag3 && (!values[num2 + 2].TryGetByte(out var value9) || value9 == 0 || !values[num2 + 3].TryGetByte(out var _)))
+								if (flag3 && (values[num2 + 2].ValueKind != JsonValueKind.Number || !values[num2 + 2].TryGetByte(out var value9) || value9 == 0 || values[num2 + 3].ValueKind != JsonValueKind.Number || !values[num2 + 3].TryGetByte(out var _)))
 								{
 									throw new InvalidDataException("Invalid avatar duration selection or option");
+								}
+								if (isCategoryCheckStackable && (values[num2 + 2].ValueKind != JsonValueKind.Number || !values[num2 + 2].TryGetInt32(out var checkCount) || checkCount < 0 || values[num2 + 3].ValueKind != JsonValueKind.Number || !values[num2 + 3].TryGetInt32(out var _) || values[num2 + 4].ValueKind != JsonValueKind.Number || !values[num2 + 4].TryGetInt32(out var _)))
+								{
+									throw new InvalidDataException("Invalid category-check selected reward");
 								}
 								active.Add(new Candidate(value7, value8, flag3, (byte)(flag3 ? values[num2 + 3].GetByte() : 0), (byte)(flag3 ? values[num2 + 2].GetByte() : 0), (tag == "[equipment]") ? equipmentGrade : ((byte?)null), (tag == "[equipment]") ? reinforcement : ((byte?)null), (tag == "[equipment]") ? refinement : ((byte?)null)));
 							}

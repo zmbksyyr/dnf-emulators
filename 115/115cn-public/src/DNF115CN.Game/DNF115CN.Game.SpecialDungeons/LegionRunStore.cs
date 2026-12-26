@@ -13,17 +13,17 @@ public sealed class LegionRunStore(SqliteSpecialDungeonStore store, SqliteInvent
 {
 	public sealed record Transition(byte[] Response, IReadOnlyList<SpecialDungeonEconomy> Economy)
 	{
-		public IReadOnlyList<SpecialDungeonQuestProgress> Quests { get; init; } = Array.Empty<SpecialDungeonQuestProgress>();
+		public IReadOnlyList<SpecialDungeonQuestProgress> Quests { get; set; } = Array.Empty<SpecialDungeonQuestProgress>();
 	}
 
 	public sealed record Envelope(string Process, LegionRun.Checkpoint State)
 	{
-		public DungeonAccessSettings? RewardAccess { get; init; }
+		public DungeonAccessSettings? RewardAccess { get; set; }
 	}
 
 	private readonly string process = Guid.NewGuid().ToString("N");
 
-	public Cn115GmDropRules? GmDrops { get; init; }
+	public Cn115GmDropRules? GmDrops { get; set; }
 
 	public DungeonAccessSettings Access => GmDrops?.Access ?? new DungeonAccessSettings();
 
@@ -54,7 +54,10 @@ public sealed class LegionRunStore(SqliteSpecialDungeonStore store, SqliteInvent
 		return new SpecialDungeonCheckpoint(id, savedSpecialDungeon.Content, savedSpecialDungeon.RulesHash, savedSpecialDungeon.Revision, Serialize(legionRun));
 	}
 
-	public SpecialDungeonCommitResult? Start(SpecialDungeonOwner actor, LegionRun run, string entryPeriod, string key, byte[] identity, byte[] response, IReadOnlyList<SpecialDungeonEconomy> admission)
+	public SpecialDungeonCommitResult? Start(SpecialDungeonOwner actor, LegionRun run, string entryPeriod, string key, byte[] identity, byte[] response, IReadOnlyList<SpecialDungeonEconomy> admission) =>
+		StartDetailed(actor, run, entryPeriod, key, identity, response, admission, orphanReleases: null).Result;
+
+	public SpecialDungeonCommitAttempt StartDetailed(SpecialDungeonOwner actor, LegionRun run, string entryPeriod, string key, byte[] identity, byte[] response, IReadOnlyList<SpecialDungeonEconomy> admission, SpecialDungeonOrphanReleasePlan? orphanReleases = null)
 	{
 		PvfLegionCatalog.Definition rule = catalog.Definitions[run.Content];
 		SpecialDungeonOwner[] array = Owners(run);
@@ -67,7 +70,95 @@ public sealed class LegionRunStore(SqliteSpecialDungeonStore store, SqliteInvent
 			Usage = new _003C_003Ez__ReadOnlySingleElementList<SpecialDungeonUsage>(new SpecialDungeonUsage(entryPeriod, "entry", -1, 1, Access.WeeklyLimit(rule.WeeklyEntries)))
 		}).ToArray();
 		SpecialDungeonCheckpoint state = new SpecialDungeonCheckpoint(run.Id.ToString("N"), Key(run.Content), run.RulesHash, -1L, Serialize(run));
-		return inventory.CommitSpecialDungeon(actor, state, array, key, identity, response, economy);
+		return inventory.CommitSpecialDungeonDetailed(actor, state, array, key, identity, response, economy, orphanReleases: orphanReleases);
+	}
+
+	internal SpecialDungeonReclaimTarget? TryPrepareReclaimTarget(
+		SpecialDungeonLockOccupancy block,
+		DateTimeOffset now,
+		Func<string, bool> hasLiveInMemoryMember)
+	{
+		if (!block.IsSpecialDungeon || !block.Content.StartsWith("legion:", StringComparison.Ordinal))
+		{
+			return null;
+		}
+		string name = block.Content["legion:".Length..];
+		if (!catalog.Definitions.TryGetValue(name, out PvfLegionCatalog.Definition rule))
+		{
+			return null;
+		}
+		Envelope? envelope;
+		try
+		{
+			envelope = JsonSerializer.Deserialize<Envelope>(block.Payload);
+		}
+		catch (JsonException)
+		{
+			return null;
+		}
+		if (envelope == null)
+		{
+			return null;
+		}
+		LegionRun.Checkpoint state = envelope.State;
+		if (block.RunId != state.Id.ToString("N") ||
+			block.Content != Key(state.Content) ||
+			block.RulesHash != state.RulesHash ||
+			state.RulesHash != rule.RulesHash ||
+			state.Content != name)
+		{
+			return null;
+		}
+		SpecialDungeonOwner[] expectedOwners = state.Members
+			.Select((LegionRun.Member m) => new SpecialDungeonOwner(m.Account, m.Character))
+			.ToArray();
+		if (block.ActiveRunOwners.Count == 0 ||
+			block.ActiveRunOwners.Any((SpecialDungeonOwner o) => !expectedOwners.Contains(o)))
+		{
+			return null;
+		}
+		LegionRun probe;
+		try
+		{
+			probe = LegionRun.Restore(rule, state, now, disconnect: false);
+		}
+		catch (InvalidDataException)
+		{
+			return null;
+		}
+		if (probe.Closed != block.Closed || hasLiveInMemoryMember(block.RunId))
+		{
+			return null;
+		}
+		if (block.Closed)
+		{
+			return new SpecialDungeonReclaimTarget(
+				block.Owner,
+				block.RunId,
+				block.Content,
+				block.RulesHash,
+				block.Revision,
+				ExpectAlreadyClosed: true,
+				block.ActiveRunOwners);
+		}
+		probe.ExpireDisconnected(now);
+		if (!probe.Closed || probe.ActiveMembers.Count != 0)
+		{
+			return null;
+		}
+		byte[] closedPayload = JsonSerializer.SerializeToUtf8Bytes(new Envelope(envelope.Process, probe.Capture())
+		{
+			RewardAccess = envelope.RewardAccess
+		});
+		return new SpecialDungeonReclaimTarget(
+			block.Owner,
+			block.RunId,
+			block.Content,
+			block.RulesHash,
+			block.Revision,
+			ExpectAlreadyClosed: false,
+			block.ActiveRunOwners,
+			closedPayload);
 	}
 
 	public LegionRun? Find(SpecialDungeonOwner actor, string? runId, DateTimeOffset now)
@@ -161,11 +252,16 @@ public sealed class LegionRunStore(SqliteSpecialDungeonStore store, SqliteInvent
 				})
 				select new SpecialDungeonOwner(m.Account, m.Character)).ToArray()
 		};
-		return inventory.CommitSpecialDungeon(actor, state2, Owners(run), key, identity, transition2.Response, transition2.Economy, transition2.Quests);
+		bool playClear = rewardDraw.Length != 0 && run.State == LegionRun.RunState.Result && run.IsTerminalStage &&
+            (state is LegionRun.RunState.Defeated or LegionRun.RunState.RewardPending) && transition2.Economy.Count != 0 &&
+            Cn115LegionAwards.Read(run).OperationSucceeded;
+        return inventory.CommitSpecialDungeon(actor, state2, Owners(run), key, identity, transition2.Response, transition2.Economy, transition2.Quests,
+            playClearCounter: playClear ? "reward" : null);
 	}
 
 	private LegionRun Decode(SavedSpecialDungeon saved, DateTimeOffset now)
 	{
+		EnsureLegionContent(saved);
 		Envelope envelope = JsonSerializer.Deserialize<Envelope>(saved.Payload) ?? throw new InvalidDataException("Missing legion state");
 		LegionRun.Checkpoint state = envelope.State;
 		if (saved.RunId != state.Id.ToString("N") || saved.Content != Key(state.Content) || saved.RulesHash != state.RulesHash || !saved.Owners.ToHashSet().SetEquals(state.Members.Select((LegionRun.Member m) => new SpecialDungeonOwner(m.Account, m.Character))) || !catalog.Definitions.TryGetValue(state.Content, out PvfLegionCatalog.Definition value))
@@ -184,12 +280,25 @@ public sealed class LegionRunStore(SqliteSpecialDungeonStore store, SqliteInvent
 	{
 		SpecialDungeonOwner specialDungeonOwner = Owners(run)[0];
 		SavedSpecialDungeon savedSpecialDungeon = store.Find(specialDungeonOwner.Account, specialDungeonOwner.Character, run.Id.ToString("N"));
-		Envelope envelope = (((object)savedSpecialDungeon == null) ? null : JsonSerializer.Deserialize<Envelope>(savedSpecialDungeon.Payload));
+		Envelope? envelope = null;
+		if ((object)savedSpecialDungeon != null)
+		{
+			EnsureLegionContent(savedSpecialDungeon);
+			envelope = JsonSerializer.Deserialize<Envelope>(savedSpecialDungeon.Payload);
+		}
 		if ((object)envelope == null || envelope.State.Phase != run.Phase || envelope.State.Attempt != run.Attempt || (envelope.State.RewardDraw.Length == 0 && envelope.State.FrozenReward.Length == 0))
 		{
 			return Access;
 		}
 		return envelope.RewardAccess ?? new DungeonAccessSettings();
+	}
+
+	private static void EnsureLegionContent(SavedSpecialDungeon saved)
+	{
+		if (!saved.Content.StartsWith("legion:", StringComparison.Ordinal))
+		{
+			throw new InvalidDataException("Another special run owns this character");
+		}
 	}
 
 	private byte[] Serialize(LegionRun run)

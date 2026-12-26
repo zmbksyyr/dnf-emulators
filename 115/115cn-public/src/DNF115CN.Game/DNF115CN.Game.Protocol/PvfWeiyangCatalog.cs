@@ -155,9 +155,9 @@ public sealed class PvfWeiyangCatalog
 		}).ToArray();
 		int floor = array[0].Item1.Number;
 		int? limit = Dungeons[array[0].Item2.Dungeon].PartyLimit;
-		if (array.Any(((Floor Floor, Route Route) input) => input.Floor.Number != floor || Dungeons[input.Route.Dungeon].PartyLimit != limit))
+		if (array.Any(((Floor Floor, Route Route) input) => input.Floor.Number != floor || Dungeons[input.Route.Dungeon].PartyLimit != limit || Dungeons[input.Route.Dungeon].Type != "miang devil palace"))
 		{
-			throw Bad("Compass compound requires the same floor and authored party limit");
+			throw Bad("Compass compound requires normal non-damaged, non-trial compasses of the same floor and party limit");
 		}
 	}
 

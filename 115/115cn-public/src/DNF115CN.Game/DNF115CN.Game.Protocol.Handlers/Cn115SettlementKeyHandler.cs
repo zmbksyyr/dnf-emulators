@@ -1,13 +1,14 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using DNF115CN.Game.Diagnostics;
 using DNF115CN.Game.Sessions;
 using DNF115CN.Persistence;
 using DNF115CN.Protocol.Game;
 
 namespace DNF115CN.Game.Protocol.Handlers;
 
-public sealed class Cn115SettlementKeyHandler(ICharacterStore characters, Cn115BootstrapOptions options) : IGameMessageHandler
+public sealed class Cn115SettlementKeyHandler(ICharacterStore characters, Cn115BootstrapOptions options, Cn115Progression? progression = null, IProtocolLog? log = null) : IGameMessageHandler
 {
 	public byte Category => 1;
 
@@ -15,7 +16,6 @@ public sealed class Cn115SettlementKeyHandler(ICharacterStore characters, Cn115B
 
 	public async Task HandleAsync(GameConnectionState connection, ReadOnlyMemory<byte> frame, CancellationToken ct)
 	{
-		byte[] cn115KeyMaterial = default;
 		long valueOrDefault = default;
 		long valueOrDefault2 = default;
 		int num2;
@@ -50,6 +50,7 @@ public sealed class Cn115SettlementKeyHandler(ICharacterStore characters, Cn115B
 			flag2 = ((valueOrDefault2 < 0 || valueOrDefault2 > 65535) ? true : false);
 			flag = flag2;
 		}
+		byte[] cn115KeyMaterial = default;
 		int num3;
 		if (!flag && connection.DungeonSelectionCharacterId == valueOrDefault2)
 		{
@@ -83,7 +84,14 @@ public sealed class Cn115SettlementKeyHandler(ICharacterStore characters, Cn115B
 			connection.TutorialSettlementKeyRequested = true;
 			if (!connection.TutorialSettlementSent && !connection.TutorialReturnSent)
 			{
+				CharacterRecord? completed = progression?.Complete(connection);
+				log?.Write(ProtocolLogLevel.Info, "TUTORIAL", $"Skipped tutorial via C42; character={valueOrDefault2} completed={completed?.TutorialCompleted == true} level={completed?.Level ?? 1}", connection.ConnectionId);
 				await new Cn115TutorialReturnHandler(characters, options).ReturnAsync(connection, valueOrDefault2, cn115KeyMaterial, ct);
+				if (progression != null && completed != null)
+				{
+					await progression.SendExperienceAsync(connection, completed, ct).ConfigureAwait(continueOnCapturedContext: false);
+					await progression.SendQuestsAsync(connection, completed, ct).ConfigureAwait(continueOnCapturedContext: false);
+				}
 			}
 			else if (connection.TutorialReturnSent)
 			{

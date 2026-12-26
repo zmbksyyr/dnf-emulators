@@ -7,43 +7,43 @@ using DNF115CN.Pvf;
 
 namespace DNF115CN.Game.SpecialDungeons;
 
-public sealed class ModernRaidPhase
+public sealed partial class ModernRaidPhase
 {
 	public sealed record TimerState(int Kind, int Key, long DueMilliseconds, string? State)
 	{
-		public long? PausedAt { get; init; }
+		public long? PausedAt { get; set; }
 
-		public long WorldGeneration { get; init; }
+		public long WorldGeneration { get; set; }
 	}
 
 	public sealed record Effect(string Name, PvfToken[] Values)
 	{
-		public long? AtMilliseconds { get; init; }
+		public long? AtMilliseconds { get; set; }
 	}
 
 	public sealed record Checkpoint(string RulesFingerprint, long NowMilliseconds, bool Cleared, long Revision, Dictionary<int, string> DungeonStates, Dictionary<int, string> LocationStates, Dictionary<string, string> Objects, Dictionary<string, int> Symbols, TimerState[] Timers, string[] UnsupportedActions)
 	{
-		public bool Failed { get; init; }
+		public bool Failed { get; set; }
 
-		public Effect[] PendingEffects { get; init; } = Array.Empty<Effect>();
+		public Effect[] PendingEffects { get; set; } = Array.Empty<Effect>();
 
-		public Dictionary<int, string> WorldMonsters { get; init; } = new Dictionary<int, string>();
+		public Dictionary<int, string> WorldMonsters { get; set; } = new Dictionary<int, string>();
 
-		public WorldReservation[] WorldReservations { get; init; } = Array.Empty<WorldReservation>();
+		public WorldReservation[] WorldReservations { get; set; } = Array.Empty<WorldReservation>();
 
-		public uint RandomState { get; init; } = 1u;
+		public uint RandomState { get; set; } = 1u;
 
-		public long WorldSerial { get; init; }
+		public long WorldSerial { get; set; }
 
-		public Dictionary<int, long> WorldGenerations { get; init; } = new Dictionary<int, long>();
+		public Dictionary<int, long> WorldGenerations { get; set; } = new Dictionary<int, long>();
 
-		public Dictionary<int, long> EngagedWorldMonsters { get; init; } = new Dictionary<int, long>();
+		public Dictionary<int, long> EngagedWorldMonsters { get; set; } = new Dictionary<int, long>();
 
-		public int AngerRemainder { get; init; }
+		public int AngerRemainder { get; set; }
 
-		public NabelState? Nabel { get; init; }
+		public NabelState? Nabel { get; set; }
 
-		public InaeState? Inae { get; init; }
+		public InaeState? Inae { get; set; }
 	}
 
 	private sealed record Event(string Name, int A = 0, int B = 0, string Value = "");
@@ -52,71 +52,79 @@ public sealed class ModernRaidPhase
 
 	public sealed record InaeObject(string Id, int Location, long Generation, bool Placed, bool Dead, long Hp)
 	{
-		public Dictionary<long, long> Damage { get; init; } = new Dictionary<long, long>();
+		public Dictionary<long, long> Damage { get; set; } = new Dictionary<long, long>();
 
-		public int RigidityPercent { get; init; }
+		public int RigidityPercent { get; set; }
 
-		public int RigidityNativeState { get; init; }
+		public int RigidityNativeState { get; set; }
 	}
 
 	public sealed record InaeState(InaeObject[] Objects, long Serial, int Intrusions, int CoinsGranted, int PenaltySeconds, Dictionary<int, int> Occupancy, Dictionary<int, long> PenaltyClocks, int[] PlagueLocations, int Rotation)
 	{
-		public long PausedMilliseconds { get; init; }
+		public long PausedMilliseconds { get; set; }
 
-		public long StartedMilliseconds { get; init; }
+		public long StartedMilliseconds { get; set; }
 
-		public InaeEncounter[] Encounters { get; init; } = Array.Empty<InaeEncounter>();
+		public InaeEncounter[] Encounters { get; set; } = Array.Empty<InaeEncounter>();
 	}
 
 	public sealed record InaeEncounter(int Location, long Generation, int[] Monsters, int[] Dead);
 
 	public sealed record NabelObject(string Id, int Type, int Level, long Generation)
 	{
-		public int? Location { get; init; }
+		public int? Location { get; set; }
 
-		public int? PreviousLocation { get; init; }
+		public int? PreviousLocation { get; set; }
 
-		public bool Placed { get; init; }
+		public bool Placed { get; set; }
 
 		public bool Dead { get; set; }
 
-		public bool Battle { get; init; }
+		public bool Battle { get; set; }
 
-		public byte HoldingParty { get; init; }
+		public byte HoldingParty { get; set; }
 
-		public bool Aim { get; init; }
+		public bool Aim { get; set; }
 
-		public int? AimTarget { get; init; }
+		public int? AimTarget { get; set; }
 
-		public bool ReadyAttack { get; init; }
+		public bool ReadyAttack { get; set; }
 
-		public bool Regenerating { get; init; }
+		public bool Regenerating { get; set; }
 
-		public bool Reserved { get; init; }
+		public bool Reserved { get; set; }
 
-		public long? ReservedDue { get; init; }
+		public long? ReservedDue { get; set; }
 
-		public bool Attacked { get; init; }
+		public bool Attacked { get; set; }
 
-		public int HpLock { get; init; } = -1;
+		public int HpLock { get; set; } = -1;
 
-		public long[] Damage { get; init; } = new long[4];
+		public long[] Damage { get; set; } = new long[4];
+
+		public long[] PartySessionOffset { get; set; } = new long[4];
+
+		public long[] PartyLastReported { get; set; } = new long[4];
 	}
 
 	public sealed record NabelHeat(int Location, int Level, long ExpiresMilliseconds);
 
 	public sealed record NabelState(NabelObject[] Objects, string[] Markers, Dictionary<string, int[]> SavedMarkers, NabelHeat[] Heat, byte[] AimableParties, Dictionary<string, int> BuffStock, string? Recent, long Serial, int DreamRemainder)
 	{
-		public long BuffSerial { get; init; }
+		public byte GateKills { get; set; }
 
-		public string? LastBuff { get; init; }
+		public long BuffSerial { get; set; }
 
-		public byte LastBuffParty { get; init; }
+		public string? LastBuff { get; set; }
+
+		public byte LastBuffParty { get; set; }
 	}
 
 	public sealed record WorldReservation(string Kind, int Location, string Monster, long DueMilliseconds, long Generation);
 
 	private int angerRemainder;
+
+	public RaidSquadFriendlyOptions SquadFriendly { get; set; } = RaidSquadFriendlyOptions.Official;
 
 	private readonly PvfModernRaidCatalog.Phase rules;
 
@@ -279,12 +287,87 @@ public sealed class ModernRaidPhase
 
 	public IReadOnlyDictionary<int, long> EngagedWorldMonsters => engagedWorldMonsters;
 
+	private int BakalAngerSafeCap()
+	{
+		int cap = int.MaxValue;
+		PvfModernRaidCatalog.Rule[] array = rules.Rules;
+		for (int r = 0; r < array.Length; r++)
+		{
+			PvfModernRaidCatalog.Rule rule = array[r];
+			if (!rule.Behavior.Any((PvfSection b) => b.Name == "fail phase"))
+			{
+				continue;
+			}
+			PvfSection[] trigger = rule.Trigger;
+			for (int i = 0; i < trigger.Length; i++)
+			{
+				if (trigger[i].Name != "if" || ++i >= trigger.Length)
+				{
+					continue;
+				}
+				PvfSection sym = trigger[i];
+				if (sym.Name != "bakal anger")
+				{
+					continue;
+				}
+				if (sym.Integers != null && sym.Integers.Length == 1 && sym.Integers[0] > 1)
+				{
+					cap = Math.Min(cap, sym.Integers[0] - 1);
+				}
+				else if (i + 1 < trigger.Length && trigger[i + 1].Integers != null && trigger[i + 1].Integers.Length == 1)
+				{
+					string op = trigger[i + 1].Name;
+					int threshold = trigger[i + 1].Integers[0];
+					if (op is ">=" or "=>" or "=" or "==" && threshold > 1)
+					{
+						cap = Math.Min(cap, threshold - 1);
+					}
+					else if (op == ">" && threshold >= 1)
+					{
+						cap = Math.Min(cap, threshold);
+					}
+				}
+			}
+		}
+		if (cap < int.MaxValue)
+		{
+			return cap;
+		}
+		if (symbols.TryGetValue("max bakal anger", out int maxSym) && maxSym > 1)
+		{
+			return maxSym - 1;
+		}
+		if (symbols.TryGetValue("bakal anger max", out int angerMaxSym) && angerMaxSym > 1)
+		{
+			return angerMaxSym - 1;
+		}
+		if (symbols.TryGetValue("bakal max anger", out int bakalMaxSym) && bakalMaxSym > 1)
+		{
+			return bakalMaxSym - 1;
+		}
+		return 9999;
+	}
+
 	private long? NextAngerDue()
 	{
 		int num = Symbol("bakal anger per second");
 		if (Cleared || Failed || num <= 0 || !symbols.ContainsKey("bakal anger"))
 		{
 			return null;
+		}
+		if (SquadFriendly.BlocksWipeFailure && Symbol("bakal anger") >= BakalAngerSafeCap())
+		{
+			return null;
+		}
+		if (SquadFriendly.Enabled)
+		{
+			double scale = SquadFriendly.EffectiveGaugeScale;
+			if (scale <= 0.0)
+			{
+				return null;
+			}
+			long ms = Math.Max(1L, (long)Math.Ceiling((1000L - (long)angerRemainder) / (num * scale)));
+			return checked(nowMilliseconds + ms);
 		}
 		checked
 		{
@@ -303,12 +386,25 @@ public sealed class ModernRaidPhase
 		{
 			if (num > 0 && !Cleared && !Failed && num2 > 0 && symbols.ContainsKey("bakal anger"))
 			{
-				long num3 = num * num2 + angerRemainder;
-				angerRemainder = unchecked((int)(num3 % 1000));
-				if (num3 >= 1000)
+				int? angerCap = SquadFriendly.BlocksWipeFailure ? BakalAngerSafeCap() : null;
+				if (!angerCap.HasValue || Symbol("bakal anger") < angerCap.Value)
 				{
-					SetSymbol("bakal anger", Symbol("bakal anger") + (int)unchecked(num3 / 1000));
-					Drain();
+					long units = SquadFriendly.Enabled
+						? (long)Math.Round(num * (double)num2 * SquadFriendly.EffectiveGaugeScale)
+						: num * num2;
+					long num3 = units + angerRemainder;
+					angerRemainder = unchecked((int)(num3 % 1000));
+					if (num3 >= 1000)
+					{
+						int nextAnger = Symbol("bakal anger") + (int)unchecked(num3 / 1000);
+						if (angerCap.HasValue && nextAnger >= angerCap.Value)
+						{
+							nextAnger = angerCap.Value;
+							angerRemainder = 0;
+						}
+						SetSymbol("bakal anger", nextAnger);
+						Drain();
+					}
 				}
 			}
 		}
@@ -346,16 +442,17 @@ public sealed class ModernRaidPhase
 		SetSymbol(name2, checked((int)((text == null) ? num2 : Math.Max(0L, Symbol(text) - num2))));
 	}
 
-	public ModernRaidPhase(PvfModernRaidCatalog.Phase rules, DateTimeOffset now, uint seed = 1u)
-		: this(rules, now.ToUnixTimeMilliseconds(), runInitial: true, seed)
+	public ModernRaidPhase(PvfModernRaidCatalog.Phase rules, DateTimeOffset now, uint seed = 1u, RaidSquadFriendlyOptions? squadFriendly = null)
+		: this(rules, now.ToUnixTimeMilliseconds(), runInitial: true, seed, squadFriendly)
 	{
 	}
 
-	private ModernRaidPhase(PvfModernRaidCatalog.Phase rules, long nowMilliseconds, bool runInitial, uint seed = 1u)
+	private ModernRaidPhase(PvfModernRaidCatalog.Phase rules, long nowMilliseconds, bool runInitial, uint seed = 1u, RaidSquadFriendlyOptions? squadFriendly = null)
 	{
+		SquadFriendly = squadFriendly ?? RaidSquadFriendlyOptions.Official;
 		this.rules = rules;
 		IdentifyPatrolTimers();
-		dungeonStates = rules.Dungeons.ToDictionary((PvfModernRaidCatalog.Dungeon d) => d.Index, (PvfModernRaidCatalog.Dungeon d) => d.InitialState);
+		dungeonStates = rules.Dungeons.GroupBy((PvfModernRaidCatalog.Dungeon d) => d.Index).ToDictionary((IGrouping<int, PvfModernRaidCatalog.Dungeon> g) => g.Key, (IGrouping<int, PvfModernRaidCatalog.Dungeon> g) => g.First().InitialState);
 		this.nowMilliseconds = nowMilliseconds;
 		inaeStarted = nowMilliseconds;
 		if (IsInae)
@@ -397,7 +494,7 @@ public sealed class ModernRaidPhase
 		};
 	}
 
-	public static ModernRaidPhase Restore(PvfModernRaidCatalog.Phase rules, Checkpoint saved)
+	public static ModernRaidPhase Restore(PvfModernRaidCatalog.Phase rules, Checkpoint saved, RaidSquadFriendlyOptions? squadFriendly = null)
 	{
 		bool flag = saved.RulesFingerprint != rules.RulesFingerprint || saved.NowMilliseconds < 0 || saved.Revision < 0;
 		if (!flag)
@@ -465,6 +562,7 @@ public sealed class ModernRaidPhase
 		modernRaidPhase.RestoreInae(saved.Inae);
 		modernRaidPhase.angerRemainder = saved.AngerRemainder;
 		modernRaidPhase.Revision = saved.Revision;
+		modernRaidPhase.SquadFriendly = squadFriendly ?? RaidSquadFriendlyOptions.Official;
 		return modernRaidPhase;
 	}
 
@@ -1333,6 +1431,10 @@ public sealed class ModernRaidPhase
 				if (integers != null && integers.Length == 1)
 				{
 					int num3 = integers[0];
+					if ((pvfSection.Name == "increase bakall anger" || pvfSection.Name == "increase bakar anger") && num3 > 0)
+					{
+						num3 = SquadFriendly.ScaleGaugePenaltyInt(num3);
+					}
 					SetSymbol(pvfSection.Name, Symbol(pvfSection.Name) + num3);
 				}
 				else
@@ -1346,6 +1448,10 @@ public sealed class ModernRaidPhase
 				effects.Add(new Effect(pvfSection.Name, pvfSection.Values.ToArray()));
 				break;
 			case "fail phase":
+				if (SquadFriendly.BlocksWipeFailure)
+				{
+					break;
+				}
 				Failed = true;
 				Revision++;
 				effects.Add(new Effect(pvfSection.Name, pvfSection.Values.ToArray()));
@@ -1390,6 +1496,10 @@ public sealed class ModernRaidPhase
 
 	private void SetSymbol(string name, int value)
 	{
+		if (SquadFriendly.BlocksWipeFailure && name == "bakal anger")
+		{
+			value = Math.Min(value, BakalAngerSafeCap());
+		}
 		if (symbols.GetValueOrDefault(name) != value || !symbols.ContainsKey(name))
 		{
 			symbols[name] = value;
@@ -1521,14 +1631,15 @@ public sealed class ModernRaidPhase
 				}
 				long num = inaePenaltyClocks.GetValueOrDefault(value2.Type) + elapsed;
 				long num2 = unchecked((long)obj.IntervalSeconds) * 1000L;
-				inaePenalty += (int)unchecked(num / num2) * obj.PenaltySeconds;
+				int rawPenalty = (int)unchecked(num / num2) * obj.PenaltySeconds;
+				inaePenalty += SquadFriendly.ScaleGaugePenaltyInt(rawPenalty);
 				inaePenaltyClocks[value2.Type] = unchecked(num % num2);
 			}
 			inaeTimeLimitSeconds = rules.InaeTimeLimitSeconds;
 		}
-		if (inaeTimeLimitSeconds.HasValue)
+		if (inaeTimeLimitSeconds.HasValue && !SquadFriendly.BlocksWipeFailure)
 		{
-			int valueOrDefault = inaeTimeLimitSeconds.GetValueOrDefault();
+			int valueOrDefault = SquadFriendly.EffectiveRaidDurationSeconds(inaeTimeLimitSeconds.GetValueOrDefault());
 			if (valueOrDefault > 0 && nowMilliseconds - inaeStarted - inaePaused + (long)inaePenalty * 1000L >= (long)valueOrDefault * 1000L)
 			{
 				Failed = true;
@@ -1630,17 +1741,27 @@ public sealed class ModernRaidPhase
 
 	public bool ReportInaeDamage(long character, string id, long generation, long cumulative)
 	{
-		if (!IsInae || character <= 0 || cumulative < 0 || !inaeObjects.TryGetValue(id, out InaeObject value) || !value.Placed || value.Dead || value.Generation != generation || cumulative < value.Damage.GetValueOrDefault(character))
+		if (!IsInae || character <= 0 || cumulative < 0 || !inaeObjects.TryGetValue(id, out InaeObject value) || !value.Placed || value.Dead || value.Generation != generation)
 		{
 			return false;
 		}
+		if (cumulative == 0L)
+		{
+			return true;
+		}
+		long prev = value.Damage.GetValueOrDefault(character);
+		long delta = (cumulative < prev) ? cumulative : (cumulative - prev);
 		Dictionary<long, long> dictionary = value.Damage.ToDictionary();
 		dictionary[character] = cumulative;
-		long val = Math.Max(0L, cumulative - value.Damage.Values.DefaultIfEmpty(0L).Max());
+		long remainingHp = Math.Max(0L, value.Hp - Math.Min(value.Hp, delta));
+		if (remainingHp <= 1L && delta > 0L)
+		{
+			remainingHp = 0L;
+		}
 		inaeObjects[id] = value with
 		{
 			Damage = dictionary,
-			Hp = Math.Max(0L, value.Hp - Math.Min(value.Hp, val))
+			Hp = remainingHp
 		};
 		string sharedHp = InaeRules.Objects[id].SharedHp;
 		if (sharedHp != null && inaeObjects.TryGetValue(sharedHp, out InaeObject value2))
@@ -1652,6 +1773,33 @@ public sealed class ModernRaidPhase
 		}
 		Revision++;
 		return true;
+	}
+
+	public void ResetInaeCharacterDamage(long character)
+	{
+		if (!IsInae || character <= 0)
+		{
+			return;
+		}
+		bool changed = false;
+		foreach (string key in inaeObjects.Keys.ToArray())
+		{
+			InaeObject obj = inaeObjects[key];
+			if (obj.Damage.ContainsKey(character))
+			{
+				Dictionary<long, long> next = obj.Damage.ToDictionary();
+				next.Remove(character);
+				inaeObjects[key] = obj with
+				{
+					Damage = next
+				};
+				changed = true;
+			}
+		}
+		if (changed)
+		{
+			Revision++;
+		}
 	}
 
 	public bool SpendInaeIntrusion()
@@ -1754,10 +1902,7 @@ public sealed class ModernRaidPhase
 		readOnlySpan.CopyTo(new Span<int>(array).Slice(num, readOnlySpan.Length));
 		num += readOnlySpan.Length;
 		array[num] = index;
-		inaeEncounter = inaeEncounter with
-		{
-			Dead = array
-		};
+		inaeEncounter = inaeEncounter with { Dead = array };
 		value = inaeEncounter;
 		inaeEncounters[location] = value;
 		Revision++;
@@ -2276,9 +2421,12 @@ public sealed class ModernRaidPhase
 			orderby o.Type
 			select o with
 			{
-				Damage = o.Damage.ToArray()
+				Damage = o.Damage.ToArray(),
+				PartySessionOffset = (o.PartySessionOffset is { Length: 4 } off) ? off.ToArray() : new long[4],
+				PartyLastReported = (o.PartyLastReported is { Length: 4 } last) ? last.ToArray() : new long[4]
 			}).ToArray(), nabelMarkers.Order(StringComparer.Ordinal).ToArray(), nabelSavedMarkers.ToDictionary((KeyValuePair<string, int[]> p) => p.Key, (KeyValuePair<string, int[]> p) => p.Value.ToArray(), StringComparer.Ordinal), nabelHeat.Values.OrderBy((NabelHeat h) => h.Location).ToArray(), nabelAimable.Order().ToArray(), nabelBuffs.ToDictionary((KeyValuePair<string, int> p) => p.Key, (KeyValuePair<string, int> p) => p.Value, StringComparer.Ordinal), nabelRecent, nabelSerial, dreamRemainder)
 		{
+			GateKills = nabelGateKills,
 			BuffSerial = nabelBuffSerial,
 			LastBuff = nabelLastBuff,
 			LastBuffParty = nabelLastBuffParty
@@ -2322,7 +2470,9 @@ public sealed class ModernRaidPhase
 		{
 			nabelObjects[nabelObject.Id] = nabelObject with
 			{
-				Damage = nabelObject.Damage.ToArray()
+				Damage = nabelObject.Damage.ToArray(),
+				PartySessionOffset = (nabelObject.PartySessionOffset is { Length: 4 } off) ? off.ToArray() : new long[4],
+				PartyLastReported = (nabelObject.PartyLastReported is { Length: 4 } last) ? last.ToArray() : new long[4]
 			};
 		}
 		nabelMarkers.UnionWith(saved.Markers);
@@ -2340,6 +2490,7 @@ public sealed class ModernRaidPhase
 		{
 			nabelBuffs[item.Key] = item.Value;
 		}
+		RestoreGateKills(saved);
 		nabelRecent = saved.Recent;
 		nabelSerial = saved.Serial;
 		dreamRemainder = saved.DreamRemainder;
@@ -2402,10 +2553,16 @@ public sealed class ModernRaidPhase
 		}
 		if (!value.Battle)
 		{
+			long[] offset = (value.PartySessionOffset is { Length: 4 } off) ? off.ToArray() : new long[4];
+			long[] lastReported = (value.PartyLastReported is { Length: 4 } last) ? last.ToArray() : new long[4];
+			offset[party] = value.Damage[party];
+			lastReported[party] = 0L;
 			nabelObjects[id] = value with
 			{
 				Battle = true,
-				HoldingParty = party
+				HoldingParty = party,
+				PartySessionOffset = offset,
+				PartyLastReported = lastReported
 			};
 			Revision++;
 		}
@@ -2419,10 +2576,19 @@ public sealed class ModernRaidPhase
 		{
 			return false;
 		}
+		long[] offset = (value.PartySessionOffset is { Length: 4 } off) ? off.ToArray() : new long[4];
+		long[] lastReported = (value.PartyLastReported is { Length: 4 } last) ? last.ToArray() : new long[4];
+		if (party < 4)
+		{
+			offset[party] = value.Damage[party];
+			lastReported[party] = 0L;
+		}
 		nabelObjects[id] = value with
 		{
 			Battle = false,
-			HoldingParty = 0
+			HoldingParty = 0,
+			PartySessionOffset = offset,
+			PartyLastReported = lastReported
 		};
 		Revision++;
 		Dispatch(new Event("on hold fail", 0, 0, id));
@@ -2436,13 +2602,18 @@ public sealed class ModernRaidPhase
 			return false;
 		}
 		PvfNabelCatalog.ObjectDefinition objectDefinition = NabelDefinition(id);
+		// Normal PVF reacts to NA/AN form changes, not to intermediate deaths.
+		// EL is different: the NA level-two rule itself places and upgrades EL.
+		bool nextForm = NabelScript.Mode == "normal" && (id is "NA" or "AN") && value.Level < objectDefinition.MaxLevel;
 		long[] array = value.Damage.ToArray();
 		array[party] = Math.Max(array[party], objectDefinition.StaticHp - array.Sum() + array[party]);
 		nabelObjects[id] = value with
 		{
 			Battle = false,
 			HoldingParty = 0,
-			Dead = true,
+			Dead = !nextForm,
+			// A new monster must not reuse the preceding form's kill receipt.
+			Generation = nextForm ? checked(++nabelSerial) : value.Generation,
 			Aim = false,
 			ReadyAttack = false,
 			Damage = array
@@ -2460,7 +2631,16 @@ public sealed class ModernRaidPhase
 		{
 			AtMilliseconds = nowMilliseconds
 		});
-		Dispatch(new Event("on kill object", 0, 0, id));
+		if (nextForm)
+		{
+			Upgrade(id);
+			Drain();
+		}
+		else
+		{
+			RememberGate(value);
+			Dispatch(new Event("on kill object", 0, 0, id));
+		}
 		return true;
 	}
 
@@ -2476,10 +2656,44 @@ public sealed class ModernRaidPhase
 		{
 			return false;
 		}
+		long reported = (total == long.MinValue) ? long.MaxValue : Math.Abs(total);
+		if (reported <= 0L)
+		{
+			return true;
+		}
 		PvfNabelCatalog.ObjectDefinition objectDefinition = NabelDefinition(id);
-		long val = objectDefinition.StaticHp - LockFloor(value, objectDefinition) - value.Damage.Where((long _, int i) => i != party).Sum();
-		long num = Math.Clamp(total, value.Damage[party], Math.Max(value.Damage[party], val));
-		if (num == value.Damage[party])
+		long[] offset = (value.PartySessionOffset is { Length: 4 } off) ? off.ToArray() : new long[4];
+		long[] lastReported = (value.PartyLastReported is { Length: 4 } last) ? last.ToArray() : new long[4];
+		long prevParty = value.Damage[party];
+		long prevOffset = offset[party];
+		long prevReported = lastReported[party];
+		if (reported < prevReported)
+		{
+			offset[party] = prevParty;
+		}
+		else if (offset[party] == 0L && prevReported == 0L && prevParty > 0L && reported < prevParty)
+		{
+			offset[party] = prevParty;
+		}
+		lastReported[party] = reported;
+		long effectiveTotal;
+		try
+		{
+			effectiveTotal = checked(offset[party] + reported);
+		}
+		catch (OverflowException)
+		{
+			effectiveTotal = long.MaxValue;
+		}
+		long lockFloor = LockFloor(value, objectDefinition);
+		long otherParties = value.Damage.Where((long _, int i) => i != party).Sum();
+		long val = Math.Max(0L, objectDefinition.StaticHp - lockFloor - otherParties);
+		long num = Math.Clamp(effectiveTotal, prevParty, Math.Max(prevParty, val));
+		if (value.HpLock < 0 && lockFloor == 0L && val > 0L && val - num <= 1L)
+		{
+			num = val;
+		}
+		if (num == prevParty && offset[party] == prevOffset && lastReported[party] == prevReported)
 		{
 			return true;
 		}
@@ -2487,7 +2701,9 @@ public sealed class ModernRaidPhase
 		array[party] = num;
 		nabelObjects[id] = value with
 		{
-			Damage = array
+			Damage = array,
+			PartySessionOffset = offset,
+			PartyLastReported = lastReported
 		};
 		Revision++;
 		return true;
@@ -2911,12 +3127,18 @@ public sealed class ModernRaidPhase
 		}
 		case "init hp lock":
 		{
-			int hpLock = Symbol(NabelOperand(actions, ref i));
+			// These two PVF operands are constants, not mutable raid symbols.
+			int hpLock = NabelOperand(actions, ref i) switch
+			{
+				"const value 0" => 0,
+				"const value 1" => 1,
+				string symbol => Symbol(symbol)
+			};
 			if (text != null && nabelObjects.TryGetValue(text, out NabelObject value6))
 			{
 				nabelObjects[text] = value6 with
 				{
-					HpLock = hpLock
+					HpLock = TracksNabelGates && text == "NA" && value6.Level == 2 ? RemainingLocks(hpLock) : hpLock
 				};
 				Revision++;
 			}
@@ -2928,7 +3150,7 @@ public sealed class ModernRaidPhase
 			{
 				nabelObjects[text] = value3 with
 				{
-					HpLock = value3.HpLock - 1
+					HpLock = TracksNabelGates && text == "NA" && value3.Level == 2 ? Math.Min(value3.HpLock, RemainingLocks(1)) : value3.HpLock - 1
 				};
 				Revision++;
 				events.Enqueue(new Event("on break hp lock", 0, 0, text));
@@ -3163,8 +3385,12 @@ public sealed class ModernRaidPhase
 			int? num = Place(objectDefinition, (objectDefinition.OnMove.Length != 0) ? objectDefinition.OnMove : objectDefinition.OnCreate, value.Location);
 			nabelObjects[id] = value with
 			{
-				PreviousLocation = (value.Location ?? value.PreviousLocation),
-				Location = (num ?? value.Location ?? value.PreviousLocation),
+				Generation = value.Dead ? checked(++nabelSerial) : value.Generation,
+                Damage = value.Dead ? new long[4] : value.Damage,
+				PartySessionOffset = value.Dead ? new long[4] : ((value.PartySessionOffset is { Length: 4 } moveOff) ? moveOff : new long[4]),
+				PartyLastReported = value.Dead ? new long[4] : ((value.PartyLastReported is { Length: 4 } moveLast) ? moveLast : new long[4]),
+                PreviousLocation = (value.Location ?? value.PreviousLocation),
+                Location = (num ?? value.Location ?? value.PreviousLocation),
 				Placed = (num ?? value.Location ?? value.PreviousLocation).HasValue,
 				Dead = false,
 				Regenerating = false,
@@ -3247,7 +3473,9 @@ public sealed class ModernRaidPhase
 				{
 					Level = value.Level + 1,
 					HpLock = -1,
-					Damage = new long[4]
+					Damage = new long[4],
+					PartySessionOffset = new long[4],
+					PartyLastReported = new long[4]
 				};
 				Revision++;
 				events.Enqueue(new Event("on upgrade object", 0, 0, id));
@@ -3467,10 +3695,19 @@ public sealed class ModernRaidPhase
 			{
 				timers.Remove((objectDefinition.HoldTk, objectDefinition.HoldTk));
 			}
+			long[] banishOffset = (value.PartySessionOffset is { Length: 4 } off) ? off.ToArray() : new long[4];
+			long[] banishLast = (value.PartyLastReported is { Length: 4 } last) ? last.ToArray() : new long[4];
+			if (value.HoldingParty is >= 1 and <= 3)
+			{
+				banishOffset[value.HoldingParty] = value.Damage[value.HoldingParty];
+				banishLast[value.HoldingParty] = 0L;
+			}
 			nabelObjects[id] = value with
 			{
 				Battle = false,
-				HoldingParty = 0
+				HoldingParty = 0,
+				PartySessionOffset = banishOffset,
+				PartyLastReported = banishLast
 			};
 			Revision++;
 		}
@@ -3498,7 +3735,9 @@ public sealed class ModernRaidPhase
 			HoldingParty = 0,
 			Aim = false,
 			ReadyAttack = false,
-			Damage = new long[4]
+			Damage = new long[4],
+			PartySessionOffset = new long[4],
+			PartyLastReported = new long[4]
 		};
 		int val = PvfNabelCatalog.ObjectDefinition.ByLevel(objectDefinition.RegenTv, value.Level);
 		checked
@@ -3708,7 +3947,19 @@ public sealed class ModernRaidPhase
 		{
 			if (num2 > 0 && symbols.ContainsKey("dream gauge") && Symbol("dream gauge") > 0)
 			{
-				num = Min(num, nowMilliseconds + unchecked(checked(1000L - unchecked((long)dreamRemainder) + num2 - 1) / num2));
+				if (SquadFriendly.Enabled)
+				{
+					double scale = SquadFriendly.EffectiveGaugeScale;
+					if (scale > 0.0)
+					{
+						long ms = Math.Max(1L, (long)Math.Ceiling((1000L - (long)dreamRemainder) / (num2 * scale)));
+						num = Min(num, nowMilliseconds + ms);
+					}
+				}
+				else
+				{
+					num = Min(num, nowMilliseconds + unchecked(checked(1000L - unchecked((long)dreamRemainder) + num2 - 1) / num2));
+				}
 			}
 			return num;
 		}
@@ -3730,11 +3981,15 @@ public sealed class ModernRaidPhase
 		{
 			if (num > 0 && symbols.ContainsKey("dream gauge") && Symbol("dream gauge") > 0)
 			{
-				long num2 = elapsed * num + dreamRemainder;
+				long units = SquadFriendly.Enabled
+					? (long)Math.Round(elapsed * (double)num * SquadFriendly.EffectiveGaugeScale)
+					: elapsed * num;
+				long num2 = units + dreamRemainder;
 				dreamRemainder = unchecked((int)(num2 % 1000));
 				if (num2 >= 1000)
 				{
-					SetSymbol("dream gauge", Math.Max(0, Symbol("dream gauge") - (int)unchecked(num2 / 1000)));
+					int floor = SquadFriendly.BlocksWipeFailure ? 1 : 0;
+					SetSymbol("dream gauge", Math.Max(floor, Symbol("dream gauge") - (int)unchecked(num2 / 1000)));
 				}
 			}
 			array = this.nabelHeat.Values.Where((NabelHeat h) => h.ExpiresMilliseconds <= nowMilliseconds).ToArray();
@@ -3963,7 +4218,13 @@ public sealed class ModernRaidPhase
 			{
 				if (worldMonsters.ContainsKey(key))
 				{
-					SetSymbol("bakal anger", checked(Symbol("bakal anger") + num));
+					int scaled = SquadFriendly.ScaleGaugePenaltyInt(num);
+					int nextAnger = checked(Symbol("bakal anger") + scaled);
+					if (SquadFriendly.BlocksWipeFailure)
+					{
+						nextAnger = Math.Min(nextAnger, BakalAngerSafeCap());
+					}
+					SetSymbol("bakal anger", nextAnger);
 				}
 				return true;
 			}

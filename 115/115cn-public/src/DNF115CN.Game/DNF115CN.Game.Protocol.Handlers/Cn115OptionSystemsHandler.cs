@@ -16,9 +16,9 @@ public sealed class Cn115OptionSystemsHandler(ICharacterStore characters, Cn115O
 {
 	private readonly string instance = Guid.NewGuid().ToString("N");
 
-	public Cn115EquipmentFusion? Fusion { get; init; }
+	public Cn115EquipmentFusion? Fusion { get; set; }
 
-	public ushort FailureCode { get; init; } = 19;
+	public ushort FailureCode { get; set; } = 19;
 
 	public byte Category => 1;
 
@@ -63,7 +63,9 @@ public sealed class Cn115OptionSystemsHandler(ICharacterStore characters, Cn115O
 				throw new InvalidDataException("Equipment option operations require town");
 			}
 			byte[] array = Cn115PacketCipher.Transform(keys, opCode, frame.Span.Slice(13), encrypt: false);
-			string key = $"options:{opCode}:{instance}:{connection.ConnectionId}:{BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11))}";
+			ushort economicSequenceR131=BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
+            string key = opCode is 1739 or 1740 ? Cn110EconomicWireReplayR131.Fusion(character.AccountId,character.Id,opCode,economicSequenceR131,array) :
+                Cn110ServiceDurableWireReplayR420.Option(character.AccountId, character.Id, opCode, economicSequenceR131, array);
 			byte[] response;
 			switch (opCode)
 			{

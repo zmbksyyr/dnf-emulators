@@ -11,6 +11,9 @@ namespace DNF115CN.Game.Protocol;
 
 public sealed class Cn115SoleEquipment(SqliteInventoryStore store, Cn115Inventory inventory, Cn115ShopInventory delivery, Cn115BootstrapOptions options, PvfSoleEquipmentCatalog catalog, Func<int, int, int>? random = null)
 {
+    public Cn115Storage? PrecisionStorage(CharacterRecord character) => inventory.EquipmentVault is { } vault &&
+        (options.ArmoryUseVaultMaterials || options.PermitSelectedVaultMaterials && vault.Enabled(character)) ? vault.Storage : null;
+
 	public InventoryUseResult Execute(CharacterRecord character, ushort op, string key, byte[] identity)
 	{
 		if ((uint)(op - 2289) > 1u)
@@ -75,7 +78,10 @@ public sealed class Cn115SoleEquipment(SqliteInventoryStore store, Cn115Inventor
 			}
 			array2 = plan.NewItems;
 		}
-		Cn115EquipmentCosts.Plan plan2 = new Cn115EquipmentCosts(store, delivery, options).Quote(character, readOnlyList, costs);
+		var payment = op == SoleEquipmentCn115.QualityOpCode && PrecisionStorage(character) is { } vault
+            ? new Cn110ArmoryCosts(store, delivery, options, vault).Quote(character, readOnlyList, costs, allowAccountGold: false)
+            : null;
+        Cn115EquipmentCosts.Plan plan2 = payment?.Bag ?? new Cn115EquipmentCosts(store, delivery, options).Quote(character, readOnlyList, costs);
 		SqliteInventoryStore sqliteInventoryStore = store;
 		long accountId = character.AccountId;
 		long id = character.Id;
@@ -87,6 +93,6 @@ public sealed class Cn115SoleEquipment(SqliteInventoryStore store, Cn115Inventor
 		EquipmentSharedConsumption[] shared = plan2.Shared;
 		byte[] response = SoleEquipmentCn115.Result(success: true, 0);
 		IReadOnlyList<CashShopDelivery> deliveries = array2;
-		return sqliteInventoryStore.EnhanceOnce(accountId, id, key, identity, target, replacement, materials, gold, goldCost, shared, response, null, null, deliveries) ?? throw new InvalidDataException("Sole equipment or materials changed before commit");
+		return sqliteInventoryStore.EnhanceOnce(accountId, id, key, identity, target, replacement, materials, gold, goldCost, shared, response, null, null, deliveries, vaultMaterials: payment?.Vault, vaultInitialCapacity: options.SelectionStorageCapacity) ?? throw new InvalidDataException("Sole equipment or materials changed before commit");
 	}
 }

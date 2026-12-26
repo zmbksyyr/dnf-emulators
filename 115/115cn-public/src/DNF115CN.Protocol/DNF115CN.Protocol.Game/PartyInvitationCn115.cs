@@ -10,6 +10,8 @@ public static class PartyInvitationCn115
 
 	public sealed record Reply(ushort Target, uint Decision, byte NativeTail);
 
+	public sealed record PopupQuery(ushort Target, uint Flag);
+
 	public const ushort Invite = 10;
 
 	public const ushort Answer = 11;
@@ -18,9 +20,40 @@ public static class PartyInvitationCn115
 
 	public const ushort Declined = 8;
 
+	public const byte PopupQueryMode = 0x0f;
+
 	public const int ProfileLength = 21;
 
 	public const int InvitationLength = 34;
+
+	public static bool TryParsePopupQuery(ReadOnlySpan<byte> body, out PopupQuery query)
+	{
+		query = default!;
+		if (body.Length < 13 || body[2] != PopupQueryMode)
+		{
+			return false;
+		}
+		ushort target = BinaryPrimitives.ReadUInt16LittleEndian(body);
+		if (target == 0 || target == ushort.MaxValue)
+		{
+			return false;
+		}
+		query = new PopupQuery(target, BinaryPrimitives.ReadUInt32LittleEndian(body.Slice(3)));
+		return true;
+	}
+
+	public static byte[] PopupNotice(ushort target, uint flag, ushort requester, ushort status = ushort.MaxValue)
+	{
+		ValidateActor(target);
+		ValidateActor(requester);
+		byte[] array = new byte[11];
+		BinaryPrimitives.WriteUInt16LittleEndian(array, target);
+		array[2] = PopupQueryMode;
+		BinaryPrimitives.WriteUInt32LittleEndian(array.AsSpan(3), flag);
+		BinaryPrimitives.WriteUInt16LittleEndian(array.AsSpan(7), status);
+		BinaryPrimitives.WriteUInt16LittleEndian(array.AsSpan(9), requester);
+		return array;
+	}
 
 	public static Request ParseInvite(ReadOnlySpan<byte> body)
 	{

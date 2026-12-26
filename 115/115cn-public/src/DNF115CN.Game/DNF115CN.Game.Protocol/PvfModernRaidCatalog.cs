@@ -18,75 +18,79 @@ public sealed class PvfModernRaidCatalog
 
 	public sealed record Location(int Index, int DungeonIndex, int[] Coordinates, string? Type, int? MaxPlayer, string? CreatableObject, int[] CreatableObjectIds, int[] MovableLocations, int[] OppositeLocations)
 	{
-		public string[] CreatableMonsters { get; init; } = Array.Empty<string>();
+		public string[] CreatableMonsters { get; set; } = Array.Empty<string>();
 	}
 
 	public sealed record Phase(int Index, string? Name, int? CoinLimit, int MinimalDungeonClearCount, Dungeon[] Dungeons, Rule[] Rules, Location[] Locations, string RulesFingerprint)
 	{
-		public PvfRaidSymbols Symbols { get; init; } = new PvfRaidSymbols(Array.Empty<PvfToken>());
+		public PvfRaidSymbols Symbols { get; set; } = new PvfRaidSymbols(Array.Empty<PvfToken>());
 
-		public int RaidId { get; init; }
+		public int RaidId { get; set; }
 
-		public PvfMistRaidBuffCatalog? MistBuffs { get; init; }
+		public PvfMistRaidBuffCatalog? MistBuffs { get; set; }
 
-		public PvfMistMuHpLocks? MistMuHpLocks { get; init; }
+		public PvfMistMuHpLocks? MistMuHpLocks { get; set; }
 
-		public PvfNabelCatalog.ModeScript? Nabel { get; init; }
+		public PvfNabelCatalog.ModeScript? Nabel { get; set; }
 
-		public PvfNabelCatalog? NabelRules { get; init; }
+		public PvfNabelCatalog? NabelRules { get; set; }
 
-		public PvfInaeCatalog? Inae { get; init; }
+		public PvfInaeCatalog? Inae { get; set; }
 
-		public int? InaeTimeLimitSeconds { get; init; }
+		public int? InaeTimeLimitSeconds { get; set; }
 
-		public int? InaeResetDay { get; init; }
+		public int? InaeResetDay { get; set; }
 	}
 
 	public sealed record Entry(int Id, string Path, PvfRaidDirectoryCatalog.Family Family, int PhaseMax, int RaidMemberMax, int RaidStartMinimumMember, int[] WaitingRoom, int[] RecruitingRoom, int[] WaitingRoomNpcs, int RaidPartyMax, int? HardRaidPartyMax, int? HardLimitFame, int DisconnMemberWaitTime, int StartDelayTime, int? PhaseTimeOver, int? HardPhaseTimeOver, int? PhaseBreakTime, int[] MovieEndTime, int Retry, int WeeklyClearCount, int? HardWeeklyClearCount, int WeeklyRewardCount, int? BiddingRewardCount, int[] RevivalTime, Phase[] Phases, Location[] Locations, string RulesFingerprint)
 	{
-		public Phase[] HardPhases { get; init; } = Array.Empty<Phase>();
+		public Phase[] HardPhases { get; set; } = Array.Empty<Phase>();
 
-		public IReadOnlyDictionary<string, Phase[]> ModePhases { get; init; } = new Dictionary<string, Phase[]>();
+		public IReadOnlyDictionary<string, Phase[]> ModePhases { get; set; } = new Dictionary<string, Phase[]>();
 
-		public PvfNabelCatalog? Nabel { get; init; }
+		public PvfNabelCatalog? Nabel { get; set; }
 
-		public PvfInaeCatalog? Inae { get; init; }
+		public PvfInaeCatalog? Inae { get; set; }
 
-		public PvfRaidAuctionRules.Timing? AuctionTiming { get; init; }
+		public PvfRaidAuctionRules.Timing? AuctionTiming { get; set; }
 
-		public int? AuctionProbability { get; init; }
+		public int? AuctionProbability { get; set; }
 
-		public IReadOnlyDictionary<string, PvfRaidAuctionRules.Weight[]> AuctionCounts { get; init; } = new Dictionary<string, PvfRaidAuctionRules.Weight[]>();
+		public IReadOnlyDictionary<string, PvfRaidAuctionRules.Weight[]> AuctionCounts { get; set; } = new Dictionary<string, PvfRaidAuctionRules.Weight[]>();
 
-		public int? ResetDay { get; init; }
+		public Lazy<Cn110WeeklyAuction?>? WeeklyAuction { get; set; }
 
-		public int? PartyCoinLimit { get; init; }
+		public int? ResetDay { get; set; }
 
-		public int? MistMaxBeastCount { get; init; }
+		public int? PartyCoinLimit { get; set; }
 
-		public PvfMistMuHpLocks? MistMuHpLocks { get; init; }
+        public IReadOnlyDictionary<int, uint> MonsterPieceRewards { get; init; } = new Dictionary<int, uint>();
 
-		public PvfMistMuHpLocks? MistHardMuHpLocks { get; init; }
+		public int? MistMaxBeastCount { get; set; }
 
-		public PvfMistRaidBuffCatalog? MistBuffs { get; init; }
+		public PvfMistMuHpLocks? MistMuHpLocks { get; set; }
 
-		public int? PotionLimit { get; init; }
+		public PvfMistMuHpLocks? MistHardMuHpLocks { get; set; }
 
-		public int? GuaranteePartyCoin { get; init; }
+		public PvfMistRaidBuffCatalog? MistBuffs { get; set; }
 
-		public int? GuaranteePartyPotion { get; init; }
+		public int? PotionLimit { get; set; }
 
-		public bool PartyCoinShare { get; init; }
+		public int? GuaranteePartyCoin { get; set; }
 
-		public PvfBakalNavigation? BakalNavigation { get; init; }
+		public int? GuaranteePartyPotion { get; set; }
 
-		public PvfBakalMonsterCatalog? BakalMonsters { get; init; }
+		public bool PartyCoinShare { get; set; }
 
-		public PvfBakalEncounters? BakalEncounters { get; init; }
+		public PvfBakalNavigation? BakalNavigation { get; set; }
 
-		public PvfRaidSymbols Symbols { get; init; } = new PvfRaidSymbols(Array.Empty<PvfToken>());
+		public PvfBakalMonsterCatalog? BakalMonsters { get; set; }
 
-		public bool ExtendedParty { get; init; }
+		public PvfBakalEncounters? BakalEncounters { get; set; }
+
+		public PvfRaidSymbols Symbols { get; set; } = new PvfRaidSymbols(Array.Empty<PvfToken>());
+
+		public bool ExtendedParty { get; set; }
 
 		public int PartyMemberMax
 		{
@@ -100,9 +104,9 @@ public sealed class PvfModernRaidCatalog
 			}
 		}
 
-		public EntryCost[] EntryCosts { get; init; } = Array.Empty<EntryCost>();
+		public EntryCost[] EntryCosts { get; set; } = Array.Empty<EntryCost>();
 
-		public EntryCost[] HardEntryCosts { get; init; } = Array.Empty<EntryCost>();
+		public EntryCost[] HardEntryCosts { get; set; } = Array.Empty<EntryCost>();
 
 		public bool HasHardVariant
 		{
@@ -143,7 +147,15 @@ public sealed class PvfModernRaidCatalog
 		}
 	}
 
-	public IReadOnlyDictionary<int, Entry> Entries { get; }
+	private readonly Dictionary<int, Entry> entries;
+
+	public IReadOnlyDictionary<int, Entry> Entries => entries;
+
+	internal void Register(Entry entry)
+	{
+		ArgumentNullException.ThrowIfNull(entry);
+		entries[entry.Id] = entry;
+	}
 
 	public Entry this[int id]
 	{
@@ -157,7 +169,7 @@ public sealed class PvfModernRaidCatalog
 		}
 	}
 
-	public PvfModernRaidCatalog(Func<string, IReadOnlyList<PvfToken>> read, IEnumerable<PvfRaidDirectoryCatalog.Entry> directory, Func<PvfBakalNavigation>? bakalNavigation = null, Func<Entry, PvfBakalEncounters>? bakalEncounters = null, string? rewardFingerprint = null, PvfDungeonPotionCatalog? potions = null, Func<string, PvfCompiledTable>? compiled = null, Func<IEnumerable<string>>? inaeActionPaths = null)
+	public PvfModernRaidCatalog(Func<string, IReadOnlyList<PvfToken>> read, IEnumerable<PvfRaidDirectoryCatalog.Entry> directory, Func<PvfBakalNavigation>? bakalNavigation = null, Func<Entry, PvfBakalEncounters>? bakalEncounters = null, string? rewardFingerprint = null, PvfDungeonPotionCatalog? potions = null, Func<string, PvfCompiledTable>? compiled = null, Func<IEnumerable<string>>? inaeActionPaths = null, Func<string, bool>? weeklyAvailable = null)
 	{
 		ArgumentNullException.ThrowIfNull(read, "read");
 		Dictionary<int, Entry> dictionary = new Dictionary<int, Entry>();
@@ -171,6 +183,8 @@ public sealed class PvfModernRaidCatalog
 			Entry entry = Parse(item, readOnlyList) with
 			{
 				ResetDay = item.ResetDay,
+                WeeklyAuction = item.Id is (8 or 11) && weeklyAvailable != null
+                    ? new Lazy<Cn110WeeklyAuction?>(() => Cn110WeeklyAuction.TryLoad(item.Id, weeklyAvailable, read)) : null,
 				BakalNavigation = pvfBakalNavigation,
 				BakalMonsters = pvfBakalMonsterCatalog,
 				MistBuffs = mistBuffs,
@@ -279,14 +293,11 @@ public sealed class PvfModernRaidCatalog
 				{
 					new PvfToken(6, 0, pvfMistMuHpLocks.Fingerprint)
 				});
-				phase2 = phase2 with
-				{
-					RulesFingerprint = Fingerprint(new _003C_003Ez__ReadOnlyList<PvfToken>(list))
-				};
+				phase2 = phase2 with { RulesFingerprint = Fingerprint(new _003C_003Ez__ReadOnlyList<PvfToken>(list)) };
 				return phase2;
 			}
 		}
-		Entries = dictionary;
+		entries = dictionary;
 	}
 
 	private static Entry WithNabelModes(Entry entry, Func<string, IReadOnlyList<PvfToken>> read, Func<Phase, Phase> bind)
@@ -313,10 +324,7 @@ public sealed class PvfModernRaidCatalog
 		list.Add(new PvfToken(6, 0, entry.RulesFingerprint));
 		list.Add(new PvfToken(6, 0, nabel.Fingerprint));
 		list.AddRange(new string[3] { "hard", "single", "match" }.SelectMany((string mode) => read(stem + "_" + mode + ".etc")));
-		entry2 = entry2 with
-		{
-			RulesFingerprint = Fingerprint(new _003C_003Ez__ReadOnlyList<PvfToken>(list))
-		};
+		entry2 = entry2 with { RulesFingerprint = Fingerprint(new _003C_003Ez__ReadOnlyList<PvfToken>(list)) };
 		return entry2;
 		Phase Attach(Phase phase, string mode)
 		{
@@ -352,7 +360,7 @@ public sealed class PvfModernRaidCatalog
 		Location[] locations = ParseLocations(tokens);
 		Phase[] array = PvfSpecialFields.Blocks(tokens, "phase").Select((IReadOnlyList<PvfToken> body, int index) => WithWorld(ParsePhase(index + 1, body))).ToArray();
 		Phase[] array2 = PvfSpecialFields.Blocks(tokens, "raid phase of hardmode").Select((IReadOnlyList<PvfToken> body, int index) => WithWorld(ParsePhase(index + 1, body))).ToArray();
-		bool flag = source.Id == 11;
+		bool flag = source.Id == 11 || source.Kind == PvfRaidDirectoryCatalog.Family.ArtificialGod;
 		if (!flag)
 		{
 			PvfRaidDirectoryCatalog.Family kind = source.Kind;
@@ -360,7 +368,7 @@ public sealed class PvfModernRaidCatalog
 			flag = flag2;
 		}
 		(PvfRaidAuctionRules.Timing, IReadOnlyDictionary<string, PvfRaidAuctionRules.Weight[]>) tuple = (flag ? PvfRaidAuctionRules.Parse(tokens) : default((PvfRaidAuctionRules.Timing, IReadOnlyDictionary<string, PvfRaidAuctionRules.Weight[]>)));
-		int? auctionProbability = null;
+		int? auctionProbability = source.Kind == PvfRaidDirectoryCatalog.Family.ArtificialGod ? Cn110NabelAuction.HardProbability(tokens) : null;
 		if (source.Kind == PvfRaidDirectoryCatalog.Family.InaeDuskWar)
 		{
 			int[] array3 = PvfSpecialFields.Integers(PvfSpecialFields.Blocks(tokens, "bidding system prob").SingleOrDefault() ?? throw new InvalidDataException("Missing Inae auction probability"), "difficulty");
@@ -402,6 +410,7 @@ public sealed class PvfModernRaidCatalog
 			AuctionCounts = (tuple.Item2 ?? new Dictionary<string, PvfRaidAuctionRules.Weight[]>()),
 			AuctionProbability = auctionProbability,
 			PartyCoinLimit = PvfSpecialFields.OptionalInteger(tokens, "party coin limit"),
+            MonsterPieceRewards = Cn110RaidMonsterPieces.Parse(tokens),
 			MistMaxBeastCount = ((source.Id == 11) ? PvfSpecialFields.OptionalInteger(tokens, "max divine beast count") : ((int?)null)),
 			MistMuHpLocks = ((source.Id == 11) ? PvfMistMuHpLocks.Parse(tokens, "mu hp lock info") : null),
 			MistHardMuHpLocks = ((source.Id == 11) ? PvfMistMuHpLocks.Parse(tokens, "hard mu hp lock info") : null),

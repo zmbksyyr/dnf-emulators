@@ -11,13 +11,13 @@ using DNF115CN.Protocol.Game;
 
 namespace DNF115CN.Game.SpecialDungeons;
 
-public sealed class DazzlementStash
+public sealed partial class DazzlementStash
 {
 	public sealed record Roll(int Material, PvfDazzlementCatalog.Reward[] Items, int NextDungeon);
 
 	public sealed record Floor(int Dungeon, uint Seed, int Material, int NextDungeon, Cn115ContentRewards.Draw[] Items)
 	{
-		public Cn115DazzlementGmRewards? GmRewards { get; init; }
+		public Cn115DazzlementGmRewards? GmRewards { get; set; }
 	}
 
 	public sealed record Checkpoint(SpecialDungeonOwner Owner, string Period, string RulesHash, Floor[] Floors, bool MaterialClaimed, int[] Selected);
@@ -207,32 +207,6 @@ public sealed class DazzlementStash
 	public Checkpoint Capture()
 	{
 		return new Checkpoint(Owner, Period, rules.Fingerprint, JsonSerializer.Deserialize<Floor[]>(JsonSerializer.Serialize(floors)), MaterialClaimed, Selected);
-	}
-
-	public static DazzlementStash Restore(PvfDazzlementCatalog rules, Checkpoint saved)
-	{
-		DazzlementStash stash = new DazzlementStash(rules, saved.Owner, saved.Period);
-		if (saved.RulesHash != rules.Fingerprint || saved.Floors.Length > rules.MaxLayer || saved.Selected.Length != 4 || saved.Selected[0] != -1)
-		{
-			throw Bad("checkpoint");
-		}
-		Floor[] array = saved.Floors;
-		foreach (Floor floor in array)
-		{
-			Roll roll = Draw(rules, floor.Dungeon, floor.Seed, floor.GmRewards);
-			if (floor.Material != roll.Material || floor.NextDungeon != ((stash.Cleared + 1 != rules.MaxLayer) ? roll.NextDungeon : 0) || !stash.Deposit(stash.Cleared, floor.Dungeon, floor.Seed, floor.Items, floor.GmRewards))
-			{
-				throw Bad("floor sequence");
-			}
-		}
-		int[] array2 = saved.Selected.Where((int num) => num >= 0).ToArray();
-		if (saved.Selected.Any((int num) => num < -1 || num >= stash.Items.Length) || array2.Distinct().Count() != array2.Length || saved.Selected.Skip(rules.OpenSlots(stash.Cleared) + 1).Any((int num) => num >= 0) || (stash.Cleared == 0 && saved.MaterialClaimed) || (array2.Length != 0 && !saved.MaterialClaimed))
-		{
-			throw Bad("claimed slots");
-		}
-		stash.MaterialClaimed = saved.MaterialClaimed;
-		saved.Selected.CopyTo(stash.selected, 0);
-		return stash;
 	}
 
 	private static void ValidateItems(PvfDazzlementCatalog.Reward[] rows, Cn115ContentRewards.Draw[] items)

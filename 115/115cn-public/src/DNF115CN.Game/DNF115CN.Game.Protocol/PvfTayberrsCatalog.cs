@@ -17,11 +17,11 @@ public sealed class PvfTayberrsCatalog
 
 	public sealed record Variant(int Dungeon, int Mode, int Difficulty, int Level, int Fame, int PartyLimit, int Fatigue, int UnlockQuest, bool DeadNoReward, ItemRow[] Cards, ItemRow[] Independent, int EquipmentChance, ItemRow[] Equipment)
 	{
-		public EntryMaterial[] EntryMaterials { get; init; } = Array.Empty<EntryMaterial>();
+		public EntryMaterial[] EntryMaterials { get; set; } = Array.Empty<EntryMaterial>();
 
-		public int? CharacterCoinLimit { get; init; }
+		public int? CharacterCoinLimit { get; set; }
 
-		public int? CharacterCoinLimitTime { get; init; }
+		public int? CharacterCoinLimitTime { get; set; }
 	}
 
 	public sealed record PaidProfile(int MinimumLevel, int MaximumLevel, int Chance, int Group);

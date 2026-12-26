@@ -24,7 +24,7 @@ public sealed class Cn115TotalWarAwards(PvfTotalWarCatalog rules, TotalWarRunSto
 			SpecialDungeonOwner owner = new SpecialDungeonOwner(m.Account, m.Character);
 			SpecialDungeonUsage specialDungeonUsage = runs.RewardAllowance(run, owner, period);
 			PvfDungeonSpecialRewardCatalog.Root root = ((specialDungeonUsage.Amount == 0) ? null : rules.Rewards.RollNormal(rules.Dungeon, 0, 1, random));
-			return new MemberDraw(owner, m.Seat, specialDungeonUsage, root?.Recipe ?? 0, ((object)root == null) ? Array.Empty<Cn115ContentRewards.Draw>() : rewards.Resolve(new _003C_003Ez__ReadOnlySingleElementList<Cn115ContentRewards.Request>(new Cn115ContentRewards.Request(root.Recipe, root.Count, "normal")), random, (uint)rules.Dungeon, 0));
+			return new MemberDraw(owner, m.Seat, specialDungeonUsage, root?.Recipe ?? 0, ((object)root == null) ? Array.Empty<Cn115ContentRewards.Draw>() : rewards.ResolveOwned(m.Account, m.Character, new _003C_003Ez__ReadOnlySingleElementList<Cn115ContentRewards.Request>(new Cn115ContentRewards.Request(root.Recipe, root.Count, "normal")), random, (uint)rules.Dungeon, 0));
 		}).ToArray());
 	}
 
@@ -93,22 +93,17 @@ public sealed class Cn115TotalWarAwards(PvfTotalWarCatalog rules, TotalWarRunSto
 		MemberDraw[] members = draw.Members;
 		foreach (MemberDraw memberDraw in members)
 		{
-			Cn115ContentRewards.Delivery delivery = rewards.AllocateWithMail(storage.List(memberDraw.Owner.Account, memberDraw.Owner.Character), memberDraw.Items);
-			if ((object)delivery == null)
-			{
-				return false;
-			}
+			Cn115ContentRewards.Delivery delivery = rewards.AllocateWithMail(storage.List(memberDraw.Owner.Account, memberDraw.Owner.Character), memberDraw.Items, avatarLastSlot: rewards.AvatarLastSlot(memberDraw.Owner.Account, memberDraw.Owner.Character));
 			uint num2 = checked((uint)storage.Gold(memberDraw.Owner.Account, memberDraw.Owner.Character));
-			Cn115ContentRewards.Prepared direct = delivery.Direct;
-			if ((ulong)((long)num2 + (long)direct.Gold) > 4294967295uL)
-			{
-				return false;
-			}
+			uint grantedGold = ((object)delivery == null) ? 0u : (uint)Math.Min((ulong)delivery.Direct.Gold, (ulong)(uint.MaxValue - num2));
+			CashShopDelivery[] newItems = ((object)delivery == null) ? Array.Empty<CashShopDelivery>() : delivery.Direct.Inventory.NewItems;
+			InventoryStackUpdate[] updates = ((object)delivery == null) ? Array.Empty<InventoryStackUpdate>() : delivery.Direct.Inventory.Updates;
+			MailAttachment[] mailItems = ((object)delivery == null) ? Array.Empty<MailAttachment>() : delivery.Mail;
 			long num3 = now.ToUnixTimeSeconds();
 			Guid request = new Guid(SHA256.HashData(Encoding.UTF8.GetBytes($"total-war-mail:{id}:{memberDraw.Owner.Character}")).AsSpan(0, 16));
-			plans.Add(new SpecialDungeonEconomy(memberDraw.Owner, num2, 0u, direct.Gold, Array.Empty<EquipmentMaterialConsumption>(), Array.Empty<EquipmentSharedConsumption>(), direct.Inventory.NewItems, direct.Inventory.Updates, new _003C_003Ez__ReadOnlySingleElementList<SpecialDungeonUsage>(memberDraw.Allowance))
+			plans.Add(new SpecialDungeonEconomy(memberDraw.Owner, num2, 0u, grantedGold, Array.Empty<EquipmentMaterialConsumption>(), Array.Empty<EquipmentSharedConsumption>(), newItems, updates, new _003C_003Ez__ReadOnlySingleElementList<SpecialDungeonUsage>(memberDraw.Allowance))
 			{
-				Mail = ((delivery.Mail.Length == 0) ? null : new SpecialDungeonMail(request, "机械崛起奖励", num3, checked(num3 + 2592000), delivery.Mail))
+				Mail = ((mailItems.Length == 0) ? null : new SpecialDungeonMail(request, "机械崛起奖励", num3, checked(num3 + 2592000), mailItems))
 			});
 		}
 		byte[] payload = JsonSerializer.SerializeToUtf8Bytes(plans);

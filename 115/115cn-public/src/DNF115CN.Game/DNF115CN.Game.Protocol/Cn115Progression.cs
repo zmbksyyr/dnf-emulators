@@ -16,6 +16,8 @@ public sealed class Cn115Progression(ICharacterProgressStore store, Cn115Bootstr
 {
 	public ICharacterProgressStore Store => store;
 
+	public long MinimumTutorialFinalExperience => options.TutorialFinalExperience;
+
 	public PvfQuestChain? Chain { get; } = BindAnswers(chain, store);
 
 	public PvfQuestRewards? StoryRewards { get; set; }
@@ -125,9 +127,12 @@ public sealed class Cn115Progression(ICharacterProgressStore store, Cn115Bootstr
 		return GamePacketCn115.Seal(0, 37, Cn115PacketCipher.Transform(cn115KeyMaterial, 37, array, encrypt: true));
 	}
 
-	public async Task SendExperienceAsync(GameConnectionState connection, CharacterRecord row, CancellationToken ct)
+	public Task SendExperienceAsync(GameConnectionState connection, CharacterRecord row, CancellationToken ct)
+        => SendExperienceAsync(connection, row, ct, true);
+
+    public async Task SendExperienceAsync(GameConnectionState connection, CharacterRecord row, CancellationToken ct, bool publishExperience)
 	{
-		await connection.Sink.SendAsync(BuildExperienceFrame(connection, row), "CN115 persisted total experience", ct);
+		if (publishExperience) await connection.Sink.SendAsync(BuildExperienceFrame(connection, row), "CN115 persisted total experience", ct);
 		if (Skills != null && connection.SkillSlotsReadyCharacter == row.Id && connection.SkillLevelSent != row.Level)
 		{
 			await Skills.SendAsync(connection, row, "CN115 level skill grants and SP", ct);
@@ -143,7 +148,10 @@ public sealed class Cn115Progression(ICharacterProgressStore store, Cn115Bootstr
 			byte valueOrDefault = combatLevelSent.GetValueOrDefault();
 			if (valueOrDefault != row.Level || Inventory.ExplorerLevel?.Invoke(row) != connection.ExplorerLevelSent)
 			{
-				await connection.Sink.SendAsync(Inventory.BuildStats(connection, row), "CN115 level growth combat stats", ct);
+				if (valueOrDefault != row.Level)
+                    await connection.Sink.SendAsync(Inventory.BuildAppearance(connection, row), "CN115 level growth identity", ct);
+                await connection.Sink.SendAsync(Inventory.BuildStats(connection, row), "CN115 level growth combat stats", ct);
+                await Cn115TownQuestRefresh.RestoreSceneAfterGrowthAsync(connection, row.Id, ct);
 				connection.CombatLevelSent = row.Level;
 			}
 		}
@@ -155,9 +163,11 @@ public sealed class Cn115Progression(ICharacterProgressStore store, Cn115Bootstr
 		if (chain != null)
 		{
 			ulong[] array = chain.Available(row, store.CompletedQuests(row.AccountId, row.Id), store.ActiveQuests(row.AccountId, row.Id));
-			if (array.Length != 0)
-			{
-				protobufWriter.WritePackedVarints(4, array);
+			if (!Cn110CharacterBulk.InTown(connection))
+                array = array.Where(q => !chain.IsStoryBook(checked((ushort)q))).ToArray();
+            if (array.Length != 0)
+            {
+                protobufWriter.WritePackedVarints(4, array);
 			}
 		}
 		else if (row.TutorialCompleted && !store.CompletedQuests(row.AccountId, row.Id).Contains(options.TutorialFollowupQuest) && !store.ActiveQuests(row.AccountId, row.Id).Any((QuestRecord q) => q.Id == options.TutorialFollowupQuest))

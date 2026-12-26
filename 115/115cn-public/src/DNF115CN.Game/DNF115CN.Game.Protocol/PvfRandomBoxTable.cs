@@ -57,6 +57,12 @@ public sealed record PvfRandomBoxTable(PvfBoosterTable.Group Reward, IReadOnlyLi
 			}
 			for (int num2 = 1; num2 < array2.Length; num2 += 2)
 			{
+				if (array2[num2] == 201 && array2[num2 + 1] == 0 && array2.Length == 5 &&
+					array2[3] == source.Id && array2[4] == 1 && num2 == 1 &&
+					sections.TryGetProperty("[action type]", out var actions) && actions.GetArrayLength() == 1 &&
+					actions[0].GetArrayLength() >= 1 && actions[0][0].ValueKind == JsonValueKind.String &&
+					actions[0][0].GetString() == "[randombox Nokey]")
+					continue;
 				if (array2[num2] <= 0 || array2[num2 + 1] <= 0)
 				{
 					throw new InvalidDataException("Invalid sealing material");

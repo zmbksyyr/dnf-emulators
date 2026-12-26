@@ -75,7 +75,7 @@ public sealed class SqliteNpcFavorStore(SqliteConnectionFactory factory)
 		}
 		else
 		{
-			sqliteCommand.CommandText = "INSERT OR IGNORE INTO character_npc_favor VALUES($character,$npc,$point,$day,$count,$colors,$revision)";
+			sqliteCommand.CommandText = "INSERT OR IGNORE INTO character_npc_favor(character_id,npc_id,point,gift_day,daily_count,colors,revision) VALUES($character,$npc,$point,$day,$count,$colors,$revision)";
 		}
 		return sqliteCommand.ExecuteNonQuery() == 1;
 	}

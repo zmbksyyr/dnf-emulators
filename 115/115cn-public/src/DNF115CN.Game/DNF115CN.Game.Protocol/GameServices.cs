@@ -7,6 +7,8 @@ public sealed class GameServices(ChannelCatalog catalog, GameServiceOptions opti
 {
 	public ChannelCatalog Catalog { get; } = catalog;
 
+	public Cn110SpecialChannelIdentity? SpecialChannelIdentity { get; set; }
+
 	public GameServiceOptions Options { get; } = options;
 
 	public IProtocolLog Log { get; } = log;

@@ -34,8 +34,12 @@ public sealed class Cn115ItemDiscard(SqliteInventoryStore store, Cn115Inventory 
 		List<InventoryConsumption> list2 = new List<InventoryConsumption>();
 		foreach (SkillMaterialEntryCn115 entry in request.Entries)
 		{
+			if (request.List == 47 && entry.Slot >= 200)
+			{
+				return null;
+			}
 			InventoryItemRecord inventoryItemRecord = source.SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(request.List, (short)entry.Slot));
-			if ((object)inventoryItemRecord == null || inventoryItemRecord.Item != entry.Item || inventoryItemRecord.Item <= 2 || SqliteAccountMaterialStore.Contains(inventoryItemRecord.Item) || inventoryItemRecord.State.Length != 212 || BinaryPrimitives.ReadUInt32LittleEndian(inventoryItemRecord.State.AsSpan(2)) != inventoryItemRecord.Item || readOnlyDictionary.Values.Contains(inventoryItemRecord.Instance))
+			if ((object)inventoryItemRecord == null || inventoryItemRecord.Item != entry.Item || inventoryItemRecord.Item <= 2 || SqliteAccountMaterialStore.Contains(inventoryItemRecord.Item) || inventoryItemRecord.State.Length != 212 || BinaryPrimitives.ReadUInt32LittleEndian(inventoryItemRecord.State.AsSpan(2)) != inventoryItemRecord.Item || inventoryItemRecord.State[109] != 0 || Cn110InventorySortLocks.Locked(inventoryItemRecord.State) || readOnlyDictionary.Values.Contains(inventoryItemRecord.Instance))
 			{
 				return null;
 			}
@@ -60,7 +64,7 @@ public sealed class Cn115ItemDiscard(SqliteInventoryStore store, Cn115Inventory 
 				num = 1u;
 				goto IL_0373;
 			}
-			Cn115ShopInventory.SlotRange slotRange = delivery.Destination(inventoryItemRecord.Item);
+			Cn115ShopInventory.SlotRange slotRange = delivery.Destination(inventoryItemRecord.Item, avatarLastSlot: inventory.AvatarLastSlot(character));
 			PvfStackableInventoryRules.Rule rule = PvfStackableInventoryRules.Read(pvfContentRecord2);
 			if (request.List == 0)
 			{

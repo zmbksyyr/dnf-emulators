@@ -19,14 +19,14 @@ public sealed class RubyCurseRunStore(SqliteSpecialDungeonStore runs, SqliteRuby
 
 	public sealed record BattleChange(byte[] Response, SpecialDungeonEconomy? Economy = null)
 	{
-		public IReadOnlyList<SpecialDungeonQuestProgress> Quests { get; init; } = Array.Empty<SpecialDungeonQuestProgress>();
+		public IReadOnlyList<SpecialDungeonQuestProgress> Quests { get; set; } = Array.Empty<SpecialDungeonQuestProgress>();
 	}
 
 	public const string Content = "ruby-curse";
 
 	private readonly string process = Guid.NewGuid().ToString("N");
 
-	public Cn115GmDropRules? GmDrops { get; init; }
+	public Cn115GmDropRules? GmDrops { get; set; }
 
 	private byte[] Serialize(RubyCurseRun run)
 	{
@@ -307,6 +307,10 @@ public sealed class RubyCurseRunStore(SqliteSpecialDungeonStore runs, SqliteRuby
 
 	private RubyCurseRun Decode(SavedSpecialDungeon saved)
 	{
+		if (saved.Content != Content)
+		{
+			throw new InvalidDataException("Another special run owns this character");
+		}
 		Envelope envelope = JsonSerializer.Deserialize<Envelope>(saved.Payload) ?? throw Bad("missing checkpoint");
 		if (saved.RunId != envelope.State.Id.ToString("N") || saved.RulesHash != envelope.State.RulesHash || !saved.Owners.SequenceEqual(new ReadOnlySpan<SpecialDungeonOwner>(envelope.State.Owner)))
 		{

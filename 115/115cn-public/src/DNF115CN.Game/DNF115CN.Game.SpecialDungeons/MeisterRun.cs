@@ -14,9 +14,9 @@ public sealed class MeisterRun
 {
 	public sealed record Checkpoint(int Version, Guid Id, string RulesHash, long Leader, byte Difficulty, int Phase, RunState State, DateTimeOffset ReadyAt, DateTimeOffset? StartedAt, DateTimeOffset? Deadline, DateTimeOffset? FinishedAt, DateTimeOffset? MovieAt, DateTimeOffset? ReentryAt, long Attempt, int Retreats, int? ClearedPart, bool SkippedFirstPhase, PvfMeisterCatalog.Cell Position, Member[] Members, Death[] Deaths, long[] MovieStarted, long[] MovieFinished, long[] Participants, long[] Acknowledgements, byte[] RewardDraw, byte[] FrozenReward)
 	{
-		public GroundDrop[] Ground { get; init; } = Array.Empty<GroundDrop>();
+		public GroundDrop[] Ground { get; set; } = Array.Empty<GroundDrop>();
 
-		public RecruitmentState? Recruitment { get; init; }
+		public RecruitmentState? Recruitment { get; set; }
 	}
 
 	public sealed record RecruitmentState(byte Server, byte Channel, PartyCn115.CreateRequest Options)
@@ -48,17 +48,17 @@ public sealed class MeisterRun
 
 	public sealed record Member(long Account, long Character, long Connection, byte Seat)
 	{
-		public DateTimeOffset? DisconnectedAt { get; init; }
+		public DateTimeOffset? DisconnectedAt { get; set; }
 
-		public bool Expired { get; init; }
+		public bool Expired { get; set; }
 
-		public bool Dead { get; init; }
+		public bool Dead { get; set; }
 
-		public int LifeGeneration { get; init; }
+		public int LifeGeneration { get; set; }
 
-		public ushort X { get; init; }
+		public ushort X { get; set; }
 
-		public ushort Y { get; init; }
+		public ushort Y { get; set; }
 	}
 
 	public sealed record Death(int Phase, PvfMeisterCatalog.Cell Cell, int Slot);
@@ -1004,8 +1004,10 @@ public sealed class MeisterRun
 	public bool PickGround(long character, long attempt, uint key, short slot, DateTimeOffset now)
 	{
 		RunState state = State;
-		bool flag = ((state == RunState.Fighting || state == RunState.Succeeded) ? true : false);
-		if (!flag || Attempt != attempt || !Online(character) || members[character].Dead || (State == RunState.Fighting && Deadline <= now) || rewardDraw.Length != 0 || slot < 0)
+		bool eligible = state is RunState.Fighting or RunState.Succeeded or RunState.Result;
+        if (!eligible || Attempt != attempt || !Online(character) || HasAcknowledged(character) ||
+            (state == RunState.Fighting && (members[character].Dead || Deadline <= now)) ||
+            (state == RunState.Succeeded && members[character].Dead) || slot < 0)
 		{
 			return false;
 		}

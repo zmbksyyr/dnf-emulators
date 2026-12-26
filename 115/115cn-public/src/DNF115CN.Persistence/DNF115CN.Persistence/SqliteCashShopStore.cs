@@ -8,7 +8,7 @@ using Microsoft.Data.Sqlite;
 
 namespace DNF115CN.Persistence;
 
-public sealed class SqliteCashShopStore(SqliteConnectionFactory factory)
+public sealed partial class SqliteCashShopStore(SqliteConnectionFactory factory)
 {
 	public long? Balance(long account)
 	{
@@ -53,7 +53,7 @@ public sealed class SqliteCashShopStore(SqliteConnectionFactory factory)
 		return new CashShopResult(CashShopStatus.Applied, balance);
 	}
 
-	public CashShopResult Purchase(long account, long character, string key, uint commodity, int price, IReadOnlyList<CashShopDelivery> delivery, long goldPrice = 0L, IReadOnlyList<InventoryStackUpdate>? stackUpdates = null, byte[]? requestIdentity = null, CashPurchaseLimit? limit = null, IReadOnlyList<PremiumGrant>? premiums = null, long nowSeconds = 0L, InventoryExpansionGrant? expansion = null, CashPurchaseGift? purchaseGift = null, StorageExpansionGrant? storageExpansion = null, PurchaseMaterials? materials = null, CashEquipmentActivation? equipmentActivation = null, IReadOnlyList<DevilContractGrant>? devilContracts = null, ActivityStateGrant? activityState = null)
+	public CashShopResult Purchase(long account, long character, string key, uint commodity, int price, IReadOnlyList<CashShopDelivery> delivery, long goldPrice = 0L, IReadOnlyList<InventoryStackUpdate>? stackUpdates = null, byte[]? requestIdentity = null, CashPurchaseLimit? limit = null, IReadOnlyList<PremiumGrant>? premiums = null, long nowSeconds = 0L, InventoryExpansionGrant? expansion = null, CashPurchaseGift? purchaseGift = null, StorageExpansionGrant? storageExpansion = null, PurchaseMaterials? materials = null, CashEquipmentActivation? equipmentActivation = null, IReadOnlyList<DevilContractGrant>? devilContracts = null, ActivityStateGrant? activityState = null, AvatarExpansionGrant? avatarExpansion = null, bool renameTicket = false, CashPurchaseWireReceiptR173? wireReceiptR173 = null)
 	{
 		if (stackUpdates == null)
 		{
@@ -118,7 +118,9 @@ public sealed class SqliteCashShopStore(SqliteConnectionFactory factory)
 		{
 			throw new ArgumentException("Invalid storage expansion");
 		}
-		InventoryStackUpdates.Validate(stackUpdates);
+		if (avatarExpansion != null && (requestIdentity == null || avatarExpansion.Target <= avatarExpansion.Expected || avatarExpansion.Target > 32767))
+            throw new ArgumentException("Invalid avatar expansion identity or capacity");
+        InventoryStackUpdates.Validate(stackUpdates);
 		ValidateMaterials(materials, requestIdentity, stackUpdates);
 		ValidateActivation(equipmentActivation, requestIdentity);
 		ValidateKey(key);
@@ -128,7 +130,7 @@ public sealed class SqliteCashShopStore(SqliteConnectionFactory factory)
 			bool flag2 = ((goldPrice < 0 || goldPrice > uint.MaxValue) ? true : false);
 			flag = flag2;
 		}
-		if (flag || delivery.Count > 1024 || (delivery.Count + stackUpdates.Count + premiums.Count + devilContracts.Count == 0 && (object)expansion == null && (object)storageExpansion == null && (object)equipmentActivation == null && (object)activityState == null) || delivery.Any((CashShopDelivery i) =>
+		if (flag || delivery.Count > 1024 || (delivery.Count + stackUpdates.Count + premiums.Count + devilContracts.Count == 0 && (object)expansion == null && (object)storageExpansion == null && (object)equipmentActivation == null && (object)activityState == null && (object)avatarExpansion == null) || delivery.Any((CashShopDelivery i) =>
 		{
 			uint item = i.Item;
 			bool flag4 = ((item == 0 || item == uint.MaxValue) ? true : false);
@@ -198,11 +200,21 @@ public sealed class SqliteCashShopStore(SqliteConnectionFactory factory)
 		{
 			return cashShopResult;
 		}
-		if (value < price)
+		if (renameTicket)
+        {
+            sqliteCommand.CommandText = "SELECT renamed_at FROM character WHERE character_id=$character AND account_id=$account";
+            if (sqliteCommand.ExecuteScalar() is long lastRename && lastRename > nowSeconds - Cn110CharacterNameStore.CooldownSeconds)
+                return new CashShopResult(CashShopStatus.ServiceRefused, value);
+        }
+        if (value < price)
 		{
 			return new CashShopResult(CashShopStatus.InsufficientCash, value);
 		}
-		if ((object)storageExpansion != null)
+		if (avatarExpansion != null && !Cn110AvatarCapacityStore.Apply(sqliteConnection, sqliteTransaction, account, character, avatarExpansion))
+        {
+            return new CashShopResult(CashShopStatus.InventoryConflict, value);
+        }
+        if ((object)storageExpansion != null)
 		{
 			sqliteCommand.Parameters.AddWithValue("$cargoSpace", storageExpansion.Space);
 			sqliteCommand.Parameters.AddWithValue("$cargoCapacity", storageExpansion.Target);
@@ -211,7 +223,7 @@ public sealed class SqliteCashShopStore(SqliteConnectionFactory factory)
 			{
 				return new CashShopResult(CashShopStatus.InventoryConflict, value);
 			}
-			sqliteCommand.CommandText = ((storageExpansion.Space == 12) ? "INSERT INTO account_storage(account_id,capacity,gold) VALUES($account,$cargoCapacity,0) ON CONFLICT(account_id) DO UPDATE SET capacity=$cargoCapacity" : "INSERT INTO character_storage_capacity VALUES($character,$cargoSpace,$cargoCapacity) ON CONFLICT(character_id,space) DO UPDATE SET capacity=$cargoCapacity");
+			sqliteCommand.CommandText = ((storageExpansion.Space == 12) ? "INSERT INTO account_storage(account_id,capacity,gold) VALUES($account,$cargoCapacity,0) ON CONFLICT(account_id) DO UPDATE SET capacity=$cargoCapacity" : "INSERT INTO character_storage_capacity(character_id,space,capacity) VALUES($character,$cargoSpace,$cargoCapacity) ON CONFLICT(character_id,space) DO UPDATE SET capacity=$cargoCapacity");
 			sqliteCommand.ExecuteNonQuery();
 		}
 		if ((object)expansion != null)
@@ -222,21 +234,24 @@ public sealed class SqliteCashShopStore(SqliteConnectionFactory factory)
 				return new CashShopResult(CashShopStatus.InventoryConflict, value);
 			}
 			sqliteCommand.Parameters.AddWithValue("$expansion", expansion.Target);
-			sqliteCommand.CommandText = "INSERT INTO character_inventory_capacity VALUES($character,$expansion) ON CONFLICT(character_id) DO UPDATE SET expansion=$expansion";
+			sqliteCommand.CommandText = "INSERT INTO character_inventory_capacity(character_id,expansion) VALUES($character,$expansion) ON CONFLICT(character_id) DO UPDATE SET expansion=$expansion";
 			sqliteCommand.ExecuteNonQuery();
 		}
 		if ((object)limit != null)
 		{
 			sqliteCommand.Parameters.AddWithValue("$scope", limit.AccountWide ? 0 : character);
-			sqliteCommand.Parameters.AddWithValue("$commodity", commodity);
+			sqliteCommand.Parameters.AddWithValue("$commodity", limit.CounterItem ?? commodity);
 			sqliteCommand.Parameters.AddWithValue("$window", limit.Window);
 			sqliteCommand.Parameters.AddWithValue("$quantity", limit.Quantity);
 			sqliteCommand.CommandText = "SELECT quantity FROM shop_purchase_limit WHERE account_id=$account AND scope_character=$scope AND commodity=$commodity AND window_key=$window";
-			if (((sqliteCommand.ExecuteScalar() is long num2) ? num2 : 0) + limit.Quantity > limit.Maximum)
+			long maximum = limit.Maximum;
+            if (limit.Carry != null)
+                maximum += CarryCount(sqliteConnection, sqliteTransaction, account, limit.CounterItem ?? commodity, limit).Carry;
+            if (((sqliteCommand.ExecuteScalar() is long num2) ? num2 : 0) + limit.Quantity > maximum)
 			{
 				return new CashShopResult(CashShopStatus.PurchaseLimit, value);
 			}
-			sqliteCommand.CommandText = "INSERT INTO shop_purchase_limit VALUES($account,$scope,$commodity,$window,$quantity) ON CONFLICT(account_id,scope_character,commodity,window_key) DO UPDATE SET quantity=quantity+$quantity";
+			sqliteCommand.CommandText = "INSERT INTO shop_purchase_limit(account_id,scope_character,commodity,window_key,quantity) VALUES($account,$scope,$commodity,$window,$quantity) ON CONFLICT(account_id,scope_character,commodity,window_key) DO UPDATE SET quantity=quantity+$quantity";
 			sqliteCommand.ExecuteNonQuery();
 		}
 		if (!ApplyMaterials(sqliteConnection, sqliteTransaction, account, character, materials) || !InventoryStackUpdates.Apply(sqliteConnection, sqliteTransaction, character, stackUpdates) || !ApplyActivation(sqliteConnection, sqliteTransaction, character, key, equipmentActivation))
@@ -298,9 +313,11 @@ public sealed class SqliteCashShopStore(SqliteConnectionFactory factory)
 		if (list.Count != 0)
 		{
 			Dictionary<long, InventoryItemRecord> destinations = new Dictionary<long, InventoryItemRecord>();
-			SqliteAccountCommonItemStore.NormalizeAll(sqliteConnection, sqliteTransaction, account, destinations);
+			if (!SqliteAccountCommonItemStore.TryNormalizeAll(sqliteConnection, sqliteTransaction, account, destinations))
+				return new CashShopResult(CashShopStatus.InventoryConflict, value);
 			commonDeliveries = list.Select((long i) => destinations[i]).DistinctBy((InventoryItemRecord i) => i.Instance).ToArray();
 		}
+		SavePreyRewardExchangeR173(sqliteConnection, sqliteTransaction, character, key, wireReceiptR173);
 		Commit(sqliteCommand, sqliteTransaction, -price, balance);
 		return new CashShopResult(CashShopStatus.Applied, balance)
 		{
@@ -672,6 +689,11 @@ public sealed class SqliteCashShopStore(SqliteConnectionFactory factory)
 
 	public CashShopResult Revive(long account, long character, string key, InventoryItemRecord? expected, uint commodity, int cashPrice, AdventureCheckpoint? adventure = null, SpecialDungeonCheckpoint? specialDungeon = null, DungeonUsageDebit? dungeonUsage = null)
 	{
+		return Revive(account, character, key, expected, commodity, cashPrice, adventure, specialDungeon, dungeonUsage, freeRevive: false);
+	}
+
+	public CashShopResult Revive(long account, long character, string key, InventoryItemRecord? expected, uint commodity, int cashPrice, AdventureCheckpoint? adventure, SpecialDungeonCheckpoint? specialDungeon, DungeonUsageDebit? dungeonUsage, bool freeRevive)
+	{
 		ValidateKey(key);
 		SqliteAdventureStore.Validate(adventure);
 		SqliteSpecialDungeonStore.ValidateUpdate(specialDungeon);
@@ -683,13 +705,14 @@ public sealed class SqliteCashShopStore(SqliteConnectionFactory factory)
 		{
 			throw new ArgumentException("Revive cannot belong to two adventures");
 		}
-		if (commodity == 0 || cashPrice <= 0 || ((object)expected != null && (expected.Item != 1 || expected.Address != new ItemAddress(0, 1) || expected.State.Length != 212 || BinaryPrimitives.ReadUInt32LittleEndian(expected.State.AsSpan(2)) != 1 || expected.Sockets.Length != 0 || expected.Auxiliary.Length != 0)))
+		bool invalidPrice = freeRevive ? (expected != null || commodity != 0 || cashPrice != 0) : (commodity == 0 || cashPrice <= 0);
+		if (invalidPrice || ((object)expected != null && (expected.Item != 1 || expected.Address != new ItemAddress(0, 1) || expected.State.Length != 212 || BinaryPrimitives.ReadUInt32LittleEndian(expected.State.AsSpan(2)) != 1 || expected.Sockets.Length != 0 || expected.Auxiliary.Length != 0)))
 		{
 			throw new ArgumentException("Invalid resolved revive payment");
 		}
 		string fingerprint = Fingerprint(new
 		{
-			Kind = "revive-v1",
+			Kind = freeRevive ? "revive-free-v1" : "revive-v1",
 			Character = character,
 			Commodity = commodity,
 			Price = cashPrice
@@ -712,6 +735,7 @@ public sealed class SqliteCashShopStore(SqliteConnectionFactory factory)
 		sqliteCommand.CommandText = "SELECT instance_id,item_id,state,sockets,auxiliary FROM character_item WHERE character_id=$character AND space=0 AND slot=1";
 		byte[] array = null;
 		long num = 0L;
+		if (!freeRevive)
 		using (SqliteDataReader sqliteDataReader = sqliteCommand.ExecuteReader())
 		{
 			if (sqliteDataReader.Read())

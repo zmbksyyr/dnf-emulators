@@ -8,7 +8,9 @@ namespace DNF115CN.Persistence;
 
 public sealed class SqliteAccountStore(SqliteConnectionFactory factory) : IAccountStore
 {
-	private const string SessionSelect = "SELECT s.token, s.account_id, a.account_name, s.issued_at, s.expires_at, s.process_id, s.channel_seen FROM login_session s JOIN account a ON a.account_id = s.account_id";
+	private readonly int qualificationDays = Cn110ClubQualificationR29.ConfiguredDays();
+
+	private const string SessionSelect = "SELECT s.token, s.account_id, a.account_name, s.issued_at, s.expires_at, s.process_id, s.channel_seen, s.redeemed_at FROM login_session s JOIN account a ON a.account_id = s.account_id";
 
 	public int CountAccounts()
 	{
@@ -36,7 +38,7 @@ public sealed class SqliteAccountStore(SqliteConnectionFactory factory) : IAccou
 	public AccountRecord? CreateAccount(string accountName, string saltHex, string hashHex, int iterations)
 	{
 		using SqliteConnection sqliteConnection = factory.Open();
-		using SqliteTransaction sqliteTransaction = sqliteConnection.BeginTransaction();
+		using SqliteTransaction sqliteTransaction = sqliteConnection.BeginTransaction(deferred: false);
 		if ((object)FindAccount(sqliteConnection, accountName) != null)
 		{
 			return null;
@@ -56,32 +58,47 @@ public sealed class SqliteAccountStore(SqliteConnectionFactory factory) : IAccou
 		return FindAccount(sqliteConnection, accountName);
 	}
 
+	public bool UpdatePassword(long accountId, string saltHex, string hashHex, int iterations)
+	{
+		using SqliteConnection sqliteConnection = factory.Open();
+		using SqliteTransaction sqliteTransaction = sqliteConnection.BeginTransaction(deferred: false);
+		int updated;
+		using (SqliteCommand sqliteCommand = sqliteConnection.CreateCommand())
+		{
+			sqliteCommand.Transaction = sqliteTransaction;
+			sqliteCommand.CommandText = "UPDATE account SET salt_hex = $salt, hash_hex = $hash, iterations = $iter WHERE account_id = $id AND disabled = 0;";
+			sqliteCommand.Parameters.AddWithValue("$salt", saltHex);
+			sqliteCommand.Parameters.AddWithValue("$hash", hashHex);
+			sqliteCommand.Parameters.AddWithValue("$iter", iterations);
+			sqliteCommand.Parameters.AddWithValue("$id", accountId);
+			updated = sqliteCommand.ExecuteNonQuery();
+		}
+		if (updated != 1)
+		{
+			sqliteTransaction.Rollback();
+			return false;
+		}
+		using (SqliteCommand sqliteCommand2 = sqliteConnection.CreateCommand())
+		{
+			sqliteCommand2.Transaction = sqliteTransaction;
+			sqliteCommand2.CommandText = "DELETE FROM login_session WHERE account_id = $id;";
+			sqliteCommand2.Parameters.AddWithValue("$id", accountId);
+			sqliteCommand2.ExecuteNonQuery();
+		}
+		sqliteTransaction.Commit();
+		return true;
+	}
+
 	public void MarkLogin(long accountId, DateTimeOffset at)
 	{
 		using SqliteConnection sqliteConnection = factory.Open();
-		using SqliteCommand sqliteCommand = sqliteConnection.CreateCommand();
-		sqliteCommand.CommandText = "UPDATE account SET last_login = $at WHERE account_id = $id;";
-		sqliteCommand.Parameters.AddWithValue("$at", at.ToString("O"));
-		sqliteCommand.Parameters.AddWithValue("$id", accountId);
-		sqliteCommand.ExecuteNonQuery();
-	}
-
-	public void UpdatePassword(long accountId, string saltHex, string hashHex, int iterations)
-	{
-		using SqliteConnection sqliteConnection = factory.Open();
-		using SqliteCommand sqliteCommand = sqliteConnection.CreateCommand();
-		sqliteCommand.CommandText = "UPDATE account SET salt_hex = $salt, hash_hex = $hash, iterations = $iterations WHERE account_id = $id;";
-		sqliteCommand.Parameters.AddWithValue("$salt", saltHex);
-		sqliteCommand.Parameters.AddWithValue("$hash", hashHex);
-		sqliteCommand.Parameters.AddWithValue("$iterations", iterations);
-		sqliteCommand.Parameters.AddWithValue("$id", accountId);
-		sqliteCommand.ExecuteNonQuery();
+		Cn110ClubQualificationR29.MarkLogin(sqliteConnection, accountId, at, qualificationDays);
 	}
 
 	public void ReplaceSession(LoginSessionRecord session)
 	{
 		using SqliteConnection sqliteConnection = factory.Open();
-		using SqliteTransaction sqliteTransaction = sqliteConnection.BeginTransaction();
+		using SqliteTransaction sqliteTransaction = sqliteConnection.BeginTransaction(deferred: false);
 		using (SqliteCommand sqliteCommand = sqliteConnection.CreateCommand())
 		{
 			sqliteCommand.Transaction = sqliteTransaction;
@@ -92,7 +109,7 @@ public sealed class SqliteAccountStore(SqliteConnectionFactory factory) : IAccou
 		using (SqliteCommand sqliteCommand2 = sqliteConnection.CreateCommand())
 		{
 			sqliteCommand2.Transaction = sqliteTransaction;
-			sqliteCommand2.CommandText = "INSERT INTO login_session (token, account_id, issued_at, expires_at, process_id, channel_seen) VALUES ($token, $id, $issued, $expires, NULL, NULL);";
+			sqliteCommand2.CommandText = "INSERT INTO login_session (token, account_id, issued_at, expires_at, process_id, channel_seen, redeemed_at) VALUES ($token, $id, $issued, $expires, NULL, NULL, NULL);";
 			sqliteCommand2.Parameters.AddWithValue("$token", session.Token);
 			sqliteCommand2.Parameters.AddWithValue("$id", session.AccountId);
 			sqliteCommand2.Parameters.AddWithValue("$issued", session.IssuedAt.ToString("O"));
@@ -112,7 +129,7 @@ public sealed class SqliteAccountStore(SqliteConnectionFactory factory) : IAccou
 		LoginSessionRecord loginSessionRecord;
 		using (SqliteCommand sqliteCommand = sqliteConnection.CreateCommand())
 		{
-			sqliteCommand.CommandText = "SELECT s.token, s.account_id, a.account_name, s.issued_at, s.expires_at, s.process_id, s.channel_seen FROM login_session s JOIN account a ON a.account_id = s.account_id WHERE s.token = $token;";
+			sqliteCommand.CommandText = SessionSelect + " WHERE s.token = $token;";
 			sqliteCommand.Parameters.AddWithValue("$token", token.Trim());
 			using SqliteDataReader sqliteDataReader = sqliteCommand.ExecuteReader();
 			if (!sqliteDataReader.Read())
@@ -132,11 +149,48 @@ public sealed class SqliteAccountStore(SqliteConnectionFactory factory) : IAccou
 		return null;
 	}
 
+	public LoginSessionRecord? RedeemSession(string token, DateTimeOffset at)
+	{
+		if (string.IsNullOrWhiteSpace(token))
+		{
+			return null;
+		}
+		using SqliteConnection sqliteConnection = factory.Open();
+		using SqliteTransaction sqliteTransaction = sqliteConnection.BeginTransaction(deferred: false);
+		using (SqliteCommand sqliteCommand = sqliteConnection.CreateCommand())
+		{
+			sqliteCommand.Transaction = sqliteTransaction;
+			sqliteCommand.CommandText = "UPDATE login_session SET redeemed_at = $at WHERE token = $token AND redeemed_at IS NULL AND julianday(expires_at) >= julianday($at);";
+			sqliteCommand.Parameters.AddWithValue("$at", at.ToString("O"));
+			sqliteCommand.Parameters.AddWithValue("$token", token.Trim());
+			if (sqliteCommand.ExecuteNonQuery() != 1)
+			{
+				sqliteTransaction.Rollback();
+				return null;
+			}
+		}
+		LoginSessionRecord result;
+		using (SqliteCommand sqliteCommand2 = sqliteConnection.CreateCommand())
+		{
+			sqliteCommand2.Transaction = sqliteTransaction;
+			sqliteCommand2.CommandText = SessionSelect + " WHERE s.token = $token;";
+			sqliteCommand2.Parameters.AddWithValue("$token", token.Trim());
+			using SqliteDataReader sqliteDataReader = sqliteCommand2.ExecuteReader();
+			if (!sqliteDataReader.Read())
+			{
+				throw new DataException("Redeemed login ticket disappeared before commit");
+			}
+			result = ReadSession(sqliteDataReader);
+		}
+		sqliteTransaction.Commit();
+		return result;
+	}
+
 	public IReadOnlyList<LoginSessionRecord> ActiveSessions()
 	{
 		using SqliteConnection sqliteConnection = factory.Open();
 		using SqliteCommand sqliteCommand = sqliteConnection.CreateCommand();
-		sqliteCommand.CommandText = "SELECT s.token, s.account_id, a.account_name, s.issued_at, s.expires_at, s.process_id, s.channel_seen FROM login_session s JOIN account a ON a.account_id = s.account_id WHERE s.expires_at >= $now ORDER BY s.issued_at DESC;";
+		sqliteCommand.CommandText = SessionSelect + " WHERE julianday(s.expires_at) >= julianday($now) ORDER BY julianday(s.issued_at) DESC;";
 		sqliteCommand.Parameters.AddWithValue("$now", DateTimeOffset.Now.ToString("O"));
 		using SqliteDataReader sqliteDataReader = sqliteCommand.ExecuteReader();
 		List<LoginSessionRecord> list = new List<LoginSessionRecord>();
@@ -186,7 +240,7 @@ public sealed class SqliteAccountStore(SqliteConnectionFactory factory) : IAccou
 	{
 		using SqliteConnection sqliteConnection = factory.Open();
 		using SqliteCommand sqliteCommand = sqliteConnection.CreateCommand();
-		sqliteCommand.CommandText = "DELETE FROM login_session WHERE expires_at < $now;";
+		sqliteCommand.CommandText = "DELETE FROM login_session WHERE julianday(expires_at) < julianday($now);";
 		sqliteCommand.Parameters.AddWithValue("$now", now.ToString("O"));
 		return sqliteCommand.ExecuteNonQuery();
 	}
@@ -198,6 +252,6 @@ public sealed class SqliteAccountStore(SqliteConnectionFactory factory) : IAccou
 
 	private static LoginSessionRecord ReadSession(IDataRecord reader)
 	{
-		return new LoginSessionRecord(reader.GetString(0), reader.GetInt64(1), reader.GetString(2), DateTimeOffset.Parse(reader.GetString(3)), DateTimeOffset.Parse(reader.GetString(4)), reader.IsDBNull(5) ? ((uint?)null) : new uint?((uint)reader.GetInt64(5)), reader.IsDBNull(6) ? ((DateTimeOffset?)null) : new DateTimeOffset?(DateTimeOffset.Parse(reader.GetString(6))));
+		return new LoginSessionRecord(reader.GetString(0), reader.GetInt64(1), reader.GetString(2), DateTimeOffset.Parse(reader.GetString(3)), DateTimeOffset.Parse(reader.GetString(4)), reader.IsDBNull(5) ? ((uint?)null) : new uint?((uint)reader.GetInt64(5)), reader.IsDBNull(6) ? ((DateTimeOffset?)null) : new DateTimeOffset?(DateTimeOffset.Parse(reader.GetString(6))), reader.IsDBNull(7) ? ((DateTimeOffset?)null) : new DateTimeOffset?(DateTimeOffset.Parse(reader.GetString(7))));
 	}
 }

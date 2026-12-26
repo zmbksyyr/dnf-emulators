@@ -56,6 +56,26 @@ public sealed class PvfGameContent : IDisposable
 
 	private PvfAzureMainRewards? azureMainRewards;
 
+	private PvfConquest115DropPool? azureMainDrops;
+
+	private PvfApostateCastleCatalog? apostateCastle;
+
+	private PvfFinalTrialCatalog? finalTrial;
+
+	private PvfZodiacLibraryCatalog? zodiacLibrary;
+
+	private PvfMoonLakeCatalog? moonLake;
+
+	private PvfTempleOfDeathCatalog? templeOfDeath;
+
+	private PvfNightmareCatalog? nightmare;
+
+	private PvfEmberResistanceCatalog? emberResistance;
+
+	private PvfWorldBossCatalog? worldBoss;
+
+	private PvfDreamTowerCatalog? dreamTower;
+
 	private PvfAsrahanScriptoriumCatalog? asrahanScriptorium;
 
 	private PvfAsrahanLibraryRewards? asrahanScriptoriumRewards;
@@ -164,6 +184,8 @@ public sealed class PvfGameContent : IDisposable
 
 	private PvfSpecialChannelRooms? specialChannelRooms;
 
+	private HashSet<(uint Town, uint Area)>? privateTownAreas;
+
 	private PvfWisdomCatalog? wisdom;
 
 	public JsonElement CharacterStats => Cached("character-stats", () =>
@@ -249,7 +271,7 @@ public sealed class PvfGameContent : IDisposable
 		};
 	});
 
-	public JsonElement Skills => Cached("skills-variation-v3", () =>
+	public JsonElement Skills => Cached("skills-variation-v4", () =>
 	{
 		List<object> list = new List<object>();
 		foreach (ProfessionSource item3 in ProfessionSources())
@@ -356,6 +378,8 @@ public sealed class PvfGameContent : IDisposable
 	public JsonElement EquipmentUpgrade => Cached("equipment-upgrade-v1", () => Scripts("etc/equipmentupgradesystem.etc"));
 
 	public JsonElement Fame => Cached("fame", () => Scripts("etc/famevalueinfo.etc"));
+
+	public JsonElement TitleBook => Cached("title-book-v1", () => Scripts("etc/titlebook.etc"));
 
 	public JsonElement Forging => Cached("forging-v1", () => Scripts("etc/upgrade_separate.etc"));
 
@@ -1019,9 +1043,8 @@ public sealed class PvfGameContent : IDisposable
 						throw new InvalidDataException("Invalid primer type");
 					}
 					PvfAbyssRewards.Candidate candidate2 = candidate with { };
-					candidate2 = candidate2 with
-					{
-						Grade = Number(sections, "[rarity]") switch
+					PvfAbyssRewards.Candidate candidate3 = candidate2;
+					candidate2 = candidate2 with { Grade = Number(sections, "[rarity]") switch
 					{
 						2 => 41,
 						3 => 42,
@@ -1029,8 +1052,7 @@ public sealed class PvfGameContent : IDisposable
 						4 => 44,
 						8 => 45,
 						_ => throw new InvalidDataException("Invalid primer rarity"),
-					}
-					};
+					} };
 					return candidate2;
 				}).ToArray();
 				return new PvfAbyssRewards.Data(1, 100005014u, 109019266u, 109019280u, "pvf-compensation-normal", Triples(property[0]), primer, array, array.Where((PvfAbyssRewards.Candidate r) => r.Item > 0).ToDictionary((PvfAbyssRewards.Candidate r) => r.Item.ToString(), (PvfAbyssRewards.Candidate r) => groups[Number(Stack(r.Item), "[smart drop group id]")]));
@@ -1200,7 +1222,7 @@ public sealed class PvfGameContent : IDisposable
 		};
 	});
 
-	public JsonElement Tutorial => Cached("tutorial-v3", () =>
+	public JsonElement Tutorial => Cached("tutorial-v5-external-start", () =>
 	{
 		(string, JsonElement)[] source = (from p in Source.Paths("map/cataclysm/newtutorial/", ".map")
 			select (Path: p, Fields: Fields(p)) into m
@@ -1208,21 +1230,39 @@ public sealed class PvfGameContent : IDisposable
 			select m).ToArray();
 		List<object> list = new List<object>();
 		foreach (KeyValuePair<int, string> item in from p in Documents.Index("dungeon")
-			where p.Value.Contains("newtutorial", StringComparison.OrdinalIgnoreCase)
+			where p.Value.Contains("newtutorial", StringComparison.OrdinalIgnoreCase) || p.Key is 10001 or 10002 or 10005
 			orderby p.Key
 			select p)
 		{
 			item.Deconstruct(out var key, out var value);
 			int dungeon = key;
 			string text = value;
-			PvfAdventureBuilder.Cell[] array = PvfTutorialCatalog.Route(Read(Documents.Resolve("dungeon", text)));
+			int? externalStartMap = dungeon switch
+			{
+				10001 => Documents.Index("map").Single(m => m.Value.Contains("tutorial_timegate/", StringComparison.OrdinalIgnoreCase) && m.Value.EndsWith("_start.map", StringComparison.OrdinalIgnoreCase)).Key,
+				10002 => Documents.Index("map").Single(m => m.Value.Contains("tutorial_timegate2/", StringComparison.OrdinalIgnoreCase) && m.Value.EndsWith("_start.map", StringComparison.OrdinalIgnoreCase)).Key,
+				_ => null
+			};
+			PvfAdventureBuilder.Cell[] array = PvfTutorialCatalog.Route(Read(Documents.Resolve("dungeon", text)), externalStartMap);
 			List<object> list2 = new List<object>();
 			PvfAdventureBuilder.Cell[] array2 = array;
 			for (key = 0; key < array2.Length; key++)
 			{
 				PvfAdventureBuilder.Cell cell = array2[key];
 				int map = cell.Map;
-				(string, JsonElement) tuple = source.Single(((string Path, JsonElement Fields) m) => Number(m.Fields, "[dungeon]") == dungeon && Path.GetFileName(m.Path).StartsWith(map.ToString(), StringComparison.Ordinal));
+				(string, JsonElement) tuple;
+                if (dungeon is 10001 or 10002 or 10005)
+                {
+                    string path = Documents.Resolve("map", Documents.Index("map")[map]);
+                    var fields = Fields(path);
+                    if (Number(fields, "[dungeon]") != dungeon)
+                        throw new InvalidDataException($"Mismatched tutorial map {map} for {dungeon}");
+                    tuple = (path, fields);
+                }
+                else
+                {
+                    tuple = source.Single(((string Path, JsonElement Fields) m) => Number(m.Fields, "[dungeon]") == dungeon && Path.GetFileName(m.Path).StartsWith(map.ToString(), StringComparison.Ordinal));
+                }
 				string text2 = Text(tuple.Item2, "[basic action]");
 				IReadOnlySet<uint> readOnlySet;
 				if (text2.Length != 0)
@@ -1369,7 +1409,7 @@ public sealed class PvfGameContent : IDisposable
 			ExperimentalCheckpointQuests = experimentalCheckpointQuests
 		};
 		string text = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(templates)));
-		return Cached("adventures-v73-final-trial:" + (experimentalCheckpointQuests ? "experimental:" : "verified:") + text, () => new PvfAdventureBuilder(this, templates).Build()).Deserialize<PvfAdventureCatalog>() ?? throw new InvalidDataException("Missing runtime PVF adventures");
+		return Cached("adventures-cn110-training-v1:normal2:story3:ordinary4:sea-routes-v2:r15-maze-difficulty:special-passive-drops-v1:moonlake-1f-v3:checkpoints-all6-v1:story-layers-v4:story-movie-warps-v2:auto-revival-v1:" + (experimentalCheckpointQuests ? "experimental:" : "verified:") + text, () => new PvfAdventureBuilder(this, templates).Build()).Deserialize<PvfAdventureCatalog>() ?? throw new InvalidDataException("Missing runtime PVF adventures");
 	}
 
 	public QuestAdventureProfile LegacyHellScene(QuestAdventureProfile profile, PvfLegacyHellCatalog.Route route, PvfAdventureTemplates templates)
@@ -1651,6 +1691,33 @@ public sealed class PvfGameContent : IDisposable
 		}
 	}
 
+	public PvfBoostUpPass? BoostUpPass(PvfStringTable strings)
+	{
+		return Cached("boostup-pass-v1", () =>
+		{
+			PvfActivityCatalog catalog = Activities(strings);
+			PvfActivityCatalog.Activity activity = catalog.Find(2966);
+			if ((object)activity == null || activity.Form != "ok")
+			{
+				return null;
+			}
+			string path = activity.Path.ToLowerInvariant();
+			if (!Source.Contains(path))
+			{
+				return null;
+			}
+			try
+			{
+				return PvfBoostUpPassParser.Parse(2966, path, Source.Read(path), (string key) =>
+					string.IsNullOrEmpty(key) ? null : strings.Find(4, key) ?? strings.Find(20, key) ?? strings.Find(23, key));
+			}
+			catch (InvalidDataException)
+			{
+				return null;
+			}
+		}).Deserialize<PvfBoostUpPass>(JsonOptions);
+	}
+
 	internal IEnumerable<ProfessionSource> ProfessionSources()
 	{
 		IReadOnlyList<string> characters = Source.Paths("character/", ".chr");
@@ -1675,7 +1742,7 @@ public sealed class PvfGameContent : IDisposable
 		}
 	}
 
-	private static object SkillDefinition(int id, PvfToken[] tokens)
+	internal static object SkillDefinition(int id, PvfToken[] tokens)
 	{
 		Dictionary<string, string> dictionary = new Dictionary<string, string>
 		{
@@ -1770,7 +1837,7 @@ public sealed class PvfGameContent : IDisposable
 				}
 				fields[value] = array;
 			}
-			else if (!tag.StartsWith("[/", StringComparison.Ordinal) && hashSet.Contains("[/" + tag.Substring(1)))
+			else if (tag != "[dungeon]" && !tag.StartsWith("[/", StringComparison.Ordinal) && hashSet.Contains("[/" + tag.Substring(1)))
 			{
 				int num5 = Array.FindIndex(tokens, num2, (PvfToken t) => t.Kind == 3 && t.Text == "[/" + tag.Substring(1));
 				if (num5 < 0)
@@ -1832,7 +1899,7 @@ public sealed class PvfGameContent : IDisposable
 			growths = Numbers("growths"),
 			awakenings = Numbers("awakenings"),
 			prerequisites = Numbers("prerequisites"),
-			passive = (!fields.TryGetValue("type", out value4) || value4[0].Text == "[passive]"),
+			passive = (fields.TryGetValue("type", out value4) ? value4[0].Text == "[passive]" : list.Count == 0),
 			expert = fields.ContainsKey("expert"),
 			command = Convert.ToBase64String(list.ToArray()),
 			fixedLevel = fixedLevelRule,
@@ -2023,6 +2090,370 @@ public sealed class PvfGameContent : IDisposable
 		{
 			return diregie ?? (diregie = new PvfDiregieCatalog(Source.ReadCompiledTable, (int id) => Documents.Index("dungeon").TryGetValue(id, out string value) && Source.Contains(Documents.Resolve("dungeon", value))));
 		}
+	}
+
+	/// <summary>
+	/// 狄瑞吉攻坚(14) 节点 Boss 副本信息（op28 首 4 字节=副本 ID、op29 偏移 32..35=起始地图 ID）。
+	/// </summary>
+	public sealed record DiregieSubRoom(byte X, byte Y, uint MapId, byte[][] Records, ushort[] NonBlockingEntities);
+
+	public sealed record DiregieNodeRoom(int Location, int Dungeon, uint MapId, int MazeIndex, byte BossX, byte BossY, byte[][] Records)
+	{
+		public ushort[] NonBlockingEntities { get; init; } = Array.Empty<ushort>();
+
+		public byte StartX { get; init; }
+
+		public byte StartY { get; init; }
+
+		public IReadOnlyDictionary<(byte X, byte Y), DiregieSubRoom> SubRooms { get; init; } = new Dictionary<(byte X, byte Y), DiregieSubRoom>();
+	}
+
+	private IReadOnlyDictionary<int, DiregieNodeRoom>? diregieNodeRooms;
+
+	private readonly Dictionary<string, IReadOnlyDictionary<int, DiregieNodeRoom>> diregieVariantNodeRooms = new Dictionary<string, IReadOnlyDictionary<int, DiregieNodeRoom>>(StringComparer.Ordinal);
+
+	private readonly Dictionary<(string Difficulty, int Index), int> diregieVariantObjectDungeons = new Dictionary<(string, int), int>();
+
+	private static string DiregieObjectVariantPath(string difficulty) => difficulty switch
+	{
+		"hard" => "contents/2025/delezie_of_plague/etc/delezieraid.hard.object.ctp",
+		"single" => "contents/2025/delezie_of_plague/etc/delezieraid.single.object.ctp",
+		_ => "contents/2025/delezie_of_plague/etc/delezieraid.normal.object.ctp"
+	};
+
+	/// <summary>按难度读取各自 object.ctp 的 对象索引→副本 映射。</summary>
+	public int GetDiregieObjectDungeon(int objectIndex, string difficulty)
+	{
+		if (string.IsNullOrEmpty(difficulty) || difficulty == "normal")
+		{
+			return GetDiregieObjectDungeon(objectIndex);
+		}
+		lock (specialContentGate)
+		{
+			if (diregieVariantObjectDungeons.Count == 0 || !diregieVariantObjectDungeons.Keys.Any(k => k.Item1 == difficulty))
+			{
+				PvfCompiledTable table = Source.ReadCompiledTable(DiregieObjectVariantPath(difficulty));
+				PvfCompiledRecord root = table.Records.First(r => r.Index == 0);
+				PvfCompiledReference objects = root.References.First(x => x.Name == "[OBJECT]");
+				foreach (ulong item in objects.Records)
+				{
+					PvfCompiledRecord rec = table.Records.First(r => r.Index == (int)item);
+					int index = 0;
+					int dungeon = 0;
+					bool upgrade = false;
+					foreach (PvfCompiledReference reference in rec.References)
+					{
+						PvfCompiledRecord child = table.Records.First(r => r.Index == (int)reference.Records[0]);
+						switch (reference.Name)
+						{
+						case "[INDEX]":
+							index = (int)(child.Cells[0].Number ?? 0.0);
+							break;
+						case "[DUNGEON INDEX]":
+							dungeon = (int)(child.Cells[0].Number ?? 0.0);
+							break;
+						case "[STATUS]":
+							upgrade = child.Cells.Any(c => c.Text == "upgrade");
+							break;
+						}
+					}
+					if (index > 0 && dungeon > 0 && !upgrade)
+					{
+						diregieVariantObjectDungeons.TryAdd((difficulty, index), dungeon);
+					}
+				}
+			}
+			return diregieVariantObjectDungeons.TryGetValue((difficulty, objectIndex), out int value) ? value : 0;
+		}
+	}
+
+	/// <summary>按难度读取 object.ctp 的 节点→副本 静态房间表。</summary>
+	public IReadOnlyDictionary<int, DiregieNodeRoom> GetDiregieNodeRooms(string difficulty)
+	{
+		if (string.IsNullOrEmpty(difficulty) || difficulty == "normal")
+		{
+			return GetDiregieNodeRooms();
+		}
+		lock (specialContentGate)
+		{
+			if (diregieVariantNodeRooms.TryGetValue(difficulty, out IReadOnlyDictionary<int, DiregieNodeRoom>? cached))
+			{
+				return cached;
+			}
+			PvfCompiledTable table = Source.ReadCompiledTable(DiregieObjectVariantPath(difficulty));
+			PvfCompiledRecord root = table.Records.First(r => r.Index == 0);
+			PvfCompiledReference objects = root.References.First(x => x.Name == "[OBJECT]");
+			Dictionary<int, int> nodeDungeon = new Dictionary<int, int>();
+			foreach (ulong item in objects.Records)
+			{
+				PvfCompiledRecord rec = table.Records.First(r => r.Index == (int)item);
+				int dungeon = 0;
+				bool upgrade = false;
+				List<int> locations = new List<int>();
+				foreach (PvfCompiledReference reference in rec.References)
+				{
+					PvfCompiledRecord child = table.Records.First(r => r.Index == (int)reference.Records[0]);
+					switch (reference.Name)
+					{
+					case "[DUNGEON INDEX]":
+						dungeon = (int)(child.Cells[0].Number ?? 0.0);
+						break;
+					case "[CREATABLE LOCATION INDEX]":
+						locations.AddRange(child.Cells.Select(cell => (int)(cell.Number ?? 0.0)));
+						break;
+					case "[STATUS]":
+						upgrade = child.Cells.Any(c => c.Text == "upgrade");
+						break;
+					}
+				}
+				if (dungeon > 0 && !upgrade)
+				{
+					foreach (int node in locations)
+					{
+						nodeDungeon.TryAdd(node, dungeon);
+					}
+				}
+			}
+			IReadOnlyDictionary<int, string> dungeons = Documents.Index("dungeon");
+			IReadOnlyDictionary<int, string> maps = Documents.Index("map");
+			Dictionary<int, DiregieNodeRoom> built = new Dictionary<int, DiregieNodeRoom>();
+			foreach (KeyValuePair<int, int> pair in nodeDungeon)
+			{
+				try
+				{
+					DiregieNodeRoom? room = BuildDiregieNodeRoom(pair.Key, pair.Value, dungeons, maps, includeMonsters: true);
+					if (room != null)
+					{
+						built[pair.Key] = room;
+					}
+				}
+				catch (Exception ex) when (ex is InvalidDataException or ArgumentException or InvalidOperationException or OverflowException)
+				{
+				}
+			}
+			diregieVariantNodeRooms[difficulty] = built;
+			return built;
+		}
+	}
+
+	private DiregieNodeRoom? diregieFieldRoom;
+
+	private IReadOnlyDictionary<int, int>? diregieObjectDungeons;
+
+	private readonly Dictionary<int, DiregieNodeRoom?> diregieDungeonRooms = new Dictionary<int, DiregieNodeRoom?>();
+
+	public IReadOnlyDictionary<int, DiregieNodeRoom> GetDiregieNodeRooms()
+	{
+		lock (specialContentGate)
+		{
+			return diregieNodeRooms ?? (diregieNodeRooms = BuildDiregieNodeRooms());
+		}
+	}
+
+	public DiregieNodeRoom? GetDiregieFieldRoom()
+	{
+		lock (specialContentGate)
+		{
+			return diregieFieldRoom ?? (diregieFieldRoom = BuildDiregieNodeRoom(0, 100005113, Documents.Index("dungeon"), Documents.Index("map"), includeMonsters: false));
+		}
+	}
+
+	public int GetDiregieObjectDungeon(int objectIndex)
+	{
+		lock (specialContentGate)
+		{
+			if (diregieObjectDungeons == null)
+			{
+				PvfCompiledTable table = Source.ReadCompiledTable("contents/2025/delezie_of_plague/etc/delezieraid.normal.object.ctp");
+				PvfCompiledRecord root = table.Records.First(r => r.Index == 0);
+				PvfCompiledReference objects = root.References.First(x => x.Name == "[OBJECT]");
+				Dictionary<int, int> map = new Dictionary<int, int>();
+				foreach (ulong item in objects.Records)
+				{
+					PvfCompiledRecord rec = table.Records.First(r => r.Index == (int)item);
+					int index = 0;
+					int dungeon = 0;
+					bool upgrade = false;
+					foreach (PvfCompiledReference reference in rec.References)
+					{
+						PvfCompiledRecord child = table.Records.First(r => r.Index == (int)reference.Records[0]);
+						switch (reference.Name)
+						{
+						case "[INDEX]":
+							index = (int)(child.Cells[0].Number ?? 0.0);
+							break;
+						case "[DUNGEON INDEX]":
+							dungeon = (int)(child.Cells[0].Number ?? 0.0);
+							break;
+						case "[STATUS]":
+							upgrade = child.Cells.Any(c => c.Text == "upgrade");
+							break;
+						}
+					}
+					if (index > 0 && dungeon > 0 && !upgrade)
+					{
+						map.TryAdd(index, dungeon);
+					}
+				}
+				diregieObjectDungeons = map;
+			}
+			return diregieObjectDungeons.TryGetValue(objectIndex, out int value) ? value : 0;
+		}
+	}
+
+	public DiregieNodeRoom? GetDiregieDungeonRoom(int dungeon, int location = 0)
+	{
+		lock (specialContentGate)
+		{
+			if (diregieDungeonRooms.TryGetValue(dungeon, out DiregieNodeRoom? cached))
+			{
+				return cached;
+			}
+			DiregieNodeRoom? room = null;
+			try
+			{
+				room = BuildDiregieNodeRoom(location, dungeon, Documents.Index("dungeon"), Documents.Index("map"), includeMonsters: true);
+			}
+			catch (Exception ex) when (ex is InvalidDataException or ArgumentException or InvalidOperationException or OverflowException)
+			{
+			}
+			diregieDungeonRooms[dungeon] = room;
+			return room;
+		}
+	}
+
+	private IReadOnlyDictionary<int, DiregieNodeRoom> BuildDiregieNodeRooms()
+	{
+		PvfCompiledTable table = Source.ReadCompiledTable("contents/2025/delezie_of_plague/etc/delezieraid.normal.object.ctp");
+		PvfCompiledRecord root = table.Records.First(r => r.Index == 0);
+		PvfCompiledReference objects = root.References.First(x => x.Name == "[OBJECT]");
+		Dictionary<int, int> nodeDungeon = new Dictionary<int, int>();
+		foreach (ulong item in objects.Records)
+		{
+			PvfCompiledRecord rec = table.Records.First(r => r.Index == (int)item);
+			int dungeon = 0;
+			List<int> locations = new List<int>();
+			bool upgrade = false;
+			foreach (PvfCompiledReference reference in rec.References)
+			{
+				PvfCompiledRecord child = table.Records.First(r => r.Index == (int)reference.Records[0]);
+				switch (reference.Name)
+				{
+				case "[DUNGEON INDEX]":
+					dungeon = (int)(child.Cells[0].Number ?? 0.0);
+					break;
+				case "[CREATABLE LOCATION INDEX]":
+					foreach (PvfCompiledCell cell in child.Cells)
+					{
+						locations.Add((int)(cell.Number ?? 0.0));
+					}
+					break;
+				case "[STATUS]":
+					upgrade = child.Cells.Any(c => c.Text == "upgrade");
+					break;
+				}
+			}
+			if (dungeon <= 0 || upgrade)
+			{
+				continue;
+			}
+			foreach (int node in locations)
+			{
+				nodeDungeon.TryAdd(node, dungeon);
+			}
+		}
+		IReadOnlyDictionary<int, string> dungeons = Documents.Index("dungeon");
+		IReadOnlyDictionary<int, string> maps = Documents.Index("map");
+		Dictionary<int, DiregieNodeRoom> built = new Dictionary<int, DiregieNodeRoom>();
+		foreach (KeyValuePair<int, int> pair in nodeDungeon)
+		{
+			try
+			{
+				DiregieNodeRoom? room = BuildDiregieNodeRoom(pair.Key, pair.Value, dungeons, maps, includeMonsters: true);
+				if (room != null)
+				{
+					built[pair.Key] = room;
+				}
+			}
+			catch (Exception ex) when (ex is InvalidDataException or ArgumentException or InvalidOperationException or OverflowException)
+			{
+			}
+		}
+		return built;
+	}
+
+	private DiregieNodeRoom? BuildDiregieNodeRoom(int location, int dungeon, IReadOnlyDictionary<int, string> dungeons, IReadOnlyDictionary<int, string> maps, bool includeMonsters)
+	{
+		if (!dungeons.TryGetValue(dungeon, out string? value))
+		{
+			return null;
+		}
+		PvfToken[] tokens = Read(Documents.Resolve("dungeon", value));
+		int mazeAt = Array.FindIndex(tokens, t => t.Kind == 3 && t.Label == "maze info");
+		if (mazeAt < 0)
+		{
+			return null;
+		}
+		PvfToken[] maze = tokens[mazeAt..];
+		int basis = PvfSpecialFields.OptionalInteger(maze, "basis level") ?? PvfSpecialFields.OptionalInteger(tokens[..mazeAt], "basis level") ?? 1;
+		IReadOnlyList<PvfToken> field = PvfSpecialFields.Field(maze, "map specification");
+		int[] startMap = PvfSpecialFields.Integers(maze, "start map");
+		int[] bossMap = PvfSpecialFields.Integers(maze, "boss map");
+		if (field.Count == 0 || field.Count % 4 != 0 || startMap.Length < 2 || bossMap.Length < 2)
+		{
+			return null;
+		}
+		byte startX = checked((byte)startMap[0]);
+		byte startY = checked((byte)startMap[1]);
+		byte bossX = checked((byte)bossMap[0]);
+		byte bossY = checked((byte)bossMap[1]);
+		Dictionary<(byte X, byte Y), DiregieSubRoom> subRooms = new Dictionary<(byte X, byte Y), DiregieSubRoom>();
+		uint mapId = 0u;
+		byte[][] records = Array.Empty<byte[]>();
+		ushort[] nonBlocking = Array.Empty<ushort>();
+		for (int i = 0; i < field.Count; i += 4)
+		{
+			int rx = field[i + 1].Bits;
+			int ry = field[i + 2].Bits;
+			uint rMapId = (uint)field[i + 3].Bits;
+			if (rx < 0 || rx > byte.MaxValue || ry < 0 || ry > byte.MaxValue || rMapId == 0)
+			{
+				continue;
+			}
+			byte bx = (byte)rx;
+			byte by = (byte)ry;
+			byte[][] rRecords = Array.Empty<byte[]>();
+			ushort[] rNonBlocking = Array.Empty<ushort>();
+			if (includeMonsters && maps.TryGetValue((int)rMapId, out string? mapPath))
+			{
+				string resolvedMap = Documents.Resolve("map", mapPath);
+				if (Source.Contains(resolvedMap))
+				{
+					PvfToken[] mapTokens = Read(resolvedMap);
+					PvfAdventureBuilder.Actors actors = PvfAdventureBuilder.ActorsOf(mapTokens, basis, 10000, story: false);
+					rRecords = actors.Records;
+					rNonBlocking = actors.NonBlocking;
+				}
+			}
+			subRooms[(bx, by)] = new DiregieSubRoom(bx, by, rMapId, rRecords, rNonBlocking);
+			if (bx == startX && by == startY)
+			{
+				mapId = rMapId;
+				records = rRecords;
+				nonBlocking = rNonBlocking;
+			}
+		}
+		if (mapId == 0)
+		{
+			return null;
+		}
+		return new DiregieNodeRoom(location, dungeon, mapId, 0, bossX, bossY, records)
+		{
+			NonBlockingEntities = nonBlocking,
+			StartX = startX,
+			StartY = startY,
+			SubRooms = subRooms
+		};
 	}
 
 	private uint RegisteredGroundDrop(int id, string origin, SortedSet<string> gaps)
@@ -2761,6 +3192,127 @@ public sealed class PvfGameContent : IDisposable
 		}
 	}
 
+	public PvfConquest115DropPool GetAzureMainDrops()
+	{
+		lock (specialContentGate)
+		{
+			return azureMainDrops ?? (azureMainDrops = new PvfConquest115DropPool(
+				Source.Read(PvfAzureMainCatalog.DungeonPath),
+				Source.Read(PvfAzureMainCatalog.Path),
+				Source.Read("etc/dungeondroptablebygroup.etc"),
+				id => Items.FindEquipment(checked((int)id)),
+				id => Items.FindStackable(checked((int)id))));
+		}
+	}
+
+	public PvfApostateCastleCatalog GetApostateCastle()
+	{
+		lock (specialContentGate)
+		{
+			return apostateCastle ?? (apostateCastle = new PvfApostateCastleCatalog(
+				Source.Read,
+				Source.ReadCompiledTable,
+				Documents.Index("dungeon"),
+				id => Items.FindEquipment(checked((int)id)),
+				id => Items.FindStackable(checked((int)id))));
+		}
+	}
+
+	public PvfFinalTrialCatalog GetFinalTrial()
+	{
+		lock (specialContentGate)
+		{
+			return finalTrial ?? (finalTrial = new PvfFinalTrialCatalog(
+				Source.Read,
+				Source.ReadCompiledTable,
+				Documents.Index("dungeon"),
+				id => Items.FindEquipment(checked((int)id)),
+				id => Items.FindStackable(checked((int)id))));
+		}
+	}
+
+	public PvfZodiacLibraryCatalog GetZodiacLibrary()
+	{
+		lock (specialContentGate)
+		{
+			return zodiacLibrary ?? (zodiacLibrary = new PvfZodiacLibraryCatalog(
+				Source.Read,
+				Source.ReadCompiledTable,
+				Documents.Index("dungeon"),
+				id => Items.FindEquipment(checked((int)id)),
+				id => Items.FindStackable(checked((int)id))));
+		}
+	}
+
+	public PvfMoonLakeCatalog GetMoonLake()
+	{
+		lock (specialContentGate)
+		{
+			return moonLake ?? (moonLake = new PvfMoonLakeCatalog(
+				Source.Read,
+				Documents.Index("dungeon"),
+				id => Items.FindEquipment(checked((int)id)),
+				id => Items.FindStackable(checked((int)id))));
+		}
+	}
+
+	public PvfTempleOfDeathCatalog GetTempleOfDeath()
+	{
+		lock (specialContentGate)
+		{
+			return templeOfDeath ?? (templeOfDeath = new PvfTempleOfDeathCatalog(
+				Source.Read,
+				Documents.Index("dungeon"),
+				id => Items.FindEquipment(checked((int)id)),
+				id => Items.FindStackable(checked((int)id))));
+		}
+	}
+
+	public PvfNightmareCatalog GetNightmare()
+	{
+		lock (specialContentGate)
+		{
+			return nightmare ?? (nightmare = new PvfNightmareCatalog(
+				Source.Read,
+				Source.ReadCompiledTable,
+				Documents.Index("dungeon"),
+				id => Items.FindEquipment(checked((int)id)),
+				id => Items.FindStackable(checked((int)id))));
+		}
+	}
+
+	public PvfEmberResistanceCatalog GetEmberResistance()
+	{
+		lock (specialContentGate)
+		{
+			return emberResistance ?? (emberResistance = new PvfEmberResistanceCatalog(
+				Source.Read,
+				Source.ReadCompiledTable,
+				Documents.Index("dungeon")));
+		}
+	}
+
+	public PvfWorldBossCatalog GetWorldBoss()
+	{
+		lock (specialContentGate)
+		{
+			return worldBoss ?? (worldBoss = new PvfWorldBossCatalog(
+				Source.Read,
+				Source.ReadCompiledTable,
+				Documents.Index("dungeon")));
+		}
+	}
+
+	public PvfDreamTowerCatalog GetDreamTower()
+	{
+		lock (specialContentGate)
+		{
+			return dreamTower ?? (dreamTower = new PvfDreamTowerCatalog(
+				Source.Read,
+				Documents.Index("dungeon")));
+		}
+	}
+
 	public PvfAsrahanLibraryRewards GetAsrahanScriptoriumRewards()
 	{
 		lock (specialContentGate)
@@ -3141,7 +3693,7 @@ public sealed class PvfGameContent : IDisposable
 	{
 		lock (specialContentGate)
 		{
-			return rewardPools ?? (rewardPools = new PvfContentRewardPools((uint id) => Items.FindStackable(checked((int)id)), Source.Read));
+			return rewardPools ?? (rewardPools = new PvfContentRewardPools((uint id) => Items.FindStackable(checked((int)id)), Source.Read) { WeaponBias = Cn110WeaponBias.ForContent(this) });
 		}
 	}
 
@@ -3165,7 +3717,69 @@ public sealed class PvfGameContent : IDisposable
 	{
 		lock (specialContentGate)
 		{
-			return modernRaids ?? (modernRaids = new PvfModernRaidCatalog((string path) => Source.Read(path).ToArray(), GetPvfRaidDirectory().Entries.Values, () => new PvfBakalNavigation((string path) => Source.Read(path), (string kind, int id) => Documents.Resolve(kind, Documents.Index(kind)[id])), (PvfModernRaidCatalog.Entry entry) => new PvfBakalEncounters(entry, (string path) => Source.Read(path), (string kind, int id) => Documents.Resolve(kind, Documents.Index(kind)[id])), GetPvfRaidRewards().Fingerprint + GetPvfRaidAuctionRules().Fingerprint, GetDungeonPotions(), Source.ReadCompiledTable, () => Source.Paths("contents/2025/inaeduskwar/", ".act")));
+			if (modernRaids == null)
+			{
+				PvfModernRaidCatalog catalog = new PvfModernRaidCatalog((string path) => Source.Read(path).ToArray(), GetPvfRaidDirectory().Entries.Values, () => new PvfBakalNavigation((string path) => Source.Read(path), (string kind, int id) => Documents.Resolve(kind, Documents.Index(kind)[id])), (PvfModernRaidCatalog.Entry entry) => new PvfBakalEncounters(entry, (string path) => Source.Read(path), (string kind, int id) => Documents.Resolve(kind, Documents.Index(kind)[id])), GetPvfRaidRewards().Fingerprint + GetPvfRaidAuctionRules().Fingerprint, GetDungeonPotions(), Source.ReadCompiledTable, () => Source.Paths("contents/2025/inaeduskwar/", ".act"), weeklyAvailable: Source.Contains);
+				RegisterCompiledRaids(catalog);
+				modernRaids = catalog;
+			}
+			return modernRaids;
+		}
+	}
+
+	private void RegisterCompiledRaids(PvfModernRaidCatalog catalog)
+	{
+		RegisterCompiledRaid(catalog, 14, PvfRaidDirectoryCatalog.Family.Delezie, PvfCompiledRaid.DelezieNormalPath, PvfCompiledRaid.DelezieHardPath, 6);
+		RegisterCompiledRaid(catalog, 15, PvfRaidDirectoryCatalog.Family.Michaela, PvfCompiledRaid.MichaelaNormalPath, PvfCompiledRaid.MichaelaHardPath, 6);
+	}
+
+	private void RegisterCompiledRaid(PvfModernRaidCatalog catalog, int raidId, PvfRaidDirectoryCatalog.Family family, string normalPath, string? hardPath, int? resetDay)
+	{
+		if (!Source.Contains(normalPath))
+		{
+			return;
+		}
+		try
+		{
+			PvfModernRaidCatalog.Entry entry = PvfCompiledRaid.Parse(Source.ReadCompiledTable(normalPath), raidId, family, resetDay);
+			if (hardPath != null && Source.Contains(hardPath))
+			{
+				PvfModernRaidCatalog.Entry hard = PvfCompiledRaid.Parse(Source.ReadCompiledTable(hardPath), raidId, family, resetDay);
+				entry = entry with
+				{
+					HardPhases = hard.Phases,
+					HardRaidPartyMax = hard.RaidPartyMax,
+					HardWeeklyClearCount = hard.WeeklyClearCount,
+					HardPhaseTimeOver = hard.PhaseTimeOver
+				};
+			}
+			string? singlePath = raidId switch
+			{
+				14 => PvfCompiledRaid.DelezieSinglePath,
+				15 => PvfCompiledRaid.MichaelaSinglePath,
+				_ => null,
+			};
+			if (singlePath != null && Source.Contains(singlePath))
+			{
+				try
+				{
+					PvfModernRaidCatalog.Entry single = PvfCompiledRaid.Parse(Source.ReadCompiledTable(singlePath), raidId, family, resetDay);
+					Dictionary<string, PvfModernRaidCatalog.Phase[]> modes = new Dictionary<string, PvfModernRaidCatalog.Phase[]>(entry.ModePhases, StringComparer.Ordinal)
+					{
+						["single"] = single.Phases
+					};
+					entry = entry with { ModePhases = modes };
+				}
+				catch (Exception ex) when (ex is InvalidDataException or ArgumentException or PvfFormatException)
+				{
+					Console.Error.WriteLine($"[RAID-CTP] 攻坚 {raidId} 单人编译表解析失败：{ex.Message}");
+				}
+			}
+			catalog.Register(entry);
+		}
+		catch (Exception ex) when (ex is InvalidDataException or ArgumentException or PvfFormatException)
+		{
+			Console.Error.WriteLine($"[RAID-CTP] 攻坚 {raidId} 编译表解析失败：{ex.Message}");
 		}
 	}
 
@@ -3191,6 +3805,34 @@ public sealed class PvfGameContent : IDisposable
 		lock (specialContentGate)
 		{
 			return specialChannelRooms ?? (specialChannelRooms = new PvfSpecialChannelRooms(Source.Read("etc/clientchannelinfo.etc"), pvfSpecialChannels, TownGate));
+		}
+	}
+
+	public IReadOnlySet<(uint Town, uint Area)> GetPrivateTownAreas()
+	{
+		PvfSpecialChannelRooms specialRooms = GetPvfSpecialChannelRooms();
+		lock (specialContentGate)
+		{
+			if (privateTownAreas != null)
+			{
+				return privateTownAreas;
+			}
+			HashSet<(uint Town, uint Area)> set = new HashSet<(uint, uint)> { (38u, 1u) };
+			foreach (PvfSpecialChannelRooms.Room room in specialRooms.Rooms.Values)
+			{
+				if (room.Town > 0 && room.Area >= 0)
+				{
+					set.Add(((uint)room.Town, (uint)room.Area));
+				}
+			}
+			foreach (var (town, area, block) in TownAreas())
+			{
+				if (town > 0 && area >= 0 && block.Any((PvfToken t) => (t.Kind == 3 || t.Kind == 6) && (t.Text == "[gate]" || t.Text == "[couple room]")))
+				{
+					set.Add(((uint)town, (uint)area));
+				}
+			}
+			return privateTownAreas = set;
 		}
 	}
 

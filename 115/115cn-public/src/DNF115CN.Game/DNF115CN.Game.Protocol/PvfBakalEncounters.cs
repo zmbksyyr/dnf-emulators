@@ -15,7 +15,7 @@ public sealed class PvfBakalEncounters
 
 	public sealed record PalaceSettings(int Dungeon, int Location, int IntroMap, int HumanMap, int DragonMap, int HumanX, int HumanY, int DragonX, int DragonY, int SpawnX, int SpawnY, int Width, int Height, int PhaseHpPercent, int FinaleDungeon, int FinaleX, int FinaleY)
 	{
-		public int[] FinaleMaps { get; init; } = Array.Empty<int>();
+		public int[] FinaleMaps { get; set; } = Array.Empty<int>();
 	}
 
 	public IReadOnlyDictionary<int, Encounter> Encounters { get; }

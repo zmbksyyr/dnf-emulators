@@ -7,7 +7,7 @@ using DNF115CN.Protocol.Game;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class Cn115GmWeiyang
+public sealed partial class Cn115GmWeiyang
 {
 	private readonly PvfWeiyangCatalog catalog;
 
@@ -244,6 +244,9 @@ public sealed class Cn115GmWeiyang
 		}
 	}
 
+	public bool HasCompassRoute(uint item) =>
+		item <= int.MaxValue && catalog.Routes.ContainsKey((int)item);
+
 	private string Ticket(int item)
 	{
 		PvfWeiyangCatalog.Dungeon dungeon = catalog.Dungeons[catalog.Routes[item].Route.Dungeon];
@@ -300,7 +303,7 @@ public sealed class Cn115GmWeiyang
 						array = (request.CompassOptions ?? Array.Empty<int>()).Select((int id) => (byte)id).ToArray();
 						array2 = (request.AdditionalOptions ?? Array.Empty<int>()).Select((int id) => (byte)id).ToArray();
 					}
-					if (array.Length != value.Item1.OptionCount || array.Length + array2.Length > 8 || array2.Distinct().Count() != array2.Length || array2.Any((byte id) => !Additional((int)request.Item).Contains(id)))
+					if (!AcceptCompassCounts((int)request.Item, value.Item1.OptionCount, array.Length, array2))
 					{
 						throw new ArgumentException("司南属性数量或追加属性不符合当前票型。");
 					}
@@ -320,6 +323,10 @@ public sealed class Cn115GmWeiyang
 					array.CopyTo(state, 128);
 					array2.CopyTo(state, 128 + array.Length);
 					tail.CopyTo(state, 136);
+					var route = catalog.Dungeons[value.Item2.Dungeon];
+					var population = PvfWeiyangPopulation.Read(catalog.Scripts.GetProperty(route.Path).GetProperty("tokens"));
+					state[136] = checked((byte)population.FollowerCountFor(state.AsSpan(128, 8), compass));
+					state[137] = checked((byte)population.CommonCount);
 					goto IL_03ae;
 				}
 			}

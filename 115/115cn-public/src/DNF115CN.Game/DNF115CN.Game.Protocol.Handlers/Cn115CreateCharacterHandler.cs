@@ -8,16 +8,25 @@ using DNF115CN.Game.Diagnostics;
 using DNF115CN.Game.Sessions;
 using DNF115CN.Persistence;
 using DNF115CN.Protocol.Game;
+using Microsoft.Data.Sqlite;
 
 namespace DNF115CN.Game.Protocol.Handlers;
 
 public sealed class Cn115CreateCharacterHandler(ICharacterStore store, Cn115BootstrapOptions options, Cn115BootstrapFlow bootstrap, IProtocolLog log, PvfSkillCatalog? skills = null) : IGameMessageHandler
 {
+	private const ushort SlotsFullStatus = 4;
+
+	private const ushort GenericCreationFailureStatus = 18;
+
+	private const ushort DuplicateNameStatus = 24;
+
+	private const ushort LegacySecurityDelayStatus = 105;
+
 	public byte Category => 1;
 
 	public ushort OpCode => 5;
 
-	public Cn115Odyssey? Odyssey { get; init; }
+	public Cn115Odyssey? Odyssey { get; set; }
 
 	private bool Supported(byte job, byte growth)
 	{
@@ -57,52 +66,93 @@ public sealed class Cn115CreateCharacterHandler(ICharacterStore store, Cn115Boot
 		CharacterCreateResult characterCreateResult = null;
 		try
 		{
-			CharacterNameCn115.CreateRequest createRequest = CharacterNameCn115.ParseCreate(Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, frame.Span.Slice(13), encrypt: false));
+			byte[] array = Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, frame.Span.Slice(13), encrypt: false);
+			CharacterNameCn115.CreateRequest createRequest = CharacterNameCn115.ParseCreate(array);
 			if (Supported(createRequest.Job, createRequest.Growth))
 			{
-				byte[] checkedCharacterName = connection.CheckedCharacterName;
-				if (checkedCharacterName != null && ((ReadOnlySpan<byte>)checkedCharacterName.AsSpan()).SequenceEqual((ReadOnlySpan<byte>)createRequest.Name))
+				ushort sequence = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
+				string key = Cn110CharacterLifecycleReplayR143.Resolve(valueOrDefault, 0L, "character-create", sequence, array);
+				Cn110CharacterLifecycleReplayR143.CreateReplay createReplay = Cn110CharacterLifecycleReplayR143.ReplayCreate(valueOrDefault, key, array);
+				if (createReplay != null)
 				{
-					if (createRequest.Odyssey && (Odyssey == null || !Odyssey.CanCreate(valueOrDefault) || !Odyssey.CanUseChannel(connection)))
+					characterCreateResult = new CharacterCreateResult(createReplay.Outcome, createReplay.Character);
+				}
+				else
+				{
+					byte[] checkedCharacterName = connection.CheckedCharacterName;
+					if (checkedCharacterName == null || !((ReadOnlySpan<byte>)checkedCharacterName.AsSpan()).SequenceEqual((ReadOnlySpan<byte>)createRequest.Name))
 					{
-						throw new InvalidDataException("Odyssey content, channel or adventurer level is unavailable");
+						throw new InvalidDataException("Character name was not checked in this roster generation");
 					}
-					if (store is SqliteCharacterStore sqliteCharacterStore)
+					if (createRequest.Odyssey && (Odyssey == null || !Odyssey.CanCreate(valueOrDefault) || (Odyssey.ChannelType != null && !Odyssey.CanUseChannel(connection))))
 					{
-						characterCreateResult = sqliteCharacterStore.Create(valueOrDefault, Cn115NameCheckHandler.DecodeName(createRequest.Name), createRequest.Name, createRequest.Job, createRequest.Growth, bootstrap.Capacity, createRequest.Options, createRequest.Odyssey, Odyssey?.Catalog.MaximumCharacters ?? 0, Odyssey?.Catalog.MonthlyCharacters ?? 0);
+						throw new InvalidDataException("Odyssey content, channel, or adventurer level is unavailable");
 					}
-					else
+					using (Cn110CharacterLifecycleReplayR143.BeginCreate(valueOrDefault, key, array))
 					{
-						characterCreateResult = (createRequest.Odyssey ? null : store.Create(valueOrDefault, Cn115NameCheckHandler.DecodeName(createRequest.Name), createRequest.Name, createRequest.Job, createRequest.Growth, bootstrap.Capacity));
+						if (store is SqliteCharacterStore sqliteCharacterStore)
+						{
+							characterCreateResult = sqliteCharacterStore.Create(valueOrDefault, Cn115NameCheckHandler.DecodeName(createRequest.Name), createRequest.Name, createRequest.Job, createRequest.Growth, bootstrap.CapacityFor(valueOrDefault), createRequest.Options, createRequest.Odyssey, Odyssey?.Catalog.MaximumCharacters ?? 0, Odyssey?.Catalog.MonthlyCharacters ?? 0, Odyssey?.CreationLimitsWaived ?? false);
+						}
+						else
+						{
+							characterCreateResult = (createRequest.Odyssey ? null : store.Create(valueOrDefault, Cn115NameCheckHandler.DecodeName(createRequest.Name), createRequest.Name, createRequest.Job, createRequest.Growth, bootstrap.CapacityFor(valueOrDefault)));
+						}
+					}
+					if (store is SqliteCharacterStore && (object)characterCreateResult != null && (object)characterCreateResult.Character == null)
+					{
+						Cn110CharacterLifecycleReplayR143.RecordCreateFailure(valueOrDefault, key, array, characterCreateResult.Outcome);
 					}
 				}
 			}
 		}
-		catch (Exception ex) when ((ex is ArgumentException || ex is InvalidDataException) ? true : false)
+		catch (Exception ex) when (((ex is ArgumentException || ex is InvalidDataException || ex is InvalidOperationException || ex is SqliteException) ? 1 : 0) != 0)
 		{
 			log.Write(ProtocolLogLevel.Warn, "CREATE", "Unsupported or malformed creation request: " + ex.Message, connection.ConnectionId);
 		}
-		if ((object)characterCreateResult?.Character == null)
-		{
-			log.Write(ProtocolLogLevel.Warn, "CREATE", "Creation refused; client will see the configured failure status", connection.ConnectionId);
-		}
 		CharacterRecord character = characterCreateResult?.Character;
-		byte[] array = new byte[((object)character == null) ? 3 : (7 + character.NameBytes.Length)];
-		array[0] = (((object)character != null) ? ((byte)1) : ((byte)0));
-		BinaryPrimitives.WriteUInt16LittleEndian(array.AsSpan(1), ((object)character == null) ? options.CreationFailureStatus : checked((ushort)character.Slot));
+		ushort num = ResolveFailureStatus(characterCreateResult);
+		if ((object)character == null)
+		{
+			log.Write(ProtocolLogLevel.Warn, "CREATE", $"Creation refused (outcome={characterCreateResult?.Outcome.ToString() ?? "Rejected"}, status={num})", connection.ConnectionId);
+		}
+		byte[] array2 = new byte[((object)character == null) ? 3 : (7 + character.NameBytes.Length)];
+		array2[0] = (((object)character != null) ? ((byte)1) : ((byte)0));
+		BinaryPrimitives.WriteUInt16LittleEndian(array2.AsSpan(1), ((object)character == null) ? num : checked((ushort)character.Slot));
 		if ((object)character != null)
 		{
-			BinaryPrimitives.WriteUInt32LittleEndian(array.AsSpan(3), (uint)character.NameBytes.Length);
-			character.NameBytes.CopyTo(array, 7);
+			BinaryPrimitives.WriteUInt32LittleEndian(array2.AsSpan(3), (uint)character.NameBytes.Length);
+			character.NameBytes.CopyTo(array2, 7);
 		}
-		byte[] array2 = new byte[(array.Length + 7) / 8 * 8];
-		array.CopyTo(array2, 0);
-		await connection.Sink.SendAsync(GamePacketCn115.Seal(1, 5, Cn115PacketCipher.Transform(cn115KeyMaterial, 5, array2, encrypt: true)), "CN115 character creation result", ct).ConfigureAwait(continueOnCapturedContext: false);
+		byte[] array3 = new byte[(array2.Length + 7) / 8 * 8];
+		array2.CopyTo(array3, 0);
+		await connection.Sink.SendAsync(GamePacketCn115.Seal(1, 5, Cn115PacketCipher.Transform(cn115KeyMaterial, 5, array3, encrypt: true)), "CN115 character creation result", ct).ConfigureAwait(continueOnCapturedContext: false);
 		if ((object)character != null)
 		{
 			connection.CheckedCharacterName = null;
 			await bootstrap.SendRosterAsync(connection, ct).ConfigureAwait(continueOnCapturedContext: false);
 			log.Write(ProtocolLogLevel.Info, "CREATE", $"Created local character id={character.Id} slot={character.Slot} job={character.Job} growth={character.Growth}", connection.ConnectionId);
 		}
+	}
+
+	private ushort ResolveFailureStatus(CharacterCreateResult? result)
+	{
+		if (result != null)
+		{
+			if (result.Outcome == CharacterCreateOutcome.NameTaken)
+			{
+				return 24;
+			}
+			if (result.Outcome == CharacterCreateOutcome.SlotsFull)
+			{
+				return 4;
+			}
+		}
+		ushort creationFailureStatus = options.CreationFailureStatus;
+		if (creationFailureStatus != 0 && creationFailureStatus != 105)
+		{
+			return creationFailureStatus;
+		}
+		return 18;
 	}
 }

@@ -8,6 +8,14 @@ using DNF115CN.Pvf;
 
 namespace DNF115CN.Game.Protocol;
 
+public enum MichaelaMode
+{
+	Normal = 0,
+	Hard = 1,
+	Single = 2,
+	Match = 3,
+}
+
 public sealed class PvfMichaelaCatalog
 {
 	public sealed record Rule(PvfCompiledRecord Trigger, PvfCompiledRecord Behavior, PvfCompiledRecord[] Conditions, PvfCompiledRecord[] Actions);
@@ -19,6 +27,40 @@ public sealed class PvfMichaelaCatalog
 	public const string NormalPath = "contents/2026/fallensaintmichaela/etc/michaelaraid.normal.ctp";
 
 	public const string ObjectsPath = "contents/2026/fallensaintmichaela/etc/michaelaraid.normal.object.ctp";
+
+	public const string HardPath = "contents/2026/fallensaintmichaela/etc/michaelaraid.hard.ctp";
+
+	public const string HardObjectsPath = "contents/2026/fallensaintmichaela/etc/michaelaraid.hard.object.ctp";
+
+	public const string MatchPath = "contents/2026/fallensaintmichaela/etc/michaelaraid.match.ctp";
+
+	public const string MatchObjectsPath = "contents/2026/fallensaintmichaela/etc/michaelaraid.match.object.ctp";
+
+	public const string SinglePath = "contents/2026/fallensaintmichaela/etc/michaelaraid.single.ctp";
+
+	public const string SingleObjectsPath = "contents/2026/fallensaintmichaela/etc/michaelaraid.single.object.ctp";
+
+	public static MichaelaMode ResolveMode(ReadOnlySpan<byte> options)
+	{
+		if (options.Length < 6)
+			return MichaelaMode.Normal;
+		// Verified against Transparent 1.1.0 sub_140f2efa0: NativeOptions[4] selects 0=Normal, 1=Hard, 2=Single, 3=Match.
+		return options[4] switch
+		{
+			1 => MichaelaMode.Hard,
+			2 => MichaelaMode.Single,
+			3 => MichaelaMode.Match,
+			_ => options[1] == 1 ? MichaelaMode.Hard : (Cn110SoloRaidRecruitmentR1726.IsDedicatedSoloOptions(options) ? MichaelaMode.Single : MichaelaMode.Normal),
+		};
+	}
+
+	public static string RewardDifficulty(MichaelaMode mode) => mode switch
+	{
+		MichaelaMode.Single => "single",
+		MichaelaMode.Match => "match",
+		MichaelaMode.Hard => "hard",
+		_ => "normal",
+	};
 
 	public const string SymbolsPath = "contents/2026/fallensaintmichaela/etc/michaelaraid.symbol.ctp";
 
@@ -296,7 +338,34 @@ public sealed class PvfMichaelaCatalog
 		return true;
 	}
 
-	private static PvfCompiledTable Owned(Func<string, PvfCompiledTable> read, string path)
+	public static Cn115RaidDirectory.Limits Recruitment(Func<string, PvfCompiledTable> read, byte[] options)
+    {
+        if (options.Length != 6 || options[0] > 1 || options[1] > 1 || (options[0] == 1 && options[4] is not (2 or 3)))
+            throw Bad("unsupported recruitment mode");
+        // The normal CTP is the common header. Its mode selector explicitly puts
+        // normal and hard on channel 121. The hard CTP contains only a phase override.
+        var table = Owned(read, NormalPath);
+        if (options[1] == 1)
+        {
+            var selector = Child(table, -1, "[RAID LIST WINDOW DIFFICULTY INFO]");
+            bool listed = Children(table, selector.Index, "[INFO]").Any(row =>
+                Scalar(table, row.Index, "[CHANNEL TYPE]") == 121 &&
+                Child(table, row.Index, "[DIFFICULTY]").Cells.Any(cell => Text(cell) == "hard"));
+            if (!listed) throw Bad("hard recruitment absent from shared mode selector");
+            PvfCompiledTable hard;
+            try { hard = Owned(read, HardPath); }
+            catch (FileNotFoundException) { throw Bad("missing hard phase"); }
+            if (Children(hard, -1) is not [{ Name: "[PHASE]" }])
+                throw Bad("unverified hard recruitment overrides");
+        }
+        int members = Positive(Scalar(table, -1, "[RAID MEMBER MAX]"));
+        int parties = Positive(Scalar(table, -1, "[RAID PARTY MAX]"));
+        if (members > 64 || parties > 16 || members > 4 * parties)
+            throw Bad("invalid recruitment capacity");
+        return new(members, parties);
+    }
+
+    private static PvfCompiledTable Owned(Func<string, PvfCompiledTable> read, string path)
 	{
 		PvfCompiledTable table = read(path);
 		if (table.Path != path || table.Sha256.Length != 64 || table.Sha256.Any((char c) => !Uri.IsHexDigit(c)) || table.Bytes < 36 || table.Header.Length != 9 || table.Header[0] != 1 || table.Header[1] != table.Records.Length || table.Records.Where((PvfCompiledRecord r, int i) => r.Index != i || r.Parent < -1 || r.Parent >= i).Any())

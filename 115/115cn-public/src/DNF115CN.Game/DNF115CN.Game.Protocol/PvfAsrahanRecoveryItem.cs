@@ -39,11 +39,12 @@ public static class PvfAsrahanRecoveryItem
 		}
 		else
 		{
-			if (array.Length != 6 || array[1].GetInt32() != dungeon || array[2].GetInt32() <= 0 || !array.Skip(3).All((JsonElement v) => v.GetInt32() == -1))
+			int amount = array.Length == 6 ? array[2].GetInt32() : 0;
+			if (array.Length != 6 || array[1].GetInt32() != dungeon || (amount <= 0 && amount != -1) || !array.Skip(3).All((JsonElement v) => v.GetInt32() == -1))
 			{
 				goto IL_016b;
 			}
-			rule2 = new Rule(331u, "entry", "refund", array[2].GetInt32(), rule);
+			rule2 = new Rule(331u, "entry", "refund", amount, rule);
 		}
 		Rule result = rule2;
 		JsonElement[] array2 = Values("[action usable place]");

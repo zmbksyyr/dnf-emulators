@@ -19,7 +19,9 @@ public sealed class Cn115StackableUseHandler(ICharacterStore characters, SqliteI
 
 	private readonly TimeProvider clock = time ?? TimeProvider.System;
 
-	public PvfDevilContractCatalog? DevilContracts { get; init; }
+	public PvfDevilContractCatalog? DevilContracts { get; set; }
+    public Cn115Storage? Storage { get; set; }
+    public Cn110ConsumableSceneRules? SceneRules { get; set; }
 
 	public byte Category => 1;
 
@@ -53,27 +55,34 @@ public sealed class Cn115StackableUseHandler(ICharacterStore characters, SqliteI
 		{
 			return;
 		}
-		byte[] array = new byte[16];
+		var consumableIdentity = connection.Session.ReadIdentity();
+        if (!connection.Session.Owns(consumableIdentity) || consumableIdentity.Account != valueOrDefault || consumableIdentity.Character != valueOrDefault2) return;
+        byte[] array = new byte[16];
 		Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, frame.Span.Slice(13), encrypt: false).CopyTo(array, 0);
 		StackableUseCn115.Request request;
 		try
 		{
-			request = StackableUseCn115.Parse(array);
+			request = Cn110VaultConsumables.Parse(array);
 		}
 		catch (InvalidDataException)
 		{
 			log.Write(ProtocolLogLevel.Warn, "SHOP", "Unverified C44 request; nothing consumed", connection.ConnectionId);
 			return;
 		}
-		string key = $"use:{instance}:{connection.ConnectionId}:{BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11))}";
+		string key = Cn110ConsumableWireReplayR134.Key(valueOrDefault,valueOrDefault2,"stackable-use",BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11)),array);
 		byte[] array2;
+        bool refreshPotionTimer = false;
+        bool refreshOwlStorage = false;
 		try
 		{
-			InventoryUseResult inventoryUseResult = store.FindUse(valueOrDefault, valueOrDefault2, key, array);
+			if (inventory.AccountItems != null && await inventory.AccountItems.TryUseCharacterScaleAsync(connection, character, request, array, key, ct)) return;
+            InventoryUseResult inventoryUseResult = store.FindUse(valueOrDefault, valueOrDefault2, key, array);
 			PvfContentRecord script;
 			if ((object)inventoryUseResult != null)
 			{
 				array2 = inventoryUseResult.Response;
+                refreshOwlStorage = request.Space == 0 && Cn110TownConsumables.IsOwl(delivery.Stackable(request.Item));
+                refreshPotionTimer = request.Space == 0 && delivery.Stackable(request.Item) is {} replayItem && Cn110UpgradePotions.Matches(replayItem);
 			}
 			else
 			{
@@ -82,9 +91,21 @@ public sealed class Cn115StackableUseHandler(ICharacterStore characters, SqliteI
 				{
 					throw new InvalidDataException("Cannot use recovery items while dead");
 				}
-				InventoryItemRecord inventoryItemRecord = inventory.Items(character).SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(request.Space, request.Slot) && i.Item == request.Item) ?? throw new InvalidDataException("Consumable source mismatch");
+				InventoryItemRecord inventoryItemRecord = Cn110VaultConsumables.Source(Storage, inventory, character, request);
 				script = delivery.Stackable(inventoryItemRecord.Item) ?? throw new InvalidDataException("Consumable configuration missing");
-				if (request.Space == 7)
+				if (request.Space == 0 && Cn115Inventory.IsExperiencePotion(request.Item))
+                {
+                    if (connection.QuestDungeonMenu || connection.QuestAdventure != null || connection.SceneEntrySent && !connection.TutorialReturnSent)
+                        throw new InvalidDataException("Experience potion requires a town");
+                    array2 = inventory.UseExperiencePotion(character, inventoryItemRecord, script, request, key, array, clock.GetUtcNow()).Response;
+                }
+                else if (request.Space == 0 && Cn110UpgradePotions.Matches(script))
+                {
+                    bool town = !connection.QuestDungeonMenu && connection.QuestAdventure == null && (!connection.SceneEntrySent || connection.TutorialReturnSent);
+                    array2 = Cn110UpgradePotions.Use(store, inventory, character, request, key, array, inventoryItemRecord, script, town, clock.GetUtcNow()).Response;
+                    refreshPotionTimer = true;
+                }
+                else if (request.Space == 7)
 				{
 					array2 = (inventory.Creatures ?? throw new InvalidDataException("Creature food service unavailable")).Feed(character, store, script, inventoryItemRecord, request, key, array, clock.GetUtcNow()).Response;
 				}
@@ -92,6 +113,23 @@ public sealed class Cn115StackableUseHandler(ICharacterStore characters, SqliteI
 				{
 					PvfConsumableRules.Rule rule = PvfConsumableRules.Read(script, inventory.ItemsNeverExpire);
 					bool statPotion = PvfClientStatPotion.Validate(script);
+                    bool townSpeed = rule.Type == "[town status potion]" && statPotion;
+                    bool owl = Cn110TownConsumables.IsOwl(script);
+                    if (townSpeed || owl)
+                    {
+                        if (request.Space != 0 || connection.QuestDungeonMenu || connection.QuestAdventure != null ||
+                            connection.SceneEntrySent && !connection.TutorialReturnSent || owl && Storage == null)
+                            throw new InvalidDataException("Town item requires a carried slot in town");
+                        if (owl && (rule.Type != "[unlimited waste]" || rule.CooldownGroup != 70 || rule.CooldownMilliseconds != 3000))
+                            throw new InvalidDataException("Unrecognized storage owl definition");
+                    }
+                    bool elementalPotion = Cn110CombatPotions.Elemental(script, rule);
+                    if (elementalPotion && Cn115Storage.IsStorage(request.Space))
+                        throw new InvalidDataException("Elemental potions require the carried inventory");
+                    bool selfStatus = Cn110CombatPotions.SelfStatus(script, rule);
+                    bool fateCoin = Cn110CombatPotions.FateCoin(script, rule);
+                    if (selfStatus && Cn115Storage.IsStorage(request.Space))
+                        throw new InvalidDataException("Self-status items require the carried inventory");
 					PvfClientDisguise.Rule disguise = PvfClientDisguise.Read(script);
 					if ((object)disguise != null && inventory.Disguises == null)
 					{
@@ -100,6 +138,8 @@ public sealed class Cn115StackableUseHandler(ICharacterStore characters, SqliteI
 					PvfDevilContractCatalog? devilContracts = DevilContracts;
 					bool helper = devilContracts != null && devilContracts.QuestHelpers.Contains(inventoryItemRecord.Item) && PvfClientQuestHelper.Validate(script);
 					PvfClientUnlimitedBuff.Rule unlimited = PvfClientUnlimitedBuff.Read(rule, script);
+                    var compatibility = Cn110ConsumableCompatibility.Read(script, rule, character.Level, statPotion, helper, unlimited);
+                    Cn110VaultConsumables.RequireRecovery(request, rule, statPotion, helper, disguise, unlimited, compatibility.UnlimitedRecovery);
 					if (helper)
 					{
 						QuestAdventureState questAdventure = connection.QuestAdventure;
@@ -108,7 +148,7 @@ public sealed class Cn115StackableUseHandler(ICharacterStore characters, SqliteI
 							throw new InvalidDataException("Quest helper requires a live dungeon and an unexpired daily instance");
 						}
 					}
-					if ((rule.Type != "[waste]" && (object)unlimited == null && (object)disguise == null) || ((object)rule.Hp == null && (object)rule.Mp == null && (object)rule.Cure == null && (object)rule.Sanity == null && !statPotion && !helper && (object)disguise == null) || character.Level < rule.MinimumLevel || Cn115ItemExpiration.IsExpired(inventoryItemRecord.State, rule.ExpirationLocal, clock.GetUtcNow(), inventory.ItemsNeverExpire))
+					if ((rule.Type != "[waste]" && !townSpeed && !owl && (object)unlimited == null && (object)disguise == null && !compatibility.UnlimitedRecovery) || ((object)rule.Hp == null && (object)rule.Mp == null && (object)rule.Cure == null && (object)rule.Sanity == null && !fateCoin && !owl && !statPotion && !elementalPotion && !helper && (object)disguise == null) || character.Level < rule.MinimumLevel || Cn115ItemExpiration.IsExpired(inventoryItemRecord.State, rule.ExpirationLocal, clock.GetUtcNow(), inventory.ItemsNeverExpire))
 					{
 						goto IL_0563;
 					}
@@ -137,7 +177,11 @@ public sealed class Cn115StackableUseHandler(ICharacterStore characters, SqliteI
 							flag3 = false;
 							break;
 						}
-						return !flag3 && (!statPotion || !PvfClientStatPotion.Handles(s)) && (!helper || !PvfClientQuestHelper.Handles(s)) && ((object)unlimited == null || !PvfClientUnlimitedBuff.Handles(s)) && ((object)disguise == null || !PvfClientDisguise.Handles(s));
+						return !flag3 && !compatibility.Handles(s) && (!statPotion || !PvfClientStatPotion.Handles(s)) && (!helper || !PvfClientQuestHelper.Handles(s)) && ((object)unlimited == null || !PvfClientUnlimitedBuff.Handles(s)) && ((object)disguise == null || !PvfClientDisguise.Handles(s))
+                            && !(selfStatus && s == Cn110CombatPotions.SelfStatusTag)
+                                && !(elementalPotion && s == Cn110CombatPotions.ElementTag)
+                            && !(rule.Cures.Length != 0 && s == Cn110CombatPotions.ExceptionalCureTag)
+                            && s != Cn110ConsumableRestrictions.ExcludedTag && s != Cn110ConsumableRestrictions.ExclusiveTag;
 					}))
 					{
 						goto IL_0563;
@@ -153,7 +197,7 @@ public sealed class Cn115StackableUseHandler(ICharacterStore characters, SqliteI
 						goto IL_0563;
 					}
 					PvfConsumableRules.StatusRecovery cure = rule.Cure;
-					if ((object)cure != null && !(cure.Target == "myself"))
+					if (rule.Cures.Any(recovery => recovery.Target != "myself"))
 					{
 						goto IL_0563;
 					}
@@ -170,11 +214,11 @@ public sealed class Cn115StackableUseHandler(ICharacterStore characters, SqliteI
 					}
 					if (Strings("[item category]").Any((string v) =>
 					{
-						bool flag3 = ((v == "auction free" || v == "event") ? true : false);
+						bool flag3 = Cn110ConsumableSceneRules.CategoryAllowed(v, rule);
 						return !flag3;
 					}) || Strings("[impossible contents]").Any((string v) =>
 					{
-						bool flag3 = ((v == "gift" || v == "ban redeemitem") ? true : false);
+						bool flag3 = Cn110ConsumableSceneRules.ContentKnown(v);
 						return !flag3;
 					}))
 					{
@@ -186,6 +230,9 @@ public sealed class Cn115StackableUseHandler(ICharacterStore characters, SqliteI
 					{
 						throw new InvalidDataException("Consumable cannot be used here");
 					}
+					Cn110ConsumableRestrictions.ValidateDungeon(rule, connection);
+                    Cn110ConsumableSceneRules.ValidateContent(Strings("[impossible contents]"), connection, SceneRules);
+					Cn110ConsumableRestrictions.ValidateDungeon(rule, connection);
 					if (rule.Dungeons.Length != 0)
 					{
 						QuestAdventureState questAdventure2 = connection.QuestAdventure;
@@ -207,8 +254,9 @@ public sealed class Cn115StackableUseHandler(ICharacterStore characters, SqliteI
 					{
 						throw new InvalidDataException("Empty consumable");
 					}
-					byte[] array4 = ((num == 1 && (object)unlimited == null) ? null : inventoryItemRecord.State.ToArray());
-					if (array4 != null && (object)unlimited == null)
+					bool practicePreserve = connection.QuestAdventure?.Profile.IsPractice == true;
+					byte[] array4 = ((num == 1 && !owl && (object)unlimited == null && !compatibility.UnlimitedRecovery && !practicePreserve) ? null : inventoryItemRecord.State.ToArray());
+					if (array4 != null && !owl && (object)unlimited == null && !compatibility.UnlimitedRecovery && !practicePreserve)
 					{
 						BinaryPrimitives.WriteUInt32LittleEndian(array4.AsSpan(6), num - 1);
 					}
@@ -237,13 +285,14 @@ public sealed class Cn115StackableUseHandler(ICharacterStore characters, SqliteI
 					array2 = StackableUseCn115.BuildSuccess(request);
 					SpecialDungeonCheckpoint specialDungeon = (((object)unlimited == null) ? PreparePotion(connection, inventoryItemRecord.Item, rule, statPotion) : null);
 					inventory.BuildBags(connection, character);
-					InventoryUseResult inventoryUseResult2 = store.UseOnce(valueOrDefault, valueOrDefault2, key, array, inventoryItemRecord, array4, Array.Empty<InventoryGrant>(), array2, null, cooldown, null, 0L, null, null, null, null, null, specialDungeon, null, null, null, null, null, null, ((object)unlimited != null) ? null : connection.GmUsage?.Prepare(connection, revive: false, inventoryItemRecord.Item), null, null, null, 0) ?? throw new InvalidDataException("Consumable cooldown or inventory conflict");
+					InventoryUseResult inventoryUseResult2 = store.UseOnce(valueOrDefault, valueOrDefault2, key, array, inventoryItemRecord, array4, Array.Empty<InventoryGrant>(), array2, null, cooldown, null, 0L, null, null, null, null, null, specialDungeon, null, null, null, null, null, null, ((object)unlimited != null || owl || townSpeed) ? null : connection.GmUsage?.Prepare(connection, revive: false, inventoryItemRecord.Item), null, null, null, 0) ?? throw new InvalidDataException("Consumable cooldown or inventory conflict");
 					array2 = inventoryUseResult2.Response;
+                    refreshOwlStorage = owl;
 					if ((object)disguise != null && !inventoryUseResult2.Replayed)
 					{
 						inventory.Disguises.Arm(connection, character, inventoryItemRecord.Item, disguise);
 					}
-					log.Write(ProtocolLogLevel.Info, "SHOP", ((object)unlimited == null) ? $"Consumed item={inventoryItemRecord.Item} remaining={num - 1}; client PVF effect acknowledged" : $"Used unlimited item={inventoryItemRecord.Item} count={num} kept; client PVF effect and cooldown acknowledged", connection.ConnectionId);
+					log.Write(ProtocolLogLevel.Info, "SHOP", owl ? $"Opened town storage with item={inventoryItemRecord.Item}" : compatibility.UnlimitedRecovery ? $"Used unlimited recovery item={inventoryItemRecord.Item} count={num} kept; server cooldown recorded" : ((object)unlimited == null) ? $"Consumed item={inventoryItemRecord.Item} remaining={num - 1}; client PVF effect acknowledged" : $"Used unlimited item={inventoryItemRecord.Item} count={num} kept; client PVF effect and cooldown acknowledged", connection.ConnectionId);
 				}
 			}
 			goto end_IL_01b9;
@@ -272,10 +321,14 @@ public sealed class Cn115StackableUseHandler(ICharacterStore characters, SqliteI
 			log.Write(ProtocolLogLevel.Warn, "SHOP", "Consumable not consumed: " + ex2.Message, connection.ConnectionId);
 			array2 = StackableUseCn115.BuildFailure(request);
 		}
-		byte[] array5 = new byte[array2.Length];
+		if (!connection.Session.Owns(consumableIdentity)) return;
+        byte[] array5 = new byte[array2.Length];
 		Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, array2, encrypt: true).CopyTo(array5, 0);
 		await connection.Sink.SendAsync(GamePacketCn115.Seal(1, 44, array5), "CN115 consumable result", ct);
+        if (refreshPotionTimer && array2[0] == 1) await inventory.SendUpgradePotionTimersAsync(connection, character, consumableIdentity, request.Item, log, ct);
 		await inventory.SendBagsAsync(connection, character, ct);
+        if ((Cn115Storage.IsStorage(request.Space) || refreshOwlStorage && array2[0] == 1) && Storage != null && connection.Session.Owns(consumableIdentity))
+            await Storage.SendAsync(connection, character, ct);
 		if (raids != null)
 		{
 			await raids.NotifyPotionsAsync(connection, ct);
@@ -285,7 +338,7 @@ public sealed class Cn115StackableUseHandler(ICharacterStore characters, SqliteI
 	private SpecialDungeonCheckpoint? PreparePotion(GameConnectionState connection, uint item, PvfConsumableRules.Rule rules, bool statPotion)
 	{
 		SpecialDungeonCheckpoint result = ((connection.QuestAdventure?.Legion == null) ? null : (legions ?? throw new InvalidDataException("Legion item-use service is unavailable")).PreparePotion(connection, item));
-		if (connection.QuestAdventure?.Raid != null)
+		if (connection.QuestAdventure?.Raid != null || connection.QuestAdventure?.MichaelaLobbyId != null)
 		{
 			result = (raids ?? throw new InvalidDataException("Raid item-use service is unavailable")).PreparePotion(connection, item, rules, statPotion);
 		}

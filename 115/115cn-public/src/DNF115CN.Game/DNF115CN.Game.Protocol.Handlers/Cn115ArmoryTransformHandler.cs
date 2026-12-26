@@ -15,7 +15,7 @@ public sealed class Cn115ArmoryTransformHandler(ICharacterStore characters, Cn11
 {
 	private readonly string instance = Guid.NewGuid().ToString("N");
 
-	public Cn115Storage? Storage { get; init; }
+	public Cn115Storage? Storage { get; set; }
 
 	public byte Category => 1;
 
@@ -65,7 +65,8 @@ public sealed class Cn115ArmoryTransformHandler(ICharacterStore characters, Cn11
 					throw new InvalidDataException("Training transform requires the owning connection");
 				}
 			}
-			response = service.Transform(character, $"armory-transform:{instance}:{connection.ConnectionId}:{value}", array).Response;
+			string operationKey = Cn110ArmoryWireReplayR322.Transform(valueOrDefault, valueOrDefault2, value, array);
+			response = service.Transform(character, operationKey, array).Response;
 			log.Write(ProtocolLogLevel.Info, "ARMORY-TRANSFORM", $"Committed rows={request.Items.Length}; nonofficial local account-vault gold fallback enabled={options.ArmoryUseAccountVaultGold}", connection.ConnectionId);
 		}
 		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
@@ -73,13 +74,17 @@ public sealed class Cn115ArmoryTransformHandler(ICharacterStore characters, Cn11
 			log.Write(ProtocolLogLevel.Warn, "ARMORY-TRANSFORM", "Not applied: " + ex.Message, connection.ConnectionId);
 			response = EquipmentArmoryTransformCn115.Result(success: false, options.ArmoryCreationFailureCode, request, options.ArmoryTransformResultValue);
 		}
+		// Acknowledge the transform before publishing dependent inventory/armory snapshots.
+		// The CN115 client keeps the bulk-transform dialog pending until the opcode 2260
+		// response arrives; sending refresh traffic first can make the client report a
+		// failure even though the atomic transaction has already committed.
+		await connection.Sink.SendAsync(GamePacketCn115.Seal(1, OpCode, Cn115PacketCipher.Transform(keys, OpCode, response, encrypt: true)), "CN115 armory transform result", ct);
 		await inventory.SendBagsAsync(connection, character, ct);
-		if (options.ArmoryUseAccountVaultGold && Storage != null)
+		if (Storage != null)
 		{
-			await Storage.SendAccountAsync(connection, character, ct);
+			await Storage.SendAsync(connection, character, ct);
 		}
 		await inventory.Armory.SendAsync(connection, character, ct);
 		await inventory.RefreshAsync(connection, character, ct);
-		await connection.Sink.SendAsync(GamePacketCn115.Seal(1, OpCode, Cn115PacketCipher.Transform(keys, OpCode, response, encrypt: true)), "CN115 armory transform result", ct);
 	}
 }

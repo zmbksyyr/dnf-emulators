@@ -65,7 +65,7 @@ public static class OptionCollectionCn115
 				bool flag3 = ((num3 <= 0 || num3 > 65535) ? true : false);
 				flag2 = flag3;
 			}
-			if (flag2 || num4 < 0)
+			if (flag2 || num4 <= 0)
 			{
 				throw new InvalidDataException("Invalid exchange entry");
 			}

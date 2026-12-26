@@ -13,9 +13,22 @@ public static class PvfBoosterTable
 
 	public sealed record Group(int Draws, Candidate[] Candidates);
 
-	public sealed record Character(string Job, int Level, byte Growth);
+	public sealed record Character(string Job, int Level, byte Growth, byte? JobId = null);
 
-	public static Group[] Read(PvfContentRecord source, Character? character = null, bool allowEmpty = false)
+	public static byte? ReadCardUpgrade(PvfContentRecord source)
+	{
+		if (!source.Sections.TryGetProperty("[card upgrade]", out var value))
+		{
+			return null;
+		}
+		if (value.GetArrayLength() != 1 || value[0].GetArrayLength() != 1 || value[0][0].ValueKind != JsonValueKind.Number || !value[0][0].TryGetByte(out var level))
+		{
+			throw new InvalidDataException("Invalid booster card upgrade");
+		}
+		return level;
+	}
+
+	public static Group[] Read(PvfContentRecord source, Character? character = null, bool allowEmpty = false, PvfEmblemListCatalog? emblems = null)
 	{
 		bool flag = !source.Sections.TryGetProperty("[stackable type]", out var value) || value.GetArrayLength() != 1;
 		if (!flag)
@@ -24,7 +37,8 @@ public static class PvfBoosterTable
 			switch (value[0][0].GetString())
 			{
 			case "[booster]":
-			case "[cera booster]":
+			case "[booster item crafting]":
+            case "[cera booster]":
 			case "[booster random]":
 				flag2 = true;
 				break;
@@ -42,11 +56,22 @@ public static class PvfBoosterTable
 		List<int> list2 = new List<int>();
 		bool flag3 = false;
 		string text = null;
+		bool readingCardUpgrade = false;
+		bool hasCardUpgrade = false;
 		foreach (JsonElement item in ResolveGrowth(source.Tokens, character))
 		{
 			if (item[0].GetInt32() != 3)
 			{
-				if (flag3 && text != null)
+				if (flag3 && readingCardUpgrade)
+				{
+					if (item[0].GetInt32() != 0 || !item[1].TryGetInt32(out var upgradeLevel) || upgradeLevel < 0 || upgradeLevel > 255)
+					{
+						throw new InvalidDataException("Invalid booster card upgrade");
+					}
+					hasCardUpgrade = true;
+					readingCardUpgrade = false;
+				}
+				else if (flag3 && text != null)
 				{
 					if (item[0].GetInt32() != 0 || !item[1].TryGetInt32(out var value2))
 					{
@@ -68,12 +93,18 @@ public static class PvfBoosterTable
 					throw new InvalidDataException("Nested booster info");
 				}
 				flag3 = true;
+				readingCardUpgrade = false;
+				hasCardUpgrade = false;
 			}
 			else
 			{
 				if (!flag3)
 				{
 					continue;
+				}
+				if (readingCardUpgrade)
+				{
+					throw new InvalidDataException("Invalid booster card upgrade");
 				}
 				if (text2 == "[/booster info]")
 				{
@@ -86,6 +117,15 @@ public static class PvfBoosterTable
 				}
 				if (text == null)
 				{
+					if (text2 == "[card upgrade]")
+					{
+						if (hasCardUpgrade)
+						{
+							throw new InvalidDataException("Duplicate booster card upgrade");
+						}
+						readingCardUpgrade = true;
+						continue;
+					}
 					switch (text2)
 					{
 					case "[equipment]":
@@ -93,6 +133,7 @@ public static class PvfBoosterTable
 					case "[etc]":
 					case "[creature]":
 					case "[emblem]":
+					case "[emblem list]":
 					case "[enchant card]":
 					case "[cera]":
 					case "[booster]":
@@ -113,6 +154,50 @@ public static class PvfBoosterTable
 				if (text2 != "[/" + text.Substring(1))
 				{
 					throw new InvalidDataException("Mismatched reward group");
+				}
+				if (text == "[emblem list]")
+				{
+					int offset = ((list2.Count % 4 == 1) ? 1 : 0);
+					int draws = ((offset != 1) ? 1 : list2[0]);
+					if (draws < 1 || draws > 1024 || list2.Count <= offset || (list2.Count - offset) % 4 != 0)
+					{
+						throw new InvalidDataException("Malformed emblem list entries");
+					}
+					if (emblems == null)
+					{
+						throw new InvalidDataException("Emblem list catalog is unavailable");
+					}
+					List<Candidate> emblemCandidates = new List<Candidate>();
+					for (int i = offset; i < list2.Count; i += 4)
+					{
+						int listId = list2[i];
+						int job = list2[i + 1];
+						int growth = list2[i + 2];
+						int weight = list2[i + 3];
+						if (weight < 0)
+						{
+							throw new InvalidDataException("Invalid emblem list weight");
+						}
+						if (weight == 0)
+						{
+							continue;
+						}
+						IReadOnlyList<uint> resolved = (job == -1 && growth == 0 && character?.JobId is byte charJob)
+							? emblems.Resolve(listId, charJob, character.Growth)
+							: emblems.Resolve(listId, job, growth);
+						foreach (uint emblemId in resolved)
+						{
+							emblemCandidates.Add(new Candidate(emblemId, weight, 1u));
+						}
+					}
+					if (emblemCandidates.Count == 0)
+					{
+						throw new InvalidDataException("Empty weighted emblem list group");
+					}
+					emblemCandidates.Sum((Candidate c) => c.Weight);
+					list.Add(new Group(draws, emblemCandidates.ToArray()));
+					text = null;
+					continue;
 				}
 				int num = ((list2.Count % 3 == 1) ? 1 : 0);
 				int num2 = ((num != 1) ? 1 : list2[0]);
@@ -142,7 +227,7 @@ public static class PvfBoosterTable
 				text = null;
 			}
 		}
-		if (flag3 || list.Count == 0)
+		if (flag3 || readingCardUpgrade || list.Count == 0)
 		{
 			throw new InvalidDataException("Incomplete booster table");
 		}
@@ -193,6 +278,48 @@ public static class PvfBoosterTable
 			}
 			i = end;
 		}
+	}
+
+	public static Candidate[] ReadAlternatives(PvfContentRecord source)
+	{
+		if (!source.Sections.TryGetProperty("[alternative booster info]", out var value))
+		{
+			throw new InvalidDataException("Empty oath alternative pool");
+		}
+		List<int> list = new List<int>();
+		foreach (JsonElement group in value.EnumerateArray())
+		{
+			if (group.ValueKind != JsonValueKind.Array)
+			{
+				throw new InvalidDataException("Malformed oath alternative triples");
+			}
+			foreach (JsonElement item in group.EnumerateArray())
+			{
+				if (item.ValueKind != JsonValueKind.Number || !item.TryGetInt32(out var value2))
+				{
+					throw new InvalidDataException("Malformed oath alternative triples");
+				}
+				list.Add(value2);
+			}
+		}
+		if (list.Count == 0 || list.Count % 3 != 0)
+		{
+			throw new InvalidDataException("Malformed oath alternative triples");
+		}
+		List<Candidate> list2 = new List<Candidate>();
+		for (int i = 0; i < list.Count; i += 3)
+		{
+			if (list[i] <= 0 || list[i + 1] <= 0 || list[i + 2] <= 0)
+			{
+				throw new InvalidDataException("Invalid oath alternative reward");
+			}
+			list2.Add(new Candidate((uint)list[i], list[i + 1], (uint)list[i + 2]));
+		}
+		if (list2.Count == 0)
+		{
+			throw new InvalidDataException("Empty oath alternative pool");
+		}
+		return list2.ToArray();
 	}
 
 	public static Candidate Pick(Group group, int ticket)

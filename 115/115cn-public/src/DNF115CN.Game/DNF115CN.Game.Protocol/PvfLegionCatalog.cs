@@ -29,22 +29,22 @@ public sealed class PvfLegionCatalog
 
 	public sealed record Operation(int Id, int Type, int? Symbol, int Pool, int Weight, string MemberKind, int? FixedValue, int RecommendedFame, IReadOnlyList<PvfToken> RandomRange, int[] CoinRules, CardReward[] Rewards, CardReward[] DisconnectRewards)
 	{
-		public IReadOnlyList<PvfToken> Formula { get; init; } = Array.Empty<PvfToken>();
+		public IReadOnlyList<PvfToken> Formula { get; set; } = Array.Empty<PvfToken>();
 	}
 
 	public sealed record Definition(string Name, int MinimumLevel, int Fatigue, int LastPhase, int WeeklyEntries, int PhaseRewardCount, int RetryCount, int ReselectCount, int? ResetDay, Area Recruiting, Area Waiting, Admission[] Admissions, IReadOnlyDictionary<string, Reward[]> Rewards, Reward[] DisconnectRewards, IReadOnlyDictionary<string, string> Files, IReadOnlyDictionary<int, Operation> Operations, IReadOnlyList<PvfToken> EntryRules, IReadOnlyList<PvfToken> SourceTokens)
 	{
 		public PvfLateLegionCatalog? LateRules { get; set; }
 
-		public Stage[] Stages { get; init; } = Array.Empty<Stage>();
+		public Stage[] Stages { get; set; } = Array.Empty<Stage>();
 
-		public int? SelectionSeconds { get; init; }
+		public int? SelectionSeconds { get; set; }
 
-		public int? DisconnectWaitSeconds { get; init; }
+		public int? DisconnectWaitSeconds { get; set; }
 
-		public int? MovieSeconds { get; init; }
+		public int? MovieSeconds { get; set; }
 
-		public int? CounterDungeon { get; init; }
+		public int? CounterDungeon { get; set; }
 
 		public string RulesHash { get; set; } = "";
 
@@ -63,6 +63,8 @@ public sealed class PvfLegionCatalog
 		public bool UseFixedMemberCountAtStart { get; set; }
 
 		public SeamlessLoading[] SeamlessLoadings { get; set; } = Array.Empty<SeamlessLoading>();
+
+		public Cn110CloisterQuestRewards? CloisterQuestRewards { get; set; }
 
 		public ClearQuestReward[] ClearQuestRewards { get; set; } = Array.Empty<ClearQuestReward>();
 	}
@@ -187,8 +189,11 @@ public sealed class PvfLegionCatalog
 			definition.UseFixedMemberCountAtStart = HasTag(item, "use fix member count at start");
 			definition.SeamlessLoadings = (from r in Rows(item, "seamless loading data", 4)
 				select new SeamlessLoading(NonNegative(r[0]), Positive(r[1]), Positive(r[2]), Positive(r[3]))).ToArray();
-			definition.ClearQuestRewards = (from r in Rows(readOnlyList5, "dungeon operation clear quest reward", 4)
-				select checked(new ClearQuestReward(Positive(r[0]), NonNegative(r[1]), (uint)Positive(r[2]), (uint)Positive(r[3])))).ToArray();
+			definition.ClearQuestRewards = Rows(readOnlyList5, "dungeon operation clear quest reward", 4)
+                .Concat(Rows(readOnlyList3, "dungeon operation clear quest reward", 4))
+                .Select(r => new ClearQuestReward(Positive(r[0]), NonNegative(r[1]), checked((uint)Positive(r[2])), checked((uint)Positive(r[3]))))
+                .Distinct().ToArray();
+			if (text == "Dimension Cloister") definition.CloisterQuestRewards = new Cn110CloisterQuestRewards(readOnlyList3, item);
 			Definition definition4 = definition;
 			switch (definition4.ResetDay)
 			{

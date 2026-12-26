@@ -8,64 +8,81 @@ public sealed record QuestAdventureProfile(uint Id, ushort Quest, string Selecti
 {
 	public PvfBakalLayout? BakalLayout { get; set; }
 
-	public byte MinimumLevel { get; init; } = 1;
+	public byte MinimumLevel { get; set; } = 1;
 
-	public byte BasisLevel { get; init; }
+	public byte BasisLevel { get; set; }
 
 	public decimal ExperienceWeight { get; set; }
 
-	public uint? MazeWeight { get; init; }
+	public uint? MazeWeight { get; set; }
 
-	public QuestTerminalScene? TerminalScene { get; init; }
+	public QuestTerminalScene? TerminalScene { get; set; }
 
 	public bool NoFatigue { get; set; }
 
 	public bool NoClearGold { get; set; }
 
-	public bool DisableDrop { get; init; }
+	public bool DisableDrop { get; set; }
 
-	public bool ExcludeGoldDrop { get; init; }
+	public bool ExcludeGoldDrop { get; set; }
 
-	public bool DisableExperience { get; init; }
+	public bool DisableExperience { get; set; }
 
-	public bool IsWeiyang { get; init; }
+	public bool IsWeiyang { get; set; }
 
-	public bool IsOdyssey { get; init; }
+	public bool IsOdyssey { get; set; }
 
-	public bool IsBoostUpTraining { get; init; }
+	public bool IsBoostUpTraining { get; set; }
 
-	public bool IsTrainingRoom { get; init; }
+	public bool IsTrainingRoom { get; set; }
 
-	public bool FreeSkillMaterials { get; init; }
+	public bool AllowsPractice { get; set; }
+
+	public bool IsPractice { get; set; }
+
+	public bool FreeSkillMaterials { get; set; }
+
+	public bool AutoRevivalDungeon { get; set; }
 
 	public bool DisableCardReward { get; set; }
 
-	public bool Graph { get; init; }
+	public bool Graph { get; set; }
 
-	public uint ObjectiveMap { get; init; }
+	public bool MoveMapEvenEnemy { get; set; }
+
+	public bool IndividualMapMovement { get; set; }
+
+	public byte ContinuationPreservationMask { get; set; }
+
+	public uint ObjectiveMap { get; set; }
 
 	public uint ClearMap { get; set; }
 
+    public uint[] AlternativeClearMaps { get; set; } = Array.Empty<uint>();
+
 	public uint HuntMonster { get; set; }
 
-	public PvfQuestObjectives.CheckpointTarget[] CheckpointTargets { get; init; } = Array.Empty<PvfQuestObjectives.CheckpointTarget>();
+	public PvfQuestObjectives.CheckpointTarget[] CheckpointTargets { get; set; } = Array.Empty<PvfQuestObjectives.CheckpointTarget>();
 
-	public QuestBossEntrance? BossEntrance { get; init; }
+	public QuestBossEntrance? BossEntrance { get; set; }
 
-	public QuestTournament? Tournament { get; init; }
+	public QuestTournament? Tournament { get; set; }
 
-	public int CinematicScene { get; init; }
+	public int CinematicScene { get; set; }
 
-	public bool CinematicAutoExit { get; init; } = true;
+	public bool CinematicAutoExit { get; set; } = true;
 
 	public byte[] EntryDifficulties { get; set; } = new byte[1];
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public System.Collections.Generic.Dictionary<byte,byte>? PartyDifficultyValues { get; init; }
 
 	[JsonIgnore]
 	public byte Difficulty => Convert.FromHexString(InfoHex)[4];
 
 	public bool Ordinary => Quest == 0;
 
-	public bool QuestOnlyEntry { get; init; }
+	public bool QuestOnlyEntry { get; set; }
 
 	public bool UsesGraph
 	{

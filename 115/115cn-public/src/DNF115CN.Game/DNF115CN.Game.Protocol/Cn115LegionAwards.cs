@@ -16,7 +16,9 @@ public sealed class Cn115LegionAwards(PvfLegionCatalog catalog, LegionRunStore r
 
 	public sealed record Draw(Guid Run, int Phase, int Stage, long Attempt, bool OperationSucceeded, MemberDraw[] Members);
 
-	public SqliteCharacterStore? Characters { get; init; }
+	public SqliteCharacterStore? Characters { get; set; }
+
+	public PvfQuestChain? Quests { get; set; }
 
 	public Cn115LegionRewardView.Packets View(LegionRun run)
 	{
@@ -24,7 +26,7 @@ public sealed class Cn115LegionAwards(PvfLegionCatalog catalog, LegionRunStore r
 		if ((object)venus != null)
 		{
 			byte? terminalChoice = venus.TerminalChoice;
-			if (terminalChoice.HasValue && terminalChoice.GetValueOrDefault() <= 1)
+			if (terminalChoice.HasValue && (terminalChoice.GetValueOrDefault() is <= 1 or 4))
 			{
 				return Cn115VenusRewardView.Build(Read(run), run.ClearMilliseconds);
 			}
@@ -41,30 +43,13 @@ public sealed class Cn115LegionAwards(PvfLegionCatalog catalog, LegionRunStore r
 			SpecialDungeonOwner specialDungeonOwner = new SpecialDungeonOwner(m.Account, m.Character);
 			SpecialDungeonUsage specialDungeonUsage = runs.RewardAllowance(run, specialDungeonOwner, period);
 			Cn115ContentRewards.Request[] requests = ((specialDungeonUsage.Amount == 0) ? Array.Empty<Cn115ContentRewards.Request>() : (((object)run.Venus != null) ? PvfVenusRewardSelection.Select(rule, run, m.DisconnectedAt.HasValue, random) : (((object)run.Apocalypse != null) ? PvfApocalypseRewardSelection.Select(rule, run, m.DisconnectedAt.HasValue, random) : PvfLegionRewardSelection.Select(rule, run.Difficulty, rule.UseFixedMemberCountAtStart ? run.Members.Count : run.Capture().Participants.Length, run.SelectedId, success, m.DisconnectedAt.HasValue, (run.Content == "ForestOfAwakeningHard" && run.IsTerminalStage) ? new HashSet<string> { "basic", "account", "phase3" } : ((run.Content == "ForestOfAwakeningNormal" && run.IsTerminalStage) ? new HashSet<string> { "basic", "phase3" } : new HashSet<string> { "basic" }), random))));
-			Cn115ContentRewards.Draw[] array = rewards.Resolve(requests, random, (uint)run.RewardStage.Dungeon, rewards.DungeonDifficulty((uint)run.RewardStage.Dungeon));
-			if (((specialDungeonUsage.Amount != 0) & success) && run.Content == "ForestOfAwakeningHard" && run.IsTerminalStage)
-			{
-				SqliteCharacterStore characters = Characters;
-				if (characters != null)
-				{
-					HashSet<int> active = ((IEnumerable<QuestRecord>)characters.ActiveQuests(specialDungeonOwner.Account, specialDungeonOwner.Character)).Select((Func<QuestRecord, int>)((QuestRecord q) => q.Id)).ToHashSet();
-					HashSet<uint> completed = characters.CompletedQuests(specialDungeonOwner.Account, specialDungeonOwner.Character).ToHashSet();
-					Cn115ContentRewards.Request[] requests2 = (from q in rule.ClearQuestRewards
-						where q.Phase == run.Phase && active.Contains(q.Quest) && !completed.Contains((uint)q.Quest)
-						select new Cn115ContentRewards.Request(q.Recipe, q.Count, "quest")).ToArray();
-					Cn115ContentRewards.Draw[] array2 = array;
-					Cn115ContentRewards.Draw[] array3 = rewards.ResolveQuestRewards(requests2, storage.List(specialDungeonOwner.Account, specialDungeonOwner.Character), random);
-					int num = 0;
-					Cn115ContentRewards.Draw[] array4 = new Cn115ContentRewards.Draw[array2.Length + array3.Length];
-					ReadOnlySpan<Cn115ContentRewards.Draw> readOnlySpan = new ReadOnlySpan<Cn115ContentRewards.Draw>(array2);
-					readOnlySpan.CopyTo(new Span<Cn115ContentRewards.Draw>(array4).Slice(num, readOnlySpan.Length));
-					num += readOnlySpan.Length;
-					ReadOnlySpan<Cn115ContentRewards.Draw> readOnlySpan2 = new ReadOnlySpan<Cn115ContentRewards.Draw>(array3);
-					readOnlySpan2.CopyTo(new Span<Cn115ContentRewards.Draw>(array4).Slice(num, readOnlySpan2.Length));
-					num += readOnlySpan2.Length;
-					array = array4;
-				}
-			}
+			Cn115ContentRewards.Draw[] array = rewards.Resolve(requests, random, (uint)run.RewardStage.Dungeon, rewards.DungeonDifficulty((uint)run.RewardStage.Dungeon), character: Characters?.Find(m.Account, m.Character));
+            var questRequests = Cn110LegionQuestRewards.Select(rule, run, m, specialDungeonUsage, success, Characters);
+            if (questRequests.Length != 0)
+                array = array.Concat(rewards.ResolveQuestRewards(questRequests,
+                    storage.List(specialDungeonOwner.Account, specialDungeonOwner.Character), random)).ToArray();
+            array = array.Concat(Cn110CloisterQuestRewards.Resolve(rule, run, m, specialDungeonUsage,
+                success, Characters, Quests, storage, rewards, random)).ToArray();
 			return new MemberDraw(specialDungeonOwner, m.Seat, specialDungeonUsage, array);
 		}).ToArray());
 	}
@@ -132,22 +117,17 @@ public sealed class Cn115LegionAwards(PvfLegionCatalog catalog, LegionRunStore r
 				MemberDraw[] members = draw.Members;
 				foreach (MemberDraw memberDraw in members)
 				{
-					Cn115ContentRewards.Delivery delivery = rewards.AllocateWithMail(storage.List(memberDraw.Owner.Account, memberDraw.Owner.Character), memberDraw.Items);
-					if ((object)delivery == null)
-					{
-						return false;
-					}
-					Cn115ContentRewards.Prepared direct = delivery.Direct;
+					Cn115ContentRewards.Delivery delivery = rewards.AllocateWithMail(storage.List(memberDraw.Owner.Account, memberDraw.Owner.Character), memberDraw.Items, avatarLastSlot: rewards.AvatarLastSlot(memberDraw.Owner.Account, memberDraw.Owner.Character));
 					uint num2 = checked((uint)storage.Gold(memberDraw.Owner.Account, memberDraw.Owner.Character));
-					if ((ulong)((long)num2 + (long)direct.Gold) > 4294967295uL)
-					{
-						return false;
-					}
+					uint grantedGold = ((object)delivery == null) ? 0u : (uint)Math.Min((ulong)delivery.Direct.Gold, (ulong)(uint.MaxValue - num2));
+					CashShopDelivery[] newItems = ((object)delivery == null) ? Array.Empty<CashShopDelivery>() : delivery.Direct.Inventory.NewItems;
+					InventoryStackUpdate[] updates = ((object)delivery == null) ? Array.Empty<InventoryStackUpdate>() : delivery.Direct.Inventory.Updates;
+					MailAttachment[] mailItems = ((object)delivery == null) ? Array.Empty<MailAttachment>() : delivery.Mail;
 					Guid request = new Guid(SHA256.HashData(Encoding.UTF8.GetBytes($"legion-mail:{id}:{legionRun.Attempt}:{memberDraw.Owner.Character}")).AsSpan(0, 16));
 					long num3 = now.ToUnixTimeSeconds();
-					plans.Add(new SpecialDungeonEconomy(memberDraw.Owner, num2, 0u, direct.Gold, Array.Empty<EquipmentMaterialConsumption>(), Array.Empty<EquipmentSharedConsumption>(), direct.Inventory.NewItems, direct.Inventory.Updates, new _003C_003Ez__ReadOnlySingleElementList<SpecialDungeonUsage>(memberDraw.Allowance))
+					plans.Add(new SpecialDungeonEconomy(memberDraw.Owner, num2, 0u, grantedGold, Array.Empty<EquipmentMaterialConsumption>(), Array.Empty<EquipmentSharedConsumption>(), newItems, updates, new _003C_003Ez__ReadOnlySingleElementList<SpecialDungeonUsage>(memberDraw.Allowance))
 					{
-						Mail = ((delivery.Mail.Length == 0) ? null : new SpecialDungeonMail(request, "军团奖励", num3, checked(num3 + 2592000), delivery.Mail))
+						Mail = ((mailItems.Length == 0) ? null : new SpecialDungeonMail(request, "军团奖励", num3, checked(num3 + 2592000), mailItems))
 					});
 				}
 				byte[] frozen = JsonSerializer.SerializeToUtf8Bytes(plans);

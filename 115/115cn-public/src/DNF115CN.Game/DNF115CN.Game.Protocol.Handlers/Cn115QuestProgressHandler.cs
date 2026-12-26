@@ -11,6 +11,8 @@ namespace DNF115CN.Game.Protocol.Handlers;
 
 public sealed class Cn115QuestProgressHandler(Cn115Progression progression, Cn115BootstrapOptions? options = null) : IGameMessageHandler
 {
+	public Cn115AiCompanionService? AiCompanions { get; set; }
+
 	public byte Category => 1;
 
 	public ushort OpCode => 33;
@@ -70,6 +72,7 @@ public sealed class Cn115QuestProgressHandler(Cn115Progression progression, Cn11
 			array2.CopyTo(array, 7);
 		}
 		await connection.Sink.SendAsync(GamePacketCn115.Seal(1, 33, Cn115PacketCipher.Transform(cn115KeyMaterial, 33, array, encrypt: true)), "CN115 persisted objective confirmation", ct);
+		AiCompanions?.OnLeaderQuestProgress(account, id, quest, request.Mode);
 		if (connection.QuestProgressChanged)
 		{
 			await progression.SendProgressAsync(connection, account, id, ct);

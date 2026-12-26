@@ -9,15 +9,17 @@ using DNF115CN.Game.Protocol;
 
 namespace DNF115CN.Game.SpecialDungeons;
 
-public sealed class BlackPurgatoryRun
+public sealed partial class BlackPurgatoryRun
 {
 	public sealed record Checkpoint(Guid Id, string RulesHash, int Mode, long Leader, RunState State, Member[] Members, BlackPurgatoryEncounter.Checkpoint Encounter, DateTimeOffset? StartedAt, DateTimeOffset? SucceededAt, long Attempt, int CoinsUsed, int Retreats, DateTimeOffset? RetreatedAt, DateTimeOffset? RetreatReadyAt, long[] Participants, long[] Movies, long[] Acknowledgements, byte[] RewardDraw, byte[] RewardPlan)
 	{
-		public LegionRun.RecruitmentState? Recruitment { get; init; }
+		public bool? AdmissionCommitted { get; set; }
 
-		public GroundDrop[] Ground { get; init; } = Array.Empty<GroundDrop>();
+		public LegionRun.RecruitmentState? Recruitment { get; set; }
 
-		public SemiraidEncounter.Death[] RolledDeaths { get; init; } = Array.Empty<SemiraidEncounter.Death>();
+		public GroundDrop[] Ground { get; set; } = Array.Empty<GroundDrop>();
+
+		public SemiraidEncounter.Death[] RolledDeaths { get; set; } = Array.Empty<SemiraidEncounter.Death>();
 	}
 
 	public enum RunState
@@ -34,23 +36,23 @@ public sealed class BlackPurgatoryRun
 
 	public sealed record Member(long Account, long Character, long Connection, byte Seat)
 	{
-		public DateTimeOffset? DisconnectedAt { get; init; }
+		public DateTimeOffset? DisconnectedAt { get; set; }
 
-		public bool Expired { get; init; }
+		public bool Expired { get; set; }
 
-		public bool Dead { get; init; }
+		public bool Dead { get; set; }
 
-		public int LifeGeneration { get; init; }
+		public int LifeGeneration { get; set; }
 
-		public ushort X { get; init; }
+		public ushort X { get; set; }
 
-		public ushort Y { get; init; }
+		public ushort Y { get; set; }
 
-		public int ApcUsed { get; init; }
+		public int ApcUsed { get; set; }
 
-		public DateTimeOffset? ApcUsedAt { get; init; }
+		public DateTimeOffset? ApcUsedAt { get; set; }
 
-		public int ResetUsed { get; init; }
+		public int ResetUsed { get; set; }
 	}
 
 	public sealed record GroundDrop(long Character, uint Key, int Room, int Layer, int MonsterSlot, byte[] Core, short? PickedSlot = null);
@@ -148,6 +150,7 @@ public sealed class BlackPurgatoryRun
 	{
 		return new Checkpoint(Id, RulesHash, Mode.Id, Leader, State, Members.ToArray(), Encounter.Capture(), StartedAt, SucceededAt, Attempt, CoinsUsed, Retreats, RetreatedAt, RetreatReadyAt, participants.Order().ToArray(), movies.Order().ToArray(), acknowledgements.Order().ToArray(), RewardDraw, RewardPlan)
 		{
+			AdmissionCommitted = AdmissionCommitted,
 			Recruitment = Recruitment,
 			Ground = GroundDrops.ToArray(),
 			RolledDeaths = (from d in rolledDeaths
@@ -167,6 +170,8 @@ public sealed class BlackPurgatoryRun
 			throw Bad("checkpoint identity");
 		}
 		run.Encounter = BlackPurgatoryEncounter.Restore(catalog, template, saved.Encounter);
+		Cn110ChallengeAdmission.ValidateSaved(saved.AdmissionCommitted, (int)saved.State);
+		run.AdmissionCommitted = saved.AdmissionCommitted;
 		run.StartedAt = saved.StartedAt;
 		RunState state = saved.State;
 		bool flag = (uint)(state - 4) <= 2u;
@@ -368,7 +373,7 @@ public sealed class BlackPurgatoryRun
 	{
 		Advance(now);
 		int count = Encounter.RescuedMaps.Count;
-		if (!Current(actor, connection, attempt) || members[actor].Dead || !Encounter.Kill(room, layer, slot, monster))
+		if (!Current(actor, connection, attempt) || !Encounter.Kill(room, layer, slot, monster))
 		{
 			return false;
 		}
@@ -642,6 +647,8 @@ public sealed class BlackPurgatoryRun
 		movies.Add(actor);
 		return true;
 	}
+
+	internal bool FinishedMovie(long actor) => movies.Contains(actor);
 
 	public bool MovieReady(long actor, DateTimeOffset now)
 	{

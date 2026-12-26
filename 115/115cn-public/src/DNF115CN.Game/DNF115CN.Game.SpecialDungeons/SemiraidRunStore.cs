@@ -16,7 +16,7 @@ public sealed class SemiraidRunStore(SqliteSpecialDungeonStore store, SqliteInve
 
 	public sealed record Transition(byte[] Response, IReadOnlyList<SpecialDungeonEconomy> Economy)
 	{
-		public IReadOnlyList<SpecialDungeonQuestProgress> Quests { get; init; } = Array.Empty<SpecialDungeonQuestProgress>();
+		public IReadOnlyList<SpecialDungeonQuestProgress> Quests { get; set; } = Array.Empty<SpecialDungeonQuestProgress>();
 	}
 
 	public sealed record Envelope(string Process, SemiraidRun.Checkpoint State, string? BindingRules = null);
@@ -35,7 +35,9 @@ public sealed class SemiraidRunStore(SqliteSpecialDungeonStore store, SqliteInve
 		}
 	}
 
-	public Cn115SingleDungeonBindings? Bindings { get; init; }
+	public Cn115SingleDungeonBindings? Bindings { get; set; }
+
+	public RaidSquadFriendlyOptions SquadFriendly { get; set; } = RaidSquadFriendlyOptions.Official;
 
 	public SpecialDungeonCharacterBinding? AdmissionBinding(SemiraidRun run, DateTimeOffset now)
 	{
@@ -61,7 +63,7 @@ public sealed class SemiraidRunStore(SqliteSpecialDungeonStore store, SqliteInve
 
 	public SpecialDungeonCommitResult? Create(SpecialDungeonOwner actor, SemiraidRun run, string key, byte[] identity, byte[] response, DateTimeOffset now)
 	{
-		SemiraidRun.Restore(catalog, run.Capture(), now, disconnect: false);
+		SemiraidRun.Restore(catalog, run.Capture(), now, disconnect: false, squadFriendly: SquadFriendly);
 		SpecialDungeonOwner[] array = Owners(run);
 		if (run.State != SemiraidRun.RunState.Ready || run.Leader != actor.Character || !array.Contains(actor))
 		{
@@ -245,7 +247,7 @@ public sealed class SemiraidRunStore(SqliteSpecialDungeonStore store, SqliteInve
 		{
 			throw Bad("quest progression without battle");
 		}
-		SemiraidRun.Restore(catalog, semiraidRun.Capture(), now, disconnect: false);
+		SemiraidRun.Restore(catalog, semiraidRun.Capture(), now, disconnect: false, squadFriendly: SquadFriendly);
 		return inventory.CommitSpecialDungeon(actor, new SpecialDungeonCheckpoint(id, Content, semiraidRun.RulesHash, savedSpecialDungeon.Revision, Serialize(semiraidRun), semiraidRun.Closed), array, key, identity, transition2.Response, transition2.Economy, transition2.Quests);
 	}
 
@@ -315,12 +317,16 @@ public sealed class SemiraidRunStore(SqliteSpecialDungeonStore store, SqliteInve
 		{
 			throw Bad("battle item transition");
 		}
-		SemiraidRun.Restore(catalog, semiraidRun.Capture(), now, disconnect: false);
+		SemiraidRun.Restore(catalog, semiraidRun.Capture(), now, disconnect: false, squadFriendly: SquadFriendly);
 		return new SpecialDungeonCheckpoint(id, Content, semiraidRun.RulesHash, savedSpecialDungeon.Revision, Serialize(semiraidRun));
 	}
 
 	private SemiraidRun Decode(SavedSpecialDungeon saved, DateTimeOffset now)
 	{
+		if (saved.Content != Content)
+		{
+			throw new InvalidDataException("Another special run owns this character");
+		}
 		Envelope envelope = JsonSerializer.Deserialize<Envelope>(saved.Payload) ?? throw Bad("missing checkpoint");
 		if (envelope.BindingRules != Bindings?.Fingerprint)
 		{
@@ -330,7 +336,9 @@ public sealed class SemiraidRunStore(SqliteSpecialDungeonStore store, SqliteInve
 		{
 			throw Bad("checkpoint identity");
 		}
-		SemiraidRun semiraidRun = SemiraidRun.Restore(catalog, envelope.State, now, envelope.Process != process);
+		bool restartR222 = envelope.Process != process;
+		SemiraidRun semiraidRun = SemiraidRun.Restore(catalog, envelope.State, now, restartR222,
+			restartR222 && Cn110SemiraidRestartRecoveryR222.PreserveActiveEncounter(catalog, envelope.State), SquadFriendly); // R222
 		if (saved.Closed != semiraidRun.Closed)
 		{
 			throw Bad("checkpoint closure");
@@ -379,7 +387,7 @@ public sealed class SemiraidRunStore(SqliteSpecialDungeonStore store, SqliteInve
 				{
 					return null;
 				}
-				SemiraidRun.Restore(catalog, semiraidRun.Capture(), now, disconnect: false);
+				SemiraidRun.Restore(catalog, semiraidRun.Capture(), now, disconnect: false, squadFriendly: SquadFriendly);
 				return inventory.CommitSpecialDungeon(actor, new SpecialDungeonCheckpoint(id, Content, semiraidRun.RulesHash, savedSpecialDungeon.Revision, Serialize(semiraidRun)), Owners(semiraidRun), text, bytes, response, new _003C_003Ez__ReadOnlySingleElementList<SpecialDungeonEconomy>(new SpecialDungeonEconomy(actor, num3, 0u, num2, Array.Empty<EquipmentMaterialConsumption>(), Array.Empty<EquipmentSharedConsumption>(), grant?.Plan.NewItems ?? Array.Empty<CashShopDelivery>(), grant?.Plan.Updates ?? Array.Empty<InventoryStackUpdate>(), Array.Empty<SpecialDungeonUsage>())));
 			}
 		}

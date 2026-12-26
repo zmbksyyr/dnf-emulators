@@ -68,15 +68,15 @@ public sealed class Cn115ExplorerClubHandler(ushort opcode, Cn115ExplorerClub cl
 				return;
 			}
 			ExplorerQueryCn115 request = explorerQueryCn.GetValueOrDefault();
-			byte[] body = club.Query(connection, account, request);
+			byte[] body = request.Character == id ? club.Query(connection, account, request) : club.QueryVisible(connection, request);
 			if (body != null)
 			{
 				await Cn115ExplorerClub.SendAsync(connection, 1, opcode, body, ct);
-				if (request.Mode == 2)
+				if (request.Mode == 2 && request.Character == id)
 				{
 					await club.SendBooksAsync(connection, account, ct);
 				}
-				log.Write(ProtocolLogLevel.Info, "EXPLORER", $"Own query mode={request.Mode}; semantic bytes={body.Length}", connection.ConnectionId);
+				log.Write(ProtocolLogLevel.Info, "EXPLORER", $"Query target={request.Character} mode={request.Mode}; semantic bytes={body.Length}", connection.ConnectionId);
 			}
 			return;
 		}
@@ -87,6 +87,12 @@ public sealed class Cn115ExplorerClubHandler(ushort opcode, Cn115ExplorerClub cl
 			if (explorerClassCn.HasValue)
 			{
 				ExplorerClassCn115 valueOrDefault = explorerClassCn.GetValueOrDefault();
+                if (opcode == 1470 && !Cn110ExplorerWireReplayR144.BindCharacterRegistration(account, opcode,
+                        BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11)), array))
+                {
+                    await Cn115ExplorerClub.SendAsync(connection, 1, opcode, ExplorerClubCn115.PurchaseReply(false, 3), ct);
+                    return;
+                }
 				byte[] body2 = ((opcode == 1468) ? club.Candidates(connection, account, valueOrDefault) : club.RemoveCharacter(account, valueOrDefault));
 				await Cn115ExplorerClub.SendAsync(connection, 1, opcode, body2, ct);
 			}
@@ -97,6 +103,12 @@ public sealed class Cn115ExplorerClubHandler(ushort opcode, Cn115ExplorerClub cl
 			if (explorerCharacterRegistrationCn.HasValue)
 			{
 				ExplorerCharacterRegistrationCn115 valueOrDefault2 = explorerCharacterRegistrationCn.GetValueOrDefault();
+                if (!Cn110ExplorerWireReplayR144.BindCharacterRegistration(account, opcode,
+                        BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11)), array))
+                {
+                    await Cn115ExplorerClub.SendAsync(connection, 1, opcode, ExplorerClubCn115.PurchaseReply(false, 3), ct);
+                    return;
+                }
 				await Cn115ExplorerClub.SendAsync(connection, 1, opcode, club.RegisterCharacter(connection, account, valueOrDefault2), ct);
 			}
 		}
@@ -110,9 +122,10 @@ public sealed class Cn115ExplorerClubHandler(ushort opcode, Cn115ExplorerClub cl
 				(ExplorerRegistrationStatus Status, uint Item) result;
 				try
 				{
-					result = club.RegisterBook(characterRecord, request2, $"{instance}:{connection.ConnectionId}:{value}");
+                    string operation = Cn110ExplorerWireReplayR144.BookRegistration(account, id, value, array);
+					result = club.RegisterBook(characterRecord, request2, operation);
 				}
-				catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? true : false)
+				catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is InvalidOperationException) ? true : false)
 				{
 					result = (Status: ExplorerRegistrationStatus.Invalid, Item: 0u);
 					log.Write(ProtocolLogLevel.Warn, "EXPLORER", "Collection rejected: " + ex.Message, connection.ConnectionId);
@@ -141,13 +154,13 @@ public sealed class Cn115ExplorerClubHandler(ushort opcode, Cn115ExplorerClub cl
 			{
 				ExplorerPurchaseCn115 request3 = explorerPurchaseCn.GetValueOrDefault();
 				ushort value2 = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
-				string operation = $"{instance}:{connection.ConnectionId}:{value2}";
+                string operation = Cn110ExplorerWireReplayR144.Purchase(account, id, value2, array);
 				ExplorerPurchaseStatus result2;
 				try
 				{
 					result2 = club.Purchase(connection, characterRecord, operation, request3);
 				}
-				catch (Exception ex2) when ((ex2 is InvalidDataException || ex2 is ArgumentException || ex2 is OverflowException) ? true : false)
+				catch (Exception ex2) when ((ex2 is InvalidDataException || ex2 is ArgumentException || ex2 is OverflowException || ex2 is InvalidOperationException) ? true : false)
 				{
 					result2 = ExplorerPurchaseStatus.Invalid;
 					log.Write(ProtocolLogLevel.Warn, "EXPLORER", "Purchase rejected: " + ex2.Message, connection.ConnectionId);

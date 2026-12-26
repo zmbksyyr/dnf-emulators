@@ -65,7 +65,8 @@ public sealed class Cn115SkillMaterialHandler(ICharacterStore characters, Sqlite
 					bags.BuildRefresh(c, character);
 				}
 				byte[] subArray = array[..checked(4 + (int)BinaryPrimitives.ReadUInt32LittleEndian(array))];
-				string key = $"discard:{instance}:{c.ConnectionId}:{BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11))}";
+				ushort sequenceR360 = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
+				string key = Cn110EquipmentUtilityWireReplayR360.SkillDiscard(valueOrDefault, id, sequenceR360, subArray);
 				response = discard.Discard(character, request, key, subArray);
 			}
 			catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
@@ -92,7 +93,7 @@ public sealed class Cn115SkillMaterialHandler(ICharacterStore characters, Sqlite
 			if (questAdventure != null && questAdventure.Loaded && !questAdventure.Settled)
 			{
 				QuestAdventureProfile profile = questAdventure.Profile;
-				if ((object)profile != null && profile.FreeSkillMaterials && (questAdventure.Profile.IsBoostUpTraining || questAdventure.Profile.CheckpointTargets.Length != 0))
+				if ((object)profile != null && profile.FreeSkillMaterials && (questAdventure.Profile.IsBoostUpTraining || questAdventure.Profile.IsPractice || questAdventure.Profile.CheckpointTargets.Length != 0))
 				{
 					num = (request.Entries.All((SkillMaterialEntryCn115 row) =>
 					{

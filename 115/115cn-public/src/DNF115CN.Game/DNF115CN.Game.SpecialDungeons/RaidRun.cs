@@ -8,82 +8,102 @@ using DNF115CN.Protocol.Game;
 
 namespace DNF115CN.Game.SpecialDungeons;
 
-public sealed class RaidRun
+public sealed partial class RaidRun
 {
 	public sealed record MemberCheckpoint(long Account, long Character, byte Party, DateTimeOffset? Disconnected, int[] Clears, DateTimeOffset RetryAfter)
 	{
-		public long Connection { get; init; }
+		public long Connection { get; set; }
 
-		public bool Expired { get; init; }
+		public bool Expired { get; set; }
 
-		public byte PreySlot { get; init; }
+		public byte PreySlot { get; set; }
 
-		public Dictionary<int, DateTimeOffset> GroupRetryAfter { get; init; } = new Dictionary<int, DateTimeOffset>();
+		public Dictionary<int, DateTimeOffset> GroupRetryAfter { get; set; } = new Dictionary<int, DateTimeOffset>();
 	}
 
 	public sealed record Checkpoint(Guid Id, uint Key, long Leader, RaidRules.Mode Mode, int Route, Status State, int PhaseIndex, DateTimeOffset Deadline, DateTimeOffset PhaseStartedAt, bool Paid, MemberCheckpoint[] Members, Dictionary<byte, long> Captains, Dictionary<byte, int> Battles, RaidPhase.Checkpoint? Phase)
 	{
-		public int Version { get; init; } = 1;
+		public int Version { get; set; } = 1;
 
-		public RaidMapOrders.Snapshot? MapOrders { get; init; }
+		public RaidMapOrders.Snapshot? MapOrders { get; set; }
 
-		public string RulesHash { get; init; } = "";
+		public string RulesHash { get; set; } = "";
 
-		public int RaidType { get; init; }
+		public int RaidType { get; set; }
 
-		public bool FiendWarSinglePlayer { get; init; }
+		public bool FiendWarSinglePlayer { get; set; }
 
 		public bool SirocoSinglePlayer { get; set; }
 
 		public bool OzmaSinglePlayer { get; set; }
 
+	public RaidSquadFriendlyOptions SquadFriendly { get; set; } = RaidSquadFriendlyOptions.Official;
+
 		public RecruitmentState? Recruitment { get; set; }
 
-		public Dictionary<int, PhaseReward> Rewards { get; init; } = new Dictionary<int, PhaseReward>();
+		public Dictionary<int, PhaseReward> Rewards { get; set; } = new Dictionary<int, PhaseReward>();
 
-		public DateTimeOffset? ResultStartedAt { get; init; }
+		public DateTimeOffset? ResultStartedAt { get; set; }
 
-		public long[] MovieFinished { get; init; } = Array.Empty<long>();
+		public long[] MovieFinished { get; set; } = Array.Empty<long>();
 
-		public RaidAuction.Checkpoint? Auction { get; init; }
+		public RaidAuction.Checkpoint? Auction { get; set; }
 
-		public long[] Released { get; init; } = Array.Empty<long>();
+		public long[] Released { get; set; } = Array.Empty<long>();
 
-		public Dictionary<long, Departure> Departures { get; init; } = new Dictionary<long, Departure>();
+		public Dictionary<long, Departure> Departures { get; set; } = new Dictionary<long, Departure>();
 
-		public Dictionary<byte, DateTimeOffset> BattleDeadlines { get; init; } = new Dictionary<byte, DateTimeOffset>();
+		public Dictionary<byte, DateTimeOffset> BattleDeadlines { get; set; } = new Dictionary<byte, DateTimeOffset>();
 
-		public Dictionary<byte, int> BattleCoins { get; init; } = new Dictionary<byte, int>();
+		public Dictionary<byte, int> BattleCoins { get; set; } = new Dictionary<byte, int>();
 
-		public Dictionary<int, int> PreyOrders { get; init; } = new Dictionary<int, int>();
+		public Dictionary<int, int> PreyOrders { get; set; } = new Dictionary<int, int>();
 
-		public long[] Deaths { get; init; } = Array.Empty<long>();
+		public long[] Deaths { get; set; } = Array.Empty<long>();
 
-		public int[] ClearedDungeons { get; init; } = Array.Empty<int>();
+		public int[] ClearedDungeons { get; set; } = Array.Empty<int>();
 
-		public int[] EnteredDungeons { get; init; } = Array.Empty<int>();
+		public int[] EnteredDungeons { get; set; } = Array.Empty<int>();
 
-		public long[] RevivedCharacters { get; init; } = Array.Empty<long>();
+		public long[] RevivedCharacters { get; set; } = Array.Empty<long>();
 
-		public OzmaSanity.Snapshot? Sanity { get; init; }
+		public OzmaSanity.Snapshot? Sanity { get; set; }
 
-		public Dictionary<long, OzmaInnerVisit> OzmaInner { get; init; } = new Dictionary<long, OzmaInnerVisit>();
+		public Dictionary<long, OzmaInnerVisit> OzmaInner { get; set; } = new Dictionary<long, OzmaInnerVisit>();
 
-		public GroundDrop[] GroundDrops { get; init; } = Array.Empty<GroundDrop>();
+		public GroundDrop[] GroundDrops { get; set; } = Array.Empty<GroundDrop>();
 
-		public Dictionary<long, DungeonPotionUse> DungeonPotions { get; init; } = new Dictionary<long, DungeonPotionUse>();
+		public Dictionary<long, DungeonPotionUse> DungeonPotions { get; set; } = new Dictionary<long, DungeonPotionUse>();
 
-		public DateTimeOffset? RaidDeadline { get; init; }
+		public DateTimeOffset? RaidDeadline { get; set; }
 
-		public Dictionary<int, int> OzmaOrders { get; init; } = new Dictionary<int, int>();
+		public Dictionary<int, int> OzmaOrders { get; set; } = new Dictionary<int, int>();
 
-		public Dictionary<byte, int> FiendWarPartyAreas { get; init; } = new Dictionary<byte, int>();
+		public Dictionary<byte, int> FiendWarPartyAreas { get; set; } = new Dictionary<byte, int>();
 
-		public Dictionary<long, int> FiendWarRetreats { get; init; } = new Dictionary<long, int>();
+		public Dictionary<long, int> FiendWarRetreats { get; set; } = new Dictionary<long, int>();
 
-		public Dictionary<long, RaidTownPosition> FiendWarBasePlacements { get; init; } = new Dictionary<long, RaidTownPosition>();
+		public Dictionary<long, RaidTownPosition> FiendWarBasePlacements { get; set; } = new Dictionary<long, RaidTownPosition>();
 
-		public Dictionary<long, RaidTownPosition> FiendWarPlacements { get; init; } = new Dictionary<long, RaidTownPosition>();
+		public Dictionary<long, RaidTownPosition> FiendWarPlacements { get; set; } = new Dictionary<long, RaidTownPosition>();
+
+		public Dictionary<long, Cn110LegacyRaidMemberDeliveryR168> DeliveryR168 { get; set; } = new Dictionary<long, Cn110LegacyRaidMemberDeliveryR168>();
+
+        public Dictionary<long, Cn110LegacyAuctionProjectionR174> AuctionProjectionR174 { get; set; } = new Dictionary<long, Cn110LegacyAuctionProjectionR174>();
+
+		public Dictionary<long, Cn110LegacyRaidWorldDeliveryR170> WorldDeliveryR170 { get; set; } = new Dictionary<long, Cn110LegacyRaidWorldDeliveryR170>();
+
+		public Dictionary<long, Cn110LegacyRaidCombatResourceR294> CombatResourceR294 { get; set; } = new Dictionary<long, Cn110LegacyRaidCombatResourceR294>();
+
+		public Dictionary<long, Cn110LegacyRaidProgressCommitR310> ProgressCommitR310 { get; set; } = new Dictionary<long, Cn110LegacyRaidProgressCommitR310>();
+
+        public Dictionary<long, Cn110LegacyRaidCardCursorR430> CardCursorR430 { get; set; } = new Dictionary<long, Cn110LegacyRaidCardCursorR430>();
+
+        public Dictionary<long, Cn110LegacyRaidResultHeaderR490> ResultHeaderR490 { get; set; } = new Dictionary<long, Cn110LegacyRaidResultHeaderR490>();
+
+        public Dictionary<long, Dictionary<string, Cn110RaidAuctionWireR530>> AuctionWireR530 { get; set; } = new();
+
+        public Dictionary<long, Dictionary<string, Cn110RaidWireIdentityR700>> WireIdentityR700 { get; set; } = new();
 	}
 
 	public enum Status
@@ -106,7 +126,7 @@ public sealed class RaidRun
 
 		public bool Expired { get; internal set; }
 
-		public int[] Clears { get; internal init; } = Array.Empty<int>();
+		public int[] Clears { get; internal set; } = Array.Empty<int>();
 
 		public DateTimeOffset RetryAfter { get; internal set; }
 
@@ -115,7 +135,7 @@ public sealed class RaidRun
 
 	public sealed record Departure(RaidTownPosition Position, bool Saved = false)
 	{
-		public bool Withdrawn { get; init; }
+		public bool Withdrawn { get; set; }
 	}
 
 	public sealed record GroundDrop(long Character, uint Key, string Encounter, int Phase, byte Party, int Dungeon, int Room, int Layer, ushort Monster, byte[] Core, short? PickedSlot = null);
@@ -180,11 +200,15 @@ public sealed class RaidRun
 
 	public PvfRaidCatalog Pvf => _pvf;
 
-	public bool FiendWarSinglePlayer { get; init; }
+	public static bool AllowSmallGroupStart { get; set; }
+
+	public bool FiendWarSinglePlayer { get; set; }
 
 	public bool SirocoSinglePlayer { get; set; }
 
 	public bool OzmaSinglePlayer { get; set; }
+
+	public RaidSquadFriendlyOptions SquadFriendly { get; set; } = RaidSquadFriendlyOptions.Official;
 
 	public int RaidType => _pvf.ClientRaidId;
 
@@ -337,6 +361,15 @@ public sealed class RaidRun
 			FiendWarPlacements = new Dictionary<long, RaidTownPosition>(_fiendPlacements),
 			FiendWarSinglePlayer = FiendWarSinglePlayer,
 			SirocoSinglePlayer = SirocoSinglePlayer,
+			DeliveryR168 = new Dictionary<long, Cn110LegacyRaidMemberDeliveryR168>(deliveryR168),
+            AuctionProjectionR174 = new Dictionary<long, Cn110LegacyAuctionProjectionR174>(auctionProjectionR174),
+			WorldDeliveryR170 = new Dictionary<long, Cn110LegacyRaidWorldDeliveryR170>(worldDeliveryR170),
+			CombatResourceR294 = new Dictionary<long, Cn110LegacyRaidCombatResourceR294>(combatResourceR294),
+			ProgressCommitR310 = new Dictionary<long, Cn110LegacyRaidProgressCommitR310>(progressCommitR310),
+            CardCursorR430 = new Dictionary<long, Cn110LegacyRaidCardCursorR430>(cardCursorR430),
+            ResultHeaderR490 = new Dictionary<long, Cn110LegacyRaidResultHeaderR490>(resultHeaderR490),
+            AuctionWireR530 = auctionWireR530.ToDictionary(pair => pair.Key, pair => new Dictionary<string, Cn110RaidAuctionWireR530>(pair.Value)),
+            WireIdentityR700 = wireIdentityR700.ToDictionary(pair => pair.Key, pair => new Dictionary<string, Cn110RaidWireIdentityR700>(pair.Value)),
 			OzmaSinglePlayer = OzmaSinglePlayer
 		};
 	}
@@ -349,7 +382,7 @@ public sealed class RaidRun
 		}
 		if ((object)_pendingPaidStart == null)
 		{
-			RaidRun raidRun = Restore(_pvf, Capture(), now, disconnect: false);
+			RaidRun raidRun = Restore(_pvf, Capture(), now, disconnect: false, SquadFriendly);
 			if (!raidRun.StageStart(now))
 			{
 				throw new InvalidOperationException("Invalid paid start checkpoint.");
@@ -359,9 +392,18 @@ public sealed class RaidRun
 		return JsonSerializer.Deserialize<Checkpoint>(JsonSerializer.SerializeToUtf8Bytes(_pendingPaidStart));
 	}
 
-	public static RaidRun Restore(PvfRaidCatalog pvf, Checkpoint saved, DateTimeOffset now, bool disconnect = true)
+	public static RaidRun Restore(PvfRaidCatalog pvf, Checkpoint saved, DateTimeOffset now, bool disconnect = true, RaidSquadFriendlyOptions? squadFriendly = null)
 	{
 		ValidateDeliveryState(pvf, saved);
+		ValidateDeliveryR168(saved);
+        ValidateAuctionProjectionR174(saved);
+		ValidateWorldDeliveryR170(saved);
+		ValidateCombatResourceR294(saved);
+		ValidateProgressCommitR310(saved);
+        ValidateCardCursorR430(saved);
+        ValidateResultHeaderR490(saved);
+        ValidateAuctionWireR530(saved);
+        ValidateWireIdentityR700(saved);
 		if (saved.OzmaSinglePlayer && (!pvf.IsOzma || saved.Mode != RaidRules.Mode.Normal || saved.Members.Length != 1))
 		{
 			throw new InvalidDataException("Invalid Ozma single-player checkpoint.");
@@ -441,7 +483,8 @@ public sealed class RaidRun
 			Recruitment = CopyRecruitment(saved.Recruitment),
 			FiendWarSinglePlayer = saved.FiendWarSinglePlayer,
 			SirocoSinglePlayer = saved.SirocoSinglePlayer,
-			OzmaSinglePlayer = saved.OzmaSinglePlayer
+			OzmaSinglePlayer = saved.OzmaSinglePlayer,
+			SquadFriendly = squadFriendly ?? RaidSquadFriendlyOptions.Official
 		};
 		foreach (KeyValuePair<int, PhaseReward> item in CopyRewards(saved.Rewards))
 		{
@@ -449,6 +492,15 @@ public sealed class RaidRun
 		}
 		raid.movieFinished.UnionWith(saved.MovieFinished);
 		raid.released.UnionWith(saved.Released);
+		raid.RestoreDeliveryR168(saved.DeliveryR168);
+        raid.RestoreAuctionProjectionR174(saved.AuctionProjectionR174);
+		raid.RestoreWorldDeliveryR170(saved.WorldDeliveryR170);
+		raid.RestoreCombatResourceR294(saved.CombatResourceR294);
+		raid.RestoreProgressCommitR310(saved.ProgressCommitR310);
+        raid.RestoreCardCursorR430(saved.CardCursorR430);
+        raid.RestoreResultHeaderR490(saved.ResultHeaderR490);
+        raid.RestoreAuctionWireR530(saved.AuctionWireR530);
+        raid.RestoreWireIdentityR700(saved.WireIdentityR700);
 		foreach (KeyValuePair<long, Departure> departure in saved.Departures)
 		{
 			raid.departures.Add(departure.Key, departure.Value);
@@ -597,7 +649,7 @@ public sealed class RaidRun
 		}
 		if ((object)saved.Phase != null)
 		{
-			raid.Phase = RaidPhase.Restore(raid.Rules.Phases[saved.PhaseIndex], saved.Route, saved.Phase);
+			raid.Phase = RaidPhase.Restore(raid.Rules.Phases[saved.PhaseIndex], saved.Route, saved.Phase, raid.SquadFriendly);
 		}
 		RaidAuction.Checkpoint auction = saved.Auction;
 		if ((object)auction != null)
@@ -917,7 +969,10 @@ public sealed class RaidRun
 
 	public bool Prepare(long actor, DateTimeOffset now)
 	{
-		if (actor != Leader || State != Status.Recruiting || _members.Count < _pvf.Integer("raid start minimum member") || _members.Values.Any((Member m) => m.DisconnectedAt.HasValue))
+		int minimumMembers = (AllowSmallGroupStart || IsSolo || FiendWarSinglePlayer || SirocoSinglePlayer || OzmaSinglePlayer)
+			? 1
+			: _pvf.Integer("raid start minimum member");
+		if (actor != Leader || State != Status.Recruiting || _members.Count < minimumMembers || _members.Values.Any((Member m) => m.DisconnectedAt.HasValue))
 		{
 			return false;
 		}
@@ -961,7 +1016,7 @@ public sealed class RaidRun
 						sanity.Restore(sanity2, _members.Keys.ToHashSet());
 					}
 				}
-				BeginPhase(pendingPaidStart.PhaseIndex, pendingPaidStart.PhaseStartedAt, RaidPhase.Restore(Rules.Phases[0], Route, pendingPaidStart.Phase));
+				BeginPhase(pendingPaidStart.PhaseIndex, pendingPaidStart.PhaseStartedAt, RaidPhase.Restore(Rules.Phases[0], Route, pendingPaidStart.Phase, SquadFriendly));
 				Deadline = pendingPaidStart.Deadline;
 				_pendingPaidStart = null;
 				if (_pvf.IsFiendWar)
@@ -983,11 +1038,11 @@ public sealed class RaidRun
 		Paid = true;
 		if (_pvf.IsPrey)
 		{
-			RaidDeadline = now.AddSeconds(_pvf.Integer("phase total time over"));
+			RaidDeadline = now.AddSeconds(SquadFriendly.EffectiveRaidDurationSeconds(_pvf.Integer("phase total time over")));
 		}
 		else if ((_pvf.IsOzma || _pvf.IsFiendWar) && IsSolo)
 		{
-			RaidDeadline = now.AddSeconds(_pvf.Integer("single raid time over"));
+			RaidDeadline = now.AddSeconds(SquadFriendly.EffectiveRaidDurationSeconds(_pvf.Integer("single raid time over")));
 		}
 		BeginPhase(0, now);
 		if (_pvf.IsFiendWar)
@@ -1017,14 +1072,15 @@ public sealed class RaidRun
 				previous = new Dictionary<string, int> { ["fix difficulty"] = ((recruitment.Options.NativeOptions[4] == 1) ? 1 : 0) };
 			}
 		}
-		Phase = prepared ?? new RaidPhase(Rules.Phases[index], Route, now, previous);
+		Phase = prepared ?? new RaidPhase(Rules.Phases[index], Route, now, previous, squadFriendly: SquadFriendly);
+		Phase.SquadFriendly = SquadFriendly;
 		Phase.FiendWarSinglePlayer = FiendWarSinglePlayer;
 		Phase.SirocoSinglePlayer = SirocoSinglePlayer;
 		if (prepared == null)
 		{
 			Phase.CarryPreyRaidTimers(phase);
 		}
-		Deadline = RaidDeadline ?? now.AddSeconds(_pvf.Integers("phase time over")[index]);
+		Deadline = RaidDeadline ?? now.AddSeconds(SquadFriendly.EffectiveRaidDurationSeconds(_pvf.Integers("phase time over")[index]));
 		State = Status.Fighting;
 		_battles.Clear();
 		_battleDeadlines.Clear();
@@ -1110,7 +1166,7 @@ public sealed class RaidRun
 		{
 			if ((object)checkpoint != null)
 			{
-				Phase = RaidPhase.Restore(Rules.Phases[PhaseIndex], Route, checkpoint);
+				Phase = RaidPhase.Restore(Rules.Phases[PhaseIndex], Route, checkpoint, SquadFriendly);
 			}
 			return false;
 		}
@@ -1125,7 +1181,7 @@ public sealed class RaidRun
 		int num = (_pvf.IsFiendWar ? _pvf.FiendWarVariant(IsSolo).Areas.Single((FiendWarRules.Area a) => a.Dungeon == dungeon).LimitSeconds : _pvf.DungeonInteger(dungeon, "limit time"));
 		if (num > 0)
 		{
-			_battleDeadlines[party] = now.AddSeconds(num);
+			_battleDeadlines[party] = now.AddSeconds(SquadFriendly.EffectiveLegacyDungeonLimitSeconds(num));
 		}
 		else
 		{
@@ -1218,10 +1274,11 @@ public sealed class RaidRun
 			}
 			foreach (Member item2 in _members.Values.Where((Member m) => m.Party == party))
 			{
-				item2.RetryAfter = now.AddSeconds(_pvf.IsFiendWar ? FiendWarRetreatPenalty(item2.Character) : ((_pvf.IsOzma && dungeon2.RetryGroup > 0) ? _pvf.Integers("revival time")[PhaseIndex] : num));
+				int retrySeconds = _pvf.IsFiendWar ? FiendWarRetreatPenalty(item2.Character) : ((_pvf.IsOzma && dungeon2.RetryGroup > 0) ? _pvf.Integers("revival time")[PhaseIndex] : num);
+				item2.RetryAfter = now.AddSeconds(SquadFriendly.EffectiveRetreatRetrySeconds(retrySeconds));
 				if (_pvf.IsOzma && !OzmaSinglePlayer && dungeon2.RetryGroup > 0)
 				{
-					item2.GroupRetryAfter[dungeon2.RetryGroup] = now.AddSeconds(dungeon2.RetrySeconds);
+					item2.GroupRetryAfter[dungeon2.RetryGroup] = now.AddSeconds(SquadFriendly.EffectiveRetreatRetrySeconds(dungeon2.RetrySeconds));
 				}
 			}
 		}
@@ -1479,7 +1536,6 @@ public sealed class RaidRun
 
 	public bool WithdrawMember(long character, RaidTownPosition position, DateTimeOffset now)
 	{
-		Member member = default;
 		if (released.Contains(character))
 		{
 			return departures[character].Position == position;
@@ -1491,6 +1547,7 @@ public sealed class RaidRun
 			bool flag2 = (((uint)(state - 1) <= 1u || state == Status.Intermission) ? true : false);
 			flag = !flag2;
 		}
+		Member member = default;
 		int num;
 		if (!flag)
 		{

@@ -112,7 +112,7 @@ public sealed class PvfPortableAmplification
 		{
 			JsonElement[] array2 = PvfUpgradeTicket.Values(source, tag);
 			uint value;
-			return array2 != null && array2.Length == 1 && array2[0].TryGetUInt32(out value);
+			return array2 != null && array2.Length == 1 && array2[0].ValueKind == JsonValueKind.Number && array2[0].TryGetUInt32(out value);
 		}
 		case "[action usable server type]":
 		{

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -21,6 +22,7 @@ using DNF115CN.Server.Hosting;
 using DNF115CN.Server.Preflight;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.Logging;
 
@@ -29,6 +31,19 @@ public class Program
 	private static async Task<int> Main(string[] args)
 	{
 		Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+		TimerResolution.Raise();
+		try
+		{
+			return await RunMainAsync(args);
+		}
+		finally
+		{
+			TimerResolution.Restore();
+		}
+	}
+
+	private static async Task<int> RunMainAsync(string[] args)
+	{
 		if (args.Contains("--help", StringComparer.OrdinalIgnoreCase) || args.Contains("-h", StringComparer.OrdinalIgnoreCase))
 		{
 			Console.WriteLine("用法: DNF115CN.Server --client-directory <DOF 115 台改客户端目录> [--config <server.json>] [--check]");
@@ -36,9 +51,24 @@ public class Program
 			Console.WriteLine("  --credit-cash <account> --amount <positive integer> --receipt <unique key>   Local-only credit with backup; no listeners");
 			Console.WriteLine("  --build-pvf-cache   预先建立当前客户端的 PVF 缓存（含物品索引），逐行输出进度；不监听端口、不碰存档");
 			Console.WriteLine("  --pvf-cache-status  只检查当前客户端的 PVF 缓存是否已完整建立");
+			Console.WriteLine("  --audit-save <db>   只读审计存档 SQLite 数据库完整性、212B 状态与孤儿物品并输出 JSON 报告（健康返 0、发现异常返 1）");
 			Console.WriteLine("  --launcher-control  登录器后台托管：标准输入关闭（或收到一行 stop）时正常停止");
 			Console.WriteLine("编解码自检已移到测试工程，用 test.bat 运行。");
 			return 0;
+		}
+		if (args.Contains("--audit-save", StringComparer.OrdinalIgnoreCase))
+		{
+			string? auditPath;
+			try
+			{
+				auditPath = ReadOption(args, "--audit-save");
+			}
+			catch (ConfigException ex)
+			{
+				Console.Error.WriteLine(ex.Message);
+				return 2;
+			}
+			return SaveAuditCommand.Run(auditPath!, Console.Out, Console.Error);
 		}
 		string text;
 		ServerConfig config;
@@ -52,7 +82,7 @@ public class Program
 				config.ClientDirectory = Path.GetFullPath(text2);
 			}
 		}
-		catch (Exception ex) when ((ex is ConfigException || ex is IOException || ex is JsonException) ? true : false)
+		catch (Exception ex) when (((ex is ConfigException || ex is IOException || ex is JsonException) ? 1 : 0) != 0)
 		{
 			Console.Error.WriteLine("配置错误: " + ex.Message);
 			return 2;
@@ -84,8 +114,7 @@ public class Program
 						CashShopResult cashShopResult = LocalCashCredit.Apply(config.ResolveDatabasePath(), cashAccount, result, text3);
 						Console.WriteLine($"Local cash credit: {cashShopResult.Status}; balance={cashShopResult.Balance}");
 						CashShopStatus status = cashShopResult.Status;
-						bool flag = (uint)status <= 1u;
-						return (!flag) ? 2 : 0;
+						return ((uint)status > 1u) ? 2 : 0;
 					}
 				}
 				throw new ArgumentException("Cash credit requires --amount and --receipt");
@@ -110,6 +139,23 @@ public class Program
 				Task.Run(() => WatchLauncherAsync(stop));
 			}
 			ServerComposition composition = ServerComposition.Create(config);
+			Cn115GmConsole gmConsole = composition.Console;
+			if (gmConsole != null && gmConsole.HasIndex)
+			{
+				Task.Run(() =>
+				{
+					try
+					{
+						gmConsole.Categories();
+						gmConsole.Browse(new ItemIndexFilter(null, null, null, null, 0, 0, null), 50, 0);
+					}
+					catch (Exception)
+					{
+					}
+				});
+			}
+			(long, long) tuple = MemoryTrim.Run();
+			composition.Log.Write(DNF115CN.Server.Diagnostics.LogLevel.Info, "MEMORY", $"启动装载完成，工作集 {tuple.Item1}MB → {tuple.Item2}MB");
 			int result2;
 			try
 			{
@@ -143,7 +189,7 @@ public class Program
 					{
 						log.Write(DNF115CN.Server.Diagnostics.LogLevel.Error, "BOOT", ex3.Message);
 						num = 1;
-						goto end_IL_0c09;
+						goto end_IL_0d68;
 					}
 					WebApplicationBuilder webApplicationBuilder = WebApplication.CreateBuilder(new WebApplicationOptions
 					{
@@ -157,50 +203,123 @@ public class Program
 						kestrel.Listen(IPAddress.Parse(config.BindAddress), config.HttpPort);
 					});
 					WebApplication app = webApplicationBuilder.Build();
+					app.Use(async (HttpContext context, RequestDelegate next) =>
+					{
+						long startTicks = Stopwatch.GetTimestamp();
+						await next(context);
+						TimeSpan elapsedTime = Stopwatch.GetElapsedTime(startTicks);
+						if (elapsedTime.TotalMilliseconds >= 1000.0)
+						{
+							log.Write(DNF115CN.Server.Diagnostics.LogLevel.Warn, "HTTP-SLOW", $"{context.Request.Method} {context.Request.Path}{context.Request.QueryString} → {context.Response.StatusCode} 用时 {elapsedTime.TotalMilliseconds:F0}ms");
+						}
+					});
 					LoginApi.Map(app, composition, now);
 					GmApi.Map(app, composition);
+					BufferRentalGameApi.Map(app, composition);
 					PlatformCompatApi.Map(app, config, log, composition.AdvertiseAddress);
 					try
 					{
 						await app.StartAsync();
 					}
-					catch (Exception ex4) when ((ex4 is IOException || ex4 is SocketException || ex4 is InvalidOperationException) ? true : false)
+					catch (Exception ex4) when (((ex4 is IOException || ex4 is SocketException || ex4 is InvalidOperationException) ? 1 : 0) != 0)
 					{
 						log.Write(DNF115CN.Server.Diagnostics.LogLevel.Error, "BOOT", $"HTTP {config.HttpPort} 启动失败：{ex4.Message}");
 						num = 1;
-						goto end_IL_0c09;
+						goto end_IL_0d68;
 					}
-					log.Write(DNF115CN.Server.Diagnostics.LogLevel.Info, "BOOT", $"HTTP 登录接口 http://{config.BindAddress}:{config.HttpPort}/api/login ；" + (launcherControl ? "由登录器在后台托管" : "按 Ctrl+C 停止"));
-					Console.CancelKeyPress += (object? _, ConsoleCancelEventArgs e) =>
-					{
-						e.Cancel = true;
-						stop.Cancel();
-					};
-					app.Lifetime.ApplicationStopping.Register(() =>
-					{
-						stop.Cancel();
-					});
-					using (new Timer((object? _) =>
-					{
-						int num2 = composition.Sessions.Collect(DateTimeOffset.Now);
-						if (num2 > 0)
-						{
-							log.Write(DNF115CN.Server.Diagnostics.LogLevel.Debug, "SESSION", $"回收空闲逻辑会话 {num2} 个");
-						}
-					}, null, TimeSpan.FromMinutes(1L), TimeSpan.FromMinutes(1L)))
+					WebApplication gmApp = null;
+					try
 					{
 						try
 						{
-							await Task.Delay(-1, stop.Token);
+							if (config.LocalEnhancedGm)
+							{
+								gmApp = GmV18Host.Build(composition);
+								await gmApp.StartAsync();
+								log.Write(DNF115CN.Server.Diagnostics.LogLevel.Info, "BOOT", $"GM 增强控制台 http://127.0.0.1:{7002}/ 已就绪");
+							}
 						}
-						catch (OperationCanceledException)
+						catch (Exception ex5)
+						{
+							log.Write(DNF115CN.Server.Diagnostics.LogLevel.Warn, "BOOT", $"GM 增强控制台端口 {7002} 启动跳过：{ex5.Message}");
+							if (gmApp != null)
+							{
+								try
+								{
+									await gmApp.DisposeAsync();
+								}
+								catch
+								{
+								}
+								gmApp = null;
+							}
+						}
+						log.Write(DNF115CN.Server.Diagnostics.LogLevel.Info, "BOOT", $"HTTP 登录接口 http://{config.BindAddress}:{config.HttpPort}/api/login ；" + (launcherControl ? "由登录器在后台托管" : "按 Ctrl+C 停止"));
+						Console.CancelKeyPress += (object? _, ConsoleCancelEventArgs e) =>
+						{
+							e.Cancel = true;
+							stop.Cancel();
+						};
+						app.Lifetime.ApplicationStopping.Register(() =>
+						{
+							stop.Cancel();
+						});
+						using (new Timer((object? _) =>
+						{
+							int num2 = composition.Sessions.Collect(DateTimeOffset.Now);
+							if (num2 > 0)
+							{
+								log.Write(DNF115CN.Server.Diagnostics.LogLevel.Debug, "SESSION", $"回收空闲逻辑会话 {num2} 个");
+							}
+						}, null, TimeSpan.FromMinutes(1L), TimeSpan.FromMinutes(1L)))
+						{
+							_ = 6;
+							try
+							{
+								await Task.Delay(-1, stop.Token);
+							}
+							catch (OperationCanceledException)
+							{
+							}
+							log.Write(DNF115CN.Server.Diagnostics.LogLevel.Info, "BOOT", "正在停止…");
+							num = 0;
+						}
+					}
+					finally
+					{
+						if (gmApp != null)
+						{
+							try
+							{
+								await gmApp.StopAsync();
+							}
+							catch
+							{
+							}
+							try
+							{
+								await gmApp.DisposeAsync();
+							}
+							catch
+							{
+							}
+						}
+						try
+						{
+							await app.StopAsync();
+						}
+						catch
 						{
 						}
-						log.Write(DNF115CN.Server.Diagnostics.LogLevel.Info, "BOOT", "正在停止…");
-						await app.StopAsync();
-						num = 0;
+						try
+						{
+							await app.DisposeAsync();
+						}
+						catch
+						{
+						}
 					}
-					end_IL_0c09:;
+					end_IL_0d68:;
 				}
 				result2 = num;
 			}
@@ -290,6 +409,10 @@ public class Program
 				while (text4 != null && !text4.Trim().Equals("stop", StringComparison.OrdinalIgnoreCase));
 			}
 			catch (OperationCanceledException)
+			{
+				return;
+			}
+			catch (ObjectDisposedException)
 			{
 				return;
 			}

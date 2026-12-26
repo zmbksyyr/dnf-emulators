@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Data.Sqlite;
 
 namespace DNF115CN.Persistence;
@@ -45,7 +47,8 @@ public sealed class SqliteDevilContractStore(SqliteConnectionFactory factory)
 		{
 			return false;
 		}
-		if (!SqliteInventoryStore.QueueMail(sqliteConnection, sqliteTransaction, account, character, Guid.NewGuid(), "任务助手", attachments, use.NowSeconds, expires))
+		Guid mailReq = new Guid(SHA256.HashData(Encoding.UTF8.GetBytes($"devil-helper:{account}:{character}:{use.Slot}:{use.Day}")).AsSpan(0, 16));
+		if (!SqliteInventoryStore.QueueMail(sqliteConnection, sqliteTransaction, account, character, mailReq, "任务助手", attachments, use.NowSeconds, expires))
 		{
 			return false;
 		}
@@ -76,7 +79,7 @@ public sealed class SqliteDevilContractStore(SqliteConnectionFactory factory)
 				throw new InvalidDataException("Devil contract expiry exceeds the client time range");
 			}
 			sqliteCommand.Parameters.AddWithValue("$until", num);
-			sqliteCommand.CommandText = "INSERT INTO account_devil_contract VALUES($account,$slot,$until) ON CONFLICT(account_id,slot) DO UPDATE SET until_seconds=$until";
+			sqliteCommand.CommandText = "INSERT INTO account_devil_contract(account_id,slot,until_seconds) VALUES($account,$slot,$until) ON CONFLICT(account_id,slot) DO UPDATE SET until_seconds=$until";
 			sqliteCommand.ExecuteNonQuery();
 		}
 	}
@@ -112,7 +115,7 @@ public sealed class SqliteDevilContractStore(SqliteConnectionFactory factory)
 		}
 		sqliteCommand.Parameters.AddWithValue("$day", use.Day);
 		sqliteCommand.Parameters.AddWithValue("$limit", use.Limit);
-		sqliteCommand.CommandText = "INSERT INTO character_devil_usage VALUES($character,$slot,$day,1)\nON CONFLICT(character_id,slot) DO UPDATE SET day=$day,used=CASE WHEN day<$day THEN 1 ELSE used+1 END\nWHERE day<$day OR (day=$day AND used<$limit)";
+		sqliteCommand.CommandText = "INSERT INTO character_devil_usage(character_id,slot,day,used) VALUES($character,$slot,$day,1)\nON CONFLICT(character_id,slot) DO UPDATE SET day=$day,used=CASE WHEN day<$day THEN 1 ELSE used+1 END\nWHERE day<$day OR (day=$day AND used<$limit)";
 		return sqliteCommand.ExecuteNonQuery() == 1;
 	}
 }

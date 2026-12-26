@@ -22,20 +22,20 @@ public sealed class PvfImageCommunication
 	{
 		JsonElement[] tokens = script.GetProperty("tokens").EnumerateArray().ToArray();
 		List<ImageCommunicationTarget> list = new List<ImageCommunicationTarget>();
-		int Read(int index)
-		{
-			if (index + 1 >= tokens.Length || tokens[index + 1][0].GetInt32() != 0)
-			{
-				throw new InvalidDataException("Invalid image communication PVF integer");
-			}
-			return tokens[index + 1][1].GetInt32();
-		}
 		List<ushort> list2 = new List<ushort>();
 		int? num = null;
 		int? num2 = null;
 		int? num3 = null;
 		ushort? num4 = null;
 		bool flag = false;
+		int Read(int index)
+		{
+			if (index + 1 >= tokens.Length || tokens[index + 1][0].GetInt32() != 0 || !tokens[index + 1][1].TryGetInt32(out var value))
+			{
+				throw new InvalidDataException("Expected image communication integer");
+			}
+			return value;
+		}
 		for (int i = 0; i < tokens.Length; i++)
 		{
 			if (tokens[i][0].GetInt32() != 3)

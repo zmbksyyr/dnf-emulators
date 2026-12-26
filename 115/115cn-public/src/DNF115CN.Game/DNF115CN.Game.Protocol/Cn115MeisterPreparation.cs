@@ -55,21 +55,21 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 
 	private Cn115SpecialGroundRewards? groundRewards;
 
-	public TimeProvider Clock { get; init; } = TimeProvider.System;
+	public TimeProvider Clock { get; set; } = TimeProvider.System;
 
-	public SemaphoreSlim? OperationGate { get; init; }
+	public SemaphoreSlim? OperationGate { get; set; }
 
-	public bool NeverExpire { get; init; }
+	public bool NeverExpire { get; set; }
 
-	public ushort StartFailureCode { get; init; } = 1;
+	public ushort StartFailureCode { get; set; } = 1;
 
 	public Cn115MeisterAwards? Awards { get; private set; }
 
-	public Func<Cn115PartyDirectory.Snapshot, CancellationToken, Task>? PublishParty { get; init; }
+	public Func<Cn115PartyDirectory.Snapshot, CancellationToken, Task>? PublishParty { get; set; }
 
-	public Func<QuestAdventureProfile, byte[], byte[][]>? RollGround { get; init; }
+	public Func<QuestAdventureProfile, byte[], byte[][]>? RollGround { get; set; }
 
-	public Random GroundRandom { get; init; } = Random.Shared;
+	public Random GroundRandom { get; set; } = Random.Shared;
 
 	public async Task<bool> GmMoveRoomAsync(GameConnectionState c, GmRoomTarget target, CancellationToken ct)
 	{
@@ -129,6 +129,7 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 					case 71:
 					case 72:
 					case 191:
+					case 1426:
 					case 1991:
 						flag = true;
 						break;
@@ -160,8 +161,8 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 							if (run.State == MeisterRun.RunState.Suspended)
 							{
 								Admission(party, now, initial: false);
-								string text2 = $"resume:{run.Attempt}";
-								runs.Execute(owner, id, text2, Encoding.UTF8.GetBytes(text2), now, (MeisterRun next) =>
+								string text3 = $"resume:{run.Attempt}";
+								runs.Execute(owner, id, text3, Encoding.UTF8.GetBytes(text3), now, (MeisterRun next) =>
 								{
 									if (!next.Resume(owner.Character, now))
 									{
@@ -178,8 +179,8 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 							{
 								return true;
 							}
-							string text3 = $"skip:{run.Attempt}";
-							if ((object)runs.Execute(owner, id, text3, Encoding.UTF8.GetBytes(text3), now, (MeisterRun next) =>
+							string text2 = $"skip:{run.Attempt}";
+							if ((object)runs.Execute(owner, id, text2, Encoding.UTF8.GetBytes(text2), now, (MeisterRun next) =>
 							{
 								if (!next.SkipFirstPhase(owner.Character, run.Attempt, now))
 								{
@@ -198,9 +199,7 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 							flag = frame.Length != 29;
 							if (!flag)
 							{
-								MeisterRun.RunState state = run.State;
-								bool flag2 = (uint)(state - 3) <= 1u;
-								flag = !flag2;
+								flag = (uint)(run.State - 3) > 1u;
 							}
 							if (flag)
 							{
@@ -229,19 +228,18 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 						default:
 						{
 							ushort num = opcode;
-							if ((num == 46 || (uint)(num - 69) <= 3u) ? true : false)
+							bool flag2 = opcode == 42 && frame.Length == 13 && run.State == MeisterRun.RunState.Result;
+							if (flag2 || num == 46 || (uint)(num - 69) <= 3u || num == 1426)
 							{
 								flag = opcode == 72 && frame.Length == 29;
 								if (flag)
 								{
-									MeisterRun.RunState state = run.State;
-									bool flag2 = (uint)(state - 1) <= 1u;
-									flag = flag2;
+									flag = (uint)(run.State - 1) <= 1u;
 								}
 								if (flag)
 								{
 									byte[] array = Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false);
-									if (array[0] == 1 && array[1] == 2 && array[2] == 1)
+									if (array[0] == 1 && array[1] == 2 && array[2] <= 1)
 									{
 										await Retreat(c, party, run, opcode, ct);
 									}
@@ -255,23 +253,33 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 								{
 								case 46:
 									return true;
+								case 42:
 								case 72:
 								{
-									if (frame.Length != 29)
+									if (!flag2 && frame.Length != 29)
 									{
 										return true;
 									}
-									byte[] array2 = Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false);
-									if (array2[0] != 1 || array2[1] != 2 || array2[2] != 1)
+									byte[] array2 = (flag2 ? Array.Empty<byte>() : Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false));
+									if (!flag2 && (array2[0] != 1 || array2[1] != 2 || array2[2] > 1))
 									{
 										return true;
 									}
+									Cn115PartyDirectory.Member[] fanout = ((!flag2 && party.Leader == owner.Character) ? party.Members.Where((Cn115PartyDirectory.Member m) => m.Character != owner.Character && m.Connection != null && !m.Connection.Disconnected.IsCancellationRequested && m.Connection.Session.AccountId == m.Account && m.Connection.Session.SelectedCharacterId == m.Character && resultViews.Contains((id, m.Connection.ConnectionId)) && !run.HasAcknowledged(m.Character)).ToArray() : Array.Empty<Cn115PartyDirectory.Member>());
 									string text = $"ack:{owner.Character}";
 									if ((object)runs.Execute(owner, id, text, Encoding.UTF8.GetBytes(text), now, (MeisterRun next) =>
 									{
 										if (!next.Acknowledge(owner.Character))
 										{
 											throw new InvalidDataException("Laboratory result owner changed");
+										}
+										Cn115PartyDirectory.Member[] array5 = fanout;
+										foreach (Cn115PartyDirectory.Member member3 in array5)
+										{
+											if (next.State == MeisterRun.RunState.Result && !next.HasAcknowledged(member3.Character))
+											{
+												next.Acknowledge(member3.Character);
+											}
 										}
 										return new MeisterRunStore.Transition(new byte[1] { 1 }, Array.Empty<SpecialDungeonEconomy>());
 									}) == null)
@@ -280,11 +288,52 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 									}
 									try
 									{
-										await adventure.AcknowledgeLegionResult(c, array2[0], array2[1], ct);
+										if (!flag2)
+										{
+											goto IL_0d2d;
+										}
+										MeisterBattle meisterBattle = c.QuestAdventure?.Meister;
+										if (meisterBattle == null)
+										{
+											goto IL_0d2d;
+										}
+										MeisterBattle.Participant participant = meisterBattle.Members.SingleOrDefault((MeisterBattle.Participant m) => m.Connection == c && m.State == c.QuestAdventure);
+										if (participant != null)
+										{
+											await adventure.ReturnMeisterAsync(participant, acknowledge: true, ct);
+										}
+										goto end_IL_0c50;
+										IL_0d2d:
+										if (!flag2)
+										{
+											await adventure.AcknowledgeLegionResult(c, array2[0], array2[1], ct);
+										}
+										end_IL_0c50:;
 									}
 									catch (IOException ex)
 									{
 										log.Write(ProtocolLogLevel.Warn, "MEISTER", "Committed return ACK retained: " + ex.Message, c.ConnectionId);
+									}
+									catch (OperationCanceledException ex2) when (Cn110CommittedReturnAckR82.IsDisconnectedRecipient(ex2, c, ct))
+									{
+										log.Write(ProtocolLogLevel.Warn, "MEISTER", "Committed return ACK retained: " + ex2.Message, c.ConnectionId);
+									}
+									Cn115PartyDirectory.Member[] array3 = fanout;
+									foreach (Cn115PartyDirectory.Member member in array3)
+									{
+										GameConnectionState tc = member.Connection;
+										try
+										{
+											await adventure.AcknowledgeLegionResult(tc, array2[0], array2[1], ct);
+										}
+										catch (IOException ex3)
+										{
+											log.Write(ProtocolLogLevel.Warn, "MEISTER", "Committed return ACK retained: " + ex3.Message, tc.ConnectionId);
+										}
+										catch (OperationCanceledException ex4) when (Cn110CommittedReturnAckR82.IsDisconnectedRecipient(ex4, tc, ct))
+										{
+											log.Write(ProtocolLogLevel.Warn, "MEISTER", "Committed return ACK retained: " + ex4.Message, tc.ConnectionId);
+										}
 									}
 									await AdvanceAsync(party, ct);
 									return true;
@@ -292,7 +341,11 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 								default:
 									num = opcode;
 									flag = (uint)(num - 69) <= 1u;
-									if ((flag && frame.Length == 13) || (opcode == 71 && frame.Length == 21 && ((ReadOnlySpan<byte>)Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false).AsSpan()).IndexOfAnyExcept((byte)0) < 0))
+									if (opcode == 1426 && frame.Length == 13)
+									{
+										await adventure.AcknowledgeMeisterCardAsync(c, 71, ct);
+									}
+									else if ((flag && frame.Length == 13) || (opcode == 71 && frame.Length == 21 && ((ReadOnlySpan<byte>)Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false).AsSpan()).IndexOfAnyExcept((byte)0) < 0))
 									{
 										await adventure.AcknowledgeMeisterCardAsync(c, opcode, ct);
 									}
@@ -302,11 +355,21 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 							flag = opcode == 37;
 							if (flag)
 							{
-								MeisterRun.RunState state = run.State;
-								bool flag2 = (uint)(state - 3) <= 2u;
-								flag = flag2;
+								flag = (uint)(run.State - 3) <= 2u;
 							}
-							if ((flag || run.State == MeisterRun.RunState.Fighting || (opcode == 43 && run.State == MeisterRun.RunState.Succeeded)) && (run.State != MeisterRun.RunState.Fighting || !(run.Deadline <= now)))
+							bool flag3 = flag || run.State == MeisterRun.RunState.Fighting;
+							if (!flag3)
+							{
+								bool flag4 = opcode == 43 && !run.HasAcknowledged(owner.Character);
+								if (flag4)
+								{
+									MeisterRun.RunState state = run.State;
+									bool flag5 = (uint)(state - 4) <= 1u;
+									flag4 = flag5;
+								}
+								flag3 = flag4;
+							}
+							if (flag3 && (run.State != MeisterRun.RunState.Fighting || !(run.Deadline <= now)))
 							{
 								QuestAdventureState state2 = c.QuestAdventure;
 								if (state2 != null)
@@ -314,8 +377,8 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 									MeisterBattle meister = state2.Meister;
 									if (meister != null && !(meister.RunId != id) && meister.Attempt == run.Attempt && adventure != null && frame.Length >= 13)
 									{
-										MeisterBattle.Participant member = meister.Members.SingleOrDefault((MeisterBattle.Participant p) => p.Connection == c && p.State == state2);
-										if ((object)member == null || !member.EntrySent || !member.RoomSent)
+										MeisterBattle.Participant member2 = meister.Members.SingleOrDefault((MeisterBattle.Participant p) => p.Connection == c && p.State == state2);
+										if ((object)member2 == null || !member2.EntrySent || !member2.RoomSent)
 										{
 											return true;
 										}
@@ -324,14 +387,14 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 											await Retreat(c, party, run, opcode, ct);
 											return true;
 										}
-										byte[] array3 = Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false);
-										if (opcode == 37 && array3.Length == 16)
+										byte[] array4 = Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false);
+										if (opcode == 37 && array4.Length == 16)
 										{
 											Cn115QuestAdventure.RefreshMeister(meister, run);
-											await adventure.LoadMeisterAsync(member, ct);
+											await adventure.LoadMeisterAsync(member2, ct);
 											foreach (ushort item in state2.Dead)
 											{
-												await SendLootDeath(run, member, item, ct);
+												await SendLootDeath(run, member2, item, ct);
 											}
 											foreach (MeisterRun.Member item2 in run.Members.Where((MeisterRun.Member m) => !m.Expired && m.LifeGeneration > 0))
 											{
@@ -340,26 +403,26 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 											await AdvanceAsync(party, ct);
 											return true;
 										}
-										if (!state2.Loaded || run.Members.Single((MeisterRun.Member m) => m.Character == owner.Character).Dead || MeisterBattle.Cell(state2.CurrentRoom) != run.Position)
+										if (!state2.Loaded || (run.Members.Single((MeisterRun.Member m) => m.Character == owner.Character).Dead && run.State != MeisterRun.RunState.Result) || MeisterBattle.Cell(state2.CurrentRoom) != run.Position)
 										{
 											return true;
 										}
 										if (opcode == 39)
 										{
-											int num2 = array3.Length;
-											if (num2 >= 88 && num2 <= 512 && array3.Length % 8 == 0)
+											int num3 = array4.Length;
+											if (num3 >= 88 && num3 <= 512 && array4.Length % 8 == 0)
 											{
-												await MonsterDied(c, run, state2, BinaryPrimitives.ReadUInt16LittleEndian(array3), ct);
+												await MonsterDied(c, run, state2, BinaryPrimitives.ReadUInt16LittleEndian(array4), ct);
 												break;
 											}
 										}
-										if (opcode == 43 && array3.Length == 24)
+										if (opcode == 43 && array4.Length == 24)
 										{
-											await PickLoot(c, run, state2, array3, ct);
+											await PickLoot(c, run, state2, array4, ct);
 										}
-										else if (opcode == 45 && array3.Length == 128)
+										else if (opcode == 45 && array4.Length == 128)
 										{
-											await Move(c, run, state2, frame, array3, ct);
+											await Move(c, run, state2, frame, array4, ct);
 										}
 										break;
 									}
@@ -369,9 +432,9 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 						}
 						}
 					}
-					catch (Exception ex2) when ((ex2 is InvalidDataException || ex2 is ArgumentException || ex2 is OverflowException) ? true : false)
+					catch (Exception ex5) when (((ex5 is InvalidDataException || ex5 is ArgumentException || ex5 is OverflowException) ? 1 : 0) != 0)
 					{
-						log.Write(ProtocolLogLevel.Warn, "MEISTER", $"C{opcode} rejected: {ex2.Message}", c.ConnectionId);
+						log.Write(ProtocolLogLevel.Warn, "MEISTER", $"C{opcode} rejected: {ex5.Message}", c.ConnectionId);
 					}
 					return true;
 				}
@@ -426,6 +489,10 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 			{
 				log.Write(ProtocolLogLevel.Warn, "MEISTER", "Committed death retained: " + ex.Message, p.Connection.ConnectionId);
 			}
+			catch (OperationCanceledException ex2) when (Cn110PartyDeathFanoutR66.IsDisconnectedRecipient(ex2, p.Connection, ct))
+			{
+				log.Write(ProtocolLogLevel.Warn, "MEISTER", "Committed death retained: " + ex2.Message, p.Connection.ConnectionId);
+			}
 		}
 		await PublishState(run, ct);
 	}
@@ -451,28 +518,28 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 		switch (num2)
 		{
 		case -1:
-			if (num3 != 0)
+			if (num3 == 0)
 			{
-				goto default;
+				num4 = 0;
+				break;
 			}
-			num4 = 0;
-			break;
+			goto default;
 		case 1:
-			if (num3 != 0)
+			if (num3 == 0)
 			{
-				goto default;
+				num4 = 1;
+				break;
 			}
-			num4 = 1;
-			break;
+			goto default;
 		case 0:
 			if (num3 != -1)
 			{
-				if (num3 != 1)
+				if (num3 == 1)
 				{
-					goto default;
+					num4 = 3;
+					break;
 				}
-				num4 = 3;
-				break;
+				goto default;
 			}
 			num4 = 2;
 			break;
@@ -541,18 +608,16 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 		if (!flag)
 		{
 			byte capacity = party.Options.Capacity;
-			bool flag2 = ((capacity < 1 || capacity > 4) ? true : false);
-			flag = flag2;
+			flag = ((capacity < 1 || capacity > 4) ? true : false);
 		}
-		bool flag3 = flag;
+		bool flag2 = flag;
 		int num;
-		if (!flag3)
+		if (!flag2)
 		{
 			num = party.Members.Length;
-			bool flag2 = ((num < 1 || num > 4) ? true : false);
-			flag3 = flag2;
+			flag2 = ((num < 1 || num > 4) ? true : false);
 		}
-		if (flag3 || !rules.Phases.All((PvfMeisterCatalog.Phase p) => p.Difficulties.Contains(party.Options.NativeByte5)))
+		if (flag2 || !rules.Phases.All((PvfMeisterCatalog.Phase p) => p.Difficulties.Contains(party.Options.NativeByte5)))
 		{
 			throw new InvalidDataException("Unregistered laboratory selection/difficulty");
 		}
@@ -660,13 +725,9 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 						throw new InvalidDataException("Laboratory retry changed");
 					}
 				}
-				else
+				else if ((uint)meisterRun.State > 1u)
 				{
-					MeisterRun.RunState state = meisterRun.State;
-					if ((uint)state > 1u)
-					{
-						throw new InvalidDataException("Laboratory already ended");
-					}
+					throw new InvalidDataException("Laboratory already ended");
 				}
 			}
 			else
@@ -687,7 +748,7 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 			await AdvanceAsync(party, ct);
 			StartTimer();
 		}
-		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? true : false)
+		catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? 1 : 0) != 0)
 		{
 			log.Write(ProtocolLogLevel.Warn, "MEISTER", "C1987 rejected: " + ex.Message, c.ConnectionId);
 			await Send(c, 1, 1987, MeisterCn115.StartFailure(StartFailureCode, new _003C_003Ez__ReadOnlyArray<int>(new int[4])), ct);
@@ -697,8 +758,7 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 	private static async Task Send(GameConnectionState c, byte category, ushort opcode, byte[] body, CancellationToken ct)
 	{
 		int num = opcode % 14;
-		bool flag = (((uint)(num - 2) <= 2u || num == 9 || num == 12) ? true : false);
-		int num2 = (flag ? 16 : 8);
+		int num2 = (((((uint)(num - 2) <= 2u || num == 9 || num == 12) ? 1 : 0) != 0) ? 16 : 8);
 		byte[] array = new byte[(body.Length + num2 - 1) / num2 * num2];
 		body.CopyTo(array, 0);
 		await c.Sink.SendAsync(GamePacketCn115.Seal(category, opcode, Cn115PacketCipher.Transform(c.Cn115KeyMaterial, opcode, array, encrypt: true)), $"CN115 laboratory {category}/{opcode}", ct);
@@ -753,12 +813,12 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 		if (runId != null)
 		{
 			MeisterRun meisterRun = OwnedRun(c, runId);
-			if (meisterRun.State == MeisterRun.RunState.Result && !resultViews.Contains((runId, c.ConnectionId)))
+			if (meisterRun.State == MeisterRun.RunState.Result && !resultViews.Contains((runId, c.ConnectionId)) && !meisterRun.HasAcknowledged(character))
 			{
 				return;
 			}
 			MeisterRun.RunState state = meisterRun.State;
-			if ((state != MeisterRun.RunState.Countdown && state != MeisterRun.RunState.Suspended && state != MeisterRun.RunState.Result) || 1 == 0)
+			if (state != MeisterRun.RunState.Countdown && state != MeisterRun.RunState.Suspended && state != MeisterRun.RunState.Result)
 			{
 				return;
 			}
@@ -835,6 +895,10 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 			{
 				log.Write(ProtocolLogLevel.Warn, "MEISTER", "Departure retained: " + ex.Message, c.ConnectionId);
 			}
+			catch (OperationCanceledException ex2) when (Cn110PartyDepartureRecoveryR77.IsDisconnectedRecipient(ex2, c, ct))
+			{
+				log.Write(ProtocolLogLevel.Warn, "MEISTER", "Departure retained: " + ex2.Message, c.ConnectionId);
+			}
 		}
 	}
 
@@ -871,6 +935,12 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 		}
 	}
 
+	internal bool AllowsVehicleRebirth(GameConnectionState c, QuestAdventureState state)
+	{
+		MeisterRun meisterRun = OwnedScene(c, state);
+		return Cn110MeisterRebirth.IsVehicleRoom(meisterRun.Phase, phases(meisterRun.Difficulty), state.Profile.Id, state.CurrentRoom.Map.MapId, meisterRun.Position);
+	}
+
 	public SpecialDungeonCheckpoint PrepareRevive(GameConnectionState c, QuestAdventureState state, DungeonCharacterLife death)
 	{
 		MeisterRun run = OwnedScene(c, state);
@@ -887,7 +957,18 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 		MeisterRun run = OwnedScene(c, state);
 		foreach (MeisterBattle.Participant item in state.Meister.Members.Where((MeisterBattle.Participant p) => p.State.Room == state.Room && p.State.Loaded && run.Owns(p.Account, p.Character, p.Connection.ConnectionId)))
 		{
-			await Send(item.Connection, 0, 32, CharacterLifeCn115.State(checked((ushort)life.Character), !life.Dead, life.X, life.Y), ct);
+			try
+			{
+				await Send(item.Connection, 0, 32, CharacterLifeCn115.State(checked((ushort)life.Character), !life.Dead, life.X, life.Y), ct);
+			}
+			catch (IOException ex)
+			{
+				log.Write(ProtocolLogLevel.Warn, "MEISTER", "Committed live life state retained: " + ex.Message, item.Connection.ConnectionId);
+			}
+			catch (OperationCanceledException ex2) when (Cn110MeisterLifeFanoutR85.IsDisconnectedRecipient(ex2, item.Connection, ct))
+			{
+				log.Write(ProtocolLogLevel.Warn, "MEISTER", "Committed live life state retained: " + ex2.Message, item.Connection.ConnectionId);
+			}
 		}
 	}
 
@@ -1017,6 +1098,10 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 					{
 						log.Write(ProtocolLogLevel.Warn, "MEISTER", "Committed admission snapshot retained: " + ex2.Message, m.Connection.ConnectionId);
 					}
+					catch (OperationCanceledException ex3) when (Cn110PartyDepartureRecoveryR77.IsDisconnectedRecipient(ex3, m.Connection, ct))
+					{
+						log.Write(ProtocolLogLevel.Warn, "MEISTER", "Committed admission snapshot retained: " + ex3.Message, m.Connection.ConnectionId);
+					}
 				}
 			}
 		}
@@ -1025,7 +1110,7 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 			battle.Roster.RemoveAll((MeisterBattle.Participant participant) => !run.Owns(participant.Account, participant.Character, participant.Connection.ConnectionId));
 		}
 		MeisterRun.RunState state = run.State;
-		if ((state == MeisterRun.RunState.Fighting || (uint)(state - 3) <= 2u) ? true : false)
+		if (((state == MeisterRun.RunState.Fighting || (uint)(state - 3) <= 2u) ? 1 : 0) != 0)
 		{
 			Cn115PartyDirectory.Member[] array = party.Members.Where((Cn115PartyDirectory.Member member2) =>
 			{
@@ -1062,9 +1147,13 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 							await adventure.SendMeisterRoomAsync(p, full: true, ct);
 						}
 					}
-					catch (IOException ex3)
+					catch (IOException ex4)
 					{
-						log.Write(ProtocolLogLevel.Warn, "MEISTER", "Committed entry retained: " + ex3.Message, p.Connection.ConnectionId);
+						log.Write(ProtocolLogLevel.Warn, "MEISTER", "Committed entry retained: " + ex4.Message, p.Connection.ConnectionId);
+					}
+					catch (OperationCanceledException ex5) when (Cn110PartyEntryProjectionR71.IsDisconnectedRecipient(ex5, p.Connection, ct))
+					{
+						log.Write(ProtocolLogLevel.Warn, "MEISTER", "Committed entry retained: " + ex5.Message, p.Connection.ConnectionId);
 					}
 				}
 			}
@@ -1116,11 +1205,16 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 					QuestAdventureProfile profile = phases(run.Difficulty)[1].Profile;
 					await adventure.PresentMeisterCardsAsync(c, profile, Awards.View(run, Convert.FromHexString(profile.RewardsHex)), ct);
 					state2.Settled = true;
+					await adventure.NotifyCn110ContentCompletionAsync(c, m.Account, m.Character, state2, "meister", ct);
 					resultViews.Add(key);
 				}
-				catch (IOException ex4)
+				catch (IOException ex6)
 				{
-					log.Write(ProtocolLogLevel.Warn, "MEISTER", "Committed cards retained: " + ex4.Message, c.ConnectionId);
+					log.Write(ProtocolLogLevel.Warn, "MEISTER", "Committed cards retained: " + ex6.Message, c.ConnectionId);
+				}
+				catch (OperationCanceledException ex7) when (Cn110PartySettlementRetentionR73.IsDisconnectedRecipient(ex7, c, ct))
+				{
+					log.Write(ProtocolLogLevel.Warn, "MEISTER", "Committed cards retained: " + ex7.Message, c.ConnectionId);
 				}
 			}
 		}
@@ -1135,15 +1229,19 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 						await adventure.ReturnMeisterAsync(p, acknowledge: false, ct);
 						returned.Add((id, p.Character));
 					}
-					catch (IOException ex5)
+					catch (IOException ex8)
 					{
-						log.Write(ProtocolLogLevel.Warn, "MEISTER", "Acknowledged return retained: " + ex5.Message, p.Connection.ConnectionId);
+						log.Write(ProtocolLogLevel.Warn, "MEISTER", "Acknowledged return retained: " + ex8.Message, p.Connection.ConnectionId);
+					}
+					catch (OperationCanceledException ex9) when (Cn110PartySettlementRetentionR73.IsDisconnectedRecipient(ex9, p.Connection, ct))
+					{
+						log.Write(ProtocolLogLevel.Warn, "MEISTER", "Acknowledged return retained: " + ex9.Message, p.Connection.ConnectionId);
 					}
 				}
 			}
 		}
 		state = run.State;
-		if ((state != MeisterRun.RunState.Suspended && (uint)(state - 6) > 1u) || 1 == 0)
+		if (state != MeisterRun.RunState.Suspended && (uint)(state - 6) > 1u)
 		{
 			return;
 		}
@@ -1159,15 +1257,20 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 						await adventure.ReturnMeisterAsync(p, acknowledge: false, ct);
 						returned.Add((id, p.Character));
 					}
-					catch (IOException ex6)
+					catch (IOException ex10)
 					{
 						pending = true;
-						log.Write(ProtocolLogLevel.Warn, "MEISTER", "Committed return retained: " + ex6.Message, p.Connection.ConnectionId);
+						log.Write(ProtocolLogLevel.Warn, "MEISTER", "Committed return retained: " + ex10.Message, p.Connection.ConnectionId);
+					}
+					catch (OperationCanceledException ex11) when (Cn110PartySettlementRetentionR73.IsDisconnectedRecipient(ex11, p.Connection, ct))
+					{
+						pending = true;
+						log.Write(ProtocolLogLevel.Warn, "MEISTER", "Committed return retained: " + ex11.Message, p.Connection.ConnectionId);
 					}
 				}
 			}
 		}
-		if (!run.Closed || pending)
+		if (!run.Closed | pending)
 		{
 			return;
 		}
@@ -1211,15 +1314,15 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 		bool delivered = true;
 		byte[] body = Cn115MeisterState.Build(run, rules, Clock.GetUtcNow());
 		Cn115PartyDirectory.Member[] members = snapshot.Members;
-		foreach (Cn115PartyDirectory.Member member in members)
+		Cn115PartyDirectory.Member[] array = members;
+		foreach (Cn115PartyDirectory.Member member in array)
 		{
 			GameConnectionState c = member.Connection;
 			if (c == null || !run.Owns(member.Account, member.Character, c.ConnectionId) || run.HasAcknowledged(member.Character))
 			{
 				continue;
 			}
-			MeisterRun.RunState state = run.State;
-			if ((uint)(state - 3) <= 2u)
+			if ((uint)(run.State - 3) <= 2u)
 			{
 				QuestAdventureState questAdventure = c.QuestAdventure;
 				if (questAdventure == null)
@@ -1245,12 +1348,22 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 					delivered = false;
 					log.Write(ProtocolLogLevel.Warn, "MEISTER", "State retained: " + ex.Message, c.ConnectionId);
 				}
+				catch (OperationCanceledException ex2) when (Cn110PartySettlementProjectionR74.IsDisconnectedRecipient(ex2, c, ct))
+				{
+					delivered = false;
+					log.Write(ProtocolLogLevel.Warn, "MEISTER", "State retained: " + ex2.Message, c.ConnectionId);
+				}
 			}
 		}
 		return delivered;
 	}
 
-	public async Task ReconcileAsync(GameConnectionState connection, CancellationToken ct)
+	public Task ReconcileAsync(GameConnectionState connection, CancellationToken ct)
+	{
+		return ReconcileAsync(connection, ct, null);
+	}
+
+	public async Task ReconcileAsync(GameConnectionState connection, CancellationToken ct, ActiveSpecialDungeonLookup? activeRuns)
 	{
 		await RetryDepartures(ct);
 		DateTimeOffset now = Clock.GetUtcNow();
@@ -1311,12 +1424,12 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 			return;
 		}
 		SpecialDungeonOwner actor2 = new SpecialDungeonOwner(account, character);
-		SavedSpecialDungeon savedSpecialDungeon = counters.Find(account, character);
-		if (savedSpecialDungeon?.Content != "special:Meister")
+		ActiveSpecialDungeon activeSpecialDungeon = counters.FindActive(account, character, activeRuns);
+		if (activeSpecialDungeon?.Content != "special:Meister")
 		{
 			return;
 		}
-		MeisterRun meisterRun2 = runs.Find(actor2, savedSpecialDungeon.RunId, now);
+		MeisterRun meisterRun2 = runs.Find(actor2, activeSpecialDungeon.RunId, now);
 		if (meisterRun2.Closed)
 		{
 			return;
@@ -1327,23 +1440,23 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 			return;
 		}
 		Cn115PartyDirectory.Snapshot snapshot = parties.Find(connection);
-		if (meisterRun2.Owns(account, character, connection.ConnectionId) && snapshot?.RunId == savedSpecialDungeon.RunId)
+		if (meisterRun2.Owns(account, character, connection.ConnectionId) && snapshot?.RunId == activeSpecialDungeon.RunId)
 		{
 			await AdvanceAsync(snapshot, ct);
 			return;
 		}
-		if ((object)snapshot != null && snapshot.RunId != savedSpecialDungeon.RunId)
+		if ((object)snapshot != null && snapshot.RunId != activeSpecialDungeon.RunId)
 		{
 			throw new InvalidDataException("Laboratory recovery conflicts with recruitment");
 		}
 		MeisterRun.Member member = meisterRun2.Members.Single((MeisterRun.Member member2) => member2.Account == account && member2.Character == character);
 		if (!member.Expired && member.DisconnectedAt.HasValue)
 		{
-			Cn115PartyDirectory.Snapshot restored = parties.RestoreRun(connection, savedSpecialDungeon.RunId, recruitment.Server, recruitment.Channel, meisterRun2.Leader, recruitment.Options, (from member2 in meisterRun2.Members
+			Cn115PartyDirectory.Snapshot restored = parties.RestoreRun(connection, activeSpecialDungeon.RunId, recruitment.Server, recruitment.Channel, meisterRun2.Leader, recruitment.Options, (from member2 in meisterRun2.Members
 				where !member2.Expired
 				select new Cn115PartyDirectory.SavedMember(member2.Account, member2.Character, member2.Seat)).ToArray());
 			string text2 = $"reconnect:{process}:{character}:{connection.ConnectionId}:{member.DisconnectedAt.Value.UtcTicks}";
-			if ((object)runs.Execute(actor2, savedSpecialDungeon.RunId, text2, Encoding.UTF8.GetBytes(text2), now, (MeisterRun next) =>
+			if ((object)runs.Execute(actor2, activeSpecialDungeon.RunId, text2, Encoding.UTF8.GetBytes(text2), now, (MeisterRun next) =>
 			{
 				if (!next.Reconnect(account, character, connection.ConnectionId, now))
 				{
@@ -1432,7 +1545,7 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 		groundRewards = new Cn115SpecialGroundRewards(drops, rewards, isRecipe, recipe);
 	}
 
-	private byte[][] RollGroundCores(QuestAdventureProfile profile, byte[] record)
+	private byte[][] RollGroundCores(QuestAdventureProfile profile, byte[] record, CharacterRecord recipient)
 	{
 		if (RollGround != null)
 		{
@@ -1443,7 +1556,7 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 			throw new InvalidDataException("Laboratory dedicated ground rewards are not attached to this phase");
 		}
 		byte[][] array = adventure.RollTotalWarGround(profile, record, goldOnly: true);
-		byte[][] array2 = groundRewards.Roll(BinaryPrimitives.ReadUInt32LittleEndian(record.AsSpan(8)), record[13], profile.Difficulty, GroundRandom);
+		byte[][] array2 = groundRewards.Roll(BinaryPrimitives.ReadUInt32LittleEndian(record.AsSpan(8)), record[13], profile.Difficulty, GroundRandom, recipient);
 		int num = 0;
 		byte[][] array3 = new byte[array.Length + array2.Length][];
 		ReadOnlySpan<byte[]> readOnlySpan = new ReadOnlySpan<byte[]>(array);
@@ -1470,7 +1583,8 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 		uint num = Math.Max(1u, Math.Max(checked(run.GroundDrops.Select((MeisterRun.GroundDrop d) => d.Key).DefaultIfEmpty(0u).Max() + 1), battle.Members.Max((MeisterBattle.Participant m) => m.Connection.NextOrdinaryDrop)));
 		foreach (MeisterBattle.Participant item in battle.Members.Where((MeisterBattle.Participant p) => p.State.Loaded && p.Connection.QuestAdventure == p.State && run.Owns(p.Account, p.Character, p.Connection.ConnectionId)))
 		{
-			byte[][] array = RollGroundCores(battle.Profile, record);
+			CharacterRecord recipient = characters.Find(item.Account, item.Character) ?? throw new InvalidDataException("Missing advanced dungeon drop recipient");
+			byte[][] array = RollGroundCores(battle.Profile, record, recipient);
 			foreach (byte[] core in array)
 			{
 				if (num == uint.MaxValue)
@@ -1499,7 +1613,8 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 		DungeonDropCn115.Drop[] drops = (from d in run.GroundDrops
 			where d.Character == p.Character && d.Phase == p.State.Meister.Phase && d.Cell == cell && d.MonsterSlot == slot && !d.PickedSlot.HasValue
 			select checked(new DungeonDropCn115.Drop(d.Key, d.Core, 0u, (ushort)p.Character, (ushort)p.Character))).ToArray();
-		return adventure.SendTotalWarLootDeath(p.Connection, actor, drops, records[slot][13] == 3, ct);
+		QuestAdventureState state = p.State;
+		return (state.AdvancedResult ?? (state.AdvancedResult = new Cn110AdvancedResult())).ShowDeath(adventure, p.Connection, actor, drops, records[slot][13] == 3, ct);
 	}
 
 	private async Task PickLoot(GameConnectionState c, MeisterRun run, QuestAdventureState state, byte[] body, CancellationToken ct)
@@ -1530,7 +1645,8 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 			return;
 		}
 		await adventure.SendTotalWarPickup(c, specialDungeonCommitResult.Response, ct);
-		await inventory.SendBagsAsync(c, player, ct);
+		await inventory.AfterGroundPickupAsync(c, player, groundPickup, ct);
+		await inventory.RefreshPickup(c, player, specialDungeonCommitResult.Replayed ? null : groundPickup, ct);
 	}
 
 	public async Task<bool> HandleAbandonAsync(GameConnectionState c, ReadOnlyMemory<byte> frame, CancellationToken ct)
@@ -1570,7 +1686,7 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 					}
 					await Send(c, 1, 1736, new byte[1] { 1 }, ct);
 				}
-				catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? true : false)
+				catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? 1 : 0) != 0)
 				{
 					log.Write(ProtocolLogLevel.Warn, "MEISTER", "C1736 rejected: " + ex.Message, c.ConnectionId);
 				}
@@ -1610,13 +1726,13 @@ public sealed class Cn115MeisterPreparation(Cn115PartyDirectory parties, Meister
 		{
 			return;
 		}
-		if (opcode != 72)
+		if (opcode == 72)
 		{
-			await Send(c, 1, 42, new byte[1] { 1 }, ct);
+			await adventure.AcknowledgeLegionResult(c, 1, 2, ct);
 		}
 		else
 		{
-			await adventure.AcknowledgeLegionResult(c, 1, 2, ct);
+			await Send(c, 1, 42, new byte[1] { 1 }, ct);
 		}
 		await AdvanceAsync(party, ct);
 	}

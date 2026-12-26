@@ -8,7 +8,7 @@ namespace DNF115CN.Game.Protocol;
 
 public static class Cn115StackGrantPlanner
 {
-	public sealed record Grant(uint Item, uint Count, byte Space, short FirstSlot, short LastSlot, uint StackLimit, byte[] State, short TopUpFirst = 0, short TopUpLast = -1);
+	public sealed record Grant(uint Item, uint Count, byte Space, short FirstSlot, short LastSlot, uint StackLimit, byte[] State, short TopUpFirst = 0, short TopUpLast = -1, bool CreateInTopUpRange = false);
 
 	public sealed record Plan(CashShopDelivery[] NewItems, InventoryStackUpdate[] Updates);
 
@@ -26,7 +26,7 @@ public static class Cn115StackGrantPlanner
 			Grant grant = grant2;
 			uint item = grant.Item;
 			bool flag = ((item == 0 || item == uint.MaxValue) ? true : false);
-			if (flag || grant.Count == 0 || grant.StackLimit == 0 || grant.FirstSlot < 0 || grant.LastSlot < grant.FirstSlot || grant.TopUpFirst < 0 || grant.State.Length != 212 || BinaryPrimitives.ReadUInt32LittleEndian(grant.State.AsSpan(2)) != grant.Item)
+			if (flag || grant.Count == 0 || grant.StackLimit == 0 || grant.FirstSlot < 0 || grant.LastSlot < grant.FirstSlot || grant.TopUpFirst < 0 || (grant.CreateInTopUpRange && grant.TopUpLast < grant.TopUpFirst) || grant.State.Length != 212 || BinaryPrimitives.ReadUInt32LittleEndian(grant.State.AsSpan(2)) != grant.Item)
 			{
 				throw new ArgumentException("Invalid resolved stack grant");
 			}
@@ -39,6 +39,8 @@ public static class Cn115StackGrantPlanner
 				}
 				TopUp(num);
 			}
+			if (grant.CreateInTopUpRange)
+				Cn110StackPlacement.AllocateRange(grant.TopUpFirst, grant.TopUpLast, grant, occupied, inserted, ref remaining);
 			for (int num2 = grant.FirstSlot; num2 <= grant.LastSlot; num2++)
 			{
 				if (remaining == 0)
@@ -47,23 +49,7 @@ public static class Cn115StackGrantPlanner
 				}
 				TopUp(num2);
 			}
-			for (int num3 = grant.FirstSlot; num3 <= grant.LastSlot; num3++)
-			{
-				if (remaining == 0)
-				{
-					break;
-				}
-				ItemAddress itemAddress = new ItemAddress(grant.Space, (short)num3);
-				if (!occupied.ContainsKey(itemAddress) && !inserted.ContainsKey(itemAddress))
-				{
-					uint num4 = Math.Min(remaining, grant.StackLimit);
-					byte[] array = grant.State.ToArray();
-					BinaryPrimitives.WriteInt16LittleEndian(array, (short)num3);
-					BinaryPrimitives.WriteUInt32LittleEndian(array.AsSpan(6), num4);
-					inserted.Add(itemAddress, new CashShopDelivery(grant.Item, itemAddress, array, Array.Empty<byte>(), Array.Empty<byte>()));
-					remaining -= num4;
-				}
-			}
+			Cn110StackPlacement.AllocateRange(grant.FirstSlot, grant.LastSlot, grant, occupied, inserted, ref remaining);
 			if (remaining != 0)
 			{
 				return null;
@@ -79,7 +65,7 @@ public static class Cn115StackGrantPlanner
 				}
 				else if (occupied.TryGetValue(key, out value))
 				{
-					if (value.Sockets.Length != 0 || value.Auxiliary.Length != 0)
+					if (value.Sockets.Length != 0 || value.Auxiliary.Length != 0 || value.Fusion != null || value.AvatarSuffix != 0)
 					{
 						return;
 					}
@@ -116,7 +102,7 @@ public static class Cn115StackGrantPlanner
 	{
 		if (left.Length == 212 && right.Length == 212 && ((ReadOnlySpan<byte>)left.AsSpan(2, 4)).SequenceEqual((ReadOnlySpan<byte>)right.AsSpan(2, 4)))
 		{
-			return ((ReadOnlySpan<byte>)left.AsSpan(10)).SequenceEqual((ReadOnlySpan<byte>)right.AsSpan(10));
+			return Cn110StackCompatibility.State(left, right);
 		}
 		return false;
 	}

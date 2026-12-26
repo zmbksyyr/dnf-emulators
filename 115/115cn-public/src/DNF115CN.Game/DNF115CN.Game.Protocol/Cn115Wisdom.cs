@@ -9,7 +9,7 @@ using DNF115CN.Protocol.Game;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class Cn115Wisdom(PvfGameContent content, PvfAdventureTemplates templates, SqliteInventoryStore store, SqliteCharacterStore characters, Cn115Inventory inventory, Cn115BootstrapOptions options)
+public sealed partial class Cn115Wisdom(PvfGameContent content, PvfAdventureTemplates templates, SqliteInventoryStore store, SqliteCharacterStore characters, Cn115Inventory inventory, Cn115BootstrapOptions options)
 {
 	public sealed record Prepared(QuestAdventureProfile Profile, WisdomRun Run, Cn115EquipmentPayment.Plan Payment, CharacterFatigueConsumption Fatigue);
 
@@ -19,9 +19,9 @@ public sealed class Cn115Wisdom(PvfGameContent content, PvfAdventureTemplates te
 
 	public PvfDungeonTownGates Gates { get; } = new PvfDungeonTownGates(content.Documents.Index("town").ToDictionary((KeyValuePair<int, string> p) => p.Key, (KeyValuePair<int, string> p) => content.Documents.Resolve("town", p.Value)), content.Source.Read);
 
-	public Cn115GmDropRules? GmDrops { get; init; }
+	public Cn115GmDropRules? GmDrops { get; set; }
 
-	public SqliteWishStore? Wishes { get; init; }
+	public SqliteWishStore? Wishes { get; set; }
 
 	public QuestAdventureProfile Scene(int map)
 	{
@@ -115,7 +115,7 @@ public sealed class Cn115Wisdom(PvfGameContent content, PvfAdventureTemplates te
 			{
 				try
 				{
-					return Cn115EquipmentPayment.Quote(store, player, content.Items, readOnlyList, new Dictionary<uint, uint> { [(uint)pass[0]] = (uint)pass[1] }, options.LocalPermanentItems, now);
+					return Cn115EquipmentPayment.Quote(store, player, content.Items, readOnlyList, new Dictionary<uint, uint> { [(uint)pass[0]] = (uint)pass[1] }, options.LocalPermanentItems, now, allowMaterialMetadata: true);
 				}
 				catch (InvalidDataException)
 				{
@@ -142,7 +142,7 @@ public sealed class Cn115Wisdom(PvfGameContent content, PvfAdventureTemplates te
 					PvfStackableInventoryRules.Rule rule = PvfStackableInventoryRules.Read(pvfContentRecord);
 					foreach (InventoryItemRecord item2 in readOnlyList.Where((InventoryItemRecord r) => r.Item == item && Cn115MaterialInventory.CanConsume(r, rule)))
 					{
-						if (item2.State.Length == 212 && item2.Sockets.Length == 0 && item2.Auxiliary.Length == 0 && BinaryPrimitives.ReadUInt32LittleEndian(item2.State.AsSpan(2)) == item && !Cn115ItemExpiration.IsExpired(item2.State, rule.ExpirationLocal, now, options.LocalPermanentItems))
+						if (item2.State.Length == 212 && BinaryPrimitives.ReadUInt32LittleEndian(item2.State.AsSpan(2)) == item && !Cn115ItemExpiration.IsExpired(item2.State, rule.ExpirationLocal, now, options.LocalPermanentItems))
 						{
 							num3 = checked(num3 + BinaryPrimitives.ReadUInt32LittleEndian(item2.State.AsSpan(6)));
 						}
@@ -164,7 +164,7 @@ public sealed class Cn115Wisdom(PvfGameContent content, PvfAdventureTemplates te
 		{
 			throw Bad("stones/pass");
 		}
-		return Cn115EquipmentPayment.Quote(store, player, content.Items, readOnlyList, dictionary, options.LocalPermanentItems, now);
+		return Cn115EquipmentPayment.Quote(store, player, content.Items, readOnlyList, dictionary, options.LocalPermanentItems, now, allowMaterialMetadata: true);
 	}
 
 	public bool Pay(CharacterRecord player, Prepared prepared, string runId)
@@ -179,7 +179,7 @@ public sealed class Cn115Wisdom(PvfGameContent content, PvfAdventureTemplates te
 		EquipmentSharedConsumption[] shared = prepared.Payment.Shared;
 		byte[] response = new byte[1] { 1 };
 		CharacterFatigueConsumption fatigue = prepared.Fatigue;
-		return (object)sqliteInventoryStore.EnhanceOnce(accountId, id, key, identity, null, null, materials, goldBefore, 0u, shared, response, null, null, null, null, null, null, null, null, null, null, null, returnDestroyedFusion: false, null, fatigue) != null;
+		return (object)sqliteInventoryStore.EnhanceOnce(accountId, id, key, identity, null, null, materials, goldBefore, 0u, shared, response, null, null, null, null, null, null, null, null, null, null, null, returnDestroyedFusion: false, null, fatigue, allowMaterialMetadata: true) != null;
 	}
 
 	public static uint ChooseEpic(long[][] pool, IReadOnlyList<uint> wishes, decimal conditionalPercent, Random random)

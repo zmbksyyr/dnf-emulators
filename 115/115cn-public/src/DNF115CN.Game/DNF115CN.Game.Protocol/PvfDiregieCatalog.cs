@@ -54,6 +54,8 @@ public sealed class PvfDiregieCatalog
 
 	public Limits Common { get; }
 
+	public int? FieldDungeon { get; }
+
 	public IReadOnlyDictionary<Dialect, Variant> Variants { get; }
 
 	public IReadOnlyDictionary<string, int> Symbols { get; }
@@ -71,6 +73,11 @@ public sealed class PvfDiregieCatalog
 		return "contents/2025/delezie_of_plague/etc/delezieraid." + kind.ToString().ToLowerInvariant() + ".ctp";
 	}
 
+	public static string ObjectPathFor(Dialect kind)
+	{
+		return "contents/2025/delezie_of_plague/etc/delezieraid." + kind.ToString().ToLowerInvariant() + ".object.ctp";
+	}
+
 	public PvfDiregieCatalog(Func<string, PvfCompiledTable> compiled, Func<int, bool> dungeonExists)
 	{
 		Dictionary<string, PvfCompiledTable> tables = new Dictionary<string, PvfCompiledTable>(StringComparer.Ordinal);
@@ -81,6 +88,7 @@ public sealed class PvfDiregieCatalog
 			throw Bad("Invalid Diregie retry item tuple");
 		}
 		Common = new Limits(Positive(One(table, -1, "[RAID MEMBER MAX]")), Positive(One(table, -1, "[RAID PARTY MAX]")), Positive(One(table, -1, "[RAID START MINIMUM MEMBER]")), Nonnegative(One(table, -1, "[DISCONN MEMBER WAIT TIME]")), Nonnegative(One(table, -1, "[START DELAY TIME]")), Nonnegative(One(table, -1, "[WEEKLY CLEAR COUNT]")), Nonnegative(One(table, -1, "[WEEKLY REWARD COUNT]")), array[0], array[1], RoomOf(table, "[WAITING ROOM]"), RoomOf(table, "[RECRUITING ROOM]"));
+		FieldDungeon = OptionalOne(table, -1, "[FIELD DUNGEON INDEX]");
 		if (Common.StartMinimum > Common.RaidMembers)
 		{
 			throw Bad("Diregie start minimum exceeds capacity");

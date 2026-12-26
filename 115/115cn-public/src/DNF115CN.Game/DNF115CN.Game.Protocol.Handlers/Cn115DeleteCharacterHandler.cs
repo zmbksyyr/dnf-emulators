@@ -19,7 +19,8 @@ public sealed class Cn115DeleteCharacterHandler(ICharacterDeletionStore store, C
 
 	public async Task HandleAsync(GameConnectionState connection, ReadOnlyMemory<byte> frame, CancellationToken ct)
 	{
-		long? accountId = connection.Session.AccountId;
+		var stamp = connection.Session.ReadIdentity();
+		long? accountId = stamp.Account;
 		if (!accountId.HasValue)
 		{
 			return;
@@ -38,17 +39,27 @@ public sealed class Cn115DeleteCharacterHandler(ICharacterDeletionStore store, C
 			{
 				throw new InvalidDataException("Truncated deletion request");
 			}
-			CharacterDeleteCn115.Request request = CharacterDeleteCn115.Parse(Cn115PacketCipher.Transform(cn115KeyMaterial, 6, frame.Span.Slice(13), encrypt: false));
+            byte[] requestBody = Cn115PacketCipher.Transform(cn115KeyMaterial, 6, frame.Span.Slice(13), encrypt: false);
+            CharacterDeleteCn115.Request request = CharacterDeleteCn115.Parse(requestBody);
 			num = request.Slot;
 			Cn115NameCheckHandler.DecodeName(request.Name);
 			ushort item = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
-			if (connection.Session.State == SessionState.RosterReady && !connection.Session.SelectedCharacterId.HasValue && !connection.ReturnRosterPending && num < bootstrap.Capacity && !connection.CharacterDeletionRequests.Contains(item))
+            string operationKey = Cn110CharacterLifecycleReplayR143.Resolve(valueOrDefault, 0, "character-delete", item, requestBody);
+            var replay = Cn110CharacterLifecycleReplayR143.ReplayDelete(valueOrDefault, operationKey, requestBody);
+            if (replay != null)
+                result = new CharacterDeletionResult(replay.CharacterId, replay.Remaining);
+			else if (connection.Session.State == SessionState.RosterReady && connection.Session.ReadIdentity() == stamp && !connection.Session.SelectedCharacterId.HasValue && !connection.ReturnRosterPending && num < bootstrap.CapacityFor(valueOrDefault))
 			{
-				result = store.Delete(valueOrDefault, request.Name);
-				if ((object)result != null)
-				{
-					connection.CharacterDeletionRequests.Add(item);
-				}
+				var target = bootstrap.VisibleCharacter(connection, valueOrDefault, num);
+                if (target != null && target.NameBytes.AsSpan().SequenceEqual(request.Name) && connection.Session.ReadIdentity() == stamp)
+                {
+                    if (store is SqliteCharacterStore database)
+                    {
+                        using (Cn110CharacterLifecycleReplayR143.BeginDelete(valueOrDefault, target.Id, operationKey, requestBody))
+                            result = database.Delete(valueOrDefault, request.Name, target.Id, num);
+                    }
+                    else result = store.Delete(valueOrDefault, request.Name);
+                }
 			}
 		}
 		catch (Exception ex) when ((ex is ArgumentException || ex is InvalidDataException) ? true : false)
@@ -59,8 +70,10 @@ public sealed class Cn115DeleteCharacterHandler(ICharacterDeletionStore store, C
 		{
 			log.Write(ProtocolLogLevel.Error, "DELETE", "Character deletion transaction failed; no success reply", connection.ConnectionId);
 		}
+        // A roster request must not leak its result into a later account/selection generation.
+        if (connection.Session.ReadIdentity() != stamp) return;
 		await connection.Sink.SendAsync(GamePacketCn115.Seal(1, 6, Cn115PacketCipher.Transform(cn115KeyMaterial, 6, CharacterDeleteCn115.Reply(num, (object)result != null), encrypt: true)), "CN115 character deletion result", ct);
-		if ((object)result != null)
+		if (result != null && connection.Session.ReadIdentity() == stamp)
 		{
 			connection.CheckedCharacterName = null;
 			await bootstrap.SendRosterAsync(connection, ct, result.Remaining);

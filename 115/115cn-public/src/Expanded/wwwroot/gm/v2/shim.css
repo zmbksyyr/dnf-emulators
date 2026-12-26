@@ -1,0 +1,3 @@
+/* 重建服务端暂无后端的功能先隐藏：时装工作室（要客户端 NPK 渲染）、公会大厅。 */
+[data-tab="wardrobe"], [data-tool-tab="wardrobe"], #guild-hall { display: none !important; }
+.player-logout { position: fixed; right: 16px; bottom: 34px; z-index: 50; padding: 6px 14px; border-radius: 8px; border: 1px solid #4a5870; background: #1d2535; color: #d3dbe7; cursor: pointer; }

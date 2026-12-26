@@ -17,9 +17,10 @@ public sealed class Cn115ClientSettingsHandler(SqliteClientSettingsStore setting
 {
 	private readonly byte[] _trailer = Convert.FromHexString(options.ClientSettingsTrailerHex);
 
-	public Cn115Hotkeys? Hotkeys { get; init; }
+	public Cn115Hotkeys? Hotkeys { get; set; }
+    public Cn110ClientPreferences? Preferences { get; set; }
 
-	public Cn115DungeonGuides? DungeonGuides { get; init; }
+	public Cn115DungeonGuides? DungeonGuides { get; set; }
 
 	public byte Category => 1;
 
@@ -40,7 +41,8 @@ public sealed class Cn115ClientSettingsHandler(SqliteClientSettingsStore setting
 
 	public async Task RestoreCharacterAsync(GameConnectionState connection, long account, long character, CancellationToken ct)
 	{
-		if (connection.Session.AccountId != account || connection.Session.SelectedCharacterId != character)
+		var stamp = connection.Session.ReadIdentity();
+        if (stamp.Account != account || stamp.Character != character || !connection.Session.Owns(stamp))
 		{
 			return;
 		}
@@ -51,7 +53,8 @@ public sealed class Cn115ClientSettingsHandler(SqliteClientSettingsStore setting
 			{
 				await DungeonGuides.RestoreAsync(connection, ct);
 			}
-			connection.ClientSettingsReadyCharacter = character;
+			if (connection.Session.Owns(stamp) && Preferences != null) await Preferences.RestoreCharacterAsync(connection, account, character, ct);
+            if (connection.Session.Owns(stamp)) connection.ClientSettingsReadyCharacter = character;
 		}
 	}
 
@@ -86,6 +89,7 @@ public sealed class Cn115ClientSettingsHandler(SqliteClientSettingsStore setting
 		array2.CopyTo(array3, 0);
 		await connection.Sink.SendAsync(GamePacketCn115.Seal(0, 2820, Cn115PacketCipher.Transform(cn115KeyMaterial, 2820, array3, encrypt: true), compressed: true), "CN115 account settings restore", ct);
 		log.Write(ProtocolLogLevel.Info, "SETTINGS", $"Restored account settings options={rows.Length} favorites={favorites.Length}", connection.ConnectionId);
+        if (Preferences != null) await Preferences.RestoreAccountAsync(connection, account, ct);
 	}
 
 	public async Task HandleAsync(GameConnectionState connection, ReadOnlyMemory<byte> frame, CancellationToken ct)
@@ -96,7 +100,7 @@ public sealed class Cn115ClientSettingsHandler(SqliteClientSettingsStore setting
 		}
 		SessionState state = connection.Session.State;
 		bool flag = (uint)(state - 3) <= 1u;
-		if (!flag || frame.Length < 21 || frame.Length > 1213 || (frame.Length - 13) % 8 != 0)
+		if (!flag || frame.Length < 21 || frame.Length > 3485 || (frame.Length - 13) % 8 != 0)
 		{
 			return;
 		}
@@ -115,7 +119,15 @@ public sealed class Cn115ClientSettingsHandler(SqliteClientSettingsStore setting
 		try
 		{
 			byte[] array = Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, frame.Span.Slice(13), encrypt: false);
-			if (array[1] == 0 && CharacterOptionsCn115.Supports(array[2]))
+			if (array[2] == 7 && Preferences != null)
+            {
+                await Preferences.ChatShortcuts.SaveAsync(connection, frame, array, ct);
+                return;
+            }
+            var sequence = System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
+            if (Preferences?.QuickOptions != null && await Preferences.QuickOptions.TrySaveAsync(connection, array, ct, sequence)) return;
+            if (Preferences?.TrySaveScoped(connection, array, sequence) == true) return;
+            if (array[1] == 0 && CharacterOptionsCn115.Supports(array[2]))
 			{
 				DungeonGuides?.CharacterOptions?.Save(connection, array);
 				return;

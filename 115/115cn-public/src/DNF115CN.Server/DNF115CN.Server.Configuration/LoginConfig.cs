@@ -12,5 +12,9 @@ public sealed class LoginConfig
 
 	public int SessionTtlMinutes { get; set; } = 60;
 
+	public int LoginTicketTtlSeconds { get; set; } = 120;
+
+	public bool AllowLegacyJwt { get; set; }
+
 	public int LogicalSessionIdleMinutes { get; set; } = 10;
 }

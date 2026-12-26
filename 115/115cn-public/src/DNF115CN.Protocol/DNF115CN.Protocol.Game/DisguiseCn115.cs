@@ -17,14 +17,12 @@ public static class DisguiseCn115
 		Request request = new Request(body[0], BinaryPrimitives.ReadUInt32LittleEndian(body.Slice(1)), BinaryPrimitives.ReadUInt32LittleEndian(body.Slice(5)));
 		uint monster = request.Monster;
 		bool flag = ((monster == 0 || monster == uint.MaxValue) ? true : false);
-		bool flag2 = flag;
-		if (!flag2)
+		if (!flag)
 		{
 			uint item = request.Item;
-			bool flag3 = ((item == 0 || item == uint.MaxValue) ? true : false);
-			flag2 = flag3;
+			flag = ((item == 0 || item == uint.MaxValue) ? true : false);
 		}
-		if (flag2)
+		if (flag)
 		{
 			throw new InvalidDataException("Empty disguise identity");
 		}
@@ -33,9 +31,9 @@ public static class DisguiseCn115
 
 	public static byte[] Tail(ReadOnlySpan<byte> tail, uint monster)
 	{
-		int num = 68 + CreatureWorldCn115.Read(tail).Name.Length;
+		int num = 68 + CreatureWorldCn115.VariableOffset(tail);
 		byte[] array = tail.ToArray();
-		array[num] = (byte)((monster != 0) ? 2 : 0);
+		array[num] = (byte)((monster != 0) ? 2u : 0u);
 		BinaryPrimitives.WriteUInt32LittleEndian(array.AsSpan(num + 1), monster);
 		return array;
 	}

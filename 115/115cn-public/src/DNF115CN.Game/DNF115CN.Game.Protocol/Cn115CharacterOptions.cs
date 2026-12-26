@@ -15,7 +15,7 @@ public sealed class Cn115CharacterOptions(SqliteCharacterOptionStore store, IPro
 	{
 		CharacterOptionRecord[] rows = store.Read(account, character);
 		return new byte[3] { 18, 19, 20 }.Select((byte g) => new CharacterOptionsCn115.Group(g, (from r in rows
-			where r.Group == g
+			where r.Group == g && r.Key < CharacterOptionsCn115.Capacity(g)
 			select new ClientSettingsCn115.Entry(r.Key, r.Value)).ToArray())).ToArray();
 	}
 

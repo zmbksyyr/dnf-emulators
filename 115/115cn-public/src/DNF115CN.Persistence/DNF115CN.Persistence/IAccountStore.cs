@@ -12,13 +12,15 @@ public interface IAccountStore
 
 	AccountRecord? CreateAccount(string accountName, string saltHex, string hashHex, int iterations);
 
-	void MarkLogin(long accountId, DateTimeOffset at);
+	bool UpdatePassword(long accountId, string saltHex, string hashHex, int iterations);
 
-	void UpdatePassword(long accountId, string saltHex, string hashHex, int iterations);
+	void MarkLogin(long accountId, DateTimeOffset at);
 
 	void ReplaceSession(LoginSessionRecord session);
 
 	LoginSessionRecord? FindSession(string token);
+
+	LoginSessionRecord? RedeemSession(string token, DateTimeOffset at);
 
 	IReadOnlyList<LoginSessionRecord> ActiveSessions();
 

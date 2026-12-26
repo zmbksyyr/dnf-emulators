@@ -53,11 +53,11 @@ public sealed class PvfDiamondVendingCatalog
 			JsonElement[] rows = item2.EnumerateArray().ToArray();
 			uint UInt(int index)
 			{
-				if (rows[index][0].GetInt32() != 0)
+				if (index >= rows.Length || rows[index][0].GetInt32() != 0 || !rows[index][1].TryGetUInt32(out var value))
 				{
-					throw new InvalidDataException("Invalid vending number");
+					throw new InvalidDataException("Expected vending integer");
 				}
-				return rows[index][1].GetUInt32();
+				return value;
 			}
 			for (int i = 0; i < rows.Length; i++)
 			{

@@ -9,14 +9,14 @@ public sealed class OzmaSanity(PvfRaidCatalog pvf, bool solo)
 {
 	public sealed record Actor(int Value, int Maximum, bool Exhausted = false)
 	{
-		public int EngravingBonus { get; init; }
+		public int EngravingBonus { get; set; }
 	}
 
 	public sealed record Recovery(DateTimeOffset Next, int Seconds, int Amount, DateTimeOffset? Until);
 
 	public sealed record Snapshot(Dictionary<long, Actor> Actors, Recovery? Camp, Recovery? Buff, long Revision)
 	{
-		public Dictionary<long, DateTimeOffset> PotionCooldowns { get; init; } = new Dictionary<long, DateTimeOffset>();
+		public Dictionary<long, DateTimeOffset> PotionCooldowns { get; set; } = new Dictionary<long, DateTimeOffset>();
 	}
 
 	private readonly Dictionary<long, Actor> _actors = new Dictionary<long, Actor>();

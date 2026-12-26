@@ -109,7 +109,7 @@ public sealed class Cn115WeiyangPartyAdmission(PvfWeiyangCatalog catalog, Cn115I
 
 	private void ValidateMembers(Cn115PartyDirectory.Snapshot party, PvfWeiyangCatalog.Floor floor, PvfWeiyangCatalog.Dungeon dungeon)
 	{
-		int? partyLimit = dungeon.PartyLimit;
+		int? partyLimit = dungeon.PartyLimit ?? (dungeon.Type == "miang devil palace" ? 4 : null);
 		if (partyLimit.HasValue)
 		{
 			int valueOrDefault = partyLimit.GetValueOrDefault();

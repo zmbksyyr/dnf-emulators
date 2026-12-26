@@ -35,15 +35,11 @@ public sealed class PvfWeiyangSealingCatalog
 		int num = odd.GradeDivisions ?? throw Bad("Missing odd grade divisions");
 		JsonElement[] rows = tokens.EnumerateArray().ToArray();
 		int cursor = 0;
-		bool Is(string text4)
-		{
-			if (cursor < rows.Length && rows[cursor][0].GetInt32() == 3)
-			{
-				return rows[cursor][1].GetString() == text4;
-			}
-			return false;
-		}
 		HashSet<string> hashSet = new HashSet<string>(StringComparer.Ordinal);
+		bool At(string text4)
+		{
+			return cursor < rows.Length && rows[cursor][0].GetInt32() == 3 && rows[cursor][1].GetString() == text4;
+		}
 		for (; cursor < rows.Length; cursor++)
 		{
 			string text = Text(3);
@@ -54,7 +50,7 @@ public sealed class PvfWeiyangSealingCatalog
 			}
 			string text2 = (flag ? "cost by option type" : "cost by grade");
 			string tag = "[/" + text.Substring(1);
-			while (!Is(tag))
+			while (!At(tag))
 			{
 				if (Text(3) != "[" + text2 + "]")
 				{
@@ -112,6 +108,14 @@ public sealed class PvfWeiyangSealingCatalog
 					}
 				}
 				cursor++;
+				bool Is(string text4)
+				{
+					if (cursor < rows.Length && rows[cursor][0].GetInt32() == 3)
+					{
+						return rows[cursor][1].GetString() == text4;
+					}
+					return false;
+				}
 				int Number()
 				{
 					if (cursor >= rows.Length || rows[cursor][0].GetInt32() != 0 || !rows[cursor++][1].TryGetInt32(out var value3))

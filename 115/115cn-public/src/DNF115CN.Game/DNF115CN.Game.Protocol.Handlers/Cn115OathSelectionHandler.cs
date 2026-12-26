@@ -47,17 +47,37 @@ public sealed class Cn115OathSelectionHandler(ICharacterStore characters, Cn115O
 		{
 			return;
 		}
+		LogicalSession.IdentityStamp stamp = connection.Session.ReadIdentity();
+		if (stamp.Account != character.AccountId || stamp.Character != character.Id || !connection.Session.Owns(stamp))
+		{
+			return;
+		}
+		// 2382 is also emitted during ordinary equipment refresh by this client.
+		// If no oath is actually equipped, reporting a failed oath transaction
+		// makes the client display a misleading slot-index error notice.
+		if (!service.HasEquippedOath(character))
+		{
+			log.Write(ProtocolLogLevel.Info, "OATH-SELECTION", "Ignored unsolicited 2382 without equipped oath", connection.ConnectionId);
+			return;
+		}
 		bool accepted = false;
 		byte[] array;
 		try
 		{
-			if (connection.SceneEntrySent || connection.QuestAdventure != null)
+			if ((connection.SceneEntrySent && !connection.TutorialReturnSent) || connection.QuestDungeonMenu || connection.QuestAdventure != null)
 			{
 				throw new InvalidDataException("Oath selection requires town");
 			}
 			byte[] identity = Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, frame.Span.Slice(13), encrypt: false);
+			OathSelectionCn115.Request request = OathSelectionCn115.Parse(identity);
+			if (!service.OwnsOathRequest(character, request.Item))
+			{
+				log.Write(ProtocolLogLevel.Info, "OATH-SELECTION", $"Ignored non-oath 2382 item={request.Item} choice={request.Choice}", connection.ConnectionId);
+				return;
+			}
 			ushort value = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
-			array = service.Select(character, $"oath:{instance}:{connection.ConnectionId}:{value}", identity).Response;
+			string operationKey = Cn110ServiceDurableWireReplayR420.Oath(valueOrDefault, valueOrDefault2, value, identity);
+			array = service.Select(character, operationKey, identity).Response;
 			accepted = true;
 		}
 		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
@@ -65,10 +85,13 @@ public sealed class Cn115OathSelectionHandler(ICharacterStore characters, Cn115O
 			log.Write(ProtocolLogLevel.Warn, "OATH-SELECTION", "Not applied: " + ex.Message, connection.ConnectionId);
 			array = OathSelectionCn115.Result(success: false, options.OathSelectionFailureCode);
 		}
-		await connection.Sink.SendAsync(GamePacketCn115.Seal(1, OpCode, Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, array, encrypt: true)), "CN115 oath selection result", ct);
-		if (accepted)
+		if (connection.Session.Owns(stamp))
 		{
-			await service.SendAsync(connection, character, ct);
+			await connection.Sink.SendAsync(GamePacketCn115.Seal(1, OpCode, Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, array, encrypt: true)), "CN115 oath selection result", ct);
+			if (accepted && connection.Session.Owns(stamp))
+			{
+				await service.SendAsync(connection, character, ct, force: true);
+			}
 		}
 	}
 }

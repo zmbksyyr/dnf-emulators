@@ -20,12 +20,12 @@ public sealed class Cn115NpcFavor(SqliteInventoryStore inventory, SqliteNpcFavor
 		{
 			return inventoryUseResult;
 		}
-		PvfNpcFavorCatalog.Npc npc = catalog.Find(request.Npc) ?? throw new InvalidDataException("NPC has no current favor rules");
+		PvfNpcFavorCatalog.Npc npc = (request.Operation == 1 ? catalog.Find(request.Npc) : catalog.GiftRecipient(request.Npc)) ?? throw new InvalidDataException("NPC has no current favor rules");
 		if (character.Level < catalog.MinimumLevel)
 		{
 			throw new InvalidDataException("Character below NPC favor level");
 		}
-		NpcFavorRecord npcFavorRecord = store.List(character.AccountId, character.Id).SingleOrDefault((NpcFavorRecord n) => n.Npc == request.Npc);
+		NpcFavorRecord npcFavorRecord = store.List(character.AccountId, character.Id).SingleOrDefault((NpcFavorRecord n) => n.Npc == npc.Id);
 		DateTimeOffset dateTimeOffset = (time ?? TimeProvider.System).GetUtcNow().ToOffset(TimeSpan.FromHours(8));
 		int num = dateTimeOffset.Year * 10000 + dateTimeOffset.Month * 100 + dateTimeOffset.Day;
 		if ((object)npcFavorRecord != null && npcFavorRecord.GiftDay > num)
@@ -80,7 +80,7 @@ public sealed class Cn115NpcFavor(SqliteInventoryStore inventory, SqliteNpcFavor
 				itemAddress = new ItemAddress(0, request.Slot);
 				num5 = (readOnlyList.SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(0, request.Slot)) ?? throw new InvalidDataException("Gift item is not owned")).Item;
 			}
-			PvfNpcFavorCatalog.Gift gift = catalog.Quote(request.Npc, num5) ?? throw new InvalidDataException("Gift absent from current NPC table");
+			PvfNpcFavorCatalog.Gift gift = catalog.Quote(npc.Id, num5) ?? throw new InvalidDataException("Gift absent from current NPC table");
 			if (b >= catalog.DailyLimit || num2 >= npc.Maximum)
 			{
 				throw new InvalidDataException("NPC gift quota or favor cap reached");
@@ -117,7 +117,7 @@ public sealed class Cn115NpcFavor(SqliteInventoryStore inventory, SqliteNpcFavor
 		uint goldCost = plan.GoldCost;
 		EquipmentSharedConsumption[] shared = plan.Shared;
 		byte[] response = array2;
-		NpcFavorChange npcFavor = new NpcFavorChange(npcFavorRecord, new NpcFavorRecord(request.Npc, num2, num, b, array, checked((npcFavorRecord?.Revision ?? 0) + 1)));
+		NpcFavorChange npcFavor = new NpcFavorChange(npcFavorRecord, new NpcFavorRecord(npc.Id, num2, num, b, array, checked((npcFavorRecord?.Revision ?? 0) + 1)));
 		return sqliteInventoryStore.EnhanceOnce(accountId, id, key, identity, null, null, materials, gold, goldCost, shared, response, null, null, null, null, null, null, null, npcFavor) ?? throw new InvalidDataException("Favor state, ownership or gift materials changed before commit");
 	}
 

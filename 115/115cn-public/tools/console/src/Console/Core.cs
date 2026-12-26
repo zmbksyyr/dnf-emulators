@@ -40,6 +40,7 @@ internal sealed partial class Core(AppPaths paths, Settings settings)
 
     public AppPaths P { get; } = paths;
     public Settings S { get; } = settings;
+    public bool Expanded { get; } = LegacyImport.ExpandedRoot(paths.Root);
     public AccountStore Accounts => new(P.Database);
     /// <summary>弹窗问用户，界面实现：标题、内容、确定按钮的字。</summary>
     public Func<string, string, string, Task<bool>> Ask { get; set; } = null!;
@@ -177,7 +178,18 @@ internal sealed partial class Core(AppPaths paths, Settings settings)
         string address = mode switch { Mode.Lan => LanAddress(), Mode.Public => await PublicAddress(), _ => "" };
         if (mode != Mode.Single && !IsServerAddress(address)) throw new Trouble("获取 IP 失败", mode == Mode.Lan ? "请检查网络连接。" : "请手动填写公网 IP 后再启动。");
         cancel.ThrowIfCancellationRequested();
+        if (Expanded && !File.Exists(P.Database))
+        {
+            Step = "正在检查旧存档";
+            if (await Task.Run(() => LegacyImport.TryAuto(P), cancel))
+                Emit("已复制旧存档，原目录保留。服务端升级前还会自动备份。", LogKind.Ok);
+            cancel.ThrowIfCancellationRequested();
+        }
         string config = WriteConfig(mode, address);
+        if (mode == Mode.Public && Ports.Extra(P.DerivedServers) is { Length: > 0 } extra &&
+            !await Ask("部分频道端口已更换", $"默认端口被这台电脑的系统保留或占用。请在云服务器安全组或路由器端口转发中额外放行：\nTCP {extra}", "继续启动"))
+            throw new OperationCanceledException();
+        cancel.ThrowIfCancellationRequested();
 
         Directory.CreateDirectory(P.LogDir);
         File.AppendAllText(P.ServerOut, $"===== 控制台启动 {DateTime.Now:yyyy-MM-dd HH:mm:ss} =====\r\n");
@@ -217,21 +229,60 @@ internal sealed partial class Core(AppPaths paths, Settings settings)
     /// <summary>从 server.json 派生这次用的配置，原文件不动。改的几项和 scripts/public_address.py 一致。</summary>
     string WriteConfig(Mode mode, string address)
     {
-        var json = JsonNode.Parse(File.ReadAllText(P.ServerConfig), null, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true })!;
+        var json = JsonNode.Parse(File.ReadAllText(P.ServerConfig), new JsonNodeOptions { PropertyNameCaseInsensitive = true },
+            new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true })!;
         bool open = mode != Mode.Single;
         string bind = open ? "0.0.0.0" : Local, game = open ? "0.0.0.0" : TestAddress ?? "127.0.0.2", advertise = open ? address : game;
         json["bindAddress"] = bind; json["gameBindAddress"] = game; json["advertiseAddress"] = advertise;
         json["httpPort"] = LoginPort; json["channelPort"] = ChannelPort;
         json["gmPublicAccess"] = false; // GM 接口没有鉴权，只留给本机
+        if (Expanded)
+        {
+            json["localEnhancedGm"] = S.LocalEnhancedGm;
+            // Account management, backups and schema migration must target the same save.
+            // Never follow a path left in server.json from another installation.
+            json["dataDirectory"] = P.DataDir;
+            json["databaseFile"] = Path.GetFileName(P.Database);
+        }
         if (json["login"] is not JsonObject login) json["login"] = login = new JsonObject();
         login["autoRegister"] = false; // 输错账号时不要悄悄建一个新号
         var bootstrap = json["game"]!["bootstrap"]!;
+        if (Expanded)
+        {
+            // A program-only upgrade keeps the original server.json. Supply the missing
+            // game defaults to the derived config, never replace operator overrides.
+            CompleteExpandedDefaults(bootstrap.AsObject());
+        }
         bootstrap["relayAddress"] = advertise; bootstrap["relayPort"] = RelayPort;
         bootstrap["avatarEndpoint"] = $"http://{(open ? address : bind)}:{LoginPort}/";
+        PlanPorts(json, IPAddress.Parse(bind), IPAddress.Parse(game));
         if (P.TestData != null) { json["dataDirectory"] = P.TestData; json["pvfCacheDirectory"] = P.PvfCache; }
         string path = P.DerivedConfig;
         File.WriteAllText(path, json.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
         return path;
+    }
+
+    internal static void CompleteExpandedDefaults(JsonObject bootstrap)
+    {
+        using var input = typeof(Core).Assembly.GetManifestResourceStream("expanded.bootstrap")
+            ?? throw new Trouble("控制台版本不匹配", "请使用与玩法服配套的三合一控制台。");
+        var defaults = JsonNode.Parse(input)!.AsObject();
+        bool upgrading = !bootstrap.ContainsKey("endkeeperReentryStateHex");
+        if (upgrading && bootstrap["activityEventIds"] is JsonArray events)
+        {
+            var enabled = events.Select(v => v!.GetValue<int>()).ToHashSet();
+            foreach (var id in defaults["activityEventIds"]!.AsArray().Select(v => v!.GetValue<int>()))
+                if (enabled.Add(id)) events.Add(id);
+        }
+        Fill(bootstrap, defaults);
+        static void Fill(JsonObject target, JsonObject source)
+        {
+            foreach (var (key, value) in source)
+                if (!target.TryGetPropertyValue(key, out var existing))
+                    target[key] = value?.DeepClone();
+                else if (existing is JsonObject nested && value is JsonObject template)
+                    Fill(nested, template);
+        }
     }
 
     string LastServerError()
@@ -372,9 +423,9 @@ internal sealed partial class Core(AppPaths paths, Settings settings)
     /// <summary>复制一份存档。服务器开着也能备份：数据库用 SQLite 自己的备份接口，保证是完整的一份。</summary>
     public string Backup()
     {
-        string target = Path.Combine(P.BackupDir, DateTime.Now.ToString("yyyyMMdd_HHmmss"));
-        Directory.CreateDirectory(target);
         if (!File.Exists(P.Database)) throw new Trouble("还没有存档", "启动过一次服务器后才有存档。");
+        string target = Path.Combine(P.BackupDir, DateTime.Now.ToString("yyyyMMdd_HHmmss_fffffff") + "_" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(target);
         {
             string file = P.Database, to = Path.Combine(target, Path.GetFileName(P.Database));
             using var from = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = file, Mode = SqliteOpenMode.ReadOnly, Pooling = false, DefaultTimeout = 10 }.ToString());

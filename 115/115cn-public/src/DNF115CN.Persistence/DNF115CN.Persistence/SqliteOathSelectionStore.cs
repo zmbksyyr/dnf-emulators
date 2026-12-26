@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Data.Sqlite;
 
 namespace DNF115CN.Persistence;
@@ -26,7 +28,7 @@ public sealed class SqliteOathSelectionStore(SqliteConnectionFactory factory)
 		return (sqliteCommand.ExecuteScalar() is long num) ? checked((uint)num) : 0u;
 	}
 
-	public InventoryUseResult? Select(long account, long character, InventoryItemRecord expected, uint choice, string key, byte[] identity, byte[] response)
+	public InventoryUseResult? Select(long account, long character, InventoryItemRecord expected, uint choice, string key, byte[] identity, byte[] response, IReadOnlyList<uint>? groupItems = null, uint requestItem = 0)
 	{
 		if (expected.Address != new ItemAddress(3, 49) || expected.State.Length != 212 || choice == 0 || string.IsNullOrWhiteSpace(key) || key.Length > 128 || identity.Length != 16 || response.Length != 16)
 		{
@@ -62,11 +64,59 @@ public sealed class SqliteOathSelectionStore(SqliteConnectionFactory factory)
 			return null;
 		}
 		sqliteCommand.Parameters.AddWithValue("$choice", choice);
-		sqliteCommand.CommandText = "INSERT INTO character_oath_selection VALUES($c,$i,$choice) ON CONFLICT(character_id,item_id) DO UPDATE SET choice=excluded.choice";
+		sqliteCommand.CommandText = "INSERT INTO character_oath_selection(character_id,item_id,choice) VALUES($c,$i,$choice) ON CONFLICT(character_id,item_id) DO UPDATE SET choice=excluded.choice";
 		sqliteCommand.ExecuteNonQuery();
+		if (groupItems != null && groupItems.Count > 0)
+		{
+			bool containsRequest = false;
+			List<uint> validGroupItems = new List<uint>(groupItems.Count);
+			for (int idx = 0; idx < groupItems.Count; idx++)
+			{
+				uint member = groupItems[idx];
+				if (member >= 1 && member <= 4294967294u)
+				{
+					validGroupItems.Add(member);
+					if (member == requestItem)
+					{
+						containsRequest = true;
+					}
+				}
+			}
+			if (containsRequest && requestItem != expected.Item)
+			{
+				using SqliteCommand upsertReq = sqliteConnection.CreateCommand();
+				upsertReq.Transaction = sqliteTransaction;
+				upsertReq.CommandText = "INSERT INTO character_oath_selection(character_id,item_id,choice) VALUES($c,$req,$choice) ON CONFLICT(character_id,item_id) DO UPDATE SET choice=excluded.choice";
+				upsertReq.Parameters.AddWithValue("$c", character);
+				upsertReq.Parameters.AddWithValue("$req", requestItem);
+				upsertReq.Parameters.AddWithValue("$choice", choice);
+				upsertReq.ExecuteNonQuery();
+			}
+			if (validGroupItems.Count > 0)
+			{
+				using SqliteCommand syncGroup = sqliteConnection.CreateCommand();
+				syncGroup.Transaction = sqliteTransaction;
+				StringBuilder sql = new StringBuilder("UPDATE character_oath_selection SET choice=$choice WHERE character_id=$c AND item_id IN (");
+				syncGroup.Parameters.AddWithValue("$c", character);
+				syncGroup.Parameters.AddWithValue("$choice", choice);
+				for (int idx = 0; idx < validGroupItems.Count; idx++)
+				{
+					if (idx > 0)
+					{
+						sql.Append(',');
+					}
+					string paramName = "$g" + idx;
+					sql.Append(paramName);
+					syncGroup.Parameters.AddWithValue(paramName, validGroupItems[idx]);
+				}
+				sql.Append(')');
+				syncGroup.CommandText = sql.ToString();
+				syncGroup.ExecuteNonQuery();
+			}
+		}
 		sqliteCommand.Parameters.AddWithValue("$hash", array);
 		sqliteCommand.Parameters.AddWithValue("$response", response);
-		sqliteCommand.CommandText = "INSERT INTO character_item_use VALUES($c,$key,$hash,$response)";
+		sqliteCommand.CommandText = "INSERT INTO character_item_use(character_id,operation_key,request_hash,response) VALUES($c,$key,$hash,$response)";
 		sqliteCommand.ExecuteNonQuery();
 		sqliteTransaction.Commit();
 		return new InventoryUseResult(Replayed: false, response.ToArray());

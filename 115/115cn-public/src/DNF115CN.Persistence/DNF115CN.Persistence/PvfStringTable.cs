@@ -23,8 +23,6 @@ public sealed class PvfStringTable
 	public int Tables { get; }
 
 	public int Entries { get; }
-
-	[GeneratedRegex("<(\\d{1,4})::([^<>]{1,200})>")]
 	[GeneratedCode("System.Text.RegularExpressions.Generator", "10.0.14.42308")]
 	private static Regex ReferencePattern()
 	{

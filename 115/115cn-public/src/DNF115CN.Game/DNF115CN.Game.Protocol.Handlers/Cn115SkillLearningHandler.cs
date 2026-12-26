@@ -76,16 +76,20 @@ public sealed class Cn115SkillLearningHandler(ushort opcode, ICharacterStore cha
 		ushort valueOrDefault3 = skillSlotSequence.GetValueOrDefault();
 		ushort num = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
 		ushort distance = (ushort)(num - valueOrDefault3);
-		if (distance >= 32768)
-		{
-			return;
-		}
 		SkillLearningCn115.Learn request = null;
 		byte[] array2;
 		try
 		{
 			byte[] array = Cn115PacketCipher.Transform(cn115KeyMaterial, opcode, frame.Span.Slice(13), encrypt: false);
-			if (distance == 0)
+            string replayKeyR139 = Cn110SkillWireReplayR139.Resolve(valueOrDefault, valueOrDefault2, opcode, num, array);
+            byte[]? durableR139 = Cn110SkillWireReplayR139.Replay(valueOrDefault, valueOrDefault2, replayKeyR139);
+            if (durableR139 != null)
+            {
+                array2 = durableR139;
+                if (opcode == 29) request = SkillLearningCn115.ParseLearn(array);
+            }
+            else if (distance >= 32768) return;
+			else if (distance == 0)
 			{
 				if (connection.SkillSlotOperation != opcode)
 				{
@@ -125,7 +129,7 @@ public sealed class Cn115SkillLearningHandler(ushort opcode, ICharacterStore cha
 							connection.CompleteSkillCustomization = true;
 						}
 					}
-					(SkillPageRecord, SkillLearningCn115.Learned[], bool) tuple2 = skills.Learn(owned, request, connection.CompleteSkillCustomization);
+					(SkillPageRecord, SkillLearningCn115.Learned[], bool) tuple2 = skills.Learn(owned, request, connection.CompleteSkillCustomization, replayKeyR139, trailer);
 					if (tuple2.Item3)
 					{
 						request = request with
@@ -140,25 +144,28 @@ public sealed class Cn115SkillLearningHandler(ushort opcode, ICharacterStore cha
 				case 483:
 				{
 					(byte, byte) tuple = SkillLearningCn115.ParseReset(array);
-					skills.Reset(owned, tuple.Item1);
 					array2 = new byte[3] { 1, tuple.Item1, tuple.Item2 }.Concat(trailer).ToArray();
+                    using (Cn110SkillAtomicReplayR140.Begin(valueOrDefault, valueOrDefault2, replayKeyR139, (_, _) => array2))
+                        skills.Reset(owned, tuple.Item1);
 					break;
 				}
 				case 2179:
 				{
 					SkillLearningCn115.BatchMove batchMove = SkillLearningCn115.ParseBatch(array);
 					array2 = SkillLearningCn115.BatchSuccess(batchMove, trailer);
-					skills.Move(valueOrDefault, valueOrDefault2, batchMove.Moves);
+                    using (Cn110SkillAtomicReplayR140.Begin(valueOrDefault, valueOrDefault2, replayKeyR139, (_, _) => array2))
+                        skills.Move(valueOrDefault, valueOrDefault2, batchMove.Moves);
 					break;
 				}
 				}
+                Cn110SkillWireReplayR139.Commit(valueOrDefault, valueOrDefault2, replayKeyR139, array2);
 				connection.SkillSlotSequence = num;
 				connection.SkillSlotOperation = opcode;
 				connection.SkillSlotRequest = array;
 				connection.SkillSlotResponse = array2;
 			}
 		}
-		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
+		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException || ex is InvalidOperationException) ? true : false)
 		{
 			log.Write(ProtocolLogLevel.Warn, "SKILLS", $"Skill operation {opcode} not applied: {ex.Message}", connection.ConnectionId);
 			await skills.SendAsync(connection, owned, "CN115 authoritative skill recovery", ct);

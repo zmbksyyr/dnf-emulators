@@ -11,7 +11,7 @@ namespace DNF115CN.Game.Protocol;
 
 public sealed class Cn115WatcherAdmission(PvfWatcherCatalog catalog, PvfDungeonTownGates gates, Cn115PartyDirectory parties, SqliteCharacterStore characters, SqliteInventoryStore inventory, SqliteWatcherGaugeStore gauges, PvfContentStore content, Cn115Fatigue fatigue, bool neverExpire)
 {
-	public Cn115GmDropRules? GmDrops { get; init; }
+	public Cn115GmDropRules? GmDrops { get; set; }
 
 	public bool AtGate(GameConnectionState c)
 	{
@@ -48,7 +48,7 @@ public sealed class Cn115WatcherAdmission(PvfWatcherCatalog catalog, PvfDungeonT
 					if (!c.Disconnected.IsCancellationRequested)
 					{
 						byte[] cn115KeyMaterial = c.Cn115KeyMaterial;
-						if (cn115KeyMaterial != null && cn115KeyMaterial.Length == 334 && (object)parties.Find(c) == null && run.Owns(new WatcherRun.Character(valueOrDefault, valueOrDefault2), c.ConnectionId) && run.State == WatcherRun.RunState.Ready && c.Cn115ServerNo == run.Server && c.Cn115ChannelNo == run.Channel && c.QuestAdventure == null && c.QuestDungeonMenu && (!c.SceneEntrySent || c.TutorialReturnSent))
+						if (cn115KeyMaterial != null && cn115KeyMaterial.Length == 334 && (parties.Find(c) is not { } pComp || Cn115PartyDirectory.IsCompanionOnlyParty(pComp)) && run.Owns(new WatcherRun.Character(valueOrDefault, valueOrDefault2), c.ConnectionId) && run.State == WatcherRun.RunState.Ready && c.Cn115ServerNo == run.Server && c.Cn115ChannelNo == run.Channel && c.QuestAdventure == null && c.QuestDungeonMenu && (!c.SceneEntrySent || c.TutorialReturnSent))
 						{
 							CharacterRecord player = characters.Find(valueOrDefault, valueOrDefault2);
 							if ((object)player != null && player.TutorialCompleted && player.Level >= run.Variant.Level)

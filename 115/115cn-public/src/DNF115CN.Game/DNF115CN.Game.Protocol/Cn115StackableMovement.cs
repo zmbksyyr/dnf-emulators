@@ -88,7 +88,7 @@ public sealed class Cn115StackableMovement(SqliteInventoryStore store, Cn115Shop
 					{
 						return null;
 					}
-					if (!((ReadOnlySpan<byte>)source2.State.AsSpan(2, 4)).SequenceEqual((ReadOnlySpan<byte>)inventoryItemRecord.State.AsSpan(2, 4)) || !((ReadOnlySpan<byte>)source2.State.AsSpan(10)).SequenceEqual((ReadOnlySpan<byte>)inventoryItemRecord.State.AsSpan(10)))
+					if (!Cn110StackCompatibility.Items(source2, inventoryItemRecord))
 					{
 						return null;
 					}

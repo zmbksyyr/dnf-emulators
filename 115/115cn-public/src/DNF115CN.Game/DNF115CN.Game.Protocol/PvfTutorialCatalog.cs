@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -11,9 +12,11 @@ public sealed class PvfTutorialCatalog
 {
 	public sealed record Room(int Index, byte X, byte Y, uint Map, bool Boss, IReadOnlyList<uint> Monsters, IReadOnlySet<int> NonBlockingMonsterSlots, IReadOnlyList<uint> Characters, IReadOnlyList<uint> MonsterTeams, IReadOnlyList<byte> MonsterRanks)
 	{
-		public IReadOnlySet<int> RetireAfterCombatSlots { get; init; } = new HashSet<int>();
+		public IReadOnlySet<int> RetireAfterCombatSlots { get; set; } = new HashSet<int>();
 
 		public byte? EntryDirection { get; set; }
+
+		public byte[] CharacterKinds { get; init; } = Array.Empty<byte>();
 	}
 
 	private readonly Dictionary<uint, Room[]> _dungeons = new Dictionary<uint, Room[]>();
@@ -59,6 +62,7 @@ public sealed class PvfTutorialCatalog
 						select (byte)(m.GetProperty("tags").EnumerateArray().Any((JsonElement tag) => tag.GetString() == "[boss]") ? 3 : 0));
 					return new Room(@int, x, y, uInt2, boolean, monsters, nonBlockingMonsterSlots, characters, monsterTeams, new _003C_003Ez__ReadOnlyList<byte>(list4))
 					{
+						CharacterKinds = jsonElement.GetProperty("aiCharacters").EnumerateArray().Select(Cn110TutorialActors.Kind).ToArray(),
 						RetireAfterCombatSlots = (from row in jsonElement.GetProperty("monsters").EnumerateArray().Select((JsonElement m, int slot) => (m: m, slot: slot))
 							where row.m.TryGetProperty("retireAfterCombat", out var value) && value.GetBoolean()
 							select row.slot).ToHashSet()
@@ -151,9 +155,9 @@ public sealed class PvfTutorialCatalog
 		return value.Length;
 	}
 
-	internal static PvfAdventureBuilder.Cell[] Route(PvfToken[] tokens)
+	internal static PvfAdventureBuilder.Cell[] Route(PvfToken[] tokens, int? externalStartMap = null)
 	{
-		PvfAdventureBuilder.Maze maze = PvfAdventureBuilder.MazeOf(tokens);
+		PvfAdventureBuilder.Maze maze = PvfAdventureBuilder.MazeOf(tokens, externalStartMap: externalStartMap);
 		Dictionary<(int, int), PvfAdventureBuilder.Cell> dictionary = maze.Cells.ToDictionary((PvfAdventureBuilder.Cell c) => c.Key);
 		List<PvfAdventureBuilder.Cell> list = new List<PvfAdventureBuilder.Cell>();
 		PvfAdventureBuilder.Cell current = dictionary[maze.Start];
@@ -216,7 +220,10 @@ public sealed class PvfTutorialCatalog
 
 	public static bool IsNonBlocking(Room room, int recordIndex)
 	{
-		if (recordIndex < room.Monsters.Count && !room.NonBlockingMonsterSlots.Contains(recordIndex))
+		int characterSlot = recordIndex - room.Monsters.Count;
+        if ((uint)characterSlot < (uint)room.CharacterKinds.Length)
+            return room.CharacterKinds[characterSlot] == 5;
+        if (recordIndex < room.Monsters.Count && !room.NonBlockingMonsterSlots.Contains(recordIndex))
 		{
 			return room.RetireAfterCombatSlots.Contains(recordIndex);
 		}
@@ -300,7 +307,10 @@ public sealed class PvfTutorialCatalog
 		b = 0;
 		foreach (uint character in room.Characters)
 		{
-			list.Add(TutorialSpawnCn115.Character(b++, entity++, character));
+			var actor = TutorialSpawnCn115.Character(b, entity++, character);
+            if (b < room.CharacterKinds.Length) actor[13] = room.CharacterKinds[b];
+            list.Add(actor);
+            b++;
 		}
 		return new StartMapCn115.Body(array, room.Map, list.ToArray(), template.PartySlot, template.Trailer);
 	}

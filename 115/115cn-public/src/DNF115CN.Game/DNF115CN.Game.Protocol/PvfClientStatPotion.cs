@@ -13,7 +13,7 @@ public static class PvfClientStatPotion
 
 	public static bool Handles(string tag)
 	{
-		return Tags.Contains(tag);
+		return tag == Cn110CombatPotions.ApidTag || Tags.Contains(tag);
 	}
 
 	public static bool Validate(PvfContentRecord item)
@@ -29,6 +29,12 @@ public static class PvfClientStatPotion
 			throw new InvalidDataException("Unsupported stat potion duration/target");
 		}
 		bool flag3;
+        var type = Values("[stackable type]");
+        bool town = type.Length > 0 && type[0].ValueKind == JsonValueKind.String && type[0].GetString() == "[town status potion]";
+        if (town && (array.Length != 3 || array[0].ValueKind != JsonValueKind.String || array[0].GetString() != "%" ||
+            array[1].ValueKind != JsonValueKind.Number || !array[1].TryGetInt32(out int speed) || speed <= 0 ||
+            array[2].ValueKind != JsonValueKind.String || array[2].GetString() != "village moving speed"))
+            throw new InvalidDataException("Unsupported town potion");
 		foreach (JsonElement[] item2 in array.Chunk(3))
 		{
 			bool flag = item2[0].ValueKind != JsonValueKind.String;
@@ -38,7 +44,7 @@ public static class PvfClientStatPotion
 				bool flag2 = ((text == "+" || text == "%") ? true : false);
 				flag = !flag2;
 			}
-			flag3 = flag || item2[1].ValueKind != JsonValueKind.Number || !item2[1].TryGetInt32(out var value3) || value3 < 0 || item2[2].ValueKind != JsonValueKind.String;
+			flag3 = flag || item2[1].ValueKind != JsonValueKind.Number || !item2[1].TryGetInt32(out var value3) || item2[2].ValueKind != JsonValueKind.String;
 			if (!flag3)
 			{
 				bool flag2;
@@ -55,7 +61,7 @@ public static class PvfClientStatPotion
 					flag2 = true;
 					break;
 				default:
-					flag2 = false;
+					flag2 = town || Cn110CombatPotions.IsStat(item2[2].GetString());
 					break;
 				}
 				flag3 = !flag2;
@@ -67,7 +73,8 @@ public static class PvfClientStatPotion
 		}
 		JsonElement[] array3 = Values("[appendage group]");
 		JsonElement[] array4 = Values("[effect maintenance]");
-		JsonElement[] array5 = Values("[expert type]");
+		Cn110CombatPotions.ValidateApids(item);
+		JsonElement[] array5 = Cn110CombatPotions.StatProfession(item);
 		JsonElement[] array6 = Values("[use effect explain]");
 		JsonElement[] array7 = Values("[use action packet]");
 		if (array7.Length != 0 && (array7.Length != 1 || array7[0].ValueKind != JsonValueKind.Number || !array7[0].TryGetInt32(out var value4) || value4 != 1))

@@ -20,7 +20,7 @@ public sealed class CastleRunStore(SqliteSpecialDungeonStore store, SqliteInvent
 
 	private readonly string process = Guid.NewGuid().ToString("N");
 
-	public Cn115GmDropRules? GmDrops { get; init; }
+	public Cn115GmDropRules? GmDrops { get; set; }
 
 	public DungeonAccessSettings Access => GmDrops?.Access ?? new DungeonAccessSettings();
 
@@ -218,6 +218,10 @@ public sealed class CastleRunStore(SqliteSpecialDungeonStore store, SqliteInvent
 
 	private CastleRun Decode(SavedSpecialDungeon saved, DateTimeOffset now)
 	{
+		if (saved.Content != Content)
+		{
+			throw new InvalidDataException("Another special run owns this character");
+		}
 		Envelope envelope = JsonSerializer.Deserialize<Envelope>(saved.Payload) ?? throw new InvalidDataException("Missing castle checkpoint");
 		if (saved.RunId != envelope.State.Id.ToString("N") || saved.RulesHash != envelope.State.RulesHash || !saved.Owners.ToHashSet().SetEquals(envelope.State.Members.Select((CastleRun.Member m) => new SpecialDungeonOwner(m.Account, m.Character))))
 		{

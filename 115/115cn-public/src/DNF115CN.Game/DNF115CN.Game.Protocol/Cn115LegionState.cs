@@ -7,7 +7,7 @@ using DNF115CN.Protocol.Game;
 
 namespace DNF115CN.Game.Protocol;
 
-public static class Cn115LegionState
+public static partial class Cn115LegionState
 {
 	public static ushort NativeContent(string content)
 	{
@@ -263,18 +263,6 @@ public static class Cn115LegionState
 		return ModernLegionStateCn115.Cloister(new ModernLegionStateCn115.Header(ushort.MaxValue, selectedSlot, num, num2, flag4 ? (-1) : run.Phase, 1, -1), array, array2, new ModernLegionStateCn115.Tail(0, 0, checked((ushort)run.Reselections)));
 	}
 
-	public static byte[] SceneEntry(LegionRun run)
-	{
-		byte[] array = Build(run);
-		if (run.State == LegionRun.RunState.Result)
-		{
-			int num = ((run.Content == "ForestOfAwakeningHard") ? 2 : 3);
-			BinaryPrimitives.WriteInt32LittleEndian(array.AsSpan(num), 2);
-			BinaryPrimitives.WriteInt32LittleEndian(array.AsSpan(num + 4), 0);
-		}
-		return array;
-	}
-
 	public static byte[] PhaseClear(LegionRun run)
 	{
 		LegionRun.RunState state = run.State;
@@ -428,11 +416,12 @@ public static class Cn115LegionState
 		if (run.Content == "Apocalypse")
 		{
 			LegionRun.ApocalypseProgress apocalypseProgress = run.Apocalypse ?? throw new InvalidDataException("Missing Apocalypse preparation");
-			uint[] array2 = new uint[4];
-			array2[run.Members.Single().Seat] = apocalypseProgress.Role;
+			uint[] array2 = run.ApocalypseMemberRoles();
 			return LegionInfoCn115.Encode(107, new LegionInfoCn115.State(b2, num4, num5, header.Phase, 0)
 			{
 				MemberRoles = array2,
+                ReentryGeneration = apocalypseProgress.ReentryGeneration,
+                FirstBossEnteredAt = apocalypseProgress.FirstBossEnteredAt,
 				ShortcutOpen = apocalypseProgress.ShortcutOpen,
 				PhaseMarks = apocalypseProgress.PhaseMarks,
 				PhaseClearMilliseconds = run.ApocalypsePhaseClearMilliseconds

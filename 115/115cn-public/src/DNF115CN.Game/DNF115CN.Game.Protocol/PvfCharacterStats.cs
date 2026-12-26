@@ -19,7 +19,7 @@ public sealed class PvfCharacterStats
 	{
 		using Stream json = PvfAuditFixtures.Open("character-stats.json");
 		return new PvfCharacterStats(json);
-	});
+	}, System.Threading.LazyThreadSafetyMode.PublicationOnly);
 
 	public static PvfCharacterStats Default
 	{
@@ -78,5 +78,30 @@ public sealed class PvfCharacterStats
 	public byte[] Build(CharacterRecord character, ReadOnlySpan<byte> template)
 	{
 		return CharacterCombatCn115.Build(Calculate(character.Job, character.Growth, character.Level), template);
+	}
+
+	public static long[] ApplyGuildBonus(ReadOnlySpan<long> baseStats, Cn110GuildCombatBonus bonus)
+	{
+		long[] result = baseStats.ToArray();
+		if (!bonus.IsActive) return result;
+		// CharacterCombatCn115 stores PVF stats scaled by 10x (0.1 precision); speed fields store 100 per 1%.
+		result[2] = Math.Min(ushort.MaxValue, checked(result[2] + bonus.Strength * 10L));
+		result[3] = Math.Min(ushort.MaxValue, checked(result[3] + bonus.Vitality * 10L));
+		result[4] = Math.Min(ushort.MaxValue, checked(result[4] + bonus.Intelligence * 10L));
+		result[5] = Math.Min(ushort.MaxValue, checked(result[5] + bonus.Spirit * 10L));
+		result[13] = Math.Min(uint.MaxValue, checked(result[13] + bonus.MoveSpeedPercent * 100L));
+		result[14] = Math.Min(ushort.MaxValue, checked(result[14] + bonus.AttackSpeedPercent * 100L));
+		result[15] = Math.Min(ushort.MaxValue, checked(result[15] + bonus.CastSpeedPercent * 100L));
+		return result;
+	}
+
+	public byte[] Build(CharacterRecord character, ReadOnlySpan<byte> template, Cn110GuildCombatBonus bonus)
+	{
+		long[] stats = Calculate(character.Job, character.Growth, character.Level);
+		if (bonus.IsActive)
+		{
+			stats = ApplyGuildBonus(stats, bonus);
+		}
+		return CharacterCombatCn115.Build(stats, template);
 	}
 }

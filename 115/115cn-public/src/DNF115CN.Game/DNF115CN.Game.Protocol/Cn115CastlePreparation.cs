@@ -63,23 +63,23 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 
 	private Cn115SpecialGroundRewards? groundRewards;
 
-	public TimeProvider Clock { get; init; } = TimeProvider.System;
+	public TimeProvider Clock { get; set; } = TimeProvider.System;
 
-	public SemaphoreSlim? OperationGate { get; init; }
+	public SemaphoreSlim? OperationGate { get; set; }
 
-	public bool NeverExpire { get; init; }
+	public bool NeverExpire { get; set; }
 
-	public ushort StartFailureCode { get; init; } = 1;
+	public ushort StartFailureCode { get; set; } = 1;
 
 	public Cn115CastleAwards? Awards { get; private set; }
 
-	public Func<Cn115PartyDirectory.Snapshot, CancellationToken, Task>? PublishParty { get; init; }
+	public Func<Cn115PartyDirectory.Snapshot, CancellationToken, Task>? PublishParty { get; set; }
 
-	public Cn115CastleRewardOptions RewardOptions { get; init; } = new Cn115CastleRewardOptions();
+	public Cn115CastleRewardOptions RewardOptions { get; set; } = new Cn115CastleRewardOptions();
 
-	public Func<QuestAdventureProfile, byte[], byte[][]>? RollGround { get; init; }
+	public Func<QuestAdventureProfile, byte[], byte[][]>? RollGround { get; set; }
 
-	public Random GroundRandom { get; init; } = Random.Shared;
+	public Random GroundRandom { get; set; } = Random.Shared;
 
 	public async Task<bool> HandleBattleRequestAsync(GameConnectionState c, ushort opcode, ReadOnlyMemory<byte> frame, CancellationToken ct)
 	{
@@ -107,6 +107,7 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 					case 70:
 					case 71:
 					case 72:
+					case 1426:
 					case 1646:
 					case 2009:
 					case 2010:
@@ -140,8 +141,8 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 							if (run.State == CastleRun.RunState.Suspended)
 							{
 								Admission(party, now, initial: false);
-								string text2 = $"resume:{run.Attempt}";
-								runs.Execute(owner, id, text2, Encoding.UTF8.GetBytes(text2), now, (CastleRun next) =>
+								string text3 = $"resume:{run.Attempt}";
+								runs.Execute(owner, id, text3, Encoding.UTF8.GetBytes(text3), now, (CastleRun next) =>
 								{
 									if (!next.Resume(owner.Character, now))
 									{
@@ -161,8 +162,8 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 									CastleBattle castle2 = questAdventure.Castle;
 									if (castle2 != null && questAdventure.Loaded && !(castle2.RunId != id) && castle2.Attempt == run.Attempt)
 									{
-										string text3 = $"movie:{run.Attempt}:{owner.Character}";
-										runs.Execute(owner, id, text3, Encoding.UTF8.GetBytes(text3), now, (CastleRun next) =>
+										string text2 = $"movie:{run.Attempt}:{owner.Character}";
+										runs.Execute(owner, id, text2, Encoding.UTF8.GetBytes(text2), now, (CastleRun next) =>
 										{
 											if (!next.MovieFinished(owner.Character))
 											{
@@ -179,19 +180,18 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 						default:
 						{
 							ushort num = opcode;
-							if ((num == 46 || (uint)(num - 69) <= 3u) ? true : false)
+							bool flag2 = opcode == 42 && frame.Length == 13 && run.State == CastleRun.RunState.Result;
+							if (flag2 || num == 46 || (uint)(num - 69) <= 3u || num == 1426)
 							{
 								flag = opcode == 72 && frame.Length == 29;
 								if (flag)
 								{
-									CastleRun.RunState state = run.State;
-									bool flag2 = (uint)(state - 1) <= 1u;
-									flag = flag2;
+									flag = (uint)(run.State - 1) <= 1u;
 								}
 								if (flag)
 								{
 									byte[] array = Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false);
-									if (array[0] == 1 && array[1] == 2 && array[2] == 1)
+									if (array[0] == 1 && array[1] == 2 && array[2] <= 1)
 									{
 										await Retreat(c, party, run, opcode, ct);
 									}
@@ -205,23 +205,33 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 								{
 								case 46:
 									return true;
+								case 42:
 								case 72:
 								{
-									if (frame.Length != 29)
+									if (!flag2 && frame.Length != 29)
 									{
 										return true;
 									}
-									byte[] array2 = Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false);
-									if (array2[0] != 1 || array2[1] != 2 || array2[2] != 1)
+									byte[] array2 = (flag2 ? Array.Empty<byte>() : Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false));
+									if (!flag2 && (array2[0] != 1 || array2[1] != 2 || array2[2] > 1))
 									{
 										return true;
 									}
+									Cn115PartyDirectory.Member[] fanout = ((!flag2 && party.Leader == owner.Character) ? party.Members.Where((Cn115PartyDirectory.Member m) => m.Character != owner.Character && m.Connection != null && !m.Connection.Disconnected.IsCancellationRequested && m.Connection.Session.AccountId == m.Account && m.Connection.Session.SelectedCharacterId == m.Character && resultViews.Contains((id, m.Connection.ConnectionId)) && !run.HasAcknowledged(m.Character)).ToArray() : Array.Empty<Cn115PartyDirectory.Member>());
 									string text = $"ack:{owner.Character}";
 									if ((object)runs.Execute(owner, id, text, Encoding.UTF8.GetBytes(text), now, (CastleRun next) =>
 									{
 										if (!next.Acknowledge(owner.Character))
 										{
 											throw new InvalidDataException("Castle result owner changed");
+										}
+										Cn115PartyDirectory.Member[] array5 = fanout;
+										foreach (Cn115PartyDirectory.Member member3 in array5)
+										{
+											if (next.State == CastleRun.RunState.Result && !next.HasAcknowledged(member3.Character))
+											{
+												next.Acknowledge(member3.Character);
+											}
 										}
 										return new CastleRunStore.Transition(new byte[1] { 1 }, Array.Empty<SpecialDungeonEconomy>());
 									}) == null)
@@ -230,11 +240,52 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 									}
 									try
 									{
-										await adventure.AcknowledgeLegionResult(c, array2[0], array2[1], ct);
+										if (!flag2)
+										{
+											goto IL_0a94;
+										}
+										CastleBattle castleBattle = c.QuestAdventure?.Castle;
+										if (castleBattle == null)
+										{
+											goto IL_0a94;
+										}
+										CastleBattle.Participant participant = castleBattle.Members.SingleOrDefault((CastleBattle.Participant m) => m.Connection == c && m.State == c.QuestAdventure);
+										if (participant != null)
+										{
+											await adventure.ReturnCastleAsync(participant, acknowledge: true, ct);
+										}
+										goto end_IL_09b7;
+										IL_0a94:
+										if (!flag2)
+										{
+											await adventure.AcknowledgeLegionResult(c, array2[0], array2[1], ct);
+										}
+										end_IL_09b7:;
 									}
 									catch (IOException ex)
 									{
 										log.Write(ProtocolLogLevel.Warn, "CASTLE", "Committed return ACK retained: " + ex.Message, c.ConnectionId);
+									}
+									catch (OperationCanceledException ex2) when (Cn110CommittedReturnAckR82.IsDisconnectedRecipient(ex2, c, ct))
+									{
+										log.Write(ProtocolLogLevel.Warn, "CASTLE", "Committed return ACK retained: " + ex2.Message, c.ConnectionId);
+									}
+									Cn115PartyDirectory.Member[] array3 = fanout;
+									foreach (Cn115PartyDirectory.Member member in array3)
+									{
+										GameConnectionState tc = member.Connection;
+										try
+										{
+											await adventure.AcknowledgeLegionResult(tc, array2[0], array2[1], ct);
+										}
+										catch (IOException ex3)
+										{
+											log.Write(ProtocolLogLevel.Warn, "CASTLE", "Committed return ACK retained: " + ex3.Message, tc.ConnectionId);
+										}
+										catch (OperationCanceledException ex4) when (Cn110CommittedReturnAckR82.IsDisconnectedRecipient(ex4, tc, ct))
+										{
+											log.Write(ProtocolLogLevel.Warn, "CASTLE", "Committed return ACK retained: " + ex4.Message, tc.ConnectionId);
+										}
 									}
 									await AdvanceAsync(party, ct);
 									return true;
@@ -242,7 +293,11 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 								default:
 									num = opcode;
 									flag = (uint)(num - 69) <= 1u;
-									if ((flag && frame.Length == 13) || (opcode == 71 && frame.Length == 21 && ((ReadOnlySpan<byte>)Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false).AsSpan()).IndexOfAnyExcept((byte)0) < 0))
+									if (opcode == 1426 && frame.Length == 13)
+									{
+										await adventure.AcknowledgeCastleCardAsync(c, 71, ct);
+									}
+									else if ((flag && frame.Length == 13) || (opcode == 71 && frame.Length == 21 && ((ReadOnlySpan<byte>)Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false).AsSpan()).IndexOfAnyExcept((byte)0) < 0))
 									{
 										await adventure.AcknowledgeCastleCardAsync(c, opcode, ct);
 									}
@@ -252,11 +307,21 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 							flag = opcode == 37;
 							if (flag)
 							{
-								CastleRun.RunState state = run.State;
-								bool flag2 = (uint)(state - 3) <= 1u;
-								flag = flag2;
+								flag = (uint)(run.State - 3) <= 1u;
 							}
-							if ((flag || run.State == CastleRun.RunState.Fighting || (opcode == 43 && run.State == CastleRun.RunState.Succeeded)) && (run.State != CastleRun.RunState.Fighting || !(run.Deadline <= now)))
+							bool flag3 = flag || run.State == CastleRun.RunState.Fighting;
+							if (!flag3)
+							{
+								bool flag4 = opcode == 43 && !run.HasAcknowledged(owner.Character);
+								if (flag4)
+								{
+									CastleRun.RunState state = run.State;
+									bool flag5 = (uint)(state - 3) <= 1u;
+									flag4 = flag5;
+								}
+								flag3 = flag4;
+							}
+							if (flag3 && (run.State != CastleRun.RunState.Fighting || !(run.Deadline <= now)))
 							{
 								QuestAdventureState state2 = c.QuestAdventure;
 								if (state2 != null)
@@ -264,8 +329,8 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 									CastleBattle castle = state2.Castle;
 									if (castle != null && !(castle.RunId != id) && castle.Attempt == run.Attempt && adventure != null && frame.Length >= 13)
 									{
-										CastleBattle.Participant member = castle.Members.SingleOrDefault((CastleBattle.Participant p) => p.Connection == c && p.State == state2);
-										if ((object)member == null || !member.EntrySent || !member.RoomSent)
+										CastleBattle.Participant member2 = castle.Members.SingleOrDefault((CastleBattle.Participant p) => p.Connection == c && p.State == state2);
+										if ((object)member2 == null || !member2.EntrySent || !member2.RoomSent)
 										{
 											return true;
 										}
@@ -274,46 +339,46 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 											await Retreat(c, party, run, opcode, ct);
 											return true;
 										}
-										byte[] array3 = Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false);
-										if (opcode == 37 && array3.Length == 16)
+										byte[] array4 = Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false);
+										if (opcode == 37 && array4.Length == 16)
 										{
 											Cn115QuestAdventure.RefreshCastle(castle, run);
-											await adventure.LoadCastleAsync(member, ct);
-											await PublishExploration(run, member, force: true, ct);
+											await adventure.LoadCastleAsync(member2, ct);
+											await PublishExploration(run, member2, force: true, ct);
 											foreach (ushort item in state2.Dead)
 											{
-												await SendLootDeath(run, member, item, ct);
+												await SendLootDeath(run, member2, item, ct);
 											}
-											await PublishLife(run, member, force: true, ct);
+											await PublishLife(run, member2, force: true, ct);
 											await AdvanceAsync(party, ct);
 											return true;
 										}
-										if (!state2.Loaded || run.Members.Single((CastleRun.Member m) => m.Character == owner.Character).Dead || CastleBattle.Cell(state2.CurrentRoom) != run.Position)
+										if (!state2.Loaded || (run.Members.Single((CastleRun.Member m) => m.Character == owner.Character).Dead && run.State != CastleRun.RunState.Result) || CastleBattle.Cell(state2.CurrentRoom) != run.Position)
 										{
 											return true;
 										}
 										num = opcode;
 										if ((uint)(num - 2009) <= 1u)
 										{
-											await AttributeRequest(c, run, frame, array3, opcode, ct);
+											await AttributeRequest(c, run, frame, array4, opcode, ct);
 											break;
 										}
 										if (opcode == 39)
 										{
-											int num2 = array3.Length;
-											if (num2 >= 88 && num2 <= 512 && array3.Length % 8 == 0)
+											int num3 = array4.Length;
+											if (num3 >= 88 && num3 <= 512 && array4.Length % 8 == 0)
 											{
-												await MonsterDied(c, run, state2, BinaryPrimitives.ReadUInt16LittleEndian(array3), ct);
+												await MonsterDied(c, run, state2, BinaryPrimitives.ReadUInt16LittleEndian(array4), ct);
 												break;
 											}
 										}
-										if (opcode == 43 && array3.Length == 24)
+										if (opcode == 43 && array4.Length == 24)
 										{
-											await PickLoot(c, run, state2, array3, ct);
+											await PickLoot(c, run, state2, array4, ct);
 										}
-										else if (opcode == 45 && array3.Length == 128)
+										else if (opcode == 45 && array4.Length == 128)
 										{
-											await Move(c, run, state2, frame, array3, ct);
+											await Move(c, run, state2, frame, array4, ct);
 										}
 										break;
 									}
@@ -323,9 +388,9 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 						}
 						}
 					}
-					catch (Exception ex2) when ((ex2 is InvalidDataException || ex2 is ArgumentException || ex2 is OverflowException) ? true : false)
+					catch (Exception ex5) when (((ex5 is InvalidDataException || ex5 is ArgumentException || ex5 is OverflowException) ? 1 : 0) != 0)
 					{
-						log.Write(ProtocolLogLevel.Warn, "CASTLE", $"C{opcode} rejected: {ex2.Message}", c.ConnectionId);
+						log.Write(ProtocolLogLevel.Warn, "CASTLE", $"C{opcode} rejected: {ex5.Message}", c.ConnectionId);
 					}
 					return true;
 				}
@@ -381,6 +446,10 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 			{
 				log.Write(ProtocolLogLevel.Warn, "CASTLE", "Committed death retained: " + ex.Message, p.Connection.ConnectionId);
 			}
+			catch (OperationCanceledException ex2) when (Cn110PartyDeathFanoutR66.IsDisconnectedRecipient(ex2, p.Connection, ct))
+			{
+				log.Write(ProtocolLogLevel.Warn, "CASTLE", "Committed death retained: " + ex2.Message, p.Connection.ConnectionId);
+			}
 		}
 		await PublishState(run, ct);
 	}
@@ -406,28 +475,28 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 		switch (num2)
 		{
 		case -1:
-			if (num3 != 0)
+			if (num3 == 0)
 			{
-				goto default;
+				num4 = 0;
+				break;
 			}
-			num4 = 0;
-			break;
+			goto default;
 		case 1:
-			if (num3 != 0)
+			if (num3 == 0)
 			{
-				goto default;
+				num4 = 1;
+				break;
 			}
-			num4 = 1;
-			break;
+			goto default;
 		case 0:
 			if (num3 != -1)
 			{
-				if (num3 != 1)
+				if (num3 == 1)
 				{
-					goto default;
+					num4 = 3;
+					break;
 				}
-				num4 = 3;
-				break;
+				goto default;
 			}
 			num4 = 2;
 			break;
@@ -516,18 +585,16 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 		if (!flag)
 		{
 			byte capacity = party.Options.Capacity;
-			bool flag2 = ((capacity < 1 || capacity > 4) ? true : false);
-			flag = flag2;
+			flag = ((capacity < 1 || capacity > 4) ? true : false);
 		}
-		bool flag3 = flag;
+		bool flag2 = flag;
 		int num;
-		if (!flag3)
+		if (!flag2)
 		{
 			num = party.Members.Length;
-			bool flag2 = ((num < 1 || num > 4) ? true : false);
-			flag3 = flag2;
+			flag2 = ((num < 1 || num > 4) ? true : false);
 		}
-		if (flag3 || !rules.Difficulties.Contains(party.Options.NativeByte5))
+		if (flag2 || !rules.Difficulties.Contains(party.Options.NativeByte5))
 		{
 			throw new InvalidDataException("Unregistered castle selection/difficulty");
 		}
@@ -635,13 +702,9 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 						throw new InvalidDataException("Castle retry changed");
 					}
 				}
-				else
+				else if ((uint)castleRun.State > 1u)
 				{
-					CastleRun.RunState state = castleRun.State;
-					if ((uint)state > 1u)
-					{
-						throw new InvalidDataException("Castle already ended");
-					}
+					throw new InvalidDataException("Castle already ended");
 				}
 			}
 			else
@@ -662,7 +725,7 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 			await AdvanceAsync(party, ct);
 			StartTimer();
 		}
-		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? true : false)
+		catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? 1 : 0) != 0)
 		{
 			log.Write(ProtocolLogLevel.Warn, "CASTLE", "C2008 rejected: " + ex.Message, c.ConnectionId);
 			await Send(c, 1, 2008, DestroyedCastleCn115.StartFailure(StartFailureCode, 0, new _003C_003Ez__ReadOnlyArray<int>(new int[4])), ct);
@@ -672,8 +735,7 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 	private static async Task Send(GameConnectionState c, byte category, ushort opcode, byte[] body, CancellationToken ct)
 	{
 		int num = opcode % 14;
-		bool flag = (((uint)(num - 2) <= 2u || num == 9 || num == 12) ? true : false);
-		int num2 = (flag ? 16 : 8);
+		int num2 = (((((uint)(num - 2) <= 2u || num == 9 || num == 12) ? 1 : 0) != 0) ? 16 : 8);
 		byte[] array = new byte[(body.Length + num2 - 1) / num2 * num2];
 		body.CopyTo(array, 0);
 		await c.Sink.SendAsync(GamePacketCn115.Seal(category, opcode, Cn115PacketCipher.Transform(c.Cn115KeyMaterial, opcode, array, encrypt: true)), $"CN115 castle {category}/{opcode}", ct);
@@ -728,7 +790,7 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 		if (runId != null)
 		{
 			CastleRun castleRun = OwnedRun(c, runId);
-			if (castleRun.State == CastleRun.RunState.Result && !resultViews.Contains((runId, c.ConnectionId)))
+			if (castleRun.State == CastleRun.RunState.Result && !resultViews.Contains((runId, c.ConnectionId)) && !castleRun.HasAcknowledged(character))
 			{
 				return;
 			}
@@ -821,6 +883,10 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 			{
 				log.Write(ProtocolLogLevel.Warn, "CASTLE", "Departure retained: " + ex.Message, c.ConnectionId);
 			}
+			catch (OperationCanceledException ex2) when (Cn110PartyDepartureRecoveryR77.IsDisconnectedRecipient(ex2, c, ct))
+			{
+				log.Write(ProtocolLogLevel.Warn, "CASTLE", "Departure retained: " + ex2.Message, c.ConnectionId);
+			}
 		}
 	}
 
@@ -848,7 +914,8 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 		if (force || !explorationViews.TryGetValue(key, out byte[] value) || !((ReadOnlySpan<byte>)value.AsSpan()).SequenceEqual((ReadOnlySpan<byte>)signature))
 		{
 			byte[][] array2 = array;
-			foreach (byte[] body in array2)
+			byte[][] array3 = array2;
+			foreach (byte[] body in array3)
 			{
 				await Send(c, 0, 2186, body, ct);
 			}
@@ -923,9 +990,10 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 					(string, long) key = (text, item.Connection.ConnectionId);
 					if (!attributeNotices.TryGetValue(key, out Queue<(ushort, byte[])> value))
 					{
-						value = (attributeNotices[key] = new Queue<(ushort, byte[])>());
+						Queue<(ushort, byte[])> queue = (attributeNotices[key] = new Queue<(ushort, byte[])>());
+						value = queue;
 					}
-					value.Enqueue(((ushort)(use ? 2187 : 2186), specialDungeonCommitResult.Response));
+					value.Enqueue(((ushort)(use ? 2187u : 2186u), specialDungeonCommitResult.Response));
 				}
 			}
 			foreach (CastleBattle.Participant p in castle.Members.Where((CastleBattle.Participant participant) => participant.State.Loaded && run.Owns(participant.Account, participant.Character, participant.Connection.ConnectionId)))
@@ -937,6 +1005,10 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 				catch (IOException ex)
 				{
 					log.Write(ProtocolLogLevel.Warn, "CASTLE", "Committed attribute retained: " + ex.Message, p.Connection.ConnectionId);
+				}
+				catch (OperationCanceledException ex2) when (Cn110PartySceneProjectionR79.IsDisconnectedRecipient(ex2, p.Connection, ct))
+				{
+					log.Write(ProtocolLogLevel.Warn, "CASTLE", "Committed attribute retained: " + ex2.Message, p.Connection.ConnectionId);
 				}
 			}
 		}
@@ -1025,6 +1097,10 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 				catch (IOException ex)
 				{
 					log.Write(ProtocolLogLevel.Warn, "CASTLE", "Committed life retained: " + ex.Message, recipient.Connection.ConnectionId);
+				}
+				catch (OperationCanceledException ex2) when (Cn110PartyLifeProjectionR70.IsDisconnectedRecipient(ex2, recipient.Connection, ct))
+				{
+					log.Write(ProtocolLogLevel.Warn, "CASTLE", "Committed life retained: " + ex2.Message, recipient.Connection.ConnectionId);
 				}
 			}
 		}
@@ -1155,6 +1231,10 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 					{
 						log.Write(ProtocolLogLevel.Warn, "CASTLE", "Committed admission snapshot retained: " + ex2.Message, m.Connection.ConnectionId);
 					}
+					catch (OperationCanceledException ex3) when (Cn110PartyDepartureRecoveryR77.IsDisconnectedRecipient(ex3, m.Connection, ct))
+					{
+						log.Write(ProtocolLogLevel.Warn, "CASTLE", "Committed admission snapshot retained: " + ex3.Message, m.Connection.ConnectionId);
+					}
 				}
 			}
 		}
@@ -1163,7 +1243,7 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 			battle.Roster.RemoveAll((CastleBattle.Participant participant) => !run.Owns(participant.Account, participant.Character, participant.Connection.ConnectionId));
 		}
 		CastleRun.RunState state = run.State;
-		if ((state == CastleRun.RunState.Fighting || (uint)(state - 3) <= 1u) ? true : false)
+		if (((state == CastleRun.RunState.Fighting || (uint)(state - 3) <= 1u) ? 1 : 0) != 0)
 		{
 			Cn115PartyDirectory.Member[] array = party.Members.Where((Cn115PartyDirectory.Member member2) =>
 			{
@@ -1205,9 +1285,13 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 							await PublishLife(run, p, force: false, ct);
 						}
 					}
-					catch (IOException ex3)
+					catch (IOException ex4)
 					{
-						log.Write(ProtocolLogLevel.Warn, "CASTLE", "Committed entry retained: " + ex3.Message, p.Connection.ConnectionId);
+						log.Write(ProtocolLogLevel.Warn, "CASTLE", "Committed entry retained: " + ex4.Message, p.Connection.ConnectionId);
+					}
+					catch (OperationCanceledException ex5) when (Cn110PartyEntryProjectionR71.IsDisconnectedRecipient(ex5, p.Connection, ct))
+					{
+						log.Write(ProtocolLogLevel.Warn, "CASTLE", "Committed entry retained: " + ex5.Message, p.Connection.ConnectionId);
 					}
 				}
 			}
@@ -1259,11 +1343,16 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 					QuestAdventureProfile profile = run.Profile.Profile;
 					await adventure.PresentCastleCardsAsync(c, profile, Awards.View(run, Convert.FromHexString(profile.RewardsHex)), ct);
 					state2.Settled = true;
+					await adventure.NotifyCn110ContentCompletionAsync(c, m.Account, m.Character, state2, "castle", ct);
 					resultViews.Add(key);
 				}
-				catch (IOException ex4)
+				catch (IOException ex6)
 				{
-					log.Write(ProtocolLogLevel.Warn, "CASTLE", "Committed cards retained: " + ex4.Message, c.ConnectionId);
+					log.Write(ProtocolLogLevel.Warn, "CASTLE", "Committed cards retained: " + ex6.Message, c.ConnectionId);
+				}
+				catch (OperationCanceledException ex7) when (Cn110PartySettlementRetentionR73.IsDisconnectedRecipient(ex7, c, ct))
+				{
+					log.Write(ProtocolLogLevel.Warn, "CASTLE", "Committed cards retained: " + ex7.Message, c.ConnectionId);
 				}
 			}
 		}
@@ -1278,15 +1367,19 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 						await adventure.ReturnCastleAsync(p, acknowledge: false, ct);
 						returned.Add((id, p.Character));
 					}
-					catch (IOException ex5)
+					catch (IOException ex8)
 					{
-						log.Write(ProtocolLogLevel.Warn, "CASTLE", "Acknowledged return retained: " + ex5.Message, p.Connection.ConnectionId);
+						log.Write(ProtocolLogLevel.Warn, "CASTLE", "Acknowledged return retained: " + ex8.Message, p.Connection.ConnectionId);
+					}
+					catch (OperationCanceledException ex9) when (Cn110PartySettlementRetentionR73.IsDisconnectedRecipient(ex9, p.Connection, ct))
+					{
+						log.Write(ProtocolLogLevel.Warn, "CASTLE", "Acknowledged return retained: " + ex9.Message, p.Connection.ConnectionId);
 					}
 				}
 			}
 		}
 		state = run.State;
-		if ((state != CastleRun.RunState.Suspended && (uint)(state - 5) > 1u) || 1 == 0)
+		if (state != CastleRun.RunState.Suspended && (uint)(state - 5) > 1u)
 		{
 			return;
 		}
@@ -1302,15 +1395,20 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 						await adventure.ReturnCastleAsync(p, acknowledge: false, ct);
 						returned.Add((id, p.Character));
 					}
-					catch (IOException ex6)
+					catch (IOException ex10)
 					{
 						pending = true;
-						log.Write(ProtocolLogLevel.Warn, "CASTLE", "Committed return retained: " + ex6.Message, p.Connection.ConnectionId);
+						log.Write(ProtocolLogLevel.Warn, "CASTLE", "Committed return retained: " + ex10.Message, p.Connection.ConnectionId);
+					}
+					catch (OperationCanceledException ex11) when (Cn110PartySettlementRetentionR73.IsDisconnectedRecipient(ex11, p.Connection, ct))
+					{
+						pending = true;
+						log.Write(ProtocolLogLevel.Warn, "CASTLE", "Committed return retained: " + ex11.Message, p.Connection.ConnectionId);
 					}
 				}
 			}
 		}
-		if (!run.Closed || pending)
+		if (!run.Closed | pending)
 		{
 			return;
 		}
@@ -1367,15 +1465,15 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 		bool delivered = true;
 		byte[] body = Cn115CastleState.Build(run, rules, Clock.GetUtcNow());
 		Cn115PartyDirectory.Member[] members = snapshot.Members;
-		foreach (Cn115PartyDirectory.Member member in members)
+		Cn115PartyDirectory.Member[] array = members;
+		foreach (Cn115PartyDirectory.Member member in array)
 		{
 			GameConnectionState c = member.Connection;
 			if (c == null || !run.Owns(member.Account, member.Character, c.ConnectionId) || run.HasAcknowledged(member.Character))
 			{
 				continue;
 			}
-			CastleRun.RunState state = run.State;
-			if ((uint)(state - 3) <= 1u)
+			if ((uint)(run.State - 3) <= 1u)
 			{
 				QuestAdventureState questAdventure = c.QuestAdventure;
 				if (questAdventure == null)
@@ -1401,12 +1499,22 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 					delivered = false;
 					log.Write(ProtocolLogLevel.Warn, "CASTLE", "State retained: " + ex.Message, c.ConnectionId);
 				}
+				catch (OperationCanceledException ex2) when (Cn110PartySettlementProjectionR74.IsDisconnectedRecipient(ex2, c, ct))
+				{
+					delivered = false;
+					log.Write(ProtocolLogLevel.Warn, "CASTLE", "State retained: " + ex2.Message, c.ConnectionId);
+				}
 			}
 		}
 		return delivered;
 	}
 
-	public async Task ReconcileAsync(GameConnectionState connection, CancellationToken ct)
+	public Task ReconcileAsync(GameConnectionState connection, CancellationToken ct)
+	{
+		return ReconcileAsync(connection, ct, null);
+	}
+
+	public async Task ReconcileAsync(GameConnectionState connection, CancellationToken ct, ActiveSpecialDungeonLookup? activeRuns)
 	{
 		await RetryDepartures(ct);
 		DateTimeOffset now = Clock.GetUtcNow();
@@ -1467,12 +1575,12 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 			return;
 		}
 		SpecialDungeonOwner actor2 = new SpecialDungeonOwner(account, character);
-		SavedSpecialDungeon savedSpecialDungeon = counters.Find(account, character);
-		if (savedSpecialDungeon?.Content != "special:DestroyedCastle")
+		ActiveSpecialDungeon activeSpecialDungeon = counters.FindActive(account, character, activeRuns);
+		if (activeSpecialDungeon?.Content != "special:DestroyedCastle")
 		{
 			return;
 		}
-		CastleRun castleRun2 = runs.Find(actor2, savedSpecialDungeon.RunId, now);
+		CastleRun castleRun2 = runs.Find(actor2, activeSpecialDungeon.RunId, now);
 		if (castleRun2.Closed)
 		{
 			return;
@@ -1483,23 +1591,23 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 			return;
 		}
 		Cn115PartyDirectory.Snapshot snapshot = parties.Find(connection);
-		if (castleRun2.Owns(account, character, connection.ConnectionId) && snapshot?.RunId == savedSpecialDungeon.RunId)
+		if (castleRun2.Owns(account, character, connection.ConnectionId) && snapshot?.RunId == activeSpecialDungeon.RunId)
 		{
 			await AdvanceAsync(snapshot, ct);
 			return;
 		}
-		if ((object)snapshot != null && snapshot.RunId != savedSpecialDungeon.RunId)
+		if ((object)snapshot != null && snapshot.RunId != activeSpecialDungeon.RunId)
 		{
 			throw new InvalidDataException("Castle recovery conflicts with recruitment");
 		}
 		CastleRun.Member member = castleRun2.Members.Single((CastleRun.Member member2) => member2.Account == account && member2.Character == character);
 		if (!member.Expired && member.DisconnectedAt.HasValue)
 		{
-			Cn115PartyDirectory.Snapshot restored = parties.RestoreRun(connection, savedSpecialDungeon.RunId, recruitment.Server, recruitment.Channel, castleRun2.Leader, recruitment.Options, (from member2 in castleRun2.Members
+			Cn115PartyDirectory.Snapshot restored = parties.RestoreRun(connection, activeSpecialDungeon.RunId, recruitment.Server, recruitment.Channel, castleRun2.Leader, recruitment.Options, (from member2 in castleRun2.Members
 				where !member2.Expired
 				select new Cn115PartyDirectory.SavedMember(member2.Account, member2.Character, member2.Seat)).ToArray());
 			string text2 = $"reconnect:{process}:{character}:{connection.ConnectionId}:{member.DisconnectedAt.Value.UtcTicks}";
-			if ((object)runs.Execute(actor2, savedSpecialDungeon.RunId, text2, Encoding.UTF8.GetBytes(text2), now, (CastleRun next) =>
+			if ((object)runs.Execute(actor2, activeSpecialDungeon.RunId, text2, Encoding.UTF8.GetBytes(text2), now, (CastleRun next) =>
 			{
 				if (!next.Reconnect(account, character, connection.ConnectionId, now))
 				{
@@ -1592,7 +1700,7 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 		groundRewards = new Cn115SpecialGroundRewards(drops, rewards, isRecipe, recipe);
 	}
 
-	private byte[][] RollGroundCores(QuestAdventureProfile profile, byte[] record)
+	private byte[][] RollGroundCores(QuestAdventureProfile profile, byte[] record, CharacterRecord recipient)
 	{
 		if (RollGround != null)
 		{
@@ -1605,7 +1713,7 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 		uint num = BinaryPrimitives.ReadUInt32LittleEndian(record.AsSpan(8));
 		byte rank = (byte)((RewardOptions.ChestUsesNamedDrops && num == rules.RewardMonster) ? 2 : record[13]);
 		byte[][] array = adventure.RollTotalWarGround(profile, record, goldOnly: true);
-		byte[][] array2 = groundRewards.Roll(num, rank, profile.Difficulty, GroundRandom);
+		byte[][] array2 = groundRewards.Roll(num, rank, profile.Difficulty, GroundRandom, recipient);
 		int num2 = 0;
 		byte[][] array3 = new byte[array.Length + array2.Length][];
 		ReadOnlySpan<byte[]> readOnlySpan = new ReadOnlySpan<byte[]>(array);
@@ -1632,7 +1740,8 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 		uint num = Math.Max(1u, Math.Max(checked(run.GroundDrops.Select((CastleRun.GroundDrop d) => d.Key).DefaultIfEmpty(0u).Max() + 1), battle.Members.Max((CastleBattle.Participant m) => m.Connection.NextOrdinaryDrop)));
 		foreach (CastleBattle.Participant item in battle.Members.Where((CastleBattle.Participant p) => p.State.Loaded && p.Connection.QuestAdventure == p.State && run.Owns(p.Account, p.Character, p.Connection.ConnectionId)))
 		{
-			byte[][] array = RollGroundCores(battle.Profile, record);
+			CharacterRecord recipient = characters.Find(item.Account, item.Character) ?? throw new InvalidDataException("Missing advanced dungeon drop recipient");
+			byte[][] array = RollGroundCores(battle.Profile, record, recipient);
 			foreach (byte[] core in array)
 			{
 				if (num == uint.MaxValue)
@@ -1661,7 +1770,8 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 		DungeonDropCn115.Drop[] drops = (from d in run.GroundDrops
 			where d.Character == p.Character && d.Cell == cell && d.MonsterSlot == slot && !d.PickedSlot.HasValue
 			select checked(new DungeonDropCn115.Drop(d.Key, d.Core, 0u, (ushort)p.Character, (ushort)p.Character))).ToArray();
-		return adventure.SendTotalWarLootDeath(p.Connection, actor, drops, records[slot][13] == 3, ct);
+		QuestAdventureState state = p.State;
+		return (state.AdvancedResult ?? (state.AdvancedResult = new Cn110AdvancedResult())).ShowDeath(adventure, p.Connection, actor, drops, records[slot][13] == 3, ct);
 	}
 
 	private async Task PickLoot(GameConnectionState c, CastleRun run, QuestAdventureState state, byte[] body, CancellationToken ct)
@@ -1692,7 +1802,8 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 			return;
 		}
 		await adventure.SendTotalWarPickup(c, specialDungeonCommitResult.Response, ct);
-		await inventory.SendBagsAsync(c, player, ct);
+		await inventory.AfterGroundPickupAsync(c, player, groundPickup, ct);
+		await inventory.RefreshPickup(c, player, specialDungeonCommitResult.Replayed ? null : groundPickup, ct);
 	}
 
 	public async Task<bool> HandleAbandonAsync(GameConnectionState c, ReadOnlyMemory<byte> frame, CancellationToken ct)
@@ -1732,7 +1843,7 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 					}
 					await Send(c, 1, 1736, new byte[1] { 1 }, ct);
 				}
-				catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? true : false)
+				catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? 1 : 0) != 0)
 				{
 					log.Write(ProtocolLogLevel.Warn, "CASTLE", "C1736 rejected: " + ex.Message, c.ConnectionId);
 				}
@@ -1772,13 +1883,13 @@ public sealed class Cn115CastlePreparation(Cn115PartyDirectory parties, CastleRu
 		{
 			return;
 		}
-		if (opcode != 72)
+		if (opcode == 72)
 		{
-			await Send(c, 1, 42, new byte[1] { 1 }, ct);
+			await adventure.AcknowledgeLegionResult(c, 1, 2, ct);
 		}
 		else
 		{
-			await adventure.AcknowledgeLegionResult(c, 1, 2, ct);
+			await Send(c, 1, 42, new byte[1] { 1 }, ct);
 		}
 		await AdvanceAsync(party, ct);
 	}

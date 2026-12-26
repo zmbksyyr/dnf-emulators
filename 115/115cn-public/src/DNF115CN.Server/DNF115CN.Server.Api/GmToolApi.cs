@@ -70,7 +70,7 @@ public static class GmToolApi
 			}
 			return await next(context);
 		});
-		routeGroupBuilder.MapGet("/health", () => new
+		routeGroupBuilder.MapGet("/health", (Func<object>)(() => new
 		{
 			database = c.Database.DatabasePath,
 			processId = Environment.ProcessId,
@@ -79,7 +79,7 @@ public static class GmToolApi
 			onlineMail = (c.Mail != null),
 			adminManagement = (admin != null),
 			clientFingerprint = c.Content?.Source.Fingerprint
-		});
+		}));
 		routeGroupBuilder.MapGet("/weiyang/catalog", (Func<IResult>)(() =>
 		{
 			Lazy<Cn115GmWeiyang> lazy = c.Mail?.Weiyang;
@@ -128,7 +128,7 @@ public static class GmToolApi
 			Cn115ArbitratorQualifications arbitratorQualifications = c.ArbitratorQualifications;
 			return (arbitratorQualifications == null) ? Results.StatusCode(503) : Results.Json(arbitratorQualifications.Save(accountId, r.Value));
 		}));
-		routeGroupBuilder.MapGet("/characters", () =>
+		routeGroupBuilder.MapGet("/characters", (Func<object>)(() =>
 		{
 			Dictionary<long, long> balances = c.Console.Accounts().ToDictionary((GmAccountSummary a) => a.AccountId, (GmAccountSummary a) => a.CashBalance);
 			return (from row in c.Console.Characters(-1L)
@@ -144,7 +144,7 @@ public static class GmToolApi
 					Growth = row.Growth,
 					revision = admin.ToolSnapshot(row.AccountId, row.CharacterId).Revision
 				}).ToArray();
-		});
+		}));
 		routeGroupBuilder.MapGet("/characters/{characterId:long}/progress", (Func<long, long, object>)((long characterId, long accountId) => admin.ToolProgress(accountId, characterId, Online(accountId, 0L))));
 		routeGroupBuilder.MapGet("/characters/{characterId:long}/inventory", (Func<long, long, List<object>>)((long characterId, long accountId) =>
 		{
@@ -176,7 +176,7 @@ public static class GmToolApi
 			});
 			return list;
 		}));
-		routeGroupBuilder.MapGet("/characters/{characterId:long}/cubes", (long characterId, long accountId) =>
+		routeGroupBuilder.MapGet("/characters/{characterId:long}/cubes", (Func<long, long, object>)((long characterId, long accountId) =>
 		{
 			GmInventoryView gmInventoryView = c.Console.Inventory(accountId, characterId);
 			GmSnapshot gmSnapshot = admin.ToolSnapshot(accountId, characterId);
@@ -191,8 +191,8 @@ public static class GmToolApi
 					count = row.Amount
 				})
 			};
-		});
-		routeGroupBuilder.MapGet("/characters/{characterId:long}/mail", (long characterId, long accountId) =>
+		}));
+		routeGroupBuilder.MapGet("/characters/{characterId:long}/mail", (Func<long, long, object>)((long characterId, long accountId) =>
 		{
 			admin.ToolSnapshot(accountId, characterId);
 			return (from row in c.Mail.List(accountId, characterId)
@@ -209,7 +209,7 @@ public static class GmToolApi
 						count = row.Attachment.Quantity
 					}
 				}).ToArray();
-		});
+		}));
 		routeGroupBuilder.MapGet("/characters/{characterId:long}/quests", (Func<long, long, object>)((long characterId, long accountId) => admin.ToolQuests(accountId, characterId, Online(accountId, 0L))));
 		routeGroupBuilder.MapPost("/characters/{characterId:long}/quests", (Func<long, GmToolQuestEdit, IResult>)((long characterId, GmToolQuestEdit r) => Reply(admin.ToolEditQuests(characterId, r))));
 		routeGroupBuilder.MapPost("/characters/{characterId:long}/delete", (Func<long, Delete, IResult>)((long characterId, Delete r) => (!admin.ToolDeleteCharacter(r.AccountId, characterId, r.Name)) ? Results.Conflict(new
@@ -346,7 +346,8 @@ public static class GmToolApi
 			(ActivityClaimStatus, long) valueOrDefault = tuple.GetValueOrDefault();
 			return Simulator(valueOrDefault.Item1, $"已为账号增加宝箱，当前{valueOrDefault.Item2}个（最多20个）；换频道或重新进入城镇后显示。", valueOrDefault.Item2);
 		}));
-		routeGroupBuilder.MapPost("/characters/{characterId:long}/{action}", (Func<long, string, GmToolEdit, IResult>)((long characterId, string action, GmToolEdit r) => Reply(admin.ToolApply(characterId, action, r))));
+		routeGroupBuilder.MapPost("/characters/{characterId:long}/{action}", (Func<long, string, GmToolEdit, IResult>)((long characterId, string action, GmToolEdit r) => r.ListType == 17 && (action is "add-sp" or "add-tp") && Online(r.AccountId, characterId)
+            ? Results.Conflict(new { error = "请先返回选择角色页面。" }) : Reply(admin.ToolApply(characterId, action, r))));
 		routeGroupBuilder.MapGet("/equipment/{item:long}/custom-options", (Func<long, IResult>)((long item) => ((item > 0 && item <= uint.MaxValue) || 1 == 0) ? Results.Json(c.Mail.CustomOptions((uint)item)) : Results.BadRequest()));
 		routeGroupBuilder.MapPost("/mail", (Func<Send, IResult>)((Send r) =>
 		{
@@ -363,7 +364,7 @@ public static class GmToolApi
 						byte amplifyType = e.AmplifyType;
 						byte forgingLevel = e.ForgingLevel;
 						ushort[] customOptionIds = e.CustomOptionIds;
-						return new GmMailItem(id, 1u, null, upgradeLevel, amplifyType, forgingLevel, customOptionIds);
+						return new GmMailItem(id, 1u, null, upgradeLevel, amplifyType, forgingLevel, customOptionIds, GmMailItem.MaxSuperiorQuality);
 					}).ToArray()))
 					{
 						return Results.NotFound();

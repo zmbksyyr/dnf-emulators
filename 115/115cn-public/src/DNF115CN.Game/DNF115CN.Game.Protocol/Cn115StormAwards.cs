@@ -16,9 +16,7 @@ public sealed class Cn115StormAwards(PvfStormCatalog catalog, StormRunStore runs
 		bool flag = run == null;
 		if (!flag)
 		{
-			StormRun.RunState state = run.State;
-			bool flag2 = (uint)(state - 3) <= 1u;
-			flag = !flag2;
+			flag = (uint)(run.State - 3) > 1u;
 		}
 		if (flag)
 		{
@@ -35,9 +33,9 @@ public sealed class Cn115StormAwards(PvfStormCatalog catalog, StormRunStore runs
 			{
 				throw new InvalidDataException("Missing Storm reward owner");
 			}
-			bool flag3 = run.Eligible(m.Character);
+			bool flag2 = run.Eligible(m.Character);
 			List<Cn115ContentRewards.Draw> list = new List<Cn115ContentRewards.Draw>();
-			if (flag3 && run.Weekly && !run.Variant.DisableClearReward)
+			if (flag2 && run.Weekly && !run.Variant.DisableClearReward)
 			{
 				PvfDungeonSpecialRewardCatalog.Root[] array = catalog.WeeklyRewards.Roots.Where((PvfDungeonSpecialRewardCatalog.Root r) => r.Kind == 0 && r.Difficulty == run.Variant.Difficulty && r.Subselector == 0).ToArray();
 				long num = ((IEnumerable<PvfDungeonSpecialRewardCatalog.Root>)array).Sum((Func<PvfDungeonSpecialRewardCatalog.Root, long>)((PvfDungeonSpecialRewardCatalog.Root r) => r.Weight));
@@ -51,13 +49,13 @@ public sealed class Cn115StormAwards(PvfStormCatalog catalog, StormRunStore runs
 				{
 					if (num2 < root.Weight)
 					{
-						list.AddRange(rewards.Resolve(new _003C_003Ez__ReadOnlySingleElementList<Cn115ContentRewards.Request>(new Cn115ContentRewards.Request(root.Recipe, root.Count, "storm-weekly")), random, (uint)run.Variant.Dungeon, checked((byte)run.Variant.Difficulty)));
+						list.AddRange(rewards.ResolveOwned(m.Account, m.Character, new _003C_003Ez__ReadOnlySingleElementList<Cn115ContentRewards.Request>(new Cn115ContentRewards.Request(root.Recipe, root.Count, "storm-weekly")), random, (uint)run.Variant.Dungeon, checked((byte)run.Variant.Difficulty)));
 						break;
 					}
 					num2 -= root.Weight;
 				}
 			}
-			return new StormRun.Card(m.Character, flag3, 0u)
+			return new StormRun.Card(m.Character, flag2, 0u)
 			{
 				Items = list.ToArray()
 			};
@@ -70,17 +68,7 @@ public sealed class Cn115StormAwards(PvfStormCatalog catalog, StormRunStore runs
 			EquipmentSharedConsumption[] shared = Array.Empty<EquipmentSharedConsumption>();
 			CashShopDelivery[] deliveries = Array.Empty<CashShopDelivery>();
 			InventoryStackUpdate[] stackUpdates = Array.Empty<InventoryStackUpdate>();
-			IReadOnlyList<SpecialDungeonUsage> usage;
-			if (!run.Weekly)
-			{
-				IReadOnlyList<SpecialDungeonUsage> readOnlyList = Array.Empty<SpecialDungeonUsage>();
-				usage = readOnlyList;
-			}
-			else
-			{
-				IReadOnlyList<SpecialDungeonUsage> readOnlyList = new _003C_003Ez__ReadOnlySingleElementList<SpecialDungeonUsage>(runs.ClearCredit(specialDungeonOwner, run.EntryWeek));
-				usage = readOnlyList;
-			}
+			IReadOnlyList<SpecialDungeonUsage> usage = (run.Weekly ? ((IReadOnlyList<SpecialDungeonUsage>)new _003C_003Ez__ReadOnlySingleElementList<SpecialDungeonUsage>(runs.ClearCredit(specialDungeonOwner, run.EntryWeek))) : ((IReadOnlyList<SpecialDungeonUsage>)Array.Empty<SpecialDungeonUsage>()));
 			return new SpecialDungeonEconomy(specialDungeonOwner, expectedGold, 0u, 0u, materials, shared, deliveries, stackUpdates, usage);
 		}).ToArray();
 		return (object)runs.Execute(owner, id, "card-draw", "card-draw"u8.ToArray(), now, (StormRun next) =>
@@ -108,11 +96,11 @@ public sealed class Cn115StormAwards(PvfStormCatalog catalog, StormRunStore runs
 			{
 				return DungeonRewardsCn115.NoCardCompletion(member.MonsterExperience + member.BossExperience, member.BossExperience);
 			}
-			return DungeonRewardsCn115.Cards(envelope, member.MonsterExperience + member.BossExperience, member.BossExperience, 0u, run.FrozenCards.SelectMany((StormRun.Card c) =>
+			return DungeonRewardsCn115.Cards(envelope, member.MonsterExperience + member.BossExperience, member.BossExperience, 0u, DungeonRewardsCn115.EnsureLeadingGoldPerSeat(run.FrozenCards.SelectMany((StormRun.Card c) =>
 			{
 				byte seat = run.Members.Single((StormRun.Member m) => m.Character == c.Character).Seat;
-				return Array.Empty<DungeonRewardsCn115.FreeCard>().Concat(c.Items.Select((Cn115ContentRewards.Draw d) => new DungeonRewardsCn115.FreeCard(seat, d.Item.Item, d.Item.Quantity, d.Item.State.AsSpan(154, 21).ToArray())));
-			}).ToArray(), Array.Empty<DungeonRewardsCn115.AdditionalCard>());
+				return c.Items.Select((Cn115ContentRewards.Draw d) => new DungeonRewardsCn115.FreeCard(seat, (d.Item.Item != 1) ? d.Item.Item : 0u, d.Item.Quantity, d.Item.State.AsSpan(154, 21).ToArray()));
+			}).ToArray()), Array.Empty<DungeonRewardsCn115.AdditionalCard>());
 		}
 	}
 

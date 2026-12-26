@@ -35,15 +35,11 @@ public static class ChannelScriptLocalization
 			return key.Replace("info_9", "info_09", StringComparison.Ordinal);
 		}
 	}
-
-	[GeneratedRegex("`([^`]*)`")]
 	[GeneratedCode("System.Text.RegularExpressions.Generator", "10.0.14.42308")]
 	private static Regex Quoted()
 	{
 		return _003CRegexGenerator_g_003EF93C81205327EEC2D7C0E433CA74A1C01C4BE022621FCF131B72E05783A35068E__Quoted_3.Instance;
 	}
-
-	[GeneratedRegex("^<(\\d{1,4})::([^<>]+)>$")]
 	[GeneratedCode("System.Text.RegularExpressions.Generator", "10.0.14.42308")]
 	private static Regex Reference()
 	{

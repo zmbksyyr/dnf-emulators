@@ -12,11 +12,6 @@ namespace DNF115CN.Game.Protocol;
 
 public sealed class PvfGmDropCatalog(PvfGameContent content, PvfAdventureCatalog? adventures)
 {
-	private static T[] WhenIncluded<T>(bool include, Func<T[]> build)
-	{
-		return include ? build() : Array.Empty<T>();
-	}
-
 	public sealed record Region(int Id, string Name);
 
 	public sealed record Member(int DungeonId, int Difficulties);
@@ -47,11 +42,11 @@ public sealed class PvfGmDropCatalog(PvfGameContent content, PvfAdventureCatalog
 
 	private readonly Lazy<Dictionary<uint, Valley>> valley = new Lazy<Dictionary<uint, Valley>>(() => BuildValley(content));
 
-	public Cn115AsrahanLibraryOptions? LibraryOptions { get; init; }
+	public Cn115AsrahanLibraryOptions? LibraryOptions { get; set; }
 
-	public Cn115WatcherRandomPolicy? WatcherOptions { get; init; }
+	public Cn115WatcherRandomPolicy? WatcherOptions { get; set; }
 
-	public Cn115WisdomOptions? WisdomOptions { get; init; }
+	public Cn115WisdomOptions? WisdomOptions { get; set; }
 
 	public Scope[] Scopes => scopes.Value;
 
@@ -628,14 +623,14 @@ public sealed class PvfGmDropCatalog(PvfGameContent content, PvfAdventureCatalog
 		bool flag7 = flag4;
 		bool specialCards = (object)valueOrDefault != null;
 		ArbitratorRewardRates specialDefaults = (flag4 ? ArbitratorDefaults() : null);
-		var presentationTypes = WhenIncluded(flag4, () => (from p in content.GetArbitrator().Presentation
+		var presentationTypes = (flag4 ? (from p in content.GetArbitrator().Presentation
 			select new
 			{
 				value = p.Value,
 				label = p.Key
 			} into p
 			orderby p.value
-			select p).ToArray());
+			select (object)p).ToArray() : Array.Empty<object>());
 		string specialSource;
 		if (flag4)
 		{
@@ -1282,7 +1277,7 @@ public sealed class PvfGmDropCatalog(PvfGameContent content, PvfAdventureCatalog
 			basisLevel = profile.BasisLevel,
 			source = "当前DOF 115 台改任务武斗大会PVF材料牌",
 			specialSource = "自定义材料在入场时冻结，每张材料牌最多一种材料；空表生成空牌。金币牌、四轮比赛、任务进度和手动选牌保持原规则。自定义概率为非官方本地规则。",
-			itemGroups = WhenIncluded(request.IncludeItems, () => new[]
+			itemGroups = ((!request.IncludeItems) ? Array.Empty<object>() : new object[]
 			{
 				new
 				{

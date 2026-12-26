@@ -25,17 +25,17 @@ public sealed class RubyCurseRun
 
 	public sealed record Checkpoint(Guid Id, string RulesHash, SpecialDungeonOwner Owner, string Period, long Connection, long Attempt, RunState State, int Floor, bool Hidden, uint Seed, bool RewardCommitted, bool Dead, int LifeGeneration, SemiraidEncounter.Checkpoint? Encounter, string? SceneHash, ReturnTown? Return, int ActorStart, int ActorNext, long ActorAttempt)
 	{
-		public GroundDrop[] Ground { get; init; } = Array.Empty<GroundDrop>();
+		public GroundDrop[] Ground { get; set; } = Array.Empty<GroundDrop>();
 
-		public SemiraidEncounter.Death[] RolledDeaths { get; init; } = Array.Empty<SemiraidEncounter.Death>();
+		public SemiraidEncounter.Death[] RolledDeaths { get; set; } = Array.Empty<SemiraidEncounter.Death>();
 
-		public uint DropNext { get; init; } = 1u;
+		public uint DropNext { get; set; } = 1u;
 
-		public ushort LifeX { get; init; }
+		public ushort LifeX { get; set; }
 
-		public ushort LifeY { get; init; }
+		public ushort LifeY { get; set; }
 
-		public Cn115GmMaterialRules? GmMaterials { get; init; }
+		public Cn115GmMaterialRules? GmMaterials { get; set; }
 	}
 
 	public sealed record GroundDrop(uint Key, int Room, int Layer, int MonsterSlot, byte[] Core, short? PickedSlot = null);
@@ -84,7 +84,7 @@ public sealed class RubyCurseRun
 
 	public string? SceneHash { get; private set; }
 
-	public ReturnTown? Return { get; init; }
+	public ReturnTown? Return { get; set; }
 
 	public int ActorStart { get; private set; }
 

@@ -8,9 +8,9 @@ namespace DNF115CN.Game.Protocol;
 
 public sealed class Cn115SingleDungeonBindings(PvfSingleDungeonCatalog rules, SqliteSpecialDungeonBindings store, TimeSpan offset, TimeSpan reset)
 {
-	public Cn115GmDropRules? GmDrops { get; init; }
+	public Cn115GmDropRules? GmDrops { get; set; }
 
-	public Func<long, DateTimeOffset, IEnumerable<(int Group, long Character)>>? ActiveBindings { get; init; }
+	public Func<long, DateTimeOffset, IEnumerable<(int Group, long Character)>>? ActiveBindings { get; set; }
 
 	public string Fingerprint => rules.Fingerprint + ":" + offset.Ticks + ":" + reset.Ticks;
 

@@ -1,4 +1,6 @@
+using System;
 using System.IO;
+using System.Linq;
 using Microsoft.Data.Sqlite;
 
 namespace DNF115CN.Persistence;
@@ -6,6 +8,9 @@ namespace DNF115CN.Persistence;
 public sealed class SqliteConnectionFactory
 {
 	private readonly string _connectionString;
+	private int _walInitialized;
+
+    public Cn110PlayTasksR28? PlayTasks { get; set; }
 
 	public string DatabasePath { get; }
 
@@ -21,8 +26,8 @@ public sealed class SqliteConnectionFactory
 		{
 			DataSource = DatabasePath,
 			Mode = SqliteOpenMode.ReadWriteCreate,
-			Cache = SqliteCacheMode.Shared,
-			Pooling = false
+			Cache = SqliteCacheMode.Default,
+			Pooling = true
 		}.ToString();
 	}
 
@@ -33,7 +38,14 @@ public sealed class SqliteConnectionFactory
 		{
 			sqliteConnection.Open();
 			using SqliteCommand sqliteCommand = sqliteConnection.CreateCommand();
-			sqliteCommand.CommandText = "PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;";
+			if (System.Threading.Interlocked.Exchange(ref _walInitialized, 1) == 0)
+			{
+				sqliteCommand.CommandText = "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 10000;";
+			}
+			else
+			{
+				sqliteCommand.CommandText = "PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 10000; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY;";
+			}
 			sqliteCommand.ExecuteNonQuery();
 			return sqliteConnection;
 		}
@@ -41,6 +53,50 @@ public sealed class SqliteConnectionFactory
 		{
 			sqliteConnection.Dispose();
 			throw;
+		}
+	}
+
+	public void ClearPool()
+	{
+		ClearPoolsForPath(DatabasePath);
+	}
+
+	/// <summary>
+	/// Clears only the SQLite connection pools associated with <paramref name="databasePath"/>
+	/// (covering both ReadWriteCreate and ReadOnly modes such as <see cref="PvfContentStore"/>)
+	/// without disturbing active pools belonging to other databases running in parallel.
+	/// </summary>
+	public static void ClearPoolsForPath(string? databasePath)
+	{
+		if (string.IsNullOrWhiteSpace(databasePath))
+		{
+			return;
+		}
+		string fullPath = Path.GetFullPath(databasePath);
+		string[] variants =
+		[
+			new SqliteConnectionStringBuilder { DataSource = fullPath, Mode = SqliteOpenMode.ReadWriteCreate, Cache = SqliteCacheMode.Default, Pooling = true }.ToString(),
+			new SqliteConnectionStringBuilder { DataSource = fullPath, Mode = SqliteOpenMode.ReadOnly, Pooling = true }.ToString(),
+			new SqliteConnectionStringBuilder { DataSource = fullPath, Mode = SqliteOpenMode.ReadOnly, Cache = SqliteCacheMode.Default, Pooling = true }.ToString(),
+			new SqliteConnectionStringBuilder { DataSource = fullPath, Mode = SqliteOpenMode.ReadWrite, Pooling = true }.ToString(),
+			new SqliteConnectionStringBuilder { DataSource = fullPath }.ToString(),
+		];
+		foreach (string cs in variants.Distinct(StringComparer.Ordinal))
+		{
+			using SqliteConnection connection = new SqliteConnection(cs);
+			SqliteConnection.ClearPool(connection);
+		}
+	}
+
+	public static void ClearPoolsInDirectory(string? directoryPath)
+	{
+		if (string.IsNullOrWhiteSpace(directoryPath) || !Directory.Exists(directoryPath))
+		{
+			return;
+		}
+		foreach (string file in Directory.EnumerateFiles(directoryPath, "*.db", SearchOption.AllDirectories))
+		{
+			ClearPoolsForPath(file);
 		}
 	}
 }

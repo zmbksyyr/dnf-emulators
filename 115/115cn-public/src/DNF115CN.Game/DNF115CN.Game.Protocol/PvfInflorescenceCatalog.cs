@@ -99,9 +99,6 @@ public sealed class PvfInflorescenceCatalog
 
 	public PvfInflorescenceCatalog(Func<string, IReadOnlyList<PvfToken>> read, Func<string, byte[]> raw, Func<string, int, string> resolve, IReadOnlyDictionary<int, string> dungeons, IReadOnlyDictionary<int, string> monsters, IReadOnlyDictionary<int, string> worlds, Func<int, PvfContentRecord?> stackable, Func<int, PvfContentRecord?> equipment, string pvfFingerprint)
 	{
-		Node start = default;
-		PvfToken pvfToken2 = default;
-		IReadOnlyList<PvfToken> tokens = default;
 		PvfInflorescenceCatalog pvfInflorescenceCatalog = this;
 		if (pvfFingerprint.Length != 64 || !pvfFingerprint.All(Uri.IsHexDigit))
 		{
@@ -159,6 +156,7 @@ public sealed class PvfInflorescenceCatalog
 		MaxLevel = Int("[max node level]");
 		RandomNode = Int("[virtual node index for move random]");
 		Node[] array3 = nodes.Values.Where((Node n) => n.Type == NodeType.Start).ToArray();
+		Node start = default;
 		int num;
 		if (array3 != null && array3.Length == 1)
 		{
@@ -264,6 +262,7 @@ public sealed class PvfInflorescenceCatalog
 			where Same(resolve("monster", id), "contents/2025/infiniteinflorescence/monster/dummy/finalcleardummy.mob")
 			select id).ToArray();
 		List<string> list;
+		PvfToken pvfToken2 = default;
 		if (array5 != null && array5.Length == 1)
 		{
 			int num2 = array5[0];
@@ -384,6 +383,7 @@ public sealed class PvfInflorescenceCatalog
 					IReadOnlyList<PvfToken>[] array10 = (from b in PvfSpecialFields.Blocks(Read("etc/dungeonetc/antievilinfo.etc"), "specific info")
 						where PvfSpecialFields.OptionalInteger(b, "dungeon index") == pvfInflorescenceCatalog.Dungeon
 						select b).ToArray();
+					IReadOnlyList<PvfToken> tokens = default;
 					int num5;
 					if (array10 != null && array10.Length == 1)
 					{

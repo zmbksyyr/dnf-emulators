@@ -14,9 +14,9 @@ public static class InaeCn115
 
 	public sealed record Object(int Type, long[] Values, sbyte Lock, int Location, byte NativeFlag = 0, bool Remove = false)
 	{
-		public int RigidityPercent { get; init; }
+		public int RigidityPercent { get; set; }
 
-		public int RigidityNativeState { get; init; }
+		public int RigidityNativeState { get; set; }
 	}
 
 	public sealed record Movement(int X, int Y, byte NativeFlag);

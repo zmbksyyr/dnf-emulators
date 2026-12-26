@@ -39,9 +39,9 @@ public sealed class GraveBattle(string id, long attempt, GameConnectionState con
 
 	public DungeonCharacterLife? LifeSent { get; set; }
 
-	public int Stage { get; init; }
+	public int Stage { get; set; }
 
-	public bool FromMenu { get; init; }
+	public bool FromMenu { get; set; }
 
 	public bool RewardSent { get; set; }
 }

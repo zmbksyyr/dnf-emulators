@@ -14,11 +14,11 @@ public sealed class SeonRun
 {
 	public sealed record Checkpoint(int Version, Guid Id, string RulesHash, PvfSeonProfile Profile, long Leader, RunState State, DateTimeOffset ReadyAt, DateTimeOffset? StartedAt, DateTimeOffset? Deadline, DateTimeOffset? FinishedAt, DateTimeOffset? ReentryAt, long Attempt, int Retreats, Member[] Members, Death[] Deaths, PvfSeonDungeon.Cell Position, WhiteCloudProgress.Checkpoint? WhiteCloud, SolidarisRoute.Checkpoint? Solidaris, long[] MovieFinished, long[] Participants, long[] Acknowledgements, byte[] RewardDraw, byte[] FrozenReward)
 	{
-		public RecruitmentState? Recruitment { get; init; }
+		public RecruitmentState? Recruitment { get; set; }
 
-		public GroundDrop[] Ground { get; init; } = Array.Empty<GroundDrop>();
+		public GroundDrop[] Ground { get; set; } = Array.Empty<GroundDrop>();
 
-		public NoblesseDuskBoard.Checkpoint? Dusk { get; init; }
+		public NoblesseDuskBoard.Checkpoint? Dusk { get; set; }
 	}
 
 	public enum RunState
@@ -34,17 +34,17 @@ public sealed class SeonRun
 
 	public sealed record Member(long Account, long Character, long Connection, byte Seat)
 	{
-		public DateTimeOffset? DisconnectedAt { get; init; }
+		public DateTimeOffset? DisconnectedAt { get; set; }
 
-		public bool Expired { get; init; }
+		public bool Expired { get; set; }
 
-		public bool Dead { get; init; }
+		public bool Dead { get; set; }
 
-		public int LifeGeneration { get; init; }
+		public int LifeGeneration { get; set; }
 
-		public ushort X { get; init; }
+		public ushort X { get; set; }
 
-		public ushort Y { get; init; }
+		public ushort Y { get; set; }
 	}
 
 	public sealed record Death(PvfSeonDungeon.Cell Cell, int Slot);
@@ -445,14 +445,8 @@ public sealed class SeonRun
 				readOnlySpan.CopyTo(new Span<byte[]>(array2).Slice(num, readOnlySpan.Length));
 				num += readOnlySpan.Length;
 				array2[num] = array;
-				body = body with
-				{
-					Records = array2
-				};
-				questAdventureRoom = questAdventureRoom with
-				{
-					BodyHex = Convert.ToHexString(StartMapCn115.Build(body, room.Compressed))
-				};
+				body = body with { Records = array2 };
+				questAdventureRoom = questAdventureRoom with { BodyHex = Convert.ToHexString(StartMapCn115.Build(body, room.Compressed)) };
 				return questAdventureRoom;
 			}
 			return room;
@@ -1083,14 +1077,8 @@ public sealed class SeonRun
 				readOnlySpan.CopyTo(new Span<byte[]>(array2).Slice(num, readOnlySpan.Length));
 				num += readOnlySpan.Length;
 				array2[num] = array;
-				body = body with
-				{
-					Records = array2
-				};
-				questAdventureRoom = questAdventureRoom with
-				{
-					BodyHex = Convert.ToHexString(StartMapCn115.Build(body, room.Compressed))
-				};
+				body = body with { Records = array2 };
+				questAdventureRoom = questAdventureRoom with { BodyHex = Convert.ToHexString(StartMapCn115.Build(body, room.Compressed)) };
 				return questAdventureRoom;
 			}
 			return room;
@@ -1141,8 +1129,10 @@ public sealed class SeonRun
 	public bool PickGround(long character, long attempt, uint key, short slot, DateTimeOffset now)
 	{
 		RunState state = State;
-		bool flag = ((state == RunState.Fighting || state == RunState.Succeeded) ? true : false);
-		if (!flag || Attempt != attempt || !Online(character) || members[character].Dead || (State == RunState.Fighting && Deadline <= now) || rewardDraw.Length != 0 || slot < 0)
+		bool eligible = state is RunState.Fighting or RunState.Succeeded or RunState.Result;
+        if (!eligible || Attempt != attempt || !Online(character) || HasAcknowledged(character) ||
+            (state == RunState.Fighting && (members[character].Dead || Deadline <= now)) ||
+            (state == RunState.Succeeded && members[character].Dead) || slot < 0)
 		{
 			return false;
 		}

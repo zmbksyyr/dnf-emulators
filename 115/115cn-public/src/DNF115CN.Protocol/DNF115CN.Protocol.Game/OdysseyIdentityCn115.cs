@@ -12,18 +12,19 @@ public static class OdysseyIdentityCn115
 			throw new ArgumentException("Invalid roster tail");
 		}
 		byte[] array = tail.ToArray();
-		array[67] = (byte)(active ? 5 : 0);
+		array[67] = (byte)(active ? 5u : 0u);
 		return array;
 	}
 
 	public static byte[] Entity(byte[] tail, bool active)
 	{
-		if (tail.Length != 261)
+		if (tail.Length < 261)
 		{
 			throw new ArgumentException("Invalid entity tail");
 		}
+		int num = ((tail.Length == 261) ? 124 : (124 + CreatureWorldCn115.VariableOffset(tail)));
 		byte[] array = tail.ToArray();
-		array[124] = (byte)(active ? 5 : 0);
+		array[num] = (byte)(active ? 5u : 0u);
 		return array;
 	}
 }

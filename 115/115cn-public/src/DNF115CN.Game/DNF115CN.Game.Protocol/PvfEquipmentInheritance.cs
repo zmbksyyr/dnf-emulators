@@ -22,20 +22,7 @@ public sealed class PvfEquipmentInheritance
 	public PvfEquipmentInheritance(JsonElement source, PvfSkillCatalog professions)
 	{
 		jobs = professions.Professions.ToDictionary((PvfSkillCatalog.Profession p) => p.JobToken, (PvfSkillCatalog.Profession p) => p.Job);
-		JsonElement[] array = source.GetProperty("scripts").GetProperty("etc/equipmentupgradesystem.etc").GetProperty("tokens")
-			.EnumerateArray()
-			.ToArray();
-		int num = Array.FindIndex(array, (JsonElement t) => t[0].GetInt32() == 3 && t[1].GetString() == "[equip inherit]");
-		if (num < 0)
-		{
-			throw new InvalidDataException("Missing inheritance section");
-		}
-		int num2 = Array.FindIndex(array, num + 1, (JsonElement t) => t[0].GetInt32() == 3 && t[1].GetString() == "[/equip inherit]");
-		if (num2 <= num)
-		{
-			throw new InvalidDataException("Missing inheritance section end");
-		}
-		JsonElement[] tokens = array[(num + 1)..num2];
+		JsonElement[] tokens = Cn110InheritancePricing.BatchSection(source);
 		Dictionary<uint, uint> dictionary = new Dictionary<uint, uint>();
 		List<Range> list = new List<Range>();
 		for (int num3 = 0; num3 < tokens.Length; num3++)

@@ -47,24 +47,40 @@ public sealed class Cn115EmblemDisjointHandler(ICharacterStore characters, Cn115
 		{
 			return;
 		}
+		LogicalSession.IdentityStamp stamp = connection.Session.ReadIdentity();
+		if (stamp.Account != characterRecord.AccountId || stamp.Character != characterRecord.Id || !connection.Session.Owns(stamp))
+		{
+			return;
+		}
 		byte[] response;
 		try
 		{
-			if (connection.SceneEntrySent || connection.QuestAdventure != null)
+			if ((connection.SceneEntrySent && !connection.TutorialReturnSent) || connection.QuestDungeonMenu || connection.QuestAdventure != null)
 			{
 				throw new InvalidDataException("Emblem disjoint requires town");
 			}
 			byte[] identity = Cn115PacketCipher.Transform(keys, OpCode, frame.Span.Slice(13), encrypt: false);
 			ushort value = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
-			response = service.Execute(characterRecord, $"emblem-disjoint:{instance}:{connection.ConnectionId}:{value}", identity).Response;
-			log.Write(ProtocolLogLevel.Info, "EMBLEM-DISJOINT", "Current PVF rewards; nonofficial local uniform quantity rule", connection.ConnectionId);
+			string operationKey = Cn110EquipmentConfigWireReplayR142.EmblemDisjointKey(valueOrDefault, valueOrDefault2, value, identity);
+			if (!connection.Session.Owns(stamp))
+			{
+				return;
+			}
+			response = service.Execute(characterRecord, operationKey, identity).Response;
+			log.Write(ProtocolLogLevel.Info, "EMBLEM-DISJOINT", "Current PVF rewards; per-unit uniform quantity rule", connection.ConnectionId);
 		}
 		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
 		{
 			log.Write(ProtocolLogLevel.Warn, "EMBLEM-DISJOINT", "Not applied: " + ex.Message, connection.ConnectionId);
 			response = EmblemDisjointCn115.Failure(options.EmblemDisjointFailureCode);
 		}
-		await inventory.SendBagsAsync(connection, characterRecord, ct);
-		await connection.Sink.SendAsync(GamePacketCn115.Seal(1, OpCode, Cn115PacketCipher.Transform(keys, OpCode, response, encrypt: true)), "CN115 emblem disjoint result", ct);
+		if (connection.Session.Owns(stamp))
+		{
+			await inventory.SendBagsAsync(connection, characterRecord, ct);
+			if (connection.Session.Owns(stamp))
+			{
+				await connection.Sink.SendAsync(GamePacketCn115.Seal(1, OpCode, Cn115PacketCipher.Transform(keys, OpCode, response, encrypt: true)), "CN115 emblem disjoint result", ct);
+			}
+		}
 	}
 }

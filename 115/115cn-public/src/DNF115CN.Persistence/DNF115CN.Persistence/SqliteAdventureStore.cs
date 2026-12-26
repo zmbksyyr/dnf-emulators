@@ -3,7 +3,7 @@ using Microsoft.Data.Sqlite;
 
 namespace DNF115CN.Persistence;
 
-public sealed class SqliteAdventureStore(SqliteConnectionFactory factory)
+public sealed partial class SqliteAdventureStore(SqliteConnectionFactory factory)
 {
 	public SavedAdventure? Find(long account, long character)
 	{

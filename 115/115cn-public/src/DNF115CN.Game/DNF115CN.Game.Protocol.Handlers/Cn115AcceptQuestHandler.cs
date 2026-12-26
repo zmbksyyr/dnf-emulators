@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using DNF115CN.Game.Sessions;
@@ -12,6 +13,10 @@ namespace DNF115CN.Game.Protocol.Handlers;
 public sealed class Cn115AcceptQuestHandler(ICharacterStore characters, Cn115Progression progression, Cn115BootstrapOptions options) : IGameMessageHandler
 {
 	public Cn115QuestAdventure? Adventure { get; set; }
+
+	public Cn115QuestRuntime? Runtime { get; set; }
+
+	public Cn115AiCompanionService? AiCompanions { get; set; }
 
 	public byte Category => 1;
 
@@ -54,7 +59,7 @@ public sealed class Cn115AcceptQuestHandler(ICharacterStore characters, Cn115Pro
 		PvfQuestChain chain = progression.Chain;
 		if (chain != null)
 		{
-			if (!chain.CanAccept(character, quest, progression.Store.CompletedQuests(valueOrDefault, valueOrDefault2), progression.Store.ActiveQuests(valueOrDefault, valueOrDefault2)))
+			if ((!Cn110CharacterBulk.InTown(connection) && chain.IsStoryBook(quest)) || !chain.CanAccept(character, quest, progression.Store.CompletedQuests(valueOrDefault, valueOrDefault2), progression.Store.ActiveQuests(valueOrDefault, valueOrDefault2)))
 			{
 				return;
 			}
@@ -73,13 +78,24 @@ public sealed class Cn115AcceptQuestHandler(ICharacterStore characters, Cn115Pro
 		{
 			throw new InvalidOperationException("Invalid quest acceptance trailer");
 		}
-		if (progression.Store.AcceptQuest(valueOrDefault, valueOrDefault2, quest, progression.Chain?.InitialRemaining(quest) ?? 1))
+		uint initialRemaining = progression.Chain?.InitialRemaining(quest) ?? 1;
+		ushort sequence = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
+		QuestWireMutationR135? mutation = progression.Store is SqliteCharacterStore sqlite
+			? sqlite.AcceptQuestR135(valueOrDefault, valueOrDefault2, quest, initialRemaining, sequence, SHA256.HashData(array))
+			: (progression.Store.AcceptQuest(valueOrDefault, valueOrDefault2, quest, initialRemaining)
+				? new QuestWireMutationR135(true, false, initialRemaining) : null);
+		if (mutation?.Success == true)
 		{
-			array3.CopyTo(array2, 8);
+			if (!mutation.Replay && chain?.Objective(quest) is PvfQuestObjectives.Collect { Npc: null }) Runtime?.RefreshCollections(character);
+            array3.CopyTo(array2, 8);
 			BinaryPrimitives.WriteUInt16LittleEndian(array2.AsSpan(1), quest);
-			BinaryPrimitives.WriteUInt32LittleEndian(array2.AsSpan(3), progression.Store.ActiveQuests(valueOrDefault, valueOrDefault2).Single((QuestRecord q) => q.Id == quest).Remaining);
-			await connection.Sink.SendAsync(GamePacketCn115.Seal(1, 31, Cn115PacketCipher.Transform(cn115KeyMaterial, 31, array2, encrypt: true)), "CN115 persisted quest acceptance", ct);
-			if (Adventure != null)
+			BinaryPrimitives.WriteUInt32LittleEndian(array2.AsSpan(3), mutation.Remaining);
+			await connection.Sink.SendAsync(GamePacketCn115.Seal(1, 31, Cn115PacketCipher.Transform(cn115KeyMaterial, 31, array2, encrypt: true)), mutation.Replay ? "CN115 replayed quest acceptance" : "CN115 persisted quest acceptance", ct);
+			if (!mutation.Replay)
+			{
+				AiCompanions?.OnLeaderAcceptQuest(valueOrDefault, valueOrDefault2, quest);
+			}
+			if (!mutation.Replay && Adventure != null)
 			{
 				await Adventure.TryEnterTownCinematicAsync(connection, character, ct);
 			}

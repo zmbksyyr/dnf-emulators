@@ -59,11 +59,24 @@ public sealed class SqliteAccountCommonItemStore(SqliteConnectionFactory factory
 	public IReadOnlyList<InventoryItemRecord> List(long account)
 	{
 		using SqliteConnection sqliteConnection = factory.Open();
-		using SqliteTransaction sqliteTransaction = sqliteConnection.BeginTransaction(deferred: false);
-		Normalize(sqliteConnection, sqliteTransaction, account, null, inventorySpace);
+		using SqliteTransaction sqliteTransaction = sqliteConnection.BeginTransaction(deferred: true);
+		if (HasStaging(sqliteConnection, sqliteTransaction, account, inventorySpace))
+		{
+			Normalize(sqliteConnection, sqliteTransaction, account, null, inventorySpace);
+		}
 		List<InventoryItemRecord> result = Read(sqliteConnection, sqliteTransaction, account, inventorySpace);
 		sqliteTransaction.Commit();
 		return result;
+	}
+
+	private static bool HasStaging(SqliteConnection connection, SqliteTransaction transaction, long account, byte space)
+	{
+		using SqliteCommand sqliteCommand = connection.CreateCommand();
+		sqliteCommand.Transaction = transaction;
+		sqliteCommand.CommandText = "SELECT EXISTS(SELECT 1 FROM character_item i JOIN character c USING(character_id) WHERE c.account_id=$account AND i.space=$space)";
+		sqliteCommand.Parameters.AddWithValue("$account", account);
+		sqliteCommand.Parameters.AddWithValue("$space", space);
+		return Convert.ToInt32(sqliteCommand.ExecuteScalar() ?? ((object)0)) != 0;
 	}
 
 	public bool UpdateStates(long account, long character, IReadOnlyList<InventoryStateUpdate> updates)
@@ -73,7 +86,7 @@ public sealed class SqliteAccountCommonItemStore(SqliteConnectionFactory factory
 
 	internal static bool UpdateStates(SqliteConnectionFactory factory, long account, long character, IReadOnlyList<InventoryStateUpdate> updates, byte[] spaces)
 	{
-		if (updates.Count > spaces.Sum((byte s) => MaximumSlot(s) + 1) || updates.Select((InventoryStateUpdate u) => u.Instance).Distinct().Count() != updates.Count || updates.Any((InventoryStateUpdate u) => u.Instance <= 0 || u.Expected.Length != 212 || u.Replacement.Length != 212 || !((ReadOnlySpan<byte>)u.Expected.AsSpan(0, 10)).SequenceEqual((ReadOnlySpan<byte>)u.Replacement.AsSpan(0, 10))))
+		if (updates.Count > spaces.Sum((byte s) => MaximumSlot(s) + 1) || updates.Any((InventoryStateUpdate u) => u.Instance <= 0 || u.Expected.Length != 212 || u.Replacement.Length != 212 || !((ReadOnlySpan<byte>)u.Expected.AsSpan(0, 10)).SequenceEqual((ReadOnlySpan<byte>)u.Replacement.AsSpan(0, 10))))
 		{
 			throw new ArgumentException("Common state repair cannot alter identity, slot or quantity");
 		}
@@ -92,16 +105,26 @@ public sealed class SqliteAccountCommonItemStore(SqliteConnectionFactory factory
 				{
 					return false;
 				}
-				Dictionary<long, byte> dictionary = spaces.SelectMany((byte space) => Read(db, tx, account, space)).ToDictionary((InventoryItemRecord i) => i.Instance, (InventoryItemRecord i) => i.Address.Space);
+				Dictionary<byte, List<InventoryItemRecord>> dictionary = spaces.ToDictionary((byte space) => space, (byte space) => Read(db, tx, account, space));
+				HashSet<(byte, long)> hashSet = new HashSet<(byte, long)>();
 				foreach (InventoryStateUpdate update in updates)
 				{
-					if (!dictionary.TryGetValue(update.Instance, out var value))
+					byte? b = null;
+					foreach (byte b2 in spaces)
+					{
+						if (dictionary[b2].FirstOrDefault((InventoryItemRecord i) => i.Instance == update.Instance && ((ReadOnlySpan<byte>)i.State.AsSpan()).SequenceEqual((ReadOnlySpan<byte>)update.Expected)) != null && hashSet.Add((b2, update.Instance)))
+						{
+							b = b2;
+							break;
+						}
+					}
+					if (!b.HasValue)
 					{
 						return false;
 					}
 					using SqliteCommand sqliteCommand2 = db.CreateCommand();
 					sqliteCommand2.Transaction = tx;
-					sqliteCommand2.CommandText = "UPDATE " + Table(value) + " SET state=$after WHERE account_id=$account AND instance_id=$instance AND state=$before";
+					sqliteCommand2.CommandText = "UPDATE " + Table(b.Value) + " SET state=$after WHERE account_id=$account AND instance_id=$instance AND state=$before";
 					sqliteCommand2.Parameters.AddWithValue("$account", account);
 					sqliteCommand2.Parameters.AddWithValue("$instance", update.Instance);
 					sqliteCommand2.Parameters.AddWithValue("$before", update.Expected);
@@ -151,6 +174,12 @@ public sealed class SqliteAccountCommonItemStore(SqliteConnectionFactory factory
 
 	internal static void Normalize(SqliteConnection db, SqliteTransaction tx, long account, IDictionary<long, InventoryItemRecord>? destinations = null, byte space = 45)
 	{
+		if (!TryNormalize(db, tx, account, destinations, space))
+			throw new InvalidDataException("Account common staging changed during normalization");
+	}
+
+	private static bool TryNormalize(SqliteConnection db, SqliteTransaction tx, long account, IDictionary<long, InventoryItemRecord>? destinations, byte space)
+	{
 		using SqliteCommand sqliteCommand = db.CreateCommand();
 		sqliteCommand.Transaction = tx;
 		sqliteCommand.Parameters.AddWithValue("$account", account);
@@ -171,7 +200,7 @@ public sealed class SqliteAccountCommonItemStore(SqliteConnectionFactory factory
 		{
 			if (!Transfer(db, tx, account, item.Item2, item.Item3, item.Item1, destinations, space))
 			{
-				throw new InvalidDataException("Account common staging changed during normalization");
+				return false;
 			}
 		}
 		if (destinations != null && destinations.Count > 0)
@@ -183,15 +212,24 @@ public sealed class SqliteAccountCommonItemStore(SqliteConnectionFactory factory
 				destinations[key] = dictionary[destinations[key].Instance];
 			}
 		}
+		return true;
 	}
 
 	internal static void NormalizeAll(SqliteConnection db, SqliteTransaction tx, long account, IDictionary<long, InventoryItemRecord>? destinations = null)
+	{
+		if (!TryNormalizeAll(db, tx, account, destinations))
+			throw new InvalidDataException("Account common staging changed during normalization");
+	}
+
+	// A failed transfer may already have removed its staging row. Always roll
+	// back the enclosing transaction on false, including earlier deliveries.
+	internal static bool TryNormalizeAll(SqliteConnection db, SqliteTransaction tx, long account, IDictionary<long, InventoryItemRecord>? destinations = null)
 	{
 		byte[] array = new byte[2] { 44, 45 };
 		foreach (byte space in array)
 		{
 			Dictionary<long, InventoryItemRecord> dictionary = ((destinations == null) ? null : new Dictionary<long, InventoryItemRecord>());
-			Normalize(db, tx, account, dictionary, space);
+			if (!TryNormalize(db, tx, account, dictionary, space)) return false;
 			if (dictionary == null)
 			{
 				continue;
@@ -201,6 +239,7 @@ public sealed class SqliteAccountCommonItemStore(SqliteConnectionFactory factory
 				destinations[item.Key] = item.Value;
 			}
 		}
+		return true;
 	}
 
 	public bool Import(long account, long character, IReadOnlyList<InventoryItemRecord> sources)
@@ -295,7 +334,9 @@ public sealed class SqliteAccountCommonItemStore(SqliteConnectionFactory factory
 				{
 					List<InventoryItemRecord> source2 = Read(db, tx, account, space);
 					uint count = BinaryPrimitives.ReadUInt32LittleEndian(source.State.AsSpan(6));
-					InventoryItemRecord inventoryItemRecord = source2.FirstOrDefault((InventoryItemRecord i) => i.Item == source.Item && ((ReadOnlySpan<byte>)i.State.AsSpan(2, 4)).SequenceEqual((ReadOnlySpan<byte>)source.State.AsSpan(2, 4)) && ((ReadOnlySpan<byte>)i.State.AsSpan(10)).SequenceEqual((ReadOnlySpan<byte>)source.State.AsSpan(10)) && (long)BinaryPrimitives.ReadUInt32LittleEndian(i.State.AsSpan(6)) + (long)count <= int.MaxValue);
+					InventoryItemRecord inventoryItemRecord = source2.FirstOrDefault(i => i.Item == source.Item &&
+						InventoryStackCompatibility.SameMetadata(i.State, source.State) &&
+						(long)BinaryPrimitives.ReadUInt32LittleEndian(i.State.AsSpan(6)) + count <= int.MaxValue);
 					if ((object)inventoryItemRecord != null)
 					{
 						byte[] array = inventoryItemRecord.State.ToArray();
@@ -341,12 +382,33 @@ public sealed class SqliteAccountCommonItemStore(SqliteConnectionFactory factory
 			}
 			goto end_IL_00e3;
 			IL_040e:
-			sqliteCommand.CommandText = "INSERT INTO storage_grant_origin VALUES($account,$character,$key,$item)";
+			sqliteCommand.CommandText = "INSERT INTO storage_grant_origin(account_id,character_id,grant_key,item_id) VALUES($account,$character,$key,$item)";
 			sqliteCommand.ExecuteNonQuery();
 			flag = true;
 			end_IL_00e3:;
 		}
 		return flag;
+	}
+
+	// Keep the exact slot reserved by the reward planner. A concurrent grant must roll back
+	// the disjoint operation, since the client receipt already contains this slot and quantity.
+	internal static bool PlacePlannedGrant(SqliteConnection db, SqliteTransaction tx, long account, long character, long instance, byte space)
+	{
+		using var cmd = db.CreateCommand();
+		cmd.Transaction = tx;
+		cmd.Parameters.AddWithValue("$account", account);
+		cmd.Parameters.AddWithValue("$character", character);
+		cmd.Parameters.AddWithValue("$instance", instance);
+		cmd.Parameters.AddWithValue("$space", space);
+		const string source = " FROM character_item WHERE character_id=$character AND instance_id=$instance AND space=$space";
+		cmd.CommandText = $"INSERT INTO {Table(space)} (instance_id,account_id,item_id,slot,state,sockets,auxiliary,fusion) " +
+			"SELECT instance_id,$account,item_id,slot,state,sockets,auxiliary,fusion" + source +
+			" AND avatar_suffix=0 ON CONFLICT(account_id,slot) DO NOTHING";
+		if (cmd.ExecuteNonQuery() != 1) return false;
+		cmd.CommandText = "INSERT INTO storage_grant_origin SELECT $account,$character,grant_key,item_id" + source;
+		if (cmd.ExecuteNonQuery() != 1) return false;
+		cmd.CommandText = "DELETE" + source;
+		return cmd.ExecuteNonQuery() == 1;
 	}
 
 	internal static bool Replace(SqliteConnection db, SqliteTransaction tx, long account, InventoryItemRecord before, byte[]? after)

@@ -8,16 +8,16 @@ namespace DNF115CN.Game.Protocol;
 
 public static class Cn115SealedItemCapacity
 {
-	public static bool Fits(Cn115ShopInventory delivery, Cn115BootstrapOptions options, IReadOnlyList<InventoryItemRecord> stored, IReadOnlyList<PvfBoosterTable.Candidate[]> groups, int draws)
+	public static bool Fits(Cn115ShopInventory delivery, Cn115BootstrapOptions options, IReadOnlyList<InventoryItemRecord> stored, IReadOnlyList<PvfBoosterTable.Candidate[]> groups, int draws, int? avatarLastSlot = null)
 	{
 		if ((draws < 1 || draws > 100) ? true : false)
 		{
 			throw new InvalidDataException("Invalid sealed-item draw count");
 		}
-		return Fits(delivery, stored, groups.Select((PvfBoosterTable.Candidate[] g) => new PvfBoosterTable.Group(draws, g)).ToArray());
+		return Fits(delivery, stored, groups.Select((PvfBoosterTable.Candidate[] g) => new PvfBoosterTable.Group(draws, g)).ToArray(), avatarLastSlot);
 	}
 
-	public static bool Fits(Cn115ShopInventory delivery, IReadOnlyList<InventoryItemRecord> stored, IReadOnlyList<PvfBoosterTable.Group> groups)
+	public static bool Fits(Cn115ShopInventory delivery, IReadOnlyList<InventoryItemRecord> stored, IReadOnlyList<PvfBoosterTable.Group> groups, int? avatarLastSlot = null)
 	{
 		if (groups.Any((PvfBoosterTable.Group g) =>
 		{
@@ -31,7 +31,7 @@ public static class Cn115SealedItemCapacity
 		foreach (PvfBoosterTable.Group group in groups)
 		{
 			foreach (IGrouping<Cn115ShopInventory.SlotRange, PvfBoosterTable.Candidate> item2 in from c in @group.Candidates
-				group c by delivery.Destination(c.Item))
+				group c by delivery.Destination(c.Item, avatarLastSlot))
 			{
 				if (!dictionary.TryGetValue(item2.Key, out var value))
 				{
@@ -53,7 +53,7 @@ public static class Cn115SealedItemCapacity
 				int[] array2 = new int[num3 + 1];
 				for (int num4 = 1; num4 <= num3; num4++)
 				{
-					Cn115StackGrantPlanner.Plan plan = delivery.Plan(stored, new _003C_003Ez__ReadOnlySingleElementList<(uint, uint)>((item.Key, checked(num2 * (uint)num4))));
+					Cn115StackGrantPlanner.Plan plan = delivery.Plan(stored, new _003C_003Ez__ReadOnlySingleElementList<(uint, uint)>((item.Key, checked(num2 * (uint)num4))), avatarLastSlot: avatarLastSlot);
 					if ((object)plan == null)
 					{
 						return false;

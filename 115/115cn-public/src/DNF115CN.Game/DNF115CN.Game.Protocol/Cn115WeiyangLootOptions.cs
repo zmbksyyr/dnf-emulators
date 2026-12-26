@@ -9,23 +9,23 @@ public sealed record Cn115WeiyangLootOptions
 {
 	public sealed record Material(uint Item, int FirstFloor, int LastFloor, string TicketKind, int ChancePerMillion, int MinimumCount, int MaximumCount);
 
-	public bool Enabled { get; init; }
+	public bool Enabled { get; set; }
 
-	public string Policy { get; init; } = "approximate-v1";
+	public string Policy { get; set; } = "approximate-v1";
 
-	public int WeightDenominator { get; init; } = 100000;
+	public int WeightDenominator { get; set; } = 100000;
 
-	public int SealedChancePerMillion { get; init; }
+	public int SealedChancePerMillion { get; set; }
 
-	public uint Quality { get; init; } = 999999999u;
+	public uint Quality { get; set; } = 999999999u;
 
-	public bool ApplyAdditionalDropEffects { get; init; } = true;
+	public bool ApplyAdditionalDropEffects { get; set; } = true;
 
-	public bool TrialBossGuaranteesJades { get; init; } = true;
+	public bool TrialBossGuaranteesJades { get; set; } = true;
 
-	public string CompassTailHex { get; init; } = "0019000000000000";
+	public string CompassTailHex { get; set; } = "0019000000000000";
 
-	public Material[] BossMaterials { get; init; } = Array.Empty<Material>();
+	public Material[] BossMaterials { get; set; } = Array.Empty<Material>();
 
 	public static Cn115WeiyangLootOptions Load(string path)
 	{

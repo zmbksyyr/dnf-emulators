@@ -166,10 +166,13 @@ public sealed class SqliteBoostUpTrainingStore(SqliteConnectionFactory factory)
 				sqliteCommand.Parameters.AddWithValue("$f", start.State.Fingerprint);
 				sqliteCommand.Parameters.AddWithValue("$run", start.State.Run);
 				sqliteCommand.Parameters.AddWithValue("$branch", start.State.Branch);
-				sqliteCommand.CommandText = "INSERT INTO character_boostup_training VALUES($c,$f,$run,$branch,1,1,0,NULL)";
+				sqliteCommand.CommandText = "INSERT INTO character_boostup_training(character_id,fingerprint,run_id,branch,step,guide,revision,frozen_rewards) VALUES($c,$f,$run,$branch,1,1,0,NULL)";
 				sqliteCommand.ExecuteNonQuery();
 				sqliteCommand.Parameters.AddWithValue("$slots", start.SlotUnlocks);
 				sqliteCommand.CommandText = "UPDATE character SET equipment_slot_flags=equipment_slot_flags|$slots WHERE account_id=$a AND character_id=$c";
+				sqliteCommand.ExecuteNonQuery();
+				sqliteCommand.Parameters.AddWithValue("$digestNow", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+				sqliteCommand.CommandText = "INSERT INTO character_story_digest(character_id,last_level,updated_at) VALUES($c,$level,$digestNow) ON CONFLICT(character_id) DO UPDATE SET updated_at=CASE WHEN excluded.last_level>last_level THEN excluded.updated_at ELSE updated_at END, last_level=MAX(last_level,excluded.last_level)";
 				sqliteCommand.ExecuteNonQuery();
 				ApplyStory(db, tx, character, start.State.Run, start.StoryIdentity, start.ClearQuests ?? Array.Empty<ushort>(), start.ClearedAnswers);
 				return true;
@@ -414,7 +417,7 @@ public sealed class SqliteBoostUpTrainingStore(SqliteConnectionFactory factory)
 		{
 			sqliteCommand.Parameters["$quest"].Value = item2.Key;
 			sqliteCommand.Parameters["$answer"].Value = item2.Value;
-			sqliteCommand.CommandText = "INSERT INTO character_quest_answer VALUES($c,$quest,$answer) ON CONFLICT(character_id,quest_id) DO NOTHING";
+			sqliteCommand.CommandText = "INSERT INTO character_quest_answer(character_id,quest_id,answer) VALUES($c,$quest,$answer) ON CONFLICT(character_id,quest_id) DO NOTHING";
 			sqliteCommand.ExecuteNonQuery();
 		}
 		if (identity != null)

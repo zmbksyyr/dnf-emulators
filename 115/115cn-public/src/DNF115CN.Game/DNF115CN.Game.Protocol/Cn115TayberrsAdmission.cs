@@ -47,6 +47,7 @@ public sealed class Cn115TayberrsAdmission(PvfTayberrsCatalog catalog, PvfDungeo
 
 	public SpecialDungeonEconomy[] Quote(GameConnectionState leader, TayberrsRun run, IReadOnlyList<Cn115PartyDirectory.Member> roster, DateTimeOffset now)
 	{
+		Cn110PartyDungeonSettlement.CheckAdmission(leader, roster);
 		PvfTayberrsCatalog.Variant mode = run.Mode;
 		if (run.State != TayberrsRun.RunState.Ready || leader.Session.SelectedCharacterId != run.Leader || !leader.QuestDungeonMenu || roster.Count < 1 || roster.Count > mode.PartyLimit || !roster.Select((Cn115PartyDirectory.Member m) => (Account: m.Account, Character: m.Character, Seat: m.Seat)).ToHashSet().SetEquals(run.Members.Select((TayberrsRun.Member m) => (Account: m.Account, Character: m.Character, Seat: m.Seat))))
 		{

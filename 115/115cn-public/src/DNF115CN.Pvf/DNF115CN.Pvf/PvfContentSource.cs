@@ -381,6 +381,17 @@ public sealed class PvfContentSource : IDisposable
 		return memoryStream.ToArray();
 	}
 
+	// Reuse the original cache format and read-only loader for the expanded item index.
+	public static PvfToken[] DecodeCachedPayload(byte[] payload) => Deserialize(payload);
+
+	public void ReleaseArchive()
+	{
+		using (_gate.EnterScope())
+		{
+			_archive = null;
+		}
+	}
+
 	private static PvfToken[] Deserialize(byte[] bytes)
 	{
 		using MemoryStream memoryStream = new MemoryStream(bytes, writable: false);

@@ -3,6 +3,8 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Sockets;
 
 namespace DNF115CN.Protocol.Game;
 
@@ -12,39 +14,72 @@ public static class PartyCn115
 
 	public sealed record Member(byte Seat, ushort Actor, byte[] NativeState);
 
-	public sealed record PeerConnection(ushort Actor, byte[] Address, ushort Port, byte[] Key);
+	// Client N11 handler sub_145039b00 (@ 0x145039c36) writes record byte[25] directly into
+	// UserInfo+0x544, which drives both HP and MP bar widths (0..100) in the town party HUD
+	// (sub_142eba650) and causes 0x143fcd8fd to poll C166 whenever a party member is != 100.
+	public const byte DefaultTownHpMpPercent = 100;
+
+	public sealed record UdpEndpoint(ushort Actor, IPAddress PublicAddress, IPAddress LocalAddress, ushort Port, ulong SessionKey = 0, byte NatType = 0, uint Mtu = 1380, byte Flag = DefaultTownHpMpPercent);
 
 	public const ushort Create = 12;
 
 	public const ushort Roster = 9;
 
+	public const ushort UserUdpIpPort = 11;
+
+	public const ushort InfoList = 2407;
+
 	public const int LocalMemberLength = 34;
 
 	public const int EmptyRosterLength = 93;
 
-	// N11 as captured from the finished server with one peer: count, then actor, public and private IPv4,
-	// big-endian UDP port, 8-byte key, two zero bytes, and the member count. Rows past the first are unverified.
-	public static byte[] EncodePeerConnections(IReadOnlyList<PeerConnection> peers)
+	public const int UdpEndpointLength = 26;
+
+	public static byte[] EncodeUserUdpEndpoints(IReadOnlyList<UdpEndpoint> endpoints)
 	{
-		byte[] array = new byte[checked(5 + 22 * peers.Count)];
-		array[0] = checked((byte)peers.Count);
-		int num = 1;
-		foreach (PeerConnection peer in peers)
+		if (endpoints == null || endpoints.Count == 0 || endpoints.Count > byte.MaxValue)
 		{
-			BinaryPrimitives.WriteUInt16LittleEndian(array.AsSpan(num), peer.Actor);
-			peer.Address.CopyTo(array, num + 2);
-			peer.Address.CopyTo(array, num + 6);
-			BinaryPrimitives.WriteUInt16BigEndian(array.AsSpan(num + 10), peer.Port);
-			peer.Key.CopyTo(array, num + 12);
-			BinaryPrimitives.WriteUInt16BigEndian(array.AsSpan(num + 20), 1472);
-			num += 22;
+			throw new ArgumentOutOfRangeException(nameof(endpoints), "Expected 1 to 255 UDP endpoints");
 		}
-		array[num] = 5;
-		array[num + 3] = 100;
-		return array;
+		byte[] buffer = new byte[checked(1 + endpoints.Count * UdpEndpointLength)];
+		buffer[0] = (byte)endpoints.Count;
+		int offset = 1;
+		foreach (UdpEndpoint endpoint in endpoints)
+		{
+			if (endpoint.Actor == 0 || endpoint.Actor == ushort.MaxValue || endpoint.Port == 0)
+			{
+				throw new ArgumentException("Invalid UDP endpoint actor or port", nameof(endpoints));
+			}
+			IPAddress publicIp = NormalizeIpv4(endpoint.PublicAddress, nameof(endpoints));
+			IPAddress localIp = NormalizeIpv4(endpoint.LocalAddress, nameof(endpoints));
+			BinaryPrimitives.WriteUInt16LittleEndian(buffer.AsSpan(offset), endpoint.Actor);
+			publicIp.GetAddressBytes().CopyTo(buffer.AsSpan(offset + 2, 4));
+			localIp.GetAddressBytes().CopyTo(buffer.AsSpan(offset + 6, 4));
+			// Client handler sub_145039b00 reads u16 LE then passes it through ws2_32!ntohs().
+			BinaryPrimitives.WriteUInt16BigEndian(buffer.AsSpan(offset + 10), endpoint.Port);
+			BinaryPrimitives.WriteUInt64LittleEndian(buffer.AsSpan(offset + 12), endpoint.SessionKey);
+			buffer[offset + 20] = endpoint.NatType;
+			BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(offset + 21), endpoint.Mtu);
+			buffer[offset + 25] = endpoint.Flag;
+			offset += UdpEndpointLength;
+		}
+		return buffer;
 	}
 
-	// N153 as captured: member count, then actor and a 32-bit rate that was always 100.
+	private static IPAddress NormalizeIpv4(IPAddress address, string paramName)
+	{
+		if (address == null)
+		{
+			throw new ArgumentException("UDP endpoint requires an IPv4 address", paramName);
+		}
+		IPAddress ipv4 = address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+		if (ipv4.AddressFamily != AddressFamily.InterNetwork || ipv4.Equals(IPAddress.Any))
+		{
+			throw new ArgumentException("UDP endpoint requires an explicit non-zero IPv4 address", paramName);
+		}
+		return ipv4;
+	}
+
 	public static byte[] EncodeMemberRates(IReadOnlyList<ushort> actors)
 	{
 		byte[] array = new byte[checked(1 + 6 * actors.Count)];

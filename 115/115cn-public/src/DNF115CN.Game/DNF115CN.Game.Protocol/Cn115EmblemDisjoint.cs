@@ -68,18 +68,24 @@ public sealed class Cn115EmblemDisjoint(SqliteInventoryStore store, Cn115ShopInv
 			throw new InvalidDataException("Emblem source ownership or instance changed");
 		}
 		Dictionary<uint, uint> dictionary = new Dictionary<uint, uint>();
+		Func<int, int, int> roll = random ?? RandomNumberGenerator.GetInt32;
 		checked
 		{
 			foreach (var item4 in list2)
 			{
 				PvfEmblemUpgradeCatalog.Disjoint item2 = item4.Item1;
 				uint item3 = item4.Item2;
-				int num3 = (random ?? new Func<int, int, int>(RandomNumberGenerator.GetInt32))(item2.Minimum, item2.Maximum + 1);
-				if (num3 < item2.Minimum || num3 > item2.Maximum)
+				uint total = 0u;
+				for (uint i = 0u; i < item3; i++)
 				{
-					throw new InvalidDataException("Invalid emblem disjoint roll");
+					int num3 = roll(item2.Minimum, item2.Maximum + 1);
+					if (num3 < item2.Minimum || num3 > item2.Maximum)
+					{
+						throw new InvalidDataException("Invalid emblem disjoint roll");
+					}
+					total += (uint)num3;
 				}
-				dictionary[item2.Item] = dictionary.GetValueOrDefault(item2.Item) + (uint)num3 * item3;
+				dictionary[item2.Item] = dictionary.GetValueOrDefault(item2.Item) + total;
 			}
 			(uint, uint)[] rewards = (from p in dictionary
 				where p.Value != 0

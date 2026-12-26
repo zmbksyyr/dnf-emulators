@@ -20,7 +20,7 @@ public sealed class PvfEquipmentOptions
 	{
 		using Stream stream = PvfAuditFixtures.Open("equipment-options.json");
 		return new PvfEquipmentOptions(stream);
-	});
+	}, System.Threading.LazyThreadSafetyMode.PublicationOnly);
 
 	private readonly PvfContentStore? runtimeItems;
 
@@ -175,7 +175,8 @@ public sealed class PvfEquipmentOptions
 		uint uInt = value2[0][0].GetUInt32();
 		PvfContentRecord pvfContentRecord2 = runtimeItems.FindEquipment(uInt) ?? throw new InvalidDataException("Missing imported equipment ability script");
 		string text = value2[0][1].GetString();
-		if (text == null || pvfContentRecord2.Path != "equipment/" + text)
+		string? normalizedImportPath = text?.Replace('\\', '/').TrimStart('/');
+		if (string.IsNullOrEmpty(normalizedImportPath) || !string.Equals(pvfContentRecord2.Path, "equipment/" + normalizedImportPath, StringComparison.OrdinalIgnoreCase))
 		{
 			throw new InvalidDataException("Imported equipment identity and path disagree");
 		}

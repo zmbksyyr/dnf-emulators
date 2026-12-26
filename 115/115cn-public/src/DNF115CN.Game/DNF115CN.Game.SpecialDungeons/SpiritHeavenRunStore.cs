@@ -16,7 +16,7 @@ public sealed class SpiritHeavenRunStore(SqliteSpecialDungeonStore store, Sqlite
 
 	public sealed record Transition(byte[] Response)
 	{
-		public IReadOnlyList<SpecialDungeonQuestProgress> Quests { get; init; } = Array.Empty<SpecialDungeonQuestProgress>();
+		public IReadOnlyList<SpecialDungeonQuestProgress> Quests { get; set; } = Array.Empty<SpecialDungeonQuestProgress>();
 	}
 
 	public const string Content = "spirit-heaven";
@@ -183,6 +183,10 @@ public sealed class SpiritHeavenRunStore(SqliteSpecialDungeonStore store, Sqlite
 
 	private SpiritHeavenRun Decode(SavedSpecialDungeon saved, DateTimeOffset now)
 	{
+		if (saved.Content != Content)
+		{
+			throw new InvalidDataException("Another special run owns this character");
+		}
 		Envelope envelope = JsonSerializer.Deserialize<Envelope>(saved.Payload) ?? throw Bad("checkpoint");
 		SpiritHeavenRun run = SpiritHeavenRun.Restore(rules, envelope.State, now, envelope.Process != process);
 		if (saved.RunId != run.Id.ToString("N") || saved.RulesHash != rules.Fingerprint || saved.Closed != run.Closed || saved.Owners.Any((SpecialDungeonOwner o) => o != run.Owner) || (!saved.Closed && saved.Owners.Length != 1))

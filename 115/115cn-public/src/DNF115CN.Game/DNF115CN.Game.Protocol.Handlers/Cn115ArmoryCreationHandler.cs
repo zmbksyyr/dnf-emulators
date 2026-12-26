@@ -15,7 +15,7 @@ public sealed class Cn115ArmoryCreationHandler(ICharacterStore characters, Cn115
 {
 	private readonly string instance = Guid.NewGuid().ToString("N");
 
-	public Cn115Storage? Storage { get; init; }
+	public Cn115Storage? Storage { get; set; }
 
 	public byte Category => 1;
 
@@ -52,7 +52,8 @@ public sealed class Cn115ArmoryCreationHandler(ICharacterStore characters, Cn115
 			{
 				byte[] identity = Cn115PacketCipher.Transform(keys, OpCode, frame.Span.Slice(13), encrypt: false);
 				ushort value = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
-				response = service.Create(character, $"armory-create:{instance}:{connection.ConnectionId}:{value}", identity).Response;
+				string operationKey = Cn110ArmoryWireReplayR322.Create(valueOrDefault, valueOrDefault2, value, identity);
+				response = service.Create(character, operationKey, identity).Response;
 				log.Write(ProtocolLogLevel.Info, "ARMORY-CREATE", $"Created equipment with PVF costs; nonofficial local account-vault gold fallback enabled={options.ArmoryUseAccountVaultGold}", connection.ConnectionId);
 			}
 			catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
@@ -61,9 +62,9 @@ public sealed class Cn115ArmoryCreationHandler(ICharacterStore characters, Cn115
 				response = EquipmentArmoryCreateCn115.Result(success: false, options.ArmoryCreationFailureCode);
 			}
 			await inventory.SendBagsAsync(connection, character, ct);
-			if (options.ArmoryUseAccountVaultGold && Storage != null)
+			if (Storage != null)
 			{
-				await Storage.SendAccountAsync(connection, character, ct);
+				await Storage.SendAsync(connection, character, ct);
 			}
 			await inventory.Armory.SendAsync(connection, character, ct);
 			await connection.Sink.SendAsync(GamePacketCn115.Seal(1, OpCode, Cn115PacketCipher.Transform(keys, OpCode, response, encrypt: true)), "CN115 armory creation result", ct);

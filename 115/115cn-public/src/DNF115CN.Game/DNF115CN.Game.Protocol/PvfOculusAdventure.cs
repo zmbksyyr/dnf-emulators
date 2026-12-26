@@ -31,7 +31,10 @@ public sealed class PvfOculusAdventure(PvfGameContent content, PvfAdventureEnvel
 		return new PvfOculusTemplate(pvfLegacyRaidScene, list.Distinct().ToArray());
 	}
 
-	public static PvfLegacyRaidScene Compose(PvfOculusCatalog rules, OculusBoard board, PvfOculusTemplate template)
+	public static PvfLegacyRaidScene Compose(PvfOculusCatalog rules, OculusBoard board, PvfOculusTemplate template) =>
+        Compose(rules, board, template, legacy: false);
+
+    internal static PvfLegacyRaidScene Compose(PvfOculusCatalog rules, OculusBoard board, PvfOculusTemplate template, bool legacy)
 	{
 		OculusBoard oculusBoard = OculusBoard.Restore(rules, board.Capture());
 		PvfOculusCatalog.Mode mode = rules.Modes[oculusBoard.Mode];
@@ -72,7 +75,7 @@ public sealed class PvfOculusAdventure(PvfGameContent content, PvfAdventureEnvel
 					byte type = encounter.Type;
 					bool flag3 = ((type == 1 || type == 4) ? true : false);
 					array3[13] = unchecked((byte)(flag3 ? 3 : 2));
-					BinaryPrimitives.WriteUInt32LittleEndian(array2.AsSpan(17), flag2 ? 100u : 0u);
+					Cn110OculusCombat.SetEncounterTeam(array2, flag2, legacy);
 					array = new byte[1][] { array2 };
 				}
 				List<ushort> list2 = new List<ushort>();

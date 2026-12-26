@@ -51,7 +51,7 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 
 	private readonly HashSet<(string Run, long Connection)> resultViews = new HashSet<(string, long)>();
 
-	private readonly HashSet<(string Run, long Character)> returned = new HashSet<(string, long)>();
+	private readonly HashSet<(string Run, long Connection, long Character)> returned = new HashSet<(string, long, long)>();
 
 	private readonly HashSet<(string Run, long Connection)> admissionViews = new HashSet<(string, long)>();
 
@@ -66,6 +66,8 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 	private readonly HashSet<(string Run, long Connection)> pendingQuests = new HashSet<(string, long)>();
 
 	private PvfSeonDungeon rules => catalog.Common;
+
+	internal PvfSeonDungeon.Area WaitingArea => rules.Waiting;
 
 	public uint Dungeon => checked((uint)rules.Dungeon);
 
@@ -101,21 +103,21 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 		}
 	}
 
-	public TimeProvider Clock { get; init; } = TimeProvider.System;
+	public TimeProvider Clock { get; set; } = TimeProvider.System;
 
-	public SemaphoreSlim? OperationGate { get; init; }
+	public SemaphoreSlim? OperationGate { get; set; }
 
-	public bool NeverExpire { get; init; }
+	public bool NeverExpire { get; set; }
 
-	public ushort StartFailureCode { get; init; } = 1;
+	public ushort StartFailureCode { get; set; } = 1;
 
 	public Cn115SeonAwards? Awards { get; private set; }
 
-	public Func<Cn115PartyDirectory.Snapshot, CancellationToken, Task>? PublishParty { get; init; }
+	public Func<Cn115PartyDirectory.Snapshot, CancellationToken, Task>? PublishParty { get; set; }
 
-	public Func<QuestAdventureProfile, byte[], byte[][]>? RollGround { get; init; }
+	public Func<QuestAdventureProfile, byte[], byte[][]>? RollGround { get; set; }
 
-	public Random GroundRandom { get; init; } = Random.Shared;
+	public Random GroundRandom { get; set; } = Random.Shared;
 
 	public async Task<bool> GmMoveRoomAsync(GameConnectionState c, GmRoomTarget target, CancellationToken ct)
 	{
@@ -187,6 +189,7 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 					case 70:
 					case 71:
 					case 72:
+					case 1426:
 					case 1646:
 					case 2131:
 					case 2133:
@@ -259,19 +262,18 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 						default:
 						{
 							ushort num = opcode;
-							if ((num == 46 || (uint)(num - 69) <= 3u) ? true : false)
+							bool resultExit = opcode == 42 && frame.Length == 13 && run.State == SeonRun.RunState.Result;
+							if (resultExit || num == 46 || (uint)(num - 69) <= 3u || num == 1426)
 							{
 								flag = opcode == 72 && frame.Length == 29;
 								if (flag)
 								{
-									SeonRun.RunState state = run.State;
-									bool flag2 = (uint)(state - 1) <= 1u;
-									flag = flag2;
+									flag = (uint)(run.State - 1) <= 1u;
 								}
 								if (flag)
 								{
 									byte[] array = Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false);
-									if (array[0] == 1 && array[1] == 2 && array[2] == 1)
+									if (array[0] == 1 && array[1] == 2 && array[2] <= 1)
 									{
 										await Retreat(c, party, run, opcode, ct);
 									}
@@ -285,23 +287,38 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 								{
 								case 46:
 									return true;
+								case 42:
 								case 72:
 								{
-									if (frame.Length != 29)
+									if (!resultExit && frame.Length != 29)
 									{
 										return true;
 									}
-									byte[] array2 = Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false);
-									if (array2[0] != 1 || array2[1] != 2 || array2[2] != 1)
+									byte[] array2 = (resultExit ? Array.Empty<byte>() : Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false));
+									if (!resultExit && (array2[0] != 1 || array2[1] != 2 || array2[2] > 1))
 									{
 										return true;
 									}
+									Cn110AdvancedResult flow = c.QuestAdventure?.AdvancedResult;
+									if (flow == null)
+									{
+										return true;
+									}
+									Cn115PartyDirectory.Member[] fanout = ((!resultExit && party.Leader == owner.Character) ? party.Members.Where((Cn115PartyDirectory.Member m) => m.Character != owner.Character && m.Connection != null && !m.Connection.Disconnected.IsCancellationRequested && m.Connection.Session.AccountId == m.Account && m.Connection.Session.SelectedCharacterId == m.Character && resultViews.Contains((id, m.Connection.ConnectionId)) && m.Connection.QuestAdventure?.AdvancedResult != null && !run.HasAcknowledged(m.Character)).ToArray() : Array.Empty<Cn115PartyDirectory.Member>());
 									string text = $"ack:{owner.Character}";
 									if ((object)runs.Execute(owner, id, text, Encoding.UTF8.GetBytes(text), now, (SeonRun next) =>
 									{
 										if (!next.Acknowledge(owner.Character))
 										{
 											throw new InvalidDataException("Seon result owner changed");
+										}
+										Cn115PartyDirectory.Member[] array5 = fanout;
+										foreach (Cn115PartyDirectory.Member member3 in array5)
+										{
+											if (next.State == SeonRun.RunState.Result && !next.HasAcknowledged(member3.Character))
+											{
+												next.Acknowledge(member3.Character);
+											}
 										}
 										return new SeonRunStore.Transition(new byte[1] { 1 }, Array.Empty<SpecialDungeonEconomy>());
 									}) == null)
@@ -310,11 +327,68 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 									}
 									try
 									{
-										await adventure.AcknowledgeLegionResult(c, array2[0], array2[1], ct);
+										flow.ExitCommand = opcode;
+										if (resultExit)
+										{
+											SeonBattle seonBattle = c.QuestAdventure?.Seon;
+											if (seonBattle != null)
+											{
+												SeonBattle.Participant participant = seonBattle.Members.SingleOrDefault((SeonBattle.Participant m) => m.Connection == c && m.State == c.QuestAdventure);
+												if (participant != null)
+												{
+													await adventure.ReturnSeonAsync(participant, acknowledge: true, ct);
+												}
+												goto IL_0ba3;
+											}
+										}
+										if (!resultExit)
+										{
+											await adventure.AcknowledgeLegionResult(c, array2[0], array2[1], ct);
+										}
+										goto IL_0ba3;
+										IL_0ba3:
+										if (!resultExit)
+										{
+											flow.Delivery.ReturnAckSent = true;
+										}
+										if (resultExit && c.QuestAdventure == null)
+										{
+											returned.Add((id, c.ConnectionId, owner.Character));
+										}
 									}
 									catch (IOException ex)
 									{
 										log.Write(ProtocolLogLevel.Warn, "SEON", "Committed return ACK retained: " + ex.Message, c.ConnectionId);
+									}
+									catch (OperationCanceledException ex2) when (Cn110CommittedReturnAckR82.IsDisconnectedRecipient(ex2, c, ct))
+									{
+										log.Write(ProtocolLogLevel.Warn, "SEON", "Committed return ACK retained: " + ex2.Message, c.ConnectionId);
+									}
+									Cn115PartyDirectory.Member[] array3 = fanout;
+									foreach (Cn115PartyDirectory.Member member in array3)
+									{
+										GameConnectionState tc = member.Connection;
+										Cn110AdvancedResult tflow = tc.QuestAdventure?.AdvancedResult;
+										try
+										{
+											if (tflow != null)
+											{
+												tflow.ExitCommand = opcode;
+											}
+											await adventure.AcknowledgeLegionResult(tc, array2[0], array2[1], ct);
+											if (tflow != null)
+											{
+												tflow.Delivery.ReturnAckSent = true;
+											}
+										}
+										catch (IOException ex3)
+										{
+											log.Write(ProtocolLogLevel.Warn, "SEON", "Committed return ACK retained: " + ex3.Message, tc.ConnectionId);
+										}
+										catch (OperationCanceledException ex4) when (Cn110CommittedReturnAckR82.IsDisconnectedRecipient(ex4, tc, ct))
+										{
+											log.Write(ProtocolLogLevel.Warn, "SEON", "Committed return ACK retained: " + ex4.Message, tc.ConnectionId);
+										}
 									}
 									await AdvanceAsync(party, ct);
 									return true;
@@ -322,7 +396,11 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 								default:
 									num = opcode;
 									flag = (uint)(num - 69) <= 1u;
-									if ((flag && frame.Length == 13) || (opcode == 71 && frame.Length == 21 && ((ReadOnlySpan<byte>)Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false).AsSpan()).IndexOfAnyExcept((byte)0) < 0))
+									if (opcode == 1426 && frame.Length == 13)
+									{
+										await adventure.AcknowledgeSeonCardAsync(c, 71, ct);
+									}
+									else if ((flag && frame.Length == 13) || (opcode == 71 && frame.Length == 21 && ((ReadOnlySpan<byte>)Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false).AsSpan()).IndexOfAnyExcept((byte)0) < 0))
 									{
 										await adventure.AcknowledgeSeonCardAsync(c, opcode, ct);
 									}
@@ -332,11 +410,21 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 							flag = opcode == 37;
 							if (flag)
 							{
-								SeonRun.RunState state = run.State;
-								bool flag2 = (uint)(state - 3) <= 1u;
-								flag = flag2;
+								flag = (uint)(run.State - 3) <= 1u;
 							}
-							if ((flag || run.State == SeonRun.RunState.Fighting || (opcode == 43 && run.State == SeonRun.RunState.Succeeded)) && (run.State != SeonRun.RunState.Fighting || !(run.Deadline <= now)))
+							bool flag2 = flag || run.State == SeonRun.RunState.Fighting;
+							if (!flag2)
+							{
+								bool flag3 = opcode == 43 && !run.HasAcknowledged(owner.Character);
+								if (flag3)
+								{
+									SeonRun.RunState state = run.State;
+									bool flag4 = (uint)(state - 3) <= 1u;
+									flag3 = flag4;
+								}
+								flag2 = flag3;
+							}
+							if (flag2 && (run.State != SeonRun.RunState.Fighting || !(run.Deadline <= now)))
 							{
 								QuestAdventureState state2 = c.QuestAdventure;
 								if (state2 != null)
@@ -344,8 +432,8 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 									SeonBattle seon = state2.Seon;
 									if (seon != null && !(seon.RunId != id) && seon.Attempt == run.Attempt && adventure != null && frame.Length >= 13)
 									{
-										SeonBattle.Participant member = seon.Members.SingleOrDefault((SeonBattle.Participant p) => p.Connection == c && p.State == state2);
-										if ((object)member == null || !member.EntrySent || !member.RoomSent)
+										SeonBattle.Participant member2 = seon.Members.SingleOrDefault((SeonBattle.Participant p) => p.Connection == c && p.State == state2);
+										if ((object)member2 == null || !member2.EntrySent || !member2.RoomSent)
 										{
 											return true;
 										}
@@ -354,46 +442,46 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 											await Retreat(c, party, run, opcode, ct);
 											return true;
 										}
-										byte[] array3 = Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false);
-										if (opcode == 37 && array3.Length == 16)
+										byte[] array4 = Cn115PacketCipher.Transform(keys, opcode, frame.Span.Slice(13), encrypt: false);
+										if (opcode == 37 && array4.Length == 16)
 										{
 											Cn115QuestAdventure.RefreshSeon(seon, run);
-											await adventure.LoadSeonAsync(member, ct);
+											await adventure.LoadSeonAsync(member2, ct);
 											pendingQuests.Add((id, c.ConnectionId));
 											foreach (ushort item in state2.Dead)
 											{
-												await SendLootDeath(run, member, item, ct);
+												await SendLootDeath(run, member2, item, ct);
 											}
-											await PublishLife(run, member, force: true, ct);
+											await PublishLife(run, member2, force: true, ct);
 											await AdvanceAsync(party, ct);
 											return true;
 										}
-										if (!state2.Loaded || run.Members.Single((SeonRun.Member m) => m.Character == owner.Character).Dead || SeonBattle.Cell(state2.CurrentRoom) != run.Position)
+										if (!state2.Loaded || (run.Members.Single((SeonRun.Member m) => m.Character == owner.Character).Dead && run.State != SeonRun.RunState.Result) || SeonBattle.Cell(state2.CurrentRoom) != run.Position)
 										{
 											return true;
 										}
 										num = opcode;
-										if ((num == 2131 || num == 2133) ? true : false)
+										if (((num == 2131 || num == 2133) ? 1 : 0) != 0)
 										{
-											await SpecialRequest(c, run, frame, array3, opcode, ct);
+											await SpecialRequest(c, run, frame, array4, opcode, ct);
 											break;
 										}
 										if (opcode == 39)
 										{
-											int num2 = array3.Length;
-											if (num2 >= 88 && num2 <= 512 && array3.Length % 8 == 0)
+											int num3 = array4.Length;
+											if (num3 >= 88 && num3 <= 512 && array4.Length % 8 == 0)
 											{
-												await MonsterDied(c, run, state2, BinaryPrimitives.ReadUInt16LittleEndian(array3), ct);
+												await MonsterDied(c, run, state2, BinaryPrimitives.ReadUInt16LittleEndian(array4), ct);
 												break;
 											}
 										}
-										if (opcode == 43 && array3.Length == 24)
+										if (opcode == 43 && array4.Length == 24)
 										{
-											await PickLoot(c, run, state2, array3, ct);
+											await PickLoot(c, run, state2, array4, ct);
 										}
-										else if (opcode == 45 && array3.Length == 128)
+										else if (opcode == 45 && array4.Length == 128)
 										{
-											await Move(c, run, state2, frame, array3, ct);
+											await Move(c, run, state2, frame, array4, ct);
 										}
 										break;
 									}
@@ -403,9 +491,9 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 						}
 						}
 					}
-					catch (Exception ex2) when ((ex2 is InvalidDataException || ex2 is ArgumentException || ex2 is OverflowException) ? true : false)
+					catch (Exception ex5) when (((ex5 is InvalidDataException || ex5 is ArgumentException || ex5 is OverflowException) ? 1 : 0) != 0)
 					{
-						log.Write(ProtocolLogLevel.Warn, "SEON", $"C{opcode} rejected: {ex2.Message}", c.ConnectionId);
+						log.Write(ProtocolLogLevel.Warn, "SEON", $"C{opcode} rejected: {ex5.Message}", c.ConnectionId);
 					}
 					return true;
 				}
@@ -467,6 +555,10 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 			{
 				log.Write(ProtocolLogLevel.Warn, "SEON", "Committed death retained: " + ex.Message, p.Connection.ConnectionId);
 			}
+			catch (OperationCanceledException ex2) when (Cn110PartyDeathFanoutR66.IsDisconnectedRecipient(ex2, p.Connection, ct))
+			{
+				log.Write(ProtocolLogLevel.Warn, "SEON", "Committed death retained: " + ex2.Message, p.Connection.ConnectionId);
+			}
 		}
 		await PublishState(run, ct);
 		await PublishQuests(run, ct);
@@ -493,28 +585,28 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 		switch (num2)
 		{
 		case -1:
-			if (num3 != 0)
+			if (num3 == 0)
 			{
-				goto default;
+				num4 = 0;
+				break;
 			}
-			num4 = 0;
-			break;
+			goto default;
 		case 1:
-			if (num3 != 0)
+			if (num3 == 0)
 			{
-				goto default;
+				num4 = 1;
+				break;
 			}
-			num4 = 1;
-			break;
+			goto default;
 		case 0:
 			if (num3 != -1)
 			{
-				if (num3 != 1)
+				if (num3 == 1)
 				{
-					goto default;
+					num4 = 3;
+					break;
 				}
-				num4 = 3;
-				break;
+				goto default;
 			}
 			num4 = 2;
 			break;
@@ -621,18 +713,16 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 		if (!flag)
 		{
 			byte capacity = party.Options.Capacity;
-			bool flag2 = ((capacity < 1 || capacity > 4) ? true : false);
-			flag = flag2;
+			flag = ((capacity < 1 || capacity > 4) ? true : false);
 		}
-		bool flag3 = flag;
+		bool flag2 = flag;
 		int num;
-		if (!flag3)
+		if (!flag2)
 		{
 			num = party.Members.Length;
-			bool flag2 = ((num < 1 || num > 4) ? true : false);
-			flag3 = flag2;
+			flag2 = ((num < 1 || num > 4) ? true : false);
 		}
-		if (flag3 || !rules.Difficulties.Contains(SelectedDifficulty(party)))
+		if (flag2 || !rules.Difficulties.Contains(SelectedDifficulty(party)))
 		{
 			throw new InvalidDataException("Unregistered seon selection/difficulty");
 		}
@@ -740,13 +830,9 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 						throw new InvalidDataException("Seon retry changed");
 					}
 				}
-				else
+				else if ((uint)seonRun.State > 1u)
 				{
-					SeonRun.RunState state = seonRun.State;
-					if ((uint)state > 1u)
-					{
-						throw new InvalidDataException("Seon already ended");
-					}
+					throw new InvalidDataException("Seon already ended");
 				}
 			}
 			else
@@ -767,7 +853,7 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 			await AdvanceAsync(party, ct);
 			StartTimer();
 		}
-		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? true : false)
+		catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? 1 : 0) != 0)
 		{
 			log.Write(ProtocolLogLevel.Warn, "SEON", $"C{StartCommand} rejected: {ex.Message}", c.ConnectionId);
 			await Send(c, 1, StartCommand, StartFailure(), ct);
@@ -777,8 +863,7 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 	private static async Task Send(GameConnectionState c, byte category, ushort opcode, byte[] body, CancellationToken ct)
 	{
 		int num = opcode % 14;
-		bool flag = (((uint)(num - 2) <= 2u || num == 9 || num == 12) ? true : false);
-		int num2 = (flag ? 16 : 8);
+		int num2 = (((((uint)(num - 2) <= 2u || num == 9 || num == 12) ? 1 : 0) != 0) ? 16 : 8);
 		byte[] array = new byte[(body.Length + num2 - 1) / num2 * num2];
 		body.CopyTo(array, 0);
 		await c.Sink.SendAsync(GamePacketCn115.Seal(category, opcode, Cn115PacketCipher.Transform(c.Cn115KeyMaterial, opcode, array, encrypt: true)), $"CN115 seon {category}/{opcode}", ct);
@@ -833,7 +918,7 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 		if (runId != null)
 		{
 			SeonRun seonRun = OwnedRun(c, runId);
-			if (seonRun.State == SeonRun.RunState.Result && !resultViews.Contains((runId, c.ConnectionId)))
+			if (seonRun.State == SeonRun.RunState.Result && !resultViews.Contains((runId, c.ConnectionId)) && !seonRun.HasAcknowledged(character))
 			{
 				return;
 			}
@@ -926,6 +1011,10 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 			{
 				log.Write(ProtocolLogLevel.Warn, "SEON", "Departure retained: " + ex.Message, c.ConnectionId);
 			}
+			catch (OperationCanceledException ex2) when (Cn110PartyDepartureRecoveryR77.IsDisconnectedRecipient(ex2, c, ct))
+			{
+				log.Write(ProtocolLogLevel.Warn, "SEON", "Departure retained: " + ex2.Message, c.ConnectionId);
+			}
 		}
 	}
 
@@ -1002,6 +1091,10 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 				catch (IOException ex)
 				{
 					log.Write(ProtocolLogLevel.Warn, "SEON", "Committed life retained: " + ex.Message, recipient.Connection.ConnectionId);
+				}
+				catch (OperationCanceledException ex2) when (Cn110PartyLifeProjectionR70.IsDisconnectedRecipient(ex2, recipient.Connection, ct))
+				{
+					log.Write(ProtocolLogLevel.Warn, "SEON", "Committed life retained: " + ex2.Message, recipient.Connection.ConnectionId);
 				}
 			}
 		}
@@ -1100,9 +1193,9 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 			}
 		}
 		Cn115PartyDirectory.Snapshot snapshot = party;
-		party = parties.PruneRun(id, run.Leader, (from member2 in run.Members
-			where !member2.Expired
-			select member2.Character).ToHashSet());
+		party = parties.PruneRun(id, run.Leader, (from member3 in run.Members
+			where !member3.Expired
+			select member3.Character).ToHashSet());
 		if (snapshot.Leader != party.Leader || snapshot.Members.Length != party.Members.Length)
 		{
 			dirtyRosters.Add(id);
@@ -1114,10 +1207,10 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 		}
 		if (run.StartedAt.HasValue)
 		{
-			foreach (Cn115PartyDirectory.Member m in party.Members.Where((Cn115PartyDirectory.Member member2) =>
+			foreach (Cn115PartyDirectory.Member m in party.Members.Where((Cn115PartyDirectory.Member member3) =>
 			{
-				GameConnectionState connection = member2.Connection;
-				return connection != null && run.Owns(member2.Account, member2.Character, connection.ConnectionId);
+				GameConnectionState connection2 = member3.Connection;
+				return connection2 != null && run.Owns(member3.Account, member3.Character, connection2.ConnectionId);
 			}))
 			{
 				(string id, long ConnectionId) key = (id: id, ConnectionId: m.Connection.ConnectionId);
@@ -1132,6 +1225,10 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 					{
 						log.Write(ProtocolLogLevel.Warn, "SEON", "Committed admission snapshot retained: " + ex2.Message, m.Connection.ConnectionId);
 					}
+					catch (OperationCanceledException ex3) when (Cn110PartyDepartureRecoveryR77.IsDisconnectedRecipient(ex3, m.Connection, ct))
+					{
+						log.Write(ProtocolLogLevel.Warn, "SEON", "Committed admission snapshot retained: " + ex3.Message, m.Connection.ConnectionId);
+					}
 				}
 			}
 		}
@@ -1140,12 +1237,12 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 			battle.Roster.RemoveAll((SeonBattle.Participant participant) => !run.Owns(participant.Account, participant.Character, participant.Connection.ConnectionId));
 		}
 		SeonRun.RunState state = run.State;
-		if ((state == SeonRun.RunState.Fighting || (uint)(state - 3) <= 1u) ? true : false)
+		if (((state == SeonRun.RunState.Fighting || (uint)(state - 3) <= 1u) ? 1 : 0) != 0)
 		{
-			Cn115PartyDirectory.Member[] array = party.Members.Where((Cn115PartyDirectory.Member member2) =>
+			Cn115PartyDirectory.Member[] array = party.Members.Where((Cn115PartyDirectory.Member member3) =>
 			{
-				GameConnectionState connection = member2.Connection;
-				return connection != null && run.Owns(member2.Account, member2.Character, connection.ConnectionId) && !run.HasAcknowledged(member2.Character);
+				GameConnectionState connection2 = member3.Connection;
+				return connection2 != null && run.Owns(member3.Account, member3.Character, connection2.ConnectionId) && !run.HasAcknowledged(member3.Character);
 			}).ToArray();
 			if (array.Length != 0)
 			{
@@ -1156,7 +1253,7 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 						Members = array
 					}, run.Profile.Profile, run, this);
 					battles[id] = battle;
-					returned.RemoveWhere(((string Run, long Character) k) => k.Run == id);
+					returned.RemoveWhere(((string Run, long Connection, long Character) k) => k.Run == id);
 				}
 				Cn115PartyDirectory.Member[] array2 = array;
 				foreach (Cn115PartyDirectory.Member member in array2)
@@ -1181,9 +1278,13 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 							await PublishLife(run, p, force: false, ct);
 						}
 					}
-					catch (IOException ex3)
+					catch (IOException ex4)
 					{
-						log.Write(ProtocolLogLevel.Warn, "SEON", "Committed entry retained: " + ex3.Message, p.Connection.ConnectionId);
+						log.Write(ProtocolLogLevel.Warn, "SEON", "Committed entry retained: " + ex4.Message, p.Connection.ConnectionId);
+					}
+					catch (OperationCanceledException ex5) when (Cn110PartyEntryProjectionR71.IsDisconnectedRecipient(ex5, p.Connection, ct))
+					{
+						log.Write(ProtocolLogLevel.Warn, "SEON", "Committed entry retained: " + ex5.Message, p.Connection.ConnectionId);
 					}
 				}
 			}
@@ -1197,15 +1298,15 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 		await PublishQuests(run, ct);
 		if (run.State == SeonRun.RunState.Result)
 		{
-			foreach (Cn115PartyDirectory.Member m in party.Members.Where((Cn115PartyDirectory.Member member2) =>
+			foreach (Cn115PartyDirectory.Member m2 in party.Members.Where((Cn115PartyDirectory.Member member3) =>
 			{
-				GameConnectionState connection = member2.Connection;
-				return connection != null && run.Owns(member2.Account, member2.Character, connection.ConnectionId);
+				GameConnectionState connection2 = member3.Connection;
+				return connection2 != null && run.Owns(member3.Account, member3.Character, connection2.ConnectionId);
 			}))
 			{
-				GameConnectionState c = m.Connection;
+				GameConnectionState c = m2.Connection;
 				(string id, long ConnectionId) key = (id: id, ConnectionId: c.ConnectionId);
-				if (run.HasAcknowledged(m.Character) || resultViews.Contains(key))
+				if (run.HasAcknowledged(m2.Character) || resultViews.Contains(key))
 				{
 					continue;
 				}
@@ -1221,7 +1322,7 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 				}
 				try
 				{
-					foreach (SeonRun.Member item in run.Members.Where((SeonRun.Member member2) => !member2.Expired && member2.Dead))
+					foreach (SeonRun.Member item in run.Members.Where((SeonRun.Member member3) => !member3.Expired && member3.Dead))
 					{
 						await Send(c, 0, 32, CharacterLifeCn115.State(checked((ushort)item.Character), alive: true, item.X, item.Y), ct);
 					}
@@ -1233,15 +1334,58 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 							Dead = false
 						};
 					}
-					await inventory.SendBagsAsync(c, characters.Find(m.Account, m.Character), ct);
+					QuestAdventureState questAdventureState = state2;
+					Cn110AdvancedResult cn110AdvancedResult = questAdventureState.AdvancedResult ?? (questAdventureState.AdvancedResult = new Cn110AdvancedResult());
 					QuestAdventureProfile profile = run.Profile.Profile;
-					await adventure.PresentSeonCardsAsync(c, profile, Awards.View(run, Convert.FromHexString(profile.RewardsHex)), ct);
-					state2.Settled = true;
-					resultViews.Add(key);
+					if (await adventure.PresentPartyMovieResult(c, state2, m2.Account, m2.Character, cn110AdvancedResult.Delivery, Clock, 0, movieFinished: true, () => inventory.SendBagsAsync(c, characters.Find(m2.Account, m2.Character), ct), () => Awards.View(run, Convert.FromHexString(profile.RewardsHex)), ct))
+					{
+						state2.Settled = true;
+						await adventure.NotifyCn110ContentCompletionAsync(c, m2.Account, m2.Character, state2, "seon", ct);
+						resultViews.Add(key);
+					}
 				}
-				catch (IOException ex4)
+				catch (IOException ex6)
 				{
-					log.Write(ProtocolLogLevel.Warn, "SEON", "Committed cards retained: " + ex4.Message, c.ConnectionId);
+					log.Write(ProtocolLogLevel.Warn, "SEON", "Committed cards retained: " + ex6.Message, c.ConnectionId);
+				}
+				catch (OperationCanceledException ex7) when (Cn110PartyResultIsolationR63.IsDisconnectedRecipient(ex7, c, ct))
+				{
+					log.Write(ProtocolLogLevel.Warn, "SEON", "Committed cards retained: " + ex7.Message, c.ConnectionId);
+				}
+			}
+		}
+		SeonRun.RunState state3 = run.State;
+		if ((uint)(state3 - 4) <= 1u)
+		{
+			Cn115PartyDirectory.Member[] members = party.Members;
+			foreach (Cn115PartyDirectory.Member member2 in members)
+			{
+				GameConnectionState connection = member2.Connection;
+				if (connection == null || connection.QuestAdventure != null || !run.HasAcknowledged(member2.Character) || !run.Owns(member2.Account, member2.Character, connection.ConnectionId))
+				{
+					continue;
+				}
+				(string id, long ConnectionId, long Character) departure = (id: id, ConnectionId: connection.ConnectionId, Character: member2.Character);
+				if (returned.Contains(departure))
+				{
+					continue;
+				}
+				try
+				{
+					if (await adventure.RestoreMovieWaitingRoom(member2, rules.Recruiting.Town, rules.Waiting, ct))
+					{
+						returned.Add(departure);
+					}
+				}
+				catch (IOException ex8)
+				{
+					stateDelivered = false;
+					log.Write(ProtocolLogLevel.Warn, "SEON", "Waiting room return retained: " + ex8.Message, connection.ConnectionId);
+				}
+				catch (OperationCanceledException ex9) when (Cn110PartyResultIsolationR63.IsDisconnectedRecipient(ex9, connection, ct))
+				{
+					stateDelivered = false;
+					log.Write(ProtocolLogLevel.Warn, "SEON", "Waiting room return retained: " + ex9.Message, connection.ConnectionId);
 				}
 			}
 		}
@@ -1249,22 +1393,26 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 		{
 			foreach (SeonBattle.Participant p in battle.Members.Where((SeonBattle.Participant participant) => run.HasAcknowledged(participant.Character) && run.Owns(participant.Account, participant.Character, participant.Connection.ConnectionId)))
 			{
-				if (!returned.Contains((id, p.Character)))
+				if (p.Connection.QuestAdventure == p.State && !returned.Contains((id, p.Connection.ConnectionId, p.Character)))
 				{
 					try
 					{
 						await adventure.ReturnSeonAsync(p, acknowledge: false, ct);
-						returned.Add((id, p.Character));
+						returned.Add((id, p.Connection.ConnectionId, p.Character));
 					}
-					catch (IOException ex5)
+					catch (IOException ex10)
 					{
-						log.Write(ProtocolLogLevel.Warn, "SEON", "Acknowledged return retained: " + ex5.Message, p.Connection.ConnectionId);
+						log.Write(ProtocolLogLevel.Warn, "SEON", "Acknowledged return retained: " + ex10.Message, p.Connection.ConnectionId);
+					}
+					catch (OperationCanceledException ex11) when (Cn110PartyResultIsolationR63.IsDisconnectedRecipient(ex11, p.Connection, ct))
+					{
+						log.Write(ProtocolLogLevel.Warn, "SEON", "Acknowledged return retained: " + ex11.Message, p.Connection.ConnectionId);
 					}
 				}
 			}
 		}
 		state = run.State;
-		if ((state != SeonRun.RunState.Suspended && (uint)(state - 5) > 1u) || 1 == 0)
+		if (state != SeonRun.RunState.Suspended && (uint)(state - 5) > 1u)
 		{
 			return;
 		}
@@ -1273,22 +1421,27 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 		{
 			foreach (SeonBattle.Participant p in battle.Members.Where((SeonBattle.Participant participant) => run.Owns(participant.Account, participant.Character, participant.Connection.ConnectionId)))
 			{
-				if (!returned.Contains((id, p.Character)))
+				if (p.Connection.QuestAdventure == p.State && !returned.Contains((id, p.Connection.ConnectionId, p.Character)))
 				{
 					try
 					{
 						await adventure.ReturnSeonAsync(p, acknowledge: false, ct);
-						returned.Add((id, p.Character));
+						returned.Add((id, p.Connection.ConnectionId, p.Character));
 					}
-					catch (IOException ex6)
+					catch (IOException ex12)
 					{
 						pending = true;
-						log.Write(ProtocolLogLevel.Warn, "SEON", "Committed return retained: " + ex6.Message, p.Connection.ConnectionId);
+						log.Write(ProtocolLogLevel.Warn, "SEON", "Committed return retained: " + ex12.Message, p.Connection.ConnectionId);
+					}
+					catch (OperationCanceledException ex13) when (Cn110PartyResultIsolationR63.IsDisconnectedRecipient(ex13, p.Connection, ct))
+					{
+						pending = true;
+						log.Write(ProtocolLogLevel.Warn, "SEON", "Committed return retained: " + ex13.Message, p.Connection.ConnectionId);
 					}
 				}
 			}
 		}
-		if (!run.Closed || pending)
+		if (!run.Closed | pending)
 		{
 			return;
 		}
@@ -1303,7 +1456,7 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 			lifeViews.Remove(k);
 		});
 		resultViews.RemoveWhere(((string Run, long Connection) k) => k.Run == id);
-		returned.RemoveWhere(((string Run, long Character) k) => k.Run == id);
+		returned.RemoveWhere(((string Run, long Connection, long Character) k) => k.Run == id);
 		admissionViews.RemoveWhere(((string Run, long Connection) k) => k.Run == id);
 		pendingLoot.Keys.Where(((string Run, PvfSeonDungeon.Cell Cell, int Slot) k) => k.Run == id).ToList().ForEach(((string Run, PvfSeonDungeon.Cell Cell, int Slot) k) =>
 		{
@@ -1321,7 +1474,7 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 		{
 			return;
 		}
-		GameConnectionState gameConnectionState = party.Members.FirstOrDefault((Cn115PartyDirectory.Member member2) => member2.Connection != null)?.Connection;
+		GameConnectionState gameConnectionState = party.Members.FirstOrDefault((Cn115PartyDirectory.Member member3) => member3.Connection != null)?.Connection;
 		if (gameConnectionState != null)
 		{
 			Cn115PartyDirectory.Snapshot snapshot2 = parties.Find(gameConnectionState);
@@ -1343,15 +1496,15 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 		bool delivered = true;
 		byte[] body = Cn115SeonState.Build(run, catalog, Clock.GetUtcNow());
 		Cn115PartyDirectory.Member[] members = snapshot.Members;
-		foreach (Cn115PartyDirectory.Member member in members)
+		Cn115PartyDirectory.Member[] array = members;
+		foreach (Cn115PartyDirectory.Member member in array)
 		{
 			GameConnectionState c = member.Connection;
 			if (c == null || !run.Owns(member.Account, member.Character, c.ConnectionId) || run.HasAcknowledged(member.Character))
 			{
 				continue;
 			}
-			SeonRun.RunState state = run.State;
-			if ((uint)(state - 3) <= 1u)
+			if ((uint)(run.State - 3) <= 1u)
 			{
 				QuestAdventureState questAdventure = c.QuestAdventure;
 				if (questAdventure == null)
@@ -1377,12 +1530,22 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 					delivered = false;
 					log.Write(ProtocolLogLevel.Warn, "SEON", "State retained: " + ex.Message, c.ConnectionId);
 				}
+				catch (OperationCanceledException ex2) when (Cn110PartySettlementProjectionR74.IsDisconnectedRecipient(ex2, c, ct))
+				{
+					delivered = false;
+					log.Write(ProtocolLogLevel.Warn, "SEON", "State retained: " + ex2.Message, c.ConnectionId);
+				}
 			}
 		}
 		return delivered;
 	}
 
-	public async Task ReconcileAsync(GameConnectionState connection, CancellationToken ct)
+	public Task ReconcileAsync(GameConnectionState connection, CancellationToken ct)
+	{
+		return ReconcileAsync(connection, ct, null);
+	}
+
+	public async Task ReconcileAsync(GameConnectionState connection, CancellationToken ct, ActiveSpecialDungeonLookup? activeRuns)
 	{
 		await RetryDepartures(ct);
 		DateTimeOffset now = Clock.GetUtcNow();
@@ -1443,39 +1606,39 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 			return;
 		}
 		SpecialDungeonOwner actor2 = new SpecialDungeonOwner(account, character);
-		SavedSpecialDungeon savedSpecialDungeon = counters.Find(account, character);
-		if (savedSpecialDungeon?.Content != runs.Content)
+		ActiveSpecialDungeon activeSpecialDungeon = counters.FindActive(account, character, activeRuns);
+		if (activeSpecialDungeon?.Content != runs.Content)
 		{
 			return;
 		}
-		SeonRun seonRun2 = runs.Find(actor2, savedSpecialDungeon.RunId, now);
+		SeonRun seonRun2 = runs.Find(actor2, activeSpecialDungeon.RunId, now);
 		if (seonRun2.Closed)
 		{
 			return;
 		}
 		SeonRun.RecruitmentState recruitment = seonRun2.Recruitment;
-		if ((object)recruitment == null || recruitment.Server != connection.Cn115ServerNo || recruitment.Channel != connection.Cn115ChannelNo || connection.QuestTownId != rules.Recruiting.Town)
+		if ((object)recruitment == null || recruitment.Server != connection.Cn115ServerNo || recruitment.Channel != connection.Cn115ChannelNo || (connection.QuestTownId != rules.Recruiting.Town && connection.QuestTownId != rules.Waiting.Town))
 		{
 			return;
 		}
 		Cn115PartyDirectory.Snapshot snapshot = parties.Find(connection);
-		if (seonRun2.Owns(account, character, connection.ConnectionId) && snapshot?.RunId == savedSpecialDungeon.RunId)
+		if (seonRun2.Owns(account, character, connection.ConnectionId) && snapshot?.RunId == activeSpecialDungeon.RunId)
 		{
 			await AdvanceAsync(snapshot, ct);
 			return;
 		}
-		if ((object)snapshot != null && snapshot.RunId != savedSpecialDungeon.RunId)
+		if ((object)snapshot != null && snapshot.RunId != activeSpecialDungeon.RunId)
 		{
 			throw new InvalidDataException("Seon recovery conflicts with recruitment");
 		}
 		SeonRun.Member member = seonRun2.Members.Single((SeonRun.Member member2) => member2.Account == account && member2.Character == character);
 		if (!member.Expired && member.DisconnectedAt.HasValue)
 		{
-			Cn115PartyDirectory.Snapshot restored = parties.RestoreRun(connection, savedSpecialDungeon.RunId, recruitment.Server, recruitment.Channel, seonRun2.Leader, recruitment.Options, (from member2 in seonRun2.Members
+			Cn115PartyDirectory.Snapshot restored = parties.RestoreRun(connection, activeSpecialDungeon.RunId, recruitment.Server, recruitment.Channel, seonRun2.Leader, recruitment.Options, (from member2 in seonRun2.Members
 				where !member2.Expired
 				select new Cn115PartyDirectory.SavedMember(member2.Account, member2.Character, member2.Seat)).ToArray());
 			string text2 = $"reconnect:{process}:{character}:{connection.ConnectionId}:{member.DisconnectedAt.Value.UtcTicks}";
-			if ((object)runs.Execute(actor2, savedSpecialDungeon.RunId, text2, Encoding.UTF8.GetBytes(text2), now, (SeonRun next) =>
+			if ((object)runs.Execute(actor2, activeSpecialDungeon.RunId, text2, Encoding.UTF8.GetBytes(text2), now, (SeonRun next) =>
 			{
 				if (!next.Reconnect(account, character, connection.ConnectionId, now))
 				{
@@ -1568,7 +1731,7 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 		groundRewards = new Cn115SpecialGroundRewards(drops, rewards, isRecipe, recipe);
 	}
 
-	private byte[][] RollGroundCores(QuestAdventureProfile profile, byte[] record)
+	private byte[][] RollGroundCores(QuestAdventureProfile profile, byte[] record, CharacterRecord recipient)
 	{
 		if (RollGround != null)
 		{
@@ -1579,7 +1742,7 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 			throw new InvalidDataException("Seon dedicated ground rewards are not attached");
 		}
 		byte[][] array = adventure.RollTotalWarGround(profile, record, goldOnly: true);
-		byte[][] array2 = groundRewards.Roll(BinaryPrimitives.ReadUInt32LittleEndian(record.AsSpan(8)), record[13], profile.Difficulty, GroundRandom);
+		byte[][] array2 = groundRewards.Roll(BinaryPrimitives.ReadUInt32LittleEndian(record.AsSpan(8)), record[13], profile.Difficulty, GroundRandom, recipient);
 		int num = 0;
 		byte[][] array3 = new byte[array.Length + array2.Length][];
 		ReadOnlySpan<byte[]> readOnlySpan = new ReadOnlySpan<byte[]>(array);
@@ -1606,7 +1769,8 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 		uint num = Math.Max(1u, Math.Max(checked(run.GroundDrops.Select((SeonRun.GroundDrop d) => d.Key).DefaultIfEmpty(0u).Max() + 1), battle.Members.Max((SeonBattle.Participant m) => m.Connection.NextOrdinaryDrop)));
 		foreach (SeonBattle.Participant item in battle.Members.Where((SeonBattle.Participant p) => p.State.Loaded && p.Connection.QuestAdventure == p.State && run.Owns(p.Account, p.Character, p.Connection.ConnectionId)))
 		{
-			byte[][] array = RollGroundCores(battle.Profile, record);
+			CharacterRecord recipient = characters.Find(item.Account, item.Character) ?? throw new InvalidDataException("Missing advanced dungeon drop recipient");
+			byte[][] array = RollGroundCores(battle.Profile, record, recipient);
 			foreach (byte[] core in array)
 			{
 				if (num == uint.MaxValue)
@@ -1635,7 +1799,8 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 		DungeonDropCn115.Drop[] drops = (from d in run.GroundDrops
 			where d.Character == p.Character && d.Cell == cell && d.MonsterSlot == slot && !d.PickedSlot.HasValue
 			select checked(new DungeonDropCn115.Drop(d.Key, d.Core, 0u, (ushort)p.Character, (ushort)p.Character))).ToArray();
-		return adventure.SendTotalWarLootDeath(p.Connection, actor, drops, records[slot][13] == 3, ct);
+		QuestAdventureState state = p.State;
+		return (state.AdvancedResult ?? (state.AdvancedResult = new Cn110AdvancedResult())).ShowDeath(adventure, p.Connection, actor, drops, records[slot][13] == 3, ct);
 	}
 
 	private async Task PickLoot(GameConnectionState c, SeonRun run, QuestAdventureState state, byte[] body, CancellationToken ct)
@@ -1666,7 +1831,8 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 			return;
 		}
 		await adventure.SendTotalWarPickup(c, specialDungeonCommitResult.Response, ct);
-		await inventory.SendBagsAsync(c, player, ct);
+		await inventory.AfterGroundPickupAsync(c, player, groundPickup, ct);
+		await inventory.RefreshPickup(c, player, specialDungeonCommitResult.Replayed ? null : groundPickup, ct);
 		pendingQuests.Add((run.Id.ToString("N"), c.ConnectionId));
 		await PublishQuests(run, ct);
 	}
@@ -1710,6 +1876,10 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 								{
 									log.Write(ProtocolLogLevel.Warn, "SEON", "Committed buff reply retained: " + ex.Message, c.ConnectionId);
 								}
+								catch (OperationCanceledException ex2) when (Cn110PendingActionRecoveryR80.IsDisconnectedRecipient(ex2, c, ct))
+								{
+									log.Write(ProtocolLogLevel.Warn, "SEON", "Committed buff reply retained: " + ex2.Message, c.ConnectionId);
+								}
 							}
 							continue;
 						}
@@ -1745,7 +1915,7 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 			if ((object)report != null)
 			{
 				(uint, uint)[] deaths = report.Deaths;
-				if (deaths != null && deaths.Length > 0)
+				if (deaths != null && deaths.Length != 0)
 				{
 					if ((object)runs.Execute(owner, id, text, plain, Clock.GetUtcNow(), (SeonRun next) =>
 					{
@@ -1759,7 +1929,7 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 						return;
 					}
 					await Send(c, 1, opcode, new byte[1] { 1 }, ct);
-					goto IL_058f;
+					goto IL_0568;
 				}
 			}
 		}
@@ -1786,8 +1956,8 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 			pendingBuffs[(id, text)] = new PendingBuff(c, run.Attempt, run.Solidaris.Buffs.Single((SolidarisRoute.Buff b) => b.Type == type).AvailableAt.Value, response);
 		}
 		await RetryBuffs(run, ct);
-		goto IL_058f;
-		IL_058f:
+		goto IL_0568;
+		IL_0568:
 		await PublishState(OwnedRun(c, id), ct);
 	}
 
@@ -1828,7 +1998,7 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 					}
 					await Send(c, 1, 1736, new byte[1] { 1 }, ct);
 				}
-				catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? true : false)
+				catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? 1 : 0) != 0)
 				{
 					log.Write(ProtocolLogLevel.Warn, "SEON", "C1736 rejected: " + ex.Message, c.ConnectionId);
 				}
@@ -1868,13 +2038,13 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 		{
 			return;
 		}
-		if (opcode != 72)
+		if (opcode == 72)
 		{
-			await Send(c, 1, 42, new byte[1] { 1 }, ct);
+			await adventure.AcknowledgeLegionResult(c, 1, 2, ct);
 		}
 		else
 		{
-			await adventure.AcknowledgeLegionResult(c, 1, 2, ct);
+			await Send(c, 1, 42, new byte[1] { 1 }, ct);
 		}
 		await AdvanceAsync(party, ct);
 	}
@@ -1897,7 +2067,8 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 			return connection != null && connection.ConnectionId == k.Connection && run.Owns(m.Account, m.Character, connection.ConnectionId);
 		}));
 		Cn115PartyDirectory.Member[] members = party.Members;
-		foreach (Cn115PartyDirectory.Member member in members)
+		Cn115PartyDirectory.Member[] array = members;
+		foreach (Cn115PartyDirectory.Member member in array)
 		{
 			GameConnectionState c = member.Connection;
 			if (c != null && pendingQuests.Contains((id, c.ConnectionId)) && run.Owns(member.Account, member.Character, c.ConnectionId))
@@ -1910,6 +2081,10 @@ public sealed class Cn115SeonPreparation(Cn115PartyDirectory parties, SeonRunSto
 				catch (IOException ex)
 				{
 					log.Write(ProtocolLogLevel.Warn, "SEON", "Quest projection retained: " + ex.Message, c.ConnectionId);
+				}
+				catch (OperationCanceledException ex2) when (Cn110PartyQuestProjectionR68.IsDisconnectedRecipient(ex2, c, ct))
+				{
+					log.Write(ProtocolLogLevel.Warn, "SEON", "Quest projection retained: " + ex2.Message, c.ConnectionId);
 				}
 			}
 		}

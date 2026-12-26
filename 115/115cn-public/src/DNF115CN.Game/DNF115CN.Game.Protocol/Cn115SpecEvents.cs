@@ -15,7 +15,7 @@ using DNF115CN.Protocol.Game;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class Cn115SpecEvents
+public sealed partial class Cn115SpecEvents
 {
 	private sealed record Progress(string Period, int Count, int Claimed);
 
@@ -45,6 +45,8 @@ public sealed class Cn115SpecEvents
 		public int Block { get; set; } = -1;
 
 		public int SubUnlocks { get; set; }
+
+		public bool Entered { get; set; }
 	}
 
 	private const int MailLifetimeSeconds = 2592000;
@@ -65,7 +67,11 @@ public sealed class Cn115SpecEvents
 
 	private readonly TimeSpan reset;
 
-	public TimeProvider Clock { get; init; } = TimeProvider.System;
+	public TimeProvider Clock { get; set; } = TimeProvider.System;
+
+	public bool LocalPermanentItems { get; set; }
+
+	public Func<long, long, IReadOnlyList<uint>>? CompletedQuests { get; set; }
 
 	private long Now => Clock.GetUtcNow().ToUnixTimeSeconds();
 
@@ -113,7 +119,10 @@ public sealed class Cn115SpecEvents
 			where s.Window != PvfSpecWindow.Light
 			select s)
 		{
+            Cn110ActivityProjectionBatchR880 characterSpecProjectionR880 =
+                store.CaptureProjectionBatchR880(character.AccountId, character.Id, item.Event, item.Edition);
 			await SendListsAsync(connection, character, item, Load(character.AccountId, item).State, account: false, ct);
+            store.AdvanceProjectionBatchR880(characterSpecProjectionR880, 2, true, Now);
 		}
 	}
 
@@ -127,7 +136,11 @@ public sealed class Cn115SpecEvents
 				beforeLight = null;
 			}
 			Update(character, script, (State state, long now) => Login(script, state, character, now));
+            Cn110ActivityProjectionBatchR880 accountSpecProjectionR880 =
+                store.CaptureProjectionBatchR880(character.AccountId, character.Id, script.Event, script.Edition);
 			await SendListsAsync(connection, character, script, Load(character.AccountId, script).State, account: true, ct);
+            bool terminalR800 = script.Window == PvfSpecWindow.Light;
+            store.AdvanceProjectionBatchR880(accountSpecProjectionR880, 1, terminalR800, Now);
 		}
 		if (beforeLight != null)
 		{
@@ -140,7 +153,11 @@ public sealed class Cn115SpecEvents
 		PvfWanderingBandTown pvfWanderingBandTown = ActiveTown();
 		if ((object)pvfWanderingBandTown != null)
 		{
+            Cn110ActivityProjectionBatchR880 townProjectionR880 =
+                store.CaptureProjectionBatchR880(character.AccountId, character.Id,
+                    pvfWanderingBandTown.Event, pvfWanderingBandTown.Edition);
 			await SendBoardAsync(connection, character.AccountId, pvfWanderingBandTown, ct);
+            store.AdvanceProjectionBatchR880(townProjectionR880, 1, true, Now);
 		}
 	}
 
@@ -190,6 +207,17 @@ public sealed class Cn115SpecEvents
 				return await BoardAsync(connection, character, pvfWanderingBandTown, command, ct);
 			}
 		}
+		if (opcode == 681)
+		{
+			PvfSpecEventScript lightScript = Active().FirstOrDefault((PvfSpecEventScript s) => s.Event == command.Event && s.Window == PvfSpecWindow.Light);
+			if ((object)lightScript != null)
+			{
+				await SendListsAsync(connection, character, lightScript, Load(character.AccountId, lightScript).State, account: true, ct);
+				uint[] replyWords = command.Words.Length == 0 ? Array.Empty<uint>() : command.Words.ToArray();
+				await Send(connection, 1, 681, ActivityEventCn115.Success(681, (uint)lightScript.Event, replyWords), $"CN115 activity{lightScript.Event} C681 sync", ct);
+				return true;
+			}
+		}
 		if (opcode == 680)
 		{
 			PvfSpecEventScript script = Active().FirstOrDefault((PvfSpecEventScript s) => s.Event == command.Event);
@@ -223,23 +251,34 @@ public sealed class Cn115SpecEvents
 						ActivityRewardMail activityRewardMail = ((spec.Items.Length == 0) ? null : Mail(character.AccountId, script.Event, script.Edition, text, (spec.MailTitle.Length != 0) ? spec.MailTitle : script.MailTitle, spec.Items));
 						status = ((spec.Items.Length != 0 && (object)activityRewardMail == null) ? ActivityClaimStatus.Conflict : store.Claim(character.AccountId, character.Id, script.Event, script.Edition, item?.Revision ?? 0, JsonSerializer.Serialize(item2, Json), text, Fingerprint(script, text, spec), activityRewardMail, now));
 					}
+					else if (Cn110SpecClaimReplayR64.CanReplay(progress.Count, progress.Claimed, spec.Goal, spec.Loops))
+					{
+						text = Cn110SpecClaimReplayR64.Key(spec.Character, character.Id, spec.Id, progress.Period, progress.Claimed);
+						string fingerprint = Fingerprint(script, text, spec);
+						status = store.IsClaimOwnerR118(character.AccountId, character.Id, script.Event, script.Edition, text, fingerprint)
+							? ActivityClaimStatus.Replayed
+							: ActivityClaimStatus.Conflict;
+					}
 				}
 				log.Write(ProtocolLogLevel.Info, "ACTIVITY", $"event{script.Event} claim spec={specId} {text} result={status}", connection.ConnectionId);
 				State after = Load(character.AccountId, script).State;
 				bool flag = (uint)status <= 1u;
 				bool success = flag;
-				if (script.Window == PvfSpecWindow.Light)
+				int projectionStageR440 = success ? store.ProjectionStageR440(character.AccountId, character.Id, script.Event, script.Edition, text) : -1;
+				if (projectionStageR440 < 1)
 				{
 					await SendListsAsync(connection, character, script, after, account: true, ct);
+					if (success) store.AdvanceProjectionR119(character.AccountId, character.Id, script.Event, script.Edition, text, 1, Now);
 				}
-				else
+				if (script.Window != PvfSpecWindow.Light && projectionStageR440 < 2)
 				{
-					await SendListsAsync(connection, character, script, after, account: true, ct);
 					await SendListsAsync(connection, character, script, after, account: false, ct);
-					if (success && script.Window == PvfSpecWindow.Dpl)
-					{
-						await Send(connection, 0, 2105, SpecEventCn115.DplRewardNotice(), "CN115 activity510 reward notice", ct);
-					}
+					if (success) store.AdvanceProjectionR119(character.AccountId, character.Id, script.Event, script.Edition, text, 2, Now);
+				}
+				if (success && script.Window == PvfSpecWindow.Dpl && projectionStageR440 < 3)
+				{
+					await Send(connection, 0, 2105, SpecEventCn115.DplRewardNotice(), "CN115 activity510 reward notice", ct);
+					store.AdvanceProjectionR119(character.AccountId, character.Id, script.Event, script.Edition, text, 3, Now);
 				}
 				byte[] array;
 				if (!success)
@@ -249,26 +288,37 @@ public sealed class Cn115SpecEvents
 				else
 				{
 					uint eventId = command.Event;
-					array = ActivityEventCn115.Success(680, eventId, (script.Window != PvfSpecWindow.NewSpec) ? new uint[1] { (uint)specId } : new uint[3]
+					uint[] words;
+					if (script.Window != PvfSpecWindow.NewSpec)
 					{
-						(uint)specId,
-						0u,
-						(uint)specId
-					});
+						words = new uint[1] { (uint)specId };
+					}
+					else
+					{
+						uint[] buffer = new uint[3];
+						buffer[0] = (uint)specId;
+						buffer[1] = 0u;
+						buffer[2] = (uint)specId;
+						words = buffer;
+					}
+					array = ActivityEventCn115.Success(680, eventId, words);
 				}
 				byte[] body = array;
-				await Send(connection, 1, 680, body, $"CN115 activity{script.Event} reply {status}", ct);
-				if (status == ActivityClaimStatus.Applied)
+				if (!success || projectionStageR440 < 4)
 				{
-					if ((object)spec != null && spec.RewardPoints != 0)
-					{
-						PvfWanderingBandTown pvfWanderingBandTown2 = ActiveTown();
-						if ((object)pvfWanderingBandTown2 != null)
-						{
-							await SendBoardAsync(connection, character.AccountId, pvfWanderingBandTown2, ct);
-						}
-					}
+					await Send(connection, 1, 680, body, $"CN115 activity{script.Event} reply {status}", ct);
+					if (success) store.AdvanceProjectionR119(character.AccountId, character.Id, script.Event, script.Edition, text, 4, Now);
 				}
+                PvfWanderingBandTown pvfWanderingBandTownR820 = success && (object)spec != null && spec.RewardPoints != 0
+                    ? ActiveTown()
+                    : null;
+                bool boardProjectionR820 = (object)pvfWanderingBandTownR820 != null;
+                if (boardProjectionR820 && projectionStageR440 < 5)
+                {
+                    await SendBoardAsync(connection, character.AccountId, pvfWanderingBandTownR820, ct);
+                    store.AdvanceProjectionR820(character.AccountId, character.Id, script.Event, script.Edition, text, 5, Now);
+                }
+				if (success) store.CompleteProjectionR440(character.AccountId, character.Id, script.Event, script.Edition, text, boardProjectionR820 ? 5 : 4);
 				return true;
 			}
 		}
@@ -335,8 +385,26 @@ public sealed class Cn115SpecEvents
 	private Task SendBoardAsync(GameConnectionState connection, long account, PvfWanderingBandTown town, CancellationToken ct)
 	{
 		TownState item = LoadBoard(account, town).State;
-		byte[] body = SpecEventCn115.Town((uint)Math.Min(Energy(account, item), 4294967295L), item.Village, item.Block, item.Unlocked, entered: false);
+		byte[] body = SpecEventCn115.Town((uint)Math.Min(Energy(account, item), 4294967295L), item.Village, item.Block, item.Unlocked, item.Entered);
 		return Send(connection, 0, 3007, body, "CN115 activity2833 board", ct);
+	}
+
+	private void MarkBoardEntered(long account, PvfWanderingBandTown town)
+	{
+		for (int i = 0; i < 3; i++)
+		{
+			var (record, state) = LoadBoard(account, town);
+			if (state.Entered)
+			{
+				return;
+			}
+			state.Entered = true;
+			if (store.Save(account, town.Event, town.Edition, record?.Revision ?? 0, JsonSerializer.Serialize(state, Json), Now))
+			{
+				return;
+			}
+		}
+		log.Write(ProtocolLogLevel.Warn, "ACTIVITY", $"event{town.Event} board enter for account {account} lost three concurrent updates");
 	}
 
 	private async Task<bool> BoardAsync(GameConnectionState connection, CharacterRecord character, PvfWanderingBandTown town, ActivityEventCn115.Command command, CancellationToken ct)
@@ -344,6 +412,7 @@ public sealed class Cn115SpecEvents
 		switch (command.Word(0))
 		{
 		case 1u:
+			MarkBoardEntered(character.AccountId, town);
 			await SendBoardAsync(connection, character.AccountId, town, ct);
 			await Send(connection, 1, 681, ActivityEventCn115.Success(681, (uint)town.Event, new uint[3] { 1u, 0u, 0u }), "CN115 activity2833 board open", ct);
 			return true;
@@ -368,6 +437,7 @@ public sealed class Cn115SpecEvents
 			}
 			ActivityClaimStatus status = ActivityClaimStatus.Conflict;
 			string text = "";
+            string projectionFingerprintR150 = "";
 			if ((object)block2 != null && Energy(character.AccountId, item2) >= block2.Energy)
 			{
 				item2.Spent += block2.Energy;
@@ -387,16 +457,29 @@ public sealed class Cn115SpecEvents
 				item2.Village = village2;
 				townState.Block = block3;
 				ActivityRewardMail activityRewardMail = Mail(character.AccountId, town.Event, town.Edition, text, town.MailTitle, new _003C_003Ez__ReadOnlySingleElementList<ActivityRewardItem>(block2.Reward));
-				status = (((object)activityRewardMail == null) ? ActivityClaimStatus.Conflict : store.Claim(character.AccountId, character.Id, town.Event, town.Edition, item?.Revision ?? 0, JsonSerializer.Serialize(item2, Json), text, Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
-				{
-					Event = town.Event,
-					Edition = town.Edition,
-					key = text,
-					target = block2
-				}))), activityRewardMail, Now));
+                projectionFingerprintR150 = Cn110ActivityProjectionR150.TownFingerprint(town.Event, town.Edition, text, block2);
+				status = (((object)activityRewardMail == null) ? ActivityClaimStatus.Conflict : store.Claim(character.AccountId, character.Id, town.Event, town.Edition, item?.Revision ?? 0, JsonSerializer.Serialize(item2, Json), text, projectionFingerprintR150, activityRewardMail, Now));
 			}
+            else if (village >= 0 && village < 4 && block >= 0 && block < item2.Unlocked[village] && block < town.Villages[village].Length)
+            {
+                block2 = town.Villages[village][block];
+                text = $"block:{village}:{block}";
+                projectionFingerprintR150 = Cn110ActivityProjectionR150.TownFingerprint(town.Event, town.Edition, text, block2);
+                status = store.IsClaimOwnerR118(character.AccountId, character.Id, town.Event, town.Edition, text, projectionFingerprintR150)
+                    ? ActivityClaimStatus.Replayed
+                    : ActivityClaimStatus.Conflict;
+            }
 			log.Write(ProtocolLogLevel.Info, "ACTIVITY", $"event2833 unlock village={village} block={block} {text} result={status}", connection.ConnectionId);
-			await SendBoardAsync(connection, character.AccountId, town, ct);
+            bool committedR500 = Cn110ActivityProjectionR150.Committed(status) && text.Length != 0;
+            int projectionStageR500 = committedR500
+                ? store.ProjectionStageR440(character.AccountId, character.Id, town.Event, town.Edition, text)
+                : -1;
+            if (!committedR500 || projectionStageR500 < 1)
+            {
+				await SendBoardAsync(connection, character.AccountId, town, ct);
+                if (committedR500)
+                    store.AdvanceProjectionR119(character.AccountId, character.Id, town.Event, town.Edition, text, 1, Now);
+            }
 			byte[] array;
 			if ((uint)status > 1u)
 			{
@@ -412,7 +495,14 @@ public sealed class Cn115SpecEvents
 				array = ActivityEventCn115.Success(681, (uint)eventId, buffer);
 			}
 			byte[] body = array;
-			await Send(connection, 1, 681, body, $"CN115 activity2833 reply {status}", ct);
+            if (!committedR500 || projectionStageR500 < 2)
+            {
+				await Send(connection, 1, 681, body, $"CN115 activity2833 reply {status}", ct);
+                if (committedR500)
+                    store.AdvanceProjectionR119(character.AccountId, character.Id, town.Event, town.Edition, text, 2, Now);
+            }
+            if (committedR500)
+                store.CompleteProjectionR440(character.AccountId, character.Id, town.Event, town.Edition, text, 2);
 			return true;
 		}
 		}
@@ -463,6 +553,33 @@ public sealed class Cn115SpecEvents
 			state.CharacterLogin[character.Id] = text;
 			flag |= Advance(script, state, character, "daily login", Array.Empty<int>(), now, true);
 		}
+		if (CompletedQuests != null && script.Specs.Any((PvfSpec s) => s.Mission == "clear quest" && s.Conditions.Length != 0))
+		{
+			IReadOnlyList<uint> completed = CompletedQuests(character.AccountId, character.Id);
+			if (completed.Count > 0)
+			{
+				foreach (PvfSpec spec in script.Specs)
+				{
+					if (spec.Mission != "clear quest" || spec.Conditions.Length == 0 || !InWindow(spec, now))
+					{
+						continue;
+					}
+					Progress existing = Current(script, spec, Scope(state, spec, character), now, 0);
+					if (existing.Count >= spec.Goal || existing.Claimed > 0)
+					{
+						continue;
+					}
+					foreach (int[] cond in spec.Conditions)
+					{
+						if (cond.Length == 1 && cond[0] > 0 && completed.Contains((uint)cond[0]))
+						{
+							flag |= Advance(script, state, character, "clear quest", cond, now, spec.Character);
+							break;
+						}
+					}
+				}
+			}
+		}
 		return flag;
 	}
 
@@ -510,12 +627,13 @@ public sealed class Cn115SpecEvents
 			Progress progress2 = Current(script, spec, dictionary, now, 0);
 			if (progress2.Count < spec.Goal && progress2.Claimed < spec.Loops)
 			{
+				int relievedCount = (int)Math.Min(spec.Goal, progress2.Count + Cn110ActivityReliefR1700.Progress(1));
 				dictionary[spec.Id] = progress2 with
 				{
-					Count = progress2.Count + 1
+					Count = relievedCount
 				};
 				flag = true;
-				if (progress2.Count + 1 == spec.Goal && spec.Reset == PvfSpecReset.Weekly)
+				if (relievedCount == spec.Goal && spec.Reset == PvfSpecReset.Weekly)
 				{
 					list.Add(spec.Character);
 				}
@@ -595,7 +713,7 @@ public sealed class Cn115SpecEvents
 			}
 		}
 		dateTime2 = spec.Until;
-		if (dateTime2.HasValue)
+		if (!LocalPermanentItems && dateTime2.HasValue)
 		{
 			DateTime valueOrDefault2 = dateTime2.GetValueOrDefault();
 			return dateTime < valueOrDefault2;

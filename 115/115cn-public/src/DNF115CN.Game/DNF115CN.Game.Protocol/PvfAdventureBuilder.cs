@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -12,17 +13,18 @@ using DNF115CN.Pvf;
 
 namespace DNF115CN.Game.Protocol;
 
-internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTemplates templates)
+internal sealed partial class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTemplates templates)
 {
-	private sealed record QuestRule(int Dungeon, int Target, int Minimum, int Cinematic, int Difficulty, int HuntMonster = 0, bool AuthoredBoss = false, bool AutoExitCinematic = true, bool NpcScenario = false, PvfQuestObjectives.CheckpointTarget[]? Checkpoints = null);
+
+	private sealed record QuestRule(int Dungeon, int Target, int Minimum, int Cinematic, int Difficulty, int HuntMonster = 0, bool AuthoredBoss = false, bool AutoExitCinematic = true, bool NpcScenario = false, PvfQuestObjectives.CheckpointTarget[]? Checkpoints = null, bool ClearCondition = false);
 
 	internal sealed record Cell(int X, int Y, int Map, int Doors)
 	{
 		public (int, int) Key => (X, Y);
 
-		public int[] Alternatives { get; init; } = Array.Empty<int>();
+		public int[] Alternatives { get; set; } = Array.Empty<int>();
 
-		public bool BossTemplate { get; init; }
+		public bool BossTemplate { get; set; }
 
 		public int[] Layers { get; set; } = Array.Empty<int>();
 
@@ -49,6 +51,75 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 
 	private readonly Dictionary<uint, bool> timedActors = new Dictionary<uint, bool>();
 
+	private static readonly System.Collections.Concurrent.ConcurrentDictionary<(uint Dungeon, uint Boss), (ushort HpPerMille, ushort MpPerMille)[]> AllowedLegionPhaseRecoveryRates = new();
+
+	internal static bool TryGetAllowedLegionPhaseRecoveryRates(uint dungeon, uint boss, out (ushort HpPerMille, ushort MpPerMille)[] rates)
+		=> AllowedLegionPhaseRecoveryRates.TryGetValue((dungeon, boss), out rates!);
+
+	private void RegisterLegionPhaseRecoveryRates(uint dungeon, int boss, PvfLegionStageProfile.PhaseRecoveryRule primary)
+	{
+		HashSet<(ushort HpPerMille, ushort MpPerMille)> rates = new HashSet<(ushort HpPerMille, ushort MpPerMille)>
+		{
+			(primary.HpPerMille, primary.MpPerMille)
+		};
+		if (boss > 0 && content.Documents.Index("monster").ContainsKey(boss))
+		{
+			string mobPath = PathFor("monster", boss);
+			PvfToken[] mobTokens = Read(mobPath);
+			Uri baseUri = new Uri("https://pvf.invalid/" + mobPath);
+			HashSet<string> visited = new HashSet<string>(StringComparer.Ordinal);
+			foreach (PvfToken token in mobTokens)
+			{
+				if (token.Text is not { Length: > 4 } text || !text.EndsWith(".act", StringComparison.OrdinalIgnoreCase))
+				{
+					continue;
+				}
+				if (!Uri.TryCreate(baseUri, text.Replace('\\', '/'), out Uri? resolved))
+				{
+					continue;
+				}
+				string actPath = resolved.AbsolutePath.TrimStart('/').ToLowerInvariant();
+				if (!visited.Add(actPath) || !content.Source.Contains(actPath))
+				{
+					continue;
+				}
+				PvfToken[] actTokens;
+				try
+				{
+					actTokens = Read(actPath);
+				}
+				catch (FileNotFoundException)
+				{
+					continue;
+				}
+				for (int i = 0; i + 2 < actTokens.Length; i++)
+				{
+					if (actTokens[i].Kind == 3 && actTokens[i].Text == "[PLAYER REVIVE WHEN PHASE CHANGE]" &&
+						TryReadPhaseRecoveryRate(actTokens[i + 1], out ushort hp) &&
+						TryReadPhaseRecoveryRate(actTokens[i + 2], out ushort mp))
+					{
+						rates.Add((hp, mp));
+					}
+				}
+			}
+		}
+		AllowedLegionPhaseRecoveryRates[(dungeon, checked((uint)boss))] = rates.ToArray();
+	}
+
+	private static bool TryReadPhaseRecoveryRate(PvfToken token, out ushort rate)
+	{
+		double value = (token.Kind == 2) ? token.Single : (token.IsInteger ? (double)token.Bits : double.NaN);
+		if (!double.IsFinite(value) || value < 0.0 || value > 100.0 || Math.Abs(value * 10.0 - Math.Round(value * 10.0)) > 1E-05)
+		{
+			rate = 0;
+			return false;
+		}
+		rate = checked((ushort)Math.Round(value * 10.0));
+		return true;
+	}
+
+	private static readonly ConditionalWeakTable<PvfGameContent, Lazy<(Dictionary<int, List<(int Id, PvfToken[] Tokens)>> Map, string[] Missing)>> SharedCinematics = new ConditionalWeakTable<PvfGameContent, Lazy<(Dictionary<int, List<(int, PvfToken[])>>, string[])>>();
+
 	private Dictionary<int, List<(int Id, PvfToken[] Tokens)>> Cinematics
 	{
 		get
@@ -57,27 +128,37 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			{
 				return cinematics;
 			}
-			Dictionary<int, List<(int, PvfToken[])>> dictionary = new Dictionary<int, List<(int, PvfToken[])>>();
-			foreach (var (item, text2) in content.Documents.Index("cinematic"))
+			var (dictionary, array) = SharedCinematics.GetValue(content, (PvfGameContent live) => new Lazy<(Dictionary<int, List<(int, PvfToken[])>>, string[])>(() =>
 			{
-				PvfToken[] array;
-				try
+				Dictionary<int, List<(int, PvfToken[])>> dictionary2 = new Dictionary<int, List<(int, PvfToken[])>>();
+				List<string> list = new List<string>();
+				foreach (var (item, text2) in live.Documents.Index("cinematic"))
 				{
-					array = Read(content.Documents.Resolve("cinematic", text2));
-				}
-				catch (FileNotFoundException)
-				{
-					missingStoryScripts.Add(text2);
-					continue;
-				}
-				if (Value(array, "[MAP]") is int key)
-				{
-					if (!dictionary.TryGetValue(key, out var value))
+					PvfToken[] array2;
+					try
 					{
-						value = (dictionary[key] = new List<(int, PvfToken[])>());
+						array2 = live.Source.Read(live.Documents.Resolve("cinematic", text2)).ToArray();
 					}
-					value.Add((item, array));
+					catch (FileNotFoundException)
+					{
+						list.Add(text2);
+						continue;
+					}
+					if (Value(array2, "[MAP]") is int key)
+					{
+						if (!dictionary2.TryGetValue(key, out var value))
+						{
+							List<(int, PvfToken[])> list2 = (dictionary2[key] = new List<(int, PvfToken[])>());
+							value = list2;
+						}
+						value.Add((item, array2));
+					}
 				}
+				return ((Dictionary<int, List<(int Id, PvfToken[] Tokens)>>, string[]))(dictionary2, list.ToArray());
+			})).Value;
+			if (array.Length != 0)
+			{
+				missingStoryScripts.AddRange(array);
 			}
 			return cinematics = dictionary;
 		}
@@ -86,12 +167,8 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 	private QuestAdventureRoom BindCheckpointSignals(QuestAdventureRoom room, PvfQuestObjectives.CheckpointTarget[] targets)
 	{
 		StartMapCn115.Body map = room.Map;
-		ushort[] second = (from r in map.Records.Where((byte[] r) =>
-			{
-				byte b = r[13];
-				bool flag = (uint)(b - 5) <= 4u;
-				return !flag && targets.Any((PvfQuestObjectives.CheckpointTarget t) => t.Monster == BinaryPrimitives.ReadUInt32LittleEndian(r.AsSpan(8)) && (t.X == -1 || (t.X == map.Prefix[0] && t.Y == map.Prefix[1]))) && CheckpointDummy(BinaryPrimitives.ReadUInt32LittleEndian(r.AsSpan(8)));
-			})
+		ushort[] second = (from r in map.Records
+			where (uint)(r[13] - 5) > 4u && targets.Any((PvfQuestObjectives.CheckpointTarget t) => t.Monster == BinaryPrimitives.ReadUInt32LittleEndian(r.AsSpan(8)) && (t.X == -1 || (t.X == map.Prefix[0] && t.Y == map.Prefix[1]))) && CheckpointDummy(BinaryPrimitives.ReadUInt32LittleEndian(r.AsSpan(8)))
 			select BinaryPrimitives.ReadUInt16LittleEndian(r.AsSpan(6))).ToArray();
 		return room with
 		{
@@ -140,7 +217,7 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			select p.index).ToArray();
 		if (starts.Length != 0)
 		{
-			return starts.Select((int start, int index) => Sections(tokens[start..((index + 1 < starts.Length) ? starts[index + 1] : tokens.Length)])).All((Dictionary<string, List<object[]>> fields) => fields.TryGetValue("[quest connection]", out var value) && value.Count > 0 && value.All((object[] row) => row.Length >= 2 && row[1] is int num && num > 0 && num <= 65535));
+			return starts.Select((int start, int index) => Sections(tokens[start..((index + 1 < starts.Length) ? starts[index + 1] : tokens.Length)])).All((Dictionary<string, List<object[]>> fields) => fields.TryGetValue("[quest connection]", out List<object[]> value) && value.Count > 0 && value.All((object[] row) => row.Length >= 2 && row[1] is int num && num > 0 && num <= 65535));
 		}
 		return false;
 	}
@@ -178,15 +255,22 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 				}
 				continue;
 			}
-			if (PvfQuestObjectives.Read(JsonSerializer.SerializeToElement(fields)).Rule is PvfQuestObjectives.NpcRange npcRange)
+			PvfQuestObjectives.Objective rule = PvfQuestObjectives.Read(JsonSerializer.SerializeToElement(fields)).Rule;
+			bool flag = (object)rule != null;
+			if (flag)
 			{
-				PvfQuestObjectives.DungeonEntrance scenario = npcRange.Scenario;
-				if ((object)scenario != null)
+				bool flag2 = ((rule is PvfQuestObjectives.NpcRange || rule is PvfQuestObjectives.TownRange) ? true : false);
+				flag = flag2;
+			}
+			if (flag)
+			{
+				PvfQuestObjectives.DungeonEntrance dungeonEntrance = PvfQuestObjectives.Arrival(rule);
+				if ((object)dungeonEntrance != null)
 				{
 					array = One(fields, "[level]");
 					if (array != null && array.Length == 2 && array[0] is int minimum2)
 					{
-						dictionary[key] = new QuestRule(scenario.Dungeon, 0, minimum2, 0, 0, 0, AuthoredBoss: false, AutoExitCinematic: true, NpcScenario: true);
+						dictionary[key] = new QuestRule(dungeonEntrance.Dungeon, 0, minimum2, 0, 0, 0, AuthoredBoss: false, AutoExitCinematic: true, NpcScenario: true);
 						continue;
 					}
 				}
@@ -208,6 +292,11 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 					}
 				}
 			}
+			if (TryQuestClearRule(fields, out QuestRule rule2))
+			{
+				dictionary[key] = rule2;
+				continue;
+			}
 			if (Exactly("[type]", new object[1] { "[look cinematic]" }))
 			{
 				array = One(fields, "[dungeon info]");
@@ -228,13 +317,13 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			array = One(fields, "[level]");
 			if (array != null && array.Length == 2 && array[0] is int minimum5)
 			{
-				PvfQuestObjectives.Objective rule = PvfQuestObjectives.Read(JsonSerializer.SerializeToElement(fields)).Rule;
-				if ((object)rule != null && (rule is PvfQuestObjectives.ClearRooms || (rule is PvfQuestObjectives.Collect { Dungeon: not (<=0) } && (rule is PvfQuestObjectives.Collect { Npc: not null } || PvfQuestMaterialDrops.Read(JsonSerializer.SerializeToElement(fields)).Length != 0))))
+				PvfQuestObjectives.Objective rule3 = PvfQuestObjectives.Read(JsonSerializer.SerializeToElement(fields)).Rule;
+				if ((object)rule3 != null && (rule3 is PvfQuestObjectives.ClearRooms || (rule3 is PvfQuestObjectives.Collect { Dungeon: > 0 } && (rule3 is PvfQuestObjectives.Collect { Npc: not null } || PvfQuestMaterialDrops.Read(JsonSerializer.SerializeToElement(fields)).Length != 0))))
 				{
 					(int, int) tuple;
-					if (!(rule is PvfQuestObjectives.ClearRooms clearRooms))
+					if (!(rule3 is PvfQuestObjectives.ClearRooms clearRooms))
 					{
-						if (!(rule is PvfQuestObjectives.Collect { Dungeon: var dungeon4 } collect3))
+						if (!(rule3 is PvfQuestObjectives.Collect { Dungeon: var dungeon4 } collect3))
 						{
 							throw Bad("Unexpected objective");
 						}
@@ -273,7 +362,7 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 				obj = array2[3];
 				if (obj is int && (int)obj == 1)
 				{
-					goto IL_08ba;
+					goto IL_0902;
 				}
 			}
 			if (array2 == null || array2.Length != 5 || !(array2[0] is int) || !(array2[1] is int) || !(array2[2] is int))
@@ -290,8 +379,8 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			{
 				continue;
 			}
-			goto IL_08ba;
-			IL_08ba:
+			goto IL_0902;
+			IL_0902:
 			if (array2[0] is int num5 && num5 > 0 && array2[1] is int num6 && num6 >= -1 && array2[2] is int num7 && num7 > 0 && (!fields.ContainsKey("[dungeon info]") || Exactly("[dungeon info]", new object[2] { num5, num6 })))
 			{
 				dictionary[key] = new QuestRule(num5, 0, minimum7, 0, num6, num7);
@@ -308,11 +397,145 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 		return dictionary;
 	}
 
-	private QuestAdventureRoom Room(Cell cell, int map, int basis, ref int sequence, bool story, PvfAdventureEnvelope envelope, int cinematic = 0, bool odyssey = false)
+	internal static Dictionary<int, List<(int Difficulty, QuestSpecialPassiveDropEntry[] Entries)>> SpecialPassiveObjectItemTable(PvfToken[] tokens)
 	{
-		PvfToken[] tokens = Read(PathFor("map", map));
-		QuestElevator questElevator = ElevatorOf(tokens);
-		Actors actors = ActorsOf(tokens, basis, sequence, story, odyssey);
+		Dictionary<int, List<(int, QuestSpecialPassiveDropEntry[])>> dictionary = new Dictionary<int, List<(int, QuestSpecialPassiveDropEntry[])>>();
+		if (!Sections(tokens).TryGetValue("[special passive object item]", out List<object[]> value))
+		{
+			return dictionary;
+		}
+		foreach (object[] item2 in value)
+		{
+			int num = 0;
+			while (num + 2 < item2.Length && item2[num] is int key && item2[num + 1] is int item && item2[num + 2] is int num2)
+			{
+				num += 3;
+				if (num2 < 0 || num + num2 * 2 > item2.Length)
+				{
+					break;
+				}
+				List<QuestSpecialPassiveDropEntry> list = new List<QuestSpecialPassiveDropEntry>(num2);
+				bool flag = true;
+				for (int i = 0; i < num2; i++)
+				{
+					if (item2[num] is int num3 && item2[num + 1] is int num4)
+					{
+						if (num3 > 0 && num4 > 0)
+						{
+							list.Add(new QuestSpecialPassiveDropEntry((uint)num3, num4));
+						}
+						num += 2;
+						continue;
+					}
+					flag = false;
+					break;
+				}
+				if (!flag)
+				{
+					break;
+				}
+				if (list.Count > 0)
+				{
+					if (!dictionary.TryGetValue(key, out var value2))
+					{
+						List<(int, QuestSpecialPassiveDropEntry[])> list2 = (dictionary[key] = new List<(int, QuestSpecialPassiveDropEntry[])>());
+						value2 = list2;
+					}
+					value2.Add((item, list.ToArray()));
+				}
+			}
+		}
+		return dictionary;
+	}
+
+	internal static QuestSpecialPassiveDrop[] SpecialPassiveDropsOf(PvfToken[] mapTokens, IReadOnlyDictionary<int, List<(int Difficulty, QuestSpecialPassiveDropEntry[] Entries)>>? dungeonTable)
+	{
+		if (dungeonTable == null || dungeonTable.Count == 0 || !Sections(mapTokens).TryGetValue("[special passive object]", out List<object[]> value))
+		{
+			return Array.Empty<QuestSpecialPassiveDrop>();
+		}
+		List<QuestSpecialPassiveDrop> list = new List<QuestSpecialPassiveDrop>();
+		int num = 0;
+		foreach (object[] item2 in value)
+		{
+			int i = 0;
+			while (i + 4 < item2.Length && item2[i] is int && item2[i + 1] is int && item2[i + 2] is int && item2[i + 3] is int && item2[i + 4] is int num2)
+			{
+				i += 5;
+				if (num2 < 0)
+				{
+					break;
+				}
+				bool flag = false;
+				bool flag2 = true;
+				List<(int, int)> list2 = null;
+				for (int j = 0; j < num2; i += 5, j++)
+				{
+					if (i >= item2.Length || !(item2[i] is string text))
+					{
+						flag2 = false;
+						break;
+					}
+					i++;
+					switch (text)
+					{
+					case "[monster]":
+					case "[apc]":
+					case "[item]":
+					case "[buff]":
+						if (i + 5 > item2.Length || !(item2[i] is int item) || !(item2[i + 1] is int num3) || !(item2[i + 2] is int) || !(item2[i + 3] is int) || !(item2[i + 4] is int))
+						{
+							flag2 = false;
+							break;
+						}
+						if (text == "[item]")
+						{
+							flag = true;
+							if (num3 > 0)
+							{
+								(list2 ?? (list2 = new List<(int, int)>())).Add((item, num3));
+							}
+						}
+						continue;
+					default:
+						flag2 = false;
+						break;
+					}
+					break;
+				}
+				if (flag)
+				{
+					if (num <= 255 && list2 != null)
+					{
+						byte scriptLineNum = (byte)num;
+						foreach (var (key, count) in list2)
+						{
+							if (!dungeonTable.TryGetValue(key, out List<(int, QuestSpecialPassiveDropEntry[])> value2))
+							{
+								continue;
+							}
+							foreach (var (difficulty, entries) in value2)
+							{
+								list.Add(new QuestSpecialPassiveDrop(scriptLineNum, difficulty, count, entries));
+							}
+						}
+					}
+					num++;
+				}
+				if (!flag2)
+				{
+					break;
+				}
+			}
+		}
+		return list.ToArray();
+	}
+
+	private QuestAdventureRoom Room(Cell cell, int map, int basis, ref int sequence, bool story, PvfAdventureEnvelope envelope, int cinematic = 0, bool odyssey = false, IReadOnlyDictionary<int, List<(int Difficulty, QuestSpecialPassiveDropEntry[] Entries)>>? specialPassiveItems = null)
+	{
+		PvfToken[] array = Read(PathFor("map", map));
+		QuestElevator questElevator = ElevatorOf(array);
+		Actors actors = ActorsOf(array, basis, sequence, story, odyssey, map == 100017336);
 		if ((object)questElevator != null)
 		{
 			actors = AddElevatorActors(actors, questElevator, sequence);
@@ -323,7 +546,7 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			((int Id, PvfToken[] Tokens)[] Candidates, PvfToken[] Action) tuple = Story(map);
 			(int, PvfToken[])[] item = tuple.Candidates;
 			PvfToken[] item2 = tuple.Action;
-			List<(int Id, PvfToken[] Tokens)>? valueOrDefault = Cinematics.GetValueOrDefault(map);
+			List<(int, PvfToken[])> valueOrDefault = Cinematics.GetValueOrDefault(map);
 			bool flag = valueOrDefault != null && valueOrDefault.Any(((int Id, PvfToken[] Tokens) c) => c.Id == cinematic) && Nested(item2, "[TRIGGER]").Any((PvfToken[] t) => Value(t, "[ON END CINEMATIC]") is int num && num == cinematic);
 			if ((!item.Any(((int Id, PvfToken[] Tokens) c) => c.Id == cinematic) && !flag) || !Has(item2, "[OUT DUNGEON]"))
 			{
@@ -341,24 +564,25 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 				Signals = TerminalSignals(map, actors)
 			};
 		}
-		byte[] array = Convert.FromHexString(envelope.RoomPrefixHex);
-		byte[] array2 = Convert.FromHexString(envelope.RoomTailHex);
-		if (array.Length != 32 || array2.Length != 9 || array2.Take(3).Any((byte b) => b != 0))
+		byte[] array2 = Convert.FromHexString(envelope.RoomPrefixHex);
+		byte[] array3 = Convert.FromHexString(envelope.RoomTailHex);
+		if (array2.Length != 32 || array3.Length != 9 || array3.Take(3).Any((byte b) => b != 0))
 		{
 			throw Bad("Invalid CN115 adventure envelope");
 		}
 		checked
 		{
-			array[0] = (byte)cell.X;
-			array[1] = (byte)cell.Y;
-			return new QuestAdventureRoom(Convert.ToHexString(StartMapCn115.Build(new StartMapCn115.Body(array, (uint)map, actors.Records, array2[3], array2[4..]), compressed: true)), Compressed: true, actors.NonBlocking, envelope.RoomStatusHex)
+			array2[0] = (byte)cell.X;
+			array2[1] = (byte)cell.Y;
+			return new QuestAdventureRoom(Convert.ToHexString(StartMapCn115.Build(new StartMapCn115.Body(array2, (uint)map, actors.Records, array3[3], array3[4..]), compressed: true)), Compressed: true, actors.NonBlocking, envelope.RoomStatusHex)
 			{
 				Doors = cell.Doors,
 				WarpTargets = cell.Warps,
 				ClearSignalEntities = actors.Signals,
 				Elevator = questElevator,
-				AutoMove = (AutoMoveOf(tokens) ?? (story ? ScriptedMove(cell, actors) : null)),
-				CanRebirth = !Has(tokens, "[disable rebirth]")
+				AutoMove = (AutoMoveOf(array) ?? (story ? ScriptedMove(cell, actors) : null)),
+				CanRebirth = !Has(array, "[disable rebirth]"),
+				SpecialPassiveDrops = SpecialPassiveDropsOf(array, specialPassiveItems)
 			};
 		}
 	}
@@ -368,16 +592,14 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 		bool flag = index > 255;
 		if (!flag)
 		{
-			bool flag2 = ((basis < 1 || basis > 255) ? true : false);
-			flag = flag2;
+			flag = ((basis < 1 || basis > 255) ? true : false);
 		}
-		bool flag3 = flag;
-		if (!flag3)
+		bool flag2 = flag;
+		if (!flag2)
 		{
-			bool flag2 = ((minimum < 1 || minimum > 255) ? true : false);
-			flag3 = flag2;
+			flag2 = ((minimum < 1 || minimum > 255) ? true : false);
 		}
-		if (flag3)
+		if (flag2)
 		{
 			throw Bad("Unsupported dungeon level/maze policy");
 		}
@@ -426,9 +648,9 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			hashSet2.UnionWith(content.GetEvildomWar().Dungeons);
 		}
 		int key;
-		foreach (KeyValuePair<int, string> item3 in content.Documents.Index("dungeon"))
+		foreach (KeyValuePair<int, string> item7 in content.Documents.Index("dungeon"))
 		{
-			item3.Deconstruct(out key, out var value);
+			item7.Deconstruct(out key, out var value);
 			int num = key;
 			string text = value;
 			string text2 = content.Documents.Resolve("dungeon", text);
@@ -439,24 +661,24 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 				select p.i).ToArray();
 			bool flag2 = hashSet2.Contains(num) || text2.StartsWith("dungeon/beast_metrocenter/", StringComparison.Ordinal) || tokens.Select((PvfToken t, int i) => (t: t, i: i)).Any(((PvfToken t, int i) p) =>
 			{
-				bool flag10 = p.t.Kind == 3 && p.t.Text == "[dungeon type]" && p.i + 1 < tokens.Length;
-				if (flag10)
+				bool flag15 = p.t.Kind == 3 && p.t.Text == "[dungeon type]" && p.i + 1 < tokens.Length;
+				if (flag15)
 				{
-					bool flag11;
+					bool flag16;
 					switch (tokens[p.i + 1].Text)
 					{
 					case "noblesse code":
 					case "noblesse code boss":
 					case "code name gaebolg":
-						flag11 = true;
+						flag16 = true;
 						break;
 					default:
-						flag11 = false;
+						flag16 = false;
 						break;
 					}
-					flag10 = flag11;
+					flag15 = flag16;
 				}
-				return flag10;
+				return flag15;
 			});
 			bool flag3 = tokens.Select((PvfToken t, int i) => (t: t, i: i)).Any(((PvfToken t, int i) p) => p.t.Kind == 3 && p.t.Text == "[dungeon type]" && p.i + 1 < tokens.Length && tokens[p.i + 1].Text == "asrahan scriptorium");
 			if (array.Length == 0)
@@ -473,6 +695,7 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			}
 			bool flag4 = OnlyQuestMazes(tokens);
 			Dictionary<string, List<object[]>> dictionary3 = Sections(tokens[..array[0]]);
+			Dictionary<int, List<(int, QuestSpecialPassiveDropEntry[])>> specialPassiveItems = SpecialPassiveObjectItemTable(tokens);
 			object[] array2 = One(dictionary3, "[basis level]");
 			object[] array3 = One(dictionary3, "[minimum required level]");
 			int num2 = ((array2 != null && array2.Length == 1 && array2[0] is int num3) ? num3 : 0);
@@ -501,6 +724,7 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			List<(int, Maze)> list3 = new List<(int, Maze)>();
 			Dictionary<int, uint?> dictionary4 = new Dictionary<int, uint?>();
 			HashSet<int> hashSet3 = new HashSet<int>();
+			bool allowAuxiliaryRoom;
 			for (int num7 = 0; num7 < array.Length; num7++)
 			{
 				PvfToken[] subArray = tokens[array[num7]..((num7 + 1 < array.Length) ? array[num7 + 1] : tokens.Length)];
@@ -521,23 +745,32 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 					dictionary4[num7] = ((array5 != null && array5.Length == 1 && array5[0] is int num8 && num8 >= 0) ? new uint?((uint)num8) : ((uint?)null));
 					try
 					{
+						if (Has(subArray, "[tournament dungeon]"))
+						{
+							list.Add(OrdinaryTournament(num, num7, num4, num2, tokens));
+							continue;
+						}
 						bool flag5 = false;
 						try
 						{
 							flag5 = (object)pvfLegacyHellCatalog?.FindRoute(num, num7) != null;
 						}
-						catch (Exception ex) when ((ex is InvalidDataException || ex is FileNotFoundException) ? true : false)
+						catch (Exception ex) when (((ex is InvalidDataException || ex is FileNotFoundException) ? 1 : 0) != 0)
 						{
 						}
 						if (flag5)
 						{
 							hashSet3.Add(num7);
 						}
-						bool flag6 = text.Contains("aradodyssey/", StringComparison.OrdinalIgnoreCase);
-						bool quest = flag6;
+						bool flag7;
+						bool flag6 = (flag7 = text.Contains("aradodyssey/", StringComparison.OrdinalIgnoreCase));
 						(int, int, int, int)[] warps = (flag6 ? Warps(tokens) : null);
-						bool ordinaryCompatibility = flag5;
-						Maze maze = MazeOf(subArray, quest, warps, null, ordinaryCompatibility);
+						bool flag8 = Cn110NormalDungeonCatalog.IsModernOrdinary(text2);
+						bool flag9 = flag5 | flag8;
+						bool quest = flag7;
+						bool ordinaryCompatibility = flag9;
+						allowAuxiliaryRoom = Cn110NormalDungeonCatalog.IsLevel110(text2);
+						Maze maze = MazeOf(subArray, quest, warps, null, ordinaryCompatibility, null, allowAuxiliaryRoom);
 						if (flag6)
 						{
 							Cell[] cells = maze.Cells;
@@ -556,15 +789,15 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 						}
 						list3.Add((num7, maze));
 					}
-					catch (Exception ex2) when ((ex2 is InvalidDataException || ex2 is FileNotFoundException || ex2 is OverflowException) ? true : false)
+					catch (Exception ex2) when (((ex2 is InvalidDataException || ex2 is FileNotFoundException || ex2 is OverflowException) ? 1 : 0) != 0)
 					{
 						list2.Add(new PvfAdventureExclusion(num, num7, 0, ex2.Message));
 					}
 					continue;
 				}
-				foreach (object[] item4 in dictionary5["[quest connection]"])
+				foreach (object[] item8 in dictionary5["[quest connection]"])
 				{
-					if (item4.Length < 2 || !(item4[1] is int num9) || !dictionary.TryGetValue(num9, out var rule) || rule.Dungeon != num)
+					if (item8.Length < 2 || !(item8[1] is int num9) || !dictionary.TryGetValue(num9, out var rule) || rule.Dungeon != num)
 					{
 						continue;
 					}
@@ -575,12 +808,16 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 							QuestAdventureProfile item = Tournament(num, num7, rule, checked((ushort)num9), num2, tokens);
 							if (!dictionary2.TryGetValue(num9, out var value2))
 							{
-								value2 = (dictionary2[num9] = new List<QuestAdventureProfile>());
+								List<QuestAdventureProfile> list4 = (dictionary2[num9] = new List<QuestAdventureProfile>());
+								value2 = list4;
 							}
 							value2.Add(item);
 							continue;
 						}
-						Maze maze2 = MazeOf(subArray, quest: true, Warps(tokens));
+						QuestClearCondition questClearCondition = (rule.ClearCondition ? ReadQuestClearCondition(subArray) : null);
+						(int, int, int, int)[] warps2 = ((questClearCondition == null) ? Warps(tokens) : Warps(tokens).Concat(questClearCondition.Warps).ToArray());
+						(int, int)? bossOverride = questClearCondition?.Boss;
+						Maze maze2 = MazeOf(subArray, quest: true, warps2, null, ordinaryCompatibility: false, bossOverride);
 						if (rule.NpcScenario)
 						{
 							rule = NpcScenarioRule(rule, maze2);
@@ -590,7 +827,11 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 							throw Bad("Cinematic lacks PVF no-reward policy");
 						}
 						int targetMap;
-						if (rule.HuntMonster > 0)
+						if (questClearCondition != null)
+						{
+							targetMap = questClearCondition.Map;
+						}
+						else if (rule.HuntMonster > 0)
 						{
 							targetMap = HuntMap(maze2, rule.HuntMonster, num2);
 						}
@@ -609,8 +850,8 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 							Boss = cell2.Key
 						};
 						int sequence = 1;
-						List<QuestAdventureRoom> list5 = new List<QuestAdventureRoom>();
-						foreach (Cell item5 in maze2.Cells.OrderBy((Cell c) =>
+						List<QuestAdventureRoom> list6 = new List<QuestAdventureRoom>();
+						foreach (Cell item9 in maze2.Cells.OrderBy((Cell c) =>
 						{
 							(int, int) key3 = c.Key;
 							(int, int) start = maze2.Start;
@@ -622,47 +863,53 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 							return key3.Item1 == boss2.Item1 && key3.Item2 == boss2.Item2;
 						}))
 						{
-							QuestAdventureRoom questAdventureRoom = Room(item5, item5.Map, num2, ref sequence, story: true, templates.Quest, rule.AutoExitCinematic ? rule.Cinematic : 0);
-							List<QuestAdventureRoom> list6 = new List<QuestAdventureRoom>();
+							Cell item5 = item9;
+							QuestAdventureRoom questAdventureRoom = Room(item5, item5.Map, num2, ref sequence, story: true, templates.Quest, rule.AutoExitCinematic ? rule.Cinematic : 0, odyssey: false, specialPassiveItems);
+							List<QuestAdventureRoom> list7 = new List<QuestAdventureRoom>();
 							int[] layers = item5.Layers;
 							for (key = 0; key < layers.Length; key++)
 							{
 								int map = layers[key];
-								list6.Add(Room(item5, map, num2, ref sequence, story: true, templates.Quest, rule.AutoExitCinematic ? rule.Cinematic : 0));
+								list7.Add(Room(item5, map, num2, ref sequence, story: true, templates.Quest, rule.AutoExitCinematic ? rule.Cinematic : 0, odyssey: false, specialPassiveItems));
 							}
-							if (list6.Count > 0)
+							if (list7.Count > 0)
 							{
-								bool exists = StoryEdge(item5.Layers[^1], item5.Map).Exists;
+								Edge edge = StoryEdge(item5.Layers[^1], item5.Map);
+								Edge edge2 = StoryEdge(item5.Map, item5.Layers[0], visiting: true);
+								bool exists = edge.Exists && !edge.Conditional && (edge2.Exists || edge2.Live);
 								questAdventureRoom = questAdventureRoom with
 								{
 									ReturnToBase = exists
 								};
 								int[] array6 = new int[1] { item5.Map }.Concat(item5.Layers).ToArray();
 								int[] array7 = item5.Layers.Append(item5.Map).ToArray();
-								for (int num10 = 0; num10 < array6.Length && (num10 != list6.Count || exists); num10++)
+								int num10;
+								for (num10 = 0; num10 < array6.Length && ((num10 != list7.Count) | exists); num10++)
 								{
-									Edge edge = StoryEdge(array6[num10], array7[num10], exists && num10 == 0);
+									Edge edge3 = StoryEdge(array6[num10], array7[num10], exists && num10 == 0);
 									if (num10 == 0)
 									{
 										questAdventureRoom = Apply(questAdventureRoom);
 									}
 									else
 									{
-										list6[num10 - 1] = Apply(list6[num10 - 1]);
+										list7[num10 - 1] = Apply(list7[num10 - 1]);
 									}
 									QuestAdventureRoom Apply(QuestAdventureRoom scene)
 									{
+										bool flag15 = num10 == 0 && !exists && !edge3.Exists && !edge3.Live && !Combat(scene) && scene.ClearSignalEntities.Length == 0 && !item5.Layers.Contains(targetMap);
 										return scene with
 										{
-											NextPosition = edge.Position,
-											TransitionDeaths = edge.Deaths,
-											AllowsLiveTransition = edge.Live
+											NextPosition = edge3.Position,
+											TransitionDeaths = edge3.Deaths,
+											AllowsLiveTransition = edge3.Live,
+											ConditionalLayerEntry = (num10 == 0 && (edge3.Conditional | flag15))
 										};
 									}
 								}
 								questAdventureRoom = questAdventureRoom with
 								{
-									Layers = list6.ToArray()
+									Layers = list7.ToArray()
 								};
 							}
 							checked
@@ -696,84 +943,104 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 										ExternalSceneExit = ExternalSceneExit(item5.Map, questAdventureRoom)
 									};
 								}
-								list5.Add(questAdventureRoom);
+								list6.Add(questAdventureRoom);
 							}
 						}
-						if (rule.HuntMonster > 0)
+						if (rule.HuntMonster > 0 && !list6[list6.Count - 1].Scenes.Any((QuestAdventureRoom r) => r.Map.Records.Any((byte[] a) =>
 						{
-							if (!list5[list5.Count - 1].Scenes.Any((QuestAdventureRoom r) => r.Map.Records.Any((byte[] a) =>
+							bool flag15 = BinaryPrimitives.ReadUInt32LittleEndian(a.AsSpan(8)) == rule.HuntMonster;
+							if (flag15)
 							{
-								bool flag10 = BinaryPrimitives.ReadUInt32LittleEndian(a.AsSpan(8)) == rule.HuntMonster;
-								if (flag10)
-								{
-									byte b = a[13];
-									bool flag11 = (uint)(b - 5) <= 4u;
-									flag10 = !flag11;
-								}
-								return flag10 && (!r.NonBlockingEntities.Contains(BinaryPrimitives.ReadUInt16LittleEndian(a.AsSpan(6))) || r.ClearSignalEntities.Contains(BinaryPrimitives.ReadUInt16LittleEndian(a.AsSpan(6))));
-							})))
-							{
-								throw Bad("Hunt target has no verified actor lifecycle in its terminal quest room");
+								flag15 = (uint)(a[13] - 5) > 4u;
 							}
+							return flag15 && (!r.NonBlockingEntities.Contains(BinaryPrimitives.ReadUInt16LittleEndian(a.AsSpan(6))) || r.ClearSignalEntities.Contains(BinaryPrimitives.ReadUInt16LittleEndian(a.AsSpan(6))));
+						})))
+						{
+							throw Bad("Hunt target has no verified actor lifecycle in its terminal quest room");
 						}
 						PvfQuestObjectives.CheckpointTarget[] checkpoints2 = rule.Checkpoints;
 						if (checkpoints2 != null)
 						{
-							ValidateCheckpointBindings(list5.ToArray(), checkpoints2);
+							ValidateCheckpointBindings(list6.ToArray(), checkpoints2);
 						}
-						for (int num11 = 0; num11 < list5.Count; num11++)
+						for (int num11 = 0; num11 < list6.Count; num11++)
 						{
-							list5[num11] = list5[num11] with
+							list6[num11] = list6[num11] with
 							{
-								SceneVisit = SceneVisit(list5[num11], list5)
+								SceneVisit = SceneVisit(list6[num11], list6)
 							};
 						}
-						QuestAdventureRoom questAdventureRoom2 = list5[list5.Count - 1];
+						if (questClearCondition != null)
+						{
+							ushort stageQuest = checked((ushort)num9);
+							for (int num12 = 0; num12 < list6.Count; num12++)
+							{
+								QuestAdventureRoom questAdventureRoom2 = BindStageSignals(stageQuest, list6[num12]);
+								list6[num12] = questAdventureRoom2 with
+								{
+									Layers = questAdventureRoom2.Layers.Select((QuestAdventureRoom r) => BindStageSignals(stageQuest, r)).ToArray()
+								};
+							}
+						}
+						bool allowAutoMovieEnd = questClearCondition != null;
+						for (int num13 = 0; num13 < list6.Count; num13++)
+						{
+							QuestAdventureRoom questAdventureRoom3 = BindMovieWarps(list6[num13], list6, allowAutoMovieEnd);
+							list6[num13] = questAdventureRoom3 with
+							{
+								Layers = questAdventureRoom3.Layers.Select((QuestAdventureRoom r) => BindMovieWarps(r, list6, allowAutoMovieEnd)).ToArray()
+							};
+						}
+						QuestAdventureRoom questAdventureRoom4 = list6[list6.Count - 1];
 						int clear = targetMap;
-						if (questAdventureRoom2.ReturnToBase)
+						if (questAdventureRoom4.ReturnToBase)
 						{
 							if (targetMap != cell2.Map)
 							{
 								throw Bad("Returning objective is not the base map");
 							}
 						}
-						else if (targetMap != cell2.Map && !Combat(questAdventureRoom2))
+						else if (targetMap != cell2.Map && !Combat(questAdventureRoom4))
 						{
 							clear = cell2.Layers[^1];
 						}
-						QuestAdventureRoom questAdventureRoom3 = questAdventureRoom2.Scenes.Single((QuestAdventureRoom s) => s.Map.MapId == clear);
+						QuestAdventureRoom questAdventureRoom5 = questAdventureRoom4.Scenes.Single((QuestAdventureRoom s) => s.Map.MapId == clear);
 						QuestTerminalScene questTerminalScene = null;
-						if (!Combat(questAdventureRoom3) && questAdventureRoom2.Layers.Length != 0 && !questAdventureRoom2.ReturnToBase && clear != targetMap)
+						if (!Combat(questAdventureRoom5) && questAdventureRoom4.Layers.Length != 0 && !questAdventureRoom4.ReturnToBase && clear != targetMap)
 						{
 							((int, PvfToken[])[], PvfToken[]) tuple = Story(clear);
 							questTerminalScene = PvfTerminalScene.Read((uint)targetMap, (uint)clear, tuple.Item2, tuple.Item1);
 						}
-						if (rule.Cinematic == 0 && !Combat(questAdventureRoom3) && questAdventureRoom3.ClearSignalEntities.Length == 0 && (object)questTerminalScene == null)
+						if (rule.Cinematic == 0 && !Combat(questAdventureRoom5) && questAdventureRoom5.ClearSignalEntities.Length == 0 && (object)questTerminalScene == null)
 						{
 							throw Bad("No proven final scene completion signal");
 						}
+						ValidateQuestAlternativeClearMaps(list6, questClearCondition);
 						byte[] array8 = ((rule.Cinematic != 0 && rule.AutoExitCinematic) ? new byte[1] : Cn115DungeonDifficulty.StorySlots(PvfDocuments.Sections(content.Documents.Tokens(content.Documents.Resolve("dungeon", text))), rule.Difficulty));
 						if (array8.Length == 0)
 						{
 							throw Bad("Quest difficulty is absent from current dungeon story slots");
 						}
 						Dictionary<string, List<object[]>> dictionary6 = ((rule.Checkpoints == null) ? dictionary3 : Sections(tokens));
-						QuestAdventureProfile questAdventureProfile = Profile(num, num7, maze2, num2, rule.Minimum, checked((ushort)num9), list5.ToArray(), templates.Quest) with
+						QuestAdventureProfile questAdventureProfile = Profile(num, num7, maze2, num2, rule.Minimum, checked((ushort)num9), list6.ToArray(), templates.Quest) with
 						{
 							QuestOnlyEntry = (flag4 && rule.Cinematic == 0),
 							TerminalScene = questTerminalScene,
 							ObjectiveMap = (uint)targetMap,
 							ClearMap = (uint)clear,
+							AlternativeClearMaps = (questClearCondition?.Alternatives.Select((int m) => checked((uint)m)).ToArray() ?? Array.Empty<uint>()),
 							HuntMonster = (uint)rule.HuntMonster,
 							CheckpointTargets = (rule.Checkpoints ?? Array.Empty<PvfQuestObjectives.CheckpointTarget>()),
 							CinematicScene = rule.Cinematic,
 							CinematicAutoExit = rule.AutoExitCinematic,
 							EntryDifficulties = array8,
 							NoFatigue = tokens.Any((PvfToken t) => t.Kind == 3 && t.Text == "[no fatigue]"),
+							AutoRevivalDungeon = tokens.Any((PvfToken t) => t.Kind == 3 && t.Text == "[auto revival dungeon]"),
 							ExperienceWeight = experienceWeight,
 							DisableDrop = dictionary6.ContainsKey("[disable drop item]"),
 							DisableExperience = dictionary6.ContainsKey("[disable exp]"),
-							FreeSkillMaterials = (rule.Checkpoints != null && Value(tokens, "[free skill consume item]") is int num12 && num12 == 1),
+							ExcludeGoldDrop = dictionary6.ContainsKey("[exclude gold drop]"),
+							FreeSkillMaterials = (rule.Checkpoints != null && Value(tokens, "[free skill consume item]") is int num14 && num14 == 1),
 							DisableCardReward = dictionary6.ContainsKey("[disable clear reward]"),
 							NoClearGold = (dictionary6.ContainsKey("[disable clear gold reward]") || dictionary6.ContainsKey("[disable clear reward]"))
 						};
@@ -790,84 +1057,87 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 						questAdventureProfile = questAdventureProfile.SelectDifficulty(array8[0]);
 						if (!dictionary2.TryGetValue(num9, out var value3))
 						{
-							value3 = (dictionary2[num9] = new List<QuestAdventureProfile>());
+							List<QuestAdventureProfile> list4 = (dictionary2[num9] = new List<QuestAdventureProfile>());
+							value3 = list4;
 						}
 						value3.Add(questAdventureProfile);
 					}
-					catch (Exception ex3) when ((ex3 is InvalidDataException || ex3 is FileNotFoundException || ex3 is OverflowException) ? true : false)
+					catch (Exception ex3) when (((ex3 is InvalidDataException || ex3 is FileNotFoundException || ex3 is OverflowException) ? 1 : 0) != 0)
 					{
 						list2.Add(new PvfAdventureExclusion(num, num7, num9, ex3.Message));
 					}
 				}
 			}
-			bool flag7 = list3.Count > 1 && list3.Count == dictionary4.Count && dictionary4.Values.All((uint? w) => w.HasValue) && dictionary4.Values.Sum((uint? w) => w.Value) > 0;
-			if (dictionary4.Count > 1 && dictionary4.Values.Any((uint? w) => w.HasValue) && !flag7)
+			bool flag10 = list3.Count > 1 && list3.Count == dictionary4.Count && dictionary4.Values.All((uint? w) => w.HasValue) && dictionary4.Values.Sum((uint? w) => w.Value) > 0;
+			if (dictionary4.Count > 1 && dictionary4.Values.Any((uint? w) => w.HasValue) && !flag10)
 			{
 				list3.Clear();
 				list2.Add(new PvfAdventureExclusion(num, -1, 0, "Weighted maze set incomplete or empty; local fallback cannot change source probabilities"));
 			}
+			allowAuxiliaryRoom = ((num == 100005062 || num == 100005064) ? true : false);
+			bool flag11 = allowAuxiliaryRoom && array.Length == 12 && list3.Count == array.Length && dictionary4.Values.All((uint? weight) => !weight.HasValue) && !templates.OrdinaryVariants.ContainsKey(num.ToString()) && text2.StartsWith("contents/2026/normaldungeon/dungeon/", StringComparison.OrdinalIgnoreCase);
 			int count = list.Count;
-			foreach (var item6 in list3)
+			foreach (var item10 in list3)
 			{
-				var (num13, maze3) = item6;
+				var (num15, maze3) = item10;
 				if (hashSet.Contains(num))
 				{
-					list2.Add(new PvfAdventureExclusion(num, num13, 0, "Legion requires dedicated admission and settlement"));
+					list2.Add(new PvfAdventureExclusion(num, num15, 0, "Legion requires dedicated admission and settlement"));
 					continue;
 				}
 				if (content.Source.Contains("etc/curseofbloodyfruit/curseofbloodyfruitparameter.etc") && ((object)content.GetRubyCurse().FindFloor(num) != null || content.GetRubyCurse().HiddenDungeons.ContainsKey(num)))
 				{
-					list2.Add(new PvfAdventureExclusion(num, num13, 0, "Ruby requires account progress, frozen routes and dedicated chest settlement"));
+					list2.Add(new PvfAdventureExclusion(num, num15, 0, "Ruby requires account progress, frozen routes and dedicated chest settlement"));
 					continue;
 				}
 				if (dictionary3.TryGetValue("[dungeon type]", out var value4) && value4.Any((object[] r) => r != null && r.Length == 1 && r[0] is string text3 && text3 == "tower of dazzlement"))
 				{
-					list2.Add(new PvfAdventureExclusion(num, num13, 0, "Dazzlement requires its weekly stash and dedicated result flow"));
+					list2.Add(new PvfAdventureExclusion(num, num15, 0, "Dazzlement requires its weekly stash and dedicated result flow"));
 					continue;
 				}
 				if (dictionary3.TryGetValue("[dungeon type]", out var value5) && value5.Any((object[] r) => r != null && r.Length == 1 && r[0] is string text3 && text3 == "pre asrahan"))
 				{
-					list2.Add(new PvfAdventureExclusion(num, num13, 0, "Asrahan Pre requires its original roster, vote, weekly admission and frozen rewards"));
+					list2.Add(new PvfAdventureExclusion(num, num15, 0, "Asrahan Pre requires its original roster, vote, weekly admission and frozen rewards"));
 					continue;
 				}
 				if (dictionary3.TryGetValue("[dungeon type]", out var value6) && value6.Any((object[] r) => r != null && r.Length == 1 && r[0] is string text3 && text3 == "tower of grave"))
 				{
-					list2.Add(new PvfAdventureExclusion(num, num13, 0, "Grave requires timed repeating rooms and weekly account rewards"));
+					list2.Add(new PvfAdventureExclusion(num, num15, 0, "Grave requires timed repeating rooms and weekly account rewards"));
 					continue;
 				}
 				if (dictionary3.ContainsKey("[tower of grief]"))
 				{
-					list2.Add(new PvfAdventureExclusion(num, num13, 0, "Grief requires saved floor progress and dedicated APC settlement"));
+					list2.Add(new PvfAdventureExclusion(num, num15, 0, "Grief requires saved floor progress and dedicated APC settlement"));
 					continue;
 				}
 				if (content.Source.Contains("etc/dungeonetc/bossrushdungeoninfo.etc") && content.GetSpiritHeaven().Dungeon == num)
 				{
-					list2.Add(new PvfAdventureExclusion(num, num13, 0, "Spirit Heaven requires timed dynamic rooms and dedicated score rewards"));
+					list2.Add(new PvfAdventureExclusion(num, num15, 0, "Spirit Heaven requires timed dynamic rooms and dedicated score rewards"));
 					continue;
 				}
 				if (content.Source.Contains("contents/2024/asrahanlibrary/etc/asrahanlibrary.cos") && content.GetAsrahanLibrary().Dungeon == num)
 				{
-					list2.Add(new PvfAdventureExclusion(num, num13, 0, "Library requires prepared per-owner drops, progress reservation and ordered spawn groups"));
+					list2.Add(new PvfAdventureExclusion(num, num15, 0, "Library requires prepared per-owner drops, progress reservation and ordered spawn groups"));
 					continue;
 				}
 				if (content.Source.Contains("contents/2023/arbitrator/etc/arbitrator.cos") && content.GetArbitrator().Dungeon == num)
 				{
-					list2.Add(new PvfAdventureExclusion(num, num13, 0, "Arbitrator requires prepared drops, progress reservation and authored hell waves"));
+					list2.Add(new PvfAdventureExclusion(num, num15, 0, "Arbitrator requires prepared drops, progress reservation and authored hell waves"));
 					continue;
 				}
 				if (content.Source.Contains("etc/dungeonetc/outrageofstormdungeoninfo.cos") && content.GetStorm().Variants.ContainsKey(num))
 				{
-					list2.Add(new PvfAdventureExclusion(num, num13, 0, "Storm requires weekly roster/first fatigue or hell-channel stones and dedicated rewards"));
+					list2.Add(new PvfAdventureExclusion(num, num15, 0, "Storm requires weekly roster/first fatigue or hell-channel stones and dedicated rewards"));
 					continue;
 				}
 				if (content.Source.Contains("contents/2021/thewatcherofcrack/etc/thewatcherofcrack.etc") && content.GetWatcher().Variants.ContainsKey(num))
 				{
-					list2.Add(new PvfAdventureExclusion(num, num13, 0, "Watcher requires gauge, ticket/fatigue admission and dedicated intruder/clear handling"));
+					list2.Add(new PvfAdventureExclusion(num, num15, 0, "Watcher requires gauge, ticket/fatigue admission and dedicated intruder/clear handling"));
 					continue;
 				}
 				if (content.Source.Contains("etc/dungeonetc/assaultmodedungeoninfo.etc") && (content.GetAssault().Missions.ContainsKey(num) || content.GetAssault().DisplayRoots.Contains(num)))
 				{
-					list2.Add(new PvfAdventureExclusion(num, num13, 0, "Assault requires native selection, ticket/fatigue admission and daily clear credit"));
+					list2.Add(new PvfAdventureExclusion(num, num15, 0, "Assault requires native selection, ticket/fatigue admission and daily clear credit"));
 					continue;
 				}
 				object[] array9 = One(dictionary3, "[warriors dungeon]");
@@ -876,7 +1146,7 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 					value = array9[0] as string;
 					if (value != null && value == "Tayberrs")
 					{
-						list2.Add(new PvfAdventureExclusion(num, num13, 0, "Tayberrs requires shared admission and durable card claims"));
+						list2.Add(new PvfAdventureExclusion(num, num15, 0, "Tayberrs requires shared admission and durable card claims"));
 						continue;
 					}
 				}
@@ -886,7 +1156,7 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 					value = array9[0] as string;
 					if (value != null && value == "pre bakal")
 					{
-						list2.Add(new PvfAdventureExclusion(num, num13, 0, "Total War requires dedicated admission and settlement"));
+						list2.Add(new PvfAdventureExclusion(num, num15, 0, "Total War requires dedicated admission and settlement"));
 						continue;
 					}
 				}
@@ -896,7 +1166,7 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 					value = array9[0] as string;
 					if (value != null && value == "black purgatory")
 					{
-						list2.Add(new PvfAdventureExclusion(num, num13, 0, "Black Purgatory requires shared admission, APC state and frozen rewards"));
+						list2.Add(new PvfAdventureExclusion(num, num15, 0, "Black Purgatory requires shared admission, APC state and frozen rewards"));
 						continue;
 					}
 				}
@@ -906,31 +1176,32 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 					value = array9[0] as string;
 					if (value != null && value == "destroyed castle of dead")
 					{
-						list2.Add(new PvfAdventureExclusion(num, num13, 0, "Castle requires a frozen exploration board and paid party admission"));
+						list2.Add(new PvfAdventureExclusion(num, num15, 0, "Castle requires a frozen exploration board and paid party admission"));
 						continue;
 					}
 				}
 				array9 = One(dictionary3, "[dungeon type]");
-				if (array9 == null || array9.Length != 1)
+				bool flag12;
+				if (array9 != null && array9.Length == 1)
 				{
-					goto IL_18cd;
+					value = array9[0] as string;
+					switch (value)
+					{
+					case "white cloud valley":
+					case "solidaris":
+					case "noblesse code semiraid":
+						break;
+					default:
+						goto IL_221a;
+					}
+					flag12 = true;
+					goto IL_1d7f;
 				}
-				value = array9[0] as string;
-				switch (value)
+				goto IL_221a;
+				IL_1d7f:
+				if (flag12)
 				{
-				case "white cloud valley":
-				case "solidaris":
-				case "noblesse code semiraid":
-					break;
-				default:
-					goto IL_18cd;
-				}
-				bool flag8 = true;
-				goto IL_18d0;
-				IL_18d0:
-				if (flag8)
-				{
-					list2.Add(new PvfAdventureExclusion(num, num13, 0, "Seon requires frozen progress and paid party admission"));
+					list2.Add(new PvfAdventureExclusion(num, num15, 0, "Seon requires frozen progress and paid party admission"));
 					continue;
 				}
 				array9 = One(dictionary3, "[dungeon type]");
@@ -939,24 +1210,25 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 					value = array9[0] as string;
 					if (value != null && value == "meister laboratory")
 					{
-						list2.Add(new PvfAdventureExclusion(num, num13, 0, "Laboratory requires shared paid phases and dedicated settlement"));
+						list2.Add(new PvfAdventureExclusion(num, num15, 0, "Laboratory requires shared paid phases and dedicated settlement"));
 						continue;
 					}
 				}
 				array9 = One(dictionary3, "[dungeon type]");
 				if (array9 != null && array9.Length == 1 && array9[0] is string type && PvfWeiyangCatalog.IsWeiyang(type))
 				{
-					list2.Add(new PvfAdventureExclusion(num, num13, 0, "Weiyang requires dedicated admission and settlement"));
+					list2.Add(new PvfAdventureExclusion(num, num15, 0, "Weiyang requires dedicated admission and settlement"));
 					continue;
 				}
 				int[] array10 = templates.OrdinaryVariants.GetValueOrDefault(num.ToString()) ?? Array.Empty<int>();
-				if (list3.Count > 1 && !flag7 && !array10.Contains(num13) && (array10.Length != 0 || hashSet3.Count == 0))
+				bool flag13 = num15 == 0 && array10.Length == 0 && (Cn110NormalDungeonCatalog.IsModernOrdinary(text2) || num == 100004136);
+				if (list3.Count > 1 && !flag10 && !flag13 && !flag11 && !array10.Contains(num15) && (array10.Length != 0 || hashSet3.Count == 0))
 				{
-					list2.Add(new PvfAdventureExclusion(num, num13, 0, "Ordinary variant outside existing selection"));
+					list2.Add(new PvfAdventureExclusion(num, num15, 0, "Ordinary variant outside existing selection"));
 				}
 				else
 				{
-					if (!flag7 && array10.Length == 0 && hashSet3.Count > 0 && list.Count > count)
+					if (!flag10 && array10.Length == 0 && hashSet3.Count > 0 && list.Count > count)
 					{
 						continue;
 					}
@@ -965,16 +1237,16 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 						if (text.Contains("aradodyssey/", StringComparison.OrdinalIgnoreCase))
 						{
 							Dictionary<string, List<object[]>> fields = Sections(tokens);
-							list.Add(OdysseyProfile(num, num13, maze3, num2, num4, fields, OdysseyDifficulty(fields)) with
+							list.Add(OdysseyProfile(num, num15, maze3, num2, num4, fields, OdysseyDifficulty(fields)) with
 							{
-								MazeWeight = (flag7 ? dictionary4[num13] : ((uint?)null))
+								MazeWeight = (flag10 ? dictionary4[num15] : ((uint?)null))
 							});
 							continue;
 						}
-						bool flag9 = PvfBoostUpTraining.IsTraining(tokens);
+						bool flag14 = PvfBoostUpTraining.IsTraining(tokens);
 						int sequence2 = 1;
-						List<QuestAdventureRoom> list8 = new List<QuestAdventureRoom>();
-						foreach (Cell item7 in maze3.Cells.OrderBy((Cell c) =>
+						List<QuestAdventureRoom> list9 = new List<QuestAdventureRoom>();
+						foreach (Cell item11 in maze3.Cells.OrderBy((Cell c) =>
 						{
 							(int, int) key3 = c.Key;
 							(int, int) start = maze3.Start;
@@ -986,65 +1258,74 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 							return key3.Item1 == boss2.Item1 && key3.Item2 == boss2.Item2;
 						}))
 						{
-							list8.Add(Room(item7, item7.Map, num2, ref sequence2, flag9, templates.Ordinary));
+							list9.Add(Room(item11, item11.Map, num2, ref sequence2, flag14, templates.Ordinary, 0, odyssey: false, specialPassiveItems));
 						}
-						if (!flag)
+						if (!flag && list9[list9.Count - 1].Map.Records.Length == 0)
 						{
-							if (list8[list8.Count - 1].Map.Records.Length == 0)
-							{
-								throw Bad("Empty boss needs scripted completion");
-							}
+							throw Bad("Empty boss needs scripted completion");
 						}
-						QuestAdventureProfile questAdventureProfile2 = Profile(num, num13, maze3, num2, num4, 0, list8.ToArray(), templates.Ordinary) with
+						QuestAdventureProfile profile = Profile(num, num15, maze3, num2, num4, 0, list9.ToArray(), templates.Ordinary) with
 						{
-							MazeWeight = (flag7 ? dictionary4[num13] : ((uint?)null)),
+							MazeWeight = (flag10 ? dictionary4[num15] : ((uint?)null)),
+							AllowsPractice = (!flag && !flag14 && Cn110OrdinaryPractice.Allows(tokens)),
 							NoFatigue = tokens.Any((PvfToken t) => t.Kind == 3 && t.Text == "[no fatigue]"),
+							AutoRevivalDungeon = tokens.Any((PvfToken t) => t.Kind == 3 && t.Text == "[auto revival dungeon]"),
 							ExperienceWeight = experienceWeight,
 							DisableDrop = dictionary3.ContainsKey("[disable drop item]"),
 							DisableExperience = dictionary3.ContainsKey("[disable exp]"),
+							ExcludeGoldDrop = dictionary3.ContainsKey("[exclude gold drop]"),
 							DisableCardReward = dictionary3.ContainsKey("[disable clear reward]"),
 							NoClearGold = (dictionary3.ContainsKey("[disable clear gold reward]") || dictionary3.ContainsKey("[disable clear reward]"))
 						};
-						List<QuestAdventureProfile> list9 = list;
-						QuestAdventureProfile item2;
+						QuestAdventureProfile item6;
 						if (flag)
 						{
-							item2 = PvfTrainingRoom.Apply(tokens, questAdventureProfile2);
+							item6 = PvfTrainingRoom.Apply(tokens, profile);
 						}
 						else
 						{
-							item2 = (flag9 ? PvfBoostUpTraining.Apply(tokens, questAdventureProfile2) : questAdventureProfile2);
+							item6 = (flag14 ? PvfBoostUpTraining.Apply(tokens, profile) : Cn110NormalDungeonCatalog.ForMaze(profile, dictionary3, num15, array.Length, content.Source.Fingerprint));
 						}
-						list9.Add(item2);
+						list.Add(item6);
 					}
-					catch (Exception ex4) when ((ex4 is InvalidDataException || ex4 is FileNotFoundException || ex4 is OverflowException) ? true : false)
+					catch (Exception ex4) when (((ex4 is InvalidDataException || ex4 is FileNotFoundException || ex4 is OverflowException) ? 1 : 0) != 0)
 					{
-						list2.Add(new PvfAdventureExclusion(num, num13, 0, ex4.Message));
+						list2.Add(new PvfAdventureExclusion(num, num15, 0, ex4.Message));
 					}
 				}
 				continue;
-				IL_18cd:
-				flag8 = false;
-				goto IL_18d0;
+				IL_221a:
+				flag12 = false;
+				goto IL_1d7f;
 			}
-			if (flag7 && list.Count - count != list3.Count)
+			if ((flag10 | flag11) && list.Count - count != list3.Count)
 			{
 				list.RemoveRange(count, list.Count - count);
-				list2.Add(new PvfAdventureExclusion(num, -1, 0, "Weighted maze set incomplete; partial normalization would change source probabilities"));
+				list2.Add(new PvfAdventureExclusion(num, -1, 0, "Verified maze set incomplete; partial selection would change probabilities"));
 			}
 		}
-		foreach (KeyValuePair<int, List<QuestAdventureProfile>> item8 in dictionary2.Where((KeyValuePair<int, List<QuestAdventureProfile>> p) => p.Value.Count != 1))
+		foreach (KeyValuePair<int, List<QuestAdventureProfile>> item12 in dictionary2.Where((KeyValuePair<int, List<QuestAdventureProfile>> p) => p.Value.Count != 1))
 		{
-			item8.Deconstruct(out key, out var value7);
+			item12.Deconstruct(out key, out var value7);
 			int quest2 = key;
 			List<QuestAdventureProfile> list10 = value7;
 			list2.Add(new PvfAdventureExclusion((int)((list10[0].Id <= int.MaxValue) ? list10[0].Id : 0), -1, quest2, "Ambiguous quest maze selection"));
 		}
 		list2.AddRange(missingStoryScripts.Select((string path) => new PvfAdventureExclusion(0, -1, 0, "Unregistered archive script: " + path)));
-		return new PvfAdventureCatalog(list.ToArray(), (from p in dictionary2
-			where p.Value.Count == 1
-			orderby p.Key
-			select p.Value[0]).ToArray(), list2.ToArray());
+		return new PvfAdventureCatalog(list.ToArray(), dictionary2.Where((KeyValuePair<int, List<QuestAdventureProfile>> p) =>
+		{
+			KeyValuePair<int, List<QuestAdventureProfile>> keyValuePair = p;
+			return keyValuePair.Value.Count == 1;
+		}).OrderBy((KeyValuePair<int, List<QuestAdventureProfile>> p) =>
+		{
+			KeyValuePair<int, List<QuestAdventureProfile>> keyValuePair = p;
+			return keyValuePair.Key;
+		}).Select((KeyValuePair<int, List<QuestAdventureProfile>> p) =>
+		{
+			KeyValuePair<int, List<QuestAdventureProfile>> keyValuePair = p;
+			return keyValuePair.Value[0];
+		})
+			.ToArray(), list2.ToArray());
 		static bool Combat(QuestAdventureRoom room)
 		{
 			return room.Map.Records.Length > room.NonBlockingEntities.Length;
@@ -1053,8 +1334,6 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 
 	internal static QuestElevator? ElevatorOf(PvfToken[] tokens)
 	{
-		int num = default;
-		int num2 = default;
 		Dictionary<string, List<object[]>> fields = Sections(tokens);
 		object[] array = One(fields, "[passive object]");
 		object[] array2 = One(fields, "[special passive object]");
@@ -1063,6 +1342,8 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 		{
 			return null;
 		}
+		int num = 0;
+		int num2 = 0;
 		int num3;
 		if (array2 != null && array2.Length == 11)
 		{
@@ -1083,7 +1364,7 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 							if (array2[8] is int && array2[9] is int && array2[10] is int)
 							{
 								num3 = ((num <= 0) ? 1 : 0);
-								goto IL_0182;
+								goto IL_018b;
 							}
 						}
 					}
@@ -1091,13 +1372,12 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			}
 		}
 		num3 = 1;
-		goto IL_0182;
-		IL_0182:
+		goto IL_018b;
+		IL_018b:
 		bool flag = (byte)num3 != 0;
 		if (!flag)
 		{
-			bool flag2 = ((num2 < 1 || num2 > 255) ? true : false);
-			flag = flag2;
+			flag = ((num2 < 1 || num2 > 255) ? true : false);
 		}
 		if (flag || array3.Length != 12 || array3.Any((object n) => !(n is int)))
 		{
@@ -1127,7 +1407,7 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 		array3[num] = array;
 		num++;
 		array3[num] = array2;
-		actors2 = actors2 with
+		Actors actors3 = actors2 with
 		{
 			Records = array3
 		};
@@ -1140,11 +1420,10 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 		array4[num] = BinaryPrimitives.ReadUInt16LittleEndian(array.AsSpan(6));
 		num++;
 		array4[num] = BinaryPrimitives.ReadUInt16LittleEndian(array2.AsSpan(6));
-		actors2 = actors2 with
+		return actors3 with
 		{
 			NonBlocking = array4
 		};
-		return actors2;
 		byte[] Actor(uint code, byte level, byte type, bool hidden, int offset)
 		{
 			byte[] array5 = new byte[22];
@@ -1160,10 +1439,6 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 
 	internal static QuestAutoMove? AutoMoveOf(PvfToken[] tokens)
 	{
-		int num = default;
-		int num2 = default;
-		int num3 = default;
-		int num4 = default;
 		PvfToken[][] array = Nested(tokens, "[auto move map]").ToArray();
 		if (array.Length == 0)
 		{
@@ -1175,6 +1450,10 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 		}
 		Dictionary<string, List<object[]>> fields = Sections(array[0]);
 		object[] array2 = One(fields, "[next map grid xy]");
+		int num = 0;
+		int num2 = 0;
+		int num3 = 0;
+		int num4 = 0;
 		int num5;
 		if (array2 != null && array2.Length == 2)
 		{
@@ -1201,47 +1480,43 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 								if (obj3 is int)
 								{
 									num5 = (((int)obj3 == 0) ? 1 : 0);
-									goto IL_00e4;
+									goto IL_00f0;
 								}
 							}
 						}
 					}
 					num5 = 0;
-					goto IL_00e4;
+					goto IL_00f0;
 				}
 			}
 		}
 		int num6 = 1;
-		goto IL_00ea;
-		IL_00e4:
+		goto IL_00f7;
+		IL_00f0:
 		num6 = ((num5 == 0) ? 1 : 0);
-		goto IL_00ea;
-		IL_00ea:
+		goto IL_00f7;
+		IL_00f7:
 		bool flag = (byte)num6 != 0;
 		if (!flag)
 		{
-			bool flag2 = ((num < 0 || num > 255) ? true : false);
-			flag = flag2;
+			flag = ((num < 0 || num > 255) ? true : false);
 		}
-		bool flag3 = flag;
+		bool flag2 = flag;
+		if (!flag2)
+		{
+			flag2 = ((num2 < 0 || num2 > 255) ? true : false);
+		}
+		bool flag3 = flag2;
 		if (!flag3)
 		{
-			bool flag2 = ((num2 < 0 || num2 > 255) ? true : false);
-			flag3 = flag2;
+			flag3 = ((num3 < 0 || num3 > 32767) ? true : false);
 		}
 		bool flag4 = flag3;
 		if (!flag4)
 		{
-			bool flag2 = ((num3 < 0 || num3 > 32767) ? true : false);
-			flag4 = flag2;
+			flag4 = ((num4 < 0 || num4 > 32767) ? true : false);
 		}
-		bool flag5 = flag4;
-		if (!flag5)
-		{
-			bool flag2 = ((num4 < 0 || num4 > 32767) ? true : false);
-			flag5 = flag2;
-		}
-		if (flag5)
+		if (flag4)
 		{
 			throw Bad("Unsupported automatic map destination");
 		}
@@ -1365,7 +1640,7 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 	{
 		if (!scripts.TryGetValue(path, out PvfToken[] value))
 		{
-			value = (scripts[path] = content.Source.Read(path).ToArray());
+			return scripts[path] = content.Source.Read(path).ToArray();
 		}
 		return value;
 	}
@@ -1409,7 +1684,8 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			{
 				if (!result.TryGetValue(tag, out List<object[]> value))
 				{
-					value = (result[tag] = new List<object[]>());
+					List<object[]> list = (result[tag] = new List<object[]>());
+					value = list;
 				}
 				value.Add(current.ToArray());
 			}
@@ -1495,14 +1771,8 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 		throw Bad("Missing ordinary map candidates at " + cell.X + "," + cell.Y);
 	}
 
-	internal static Maze MazeOf(PvfToken[] tokens, bool quest = false, (int, int, int, int)[]? warps = null, int? startIndex = null, bool ordinaryCompatibility = false)
+	internal static Maze MazeOf(PvfToken[] tokens, bool quest = false, (int, int, int, int)[]? warps = null, int? startIndex = null, bool ordinaryCompatibility = false, (int, int)? bossOverride = null, bool allowAuxiliaryRoom = false, int? externalStartMap = null)
 	{
-		int width = default;
-		int num2 = default;
-		int item = default;
-		int item2 = default;
-		int num3 = default;
-		int num4 = default;
 		Dictionary<string, List<object[]>> dictionary = Sections(tokens);
 		if (!quest && dictionary.ContainsKey("[quest connection]"))
 		{
@@ -1529,12 +1799,17 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 		object[] array3 = One(dictionary, "[size]");
 		object[] array4 = One(dictionary, "[start map]");
 		object[] array5 = One(dictionary, "[boss map]");
+		if (bossOverride.HasValue)
+		{
+			(int, int) valueOrDefault = bossOverride.GetValueOrDefault();
+			array5 = new object[2] { valueOrDefault.Item1, valueOrDefault.Item2 };
+		}
 		if (!quest & ordinaryCompatibility)
 		{
 			object[][] array6 = new object[2][] { array4, array5 };
 			foreach (object[] array7 in array6)
 			{
-				if (array7.Length < 2 || array7.Length % 2 != 0 || array7.Any((object v) => !(v is int num13) || num13 < 0 || num13 > 255))
+				if (array7.Length < 2 || array7.Length % 2 != 0 || array7.Any((object v) => !(v is int num17) || num17 < 0 || num17 > 255))
 				{
 					throw Bad("Invalid ordinary entrance/boss candidates");
 				}
@@ -1544,14 +1819,20 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 		}
 		if (startIndex.HasValue)
 		{
-			int valueOrDefault = startIndex.GetValueOrDefault();
-			if (array4.Length == 0 || array4.Length % 2 != 0 || array4.Any((object v) => !(v is int)) || valueOrDefault < 0 || valueOrDefault >= array4.Length / 2)
+			int valueOrDefault2 = startIndex.GetValueOrDefault();
+			if (array4.Length == 0 || array4.Length % 2 != 0 || array4.Any((object v) => !(v is int)) || valueOrDefault2 < 0 || valueOrDefault2 >= array4.Length / 2)
 			{
 				throw Bad("Invalid authored floor entrance");
 			}
-			array4 = array4.Skip(valueOrDefault * 2).Take(2).ToArray();
+			array4 = array4.Skip(valueOrDefault2 * 2).Take(2).ToArray();
 		}
-		int num5;
+		int width = 0;
+		int num3 = 0;
+		int num4 = 0;
+		int num5 = 0;
+		int num6 = 0;
+		int num7 = 0;
+		int num8;
 		if (array3 != null && array3.Length == 2)
 		{
 			object obj = array3[0];
@@ -1561,69 +1842,71 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 				object obj2 = array3[1];
 				if (obj2 is int)
 				{
-					num2 = (int)obj2;
+					num3 = (int)obj2;
 					if (array4 != null && array4.Length == 2)
 					{
 						obj2 = array4[0];
 						if (obj2 is int)
 						{
-							item = (int)obj2;
+							num4 = (int)obj2;
 							obj = array4[1];
 							if (obj is int)
 							{
-								item2 = (int)obj;
+								num5 = (int)obj;
 								if (array5 != null && array5.Length == 2)
 								{
 									obj = array5[0];
 									if (obj is int)
 									{
-										num3 = (int)obj;
+										num6 = (int)obj;
 										obj2 = array5[1];
 										if (obj2 is int)
 										{
-											num4 = (int)obj2;
-											num5 = 1;
-											goto IL_0302;
+											num7 = (int)obj2;
+											num8 = 1;
+											goto IL_0bf3;
 										}
 									}
 								}
-								num5 = 0;
-								goto IL_0302;
+								num8 = 0;
+								goto IL_0bf3;
 							}
 						}
 					}
 				}
 			}
 		}
-		int num6 = 1;
-		goto IL_0308;
-		IL_0308:
-		bool flag = (byte)num6 != 0;
+		int num9 = 1;
+		goto IL_036d;
+		IL_036d:
+		bool flag = (byte)num9 != 0;
 		if (!flag)
 		{
-			bool flag2 = ((width < 1 || width > 256) ? true : false);
-			flag = flag2;
+			flag = ((width < 1 || width > 256) ? true : false);
 		}
-		bool flag3 = flag;
-		if (!flag3)
+		bool flag2 = flag;
+		if (!flag2)
 		{
-			bool flag2 = ((num2 < 1 || num2 > 256) ? true : false);
-			flag3 = flag2;
+			flag2 = ((num3 < 1 || num3 > 256) ? true : false);
 		}
-		if (flag3)
+		if (flag2)
 		{
 			throw Bad("Unsupported maze dimensions or start/boss selection");
 		}
-		if ((!quest && array2.Length != num2) || (quest && array2.Length > num2) || array2.Any((string l) => l.Length != width * 2) || array2.Any((string l) => Enumerable.Range(0, width).Any((int x) =>
+		if (!quest && width == 1 && num3 == 6 && array2.Length == 5 && num6 == 0 && num7 == 5 && array2[4] == "CC")
 		{
-			bool flag6 = l[2 * x] != l[2 * x + 1];
-			if (!flag6)
+			array2 = array2.Take(4).Append("KK").Append("CC")
+				.ToArray();
+		}
+		if ((!quest && array2.Length != num3) || (quest && array2.Length > num3) || array2.Any((string l) => l.Length != width * 2) || array2.Any((string l) => Enumerable.Range(0, width).Any((int x) =>
+		{
+			bool flag5 = l[2 * x] != l[2 * x + 1];
+			if (!flag5)
 			{
 				char c = l[2 * x];
-				bool flag7 = ((c < 'A' || c > 'P') ? true : false);
-				flag6 = flag7;
+				flag5 = ((c < 'A' || c > 'P') ? true : false);
 			}
-			return flag6;
+			return flag5;
 		})))
 		{
 			throw Bad("Door grid size/encoding mismatch");
@@ -1639,14 +1922,14 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 		}
 		Dictionary<(int, int), Cell> cells = new Dictionary<(int, int), Cell>();
 		Dictionary<(int, int), int[]> dictionary2 = new Dictionary<(int, int), int[]>();
-		int num7 = 0;
-		while (num7 < array8.Length)
+		int num10 = 0;
+		while (num10 < array8.Length)
 		{
-			string text2 = (array8[num7++] as string) ?? throw Bad("Invalid map kind");
+			string text2 = (array8[num10++] as string) ?? throw Bad("Invalid map kind");
 			List<int> list3 = new List<int>();
-			for (; num7 < array8.Length && array8[num7] is int item3; num7++)
+			for (; num10 < array8.Length && array8[num10] is int item; num10++)
 			{
-				list3.Add(item3);
+				list3.Add(item);
 			}
 			if ((text2 == "layered") & quest)
 			{
@@ -1656,14 +1939,13 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 				}
 				continue;
 			}
-			bool flag4 = (text2 == "boss_selection_probability" && !quest) & ordinaryCompatibility;
-			flag3 = ((text2 == "map" || text2 == "boss") ? true : false);
-			if ((!flag3 && !flag4) || list3.Count < 3 || ((!ordinaryCompatibility | quest) && list3.Count != 3))
+			bool flag3 = (text2 == "boss_selection_probability" && !quest) & ordinaryCompatibility;
+			if ((!(text2 == "map") && !(text2 == "boss") && 0 == 0 && !flag3) || list3.Count < 3 || ((!ordinaryCompatibility | quest) && list3.Count != 3))
 			{
 				throw Bad("Unsupported map specification");
 			}
 			int[] array9;
-			if (flag4)
+			if (flag3)
 			{
 				if ((list3.Count - 2) % 2 != 0 || list3.Skip(2).Chunk(2).Any((int[] pair) => pair[0] <= 0 || pair[1] < 0))
 				{
@@ -1681,19 +1963,19 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			{
 				throw Bad("Invalid map candidates");
 			}
-			int num8 = list3[0];
-			int num9 = list3[1];
-			int num10 = array9[0];
-			if (num8 < 0 || num9 < 0 || num8 >= width || num9 >= num2 || num9 >= array2.Length || num10 <= 0)
+			int num11 = list3[0];
+			int num12 = list3[1];
+			int num13 = array9[0];
+			if (num11 < 0 || num12 < 0 || num11 >= width || num12 >= num3 || num12 >= array2.Length || num13 <= 0)
 			{
 				throw Bad("Map cell is outside authored door grid");
 			}
-			Cell cell = new Cell(num8, num9, num10, array2[num9][2 * num8] - 65)
+			Cell cell = new Cell(num11, num12, num13, array2[num12][2 * num11] - 65)
 			{
 				Alternatives = array9.Skip(1).ToArray(),
 				BossTemplate = (text2 != "map")
 			};
-			if (cells.TryGetValue((num8, num9), out Cell value3))
+			if (cells.TryGetValue((num11, num12), out Cell value3))
 			{
 				if (!quest)
 				{
@@ -1701,17 +1983,17 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 					{
 						throw Bad("Ambiguous map cell");
 					}
-					int num = num9;
-					int num11 = num3;
-					int num12 = num4;
-					bool flag5 = num8 == num11 && num == num12;
-					if (cell.BossTemplate == flag5 && value3.BossTemplate != flag5)
+					int num14 = num12;
+					int num15 = num6;
+					int num16 = num7;
+					bool flag4 = num11 == num15 && num14 == num16;
+					if (cell.BossTemplate == flag4 && value3.BossTemplate != flag4)
 					{
-						cells[(num8, num9)] = cell;
+						cells[(num11, num12)] = cell;
 					}
 					else if (cell.BossTemplate == value3.BossTemplate)
 					{
-						cells[(num8, num9)] = value3 with
+						cells[(num11, num12)] = value3 with
 						{
 							Alternatives = value3.Alternatives.Concat(array9).Distinct().ToArray()
 						};
@@ -1720,7 +2002,7 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			}
 			else
 			{
-				cells.Add((num8, num9), cell);
+				cells.Add((num11, num12), cell);
 			}
 		}
 		foreach (var (key, array11) in dictionary2)
@@ -1731,7 +2013,15 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			}
 			value4.Layers = array11;
 		}
-		if (!cells.ContainsKey((item, item2)) || !cells.ContainsKey((num3, num4)))
+		if (!cells.ContainsKey((num4, num5)) && externalStartMap.HasValue)
+		{
+			int valueOrDefault3 = externalStartMap.GetValueOrDefault();
+			if (valueOrDefault3 > 0 && num4 >= 0 && num4 < width && num5 >= 0 && num5 < num3 && num5 < array2.Length)
+			{
+				cells.Add((num4, num5), new Cell(num4, num5, valueOrDefault3, array2[num5][2 * num4] - 65));
+			}
+		}
+		if (!cells.ContainsKey((num4, num5)) || !cells.ContainsKey((num6, num7)))
 		{
 			throw Bad("Missing start/boss cell");
 		}
@@ -1739,24 +2029,24 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 		{
 			if (cells.ContainsKey((w.Item1, w.Item2)) && cells.ContainsKey((w.Item3, w.Item4)))
 			{
-				var (num13, num14, num15, num16) = w;
-				if (num13 == num15)
+				var (num17, num18, num19, num20) = w;
+				if (num17 == num19)
 				{
-					return num14 != num16;
+					return num18 != num20;
 				}
 				return true;
 			}
 			return false;
 		}).Distinct().Order()
 			.ToArray();
-		foreach (IGrouping<(int, int), (int, int, int, int)> item4 in from w in array12
+		foreach (IGrouping<(int, int), (int, int, int, int)> item2 in from w in array12
 			group w by (w.Item1, w.Item2))
 		{
-			cells[item4.Key].Warps = item4.Select(((int, int, int, int) w) => new int[2] { w.Item3, w.Item4 }).ToArray();
+			cells[item2.Key].Warps = item2.Select(((int, int, int, int) w) => new int[2] { w.Item3, w.Item4 }).ToArray();
 		}
 		Stack<Cell> stack = new Stack<Cell>();
-		stack.Push(cells[(item, item2)]);
-		HashSet<(int, int)> hashSet = new HashSet<(int, int)> { (item, item2) };
+		stack.Push(cells[(num4, num5)]);
+		HashSet<(int, int)> hashSet = new HashSet<(int, int)> { (num4, num5) };
 		Cell result;
 		while (stack.TryPop(out result))
 		{
@@ -1769,39 +2059,55 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 				}
 			}
 		}
-		if (hashSet.Count != cells.Count && (!quest || !hashSet.Contains((num3, num4))))
+		if (hashSet.Count != cells.Count && (!quest || !hashSet.Contains((num6, num7))) && (!allowAuxiliaryRoom || !Cn110NormalDungeonCatalog.OnlyAuxiliaryRoom(cells.Values, hashSet, (num6, num7))))
 		{
 			throw Bad("Disconnected cells need additional movement rules");
 		}
-		return new Maze((item, item2), (num3, num4), cells.Values.ToArray());
-		IL_0302:
-		num6 = ((num5 == 0) ? 1 : 0);
-		goto IL_0308;
+		return new Maze((num4, num5), (num6, num7), cells.Values.ToArray());
+		IL_0bf3:
+		num9 = ((num8 == 0) ? 1 : 0);
+		goto IL_036d;
 		static bool Connected(Cell a, Cell b)
 		{
-			int num13 = b.X - a.X;
-			int num14 = b.Y - a.Y;
-			switch (num13)
+			int num17 = b.X - a.X;
+			int num18 = b.Y - a.Y;
+			switch (num17)
 			{
 			case 1:
-				if (num14 == 0)
+				if (num18 == 0)
 				{
-					return (a.Doors & 1) != 0 && (b.Doors & 4) != 0;
+					if ((a.Doors & 1) != 0)
+					{
+						return (b.Doors & 4) != 0;
+					}
+					return false;
 				}
 				break;
 			case -1:
-				if (num14 == 0)
+				if (num18 == 0)
 				{
-					return (a.Doors & 4) != 0 && (b.Doors & 1) != 0;
+					if ((a.Doors & 4) != 0)
+					{
+						return (b.Doors & 1) != 0;
+					}
+					return false;
 				}
 				break;
 			case 0:
-				switch (num14)
+				switch (num18)
 				{
 				case -1:
-					return (a.Doors & 2) != 0 && (b.Doors & 8) != 0;
+					if ((a.Doors & 2) != 0)
+					{
+						return (b.Doors & 8) != 0;
+					}
+					return false;
 				case 1:
-					return (a.Doors & 8) != 0 && (b.Doors & 2) != 0;
+					if ((a.Doors & 8) != 0)
+					{
+						return (b.Doors & 2) != 0;
+					}
+					return false;
 				}
 				break;
 			}
@@ -1832,8 +2138,7 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 					if (!flag)
 					{
 						int bits = t.Bits;
-						bool flag2 = ((bits < 0 || bits > 255) ? true : false);
-						flag = flag2;
+						flag = ((bits < 0 || bits > 255) ? true : false);
 					}
 					return flag;
 				}))
@@ -1846,14 +2151,14 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 		return list.ToArray();
 	}
 
-	internal static Actors ActorsOf(PvfToken[] tokens, int level, int first, bool story, bool odyssey = false)
+	internal static Actors ActorsOf(PvfToken[] tokens, int level, int first, bool story, bool odyssey = false, bool repeatedMonsters = false)
 	{
 		Dictionary<string, List<object[]>> dictionary = Sections(tokens);
 		if (dictionary.ContainsKey("[monster condition]") || dictionary.ContainsKey("[monster replace]"))
 		{
 			throw Bad("Special actor collection unsupported");
 		}
-		object[] array = One(dictionary, "[monster]");
+		object[] array = ((repeatedMonsters && dictionary.TryGetValue("[monster]", out var value)) ? value.SelectMany((object[] block) => block).ToArray() : One(dictionary, "[monster]"));
 		object[] array2 = One(dictionary, "[monster team]");
 		List<byte[]> list = new List<byte[]>();
 		List<ushort> list2 = new List<ushort>();
@@ -1913,40 +2218,36 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			bool flag2 = !story && !flag;
 			if (flag2)
 			{
-				int num6 = (int)array3[6];
-				bool flag3 = (uint)(num6 - 1) <= 1u;
-				flag2 = !flag3 || (int)array3[7] != 1;
+				flag2 = (uint)((int)array3[6] - 1) > 1u || (int)array3[7] != 1;
 			}
-			bool flag4 = flag2;
+			bool flag3 = flag2;
+			if (!flag3)
+			{
+				flag3 = (uint)num4 > 1u;
+			}
+			bool flag4 = flag3;
 			if (!flag4)
 			{
-				bool flag3 = (uint)num4 <= 1u;
-				flag4 = !flag3;
+				flag4 = ((num5 < 1 || num5 > 255) ? true : false);
 			}
-			bool flag5 = flag4;
-			if (!flag5)
-			{
-				bool flag3 = ((num5 < 1 || num5 > 255) ? true : false);
-				flag5 = flag3;
-			}
-			if (flag5)
+			if (flag4)
 			{
 				throw Bad("Conditional monster level/fields");
 			}
 			if (num3 > 0)
 			{
-				int num7 = ((array2.Length > num) ? ((int)array2[num]) : 100);
-				if (num7 < 0)
+				int num6 = ((array2.Length > num) ? ((int)array2[num]) : 100);
+				if (num6 < 0)
 				{
 					throw Bad("Invalid monster team");
 				}
-				ushort num8 = checked((ushort)(first + list.Count));
+				ushort num7 = checked((ushort)(first + list.Count));
 				byte[] array4 = new byte[22];
 				BinaryPrimitives.WriteUInt32LittleEndian(array4.AsSpan(2), (uint)num);
-				BinaryPrimitives.WriteUInt16LittleEndian(array4.AsSpan(6), num8);
+				BinaryPrimitives.WriteUInt16LittleEndian(array4.AsSpan(6), num7);
 				BinaryPrimitives.WriteUInt32LittleEndian(array4.AsSpan(8), (uint)num3);
 				array4[12] = (byte)num5;
-				bool flag6 = num7 != 0 && !list4.Any((string f) =>
+				bool flag5 = num6 != 0 && !list4.Any((string f) =>
 				{
 					switch (f)
 					{
@@ -1959,16 +2260,16 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 						return false;
 					}
 				});
-				array4[13] = (byte)((list4.Contains("[boss]") && (story | flag6)) ? 3u : ((list4.Contains("[named]") & flag6) ? 2u : 0u));
-				BinaryPrimitives.WriteUInt32LittleEndian(array4.AsSpan(17), (uint)num7);
+				array4[13] = (byte)((list4.Contains("[boss]") && (story | flag5)) ? 3u : ((list4.Contains("[named]") & flag5) ? 2u : 0u));
+				BinaryPrimitives.WriteUInt32LittleEndian(array4.AsSpan(17), (uint)num6);
 				list.Add(array4);
-				if (!flag6)
+				if (!flag5)
 				{
-					list2.Add(num8);
+					list2.Add(num7);
 				}
-				if (story && num7 != 0 && list4.Contains("[boss]") && list4.Any((string f) => (f == "[dummy]" || f == "[displayhuntdummy]") ? true : false))
+				if (story && num6 != 0 && list4.Contains("[boss]") && list4.Any((string f) => (f == "[dummy]" || f == "[displayhuntdummy]") ? true : false))
 				{
-					list3.Add(num8);
+					list3.Add(num7);
 				}
 			}
 			num++;
@@ -1980,34 +2281,33 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 		if (dictionary.ContainsKey("[ai character]"))
 		{
 			object[] array5 = One(dictionary, "[ai character]");
+			int num8 = 0;
 			int num9 = 0;
-			int num10 = 0;
-			while (num10 < array5.Length)
+			while (num9 < array5.Length)
 			{
-				object[] array6 = array5.Skip(num10).Take(4).ToArray();
+				object[] array6 = array5.Skip(num9).Take(4).ToArray();
 				if (array6.Length != 4 || array6.Any((object v) => !(v is int)) || (int)array6[0] <= 0)
 				{
 					throw Bad("Invalid APC fields");
 				}
-				num10 += 4;
+				num9 += 4;
 				List<string> list5 = new List<string>();
-				for (; num10 < array5.Length && array5[num10] is string text3; num10++)
+				for (; num9 < array5.Length && array5[num9] is string text3; num9++)
 				{
 					list5.Add(text3.ToLowerInvariant());
 				}
-				if (num10 + 2 > array5.Length || !(array5[num10] is int) || !(array5[num10 + 1] is int))
+				if (num9 + 2 > array5.Length || !(array5[num9] is int) || !(array5[num9 + 1] is int))
 				{
 					throw Bad("Invalid APC tail");
 				}
-				num10 += 2;
-				bool flag5 = list5.Count == 0;
-				if (!flag5)
+				num9 += 2;
+				bool flag6 = list5.Count == 0;
+				if (!flag6)
 				{
 					string text4 = list5[0];
-					bool flag4 = ((text4 == "[character]" || text4 == "[monster]") ? true : false);
-					flag5 = !flag4;
+					flag6 = (!(text4 == "[character]") && !(text4 == "[monster]")) || 1 == 0;
 				}
-				if (flag5 || list5.Any((string f) =>
+				if (flag6 || list5.Any((string f) =>
 				{
 					bool flag8;
 					switch (f)
@@ -2032,10 +2332,10 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 				{
 					throw Bad("Unsupported ordinary APC role");
 				}
-				ushort num11 = checked((ushort)(first + list.Count));
+				ushort num10 = checked((ushort)(first + list.Count));
 				byte[] array7 = new byte[22];
-				BinaryPrimitives.WriteUInt32LittleEndian(array7.AsSpan(2), (uint)num9);
-				BinaryPrimitives.WriteUInt16LittleEndian(array7.AsSpan(6), num11);
+				BinaryPrimitives.WriteUInt32LittleEndian(array7.AsSpan(2), (uint)num8);
+				BinaryPrimitives.WriteUInt16LittleEndian(array7.AsSpan(6), num10);
 				BinaryPrimitives.WriteUInt32LittleEndian(array7.AsSpan(8), (uint)(int)array6[0]);
 				bool flag7 = list5[0] == "[monster]" && !list5.Contains("[cinematic]");
 				array7[12] = checked((byte)level);
@@ -2043,9 +2343,9 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 				list.Add(array7);
 				if (!flag7)
 				{
-					list2.Add(num11);
+					list2.Add(num10);
 				}
-				num9++;
+				num8++;
 			}
 		}
 		if (list.Count > 255 || first + list.Count > 65535)
@@ -2157,10 +2457,10 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 
 	internal static Maze ObjectRaidMazeOf(PvfToken[] block)
 	{
-		int width = default;
-		int num = default;
 		Dictionary<string, List<object[]>> fields = Sections(block);
 		object[] array = One(fields, "[size]");
+		int width = 0;
+		int num = 0;
 		int num2;
 		if (array != null && array.Length == 2)
 		{
@@ -2173,26 +2473,24 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 				{
 					num = (int)obj2;
 					num2 = 1;
-					goto IL_005c;
+					goto IL_0064;
 				}
 			}
 		}
 		num2 = 0;
-		goto IL_005c;
-		IL_005c:
+		goto IL_0064;
+		IL_0064:
 		bool flag = num2 == 0;
 		if (!flag)
 		{
-			bool flag2 = ((width < 1 || width > 16) ? true : false);
-			flag = flag2;
+			flag = ((width < 1 || width > 255) ? true : false);
 		}
-		bool flag3 = flag;
-		if (!flag3)
+		bool flag2 = flag;
+		if (!flag2)
 		{
-			bool flag2 = ((num < 1 || num > 16) ? true : false);
-			flag3 = flag2;
+			flag2 = ((num < 1 || num > 255 || (long)width * (long)num > 256) ? true : false);
 		}
-		if (!flag3)
+		if (!flag2)
 		{
 			array = One(fields, "[boss map]");
 			if (array != null && array.Length == 2 && array[0] is int num3 && array[1] is int num4)
@@ -2205,14 +2503,13 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 						select new string(s.Where((char c) => !char.IsWhiteSpace(c)).ToArray())).ToArray();
 					if (array2.Length != num || array2.Any((string s) => s.Length != width * 2 || Enumerable.Range(0, width).Any((int i) =>
 					{
-						bool flag5 = s[2 * i] != s[2 * i + 1];
-						if (!flag5)
+						bool flag4 = s[2 * i] != s[2 * i + 1];
+						if (!flag4)
 						{
 							char c = s[2 * i];
-							bool flag6 = ((c < 'A' || c > 'P') ? true : false);
-							flag5 = flag6;
+							flag4 = ((c < 'A' || c > 'P') ? true : false);
 						}
-						return flag5;
+						return flag4;
 					})))
 					{
 						throw Bad("Invalid object raid door grid");
@@ -2228,8 +2525,7 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 						{
 							list.Add(readOnlyList[num5++].Bits);
 						}
-						flag3 = ((text2 == "map" || text2 == "boss") ? true : false);
-						if (!flag3 || list.Count != 3 || list[2] <= 0)
+						if ((!(text2 == "map") && !(text2 == "boss")) || list.Count != 3 || list[2] <= 0)
 						{
 							throw Bad("Unsupported object raid map specification");
 						}
@@ -2246,8 +2542,8 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 						throw Bad("Invalid object raid entry list");
 					}
 					int num8 = num4;
-					bool flag4 = num3 != -1 || num8 != -1;
-					if (flag4 && !cells.ContainsKey((num3, num4)))
+					bool flag3 = num3 != -1 || num8 != -1;
+					if (flag3 && !cells.ContainsKey((num3, num4)))
 					{
 						throw Bad("object raid boss cell is outside its maze");
 					}
@@ -2258,7 +2554,7 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 					{
 						cells[item.Key].Warps = item.Select(((int, int, int, int) w) => new int[2] { w.Item3, w.Item4 }).Distinct().ToArray();
 					}
-					return new Maze((array3[0], array3[1]), flag4 ? (num3, num4) : (255, 255), cells.Values.ToArray());
+					return new Maze((array3[0], array3[1]), flag3 ? (num3, num4) : (255, 255), cells.Values.ToArray());
 				}
 			}
 		}
@@ -2267,8 +2563,8 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 
 	internal static byte OdysseyDifficulty(Dictionary<string, List<object[]>> fields)
 	{
-		int num = default;
 		object[] array = One(fields, "[designate dungeon difficulty]");
+		int num = 0;
 		int num2;
 		if (array != null && array.Length == 1)
 		{
@@ -2277,17 +2573,16 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			{
 				num = (int)obj;
 				num2 = 1;
-				goto IL_002c;
+				goto IL_0033;
 			}
 		}
 		num2 = 0;
-		goto IL_002c;
-		IL_002c:
+		goto IL_0033;
+		IL_0033:
 		bool flag = num2 == 0;
 		if (!flag)
 		{
-			bool flag2 = ((num < 0 || num > 255) ? true : false);
-			flag = flag2;
+			flag = ((num < 0 || num > 255) ? true : false);
 		}
 		if (flag)
 		{
@@ -2348,20 +2643,26 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			}
 			if (list2.Count > 0)
 			{
-				bool exists = StoryEdge(item.Layers[^1], item.Map).Exists;
+				Edge edge = StoryEdge(item.Layers[^1], item.Map);
+				Edge edge2 = StoryEdge(item.Map, item.Layers[0], visiting: true);
+				bool flag = edge.Exists && !edge.Conditional && (edge2.Exists || edge2.Live);
 				questAdventureRoom = questAdventureRoom with
 				{
-					ReturnToBase = exists
+					ReturnToBase = flag
 				};
 				int[] array2 = new int[1] { item.Map }.Concat(item.Layers).ToArray();
 				int[] array3 = item.Layers.Append(item.Map).ToArray();
 				int i;
-				for (i = 0; i < array2.Length && (i != list2.Count || exists); i++)
+				for (i = 0; i < array2.Length && ((i != list2.Count) | flag); i++)
 				{
-					Edge edge = StoryEdge(array2[i], array3[i], exists && i == 0);
-					if (!edge.Exists && !exists && i < list2.Count)
+					Edge edge3 = StoryEdge(array2[i], array3[i], flag && i == 0);
+					if (!edge3.Exists && !flag && i < list2.Count)
 					{
-						edge = OdysseyDeathLayer((i == 0) ? questAdventureRoom : list2[i - 1]);
+						Edge edge4 = OdysseyDeathLayer((i == 0) ? questAdventureRoom : list2[i - 1]);
+						if (edge4.Exists)
+						{
+							edge3 = edge4;
+						}
 					}
 					if (i == 0)
 					{
@@ -2375,10 +2676,10 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 					{
 						return scene with
 						{
-							NextPosition = edge.Position,
-							TransitionDeaths = edge.Deaths,
-							AllowsLiveTransition = edge.Live,
-							ConditionalLayerEntry = (i == 0 && edge.Conditional)
+							NextPosition = edge3.Position,
+							TransitionDeaths = edge3.Deaths,
+							AllowsLiveTransition = edge3.Live,
+							ConditionalLayerEntry = (i == 0 && edge3.Conditional)
 						};
 					}
 				}
@@ -2418,6 +2719,7 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			BossEntrance = BossEntranceOf(fields, list.ToArray()),
 			EntryDifficulties = new byte[1] { difficulty },
 			NoFatigue = fields.ContainsKey("[no fatigue]"),
+			AutoRevivalDungeon = fields.ContainsKey("[auto revival dungeon]"),
 			DisableDrop = fields.ContainsKey("[disable drop item]"),
 			DisableExperience = fields.ContainsKey("[disable exp]"),
 			ExcludeGoldDrop = fields.ContainsKey("[exclude gold drop]"),
@@ -2428,14 +2730,14 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 
 	internal static QuestBossEntrance? BossEntranceOf(Dictionary<string, List<object[]>> fields, QuestAdventureRoom[] rooms)
 	{
-		int monster = default;
-		int x = default;
-		int y = default;
 		if (!fields.ContainsKey("[boss room entrance condition]"))
 		{
 			return null;
 		}
 		object[] array = One(fields, "[boss room entrance condition]");
+		int monster = 0;
+		int x = 0;
+		int y = 0;
 		int num;
 		if (array != null && array.Length == 5 && array[0] is string text && text == "[hunt monster]")
 		{
@@ -2464,41 +2766,34 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 									{
 										y = (int)obj3;
 										num = 1;
-										goto IL_0115;
+										goto IL_0130;
 									}
 								}
 							}
 							num = 0;
-							goto IL_0115;
+							goto IL_0130;
 						}
 					}
 				}
 			}
 		}
 		int num2 = 1;
-		goto IL_011b;
-		IL_0115:
+		goto IL_0136;
+		IL_0130:
 		num2 = ((num == 0) ? 1 : 0);
-		goto IL_011b;
-		IL_011b:
+		goto IL_0136;
+		IL_0136:
 		bool flag = (byte)num2 != 0;
 		if (!flag)
 		{
-			bool flag2 = ((x < 0 || x > 255) ? true : false);
-			flag = flag2;
+			flag = ((x < 0 || x > 255) ? true : false);
 		}
-		bool flag3 = flag;
-		if (!flag3)
+		bool flag2 = flag;
+		if (!flag2)
 		{
-			bool flag2 = ((y < 0 || y > 255) ? true : false);
-			flag3 = flag2;
+			flag2 = ((y < 0 || y > 255) ? true : false);
 		}
-		if (flag3 || !rooms.Any((QuestAdventureRoom r) => r.Map.Prefix[0] == x && r.Map.Prefix[1] == y) || !rooms.SelectMany((QuestAdventureRoom r) => r.Scenes).Any((QuestAdventureRoom scene) => scene.Map.Records.Any((byte[] row) =>
-		{
-			byte b = row[13];
-			bool flag4 = (uint)(b - 5) <= 4u;
-			return !flag4 && !scene.NonBlockingEntities.Contains(BinaryPrimitives.ReadUInt16LittleEndian(row.AsSpan(6))) && BinaryPrimitives.ReadUInt32LittleEndian(row.AsSpan(8)) == (uint)monster;
-		})))
+		if (flag2 || !rooms.Any((QuestAdventureRoom r) => r.Map.Prefix[0] == x && r.Map.Prefix[1] == y) || !rooms.SelectMany((QuestAdventureRoom r) => r.Scenes).Any((QuestAdventureRoom scene) => scene.Map.Records.Any((byte[] row) => (uint)(row[13] - 5) > 4u && !scene.NonBlockingEntities.Contains(BinaryPrimitives.ReadUInt16LittleEndian(row.AsSpan(6))) && BinaryPrimitives.ReadUInt32LittleEndian(row.AsSpan(8)) == (uint)monster)))
 		{
 			throw Bad("Unsupported Odyssey boss entrance condition");
 		}
@@ -2507,7 +2802,7 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 
 	private Edge OdysseyDeathLayer(QuestAdventureRoom source)
 	{
-		(uint, short[])? tuple = DeathLayerOf(source, (uint code) => (!content.Documents.Index("monster").TryGetValue((int)code, out string value)) ? Array.Empty<PvfToken>() : Read(content.Documents.Resolve("monster", value)), (int id) => (!content.Documents.Index("cinematic").ContainsKey(id)) ? Array.Empty<PvfToken>() : Read(PathFor("cinematic", id)));
+		(uint, short[])? tuple = DeathLayerOf(source, (uint code) => content.Documents.Index("monster").TryGetValue((int)code, out string value) ? Read(content.Documents.Resolve("monster", value)) : Array.Empty<PvfToken>(), (int id) => content.Documents.Index("cinematic").ContainsKey(id) ? Read(PathFor("cinematic", id)) : Array.Empty<PvfToken>());
 		if (tuple.HasValue)
 		{
 			(uint, short[]) valueOrDefault = tuple.GetValueOrDefault();
@@ -2556,7 +2851,7 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 
 	private QuestSceneVisit? OdysseyVariableVisit(QuestAdventureRoom room, IReadOnlyList<QuestAdventureRoom> rooms, uint hunt)
 	{
-		return VariableTerminalVisit(room, rooms, hunt, (uint map) => Story((int)map).Action, (int id) => (!content.Documents.Index("cinematic").ContainsKey(id)) ? Array.Empty<PvfToken>() : Read(PathFor("cinematic", id)), (int obj, int custom) =>
+		return VariableTerminalVisit(room, rooms, hunt, (uint map) => Story((int)map).Action, (int id) => content.Documents.Index("cinematic").ContainsKey(id) ? Read(PathFor("cinematic", id)) : Array.Empty<PvfToken>(), (int obj, int custom) =>
 		{
 			if (!content.Documents.Index("passiveobject").ContainsKey(obj))
 			{
@@ -2564,7 +2859,7 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			}
 			string text = PathFor("passiveobject", obj);
 			object[] array = One(Sections(Read(text)), "[etc action]");
-			return (custom < 0 || custom >= array.Length || !(array[custom] is string relative)) ? Array.Empty<PvfToken>() : Relative(text, relative);
+			return (custom >= 0 && custom < array.Length && array[custom] is string relative) ? Relative(text, relative) : Array.Empty<PvfToken>();
 		});
 	}
 
@@ -2777,7 +3072,7 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			if (obj is int && (int)obj == 1)
 			{
 				PvfToken[][] array = Nested(movie, "[SCENE]").ToArray();
-				if (array != null && array.Length > 0)
+				if (array != null && array.Length != 0)
 				{
 					return array.All((PvfToken[] s) =>
 					{
@@ -2792,19 +3087,18 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 
 	private static QuestAutoMove? ForcedMove(PvfToken[] action)
 	{
-		int num = default;
-		int num2 = default;
-		int num3 = default;
-		int num4 = default;
-		int num5 = default;
 		PvfToken[][] array = Nested(action, "[TRIGGER]").ToArray();
 		PvfToken[][] array2 = Nested(action, "[BEHAVIOR]").ToArray();
+		int num = 0;
+		int num2 = 0;
+		int num3 = 0;
+		int num4 = 0;
+		int num5 = 0;
 		int num6;
 		int num7;
 		if (array != null && array.Length == 1)
 		{
-			PvfToken[] tokens = array[0];
-			object[] array3 = One(Sections(tokens), "[DO BEHAVIOR]");
+			object[] array3 = One(Sections(array[0]), "[DO BEHAVIOR]");
 			if (array3 != null && array3.Length == 2 && array3[0] is string text && text == "ME")
 			{
 				object obj = array3[1];
@@ -2813,10 +3107,10 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 					PvfToken[][] array4 = Nested(array2[0], "[MOVE MAP]").ToArray();
 					if (array4 != null && array4.Length == 1)
 					{
-						PvfToken[] tokens2 = array4[0];
-						if (Has(tokens2, "[IS FORCE]") && Has(tokens2, "[IS IGNORE STATE CHECK]"))
+						PvfToken[] tokens = array4[0];
+						if (Has(tokens, "[IS FORCE]") && Has(tokens, "[IS IGNORE STATE CHECK]"))
 						{
-							array3 = One(Sections(tokens2), "[POS]");
+							array3 = One(Sections(tokens), "[POS]");
 							if (array3 != null && array3.Length == 5)
 							{
 								obj = array3[0];
@@ -2840,7 +3134,7 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 												{
 													num5 = (int)obj5;
 													num6 = 1;
-													goto IL_016f;
+													goto IL_0245;
 												}
 											}
 										}
@@ -2848,54 +3142,49 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 								}
 							}
 							num6 = 0;
-							goto IL_016f;
+							goto IL_0245;
 						}
 					}
 					num7 = 1;
-					goto IL_0175;
+					goto IL_01a8;
 				}
 			}
 		}
 		return null;
-		IL_0175:
+		IL_01a8:
 		bool flag = (byte)num7 != 0;
 		if (!flag)
 		{
-			bool flag2 = ((num < 0 || num > 255) ? true : false);
-			flag = flag2;
+			flag = ((num < 0 || num > 255) ? true : false);
 		}
-		bool flag3 = flag;
+		bool flag2 = flag;
+		if (!flag2)
+		{
+			flag2 = ((num2 < 0 || num2 > 255) ? true : false);
+		}
+		bool flag3 = flag2;
 		if (!flag3)
 		{
-			bool flag2 = ((num2 < 0 || num2 > 255) ? true : false);
-			flag3 = flag2;
+			flag3 = ((num3 < 0 || num3 > 32767) ? true : false);
 		}
 		bool flag4 = flag3;
 		if (!flag4)
 		{
-			bool flag2 = ((num3 < 0 || num3 > 32767) ? true : false);
-			flag4 = flag2;
+			flag4 = ((num4 < 0 || num4 > 32767) ? true : false);
 		}
 		bool flag5 = flag4;
 		if (!flag5)
 		{
-			bool flag2 = ((num4 < 0 || num4 > 32767) ? true : false);
-			flag5 = flag2;
+			flag5 = (uint)(num5 - -1) > 1u;
 		}
-		bool flag6 = flag5;
-		if (!flag6)
-		{
-			bool flag2 = (uint)(num5 - -1) <= 1u;
-			flag6 = !flag2;
-		}
-		if (flag6)
+		if (flag5)
 		{
 			return null;
 		}
 		return new QuestAutoMove((byte)num, (byte)num2, (short)num3, (short)num4);
-		IL_016f:
+		IL_0245:
 		num7 = ((num6 == 0) ? 1 : 0);
-		goto IL_0175;
+		goto IL_01a8;
 	}
 
 	private QuestAutoMove? ScriptedMove(Cell cell, Actors actors)
@@ -2908,7 +3197,7 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 		foreach (byte[] item in actors.Records.Where((byte[] r) =>
 		{
 			byte b = r[13];
-			return ((b == 0 || (uint)(b - 2) <= 1u) ? true : false) && actors.NonBlocking.Contains(BinaryPrimitives.ReadUInt16LittleEndian(r.AsSpan(6)));
+			return (b == 0 || (uint)(b - 2) <= 1u) && actors.NonBlocking.Contains(BinaryPrimitives.ReadUInt16LittleEndian(r.AsSpan(6)));
 		}))
 		{
 			int num = checked((int)BinaryPrimitives.ReadUInt32LittleEndian(item.AsSpan(8)));
@@ -2942,9 +3231,9 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 
 	internal static QuestAutoMove? ScriptedMoveOf(IEnumerable<PvfToken[]> actions, int[][] warps)
 	{
-		int num = default;
-		int num2 = default;
 		HashSet<QuestAutoMove> hashSet = new HashSet<QuestAutoMove>();
+		int num = 0;
+		int num2 = 0;
 		foreach (PvfToken[] action in actions)
 		{
 			foreach (PvfToken[] item in Nested(action, "[KICK OUT MAP CHARACTER]"))
@@ -2988,14 +3277,12 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 					continue;
 				}
 				bool flag = ((x < 0 || x > 255) ? true : false);
-				bool flag2 = flag;
-				if (!flag2)
+				if (!flag)
 				{
-					bool flag3 = ((y < 0 || y > 255) ? true : false);
-					flag2 = flag3;
+					flag = ((y < 0 || y > 255) ? true : false);
 				}
 				int num3;
-				if (!flag2 && dictionary.TryGetValue("[MOVE MAP START POS]", out var value2) && value2 != null && value2.Count == 1)
+				if (!flag && dictionary.TryGetValue("[MOVE MAP START POS]", out var value2) && value2 != null && value2.Count == 1)
 				{
 					object[] array2 = value2[0];
 					if (array2 != null && array2.Length == 3)
@@ -3012,33 +3299,31 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 								if (obj3 is int)
 								{
 									num3 = (((int)obj3 == 0) ? 1 : 0);
-									goto IL_01a5;
+									goto IL_01b0;
 								}
 							}
 						}
 					}
 					num3 = 0;
-					goto IL_01a5;
+					goto IL_01b0;
 				}
 				int num4 = 1;
-				goto IL_01ab;
-				IL_01a5:
+				goto IL_01b7;
+				IL_01b0:
 				num4 = ((num3 == 0) ? 1 : 0);
-				goto IL_01ab;
-				IL_01ab:
-				bool flag4 = (byte)num4 != 0;
-				if (!flag4)
+				goto IL_01b7;
+				IL_01b7:
+				bool flag2 = (byte)num4 != 0;
+				if (!flag2)
 				{
-					bool flag3 = ((num < 0 || num > 32767) ? true : false);
-					flag4 = flag3;
+					flag2 = ((num < 0 || num > 32767) ? true : false);
 				}
-				bool flag5 = flag4;
-				if (!flag5)
+				bool flag3 = flag2;
+				if (!flag3)
 				{
-					bool flag3 = ((num2 < 0 || num2 > 32767) ? true : false);
-					flag5 = flag3;
+					flag3 = ((num2 < 0 || num2 > 32767) ? true : false);
 				}
-				if (flag5)
+				if (flag3)
 				{
 					return null;
 				}
@@ -3055,11 +3340,7 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 	private int HuntMap(Maze maze, int monster, int basis, bool odyssey = false)
 	{
 		int[] array = (from map in maze.Cells.SelectMany((Cell c) => new int[1] { c.Map }.Concat(c.Layers)).Distinct()
-			where ActorsOf(Read(PathFor("map", map)), basis, 1, story: true, odyssey).Records.Any((byte[] actor) =>
-			{
-				byte b = actor[13];
-				return (uint)(b - 5) > 4u && BinaryPrimitives.ReadUInt32LittleEndian(actor.AsSpan(8)) == monster;
-			})
+			where ActorsOf(Read(PathFor("map", map)), basis, 1, story: true, odyssey).Records.Any((byte[] actor) => (uint)(actor[13] - 5) > 4u && BinaryPrimitives.ReadUInt32LittleEndian(actor.AsSpan(8)) == monster)
 			select map).ToArray();
 		if (array.Length != 1)
 		{
@@ -3127,6 +3408,213 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 		}
 	}
 
+	private static IEnumerable<int> BoundPassiveCinematics(PvfToken[] tokens)
+	{
+		foreach (PvfToken[] item in Nested(tokens, "[CREATE PASSIVEOBJECT]"))
+		{
+			if (!(Value(item, "[INDEX]") is int num) || num != 109135063 || !Sections(item).TryGetValue("[ARG VAR]", out List<object[]> value))
+			{
+				continue;
+			}
+			foreach (object[] item2 in value)
+			{
+				if (item2.Length >= 3)
+				{
+					object obj = item2[2];
+					int result;
+					if (obj is int)
+					{
+						result = (int)obj;
+					}
+					else if (!(item2[2] is string s) || !int.TryParse(s, out result))
+					{
+						continue;
+					}
+					if (result > 0)
+					{
+						yield return result;
+					}
+				}
+			}
+		}
+	}
+
+	private static IEnumerable<int> BoundCinematics(PvfToken[] tokens)
+	{
+		for (int i = 1; i < tokens.Length; i++)
+		{
+			if (tokens[i - 1].Text == "[CINEMATIC]" && tokens[i].Kind == 0)
+			{
+				yield return tokens[i].Bits;
+			}
+		}
+		foreach (int item in BoundPassiveCinematics(tokens))
+		{
+			yield return item;
+		}
+	}
+
+	private static bool TriggerInvokesBehavior(PvfToken[] trigger, IReadOnlySet<int> indices, IReadOnlySet<string> names, bool allowCheckup = false)
+	{
+		Dictionary<string, List<object[]>> dictionary = Sections(trigger);
+		if (dictionary.TryGetValue("[DO BEHAVIOR]", out var value))
+		{
+			foreach (object[] item2 in value)
+			{
+				if (item2 != null && item2.Length >= 2 && item2[0] is string text && (text == "ME" || (allowCheckup && text.StartsWith("CHECKUP", StringComparison.Ordinal))) && item2[^1] is int item && indices.Contains(item))
+				{
+					return true;
+				}
+			}
+		}
+		if (names.Count > 0 && dictionary.TryGetValue("[DO BEHAVIOR NAME]", out var value2))
+		{
+			foreach (object[] item3 in value2)
+			{
+				if (item3 != null && item3.Length >= 2 && item3[0] is string text2 && (text2 == "ME" || (allowCheckup && text2.StartsWith("CHECKUP", StringComparison.Ordinal))))
+				{
+					string text3 = item3[^1]?.ToString();
+					if (text3 != null && names.Contains(text3))
+					{
+						return true;
+					}
+				}
+			}
+		}
+		return false;
+	}
+
+	private static (HashSet<int> Indices, HashSet<string> Names) SelectBehaviors(PvfToken[] action, Func<PvfToken[], bool> predicate)
+	{
+		HashSet<int> hashSet = new HashSet<int>();
+		HashSet<string> hashSet2 = new HashSet<string>(StringComparer.Ordinal);
+		int num = 0;
+		foreach (PvfToken[] item in Nested(action, "[BEHAVIOR]"))
+		{
+			if (predicate(item))
+			{
+				hashSet.Add(num);
+				if (item.Length != 0 && item[0].Kind != 3)
+				{
+					string text = PvfDocuments.Value(item[0])?.ToString();
+					if (text != null && text.Length > 0)
+					{
+						hashSet2.Add(text);
+					}
+				}
+			}
+			num++;
+		}
+		return (Indices: hashSet, Names: hashSet2);
+	}
+
+	private static bool NoAllowDamage(PvfToken[] cinematic)
+	{
+		return !Enumerable.Range(0, Math.Max(0, cinematic.Length - 1)).Any((int i) => cinematic[i].Text == "[ALLOW DAMAGE]" && cinematic[i + 1].Bits != 0);
+	}
+
+	private static uint[]? TriggerDeathFilter(PvfToken[] trigger)
+	{
+		Dictionary<string, List<object[]>> fields = Sections(trigger);
+		if (fields.ContainsKey("[WHICH MONSTER]") && (Check("[<]", 1) || Check("[<=]", 0) || Check("[==]", 0)))
+		{
+			uint[] array = (from t in Nested(trigger, "[IS INDEX]").SelectMany((PvfToken[] rows) => rows)
+				where t.Kind == 0
+				select checked((uint)t.Bits)).Distinct().Order().ToArray();
+			if (array.Length != 0)
+			{
+				return array;
+			}
+		}
+		return null;
+		bool Check(string tag, int n)
+		{
+			if (fields.TryGetValue(tag, out List<object[]> value) && value.Count == 1)
+			{
+				return value[0].SequenceEqual(new object[1] { n }, null);
+			}
+			return false;
+		}
+	}
+
+	private static Edge? ActionLayerEdge(PvfToken[] action, IReadOnlyDictionary<int, PvfToken[]> movies)
+	{
+		if (action.Length == 0)
+		{
+			return null;
+		}
+		PvfToken[][] array = Nested(action, "[BEHAVIOR]").ToArray();
+		HashSet<int> indices = new HashSet<int>();
+		HashSet<string> names = new HashSet<string>(StringComparer.Ordinal);
+		List<PvfToken[]> list = new List<PvfToken[]>();
+		for (int i = 0; i < array.Length; i++)
+		{
+			PvfToken[][] array2 = Nested(array[i], "[CHANGE LAYERED MAP]").ToArray();
+			if (array2.Length == 0)
+			{
+				continue;
+			}
+			indices.Add(i);
+			if (array[i].Length != 0 && array[i][0].Kind != 3)
+			{
+				string text = PvfDocuments.Value(array[i][0])?.ToString();
+				if (text != null && text.Length > 0)
+				{
+					names.Add(text);
+				}
+			}
+			list.AddRange(array2);
+		}
+		if (indices.Count == 0)
+		{
+			return null;
+		}
+		PvfToken[][] array3 = (from t in Nested(action, "[TRIGGER]")
+			where TriggerInvokesBehavior(t, indices, names, allowCheckup: true)
+			select t).ToArray();
+		if (array3.Length == 0)
+		{
+			return null;
+		}
+		List<int?[]> list2 = new List<int?[]>();
+		foreach (PvfToken[] item in list)
+		{
+			if (!Sections(item).TryGetValue("[AREA]", out List<object[]> value))
+			{
+				continue;
+			}
+			foreach (object[] item2 in value)
+			{
+				if (item2.Length == 6)
+				{
+					list2.Add(item2.Select((object v) => v as int?).ToArray());
+				}
+			}
+		}
+		short[] position = StoryPosition(list2.ToArray());
+		List<uint[]> deaths = new List<uint[]>();
+		bool flag = false;
+		PvfToken[][] array4 = array3;
+		foreach (PvfToken[] array5 in array4)
+		{
+			uint[] array6 = TriggerDeathFilter(array5);
+			if (array6 != null)
+			{
+				deaths.Add(array6);
+			}
+			if (!Has(array5, "[WHICH MONSTER]") && (Has(array5, "[ON START MAP]") || (Value(array5, "[ON END CINEMATIC]") is int key && (!movies.TryGetValue(key, out PvfToken[] value2) || NoAllowDamage(value2)))))
+			{
+				flag = true;
+			}
+		}
+		if (deaths.Count > 1 && deaths.Any((uint[] d) => !d.SequenceEqual(deaths[0])))
+		{
+			throw Bad("Conflicting action layered-map death triggers");
+		}
+		bool conditional = array3.All((PvfToken[] t) => Has(t, "[COMPARE VAR]"));
+		return new Edge(Exists: true, position, deaths.FirstOrDefault() ?? Array.Empty<uint>(), flag || deaths.Count > 0, conditional);
+	}
+
 	private ((int Id, PvfToken[] Tokens)[] Candidates, PvfToken[] Action) Story(int map)
 	{
 		string text = PathFor("map", map);
@@ -3148,9 +3636,15 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 		{
 			return Array.Empty<PvfToken[]>();
 		}
-		return (from p in complete
-			orderby p.Key
-			select p.Value).ToArray();
+		return complete.OrderBy((KeyValuePair<int, PvfToken[]> p) =>
+		{
+			KeyValuePair<int, PvfToken[]> keyValuePair = p;
+			return keyValuePair.Key;
+		}).Select((KeyValuePair<int, PvfToken[]> p) =>
+		{
+			KeyValuePair<int, PvfToken[]> keyValuePair = p;
+			return keyValuePair.Value;
+		}).ToArray();
 		bool Visit(int id)
 		{
 			if (complete.ContainsKey(id))
@@ -3168,13 +3662,8 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 				{
 					return false;
 				}
-				PvfToken[] tokens = array[0];
-				Dictionary<string, List<object[]>> dictionary = Sections(tokens);
-				if (!dictionary.Keys.Any((string k) =>
-				{
-					bool flag = ((k == "[CINEMATIC INDEX]" || k == "[GROW CINEMATIC INDEX]") ? true : false);
-					return !flag;
-				}) && dictionary.TryGetValue("[CINEMATIC INDEX]", out var value2) && value2.Count == 1)
+				Dictionary<string, List<object[]>> dictionary = Sections(array[0]);
+				if (!dictionary.Keys.Any((string k) => (!(k == "[CINEMATIC INDEX]") && !(k == "[GROW CINEMATIC INDEX]")) || 1 == 0) && dictionary.TryGetValue("[CINEMATIC INDEX]", out var value2) && value2.Count == 1)
 				{
 					object[] array2 = value2[0];
 					if (array2 != null && array2.Length == 1 && array2[0] is int item)
@@ -3195,13 +3684,13 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 						{
 							return false;
 						}
-						goto IL_01cf;
+						goto IL_01d9;
 					}
 				}
 				return false;
 			}
-			goto IL_01cf;
-			IL_01cf:
+			goto IL_01d9;
+			IL_01d9:
 			visiting.Remove(id);
 			complete[id] = value;
 			return true;
@@ -3219,11 +3708,29 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			select c).ToArray();
 		if (array.Length == 0)
 		{
-			if (!visiting)
+			HashSet<int> hashSet = BoundPassiveCinematics(item2).ToHashSet();
+			if (hashSet.Count != 0)
 			{
-				return new Edge(Exists: false, Array.Empty<short>(), Array.Empty<uint>(), Live: false);
+				array = (from cid in hashSet
+					where movies.ContainsKey(cid)
+					select (Id: cid, Chain: StoryExitChain(cid, map, movies)) into c
+					where c.Chain.Length != 0
+					select c).ToArray();
 			}
-			return MonsterTriggeredVisit(map);
+		}
+		if (array.Length == 0)
+		{
+			Edge edge = ActionLayerEdge(item2, movies);
+			if (edge != null)
+			{
+				return edge;
+			}
+			Edge edge2 = MonsterTriggeredVisit(map);
+			if (visiting || edge2.Live)
+			{
+				return edge2;
+			}
+			return new Edge(Exists: false, Array.Empty<short>(), Array.Empty<uint>(), Live: false);
 		}
 		PvfToken[][] source = array.SelectMany(((int Id, PvfToken[][] Chain) c) => c.Chain).Distinct().ToArray();
 		short[] array2 = StoryPosition((from b in source.SelectMany((PvfToken[] c) => Nested(c, "[CHANGE MAP]"))
@@ -3241,44 +3748,360 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			}
 		}
 		HashSet<int> selectedIds = array.Select(((int Id, PvfToken[][] Chain) c) => c.Id).ToHashSet();
-		HashSet<int> behaviors = (from p in Nested(item2, "[BEHAVIOR]").Select((PvfToken[] b, int i) => (b: b, i: i))
-			where Value(p.b, "[CINEMATIC]") is int item3 && selectedIds.Contains(item3)
-			select p.i).ToHashSet();
+		(HashSet<int> Indices, HashSet<string> Names) tuple2 = SelectBehaviors(item2, (PvfToken[] b) => BoundCinematics(b).Any(selectedIds.Contains));
+		HashSet<int> item3 = tuple2.Indices;
+		HashSet<string> item4 = tuple2.Names;
 		List<uint[]> deaths = new List<uint[]>();
 		bool flag = false;
-		foreach (PvfToken[] trigger in Nested(item2, "[TRIGGER]"))
+		bool flag2 = false;
+		foreach (PvfToken[] item5 in Nested(item2, "[TRIGGER]"))
 		{
-			if (!Enumerable.Range(0, Math.Max(0, trigger.Length - 2)).Any((int i) => trigger[i].Text == "[DO BEHAVIOR]" && trigger[i + 1].Text == "ME" && trigger[i + 2].Kind == 0 && behaviors.Contains(trigger[i + 2].Bits)))
+			bool flag3 = TriggerInvokesBehavior(item5, item3, item4);
+			if (!flag3 && !TriggerInvokesBehavior(item5, item3, item4, allowCheckup: true))
 			{
 				continue;
 			}
-			flag |= Has(trigger, "[ON START MAP]");
-			Dictionary<string, List<object[]>> fields = Sections(trigger);
-			if (fields.ContainsKey("[WHICH MONSTER]") && (Check("[<]", 1) || Check("[<=]", 0) || Check("[==]", 0)))
+			if (flag3)
 			{
-				uint[] array4 = (from t in Nested(trigger, "[IS INDEX]").SelectMany((PvfToken[] rows) => rows)
-					where t.Kind == 0
-					select checked((uint)t.Bits)).Distinct().Order().ToArray();
-				if (array4.Length != 0)
+				flag |= Has(item5, "[ON START MAP]") || Has(item5, "[ON END CINEMATIC]");
+				uint[] array4 = TriggerDeathFilter(item5);
+				if (array4 != null)
 				{
 					deaths.Add(array4);
 				}
 			}
-			bool Check(string tag, int n)
+			if (!Has(item5, "[WHICH MONSTER]") && (Has(item5, "[CHARACTER]") || Has(item5, "[WHICH PLAYER]") || Has(item5, "[FRAME]")))
 			{
-				if (fields.TryGetValue(tag, out List<object[]> value) && value.Count == 1)
-				{
-					return value[0].SequenceEqual(new object[1] { n }, null);
-				}
-				return false;
+				flag2 = true;
 			}
 		}
 		if (deaths.Count > 1 && deaths.Any((uint[] d) => !d.SequenceEqual(deaths[0])))
 		{
 			throw Bad("Conflicting scene death triggers");
 		}
-		bool flag2 = source.All((PvfToken[] c) => !Enumerable.Range(0, Math.Max(0, c.Length - 1)).Any((int i) => c[i].Text == "[ALLOW DAMAGE]" && c[i + 1].Bits != 0));
-		return new Edge(Exists: true, array2, deaths.FirstOrDefault() ?? Array.Empty<uint>(), visiting || (flag2 && (flag || deaths.Count > 0)), ConditionalLayerEntryOf(item2, selectedIds));
+		bool flag4 = source.All(NoAllowDamage);
+		bool flag5 = ((flag4 && !flag && deaths.Count == 0) & flag2) && CinematicsDestroyAllBlockingMonsters(map, array);
+		return new Edge(Exists: true, array2, deaths.FirstOrDefault() ?? Array.Empty<uint>(), visiting || (flag4 && ((flag || deaths.Count > 0) | flag5)), ConditionalLayerEntryOf(item2, selectedIds));
+	}
+
+	private QuestAdventureRoom BindMovieWarps(QuestAdventureRoom room, IReadOnlyList<QuestAdventureRoom> rooms, bool allowAutoMovieEnd)
+	{
+		StartMapCn115.Body map = room.Map;
+		PvfToken[] item = Story(checked((int)map.MapId)).Action;
+		if (item.Length == 0)
+		{
+			return room;
+		}
+		PvfToken[][] array = Nested(item, "[BEHAVIOR]").ToArray();
+		if (array.Length == 0)
+		{
+			return room;
+		}
+		Dictionary<string, List<int>> dictionary = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+		for (int i = 0; i < array.Length; i++)
+		{
+			if (array[i].Length == 0 || array[i][0].Kind == 3)
+			{
+				continue;
+			}
+			string text = PvfDocuments.Value(array[i][0])?.ToString();
+			if (!string.IsNullOrEmpty(text))
+			{
+				if (!dictionary.TryGetValue(text, out var value))
+				{
+					List<int> list = (dictionary[text] = new List<int>());
+					value = list;
+				}
+				value.Add(i);
+			}
+		}
+		HashSet<int> hashSet = new HashSet<int>();
+		HashSet<int> hashSet2 = new HashSet<int>();
+		for (int j = 0; j < array.Length; j++)
+		{
+			int[] array2 = BoundCinematics(array[j]).ToArray();
+			if (array2.Length == 0)
+			{
+				continue;
+			}
+			HashSet<int> indices = new HashSet<int> { j };
+			HashSet<string> hashSet3 = new HashSet<string>(StringComparer.Ordinal);
+			if (array[j].Length != 0 && array[j][0].Kind != 3)
+			{
+				string text2 = PvfDocuments.Value(array[j][0])?.ToString();
+				if (!string.IsNullOrEmpty(text2))
+				{
+					hashSet3.Add(text2);
+				}
+			}
+			foreach (PvfToken[] item5 in Nested(item, "[TRIGGER]"))
+			{
+				if (!TriggerInvokesBehavior(item5, indices, hashSet3, allowCheckup: true))
+				{
+					continue;
+				}
+				bool flag = Has(item5, "[WHICH MONSTER]");
+				int[] array3 = array2;
+				foreach (int item2 in array3)
+				{
+					if (flag)
+					{
+						hashSet.Add(item2);
+					}
+					else
+					{
+						hashSet2.Add(item2);
+					}
+				}
+			}
+		}
+		hashSet.ExceptWith(hashSet2);
+		Dictionary<(int, byte, byte, short, short), QuestMovieWarp> dictionary2 = new Dictionary<(int, byte, byte, short, short), QuestMovieWarp>();
+		foreach (PvfToken[] item6 in Nested(item, "[TRIGGER]"))
+		{
+			if (!(Value(item6, "[ON END CINEMATIC]") is int num) || num <= 0)
+			{
+				continue;
+			}
+			bool flag2 = Has(item6, "[WHICH MONSTER]");
+			Dictionary<string, List<object[]>> dictionary3 = Sections(item6);
+			List<(int, bool)> list3 = new List<(int, bool)>();
+			if (dictionary3.TryGetValue("[DO BEHAVIOR]", out var value2))
+			{
+				foreach (object[] item7 in value2)
+				{
+					if (item7 != null && item7.Length >= 2 && item7[0] is string text3 && (text3 == "ME" || text3.StartsWith("CHECKUP", StringComparison.Ordinal)) && item7[1] is int num2 && num2 >= 0 && num2 < array.Length)
+					{
+						list3.Add((num2, text3 == "CHECKUP OBJECT" && item7.Length == 2));
+					}
+				}
+			}
+			if (dictionary3.TryGetValue("[DO BEHAVIOR NAME]", out var value3))
+			{
+				foreach (object[] item8 in value3)
+				{
+					if (item8 == null || item8.Length < 2 || !(item8[0] is string text4) || (text4 != "ME" && !text4.StartsWith("CHECKUP", StringComparison.Ordinal)) || !(item8[1] is string key) || !dictionary.TryGetValue(key, out var value4))
+					{
+						continue;
+					}
+					foreach (int item9 in value4)
+					{
+						list3.Add((item9, false));
+					}
+				}
+			}
+			if (dictionary3.TryGetValue("[DELAY DO BEHAVIOR]", out var value5))
+			{
+				foreach (object[] item10 in value5)
+				{
+					if (item10 != null && item10.Length >= 2 && item10[0] is string text5 && (text5 == "ME" || text5.StartsWith("CHECKUP", StringComparison.Ordinal)) && item10[1] is int num3 && num3 >= 0 && num3 < array.Length)
+					{
+						list3.Add((num3, false));
+					}
+				}
+			}
+			if (dictionary3.TryGetValue("[DELAY DO BEHAVIOR NAME]", out var value6))
+			{
+				foreach (object[] item11 in value6)
+				{
+					if (item11 == null || item11.Length < 2 || !(item11[0] is string text6) || (text6 != "ME" && !text6.StartsWith("CHECKUP", StringComparison.Ordinal)) || !(item11[1] is string key2) || !dictionary.TryGetValue(key2, out var value7))
+					{
+						continue;
+					}
+					foreach (int item12 in value7)
+					{
+						list3.Add((item12, false));
+					}
+				}
+			}
+			foreach (var (num4, flag3) in list3)
+			{
+				foreach (PvfToken[] item13 in Nested(array[num4], "[MOVE MAP]"))
+				{
+					object[] array4 = One(Sections(item13), "[POS]");
+					if (array4 == null || array4.Length != 5)
+					{
+						continue;
+					}
+					object obj = array4[0];
+					if (!(obj is int))
+					{
+						continue;
+					}
+					int x = (int)obj;
+					obj = array4[1];
+					if (!(obj is int))
+					{
+						continue;
+					}
+					int y = (int)obj;
+					if (!(array4[4] is int num5) || (num5 != 0 && num5 != -1) || x < 0 || x > 255 || y < 0 || y > 255 || (x == map.Prefix[0] && y == map.Prefix[1]))
+					{
+						continue;
+					}
+					QuestAdventureRoom questAdventureRoom = null;
+					for (int l = 0; l < rooms.Count; l++)
+					{
+						if (rooms[l].Map.Prefix[0] == x && rooms[l].Map.Prefix[1] == y)
+						{
+							questAdventureRoom = rooms[l];
+							break;
+						}
+					}
+					if (questAdventureRoom == null)
+					{
+						continue;
+					}
+					bool flag4 = room.WarpTargets.Any((int[] w) => w.Length == 2 && w[0] == x && w[1] == y);
+					int k = x - map.Prefix[0];
+					int num6 = y - map.Prefix[1];
+					(int, int) tuple2;
+					switch (k)
+					{
+					case -1:
+						if (num6 != 0)
+						{
+							goto default;
+						}
+						tuple2 = (4, 1);
+						break;
+					case 1:
+						if (num6 != 0)
+						{
+							goto default;
+						}
+						tuple2 = (1, 4);
+						break;
+					case 0:
+						if (num6 != -1)
+						{
+							if (num6 != 1)
+							{
+								goto default;
+							}
+							tuple2 = (8, 2);
+							break;
+						}
+						tuple2 = (2, 8);
+						break;
+					default:
+						tuple2 = (0, 0);
+						break;
+					}
+					(int, int) tuple3 = tuple2;
+					int item3 = tuple3.Item1;
+					int item4 = tuple3.Item2;
+					bool flag5 = item3 != 0 && (room.Doors & item3) != 0 && (questAdventureRoom.Doors & item4) != 0;
+					if (!flag4 && !flag5)
+					{
+						continue;
+					}
+					short num9;
+					short num10;
+					bool flag6;
+					if (array4[2] is int num7 && array4[3] is int num8 && num7 >= 0 && num7 <= 32767 && num8 >= 0 && num8 <= 32767)
+					{
+						num9 = (short)num7;
+						num10 = (short)num8;
+						flag6 = false;
+					}
+					else
+					{
+						if ((!(array4[2] is string) && !(array4[2] is int) && !(array4[2] is float)) || (!(array4[3] is string) && !(array4[3] is int) && !(array4[3] is float)))
+						{
+							continue;
+						}
+						num9 = 0;
+						num10 = 0;
+						flag6 = true;
+					}
+					bool flag7 = (allowAutoMovieEnd & flag4 & flag3) && !flag6 && num5 == 0 && Has(item13, "[IS FORCE]") && Has(item13, "[IS IGNORE STATE CHECK]");
+					bool flag8 = !flag2 && !hashSet.Contains(num) && room.ClearSignalEntities.Length == 0;
+					(int, byte, byte, short, short) key3 = checked((num, (byte)x, (byte)y, num9, num10));
+					if (dictionary2.TryGetValue(key3, out var value8))
+					{
+						dictionary2[key3] = value8 with
+						{
+							AutoWarpOnMovieEnd = (value8.AutoWarpOnMovieEnd | flag7),
+							AllowsLiveEnemy = (value8.AllowsLiveEnemy | flag8),
+							UseClientPlacement = (value8.UseClientPlacement | flag6)
+						};
+					}
+					else
+					{
+						dictionary2[key3] = new QuestMovieWarp(num, new QuestAutoMove(key3.Item2, key3.Item3, num9, num10), flag7, flag8, flag6);
+					}
+				}
+			}
+		}
+		if (dictionary2.Count == 0)
+		{
+			return room;
+		}
+		return room with
+		{
+			MovieWarps = (from w in dictionary2.Values
+				orderby w.Scene, w.Target.X, w.Target.Y, w.Target.PositionX, w.Target.PositionY
+				select w).ToArray()
+		};
+	}
+
+	private bool CinematicsDestroyAllBlockingMonsters(int map, (int Id, PvfToken[][] Chain)[] exitChains)
+	{
+		if (exitChains.Length == 0)
+		{
+			return false;
+		}
+		Actors actors = ActorsOf(Read(PathFor("map", map)), 1, 1, story: true);
+		byte[][] blocking = actors.Records.Where((byte[] r) => !actors.NonBlocking.Contains(BinaryPrimitives.ReadUInt16LittleEndian(r.AsSpan(6)))).ToArray();
+		if (blocking.Length == 0)
+		{
+			return false;
+		}
+		for (int num = 0; num < exitChains.Length; num++)
+		{
+			PvfToken[][] item = exitChains[num].Chain;
+			HashSet<ushort> destroyed = new HashSet<ushort>();
+			foreach (PvfToken[] item2 in from b in item.SelectMany((PvfToken[] c) => Nested(c, "[BEHAVIOR]"))
+				where Has(b, "[DESTROY]")
+				select b)
+			{
+				foreach (PvfToken[] item3 in Nested(item2, "[ACTOR]"))
+				{
+					Collect(item3);
+				}
+			}
+			if (destroyed.Count < blocking.Length)
+			{
+				return false;
+			}
+			void Collect(PvfToken[] actor)
+			{
+				PvfToken[][] array = Nested(actor, "[GROUP INFO]").ToArray();
+				if (array.Length != 0)
+				{
+					for (int i = 0; i < array.Length; i++)
+					{
+						foreach (PvfToken[] item4 in Nested(array[i], "[ACTOR]"))
+						{
+							Collect(item4);
+						}
+					}
+				}
+				else if (Value(actor, "[INDEX]") is int num2)
+				{
+					byte[][] array2 = blocking;
+					foreach (byte[] array3 in array2)
+					{
+						if ((Has(actor, "[MONSTER INDEX]") && BinaryPrimitives.ReadUInt32LittleEndian(array3.AsSpan(8)) == num2) || (Has(actor, "[MONSTER]") && BinaryPrimitives.ReadUInt32LittleEndian(array3.AsSpan(2)) == num2))
+						{
+							destroyed.Add(BinaryPrimitives.ReadUInt16LittleEndian(array3.AsSpan(6)));
+						}
+					}
+				}
+			}
+		}
+		return true;
 	}
 
 	internal static short[] StoryPosition(int?[][] coordinates)
@@ -3338,31 +4161,42 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 
 	internal static bool ConditionalLayerEntryOf(PvfToken[] action, IReadOnlySet<int> cinematicIds)
 	{
-		PvfToken[][] source = Nested(action, "[BEHAVIOR]").ToArray();
-		HashSet<int> indices = (from p in source.Select((PvfToken[] b, int i) => (b: b, i: i))
-			where Value(p.b, "[CINEMATIC]") is int item && cinematicIds.Contains(item)
-			select p.i).ToHashSet();
+		(HashSet<int>, HashSet<string>) tuple = SelectBehaviors(action, (PvfToken[] b) => BoundCinematics(b).Any(cinematicIds.Contains));
+		HashSet<int> indices = tuple.Item1;
+		HashSet<string> names = tuple.Item2;
 		PvfToken[][] array = (from t in Nested(action, "[TRIGGER]")
-			where Sections(t).GetValueOrDefault("[DO BEHAVIOR]", new List<object[]>()).Any((object[] call) => call != null && call.Length == 2 && call[0] is string text && text == "ME" && call[1] is int item && indices.Contains(item))
+			where TriggerInvokesBehavior(t, indices, names)
 			select t).ToArray();
 		if (array.Length != 0)
 		{
 			return array.All((PvfToken[] t) =>
 			{
-				if (!Has(t, "[ON START MAP]"))
+				Dictionary<string, List<object[]>> dictionary = Sections(t);
+				List<object[]> value;
+				List<object[]> value2;
+				return (dictionary.TryGetValue("[COMPARE VAR]", out value) && value.Any((object[] r) => r != null && r.Length == 1 && r[0] is string text && text.Length > 0) && dictionary.TryGetValue("[==]", out value2) && value2.Any((object[] r) =>
 				{
-					object[] array2 = One(Sections(t), "[COMPARE VAR]");
-					if (array2 != null && array2.Length == 1 && array2[0] is string { Length: >0 })
+					if (r != null && r.Length == 1)
 					{
-						array2 = One(Sections(t), "[==]");
-						if (array2 != null && array2.Length == 1 && array2[0] is string text2)
+						switch (r[0] as string)
 						{
-							return text2 == "1";
+						default:
+							if (r[0] is int num)
+							{
+								if (num != 0)
+								{
+									return num == 1;
+								}
+								return true;
+							}
+							return false;
+						case "0":
+						case "1":
+							return true;
 						}
-						return false;
 					}
-				}
-				return false;
+					return false;
+				})) ? true : false;
 			});
 		}
 		return false;
@@ -3379,8 +4213,7 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 		byte[][] monsters = actors.Records.Where((byte[] r) =>
 		{
 			byte b = r[13];
-			bool flag = ((b == 5 || (uint)(b - 7) <= 1u) ? true : false);
-			return !flag;
+			return (b != 5 && (uint)(b - 7) > 1u) || 1 == 0;
 		}).ToArray();
 		HashSet<uint> passive = (from r in monsters
 			where actors.NonBlocking.Contains(BinaryPrimitives.ReadUInt16LittleEndian(r.AsSpan(6)))
@@ -3483,8 +4316,7 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 						if (flag)
 						{
 							byte b = array5[13];
-							bool flag2 = ((b == 5 || b == 8) ? true : false);
-							flag = !flag2;
+							flag = (b != 5 && b != 8) || 1 == 0;
 						}
 						if (flag && actors.NonBlocking.Contains(num3))
 						{
@@ -3504,8 +4336,7 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 				if (flag)
 				{
 					byte b = r[13];
-					bool flag2 = ((b == 5 || b == 8) ? true : false);
-					flag = !flag2;
+					flag = (b != 5 && b != 8) || 1 == 0;
 				}
 				return flag && TimedActor(BinaryPrimitives.ReadUInt32LittleEndian(r.AsSpan(8)));
 			})
@@ -3527,10 +4358,12 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 		PvfToken[] tokens = Read(text);
 		string[] array = new string[2] { "[waiting action]", "[proc action]" };
 		int num = 0;
-		bool flag;
+		bool flag3;
 		while (true)
 		{
 			PvfToken[][] behaviors;
+			PvfToken[] array3;
+			PvfToken pvfToken;
 			if (num < array.Length)
 			{
 				string tag = array[num];
@@ -3541,9 +4374,10 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 					Dictionary<string, List<object[]>> fields = Sections(item);
 					if (fields.TryGetValue("[DELAY DO BEHAVIOR]", out List<object[]> value3) && value3.Any((object[] c) => c != null && c.Length == 3 && c[0] is string text3 && text3 == "ME" && c[1] is int index && c[2] is int num4 && num4 > 0 && destroys(index)))
 					{
-						flag = (timedActors[code] = true);
-						flag = flag;
-						goto end_IL_036b;
+						bool flag = (timedActors[code] = true);
+						flag3 = flag;
+						flag3 = flag3;
+						goto end_IL_007b;
 					}
 					object[] array2;
 					if (Cn115CheckpointQuests.CapturedActor(code) || templates.ExperimentalCheckpointQuests)
@@ -3563,9 +4397,9 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 							return false;
 						}))
 						{
-							bool flag3 = (timedActors[code] = true);
-							flag = flag3;
-							goto end_IL_036b;
+							bool flag = (timedActors[code] = true);
+							flag3 = flag;
+							goto end_IL_007b;
 						}
 					}
 					if (!fields.TryGetValue("[DO BEHAVIOR]", out List<object[]> value5) || !value5.Any((object[] c) => c != null && c.Length == 2 && c[0] is string text3 && text3 == "ME" && c[1] is int index && destroys(index)))
@@ -3575,9 +4409,9 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 					array2 = Singular("[CHECK TIME]");
 					if (array2 != null && array2.Length == 1 && array2[0] is int num3 && num3 > 0)
 					{
-						bool flag3 = (timedActors[code] = true);
-						flag = flag3;
-						goto end_IL_036b;
+						bool flag = (timedActors[code] = true);
+						flag3 = flag;
+						goto end_IL_007b;
 					}
 					array2 = Singular("[COMPARE VAR]");
 					if (array2 == null || array2.Length != 1 || !(array2[0] is string input))
@@ -3590,9 +4424,9 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 						Match match = Regex.Match(input, "^\\s*dimValue\\(`([^`]+)`\\)\\s*\\+\\s*([1-9][0-9]*)\\s*$");
 						if (match.Success && behaviors.Any((PvfToken[] b) => Sections(b).TryGetValue("[DIM]", out List<object[]> value6) && value6.Any((object[] d) => d != null && d.Length == 2 && d[0] is string text3 && d[1] is string text4 && text3 == match.Groups[1].Value && text4.Trim() == "o:objectTime()")))
 						{
-							bool flag3 = (timedActors[code] = true);
-							flag = flag3;
-							goto end_IL_036b;
+							bool flag = (timedActors[code] = true);
+							flag3 = flag;
+							goto end_IL_007b;
 						}
 					}
 					object[] Singular(string key)
@@ -3609,10 +4443,8 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			}
 			return false;
 			continue;
-			end_IL_036b:
+			end_IL_007b:
 			break;
-			PvfToken[] array3;
-			PvfToken pvfToken;
 			bool destroys(int index)
 			{
 				if (index >= 0 && index < behaviors.Length)
@@ -3630,10 +4462,10 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 				return false;
 			}
 		}
-		return flag;
+		return flag3;
 	}
 
-	private QuestAdventureProfile Tournament(int dungeon, int maze, QuestRule rule, ushort quest, int basis, PvfToken[] dungeonTokens)
+	private QuestAdventureProfile Tournament(int dungeon, int maze, QuestRule rule, ushort quest, int basis, PvfToken[] dungeonTokens, Cn110TournamentAdmission? admission = null)
 	{
 		Dictionary<string, List<object[]>> dictionary = Sections(dungeonTokens);
 		Dictionary<string, List<object[]>> dictionary2 = Sections(Read(PathFor("map", rule.Target)));
@@ -3650,7 +4482,7 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 					if (obj is int && (int)obj == 1)
 					{
 						array = One(dictionary2, "[dungeon]");
-						if (array != null && array.Length == 1 && array[0] is int num && num == dungeon && !dictionary.ContainsKey("[tournament clear reward exp]"))
+						if (array != null && array.Length == 1 && array[0] is int num && num == dungeon && (admission != null || !dictionary.ContainsKey("[tournament clear reward exp]")))
 						{
 							object[] array2 = One(dictionary2, "[tournament enemies]");
 							if (array2.Length == 47)
@@ -3691,7 +4523,11 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 										if (s.Length == 4)
 										{
 											object obj2 = s[0];
-											return !(obj2 is int) || (int)obj2 != 1;
+											if (obj2 is int)
+											{
+												return (int)obj2 != 1;
+											}
+											return true;
 										}
 										return true;
 									}))
@@ -3703,15 +4539,16 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 										object obj2 = s[3];
 										return obj2 is int && (int)obj2 == 1;
 									});
-									QuestTournament questTournament = new QuestTournament(list.ToArray(), list2.ToArray(), (uint)num8, checked((short)(int)array4[1]), checked((short)(int)array4[2]));
+									QuestTournament questTournament = new QuestTournament(list.ToArray(), list2.ToArray(), (uint)num8, checked((short)(int)array4[1]), checked((short)(int)array4[2]), admission);
 									Cell cell = new Cell(0, 0, rule.Target, 0);
 									int sequence = 1;
-									QuestAdventureRoom questAdventureRoom = Room(cell, rule.Target, basis, ref sequence, story: true, templates.Quest);
+									PvfAdventureEnvelope envelope = ((quest == 0) ? templates.Ordinary : templates.Quest);
+									QuestAdventureRoom questAdventureRoom = Room(cell, rule.Target, basis, ref sequence, story: true, envelope);
 									Maze maze2 = new Maze((0, 0), (0, 0), new Cell[1] { cell });
 									int minimum = rule.Minimum;
 									ushort quest2 = quest;
 									QuestAdventureRoom[] rooms = new QuestAdventureRoom[1] { questAdventureRoom };
-									QuestAdventureProfile questAdventureProfile = Profile(dungeon, maze, maze2, basis, minimum, quest2, rooms, templates.Quest) with
+									QuestAdventureProfile questAdventureProfile = Profile(dungeon, maze, maze2, basis, minimum, quest2, rooms, envelope) with
 									{
 										Tournament = questTournament,
 										ObjectiveMap = (uint)rule.Target,
@@ -3719,9 +4556,10 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 										DisableCardReward = true,
 										NoClearGold = true,
 										NoFatigue = dictionary.ContainsKey("[no fatigue]"),
+										AutoRevivalDungeon = dictionary.ContainsKey("[auto revival dungeon]"),
 										DisableDrop = dictionary.ContainsKey("[disable drop item]"),
 										DisableExperience = dictionary.ContainsKey("[disable exp]"),
-										EntryDifficulties = Cn115DungeonDifficulty.StorySlots(PvfDocuments.Sections(content.Documents.Tokens(PathFor("dungeon", dungeon))), rule.Difficulty)
+										EntryDifficulties = ((!(admission != null)) ? Cn115DungeonDifficulty.StorySlots(PvfDocuments.Sections(content.Documents.Tokens(PathFor("dungeon", dungeon))), rule.Difficulty) : new byte[1] { checked((byte)rule.Difficulty) })
 									};
 									return new QuestTournamentRun(questTournament, basis, new Random(0)).Populate(questAdventureProfile).SelectDifficulty(questAdventureProfile.EntryDifficulties[0]);
 								}
@@ -3767,46 +4605,42 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 					if (array3 != null && array3.Length == 2 && array3[0] is string text2 && text2 == "CHECKUP OBJECT" && array3[1] is int num2 && num2 >= 0 && num2 < behaviors.Length)
 					{
 						PvfToken[] array4 = behaviors[num2];
-						if (array4 != null && array4.Length == 1)
+						if (array4 != null && array4.Length == 1 && !(array4[0].Text != "[DESTROY]"))
 						{
-							PvfToken pvfToken = array4[0];
-							if (!(pvfToken.Text != "[DESTROY]"))
+							array3 = One(fields2, "[COMPARE VAR]");
+							if (array3 != null && array3.Length == 1)
 							{
-								array3 = One(fields2, "[COMPARE VAR]");
-								if (array3 != null && array3.Length == 1)
+								object obj2 = array3[0];
+								string variable = obj2 as string;
+								if (variable != null)
 								{
-									object obj2 = array3[0];
-									string variable = obj2 as string;
-									if (variable != null)
+									array3 = One(fields2, "[==]");
+									if (array3 != null && array3.Length == 1 && array3[0] is string text3 && text3 == "1" && !sentinels.Any((uint num3) => !One(fields2, "[IS INDEX]").Contains((int)num3, null)))
 									{
-										array3 = One(fields2, "[==]");
-										if (array3 != null && array3.Length == 1 && array3[0] is string text3 && text3 == "1" && !sentinels.Any((uint num3) => !One(fields2, "[IS INDEX]").Contains((int)num3, null)))
+										return Sections(targetAction).GetValueOrDefault("[UPDATE VAR]", new List<object[]>()).Any((object[] row) =>
 										{
-											return Sections(targetAction).GetValueOrDefault("[UPDATE VAR]", new List<object[]>()).Any((object[] row) =>
+											if (row != null && row.Length == 3)
 											{
-												if (row != null && row.Length == 3)
+												object obj3 = row[0];
+												string name = obj3 as string;
+												if (name != null && row[1] is string text4 && row[2] is string text5 && text4 == variable && text5 == variable + " + 1")
 												{
-													object obj3 = row[0];
-													string name = obj3 as string;
-													if (name != null && row[1] is string text4 && row[2] is string text5 && text4 == variable && text5 == variable + " + 1")
+													return Nested(targetAction, "[TRIGGER]").Any((PvfToken[] start) =>
 													{
-														return Nested(targetAction, "[TRIGGER]").Any((PvfToken[] start) =>
+														if (Has(start, "[ON START MAP]"))
 														{
-															if (Has(start, "[ON START MAP]"))
+															object[] array5 = One(Sections(start), "[UPDATE VAR]");
+															if (array5 != null && array5.Length == 1 && array5[0] is string text6)
 															{
-																object[] array5 = One(Sections(start), "[UPDATE VAR]");
-																if (array5 != null && array5.Length == 1 && array5[0] is string text6)
-																{
-																	return text6 == name;
-																}
+																return text6 == name;
 															}
-															return false;
-														});
-													}
+														}
+														return false;
+													});
 												}
-												return false;
-											});
-										}
+											}
+											return false;
+										});
 									}
 								}
 							}
@@ -3966,180 +4800,6 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			}
 		}
 		return null;
-	}
-
-	internal QuestAdventureProfile BuildWeiyang(PvfWeiyangCatalog catalog, PvfWeiyangCompassCatalog effects, int dungeonId, int mazeIndex, int characterLevel, byte[] compass, Random random, PvfAdventureEnvelope envelope)
-	{
-		int num5 = default;
-		PvfWeiyangCatalog.Dungeon dungeon = catalog.Dungeons[dungeonId];
-		PvfToken[] array = Read(dungeon.Path);
-		int[] array2 = (from p in array.Select((PvfToken t, int i) => (t: t, i: i))
-			where p.t.Kind == 3 && p.t.Text == "[maze info]"
-			select p.i).ToArray();
-		if (mazeIndex < 0 || mazeIndex >= array2.Length)
-		{
-			throw Bad("Invalid Weiyang maze selection");
-		}
-		Maze maze = MazeOf(array[array2[mazeIndex]..((mazeIndex + 1 < array2.Length) ? array2[mazeIndex + 1] : array.Length)]);
-		PvfWeiyangPopulation pvfWeiyangPopulation = PvfWeiyangPopulation.Read(catalog.Scripts.GetProperty(dungeon.Path).GetProperty("tokens"));
-		int num = pvfWeiyangPopulation.MonsterLevel(characterLevel, dungeon.BasisLevel);
-		HashSet<(int X, int Y)> altars = pvfWeiyangPopulation.Altars.ToHashSet();
-		if (altars.Any(((int X, int Y) p) => !maze.Cells.Any((Cell c) =>
-		{
-			(int, int) key = c.Key;
-			(int, int) tuple = p;
-			return key.Item1 == tuple.Item1 && key.Item2 == tuple.Item2;
-		})))
-		{
-			throw Bad("Altar cell missing from selected maze");
-		}
-		Cell[] ordinary = maze.Cells.Where((Cell c) =>
-		{
-			(int, int) key = c.Key;
-			(int, int) start = maze.Start;
-			if (key.Item1 != start.Item1 || key.Item2 != start.Item2)
-			{
-				start = c.Key;
-				key = maze.Boss;
-				if (start.Item1 != key.Item1 || start.Item2 != key.Item2)
-				{
-					return !altars.Contains(c.Key);
-				}
-			}
-			return false;
-		}).ToArray();
-		Dictionary<(int, int), List<(int Code, byte Type, byte Additional)>> pending = maze.Cells.ToDictionary((Cell c) => c.Key, (Cell _) => new List<(int, byte, byte)>());
-		Distribute(pvfWeiyangPopulation.CommonCountFor(compass), pvfWeiyangPopulation.Common, 0);
-		Distribute(pvfWeiyangPopulation.FollowerCount, pvfWeiyangPopulation.Followers, 2);
-		(int, int)[] array3 = pvfWeiyangPopulation.Altars.ToArray();
-		random.Shuffle(array3);
-		int num2 = 0;
-		PvfWeiyangCompassCatalog.Effect[] array4 = effects.Effects(compass);
-		foreach (PvfWeiyangCompassCatalog.Effect effect in array4)
-		{
-			string suffix = PvfWeiyangCompassCatalog.VillainPath(effect.Kind);
-			if (suffix != null && (!(dungeon.Type == "miang devil palace special") || array3.Length != 0))
-			{
-				KeyValuePair<int, string>[] array5 = (from p in content.Documents.Index("monster")
-					where p.Value.Contains("200618_miangdevilpalace/", StringComparison.OrdinalIgnoreCase) && p.Value.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
-					select p).ToArray();
-				if (array5.Length != 1 || effect.Value < 0 || num2 + effect.Value > array3.Length)
-				{
-					throw Bad("Unresolved compass extra-monster placement");
-				}
-				for (int num4 = 0; num4 < effect.Value; num4++)
-				{
-					pending[array3[num2++]].Add((array5[0].Key, 2, 1));
-				}
-			}
-		}
-		int sequence = 1;
-		List<QuestAdventureRoom> list = new List<QuestAdventureRoom>();
-		foreach (Cell item in maze.Cells.OrderBy((Cell c) =>
-		{
-			(int, int) key = c.Key;
-			(int, int) start = maze.Start;
-			return key.Item1 != start.Item1 || key.Item2 != start.Item2;
-		}).ThenBy((Cell c) =>
-		{
-			(int, int) key = c.Key;
-			(int, int) boss = maze.Boss;
-			return key.Item1 == boss.Item1 && key.Item2 == boss.Item2;
-		}))
-		{
-			QuestAdventureRoom questAdventureRoom = Room(item, item.Map, num, ref sequence, story: false, envelope);
-			StartMapCn115.Body map = questAdventureRoom.Map;
-			List<byte[]> list2 = map.Records.ToList();
-			List<(int, byte, byte)> list3 = pending[item.Key];
-			if (list3.Count > 0)
-			{
-				object[] array6 = One(Sections(Read(PathFor("map", item.Map))), "[event monster position]");
-				if (array6.Length % 3 != 0 || array6.Length / 3 < list3.Count)
-				{
-					throw Bad("Dynamic population exceeds authored event positions");
-				}
-			}
-			checked
-			{
-				foreach (var item2 in list3)
-				{
-					PathFor("monster", item2.Item1);
-					byte[] array7 = new byte[22];
-					BinaryPrimitives.WriteUInt16LittleEndian(array7.AsSpan(6), (ushort)sequence++);
-					BinaryPrimitives.WriteUInt32LittleEndian(array7.AsSpan(8), (uint)item2.Item1);
-					array7[12] = (byte)num;
-					array7[13] = item2.Item2;
-					array7[15] = item2.Item3;
-					BinaryPrimitives.WriteUInt32LittleEndian(array7.AsSpan(17), 100u);
-					list2.Add(array7);
-				}
-				bool compressed = list2.Count > 0;
-				list.Add(questAdventureRoom with
-				{
-					Compressed = compressed,
-					BodyHex = Convert.ToHexString(StartMapCn115.Build(map with
-					{
-						Records = list2.ToArray()
-					}, compressed))
-				});
-			}
-		}
-		if (list[list.Count - 1].Map.Records.Length == 0)
-		{
-			throw Bad("Weiyang final room requires an authored completion actor");
-		}
-		QuestAdventureProfile questAdventureProfile = Profile(dungeonId, mazeIndex, maze, dungeon.BasisLevel, dungeon.MinimumLevel, 0, list.ToArray(), envelope);
-		byte[] array8 = Convert.FromHexString(questAdventureProfile.InfoHex);
-		object[] array9 = One(Sections(array), "[difficulty]");
-		int num6;
-		if (array9 != null && array9.Length == 1)
-		{
-			object obj = array9[0];
-			if (obj is int)
-			{
-				num5 = (int)obj;
-				num6 = 1;
-				goto IL_05f8;
-			}
-		}
-		num6 = 0;
-		goto IL_05f8;
-		IL_05f8:
-		bool flag = num6 == 0;
-		if (!flag)
-		{
-			bool flag2 = ((num5 < 0 || num5 > 255) ? true : false);
-			flag = flag2;
-		}
-		if (flag)
-		{
-			throw Bad("Invalid current dungeon difficulty");
-		}
-		array8[4] = checked((byte)num5);
-		return questAdventureProfile with
-		{
-			InfoHex = Convert.ToHexString(array8),
-			Graph = true,
-			IsWeiyang = true,
-			NoClearGold = true,
-			DisableCardReward = dungeon.DisableClearReward
-		};
-		void Distribute(int count, int[] candidates, byte type)
-		{
-			if (count != 0)
-			{
-				if (ordinary.Length == 0 || candidates.Length == 0)
-				{
-					throw Bad("Population has no eligible room/candidate");
-				}
-				Cell[] array10 = ordinary.ToArray();
-				random.Shuffle(array10);
-				for (int i = 0; i < count; i++)
-				{
-					pending[array10[i % array10.Length].Key].Add((candidates[random.Next(candidates.Length)], type, 0));
-				}
-			}
-		}
 	}
 
 	internal PvfLegacyRaidScene BuildAsrahanPre(PvfAsrahanPreCatalog rules, AsrahanPrePlan plan, PvfAdventureEnvelope envelope)
@@ -4337,12 +4997,12 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			if (obj2 is int && (int)obj2 == 1)
 			{
 				huntMonster = (int)checked((uint)num3);
-				goto IL_048c;
+				goto IL_0492;
 			}
 		}
 		huntMonster = 0;
-		goto IL_048c;
-		IL_048c:
+		goto IL_0492;
+		IL_0492:
 		questAdventureProfile.HuntMonster = (uint)huntMonster;
 		questAdventureProfile.BakalLayout = new PvfBakalLayout(bakalGraph.Arenas, bakalGraph.MechanicRoutes, bakalGraph.MapPhases);
 		return questAdventureProfile;
@@ -4350,10 +5010,10 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 
 	internal static BakalGraph BakalMazeOf(PvfToken[] block, int startX, int startY, Func<int, IReadOnlyList<PvfToken>> readMap)
 	{
-		int width = default;
-		int num = default;
 		Dictionary<string, List<object[]>> fields = Sections(block);
 		object[] array = One(fields, "[size]");
+		int width = 0;
+		int num = 0;
 		int num2;
 		if (array != null && array.Length == 2)
 		{
@@ -4366,26 +5026,24 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 				{
 					num = (int)obj2;
 					num2 = 1;
-					goto IL_005c;
+					goto IL_0064;
 				}
 			}
 		}
 		num2 = 0;
-		goto IL_005c;
-		IL_005c:
+		goto IL_0064;
+		IL_0064:
 		bool flag = num2 == 0;
 		if (!flag)
 		{
-			bool flag2 = ((width < 1 || width > 256) ? true : false);
-			flag = flag2;
+			flag = ((width < 1 || width > 256) ? true : false);
 		}
-		bool flag3 = flag;
-		if (!flag3)
+		bool flag2 = flag;
+		if (!flag2)
 		{
-			bool flag2 = ((num < 1 || num > 256) ? true : false);
-			flag3 = flag2;
+			flag2 = ((num < 1 || num > 256) ? true : false);
 		}
-		if (!flag3)
+		if (!flag2)
 		{
 			array = One(fields, "[boss map]");
 			if (array != null && array.Length == 2 && array[0] is int item && array[1] is int item2)
@@ -4398,14 +5056,13 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 						select new string(s.Where((char c) => !char.IsWhiteSpace(c)).ToArray())).ToArray();
 					if (array2.Length > num || array2.Any((string s) => s.Length % 2 != 0 || s.Length > width * 2 || Enumerable.Range(0, s.Length / 2).Any((int i) =>
 					{
-						bool flag4 = s[2 * i] != s[2 * i + 1];
-						if (!flag4)
+						bool flag3 = s[2 * i] != s[2 * i + 1];
+						if (!flag3)
 						{
 							char c = s[2 * i];
-							bool flag5 = ((c < 'A' || c > 'P') ? true : false);
-							flag4 = flag5;
+							flag3 = ((c < 'A' || c > 'P') ? true : false);
 						}
-						return flag4;
+						return flag3;
 					})))
 					{
 						throw Bad("Invalid Bakal door grid");
@@ -4442,13 +5099,13 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 							throw Bad("Repeated Bakal layers");
 						case "map":
 						case "boss":
-							flag3 = true;
+							flag2 = true;
 							break;
 						default:
-							flag3 = false;
+							flag2 = false;
 							break;
 						}
-						if (!flag3 || list.Count != 3 || !cells.TryAdd((num4, num5), new Cell(num4, num5, list[2], array2[num5][num4 * 2] - 65)))
+						if (!flag2 || list.Count != 3 || !cells.TryAdd((num4, num5), new Cell(num4, num5, list[2], array2[num5][num4 * 2] - 65)))
 						{
 							throw Bad("Ambiguous Bakal map cell");
 						}
@@ -4580,22 +5237,38 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			case 1:
 				if (num14 == 0)
 				{
-					return (a.Doors & 1) != 0 && (b.Doors & 4) != 0;
+					if ((a.Doors & 1) != 0)
+					{
+						return (b.Doors & 4) != 0;
+					}
+					return false;
 				}
 				break;
 			case -1:
 				if (num14 == 0)
 				{
-					return (a.Doors & 4) != 0 && (b.Doors & 1) != 0;
+					if ((a.Doors & 4) != 0)
+					{
+						return (b.Doors & 1) != 0;
+					}
+					return false;
 				}
 				break;
 			case 0:
 				switch (num14)
 				{
 				case -1:
-					return (a.Doors & 2) != 0 && (b.Doors & 8) != 0;
+					if ((a.Doors & 2) != 0)
+					{
+						return (b.Doors & 8) != 0;
+					}
+					return false;
 				case 1:
-					return (a.Doors & 8) != 0 && (b.Doors & 2) != 0;
+					if ((a.Doors & 8) != 0)
+					{
+						return (b.Doors & 2) != 0;
+					}
+					return false;
 				}
 				break;
 			}
@@ -4675,6 +5348,7 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			EntryDifficulties = rules.Difficulties.Select((int d) => checked((byte)d)).ToArray(),
 			DisableDrop = dictionary.ContainsKey("[disable drop item]"),
 			DisableExperience = dictionary.ContainsKey("[disable exp]"),
+			ExcludeGoldDrop = dictionary.ContainsKey("[exclude gold drop]"),
 			DisableCardReward = dictionary.ContainsKey("[disable clear reward]"),
 			NoClearGold = (dictionary.ContainsKey("[disable clear gold reward]") || dictionary.ContainsKey("[disable clear reward]")),
 			ClearMap = questAdventureRoom.Map.MapId
@@ -4725,28 +5399,28 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 				byte[][] records = questAdventureRoom.Map.Records;
 				if (questAdventureRoom.Layers.Length == 0 && questAdventureRoom.WarpTargets.Length == 0 && questAdventureRoom.NonBlockingEntities.Length == 0)
 				{
-					bool num;
+					bool flag;
 					if (item.Y != 11)
 					{
 						if (records.Length != 1)
 						{
-							goto IL_0135;
+							goto IL_0225;
 						}
-						num = BinaryPrimitives.ReadUInt32LittleEndian(records[0].AsSpan(8)) != 1;
+						flag = BinaryPrimitives.ReadUInt32LittleEndian(records[0].AsSpan(8)) != 1;
 					}
 					else
 					{
-						num = records.Length != 0;
+						flag = records.Length != 0;
 					}
-					if (!num)
+					if (!flag)
 					{
 						if (item.Y != 11)
 						{
-							int num2 = Math.Max(1, stage);
+							int num = Math.Max(1, stage);
 							byte[] array = records[0].ToArray();
-							BinaryPrimitives.WriteUInt32LittleEndian(array.AsSpan(8), (uint)(bonus ? rules.BonusMonster : rules.Monsters[unchecked(checked(num2 - 1) % rules.Monsters.Length)]));
+							BinaryPrimitives.WriteUInt32LittleEndian(array.AsSpan(8), (uint)(bonus ? rules.BonusMonster : rules.Monsters[unchecked(checked(num - 1) % rules.Monsters.Length)]));
 							array[12] = (byte)rules.BasisLevel;
-							array[13] = unchecked((byte)((!bonus) ? rules.Ranks[(num2 - 1) % rules.Ranks.Length] : 0));
+							array[13] = unchecked((byte)((!bonus) ? rules.Ranks[(num - 1) % rules.Ranks.Length] : 0));
 							questAdventureRoom = questAdventureRoom with
 							{
 								BodyHex = Convert.ToHexString(StartMapCn115.Build(questAdventureRoom.Map with
@@ -4762,8 +5436,8 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 						continue;
 					}
 				}
-				goto IL_0135;
-				IL_0135:
+				goto IL_0225;
+				IL_0225:
 				throw Bad("Grave dynamic room template changed");
 			}
 			Maze maze = new Maze((current.X, current.Y), (0, 0), rules.Cells.Select((PvfGraveCatalog.Cell c) => new Cell(c.X, c.Y, c.Map, c.Doors)).ToArray());
@@ -4852,8 +5526,7 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 		if (Has(block, "[quest connection]"))
 		{
 			int[] array = PvfSpecialFields.Integers(block, "quest connection");
-			bool flag = ((!questConnection.HasValue || questConnection.GetValueOrDefault() == 0) ? true : false);
-			if (flag || array.Length < 2 || array[1] != questConnection)
+			if (!questConnection.HasValue || questConnection.GetValueOrDefault() == 0 || false || array.Length < 2 || array[1] != questConnection)
 			{
 				throw Bad("Legacy raid cannot enter a quest-only maze");
 			}
@@ -4928,9 +5601,9 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 					byte[] array7 = new byte[22];
 					BinaryPrimitives.WriteUInt32LittleEndian(array7.AsSpan(2), 10000u);
 					QuestAdventureRoom questAdventureRoom2;
-					StartMapCn115.Body body;
 					byte[][] records;
-					int i;
+					int num6;
+					StartMapCn115.Body body;
 					checked
 					{
 						BinaryPrimitives.WriteUInt16LittleEndian(array7.AsSpan(6), (ushort)sequence++);
@@ -4941,22 +5614,21 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 						questAdventureRoom2 = questAdventureRoom with { };
 						body = questAdventureRoom.Map with { };
 						records = questAdventureRoom.Map.Records;
-						i = 0;
+						num6 = 0;
 					}
 					byte[][] array8 = new byte[1 + records.Length][];
 					ReadOnlySpan<byte[]> readOnlySpan = new ReadOnlySpan<byte[]>(records);
-					readOnlySpan.CopyTo(new Span<byte[]>(array8).Slice(i, readOnlySpan.Length));
-					i += readOnlySpan.Length;
-					array8[i] = array7;
+					readOnlySpan.CopyTo(new Span<byte[]>(array8).Slice(num6, readOnlySpan.Length));
+					num6 += readOnlySpan.Length;
+					array8[num6] = array7;
 					body = body with
 					{
 						Records = array8
 					};
-					questAdventureRoom2 = questAdventureRoom2 with
+					questAdventureRoom = questAdventureRoom2 with
 					{
 						BodyHex = Convert.ToHexString(StartMapCn115.Build(body, questAdventureRoom.Compressed))
 					};
-					questAdventureRoom = questAdventureRoom2;
 				}
 			}
 			List<QuestAdventureRoom> list2 = new List<QuestAdventureRoom>();
@@ -4971,20 +5643,20 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			});
 		}
 		IReadOnlyList<PvfToken> readOnlyList2 = PvfSpecialFields.Field(header, "experience increasing point");
-		decimal num6;
+		decimal num8;
 		if (readOnlyList2.Count != 0)
 		{
 			if (readOnlyList2.Count != 1)
 			{
 				throw Bad("Invalid special dungeon experience weight");
 			}
-			num6 = PvfDungeonExperience.Number(readOnlyList2[0]);
+			num8 = PvfDungeonExperience.Number(readOnlyList2[0]);
 		}
 		else
 		{
-			num6 = 1m;
+			num8 = 1m;
 		}
-		decimal experienceWeight = num6;
+		decimal experienceWeight = num8;
 		return new PvfLegacyRaidScene(checked((Profile(dungeon, index, maze, num4, minimum, questConnection.GetValueOrDefault(), list.ToArray(), envelope) with
 		{
 			Graph = true,
@@ -4992,6 +5664,7 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			QuestOnlyEntry = questConnection.HasValue,
 			DisableDrop = Flag("[disable drop item]"),
 			DisableExperience = Flag("[disable exp]"),
+			ExcludeGoldDrop = Flag("[exclude gold drop]"),
 			ExperienceWeight = experienceWeight,
 			DisableCardReward = Flag("[disable clear reward]"),
 			NoClearGold = (Flag("[disable clear gold reward]") || Flag("[disable clear reward]")),
@@ -5043,7 +5716,8 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			}
 		}
 		num = b;
-		return (byte)(num | (PvfSpecialFields.OptionalInteger(source, "keep buff and summons") switch
+		int num3 = num;
+		return (byte)(num3 | (PvfSpecialFields.OptionalInteger(source, "keep buff and summons") switch
 		{
 			1 => (byte)4,
 			2 => (byte)128,
@@ -5087,11 +5761,11 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			num = num2;
 		}
 		array4 = One(fields, "[basis level]");
+		int num3 = 0;
+		int num4 = 0;
 		int basis;
 		int boss;
-		int num4;
-		int minimum;
-		int num3;
+		int num7;
 		if (array4 != null && array4.Length == 1)
 		{
 			object obj = array4[0];
@@ -5099,9 +5773,9 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			{
 				basis = (int)obj;
 				array4 = One(fields, "[minimum required level]");
-				if (array4 != null && array4.Length == 1 && array4[0] is int minimumLevel)
+				if (array4 != null && array4.Length == 1 && array4[0] is int num5)
 				{
-					minimum = minimumLevel;
+					num3 = num5;
 					array4 = One(fields2, "[hunt boss]");
 					if (array4 != null && array4.Length == 2)
 					{
@@ -5113,20 +5787,20 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 							if (obj2 is int && (int)obj2 == 1 && boss > 0 && (boss == stage.Boss || (flag && phase == 0 && stage.Boss == 0)))
 							{
 								array4 = One(fields2, "[coin limit]");
-								if (array4 != null && array4.Length == 1 && array4[0] is int coinLimit && coinLimit >= 0 && num > 0)
+								if (array4 != null && array4.Length == 1 && array4[0] is int num6 && num6 >= 0 && num > 0)
 								{
-									num3 = coinLimit;
+									num4 = num6;
 									if (stage.Dungeon == 100003879)
 									{
 										array4 = One(fields, "[dungeon type]");
 										if (array4 != null && array4.Length == 1 && array4[0] is string text && text == "forest of awakening normal")
 										{
-											num4 = (One(fields2, "[start map]").SequenceEqual(One(fields2, "[boss map]"), null) ? 1 : 0);
-											goto IL_0394;
+											num7 = (One(fields2, "[start map]").SequenceEqual(One(fields2, "[boss map]"), null) ? 1 : 0);
+											goto IL_0464;
 										}
 									}
-									num4 = 0;
-									goto IL_0394;
+									num7 = 0;
+									goto IL_0464;
 								}
 							}
 						}
@@ -5135,18 +5809,65 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			}
 		}
 		throw Bad("Legion battle rules differ from the current COS/DGN");
-		IL_0820:
+		IL_0464:
+		bool flag2 = (byte)num7 != 0;
+		Maze maze = MazeOf(array[array2[0]..], flag2 | flag, (definition.Name == "Dimension Cloister") ? Warps(array) : null);
+		int sequence = 1;
+		QuestAdventureRoom[] array5 = (from cell in maze.Cells.OrderBy((Cell c) =>
+			{
+				(int, int) key = c.Key;
+				(int, int) start = maze.Start;
+				return key.Item1 != start.Item1 || key.Item2 != start.Item2;
+			}).ThenBy((Cell c) =>
+			{
+				(int, int) key = c.Key;
+				(int, int) boss3 = maze.Boss;
+				return key.Item1 == boss3.Item1 && key.Item2 == boss3.Item2;
+			})
+			select Room(cell, cell.Map, basis, ref sequence, story: false, envelope)).ToArray();
+		QuestAdventureRoom[] array6 = (from r in array5.SelectMany((QuestAdventureRoom r) => r.Scenes)
+			where r.Map.Records.Any((byte[] a) => BinaryPrimitives.ReadUInt32LittleEndian(a.AsSpan(8)) == boss && a[13] == 3)
+			select r).ToArray();
+		PvfLegionStageProfile.PhaseRecoveryRule phaseRecovery = PvfLegionPhaseRecovery.Read(content, definition, stage, array);
+		if (definition.Name == "Venus Legion")
+		{
+			array4 = One(fields, "[player revive when phase change tag max count]");
+			if (array4 != null && array4.Length == 1)
+			{
+				object obj3 = array4[0];
+				if (obj3 is int && (int)obj3 == 1)
+				{
+					string text2 = PathFor("monster", boss);
+					string relativeUri = ((phase == 0) ? "action/etc/incomming.act" : "action/etc/phase_shift.act");
+					string path = new Uri(new Uri("https://pvf.invalid/" + text2), relativeUri).AbsolutePath.TrimStart('/').ToLowerInvariant();
+					PvfToken[] array7 = Read(path);
+					int[] array8 = (from p in array7.Select((PvfToken t, int i) => (t: t, i: i))
+						where p.t.Kind == 3 && p.t.Text == "[PLAYER REVIVE WHEN PHASE CHANGE]"
+						select p.i).ToArray();
+					if (array8.Length != 1 || array8[0] + 2 >= array7.Length)
+					{
+						throw Bad("Unresolved Venus authored recovery tag");
+					}
+					phaseRecovery = new PvfLegionStageProfile.PhaseRecoveryRule(Rate(array7[array8[0] + 1]), Rate(array7[array8[0] + 2]), 1, content.Source.ScriptSha256(path));
+					goto IL_06f2;
+				}
+			}
+			throw Bad("Venus phase recovery requires its authored single tag");
+		}
+		goto IL_06f2;
+		IL_03d2:
 		QuestAdventureProfile profile;
 		int boss2;
 		uint mapId;
-		int individualMovement;
-		int moveWithEnemies;
+		int num8;
+		int num9;
 		PvfLegionStageProfile.DynamicMonster[] dynamicMonsters;
-		PvfLegionStageProfile.PhaseRecoveryRule phaseRecovery;
-		PvfLegionStageProfile pvfLegionStageProfile = new PvfLegionStageProfile(profile, (uint)boss2, mapId, (byte)individualMovement != 0, (byte)moveWithEnemies != 0, num3, num)
+		Dictionary<uint, long> baseMonsterHp = CollectLegionBaseMonsterHp(profile, dynamicMonsters, (uint)boss2);
+		PvfLegionStageProfile pvfLegionStageProfile = new PvfLegionStageProfile(profile, (uint)boss2, mapId, (byte)num8 != 0, (byte)num9 != 0, num4, num)
 		{
 			DynamicMonsters = dynamicMonsters,
-			PhaseRecovery = phaseRecovery
+			PhaseRecovery = phaseRecovery,
+			BaseMonsterHp = baseMonsterHp
 		};
 		PvfLegionStageProfile pvfLegionStageProfile2 = pvfLegionStageProfile;
 		byte continuationPreservationMask;
@@ -5166,53 +5887,24 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 		}
 		pvfLegionStageProfile2.ContinuationPreservationMask = continuationPreservationMask;
 		return pvfLegionStageProfile;
-		IL_0394:
-		bool flag2 = (byte)num4 != 0;
-		Maze maze = MazeOf(array[array2[0]..], flag2 | flag, (definition.Name == "Dimension Cloister") ? Warps(array) : null);
-		int sequence = 1;
-		QuestAdventureRoom[] array5 = (from cell in maze.Cells.OrderBy((Cell c) =>
-			{
-				(int, int) key = c.Key;
-				(int, int) start = maze.Start;
-				return key.Item1 != start.Item1 || key.Item2 != start.Item2;
-			}).ThenBy((Cell c) =>
-			{
-				(int, int) key = c.Key;
-				(int, int) boss3 = maze.Boss;
-				return key.Item1 == boss3.Item1 && key.Item2 == boss3.Item2;
-			})
-			select Room(cell, cell.Map, basis, ref sequence, story: false, envelope)).ToArray();
-		QuestAdventureRoom[] array6 = (from r in array5.SelectMany((QuestAdventureRoom r) => r.Scenes)
-			where r.Map.Records.Any((byte[] a) => BinaryPrimitives.ReadUInt32LittleEndian(a.AsSpan(8)) == boss && a[13] == 3)
-			select r).ToArray();
-		phaseRecovery = PvfLegionPhaseRecovery.Read(content, definition, stage, array);
-		if (definition.Name == "Venus Legion")
+		IL_08fb:
+		array4 = One(fields2, "[move map even enemy]");
+		if (array4 != null && array4.Length == 1)
 		{
-			array4 = One(fields, "[player revive when phase change tag max count]");
-			if (array4 != null && array4.Length == 1)
+			object obj4 = array4[0];
+			if (obj4 is int)
 			{
-				object obj2 = array4[0];
-				if (obj2 is int && (int)obj2 == 1)
-				{
-					string text2 = PathFor("monster", boss);
-					string relativeUri = ((phase == 0) ? "action/etc/incomming.act" : "action/etc/phase_shift.act");
-					string path = new Uri(new Uri("https://pvf.invalid/" + text2), relativeUri).AbsolutePath.TrimStart('/').ToLowerInvariant();
-					PvfToken[] array7 = Read(path);
-					int[] array8 = (from p in array7.Select((PvfToken t, int i) => (t: t, i: i))
-						where p.t.Kind == 3 && p.t.Text == "[PLAYER REVIVE WHEN PHASE CHANGE]"
-						select p.i).ToArray();
-					if (array8.Length != 1 || array8[0] + 2 >= array7.Length)
-					{
-						throw Bad("Unresolved Venus authored recovery tag");
-					}
-					phaseRecovery = new PvfLegionStageProfile.PhaseRecoveryRule(Rate(array7[array8[0] + 1]), Rate(array7[array8[0] + 2]), 1, content.Source.ScriptSha256(path));
-					goto IL_05f9;
-				}
+				num9 = (((int)obj4 == 1) ? 1 : 0);
+				goto IL_03d2;
 			}
-			throw Bad("Venus phase recovery requires its authored single tag");
 		}
-		goto IL_05f9;
-		IL_05f9:
+		num9 = 0;
+		goto IL_03d2;
+		IL_06f2:
+		if ((object)phaseRecovery != null)
+		{
+			RegisterLegionPhaseRecoveryRates(checked((uint)stage.Dungeon), boss, phaseRecovery);
+		}
 		dynamicMonsters = Array.Empty<PvfLegionStageProfile.DynamicMonster>();
 		checked
 		{
@@ -5231,8 +5923,9 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			{
 				throw Bad("Legion boss does not have one authored battle map");
 			}
-			profile = Profile(stage.Dungeon, 0, maze, basis, minimum, 0, array5, envelope) with
+			profile = Profile(stage.Dungeon, 0, maze, basis, num3, 0, array5, envelope) with
 			{
+				EntryDifficulties = Cn110ApocalypseScene.EntryDifficulties(definition),
 				NoClearGold = true,
 				DisableDrop = true,
 				DisableExperience = true,
@@ -5246,46 +5939,126 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			array4 = One(fields2, "[individual map movement]");
 			if (array4 != null && array4.Length == 1)
 			{
-				object obj2 = array4[0];
-				if (obj2 is int)
+				object obj5 = array4[0];
+				if (obj5 is int)
 				{
-					individualMovement = (((int)obj2 == 1) ? 1 : 0);
-					goto IL_07eb;
+					num8 = (((int)obj5 == 1) ? 1 : 0);
+					goto IL_08fb;
 				}
 			}
-			individualMovement = 0;
-			goto IL_07eb;
+			num8 = 0;
+			goto IL_08fb;
 		}
-		IL_07eb:
-		array4 = One(fields2, "[move map even enemy]");
-		if (array4 != null && array4.Length == 1)
-		{
-			object obj2 = array4[0];
-			if (obj2 is int)
-			{
-				moveWithEnemies = (((int)obj2 == 1) ? 1 : 0);
-				goto IL_0820;
-			}
-		}
-		moveWithEnemies = 0;
-		goto IL_0820;
 		static ushort Rate(PvfToken t)
 		{
-			double num5;
-			if (t.Kind == 2)
+			double num10;
+			if (t.Kind != 2)
 			{
-				num5 = t.Single;
+				num10 = (t.IsInteger ? ((double)t.Bits) : double.NaN);
 			}
 			else
 			{
-				num5 = (t.IsInteger ? ((double)t.Bits) : double.NaN);
+				num10 = t.Single;
 			}
-			if (!double.IsFinite(num5) || num5 <= 0.0 || num5 > 100.0 || Math.Abs(num5 * 10.0 - Math.Round(num5 * 10.0)) > 1E-05)
+			if (!double.IsFinite(num10) || num10 <= 0.0 || num10 > 100.0 || Math.Abs(num10 * 10.0 - Math.Round(num10 * 10.0)) > 1E-05)
 			{
 				throw Bad("Invalid authored Venus recovery rate");
 			}
-			return checked((ushort)Math.Round(num5 * 10.0));
+			return checked((ushort)Math.Round(num10 * 10.0));
 		}
+	}
+
+	private Dictionary<uint, long> CollectLegionBaseMonsterHp(QuestAdventureProfile profile, PvfLegionStageProfile.DynamicMonster[] dynamicMonsters, uint bossCode)
+	{
+		HashSet<uint> codes = new HashSet<uint>();
+		if (bossCode != 0)
+		{
+			codes.Add(bossCode);
+		}
+		foreach (QuestAdventureRoom room in profile.Rooms)
+		{
+			foreach (QuestAdventureRoom scene in room.Scenes)
+			{
+				foreach (byte[] rec in scene.Map.Records)
+				{
+					if (rec.Length >= 21 && BinaryPrimitives.ReadUInt32LittleEndian(rec.AsSpan(17)) != 0)
+					{
+						uint code = BinaryPrimitives.ReadUInt32LittleEndian(rec.AsSpan(8));
+						if (code != 0)
+						{
+							codes.Add(code);
+						}
+					}
+				}
+			}
+		}
+		foreach (PvfLegionStageProfile.DynamicMonster dyn in dynamicMonsters)
+		{
+			if (dyn.Code != 0)
+			{
+				codes.Add(dyn.Code);
+			}
+		}
+		Dictionary<uint, long> map = new Dictionary<uint, long>();
+		IReadOnlyDictionary<int, string> monsterIndex = content.Documents.Index("monster");
+		foreach (uint code in codes)
+		{
+			if (code > int.MaxValue || !monsterIndex.TryGetValue((int)code, out string? rel))
+			{
+				continue;
+			}
+			try
+			{
+				string path = content.Documents.Resolve("monster", rel);
+				PvfToken[] tokens = Read(path);
+				long hp = ParseMonsterBaseHpMax(tokens);
+				if (hp > 0)
+				{
+					map[code] = hp;
+				}
+			}
+			catch (Exception)
+			{
+			}
+		}
+		return map;
+	}
+
+	private static long ParseMonsterBaseHpMax(PvfToken[] tokens)
+	{
+		bool inAbilityCategory = false;
+		for (int i = 0; i < tokens.Length; i++)
+		{
+			PvfToken tok = tokens[i];
+			if (tok.Kind == 3)
+			{
+				if (string.Equals(tok.Text, "[ability category]", StringComparison.OrdinalIgnoreCase))
+				{
+					inAbilityCategory = true;
+					continue;
+				}
+				if (string.Equals(tok.Text, "[/ability category]", StringComparison.OrdinalIgnoreCase))
+				{
+					inAbilityCategory = false;
+					continue;
+				}
+				if (inAbilityCategory && string.Equals(tok.Text, "[HP MAX]", StringComparison.OrdinalIgnoreCase))
+				{
+					for (int j = i + 1; j < Math.Min(tokens.Length, i + 4); j++)
+					{
+						if (tokens[j].IsInteger && tokens[j].Bits > 0)
+						{
+							return tokens[j].Bits;
+						}
+						if (tokens[j].Kind == 2 && double.IsFinite(tokens[j].Single) && tokens[j].Single > 0.0)
+						{
+							return Math.Max(1L, (long)Math.Round(tokens[j].Single));
+						}
+					}
+				}
+			}
+		}
+		return 0L;
 	}
 
 	internal PvfMeisterPhaseProfile BuildMeister(PvfMeisterCatalog rules, int phase, byte difficulty, PvfAdventureEnvelope envelope)
@@ -5337,7 +6110,7 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 					.SetEquals(rules.Parts))
 				{
 					array5 = rules.Parts.Select((int p) => checked((uint)p)).ToArray();
-					goto IL_02e6;
+					goto IL_0304;
 				}
 			}
 			throw Bad("Laboratory vehicle clear condition differs from its parts catalog");
@@ -5345,8 +6118,8 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 		array5 = (from r in final.Map.Records
 			where r[13] == 3
 			select BinaryPrimitives.ReadUInt32LittleEndian(r.AsSpan(8))).Distinct().ToArray();
-		goto IL_02e6;
-		IL_02e6:
+		goto IL_0304;
+		IL_0304:
 		if (array5.Length == 0 || array5.Any((uint t) => !final.Map.Records.Any((byte[] r) => BinaryPrimitives.ReadUInt32LittleEndian(r.AsSpan(8)) == t)))
 		{
 			throw Bad("Laboratory clear actor missing from authored boss room");
@@ -5357,6 +6130,7 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			EntryDifficulties = definition.Difficulties.Select((int d) => checked((byte)d)).ToArray(),
 			DisableDrop = dictionary.ContainsKey("[disable drop item]"),
 			DisableExperience = dictionary.ContainsKey("[disable exp]"),
+			ExcludeGoldDrop = dictionary.ContainsKey("[exclude gold drop]"),
 			DisableCardReward = dictionary.ContainsKey("[disable clear reward]"),
 			NoClearGold = (dictionary.ContainsKey("[disable clear gold reward]") || dictionary.ContainsKey("[disable clear reward]")),
 			ClearMap = final.Map.MapId
@@ -5665,6 +6439,7 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			EntryDifficulties = rules.Difficulties.Select((int d) => checked((byte)d)).ToArray(),
 			DisableDrop = dictionary.ContainsKey("[disable drop item]"),
 			DisableExperience = dictionary.ContainsKey("[disable exp]"),
+			ExcludeGoldDrop = dictionary.ContainsKey("[exclude gold drop]"),
 			DisableCardReward = dictionary.ContainsKey("[disable clear reward]"),
 			NoClearGold = (dictionary.ContainsKey("[disable clear gold reward]") || dictionary.ContainsKey("[disable clear reward]")),
 			ClearMap = questAdventureRoom.Map.MapId
@@ -5707,9 +6482,9 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 		{
 			int x = c.X;
 			int y = c.Y;
-			int num8 = rules.Start[0];
-			int num9 = rules.Start[1];
-			return x != num8 || y != num9;
+			int num7 = rules.Start[0];
+			int num8 = rules.Start[1];
+			return x != num7 || y != num8;
 		}).ThenBy((PvfSpiritHeavenCatalog.Cell c) => c.Y).ThenBy((PvfSpiritHeavenCatalog.Cell c) => c.X))
 		{
 			bool flag = item.X == rules.Start[0] && item.Y == rules.Start[1];
@@ -5717,20 +6492,20 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 			array4[num6] = (flag ? new SpiritHeavenCn115.Cell(0u, 0, 0u, 0u) : checked(new SpiritHeavenCn115.Cell((uint)array[num5], array2[num5], (uint)array3[(array2[num5] != 0) ? 1u : 0u], 0u)));
 			QuestAdventureRoom questAdventureRoom = Room(new Cell(item.X, item.Y, item.Map, item.Doors), item.Map, rules.BasisLevel, ref sequence, story: true, envelope);
 			byte[][] records = questAdventureRoom.Map.Records;
-			bool num7;
+			bool flag2;
 			if (!flag)
 			{
 				if (records.Length != 1 || BinaryPrimitives.ReadUInt32LittleEndian(records[0].AsSpan(8)) != 1)
 				{
-					goto IL_029e;
+					goto IL_036b;
 				}
-				num7 = questAdventureRoom.NonBlockingEntities.Length != 0;
+				flag2 = questAdventureRoom.NonBlockingEntities.Length != 0;
 			}
 			else
 			{
-				num7 = records.Length != 0;
+				flag2 = records.Length != 0;
 			}
-			if (!num7)
+			if (!flag2)
 			{
 				if (!flag)
 				{
@@ -5756,8 +6531,8 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 				list.Add(questAdventureRoom);
 				continue;
 			}
-			goto IL_029e;
-			IL_029e:
+			goto IL_036b;
+			IL_036b:
 			throw Bad("Spirit Heaven dynamic template changed");
 		}
 		Maze maze = new Maze((rules.Start[0], rules.Start[1]), (rules.Boss[0], rules.Boss[1]), rules.Cells.Select((PvfSpiritHeavenCatalog.Cell c) => new Cell(c.X, c.Y, c.Map, c.Doors)).ToArray());
@@ -5775,9 +6550,31 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 
 	internal QuestAdventureProfile BuildTotalWar(PvfTotalWarCatalog rules, TotalWarBattlefield field, PvfAdventureEnvelope envelope)
 	{
-		Cell[] array = (from p in rules.Maps
-			where rules.Layout[p.Key.Y * 7 + p.Key.X] != "." || p.Key == rules.Result
-			select new Cell(p.Key.X, p.Key.Y, field.Map(p.Key), rules.Doors[p.Key])).ToArray();
+		Cell[] array = rules.Maps.Where((KeyValuePair<PvfTotalWarCatalog.Cell, int> p) =>
+		{
+			IReadOnlyList<string> layout = rules.Layout;
+			KeyValuePair<PvfTotalWarCatalog.Cell, int> keyValuePair = p;
+			int num3 = keyValuePair.Key.Y * 7;
+			keyValuePair = p;
+			if (!(layout[num3 + keyValuePair.Key.X] != "."))
+			{
+				keyValuePair = p;
+				return keyValuePair.Key == rules.Result;
+			}
+			return true;
+		}).Select((KeyValuePair<PvfTotalWarCatalog.Cell, int> p) =>
+		{
+			KeyValuePair<PvfTotalWarCatalog.Cell, int> keyValuePair = p;
+			int x = keyValuePair.Key.X;
+			keyValuePair = p;
+			int y = keyValuePair.Key.Y;
+			TotalWarBattlefield totalWarBattlefield = field;
+			keyValuePair = p;
+			int map2 = totalWarBattlefield.Map(keyValuePair.Key);
+			IReadOnlyDictionary<PvfTotalWarCatalog.Cell, int> doors = rules.Doors;
+			keyValuePair = p;
+			return new Cell(x, y, map2, doors[keyValuePair.Key]);
+		}).ToArray();
 		Maze maze = new Maze((rules.Start.X, rules.Start.Y), (rules.Result.X, rules.Result.Y), array);
 		int sequence = 1;
 		List<QuestAdventureRoom> list = new List<QuestAdventureRoom>();
@@ -5855,11 +6652,11 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 		{
 			(int, int) key = c.Key;
 			(int, int) boss2 = maze.Boss;
-			return (key.Item1 != boss2.Item1 || key.Item2 != boss2.Item2) ? c : c with
+			return (key.Item1 == boss2.Item1 && key.Item2 == boss2.Item2) ? c with
 			{
 				Map = map,
 				Alternatives = Array.Empty<int>()
-			};
+			} : c;
 		}).ToArray();
 		maze = maze with
 		{
@@ -5904,10 +6701,9 @@ internal sealed class PvfAdventureBuilder(PvfGameContent content, PvfAdventureTe
 		questAdventureProfile2.NoFatigue = true;
 		questAdventureProfile2.NoClearGold = true;
 		questAdventureProfile2.DisableCardReward = true;
-		questAdventureProfile2 = questAdventureProfile2 with
+		return questAdventureProfile2 with
 		{
 			InfoHex = Convert.ToHexString(ArbitratorCn115.EntryInfo(Convert.FromHexString(questAdventureProfile.InfoHex), rules.X, rules.Y))
 		};
-		return questAdventureProfile2;
 	}
 }

@@ -78,7 +78,7 @@ public static class PackageOpenCn115
 		if (!flag2)
 		{
 			int count = rewards.Count;
-			bool flag3 = ((count > 1024 || count == 0) ? true : false);
+			bool flag3 = count > 1024;
 			flag2 = flag3;
 		}
 		if (flag2 || trailer.Length != 5 || rewards.Any((Reward r) =>

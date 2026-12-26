@@ -25,16 +25,42 @@ public sealed class Cn115Creatures(SqliteCreatureStore store, Cn115Inventory inv
 
 	private readonly ConditionalWeakTable<GameConnectionState, SessionClock> clocks = new ConditionalWeakTable<GameConnectionState, SessionClock>();
 
-	public TimeProvider Clock { get; init; } = TimeProvider.System;
+	public TimeProvider Clock { get; set; } = TimeProvider.System;
 
 	public IReadOnlyDictionary<long, CreatureState> States(CharacterRecord character, IReadOnlyList<InventoryItemRecord> items)
 	{
-		return store.Ensure(character.AccountId, character.Id, (from p in items.Select((InventoryItemRecord i) => (Item: i, Rule: catalog.Find(i.Item))).Where(((InventoryItemRecord Item, PvfCreatureGrowthCatalog.Rule Rule) p) =>
+		List<CreatureIdentity> list = new List<CreatureIdentity>();
+		foreach (InventoryItemRecord item in items)
+		{
+			if (inventory.Rule(item.Item)?.Type != "[creature]")
 			{
-				PvfCreatureGrowthCatalog.Rule item = p.Rule;
-				return (object)item != null && !item.Egg;
-			})
-			select new CreatureIdentity(p.Item.Instance, p.Item.Item, p.Rule.InitialExperience)).ToArray());
+				continue;
+			}
+			PvfCreatureGrowthCatalog.Rule? rule = catalog.Find(item.Item);
+			if ((object?)rule != null && !rule.Egg)
+			{
+				list.Add(new CreatureIdentity(item.Instance, item.Item, rule.InitialExperience));
+			}
+		}
+		return store.Ensure(character.AccountId, character.Id, list);
+	}
+
+	/// <summary>后台预热随从目录缓存，避免第一次 tick 在派发线程上现算。</summary>
+	public void Warm(IEnumerable<uint> itemIds)
+	{
+		foreach (uint itemId in itemIds)
+		{
+			try
+			{
+				if (inventory.Rule(itemId)?.Type == "[creature]")
+				{
+					catalog.Find(itemId);
+				}
+			}
+			catch (Exception)
+			{
+			}
+		}
 	}
 
 	public bool Hatched(uint item)
@@ -86,32 +112,11 @@ public sealed class Cn115Creatures(SqliteCreatureStore store, Cn115Inventory inv
 		return CreatureWorldCn115.Apply(tail, item, Entry(state).Name);
 	}
 
-	public CreatureExperienceGrant? Prepare(CharacterRecord character, QuestAdventureState run)
-	{
-		if (run.Profile.NoFatigue || run.Profile.DisableExperience || run.Profile.IsWeiyang || run.Profile.CinematicScene > 0 || run.Legion != null || run.Raid != null)
-		{
-			return null;
-		}
-		uint num = checked((uint)(from v in run.Visited
-			where v.Layer == -1
-			select v.Room).Distinct().Count());
-		if (num == 0)
-		{
-			return null;
-		}
-		InventoryItemRecord inventoryItemRecord = inventory.Items(character).SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(3, 26) && Hatched(i.Item));
-		if ((object)inventoryItemRecord == null)
-		{
-			return null;
-		}
-		CreatureState creatureState = States(character, new _003C_003Ez__ReadOnlySingleElementList<InventoryItemRecord>(inventoryItemRecord))[inventoryItemRecord.Instance];
-		PvfCreatureGrowthCatalog.Rule rule = catalog.Find(inventoryItemRecord.Item);
-		if (creatureState.Satiety != 0 && creatureState.Experience < rule.MaximumExperience)
-		{
-			return new CreatureExperienceGrant(inventoryItemRecord.Instance, inventoryItemRecord.Item, num, rule.MaximumExperience);
-		}
-		return null;
-	}
+    // Legacy settlement entry intentionally awards nothing; fatigue commits own this reward now.
+    public CreatureExperienceGrant? Prepare(CharacterRecord character, QuestAdventureState run) => null;
+
+    public CreatureExperienceGrant? PrepareFatigue(CharacterRecord character, uint amount) =>
+        Cn110CreatureFatigue.Prepare(store, inventory, catalog, character, amount, Clock.GetUtcNow());
 
 	public async Task SendListAsync(GameConnectionState connection, CharacterRecord character, CancellationToken ct)
 	{
@@ -258,13 +263,28 @@ public sealed class Cn115Creatures(SqliteCreatureStore store, Cn115Inventory inv
 								return;
 							}
 							IReadOnlyList<InventoryItemRecord> source = inventory.Items(characterRecord);
-							InventoryItemRecord[] array = source.Where((InventoryItemRecord i) =>
+							List<InventoryItemRecord> hatchables = new List<InventoryItemRecord>();
+							foreach (InventoryItemRecord candidate in source)
 							{
-								byte space = i.Address.Space;
-								return ((space == 3 || space == 7) ? true : false) && Hatched(i.Item);
-							}).ToArray();
+								byte space = candidate.Address.Space;
+								if (space != 3 && space != 7)
+								{
+									continue;
+								}
+								if (inventory.Rule(candidate.Item)?.Type != "[creature]")
+								{
+									continue;
+								}
+								if (Hatched(candidate.Item))
+								{
+									hatchables.Add(candidate);
+								}
+							}
+							InventoryItemRecord[] array = hatchables.ToArray();
 							IReadOnlyDictionary<long, CreatureState> states = States(characterRecord, array);
 							InventoryItemRecord worn = array.SingleOrDefault((InventoryItemRecord p) => p.Address == new ItemAddress(3, 26));
+                            await Cn110CreatureFatigue.ObserveAsync(connection, characterRecord, worn,
+                                worn == null ? null : states.GetValueOrDefault(worn.Instance), this, ct);
 							Dictionary<long, InventoryItemRecord> foodRows = source.Where((InventoryItemRecord i) =>
 							{
 								if (i.Address.Space == 7)

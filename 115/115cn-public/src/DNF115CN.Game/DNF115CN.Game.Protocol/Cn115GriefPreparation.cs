@@ -35,9 +35,9 @@ public sealed class Cn115GriefPreparation(GriefRunStore runs, SqliteSpecialDunge
 
 	private Task? timer;
 
-	public TimeProvider Clock { get; init; } = TimeProvider.System;
+	public TimeProvider Clock { get; set; } = TimeProvider.System;
 
-	public SemaphoreSlim? OperationGate { get; init; }
+	public SemaphoreSlim? OperationGate { get; set; }
 
 	public async Task<bool> HandleBattleRequestAsync(GameConnectionState c, ushort opcode, ReadOnlyMemory<byte> frame, CancellationToken ct)
 	{
@@ -60,6 +60,7 @@ public sealed class Cn115GriefPreparation(GriefRunStore runs, SqliteSpecialDunge
 			case 70:
 			case 71:
 			case 72:
+			case 1426:
 				flag2 = true;
 				break;
 			default:
@@ -107,18 +108,18 @@ public sealed class Cn115GriefPreparation(GriefRunStore runs, SqliteSpecialDunge
 				{
 					if ((object)savedSpecialDungeon != null)
 					{
-						GriefRun? griefRun = runs.Find(owner, savedSpecialDungeon.RunId, Clock.GetUtcNow());
+						GriefRun griefRun = runs.Find(owner, savedSpecialDungeon.RunId, Clock.GetUtcNow());
 						if (griefRun == null || griefRun.State != GriefRun.RunState.Ready)
 						{
-							goto IL_04c9;
+							goto IL_04eb;
 						}
 					}
 					await Enter(c, checked((int)valueOrDefault.Dungeon), frame, ct);
 					return true;
 				}
 			}
-			goto IL_04c9;
-			IL_04c9:
+			goto IL_04eb;
+			IL_04eb:
 			if (savedSpecialDungeon?.Content != "grief")
 			{
 				return true;
@@ -150,9 +151,20 @@ public sealed class Cn115GriefPreparation(GriefRunStore runs, SqliteSpecialDunge
 			{
 				return true;
 			}
-			if ((opcode == 42 && frame.Length == 13) || (opcode == 72 && griefRun2.State == GriefRun.RunState.Succeeded && body.Length == 16 && body[0] == 1 && body[1] <= 2 && body[2] == 1 && ((ReadOnlySpan<byte>)body.AsSpan(3)).IndexOfAnyExcept((byte)0) < 0))
+			ushort num3 = opcode;
+			bool flag5 = (((uint)(num3 - 69) <= 1u || num3 == 1426) ? true : false);
+			if (flag5 && frame.Length == 13 && griefRun2.State == GriefRun.RunState.Succeeded && battle.RewardSent && adventure != null)
+			{
+				await adventure.AcknowledgeSeonCardAsync(c, (ushort)((opcode == 1426) ? 71 : opcode), ct);
+				return true;
+			}
+			if ((opcode == 42 && frame.Length == 13) || (opcode == 72 && griefRun2.State == GriefRun.RunState.Succeeded && body.Length == 16 && body[0] == 1 && body[1] <= 2 && body[2] <= 1 && ((ReadOnlySpan<byte>)body.AsSpan(3)).IndexOfAnyExcept((byte)0) < 0))
 			{
 				if (griefRun2.State == GriefRun.RunState.Succeeded && !griefRun2.Claimed)
+				{
+					return true;
+				}
+				if (!Cn110LegacyAdvancedExitGuardR234.CanExitEarnedResult(griefRun2.State == GriefRun.RunState.Succeeded, battle.RewardSent))
 				{
 					return true;
 				}
@@ -192,8 +204,8 @@ public sealed class Cn115GriefPreparation(GriefRunStore runs, SqliteSpecialDunge
 			}
 			if (opcode == 39)
 			{
-				int num3 = body.Length;
-				if (num3 >= 88 && num3 <= 512 && body.Length % 8 == 0)
+				int num4 = body.Length;
+				if (num4 >= 88 && num4 <= 512 && body.Length % 8 == 0)
 				{
 					ushort actor = BinaryPrimitives.ReadUInt16LittleEndian(body);
 					byte[][] records = state.CurrentRoom.Map.Records;
@@ -226,7 +238,7 @@ public sealed class Cn115GriefPreparation(GriefRunStore runs, SqliteSpecialDunge
 				}
 			}
 		}
-		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
+		catch (Exception ex) when (((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? 1 : 0) != 0)
 		{
 			log.Write(ProtocolLogLevel.Warn, "GRIEF", $"C{opcode} rejected: {ex.Message}", c.ConnectionId);
 		}
@@ -275,8 +287,7 @@ public sealed class Cn115GriefPreparation(GriefRunStore runs, SqliteSpecialDunge
 	private static Task Send(GameConnectionState c, byte category, ushort opcode, byte[] body, CancellationToken ct)
 	{
 		int num = opcode % 14;
-		bool flag = (((uint)(num - 2) <= 2u || num == 9 || num == 12) ? true : false);
-		int num2 = (flag ? 16 : 8);
+		int num2 = (((uint)(num - 2) <= 2u || num == 9 || num == 12) ? 16 : 8);
 		byte[] array = new byte[(body.Length + num2 - 1) / num2 * num2];
 		body.CopyTo(array, 0);
 		return c.Sink.SendAsync(GamePacketCn115.Seal(category, opcode, Cn115PacketCipher.Transform(c.Cn115KeyMaterial, opcode, array, encrypt: true)), "CN115 Grief", ct);
@@ -341,7 +352,7 @@ public sealed class Cn115GriefPreparation(GriefRunStore runs, SqliteSpecialDunge
 
 	private void StartTimer()
 	{
-		if (OperationGate != null && timer == null)
+		if (OperationGate != null && timer == null && !stopping.IsCancellationRequested)
 		{
 			timer = Tick();
 		}
@@ -355,41 +366,58 @@ public sealed class Cn115GriefPreparation(GriefRunStore runs, SqliteSpecialDunge
 		{
 			while (await ticks.WaitForNextTickAsync(stopping.Token))
 			{
-				await OperationGate.WaitAsync(stopping.Token);
 				try
 				{
-					SettleActive();
-					GameConnectionState[] array = battles.Values.Select((GriefBattle b) => b.Connection).Concat(pending.Values.Select(((SpecialDungeonOwner Owner, GameConnectionState Connection) p) => p.Connection)).Distinct()
-						.ToArray();
-					foreach (GameConnectionState c in array)
+					await OperationGate.WaitAsync(stopping.Token);
+					try
 					{
-						try
+						SettleActive();
+						GameConnectionState[] array = battles.Values.Select((GriefBattle b) => b.Connection).Concat(pending.Values.Select(((SpecialDungeonOwner Owner, GameConnectionState Connection) p) => p.Connection)).Distinct()
+							.ToArray();
+						GameConnectionState[] array2 = array;
+						foreach (GameConnectionState c in array2)
 						{
-							await ReconcileAsync(c, stopping.Token);
-						}
-						catch (Exception ex) when (!(ex is OperationCanceledException))
-						{
-							Warn(c, ex);
+							try
+							{
+								await ReconcileAsync(c, stopping.Token);
+							}
+							catch (Exception ex) when (!(ex is OperationCanceledException && stopping.IsCancellationRequested))
+							{
+								Warn(c, ex);
+							}
 						}
 					}
+					finally
+					{
+						OperationGate.Release();
+					}
 				}
-				finally
+				catch (Exception ex) when (!(ex is OperationCanceledException && stopping.IsCancellationRequested))
 				{
-					OperationGate.Release();
+					log.Write(ProtocolLogLevel.Error, "GRIEF", "Tick loop exception: " + ex);
 				}
 			}
 		}
 		catch (OperationCanceledException) when (stopping.IsCancellationRequested)
 		{
 		}
+		catch (Exception ex)
+		{
+			log.Write(ProtocolLogLevel.Error, "GRIEF", "Tick loop terminated unexpectedly: " + ex);
+		}
+		finally
+		{
+			timer = null;
+		}
 	}
 
 	public async ValueTask DisposeAsync()
 	{
 		await stopping.CancelAsync();
-		if (timer != null)
+		Task? loop = timer;
+		if (loop != null)
 		{
-			await timer;
+			await loop;
 		}
 		stopping.Dispose();
 	}
@@ -492,8 +520,9 @@ public sealed class Cn115GriefPreparation(GriefRunStore runs, SqliteSpecialDunge
 				if (griefRun.State == GriefRun.RunState.Succeeded && !griefRun.Claimed)
 				{
 					runs.Claim(actor, text2, rewards, now);
+					griefRun = runs.Find(actor, text2, now) ?? griefRun;
 				}
-				if (griefRun.State == GriefRun.RunState.Succeeded)
+				if (griefRun.State == GriefRun.RunState.Succeeded && !griefRun.Claimed)
 				{
 					continue;
 				}
@@ -518,7 +547,12 @@ public sealed class Cn115GriefPreparation(GriefRunStore runs, SqliteSpecialDunge
 		}
 	}
 
-	public async Task ReconcileAsync(GameConnectionState c, CancellationToken ct)
+	public Task ReconcileAsync(GameConnectionState c, CancellationToken ct)
+	{
+		return ReconcileAsync(c, ct, null);
+	}
+
+	public async Task ReconcileAsync(GameConnectionState c, CancellationToken ct, ActiveSpecialDungeonLookup? activeRuns)
 	{
 		KeyValuePair<string, (SpecialDungeonOwner, GameConnectionState)>[] array = pending.Where((KeyValuePair<string, (SpecialDungeonOwner Owner, GameConnectionState Connection)> p) => p.Value.Connection == c).ToArray();
 		for (int num = 0; num < array.Length; num++)
@@ -530,7 +564,8 @@ public sealed class Cn115GriefPreparation(GriefRunStore runs, SqliteSpecialDunge
 			}
 		}
 		GriefBattle[] array2 = battles.Values.Where((GriefBattle griefBattle) => griefBattle.Connection == c).ToArray();
-		foreach (GriefBattle b in array2)
+		GriefBattle[] array3 = array2;
+		foreach (GriefBattle b in array3)
 		{
 			if (Live(c) && Owner(c) == b.Owner)
 			{
@@ -556,18 +591,18 @@ public sealed class Cn115GriefPreparation(GriefRunStore runs, SqliteSpecialDunge
 			return;
 		}
 		SpecialDungeonOwner owner = Owner(c);
-		SavedSpecialDungeon savedSpecialDungeon = counters.Find(owner.Account, owner.Character);
-		if (savedSpecialDungeon?.Content != "grief")
+		ActiveSpecialDungeon activeSpecialDungeon = counters.FindActive(owner.Account, owner.Character, activeRuns);
+		if (activeSpecialDungeon?.Content != "grief")
 		{
 			return;
 		}
 		DateTimeOffset now = Clock.GetUtcNow();
-		GriefRun griefRun2 = runs.Find(owner, savedSpecialDungeon.RunId, now);
-		if (griefRun2.Closed || griefRun2.Server != c.Cn115ServerNo || griefRun2.Channel != c.Cn115ChannelNo || (c.QuestAdventure != null && c.QuestAdventure.Grief?.RunId != savedSpecialDungeon.RunId))
+		GriefRun griefRun2 = runs.Find(owner, activeSpecialDungeon.RunId, now);
+		if (griefRun2.Closed || griefRun2.Server != c.Cn115ServerNo || griefRun2.Channel != c.Cn115ChannelNo || (c.QuestAdventure != null && c.QuestAdventure.Grief?.RunId != activeSpecialDungeon.RunId))
 		{
 			return;
 		}
-		active[savedSpecialDungeon.RunId] = owner;
+		active[activeSpecialDungeon.RunId] = owner;
 		if (!griefRun2.Owns(owner, c.ConnectionId))
 		{
 			if (griefRun2.Connection != 0L)
@@ -575,7 +610,7 @@ public sealed class Cn115GriefPreparation(GriefRunStore runs, SqliteSpecialDunge
 				return;
 			}
 			string text3 = $"reconnect:{process}:{c.ConnectionId}:{griefRun2.Attempt}:{griefRun2.DisconnectedAt?.UtcTicks}";
-			if ((object)runs.Execute(owner, savedSpecialDungeon.RunId, text3, Encoding.UTF8.GetBytes(text3), now, (GriefRun r) =>
+			if ((object)runs.Execute(owner, activeSpecialDungeon.RunId, text3, Encoding.UTF8.GetBytes(text3), now, (GriefRun r) =>
 			{
 				if (!r.Reconnect(owner, c.ConnectionId, now))
 				{
@@ -588,7 +623,7 @@ public sealed class Cn115GriefPreparation(GriefRunStore runs, SqliteSpecialDunge
 			}
 		}
 		StartTimer();
-		await Advance(c, savedSpecialDungeon.RunId, ct);
+		await Advance(c, activeSpecialDungeon.RunId, ct);
 	}
 
 	private bool Disconnect(SpecialDungeonOwner owner, string id, long connection)
@@ -621,7 +656,7 @@ public sealed class Cn115GriefPreparation(GriefRunStore runs, SqliteSpecialDunge
 		SpecialDungeonOwner owner = run.Owner;
 		active[id] = owner;
 		GriefRun.RunState state = run.State;
-		if ((state != GriefRun.RunState.Fighting && state != GriefRun.RunState.Succeeded) || 1 == 0)
+		if (state != GriefRun.RunState.Fighting && state != GriefRun.RunState.Succeeded)
 		{
 			return;
 		}
@@ -695,6 +730,7 @@ public sealed class Cn115GriefPreparation(GriefRunStore runs, SqliteSpecialDunge
 			await Send(c, 0, 1255, GriefCn115.Result(run.ElapsedMilliseconds, run.Floor, run.Rewards.Select((PvfGriefCatalog.Reward r) => new GriefCn115.Reward((uint)r.Item, (uint)r.Count)).ToArray()), ct);
 			battle.RewardSent = true;
 			battle.State.Settled = true;
+			await adventure.NotifyCn110ContentCompletionAsync(c, owner.Account, owner.Character, battle.State, "grief", ct);
 		}
 		await PublishLife(battle, run, force: false, ct);
 		if (battle.QuestsPending)

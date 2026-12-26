@@ -6,6 +6,8 @@ public sealed class OculusBattle(string runId, long attempt, QuestAdventureProfi
 {
 	public sealed record Participant(long Account, long Character, byte Seat, GameConnectionState Connection, QuestAdventureState State)
 	{
+		internal Cn110MovieDelivery Delivery { get; } = new(Connection.Session.ReadIdentity());
+
 		public bool EntrySent { get; set; }
 
 		public bool RoomSent { get; set; }

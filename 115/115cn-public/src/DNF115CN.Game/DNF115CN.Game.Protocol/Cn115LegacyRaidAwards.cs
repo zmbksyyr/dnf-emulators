@@ -55,7 +55,7 @@ public sealed class Cn115LegacyRaidAwards(LegacyRaidRunStore runs, SqliteInvento
 			SpecialDungeonOwner owner = new SpecialDungeonOwner(m.Account, m.Character);
 			bool flag = runs.RewardUsage(run, owner, week, run.PhaseIndex)[0].Amount != 0;
 			RaidRules.Reward[] array = (flag ? PvfRaidRewardsCatalog.RollCards(rows, random) : Array.Empty<RaidRules.Reward>());
-			return new Member(owner, flag, array, rewards.Resolve(array.Select((RaidRules.Reward c) => new Cn115ContentRewards.Request(checked((uint)c.Recipe), 1u, c.Kind)).ToArray(), random, dungeon, rewards.DungeonDifficulty(dungeon)));
+			return new Member(owner, flag, array, rewards.ResolveOwned(m.Account, m.Character, array.Select((RaidRules.Reward c) => new Cn115ContentRewards.Request(checked((uint)c.Recipe), 1u, c.Kind)).ToArray(), random, dungeon, rewards.DungeonDifficulty(dungeon)));
 		}).ToArray());
 	}
 
@@ -115,32 +115,25 @@ public sealed class Cn115LegacyRaidAwards(LegacyRaidRunStore runs, SqliteInvento
 		Member[] members = draw.Members;
 		foreach (Member member in members)
 		{
-			Cn115ContentRewards.Draw[] items = member.Items;
+			SpecialDungeonUsage[] array = runs.RewardUsage(raidRun, member.Owner, week, phaseIndex);
+			Cn115ContentRewards.Draw[] items = array[0].Amount == 0
+				? Array.Empty<Cn115ContentRewards.Draw>()
+				: member.Items;
 			foreach (Cn115ContentRewards.Draw draw2 in items)
 			{
 				RaidRewardCn115.FromInstance(draw2.Item.Item, draw2.Item.Quantity, draw2.Item.State, 0);
 			}
-			Cn115ContentRewards.Delivery delivery = rewards.AllocateWithMail(storage.List(member.Owner.Account, member.Owner.Character), member.Items);
-			if ((object)delivery == null)
-			{
-				return false;
-			}
-			Cn115ContentRewards.Prepared direct = delivery.Direct;
+			Cn115ContentRewards.Delivery delivery = rewards.AllocateWithMail(storage.List(member.Owner.Account, member.Owner.Character), items, avatarLastSlot: rewards.AvatarLastSlot(member.Owner.Account, member.Owner.Character));
 			uint num3 = checked((uint)storage.Gold(member.Owner.Account, member.Owner.Character));
-			if ((ulong)((long)num3 + (long)direct.Gold) > 4294967295uL)
-			{
-				return false;
-			}
-			SpecialDungeonUsage[] array = runs.RewardUsage(raidRun, member.Owner, week, phaseIndex);
-			if (member.Eligible != (array[0].Amount != 0))
-			{
-				return false;
-			}
+			uint grantedGold = ((object)delivery == null) ? 0u : (uint)Math.Min((ulong)delivery.Direct.Gold, (ulong)(uint.MaxValue - num3));
+			CashShopDelivery[] newItems = ((object)delivery == null) ? Array.Empty<CashShopDelivery>() : delivery.Direct.Inventory.NewItems;
+			InventoryStackUpdate[] updates = ((object)delivery == null) ? Array.Empty<InventoryStackUpdate>() : delivery.Direct.Inventory.Updates;
+			MailAttachment[] mailItems = ((object)delivery == null) ? Array.Empty<MailAttachment>() : delivery.Mail;
 			long num4 = now.ToUnixTimeSeconds();
 			Guid request = new Guid(SHA256.HashData(Encoding.UTF8.GetBytes($"legacy-raid-card-mail:{id}:{phaseIndex}:{member.Owner.Character}")).AsSpan(0, 16));
-			plans.Add(new SpecialDungeonEconomy(member.Owner, num3, 0u, direct.Gold, Array.Empty<EquipmentMaterialConsumption>(), Array.Empty<EquipmentSharedConsumption>(), direct.Inventory.NewItems, direct.Inventory.Updates, array)
+			plans.Add(new SpecialDungeonEconomy(member.Owner, num3, 0u, grantedGold, Array.Empty<EquipmentMaterialConsumption>(), Array.Empty<EquipmentSharedConsumption>(), newItems, updates, array)
 			{
-				Mail = ((delivery.Mail.Length == 0) ? null : new SpecialDungeonMail(request, "攻坚战阶段奖励", num4, checked(num4 + 2592000), delivery.Mail))
+				Mail = ((mailItems.Length == 0) ? null : new SpecialDungeonMail(request, "攻坚战阶段奖励", num4, checked(num4 + 2592000), mailItems))
 			});
 		}
 		byte[] frozen = JsonSerializer.SerializeToUtf8Bytes(plans);

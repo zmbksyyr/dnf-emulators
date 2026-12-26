@@ -14,7 +14,7 @@ public sealed class AsrahanLibraryRunStore(SqliteSpecialDungeonStore store, Sqli
 {
 	public sealed record Transition(byte[] Response, IReadOnlyList<SpecialDungeonEconomy> Economy)
 	{
-		public IReadOnlyList<SpecialDungeonQuestProgress> Quests { get; init; } = Array.Empty<SpecialDungeonQuestProgress>();
+		public IReadOnlyList<SpecialDungeonQuestProgress> Quests { get; set; } = Array.Empty<SpecialDungeonQuestProgress>();
 	}
 
 	public sealed record Envelope(string Process, AsrahanLibraryRun.Checkpoint State);
@@ -23,7 +23,7 @@ public sealed class AsrahanLibraryRunStore(SqliteSpecialDungeonStore store, Sqli
 
 	private readonly string process = Guid.NewGuid().ToString("N");
 
-	public Cn115GmDropRules? GmDrops { get; init; }
+	public Cn115GmDropRules? GmDrops { get; set; }
 
 	private static SpecialDungeonOwner[] Owners(AsrahanLibraryRun run)
 	{
@@ -212,10 +212,10 @@ public sealed class AsrahanLibraryRunStore(SqliteSpecialDungeonStore store, Sqli
 				SemiraidEncounter.Death death = run.Encounter.Deaths.Single((SemiraidEncounter.Death d) => !before.Encounter.Deaths.Contains(d));
 				foreach (AsrahanLibraryRun.Member member in run.Members)
 				{
-					string[] array = (run.Eligible(member.Character) ? run.PreparedRewards.Single((AsrahanLibraryRun.Reward p) => p.Character == member.Character).Items.Select((Cn115ContentRewards.Draw d) => Convert.ToHexString(d.Item.State)).Order().ToArray() : Array.Empty<string>());
+					string[] array = (run.Eligible(member.Character) ? run.PreparedRewards.Single((AsrahanLibraryRun.Reward p) => p.Character == member.Character).Items.Select((Cn115ContentRewards.Draw d) => Cn110GroundInstance.Fingerprint(d.Item)).Order().ToArray() : Array.Empty<string>());
 					if (!(from d in source
 						where d.Character == member.Character
-						select Convert.ToHexString(d.Core)).Order().ToArray().SequenceEqual(array))
+						select Cn110GroundInstance.Fingerprint(d.Core, d.Instance)).Order().ToArray().SequenceEqual(array))
 					{
 						throw Bad("prepared clear instances");
 					}
@@ -258,6 +258,10 @@ public sealed class AsrahanLibraryRunStore(SqliteSpecialDungeonStore store, Sqli
 
 	private AsrahanLibraryRun Decode(SavedSpecialDungeon saved, DateTimeOffset now)
 	{
+		if (saved.Content != Content)
+		{
+			throw new InvalidDataException("Another special run owns this character");
+		}
 		Envelope envelope = JsonSerializer.Deserialize<Envelope>(saved.Payload) ?? throw Bad("missing checkpoint");
 		HashSet<SpecialDungeonOwner> hashSet = envelope.State.Members.Select((AsrahanLibraryRun.Member m) => new SpecialDungeonOwner(m.Account, m.Character)).ToHashSet();
 		if (saved.RunId != envelope.State.Id.ToString("N") || saved.RulesHash != envelope.State.RulesHash || envelope.State.DisconnectSeconds != disconnectSeconds || !(saved.Closed ? saved.Owners.ToHashSet().IsSubsetOf(hashSet) : saved.Owners.ToHashSet().SetEquals(hashSet)))
@@ -312,7 +316,7 @@ public sealed class AsrahanLibraryRunStore(SqliteSpecialDungeonStore store, Sqli
 		}
 		uint num = BinaryPrimitives.ReadUInt32LittleEndian(groundDrop.Core.AsSpan(2));
 		uint num2 = ((num == 0) ? BinaryPrimitives.ReadUInt32LittleEndian(groundDrop.Core.AsSpan(6)) : 0u);
-		if (num == 0 != ((object)grant == null) || ((object)grant != null && !Cn115GroundPickupValidation.Matches(groundDrop.Core, grant, slot)) || !run.PickGround(actor.Character, connection, attempt, key, slot))
+		if (num == 0 != ((object)grant == null) || ((object)grant != null && !Cn110GroundInstance.Matches(groundDrop.Core, Cn110GroundInstance.Resolve(groundDrop.Core, groundDrop.Instance, run.PreparedRewards.Single(r => r.Character == actor.Character).Items.Select(d => d.Item)), grant, slot)) || !run.PickGround(actor.Character, connection, attempt, key, slot))
 		{
 			return null;
 		}

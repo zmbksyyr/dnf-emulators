@@ -15,7 +15,7 @@ public sealed class AsrahanPreRunStore(SqliteSpecialDungeonStore store, SqliteIn
 {
 	public sealed record Transition(byte[] Response, IReadOnlyList<SpecialDungeonEconomy> Economy)
 	{
-		public IReadOnlyList<SpecialDungeonQuestProgress> Quests { get; init; } = Array.Empty<SpecialDungeonQuestProgress>();
+		public IReadOnlyList<SpecialDungeonQuestProgress> Quests { get; set; } = Array.Empty<SpecialDungeonQuestProgress>();
 	}
 
 	public sealed record Envelope(string Process, AsrahanPreRun.Checkpoint State);
@@ -24,7 +24,7 @@ public sealed class AsrahanPreRunStore(SqliteSpecialDungeonStore store, SqliteIn
 
 	private readonly string process = Guid.NewGuid().ToString("N");
 
-	public Cn115GmDropRules? GmDrops { get; init; }
+	public Cn115GmDropRules? GmDrops { get; set; }
 
 	private DungeonAccessSettings Access => GmDrops?.Access ?? new DungeonAccessSettings();
 
@@ -287,20 +287,16 @@ public sealed class AsrahanPreRunStore(SqliteSpecialDungeonStore store, SqliteIn
 			return null;
 		}
 		Cn115ContentRewards.Delivery delivery = rewards.AllocateWithMail(inventory.List(actor.Account, actor.Character), award.Items);
-		if ((object)delivery == null)
-		{
-			return null;
-		}
 		uint num = checked((uint)inventory.Gold(actor.Account, actor.Character));
-		if ((ulong)((long)num + (long)delivery.Direct.Gold) > 4294967295uL)
-		{
-			return null;
-		}
+		uint grantedGold = ((object)delivery == null) ? 0u : (uint)Math.Min((ulong)delivery.Direct.Gold, (ulong)(uint.MaxValue - num));
+		CashShopDelivery[] newItems = ((object)delivery == null) ? Array.Empty<CashShopDelivery>() : delivery.Direct.Inventory.NewItems;
+		InventoryStackUpdate[] updates = ((object)delivery == null) ? Array.Empty<InventoryStackUpdate>() : delivery.Direct.Inventory.Updates;
+		MailAttachment[] mailItems = ((object)delivery == null) ? Array.Empty<MailAttachment>() : delivery.Mail;
 		long num2 = now.ToUnixTimeSeconds();
 		Guid request = new Guid(SHA256.HashData(Encoding.UTF8.GetBytes($"asrahan-pre:{id}:{actor.Character}")).AsSpan(0, 16));
-		SpecialDungeonEconomy item = new SpecialDungeonEconomy(actor, num, 0u, delivery.Direct.Gold, Array.Empty<EquipmentMaterialConsumption>(), Array.Empty<EquipmentSharedConsumption>(), delivery.Direct.Inventory.NewItems, delivery.Direct.Inventory.Updates, Array.Empty<SpecialDungeonUsage>())
+		SpecialDungeonEconomy item = new SpecialDungeonEconomy(actor, num, 0u, grantedGold, Array.Empty<EquipmentMaterialConsumption>(), Array.Empty<EquipmentSharedConsumption>(), newItems, updates, Array.Empty<SpecialDungeonUsage>())
 		{
-			Mail = ((delivery.Mail.Length == 0) ? null : new SpecialDungeonMail(request, "雾隐之地奖励", num2, checked(num2 + 2592000), delivery.Mail))
+			Mail = ((mailItems.Length == 0) ? null : new SpecialDungeonMail(request, "雾隐之地奖励", num2, checked(num2 + 2592000), mailItems))
 		};
 		Validate(asrahanPreRun, now);
 		return inventory.CommitSpecialDungeon(actor, new SpecialDungeonCheckpoint(id, "asrahan-pre", rules.Fingerprint, savedSpecialDungeon.Revision, Serialize(asrahanPreRun)), Owners(asrahanPreRun), text, bytes, new byte[1] { 1 }, new _003C_003Ez__ReadOnlySingleElementList<SpecialDungeonEconomy>(item));
@@ -308,6 +304,10 @@ public sealed class AsrahanPreRunStore(SqliteSpecialDungeonStore store, SqliteIn
 
 	private AsrahanPreRun Decode(SavedSpecialDungeon saved, DateTimeOffset now)
 	{
+		if (saved.Content != Content)
+		{
+			throw new InvalidDataException("Another special run owns this character");
+		}
 		Envelope envelope = JsonSerializer.Deserialize<Envelope>(saved.Payload) ?? throw Bad("missing state");
 		HashSet<SpecialDungeonOwner> hashSet = envelope.State.Members.Select((AsrahanPreRun.Member m) => new SpecialDungeonOwner(m.Account, m.Character)).ToHashSet();
 		if (saved.RunId != envelope.State.Id.ToString("N") || saved.RulesHash != envelope.State.Plan.RulesHash || !(saved.Closed ? saved.Owners.ToHashSet().IsSubsetOf(hashSet) : saved.Owners.ToHashSet().SetEquals(hashSet)))

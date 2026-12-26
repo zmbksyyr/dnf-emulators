@@ -9,6 +9,7 @@ namespace DNF115CN.Game.Protocol;
 
 public sealed class Cn115EquipmentInheritance(SqliteInventoryStore store, PvfContentStore equipment, PvfContentStore stackables, PvfEquipmentInheritance catalog, Cn115Inventory inventory, TimeProvider? clock = null)
 {
+	public Cn110EquipmentBulkPayments? BulkPayments { get; init; }
 	public InventoryUseResult Use(CharacterRecord character, string key, byte[] identity)
 	{
 		EquipmentInheritCn115.Request request = EquipmentInheritCn115.Parse(identity);
@@ -25,7 +26,7 @@ public sealed class Cn115EquipmentInheritance(SqliteInventoryStore store, PvfCon
 		IReadOnlyList<InventoryItemRecord> items = store.List(character.AccountId, character.Id);
 		HashSet<long> used = new HashSet<long>();
 		List<EquipmentReplacement> list = new List<EquipmentReplacement>();
-		Dictionary<uint, uint> dictionary = new Dictionary<uint, uint>();
+		Dictionary<uint, uint> dictionary = Cn110InheritancePricing.BatchCosts(catalog, request.Entries.Select(e => e.CostItem));
 		EquipmentInheritCn115.Entry[] entries = request.Entries;
 		foreach (EquipmentInheritCn115.Entry entry in entries)
 		{
@@ -60,9 +61,13 @@ public sealed class Cn115EquipmentInheritance(SqliteInventoryStore store, PvfCon
 			{
 				Fusion = (inventoryItemRecord.Fusion ?? Array.Empty<byte>())
 			});
-			dictionary[entry.CostItem] = checked(dictionary.GetValueOrDefault(entry.CostItem) + catalog.Price(entry.CostItem));
+			// Payment alternatives were validated and aggregated for the full batch above.
 		}
-		Cn115EquipmentPayment.Plan plan = Cn115EquipmentPayment.Quote(store, character, stackables, items, dictionary, inventory.ItemsNeverExpire, now);
+		var bulk = BulkPayments;
+        var payment = bulk?.QuoteSelected(character, items, dictionary.ToDictionary(c => c.Key, c => (long)c.Value));
+        Cn115EquipmentPayment.Plan plan = payment != null
+            ? new(payment.Bag.Gold, payment.Bag.GoldCost, payment.Bag.Materials, payment.Bag.Shared)
+            : Cn115EquipmentPayment.Quote(store, character, stackables, items, dictionary, inventory.ItemsNeverExpire, now);
 		byte[] response = EquipmentInheritCn115.Success(request.Entries.Select((EquipmentInheritCn115.Entry e) => new EquipmentInheritCn115.ResultItem(e.Index, e.B)).ToArray(), 0u, 0);
 		SqliteInventoryStore sqliteInventoryStore = store;
 		long accountId = character.AccountId;
@@ -72,7 +77,7 @@ public sealed class Cn115EquipmentInheritance(SqliteInventoryStore store, PvfCon
 		uint goldCost = plan.GoldCost;
 		EquipmentSharedConsumption[] shared = plan.Shared;
 		IReadOnlyList<EquipmentReplacement> replacements = list;
-		return sqliteInventoryStore.EnhanceOnce(accountId, id, key, identity, null, null, materials, goldBefore, goldCost, shared, response, null, null, null, replacements) ?? throw new InvalidDataException("Inheritance equipment or payment changed before commit");
+		return sqliteInventoryStore.EnhanceOnce(accountId, id, key, identity, null, null, materials, goldBefore, goldCost, shared, response, null, null, null, replacements, accountGold: payment?.Bag.AccountGold, vaultMaterials: payment?.Vault, vaultInitialCapacity: bulk?.Capacity ?? 24) ?? throw new InvalidDataException("Inheritance equipment or payment changed before commit");
 		InventoryItemRecord Owned(EquipmentInheritCn115.Item selection)
 		{
 			byte space = selection.Space;
@@ -91,9 +96,9 @@ public sealed class Cn115EquipmentInheritance(SqliteInventoryStore store, PvfCon
 				throw new InvalidDataException("Corrupted or invalid amplification state");
 			}
 			inventory.TrainingRestrictions?.RequireAllowed(inventoryItemRecord5, "restrict transmit option");
-			if (inventoryItemRecord5.State[13] != 0)
+			if (inventoryItemRecord5.State[13] != 0 || inventoryItemRecord5.State[109] != 0 || Cn110InventorySortLocks.Locked(inventoryItemRecord5.State))
 			{
-				throw new InvalidDataException("Sealed equipment cannot inherit");
+				throw new InvalidDataException("Sealed or locked equipment cannot inherit");
 			}
 			return inventoryItemRecord5;
 		}

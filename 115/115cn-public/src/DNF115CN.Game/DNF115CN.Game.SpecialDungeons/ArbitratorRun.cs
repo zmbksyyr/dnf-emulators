@@ -13,17 +13,17 @@ public sealed class ArbitratorRun
 {
 	public sealed record Checkpoint(Guid Id, string RulesHash, int Dungeon, int Maze, byte Difficulty, uint Seed, int DisconnectSeconds, long Leader, long Attempt, RunState State, Member[] Members, SemiraidEncounter.Checkpoint Encounter, DateTimeOffset? StartedAt, DateTimeOffset? SucceededAt, long[] Participants, bool Settled, Reward[] Rewards, long[] Exited)
 	{
-		public EntryContext? Entry { get; init; }
+		public EntryContext? Entry { get; set; }
 
-		public long ActorAttempt { get; init; }
+		public long ActorAttempt { get; set; }
 
-		public int ActorStart { get; init; }
+		public int ActorStart { get; set; }
 
-		public int ActorNext { get; init; }
+		public int ActorNext { get; set; }
 
-		public GroundDrop[] Ground { get; init; } = Array.Empty<GroundDrop>();
+		public GroundDrop[] Ground { get; set; } = Array.Empty<GroundDrop>();
 
-		public SemiraidEncounter.Death[] RolledDeaths { get; init; } = Array.Empty<SemiraidEncounter.Death>();
+		public SemiraidEncounter.Death[] RolledDeaths { get; set; } = Array.Empty<SemiraidEncounter.Death>();
 	}
 
 	public enum RunState
@@ -38,19 +38,19 @@ public sealed class ArbitratorRun
 
 	public sealed record Member(long Account, long Character, long Connection, byte Seat)
 	{
-		public DateTimeOffset? DisconnectedAt { get; init; }
+		public DateTimeOffset? DisconnectedAt { get; set; }
 
-		public bool Expired { get; init; }
+		public bool Expired { get; set; }
 
-		public bool Dead { get; init; }
+		public bool Dead { get; set; }
 
-		public int LifeGeneration { get; init; }
+		public int LifeGeneration { get; set; }
 
-		public int Revives { get; init; }
+		public int Revives { get; set; }
 
-		public ushort X { get; init; }
+		public ushort X { get; set; }
 
-		public ushort Y { get; init; }
+		public ushort Y { get; set; }
 	}
 
 	public sealed record Reward(long Character, SavedArbitratorProgress Before, int Gauge, int Safety, byte Rarity, Cn115ContentRewards.Draw[] Items, byte[] PreviewReserved);
@@ -69,7 +69,10 @@ public sealed class ArbitratorRun
 		}
 	}
 
-	public sealed record GroundDrop(long Character, uint Key, int Room, int Layer, int MonsterSlot, byte[] Core, short? PickedSlot = null);
+	public sealed record GroundDrop(long Character, uint Key, int Room, int Layer, int MonsterSlot, byte[] Core, short? PickedSlot = null)
+	{
+		public MailAttachment? Instance { get; init; }
+	}
 
 	private readonly PvfArbitratorCatalog catalog;
 
@@ -132,7 +135,7 @@ public sealed class ArbitratorRun
 
 	public bool Settled { get; private set; }
 
-	public EntryContext? Entry { get; init; }
+	public EntryContext? Entry { get; set; }
 
 	public SemiraidEncounter Encounter => battle.Encounter;
 
@@ -615,7 +618,7 @@ public sealed class ArbitratorRun
 		{
 			uint key = d.Key;
 			bool flag = ((key == 0 || key == uint.MaxValue) ? true : false);
-			if (!flag && members.ContainsKey(d.Character) && rolled.Contains(new SemiraidEncounter.Death(d.Room, d.Layer, d.MonsterSlot)) && d.Core.Length == 212)
+			if (!flag && members.ContainsKey(d.Character) && rolled.Contains(new SemiraidEncounter.Death(d.Room, d.Layer, d.MonsterSlot)) && d.Core.Length == 212 && Cn110GroundInstance.Valid(d.Core, d.Instance))
 			{
 				short? pickedSlot = d.PickedSlot;
 				if ((!pickedSlot.HasValue || pickedSlot.GetValueOrDefault() >= 0) && BinaryPrimitives.ReadUInt32LittleEndian(d.Core.AsSpan(2)) != uint.MaxValue)

@@ -11,11 +11,11 @@ public sealed class Cn115RaidWireOptions
 
 	public byte InaeResultNativeFlag { get; set; } = 1;
 
-	public uint FiendEnemyNativeValue { get; init; } = 2u;
+	public uint FiendEnemyNativeValue { get; set; } = 2u;
 
-	public byte FiendWarningNativeValue { get; init; }
+	public byte FiendWarningNativeValue { get; set; }
 
-	public string RecordMetadataHex { get; set; } = string.Empty;
+	public string RecordMetadataHex { get; set; } = "0000000000000007000000000000000000000000000000000000";
 
 	public uint RecordNative38 { get; set; }
 

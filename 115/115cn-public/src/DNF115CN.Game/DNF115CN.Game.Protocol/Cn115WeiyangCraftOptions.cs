@@ -4,19 +4,19 @@ using System.Text.Json.Serialization;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class Cn115WeiyangCraftOptions
+public sealed partial class Cn115WeiyangCraftOptions
 {
-	public bool Enabled { get; init; }
+	public bool Enabled { get; set; }
 
-	public string Policy { get; init; } = "approximate-v1";
+	public string Policy { get; set; } = "approximate-v1";
 
-	public int[] CompassFloorWeights { get; init; } = new int[3] { 70, 25, 5 };
+	public int[] CompassFloorWeights { get; set; } = new int[3] { 70, 25, 5 };
 
-	public uint CompassGoldCost { get; init; }
+	public uint CompassGoldCost { get; set; }
 
-	public int MagicPerAdditionalMonster { get; init; } = 10;
+	public int MagicPerAdditionalMonster { get; set; } = 10;
 
-	public string CompassTailHex { get; init; } = "0019000000000000";
+	public string CompassTailHex { get; set; } = "0019000000000000";
 
 	public static Cn115WeiyangCraftOptions Load(string path)
 	{

@@ -14,7 +14,7 @@ public sealed record PvfBoostUpTrainingModeCatalog(string Fingerprint, string Ev
 
 	public sealed record CostDiscount(int Step, int State, int Condition, int Gold, int Material);
 
-	public CostDiscount[] Discounts { get; init; } = Array.Empty<CostDiscount>();
+	public CostDiscount[] Discounts { get; set; } = Array.Empty<CostDiscount>();
 
 	public Step Find(int number)
 	{

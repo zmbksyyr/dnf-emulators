@@ -13,46 +13,46 @@ public sealed class RaidPhase
 {
 	public sealed record Checkpoint(long Now, bool Cleared, long Revision, Dictionary<string, int> Symbols, Dictionary<int, string> States, Dictionary<int, byte[]> Occupants, TimerView[] Timers, Effect[] Effects)
 	{
-		public int Version { get; init; } = 1;
+		public int Version { get; set; } = 1;
 
-		public string RulesHash { get; init; } = "";
+		public string RulesHash { get; set; } = "";
 
-		public ulong RandomState { get; init; }
+		public ulong RandomState { get; set; }
 
-		public long? OzmaCounterStartedAt { get; init; }
+		public long? OzmaCounterStartedAt { get; set; }
 
-		public Dictionary<string, long> OzmaSpecialGenerations { get; init; } = new Dictionary<string, long>();
+		public Dictionary<string, long> OzmaSpecialGenerations { get; set; } = new Dictionary<string, long>();
 
-		public OzmaStateChange[] OzmaStateChanges { get; init; } = Array.Empty<OzmaStateChange>();
+		public OzmaStateChange[] OzmaStateChanges { get; set; } = Array.Empty<OzmaStateChange>();
 
-		public FiendWarArea[] FiendWarAreas { get; init; } = Array.Empty<FiendWarArea>();
+		public FiendWarArea[] FiendWarAreas { get; set; } = Array.Empty<FiendWarArea>();
 
-		public bool FiendWarFailed { get; init; }
+		public bool FiendWarFailed { get; set; }
 
-		public bool FiendWarSinglePlayer { get; init; }
+		public bool FiendWarSinglePlayer { get; set; }
 
-		public bool SirocoSinglePlayer { get; init; }
+		public bool SirocoSinglePlayer { get; set; }
 
-		public int[] SirocoSoloClears { get; init; } = Array.Empty<int>();
+		public int[] SirocoSoloClears { get; set; } = Array.Empty<int>();
 
-		public Dictionary<string, long> AuthoredSets { get; init; } = new Dictionary<string, long>();
+		public Dictionary<string, long> AuthoredSets { get; set; } = new Dictionary<string, long>();
 
-		public bool FiendWarBaseThreatened { get; init; }
+		public bool FiendWarBaseThreatened { get; set; }
 
-		public long? FiendWarGroggyStarted { get; init; }
+		public long? FiendWarGroggyStarted { get; set; }
 
-		public string[] FiendWarRecoveryReports { get; init; } = Array.Empty<string>();
+		public string[] FiendWarRecoveryReports { get; set; } = Array.Empty<string>();
 
-		public Dictionary<string, long> FiendWarPlanetReports { get; init; } = new Dictionary<string, long>();
+		public Dictionary<string, long> FiendWarPlanetReports { get; set; } = new Dictionary<string, long>();
 
-		public MerchantVisit? FiendWarMerchant { get; init; }
+		public MerchantVisit? FiendWarMerchant { get; set; }
 
-		public Dictionary<int, int> FiendWarPendingMoves { get; init; } = new Dictionary<int, int>();
+		public Dictionary<int, int> FiendWarPendingMoves { get; set; } = new Dictionary<int, int>();
 	}
 
 	public sealed record Effect(string Kind, int Dungeon, int Value = 0)
 	{
-		public long AtMilliseconds { get; init; }
+		public long AtMilliseconds { get; set; }
 	}
 
 	public sealed record TimerView(int Kind, int Key, long DueMilliseconds, string? ReservedState);
@@ -63,7 +63,7 @@ public sealed class RaidPhase
 
 	public sealed record FiendWarArea(int Id, int Monster, int Enemy, bool Fighting)
 	{
-		public int ObjectiveEnemy { get; init; }
+		public int ObjectiveEnemy { get; set; }
 	}
 
 	public sealed record MerchantVisit(int Area, long UntilMilliseconds);
@@ -126,6 +126,8 @@ public sealed class RaidPhase
 	private ulong _randomState;
 
 	public bool SirocoSinglePlayer { get; internal set; }
+
+	public RaidSquadFriendlyOptions SquadFriendly { get; set; } = RaidSquadFriendlyOptions.Official;
 
 	public IReadOnlyDictionary<string, long> AuthoredSets => authoredSets;
 
@@ -269,7 +271,7 @@ public sealed class RaidPhase
 		};
 	}
 
-	public static RaidPhase Restore(RaidRules.Phase rules, int route, Checkpoint saved)
+	public static RaidPhase Restore(RaidRules.Phase rules, int route, Checkpoint saved, RaidSquadFriendlyOptions? squadFriendly = null)
 	{
 		if (saved.Version != 1 || saved.RulesHash != RuleHash(rules) || saved.Revision < 0 || saved.Effects.Any((Effect e) => e.AtMilliseconds < 0 || e.AtMilliseconds > saved.Now))
 		{
@@ -300,7 +302,7 @@ public sealed class RaidPhase
 		{
 			throw new InvalidDataException("Siroco checkpoint does not match current PVF.");
 		}
-		RaidPhase result = new RaidPhase(rules, route, DateTimeOffset.FromUnixTimeMilliseconds(saved.Now), null, saved.RandomState, initialize: false);
+		RaidPhase result = new RaidPhase(rules, route, DateTimeOffset.FromUnixTimeMilliseconds(saved.Now), null, saved.RandomState, initialize: false, squadFriendly);
 		result._events.Clear();
 		result._effects.Clear();
 		result._symbols.Clear();
@@ -419,13 +421,14 @@ public sealed class RaidPhase
 		throw new InvalidDataException("Invalid Fiend War boss checkpoint.");
 	}
 
-	public RaidPhase(RaidRules.Phase rules, int singleType, DateTimeOffset now, IReadOnlyDictionary<string, int>? previous = null, ulong? randomSeed = null)
-		: this(rules, singleType, now, previous, randomSeed, initialize: true)
+	public RaidPhase(RaidRules.Phase rules, int singleType, DateTimeOffset now, IReadOnlyDictionary<string, int>? previous = null, ulong? randomSeed = null, RaidSquadFriendlyOptions? squadFriendly = null)
+		: this(rules, singleType, now, previous, randomSeed, initialize: true, squadFriendly)
 	{
 	}
 
-	private RaidPhase(RaidRules.Phase rules, int singleType, DateTimeOffset now, IReadOnlyDictionary<string, int>? previous, ulong? randomSeed, bool initialize)
+	private RaidPhase(RaidRules.Phase rules, int singleType, DateTimeOffset now, IReadOnlyDictionary<string, int>? previous, ulong? randomSeed, bool initialize, RaidSquadFriendlyOptions? squadFriendly = null)
 	{
+		SquadFriendly = squadFriendly ?? RaidSquadFriendlyOptions.Official;
 		_rules = rules;
 		if (rules.IsPrey && rules.Index == 1)
 		{
@@ -478,7 +481,7 @@ public sealed class RaidPhase
 
 	public bool BossCompletionReady(int dungeon)
 	{
-		if (BossDefeatGroupReady(dungeon) && FiendWarBossCompletionReady(dungeon) && (!_rules.SharedBossDamage.ContainsKey(dungeon) || SharedBossRemainingHp <= (_rules.IsOzma ? 1 : 0)) && (!_rules.IsOzma || !_rules.SharedBossDamage.ContainsKey(dungeon) || (Symbol("ozma 2phase") == 1 && Symbol("ozma deathless buff") == 0)))
+		if (BossDefeatGroupReady(dungeon) && FiendWarBossCompletionReady(dungeon) && (!_rules.SharedBossDamage.ContainsKey(dungeon) || SharedBossRemainingHp <= ((_rules.IsOzma || IsSiroco) ? 1 : 0)) && (!_rules.IsOzma || !_rules.SharedBossDamage.ContainsKey(dungeon) || (Symbol("ozma 2phase") == 1 && Symbol("ozma deathless buff") == 0)))
 		{
 			if (_rules.IsOzma && Symbol("khazan deathless server check") != 0)
 			{
@@ -1580,9 +1583,12 @@ public sealed class RaidPhase
 					string text = action.Values[0].Text;
 					if (text != null)
 					{
+						int effectiveNum = (text is "move_enemy" or "warning_enemy" or "create_monster" or "top_create_enemy" or "mid_create_enemy" or "bot_create_enemy")
+							? SquadFriendly.EffectiveWipeTimerSeconds(num)
+							: num;
 						checked
 						{
-							_timers[(FiendWarTimerKind(text), item)] = new Timer(_now + unchecked((long)num) * 1000L);
+							_timers[(FiendWarTimerKind(text), item)] = new Timer(_now + unchecked((long)effectiveNum) * 1000L);
 						}
 						Revision++;
 						return true;
@@ -1649,6 +1655,10 @@ public sealed class RaidPhase
 			return true;
 		}
 		case "fail fiendwar":
+			if (SquadFriendly.BlocksWipeFailure)
+			{
+				return true;
+			}
 			if (!FiendWarFailed)
 			{
 				FiendWarFailed = true;
@@ -2469,7 +2479,7 @@ public sealed class RaidPhase
 			SetSymbol("prepare raid", 1);
 			Drain();
 		}
-		_timers[(501, 0)] = new Timer(checked(_now + 1000));
+		_timers[(501, 0)] = new Timer(checked(_now + PreyHealthTickMilliseconds()));
 		ValidatePreyBoard();
 		Revision++;
 	}
@@ -2657,22 +2667,40 @@ public sealed class RaidPhase
 		}
 	}
 
+	private long PreyHealthTickMilliseconds()
+	{
+		if (!SquadFriendly.Enabled)
+		{
+			return 1000L;
+		}
+		double scale = SquadFriendly.EffectiveGaugeScale;
+		if (scale <= 0.0)
+		{
+			return 60000L;
+		}
+		return Math.Clamp((long)Math.Round(1000.0 / scale), 1000L, 600000L);
+	}
+
 	private void AdvancePreyHealth()
 	{
-		if (Symbol("slenikon invincibility") == 0)
+		if (Symbol("slenikon invincibility") == 0 && (!SquadFriendly.Enabled || SquadFriendly.EffectiveGaugeScale > 0.0))
 		{
-			DamagePreyShip(_rules.Prey.Drain);
+			DamagePreyShip(_rules.Prey.Drain, scaleAmount: false);
 		}
 		if (!PreyFailed)
 		{
-			_timers[(501, 0)] = new Timer(checked(_now + 1000));
+			_timers[(501, 0)] = new Timer(checked(_now + PreyHealthTickMilliseconds()));
 		}
 		Drain();
 	}
 
-	private void DamagePreyShip(int amount)
+	private void DamagePreyShip(int amount, bool scaleAmount = true)
 	{
-		SetSymbol("slenikon hp", Math.Max(0, Symbol("slenikon hp") - amount));
+		int effective = scaleAmount ? SquadFriendly.ScaleGaugePenaltyInt(amount) : amount;
+		int floor = SquadFriendly.BlocksWipeFailure ? 1 : 0;
+		int current = Symbol("slenikon hp");
+		int next = (effective <= 0) ? current : Math.Max(floor, current - effective);
+		SetSymbol("slenikon hp", next);
 		SetSymbol("slenikon armor level", _rules.Prey.ArmorBoundaries.Count((int h) => Symbol("slenikon hp") <= h));
 	}
 

@@ -12,14 +12,19 @@ namespace DNF115CN.Game.Protocol;
 
 public sealed class Cn115RaidAdmission(Cn115RaidDirectory raids, PvfModernRaidCatalog catalog, PvfSpecialChannelCatalog channels, ModernRaidRunStore runs, SqliteInventoryStore storage, ICharacterStore characters, Cn115Inventory inventory, PvfContentStore items)
 {
-	public TimeSpan GameUtcOffset { get; init; } = TimeSpan.FromHours(8);
+	public TimeSpan GameUtcOffset { get; set; } = TimeSpan.FromHours(8);
 
-	public TimeSpan ResetClock { get; init; }
+	public TimeSpan ResetClock { get; set; }
 
-	public static RaidStartVote.Member[] Electorate(Cn115RaidDirectory.Snapshot raid)
+	public RaidSquadFriendlyOptions SquadFriendly { get; set; } = RaidSquadFriendlyOptions.Official;
+
+	internal string WeeklyPeriod(int raid, DateTimeOffset now) =>
+        channels.Week(now, GameUtcOffset, ResetClock, catalog[raid].ResetDay);
+
+    public static RaidStartVote.Member[] Electorate(Cn115RaidDirectory.Snapshot raid)
 	{
 		return (from m in raid.Members
-			where m.Connection != null && !m.Connection.Disconnected.IsCancellationRequested && m.Connection.Session.State == SessionState.CharacterSelected && m.Connection.Session.AccountId == m.Account && m.Connection.Session.SelectedCharacterId == m.Character
+			where m.Current
 			select new RaidStartVote.Member(m.Account, m.Character, m.Connection.ConnectionId, m.Party)).ToArray();
 	}
 
@@ -38,11 +43,30 @@ public sealed class Cn115RaidAdmission(Cn115RaidDirectory raids, PvfModernRaidCa
 			throw new InvalidDataException("Raid consent no longer owns the current roster");
 		}
 		PvfModernRaidCatalog.Entry entry = catalog[raid.Options.Raid];
-		bool flag3 = raid.Options.NativeOptions[1] != 0;
+		bool flag3 = raid.Options.NativeOptions[1] != 0
+			|| ((entry.Id == 14 || entry.Id == PvfMichaelaCatalog.RaidId) && raid.Options.NativeOptions.Length >= 5 && (raid.Options.NativeOptions[4] == 1 || raid.Options.NativeOptions[4] == 4));
+		bool dedicatedSolo = entry.Nabel == null && (entry.Id == 14 || entry.Id == PvfMichaelaCatalog.RaidId) && raid.Options.NativeOptions.Length == 6
+			&& (raid.Options.NativeOptions.AsSpan().SequenceEqual(new byte[6] { 1, 0, 0, 7, 2, 0 }) || raid.Options.NativeOptions[4] == 2);
+		bool dedicatedMatch = entry.Nabel == null && (entry.Id == 14 || entry.Id == PvfMichaelaCatalog.RaidId) && raid.Options.NativeOptions.Length == 6
+			&& raid.Options.NativeOptions[4] == 3;
+		bool dedicatedHeroes = entry.Nabel == null && (entry.Id == 14 || entry.Id == PvfMichaelaCatalog.RaidId) && raid.Options.NativeOptions.Length == 6
+			&& raid.Options.NativeOptions[4] == 4;
 		string text;
 		if (entry.Nabel != null)
 		{
 			text = PvfNabelCatalog.ModeFromOptions(raid.Options.NativeOptions);
+		}
+		else if (dedicatedSolo)
+		{
+			text = entry.ModePhases.ContainsKey("single") ? "single" : "normal";
+		}
+		else if (dedicatedMatch)
+		{
+			text = entry.ModePhases.ContainsKey("match") ? "match" : "normal";
+		}
+		else if (dedicatedHeroes)
+		{
+			text = entry.HasHardVariant ? "hard" : "normal";
 		}
 		else
 		{
@@ -60,13 +84,13 @@ public sealed class Cn115RaidAdmission(Cn115RaidDirectory raids, PvfModernRaidCa
 			PvfInaeCatalog inae = entry.Inae;
 			if (inae != null && (!inae.MinimumLevel.HasValue || !inae.MinimumFame.HasValue || characterRecord.Level < inae.MinimumLevel || inventory.Fame(characterRecord) < inae.MinimumFame))
 			{
-				throw new InvalidDataException("Raid member does not meet the current Inae content admission");
+				throw new InvalidDataException($"队员未满足入场条件：等级 {characterRecord.Level}/{inae.MinimumLevel}，名望 {inventory.Fame(characterRecord)}/{inae.MinimumFame}。");
 			}
-			if (gameConnectionState.Cn115ServerNo != raid.Server || gameConnectionState.Cn115ChannelNo != raid.Channel || gameConnectionState.QuestAdventure != null || gameConnectionState.QuestDungeonMenu || (gameConnectionState.SceneEntrySent && !gameConnectionState.TutorialReturnSent) || (entry.WaitingRoom.Length >= 2 && ((gameConnectionState.QuestTownId ?? characterRecord.TownId) != entry.WaitingRoom[0] || ((!gameConnectionState.QuestTownId.HasValue) ? characterRecord.AreaId : gameConnectionState.QuestTownArea) != entry.WaitingRoom[1])))
+			if (!member.Current || !raids.SameEntry(raid.Server, raid.Channel, gameConnectionState.Cn115ServerNo, gameConnectionState.Cn115ChannelNo) || gameConnectionState.QuestAdventure != null || gameConnectionState.QuestDungeonMenu || (gameConnectionState.SceneEntrySent && !gameConnectionState.TutorialReturnSent) || (entry.WaitingRoom.Length >= 2 && ((gameConnectionState.QuestTownId ?? characterRecord.TownId) != entry.WaitingRoom[0] || ((!gameConnectionState.QuestTownId.HasValue) ? characterRecord.AreaId : gameConnectionState.QuestTownArea) != entry.WaitingRoom[1])))
 			{
 				throw new InvalidDataException("Raid members must occupy the authored waiting room");
 			}
-			if (!flag3 && entry.Nabel == null)
+			if (!flag3)
 			{
 				continue;
 			}
@@ -84,7 +108,7 @@ public sealed class Cn115RaidAdmission(Cn115RaidDirectory raids, PvfModernRaidCa
 		{
 			Party = m.Party,
 			Seat = m.Seat
-		}).ToArray()), now)
+		}).ToArray()), now, SquadFriendly)
 		{
 			Recruitment = new ModernRaidRun.RecruitmentState(raid.Key, raid.Server, raid.Channel, raid.Options, vote.Id, vote.Mode)
 		};
@@ -92,7 +116,7 @@ public sealed class Cn115RaidAdmission(Cn115RaidDirectory raids, PvfModernRaidCa
 
 	private static ModernRaidRun.Member[] Formation(PvfModernRaidCatalog.Entry rule, string difficulty, ModernRaidRun.Member[] roster)
 	{
-		if ((rule.Family == PvfRaidDirectoryCatalog.Family.Bakal || rule.Id == 11) && roster != null && roster.Length == 1)
+		if ((rule.Family == PvfRaidDirectoryCatalog.Family.Bakal || rule.Family == PvfRaidDirectoryCatalog.Family.Delezie || rule.Id == 11) && roster != null && roster.Length == 1)
 		{
 			ModernRaidRun.Member member = roster[0];
 			if ((object)member != null && member.Party == 0)
@@ -103,11 +127,12 @@ public sealed class Cn115RaidAdmission(Cn115RaidDirectory raids, PvfModernRaidCa
 				} };
 			}
 		}
-		if ((rule.Nabel == null && rule.Inae == null) || roster.All((ModernRaidRun.Member m) => m.Party > 0))
+		if (roster.All((ModernRaidRun.Member m) => m.Party > 0))
 		{
 			return roster;
 		}
 		int count = ((!(difficulty == "hard")) ? rule.RaidPartyMax : (rule.HardRaidPartyMax ?? rule.RaidPartyMax));
+		if (count <= 0) count = 1;
 		ModernRaidRun.Member[] result = roster.ToArray();
 		for (int num = 0; num < result.Length; num++)
 		{
@@ -137,7 +162,7 @@ public sealed class Cn115RaidAdmission(Cn115RaidDirectory raids, PvfModernRaidCa
 			throw new InvalidDataException("Raid start requires the approved leader");
 		}
 		SpecialDungeonOwner actor = new SpecialDungeonOwner(leader.Session.AccountId.Value, snapshot.Leader);
-		ModernRaidRun modernRaidRun = runs.Find(actor, snapshot.RunId, now);
+		ModernRaidRun modernRaidRun = runs.FindAdmissionReplay(actor, snapshot.RunId, vote.Id, now);
 		if (modernRaidRun != null)
 		{
 			ModernRaidRun.RecruitmentState recruitment = modernRaidRun.Recruitment;
@@ -166,7 +191,7 @@ public sealed class Cn115RaidAdmission(Cn115RaidDirectory raids, PvfModernRaidCa
 		}).ToArray();
 		string entryPeriod = channels.Week(now, GameUtcOffset, ResetClock, rule.ResetDay);
 		byte[] identity = JsonSerializer.SerializeToUtf8Bytes(new { vote.Id, vote.Revision, vote.Members, vote.Mode });
-		if ((object)runs.Start(actor, run, entryPeriod, "admission:" + vote.Id.ToString("N"), identity, RaidVoteCn115.StartResponse(), admission) == null)
+		if ((object)runs.Start(actor, run, entryPeriod, "admission:" + vote.Id.ToString("N"), identity, RaidVoteCn115.StartResponse(), admission, now) == null)
 		{
 			throw new InvalidDataException("Raid admission inventory or weekly allowance changed");
 		}

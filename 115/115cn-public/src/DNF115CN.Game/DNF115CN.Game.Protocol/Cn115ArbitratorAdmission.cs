@@ -11,7 +11,7 @@ namespace DNF115CN.Game.Protocol;
 
 public sealed class Cn115ArbitratorAdmission(PvfArbitratorCatalog catalog, PvfDungeonTownGates gates, SqliteCharacterStore characters, SqliteInventoryStore storage, SqliteArbitratorProgressStore progress, PvfContentStore content, Cn115Inventory inventory, Cn115Fatigue fatigue, bool neverExpire, Cn115ArbitratorQualifications? qualifications = null)
 {
-	public Cn115GmDropRules? GmDrops { get; init; }
+	public Cn115GmDropRules? GmDrops { get; set; }
 
 	public bool AtGate(GameConnectionState c)
 	{

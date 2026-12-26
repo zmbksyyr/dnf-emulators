@@ -18,19 +18,29 @@ public sealed class Cn115NpcShopHandler(ushort opcode, ICharacterStore character
 {
 	private readonly string instance = Guid.NewGuid().ToString("N");
 
-	private readonly ConcurrentDictionary<string, (byte[] Identity, byte[] Response)> replies = new ConcurrentDictionary<string, (byte[], byte[])>();
+	private readonly ConcurrentDictionary<string, (byte[] Identity, byte[] Response, bool Refresh)> replies = new();
 
 	public byte Category => 1;
 
 	public ushort OpCode => opcode;
 
-	public Func<GameConnectionState, uint, bool>? NpcAllowed { get; init; }
+	public Func<GameConnectionState, uint, bool>? NpcAllowed { get; set; }
 
-	public Func<DateTimeOffset, string>? PurchaseDay { get; init; }
+	public Func<DateTimeOffset, string>? PurchaseDay { get; set; }
 
-	public Func<DateTimeOffset, string>? PurchaseWeek { get; init; }
+	public Func<DateTimeOffset, string>? PurchaseWeek { get; set; }
 
-	public TimeProvider Clock { get; init; } = TimeProvider.System;
+	public TimeSpan PurchaseOffset { get; set; }
+
+	public Cn115GmDropRules? GmDrops { get; set; }
+
+    // Opt-in virtual-currency gift shelf (not active without approved runtime contract).
+    public Cn110SeriaGiftShelf? DailyGiftShelf { get; set; }
+    public Cn110DailyGiftR47? DailyGift { get; set; }
+    public Cn115CashBalanceHandler? DailyGiftBalance { get; set; }
+    private readonly Lazy<PvfContentRecord[]> carryDefinitions = new(() => Cn110NpcCarry.Definitions(delivery));
+
+    public TimeProvider Clock { get; set; } = TimeProvider.System;
 
 	public async Task HandleAsync(GameConnectionState connection, ReadOnlyMemory<byte> frame, CancellationToken ct)
 	{
@@ -69,17 +79,60 @@ public sealed class Cn115NpcShopHandler(ushort opcode, ICharacterStore character
 		{
 			return;
 		}
-		ushort value = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
-		string key = $"npc:{instance}:{connection.ConnectionId}:{opcode}:{value}";
+		var stamp = connection.Session.ReadIdentity();
+        if (stamp.Account != valueOrDefault || stamp.Character != valueOrDefault2 || !connection.Session.Owns(stamp)) return;
+        NpcCarryCalendar? Calendar(DateTimeOffset now) =>
+            PurchaseDay is { } day && cash.NpcAccountCreated(valueOrDefault,valueOrDefault2) is { } created
+                ? new(now,created,PurchaseOffset,day) : null;
+        Task Counts(bool query)
+        {
+            if (GmDrops?.Access.IgnoreItemPeriodLimits == true)
+            {
+                if (stamp.Account is null || stamp.Character is null || !connection.Session.Owns(stamp) || connection.Cn115KeyMaterial is not { Length: 334 } k)
+                {
+                    return Task.CompletedTask;
+                }
+                byte[] emptyBody = Cn110NpcQuota.Response(Array.Empty<NpcQuotaCount>(), query);
+                ushort op = query ? (ushort)707 : (ushort)1569;
+                byte[] emptyFrame = GamePacketCn115.Seal(query ? (byte)1 : (byte)0, op,
+                    Cn115PacketCipher.Transform(k, op, SkillLearningCn115.Pad(emptyBody, 8), true));
+                return connection.Session.Owns(stamp) ? connection.Sink.SendAsync(emptyFrame, "CN115 NPC purchase counts (waived)", ct) : Task.CompletedTask;
+            }
+            DateTimeOffset now = Clock.GetUtcNow();
+            var defs = carryDefinitions.Value;
+            var carry = defs.Length == 0 ? null : Cn110NpcCarry.ForDisplay(defs, Calendar(now));
+            IReadOnlyList<NpcQuotaCount>? giftCounts = DailyGiftShelf is { } giftShelf && DailyGift != null
+                ? new NpcQuotaCount[] { new(1, giftShelf.Item, DailyGift.BoughtToday(valueOrDefault) ? 1u : 0u) }
+                : null;
+            return Cn110NpcQuota.SendAsync(connection, stamp, cash, PurchaseDay?.Invoke(now), PurchaseWeek?.Invoke(now), query, ct, carry, giftCounts);
+        }
+        if (opcode == 707)
+        {
+            if (array.Length == 8 && BinaryPrimitives.ReadUInt32LittleEndian(array.AsSpan(4)) == 0) await Counts(true);
+            return;
+        }
+        bool refreshCounts = false;
+        ushort value = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
+        string key = Cn110EconomicWireReplayR130.Resolve(valueOrDefault,valueOrDefault2,$"npc:{opcode}",value,array);
 		try
 		{
-			if (replies.TryGetValue(key, out (byte[], byte[]) value2))
+			if (replies.TryGetValue(key, out var value2))
 			{
 				if (!((ReadOnlySpan<byte>)array.AsSpan()).SequenceEqual((ReadOnlySpan<byte>)value2.Item1))
 				{
 					throw new InvalidDataException("Repeated sequence with different request");
 				}
-				await Send(value2.Item2);
+				if (!connection.Session.Owns(stamp)) return;
+                await Send(value2.Response);
+                if (opcode == 21 && DailyGiftShelf != null && DailyGiftBalance != null &&
+                    DailyGiftShelf.Matches(Cn110NpcOverview.Parse(array)))
+                {
+                    if (!connection.Session.Owns(stamp)) return;
+                    await DailyGiftBalance.SendAsync(connection, valueOrDefault, ct);
+                    if (connection.Session.Owns(stamp)) await inventory.SendGroundGoldAsync(connection, character, ct);
+                }
+                if (value2.Refresh) await Counts(false);
+                if (!connection.Session.Owns(stamp)) return;
 				await inventory.SendBagsAsync(connection, character, ct);
 				return;
 			}
@@ -93,21 +146,66 @@ public sealed class Cn115NpcShopHandler(ushort opcode, ICharacterStore character
 				JsonElement value3;
 				if (opcode == 21)
 				{
-					NpcBuyCn115.Request request = NpcBuyCn115.Parse(array);
-					if (request.Mode != 18 || NpcAllowed != null)
+					NpcBuyCn115.Request request = Cn110NpcOverview.Parse(array);
+					if (request.Mode is not (9 or 16 or 18) || NpcAllowed != null)
 					{
 						Func<GameConnectionState, uint, bool>? npcAllowed = NpcAllowed;
-						if (npcAllowed == null || npcAllowed(connection, request.Npc))
+						if (npcAllowed == null || npcAllowed(connection, request.Mode == 4 ? 0u : request.Npc))
 						{
-							PvfNpcShopCatalog.Offer offer = catalog.PurchaseOffer(request.Shop, request.Npc, request.Item, request.Row, request.Mode) ?? throw new InvalidDataException("Item not offered on this NPC/shop row");
+							if (DailyGiftShelf is { } shelf && request.Item == shelf.Item)
+                            {
+                                // This route is only allowed for the exact Seria security-shop item,
+                                // row, mode and single quantity. The daily purchase quota is account-wide
+                                // and the gold / account cash are committed in one SQLite transaction.
+                                if (!shelf.Matches(request) || DailyGift == null || DailyGiftBalance == null)
+                                    throw new InvalidDataException("Unverified Seria daily gift purchase route");
+                                if (connection.QuestAdventure != null || connection.QuestDungeonMenu)
+                                    throw new InvalidDataException("Seria daily gift purchase requires town");
+                                var giftIdentity = Cn110DailyGiftNpcReplayR112.Identity(
+                                    DailyGift.Today(), valueOrDefault2, key, array);
+                                var result = DailyGift.PurchaseReplaySafe(valueOrDefault, valueOrDefault2,
+                                    giftIdentity.Key, giftIdentity.Fingerprint);
+                                if (result.Status is not (Cn110DailyGiftR47.PurchaseStatus.Applied or Cn110DailyGiftR47.PurchaseStatus.Replayed))
+                                    throw new InvalidDataException($"Seria daily gift purchase {result.Status}");
+                                byte[] reply = shelf.BuildPurchaseReply(result.Gold);
+                                replies[key] = (array, reply, true);
+                                log.Write(ProtocolLogLevel.Info, "NPC",
+                                    $"Seria gift shop={request.Shop} row={request.Row} item={request.Item} gold={result.Gold} cash={result.Cash}",
+                                    connection.ConnectionId);
+                                if (!connection.Session.Owns(stamp)) return;
+                                await Send(reply);
+                                if (!connection.Session.Owns(stamp)) return;
+                                await DailyGiftBalance.SendAsync(connection, valueOrDefault, ct);
+                                if (!connection.Session.Owns(stamp)) return;
+                                await inventory.SendGroundGoldAsync(connection, character, ct);
+                                if (connection.Session.Owns(stamp)) await Counts(false);
+                                if (connection.Session.Owns(stamp))
+                                    await inventory.SendBagsAsync(connection, character, ct);
+                                return;
+                            }
+                            PvfNpcShopCatalog.Offer offer = catalog.PurchaseOffer(request.Shop, request.Npc, request.Item, request.Row, request.Mode) ?? throw new InvalidDataException("Item not offered on this NPC/shop row");
 							PvfContentRecord equip = equipment.FindEquipment(request.Item);
 							PvfContentRecord pvfContentRecord = equip ?? delivery.Stackable(request.Item) ?? throw new InvalidDataException("Missing item rules");
-							uint num = (((object)equip != null) ? 1u : (request.Value * offer.Amount));
+							Cn110NpcCommerce.ValidatePurchaseLevel(pvfContentRecord, character.Level);
+							Cn110ItemBulk.ValidateBoundShelf(offer, pvfContentRecord);
+                            if ((offer.RequiresBoundMaterialItem || Cn110RaidShopExchangeReplayR179.DurableMode(request.Mode)) &&
+                                cash.FindRaidShopExchangeR179(valueOrDefault, valueOrDefault2, key, array) is { } replayR179)
+                            {
+                                replies[key] = (array, replayR179, true);
+                                if (!connection.Session.Owns(stamp)) return;
+                                await Send(replayR179);
+                                if (!connection.Session.Owns(stamp)) return;
+                                await Counts(false);
+                                if (connection.Session.Owns(stamp))
+                                    await inventory.SendBagsAsync(connection, character, ct);
+                                return;
+                            }
+                            uint num = (((object)equip != null) ? 1u : checked(request.Value * offer.Amount));
 							if ((object)equip != null && offer.Amount != 1)
 							{
 								throw new InvalidDataException("Unsupported equipment offer quantity");
 							}
-							Dictionary<uint, uint> dictionary = offer.Materials?.ToDictionary((KeyValuePair<uint, uint> p) => p.Key, (KeyValuePair<uint, uint> p) => p.Value * (((object)equip != null) ? 1 : request.Value));
+							Dictionary<uint, uint> dictionary = offer.Materials?.ToDictionary((KeyValuePair<uint, uint> p) => p.Key, (KeyValuePair<uint, uint> p) => checked(p.Value * (((object)equip != null) ? 1u : request.Value)));
 							if (num > 9999)
 							{
 								throw new InvalidDataException("Excessive purchase count");
@@ -124,34 +222,65 @@ public sealed class Cn115NpcShopHandler(ushort opcode, ICharacterStore character
 							}
 							IReadOnlyDictionary<uint, uint> balances = readOnlyDictionary2;
 							DateTimeOffset utcNow = Clock.GetUtcNow();
-							Cn115NpcPurchase.Payment payment = Cn115NpcPurchase.Plan(pvfContentRecord, num, inventory.MaterialItems(character), balances, delivery, inventory.ItemsNeverExpire, PurchaseDay?.Invoke(utcNow), dictionary, PurchaseWeek?.Invoke(utcNow));
-							uint gold = payment.Gold;
-							Cn115StackGrantPlanner.Plan plan = delivery.Plan(payment.Remaining, new _003C_003Ez__ReadOnlySingleElementList<(uint, uint)>((request.Item, num))) ?? throw new InvalidDataException("Inventory full");
-							if (unchecked(plan.NewItems.Length + plan.Updates.Length) != 1)
-							{
-								throw new InvalidDataException("Purchase exceeds one inventory stack");
-							}
-							byte[] array2 = ((plan.NewItems.Length == 1) ? plan.NewItems[0].State.ToArray() : plan.Updates[0].After.ToArray());
-							ItemAddress itemAddress = ((plan.NewItems.Length == 1) ? plan.NewItems[0].Address : plan.Updates[0].Before.Address);
+							string? day = PurchaseDay?.Invoke(utcNow), week = PurchaseWeek?.Invoke(utcNow);
+                            var quotaItem = offer.LimitItem == 0 ? pvfContentRecord : delivery.Stackable(offer.LimitItem)
+                                ?? throw new InvalidDataException("Missing replacement purchase limit item");
+                            var calendar = quotaItem.Sections.TryGetProperty("[purchase carry over]", out _) ? Calendar(utcNow) : null;
+                            Cn115NpcPurchase.Payment payment = Cn115NpcPurchase.Plan(pvfContentRecord, num, inventory.MaterialItems(character),
+                                balances, delivery, inventory.ItemsNeverExpire, day, dictionary, week, calendar);
+                            if (offer.LimitItem != 0)
+                            {
+                                // A replacement quota counts exchanges. The inventory receives the full group.
+                                uint exchanges = equip == null ? request.Value : 1u;
+                                var limit = Cn115NpcPurchase.DailyLimit(quotaItem, exchanges, day, week, calendar)
+                                    ?? throw new InvalidDataException("Replacement item has no verified purchase limit");
+                                if (payment.Limit != null && payment.Limit != limit)
+                                    throw new InvalidDataException("Conflicting item and shelf quota rules");
+                                payment.Limit = limit with { CounterItem = offer.LimitItem };
+                            }
+                            if (GmDrops?.Access.IgnoreItemPeriodLimits == true)
+                            {
+                                payment.Limit = null;
+                            }
+                            uint gold = payment.Gold;
+							Cn115StackGrantPlanner.Plan plan = delivery.Plan(payment.Remaining, new _003C_003Ez__ReadOnlySingleElementList<(uint, uint)>((request.Item, num)), allowQuestItems: true, avatarLastSlot: inventory.AvatarLastSlot(character)) ?? throw new InvalidDataException("Inventory full");
+							// S21 carries one item core and the purchased quantity. The bag snapshot
+							// following it sends the final count in every affected slot.
+							int slots = plan.NewItems.Length + plan.Updates.Length;
+							if (slots == 0 || (slots > 1 && (equip != null || delivery.Destination(request.Item).Space != 0)))
+								throw new InvalidDataException("Unsupported multi-slot NPC delivery");
+							byte[] array2 = plan.NewItems.Length != 0 ? plan.NewItems[0].State.ToArray() : plan.Updates[0].After.ToArray();
+							ItemAddress itemAddress = plan.NewItems.Length != 0 ? plan.NewItems[0].Address : plan.Updates[0].Before.Address;
 							BinaryPrimitives.WriteInt16LittleEndian(array2, itemAddress.Slot);
 							uint num2 = (uint)store.Gold(valueOrDefault, valueOrDefault2);
 							if (gold > num2)
 							{
 								throw new InvalidDataException("Insufficient gold");
 							}
-							array3 = NpcBuyCn115.Success(num2 - gold, array2, (request.Mode == 18) ? request.Npc : 0u, (request.Mode == 18) ? request.Item : 0u);
-							CashShopResult cashShopResult = cash.Purchase(valueOrDefault, valueOrDefault2, key, request.Item, 0, plan.NewItems, gold, plan.Updates, array, materials: payment.Materials, limit: payment.Limit, premiums: null, nowSeconds: 0L);
+                            byte[] predictedReplyR173 = NpcBuyCn115.Success(num2 - gold,
+                                Cn110NpcOverview.ReplyItem(array2, num, equip != null),
+                                (request.Mode == 18) ? request.Npc : 0u,
+                                (request.Mode == 18) ? request.Item : 0u);
+                            CashPurchaseWireReceiptR173? wireReceiptR173 =
+                                Cn110RaidShopExchangeReplayR179.NeedsWireReceipt(request.Mode,
+                                    offer.RequiresBoundMaterialItem, itemAddress.Space)
+                                ? new CashPurchaseWireReceiptR173(array, predictedReplyR173) : null;
+							CashShopResult cashShopResult = cash.Purchase(valueOrDefault, valueOrDefault2, key, request.Item, 0, plan.NewItems, gold, plan.Updates, array, materials: payment.Materials, limit: payment.Limit, premiums: null, nowSeconds: 0L, wireReceiptR173: wireReceiptR173);
 							if (cashShopResult.Status != CashShopStatus.Applied)
 							{
 								throw new InvalidDataException($"Purchase transaction {cashShopResult.Status}");
 							}
-							if (SqliteAccountCommonItemStore.IsAccountSpace(itemAddress.Space))
+							refreshCounts = payment.Limit != null;
+                            if (SqliteAccountCommonItemStore.IsAccountSpace(itemAddress.Space))
 							{
 								InventoryItemRecord inventoryItemRecord = cashShopResult.CommonDeliveries.Single();
 								array2 = inventoryItemRecord.State;
 								itemAddress = inventoryItemRecord.Address;
-								array3 = NpcBuyCn115.Success(num2 - gold, array2);
 							}
+                            array3 = wireReceiptR173 is null
+                                ? NpcBuyCn115.Success(num2 - gold, Cn110NpcOverview.ReplyItem(array2, num, equip != null),
+                                    (request.Mode == 18) ? request.Npc : 0u, (request.Mode == 18) ? request.Item : 0u)
+                                : predictedReplyR173;
 							log.Write(ProtocolLogLevel.Info, "NPC", $"Bought shop={request.Shop} item={request.Item} count={num} gold={gold} materialStacks={payment.Materials?.Items.Count ?? 0} sharedMaterials={payment.Materials?.Shared.Count ?? 0} slot={itemAddress.Slot}", connection.ConnectionId);
 							goto IL_0dee;
 						}
@@ -171,7 +300,7 @@ public sealed class Cn115NpcShopHandler(ushort opcode, ICharacterStore character
 				NpcSellCn115.Row[] rows = request2.Rows;
 				foreach (NpcSellCn115.Row row in rows)
 				{
-					if (row.Space != 0 || row.Slot < 3)
+					if (row.Space is not (0 or 47 or 48) || row.Space == 0 && row.Slot < 3)
 					{
 						throw new InvalidDataException("Only ordinary bag items can be sold");
 					}
@@ -186,7 +315,9 @@ public sealed class Cn115NpcShopHandler(ushort opcode, ICharacterStore character
 						inventory.TrainingRestrictions?.RequireAllowed(inventoryItemRecord2, "restrict sell");
 						PvfContentRecord pvfContentRecord2 = equipment.FindEquipment(inventoryItemRecord2.Item);
 						PvfContentRecord pvfContentRecord3 = pvfContentRecord2 ?? delivery.Stackable(inventoryItemRecord2.Item) ?? throw new InvalidDataException("Missing sale rules");
-						if (SqliteAccountMaterialStore.Contains(inventoryItemRecord2.Item) || (row.Slot < 9 && ((object)pvfContentRecord2 != null || PvfStackableInventoryRules.Read(pvfContentRecord3).Type != "[waste]")))
+						if (row.Space != 0 && !Cn110SpecialDungeonTransitions.SaleAllowed(inventory, inventoryItemRecord2, pvfContentRecord3))
+                            throw new InvalidDataException("Only unequipped Weiyang inventory items can be sold");
+                        if (SqliteAccountMaterialStore.Contains(inventoryItemRecord2.Item) || (row.Space == 0 && row.Slot < 9 && ((object)pvfContentRecord2 != null || PvfStackableInventoryRules.Read(pvfContentRecord3).Type != "[waste]")))
 						{
 							throw new InvalidDataException("Sale source is not an ordinary bag item or quick-slot consumable");
 						}
@@ -194,7 +325,10 @@ public sealed class Cn115NpcShopHandler(ushort opcode, ICharacterStore character
 						{
 							throw new InvalidDataException("Item cannot be sold");
 						}
-						num5 = PvfNpcShopCatalog.FindSaleValue(pvfContentRecord3) ?? throw new InvalidDataException($"Missing root sale value/stackable price for item={inventoryItemRecord2.Item} slot={row.Slot}");
+						// CN1.1.0 RVA14f0f20: absent price is zero only for a stackable, never an unknown equipment value.
+                        num5 = PvfNpcShopCatalog.FindSaleValue(pvfContentRecord3) ??
+                            ((pvfContentRecord2 == null && pvfContentRecord3.Sections.TryGetProperty("[stackable type]", out var _))
+                                ? 0u : throw new InvalidDataException($"Missing root sale value for item={inventoryItemRecord2.Item} slot={row.Slot}"));
 						uint num6 = (((object)pvfContentRecord2 != null) ? 1u : BinaryPrimitives.ReadUInt32LittleEndian(inventoryItemRecord2.State.AsSpan(6)));
 						if (row.Count > num6)
 						{
@@ -230,21 +364,25 @@ public sealed class Cn115NpcShopHandler(ushort opcode, ICharacterStore character
 			log.Write(ProtocolLogLevel.Info, "NPC", $"Sold npc={request2.Npc} shop={request2.Shop} rows={list.Count} proceeds={num3} gold={num9 + num3}", connection.ConnectionId);
 			goto IL_0dee;
 			IL_0dee:
-			replies[key] = (array, array3);
+			replies[key] = (array, array3, refreshCounts);
 			if (replies.Count > 4096)
 			{
 				foreach (string item in replies.Keys.Where((string k) => k != key).Take(1024))
 				{
-					replies.TryRemove(item, out (byte[], byte[]) _);
+					replies.TryRemove(item, out _);
 				}
 			}
-			await Send(array3);
+			if (!connection.Session.Owns(stamp)) return;
+            await Send(array3);
 		}
 		catch (Exception ex2) when ((ex2 is InvalidDataException || ex2 is ArgumentException || ex2 is OverflowException) ? true : false)
 		{
 			log.Write(ProtocolLogLevel.Warn, "NPC", $"Rejected op={opcode}: {ex2.Message}", connection.ConnectionId);
+			if (!connection.Session.Owns(stamp)) return;
 			await Send(new byte[8] { 0, 17, 0, 0, 0, 0, 0, 0 });
 		}
+		if (refreshCounts && connection.Session.Owns(stamp)) await Counts(false);
+		if (!connection.Session.Owns(stamp)) return;
 		await inventory.SendBagsAsync(connection, character, ct);
 		Task Send(byte[] response)
 		{

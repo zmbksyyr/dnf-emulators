@@ -23,7 +23,9 @@ public sealed class PvfRaidDirectoryCatalog
 		Asrahan,
 		ArtificialGod,
 		InaeDuskWar,
-		Unknown
+		Unknown,
+		Michaela,
+		Delezie
 	}
 
 	public sealed record Entry(int Id, string Path, Family Kind, int? ResetDay, int? RewardId)

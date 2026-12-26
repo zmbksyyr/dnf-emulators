@@ -11,7 +11,7 @@ using DNF115CN.Protocol.Game;
 
 namespace DNF115CN.Game.Protocol.Handlers;
 
-public sealed class Cn115CharacterOrderHandler(ICharacterOrderStore store, int capacity, IProtocolLog log) : IGameMessageHandler
+public sealed class Cn115CharacterOrderHandler(ICharacterOrderStore store, Cn115BootstrapFlow bootstrap, IProtocolLog log) : IGameMessageHandler
 {
 	public byte Category => 1;
 
@@ -46,7 +46,7 @@ public sealed class Cn115CharacterOrderHandler(ICharacterOrderStore store, int c
 			}
 			else
 			{
-				flag = store.ChangeOrder(valueOrDefault, new CharacterOrderChange(request.Swap, request.Before, new CharacterPosition(request.SourceFixed, request.Source), new CharacterPosition(request.TargetFixed, request.Target)), capacity);
+				flag = store.ChangeOrder(valueOrDefault, new CharacterOrderChange(request.Swap, request.Before, new CharacterPosition(request.SourceFixed, request.Source), new CharacterPosition(request.TargetFixed, request.Target)), bootstrap.CapacityFor(valueOrDefault));
 				connection.CharacterOrderRequests[num] = (array, flag);
 				log.Write(flag ? ProtocolLogLevel.Info : ProtocolLogLevel.Warn, "ROSTER", $"C295 seq={num} swap={request.Swap} before={request.Before} from={request.SourceFixed}:{request.Source} to={request.TargetFixed}:{request.Target} saved={flag}", connection.ConnectionId);
 			}

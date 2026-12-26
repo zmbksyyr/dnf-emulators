@@ -10,41 +10,41 @@ public static class NabelCn115
 {
 	public sealed record ObjectEvent(int Type, int Object, ushort Location)
 	{
-		public byte NativeFlag { get; init; }
+		public byte NativeFlag { get; set; }
 
-		public int NativeA { get; init; }
+		public int NativeA { get; set; }
 
-		public int NativeB { get; init; }
+		public int NativeB { get; set; }
 
-		public int NativeC { get; init; }
+		public int NativeC { get; set; }
 
-		public int NativeD { get; init; }
+		public int NativeD { get; set; }
 
-		public ushort Target { get; init; }
+		public ushort Target { get; set; }
 
-		public int NativeE { get; init; }
+		public int NativeE { get; set; }
 
-		public long NativeTail { get; init; } = -1L;
+		public long NativeTail { get; set; } = -1L;
 	}
 
 	public sealed record Location(ushort Index, bool Locked)
 	{
-		public byte NativeFlag { get; init; }
+		public byte NativeFlag { get; set; }
 
-		public int NativeA { get; init; }
+		public int NativeA { get; set; }
 
-		public int NativeB { get; init; }
+		public int NativeB { get; set; }
 
-		public int NativeC { get; init; }
+		public int NativeC { get; set; }
 
-		public int Area { get; init; } = 7;
+		public int Area { get; set; } = 7;
 	}
 
 	public sealed record ObjectState(int Type, long[] Hp, sbyte HpLock, ushort Location, bool Battle, int Level)
 	{
-		public int NativeA { get; init; }
+		public int NativeA { get; set; }
 
-		public int NativeB { get; init; }
+		public int NativeB { get; set; }
 	}
 
 	public sealed record Party(int Index, int CoinsUsed, long[] Effects);

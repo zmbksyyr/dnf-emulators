@@ -5,6 +5,8 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.MemoryMappedFiles;
 using System.Net;
+using System.Threading;
+using System.Threading.Tasks;
 using DNF115CN.Server.Configuration;
 
 namespace DNF115CN.Server.Diagnostics;
@@ -15,52 +17,192 @@ public static class GmNativeRuntime
 
 	private static readonly Status Missing = new Status(Connected: false, "尚未发现当前客户端的 GM 运行模块；请通过本次发布的登录器启动游戏。");
 
+	public static Action<string>? Trace { get; set; }
+
 	public static Func<bool> BindPotionDisplay(ServerConfig config, IPEndPoint client, IPEndPoint server)
 	{
-		long checkedAt = -1000L;
-		bool ready = false;
-		return () =>
+		return new PotionDisplayProbe(config, client, server).Read;
+	}
+
+	/// <summary>客户端 GM 药水显示就绪探针：后台定频刷新，前台零阻塞读取；60 秒无读取自动休眠并在下次 Read 时按需唤醒。</summary>
+	private sealed class PotionDisplayProbe
+	{
+		private readonly ServerConfig _config;
+		private readonly IPEndPoint _client;
+		private readonly IPEndPoint _server;
+		private readonly string? _expectedPath;
+		private long _ready;
+		private long _lastAccess = Environment.TickCount64;
+		private int _loopRunning;
+		private uint _pid;
+		private long _pidCheckedAt = -100000L;
+		private bool _moduleVerified;
+		private MemoryMappedFile? _map;
+		private MemoryMappedViewAccessor? _view;
+		private readonly byte[] _buffer = new byte[72];
+		private int _misses;
+		private double _openMs;
+		private double _viewMs;
+
+		public PotionDisplayProbe(ServerConfig config, IPEndPoint client, IPEndPoint server)
 		{
-			long tickCount = Environment.TickCount64;
-			if (tickCount - checkedAt < 500)
+			_config = config;
+			_client = client;
+			_server = server;
+			_expectedPath = string.IsNullOrWhiteSpace(config.ClientDirectory) ? null : Path.GetFullPath(Path.Combine(config.ClientDirectory, "DNF.exe"));
+			if (OperatingSystem.IsWindows() && _expectedPath != null)
 			{
-				return ready;
+				_loopRunning = 1;
+				_ = Task.Run(RefreshLoopAsync);
 			}
-			checkedAt = tickCount;
-			ready = false;
-			if (!OperatingSystem.IsWindows() || string.IsNullOrWhiteSpace(config.ClientDirectory))
+		}
+
+		public bool Read()
+		{
+			Volatile.Write(ref _lastAccess, Environment.TickCount64);
+			if (Volatile.Read(ref _loopRunning) == 0 && OperatingSystem.IsWindows() && _expectedPath != null &&
+				Interlocked.CompareExchange(ref _loopRunning, 1, 0) == 0)
 			{
-				return false;
+				_ = Task.Run(RefreshLoopAsync);
 			}
-			uint? num = LocalTcpOwner.Find(client, server);
-			bool flag;
-			if (num.HasValue)
-			{
-				uint valueOrDefault = num.GetValueOrDefault();
-				if (valueOrDefault != 0 && valueOrDefault <= int.MaxValue)
-				{
-					flag = false;
-					goto IL_007b;
-				}
-			}
-			flag = true;
-			goto IL_007b;
-			IL_007b:
-			if (flag)
-			{
-				return false;
-			}
+			return Volatile.Read(ref _ready) != 0;
+		}
+
+		private async Task RefreshLoopAsync()
+		{
 			try
 			{
-				using Process process = Process.GetProcessById((int)num.Value);
-				string fullPath = Path.GetFullPath(Path.Combine(config.ClientDirectory, "DNF.exe"));
-				ready = ReadProcess(process, fullPath, config.HttpPort)?.PotionDisplay ?? false;
+				while (Environment.TickCount64 - Volatile.Read(ref _lastAccess) < 60000)
+				{
+					try
+					{
+						Probe();
+					}
+					catch (Exception)
+					{
+					}
+					try
+					{
+						await Task.Delay(1000).ConfigureAwait(false);
+					}
+					catch (Exception)
+					{
+						break;
+					}
+				}
 			}
-			catch (Exception ex) when ((ex is ArgumentException || ex is InvalidOperationException || ex is Win32Exception) ? true : false)
+			finally
 			{
+				CloseHandles();
+				_pid = 0u;
+				_moduleVerified = false;
+				Volatile.Write(ref _loopRunning, 0);
+				if (Environment.TickCount64 - Volatile.Read(ref _lastAccess) < 60000 &&
+					OperatingSystem.IsWindows() && _expectedPath != null &&
+					Interlocked.CompareExchange(ref _loopRunning, 1, 0) == 0)
+				{
+					_ = Task.Run(RefreshLoopAsync);
+				}
 			}
-			return ready;
-		};
+		}
+
+		private void Probe()
+		{
+			long started = Stopwatch.GetTimestamp();
+			double pidMs = 0.0;
+			double readMs = 0.0;
+			bool ready = false;
+			if (OperatingSystem.IsWindows() && _expectedPath != null)
+			{
+				long tickCount = Environment.TickCount64;
+				if (_pid == 0 || tickCount - _pidCheckedAt >= 30000)
+				{
+					_pidCheckedAt = tickCount;
+					_pid = LocalTcpOwner.Find(_client, _server) ?? 0u;
+					_moduleVerified = false;
+					CloseHandles();
+					pidMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+				}
+				uint pid = _pid;
+				if (pid != 0 && pid <= int.MaxValue)
+				{
+					long readStart = Stopwatch.GetTimestamp();
+					try
+					{
+						ready = ReadCached(pid);
+					}
+					catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception or IOException or UnauthorizedAccessException)
+					{
+						CloseHandles();
+						_pid = 0u;
+						_moduleVerified = false;
+					}
+					readMs = Stopwatch.GetElapsedTime(readStart).TotalMilliseconds;
+				}
+			}
+			Volatile.Write(ref _ready, ready ? 1L : 0L);
+			double totalMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+			if (totalMs >= 100.0)
+			{
+				Trace?.Invoke(FormattableString.Invariant($"pid={pidMs:F1} read={readMs:F1} total={totalMs:F1} open={_openMs:F1} view={_viewMs:F1} ready={(ready ? 1 : 0)}"));
+			}
+		}
+
+		private bool ReadCached(uint pid)
+		{
+			if (!OperatingSystem.IsWindows())
+			{
+				return false;
+			}
+			if (!_moduleVerified)
+			{
+				using Process process = Process.GetProcessById((int)pid);
+				if (!string.Equals(process.MainModule?.FileName, _expectedPath, StringComparison.OrdinalIgnoreCase))
+				{
+					return false;
+				}
+				_moduleVerified = true;
+			}
+			if (_view == null)
+			{
+				long openStart = Stopwatch.GetTimestamp();
+				_map = MemoryMappedFile.OpenExisting($"Local\\DNF115CN.GM.Runtime.{pid}", MemoryMappedFileRights.Read);
+				_view = _map.CreateViewAccessor(0L, 72L, MemoryMappedFileAccess.Read);
+				_openMs = Stopwatch.GetElapsedTime(openStart).TotalMilliseconds;
+				_misses = 0;
+			}
+			long viewStart = Stopwatch.GetTimestamp();
+			uint first = _view.ReadUInt32(24L);
+			_view.ReadArray(0L, _buffer, 0, 72);
+			uint second = _view.ReadUInt32(24L);
+			if (first != second || (first & 1) != 0)
+			{
+				_misses = 0;
+				_viewMs = Stopwatch.GetElapsedTime(viewStart).TotalMilliseconds;
+				return false;
+			}
+			Status? status = Decode(_buffer, pid, (uint)_config.HttpPort, (ulong)Environment.TickCount64);
+			_viewMs = Stopwatch.GetElapsedTime(viewStart).TotalMilliseconds;
+			if (status == null)
+			{
+				if (++_misses >= 30)
+				{
+					CloseHandles();
+					_misses = 0;
+				}
+				return false;
+			}
+			_misses = 0;
+			return status.PotionDisplay;
+		}
+
+		private void CloseHandles()
+		{
+			_view?.Dispose();
+			_view = null;
+			_map?.Dispose();
+			_map = null;
+		}
 	}
 
 	public static Status Read(ServerConfig config)

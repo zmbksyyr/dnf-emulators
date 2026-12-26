@@ -85,7 +85,7 @@ public sealed class SqliteFatigueStore(SqliteConnectionFactory factory)
 				sqliteCommand.Parameters.AddWithValue("$used", characterFatigueState.Used);
 				sqliteCommand.Parameters.AddWithValue("$limit", characterFatigueState.Limit);
 				sqliteCommand.Parameters.AddWithValue("$bonus", characterFatigueState.BonusUsed);
-				return sqliteCommand.ExecuteNonQuery() == 1;
+				return sqliteCommand.ExecuteNonQuery() == 1 && Cn110CreatureFatigueStore.Apply(db, tx, owner, quote);
 			}
 		}
 		return false;

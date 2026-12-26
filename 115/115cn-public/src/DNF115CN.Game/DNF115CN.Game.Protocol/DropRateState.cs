@@ -6,15 +6,17 @@ namespace DNF115CN.Game.Protocol;
 
 public sealed record DropRateState(Guid Revision, DropPercentages Defaults, DungeonDropOverride[] Overrides, WisdomRewardRates Wisdom)
 {
-	public DungeonAccessSettings Access { get; init; } = new DungeonAccessSettings();
+	public bool EarlySkillCustomization { get; init; }
 
-	public DungeonDropProfile[] Profiles { get; init; } = Array.Empty<DungeonDropProfile>();
+	public DungeonAccessSettings Access { get; set; } = new DungeonAccessSettings();
 
-	public DropPercentages TraditionalHell { get; init; } = new DropPercentages();
+	public DungeonDropProfile[] Profiles { get; set; } = Array.Empty<DungeonDropProfile>();
 
-	public DropPercentages Normal105 { get; init; } = new DropPercentages();
+	public DropPercentages TraditionalHell { get; set; } = new DropPercentages();
 
-	public CosmoRewardRates Cosmo { get; init; } = new CosmoRewardRates(0m, 0m);
+	public DropPercentages Normal105 { get; set; } = new DropPercentages();
+
+	public CosmoRewardRates Cosmo { get; set; } = new CosmoRewardRates(0m, 0m);
 
 	public void Validate()
 	{

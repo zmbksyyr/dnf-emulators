@@ -19,14 +19,14 @@ public sealed class DazzlementRunStore(SqliteSpecialDungeonStore store, SqliteIn
 
 	public sealed record Transition(byte[] Response)
 	{
-		public IReadOnlyList<SpecialDungeonQuestProgress> Quests { get; init; } = Array.Empty<SpecialDungeonQuestProgress>();
+		public IReadOnlyList<SpecialDungeonQuestProgress> Quests { get; set; } = Array.Empty<SpecialDungeonQuestProgress>();
 	}
 
 	public const string Content = "dazzlement";
 
 	private readonly string process = Guid.NewGuid().ToString("N");
 
-	public Cn115GmDropRules? GmDrops { get; init; }
+	public Cn115GmDropRules? GmDrops { get; set; }
 
 	private int RosterGroup => rules.Variants.Keys.Min();
 
@@ -77,7 +77,7 @@ public sealed class DazzlementRunStore(SqliteSpecialDungeonStore store, SqliteIn
 
 	public int DailyClears(SpecialDungeonOwner owner, DateTimeOffset now)
 	{
-		return store.Usage(owner.Account, owner.Character, "dazzlement", DazzlementStash.Day(now), "clear", -1);
+		return GmDrops?.Access.IgnoreDailyEntryLimits == true ? 0 : store.Usage(owner.Account, owner.Character, "dazzlement", DazzlementStash.Day(now), "clear", -1);
 	}
 
 	private static DazzlementChange Change(StashView view)
@@ -100,7 +100,7 @@ public sealed class DazzlementRunStore(SqliteSpecialDungeonStore store, SqliteIn
 		{
 			throw Bad("entry progress");
 		}
-		return new SpecialDungeonEconomy(run.Owner, checked((uint)inventory.Gold(run.Owner.Account, run.Owner.Character)), 0u, 0u, Array.Empty<EquipmentMaterialConsumption>(), Array.Empty<EquipmentSharedConsumption>(), Array.Empty<CashShopDelivery>(), Array.Empty<InventoryStackUpdate>(), new _003C_003Ez__ReadOnlySingleElementList<SpecialDungeonUsage>(ClearCredit(now, grant: false)))
+		return new SpecialDungeonEconomy(run.Owner, checked((uint)inventory.Gold(run.Owner.Account, run.Owner.Character)), 0u, 0u, Array.Empty<EquipmentMaterialConsumption>(), Array.Empty<EquipmentSharedConsumption>(), Array.Empty<CashShopDelivery>(), Array.Empty<InventoryStackUpdate>(), run.DailyEntryWaived ? Array.Empty<SpecialDungeonUsage>() : new[] { ClearCredit(now, grant: false) })
 		{
 			Dazzlement = Change(stashView),
 			CharacterBinding = new SpecialDungeonCharacterBinding(RosterGroup, run.Period, 5)
@@ -118,7 +118,8 @@ public sealed class DazzlementRunStore(SqliteSpecialDungeonStore store, SqliteIn
 
 	public SpecialDungeonCommitResult? Create(SpecialDungeonOwner actor, DazzlementRun run, string key, byte[] identity, byte[] response, DateTimeOffset now)
 	{
-		run.FreezeGm(GmDrops?.Snapshot.Profile((uint)run.Dungeon, run.Encounter.Scene.Profile.Difficulty));
+		run.DailyEntryWaived = GmDrops?.Access.IgnoreDailyEntryLimits == true;
+        run.FreezeGm(GmDrops?.Snapshot.Profile((uint)run.Dungeon, run.Encounter.Scene.Profile.Difficulty));
 		Validate(run, now);
 		if (actor != run.Owner || run.State != DazzlementRun.RunState.Ready)
 		{
@@ -239,7 +240,7 @@ public sealed class DazzlementRunStore(SqliteSpecialDungeonStore store, SqliteIn
 		}
 		DazzlementStash.Restore(rules, stashView.State.Capture());
 		Validate(dazzlementRun, now);
-		SpecialDungeonEconomy item = new SpecialDungeonEconomy(actor, checked((uint)inventory.Gold(actor.Account, actor.Character)), 0u, 0u, Array.Empty<EquipmentMaterialConsumption>(), Array.Empty<EquipmentSharedConsumption>(), Array.Empty<CashShopDelivery>(), Array.Empty<InventoryStackUpdate>(), new _003C_003Ez__ReadOnlySingleElementList<SpecialDungeonUsage>(ClearCredit(dazzlementRun.CompletedAt.Value, grant: true)))
+		SpecialDungeonEconomy item = new SpecialDungeonEconomy(actor, checked((uint)inventory.Gold(actor.Account, actor.Character)), 0u, 0u, Array.Empty<EquipmentMaterialConsumption>(), Array.Empty<EquipmentSharedConsumption>(), Array.Empty<CashShopDelivery>(), Array.Empty<InventoryStackUpdate>(), new _003C_003Ez__ReadOnlySingleElementList<SpecialDungeonUsage>(dazzlementRun.DailyEntryWaived ? ClearCredit(dazzlementRun.CompletedAt.Value, grant: true) with { Maximum = int.MaxValue, ExpectedCount = null } : ClearCredit(dazzlementRun.CompletedAt.Value, grant: true)))
 		{
 			Dazzlement = Change(stashView)
 		};
@@ -330,6 +331,10 @@ public sealed class DazzlementRunStore(SqliteSpecialDungeonStore store, SqliteIn
 
 	private DazzlementRun Decode(SavedSpecialDungeon saved, DateTimeOffset now)
 	{
+		if (saved.Content != Content)
+		{
+			throw new InvalidDataException("Another special run owns this character");
+		}
 		Envelope envelope = JsonSerializer.Deserialize<Envelope>(saved.Payload) ?? throw Bad("checkpoint");
 		DazzlementRun run = DazzlementRun.Restore(rules, scene(envelope.State.Dungeon), envelope.State, now, envelope.Process != process);
 		if (saved.RunId != run.Id.ToString("N") || saved.RulesHash != rules.Fingerprint || saved.Closed != run.Closed || saved.Owners.Any((SpecialDungeonOwner o) => o != run.Owner) || (!saved.Closed && saved.Owners.Length != 1))

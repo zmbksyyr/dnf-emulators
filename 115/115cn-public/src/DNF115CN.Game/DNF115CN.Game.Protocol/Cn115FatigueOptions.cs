@@ -2,6 +2,10 @@ namespace DNF115CN.Game.Protocol;
 
 public sealed class Cn115FatigueOptions
 {
+	public ushort OrdinaryRoomCost { get; set; } = 1;
+
+    public ushort OrdinaryMinimumEntry { get; set; } = 1;
+
 	public ushort DailyLimit { get; set; } = 156;
 
 	public ushort BlackDiamondBonus { get; set; } = 32;

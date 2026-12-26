@@ -576,11 +576,16 @@ public sealed class OriginRun
 
 	public bool Finish(Outcome outcome, Award[] granted)
 	{
+		return FinishCore(outcome, granted, requireRoomLoaded: true);
+	}
+
+	private bool FinishCore(Outcome outcome, Award[] granted, bool requireRoomLoaded)
+	{
 		if (Finished != Outcome.None || outcome == Outcome.None || !Same(granted, DrawRewards(outcome)) || (outcome == Outcome.Settled && !HasReaper) || (outcome == Outcome.Renewed && !CanRenew))
 		{
 			return false;
 		}
-		if (State == RunState.Result && !RoomLoaded)
+		if (requireRoomLoaded && State == RunState.Result && !RoomLoaded)
 		{
 			return false;
 		}
@@ -680,7 +685,7 @@ public sealed class OriginRun
 			Outcome abnormalOutcome = AbnormalOutcome;
 			if (abnormalOutcome != Outcome.None && StartedAt.HasValue)
 			{
-				return Finish(abnormalOutcome, granted);
+				return FinishCore(abnormalOutcome, granted, requireRoomLoaded: false);
 			}
 		}
 		return false;

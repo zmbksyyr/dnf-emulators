@@ -36,7 +36,7 @@ public sealed class ConnectHandler(ChannelServices services) : IChannelMessageHa
 		LoginSessionRecord loginSessionRecord = services.Accounts.FindSession(text2);
 		if ((object)loginSessionRecord == null)
 		{
-			services.Log.Write(ProtocolLogLevel.Warn, "LOGIN-VERIFY", $"token={text2} 未匹配到任何登录会话（{(flag ? "ASCII" : "二进制")}），body 其余 {body.Length - 32}B 见转储", connection.ConnectionId);
+			services.Log.Write(ProtocolLogLevel.Warn, "LOGIN-VERIFY", $"登录票据未匹配到有效会话（{(flag ? "ASCII" : "二进制")}），body 其余 {body.Length - 32}B 见转储", connection.ConnectionId);
 		}
 		else
 		{

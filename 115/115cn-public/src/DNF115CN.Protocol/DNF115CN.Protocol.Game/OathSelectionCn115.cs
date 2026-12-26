@@ -12,6 +12,38 @@ public static class OathSelectionCn115
 
 	public const ushort SnapshotOpCode = 2833;
 
+	public const int ReinforceStateLength = 11;
+
+	public const int ReinforceChoicesLength = 9;
+
+	public const byte MaxReinforceLevel = 9;
+
+	public static byte[] ReinforceState(byte level, ReadOnlySpan<byte> choices)
+	{
+		byte[] state = new byte[ReinforceStateLength];
+		WriteReinforceState(state, level, choices);
+		return state;
+	}
+
+	public static void WriteReinforceState(Span<byte> destination, byte level, ReadOnlySpan<byte> choices)
+	{
+		if (destination.Length != ReinforceStateLength)
+		{
+			throw new ArgumentException("CN oath reinforcement state must contain eleven bytes", nameof(destination));
+		}
+		if (level > MaxReinforceLevel)
+		{
+			throw new ArgumentOutOfRangeException(nameof(level), "CN oath reinforcement level must be between 0 and 9");
+		}
+		if (choices.Length != ReinforceChoicesLength)
+		{
+			throw new ArgumentException("CN oath reinforcement choices must contain nine bytes", nameof(choices));
+		}
+		destination[0] = level;
+		destination[1] = 0;
+		choices.CopyTo(destination.Slice(2, ReinforceChoicesLength));
+	}
+
 	public static Request Parse(ReadOnlySpan<byte> body)
 	{
 		int length = body.Length;

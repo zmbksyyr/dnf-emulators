@@ -12,7 +12,7 @@ using DNF115CN.Protocol.Game;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class Cn115ContentRewards(Cn115Inventory inventory, Cn115ShopInventory delivery, Func<uint, PvfContentRewardRecipe> recipe, PvfRewardOptionCatalog rewardOptions, PvfEquipmentOptions equipmentOptions, PvfOptionSystemsCatalog growth, uint equipmentQuality)
+public sealed partial class Cn115ContentRewards(Cn115Inventory inventory, Cn115ShopInventory delivery, Func<uint, PvfContentRewardRecipe> recipe, PvfRewardOptionCatalog rewardOptions, PvfEquipmentOptions equipmentOptions, PvfOptionSystemsCatalog growth, uint equipmentQuality)
 {
 	public sealed record Request(uint Recipe, uint Count, string Kind);
 
@@ -24,13 +24,13 @@ public sealed class Cn115ContentRewards(Cn115Inventory inventory, Cn115ShopInven
 
 	private readonly ConcurrentDictionary<uint, bool> recipeEquipment = new ConcurrentDictionary<uint, bool>();
 
-	public Cn115GmDropRules? GmDrops { get; init; }
+	public Cn115GmDropRules? GmDrops { get; set; }
 
-	public PvfContentRewardPools? CarrierPools { get; init; }
+	public PvfContentRewardPools? CarrierPools { get; set; }
 
-	public Func<PvfContentRewardRecipe.Selection, Random, PvfContentRewardRecipe.Selection[]>? ExpandCarrier { get; init; }
+	public Func<PvfContentRewardRecipe.Selection, Random, PvfContentRewardRecipe.Selection[]>? ExpandCarrier { get; set; }
 
-	public Func<uint, byte> DungeonDifficulty { get; init; } = (uint _) => 0;
+	public Func<uint, byte> DungeonDifficulty { get; set; } = (uint _) => 0;
 
 	public bool IsEquipment(uint item)
 	{
@@ -47,7 +47,7 @@ public sealed class Cn115ContentRewards(Cn115Inventory inventory, Cn115ShopInven
 		return checked((int)PvfNpcShopCatalog.Scalar(pvfContentRecord, "[rarity]"));
 	}
 
-	public Draw[] Resolve(IReadOnlyList<Request> requests, Random random)
+	public Draw[] Resolve(IReadOnlyList<Request> requests, Random random, CharacterRecord? character = null)
 	{
 		if (requests.Count > 1024 || requests.Any((Request r) => string.IsNullOrWhiteSpace(r.Kind) || r.Kind.Length > 80))
 		{
@@ -56,7 +56,7 @@ public sealed class Cn115ContentRewards(Cn115Inventory inventory, Cn115ShopInven
 		List<Draw> list = new List<Draw>();
 		foreach (Request request in requests)
 		{
-			list.AddRange(ResolveSelections(recipe(request.Recipe).Roll(request.Count, random), request.Kind, random));
+			list.AddRange(ResolveSelections(recipe(request.Recipe).Roll(request.Count, random), request.Kind, random, character));
 			if (list.Count > 1024)
 			{
 				throw new InvalidDataException("Excessive content reward instances");
@@ -65,7 +65,7 @@ public sealed class Cn115ContentRewards(Cn115Inventory inventory, Cn115ShopInven
 		return list.ToArray();
 	}
 
-	public Draw[] ResolveQuestRewards(IReadOnlyList<Request> requests, IReadOnlyList<InventoryItemRecord> stored, Random random)
+	public Draw[] ResolveQuestRewards(IReadOnlyList<Request> requests, IReadOnlyList<InventoryItemRecord> stored, Random random, IReadOnlyDictionary<uint, uint>? itemLimits = null)
 	{
 		List<Draw> list = new List<Draw>();
 		foreach (Request request in requests)
@@ -76,33 +76,32 @@ public sealed class Cn115ContentRewards(Cn115Inventory inventory, Cn115ShopInven
 			{
 				PvfContentRewardRecipe.Selection selected = array[num];
 				PvfStackableInventoryRules.Rule rule = PvfStackableInventoryRules.Read(delivery.Stackable(selected.Item) ?? throw new InvalidDataException("Missing quest reward item"));
-				if (!(request.Kind != "quest") && (object)selected.Equipment == null && !(rule.Type != "[quest]"))
+				if (request.Kind != "quest" || (object)selected.Equipment != null || rule.Type != "[quest]")
 				{
-					uint? stackLimit = rule.StackLimit;
-					if (stackLimit.HasValue)
-					{
-						uint valueOrDefault = stackLimit.GetValueOrDefault();
-						ulong num2 = stored.Where((InventoryItemRecord i) => i.Item == selected.Item).Aggregate(0uL, (ulong total, InventoryItemRecord i) => checked(total + BinaryPrimitives.ReadUInt32LittleEndian(i.State.AsSpan(6))));
-						num2 += (ulong)list.Where((Draw i) => i.Item.Item == selected.Item).Sum((Draw i) => i.Item.Quantity);
-						uint num3 = (uint)((num2 < valueOrDefault) ? Math.Min(selected.Count, valueOrDefault - num2) : 0u);
-						if (num3 != 0)
-						{
-							byte[] array2 = new byte[212];
-							BinaryPrimitives.WriteUInt32LittleEndian(array2.AsSpan(2), selected.Item);
-							BinaryPrimitives.WriteUInt32LittleEndian(array2.AsSpan(6), num3);
-							list.Add(new Draw("quest", new MailAttachment(selected.Item, num3, array2, Array.Empty<byte>(), Array.Empty<byte>())));
-						}
-						num++;
-						continue;
-					}
+					throw new InvalidDataException("Unsupported legion quest reward item");
 				}
-				throw new InvalidDataException("Unsupported legion quest reward item");
+				uint valueOrDefault = rule.StackLimit ?? delivery.DefaultStackLimit;
+				if (itemLimits != null)
+				{
+					valueOrDefault = Math.Min(valueOrDefault, itemLimits.GetValueOrDefault(selected.Item));
+				}
+				ulong num2 = stored.Where((InventoryItemRecord i) => i.Item == selected.Item).Aggregate(0uL, (ulong total, InventoryItemRecord i) => checked(total + BinaryPrimitives.ReadUInt32LittleEndian(i.State.AsSpan(6))));
+				num2 += (ulong)list.Where((Draw i) => i.Item.Item == selected.Item).Sum((Draw i) => i.Item.Quantity);
+				uint num3 = (uint)((num2 < valueOrDefault) ? Math.Min(selected.Count, valueOrDefault - num2) : 0u);
+				if (num3 != 0)
+				{
+					byte[] array2 = new byte[212];
+					BinaryPrimitives.WriteUInt32LittleEndian(array2.AsSpan(2), selected.Item);
+					BinaryPrimitives.WriteUInt32LittleEndian(array2.AsSpan(6), num3);
+					list.Add(new Draw("quest", new MailAttachment(selected.Item, num3, array2, Array.Empty<byte>(), Array.Empty<byte>())));
+				}
+				num++;
 			}
 		}
 		return list.ToArray();
 	}
 
-	public Draw[] ResolveSelections(IReadOnlyList<PvfContentRewardRecipe.Selection> selections, string kind, Random random)
+	public Draw[] ResolveSelections(IReadOnlyList<PvfContentRewardRecipe.Selection> selections, string kind, Random random, CharacterRecord? character = null)
 	{
 		if (selections.Count > 65536 || string.IsNullOrWhiteSpace(kind) || kind.Length > 80 || selections.Any((PvfContentRewardRecipe.Selection s) => s.Item == 0 || s.Count == 0))
 		{
@@ -111,7 +110,7 @@ public sealed class Cn115ContentRewards(Cn115Inventory inventory, Cn115ShopInven
 		List<Draw> list = new List<Draw>();
 		foreach (PvfContentRewardRecipe.Selection selection in selections)
 		{
-			PvfContentRewardRecipe.Selection[] array = ExpandCarrier?.Invoke(selection, random) ?? new PvfContentRewardRecipe.Selection[1] { selection };
+			PvfContentRewardRecipe.Selection[] array = CarrierPools?.Expand(selection, random, character) ?? ExpandCarrier?.Invoke(selection, random) ?? new PvfContentRewardRecipe.Selection[1] { selection };
 			foreach (PvfContentRewardRecipe.Selection selected in array)
 			{
 				string text = delivery.Reject(selected.Item);
@@ -160,7 +159,9 @@ public sealed class Cn115ContentRewards(Cn115Inventory inventory, Cn115ShopInven
 		return list.ToArray();
 	}
 
-	public Prepared? Allocate(IReadOnlyList<InventoryItemRecord> stored, IReadOnlyList<Draw> frozen)
+	public int AvatarLastSlot(long account, long character) => inventory.AvatarLastSlot(account, character);
+
+    public Prepared? Allocate(IReadOnlyList<InventoryItemRecord> stored, IReadOnlyList<Draw> frozen, int? avatarLastSlot = null)
 	{
 		Validate(frozen);
 		ulong num = 0uL;
@@ -183,7 +184,7 @@ public sealed class Cn115ContentRewards(Cn115Inventory inventory, Cn115ShopInven
 		Cn115ShopInventory cn115ShopInventory = delivery;
 		(uint Item, uint Quantity)[] rewards = list.Select((MailAttachment i) => (Item: i.Item, Quantity: i.Quantity)).ToArray();
 		bool allowQuestItems = frozen.Any((Draw d) => d.Kind == "quest");
-		Cn115StackGrantPlanner.Plan plan = cn115ShopInventory.Plan(stored, rewards, null, list, null, allowQuestItems);
+		Cn115StackGrantPlanner.Plan plan = cn115ShopInventory.Plan(stored, rewards, null, list, null, allowQuestItems, avatarLastSlot: avatarLastSlot);
 		if ((object)plan != null)
 		{
 			return new Prepared((uint)num, plan);
@@ -209,12 +210,12 @@ public sealed class Cn115ContentRewards(Cn115Inventory inventory, Cn115ShopInven
 		}
 	}
 
-	public Delivery? AllocateWithMail(IReadOnlyList<InventoryItemRecord> stored, IReadOnlyList<Draw> frozen)
+	public Delivery? AllocateWithMail(IReadOnlyList<InventoryItemRecord> stored, IReadOnlyList<Draw> frozen, int? avatarLastSlot = null)
 	{
 		Validate(frozen);
 		List<Draw> list = new List<Draw>();
 		List<MailAttachment> list2 = new List<MailAttachment>();
-		Prepared prepared = Allocate(stored, Array.Empty<Draw>());
+		Prepared prepared = Allocate(stored, Array.Empty<Draw>(), avatarLastSlot: avatarLastSlot);
 		foreach (Draw item in frozen)
 		{
 			List<Draw> list3 = list;
@@ -224,7 +225,7 @@ public sealed class Cn115ContentRewards(Cn115Inventory inventory, Cn115ShopInven
 			span.CopyTo(new Span<Draw>(array).Slice(num, span.Length));
 			num += span.Length;
 			array[num] = item;
-			Prepared prepared2 = Allocate(stored, new _003C_003Ez__ReadOnlyArray<Draw>(array));
+			Prepared prepared2 = Allocate(stored, new _003C_003Ez__ReadOnlyArray<Draw>(array), avatarLastSlot: avatarLastSlot);
 			if ((object)prepared2 != null)
 			{
 				list.Add(item);
@@ -271,12 +272,12 @@ public sealed class Cn115ContentRewards(Cn115Inventory inventory, Cn115ShopInven
 		};
 	}
 
-	public Draw[] Resolve(IReadOnlyList<Request> requests, Random random, uint dungeon, byte difficulty, bool cards = true)
+	public Draw[] Resolve(IReadOnlyList<Request> requests, Random random, uint dungeon, byte difficulty, bool cards = true, CharacterRecord? character = null)
 	{
-		return ResolveConfigured(requests, random, GmDrops?.Snapshot.Profile(dungeon, difficulty), cards);
+		return ResolveConfigured(requests, random, GmDrops?.Snapshot.Profile(dungeon, difficulty), cards, character: character);
 	}
 
-	public Draw[] ResolveConfigured(IReadOnlyList<Request> requests, Random random, DungeonDropProfile? profile, bool cards = true, bool replaceMaterials = true)
+	public Draw[] ResolveConfigured(IReadOnlyList<Request> requests, Random random, DungeonDropProfile? profile, bool cards = true, bool replaceMaterials = true, CharacterRecord? character = null)
 	{
 		if (requests.Count == 0)
 		{
@@ -284,7 +285,7 @@ public sealed class Cn115ContentRewards(Cn115Inventory inventory, Cn115ShopInven
 		}
 		if ((object)profile == null || !profile.Custom)
 		{
-			return Resolve(requests, random);
+			return Resolve(requests, random, character);
 		}
 		if (requests.Count > 1024 || requests.Any((Request r) => string.IsNullOrWhiteSpace(r.Kind) || r.Kind.Length > 80))
 		{
@@ -294,7 +295,7 @@ public sealed class Cn115ContentRewards(Cn115Inventory inventory, Cn115ShopInven
 		foreach (Request request in requests)
 		{
 			PvfContentRewardRecipe.Selection[] selections = recipe(request.Recipe).Roll(request.Count, random, (PvfContentRewardRecipe.Group group, Random rng) => SelectConfigured(group, profile, cards, rng)).SelectMany((PvfContentRewardRecipe.Selection s) => CarrierPools?.ExpandConfigured(s, random, profile, cards, Rarity) ?? ExpandCarrier?.Invoke(s, random) ?? new PvfContentRewardRecipe.Selection[1] { s }).ToArray();
-			list.AddRange(ResolveSelections(selections, request.Kind, random));
+			list.AddRange(ResolveSelections(selections, request.Kind, random, character));
 		}
 		Draw[] obj = (replaceMaterials ? ReplaceMaterials(list, profile, cards, random, requests[0].Kind) : list.ToArray());
 		Validate(obj);

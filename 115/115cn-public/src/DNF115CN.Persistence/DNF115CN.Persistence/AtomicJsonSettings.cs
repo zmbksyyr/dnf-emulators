@@ -4,6 +4,8 @@ using System.Text.Json;
 
 namespace DNF115CN.Persistence;
 
+public sealed class RevisionConflictException(string message) : InvalidOperationException(message);
+
 public sealed class AtomicJsonSettings<T>(string path, Func<T> create, Func<T, Guid> revision, Func<T, Guid, T> next, Action<T> validate) where T : class
 {
 	private static readonly JsonSerializerOptions Json = new JsonSerializerOptions(JsonSerializerDefaults.Web)
@@ -34,7 +36,7 @@ public sealed class AtomicJsonSettings<T>(string path, Func<T> create, Func<T, G
 				T arg = Read();
 				if (revision(request) != revision(arg))
 				{
-					throw new InvalidOperationException("配置已被修改，请重新读取后保存。");
+					throw new RevisionConflictException("配置已被修改，请重新读取后保存。");
 				}
 				T val = next(request, Guid.NewGuid());
 				validate(val);

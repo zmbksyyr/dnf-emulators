@@ -11,7 +11,7 @@ using DNF115CN.Protocol.Game;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class Cn115RaidProjection(ICharacterStore characters, Cn115Inventory inventory, Cn115RaidWireOptions options)
+public sealed partial class Cn115RaidProjection(ICharacterStore characters, Cn115Inventory inventory, Cn115RaidWireOptions options)
 {
 	public byte[] InaeSpawnNativeTail => Convert.FromHexString(options.InaeSpawnNativeTailHex);
 
@@ -76,7 +76,7 @@ public sealed class Cn115RaidProjection(ICharacterStore characters, Cn115Invento
 		return AuctionMembers(run.Members.Select((RaidRun.Member m) => new SpecialDungeonOwner(m.Account, m.Character)).ToArray(), run.Auction);
 	}
 
-	private byte[] AuctionMembers(SpecialDungeonOwner[] members, RaidAuction auction)
+	public byte[] AuctionMembers(SpecialDungeonOwner[] members, RaidAuction auction)
 	{
 		return RaidAuctionCn115.EncodeMembers(members.Select((SpecialDungeonOwner m) => new RaidAuctionCn115.Member(checked((ushort)m.Character), auction.Eligible.Contains(m.Character), options.AuctionMemberFlag, options.AuctionMemberIndex)).ToArray());
 	}
@@ -96,7 +96,7 @@ public sealed class Cn115RaidProjection(ICharacterStore characters, Cn115Invento
 		return AuctionUpdate(run.Auction, run.Members.Select((RaidRun.Member m) => new SpecialDungeonOwner(m.Account, m.Character)).ToArray(), first, now);
 	}
 
-	private byte[] AuctionUpdate(RaidAuction auction, SpecialDungeonOwner[] members, int first, DateTimeOffset now)
+	public byte[] AuctionUpdate(RaidAuction auction, SpecialDungeonOwner[] members, int first, DateTimeOffset now)
 	{
 		RaidAuction.Lot lot = auction.Current;
 		SpecialDungeonOwner specialDungeonOwner = members.SingleOrDefault((SpecialDungeonOwner m) => m.Character == lot.Bidder);
@@ -115,6 +115,13 @@ public sealed class Cn115RaidProjection(ICharacterStore characters, Cn115Invento
 	public byte[] CombatPartyIdentity(GameConnectionState recipient, Cn115RaidDirectory.Member member)
 	{
 		return inventory.BuildAppearance(recipient, characters.Find(member.Account, member.Character) ?? throw new InvalidDataException("Missing combat party member"));
+	}
+
+	internal byte[]? CombatPartyStats(GameConnectionState recipient, Cn115RaidDirectory.Member member)
+	{
+		if (!inventory.CanBuildStats) return null;
+		var character = characters.Find(member.Account, member.Character) ?? throw new InvalidDataException("Missing combat party member");
+		return inventory.BuildStats(recipient, character);
 	}
 
 	public byte[][] Cards(Cn115RaidAwards.Draw draw)
@@ -200,7 +207,13 @@ public sealed class Cn115RaidProjection(ICharacterStore characters, Cn115Invento
 		return checked(new RaidApplicationCn115.Applicant((ushort)characterRecord.Id, c.Cn115ServerNo, c.Cn115ChannelNo, displayValue, inventory.Fame(characterRecord), characterRecord.Level, (sbyte)characterRecord.Job, AwakeningCn115.PackGrowth(characterRecord.Growth, characterRecord.Awakening), characterRecord.NameBytes.ToArray(), Convert.FromHexString(options.ApplicantProfileHex)));
 	}
 
-	public RaidRosterCn115.Member Member(long account, long character, byte party, uint? currentArea = null)
+	internal CharacterRecord? FindCharacter(long account, long character) => characters.Find(account, character);
+
+	internal byte[] BuildAppearance(GameConnectionState recipient, CharacterRecord character) => inventory.BuildAppearance(recipient, character);
+
+	internal uint Fame(CharacterRecord character) => inventory.Fame(character);
+
+	public RaidRosterCn115.Member Member(long account, long character, byte party, uint? currentArea = null, int? battleLocation = null)
 	{
 		if (Convert.FromHexString(options.RecordMetadataHex).Length != 26)
 		{
@@ -213,32 +226,51 @@ public sealed class Cn115RaidProjection(ICharacterStore characters, Cn115Invento
 			throw new InvalidDataException("Invalid CN raid member extension");
 		}
 		BinaryPrimitives.WriteUInt32LittleEndian(array.AsSpan(27), inventory.Fame(characterRecord));
+		BinaryPrimitives.WriteInt32LittleEndian(array.AsSpan(37), battleLocation ?? -1);
 		return checked(new RaidRosterCn115.Member((ushort)characterRecord.Id, characterRecord.NameBytes.ToArray(), (sbyte)characterRecord.Job, AwakeningCn115.PackGrowth(characterRecord.Growth, characterRecord.Awakening), party, characterRecord.Level, Convert.FromHexString(options.MemberPrefixHex), Convert.FromHexString(options.MemberAffiliationHex), 0, Array.Empty<byte>(), options.MemberNative68, (ushort)(currentArea ?? characterRecord.AreaId), 0u, Array.Empty<RaidRosterCn115.Retry>(), array));
 	}
 
-	public RaidRosterCn115.Record Record(Cn115RaidDirectory.Snapshot raid, byte? state = null, sbyte? phase = null)
+	public RaidRosterCn115.Record Record(
+		Cn115RaidDirectory.Snapshot raid,
+		byte? state = null,
+		sbyte? phase = null,
+		int? battleLocation = null,
+		Func<long, int?>? memberBattleLocations = null,
+		IReadOnlyDictionary<long, int>? michaelaMemberLocations = null,
+		IReadOnlyDictionary<long, ModernRaidRun.RetryTimer[]>? michaelaMemberRetries = null,
+		IReadOnlyDictionary<long, DateTimeOffset>? michaelaMemberRecovery = null)
 	{
+		byte effectiveState = state ?? raid.NativeState;
 		RaidRosterCn115.Member[] array = raid.Members.Select(checked((Cn115RaidDirectory.Member m) =>
 		{
-			RaidRosterCn115.Member member = Member(m.Account, m.Character, m.Party, (!(m.Connection?.QuestTownId).HasValue) ? ((uint?)null) : new uint?(m.Connection.QuestTownArea));
+			int? explicitLoc = memberBattleLocations?.Invoke(m.Character) ?? battleLocation;
+			RaidRosterCn115.Member member = Member(m.Account, m.Character, m.Party, (!(m.Connection?.QuestTownId).HasValue) ? ((uint?)null) : new uint?(m.Connection.QuestTownArea), explicitLoc);
 			RaidRosterCn115.Member member2 = member with
 			{
 				Native68 = (raid.Limits.Prey ? m.PreySlot : options.MemberNative68)
 			};
 			DateTimeOffset? recoveryUntil = m.RecoveryUntil;
-			member2 = member2 with
+			if (!recoveryUntil.HasValue && michaelaMemberRecovery != null && michaelaMemberRecovery.TryGetValue(m.Character, out DateTimeOffset mchRec))
 			{
-				RecoveryUntil = (recoveryUntil.HasValue ? ((uint)recoveryUntil.GetValueOrDefault().ToUnixTimeSeconds()) : 0u)
-			};
-			member2 = member2 with
-			{
-				Retries = m.Retries.Select((ModernRaidRun.RetryTimer t) => new RaidRosterCn115.Retry((uint)t.Group, (uint)t.Until.ToUnixTimeSeconds(), options.MemberRetryNativeValue)).ToArray()
-			};
+				recoveryUntil = mchRec;
+			}
+			member2 = member2 with { RecoveryUntil = (recoveryUntil.HasValue ? ((uint)recoveryUntil.GetValueOrDefault().ToUnixTimeSeconds()) : 0u) };
+			ModernRaidRun.RetryTimer[] effectiveRetries = m.Retries.Length > 0
+				? m.Retries
+				: (michaelaMemberRetries != null && michaelaMemberRetries.TryGetValue(m.Character, out ModernRaidRun.RetryTimer[]? mchRetries) ? mchRetries : Array.Empty<ModernRaidRun.RetryTimer>());
+			member2 = member2 with { Retries = effectiveRetries.Select((ModernRaidRun.RetryTimer t) => new RaidRosterCn115.Retry((uint)t.Group, (uint)t.Until.ToUnixTimeSeconds(), options.MemberRetryNativeValue)).ToArray() };
 			OzmaSanity.Actor sanity = m.Sanity;
-			member2 = member2 with
+			byte[] tail = (((object)sanity != null) ? OzmaRaidCn115.RosterSanityTail(member.NativeTail, sanity.Value, sanity.Maximum, sanity.Exhausted) : member.NativeTail.ToArray());
+			if (raid.Options.Raid == 15)
 			{
-				NativeTail = (((object)sanity != null) ? OzmaRaidCn115.RosterSanityTail(member.NativeTail, sanity.Value, sanity.Maximum, sanity.Exhausted) : member.NativeTail)
-			};
+				if (BinaryPrimitives.ReadUInt32LittleEndian(tail.AsSpan(32, 4)) == 0u)
+					BinaryPrimitives.WriteUInt32LittleEndian(tail.AsSpan(32, 4), 80000u);
+				int memberLoc = explicitLoc ?? (michaelaMemberLocations != null && michaelaMemberLocations.TryGetValue(m.Character, out int loc)
+					? loc
+					: (effectiveState >= 2 ? 1 : -1));
+				BinaryPrimitives.WriteInt32LittleEndian(tail.AsSpan(37, 4), memberLoc);
+			}
+			member2 = member2 with { NativeTail = tail };
 			return member2;
 		})).ToArray();
 		byte[] array2 = Convert.FromHexString(options.RecordMetadataHex);
@@ -259,8 +291,13 @@ public sealed class Cn115RaidProjection(ICharacterStore characters, Cn115Invento
 			array2[11] = raid.Options.NativeOptions[4];
 			array2[25] = raid.Options.NativeTail;
 		}
-		BinaryPrimitives.WriteUInt32LittleEndian(array2.AsSpan(12), raid.Options.NativeFilter);
-		return new RaidRosterCn115.Record(raid.Key, raid.Options.Title.ToArray(), raid.Options.Raid, state ?? raid.NativeState, phase ?? raid.NativePhase, options.RecordNative38, array2, array.Single((RaidRosterCn115.Member m) => m.Actor == raid.Leader), array);
+		if (raid.Options.Raid is 14 or 15)
+		{
+			array2[11] = raid.Options.NativeOptions[4];
+		}
+		int filterOffset = raid.Options.Raid == 15 ? 21 : 12;
+		BinaryPrimitives.WriteUInt32LittleEndian(array2.AsSpan(filterOffset), raid.Options.NativeFilter);
+		return new RaidRosterCn115.Record(raid.Key, raid.Options.Title.ToArray(), raid.Options.Raid, effectiveState, phase ?? raid.NativePhase, options.RecordNative38, array2, array.Single((RaidRosterCn115.Member m) => m.Actor == raid.Leader), array);
 	}
 
 	public RaidRosterCn115.Listing Listing(Cn115RaidDirectory.Snapshot raid)

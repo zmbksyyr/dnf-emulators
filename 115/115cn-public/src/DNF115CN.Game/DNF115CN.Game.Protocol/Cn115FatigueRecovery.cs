@@ -17,12 +17,12 @@ public sealed class Cn115FatigueRecovery(Cn115Fatigue fatigue, SqliteInventorySt
 {
 	private readonly string process = Guid.NewGuid().ToString("N");
 
-	public TimeProvider Clock { get; init; } = TimeProvider.System;
+	public TimeProvider Clock { get; set; } = TimeProvider.System;
 
 	public InventoryUseResult Use(GameConnectionState c, CharacterRecord character, string key, byte[] identity)
 	{
 		EtcItemCn115.Request r = EtcItemCn115.Parse(identity);
-		if (c.Session.State != SessionState.CharacterSelected || c.Session.AccountId != character.AccountId || c.Session.SelectedCharacterId != character.Id || r.Action != 54 || r.SourceSpace != 0 || r.TargetSpace != 0 || r.TargetSlot != 0)
+		if (c.Session.State != SessionState.CharacterSelected || c.Session.AccountId != character.AccountId || c.Session.SelectedCharacterId != character.Id || r.Action != PvfFatigueRecovery.Action || r.SourceSpace != 0 || r.TargetSpace != 0 || r.TargetSlot != 0)
 		{
 			throw new InvalidDataException("Invalid fatigue item owner or request");
 		}
@@ -75,7 +75,8 @@ public sealed class Cn115FatigueRecovery(Cn115Fatigue fatigue, SqliteInventorySt
 		{
 			throw new InvalidDataException("Empty fatigue item");
 		}
-		CharacterFatigueRecovery fatigueRecovery = fatigue.Recovery(character, inventoryItemRecord.Item, pvfFatigueRecovery.Amount, pvfFatigueRecovery.DailyUses, utcNow);
+		int effectiveDailyUses = fatigue.GmDrops?.Access.IgnoreItemPeriodLimits == true ? 0 : pvfFatigueRecovery.DailyUses;
+		CharacterFatigueRecovery fatigueRecovery = fatigue.Recovery(character, inventoryItemRecord.Item, pvfFatigueRecovery.Amount, effectiveDailyUses, utcNow);
 		byte[] array = ((pvfFatigueRecovery.Reusable || num2 > 1) ? inventoryItemRecord.State.ToArray() : null);
 		if (!pvfFatigueRecovery.Reusable && array != null)
 		{
@@ -110,7 +111,8 @@ public sealed class Cn115FatigueRecovery(Cn115Fatigue fatigue, SqliteInventorySt
 		InventoryUseResult inventoryUseResult;
 		try
 		{
-			inventoryUseResult = Use(c, character, $"fatigue:{process}:{c.ConnectionId}:{sequence}", identity);
+			string operationKey = Cn110ServiceDurableWireReplayR420.Fatigue(character.AccountId, character.Id, sequence, identity);
+			inventoryUseResult = Use(c, character, operationKey, identity);
 		}
 		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
 		{

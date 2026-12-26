@@ -34,7 +34,7 @@ public sealed class Cn115AsrahanPreAwards(PvfAsrahanPreCatalog rules, Cn115Conte
 			{
 				if (num < root.Weight)
 				{
-					return new AsrahanPreRun.Award(m.Character, root.Recipe, root.NativeFlag, rewards.Resolve(new _003C_003Ez__ReadOnlySingleElementList<Cn115ContentRewards.Request>(new Cn115ContentRewards.Request(root.Recipe, root.Count, "asrahan-pre-normal")), random, (uint)rules.Dungeon, checked((byte)run.Plan.Mode)));
+					return new AsrahanPreRun.Award(m.Character, root.Recipe, root.NativeFlag, rewards.ResolveOwned(m.Account, m.Character, new _003C_003Ez__ReadOnlySingleElementList<Cn115ContentRewards.Request>(new Cn115ContentRewards.Request(root.Recipe, root.Count, "asrahan-pre-normal")), random, (uint)rules.Dungeon, checked((byte)run.Plan.Mode)));
 				}
 				num -= root.Weight;
 			}

@@ -7,22 +7,29 @@ using DNF115CN.Protocol.Game;
 
 namespace DNF115CN.Game.SpecialDungeons;
 
-public sealed class LegionRun
+public sealed partial class LegionRun
 {
-	public sealed record ApocalypseProgress(string RulesHash, byte Choice = byte.MaxValue, uint Role = 0u)
+	public sealed partial record ApocalypseProgress(string RulesHash, byte Choice = byte.MaxValue, uint Role = 0u)
 	{
-		public bool[] ShortcutOpen { get; init; } = new bool[4] { true, true, true, true };
+		public uint[] MemberRoles { get; set; } = new uint[4];
 
-		public uint[] PhaseMarks { get; init; } = new uint[6];
+		public bool[] ShortcutOpen { get; set; } = new bool[4] { true, true, true, true };
 
-		public int SelectedFlow { get; init; }
+		public uint[] PhaseMarks { get; set; } = new uint[6];
 
-		public bool GateCamp { get; init; }
+		public int SelectedFlow { get; set; }
+
+		public bool GateCamp { get; set; }
+
+		public int ExtraHpPercent { get; set; }
+
+		public int HpMultiplier => Cn110DungeonFlowR39.ApocalypseHpMultiplier(Math.Clamp(ExtraHpPercent, 0, 900));
 
 		public ApocalypseProgress Copy()
 		{
 			return this with
 			{
+				MemberRoles = MemberRoles.ToArray(),
 				ShortcutOpen = ShortcutOpen.ToArray(),
 				PhaseMarks = PhaseMarks.ToArray()
 			};
@@ -48,25 +55,25 @@ public sealed class LegionRun
 		}
 	}
 
-	public sealed record Checkpoint(int Version, Guid Id, string Content, string RulesHash, string Difficulty, long Leader, RunState State, int Phase, int[] Order, int[][] Pools, Member[] Members, Offer[] Offers, int SelectedId, int Reselections, int Retries, long Attempt, DateTimeOffset ReadyAt, DateTimeOffset? SelectionDeadline, DateTimeOffset? EnteredAt, DateTimeOffset? ClearReadyAt, uint ClearMilliseconds, ClearedStage[] Clears, long[] Participants, long[] Acknowledgements, byte[] FrozenReward, ulong RandomState)
+	public sealed partial record Checkpoint(int Version, Guid Id, string Content, string RulesHash, string Difficulty, long Leader, RunState State, int Phase, int[] Order, int[][] Pools, Member[] Members, Offer[] Offers, int SelectedId, int Reselections, int Retries, long Attempt, DateTimeOffset ReadyAt, DateTimeOffset? SelectionDeadline, DateTimeOffset? EnteredAt, DateTimeOffset? ClearReadyAt, uint ClearMilliseconds, ClearedStage[] Clears, long[] Participants, long[] Acknowledgements, byte[] FrozenReward, ulong RandomState)
 	{
-		public byte[] RewardDraw { get; init; } = Array.Empty<byte>();
+		public byte[] RewardDraw { get; set; } = Array.Empty<byte>();
 
-		public RecruitmentState? Recruitment { get; init; }
+		public RecruitmentState? Recruitment { get; set; }
 
-		public Dictionary<long, Life> Lives { get; init; } = new Dictionary<long, Life>();
+		public Dictionary<long, Life> Lives { get; set; } = new Dictionary<long, Life>();
 
-		public Dictionary<long, int> Potions { get; init; } = new Dictionary<long, int>();
+		public Dictionary<long, int> Potions { get; set; } = new Dictionary<long, int>();
 
-		public int RevivesUsed { get; init; }
+		public int RevivesUsed { get; set; }
 
-		public int FreeRevivesUsed { get; init; }
+		public int FreeRevivesUsed { get; set; }
 
-		public Dictionary<long, PhaseRecoveryUse> PhaseRecoveryUses { get; init; } = new Dictionary<long, PhaseRecoveryUse>();
+		public Dictionary<long, PhaseRecoveryUse> PhaseRecoveryUses { get; set; } = new Dictionary<long, PhaseRecoveryUse>();
 
-		public VenusProgress? Venus { get; init; }
+		public VenusProgress? Venus { get; set; }
 
-		public ApocalypseProgress? Apocalypse { get; init; }
+		public ApocalypseProgress? Apocalypse { get; set; }
 	}
 
 	public enum RunState
@@ -86,31 +93,31 @@ public sealed class LegionRun
 
 	public sealed record Member(long Account, long Character, long Connection, DateTimeOffset? DisconnectedAt = null)
 	{
-		public byte Seat { get; init; } = byte.MaxValue;
+		public byte Seat { get; set; } = byte.MaxValue;
 
-		public bool Expired { get; init; }
+		public bool Expired { get; set; }
 	}
 
 	public sealed record Offer(int Id, int Pool, int FixedValue, double Value);
 
 	public sealed record ClearedStage(int Index, int Operation, long Attempt, uint Milliseconds)
 	{
-		public Offer? SelectedOffer { get; init; }
+		public Offer? SelectedOffer { get; set; }
 	}
 
 	public sealed record VenusRelicClaim(long Character, uint Monster, byte Relic);
 
 	public sealed record VenusProgress(string RulesHash, byte Choice = byte.MaxValue, byte Submode = 1, uint RelicMask = 0u, int? TerminalPhase = null, byte? TerminalChoice = null)
 	{
-		public DateTimeOffset? PreviousEnteredAt { get; init; }
+		public DateTimeOffset? PreviousEnteredAt { get; set; }
 
-		public DateTimeOffset? PreviousClearReadyAt { get; init; }
+		public DateTimeOffset? PreviousClearReadyAt { get; set; }
 
-		public uint PreviousMilliseconds { get; init; }
+		public uint PreviousMilliseconds { get; set; }
 
-		public long PreviousAttempt { get; init; }
+		public long PreviousAttempt { get; set; }
 
-		public int PreviousPhase { get; init; } = -1;
+		public int PreviousPhase { get; set; } = -1;
 
 		public VenusRelicClaim[] Claims { get; set; } = Array.Empty<VenusRelicClaim>();
 
@@ -158,6 +165,29 @@ public sealed class LegionRun
 	private VenusProgress? venus;
 
 	public ApocalypseProgress? Apocalypse => apocalypse?.Copy();
+
+	public int ApocalypseHpMultiplier => apocalypse?.HpMultiplier ?? 1;
+
+	public static int ParseApocalypseExtraHpPercent(PartyCn115.CreateRequest? options)
+	{
+		if (options == null || options.Mode != 38)
+		{
+			return 0;
+		}
+		if (options.Extra is >= 1 and <= 9)
+		{
+			return options.Extra * 100;
+		}
+		if (options.NativeField20 is >= 100u and <= 900u && options.NativeField20 % 100u == 0u)
+		{
+			return (int)options.NativeField20;
+		}
+		if (options.NativeField20 is >= 1u and <= 9u)
+		{
+			return (int)options.NativeField20 * 100;
+		}
+		return 0;
+	}
 
 	public long[] ApocalypsePhaseClearMilliseconds
 	{
@@ -280,6 +310,14 @@ public sealed class LegionRun
 		init
 		{
 			recruitment = value?.Copy();
+			if (apocalypse != null && recruitment != null)
+			{
+				int extraHp = ParseApocalypseExtraHpPercent(recruitment.Options);
+				if (extraHp > 0)
+				{
+					apocalypse = apocalypse with { ExtraHpPercent = extraHp };
+				}
+			}
 		}
 	}
 
@@ -329,7 +367,7 @@ public sealed class LegionRun
 				{
 					return Phase == rules.LastPhase;
 				}
-				if (apocalypse.Choice <= 2)
+				if ((apocalypse.Choice is <= 2 or 4))
 				{
 					return Phase == rules.LateRules.ApocalypseTerminalPhase(apocalypse.Choice);
 				}
@@ -341,9 +379,119 @@ public sealed class LegionRun
 
 	public byte VenusNativeChoice => venus?.TerminalChoice ?? venus?.Choice ?? byte.MaxValue;
 
+	public uint[] ApocalypseMemberRoles()
+	{
+		uint[] array = new uint[4];
+		if ((object)apocalypse == null)
+		{
+			return array;
+		}
+		if (apocalypse.MemberRoles is { Length: 4 } roles)
+		{
+			Array.Copy(roles, array, 4);
+		}
+		if (members.Count == 1 && apocalypse.Role != 0 && array.All((uint r) => r == 0))
+		{
+			array[members.Values.Single().Seat] = apocalypse.Role;
+		}
+		return array;
+	}
+
+	public uint ApocalypseMemberRole(long character)
+	{
+		if ((object)apocalypse == null || !members.TryGetValue(character, out Member? member) || member.Seat > 3)
+		{
+			return 0u;
+		}
+		return ApocalypseMemberRoles()[member.Seat];
+	}
+
+	private bool ApocalypseRoleSlotsValid()
+	{
+		if ((object)apocalypse == null || rules.LateRules == null || apocalypse.MemberRoles is not { Length: 4 } || apocalypse.Role > 2)
+		{
+			return false;
+		}
+		uint[] roles = ApocalypseMemberRoles();
+		int count1 = 0;
+		int count2 = 0;
+		for (int seat = 0; seat < 4; seat++)
+		{
+			uint role = roles[seat];
+			if (role > 2)
+			{
+				return false;
+			}
+			Member? occupant = members.Values.SingleOrDefault((Member m) => m.Seat == seat);
+			if ((object)occupant == null)
+			{
+				if (role != 0)
+				{
+					return false;
+				}
+				continue;
+			}
+			if (role == 1)
+			{
+				count1++;
+			}
+			else if (role == 2)
+			{
+				count2++;
+			}
+		}
+		if (members.Count == 1)
+		{
+			uint soleRole = roles[members.Values.Single().Seat];
+			if (apocalypse.Role != soleRole)
+			{
+				return false;
+			}
+		}
+		if (count1 > 0 && count1 > rules.LateRules.ApocalypseRoleCapacity(members.Count, 1))
+		{
+			return false;
+		}
+		if (count2 > 0 && count2 > rules.LateRules.ApocalypseRoleCapacity(members.Count, 2))
+		{
+			return false;
+		}
+		return true;
+	}
+
+	public bool HasValidApocalypseRoles(bool requireConnectedParticipants = false)
+	{
+		if (!ApocalypseRoleSlotsValid())
+		{
+			return false;
+		}
+		uint[] roles = ApocalypseMemberRoles();
+		if (!roles.Any((uint r) => r is 1u or 2u))
+		{
+			return false;
+		}
+		if (requireConnectedParticipants)
+		{
+			long[] connected = participants.Where((long id) => members.TryGetValue(id, out Member? m) && !m.Expired && !m.DisconnectedAt.HasValue).ToArray();
+			if (connected.Length == 0)
+			{
+				return false;
+			}
+			foreach (long id in connected)
+			{
+				if (roles[members[id].Seat] is not (1u or 2u))
+				{
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+
 	public bool OpenApocalypseSelection(long actor, bool reselect, DateTimeOffset now)
 	{
-		if ((object)apocalypse == null || members.Count != 1 || !IsLeader(actor) || Phase != 0 || Attempt != 0L)
+		if (LocalMatch) return false;
+		if ((object)apocalypse == null || !IsLeader(actor) || Phase != 0 || Attempt != 0L)
 		{
 			return false;
 		}
@@ -387,13 +535,15 @@ public sealed class LegionRun
 
 	public bool SelectApocalypse(long actor, byte choice, DateTimeOffset now)
 	{
-		if ((object)apocalypse != null && members.Count == 1 && IsLeader(actor) && Phase == 0 && Attempt == 0L && State == RunState.Selecting)
+		if (LocalMatch) return false;
+		if ((object)apocalypse != null && IsLeader(actor) && Phase == 0 && Attempt == 0L && State == RunState.Selecting)
 		{
 			DateTimeOffset? selectionDeadline = SelectionDeadline;
 			if (!(now >= selectionDeadline) && choice <= 2)
 			{
 				PvfLateLegionCatalog.Operation operation = rules.LateRules.ApocalypseSelectedOperation(choice);
-				if (!rules.Admissions.Any((PvfLegionCatalog.Admission a) => a.Difficulty == operation.Difficulty && a.Members == "solo"))
+				string memberBucket = (ActiveMembers.Count == 1) ? "solo" : "party";
+				if (!rules.Admissions.Any((PvfLegionCatalog.Admission a) => a.Difficulty == operation.Difficulty && a.Members == memberBucket))
 				{
 					return false;
 				}
@@ -412,7 +562,7 @@ public sealed class LegionRun
 
 	public bool ApocalypseSelectionTimeout(DateTimeOffset now)
 	{
-		if ((object)apocalypse != null && members.Count == 1 && State == RunState.Selecting)
+		if ((object)apocalypse != null && State == RunState.Selecting)
 		{
 			DateTimeOffset? selectionDeadline = SelectionDeadline;
 			if (!(now < selectionDeadline))
@@ -433,19 +583,31 @@ public sealed class LegionRun
 	public bool SelectApocalypseRole(long actor, uint role)
 	{
 		ApocalypseProgress apocalypseProgress = apocalypse;
-		bool flag = (object)apocalypseProgress == null || apocalypseProgress.Choice > 2 || apocalypseProgress.Role != 0 || members.Count != 1 || !IsLeader(actor) || Phase != 0 || State != RunState.Fighting;
-		if (!flag)
-		{
-			bool flag2 = role - 1 <= 1;
-			flag = !flag2;
-		}
-		if (flag || rules.LateRules.ApocalypseRoleCapacity(1, role) != 1)
+		if ((object)apocalypseProgress == null || apocalypseProgress.Choice is not (<= 2 or 4) || Phase != 0 || State != RunState.Fighting || role is not (1u or 2u))
 		{
 			return false;
 		}
+		if (!members.TryGetValue(actor, out Member? member) || member.Expired || member.DisconnectedAt.HasValue || member.Seat > 3)
+		{
+			return false;
+		}
+		uint[] roles = ApocalypseMemberRoles();
+		if (roles[member.Seat] != 0)
+		{
+			return false;
+		}
+		int capacity = rules.LateRules.ApocalypseRoleCapacity(members.Count, role);
+		if (capacity <= 0 || roles.Count((uint r) => r == role) >= capacity)
+		{
+			return false;
+		}
+		roles[member.Seat] = role;
+		uint leaderRole = (members.TryGetValue(Leader, out Member? leaderMember) && leaderMember.Seat <= 3) ? roles[leaderMember.Seat] : 0u;
+		uint legacyRole = (members.Count == 1) ? role : (leaderRole != 0 ? leaderRole : roles.FirstOrDefault((uint r) => r != 0));
 		apocalypse = apocalypse with
 		{
-			Role = role
+			Role = legacyRole,
+			MemberRoles = roles
 		};
 		return true;
 	}
@@ -453,7 +615,7 @@ public sealed class LegionRun
 	public bool DefeatApocalypsePrologue(long actor, long attempt, PvfLegionStageProfile authority, DateTimeOffset now, int deathAnimationMilliseconds)
 	{
 		ApocalypseProgress apocalypseProgress = apocalypse;
-		if ((object)apocalypseProgress == null || apocalypseProgress.Choice > 2 || apocalypseProgress.Role != 1 || Phase != 0 || Stage.Boss != 0 || authority.Profile.Id != Stage.Dungeon || authority.Boss == 0 || authority.Boss != authority.Profile.HuntMonster || authority.BossMap != authority.Profile.ClearMap)
+		if ((object)apocalypseProgress == null || apocalypseProgress.Choice is not (<= 2 or 4) || !HasValidApocalypseRoles(requireConnectedParticipants: true) || Phase != 0 || Stage.Boss != 0 || authority.Profile.Id != Stage.Dungeon || authority.Boss == 0 || authority.Boss != authority.Profile.HuntMonster || authority.BossMap != authority.Profile.ClearMap)
 		{
 			return false;
 		}
@@ -481,7 +643,7 @@ public sealed class LegionRun
 	public bool CompleteApocalypseIntermediate(DateTimeOffset now)
 	{
 		ApocalypseProgress apocalypseProgress = apocalypse;
-		if ((object)apocalypseProgress != null && apocalypseProgress.Choice <= 2 && apocalypseProgress.Role == 1 && !IsTerminalStage && State == RunState.Defeated)
+		if ((object)apocalypseProgress != null && (apocalypseProgress.Choice is <= 2 or 4) && HasValidApocalypseRoles() && !IsTerminalStage && State == RunState.Defeated)
 		{
 			DateTimeOffset? clearReadyAt = ClearReadyAt;
 			if (!(now < clearReadyAt))
@@ -502,7 +664,7 @@ public sealed class LegionRun
 	public bool AdvanceApocalypseIntermediate(long actor)
 	{
 		ApocalypseProgress apocalypseProgress = apocalypse;
-		if ((object)apocalypseProgress == null || apocalypseProgress.Choice > 2 || apocalypseProgress.Role != 1 || !IsLeader(actor) || IsTerminalStage || State != RunState.PhaseComplete || ActiveMembers.Any((Member m) => m.DisconnectedAt.HasValue))
+		if ((object)apocalypseProgress == null || apocalypseProgress.Choice is not (<= 2 or 4) || !HasValidApocalypseRoles() || !IsLeader(actor) || IsTerminalStage || State != RunState.PhaseComplete || ActiveMembers.Any((Member m) => m.DisconnectedAt.HasValue))
 		{
 			return false;
 		}
@@ -521,7 +683,7 @@ public sealed class LegionRun
 			AdvanceResult();
 			return true;
 		}
-		int flow = ((apocalypse.Choice == 0) ? operation.GateScheduleRows.Single()[1] : apocalypse.SelectedFlow);
+		int flow = ((apocalypse.Choice is 0 or 4) ? operation.GateScheduleRows.Single()[1] : apocalypse.SelectedFlow);
 		int[] array = PvfApocalypseGates.Path(operation, flow);
 		int value = ((Phase == 1) ? array[0] : array[Array.IndexOf(array, Phase) + 1]);
 		AdvanceResult(value);
@@ -531,7 +693,7 @@ public sealed class LegionRun
 	public bool RecordApocalypseTerminal(DateTimeOffset now)
 	{
 		ApocalypseProgress apocalypseProgress = apocalypse;
-		if ((object)apocalypseProgress != null && apocalypseProgress.Choice <= 2 && apocalypseProgress.Role == 1 && IsTerminalStage && State == RunState.Defeated)
+		if ((object)apocalypseProgress != null && (apocalypseProgress.Choice is <= 2 or 4) && HasValidApocalypseRoles() && IsTerminalStage && State == RunState.Defeated)
 		{
 			DateTimeOffset? clearReadyAt = ClearReadyAt;
 			if (!(now < clearReadyAt))
@@ -615,7 +777,7 @@ public sealed class LegionRun
 		return false;
 	}
 
-	public bool ApocalypseGateCamp(long actor, bool camp)
+	public bool ApocalypseGateCamp(long actor, bool camp, DateTimeOffset? now = null)
 	{
 		if (!ApocalypseAwaitingGate || !IsLeader(actor) || apocalypse.GateCamp == camp)
 		{
@@ -623,15 +785,17 @@ public sealed class LegionRun
 		}
 		apocalypse = apocalypse with
 		{
-			GateCamp = camp
+			GateCamp = camp,
+            ReentryPending = true
 		};
+        if (!camp) RecordApocalypseBossEntry(now ?? DateTimeOffset.UtcNow);
 		return true;
 	}
 
 	private int[] ApocalypseVisitedRoute()
 	{
 		byte choice = apocalypse.Choice;
-		if ((choice == 0 || choice == byte.MaxValue) ? true : false)
+		if (choice is 0 or 4 or byte.MaxValue)
 		{
 			return new int[4] { 0, 1, 2, 3 };
 		}
@@ -681,20 +845,21 @@ public sealed class LegionRun
 			}
 			return;
 		}
-		bool flag = rules.LateRules == null || (object)apocalypse == null || apocalypse.RulesHash != rules.LateRules.Fingerprint || members.Count != 1;
+		if (apocalypse != null && (apocalypse.FirstBossEnteredAt < apocalypse.PreviousFirstBossEnteredAt ||
+            (Phase == 0 && apocalypse.FirstBossEnteredAt != 0)))
+            throw new InvalidDataException("Invalid Apocalypse first-boss clock checkpoint");
+		bool flag = rules.LateRules == null || (object)apocalypse == null || apocalypse.RulesHash != rules.LateRules.Fingerprint;
 		byte choice;
 		if (!flag)
 		{
 			choice = apocalypse.Choice;
-			bool flag2 = (((uint)choice <= 2u || choice == byte.MaxValue) ? true : false);
+			bool flag2 = ((choice <= 2 || choice == byte.MaxValue || (choice == 4 && LocalMatch && members.Count is >= 1 and <= 4)) ? true : false);
 			flag = !flag2;
 		}
 		bool flag3 = flag;
 		if (!flag3)
 		{
-			uint role = apocalypse.Role;
-			bool flag2 = role <= 1;
-			flag3 = !flag2;
+			flag3 = !ApocalypseRoleSlotsValid();
 		}
 		bool flag4 = flag3 || apocalypse.ShortcutOpen.Length != 4 || apocalypse.PhaseMarks.Length != 6 || ((Phase > 0 || State == RunState.PhaseComplete) && apocalypse.PhaseMarks[0] == 0) || apocalypse.PhaseMarks.Where((uint mark, int index) =>
 		{
@@ -730,7 +895,7 @@ public sealed class LegionRun
 			bool flag2 = (((uint)(state - 6) <= 2u || state == RunState.PhaseComplete) ? true : false);
 			flag6 = flag2 && apocalypse.PhaseMarks[Phase] == 0;
 		}
-		bool flag7 = flag6 || (apocalypse.Choice == 0 && Phase > 3) || Difficulty != ((apocalypse.Choice == byte.MaxValue) ? "normal" : rules.LateRules.ApocalypseSelectedOperation(apocalypse.Choice).Difficulty);
+		bool flag7 = flag6 || ((apocalypse.Choice is 0 or 4) && Phase > 3) || Difficulty != ((apocalypse.Choice == byte.MaxValue) ? "normal" : rules.LateRules.ApocalypseSelectedOperation(apocalypse.Choice).Difficulty);
 		if (!flag7)
 		{
 			bool flag2 = apocalypse.Choice == byte.MaxValue;
@@ -750,7 +915,8 @@ public sealed class LegionRun
 		bool flag9 = flag7;
 		if (!flag9)
 		{
-			bool flag2 = apocalypse.Role != 0;
+			bool anyRoleAssigned = ApocalypseMemberRoles().Any((uint r) => r != 0);
+			bool flag2 = anyRoleAssigned;
 			if (flag2)
 			{
 				bool flag5 = Attempt == 0L || apocalypse.Choice == byte.MaxValue;
@@ -764,9 +930,10 @@ public sealed class LegionRun
 			}
 			flag9 = flag2;
 		}
-		if (flag9 || (Phase > 0 && apocalypse.Role == 0))
+		bool requiresAssignedRoles = Phase > 0 || State is RunState.PhaseComplete or RunState.RewardPending or RunState.Result or RunState.Complete;
+		if (flag9 || (requiresAssignedRoles && !HasValidApocalypseRoles()))
 		{
-			throw new InvalidDataException("Incompatible solo Apocalypse choice or role checkpoint");
+			throw new InvalidDataException("Incompatible Apocalypse choice or role checkpoint");
 		}
 		choice = apocalypse.Choice;
 		flag9 = (uint)(choice - 1) <= 1u;
@@ -816,14 +983,15 @@ public sealed class LegionRun
 		return true;
 	}
 
-	public bool BattleExpired(DateTimeOffset now, int timeoutSeconds, int reviveLimit)
+	public bool BattleExpired(DateTimeOffset now, int timeoutSeconds, int reviveLimit) => BattleExpired(now, timeoutSeconds, reviveLimit, true);
+
+	public bool BattleExpired(DateTimeOffset now, int timeoutSeconds, int reviveLimit, bool allowPhaseRecovery)
 	{
 		if (State == RunState.Fighting && timeoutSeconds > 0 && reviveLimit >= 0)
 		{
 			if (!(now >= EnteredAt.Value.AddSeconds(timeoutSeconds)))
 			{
-				VenusProgress venusProgress = venus;
-				if (((object)venusProgress == null || venusProgress.Choice != 2 || Phase != 3) && (!HasSinglePhaseRecovery || !participants.Any((long id) => !members[id].Expired && !phaseRecoveryUses.ContainsKey(id))) && participants.Any((long id) => !members[id].Expired) && participants.Where((long id) => !members[id].Expired).All((long id) => MemberLife(id)?.Dead ?? false))
+				if ((!allowPhaseRecovery || !HasSinglePhaseRecovery || !participants.Any((long id) => !members[id].Expired && !phaseRecoveryUses.ContainsKey(id))) && participants.Any((long id) => !members[id].Expired) && participants.Where((long id) => !members[id].Expired).All((long id) => MemberLife(id)?.Dead ?? false))
 				{
 					return RevivesUsed >= reviveLimit;
 				}
@@ -834,9 +1002,11 @@ public sealed class LegionRun
 		return false;
 	}
 
-	public bool FailBattle(long attempt, DateTimeOffset now, int timeoutSeconds, int reviveLimit)
+	public bool FailBattle(long attempt, DateTimeOffset now, int timeoutSeconds, int reviveLimit) => FailBattle(attempt, now, timeoutSeconds, reviveLimit, true);
+
+	public bool FailBattle(long attempt, DateTimeOffset now, int timeoutSeconds, int reviveLimit, bool allowPhaseRecovery)
 	{
-		if (attempt != Attempt || !BattleExpired(now, timeoutSeconds, reviveLimit))
+		if (attempt != Attempt || !BattleExpired(now, timeoutSeconds, reviveLimit, allowPhaseRecovery))
 		{
 			return false;
 		}
@@ -916,6 +1086,7 @@ public sealed class LegionRun
 		phaseRecoveryUses.Clear();
 		RevivesUsed = 0;
 		FreeRevivesUsed = 0;
+		ResetBattleR208(); // R208 durable remapped scene lifetime
 	}
 
 	public Checkpoint Capture()
@@ -929,6 +1100,7 @@ public sealed class LegionRun
 			RevivesUsed = RevivesUsed,
 			Venus = venus?.Copy(),
 			Apocalypse = apocalypse?.Copy(),
+			BattleR208 = CopyBattleR208(battleR208),
 			FreeRevivesUsed = FreeRevivesUsed,
 			PhaseRecoveryUses = new Dictionary<long, PhaseRecoveryUse>(phaseRecoveryUses)
 		};
@@ -979,14 +1151,20 @@ public sealed class LegionRun
 		{
 			members.Add(member.Character, member);
 		}
+		if (apocalypse != null && members.Count == 1 && apocalypse.Role != 0 && apocalypse.MemberRoles.All((uint r) => r == 0))
+		{
+			uint[] migrated = new uint[4];
+			migrated[members.Values.Single().Seat] = apocalypse.Role;
+			apocalypse = apocalypse with { MemberRoles = migrated };
+		}
 		clears.AddRange(c.Clears);
 		participants.UnionWith(c.Participants);
 		acknowledgements.UnionWith(c.Acknowledgements);
+		RestoreBattleR208(c.BattleR208);
 	}
 
 	public static LegionRun Restore(PvfLegionCatalog.Definition rules, Checkpoint c, DateTimeOffset now, bool disconnect = true)
 	{
-		int valueOrDefault = default;
 		if (c.Members.All((Member m) => m.Seat == byte.MaxValue))
 		{
 			c = c with
@@ -1000,8 +1178,9 @@ public sealed class LegionRun
 		ApocalypseProgress apocalypseProgress = c.Apocalypse;
 		if ((object)apocalypseProgress != null)
 		{
+			uint[] memberRoles = apocalypseProgress.MemberRoles;
 			bool[] shortcutOpen = apocalypseProgress.ShortcutOpen;
-			if (shortcutOpen != null && shortcutOpen.Length == 4)
+			if (memberRoles != null && memberRoles.Length == 4 && shortcutOpen != null && shortcutOpen.Length == 4)
 			{
 				uint[] phaseMarks = apocalypseProgress.PhaseMarks;
 				if (phaseMarks != null && phaseMarks.Length == 6)
@@ -1086,6 +1265,7 @@ public sealed class LegionRun
 			if (array == null)
 			{
 				int? num3 = run.venus?.TerminalPhase;
+				int valueOrDefault = default;
 				int num4;
 				if (num3.HasValue)
 				{
@@ -1182,10 +1362,6 @@ public sealed class LegionRun
 		}
 		if (rules.Name == "Apocalypse")
 		{
-			if (roster.Count != 1)
-			{
-				throw new InvalidDataException("Apocalypse preparation currently requires one owned member");
-			}
 			apocalypse = new ApocalypseProgress((rules.LateRules ?? throw new InvalidDataException("Apocalypse requires its own authored rules")).Fingerprint);
 		}
 		order = stageOrder.ToArray();
@@ -1377,6 +1553,7 @@ public sealed class LegionRun
 				checked
 				{
 					Attempt++;
+                    BeginApocalypseEntry(now);
 					apocalypseProgress = apocalypse;
 				}
 				if ((object)apocalypseProgress != null)
@@ -1421,6 +1598,7 @@ public sealed class LegionRun
 
 	private void ReturnFromBattle()
 	{
+        if (apocalypse != null) apocalypse = apocalypse with { ReentryPending = true };
 		State = RunState.Ready;
 		EnteredAt = null;
 		ClearReadyAt = null;
@@ -1896,6 +2074,7 @@ public sealed class LegionRun
 
 	public bool OpenVenusSelection(long actor, bool reselect, DateTimeOffset now)
 	{
+		if (LocalMatch) return false;
 		if ((object)venus == null || !IsLeader(actor) || Phase != 0 || venus.TerminalPhase.HasValue)
 		{
 			return false;
@@ -1940,6 +2119,7 @@ public sealed class LegionRun
 
 	public bool SelectVenus(long actor, byte choice, byte submode, DateTimeOffset now)
 	{
+		if (LocalMatch) return false;
 		if ((object)venus != null && IsLeader(actor) && Phase == 0 && State == RunState.Selecting)
 		{
 			DateTimeOffset? selectionDeadline = SelectionDeadline;
@@ -1987,7 +2167,7 @@ public sealed class LegionRun
 
 	public bool CompleteVenusIntermediate(DateTimeOffset now)
 	{
-		if ((object)venus != null && venus.Choice <= 2 && State == RunState.Defeated)
+		if ((object)venus != null && (venus.Choice is <= 2 or 4) && State == RunState.Defeated)
 		{
 			DateTimeOffset? clearReadyAt = ClearReadyAt;
 			if (!(now < clearReadyAt) && !IsTerminalStage)
@@ -2021,17 +2201,29 @@ public sealed class LegionRun
 	public bool EndVenusFourth(long actor, DateTimeOffset now)
 	{
 		VenusProgress venusProgress = venus;
-		if ((object)venusProgress != null && venusProgress.Choice == 2 && !venusProgress.TerminalPhase.HasValue && venusProgress.PreviousPhase == 2 && IsLeader(actor) && Phase == 3 && State == RunState.Fighting && clears.Count == 3 && venusProgress.PreviousEnteredAt.HasValue && venusProgress.PreviousClearReadyAt.HasValue && venusProgress.PreviousAttempt > 0 && venusProgress.PreviousAttempt < Attempt)
+		if ((object)venusProgress != null && venusProgress.Choice == 2 && !venusProgress.TerminalPhase.HasValue && venusProgress.PreviousPhase == 2 && IsLeader(actor) && Phase == 3 && (State == RunState.Fighting || State == RunState.Ready) && clears.Count == 3 && venusProgress.PreviousEnteredAt.HasValue && venusProgress.PreviousClearReadyAt.HasValue && venusProgress.PreviousAttempt > 0 && venusProgress.PreviousAttempt <= Attempt)
 		{
-			DateTimeOffset? enteredAt = EnteredAt;
-			if (!(now < enteredAt))
+			DateTimeOffset effectiveEnteredAt = EnteredAt ?? venusProgress.PreviousEnteredAt.Value;
+			if (!(now < effectiveEnteredAt))
 			{
+				if (State == RunState.Ready)
+				{
+					long[] active = ActiveMembers.Select((Member m) => m.Character).ToArray();
+					if (active.Length == 0)
+					{
+						return false;
+					}
+					EnteredAt = effectiveEnteredAt;
+					participants.Clear();
+					participants.UnionWith(active);
+				}
 				venus = venusProgress with
 				{
 					TerminalPhase = 2,
 					TerminalChoice = (byte)1
 				};
 				Difficulty = "expert";
+				SyncBattleDifficultyR208();
 				ClearMilliseconds = venusProgress.PreviousMilliseconds;
 				ClearReadyAt = now;
 				State = RunState.Defeated;
@@ -2065,7 +2257,7 @@ public sealed class LegionRun
 
 	private void VenusBossDefeated()
 	{
-		if ((object)venus != null && ((venus.Choice <= 1 && Phase == 2) || (venus.Choice == 2 && Phase == 3)))
+		if ((object)venus != null && (((venus.Choice is <= 1 or 4) && Phase == 2) || (venus.Choice == 2 && Phase == 3)))
 		{
 			venus = venus with
 			{
@@ -2082,6 +2274,7 @@ public sealed class LegionRun
 			0 => "normal",
 			1 => "expert",
 			2 => "master",
+			4 => "match",
 			_ => throw new InvalidDataException("Invalid Venus difficulty choice"),
 		};
 	}
@@ -2100,7 +2293,7 @@ public sealed class LegionRun
 		if (!flag)
 		{
 			byte choice = venus.Choice;
-			bool flag2 = (((uint)choice <= 2u || choice == byte.MaxValue) ? true : false);
+			bool flag2 = ((choice <= 2 || choice == byte.MaxValue || (choice == 4 && LocalMatch && members.Count is >= 1 and <= 4)) ? true : false);
 			flag = !flag2;
 		}
 		if (!flag && venus.RelicMask <= 127 && rules.LateRules.VenusHpMultiples.Contains(venus.Submode))

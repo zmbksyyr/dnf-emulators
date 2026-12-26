@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
@@ -18,7 +19,7 @@ public sealed class PvfNpcFavorCatalog
 
 	public const string Path = "etc/npcfavorsystem.etc";
 
-	private readonly PvfDocuments documents;
+	private readonly Func<uint, JsonElement?> npcSections;
 
 	private readonly ConcurrentDictionary<uint, Npc> npcs = new ConcurrentDictionary<uint, Npc>();
 
@@ -35,9 +36,16 @@ public sealed class PvfNpcFavorCatalog
 	public byte DailyLimit { get; }
 
 	public PvfNpcFavorCatalog(PvfContentSource source)
+		: this(new PvfDocuments(source)) { }
+
+	private PvfNpcFavorCatalog(PvfDocuments docs)
+		: this(PvfDocuments.Sections(docs.Tokens(Path)), id =>
+			id <= int.MaxValue && docs.Index("npc").TryGetValue((int)id, out string relative)
+				? PvfDocuments.Sections(docs.Tokens(docs.Resolve("npc", relative))) : null) { }
+
+	public PvfNpcFavorCatalog(JsonElement fields, Func<uint, JsonElement?> npcSections)
 	{
-		documents = new PvfDocuments(source);
-		JsonElement fields = PvfDocuments.Sections(documents.Tokens("etc/npcfavorsystem.etc"));
+		this.npcSections = npcSections;
 		uint uInt;
 		JsonElement jsonElement;
 		checked
@@ -101,6 +109,17 @@ public sealed class PvfNpcFavorCatalog
 		return gift;
 	}
 
+	// A shared NPC addresses its leader's favor state. Only a direct PVF link to
+	// a registered leader is accepted, never a fallback to all NPCs.
+	public Npc? GiftRecipient(uint id)
+	{
+		if (Leaders.Contains(id)) return Find(id);
+		if (npcSections(id) is not { } sections || !sections.TryGetProperty("[favor sharing]", out var field) || field.GetArrayLength() != 1 ||
+		    field[0].GetArrayLength() != 1 || field[0][0].ValueKind != JsonValueKind.Number || !field[0][0].TryGetUInt32(out uint leader) || !Leaders.Contains(leader))
+			return null;
+		return Find(leader);
+	}
+
 	public Gift? Quote(uint npc, uint item)
 	{
 		object obj;
@@ -125,14 +144,13 @@ public sealed class PvfNpcFavorCatalog
 
 	public Npc? Find(uint id)
 	{
-		if (!Leaders.Contains(id) || !documents.Index("npc").TryGetValue(checked((int)id), out string relative))
+		if (!Leaders.Contains(id))
 		{
 			return null;
 		}
 		return npcs.GetOrAdd(id, (uint key) =>
 		{
-			string path = documents.Resolve("npc", relative);
-			if (!PvfDocuments.Sections(documents.Tokens(path)).TryGetProperty("[favor level point]", out var value) || value.GetArrayLength() != 1)
+			if (npcSections(key) is not { } sections || !sections.TryGetProperty("[favor level point]", out var value) || value.GetArrayLength() != 1)
 			{
 				throw new InvalidDataException($"Missing relationship thresholds for NPC {key}");
 			}
