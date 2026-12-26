@@ -29,9 +29,7 @@ fn native_asset_app(vendor: Option<game::shops::Vendor>) -> App {
         milestones: None,
         vendor,
         solo_dungeon: None,
-        debug_mixed: false,
-        shared_materials: false,
-        logging: Default::default(),
+        ..Default::default()
     })
     .unwrap();
     std::fs::remove_file(items).unwrap();

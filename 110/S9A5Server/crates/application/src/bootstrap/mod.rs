@@ -486,6 +486,8 @@ impl App {
         let equipment_experience = items.definitions().any(|item| item.kill_experience_bp > 0);
         Ok(Self {
             shared_materials: config.shared_materials,
+            debug_epic_level_top_up: cfg!(any(debug_assertions, test))
+                && config.features.debug_epic_level_top_up,
             resources: Resources {
                 experience,
                 equipment_experience,

@@ -184,6 +184,41 @@ impl Catalog {
         self.successors.get(&id).map_or(&[], Vec::as_slice)
     }
 
+    /// 使用交付后的任务状态。并行主线只需满足最低门槛，不沿后继继续跳级。
+    pub fn next_epic_level(
+        &self, id: u16, job: u8, grow: u8, stage: u8, completed: &[u32], active: &[u32],
+    ) -> Option<u8> {
+        let done = |q: &i32| completed.contains(&(*q as u32));
+        let running = |q: &i32| active.contains(&(*q as u32));
+        self.successors(id).iter().filter_map(|&next| {
+            let script = self.scripts.get(&next)?;
+            if script.grade != "[epic]" || completed.contains(&u32::from(next))
+                || active.contains(&u32::from(next))
+            {
+                return None;
+            }
+            if !script.prerequisites.iter().any(|group| {
+                group.contains(&i32::from(id)) && group.iter().all(done)
+            }) || script.collisions.iter().any(done)
+                || script.collisions.iter().chain(&script.accept_collisions).any(running)
+            {
+                return None;
+            }
+            if let Some(quest) = self.get(next) {
+                return quest.matches_character(job, grow, stage).then_some(quest.level.0);
+            }
+            // 地图或 NPC 尚未装配时，通用主线仍可从 QST 取得等级，不开放接取。
+            let (min, max) = script.level?;
+            if !matches!(script.job.as_str(), "" | "[all]") || !script.characters.is_empty()
+                || script.grow.unwrap_or(-1) != -1 || script.stage.unwrap_or(-1) != -1
+                || min <= 0 || min > max
+            {
+                return None;
+            }
+            u8::try_from(min).ok()
+        }).min()
+    }
+
     pub fn get(&self, id: u16) -> Option<&Quest> {
         self.quests.get(&id)
     }
@@ -1021,6 +1056,28 @@ fn room_dialog(values: &[Token], job_dependent: bool) -> Option<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn next_epic_level_uses_only_matching_direct_branches() {
+        let mut catalog = Catalog::default();
+        catalog.successors.insert(1, vec![2, 3, 4]);
+        for (id, grade, min, group) in [
+            (2, "[side]", 5, vec![1]),
+            (3, "[epic]", 20, vec![1, 8]),
+            (4, "[epic]", 25, vec![1]),
+        ] {
+            catalog.scripts.insert(id, QuestScript {
+                grade: grade.into(),
+                level: Some((min, 110)),
+                prerequisites: vec![group],
+                ..Default::default()
+            });
+        }
+        let next = |done: &[u32], active: &[u32]| catalog.next_epic_level(1, 0, 0, 0, done, active);
+        assert_eq!(next(&[1], &[]), Some(25));
+        assert_eq!(next(&[1, 8], &[]), Some(20));
+        assert_eq!(next(&[1, 8, 3], &[4]), None);
+    }
 
     #[test]
     fn battle_quest_requires_consistent_dungeon_map_and_difficulty() {

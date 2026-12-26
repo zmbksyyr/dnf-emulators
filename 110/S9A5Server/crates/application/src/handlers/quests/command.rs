@@ -20,7 +20,7 @@ impl App {
             let mut role = tx.role()?;
             let mut states = tx.quest_progress(self.quest_progress_ids())?;
             let mut gold = entry.gold;
-            let mut experience = entry.experience;
+            let mut experience = u64::from(entry.experience);
             let awakening = native.and_then(|quest| quest.awakening);
             let mut awakened_reply = None;
             let mut character_rewards = Vec::new();
@@ -56,7 +56,13 @@ impl App {
                             .quests
                             .native_quests
                             .experience(definition, level)
+                            .map(u64::from)
                             .unwrap_or(0);
+                        if self.debug_epic_level_top_up && definition.epic {
+                            let stage = awakening.unwrap_or(role.stage);
+                            let gap = self.epic_level_gap(&role, quest, stage, &states)?;
+                            experience = experience.max(gap);
+                        }
                     }
                 }
             }

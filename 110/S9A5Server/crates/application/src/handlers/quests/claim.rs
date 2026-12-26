@@ -40,12 +40,35 @@ impl App {
         Ok(())
     }
 
+    pub(super) fn epic_level_gap(
+        &self,
+        role: &game::Role,
+        quest: u16,
+        stage: u8,
+        states: &BTreeMap<u32, Progress>,
+    ) -> Result<u64> {
+        let (mut completed, mut active) = self.quest_lists(role, states)?;
+        completed.push(quest.into());
+        active.retain(|&id| id != u32::from(quest));
+        let catalog = &self.resources.catalog;
+        let target = self
+            .resources
+            .quests
+            .native_quests
+            .next_epic_level(quest, role.job, role.grow, stage, &completed, &active)
+            .and_then(|level| catalog.experience.get(usize::from(level.checked_sub(1)?)));
+        match target {
+            Some(&minimum) => Ok(minimum.saturating_sub(role.cumulative_experience(catalog)?)),
+            None => Ok(0),
+        }
+    }
+
     pub(super) fn grant_quest_growth(
         &self,
         session: &Session,
         role: &mut game::Role,
         assets: &Assets,
-        experience: u32,
+        experience: u64,
         native: Option<&Quest>,
         quest: u16,
     ) -> Result<(Vec<Packet>, Option<Packet>)> {
@@ -68,7 +91,7 @@ impl App {
         }
         let mut packets = Vec::new();
         if experience != 0 {
-            role.gain_experience(&self.resources.catalog, u64::from(experience))?;
+            role.gain_experience(&self.resources.catalog, experience)?;
             packets = crate::projection::experience::experience(
                 role,
                 &self.resources.catalog,
