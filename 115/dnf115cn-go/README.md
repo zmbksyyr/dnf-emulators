@@ -100,6 +100,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build.ps1
 
 ## 五、客户端与补丁
 
+**客户端本体（太初之路 56.5.15.0，约 60 GB）**
+
+- 夸克：https://pan.quark.cn/s/dbd99cad45ce?pwd=7ZM8
+- 百度：https://pan.baidu.com/s/16Jd-HI2XqQxdXhTMOh8V7g?pwd=urvv
+
+**客户端逆向资料（IDA 数据库 + 报告与证据，约 10.45 GB）**
+
+- 夸克：https://pan.quark.cn/s/dc4086128b1e?pwd=KrHd
+- 百度：https://pan.baidu.com/s/1qXyH_86WbsF68FmAvwi5Fg?pwd=kypd
+
+（提取码已带在链接的 `?pwd=` 里；夸克 / 百度任选其一即可，网盘资料随时可能失效。补丁 `dstr.dat` 已含在下面的 `client-patch` 里，下完客户端覆盖同名文件即可。）
+
 - 客户端补丁：`client-patch\dstr.dat`，直接覆盖客户端根目录同名文件即可（原版 1,980,924 字节 `3595255b…` → 修复版 1,980,936 字节 `081abc2b…`，唯一改动为字符串 35068「保护券已被消耗」）。详见 `client-patch\说明.txt`。
 
 ## 六、测试与已知问题
@@ -107,7 +119,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build.ps1
 - 定向单测（如 `go test ./internal/catalog ./internal/characters ./cmd/channelprobe`）在提供 `DNF_AMPLIFY_PVF`（PVF 路径）等条件下可通过；`internal/catalog/ordinary_sources_test.go` 已改为读环境变量 `DNF_AMPLIFY_PVF`，未设置时自动跳过。
 - **全量 `go test ./...` 会有若干包失败**：一类是仓库缺少相对路径夹具（`data/catalog/*.json`、`data/client-560/...` 等），一类是 Windows 下临时目录清理报 `unlinkat … The directory is not empty.`（测试全部 PASS 后工具清理阶段才报）。这些是已知环境类失败，不代表新改动坏了。
 - `go vet ./...` 有一条既有告警：`internal/catalog/amplify.go:269:9: return copies lock value … contains sync.Mutex`（`go vet -copylocks=false ./...` 通过）。
-- 未做：任务链路/进图结算、op2135 纠偏、大量清单模块（见上）、团本。
+- 未做：任务链路/进图结算、op2135 实机复测（hotfix-i 纠偏已交付、未实测）、大量清单模块（见上）、团本。
 - 未尽事项：登录器 `launcher/README.md` 里仍保留部分开发期历史描述与旧配置片段（路径已脱敏）；文档中提到的本地目录（`.handoff`、`HANDOFF`、`tools`、`fixtures` 等）属于维护者的工作目录，未随仓库提供。
 
 ## 七、许可与参与
