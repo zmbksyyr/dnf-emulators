@@ -595,7 +595,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     uint count=offer.Equipment?buy.Count<=1?1u:throw new InvalidDataException("Equipment purchase requires one instance"):buy.Count;
                     if(count is <1 or >ushort.MaxValue)throw new InvalidDataException("NPC purchase amount outside native range");
                     long debit=checked((long)offer.UnitPrice*count);if(debit>before.Gold)throw new InvalidDataException("Insufficient gold");
-                    if(dungeonRoom is not null && (character.Level<Template(offer.TemplateId).MinimumLevel
+                    if(dungeonRoom is not null && (!offer.Equipment && character.Level<Template(offer.TemplateId).MinimumLevel
                         || !LocalItemRules.PermitsJob(Template(offer.TemplateId),character.Job)))
                         throw new InvalidDataException("Dungeon product does not permit selected character");
                     LocalAssetGrant npcGrant;
