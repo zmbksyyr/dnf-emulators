@@ -66,7 +66,8 @@ internal abstract partial class Stage : Form
         KeyPreview = true;
         BackColor = Color.FromArgb(0x11, 0x11, 0x11);
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
-        using (var g = CreateGraphics()) _k = g.DpiX / 96f;
+        // 用屏幕的 DC 量缩放：CreateGraphics 会提前建出窗口，系统按默认的小尺寸居中，放大后就歪到右下角。
+        using (var g = Graphics.FromHwnd(IntPtr.Zero)) _k = g.DpiX / 96f;
         var area = Screen.PrimaryScreen!.WorkingArea;
         _k = Math.Min(_k, Math.Min(area.Width * 0.96f / W, area.Height * 0.96f / H));
         ClientSize = new Size((int)Math.Round(W * _k), (int)Math.Round(H * _k));

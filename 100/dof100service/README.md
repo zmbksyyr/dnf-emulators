@@ -29,7 +29,7 @@
 - Windows x64。
 - .NET 10 SDK、Windows PowerShell 5.1；首次编译需要访问 NuGet。Git 可选：有 Git 仓库时构建身份记录提交/树哈希；没有 Git（或下载源码 ZIP）时按源码文件内容摘要生成构建身份，不影响编译和启动。
 - 匹配的完整客户端：当前固定为 WeGame DNF100 37.9.13。启动器校验 `DNF.exe`、`DNFBase.dll`、`TenProxy.dll`，固定哈希见[内置启动器说明](Console/src/Shared/Launcher/README.md)。
-- `Script.pvf`：Git 不提供。放在 `Server/Data/Pvf/Script.pvf` 时 BUILD.bat 会带进成品；没有也行，成品控制台第一次启动服务端时会从客户端文件夹复制。本地 PVF 可以自行修改，但禁止重新加入 Git。
+- `Script.pvf`：Git 不提供。放在 `Server/Data/Pvf/Script.pvf` 时 BUILD.bat 会带进成品；没有也行，成品控制台第一次启动服务端时会从客户端文件夹复制，没设置客户端时提示选这一个文件。本地 PVF 可以自行修改，但禁止重新加入 Git。
 
 ### 服务端配置
 
@@ -81,7 +81,7 @@
 
 1. 双击仓库根目录 [BUILD.bat](BUILD.bat)，得到 `dist\` 成品目录（可以整个复制到别处用）。
 2. 双击 `dist\DNF控制台.exe`（需要管理员权限，会弹 UAC）。
-3. 首次选择客户端目录，注册账号。升级时原单机角色会自动转到独立注册账号，保留 UID 和角色 ID。
+3. 首次先注册账号。只开服不需要客户端，第一次点“进入游戏”时才会找客户端目录。升级时原单机角色会自动转到独立注册账号，保留 UID 和角色 ID。
 4. 单机页下拉选择账号，点“进入游戏”自动开服登录。也可在“账号角色”页启动、设置默认账号、右键修改账号或密码。
 5. “停止服务器”只停服务端（先保存存档）；“停止游戏进程”单独结束 DNF.exe。
 

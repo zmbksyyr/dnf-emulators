@@ -40,10 +40,11 @@ internal sealed partial class ConsoleWindow : Stage
         _core = core;
         _alsoUid = alsoUid;
         _core.Ask = Ask;
+        _core.PickPvf = PickPvf;
         _account = S.DefaultAccount.Length > 0 ? S.DefaultAccount : Safe(_core.Accounts.List).FirstOrDefault()?.Account ?? "";
         _profileSelected = _account.Length > 0;
         _client = GameRun.Client = _core.ClientDir() ?? "";
-        _page = _client.Length > 0 ? Page.Single : Page.First;
+        _page = Page.Single;
         if (updated) _note = "已更新到 " + UpdateFeed.CurrentText;
         _tick.Tick += (_, _) => Tick();
         Shown += (_, _) =>
@@ -51,8 +52,7 @@ internal sealed partial class ConsoleWindow : Stage
             if (!ShowInTaskbar) return; // --shots 不启动服务或修改用户设置
             _core.Emit($"控制台 {UpdateFeed.CurrentText}（{Program.Build}）打开");
             Task.Run(() => { new ConsoleUpdate(_core.P.Root).Settle(); UpdateFeed.CleanupStale(UpdateFeed.ExecutablePath); });
-            if (_page == Page.First) Search();
-            else CheckUpgrade(playDefault);
+            CheckUpgrade(playDefault);
             _ = CheckUpdate();
         };
         Rebuild();
@@ -109,7 +109,7 @@ internal sealed partial class ConsoleWindow : Stage
         Item("again", _update != null ? "有新版本" : "检查更新", () => { if (_update != null) UpdateDialog(); else _ = CheckUpdate(true); }, false, false, _update != null ? "1" : null, _update != null);
 
         void Nav(string icon, string name, Page page, bool big = false) =>
-            Item(icon, name, () => Go(page), _page == page || page == Page.Settings && (_page is Page.More or Page.Background), big);
+            Item(icon, name, () => Go(page), _page == page || page == Page.Settings && (_page is Page.More or Page.Background) || page == Page.Single && _page == Page.First, big);
         void Item(string icon, string name, Action? click, bool on, bool big, string? tail = null, bool badge = false)
         {
             float top = y, h = big ? 52 : 46;
@@ -129,7 +129,6 @@ internal sealed partial class ConsoleWindow : Stage
 
     void Go(Page page)
     {
-        if (_client.Length == 0 && page is (Page.Single or Page.Lan or Page.Public)) page = Page.First;
         SaveLimit();
         _page = page; _note = "";
         if (page == Page.Accounts) LoadAccounts();
@@ -138,18 +137,30 @@ internal sealed partial class ConsoleWindow : Stage
         Rebuild();
     }
 
-    // ───────── 第一次打开 ─────────
+    // ───────── 找客户端 ─────────
+    Action? _resume;
+    /// <summary>开服不需要客户端，账号密码通过后真正要打开游戏时才检查。没有就先去找，选好后接着做 resume。</summary>
+    bool HasClient(Action resume)
+    {
+        _client = GameRun.Client = _core.ClientDir() ?? "";
+        if (_client.Length > 0) return true;
+        _resume = resume; _found = "";
+        Go(Page.First);
+        if (!_searching) Search();
+        return false;
+    }
+
     void FirstPage()
     {
         if (_searching)
         {
-            Card("正在查找游戏", "");
+            Card("正在查找游戏", "进入游戏需要 100 级客户端");
             Para("正在扫描硬盘里的 100 级客户端。", InX, CardY + 146, InW);
             CardSecond("手动选择", PickClient);
         }
         else if (_found.Length > 0)
         {
-            Card("找到游戏", "");
+            Card("找到游戏", "进入游戏需要 100 级客户端");
             Label("游戏位置", InX, CardY + 146, InW, 24, 14, Ink.Mute);
             Para(_found, InX, CardY + 174, InW, 18, 32, Ink.Text);
             CardMain("使用这个位置", () => UseClient(_found));
@@ -157,10 +168,11 @@ internal sealed partial class ConsoleWindow : Stage
         }
         else
         {
-            Card("没找到游戏", "");
+            Card("没找到游戏", "进入游戏需要 100 级客户端");
             Para("请选择 DNF.exe 所在的文件夹。", InX, CardY + 146, InW, 16, 28, Ink.Text);
             if (_note.Length > 0) Para(_note, InX, CardY + 256, InW, color: Ink.Red);
             CardMain("选择游戏文件夹", PickClient);
+            CardSecond("返回", () => Go(Page.Single));
         }
     }
 
@@ -176,8 +188,15 @@ internal sealed partial class ConsoleWindow : Stage
     {
         S.ClientFolder = folder; S.Save();
         _client = GameRun.Client = _core.ClientDir() ?? "";
-        Go(_page == Page.First ? Page.Single : _page);
-        CheckUpgrade(false);
+        if (_page != Page.First) { Rebuild(); return; }
+        Go(Page.Single);
+        _resume!();
+    }
+
+    string? PickPvf()
+    {
+        using var d = new OpenFileDialog { Title = "选择 100 级客户端里的 Script.pvf", Filter = "Script.pvf|Script.pvf" };
+        return d.ShowDialog(this) == DialogResult.OK ? d.FileName : null;
     }
 
     void PickClient()
@@ -306,8 +325,8 @@ internal sealed partial class ConsoleWindow : Stage
         Go(Page.Single);
         // 输入框跨页面复用。即使点的是当前行，也重新填入该账号自己的登录信息。
         UseAccount(account);
-        if (SingleProfile) Start(Page.Single, true, stop => _core.Play(account, null, stop), () => LaunchPicked(account));
-        else Play();
+        if (!SingleProfile) { Play(); return; }
+        if (HasClient(() => LaunchPicked(account))) Start(Page.Single, true, stop => _core.Play(account, null, stop), () => LaunchPicked(account));
     }
 
     void Play()
@@ -322,6 +341,7 @@ internal sealed partial class ConsoleWindow : Stage
         if (!profile) S.Remember(account, password);
         if (S.DefaultAccount.Length == 0) S.SetDefault(account);
         S.Save();
+        if (!HasClient(Play)) return;
         var next = _alsoUid;
         _alsoUid = null;
         Start(Page.Single, true, stop => _core.Play(account, profile ? null : password, stop), Play, () =>
@@ -345,6 +365,7 @@ internal sealed partial class ConsoleWindow : Stage
     {
         string account = S.DefaultAccount, password = S.Password;
         if (!S.AutoLaunchGame || account.Length == 0 || password.Length == 0 || GameRun.Running()) return;
+        if (_client.Length == 0) { _note = "未设置游戏位置，没有自动进入游戏。"; Rebuild(); return; }
         Start(page, true, stop => _core.Play(account, password, stop), () => AutoPlay(page));
     }
 
@@ -791,6 +812,7 @@ internal sealed partial class ConsoleWindow : Stage
 
     async void ToggleWidescreen()
     {
+        if (_client.Length == 0) { Tell("未设置游戏位置", "请先选择游戏文件夹。"); return; }
         bool found = S.Widescreen;
         if (!found && !await Work(() => Task.Run(() => found = Widescreen.Install(_client)))) return;
         if (!found) { Tell("缺少增强模块", $"请把成品服里的 {Widescreen.Folder} 文件夹复制到游戏文件夹，再打开此项。"); return; }

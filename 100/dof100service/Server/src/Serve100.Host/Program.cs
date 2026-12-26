@@ -130,7 +130,8 @@ public static class Program
             {
                 options.ConfigureLocalGameChannels(includeRaids:options.NativeGameCodec,includeTowns:options.NativeGameCodec,includeCatalog:options.NativeGameCodec);
                 string? clientDirectory=string.IsNullOrWhiteSpace(gameplay.ClientDirectory)?null:Path.GetFullPath(gameplay.ClientDirectory,root);
-                var pvfIdentity=await PvfStartupIntegrity.CheckAsync(effective.PvfPath,clientDirectory,builder.Configuration["Resources:PvfSha256"]);
+                // 联机开服不看本机客户端。
+                var pvfIdentity=await PvfStartupIntegrity.CheckAsync(effective.PvfPath,options.RemoteAccess?null:clientDirectory,builder.Configuration["Resources:PvfSha256"]);
                 pvfSha256=pvfIdentity.Server.Sha256;
                 Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new {Kind="PvfStartupIdentity",Identity=pvfIdentity}));
             }
