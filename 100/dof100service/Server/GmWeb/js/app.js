@@ -1,7 +1,6 @@
 const jobNames=["鬼剑士（男）","格斗家（女）","神枪手（男）","魔法师（女）","圣职者（男）","神枪手（女）","暗夜使者","格斗家（男）","魔法师（男）","黑暗武士","缔造者","鬼剑士（女）","守护者","魔枪士","圣职者（女）","枪剑士"];function characterJob(e){return e.professionName||(jobNames[e.classId]??`职业 ${e.classId}`)}const $=e=>document.querySelector(e);let rows=[],selected=null,running=!1,onlineMailReady=!1,onlineAdminReady=!1,busy=!1,accountInfo=new Map;async function api(e,t,o){const n=t!=null,s=new AbortController,a=n?window.GmOperationActivity?.begin(e,t):null,i=setTimeout(()=>s.abort(),o??(n?45e3:12e4));a&&lock();try{const r={signal:s.signal};n&&Object.assign(r,{method:"POST",headers:{"Content-Type":"application/json","X-GM-Request":"1",...window.GmCopy?.headers},body:JSON.stringify(t)});const u=await fetch("/api/"+e,r),d=await u.json().catch(()=>null);
 if(!u.ok||d?.notImplemented===true||d?.success===false||d?.ok===false||d?.error){
     const rejected=Error(d?.error||d?.message||(u.status===501||d?.notImplemented?"服务端尚未提供此功能。":"请求未完成，请稍后重试。"));
-    if(rejected.message.includes("独立存档副本") && u.status===501) rejected.message="此项本服待接入。请在存档管理中查看副本操作。";
     rejected.confirmed=true;
     rejected.httpStatus=u.status;
     rejected.notImplemented=d?.notImplemented===true||u.status===501;

@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using Serve100.Game;
 using Serve100.Protocol;
 
 namespace Serve100.Tests;
@@ -73,6 +74,9 @@ internal static class AdventurePacketTests
 
     private static Task Progress()
     {
+        Check.Equal(0u,LocalAdventureGrowthCapsule.Preview(LocalAdventureGrowthCapsule.Unit-1));
+        Check.Equal(2_000_000u,LocalAdventureGrowthCapsule.Preview(2*LocalAdventureGrowthCapsule.Unit));
+        Check.Equal(10_000_000u,LocalAdventureGrowthCapsule.Preview(ulong.MaxValue));
         Check.Equal((ushort)1337,LocalAdventurePackets.ProgressOpcode);
         // Synthetic high words keep both 64-bit counters distinct from adjacent reserved fields.
         Check.Bytes(Convert.FromHexString("341228000000280000000000000005040302010000000000000000000000"

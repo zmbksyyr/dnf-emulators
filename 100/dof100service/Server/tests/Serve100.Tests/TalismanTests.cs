@@ -167,8 +167,8 @@ internal static class TalismanTests
             Check.True(state.Current(Owner())&&state.Rows.Length==saved.Rows.Length&&state.Rows.All(x=>saved.Rows.Any(x.Same)),$"C{op} left stale talisman rows");
             return saved.Rows;
         }
-        byte[] Move(byte from,ushort slot,uint template,byte to,ushort target)
-            =>new PacketWriter().U8(from).U16(slot).U32(template).U32(1).U8(to).U16(target).U32(0).U32(0).U32(uint.MaxValue).U8(0).U8(0).Bytes();
+        byte[] Move(byte from,ushort slot,uint template,byte to,ushort target,uint targetTemplate=0)
+            =>new PacketWriter().U8(from).U16(slot).U32(template).U32(1).U8(to).U16(target).U32(targetTemplate).U32(0).U32(uint.MaxValue).U8(0).U8(0).Bytes();
         PacketWriter Header()=>new PacketWriter().Raw(new byte[13]);
 
         Check.Equal("LocalEntryTownReady",(await Send(143,[0])).Outcome);
@@ -190,6 +190,20 @@ internal static class TalismanTests
         Check.Equal("LocalTalismanRejected",(await Send(777,new byte[15])).Outcome);
         rows=await Run(1652,new PacketWriter().U16(321).Bytes());
         Check.True(rows.Any(x=>x is {Slot:80,Instance:"46-80"}));
+        await Run(1651,new PacketWriter().U16(320).U16(80).U32(runes[0].Template).Bytes());
+        // 反向卸下：声明为空的格子不能交换另一枚护石，穿戴模板也必须一致。
+        Check.Equal("LocalTalismanRejected",(await Send(19,Move(46,4,0,3,34,stones[0].Template))).Outcome);
+        Check.Equal("LocalTalismanRejected",(await Send(19,Move(46,3,0,3,34,stones[1].Template))).Outcome);
+        rows=await Run(19,Move(46,3,0,3,34,stones[0].Template));
+        Check.True(rows.Length==7&&rows.All(x=>!x.Worn&&!x.Socketed)&&rows.Any(x=>x is {List:46,Slot:3,Instance:"46-0"})
+            &&rows.Any(x=>x is {Slot:80,Instance:"46-80"})&&rows.Any(x=>x is {Slot:4,Instance:"46-4"}));
+        Check.True(frames[0].Body.SequenceEqual(LocalAssetsPackets.MoveAccepted(46,3,1,3,34))
+            &&frames[2].Body.SequenceEqual(LocalTalismanPackets.Worn(34,null)));
+        await Run(19,Move(46,3,stones[0].Template,3,34));
+        rows=await Run(19,Move(46,ushort.MaxValue,0,3,34,stones[0].Template));
+        Check.True(rows.Any(x=>x is {List:46,Slot:0,Instance:"46-0"})
+            &&frames[0].Body.SequenceEqual(LocalAssetsPackets.MoveAccepted(46,0,1,3,34)));
+        await Run(19,Move(46,0,stones[0].Template,3,34));
         await Run(1651,new PacketWriter().U16(320).U16(80).U32(runes[0].Template).Bytes());
         rows=await Run(19,Move(3,34,stones[0].Template,46,ushort.MaxValue));
         Check.True(rows.All(x=>!x.Worn&&!x.Socketed)&&rows.Length==7&&frames[2].Body.AsSpan(5,4).SequenceEqual(new byte[]{255,255,255,255}));

@@ -9,7 +9,13 @@ public sealed record LocalGriefTicket(uint Item,uint Count,byte Mode);
 /// <summary>Permanent admission of one Grief tower run. The client's selected tower
 /// dungeon is retained separately from the floor dungeon actually started.</summary>
 public sealed record LocalGriefEntry(string Policy,ushort Character,Guid Run,uint RequestedDungeon,int Floor,uint Dungeon,long Day,uint Seed,string Hash,uint Ticket);
-public sealed record LocalGriefClear(Guid Run,ushort Character,int Floor,uint Dungeon,string Entry,string Death);
+public sealed record LocalGriefClear(Guid Run,ushort Character,int Floor,uint Dungeon,string Entry,string Death)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Settlement {get;init;}
+}
+public sealed record LocalGriefOption(LocalItemTemplate Template,uint Weight,uint Quantity);
+public sealed record LocalGriefSlot(string Name,ImmutableArray<LocalGriefOption> Options);
 public sealed record LocalGriefPlan(LocalGriefEntry Entry,ImmutableArray<LocalAssetDebit> Debits);
 
 /// <summary>Retail Grief tower admission policy. Floor resources and daily/ticket
@@ -63,19 +69,31 @@ public static class LocalGriefRules
         var clear=JsonSerializer.Deserialize<LocalGriefClear>(receipt.Input)??throw new InvalidDataException("Grief clear proof is absent");
         if(receipt.Key!=ClearKey(clear.Run)||clear.Run==Guid.Empty||clear.Entry!=EntryKey(clear.Run)
             ||clear.Floor is <FirstFloor or >TopFloor||clear.Dungeon!=Dungeon(clear.Floor)||clear.Character!=history.Character
-            ||receipt.Result!="floor-cleared"||!receipt.Grants.IsEmpty||receipt.Input!=JsonSerializer.Serialize(clear))
+            ||receipt.Result!="floor-cleared"||receipt.Input!=JsonSerializer.Serialize(clear))
             throw new InvalidDataException("Grief floor clear identity changed");
         var entry=ReadEntry(history,clear.Run);
         if(entry.Character!=clear.Character||entry.Floor!=clear.Floor||entry.Dungeon!=clear.Dungeon)
             throw new InvalidDataException("Grief floor clear differs from its admission");
         if(!history.Receipts.TryGetValue(clear.Entry,out var admitted)||receipt.Revision<=admitted.Revision)
             throw new InvalidDataException("Grief floor clear precedes its admission");
-        if(!history.Receipts.TryGetValue(clear.Death,out var death)||death.Revision!=receipt.Revision
+        if(!history.Receipts.TryGetValue(clear.Death,out var death)
             ||JsonSerializer.Deserialize<LocalDungeonDeathReceiptInput>(death.Input) is not {} source
             ||JsonSerializer.Deserialize<LocalDungeonDeathReceiptResult>(death.Result) is not {DungeonCleared:true})
             throw new InvalidDataException("Grief floor clear lacks its terminal death");
         if(source.RunId!=clear.Run||source.Character!=clear.Character||source.Dungeon!=clear.Dungeon||source.ResourceHash!=entry.Hash)
             throw new InvalidDataException("Grief floor clear death belongs to another run");
+        // 旧版在击杀时记层数；新版在 C46 将奖励和层数一起提交。
+        if(clear.Settlement is null)
+        {
+            if(death.Revision!=receipt.Revision||!receipt.Grants.IsEmpty)
+                throw new InvalidDataException("Grief legacy clear differs from its terminal death");
+        }
+        else if(!history.Receipts.TryGetValue(clear.Settlement,out var settlement)
+            ||settlement.Revision!=receipt.Revision||death.Revision>=settlement.Revision
+            ||!settlement.Grants.SequenceEqual(receipt.Grants)
+            ||JsonSerializer.Deserialize<LocalDungeonSettlementReceiptInput>(settlement.Input) is not {} proof
+            ||proof.RunId!=clear.Run||proof.Dungeon!=clear.Dungeon||proof.CharacterId!=clear.Character)
+            throw new InvalidDataException("Grief floor lacks its matching settled reward");
         return clear;
     }
     public static int Cleared(LocalAbaddonHistory history)
@@ -141,16 +159,40 @@ public static class LocalGriefRules
         }
         return new(new(Policy,character.Id,run,requested,definition.GriefFloor,definition.Id,day,seed,definition.ResourceHash,ticket),debits);
     }
-    public static LocalAssetsSnapshot AttachClear(LocalAssetsSnapshot assets,LocalDungeonState run,string death)
+    public static LocalDungeonCompletionRewardPlan? Reward(LocalDungeonState run,DateTimeOffset now,Func<int>? draw=null)
     {
+        var definition=run.Definition!;
+        // 同一槽位只有一次万分抽取，按槽内原顺序累加；不同槽可同时命中。重试同局不换奖。
+        var random=new Random(run.RunId.GetHashCode());
+        var won=new Dictionary<LocalItemTemplate,uint>();
+        foreach(var slot in definition.GriefRewards)
+        {
+            int roll=draw?.Invoke()??random.Next(10000);
+            foreach(var option in slot.Options)
+            {
+                roll-=checked((int)option.Weight);
+                if(roll>=0)continue;
+                won[option.Template]=checked(won.GetValueOrDefault(option.Template)+option.Quantity);
+                break;
+            }
+        }
+        if(won.Count==0)return null;
+        var items=won.Select(pair=>
+        {
+            var grant=LocalGiftBoxRules.Grant(pair.Key,pair.Value,now);
+            return new LocalDungeonCompletionItemReward(pair.Key,pair.Value,grant.Attributes,grant.Raw119,[]);
+        }).ToImmutableArray();
+        return new(LocalDungeonCompletionRewardRules.Policy,definition.ResourceHash,definition.Id,definition.MazeIndex,
+            0,checked((uint)items.Sum(i=>(long)i.Count)),items);
+    }
+    public static LocalAssetsSnapshot AttachClear(LocalAssetsSnapshot assets,LocalDungeonState run,string settlement)
+    {
+        string death=run.GriefTerminalDeath??throw new InvalidDataException("Grief floor has no terminal death");
         var entry=RequireEntry(assets,run);
         var definition=run.Definition??throw new InvalidDataException("Grief definition is absent");
         if(!run.DungeonCleared||definition.GriefFloor is <FirstFloor or >TopFloor
             ||run.Room is not {} room||room.X!=definition.BossX||room.Y!=definition.BossY)
             throw new InvalidDataException("Grief floor clear requires the terminal dungeon clear");
-        // The planned snapshot is not materialized yet: its new receipts receive
-        // their revision in the shared asset transaction. Content is checked here;
-        // ReadClear later requires the materialized terminal revision equality.
         if(!assets.Receipts.TryGetValue(death,out var proof)
             ||JsonSerializer.Deserialize<LocalDungeonDeathReceiptInput>(proof.Input) is not {} source
             ||JsonSerializer.Deserialize<LocalDungeonDeathReceiptResult>(proof.Result) is not {DungeonCleared:true}
@@ -159,7 +201,7 @@ public static class LocalGriefRules
             throw new InvalidDataException("Grief floor clear death is not the terminal boss death");
         string key=ClearKey(run.RunId);
         if(assets.Receipts.ContainsKey(key))throw new InvalidDataException("Grief floor clear receipt already exists");
-        var clear=new LocalGriefClear(run.RunId,run.CharacterId,definition.GriefFloor,definition.Id,EntryKey(run.RunId),death);
+        var clear=new LocalGriefClear(run.RunId,run.CharacterId,definition.GriefFloor,definition.Id,EntryKey(run.RunId),death){Settlement=settlement};
         return assets with {Receipts=assets.Receipts.Add(key,new(key,JsonSerializer.Serialize(clear),"floor-cleared"))};
     }
 }

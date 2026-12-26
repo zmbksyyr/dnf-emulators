@@ -161,17 +161,25 @@ public static class LocalTalismanModule
         private static async ValueTask<RouteResult> Move(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var dto=LocalAssetsPackets.ReadMove(packet.Body);
-            var outcome=await Submit(context,new(LocalTalismanAction.Move){SourceList=dto.SourceList,DestinationList=dto.DestinationList,
-                Slots=[dto.SourceSlot,dto.DestinationSlot],Template=dto.SourceInstance},token);
+            // C19 卸下也可把空背包格放在前端。按实际物品方向规划，回包保留客户端的端点顺序。
+            bool reverse=dto is {SourceList:46,SourceInstance:0,Count:<=1,DestinationList:3 or 17,DestinationStack:<=1,
+                ActorIndex:uint.MaxValue,State0:0,State1:0};
+            var command=reverse
+                ?new LocalTalismanCommand(LocalTalismanAction.Move){SourceList=dto.DestinationList,DestinationList=dto.SourceList,
+                    Slots=[dto.DestinationSlot,dto.SourceSlot],Template=dto.DestinationInstance,ReverseUnequip=true}
+                :new LocalTalismanCommand(LocalTalismanAction.Move){SourceList=dto.SourceList,DestinationList=dto.DestinationList,
+                    Slots=[dto.SourceSlot,dto.DestinationSlot],Template=dto.SourceInstance};
+            var outcome=await Submit(context,command,token);
             if(outcome is not {Status:"Applied",State:{} state})
             {
                 await Send(context,packet,1,19,LocalAssetsPackets.MoveRejected(dto.SourceList,dto.DestinationList),token);
                 return await Finish(context,packet,outcome,token);
             }
-            await Send(context,packet,1,19,LocalAssetsPackets.MoveAccepted(dto.SourceList,dto.SourceSlot,dto.Count,dto.DestinationList,outcome.Destination),token);
+            ushort source=reverse?outcome.Destination:dto.SourceSlot,target=reverse?dto.DestinationSlot:outcome.Destination;
+            await Send(context,packet,1,19,LocalAssetsPackets.MoveAccepted(dto.SourceList,source,dto.Count,dto.DestinationList,target),token);
             await Send(context,packet,0,13,Inventory(state),token);
             var changed=new HashSet<ushort>();
-            foreach(var (list,slot) in new[]{(dto.SourceList,dto.SourceSlot),(dto.DestinationList,outcome.Destination)})
+            foreach(var (list,slot) in new[]{(dto.SourceList,source),(dto.DestinationList,target)})
                 if(list!=LocalTalismanPackets.List)changed.Add(slot);
                 else if(slot>=LocalTalismanRow.FirstSocket)changed.Add((ushort)(LocalTalismanRow.FirstWorn+(slot-LocalTalismanRow.FirstSocket)/3));
             foreach(ushort slot in changed.Order())await Send(context,packet,0,14,Worn(state,slot),token);

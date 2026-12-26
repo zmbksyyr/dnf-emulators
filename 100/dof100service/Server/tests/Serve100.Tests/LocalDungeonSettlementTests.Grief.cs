@@ -47,22 +47,33 @@ internal static partial class LocalDungeonSettlementTests
         await Kill(f,actor);
         Check.True(f.Run.DungeonCleared);Check.Equal(experience,f.Account.Selected.Gameplay.Progression.Experience);
         Check.Equal(0,LocalItemRules.All(f.Assets).Length);
+        Check.True(!f.Assets.Receipts.ContainsKey(LocalGriefRules.ClearKey(f.Run.RunId)));
+        Check.Equal(LocalDungeonSettlementStatus.Entered,(await Execute(f,Confirmation(actor,f.Account.Selected.Id))).Result);
+        var result=await Execute(f,Play());
+        Check.Equal(LocalDungeonSettlementStatus.Completed,result.Result);
+        Check.True(result.Receipt is {FreeCardReward:null,PaidCardReward:null,CompletionReward.Total:2});
+        Check.Equal(2U,LocalItemRules.All(f.Assets).Single(i=>i.Template.TemplateId==10160931).Count);
+        var board=result.Settlement!;var due=board.AutoReturnAt!.Value;
+        Check.True(!board.AutoReturnDue(f.Account,f.Run,due.AddMilliseconds(-1)));
+        Check.True(board.AutoReturnDue(f.Account,f.Run,due));
+        Check.True(!board.AutoReturnDue(f.Account,f.Run with {RunId=Guid.NewGuid()},due));
         var history=(await f.Store.ReadAbaddonHistoryAsync(f.Account,default)).Single();
         Check.Equal(1,LocalGriefRules.Cleared(history));Check.Equal(2,LocalGriefRules.NextFloor(history));
         Check.True(history.Receipts.ContainsKey(LocalGriefRules.EntryKey(f.Run.RunId)));
         Check.True(history.Receipts.ContainsKey(LocalGriefRules.ClearKey(f.Run.RunId)));
         var clearReceipt=history.Receipts[LocalGriefRules.ClearKey(f.Run.RunId)];
         Check.Throws<InvalidDataException>(()=>LocalGriefRules.Cleared(history with {Receipts=history.Receipts.SetItem(clearReceipt.Key,clearReceipt with {Result="changed"})}));
-        // A floor clear is durable, but the retail result-board/reward exchange is
-        // not yet confirmed for this client; every settlement callback stays rejected.
         long clearedRevision=f.Account.Selected.Revision;
-        Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Execute(f,Confirmation(actor,f.Account.Selected.Id))).Result);
+        Check.Equal(LocalDungeonSettlementStatus.EntryReplay,(await Execute(f,Confirmation(actor,f.Account.Selected.Id))).Result);
+        Check.Equal(LocalDungeonSettlementStatus.ResultReplay,(await Execute(f,Play())).Result);
+        Check.Equal(2U,LocalItemRules.All(f.Assets).Single(i=>i.Template.TemplateId==10160931).Count);
         Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Execute(f,new LocalDungeonCardScrollCommand())).Result);
         Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Execute(f,new LocalDungeonCardLayoutCommand())).Result);
         Check.Equal(clearedRevision,f.Account.Selected.Revision);
-        Check.True(!f.Assets.Receipts.Keys.Any(key=>key.StartsWith("dungeon-settlement:",StringComparison.Ordinal)));
+        Check.Equal(1,f.Assets.Receipts[LocalDungeonSettlementRules.ResultKey(f.Run)].Grants.Length);
         await GriefReturn(f);
         Check.Equal(LocalDungeonPhase.Selecting,f.Run.Phase);Check.True(f.Run.Definition is null);
+        Check.True(f.Run.Permissions.Contains(5116U)&&!f.Run.Permissions.Contains(5117U));
         Check.Equal(LocalDungeonStatus.EntryStarted,(await GriefExecute(f,enter)).Result);
         Check.Equal((uint)5116,f.Run.Definition!.Id);Check.Equal(2,f.Run.Definition.GriefFloor);
         Check.Equal((uint)5115,f.Run.RequestedDungeon);Check.Equal((uint)0,f.Run.GriefEntry!.Ticket);

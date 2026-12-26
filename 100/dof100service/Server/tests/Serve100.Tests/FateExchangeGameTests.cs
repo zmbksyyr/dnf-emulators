@@ -55,6 +55,7 @@ internal static class FateExchangeGameTests
         string before=JsonSerializer.Serialize(Account(session));
         var query=(LocalFateExchangeQueryOutcome)(await session.SubmitAsync(new LocalFateExchangeQueryCommand(400001285))).Outcome!;
         Check.Equal(LocalFateExchangeQueryStatus.Projected,query.Result);Check.Equal(7,query.Counts.Length);Check.True(query.Counts.All(row=>row.Purchased==0));
+        Check.Equal(1000U,query.Assets!.Items.Single(row=>row.Location==LocalItemRules.CommonInventoryLocation).Count);
         Check.Equal(before,JsonSerializer.Serialize(Account(session)));Check.True(query.StateChanges.IsEmpty);
         long revision=Account(session).Selected!.Revision,shared=Account(session).AssetRevision;
         await Expect(session,Buy(),LocalCommerceStatus.Bought);Check.Equal(revision+1,Account(session).Selected!.Revision);Check.Equal(shared+1,Account(session).AssetRevision);
@@ -63,6 +64,7 @@ internal static class FateExchangeGameTests
         await Expect(session,Buy(),LocalCommerceStatus.Replayed);Check.Equal(before,JsonSerializer.Serialize(Account(session)));
         await Expect(session,Buy(11),LocalCommerceStatus.Rejected);Check.Equal(before,JsonSerializer.Serialize(Account(session)));
         query=(LocalFateExchangeQueryOutcome)(await session.SubmitAsync(new LocalFateExchangeQueryCommand(uint.MaxValue))).Outcome!;
+        Check.True(query.Assets is null);
         Check.Equal(LocalFateExchangeQueryStatus.Rejected,query.Result);Check.Equal(before,JsonSerializer.Serialize(Account(session)));
         clock.Now=clock.Now.AddDays(1);await Expect(session,Buy(12),LocalCommerceStatus.Bought);
         Check.Equal(970U,Assets(session).Items.Single(row=>row.Location==45).Count);Check.Equal(2U,Assets(session).Items.Single(row=>row.Location==0).Count);

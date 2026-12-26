@@ -34,7 +34,7 @@ public sealed class LocalFateExchangeExecutor(ILocalAssetsStore store,ILocalFate
                 return Failure(LocalCommerceStatus.Rejected,"Activity exchange NPC is outside the current confirmed town");
             var before=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(before,account);
             var now=_clock.GetUtcNow();
-            if(query)return new("LocalFateExchange",new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.Projected,account,Counts(before.Exchange,now)));
+            if(query)return new("LocalFateExchange",new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.Projected,account,Counts(before.Exchange,now)){Assets=before});
             var buy=(LocalNpcBuyCommand)command;
             if(!definition.Offers.TryGetValue(buy.Template,out var offer) || buy.Shop!=shop.Shop || buy.Count!=1)
                 return Failure(LocalCommerceStatus.Rejected,"Activity exchange product, merchant or single-purchase quantity is invalid");

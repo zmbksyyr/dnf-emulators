@@ -30,10 +30,10 @@ internal static class MainlineHuntSelectorTests
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
-        yield return ("Mainline hunt selector minus5 retains exact ordinary difficulty and rejects other special selectors", ResourceContract);
+        yield return ("Mainline hunt selector minus5 plus named and boss selectors require exact evidence", ResourceContract);
         yield return ("Mainline hunt selector minus5 advances only matching ordinary monster deaths with frozen objective identity", DeathMatching);
         yield return ("Hunt selector minus1 counts any ordinary monster without holding or releasing a room", AnyMonster);
-        yield return ("Mainline events and quest drops distinguish actual difficulty from wildcard and normal-only rules", DifficultyMatching);
+        yield return ("Mainline events and quest drops distinguish wildcard and minimum difficulty rules", DifficultyMatching);
     }
 
     private sealed class Catalog(LocalQuestDefinition quest) : ILocalQuestCatalog
@@ -59,7 +59,15 @@ internal static class MainlineHuntSelectorTests
         var q=LocalQuestCatalog.Parse(3462,Text);
         Check.Equal(LocalQuestKind.HuntMonster,q.Kind);Check.True(q.Data.SequenceEqual(new[]{159,-1,-5,53}));
         Check.Equal((byte)57,q.MinimumLevel);Check.True(q.Required.Single().SequenceEqual(new ushort[]{3461}));
-        foreach(int selector in new[]{-2,-3,-4,-6,-11,0})
+        foreach(int selector in new[]{-2,-3})
+        {
+            var target=LocalQuestCatalog.Parse(3462,Text.Replace("159 -1 -5 53",$"159 -1 {selector} 53",StringComparison.Ordinal));
+            var c=Active(target);
+            Check.Equal(53U,Remaining(Advance(c,target,Death())));
+            Check.Equal(selector==-3?52U:53U,Remaining(Advance(c,target,Death() with {Boss=true})));
+            Check.Equal(selector==-2?52U:53U,Remaining(Advance(c,target,Death() with {Named=true})));
+        }
+        foreach(int selector in new[]{-4,-6,-11,0})
             Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(3462,Text.Replace("159 -1 -5 53",$"159 -1 {selector} 53",StringComparison.Ordinal)));
         foreach(int difficulty in new[]{-2,5,6})
             Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(3462,Text.Replace("159 -1 -5 53",$"159 {difficulty} -5 53",StringComparison.Ordinal)));
@@ -150,14 +158,15 @@ internal static class MainlineHuntSelectorTests
         foreach(int actual in new[]{0,2,4})
         {
             Check.True(LocalQuestDrops.Matches(wildcard,159,65314,1,actual));
-            Check.Equal(actual==0,LocalQuestDrops.Matches(wildcard with {Difficulty=0},159,65314,1,actual));
-            Check.True(!LocalQuestDrops.Matches(wildcard with {Difficulty=2},159,65314,1,actual),"Unprepared resource difficulty rows stay unsupported");
+            Check.True(LocalQuestDrops.Matches(wildcard with {Difficulty=0},159,65314,1,actual));
+            Check.Equal(actual>=2,LocalQuestDrops.Matches(wildcard with {Difficulty=2},159,65314,1,actual));
         }
         foreach(int invalid in new[]{-1,5,255})Check.True(!LocalQuestDrops.Matches(wildcard,159,65314,1,invalid));
         var seeking=basis with {Kind=LocalQuestKind.Seeking,Required=[],Data=[10164820,1],DropRules=[wildcard with {Difficulty=0}]};
         var collector=Active(seeking,1);var catalog=new Catalog(seeking);
         Check.True(LocalQuestDrops.HasSource(collector,catalog,159,65314,1,0));
-        foreach(int actual in new[]{-1,2,4,5})Check.True(!LocalQuestDrops.HasSource(collector,catalog,159,65314,1,actual));
+        foreach(int actual in new[]{2,4})Check.True(LocalQuestDrops.HasSource(collector,catalog,159,65314,1,actual));
+        foreach(int actual in new[]{-1,5})Check.True(!LocalQuestDrops.HasSource(collector,catalog,159,65314,1,actual));
         return Task.CompletedTask;
     }
 

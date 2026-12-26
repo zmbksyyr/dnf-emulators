@@ -19,14 +19,59 @@ internal static class ExperienceItemResourceTests
         yield return("Direct EXP resource fixed percent inclusive table and complete acquisition identity",Definitions);
         yield return("Direct EXP resource purchase metadata event professions and frozen lifetimes",Qualifications);
         yield return("Direct EXP resource rejects unknown effects malformed blocks and unsupported qualifications",RejectedDefinitions);
+        yield return("Ancient elf clear potions use PVF permission tags instead of tooltips and item ids",ClearGrowthTags);
     }
 
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
+        yield return("Growth pass clear potions actual PVF dungeon debit cold read award and replay",LocalDungeonSettlementTests.GrowthPassDrugs);
+        yield return("Ancient elf clear potions actual PVF dungeon debit shared cooldown cold read and replay",LocalDungeonSettlementTests.AncientElfDrugs);
+        yield return("Ancient elf clear potions PVF rates duration event stacking restrictions and GM registration",ClearGrowth);
         yield return("Quest growth drug actual PVF registers six templates with original lifetime and rates",QuestGrowth);
         yield return("Direct EXP actual PVF all111 registered templates preserve 80fixed 20percent 11table and qualifications",ActualResources);
     }
 
+    private static Task ClearGrowthTags()
+    {
+        var text=Text("[exp bonus rate]\n1.25\n[stat change duration]\n600000 `myself`\n"
+            +"[explain]\n`该秘药只能在地下城中使用`\n[display category]\n`new`\n")
+            .Replace("`[etc]` 0","`[waste]` 0",StringComparison.Ordinal);
+        var unrestricted=Parse(text);
+        Check.True(unrestricted.UsablePlaces.IsEmpty&&unrestricted.CooldownGroup is null&&unrestricted.Value==125);
+        var town=Parse(text+"[action usable place]\n`[village]` `[seria room]`\n[/action usable place]\n"
+            +"[cooltime group]\n205\n[cool time]\n10000\n[total usable count]\n5\n[impossible jobs]\n`fighter`\n[/impossible jobs]\n");
+        Check.True(town.UsablePlaces.SequenceEqual(["village","seria room"]));
+        Check.True(town is {CooldownGroup:205,CooldownMilliseconds:10000,DailyLimit:5,ImpossibleJobs:2});
+        var dungeon=Parse(text+"[action usable place]\n`[dungeon]`\n[/action usable place]\n"
+            +"[action usable dungeon]\n3 4\n[/action usable dungeon]\n");
+        Check.True(dungeon.UsablePlaces.SequenceEqual(["dungeon"])&&dungeon.UsableDungeons.SequenceEqual([3u,4u]));
+        Check.Throws<InvalidDataException>(()=>Parse(text+"[stackable can not be used]\n"));
+        return Task.CompletedTask;
+    }
+    private static Task ClearGrowth()
+    {
+        using var provider=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),
+            Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
+        var catalog=new LocalPvfItemTemplates(provider);
+        catalog.PrepareGm(7544);
+        var normal=catalog.GetExperienceItem(7544)!;
+        Check.True(normal.UsablePlaces.IsEmpty&&normal.StackWithEvent);
+        Check.True(LocalItemRules.SameBoxSourceTemplate(catalog.GetGm(7544)!,normal.Template));
+        catalog.Prepare([7377,7829,2683256,2683271,10005910,10096013,10096014,490002418,490014006,10313921]);
+        Check.True(catalog.GetExperienceItem(7377) is {DurationMilliseconds:7200000,Value:100});
+        Check.True(catalog.GetExperienceItem(7829) is {StackWithEvent:true,Value:200});
+        Check.True(catalog.GetExperienceItem(2683256) is {DurationMilliseconds:660000,Value:11});
+        Check.True(catalog.GetExperienceItem(2683271) is {DailyLimit:2,StackWithEvent:false,Value:200});
+        Check.True(catalog.GetExperienceItem(10005910) is {DurationMilliseconds:1800000,CooldownMilliseconds:600000,DailyLimit:3});
+        foreach(uint id in new uint[]{10096013,10096014})
+            Check.True(catalog.GetExperienceItem(id) is {Template.StackLimit:1,Template.RelativeLifetimeSeconds:259200});
+        Check.True(catalog.GetExperienceItem(490002418) is {StackWithEvent:false,Value:300});
+        Check.True(catalog.GetExperienceItem(490014006) is {MaximumLevel:94});
+        Check.True(catalog.GetExperienceItem(10313921) is null); // Town-only, five charges.
+        Check.Equal(400u,LocalDungeonClearExperienceRules.WithGrowth(200,0,0,new(7544,2){Bonus=new(normal.Value,normal.StackWithEvent)}));
+        Check.Equal(112u,LocalDungeonClearExperienceRules.WithGrowth(101,0,0,new(2683256,1){Bonus=new(11,false)}));
+        return Task.CompletedTask;
+    }
     private static Task QuestGrowth()
     {
         using var provider=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),

@@ -11,11 +11,8 @@ public sealed record LocalGraveEntry(string Policy, ushort Character, Guid Run, 
 public sealed record LocalGraveClear(Guid Run, ushort Character, int Floor, uint Dungeon, long Period, string Hash, string Entry, string Death);
 public sealed record LocalGravePlan(LocalGraveEntry Entry, ImmutableArray<LocalAssetDebit> Debits);
 
-/// <summary>亡者峡谷冥灵之塔(100002473)规则。层数、怪物与等级来自只读
-/// etc/dungeonetc/towerofgravedungeoninfo.etc；本服把 115 的“一局一百阶段”
-/// 适配为“一局一层”，用永久收据推进下一层。周名册沿用 115 参考的每账号
-/// 每周最多 6 个不同角色，是否与 100cn 线上一致未经抓包确认。</summary>
-public static class LocalGraveRules
+/// <summary>一次进塔连续挑战，每层使用独立战斗收据。每周六角色共用奖励限额。</summary>
+public static partial class LocalGraveRules
 {
     public const int Gate=100;
     public const uint Dungeon=100002473;
@@ -81,24 +78,9 @@ public static class LocalGraveRules
             throw new InvalidDataException("Grave floor clear death belongs to another run");
         return clear;
     }
-    public static int Cleared(LocalAbaddonHistory history)
-    {
-        var floors=new HashSet<int>();
-        foreach(var receipt in history.Receipts.Values.Where(row=>row.Key.StartsWith("grave-clear:",StringComparison.Ordinal)))
-        {
-            var clear=ReadClear(history,receipt);
-            if(!floors.Add(clear.Floor))throw new InvalidDataException("Grave floor was cleared twice");
-        }
-        int count=0;
-        while(count<MaxStage&&floors.Contains(count+1))count++;
-        return count;
-    }
-    public static int NextFloor(LocalAbaddonHistory history)
-    {
-        int floor=checked(Cleared(history)+1);
-        if(floor>MaxStage)throw new InvalidDataException("Grave tower has no floor after its top layer");
-        return floor;
-    }
+    public static int Cleared(LocalAbaddonHistory history,long period)
+        =>history.Receipts.Values.Where(r=>r.Key.StartsWith("grave-clear:",StringComparison.Ordinal))
+            .Select(r=>ReadClear(history,r)).Where(c=>c.Period==period).Select(c=>c.Floor).DefaultIfEmpty().Max();
     /// <summary>Distinct characters that already hold a Grave admission for the
     /// weekly period. The weekly roster is the 115 reference policy; the PVF
     /// itself has no roster field.</summary>
@@ -126,7 +108,7 @@ public static class LocalGraveRules
         long period=LocalOculusEntryRules.Periods(now).Week;
         if(run==Guid.Empty||character.Id!=history.Character||assets.CharacterId!=character.Id||!Allowed(character)
             ||requested!=Dungeon||definition.Id!=Dungeon||definition.GraveFloor is <1 or >MaxStage
-            ||definition.GraveFloor!=NextFloor(history)||definition.Difficulty!=Difficulty
+            ||definition.Difficulty!=Difficulty
             ||definition.Start.X!=definition.BossX||definition.Start.Y!=definition.BossY
             ||!CanEnter(all,character.Id,period))
             throw new InvalidDataException("Grave admission qualification is absent");

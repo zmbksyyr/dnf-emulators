@@ -132,7 +132,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     }
                     return new("LocalCommerce",new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.Rejected,current,[]));
                 }
-                return new("LocalCommerce",new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.Projected,current,LocalNpcPurchaseExecutor.Counts(catalog,current.Selected!,assets,query.Npc,clock?.Invoke()??DateTimeOffset.UtcNow,queryTown?null:queryRun)));
+                var counts=LocalNpcPurchaseExecutor.Counts(catalog,current.Selected!,assets,query.Npc,clock?.Invoke()??DateTimeOffset.UtcNow,queryTown?null:queryRun);
+                return new("LocalCommerce",new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.Projected,current,counts){Assets=assets});
             }
             catch(LocalEntryLeaseException){return new("LocalCommerce",new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.LeaseLost,current,[]));}
             catch(Exception error) when(error is InvalidDataException or LocalEntryPersistenceException)
@@ -160,8 +161,9 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
         {
             ILocalCommerceCatalog repairCatalog=catalog;
             bool tool=commerce is LocalEquipmentRepairCommand {Npc:not ushort.MaxValue};
-            var dungeonRoom=town||oculusScene||deathCoin||tool?null:LocalDungeonCommerceRules.CurrentRoom(account,run,recovery);
-            if(!town && !deathCoin && !tool && ((!oculusScene&&dungeonRoom is null)
+            bool inventoryAction=tool||LocalMagicSealRules.CanUnsealInDungeon(commerce,account,run,recovery);
+            var dungeonRoom=town||oculusScene||deathCoin||inventoryAction?null:LocalDungeonCommerceRules.CurrentRoom(account,run,recovery);
+            if(!town && !deathCoin && !inventoryAction && ((!oculusScene&&dungeonRoom is null)
                 ||commerce is not (LocalNpcBuyCommand or LocalSellCommand)&&!(oculusScene&&commerce is LocalEquipmentRepairCommand)))
                 return Failure(LocalCommerceStatus.Rejected,"Commerce requires a ready town or qualified dungeon merchant",commerce is LocalCashBuyCommand?(ushort)20:(ushort)4);
             if(!tool&&!oculusScene&&commerce is LocalEquipmentRepairCommand && (run is not null && run.Current(account) && run.Phase!=LocalDungeonPhase.Idle
@@ -176,7 +178,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             }
             var before=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(before,account);
             if(commerce.ExpectedRevision is {} revision&&before.Revision!=revision)throw new InvalidDataException("Inventory changed before the shortcut");
-            if(oculusScene&&!deathCoin&&!tool)
+            if(oculusScene&&!deathCoin&&!inventoryAction)
             {
                 dungeonRoom=LocalOculusCommerceRules.RequireRoom(account,before,context.Snapshot.Get<LocalChannelState>(),
                     context.Snapshot.Get<LocalOculusState>(),run,recovery,
@@ -196,6 +198,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 catalog.RequireDungeonShop(account.Selected!,run!.Definition!,dungeonRoom,npc,shop);
             }
             string scene=tool?"repair-tool:"+LocalPotionRules.Scene(account,run)
+                :inventoryAction?"unseal:"+LocalPotionRules.Scene(account,run)
                 :deathCoin?$"death-coin:{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{run!.RunId:N}:{run.DeathCycle}"
                 :dungeonRoom is null?$"town:{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{account.Selected.Town}:{account.Selected.Area}"
                 :$"dungeon:{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{run!.RunId:N}:{run.Definition!.Id}:{run.Definition.MazeIndex}:{dungeonRoom.X}:{dungeonRoom.Y}:{dungeonRoom.MapId}:{run.Definition.ResourceHash}";
@@ -420,8 +423,9 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     {
                         // Native 02C00930 / 02C00AA1 excludes visual kind17 from the shopping basket.
                         if(cashLines.Length!=1)throw new InvalidDataException("Name tags require a single immediate purchase");
-                        var line=ordinaryLines[i];var nameTagOffer=cashOffers[i];
-                        if(line.PurchaseModel!=255 || nameTagOffer.TemplateId!=nameTag.Template.TemplateId || nameTagOffer.Commodity!=nameTag.Commodity
+                        // ordinaryLines 已校验 00/FF/00 或 00/FF/FF。天数由商品号决定，不用装扮型号筛选。
+                        var nameTagOffer=cashOffers[i];
+                        if(nameTagOffer.TemplateId!=nameTag.Template.TemplateId || nameTagOffer.Commodity!=nameTag.Commodity
                             || nameTagOffer.Cera!=nameTag.Cera || nameTagOffer.Count!=1 || nameTagOffer.BonusItems.Length!=0 || nameTagOffer.RevivalCoins
                             || nameTagOffer.PetTemplate is not null || nameTagOffer.AccountRestriction!=0 || nameTagOffer.CharacterRestriction!=0)
                             throw new InvalidDataException("Name tag purchase differs from its native visual row");

@@ -15,7 +15,7 @@ public static class NativeFinishedModule
 {
     private sealed class Flags
     {
-        public bool Bootstrap,RosterSent,MiningSent,TitlesSent;
+        public bool Bootstrap,RosterSent,MiningSent,TitlesSent,FissureSent;
         public int Selections;
         public readonly List<byte[]> Deferred=new();
         public readonly List<Func<CancellationToken,Task>> Actions=new();
@@ -265,7 +265,7 @@ public static class NativeFinishedModule
             if(selected)
             {
                 var flags=Sessions.GetOrCreateValue(context.Session);
-                lock(flags){flags.Bootstrap=false;flags.MiningSent=false;flags.TitlesSent=false;flags.Selections++;}
+                lock(flags){flags.Bootstrap=false;flags.MiningSent=false;flags.TitlesSent=false;flags.FissureSent=false;flags.Selections++;}
             }
             if(result.Outcome=="LocalEntryTownLoading"&&OpeningTown(packet,context))
             {
@@ -275,23 +275,26 @@ public static class NativeFinishedModule
             }
             await FlushDeferred(context,token);
             // A same-connection reselect can go from C120 TownReady straight to
-            // C35/C1873, skipping the C143 that normally carries N1981 and the title book.
-            if((mining!=null||titles!=null)&&packet.Opcode==120&&result.Outcome=="LocalEntryTownReady"
+            // C35/C1873, skipping the C143 that normally carries N1981, N538 and the title book.
+            if(packet.Opcode==120&&result.Outcome=="LocalEntryTownReady"
                 &&InTown(context.Session)&&context.ChannelId>0
                 &&context.ChannelId is not (LocalChannelCatalog.FreeDuelId or LocalChannelCatalog.RankedDuelId)
                 &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:not null,Phase:LocalEntryPhase.TownReady} owner
                 &&LocalEntryRules.Owns(owner,context.Session.Id))
             {
                 var flags=Sessions.GetOrCreateValue(context.Session);
-                bool sendTitles,sendMining;
+                bool sendTitles,sendMining,sendFissure;
                 lock(flags)
                 {
                     bool reselected=flags.Selections>1&&!flags.Bootstrap;
                     sendTitles=reselected&&titles!=null&&!flags.TitlesSent;
                     sendMining=reselected&&mining!=null&&!flags.MiningSent;
+                    // 首选和切频道新连接也会只走 C120；此时 Selections 还只有 1。
+                    sendFissure=!flags.Bootstrap&&!flags.FissureSent;
                 }
                 if(sendTitles)await SendPushes(TitleSnapshot,"reselect",packet,context,token);
                 if(sendMining)await SendPushes(MiningSnapshot,"reselect",packet,context,token);
+                if(sendFissure)await SendFissure(context,packet.Sequence,token);
             }
             NativeFinishedTemplates.Push[]? pushes=packet.Opcode switch
             {
@@ -306,6 +309,17 @@ public static class NativeFinishedModule
             if(pushes is null)return result;
             await SendPushes(pushes,"after",packet,context,token);
             return result;
+        }
+        // 短进城和新手回城都可能没有完整的 C143。只补当日账号真实状态，不发静态全零模板。
+        private static async ValueTask SendFissure(RouteContext context,ushort sequence,CancellationToken token)
+        {
+            var flags=Sessions.GetOrCreateValue(context.Session);
+            lock(flags)if(flags.FissureSent)return;
+            var body=await LocalFissureWatcherModule.Bootstrap(context.Session,[],token);
+            if(body.Length==0)return;
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,
+                LocalFissureWatcherPackets.StateOpcode,sequence,body),token);
+            lock(flags)flags.FissureSent=true;
         }
         private async ValueTask SendPushes(NativeFinishedTemplates.Push[] pushes,string when,WirePacket packet,
             RouteContext context,CancellationToken token,bool openingTown=false)
@@ -415,6 +429,7 @@ public static class NativeFinishedModule
                 // 推送模板里没有 N2110，跟在另一个活动状态之后补发。
                 if(push.Opcode==538&&await LocalWeeklyMissionModule.PushAsync(context,packet.Sequence,true,token))sent++;
             }
+            if(ReferenceEquals(pushes,AfterOpening))await SendFissure(context,packet.Sequence,token);
             await context.RecordResultAsync("NativeFinishedPushes",$"{when}=1/{packet.Opcode}; count={sent}");
         }
         // 0/413 商城积分：模板是 0，换成账号钱包里的真实积分。

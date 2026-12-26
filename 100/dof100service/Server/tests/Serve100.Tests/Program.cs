@@ -41,6 +41,8 @@ internal static class Program
                 .Concat(suite=="full"?Group(nameof(TutorialTests),TutorialTests.FullCases()):[])
                 .Concat(suite=="full"?Group(nameof(DplQuestTicketTests),DplQuestTicketTests.FullCases()):[])
                 .Concat(suite=="full"?Group(nameof(LocalEntryTests),LocalEntryTests.FullCases()):[])
+                .Concat(Group(nameof(EmpireArenaTests),EmpireArenaTests.Cases()))
+                .Concat(Group(nameof(AeternaTests),AeternaTests.Cases()))
                 .Concat(Group(nameof(LocalChannelTests),LocalChannelTests.Cases()))
                 .Concat(Group(nameof(LocalCrystalContractPacketTests),LocalCrystalContractPacketTests.Cases()))
                 .Concat(Group(nameof(LocalCrystalContractTests),LocalCrystalContractTests.Cases()))

@@ -10,6 +10,63 @@ namespace Serve100.Tests;
 
 internal static partial class LocalGmHostTests
 {
+    private static async Task WebQuestOffline()
+    {
+        var catalog=new LocalGameplayRulesTests.QuestCatalog(LocalQuestCatalog.Parse(100,LocalGameplayRulesTests.MeetNpc),
+            LocalQuestCatalog.Parse(101,LocalGameplayRulesTests.MeetNpc) with {Required=[[100]]});
+        var executor=new DelegatingExecutor();
+        await using var owner=new GameSession(8,executor){Account="local"};
+        var f=executor.Fixture=await LocalGmGameTests.New("web-offline-quest");
+        var original=f.Account.Selected!;
+        executor.Inner=f.Executor(catalog);
+        using var service=new LocalGmOperatorService(Program.Work,new LocalGmPolicy([]),
+            NullLogger<LocalGmOperatorService>.Instance,webExecutor:()=>f.Executor(catalog));
+        Check.True(service.CanEditQuests("local",original.Id));
+        async Task Edit(LocalGmWebQuestAction action,ushort[] ids,int expected=1,Guid? request=null)
+        {
+            var reply=await service.EditOfflineQuestsAsync("local",original.Id,action,ids,request??Guid.NewGuid(),default);
+            Check.Equal(expected,reply.Success);
+            Check.Equal(expected<ids.Length,reply.Error!=null);
+        }
+        // 未被网页注册的真实登录也必须阻止离线写入。
+        await Edit(LocalGmWebQuestAction.Complete,[100],0);
+        await f.Store.ReleaseOwnerAsync(f.Account.OwnerGuid,default);
+        await Edit(LocalGmWebQuestAction.Ready,[101],0);
+        var request=Guid.NewGuid();
+        await Edit(LocalGmWebQuestAction.Accept,[101,999],1,request);
+        await Edit(LocalGmWebQuestAction.Abandon,[101]);
+        await Edit(LocalGmWebQuestAction.Accept,[101,999],1,request);
+        await Edit(LocalGmWebQuestAction.Ready,[101],0);
+        await Edit(LocalGmWebQuestAction.Complete,GmWebService.PrerequisiteClosure(catalog,[101]),2);
+        await Edit(LocalGmWebQuestAction.Uncomplete,GmWebService.DependentClosure(catalog,[100]),2);
+        await Edit(LocalGmWebQuestAction.Accept,[101]);
+        await Edit(LocalGmWebQuestAction.Ready,[101]);
+        using(var login=await f.Store.PrepareLoginAsync(owner.Id,default)){login.Commit();f.Account=login.Proposed;}
+        var saved=f.Account.Characters.Single();
+        Check.True(saved.Gameplay.Quests.Active[101].GmReady);
+        Check.Equal((byte)1,saved.Gameplay.Quests.Cleared[100]);
+        Check.Equal(original.Gameplay.Progression,saved.Gameplay.Progression);
+        using(var list=await f.Store.PrepareSaveAsync(f.Account,f.Account with {Phase=LocalEntryPhase.CharacterList},false,default))
+        {list.Commit();f.Account=list.Proposed;}
+        var template=new LocalEntryTests.SyntheticTemplates().Get(0)!;
+        using(var create=await f.Store.PrepareCreateAsync(f.Account,"GmOther",
+            template with {Stats=original.Stats,Gameplay=original.Gameplay},2,default))
+        {create.Commit();f.Account=create.Proposed;}
+        var other=f.Account.Characters.Single(c=>c.Id!=original.Id);
+        using(var select=await f.Store.PrepareSaveAsync(f.Account,f.Account with {Phase=LocalEntryPhase.TownReady,Selected=other},false,default))
+        {select.Commit();f.Account=select.Proposed;}
+        f.Assets=await f.Store.ReadAssetsAsync(f.Account,default);
+        await owner.SubmitAsync(new BootstrapSeed());
+        service.Register(owner);
+        await Edit(LocalGmWebQuestAction.Complete,[101]);
+        var account=owner.Snapshot.Get<LocalAccountSnapshot>()!;
+        Check.Equal(other.Id,account.Selected!.Id);
+        Check.True(account.Selected.Gameplay.Quests.Cleared.IsEmpty);
+        Check.Equal((byte)1,account.Characters.Single(c=>c.Id==original.Id).Gameplay.Quests.Cleared[101]);
+        var assets=owner.Snapshot.Get<LocalAssetsSnapshot>()!;
+        Check.True(assets.Current(account)&&assets.CharacterId==other.Id&&assets.Receipts.Count==f.Assets.Receipts.Count);
+    }
+
     private static async Task WebQuestBatch()
     {
         var catalog=new LocalGameplayRulesTests.QuestCatalog(LocalQuestCatalog.Parse(100,LocalGameplayRulesTests.MeetNpc),

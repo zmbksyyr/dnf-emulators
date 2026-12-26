@@ -1,6 +1,8 @@
 using System.Collections.Immutable;
 using Serve100.Game;
 using Serve100.Host;
+using Serve100.Protocol;
+using Serve100.Protocol.Native;
 
 namespace Serve100.Tests;
 
@@ -10,6 +12,7 @@ internal static partial class AssetsTests
     public static IEnumerable<(string,Func<Task>)> SealingOnWearCases()
     {
         yield return("Assets sealed ordinary equipment unseals only when worn or removed from wear",SealedOrdinaryWear);
+        yield return("Assets sealed title retains the bag seal until first wear",SealedTitleGrant);
         yield return("Assets timed wear restores missing core deadline and uses the pet projection clock",TimedWearProjection);
         yield return("Assets sealed avatar unseals on first wear and remains valid after reload validation",SealedSpecialWear);
         yield return("Assets sealed pet unseals on first wear and remains valid after reload validation",SealedPetWear);
@@ -41,6 +44,36 @@ internal static partial class AssetsTests
         Check.Equal(1,LocalSpecialAssetsModule.ItemView(timed,now.AddSeconds(3599)).Pet!.RemainingSeconds);
         Check.Equal(0,LocalSpecialAssetsModule.ItemView(timed,now.AddSeconds(3600)).Pet!.RemainingSeconds);
         Check.Equal(-1,LocalSpecialAssetsModule.ItemView(pet,now).Pet!.RemainingSeconds);
+        bool previous=NativeGameCodec.Enabled;
+        try
+        {
+            NativeGameCodec.Enabled=true;
+            var actor=new LocalCharacterView(1,"Tester",0,100,0,0,new byte[LocalEntryPackets.StatsBytes],true);
+            Check.Equal(deadline,BitConverter.ToInt32(LocalEquipmentPackets.NativeActorRow(LocalAssetsModule.EquipmentView(worn)),31));
+            foreach(int remaining in new[]{3600,1,0,-1})
+            {
+                var source=remaining==-1?pet:timed;
+                int end=remaining==-1?0:deadline;
+                var view=LocalSpecialAssetsModule.ItemView(source with {Location=3,Slot=26},DateTimeOffset.FromUnixTimeSeconds(deadline-remaining));
+                var update=LocalSpecialAssetsPackets.PetWorn(view);
+                Check.Equal(Math.Max(remaining,0),BitConverter.ToInt32(update,3+22));
+                Check.Equal(end,BitConverter.ToInt32(update,3+56));
+                var detail=actor with {Pet=view.Pet,PetSkin=view.Pet! with {NativeSerial=456}};
+                foreach(var (body,offset) in new[]{(LocalEntryPackets.Mode1(detail),131),(LocalEntryPackets.Mode3(detail),140)})
+                {
+                    Check.Equal((byte)2,body[offset-1]);
+                    foreach(var (at,slot) in new[]{(offset,26),(offset+107,33)})
+                    {
+                        Check.Equal((byte)slot,body[at]);
+                        Check.Equal(slot==26?view.Pet!.NativeSerial:456u,BitConverter.ToUInt32(body,at+5));
+                        Check.Equal(Math.Max(remaining,0),BitConverter.ToInt32(body,at+30));
+                        Check.Equal(end,BitConverter.ToInt32(body,at+35));
+                    }
+                }
+            }
+            Check.True(timed.Core153.All(b=>b==0));
+        }
+        finally{NativeGameCodec.Enabled=previous;}
         return Task.CompletedTask;
     }
 
@@ -52,6 +85,25 @@ internal static partial class AssetsTests
         var raw=new byte[119];raw[13]=1;
         return new(instance??Guid.NewGuid(),SealedTemplate(),1,location,slot,
             new LocalItemAttributes(Quality,45,Binding:1),ImmutableArray.Create(raw),[]);
+    }
+
+    private static Task SealedTitleGrant()
+    {
+        var account=Account(null);
+        var empty=new LocalAssetsSnapshot(account.OwnerGuid,account.Epoch,account.Selected!.Id,0,[],null);
+        LocalAssetsSnapshot Grant(ushort slot)=>LocalAssetMutations.PlanGrant(account,empty,
+            LocalGiftBoxRules.Grant(SealedTemplate() with {WornSlot=slot},1,DateTimeOffset.UtcNow,Quality));
+        // PlanGrant 产出待入库行；移动前与入库一样分配实例号。
+        var title=Grant(13).Items.Single() with {InstanceId=Guid.NewGuid()};
+        var assets=empty with {Items=[title]};
+        Check.Equal((byte)1,title.Attributes.Binding);
+        Check.Equal((byte)1,LocalAssetsModule.ItemView(title).Raw119[13]);
+        var worn=LocalAssetsRules.Plan(account,assets,new LocalAssetMove(30,0,title.Slot,SealedEquipmentTemplate,1,3,13,0,0,uint.MaxValue,0,0)).Next;
+        var equipped=worn.Items.Single();
+        Check.Equal(title.InstanceId,equipped.InstanceId);
+        Check.True(equipped is {Location:3,Slot:13,Attributes.Binding:0}&&equipped.Raw119[13]==0);
+        Check.True(Grant(19).Items.Single() is {Attributes.Binding:0});
+        return Task.CompletedTask;
     }
 
     private static Task SealedOrdinaryWear()

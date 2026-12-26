@@ -50,11 +50,8 @@ internal static class LocalGmQuestUncompleteExecution
                 return new("LocalGm",new LocalGmOutcome(LocalGmStatus.Replay,account,assets,LocalGmOperation.QuestUncomplete,
                     command.QuestId,Apply:true));
             }
-            var state=character.Gameplay.Quests;
-            if(state.Active.ContainsKey(command.QuestId))return Result(LocalGmStatus.Rejected,"Quest is still active");
-            if(state.Cleared.GetValueOrDefault(command.QuestId)==0)return Result(LocalGmStatus.Unchanged);
-            var nextCharacter=character with
-                {Gameplay=character.Gameplay with {Quests=state with {Cleared=state.Cleared.Remove(command.QuestId)}}};
+            var nextCharacter=Remove(character,quest);
+            if(ReferenceEquals(nextCharacter,character))return Result(LocalGmStatus.Unchanged);
             var planned=LocalAssetMutations.PlanChange(account,assets,[],[],new(),new(key,input,result),nextCharacter);
             var write=await store.PrepareGameplayChangeAsync(account,assets,nextCharacter,planned,token);
             try
@@ -78,5 +75,13 @@ internal static class LocalGmQuestUncompleteExecution
         catch(InvalidDataException error){return Result(LocalGmStatus.Rejected,error.Message);}
         catch(InvalidOperationException error){return Result(LocalGmStatus.Rejected,error.Message);}
         catch(JsonException){return Result(LocalGmStatus.Rejected,"GM quest uncomplete audit result is invalid");}
+    }
+    internal static LocalCharacter Remove(LocalCharacter character,LocalQuestDefinition quest)
+    {
+        LocalGmQuestRules.RequireBranch(character,quest);
+        var state=character.Gameplay.Quests;
+        if(state.Active.ContainsKey(quest.Id))throw new InvalidDataException("Quest is still active");
+        if(state.Cleared.GetValueOrDefault(quest.Id)==0)return character;
+        return character with {Gameplay=character.Gameplay with {Quests=state with {Cleared=state.Cleared.Remove(quest.Id)}}};
     }
 }

@@ -13,6 +13,7 @@ internal static class EvildomWarTests
     {
         yield return("Evildom clear reward commits once to SQLite and never half grants",RewardStorage);
         yield return("Evildom hard maze repair is narrow and hidden roll preserves five roles",Hidden);
+        yield return("Evildom rotten street remains selectable when the laboratory replaces its encounter",RottenStreet);
         yield return("Evildom live node expiry rejects late boss and retains return identity",Expiry);
         yield return("Evildom native stones, rune, booster and unopened box commit with one receipt",()=>NativeRewards(false));
         yield return("Evildom full bag sends the original boxes together by mail without duplicate stones",()=>NativeRewards(true));
@@ -294,13 +295,30 @@ internal static class EvildomWarTests
         Check.Equal("0,1,2,3,4",string.Join(',',f.State!.Nodes.Select(n=>n.Kind).Order()));
         Check.Equal(f.Mode.Hidden.Id,f.State.Nodes[3].Dungeon);
         f.Now=f.Now.AddSeconds(6);await f.Submit(new LocalEvildomWarTickCommand());
-        Check.Equal("Rejected",(await f.Submit(new LocalEvildomWarEnterCommand(f.Mode.Nodes[3].Id))).Status);
-        Check.Equal("Entered",(await f.Submit(new LocalEvildomWarEnterCommand(f.Mode.Hidden.Id))).Status);
+        Check.Equal("Rejected",(await f.Submit(new LocalEvildomWarEnterCommand(5420))).Status);
+        Check.True(await f.Submit(new LocalEvildomWarEnterCommand(f.Mode.Hidden.Id)) is {Status:"Entered",Entry.PrepareSelector:true});
         Check.Equal(f.Mode.Hidden,f.Run!.Definition);
         f.Clear();await f.Submit(new LocalEvildomWarClearedCommand());f.Exit();
         await f.Submit(new LocalEvildomWarCloseCommand());
         await f.Submit(new LocalEvildomWarCreateCommand(6,1));await f.Submit(new LocalEvildomWarStartCommand());
         Check.True(f.State!.Nodes.All(n=>n.Dungeon!=f.Mode.Hidden.Id));
+    }
+
+    private static async Task RottenStreet()
+    {
+        var draws=new Queue<uint>([77,999,3,100]);
+        var f=new Fixture(1000,draws.Dequeue);
+        await f.Submit(new LocalEvildomWarCreateCommand(6,1));await f.Submit(new LocalEvildomWarStartCommand());
+        f.Now=f.Now.AddSeconds(6);await f.Submit(new LocalEvildomWarTickCommand());
+        var state=f.State!;
+        Check.Equal(100002675u,state.Nodes[4].Dungeon);
+        var board=LocalEvildomWarModule.Snapshot(state,f.Now);
+        Check.Equal(100002674u,BitConverter.ToUInt32(board,10+4*7));
+        Check.Equal("Selected",(await f.Submit(new LocalEvildomWarSelectCommand(100002674))).Status);
+        Check.True(await f.Submit(new LocalEvildomWarEnterCommand(100002674)) is {Status:"Entered",Entry.PrepareSelector:false});
+        Check.Equal(f.Mode.Hidden,f.Run!.Definition);
+        f.Clear();await f.Submit(new LocalEvildomWarClearedCommand());f.Exit();
+        Check.True(f.State!.Nodes[4].Cleared&&!f.State.Selectable(100002674)&&!f.State.Selectable(100002675));
     }
 
     private static async Task Expiry()

@@ -146,11 +146,13 @@ public sealed partial class GmWebService
             string status=states.GetValueOrDefault(id,"available");
             var q=ObjectOf(raw);
             q["state"]=status;q["status"]=status;q["accountRecorded"]=false;
+            q["gmReady"]=status=="ready";
+            if(status=="ready")q["trigger"]=0;
             rows.Add(q);states.Remove(id);
         }
         rows.AddRange(values.Where(x=>states.ContainsKey(x.Id)).Select(x=>x.Row));
-        bool editable=operators.IsCharacterOnline(row.Account,(ushort)row.Id);
+        bool editable=operators.CanEditQuests(row.Account,(ushort)row.Id);
         return new {revision=row.Revision.ToString(CultureInfo.InvariantCulture),canEdit=editable,editable,total=rows.Count,
-            active=values.Count(x=>ObjectOf(x.Row)["status"]?.ToString()=="active"),completed=values.Count(x=>ObjectOf(x.Row)["status"]?.ToString()=="completed"),quests=rows};
+            active=values.Count(x=>ObjectOf(x.Row)["status"]?.ToString() is "active" or "ready"),completed=values.Count(x=>ObjectOf(x.Row)["status"]?.ToString()=="completed"),quests=rows};
     }
 }

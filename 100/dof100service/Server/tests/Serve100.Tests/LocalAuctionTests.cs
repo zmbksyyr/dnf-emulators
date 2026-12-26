@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging.Abstractions;
 using Serve100.Game;
 using Serve100.Host;
 using Serve100.Infrastructure.Storage;
@@ -13,6 +14,7 @@ internal static class LocalAuctionTests
         yield return ("Auction CN100 request sizes, search, own listings and active bid layouts",Packets);
         yield return ("Auction SQLite escrow, equipment, bids, history and gold settlement across accounts",()=>Settlement(false));
         yield return ("Auction OpenPlayers GM scope, equipment, bids, history and gold settlement after restart",()=>Settlement(true));
+        yield return ("GM market OpenPlayers listing, purchase, withdrawal, ownership, quotes and replay",()=>Settlement(true,true));
     }
     private static Task Packets()
     {
@@ -74,7 +76,7 @@ internal static class LocalAuctionTests
         public LocalPlayerMailAttachmentPolicy? Attachment(uint id)=>id is 110 or 120
             ?new(id,new string('A',64),Bound?LocalMailAttachmentRule.Account:LocalMailAttachmentRule.Free,false):null;
     }
-    private static async Task Settlement(bool native)
+    private static async Task Settlement(bool native,bool web=false)
     {
         string folder=Path.Combine(Program.Work,"auction-"+Guid.NewGuid().ToString("N"));
         var path=Path.Combine(folder,"players.sqlite3");
@@ -133,6 +135,57 @@ internal static class LocalAuctionTests
             return new(write.ProposedAccount,write.ProposedAssets);
         }
         var seller=await Seed("auctionsell",true);var buyer=await Seed("auctionbuy",false);
+        if(web)
+        {
+            using var gm=new LocalGmOperatorService(Program.Work,new LocalGmPolicy([]),NullLogger<LocalGmOperatorService>.Instance,
+                webExecutor:()=>new LocalGmExecutor(store,new LocalGameplayRulesTests.QuestCatalog(),_=>null,new LocalGmPolicy([]),new FoundationExecutor()));
+            async Task<LocalGmOutcome> Submit(LocalGmAuctionCommand op,LocalGmStatus status)
+            {
+                var result=await gm.EditMarketAsync(op,default);
+                Check.Equal(status,result.Result.Result);
+                return result.Result;
+            }
+            var sale=GmWebService.ParseMarket("auctionsell",seller.Assets.CharacterId,JsonSerializer.SerializeToElement(new
+            {
+                venue="auction",action="offer",requestId=Guid.NewGuid(),revision=seller.Assets.Revision.ToString(),
+                list=0,slot=121,item=110,count=5,unitPrice=20,instance=seller.Assets.Items.Single().InstanceId
+            }));
+            foreach(var side in new[]{seller,buyer})
+            {
+                using var scope=LocalAccountContext.Use(side.Account.Account);
+                await store.ReleaseOwnerAsync(side.Account.OwnerGuid,default);
+            }
+            await Submit(sale with {Instance=Guid.NewGuid()},LocalGmStatus.Rejected);
+            await Submit(sale with {UnitPrice=int.MaxValue},LocalGmStatus.Rejected);
+            policy.Bound=true;await Submit(sale,LocalGmStatus.Rejected);policy.Bound=false;
+            var listed=await Submit(sale,LocalGmStatus.Granted);
+            Check.Equal(5u,listed.Assets!.Items.Single().Count);
+            await Submit(sale,LocalGmStatus.Replay);
+            await Submit(sale with {Count=3},LocalGmStatus.Rejected);
+            await Submit(sale with {Request=Guid.NewGuid()},LocalGmStatus.LeaseLost);
+            var webLot=(await store.AuctionPageAsync(null,[110],0,default)).Rows.Single();
+            var purchase=GmWebService.ParseMarket("auctionbuy",buyer.Assets.CharacterId,JsonSerializer.SerializeToElement(new
+            {
+                venue="auction",action="buy",requestId=Guid.NewGuid(),revision=buyer.Assets.Revision.ToString(),
+                listingId="auction-"+webLot.Id,item=110,count=2,unitPrice=20,quantity=5,totalPrice=100
+            }));
+            await Submit(purchase with {Action="withdraw",Count=0},LocalGmStatus.Rejected);
+            await Submit(purchase with {Account=sale.Account,Character=sale.Character,Revision=listed.Assets.Revision},LocalGmStatus.Rejected);
+            await Submit(purchase with {TotalPrice=101},LocalGmStatus.Rejected);
+            var paid=await Submit(purchase,LocalGmStatus.Granted);
+            Check.Equal(960L,paid.Assets!.Gold);
+            Check.Equal(2u,paid.Account.Selected!.Gameplay.Mailbox.Mails.Single().Attachments.Single().Asset.Count);
+            await Submit(purchase,LocalGmStatus.Replay);
+            var cancel=purchase with {Request=Guid.NewGuid(),Action="withdraw",Account=sale.Account,Character=sale.Character,
+                Revision=listed.Assets.Revision,Count=0};
+            await Submit(cancel,LocalGmStatus.Rejected);
+            cancel=cancel with {Quantity=3,TotalPrice=60};
+            var cancelled=await Submit(cancel,LocalGmStatus.Granted);
+            Check.Equal(8u,cancelled.Assets!.Items.Single().Count);
+            await Submit(cancel,LocalGmStatus.Replay);
+            Check.Equal(0u,(await store.AuctionPageAsync(null,[110],0,default)).Count);
+            return;
+        }
         var list=new LocalAuctionList(121,110,5,103);
         policy.Bound=true;await Reject(seller,list);policy.Bound=false;
         seller=await Apply(seller,list);

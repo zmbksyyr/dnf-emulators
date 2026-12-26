@@ -130,8 +130,10 @@ internal static class MainlineQuestDropTests
         foreach(byte kind in new byte[]{1,2,3})Check.Equal(kind,LocalQuestCatalog.Parse(3545,Text(kind)).DropRules.Single().EnemyKind);
         var q=LocalQuestCatalog.Parse(3229,Text(rate:50,count:3,cap:-1));
         Check.Equal((byte)50,q.DropRules[0].Rate);Check.Equal(3U,q.DropRules[0].Count);Check.Equal(-1,q.DropRules[0].MaximumHeld);
+        foreach(int minimum in new[]{0,1,2,3,4})
+            Check.Equal(minimum,LocalQuestCatalog.Parse(3229,Text().Replace("14 -1",$"14 {minimum}")).DropRules.Single().Difficulty);
         foreach(string invalid in new[]{Text(rate:101),Text(count:0),Text(cap:-2),Text(4),Text().Replace("900 14","0 14"),
-            Text().Replace("14 -1","14 1"),Text().Replace("2 100 2","2 100"),Text().Replace("[/monster reward item]",""),
+            Text().Replace("14 -1","14 5"),Text().Replace("14 -1","14 -2"),Text().Replace("2 100 2","2 100"),Text().Replace("[/monster reward item]",""),
             Text()+"[monster reward item]\n900 14 -1 10164820 1 100 2\n[/monster reward item]\n"})
             Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(3229,invalid));
         Check.Equal((byte)3,LocalQuestCatalog.Parse(3735,Text(3)).DropRules.Single().EnemyKind);

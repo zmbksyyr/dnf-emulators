@@ -5,15 +5,23 @@ namespace Serve100.Game;
 public interface ILocalDungeonClearExperienceCatalog
 {
     LocalDungeonClearExperienceRate ClearExperience { get; }
+    int EventMultiplier=>1;
     LocalDungeonRankExperienceRate? RankExperience=>null;
 }
 public sealed record LocalDungeonClearExperienceRate(string ResourceHash,decimal Multiplier);
+public sealed record LocalClearGrowthProof(uint Item,int EventMultiplier)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public LocalClearGrowthBonus? Bonus {get;init;}
+}
 public sealed record LocalDungeonClearExperienceProof(string Policy,LocalDungeonClearExperienceRate Rate,ulong Before,ulong After)
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public LocalDungeonRankExperienceRate? Rank {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public uint JoannItem {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public LocalClearGrowthProof? Growth {get;init;}
 }
 public sealed record LocalDungeonRankExperienceRate(string ResourceHash,ImmutableArray<byte> Grades,ImmutableArray<decimal> Rates);
 
@@ -95,6 +103,24 @@ public static class LocalDungeonClearExperienceRules
         if(room<(ulong)basis+rank)throw new InvalidDataException("Clear and rank award exceed available experience");
         return (uint)Math.Min(room-rank,2UL*basis);
     }
+    // Monster totals already include the event. Non-stacking variants keep the higher
+    // multiplier. Only old pass-potion saves and receipts lack a frozen bonus.
+    public static uint WithGrowth(uint basis,uint rank,ulong before,LocalClearGrowthProof growth)
+    {
+        if(growth.EventMultiplier is <1 or >100)throw new InvalidDataException("Invalid clear EXP event rate");
+        var bonus=growth.Bonus??(growth.Item switch
+        {
+            490709711=>new LocalClearGrowthBonus(100,true),
+            490709717=>new LocalClearGrowthBonus(200,false),
+            _=>throw new InvalidDataException("Unknown clear EXP potion")
+        });
+        if(bonus.Percent==0)throw new InvalidDataException("Invalid clear EXP bonus");
+        ulong divisor=bonus.StackWithEvent?100UL:100UL*(uint)growth.EventMultiplier;
+        ulong boosted=Math.Max(basis,(ulong)((UInt128)basis*(100UL+bonus.Percent)/divisor));
+        ulong room=Math.Min((ulong)uint.MaxValue,ulong.MaxValue-before);
+        if(room<(ulong)basis+rank)throw new InvalidDataException("Clear and rank award exceed available experience");
+        return (uint)Math.Min(room-rank,boosted);
+    }
     public static void Validate(LocalDungeonSettlementReceiptResult result,LocalDungeonState run)
     {
         if(result.ClearExperience is not {} proof)
@@ -108,6 +134,11 @@ public static class LocalDungeonClearExperienceRules
             throw new InvalidDataException("Frozen clear experience conflicts with its source or restrictions");
         uint basis=Award(result.MonsterExperienceTotals,proof.Rate,proof.Before);
         uint rank=proof.Rank is {} rate?RankAward(basis,result.RankPoint,rate,proof.Before):0;
+        if(proof.Growth is {} growth)
+        {
+            if(proof.JoannItem!=0)throw new InvalidDataException("Conflicting clear EXP potions");
+            basis=WithGrowth(basis,rank,proof.Before,growth);
+        }
         if(proof.JoannItem!=0)
         {
             if(!LocalLostLandEffects.Experience(proof.JoannItem)||!LocalLostLandShop.WithinLevel(proof.JoannItem,definition.BasisLevel)

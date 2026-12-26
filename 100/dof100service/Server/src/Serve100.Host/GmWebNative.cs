@@ -24,7 +24,7 @@ public sealed partial class GmWebService
         "account.cargo","character.list","character.progress","character.level","character.exp","character.unlock",
         "character.pvp-exp","character.pvp-rank","character.expertjob.view","character.expertjob",
         "character.wedding.view","character.wedding.edit","inventory.view","inventory.clear","market.view","inventory.delete","inventory.gold",
-        "give.item","give.mail","give.equipment","give.stackable","give.categories","give.weiyang-catalog",
+        "give.item","give.mail","give.equipment","give.stackable","give.categories","give.weiyang-catalog","give.avatar","give.creature","give.icon","give.skin-card",
         "give.weiyang-direct","give.talisman","give.title","give.creature-effect","character.creature-effect","mail.list","quest.list",
         "quest.edit","raid.progress","raid.quotas","drop.rates","drop.rates-save","drop.preview",
         "dungeon.difficulty-details","dungeon.unlock-view","event-center.view","event-center.pc-room",
@@ -39,8 +39,7 @@ public sealed partial class GmWebService
         {
             foreach(var key in NativeCaps)map[key]=true;
             map["character.growtype"]=advancement;
-            foreach(var key in new[]{"give.icon","give.avatar","give.creature",
-                "market.edit"})map[key]=false;
+            map["market.edit"]=true;
         }
         return map.Select(pair=>(object)new{key=pair.Key,implemented=pair.Value,note=pair.Value?"":UnsupportedOperation}).ToArray();
     }
@@ -89,8 +88,13 @@ public sealed partial class GmWebService
         if(!NativeEditing)return Error(UnsupportedOperation,501,true);
         string path=context.Request.Path.Value![5..].Trim('/');
         bool post=HttpMethods.IsPost(context.Request.Method);
+        if(!post&&path=="skin-cards")
+            return JsonResult(new[]{
+                new {itemId=LocalWeaponSkinRules.AccountSkin,name="武器外观（账号绑定）",attachType="[account]"},
+                new {itemId=LocalWeaponSkinRules.CharacterSkin,name="武器外观（无法交易）",attachType="[trade]"}
+            });
         if(!post&&path is ("dungeon-difficulty/catalog" or "dungeon-difficulty/details"
-            or "weiyang/catalog" or "creature-effects" or "skin-cards")&&GmNativeCatalog.Get(path) is {} catalog)
+            or "weiyang/catalog" or "creature-effects")&&GmNativeCatalog.Get(path) is {} catalog)
             return JsonResult(catalog);
         if(!post&&path is ("dungeon-difficulty/catalog" or "dungeon-difficulty/details"))
             return Guard(()=>PreparedDungeonDirectory(path));
@@ -121,7 +125,7 @@ public sealed partial class GmWebService
                     var action=route=="dungeon-difficulty"?route+context.Request.QueryString.Value:route;
                     value=route=="dungeon-difficulty"&&GmNativeCatalog.Get("dungeon-difficulty/catalog")==null
                         ?PreparedDungeonStatus(db,tx,identity,action)
-                        :route=="dungeon-quotas"?ReadQuotas(db,tx,local):route=="market"?ReadMarket(db,tx,identity.Cid,identity.Uid,query):GmNativeCharacter.Handle(db,tx,identity.Cid,identity.Uid,action,null)
+                        :route=="dungeon-quotas"?ReadQuotas(db,tx,local):route=="market"?ReadMarket(db,tx,identity.Cid,identity.Uid,query,true):GmNativeCharacter.Handle(db,tx,identity.Cid,identity.Uid,action,null)
                         ??GmNativeItems.Handle(db,tx,identity.Cid,identity.Uid,route,null,items);
                     if(value!=null)
                     {
@@ -139,10 +143,10 @@ public sealed partial class GmWebService
                 else value=GmNativeGlobal.Handle(db,tx,account,route,null,query);
                 return value==null?Error(UnsupportedOperation,501,true):JsonResult(value);
             }
-            if(local>0&&route=="market")return Error(UnsupportedOperation,501,true);
             var request=parsed??await ReadJsonAsync(context,token);
             if(request is not {ValueKind:JsonValueKind.Object} input)return Error("请求格式不正确。");
             if(context.Request.ContentLength>1024*1024)return Error("请求太大。",413);
+            if(local>0&&route=="market")return await EditMarket(local,input,token);
             if(local>0&&(route is "upgrade-item" or "clear-inventory" or "equipment-options"
                 ||route=="delete-item"&&Number(input,"listType",-1)==0))
                 return await EditWebItems(local,route,input,token);

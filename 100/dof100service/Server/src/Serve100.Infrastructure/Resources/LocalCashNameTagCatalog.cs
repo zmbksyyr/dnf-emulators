@@ -143,7 +143,7 @@ public sealed class LocalCashNameTagCatalog : ILocalCashNameTagCatalog
     public LocalCashNameTagOffer Resolve(LocalCharacter character,uint commodity,byte avatarFlag,byte abilityId,byte purchaseModel)
     {
         if(!_prepared)throw new InvalidOperationException("Name tag catalog must be prepared before requests");
-        if(avatarFlag!=0||abilityId!=byte.MaxValue||purchaseModel!=byte.MaxValue||!_offers.TryGetValue(commodity,out var offer))
+        if(!new LocalCashBuySelection(commodity,avatarFlag,abilityId,purchaseModel).Ordinary||!_offers.TryGetValue(commodity,out var offer))
             throw new InvalidDataException("Name tag commodity or native purchase selection is unavailable");
         LocalCashNameTagRules.RequireBuyer(character,offer);return offer;
     }

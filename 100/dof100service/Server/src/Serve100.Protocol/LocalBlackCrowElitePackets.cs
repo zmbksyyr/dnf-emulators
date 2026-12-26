@@ -10,6 +10,9 @@ public static class LocalBlackCrowElitePackets
     public static ushort Read(ReadOnlySpan<byte> body)=>body.Length==2?BinaryPrimitives.ReadUInt16LittleEndian(body)
         :throw new ProtocolException("Elite party must select one group");
     public static byte[] Characters(ushort owner,IReadOnlyList<(byte Slot,LocalCharacterView Actor)> members)
+        =>Characters(owner,members,100);
+    public static byte[] EmpirePartner(ushort owner,LocalCharacterView partner)=>Characters(owner,[(1,partner)],90);
+    private static byte[] Characters(ushort owner,IReadOnlyList<(byte Slot,LocalCharacterView Actor)> members,byte minimumLevel)
     {
         if(owner==0||members.Count is <1 or >3||members.Select(m=>m.Slot).Distinct().Count()!=members.Count
             ||members.Select(m=>m.Actor.Id).Distinct().Count()!=members.Count)throw new ProtocolException("Invalid elite roster");
@@ -19,7 +22,7 @@ public static class LocalBlackCrowElitePackets
         foreach(var (slot,c) in members)
         {
             var name=encoding.GetBytes(c.Name);
-            if(slot>=3||c.Id==0||name.Length is 0 or >30||c.Stats.Length!=LocalEntryPackets.StatsBytes||c.Level!=100)
+            if(slot>=3||c.Id==0||name.Length is 0 or >30||c.Stats.Length!=LocalEntryPackets.StatsBytes||c.Level<minimumLevel||c.Level>100)
                 throw new ProtocolException("Invalid elite character");
             writer.U8(slot).Block(name).U16(c.Id).U8(c.Level).U8(c.Job).U8(c.GrowType).Raw(new byte[7])
                 .Block(c.Stats).Raw(new byte[14]).U8(c.EquipmentSlotMask);

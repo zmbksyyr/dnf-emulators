@@ -12,12 +12,16 @@ public sealed record LocalDungeonSettlementState(Guid Owner,long Epoch,ushort Ch
     public byte? ExitOption { get; init; }
     public string? ExitBody { get; init; }
     public uint ExitDungeon { get; init; }
+    public ushort ExitStoryQuest { get; init; }
     public int ExitGate { get; init; }
     internal LocalWisdomRetry? WisdomRetry {get;init;}
     public bool PaidCardRevealed { get; init; }
     public bool TournamentExit {get;init;}
     public bool OculusMovieCompleted {get;init;}
     public long? FreeCardOpenedAt {get;init;}
+    public DateTimeOffset? AutoReturnAt {get;init;}
+    public bool AutoReturnDue(LocalAccountSnapshot account,LocalDungeonState run,DateTimeOffset now)
+        =>AutoReturnAt is {} due&&now>=due&&ResultSent&&ExitOption is null&&run.DungeonCleared&&Current(account,run);
     public bool FreeCardTimeoutBlocked {get;init;}
     public bool Current(LocalAccountSnapshot account,LocalDungeonState run)=>Owner==account.OwnerGuid && Epoch==account.Epoch
         && CharacterId==account.Selected?.Id && RunId==run.RunId && run.Current(account);
@@ -281,6 +285,12 @@ public static class LocalDungeonSettlementRules
         }
         if(room.Monsters.All(m=>!m.BlocksRoom)&&ScriptedRoomUndamaged(run,room))return 0;
         int first=LocalDungeonNavigation.ActorBase(run with {Room=room});
+        // 3171 电影 106 结束后，客户端可能不再确认战斗 Boss。使用 59521 的真实死亡，
+        // 不把被电影销毁的两个 Boss 标记演员作为结算目标。
+        if(definition is {Id:13,MazeIndex:3}&&definition.QuestConnections.Contains(3171)
+            &&room is {MapId:57926,Monsters.Length:8}&&room.Monsters[2] is {Code:59521,Type:3,Dummy:false}
+            &&LocalDungeonCinematicDestroy.Rule(room,7) is {Movie:106,TriggerIndex:2}
+            &&run.DeadActors.Contains(checked((ushort)(first+2))))return (ushort)(first+2);
         // 通关占位怪 Boss 房（阻塞生成物全是 [dummy][boss]，模板 Type0/Type3 都可能）：
         // 客户端不把它们当 Boss、击杀后不发 C117；用其中一条已提交的普通击杀收据做确认目标。
         if(LocalDungeonCombatRules.DungeonClearPlaceholderRoom(definition,room))
@@ -500,7 +510,8 @@ public static class LocalDungeonSettlementRules
             else if(entry.Oculus is not null)throw new InvalidDataException("Oculus result omitted its frozen reward eligibility");
             if((run.Definition is not {} definition||definition.DisableClearReward||!definition.UsesOrdinaryRewards)
                 &&(result.FreeCardReward is not null||result.PaidCardReward is not null||result.SpecialReward is not null
-                    ||result.CompletionReward is not null))
+                    ||result.CompletionReward is not null&&run.Definition is not {Id:LocalNormalFiend.Dungeon,DisableClearReward:false}
+                        &&run.Definition is not {GriefFloor:>0}))
                 throw new InvalidDataException("Restricted dungeon has a forbidden frozen card reward");
             if(result.AbaddonReward is {} abaddonReward)
             {
@@ -795,6 +806,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                 && old.CharacterId==account.Selected?.Id && run.Phase is LocalDungeonPhase.Idle or LocalDungeonPhase.Selecting
                 && command is LocalDungeonEnterCommand enter && enter.Dungeon!=old.ExitDungeon
                 &&!(LocalStormLaneRules.Supported(enter.Dungeon)&&LocalStormLaneRules.Supported(old.ExitDungeon))
+                &&!(LocalDarkDimension.Courtyard(enter.Dungeon)&&LocalDarkDimension.Courtyard(old.ExitDungeon))
                 &&!(LocalRubyCurse.Supported(enter.Dungeon)&&LocalRubyCurse.Supported(old.ExitDungeon)))
                 return new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.Rejected,account,run,Reason:"Retry must name the dungeon just completed"));
             return await next.ExecuteAsync(command,context,token);
@@ -816,13 +828,28 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                 return Fail(LocalDungeonSettlementStatus.Rejected,"Tournament uses its dedicated four-round reward owner");
             if(command is LocalDungeonSettlementExitCommand exit)
                 return await ExitAsync(exit,context,account,run,old,token);
-            if(run.Definition?.GriefFloor>0)
-                return Fail(LocalDungeonSettlementStatus.Rejected,"Grief tower result board and rewards are not verified for this client");
+            if(run.DazzlementEntry is {} dazzle)
+            {
+                // N31 已由末只领主死亡触发；眩惑使用独立的 N1595，不进入普通翻牌。
+                if(command is LocalDungeonBossConfirmationCommand or LocalDungeonTryConfirmPendingCommand)
+                    return Fail(LocalDungeonSettlementStatus.ConfirmationSkipped,"眩惑之塔由领主死亡触发");
+                if(command is not LocalDungeonPlayResultCommand||!run.Current(account)||!run.DungeonCleared)
+                    return Fail(LocalDungeonSettlementStatus.NoResult,"眩惑之塔等待通关评分");
+                var saved=await assetsStore.ReadAssetsAsync(account,token);
+                if(!saved.Receipts.ContainsKey(LocalDazzlement.ClearKey(dazzle.Day)))
+                    return Fail(LocalDungeonSettlementStatus.Rejected,"眩惑之塔通关收据不存在");
+                bool publish=old?.Current(account,run)!=true||!old.ResultSent;
+                var window=new LocalDungeonSettlementState(run.Owner,run.Epoch,run.CharacterId,run.RunId,LocalDazzlement.Terminal(saved,dazzle),ResultSent:true);
+                return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.NoResult,account,run,window,saved,Apply:publish));
+            }
+            if(run.Definition?.GriefFloor>0&&command is LocalDungeonCardScrollCommand or LocalDungeonCardLayoutCommand
+                or LocalDungeonFreeCardCommand or LocalDungeonPaidCardCommand)
+                return Fail(LocalDungeonSettlementStatus.Rejected,"Grief uses its own result board without card selection");
             if(run.Definition?.GraveFloor>0)
-                return Fail(LocalDungeonSettlementStatus.Rejected,"Grave tower result board and rewards are not verified for this client");
+                return Fail(LocalDungeonSettlementStatus.Rejected,"冥灵之塔使用独立结算，不走普通翻牌");
             bool guide=LocalRaid.IsGate(run.Gate);
             if(guide||LocalWisdomRules.Supported(run.Definition?.Id)||LocalRubyCurse.Supported(run.Definition?.Id??0)
-                ||run.Gate==LocalSirocoChallenge.Gate)
+                ||run.Gate==LocalSirocoChallenge.Gate||LocalDarkDimension.Courtyard(run.Definition?.Id??0))
             {
                 if(tryPending)return Fail(LocalDungeonSettlementStatus.ConfirmationSkipped,"Special dungeon has no result-board confirmation queue");
                 if(command is LocalDungeonBossConfirmationCommand or LocalDungeonPlayResultCommand)
@@ -838,6 +865,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                             return Fail(LocalDungeonSettlementStatus.Rejected,"Stale guide run");
                     }
                     else if(LocalRubyCurse.Supported(run.Definition?.Id??0))LocalRubyCurse.RequireEntry(currentAssets,run);
+                    else if(LocalDarkDimension.Courtyard(run.Definition?.Id??0))_=LocalDarkDimension.RequireClear(account,currentAssets,run);
                     else if(run.Gate==LocalSirocoChallenge.Gate)LocalSirocoChallenge.RequireEntry(currentAssets,run);
                     else LocalWisdomRules.RequireEntry(currentAssets,run);
                     if(command is LocalDungeonBossConfirmationCommand objectConfirmation)
@@ -871,7 +899,8 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                     else if(run.Gate==LocalSirocoChallenge.Gate)_=LocalSirocoChallenge.RequireClear(account,currentAssets,run);
                     else
                     {
-                        ushort terminal=LocalWisdomRules.RequireClear(account,currentAssets,run);
+                        ushort terminal=LocalDarkDimension.Courtyard(run.Definition?.Id??0)?LocalDarkDimension.RequireClear(account,currentAssets,run)
+                            :LocalWisdomRules.RequireClear(account,currentAssets,run);
                         // No reward board still requires the native result
                         // progression before exit choices. This state only
                         // fences presentation; permanent clear remains the proof.
@@ -1011,7 +1040,9 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                 key=LocalDungeonSettlementRules.EntryKey(run);
                 // 8720、8523 由服务端先结算，真实 C117 可能随后才到（或相反）。两份正文不同但确认的是
                 // 同一次首领死亡，沿用已入库的那份；两份不同的客户端正文仍按冲突拒绝。
-                if((run.Definition.Id==LocalWeiyangStory.Dungeon||run.Definition.Hope is not null)&&assets.Receipts.ContainsKey(key))
+                if((run.Definition.Id==LocalWeiyangStory.Dungeon||run.Definition.Hope is not null||run.Definition.GriefFloor>0
+                    ||run.Definition.Id==13&&room.MapId==57926&&boss.Actor==LocalDungeonSettlementRules.ScriptedSettlementActor(run))
+                    &&assets.Receipts.ContainsKey(key))
                 {
                     string stored=LocalDungeonSettlementRules.ReadEntry(account,assets,run).Body;
                     string server=Convert.ToBase64String(LocalWeiyangStory.Confirmation(account.Selected!.Id,boss.Actor).AsSpan());
@@ -1096,8 +1127,17 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                             completionRewards?.Plan(run,rewardWeight==0?1:rewardWeight),
                           OculusReward=oculusPlan,
                           AbaddonReward=run.Definition.Abaddon?LocalAbaddonRules.Reward(assets,run):null};
+                    if(!replay&&run.Definition is {Id:LocalNormalFiend.Dungeon,DisableClearReward:false}
+                        &&nextCharacter.Gameplay.Progression.Hp!=0)
+                    {
+                        var reward=completionRewards?.Plan(run,1)??throw new InvalidDataException("Normal Fiend reward templates missing");
+                        result=result with {CompletionReward=LocalNormalFiend.Limit(reward,assets,
+                            await assetsStore.ReadAbaddonHistoryAsync(account,token),_time.GetUtcNow())};
+                    }
+                    if(!replay&&run.Definition!.GriefFloor>0)
+                        result=result with {CompletionReward=LocalGriefRules.Reward(run,_time.GetUtcNow())};
                     if((run.Definition!.DisableClearReward||!run.Definition.UsesOrdinaryRewards)&&(result.FreeCardReward is not null||result.PaidCardReward is not null
-                        ||result.SpecialReward is not null||result.CompletionReward is not null))
+                        ||result.SpecialReward is not null||result.CompletionReward is not null&&run.Definition.Id!=LocalNormalFiend.Dungeon&&run.Definition.GriefFloor==0))
                         throw new InvalidDataException("Settlement violates the dungeon clear-reward restriction");
                     if(result.PaidCardReward is {} paidPlan)
                     {
@@ -1114,7 +1154,14 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                         uint basis=LocalDungeonClearExperienceRules.Award(entry.MonsterExperienceTotals,rate,before);
                         var rankRate=clearExperience.RankExperience;
                         uint rank=rankRate is null?0:LocalDungeonClearExperienceRules.RankAward(basis,play.RankPoint,rankRate,before);
-                        if(context.Snapshot.Get<LocalLostLandEffects>() is {} active&&active.Applies(account,run.Definition))
+                        LocalClearGrowthProof? growth=null;
+                        if(nextCharacter.Gameplay.ClearGrowth is {} drug&&drug.ExpiresAt>_time.GetUtcNow().ToUnixTimeMilliseconds()
+                            &&!(drug.Bonus is {ExcludeValley:true}&&run.Gate==LocalValleyTowerRules.Gate))
+                        {
+                            growth=new(drug.Item,clearExperience.EventMultiplier){Bonus=drug.Bonus};
+                            basis=LocalDungeonClearExperienceRules.WithGrowth(basis,rank,before,growth);
+                        }
+                        else if(context.Snapshot.Get<LocalLostLandEffects>() is {} active&&active.Applies(account,run.Definition))
                         {
                             uint boosted=LocalDungeonClearExperienceRules.WithJoann(basis,rank,before);
                             if(boosted>basis){basis=boosted;joann=active.Spend();}
@@ -1132,7 +1179,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                                     nextCharacter.Gameplay,change.Progression.GrowType,skills)};
                         }
                         result=result with {ClearExperienceAward=basis,RankExperienceAward=rank,ClearExperience=new(LocalDungeonClearExperienceRules.Policy,rate,
-                            before,nextCharacter.Gameplay.Progression.Experience){Rank=rankRate,JoannItem=joann?.Potion??0}};
+                            before,nextCharacter.Gameplay.Progression.Experience){Rank=rankRate,JoannItem=joann?.Potion??0,Growth=growth}};
                     }
                     LocalDungeonClearExperienceRules.Validate(result,run);
                     if(result.RankPoint!=play.RankPoint
@@ -1141,6 +1188,8 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                         throw new InvalidDataException("Play result conflicts with its frozen settlement");
                     status=replay?LocalDungeonSettlementStatus.ResultReplay:LocalDungeonSettlementStatus.Completed;
                     bool immediateCompletion=!replay&&result.FreeCardReward is null&&result.CompletionReward is not null;
+                    if(run.Definition.GriefFloor>0)
+                        state=state with {EmptyCardRevealed=true,AutoReturnAt=state.AutoReturnAt??_time.GetUtcNow().AddSeconds(10)};
                     state=state with {ResultSent=true,EmptyCardRevealed=state.EmptyCardRevealed||run.Definition.Abaddon||LocalWeiyangRules.IsEntrance(run.Definition.Id)||immediateCompletion
                         || (result.OculusReward is null||replay)&&LocalDungeonSettlementRules.HasFreeCardClaim(assets,run,result)};
                 }
@@ -1215,6 +1264,8 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             var immediateGrants=!replay&&result.FreeCardReward is null&&result.CompletionReward is {} completion
                 ?LocalDungeonCompletionRewardRules.Grants(completion):ImmutableArray<LocalAssetGrant>.Empty;
             var planned=LocalAssetMutations.PlanChange(account,assets,[],immediateGrants,new(),receipt,resultCharacter);
+            if(command is LocalDungeonPlayResultCommand&&run.Definition!.GriefFloor>0)
+                planned=LocalGriefRules.AttachClear(planned,run,key);
             if(result.AbaddonReward is {} awardedMaterial)planned=LocalAbaddonRules.AttachReward(planned,run,key,awardedMaterial,true);
             var write=await assetsStore.PrepareGameplayChangeAsync(account,assets,resultCharacter,planned,token);
             try
@@ -1372,8 +1423,8 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         if(context.Snapshot.Get<LocalRaidState>() is {ValidSiroco:true,Timer.Running:true}
             &&(run.Gate==LocalSirocoRun.Gate&&run.DungeonCleared||run.Phase is LocalDungeonPhase.Idle or LocalDungeonPhase.Selecting))
             return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.SirocoExitAcknowledged,account,run,old));
-        if(LocalWisdomRules.Supported(run.Definition?.Id)||LocalRubyCurse.Supported(run.Definition?.Id??0)
-            ||run.Gate==LocalSirocoChallenge.Gate)
+        if(run.DazzlementEntry is not null||LocalWisdomRules.Supported(run.Definition?.Id)||LocalRubyCurse.Supported(run.Definition?.Id??0)
+            ||run.Gate==LocalSirocoChallenge.Gate||LocalDarkDimension.Courtyard(run.Definition?.Id??0))
             return await ExitWisdomAsync(command,context,account,run,old,token);
         if(command.Action==2)
         {
@@ -1415,7 +1466,9 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         LocalDungeonSettlementRules.ReadResult(before,run,proof);
         if(command.Option==1&&!old.LayoutSent&&proof.Oculus is null&&run.Definition?.Abaddon!=true&&!LocalWeiyangRules.IsEntrance(run.Definition?.Id))
             return Reject("Select-other exit before native card layout");
-        var state=old with {ExitOption=command.Option,ExitBody=body,ExitDungeon=run.Definition!.Id,ExitGate=run.Gate};
+        var state=old with {ExitOption=command.Option,ExitBody=body,ExitDungeon=run.Definition!.Id,ExitGate=run.Gate,
+            ExitStoryQuest=run.DungeonCleared&&run.Definition.QuestConnections.Count==1
+                ?run.Definition.QuestConnections.Single():(ushort)0};
         // Reuse the actual return transaction and town recovery barrier. No
         // reward or second transaction is introduced by the option handshake.
         var inner=await next.ExecuteAsync(new LocalDungeonReturnCommand(),context,token);
@@ -1441,10 +1494,13 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         var before=await assetsStore.ReadAssetsAsync(account,token);
         if(run.Gate==LocalSirocoChallenge.Gate&&run.Definition?.Id==LocalSirocoChallenge.Last&&command.Option!=3)
             return Reject("Completed Siroco challenge can only return to town");
-        ushort boss=run.Gate==LocalSirocoChallenge.Gate?LocalSirocoChallenge.RequireClear(account,before,run)
+        if(run.DazzlementEntry is {} tower&&(!run.Current(account)||!run.DungeonCleared||!before.Receipts.ContainsKey(LocalDazzlement.ClearKey(tower.Day))
+            ||command.Option==0))return Reject("眩惑之塔每天仅能通关一次");
+        ushort boss=run.DazzlementEntry is {} dazzle?LocalDazzlement.Terminal(before,dazzle):run.Gate==LocalSirocoChallenge.Gate?LocalSirocoChallenge.RequireClear(account,before,run)
+            :LocalDarkDimension.Courtyard(run.Definition?.Id??0)?LocalDarkDimension.RequireClear(account,before,run)
             :LocalRubyCurse.Supported(run.Definition?.Id??0)
             ?LocalRubyCurse.RequireClear(account,before,run):LocalWisdomRules.RequireClear(account,before,run);
-        if(command.Option==0&&LocalProgressionRules.RefreshFatigue(account.Selected!.Gameplay.Progression,_time.GetUtcNow()).Fatigue==0)
+        if(command.Option==0&&!LocalDarkDimension.Courtyard(run.Definition?.Id??0)&&LocalProgressionRules.RefreshFatigue(account.Selected!.Gameplay.Progression,_time.GetUtcNow()).Fatigue==0)
             return Reject("No fatigue available for a special dungeon retry");
         if(command.Option==0&&LocalWisdomRules.Supported(run.Definition!.Id)&&!LocalWisdomRules.CanRetry(account,before,run.Definition,_time.GetUtcNow()))
             return Reject("Not enough time guide stones for a Wisdom retry");

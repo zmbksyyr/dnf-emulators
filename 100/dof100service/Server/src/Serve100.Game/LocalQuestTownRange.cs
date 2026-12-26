@@ -98,6 +98,7 @@ public static class LocalQuestTownRange
         && (q.Id == 3162 && q.Data[0] == 13 && q.Data[1] == 350 && q.Data[2] == 250 && target.Town == 40 && target.Area == 3
             || q.Id == 3224 && q.Data[0] == 15 && q.Data[1] == 100 && q.Data[2] == 100 && target.Town == 39 && target.Area == 0
             || q.Id == 3672 && q.Data[0] == 15 && q.Data[1] == 50 && q.Data[2] == 50 && target.Town == 39 && target.Area == 0
+            || q.Id == 8662 && q.Data[0] == 15 && q.Data[1] == 100 && q.Data[2] == 50 && target.Town == 39 && target.Area == 0
             || q.Id == 3281 && q.Data[0] == 39 && q.Data[1] == 250 && q.Data[2] == 250 && target.Town == 43 && target.Area == 0 || LocalQuestNpcVisibility.Supported(q) || LocalQuestChildNpcRanges.Supported(q))
         && target.X <= short.MaxValue && target.Y <= short.MaxValue && SafeHash(target.ResourceHash);
     private static bool Matches(LocalActiveQuest? active, LocalQuestDefinition? q) => Supported(q) && active is not null

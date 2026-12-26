@@ -13,6 +13,7 @@ public sealed partial class LocalDungeonCatalog
 
     public bool IsQuestDestination(int gate,uint dungeon,LocalQuestDefinition quest)
         =>quest.DestinationDungeons.Contains(checked((int)dungeon))
+            ||Current().Mainline?.IsMapDestination(gate,dungeon,quest)==true
             ||Current().Advancement.Any(row=>row.Gate==gate&&row.Dungeon.Id==dungeon&&row.Quest==quest);
 
     private bool QualifiedAdvancement(AdvancementBranch branch,LocalCharacter character)

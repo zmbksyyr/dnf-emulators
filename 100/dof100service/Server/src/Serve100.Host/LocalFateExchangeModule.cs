@@ -76,6 +76,10 @@ public static class LocalFateExchangeModule
                     =>LocalFateExchangePackets.Failure707(outcome.Error),
                 _=>throw new ProtocolException("Unsupported activity purchase-count outcome")
             };
+            // 客户端在 C707 回调时读取 45 页余额。44 页是命运收藏和佣兵红宝石，不能拿来覆盖账号材料。
+            if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&outcome is {Result:LocalFateExchangeQueryStatus.Projected,Assets:{} assets})
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,13,packet.Sequence,
+                    LocalAssetsModule.CommonInventoryPacket(assets)),token);
             await Reply(body);
             return new("LocalFateExchange"+outcome.Result,outcome.Reason);
             ValueTask Reply(byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,

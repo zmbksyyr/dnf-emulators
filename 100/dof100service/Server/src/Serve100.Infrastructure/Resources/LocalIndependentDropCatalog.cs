@@ -36,6 +36,7 @@ public sealed partial class LocalIndependentDropCatalog
     private readonly ImmutableDictionary<(byte Owner,uint Code),ImmutableArray<Entry>> _entries;
     private readonly ImmutableDictionary<uint,LocalItemTemplate> _templates;
     private readonly ImmutableHashSet<uint> _allowedDirectItems;
+    private LocalPvfSpecialTemplates? _altarArtifacts;
     private readonly ImmutableHashSet<uint> _allowedApcItems;
     private readonly ImmutableHashSet<uint> _allowedApcSources;
     public string Hash {get;}
@@ -93,7 +94,12 @@ public sealed partial class LocalIndependentDropCatalog
             .SelectMany(entry=>entry.Main.Concat(entry.Replacement).Select(row=>row.Item).Append(entry.DirectItem)).Where(id=>id>0)
             .Where(id=>(stackable.TryGetValue(id,out var path)||equipment.TryGetValue(id,out path))
                 &&!path.Replace('\\','/').Split('/').Contains("event",StringComparer.OrdinalIgnoreCase)).ToImmutableHashSet();
-        return Create(resource,templates,allowedDirect,allowedApcItems,allowedApcSources);
+        var catalog=Create(resource,templates,allowedDirect,allowedApcItems,allowedApcSources);
+        var petItems=resource.Entries.Where(e=>e.OwnerKind==0&&e.Monster is 61165 or 62134&&e.Flag==0
+            &&e.DirectItem is >=2747157 and <=2747199&&equipment.ContainsKey(e.DirectItem)).Select(e=>e.DirectItem);
+        catalog._altarArtifacts=new LocalPvfSpecialTemplates(resources);
+        catalog._altarArtifacts.Prepare(petItems);
+        return catalog;
     }
 
     public static LocalIndependentDropCatalog Parse(string source,IEnumerable<LocalItemTemplate> templates,
@@ -277,6 +283,23 @@ public sealed partial class LocalIndependentDropCatalog
         return [..row.Main.Select(c=>c.Item)];
     }
 
+    // 祭坛不走普通装备池；PVF 每行的数量是本次命中给的件数，而非多次独立抽签。
+    internal ImmutableArray<LocalDungeonDropReward> RollAltar(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
+    {
+        if(run.Altar is null||!_entries.TryGetValue((0,monster.Code),out var rows))return [];
+        var draw=new LocalDungeonDropCatalog.StableDraw(run.Seed,run.RunId,actor,monster,Hash);
+        var drops=ImmutableArray.CreateBuilder<LocalDungeonDropReward>();
+        foreach(var row in rows)
+        {
+            if(row.Flag!=0||row.DirectItem!=3307&&row.DirectItem is not (>=2747157 and <=2747199)
+                ||row.AttemptsByPartySize[0]==0||draw.Next(InlineProbabilityDenominator)>=row.Probabilities[0])continue;
+            if(row.DirectItem==3307&&_templates.TryGetValue(3307,out var material))
+                drops.Add(new(0,material){StackCount=row.AttemptsByPartySize[0],PvfDungeonReward=material.PvfGiftItem});
+            else if(_altarArtifacts?.Get(row.DirectItem) is {Kind:LocalSpecialItemKind.PetArtifact} pet)
+                drops.Add(new(0,null,checked((uint)draw.Next(999999998)+1),pet.MaximumDurability){Artifact=pet});
+        }
+        return drops.ToImmutable();
+    }
     public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
         =>Roll(run,actor,monster,null);
 

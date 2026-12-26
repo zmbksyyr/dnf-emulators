@@ -60,6 +60,7 @@ public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte L
     public bool Privilege {get;init;}
     public byte FavoriteSlot {get;init;}
     public byte DisplayFlags {get;init;}=LocalGameOptionPackets.DefaultDisplayFlags;
+    public bool AuraVisible {get;init;}=true;
     public ushort BuffSkill {get;init;}
     public byte EquipmentSlotMask { get; init; }
     public bool RenamePending {get;init;}
@@ -389,7 +390,8 @@ public static class LocalEntryPackets
         if(routingKey==0)throw new ProtocolException("Native login routing key must be nonzero");
         // fae ScenePackets.Login: native local login state and loopback endpoint;
         // no user-supplied account/password request exists in this profile.
-        if(channelType is not (1 or 8 or 13 or 22 or 45 or 50 or 54 or 56 or 63 or 67 or 68 or 69 or 76 or 78))throw new ProtocolException("Unsupported local channel type");
+        // CH71 流放者山脉的类型是 72，CH73 黑鸦之境的类型是 73；与 Host 准入保持一致。
+        if(channelType is not (1 or 8 or 13 or 22 or 39 or 45 or 50 or 51 or 54 or 56 or 63 or 67 or 68 or 69 or 71 or 72 or 73 or 75 or 76 or 78))throw new ProtocolException("Unsupported local channel type");
         // Native ACK1 third payload byte after result is game+1148's channel type.
         return new PacketWriter(64).Raw([1,1,1,channelType,1]).U32(routingKey)
             .Block(Encoding.ASCII.GetBytes(ChannelDirectoryPackets.AdvertisedAddress)).U32(gamePort).U32(0).Raw(new byte[2]).Raw([1,1]).Raw(new byte[20]).Bytes();
@@ -401,12 +403,17 @@ public static class LocalEntryPackets
     {
         Validate(character);return String(new PacketWriter(37).U8(1).U16(character.Id),character.Name).Bytes();
     }
-    public static byte[] Roster(IReadOnlyList<LocalCharacterView> characters,byte capacity=32)
+    public static byte[] Roster(IReadOnlyList<LocalCharacterView> characters,byte capacity=32,byte channel=0)
     {
         ArgumentNullException.ThrowIfNull(characters);
         if(capacity is <32 or >MaximumCharacters||characters.Count>capacity)throw new ProtocolException("Roster exceeds the purchased native character capacity");
         // 原生每角色最多 112 字节基础字段、13 行外观、12 个染色块内容和一个额外光环块。
-        var writer=new PacketWriter(65536).U8(2).U8((byte)characters.Count).U8(5)
+        // 100CN Mode2 和 Mode0 一样要匹配 CHANNELINFO，区别是 Mode2 没有前置 U16。
+        // 区服或频道不符时客户端仍画武器，但跳过每个角色的装扮显示位。
+        var writer=new PacketWriter(65536).U8(2);
+        if(Native.NativeGameCodec.Enabled)writer.U8(LocalChannelInformationPackets.ServerGroup).U8(channel);
+        else writer.U8((byte)characters.Count).U8(5);
+        writer
             .U16(capacity).U16(capacity).U16((ushort)characters.Count).U32(0).U16((ushort)characters.Count);
         var ids=new HashSet<ushort>();
         for(int index=0;index<characters.Count;index++)
@@ -430,6 +437,9 @@ public static class LocalEntryPackets
             var tail=new byte[68];
             if(Native.NativeGameCodec.Enabled)
             {
+                // Mode2 尾部 +36 是选角显示标志，+63 是光环开关 U16，+65 才是收藏槽。
+                tail[36]=(byte)(4|character.DisplayFlags);
+                tail[63]=character.AuraVisible?(byte)1:(byte)0;
                 // The selector reads this before C4, long before the N342 quest list.
                 // 100CN roster flags start at +49. Project each prerequisite separately.
                 tail[49+2]=character.FiendwarEntry?(byte)1:(byte)0;
@@ -503,8 +513,21 @@ public static class LocalEntryPackets
     private static void NativeAppearance(PacketWriter writer,LocalCharacterView character,bool town=false)
     {
         var tag=town?character.NameTag:null;
-        var worn=Equipment(character).Where(row=>row.Slot<=12).ToArray();writer.U8(checked((byte)(worn.Length+(tag is null?0:1))));
-        foreach(var row in worn)LocalEquipmentPackets.WriteNativeSummary(writer,row);
+        // Mode0/Mode2 摘要没有剩余时间字段；过期装扮只保留在 Mode1 和物品明细中。
+        var worn=Equipment(character).Where(row=>row.Slot==12||row.Slot<12&&row.AvatarLifetimeSeconds>=0).ToArray();
+        writer.U8(checked((byte)(worn.Length+(tag is null?0:1))));
+        foreach(var row in worn)
+        {
+            // 选角没有城镇 Mode0 的武器皮肤字段，也没有进城后的装扮详情。
+            // 仅替换预览模板，不新增槽位；进城、检查装备和实际穿戴仍使用原件。
+            var preview=town?row:row switch
+            {
+                {Slot:12} when character.WeaponSkin!=0=>row with {TemplateId=character.WeaponSkin},
+                {Slot:<=7,LinkedTemplateId:>0}=>row with {TemplateId=row.LinkedTemplateId,LinkedTemplateId=0},
+                _=>row
+            };
+            LocalEquipmentPackets.WriteNativeSummary(writer,preview);
+        }
         // 3060 121438 Mode0 adds one 25-byte slot30 summary, without the expiry.
         if(tag is not null)LocalEquipmentPackets.WriteNativeSummary(writer,new(30,tag.TemplateId,1,0,[]));
     }
@@ -567,7 +590,8 @@ public static class LocalEntryPackets
         var writer=new PacketWriter(8192).U8(3).U16(1).U8(character.ServerGroup).U8(character.Channel)
             // 27B：+0 冒险团等级，+11 与 Mode1 的 +19 同义。
             .U32(Math.Max(1,character.AdventureLevel)).Raw(new byte[7]).U8(character.TutorialDone?(byte)1:(byte)0).Raw(new byte[15])
-            .U16(character.Id).U64(character.ActorExperience).U32(89).Raw(character.Stats.AsSpan(0,89).ToArray()).U8(character.EquipmentSlotMask);
+            // 查看信息使用完整属性块：+42 长度，+138 装备掩码，+139 行数。不要套进城短属性块。
+            .U16(character.Id).U64(character.ActorExperience).U32(StatsBytes).Raw(character.Stats).U8(character.EquipmentSlotMask);
         NativeActorDetail(writer,character,0);
         return writer.U8(character.Pet?.Level??0)
             // 033649A0：三个 U32、四个 U8、U8 数量；之后 U32。

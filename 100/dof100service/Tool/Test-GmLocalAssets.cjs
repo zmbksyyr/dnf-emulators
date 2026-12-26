@@ -69,10 +69,29 @@ async function check(browser){
     await el("#gm-art-open").click();
     await page.waitForFunction(()=>/命中 [1-9]/.test(document.querySelector("#gm-art-usage").textContent));
     console.log("reopen",await stats());
+    await el("#gm-art-reindex").click();
+    await page.waitForFunction(()=>document.querySelector("#gm-art-info").textContent==="本机贴图索引已更新。");
+    await el("#gm-art-dialog header button").click();
+    await verify();
+    await el("#gm-art-open").click();
     await el("#gm-art-limit").selectOption("0");
     await page.waitForFunction(()=>document.querySelector("#gm-art-meter").value===0);
     assert.deepEqual(errors,[]);
     assert.deepEqual(unexpected,[]);
+    // 切回服务端贴图后，重建应只请求当前 GM，不能跳到存档工作区。
+    const writes=[];
+    await page.route("**/api/resource-progress/retry",route=>{
+        writes.push([route.request().method(),route.request().url()]);
+        return route.fulfill({json:{state:"complete",stage:"测试索引已更新"}});
+    });
+    await page.route("**/api/**/icon*",route=>route.fulfill({status:404,body:""}));
+    await page.route("**/api/**/frame*",route=>route.fulfill({status:404,body:""}));
+    await page.route("**/client-inventory.css*",route=>route.fulfill({contentType:"text/css",body:""}));
+    await el("#gm-art-off").click();
+    await el("#gm-art-reindex").click();
+    await page.waitForFunction(()=>document.querySelector("#gm-art-info").textContent==="测试索引已更新");
+    assert.deepEqual(writes,[["POST",base+"/api/resource-progress/retry"]]);
+    assert.deepEqual(errors,[]);
 }
 (async()=>{
     const browser=await chromium.launch({channel:process.env.GM_TEST_BROWSER_CHANNEL});

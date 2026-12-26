@@ -18,6 +18,11 @@ internal sealed class ItemIconService
     private readonly Queue<IconKey> _cacheOrder=new();
     private readonly HashSet<IconKey> _missing=new();
     private Dictionary<string,List<NpkEntry>>? _entries;
+    internal sealed record IndexStatus(string State,string Stage,int Completed=0,int Total=0);
+    private volatile IndexStatus _status=new("idle","");
+    internal IndexStatus Status=>_status;
+    private Lazy<string> _skin;
+    internal string InventorySkin=>_skin.Value;
 
     internal sealed record IconKey(string Path,int Index,int Palette,int X,int Y,int CanvasWidth,int CanvasHeight,bool LinearDodge);
     private sealed class NpkEntry(string path,uint offset,uint length)
@@ -42,6 +47,7 @@ internal sealed class ItemIconService
 
     internal ItemIconService(string clientRoot,string diskCache="")
     {
+        _skin=new(()=>GmInventorySkin.Build(this));
         _diskCache=diskCache;
         if(string.IsNullOrWhiteSpace(clientRoot)){_imagePacksPath="";return;}
         string full=Path.GetFullPath(clientRoot);
@@ -106,7 +112,8 @@ internal sealed class ItemIconService
     private string? DiskPath(IconKey key)
     {
         if(_diskCache.Length==0)return null;
-        _stamp??=Directory.GetLastWriteTimeUtc(_imagePacksPath).Ticks.ToString("X");
+        _stamp??=Math.Max(Directory.GetLastWriteTimeUtc(_imagePacksPath).Ticks,
+            File.GetLastWriteTimeUtc(Path.Combine(_diskCache,"last-refresh")).Ticks).ToString("X");
         string name=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes($"{key.Path}|{key.Index}|{key.Palette}")));
         return Path.Combine(_diskCache,_stamp,name[..2],name+".png");
     }
@@ -125,6 +132,39 @@ internal sealed class ItemIconService
     /// <summary>后台先建好索引，避免第一次打开背包时等待。</summary>
     internal void Warm(){if(Available)lock(_gate)LoadIndex();}
 
+    // 扫描期间继续使用旧索引。新目录可读后一起切换缓存，清除原先未找到的图标记录。
+    internal async Task<IndexStatus> RefreshAsync()
+    {
+        lock(_gate)
+        {
+            if(_status.State=="building")return _status;
+            if(!Available)return _status=new("failed","服务端未找到 ImagePacks2，请选择本机客户端目录。");
+            _status=new("building","正在读取客户端分包目录");
+        }
+        try
+        {
+            var next=await Task.Run(()=>ReadIndex((done,total)=>_status=new("building","正在检查图标和装扮分包",done,total)));
+            if(next.Count==0)return _status=new("failed","没有读到有效的图标分包，请检查客户端目录。");
+            if(_diskCache.Length>0)
+            {
+                Directory.CreateDirectory(_diskCache);
+                File.WriteAllText(Path.Combine(_diskCache,"last-refresh"),"");
+            }
+            lock(_gate)
+            {
+                _entries=next;
+                _stamp=null;
+                _cache.Clear();_cacheOrder.Clear();_missing.Clear();
+                _skin=new(()=>GmInventorySkin.Build(this));
+                return _status=_status with {State="complete",Stage=$"索引已更新，包含 {next.Count} 个图像路径。"};
+            }
+        }
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException)
+        {
+            return _status=new("failed","无法读取客户端分包或更新图标缓存，请检查目录权限。");
+        }
+    }
+
     private void Remember(IconKey key,byte[] png)
     {
         _cache[key]=png;_cacheOrder.Enqueue(key);
@@ -137,11 +177,14 @@ internal sealed class ItemIconService
         _missing.Add(key);
     }
 
-    private void LoadIndex()
+    private void LoadIndex()=>_entries??=ReadIndex();
+
+    private Dictionary<string,List<NpkEntry>> ReadIndex(Action<int,int>? progress=null)
     {
-        if(_entries is not null)return;
         var entries=new Dictionary<string,List<NpkEntry>>(StringComparer.OrdinalIgnoreCase);
-        foreach(string file in Directory.EnumerateFiles(_imagePacksPath,"*.npk",SearchOption.TopDirectoryOnly))
+        var files=Directory.GetFiles(_imagePacksPath,"*.npk",SearchOption.TopDirectoryOnly);
+        int indexCount=0;
+        foreach(string file in files)
         {
             try
             {
@@ -161,8 +204,9 @@ internal sealed class ItemIconService
                 }
             }
             catch(Exception error) when(error is IOException or UnauthorizedAccessException or InvalidDataException){}
+            finally{progress?.Invoke(++indexCount,files.Length);}
         }
-        _entries=entries;
+        return entries;
         static void Add(Dictionary<string,List<NpkEntry>> rows,string path,NpkEntry entry)
         {
             if(!rows.TryGetValue(path,out var list))rows[path]=list=[];

@@ -42,9 +42,14 @@ const env = {
         if (body) {
             writes.push({route, body});
             if (failOnce) { failOnce = false; throw new Error('超时'); }
+            if (route.endsWith('/manage-items')) {
+                const note = body.skinWeapon ? " 游戏内刷新未确认，请重新选择角色核对。" : "";
+                return {success:true, message:`已添加 ${body.count} 件物品。${note}`, readBack:true};
+            }
             return body.itemId === 124 ? {status:'Queued'} : {status:'Granted'};
         }
         if (route.startsWith('sets/7')) return {id: 7, count: 2, items: [weapon, {id: 124, type: 'coat', name: '上衣'}]};
+        if (route === 'characters/2/inventory') return [{revision:String(30+writes.length),accountRevision:"81"}];
         if (route === 'skin-cards') return [{itemId:721, attachType:'[account]', name:'外观卡'}];
         assert.equal(route, 'items/123');
         if (template instanceof Error) throw template;
@@ -66,6 +71,7 @@ async function main() {
     assert.equal(send.disabled, true, 'wait for template check');
     await flush();
     assert.equal(send.disabled, false, 'a low-level fighter can receive a swordsman weapon');
+    assert.equal(send.textContent,'确认发放');
     await submit();
     assert.equal(writes[0].route, 'characters/2/equipment-mail');
     assert.equal(writes[0].body.itemId, weapon.id);
@@ -136,56 +142,71 @@ async function main() {
     assert.equal(writes[before].route, 'characters/2/equipment-mail');
     assert.equal(writes[before].body.itemId, weapon.id);
     assert.deepEqual({...writes[before].body.equipment}, {upgradeLevel: 31, amplifyType: 3, forgingLevel: 0});
-    // 同一张表和同一个详情窗，只有副本支持外观卡、时装栏和宠物栏。
+    // 物品发放和管理背包共用本服的版本校验与写入路径。
     assert.equal(env.GmSendEquipment.groups.外观卡['skin-card'],'武器外观卡');
-    let opened;
-    env.GmCopy = {active:false, open:tab => opened = tab};
-    env.GmCapabilities = {implemented: key => key !== 'give.avatar'};
-    template = {...detail,grantable:false};
+    env.GmCapabilities = {implemented: () => true};
+    template = {...detail,grantable:false,refusal:'模板未准备'};
     env.GmSendEquipment.open({...weapon,type:'hat avatar'},give,1);
     await flush();
     assert.equal(send.disabled,true);
-    assert.match($('#mail-state').textContent,/仅副本 · 本服待接入/);
-    $('#mail-state').children.at(-1).onclick();
-    assert.equal(opened,'stackables');
-    env.GmCopy = {active:true};
-    assert.equal(env.GmSendEquipment.groups.外观卡['skin-card'], '武器外观卡');
+    assert.equal($('#mail-state').textContent,'模板未准备');
     env.selected.revision = 13;
     const open = async (row, count) => {
         env.GmSendEquipment.actions({...weapon, ...row}, () => count).children[0].onclick();
         await flush();
     };
     const expected = writes.length;
+    env.selected.accountOnline = true;
+    env.onlineMailReady = false;
     await open({skin:true,jobs:'1'},1);
     const picker = $('#mail-form .mail-dialog-body').children.at(-1).children[0];
     assert.equal(picker.id,'skin-card-ticket');
     assert.match(picker.children[0].textContent,/账号绑定/);
     picker.value = picker.children[0].value;
     picker.onchange();
-    assert.equal(send.disabled,true,'副本武器外观卡核对职业');
-    await open({skin:true,jobs:'2'},1);
     assert.equal(send.disabled,false);
     await submit();
-    assert.equal(writes.at(-1).route,'characters/2/skin-card');
-    assert.equal(writes.at(-1).body.ticket,721);
-    assert.equal(writes.at(-1).body.weapon,123);
-    for (const [grant,type,maximumCount,count,jobs] of [
-        ['grant','hat avatar',9,2,'2'], ['creature','creature',99,10,'0'], ['talisman','talisman',80,12,'2']]) {
-        template = {...detail,grant,maximumCount};
-        env.selected.accountOnline = true;
-        await open({type,jobs},count);
-        assert.equal(send.disabled,true,'直发栏位按账号在线状态判断');
-        env.selected.accountOnline = false;
-        env.updateEquipmentControls();
+    assert.equal(writes.at(-1).route,'characters/2/manage-items');
+    assert.equal(writes.at(-1).body.itemId,721);
+    assert.equal(writes.at(-1).body.skinWeapon,123);
+    assert.equal(writes.at(-1).body.count,1);
+    assert.match(messages.at(-1)[0], /背包，无需到邮箱领取。游戏内刷新未确认/);
+    assert.equal(messages.at(-1)[1],'warning');
+    for (const [grant,type,maximumCount,count] of [
+        ['avatar','hat avatar',255,2], ['creature','creature',160,1], ['creature','artifact red',56,1]]) {
+        template = {...detail,grant,maximumCount,abilities:grant==='avatar'?[2,7]:[],lifetimeSeconds:2592000};
+        const name = type==='creature'?'迷你赛利亚':type;
+        const slot = grant==='avatar'?'时装栏':'宠物栏';
+        await open({type,name},count);
+        assert.equal(send.textContent,'确认放入'+slot);
+        assert.match($('#mail-state').textContent,/有效期 30 天/);
+        if (grant==='avatar') $('#mail-form .mail-dialog-body').children.at(-1).children[0].value='7';
         assert.equal(send.disabled,false);
+        failOnce = true;
         await submit();
+        assert.equal(messages.at(-1)[2],'没有放入');
+        await submit();
+        assert.deepEqual(messages.at(-1),[`${name} ×${count} 已自动放入「测试收件人」的${slot}，无需到邮箱领取。`,'success','已自动入包']);
         const {route,body} = writes.at(-1);
-        assert.equal(route,'characters/2/' + grant);
-        assert.equal(body.revision,13);
-        assert.deepEqual([...body.itemIds],grant === 'grant' ? [123,123] : [123]);
-        assert.equal(body.value,grant === 'grant' ? 1 : count);
+        assert.deepEqual(body,writes.at(-2).body);
+        assert.equal(route,'characters/2/manage-items');
+        assert.equal(body.revision,String(30+writes.length-2));
+        assert.equal(body.accountRevision,"81");
+        assert.equal(body.action,'add');
+        assert.equal(body.destination,0);
+        assert.equal(body.itemId,123);
+        assert.equal(body.count,count);
+        assert.equal(body.avatarAbility,grant==='avatar'?7:undefined);
     }
-    assert.equal(writes.length,expected + 4);
+    template = {...detail,grant:'talisman',maximumCount:80};
+    await open({type:'talisman'},12);
+    assert.equal(send.disabled,true,'原护石专用入口仍要求账号离线');
+    env.selected.accountOnline=false;
+    env.updateEquipmentControls();
+    await submit();
+    assert.equal(writes.at(-1).route,'characters/2/talisman');
+    assert.equal(writes.at(-1).body.value,12);
+    assert.equal(writes.length,expected + 8);
     console.log('GM equipment mail UI: PASS');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

@@ -48,7 +48,7 @@ public static class LocalCashCartRules
         for(int i=0;i<cashOffers.Length;i++)if(cashOffers[i].NameTag is {} tag)
         {
             var offer=cashOffers[i];
-            if(cashLines.Length!=1||ordinaryLines[i].PurchaseModel!=255||offer.TemplateId!=tag.Template.TemplateId||offer.Commodity!=tag.Commodity
+            if(cashLines.Length!=1||offer.TemplateId!=tag.Template.TemplateId||offer.Commodity!=tag.Commodity
                 ||offer.Cera!=tag.Cera||offer.Count!=1||offer.BonusItems.Length!=0||offer.RevivalCoins||offer.PetTemplate is not null
                 ||offer.AccountRestriction!=0||offer.CharacterRestriction!=0)
                 throw new InvalidDataException("Name tag requires its verified single immediate purchase");

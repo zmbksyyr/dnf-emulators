@@ -29,7 +29,7 @@ public static class LocalWeaponSkinRules
     public static uint RecipeFor(uint product)=>product switch { AccountSkin=>1,CharacterSkin=>2,_=>0 };
     public static uint Appearance(LocalItemAsset item)=>RecipeFor(item.Template.TemplateId)!=0&&item.Raw119.Length==119
         ?BinaryPrimitives.ReadUInt32LittleEndian(item.Raw119.AsSpan(14,4)):0;
-    private static LocalItemAsset SetAppearance(LocalItemAsset item,uint id)
+    internal static LocalItemAsset SetAppearance(LocalItemAsset item,uint id)
     {
         var core=item.Raw119.ToArray();
         BinaryPrimitives.WriteUInt32LittleEndian(core.AsSpan(14,4),id);

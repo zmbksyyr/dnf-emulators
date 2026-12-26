@@ -44,21 +44,38 @@ public static class LocalSemiRaidLobbyModule
             &&snapshot.Get<LocalDungeonPendingConfirmationState>()?.Current(account,run)==true;
     }
 
-    private static LocalTownPoint? Recruiting(int channel)=>channel switch
+    internal static LocalTownPoint? Recruiting(int channel)=>channel switch
     {
+        LocalChannelCatalog.EmpireArenaId=>new(48,0,543,255,5),
+        LocalChannelCatalog.NormalFiendwarId=>new(115,0,862,345,5),
+        LocalChannelCatalog.DarkDimensionId=>new(79,0,1080,360,5),
+        LocalChannelCatalog.AeternaId=>new(47,0,474,234,5),
         LocalChannelCatalog.EvildomWarId=>new(67,1,891,291,5),
         LocalChannelCatalog.ExileId=>new(93,1,990,328,5),
         LocalChannelCatalog.BlackCrowId=>new(85,1,680,130,5),
         _=>null
     };
+    internal static async ValueTask SendDarkBoard(RouteContext context,ushort sequence,LocalDarkBoard board,CancellationToken token)
+    {
+        // 本版 N1867 为 i16，N1933 为狩猎状态、周四重置秒、个人贡献、阻截进度、下一次元。
+        var state=new byte[20];
+        BitConverter.TryWriteBytes(state,2);
+        BitConverter.TryWriteBytes(state.AsSpan(4),board.Reset);
+        BitConverter.TryWriteBytes(state.AsSpan(8),board.Personal);
+        BitConverter.TryWriteBytes(state.AsSpan(12),Math.Min(110,board.Total));
+        BitConverter.TryWriteBytes(state.AsSpan(16),board.Next);
+        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,1867,sequence,BitConverter.GetBytes((short)board.Guard)),token);
+        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,1933,sequence,state),token);
+    }
+
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,
-        LocalPartyWorld? world=null,LocalSemiRaidReconnect? reconnect=null)
+        LocalPartyWorld? world=null,LocalSemiRaidReconnect? reconnect=null,ILocalAssetsStore? assets=null)
     {
         foreach(var route in inner)
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:120 or 143}
-                ?new(route.Key,new Login(route.Value,world,reconnect)):route;
+                ?new(route.Key,new Login(route.Value,world,reconnect,assets)):route;
     }
-    private sealed class Login(IFrameHandler inner,LocalPartyWorld? world,LocalSemiRaidReconnect? reconnect):IFrameHandler,IBodyProbe
+    private sealed class Login(IFrameHandler inner,LocalPartyWorld? world,LocalSemiRaidReconnect? reconnect,ILocalAssetsStore? assets):IFrameHandler,IBodyProbe
     {
         public bool Accepts(WirePacket packet)=>inner is not IBodyProbe probe||probe.Accepts(packet);
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
@@ -79,6 +96,12 @@ public static class LocalSemiRaidLobbyModule
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,23,packet.Sequence,LocalEntryPackets.Area(actor)),token);
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,24,packet.Sequence,LocalEntryPackets.Town(actor)),token);
                 if(world is not null)await world.UpdateTownAsync(owner,actor,token);
+                if(context.ChannelId==LocalChannelCatalog.DarkDimensionId&&assets is not null&&LocalDarkDimension.Allowed(arrived))
+                {
+                    var history=await assets.ReadAbaddonHistoryAsync(owner.Snapshot.Get<LocalAccountSnapshot>()!,token);
+                    if(target.Matches(owner.Id,owner.Snapshot))
+                        await SendDarkBoard(context,packet.Sequence,LocalDarkDimension.Read(history,arrived.Id,DateTimeOffset.UtcNow),token);
+                }
                 await context.RecordResultAsync("SemiRaidLobby",$"channel={context.ChannelId} town={point.Town} area={point.Area}");
             }
             else await context.RecordResultAsync("SemiRaidLobbyRejected",moved.Status);

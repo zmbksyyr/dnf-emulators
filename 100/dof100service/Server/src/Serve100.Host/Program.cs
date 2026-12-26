@@ -425,6 +425,7 @@ public static class Program
                         Dungeons=(LocalDungeonCatalog)sp.GetRequiredService<ILocalDungeonCatalog>(),Drops=sp.GetService<LocalDungeonDropCatalog>(),
                         SpecialLimit=dungeon=>sp.GetService<ILocalDungeonSpecialRewardCatalog>()?.DailyLimit(dungeon)??0,
                         WardrobeResources=sp.GetRequiredService<PvfResourceProvider>(),
+                        WeaponSkinCatalog=sp.GetRequiredService<LocalWeaponSkinCatalog>(),
                         WorldDrops=sp.GetService<LocalAwakeningMaterialDropCatalog>(),SelfLoop=sp.GetService<SelfLoopStore>(),
                         LuckyBoxes=sp.GetService<LocalPvfAncientHeroLuckyBoxCatalog>()});
             if(gmWeb && gameplay.LocalAccountEnabled)
@@ -508,7 +509,8 @@ public static class Program
     private static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> GameplayRoutes(IServiceProvider services,bool delegatedCombat)
     {
         var quests=services.GetRequiredService<ILocalQuestCatalog>();
-        IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes=LocalSkillsModule.Routes(new LocalQuestsModule(quests,LocalAssetsModule.ProjectGameplayAsync)
+        var questModule=new LocalQuestsModule(quests,LocalAssetsModule.ProjectGameplayAsync);
+        IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes=LocalSkillsModule.Routes(questModule
             .Routes(LocalSpecialAssetsModule.Routes(LocalAssetsModule.Routes(services.GetRequiredService<LocalEntryModule>().Routes(),services.GetRequiredService<LocalInventorySortCatalog>().Prepare),services.GetRequiredService<LocalAvatarCloneCatalog>().Prepare)),quests)
             .Concat(LocalCommerceModule.Routes()).Concat(LocalLotteryModule.Routes()).Concat(LocalEquipmentCraftModule.Routes()).Concat(LocalPotionModule.Routes()).Concat(LocalTeleportModule.Routes()).Concat(LocalPlayerMailModule.Routes(world:services.GetService<LocalPartyWorld>())).Concat(LocalFateExchangeModule.Routes())
             .Concat(LocalFateExchangeModule.TradingRoutes())
@@ -559,6 +561,7 @@ public static class Program
             Action<GmPickupNotice>? pickup=services.GetService<GmWebService>() is {} gmWeb?gmWeb.NotifyPickup:null;
             routes=LocalRubyTreasureModule.Routes(LocalTournamentModule.Routes(LocalDungeonSettlementModule.Routes(
                 LocalDungeonDropsModule.Routes(LocalDungeonCombatModule.Routes(routes,quests),pickup))));
+            routes=questModule.StoryRoutes(routes,services.GetRequiredService<ILocalDungeonCatalog>());
         }
         if(delegatedCombat)routes=LocalDungeonSpecialRewardsModule.Routes(routes);
         if(delegatedCombat)
@@ -573,6 +576,7 @@ public static class Program
             routes=LocalExpertJobModule.Routes(routes,services.GetRequiredService<LocalPvfItemTemplates>().ExpertJobs,quests);
         }
         if(delegatedCombat)routes=LocalAbaddonModule.Routes(routes);
+        if(delegatedCombat)routes=LocalAltarModule.Routes(routes,quests);
         if(delegatedCombat)routes=LocalLostLandModule.Routes(routes,quests,services.GetService<LocalPartyWorld>());
         routes=routes.Concat(LocalRaidModule.Routes()).Concat(LocalRaidCardsModule.Routes()).Concat(LocalRaidAuctionModule.Routes());
         var gmItems=new LocalGmModule(services.GetRequiredService<LocalGmPolicy>(),
@@ -607,7 +611,14 @@ public static class Program
         routes=LocalDailyAttendanceModule.Routes(routes);
         if(delegatedCombat)routes=LocalEvildomWarModule.Routes(routes,services.GetService<LocalPartyWorld>());
         if(delegatedCombat)routes=LocalExileModule.Routes(routes,services.GetService<LocalPartyWorld>());
-        if(delegatedCombat)routes=LocalSemiRaidLobbyModule.Routes(LocalBlackCrowModule.Routes(routes,()=>services.GetRequiredService<Lazy<LocalBlackCrowRules?>>().Value,services.GetService<LocalPartyWorld>()),services.GetService<LocalPartyWorld>(),services.GetService<LocalSemiRaidReconnect>());
+        if(delegatedCombat)routes=LocalSemiRaidLobbyModule.Routes(LocalBlackCrowModule.Routes(routes,()=>services.GetRequiredService<Lazy<LocalBlackCrowRules?>>().Value,services.GetService<LocalPartyWorld>()),services.GetService<LocalPartyWorld>(),services.GetService<LocalSemiRaidReconnect>(),services.GetRequiredService<ILocalAssetsStore>());
+        if(delegatedCombat)
+        {
+            routes=LocalEmpireArenaModule.Routes(routes);
+            routes=LocalDazzlementModule.Routes(routes,services.GetRequiredService<LocalPvfItemTemplates>());
+            routes=LocalGraveModule.Routes(routes);
+            routes=LocalAeternaModule.Routes(routes,(LocalDungeonCatalog)services.GetRequiredService<ILocalDungeonCatalog>());
+        }
         if(delegatedCombat)routes=LocalBlackCrowEliteModule.Wrap(routes,services.GetService<SqliteStateStore>());
         routes=LocalWeeklyMissionModule.Routes(routes);
         var titleBook=services.GetRequiredService<LocalTitleBookCatalog>();
@@ -662,6 +673,8 @@ public static class Program
                 templates:services.GetRequiredService<ILocalItemTemplates>());
             executor=new LocalSemiRaidReconnectExecutor(assets,services.GetRequiredService<Lazy<LocalExileRules?>>().Value,
                 services.GetRequiredService<Lazy<LocalEvildomWarRules?>>().Value,services.GetRequiredService<Lazy<LocalBlackCrowRules?>>().Value,executor);
+            executor=new LocalEmpireArenaExecutor(assets,executor,services.GetRequiredService<LocalPvfItemTemplates>());
+            executor=new LocalDazzlementExecutor(assets,executor,services.GetRequiredService<LocalPvfItemTemplates>());
             executor=new LocalSemiRaidRetryExecutor(assets,services.GetRequiredService<ILocalItemTemplates>(),executor);
             executor=new LocalDungeonCombatExecutor(assets,quests,progression,services.GetRequiredService<ILocalDungeonExperienceCatalog>(),
                 executor,true,services.GetRequiredService<ILocalDungeonDropCatalog>(),services.GetRequiredService<ILocalSkillCatalog>(),services.GetRequiredService<ILocalItemTemplates>().Get,
@@ -1062,6 +1075,8 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             if(dungeons is LocalDungeonCatalog admissions)
                 foreach(uint id in admissions.PreparedDefinitions().Select(d=>d.EntryMaterialId).Where(id=>id!=0).Distinct())
                     items.PrepareGm(id);
+            items.Prepare([10304532u,10304533u]);
+            foreach(uint id in new[]{LocalDarkDimension.TraceReward,LocalDarkDimension.FloorBox,LocalDarkDimension.VictoryBox})items.PrepareGm(id);
             // Event 2585 rewards. PrepareGm reads the PVF common inventory
             // flag; the generic Prepare path does not set it.
             foreach(uint id in LocalWiseDnfLifeRules.RewardTemplates)items.PrepareGm(id);

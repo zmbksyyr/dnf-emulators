@@ -11,6 +11,13 @@ public static class LocalDungeonCinematicDestroy
     public static bool Matches(LocalDungeonDeathCommand report)=>!report.GmAuthorized
         &&LocalDungeonCombatRules.BodyMatches(report)&&report.ReportedOwnerKey==ushort.MaxValue
         &&report.CompleteBody.Length==74&&report.CompleteBody[30]==0&&report.CompleteBody[68]==7;
+    // 3171 的电影 105/106 对行 0、1 指定 SHOW DIE 1，客户端可发普通死亡原因 0。
+    // 行 7 是隐藏销毁，仍要求原因 7；行 1 仍必须等 59521 的死亡收据。
+    public static bool Matches(LocalDungeonDeathCommand report,uint dungeon,uint map,uint code,LocalDungeonCinematicDestroyRule rule)
+        =>Matches(report)||dungeon==13&&map==57926
+            &&(code,rule.Movie,rule.Index,rule.TriggerIndex) is (33,105,0,null) or (50094,106,1,2)
+            &&!report.GmAuthorized&&LocalDungeonCombatRules.BodyMatches(report)&&report.ReportedOwnerKey==ushort.MaxValue
+            &&report.CompleteBody.Length==74&&report.CompleteBody[30]==0&&report.CompleteBody[68]==0;
     public static LocalDungeonCinematicDestroyRule? Rule(LocalDungeonRoom room,int index)
         =>room.CinematicDestroys.SingleOrDefault(r=>r.Index==index);
     public static void ValidateQuest(LocalQuestDefinition quest,ushort id,string hash,uint dungeon)
@@ -28,7 +35,7 @@ public static class LocalDungeonCinematicDestroy
         var rule=Rule(room,index)??throw new InvalidDataException("No frozen cinematic DESTROY for this generated actor");
         if(LocalNoireCinematic.SharedLayer(definition,room)&&!LocalNoireCinematic.Loaded(run))
             throw new InvalidDataException("Noire destruction requires its loaded final movie layer");
-        if(!Matches(report)||report.ActorKey!=actor||!run.Current(account)||!assets.Current(account)
+        if(!Matches(report,definition.Id,room.MapId,room.Monsters[index].Code,rule)||report.ActorKey!=actor||!run.Current(account)||!assets.Current(account)
             ||run.Phase!=LocalDungeonPhase.Ready||run.Death is not null||!run.InitializedRooms.Contains((room.X,room.Y))
             ||account.Selected is not {Gameplay.Initialized:true} character||character.Gameplay.Progression.Hp==0)
             throw new InvalidDataException("Cinematic destruction requires its current loaded living owner");
@@ -67,7 +74,7 @@ public static class LocalDungeonCinematicDestroy
         var body=Convert.FromBase64String(input.Body).ToImmutableArray();
         var report=new LocalDungeonDeathCommand(input.Actor,ushort.MaxValue,body);
         if(input.Source!=LocalDungeonCombatRules.Source||input.Version!=Version||input.Class!=1||input.Opcode!=39
-            ||input.AiScriptIndex is not null||!Matches(report)||rule.Movie==0||rule.Hash.Length!=64||!rule.Hash.All(Uri.IsHexDigit)
+            ||input.AiScriptIndex is not null||!Matches(report,input.Dungeon,input.MapId,input.Code,rule)||rule.Movie==0||rule.Hash.Length!=64||!rule.Hash.All(Uri.IsHexDigit)
             ||proof.QuestId==0||proof.QuestHash.Length!=64||!proof.QuestHash.All(Uri.IsHexDigit)
             ||input.Actor<402+rule.Index||input.CleanupBossActor!=0||input.CompanionActor!=0
             ||input.ExperienceAward!=0||result.ExperienceAward!=0||!result.Drops.IsEmpty||result.DropRuleHash.Length!=0||result.QuestDrop is not null

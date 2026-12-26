@@ -1,7 +1,57 @@
+using Serve100.Game;
+using Serve100.Infrastructure.Storage;
+using Serve100.Protocol;
+
 namespace Serve100.Tests;
 
 internal static partial class CommerceIntegrationTests
 {
+    private sealed class SaleMaterialItems:ILocalItemTemplates
+    {
+        public LocalItemTemplate? Get(uint id)=>id==10?new(10,LocalItemKind.Stackable,121,176,ushort.MaxValue,5,0,1,ushort.MaxValue,Hash):null;
+    }
+    private static async Task SaleBluePinsTcp()
+    {
+        string folder=Path.Combine(Program.Work,"commerce-blue-pins");Directory.CreateDirectory(folder);
+        // Blue locks are persisted in native_item_protection, not the legacy commerce.db.
+        string seed=Path.Combine(folder,"commerce.db"),players=Path.Combine(folder,"players.sqlite3");
+        await Seed(seed);await SqliteStateStore.CreatePlayersAsync(players,seed,null,default);
+        await using var fixture=await Fixture.Create(folder,items:new SaleMaterialItems(),acquisitionProjection:true,
+            nativeStore:SqliteStateStore.OpenPlayers(players,folder));
+        using var socket=await fixture.Open();await Enter(socket);
+        var buy=await Run(fixture.Sessions.Last(),new LocalNpcBuyCommand(30,10,13,1,2));
+        Check.Equal(LocalCommerceStatus.Bought,buy.Result);
+        byte[] Request(byte slot)=>[0,slot,0,0,0,0,0,0];
+        byte[] Ack(byte slot)=>[1,0,slot,0,0,0,0,0];
+        foreach(byte slot in new byte[]{122,123})
+        {
+            await Send(socket,705,Request(slot),slot);
+            Check.Bytes(Ack(slot),(await Expected(socket,1,705,slot)).Body);
+        }
+        var before=await fixture.Store.ReadAssetsAsync(fixture.Account,default);
+        // Sell an unrelated stack, then a blue-pinned stack. The second pin must stay on its original UID.
+        foreach(byte slot in new byte[]{121,122})
+        {
+            ushort seq=(ushort)(slot+100);
+            byte[] request=new PacketWriter().U32(1).U32(2).U8(1).U8(0).U16(slot).U32(5).U32(2u*(slot+5u)).Bytes();
+            await Send(socket,22,request,seq);
+            uint gold=slot==121?445u:455u;
+            Check.Bytes(new PacketWriter().U8(1).U32(gold).U32(1).U8(0).U16(slot).U32(5).Bytes(),
+                (await Expected(socket,1,22,seq)).Body);
+            AssertBag((await Expected(socket,0,13,seq)).Body,gold,slot==121?8u:3u);
+            var saved=await fixture.Store.ReadAssetsAsync(fixture.Account,default);
+            var remaining=before.Items.Where(row=>row.Slot>slot).OrderBy(row=>row.Slot).ToArray();
+            Check.Equal(remaining.Length,saved.Items.Length);
+            foreach(var row in remaining)
+            {
+                Check.True(row.Attributes.NativeSortLocked&&LocalItemRules.Same(row,saved.Items.Single(i=>i.Slot==row.Slot)));
+                Check.Bytes(Ack((byte)row.Slot),(await Expected(socket,1,705,seq)).Body);
+            }
+        }
+        // Also catches any stale lock replay after the sole surviving pin.
+        await Send(socket,706,Request(123),300);
+        Check.Bytes(Ack(123),(await Expected(socket,1,706,300)).Body);
+    }
     private static async Task TownShopTcp()
     {
         string folder=Path.Combine(Program.Work,"town-commerce-tcp");Directory.CreateDirectory(folder);

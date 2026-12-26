@@ -20,7 +20,7 @@ public sealed record LocalAuctionBuy(long Id,uint Template,uint Quantity,uint Qu
 public sealed record LocalAuctionCancel(long Id) : LocalAuctionAction;
 public sealed record LocalAuctionCollect : LocalAuctionAction;
 
-public sealed partial class SqliteStateStore
+public sealed partial class SqliteStateStore:ILocalGmAuctionStore
 {
     // Auction escrow belongs to a character. Never edit an offline or concurrently online
     // seller's wallet on a buyer command. C188 collects proceeds under the seller's own lease.
@@ -101,8 +101,41 @@ public sealed partial class SqliteStateStore
             &&row.Detail.IsDefaultOrEmpty&&!row.Raw119.IsDefault&&row.Raw119.Length==119&&row.Raw119[13]==1;
     }
 
-    public async ValueTask<IPreparedLocalAssetsWrite?> PrepareAuctionAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,
+    public ValueTask<IPreparedLocalAssetsWrite?> PrepareAuctionAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         LocalAuctionAction action,CancellationToken token)
+        =>PrepareAuctionCore(account,before,action,token,null,null,null);
+
+    public async ValueTask<IPreparedLocalAssetsWrite> PrepareWebAuctionAsync(LocalGmWebTarget? target,LocalAccountSnapshot account,
+        LocalAssetsSnapshot assets,LocalGmAuctionCommand op,LocalRewardReceipt receipt,CancellationToken token)
+    {
+        if(op.Request==Guid.Empty||op.Account!=account.Account||op.Character!=account.Selected?.Id||op.Revision!=assets.Revision)
+            throw new LocalEntryLeaseException();
+        LocalAuctionAction action;
+        if(op.Action=="offer")
+        {
+            if(op.UnitPrice==0||op.Count==0||(ulong)op.UnitPrice*op.Count>int.MaxValue)
+                throw new InvalidDataException("上架总价必须在 1 至 2147483647 金币之间。");
+            if(op.Instance==Guid.Empty||!LocalItemRules.All(assets).Any(x=>x.Location==0&&x.Slot==op.Slot&&x.InstanceId==op.Instance))
+                throw new InvalidDataException("背包物品已变化，请重新选择。");
+            action=new LocalAuctionList(op.Slot,op.Item,op.Count,op.UnitPrice*op.Count);
+        }
+        else
+        {
+            if(op.ListingId<=0||op.Quantity==0||op.TotalPrice/op.Quantity!=op.UnitPrice)
+                throw new InvalidDataException("挂单报价无效。");
+            action=op.Action switch
+            {
+                "withdraw"=>new LocalAuctionCancel(op.ListingId),
+                "buy" when op.Count>0&&op.Count<=op.Quantity=>new LocalAuctionBuy(op.ListingId,op.Item,op.Count,
+                    op.Count==op.Quantity?op.TotalPrice:op.Count*op.UnitPrice),
+                _=>throw new InvalidDataException("拍卖操作或数量无效。")
+            };
+        }
+        return (await PrepareAuctionCore(account,assets,action,token,target,op,receipt))!;
+    }
+
+    private async ValueTask<IPreparedLocalAssetsWrite?> PrepareAuctionCore(LocalAccountSnapshot account,LocalAssetsSnapshot before,
+        LocalAuctionAction action,CancellationToken token,LocalGmWebTarget? target,LocalGmAuctionCommand? web,LocalRewardReceipt? receipt)
     {
         if(!before.Current(account)||account.Account!=LocalAccountContext.Current)throw new LocalEntryLeaseException();
         if(_currentCarryPolicy is not ILocalPlayerMailPolicy policy)throw new InvalidDataException("Auction trade policy unavailable");
@@ -126,7 +159,7 @@ public sealed partial class SqliteStateStore
                 ||sell.Total==uint.MaxValue&&sell.Opening==0||sell.Total!=uint.MaxValue&&(sell.Total<sell.Quantity||sell.Total>int.MaxValue)
                 ||sell.Opening>int.MaxValue||sell.Opening>sell.Total||!Auctionable(row,policy))
                 throw new InvalidDataException("Auction requires a transferable inventory item and valid prices");
-            next=LocalAssetMutations.Consume(account,before,new LocalAssetDebit(row.InstanceId,sell.Quantity,row));
+            next=LocalAssetMutations.PlanChange(account,before,[new(row.InstanceId,sell.Quantity,row)],[],new(),receipt);
             string frozen=JsonSerializer.Serialize(row with {InstanceId=Guid.Empty,Count=sell.Quantity});
             var traits=AuctionTraits(row,policy);
             update=sql=>
@@ -219,6 +252,8 @@ public sealed partial class SqliteStateStore
                 var entry=sql.Read($"SELECT {AuctionColumns},l.seller,c.account {AuctionFrom} JOIN local_entry_characters c ON c.id=l.seller WHERE l.id=@p0 AND l.quantity>0",
                     r=>(Lot:ReadAuctionLot(r),Item:r.GetString(5),Seller:r.GetInt64(9),Account:r.GetString(10)),id).SingleOrDefault();
                 var lot=entry.Lot??throw new InvalidDataException("Auction listing absent");
+                if(web!=null&&(web.Item!=lot.Template||web.Quantity!=lot.Quantity||web.TotalPrice!=lot.Total))
+                    throw new InvalidDataException("挂单数量或价格已变化，请重新查询。");
                 var item=ReadEscrow(lot,entry.Item);
                 bool botSeller=entry.Account==AuctionBotAccount;
                 if(action is LocalAuctionCancel)
@@ -270,12 +305,12 @@ public sealed partial class SqliteStateStore
                         var delivery=LocalMailboxRules.DeliverAuction(actor.Id,actor.Gameplay.Mailbox,mailKey,"拍卖行购买",mailItem,checked((uint)mailNow));
                         if(!delivery.Created)throw new InvalidDataException("Auction mail already delivered");
                         resultActor=actor with {Gameplay=actor.Gameplay with {Mailbox=delivery.Next}};
-                        next=LocalAssetMutations.PlanChange(account,before,[],[],new(Gold:(long)credit-paid));
+                        next=LocalAssetMutations.PlanChange(account,before,[],[],new(Gold:(long)credit-paid),receipt);
                     }
                     else
                     {
                         // 撤单：物品直接返还卖家背包（保持既有行为）。
-                        next=LocalAssetMutations.PlanChange(account,before,[],[new(item.Template,count,item.Attributes,item.Raw119,item.Detail)],new(Gold:(long)credit-paid));
+                        next=LocalAssetMutations.PlanChange(account,before,[],[new(item.Template,count,item.Attributes,item.Raw119,item.Detail)],new(Gold:(long)credit-paid),receipt);
                     }
                     update=writer=>
                     {
@@ -302,7 +337,7 @@ public sealed partial class SqliteStateStore
                 }
             }
         }
-        return await PrepareGameplayChangeCore(account,before,resultActor,next,null,token,onWrite:update);
+        return await PrepareGameplayChangeCore(account,before,resultActor,next,null,token,webTarget:target,onWrite:update);
     }
 
     private static LocalItemAsset ReadEscrow(LocalAuctionLot lot,string json)

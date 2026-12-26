@@ -35,6 +35,12 @@ internal static partial class LocalGmHostTests
         Route(400001551,109012547,9,400004342,400004343,400004344,400004345,400004346,400004347,400004348);
         Route(400001552,109012541,7,400004349,400004350,400004352,400004351,400004353);
         Route(400001553,109012554,10,400004355,400004356,400004358,400004359,400004357,400004361,400004362,400004363);
+        var alternate=catalog.OzmaGuideDungeon(400001553)!;
+        var chariot=LocalDungeonState.Empty with {Gate=196,Definition=alternate,Phase=LocalDungeonPhase.Ready,
+            Room=alternate.Rooms.Single(r=>r.MapId==400004362),InitializedRooms=[(4,0)]};
+        Check.Equal(400004363u,LocalDungeonNavigation.Destination(chariot,5,0).MapId);
+        Check.Throws<InvalidDataException>(()=>LocalDungeonNavigation.Destination(chariot,3,0));
+        Check.True(!chariot.DungeonCleared&&chariot.ClearedRooms.IsEmpty&&chariot.DeadActors.IsEmpty);
         Route(400001554,109012561,4,400004364,400004365);
         Route(400001555,109010898,7,400004366,400004367,400004368,400004369,400004370);
         foreach(uint excluded in new uint[]{100000593,100000611,400001556,0})Check.True(catalog.OzmaGuideDungeon(excluded) is null);

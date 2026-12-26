@@ -65,6 +65,7 @@ public sealed record LocalTalismanCommand(LocalTalismanAction Action):SessionCom
     // 移动：目标槽 FFFF 表示由服务器找空位。
     public byte SourceList {get;init;}
     public byte DestinationList {get;init;}
+    public bool ReverseUnequip {get;init;}
 }
 public sealed record LocalTalismanAward(LocalTalismanRow Row,bool Upgraded);
 public sealed record LocalTalismanOutcome(string Status,string? Reason=null,LocalTalismanState? State=null,
@@ -291,6 +292,8 @@ public sealed partial class LocalTalismanRules
                         throw new LocalTalismanException("没有可用的护石位置。");
                     byte list=remove?(byte)46:(byte)3;
                     var other=rows.Any(x=>x.List==list&&x.Slot==to)?Take(list,to):null;
+                    if(request.ReverseUnequip&&other is not null)
+                        throw new LocalTalismanException("护石栏位置已被占用，请重新打开背包。");
                     Replace(source,source with {List=list,Slot=to});
                     if(other is not null)Replace(other,other with {List=source.List,Slot=source.Slot});
                     ushort body=remove?source.Slot:to;

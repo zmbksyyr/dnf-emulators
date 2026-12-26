@@ -65,10 +65,11 @@ internal static partial class CommerceIntegrationTests
         Check.Equal(checked((uint)(state?.ExpiresAt??0)),BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(at+4)));
         if(mode is 1 or 3)Check.Equal((byte)255,body[at+8]);
     }
-    private static async Task<LocalNameTagState> NameTagPurchase(Fixture fixture,Socket socket,uint[] commodities,ushort sequence,long cera,int count)
+    private static async Task<LocalNameTagState> NameTagPurchase(Fixture fixture,Socket socket,uint[] commodities,ushort sequence,long cera,int count,byte model=255)
     {
         var before=await fixture.Store.ReadAssetsAsync(fixture.Account,default);
-        await Send(socket,64,NameTagCart(commodities),sequence);
+        byte[] body=NameTagCart(commodities);body[6]=model;
+        await Send(socket,64,body,sequence);
         for(int i=0;i<commodities.Length;i++)Check.Bytes(CashCartAck(commodities[i],(uint)i,(uint)commodities.Length-1),(await Expected(socket,1,64,sequence)).Body);
         byte[] wallet=new byte[13];wallet[0]=1;BinaryPrimitives.WriteUInt32LittleEndian(wallet.AsSpan(1),checked((uint)cera));
         Check.Bytes(wallet,(await Expected(socket,0,53,sequence)).Body);
@@ -125,10 +126,10 @@ internal static partial class CommerceIntegrationTests
             await CashCartBarrier(socket,3780);Check.Equal(facts,CashCartFacts(path));Check.True(fixture.Account.Selected!.Gameplay.NameTag is null);
             Sql(path,"DROP TRIGGER reject_name_tag");
             long start=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            var first=await NameTagPurchase(fixture,socket,[CashNameTagTests.SevenDay],2781,4700,0);
+            var first=await NameTagPurchase(fixture,socket,[CashNameTagTests.SevenDay],2781,4700,0,model:0);
             Check.Equal(CashNameTagTests.Template,first.TemplateId);Check.True(first.ExpiresAt>=start+604800&&first.ExpiresAt<=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+604800);
-            facts=CashCartFacts(path);Check.Equal(first,await NameTagPurchase(fixture,socket,[CashNameTagTests.SevenDay],2781,4700,0));Check.Equal(facts,CashCartFacts(path));
-            byte[] wrong=NameTagCart(CashNameTagTests.SevenDay);wrong[6]=0;
+            facts=CashCartFacts(path);Check.Equal(first,await NameTagPurchase(fixture,socket,[CashNameTagTests.SevenDay],2781,4700,0,model:0));Check.Equal(facts,CashCartFacts(path));
+            byte[] wrong=NameTagCart(CashNameTagTests.SevenDay);wrong[6]=1;
             await Send(socket,64,wrong,2782);Check.Bytes(CashCartFailure(CashNameTagTests.SevenDay,20),(await Expected(socket,1,64,2782)).Body);
             await CashCartBarrier(socket,3782);Check.Equal(facts,CashCartFacts(path));
             var extended=await NameTagPurchase(fixture,socket,[CashNameTagTests.ThirtyDay],2783,4100,0);Check.Equal(first.ExpiresAt+2592000,extended.ExpiresAt);

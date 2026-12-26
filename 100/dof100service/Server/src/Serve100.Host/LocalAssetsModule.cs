@@ -214,6 +214,7 @@ public static class LocalAssetsModule
         LocalAssetsRules.Validate(assets,account);
         var packets=GameplayPackets(assets,context.CashPurchaseLimits,account.Selected,context.CharacterCashPurchaseLimits,context.CashPurchasePolicies,context.CharacterCashPurchasePolicies);
         foreach(var packet in packets)await Notice(context,sequence,packet.Opcode,packet.Body,token);
+        await LocalItemProtectionModule.ReplayLocksAsync(context,sequence,assets,token);
     }
     private static ValueTask Notice(RouteContext context,ushort sequence,ushort opcode,byte[] body,CancellationToken token)
         =>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,sequence,body),token);

@@ -16,7 +16,8 @@ internal static class LocalGmGameTests
     {
         yield return("GM strict text grammar default-disabled account policy scene and durable owner fences",Authorization);
         yield return("GM item grant uses shared capacity carrying UID audit exact replay and SQLite rollback",Items);
-        yield return("GM forced quest activation and clear flag preserve rewards materials growth and unrelated tasks",Quests);
+        yield return("GM quest acceptance recursively clears only required prerequisites without rewards and preserves unrelated tasks",Quests);
+        yield return("GM quest ready survives reload and grants normal rewards only once on player hand-in",QuestReady);
         yield return("GM room kill preserves normal death EXP drop task receipts and rejects stale actor plans",Kill);
         yield return("GM unknown COMMIT retires session and cold read recovers one committed grant",UnknownCommit);
         foreach(var test in LocalGmCeraTests.Cases())yield return test;
@@ -130,18 +131,83 @@ internal static class LocalGmGameTests
         before=full.Assets;Check.Equal(LocalGmStatus.Rejected,(await full.Gm(Intent("//item 120"))).Result);await full.ColdUnchanged(before);
         var heavy=await New("weight",carry:new Carry(),weight:15);Check.Equal(LocalGmStatus.Rejected,(await heavy.Gm(Intent("//item 110 2"))).Result);await heavy.ColdUnchanged(heavy.Assets);
     }
+    private static async Task QuestReady()
+    {
+        var f=await New("quest-ready");
+        var q=LocalQuestCatalog.Parse(100,LocalGameplayRulesTests.MeetNpc.Replace("meet npc","seeking")
+            .Replace("100\n[/int data]","110 2\n[/int data]")) with {GoldRequirement=50,GoldAward=20,Rewards=[new(110,3)]};
+        var catalog=new LocalGameplayRulesTests.QuestCatalog(q){Award=1};
+        var target=new LocalGmSelection(f.Account.OwnerGuid,f.Account.Account,f.Account.Selected!.Id,f.Account.Epoch,null);
+        var gm=f.Executor(catalog,policy:new LocalGmPolicy([]));
+        var player=new LocalQuestsExecutor(f.Store,catalog,new LocalGameplayRulesTests.ProgressionCatalog(),
+            id=>id==110?Stack:null,new FoundationExecutor());
+        async Task<LocalGmStatus> Ready(Guid op)=>
+            ((LocalGmOutcome)f.Apply(await gm.ExecuteAsync(new LocalGmWebCommand(new LocalGmWebQuestCommand(target,
+                LocalGmWebQuestAction.Ready,q.Id,op)),f.Context,default)).Outcome!).Result;
+        async Task<LocalGameplayOutcome> Play(SessionCommand command)=>
+            (LocalGameplayOutcome)f.Apply(await player.ExecuteAsync(command,f.Context,default)).Outcome!;
+        Check.Equal(LocalGmStatus.Rejected,await Ready(Guid.NewGuid()));
+        Check.Equal(LocalGameplayStatus.Accepted,(await Play(new LocalQuestAcceptCommand(q.Id))).Result);
+        Check.Equal(LocalGameplayStatus.Rejected,(await Play(new LocalQuestCompleteCommand(q.Id))).Result);
+        var before=f.Assets;var progress=f.Account.Selected!.Gameplay.Progression;
+        Guid operation=Guid.NewGuid();
+        Check.Equal(LocalGmStatus.Granted,await Ready(operation));
+        Check.Equal(LocalGmStatus.Replay,await Ready(operation));
+        Check.Equal(LocalGmStatus.Unchanged,await Ready(Guid.NewGuid()));
+        f.Account=await new SqliteStateStore(f.Path).ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);
+        var saved=f.Account.Selected!;
+        Check.True(saved.Gameplay.Quests.Active[q.Id].GmReady&&!saved.Gameplay.Quests.Cleared.ContainsKey(q.Id));
+        Check.Equal(0u,LocalQuestsRules.Remaining(saved,f.Assets,q,catalog));
+        Check.Equal(progress,saved.Gameplay.Progression);Check.Equal(before.Gold,f.Assets.Gold);
+        Check.True(f.Assets.Items.IsEmpty&&!f.Assets.Receipts.ContainsKey("quest:100"));
+        Check.Equal(LocalGameplayStatus.Progressed,(await Play(new LocalQuestTriggerCommand(q.Id,0,0))).Result);
+        var claimed=await Play(new LocalQuestCompleteCommand(q.Id));
+        Check.True(claimed.Result==LocalGameplayStatus.Completed,claimed.Reason??claimed.Status);
+        Check.Equal(before.Gold+20,f.Assets.Gold);Check.Equal(3u,f.Assets.Items.Single().Count);
+        Check.True(f.Account.Selected!.Gameplay.Progression.Experience>progress.Experience);
+        Check.True(!f.Account.Selected.Gameplay.Quests.Active.ContainsKey(q.Id)&&f.Account.Selected.Gameplay.Quests.Cleared[q.Id]==1);
+        var after=f.Assets;
+        Check.Equal(LocalGameplayStatus.Completed,(await Play(new LocalQuestCompleteCommand(q.Id))).Result);
+        Check.Equal(LocalGmStatus.Rejected,await Ready(Guid.NewGuid()));
+        await f.ColdUnchanged(after);
+    }
     private static async Task Quests()
     {
-        var f=await New("quests");var q=LocalQuestCatalog.Parse(100,LocalGameplayRulesTests.MeetNpc) with
+        var f=await New("quests");
+        var first=LocalQuestCatalog.Parse(98,LocalGameplayRulesTests.MeetNpc) with
+            {GoldAward=500,Materials=[new(110,2)],Rewards=[new(110,3)]};
+        var prerequisite=first with {Id=99,Required=[[98]]};
+        var q=LocalQuestCatalog.Parse(100,LocalGameplayRulesTests.MeetNpc) with
             {MinimumLevel=50,Required=[[99]],AwakeningAward=new(0,0),Materials=[new(110,2)],Rewards=[new(110,3)]};
-        var foreign=q with {Id=101,Job=1};var another=q with {Id=102,Required=[]};
-        var catalog=new LocalGameplayRulesTests.QuestCatalog(q,foreign,another);var original=f.Account.Selected!;
-        Check.Equal(LocalGmStatus.QuestAccepted,(await f.Gm(Intent("//quest 100"),catalog)).Result);
-        Check.Equal(1u,f.Account.Selected!.Gameplay.Quests.Active[100].Remaining.Single());
-        var before=f.Assets;Check.Equal(LocalGmStatus.Unchanged,(await f.Gm(Intent("//quest 100"),catalog)).Result);await f.ColdUnchanged(before);
+        var foreign=first with {Id=101,Job=1};
+        var alternative=first with {Id=102,Required=[[105],[99]]};
+        var blocked=first with {Id=106,Required=[[105,101],[999]]};
+        var catalog=new LocalGameplayRulesTests.QuestCatalog(first,prerequisite,q,foreign,alternative,first with {Id=105},blocked);
+        var original=f.Account.Selected!;var before=f.Assets;var accept=Intent("//quest 100");
+        Check.Equal(LocalGmStatus.Rejected,(await f.Gm(Intent("//quest 106"),catalog)).Result);
+        Check.Equal(original,f.Account.Selected!);await f.ColdUnchanged(before);
+        Sql(f.Path,"CREATE TRIGGER gm_accept_fail BEFORE UPDATE OF gameplay_json ON local_entry_characters BEGIN SELECT RAISE(ABORT,'GM prerequisite rollback'); END;");
+        Check.Equal(LocalGmStatus.PersistenceFailure,(await f.Gm(accept,catalog)).Result);
+        Check.Equal(original,f.Account.Selected!);await f.ColdUnchanged(before);
+        Sql(f.Path,"DROP TRIGGER gm_accept_fail");
+        var unchanged=await new SqliteStateStore(f.Path).ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);
+        Check.True(unchanged.Selected!.Gameplay.Quests is {Active.IsEmpty:true,Cleared.IsEmpty:true});
+        Check.True(original.Level<q.MinimumLevel);
+        Check.Equal(LocalGmStatus.QuestAccepted,(await f.Gm(accept,catalog)).Result);
+        var state=f.Account.Selected!.Gameplay.Quests;
+        Check.Equal((byte)1,state.Cleared[98]);Check.Equal((byte)1,state.Cleared[99]);
+        Check.Equal((ushort)100,state.Active.Keys.Single());Check.Equal(1u,state.Active[100].Remaining.Single());
+        Check.True(!state.Cleared.ContainsKey(100)&&!f.Assets.Receipts.ContainsKey("quest:98")&&!f.Assets.Receipts.ContainsKey("quest:99"));
+        Check.Equal(before.Gold,f.Assets.Gold);Check.True(f.Assets.Items.IsEmpty);
+        Check.Equal(original.Gameplay.Progression,f.Account.Selected.Gameplay.Progression);
+        before=f.Assets;Check.Equal(LocalGmStatus.Replay,(await f.Gm(accept,catalog)).Result);
+        Check.Equal(LocalGmStatus.Unchanged,(await f.Gm(Intent("//quest 100"),catalog)).Result);
+        await f.ColdUnchanged(before);
         Check.Equal(LocalGmStatus.Rejected,(await f.Gm(Intent("//quest 101"),catalog)).Result);
         Check.Equal(LocalGmStatus.Rejected,(await f.Gm(Intent("//quest 999"),catalog)).Result);
-        await f.Gm(Intent("//quest 102"),catalog);await f.Gm(Intent("//item 110 2"));var held=f.Assets.Items.Single();
+        Check.Equal(LocalGmStatus.QuestAccepted,(await f.Gm(Intent("//quest 102"),catalog)).Result);
+        Check.True(!f.Account.Selected!.Gameplay.Quests.Cleared.ContainsKey(105));
+        await f.Gm(Intent("//item 110 2"));var held=f.Assets.Items.Single();
         Sql(f.Path,"CREATE TRIGGER gm_quest_fail BEFORE UPDATE OF gameplay_json ON local_entry_characters WHEN NEW.gameplay_json<>OLD.gameplay_json BEGIN SELECT RAISE(ABORT,'GM quest rollback'); END;");
         before=f.Assets;Check.Equal(LocalGmStatus.PersistenceFailure,(await f.Gm(Intent("//questclear2 100"),catalog)).Result);await f.ColdUnchanged(before);
         Check.True(f.Account.Selected!.Gameplay.Quests.Active.ContainsKey(100));Sql(f.Path,"DROP TRIGGER gm_quest_fail");
@@ -157,7 +223,7 @@ internal static class LocalGmGameTests
         Check.Equal(LocalGmStatus.Rejected,(await f.Gm(Intent("//quest 103"),new LocalGameplayRulesTests.QuestCatalog(unsupported))).Result);
         Check.Equal(LocalGmStatus.Rejected,(await f.Gm(Intent("//questclear2 103"),new LocalGameplayRulesTests.QuestCatalog(unsupported))).Result);
         var full=character with {Gameplay=character.Gameplay with {Quests=character.Gameplay.Quests with {Active=Enumerable.Range(1000,20).ToImmutableDictionary(i=>(ushort)i,_=>new LocalActiveQuest(Hash,[1],ImmutableHashSet<string>.Empty))}}};
-        Check.Throws<InvalidDataException>(()=>LocalGmQuestRules.Accept(full,q with {Id=104}));
+        Check.Throws<InvalidDataException>(()=>LocalGmQuestRules.Accept(full,q with {Id=104},catalog));
     }
     private static async Task Kill()
     {

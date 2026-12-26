@@ -18,6 +18,10 @@ internal static partial class LocalDungeonSettlementTests
     {
         var f=await Seed("equipment-gates");var move=ClearedEquipMove();
         Check.True(!f.Run.DungeonCleared && f.Run.ClearedRooms.IsEmpty && f.Run.DeadActors.IsEmpty);
+        var unseal=new LocalMagicSealCommand(1,9,ushort.MaxValue);
+        Check.True(LocalMagicSealRules.CanUnsealInDungeon(unseal,f.Account,f.Run,null));
+        Check.True(!LocalMagicSealRules.CanUnsealInDungeon(unseal with {ScrollSlot=10},f.Account,f.Run,null));
+        Check.True(!LocalMagicSealRules.CanUnsealInDungeon(new LocalMagicSealModifyCommand(1,9,0),f.Account,f.Run,null));
         // 神殿外围 C19：客户端将空格 44 放在前面，数量 0 表示两格整体交换。
         var drag=new LocalAssetMove(2,0,44,0,0,0,42,116030220,0,uint.MaxValue,0,0);
         // 实抓 N13 扩展 24 格；仅在独立夹具中还原容量，新角色的装备栏只到第 40 格。
@@ -51,7 +55,10 @@ internal static partial class LocalDungeonSettlementTests
             f.Run with {RunId=Guid.Empty},f.Run with {InCinematicLayer=true},f.Run with {InitializedRooms=[]},
             f.Run with {Death=new(0,0,0,1,"test")},f.Run with {Room=f.Run.Room! with {MapId=999}},
             f.Run with {Room=null},f.Run with {Definition=null}})
+        {
             Check.True(!LocalAssetsRules.CanMoveEquipment(f.Account,invalid,move));
+            Check.True(!LocalMagicSealRules.CanUnsealInDungeon(unseal,f.Account,invalid,null));
+        }
         var dead=f.Account.Selected! with {Gameplay=f.Account.Selected.Gameplay with
             {Progression=f.Account.Selected.Gameplay.Progression with {Hp=0}}};
         Check.True(!LocalAssetsRules.CanMoveEquipment(f.Account with {Selected=dead,Characters=[dead]},f.Run,move));

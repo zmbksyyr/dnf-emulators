@@ -18,6 +18,41 @@ internal static class BuiltInPotionTests
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
         yield return("Built-in Remy8 matching actual PVF acquisition and native recovery registration",ActualResources);
+        yield return("Fate coin 1047 actual PVF quick slot round trip, debit and shared cooldown",FateCoin);
+    }
+
+    private static async Task FateCoin()
+    {
+        using var effective=EffectiveConfiguration.Load(Program.Root);
+        using var provider=new PvfResourceProvider(effective.PvfPath,effective.ClientProfilePath);
+        var items=new LocalPvfItemTemplates(provider);
+        items.Prepare([1047]);
+        var coin=items.Get(1047)!;
+        Check.True(coin is not null,"Missing ordinary fate coin");
+        var definition=items.GetPotion(1047)!;
+        Check.True(definition is {ClientEffect:true,Hp:null,Mp:null,CooldownMilliseconds:10000,CooldownGroup:10});
+        var text=provider.ReadText("stackable/ftcoin.stk",65536);
+        Check.True(!new LocalPvfPotionCatalog().Prepare(coin! with {TemplateId=1048},text));
+        var f=await QuestCinematicTests.Fixture.Create("fate-coin");
+        var granted=LocalAssetsRules.PlanGrant(f.Account,f.Assets,new LocalAssetGrant(coin!,2,new(0,0)));
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,granted,default))
+        {write.Commit();f.Account=write.ProposedAccount;granted=write.ProposedAssets;}
+        var account=f.Account;
+        var original=LocalItemRules.All(granted).Single(r=>r.Template.TemplateId==1047);
+        Check.True(LocalItemQuickSlots.Slot(original.Slot));
+        var bag=LocalAssetsRules.Plan(account,granted,new(801,0,original.Slot,1047,0,0,65,0,0,uint.MaxValue,0,0)).Next;
+        account=LocalAssetsRules.ProposedAccount(account,granted,bag);
+        var quick=LocalAssetsRules.Plan(account,bag,ItemQuickSlotsTests.Move(original.Slot,65,1047,802)).Next;
+        account=LocalAssetsRules.ProposedAccount(account,bag,quick);
+        Check.True(LocalItemRules.Same(original,LocalItemRules.All(quick).Single(r=>r.Template.TemplateId==1047)));
+        var use=new LocalPotionUseCommand(803,original.Slot,0,123,1047);
+        var used=LocalPotionRules.Plan(account,quick,use,definition!,1000000);
+        Check.Equal(1u,LocalItemRules.All(used.Assets).Single(r=>r.InstanceId==original.InstanceId).Count);
+        Check.Equal(1010000L,used.Character.Gameplay.PotionCooldowns["group:10"]);
+        var after=account with {Selected=used.Character with {Revision=used.Assets.Revision},AssetRevision=used.Assets.AccountRevision};
+        Check.Throws<InvalidDataException>(()=>LocalPotionRules.Plan(after,used.Assets,use,definition!,1009999));
+        var final=LocalPotionRules.Plan(after,used.Assets,use,definition!,1010000);
+        Check.True(!LocalItemRules.All(final.Assets).Any(r=>r.InstanceId==original.InstanceId));
     }
 
     private static Task Resources()

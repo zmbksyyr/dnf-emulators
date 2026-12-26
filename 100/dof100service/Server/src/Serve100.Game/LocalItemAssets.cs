@@ -448,9 +448,8 @@ public static class LocalAssetMutations
             ushort last=grant.Template.AccountCommonInventory?(ushort)(LocalItemRules.CommonInventorySlotCount-1):LocalItemRules.BagLastSlot(grant.Template,before);
             uint capacity=LocalItemRules.StackCapacity(grant.Template);
             var sample=new LocalItemAsset(grant.PreserveIdentity,grant.Template,1,destination,first,grant.Attributes,raw,grant.Detail.IsDefault?[]:grant.Detail);
-            // Sealed acquisitions enter the bag already unsealed. Identity-preserving
-            // transfers keep the exact reserved instance until its first equip.
-            if(grant.PreserveIdentity==Guid.Empty)sample=LocalBindingOnWearRules.Unseal(sample);
+            // Identity-preserving transfers keep their exact reserved instance.
+            if(grant.PreserveIdentity==Guid.Empty)sample=LocalBindingOnWearRules.Acquire(sample);
             bool shared=LocalSharedMaterialRules.TrySlot(grant.Template.TemplateId,out ushort sharedSlot);
             if(shared){if(!LocalSharedMaterialRules.Plain(sample))throw new InvalidDataException("Shared material requires an ordinary frozen core");sample=sample with {Location=0,Slot=sharedSlot};}
             if(!LocalItemRules.ValidTemplate(grant.Template) || grant.Count==0

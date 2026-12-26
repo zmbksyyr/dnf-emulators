@@ -45,7 +45,7 @@ public static partial class LocalSpecialAssetsModule
     public static LocalEquipmentView EquipmentView(LocalSpecialAsset row,DateTimeOffset now)
     {
         if(row.Template.Kind==LocalSpecialItemKind.Pet)throw new InvalidDataException("Creature belongs to the dedicated actor endpoint");
-        return new(checked((byte)row.Slot),row.Template.TemplateId,row.Attributes.QualitySeed,row.Attributes.Durability,row.Core153.AsSpan(0,119).ToArray())
+        return new(checked((byte)row.Slot),row.Template.TemplateId,row.Attributes.QualitySeed,row.Attributes.Durability,ProjectedCore(row,119))
         {Reinforcement=row.Attributes.Reinforcement,Forge=row.Attributes.Forge,AmplificationType=row.Attributes.VisibleAmplificationType,
             AmplificationValue=row.Attributes.VisibleAmplificationValue,AvatarSockets=row.Avatar?.Sockets.ToArray()??[],AvatarColors=row.Avatar?.Colors.ToArray()??[],
             AvatarLifetimeSeconds=AvatarRemainingSeconds(row,now.ToUnixTimeSeconds()),
@@ -62,7 +62,16 @@ public static partial class LocalSpecialAssetsModule
         // Project the equipped, unexpired creature; never turn that dormant field into a universal hide switch.
         string nickname=names?.DefaultName(row.Template.TemplateId,row.Template.ResourceHash) is {} defaultName && p.Name==defaultName?"":p.Name;
         return new(row.Template.TemplateId,p.NativeSerial,nickname,p.Level,p.Exp,p.Satiety,p.ModeFlag,p.Evolution,p.EvolutionProgress,p.TailFlag,
-            display&&remaining!=0,row.Core153.AsSpan(0,119).ToArray(),remaining);
+            display&&remaining!=0,ProjectedCore(row,119),remaining);
+    }
+    // 与普通装备一致：旧档只有 typed 期限时只补发送副本，绝不重算到期日。
+    private static byte[] ProjectedCore(LocalSpecialAsset row,int length)
+    {
+        var core=row.Core153.AsSpan(0,length).ToArray();
+        if(row.Attributes.ExpiresAt is >0 and <=int.MaxValue
+            &&System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(core.AsSpan(56))==0)
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(core.AsSpan(56),checked((int)row.Attributes.ExpiresAt.Value));
+        return core;
     }
     public static LocalSpecialItemView ItemView(LocalSpecialAsset row)=>ItemView(row,DateTimeOffset.UtcNow);
     public static int AvatarRemainingSeconds(LocalSpecialAsset row,long now)
@@ -70,7 +79,7 @@ public static partial class LocalSpecialAssetsModule
         if(row.Avatar is null || row.Attributes.ExpiresAt is not {} expiry)return 0;
         return expiry<=now?-1:checked((int)Math.Min(expiry-now,int.MaxValue));
     }
-    public static LocalSpecialItemView ItemView(LocalSpecialAsset row,DateTimeOffset now)=>new(row.Slot,row.Template.TemplateId,row.Attributes.QualitySeed,row.Attributes.Durability,row.Core153.ToArray(),
+    public static LocalSpecialItemView ItemView(LocalSpecialAsset row,DateTimeOffset now)=>new(row.Slot,row.Template.TemplateId,row.Attributes.QualitySeed,row.Attributes.Durability,ProjectedCore(row,153),
         row.Avatar is {} avatar?new(avatar.Sockets.ToArray(),avatar.Colors.ToArray(),avatar.Option):null,row.Pet is null?null:CreatureView(row,now),
         row.Attributes.Reinforcement,row.Attributes.Forge,row.Attributes.VisibleAmplificationType,row.Attributes.VisibleAmplificationValue,row.Attributes.Binding)
         {AvatarLifetimeSeconds=AvatarRemainingSeconds(row,now.ToUnixTimeSeconds())};

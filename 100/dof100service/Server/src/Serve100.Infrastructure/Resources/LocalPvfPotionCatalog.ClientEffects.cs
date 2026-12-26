@@ -67,7 +67,11 @@ public sealed partial class LocalPvfPotionCatalog
                 ||template.WeeklyDeletionDay!=acquired.WeeklyDeletionDay)throw Unsupported("lifetime differs from its acquisition template");
         }
         var hp=Recovery("hp recovery");var mp=Recovery("mp recovery");
-        if(hp is null&&mp is null&&!script.Fields.Any(f=>ClientEffects.Contains(f.Name)&&f.Value.Length!=0))throw Unsupported("has no supported effect");
+        // ftcoin.stk 的天谴/恢复是客户端内置的随机效果，没有 hp recovery 或 buff 段。
+        // C44 只确认一次使用并扣除、计冷却，不在服务端再随机一次。
+        bool fateCoin=template.TemplateId==1047&&script.Section("stackable type")=="`[waste]` 1"
+            &&script.Section("item group name")=="`food etc`"&&Number("cool time",0)==10000&&Number("cooltime group",0)==10;
+        if(!fateCoin&&hp is null&&mp is null&&!script.Fields.Any(f=>ClientEffects.Contains(f.Name)&&f.Value.Length!=0))throw Unsupported("has no supported effect");
         uint minimum=Number("minimum level",1),maximum=Number("maximum level",255);
         if(minimum is 0 or >255||maximum>255||maximum<minimum||minimum!=template.MinimumLevel)throw Unsupported("level qualification is inconsistent");
         uint cooldown=Number("cool time",0);

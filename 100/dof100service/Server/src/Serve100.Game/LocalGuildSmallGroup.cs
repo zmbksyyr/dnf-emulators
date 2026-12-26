@@ -33,7 +33,7 @@ public static class LocalGuildSmallGroupRules
     public static LocalSmallGroupError Create(LocalGuild guild,ushort actor,string name,string text,bool secret,string password,out LocalGuildSmallGroup? group)
     {
         group=null;
-        if(!LocalGuildRules.CanManage(guild.Member(actor)!.Grade)||guild.SmallGroups.Count>=Groups)return LocalSmallGroupError.Rejected;
+        if(!guild.Can(actor,LocalGuildRules.CreateSmallGroup)||guild.SmallGroups.Count>=Groups)return LocalSmallGroupError.Rejected;
         if(Of(guild,actor) is not null)return LocalSmallGroupError.AlreadyJoined;
         if(!ValidName(name)||!ValidText(text))return LocalSmallGroupError.Words;
         if(secret&&!ValidPassword(password))return LocalSmallGroupError.Password;
@@ -47,10 +47,10 @@ public static class LocalGuildSmallGroupRules
         guild.SmallGroups.Remove(group);
         return LocalSmallGroupError.None;
     }
-    /// <summary>小组长只能由副会长以上的组员担任。</summary>
+    /// <summary>组长可移交给本小组内的其他公会成员，不限公会职级。</summary>
     public static LocalSmallGroupError Appoint(LocalGuild guild,ushort actor,uint id,ushort target)
     {
-        if(Managed(guild,id,actor) is not {} group||!group.Members.Contains(target)||!LocalGuildRules.CanManage(guild.Member(target)!.Grade))
+        if(Managed(guild,id,actor) is not {} group||!group.Members.Contains(target)||guild.Member(target) is null)
             return LocalSmallGroupError.Rejected;
         group.Leader=target;
         return LocalSmallGroupError.None;

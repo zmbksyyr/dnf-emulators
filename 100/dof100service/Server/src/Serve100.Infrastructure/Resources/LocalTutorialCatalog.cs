@@ -87,13 +87,17 @@ public sealed class LocalTutorialCatalog(PvfResourceProvider resources):ILocalTu
             var rows=Regex.Matches(body.Groups[1].Value,row).ToArray();
             if(rows.Length!=placed)throw new InvalidDataException("Tutorial monster rows differ from the parsed room");
             bool terminal=room.X==dungeon.BossX&&room.Y==dungeon.BossY;
+            // 91210.act 的整场电影 5210 只 DESTROY 行 4，另外五名追兵只移动和说话。
+            // 保留全部生成行及演员编号，清房不等这些演员的死亡包。
+            bool empire=terminal&&dungeon.Id==7118&&room.MapId==91210&&room.Monsters is
+                [{Code:107000122},{Code:107000122},{Code:107000122},{Code:107000122},{Code:107000125,Type:3},{Code:107000123}];
             var monsters=room.Monsters.ToBuilder();
             for(int i=0;i<rows.Length;i++)
             {
                 if(uint.Parse(rows[i].Groups[1].Value,CultureInfo.InvariantCulture)!=monsters[i].Code)
                     throw new InvalidDataException("Tutorial monster row order differs from the parsed room");
                 bool offscreen=int.Parse(rows[i].Groups[5].Value,CultureInfo.InvariantCulture)<0;
-                if(monsters[i].BlocksRoom&&(offscreen&&!terminal||Fixture(monsters[i].Code)))
+                if(monsters[i].BlocksRoom&&(offscreen&&!terminal||empire&&i!=4||Fixture(monsters[i].Code)))
                     monsters[i]=monsters[i] with {BlocksRoom=false};
             }
             return room with {Monsters=monsters.ToImmutable()};

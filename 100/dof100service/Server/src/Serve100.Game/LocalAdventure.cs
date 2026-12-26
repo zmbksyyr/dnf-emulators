@@ -54,11 +54,13 @@ public interface ILocalAdventureStore
 }
 
 public readonly record struct LocalAdventureProgress(long Experience,ulong CapsuleExperience);
-/// <summary>冒险团成长胶囊：累计经验每 11691495 换 1 个，每份给当前角色 1,000,000 经验；仅 50..94 级可领，一次最多 10 个（典藏 AdventureRules.Pvf）。</summary>
+/// <summary>冒险团成长胶囊：1..99 级可领，一次最多 10 个；进度预览与实际消耗使用同一份数。</summary>
 public static class LocalAdventureGrowthCapsule
 {
     public const ulong Unit=11691495,Reward=1000000;
-    public const int MaxCount=10,MinimumLevel=50,MaximumLevel=94;
+    public const int MaxCount=10,MinimumLevel=1,MaximumLevel=LocalProgressionRules.MaximumLevel-1;
+    public static ulong Units(ulong experience)=>Math.Min(MaxCount,experience/Unit);
+    public static uint Preview(ulong experience)=>(uint)(Units(experience)*Reward);
 }
 public sealed record LocalAdventureProgressCommand(long Epoch,ushort Character,long Revision,long Selection):SessionCommand;
 public sealed record LocalAdventureCommand(ushort Opcode,int Argument=0,ushort Sequence=0):SessionCommand
@@ -114,7 +116,7 @@ public sealed class LocalAdventurePlan
             if(progression is null||skills is null||command.Payload.Length!=0)return null;
             var character=account.Selected;
             if(character is null||character.Level is <LocalAdventureGrowthCapsule.MinimumLevel or >LocalAdventureGrowthCapsule.MaximumLevel)return null;
-            ulong units=Math.Min(LocalAdventureGrowthCapsule.MaxCount,profile.CapsuleExperience/LocalAdventureGrowthCapsule.Unit);
+            ulong units=LocalAdventureGrowthCapsule.Units(profile.CapsuleExperience);
             if(units==0)return null;
             ulong award=units*LocalAdventureGrowthCapsule.Reward;
             if(award>uint.MaxValue)return null;

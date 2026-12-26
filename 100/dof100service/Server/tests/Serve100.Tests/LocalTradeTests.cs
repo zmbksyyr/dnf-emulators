@@ -78,7 +78,8 @@ internal static class LocalTradeTests
         foreach(var (session,c) in new[]{(seller,a),(buyer,b)})
         {
             await world.RegisterAsync(session,Context(session).SendAsync,null,34,session.Account,c.Id,default);
-            await world.EnterTownAsync(session,new(c.Id,c.Name,c.Job,c.Level,0,1,new byte[92],true,38,1,450,234,5,3){Channel=34},[],default);
+            var view=new LocalCharacterView(c.Id,c.Name,c.Job,c.Level,0,1,new byte[92],true,38,session==seller?(byte)1:(byte)0,450,234,5,3){Channel=34};
+            await world.EnterTownAsync(session,view,LocalEntryPackets.Mode0(view),default);
         }
         ushort sequence=0;
         async Task Send(GameSession who,ushort op,byte[] body)
@@ -94,6 +95,12 @@ internal static class LocalTradeTests
         {
             await Send(seller,10,new PacketWriter().U16(b.Id).U8(1).U32(1000).U32(0).Bytes());
             Check.Bytes(LocalTradePackets.Invite(a.Id,1000,a.Created),Received(buyer,0,7));
+            if(refuse)
+            {
+                Check.Equal((byte)0,Received(buyer,0,2)[0]);
+                Check.True(frames.FindIndex(f=>f.Packet.Opcode==2)<frames.FindIndex(f=>f.Packet.Opcode==7));
+            }
+            Check.True(!frames.Any(f=>f.Packet.Opcode==23));
             var reply=new PacketWriter().U16(a.Id).U8(1).U32(1100);
             if(refuse)reply.U16(0x85);
             await Send(buyer,11,reply.Bytes());
@@ -112,6 +119,11 @@ internal static class LocalTradeTests
         {
             await Send(who,24,[state]);Check.Bytes([1],Received(who,1,24));
         }
+        // 卖方在赛丽亚房间，买方在公共区域。右键先登记买方，邀请再向买方登记卖方，都不落地。
+        await world.InviteAsync(seller,new(b.Id,15,0,0,0),++sequence,default);
+        Check.Equal((byte)0,Received(seller,0,2)[0]);
+        Check.True(frames.FindIndex(f=>f.Packet.Opcode==2)<frames.FindIndex(f=>f.Packet.Opcode==7));
+        Check.True(!frames.Any(f=>f.Packet.Opcode==23));
         await Open(refuse:true);
         bool blocked=false;
         world.BlockedBy=(actor,_)=>Task.FromResult<IReadOnlyList<ushort>>(blocked&&actor==a.Id?[b.Id]:[]);
