@@ -68,7 +68,7 @@ public static class LocalNpcPurchaseRules
             ||offer.Equipment&&count!=1
             ||!LocalItemRules.PermitsJob(product,buyer.Job)
                 &&!(rule.AccountGiftBox&&!offer.Equipment&&product.PvfGiftItem&&rule.Limit is {Account:true})
-            ||buyer.Level<Math.Max(product.MinimumLevel,rule.MinimumLevel)
+            ||buyer.Level<(offer.Equipment?rule.MinimumLevel:Math.Max(product.MinimumLevel,rule.MinimumLevel))
             ||proof.QualitySeed!=(product.Kind==LocalItemKind.Stackable?0:proof.QualitySeed)
             ||product.Kind!=LocalItemKind.Stackable&&proof.QualitySeed is 0 or >=999999999
             ||rule.Payments.IsDefault||rule.Payments.Length>2
