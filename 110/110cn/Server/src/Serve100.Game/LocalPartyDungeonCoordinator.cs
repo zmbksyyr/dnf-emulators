@@ -915,7 +915,8 @@ public sealed partial class LocalPartyDungeonCoordinator(LocalPartyWorld world,I
         or 100003321u or 100003322u or 100003323u or 100003324u or 100003325u or 100003420u; // 代号：盖波加
 
     private static bool Supported(LocalDungeonDefinition? definition,int count)=>definition is not null
-        &&definition.MaximumPartyMembers>=count&&(definition.UsesOrdinaryRewards||definition is {Id:8523,OperationHope:not null,OperationHopeQuota:not null}
+        &&definition.MaximumPartyMembers>=count&&(definition.UsesOrdinaryRewards||definition.IsTrainingRoom
+            ||definition is {Id:8523,OperationHope:not null,OperationHopeQuota:not null}
             ||definition is {Id:LocalWisdomRules.Dungeon,WisdomReward:not null})&&definition.QuestConnections.IsEmpty
         &&definition.Tournament is null&&definition.RubyFloor is null&&definition.RubyResources is null&&!definition.Abaddon
         &&definition.Watcher is null&&definition.WatcherReward is null&&!definition.TowerOfGrief
