@@ -693,7 +693,9 @@ public static class Client110AllQuestsAndMazesGateTests
         // C212 now belongs to the disguise cancellation handler, never the silent observer.
         Check.True(!Client110BridgeModule.ObservedNoReplyOpcodes.Contains((ushort)212));
         Check.True(!Client110BridgeModule.ObservedNoReplyOpcodes.Contains(Client110PreferencePackets.UiLayoutSaveOpcode));
-        foreach (ushort op in new ushort[] { 782, 1462, 2068 })
+        Check.True(!Client110BridgeModule.ObservedNoReplyOpcodes.Contains(Client110WeeklyDungeonPackets.RequestInfoOpcode));
+        Check.True(!Client110BridgeModule.ObservedNoReplyOpcodes.Contains(Client110WeeklyDungeonPackets.SetConfigOpcode));
+        foreach (ushort op in new ushort[] { 1462, 2068 })
             Check.True(Client110BridgeModule.ObservedNoReplyOpcodes.Contains(op), $"ObservedNoReplyOpcodes must contain {op}");
 
         // 2. AES 零填充剥离对账：C744(848B 保留、752B->744B)、C735(全零单块->0B)、C782(48B->32B)
@@ -707,9 +709,14 @@ public static class Client110AllQuestsAndMazesGateTests
         int bs735 = Client110PacketCrypto.BlockSize(735);
         Check.Equal(0, Client110PacketCodec.TrimKnownC2SPadding(1, 735, new byte[bs735]).Length);
 
-        byte[] c782Padded = new byte[32 + Client110PacketCrypto.BlockSize(782) / 2];
+        int bs782 = Client110PacketCrypto.BlockSize(782);
+        byte[] c782Padded = new byte[16 + bs782 / 2]; // 3B header + 1 char ("Test12345" = 4+9B) = 16B logical
         c782Padded[0] = 1;
-        Check.Equal(32, Client110PacketCodec.TrimKnownC2SPadding(1, 782, c782Padded).Length);
+        c782Padded[1] = 31;
+        c782Padded[2] = 1;
+        BinaryPrimitives.WriteUInt32LittleEndian(c782Padded.AsSpan(3), 9u);
+        System.Text.Encoding.ASCII.GetBytes("Test12345").CopyTo(c782Padded, 7);
+        Check.Equal(16, Client110PacketCodec.TrimKnownC2SPadding(1, 782, c782Padded).Length);
 
         // 3. 多职业混合弓箭手限职判定（UsableJobs 仅含低位旧职业时，ArcherPermitted=true 允许弓箭手 Job=16）
         string hash64 = new('b', 64);

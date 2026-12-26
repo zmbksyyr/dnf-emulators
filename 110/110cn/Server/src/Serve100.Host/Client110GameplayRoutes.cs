@@ -222,6 +222,12 @@ internal static class Client110GameplayRoutes
         builder.AddRangeUnique(
             Client110AccountFlagModule.Routes(services.GetService<Client110AccountFlagCatalog>()),
             "Client110AccountFlag");
+        builder.AddRangeUnique(
+            Client110WeeklyDungeonModule.Routes(
+                services.GetService<ILocalGmOfflineGrantStore>(),
+                services.GetService<IClient110AdvancedDungeonStore>(),
+                clock110),
+            "Client110WeeklyDungeon");
         if (quests110 is not null && services.GetService<LocalEntryModule>()?.AdventureDirectory is { } adventureDirectory110)
             builder.AddRangeUnique(LocalAdventureEconomyModule.Routes(adventureDirectory110, quests110), "LocalAdventureEconomy");
         var advCollectionStore = services.GetService<Client110AdventureCollectionSupport>()?.Catalog is not null
