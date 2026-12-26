@@ -247,9 +247,15 @@ public static class LocalDungeonCombatModule
                 // 活的 native actor key，硬发会协议异常并断线（同宽被动处理）。
                 bool widePassive=outcome.Actor==0||LocalDungeonCombatRules.IsWidePassiveWire(outcome);
                 var bodies=new List<(ushort Opcode,byte[] Body)>();
-                if(!widePassive)bodies.Add((38,LocalDungeonDropPackets.DeathNotice(outcome.Actor,
-                    outcome.Result==LocalDungeonCombatStatus.Accepted?outcome.Drops.Select(LocalDungeonDropsModule.Wire).ToArray():[],
-                    outcome.Account.Selected!.Id)));
+                if(!widePassive)
+                {
+                    // The session has committed the death. Its notice needs only
+                    // those frozen drops, not a second read of adventure progress.
+                    var notice=LocalDungeonDropPackets.DeathNotice(outcome.Actor,
+                        outcome.Result==LocalDungeonCombatStatus.Accepted?outcome.Drops.Select(LocalDungeonDropsModule.Wire).ToArray():[],
+                        outcome.Account.Selected!.Id);
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,38,sequence,notice),token);
+                }
                 else if(outcome.Result==LocalDungeonCombatStatus.Replay)
                     bodies.AddRange(LocalQuestsModule.ProjectionPackets(outcome.Account.Selected!,outcome.Assets!,quests,inDungeon:true));
                 if(LocalOculusModule.NamedDeathRooms(outcome,context.Session.Snapshot.Get<LocalOculusState>()) is {} namedRooms)
@@ -289,9 +295,8 @@ public static class LocalDungeonCombatModule
                 }
                 if(outcome.Result==LocalDungeonCombatStatus.Accepted&&outcome.PetGrowth is {} petGrowth)
                     bodies.Add((102,LocalPetGrowthPackets.Experience(petGrowth.Level,petGrowth.Mode,petGrowth.Experience)));
-                // Build every body before writing; replay never recalculates EXP.
-                var frames=bodies.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,p.Opcode,sequence,p.Body,compressed:p.Opcode==356)).ToArray();
-                foreach(var frame in frames)await context.SendAsync(frame,token);
+                foreach(var p in bodies)
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,p.Opcode,sequence,p.Body,compressed:p.Opcode==356),token);
                 if(outcome.DungeonClearCommitted&&outcome.DarkBoard is {} dark)
                 {
                     await LocalSemiRaidLobbyModule.SendDarkBoard(context,sequence,dark,token);

@@ -12,6 +12,7 @@ internal static class MailboxManagementTests
     {
         yield return("Mailbox oldest page keeps historical IDs saved overflow and complete unread facts",()=>Run(Page));
         yield return("Mailbox claim projection excludes text and claimed assets without rewriting identities",()=>Run(Claims));
+        yield return("Mailbox shared gameplay history validates every claim and rejects identity collisions",()=>Run(SharedHistory));
         yield return("Mailbox wide page keeps 21st 56th and 97th letters visible claimable and batch-atomic",()=>Run(Wide));
         yield return("Mailbox save limit and visible actions preserve batch atomicity and historical saved letters",()=>Run(Management));
         yield return("Mailbox alarms detect smaller new hashes and advance only after successful sends for the original owner",()=>Run(Alarms));
@@ -96,6 +97,40 @@ internal static class MailboxManagementTests
         Check.True(!page.ClaimToMail.ContainsKey(text.MailId));Check.True(!page.ClaimToMail.ContainsKey(claimed.MailId));
         Check.True(!page.AllowedMessages.Contains(deleted.MailId));
         Check.Equal(second.Asset.InstanceId,page.Mails.Single(mail=>mail.MailId==mixed.MailId).Attachments[1].Asset.InstanceId);
+    }
+
+    private static void SharedHistory()
+    {
+        var template=new LocalItemTemplate(3033,LocalItemKind.Stackable,121,176,ushort.MaxValue,1000,0,1,ushort.MaxValue,new string('A',64));
+        var mails=Enumerable.Range(1,105).Select(i=>Letter(i) with
+        {
+            Deleted=i<=5,Sender=new string('邮',15),
+            Attachments=[new((1L<<52)+i,new(Guid.NewGuid(),template,2,0,121,new(0,0),ImmutableArray.CreateRange(new byte[119]),[]),Claimed:true)]
+        }).ToArray();
+        var transfers=mails.SelectMany(m=>m.Attachments).ToImmutableDictionary(a=>a.ClaimId,
+            a=>new LocalMailTransferReceipt(a.ClaimId,a.Asset,[new(a.Asset.InstanceId,a.Asset.Slot,a.Asset.Count)]));
+        var history=State(mails) with {ClaimTransfers=transfers};
+        var owner=Guid.NewGuid();var assets=new LocalAssetsSnapshot(owner,1,1,1,[]);
+        void Validate(LocalMailboxState mailbox)
+        {
+            var actor=new LocalCharacter(1,0,"TEST",0,10,0,1,new(ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,new string('A',64))
+                {Gameplay=LocalGameplayProfile.Empty with {Mailbox=mailbox}};
+            var account=new LocalAccountSnapshot("local",owner,1,LocalEntryPhase.TownReady,[actor],actor);
+            LocalAssetsRules.ValidateGameplayPlan(account,assets,actor,assets);
+        }
+        Validate(history);
+        var last=mails[^1];var claimed=last.Attachments.Single();var transfer=transfers[claimed.ClaimId];
+        void Reject(LocalMail changed)=>Check.Throws<InvalidDataException>(()=>Validate(history with {Mails=history.Mails.SetItem(mails.Length-1,changed)}));
+        Reject(last with {Sender=new string('邮',16)});
+        Reject(last with {Attachments=[claimed with {ClaimId=mails[0].MailId}]});
+        Reject(last with {Attachments=[claimed with {ClaimId=mails[0].Attachments[0].ClaimId}]});
+        Reject(last with {Attachments=[claimed with {Claimed=false}]});
+        Reject(last with {Attachments=[]});
+        Reject(last with {Attachments=[claimed with {Asset=claimed.Asset with {Count=1}}]});
+        Check.Throws<InvalidDataException>(()=>Validate(history with {DeliveryReceipts=null!}));
+        var duplicate=transfer with {Targets=[new(claimed.Asset.InstanceId,121,1),new(claimed.Asset.InstanceId,121,1)]};
+        Check.Throws<InvalidDataException>(()=>Validate(history with {ClaimTransfers=transfers.SetItem(claimed.ClaimId,duplicate)}));
+        Validate(history);
     }
 
     private static void Management()

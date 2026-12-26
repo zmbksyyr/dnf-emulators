@@ -35,17 +35,21 @@ public static class LocalActivityFacts
 
     public static ImmutableArray<LocalActivityFact> Collect(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         LocalCharacter character,LocalAssetsSnapshot after,LocalEquipmentDisassemblyPlan? disassembly,ILocalActivityCatalog? catalog)
+        =>CollectAdditions(account,character,after,disassembly,catalog,ReferenceEquals(before.Receipts,after.Receipts)
+            ?[]:after.Receipts.Keys.Where(key=>!before.Receipts.ContainsKey(key)));
+
+    public static ImmutableArray<LocalActivityFact> CollectAdditions(LocalAccountSnapshot account,LocalCharacter character,
+        LocalAssetsSnapshot after,LocalEquipmentDisassemblyPlan? disassembly,ILocalActivityCatalog? catalog,IEnumerable<string> additions)
     {
         if(account.Selected is not {} previous)return [];
         var facts=ImmutableArray.CreateBuilder<LocalActivityFact>();
         int fatigue=LocalBattlePassGameplayEvents.FatigueSpent(previous,character);
         if(fatigue>0)facts.Add(new(22,fatigue));
         if(disassembly is not null)facts.Add(new(4,disassembly.Request.Slots.Length));
-        if(ReferenceEquals(before.Receipts,after.Receipts))return facts.ToImmutable();
         bool Recommended(uint dungeon)=>catalog?.Recommended(dungeon,previous.Level)==true;
-        foreach(var (key,receipt) in after.Receipts)
+        foreach(var key in additions)
         {
-            if(before.Receipts.ContainsKey(key))continue;
+            var receipt=after.Receipts[key];
             if(key.StartsWith("wisdom-entry:",StringComparison.Ordinal))
             {
                 if(Read<LocalWisdomEntryInput>(receipt.Input) is {Reward.Buff:{Consumed:true} buff})facts.Add(new(ExplorationBuffUsed,buff.Kind));

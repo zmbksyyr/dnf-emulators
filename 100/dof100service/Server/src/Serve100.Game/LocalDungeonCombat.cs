@@ -980,8 +980,27 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Watcher boss cannot be removed as an uncredited add");
         bool removal=terminal||stormCleanup||cleanup||unattributed;
         string key=LocalDungeonCombatRules.DeathKey(run,room,actor);
-        if(removal || assets is null || !assets.Current(account) || assets.Receipts.ContainsKey(key))
+        const string deathConflict="Death qualification conflicts with its permanent receipt";
+        if(removal || assets is null || !assets.Current(account))
             assets=await store.ReadAssetsAsync(account,token);
+        else if(assets.Receipts.TryGetValue(key,out var known))
+        {
+            // 已提交的普通 C39 绑定完整原文。原文不同只可判冲突，任何成功重放
+            // （包括 GM 击杀后的客户端回报）仍须读取并核对数据库中的完整收据。
+            if(!report.GmAuthorized&&companion==0&&run.DeadActors.Contains(actor)
+                &&(report.ReportedOwnerKey==character.Id||run.PartyActors.Contains(report.ReportedOwnerKey))
+                &&known.Key==key&&known.Revision>0&&known.Revision<=assets.Revision&&assets.AccountRevision==account.AssetRevision)
+            {
+                LocalDungeonDeathReceiptInput? saved;
+                try{saved=JsonSerializer.Deserialize<LocalDungeonDeathReceiptInput>(known.Input);}
+                catch(JsonException){return Result(LocalDungeonCombatStatus.Rejected,actor,"Committed death source is malformed");}
+                if(saved is {Source:LocalDungeonCombatRules.Source,Version:LocalDungeonCombatRules.Version,Class:1,Opcode:39}
+                    &&saved.RunId==run.RunId&&saved.Actor==actor&&saved.Character==character.Id
+                    &&saved.Body!=Convert.ToBase64String(report.CompleteBody.AsSpan()))
+                    return Result(LocalDungeonCombatStatus.Rejected,actor,deathConflict);
+            }
+            assets=await store.ReadAssetsAsync(account,token);
+        }
         if(LocalWisdomRules.Supported(run.Definition?.Id))
         {
             try{LocalWisdomRules.RequireEntry(assets,run);}
@@ -1126,7 +1145,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         if(assets.Receipts.TryGetValue(key,out var prior))
         {
             if(!run.DeadActors.Contains(actor))
-                return Result(LocalDungeonCombatStatus.Rejected,actor,"Death qualification conflicts with its permanent receipt");
+                return Result(LocalDungeonCombatStatus.Rejected,actor,deathConflict);
             // A duplicate C39 can cross a contract deadline. Recheck the same immutable death
             // with the other possible award, then use only its previously committed result.
             if(prior.Input!=input&&basis!=LocalPremiumRules.GrowthExperience(basis))
@@ -1151,7 +1170,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
                             {ProvenanceVersion=LocalDungeonCombatRules.GmVersion});
                     }
                 }
-                return Result(LocalDungeonCombatStatus.Rejected,actor,"Death qualification conflicts with its permanent receipt");
+                return Result(LocalDungeonCombatStatus.Rejected,actor,deathConflict);
             }
             var committed=LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,room,actor);
             // Replay exposes only objects still on this room's ground, never

@@ -4,7 +4,7 @@ namespace Serve100.Game;
 
 public static partial class LocalAssetsRules
 {
-    public static void ValidateGameplayPlan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,
+    public static ImmutableArray<string> ValidateGameplayPlan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,
         ILocalCommerceCatalog? repairCatalog=null,ILocalEquipmentCraftCatalog? craftCatalog=null,ILocalItemTemplates? craftTemplates=null,
         LocalCashFreePurchaseProof? freePurchase=null,ILocalCommerceCatalog? freeCatalog=null,ILocalItemTemplates? freeTemplates=null,LocalSeriaExchangeProof? seriaPurchase=null,ILocalCommerceCatalog? seriaCatalog=null,LocalNpcPurchaseProof? npcPurchase=null,ILocalCommerceCatalog? npcCatalog=null,
         ImmutableHashSet<Guid>? socketedAvatars=null,ImmutableHashSet<Guid>? socketedItems=null,LocalContractGrantProof? contractGrant=null,
@@ -63,29 +63,29 @@ public static partial class LocalAssetsRules
                 || !character.Stats.Values.OrderBy(p=>p.Key).SequenceEqual(previous.Stats.Values.OrderBy(p=>p.Key))
                 || !LocalItemRules.SameProfile(character.Gameplay,previous.Gameplay)))
             throw new InvalidDataException("Inventory expansion must buy one next stage without changing any other character or asset fact");
-        foreach(var pair in before.Receipts)
-            if(!next.Receipts.TryGetValue(pair.Key,out var receipt)||!LocalItemRules.SameReceipt(pair.Value,receipt))
-                throw new InvalidDataException("A permanent reward receipt cannot be removed or overwritten");
+        var additions=ValidateReceiptAdditions(before.Receipts,next.Receipts);
         if(before.CashPurchases.Any(p=>!next.CashPurchases.TryGetValue(p.Key,out var current) || current.PeriodStart<p.Value.PeriodStart
                 || current.PeriodStart==p.Value.PeriodStart && current.Count<p.Value.Count)
             || next.CashPurchases.Any(p=>p.Key==0 || p.Value.Count==0 || p.Value.PeriodStart<0)
             || !LocalItemRules.SameCashPurchases(before,next) && next.Cera>=before.Cera && freePurchase is null && seriaPurchase is null && npcPurchase is null
                 && !LocalMileageRules.Purchased(before,next))
             throw new InvalidDataException("Account cash purchase history must advance with the same committed payment");
-        foreach(var pair in next.Receipts.Where(p=>!before.Receipts.ContainsKey(p.Key)))
-        {
-            if(pair.Key!=pair.Value.Key || string.IsNullOrWhiteSpace(pair.Key) || pair.Key.Length>256 || pair.Value.Input.Length>65536
-                || pair.Value.Result.Length>65536 || pair.Value.Revision!=0 || !pair.Value.Grants.IsEmpty)
-                throw new InvalidDataException("New receipt must contain a bounded frozen input/result and no uncommitted identities");
-            LocalSpecialReceiptRules.ValidatePending(pair.Value.SpecialGrants);
-        }
         var oldItems=LocalItemRules.All(before);var oldReserved=previous.Gameplay.ReservedAssets();
         // 已在发件人的事务里扣除并托管的附件是现有实例，收件时保留其身份。
         // 只有存储层从收件队列读出的原件能参与核对，提交时还要逐封匹配并移出队列。
         if(inbox is not null)
             oldReserved=oldReserved.AddRange(inbox.SelectMany(m=>m.Attachments).Select(a=>a.Asset));
-        ValidateMailHistory(previous.Gameplay.Mailbox,character.Gameplay.Mailbox);
-        var transferred=ValidateMailTransfers(previous.Gameplay.Mailbox,character.Gameplay.Mailbox,before,next);
+        var oldMailbox=previous.Gameplay.Mailbox;var mailbox=character.Gameplay.Mailbox;
+        // Combat shares the immutable mailbox. Validate its contents once and
+        // compare histories only when there can be a claim or a deletion.
+        LocalMailboxRules.Validate(oldMailbox);
+        bool mailChanged=!ReferenceEquals(oldMailbox,mailbox);
+        IReadOnlySet<Guid> transferred=ImmutableHashSet<Guid>.Empty;
+        if(mailChanged)
+        {
+            ValidateMailHistory(oldMailbox,mailbox);
+            transferred=ValidateMailTransfers(oldMailbox,mailbox,before,next);
+        }
         var original=oldItems.Concat(oldReserved).ToDictionary(x=>x.InstanceId);
         var inventory=LocalItemRules.All(next);var reserved=character.Gameplay.ReservedAssets();
         if(inventory.Any(row=>row.Location==12&&row.Template.TemplateId==LocalWeaponSkinRules.CharacterSkin
@@ -130,7 +130,7 @@ public static partial class LocalAssetsRules
                 || oldReserved.Any(x=>x.InstanceId==row.InstanceId) && row.Count!=old.Count && !transferred.Contains(row.InstanceId))
                 throw new InvalidDataException("Gameplay mutation forges an identity or changes a frozen asset");
         }
-        var discarded=LocalMailboxRules.Discarded(previous.Gameplay.Mailbox,character.Gameplay.Mailbox);
+        IReadOnlySet<Guid> discarded=mailChanged?LocalMailboxRules.Discarded(oldMailbox,mailbox):ImmutableHashSet<Guid>.Empty;
         foreach(var old in oldReserved)
             if(!reserved.Any(x=>LocalItemRules.Same(old,x)) && !discarded.Contains(old.InstanceId)
                 && !inventory.Any(x=>x.InstanceId==old.InstanceId && Frozen(old,x) && x.Count==old.Count)
@@ -139,18 +139,45 @@ public static partial class LocalAssetsRules
         foreach(var old in original.Values.Where(row=>!LocalItemRules.SupportedNew(row)))
             if(future.Where(row=>QuantityCompatible(old,row)).Sum(row=>(long)row.Count)>original.Values.Where(row=>QuantityCompatible(old,row)).Sum(row=>(long)row.Count))
                 throw new InvalidDataException("A preserved special asset cannot be duplicated by a new grant or stack split");
+        return additions;
+    }
+
+    // Derive the append set while proving that every permanent key and value survived.
+    // The two dictionaries are immutable throughout preparation.
+    private static ImmutableArray<string> ValidateReceiptAdditions(ImmutableDictionary<string,LocalRewardReceipt> before,
+        ImmutableDictionary<string,LocalRewardReceipt> next)
+    {
+        if(ReferenceEquals(before,next))return [];
+        const string conflict="A permanent reward receipt cannot be removed or overwritten";
+        if(next.Count<before.Count)throw new InvalidDataException(conflict);
+        var keys=ImmutableArray.CreateBuilder<string>(next.Count-before.Count);
+        foreach(var (key,receipt) in next)
+        {
+            if(before.TryGetValue(key,out var old))
+            {
+                if(!LocalItemRules.SameReceipt(old,receipt))throw new InvalidDataException(conflict);
+                continue;
+            }
+            if(key!=receipt.Key || string.IsNullOrWhiteSpace(key) || key.Length>256 || receipt.Input.Length>65536
+                || receipt.Result.Length>65536 || receipt.Revision!=0 || !receipt.Grants.IsEmpty)
+                throw new InvalidDataException("New receipt must contain a bounded frozen input/result and no uncommitted identities");
+            LocalSpecialReceiptRules.ValidatePending(receipt.SpecialGrants);
+            keys.Add(key);
+        }
+        if(next.Count-keys.Count!=before.Count)throw new InvalidDataException(conflict);
+        return keys.MoveToImmutable();
     }
 
     private static void ValidateMailHistory(LocalMailboxState previous,LocalMailboxState next)
     {
-        LocalMailboxRules.Validate(previous);LocalMailboxRules.Validate(next);
+        LocalMailboxRules.Validate(next);
         foreach(var pair in previous.DeliveryReceipts)
             if(!next.DeliveryReceipts.TryGetValue(pair.Key,out var retained) || retained!=pair.Value)
                 throw new InvalidDataException("A committed mail delivery receipt cannot be removed or overwritten");
+        var currentMails=next.Mails.ToDictionary(m=>m.MailId);
         foreach(var old in previous.Mails)
         {
-            var current=next.Mails.SingleOrDefault(m=>m.MailId==old.MailId);
-            if(current is null || current.Attachments.Length!=old.Attachments.Length
+            if(!currentMails.TryGetValue(old.MailId,out var current) || current.Attachments.Length!=old.Attachments.Length
                 || (current with {Attachments=old.Attachments,Read=old.Read,Saved=old.Saved,Deleted=old.Deleted,GoldClaimed=old.GoldClaimed})!=old
                 || old.Read && !current.Read || old.Deleted && !current.Deleted || old.GoldClaimed && !current.GoldClaimed)
                 throw new InvalidDataException("A committed mail payload or terminal claim state cannot be removed, changed or reversed");

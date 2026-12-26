@@ -440,7 +440,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         ImmutableHashSet<Guid>? socketedItems=null;
         if(equipmentEmblem is not null)socketedItems=LocalEquipmentEmblemRules.SocketedItems(equipmentEmblem);
         if(equipmentSocket is not null)socketedItems=(socketedItems??ImmutableHashSet<Guid>.Empty).Union(LocalEquipmentSocketRules.SocketedItems(equipmentSocket));
-        LocalAssetsRules.ValidateGameplayPlan(expected,before,verifiedCharacter,verifiedAssets,repairCatalog,craftCatalog,craftTemplates,freePurchase,freeCatalog,freeTemplates,seriaPurchase,seriaCatalog,npcPurchase,npcCatalog,
+        var newReceiptKeys=LocalAssetsRules.ValidateGameplayPlan(expected,before,verifiedCharacter,verifiedAssets,repairCatalog,craftCatalog,craftTemplates,freePurchase,freeCatalog,freeTemplates,seriaPurchase,seriaCatalog,npcPurchase,npcCatalog,
             emblem is null?null:LocalEmblemRules.SocketedAvatars(emblem),socketedItems,contractGrant,expertEnchanted,inbox);
         if(craftCatalog is not null)nextCharacter=LocalTitleItemEvents.Crafted(nextCharacter,before,next,craftCatalog);
         LocalAssetCarryingRules.ValidateTransition(expected,before,next,nextCharacter);
@@ -457,7 +457,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             && LocalTownRules.Point(nextCharacter)==LocalTownRules.Point(expected.Selected)&&progressProof is null;
         // 可能读取 PVF，须在打开写事务前算好。邮件和网页操作不是玩法进度。
         ImmutableArray<LocalActivityFact> activityFacts=unchanged||playerMail is not null||webTarget is not null||_playersRoot is null?[]
-            :LocalActivityFacts.Collect(expected,before,nextCharacter,next,disassembly,_activityCatalog);
+            :LocalActivityFacts.CollectAdditions(expected,nextCharacter,next,disassembly,_activityCatalog,newReceiptKeys);
         SqliteConnection? db=null;SqliteTransaction? transaction=null;
         try
         {
@@ -588,21 +588,29 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
                 ?x with {InstanceId=Allocate(),Attributes=x.Attributes.NativeSortLocked?x.Attributes with {NativeSortLocked=false}:x.Attributes}:x));
             long revision=checked(before.Revision+1);
             bool shared=next.AccountCargoGold!=before.AccountCargoGold||next.UniqueAvatarGauge!=before.UniqueAvatarGauge||next.Cera!=before.Cera||next.Mileage!=before.Mileage||next.Premium!=before.Premium||next.TreasureGauge!=before.TreasureGauge||next.AccountCargoCapacity!=before.AccountCargoCapacity||!SameCargo(before,next)||!LocalItemRules.SameCashPurchases(before,next)||!LocalOculusGuideBindingRules.Same(before,next);
+            // All restorations above concern inventory or premium facts. The receipt
+            // delta belongs exclusively to the immutable plan validated before BEGIN.
+            if(!ReferenceEquals(materialized.Receipts,verifiedAssets.Receipts))
+                throw new InvalidDataException("Materialization changed the validated receipt history");
+            var grants=newReceiptKeys.Any(key=>!next.Receipts[key].MetadataOnly)?LocalAssetMutations.Granted(before,materialized):[];
             materialized=materialized with {Revision=revision,LastMove=next.LastMove,
                 AccountRevision=shared?checked(before.AccountRevision+1):before.AccountRevision,
-                Receipts=materialized.Receipts.SetItems(materialized.Receipts.Where(p=>!before.Receipts.ContainsKey(p.Key))
-                    .Select(p=>new KeyValuePair<string,LocalRewardReceipt>(p.Key,p.Value with
-                    {Revision=revision,Grants=p.Value.MetadataOnly?[]:LocalAssetMutations.Granted(before,materialized)})))};
+                Receipts=materialized.Receipts.SetItems(newReceiptKeys.Select(key=>
+                    new KeyValuePair<string,LocalRewardReceipt>(key,next.Receipts[key] with
+                    {Revision=revision,Grants=next.Receipts[key].MetadataOnly?[]:grants})))};
             materialized=materialized with {Exchange=LocalFateExchangeRules.Materialize(before,next,materialized),PendingExchange=null};
             battlePassCombat?.ValidateMaterialized(current,actual,materialized);
             var character=nextCharacter with {Revision=revision,Gameplay=nextCharacter.Gameplay.MaterializePendingAssets(Allocate)
                 .MaterializeSpecialAssets(Allocate,AllocatePetSerial)};
             if(!LocalSpecialAssetsRules.MatchesSpecialMaterialization(nextCharacter.Gameplay,character.Gameplay))
                 throw new InvalidDataException("Prepared special assets differ from their complete frozen plan");
-            materialized=materialized with {Receipts=materialized.Receipts.SetItems(materialized.Receipts
-                .Where(p=>!before.Receipts.ContainsKey(p.Key)&&!p.Value.SpecialGrants.IsDefault)
-                .Select(p=>new KeyValuePair<string,LocalRewardReceipt>(p.Key,p.Value with
-                {SpecialGrants=LocalSpecialReceiptRules.Materialize(p.Value.SpecialGrants,nextCharacter.Gameplay,character.Gameplay)})))};
+            foreach(var key in newReceiptKeys)
+            {
+                var receipt=materialized.Receipts[key];
+                if(!receipt.SpecialGrants.IsDefault)
+                    materialized=materialized with {Receipts=materialized.Receipts.SetItem(key,receipt with
+                        {SpecialGrants=LocalSpecialReceiptRules.Materialize(receipt.SpecialGrants,nextCharacter.Gameplay,character.Gameplay)})};
+            }
             var proposed=LocalAssetsRules.ProposedGameplayAccount(expected,before,character,materialized);
             LocalCharacter? mailRecipient=null;
             if(playerMail is not null)
@@ -619,7 +627,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
                 || reserved.Any(x=>LocalItemRules.All(materialized).Any(y=>y.InstanceId==x.InstanceId)))
                 throw new InvalidDataException("Reserved assets duplicate an inventory identity");
             if(cdkMail is not null)GmOperationsStore.CommitCdk(db,transaction,cdkMail);
-            SaveReceiptJson(db,transaction,character.Id,materialized.Receipts,receiptBefore,token);
+            SaveReceiptJson(db,transaction,character.Id,materialized.Receipts,receiptBefore,token,newReceiptKeys);
             using(var update=db.StoreCommand())
             {
                 bool updatePosition=communicator is not null||teleport is not null||sirocoReturn is not null;

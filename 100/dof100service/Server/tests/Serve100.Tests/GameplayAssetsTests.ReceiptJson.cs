@@ -155,10 +155,15 @@ internal static partial class GameplayAssetsTests
         using(var db=Open(path))using(var sql=db.CreateCommand())
         {
             sql.CommandText="UPDATE local_character_receipts SET receipts_json=$json";
-            sql.Parameters.AddWithValue("$json",JsonSerializer.Serialize(history,new JsonSerializerOptions
-                {Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping}));sql.ExecuteNonQuery();
+            string json=JsonSerializer.Serialize(history,new JsonSerializerOptions
+                {Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping});
+            sql.Parameters.AddWithValue("$json",json+new string('\t',131072-System.Text.Encoding.UTF8.GetByteCount(json)));sql.ExecuteNonQuery();
         }
         var before=await store.ReadAssetsAsync(account,default);
+        var replacement=before with {Receipts=before.Receipts.Remove(legacy.Key).Add("other",new("other","source","result"))};
+        await Throws<InvalidDataException>(async()=>{using var write=await store.PrepareGameplayChangeAsync(account,before,account.Selected!,replacement,default);});
+        var overwrite=before with {Receipts=before.Receipts.SetItem(legacy.Key,legacy with {Result="modified"})};
+        await Throws<InvalidDataException>(async()=>{using var write=await store.PrepareGameplayChangeAsync(account,before,account.Selected!,overwrite,default);});
         // Cross a 64 KiB block and the bounded memo's segment compaction. The
         // legacy prefix contains raw multibyte UTF-8, so SQL must slice bytes.
         for(int i=0;i<140;i++)
@@ -166,6 +171,13 @@ internal static partial class GameplayAssetsTests
             var next=LocalAssetMutations.PlanChange(account,before,[],[],new(1),
                 new($"append:{i}",new string('A',600),$"tail-marker-{i}"));
             var result=await Write(store,account,before,next);account=result.Account;before=result.Assets;
+            if(i==0)
+            {
+                using var db=Open(path);using var sql=db.CreateCommand();
+                sql.CommandText="SELECT receipts_json FROM local_character_receipts";
+                Check.True(((string)sql.ExecuteScalar()!).EndsWith('\t'));
+                Check.True(ReferenceEquals(before.Receipts,(await store.ReadAssetsAsync(account,default)).Receipts));
+            }
         }
         var restored=await new SqliteStateStore(path).ReadAssetsAsync(account,default);
         Check.Equal(141,restored.Receipts.Count);Check.Equal(140L,restored.Gold);
@@ -187,7 +199,10 @@ internal static partial class GameplayAssetsTests
         {sql.CommandText="CREATE INDEX receipt_size ON local_character_receipts(length(receipts_json))";sql.ExecuteNonQuery();}
         before=await store.ReadAssetsAsync(account,default);
         var indexed=LocalAssetMutations.PlanChange(account,before,[],[],new(1),new("indexed-append","source","result"));
+        indexed=indexed with {Receipts=indexed.Receipts.Add("second",new("second","source","result"))};
         var final=await Write(store,account,before,indexed);
+        Check.Equal(143,final.Assets.Receipts.Count);
+        Check.Equal(final.Assets.Revision,final.Assets.Receipts["second"].Revision);
         Check.True(LocalItemRules.SameAssets(final.Assets,await new SqliteStateStore(path).ReadAssetsAsync(final.Account,default)));
     }
 }

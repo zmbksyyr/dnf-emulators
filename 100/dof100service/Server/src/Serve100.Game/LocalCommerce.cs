@@ -180,13 +180,23 @@ public static partial class LocalMailboxRules
     {
         if(mailbox.Mails.IsDefault || mailbox.Mails.Count(m=>!m.Deleted)>100 || mailbox.Mails.Sum(m=>!m.Deleted?Math.Max(1,m.Attachments.Count(a=>!a.Claimed)):0)>255)
             throw new InvalidDataException("Mail visible/summary capacity exceeded");
-        var identities=new HashSet<long>();foreach(var mail in mailbox.Mails)
-        {if(mail.MailId<=0 || !identities.Add(mail.MailId) || mail.Attachments.IsDefault || mail.Deleted && !mail.FullyClaimed)throw new InvalidDataException("Mail identity/state invalid");
-            Text(mail.Sender,30);Text(mail.Title,512);Text(mail.Body,512);foreach(var a in mail.Attachments)if(a.ClaimId<=0 || !identities.Add(a.ClaimId))throw new InvalidDataException("Mail claim identity duplicated");}
+        if(mailbox.DeliveryReceipts is null)throw new InvalidDataException("Mail delivery history is absent");
+        // Mail and claim IDs share one namespace. Keep each attachment in the
+        // uniqueness index so checking old transfers takes one lookup per claim.
+        var identities=new Dictionary<long,LocalMailAttachment?>(mailbox.Mails.Length);
+        foreach(var mail in mailbox.Mails)
+        {
+            if(mail.MailId<=0 || !identities.TryAdd(mail.MailId,null) || mail.Attachments.IsDefault || mail.Deleted && !mail.FullyClaimed)
+                throw new InvalidDataException("Mail identity/state invalid");
+            Text(mail.Sender,30);Text(mail.Title,512);Text(mail.Body,512);
+            foreach(var a in mail.Attachments)
+                if(a.ClaimId<=0 || !identities.TryAdd(a.ClaimId,a))throw new InvalidDataException("Mail claim identity duplicated");
+        }
         foreach(var pair in mailbox.ClaimTransfers)
         {
-            var receipt=pair.Value;var attachment=mailbox.Mails.SelectMany(m=>m.Attachments).SingleOrDefault(a=>a.ClaimId==pair.Key);
-            if(receipt.ClaimId!=pair.Key || attachment is null || !attachment.Claimed || !LocalItemRules.Same(receipt.Source,attachment.Asset)
+            var receipt=pair.Value;
+            if(receipt.ClaimId!=pair.Key || !identities.TryGetValue(pair.Key,out var attachment) || attachment is not {Claimed:true}
+                || !LocalItemRules.Same(receipt.Source,attachment.Asset)
                 || receipt.Source.InstanceId==Guid.Empty || receipt.Targets.IsDefaultOrEmpty || receipt.Targets.Any(t=>t.InstanceId==Guid.Empty || t.Count==0)
                 || receipt.Targets.Select(t=>t.InstanceId).Distinct().Count()!=receipt.Targets.Length
                 || receipt.Targets.Sum(t=>(long)t.Count)!=receipt.Source.Count)
@@ -194,6 +204,12 @@ public static partial class LocalMailboxRules
         }
     }
     private static void Batch(ImmutableArray<long> ids){if(ids.IsDefault || ids.Length is <1 or >100 || ids.Any(id=>id<=0) || ids.Distinct().Count()!=ids.Length)throw new InvalidDataException("Mail batch identity/count invalid");}
+    private static readonly Encoding MailEncoding=CreateMailEncoding();
+    private static Encoding CreateMailEncoding()
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        return Encoding.GetEncoding(54936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback);
+    }
     private static void Text(string text,int maximum)
-    {Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);if(text is null || Encoding.GetEncoding(54936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback).GetByteCount(text)>maximum)throw new InvalidDataException("Mail text exceeds native capacity");}
+    {if(text is null || MailEncoding.GetByteCount(text)>maximum)throw new InvalidDataException("Mail text exceeds native capacity");}
 }
