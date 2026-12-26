@@ -5,9 +5,14 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
-/// <summary>亡者峡谷 gate100：眩惑随机楼层及祭坛逐波出怪表均由本版 PVF 构造。</summary>
+/// <summary>亡者峡谷 gate100 的高层目录。眩惑之塔首层由真实 map 资源组合成可被通用
+/// 副本加载器承载的两房间静态定义,只用来核对资源;实际变体和祭坛波次由 LocalValleyTowerExecutor 决定。</summary>
 public sealed partial class LocalDungeonCatalog
 {
+    // 本地确定性策略:优先使用列表里可被通用解析器完整读取的正常难度变体。
+    // 眩惑之塔原生按权重逐层随机变体,这里不做随机,只用其真实房间与怪物。
+    private const byte DazzlementSize = 2;
+
     internal static (ImmutableArray<LocalDungeonDefinition> Enterable, ImmutableArray<LocalValleyTowerEntry> Directory) BuildValleyTowers(
         string world, string dazzlementEtc, ResourceIndex maps, Func<uint, string> readDungeon, Func<uint, string> readMap,
         Func<uint, bool> knownMonster)
@@ -23,13 +28,10 @@ public sealed partial class LocalDungeonCatalog
             enterable.Add(dazzle.Definition);
             directory.Add(dazzle.Entry);
         }
-        foreach(uint id in new[]{LocalValleyTowerRules.EndlessAltar,LocalValleyTowerRules.UltimateAltar})
-        {
-            if(!ordinary.Contains(id))continue;
-            var altar=BuildAltar(id,readDungeon,readMap);
-            enterable.Add(altar.Definition);
-            directory.Add(altar.Entry);
-        }
+        if (ordinary.Contains(LocalValleyTowerRules.EndlessAltar))
+            directory.Add(BuildAltar(LocalValleyTowerRules.EndlessAltar, readDungeon, readMap));
+        if (ordinary.Contains(LocalValleyTowerRules.UltimateAltar))
+            directory.Add(BuildAltar(LocalValleyTowerRules.UltimateAltar, readDungeon, readMap));
 
         return (enterable.ToImmutable(), directory.ToImmutable());
     }
@@ -62,42 +64,65 @@ public sealed partial class LocalDungeonCatalog
             list.Add((checked((uint)pair.Key), greed));
         }
 
-        if(Scalar(etc,"basic reward item index",-1)!=LocalDazzlement.Material
-            ||Scalar(etc,"open slot key item index",-1)!=LocalDazzlement.Key
-            ||!Numbers(Block(etc,"open reward slot")).SequenceEqual(new long[]{3,1,5,2,7,3}))
-            throw new InvalidDataException("眩惑之塔奖励槽位表不匹配");
-        var basic=Numbers(Block(etc,"basic reward drop count")).Chunk(2)
-            .Select(r=>new LocalDazzlementDrop(LocalDazzlement.Material,checked((int)r[1]),checked((uint)r[0]))).ToImmutableArray();
-        var pools=Regex.Matches(etc,@"(?is)\[drop list\](.*?)\[/drop list\]")
-            .Select(m=>Numbers(m.Groups[1].Value)).ToDictionary(r=>r[0],r=>(Draws:checked((int)r[1]),
-                Items:r.Skip(2).Chunk(3).Select(v=>new LocalDazzlementDrop(checked((uint)v[0]),checked((int)v[1]),checked((uint)v[2]))).ToImmutableArray()));
-        var floors=ImmutableArray.CreateBuilder<LocalDazzlementFloor>();
-        foreach(var row in listed)
+        // 仅从正常难度(类型0)变体里,按 dungeon id 升序选择第一个真实 map 可被通用
+        // 解析器完整构造的变体;当前PVF下即基础变体7601(450001/450002)。原生逐层
+        // 随机变体与权重不在此处实现。
+        foreach (var row in listed.Where(row => row[1] == 0).OrderBy(row => row[0]))
         {
-            uint variant=checked((uint)row[0]);
-            var rooms=bound[variant];
-            var start=rooms.Single(m=>m.Greed=="BBBB").Map;
-            string text=readDungeon(variant);
-            // 中等变体只有一个格子，既是起点又是领主房。困难 7703 的领主是地图 APC。
-            string spec=rooms.Count==1?$"`boss` 0 0 {start}":$"`map` 0 0 {start} `boss` 1 0 {rooms.Single(m=>m.Greed=="EEEE").Map}";
-            var composed=text.Replace("[start map]","[map specification]\n"+spec+"\n[/map specification]\n[start map]",StringComparison.Ordinal);
-            var parsed=ParseDefinition(variant,composed,readMap,knownMonster,knownAic:code=>code==1250)
-                ??throw new InvalidDataException($"眩惑之塔无法构建变体 {variant}");
-            if(parsed.MinimumLevel!=95||Scalar(text,"limit party count",-1)!=1||parsed.Rooms.Length!=rooms.Count||
-                !parsed.Rooms.Single(parsed.IsBossRoom).Monsters.Any(m=>m.Type==3))
-                throw new InvalidDataException($"眩惑之塔变体 {variant} 缺少领主或准入不符");
-            var ready=parsed.Rooms.Select(room=>parsed.IsBossRoom(room)
-                ?room with {Monsters=room.Monsters.Select(m=>m with {BlocksRoom=m.Type==3}).ToImmutableArray()}:room).ToImmutableArray();
-            var floor=parsed with {Start=ready.Single(r=>r.MapId==start),Rooms=ready,PartyLimit=1,
-                EntryFatigueCost=0,RoomFatigueCost=0,DisableDrops=true,DisableClearReward=true,DisableExperience=true,
-                UsesOrdinaryMonsterDrops=false,UsesOrdinaryRewards=false};
-            LocalMainlineDungeonCatalog.RequireReachable(floor);
-            var pool=pools[row[1]];
-            floors.Add(new(floor,checked((int)row[2]),pool.Draws,pool.Items));
+            uint variant = checked((uint)row[0]);
+            if (!bound.TryGetValue(variant, out var variantMaps) || variantMaps.Count != DazzlementSize) continue;
+            var startMaps = variantMaps.Where(item => item.Greed == "BBBB").ToArray();
+            var bossMaps = variantMaps.Where(item => item.Greed == "EEEE").ToArray();
+            if (startMaps.Length != 1 || bossMaps.Length != 1) continue;
+            string text = readDungeon(variant);
+            if (!DazzlementText(text, out string maze)) continue;
+            long[] start = Numbers(Section(maze, "start map")), boss = Numbers(Section(maze, "boss map"));
+            if (start.Length != 2 || boss.Length != 2 || start[0] != 0 || start[1] != 0 || boss[0] != DazzlementSize - 1 || boss[1] != 0
+                || !string.IsNullOrWhiteSpace(Section(maze, "map specification", optional: true))) continue;
+            string composed = ComposeDazzlementMaze(text, startMaps[0].Map, bossMaps[0].Map);
+            LocalDungeonDefinition? parsed;
+            try { parsed = ParseDefinition(LocalValleyTowerRules.Dazzlement, composed, readMap, knownMonster); }
+            catch (InvalidDataException) { continue; }
+            if (parsed is null || parsed.Rooms.Length != DazzlementSize || parsed.Start.MapId != startMaps[0].Map
+                || !parsed.Rooms.Single(room => room.X == parsed.BossX && room.Y == parsed.BossY).Monsters.Any(monster => monster.Type == 3)
+                || parsed.Rooms.Any(room => room.Monsters.IsEmpty) || !parsed.QuestConnections.IsEmpty
+                || parsed.MinimumLevel != LocalValleyTowerRules.DazzlementMinimumLevel) continue;
+            var definition = parsed with { EntryFatigueCost = 0, RoomFatigueCost = 0 };
+            LocalMainlineDungeonCatalog.RequireReachable(definition);
+            var entry = new LocalValleyTowerEntry(LocalValleyTowerRules.Dazzlement, LocalValleyTowerKind.Dazzlement,
+                DazzlementName(text), definition.MinimumLevel, definition.BasisLevel,
+                definition.Rooms.OrderBy(room => room.X).Select(room => room.MapId).ToImmutableArray(), "");
+            return (definition, entry);
         }
-        var lobby=floors.Single(f=>f.Dungeon.Id==LocalValleyTowerRules.Dazzlement).Dungeon with {Dazzlement=new(basic,floors.ToImmutable())};
-        return (lobby,new(lobby.Id,LocalValleyTowerKind.Dazzlement,DazzlementName(readDungeon(lobby.Id)),lobby.MinimumLevel,lobby.BasisLevel,
-            lobby.Rooms.OrderBy(r=>r.X).Select(r=>r.MapId).ToImmutableArray(),LocalValleyTowerRules.DazzlementIssue));
+        throw new InvalidDataException("Dazzlement has no normal variant that the generic dungeon loader can construct");
+    }
+
+    private static bool DazzlementText(string text, out string maze)
+    {
+        maze = string.Empty;
+        if (Scalar(text, "minimum required level", -1) != LocalValleyTowerRules.DazzlementMinimumLevel
+            || Scalar(text, "basis level", -1) != 95 || Scalar(text, "limit party count", -1) != 1
+            || Scalar(text, "enter without fatigue", -1) != 1
+            || !Match(text, @"(?im)^\[no fatigue\]\s*$").Success
+            || !Match(text, @"(?im)^\[dungeon type\]\s*`tower of dazzlement`").Success) return false;
+        var parts = Regex.Split(text, @"(?im)^\[maze info\]\s*$");
+        if (parts.Length != 2) return false;
+        string selected = parts[1];
+        long[] size = Numbers(Section(selected, "size"));
+        string grid = Regex.Replace(Section(selected, "greed"), @"[\s`,]", "");
+        if (size.Length != 2 || size[0] != DazzlementSize || size[1] != 1 || grid != "BBEE") return false;
+        maze = selected;
+        return true;
+    }
+
+    private static string ComposeDazzlementMaze(string text, uint startMap, uint bossMap)
+    {
+        int at = text.IndexOf("[start map]", StringComparison.OrdinalIgnoreCase);
+        if (at < 0) throw new InvalidDataException("Dazzlement base maze lost its start map");
+        // PVF 的眩惑之塔 map 用 [dungeon] 绑定变体,房间图不写在 dungeon 文本里。
+        // 通用解析器只读取 [map specification];此处只补写这两条从真实 map 反查出的行。
+        return text[..at] + "[map specification]\n`map` 0 0 " + startMap.ToString(CultureInfo.InvariantCulture)
+            + " `boss` 1 0 " + bossMap.ToString(CultureInfo.InvariantCulture) + "\n[/map specification]\n" + text[at..];
     }
 
     private static string DazzlementName(string text)
@@ -107,66 +132,36 @@ public sealed partial class LocalDungeonCatalog
         return name;
     }
 
-    private static (LocalDungeonDefinition Definition,LocalValleyTowerEntry Entry) BuildAltar(
-        uint id,Func<uint,string> readDungeon,Func<uint,string> readMap)
+    private static LocalValleyTowerEntry BuildAltar(uint id, Func<uint, string> readDungeon, Func<uint, string> readMap)
     {
-        string d=readDungeon(id);
-        bool ultimate=id==LocalValleyTowerRules.UltimateAltar;
-        byte minimum=checked((byte)Scalar(d,"minimum required level",-1)),basis=checked((byte)Scalar(d,"basis level",-1));
-        if(Scalar(d,"blood max round",-1)!=(ultimate?7:15)||Scalar(d,"blood dungeon",-1)!=(ultimate?2:1)
-            ||!d.Contains("[no fatigue]",StringComparison.Ordinal))throw new InvalidDataException($"Invalid altar {id}");
-        // 无尽首末房由地图绑定，中间房才在 dgn 的 map specification 里列出。
-        uint[] ids=ultimate?[17030u]:[16348u,16349,16350,16351,16352,16353,16354];
-        var maps=ImmutableArray.CreateBuilder<LocalDungeonRoom>();
-        using var source=System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
-        source.AppendData(System.Text.Encoding.UTF8.GetBytes(d));
-        for(int i=0;i<ids.Length;i++)
+        string text = readDungeon(id);
+        var (kind, name, minimum, basis, maps, dynamicTag) = id switch
         {
-            var text=readMap(ids[i]);
-            source.AppendData(System.Text.Encoding.UTF8.GetBytes(text));
-            maps.Add(AltarRoom(ids[i],(byte)(i/3),basis,text,ultimate));
-        }
-        var definition=new LocalDungeonDefinition(id,minimum,0,ultimate?(byte)0:(byte)2,0,maps[0])
-        {
-            BasisLevel=basis,AltarMaps=maps.ToImmutable(),Rooms=[maps[0]],EntryFatigueCost=0,RoomFatigueCost=0,
-            DisableClearReward=true,DisableExperience=true,UsesOrdinaryRewards=false,
-            ResourceHash=Convert.ToHexString(source.GetHashAndReset())
+            LocalValleyTowerRules.EndlessAltar => (LocalValleyTowerKind.EndlessAltar, "无尽的祭坛", 60L, 60L, new uint[] { 16351, 16352, 16353 }, "[blood monster]"),
+            LocalValleyTowerRules.UltimateAltar => (LocalValleyTowerKind.UltimateAltar, "极限的祭坛", 65L, 70L, new uint[] { 17030 }, "[ultimate monster]"),
+            _ => throw new InvalidDataException("Unsupported altar directory id"),
         };
-        return (LocalAltarRules.Bind(definition,0),new(id,ultimate?LocalValleyTowerKind.UltimateAltar:LocalValleyTowerKind.EndlessAltar,
-            DazzlementName(d),minimum,basis,[..ids],""));
-    }
-
-    private static LocalDungeonRoom AltarRoom(uint map,byte x,byte level,string text,bool ultimate)
-    {
-        string prefix=ultimate?"ultimate":"blood";
-        var actors=Numbers(Block(text,prefix+" monster")).Chunk(10).ToArray();
-        var phases=Block(text,prefix+" phase time").Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
-        var monsters=ImmutableArray.CreateBuilder<LocalDungeonMonster>();
-        var spawns=ImmutableArray.CreateBuilder<LocalAltarSpawn>();
-        int lastRound=-1,lastTime=0;
-        var times=new Dictionary<int,int>();
-        foreach(var row in phases.Chunk(ultimate?7:6))
+        string nativeName = Section(text, "name").Trim().Trim('`').Trim();
+        var parts = Regex.Split(text, @"(?im)^\[maze info\]\s*$");
+        if (nativeName != name || Scalar(text, "minimum required level", -1) != minimum || Scalar(text, "basis level", -1) != basis
+            || parts.Length != 2 || Scalar(text, "blood max round", -1) <= 0 || !Match(text, @"(?im)^\[blood dungeon\]\s*\d+").Success
+            || !Match(text, @"(?im)^\[no fatigue\]\s*$").Success)
+            throw new InvalidDataException("Altar directory metadata differs from the supported PVF text");
+        string maze = parts[1];
+        string spec = Block(maze, "map specification");
+        var declared = Matches(spec, @"`(map|boss|layered)`\s+(\d+)\s+(\d+)\s+(\d+(?:\s+\d+)*)")
+            .SelectMany(m => Numbers(m.Groups[4].Value).Select(map => checked((uint)map))).Distinct().Order().ToArray();
+        if (!declared.SequenceEqual(maps)) throw new InvalidDataException("Altar directory maps differ from the supported PVF text");
+        foreach (uint map in maps)
         {
-            int round=int.Parse(row[0],CultureInfo.InvariantCulture),group=int.Parse(row[4],CultureInfo.InvariantCulture);
-            byte index=byte.Parse(row[1],CultureInfo.InvariantCulture);
-            var actor=actors[index];
-            if(round!=lastRound){lastRound=round;lastTime=0;times.Clear();}
-            if(!times.TryGetValue(group,out int time))
-                times[group]=time=lastTime=checked(lastTime+int.Parse(row[2],CultureInfo.InvariantCulture));
-            byte choice=ultimate&&round is >=1 and <=5?row[6]=="`A`"?(byte)1:(byte)2:(byte)0;
-            for(int n=0;n<actor[9];n++)
-            {
-                checked
-                {
-                    monsters.Add(new((uint)actor[0],level,(byte)actor[1]));
-                    spawns.Add(new((byte)(x*5+round),choice,index,(ushort)(time+n*actor[6]),
-                        (ushort)actor[2],(ushort)actor[3],(ushort)actor[4]));
-                }
-            }
+            string mapText = readMap(map);
+            if (!Match(mapText, @"(?im)^" + Regex.Escape(dynamicTag)).Success
+                || !string.IsNullOrWhiteSpace(Block(mapText, "monster", optional: true)))
+                throw new InvalidDataException("Altar room lacks its unsupported wave spawn grammar");
         }
-        if(!spawns.Select(s=>(int)s.Round).Distinct().SequenceEqual(Enumerable.Range(x*5,ultimate?7:5)))
-            throw new InvalidDataException($"Incomplete altar waves: {map}");
-        return new(x,0,map,monsters.ToImmutable()){AltarSpawns=spawns.ToImmutable()};
+        if (LocalValleyTowerRules.MinimumLevel(id) != minimum)
+            throw new InvalidDataException("Altar admission level differs from the supported PVF text");
+        return new(id, kind, nativeName, checked((byte)minimum), checked((byte)basis), declared.ToImmutableArray(), "");
     }
 
     internal static LocalDungeonCatalog ParseValleyTowerResources(string world, string etc, ResourceIndex maps,

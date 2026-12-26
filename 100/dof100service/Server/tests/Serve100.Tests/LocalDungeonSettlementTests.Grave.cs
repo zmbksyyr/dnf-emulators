@@ -55,92 +55,64 @@ internal static partial class LocalDungeonSettlementTests
         LocalGraveRules.RequireEntry(f.Assets,f.Run);
         Check.Equal(LocalDungeonStatus.EntryReplay,(await GraveExecute(f,enter)).Result);
         Check.Equal(LocalDungeonStatus.Loaded,(await GraveExecute(f,new LocalDungeonLoadedCommand())).Result);
-        Check.Equal((byte)11,f.Run.Room!.Y);
-        await GraveClimb(f);
-        ushort actor=LocalDungeonNavigation.ActorBase(f.Run);
-        Check.Equal(LocalDungeonStatus.Rejected,(await GraveExecute(f,new LocalDungeonMoveCommand(0,9))).Result);
+        ushort actor=LocalDungeonNavigation.ActorBase(f.Run);Check.Equal((ushort)402,actor);
         await Kill(f,actor);
         Check.True(f.Run.DungeonCleared);Check.Equal(experience,f.Account.Selected!.Gameplay.Progression.Experience);
         Check.Equal(0,LocalItemRules.All(f.Assets).Length);
         var history=(await f.Store.ReadAbaddonHistoryAsync(f.Account,default)).Single();
-        long day=f.Run.GraveEntry!.Period;
-        Check.Equal(1,LocalGraveRules.Cleared(history,day));
+        Check.Equal(1,LocalGraveRules.Cleared(history));Check.Equal(2,LocalGraveRules.NextFloor(history));
         Check.True(history.Receipts.ContainsKey(LocalGraveRules.EntryKey(f.Run.RunId)));
+        Check.True(history.Receipts.ContainsKey(LocalGraveRules.ClearKey(f.Run.RunId)));
         var clearReceipt=history.Receipts[LocalGraveRules.ClearKey(f.Run.RunId)];
-        Check.Throws<InvalidDataException>(()=>LocalGraveRules.Cleared(history with {Receipts=history.Receipts.SetItem(clearReceipt.Key,clearReceipt with {Result="changed"})},day));
+        Check.Throws<InvalidDataException>(()=>LocalGraveRules.Cleared(history with {Receipts=history.Receipts.SetItem(clearReceipt.Key,clearReceipt with {Result="changed"})}));
+        // The result board/reward exchange is not verified for this client: every
+        // settlement callback is rejected, while the floor clear receipt remains.
+        long clearedRevision=f.Account.Selected.Revision;
         Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Execute(f,Confirmation(actor,f.Account.Selected.Id))).Result);
         Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Execute(f,new LocalDungeonCardScrollCommand())).Result);
+        Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Execute(f,new LocalDungeonCardLayoutCommand())).Result);
+        Check.Equal(clearedRevision,f.Account.Selected.Revision);
         Check.True(!f.Assets.Receipts.Keys.Any(key=>key.StartsWith("dungeon-settlement:",StringComparison.Ordinal)));
-        await GraveClimb(f);
-        Check.Equal(2,f.Run.Definition!.GraveFloor);
-        Check.True(actor!=LocalDungeonNavigation.ActorBase(f.Run));
-        await Kill(f,LocalDungeonNavigation.ActorBase(f.Run));
-        await GraveClimb(f);
+        await GraveReturn(f);
+        Check.Equal(LocalDungeonPhase.Selecting,f.Run.Phase);Check.True(f.Run.Definition is null);
+        // Floor 2: another normal-quality stage; re-entry derives it from the clear receipt.
+        Check.Equal(LocalDungeonStatus.EntryStarted,(await GraveExecute(f,enter)).Result);
+        Check.Equal(2,f.Run.Definition!.GraveFloor);Check.Equal((uint)100002473,f.Run.Definition.Id);
+        Check.Equal(GraveTests.MonsterFor(2),f.Run.GraveEntry!.Monster);Check.Equal(GraveTests.RankFor(2),f.Run.GraveEntry.Rank);
+        Check.Equal(LocalDungeonStatus.Loaded,(await GraveExecute(f,new LocalDungeonLoadedCommand())).Result);
+        await Kill(f,402);
+        Check.True(f.Run.DungeonCleared);
+        Check.Equal(2,LocalGraveRules.Cleared((await f.Store.ReadAbaddonHistoryAsync(f.Account,default)).Single()));
+        await GraveReturn(f);
+        long day=LocalOculusEntryRules.Periods(DateTimeOffset.UtcNow).Week;
+        var before=(await f.Store.ReadAbaddonHistoryAsync(f.Account,default)).Single();
+        Check.Equal(1,LocalGraveRules.Roster([before],day).Length);
+        Check.Equal(2,before.Receipts.Keys.Count(key=>key.StartsWith("grave-entry:",StringComparison.Ordinal)));
+        // Floor 3 is a named-quality stage: clearing a non-Boss type still completes the run.
+        Check.Equal(LocalDungeonStatus.EntryStarted,(await GraveExecute(f,enter)).Result);
         Check.Equal(3,f.Run.Definition!.GraveFloor);Check.Equal((byte)2,f.Run.GraveEntry!.Rank);
-        await Kill(f,LocalDungeonNavigation.ActorBase(f.Run));
-        await GraveClimb(f);
+        Check.Equal(LocalDungeonStatus.Loaded,(await GraveExecute(f,new LocalDungeonLoadedCommand())).Result);
+        await Kill(f,402);
+        Check.True(f.Run.DungeonCleared);
+        Check.Equal(3,LocalGraveRules.Cleared((await f.Store.ReadAbaddonHistoryAsync(f.Account,default)).Single()));
+        await GraveReturn(f);
+        // Death on floor 4 leaves the cleared-floor progress unchanged and coin revival is refused.
+        Check.Equal(LocalDungeonStatus.EntryStarted,(await GraveExecute(f,enter)).Result);
         Check.Equal(4,f.Run.Definition!.GraveFloor);
+        Check.Equal(LocalDungeonStatus.Loaded,(await GraveExecute(f,new LocalDungeonLoadedCommand())).Result);
         long coins=f.Assets.Coin;var revival=new LocalRevivalExecutor(f.Store,new FoundationExecutor());
         Check.Equal(LocalRevivalStatus.Dead,((LocalRevivalOutcome)f.Apply(await revival.ExecuteAsync(new LocalPlayerDeathCommand(1,1,0),f.Context,default)).Outcome!).Result);
         Check.Equal(LocalRevivalStatus.Rejected,((LocalRevivalOutcome)(await revival.ExecuteAsync(new LocalCoinRevivalCommand(f.Account.Selected!.Id),f.Context,default)).Outcome!).Result);
         Check.Equal(coins,f.Assets.Coin);Check.True(f.Run.Death is not null);
         await GraveReturn(f);
-        Check.Equal(3,LocalGraveRules.Cleared((await f.Store.ReadAbaddonHistoryAsync(f.Account,default)).Single(),day));
-        var mail=await GraveAction(f,LocalGraveAction.Recover);
-        Check.True(mail.Accepted&&mail.Mail>0);
-        Check.Equal(9u,f.Account.Selected!.Gameplay.Mailbox.Mails.Single().Attachments.Single().Asset.Count);
-        Check.Equal(0L,(await GraveAction(f,LocalGraveAction.Recover)).Mail);
+        Check.Equal(3,LocalGraveRules.Cleared((await f.Store.ReadAbaddonHistoryAsync(f.Account,default)).Single()));
+        Check.Equal(LocalDungeonStatus.EntryStarted,(await GraveExecute(f,enter)).Result);
+        Check.Equal(4,f.Run.Definition!.GraveFloor);
+        // Weekly roster: six distinct characters may enter; a seventh is refused.
         var histories=Enumerable.Range(0,6).Select(index=>RosterHistory((ushort)(10+index),Guid.NewGuid(),day)).ToImmutableArray();
         Check.True(LocalGraveRules.CanEnter(histories,10,day));
         Check.True(!LocalGraveRules.CanEnter(histories,16,day));
         Check.True(LocalGraveRules.CanEnter(histories,16,day+7));
         Check.Equal(6,LocalGraveRules.Roster(histories,day).Length);
-    }
-
-    private static async Task GraveClimb(Fixture f)
-    {
-        var move=await GraveExecute(f,new LocalDungeonMoveCommand(0,(byte)(f.Run.Room!.Y-1)));
-        Check.Equal(LocalDungeonStatus.RoomStarted,move.Result);
-        Check.Equal(LocalDungeonStatus.Loaded,(await GraveExecute(f,new LocalDungeonLoadedCommand())).Result);
-    }
-    private static async Task<LocalGraveOutcome> GraveAction(Fixture f,LocalGraveAction action)
-        =>(LocalGraveOutcome)f.Apply(await GraveExecutor(f).ExecuteAsync(new LocalGraveCommand(action),f.Context,default)).Outcome!;
-
-    internal static async Task GraveWeeklyRewards()
-    {
-        var f=await GraveFixture("grave-weekly");
-        var enter=new LocalDungeonEnterCommand(LocalGraveRules.Dungeon,true,0){Difficulty=LocalGraveRules.Difficulty};
-        await GraveSelect(f);
-        Check.Equal(LocalDungeonStatus.EntryStarted,(await GraveExecute(f,enter)).Result);
-        await GraveExecute(f,new LocalDungeonLoadedCommand());
-        for(int floor=1;floor<=11;floor++)
-        {
-            await GraveClimb(f);
-            Check.Equal(floor,f.Run.GraveEntry!.Floor);
-            Check.Equal((byte)(10-(floor-1)%10),f.Run.Room!.Y);
-            await Kill(f,LocalDungeonNavigation.ActorBase(f.Run));
-        }
-        Check.Equal(9,f.Run.GraveVisit!.Ranks[0]);
-        var week=LocalGraveRules.Board(await f.Store.ReadAbaddonHistoryAsync(f.Account,default),f.Run.CharacterId,DateTimeOffset.UtcNow.AddDays(7));
-        Check.True(week.Total==0&&week.Members.IsEmpty&&week.Previous==11);
-        Check.True((await GraveAction(f,LocalGraveAction.End)).Accepted);
-        Check.Equal(LocalDungeonStatus.Rejected,(await GraveExecute(f,new LocalDungeonMoveCommand(0,9))).Result);
-        var result=await GraveAction(f,LocalGraveAction.Score);
-        Check.True(result.Accepted&&result.Mail>0&&result.Board!.Total==42);
-        Check.Equal(42u,f.Account.Selected!.Gameplay.Mailbox.Mails.Single().Attachments.Single().Asset.Count);
-        Check.Equal(0L,(await GraveAction(f,LocalGraveAction.Score)).Mail);
-        await GraveReturn(f);
-        await GraveExecute(f,enter);
-        await GraveExecute(f,new LocalDungeonLoadedCommand());
-        await GraveClimb(f);
-        await Kill(f,LocalDungeonNavigation.ActorBase(f.Run));
-        Check.Equal(0,f.Run.GraveVisit!.Prize!.Amount);
-        var table=f.Run.Definition!.GraveRewards!;
-        var award=LocalGraveRules.Allocate(table,f.Run.GraveVisit with {Total=1499},f.Run.GraveEntry! with {Floor=20,Monster=200});
-        Check.Equal(1,award.Amount);Check.Equal(1500,award.Total);
-        await GraveClimb(f);
-        f.Run=f.Run with {GraveVisit=f.Run.GraveVisit! with {Loaded=System.Diagnostics.Stopwatch.GetTimestamp()-61*System.Diagnostics.Stopwatch.Frequency}};
-        var expired=await Combat(f,Death(LocalDungeonNavigation.ActorBase(f.Run),f.Run.CharacterId));
-        Check.Equal(LocalDungeonCombatStatus.Rejected,((LocalDungeonCombatOutcome)expired.Outcome!).Result);
     }
 }

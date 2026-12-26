@@ -843,11 +843,6 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
             ??throw new InvalidDataException("First-hunt source is absent"),run,monster,firstHunt);
         uint firstMultiplier=firstHunt?.Multiplier??1;
         if(run.CharacterId!=character.Id)throw new InvalidDataException("Luck owner differs from the dungeon character");
-        if(run.Altar is not null)
-        {
-            var items=Current.IndependentDrops?.RollAltar(run,actor,monster)??[];
-            return new(Current.IndependentCards is {} cards?items.AddRange(cards.Roll(run,actor,monster)):items);
-        }
         if(run.Definition?.Aeterna is not null)
             return new(Current.IndependentDrops?.Roll(run,actor,monster)??[]);
         if(run.Definition?.Id==LocalOperationHope.Dungeon)

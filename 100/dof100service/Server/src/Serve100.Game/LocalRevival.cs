@@ -10,8 +10,6 @@ public sealed record LocalCoinRevivalCommand(ushort Target) : SessionCommand;
 public sealed record LocalDungeonReturnCommand(bool Expired=false) : SessionCommand
 {
     public Guid? OzmaRun {get;init;}
-    public Guid? SettlementRun {get;init;}
-    public Guid? AltarRun {get;init;}
     internal ILocalItemTemplates? TournamentItems {get;init;}
 }
 public sealed record LocalDungeonSelectionReturnCommand : SessionCommand;
@@ -124,13 +122,6 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
         var run=context.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;
         var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Result(LocalRevivalStatus status,string? reason=null)=>new("LocalRevival",new LocalRevivalOutcome(status,account,assets,run,Reason:reason));
-        if(command is LocalDungeonReturnCommand {AltarRun:{} altar}
-            &&(run.RunId!=altar||!run.DungeonCleared||run.Altar is null))
-            return Result(LocalRevivalStatus.Ignored,"Altar already closed");
-        if(command is LocalDungeonReturnCommand {SettlementRun:{} settled}
-            &&(run.RunId!=settled||context.Snapshot.Get<LocalDungeonSettlementState>() is not {ResultSent:true,AutoReturnAt:not null,ExitOption:null} board
-                ||!board.Current(account,run)||!run.DungeonCleared))
-            return Result(LocalRevivalStatus.Ignored,"The result board was already closed");
         if(command is LocalDungeonReturnCommand {OzmaRun:{} finished}
             &&(finished==Guid.Empty||run.RunId!=finished||!LocalRaid.IsGate(run.Gate)||!run.DungeonCleared
                 ||context.Snapshot.Get<LocalRaidState>()?.LastRun!=finished||assets?.Receipts.ContainsKey(LocalRaid.ClearKey(run))!=true))
@@ -244,8 +235,6 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
                 nextRun=nextRun with {Death=new(death.X,death.Y,death.RelatedActor,now,input)};
                 nextAssets=LocalAssetMutations.PlanChange(account,assets,[],[],new(),new($"death:{run.RunId:N}:{nextRun.DeathCycle}",input,"self-forfeit-hp0"));
                 progression=progression with {Hp=0};status=LocalRevivalStatus.Dead;break;
-            case LocalCoinRevivalCommand when run.Altar is not null&&run.DeathCycle>(run.Definition!.Id==11006?5:7):
-                return Result(LocalRevivalStatus.Rejected,"祭坛复活次数已用完");
             case LocalCoinRevivalCommand when run.Definition?.GriefFloor>0:
                 return Result(LocalRevivalStatus.Rejected,"Grief tower PVF prohibits coin revival");
             case LocalCoinRevivalCommand when run.Definition?.GraveFloor>0:

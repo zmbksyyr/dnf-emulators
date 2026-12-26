@@ -144,7 +144,7 @@ public static class LocalDungeonSettlementModule
                     return new("LocalDungeonSettlementRejected",outcome.Reason);
                 }
                 if(outcome.Result==LocalDungeonSettlementStatus.Rejected
-                    &&(outcome.Run.DazzlementEntry is not null||outcome.Run.Definition?.GriefFloor>0||LocalWeiyangRules.IsEntrance(outcome.Run.Definition?.Id)
+                    &&(LocalWeiyangRules.IsEntrance(outcome.Run.Definition?.Id)
                         ||LocalRubyCurse.Supported(outcome.Run.Definition?.Id??0)
                         ||LocalDarkDimension.Courtyard(outcome.Run.Definition?.Id??0)
                         ||outcome.Run.Gate==LocalSirocoChallenge.Gate
@@ -174,8 +174,6 @@ public static class LocalDungeonSettlementModule
                 switch(outcome.Result)
                 {
                     case LocalDungeonSettlementStatus.NoResult:
-                        if(outcome.Apply&&outcome.Run.DazzlementEntry is {} dazzle)
-                            await Notice(1595,LocalDazzlementModule.Result(dazzle,outcome.Run.ClearElapsedMilliseconds));
                         if(outcome.Apply&&LocalWisdomRules.Supported(outcome.Run.Definition?.Id))
                         {
                             await Notice(34,LocalDungeonSettlementPackets.PlayResult(character.Id,outcome.Run.ClearElapsedMilliseconds,outcome.NoResultRankPoint));
@@ -201,16 +199,6 @@ public static class LocalDungeonSettlementModule
                         if(outcome.Result==LocalDungeonSettlementStatus.ResultReplay
                             && (outcome.Settlement?.EmptyCardRevealed==true || outcome.Settlement?.PaidCardRevealed==true))break;
                         var receipt=outcome.Receipt??throw new ProtocolException("Settlement has no committed result");
-                        if(outcome.Run.Definition is {GriefFloor:>0} tower)
-                        {
-                            if(receipt.CompletionReward is not null)await Notice(13,LocalAssetsModule.BagPacket(outcome.Assets!));
-                            await Notice(1291,[52,1]);
-                            await Notice(37,LocalActorProjection.Experience(context,character));
-                            var prizes=receipt.CompletionReward?.Items.Select(row=>
-                                new LocalDungeonCardRewardView(row.Template.TemplateId,row.Count)).ToArray()??[];
-                            await Notice(1267,LocalGriefPackets.Clear(receipt.ElapsedMilliseconds,checked((ushort)tower.GriefFloor),prizes));
-                            break;
-                        }
                         await Notice(34,LocalDungeonSettlementPackets.PlayResult(character.Id,receipt.ElapsedMilliseconds,receipt.RankPoint));
                         await Notice(37,LocalActorProjection.Experience(context,character));
                         if(outcome.Result==LocalDungeonSettlementStatus.Completed&&outcome.Joann is {} potion)

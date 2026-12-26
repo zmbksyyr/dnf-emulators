@@ -2,7 +2,6 @@ using System.Collections.Immutable;
 using System.Text;
 using Serve100.Game;
 using Serve100.Infrastructure.Resources;
-using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
@@ -37,18 +36,13 @@ internal static class GriefTests
         floor=>$"Map/TowerOfGrief_Down/{MapId(floor)}_001.map");
     internal static LocalItemTemplate Ticket(uint id)=>new(id,LocalItemKind.Stackable,121,176,ushort.MaxValue,9999999,0,1,ushort.MaxValue,new('D',64));
     internal static LocalItemTemplate? Item(uint id)=>id is 4473 or 10161065?Ticket(id):null;
-    private static readonly Dictionary<string,ImmutableArray<LocalGriefSlot>> Rewards=new()
-    {
-        ["tower_grief_reward_normal"]=[new("card 3",[new(Ticket(10160931),10000,1)]),new("card 4",[new(Ticket(10160931),10000,1)])],
-        ["tower_grief_reward_special"]=[new("card 10",[new(Ticket(10160930),10000,1)])]
-    };
     internal static readonly Lazy<LocalDungeonCatalog> Prepared=new(()=>LocalDungeonCatalog.ParseGriefResources(World,Parameters,
-        id=>Dungeon(id),map=>Map(DungeonForMap(map),map),MapIndex,_=>true,id=>id==470,Item,Rewards));
+        id=>Dungeon(id),map=>Map(DungeonForMap(map),map),MapIndex,_=>true,id=>id==470,Item));
     internal static LocalDungeonCatalog Catalog()=>Prepared.Value;
     internal static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Grief independent floor catalog admission daily ticket clear and round trip",Resources);
-        yield return("Grief tower clear C46 grants once N1267 deadline next floor ticket and death",LocalDungeonSettlementTests.GriefLifecycle);
+        yield return("Grief tower entry clear receipt return next floor daily ticket death and paused settlement",LocalDungeonSettlementTests.GriefLifecycle);
     }
     internal static IEnumerable<(string,Func<Task>)> FullCases()
     {yield return("Actual Grief 100 floors maps AIC boss tickets and disabled drops prepare",Actual);}
@@ -56,8 +50,6 @@ internal static class GriefTests
     {
         var catalog=Catalog();var definitions=catalog.PreparedDefinitions();
         Check.Equal(100,definitions.Length);Check.True(definitions.All(row=>row.GriefFloor>0&&row.TowerOfGrief));
-        Check.Bytes(Convert.FromHexString("E8030000320000"),LocalGriefPackets.Clear(1000,50,[]));
-        Check.Bytes(Convert.FromHexString("103B00000100013412000003000000"),LocalGriefPackets.Clear(15120,1,[new(0x1234,3)]));
         Check.Equal((uint)5115,definitions[0].Id);Check.Equal((uint)5214,definitions[99].Id);
         Check.Equal((uint)100247,definitions[0].Start.MapId);Check.Equal((uint)100346,definitions[99].Start.MapId);
         foreach(var definition in definitions)
@@ -89,20 +81,7 @@ internal static class GriefTests
         Check.True(items.Get(10161065) is {Kind:LocalItemKind.Stackable}&&items.Get(4473) is {Kind:LocalItemKind.Stackable});
         var definitions=LocalDungeonCatalog.BuildGrief(p.ReadText(worlds.Entries[100],1048576),p.ReadText("etc/towerofgrief.etc",1048576),
             id=>p.ReadText(dungeons.Entries[id],1048576),id=>p.ReadDungeonMapText(maps.Entries[id],1048576),maps.Entries,id=>true,
-            id=>aics.Entries.ContainsKey(id),items.Get,LocalDungeonCatalog.PrepareGriefRewards(p,items));
-        var now=DateTimeOffset.UtcNow;
-        var run=LocalDungeonState.Empty with {Definition=definitions[0]};
-        Check.True(LocalGriefRules.Reward(run,now,()=>9999) is null);
-        Check.Equal(8U,LocalGriefRules.Reward(run,now,()=>0)!.Items.Single().Count);
-        var pot=LocalGriefRules.Reward(run,now,()=>2850)!.Items.Single();
-        Check.Equal(10303266U,pot.Template.TemplateId);
-        Check.Equal(now.AddDays(1).ToUnixTimeSeconds(),pot.Attributes.ExpiresAt!.Value);
-        foreach(int floor in new[]{50,100})
-        {
-            var special=run with {Definition=definitions[floor-1]};
-            Check.Equal(10160930U,LocalGriefRules.Reward(special,now,()=>9999)!.Items.Single().Template.TemplateId);
-            Check.Equal(7U,LocalGriefRules.Reward(special,now,()=>0)!.Items.Single(i=>i.Template.TemplateId==10160931).Count);
-        }
+            id=>aics.Entries.ContainsKey(id),items.Get);
         Check.Equal(100,definitions.Length);Check.Equal(100,definitions.Sum(row=>row.Rooms.Length));
         foreach(var definition in definitions)
         {

@@ -7,7 +7,6 @@ internal static class LocalDungeonFlow
 {
     internal static LocalDungeonWireMonster[] WireMonsters(LocalDungeonDefinition dungeon,LocalDungeonRoom room)
     {
-        if(!room.AltarSpawns.IsEmpty)return []; // N29 只建图，N210 分波创建怪物。
         int escort=LocalWisdomStory.StormEscortIndex(dungeon,room);
         return room.Monsters.Select((m,i)=>new LocalDungeonWireMonster(m.Code,m.Level,m.Type)
             {AiScriptIndex=m.AiScriptIndex,NativeSpawnIndex=m.NativeSpawnIndex,HellPhase=m.HellPhase,FriendlyFollower=i==escort}).ToArray();
@@ -74,6 +73,8 @@ internal static class LocalDungeonFlow
                 // The native solo manager keeps self in slot0 with leader0
                 // (03F98595..03F985B1). Entry does not require a synthetic N9 party.
                 if(outcome.Run.Gate==LocalAbaddonRules.Gate)await AbaddonAsync(context,packet.Sequence,token);
+                ushort towerFloor=outcome.Run.Gate==LocalValleyTowerRules.Gate
+                    ?await LocalValleyTowerModule.ProjectViewAsync(context,packet.Sequence,token,true):(ushort)0;
                 if(!LocalRaid.IsGate(outcome.Run.Gate))await Notice(36,LocalEntryPackets.Fatigue(actor));
                 // Keep the PVF challenge row native-selectable. The client
                 // must receive the ordinary permission bit so its native
@@ -82,14 +83,7 @@ internal static class LocalDungeonFlow
                 // a zero permission bit only changes selector visibility and
                 // does not represent the 9885 warning.
                 await Notice(5,LocalDungeonPackets.Permissions(outcome.Run.Permissions));
-                var selector=LocalDungeonPackets.SelectorPreparation47();
-                if(outcome.Run.Gate==LocalGriefRules.Gate&&outcome.Run.Permissions.Contains(LocalGriefRules.FirstDungeon))
-                {
-                    uint floorId=outcome.Run.Permissions.Where(LocalGriefRules.Supported).Max();
-                    System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(selector.AsSpan(43),checked((ushort)LocalGriefRules.Floor(floorId)));
-                    await Notice(1291,[52,0]);
-                }
-                await Notice(27,selector);
+                await Notice(27,LocalDungeonPackets.SelectorPreparation47(towerFloor));
                 if(outcome.RequiredEntryTickets>0)await MissingWisdomTickets();break;
             case LocalDungeonStatus.EntryStarted:
                 // 团本传送门和半团本节点可直接发 C16。没有本次 C15 的 N27 时，
@@ -223,7 +217,7 @@ internal static class LocalDungeonFlow
         var selected=outcome.Account.Selected??throw new ProtocolException("Dungeon entry has no committed character");
         var actor=LocalEntryModule.CombatView(selected);var definition=outcome.Run.Definition!;
         var room=outcome.Run.Room??definition.Start;
-        var run=new LocalDungeonWireRun(definition.Id,definition.MazeIndex,definition.BossX,definition.GraveFloor>0?(byte)0:definition.BossY,
+        var run=new LocalDungeonWireRun(definition.Id,definition.MazeIndex,definition.BossX,definition.BossY,
             room.X,room.Y,room.MapId,outcome.Run.Seed,WireMonsters(definition,room),LocalDungeonNavigation.ActorBase(outcome.Run))
             {Companions=room.Companions.Select(c=>new LocalDungeonWireCompanion(c.Code,c.Level,c.Type,c.ScriptIndex)).ToArray(),
                 Difficulty=definition.Difficulty,ChallengeStage=definition.ChallengeStage,
@@ -256,7 +250,10 @@ internal static class LocalDungeonFlow
             await Notice(28,LocalDungeonPackets.Info(run));
             if(definition.Id==LocalWisdomRules.Dungeon)
                 await Notice(1774,LocalDungeonPackets.WisdomPreparedDrop(WisdomDropType(definition)));
-            await Notice(29,LocalDungeonPackets.Start(run));
+            // 祭坛的客户端场景只认自己的地图头；发普通 0/29 会得到一个没有怪物的空房间。
+            if(LocalValleyTowerRules.Altar(definition.Id))
+                await Notice(LocalValleyTowerPackets.AltarRoom,LocalValleyTowerPackets.Room(room.X,room.MapId,outcome.Run.Seed));
+            else await Notice(29,LocalDungeonPackets.Start(run));
         }
         if(outcome.Run.Gate!=LocalSirocoRun.Gate)await Notice(36,LocalEntryPackets.Fatigue(actor));
         if(outcome.Result==LocalDungeonStatus.EntryStarted&&definition.Hope is not null&&outcome.Assets is {} hopeAssets)

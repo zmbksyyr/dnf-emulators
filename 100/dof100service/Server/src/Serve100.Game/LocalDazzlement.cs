@@ -3,158 +3,149 @@ using System.Text.Json;
 
 namespace Serve100.Game;
 
-public sealed record LocalDazzlementDrop(uint Item,int Weight,uint Count);
-public sealed record LocalDazzlementFloor(LocalDungeonDefinition Dungeon,int Weight,int Draws,ImmutableArray<LocalDazzlementDrop> Drops);
-public sealed record LocalDazzlementTable(ImmutableArray<LocalDazzlementDrop> Basic,ImmutableArray<LocalDazzlementFloor> Floors);
-public sealed record LocalDazzlementPrize(uint Item,uint Count,int ClaimedSlot=0);
-public sealed record LocalDazzlementEntry(Guid Run,int Day,int Depth,uint Dungeon,uint Fixed,ImmutableArray<LocalDazzlementPrize> Prizes);
-public readonly record struct LocalDazzlementChoice(int Index,uint Item);
-public sealed record LocalDazzlementSeat(ushort Id,string Name,int Day,uint Dungeon);
-public sealed record LocalDazzlementBox(int Week,int Depth,uint Fixed,ImmutableArray<LocalDazzlementPrize> Items)
+public sealed record LocalDazzlementFloor(uint Dungeon,int Pool,int Weight,uint Start,uint End);
+public sealed record LocalDazzlementPrize(uint Item,int Weight,uint Count);
+public sealed record LocalDazzlementEntry(ushort Character,long Week,long Day,int Depth,uint Dungeon);
+public sealed record LocalDazzlementClear(ushort Character,long Week,long Day,int Depth,uint Dungeon,uint Fixed,ImmutableArray<LocalValleyPrize> Items);
+public sealed record LocalDazzlementPick(int Slot,int Index,uint Item,uint Count);
+public sealed record LocalDazzlementClaim(ushort Character,long Week,uint Fixed,ImmutableArray<LocalDazzlementPick> Picks);
+
+/// <summary>一周的贮藏箱。领取过的格子保留位置，客户端按下标选取。</summary>
+public sealed record LocalDazzlementBox(long Week,int Depth,uint FixedTotal,uint Fixed,ImmutableArray<LocalValleyPrize> Items,
+    ImmutableArray<LocalDazzlementPick> Picks,int Claims)
 {
-    public int Keys=>LocalDazzlement.Keys(Depth);
-    public int Available=>Keys-Items.Count(i=>i.ClaimedSlot!=0);
+    public int Keys=>LocalDazzlementRules.Keys(Depth);
+    public int Available=>Keys-Picks.Length;
     public bool Pending=>Fixed>0||Available>0;
-    public bool CanTake(int day)=>Pending&&(Depth==7||Week<LocalDazzlement.Week(day));
 }
-public sealed record LocalDazzlementPage(ushort Character,LocalDazzlementBoard View):IModuleState
+public sealed record LocalDazzlementView(long Day,long Week,int Depth,bool ClearedToday,bool PreviousWeek,bool Collectible,LocalDazzlementBox Box,
+    ImmutableArray<(string Name,bool Used)> Roster);
+
+/// <summary>眩惑之塔：每周 7 层、每账号每周 5 个角色、每天通关一层；奖品先进贮藏箱，满 7 层或跨周后领取。</summary>
+public static partial class LocalDazzlementRules
 {
-    public bool Matches(ushort id,LocalDazzlementBoard current)=>id==Character&&View.Day==current.Day&&
-        View.Box.Week==current.Box.Week&&View.Box.Depth==current.Box.Depth&&View.Box.Fixed==current.Box.Fixed&&
-        View.Box.Items.SequenceEqual(current.Box.Items);
-}
-public sealed record LocalDazzlementBoard(int Day,ImmutableArray<LocalDazzlementSeat> Seats,int CurrentDepth,bool ClearedToday,LocalDazzlementBox Box)
-{
-    public LocalDazzlementPage Page(ushort id)=>new(id,this);
-}
+    public const int MaximumDepth=7,Seats=5;
+    public const uint FixedItem=10307465,KeyItem=10307466;
+    private const string EntryPrefix="valley-dazzle-entry:",ClearPrefix="valley-dazzle-clear:",ClaimPrefix="valley-dazzle-claim:";
+    public static string EntryKey(long week,int depth)=>$"{EntryPrefix}{week}:{depth}";
+    public static string ClearKey(long week,int depth)=>$"{ClearPrefix}{week}:{depth}";
+    public static string ClaimKey(long week,int ordinal)=>$"{ClaimPrefix}{week}:{ordinal}";
+    /// <summary>[open reward slot]：3、5、7 层各开一格。</summary>
+    public static int Keys(int depth)=>depth switch {>=7=>3,>=5=>2,>=3=>1,_=>0};
+    public static bool OpensSlot(int depth)=>Keys(depth)>Keys(depth-1);
+    public static IEnumerable<uint> TemplateIds=>Pools.SelectMany(p=>p).Select(p=>p.Item).Append(FixedItem).Distinct();
 
-// 入场只占周名额，不扣当天通关次数。胜利和领取各写一张收据，均与对应击杀或背包同事务。
-public static class LocalDazzlement
-{
-    public const uint Material=10307465,Key=10307466;
-    public const string Prefix="dazzle-";
-    public static int Day(DateTimeOffset now)=>DateOnly.FromDateTime(now.ToOffset(TimeSpan.FromHours(8)).AddHours(-6).Date).DayNumber;
-    public static int Week(int day)=>(day-3)/7;
-    public static int Keys(int depth)=>depth>=7?3:depth>=5?2:depth>=3?1:0;
-    public static string EntryKey(int day)=>$"dazzle-entry:{day}";
-    public static string ClearKey(int day)=>$"dazzle-clear:{day}";
-    private static string ClaimPrefix(int week)=>$"dazzle-claim:{week}:";
-    private static LocalDazzlementEntry Read(LocalRewardReceipt r)=>JsonSerializer.Deserialize<LocalDazzlementEntry>(r.Input)!;
-    private static T Pick<T>(ImmutableArray<T> rows,Func<T,int> weight,Func<int,int> roll)
+    public static LocalDazzlementFloor Floor(uint dungeon)=>Floors.SingleOrDefault(f=>f.Dungeon==dungeon)
+        ??throw new InvalidDataException("Unknown dazzlement variant");
+    private static T Pick<T>(IReadOnlyList<T> rows,Func<T,int> weight,Random random)
     {
-        int n=roll(rows.Sum(weight));
-        foreach(var r in rows)if((n-=weight(r))<0)return r;
-        throw new InvalidDataException("眩惑之塔随机表为空");
+        int roll=random.Next(rows.Sum(weight));
+        foreach(var row in rows)if((roll-=weight(row))<0)return row;
+        throw new InvalidDataException("Dazzlement weights are empty");
     }
+    public static LocalDazzlementFloor Roll(Random random)=>Pick(Floors,f=>f.Weight,random);
+    public static (uint Fixed,ImmutableArray<LocalValleyPrize> Items) Draw(LocalDazzlementFloor floor,Random random)
+        =>((uint)random.Next(4,7),Enumerable.Range(0,floor.Pool+1).Select(_=>Pick(Pools[floor.Pool],p=>p.Weight,random))
+            .Select(p=>new LocalValleyPrize(p.Item,p.Count)).ToImmutableArray());
 
-    private static ImmutableArray<LocalDazzlementSeat> Seats(ImmutableArray<LocalAbaddonHistory> history,int day)
+    public static LocalDungeonDefinition Definition(LocalDazzlementFloor floor)
     {
-        var list=ImmutableArray.CreateBuilder<LocalDazzlementSeat>();
-        int thursday=Week(day)*7+3;
-        foreach(var c in history)
-            for(int d=day;d>=thursday;d--)
-                if(c.Receipts.TryGetValue(EntryKey(d),out var r))
-                {
-                    list.Add(new(c.Character,c.Name,d,Read(r).Dungeon));
-                    break;
-                }
-        return list.ToImmutable();
-    }
-
-    public static LocalDazzlementBoard Board(ImmutableArray<LocalAbaddonHistory> history,ushort character,int day)
-    {
-        var receipts=history.Single(x=>x.Character==character).Receipts;
-        int current=Week(day);
-        var cleared=receipts.Values.Where(r=>r.Key.StartsWith("dazzle-clear:",StringComparison.Ordinal))
-            .Select(Read).OrderBy(x=>x.Day).GroupBy(x=>Week(x.Day)).ToArray();
-        int depth=cleared.FirstOrDefault(g=>g.Key==current)?.Count()??0;
-        LocalDazzlementBox box=new(current,0,0,[]);
-        foreach(var group in cleared)
+        LocalDungeonRoom Room(byte x,uint map)=>new(x,0,map,Rooms[map].Select(code=>new LocalDungeonMonster((uint)Math.Abs(code),95,
+            (byte)(code<0||map==450106?3:0)){AiScriptIndex=map==450106?(byte)0:null}).ToImmutableArray());
+        var start=Room(0,floor.Start);
+        var rooms=floor.Start==floor.End?ImmutableArray.Create(start):[start,Room(1,floor.End)];
+        return new(floor.Dungeon,LocalValleyTowerRules.DazzlementMinimumLevel,0,rooms[^1].X,0,start)
         {
-            var list=group.SelectMany(e=>e.Prizes).ToArray();
-            uint basic=(uint)group.Sum(e=>(long)e.Fixed);
-            for(int mask=1;mask<16;mask++)
+            Rooms=rooms,BasisLevel=95,DisableDrops=true,DisableExperience=true,DisableClearReward=true,UsesOrdinaryRewards=false
+        };
+    }
+
+    internal static IEnumerable<T> Read<T>(LocalAbaddonHistory history,string prefix)
+    {
+        foreach(var row in history.Receipts.Values.Where(r=>r.Key.StartsWith(prefix,StringComparison.Ordinal)))
+        {
+            T? value;
+            try{value=JsonSerializer.Deserialize<T>(row.Input);}
+            catch(JsonException error){throw new InvalidDataException("Valley tower receipt is malformed",error);}
+            yield return value??throw new InvalidDataException("Valley tower receipt is absent");
+        }
+    }
+    public static ImmutableArray<LocalDazzlementClear> Clears(LocalAbaddonHistory history)
+        =>Read<LocalDazzlementClear>(history,ClearPrefix).OrderBy(c=>c.Week).ThenBy(c=>c.Depth).ToImmutableArray();
+    public static LocalDazzlementBox Box(LocalAbaddonHistory history,long week)
+    {
+        var clears=Clears(history).Where(c=>c.Week==week).ToArray();
+        var claims=Read<LocalDazzlementClaim>(history,ClaimPrefix).Where(c=>c.Week==week).ToArray();
+        uint total=(uint)clears.Sum(c=>c.Fixed),taken=(uint)claims.Sum(c=>c.Fixed);
+        if(taken>total)throw new InvalidDataException("Dazzlement box paid more than it held");
+        return new(week,clears.Length,total,total-taken,clears.SelectMany(c=>c.Items).ToImmutableArray(),
+            claims.SelectMany(c=>c.Picks).ToImmutableArray(),claims.Length);
+    }
+    public static bool Collectible(LocalDazzlementBox box,long week)=>box.Week<week||box.Depth==MaximumDepth;
+    public static LocalDazzlementView View(IEnumerable<LocalAbaddonHistory> all,ushort character,DateTimeOffset now)
+    {
+        var (day,week)=LocalOculusEntryRules.Periods(now);
+        var histories=all.ToArray();
+        var own=histories.Single(h=>h.Character==character);
+        var clears=Clears(own);
+        // 往周没领完的箱子先显示，领完才轮到本周。
+        var box=clears.Where(c=>c.Week<week).Select(c=>c.Week).Distinct().Order().Select(w=>Box(own,w)).FirstOrDefault(b=>b.Pending)??Box(own,week);
+        var roster=ImmutableArray.CreateBuilder<(string,bool)>();
+        foreach(var history in histories)
+        {
+            var entries=Read<LocalDazzlementEntry>(history,EntryPrefix).Where(e=>e.Week==week).ToArray();
+            if(entries.Length>0)roster.Add((history.Name,entries.Any(e=>e.Day==day)||Clears(history).Any(c=>c.Day==day)));
+        }
+        return new(day,week,clears.Count(c=>c.Week==week),clears.Any(c=>c.Day>=day),box.Week<week,Collectible(box,week),box,
+            roster.Take(Seats).ToImmutableArray());
+    }
+
+    /// <summary>同一层在通关前保持同一个变体，退出重进不会重抽。</summary>
+    public static (LocalDazzlementEntry Entry,bool Fresh) Enter(ImmutableArray<LocalAbaddonHistory> all,ushort character,DateTimeOffset now,Random random)
+    {
+        var (day,week)=LocalOculusEntryRules.Periods(now);
+        var own=all.Single(h=>h.Character==character);
+        var clears=Clears(own);
+        int depth=clears.Count(c=>c.Week==week)+1;
+        if(depth>MaximumDepth)throw new InvalidDataException("眩惑之塔本周 7 层已经全部通关，周四早上 6 点重置。");
+        if(!LocalPlayPolicy.Current.UnlimitedEntries&&clears.Any(c=>c.Day>=day))
+            throw new InvalidDataException("眩惑之塔每天只能通关一层，早上 6 点重置。");
+        if(own.Receipts.ContainsKey(EntryKey(week,depth)))
+            return (Read<LocalDazzlementEntry>(own,EntryPrefix).Single(e=>e.Week==week&&e.Depth==depth),false);
+        bool seated=Read<LocalDazzlementEntry>(own,EntryPrefix).Any(e=>e.Week==week);
+        if(!seated&&all.Count(h=>h.Character!=character&&Read<LocalDazzlementEntry>(h,EntryPrefix).Any(e=>e.Week==week))>=Seats)
+            throw new InvalidDataException("本账号本周已有 5 个角色进入过眩惑之塔。");
+        return (new(character,week,day,depth,Roll(random).Dungeon),true);
+    }
+
+    /// <summary>四组 (下标, 物品)：第 0 组是固定奖励，后三组是死神之钥开的格子。</summary>
+    public static (LocalDazzlementClaim Claim,ImmutableArray<LocalValleyPrize> Rewards) Take(LocalDazzlementBox box,long week,ushort character,
+        ImmutableArray<(int Index,int Item)> request)
+    {
+        if(request.Length!=4)throw new InvalidDataException("贮藏箱内容已更新，请重新选择。");
+        if(!Collectible(box,week))throw new InvalidDataException("请在通关第 7 层或周四早上 6 点后领取。");
+        var picks=ImmutableArray.CreateBuilder<LocalDazzlementPick>();
+        var rewards=ImmutableArray.CreateBuilder<LocalValleyPrize>();
+        uint fixedCount=0;
+        for(int slot=0;slot<4;slot++)
+        {
+            var (index,item)=request[slot];
+            if(index==-1&&item is 0 or -1)continue;
+            if(slot==0)
             {
-                if(!receipts.TryGetValue(ClaimPrefix(group.Key)+mask,out var receipt))continue;
-                var indices=JsonSerializer.Deserialize<int[]>(receipt.Input)!;
-                if((mask&1)!=0)basic=0;
-                for(int i=1;i<=3;i++)
-                    if((mask&(1<<i))!=0)list[indices[i]]=list[indices[i]] with {ClaimedSlot=i};
+                if(index is not (0 or -1)||item!=(int)FixedItem)throw new InvalidDataException("贮藏箱内容已更新，请重新选择。");
+                if(box.Fixed==0)continue;
+                fixedCount=box.Fixed;rewards.Add(new(FixedItem,fixedCount));continue;
             }
-            var candidate=new LocalDazzlementBox(group.Key,group.Count(),basic,[..list]);
-            if(group.Key==current||candidate.Pending){box=candidate;break;}
+            // 已领取的格子由客户端原样带回。
+            if(box.Picks.Any(p=>p.Slot==slot))continue;
+            if(slot>box.Keys||index<0||index>=box.Items.Length||box.Items[index].Item!=(uint)item
+                ||box.Picks.Concat(picks).Any(p=>p.Index==index))
+                throw new InvalidDataException("贮藏箱内容已更新，请重新选择。");
+            picks.Add(new(slot,index,box.Items[index].Item,box.Items[index].Count));
+            rewards.Add(box.Items[index]);
         }
-        return new(day,Seats(history,day),depth,receipts.ContainsKey(ClearKey(day)),box);
-    }
-
-    public static (LocalDazzlementEntry Entry,LocalDungeonDefinition Definition) Enter(LocalDazzlementTable table,
-        ImmutableArray<LocalAbaddonHistory> history,ushort id,int day,Guid run,Func<int,int> roll)
-    {
-        var board=Board(history,id,day);
-        var receipts=history.Single(c=>c.Character==id).Receipts;
-        if(board.ClearedToday||board.CurrentDepth>=7)throw new InvalidDataException("眩惑之塔今日已通关");
-        if(receipts.TryGetValue(EntryKey(day),out var earlier))
-        {
-            var retry=Read(earlier);
-            return (retry with {Run=run},table.Floors.Single(f=>f.Dungeon.Id==retry.Dungeon).Dungeon);
-        }
-        if(board.Seats.Length>=5&&!board.Seats.Any(s=>s.Id==id))throw new InvalidDataException("眩惑之塔本周已绑定五个角色");
-        var floor=Pick(table.Floors,x=>x.Weight,roll);
-        var basic=Pick(table.Basic,x=>x.Weight,roll);
-        var prizes=ImmutableArray.CreateBuilder<LocalDazzlementPrize>(floor.Draws);
-        for(int i=0;i<floor.Draws;i++)
-        {
-            var pick=Pick(floor.Drops,x=>x.Weight,roll);
-            prizes.Add(new(pick.Item,pick.Count));
-        }
-        return (new(run,day,board.CurrentDepth+1,floor.Dungeon.Id,basic.Count,prizes.MoveToImmutable()),floor.Dungeon);
-    }
-
-    public static LocalAssetsSnapshot AttachClear(LocalAssetsSnapshot assets,LocalDungeonState run,string death)
-    {
-        var entry=run.DazzlementEntry!;
-        if(!run.DungeonCleared||entry.Run!=run.RunId||entry.Dungeon!=run.Definition!.Id||!assets.Receipts.ContainsKey(death)
-            ||!assets.Receipts.TryGetValue(EntryKey(entry.Day),out var ticket)||Read(ticket).Dungeon!=entry.Dungeon)
-            throw new InvalidDataException("眩惑之塔通关与入场记录不符");
-        var key=ClearKey(entry.Day);
-        return assets with {Receipts=assets.Receipts.Add(key,new(key,JsonSerializer.Serialize(entry),death))};
-    }
-
-    public static ushort Terminal(LocalAssetsSnapshot assets,LocalDazzlementEntry entry)
-    {
-        var clear=assets.Receipts[ClearKey(entry.Day)];
-        var death=assets.Receipts[clear.Result];
-        return JsonSerializer.Deserialize<LocalDungeonDeathReceiptResult>(death.Result)!.Actor;
-    }
-
-    public static LocalRewardReceipt Select(LocalDazzlementBoard board,ImmutableArray<LocalDazzlementChoice> slots,out ImmutableArray<LocalDazzlementPrize> rewards)
-    {
-        var box=board.Box;
-        if(slots.Length!=4||!box.CanTake(board.Day))throw new InvalidDataException("请在通关第七层或周四早上六点后领取");
-        var grants=ImmutableArray.CreateBuilder<LocalDazzlementPrize>();
-        int mask=0;
-        for(int i=0;i<4;i++)
-        {
-            var (index,item)=slots[i];
-            if(index==-1&&item is 0 or uint.MaxValue)continue;
-            if(i==0)
-            {
-                if(index==-1&&item==Material&&box.Fixed==0)continue;
-                if(index is not (0 or -1)||item!=Material||box.Fixed==0)throw new InvalidDataException("眩惑邪念体不可领取");
-                grants.Add(new(Material,box.Fixed));
-            }
-            else
-            {
-                if(index==-1&&box.Items.Any(x=>x.ClaimedSlot==i&&x.Item==item))continue;
-                if(i>box.Keys||box.Items.Any(x=>x.ClaimedSlot==i)||(uint)index>=box.Items.Length||
-                    box.Items[index].ClaimedSlot!=0||box.Items[index].Item!=item||
-                    slots.Skip(1).Take(i-1).Any(s=>s.Index==index))throw new InvalidDataException("钥匙或所选贮藏箱物品不符");
-                grants.Add(box.Items[index]);
-            }
-            mask|=1<<i;
-        }
-        if(mask==0)throw new InvalidDataException("没有选择新的奖励");
-        rewards=grants.ToImmutable();
-        return new(ClaimPrefix(box.Week)+mask,JsonSerializer.Serialize(slots.Select(x=>x.Index)),"claimed");
+        if(rewards.Count==0)throw new InvalidDataException("没有新的可领取奖励，请检查钥匙和所选物品。");
+        return (new(character,box.Week,fixedCount,picks.ToImmutable()),rewards.ToImmutable());
     }
 }

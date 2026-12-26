@@ -130,6 +130,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         if(snapshot.LegacyRaids.TryGetValue(id,out var raid)&&LegacyRaidGate(id)==gate)return raid.MinimumLevel;
         if(gate==LocalGriefRules.Gate&&LocalGriefRules.Supported(id))return (byte)LocalGriefRules.MinimumLevel;
         if(gate==LocalGraveRules.Gate&&LocalGraveRules.Supported(id))return (byte)LocalGraveRules.MinimumLevel;
+        if(gate==LocalValleyTowerRules.Gate&&LocalValleyTowerRules.Altar(id))return LocalValleyTowerRules.MinimumLevel(id);
         // Gran/training ordinary definitions have no separate quest unlock here.
         return Get(gate,id,100)?.MinimumLevel;
     }
@@ -159,7 +160,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         if(gate==LocalRubyCurse.Gate&&LocalRubyCurse.Allowed(character))ids.AddRange(snapshot.Ruby.Select(row=>row.Id));
         if(gate==LocalAbaddonRules.Gate)ids.AddRange(snapshot.Abaddon.Where(row=>LocalAbaddonRules.Allowed(character,row.Id)).Select(row=>row.Id));
         if(gate==LocalValleyTowerRules.Gate)ids.AddRange(snapshot.ValleyTower.Where(row=>LocalValleyTowerRules.Allowed(character,row.Id)
-            &&character.Level>=row.MinimumLevel).Select(row=>row.Id));
+            &&character.Level>=row.MinimumLevel).Select(row=>row.Id)
+            .Concat(snapshot.ValleyDirectory.Where(row=>LocalValleyTowerRules.Altar(row.Id)&&LocalValleyTowerRules.Allowed(character,row.Id)).Select(row=>row.Id)));
         if(gate==LocalSpiritHeavenRules.Gate)ids.AddRange(snapshot.SpiritHeaven
             .Where(row=>character.Level>=row.MinimumLevel&&LocalSpiritHeavenRules.Allowed(character)).Select(row=>row.Id));
         if(gate==LocalGriefRules.Gate&&!snapshot.Grief.IsEmpty&&LocalGriefRules.Allowed(character,LocalGriefRules.FirstDungeon))ids.Add(LocalGriefRules.FirstDungeon);
@@ -184,9 +186,6 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         if(gate==TrainingGate)
             return id==5000&&difficulty==0&&challengeStage==0?Get(gate,id,character.Level):null;
         if(gate==LocalTutorialRules.Gate)return difficulty==0&&challengeStage==0&&LocalTutorialRules.Match(character,tutorials) is {} opening&&opening.Dungeon.Id==id?opening.Dungeon:null;
-        if(LocalAltarRules.Supported(id))
-            return gate==LocalValleyTowerRules.Gate&&difficulty==0&&challengeStage==0&&LocalValleyTowerRules.Allowed(character,id)
-                &&Current().ValleyTower.SingleOrDefault(row=>row.Id==id) is {} altar?LocalAltarRules.Bind(altar,seed):null;
         if(id==LocalValleyTowerRules.Dazzlement)
         {
             var tower=Current().ValleyTower.SingleOrDefault(row=>row.Id==id);
@@ -450,11 +449,11 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             var grief=quests is null?ImmutableArray<LocalDungeonDefinition>.Empty:BuildGrief(resources.ReadText(worlds.Entries[100],Budget),
                 resources.ReadText("etc/towerofgrief.etc",Budget),id=>resources.ReadText(dungeons.Entries[id],Budget),
                 id=>resources.ReadDungeonMapText(maps.Entries[id],Budget),maps.Entries,code=>monsters.Entries.ContainsKey(code),
-                code=>farmingAics!.Entries.ContainsKey(code),abaddonItems.Get,PrepareGriefRewards(resources,abaddonItems));
+                code=>farmingAics!.Entries.ContainsKey(code),abaddonItems.Get);
             var grave=quests is null?ImmutableArray<LocalDungeonDefinition>.Empty:BuildGrave(resources.ReadText(worlds.Entries[100],Budget),
                 resources.ReadText("etc/dungeonetc/towerofgravedungeoninfo.etc",Budget),id=>resources.ReadText(dungeons.Entries[id],Budget),
                 id=>resources.ReadDungeonMapText(maps.Entries[id],Budget),maps.Entries,code=>monsters.Entries.ContainsKey(code),
-                code=>farmingAics!.Entries.ContainsKey(code),GraveRewards(resources,abaddonItems));
+                code=>farmingAics!.Entries.ContainsKey(code));
             var directory=new Snapshot(result.ToImmutable(),sky){PassOrdinary=ordinary.ToImmutable(),Mainline=mainline,Advancement=advancement,Farming=farming,
                 Training=training.ToImmutable(),LegacyRaids=legacyRaids,Wisdom=wisdom,Watcher=watcher,StormLane=storm,Hope=hope,Ruby=ruby,Abaddon=abaddon,
                 ValleyTower=valleyTower,ValleyDirectory=valleyDirectory,SpiritHeaven=spiritHeaven,Grief=grief,Grave=grave,

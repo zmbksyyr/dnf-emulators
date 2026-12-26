@@ -80,20 +80,18 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
                     &&LocalOculusStartRules.Due(party,_time.GetTimestamp(),_time.TimestampFrequency);
                 var card=snapshot.Get<LocalDungeonSettlementState>();
                 bool cardDue=LocalDungeonSettlementRules.CardTimeoutDue(card,run,_time);
-                bool returnDue=account is not null&&run is not null&&card?.AutoReturnDue(account,run,_time.GetUtcNow())==true;
-                if(run is {Altar:{Timed:true} altar,Phase:LocalDungeonPhase.Ready,Death:null}&&altar.Due<=_time.GetUtcNow())
-                {
-                    var gate=LocalRevivalModule.ProjectionGate(context.Session);
-                    await gate.WaitAsync(token);
-                    try{await LocalAltarModule.PulseAsync(context,run,token);}
-                    finally{gate.Release();}
-                    continue;
-                }
                 if(LocalLostLandSession.Current(snapshot) is {Due:true} island)
                 {
                     await LocalRevivalModule.ProjectionGate(context.Session).WaitAsync(token);
                     try{await LocalLostLandModule.PulseAsync(context,island,token);}
                     finally{LocalRevivalModule.ProjectionGate(context.Session).Release();}
+                }
+                if(LocalValleyTowerModule.Due(snapshot,_time))
+                {
+                    await LocalRevivalModule.ProjectionGate(context.Session).WaitAsync(token);
+                    try{await LocalValleyTowerModule.PulseAsync(context,_time,token);}
+                    finally{LocalRevivalModule.ProjectionGate(context.Session).Release();}
+                    continue;
                 }
                 bool abaddonDue=LocalAbaddonMechanicsRules.Due(run,_time.GetTimestamp(),_time.TimestampFrequency);
                 bool spiritDue=run is {Definition.SpiritHeaven:not null,SpiritTimedOut:false,Phase:LocalDungeonPhase.Ready,SpiritLoadedAtTimestamp:>0}
@@ -115,17 +113,10 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
                     try{await LocalBlackCrowModule.PulseAsync(context,crow.ActiveRun,blackCrow?.Invoke(),token);}
                     finally{LocalRevivalModule.ProjectionGate(context.Session).Release();}
                 }
-                if(!deathTimed&&!ritualDue&&!countdownDue&&!cardDue&&!abaddonDue&&!spiritDue&&!returnDue)continue;
+                if(!deathTimed&&!ritualDue&&!countdownDue&&!cardDue&&!abaddonDue&&!spiritDue)continue;
                 await LocalRevivalModule.ProjectionGate(context.Session).WaitAsync(token);
                 try
                 {
-                    if(returnDue)
-                    {
-                        var exit=await context.Session.SubmitAsync(new LocalDungeonReturnCommand {SettlementRun=card!.RunId},token);
-                        if(exit.Outcome is LocalRevivalOutcome {Result:LocalRevivalStatus.Returned} returned)
-                            await LocalRevivalModule.SendAsync(returned,context,0,42,token);
-                        continue;
-                    }
                     if(abaddonDue)
                     {
                         var tick=await context.Session.SubmitAsync(new LocalAbaddonClockCommand(run!.RunId),token);

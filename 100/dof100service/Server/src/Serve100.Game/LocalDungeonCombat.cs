@@ -162,7 +162,6 @@ public static partial class LocalDungeonCombatRules
                 :input.CompanionActor is >=402 and <ushort.MaxValue&&input.CleanupBossActor==0&&input.Version==CompanionVersion);
     public static bool RoomCleared(LocalDungeonState run,LocalDungeonRoom room)
     {
-        if(run.Altar is not null)return LocalAltarRules.RoomCleared(run,room);
         ushort first=LocalDungeonNavigation.ActorBase(run with {Room=room});
         return room.Monsters.Select((m,i)=>(m,i)).All(row=>!row.m.BlocksRoom||run.DeadActors.Contains(checked((ushort)(first+row.i))));
     }
@@ -232,7 +231,6 @@ public static partial class LocalDungeonCombatRules
     {
         if(next.Gate==LocalSirocoRun.Gate)return LocalSirocoRun.DeadBoss(next,room);
         if(next.Gate==LocalOzmaGuide.Gate)return LocalOzmaRun.DeadBoss(next,room);
-        if(next.Altar is not null)return next.Definition!.IsBossRoom(room)&&LocalAltarRules.RoomCleared(next,room);
         if(next.Definition is {Aeterna:not null} arena)
             return arena.IsBossRoom(room)&&!room.Monsters.IsEmpty&&RoomCleared(next,room);
         // 冥灵之塔每层只有一个阶段怪；参考实现按“当前层房间清空”进入下一阶段，
@@ -921,8 +919,6 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         int index=actor-first;
         if(index<0||index>=room.Monsters.Length)return Result(LocalDungeonCombatStatus.Rejected,actor,"Object is not a generated spawn in this room");
         var monster=room.Monsters[index];
-        if(run.Altar is {} stage&&!LocalAltarRules.Active(stage,room.AltarSpawns[index]))
-            return Result(LocalDungeonCombatStatus.Rejected,actor,"Actor is outside the current altar wave");
         bool controller=run.Gate==LocalSirocoRun.Gate&&LocalSirocoDamage.Removal(run.Definition!.Id,monster,report);
         if(controller&&run.SirocoDamage!=LocalSirocoDamage.Lethal)
         {
@@ -1179,7 +1175,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         bool apcIndependent=!removal&&drops is ILocalDungeonApcDropCatalog apcSource&&apcSource.SupportsApcIndependent(run,monster);
         if(run.Definition.Hope is not null&&!LocalHopeAdmission.HasEntry(assets,run))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Operation Hope admission is absent");
-        bool noDrops=!pillar&&(removal||run.Definition.DedicatedDropsOnly&&run.Definition.Hope is null||run.Altar is null&&!run.Definition.AllowsOrdinaryMonsterDrops||monster.AiScriptIndex is not null&&!apcIndependent||monster.HellPhase==8);
+        bool noDrops=!pillar&&(removal||run.Definition.DedicatedDropsOnly&&run.Definition.Hope is null||!run.Definition.AllowsOrdinaryMonsterDrops||monster.AiScriptIndex is not null&&!apcIndependent||monster.HellPhase==8);
         string dropHash=noDrops?"":drops?.Hash??"";
         if(!noDrops&&drops is not null&&(dropHash.Length!=64||!dropHash.All(Uri.IsHexDigit)))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Prepared ground reward provenance is unavailable");
@@ -1292,7 +1288,6 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         if(dungeonClear&&run.Definition.Hope is not null&&!LocalHopeAdmission.CanClear(assets,nextRun))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Operation Hope requires four paid areas and eight cleared rooms");
         if(dungeonClear)nextRun=nextRun with {DungeonCleared=true,ClearElapsedMilliseconds=Elapsed(run.StartedAtTimestamp)};
-        if(run.Altar is not null)nextRun=LocalAltarRules.AfterKill(nextRun,room,_time.GetUtcNow());
         nextRun=LocalAbaddonMechanicsRules.Killed(run,nextRun,monster,clear,_time.GetTimestamp(),_time.TimestampFrequency);
         var change=removal?new LocalProgressionChange(character.Level,character.Stats,character.Gameplay.Progression)
             :LocalProgressionRules.AddExperience(character.Job,character.Level,character.Stats,character.Gameplay.Progression,award,progression);
@@ -1334,7 +1329,6 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         try
         {
             nextAssets=LocalAssetMutations.PlanChange(account,assets,[],questDrop.Grants,new(),new(key,input,result),nextCharacter);
-            if(dungeonClear&&nextRun.Altar is not null)nextAssets=LocalAltarRules.RecordClear(nextAssets,nextRun);
             if(dungeonClear&&LocalRubyCurse.Supported(run.Definition.Id))nextAssets=LocalRubyCurse.AttachClear(nextAssets,nextRun,key);
             if(dungeonClear&&run.Gate==LocalDarkDimension.Gate)
             {
@@ -1346,10 +1340,8 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             if(dungeonClear&&run.Gate==LocalSirocoChallenge.Gate)
                 (nextCharacter,nextAssets,ozmaMailId)=LocalSirocoChallenge.Complete(nextCharacter,nextAssets,nextRun,key,_time.GetUtcNow());
             if(dungeonClear&&run.Definition.Aeterna is {} expedition)nextAssets=expedition.Complete(nextAssets,nextRun,key);
-            if(dungeonClear&&run.Definition.GriefFloor>0)nextRun=nextRun with {GriefTerminalDeath=key};
-            if(dungeonClear&&run.Definition.GraveFloor>0)
-                (nextAssets,nextRun)=LocalGraveRules.Complete(nextAssets,nextRun,key,_time.GetUtcNow());
-            if(dungeonClear&&run.DazzlementEntry is not null)nextAssets=LocalDazzlement.AttachClear(nextAssets,nextRun,key);
+            if(dungeonClear&&run.Definition.GriefFloor>0)nextAssets=LocalGriefRules.AttachClear(nextAssets,nextRun,key);
+            if(dungeonClear&&run.Definition.GraveFloor>0)nextAssets=LocalGraveRules.AttachClear(nextAssets,nextRun,key);
             if(clear&&run.Definition.Abaddon)nextAssets=LocalAbaddonRules.AttachRoom(nextAssets,nextRun,key);
             if(clear&&run.Definition.Abaddon)
                 (nextCharacter,nextAssets,abaddonMailId)=LocalAbaddonMailRules.Floor(nextCharacter,nextAssets,nextRun,key,_time.GetUtcNow());
