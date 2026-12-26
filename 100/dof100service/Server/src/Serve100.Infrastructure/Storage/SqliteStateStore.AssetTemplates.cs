@@ -26,6 +26,16 @@ public sealed partial class SqliteStateStore
                 foreach(var row in profile.SpecialAssets.Items)Add(row.Template.TemplateId);
             }
         }
+        var auction=new NativeSaveExport.Database(db,tx);
+        if(AuctionExists(auction))
+            foreach(uint id in auction.Read("SELECT DISTINCT template FROM s9a1_auction_listing WHERE quantity>0",r=>checked((uint)r.GetInt64(0))))Add(id);
+        if(auction.Value("SELECT 1 FROM sqlite_schema WHERE name='s9a1_auction_award'") is 1L)
+            foreach(uint id in auction.Read("SELECT DISTINCT template FROM s9a1_auction_award",r=>checked((uint)r.GetInt64(0))))Add(id);
+        if(auction.Value("SELECT 1 FROM sqlite_schema WHERE name='s9a1_player_inbox'") is 1L)
+            foreach(uint id in auction.Read("""
+                SELECT DISTINCT json_extract(a.value,'$.Asset.Template.TemplateId')
+                FROM s9a1_player_inbox i, json_each(i.payload,'$.Attachments') a
+                """,r=>checked((uint)r.GetInt64(0))))Add(id);
         token.ThrowIfCancellationRequested();tx.CommitWrite();return ids.Order().ToImmutableArray();
         void Add(uint id){if(id is 0 or uint.MaxValue)throw new InvalidDataException("Saved asset template identity is invalid");ids.Add(id);}
     }

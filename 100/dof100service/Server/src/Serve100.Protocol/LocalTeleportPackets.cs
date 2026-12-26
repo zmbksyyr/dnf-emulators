@@ -5,6 +5,7 @@ public static class LocalTeleportPackets
 {
     public const ushort Opcode=237;
     public const ushort AuraOpcode=462;
+    public const byte GuildMode=3;
     // Personal move from the aura HUD. Neither an inventory ID nor a party member
     // is selected. Do not accept the other warp producers on this route.
     public static LocalTeleportRequest ReadAura(ReadOnlySpan<byte> body)
@@ -25,6 +26,8 @@ public static class LocalTeleportPackets
         var r=new PacketReader(body);var use=new LocalTeleportRequest(r.U16(),r.U32(),r.U8(),r.U32(),r.U8(),r.U16(),r.U16());
         if(r.Remaining!=0)use=use with {NativeMode=r.U8()};
         r.End();
+        // 公会传送（发送点 0x3980731）：格子、道具、背包都是 0，末字节 3。目的地在世界地图上点选。
+        if(use is {Slot:0,TemplateId:0,List:0,NativeMode:GuildMode,Town:<=byte.MaxValue,X:<0x7FFF,Y:<0x7FFF})return use;
         if(use.List!=0||use.TemplateId is 0 or >int.MaxValue||use.Town>byte.MaxValue||use.X>short.MaxValue||use.Y>short.MaxValue)
             throw new ProtocolException("Teleport item inventory, destination or coordinate is invalid");
         return use;

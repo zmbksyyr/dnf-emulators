@@ -121,17 +121,17 @@ public static partial class LocalRaidPackets
     public static byte[] SingleSearch(uint key,LocalRaidCreateRequest request,LocalRaidMember leader,bool started=false)
         =>Header(new PacketWriter().U32(1).U32(1).U32(1),key,request,Member(leader),started)
             .U8(1).U8(0).U32(0).Bytes();
-    public static byte[] Roster(uint key,LocalRaidCreateRequest request,LocalRaidMember leader,bool started=false,uint retryAfter=0)
+    public static byte[] Roster(uint key,LocalRaidCreateRequest request,LocalRaidMember leader,bool started=false,uint retryAfter=0,byte startedPhase=0)
     {
         var member=Member(leader,retryAfter);
-        return Header(new PacketWriter().U32(Key(key)).U32(0),key,request,member,started)
+        return Header(new PacketWriter().U32(Key(key)).U32(0),key,request,member,started,startedPhase)
             .U8(1).Raw(member).Bytes();
     }
-    private static PacketWriter Header(PacketWriter writer,uint key,LocalRaidCreateRequest request,byte[] member,bool started)
+    private static PacketWriter Header(PacketWriter writer,uint key,LocalRaidCreateRequest request,byte[] member,bool started,byte startedPhase=0)
     {
         var title=EncodeText(request.Title,MaximumTitleBytes);
         return writer.U32(Key(key)).Block(title)
-            .U8(request.Raid).U8(started?(byte)2:(byte)0).U8(started?(byte)0:(byte)0xFF).U32(0)
+            .U8(request.Raid).U8(started?(byte)2:(byte)0).U8(started?startedPhase:(byte)0xFF).U32(0)
             .U8(request.Option0).U8(request.Option1).U8(request.Option2)
             .U16(0).U8(0).U16(request.Filter).U32(0)
             .Raw(member);

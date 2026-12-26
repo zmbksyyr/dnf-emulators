@@ -12,7 +12,8 @@ public sealed partial class SqliteStateStore
     {
         return db.Read("""
             SELECT i.list,i.slot,i.template,i.data,i.durability,g.upgrade,g.forge,g.amplify_type,g.amplify_value,
-                   g.enchant,g.enchant_level,g.cargo_locked,g.seal_state,d.expires_at
+                   g.enchant,g.enchant_level,g.cargo_locked,g.seal_state,d.expires_at,
+                   g.change_ability,g.pending_change_ability,g.amalgamation,g.custom_ability_grades
             FROM native_item i LEFT JOIN native_item_growth g USING(character_id,list,slot,template)
             LEFT JOIN native_item_daily d ON d.scope=0 AND d.holder=i.character_id AND d.list=i.list
                 AND d.slot=i.slot AND d.template=i.template AND d.data=i.data
@@ -72,6 +73,10 @@ public sealed partial class SqliteStateStore
             var template=PrepareNativeItem(items,(uint)N(2));
             byte location=(byte)N(0);
             ushort slot=(ushort)N(1);
+            // An older native save can still have a gem in the last consumable
+            // slots (112..120). Validate its source before the UID-preserving move.
+            if(location==0&&LocalMedalInventory.IsGem(template))
+                template=template with {FirstBagSlot=65,LastBagSlot=120};
             uint data=(uint)N(3);
             bool stack=template.Kind==LocalItemKind.Stackable;
             long? expires=row.FieldCount>13&&!row.IsDBNull(13)?N(13):null;
@@ -79,12 +84,23 @@ public sealed partial class SqliteStateStore
             var attributes=new LocalItemAttributes(stack?0:data,(ushort)N(4),(byte)N(5),(byte)N(6),(byte)N(7),
                 (ushort)N(8),(uint)N(9),(byte)N(12),ExpiresAt:expires,Locked:N(11)!=0){EnchantUpgradeCount=(byte)N(10)};
             byte[] bytes=new byte[119];
+            if(!stack&&row.FieldCount==18)
+            {
+                attributes=attributes with {ChangeAbility=(uint)N(14),PendingChangeAbility=(uint)N(15),
+                    Amalgamation=(uint)N(16),FusionGrades=N(16)==0?0:(ulong)N(17)};
+                if(N(16)==0&&LocalAmalgamation.Group(template.TemplateId)==4&&N(17) is >=1 and <=3)
+                    bytes[114]=(byte)N(17);
+            }
             bytes[10]=attributes.Reinforcement;bytes[13]=attributes.Binding;bytes[19]=attributes.AmplificationType;
+            BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(14),attributes.Enchantment);
+            bytes[18]=attributes.EnchantUpgradeCount;
             BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(20),attributes.AmplificationValue);
             // native_item_daily 保存绝对 Unix 秒。重建库存核心时沿用原期限，不按当前时间续期。
             if(expires is >0 and <=int.MaxValue)
                 BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(56),checked((int)expires.Value));
             bytes[0x57]=attributes.Forge;
+            BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(14),attributes.Enchantment);
+            bytes[18]=attributes.EnchantUpgradeCount;
             return new(Guid.NewGuid(),template,stack?data:1,location,slot,attributes,bytes.ToImmutableArray(),[]);
         }
     }

@@ -10,8 +10,16 @@ public sealed partial class LocalDungeonCatalog
 {
     private static bool WisdomAllowed(LocalCharacter character)=>character.Gameplay.Initialized&&character.Level>=96
         &&character.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)12177)!=0;
+    private static ImmutableArray<uint> GuidanceStones(string detectionStones,ImmutableArray<LocalWisdomPass> passes)
+    {
+        var stones=Numbers(Section(detectionStones,"guidance stone list")).Select(n=>checked((uint)n)).Distinct().ToImmutableArray();
+        if(Scalar(detectionStones,"default guidance stone index",0)!=LocalWisdomRules.Ticket
+            ||!stones.Contains(LocalWisdomRules.Ticket)||stones.Contains(0U)||passes.Any(p=>stones.Contains(p.Item)))
+            throw new InvalidDataException("Wisdom guidance stone list differs from its PVF source");
+        return stones;
+    }
     internal static ImmutableArray<LocalDungeonDefinition> BuildWisdom(string world,string dungeon,string hell,
-        Func<uint,string> readMap,Func<uint,bool> knownMonster,string equipmentHash,string freePasses)
+        Func<uint,string> readMap,Func<uint,bool> knownMonster,string equipmentHash,string freePasses,string detectionStones)
     {
         var selector=ParseSkySelector(world).Where(row=>row.Dungeon==LocalWisdomRules.Dungeon).ToArray();
         if(selector.Length!=1||selector[0].InProgress||selector[0].Quest!=12177
@@ -25,6 +33,7 @@ public sealed partial class LocalDungeonCatalog
             ||passRows.Chunk(2).Any(row=>row[0] is <=0 or >=uint.MaxValue||row[1]!=1))
             throw new InvalidDataException("Wisdom free-pass resource is incomplete");
         var passes=passRows.Chunk(2).Select(row=>new LocalWisdomPass((uint)row[0],(uint)row[1])).Distinct().ToImmutableArray();
+        var stones=GuidanceStones(detectionStones,passes);
         var groups=new Dictionary<int,uint[]>();
         foreach(Match block in Matches(hell,@"^\[group index\]\s*(\d+)\s*^\[group\]\s*`A`\s*(.*?)^\[/group\]"))
         {
@@ -59,8 +68,8 @@ public sealed partial class LocalDungeonCatalog
                     actors.AddRange(groups[group].Select(code=>new LocalDungeonMonster(code,135,phase==3?(byte)3:(byte)0){HellPhase=(ushort)phase}));
                 boss=boss with {Monsters=actors.ToImmutable()};
                 var rooms=definition.Rooms.Select(room=>room.X==1&&room.Y==0?boss:room).ToImmutableArray();
-                string source=definition.ResourceHash+"\n"+hell+"\n"+equipmentHash+"\n"+freePasses+$"\n{phase1}:{phase2}:{phase3}";
-                result.Add(definition with {Rooms=rooms,EntryTicketCount=18,WisdomPasses=passes,SelectableDifficulties=[0,1],ResourceVariant=(uint)result.Count,
+                string source=definition.ResourceHash+"\n"+hell+"\n"+equipmentHash+"\n"+freePasses+"\n"+detectionStones+$"\n{phase1}:{phase2}:{phase3}";
+                result.Add(definition with {Rooms=rooms,EntryTicketCount=18,WisdomPasses=passes,WisdomStones=stones,SelectableDifficulties=[0,1],ResourceVariant=(uint)result.Count,
                     ResourceHash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source)))});
             }
         }

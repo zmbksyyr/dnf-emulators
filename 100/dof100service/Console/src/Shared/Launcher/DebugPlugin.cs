@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 /// <summary>
-/// 可选插件（客户端目录 DnfDebug）：DnfAssist.dll 是内辅，DnfDebug.dll 是秒杀等调试功能。有哪个就加载哪个，没有就跳过。
+/// 可选插件（客户端目录 DnfDebug）：DnfAssist.dll 是内辅，DnfDebug.dll 是秒杀等调试功能，DnfIme.dll 修复台湾等输入法打不了字，DnfDuel.dll 缩短决斗同步的攒包间隔。有哪个就加载哪个，没有就跳过。
 /// 加载方式与 QuickTestLoader 相同：只对游戏主窗口线程挂一次 WH_GETMESSAGE 线程钩子，
 /// 由游戏自己的消息线程装入 DLL；DLL 在 DllMain 中把自己钉住并启动，随后立即取消钩子。
 /// 不创建远程线程，不写游戏内存。
@@ -15,7 +15,7 @@ internal static class DebugPlugin
 
     internal static void TryLoad(int pid, string clientDirectory, Action<string> log)
     {
-        foreach (var (name, file) in new[] { ("内辅", "DnfAssist.dll"), ("秒杀", "DnfDebug.dll") })
+        foreach (var (name, file) in new[] { ("输入法", "DnfIme.dll"), ("决斗", "DnfDuel.dll"), ("内辅", "DnfAssist.dll"), ("秒杀", "DnfDebug.dll") })
         {
             string dll = Path.Combine(clientDirectory, FolderName, file);
             if (!File.Exists(dll)) continue;
@@ -58,7 +58,7 @@ internal static class DebugPlugin
                 Thread.Sleep(100);
             }
             log(File.Exists(ready)
-                ? $"{name}: 已加载到 PID {pid}（{dll}），点游戏左上角的按钮打开。"
+                ? $"{name}: 已加载到 PID {pid}（{dll}）" + (name is "输入法" or "决斗" ? "。" : "，点游戏左上角的按钮打开。")
                 : name + ": 10 秒内未确认加载，可重启游戏再试。");
         }
         finally

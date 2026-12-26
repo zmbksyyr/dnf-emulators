@@ -419,8 +419,7 @@ public sealed partial class GmWebService
 
     private async Task<IResult> SaveGuard(long id,Func<Identity,Task<IResult>> action)
     {
-        if(!NativeEditing)return Error(FullOnly,501,true);
-        if(!operators.LocalGmEnabled)return Error(AuthorizationMessage,403);
+        if(!NativeEditing)return Error(UnsupportedOperation,501,true);
         try
         {
             Identity who;

@@ -17,7 +17,7 @@ public sealed partial class LocalGmOperatorService
         var owner=_sessions.Values.FirstOrDefault(session=>session.Snapshot.Active
             &&session.Snapshot.Get<LocalAccountSnapshot>() is {} current&&LocalEntryRules.Owns(current,session.Id,account));
         if(owner is null)return null;
-        var result=await owner.SubmitAsync(new LocalGmLiveEditCommand(account,
+        var result=await SubmitWebAsync(owner,new LocalGmLiveEditCommand(account,
             (current,ct)=>store.PrepareLiveEditAsync(current,apply,local,ct)){Busy=busy},token);
         var outcome=result.Outcome as LocalGmLiveEditOutcome??throw new InvalidDataException("在线修改未收到处理结果。");
         if(outcome.Error is {} error)ExceptionDispatchInfo.Throw(error);

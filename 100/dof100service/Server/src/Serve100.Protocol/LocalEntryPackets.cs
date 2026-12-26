@@ -48,6 +48,8 @@ public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte L
 {
     public IReadOnlyList<LocalEquipmentView> Worn { get; init; } = [];
     public uint WeaponSkin {get;init;}
+    public uint GuildId {get;init;}
+    public uint SmallGroupId {get;init;}
     public LocalCreatureView? Pet { get; init; }
     public LocalCreatureView? PetSkin { get; init; }
     public LocalNameTagView? NameTag { get; init; }
@@ -62,6 +64,8 @@ public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte L
     public byte EquipmentSlotMask { get; init; }
     public bool RenamePending {get;init;}
     public bool PurchasedRename {get;init;}
+    public bool FiendwarEntry {get;init;}
+    public bool PreyEntry {get;init;}
     public bool SirocoEntry {get;init;}
     public bool OzmaEntry {get;init;}
     public byte ServerGroup { get; init; }
@@ -145,7 +149,10 @@ public static class LocalEntryPackets
         uint previousTown=reader.U32();byte previousArea=reader.U8();
         // Fixed fae ClientRequests.NonnegativeInt32 rejects the upper signed
         // range. Town/coordinate/phase/door rules belong to the Game owner.
-        if(town>int.MaxValue || previousTown>int.MaxValue)
+        // 比拉谢尔号码头出口在 PVF 里写的是 -2/-2：目的地由玩家在码头窗口里选，走进出口时客户端先发
+        // 这条 -2/-2、坐标 0/0 的请求。它不是真实城镇，由 Game 按无此路线回绝，不能当成坏包断线。
+        bool dockExit=town==uint.MaxValue-1&&area==254&&x==0&&y==0;
+        if(town>int.MaxValue&&!dockExit || previousTown>int.MaxValue)
             throw new ProtocolException("Town request exceeds the fixed fae signed identifier boundary");
         // Retain the six bytes for ordinary sources. CanonicalSeriaWarpKind
         // separately recognizes the matched WarpGate producer's zero prefix.
@@ -382,7 +389,7 @@ public static class LocalEntryPackets
         if(routingKey==0)throw new ProtocolException("Native login routing key must be nonzero");
         // fae ScenePackets.Login: native local login state and loopback endpoint;
         // no user-supplied account/password request exists in this profile.
-        if(channelType is not (1 or 8 or 13 or 22 or 54 or 56 or 63 or 67 or 68 or 69 or 76 or 78))throw new ProtocolException("Unsupported local channel type");
+        if(channelType is not (1 or 8 or 13 or 22 or 45 or 50 or 54 or 56 or 63 or 67 or 68 or 69 or 76 or 78))throw new ProtocolException("Unsupported local channel type");
         // Native ACK1 third payload byte after result is game+1148's channel type.
         return new PacketWriter(64).Raw([1,1,1,channelType,1]).U32(routingKey)
             .Block(Encoding.ASCII.GetBytes(ChannelDirectoryPackets.AdvertisedAddress)).U32(gamePort).U32(0).Raw(new byte[2]).Raw([1,1]).Raw(new byte[20]).Bytes();
@@ -424,7 +431,9 @@ public static class LocalEntryPackets
             if(Native.NativeGameCodec.Enabled)
             {
                 // The selector reads this before C4, long before the N342 quest list.
-                // 100CN roster flags start at +49. Use the shared raid indices 6/9.
+                // 100CN roster flags start at +49. Project each prerequisite separately.
+                tail[49+2]=character.FiendwarEntry?(byte)1:(byte)0;
+                tail[49+3]=character.PreyEntry?(byte)1:(byte)0;
                 tail[49+6]=character.SirocoEntry?(byte)1:(byte)0;
                 tail[49+9]=character.OzmaEntry?(byte)1:(byte)0;
                 tail[65]=character.FavoriteSlot;
@@ -516,6 +525,9 @@ public static class LocalEntryPackets
         NativeAppearance(writer,character,true);
         // 变身形态偏移从最后一行结束处计算，与外观数量及染色长度无关。
         var tail=(byte[])NativeMode0Tail.Clone();
+        // 外观行结束后，客户端把这两个 U32 分别写入角色 +0x3F0 / +0x3F8。小组列表不会写回本人。
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(tail.AsSpan(25,4),character.GuildId);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(tail.AsSpan(29,4),character.SmallGroupId);
         // 3060 121438: the locked style is FF at +108, six bytes after the
         // +102 return-user flag (90CN subtype0: U16/U8/U16 channel fields).
         // The selected page follows the saved entitlement even with a pet name.

@@ -7,6 +7,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
 namespace S9A1.GmStudio;
 
@@ -27,7 +29,7 @@ internal sealed class Session(string dist,Action<string> log) : IAsyncDisposable
     string ServiceExe=>Path.Combine(sandbox,@"Server\DNF100CN.Server.exe");
     LauncherHost? controller;
     JournalProxy? proxy;
-    bool ownsService,finished;
+    bool ownsService,finished,editingStarted;
     string? fingerprint;
     int processId;
     string Relative(string path)=>Path.GetRelativePath(dist,path);
@@ -103,9 +105,21 @@ internal sealed class Session(string dist,Action<string> log) : IAsyncDisposable
         File.WriteAllText(Settings,JsonSerializer.Serialize(config));
     }
 
+    [DllImport("kernel32.dll")]
+    static extern SafeProcessHandle OpenProcess(uint access,bool inherit,int id);
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode)]
+    static extern bool QueryFullProcessImageName(SafeProcessHandle handle,uint flags,StringBuilder path,ref int length);
     static bool Matches(Process p,string file)
     {
-        try{return string.Equals(p.MainModule?.FileName,file,StringComparison.OrdinalIgnoreCase);}
+        try
+        {
+            // Query the executable name without reading the process or its modules.
+            using var handle=OpenProcess(0x1000,false,p.Id);
+            int length=32768;
+            var image=new StringBuilder(length);
+            return !handle.IsInvalid&&QueryFullProcessImageName(handle,0,image,ref length)&&
+                string.Equals(image.ToString(),file,StringComparison.OrdinalIgnoreCase);
+        }
         catch(Exception e) when(e is System.ComponentModel.Win32Exception or InvalidOperationException){return false;}
         finally{p.Dispose();}
     }
@@ -123,7 +137,9 @@ internal sealed class Session(string dist,Action<string> log) : IAsyncDisposable
         if(process.ExitCode!=0)throw new IOException(Path.GetFileName(file)+" 执行失败，原库保持不变。"+detail[..Math.Min(detail.Length,300)]);
     }
     Task Snapshot(string db,string folder,CancellationToken token)=>RunAsync(Host,server,token,"--snapshot-players",db,Path.Combine(Archive,folder));
-    public async Task<Uri> StartAsync(CancellationToken token)
+    public Task ForwardAsync(Microsoft.AspNetCore.Http.HttpContext ctx)=>proxy!.HandleAsync(ctx);
+    public bool Saved=>finished;
+    public async Task<Uri> StartAsync(CancellationToken token,Uri? address=null)
     {
         log("正在建立 S9A1 独立存档副本…");
         PrepareRuntime();
@@ -136,14 +152,19 @@ internal sealed class Session(string dist,Action<string> log) : IAsyncDisposable
             throw new IOException("工作区校验失败。");
         controller=new LauncherHost(cfg,Settings,"1.20");
         log("正在启动隔离服务。首次准备约需一分钟…");
-        await RunAsync(Path.Combine(sandbox,"DNF100CNLogin.exe"),sandbox,token,"--service-start","--repository",sandbox,"--config",Settings);
+        try
+        {
+            await RunAsync(Path.Combine(sandbox,"DNF100CNLogin.exe"),sandbox,token,"--service-start","--repository",sandbox,"--config",Settings);
+        }
+        catch
+        {
+            // The launcher can report failure after the private server becomes ready.
+            if(File.Exists(Ready))IdentifyWorkspace();
+            throw;
+        }
         var state=await controller.Server.InspectAsync(token);
-        var ready=JsonNode.Parse(File.ReadAllText(Ready))!.AsObject();
-        processId=ready["ProcessId"]!.GetValue<int>();
-        if(!state.IsRunning||state.ProcessId!=processId||!Matches(Process.GetProcessById(processId),ServiceExe)
-           || !string.Equals(ready["DataDirectory"]!.GetValue<string>(),Path.GetDirectoryName(Editing),StringComparison.OrdinalIgnoreCase))
+        if(!IdentifyWorkspace()||!state.IsRunning||state.ProcessId!=processId)
             throw new IOException("隔离进程或数据库身份不符，禁止编辑。");
-        ownsService=true;
         var upstream=await controller.OpenGmAsync(token);
         if(upstream.Scheme!="http"||upstream.Host!="127.0.0.1"||upstream.AbsolutePath!="/")throw new IOException("GM 地址校验失败。");
         string gm=Path.Combine(sandbox,@"runtime\launcher\gm");
@@ -153,7 +174,8 @@ internal sealed class Session(string dist,Action<string> log) : IAsyncDisposable
         if(!string.Equals(info["expectedDatabase"]!.GetValue<string>(),Editing,StringComparison.OrdinalIgnoreCase))
             throw new IOException("GM 实际读取的库不属于当前工作区。");
         await PrepareIndex(upstream,Path.GetDirectoryName(launch)!,token);
-        proxy=await JournalProxy.StartAsync(upstream,Editing,Path.Combine(Archive,"操作记录.md"),token);
+        proxy=await JournalProxy.StartAsync(upstream,Editing,Path.Combine(Archive,"操作记录.md"),token,address);
+        editingStarted=true;
         log("已就绪。网页只编辑副本，保存前不会改动 S9A1。");
         return proxy.Address;
     }
@@ -192,6 +214,23 @@ internal sealed class Session(string dist,Action<string> log) : IAsyncDisposable
             log("资源索引不可用，物品检索和试衣间功能受限。");
         }
     }
+    bool IdentifyWorkspace()
+    {
+        var ready=JsonNode.Parse(File.ReadAllText(Ready))!.AsObject();
+        processId=ready["ProcessId"]!.GetValue<int>();
+        ownsService=string.Equals(ready["DataDirectory"]!.GetValue<string>(),Path.GetDirectoryName(Editing),StringComparison.OrdinalIgnoreCase)
+            && Process.GetProcessesByName("DNF100CN.Server").Any(p=>p.Id==processId&&Matches(p,ServiceExe));
+        return ownsService;
+    }
+    internal async Task CloseUnfinishedAsync()
+    {
+        if(!File.Exists(Ready)||!IdentifyWorkspace())return;
+        var cfg=LauncherSettings.Load(Settings,sandbox);
+        if(!Path.GetFullPath(cfg.DataDirectory).Equals(Path.GetDirectoryName(Editing),StringComparison.OrdinalIgnoreCase))
+            throw new IOException("副本目录不匹配，不能停止。");
+        controller=new LauncherHost(cfg,Settings,"1.20");
+        await CloseServer();
+    }
     async Task CloseServer()
     {
         if(proxy!=null){await proxy.DisposeAsync();proxy=null;}
@@ -205,9 +244,22 @@ internal sealed class Session(string dist,Action<string> log) : IAsyncDisposable
             {
                 if(state.ProcessId!=processId||!Matches(Process.GetProcessById(processId),ServiceExe))
                     throw new IOException("工作区服务进程已改变，未执行停服或写回。");
-                var outcome=await controller.StopServerAsync(false,time.Token);
-                if(!outcome.Stopped||outcome.HasWarning)throw new IOException("未确认工作区正常停服。"+outcome.Message);
+                if(!editingStarted && state.ActiveConnections==0 && state.ReceiptMatches)
+                {
+                    // Startup failed before the editor was exposed. Only release this
+                    // empty workspace service, never the game or live server.
+                    controller.Server.RequestQuickStop();
+                    while(Process.GetProcessesByName("DNF100CN.Server").Any(p=>Matches(p,ServiceExe)))
+                        await Task.Delay(250,time.Token);
+                }
+                else
+                {
+                    var outcome=await controller.StopServerAsync(false,time.Token);
+                    if(!outcome.Stopped||outcome.HasWarning)throw new IOException("未确认工作区正常停服。"+outcome.Message);
+                }
             }
+            if(Process.GetProcessesByName("DNF100CN.Server").Any(p=>Matches(p,ServiceExe)))
+                throw new IOException("副本服务尚未退出，未执行写回。");
             ownsService=false;
         }
         await controller.DisposeAsync();

@@ -5,7 +5,7 @@ namespace Serve100.Host;
 
 /// <summary>
 /// 100CN 城镇组队请求的 Host 适配：C2S 1/10(邀请/菜单)、1/11(应答)、1/14(踢人)、
-/// 1/121(转队长)、1/166(刷新血蓝)、1/17(聊天)、1/416(物品喇叭)、1/2(路径回报)。业务状态全部在
+/// 1/121(转队长)、1/166(刷新血蓝)、1/17(聊天)、1/416(带物品的聊天和喇叭)、1/2(路径回报)。业务状态全部在
 /// <see cref="LocalPartyWorld"/> 内串行提交；本类只做有界解析与 BodyProbe。
 /// </summary>
 public sealed class LocalPartyWorldModule(LocalPartyWorld world) : IFrameHandler,IBodyProbe
@@ -50,16 +50,21 @@ public sealed class LocalPartyWorldModule(LocalPartyWorld world) : IFrameHandler
             switch(packet.Opcode)
             {
                 case LocalPartyWorldPackets.InviteRequestOpcode: LocalPartyWorldPackets.ReadPeerRequest(packet.Body);break;
+                case LocalPartyWorldPackets.InviteAnswerOpcode when packet.Body.Length>=3&&packet.Body[2]==LocalTradePackets.Kind:
+                    LocalTradePackets.ReadAnswer(packet.Body);break;
                 case LocalPartyWorldPackets.InviteAnswerOpcode: LocalPartyWorldPackets.ReadPeerAnswer(packet.Body);break;
                 case LocalPartyWorldPackets.KickOpcode:
                 case LocalPartyWorldPackets.LeaderOpcode: LocalPartyWorldPackets.ReadSlot(packet.Body);break;
                 case LocalPartyWorldPackets.VitalsRequestOpcode: LocalPartyWorldPackets.ReadEmpty(packet.Body);break;
                 case LocalMegaphonePackets.LinkedRequest:
-                    return Serve100.Protocol.Native.NativeGameCodec.Enabled
-                        &&LocalMegaphonePackets.TryRead(packet.Body,true,out _,out _,out _);
+                    if(!Serve100.Protocol.Native.NativeGameCodec.Enabled)return false;
+                    if(packet.Body.Length>0&&LocalMegaphonePackets.IsMode(packet.Body[0]))
+                        return LocalMegaphonePackets.TryRead(packet.Body,true,out _,out _,out _);
+                    if(IsWhisper(packet))LocalFriendPackets.ReadWhisper(packet.Body,true);
+                    else LocalPartyWorldPackets.ReadLinkedChat(packet.Body);
+                    break;
                 case LocalPartyWorldPackets.ChatOpcode:
-                    // 模式 1 悄悄话带目标名尾部，按 LocalFriendPackets 的有界语法探测长度。
-                    if(packet.Body.Length>0&&packet.Body[0]==LocalFriendPackets.WhisperMode)LocalFriendPackets.ReadWhisper(packet.Body);
+                    if(IsWhisper(packet))LocalFriendPackets.ReadWhisper(packet.Body);
                     else if(!NativeMegaphone(packet))LocalPartyWorldPackets.ReadChat(packet.Body);
                     break;
                 case LocalPartyWorldPackets.PathReportOpcode: LocalPartyWorldPackets.ReadPathReport(packet.Body);break;
@@ -72,6 +77,7 @@ public sealed class LocalPartyWorldModule(LocalPartyWorld world) : IFrameHandler
 
     private static bool NativeMegaphone(WirePacket packet)=>Serve100.Protocol.Native.NativeGameCodec.Enabled
         &&LocalPartyWorldPackets.IsMegaphoneRequest(packet.Body);
+    private static bool IsWhisper(WirePacket packet)=>packet.Body.Length>0&&LocalFriendPackets.IsWhisperMode(packet.Body[0]);
 
     public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
     {
@@ -108,11 +114,17 @@ public sealed class LocalPartyWorldModule(LocalPartyWorld world) : IFrameHandler
                 }
                 await world.RefreshVitalsAsync(context.Session,token);
                 return new("LocalPartyRefresh","Handled by town world");
-            case LocalPartyWorldPackets.ChatOpcode when packet.Body.Length>0&&packet.Body[0]==LocalFriendPackets.WhisperMode:
-                await world.WhisperAsync(context.Session,LocalFriendPackets.ReadWhisper(packet.Body),token);
+            case LocalPartyWorldPackets.ChatOpcode or LocalMegaphonePackets.LinkedRequest when
+                (packet.Opcode==LocalMegaphonePackets.LinkedRequest&&!Serve100.Protocol.Native.NativeGameCodec.Enabled)
+                ||packet.Body.Length==0||!LocalMegaphonePackets.IsMode(packet.Body[0])&&!Accepts(packet):
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,
+                    LocalPartyWorldPackets.ChatUnavailable()),token);
+                return new("LocalChatRejected");
+            case LocalPartyWorldPackets.ChatOpcode or LocalMegaphonePackets.LinkedRequest when IsWhisper(packet):
+                await world.WhisperAsync(context.Session,LocalFriendPackets.ReadWhisper(packet.Body,
+                    packet.Opcode==LocalMegaphonePackets.LinkedRequest),token,packet.Sequence);
                 return new("LocalWhisper","Handled by town world");
-            case LocalMegaphonePackets.LinkedRequest:
-            case LocalPartyWorldPackets.ChatOpcode when packet.Body is {Length:>0 and <=512}&&LocalMegaphonePackets.IsMode(packet.Body[0]):
+            case LocalMegaphonePackets.LinkedRequest or LocalPartyWorldPackets.ChatOpcode when LocalMegaphonePackets.IsMode(packet.Body[0]):
                 if(Serve100.Protocol.Native.NativeGameCodec.Enabled
                     &&LocalMegaphonePackets.TryRead(packet.Body,packet.Opcode==LocalMegaphonePackets.LinkedRequest,
                         out ushort slot,out var message,out var links)
@@ -121,23 +133,12 @@ public sealed class LocalPartyWorldModule(LocalPartyWorld world) : IFrameHandler
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,
                     packet.Body is [LocalMegaphone.ChannelMode,..]?LocalMegaphonePackets.ChannelRejected():LocalPartyWorldPackets.ChatUnavailable()),token);
                 return new("LocalMegaphoneRejected");
+            case LocalMegaphonePackets.LinkedRequest:
+                var linked=LocalPartyWorldPackets.ReadLinkedChat(packet.Body);
+                await world.ChatAsync(context.Session,linked.Mode,linked.Text,token,packet.Sequence,linked.Links);
+                return new("LocalLinkedChat","Handled by town world");
             case LocalPartyWorldPackets.ChatOpcode:
                 var (mode,text)=LocalPartyWorldPackets.ReadChat(packet.Body);
-                if(mode is 0 or 3&&LocalDuelLobby.InLobby(context.Session))
-                {
-                    var heartbeat=await context.Session.SubmitAsync(new LocalHeartbeatCommand(),token);
-                    if(heartbeat.Outcome is not LocalEntryOutcome {Status:LocalEntryStatus.Heartbeat,State.Selected:{} actor}
-                        ||!LocalDuelLobby.InLobby(context.Session))return new("DuelChatUnavailable");
-                    // The local duel lobby is session-only. Never relay a lobby message to town peers.
-                    var notice=mode==3?LocalPartyWorldPackets.ChatEcho(mode,actor.Id,LocalChannelInformationPackets.ServerGroup,text)
-                        :LocalPartyWorldPackets.Chat(mode,actor.Id,LocalChannelInformationPackets.ServerGroup,text,
-                            System.Text.Encoding.GetEncoding(54936).GetBytes(actor.Name));
-                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,
-                        LocalPartyWorldPackets.ChatNoticeOpcode,packet.Sequence,notice),token);
-                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,
-                        LocalPartyWorldPackets.ChatOpcode,packet.Sequence,LocalPartyWorldPackets.CommandAccepted()),token);
-                    return new("LocalDuelChat");
-                }
                 await world.ChatAsync(context.Session,mode,text,token,packet.Sequence);
                 return new("LocalPartyChat","Handled by town world");
             case LocalPartyWorldPackets.PathReportOpcode:

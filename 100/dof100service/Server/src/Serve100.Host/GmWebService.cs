@@ -91,6 +91,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             bool publicDebug=Environment.GetEnvironmentVariable("SERVE100_GM_WEB_PUBLIC")=="1";
             builder.WebHost.UseUrls(gmUrl);
             var web=builder.Build();
+            var access=new GmWebAccess(Path.Combine(root,"runtime","gm-access.json"));
             web.Use(async (context,next)=>
             {
                 string host=context.Request.Host.Value??"";
@@ -122,6 +123,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
                         ?"private,max-age=600":"no-store";
                 context.Response.Headers["X-Content-Type-Options"]="nosniff";
                 context.Response.Headers["Referrer-Policy"]="no-referrer";
+                if(!await access.AuthorizeAsync(context,loopback&&expectedHost))return;
                 await next();
             });
             web.UseDefaultFiles();
@@ -134,6 +136,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             Map(web);
             await web.StartAsync(cancellationToken);
             app=web;
+            StartPickupPump();
             string? address=web.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()?.Addresses.FirstOrDefault();
             if(address is not null)
             {
@@ -152,6 +155,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        await StopPickupPumpAsync();
         if(app is { } web)
         {
             app=null;
@@ -164,16 +168,14 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         catch(UnauthorizedAccessException) { }
     }
 
-    private const string AuthorizationMessage="本地账号未获 GM 权限，请在服务端配置 Gameplay.GmAccounts 并重启服务端。";
-    internal static IResult WebStatus(bool databaseAvailable,bool authorized,bool nativeEditing=false)
+    internal static IResult WebStatus(bool databaseAvailable,bool nativeEditing=false)
     {
-        bool ready=databaseAvailable&&authorized;
         return JsonResult(new
         {
             name="DNF100CN GM",version="1.0",configured=true,launcherManaged=true,gmApi="ready",
-            message=!authorized?AuthorizationMessage:!databaseAvailable?"玩家数据库尚未就绪。":"",
-            serverRunning=true,databaseAvailable,onlineMailReady=ready,onlineAdminReady=ready,nativeEditing,
-            offlineProgression=nativeEditing&&ready
+            message=databaseAvailable?"":"玩家数据库尚未就绪。",
+            serverRunning=true,databaseAvailable,onlineMailReady=databaseAvailable,onlineAdminReady=databaseAvailable,nativeEditing,
+            offlineProgression=nativeEditing&&databaseAvailable
         });
     }
 
@@ -183,7 +185,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         web.MapGet("/client-inventory.css",()=>Results.Text(inventorySkin.Value,"text/css"));
         web.MapGet("/api/local-assets/skin",()=>JsonResult(GmInventorySkin.Frames));
         web.MapGet("/api/local-assets",(HttpContext context,CancellationToken _)=>LocalAssetIcons(context));
-        web.MapGet("/api/status",()=>WebStatus(File.Exists(database),operators.LocalGmEnabled,NativeEditing));
+        web.MapGet("/api/status",()=>WebStatus(File.Exists(database),NativeEditing));
         web.MapGet("/api/setup",()=>JsonResult(new {configured=true,launcherManaged=true}));
         web.MapPost("/api/setup",()=>Error("GM 连接由 S9A1 启动器管理。",409));
         web.MapGet("/api/capabilities",()=>JsonResult(Capabilities()));
@@ -204,6 +206,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             return JsonResult(new {accounts=ReadAccounts(db,tx),characters=ReadCharacters(db,operators.IsCharacterOnline,Profession,tx)});
         });
         MapTransfers(web);
+        MapCdks(web);
         MapWardrobe(web);
         web.MapGet("/api/characters/{id:long}/progress",(long id)=>BuildProgress(id) is { } value?JsonResult(value):NotFound());
         web.MapGet("/api/characters/{id:long}/inventory",(long id)=>BuildInventory(id) is { } value?JsonResult(value):NotFound());
@@ -250,8 +253,12 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         web.MapGet("/api/stackables/{id:long}/icon",(long id,HttpContext context)=>ItemIcon(id,context));
         web.MapGet("/api/sets/{id:long}",(long id,HttpContext context)=>SetItems(id,context));
         web.MapGet("/api/resource-progress",()=>JsonResult(new {state="idle",stage="",completed=0,total=0}));
-        web.MapPost("/api/resource-progress/retry",()=>Error("完整的客户端资源索引请在 GM 完整版中重建。",501,true));
+        web.MapPost("/api/resource-progress/retry",()=>Error("当前服务端不支持从网页重建客户端资源索引。",501,true));
         MapOperations(web);
+        MapHotUpdate(web);
+        MapAuctionBot(web);
+        MapPickupAnnounce(web);
+        MapItemQuery(web);
         web.MapMethods("/api/{**rest}",["GET","POST"],(HttpContext context,CancellationToken token)=>DispatchNative(context,token));
     }
 
@@ -418,11 +425,14 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             var names=await NamesAsync();
             var catalogItem=await CatalogItemAsync(id);
             bool openable=true;
+            // 专栏实例不使用普通背包模板；预览沿用实际开盒路径的目录判定。
+            bool compass=LocalWeiyangCompass.IsGiftBox(definition)&&definition.Usage is null&&definition.Materials.IsEmpty;
             string? Refusal(LocalGiftBoxReward reward,string? category)
-                =>reward.UnavailableReason??category??(reward.Template is null?"开箱目录没有可发放模板":null);
-            object Member(LocalGiftBoxReward reward,string? category)
+                =>reward.UnavailableReason??category??(reward.Template is null&&!compass?"开箱目录没有可发放模板":null);
+            object Member(LocalGiftBoxReward reward,LocalGiftBoxCategory category)
             {
-                string? refusal=Refusal(reward,category);
+                bool stigma=id==LocalTalismanRules.StigmaSelectionBox&&items.Talismans.Rules.SelectionEntry(definition,category,reward.TemplateId)!=null;
+                string? refusal=stigma?null:Refusal(reward,category.UnavailableReason);
                 if(refusal is not null)openable=false;
                 return new
                 {
@@ -454,7 +464,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             bool fixedBox=definition.SelectionCount<0;
             foreach(var category in definition.Categories)
             {
-                var members=category.Rewards.Select(reward=>Member(reward,category.UnavailableReason)).ToArray();
+                var members=category.Rewards.Select(reward=>Member(reward,category)).ToArray();
                 groups.Add(new
                 {
                     source=fixedBox?"fixed":"selection",index=category.Index,
@@ -540,6 +550,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         return ($"""
             SELECT a.account,a.cera,a.asset_revision,COALESCE({uid},'local:'||a.account) AS account_id,{uid} AS uid
             FROM s9a1_local_entry_accounts a {mapping}
+            WHERE a.account<>'{SqliteStateStore.AuctionBotAccount}'
             """,mapped&&tables.Contains("s9a1_roster")&&tables.Contains("character"));
     }
 
@@ -814,23 +825,29 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         catch(JsonException) { }
         if(NativeEditing&&GmNativeCatalog.Get("quests") is {} listing)
             return QuestCatalog(row,result,listing);
+        // 没有独立 GM 导出时，存档只包含已接和已完成任务。用启动时已解析的 PVF
+        // 补上可搜索的未接取目录；这里只展示，接取资格仍由在线角色的任务规则判断。
+        var recorded=result.Select(x=>x.Id).ToHashSet();
+        foreach(var q in quests.All)
+            if(q is {UnsupportedReason:null,Parent:0,Kind:not LocalQuestKind.Unsupported,Name.Length:>0}&&!recorded.Contains(q.Id))
+                result.Add((q.Id,QuestRow(q.Id,q,"available")));
         return new {revision=row.Revision.ToString(CultureInfo.InvariantCulture),
-            canEdit=operators.IsCharacterOnline(row.Account,(ushort)id),
+            canEdit=operators.IsCharacterOnline(row.Account,(ushort)id),total=result.Count,
             quests=result.OrderBy(value=>value.Id).Select(value=>value.Row).ToArray()};
     }
+    private static object QuestRow(ushort questId,LocalQuestDefinition? definition,string status)=>new
+    {
+        questId,name=definition?.Name??"",level=definition?.MinimumLevel??0,grade=definition?.Grade??"normal",status,
+        account=false,accountRecorded=false,trigger="",description="",
+        prerequisites=definition?.Required.SelectMany(row=>row).Distinct().ToArray()??Array.Empty<ushort>()
+    };
     private void AddQuests(JsonElement state,string name,string status,List<(int Id,object Row)> result)
     {
         if(!TryGet(state,name,out var values)||values.ValueKind!=JsonValueKind.Object)return;
         foreach(var property in values.EnumerateObject())
         {
             if(!ushort.TryParse(property.Name,NumberStyles.None,CultureInfo.InvariantCulture,out ushort questId))continue;
-            var definition=quests.Get(questId);
-            ushort[] required=definition is null?[]:definition.Required.SelectMany(row=>row).Distinct().ToArray();
-            result.Add((questId,new
-            {
-                questId,name="",level=definition?.MinimumLevel??0,grade=definition?.Grade??"normal",status,
-                account=false,accountRecorded=false,trigger="",description="",prerequisites=required
-            }));
+            result.Add((questId,QuestRow(questId,quests.Get(questId),status)));
         }
     }
 
@@ -1321,7 +1338,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             Guid operation=WalletOperation(request,(ushort)id);
             string reason=kind=="gold"?"网页 GM 调整金币":"网页 GM 调整点券";
             var reply=delta>0
-                ?await operators.GrantWalletAsync(new LocalGmWalletGrantCommand(row.Account,(ushort)id,
+                ?await operators.GrantWebWalletAsync(new LocalGmWalletGrantCommand(row.Account,(ushort)id,
                     kind=="cera"?delta:0,kind=="gold"?delta:0,operation,reason),token)
                 :await operators.DecreaseWalletAsync(new LocalGmWalletDecreaseCommand(row.Account,(ushort)id,
                     kind=="cera"?-delta:0,kind=="gold"?-delta:0,operation,reason),token);
@@ -1355,7 +1372,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
 
     private static IResult AdjustmentError(string status,string? reason,string fallback)
     {
-        if(status=="Forbidden")return Error(AuthorizationMessage,403);
+        if(status=="Forbidden")return Error(reason??fallback,403);
         if(status=="LeaseLost")return Error("角色正在登录、切换或重新连接，请刷新页面后重试。",409);
         return Error(reason switch
         {
@@ -1514,7 +1531,6 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
 
     private async Task<IResult> OzmaGuide(long id,HttpContext context,CancellationToken token,bool start)
     {
-        if(!operators.LocalGmEnabled)return Error(AuthorizationMessage,403);
         if(id is <=0 or >ushort.MaxValue)return Error("角色编号无效。");
         if(await ReadJsonAsync(context,token) is not {ValueKind:JsonValueKind.Object})return Error("请求正文无效。");
         try

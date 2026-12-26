@@ -14,8 +14,10 @@ public sealed partial class LocalGmOperatorService
     internal static readonly string[] DifficultyNames=["普通级","冒险级","勇士级","王者级","地狱级"];
     public GmOperationsStore? Operations {get;init;}
     public Func<uint,string> DungeonName {get;init;}=id=>id.ToString();
-    private readonly Channel<(SessionSnapshot Snapshot,uint? AbandonedMilliseconds)> clears=
-        Channel.CreateUnbounded<(SessionSnapshot,uint?)>(new(){SingleReader=true});
+    public Func<ushort,LocalGuildClearReward,CancellationToken,Task>? GuildClear {get;init;}
+    public Func<LocalGuildService>? Guilds {get;init;}
+    private readonly Channel<(SessionSnapshot Snapshot,uint? AbandonedMilliseconds,bool Raid)> clears=
+        Channel.CreateUnbounded<(SessionSnapshot,uint?,bool)>(new(){SingleReader=true});
     private readonly HashSet<(Guid Session,ushort Character,long Campaign)> giftsChecked=[];
     private GmGiftCampaign[]? giftsCheckedFor;
 
@@ -24,12 +26,13 @@ public sealed partial class LocalGmOperatorService
         if(Operations is null)return;
         session.Published=(before,after)=>
         {
+            if(LocalGuildContributionRules.RaidCleared(before,after))clears.Writer.TryWrite((after,null,true));
             if(after.Get<LocalDungeonState>() is {DungeonCleared:true} run
                 &&!(before.Get<LocalDungeonState>() is {DungeonCleared:true} prior&&prior.RunId==run.RunId))
-                clears.Writer.TryWrite((after,null));
+                clears.Writer.TryWrite((after,null,false));
             else if(Abandoned(before,after) is {} left)
                 clears.Writer.TryWrite((before,left.StartedAtTimestamp<=0?0:(uint)Math.Min(uint.MaxValue,
-                    Stopwatch.GetElapsedTime(left.StartedAtTimestamp).TotalMilliseconds)));
+                    Stopwatch.GetElapsedTime(left.StartedAtTimestamp).TotalMilliseconds),false));
         };
     }
     /// <summary>打死过怪、没有通关就离开的那一局。保留进度可续局的，以及本来就没有通关标记的玩法不算。</summary>
@@ -46,12 +49,19 @@ public sealed partial class LocalGmOperatorService
     {
         // 组队时每个队员各自通关或离开，整队只记一条。
         var parties=new LocalPartyRunLog();
-        await foreach(var (snapshot,abandoned) in clears.Reader.ReadAllAsync(token))
+        await foreach(var (snapshot,abandoned,raid) in clears.Reader.ReadAllAsync(token))
         {
             try
             {
-                if(snapshot.Get<LocalDungeonState>() is not {Definition:{} definition} run
-                    ||snapshot.Get<LocalAccountSnapshot>() is not {Selected:{} character} account)continue;
+                if(snapshot.Get<LocalAccountSnapshot>() is not {Selected:{} character} account)continue;
+                if(raid)
+                {
+                    if(GuildClear is not null)await GuildClear(character.Id,new(0,LocalGuildContributionRules.Raid,0),token);
+                    continue;
+                }
+                if(snapshot.Get<LocalDungeonState>() is not {Definition:{} definition} run)continue;
+                if(abandoned is null&&GuildClear is not null)
+                    await GuildClear(character.Id,LocalGuildContributionRules.Clear(run,character.Level),token);
                 var now=DateTimeOffset.UtcNow;
                 var online=_sessions.Values.Select(row=>row.Snapshot).Where(row=>row.Active&&row.Get<LocalAccountSnapshot>() is {Selected:not null})
                     .Select(row=>(Account:row.Get<LocalAccountSnapshot>()!,Run:row.Get<LocalDungeonState>()))
@@ -78,26 +88,79 @@ public sealed partial class LocalGmOperatorService
         return $"{string.Join("、",members.Select(row=>row.Name))} {(record.Abandoned?"中途放弃":"通关")} {record.DungeonName}（{difficulty}），用时 {spent}";
     }
     /// <summary>在所有已进入角色的在线玩家的喇叭栏显示一条世界喇叭。</summary>
-    private async Task BroadcastAsync(string text,CancellationToken token)
+    private Task BroadcastAsync(string text,CancellationToken token)
+        =>BroadcastWorldAsync(LocalMegaphonePackets.PlainNotice,LocalMegaphonePackets.System(text,LocalPartyWorld.TownChannelId),token);
+
+    /// <summary>向所有已进入角色的在线玩家下发一条服务器通告，返回成功送达的连接数。</summary>
+    internal async Task<int> BroadcastWorldAsync(ushort opcode,byte[] body,CancellationToken token)
     {
-        byte[] packet=PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalMegaphonePackets.PlainNotice,0,LocalMegaphonePackets.System(text,LocalPartyWorld.TownChannelId));
+        byte[] packet=PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,0,body);
+        int sent=0;
         await Task.WhenAll(_sessions.Values.Where(session=>session.Snapshot.Active
             &&session.Snapshot.Get<LocalAccountSnapshot>() is {Phase:LocalEntryPhase.TownReady,Selected:not null}).Select(async session=>
         {
             if(route?.Invoke(session) is not {} context)return;
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(TimeSpan.FromSeconds(2));
-            try{await context.SendAsync(packet,timeout.Token);}
-            catch(Exception error) when(!token.IsCancellationRequested){log.LogDebug(error,"ClearBroadcastSkipped {Session}",session.Id);}
+            try{await context.SendAsync(packet,timeout.Token);Interlocked.Increment(ref sent);}
+            catch(Exception error) when(!token.IsCancellationRequested){log.LogDebug(error,"WorldBroadcastSkipped {Session}",session.Id);}
         }));
+        return sent;
+    }
+
+    /// <summary>向在线目标角色提交拾取奖励命令；成功后下发点券余额刷新。</summary>
+    internal async Task<(string Status,string? Reason)> GrantPickupRewardAsync(LocalPickupRewardCommand command,CancellationToken token)
+    {
+        var session=_sessions.Values.FirstOrDefault(row=>row.Snapshot.Active
+            &&row.Snapshot.Get<LocalAccountSnapshot>() is {} current
+            &&LocalEntryRules.Owns(current,row.Id,command.Account)
+            &&current.Account==command.Account&&current.Selected?.Id==command.Character);
+        if(session is null)return ("Offline","角色不在线");
+        var effect=await session.SubmitAsync(command,token);
+        if(effect.Outcome is not LocalGmOutcome outcome)return ("Rejected","奖励命令未返回结果");
+        if(outcome.Result is not (LocalGmStatus.Granted or LocalGmStatus.Replay))
+            return (outcome.Result.ToString(),outcome.Reason);
+        if(outcome.Result==LocalGmStatus.Granted&&outcome.Assets is {} assets)
+        {
+            try
+            {
+                await NotifyCommittedAsync(outcome.Account,async (context,ct)=>
+                {
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,53,0,
+                        LocalEntryPackets.AccountWallet(assets.Cera)),ct);
+                },token);
+            }
+            catch(Exception error) when(error is not OperationCanceledException)
+            {
+                log.LogDebug(error,"PickupRewardWalletNotifySkipped {Account}",command.Account);
+            }
+        }
+        return (outcome.Result.ToString(),null);
     }
 
     private async Task PumpGiftsAsync(CancellationToken token)
     {
         using var timer=new PeriodicTimer(TimeSpan.FromSeconds(2));
         while(await timer.WaitForNextTickAsync(token))
-            try{await DeliverGiftsAsync(token);}
+            try{await DeliverGiftsAsync(token);await DeliverPendingCdksAsync(token);await DeliverGuildCraftsAsync(token);}
             catch(Exception error) when(!token.IsCancellationRequested){log.LogWarning(error,"GiftDeliveryRetry");}
+    }
+    /// <summary>公会大厅做好的时空石和药水，角色在城镇时用邮件发出；回执保证只发一次。</summary>
+    internal async Task DeliverGuildCraftsAsync(CancellationToken token)
+    {
+        if(Guilds?.Invoke() is not {} guilds)return;
+        foreach(var (actor,owner,craft) in await guilds.DeliveriesAsync(token))
+        {
+            if(_sessions.Values.FirstOrDefault(row=>MailReady(row.Snapshot)&&row.Snapshot.Get<LocalAccountSnapshot>() is {} current
+                &&current.Account==owner&&current.Selected!.Id==actor&&LocalEntryRules.Owns(current,row.Id,owner)) is not {} session)continue;
+            items!.PrepareGm(craft.Item);
+            var outcome=(LocalGmOutcome)(await session.SubmitAsync(new LocalGiftMailCommand(owner,actor,"guild-craft:"+craft.Key,
+                "公会大厅","制作完成，请查收。",0,[new(craft.Item,craft.Count)]),token)).Outcome!;
+            log.LogInformation("GuildCraftMail {Character} {Item} {Count} {Status} {Reason}",actor,craft.Item,craft.Count,outcome.Result,outcome.Reason);
+            if(outcome.Result is not (LocalGmStatus.Granted or LocalGmStatus.Replay))continue;
+            await guilds.DeliveredAsync(actor,craft.Key,token);
+            await NotifyCommittedAsync(outcome.Account,(context,ct)=>LocalCommerceModule.ProjectMailboxAsync(context,0,outcome.Account,ct),token);
+        }
     }
     internal async Task DeliverGiftsAsync(CancellationToken token)
     {

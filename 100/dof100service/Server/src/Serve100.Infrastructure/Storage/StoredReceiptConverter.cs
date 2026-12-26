@@ -18,6 +18,8 @@ internal sealed class StoredReceiptConverter : JsonConverter<LocalRewardReceipt>
         ||key.StartsWith("oculus-",StringComparison.Ordinal)||key.StartsWith("tournament-",StringComparison.Ordinal)
         ||key.StartsWith("abaddon-",StringComparison.Ordinal)||key.StartsWith("ruby-",StringComparison.Ordinal);
 
+    internal static bool Uncompressed(LocalRewardReceipt row)=>row.Packed is null&&row.RetainedBytes>=1024&&RunHistory(row.Key);
+
     public override LocalRewardReceipt Read(ref Utf8JsonReader reader,Type type,JsonSerializerOptions options)
     {
         if(reader.TokenType==JsonTokenType.StartObject)
@@ -25,8 +27,13 @@ internal sealed class StoredReceiptConverter : JsonConverter<LocalRewardReceipt>
         if(reader.TokenType!=JsonTokenType.String||!reader.TryGetBytesFromBase64(out var bytes)
             ||bytes.Length<=8||!bytes.AsSpan().StartsWith(Header))
             throw new JsonException("Invalid stored receipt header");
-        return JsonSerializer.Deserialize<LocalRewardReceipt>(Decode(bytes))??throw new JsonException("Empty stored receipt");
+        // Every stored value is decoded once here, so damage is still reported on read, not on a later use.
+        var receipt=JsonSerializer.Deserialize<LocalRewardReceipt>(Decode(bytes))??throw new JsonException("Empty stored receipt");
+        receipt.Pack(bytes,Unpack);return receipt;
     }
+
+    private static readonly Func<byte[],LocalRewardReceipt> Unpack=bytes=>
+        JsonSerializer.Deserialize<LocalRewardReceipt>(Decode(bytes))??throw new JsonException("Empty stored receipt");
 
     private static byte[] Decode(byte[] bytes)
     {
@@ -42,7 +49,9 @@ internal sealed class StoredReceiptConverter : JsonConverter<LocalRewardReceipt>
     public override void Write(Utf8JsonWriter writer,LocalRewardReceipt value,JsonSerializerOptions options)
     {
         if(!RunHistory(value.Key)){JsonSerializer.Serialize(writer,value);return;}
-        WriteObject(writer,JsonSerializer.SerializeToUtf8Bytes(value),false);
+        if(value.Packed is {} saved){writer.WriteBase64StringValue(saved);return;}
+        // The caller's own instance gives up its expanded text; its content does not change.
+        if(WriteObject(writer,JsonSerializer.SerializeToUtf8Bytes(value),false) is {} packed)value.Pack(packed,Unpack);
     }
 
     // Repack individual legacy values directly, including unknown fields.
@@ -71,7 +80,7 @@ internal sealed class StoredReceiptConverter : JsonConverter<LocalRewardReceipt>
         return output.ToArray();
     }
 
-    private static void WriteObject(Utf8JsonWriter writer,byte[] raw,bool verify)
+    private static byte[]? WriteObject(Utf8JsonWriter writer,byte[] raw,bool verify)
     {
         if(raw.Length is >=256 and <=Limit)
         {
@@ -83,10 +92,12 @@ internal sealed class StoredReceiptConverter : JsonConverter<LocalRewardReceipt>
                 BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(4),raw.Length);
                 if(verify&&!Decode(buffer[..(written+8)]).AsSpan().SequenceEqual(raw))
                     throw new InvalidDataException("Stored receipt verification failed");
-                writer.WriteBase64StringValue(buffer.AsSpan(0,written+8));
-                return;
+                byte[] packed=buffer[..(written+8)];
+                writer.WriteBase64StringValue(packed);
+                return packed;
             }
         }
         writer.WriteRawValue(raw,skipInputValidation:true);
+        return null;
     }
 }

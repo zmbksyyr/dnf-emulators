@@ -12,6 +12,8 @@ public static class LocalPotionModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var use=LocalPotionPackets.Read(packet.Body);
+            if(use.List==0&&LocalEquipmentCraftRules.BlackCrowVoucher(use.TemplateId))
+                return await LocalBlackCrowToolsModule.OpenAsync(packet,context,use,token);
             var command=new LocalPotionUseCommand(packet.Sequence,use.Slot,use.List,use.NativeReference,use.TemplateId,use.Reserved);
             var result=await context.Session.SubmitAsync(command,token);
             var outcome=result.Outcome as LocalPotionOutcome??throw new ProtocolException("Potion owner omitted its result");

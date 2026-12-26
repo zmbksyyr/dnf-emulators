@@ -40,7 +40,7 @@ public sealed partial class GmWebService
                 """,i.Cid,progress["FatigueDay"]?.ToString()??"");
             int n=reset.ExecuteNonQuery();
             if(n==0&&(int?)progress["Fatigue"]<(int?)progress["FatigueLimit"])
-                throw new InvalidDataException("当前疲劳记录无法与角色周期对齐，请用 GM 完整版重置。");
+                throw new InvalidDataException("疲劳记录与角色当前周期不一致，未重置疲劳。");
             return new {message=n==0?"当前没有可重置的疲劳。":"当前周期已用疲劳已重置。"};
         }
         var bonus=PlayerDoc(db,tx,i.Cid,"skill_point_bonus");

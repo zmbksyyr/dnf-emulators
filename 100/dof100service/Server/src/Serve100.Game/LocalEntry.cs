@@ -13,7 +13,7 @@ public enum LocalEntryStatus
     OculusSelectionUnavailable, OculusLoading, OculusReady, OculusMovementObserved, OculusAreaChanged, TutorialReturnEcho, RaidSelectionUnavailable, RaidMovementObserved, RaidAreaChanged,
     Deleted, DeleteRejected
 }
-public enum LocalChannelKind { Town, FreeDuel, RankedDuel, Oculus, Siroco, Ozma }
+public enum LocalChannelKind { Town, FreeDuel, RankedDuel, Oculus, Siroco, Ozma, Fiendwar, Prey }
 public sealed record LocalChannelState(LocalChannelKind Kind,bool Ready=false,LocalTownPoint? Position=null,
     LocalSceneTransition? LastTransition=null) : IModuleState
 {
@@ -188,7 +188,8 @@ public static class LocalEntryRules
 
 /// <summary>One local account and the character/town entry loop only. No inventory, skill, quest or shop migration.</summary>
 public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTemplates templates,ILocalTownRoutes? towns=null,
-    ILocalQuestCatalog? quests=null,ILocalOculusCatalog? oculus=null,LocalOzmaGuide? guide=null) : ICommandExecutor
+    ILocalQuestCatalog? quests=null,ILocalOculusCatalog? oculus=null,LocalOzmaGuide? guide=null,
+    Func<ushort,bool>? guildMember=null) : ICommandExecutor
 {
     private readonly FoundationExecutor _foundation=new();
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
@@ -463,7 +464,8 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     if(!LocalTownRules.CanMove(before))return Result(LocalEntryStatus.InvalidPhase);
                     if(towns==null)return Result(LocalEntryStatus.TownRouteUnavailable);
                     var origin=LocalTownRules.Point(before.Selected!);
-                    var target=new LocalTownPoint((ushort)change.Town,change.Area,change.X,change.Y,change.Direction);
+                    bool guildHall=LocalTownRules.GuildHallEntry(change);
+                    var target=guildHall?LocalTownRules.GuildHall:new LocalTownPoint((ushort)change.Town,change.Area,change.X,change.Y,change.Direction);
                     var declared=new LocalTownPoint((ushort)change.PreviousTown,change.PreviousArea,0,0,0);
                     // 原生教程退出时，C42 与原地 C36 可连续到达。已提交的落点无需再切区；
                     // 原地回显不授予道路许可，回城确认仍需 C35 或教程阶段 31 后的 C120。
@@ -477,7 +479,8 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     if(LocalTownRules.Replay(before,target,declared,false,change.TransitionKind,change.TargetNpcId,change.NativeNpc))
                         return !change.NativeNpc || towns.AllowsNpcTransition(before.LastSceneTransition!.From,target,before.Selected!,change.TargetNpcId)
                             ?Result(LocalEntryStatus.TownAreaReplay):Result(LocalEntryStatus.Invalid);
-                    bool allowed=change.NativeNpc?towns.AllowsNpcTransition(origin,target,before.Selected!,change.TargetNpcId)
+                    bool allowed=guildHall?guildMember?.Invoke(before.Selected!.Id)==true&&towns.AllowsPosition(before.Selected!,target)
+                        :change.NativeNpc?towns.AllowsNpcTransition(origin,target,before.Selected!,change.TargetNpcId)
                         :change.TargetNpcId!=0?towns.AllowsNpcWarp(before.Selected!,origin,target,change.TargetNpcId)
                         :change.TransitionKind==0?towns.AllowsTransition(before.Selected!,origin,target)
                         :towns.AllowsSeriaWarp(before.Selected!,origin,target,change.TransitionKind);

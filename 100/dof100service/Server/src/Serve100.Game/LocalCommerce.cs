@@ -73,6 +73,35 @@ public static partial class LocalMailboxRules
     public static (LocalMailboxState Next,long MailId,bool Created) Deliver(ushort recipient,LocalMailboxState before,string key,LocalSystemMailDraft draft,uint created,
         bool allowUpgrades=false)
         =>DeliverCore(recipient,before,key,draft,created,allowUpgrades,false);
+    /// <summary>拍卖行成交邮件：附件保留托管实例原样（封装、强化、附魔等状态不被改写），领取时按原实例入包。</summary>
+    public static (LocalMailboxState Next,long MailId,bool Created) DeliverAuction(ushort recipient,LocalMailboxState before,
+        string key,string title,LocalItemAsset asset,uint created)
+    {
+        if(string.IsNullOrWhiteSpace(key)||key.Length>200||key!=key.Trim()||key.Any(char.IsControl)
+            ||asset.InstanceId!=Guid.Empty||!LocalItemRules.ValidTemplate(asset.Template)||asset.Count==0
+            ||!LocalItemRules.SupportedNew(asset)||asset.Raw119.IsDefault||asset.Raw119.Length!=119
+            ||(!asset.Detail.IsDefault&&asset.Detail.Length>65536)||asset.Attributes.Locked
+            ||asset.Template.Kind!=LocalItemKind.Stackable&&(asset.Count!=1||asset.Attributes.QualitySeed is 0 or >=999999999))
+            throw new InvalidDataException("Auction mail attachment is invalid");
+        if(asset.Detail.IsDefault)asset=asset with {Detail=ImmutableArray<byte>.Empty};
+        Text(title,512);
+        string body="您在拍卖行购买的道具已送达，请领取。";
+        string fingerprint=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { key, title, asset })));
+        long mailId=StableId($"mail:{recipient}:{key}");
+        if(before.DeliveryReceipts.TryGetValue(key,out var receipt))
+        {
+            if(receipt.Fingerprint!=fingerprint||receipt.MailId!=mailId)throw new InvalidDataException("Delivery key already identifies a different payload");
+            return(before,mailId,false);
+        }
+        if(before.Mails.Any(m=>m.MailId==mailId||m.DeliveryKey==key)||before.DeliveryReceipts.Any(p=>p.Value.MailId==mailId))
+            throw new InvalidDataException("System mail identity collision");
+        if(before.Mails.Count(m=>!m.Deleted)>=100)throw new InvalidDataException("Visible mailbox is full");
+        var attachment=new LocalMailAttachment(StableId($"mail:{recipient}:{key}:attachment:0"),asset);
+        var identities=before.Mails.SelectMany(m=>m.Attachments.Select(a=>a.ClaimId).Append(m.MailId)).Concat(new long[]{attachment.ClaimId,mailId}).ToArray();
+        if(identities.Distinct().Count()!=identities.Length)throw new InvalidDataException("Mail or claim identity collision");
+        var mail=new LocalMail(mailId,key,fingerprint,"拍卖行",title,body,0,created,[attachment]);
+        var next=before with {Mails=before.Mails.Add(mail),DeliveryReceipts=before.DeliveryReceipts.Add(key,new(fingerprint,mailId))};Validate(next);return(next,mailId,true);
+    }
     private static (LocalMailboxState Next,long MailId,bool Created) DeliverCore(ushort recipient,LocalMailboxState before,string key,LocalSystemMailDraft draft,uint created,
         bool allowUpgrades,bool timedGift)
     {

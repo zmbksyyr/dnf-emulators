@@ -224,12 +224,31 @@ internal static class StormLaneTests
         Check.Equal((byte)0,observed.StormCleanup!.Index);Check.True(observed.StormCleanup.Prerequisites.IsEmpty);
         Check.Equal(24,definitions.SelectMany(d=>d.Rooms).Where(room=>room.StormCleanup is not null).Select(room=>room.MapId).Distinct().Count());
         Check.Equal(12,definitions.Count(d=>d.Rooms.Any(room=>room.StormArrival is not null)));
+        var stuck=definitions.Single(d=>d.Id==100000066).Rooms.Single(r=>r.MapId==100000118);
+        Check.True(stuck.Monsters.Single() is {Code:70034,Dummy:true}&&stuck.StormCleanup!.Prerequisites.IsEmpty);
+        int ioliteRoutes=0;
         foreach(var d in definitions)
         {
             LocalMainlineDungeonCatalog.RequireReachable(d);Check.Equal(6,d.Rooms.Length);
             Check.True(d.Rooms.SelectMany(room=>room.Monsters).All(monster=>monster.Level is 134 or 135));
             Check.True(d.DifficultyDropItems[4].Order().SequenceEqual(new uint[]{10312874,10312876}));
+            var dummyRoom=d.Rooms.Single(r=>r.StormCleanup!=null);
+            Check.Equal(0U,LocalStormLaneRules.Material(d,dummyRoom,dummyRoom.Monsters[dummyRoom.StormCleanup!.Index],0));
+            var final=d.Rooms.Single(d.IsBossRoom);
+            var boss=final.Monsters.Single(m=>m.Type==3&&!m.Dummy);
+            Check.Equal(10312874U,LocalStormLaneRules.Material(d,final,boss,7999));
+            Check.Equal(0U,LocalStormLaneRules.Material(d,final,boss,8000));
+            bool iolite=false;
+            foreach(var scene in d.Rooms)
+            foreach(var mob in scene.Monsters.Where(m=>m.Type!=3))
+            {
+                bool source=(scene.MapId,mob.Code) is (100000092,50001) or (100000097,56134);
+                Check.Equal(source?10312876U:0U,LocalStormLaneRules.Material(d,scene,mob,9999));
+                iolite|=source;
+            }
+            if(iolite)ioliteRoutes++;
         }
+        Check.Equal(44,ioliteRoutes);
         // Only expand admission to the existing PVF level rows. The probability
         // reader and all roll formulae remain the existing shared implementation.
         // The shared native NPC-table preparation needs an existing NPC-table
@@ -238,6 +257,12 @@ internal static class StormLaneTests
         var ghent=LocalDungeonCatalog.ParseDefinition(100000002,provider.ReadText(dungeons.Entries[100000002],1048576),
             id=>provider.ReadDungeonMapText(maps.Entries[id],1048576),id=>monsters.Entries.ContainsKey(id),mainline:true,knownAic:id=>aics.Entries.ContainsKey(id))!;
         var items=new LocalPvfItemTemplates(provider);var drops=new LocalDungeonDropCatalog(provider,items);drops.Prepare(definitions.Add(ghent));
+        foreach(uint id in new uint[]{10312874,10312876})
+        {
+            var material=items.Get(id)!;
+            Check.Equal(LocalItemKind.Stackable,material.Kind);
+            LocalDungeonDropRules.ValidateReward(new(0,material){StackCount=1,PvfDungeonReward=material.PvfGiftItem});
+        }
         Check.True(drops.PreparedLevels.SequenceEqual(new byte[]{134,135}));
         var paid=new LocalDungeonPaidCardRewardCatalog(provider,items);Check.True(paid.Prepare(definitions)>0);
         var cards=new LocalDungeonCardRewardCatalog(provider);cards.Prepare();

@@ -8,7 +8,6 @@ public sealed partial class GmWebService
 {
     private async Task<IResult> SoloRoom(long id,HttpContext context,CancellationToken token)
     {
-        if(!operators.LocalGmEnabled)return Error(AuthorizationMessage,403);
         if(id is <=0 or >=ushort.MaxValue||ReadCharacter(id)?.Account!=LocalAccountSnapshot.LocalAccount)
             return Error("仅限本机单机角色。",403);
         if(await ReadJsonAsync(context,token) is not {ValueKind:JsonValueKind.Object} body
@@ -30,7 +29,7 @@ public sealed partial class LocalGmOperatorService
     internal async Task<object?> SoloRoomAsync(ushort character,string action,JsonElement request,
         ILocalQuestCatalog quests,CancellationToken token)
     {
-        if(!LocalGmEnabled||route is null)return null;
+        if(route is null)return null;
         var candidates=_sessions.Values.Where(s=>s.Snapshot.Active&&s.Snapshot.Get<LocalAccountSnapshot>() is
             {Account:LocalAccountSnapshot.LocalAccount,Phase:LocalEntryPhase.TownReady,Selected:{} c}&&c.Id==character).ToArray();
         if(candidates.Length!=1)return null;
@@ -66,12 +65,12 @@ public sealed partial class LocalGmOperatorService
                 await LocalDungeonFlow.SendRoomAsync(moved,connection,0,token);
                 return new {action,dx,dy};
             }
-            if(action!="clear"||(await owner.SubmitAsync(new LocalGmKillPlanCommand(),token)).Outcome is not
+            if(action!="clear"||(await SubmitWebAsync(owner,new LocalGmKillPlanCommand(),token)).Outcome is not
                 LocalGmOutcome {Result:LocalGmStatus.KillPlanned} plan||plan.KillRunId!=runId)return null;
             int killed=0;
             foreach(var actor in plan.KillActors)
             {
-                var effect=await owner.SubmitAsync(new LocalGmKillActorCommand(runId,actor),token);
+                var effect=await SubmitWebAsync(owner,new LocalGmKillActorCommand(runId,actor),token);
                 if(effect.Outcome is not LocalDungeonCombatOutcome {Result:LocalDungeonCombatStatus.Accepted} combat)break;
                 await LocalDungeonCombatModule.ProjectDeathAsync(combat,quests,connection,0,token);
                 killed++;

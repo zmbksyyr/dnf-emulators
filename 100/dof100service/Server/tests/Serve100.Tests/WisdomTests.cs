@@ -14,10 +14,13 @@ internal static partial class WisdomTests
         yield return("Wisdom potion C44 actual 13 PVF editions solo admissions reset and cold state",Potion);
         yield return("Wisdom native entry TCP missing stones notice funding admission and replay",AdmissionFeedbackTcp);
         yield return("Wisdom pillar releases its rewards only after ordinary monsters and every earlier phase over TCP",()=>NativeEntryOptionsTcp(false));
-        yield return("Wisdom cleared TCP no-card result progresses once and all exit choices return",FinishFeedbackTcp);
+        yield return("Wisdom cleared TCP no-card result progresses once and all exit choices return",()=>FinishFeedbackTcp(false));
+        yield return("Watcher of Crack clears on its real boss ignores the marker and retries for 27 stones over TCP",()=>FinishFeedbackTcp(true));
+        yield return("Watcher of Crack shortage notice names the dungeon and unlimited passes stay in the bag",WatcherAdmission);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
-    {yield return("Actual Wisdom prepares all native maps phases product epic mythology pools and fixed outcomes",Actual);}
+    {yield return("Actual Wisdom prepares all native maps phases product epic mythology pools and fixed outcomes",Actual);
+     yield return("Actual Watcher of Crack prepares four weighted mazes passes boss loot and level100 admission",ActualWatcher);}
     private static Task Intervals()
     {
         foreach(var (draw,pool) in new (uint,byte)[]{(0,3),(599,3),(600,2),(100599,2),(100600,1),(101599,1),(101600,0),(999999,0)})
@@ -56,12 +59,15 @@ internal static partial class WisdomTests
         var maps=provider.ReadIndex("map",1048576);var mobs=provider.ReadIndex("monster",1048576);
         var definitions=LocalDungeonCatalog.BuildWisdom(provider.ReadText("worldmap/airship_public.wdm",1048576),
             provider.ReadText("dungeon/kcontents3/hell/hell.dgn",1048576),provider.ReadText("etc/hellparty.etc",1048576),
-            id=>provider.ReadDungeonMapText(maps.Entries[id],1048576),id=>mobs.Entries.ContainsKey(id),equipment.Hash,provider.ReadText("etc/freepassitem.etc",1048576));
+            id=>provider.ReadDungeonMapText(maps.Entries[id],1048576),id=>mobs.Entries.ContainsKey(id),equipment.Hash,provider.ReadText("etc/freepassitem.etc",1048576),
+            provider.ReadText("etc/detectionstone.etc",1048576));
         Check.Equal(32,definitions.Length);Check.Equal(4,definitions.Select(d=>d.Rooms.Single(r=>r.X==1).MapId).Distinct().Count());
         foreach(var definition in definitions)
         {
             Check.Equal((uint)18,definition.EntryTicketCount);Check.True(definition.DisableClearReward);
             Check.Equal(1,definition.WisdomPasses.Count(pass=>pass.Item==490014522));
+            Check.True(definition.WisdomStones.Contains(490022159U)&&definition.WisdomStones.Contains(LocalWisdomRules.Ticket)
+                &&!definition.WisdomStones.Contains(10312873U));
             Check.Equal((ushort)8,definition.EntryFatigueCost);Check.Equal((ushort)0,definition.RoomFatigueCost);
             var actors=definition.Rooms.Single(room=>room.X==1).Monsters;
             Check.Equal(7,actors.Count(m=>m.HellPhase!=0));Check.Equal(1,actors.Count(m=>m.Type==3));
@@ -144,6 +150,14 @@ internal static partial class WisdomTests
                 {RunId=Guid.NewGuid(),Room=room,Seed=seed,RewardLevel=100};
             var fallen=drops.Roll(run,checked((ushort)(LocalDungeonNavigation.ActorBase(run)+at)),room.Monsters[at]);
             Check.True(fallen.Contains(reward.Reward!)&&fallen.Contains(reward.ExtraEpic!));
+            // 领主和柱子复验必须使用进图时冻结的倍率和四项概率，不能按默认值重算。
+            foreach(double[]? rates in new double[]?[]{null,[100,0,0,0]})
+            {
+                var frozen=equipment.Plan(seed,false,default,100,100,3,rates);
+                var adjusted=run with {Definition=chosen with {WisdomReward=frozen}};
+                var loot=drops.Roll(adjusted,checked((ushort)(LocalDungeonNavigation.ActorBase(adjusted)+at)),room.Monsters[at]);
+                Check.True(frozen.Pool==2&&loot.Contains(frozen.Reward!));
+            }
         }
         foreach(var definition in definitions)
         {

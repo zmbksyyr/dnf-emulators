@@ -1,0 +1,54 @@
+using System.Collections.Immutable;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using Serve100.Game;
+
+namespace Serve100.Infrastructure.Resources;
+
+public sealed partial class LocalDungeonCatalog
+{
+    private const ushort WatcherQuest=12483;
+    private static bool WatcherAllowed(LocalCharacter character)=>character.Gameplay.Initialized&&character.Level>=100
+        &&character.Gameplay.Quests.Cleared.GetValueOrDefault(WatcherQuest)!=0;
+    // 四条迷宫按 PVF [maze chance rate] 的权重抽一条，由本局种子决定。
+    internal static LocalDungeonDefinition SelectWatcher(ImmutableArray<(uint Weight,LocalDungeonDefinition Dungeon)> mazes,uint seed)
+    {
+        ulong draw=BitConverter.ToUInt64(SHA256.HashData(Encoding.UTF8.GetBytes("Watcher/maze/"+seed)))%(ulong)mazes.Sum(row=>(long)row.Weight);
+        foreach(var row in mazes){if(draw<row.Weight)return row.Dungeon;draw-=row.Weight;}
+        throw new InvalidDataException("Watcher maze weights are inconsistent");
+    }
+    internal static ImmutableArray<(uint Weight,LocalDungeonDefinition Dungeon)> BuildWatcher(string world,string dungeon,
+        Func<uint,string> readMap,Func<uint,bool> knownMonster,string equipmentHash,string freePasses,string detectionStones)
+    {
+        var selector=ParseSkySelector(world).Where(row=>row.Dungeon==LocalWisdomRules.Watcher).ToArray();
+        long[] cost=Numbers(Section(dungeon,"hell party required item count add"));
+        if(selector.Length!=1||selector[0].InProgress||selector[0].Quest!=WatcherQuest||cost is not [-2,>0]
+            ||!Numbers(Section(dungeon,"difficulty level")).SequenceEqual(new long[]{1,0,0,0,0})
+            ||Scalar(dungeon,"minimum required level",0)!=100||!Match(dungeon,@"^\[disable clear reward\]").Success)
+            throw new InvalidDataException("Watcher qualification, entry cost or result policy differs from its PVF source");
+        // 每行为 副本、通行证、是否进图不消失；无限通行证排在前面，先用它。
+        var passes=Numbers(Section(freePasses,"watcher of crack freepass item")).Chunk(3).Where(row=>row[0]==LocalWisdomRules.Watcher)
+            .OrderByDescending(row=>row[2]).Select(row=>new LocalWisdomPass(checked((uint)row[1]),row[2]==1?0U:1U)).ToImmutableArray();
+        var stones=GuidanceStones(detectionStones,passes);
+        var mazes=Regex.Split(dungeon,@"(?im)^\[maze info\]\s*$").Skip(1).ToArray();
+        var result=ImmutableArray.CreateBuilder<(uint,LocalDungeonDefinition)>();
+        for(int maze=0;maze<mazes.Length;maze++)
+        {
+            var definition=ParseDefinition(LocalWisdomRules.Watcher,dungeon,readMap,knownMonster,maze,mainline:true)
+                ??throw new InvalidDataException("Watcher maze is absent");
+            // 保留原始下标：后续波次由客户端按 [monster create trigger] 的行号放出来。
+            var rooms=definition.Rooms.Select(room=>room with {Monsters=room.Monsters.Select(monster=>
+                monster.Code==LocalWisdomRules.WatcherMarker?monster with {Dummy=true,BlocksRoom=false}:monster).ToImmutableArray()}).ToImmutableArray();
+            var boss=rooms.Single(room=>room.X==definition.BossX&&room.Y==definition.BossY);
+            if(boss.Monsters.Count(monster=>LocalWisdomRules.IsWatcherBoss(definition,monster))!=1)
+                throw new InvalidDataException("Watcher maze lacks its single boss");
+            string source=definition.ResourceHash+"\n"+equipmentHash+"\n"+freePasses+"\n"+detectionStones;
+            result.Add((checked((uint)Scalar(mazes[maze],"maze chance rate",0)),definition with {Rooms=rooms,
+                Start=rooms.Single(room=>room.X==definition.Start.X&&room.Y==definition.Start.Y),
+                EntryTicketCount=checked((uint)cost[1]),WisdomPasses=passes,WisdomStones=stones,
+                ResourceHash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source)))}));
+        }
+        return result.ToImmutable();
+    }
+}

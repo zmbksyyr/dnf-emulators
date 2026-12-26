@@ -50,6 +50,7 @@ public sealed class TcpServer : IAsyncDisposable
     public bool NativePartyNotices { get; }
     public bool NativeChannelInformation { get; }
     public bool NativeTownProfile140 {get;}
+    internal LocalGuildService? Guilds {get;init;}
     public ILocalPetNameCatalog? PetNames { get; }
     private ILocalProficiencyCatalog? Proficiency { get; }
     public TcpServer(ServerOptions options, RouteRegistry routes, IDiagnosticSink diagnostics, ILogger log,
@@ -551,7 +552,7 @@ public sealed class TcpServer : IAsyncDisposable
         {
             ChannelId=_channelId,RemoteEndPoint=_remoteEndPoint,NativePartyNotices=_server.NativePartyNotices,
             NativeChannelInformation=_server.NativeChannelInformation,PetNames=_server.PetNames,NativeTownProfile140=_server.NativeTownProfile140,
-            Proficiency=_server.Proficiency
+            Proficiency=_server.Proficiency,Guilds=_server.Guilds
         };
         private async Task OpenAndDispatchAsync()
         {

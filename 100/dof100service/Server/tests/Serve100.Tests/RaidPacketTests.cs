@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Collections.Immutable;
 using Serve100.Game;
 using Serve100.Host;
+using Serve100.Infrastructure.Resources;
 using Serve100.Protocol;
 using Serve100.Protocol.Native;
 
@@ -20,7 +21,10 @@ internal static class RaidPacketTests
         yield return("Ozma guide notices track stage time, board, entry and sanity",Ozma);
         foreach(var item in RaidProgressPacketTests.Cases())yield return item;
         yield return("Native raid entrance flags respect level and active quests without changing completion records",EntranceFlags);
+        if(File.Exists(Path.Combine(Program.Root,"Data/Pvf/Script.pvf")))
+            yield return("Siroco 12312 quest book and acceptance preserve both real story branches without changing raid eligibility",SirocoStory);
         yield return("Native character list keeps raid flags per row before selection and after reconnect",RaidReselection);
+        yield return("Fiendwar and Prey camps require separate quest clears, bound movement and restore ordinary town",RaidCampTests.EnterAndReturn);
     }
 
     private static Task GuideCreation()
@@ -114,10 +118,23 @@ internal static class RaidPacketTests
         BinaryPrimitives.WriteUInt32LittleEndian(expected,12423);
         expected[5]=7;expected[4+12312]=1;expected[4+12422]=1;
         Check.Bytes(expected,LocalQuestsModule.NativeCleared(actor));
+        var ranked=new LocalChannelState(LocalChannelKind.RankedDuel);
+        var arcade=LocalQuestsModule.NativeCleared(actor,ranked);
+        for(int id=2669;id<=2679;id++)Check.Equal((byte)(id is >=2670 and <=2678?1:0),arcade[4+id]);
+        Check.Bytes(expected,LocalQuestsModule.NativeCleared(actor,new(LocalChannelKind.FreeDuel)));
+        Check.Bytes(expected,LocalQuestsModule.NativeCleared(With(quests with
+            {Active=quests.Active.Add(2672,new("training",[],ImmutableHashSet<string>.Empty))}),ranked));
         Check.Equal(1,actor.Gameplay.Quests.Cleared.Count);
         Check.True(actor.Gameplay.Quests.Active.IsEmpty);
         var active=new LocalActiveQuest("active",[],ImmutableHashSet<string>.Empty);
         expected[4+12312]=0;
+        foreach(var state in new[]{quests with {Cleared=quests.Cleared.Add(12167,1)},
+            quests with {Active=quests.Active.Add(12301,active)},quests with {Cleared=quests.Cleared.Add(12301,1).Add(12308,1)}})
+        {
+            var inStory=With(state);
+            Check.Equal((byte)0,LocalQuestsModule.NativeCleared(inStory)[4+12312]);
+            Check.Equal((byte)1,LocalRaid.EntryFlags(inStory)[12312]);
+        }
         Check.Bytes(expected,LocalQuestsModule.NativeCleared(With(quests with {Active=quests.Active.Add(12312,active)})));
         var pending=quests with {Active=quests.Active.Add(12422,active),Cleared=quests.Cleared.Add(12312,3)};
         var shortList=expected[..(4+12313)];
@@ -126,6 +143,57 @@ internal static class RaidPacketTests
         expected[4+12312]=3;expected[4+12422]=2;
         Check.Bytes(expected,LocalQuestsModule.NativeCleared(With(quests with {Cleared=pending.Cleared.Add(12422,2)})));
         return Task.CompletedTask;
+    }
+
+    private static async Task SirocoStory()
+    {
+        using var effective=EffectiveConfiguration.Load(Program.Root);
+        using var resources=new PvfResourceProvider(effective.PvfPath,effective.ClientProfilePath);
+        bool native=NativeGameCodec.Enabled,strict=ResourcePins.Strict;
+        try
+        {
+            NativeGameCodec.Enabled=true;
+            ResourcePins.Strict=!string.Equals(effective.Settings["Resources:StrictContentPins"],"false",StringComparison.OrdinalIgnoreCase);
+            var catalog=new LocalQuestCatalog(resources);
+            catalog.Prepare([12311,12312,12323]);
+            var story=catalog.Get(12312)!;
+            Check.True(story is {Grade:"epic",Kind:LocalQuestKind.ReachRange,UnsupportedReason:null,
+                NpcRangeTarget:{NpcId:100000374,Town:40,Area:3,X:515,Y:102}},story.UnsupportedReason??"Missing Grandis story target");
+            Check.True(story.Required is [[12311],[12323]]);
+            var towns=new LocalTownRoutes(resources);towns.Prepare();
+            foreach(ushort prior in new ushort[]{12311,12323})
+            {
+                var f=await QuestCinematicTests.Fixture.Create("siroco-story-"+prior,catalog:catalog);
+                var actor=f.Account.Selected!;
+                var cleared=actor.Gameplay.Quests.Cleared.Add(3159,1).Add(12151,1).Add(12166,1).Add(12301,1)
+                    .Add(prior==12311?(ushort)12303:(ushort)12315,1);
+                await f.Save(actor with {Level=100,Gameplay=actor.Gameplay with {Quests=actor.Gameplay.Quests with {Cleared=cleared}}});
+                await f.Position(76,0,474,234);
+                await f.Reject(new LocalQuestAcceptCommand(12312));
+                actor=f.Account.Selected!;
+                await f.Save(actor with {Gameplay=actor.Gameplay with {Quests=actor.Gameplay.Quests with {Cleared=cleared.Add(prior,1)}}});
+                actor=f.Account.Selected!;
+                var rows=LocalQuestsModule.ProjectionPackets(actor,f.Assets,catalog);
+                Check.Bytes(LocalQuestsPackets.Available(100,[12312]),rows.Single(p=>p.Opcode==21).Body);
+                var flags=rows.Single(p=>p.Opcode==342).Body;
+                Check.Equal((byte)1,flags[4+prior]);
+                Check.Equal((byte)0,flags[4+12312]);
+                Check.Equal((byte)1,flags[4+12422]);
+                Check.Equal((byte)1,LocalRaid.EntryFlags(actor)[12312]);
+                Check.True(!actor.Gameplay.Quests.Cleared.ContainsKey(12312));
+                var accepted=await f.Apply(new LocalQuestAcceptCommand(12312),LocalGameplayStatus.Accepted);
+                Check.Equal(1u,accepted.Remaining);
+                await f.Reconnect(Guid.NewGuid());
+                actor=f.Account.Selected!;
+                Check.True(actor.Gameplay.Quests.Active.ContainsKey(12312));
+                Check.Equal((byte)0,LocalQuestsModule.NativeCleared(actor)[4+12312]);
+                var arrived=LocalQuestTownRange.Advance(actor,actor with {Town=40,Area=3,X=515,Y=102},[story],towns);
+                Check.True(LocalQuestTownRange.HasArrival(arrived.Gameplay.Quests.Active[12312],story));
+                var completed=LocalQuestsRules.MarkCompleted(arrived,story);
+                Check.Equal((byte)1,LocalQuestsModule.NativeCleared(completed)[4+12312]);
+            }
+        }
+        finally{NativeGameCodec.Enabled=native;ResourcePins.Strict=strict;}
     }
 
     private static async Task RaidReselection()

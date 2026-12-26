@@ -42,14 +42,31 @@ internal sealed class Client100Envelope
             throw new InvalidDataException("sk.dat 中的资源密钥表无效。");
     }
 
-    internal void Decode(byte[] data)
+    // Only the region prefixes are encrypted. Keeping just those decoded prefixes
+    // lets the archive read everything else from the file instead of holding it all.
+    internal byte[][] DecodePrefixes(long length, Action<long, byte[]> read)
     {
-        CheckLength(data.Length);
-        for (int i = 0; i < _keys.Length / 32; i++)
+        CheckLength(length);
+        var prefixes = new byte[_keys.Length / 32][];
+        byte[] encrypted = new byte[PrefixSize];
+        for (int i = 0; i < prefixes.Length; i++)
         {
-            int offset = checked(i * RegionSize);
+            read((long)i * RegionSize, encrypted);
             using var aes = CreateAes(i);
-            aes.DecryptCbc(data.AsSpan(offset, PrefixSize), new byte[16], PaddingMode.None).CopyTo(data, offset);
+            prefixes[i] = aes.DecryptCbc(encrypted, new byte[16], PaddingMode.None);
+        }
+        return prefixes;
+    }
+
+    internal static void Overlay(byte[][] prefixes, long offset, Span<byte> data)
+    {
+        long end = offset + data.Length;
+        for (long region = offset / RegionSize; region < prefixes.Length && region * RegionSize < end; region++)
+        {
+            long start = region * RegionSize;
+            long from = Math.Max(offset, start), to = Math.Min(end, start + PrefixSize);
+            if (from < to)
+                prefixes[region].AsSpan((int)(from - start), (int)(to - from)).CopyTo(data[(int)(from - offset)..]);
         }
     }
 

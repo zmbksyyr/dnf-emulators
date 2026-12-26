@@ -10,6 +10,7 @@ internal static class PvfTextDiskCacheTests
     {
         yield return ("PVF text disk cache persists UTF-8 and warms without decoding unread records", Roundtrip);
         yield return ("PVF text disk cache reads only complete records from a truncated file", Truncated);
+        yield return ("PVF envelope overlay matches a fully decoded image across every region boundary", EnvelopeOverlay);
     }
 
     private static Task Roundtrip()
@@ -50,6 +51,29 @@ internal static class PvfTextDiskCacheTests
         Check.True(!reopened.TryRead(1, text.Length, out _));
         using var reopenedAgain = new PvfTextDiskCache(root, "identity");
         Check.True(!reopenedAgain.TryRead(4, 6, out _));
+        return Task.CompletedTask;
+    }
+
+    private static Task EnvelopeOverlay()
+    {
+        const int region = 0xA00000, prefix = 0x2800;
+        byte[] raw = new byte[region * 2 + prefix + 77];
+        new Random(7).NextBytes(raw);
+        byte[] decoded = (byte[])raw.Clone();
+        var prefixes = new byte[3][];
+        for (int i = 0; i < 3; i++)
+        {
+            prefixes[i] = new byte[prefix];
+            Array.Fill(prefixes[i], (byte)(i + 1));
+            prefixes[i].CopyTo(decoded, i * region);
+        }
+        foreach (var (offset, length) in new[] { (0, 48), (0, raw.Length), (prefix - 1, 2), (prefix, 100), (region - 1, 1),
+            (region - 5, 10), (region + 3, prefix), (region - 9, region + 20), (raw.Length - 78, 78), (raw.Length, 0) })
+        {
+            byte[] actual = raw.AsSpan(offset, length).ToArray();
+            Serve100.Infrastructure.Resources.NativePvf100.NativePvf100.Client100Envelope.Overlay(prefixes, offset, actual);
+            Check.True(actual.AsSpan().SequenceEqual(decoded.AsSpan(offset, length)));
+        }
         return Task.CompletedTask;
     }
 

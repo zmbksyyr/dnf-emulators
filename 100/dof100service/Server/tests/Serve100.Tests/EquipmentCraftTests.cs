@@ -441,12 +441,21 @@ internal static partial class EquipmentCraftTests
         await Check.ThrowsAsync<LocalEntryLeaseException>(async()=>{using var write=await f.Store.PrepareEquipmentCraftAsync(f.Account,before,plan,catalog,templates,default);});
         var forge=LocalEquipmentCraftRules.Plan(f.Account,f.Assets,Command(f.Assets,LocalEquipmentCraftMethod.Forge),catalog,templates,99999);
         await Commit(forge.Assets);
+        // 旧档的原生附魔仅在属性中，核心 14..18 为零。重附魔应写回新卡和升级数。
+        f.Sql("UPDATE local_weapon_assets SET attributes_json=json_set(attributes_json,'$.Enchantment',930003,'$.EnchantUpgradeCount',2)");
+        await f.Reconnect(Guid.NewGuid());
+        var legacy=Item(f.Assets,Weapon);
+        Check.True(legacy.Attributes is {Enchantment:930003,EnchantUpgradeCount:2}&&legacy.Raw119.AsSpan(14,5).IndexOfAnyExcept((byte)0)<0);
+        var conflict=Replace(f.Assets,Weapon,row=>row with {Raw119=row.Raw119.SetItem(14,1)});
+        Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftRules.Plan(f.Account,conflict,Command(conflict,LocalEquipmentCraftMethod.Enchant),catalog,templates,0));
         var enchant=LocalEquipmentCraftRules.Plan(f.Account,f.Assets,Command(f.Assets,LocalEquipmentCraftMethod.Enchant),catalog,templates,0);
         await Commit(enchant.Assets);
         var retired=f.Account;var saved=f.Assets;await f.Reconnect(Guid.NewGuid());
         Check.Equal(9800L,f.Assets.Gold);Check.Equal(16U,Item(f.Assets,Material).Count);Check.Equal(2U,Item(f.Assets,Bead).Count);
         var target=Item(f.Assets,Weapon);Check.Equal((byte)1,target.Attributes.Reinforcement);Check.Equal((byte)1,target.Attributes.Forge);
         Check.Equal(Card,target.Attributes.Enchantment);Check.Equal((byte)0,target.Attributes.EnchantUpgradeCount);
+        Check.Equal(Card,System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(target.Raw119.AsSpan(14,4)));
+        Check.Equal((byte)0,target.Raw119[18]);
         Check.True(LocalItemRules.All(saved).All(old=>LocalItemRules.All(f.Assets).Any(row=>LocalItemRules.Same(old,row))));
         Check.Equal(3,f.Assets.Receipts.Count(x=>x.Key.StartsWith("equipment-craft:",StringComparison.Ordinal)));
         await Check.ThrowsAsync<LocalEntryLeaseException>(async()=>{using var write=await f.Store.PrepareEquipmentCraftAsync(retired,saved,saved,catalog,templates,default);});

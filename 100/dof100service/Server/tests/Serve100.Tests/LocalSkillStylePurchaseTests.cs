@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using Serve100.Game;
 using Serve100.Host;
 using Serve100.Infrastructure.Resources;
+using Serve100.Infrastructure.Storage;
 using Serve100.Protocol;
 
 namespace Serve100.Tests;
@@ -19,7 +20,10 @@ internal static class LocalSkillStylePurchaseTests
         yield return("SkillStyle821 Host purchase unlock Mode0 and N19 then duplicate C64 error20 retains live switching",HostPurchase);
     }
     internal static IEnumerable<(string,Func<Task>)> FullCases()
-    {yield return("Actual100 skill style100494 service and all job advancement free baselines preserve equal budgets",Actual);}
+    {
+        yield return("Actual100 skill style100494 service and all job advancement free baselines preserve equal budgets",Actual);
+        yield return("Actual100 skill style100494 native players purchase charges 5800 persists switch and rejects duplicate",NativePurchase);
+    }
     private sealed class Skills:ILocalSkillCatalog
     {
         public LocalSkillDefinition? Get(byte job,ushort id)=>job==0&&id is 10 or 20 or 30 or 40
@@ -187,14 +191,84 @@ internal static class LocalSkillStylePurchaseTests
         Check.True(owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.SkillStyles is not null);
         string purchased=f.Facts();long revision=owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Revision;
         await Call(64,51,CommerceTests.CashCartBody(100494));
-        var rejected=frames.Single();Check.Equal((ushort)64,rejected.Opcode);
+        Check.Equal(2,frames.Count);
+        var rejected=frames[0];Check.Equal((ushort)64,rejected.Opcode);
         Check.Bytes(Convert.FromHexString("00140000FFFFFFFF8E880100000000000000000000000000"),rejected.Body);
+        Check.Equal(LocalServerNoticePackets.Opcode,frames[1].Opcode);
+        Check.Bytes(LocalServerNoticePackets.Announcement("当前角色已开通技能类型2，请在技能窗口切换，无需重复购买。"),frames[1].Body);
+        // 同样的错误 20 若来自其他商品，不能误称技能类型已开通。
+        await Call(64,52,CommerceTests.CashCartBody(100495));
+        Check.Equal((ushort)64,frames.Single().Opcode);
         Check.Equal(purchased,f.Facts());Check.Equal(revision,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Revision);
         Check.Equal(4200L,owner.Snapshot.Get<LocalAssetsSnapshot>()!.Cera);Check.True(owner.Snapshot.Active);
-        await Call(260,52,[0,0,0,0,0]);
+        await Call(260,53,[0,0,0,0,0]);
         Check.Equal((ushort)19,frames[0].Opcode);Check.Equal((ushort)260,frames[1].Opcode);Check.Bytes([1,1],frames[1].Body);
         Check.Equal((byte)1,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.SkillStyles!.Active);
         Check.Equal(4200L,owner.Snapshot.Get<LocalAssetsSnapshot>()!.Cera);Check.True(owner.Snapshot.Active);
+    }
+    private static async Task NativePurchase()
+    {
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        using var resources=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        var catalog=new LocalCommerceCatalog(resources);bool previous=ResourcePins.Strict;
+        try
+        {
+            ResourcePins.Strict=!string.Equals(config.Settings["Resources:StrictContentPins"],"false",StringComparison.OrdinalIgnoreCase);
+            catalog.Prepare();
+        }
+        finally{ResourcePins.Strict=previous;}
+        var items=new LocalPvfItemTemplates(resources);var skills=new LocalSkillCatalog(resources);skills.Prepare([0]);
+        var f=await LocalGmGameTests.New("native-style");var initial=f.Account.Selected!;
+        var baseline=skills.Initial(initial.Job);
+        // Leave enough to buy twice: a funds failure must not mask a missing duplicate check.
+        await f.Save(initial with {Gameplay=initial.Gameplay with {Skills=baseline}},
+            LocalAssetMutations.PlanChange(f.Account,f.Assets,[],[],new(Cera:20000-f.Assets.Cera)));
+        await f.Store.ReleaseOwnerAsync(f.Account.OwnerGuid,default);
+        string path=Path.Combine(Program.Work,"style-"+Guid.NewGuid().ToString("N"),"players.sqlite3");
+        await SqliteStateStore.CreatePlayersAsync(path,f.Path,null,default);
+        async Task Login()
+        {
+            f.Store=SqliteStateStore.OpenPlayers(path,Path.GetDirectoryName(path)!);
+            await f.Store.InitializeLocalEntryAsync(default);
+            using(var login=await f.Store.PrepareLoginAsync(Guid.NewGuid(),default))
+            {login.Commit();f.Account=login.Proposed;}
+            using(var select=await f.Store.PrepareSaveAsync(f.Account,f.Account with
+                {Phase=LocalEntryPhase.TownReady,Selected=f.Account.Characters.Single()},false,default))
+            {select.Commit();f.Account=select.Proposed;}
+            f.Assets=await f.Store.ReadAssetsAsync(f.Account,default);
+        }
+        void Wallet(long expected)
+        {
+            Check.Equal(expected,f.Assets.Cera);
+            using var db=new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
+                {DataSource=path,Mode=Microsoft.Data.Sqlite.SqliteOpenMode.ReadOnly,Pooling=false}.ToString());
+            db.Open();using var query=db.CreateCommand();query.CommandText="SELECT cash FROM native_cash_wallet";
+            Check.Equal(expected,(long)query.ExecuteScalar()!);
+        }
+        async Task<LocalCommerceOutcome> Buy(ushort seq)
+        {
+            var executor=new LocalCommerceExecutor(f.Store,catalog,items,new FoundationExecutor(),skills:skills);
+            var command=new LocalCashBuyCommand(seq,[100494]){Selections=[new(100494,0,255,255)]};
+            return (LocalCommerceOutcome)f.Apply(await executor.ExecuteAsync(command,f.Context,default)).Outcome!;
+        }
+        await Login();Wallet(20000);Check.True(f.Account.Selected!.Gameplay.SkillStyles is null);
+        LocalSkillStyles.RequireOffer(catalog.ResolveCash(f.Account.Selected!,100494));
+        var purchase=await Buy(1);Check.True(purchase.Result==LocalCommerceStatus.CashBought&&purchase.RefreshSkillStyles,purchase.Reason??purchase.Status);
+        Wallet(14200);Check.True(f.Assets.Items.All(row=>row.Template.TemplateId!=821));
+        await f.Store.ReleaseOwnerAsync(f.Account.OwnerGuid,default);
+        await Login();Wallet(14200);
+        Check.Equal((byte)0,f.Account.Selected!.Gameplay.SkillStyles!.Active);
+        Check.True(f.Account.Selected.Gameplay.Skills.SequenceEqual(baseline));
+        var switching=new LocalSkillsExecutor(f.Store,skills,new LocalGameplayRulesTests.ProgressionCatalog(),new FoundationExecutor());
+        var switched=(LocalGameplayOutcome)f.Apply(await switching.ExecuteAsync(new LocalSkillStyleSwitchCommand(0),f.Context,default)).Outcome!;
+        Check.Equal(LocalGameplayStatus.SkillStyleSwitched,switched.Result);
+        Check.Equal((byte)1,f.Account.Selected!.Gameplay.SkillStyles!.Active);
+        var duplicate=await Buy(2);
+        Check.Equal(LocalCommerceStatus.Rejected,duplicate.Result);Check.Equal((ushort)20,duplicate.Error);
+        Check.Equal(LocalSkillStyles.AlreadyPurchasedReason,duplicate.Reason);Wallet(14200);
+        await f.Store.ReleaseOwnerAsync(f.Account.OwnerGuid,default);
+        await Login();Wallet(14200);Check.Equal((byte)1,f.Account.Selected!.Gameplay.SkillStyles!.Active);
+        await f.Store.ReleaseOwnerAsync(f.Account.OwnerGuid,default);
     }
     private static Task Actual()
     {

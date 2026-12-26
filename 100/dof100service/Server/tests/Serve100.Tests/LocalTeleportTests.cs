@@ -28,7 +28,32 @@ internal static class LocalTeleportTests
     {
         yield return("Teleport catalog recognizes resource type attributes and alternate IDs without authorizing unrelated items",Resources);
         yield return("Teleport potion transaction failure tamper cooldown ownership and reload preserve item and position",Transactions);
+        yield return("Teleport from the guild window spends five guild coins and is refused without them",Guild);
         yield return("Teleport personal aura native point qualification cooldown and cold inventory",Personal);
+    }
+    private static async Task Guild()
+    {
+        // 格子、道具、背包均为 0，末字节 3。
+        byte[] wire=Convert.FromHexString("0000000000000027000000004602B10003");
+        var request=LocalTeleportPackets.Read(wire);
+        Check.Equal(new LocalTeleportRequest(0,0,0,39,0,582,177,3),request);
+        wire[^1]=2;Check.Throws<ProtocolException>(()=>LocalTeleportPackets.Read(wire));
+        var f=await LocalGmGameTests.New("guild-warp");
+        var executor=new LocalTeleportExecutor(f.Store,new Catalog(),new Towns(),new FoundationExecutor(),()=>2000000000000);
+        var use=new LocalTeleportCommand(7,0,0,LocalGuildTeleportDefinition.List,39,0,582,177,3);
+        async Task<LocalTeleportStatus> Move(LocalTeleportCommand command)
+        {
+            var context=new CommandContext(f.Account.OwnerGuid,new(true,0,null,ImmutableDictionary<Type,IModuleState>.Empty
+                .Add(typeof(LocalAccountSnapshot),f.Account).Add(typeof(LocalAssetsSnapshot),f.Assets)
+                .Add(typeof(LocalChannelState),new LocalChannelState(LocalChannelKind.Town))));
+            return ((LocalTeleportOutcome)f.Apply(await executor.ExecuteAsync(command,context,default)).Outcome!).Result;
+        }
+        Check.Equal(LocalTeleportStatus.Rejected,await Move(use));
+        await f.Save(f.Account.Selected!,LocalAssetMutations.PlanGrant(f.Account,f.Assets,
+            new LocalAssetGrant(Item with {TemplateId=LocalGuildFeeCommand.CoinItem},7,new(0,0))));
+        Check.Equal(LocalTeleportStatus.Used,await Move(use));
+        Check.Equal(2u,f.Assets.Items.Single().Count);Check.Equal(Arrival,LocalTownRules.Point(f.Account.Selected!));
+        Check.Equal(LocalTeleportStatus.Rejected,await Move(use with {Sequence=8}));
     }
     private static async Task Personal()
     {

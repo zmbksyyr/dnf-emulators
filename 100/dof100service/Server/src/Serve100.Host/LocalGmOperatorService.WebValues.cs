@@ -9,7 +9,6 @@ public sealed partial class LocalGmOperatorService
 
     internal string? WebItemIssue(string account,ushort character,bool active)
     {
-        if(!LocalGmEnabled)return "本机账号未获 GM 权限。";
         if(!active)return null;
         foreach(var session in _sessions.Values)
         {
@@ -69,8 +68,6 @@ public sealed partial class LocalGmOperatorService
     {
         static LocalGmOutcome Failure(LocalGmStatus status,string reason)
             =>new(status,LocalAccountSnapshot.Empty(Guid.Empty),null,Reason:reason);
-        if(!policy.CanUse(intent is LocalGmItemCommand or LocalGmMainQuestCommand?LocalAccountSnapshot.LocalAccount:account))
-            return (Failure(LocalGmStatus.Forbidden,"本地账号未获 GM 权限。"),null);
 
         GameSession? owner=null;
         bool selected=false;
@@ -94,7 +91,7 @@ public sealed partial class LocalGmOperatorService
         SessionCommand command=selected?intent:new LocalGmWebValueCommand(intent);
         async Task<LocalGmOutcome> Submit()
         {
-            var outcome=(await target.SubmitAsync(command,token)).Outcome;
+            var outcome=(await SubmitWebAsync(target,command,token)).Outcome;
             return outcome switch
             {
                 LocalGmOutcome online when selected=>online,

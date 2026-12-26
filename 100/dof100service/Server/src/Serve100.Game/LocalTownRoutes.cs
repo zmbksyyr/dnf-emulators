@@ -64,6 +64,10 @@ public static class LocalTownRules
         && command.PreviousTown <= byte.MaxValue && command.X <= short.MaxValue && command.Y <= short.MaxValue
         && command.Direction <= 7 && command.TransitionKind is 0 or 5 or 6
         && (command.TargetNpcId==0 && !command.NativeNpc || command.TransitionKind==0);
+    // 公会窗口的“返回公会大厅”固定请求 8/0 (2110,270)，该坐标在 GuildAgit_Inside.map 之外，落到大门内侧的可走区。
+    public static readonly LocalTownPoint GuildHall = new(8, 0, 646, 380, 5);
+    public static bool GuildHallEntry(LocalTownChangeCommand change) =>
+        change is { Town: 8, Area: 0, TransitionKind: 0, TargetNpcId: 0, NativeNpc: false } && change.PreviousTown != 8;
     public static bool SameArea(LocalTownPoint left, LocalTownPoint right) => left.Town == right.Town && left.Area == right.Area;
     public static bool Replay(LocalAccountSnapshot state, LocalTownPoint destination, LocalTownPoint origin, bool roomReturn,
         byte transitionKind=0,uint targetNpcId=0,bool nativeNpc=false)

@@ -1,0 +1,55 @@
+/* 左边常驻名单，检索和批量编辑不占用彼此的空间。 */
+.gm-targets-on .tool-header .arad-character-open { display:none; }
+.arad-app .arad-main .tool-header h1 { font-size:17px; }
+.arad-app .arad-main .tool-header .header-actions button { padding-inline:8px; }
+.arad-app .arad-main #gm-work-tabs { flex-basis:32px; }
+#content #stack-search { gap:8px; align-items:center; margin-bottom:10px; }
+#content #stack-query { min-width:145px; flex:1 1 230px; padding-left:12px; background:var(--canvas); }
+#content #stack-search #send-filter::after { content:"⌄"; margin-left:7px; }
+#content #stack-search #send-filter[aria-expanded=true]::after { content:"⌃"; }
+#content #stack-search #send-filter.has-filter { color:var(--accent); border-color:var(--accent-border); }
+#content #stack-search #send-filters {
+    flex:1 0 100%; padding:7px 12px; border:1px solid var(--border);
+    border-radius:6px; background:var(--surface); color:var(--text);
+}
+#content #stack-search .send-filter-line:not([hidden]) { display:flex; flex-wrap:wrap; align-items:center; gap:6px 14px; min-height:34px; }
+#content #stack-search .send-filter-line label { display:inline-flex; align-items:center; gap:6px; font-size:14px; margin:0; }
+#content #stack-search .send-filter-line input[type=checkbox] { appearance:auto; width:16px; height:16px; min-height:0; padding:0; margin:0; accent-color:var(--accent); }
+#content #stack-search .send-filter-line :is(button,select,input[type=number]) { min-height:29px; height:29px; width:auto; font-size:13px; }
+#content #stack-search .send-filter-line :is(#send-min,#send-max) { max-width:72px; }
+#content #stack-search .send-filter-line select { max-width:100%; }
+#content #stack-search .send-filter-line select, #content #stack-search .send-filter-line input[type=number] { background-color:var(--canvas); }
+#content #stack-search .send-filter-line label:has(input:checked) { color:var(--accent); font-weight:600; }
+#content #stack-reset { margin-left:auto; }
+#content #send-warning { flex:1 0 100%; font-size:13px; color:var(--accent); overflow-wrap:anywhere; }
+#content #stack-results[aria-busy=true] { opacity:.58; pointer-events:none; }
+#content #stack-results .gm-inventory-item { gap:9px; }
+#content #stack-results .gm-item-star { color:var(--text-faint); font:19px/1 "Segoe UI Symbol",sans-serif; border:0; min-width:23px; width:23px; padding:0; background:none; }
+#content #stack-results .gm-item-star[aria-pressed=true], #content #stack-results .gm-item-star:hover { color:var(--accent); }
+#content #stack-results .write, #content #stack-results .mini:not(.set-row-action) { background:var(--surface-selected); color:var(--accent); border-color:var(--accent-border); }
+#content #stack-results .gm-add-item { font-size:16px; line-height:1; }
+#content #stack-results .stack-quantity { background:var(--canvas); font-variant-numeric:tabular-nums; }
+#content #stack-results td:nth-child(3) { font:13px Consolas,monospace; color:var(--text-muted); }
+#content #stack-results td:nth-child(2) { font-size:13px; color:var(--text-muted); }
+#content #stack-results .send-empty { padding:20px; text-align:center; white-space:normal; }
+#content #stack-results .send-empty button { margin-left:12px; }
+#content .gm-stack-table th:nth-child(2) { width:21%; }
+#content .gm-stack-table th:nth-child(5) { width:172px; }
+#content .gm-stack-table { --gm-catalog-row-height:42px; }
+#content #stack-results .gm-item-icon { flex:none; }
+#content #stack-results tr[data-kind=equipment] .item-card-name { color:var(--text); }
+@container gm-catalog (min-width:730px) {
+    #content .gm-stack-table :is(th,td):nth-child(2):not([colspan]) { display:table-cell; }
+}
+@container gm-catalog (max-width:729px) {
+    #content .gm-stack-table :is(th,td):nth-child(2):not([colspan]) { display:none; }
+    #content #stack-results .gm-inventory-item { gap:4px; }
+    #content #stack-search { gap:5px; }
+}
+@container gm-catalog (max-width:540px) {
+    #content .gm-stack-table th:nth-child(5) { width:137px; }
+    #content .gm-stack-table th:nth-child(4) { width:64px; }
+    #content #stack-search #stack-query { flex-basis:65%; }
+    #content #stack-search button { font-size:13px; padding-inline:7px; }
+    #content #stack-results .item-card-name { font-size:13px; }
+}

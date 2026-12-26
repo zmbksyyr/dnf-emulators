@@ -7,6 +7,69 @@ namespace Serve100.Infrastructure.Storage;
 
 internal static partial class SqliteSchemaMigrations
 {
+    // The old GM template is frozen as a consumable. Only the exact 52 resource
+    // IDs and their old storage shape qualify, not every number in the range.
+    private const string GemTemplateSql="""
+        COALESCE(json_extract(template_json,'$.Kind'),-1)=2
+        AND COALESCE(json_extract(template_json,'$.TemplateId'),0) BETWEEN 90000 AND 90123
+        AND json_extract(template_json,'$.TemplateId')%10 BETWEEN 0 AND 3
+        AND (COALESCE(json_extract(template_json,'$.FirstBagSlot'),0)=56 AND COALESCE(json_extract(template_json,'$.LastBagSlot'),0)=111
+             OR COALESCE(json_extract(template_json,'$.FirstBagSlot'),0)=65 AND COALESCE(json_extract(template_json,'$.LastBagSlot'),0)=120
+                AND COALESCE(json_extract(template_json,'$.PvfGiftItem'),0)=1 AND COALESCE(json_extract(template_json,'$.StackLimit'),0)=1000)
+        """;
+
+    private static async Task UpgradeFlagGemInventoryAsync(SqliteConnection db,SqliteTransaction tx,CancellationToken token)
+    {
+        await WidenGemPartitionAsync(db,tx,"local_item_assets",token);
+        MoveLegacyGems(db,tx,token);
+    }
+
+    // Only the CHECK changes. As in the multi-account upgrade, preserve the original
+    // table, rowids, foreign keys, triggers and indexes, including the players sidecar.
+    internal static async Task WidenGemPartitionAsync(SqliteConnection db,SqliteTransaction tx,string table,CancellationToken token)
+    {
+        string ddl=TableSql(db,tx,table);
+        string next=ReplaceQuickSlotConstraint(ddl,"location<>38 OR",
+            $"location<>38 OR (slot BETWEEN 56 AND 111 AND count<=COALESCE(json_extract(template_json,'$.StackLimit'),0) AND {GemTemplateSql}) OR");
+        long version=Scalar(db,tx,"PRAGMA schema_version");
+        await ExecuteAsync(db,tx,"PRAGMA writable_schema=ON",token);
+        try
+        {
+            using var update=db.CreateCommand();update.Transaction=tx;
+            update.CommandText="UPDATE sqlite_schema SET sql=$next WHERE type='table' AND name=$table AND sql=$old";
+            update.Parameters.AddWithValue("$next",next);update.Parameters.AddWithValue("$table",table);update.Parameters.AddWithValue("$old",ddl);
+            if(await update.ExecuteNonQueryAsync(token)!=1)throw Invalid("medal inventory definition changed during upgrade");
+            await ExecuteAsync(db,tx,$"PRAGMA schema_version={checked(version+1)}",token);
+        }
+        finally{await ExecuteAsync(db,tx,"PRAGMA writable_schema=RESET",CancellationToken.None);}
+    }
+
+    internal static void MoveLegacyGems(SqliteConnection db,SqliteTransaction tx,CancellationToken token)
+    {
+        var sql=new NativeSaveExport.Database(db,tx,local:db is NativeStorageSql.PlayersConnection);
+        var gems=sql.Read($"""
+            SELECT character_id,instance_id,slot FROM local_item_assets
+            WHERE location=0 AND (slot BETWEEN 3 AND 8 OR slot BETWEEN 65 AND 120) AND {GemTemplateSql}
+            ORDER BY character_id,slot
+            """,r=>(Character:r.GetInt64(0),Id:r.GetString(1),Slot:r.GetInt32(2)));
+        foreach(var group in gems.GroupBy(g=>g.Character))
+        {
+            token.ThrowIfCancellationRequested();
+            var occupied=sql.Read("SELECT slot FROM local_item_assets WHERE character_id=@p0 AND location=38",r=>r.GetInt32(0),group.Key).ToHashSet();
+            var free=Enumerable.Range(LocalMedalInventory.FirstGemSlot,56).Where(slot=>!occupied.Contains(slot));
+            // As in the reference service, leave overflow intact rather than deleting or merging UIDs.
+            foreach(var (row,slot) in group.Zip(free))
+            {
+                sql.Execute("""
+                    UPDATE local_item_assets SET location=38,slot=@p0,
+                        template_json=json_set(template_json,'$.FirstBagSlot',56,'$.LastBagSlot',111)
+                    WHERE instance_id=@p1 AND character_id=@p2 AND location=0 AND slot=@p3
+                    """,slot,row.Id,row.Character,row.Slot);
+                if(sql.Value("SELECT changes()") is not 1L)throw Invalid("gem migration lost its source instance");
+            }
+        }
+    }
+
     private static async Task UpgradeMedalInventoryAsync(SqliteConnection db,SqliteTransaction tx,CancellationToken token)
     {
         static string Quote(string name)=>"\""+name.Replace("\"","\"\"")+"\"";

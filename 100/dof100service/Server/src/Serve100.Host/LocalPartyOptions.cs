@@ -24,7 +24,7 @@ public sealed class LocalPartyOptions
     // 真实客户端一般 TCP/UDP 同公网 IP；若网络环境不同源可关闭，但会放宽中继防滥用。
     public bool RequireSameSourceAddress { get; set; } = true;
     // ACK1 偏移5的 NoPack 路由键。组队中继要求每连接非零且互异；
-    // 仅在原生 codec 的城镇频道生成新键，其他频道保留旧固定值。
+    // 原生城镇、攻坚分队与自由决斗 251 各连接独立分配。
     public bool DynamicRoutingKey { get; set; } = true;
 
     public IPAddress BindAddress(ServerOptions server)

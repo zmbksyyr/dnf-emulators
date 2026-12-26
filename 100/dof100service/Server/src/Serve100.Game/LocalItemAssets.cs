@@ -82,6 +82,17 @@ public sealed record LocalItemAttributes(uint QualitySeed,ushort Durability,byte
     public LocalMagicSealState? MagicSeal { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public LocalMythologyState? Mythology {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public uint ChangeAbility {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public uint PendingChangeAbility {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public uint Amalgamation {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public ulong FusionGrades {get;init;}
+    // 与宿主实例一起保存原材料，分离时返还原始品质、耐久和打造信息。
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? FusionSource {get;init;}
 }
 public sealed record LocalItemAsset(Guid InstanceId,LocalItemTemplate Template,uint Count,byte Location,ushort Slot,
     LocalItemAttributes Attributes,ImmutableArray<byte> Raw119,ImmutableArray<byte> Detail);
@@ -90,8 +101,13 @@ public sealed record LocalAssetGrant(LocalItemTemplate Template,uint Count,Local
 public sealed record LocalAssetDebit(Guid InstanceId,uint Count,LocalItemAsset? Expected=null);
 public sealed record LocalWalletChange(long Gold=0,long Coin=0,long Cera=0);
 // Each business supplies its own stable source identity and full input/result, never a frame sequence.
-public sealed record LocalRewardReceipt(string Key,string Input,string Result,long Revision=0)
+public sealed partial record LocalRewardReceipt(string Key,string Input,string Result,long Revision=0)
 {
+    // Declared in this order because the order is part of the stored JSON.
+    public string Key {get;init;}=Key;
+    public string Input {get=>Text.Input;init=>_text=new PlainText(value,Text.Result);}
+    public string Result {get=>Text.Result;init=>_text=new PlainText(Text.Input,value);}
+    public long Revision {get;init;}=Revision;
     public ImmutableArray<LocalAssetGrantResult> Grants { get; init; } = [];
     // Metadata receipts attest to an already persisted fact. They must never
     // inherit the asset grants of the gameplay receipt committed alongside
@@ -110,8 +126,9 @@ public static class LocalItemRules
 {
     public const byte PetConsumableLocation=7;
     public const ushort FirstPetConsumableSlot=216,LastPetConsumableSlot=271;
-    public static byte BagLocation(LocalItemTemplate template)=>LocalMedalInventory.IsMedal(template)?LocalMedalInventory.Location:template.PetConsumable?PetConsumableLocation:(byte)0;
-    public static ushort BagFirstSlot(LocalItemTemplate template)=>LocalMedalInventory.IsMedal(template)?LocalMedalInventory.FirstSlot:template.FirstBagSlot;
+    public static byte BagLocation(LocalItemTemplate template)=>LocalMedalInventory.Dedicated(template)?LocalMedalInventory.Location:template.PetConsumable?PetConsumableLocation:(byte)0;
+    public static ushort BagFirstSlot(LocalItemTemplate template)=>LocalMedalInventory.IsMedal(template)?LocalMedalInventory.FirstSlot:
+        LocalMedalInventory.IsGem(template)?LocalMedalInventory.FirstGemSlot:template.FirstBagSlot;
     public const byte CommonInventoryLocation=45;
     public const ushort CommonInventorySlotCount=50;
     public const uint CommonInventoryMaximumCount=int.MaxValue;
@@ -119,7 +136,8 @@ public static class LocalItemRules
     public static uint StackCapacity(LocalItemTemplate template)=>template.AccountCommonInventory
         ?Math.Min(template.StackLimit,CommonInventoryMaximumCount):template.StackLimit;
     public static ushort BagLastSlot(LocalItemTemplate template,LocalAssetsSnapshot assets)
-        =>LocalMedalInventory.IsMedal(template)?LocalMedalInventory.LastSlot:template.PetConsumable?LastPetConsumableSlot:LocalEmblemRules.IsEmblem(template)?(ushort)360:checked((ushort)Math.Min(template.LastBagSlot,template.FirstBagSlot+31+assets.BagExpansion));
+        =>LocalMedalInventory.IsMedal(template)?LocalMedalInventory.LastSlot:LocalMedalInventory.IsGem(template)?LocalMedalInventory.LastGemSlot:
+            template.PetConsumable?LastPetConsumableSlot:LocalEmblemRules.IsEmblem(template)?(ushort)360:checked((ushort)Math.Min(template.LastBagSlot,template.FirstBagSlot+31+assets.BagExpansion));
     public static ushort BagLastSlot(LocalItemAsset row,LocalAssetsSnapshot assets)=>LocalSharedMaterialRules.IsShared(row)?row.Slot:BagLastSlot(row.Template,assets);
     public static readonly ImmutableArray<ushort> OrdinaryWearSlots=[12,13,14,15,16,17,18,19,20,21,22,23,25,32];
     public static bool WearSlot(LocalItemAsset item)=>item.Template.Kind==LocalItemKind.Weapon
@@ -163,7 +181,7 @@ public static class LocalItemRules
         2=>item.Slot<assets.PersonalCargoCapacity,
         12=>item.Slot<assets.AccountCargoCapacity,
         3=>WearSlot(item),
-        LocalMedalInventory.Location=>LocalMedalInventory.IsMedal(item.Template)&&LocalMedalInventory.Slot(item.Slot),
+        LocalMedalInventory.Location=>LocalMedalInventory.Slot(item.Template,item.Slot),
         _=>false
     };
     // Old stackable JSON predates weapon-only qualification metadata. Match
@@ -261,8 +279,8 @@ public static class LocalItemRules
     }
     public static bool SameCashPurchases(LocalAssetsSnapshot a,LocalAssetsSnapshot b)=>a.CashPurchases.Count==b.CashPurchases.Count
         && a.CashPurchases.All(pair=>b.CashPurchases.TryGetValue(pair.Key,out var count)&&count==pair.Value);
-    public static bool SameReceipt(LocalRewardReceipt a,LocalRewardReceipt b)=>ReferenceEquals(a,b) || a.Key==b.Key && a.Input==b.Input
-        && a.Result==b.Result && a.Revision==b.Revision && a.Grants.SequenceEqual(b.Grants)
+    public static bool SameReceipt(LocalRewardReceipt a,LocalRewardReceipt b)=>ReferenceEquals(a,b) || a.Key==b.Key && a.SameText(b)
+        && a.Revision==b.Revision && a.Grants.SequenceEqual(b.Grants)
         && LocalSpecialReceiptRules.Same(a.SpecialGrants,b.SpecialGrants);
     // Null when a field needs serializer settings that only the whole-profile comparison applies.
     private static readonly JsonPropertyInfo[]? ProfileFields=ReadProfileFields();
@@ -319,8 +337,10 @@ public static class LocalItemRules
     // Complete ordinary weapon/native-equipment and existing PVF gift cores
     // may carry this frozen generated attribute; every other field retains
     // the ordinary-new restrictions, including unsupported detail rejection.
-    public static bool SupportedNew(LocalItemAsset row)=>OrdinaryNew(row) || ReinforcedOrdinaryNew(row) || ForgedOrdinaryNew(row)
-        ||AmplifiedOrdinaryNew(row)||LocalMythologyRules.SupportedNew(row);
+    public static bool SupportedNew(LocalItemAsset row)=>row.Attributes is
+        {Amalgamation:0,FusionGrades:0,FusionSource:null,ChangeAbility:0,PendingChangeAbility:0}
+        &&(OrdinaryNew(row)||ReinforcedOrdinaryNew(row)||ForgedOrdinaryNew(row)
+            ||AmplifiedOrdinaryNew(row)||LocalMythologyRules.SupportedNew(row)||LocalOzmaCompound.SupportedNew(row));
     private static bool AmplifiedOrdinaryNew(LocalItemAsset row)
     {
         if((!row.Template.PvfGiftItem&&row.Template.Kind!=LocalItemKind.Weapon&&!row.Template.WornSlotIsNative)
@@ -477,7 +497,7 @@ public static class LocalAssetMutations
                 // change the slot carried by the native pickup result packet.  Medal
                 // templates also use a synthetic template first slot, so always use
                 // their actual medal range here.
-                bool useQuickSlots=preferQuickSlots&&!LocalMedalInventory.IsMedal(grant.Template);
+                bool useQuickSlots=preferQuickSlots&&!LocalMedalInventory.Dedicated(grant.Template);
                 int slot=shared?(items.Any(x=>x.Location==destination&&x.Slot==sharedSlot)?-1:sharedSlot):
                     (grant.Template.AccountCommonInventory||!useQuickSlots?Enumerable.Range(first,last-first+1):LocalItemQuickSlots.AcquisitionSlots(grant.Template,before))
                     .FirstOrDefault(n=>items.All(x=>x.Location!=destination || x.Slot!=n),-1);

@@ -62,6 +62,7 @@ public interface ILocalCommerceCatalog
     bool TradingAvailable(LocalCharacter character,uint npc)=>false;
     LocalCashOffer ResolveCash(LocalCharacter character,uint commodity);
     uint SalePrice(uint template);
+    uint SalePrice(uint template, ushort characterId) => SalePrice(template);
     IReadOnlyDictionary<uint,uint> DisassemblyRewards(uint template,Random? random=null);
     void RequireNpc(LocalCharacter character,uint npc);
     void RequireSale(LocalCharacter character,uint npc,uint shop)=>RequireNpc(character,npc);

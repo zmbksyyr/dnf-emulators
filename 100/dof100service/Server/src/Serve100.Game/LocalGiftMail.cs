@@ -8,6 +8,13 @@ public sealed record LocalGiftMailItem(uint Template,uint Count);
 public sealed record LocalGiftMailCommand(string Account,ushort Character,string Key,string Title,string Body,uint Gold,
     ImmutableArray<LocalGiftMailItem> Items) : SessionCommand;
 
+/// <summary>兑换邮件的领取标志必须和正常赠送邮件、附件及回执在同一事务提交。</summary>
+public interface ILocalCdkMailStore
+{
+    ValueTask<IPreparedLocalAssetsWrite> PrepareCdkMailAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,
+        LocalCharacter character,LocalAssetsSnapshot next,LocalGiftMailCommand gift,CancellationToken token);
+}
+
 internal static class LocalGiftMailExecution
 {
     public static async ValueTask<CommandEffect> ExecuteAsync(ILocalAssetsStore store,Func<uint,LocalItemTemplate?> items,
@@ -40,7 +47,10 @@ internal static class LocalGiftMailExecution
             var next=character with {Gameplay=character.Gameplay with {Mailbox=delivery.Next}};
             var planned=LocalAssetMutations.PlanChange(account,assets,[],[],new(),
                 new(key,JsonSerializer.Serialize(command),JsonSerializer.Serialize(new {delivery.MailId})),next);
-            var write=await store.PrepareGameplayChangeAsync(account,assets,next,planned,token);
+            var write=command.Key.StartsWith("cdk:",StringComparison.Ordinal)
+                ?await (store as ILocalCdkMailStore??throw new InvalidDataException("存档不支持兑换邮件。"))
+                    .PrepareCdkMailAsync(account,assets,next,planned,command,token)
+                :await store.PrepareGameplayChangeAsync(account,assets,next,planned,token);
             try
             {
                 LocalCommerceExecutor.ValidatePrepared(account,assets,next,planned,write.ProposedAccount,write.ProposedAssets);

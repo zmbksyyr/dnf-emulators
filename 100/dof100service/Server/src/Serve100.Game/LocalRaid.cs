@@ -56,13 +56,18 @@ public sealed record LocalRaidOutcome(string Status,LocalCharacter? Leader=null,
 public static class LocalRaid
 {
     // Mirror the native selector without completing a quest or changing any reward prerequisites.
-    public static ImmutableDictionary<ushort,byte> EntryFlags(LocalCharacter character)
+    public static ImmutableDictionary<ushort,byte> EntryFlags(LocalCharacter character,bool forQuestBook=false)
     {
         var quests=character.Gameplay.Quests;
         var flags=quests.Cleared;
         if(character.Level>=100)
         {
-            if(!quests.Active.ContainsKey(12312)&&!flags.ContainsKey(12312))flags=flags.Add(12312,1);
+            // 仅在 N21 出现 12312 后撤销虚拟完成已太晚：同次登录中已下发的 1 会让
+            // 客户端不再发 C31。自 12301 的前置满足起就按真实主线投影，选角与准入不变。
+            bool storyWindow=forQuestBook&&(flags.GetValueOrDefault((ushort)12167)!=0
+                ||quests.Active.ContainsKey(12301)||flags.GetValueOrDefault((ushort)12301)!=0
+                ||flags.GetValueOrDefault((ushort)12311)!=0||flags.GetValueOrDefault((ushort)12323)!=0);
+            if(!storyWindow&&!quests.Active.ContainsKey(12312)&&!flags.ContainsKey(12312))flags=flags.Add(12312,1);
             if(!quests.Active.ContainsKey(12422)&&!flags.ContainsKey(12422))flags=flags.Add(12422,1);
         }
         return flags;
@@ -70,12 +75,24 @@ public static class LocalRaid
     public static bool IsGate(int gate)=>gate is LocalSirocoRun.Gate or LocalOzmaGuide.Gate;
     public static string ClearKey(LocalDungeonState run)=>run.Gate==LocalSirocoRun.Gate
         ?LocalSirocoRun.Key(run.RunId):LocalOzmaRun.Key(run.RunId);
-    public static bool IsLobby(LocalChannelKind kind)=>kind is LocalChannelKind.Siroco or LocalChannelKind.Ozma;
-    public static bool Eligible(LocalChannelKind kind,LocalCharacter character)=>IsLobby(kind)
-        &&character.Id is >0 and <ushort.MaxValue&&character.Level>=100&&!LocalTutorialRules.Pending(character);
-    public static LocalTownPoint Spawn(LocalChannelKind kind)=>new(Town(kind),0,439,262,0);
-    private static ushort Town(LocalChannelKind kind)=>kind switch
+    private static bool CampOnly(LocalChannelKind kind)=>kind is LocalChannelKind.Fiendwar or LocalChannelKind.Prey;
+    public static bool IsLobby(LocalChannelKind kind)=>CampOnly(kind)||kind is LocalChannelKind.Siroco or LocalChannelKind.Ozma;
+    public static bool Eligible(LocalChannelKind kind,LocalCharacter character)
     {
+        if(character.Id is 0 or ushort.MaxValue||LocalTutorialRules.Pending(character))return false;
+        // 8672、8935 的任务说明明确要求完成后从团队频道进入，不能用满级投影代替。
+        if(CampOnly(kind))
+        {
+            ushort quest=kind==LocalChannelKind.Fiendwar?(ushort)8672:(ushort)8935;
+            var quests=character.Gameplay.Quests;
+            return character.Level>=95&&!quests.Active.ContainsKey(quest)&&quests.Cleared.GetValueOrDefault(quest)!=0;
+        }
+        return kind is (LocalChannelKind.Siroco or LocalChannelKind.Ozma)&&character.Level>=100;
+    }
+    public static LocalTownPoint Spawn(LocalChannelKind kind)=>CampOnly(kind)?new(Town(kind),0,474,234,0):new(Town(kind),0,439,262,0);
+    public static ushort Town(LocalChannelKind kind)=>kind switch
+    {
+        LocalChannelKind.Fiendwar=>57,LocalChannelKind.Prey=>59,
         LocalChannelKind.Siroco=>83,LocalChannelKind.Ozma=>98,_=>throw new ArgumentOutOfRangeException(nameof(kind))
     };
     private static bool Supported(byte channel,LocalRaidOptions options)=>options is
@@ -296,7 +313,7 @@ public static class LocalRaid
     public static CommandEffect Move(LocalAccountSnapshot account,LocalChannelState channel,ushort x,ushort y)
     {
         if(!channel.Ready||account.Phase!=LocalEntryPhase.TownReady||channel.Position is not {} origin
-            ||origin.Town!=Town(channel.Kind)||origin.Area>2||x>short.MaxValue||y>short.MaxValue)
+            ||origin.Town!=Town(channel.Kind)||origin.Area>(CampOnly(channel.Kind)?1:2)||x>short.MaxValue||y>short.MaxValue)
             return new("LocalEntry",new LocalEntryOutcome(LocalEntryStatus.InvalidPhase,account));
         return new("LocalEntry",new LocalEntryOutcome(LocalEntryStatus.RaidMovementObserved,account)
             {Channel=channel with {Position=origin with {X=x,Y=y}}});
@@ -304,9 +321,11 @@ public static class LocalRaid
 
     public static CommandEffect ChangeArea(LocalAccountSnapshot account,LocalChannelState channel,LocalTownChangeCommand change,bool active)
     {
+        // CH45/50 只开放 Gate 与 Main Town；2 是建团后的 WAITING ROOM，不能靠 C36 进入。
+        int lastArea=CampOnly(channel.Kind)?1:2;
         if(!channel.Ready||account.Phase!=LocalEntryPhase.TownReady||channel.Position is not {} origin
             ||change.Town!=Town(channel.Kind)||origin.Town!=change.Town||change.PreviousTown!=origin.Town
-            ||change.PreviousArea!=origin.Area||active||origin.Area>2||change.Area>2
+            ||change.PreviousArea!=origin.Area||active||origin.Area>lastArea||change.Area>lastArea
             ||Math.Abs(origin.Area-change.Area)!=1||change.TransitionKind!=0||change.TargetNpcId!=0)
             return new("LocalEntry",new LocalEntryOutcome(LocalEntryStatus.InvalidPhase,account));
         var target=new LocalTownPoint(origin.Town,change.Area,change.X,change.Y,change.Direction);

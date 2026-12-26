@@ -38,7 +38,7 @@ public sealed record GmClearQuery(string Text="",uint Dungeon=0,int Difficulty=-
     DateTimeOffset? From=null,DateTimeOffset? To=null,string Sort="time",int Offset=0,int Limit=30,bool? Abandoned=null);
 
 /// <summary>GM 运营数据：赠送活动、领取记录、通关记录和播报名单。放在玩家库里，随存档一起备份。</summary>
-public sealed class GmOperationsStore(string database)
+public sealed partial class GmOperationsStore(string database)
 {
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     private readonly object gate=new();
@@ -62,11 +62,19 @@ public sealed class GmOperationsStore(string database)
                 CREATE TABLE IF NOT EXISTS s9a1_gm_gift_claims(campaign INTEGER NOT NULL,scope TEXT NOT NULL,account TEXT NOT NULL,
                   character_id INTEGER NOT NULL,character_name TEXT NOT NULL,is_new INTEGER NOT NULL,state TEXT NOT NULL,reason TEXT NOT NULL,
                   updated INTEGER NOT NULL,PRIMARY KEY(campaign,scope)) WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS s9a1_gm_cdks(id INTEGER PRIMARY KEY AUTOINCREMENT,code TEXT NOT NULL UNIQUE,
+                  scope TEXT NOT NULL UNIQUE,item INTEGER NOT NULL,quantity INTEGER NOT NULL,label TEXT NOT NULL,created INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS s9a1_clear_records(id INTEGER PRIMARY KEY AUTOINCREMENT,cleared INTEGER NOT NULL,account TEXT NOT NULL,
                   character_id INTEGER NOT NULL,name TEXT NOT NULL,dungeon INTEGER NOT NULL,dungeon_name TEXT NOT NULL,difficulty INTEGER NOT NULL,
                   elapsed_ms INTEGER NOT NULL,members TEXT NOT NULL,broadcast INTEGER NOT NULL);
                 CREATE INDEX IF NOT EXISTS s9a1_clear_records_time ON s9a1_clear_records(cleared);
                 CREATE TABLE IF NOT EXISTS s9a1_clear_settings(id INTEGER PRIMARY KEY CHECK(id=1),value TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS s9a1_pickup_settings(id INTEGER PRIMARY KEY CHECK(id=1),value TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS s9a1_pickup_events(id INTEGER PRIMARY KEY AUTOINCREMENT,at INTEGER NOT NULL,account TEXT NOT NULL,
+                  character_id INTEGER NOT NULL,character_name TEXT NOT NULL,dungeon INTEGER NOT NULL,dungeon_name TEXT NOT NULL,
+                  difficulty INTEGER NOT NULL,item INTEGER NOT NULL,item_name TEXT NOT NULL,rarity INTEGER NOT NULL,
+                  is_equipment INTEGER NOT NULL,broadcast INTEGER NOT NULL,linked INTEGER NOT NULL,text TEXT NOT NULL DEFAULT '');
+                CREATE INDEX IF NOT EXISTS s9a1_pickup_events_at ON s9a1_pickup_events(at);
                 CREATE TABLE IF NOT EXISTS s9a1_assist_settings(id INTEGER PRIMARY KEY CHECK(id=1),enabled INTEGER NOT NULL);
                 """);
             using(var column=Command(db,"SELECT 1 FROM pragma_table_info('s9a1_clear_records') WHERE name='abandoned'"))
@@ -113,6 +121,7 @@ public sealed class GmOperationsStore(string database)
     }
     public void DeleteCampaign(long id)
     {
+        if(id<=0)throw new InvalidDataException("无效的赠送活动。");
         using var db=Open();using var tx=db.BeginTransaction();
         foreach(string sql in new[]{"DELETE FROM s9a1_gm_gift_claims WHERE campaign=@p0","DELETE FROM s9a1_gm_gift_campaigns WHERE id=@p0"})
         {using var command=Command(db,sql,id);command.Transaction=tx;command.ExecuteNonQuery();}

@@ -85,8 +85,10 @@ public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions
         int mask=0;
         if(parts.Length is 0 or >2||parts.Length==2&&(!int.TryParse(parts[1],out mask)||mask is <0 or >255))return Warn("插件请求格式不对，请更新插件。");
         if(enabled?.Invoke()==false)return Warn("内辅已在 GM 工具里关闭。");
+        // 这里的后台服务不在会话自己的异步上下文里：LocalAccountContext.Current 是空的，
+        // 必须显式用快照自己的账号（其他 GM 操作入口同样用三个参数的 Owns）。
         var online=sessions().Where(s=>s.Snapshot.Active&&s.Snapshot.Get<LocalAccountSnapshot>() is {Selected.Gameplay.Initialized:true} a
-                &&LocalEntryRules.Owns(a,s.Id))
+                &&LocalEntryRules.Owns(a,s.Id,a.Account))
             .Select(s=>(Session:s,Context:route(s)))
             .Where(x=>x.Context?.RemoteEndPoint is {} peer&&IPAddress.IsLoopback(peer.Address.IsIPv4MappedToIPv6?peer.Address.MapToIPv4():peer.Address))
             .ToArray();
@@ -133,13 +135,6 @@ public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions
         return left==0?new(true,text):Warn(text+$"还有 {left} 份没捡起来，请检查背包空间。");
     }
 
-    /// <summary>批量处理只碰普通装备栏里没锁定、没打造、没附魔、没限时、没开封过的装备。</summary>
-    internal static bool Untouched(LocalItemAsset row)
-        =>row.Location==0&&row.Slot is >=9 and <=64&&row.Count==1&&row.Template.Kind!=LocalItemKind.Stackable
-            &&row.Attributes is {Locked:false,NativeSortLocked:false,Reinforcement:0,Forge:0,AmplificationType:0,AmplificationValue:0,Enchantment:0,ExpiresAt:null}
-            &&(!row.Template.InitialSealed||row.Attributes.Binding!=0)
-            &&row.Raw119[10]==0&&row.Raw119[19]==0&&row.Raw119[20]==0&&row.Raw119[21]==0&&row.Raw119[0x57]==0;
-
     private async Task<Reply> GearAsync(GameSession session,RouteContext context,int mask,bool disjoint,CancellationToken token)
     {
         string verb=disjoint?"分解":"出售";
@@ -149,7 +144,7 @@ public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions
             ||!LocalAssetsRules.CanMove(account,snapshot.Get<LocalDungeonState>(),snapshot.Get<LocalTownRecovery>()))
             return Warn($"请回到城镇，等背包加载完成再{verb}。");
         int unsupported=0;
-        var picked=LocalItemRules.All(assets).Where(Untouched)
+        var picked=LocalItemRules.All(assets).Where(LocalSelfLoopRules.Untouched)
             .Where(row=>rarity(row.Template.TemplateId) is >=0 and <=7 and var grade&&(mask&1<<grade)!=0)
             .Where(row=>{bool ok=Supported(row,disjoint);if(!ok)unsupported++;return ok;})
             .OrderBy(row=>row.Slot).ToArray();

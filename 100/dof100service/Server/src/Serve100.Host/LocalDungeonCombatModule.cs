@@ -276,7 +276,7 @@ public static class LocalDungeonCombatModule
                     // projects this transition; a death replay cannot reopen it.
                     if(outcome.DungeonClearCommitted&&LocalRubyCurse.Supported(outcome.Run.Definition!.Id))
                         bodies.AddRange(LocalRubyProjection.Packets(outcome.Assets!,outcome.Run));
-                    if(outcome.DungeonClearCommitted&&(outcome.Run.Definition?.Id==LocalWisdomRules.Dungeon
+                    if(outcome.DungeonClearCommitted&&(LocalWisdomRules.Supported(outcome.Run.Definition?.Id)
                         ||LocalRubyCurse.Supported(outcome.Run.Definition?.Id??0)||outcome.Run.Gate==LocalSirocoChallenge.Gate))
                         bodies.Add((31,LocalDungeonSettlementPackets.Entry()));
                 }

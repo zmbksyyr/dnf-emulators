@@ -1,0 +1,16 @@
+﻿系统编码	结果	用例组	测试名	基线
+C13	通过	LocalGuildLifecycleTests	Guild creation resets promotion and authorization and keeps offline approval	5f40a051 + 本地改动
+C13	通过	LocalGuildLifecycleTests	Guild direct admission keeps the old application when full and reports the real outcome	5f40a051 + 本地改动
+F02	通过	BattlePassGameplayEventTests	Battle Pass gameplay facts count real repair craft attempts and completed quests once	5f40a051 + 本地改动
+F02	通过	BattlePassGameplayEventTests	Battle Pass gold card progress commits and rolls back with the dungeon wallet and item	5f40a051 + 本地改动
+G02	通过	StoreWriteQueueTests	Concurrent player writes queue without busy failures or lost updates	5f40a051 + 本地改动
+G02	通过	StoreWriteQueueTests	Player write queue releases after rollback, cancellation and undisposed commit	5f40a051 + 本地改动
+G02	通过	StoreWriteQueueTests	Player store adds account indexes to existing saves without a schema version change	5f40a051 + 本地改动
+F20	通过	WeeklyMissionTests	WeeklyMission EV2615 goals, points cap, Thursday reset and three-character limit	5f40a051 + 本地改动
+F20	通过	WeeklyMissionTests	WeeklyMission EV2615 clear facts carry one dungeon per run	5f40a051 + 本地改动
+F20	通过	WeeklyMissionTests	WeeklyMission EV2615 C1917 length selection leaves fate C1919 untouched	5f40a051 + 本地改动
+F20	通过	WeeklyMissionTests	WeeklyMission EV2615 N2110 fixed layout	5f40a051 + 本地改动
+F20	通过	WeeklyMissionTests	WeeklyMission EV2615 progress, mailed reward, duplicate claim and next week	5f40a051 + 本地改动
+F20	通过	WeeklyMissionTests	WeeklyMission EV2615 damaged document and full mailbox keep the save unchanged	5f40a051 + 本地改动
+F20	通过	WeeklyMissionTests	WeeklyMission EV2615 refresh follows dungeon exit only when the state changed	5f40a051 + 本地改动
+F20	通过	WeeklyMissionTests	WeeklyMission EV2615 tables and reward mails match the PVF event	5f40a051 + 本地改动

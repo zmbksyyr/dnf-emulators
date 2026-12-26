@@ -43,7 +43,7 @@ window.GmPresets = (() => {
         text = text.trim();
         if (/^[\[{]/.test(text)) {
             let data;
-            try { data = JSON.parse(text); } catch { throw Error("无法读取 JSON，请检查预设格式。"); }
+            try { data = JSON.parse(text); } catch { throw Error("无法读取 JSON，请检查组合格式。"); }
             return {name: String(data?.name || "").slice(0, 48), items: normalize(Array.isArray(data) ? data : data?.items)};
         }
         const rows = [];
@@ -61,7 +61,7 @@ window.GmPresets = (() => {
     let problem = "";
     function read() {
         problem = "";
-        cache = {custom: [], stars: [], pinned: []};
+        cache = {custom: [], stars: [], pinned: [], singles: []};
         try {
             const text = localStorage.getItem(storageKey);
             if (!text) return;
@@ -69,10 +69,11 @@ window.GmPresets = (() => {
             if (![data.custom, data.stars, data.pinned].every(Array.isArray)) throw Error();
             cache = {
                 custom: data.custom.map(p => ({id: p.id, name: p.name, items: normalize(p.items)})),
-                stars: data.stars, pinned: data.pinned
+                stars: data.stars, pinned: data.pinned,
+                singles: (data.singles ?? []).map(single)
             };
         } catch {
-            problem = "本地预设不可读，已暂停保存以免覆盖原数据。可以先导出清单。";
+            problem = "本地收藏不可读，已暂停保存以免覆盖原数据。可以先导出清单。";
         }
     }
     read();
@@ -82,7 +83,7 @@ window.GmPresets = (() => {
         const next = structuredClone(cache);
         change(next);
         try { localStorage.setItem(storageKey, JSON.stringify(next)); }
-        catch { throw Error("浏览器无法保存预设，请检查站点存储权限或导出文件。"); }
+        catch { throw Error("浏览器无法保存收藏，请检查站点存储权限或导出文件。"); }
         cache = next;
     }
     function list() {
@@ -92,14 +93,14 @@ window.GmPresets = (() => {
     }
     function save(id, name, rows) {
         name = name.trim();
-        if (!name || name.length > 48) throw Error("请填写预设名称（最多 48 个字）。");
+        if (!name || name.length > 48) throw Error("请填写组合名称（最多 48 个字）。");
         const preset = {id: id || crypto.randomUUID(), name, items: normalize(rows)};
         update(data => {
-            if (list().some(p => p.id !== id && p.name === name)) throw Error("预设名称已存在，请换个名称。");
+            if (list().some(p => p.id !== id && p.name === name)) throw Error("组合名称已存在，请换个名称。");
             if (!id) data.custom.unshift(preset);
             else {
                 const index = data.custom.findIndex(p => p.id === id);
-                if (index < 0) throw Error("原预设不可修改，请另存为新预设。");
+                if (index < 0) throw Error("原组合不可修改，请另存为新组合。");
                 data.custom[index] = preset;
             }
         });
@@ -119,5 +120,20 @@ window.GmPresets = (() => {
             data.pinned = data.pinned.filter(item => item !== id);
         });
     }
-    return {newcomer: builtIn.items, normalize, parse, list, save, toggle, remove, read, issue: () => problem, storageKey};
+    // 单件与组合共用当前站点的收藏库，不保存角色和投递状态。
+    function single({id, name, kind, count}) {
+        if (kind !== "stackable" && kind !== "equipment") throw Error("请检查收藏物品的类型。");
+        const [item] = normalize([{itemId:id, name, count}]);
+        return {id:item.itemId, name:item.name, kind, count:item.count};
+    }
+    function setSingle(id, item) {
+        update(data => {
+            const index = data.singles.findIndex(row => row.id === id);
+            if (!item) data.singles = data.singles.filter(row => row.id !== id);
+            else if (index < 0) data.singles.unshift(single(item));
+            else data.singles[index] = single(item);
+        });
+    }
+    return {newcomer: builtIn.items, normalize, parse, list, save, toggle, remove, read,
+        singles: () => cache.singles, setSingle, issue: () => problem, storageKey};
 })();

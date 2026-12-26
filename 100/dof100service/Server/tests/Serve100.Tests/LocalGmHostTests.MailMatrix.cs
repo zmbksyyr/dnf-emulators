@@ -115,6 +115,13 @@ internal static partial class LocalGmHostTests
                 var assets = await f.Store.ReadAssetsAsync(cold, timeout.Token);
                 var row = LocalItemRules.All(assets).Single(r => r.Template.TemplateId == id);
                 if (id == 100380021) Check.Equal((byte)38, row.Location);
+                if (id is 90000 or 90003)
+                {
+                    Check.Equal((byte)38, row.Location);
+                    Check.Equal(id==90000?(ushort)56:(ushort)57,row.Slot);
+                    Check.Equal(1000U,row.Template.StackLimit);
+                    Check.True(!assets.Items.Any(item=>item.Location==0 && item.Template.TemplateId==id));
+                }
                 if (material)
                 {
                     Check.Equal((ushort)(363 + Array.IndexOf(shared, id)), row.Slot);

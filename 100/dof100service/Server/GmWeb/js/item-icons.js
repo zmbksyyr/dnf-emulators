@@ -5,6 +5,19 @@ async function flushItemResources() {
     resourceTimer = 0;
     const waiting = [...pendingResources];
     pendingResources.clear();
+    if (window.GmCopy?.active) {
+        // 副本接口按模板返回完整信息，和悬停详情共用缓存。
+        for (const [id, wait] of waiting) {
+            fetch("/api/resources/" + encodeURIComponent(id)).then(reply => {
+                if (!reply.ok) throw new Error("物品资源查询失败");
+                return reply.json();
+            }).then(wait.resolve, error => {
+                itemResourceCache.delete(id);
+                wait.reject(error);
+            });
+        }
+        return;
+    }
     for (let start = 0; start < waiting.length; start += 200) {
         const part = waiting.slice(start, start + 200);
         try {
@@ -29,6 +42,7 @@ function getItemResource(value) {
     return itemResourceCache.get(id);
 }
 async function getItemDetail(id) {
+    if (window.GmCopy?.active) return getItemDisplay(id);
     const reply = await fetch(`/api/resources/${encodeURIComponent(id)}?details=full`);
     if (!reply.ok) throw new Error("物品资源查询失败");
     return itemDisplay(id, await reply.json());
@@ -50,7 +64,7 @@ function itemDisplay(id, resource) {
         level:detail.minimum_level ?? item.level, jobLabel:detail.jobLabel,
         set:detail.set, contents:detail.contents};
 }
-function createItemIcon(e,n){const t=document.createElement("span");t.className="gm-item-icon",t.dataset.itemId=e,t.tabIndex=0;const c=document.createElement("span");if(c.textContent=e===0?"金":"物",t.append(c),e<=0)return t;const o=document.createElement("img");return t.setAttribute("aria-label",`物品 ${e} 详情`),o.alt="",o.decoding="async",o.loading="lazy",o.onload=()=>{
+function createItemIcon(e,n){const t=document.createElement("span");t.className="gm-item-icon",t.dataset.itemId=e,t.tabIndex=0;const c=document.createElement("span");if(c.textContent=e===0?"金":"物",t.append(c),e<=0)return t;const o=document.createElement("img");t.setAttribute("aria-label",`物品 ${e} 详情`),o.alt="",o.decoding="async",o.loading="lazy",o.onload=()=>{
     t.classList.add("loaded");
     o.style.visibility="";
     if(t.title===`物品 ${e} 暂无可用图标`)t.removeAttribute("title");
@@ -59,7 +73,16 @@ function createItemIcon(e,n){const t=document.createElement("span");t.className=
     if(window.GmLocalAssets)o.style.visibility="hidden";
     else o.remove();
     t.title=`物品 ${e} 暂无可用图标`;
-},t.append(o),window.GmLocalAssets?.item?.(o,e)||(o.src=`/api/items/${e}/icon`),t}const itemDetailCache=new Map,itemTooltip=document.createElement("div");itemTooltip.className="gm-item-tooltip",itemTooltip.hidden=!0,itemTooltip.setAttribute("role","tooltip"),itemTooltip.id="gm-item-tooltip",itemTooltip.setAttribute("popover","manual"),document.body.append(itemTooltip);
+};
+    t.append(o);
+    if (window.GmCopy?.active) {
+        getItemResource(e).then(({kind}) => {
+            o.src=`/api/${kind==="unknown"?"items":kind}/${e}/icon`;
+        }, () => { t.title=`物品 ${e} 资源读取失败`; });
+    } else if (!window.GmLocalAssets?.item?.(o,e)) o.src=`/api/items/${e}/icon`;
+    return t;
+}
+const itemDetailCache=new Map,itemTooltip=document.createElement("div");itemTooltip.className="gm-item-tooltip",itemTooltip.hidden=!0,itemTooltip.setAttribute("role","tooltip"),itemTooltip.id="gm-item-tooltip",itemTooltip.setAttribute("popover","manual"),document.body.append(itemTooltip);
 const itemHoverDelay = 1000;
 let hoveredIcon = null, tooltipSequence = 0, hoverTimer, tooltipHideTimer;
 function scheduleItemTooltip(icon) {

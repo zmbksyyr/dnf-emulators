@@ -55,6 +55,7 @@ internal static partial class CommerceIntegrationTests
         yield return("Mail pure capacity identity content conflicts and forbidden asset deletion",Rules);
         yield return("Commerce ordinary equipment disassembly preserves full batch on reward SQL failure",()=>Disassembly());
         yield return("Commerce reinforced sealed equipment disassembly retains atomic rewards and exact replay",()=>Disassembly(2));
+        yield return("Commerce amplified +12 equipment disassembly retains atomic rewards and exact replay",()=>Disassembly(12));
         foreach(var test in ShortcutCases())yield return test;
         foreach(var test in CashCartCases())yield return test;
         foreach(var test in AvatarBoxCases())yield return test;
@@ -134,6 +135,10 @@ internal static partial class CommerceIntegrationTests
             using var read=db.CreateCommand();read.CommandText="SELECT raw119,attributes_json FROM local_weapon_assets";
             byte[] raw;string attributes;using(var rows=read.ExecuteReader()){Check.True(rows.Read());raw=(byte[])rows.GetValue(0);attributes=rows.GetString(1);}
             raw[10]=reinforcement;raw[0x57]=8;var json=System.Text.Json.Nodes.JsonNode.Parse(attributes)!;json["Reinforcement"]=reinforcement;json["Forge"]=8;
+            if(reinforcement==12)
+            {
+                raw[19]=1;raw[20]=126;json["AmplificationType"]=1;json["AmplificationValue"]=126;
+            }
             using var update=db.CreateCommand();update.CommandText="UPDATE local_weapon_assets SET raw119=$raw,attributes_json=$attributes";
             update.Parameters.AddWithValue("$raw",raw);update.Parameters.AddWithValue("$attributes",json.ToJsonString());update.ExecuteNonQuery();
         }

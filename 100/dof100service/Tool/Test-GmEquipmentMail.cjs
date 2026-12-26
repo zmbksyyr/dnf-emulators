@@ -29,11 +29,12 @@ const weapon = {id: 123, name: '测试武器', type: 'weapon', level: 100, jobs:
 const detail = {id: 123, grant: 'mail', grantable: true, maximumCount: 1, reinforceMaximum: 31, forgeMaximum: 8};
 const writes = [];
 const messages = [];
-let template = detail, filter, failOnce = false, nextId = 0;
+let template = detail, failOnce = false, nextId = 0;
 const env = {
     $, URLSearchParams, selected: {id: 2, name: '测试收件人', classId: 1, level: 1},
     onlineMailReady: true, onlineAdminReady: true, busy: false, GmLastStatus: {nativeEditing: false},
-    document: {createElement: () => new Element(), querySelector: $, addEventListener() {}},
+    jobNames: ['鬼剑士（男）','格斗家（女）'],
+    document: {createElement: () => new Element(), createDocumentFragment: () => new Element(), querySelector: $, addEventListener() {}},
     crypto: {randomUUID: () => '00000000-0000-4000-8000-' + String(++nextId).padStart(12, '0')},
     lock() { env.updateEquipmentControls(); }, afterMailDelivery() {}, gmSaveText: original => original,
     confirm: () => true, message(...args) { messages.push(args); }, refresh() {},
@@ -44,11 +45,7 @@ const env = {
             return body.itemId === 124 ? {status:'Queued'} : {status:'Granted'};
         }
         if (route.startsWith('sets/7')) return {id: 7, count: 2, items: [weapon, {id: 124, type: 'coat', name: '上衣'}]};
-        if (route === 'item-labels') return {};
-        if (route.startsWith('equipment?')) {
-            filter = new URLSearchParams(route.split('?')[1]);
-            return {items: [weapon], total: 1};
-        }
+        if (route === 'skin-cards') return [{itemId:721, attachType:'[account]', name:'外观卡'}];
         assert.equal(route, 'items/123');
         if (template instanceof Error) throw template;
         return template;
@@ -61,12 +58,10 @@ const send = $('#equipment-send');
 async function main() {
     const script = path.resolve(__dirname, '../Server/GmWeb/js/equipment.js');
     vm.runInNewContext(fs.readFileSync(script, 'utf8'), env, {filename: script});
-    await flush();
-    assert.equal(filter.get('job'), '-1');
-    const result = $('#item-results').children[0];
-    assert.equal(result.style['--row-index'], '1');
-    const give = result.children.at(-1).children[0];
-    assert.equal(give.textContent, '发放');
+    assert.equal(env.GmSendEquipment.typeLabel('hat avatar'), '时装·帽子');
+    assert.equal(env.GmSendEquipment.typeLabel('aurora avatar'), '时装·光环装扮');
+    const give = env.GmSendEquipment.actions(weapon, () => 1).children[0];
+    assert.equal(give.textContent, '发放…');
     give.onclick();
     assert.equal(send.disabled, true, 'wait for template check');
     await flush();
@@ -141,6 +136,56 @@ async function main() {
     assert.equal(writes[before].route, 'characters/2/equipment-mail');
     assert.equal(writes[before].body.itemId, weapon.id);
     assert.deepEqual({...writes[before].body.equipment}, {upgradeLevel: 31, amplifyType: 3, forgingLevel: 0});
+    // 同一张表和同一个详情窗，只有副本支持外观卡、时装栏和宠物栏。
+    assert.equal(env.GmSendEquipment.groups.外观卡['skin-card'],'武器外观卡');
+    let opened;
+    env.GmCopy = {active:false, open:tab => opened = tab};
+    env.GmCapabilities = {implemented: key => key !== 'give.avatar'};
+    template = {...detail,grantable:false};
+    env.GmSendEquipment.open({...weapon,type:'hat avatar'},give,1);
+    await flush();
+    assert.equal(send.disabled,true);
+    assert.match($('#mail-state').textContent,/仅副本 · 本服待接入/);
+    $('#mail-state').children.at(-1).onclick();
+    assert.equal(opened,'stackables');
+    env.GmCopy = {active:true};
+    assert.equal(env.GmSendEquipment.groups.外观卡['skin-card'], '武器外观卡');
+    env.selected.revision = 13;
+    const open = async (row, count) => {
+        env.GmSendEquipment.actions({...weapon, ...row}, () => count).children[0].onclick();
+        await flush();
+    };
+    const expected = writes.length;
+    await open({skin:true,jobs:'1'},1);
+    const picker = $('#mail-form .mail-dialog-body').children.at(-1).children[0];
+    assert.equal(picker.id,'skin-card-ticket');
+    assert.match(picker.children[0].textContent,/账号绑定/);
+    picker.value = picker.children[0].value;
+    picker.onchange();
+    assert.equal(send.disabled,true,'副本武器外观卡核对职业');
+    await open({skin:true,jobs:'2'},1);
+    assert.equal(send.disabled,false);
+    await submit();
+    assert.equal(writes.at(-1).route,'characters/2/skin-card');
+    assert.equal(writes.at(-1).body.ticket,721);
+    assert.equal(writes.at(-1).body.weapon,123);
+    for (const [grant,type,maximumCount,count,jobs] of [
+        ['grant','hat avatar',9,2,'2'], ['creature','creature',99,10,'0'], ['talisman','talisman',80,12,'2']]) {
+        template = {...detail,grant,maximumCount};
+        env.selected.accountOnline = true;
+        await open({type,jobs},count);
+        assert.equal(send.disabled,true,'直发栏位按账号在线状态判断');
+        env.selected.accountOnline = false;
+        env.updateEquipmentControls();
+        assert.equal(send.disabled,false);
+        await submit();
+        const {route,body} = writes.at(-1);
+        assert.equal(route,'characters/2/' + grant);
+        assert.equal(body.revision,13);
+        assert.deepEqual([...body.itemIds],grant === 'grant' ? [123,123] : [123]);
+        assert.equal(body.value,grant === 'grant' ? 1 : count);
+    }
+    assert.equal(writes.length,expected + 4);
     console.log('GM equipment mail UI: PASS');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

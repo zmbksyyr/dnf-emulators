@@ -67,12 +67,14 @@ internal static class TalismanTests
 
     private static async Task Flow()
     {
-        const uint box=490014161;
+        const uint box=490014161,selectBox=490019755;
         using var resources=Pvf();
+        var gifts=new LocalPvfGiftBoxCatalog(resources);
+        gifts.Prepare([selectBox]);
         var items=new LocalPvfItemTemplates(resources);
         var catalog=items.Talismans;
         uint[] materials=[LocalTalismanRules.RefineShard,LocalTalismanRules.Retuner,LocalTalismanRules.NightDust,LocalTalismanRules.Cordierite,
-            LocalTalismanRules.RuneCompounder,box];
+            LocalTalismanRules.RuneCompounder,box,selectBox];
         foreach(uint id in materials)items.PrepareGm(id);
         LocalItemTemplate Template(uint id)=>items.GetGm(id)??throw new InvalidOperationException("Missing template "+id);
         var old=await LocalGmGameTests.New("talisman",weight:1000000);
@@ -90,7 +92,7 @@ internal static class TalismanTests
         {select.Commit();account=select.Proposed;}
         var before=await store.ReadAssetsAsync(account,default);
         var next=LocalAssetMutations.PlanChange(account,before,[],
-            materials.Select(id=>new LocalAssetGrant(Template(id),id==box?3u:id==LocalTalismanRules.RuneCompounder?2u:400u,new(0,0))).ToImmutableArray(),new(Gold:1_000_000));
+            materials.Select(id=>new LocalAssetGrant(Template(id),id==selectBox?1u:id==box?3u:id==LocalTalismanRules.RuneCompounder?2u:400u,new(0,0))).ToImmutableArray(),new(Gold:1_000_000));
         var selected=account.Selected!;
         using(var save=await store.PrepareGameplayChangeAsync(account,before,selected with {Level=100,
             Gameplay=selected.Gameplay with {Progression=selected.Gameplay.Progression with {GrowType=1}}},next,default))
@@ -125,8 +127,8 @@ internal static class TalismanTests
         Add(4,stones[1].Template,"0000010203000000");
         for(int i=0;i<5;i++)Add(80+i*2,runes[i].Template,"0000000000000000");
 
-        var routes=LocalTalismanModule.Routes(new ushort[]{19,20,27,44,143,777}.Select(op=>new KeyValuePair<RouteKey,IFrameHandler>(
-            new(TransportKind.Game,PacketDirection.ClientToServer,1,op),bootstrap)),id=>catalog.Box(id) is not null).ToDictionary(r=>r.Key.Opcode,r=>r.Value);
+        var routes=LocalTalismanModule.Routes(new ushort[]{19,20,27,44,143,160,777}.Select(op=>new KeyValuePair<RouteKey,IFrameHandler>(
+            new(TransportKind.Game,PacketDirection.ClientToServer,1,op),bootstrap)),id=>catalog.Box(id) is not null,gifts.Get).ToDictionary(r=>r.Key.Opcode,r=>r.Value);
         var frames=new List<WirePacket>();
         var context=new RouteContext(session,(raw,_)=>
         {
@@ -234,6 +236,19 @@ internal static class TalismanTests
         int expected=(await Rows()).Count(x=>x.Slot>=80&&!x.Locked&&catalog.Rules.Find(x.Template) is {Rarity:2})/3;
         rows=await Run(1817,Header().U8(0).U8(0).U8(1).U32(2).Bytes());
         Check.True(rows.Any(x=>x is {Slot:200,Locked:true})&&frames.Single(f=>f.Class==1).Body[1]==expected&&expected>=2);
+        // 光芒圣痕护石自选礼盒：男鬼剑士 / 剑魂 / 无形剑舞。拒绝跨分类选择，回滚不吞盒。
+        ushort source=Slot(selectBox);
+        byte[] Select(ushort slot,byte branch)=>new PacketWriter().U16(slot).U32(1).U8(0).U8(branch).U32(100401046).U16(0).Bytes();
+        Check.Equal("Ordinary",(await Send(160,Select(Slot(box),0))).Outcome);
+        Check.Equal("LocalTalismanRejected",(await Send(160,Select(source,1))).Outcome);
+        Check.Equal(1L,Count(selectBox));
+        var prior=rows;
+        rows=await Run(160,Select(source,0));
+        var chosen=rows.Single(x=>!prior.Any(x.Same));
+        Check.True(chosen is {List:46,Slot:<80,Template:100401046}&&chosen.Sockets.AsSpan(2,3).ToArray().Distinct().Count(x=>x is >=1 and <=5)==3);
+        Check.True(Count(selectBox)==0&&Count(100401046)==0&&Count(LocalTalismanRules.NightDust)==100);
+        Check.True(frames.Select(x=>x.Opcode).SequenceEqual(new ushort[]{160,13,13})&&frames[2].Body[0]==46);
+        Check.Bytes(LocalCommercePackets.SelectionBoxOpened(selectBox,source,[new(100401046,1,0)]),frames[0].Body);
         // 护石行存在时普通背包仍能冷读。
         Check.True(LocalItemRules.SameAssets(Assets(),await store.ReadAssetsAsync(Owner(),default)));
         static byte[] LocalSort()=>Convert.FromHexString("06000000102E18132000");

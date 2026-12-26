@@ -19,6 +19,15 @@ public sealed partial class LocalPvfItemTemplates : ILocalGrantedQuestTickets
     internal void BindUses(LocalCommerceCatalog catalog)=>_useCatalog=catalog;
     public LocalItemTemplate? GetGm(uint id)=>_gmItems.GetValueOrDefault(id)??Get(id);
 
+    /// <summary>物品显示名，读不到时返回空。</summary>
+    public string? GmItemName(uint id)
+    {
+        if((_resources.TryResolve("stackable",id)??_resources.TryResolve("equipment",id)) is not {} path||_resources.OptionalText(path) is not {} text)return null;
+        var match=Regex.Match(text,@"\[name\]\s*`([^`]*)`",RegexOptions.IgnoreCase);
+        string name=match.Success?_resources.LocalizedText(match.Groups[1].Value).Trim():"";
+        return name.Length==0||Regex.IsMatch(name,@"^<\d+::[^>]+>$")?null:name;
+    }
+
     // Display-only. Read the catalog path, not the acquisition/template preparation path.
     public string GmItemDescription(string path)
     {
@@ -105,6 +114,10 @@ public sealed partial class LocalPvfItemTemplates : ILocalGrantedQuestTickets
     {
         definition=NormalizeGmFields(definition);
         var script=new GiftResourceScript(definition);
+        // 公会硬币写了两遍类型，客户端以后一个为准。
+        var types=script.Fields.Where(f=>f.Name=="stackable type").ToArray();
+        for(int i=types.Length-2;i>=0;i--)definition=definition.Remove(types[i].Start,types[i].End-types[i].Start);
+        if(types.Length>1)script=new GiftResourceScript(definition);
         if(equipment&&Regex.IsMatch(script.Section("equipment type"),@"^`\[(?:[^\]]+ avatar|creature|artifact (?:red|blue|green))\]`(?:\s+\d+)?$"))return null;
         try{return LocalPvfGiftItemTemplates.Parse(id,equipment,definition,hash,tokens);}
         catch(InvalidDataException){/* Use-action fields cannot disqualify an intact source instance. */}
@@ -123,6 +136,7 @@ public sealed partial class LocalPvfItemTemplates : ILocalGrantedQuestTickets
         {
             "material" or "material instant item"=>"material",
             "material expert job"=>"material expert job",
+            "flag gem" when type=="`[flag gem]` 0"=>"flag gem",
             "quest"=>"quest",
             _=>"waste"
         };

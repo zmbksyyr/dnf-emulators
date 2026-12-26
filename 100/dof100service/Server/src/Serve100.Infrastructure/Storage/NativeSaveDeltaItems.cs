@@ -55,6 +55,16 @@ public static partial class NativeSaveExport
             long holder=Holder(before);
             CheckSlot(db,holder,before,occupied:true);
             bool same=after!=null&&SameSlot(before,after)&&before.Template==after.Template;
+            if(same&&before.Attributes.ChangeAbility!=0&&after!.Attributes.ChangeAbility==0)
+                db.Execute("""
+                    UPDATE native_item_growth SET change_ability=0
+                    WHERE character_id=@p0 AND list=@p1 AND slot=@p2 AND template=@p3
+                    """,holder,before.List,before.Slot,before.Template);
+            if(same&&before.Attributes.Amalgamation!=0&&after!.Attributes.Amalgamation==0)
+                db.Execute("""
+                    UPDATE native_item_growth SET amalgamation=0,custom_ability_grades=0
+                    WHERE character_id=@p0 AND list=@p1 AND slot=@p2 AND template=@p3
+                    """,holder,before.List,before.Slot,before.Template);
             if(Material(before))
             {
                 if(!same)db.Execute($"DELETE FROM {MaterialTable(before)} WHERE account_id=@p0 AND slot=@p1",owner,before.Slot);
@@ -80,11 +90,14 @@ public static partial class NativeSaveExport
             }
             else if(Ordinary(before))
             {
-                if(after!=null&&Ordinary(after)&&before.Template==after.Template)
+                if(after!=null&&Ordinary(after)&&(before.Template==after.Template||
+                    SameSlot(before,after)&&after.Attributes.ChangeAbility!=0))
                 {
                     // Keep all unknown native columns and dependent rows attached to their UID during swaps.
                     int stage=moves.Count;
                     Relocate(db,holder,before.List,before.Slot,holder,255,stage,before.Template);
+                    // 光影升级/遴选转甲只换模板，原有融合、孔位、封装等记录继续跟随同一实例。
+                    if(before.Template!=after.Template)ChangeItemTemplate(db,holder,255,stage,after.Template);
                     moves.Add((holder,stage,after));
                 }
                 else RemoveOrdinary(db,holder,before,after!=null);

@@ -5,9 +5,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {chromium} = require('playwright');
 const root = path.resolve(__dirname, '../Server/GmWeb');
-const tabs = ['overview', 'inventory', 'equip-options', 'cargo', 'give', 'stackables', 'compose', 'weiyang',
+const tabs = ['overview', 'equip-options', 'cargo', 'stackables', 'weiyang',
     'quests', 'mercenary', 'wedding', 'mail', 'wardrobe', 'gifts', 'clears', 'assist', 'save-values', 'event-center', 'guild-hall', 'market',
-    'raid-progress', 'drop-rates', 'dungeon-rules'];
+    'raid-progress', 'drop-rates', 'dungeon-rules', 'account-manager', 'hot-update', 'item-query', 'self-loop',
+    'auction-bot', 'pickup-announce'];
 const actions = ['grow', 'complete-quests', 'unlock-special-slots', 'set-sp', 'set-tp',
     'expertjob', 'creature-effect', 'reset-skills', 'reset-fatigue', 'pvp-exp', 'pvp-rank'];
 const supported = ['character.growtype', 'quest.complete', 'character.unlock', 'character.set-sp',
@@ -99,7 +100,7 @@ async function test(browser, nativeEditing) {
         for (const tab of tabs) await go(tab);
         await go('overview');
         assert.equal(writes.length, 0, 'navigation must never change state');
-        await page.locator('.arad-character-open').click();
+        if (!await page.locator('#workspace > #gm-targets').isVisible()) await page.locator('.arad-character-open').click();
         await page.locator('[data-adventure-account]').click();
         await page.waitForFunction(() => document.querySelector('#adventure-status').textContent.includes('测试后端'));
         assert.ok(gets.includes('accounts/' + uid + '/adventure'));
@@ -229,7 +230,13 @@ async function test(browser, nativeEditing) {
             reinforceMaximum: 31, forgeMaximum: 8};
         responses['items/456'] = {id: 456, name: potion.name, grant: 'mail', maximumCount: 9, grantable: true};
         await page.evaluate(() => refresh());
-        await go('inventory');
+        await go('overview');
+        const view = name => page.locator('[data-panel=overview] [data-inventory-view="' + name + '"]');
+        assert.equal(await view('simulation').getAttribute('aria-pressed'), 'true');
+        await view('list').click();
+        assert.ok(await page.locator('#inventory-grid.is-list').isVisible());
+        await view('grid').click();
+        assert.equal(await view('grid').getAttribute('aria-pressed'), 'true');
         const tile = slot => page.locator('[data-inventory-key="0:' + slot + '"]');
         const remove = page.locator('#inventory-detail [data-inventory-delete]');
         await tile(13).click();
@@ -313,8 +320,11 @@ async function test(browser, nativeEditing) {
 
         responses.equipment = {items: [{id: 123, name: weapon.name, type: 'weapon', level: 100,
             jobs: '[swordman]', rarity: 4}], total: 1};
-        await go('give');
-        await page.locator('#item-results button').click();
+        responses.stackables = {items: [{id: 456, name: potion.name, type: 'item'}], total: 1};
+        await go('stackables');
+        const gear = page.locator('#stack-results tr[data-kind=equipment][data-item-id="123"]');
+        const stack = page.locator('#stack-results tr[data-kind=stackable][data-item-id="456"]');
+        await gear.getByRole('button', {name: '发放…'}).click();
         next = {status: 503, json: {error: '未确认回执'}};
         await page.locator('#equipment-send').click();
         await idle();
@@ -330,13 +340,10 @@ async function test(browser, nativeEditing) {
         assert.match(await page.locator('.gm-feedback p').textContent(), /回城后投递/);
         assert.match(await page.locator('.operation-history li').first().textContent(), /已排队/);
         assert.ok(await page.locator('.gm-feedback button').first().isHidden());
-        responses.stackables = {items: [{id: 456, name: potion.name, type: 'item'}], total: 1};
-        await go('stackables');
-        await page.locator('#stack-results input').fill('5');
+        await stack.locator('.stack-quantity').fill('5');
         next = {json: {message: '已投递', status: 'Granted', queued: false, mailId: 99}};
-        page.once('dialog', dialog => dialog.accept());
         const delivered = page.waitForResponse(r => r.url().endsWith('/stackable-mail'));
-        await page.locator('#stack-results button.write').click();
+        await stack.locator('button.write').click();
         await delivered;
         await idle();
         assert.equal(writes.at(-1).key, 'characters/7/stackable-mail');
@@ -359,9 +366,10 @@ async function test(browser, nativeEditing) {
         }, {times: 1});
         const lookup = page.waitForResponse(r => r.url().endsWith('/items/456'));
         page.once('dialog', dialog => { stalePrompt = true; return dialog.dismiss(); });
-        await page.locator('#stack-results button.write').click();
+        await stack.locator('button.write').click();
         await (await lookup).finished();
-        await go('inventory');
+        await go('overview');
+        await view('grid').click();
         assert.equal(await page.evaluate(() => DNF100GMContext.getCharacter().id), 8);
         assert.equal(stalePrompt, false);
         assert.equal(writes.length, beforeSwitch);

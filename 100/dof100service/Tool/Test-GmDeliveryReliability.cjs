@@ -36,7 +36,7 @@ async function run(browser) {
                 nativeEditing:true,onlineAdminReady:true,onlineMailReady:true},
             setup:{configured:true,launcherManaged:true}, capabilities:{items:[]},
             roster:{accounts:[characters[0]],characters}, 'resource-progress':{state:'idle'},
-            'stackable-types':[{type:'etc',count:4}],
+            'stackable-types':[{type:'etc',count:4}], equipment:{total:0,items:[]},
             stackables:{total:4,items:[0,1,2,3].map(id=>({id,name:id?'物品'+id:'金币',type:'etc'}))}
         };
         return route.fulfill({json:mock[key] ?? (key.endsWith('/progress')?{level:90,revision:'1'}:[])});
@@ -48,22 +48,23 @@ async function run(browser) {
     await page.evaluate(()=>document.querySelector('[data-tab=stackables]').click());
     await page.waitForSelector('#stack-results tr');
     assert.equal(await page.locator('#stack-results tr').first().locator('.gm-add-item, .write').count(),0);
-    const pendingInputs = () => page.evaluate(()=>['#gm-compose-code','#gm-compose-count','#batch-text','#stack-results .stack-quantity']
+    const pendingInputs = () => page.evaluate(()=>['#batch-code','#batch-count','#batch-text','#stack-results .stack-quantity']
         .map(s=>document.querySelector(s).value));
     await page.locator('#stack-results .stack-quantity').first().fill('9');
-    await page.click('[data-work-tab=overview]');
-    await page.click('#send-mail');
-    await page.fill('#gm-compose-code','2');
-    await page.fill('#gm-compose-count','7');
-    await page.evaluate(()=>{document.querySelector('#batch-text').value='1 4'});
+    // 批量窗口未提交的按码输入、粘贴内容和搜索行数量均按角色保存。
+    await page.click('#batch-open');
+    await page.fill('#batch-code','2');
+    await page.fill('#batch-count','7');
+    await page.click('#batch-paste');
+    await page.fill('#batch-text','1 4');
     await page.evaluate(()=>DNF100GMContext.selectCharacter('2'));
     assert.deepEqual(await pendingInputs(),['','1','','1']);
-    await page.fill('#gm-compose-code','3');
+    await page.fill('#batch-code','3');
     await page.evaluate(()=>DNF100GMContext.selectCharacter('1'));
     assert.deepEqual(await pendingInputs(),['2','7','1 4','9']);
-    await page.fill('#gm-compose-code','');
-    await page.evaluate(()=>{document.querySelector('#batch-text').value=''});
-    await page.click('[data-work-tab=stackables]');
+    await page.fill('#batch-code','');
+    await page.fill('#batch-text','');
+    await page.click('#batch-close');
     await page.locator('#stack-results .stack-quantity').first().fill('1');
     const clicks = page.evaluate(()=>Promise.all(Array.from({length:10},(_,i)=>GmBatch.add(i+1,1,'物品'+(i+1)))));
     await page.waitForFunction(()=>GmBatch.snapshot().pending>0);
@@ -82,6 +83,10 @@ async function run(browser) {
     await page.click('#batch-rebind');
     assert.equal((await state()).recipient.id,2);
     assert.equal(writes.length,0);
+    // 第二个角色保留着尚未加入的代码，必须先处理这一行。
+    assert.equal(await page.inputValue('#batch-code'),'3');
+    assert.equal(await page.locator('#batch-send').isDisabled(),true);
+    await page.fill('#batch-code','');
     page.once('dialog', d=>d.accept());
     await page.click('#batch-send');
     await page.waitForFunction(()=>!GmBatch.snapshot().locked);

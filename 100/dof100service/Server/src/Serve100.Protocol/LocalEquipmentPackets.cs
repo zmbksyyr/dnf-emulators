@@ -10,6 +10,8 @@ public sealed record LocalEquipmentView(byte Slot,uint TemplateId,uint QualitySe
     public byte AmplificationType { get; init; }
     public ushort AmplificationValue { get; init; }
     public uint LinkedTemplateId { get; init; }
+    public uint Amalgamation {get;init;}
+    public uint ChangeAbility {get;init;}
     public byte[] LinkedRaw { get; init; } = [];
     public byte[] AvatarSockets { get; init; } = [];
     public byte[] AvatarColors { get; init; } = [];
@@ -101,6 +103,9 @@ public static class LocalEquipmentPackets
             // 库存 +114 的五字节是 Mode1 的第一个五字节块（+62）；最后一块（+98）对应库存 +148。
             // 成品服 20261221-222433 神话 100390336：库存 01 01 01 01 00，Mode1 +62 同值，+98 全零。
             raw.AsSpan(114,5).CopyTo(r.AsSpan(62,5));
+            if(row.Amalgamation!=0)r[81]|=4;
+            BinaryPrimitives.WriteUInt32LittleEndian(r.AsSpan(82),row.Amalgamation);
+            BinaryPrimitives.WriteUInt32LittleEndian(r.AsSpan(90),row.ChangeAbility);
             // 0340A4AE 读完期限后，0340A4BF 读普通装备的孔位块。与库存核心一样，
             // 每个已开孔都有一个 U32（空孔为 FFFFFFFF），锻造及后续字段整体顺延。
             if(raw[60]==0&&raw[0x47]==0)return r;

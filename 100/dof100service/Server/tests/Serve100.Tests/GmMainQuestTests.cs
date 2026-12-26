@@ -16,6 +16,7 @@ internal static class GmMainQuestTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("GM main quests include current level and preserve branch, collisions and ordinary skip bounds",Rules);
+        yield return("GM main quests at 100 finish only eligible area chains without changing prior choices",Areas);
         yield return("GM main quests roster owner and players rollback, replay and native flags",Roster);
         yield return("GM main quests HTTP capability, preview, stale rejection, commit and exact replay",Http);
     }
@@ -23,8 +24,8 @@ internal static class GmMainQuestTests
     private static readonly LocalPastQuestDefinition Root=new(100,2,-1,-1,-1,true,0,[],[],[],[],[],[],new string('A',64));
     private sealed class Catalog : ILocalQuestCatalog,ILocalPastQuestCatalog
     {
-        public ImmutableArray<LocalQuestDefinition> All=>[];
-        public LocalQuestDefinition? Get(ushort id)=>null;
+        public ImmutableArray<LocalQuestDefinition> All {get;init;}=[];
+        public LocalQuestDefinition? Get(ushort id)=>All.FirstOrDefault(q=>q.Id==id);
         public uint ExperienceReward(LocalQuestDefinition q,byte level)=>throw new Exception("GM skip cannot issue rewards");
         public ImmutableArray<LocalPastQuestDefinition> PastQuests {get;init;}=
         [
@@ -35,6 +36,34 @@ internal static class GmMainQuestTests
             Root with {Id=106,Children=[998]},Root with {Id=107,Targets=[new(0,1,1)]},
             Root with {Id=108,NonTargets=[new(0,0,0)]}
         ];
+    }
+
+    private static Task Areas()
+    {
+        LocalQuestDefinition Gate(ushort id,ushort previous,string grade="episode")=>new(id,LocalQuestKind.MeetNpc,-1,[28],
+            Root.Hash,95,255,-1,-1,-1,grade,0,previous==0?[]:[[previous]],[],[],[],[],[],[],[],null);
+        var catalog=new Catalog {PastQuests=[Root with {Id=12122,Level=95}],All=[
+            Gate(12196,12122),Gate(12168,12196),Gate(12169,12168),Gate(12170,12169),Gate(12171,12170),Gate(12172,12171),
+            Gate(12173,12122),Gate(12174,12173),Gate(12175,12174),Gate(12176,12175),Gate(12177,12176),
+            Gate(8717,0,"side"),Gate(8718,8717,"side"),Gate(8719,8718,"side"),Gate(8720,8719,"side"),Gate(8721,8720,"side"),
+            Gate(8672,0,"side"),Gate(8681,0,"side"),Gate(8682,8681,"side"),Gate(8925,6211,"mission"),Gate(8935,8925,"side"),
+            Gate(6069,0),Gate(6070,6069),Gate(6071,6070),Gate(12185,12143,"side"),Gate(8927,3156,"side"),
+            Gate(10100,0,"side"),Gate(6225,0)]};
+        var active=new LocalActiveQuest(Root.Hash,[1],ImmutableHashSet<string>.Empty);
+        var profile=LocalGameplayProfile.Empty with {Initialized=true,Quests=LocalQuestState.Empty with {
+            Cleared=LocalQuestState.Empty.Cleared.Add(3156,1).Add(12143,1).Add(555,2).Add(10100,1).Add(6211,1),
+            Active=LocalQuestState.Empty.Active.Add(12173,active).Add(12196,active).Add(6225,active)}};
+        var plan=LocalGmMainQuests.Plan(catalog,0,100,profile);
+        Check.True(plan.Ids.SequenceEqual(new ushort[]{6069,6070,6071,8672,8681,8682,8717,8718,8719,8720,8721,8925,8927,8935,12122,12168,12169,12170,12171,12172,
+            12173,12174,12175,12176,12177,12185,12196}));
+        Check.True(plan.State.Active.Count==1&&plan.State.Active[6225]==active);
+        Check.True(profile.Quests.Cleared.All(row=>plan.State.Cleared[row.Key]==row.Value));
+        Check.Equal(0,LocalGmMainQuests.Plan(catalog,0,100,profile with {Quests=plan.State}).Ids.Length);
+        Check.True(LocalGmMainQuests.Plan(catalog,0,99,profile).Ids.SequenceEqual(new ushort[]{12122}));
+        var gated=LocalGmMainQuests.Plan(catalog,0,100,profile with {Quests=LocalQuestState.Empty});
+        Check.True(gated.State.Cleared.ContainsKey(8672)&&!gated.State.Cleared.ContainsKey(8925)&&!gated.State.Cleared.ContainsKey(8935));
+        Check.True(gated.Ids.Contains((ushort)10100)&&!gated.State.Cleared.ContainsKey(12185)&&!gated.State.Cleared.ContainsKey(8927));
+        return Task.CompletedTask;
     }
 
     private static async Task<LocalGmGameTests.Fixture> Prepare()
@@ -144,7 +173,9 @@ internal static class GmMainQuestTests
     {
         var f=await Prepare();
         await f.Store.ReleaseOwnerAsync(f.Account.OwnerGuid,default);
-        var catalog=new Catalog();
+        var gate=LocalQuestCatalog.Parse(8935,LocalGameplayRulesTests.MeetNpc+
+            "[name]\n`[伊希斯攻坚战]前往夜之摩天楼`\n[pre required quest]\n8925\n[/pre required quest]\n");
+        var catalog=new Catalog{All=[gate,gate with {Id=100,Name="主线",Required=[]},gate with {Id=888,UnsupportedReason="unsupported"}]};
         using var operators=new LocalGmOperatorService(Program.Work,new(["local"]),NullLogger<LocalGmOperatorService>.Instance,
             webExecutor:()=>f.Executor(catalog));
         string root=Path.Combine(Program.Work,"main-quests-web-"+Guid.NewGuid().ToString("N"));
@@ -178,6 +209,13 @@ internal static class GmMainQuestTests
                 return JsonSerializer.Deserialize<JsonElement>(text);
             }
             var preview=await Preview();
+            Task<JsonElement> QuestList()=>http.GetFromJsonAsync<JsonElement>("api/characters/1/quests",timeout.Token);
+            var listed=(await QuestList()).GetProperty("quests").EnumerateArray().ToArray();
+            var available=listed.Single(row=>row.GetProperty("questId").GetInt32()==8935);
+            Check.Equal("available",available.GetProperty("status").GetString());
+            Check.Equal("[伊希斯攻坚战]前往夜之摩天楼",available.GetProperty("name").GetString());
+            Check.Equal("[8925]",available.GetProperty("prerequisites").GetRawText());
+            Check.True(!listed.Any(row=>row.GetProperty("questId").GetInt32()==888));
             Check.Equal(3,preview.GetProperty("questCount").GetInt32());
             Check.Equal("[99,100,101]",preview.GetProperty("questIds").GetRawText());
             var op=new {revision=preview.GetProperty("revision").GetString(),requestId=Guid.NewGuid()};
@@ -188,6 +226,9 @@ internal static class GmMainQuestTests
             Check.Equal(3,(await Post(op)).GetProperty("questCount").GetInt32());
             Check.True((await Post(op)).GetProperty("replay").GetBoolean());
             var after=await Preview();
+            var completed=(await QuestList()).GetProperty("quests").EnumerateArray().Single(row=>row.GetProperty("questId").GetInt32()==100);
+            Check.Equal("completed",completed.GetProperty("status").GetString());
+            Check.Equal("主线",completed.GetProperty("name").GetString());
             Check.Equal(0,after.GetProperty("questCount").GetInt32());
             Check.Equal(preview.GetProperty("gold").GetInt64(),after.GetProperty("gold").GetInt64());
             await Post(op with {requestId=Guid.NewGuid()},HttpStatusCode.Conflict);

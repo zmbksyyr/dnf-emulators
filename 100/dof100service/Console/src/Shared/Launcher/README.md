@@ -6,7 +6,7 @@
 
 本启动器只做“能进游戏并正常切换城镇/区域”所需的最小客户端改动：
 
-- 不启动成品 `ClientHost`，不加载 `ClientEnhancement`、`DnfCapture` 或任何客户端插件。
+- 不启动成品 `ClientHost` 和 `DnfCapture`。只有带 `--enhance`（设置里的「真 16:9 宽屏」）时才加载客户端里的 `ClientEnhancement`。
 - 不加载、不查找、不依赖 `DNF100CN.Launcher.Kernel.dll`；TCLS、回环频道和 native-notify 全部由本目录代码与内嵌 payload 完成。
 
 ## 启动流程
@@ -20,6 +20,8 @@
    | `DNFBase.dll` | `925794A3AD50535C022FE7EF5789E5B1031EB83A960781260AAE90785F9957C0` |
    | `TenProxy.dll` | `8E6C978EE255996FCBBE235EDFD502DEB5BAF3D5210A3130AEF98BA3D66E0FA3` |
 
+   校验通过的结果记在日志目录的 `verify-cache.json`；大小和修改时间都没变时直接用，变了就重新计算。
+
 3. 检查图片和音效索引，然后用匹配客户端同款票据和环境变量启动 `DNF.exe`（默认客户端目录 `D:\WeGameApps\DNF100`，可在控制台修改）。
 4. 在 DNF 进程内安装 5 个 TCLS 字段桩（16 KiB 代码块分配在 `DNF.exe+0x10000000` 附近，字符串写入函数 `DNF.exe+0x12C3D0`）：
 
@@ -32,8 +34,11 @@
    | Tail（`9n2b1c8r3w7y`） | `0x2FB6FD5` |
 
 5. 将 `DNF.exe+0x364736F` 的回环地址排除分支 `0F85EB010000` 改成 6 个 `90`，放行 `127.0.0.2` 频道选择。
-6. 跳过音效包逐条大小检查：`DNF.exe+0x49F5088` 改为 `BF02000000EB42`，`+0x49F50E2` 改为 6 个 `90`。原逻辑读 `audio.xml` 时会把 NPK 开关约 3.7 万次。只改内存；对不上原始字节或窗口出现 1 秒后仍没装上就跳过，不影响进游戏。代价是音效包损坏时启动阶段不会提前发现。
+6. 在 DNF 进程的 `kernelbase!CreateProcessW` 入口装过滤：命中 `TPHelper.exe`、`TP3Helper.exe`、`TPHelper.Installer.exe` 时返回“找不到文件”，其他进程照常启动。入口字节不符就跳过，不影响进游戏。`--no-tp-helper-filter` 关闭。以前的“跳过音效包逐条大小检查”在当前客户端对不上字节，每次白等 1 秒，已删除。
 7. 等 DNF 连接游戏端口 `10019` 后安装内置 native-notify 补丁。
+8. 带 `--enhance` 时加载 `ClientEnhancement\DNF100CN.ClientEnhancement.dll`（固定 SHA256，见 `Widescreen.cs`；本地调试改过的 DLL 时设 `S9A1_CLIENT_ENHANCEMENT_ALLOW_MODIFIED=1`）。在 `0x1550B0000` 写引导桩，把 `DNF.exe+0x5029EE7` 的调用改到桩上，由游戏线程加载。日志在 `client-enhancement.log`。
+
+单机服没开时，控制台生成一次性票据，经环境变量 `SERVE100_PREISSUED_LOGIN` 交给服务端。看到服务端输出 `PreissuedLoginAccepted` 且数据缓存已就绪，就提前打开游戏，两边同时加载；旧版服务端没有这条输出，会自动等它就绪后再登录。
 
 ## 图片和音效资源索引
 

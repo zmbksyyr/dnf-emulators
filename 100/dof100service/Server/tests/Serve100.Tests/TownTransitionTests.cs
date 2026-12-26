@@ -182,7 +182,9 @@ internal static partial class TownTransitionTests
             using var client=await Open(fixture);ushort id=await CreateReady(client,"SOFTROUTE");
             foreach(var body in new[]{TownBody(town:99,previousArea:1),TownBody(area:2,previousArea:1),
                 TownBody(previousTown:37,previousArea:1),TownBody(previousArea:9),
-                TownBody(x:ushort.MaxValue,previousArea:1),TownBody(direction:8,previousArea:1)})
+                TownBody(x:ushort.MaxValue,previousArea:1),TownBody(direction:8,previousArea:1),
+                // 码头出口的 -2/-2 请求：回绝并保留连接。
+                TownBody(town:uint.MaxValue-1,area:254,x:0,y:0,previousArea:1)})
                 await RefusedTownChange(fixture,client,body,50);
             await LocalEntryTests.Send(client,36,TownBody(area:0,x:433,y:311,previousArea:1),52);
             await ReadAreaAndTown(client,52,id,38,0,433,311,5);AssertCharacter(fixture,38,0,433,311,5,1);

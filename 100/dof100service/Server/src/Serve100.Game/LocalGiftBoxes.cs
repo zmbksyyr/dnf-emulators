@@ -61,7 +61,7 @@ public static partial class LocalGiftBoxRules
         byte categoryIndex=0,byte categorySubIndex=0)
         =>Plan(account,before,slot,selections,definition,now,categoryIndex,categorySubIndex).Assets;
 
-    private static void ValidateSource(LocalCharacter character,LocalAssetsSnapshot before,LocalItemAsset source,
+    internal static void ValidateSource(LocalCharacter character,LocalAssetsSnapshot before,LocalItemAsset source,
         LocalGiftBoxDefinition definition,DateTimeOffset now)
     {
         if(!LocalItemRules.SameBoxSourceTemplate(source.Template,definition.Template) || source.Attributes.Locked || !LocalItemRules.OrdinaryNew(source)

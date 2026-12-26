@@ -13,12 +13,25 @@ internal static class Program
         if(args is ["--send-ctrl-break",..])return Dnf100.Launcher.Core.Native.DetachedProcess.RunHelper(args);
         string dist=Directory.GetParent(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory))!.FullName;
         using var gate=new Mutex(true,@"Local\S9A1GM_"+Session.HashText(dist.ToUpperInvariant())[..22],out bool first);
-        if(!first){MessageBox.Show("当前目录已有 GM 副本正在编辑，请返回已打开的编辑器。");return 1;}
+        bool open=args is [] or ["--open-workspace"];
+        if(!first)
+        {
+            if(open)Workspace.Open();
+            return args is ["--check-copy"] ? 1 : 0;
+        }
         if(args is ["--check-copy"])return CheckAsync(dist).GetAwaiter().GetResult();
-        if(args.Length!=0)return 2;
-        ApplicationConfiguration.Initialize();
-        Application.Run(new Editor(dist));
-        return 0;
+        if(args is ["--close-unfinished"])
+        {
+            try { new Session(dist,Console.WriteLine).CloseUnfinishedAsync().GetAwaiter().GetResult();return 0; }
+            catch(Exception e){Console.Error.WriteLine(e.Message);return 1;}
+        }
+        if(!open&&args is not ["--workspace"])return 2;
+        try { Workspace.RunAsync(dist,open).GetAwaiter().GetResult();return 0; }
+        catch(Exception e)
+        {
+            if(open)MessageBox.Show(e.Message,"网页 GM · 存档副本");
+            return 1;
+        }
     }
 
     // Exercises the distributed binaries on a disposable dist tree. Never applies edits.

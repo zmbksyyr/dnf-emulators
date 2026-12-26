@@ -5,6 +5,12 @@ namespace Serve100.Host;
 
 internal static class LocalDungeonFlow
 {
+    internal static LocalDungeonWireMonster[] WireMonsters(LocalDungeonDefinition dungeon,LocalDungeonRoom room)
+    {
+        int escort=LocalWisdomStory.StormEscortIndex(dungeon,room);
+        return room.Monsters.Select((m,i)=>new LocalDungeonWireMonster(m.Code,m.Level,m.Type)
+            {AiScriptIndex=m.AiScriptIndex,NativeSpawnIndex=m.NativeSpawnIndex,HellPhase=m.HellPhase,FriendlyFollower=i==escort}).ToArray();
+    }
     private static byte WisdomDropType(LocalDungeonDefinition definition)=>definition.WisdomReward?.Pool switch
     {3=>6,2=>3,0 or 1=>0,_=>throw new ProtocolException("Wisdom presentation has no frozen reward")};
     public static async ValueTask<RouteResult> SendAsync(WirePacket packet,LocalDungeonOutcome outcome,RouteContext context,CancellationToken token)
@@ -131,7 +137,7 @@ internal static class LocalDungeonFlow
         ValueTask Reply(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,op,packet.Sequence,body),token);
         ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,packet.Sequence,body),token);
         ValueTask MissingWisdomTickets()=>Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
-            $"时间引导石不足，进入智慧的引导需要{outcome.RequiredEntryTickets}个，请补足材料或使用有效通行证。"));
+            $"时间引导石不足，进入{LocalWisdomRules.Name(outcome.RequiredEntryDungeon)}需要{outcome.RequiredEntryTickets}个，请补足材料或使用有效通行证。"));
     }
 
     internal static async ValueTask SendRoomAsync(LocalDungeonOutcome outcome,RouteContext context,ushort sequence,CancellationToken token)
@@ -144,7 +150,7 @@ internal static class LocalDungeonFlow
         if(dungeon.Id==LocalWisdomRules.Dungeon&&outcome.Run.CreateCurrentRoom)
             await Notice(1774,LocalDungeonPackets.WisdomPreparedDrop(WisdomDropType(dungeon)));
         await Notice(29,LocalDungeonPackets.Start(new(dungeon.Id,dungeon.MazeIndex,dungeon.BossX,dungeon.BossY,next.X,next.Y,next.MapId,outcome.Run.Seed,
-            next.Monsters.Select(m=>new LocalDungeonWireMonster(m.Code,m.Level,m.Type){AiScriptIndex=m.AiScriptIndex,NativeSpawnIndex=m.NativeSpawnIndex,HellPhase=m.HellPhase}).ToArray(),LocalDungeonNavigation.SceneActorBase(outcome.Run),outcome.Run.CreateCurrentRoom)
+            WireMonsters(dungeon,next),LocalDungeonNavigation.SceneActorBase(outcome.Run),outcome.Run.CreateCurrentRoom)
             {Companions=next.Companions.Select(c=>new LocalDungeonWireCompanion(c.Code,c.Level,c.Type,c.ScriptIndex)).ToArray(),TransitionMode=outcome.Run.TransitionMode}));
         if(outcome.Run.Gate!=LocalSirocoRun.Gate)await Notice(36,LocalEntryPackets.Fatigue(actor));
         if(LocalRaid.IsGate(outcome.Run.Gate))await LocalRaidModule.BoardAsync(context,sequence,token);
@@ -204,10 +210,10 @@ internal static class LocalDungeonFlow
         bool acknowledgeEntry,CancellationToken token)
     {
         var selected=outcome.Account.Selected??throw new ProtocolException("Dungeon entry has no committed character");
-        var actor=LocalEntryModule.View(selected);var definition=outcome.Run.Definition!;
+        var actor=LocalEntryModule.CombatView(selected);var definition=outcome.Run.Definition!;
         var room=outcome.Run.Room??definition.Start;
         var run=new LocalDungeonWireRun(definition.Id,definition.MazeIndex,definition.BossX,definition.BossY,
-            room.X,room.Y,room.MapId,outcome.Run.Seed,room.Monsters.Select(m=>new LocalDungeonWireMonster(m.Code,m.Level,m.Type){AiScriptIndex=m.AiScriptIndex,NativeSpawnIndex=m.NativeSpawnIndex,HellPhase=m.HellPhase}).ToArray(),LocalDungeonNavigation.ActorBase(outcome.Run))
+            room.X,room.Y,room.MapId,outcome.Run.Seed,WireMonsters(definition,room),LocalDungeonNavigation.ActorBase(outcome.Run))
             {Companions=room.Companions.Select(c=>new LocalDungeonWireCompanion(c.Code,c.Level,c.Type,c.ScriptIndex)).ToArray(),
                 Difficulty=definition.Difficulty,ChallengeStage=definition.ChallengeStage,
                 Wisdom=definition.Id==LocalWisdomRules.Dungeon,HellType=definition.WisdomReward?.Pool switch {3=>6,2=>3,_=>(byte)0}};
@@ -218,7 +224,7 @@ internal static class LocalDungeonFlow
         if(acknowledgeEntry)await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,16,sequence,
             LocalDungeonPackets.EntryAccepted(actor.Id)),token);
         if(outcome.RaidDeathRecovered)await Notice(32,LocalRevivalPackets.State(actor.Id,true));
-        if((definition.Id==LocalWisdomRules.Dungeon||definition.EntryMaterialCount>0)&&outcome.Assets is {} assets)
+        if((LocalWisdomRules.Supported(definition.Id)||definition.EntryMaterialCount>0)&&outcome.Assets is {} assets)
             await Notice(13,LocalAssetsModule.BagPacket(assets));
         if(definition.Abaddon)await AbaddonAsync(context,sequence,token);
         await Notice(5,LocalDungeonPackets.Permissions([definition.Id]));

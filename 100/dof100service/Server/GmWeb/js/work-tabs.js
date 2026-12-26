@@ -4,7 +4,7 @@
     const nav = document.querySelector(".tool-navigation");
     const panels = new Set([...document.querySelectorAll("#content [data-panel]")].map(el => el.dataset.panel));
     const routes = new Map([...nav.querySelectorAll("button[data-tab]")]
-        .filter(button => panels.has(button.dataset.tab)).map(button => [button.dataset.tab, button]));
+        .filter(button => panels.has(button.dataset.tab) && !button.hasAttribute("data-live-only")).map(button => [button.dataset.tab, button]));
     const home = "overview", key = "gm-work-tabs.v1";
     const title = id => {
         const route = routes.get(id);
@@ -12,11 +12,11 @@
     };
     let saved;
     try { saved = JSON.parse(localStorage.getItem(key)); } catch {}
-    const ids = Array.isArray(saved?.tabs) ? saved.tabs.filter(id => routes.has(id)) : [];
+    const ids = Array.isArray(saved?.tabs) ? saved.tabs.map(gmPageKey).filter(id => routes.has(id)) : [];
     let tabs = [...new Set([home, ...ids])];
     const requested = location.hash.slice(1);
     const current = nav.querySelector("button[data-tab].active")?.dataset.tab || home;
-    let active = routes.has(requested) ? requested : tabs.includes(saved?.active) ? saved.active : current;
+    let active = routes.has(requested) ? requested : tabs.includes(gmPageKey(saved?.active)) ? gmPageKey(saved.active) : current;
 
     const bar = document.createElement("nav");
     bar.id = "gm-work-tabs";

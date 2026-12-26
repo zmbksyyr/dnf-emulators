@@ -6,11 +6,11 @@ namespace Serve100.Host;
 /// <summary>Included inside LocalRevivalModule's existing shared projection gate.</summary>
 public static class LocalDungeonDropsModule
 {
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner)
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,Action<GmPickupNotice>? picked=null)
     {
         foreach(var route in inner)
             if(route.Key is not {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:43})yield return route;
-        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,43),new Handler());
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,43),new Handler(picked));
     }
     public static LocalDungeonWireDrop Wire(LocalDungeonGroundDrop drop)=>new(drop.ObjectKey,drop.SceneSlot,
         drop.Reward.Template?.TemplateId??drop.Reward.Artifact?.TemplateId??drop.Reward.Weiyang?.Template??0,drop.Reward.IsGold?drop.Reward.Gold:drop.Reward.ItemCount,
@@ -20,7 +20,7 @@ public static class LocalDungeonDropsModule
             AmplificationValue=LocalItemAmplificationRules.VisibleValue(drop.Reward.AmplificationType,drop.Reward.AmplificationValue),
             ExpiresAt=drop.Reward.ExpiresAt is {} expiry?checked((int)expiry):null,
             Binding=drop.Reward.Template?.InitialSealed==true||drop.Reward.Artifact?.InitialSealed==true?(byte)1:(byte)0};
-    private sealed class Handler : IFrameHandler
+    private sealed class Handler(Action<GmPickupNotice>? picked) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -67,7 +67,7 @@ public static class LocalDungeonDropsModule
                 packets.Add((0,14,LocalAssetsPackets.OrdinaryBagUpdate(drop.Reward.IsGold?checked((uint)assets.Gold):null,updates)));
             if(drop.Reward.Artifact is not null)
                 packets.Add((0,13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,assets)));
-            if(drop.Reward.Template is {} template&&LocalMedalInventory.IsMedal(template))
+            if(drop.Reward.Template is {} template&&LocalMedalInventory.Dedicated(template))
             {
                 packets.Add((0,14,LocalMedalPackets.Inventory(assets.Items.Where(row=>row.Location==LocalMedalInventory.Location
                     &&identities.Contains(row.InstanceId)).Select(LocalAssetsModule.ItemView).ToArray())));
@@ -79,6 +79,29 @@ public static class LocalDungeonDropsModule
                     .Select(x=>LocalTalismanPackets.Row(x.Slot,x.Template,x.Sockets.AsSpan())).ToArray())));
             if(outcome.WeiyangGranted is {} row)
                 packets.Add((0,14,LocalWeiyangCraftPackets.Delta(row.List,[row.Core.ToArray()])));
+            if(outcome.Result==LocalDungeonPickupStatus.Accepted&&picked is not null
+                &&outcome.Account.Selected is {} pickedBy&&outcome.Run.Definition is {} pickedIn)
+            {
+                var reward=drop.Reward;
+                uint itemId=reward.Template?.TemplateId??reward.Artifact?.TemplateId??reward.Weiyang?.Template??0;
+                if(itemId!=0)
+                {
+                    uint quality=0;byte reinforcement=0;ushort durability=0;bool linkable=false;
+                    if(reward.Template is not null&&outcome.GrantedRows.Length>0)
+                    {
+                        // 武器实例落在 assets.Weapons，防具/首饰/特殊装备落在 assets.Items；
+                        // All() 两者都包含，避免武器拾取被判为不可链接而退回纯文本喇叭。
+                        var granted=LocalItemRules.All(assets).FirstOrDefault(value=>value.InstanceId==outcome.GrantedRows[0].InstanceId);
+                        if(granted is not null)
+                        {
+                            quality=granted.Attributes.QualitySeed;reinforcement=granted.Attributes.Reinforcement;
+                            durability=granted.Attributes.Durability;linkable=true;
+                        }
+                    }
+                    picked(new(outcome.Account.Account,pickedBy.Id,pickedBy.Name,itemId,pickedIn.Id,pickedIn.Difficulty,
+                        quality,reinforcement,durability,linkable,$"{outcome.Run.RunId:N}:{drop.ObjectKey}"));
+                }
+            }
             var frames=packets.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,p.Class,p.Opcode,packet.Sequence,p.Body)).ToArray();
             foreach(var frame in frames)await context.SendAsync(frame,token);
             return new("LocalDungeonPickup"+outcome.Result,outcome.Reason);

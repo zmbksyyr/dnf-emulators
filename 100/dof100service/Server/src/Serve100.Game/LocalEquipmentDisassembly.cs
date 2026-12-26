@@ -24,6 +24,7 @@ public static class LocalEquipmentDisassemblyRules
         {
             var row=items.SingleOrDefault(a=>a.Location==0&&a.Slot==slot)??throw new InvalidDataException("Disassembly source is absent");
             if(row.Attributes.DisjointRestricted)throw new InvalidDataException("Acquired equipment forbids disassembly");
+            if(row.Attributes.Amalgamation!=0)throw new InvalidDataException("Fused equipment cannot be disassembled");
             // 强化、增幅、锻造过的装备一样可以分解，附加的数值随装备一起消失。
             if(slot is <9 or >64||row.Count!=1||row.Template.Kind==LocalItemKind.Stackable)
                 throw new InvalidDataException("Disassembly requires equipment from the bag");

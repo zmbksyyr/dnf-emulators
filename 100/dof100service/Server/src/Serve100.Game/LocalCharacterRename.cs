@@ -103,13 +103,20 @@ public static class LocalCharacterRenameRules
             throw new InvalidDataException("Character rename plan changes unrelated facts");
         LocalAssetsRules.ValidateGameplayPlan(account,before,Restore(plan.Character,account.Selected!),plan.Assets);
     }
+    /// <summary>导入重名角色时加的“数字_”前缀。客户端不接受下划线，会强制改名，这次改名不需要改名卡。</summary>
+    public static bool HasImportPrefix(string name)
+    {
+        int mark=name.IndexOf('_');
+        return mark>0&&name.AsSpan(0,mark).IndexOfAnyExceptInRange('0','9')<0;
+    }
     public static LocalCharacter Complete(LocalAccountSnapshot account,LocalCharacterRenameCommand request,long now)
     {
         if(!LocalEntryRules.CanManageRoster(account)||request.DisplayIndex>=account.Characters.Length||request.Reason is not (1 or 2)
             ||!ValidNewName(request.NewName)||now<=0||now>253402300799L-ReservationSeconds)
             throw new InvalidDataException("Character rename requires a valid selector request");
         var character=account.Characters[request.DisplayIndex];var state=State(character);
-        if(character.Name!=request.OldName||!state.Pending||now<state.NextAllowedAt||now<state.GrantedAt
+        bool forced=!state.Pending&&HasImportPrefix(character.Name);
+        if(character.Name!=request.OldName||!forced&&(!state.Pending||now<state.NextAllowedAt||now<state.GrantedAt)
             ||LocalEntryRules.NameKey(character.Name)==LocalEntryRules.NameKey(request.NewName))
             throw new InvalidDataException("Character rename pending identity or cooldown changed");
         return character with {Name=request.NewName,Revision=checked(character.Revision+1),Gameplay=character.Gameplay with

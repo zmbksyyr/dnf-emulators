@@ -7,22 +7,56 @@ namespace Serve100.Host;
 /// <summary>Native ordinary player-mail adapter; its shared Game transaction remains the only asset owner.</summary>
 public static class LocalPlayerMailModule
 {
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(byte group=6)
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(byte group=6,LocalPartyWorld? world=null)
     {
-        foreach(ushort opcode in new ushort[]{94,315,324})
-            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(opcode,group));
+        foreach(ushort opcode in new ushort[]{94,136,315,324})
+        {
+            // 末尾的特殊收件人和模式通常是零，原生分组裁剪时不能把这五字节也裁掉。
+            BodyProbes.Register(opcode,new ParseBodyProbe(body=>
+            {
+                if(opcode is 136 or 324)LocalPlayerMailPackets.ReadRecipient(body,LocalMailBodyForm.NativeFields);
+                else LocalPlayerMailPackets.ReadSend(opcode,body,LocalMailBodyForm.NativeFields);
+            }));
+            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(opcode,group,world));
+        }
     }
-    private sealed class Handler(ushort opcode,byte group) : IFrameHandler
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> WithInbox(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner)
+    {
+        foreach(var route in inner)
+            yield return route.Key is {Transport:TransportKind.Game,Opcode:96 or 120 or 143}
+                ?new(route.Key,new InboxHandler(route.Value)):route;
+    }
+    private sealed class InboxHandler(IFrameHandler inner):IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            if(packet.Opcode==96&&packet.Body.Length==0)
+                await context.Session.SubmitAsync(new LocalReceiveMailCommand(),token);
+            var result=await inner.HandleAsync(packet,context,token);
+            if(result.Outcome is "LocalEntryTownReady" or "LocalEntryOculusReady"
+                &&(await context.Session.SubmitAsync(new LocalReceiveMailCommand(),token)).Outcome
+                    is LocalCommerceOutcome {Result:LocalCommerceStatus.MailDelivered} delivered)
+                await LocalCommerceModule.ProjectMailboxAsync(context,packet.Sequence,delivered.Account,token);
+            return result;
+        }
+    }
+    private sealed class Handler(ushort opcode,byte group,LocalPartyWorld? world) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             LocalPlayerMailCommand command;
             try
             {
-                if(opcode==324)
+                if(opcode is 136 or 324)
                 {
                     var query=LocalPlayerMailPackets.ReadRecipient(packet.Body,LocalMailBodyForm.NativeFields);
-                    command=new LocalPlayerMailRecipientCommand(packet.Sequence,query.Name,query.Mode);
+                    // 136 尾字节是区号，324 尾字节是寄信模式，不能共用模式校验。
+                    if(opcode==136&&query.Mode!=0&&query.Mode!=group)
+                    {
+                        await Ack(LocalCommercePackets.Rejected(21));
+                        return new("LocalGiftRecipientRegionUnavailable");
+                    }
+                    command=new LocalPlayerMailRecipientCommand(packet.Sequence,query.Name,opcode==136?(byte)0:query.Mode);
                 }
                 else
                 {
@@ -50,6 +84,11 @@ public static class LocalPlayerMailModule
             if(command is LocalPlayerMailRecipientCommand)
             {
                 var recipient=outcome.Recipient??throw new ProtocolException("Player mail recipient query omitted its admitted character");
+                if(opcode==136)
+                {
+                    await Ack(LocalPlayerMailPackets.GiftRecipientAccepted(recipient.Name,recipient.Level,recipient.Job,recipient.Gameplay.Progression.GrowType));
+                    return new("LocalGiftRecipientFound");
+                }
                 await Ack(LocalPlayerMailPackets.RecipientAccepted(recipient.Name,group,recipient.Level,recipient.Job,recipient.Gameplay.Progression.GrowType));
             }
             else
@@ -58,6 +97,10 @@ public static class LocalPlayerMailModule
                 var bag=LocalAssetsModule.BagPacket(assets);
                 await Ack(LocalPlayerMailPackets.Accepted());
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,13,packet.Sequence,bag),token);
+                if(world is not null&&outcome.Result==LocalPlayerMailStatus.Sent&&outcome.Recipient is {} target
+                    &&!outcome.Account.Characters.Any(c=>c.Id==target.Id))
+                    await world.SendToActorAsync(target.Id,0,99,LocalMailPackets.AlarmCount(
+                        LocalMailboxRules.Project(target.Gameplay.Mailbox).Unread),token);
             }
             return new("LocalPlayerMail"+outcome.Result);
             ValueTask Ack(byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,packet.Sequence,body),token);
@@ -66,7 +109,7 @@ public static class LocalPlayerMailModule
         }
     }
     // Source-derived native UI error branches. No unsupported special-recipient mode is acknowledged as a send.
-    private static ushort Error(LocalPlayerMailError error,ushort opcode)=>checked((ushort)(opcode==324
+    private static ushort Error(LocalPlayerMailError error,ushort opcode)=>checked((ushort)(opcode is 136 or 324
         ?error switch{LocalPlayerMailError.RecipientMissing=>21,LocalPlayerMailError.SelfSend=>7,_=>2}
         :error switch
         {
