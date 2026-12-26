@@ -43,6 +43,8 @@ internal sealed class Core(AppPaths paths, Settings settings)
     public AccountStore Accounts => new(P.AccountsDb);
     /// <summary>弹窗问用户，界面实现：标题、内容、确定按钮的字。</summary>
     public Func<string, string, string, Task<bool>> Ask { get; set; } = null!;
+    /// <summary>让用户选一个 Script.pvf，界面实现；取消返回 null。</summary>
+    public Func<string?> PickPvf { get; set; } = null!;
 
     // ───────────────────────── 日志 ─────────────────────────
     public ConcurrentQueue<(DateTime Time, string Text, LogKind Kind)> Log { get; } = new();
@@ -305,12 +307,14 @@ internal sealed class Core(AppPaths paths, Settings settings)
         return new("端口被占用", $"「{(name.Length > 0 ? name : "PID " + pid)}」占用了 {port} 端口。请关闭后重试。", "重试");
     }
 
-    /// <summary>服务端要用和客户端一模一样的 Script.pvf；没有就从客户端复制。</summary>
+    string? _pvfSource;
+    /// <summary>开服只要 Script.pvf，不要客户端。没有就从客户端复制，也没有客户端时让用户选这一个文件。</summary>
     async Task EnsurePvf(CancellationToken cancel)
     {
         if (File.Exists(P.Pvf)) return;
-        string source = Path.Combine(ClientDir() ?? throw new Trouble("未设置游戏位置", "请在「设置」里选择游戏文件夹。"), "Script.pvf");
-        if (!File.Exists(source)) throw new Trouble("游戏文件不全", "游戏文件夹里缺少 Script.pvf，请使用完整的 100 级客户端。");
+        string source = _pvfSource ?? Path.Combine(ClientDir() ?? "", "Script.pvf");
+        if (!File.Exists(source)) throw new Trouble("缺少 Script.pvf", "开服只需要 100 级客户端里的这一个文件，不需要整个客户端。选好后会复制到服务器目录。", "选择 Script.pvf",
+            () => Task.FromResult((_pvfSource = PickPvf()) != null));
         Step = "正在复制游戏数据"; Slow = true;
         Directory.CreateDirectory(Path.GetDirectoryName(P.Pvf)!);
         await Task.Run(() => File.Copy(source, P.Pvf + ".tmp", true), cancel);
@@ -365,9 +369,9 @@ internal sealed class Core(AppPaths paths, Settings settings)
     /// <summary>列表选中的本机单机存档可由控制台认证（password 为 null）；手输及联机走原密码登录。</summary>
     public async Task Play(string account, string? password, CancellationToken cancel)
     {
-        string client = ClientDir() ?? throw new Trouble("未设置游戏位置", "请在「设置」里选择游戏文件夹。");
         if (account == AccountStore.LocalAccount || (password == null ? !Accounts.List().Any(a => a.Account == account) : !Accounts.Verify(account, password)))
             throw new Trouble("账号或密码错误", "请重新输入注册账号和密码。");
+        string client = ClientDir() ?? throw new Trouble("未设置游戏位置", "请在「设置」里选择游戏文件夹。");
         var now = await Task.Run(Snap);
         if (LaunchBlock(now, account) is { } reason) throw new Trouble("无法再开窗口", reason);
         if (now.ServerPid != null && !now.Ready) throw Leftover(now.ServerPid.Value);
