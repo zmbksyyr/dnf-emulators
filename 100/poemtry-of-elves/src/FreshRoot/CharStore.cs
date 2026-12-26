@@ -3351,6 +3351,10 @@ public sealed partial class CharStore
 
 	public void SetUnlimitedFatigue(bool enabled) => UnlimitedFatigue = enabled;
 
+	// 无限入场次数活动：开启后限次副本不扣入场/奖励次数，次数上限检查放行。
+	public bool UnlimitedEntries { get; internal set; }
+
+
 	// 统一疲劳扣减入口：无限疲劳活动开启时不扣减；各副本/特殊入场路径都只通过这里计算剩余疲劳。
 	internal int ApplyFatigueCost(int current, int amount) =>
 		UnlimitedFatigue || amount <= 0 ? current : Math.Max(0, current - amount);

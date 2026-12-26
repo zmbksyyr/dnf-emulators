@@ -81,6 +81,7 @@ public sealed partial class CharStore
         if (expected == null) return null;
         string state = NormalizeSiroccoChallengeState(expected.StateJson, now, out var counts);
         if (counts.Cleared.Length > 0) { granted = true; return expected; }
+        if (UnlimitedEntries) { granted = true; return expected; }
         if (counts.Daily >= SiroccoChallengeDungeons.DailyEntryCap
             || counts.Weekly >= SiroccoChallengeDungeons.WeeklyEntryCap) return expected;
         var root = JsonNode.Parse(state)!.AsObject();

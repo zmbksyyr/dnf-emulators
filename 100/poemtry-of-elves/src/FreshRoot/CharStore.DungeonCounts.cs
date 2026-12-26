@@ -167,12 +167,18 @@ public sealed partial class CharStore
         return counts;
     }
 
+    // 界面/组队展示用：无限入场次数开启时按“未使用”返回，避免开启前已消耗次数导致显示为 0 次。
+    public DungeonCounts DisplayDungeonCounts(CharRow row, DateTimeOffset now) =>
+        UnlimitedEntries ? new DungeonCounts(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) : GetDungeonCounts(row, now);
+
+
     // Record one clear of a counted dungeon. Returns the saved row when a counter
     // moved, the input row unchanged when the dungeon is not counted, null when
     // the save lost the optimistic-concurrency race.
     public CharRow RecordDungeonClear(CharRow expected, uint dungeonId, DateTimeOffset now)
     {
         if (expected == null) return null;
+        if (UnlimitedEntries) return expected;
         bool isOculus = IsOculusDungeon(dungeonId);
         bool isFiend = !isOculus && IsFiendWarDungeon(dungeonId);
         if (!isOculus && !isFiend) return expected;
@@ -205,6 +211,7 @@ public sealed partial class CharStore
     {
         granted = false;
         if (expected == null) return null;
+        if (UnlimitedEntries) { granted = true; return expected; }
         string state = NormalizeDungeonCountsState(expected.StateJson, now, out var counts);
         var root = JsonNode.Parse(state)!.AsObject();
         if (mode == 3)
@@ -233,6 +240,7 @@ public sealed partial class CharStore
     {
         granted = false;
         if (expected == null) return null;
+        if (UnlimitedEntries) { granted = true; return expected; }
         string state = NormalizeDungeonCountsState(expected.StateJson, now, out var counts);
         var root = JsonNode.Parse(state)!.AsObject();
         if (counts.ExileBossRewardWeekly >= ExileRun.WeeklyBossRewardCap) return expected;
@@ -246,6 +254,7 @@ public sealed partial class CharStore
     {
         granted = false;
         if (expected == null) return null;
+        if (UnlimitedEntries) { granted = true; return expected; }
         string state = NormalizeDungeonCountsState(expected.StateJson, now, out var counts);
         var root = JsonNode.Parse(state)!.AsObject();
         if (counts.BlackCrowRewardWeekly >= BlackCrowRun.WeeklyRewardCap) return expected;
@@ -259,6 +268,7 @@ public sealed partial class CharStore
     {
         granted = false;
         if (expected == null) return null;
+        if (UnlimitedEntries) { granted = true; return expected; }
         string state = NormalizeDungeonCountsState(expected.StateJson, now, out var counts);
         var root = JsonNode.Parse(state)!.AsObject();
         if (counts.BlackCrowFinalDaily >= BlackCrowRun.FinalRewardDailyCap) return expected;
@@ -282,6 +292,7 @@ public sealed partial class CharStore
             _ => null,
         };
         if (key == null) return expected;
+        if (UnlimitedEntries) { granted = true; return expected; }
         string state = NormalizeDungeonCountsState(expected.StateJson, now, out _);
         var root = JsonNode.Parse(state)!.AsObject();
         if (ReadCount(root, key) >= 1) return expected;

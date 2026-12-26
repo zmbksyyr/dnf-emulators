@@ -65,6 +65,7 @@ public sealed partial class CharStore
                 NormalizeGuildRanks(book);
             }
             var own = book.Guilds.SingleOrDefault(g => g.Members.ContainsKey(actor.Id));
+            if (own != null) GuildRewardRules.SettleGuildTimers(own, DateTimeOffset.UtcNow);
             var (updated, value) = mutate(book, own);
             if (updated.StateJson != actor.StateJson)
             {
@@ -353,6 +354,22 @@ public sealed partial class CharStore
         }).Value;
     }
 
+    public (CharRow Row, Guild Guild) SetGuildRecommendedChannel(CharRow actor, uint region, uint channelId)
+    {
+        return GuildMutate(actor, (book, own) =>
+        {
+            var g = RequireGuild(own);
+            if (g.GradeOf(actor.Id) is not (1 or 2)) throw new GuildOpException("没有权限设置公会频道", 7);
+            if (g.RecommendedRegion != region || g.RecommendedChannel != channelId)
+            {
+                g.RecommendedRegion = region;
+                g.RecommendedChannel = channelId;
+                g.ServicesRevision++;
+            }
+            return (actor, (actor, g));
+        }).Value;
+    }
+
     public (CharRow Row, Guild Guild, string Name) SetGuildMemo(CharRow actor, string text)
     {
         if (GuildEncoding.GetByteCount(text) >= 21 || text.Any(char.IsControl)) throw new GuildOpException("备注内容不符合要求");
@@ -560,21 +577,45 @@ public sealed partial class CharStore
         return res with { Row = row };
     }
 
-    public GuildGrowthResult DonateGuild(CharRow actor, int amount)
+    public GuildDonationResult DonateGuild(CharRow actor, int amount)
     {
         if (amount <= 0 || amount > 10000000 || amount % 1000 != 0)
             throw new GuildOpException("捐献金额须为正整数，单次最多1000万金币，且为1000的整数倍。");
         int gold = GetGold(actor);
         if (gold < amount) throw new GuildOpException("金币不足，无法捐献。");
-        var (row, guild) = GuildMutate(actor, (book, own) =>
+        var (row, result) = GuildMutate(actor, (book, own) =>
         {
             var g = RequireGuild(own, "当前角色尚未加入公会");
             if (g.Funds + amount > int.MaxValue) throw new GuildOpException("本次捐献将超过公会金币基金上限。");
             g.Funds += amount;
+            ulong units = (ulong)(amount / 1000);
+            ulong expGain = units * 100ul;
+            byte level = g.GuardianLevel is >= 1 and <= 5 ? g.GuardianLevel : (byte)1;
+            uint rawFunds = (uint)Math.Min(units * 10ul, uint.MaxValue);
+            uint rawCoin = (uint)Math.Min(units, uint.MaxValue);
+            uint beforeFunds = g.PublicFunds;
+            g.PublicFunds = GuildRewardRules.AddCapped(g.PublicFunds, rawFunds, GuildRewardRules.PublicFundsCap(level));
+            uint addedFunds = g.PublicFunds - beforeFunds;
+            g.Experience = unchecked(g.Experience + expGain);
+            g.WeeklyContribution = GuildRewardRules.AddCapped(g.WeeklyContribution, (uint)Math.Min(expGain, uint.MaxValue),
+                GuildRewardRules.WeeklyContributionCap(level));
+            uint addedCoin = 0;
+            if (g.Members.TryGetValue(actor.Id, out var member))
+            {
+                uint beforeCoin = member.GuildCoin;
+                uint coin = GuildRewardRules.AddCapped(member.GuildCoin, rawCoin, GuildRewardRules.GuildCoinCap(level));
+                addedCoin = coin - beforeCoin;
+                member = member with
+                {
+                    GuildCoin = coin,
+                    WeeklyContribution = GuildRewardRules.AddSaturated(member.WeeklyContribution, (uint)Math.Min(expGain, uint.MaxValue)),
+                };
+                g.Members[actor.Id] = member;
+            }
             var next = actor with { StateJson = WithGold(actor.StateJson, gold - amount) };
-            return (next, g);
+            return (next, new GuildDonationResult(next, g, addedFunds, expGain, addedCoin));
         });
-        return new GuildGrowthResult(row, guild, false, true);
+        return result with { Row = row };
     }
 
     public GuildGrowthResult BuyGuildContent(CharRow actor, uint contentId)

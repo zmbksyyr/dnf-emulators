@@ -16,11 +16,11 @@ public sealed partial class CharStore
         granted = true;
         return CommitCharacterState(expected, plan);
     }
-    private static string PlanCosmoFiendEntry(CharRow expected, DateTimeOffset now) {
+    private string PlanCosmoFiendEntry(CharRow expected, DateTimeOffset now) {
         string state = NormalizeDungeonCountsState(expected.StateJson, now, out var counts);
-        if (counts.CosmoFiendDaily >= CosmoFiendWarRun.DailyEntryCap || counts.CosmoFiendWeekly >= CosmoFiendWarRun.WeeklyClearCap) return null;
+        if (!UnlimitedEntries && (counts.CosmoFiendDaily >= CosmoFiendWarRun.DailyEntryCap || counts.CosmoFiendWeekly >= CosmoFiendWarRun.WeeklyClearCap)) return null;
         var root = JsonNode.Parse(state)!.AsObject();
-        root["cosmofiend_daily"] = counts.CosmoFiendDaily + 1;
+        if (!UnlimitedEntries) root["cosmofiend_daily"] = counts.CosmoFiendDaily + 1;
         return root.ToJsonString();
     }
 
@@ -29,9 +29,9 @@ public sealed partial class CharStore
         granted = false;
         if (expected == null) return null;
         string state = NormalizeDungeonCountsState(expected.StateJson, now, out var counts);
-        if (counts.CosmoFiendWeekly >= CosmoFiendWarRun.WeeklyClearCap) return expected;
+        if (!UnlimitedEntries && counts.CosmoFiendWeekly >= CosmoFiendWarRun.WeeklyClearCap) return expected;
         var root = JsonNode.Parse(state)!.AsObject();
-        root["cosmofiend_weekly"] = counts.CosmoFiendWeekly + 1;
+        if (!UnlimitedEntries) root["cosmofiend_weekly"] = counts.CosmoFiendWeekly + 1;
         granted = true;
         return SaveRaidReservation(expected, root, rewardKey, rewards, gold);
     }

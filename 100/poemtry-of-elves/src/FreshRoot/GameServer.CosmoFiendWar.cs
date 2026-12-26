@@ -101,8 +101,10 @@ public sealed partial class GameServer
             await SendAsync(stream, s, 1, ackOp, Packets.Fail(20), "cosmofiend-start-active667");
             return true;
         }
+        // 普通模式 微型粒子加速器 (10306760)，引导/单人模式 微型粒子加速器β (10309054)。
+        long ticketItem = RaidEntryTicket(s);
         long ownTickets = CharStore.GetInventory(s.Selected)
-            .Where(i => i.ItemId == CosmoFiendWarRun.EntryCostItem)
+            .Where(i => i.ItemId == ticketItem)
             .Sum(i => i.Count);
         if (ownTickets < CosmoFiendWarRun.EntryCostCount) return false;
 
@@ -127,13 +129,13 @@ public sealed partial class GameServer
                     return true;
                 }
                 var counts = CharStore.GetDungeonCounts(p.Selected, now);
-                if (counts.CosmoFiendDaily >= CosmoFiendWarRun.DailyEntryCap || counts.CosmoFiendWeekly >= CosmoFiendWarRun.WeeklyClearCap)
+                if (!_store.UnlimitedEntries && (counts.CosmoFiendDaily >= CosmoFiendWarRun.DailyEntryCap || counts.CosmoFiendWeekly >= CosmoFiendWarRun.WeeklyClearCap))
                 {
                     await SendAsync(stream, s, 1, ackOp, Packets.Fail(20), "cosmofiend-start-count667");
                     return true;
                 }
                 long tickets = CharStore.GetInventory(p.Selected)
-                    .Where(x => x.ItemId == CosmoFiendWarRun.EntryCostItem)
+                    .Where(x => x.ItemId == ticketItem)
                     .Sum(x => x.Count);
                 if (tickets < CosmoFiendWarRun.EntryCostCount)
                 {
@@ -141,7 +143,7 @@ public sealed partial class GameServer
                     return true;
                 }
             }
-            var rows = _store.StartRaidParty(party.Select(p => p.Selected).ToArray(), 12, now);
+            var rows = _store.StartRaidParty(party.Select(p => p.Selected).ToArray(), 12, now, party.Select(_ => ticketItem).ToArray());
             if (rows == null) {
                 await SendAsync(stream, s, 1, ackOp, Packets.Fail(22), "cosmofiend-start-entry667");
                 return true;
@@ -163,7 +165,7 @@ public sealed partial class GameServer
             foreach (var p in party)
             {
                 long left = CharStore.GetInventory(p.Selected)
-                    .Where(i => i.ItemId == CosmoFiendWarRun.EntryCostItem)
+                    .Where(i => i.ItemId == ticketItem)
                     .Sum(i => i.Count);
                 await SendAsync(p.Stream, p, 0, 585, CosmoFiendWarRun.CostPacket((ushort)p.Selected.Id, true, left), "cosmofiend-start-cost599");
                 await SendAsync(p.Stream, p, 0, 581, Array.Empty<byte>(), "cosmofiend-start-prepare595");
@@ -183,44 +185,33 @@ public sealed partial class GameServer
         if (s.SpecialRunKind != CosmoFiendWarRun.Kind || s.CosmoFiend == null || !CosmoFiendWarRun.IsCosmoFiendDungeon(s.DungeonId)) return;
         var now = DateTimeOffset.UtcNow;
         var run = s.CosmoFiend;
+        int elapsed = (int)Math.Max(0, (now - run.StartedAt).TotalSeconds);
+        bool wasFinished = run.Finished;
         bool changed = run.MarkCleared(s.DungeonId, now);
         _log.Write($"DIAG cosmofiend-clear id={s.Selected?.Id} raid={run.Id} dungeon={s.DungeonId} changed={changed} finished={run.Finished} cleared=[{string.Join(",", run.Cleared)}]");
         if (!changed) return;
         if(CosmoFiendWarRun.Worlds.Contains(s.DungeonId))run.Link.Contributors.Add(s.PartyId);
-        await SettleOtherRaidSquadsAsync(s);
+        if (!wasFinished && run.Finished) await SettleRaidStageAsync(s, 1, true, elapsed);
         await RefreshRaidClocksAsync(s,now);
-  foreach (var member in SpecialMembers(s))
-        {
-
-            if (run.Finished) await SendAsync(member.Stream, member, 0, 588, run.ResultPacket(true), "cosmofiend-clear-result602");
-        }
     }
 
-    private async Task<CharRow> GrantCosmoFiendLootAsync(Stream stream, GameSession s)
+    private Task<CharRow> GrantCosmoFiendLootAsync(Stream stream, GameSession s)
     {
         s.CosmoFiendRewards = Array.Empty<(uint, uint)>();
-        if (!CosmoFiendWarRun.IsCosmoFiendDungeon(s.DungeonId)) return s.Selected;
-        if (!CosmoFiendWarRun.IsBossDungeon(s.DungeonId))
-        {
-            s.CardEquipment = 0;
-            s.FreeCardClaimed = true;
-            _log.Write($"DIAG cosmofiend-settle-mid id={s.Selected?.Id} dungeon={s.DungeonId}");
-            return s.Selected;
-        }
-        if (CosmoFiendWarRun.IsNormalSpaceMap(s.DungeonId))
+        if (!CosmoFiendWarRun.IsCosmoFiendDungeon(s.DungeonId)) return Task.FromResult(s.Selected);
+        if (CosmoFiendWarRun.IsNormalSpaceMap(s.DungeonId) && s.CosmoFiend == null)
         {
             uint particles = (uint)Random.Shared.Next(4, 7);
             s.CosmoFiendRewards = new (uint, uint)[] { (10306750u, particles), (10308807u, 50u) };
             s.CardEquipment = 0;
             s.FreeCardClaimed = false;
             _log.Write($"DIAG cosmofiend-normal-card id={s.Selected?.Id} dungeon={s.DungeonId} particles={particles} undying=50");
-            return s.Selected;
+            return Task.FromResult(s.Selected);
         }
-        s.CosmoFiendRewards=s.RaidFinalItems;
-        s.CardEquipment=0;
-        s.FreeCardClaimed=s.RaidFinalItems.Length==0;
-        await SendDungeonCountsAsync(stream,s);
-        return s.Selected;
+        s.CardEquipment = 0;
+        s.FreeCardClaimed = true;
+        _log.Write($"DIAG cosmofiend-settle-raid-stage id={s.Selected?.Id} dungeon={s.DungeonId} draw={s.RaidDraw!=null}");
+        return Task.FromResult(s.Selected);
     }
 
     // Noti 1434 (0x59A, DNF_unpacked.exe 0x02A4FEF0): 团本已用入场/通关次数表 (map @ raidMgr+0x380).
@@ -253,7 +244,7 @@ public sealed partial class GameServer
     private async Task SendRaidEntranceInfoAsync(Stream stream, GameSession s)
     {
         var counts = s.Selected != null
-            ? CharStore.GetDungeonCounts(s.Selected, DateTimeOffset.UtcNow)
+            ? _store.DisplayDungeonCounts(s.Selected, DateTimeOffset.UtcNow)
             : new CharStore.DungeonCounts(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
         await SendAsync(stream, s, 0, 1434, BuildRaidClearCounts1434(counts), "raid-clear-counts1434");
 

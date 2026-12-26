@@ -279,6 +279,7 @@ public sealed partial class GameServer
     {
         var f = BladeSongFields(body);
         _log.Write($"DIAG blade-song cmd681 account={s.Account ?? "-"} phase={s.Phase} len={body.Length} fields=[{string.Join(",", f)}] hex={Convert.ToHexString(body)}");
+        if (f.Length > 0 && f[0] == 609) { await HandleEpicChangeRequestAsync(stream, s, body); return; }
         if (f.Length == 0 || (f[0] != 368 && f[0] != 851 && f[0] != BladeSongActivityId)) return;
         uint replyEvent = f[0] == 368 ? 368u : 851u;
         if (!BladeSongOpen() || !s.Authed || string.IsNullOrEmpty(s.Account))

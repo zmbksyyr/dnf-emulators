@@ -13,12 +13,15 @@ public sealed class ActivityControl
     {
         // 无限疲劳活动：开启后所有副本入场/每房/特殊入场不扣除疲劳（仍保留疲劳门槛检查）。
         public bool UnlimitedFatigue { get; init; }
+        // 无限入场次数活动：开启后限次副本不消耗入场/奖励次数，次数上限检查全部放行。
+        public bool UnlimitedEntries { get; init; }
     }
     private readonly object _gate = new();
     private readonly string _path;
     private Snapshot _state;
     // 由 GameServer 挂接，让存储层同步无限疲劳开关状态。
     public Action<bool>? OnUnlimitedFatigueChanged { get; set; }
+    public Action<bool>? OnUnlimitedEntriesChanged { get; set; }
     public ActivityControl(string stateDir)
     {
         _path = Path.Combine(stateDir, "activities.json");
@@ -53,7 +56,7 @@ public sealed class ActivityControl
         }
     }
     public Snapshot Read() { lock(_gate) return _state with {Events=_state.Events.ToArray()}; }
-    public Snapshot Update(long revision, bool masterEnabled, IReadOnlyList<Entry> changes, bool? unlimitedFatigue = null)
+    public Snapshot Update(long revision, bool masterEnabled, IReadOnlyList<Entry> changes, bool? unlimitedFatigue = null, bool? unlimitedEntries = null)
     {
         lock(_gate)
         {
@@ -63,7 +66,8 @@ public sealed class ActivityControl
             foreach(var entry in changed) map[entry.Id]=entry with {Name=entry.Name.Trim()};
             var next=new Snapshot(checked(_state.Revision+1),masterEnabled,map.Values.OrderBy(e=>e.Id).ToArray())
             {
-                UnlimitedFatigue = unlimitedFatigue ?? _state.UnlimitedFatigue
+                UnlimitedFatigue = unlimitedFatigue ?? _state.UnlimitedFatigue,
+                UnlimitedEntries = unlimitedEntries ?? _state.UnlimitedEntries
             };
             Validate(next.Events);
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
@@ -72,6 +76,8 @@ public sealed class ActivityControl
             finally {if(File.Exists(temp)) File.Delete(temp);}
             _state=next;
             OnUnlimitedFatigueChanged?.Invoke(next.UnlimitedFatigue);
+            OnUnlimitedEntriesChanged?.Invoke(next.UnlimitedEntries);
+
             return Read();
         }
     }

@@ -44,7 +44,7 @@ public sealed partial class CharStore {
     rolled=true;
   }
   }
-  var json=WithInventory(expected.StateJson,inv);if(rolled)json=WithCraftState(json,craft);foreach(var item in durability)json=WithDurability(json,item.Key,item.Value);state=JsonNode.Parse(json)!.AsObject();if(gold>0||goldCost>0)state["gold"]=GetGold(expected)+gold-goldCost;state["talisman_inventory"]=JsonSerializer.SerializeToNode(special);if(key.StartsWith("raid-final:",StringComparison.Ordinal)){
+  var json=WithInventory(expected.StateJson,inv);if(rolled)json=WithCraftState(json,craft);foreach(var item in durability)json=WithDurability(json,item.Key,item.Value);state=JsonNode.Parse(json)!.AsObject();if(gold>0||goldCost>0)state["gold"]=GetGold(expected)+gold-goldCost;state["talisman_inventory"]=JsonSerializer.SerializeToNode(special);if(key.StartsWith("raid-final:",StringComparison.Ordinal)||key.StartsWith("raid-p1:",StringComparison.Ordinal)){
    if(state["raid_pending"] is not JsonObject pending || !pending.Remove(key))return null;
    if(pending.Count==0)state.Remove("raid_pending");
   }

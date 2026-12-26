@@ -46,6 +46,26 @@ public sealed partial class CharStore
             && script.Contains("[stack in account common item inventory]", StringComparison.OrdinalIgnoreCase));
     }
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, bool> PvfAccountMaterialFlags = new();
+
+    // PVF 道具脚本里带 [stack in account inventory] 1 的道具属于账号材料，
+    // 100 客户端按 op13 list=44 的账号材料栏统计持有数（如不渝之咏 10308807）。
+    // 注意它与空标记 [stack in account common item inventory]（list=45）不是同一容器。
+    public static bool IsPvfAccountMaterial(long itemId)
+    {
+        if (itemId <= 0 || itemId > uint.MaxValue || !PvfResources.Available) return false;
+        return PvfAccountMaterialFlags.GetOrAdd(itemId, static id =>
+        {
+            const string tag = "[stack in account inventory]";
+            if (!PvfResources.TryReadByListId("list/stackable.lst", (uint)id, out _, out string script)) return false;
+            int at = script.IndexOf(tag, StringComparison.OrdinalIgnoreCase);
+            if (at < 0) return false;
+            int p = at + tag.Length;
+            while (p < script.Length && char.IsWhiteSpace(script[p])) p++;
+            return p < script.Length && script[p] == '1' && (p + 1 >= script.Length || !char.IsDigit(script[p + 1]));
+        });
+    }
+
     public CharRow NormalizeAccountCommonSlots(CharRow expected)
     {
         if (expected == null) return expected;
@@ -113,9 +133,11 @@ public sealed partial class CharStore
         }
         foreach (var (shop, item, offer) in NpcShopCatalog.Current.OffersForNpc(npc))
         {
+            // 攻坚商店无归属 NPC，限购键统一用 0，避免购买时的 npc 与 C707 查询的 npc 不一致。
+            uint limitNpc = NpcShopCatalog.Current.IsOrphanShop(shop) ? 0u : npc;
             foreach (var lim in offer.Limits)
             {
-                string pKey = $"{npc}:{shop}:{item}:{lim.Period}:{LimitPeriodKey(lim.Period, now)}";
+                string pKey = $"{limitNpc}:{shop}:{item}:{lim.Period}:{LimitPeriodKey(lim.Period, now)}";
                 int used = lim.Account
                     ? GetAccountNpcShopUsed(row.AccountId, pKey)
                     : (JsonNode.Parse(row.StateJson)?["npc_shop_limits"]?[pKey]?.GetValue<int>() ?? 0);
@@ -141,7 +163,8 @@ public sealed partial class CharStore
         {
             foreach (var lim in offer.Limits)
             {
-                string pKey = $"{npc}:{shop}:{item}:{lim.Period}:{LimitPeriodKey(lim.Period, now)}";
+                uint limitNpc = NpcShopCatalog.Current.IsOrphanShop(shop) ? 0u : npc;
+                string pKey = $"{limitNpc}:{shop}:{item}:{lim.Period}:{LimitPeriodKey(lim.Period, now)}";
                 int used = lim.Account
                     ? GetAccountNpcShopUsed(row.AccountId, pKey)
                     : (JsonNode.Parse(row.StateJson)?["npc_shop_limits"]?[pKey]?.GetValue<int>() ?? 0);
@@ -201,7 +224,8 @@ public sealed partial class CharStore
         }
         foreach (var lim in offer.Limits)
         {
-            string pKey = $"{npc}:{shop}:{item}:{lim.Period}:{LimitPeriodKey(lim.Period, now)}";
+            uint limitNpc = NpcShopCatalog.Current.IsOrphanShop(shop) ? 0u : npc;
+            string pKey = $"{limitNpc}:{shop}:{item}:{lim.Period}:{LimitPeriodKey(lim.Period, now)}";
             int used = lim.Account
                 ? GetAccountNpcShopUsed(row.AccountId, pKey)
                 : (JsonNode.Parse(row.StateJson)?["npc_shop_limits"]?[pKey]?.GetValue<int>() ?? 0);

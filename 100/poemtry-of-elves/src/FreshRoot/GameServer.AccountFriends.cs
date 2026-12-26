@@ -420,17 +420,27 @@ public sealed partial class GameServer
         var rows = new List<AccountFriendInfoRow>();
         foreach (var friend in book.Friends)
         {
-            var target = all.FirstOrDefault(x => x.AccountId == friend.AccountId || string.Equals(x.Name, friend.AdventureName, StringComparison.OrdinalIgnoreCase));
+            var onlineSession = OnlineAccountSession(friend.AccountId);
+            var target = onlineSession?.Selected;
+            target ??= all.FirstOrDefault(x => x.AccountId == friend.AccountId || string.Equals(x.Name, friend.AdventureName, StringComparison.OrdinalIgnoreCase));
             target ??= _store.ListCharacters(friend.AccountId).FirstOrDefault();
             bool online = target != null && IsFriendCharacterOnline(target.Id);
-            string charName = target?.Name ?? friend.AdventureName;
-            byte level = (byte)Math.Clamp(target?.Level ?? 0, 0, 255);
-            byte job = (byte)Math.Clamp(target?.Job ?? 0, 0, 255);
-            byte grow = target != null ? CharStore.GetGrowType(target) : (byte)0;
-            long seen = friend.LastSeenUnix > 0 ? friend.LastSeenUnix : now;
-            uint offline = online ? 0u : (uint)Math.Clamp(now - seen, 0, uint.MaxValue);
-            rows.Add(new AccountFriendInfoRow(0, 1, charName, level, job, grow, 0, friend.AdventureName,
-                friend.Memo ?? "", offline, !online, friend.GroupIndex, 0, 0));
+            if (online && target != null)
+            {
+                rows.Add(new AccountFriendInfoRow(0, 1, target.Name,
+                    (byte)Math.Clamp(target.Level, 0, 255), (byte)Math.Clamp(target.Job, 0, 255),
+                    CharStore.GetGrowType(target), 1, friend.AdventureName,
+                    friend.Memo ?? "", 0u, false, friend.GroupIndex, 0, 0));
+            }
+            else
+            {
+                long seen = friend.LastSeenUnix > 0 ? friend.LastSeenUnix : 0;
+                uint offline = seen > 0 && now > seen
+                    ? (uint)Math.Min(now - seen, uint.MaxValue)
+                    : 60u;
+                rows.Add(new AccountFriendInfoRow(0, 1, "", 0, 0, 0, 0, friend.AdventureName,
+                    friend.Memo ?? "", offline, false, friend.GroupIndex, 0, 0));
+            }
         }
         return rows;
     }
@@ -461,14 +471,51 @@ public sealed partial class GameServer
         await SendAsync(stream, s, 0, FriendPackets.AccountFriendRequestNoticeOpcode, FriendPackets.AccountFriendRequests(BuildAccountFriendRequestRows(book)), "account-friend-requests1365");
     }
 
-    private async Task PushAccountFriendSnapshotToAccountAsync(string accountId, int preferredCharId = 0)
+    private GameSession? OnlineAccountSession(string accountId, int preferredCharId = 0)
     {
-        GameSession? session = null;
         if (preferredCharId > 0 && _online.TryGetValue(preferredCharId, out var exact) && exact.Selected?.AccountId == accountId)
-            session = exact;
-        session ??= _online.Values.FirstOrDefault(x => x.Selected?.AccountId == accountId && CurrentPlayer(x));
+            return exact;
+        return _online.Values.FirstOrDefault(x => x.Selected?.AccountId == accountId && CurrentPlayer(x));
+    }
+
+    // 冒险团好友写入其它角色后，同步其在线会话中的 Selected/Roster，避免后续快照仍按旧 StateJson 构造。
+    private void SyncAccountFriendOnlineRow(CharRow saved)
+    {
+        if (saved.Id <= 0) return;
+        foreach (var peer in _online.Values.ToArray())
+        {
+            if (peer.Selected?.Id != saved.Id || ReferenceEquals(peer.Selected, saved)) continue;
+            ApplyTicketRow(peer, saved);
+        }
+    }
+
+    private async Task SendAccountFriendRequestsAsync(Stream stream, GameSession s)
+    {
+        if (s.Selected == null) return;
+        var book = AccountFriendBook.Normalize(_store.AccountFriends(s.Selected));
+        await SendAsync(stream, s, 0, FriendPackets.AccountFriendRequestNoticeOpcode, FriendPackets.AccountFriendRequests(BuildAccountFriendRequestRows(book)), "account-friend-requests1365");
+    }
+
+    private async Task SendAccountFriendListsAsync(Stream stream, GameSession s)
+    {
+        if (s.Selected == null) return;
+        var book = AccountFriendBook.Normalize(_store.AccountFriends(s.Selected));
+        await SendAsync(stream, s, 0, FriendPackets.AccountFriendInfoNoticeOpcode, FriendPackets.AccountFriendInfo(BuildAccountFriendRows(book, s.Selected)), "account-friend-info1364");
+        await SendAsync(stream, s, 0, FriendPackets.AccountFriendRequestNoticeOpcode, FriendPackets.AccountFriendRequests(BuildAccountFriendRequestRows(book)), "account-friend-requests1365");
+    }
+
+    private async Task PushAccountFriendRequestsToAccountAsync(string accountId, int preferredCharId = 0)
+    {
+        var session = OnlineAccountSession(accountId, preferredCharId);
         if (session?.Stream != null)
-            await SendAccountFriendSnapshotAsync(session.Stream, session, false);
+            await SendAccountFriendRequestsAsync(session.Stream, session);
+    }
+
+    private async Task PushAccountFriendListsToAccountAsync(string accountId, int preferredCharId = 0)
+    {
+        var session = OnlineAccountSession(accountId, preferredCharId);
+        if (session?.Stream != null)
+            await SendAccountFriendListsAsync(session.Stream, session);
     }
 
     private async Task HandleFriendRefreshAsync(Stream stream, GameSession s, byte[] body)
@@ -582,10 +629,11 @@ public sealed partial class GameServer
             return;
         }
         ApplyTicketRow(s, savedSender);
+        SyncAccountFriendOnlineRow(savedTarget);
         _log.Write($"account-friend-add char={row.Id} target={targetAccount} name={req.AdventureName}");
         await SendAsync(stream, s, 1, 1431, FriendPackets.AcceptedAdd(targetName, group, req.Memo), "account-friend-add-ack1431");
-        await SendAsync(stream, s, 0, FriendPackets.AccountFriendRequestNoticeOpcode, FriendPackets.AccountFriendRequests(BuildAccountFriendRequestRows(AccountFriendBook.Normalize(_store.AccountFriends(savedSender)))), "account-friend-requests1365");
-        await PushAccountFriendSnapshotToAccountAsync(targetAccount, target.Id);
+        await SendAccountFriendRequestsAsync(stream, s);
+        await PushAccountFriendRequestsToAccountAsync(targetAccount, target.Id);
     }
 
     private async Task AccountFriendAcceptAsync(Stream stream, GameSession s, CharRow row, byte[] body)
@@ -640,10 +688,11 @@ public sealed partial class GameServer
             return;
         }
         ApplyTicketRow(s, savedSelf);
+        SyncAccountFriendOnlineRow(savedTarget);
         _log.Write($"account-friend-accept char={row.Id} target={target.AccountId}");
         await SendAsync(stream, s, 1, 1432, FriendPackets.AcceptedAdd(targetName, group, req.Memo), "account-friend-accept-ack1432");
-        await SendAccountFriendSnapshotAsync(stream, s, false);
-        await PushAccountFriendSnapshotToAccountAsync(target.AccountId, target.Id);
+        await SendAccountFriendListsAsync(stream, s);
+        await PushAccountFriendListsToAccountAsync(target.AccountId, target.Id);
     }
 
     private async Task AccountFriendDeleteAsync(Stream stream, GameSession s, CharRow row, byte[] body)
@@ -682,6 +731,7 @@ public sealed partial class GameServer
             });
             if (savedTarget != null)
             {
+                SyncAccountFriendOnlineRow(savedTarget);
                 string myName = AdventureNameFor(row.AccountId, row);
                 await PushFriendDeletedAsync(entry.AccountId, target.Id, myName);
             }
@@ -689,7 +739,7 @@ public sealed partial class GameServer
         ApplyTicketRow(s, savedSelf);
         _log.Write($"account-friend-delete char={row.Id} target={entry.AccountId}");
         await SendAsync(stream, s, 1, 1433, FriendPackets.AcceptedDelete(entry.AdventureName), "account-friend-delete-ack1433");
-        await SendAccountFriendSnapshotAsync(stream, s, false);
+        await SendAsync(stream, s, 0, FriendPackets.AccountFriendDeleteNoticeOpcode, FriendPackets.AccountFriendDeleted(entry.AdventureName), "account-friend-deleted1366");
     }
 
     private async Task PushFriendDeletedAsync(string accountId, int preferredCharId, string adventureName)
@@ -736,18 +786,20 @@ public sealed partial class GameServer
         var target = AccountFriendPrimaryRow(source.AccountId);
         if (target != null)
         {
-            _store.EditAccountFriends(target, b =>
+            var savedTarget = _store.EditAccountFriends(target, b =>
             {
                 var cur = AccountFriendBook.Normalize(b);
                 return action == 4
                     ? cur with { Outgoing = cur.Outgoing.Where(x => x.AccountId != row.AccountId).ToArray() }
                     : cur with { Incoming = cur.Incoming.Where(x => x.AccountId != row.AccountId).ToArray() };
             });
+            if (savedTarget != null) SyncAccountFriendOnlineRow(savedTarget);
         }
         ApplyTicketRow(s, saved);
         _log.Write($"account-friend-refuse char={row.Id} action={action} target={source.AccountId}");
         await SendAsync(stream, s, 1, 1434, FriendPackets.AcceptedRefuseCancel(action, source.AdventureName), "account-friend-refuse-ack1434");
-        await SendAccountFriendSnapshotAsync(stream, s, false);
+        await SendAccountFriendRequestsAsync(stream, s);
+        await PushAccountFriendRequestsToAccountAsync(source.AccountId);
     }
 
     private async Task AccountFriendUpdateInfoAsync(Stream stream, GameSession s, CharRow row, byte[] body)

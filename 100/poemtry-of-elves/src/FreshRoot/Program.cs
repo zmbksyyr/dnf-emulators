@@ -152,6 +152,7 @@ public static class Program
 			int emblemCount = EmblemCatalog.Warmup();
 			int enchantCount = EnchantCatalog.Warmup();
 			int giftCount = GiftCatalog.Warmup();
+			int avatarConvertCount = AvatarConversionCatalog.Warmup();
 			int cargoCount = AccountCargoPolicy.Warmup();
 			int growthCount = GrowthBoosterCatalog.Warmup();
 			int battlePassCount = BattlePassCatalog.Warmup();
@@ -161,7 +162,7 @@ public static class Program
 			string specialRewardReport = SpecialRewardCatalog.Warmup()+" "+SpecialRewardCatalog.BuildReport;
 			string bossDropReport = BossDropCatalog.Warmup()+" "+BossDropCatalog.BuildReport;
 			string assetReport = PvfAssetCache.WarmupAll();
-			log.Write($"DIAG pvf-cache warmup autogen=[{autoReport}] noDrop={noDropCount} quests={questCount} skills={skillCount} equip=[{equipReport}] npcQuests={npcQuestCount} pastQuests={pastQuestCount} rewards={rewardCount} shops={shopCount} emblems={emblemCount} enchants={enchantCount} gifts={giftCount} cargoPolicy={cargoCount} growth={growthCount} battlePass={battlePassCount} namedMonsters={namedMonsterCount} talisman=[{talismanPoolReport}] runeBoxes=[{runeBoxReport}] specialRewards=[{specialRewardReport}] bossDrops=[{bossDropReport}] {assetReport} ms={cacheWatch.ElapsedMilliseconds}");
+			log.Write($"DIAG pvf-cache warmup autogen=[{autoReport}] noDrop={noDropCount} quests={questCount} skills={skillCount} equip=[{equipReport}] npcQuests={npcQuestCount} pastQuests={pastQuestCount} rewards={rewardCount} shops={shopCount} emblems={emblemCount} enchants={enchantCount} gifts={giftCount} avatarConversions={avatarConvertCount} cargoPolicy={cargoCount} growth={growthCount} battlePass={battlePassCount} namedMonsters={namedMonsterCount} talisman=[{talismanPoolReport}] runeBoxes=[{runeBoxReport}] specialRewards=[{specialRewardReport}] bossDrops=[{bossDropReport}] {assetReport} ms={cacheWatch.ElapsedMilliseconds}");
 		}
 		catch (Exception ex)
 		{

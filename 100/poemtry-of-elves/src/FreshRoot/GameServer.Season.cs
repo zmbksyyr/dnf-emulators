@@ -295,8 +295,6 @@ public sealed partial class GameServer
                                 };
                 state.WatcherGauge[s.Selected.Id] = Math.Min(300000, state.WatcherGauge.GetValueOrDefault(s.Selected.Id) + light);
             }
-            if (d?.Id == 100002512 && s.MapId is 100003473 or 100003503)
-                state.Grant(checked((int)DungeonRewards.RollWisdomEquipment(false)));
             if (d?.Activity == 2552)
             {
                 if (d.Id is 9650 or 100000285) state.Grant(10315595);

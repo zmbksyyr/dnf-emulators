@@ -10,6 +10,9 @@ public sealed partial class GameServer {
  private async Task<bool> FinishEvildomRewardsAsync(GameSession[] party){
   foreach(var p in party){
    if(!p.SettlementPublished)await SpecialDispatchAsync(p,"evildom-transition",46,Array.Empty<byte>());
+   // Modern raids deliver every phase reward through N588/N587/651/652.
+   // Never auto-claim them on the generic evildom/return path.
+   if(p.SpecialRunKind is 8 or 9 or 10 or 12)continue;
    if(!p.FreeCardClaimed){p.CardLayoutReady=true;if(!await ClaimFreeCardAsync(p.Stream,p,"evildom-transition")){
      // A reserved raid final survives exit and will be retried on character select.
      if(p.RaidFinalKey!=null && p.Selected.StateJson.Contains(p.RaidFinalKey,StringComparison.Ordinal))continue;

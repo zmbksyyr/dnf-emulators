@@ -1,24 +1,34 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Net.Sockets;
 using System.Threading.Tasks;
 
 namespace FreshRoot;
 
 internal sealed class SiroccoDraw
 {
+    internal readonly record struct DeliveryStep(DateTimeOffset Due,ushort Op,byte[] Body,string Label,int Action=0);
     internal readonly string Key;
     internal readonly byte[] Result;
+    internal readonly byte Stage;
+    internal readonly bool Deferred;
+    internal readonly bool SplitChannels;
+    internal readonly bool OzmaNextPhase;
     internal readonly Dictionary<int,GameSession> Members=new();
+    internal readonly Dictionary<int,CharRow> Rows=new();
     internal readonly Dictionary<int,(uint Item,uint Count)[]> Items=new();
-    internal readonly Dictionary<int,byte> Picks=new();
-    internal readonly HashSet<int> Skipped=new();
-    internal DateTimeOffset Due;
-    internal bool Open,Done;
-    internal SiroccoDraw(string key,DateTimeOffset now,DateTimeOffset start){
-        Key=key;
-        Result=AntonPackets.Result(new AntonRaid{Phase=1,ClearSeconds=(int)Math.Max(0,(now-start).TotalSeconds)});
-        Due=now.AddSeconds(15);
+    internal readonly Dictionary<int,(uint Item,uint Count)[]> PartyItems=new();
+    internal readonly Dictionary<int,(uint Item,uint Count)[]> SquadItems=new();
+    internal readonly Dictionary<int,Queue<DeliveryStep>> Pending=new();
+    internal readonly HashSet<int> Started=new();
+    internal readonly HashSet<int> Granted=new();
+    internal readonly HashSet<int> Completed=new();
+    internal readonly HashSet<int> Refreshed=new();
+    internal bool Done;
+    internal SiroccoDraw(string key,DateTimeOffset now,byte[] result,byte stage,bool deferred,bool splitChannels,bool ozmaNextPhase=false){
+        Key=key; Result=result; Stage=stage; Deferred=deferred; SplitChannels=splitChannels; OzmaNextPhase=ozmaNextPhase;
     }
     internal void Add(GameSession p){
         Members[p.Selected.Id]=p; Rows[p.Selected.Id]=p.Selected;
@@ -27,22 +37,28 @@ internal sealed class SiroccoDraw
     internal bool Has(GameSession p)=>p.Selected!=null && p.RaidDraw==this &&
         Members.GetValueOrDefault(p.Selected.Id)==p && p.Selected.AccountId==p.Account;
     internal IEnumerable<GameSession> Live=>Members.Values.Where(p=>Has(p) && p.Stream!=null);
-    internal async Task Broadcast(GameServer server,ushort code,byte[] data,string label){
-        foreach(var p in Live.ToArray())await server.SendDrawAsync(p,code,data,label);
+    internal bool HasAnyItems=>Items.Values.Any(x=>x.Length>0);
+    internal bool HasChannel(int channel){
+        var source=channel==0?PartyItems:channel==1?SquadItems:Items;
+        return Members.Keys.Any(id=>source.TryGetValue(id,out var items) && items.Length>0);
     }
 
-    // RAID_REWARD_LIST, one row per eligible character, up to four item slots.
-    internal byte[] Cards(byte type,HashSet<int> granted=null){
-        var w=new List<byte>{type,checked((byte)Items.Count)};
-        foreach(var (id,items) in Items.OrderBy(x=>x.Key)){
+    // RAID_REWARD_LIST. Split modes use channel 0=party_card(kind 0) and
+    // 1=squad_item(kind 3); other modes send one list with kind=stage.
+    internal byte[] Cards(byte type,int channel){
+        var source=channel==0?PartyItems:channel==1?SquadItems:Items;
+        var order=Members.Keys.OrderBy(x=>x).ToArray();
+        bool includeEmpty=channel==2 && !SplitChannels;
+        var rows=order.Where(id=>source.TryGetValue(id,out var items) && (includeEmpty || items.Length>0)).ToArray();
+        var w=new List<byte>{type,checked((byte)rows.Length)};
+        foreach(var id in rows){
             var row=Rows[id];
+            var items=source.TryGetValue(id,out var found)?found:[];
             Wire.PutU16(w,(ushort)id);
-            w.Add(Picks.GetValueOrDefault(id));
+            w.Add(checked((byte)Array.IndexOf(order,id)));
             AntonPackets.PutStr(w,row.Name,30);
             w.Add((byte)row.Job);
-            bool show=granted?.Contains(id)==true && type==1;
-            w.Add(show?(byte)items.Length:(byte)0);
-            if(!show)continue;
+            w.Add(checked((byte)items.Length));
             foreach(var (item,count) in items){
                 w.Add(0);Wire.PutU32(w,item);Wire.PutU16(w,checked((ushort)count));
                 w.Add(0);Wire.PutU32(w,0);Wire.PutU32(w,0);
@@ -50,7 +66,6 @@ internal sealed class SiroccoDraw
         }
         return w.ToArray();
     }
-    internal readonly Dictionary<int,CharRow> Rows=new();
 }
 
 public sealed partial class GameServer
@@ -59,56 +74,152 @@ public sealed partial class GameServer
         SendToSessionAsync(s,0,code,data,$"sirocco-{label}{code} viewer={s.Selected.Id}");
 
     private async Task HandleSiroccoDrawAsync(GameSession s,ushort op,byte[] body,DateTimeOffset now){
-        var draw=s.RaidDraw;
-        if(draw==null || !draw.Has(s) || (op==651 ? body.Length!=1 || body[0]>1 :
-            body.Length!=2 || body[0]>1 || body[1]>3 || !draw.Items.ContainsKey(s.Selected.Id))){
+        bool valid=op==651 ? body.Length==1 : body.Length==2;
+        if(!valid){
             await SendToSessionAsync(s,1,op,Packets.Fail(20),"sirocco-invalid-draw");
             return;
         }
         await SendToSessionAsync(s,1,op,Packets.Ack(),"sirocco-draw-ack");
-        if(draw.Done)return;
         if(op==651){
-            if(draw.Skipped.Add(s.Selected.Id))
-                _log.Write($"DIAG sirocco-skip char={s.Selected.Id} stage={body[0]}");
-        }else{
-            draw.Skipped.Add(s.Selected.Id);
-            draw.Picks.TryAdd(s.Selected.Id,body[1]);
-        }
-        await AdvanceDrawAsync(draw,now,false);
+            _log.Write($"DIAG sirocco-skip char={s.Selected.Id} stage={body[0]}");
+            // C651 action 0 asks to close the full-screen ending movie:
+            // N586 is an empty notice (110CN SkipEndingMovieNoticeOpcode).
+            if(body[0]==0)await SendDrawAsync(s,586,Array.Empty<byte>(),"skip-movie");
+        }else _log.Write($"DIAG sirocco-card-select char={s.Selected.Id} kind={body[0]} card={body[1]}");
     }
 
-    private async Task AdvanceDrawAsync(SiroccoDraw draw,DateTimeOffset now,bool timeout){
+    private async Task GrantRaidDrawAsync(SiroccoDraw draw,GameSession p,DateTimeOffset now){
+        if(!draw.Has(p) || !draw.Items.ContainsKey(p.Selected.Id) || !draw.Granted.Add(p.Selected.Id))return;
+        var before=CharStore.GetInventory(p.Selected);
+        var row=_store.RecoverRaidCards(p.Selected,draw.Key);
+        bool receipt=System.Text.Json.Nodes.JsonNode.Parse(row.StateJson)?["dungeon_reward_receipts"]?[draw.Key]!=null;
+        ApplyTicketRow(p,row);
+        if(!receipt){
+            _log.Write($"DIAG raid-draw-pending char={p.Selected.Id} key={draw.Key}");
+            return;
+        }
+        bool accountMaterialChanged=false;
+        foreach(var i in CharStore.GetInventory(row).Except(before))
+        {
+            if(CharStore.IsPvfAccountMaterial(i.ItemId)){accountMaterialChanged=true;continue;}
+            await SendDrawAsync(p,14,Packets.UpdateItem14(i.Slot,i.ItemId,i.Count,
+                CharStore.GetUnsealed(row),CharStore.GetDurability(row)),"draw-item");
+        }
+        await SendDrawAsync(p,14,Packets.GoldWallet14((uint)CharStore.GetGold(row)),"draw-gold");
+        if(accountMaterialChanged && p.Stream!=null)await SyncAccountMaterialsAsync(p.Stream,p);
+        _log.Write($"DIAG raid-draw-grant char={p.Selected.Id} key={draw.Key} items=[{string.Join(",",draw.Items[p.Selected.Id].Select(x=>$"{x.Item}x{x.Count}"))}]");
+    }
+
+    // Non-town settlement modes (Sirocco normal/hard/squad, Ozma squad, Prey,
+    // Fiend War): N588 followed directly by the actual N587 reward lists.
+    private async Task DeliverImmediateRaidDrawAsync(SiroccoDraw draw,DateTimeOffset now){
+        foreach(var p in draw.Live.ToArray()){
+            try{
+                await GrantRaidDrawAsync(draw,p,now);
+                await SendDrawAsync(p,588,draw.Result,"stage-result");
+                if(draw.SplitChannels){
+                    if(draw.HasChannel(0))await SendDrawAsync(p,587,draw.Cards(0,0),"reward-party");
+                    if(draw.HasChannel(1))await SendDrawAsync(p,587,draw.Cards(3,1),"reward-squad");
+                }else if(draw.HasAnyItems){
+                    await SendDrawAsync(p,587,draw.Cards(draw.Stage,2),"reward-list");
+                }
+                draw.Completed.Add(p.Selected.Id);
+                if(p.RaidDraw==draw)p.RaidDraw=null;
+                _log.Write($"DIAG raid-draw-delivered char={p.Selected.Id} key={draw.Key} stage={draw.Stage} split={draw.SplitChannels}");
+            }catch(Exception e) when(e is IOException or ObjectDisposedException or SocketException){
+                _log.Write($"DIAG raid-draw-disconnected char={p.Selected.Id} key={draw.Key}");
+            }
+        }
+        if(draw.Members.Keys.All(id=>!draw.Started.Contains(id) || draw.Completed.Contains(id)))draw.Done=true;
+    }
+
+    // Sirocco guide and Ozma guide/normal deliver the result only after C35
+    // confirms return and N120 restores the town scene: N588 + N574(3,0),
+    // then N574(4,0), then the party_card/squad_item N587 lists.
+    private async Task BeginDeferredRaidDrawAsync(GameSession p,DateTimeOffset now){
+        var draw=p.RaidDraw;
+        if(draw==null || !draw.Deferred || draw.Done || !draw.Has(p) || p.Phase!="Town")return;
+        int id=p.Selected.Id;
+        if(!draw.Started.Add(id))return;
+        try{
+            await GrantRaidDrawAsync(draw,p,now);
+            if(draw.OzmaNextPhase)await SendDrawAsync(p,574,[2,1],"stage-next-phase");
+            await SendDrawAsync(p,588,draw.Result,"stage-result");
+            await SendDrawAsync(p,574,[3,0],"stage-state3");
+            var steps=new Queue<SiroccoDraw.DeliveryStep>();
+            steps.Enqueue(new(now.AddMilliseconds(1200),574,[4,0],"stage-state4"));
+            if(draw.SplitChannels){
+                bool firstList=true;
+                if(draw.HasChannel(0)){steps.Enqueue(new(now.AddMilliseconds(2900),587,draw.Cards(0,0),"reward-party"));firstList=false;}
+                if(draw.HasChannel(1))steps.Enqueue(new(now.AddMilliseconds(firstList?2900:4100),587,draw.Cards(3,1),"reward-squad"));
+            }else if(draw.HasAnyItems){
+                steps.Enqueue(new(now.AddMilliseconds(2900),587,draw.Cards(draw.Stage,2),"reward-list"));
+            }
+            draw.Pending[id]=steps;
+            _log.Write($"DIAG raid-draw-deferred-start char={id} key={draw.Key} stage={draw.Stage}");
+        }catch(Exception e) when(e is IOException or ObjectDisposedException or SocketException){
+            _log.Write($"DIAG raid-draw-disconnected char={p.Selected?.Id} key={draw.Key}");
+        }
+    }
+
+    private async Task AdvanceRaidDrawAsync(SiroccoDraw draw,DateTimeOffset now){
         if(draw.Done)return;
-        if(!draw.Open){
-            if(!timeout && draw.Live.Any(p=>!draw.Skipped.Contains(p.Selected.Id)))return;
-            draw.Open=true;
-            draw.Due=now.AddSeconds(12);
-            await draw.Broadcast(this,586,[1],"skip");
-            await draw.Broadcast(this,587,draw.Cards(0),"draw-open");
-            await draw.Broadcast(this,587,draw.Cards(1),"draw-open");
-            timeout=false;
+        foreach(var p in draw.Live.ToArray()){
+            int id=p.Selected.Id;
+            if(!draw.Pending.TryGetValue(id,out var steps))continue;
+            try{
+                DateTimeOffset? lastDue=null;
+                while(true){
+                    while(steps.Count>0 && steps.Peek().Due<=now){
+                        var step=steps.Dequeue();
+                        lastDue=step.Due;
+                        if(step.Action==1)await RefreshRaidStateAfterDrawAsync(p,now);
+                        else await SendDrawAsync(p,step.Op,step.Body,step.Label);
+                    }
+                    if(steps.Count>0)break;
+                    if(draw.Refreshed.Add(id) && NeedsPostDrawRefresh(p)){
+                        // N588 会清理客户端的当前副本入口；翻牌列表展示完后补发一次
+                        // 574/583/584 + 570/572，恢复下一阶段的攻坚地图入口。
+                        steps.Enqueue(new((lastDue ?? now).AddMilliseconds(1000),0,Array.Empty<byte>(),"post-draw-refresh",1));
+                        _log.Write($"DIAG raid-draw-refresh-scheduled char={id} key={draw.Key}");
+                        if(steps.Peek().Due>now)break;
+                        continue;
+                    }
+                    draw.Pending.Remove(id);
+                    draw.Completed.Add(id);
+                    if(p.RaidDraw==draw)p.RaidDraw=null;
+                    _log.Write($"DIAG raid-draw-complete char={id} key={draw.Key} stage={draw.Stage}");
+                    break;
+                }
+            }catch(Exception e) when(e is IOException or ObjectDisposedException or SocketException){
+                draw.Pending.Remove(id);
+                if(p.RaidDraw==draw)p.RaidDraw=null;
+                _log.Write($"DIAG raid-draw-disconnected char={id} key={draw.Key}");
+            }
         }
-        if(!timeout && draw.Picks.Count<draw.Items.Count)return;
-        draw.Done=true;
-        draw.Due=DateTimeOffset.MaxValue;
-        var granted=new HashSet<int>();
-        foreach(var (id,items) in draw.Items){
-            draw.Picks.TryAdd(id,(byte)Random.Shared.Next(4));
-            var p=draw.Members[id];
-            if(!draw.Has(p) || p.Stream==null || !CurrentPlayer(p))continue;
-            var before=CharStore.GetInventory(p.Selected);
-            var row=_store.RecoverRaidCards(p.Selected,draw.Key);
-            if(System.Text.Json.Nodes.JsonNode.Parse(row.StateJson)?["dungeon_reward_receipts"]?[draw.Key]==null)continue;
-            ApplyTicketRow(p,row);
-            granted.Add(id);
-            foreach(var i in CharStore.GetInventory(row).Except(before))
-                await SendDrawAsync(p,14,Packets.UpdateItem14(i.Slot,i.ItemId,i.Count,
-                    CharStore.GetUnsealed(row),CharStore.GetDurability(row)),"draw-item");
-            await SendDrawAsync(p,14,Packets.GoldWallet14((uint)CharStore.GetGold(row)),"draw-gold");
-            _log.Write($"DIAG sirocco-draw char={id} card={draw.Picks[id]} items={string.Join(",",items)}");
+        if(draw.Pending.Count==0 && draw.Members.Values.All(p=>p.Stream==null || p.RaidDraw!=draw || draw.Completed.Contains(p.Selected.Id)))draw.Done=true;
+    }
+
+    private static bool NeedsPostDrawRefresh(GameSession p)=>ModernRun(p) switch{
+        SiroccoRun r=>!r.Finished&&!r.Failed,
+        OzmaRun r=>!r.Finished&&!r.Failed,
+        _=>false
+    };
+
+    private async Task RefreshRaidStateAfterDrawAsync(GameSession p,DateTimeOffset now){
+        var run=ModernRun(p);
+        if(run==null || p.Stream==null || p.Phase!="Town")return;
+        await SendRaidClockAsync(p,now,force:true,refreshMaps:true);
+        _log.Write($"DIAG raid-draw-refresh char={p.Selected?.Id} key={p.RaidDraw?.Key} stage={p.RaidDraw?.Stage} finished={(run is SiroccoRun si?si.Finished:run is OzmaRun oz&&oz.Finished)}");
+    }
+
+    private async Task FlushOldRaidDrawsAsync(IEnumerable<GameSession> members,DateTimeOffset now){
+        foreach(var draw in members.Select(p=>p.RaidDraw).Where(d=>d!=null && !d.Done).Distinct().ToArray()){
+            foreach(var p in draw!.Members.Values.Where(p=>draw.Has(p)).ToArray()){
+                await GrantRaidDrawAsync(draw,p,now);
+                if(p.RaidDraw==draw)p.RaidDraw=null;
+            }
+            draw.Done=true;
         }
-        await draw.Broadcast(this,587,draw.Cards(1,granted),"draw-reveal");
-        foreach(var p in draw.Members.Values.Where(p=>p.RaidDraw==draw))p.RaidDraw=null;
     }
 }
-

@@ -27,7 +27,7 @@ public sealed partial class GameServer {
   var now=DateTimeOffset.UtcNow;
   var latest=s.Phase=="Town"?_store.FindCharacter(s.Selected.Id):s.Selected;
   if(latest!=null&&latest.AccountId==s.Account&&s.Phase=="Town"&&s.SpecialRunPartyId==0)ApplyTicketRow(s,latest);
-  var counts=CharStore.GetDungeonCounts(latest??s.Selected,now);
+  var counts=_store.DisplayDungeonCounts(latest??s.Selected,now);
   if(isOculus){var packet=OculusRules.CountsPacket(counts,s.SpecialPartyMode);if(!force&&s.LastOculusCounts!=null&&packet.SequenceEqual(s.LastOculusCounts))return;await SendAsync(stream,s,0,1734,OculusRules.RewardCountsPacket(counts,_store.SpecialRewardCountRows(latest??s.Selected,now)),"oculus-reward-counts1734");await SendAsync(stream,s,0,1769,packet,"oculus-entry-counts1769");s.LastOculusCounts=packet;}
   // S100 DUNGEON_ENTER_COUNT_INFO(537): I32 dungeon + U8 daily remaining + U8 weekly remaining (DungeonEnterCountShape).
   // Fiend War count dungeon 5428 = evildomwar.etc [incount dungeon index]; caps daily 1 / weekly 1.

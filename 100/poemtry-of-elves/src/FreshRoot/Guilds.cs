@@ -13,6 +13,8 @@ public sealed class Guild
     public string Name {get;set;}="";
     public int Master {get;set;}
     public uint Mark {get;set;}=1;
+    public uint RecommendedRegion {get;set;}
+    public uint RecommendedChannel {get;set;}
     public long CreatedAt {get;set;}
     public string Notice {get;set;}="";
     public string Introduction {get;set;}="";
@@ -29,6 +31,10 @@ public sealed class Guild
     public ulong Experience {get;set;}
     public uint PublicFunds {get;set;}
     public uint GuildCrystal {get;set;}
+    public uint WeeklyContribution {get;set;}
+    public string WeeklyResetKey {get;set;}="";
+    public uint CrystalCraftBenefitId {get;set;}
+    public long CrystalCraftEndsAt {get;set;}
     public long Funds {get;set;}
     public long Mileage {get;set;}
     public HashSet<uint> PurchasedContents {get;set;}=new();
@@ -38,6 +44,7 @@ public sealed class Guild
     public Dictionary<int,int> Cargo {get;set;}=new();
     public List<Post> History {get;set;}=new();
     public Dictionary<int,long> LastDungeonClear {get;set;}=new();
+    public Dictionary<int,long> LastClearReward {get;set;}=new();
     public Dictionary<int,int> Clears {get;set;}=new();
     public Dictionary<int,Member> Members {get;set;}=new();
     public HashSet<int> Applications {get;set;}=new();
@@ -63,7 +70,7 @@ public sealed class Guild
     // Grade 等字段必须作为主构造参数，System.Text.Json 才能稳定往返；
     // 放 record 正文时旧数据可能只剩默认值 0。
     public record Member(string Name,bool Officer=false,long Contribution=0,string Attendance="",string Memo="",
-        byte Grade=0,long MonthlyContribution=0,int ContributionMonth=0);
+        byte Grade=0,long MonthlyContribution=0,int ContributionMonth=0,uint GuildCoin=0,uint WeeklyContribution=0);
     public record Post(int Author,string Text,DateTime Utc);
 }
 
@@ -183,9 +190,10 @@ public sealed partial class CharStore
                     g.Board.RemoveAt(amount);break;
                 case "memo":Need(own==g);g.Members[id]=g.Members[id] with{Memo=text};break;
                 case "attend":
-                    string day=DateTime.UtcNow.AddHours(8).ToString("yyyyMMdd");
+                    string day=GuildRewardRules.DayKey(DateTimeOffset.UtcNow);
                     Need(own==g&&g.Members[id].Attendance!=day);
-                    g.Members[id]=g.Members[id] with{Attendance=day};break;
+                    GuildRewardRules.SettleGuildTimers(g,DateTimeOffset.UtcNow);
+                    g.Members[id]=GuildRewardRules.ApplyAttendanceReward(g,g.Members[id] with{Attendance=day},DateTimeOffset.UtcNow);break;
                 case "dungeon-clear":
                     Need(own==g&&clearTime>0&&clearTime>g.LastDungeonClear.GetValueOrDefault(id)
                          &&GuildDungeon.Find((uint)amount)!=null);

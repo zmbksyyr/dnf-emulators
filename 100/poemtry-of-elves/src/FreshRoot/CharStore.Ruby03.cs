@@ -116,7 +116,8 @@ public sealed partial class CharStore
     internal sealed record RubyChest03(string Week,RubyPrize03[] Earned,RubyPrize03[] Taken,int Kind=0,int Appear=0);
     internal sealed record RubyOffer03(string Account,int Viewer,string Week,RubyPrize03[] Earned,RubyPrize03[] Taken,int Kind,int Appear)
     {
-        internal int Remaining => Math.Max(0,RubyWeeklyLimit03-Taken.Length);
+        public bool Unlimited { get; init; }
+        internal int Remaining => Unlimited ? int.MaxValue : Math.Max(0,RubyWeeklyLimit03-Taken.Length);
         // 来源格是本周入匣顺序。已领格从不重新分配给后面的同品级箱。
         internal bool Available(int index) => (uint)index<(uint)Earned.Length && !Earned[index].Spent &&
             !Taken.Contains(Earned[index]);
@@ -145,7 +146,7 @@ public sealed partial class CharStore
     {
         string week=DungeonCountsWeek(DateTimeOffset.UtcNow);
         var chest=RubyChestFor03(viewer.AccountId,week,out _,out _);
-        return chest==null?null:new(viewer.AccountId,viewer.Id,week,chest.Earned,chest.Taken,chest.Kind,chest.Appear);
+        return chest==null?null:new(viewer.AccountId,viewer.Id,week,chest.Earned,chest.Taken,chest.Kind,chest.Appear){Unlimited=UnlimitedEntries};
     }
 
     internal CharRow? ClaimRuby03(CharRow viewer,RubyOffer03 offered,IReadOnlyList<int> slots)
@@ -158,7 +159,7 @@ public sealed partial class CharStore
         {
             if (offered.Week!=DungeonCountsWeek(DateTimeOffset.UtcNow)) return null;
             var chest=RubyChestFor03(viewer.AccountId,offered.Week,out var raw,out var ledger);
-            if (chest==null || chest.Taken.Length+slots.Count>RubyWeeklyLimit03 ||
+            if (chest==null || (!UnlimitedEntries && chest.Taken.Length+slots.Count>RubyWeeklyLimit03) ||
                 !chest.Earned.SequenceEqual(offered.Earned) || !chest.Taken.SequenceEqual(offered.Taken)) return null;
             var selected=slots.Select(i=>offered.Earned[i]).ToArray();
             if (selected.Distinct().Count()!=slots.Count) return null;

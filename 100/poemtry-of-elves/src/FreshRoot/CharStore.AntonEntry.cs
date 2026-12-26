@@ -39,11 +39,10 @@ public sealed partial class CharStore
         if (string.Equals(root["anton_week"]?.GetValue<string>(), week, StringComparison.Ordinal)
             && root["anton_week_clears"] is JsonValue v && v.GetValueKind() == System.Text.Json.JsonValueKind.Number)
             clears = Math.Max(0, v.GetValue<int>());
-        if (clears >= AntonRaidCatalog.WeeklyClearLimit) return expected;
-        root["anton_week"] = week;
-        root["anton_week_clears"] = clears + 1;
+        if (!UnlimitedEntries && clears >= AntonRaidCatalog.WeeklyClearLimit) return expected;
+        if (!UnlimitedEntries) { root["anton_week"] = week; root["anton_week_clears"] = clears + 1; }
         granted = true;
-        return CommitCharacterState(expected, root.ToJsonString());
+        return UnlimitedEntries ? expected : CommitCharacterState(expected, root.ToJsonString());
     }
 
     public static int GetAntonTicketCount(CharRow row)

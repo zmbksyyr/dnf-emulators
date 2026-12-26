@@ -21,7 +21,7 @@ public sealed partial class GameServer
     {
         await DeliverLandMailAsync(s);
         if(!CurrentPlayer(s) || s.Selected is not {Level:>=25} row) return;
-        byte left=(byte)CharStore.LandLeft(row,AdventureLedger.Day(DateTimeOffset.UtcNow));
+        byte left=_store.UnlimitedEntries ? (byte)1 : (byte)CharStore.LandLeft(row,AdventureLedger.Day(DateTimeOffset.UtcNow));
         var count=new byte[6];
         BitConverter.GetBytes(LostLandCN.Dungeon).CopyTo(count,0);
         count[4]=left;
