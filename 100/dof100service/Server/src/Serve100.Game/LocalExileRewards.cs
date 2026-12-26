@@ -53,6 +53,7 @@ public sealed record LocalExileBossDrop(ImmutableArray<LocalDungeonDropReward> R
 
 public static class LocalExileRewardRules
 {
+    public const byte WeeklyRewards=2;
     private const string Card="exile-card:",Boss="exile-boss:";
     // 用掉的次数券抵一次。
     internal static LocalReceiptCount Cards(long week)=>new($"{Card}{week}:",$"{LocalExileTicketRules.Card}{week}:");

@@ -431,8 +431,12 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
             }
             if(command is LocalInventorySortCommand sort)
             {
-                if(!duelLobby&&!LocalAssetsRules.CanMove(account,context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>()))
-                    return Result(LocalAssetsStatus.Rejected,"Inventory sorting requires a ready town");
+                var run=context.Snapshot.Get<LocalDungeonState>();
+                var recovery=context.Snapshot.Get<LocalTownRecovery>();
+                if(!duelLobby&&!LocalAssetsRules.CanMove(account,run,recovery)
+                    && !(sort.List is 0 or 1 or 7 && LocalAssetsRules.CanExchangeInDungeon(account,run,recovery))
+                    && !(sort.List==2 && LocalCargoOwl.CanAccess(account,before,context.Snapshot)))
+                    return Result(LocalAssetsStatus.Rejected,"Inventory sorting is unavailable in this scene");
                 if(sort.List is 1 or 7)
                 {
                     var character=LocalInventorySortRules.PlanSpecial(account,before,sort,sortCatalog);
@@ -461,8 +465,10 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
                 catch{protectionWrite.Dispose();throw;}
             }
             var request=((LocalAssetsMoveCommand)command).Move;
-            if(!duelLobby&&!LocalAssetsRules.CanMoveEquipment(account,context.Snapshot.Get<LocalDungeonState>(),request,context.Snapshot.Get<LocalTownRecovery>()))
-                return Result(LocalAssetsStatus.Rejected,"Moves require a ready town or a bag move or equipment exchange in a loaded dungeon room");
+            if(!duelLobby&&!LocalAssetsRules.CanMoveEquipment(account,context.Snapshot.Get<LocalDungeonState>(),request,context.Snapshot.Get<LocalTownRecovery>())
+                && !(request.SourceList is 0 or 2 && request.DestinationList is 0 or 2
+                    && LocalCargoOwl.CanAccess(account,before,context.Snapshot)))
+                return Result(LocalAssetsStatus.Rejected,"Container move is unavailable in this scene");
             // This module's bounded immediate retransmission policy: same sequence,
             // exact body and unchanged post-commit revision only. New sequences are new moves.
             if(before.LastMove is {} receipt && receipt.Request==request && receipt.Revision==before.Revision)

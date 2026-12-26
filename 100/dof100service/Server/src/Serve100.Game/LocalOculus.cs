@@ -29,8 +29,18 @@ public sealed record LocalOculusState(Guid Owner,long Epoch,ushort CharacterId,l
 }
 
 public sealed record LocalOculusCreateCommand(ushort Mode,byte TitleStyleRaw,
-    ImmutableArray<byte> TitleBytes,byte OptionsRaw,bool SupportedOptions) : SessionCommand;
-public sealed record LocalOculusStartCommand : SessionCommand;
+    ImmutableArray<byte> TitleBytes,byte OptionsRaw,bool SupportedOptions) : SessionCommand
+{
+    // Only the server's live party world supplies a shared challenge and roster.
+    public Guid SharedChallenge {get;init;}
+    public ushort SharedIndex {get;init;}
+}
+public sealed record LocalOculusStartCommand : SessionCommand
+{
+    public Guid SharedChallenge {get;init;}
+    public ImmutableArray<ushort> Roster {get;init;}=[];
+    public bool CheckOnly {get;init;}
+}
 public sealed record LocalOculusFailCommand : SessionCommand
 { public Guid? ExpectedStartingPartyId { get; init; } }
 public sealed record LocalOculusClockCommand(Guid RunId) : SessionCommand;
@@ -141,7 +151,8 @@ public sealed partial class LocalOculusExecutor(ILocalEntryStore store,ILocalOcu
         {
             case LocalOculusCreateCommand create:
                 var definition=catalog.Get(create.Mode);
-                if(!create.SupportedOptions||create.Mode is not (0 or 2 or 6)||definition is null
+                if(create.SharedChallenge!=Guid.Empty&&(create.Mode!=0||create.SharedIndex==0)
+                    ||!create.SupportedOptions||create.Mode is not (0 or 2 or 6)||definition is null
                     ||definition.SourceCoinLimit is <1 or >byte.MaxValue
                     ||create.TitleBytes.IsDefault||create.TitleBytes.Length>128||(create.OptionsRaw&0xF8)!=0
                     ||definition.SourceHash.Length!=64||!definition.SourceHash.All(Uri.IsHexDigit))
@@ -149,7 +160,8 @@ public sealed partial class LocalOculusExecutor(ILocalEntryStore store,ILocalOcu
                 if(!SameArea(channel.Position,LocalOculusLobbyRules.RecruitPoint(catalog)))
                     return Reject("Oculus parties can only be created at the prepared recruiting point");
                 if(owns&&party!.Phase is not (LocalOculusPhase.Failed or LocalOculusPhase.Cleared))
-                    return party.Mode==create.Mode&&party.TitleStyleRaw==create.TitleStyleRaw
+                    return (create.SharedChallenge==Guid.Empty||create.SharedChallenge==party.PartyId)
+                        &&party.Mode==create.Mode&&party.TitleStyleRaw==create.TitleStyleRaw
                         &&party.OptionsRaw==create.OptionsRaw&&party.TitleBytes.AsSpan().SequenceEqual(create.TitleBytes.AsSpan())
                         &&party.SourceHash==definition.SourceHash
                         ?Result(LocalOculusStatus.CreateReplay):Reject("A different Oculus party is already active");
@@ -159,13 +171,22 @@ public sealed partial class LocalOculusExecutor(ILocalEntryStore store,ILocalOcu
                 if(priorIndex&&party!.PartyIndex==ushort.MaxValue)return Reject("Reconnect before creating another Oculus party");
                 ushort index=priorIndex?checked((ushort)(party!.PartyIndex+1)):(ushort)1;
                 return Result(LocalOculusStatus.Created,new(context.SessionId,account.Epoch,character.Id,
-                    channel.SelectionGeneration,Guid.NewGuid(),index,create.Mode,LocalOculusPhase.Recruiting,
+                    channel.SelectionGeneration,create.SharedChallenge==Guid.Empty?Guid.NewGuid():create.SharedChallenge,
+                    create.SharedIndex==0?index:create.SharedIndex,create.Mode,LocalOculusPhase.Recruiting,
                     create.TitleStyleRaw,create.TitleBytes,create.OptionsRaw,definition.SourceHash){Members=[character.Id]},true);
-            case LocalOculusStartCommand:
+            case LocalOculusStartCommand start:
                 if(!owns||party is null)return Reject("No current Oculus party");
                 var mode=LocalOculusLayoutRules.Resolve(catalog,party);
                 if(mode is null||mode.SourceHash!=party.SourceHash||!SameArea(channel.Position,LocalOculusLobbyRules.WaitingPoint(catalog,party.Mode)))
                     return Reject("Oculus start requires its unchanged prepared waiting area");
+                if(!start.Roster.IsDefaultOrEmpty)
+                {
+                    if(party.Mode!=0||start.SharedChallenge!=party.PartyId||start.Roster.Length!=4
+                        ||start.Roster.Contains((ushort)0)||start.Roster.Distinct().Count()!=4||!start.Roster.Contains(character.Id)
+                        ||party.Phase==LocalOculusPhase.Starting&&!party.Members.SequenceEqual(start.Roster))
+                        return Reject("Oculus world roster changed before start");
+                    party=party with {Members=start.Roster};
+                }
                 if(party.Phase==LocalOculusPhase.Starting)return Result(LocalOculusStatus.StartReplay);
                 if(party.Phase!=LocalOculusPhase.Recruiting||party.Members.IsDefaultOrEmpty
                     ||party.Members.Distinct().Count()!=party.Members.Length||!party.Members.Contains(character.Id)
@@ -188,6 +209,7 @@ public sealed partial class LocalOculusExecutor(ILocalEntryStore store,ILocalOcu
                 // the durable ledger and charges in its existing transaction.
                 var progression=LocalProgressionRules.RefreshFatigue(character.Gameplay.Progression,now);
                 if(progression.Fatigue<LocalPlayPolicy.Current.FatigueCost(mode.Rules.NeedFatigue))return Reject("Insufficient fatigue for Oculus entry");
+                if(start.CheckOnly)return Result(LocalOculusStatus.StartArmed);
                 return Result(LocalOculusStatus.StartArmed,party with {Phase=LocalOculusPhase.Starting,
                     ArmedAtTimestamp=_time.GetTimestamp()},true);
             case LocalOculusFailCommand:
@@ -671,10 +693,11 @@ public sealed partial class LocalOculusExecutor(ILocalEntryStore store,ILocalOcu
                 ||candidate.Rules.WeeklyEntryLimit!=mode.Rules.WeeklyEntryLimit))
                 return Reject("Oculus shared modes have inconsistent prepared entry limits");
             var allocation=(context.Snapshot.Get<LocalDungeonActorSpace>()??new(context.SessionId)).Reserve(context.SessionId,mode.Dungeon);
-            uint seed=BitConverter.ToUInt32(RandomNumberGenerator.GetBytes(4));
+            uint seed=party.Members.Length>1?BitConverter.ToUInt32(party.PartyId.ToByteArray()):BitConverter.ToUInt32(RandomNumberGenerator.GetBytes(4));
             var started=run with {Phase=LocalDungeonPhase.Loading,Seed=seed,ActorFirst=allocation.First,
                 RewardLevel=character.Level,StartedAtTimestamp=_time.GetTimestamp(),Room=mode.Dungeon.Start,
                 PartyMemberCount=checked((byte)party.Members.Length),
+                PartyActors=party.Members.Length>1?party.Members.ToImmutableHashSet():ImmutableHashSet<ushort>.Empty,
                 Visited=ImmutableHashSet.Create((mode.Dungeon.Start.X,mode.Dungeon.Start.Y))};
             var plan=LocalOculusEntryRules.Plan(account,assets,party,mode,started,(clock??(()=>DateTimeOffset.UtcNow))());
             var write=await assetsStore.PrepareGameplayChangeAsync(account,assets,plan.Character,plan.Assets,token);

@@ -151,11 +151,12 @@ static bool save_hotkey(int i, const Hotkey& k) {
     AcquireSRWLockExclusive(&g_keys_lock); g_keys[i] = k; ReleaseSRWLockExclusive(&g_keys_lock);
     return true;
 }
-static void show_tip(const wchar_t* text, bool warn) {
+static void post_tip(const wchar_t* text, bool warn, bool disassembled) {
     if (!g_gui_hwnd) return;
     wchar_t* copy = _wcsdup(text);
-    if (copy && !PostMessageW(g_gui_hwnd, UM_TIP, warn, (LPARAM)copy)) free(copy);
+    if (copy && !PostMessageW(g_gui_hwnd, UM_TIP, disassembled ? 2 : (WPARAM)warn, (LPARAM)copy)) free(copy);
 }
+static void show_tip(const wchar_t* text, bool warn) { post_tip(text, warn, false); }
 static volatile LONG* feature_state(int a) {
     switch (a) {
     case A_KILL: return &g_kill_enabled; case A_KNIFE: return &g_knife_enabled; case A_DMG: return &g_dmg_enabled;
@@ -177,8 +178,9 @@ static void run_action(int a) {
     }
     if (a == A_SELL && !g_mask_sell) { PostMessageW(g_gui_hwnd, UM_OPEN, 4, 0); show_tip(L"先选好要出售的品质，再按出售键。", true); return; }
     if (a == A_DISJOINT && !g_mask_disjoint) { PostMessageW(g_gui_hwnd, UM_OPEN, 5, 0); show_tip(L"先选好要分解的品质，再按分解键。", true); return; }
-    // 上一次还没有结果时忽略新的按键，不排队。
+    // 不跨房间排队执行拾取。操作尚未结束时告诉玩家此次按键没有发送。
     if (InterlockedCompareExchange(&g_sc_action, a, -1) == -1) SetEvent(g_sc_event);
+    else if (a == A_PICKUP) show_tip(L"上一次操作尚未完成，请稍后再拾取。", true);
 }
 // 由内辅的按键线程调用；只读按键状态，游戏在后台或正在录入键位时不触发。
 static void poll_hotkeys(void) {
@@ -257,7 +259,7 @@ static DWORD WINAPI shortcut_worker(void*) {
             std::string text = tab == std::string::npos || tab > end ? "" : reply.substr(tab + 1, end - tab - 1);
             wchar_t wide[256] = {}; MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, wide, 255);
             log_line("shortcut %ls: %s", g_actions[a].verb, reply.substr(0, end).c_str());
-            if (wide[0]) show_tip(wide, !good);
+            if (wide[0]) post_tip(wide, !good, good && a == A_DISJOINT);
         }
         InterlockedExchange(&g_sc_action, -1);
     }
@@ -656,7 +658,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case UM_OPEN: open_panel((int)w); return 0;
     case UM_CONFIG: redraw(); return 0;
-    case UM_TIP: tip_show((wchar_t*)l, w != 0); free((void*)l); return 0;
+    case UM_TIP: tip_show((wchar_t*)l, w == 1, w == 2); free((void*)l); return 0;
     case WM_ERASEBKGND: return 1;
     case WM_PAINT: {
         PAINTSTRUCT ps; HDC screen = BeginPaint(h, &ps); HDC dc = CreateCompatibleDC(screen);

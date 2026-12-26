@@ -6,6 +6,24 @@ namespace Serve100.Host;
 
 public static class LocalDungeonSettlementModule
 {
+    // Oculus mode 0 freezes all four world actors in N9 slot order at start.
+    // A teammate may already have left by the time this owner claims its card.
+    internal static byte CardMember(RouteContext context,LocalDungeonState? run)
+    {
+        if(run?.Definition?.Id!=LocalOculusRewardRules.Normal)return 0;
+        var snapshot=context.Session.Snapshot;
+        if(snapshot.Get<LocalAccountSnapshot>() is not {} account||!LocalEntryRules.Owns(account,context.Session.Id)
+            ||!run.Current(account)||snapshot.Get<LocalDungeonState>()?.RunId!=run.RunId
+            ||snapshot.Get<LocalOculusState>() is not {Mode:0,Phase:LocalOculusPhase.Cleared} party
+            ||!party.Current(account,snapshot.Get<LocalChannelState>())||party.PartyId!=run.RunId
+            ||party.Members.IsDefaultOrEmpty)
+            throw new ProtocolException("Oculus card does not match its current challenge");
+        if(run.PartyMemberCount==1&&run.PartyActors.IsEmpty&&party.Members.Length==1&&party.Members[0]==run.CharacterId)return 0;
+        if(party.Members.Length!=4||run.PartyMemberCount!=4
+            ||run.PartyActors.Count!=4||!run.PartyActors.Contains(run.CharacterId)||!run.PartyActors.SetEquals(party.Members))
+            throw new ProtocolException("Oculus card requires the current admitted four-member roster");
+        return checked((byte)party.Members.IndexOf(run.CharacterId));
+    }
     // Wrap with LocalRevivalModule.Routes so its one existing scene projection
     // gate serializes combat, settlement and town recovery exactly once.
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner)
@@ -57,7 +75,7 @@ public static class LocalDungeonSettlementModule
         }
         await Reply(71,outcome.Settlement!.PaidCardRevealed && outcome.Receipt?.PaidCardReward is {} paidAfterFree
             ? LocalDungeonSettlementPackets.PaidCard(true,PaidRewards(paidAfterFree))
-            : LocalDungeonSettlementPackets.FreeCard(outcome.Settlement.PaidCardRevealed));
+            : LocalDungeonSettlementPackets.FreeCard(outcome.Settlement.PaidCardRevealed,CardMember(context,outcome.Run)));
         if(outcome.Receipt?.FreeCardReward is not null||outcome.Receipt?.OculusReward is {Ordinal:>0})
         {
             var freeAssets=outcome.Assets??throw new ProtocolException("Free-card reply omitted its committed assets");
@@ -109,6 +127,7 @@ public static class LocalDungeonSettlementModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
                 SessionCommand command;
+                byte localMember=0;
                 switch(packet.Opcode)
                 {
                     case 117:
@@ -129,9 +148,28 @@ public static class LocalDungeonSettlementModule
                     case 1645:LocalOculusPackets.ReadMovieCompleted(packet.Body);command=new LocalOculusMovieCompletedCommand();break;
                     case 69:LocalDungeonSettlementPackets.ReadEmpty(packet.Body);command=new LocalDungeonCardScrollCommand();break;
                     case 70:LocalDungeonSettlementPackets.ReadEmpty(packet.Body);command=new LocalDungeonCardLayoutCommand();break;
-                    case 71:var card=LocalDungeonSettlementPackets.ReadCard(packet.Body);command=card.Paid
-                        ? new LocalDungeonPaidCardCommand(card.Member,card.CompleteBody)
-                        : new LocalDungeonFreeCardCommand(card.Member,card.Automatic,card.CompleteBody);break;
+                    case 71:
+                        var cardRun=context.Session.Snapshot.Get<LocalDungeonState>();
+                        localMember=CardMember(context,cardRun);
+                        if(cardRun?.Definition?.Id==LocalOculusRewardRules.Normal&&
+                            (packet.Body is not ([0,_] or [_])||packet.Body[^1]!=localMember))
+                        {
+                            var revealed=context.Session.Snapshot.Get<LocalDungeonSettlementState>();
+                            await Reply(71,LocalDungeonSettlementPackets.PaidCardRejected(
+                                revealed is {EmptyCardRevealed:true}&&revealed.RunId==cardRun.RunId,localMember));
+                            return new("LocalDungeonSettlementRejected","Oculus card does not match the admitted member");
+                        }
+                        // The native zero-padded 00 00 manual draw may arrive as a one-byte 00.
+                        // Only a committed Oculus board can be opened before the optional C70 layout.
+                        bool manualZero=Serve100.Protocol.Native.NativeGameCodec.Enabled&&localMember==0&&packet.Body is [0]
+                            &&cardRun is {DungeonCleared:true,Definition:{} board}&&LocalOculusRewardRules.Supported(board.Id)
+                            &&context.Session.Snapshot.Get<LocalDungeonSettlementState>() is {ResultSent:true,LayoutSent:false} frozen
+                            &&frozen.RunId==cardRun.RunId;
+                        var card=LocalDungeonSettlementPackets.ReadCard(manualZero?new byte[]{0,0}:packet.Body,localMember);
+                        // Receipts are local to one character, never indexed by the mutable world party.
+                        command=card.Paid?new LocalDungeonPaidCardCommand(card.Member,card.CompleteBody)
+                            :new LocalDungeonFreeCardCommand(0,card.Automatic,localMember==0?card.CompleteBody:card.CompleteBody.SetItem(card.CompleteBody.Length-1,0));
+                        break;
                     case 72:var exit=LocalDungeonSettlementPackets.ReadExit(packet.Body,Serve100.Protocol.Native.NativeGameCodec.Enabled);command=new LocalDungeonSettlementExitCommand(exit.Action,exit.Option,exit.CompleteBody);break;
                     default:throw new ProtocolException("Unexpected settlement request");
                 }
@@ -174,7 +212,7 @@ public static class LocalDungeonSettlementModule
                 {
                     // Native status0/error0 is a failure; its reader still
                     // consumes eight groups. Never reveal an unpaid card.
-                    await Reply(71,LocalDungeonSettlementPackets.PaidCardRejected(outcome.Settlement?.EmptyCardRevealed==true));
+                    await Reply(71,LocalDungeonSettlementPackets.PaidCardRejected(outcome.Settlement?.EmptyCardRevealed==true,localMember));
                     return new("LocalDungeonSettlement"+outcome.Result,outcome.Reason);
                 }
                 if(outcome.Result==LocalDungeonSettlementStatus.Rejected&&LocalWisdomRules.Supported(outcome.Run.Definition?.Id)
@@ -276,14 +314,14 @@ public static class LocalDungeonSettlementModule
                             freeItems=freeItems.Append(new(artifact.Template.TemplateId,1));
                         await Notice(35,LocalDungeonSettlementPackets.ClearReward(totals[0],totals[1],totals[2],totals[3],receipt.FreeCardReward?.Gold ?? 0,receipt.PaidCardReward?.Cost ?? 0,
                             freeItems.Concat(clearItems).ToArray(),awards.Clear,awards.Rank,
-                            awards.Named?.Select(row=>new LocalDungeonNamedExperienceView(row.Code,row.Experience)).ToArray()));
+                            awards.Named?.Select(row=>new LocalDungeonNamedExperienceView(row.Code,row.Experience)).ToArray(),CardMember(context,outcome.Run)));
                         if(receipt.PaidCardReward is {Surprise:true}&&outcome.Settlement?.PaidCardRevealed!=true)
                             await Notice(LocalDungeonSettlementPackets.SurpriseCardNotification,LocalDungeonSettlementPackets.SurpriseCard());
                         if(receipt.CompletionReward is {DungeonId:LocalNormalFiend.Dungeon})
                             await Notice(13,LocalAssetsModule.BagPacket(outcome.Assets!));
                         await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(character)));break;
                     case LocalDungeonSettlementStatus.Scroll:await Reply(69,LocalDungeonSettlementPackets.Scroll());break;
-                    case LocalDungeonSettlementStatus.Layout:await Reply(70,LocalDungeonSettlementPackets.CardLayout(profile.Fatigue));
+                    case LocalDungeonSettlementStatus.Layout:await Reply(70,LocalDungeonSettlementPackets.CardLayout(profile.Fatigue,CardMember(context,outcome.Run)));
                         // 没有翻牌的副本不会自己放开“再次挑战”，要跟一条菜单可用项。
                         if(outcome.RetryAvailable is {} retry)
                             await Notice(LocalDungeonSettlementPackets.OptionsNotification,LocalDungeonSettlementPackets.Options(retry));

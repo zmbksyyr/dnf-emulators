@@ -17,6 +17,8 @@ namespace Serve100.Tests;
 internal static partial class LocalDungeonSettlementTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases() {
+        yield return ("Story reports 3173 Roger: skipped quest material, real hand-in and replay",RogerHandIn);
+        yield return ("Story reports 12430 12376 12483: accept then C15 C16 C37 without quest hint",ReportedStoryGates);
         foreach(var test in ClearExperienceCases())yield return test;
         foreach(var test in FarmingCountCases())yield return ("Los Chest "+test.Item1,test.Item2);
         yield return ("Dungeon room reward counters verify receipt stamps and lease on repeated loads",GhentSpecialCountReadOnly);
@@ -25,6 +27,7 @@ internal static partial class LocalDungeonSettlementTests
         yield return ("Ordinary dungeon entry charges five materials and eight fatigue only once",OrdinaryEntryMaterials);
         // Public regression coverage for the native settlement contract.
         yield return ("Dungeon settlement native packet vectors and empty-card layout",Wire);
+        yield return ("Oculus team N35 and manual automatic timeout C71 bind the admitted nonleader slot",OculusSettlementTests.TeamCardSlots);
         yield return ("Dungeon settlement SQL rollback and uncertain-commit recovery",Failures);
         yield return ("Dungeon settlement exit confirmation and stale-run fences",Exit);
         yield return ("Dungeon free-card TCP claim and replay",FreeGoldTcp);

@@ -41,9 +41,9 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
     // 账号模式会从频道目录自动选择普通城镇（例如 30、34），19 只是主入口。
     private readonly HashSet<int> _townChannels=[TownChannelId];
     internal bool OrdinaryTown(int channelId)=>_townChannels.Contains(channelId);
-    /// <summary>能组队的频道：普通城镇、三个半团本频道，以及按攻坚队分队的普通团本频道。</summary>
+    /// <summary>能组队的频道：普通城镇、四个半团本频道，以及按攻坚队分队的普通团本频道。</summary>
     public bool PartyChannel(int channelId)=>OrdinaryTown(channelId)||channelId is LocalChannelCatalog.EvildomWarId
-        or LocalChannelCatalog.ExileId or LocalChannelCatalog.BlackCrowId or LocalChannelCatalog.NormalFiendwarId||RaidChannel(channelId);
+        or LocalChannelCatalog.OculusId or LocalChannelCatalog.NativeOculusId or LocalChannelCatalog.ExileId or LocalChannelCatalog.BlackCrowId or LocalChannelCatalog.NormalFiendwarId||RaidChannel(channelId);
     /// <summary>团本频道的四人小队由攻坚队名册决定，不能自行邀请、踢人或转让。</summary>
     public static bool RaidChannel(int channelId)=>channelId is 45 or 50 or 67 or 76;
     private sealed class Peer(GameSession session,Func<byte[],CancellationToken,ValueTask> send)
@@ -493,8 +493,12 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         if(peer.Dungeon is not {} run||PartyOfCore(peer) is not {Raid.Team:0,Settings.SemiRaidType:0} party
             ||!party.Members.Any(m=>m!=peer&&m.Dungeon==run&&m.Session.Snapshot.Get<LocalDungeonState>()
                 is {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready,DungeonCleared:false}))return false;
-        LeaveDungeonCore(peer);
-        await LeavePartyCoreAsync(peer,requested:false,sequence:0,kicked:false,deleteToLeaver:true,token);
+        var removed=DeleteBody(party.Id,party.LeaderPeer?.Group??peer.Group,party.LeaderPeer?.Channel??peer.Channel);
+        LeaveDungeonCore(peer,releaseLoads:false);
+        // 留图端先拿到新名册、主机槽和移除通知，再释放首房 C37。退出者网络慢不能阻塞换主机。
+        try{await LeavePartyCoreAsync(peer,requested:false,sequence:0,kicked:false,deleteToLeaver:false,token);}
+        finally{ReleaseLoadsCore(run);}
+        await SendFramesAsync(peer,0,[(0,LocalPartyWorldPackets.RosterOpcode,removed)],token);
         return true;
     }
 

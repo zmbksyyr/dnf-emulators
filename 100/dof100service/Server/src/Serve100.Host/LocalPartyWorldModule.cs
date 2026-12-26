@@ -105,7 +105,8 @@ public sealed class LocalPartyWorldModule(LocalPartyWorld world) : IFrameHandler
                 return new("LocalPartyLeader","Handled by town world");
             case LocalPartyWorldPackets.VitalsRequestOpcode:
                 LocalPartyWorldPackets.ReadEmpty(packet.Body);
-                if(context.Session.Snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Oculus)
+                if(context.Session.Snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Oculus
+                    &&!await world.PartyHasMultipleMembersAsync(context.Session,token))
                 {
                     if(LocalOculusModule.LobbyVitals(context) is {} body)
                         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,

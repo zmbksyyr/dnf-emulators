@@ -6,7 +6,7 @@ namespace Serve100.Host;
 
 /// <summary>Native Oculus party commands. A party is not a committed dungeon
 /// admission, and its start animation never grants entry or reward eligibility.</summary>
-public static class LocalOculusModule
+public static partial class LocalOculusModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,
         ILocalOculusCatalog catalog,LocalPartyWorld? world=null)
@@ -20,6 +20,7 @@ public static class LocalOculusModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             SessionCommand command;
+            LocalPartyCreateRequest? registration=null;
             if(packet.Opcode==12)
             {
                 var create=LocalPartyCreatePackets.Read(packet.Body);
@@ -35,6 +36,8 @@ public static class LocalOculusModule
                         LocalOculusPackets.CommandRejected()),token);
                     return new("LocalRaidPartyRejected");
                 }
+                if(context.Session.Snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Oculus)
+                    create=Normalize(create);
                 if(create.SemiRaidType!=6)
                 {
                     if(!LocalPartyPackets.TryReadTitle(create.TitleBytes,out string title))
@@ -79,19 +82,45 @@ public static class LocalOculusModule
                 bool supported=create.TitleStyle==0&&create.Dungeon==0&&create.Difficulty==5
                     &&create.DetailRaw6==0&&create.DetailRaw8==0&&create.SemiRaidType==6
                     &&create.Capacity==(create.SemiRaidMode is 2 or 6?1:4);
+                ushort index=0;
+                if(supported&&world is not null&&LocalChannelCatalog.IsOculus(context.ChannelId))
+                {
+                    supported=await LocalSemiRaidParty.CanCreateAsync(world,context,create,token);
+                    if(supported&&create.SemiRaidMode==0)
+                    {
+                        registration=create;
+                        index=context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected?.Id??0;
+                    }
+                }
                 command=new LocalOculusCreateCommand(create.SemiRaidMode,create.KindRaw,
-                    create.TitleBytes.ToImmutableArray(),create.OptionsRaw,supported);
+                    create.TitleBytes.ToImmutableArray(),create.OptionsRaw,supported){SharedIndex=index};
             }
             else if(packet.Opcode==1736){LocalOculusPackets.ReadStart(packet.Body);command=new LocalOculusStartCommand();}
             else{LocalOculusPackets.ReadFail(packet.Body);command=new LocalOculusFailCommand();}
+            if(command is LocalOculusStartCommand&&world is not null&&LocalChannelCatalog.IsOculus(context.ChannelId)
+                &&await StartTeamAsync(world,catalog,packet,context,token) is {} team)return team;
             var result=await context.Session.SubmitAsync(command,token);
             var outcome=result.Outcome as LocalOculusOutcome??throw new ProtocolException("Oculus owner returned an unexpected result");
-            await SendAsync(outcome,catalog,context,packet.Sequence,packet.Opcode,token);
+            if(command is LocalOculusFailCommand&&world is not null&&outcome is
+                {Result:LocalOculusStatus.Failed,Party:{Mode:0,Members.Length:4} canceled})
+            {
+                var (mates,_)=await world.MatesAsync(context.Session,token);
+                foreach(var (_,mate) in mates)
+                {
+                    var cancel=new LocalOculusFailCommand{ExpectedStartingPartyId=canceled.PartyId};
+                    if((await mate.Session.SubmitAsync(cancel,token)).Outcome is LocalOculusOutcome {Result:LocalOculusStatus.Failed} other)
+                        await SendAsync(other,catalog,mate,0,null,token);
+                }
+            }
+            if(registration is {} request&&outcome.Result is LocalOculusStatus.Created or LocalOculusStatus.CreateReplay
+                &&await LocalSemiRaidParty.CreatedAsync(world,context,request,outcome.Party!.PartyIndex,token))
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,12,packet.Sequence,LocalOculusPackets.CommandAccepted()),token);
+            else await SendAsync(outcome,catalog,context,packet.Sequence,packet.Opcode,token);
             return new("LocalOculus"+outcome.Result,outcome.Reason);
         }
     }
 
-    // The Oculus owner has no ordinary world roster. N153 refreshes the one
+    // For a one-member Oculus party N153 refreshes the one
     // shared town condition, never the separate in-dungeon HP/MP values.
     internal static byte[]? LobbyVitals(RouteContext context)
     {

@@ -67,6 +67,7 @@ public static class LocalRaid
     {
         var quests=character.Gameplay.Quests;
         var flags=quests.Cleared;
+        if(LocalOperationHope.StoryEntrance(character))flags=flags.Add(LocalOperationHope.Quest,1);
         if(character.Level>=100)
         {
             // 仅在 N21 出现 12312 后撤销虚拟完成已太晚：同次登录中已下发的 1 会让

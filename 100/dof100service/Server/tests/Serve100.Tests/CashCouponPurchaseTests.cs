@@ -58,7 +58,7 @@ internal static class CashCouponPurchaseTests
         yield return("Cash coupon real SQLite atomic wallet coupon reward rollback capacity funds replay and cold facts",CommerceIntegrationTests.CashCouponStorage);
         yield return("Cash coupon real TCP64 ordered ACK wallet full bag rollback exhausted-source replay and cold reconnect",CommerceIntegrationTests.CashCouponTcp);
     }
-    private static LocalItemAsset Asset(LocalItemTemplate template,uint count,ushort slot,DateTimeOffset created)
+    internal static LocalItemAsset Asset(LocalItemTemplate template,uint count,ushort slot,DateTimeOffset created)
     {
         var grant=LocalGiftBoxRules.Grant(template,count,created);byte[] raw=grant.Raw119.ToArray();
         BinaryPrimitives.WriteUInt16LittleEndian(raw,slot);BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(2),template.TemplateId);

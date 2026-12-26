@@ -13,6 +13,7 @@ internal static partial class DungeonDropTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Dungeon ground pickup commits equipment UID gold and complete permanent receipts once",PickupAndReceipt);
+        yield return("Shortcut pickup routes actual C43 for equipment and gold exactly once",ShortcutPickup);
         yield return("Dungeon ground pickup binds source revision and digest and replays legacy v1 only with its exact death",PickupSourceVersions);
         yield return("Dungeon sealed equipment survives ground pickup rollback and durable replay",SealedAcquisition);
         yield return("Dungeon pickup refuses stale room owner capacity and source replacement and rolls SQL back",RefusalsAndRollback);

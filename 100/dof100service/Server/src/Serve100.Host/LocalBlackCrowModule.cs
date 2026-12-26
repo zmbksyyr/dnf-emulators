@@ -154,7 +154,8 @@ public static class LocalBlackCrowModule
             if(packet.Opcode==LocalBlackCrowPackets.ResetSkillsOpcode)return await ResetSkillsAsync(packet,context,token);
             if(packet.Opcode==12)
             {
-                try{if(LocalPartyCreatePackets.Read(packet.Body) is {SemiRaidType:SemiRaidType} create)return await CreateAsync(packet,context,create,token);}
+                try{if(LocalSemiRaidParty.NormalizeCreate(context.ChannelId,LocalPartyCreatePackets.Read(packet.Body))
+                    is {SemiRaidType:SemiRaidType} create)return await CreateAsync(packet,context,create,token);}
                 catch(ProtocolException){}
                 return await Inner(packet,context,token);
             }

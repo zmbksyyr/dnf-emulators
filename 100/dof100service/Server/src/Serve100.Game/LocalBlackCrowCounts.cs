@@ -22,7 +22,7 @@ public sealed record LocalBlackCrowTicketOutcome(string Status,LocalAccountSnaps
 /// <summary>黑鸦四个模式共用日/周入场和周翻牌次数。恢复券只增加抵扣收据，永不删除原挑战的收据。</summary>
 public readonly record struct LocalBlackCrowCounts(byte DailyRemaining,byte WeeklyRemaining,byte RewardRemaining)
 {
-    public const byte DailyLimit=1,WeeklyLimit=2,RewardLimit=1;
+    public const byte DailyLimit=1,WeeklyLimit=2,RewardLimit=WeeklyLimit;
     public const uint EntryTicket=10319668,BothTicket=10319669,CardTicket=490709260;
     public static readonly ImmutableArray<uint> Dungeons=[LocalBlackCrowRules.PartyDungeonId,LocalBlackCrowRules.GuideDungeonId,
         LocalBlackCrowRules.SquadDungeonId,LocalBlackCrowRules.DungeonId];

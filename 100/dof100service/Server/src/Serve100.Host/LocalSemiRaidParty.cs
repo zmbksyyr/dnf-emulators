@@ -11,6 +11,31 @@ internal static class LocalSemiRaidParty
 {
     private const string LeaderOnly="组队中只有队长可以操作，请等待队长。";
 
+    // Some C12 senders keep the generic party type or capacity. Resolve only
+    // the matching channel and mode. A generic town party stays a town party.
+    internal static LocalPartyCreateRequest NormalizeCreate(int channel,LocalPartyCreateRequest request)
+    {
+        if(request.Capacity is <1 or >4||request is {SemiRaidType:0,SemiRaidMode:0,Dungeon:0})return request;
+        byte type=(channel,request.SemiRaidMode,request.Dungeon) switch
+        {
+            (LocalChannelCatalog.ExileId,0,0 or 100000377 or 100000490 or 100000379 or 100000380 or 100000381)=>7,
+            (LocalChannelCatalog.ExileId,2,0 or >=100000382 and <=100000386)=>7,
+            (LocalChannelCatalog.ExileId,6,0 or >=100002664 and <=100002668)=>7,
+            (LocalChannelCatalog.EvildomWarId,0,0 or 5428 or >=5416 and <=5421)=>5,
+            (LocalChannelCatalog.EvildomWarId,1,0 or 5428 or >=5422 and <=5427)=>5,
+            (LocalChannelCatalog.EvildomWarId,2,0 or 5428 or >=5436 and <=5441)=>5,
+            (LocalChannelCatalog.EvildomWarId,6,0 or 5428 or >=100002670 and <=100002675)=>5,
+            (LocalChannelCatalog.BlackCrowId,0,0 or LocalBlackCrowRules.PartyDungeonId)=>8,
+            (LocalChannelCatalog.BlackCrowId,2,0 or LocalBlackCrowRules.GuideDungeonId)=>8,
+            (LocalChannelCatalog.BlackCrowId,5,0 or LocalBlackCrowRules.SquadDungeonId)=>8,
+            (LocalChannelCatalog.BlackCrowId,6,0 or LocalBlackCrowRules.DungeonId)=>8,
+            _=>0
+        };
+        if(type==0||request.SemiRaidType!=0&&request.SemiRaidType!=type&&!(type==8&&request.SemiRaidType==11))
+            return request;
+        return request with {SemiRaidType=type,Capacity=request.SemiRaidMode is 2 or 5 or 6?(byte)1:request.Capacity};
+    }
+
     /// <summary>发送者是队员：提示一次并返回 true，由调用方回拒绝应答。</summary>
     public static async ValueTask<bool> MemberAsync(LocalPartyWorld? world,RouteContext context,WirePacket packet,CancellationToken token)
     {

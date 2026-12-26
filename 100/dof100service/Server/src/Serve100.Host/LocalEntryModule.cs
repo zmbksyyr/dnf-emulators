@@ -19,6 +19,9 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
     private readonly byte[] _channelScript=channelScript;
     private readonly Func<int> _gamePort=gamePort;
     private readonly LocalChannelCatalog? _channels=channels;
+    internal static byte[]? SeriaSign(LocalCharacter? character,byte channelType)
+        =>channelType==22&&character is {Town:38,Area:1}
+            ?LocalEntryPackets.SeriaSign(character.RoomReturnPoint?.Town??38):null;
     private readonly Func<int,int> _channelPort=channelPort ?? (id=>id==19?gamePort():throw new InvalidOperationException("Channel endpoint is unavailable"));
     // 每个账号同时只允许一个在线会话；单机只有 local 一个键。
     private readonly Dictionary<string,GameSession> _active=new(StringComparer.Ordinal);
@@ -88,6 +91,9 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             // 流放者山脉是 71 号频道、类型 72（72 号频道是启示之夜）。
             LocalChannelCatalog.ExileId when row is {Type:72}
                 =>(LocalChannelKind.Town,(byte)72),
+            // 启示之夜 NPC 100000606 的 [select channel] 指向类型 74，剧情入口沿用夏特利 92/1。
+            72 when row is {Type:74}
+                =>(LocalChannelKind.Town,(byte)74),
             LocalChannelCatalog.BlackCrowId when row is {Type:73}
                 =>(LocalChannelKind.Town,(byte)73),
             LocalChannelCatalog.EmpireArenaId when row is {Type:39}=>(LocalChannelKind.Town,(byte)39),
@@ -170,7 +176,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             if(outcome.Status!=LocalEntryStatus.LoggedIn)throw new IOException("Local account could not be durably admitted: "+outcome.Status);
             if(sendChannelInformation && context.NativeChannelInformation)await SendChannelInformation(context,token);
             uint routingKey=LocalEntryPackets.DefaultRoutingKey;
-            if(_world!=null&&(kind is LocalChannelKind.Town or LocalChannelKind.FreeDuel||LocalPartyWorld.RaidChannel(context.ChannelId))&&_serverOptions?.NativeGameCodec==true&&(_partyOptions?.DynamicRoutingKey??true))
+            if(_world!=null&&(kind is LocalChannelKind.Town or LocalChannelKind.FreeDuel or LocalChannelKind.Oculus||LocalPartyWorld.RaidChannel(context.ChannelId))&&_serverOptions?.NativeGameCodec==true&&(_partyOptions?.DynamicRoutingKey??true))
             {
                 routingKey=_world.AllocateRoutingKey();
                 lock(_routingKeys)_routingKeys[context.Session]=routingKey;
@@ -390,6 +396,9 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 string? refusal=role==PartyDungeonRole.Member?"组队中只有队长可以选择副本，请等待队长进入。"
                     :role==PartyDungeonRole.Leader&&packet.Opcode==16&&PartyUnsupported(RequestParser.Enter(packet.Body).Dungeon)
                     ?"该副本暂不支持组队进入；请先退出队伍后单人进入。":null;
+                if(refusal is null&&LocalChannelCatalog.IsOculus(context.ChannelId)
+                    &&!await LocalOculusModule.TeamCurrentAsync(module._world,context,token))
+                    refusal="洞察之眼的队伍已变化，请重新组队。";
                 if(refusal is not null)
                 {
                     await Reply(packet.Opcode,packet.Opcode==15?LocalEntryPackets.Failure(4):LocalDungeonPackets.EntryRejected());
@@ -451,6 +460,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     bool zeroTail=townChange.OpaqueTail.AsSpan().IndexOfAnyExcept((byte)0)<0;
                     if(context.Session.Snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Oculus&&!zeroTail)
                         throw new ProtocolException("Oculus lobby transfer requires the native zero extended fields");
+                    if(module._world is {} oculusWorld&&LocalChannelCatalog.IsOculus(context.ChannelId)&&townChange is {Town:81,Area:2})
+                        await LocalOculusModule.JoinWaitingAsync(oculusWorld,context,token);
                     command=new LocalTownChangeCommand(townChange.Town,townChange.Area,townChange.X,townChange.Y,
                         townChange.Direction,townChange.PreviousTown,townChange.PreviousArea)
                         {TransitionKind=townChange.CanonicalSeriaWarpKind,TargetNpcId=townChange.CanonicalTargetNpcId,
@@ -494,19 +505,22 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                         if(leave.PartyIndex is {} fallback)
                             await Notice(9,LocalPartyPackets.Remove(fallback,leaveGroup,leaveChannel));
                     }
-                    await context.RecordResultAsync("LocalPartyLeave"+leave.Status,leave.Reason);
-                    return new("LocalPartyLeave"+leave.Status,leave.Reason);
                 }
-                await Reply(13,LocalPartyPackets.LeaveReply(true));
-                if(leave.PartyIndex is {} index)
-                    await Notice(9,LocalPartyPackets.Remove(index,leaveGroup,leaveChannel));
-                if(module._world!=null&&worldParty is not null)
-                    await module._world.ForgetSoloPartyAsync(context.Session,token);
+                else
+                {
+                    await Reply(13,LocalPartyPackets.LeaveReply(true));
+                    if(leave.PartyIndex is {} index)
+                        await Notice(9,LocalPartyPackets.Remove(index,leaveGroup,leaveChannel));
+                    if(module._world!=null&&worldParty is not null)
+                        await module._world.ForgetSoloPartyAsync(context.Session,token);
+                }
                 if(leave.Accepted&&leave.Channel?.Position is {} point)
                 {
                     var actor=View(leave.Account.Selected!) with {Town=checked((byte)point.Town),Area=checked((byte)point.Area),
                         X=point.X,Y=point.Y,Direction=point.Direction,AreaState=0};
                     await Notice(23,LocalEntryPackets.Area(actor));await Notice(24,LocalEntryPackets.Town(actor));
+                    if(module._world!=null&&LocalChannelCatalog.IsOculus(context.ChannelId))
+                        await module._world.UpdateTownAsync(context.Session,actor,token);
                 }
                 await context.RecordResultAsync("LocalPartyLeave"+leave.Status,leave.Reason);
                 return new("LocalPartyLeave"+leave.Status,leave.Reason);
@@ -538,7 +552,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 Func<ValueTask>? startParty=null;
                 if(module._world is {} world&&world.PartyChannel(context.ChannelId)&&packet.Opcode==16&&!LocalPartyWorld.Forwarding
                     &&dungeonOutcome.Result==LocalDungeonStatus.EntryStarted&&partySize>1)
-                    startParty=()=>world.StartPartyDungeonAsync(context.Session,dungeonOutcome.Run,token);
+                    startParty=()=>world.StartPartyDungeonAsync(context.Session,dungeonOutcome.Run,token,
+                        dungeonOutcome.Oculus is {Mode:0}?LocalOculusModule.TeamFollower():null);
                 return await LocalDungeonFlow.SendAsync(packet,dungeonOutcome,context,token,startParty);
             }
             var outcome=(LocalEntryOutcome)result.Outcome!;
@@ -602,6 +617,9 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 case LocalEntryStatus.List: await Roster();break;
                 case LocalEntryStatus.OptionsSaved:
                     if(packet.Opcode!=LocalGameOptionPackets.SaveOpcode||!Serve100.Protocol.Native.NativeGameCodec.Enabled||state.Selected is not {} dressed)break;
+                    if(before is not null&&state.Phase==LocalEntryPhase.TownReady
+                        &&LocalGameOptionPackets.ChangedRestore(before.GameOptions.AsSpan(),state.GameOptions.AsSpan()) is {} restoredOptions)
+                        await Notice(LocalGameOptionPackets.NotificationOpcode,restoredOptions);
                     byte display=LocalGameOptionPackets.DisplayFlags(state.GameOptions.AsSpan());
                     if(before is null||display==LocalGameOptionPackets.DisplayFlags(before.GameOptions.AsSpan()))break;
                     var displayNotice=LocalGameOptionPackets.Display(dressed.Id,display);
@@ -681,6 +699,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     await Late(53,LocalEntryPackets.AccountWallet(state.Cera));
                     await Late(24,LocalEntryPackets.Town(loading,login:true));
                     if(openingTown)await Late(LocalEntryPackets.SceneCompleteOpcode,LocalEntryPackets.SceneComplete());
+                    if(RoomSign() is {} loginSign)await Late(LocalEntryPackets.SeriaSignOpcode,loginSign);
                     await context.RecordResultAsync(outcome.Status==LocalEntryStatus.OculusLoading?"OculusProjectionSent":"TownProjectionSent",
                         "Awaiting subsequent client synchronization; UI=NOT_OBSERVED");
                     if(outcome.Status==LocalEntryStatus.TownLoading&&module._world!=null&&module._world.PartyChannel(context.ChannelId))
@@ -703,7 +722,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                             await module.SavedSquadsAsync(context,token)))
                             await Notice(row.Opcode,row.Body);
                     // 团本频道的站位在频道状态里，等频道就绪后才加入在线世界；归队时先有它才能重建小队。
-                    if(module._world!=null&&(LocalPartyWorld.RaidChannel(context.ChannelId)||!module._world.PartyChannel(context.ChannelId)))
+                    if(module._world!=null&&(LocalChannelCatalog.IsOculus(context.ChannelId)||LocalPartyWorld.RaidChannel(context.ChannelId)||!module._world.PartyChannel(context.ChannelId)))
                         await module._world.EnterTownAsync(context.Session,TownView(),LocalActorProjection.Mode0(context,TownView()),token,
                             LocalActorProjection.Mode1(context,TownView()));
                     else if(module._world!=null)
@@ -771,7 +790,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     var lobbyArea=TownView();
                     await Notice(LocalEntryPackets.AreaOpcode,LocalEntryPackets.Area(lobbyArea));
                     await Notice(LocalEntryPackets.TownOpcode,LocalEntryPackets.Town(lobbyArea));
-                    if(module._world!=null&&LocalPartyWorld.RaidChannel(context.ChannelId))
+                    if(module._world!=null&&(LocalPartyWorld.RaidChannel(context.ChannelId)||LocalChannelCatalog.IsOculus(context.ChannelId)))
                         await module._world.UpdateTownAsync(context.Session,lobbyArea,token);
                     if(context.Session.Snapshot.Get<LocalRaidState>() is {ValidClassic:true,Timer.Running:true})
                     {
@@ -807,6 +826,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     var town=View(state.Selected!);
                     await Notice(LocalEntryPackets.AreaOpcode,LocalEntryPackets.Area(town));
                     await Notice(LocalEntryPackets.TownOpcode,LocalEntryPackets.Town(town));
+                    if(RoomSign() is {} movedSign)await Notice(LocalEntryPackets.SeriaSignOpcode,movedSign);
                     if(module._world!=null&&module._world.PartyChannel(context.ChannelId))
                         await module._world.UpdateTownAsync(context.Session,town,token);
                     break;
@@ -821,6 +841,9 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     break;
             }
             return new("LocalEntry"+outcome.Status);
+            byte[]? RoomSign()=>Serve100.Protocol.Native.NativeGameCodec.Enabled
+                ?SeriaSign(state.Selected,context.ChannelId==LocalChannelCatalog.TownId?(byte)22:
+                    module._channels?.Entries.FirstOrDefault(row=>row.Id==context.ChannelId)?.Type??0):null;
             ValueTask Reply(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,op,packet.Sequence,body),token);
             ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,packet.Sequence,body),token);
             // 首登进城：0/124、0/120、0/22、0/23、0/53、0/24 排在技能 0/19、0/376 和装备 0/14 之后。

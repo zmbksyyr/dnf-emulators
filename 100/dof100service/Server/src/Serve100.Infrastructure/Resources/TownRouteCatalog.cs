@@ -31,7 +31,8 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
         {
             if (Blocked || level < Level) return false;
             if (character is null) return Unconditional;
-            bool Cleared(ushort id) => character.Gameplay.Quests.Cleared.GetValueOrDefault(id) != 0;
+            bool Cleared(ushort id) => character.Gameplay.Quests.Cleared.GetValueOrDefault(id) != 0
+                || id==LocalOperationHope.Quest && LocalOperationHope.StoryEntrance(character);
             return All.All(Cleared) && (Any.IsEmpty || Any.Any(Cleared)) && !Except.Any(Cleared)
                 && (Started.IsEmpty||Started.Any(id=>Cleared(id) || character.Gameplay.Quests.Active.ContainsKey(id)));
         }

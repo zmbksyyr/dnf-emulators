@@ -39,6 +39,8 @@ internal static partial class LocalGmHostTests
         var chariot=LocalDungeonState.Empty with {Gate=196,Definition=alternate,Phase=LocalDungeonPhase.Ready,
             Room=alternate.Rooms.Single(r=>r.MapId==400004362),InitializedRooms=[(4,0)]};
         Check.Equal(400004363u,LocalDungeonNavigation.Destination(chariot,5,0).MapId);
+        Check.Equal(400004356u,LocalDungeonNavigation.Destination(chariot,1,0).MapId);
+        Check.Throws<InvalidDataException>(()=>LocalDungeonNavigation.Destination(chariot with {InitializedRooms=[]},1,0));
         Check.Throws<InvalidDataException>(()=>LocalDungeonNavigation.Destination(chariot,3,0));
         Check.True(!chariot.DungeonCleared&&chariot.ClearedRooms.IsEmpty&&chariot.DeadActors.IsEmpty);
         Route(400001554,109012561,4,400004364,400004365);

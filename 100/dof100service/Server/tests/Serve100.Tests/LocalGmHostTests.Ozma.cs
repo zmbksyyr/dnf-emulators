@@ -161,6 +161,19 @@ internal static partial class LocalGmHostTests
         Check.Equal("Pulse",(await Command(pulse)).Status);
         Check.Equal(100u,raid.Sanity);
         Check.Equal(beforeStart+1,f.Assets.Revision);Check.Equal(1L,await SingleTickets());
+        var guideNav=new LocalDungeonExecutor(f.Store,LocalTownResourceTests.ConnectionRoutes(),catalog,new FoundationExecutor(),f.Store);
+        var alternate=catalog.OzmaGuideDungeon(LocalOzmaRun.AlternateFork)!;
+        var chariot=new LocalDungeonState(f.Account.OwnerGuid,f.Account.Epoch,f.Account.Selected!.Id,LocalDungeonPhase.Ready,
+            LocalOzmaGuide.Gate,[alternate.Id],alternate){RunId=Guid.NewGuid(),Room=alternate.Rooms.Single(r=>r.MapId==400004362),
+            InitializedRooms=[(4,0)],Death=new(0,0,0,1,"chariot")};
+        foreach(byte x in new byte[]{1,5})
+        {
+            var transfer=await guideNav.ExecuteAsync(new LocalDungeonMoveCommand(x,0),Context(chariot),default);
+            Check.True(transfer.Outcome is LocalDungeonOutcome {Result:LocalDungeonStatus.RoomStarted} started
+                &&started.Run.Room?.X==x&&started.Run.Death==chariot.Death&&started.Run.DeadActors.IsEmpty&&!started.Run.DungeonCleared);
+        }
+        Check.True((await guideNav.ExecuteAsync(new LocalDungeonMoveCommand(3,0),Context(chariot),default))
+            .Outcome is LocalDungeonOutcome {Result:LocalDungeonStatus.Rejected});
         var paidPass=raid.PaidGuideTicket!;
         clock.Seconds=3602;
         Check.Equal("Pulse",(await Command(pulse)).Status);
@@ -221,12 +234,18 @@ internal static partial class LocalGmHostTests
                 atDoor=((LocalDungeonOutcome)select.Outcome!).Run;
             }
             var move=await nav.ExecuteAsync(new LocalDungeonEnterCommand(target,true,0){Difficulty=2},Context(atDoor),default);
-            using var admission=move.Prepared;
-            Check.True(admission is not null,(move.Outcome as LocalDungeonOutcome)?.Reason??"Missing Ozma portal admission");
-            var accepted=(LocalDungeonOutcome)admission!.Success.Outcome!;
+            LocalDungeonOutcome accepted;
+            using(var admission=move.Prepared)
+            {
+                Check.True(admission is not null,(move.Outcome as LocalDungeonOutcome)?.Reason??"Missing Ozma portal admission");
+                accepted=(LocalDungeonOutcome)admission!.Success.Outcome!;
+            }
             Check.Equal(direct,accepted.PrepareSelector);
             Check.Equal(target,accepted.Run.Definition!.Id);
             Check.Equal((byte)4,accepted.Run.Definition.Difficulty);
+            var repeated=await nav.ExecuteAsync(new LocalDungeonEnterCommand(target,true,0){Difficulty=2},Context(accepted.Run),default);
+            Check.True(repeated.Prepared is null&&repeated.Outcome is LocalDungeonOutcome {Result:LocalDungeonStatus.EntryReplay} replay
+                &&replay.Run.RunId==accepted.Run.RunId);
         }
         raid=raid with {Timer=new(now,1,0),Guide=raid.Guide with {Cleared=[100000594,100000596,100000604,100000603,100000599,100000601]}};
         var throne=catalog.OzmaNormalDungeon(100000610)!;

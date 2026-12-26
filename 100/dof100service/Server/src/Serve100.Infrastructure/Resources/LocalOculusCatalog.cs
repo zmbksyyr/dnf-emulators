@@ -46,7 +46,9 @@ public sealed class LocalOculusCatalog : ILocalOculusCatalog
                 text=resources.ReadDungeonMapText(path,Budget);mapTexts.Add(id,text);return text;
             }
             _modes=Build(resources.ReadText(RulesPath,Budget),texts,ReadMap,
-                id=>monsters.Entries.ContainsKey(id),id=>aics.Entries.ContainsKey(id));
+                id=>monsters.Entries.ContainsKey(id),id=>aics.Entries.ContainsKey(id))
+                .Select(mode=>mode with {Rules=mode.Rules with {WeeklyBossRewardLimit=LocalOculusRewardEntitlements.WeeklyLimit}})
+                .ToImmutableArray();
             return _modes.Length;
         }
     }

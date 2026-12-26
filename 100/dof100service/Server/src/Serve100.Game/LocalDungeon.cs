@@ -221,6 +221,7 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
     public bool TitleGmKill {get;init;}
     public LocalDungeonDeathCommand? PendingSirocoDeath {get;init;}
     public LocalDungeonSummonState? NativeSummon { get; init; }
+    public LocalCargoOwl? CargoOwl {get;init;}
     public ImmutableArray<LocalGmApcSpawn> GmApcs {get;init;}=[];
     public ushort ActorFirst { get; init; }=402;
     public byte RewardLevel { get; init; }
@@ -494,12 +495,10 @@ public static class LocalDungeonNavigation
         if(room.X==x&&room.Y==y)return room;
         // A room with blockers needs a clear fact published with the permanent
         // death receipts. Native movement/report fields cannot mint that fact.
-        // 奥兹玛引导的战车是自动奔跑脚本房，禁用普通门且 DGN 指定 [move map even enemy]。
-        // 仅允许已加载的战车房前进至贝利亚斯；不伪造战车死亡、房间清空或通关。
-        bool chariot=run is {Gate:LocalOzmaGuide.Gate,Phase:LocalDungeonPhase.Ready,Definition.Id:LocalOzmaRun.AlternateFork}
-            &&room is {MapId:400004362,X:4,Y:0,Monsters:[{Code:109012550}]}&&run.InitializedRooms.Contains((4,0))
-            &&(x,y)==(5,0);
-        if(!chariot&&room.Monsters.Any(m=>m.BlocksRoom)&&!run.ClearedRooms.Contains((room.X,room.Y)))
+        if(LocalOzmaRun.ChariotTransfer(run,x,y))
+            return OrderedRooms(run.Definition!).SingleOrDefault(r=>r.X==x&&r.Y==y&&r.MapId==(x==1?400004356u:400004363u))
+                ??throw new InvalidDataException("Ozma chariot destination is missing");
+        if(room.Monsters.Any(m=>m.BlocksRoom)&&!run.ClearedRooms.Contains((room.X,room.Y)))
             throw new InvalidDataException("The current room has uncommitted blocking spawns");
         if(run.Definition?.Hope is not null)return LocalOperationHope.Destination(run,x,y);
         // 只有显式读取 [warp map condition] 的副本（深渊、黑鸦之境）才有传送边。
@@ -1176,7 +1175,8 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 return Result(LocalDungeonStatus.EntryStarted,followed,true);
             }
             case LocalDungeonMoveCommand move:
-                if(!current||!loading||run.Death is not null)return Result(LocalDungeonStatus.Rejected,run,reason:"No living player in the current room");
+                if(!current||!loading||run.Death is not null&&(move.Layer||!LocalOzmaRun.ChariotTransfer(run,move.X,move.Y)))
+                    return Result(LocalDungeonStatus.Rejected,run,reason:"No living player in the current room");
                 if(move.ExpectedRoom is {} expected&&(run.Phase!=LocalDungeonPhase.Ready||run.DungeonCleared||run.Room is not {} origin
                     ||expected!=(run.RunId,origin.MapId,origin.X,origin.Y)))
                     return Result(LocalDungeonStatus.Rejected,run,reason:"Room changed before movement");
@@ -1280,6 +1280,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
             case LocalDungeonLoadedCommand:
                 if(!current || run.Phase is not (LocalDungeonPhase.Loading or LocalDungeonPhase.Ready))
                     return Result(LocalDungeonStatus.Rejected,run,reason:"No run is awaiting load completion");
+                if(run.Phase==LocalDungeonPhase.Loading&&run.CargoOwl is not null)run=run with {CargoOwl=null};
                 var loadedRoom=run.Room??run.Definition!.Start;
                 if(run.InCinematicLayer)
                 {

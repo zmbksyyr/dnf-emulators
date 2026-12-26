@@ -41,7 +41,7 @@ public sealed class LocalGhentSpecialRewardCatalog(PvfResourceProvider resources
     {
         var all=definitions.ToImmutableArray();
         var snapshots=ImmutableDictionary.CreateBuilder<uint,Snapshot>();
-        foreach(uint dungeon in new uint[]{100000002,100000176,100000177,100000178,100000179,100000180,100000181})
+        foreach(uint dungeon in all.Select(row=>row.Id).Where(LocalDungeonSpecialRewardRules.Supported).Distinct().Order())
             if(PrepareDungeon(all,dungeon) is {} source)snapshots.Add(dungeon,source);
         var templates=snapshots.Values.SelectMany(source=>source.Templates.Values).DistinctBy(template=>template.TemplateId).ToArray();
         items.RegisterGiftTemplates(templates);_snapshots=snapshots.ToImmutable();return templates.Length;
@@ -80,7 +80,10 @@ public sealed class LocalGhentSpecialRewardCatalog(PvfResourceProvider resources
                 throw new InvalidDataException("Farming special reward row changed its supported grammar");
             if(kind==1)
             {
-                if(at==values.Length||values[at++]!=0)throw new InvalidDataException("Ghent party-kind row is unsupported");
+                // Black Purgatory party selectors 1 and 2 are separate from the kind-0 daily draw.
+                if(at==values.Length||!(LocalDungeonSpecialRewardRules.BlackCrowDaily(dungeon)
+                    ?values[at] is 1 or 2:values[at]==0))throw new InvalidDataException("Farming party-kind row is unsupported");
+                at++;
             }
             // Privilege and weekly rows have different entitlement owners.
             if(kind!=0)continue;

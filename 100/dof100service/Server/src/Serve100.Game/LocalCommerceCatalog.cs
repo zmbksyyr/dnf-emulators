@@ -7,8 +7,15 @@ public sealed record LocalNpcOffer(uint TemplateId,uint UnitPrice,bool Equipment
     public System.Collections.Immutable.ImmutableArray<LocalNpcMaterialCost> Materials { get; init; }=[];
 }
 public sealed record LocalCashBonus(uint TemplateId,uint Count);
+public sealed record LocalAutumnPurchaseGifts(System.Collections.Immutable.ImmutableArray<LocalItemTemplate> Boxes,
+    LocalItemTemplate Token,uint TokenCount,uint LastPurchase)
+{
+    // 账号累计，三档共用原价商品号，不作为客户端的限购码发送。
+    public const uint Counter=106034;
+}
 public sealed record LocalCashOffer(uint Commodity,uint TemplateId,uint Count,uint Cera)
 {
+    public LocalAutumnPurchaseGifts? AutumnGifts {get;init;}
     public LocalCharacterSlotOffer? CharacterSlot {get;init;}
     public LocalSkillStyleOffer? SkillStyle {get;init;}
     public LocalBattlePassOffer? BattlePass { get; init; }

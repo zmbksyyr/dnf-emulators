@@ -20,8 +20,8 @@ internal static partial class OculusSettlementTests
         yield return("Oculus native movie close gates result handoff without a timer, duplicate notification or asset write",MovieHandoff);
         yield return("Oculus special count projects all three weekly aliases with five daily rows before and after the actual claim without writes",WeeklyCountDisplay);
         yield return("Oculus legacy reward templates without the false pet-consumable field retain weekly counts and reject incomplete or altered history",LegacyRewardTemplateHistory);
-        yield return("Oculus claimed reward announcement reads zero after commit in all modes and does not repeat on claim replay",WeeklyClaimAnnouncement);
-        yield return("Oculus formal two-room clear freezes independent resource rounds and claims one shared weekly reward with exact replays",Success);
+        yield return("Oculus claimed reward announcement reads one after commit in all modes and does not repeat on claim replay",WeeklyClaimAnnouncement);
+        yield return("Oculus formal two-room clear freezes independent resource rounds and claims the first shared weekly reward with exact replays",Success);
         yield return("Oculus Battle Pass special reward credits only the joint weekly claim and rolls back and replays once",PassCredit);
         yield return("Oculus weekly reward exhaustion frozen empty card cross-week claim and clock rollback retain original qualification",Periods);
         yield return("Oculus reward history rejects orphan mirrors altered grants null shapes and a settlement entry before admission",Tampering);
@@ -69,12 +69,12 @@ internal static partial class OculusSettlementTests
             foreach(uint id in new uint[]{100000007,400000389,100002669})Check.Equal(remaining,actual[id]);
             Check.Equal(revision,f.Account.Selected.Revision);Check.Equal(before,Image(f.Database));
         }
-        await Verify(1,unused);await Clear(f);await FreezeResult(f);await Layout(f);await Verify(1,admitted);
-        Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Send(f,Free())).Result);await Verify(0,admitted);
-        Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Send(f,Free())).Result);await Verify(0,admitted);
-        f.Clock=f.Clock.AddDays(1);await Verify(0,nextDay); // Daily entry and weekly card have distinct periods.
-        f.Clock=new(2026,10,22,0,0,0,TimeSpan.Zero);await Verify(1,unused);
-        f.Clock=new(2026,10,19,0,0,0,TimeSpan.Zero);await Verify(0,nextDay);
+        await Verify(2,unused);await Clear(f);await FreezeResult(f);await Layout(f);await Verify(2,admitted);
+        Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Send(f,Free())).Result);await Verify(1,admitted);
+        Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Send(f,Free())).Result);await Verify(1,admitted);
+        f.Clock=f.Clock.AddDays(1);await Verify(1,nextDay); // Daily entry and weekly card have distinct periods.
+        f.Clock=new(2026,10,22,0,0,0,TimeSpan.Zero);await Verify(2,unused);
+        f.Clock=new(2026,10,19,0,0,0,TimeSpan.Zero);await Verify(1,nextDay);
     }
     private static async Task LegacyRewardTemplateHistory()
     {
@@ -95,7 +95,7 @@ internal static partial class OculusSettlementTests
         Check.True(ReferenceEquals(cold,LocalOculusRewardEntitlements.Claim(f.Account,cold,run,plan)));
         var count=await f.Owner.SubmitAsync(new LocalDungeonSpecialRewardCountCommand(),f.Token);
         var projected=(LocalDungeonSpecialRewardCountOutcome)count.Outcome!;
-        Check.Equal(3,projected.OculusRows.Length);Check.True(projected.OculusRows.All(row=>row.Remaining==0));
+        Check.Equal(3,projected.OculusRows.Length);Check.True(projected.OculusRows.All(row=>row.Remaining==1));
         Check.Equal(before,Image(f.Database));
         void RejectResult(string value)=>Check.Throws<InvalidDataException>(()=>LocalOculusRewardEntitlements.Used(
             cold with {Receipts=legacy.SetItem(result,legacy[result] with {Result=value})},f.Clock));
@@ -128,14 +128,14 @@ internal static partial class OculusSettlementTests
                 foreach(uint dungeon in new uint[]{100000007,400000389,100002669})
                 {
                     int row=Enumerable.Range(0,counts[0]).Single(i=>BinaryPrimitives.ReadUInt32LittleEndian(counts.AsSpan(1+i*5))==dungeon);
-                    Check.Equal((byte)0,counts[5+row*5]);
+                    Check.Equal((byte)1,counts[5+row*5]);
                 }
                 var messages=frames.Where(frame=>frame.Class==0&&frame.Opcode==12).ToArray();
                 Check.Equal(attempt==0?1:0,messages.Length);
                 if(attempt==0)
                 {
                     var reader=new PacketReader(messages[0].Body);Check.Equal((byte)0,reader.U8());Check.Equal((ushort)0,reader.U16());Check.Equal((byte)0,reader.U8());
-                    string expected=mode switch {0=>"复活圣殿地下城奖励还剩0次。",2=>"复活圣殿（引导）地下城奖励还剩0次。",_=>"复活圣殿（单人）地下城奖励还剩0次。"};
+                    string expected=mode switch {0=>"复活圣殿地下城奖励还剩1次。",2=>"复活圣殿（引导）地下城奖励还剩1次。",_=>"复活圣殿（单人）地下城奖励还剩1次。"};
                     Check.Equal(expected,System.Text.Encoding.GetEncoding(936).GetString(reader.Block(200)));Check.Equal(0U,reader.U32());reader.End();
                 }
                 else Check.Equal(revision,f.Account.Selected.Revision);
@@ -208,6 +208,16 @@ internal static partial class OculusSettlementTests
     private static LocalDungeonFreeCardCommand Free(bool automatic=false)=>new(0,automatic,automatic?[0]:[0,0]);
     private static async Task<LocalDungeonSettlementOutcome> Send(OculusPartyTests.Fixture f,SessionCommand command)
         =>(LocalDungeonSettlementOutcome)(await f.Owner.SubmitAsync(command,f.Token)).Outcome!;
+    internal static async Task CompleteTeamRun(OculusPartyTests.Fixture f)
+    {
+        Check.Equal((byte)4,Run(f).PartyMemberCount);
+        Check.Equal(4,Run(f).PartyActors.Count);
+        await Kill(f);Check.True(!Run(f).DungeonCleared);
+        Check.Equal(LocalDungeonStatus.RoomStarted,((LocalDungeonOutcome)(await f.Owner.SubmitAsync(new LocalDungeonMoveCommand(1,0),f.Token)).Outcome!).Result);
+        await Load(f);await Kill(f);Check.True(Run(f).DungeonCleared);
+        await ClaimAndReturnFromLayout(f);
+        Check.True((await f.Owner.SubmitAsync(new LocalPartyLeaveCommand(0))).Outcome is LocalPartyLeaveOutcome {Accepted:true});
+    }
     private static async Task Clear(OculusPartyTests.Fixture f,ushort mode=2)
     {
         await Ready(f,mode);await Kill(f);Check.True(!Run(f).DungeonCleared);
@@ -362,12 +372,31 @@ internal static partial class OculusSettlementTests
     }
     private static async Task Reconnect(OculusPartyTests.Fixture f)
     {var old=f.Owner;await old.DisposeAsync();await f.Store.ReleaseOwnerAsync(old.Id,f.Token);await f.EnterOwner();}
+    private static async Task SecondWeeklyClaim(OculusPartyTests.Fixture f)
+    {
+        f.Clock=f.Clock.AddDays(1);await Reconnect(f);await Clear(f,6);
+        var plan=await FreezeResult(f);Check.Equal((byte)2,plan.Ordinal);Check.True(plan.Reward is not null);
+        Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Send(f,Free())).Result);
+        var prior=await Capture(f);
+        Check.True(LocalOculusRewardEntitlements.HasClaim(prior.Assets,Run(f),plan));
+        Check.Equal((byte)2,LocalOculusRewardEntitlements.Used(prior.Assets,f.Clock));
+        Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Send(f,Free())).Result);
+        await Unchanged(f,prior);
+    }
+    // Under the operator's unlimited-entry option a third clear still cannot grant a third card.
+    private sealed class ExtraEntry:IDisposable
+    {
+        private readonly LocalPlayPolicy _saved=LocalPlayPolicy.Current;
+        public ExtraEntry()=>LocalPlayPolicy.Current=_saved with {UnlimitedEntries=true};
+        public void Dispose()=>LocalPlayPolicy.Current=_saved;
+    }
     private static async Task Periods()
     {
-        await using var f=await OculusPartyTests.Fixture.Create(admission:true,delegatedCombat:true,settlementRooms:true);
+        await using var f=await OculusPartyTests.Fixture.Create(fatigue:120,admission:true,delegatedCombat:true,settlementRooms:true);
         var rewards=Configure(f);await f.EnterOwner();await Clear(f);var first=await FreezeResult(f);await Layout(f);await Send(f,Free());
+        await SecondWeeklyClaim(f);using var extra=new ExtraEntry();
         f.Clock=f.Clock.AddDays(1);await Reconnect(f);await Clear(f,6);var empty=await FreezeResult(f);
-        Check.Equal((byte)0,empty.Ordinal);Check.True(empty.Reward is null);Check.Equal(first.Week,empty.Week);Check.Equal(1,rewards.Calls);
+        Check.Equal((byte)0,empty.Ordinal);Check.True(empty.Reward is null);Check.Equal(first.Week,empty.Week);Check.Equal(2,rewards.Calls);
         var prior=await Capture(f);f.Clock=new(2026,10,22,6,0,0,TimeSpan.FromHours(8));
         Check.Equal((byte)0,LocalOculusRewardEntitlements.Used(prior.Assets,f.Clock));
         Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Send(f,Free())).Result);await Unchanged(f,prior,settlement:false);
@@ -377,16 +406,18 @@ internal static partial class OculusSettlementTests
         await Reconnect(f);await Clear(f,0);var future=await FreezeResult(f);Check.Equal(20261022L,future.Week);Check.Equal((byte)1,future.Ordinal);
         await Layout(f);f.Clock=f.Clock.AddDays(-7);Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Send(f,Free())).Result);
         var cold=await Cold(f);GrantFacts(cold.Assets,Run(f),future);Check.Equal((byte)1,LocalOculusRewardEntitlements.Used(cold.Assets,f.Clock));
-        Check.Equal(2,rewards.Calls);Check.Equal(2,cold.Assets.Receipts.Keys.Count(key=>key.StartsWith("oculus-reward:week:",StringComparison.Ordinal)));
+        Check.Equal(3,rewards.Calls);Check.Equal(3,cold.Assets.Receipts.Keys.Count(key=>key.StartsWith("oculus-reward:week:",StringComparison.Ordinal)));
     }
     private static async Task Tampering()
     {
         await using var f=await OculusPartyTests.Fixture.Create(admission:true,delegatedCombat:true,settlementRooms:true);
         Configure(f);await f.EnterOwner();await Clear(f);var before=await Cold(f);var run=Run(f);
         string death=LocalDungeonCombatRules.DeathKey(run,run.Room!,Actor(run));
-        SaveReceipts(f.Database,before.Assets.Receipts.Remove(death));string damaged=Image(f.Database);
+        // Materialize lazy payloads while the original rows are still available for restoration.
+        var intact=before.Assets.Receipts.ToImmutableDictionary(pair=>pair.Key,pair=>pair.Value with {});
+        SaveReceipts(f.Database,intact.Remove(death));string damaged=Image(f.Database);
         Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Send(f,Boss(f))).Result);Check.Equal(damaged,Image(f.Database));
-        SaveReceipts(f.Database,before.Assets.Receipts);var plan=await FreezeResult(f);await Layout(f);await Send(f,Free());var good=(await Cold(f)).Assets;
+        SaveReceipts(f.Database,intact);var plan=await FreezeResult(f);await Layout(f);await Send(f,Free());var good=(await Cold(f)).Assets;
         string free=LocalDungeonSettlementRules.FreeCardKey(run),counter=LocalOculusRewardEntitlements.Key(plan.Week,1),result=LocalDungeonSettlementRules.ResultKey(run),entry=LocalDungeonSettlementRules.EntryKey(run);
         var receipts=good.Receipts;
         void Reject(ImmutableDictionary<string,LocalRewardReceipt> changed)=>Check.Throws<InvalidDataException>(()=>LocalOculusRewardEntitlements.Used(good with {Receipts=changed},f.Clock));
@@ -498,7 +529,7 @@ internal static partial class OculusSettlementTests
     private static WirePacket Only(List<WirePacket> frames,byte kind,ushort opcode)=>frames.Single(frame=>frame.Class==kind&&frame.Opcode==opcode);
     private static async Task Native(byte option,bool spent=false,ushort mode=2)
     {
-        await using var f=await OculusPartyTests.Fixture.Create(network:true,admission:true,delegatedCombat:true,settlementRooms:true);
+        await using var f=await OculusPartyTests.Fixture.Create(network:true,fatigue:90,admission:true,delegatedCombat:true,settlementRooms:true);
         var rewards=Configure(f);
         if(spent)
         {
@@ -506,10 +537,11 @@ internal static partial class OculusSettlementTests
             // then log in on the next day; never fabricate a counter mirror.
             await f.EnterOwner();await Clear(f);var initial=await FreezeResult(f);
             Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Send(f,Free())).Result);
-            GrantFacts((await Capture(f)).Assets,Run(f),initial);
+            GrantFacts((await Capture(f)).Assets,Run(f),initial);await SecondWeeklyClaim(f);
             var old=f.Owner;await old.DisposeAsync();await f.Store.ReleaseOwnerAsync(old.Id,f.Token);
             f.Clock=f.Clock.AddDays(1);
         }
+        using var extra=spent?new ExtraEntry():null;
         var socket=await f.Open();await f.EnterTcp(socket);var client=new Client(socket);
         var create=Convert.FromHexString("08000300000041424301000000000500000006020007");
         BinaryPrimitives.WriteUInt16LittleEndian(create.AsSpan(create.Length-3),mode);await client.Request(12,create);
@@ -558,14 +590,14 @@ internal static partial class OculusSettlementTests
         {
             if(!spent){GrantFacts(assets,run,plan);return;}
             Check.Equal((byte)0,plan.Ordinal);Check.True(plan.Reward is null);
-            Check.Equal((byte)1,LocalOculusRewardEntitlements.Used(assets,f.Clock));
+            Check.Equal((byte)2,LocalOculusRewardEntitlements.Used(assets,f.Clock));
             Check.True(!assets.Receipts.ContainsKey(LocalDungeonSettlementRules.FreeCardKey(run)));
-            Check.Equal(1,assets.Receipts.Keys.Count(key=>key.StartsWith("oculus-reward:week:",StringComparison.Ordinal)));
-            Check.Equal(3L,LocalItemRules.All(assets).Where(item=>item.Template.TemplateId==500).Sum(item=>(long)item.Count));
-            Check.Equal(5L,LocalItemRules.All(assets).Where(item=>item.Template.TemplateId==501).Sum(item=>(long)item.Count));
+            Check.Equal(2,assets.Receipts.Keys.Count(key=>key.StartsWith("oculus-reward:week:",StringComparison.Ordinal)));
+            Check.Equal(6L,LocalItemRules.All(assets).Where(item=>item.Template.TemplateId==500).Sum(item=>(long)item.Count));
+            Check.Equal(10L,LocalItemRules.All(assets).Where(item=>item.Template.TemplateId==501).Sum(item=>(long)item.Count));
         }
         RewardFacts(cold.Assets,Run(f));var prior=await Capture(f);await client.Request(71,[0]);await Unchanged(f,prior);
-        Check.Equal(0,(await client.Request(46,PlayBody())).Count);Check.Equal(1,rewards.Calls);Check.Equal(0,f.Sink.Count("ConnectionFailure"));
+        Check.Equal(0,(await client.Request(46,PlayBody())).Count);Check.Equal(spent?2:1,rewards.Calls);Check.Equal(0,f.Sink.Count("ConnectionFailure"));
         Check.True(!State(f)!.LayoutSent);
         Check.Bytes([1,2,option],Only(await client.Request(72,[2,option,1]),1,72).Body);await Unchanged(f,prior);
         var exit=await client.Request(72,[1,option,1]);
@@ -579,7 +611,7 @@ internal static partial class OculusSettlementTests
             var restored=await client.Request(35,LocalEntryTests.Position(990,328));
             Check.True(restored.Any(frame=>frame.Opcode==120));
             Check.True(f.Owner.Snapshot.Get<LocalTownRecovery>()?.Current(f.Account)!=true);
-            RewardFacts((await Cold(f)).Assets,prior.Run);Check.Equal(1,rewards.Calls);
+            RewardFacts((await Cold(f)).Assets,prior.Run);Check.Equal(spent?2:1,rewards.Calls);
         }
     }
     private static SqliteConnection Open(string path)

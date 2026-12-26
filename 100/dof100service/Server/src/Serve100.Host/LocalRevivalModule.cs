@@ -102,6 +102,8 @@ public static class LocalRevivalModule
                 return new("LocalOculus"+returned.Result,returned.Reason);
             }
             var outcome=result.Outcome as LocalRevivalOutcome??throw new ProtocolException("Revival owner returned an unexpected result");
+            if(packet.Opcode==42&&outcome.Result==LocalRevivalStatus.Returned&&context.ForwardPartyTransitionAsync is {} detach)
+                await detach();
             if(packet.Opcode==42&&Serve100.Protocol.Native.NativeGameCodec.Enabled&&outcome.Result==LocalRevivalStatus.Returned
                 &&context.Session.Snapshot.Get<LocalTownRecovery>() is {TutorialReturn:true,SelectorOnly:false} recovery
                 &&recovery.Current(outcome.Account))

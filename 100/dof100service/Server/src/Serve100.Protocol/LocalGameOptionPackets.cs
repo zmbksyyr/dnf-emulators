@@ -27,6 +27,9 @@ public static class LocalGameOptionPackets
         static ushort Value(ReadOnlySpan<byte> data,int index)=>BinaryPrimitives.ReadUInt16LittleEndian(data[(index*2)..]);
     }
     public static byte[] Display(ushort actor,byte flags)=>new PacketWriter(3).U16(actor).U8(flags).Bytes();
+    // C197 在关闭设置时也可能重发相同内容，只在值改变时向当前连接同步一次 N173。
+    public static byte[]? ChangedRestore(ReadOnlySpan<byte> previous,ReadOnlySpan<byte> saved)
+        =>previous.SequenceEqual(saved)?null:Restore(saved);
     public static byte[] Restore(ReadOnlySpan<byte> options)
     {
         if(options.Length!=DataLength)throw new ArgumentException("Expected native game option snapshot",nameof(options));

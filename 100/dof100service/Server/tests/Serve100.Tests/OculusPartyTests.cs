@@ -425,7 +425,7 @@ internal static partial class OculusPartyTests
         public static async Task<Fixture> Create(bool network=false,ushort fatigue=60,bool admission=false,
             TimeProvider? monotonicClock=null,bool ritualClock=false,bool sceneRooms=false,bool delegatedCombat=false,long? revivalCoins=0,
             bool settlementRooms=false,long? gold=null,bool commerce=false,bool characterProjection=false,
-            ImmutableDictionary<string,long>? potionCooldowns=null,bool nativePartyNotices=false,bool nativeChannelInformation=false,LocalPartyWorld? partyWorld=null)
+            ImmutableDictionary<string,long>? potionCooldowns=null,bool nativePartyNotices=false,bool nativeChannelInformation=false,LocalPartyWorld? partyWorld=null,byte partySlot=0)
         {
             string folder=Path.Combine(Program.Work,"oculus-party-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
             string path=Path.Combine(folder,"party.sqlite");var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
@@ -439,23 +439,30 @@ internal static partial class OculusPartyTests
                 {PotionCooldowns=potionCooldowns??ImmutableDictionary<string,long>.Empty}};
             using(var create=await store.PrepareCreateAsync(account,"OculusTcp",template,1,default)){create.Commit();account=create.Proposed;}
             Check.Equal((ushort)1,account.Characters.Single().Id);
+            for(byte i=1;i<=partySlot;i++)
+            {
+                using var member=await store.PrepareCreateAsync(account,"Oculus"+i,template,(uint)i+1,default);
+                member.Commit();account=member.Proposed;
+            }
             await store.ReleaseOwnerAsync(account.OwnerGuid,default);
             // This is a new independent test database, seeded before any live
             // test owner. No external player database is read or modified.
             using(var db=OculusPartyTests.Database(path))
             {
-                using var seed=db.CreateCommand();seed.CommandText="UPDATE local_entry_characters SET level=100,revision=12,town=8,area=2,x=345,y=456,direction=3,state=0 WHERE id=1";
+                using var seed=db.CreateCommand();seed.CommandText="UPDATE local_entry_characters SET level=100,revision=12,town=8,area=2,x=345,y=456,direction=3,state=0 WHERE id=$role";
+                seed.Parameters.AddWithValue("$role",partySlot+1);
                 Check.Equal(1,seed.ExecuteNonQuery());
                 // Keep reward tests independent of the production new-character
                 // revival-coin grant; coin-specific cases seed their own balance.
                 if(revivalCoins is {} coins)
                 {
-                    seed.CommandText="UPDATE local_entry_characters SET coin=$coin WHERE id=1";
+                    seed.CommandText="UPDATE local_entry_characters SET coin=$coin WHERE id=$role";
                     seed.Parameters.AddWithValue("$coin",coins);Check.Equal(1,seed.ExecuteNonQuery());
                 }
                 if(gold is {} amount)
                 {
-                    seed.Parameters.Clear();seed.CommandText="UPDATE local_entry_characters SET gold=$gold WHERE id=1";
+                    seed.Parameters.Clear();seed.CommandText="UPDATE local_entry_characters SET gold=$gold WHERE id=$role";
+                    seed.Parameters.AddWithValue("$role",partySlot+1);
                     seed.Parameters.AddWithValue("$gold",amount);Check.Equal(1,seed.ExecuteNonQuery());
                 }
             }

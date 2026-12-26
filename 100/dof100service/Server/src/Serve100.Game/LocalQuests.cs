@@ -351,7 +351,8 @@ public static class LocalQuestsRules
             if(active.Remaining[0]==0)return c;
             active=active with {Remaining=[0],Receipts=active.Receipts.Add($"cinematic:{q.Data[0]}")};
         }
-        else if(q.Kind==LocalQuestKind.MeetNpc&&trigger==0)
+        else if(q.Kind==LocalQuestKind.MeetNpc&&(trigger==0||trigger==0x10&&q.Id==LocalOperationHope.Quest
+            &&run is null&&c is {Town:54,Area:0 or 1}&&increment==0))
         {
             if(q.FateIntroduction && (q.Id==8884?(c.Town!=38 || c.Area!=1):(c.Town!=135 || c.Area!=0)))
                 throw new InvalidDataException("Activity introduction callback is outside its source NPC town");
@@ -1269,6 +1270,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                     LocalQuestsRules.RequireDungeonChildAcceptance(selected,before,q,quests,run!,account);
                 character=LocalQuestsRules.Accept(selected,before,q,quests,towns,advanceTownRange:!inDungeon);
                 if(!ReferenceEquals(character,selected))next=LocalQuestAcceptanceItems.Plan(account,before,character,q,items);
+                if(q.Id==3173)next=LocalQuestAcceptanceItems.RogerMaterials(account,next,character,q,quests,items);
                 // A late explicit accept may now find the child already attached by the previous claim.
                 if(childAcceptance&&q.Kind==LocalQuestKind.ClearMap&&(!ReferenceEquals(character,selected)
                     ||q.Grade=="sub"&&character.Gameplay.Quests.Active[id].Remaining[0]!=0))
@@ -1280,9 +1282,10 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
             else if(command is LocalQuestAbandonCommand){character=LocalQuestsRules.Abandon(selected,id,quests);status=LocalGameplayStatus.Abandoned;}
             else if(command is LocalQuestTriggerCommand trigger)
             {
+                if(q.Id==3173&&!inDungeon)next=LocalQuestAcceptanceItems.RogerMaterials(account,before,selected,q,quests,items);
                 character=q.Kind==LocalQuestKind.DuelTraining
                     ?LocalQuestDuelTraining.Trigger(account,before,q,trigger,arcade,delegatedCombat)
-                    :LocalQuestsRules.Trigger(selected,before,q,trigger.Trigger,trigger.Increment,quests,inDungeon?run:null,account,trigger.HasExplicitTrigger,towns);
+                    :LocalQuestsRules.Trigger(selected,next,q,trigger.Trigger,trigger.Increment,quests,inDungeon?run:null,account,trigger.HasExplicitTrigger,towns);
                 if(q.DungeonCinematicTarget is not null&&!ReferenceEquals(character,selected))
                     next=LocalQuestCinematic.Record(account,before,character,q,run!);
                 status=LocalGameplayStatus.Progressed;
@@ -1439,7 +1442,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                 if(terminal is not null)replay=replay.Forget(terminal.Id);
             }
             uint remaining=status is LocalGameplayStatus.Completed or LocalGameplayStatus.Abandoned?0:LocalQuestsRules.Remaining(character,next,q,quests,inDungeon);
-            if(ReferenceEquals(character,originalSelected))
+            if(ReferenceEquals(character,originalSelected)&&ReferenceEquals(next,before))
             {
                 // This client's already-active op31 replay consumes one ACK,
                 // then no further replies. Full projections re-trigger its

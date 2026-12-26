@@ -27,6 +27,19 @@ public sealed record LocalSkillCommandSaveCommand(ImmutableArray<LocalSkillComma
 
 public static class LocalGameplayInitialization
 {
+    // Only migrate the complete pre-fix job 9 layout. Even one moved button
+    // means the player owns this layout. Keep ranks, reserve slots and SP intact.
+    internal static LocalGameplayProfile RepairComboSlots(byte job,LocalGameplayProfile profile,ILocalSkillCatalog catalog)
+    {
+        if(job!=9||profile.Skills.IsDefaultOrEmpty)return profile;
+        ReadOnlySpan<ushort> old=[5,8,46,123,169,190,108,118,119,120,121,122];
+        if(!profile.Skills.Where(s=>s.Slot<14).OrderBy(s=>s.Slot).Select(s=>s.Id).ToArray().AsSpan().SequenceEqual(old)
+            ||profile.Skills.Any(s=>s.Slot is 12 or 13))return profile;
+        var slots=catalog.Initial(job).Where(s=>s.Slot<14).ToDictionary(s=>s.Id,s=>s.Slot);
+        var repaired=profile.Skills.Select(s=>s.Slot<14?s with {Slot=slots[s.Id]}:s).ToImmutableArray();
+        return profile with {Skills=repaired};
+    }
+
     public static bool DayDue(LocalGameplayProfile profile,DateTimeOffset now)
     {
         long day=LocalProgressionRules.DayKey(now);
@@ -45,6 +58,7 @@ public static class LocalGameplayInitialization
     public static LocalGameplayProfile Initialize(byte job,LocalCharacterStats saved,LocalGameplayProfile before,
         ILocalSkillCatalog skills,ILocalProgressionCatalog progression,DateTimeOffset now)
     {
+        before=RepairComboSlots(job,before,skills);
         if(before.Initialized)return before;
         long Read(string name,long fallback)=>saved.Values.TryGetValue(name,out long value)?value:fallback;
         uint hpMax=checked((uint)saved.Get("hp_max")),mpMax=checked((uint)saved.Get("mp_max"));

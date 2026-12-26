@@ -14,7 +14,9 @@ public sealed record LocalOculusRewardClaimReceiptResult(string Version,string S
 /// one permanent weekly fact. Resource rounds retain their original quantities.</summary>
 public static class LocalOculusRewardEntitlements
 {
-    public const string Policy="OfficialSharedOculusSpecialCnSchedule/v1";
+    private const string PreviousPolicy="OfficialSharedOculusSpecialCnSchedule/v1";
+    public const string Policy="OfficialSharedOculusSpecialCnSchedule/v2";
+    public const byte WeeklyLimit=2;
     public const string ClaimVersion="local100-oculus-free-special/v1";
     internal const string CounterPrefix="oculus-reward:week:";
     private const string FreePrefix="dungeon-free-card:v1:";
@@ -41,9 +43,11 @@ public static class LocalOculusRewardEntitlements
             ||!prepared.Definitions.Any(definition=>definition.MatchesPreparedVariant(originalDefinition)))
             throw new InvalidDataException("Oculus special reward differs from the prepared original dungeon");
         var ledger=ReadLedger(assets);long week=Math.Max(ledger.LatestWeek,LocalOculusEntryRules.Periods(now).Week);
-        bool available=ledger.Weeks.GetValueOrDefault(week)<prepared.Limit;
+        // The PVF pool still describes one draw schedule. The server permits two weekly claims.
+        byte used=ledger.Weeks.GetValueOrDefault(week);
+        bool available=used<WeeklyLimit;
         var reward=available?catalog.Plan(originalDefinition,new(0,4),random,now):null;
-        var plan=new LocalOculusClearRewardPlan(Policy,week,prepared.Limit,available?(byte)1:(byte)0,current.Id,reward);
+        var plan=new LocalOculusClearRewardPlan(Policy,week,WeeklyLimit,available?checked((byte)(used+1)):(byte)0,current.Id,reward);
         Validate(plan);
         if(reward is not null&&(reward.ResourceHash!=prepared.ResourceHash||reward.RoundCount!=prepared.RoundCount))
             throw new InvalidDataException("Oculus special reward changed its prepared resource identity or rounds");
@@ -52,7 +56,8 @@ public static class LocalOculusRewardEntitlements
 
     public static void Validate(LocalOculusClearRewardPlan plan)
     {
-        if(plan is null||plan.Policy!=Policy||!ValidWeek(plan.Week)||plan.Limit!=1||plan.Ordinal>plan.Limit
+        if(plan is null||plan.Policy is not (Policy or PreviousPolicy)||!ValidWeek(plan.Week)
+            ||plan.Limit!=(plan.Policy==PreviousPolicy?1:WeeklyLimit)||plan.Ordinal>plan.Limit
             ||!LocalOculusRewardRules.Supported(plan.DungeonId)||(plan.Ordinal==0)!=(plan.Reward is null))
             throw new InvalidDataException("Oculus special card lacks its frozen shared weekly qualification");
         if(plan.Reward is not {} reward)return;
@@ -61,7 +66,7 @@ public static class LocalOculusRewardEntitlements
             throw new InvalidDataException("Oculus special card item attributes are absent");
         LocalOculusRewardRules.Validate(reward);
         if(reward.DungeonId!=plan.DungeonId||reward.CounterDungeonId!=LocalOculusRewardRules.Normal
-            ||reward.Limit!=plan.Limit||reward.CycleRaw!=1||reward.Pool!=new LocalOculusRewardPoolKey(0,4))
+            ||reward.Limit!=1||reward.CycleRaw!=1||reward.Pool!=new LocalOculusRewardPoolKey(0,4))
             throw new InvalidDataException("Oculus special card uses a different actual dungeon or member pool");
     }
 
@@ -111,8 +116,8 @@ public static class LocalOculusRewardEntitlements
         var ledger=ReadLedger(before);
         if(!ledger.Results.TryGetValue(LocalDungeonSettlementRules.ResultKey(run),out var frozen)
             ||frozen.Input.Owner!=run.Owner||frozen.Input.Epoch!=run.Epoch||frozen.Input.CharacterId!=run.CharacterId
-            ||frozen.Plan.Ordinal!=1||counter!=Key(frozen.Plan.Week,frozen.Plan.Ordinal)
-            ||ledger.Weeks.ContainsKey(frozen.Plan.Week))return false;
+            ||frozen.Plan.Ordinal==0||counter!=Key(frozen.Plan.Week,frozen.Plan.Ordinal)
+            ||ledger.Weeks.GetValueOrDefault(frozen.Plan.Week)+1!=frozen.Plan.Ordinal)return false;
         return LocalItemRules.SameAssets(PlanGrant(account,before,run,frozen.Plan),next);
     }
 
@@ -136,7 +141,7 @@ public static class LocalOculusRewardEntitlements
         public Dictionary<string,Frozen> Results {get;}=new(StringComparer.Ordinal);
         public HashSet<string> Claims {get;}=new(StringComparer.Ordinal);
         public Dictionary<long,byte> Weeks {get;}=[];
-        public Dictionary<long,long> ClaimRevisions {get;}=[];
+        public Dictionary<long,List<long>> ClaimRevisions {get;}=[];
         public long LatestWeek {get;set;}
     }
 
@@ -194,7 +199,8 @@ public static class LocalOculusRewardEntitlements
             previousWeek=plan.Week;
         }
         var markers=new HashSet<string>(StringComparer.Ordinal);
-        foreach(var pair in assets.Receipts.Where(pair=>pair.Key.StartsWith(CounterPrefix,StringComparison.Ordinal)))
+        foreach(var pair in assets.Receipts.Where(pair=>pair.Key.StartsWith(CounterPrefix,StringComparison.Ordinal))
+            .OrderBy(pair=>pair.Value.Revision))
         {
             var receipt=pair.Value;var input=Parse<LocalOculusRewardClaimReceiptInput>(receipt.Input);
             if(input.Reward is not {} plan)throw new InvalidDataException("Oculus weekly marker omitted its complete reward plan");
@@ -214,13 +220,14 @@ public static class LocalOculusRewardEntitlements
                 ||!ledger.Claims.Add(freeKey)||!markers.Add(counter))
                 throw new InvalidDataException("Oculus weekly marker lacks its unique jointly committed source claim");
             ValidateGrants(plan.Reward!,receipt.Grants);ledger.Weeks[plan.Week]=plan.Ordinal;
-            ledger.ClaimRevisions.Add(plan.Week,receipt.Revision);
+            if(!ledger.ClaimRevisions.TryGetValue(plan.Week,out var revisions))ledger.ClaimRevisions[plan.Week]=revisions=[];
+            revisions.Add(receipt.Revision);
             ledger.LatestWeek=Math.Max(ledger.LatestWeek,plan.Week);
         }
         foreach(var frozen in ledger.Results.Values)
         {
-            bool used=ledger.ClaimRevisions.TryGetValue(frozen.Plan.Week,out long revision)&&revision<frozen.Receipt.Revision;
-            if(frozen.Plan.Ordinal!=(used?(byte)0:(byte)1))
+            int used=ledger.ClaimRevisions.GetValueOrDefault(frozen.Plan.Week)?.Count(r=>r<frozen.Receipt.Revision)??0;
+            if(frozen.Plan.Ordinal!=(used>=frozen.Plan.Limit?0:used+1))
                 throw new InvalidDataException("Oculus frozen weekly eligibility differs from the claims committed before its result");
         }
         foreach(var pair in assets.Receipts.Where(pair=>pair.Key.StartsWith(FreePrefix,StringComparison.Ordinal)))

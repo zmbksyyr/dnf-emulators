@@ -541,8 +541,10 @@ internal static partial class LocalEntryHostTests
     private static async Task ReadFarmingCounts(Socket socket,ushort sequence)
     {
         var counts=await LocalEntryTests.ReadExpected(socket,0,1734,sequence);
-        // Independent empty-receipt limits: Ghent6, mine3, memory3, crypt2, temple2.
-        Check.Bytes(Convert.FromHexString("0502E1F50506B0E1F50503B1E1F50503B2E1F50502B3E1F50502"),counts.Body);
+        // Nine independent daily rows, then Exile and Black Crow weekly displays.
+        Check.Bytes(Convert.FromHexString("1002E1F50506B0E1F50503B1E1F50503B2E1F50502B3E1F50502"+
+            "0AE3F505010BE3F505010CE3F505010DE3F50501"+
+            "7DE2F5050182E2F505016CEBF5050109E3F505010EE3F505010FE3F5050167EBF50501"),counts.Body);
     }
     private static async Task ReadNativeLogin(Socket socket,int port)
     {

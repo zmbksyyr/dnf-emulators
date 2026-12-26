@@ -171,6 +171,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
             _cash.Add(offer.Commodity,offer);supported.Add(offer.TemplateId);
             foreach(var coupon in offer.RequiredCouponTemplates)supported.Add(coupon.TemplateId);
         }
+        LocalPvfCashPackageCatalog.BindAutumnGifts(_resources,_giftBoxes,_cash);
         var limits=ImmutableDictionary.CreateBuilder<uint,uint>();
         foreach(var offer in LocalPvfCashOwlCatalog.Prepare(_resources,_giftBoxes,_cash.Keys.ToHashSet()))
         {_cash.Add(offer.Commodity,offer);supported.Add(offer.TemplateId);}

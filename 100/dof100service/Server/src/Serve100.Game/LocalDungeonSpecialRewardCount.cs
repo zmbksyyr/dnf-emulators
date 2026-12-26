@@ -98,7 +98,7 @@ public sealed class LocalDungeonSpecialRewardCountExecutor(ILocalAssetsStore sto
         LocalOculusEntryCounts entries=default;
         byte used=weekly.IsEmpty?(byte)0:LocalOculusRewardEntitlements.Used(assets,now,out entries);
         if(oculus&&weekly.IsEmpty)entries=LocalOculusEntryRules.Read(assets,now);
-        var oculusRows=weekly.OrderBy(row=>row.DungeonId).Select(row=>new LocalDungeonSpecialRewardCountRow(row.DungeonId,used,row.Limit)).ToImmutableArray();
+        var oculusRows=weekly.OrderBy(row=>row.DungeonId).Select(row=>new LocalDungeonSpecialRewardCountRow(row.DungeonId,used,LocalOculusRewardEntitlements.WeeklyLimit)).ToImmutableArray();
         var first=rows.IsEmpty?new LocalDungeonSpecialRewardCountRow(0,0,0):rows[0];
         byte crowUsed=0,exileUsed=0;
         (int Daily,int Weekly)? hopeUsed=null;

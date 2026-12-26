@@ -70,6 +70,7 @@ public sealed record LocalExileState(Guid Owner,long Epoch,ushort CharacterId,lo
     public long StartedAtUnixMilliseconds {get;init;}
     public Guid ActiveRun {get;init;}
     public uint ActiveDungeon {get;init;}
+    public uint SelectedDungeon {get;init;}
     // 从正式开打（倒计时结束）到终图清除的毫秒数，N1948 state3 带给结算界面。
     public int ClearMilliseconds {get;init;}
     // 终图奖励已处理（发放、次数用完或背包放不下都算），Rewards 是结算界面要展示的内容。
@@ -231,7 +232,7 @@ public sealed class LocalExileExecutor(LocalExileRules? rules,ICommandExecutor i
             case LocalExileSelectCommand select:
                 if(!current)return Reject("NoParty");
                 if(dungeon.Phase!=LocalDungeonPhase.Idle||!state!.Selectable(select.Dungeon))return Reject("Node");
-                return Done("Selected",state);
+                return Done("Selected",state with {SelectedDungeon=select.Dungeon});
             case LocalExileEnterCommand enter:
             {
                 if(!current)return Reject("NoParty");
@@ -292,8 +293,10 @@ public sealed class LocalExileExecutor(LocalExileRules? rules,ICommandExecutor i
                 Visited=ImmutableHashSet.Create((definition.Start.X,definition.Start.Y))
             };
             if(party is not null)run=party.Share(run);
-            var entry=new LocalDungeonOutcome(LocalDungeonStatus.EntryStarted,account,run,true){ActorSpace=party is null?actors.Next:null};
-            return Done("Entered",before with {ActiveRun=run.RunId,ActiveDungeon=definition.Id},entry);
+            // A direct C16 has not yet prepared the leader's loading scene via C15/N27.
+            var entry=new LocalDungeonOutcome(LocalDungeonStatus.EntryStarted,account,run,true)
+                {ActorSpace=party is null?actors.Next:null,PrepareSelector=party is null&&before.SelectedDungeon!=target};
+            return Done("Entered",before with {ActiveRun=run.RunId,ActiveDungeon=definition.Id,SelectedDungeon=0},entry);
         }
         string? Refusal(LocalAssetsSnapshot assets,LocalExileState candidate,out bool prepaid)
         {

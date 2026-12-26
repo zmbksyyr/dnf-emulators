@@ -107,7 +107,7 @@ public static class LocalEntryPackets
     public const ushort LoginOpcode=1, RosterOpcode=2, ExitOpcode=3, SelectOpcode=4,
         CreateOpcode=5, ReturnOpcode=7, ListOpcode=8, PositionOpcode=22, AreaOpcode=23,
         TownOpcode=24, FatigueOpcode=36, TownChangeOpcode=36, MotionOpcode=623,
-        RoomReturnOpcode=1418, SyncOpcode=120, BootstrapOpcode=143,
+        RoomReturnOpcode=1418, SeriaSignOpcode=1367, SyncOpcode=120, BootstrapOpcode=143,
         SceneIndexInitializeOpcode=376, SceneCompleteOpcode=124, ActorDisplayOpcode=9, QuestAcceptOpcode=31,
         EmptyRosterProbeOpcode=679, NameOpcode=692, LevelOpcode=1378, PingOpcode=1715;
     public const byte NameUnavailable=20, CreateNameUnavailable=18, SlotsFull=4;
@@ -324,6 +324,9 @@ public static class LocalEntryPackets
     // Fixed fae case1418 and independent retry packets726/728. FFFFFFFF
     // preserves the native no-match return selector, followed by actual23/24.
     public static byte[] RoomReturnAccepted()=>[1,255,255,255,255];
+    // N1367 is a sign, not a teleport. The client skips the room's own town
+    // (38), so its same-name sign uses 153 without changing the real exit.
+    public static byte[] SeriaSign(ushort returnTown)=>new PacketWriter(4).U32(returnTown==38?153U:returnTown).Bytes();
     // Verified legacy U8 failure grammar: use only routes with known native
     // failure envelopes. Sync120 and Bootstrap143 have no proven failure form.
     public static byte[] Failure(byte code)=>[0,code];
@@ -391,8 +394,8 @@ public static class LocalEntryPackets
         if(routingKey==0)throw new ProtocolException("Native login routing key must be nonzero");
         // fae ScenePackets.Login: native local login state and loopback endpoint;
         // no user-supplied account/password request exists in this profile.
-        // CH71 流放者山脉的类型是 72，CH73 黑鸦之境的类型是 73；与 Host 准入保持一致。
-        if(channelType is not (1 or 8 or 13 or 22 or 39 or 45 or 50 or 51 or 54 or 56 or 63 or 67 or 68 or 69 or 71 or 72 or 73 or 75 or 76 or 78))throw new ProtocolException("Unsupported local channel type");
+        // CH71 流放者山脉、CH72 启示之夜、CH73 黑鸦之境的类型依次为 72、74、73。
+        if(channelType is not (1 or 8 or 13 or 22 or 39 or 45 or 50 or 51 or 54 or 56 or 63 or 67 or 68 or 69 or 71 or 72 or 73 or 74 or 75 or 76 or 78))throw new ProtocolException("Unsupported local channel type");
         // Native ACK1 third payload byte after result is game+1148's channel type.
         return new PacketWriter(64).Raw([1,1,1,channelType,1]).U32(routingKey)
             .Block(Encoding.ASCII.GetBytes(ChannelDirectoryPackets.AdvertisedAddress)).U32(gamePort).U32(0).Raw(new byte[2]).Raw([1,1]).Raw(new byte[20]).Bytes();

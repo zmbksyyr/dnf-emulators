@@ -53,9 +53,22 @@ internal static partial class MainlineDungeonResourceTests
         LocalGhentPremiumCardRewardCatalog premium)
     {
         Check.True(special.DailyLimits.Select(row=>(row.Dungeon,row.Limit)).SequenceEqual(new (uint,byte)[]
-            {(100000002,6),(100000176,3),(100000177,3),(100000178,2),(100000179,2)}),
+            {(100000002,6),(100000176,3),(100000177,3),(100000178,2),(100000179,2),
+                (100000522,1),(100000523,1),(100000524,1),(100000525,1)}),
             "Actual prepared farming daily limits: "+JsonSerializer.Serialize(special.DailyLimits));
         var character=GhentCharacter();
+        var unlocked=character with {Gameplay=character.Gameplay with {Quests=character.Gameplay.Quests with
+            {Cleared=character.Gameplay.Quests.Cleared.SetItem(12392,1)}}};
+        foreach(uint daily in new uint[]{100000522,100000523,100000524,100000525})
+        {
+            foreach(byte difficulty in new byte[]{0,2})
+                Check.True(dungeons.GetForCharacter(162,daily,unlocked,0,[],difficulty) is
+                    {UsesOrdinaryRewards:true,DisableClearReward:false});
+            Check.True(special.Weights(0,daily).SequenceEqual(new[]{(490020685U,9212U),(490020686U,41U),
+                (490023467U,41U),(490020687U,700U),(490020688U,6U)}));
+            Check.True(special.Weights(2,daily).SequenceEqual(new[]{(490020691U,8991U),(490020692U,51U),
+                (490023468U,51U),(490020693U,900U),(490020694U,7U)}));
+        }
         character=character with {Gameplay=character.Gameplay with {Progression=character.Gameplay.Progression with {GrowType=33},
             Quests=character.Gameplay.Quests with {Cleared=ImmutableDictionary<ushort,byte>.Empty.Add(12143,1).Add(12185,1)}}};
         Guid owner=Guid.Parse("55555555-5555-5555-5555-555555555555");

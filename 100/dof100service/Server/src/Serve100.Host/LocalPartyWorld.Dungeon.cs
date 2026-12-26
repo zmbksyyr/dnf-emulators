@@ -284,13 +284,13 @@ public sealed partial class LocalPartyWorld
         finally{_gate.Release();}
     }
 
-    private void LeaveDungeonCore(Peer peer)
+    private void LeaveDungeonCore(Peer peer,bool releaseLoads=true)
     {
         if(peer.Dungeon is not {} run)return;
         _loadedRuns.TryRemove(peer.Id,out _);
         peer.Dungeon=null;
         run.Members.Remove(peer.Id);run.Loaded.Remove(peer.Id);run.HeldLoads.Remove(peer.Id);run.MapActors.Remove(peer.Id);
         run.ReleaseMap();
-        ReleaseLoadsCore(run);
+        if(releaseLoads)ReleaseLoadsCore(run);
     }
 }

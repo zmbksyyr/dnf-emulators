@@ -18,6 +18,8 @@ internal static partial class PartyWorldTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Oculus world CH63 compatibility roster cancels and clears once per account",()=>OculusWorld(63));
+        yield return("Oculus world CH65 native roster cancels and clears once per account",()=>OculusWorld(65));
         yield return("Party world protocol vectors and N9 single/multi layout",ProtocolVectors);
         yield return("Party world town presence movement area change and disconnect",TownPresence);
         yield return("Party world CH35 area change rebinds teammates once without moving them or changing leader",PartyAreaChange);
@@ -37,6 +39,7 @@ internal static partial class PartyWorldTests
         yield return("Party dungeon forwards only newly committed C46 and C117 events after both loads",()=>SettlementForwarding(true));
         yield return("Party dungeon C45 C117 C46 reach the teammate once before the sender finishes projection",EarlyTransitions);
         yield return("Party dungeon member C42 removes its actor before C35 and leaves the leader in the map",()=>SettlementForwarding(false));
+        yield return("Party dungeon C42 while teammate C37 is waiting reassigns host before release",()=>SettlementForwarding(true,true));
         yield return("Party world UDP relay endpoint table probe and forwarding",RelayAndProbe);
         yield return("Free duel room selectors and round commands use the native body lengths",FreeDuelVectors);
         yield return("CH251 free duel creates a room, runs a round, waits for both results and releases peers",FreeDuelRound);
@@ -392,16 +395,22 @@ internal static partial class PartyWorldTests
 
     private sealed class SettlementProbe:IFrameHandler
     {
+        public Func<Task>? BeforeTown {get;init;}
         public readonly List<(ushort Op,byte Event)> Replayed=[];
         public readonly TaskCompletionSource Completed=new(TaskCreationOptions.RunContinuationsAsynchronously);
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
-            if(packet.Opcode==42)return new("LocalRevivalReturned");
+            if(packet.Opcode==42)
+            {
+                await context.ForwardPartyTransitionAsync!();
+                if(BeforeTown is not null)await BeforeTown();
+                return new("LocalRevivalReturned");
+            }
             byte step=packet.Body[0];
             if(LocalPartyWorld.Forwarding)
             {
                 Replayed.Add((packet.Opcode,step));
-                if(step==9)Completed.TrySetResult();
+                if(step==9||step==37&&BeforeTown is not null)Completed.TrySetResult();
                 return new("Replayed");
             }
             if(step==4)
@@ -467,7 +476,7 @@ internal static partial class PartyWorldTests
         Check.Equal((ushort)0,await notices.Reader.ReadAsync(deadline.Token));
         Check.Equal(1,b.Frames().Count(f=>f.Opcode==35));
     }
-    private static async Task SettlementForwarding(bool leaderLeaves)
+    private static async Task SettlementForwarding(bool leaderLeaves,bool duringLoad=false)
     {
         await using var world=new LocalPartyWorld(Options(),Server(),NullLogger.Instance);
         var a=new Peer(1,"Tom",38,1,executor:new PartyExecutor());var b=new Peer(2,"Eva",38,1,executor:new PartyExecutor());
@@ -479,12 +488,32 @@ internal static partial class PartyWorldTests
         await Enter(world,a);await Enter(world,b);
         await world.InviteAsync(owner,new(2,0,0,0,0),1,default);
         await world.AnswerAsync(guest,new(1,0,false),2,default);
-        var probe=new SettlementProbe();
+        var probe=new SettlementProbe{BeforeTown=duringLoad?async()=>
+        {
+            Check.True(await world.LoadedRunAsync(guest,default) is not null);
+            Check.True(b.Frames().Any(f=>f.Class==0&&f.Opcode==26));
+            Check.True(b.Frames().Any(f=>f.Class==0&&f.Opcode==6));
+        }:null};
         var handlers=LocalPartyDungeonModule.Routes(new ushort[]{37,42,46,117}.Select(op=>
             new KeyValuePair<RouteKey,IFrameHandler>(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),probe)),world)
             .ToDictionary(x=>x.Key.Opcode,x=>x.Value);
         var run=owner.Snapshot.Get<LocalDungeonState>()! with {Definition=new(1,1,0,0,0,new(0,0,1,[])),Seed=123};
         await world.StartPartyDungeonAsync(owner,run,default);
+        if(duringLoad)
+        {
+            using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var joined=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            await world.PostAsync(guest,(_,_)=>{joined.SetResult();return ValueTask.CompletedTask;},deadline.Token);
+            await joined.Task.WaitAsync(deadline.Token);
+            a.Clear();b.Clear();
+            await Dispatch(handlers[37],b,37,[37]);
+            Check.True(await world.LoadedRunAsync(guest,default) is null);
+            await owner.SubmitAsync(new Select(a.Actor));
+            await Dispatch(handlers[42],a,42,[]);
+            await probe.Completed.Task.WaitAsync(deadline.Token);
+            Check.True(probe.Replayed.SequenceEqual(new (ushort,byte)[]{(37,37)}));
+            return;
+        }
         await Dispatch(handlers[37],a,37,[37]);
         await Dispatch(handlers[37],b,37,[37]);
         for(byte step=0;step<=9;step++)

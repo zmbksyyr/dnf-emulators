@@ -14,8 +14,19 @@ public static partial class LocalOperationHope
     public const ushort Quest=6170,Fatigue=4;
     public const int HiddenRate=26;
     public static bool Supported(uint id)=>id==Dungeon;
+    // 跳过往事只记主线，不补 6170 支线。须已解放黑市且剧情推进到乔斯拉接替，
+    // 或满级并完成魔界大战和后续主线。进行中或明确未完成的支线仍由原任务结算。
+    public static bool StoryEntrance(LocalCharacter character)
+    {
+        var quests=character.Gameplay.Quests;
+        return character.Gameplay.Initialized&&character.Level>=MinimumLevel
+            &&!quests.Active.ContainsKey(Quest)&&!quests.Cleared.ContainsKey(Quest)
+            &&quests.Cleared.GetValueOrDefault((ushort)6045)!=0
+            &&(quests.Cleared.GetValueOrDefault((ushort)6356)!=0||character.Level==100
+                &&quests.Cleared.GetValueOrDefault((ushort)6352)!=0&&quests.Cleared.GetValueOrDefault((ushort)12167)!=0);
+    }
     public static bool Allowed(LocalCharacter character)=>character.Gameplay.Initialized&&character.Level>=MinimumLevel
-        &&character.Gameplay.Quests.Cleared.GetValueOrDefault(Quest)!=0;
+        &&(character.Gameplay.Quests.Cleared.GetValueOrDefault(Quest)!=0||StoryEntrance(character));
 
     // PVF [hidden boss appear rate] 26 100；四个隐藏布局未单列权重，按同一局的服务端种子均分。
     public static byte MazeIndex(uint seed)=>seed%100<HiddenRate?(byte)(1+seed/100%4):(byte)0;

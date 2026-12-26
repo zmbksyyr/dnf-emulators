@@ -1,7 +1,10 @@
 using System.Collections.Immutable;
+using Microsoft.Extensions.Configuration;
 using Serve100.Game;
+using Serve100.Host;
 using Serve100.Infrastructure.Resources;
 using Serve100.Infrastructure.Storage;
+using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
@@ -9,8 +12,99 @@ internal static partial class LocalDungeonSettlementTests
 {
     internal static IEnumerable<(string,Func<Task>)> HopeCases()
     {
+        yield return ("Operation Hope Harlem: PVF story replacement and C21 box purchase 1280 to 780",HopeMarket);
+        yield return ("Operation Hope Harlem: 6170 hand-in and skipped story C36 C15 C16 C37",HopeGate);
         yield return ("Operation Hope: PVF eight room combat, rollback, replay, settlement and durable fatigue",HopeRun);
         yield return ("Operation Hope: four fatigue minimum, 6 daily / 30 weekly and Thursday 06:00 reset",HopeLimits);
+    }
+    private static Task<Fixture> HopeHarlem(params ushort[] cleared)=>StoryActor(54,1,100,cleared);
+    private static async Task<Fixture> StoryActor(ushort town,ushort area,byte level,params ushort[] cleared)
+    {
+        var f=await Seed("story-actor");
+        var c=f.Account.Selected! with {Town=town,Area=area,X=65,Y=585,Revision=f.Account.Selected!.Revision+1};
+        using(var save=await f.Store.PrepareSaveAsync(f.Account,f.Account with {Selected=c,Characters=[c]},false,default))
+        {save.Commit();f.Account=save.Proposed;}
+        f.Assets=await f.Store.ReadAssetsAsync(f.Account,default);
+        c=f.Account.Selected! with {Level=level,Gameplay=c.Gameplay with
+            {Quests=LocalQuestState.Empty with {Cleared=cleared.ToImmutableDictionary(q=>q,_=>(byte)1)},
+                Progression=c.Gameplay.Progression with {FatigueDay=LocalProgressionRules.DayKey(DateTimeOffset.UtcNow)}}};
+        using(var save=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,c,f.Assets,default))
+        {save.Commit();f.Account=save.ProposedAccount;f.Assets=save.ProposedAssets;}
+        f.Run=LocalDungeonState.Empty;
+        return f;
+    }
+
+    private static async Task HopeMarket()
+    {
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        using var pvf=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        var shops=new LocalCommerceCatalog(pvf);bool strict=ResourcePins.Strict;
+        try{ResourcePins.Strict=config.Settings.GetValue("Resources:StrictContentPins",true);shops.Prepare();}
+        finally{ResourcePins.Strict=strict;}
+        var f=await HopeHarlem(5936,5962,6045,6356);
+        var hero=f.Account.Selected!;
+        const uint npc=100000175,shop=100000065,box=10307918,fragment=10307438;
+        var earlier=hero with {Gameplay=hero.Gameplay with {Quests=hero.Gameplay.Quests with
+            {Cleared=hero.Gameplay.Quests.Cleared.Remove(6356)}}};
+        shops.RequireSale(earlier,611,100000000);
+        Check.Throws<InvalidDataException>(()=>shops.RequireSale(earlier,npc,shop));
+        Check.Throws<InvalidDataException>(()=>shops.RequireSale(hero,611,100000000));
+        Check.Throws<InvalidDataException>(()=>shops.RequireSale(hero with {Area=4},npc,shop));
+        Check.Throws<InvalidDataException>(()=>shops.RequireSale(hero,npc,100000000));
+        foreach(uint item in new uint[]{10307549,10307548,10307684,10307685,box})
+            Check.True(shops.ResolveNpc(hero,npc,shop,item).Purchase?.Payments is [{Count:500,Template.TemplateId:fragment}]);
+        var material=shops.ResolveNpc(hero,npc,shop,box).Purchase!.Payments.Single().Template;
+        var seed=LocalAssetsRules.PlanGrant(f.Account,f.Assets,LocalGiftBoxRules.Grant(material,1280,DateTimeOffset.UtcNow));
+        using(var save=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,hero,seed,default))
+        {save.Commit();f.Account=save.ProposedAccount;f.Assets=save.ProposedAssets;}
+        var commerce=new LocalCommerceExecutor(f.Store,shops,new LocalPvfItemTemplates(pvf),new FoundationExecutor());
+        async Task<LocalCommerceOutcome> Buy(ushort seq,uint count)
+        {
+            var buy=LocalCommercePackets.ReadBuy(new PacketWriter(17).U32(box).U32(count).U32(shop).U32(npc).U8(0).Bytes());
+            var command=new LocalNpcBuyCommand(seq,buy.TemplateId,buy.Count,buy.Npc,buy.Shop){Kind=buy.Kind};
+            return (LocalCommerceOutcome)f.Apply(await commerce.ExecuteAsync(command,f.Context,default)).Outcome!;
+        }
+        var result=await Buy(1,1);
+        Check.True(result.Result==LocalCommerceStatus.Bought,result.Reason??result.Status);
+        Check.Equal(LocalCommerceStatus.Rejected,(await Buy(2,2)).Result);
+        var durable=await f.Store.ReadAssetsAsync(f.Account,default);
+        Check.Equal(780u,durable.Items.Single(i=>i.Template.TemplateId==fragment).Count);
+        Check.Equal(1u,durable.Items.Single(i=>i.Template.TemplateId==box).Count);
+    }
+
+    private static async Task HopeGate()
+    {
+        using var pvf=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        var quests=new LocalQuestCatalog(pvf);quests.Prepare();
+        var towns=new LocalTownRoutes(pvf);var catalog=new LocalDungeonCatalog(pvf,quests);
+        Check.True(towns.DungeonGate(54,4)==77);
+        var normal=await HopeHarlem(5936,5962,6045);
+        var ordinary=normal.Account.Selected!;
+        Check.True(!LocalOperationHope.Allowed(ordinary));
+        var story=new LocalQuestsExecutor(normal.Store,quests,new LocalGameplayRulesTests.ProgressionCatalog(),_=>null,new FoundationExecutor(),towns);
+        async Task Quest(SessionCommand command,LocalGameplayStatus status)
+        {
+            var result=(LocalGameplayOutcome)normal.Apply(await story.ExecuteAsync(command,normal.Context,default)).Outcome!;
+            Check.True(result.Result==status,result.Reason??result.Status);
+        }
+        await Quest(new LocalQuestAcceptCommand(6170),LocalGameplayStatus.Accepted);
+        await Quest(new LocalQuestTriggerCommand(6170,0x10,0){HasExplicitTrigger=true},LocalGameplayStatus.Progressed);
+        await Quest(new LocalQuestCompleteCommand(6170),LocalGameplayStatus.Completed);
+        Check.True(LocalOperationHope.Allowed(normal.Account.Selected!));
+        var f=await HopeHarlem(5936,5962,6045,6356);
+        Check.True(LocalRaid.EntryFlags(f.Account.Selected!,true).ContainsKey(6170));
+        var session=new LocalEntryExecutor(f.Store,new LocalEntryTests.SyntheticTemplates(),towns);
+        var moved=f.Apply(await session.ExecuteAsync(new LocalTownChangeCommand(54,4,1080,210,5,54,1),f.Context,default));
+        Check.True(moved.Outcome is LocalEntryOutcome {Status:LocalEntryStatus.TownAreaChanged});
+        var entry=new LocalDungeonExecutor(f.Store,towns,catalog,session,f.Store,quests,true);
+        async Task<LocalDungeonOutcome> Do(SessionCommand command)=>(LocalDungeonOutcome)f.Apply(await entry.ExecuteAsync(command,f.Context,default)).Outcome!;
+        var selected=await Do(new LocalDungeonSelectCommand(0));
+        Check.True(selected.Result==LocalDungeonStatus.SelectorOpened&&selected.Run.Permissions.Contains(8523u),selected.Reason??selected.Status);
+        var entered=await Do(new LocalDungeonEnterCommand(8523,true,0));
+        Check.True(entered.Result==LocalDungeonStatus.EntryStarted,entered.Reason??entered.Status);
+        Check.Equal(LocalDungeonStatus.Loaded,(await Do(new LocalDungeonLoadedCommand())).Result);
+        Check.True(f.Run is {Gate:77,Room.MapId:550040,Definition.Difficulty:2});
+        Check.True(!f.Account.Selected!.Gameplay.Quests.Cleared.ContainsKey(6170));
     }
     private sealed class HopeTowns:ILocalTownRoutes
     {

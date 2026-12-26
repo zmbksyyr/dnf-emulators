@@ -30,20 +30,22 @@ public static class LocalDungeonSpecialRewardRules
     public const uint MemoryLand=100000177;
     public const uint CryptOfPain=100000178;
     public const uint DarkTemple=100000179;
-    public const int MaximumCounterDungeons=5;
+    public const int MaximumCounterDungeons=9;
     public const string Policy="LocalGhentResourceSpecial/v1";
     public const string MemoryLandPolicy="LocalMemoryLandResourceSpecial/v1";
     public const string MineOfAbyssPolicy="LocalMineOfAbyssResourceSpecial/v1";
     public const string CryptOfPainPolicy="LocalCryptOfPainResourceSpecial/v1";
     public const string DarkTemplePolicy="LocalDarkTempleResourceSpecial/v1";
     public const string FreeVersion="local100-free-special/v1";
-    public static bool Supported(uint dungeon)=>dungeon is Ghent or MineOfAbyss or MemoryLand or CryptOfPain or DarkTemple or 100000180 or 100000181;
+    // Gate 162 has four distinct daily cards. None shares the special-channel weekly ledger.
+    public static bool BlackCrowDaily(uint dungeon)=>dungeon is >=100000522 and <=100000525;
+    public static bool Supported(uint dungeon)=>LocalFarmingDungeonRules.OrdinaryIds.Contains(dungeon)||BlackCrowDaily(dungeon);
     // Resource aliases share one entitlement. The frozen plan still retains the
     // actual dungeon identity, so settlement cannot be replayed in another run.
     public static uint CounterDungeon(uint dungeon)=>dungeon switch
     {
         100000180 or 100000181=>DarkTemple,
-        Ghent or MineOfAbyss or MemoryLand or CryptOfPain or DarkTemple=>dungeon,
+        _ when Supported(dungeon)=>dungeon,
         _=>throw new InvalidDataException("Unsupported daily reward dungeon")
     };
     public static uint Dungeon(LocalDungeonSpecialRewardPlan plan)=>plan.DungeonId==0?Ghent:plan.DungeonId;
@@ -51,6 +53,7 @@ public static class LocalDungeonSpecialRewardRules
     {
         Ghent=>Policy,MineOfAbyss=>MineOfAbyssPolicy,MemoryLand=>MemoryLandPolicy,
         CryptOfPain=>CryptOfPainPolicy,DarkTemple=>DarkTemplePolicy,
+        _ when BlackCrowDaily(dungeon)=>"LocalBlackCrowDailyResourceSpecial/v1",
         _=>throw new InvalidDataException("Unsupported daily reward dungeon")
     };
     public static string Key(long day,byte ordinal,uint dungeon=Ghent)=>$"dungeon-special:{CounterDungeon(dungeon)}:{day}:{ordinal}";

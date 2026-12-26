@@ -368,6 +368,13 @@ public static class NativeFinishedModule
                     continue;
                 }
                 if(!Sent(push))continue;
+                // N24 and the room's own N1367 are projected together by LocalEntryModule.
+                // The captured FFFFFFFF would erase the selected character's destination.
+                if(push.Opcode==LocalEntryPackets.SeriaSignOpcode
+                    &&context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is {Town:38,Area:1}
+                    &&context.Session.Snapshot.Get<LocalChannelState>() is {Kind:LocalChannelKind.Town,WulingChannel:false}
+                    &&LocalSemiRaidLobbyModule.Recruiting(context.ChannelId) is null
+                    &&context.ChannelId!=LocalChannelCatalog.WeiyangId)continue;
                 if(push.Opcode is LocalAdventurePackets.ProfileOpcode or 1883)
                     adventure??=await LocalAdventureModule.Bootstrap(context,token);
                 // Older tests and hosts without the period-connection executor

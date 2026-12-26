@@ -20,6 +20,10 @@ internal static partial class LocalEntryTests
         Check.Equal((ushort)197,LocalGameOptionPackets.SaveOpcode);Check.Equal((ushort)173,LocalGameOptionPackets.NotificationOpcode);
         Check.Bytes(request[4..],data.ToArray());
         var restored=LocalGameOptionPackets.Restore(data.AsSpan());
+        Check.Bytes(restored,LocalGameOptionPackets.ChangedRestore([],data.AsSpan())!);
+        Check.True(LocalGameOptionPackets.ChangedRestore(data.AsSpan(),data.ToArray()) is null);
+        var changed=data.ToArray();changed[^2]++;
+        Check.Bytes(LocalGameOptionPackets.Restore(changed),LocalGameOptionPackets.ChangedRestore(data.AsSpan(),changed)!);
         Check.Equal(384,restored.Length);Check.Bytes(request,restored[..376]);Check.Bytes(new byte[8],restored[376..]);
         foreach(var body in new[]{Array.Empty<byte>(),request[..^1],request.Concat(new byte[]{0}).ToArray(),new byte[376]})
             Check.Throws<ProtocolException>(()=>LocalGameOptionPackets.ReadSave(body));

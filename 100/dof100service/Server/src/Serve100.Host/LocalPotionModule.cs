@@ -31,6 +31,7 @@ public static class LocalPotionModule
                     bodies.Add((0,103,LocalSpecialAssetsPackets.Satiety(pet.NativeSerial,pet.Satiety)));
                 }
                 bodies.Add((0,13,outcome.PetFed?LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,assets):LocalAssetsModule.BagPacket(assets)));
+                if(LocalCargoOwl.Matches(use.TemplateId))bodies.Add((0,13,LocalAssetsModule.CargoPacket(assets,2)));
             }
             var frames=bodies.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,p.Class,p.Opcode,packet.Sequence,p.Body)).ToArray();
             foreach(var frame in frames)await context.SendAsync(frame,token);

@@ -33,8 +33,18 @@ public static class LocalPartyDungeonModule
                 await context.RecordResultAsync("LocalPartyDungeonLoadHeld","waiting for every party member to finish loading");
                 return new("LocalPartyDungeonLoadHeld","Held until the whole party has loaded");
             }
+            // Each Oculus client closes its own movie before submitting its ranked result.
+            // Replaying another player's C46 first would freeze the wrong body for this owner.
+            if(packet.Opcode==46&&context.Session.Snapshot.Get<LocalDungeonState>() is
+                {Definition.Id:LocalOculusRewardRules.Normal,PartyMemberCount:4} runOwner
+                &&context.Session.Snapshot.Get<LocalOculusState>() is {Mode:0} party&&party.PartyId==runOwner.RunId)
+                return await inner.HandleAsync(packet,context,token);
             var before=packet.Opcode==117?context.Session.Snapshot.Get<LocalDungeonPendingConfirmationState>():null;
-            var run=LocalPartyWorld.Forwarding||packet.Opcode is 37 or 42?null:await world.LoadedRunAsync(context.Session,token);
+            // 退出者提交 C42 后先释放留图成员，再向退出者投影城镇。C42 本身不转发。
+            if(packet.Opcode==42)
+                return await inner.HandleAsync(packet,context with
+                    {ForwardPartyTransitionAsync=()=>world.DetachReturningMemberAsync(context.Session,token)},token);
+            var run=LocalPartyWorld.Forwarding||packet.Opcode==37?null:await world.LoadedRunAsync(context.Session,token);
             RouteResult result;
             if(run is not null&&packet.Opcode is 45 or 46 or 117)
             {
@@ -50,9 +60,6 @@ public static class LocalPartyDungeonModule
                 if(forwarded)return result;
             }
             else result=await inner.HandleAsync(packet,context,token);
-            // C42 已提交退图。此时就释放留图队友的加载等待，不能等退出者加载完城镇才换主机。
-            if(packet.Opcode==42&&result.Outcome=="LocalRevivalReturned")
-                await world.DetachReturningMemberAsync(context.Session,token);
             if(run is not null&&(Forwardable(packet.Opcode,result.Outcome,before,
                 packet.Opcode==117?context.Session.Snapshot.Get<LocalDungeonPendingConfirmationState>():null)
                 // 希洛克守门 Boss 的死亡先挂起，等最后一次伤害到了才提交；队友也要先记下这次死亡。
