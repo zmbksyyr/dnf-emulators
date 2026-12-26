@@ -5,7 +5,12 @@ namespace Serve100.Protocol;
 public readonly record struct LocalSelfLoopRequest(Guid Id,uint Offer,uint Version,uint Times);
 public readonly record struct LocalSelfLoopPick(uint Key,uint Version,uint Times);
 /// <summary>原版商店窗口里的一格。Manage 为真时点“购买”是管理操作，不是兑换。Name 为空就用物品自己的名字。</summary>
-public sealed record LocalSelfLoopRow(bool Manage,uint Key,uint Version,uint Item,string Name="",uint Gold=0,uint Material=0,uint MaterialCount=0);
+public sealed record LocalSelfLoopRow(bool Manage,uint Key,uint Version,uint Item,string Name="",uint Gold=0,uint Material=0,uint MaterialCount=0)
+{
+    /// <summary>第几个标签，从 1 开始；0 只出现在第一页“商店”。</summary>
+    public byte Tag {get;init;}
+    public ushort Jobs {get;init;}=ushort.MaxValue;
+}
 
 /// <summary>内辅“自循环”用的本服扩展包，借客户端原生发包函数发出，不是原版协议。C2S class1/opcode 0x7F44。</summary>
 public static class LocalSelfLoopPackets
@@ -22,7 +27,7 @@ public static class LocalSelfLoopPackets
     public const uint ShelfMagic=0x31534C53; // "SLS1"
     /// <summary>借 N488 送货架用的私有类型，原版客户端不认识会直接忽略。</summary>
     public const byte ShelfMode=0xE1;
-    public const int MaximumRows=400,MaximumName=60,MaximumTitle=7;
+    public const int MaximumRows=400,MaximumName=60,MaximumTitle=7,MaximumLabel=15;
     /// <summary>连接测试：U32 标识、U32 编号。编号由插件自增，只用来对上回话。</summary>
     public static uint ReadPing(ReadOnlySpan<byte> body)
     {
@@ -56,8 +61,9 @@ public static class LocalSelfLoopPackets
         else if(!IsOpen(body))ReadPing(body);
         else if(body.Length!=OpenLength)throw new ProtocolException("Invalid self-loop open");
     }
-    /// <summary>货架：U8 类型、U32 标识、U32 后面的字节数、标题、U16 行数，每行 U8 管理、6 个 U32、名字。文字是 U8 字数加 UTF-16。</summary>
-    public static byte[] Shelf(string title,IReadOnlyCollection<LocalSelfLoopRow> rows)
+    /// <summary>货架：U8 类型、U32 标识、U32 后面的字节数、标题、U16 行数，每行 U8 管理、6 个 U32、名字。
+    /// 后面是标签：U8 个数和名字；职业下拉：U8 个数和名字，按职业编号排；最后每行 U8 标签、U16 职业。文字是 U8 字数加 UTF-16。</summary>
+    public static byte[] Shelf(string title,IReadOnlyCollection<LocalSelfLoopRow> rows,IReadOnlyCollection<string>? tags=null,IReadOnlyCollection<string>? jobs=null)
     {
         static void Text(PacketWriter to,string text,int maximum)
         {
@@ -71,6 +77,11 @@ public static class LocalSelfLoopPackets
             body.U8(row.Manage?(byte)1:(byte)0).U32(row.Key).U32(row.Version).U32(row.Item).U32(row.Gold).U32(row.Material).U32(row.MaterialCount);
             Text(body,row.Name,MaximumName);
         }
+        foreach(var names in new[]{tags??[],jobs??[]})
+        {
+            body.U8((byte)names.Count);foreach(string name in names)Text(body,name,MaximumLabel);
+        }
+        foreach(var row in rows.Take(MaximumRows))body.U8(row.Tag).U16(row.Jobs);
         return new PacketWriter().U8(ShelfMode).U32(ShelfMagic).Block(body.Bytes()).Bytes();
     }
 }

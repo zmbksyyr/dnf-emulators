@@ -406,7 +406,7 @@ public static class Program
                     return new LocalShortcutService(()=>operators.Sessions,session=>sp.GetRequiredService<TcpServer>().GameRoute(session),
                         opcode=>sp.GetRequiredService<TcpServer>().GameHandler(opcode),sp.GetRequiredService<ILocalCommerceCatalog>(),
                         template=>equipment.FindEquipment(template)?.Rarity,sp.GetRequiredService<ILogger<LocalShortcutService>>(),
-                        ()=>operators.Operations?.AssistEnabled()??true);
+                        ()=>operators.Operations?.AssistEnabled()??true,quests:sp.GetRequiredService<ILocalQuestCatalog>());
                 });
             if(gmWeb && gameplay.LocalAccountEnabled)
                 builder.Services.AddSingleton(sp=>new AuctionBotService(database,sp.GetRequiredService<LocalPvfItemTemplates>(),

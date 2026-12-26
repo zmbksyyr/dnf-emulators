@@ -1,10 +1,10 @@
 #pragma once
-// 内辅界面（v18）：键位、提示条、便利功能请求和自绘面板。由 DnfDebug.cpp 在功能代码之后包含。
+// 内辅和秒杀界面：键位、提示条、便利功能请求和自绘面板。由 DnfDebug.cpp 在功能代码之后包含。
 // 窗口框、选项卡、按钮、勾选框都用客户端自带的原版界面图（Skin.h）。
 // 不卡的关键：面板默认隐藏；显示时也只在状态真的变化后重画一次，没有定时整块刷新。
 
 // ---- 动作与键位 ----------------------------------------------------------------
-enum Action { A_PANEL, A_KILL, A_KNIFE, A_DMG, A_GHOST, A_SPEED, A_NOCD, A_STATS,
+enum Action { A_PANEL, A_KILL, A_KNIFE, A_DMG, A_GHOST, A_SPEED, A_NOCD, A_STATS, A_CLEAR,
     A_PICKUP, A_SELL, A_DISJOINT, A_LEFT, A_RIGHT, A_UP, A_DOWN, A_COUNT };
 enum { M_CTRL = 1, M_ALT = 2, M_SHIFT = 4 };
 struct Hotkey { int vk, mods, on; };
@@ -17,7 +17,8 @@ static const ActionInfo g_actions[A_COUNT] = {
     { L"Ghost", L"透明无敌", { VK_DELETE, 0, 1 }, nullptr },
     { L"Speed", L"速度修改", { VK_HOME, 0, 1 }, nullptr },
     { L"NoCd", L"技能无CD", { VK_F9, 0, 1 }, nullptr },
-    { L"Stats", L"四维修改", { VK_PRIOR, 0, 1 }, nullptr },
+    { L"Stats", L"属性修改", { VK_PRIOR, 0, 1 }, nullptr },
+    { L"Clear", L"一键清房", { 0, 0, 0 }, L"clear" },
     { L"Pickup", L"一键拾取", { VK_F5, M_CTRL, 1 }, L"pickup" },
     { L"Sell", L"一键出售", { VK_F7, M_CTRL, 1 }, L"sell" },
     { L"Disjoint", L"一键分解", { VK_F8, M_CTRL, 1 }, L"disjoint" },
@@ -26,12 +27,14 @@ static const ActionInfo g_actions[A_COUNT] = {
     { L"Up", L"向上顺图", { VK_UP, M_ALT, 1 }, L"up" },
     { L"Down", L"向下顺图", { VK_DOWN, M_ALT, 1 }, L"down" },
 };
-static const Hotkey RECOVERY = { ASSIST ? VK_HOME : VK_END, M_CTRL | M_SHIFT, 1 }; // 忘记键位时固定可用
+static const Hotkey RECOVERY = { VK_HOME, M_CTRL | M_SHIFT, 1 }; // 忘记键位时固定可用
 static bool has_action(int a) { return a == A_PANEL || (a >= A_PICKUP) == ASSIST; } // 这个 DLL 有没有这项功能
 static Hotkey g_keys[A_COUNT];
 static SRWLOCK g_keys_lock = SRWLOCK_INIT;
 static volatile LONG g_mask_sell, g_mask_disjoint; // 位号 = 装备品质编号
-static volatile LONG g_recording = -1;
+static volatile LONG g_recording = -1; // 正在录入的动作；A_COUNT 起是第几个连发键
+static volatile LONG g_active, g_selected; // 秒杀：是否已一键激活；勾选了哪些功能（位号 = Action）
+static const LONG SELECTABLE = ((1 << (A_STATS + 1)) - 1) & ~1;
 static DWORD g_gui_thread;
 static HANDLE g_sc_event;
 static volatile LONG g_sc_action = -1, g_shop_open;
@@ -52,16 +55,15 @@ static std::wstring key_name(int vk) {
     }
     return {};
 }
-// 按键连发：保存“哪些键启用”，在连发设置窗口里点键盘键位切换。
-static unsigned char g_rapid[256];         // 已保存的启用键（1=连发）
-static unsigned char g_rapid_draft[256];   // 设置窗口里的草稿
+// 按键连发：几个格子，录入方式和快捷键一样，改完立即保存。
+static const int RAPID_SLOTS = 12;
+struct RapidSlot { int vk, on; };
+static RapidSlot g_slots[RAPID_SLOTS];
+static unsigned char g_rapid[256];         // 启用的连发键
 static SRWLOCK g_rapid_lock = SRWLOCK_INIT;
 static volatile LONG g_phys[256];          // 物理键按下状态（Raw Input 维护；不含 SendInput 合成事件）
 static volatile LONG g_raw_ready;
 static volatile LONG g_chat_suspend;       // Enter 打开聊天/输入后暂停，再按 Enter 或 Esc 恢复
-static volatile LONG g_esc_toggle_req;     // Esc 键物理按下请求（UI 线程切换 Esc 菜单入口）
-static volatile LONG g_esc_entry_shown;    // Esc 菜单入口是否显示
-static volatile LONG g_rapid_window_open;  // 连发设置窗口是否打开
 static void rapid_install_helper(void);
 static void rapid_poll_shared(void);
 static void rapid_tick(void);
@@ -109,39 +111,36 @@ static void load_hotkeys(void) {
     // 品质默认全不选：没主动选过之前，按键不会卖掉或分解任何东西。
     InterlockedExchange(&g_mask_sell, (LONG)GetPrivateProfileIntW(L"Quality", L"Sell", 0, g_ini_path) & 255);
     InterlockedExchange(&g_mask_disjoint, (LONG)GetPrivateProfileIntW(L"Quality", L"Disjoint", 0, g_ini_path) & 255);
+    InterlockedExchange(&g_selected, (LONG)GetPrivateProfileIntW(L"Debug", L"Selected", 1 << A_KILL, g_ini_path) & SELECTABLE);
     load_rapid_config();
 }
-static void load_rapid_config(void) {
-    unsigned char next[256]{};
-    wchar_t buf[1024] = {};
-    GetPrivateProfileStringW(L"RapidFire", L"Keys", L"__missing__", buf, 1023, g_ini_path);
-    if (wcscmp(buf, L"__missing__") != 0) {
-        wchar_t* p = buf;
-        while (*p) {
-            wchar_t* end = nullptr; long vk = wcstol(p, &end, 10);
-            if (end == p) { ++p; continue; }
-            if (vk > 0 && vk < 256 && rapid_key_allowed((int)vk)) next[vk] = 1;
-            p = end;
-        }
-    } else {
-        // 兼容 v22 初版 SlotN=键码,启用
-        for (int i = 0; i < 10; ++i) {
-            wchar_t name[16]; swprintf_s(name, L"Slot%d", i);
-            wchar_t b[64] = {}; GetPrivateProfileStringW(L"RapidFire", name, L"", b, 63, g_ini_path);
-            int vk = 0, on = 0;
-            if (swscanf_s(b, L"%d,%d", &vk, &on) == 2 && on == 1 && rapid_key_allowed(vk)) next[vk] = 1;
-        }
-    }
-    AcquireSRWLockExclusive(&g_rapid_lock); memcpy(g_rapid, next, sizeof(next)); ReleaseSRWLockExclusive(&g_rapid_lock);
-    memcpy(g_rapid_draft, next, sizeof(next));
-    int cnt = 0; for (int k = 0; k < 256; ++k) if (next[k]) ++cnt;
-    log_line("rapid config loaded: %d key(s)", cnt);
+static void rapid_apply(const RapidSlot* slots) {
+    AcquireSRWLockExclusive(&g_rapid_lock);
+    memcpy(g_slots, slots, sizeof(g_slots)); memset(g_rapid, 0, sizeof(g_rapid));
+    for (const RapidSlot& k : g_slots) if (k.vk && k.on) g_rapid[k.vk] = 1;
+    ReleaseSRWLockExclusive(&g_rapid_lock);
 }
-static bool save_rapid_keys(const unsigned char* keys) {
+static void load_rapid_config(void) {
+    RapidSlot next[RAPID_SLOTS]{}; int n = 0; bool seen[256]{};
+    wchar_t buf[1024] = {};
+    GetPrivateProfileStringW(L"RapidFire", L"Slots", L"-", buf, 1023, g_ini_path); // 键码:启用,键码:启用,...
+    bool old = !wcscmp(buf, L"-");
+    if (old) GetPrivateProfileStringW(L"RapidFire", L"Keys", L"", buf, 1023, g_ini_path); // v25 只存启用的键
+    for (wchar_t* p = buf; *p && n < RAPID_SLOTS;) {
+        wchar_t* end = nullptr; long vk = wcstol(p, &end, 10), on = 1;
+        if (end == p) { ++p; continue; }
+        if (!old && *end == L':') on = wcstol(end + 1, &end, 10);
+        if (rapid_key_allowed((int)vk) && !seen[vk]) { seen[vk] = true; next[n++] = { (int)vk, on ? 1 : 0 }; }
+        p = end;
+    }
+    rapid_apply(next);
+    log_line("rapid config loaded: %d key(s)", n);
+}
+static bool save_rapid(const RapidSlot* slots) {
     std::wstring v;
-    for (int k = 0; k < 256; ++k) if (keys[k]) { if (!v.empty()) v += L","; v += std::to_wstring(k); }
-    if (!WritePrivateProfileStringW(L"RapidFire", L"Keys", v.c_str(), g_ini_path)) return false;
-    AcquireSRWLockExclusive(&g_rapid_lock); memcpy(g_rapid, keys, 256); ReleaseSRWLockExclusive(&g_rapid_lock);
+    for (int i = 0; i < RAPID_SLOTS; ++i) if (slots[i].vk) { if (!v.empty()) v += L","; v += std::to_wstring(slots[i].vk) + L":" + std::to_wstring(slots[i].on); }
+    if (!WritePrivateProfileStringW(L"RapidFire", L"Slots", v.c_str(), g_ini_path)) return false;
+    rapid_apply(slots);
     return true;
 }
 static bool ini_write(const wchar_t* section, const wchar_t* key, const std::wstring& value) {
@@ -176,12 +175,12 @@ static void run_action(int a) {
     case A_NOCD: InterlockedExchange(&g_toggle_nocd, 1); return;
     case A_STATS: InterlockedExchange(&g_toggle_stats, 1); return;
     }
-    if (a == A_SELL && !g_mask_sell) { PostMessageW(g_gui_hwnd, UM_OPEN, 3, 0); show_tip(L"先选好要出售的品质，再按出售键。", true); return; }
-    if (a == A_DISJOINT && !g_mask_disjoint) { PostMessageW(g_gui_hwnd, UM_OPEN, 4, 0); show_tip(L"先选好要分解的品质，再按分解键。", true); return; }
+    if (a == A_SELL && !g_mask_sell) { PostMessageW(g_gui_hwnd, UM_OPEN, 4, 0); show_tip(L"先选好要出售的品质，再按出售键。", true); return; }
+    if (a == A_DISJOINT && !g_mask_disjoint) { PostMessageW(g_gui_hwnd, UM_OPEN, 5, 0); show_tip(L"先选好要分解的品质，再按分解键。", true); return; }
     // 上一次还没有结果时忽略新的按键，不排队。
     if (InterlockedCompareExchange(&g_sc_action, a, -1) == -1) SetEvent(g_sc_event);
 }
-// 由按键线程每 20ms 调一次；只读按键状态，游戏在后台或正在录入键位时不触发。
+// 由内辅的按键线程调用；只读按键状态，游戏在后台或正在录入键位时不触发。
 static void poll_hotkeys(void) {
     static bool held[A_COUNT + 1];
     Hotkey set[A_COUNT + 1];
@@ -195,7 +194,8 @@ static void poll_hotkeys(void) {
     if (g_recording >= 0) settling = true; else if (!any) settling = false;
     bool live = !settling && game_foreground();
     for (int i = 0; i <= A_COUNT; ++i) {
-        bool d = down(set[i].vk);
+        // 组合键按“整组成立”触发：跑动时方向键已经按着，再按 Alt 也要能顺图。
+        bool d = down(set[i].vk) && (!set[i].mods || mods == set[i].mods);
         if (live && set[i].on && d && !held[i] && mods == set[i].mods) run_action(i == A_COUNT ? A_PANEL : i);
         held[i] = d;
     }
@@ -241,12 +241,16 @@ static DWORD WINAPI shortcut_worker(void*) {
         WaitForSingleObject(g_sc_event, INFINITE);
         if (LONG page = InterlockedExchange(&g_shop_open, 0)) open_shop(page);
         int a = g_sc_action; if (a < 0) continue;
+        if (a == A_CLEAR) { // 先让客户端按正常流程杀（有掉落），剩下的再由服务端清
+            InterlockedExchange64(&g_clear_until, (LONG64)GetTickCount64() + 1500);
+            Sleep(2000);
+        }
         char request[48];
         int mask = a == A_SELL ? (int)g_mask_sell : a == A_DISJOINT ? (int)g_mask_disjoint : 0;
         if (mask) snprintf(request, sizeof(request), "%ls %d\n", g_actions[a].verb, mask);
         else snprintf(request, sizeof(request), "%ls\n", g_actions[a].verb);
         std::string reply;
-        if (!shortcut_call(request, reply)) show_tip(L"没有连上本机服务端，请确认服务端已更新并在本机运行。", true);
+        if (!shortcut_call(request, reply)) log_line("shortcut %ls: no reply from the local server", g_actions[a].verb), show_tip(L"没有连上本机服务端，请确认服务端已更新并在本机运行。", true);
         else {
             size_t tab = reply.find('\t'), end = reply.find('\n');
             bool good = reply.compare(0, 3, "ok\t") == 0;
@@ -262,10 +266,6 @@ static DWORD WINAPI shortcut_worker(void*) {
 
 // ---- 自绘面板 -----------------------------------------------------------------------
 namespace ui {
-static void open_rapid_window(void);
-static void close_rapid_window(void);
-static void init_rapid_windows(HINSTANCE inst, HWND owner);
-static void rapid_aux_follow(bool live, HWND game, const RECT& c, const POINT& o);
 // 坐标按游戏 600 线高的界面来定，显示时与游戏画面同倍率放大，大小和原版窗口一致。
 constexpr int W = 400, H = 452;
 constexpr COLORREF BODY = RGB(14, 15, 18), LINE = RGB(72, 60, 49), INK = RGB(240, 236, 226), MUTED = RGB(196, 190, 178), DIM = RGB(140, 134, 124),
@@ -274,13 +274,15 @@ struct Grade { int bit; const wchar_t* name; COLORREF color; };
 static const Grade grades[8] = { { 0, L"普通", RGB(255, 255, 255) }, { 1, L"高级", RGB(104, 213, 237) }, { 2, L"稀有", RGB(179, 107, 255) },
     { 5, L"勇者", RGB(255, 102, 102) }, { 3, L"神器", RGB(255, 0, 240) }, { 6, L"传说", RGB(255, 120, 0) }, { 4, L"史诗", RGB(255, 180, 0) }, { 7, L"神话", RGB(255, 140, 110) } };
 static const wchar_t* const notes[8] = { nullptr, L"血量直接归零，适合普通副本", L"团本用，压到1血补一刀", nullptr,
-    L"怪物打不到你", L"攻速/施放/移动，倍率见下", L"冷却、MP等限制都跳过", L"力量/智力/体力/精神" };
-enum Page { P_DEBUG = 1, P_KEYS, P_SELL, P_DISJOINT, P_RAPID };
-enum Id { NONE, CLOSE, TAB = 10, FEATURE = 20, STEP = 40, KEYCELL = 60, KEYSW = 80, GRADE = 100, ALL = 110, CLEAR, RESET,
-    RAPID_OPEN = 170 };
-static const int FIRST = ASSIST ? P_KEYS : P_DEBUG, LAST = ASSIST ? P_RAPID : P_KEYS;
+    L"怪物打不到你", L"攻速/施放/移动，倍率见下", L"冷却、MP等限制都跳过", L"数值在“面板属性”页填" };
+enum Page { P_DEBUG = 1, P_ATTR, P_KEYS, P_SELL, P_DISJOINT, P_RAPID };
+enum Id { NONE, CLOSE, TAB = 10, FEATURE = 20, STEP = 40, KEYCELL = 60, KEYSW = 80, GRADE = 100, ALL = 110, CLEAR, RESET, ACTIVATE, CLEAR_ROOM, RAPID_CLEAR,
+    ATTR = 120, SLOT = 130, SLOTSW = 150 };
+static const int FIRST = ASSIST ? P_KEYS : P_DEBUG, LAST = ASSIST ? P_RAPID : P_ATTR;
+static const wchar_t* const stat_names[STAT_COUNT] = { L"力量", L"智力", L"体力", L"精神", L"属性强化（火冰光暗）" };
+static int editing = -1; static std::wstring edit_text; // 正在输入数值的属性
 static int page = FIRST, hot, pressed, dpi = 96;
-static HFONT f_text, f_key;
+static HFONT f_text;
 static std::wstring note; static COLORREF note_color = MUTED;
 static uint64_t last_state = ~0ull;
 static bool opened; // 用户是否打开了面板；切出游戏时只是暂时藏起来
@@ -298,7 +300,7 @@ static RECT box(int x, int y, int w, int h) { return { px(x), px(y), px(x + w), 
 static int key_row(int a) { return ASSIST && a ? a - A_PICKUP + 1 : a; }
 static RECT area(int id) {
     if (id == CLOSE) return box(378, 2, 16, 15);
-    if (id > TAB && id <= TAB + 5) return box(10 + (id - TAB - FIRST) * 76, 26, 75, 21);
+    if (id > TAB && id <= TAB + 6) return box(10 + (id - TAB - FIRST) * 76, 26, 75, 21);
     if (id > FEATURE && id <= FEATURE + 7) return box(12, 56 + (id - FEATURE - 1) * 29, 376, 26);
     if (id >= STEP && id < STEP + 8) return box((id & 1) ? 352 : 268, 276 + ((id - STEP) / 2) * 26, 16, 19);
     if (id >= KEYCELL && id < KEYCELL + A_COUNT) return box(130, 76 + key_row(id - KEYCELL) * 22, 176, 20);
@@ -307,14 +309,20 @@ static RECT area(int id) {
     if (id == ALL) return box(262, 56, 56, 24);
     if (id == CLEAR) return box(324, 56, 64, 24);
     if (id == RESET) return box(292, 420, 96, 24);
-    if (id == RAPID_OPEN) return box(130, 196, 140, 30);
+    if (id == RAPID_CLEAR) return box(292, 420, 96, 24);
+    if (id == ACTIVATE) return box(12, 384, 246, 30);
+    if (id == CLEAR_ROOM) return box(266, 384, 122, 30);
+    if (id >= ATTR && id < ATTR + STAT_COUNT) return box(262, 78 + (id - ATTR) * 28, 120, 22);
+    if (id >= SLOT && id < SLOT + RAPID_SLOTS) return box(130, 76 + (id - SLOT) * 22, 176, 20);
+    if (id >= SLOTSW && id < SLOTSW + RAPID_SLOTS) return box(334, 76 + (id - SLOTSW) * 22, 20, 20);
     return {};
 }
 template <class F> static void each_control(F f) {
     f(CLOSE); for (int i = FIRST; i <= LAST; ++i) f(TAB + i);
-    if (page == P_DEBUG) { for (int i = 1; i <= 7; ++i) f(FEATURE + i); for (int i = 0; i < 8; ++i) f(STEP + i); }
+    if (page == P_DEBUG) { for (int i = 1; i <= 7; ++i) f(FEATURE + i); for (int i = 0; i < 8; ++i) f(STEP + i); f(ACTIVATE); f(CLEAR_ROOM); }
+    else if (page == P_ATTR) { for (int i = 0; i < STAT_COUNT; ++i) f(ATTR + i); }
     else if (page == P_KEYS) { for (int i = 0; i < A_COUNT; ++i) if (has_action(i)) { f(KEYCELL + i); if (i != A_PANEL) f(KEYSW + i); } f(RESET); }
-    else if (page == P_RAPID) { f(RAPID_OPEN); }
+    else if (page == P_RAPID) { for (int i = 0; i < RAPID_SLOTS; ++i) { f(SLOT + i); if (g_slots[i].vk) f(SLOTSW + i); } f(RAPID_CLEAR); }
     else { for (int i = 0; i < 8; ++i) f(GRADE + i); f(ALL); f(CLEAR); }
 }
 static int hit(POINT p) { int found = NONE; each_control([&](int id) { RECT r = area(id); if (PtInRect(&r, p)) found = id; }); return found; }
@@ -324,8 +332,6 @@ static void say(const std::wstring& s, COLORREF c = MUTED) { note = s; note_colo
 static void make_fonts(void) { // 游戏界面用的就是 12 号宋体
     if (f_text) DeleteObject(f_text);
     f_text = CreateFontW(-px(12), 0, 0, 0, FW_NORMAL, 0, 0, 0, GB2312_CHARSET, 0, 0, NONANTIALIASED_QUALITY, DEFAULT_PITCH, L"SimSun");
-    if (f_key) DeleteObject(f_key);
-    f_key = CreateFontW(-px(13), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, NONANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Arial");
 }
 static void fill(HDC dc, const RECT& r, COLORREF c) { SetDCBrushColor(dc, c); FillRect(dc, &r, (HBRUSH)GetStockObject(DC_BRUSH)); }
 static void art(HDC dc, int id, const RECT& r, skin::Cut cut = {}, COLORREF fallback = RGB(44, 46, 52)) {
@@ -337,14 +343,6 @@ static void text(HDC dc, RECT r, const std::wstring& s, COLORREF c, UINT align =
     RECT sh = r; OffsetRect(&sh, 1, 1); SetTextColor(dc, 0); DrawTextW(dc, s.c_str(), (int)s.size(), &sh, f);
     SetTextColor(dc, c); DrawTextW(dc, s.c_str(), (int)s.size(), &r, f);
 }
-static void text_plain(HDC dc, RECT r, const std::wstring& s, COLORREF c, UINT align = DT_LEFT) {
-    SelectObject(dc, f_text); UINT f = align | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS;
-    SetTextColor(dc, c); DrawTextW(dc, s.c_str(), (int)s.size(), &r, f);
-}
-static void text_key(HDC dc, RECT r, const std::wstring& s, COLORREF c, UINT align = DT_CENTER) {
-    SelectObject(dc, f_key ? f_key : f_text); UINT f = align | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS;
-    SetTextColor(dc, c); DrawTextW(dc, s.c_str(), (int)s.size(), &r, f);
-}
 static void button(HDC dc, int id, const wchar_t* s) {
     bool h = hot == id; art(dc, h && pressed == id ? 14 : h ? 13 : 12, area(id), { 5, 5, 5, 5 }, h ? RGB(24, 90, 170) : RGB(12, 44, 84)); text(dc, area(id), s, h ? INK : GOLD, DT_CENTER);
 }
@@ -353,13 +351,12 @@ static void row(HDC dc, const RECT& r, bool h) { art(dc, 46, r, { 4, 4, 4, 4 });
 static std::wstring times(double v) { wchar_t b[32]; if (v <= 0) return L"不改"; swprintf_s(b, L"%.3g 倍", v); return b; }
 
 static void draw_debug(HDC dc) {
-    Hotkey k[A_COUNT]; AcquireSRWLockShared(&g_keys_lock); memcpy(k, g_keys, sizeof(k)); ReleaseSRWLockShared(&g_keys_lock);
     for (int a = A_KILL; a <= A_STATS; ++a) {
-        int y = 56 + (a - 1) * 29; bool on = *feature_state(a) != 0, h = hot == FEATURE + a;
-        row(dc, area(FEATURE + a), h); check(dc, 17, y + 3, on, h);
+        int y = 56 + (a - 1) * 29; bool on = *feature_state(a) != 0, sel = (g_selected >> a & 1) != 0, h = hot == FEATURE + a;
+        row(dc, area(FEATURE + a), h); check(dc, 17, y + 3, sel, h);
         text(dc, box(44, y, 60, 26), g_actions[a].label, on ? AMBER : INK);
         text(dc, box(106, y, 172, 26), notes[a] ? notes[a] : L"真实命中扣血×" + std::to_wstring(g_dmg_multiplier) + L"，团本可用", DIM);
-        text(dc, box(278, y, 102, 26), k[a].on ? combo_name(k[a]) : L"未设键", GOLD, DT_RIGHT);
+        text(dc, box(300, y, 80, 26), on ? L"生效中" : sel ? L"待激活" : L"", on ? GOOD : DIM, DT_RIGHT);
     }
     fill(dc, box(12, 266, 376, 1), LINE);
     static const wchar_t* const names[4] = { L"伤害秒杀倍数", L"攻击速度", L"施放速度", L"移动速度" };
@@ -369,6 +366,20 @@ static void draw_debug(HDC dc) {
         for (int d = 0; d < 2; ++d) { int id = STEP + i * 2 + d; art(dc, (d ? 191 : 374) + (hot == id), box(d ? 354 : 270, y + 3, 11, 13)); }
         text(dc, box(284, y, 68, 19), i ? times(g_cfg.target[i - 1]) : std::to_wstring(g_dmg_multiplier) + L" 倍", INK, DT_CENTER);
     }
+    button(dc, ACTIVATE, g_active ? L"全部停用" : L"一键激活勾选的功能"); button(dc, CLEAR_ROOM, L"一键清房");
+}
+static void draw_attr(HDC dc) {
+    text(dc, box(20, 54, 120, 20), L"属性", GOLD); text(dc, box(160, 54, 90, 20), L"原来的值", GOLD, DT_CENTER); text(dc, box(262, 54, 120, 20), L"改成", GOLD, DT_CENTER);
+    for (int i = 0; i < STAT_COUNT; ++i) {
+        int y = 78 + i * 28, v = 0; bool e = editing == i; LONG t = g_stat_target[i];
+        text(dc, box(20, y, 140, 22), stat_names[i], INK);
+        text(dc, box(160, y, 90, 22), stat_original(i, &v) ? std::to_wstring(v) : L"-", MUTED, DT_CENTER);
+        row(dc, area(ATTR + i), e || hot == ATTR + i);
+        text(dc, area(ATTR + i), e ? edit_text + L"_" : t ? std::to_wstring(t) : L"不改", e ? AMBER : t ? INK : DIM, DT_CENTER);
+    }
+    fill(dc, box(12, 224, 376, 1), LINE);
+    text(dc, box(18, 232, 368, 18), L"点右边的数字直接输入，按回车或点别处自动保存；填 0 表示不改。", MUTED);
+    text(dc, box(18, 252, 368, 18), L"勾选“属性修改”并激活后生效，停用后恢复原值。", MUTED);
 }
 static void draw_keys(HDC dc) {
     Hotkey k[A_COUNT]; AcquireSRWLockShared(&g_keys_lock); memcpy(k, g_keys, sizeof(k)); ReleaseSRWLockShared(&g_keys_lock);
@@ -404,13 +415,16 @@ static void draw_quality(HDC dc) {
     for (auto& m : parts) skin::draw(dc, skin::MACHINE + m.id, box(89 + m.x, 318, m.w, 79), {}, dpi); // 原版分解机
 }
 static void draw_rapid(HDC dc) {
-    unsigned char keys[256]; AcquireSRWLockShared(&g_rapid_lock); memcpy(keys, g_rapid, sizeof(keys)); ReleaseSRWLockShared(&g_rapid_lock);
-    int count = 0; for (int k = 0; k < 256; ++k) if (keys[k]) ++count;
-    wchar_t cnt[64]; swprintf_s(cnt, L"当前已启用 %d 个键", count);
-    text(dc, box(18, 62, 364, 24), cnt, count ? AMBER : MUTED, DT_CENTER);
-    text(dc, box(24, 100, 352, 20), L"点击键位切换连发，亮起为启用，再点一次关闭。", MUTED, DT_CENTER);
-    text(dc, box(24, 122, 352, 20), L"保存后按住启用键自动连发，松开停止；聊天和失焦暂停。", MUTED, DT_CENTER);
-    button(dc, RAPID_OPEN, L"打开按键连发设置");
+    RapidSlot k[RAPID_SLOTS]; AcquireSRWLockShared(&g_rapid_lock); memcpy(k, g_slots, sizeof(k)); ReleaseSRWLockShared(&g_rapid_lock);
+    text(dc, box(24, 54, 90, 20), L"连发", GOLD); text(dc, box(130, 54, 176, 20), L"按键", GOLD, DT_CENTER); text(dc, box(314, 54, 60, 20), L"启用", GOLD, DT_CENTER);
+    for (int i = 0; i < RAPID_SLOTS; ++i) {
+        int y = 76 + i * 22; bool rec = g_recording == A_COUNT + i;
+        text(dc, box(24, y, 100, 20), L"连发键 " + std::to_wstring(i + 1), k[i].vk && k[i].on ? INK : DIM);
+        row(dc, area(SLOT + i), rec || hot == SLOT + i);
+        text(dc, area(SLOT + i), rec ? L"请按新键，Esc取消" : k[i].vk ? key_name(k[i].vk) : L"点这里设置", rec ? AMBER : k[i].vk && k[i].on ? INK : DIM, DT_CENTER);
+        if (k[i].vk) check(dc, 334, y, k[i].on != 0, hot == SLOTSW + i);
+    }
+    text(dc, box(24, 346, 352, 18), L"按住启用的键自动连发，松开停止；聊天和切出游戏时暂停。", MUTED);
 }
 static void paint(HDC dc) {
     int saved = SaveDC(dc); SetBkMode(dc, TRANSPARENT);
@@ -418,26 +432,27 @@ static void paint(HDC dc) {
     if (!skin::draw(dc, 451, all, { 4, 18, 4, 4 }, dpi, { 8, 8, 8, 8 })) { fill(dc, box(0, 0, W, 18), RGB(34, 29, 25)); SetDCBrushColor(dc, LINE); FrameRect(dc, &all, (HBRUSH)GetStockObject(DC_BRUSH)); }
     text(dc, box(100, 0, 200, 19), APP_NAME, GOLD, DT_CENTER);
     art(dc, hot == CLOSE ? 43 : 42, box(381, 5, 10, 9));
-    static const wchar_t* const tabs[5] = { L"调试功能", L"快捷键", L"出售品质", L"分解品质", L"按键连发" };
+    static const wchar_t* const tabs[6] = { L"调试功能", L"面板属性", L"快捷键", L"出售品质", L"分解品质", L"按键连发" };
     fill(dc, box(10, 47, 380, 1), LINE);
     for (int i = FIRST; i <= LAST; ++i) {
         bool on = page == i, h = hot == TAB + i;
         art(dc, on ? 31 : h ? 30 : 29, area(TAB + i), { 5, 5, 5, 3 }, on ? RGB(90, 72, 36) : RGB(40, 40, 42)); text(dc, area(TAB + i), tabs[i - 1], on ? GOLD : h ? INK : MUTED, DT_CENTER);
     }
-    if (page == P_DEBUG) draw_debug(dc); else if (page == P_KEYS) draw_keys(dc); else if (page == P_RAPID) draw_rapid(dc); else draw_quality(dc);
+    if (page == P_DEBUG) draw_debug(dc); else if (page == P_ATTR) draw_attr(dc); else if (page == P_KEYS) draw_keys(dc); else if (page == P_RAPID) draw_rapid(dc); else draw_quality(dc);
     if (page == P_KEYS) button(dc, RESET, L"恢复默认键位");
-    else if (page != P_RAPID) text(dc, box(270, 422, 116, 20), std::wstring(read_player() ? L"角色已就绪 " : L"等待进入角色 ") + DNFDEBUG_VERSION_W, DIM, DT_RIGHT);
+    else if (page == P_RAPID) button(dc, RAPID_CLEAR, L"全部清除");
+    else text(dc, box(270, 422, 116, 20), std::wstring(read_player() ? L"角色已就绪 " : L"等待进入角色 ") + DNFDEBUG_VERSION_W, DIM, DT_RIGHT);
     Hotkey k; AcquireSRWLockShared(&g_keys_lock); k = g_keys[A_PANEL]; ReleaseSRWLockShared(&g_keys_lock);
-    text(dc, box(18, 422, page == P_KEYS ? 270 : 256, 20), note.empty() ? L"忘记键位按 " + combo_name(RECOVERY) : note, note.empty() ? DIM : note_color);
+    text(dc, box(18, 422, page == P_KEYS || page == P_RAPID ? 270 : 256, 20), note.empty() ? (ASSIST ? L"忘记键位按 " + combo_name(RECOVERY) : L"所有设置自动保存") : note, note.empty() ? DIM : note_color);
     RestoreDC(dc, saved);
 }
 // 影响画面的全部状态压成一个数，只有它变了才重画。
 static uint64_t state_code(void) {
     uint64_t h = 1469598103934665603ull; auto mix = [&](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
     for (int a = A_KILL; a <= A_STATS; ++a) mix(*feature_state(a) != 0);
+    mix(g_active); mix(g_selected); for (int i = 0; page == P_ATTR && i < STAT_COUNT; ++i) { int v = 0; stat_original(i, &v); mix(v); mix(g_stat_target[i]); }
     mix(g_dmg_multiplier); for (double v : g_cfg.target) mix((uint64_t)(v * 1000)); mix(read_player() != 0);
-    unsigned char keys[256]; AcquireSRWLockShared(&g_rapid_lock); memcpy(keys, g_rapid, sizeof(keys)); ReleaseSRWLockShared(&g_rapid_lock);
-    for (int k = 0; k < 256; ++k) mix(keys[k] ? 1 : 0);
+    AcquireSRWLockShared(&g_rapid_lock); for (const RapidSlot& k : g_slots) mix(k.vk * 2 + k.on); ReleaseSRWLockShared(&g_rapid_lock);
     return h;
 }
 
@@ -447,7 +462,27 @@ static void stop_recording(void) {
     if (g_game_hwnd && IsWindow(g_game_hwnd)) SetForegroundWindow(g_game_hwnd);
     redraw();
 }
-static void close_panel(void) { opened = false; stop_recording(); KillTimer(g_gui_hwnd, 1); ShowWindow(g_gui_hwnd, SW_HIDE); note.clear(); }
+// 数值输入：只在输入时临时拿走焦点，离开输入框就保存。
+static void finish_edit(bool save) {
+    int i = editing; if (i < 0) return;
+    editing = -1;
+    if (save) {
+        LONG v = edit_text.empty() ? 0 : (LONG)wcstol(edit_text.c_str(), nullptr, 10);
+        if (ini_write(L"Stats", g_stat_keys[i], std::to_wstring(v))) { InterlockedExchange(&g_stat_target[i], v); say(L"已保存。", GOOD); }
+        else say(L"保存失败，请检查 dnfdebug.ini 是否只读。", AMBER);
+    }
+    if (GetForegroundWindow() == g_gui_hwnd && g_game_hwnd && IsWindow(g_game_hwnd)) SetForegroundWindow(g_game_hwnd);
+    redraw();
+}
+static void edit_key(int vk) {
+    if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) vk += '0' - VK_NUMPAD0;
+    if (vk >= '0' && vk <= '9') { if (edit_text == L"0") edit_text.clear(); if (edit_text.size() < 7) edit_text += (wchar_t)vk; }
+    else if (vk == VK_BACK) { if (!edit_text.empty()) edit_text.pop_back(); }
+    else if (vk == VK_RETURN) { finish_edit(true); return; }
+    else if (vk == VK_ESCAPE) { finish_edit(false); return; }
+    redraw();
+}
+static void close_panel(void) { finish_edit(true); opened = false; stop_recording(); KillTimer(g_gui_hwnd, 1); ShowWindow(g_gui_hwnd, SW_HIDE); note.clear(); }
 static void open_panel(int to) {
     bool shown = opened;
     if (!to && shown) { close_panel(); return; }
@@ -475,7 +510,6 @@ static void follow(bool live) {
         for (FloatButton& b : g_buttons) if (IsWindowVisible(b.h)) ShowWindow(b.h, SW_HIDE);
         if (IsWindowVisible(g_gui_hwnd)) ShowWindow(g_gui_hwnd, SW_HIDE);
         if (g_tip_hwnd && IsWindowVisible(g_tip_hwnd)) ShowWindow(g_tip_hwnd, SW_HIDE);
-        rapid_aux_follow(false, nullptr, c, o);
         return;
     }
     ClientToScreen(game, &o); RECT now = { o.x, o.y, o.x + c.right, o.y + c.bottom };
@@ -485,7 +519,6 @@ static void follow(bool live) {
         SetWindowPos(g_gui_hwnd, nullptr, p.left + now.left - game_at.left, p.top + now.top - game_at.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
     game_at = now;
-    rapid_aux_follow(true, game, c, o);
     if (opened && !IsWindowVisible(g_gui_hwnd)) SetWindowPos(g_gui_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     for (FloatButton& b : g_buttons) {
         if (b.state & 2 || !(moved || !IsWindowVisible(b.h))) continue; // 正在拖动的不动
@@ -554,10 +587,36 @@ static void set_mask(int mask) {
     if (!ini_write(L"Quality", dis ? L"Disjoint" : L"Sell", std::to_wstring(mask))) { say(L"保存失败，请检查 dnfdebug.ini 是否只读。", AMBER); return; }
     InterlockedExchange(dis ? &g_mask_disjoint : &g_mask_sell, mask); say(L"已保存。", GOOD);
 }
+static void select_feature(int a) {
+    LONG next = g_selected ^ (1L << a);
+    if (next >> a & 1) { if (a == A_KILL) next &= ~(1L << A_KNIFE); if (a == A_KNIFE) next &= ~(1L << A_KILL); } // 两种秒杀互斥
+    if (!ini_write(L"Debug", L"Selected", std::to_wstring(next))) { say(L"保存失败，请检查 dnfdebug.ini 是否只读。", AMBER); return; }
+    InterlockedExchange(&g_selected, next); redraw();
+}
 static void click(int id) {
+    finish_edit(true);
     if (id == CLOSE) { close_panel(); return; }
-    if (id > TAB && id <= TAB + 5) { stop_recording(); page = id - TAB; note.clear(); redraw(); return; }
-    if (id > FEATURE && id <= FEATURE + 7) { run_action(id - FEATURE); return; }
+    if (id > TAB && id <= TAB + 6) { stop_recording(); page = id - TAB; note.clear(); redraw(); return; }
+    if (id > FEATURE && id <= FEATURE + 7) { select_feature(id - FEATURE); return; }
+    if (id == ACTIVATE) {
+        if (!g_active && !g_selected) { say(L"先勾选要用的功能。", AMBER); return; }
+        if (!g_active && !read_player()) { say(L"进入角色后再激活。", AMBER); return; }
+        InterlockedExchange(&g_active, !g_active); show_tip(g_active ? L"勾选的功能已激活。" : L"已全部停用。", false); redraw(); return;
+    }
+    if (id == CLEAR_ROOM) { show_tip(L"正在清理当前房间……", false); run_action(A_CLEAR); return; }
+    if (id >= ATTR && id < ATTR + STAT_COUNT) {
+        editing = id - ATTR; edit_text = std::to_wstring(g_stat_target[editing]); note.clear();
+        SetForegroundWindow(g_gui_hwnd); SetFocus(g_gui_hwnd); redraw(); return;
+    }
+    if (id >= SLOT && id < SLOT + RAPID_SLOTS) {
+        InterlockedExchange(&g_recording, A_COUNT + id - SLOT); note.clear();
+        SetForegroundWindow(g_gui_hwnd); SetFocus(g_gui_hwnd); redraw(); return;
+    }
+    if (id == RAPID_CLEAR || (id >= SLOTSW && id < SLOTSW + RAPID_SLOTS)) {
+        stop_recording(); RapidSlot next[RAPID_SLOTS]{};
+        if (id != RAPID_CLEAR) { memcpy(next, g_slots, sizeof(next)); next[id - SLOTSW].on ^= 1; }
+        bool ok = save_rapid(next); say(ok ? L"已保存。" : L"保存失败，请检查 dnfassist.ini 是否只读。", ok ? GOOD : AMBER); return;
+    }
     if (id >= STEP && id < STEP + 8) { step_value((id - STEP) / 2, (id & 1) ? 1 : -1); return; }
     if (id >= KEYCELL && id < KEYCELL + A_COUNT) {
         InterlockedExchange(&g_recording, id - KEYCELL); note.clear();
@@ -569,7 +628,6 @@ static void click(int id) {
         if (c >= 0) { say(std::wstring(L"和“") + g_actions[c].label + L"”的键位重复，请先换一个。", AMBER); return; }
         say(save_hotkey(i, k) ? L"已保存。" : L"保存失败，请检查 dnfdebug.ini 是否只读。", GOOD); return;
     }
-    if (id == RAPID_OPEN) { close_panel(); open_rapid_window(); return; }
     if (id >= GRADE && id < GRADE + 8) { set_mask((int)(page == P_DISJOINT ? g_mask_disjoint : g_mask_sell) ^ (1 << grades[id - GRADE].bit)); return; }
     if (id == ALL) set_mask(255); else if (id == CLEAR) set_mask(0);
     else if (id == RESET) { stop_recording(); bool ok = true; for (int i = 0; i < A_COUNT; ++i) if (has_action(i)) ok &= save_hotkey(i, g_actions[i].def); say(ok ? L"已恢复默认键位。" : L"保存失败，请检查 dnfdebug.ini 是否只读。", ok ? GOOD : AMBER); }
@@ -578,6 +636,14 @@ static void record_key(int vk) {
     if (vk == VK_CONTROL || vk == VK_MENU || vk == VK_SHIFT || vk == VK_LWIN || vk == VK_RWIN) return;
     int i = g_recording; if (i < 0) return;
     if (vk == VK_ESCAPE) { stop_recording(); return; }
+    if (i >= A_COUNT) {
+        RapidSlot next[RAPID_SLOTS]; memcpy(next, g_slots, sizeof(next)); int self = i - A_COUNT;
+        if (!rapid_key_allowed(vk)) { say(L"这个键不能连发，请换一个。", AMBER); return; }
+        for (int j = 0; j < RAPID_SLOTS; ++j) if (j != self && next[j].vk == vk) { say(L"和“连发键 " + std::to_wstring(j + 1) + L"”重复，请换一个。", AMBER); return; }
+        next[self] = { vk, 1 };
+        bool ok = save_rapid(next); stop_recording();
+        say(ok ? L"已保存。" : L"保存失败，请检查 dnfassist.ini 是否只读。", ok ? GOOD : AMBER); return;
+    }
     auto down = [](int v) { return GetKeyState(v) < 0; };
     Hotkey k = { vk, (down(VK_CONTROL) ? M_CTRL : 0) | (down(VK_MENU) ? M_ALT : 0) | (down(VK_SHIFT) ? M_SHIFT : 0), 1 };
     if (!hotkey_allowed(k)) { say(L"这个键不能用，请换一个。", AMBER); return; }
@@ -608,13 +674,12 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_MOUSELEAVE: if (hot) { hot = NONE; redraw(); } return 0;
     case WM_LBUTTONDOWN: pressed = hit({ (short)LOWORD(l), (short)HIWORD(l) }); SetCapture(h); redraw(); return 0;
     case WM_LBUTTONUP: { int id = pressed; pressed = NONE; ReleaseCapture(); redraw(); if (id && id == hit({ (short)LOWORD(l), (short)HIWORD(l) })) click(id); return 0; }
-    case WM_KEYDOWN: case WM_SYSKEYDOWN: record_key((int)w); return 0;
-    case WM_KILLFOCUS: if (InterlockedExchange(&g_recording, -1) >= 0) redraw(); return 0;
+    case WM_KEYDOWN: case WM_SYSKEYDOWN: if (editing >= 0) edit_key((int)w); else record_key((int)w); return 0;
+    case WM_KILLFOCUS: finish_edit(true); if (InterlockedExchange(&g_recording, -1) >= 0) redraw(); return 0;
     case WM_CLOSE: close_panel(); return 0;
     }
     return DefWindowProcW(h, m, w, l);
 }
-#include "RapidUi.h"
 } // namespace ui
 
 static DWORD WINAPI gui_worker(void*) {
@@ -637,7 +702,6 @@ static DWORD WINAPI gui_worker(void*) {
     }
     g_gui_hwnd = h; SetTimer(h, 2, 100, nullptr);
     if (ASSIST) rapid_install_helper();
-    if (ASSIST) ui::init_rapid_windows(wc.hInstance, g_ui_owner);
     if (ASSIST) show_tip((L"内辅已加载，按 " + combo_name(g_keys[A_PANEL]) + L" 打开。").c_str(), false); // 两个 DLL 同时加载时只提示一次
     MSG msg; while (GetMessageW(&msg, nullptr, 0, 0) > 0) { TranslateMessage(&msg); DispatchMessageW(&msg); }
     return 0;

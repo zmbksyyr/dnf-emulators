@@ -30,6 +30,7 @@ internal static class SelfLoopTests
         yield return("Self-loop identity follows the native uid and leaves the player save schema alone",Identity);
         yield return("Self-loop shelf fills the native shop window and lets only managers list and unlist in game",Shelf);
         yield return("Self-loop recycling takes exactly the shown equipment once and skips changed gear",Recycle);
+        yield return("Self-loop recipes take every material once and roll the chance on the server",Recipes);
         yield return("Self-loop GM web page API validates offers and manages ledger and freezes",Web);
     }
 
@@ -182,11 +183,11 @@ internal static class SelfLoopTests
         // 上锁的材料不能被扣。
         var locked=await New("locked");await using var second=locked.Owner;
         var state=locked.Now;var row=state.Items.Single();
-        var plan=LocalSelfLoopRules.Plan(locked.Account,state,Of(Material,10),Cera(1),Item,null,DateTimeOffset.UtcNow,out _);Check.Equal(90u,plan.Items.Single().Count);
+        var plan=LocalSelfLoopRules.Plan(locked.Account,state,[Of(Material,10)],Cera(1),Item,null,DateTimeOffset.UtcNow,out _);Check.Equal(90u,plan.Items.Single().Count);
         Check.Throws<LocalSelfLoopRejectedException>(()=>LocalSelfLoopRules.Plan(locked.Account,
-            state with {Items=[row with {Attributes=row.Attributes with {Locked=true}}]},Of(Material,10),Cera(1),Item,null,DateTimeOffset.UtcNow,out _));
+            state with {Items=[row with {Attributes=row.Attributes with {Locked=true}}]},[Of(Material,10)],Cera(1),Item,null,DateTimeOffset.UtcNow,out _));
         Check.Throws<LocalSelfLoopRejectedException>(()=>LocalSelfLoopRules.Plan(locked.Account,
-            state with {Items=[row with {Attributes=row.Attributes with {ExpiresAt=1}}]},Of(Material,10),Cera(1),Item,null,DateTimeOffset.UtcNow,out _));
+            state with {Items=[row with {Attributes=row.Attributes with {ExpiresAt=1}}]},[Of(Material,10)],Cera(1),Item,null,DateTimeOffset.UtcNow,out _));
     }
 
     /// <summary>代理存档写入：可以在真正提交后报错（结果不明），也可以在提交前回滚，或者篡改要写的内容。</summary>
@@ -318,7 +319,7 @@ internal static class SelfLoopTests
     {
         var rig=await New("shelf");await using var owner=rig.Owner;using var connection=LocalAccountContext.Use("player01");
         long first=rig.Offer(Of(Material,10),Cera(500));rig.Offer(Gold(100),Of(Other,2),LocalSelfLoopLimit.Daily,3);rig.Offer(Cera(50),Of(Other,1));
-        var bodies=new List<byte[]>();bool enabled=true;
+        var bodies=new List<byte[]>();bool enabled=true;List<string> tags=[],jobs=[];
         var context=new RouteContext(owner,(frame,_)=>{bodies.Add(PacketCodec.Decode(frame.ToArray(),TransportKind.Game,PacketDirection.ServerToClient).Body);return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask);
         var route=LocalSelfLoopModule.Routes(()=>enabled,rig.Shop,_=>{},new LocalGmPolicy([]),id=>id==Material?"测试材料":null).Single().Value;
         static byte[] Words(params uint[] values)=>values.SelectMany(BitConverter.GetBytes).ToArray();
@@ -336,6 +337,8 @@ internal static class SelfLoopTests
             string Text(){int n=body[at++];at+=n*2;return Encoding.Unicode.GetString(body,at-n*2,n*2);}
             string title=Text();int count=BitConverter.ToUInt16(body,at);at+=2;var rows=new LocalSelfLoopRow[count];
             for(int i=0;i<count;i++){bool manage=body[at++]==1;uint key=U32(),version=U32(),item=U32(),gold=U32(),material=U32(),need=U32();rows[i]=new(manage,key,version,item,Text(),gold,material,need);}
+            foreach(var names in new[]{tags,jobs}){names.Clear();for(int n=body[at++];n>0;n--)names.Add(Text());}
+            for(int i=0;i<count;i++){rows[i]=rows[i] with {Tag=body[at],Jobs=BitConverter.ToUInt16(body,at+1)};at+=3;}
             Check.Equal(body.Length,at);return (title,rows);
         }
         const uint open=LocalSelfLoopPackets.OpenMagic,pick=LocalSelfLoopPackets.PickMagic;
@@ -343,6 +346,17 @@ internal static class SelfLoopTests
         Check.Equal("自循环商店",title);Check.Equal(3,rows.Length);Check.True(rows.All(row=>!row.Manage));
         Check.True(rows[0].Material==Material&&rows[0].MaterialCount==10&&rows[0].Key==(uint)first);Check.True(rows[1].Gold==100&&rows[1].Item==Other&&rows[1].Name.Contains("每天限 3 次"));
         Check.True(rows[2].Name.Contains("点券 ×50"));
+        // 标签跟着 GM 的顺序走，换标签不让玩家手里的货架作废；有分职业的商品才列职业。
+        Check.Equal(0,tags.Count+jobs.Count);Check.True(rows.All(row=>row is {Tag:0,Jobs:ushort.MaxValue}));
+        long weapon=rig.Shop.SaveTag(0,"武器"),other=rig.Shop.SaveTag(0," 材料 ");uint held=rows[0].Version;
+        rig.Shop.MoveOffer(first,weapon);rig.Shop.SaveTagOrder([other,weapon]);
+        rig.Shop.SaveOffer(rig.Shop.Offers()[1] with {Jobs=1<<3,Tag=other});
+        await Send(open,0);rows=Read().Rows;Check.True(tags.SequenceEqual(["材料","武器"]));Check.Equal(16,jobs.Count);Check.Equal("魔法师（女）",jobs[3]);
+        Check.True(rows[0].Tag==2&&rows[0].Version==held&&rows[0].Jobs==ushort.MaxValue&&rows[1].Tag==1&&rows[1].Jobs==1<<3&&rows[2].Tag==0);
+        foreach(string bad in new[]{"","  ","五个字的名","武器","商店"})Check.Throws<InvalidDataException>(()=>rig.Shop.SaveTag(0,bad));
+        Check.Throws<InvalidDataException>(()=>rig.Shop.MoveOffer(first,99));Check.Throws<InvalidDataException>(()=>rig.Shop.SaveTag(99,"别的"));
+        rig.Shop.SaveTag(weapon,"装备");long full=rig.Shop.SaveTag(0,"十个字里");rig.Shop.SaveTag(0,"又四个字");Check.Throws<InvalidDataException>(()=>rig.Shop.SaveTag(0,"多出来"));
+        rig.Shop.DeleteTag(full);rig.Shop.DeleteTag(weapon);Check.Equal(0L,rig.Shop.Offers()[0].Tag);Check.Equal(3,rig.Shop.Offers().Length);
         // 普通玩家自己拼管理包也没用。
         foreach(uint key in new[]{(uint)first,0xFFFFFFF0,0xFFFFFFF2})Check.Equal("SelfLoopShelfRejected",await Send(pick,key,1,1));
         Check.Equal(3,rig.Shop.Offers().Count(row=>row.OnSale));
@@ -423,6 +437,46 @@ internal static class SelfLoopTests
         await Open();Check.True(Cells().Single().Name.StartsWith("金币 ×7"));
     }
 
+    private static async Task Recipes()
+    {
+        var rig=await New("recipes");await using var owner=rig.Owner;using var connection=LocalAccountContext.Use("player01");
+        long Recipe(uint chance,LocalSelfLoopLine reward,params LocalSelfLoopLine[] costs)
+            =>rig.Shop.SaveOffer(new(0,0,true,0,costs[0],reward,LocalSelfLoopLimit.None,0){Recipe=true,Extra=[..costs[1..]],Chance=chance});
+        LocalSelfLoopLine Blade(uint count)=>new(LocalSelfLoopKind.Gear,Sword,"测试剑",count);
+        Check.Equal(LocalGmStatus.Granted,(await rig.Run(rig.Buy(rig.Offer(Gold(1),Of(Sword,1)),5))).Result);
+        // 必成的配方：几种材料一起扣，一种不够就整单不动。
+        long gold=rig.Now.Gold,cera=rig.Now.Cera,sure=Recipe(10000,Cera(10),Of(Material,10),Gold(100));
+        Check.Equal(LocalGmStatus.Granted,(await rig.Run(rig.Buy(sure,2))).Result);
+        Check.Equal(80u,rig.Count(Material));Check.Equal(gold-200,rig.Now.Gold);Check.Equal(cera+20,rig.Now.Cera);
+        var before=rig.Now;Check.Equal(LocalGmStatus.Rejected,(await rig.Run(rig.Buy(Recipe(10000,Cera(10),Gold(1),Of(Material,81))))).Result);
+        Check.True(LocalItemRules.SameAssets(before,rig.Now));Check.Equal(before.Gold,rig.Now.Gold);
+        // 概率由服务端掷：没成功也收材料，流水记的是真正发出去的数量。
+        Check.Equal(0u,LocalSelfLoopRules.Roll(0,500));Check.Equal(500u,LocalSelfLoopRules.Roll(10000,500));Check.True(LocalSelfLoopRules.Roll(5000,9999) is >4500 and <5500);
+        gold=rig.Now.Gold;cera=rig.Now.Cera;var command=rig.Buy(Recipe(5000,Cera(3),Gold(1),Of(Material,1)),40);var rolled=await rig.Run(command);
+        Check.Equal(LocalGmStatus.Granted,rolled.Result);Check.Equal(40u,rig.Count(Material));Check.Equal(gold-40,rig.Now.Gold);
+        var log=rig.Shop.Find(command.Id)!;Check.Equal(cera+log.Reward.Count,rig.Now.Cera);Check.True(log.Reward.Count%3==0&&log.Reward.Count<=120);Check.Equal(Of(Material,40),log.Extra.Single());
+        Check.Equal(LocalGmStatus.Replay,(await rig.Run(command)).Result);Check.Equal(40u,rig.Count(Material));Check.Equal(1,rig.Shop.Exchanges("物品110",null,0,50).Items.Count(row=>row.Id==command.Id));
+        cera=rig.Now.Cera;var lost=await rig.Run(rig.Buy(Recipe(1,Cera(5),Of(Material,1))));Check.Equal(39u,rig.Count(Material));Check.True(rig.Now.Cera>cera||lost.Reason!.StartsWith("没有成功"));
+        // 奖励放不下时先拒绝，不会趁机收走材料。
+        long full=Recipe(1,Of(Sword,100),Of(Material,1));for(int n=0;n<5;n++)Check.Equal(LocalGmStatus.Rejected,(await rig.Run(rig.Buy(full))).Result);Check.Equal(39u,rig.Count(Material));
+        // 装备加材料：背包里 5 把剑凑两份，窗口给出两份和一格全部；绕过窗口不收。
+        foreach(var row in rig.Shop.Offers())rig.Shop.DeleteOffer(row.Id);
+        long mixed=Recipe(10000,Of(Other,1),Blade(2),Of(Material,3),Gold(7));Recipe(2550,Cera(9),Cera(1));Recipe(10000,Cera(9),Blade(50));
+        var desk=new LocalSelfLoopDesk(rig.Shop,_=>"测试剑",_=>null);var shelf=desk.Recycle(rig.Now).Shelf;string text=Encoding.Unicode.GetString(shelf)+Encoding.Unicode.GetString(shelf,1,shelf.Length-1);
+        Check.True(text.Contains("【全部 2 份】")&&text.Contains("25.5%")&&text.Contains("测试剑 ×50"));
+        var cell=desk.Recycled(LocalSelfLoopDesk.RecycleKey,1)!.Value;Check.Equal(2u,cell.Sets);Check.Equal(4,cell.Gear.Length);Check.Equal(0,desk.Recycled(LocalSelfLoopDesk.RecycleKey+4,1)!.Value.Gear.Length);
+        Check.Equal(LocalGmStatus.Rejected,(await rig.Run(rig.Buy(mixed))).Result);gold=rig.Now.Gold;
+        Check.Equal(LocalGmStatus.Granted,(await rig.Run(rig.Buy(mixed,2) with {Gear=cell.Gear})).Result);
+        Check.Equal(1u,rig.Count(Sword));Check.Equal(33u,rig.Count(Material));Check.Equal(2u,rig.Count(Other));Check.Equal(gold-14,rig.Now.Gold);
+        Check.Equal(0,rig.Shop.Freezes().Length);Check.True(LocalItemRules.SameAssets(await rig.Cold(),rig.Now));
+        // 早先的库没有配方这几列：升级后回收规则变成单材料配方，商店商品不变。
+        string old=Path.Combine(Path.GetDirectoryName(rig.Path)!,"old.db");var first=new SelfLoopStore(old,rig.Path);
+        first.SaveOffer(new(0,0,true,0,Blade(1),Cera(1),LocalSelfLoopLimit.None,0));first.SaveOffer(new(0,0,true,1,Gold(1),Cera(1),LocalSelfLoopLimit.None,0));
+        using(var db=new SqliteConnection($"Data Source={old};Pooling=False"))
+        {db.Open();using var drop=db.CreateCommand();drop.CommandText="ALTER TABLE offers DROP COLUMN recipe;ALTER TABLE offers DROP COLUMN extra;ALTER TABLE offers DROP COLUMN chance;ALTER TABLE exchanges DROP COLUMN extra";drop.ExecuteNonQuery();}
+        var moved=new SelfLoopStore(old,rig.Path).Offers();Check.True(moved[0] is {Recipe:true,Chance:10000,Extra.IsEmpty:true}&&!moved[1].Recipe);
+    }
+
     private static async Task Web()
     {
         var rig=await New("web");await using var owner=rig.Owner;
@@ -448,7 +502,8 @@ internal static class SelfLoopTests
                 using var response=await http.PostAsJsonAsync(path,body,timeout.Token);string text=await response.Content.ReadAsStringAsync();
                 Check.True(response.StatusCode==expected,$"{path}: {response.StatusCode} {text}");return JsonSerializer.Deserialize<JsonElement>(text);
             }
-            object Offer(object cost,object reward,long id=0,long version=0,int limit=0)=>new {id,version,onSale=true,sort=0,cost,reward,limit,limitCount=1};
+            object Offer(object cost,object reward,long id=0,long version=0,int limit=0)=>new {id,version,onSale=true,sort=0,costs=new[]{cost},reward,limit,limitCount=1};
+            object Recipe(object reward,int chance,params object[] costs)=>new {id=0,version=0,onSale=true,sort=0,recipe=true,costs,reward,chance,limit=0};
             var material=new {kind=0,id=110,count=10};var cera=new {kind=2,count=500};
             long id=(await Post("self-loop",Offer(material,cera,limit:1))).GetProperty("id").GetInt64();
             await Post("self-loop",Offer(new {kind=1,count=100},new {kind=0,id=120,count=1}));
@@ -456,10 +511,14 @@ internal static class SelfLoopTests
                 Offer(material,new {kind=2,count=4294967296}),Offer(material,new {kind=7,count=1}),Offer(material,new {kind=0,id=120,count=101}),Offer(material,cera,id,9)})
                 await Post("self-loop",bad,HttpStatusCode.BadRequest);
             // 回收规则：八种品质或指定装备，同一类只能有一条。
-            await Post("self-loop",Offer(new {kind=3,id=4,count=1},cera));await Post("self-loop",Offer(new {kind=3,id=120,count=1},material));
-            foreach(var bad in new[]{Offer(new {kind=3,id=4,count=1},cera),Offer(new {kind=3,id=110,count=1},cera),Offer(cera,new {kind=3,id=4,count=1})})
+            await Post("self-loop",Recipe(cera,10000,new {kind=3,id=4,count=1}));await Post("self-loop",Recipe(material,10000,new {kind=0,id=120,count=1}));
+            await Post("self-loop",Recipe(cera,50,material,new {kind=0,id=120,count=2},new {kind=1,count=5}));
+            foreach(var bad in new[]{Recipe(cera,10000,new {kind=3,id=4,count=1}),Recipe(cera,10000,new {kind=0,id=120,count=1}),Recipe(cera,10000,new {kind=3,id=5,count=2}),Recipe(cera,0,material),
+                Recipe(cera,10001,material),Recipe(cera,10000),Recipe(cera,10000,material,material),Recipe(cera,10000,new {kind=3,id=5,count=1},new {kind=0,id=120,count=1}),
+                Recipe(cera,10000,Enumerable.Range(1,7).Select(n=>(object)new {kind=0,id=110,count=n}).ToArray()),Offer(new {kind=3,id=4,count=1},cera),Offer(cera,new {kind=3,id=4,count=1})})
                 await Post("self-loop",bad,HttpStatusCode.BadRequest);
-            var gear=rig.Shop.Offers().Where(row=>row.Cost.Kind==LocalSelfLoopKind.Gear).ToArray();Check.Equal("史诗装备",gear[0].Cost.Name);
+            var gear=rig.Shop.Offers().Where(row=>row.Recipe).ToArray();Check.Equal("史诗装备",gear[0].Cost.Name);
+            Check.True(gear[2] is {Chance:50,Extra:[{Kind:LocalSelfLoopKind.Gear,Item:120,Count:2},{Kind:LocalSelfLoopKind.Gold}]});
             var keep=rig.Buy(id);await Post("self-loop/order",new {ids=rig.Shop.Offers().Reverse().Select(row=>row.Id)});
             Check.Equal(id,rig.Shop.Offers()[^1].Id);Check.Equal(keep.Version,rig.Shop.Offers()[^1].Version);
             foreach(var row in gear)await Post($"self-loop/{row.Id}/delete",new {});
@@ -469,6 +528,12 @@ internal static class SelfLoopTests
             await Post($"self-loop/exchanges/{command.Id:N}/handle",new {},HttpStatusCode.BadRequest);
             rig.Shop.Freeze(rig.Uid,command.Id,"测试");
             var shelf=await http.GetFromJsonAsync<JsonElement>("self-loop");Check.Equal(2,shelf.GetProperty("offers").GetArrayLength());
+            // 商品带上能用的职业；标签增删改和归类。
+            var sword=shelf.GetProperty("offers").EnumerateArray().Single(row=>row.GetProperty("reward").GetProperty("id").GetInt64()==120);Check.Equal((int)ushort.MaxValue,sword.GetProperty("jobs").GetInt32());
+            long tag=(await Post("self-loop/tags",new {id=0,name="武器"})).GetProperty("id").GetInt64();await Post("self-loop/tags",new {id=0,name="武器"},HttpStatusCode.BadRequest);
+            await Post($"self-loop/{id}/tag",new {tag});Check.Equal(tag,rig.Shop.Offers().Single(row=>row.Id==id).Tag);await Post("self-loop/tags/order",new {ids=new[]{tag}});
+            Check.Equal("武器",(await http.GetFromJsonAsync<JsonElement>("self-loop")).GetProperty("tags")[0].GetProperty("name").GetString()!);
+            await Post($"self-loop/tags/{tag}/delete",new {});Check.Equal(0L,rig.Shop.Offers().Single(row=>row.Id==id).Tag);
             Check.Equal(rig.Uid,shelf.GetProperty("freezes")[0].GetProperty("uid").GetInt64());
             await Post($"self-loop/freezes/{rig.Uid}/delete",new {});await Post($"self-loop/freezes/{rig.Uid}/delete",new {},HttpStatusCode.BadRequest);
             await Post("self-loop/managers",new {account="nobody"},HttpStatusCode.BadRequest);await Post("self-loop/managers",new {account=" player01 "});
