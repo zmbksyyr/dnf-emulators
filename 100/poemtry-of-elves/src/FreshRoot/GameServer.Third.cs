@@ -57,6 +57,20 @@ public sealed partial class GameServer
             return false;
         }
         if(await HandleCareerPreviewAsync(stream,s,op,body))return true;
+        // V34 waits for a success byte and a signed 32-bit selection before
+        // retrying C15/C16. Only C16 may reserve entries or charge fatigue.
+        if(op==1590)
+        {
+            if(body.Length!=0 || !CurrentPlayer(s) || s.Phase!="Town" || IsDuelChannel(s) ||
+                IsAnyRaidChannel(s) || !CharStore.HopeUnlocked(s.Selected))
+                await Fail();
+            else
+            {
+                await SendAsync(stream,s,0,537,CharStore.HopeEntryCounts(s.Selected,DateTimeOffset.UtcNow),"hope-preview537");
+                await SendAsync(stream,s,1,1590,Packets.AckU32(0),"hope-preview1590");
+            }
+            return true;
+        }
         if(op==16 && (id is CharStore.HopeDungeon or LostLandCN.Dungeon or GraveTowerCN.Dungeon || RubyFloor03.Managed(id)))
         {
             if(body.Length<5 || body[4]>4 || Replay())await Fail();

@@ -15,7 +15,7 @@ var rows=new[]{
 new CharRow(1,"a",0,"test",100,3,CharStore.NewState(3,100,51)),
               new CharRow(6,"b",0,"other",100,3,CharStore.NewState(3,100,51))};
 File.WriteAllText(path,JsonSerializer.Serialize(new{Characters=rows,AccountCera=new{a=500},AdventureGroups=new{a="first",b="second"},
-    AdventureLedgers=new{a="""{"Hires":[{"Id":1,"Grade":1,"Job":3,"Grow":3}]}"""}}));
+    AdventureLedgers=new{b=JsonSerializer.Serialize(new {Hires=new[]{2,3,4,5}.Select(id=>new{Id=id,Grade=1,Job=3,Grow=3})}),a="""{"Hires":[{"Id":1,"Grade":1,"Job":3,"Grow":3}]}"""}}));
 var cfg=new AppConfig();cfg.Database.Host="127.0.0.1";cfg.Database.Port=1;
 var log=new FileLog(root);var db=new CharStore(cfg,log,root);
 var table=ChannelTable.Load(Path.GetFullPath("channel_info.etc"),log);
@@ -42,7 +42,14 @@ async Task Op(GameSession p,ushort op,byte[] body,bool ok=true){
  Check(stream.ToArray().AsSpan().EndsWith(end),"reply "+op+" "+ok);
 }
 JsonNode Read(string key="a")=>JsonNode.Parse(JsonNode.Parse(File.ReadAllText(path))["AdventureLedgers"][key].GetValue<string>());
+// The live team has four hired members and only one character on the account.
+var hires=Convert.FromHexString("0100000001000000000000000000000000000000000000000000000002000000000000000000000005000000000000000000000004000000000000000000000003000000");
 var live=Convert.FromHexString("0100000001000000000000000000000000000000000000000000000002000000000000000000000001000000000000000000000003000000000000000000000004000000");
+await Op(b,1793,hires);await Op(b,1794,GetBytes(2));
+hires[24]=1;await Op(b,1793,hires,false);hires[24]=0;
+hires[28]=9;await Op(b,1793,hires,false);
+hires[28]=2;hires[32]=2;hires[40]=0;await Op(b,1793,hires,false);
+Console.WriteLine("PASS V34 hired team 2/5/4/3, wrong world, missing and duplicate hire");
 await Op(a,1793,live);await Op(a,1794,GetBytes(2));
 live[28]=6;await Op(a,1793,live,false);
 live[28]=2;live[24]=9;await Op(a,1793,live,false);

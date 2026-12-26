@@ -10885,6 +10885,10 @@ public static partial class Packets
 		for (int i = 0; i < chars.Count; i++)
 		{
 			CharRow charRow = chars[i];
+            // Same visual override and precedence as the town appearance rows.
+            var rosterLooks = new Dictionary<int, uint>();
+            foreach (var (slot, visual) in AvatarLooks.Resolve(charRow))
+                rosterLooks[slot] = visual;
 			Wire.PutU16(list, (ushort)i);
 			PutStr32Gbk(list, charRow.Name);
 			PutZ(list, 2);
@@ -10893,7 +10897,6 @@ public static partial class Packets
 			PutU8(list, (byte)charRow.Level);
 			PutZ(list, 2);
 			// 选择角色界面也要显示克隆装扮复制到的外观，否则这里下发的是无外观的克隆件本身。
-			var rosterLooks = AvatarLooks.Resolve(charRow).ToDictionary(x => x.Slot, x => (long)x.Visual);
 			(byte, uint)[] array = (from e in CharStore.GetEquipment(charRow)
 				let avatarSlot = CharStore.AvatarWornSlot(e.ItemId)
 				select ((byte)CharStore.ActorSlotForEquipSlot(e.EquipSlot),
@@ -10910,7 +10913,7 @@ public static partial class Packets
 				Wire.PutU32(list, 0u);
 				PutU8(list, 0);
 				PutZ(list, 2);
-				Wire.PutU32(list, 0u);
+				Wire.PutU32(list, rosterLooks.GetValueOrDefault(v));
 				Wire.PutU32(list, 0u);
 				Wire.PutU32(list, 0u);
 				PutU8(list, 0);
@@ -11089,13 +11092,27 @@ public static partial class Packets
 		return list.ToArray();
 	}
 
-	public static byte[] AcceptQuestAck(uint questId, CharRow? row = null)
+	private static uint QuestRemaining(CharRow? row, uint id)
+    {
+        if (row == null) return EpicQuests.IsHunt(id) ? EpicQuests.HuntProgressBits(row,id) : 1u;
+        if (TitleAchievements.Handles(id)) return TitleAchievements.Remaining(row,id);
+        if (CharStore.WisdomReady(row,id)) return 0;
+        if (AwakeningDialogue.Handles(id)) return AwakeningDialogue.Remaining(row,id);
+        if (NpcQuests.Handles(id)) return NpcQuests.Remaining(row,id);
+        if (QuestCollectionDrops.Handles(id)) return QuestCollectionDrops.Remaining(row,id);
+        if (EpicQuests.IsHunt(id)) return EpicQuests.HuntProgressBits(row,id);
+        if (EpicQuests.IsQuestClear(id)) return EpicQuests.QuestClearReady(row,id) ? 0u : 1u;
+        if (id == 5154 && CharStore.GhostHuntReady(row) ||
+            id == SirocoStory.Quest && CharStore.SirocoStoryReady(row) ||
+            (id == CharStore.EnlightenmentQuest || id == 6413) && CharStore.EnlightenmentReady(row)) return 0;
+        return 1;
+    }
+
+    public static byte[] AcceptQuestAck(uint questId, CharRow? row = null)
 	{
 		List<byte> list = new List<byte> { 1 };
 		Wire.PutU16(list, (ushort)questId);
-		Wire.PutU32(list, row != null && TitleAchievements.Handles(questId) ? TitleAchievements.Remaining(row,questId) : row != null && CharStore.WisdomReady(row,questId) ? 0u : row != null && QuestCollectionDrops.Handles(questId)
-            ? QuestCollectionDrops.Remaining(row,questId)
-            : EpicQuests.IsHunt(questId) ? EpicQuests.HuntProgressBits(row, questId) : 1u);
+		Wire.PutU32(list, QuestRemaining(row, questId));
         list.Add(0);
         return list.ToArray();
 	}
@@ -11109,14 +11126,16 @@ public static partial class Packets
 
 	public static byte[] ActiveQuestList(IReadOnlyList<uint> questIds, CharRow? row = null)
 	{
-		uint[] array = questIds.Where(id=>!QuestCatalog.IsRetired(id)&&FactionQuests.Visible(row,id)).OrderBy(q=>q).ToArray();
+		var done = row == null ? new HashSet<uint>() : QuestCatalog.EffectiveCompleted(row).ToHashSet();
+        uint[] array = questIds.Where(id => !QuestCatalog.IsRetired(id) && FactionQuests.Visible(row,id)
+            && !done.Contains(id) && !EpicQuests.IsSubOfCompletedParent(id,done)).Distinct().OrderBy(q=>q).ToArray();
 		List<byte> list = new List<byte>();
 		Wire.PutU32(list, (uint)array.Length);
 		uint[] array2 = array;
 		foreach (uint num2 in array2)
 		{
 			Wire.PutU16(list, (ushort)num2);
-			Wire.PutU32(list, row != null && TitleAchievements.Handles(num2) ? TitleAchievements.Remaining(row,num2) : row != null && CharStore.WisdomReady(row,num2) ? 0u : row != null && AwakeningDialogue.Handles(num2) ? AwakeningDialogue.Remaining(row,num2) : row != null && NpcQuests.Handles(num2) ? NpcQuests.Remaining(row,num2) : row != null && QuestCollectionDrops.Handles(num2) ? QuestCollectionDrops.Remaining(row,num2) : row != null && EpicQuests.IsHunt(num2) ? EpicQuests.HuntProgressBits(row,num2) : row != null && EpicQuests.IsQuestClear(num2) ? (EpicQuests.QuestClearReady(row,num2) ? 0u : 1u) : row != null && ((num2 == 5154 && CharStore.GhostHuntReady(row)) || (num2==SirocoStory.Quest&&CharStore.SirocoStoryReady(row)) || ((num2==CharStore.EnlightenmentQuest||num2==6413)&&CharStore.EnlightenmentReady(row))) ? 0u : 1u);
+			Wire.PutU32(list, QuestRemaining(row, num2));
 		}
 		return list.ToArray();
 	}

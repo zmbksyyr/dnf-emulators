@@ -262,17 +262,17 @@ Check(EquipmentEnchants.Equipped(b).Length==1&&guildMaps.Cards[3714][0]["attack 
     var shophost=Session(vendor);var shopcustomer=Session(buyer);
     async Task Send(GameSession s,ushort op,byte[] body)=>await (Task)typeof(GameServer).GetMethod("DispatchAsync",flags)!.Invoke(shopgame,[s.Stream,s,"local",op,body])!;
     Check(ExpertJobs.Info(vendor).SequenceEqual(new byte[]{0,3,2,0,0,0,209,0,0,0}),"Lv2 115/133 machine durability 209");
-    await Send(shophost,590,[0,1,0,0,0,65,100,0,0,0,35,0,252,0,0,0]);
+    await Send(shophost,590,[0,1,0,0,0,2,100,0,0,0,35,0,252,0,0,0]);
     Check(shophost.DisassemblyShop?.Fee==100 && shopcustomer.Stream.Length>0,"590 opens 525 nearby");
     await Send(shopcustomer,591,[1,0]);
-    Check(shopcustomer.VisitingMachine==shophost.DisassemblyShop && shopcustomer.VisitingMachine.Entered(vendor,false)[2]==1,"591 enter Lv2");
+    Check(shopcustomer.VisitingMachine==shophost.DisassemblyShop && shopcustomer.VisitingMachine.Entered(vendor,false)[2]==2,"591 enter Lv2");
     await Send(shopcustomer,235,[1,0,0,1,9,0]);
     Check(CharStore.GetGold(shopStore.FindCharacter(2))==400 && CharStore.GetGold(shopStore.FindCharacter(1))==1100 &&
           NativeDisassemblyShop.Durability(shophost.Selected)==208,"paid disassembly transfer");
     await Send(shophost,592,[]);
     await Send(shopcustomer,235,[1,0,0,1,10,0]);
     Check(shophost.DisassemblyShop==null && CharStore.GetGold(shopStore.FindCharacter(2))==400 && CharStore.GetInventory(shopStore.FindCharacter(2)).Any(x=>x.Slot==10),"592 close and deny stale guest");
-    await Send(shophost,590,[0,1,0,0,0,65,255,255,255,255,35,0,252,0,0,0]);
+    await Send(shophost,590,[0,1,0,0,0,2,255,255,255,255,35,0,252,0,0,0]);
     Check(shophost.DisassemblyShop==null,"reject invalid fee");
     var repairSession=Session(damaged);
     async Task RejectRepair(GameSession who,byte[] payload,string label){

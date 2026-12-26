@@ -185,9 +185,9 @@ public sealed partial class GameServer
         Wire.PutU32(ack, 0);
         ack.AddRange(new byte[3]);
         await SendAsync(stream, s, 1, 34, ack.ToArray(), "seria-daily34");
+        await SendAsync(stream, s, 0, 342, QuestSnapshot(s, row), "seria-daily-finish342", compressed: true);
         await SendAsync(stream, s, 0, 561, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected, s.AcceptedQuests), s.Selected), "seria-daily-finish561");
-        await SendAsync(stream, s, 0, 342, QuestCatalog.Completed(row), "seria-daily-finish342", compressed: true);
-        await SendAsync(stream, s, 0, 21, Packets.QuestList(row.Level, QuestCatalog.Available(row)), "seria-daily-finish21");
+        await SendAsync(stream, s, 0, 21, Packets.QuestList(row.Level, QuestCatalog.GuidanceOffers(row)), "seria-daily-finish21");
         _log.Write($"DIAG seria-daily-reward id={row.Id} quest={quest} gold={gold} total={CharStore.GetGold(row)}");
     }
 }

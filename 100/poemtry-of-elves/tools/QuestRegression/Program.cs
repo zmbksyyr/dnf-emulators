@@ -850,7 +850,7 @@ foreach(var n in new[]{2,3,4}){
  }
  var other=row with{Level=100,StateJson=JsonSerializer.Serialize(new{inventory=new[]{new[]{65,1260,1}}})};
  try{GiftCatalog.Build(other,[65,0,1,0,0,0],0,0);Check(false,"other gift requirements");}
- catch(InvalidDataException ex) when(ex.Message.Contains("material is insufficient")){}
+ catch(InvalidOperationException ex) when(ex.Message.Contains("material is insufficient")){}
  var folder=Directory.CreateTempSubdirectory("reinforce-").FullName;
  Directory.CreateDirectory(Path.Combine(folder,"state"));
  var cfg=new AppConfig();cfg.Database.Host="127.0.0.1";cfg.Database.Port=1;

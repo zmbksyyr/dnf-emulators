@@ -41,9 +41,9 @@ public sealed partial class GameServer
         if(updated==null||updated.StateJson==s.Selected.StateJson)return;
         s.Selected=updated;int at=s.Roster.FindIndex(c=>c.Id==updated.Id);if(at>=0)s.Roster[at]=updated;
         await SendAsync(stream,s,0,36,FatiguePacketFor(s),"daily-fatigue-reset");
-        await SendAsync(stream,s,0,342,QuestCatalog.Completed(updated),"daily-completed342",compressed:true);
+        await SendAsync(stream,s,0,342,QuestSnapshot(s, updated),"daily-completed342",compressed:true);
         await SendAsync(stream,s,0,561,Packets.ActiveQuestList(s.AcceptedQuests,updated),"daily-progress561");
-        await SendAsync(stream,s,0,21,Packets.QuestList(updated.Level,QuestCatalog.Available(updated)),"daily-available21");
+        await SendAsync(stream,s,0,21,Packets.QuestList(updated.Level,QuestCatalog.GuidanceOffers(updated)),"daily-available21");
     }
 }
 

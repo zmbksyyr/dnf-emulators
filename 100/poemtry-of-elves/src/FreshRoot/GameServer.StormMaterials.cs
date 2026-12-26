@@ -32,6 +32,6 @@ public sealed partial class GameServer {
   else if(Random.Shared.Next(100)<20)rewards.Add((0,Random.Shared.Next(180,361)));
   if(rewards.Count==0)return false;
   ushort scene=(ushort)(1000+s.GroundDrops.Count);var drops=new List<DungeonGroundDrop>();foreach(var item in rewards){uint key=(uint)(50000+scene);var drop=new DungeonGroundDrop(key,scene++,item.Item,item.Count,s.MapId);s.GroundDrops[key]=drop;drops.Add(drop);}
-  await SendAsync(stream,s,0,38,Packets.GroundDeath(actor,0,drops),"storm-material-ground38");_log.Write($"DIAG storm-material-ground char={s.Selected.Id} map={s.MapId} actor={actor} monster={code} rewards=[{string.Join(",",rewards)}]");return true;
+  await SendAsync(stream,s,0,38,GroundDeathWithPot(s,actor,0,drops),"storm-material-ground38");_log.Write($"DIAG storm-material-ground char={s.Selected.Id} map={s.MapId} actor={actor} monster={code} rewards=[{string.Join(",",rewards)}]");return true;
  }
 }
