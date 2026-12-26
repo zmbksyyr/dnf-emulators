@@ -1,0 +1,127 @@
+阶段6（op80 2B 付费强化/增幅）实机测试后总结
+生成日期：2026-12-26
+状态：仅完成日志/数据库/蓝本核对，未构建新 exe，未改 launcher；源码已恢复到用户实测时的 hotfix-e 基线。
+
+【一句话结论】
+用户实测暴露的核心问题有三处可落到具体代码：①付费非 Safe 材料只扣 1 个，是 paid_upgrade.go 把表第 15 列（材料数量）误存成 cost、RequirePaid 固定返回 Count:1；②无保护 penalty3 弹“错误代码1”且不碎装，是 equip_ticket.go 只在 protection!=nil 时允许 penalty3，实际返回了 4 字节 Refusal，碎装/失败码3/碎装奖励尚未实现；③成功后必须重新选装备，是 main.go 在 NOTI14 单槽更新后额外多发了一次 command13 全量背包快照，蓝本非碎装成功只发升级槽更新+角色刷新、不发 BagsAsync。增幅 +10 失败掉 0 属蓝本 penalty2 decrease10 的正常降级，不是故障；药水过期按用户口径不处理。保护券自动选择未触发是因为用户测试前已把保护券从背包移到空间 2，不是自动选择逻辑报错。
+
+======================================================================
+一、用户测试结果（对应 5 张截图与实机日志）
+======================================================================
+日志来源：[workspace]\work\go-migrate-20261224\launcher\data\run\events.jsonl
+（736 条，UTC 2026-12-25T19:38:57.306Z ～ 19:49:29.587Z；以下时间为 UTC，本地为 12-26 凌晨）
+截图已归档：[workspace]\work\go-migrate-20261224\backup-阶段6b-付费强化实机修复-20261226\evidence\
+
+1）图1/图4：无保护 penalty3 失败弹“强化装备出现错误，错误代码：1”，装备未碎
+- 图4 对应日志 19:46:04.303Z upgrade_80_unsupported：
+  mode=1 paid target_space=3 target_slot=14 target_item=100050240 previous_level=11；
+  error="paid upgrade: destruction (penalty 3) without protection is not implemented"；
+  response=4B（Refusal），金币/材料均未扣。
+- 图1 为更早一次同类未支持拒绝（强化槽已空、金币 50,000,000）。
+- 该场景是增幅 +11→+12：amplifyupgrade.etc 行11 为 fw70000 penalty3 ×12；无保护时应触发失败码3、删除目标、扣金币和材料并给碎装奖励。
+- 排除“保护券自动选择坏了”：events 中 item_move_ack 显示 2683432（原槽121）与 10007370（原槽122）已被移到空间2（槽6/5），当前主库 stackable_items 槽121/122已不存在；因此自动选保护返回 nil 符合预期。代码对自动保护分支的注释仍写“only portable tickets arrive here”，但实际 paid 也走同一分支，建议顺手修正注释/补 mode1 10007370 留背包时的单测。
+
+2）图2：增幅失败掉0，没测到碎装后果
+- 截图显示“增幅失败！！”，+0 密制绸缎布衣[冥想:B]，界面材料 1 个矛盾结晶体/59,220 金币。
+- amplifyupgrade.etc 行10 为 fw60000 penalty2 decrease10 ×11，因此 +10 失败降到 0 是蓝本预期降级，不碎装、不消耗保护；+11→+12 才是 penalty3 碎装，被第 1 条 Unsupported 卡住而没有走到。
+- 需要提醒的显示口径：截图里“1 个”是客户端当前界面预览数量，不是服务端扣减值；服务端实扣见下条仅 1 个的 bug。
+
+3）图3：增幅 +11 成功显示扣除与实际对不上
+- 19:45:14.614Z upgrade_80_ok：
+  mode=1 paid target_space=3 target_slot=14 target_item=100050240 previous_level=10 new_level=11；
+  source_slot=125 source_item=3242 source_before=1996 remaining=1995（实扣 1 个）；
+  chance=40000 roll=3811 gold_before=49773200 gold_cost=56700；
+  response 44B；随后连续 3 个 NOTI14 单槽更新 + command13 全量背包快照。
+- 期望扣减：paid +10→+11 使用 amplify 行10 数量 11 个（不是 1 个）；界面图3 显示下一次 +11→+12 预览 12 个/59,220 金币，钱包 49,716,500（与 49,773,200-56,700 一致）。
+- 金币扣减正确；问题就是材料只扣 1。
+
+4）图5：强化扣的东西与预览/蓝本不一致，且只能强化一次后重选装备
+- 19:49:27.608Z upgrade_80_ok：
+  mode=0 paid target_space=0 target_slot=11 target_item=401040140 previous_level=3 new_level=4；
+  source_slot=124 source_item=3037 source_before=2000 remaining=1999（实扣 1 个）；
+  gold_before=49343156 gold_cost=177300；slot_update 槽124数量 1999（0x07cf）。
+- 图5 界面：普通强化显示“无色小晶块 40 个 / 177,300 金币”，安全强化炉岩核 44 个 / 124,448 金币，钱包 49,343,156。
+- 期望扣减：normal 行3 数量 40 个；实际只扣 1 个，金币正确。用户口头反馈“强化扣的东西正常”应只看了金币或图标，材料数量确实少扣，必须修。
+- 连续强化：随后每次 upgrade_80_ok 都发送 3 个 NOTI14（216B/槽：目标/材料/金币）后，再发 command13 `upgrade_80_bags_snapshot` plain_bytes=10393；target_space=3 时还发 command2 basic、avatar visual、command14 worn registered(1911B)。CLI 观察客户端槽位在收到这组刷新后清空，必须重新选择武器/装备。
+
+5）2A 固定券与 Safe 强化（对照证据，正常）
+- 19:46:48.350Z upgrade_80_ok：mode=1 method=1 fixed 券7275，对 space3 slot12 target401040130 从 +0→+12，券 98→97；说明固定券链路未受影响。
+- 19:47:02 / 19:47:15 / 19:47:30 连续三次 upgrade_80_ok：mode=0 paid Safe，target_space=0 slot11 target401040140 从 +0→+1→+2→+3；source 10327281 槽126 依次 200→160→119→76（分别扣 40/41/43），金币每次 124,448。Safe 分支走 safe 行 row.count，扣数正常；付费非 Safe 分支才只扣 1。
+
+6）药水过期
+- 用户明确口径“强化和增幅药过期了但是不用管这个不重要”；且药水 10004744/10004745 单格数量 1、30 格已被消耗到 0 后过期显示；本轮不处理 2C 过期/replay。
+
+======================================================================
+二、根因定位（代码级）
+======================================================================
+1. 付费非 Safe 材料只扣 1（internal/catalog/paid_upgrade.go）
+- paidTableRow 当前字段为 `cost float32`；parsePaidRow 读 rowTokens[15]（PVF 表第 15 列其实是材料数量）到 cost；RequirePaid 非 Safe 返回 `Count: 1`（safe 分支返回 row.count 所以正常）。
+- PVF 实抽：normal 行0 count10 / 行4 count50 / 行12 count160；amplify 行10 count11 / 行11 count12 / 行12 count13；safe 行0 count40 等。
+- 修复：把第 15 列作为整数 count 解析并校验>0，RequirePaid 返回 row.count；同步修正所有依赖单测种子数量。
+
+2. 无保护 penalty3 碎装未实现（cmd/channelprobe/equip_ticket.go + internal/characters/upgrade_ticket.go + internal/gamewire/upgrade_ticket.go）
+- equip_ticket.go L453 调 `RequirePaid(..., protection != nil, ...)`；RequirePaid L530 在 `outcome.Penalty==3 && !protectedDestruction` 直接返回 destruction 错误，process 归为 Unsupported→4B Refusal（错误代码1）。
+- 蓝本 R Cn115UpgradeTickets.cs UsePaid L220+：`paid.Require(protectedDestruction: true, r.Safe, ...)` 恒为 true；无保护 penalty3 走 destructionPlan：
+  * FailureResult=3、NewLevel 保持原等级；
+  * 金币与材料照常扣（按 row.count）；
+  * 删除目标装备（含成长/随机选项）；
+  * 碎装奖励：PvfPaidUpgrade.DestructionBonus：目标 MinimumLevel>=40 且 level>10 时 count=uint32(float32((level-10)^2)*按稀有度权重)，normal 奖励 3243、amplify 奖励 3244；rarity2 权重1.0。例：amplify +11→+12 失败奖 3244×1；normal +12→+13 失败奖 3243×4。奖励入背包空槽并写入应答奖励表（0x01+10B/条），应答 44B→56B；
+  * 客户端通告 command488：body=[0]=0、[1:5]=LE 长度28、[5:]=GBK“装备因强化或增幅失败而破碎。”，hex d7b0b1b8d2f2c7bfbbafbbf2d4f6b7f9caa7b0dcb6f8c6c6cbe9a1a3；
+  * 碎装后发全量背包快照 command13（无 slots），target_space=3 时再发角色外观刷新。
+- 有保护 penalty3 仍走现有分支：FailureResult=2、消耗保护券、不碎装。portable 无保护 penalty3 本轮未要求，建议保持明确拒绝或在下一轮单独评估，不扩大范围。
+- 当前 characters/upgrade_ticket.go CommitUpgradeTicketOnce 只支持更新目标，不支持删除目标/新插入奖励堆叠，需要新增 DestroyTarget + StackableGrant 原子事务（删 items/item_growth/item_random_options，插 stackable_items，并与金币/材料扣减同事务；replay 不得重复删/重复发奖）。
+
+3. 成功后强制重选装备（cmd/channelprobe/main.go）
+- 蓝本 Cn115UpgradeTicketHandler.cs：SendResult(connection, receipt)；若 receipt[12]==3 发 command488 DestructionNotice；`slots = UpgradeTicketSlots(array)`；slots 非空→只 SendEquipmentEditSlotsAsync(slots)；slots 为空（碎装/失败）→SendBagsAsync；随后 inventory.RefreshAsync；最后 Armory.SendAsync。
+- 当前 main.go op80：成功且 hasSlots 时先发每槽 command14（3 个 216B），后面又无条件补发 command13 `MainInventorySnapshot`（10393B）并把 bagsSent=true；target_space=3 时还发基本/外观刷新，顺序在快照前。日志显示 2A 固定券与 3 次 Safe 强化成功每次都有全量快照；用户观察客户端强化槽清空/需重选。
+- 修复：成功且有 slots 的非碎装路径删除尾部全量 command13 快照（base L2477-2488）；只在无 slots 的 else 分支（碎装或失败）发快照。碎装时先发 command488，再发快照，再角色外观刷新。若删除快照后背包装备仍不能连续强化，再对照蓝本 inventory.RefreshAsync 的完整包序列（当前 Go 仅 target_space==3 发 basic+avatar+worn）。
+
+======================================================================
+三、已排除项 / 证据边界
+======================================================================
+- 排除“Safe 材料扣数/金币公式错”：日志三次 Safe +0→+3 分别扣 40/41/43、金币 124,448，与 safe 表一致。
+- 排除“金币扣减错”：付费成功/失败降级金币与蓝本公式一致（+10→+11 扣 56,700、+3→+4 扣 177,300）。
+- 排除“+10 增幅失败掉0 是碎装 bug”：行10 penalty2 decrease10，降0是正常惩罚。
+- 排除“保护券自动选择逻辑在无保护时报错”：保护券已被用户移到空间2，背包无候选；代码自动选择条件本身未实测为故障。
+- 排除“2A 固定券坏了”：7275 +0→+12 成功、数量 98→97。
+- 尚未实机验证（本轮未构建新 exe）：以上修复仅为定位结论和待实施项；不能把“蓝本已确认”写成“已修复/已验收”。
+- 未实现/边界：共享材料槽>=363、Super/新保护券、44号药水 replay、2C 药水过期均未纳入本轮；碎装融合石/邮件/军械库 Armory 如目标无融合石可先仅处理背包奖励与 command488/快照，需在规格中标注。
+
+======================================================================
+四、当前磁盘/运行态（用户测试后，未改源码/exe/launcher/主库）
+======================================================================
+- 源码已恢复为测试时 hotfix-e 基线，7 个改动候选文件哈希均与备份 manifest 一致：
+  internal\catalog\paid_upgrade.go 9607e1515c6693a7058189d00c7ae4c53f502073bdb9a824651079f85e63c7a5
+  internal\characters\upgrade_ticket.go af72f100b07ba8142555e572c2d15d49429177b183050a91b412b768ab74d7ab
+  internal\gamewire\upgrade_ticket.go 3a3a356d72757ceca07733b09f04702d36f5b87cdf35d11e387a22aaadb7b037
+  cmd\channelprobe\equip_ticket.go 1fff89fc7e419ca4929bb9e515ecc51a515dfedb5226ec7628eccc646c910d3c
+  cmd\channelprobe\main.go 991d7c0f377740ad1455c894e6d242ee77b674d23d76e72816afb1a642228207
+  cmd\channelprobe\equip_ticket_stage6_test.go 2a7418338cc6ac360cf431698a309b5c001a457d199b040b23f877a9d4a8064a
+  cmd\channelprobe\equip_ticket_test.go 1876d50fed588163d94d3ccdb263c957da502199d2c6c4eef737539a8696f210
+- 备份目录：[workspace]\work\go-migrate-20261224\backup-阶段6b-付费强化实机修复-20261226\
+  manifest.tsv（改前哈希）、launcher.json.pre-6b.bak、evidence\截图1..5；主库备份 launcher\data\characters.sqlite.6b-pre.bak。
+- 当前 exe：...\diag-channelinfo-fix-20261224-0320\bin\channelprobe-entry565-hotfix-e.exe 14,341,120B，SHA-256 4df198c5df55568bfdaf47b7831b4db9cf89b201d304e04c8ad19f9fb1845816。
+- launcher.json SHA-256 9b608455ab1169fe759ade9a27bbe805527e19be4a9a9bd76834c5597096f88f（仍指 hotfix-e，未改）。
+- 主库 characters.sqlite：311,296B，SHA-256 7b53c44146e053ed3833e3820f788408e05683c13c64069215a7fc8fca485a53（用户测试后状态）：
+  * 钱包 char2 gold=49,165,856；
+  * stackable：槽123 3326×498、槽124 3037×1999（原2000，只扣1）、槽125 3242×1995（原2000，多笔试扣各1）、槽126 10327281×76；槽121/122保护券已移走不存在；
+  * 装备：space3 slot14 100050240 lv11 ampType3/Value5（已增幅到+11，下一笔 paid 非Safe 增幅即 penalty3）；space3 slot16 100100171 lv12（下一笔普通 paid 强化即 penalty3）；space0 slot11 401040140 lv4；slot29 100050240 lv0 ampType1/Value10；slot25 101040031 lv0；slot26 100050023 lv0；slot27 100050920 lv4；slot28 101040582 lv4；slot30 100050920 lv4 ampType3/Value30。固定券7275已 98→97、安全材料10327281 已 200→76。
+- 进程/端口：仅 dnf-launcher-v0 PID 31352 存活；39400/39401/40629 无监听，无 channelprobe 进程。
+
+======================================================================
+五、建议的下一轮复原指令（给 DSH 出正式口令时可直接引用）
+======================================================================
+按六段执行卡做阶段6b（实机修复）：
+A. 动工前备份现有源码/launcher/主库（可在 backup-阶段6b-... 基础上再记改前哈希）。
+B. catalog：paid_upgrade.go 把 paidTableRow.cost→count uint32 解析第15列并校验>0，RequirePaid 返回 row.count；补解析 [disjoint bonus item]/[equip level const]/[upgrade const for bonus item count]/[upgrade failed bonus weight by rarity]，新增 PaidDestructionBonus(mode,level,EquipmentRule)（最小40级、等级偏移10、稀有度权重 rare1.0/unique1.2/epic1.5/chronicle1.0/legendary1.3/mythology1.5/primeval1.5，返回3243/3244与count）。
+C. equip_ticket.go：RequirePaid 的 protectedDestruction 按蓝本恒传 true；paid 非Safe失败且 penalty3 且未触发保护 → Destroyed=true、failureArg=3、等级不变、计算奖励并挑 space0 空槽(9..159)；应答填 Rewards；commit 传 DestroyTarget+StackableGrants。有保护 penalty3 维持现状（failureArg=2、消耗保护、不碎）。portable无保护penalty3暂不扩展。
+D. characters/upgrade_ticket.go：UpgradeTicketCommit 增 DestroyTarget bool/StackableGrants []StackableGrant；事务内删除 items+item_growth+item_random_options 并插入 stackable_items 奖励，与金币/材料、replay 同一事务；replay 不重复扣/不重复发奖。
+E. gamewire/upgrade_ticket.go：补 EncodeDestructionNotice（33B：0 + LE28 + GBK 28B，hex见上）。main.go：committed&&destroyed&&!replayed 先发 command488 并记事件；**删除**成功且有 slots 后的尾部 command13 全量快照，仅无 slots（碎装/失败）发快照；target_space=3 外观刷新保留在最后。
+F. 单测更新/新增：Quote 数量断言（normal +4=50、weapon+0=10、high+4=50、amplify+4=5、amplify+10=11、amplify+11=12、normal+12=160）；既有种子材料改足量（2000/100/500000+金币不变）；原“无保护penalty3拒绝”用例改为碎装成功；新增 amplify +10→+11 实扣11、amplify +11→+12 碎装扣12+奖3244×1+目标行/成长消失+金币/材料扣减、normal +12→+13 惩罚3可碎+奖3243×4、有保护不碎仍消耗保护、碎装 replay 不重复扣奖、op488 33B 明文、碎装receipt[12]==3且 UpgradeTicketSlots=false。gofmt/vet/test 后构建 hotfix-f（或用户指定名），改 launcher 三键并备份；用户本人启动/点界面验证：
+  1) 用 space3 slot14 +11 增幅（无保护）随便失败一次（roll 可由正常概率触发）看是否收 command488、目标删除、3244×1入包、金币扣 row11 gold & 3242扣12；
+  2) 普通强化 +12 目标（space3 slot16 100100171）失败看 penalty3 碎装、3243×4、金币/3037扣160；
+  3) 成功强化/增幅后不重新选装备连续点第二次，确认槽位不清空且材料按40/11/12扣；
+  4) 药水过期不测。
+注意：space3 slot14 与 slot16 都是当前主库可立即用于碎装的测试目标；若要保留它们，先备份主库或补发新的高等级目标。保护券在空间2，测“有保护不碎”前需移回背包槽。
+
+（本总结由主代理生成，未重新构建/改动任何 exe/launcher；仅写下总结文档。）

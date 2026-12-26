@@ -1,0 +1,9 @@
+{
+  "daily_fatigue_reset": {"hour": 6, "utc_offset_minutes": 480},
+  "daily_fatigue_reset_source": "Local server calendar: China UTC+8 06:00, independent of host timezone. This is an explicit operational schedule, not a recovered PVF numeric rule. Existing fatigue limits are preserved.",
+  "initial_fatigue": 156,
+  "initial_bonus_fatigue": 0,
+  "initial_vault_slots": 8,
+  "initial_vault_source": "客户端的金库容量→库存等级表(0x14e58eff0,首档 = 8 格 → 等级 1,换算函数 0x146d87c50;缺这档时 0x146d7d1f0 会按等级 0 取到名字表之前)。这里只是本机新角色的初始容量,不是宣称已还原官方金库扩容规则。",
+  "source": "Local single-player initial fatigue policy. Values are configuration, not claimed as recovered official-server daily reset rules."
+}

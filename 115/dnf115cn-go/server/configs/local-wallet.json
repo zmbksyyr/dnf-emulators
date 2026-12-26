@@ -1,0 +1,20 @@
+{
+  "note": "本地钱包:点券/代币券/欢乐代币券余额。本地没有支付渠道,数值放在这份配置里,不写进代码。点券走 NOTI53(见 internal/gamewire/currency.go 的取证注释)。",
+  "cera": 999999,
+  "token": 0,
+  "happy_token": 0,
+  "points": 0,
+  "probe": [],
+  "userinfo_probe": [],
+  "list_probe": [],
+  "cerashop_ack_probe": [],
+  "cerashop_notice_probe": [],
+  "cerashop_notify_probe": [],
+  "cerashop_avatar_entry_probe": true,
+  "cerashop_avatar_entry_delay": 0,
+  "cerashop_avatar_capacity_probe": false,
+  "cerashop_avatar_row_mode": "full",
+  "cerashop_avatar_channel": "id14",
+  "cerashop_avatar_row_limit": 0,
+  "cerashop_avatar_actor_detail_refresh": true
+}

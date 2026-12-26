@@ -1,0 +1,70 @@
+阶段6 op80 2B NPC付费强化/增幅 + 2C 升级药水 改动报告
+日期：2026-12-26
+一句话结论：2B（金币+个人背包 3037/3242，付费强化/增幅，含保护/Safe 失败计数）与 2C（10004744/10004745 药水 op44 使用→active+冷却+257 通知→op80 portable/paid 非 Safe 加 Bonus）已改码、gofmt 0 输出、定向单测 PASS、hotfix-e 已构建、launcher.json 三键已切换、主库已备份并发放夹具；尚未实机启动/点击验证（按分工由用户本人做）。共享材料槽≥363、无保护 penalty3 碎装（PlanDestruction/DestructionBonus）、超级/新保护券、44号药水 replay 回执为明确未做边界。
+
+一、备份与回退
+- 步骤0 备份目录：W\backup-阶段6-2B-NPC付费强化-20261226\ ；manifest.tsv 含7个既有源码/测试改动前备份（main.go 4270行/198261B/7485bebe…；equip_ticket.go 609行/20891B/ff81ca25…；equip_ticket_test.go 499行/25050B/2b1d878b…；internal\catalog\upgrade_ticket.go 747行/26634B/e50d88f2…；internal\characters\upgrade_ticket.go 184行/7233B/82910a3e…；internal\characters\selection_state.go 209行/6384B/a729afa6…；internal\gamewire\upgrade_ticket.go 181行/6142B/3a3a356d…），说明.txt 已写。实际改动的既有文件为 main.go、equip_ticket.go、equip_ticket_test.go、catalog/upgrade_ticket.go、characters/upgrade_ticket.go；selection_state.go 与 gamewire/upgrade_ticket.go 未改（仍已备份）。
+- 旧 launcher.json 备份：W\launcher\configs\launcher.json.2b-pre.bak（144行/5184B/SHA-256 2020e6a4eba6e441abc4cfe221ee8b2028ce3aea884e1002d826053cfbbb886b，hotfix-d 版）；hotfix-a/b/c/d exe 原地保留（hotfix-d 14,175,744B/7c77ede3a141c78d270049986f289e782b60a943211f46c1d03238758da76534）。
+- 复原：关闭登录器/服务端；把备份目录内对应文件覆盖回 T；删除本轮新增源码/测试（paid_upgrade.go、upgrade_potion.go 及 *_test.go 新文件）；Copy-Item W\launcher\configs\launcher.json.2b-pre.bak → launcher.json -Force；主库用 W\launcher\data\characters.sqlite.2b-fixture-pre.bak 覆盖并清掉同目录 -wal/-shm。
+- 主库备份：characters.sqlite.2b-fixture-pre.bak 294,912B/SHA-256 b6e20fd73bdf4ffd3e07b22c18ecdf3ef89177691474e721c6afd89975535838（integrity ok）。
+
+二、改动文件（行数/字节/SHA-256；行数为 LF 计数）
+[新增]
+- T\internal\catalog\paid_upgrade.go：643行/21370B/9607e1515c6693a7058189d00c7ae4c53f502073bdb9a824651079f85e63c7a5
+  解析两表（[table type] 255行×24列、[type]13、[cost]102、[cost 100lv]20、rarity/high rarity 9、[cost weight by upgrade level]19组、safe条件level100、[usable rarity]、[safe upgrade]、safe材料/替换/bonus）。函数：readPaidUpgradeTable L83、parsePaidRow L274、IsPaidMaterial L455、RequirePaid L468、validatePaidTargetEquipment L540（mode0忽略[impossible amplification]，按蓝本 C# L174；mode1/全标签拒）、paidGoldQuote L584（float32四段，MinimumLevel>=96 用 HighCost[L-96]，typeIdx 按 Types13，rarity名称 common..primeval 0..8 修正，levelWeight[min(level,18)][weapon?0:1]；normal Safe 仅武器行，amplify Safe level0..9 武器/非武器）。
+- T\internal\catalog\upgrade_potion.go：326行/12701B/a6a3041256cdfea6f7fb102bcfda5e9ee33c61d9ad8fd50037a4d2ededaa447b
+  UpgradePotionRule L100（识别 usual/amplify tag，校验 bonus/duration/cooldown/group/maintenance/places/expert/item category/impossible contents/stack limit/可白名单段，[action usable condition]仅490001533/490001534的[guildmember]按蓝本 L97-101）；CheckUpgradePotionEligibility L268（等级/职业/过期/数量）。
+- T\internal\characters\upgrade_potion.go：256行/9421B/7dc5a49a35f9cee8747bd82f6f042209a7f87337f02fd607d5e22d5b55d0348a
+  OpenUpgradePotionState L54（CREATE TABLE character_item_cooldown(character_id,cooldown_key,until_ms,PK)）；UpgradePotionCooldownKey L32；ActiveUpgradePotion L138（GLOB upgrade-potion:{mode}:* 且 until>now，唯一/格式/未来开始 fail closed）；UpgradePotionEffects L150（mode0→1顺序）；UseUpgradePotion L166（事务：校验角色/stack slot+template+quantity、同mode无active、group冷却拒绝、过期effect清理、扣1/删行、upsert effect+group key；不写 replay，见边界）。
+- T\internal\gamewire\upgrade_potion.go：30行/850B/2c22cb5089784c5d94341cb88bed64b4a8cf8847b054d7dd4f4c2827eff7cc81
+  UpgradePotionTimer L6 / EncodeUpgradePotionTimers L14：body=[count u8]+每项[item u32LE][seconds i32LE]，补0到8倍数；单条16B、两条24B；空nil。
+- T\cmd\channelprobe\equip_ticket_stage6_test.go：321行/18680B/2a7418338cc6ac360cf431698a309b5c001a457d199b040b23f877a9d4a8064a
+- T\internal\catalog\upgrade_potion_test.go：38行/1449B/538f59f8f464b56aab19896427e7643dd1f7b3c734b9a3ded05f7b3fb6f9c365
+- T\internal\characters\upgrade_potion_test.go：96行/3958B/585cab3c34eaa0485212946f4aa9e100a0bba198fd103f358646f593e8b00504
+- T\internal\gamewire\upgrade_potion_test.go：34行/1238B/a15a421cd087242c01e317ffd17083f6c47014af292132c0f901718e2d2732bb
+[修改]
+- T\cmd\channelprobe\equip_ticket.go：729行/24652B/1fff89fc7e419ca4929bb9e515ecc51a515dfedb5226ec7628eccc646c910d3c
+  outcome 增 Paid/Safe/ChanceBase/PotionItem/PotionBonus/GoldBefore/GoldCost/FailureCounterBefore/FailureCounterAfter（L82-88）；selectUpgradeProtection L214 参数 automatic（fixed=false, portable=true, paid=!safe 对齐 R Cn115UpgradeTickets.cs L249 SelectProtection(...,!r.Safe)）；processUpgradeTicket80 L301：移除 req.Safe/3037/3242 显式拒绝，paid := IsPaidMaterial(...)（L365），Safe 无 safe 材料拒（L367-369），错 mode 付费材料拒（L370-374），Safe+保护槽拒（L424-425），RequirePaid(...protectedDestruction=protection!=nil)（L453；无保护 penalty3 含 destruction→Unsupported 不扣），付费 rule.Level=previous+1（L464），portable/paid 非Safe 读 ActiveUpgradePotion 加 Bonus 封顶100000（L521-542），fixed/paidSafe 不读，paid 读钱包校验余额（L543-553），胜负/penalty/safe failure 计数（L570-635），材料扣 paid quote.Count（L644-662），应答 Method0 无金币尾，Commit 仅 paid&&Gold>0 时传 GoldCost/GoldBefore（L705-716）。
+- T\cmd\channelprobe\main.go：4365行/202737B/991d7c0f377740ad1455c894e6d242ee77b674d23d76e72816afb1a642228207
+  L189 启动 OpenUpgradePotionState；op80 事件 baseEvent 增 paid/safe/chance_base/potion_item/potion_bonus/gold_before/gold_cost/failure_counter_before/failure_counter_after（L2376-2382），kind 沿用 upgrade_80_ok/replay/unsupported/rejected/failed；op44 L2805 起在特殊物品拒绝前接 UpgradePotionRule（L2828），matched 校验城镇/背包slot+template+qty/eligibility（L2836-2869），UseUpgradePotion（L2871），成功 ack+NOTI14（L2882-2889），UpgradePotionEffects→EncodeUpgradePotionTimers→send(0,257,body)（L2891-2905），事件 upgrade_potion_used（L2907）/upgrade_potion_rejected/timer_error，失败 Refusal 不扣。
+- T\cmd\channelprobe\equip_ticket_test.go：508行/25530B/1876d50fed588163d94d3ccdb263c957da502199d2c6c4eef737539a8696f210
+  旧“paid material 3037 → unsupported 2B”断言更新为2B成功（wallet 50,000,000、target 100100171、3037×10、roll0、Committed/Won/Paid/GoldCost!=0/Remaining9/GoldBefore50000000/Chance100000；safe 用普通券 2682844 断言拒绝含 safe upgrade material）；openUpgradeTicketTestStore 补建 OpenQuests/OpenUpgradePotionState 与 wallets 种子改 (character_id,gold)。
+- T\internal\catalog\upgrade_ticket.go：760行/27140B/6b7413a3e6794fe30dd7d01c093afa3cc9c4746108a2e2ae81a510adc21ee0fe
+  UpgradeTicketCatalog 增 paidNormalTable/paidAmplifyTable；ImportUpgradeTicketCatalog 读两表；upgradeAllowedSections 允许 [detail explain for stackable]/[alternative materials]。
+- T\internal\characters\upgrade_ticket.go：222行/8679B/af72f100b07ba8142555e572c2d15d49429177b183050a91b412b768ab74d7ab
+  UpgradeTicketCommit 增 GoldCost/GoldBefore（L40-41）；CommitUpgradeTicketOnce：GoldCost>0 校验 GoldBefore>=Cost、GoldCost==0 要求 GoldBefore==0（L75-80）；事务内 SELECT gold 必须等于 GoldBefore 且>=Cost，UPDATE wallets SET gold=gold-GoldCost WHERE character_id=? AND gold=?（L182-202），与目标/stackables/保护券/item_use_replay 原子提交回滚。
+- 规格：W\规格-模块02-2B-NPC付费强化.md，46行/12000B/SHA-256 1721c859d7316cac32a61a2f6dd2b47328fe2d4775ac6ada54ea3105fcf28b9e
+- 夹具记录：W\记录\20261226-阶段6-2B夹具发放记录.md；快照：W\记录\20261226-阶段6-2B夹具-前后快照.json
+- launcher.json：144行/5184B/SHA-256 9b608455ab1169fe759ade9a27bbe805527e19be4a9a9bd76834c5597096f88f；与 launcher.json.2b-pre.bak JSON diff 仅 .server.exePath/.server.expectedExeSize/.server.expectedExeSha256 三处。
+
+三、构建、gofmt/vet 与测试
+- hotfix-e：[workspace]\DNF台改逆向资源\太初之路客户端逆向\频道协议P05-运行期观测-20261223\diag-channelinfo-fix-20261224-0320\bin\channelprobe-entry565-hotfix-e.exe，14,341,120B，SHA-256 4df198c5df55568bfdaf47b7831b4db9cf89b201d304e04c8ad19f9fb1845816；构建命令 `go build -trimpath -o <bin> ./cmd/channelprobe`（GOROOT=go1.26.5，CGO_ENABLED=0，GOFLAGS=-mod=readonly，TEMP E盘）。
+- launcher.json 新三键：exePath=..\..\..\..\DNF台改逆向资源\太初之路客户端逆向\频道协议P05-运行期观测-20261223\diag-channelinfo-fix-20261224-0320\bin\channelprobe-entry565-hotfix-e.exe；expectedExeSize=14341120；expectedExeSha256=4df198c5df55568bfdaf47b7831b4db9cf89b201d304e04c8ad19f9fb1845816。未启动登录器/服务端/客户端（检查无 channelprobe/launcher 进程、39400/39401/40629 无监听；启动与进游戏由用户本人做）。
+- gofmt -l 对13个改动/新增 Go 文件输出0个文件；go vet ./... 仅既有告警 internal\catalog\amplify.go:269:9 return copies lock value: dnflocal/internal/catalog.Amplification contains sync.Mutex（exit1），无新增告警。
+- 定向测试 PASS 原文：
+  * `ok dnflocal/internal/catalog 17.938s`（TestUpgradePotionRulesFromRealPVF；go test 本身因 TEMP unlinkat directory not empty 返回 exit1，包内 PASS）
+  * `go test ./internal/gamewire -run TestEncodeUpgradePotionTimersWire -count=1` PASS（exit0）
+  * `go test ./internal/characters -run TestUpgradePotionPersistenceCooldownAndTimers -count=1` PASS（exit0）
+  * `go test ./cmd/channelprobe -run 'TestPaid|TestProcessUpgradeTicketProtectionAndUnsupported2A' -count=1 -v` 全部 `--- PASS` 后 `PASS`（exit1 仅 TEMP unlinkat 已知问题）；覆盖 TestPaidUpgradeQuoteGoldFormula（21148/70493/295500/56700/124448/247893）、RejectsUnaffordableGold、SafeFailureIncrementsCounter、ProtectionBlocksPenalty3AndWinsBadge、CommitReplayDoesNotDoubleCharge、PaidAndPortableUseUpgradePotionWhileSafeIgnores、旧 TestProcessUpgradeTicketProtectionAndUnsupported2A。
+  * `go test ./cmd/channelprobe -run 'TestProcessUpgradeTicket|TestPaid' -count=1` 全部 PASS（exit1 仅 TEMP unlinkat 已知问题），确认 2A 原券测试仍 PASS。
+- 未重跑全量 `go test -work -count=1 ./...`；既有环境类/其他包 fixture 失败未在本轮重新清点。op44 药水分支未写独立 HTTP/session 集成测试，只由 catalog/characters/gamewire 单测与编译覆盖，待实机验证。
+
+四、2B 实现结论与事件/应答
+- 付费判定/公式：见规格与 paid_upgrade.go；测试验证 normal 武器 r1 min80 +0=21148、normal coat r2 min80 +4=70493、normal coat r4 min100 +4=295500、amplify coat r2 min80 +4=56700、normal Safe 武器 +4 failure1 材料81/金币247893/失败权重15000。
+- 目标资格：Mode0 必须 AmplifyType=0/Value=0，Mode1 必须 Type1..4/Value!=0（否则 Rejected "Ticket does not match the target amplification state"）；RequirePaid 拒 rarity<2 增幅、类型未映射、level>=31、minimum level超界、impossible标签/contents、Safe 目标无对应 SafeRow。
+- 保护：付费非 Safe 自动/显式选择旧保护券；失败 penalty3/保护触发时 FailureResult=2（test roll99999 目标101040031 +12 有2683432，level归0、保护券消耗、扣材料×160/金币676728）；无保护 penalty3 返回 Unsupported 且未扣（test 断言）；Success 时保护券不消耗。
+- 事件 kind：upgrade_80_ok（Committed，含 paid/safe/chance/chance_base/roll/potion_item/potion_bonus/gold_before/gold_cost/failure_counter_before/after/replayed 等）、upgrade_80_replay、upgrade_80_unsupported、upgrade_80_rejected、upgrade_80_failed；op44：upgrade_potion_used/upgrade_potion_rejected/upgrade_potion_timer_error；257发送日志沿用 server_packet_sent command:257。
+
+五、E 夹具（详见 W\记录\20261226-阶段6-2B夹具发放记录.md 与快照 JSON）
+- 主库前 b6e20fd7…294912B/integrity ok，后 a10796f758d86b79555482a870cbd0e5f0473f0f3740e853d5095aafd21b065a294912B/integrity ok；char2 items 13→19，stackable 10→76（60药水+6材料，槽122原地更新）。
+- 金币 6,278→50,000,000。
+- 材料：3037 槽132×2000；3242 槽133×2000；Safe 10327281 槽134×200、10327282 槽135×200、10327284 槽136×200、10327285 槽137×200。保护券：2683432 槽121×100（保持）；10007370 槽122 99→199（+100）。
+- 药水（stack limit1，×30分30格 qty1）：10004744 usual Mode0 Bonus3000/180000ms/Group351 槽72–101×30；10004745 amplify Mode1 Bonus3000/180000ms/Group352 槽102–120(19)+138–148(11)×30。
+- 目标装备 space0：槽25 101040031 武器 r2 lv80 耐久48 +0 普通；槽26 100050023 上衣 r3 lv80 耐久60 +0 普通；槽27 100050920 上衣 r4 lv100 耐久60 +4 普通；槽28 101040582 武器 r2 lv100 耐久48 +4 普通（normal Safe 额外武器目标）；槽29 100050240 上衣 r2 lv80 耐久60 +0 增幅 Type1/Value10；槽30 100050920 上衣 r4 lv100 耐久60 +4 增幅 Type3/Value30（amplify Safe 可用）。
+- 用户复测顺序建议：①进游戏先喝 10004744/10004745 各一瓶，看 events command:44→upgrade_potion_used→command:257（单条16B；两 mode 同生效时24B）；②槽25/26 用3037+金币点+0→+1看扣除与成功；③槽29/30 用3242做增幅；④槽27/28/30 在+4看失败/降级/保护/Safe；⑤固定券与 Safe 请求验证不吃药水。
+
+六、未闭合/风险与下一步
+1) 未实机验证：op44 药水使用、NOTI257 客户端显示、op80付费/增幅请求与应答布局、NOTI14刷新均只过单测，待用户启动实测并按 events 回报；
+2) 未实现边界：共享材料槽≥363、无保护 penalty3 的 PlanDestruction/DestructionBonus/碎装发奖、Super/新保护券、44号药水 replay 原样回执（重复请求同 mode 已激活会被拒且不二次扣）；2B 字段布局待实机抓包确认；
+3) 测试边界：未重跑全量 go test ./...；定向新测试 PASS（TEMP unlinkat exit1 为已知环境问题），vet 既有 amplify.go:269 告警仍在。
+下一步：用户关旧登录器重开 dnf-launcher-v0.exe（已指 hotfix-e）→进游戏按上述顺序实测并回报现象/events；出现异常先关进程，再按“一、复原”恢复 launcher/源码/主库。

@@ -1,0 +1,239 @@
+﻿Go 主线（56.5.15.0）· 模块细分清单（待挑选）
+生成：2026-12-26  依据：模块接线总清单-20261225.md（已更新至阶段6收口）+ 阶段7 hotfix-h 交付情况
+用法：每个小项前面有编号（如 6.1、6.2、18.1），回复编号即可，例如“先做 6.1、6.2、18.1”。
+     做完实机通过的标 ●，做了一半或待实测的标 ◐，还没动的标 ○。符号含义同清单。
+
+符号：● 已实机通过   ◐ 部分已有 / 已实现待实测   ○ 还没接
+
+============================================================
+〇、已通的基础（不占编号，不用挑）
+============================================================
+● 登录 / 选角 / 入城
+● 频道列表与切换（普通频道）
+● 外观与换装（actor_basic565 / actor_detail / NOTI14 / NOTI13）
+● 装备穿戴（太初武器等 PVF 回退）
+● 结束游戏（2286 → 确认 → 断开）
+● 剧情重播修复（StoryDigest / UiGuide / Synopsis 快照）
+● PVF 运行期目录加载（amplify / upgrade_ticket / forge / equipment_upgrade）
+
+============================================================
+一、装备成长线
+============================================================
+
+1. ● op430 锻造 —— Cn115ForgingHandler（已收口）
+   1.1 ● 固定锻造券（+7 券 0→7、+8 券 7→8）
+   1.2 ● 炉岩核随机锻造（失败保持等级、扣 1 炉）
+   1.3 ● 便携锻造
+   1.4 ● 锻造等级写回（state[87]）与重登持久化
+   1.5 ● 成功后刷新序列（op2 + NOTI14，不发 NOTI13）
+
+2. ● op80 2B：NPC 处付费强化/增幅（已收口）
+   2.1 ● 付费普通强化（金币 + 3037 按表行数量扣）
+   2.2 ● 付费增幅（金币 + 3242 按表行数量扣）
+   2.3 ● 失败降级（penalty2，如 +10 失败降到 0）
+   2.4 ● 保护券生效（旧保护券 2683432 / 神圣增幅保护券 10007370：不碎、到保底、耗一张券）
+   2.5 ● Safe 安全强化（炉岩核 10327281，失败计数累计/成功清零）
+   2.6 ● 成功后逐槽 command14 刷新、可连续点不重选
+   2.7 ● 碎装（penalty3 无保护）→ 见第 4 项
+
+3. ◐ op80 2C：提升成功率的药水（已实现，实机还没见喝药记录）
+   3.1 ◐ 强化药水 10004744（成功率 +3000，即 +3%）
+   3.2 ◐ 增幅药水 10004745（成功率 +3000）
+   3.3 ◐ 冷却组（351 / 352）与生效计时（180 秒）
+   3.4 ◐ 便携券 / 付费吃加成；固定券与 Safe 不吃
+   3.5 ○ 药水过期/重登后的计时持久化（你说过期先不管）
+
+4. ● 失败装备碎掉分支（已收口）
+   4.1 ● 普通强化 +12 碎装：无色小晶块 3037×27 + 强烈之痕迹 3243×4
+   4.2 ● 增幅 +11 碎装：无色小晶块 3037×27 + 浓缩的纯洁之骸 3244×1
+   4.3 ● 奖励落“材料”页（121..176）、合并已有堆叠
+   4.4 ● 碎装提示 command488（33B）
+   4.5 ● 保护生效提示文案（客户端 dstr.dat：35068>保护券已被消耗）
+   4.6 ○ 其它等级/稀有度档位的奖励数值（目前只实机验过 rarity2 的 +12 强化 / +11 增幅）
+
+5. ◐ op2135 装备升级 —— Cn115EquipmentUpgradeHandler（hotfix-h 已交付，待你实测）
+   5.1 ◐ 请求/回包格式（8 字节明文、8 字节回包）
+   5.2 ◐ Mode1 升级（金币 200,000 + 材料 10327283×300）
+   5.3 ◐ Mode2 升级（材料 10361514×1、要选项等级/经验门槛）
+   5.4 ◐ 材料跨堆扣减、金币/材料不足、失败码（17/18/19）
+   5.5 ◐ 穿戴中的装备升级与外观刷新
+   5.6 ◐ 升级结果写回与重登持久化
+   5.7 ○ 账号限额执行（AccountLimit=40、Limited 236 项）——放后面模块
+   5.8 ○ 账号共享材料（10361514 等从账号仓库扣）——放后面模块
+   5.9 ○ 批量支付（BulkPayments）
+
+6. ○ op272 附魔宝珠 —— Cn115EquipmentEnhancementHandler（与 op205 同一个类，op205 增幅书已通）
+   6.1 ○ 宝珠对装备附魔：请求/回包、扣宝珠
+   6.2 ○ 宝珠类型/档位/随机属性写入
+   6.3 ○ 覆盖已有附魔的处理
+   6.4 ○ 附魔后属性重算与展示
+
+7. ○ 装备觉醒 —— Cn115EquipmentAwakeningHandler
+   7.1 ○ 觉醒条件与消耗材料
+   7.2 ○ 觉醒后属性/特效
+   7.3 ○ 觉醒等级持久化
+
+8. ○ 装备继承 —— Cn115EquipmentInheritanceHandler
+   8.1 ○ 继承条件（部位/等级/品质）
+   8.2 ○ 强化/增幅/锻造等级转移
+   8.3 ○ 附魔/宝珠/随机选项的处理
+
+9. ○ 装备修理 —— Cn110EquipmentRepairHandler、Cn115DevilRepairHandler
+   9.1 ○ 单件修理
+   9.2 ○ 全部修理
+   9.3 ○ 修理费用计算
+   9.4 ○ 耐久变化与持久化（副本掉落/死亡后的修理）
+
+10. ○ 分解 / 制作 / 提取
+    10.1 ○ 装备分解（disjoint，产出无色小晶块，公式已在 catalog 有）
+    10.2 ○ Armory 分解提取（Cn110ArmoryExtractionHandler）
+    10.3 ○ Armory 制作（Cn115ArmoryCreationHandler）
+    10.4 ○ Armory 变换（Cn115ArmoryTransformHandler）
+    10.5 ○ 魔力提取（Cn110ManaExtractionHandler）
+    10.6 ○ 复合道具（Cn115CompoundItemHandler）
+
+11. ○ 徽章 / 宝石 —— Cn115EmblemUpgradeHandler、Cn115EmblemDisjointHandler、Cn115StarEmblemHandler
+    11.1 ○ 徽章合成/升级
+    11.2 ○ 徽章分解
+    11.3 ○ 星级徽章
+    11.4 ○ 镶嵌/取下
+
+12. ○ 魔法封印 —— Cn115MagicSealHandler
+    12.1 ○ 封印/解封
+    12.2 ○ 随机属性生成与重洗
+
+13. ○ 附魔 / 制作类专业
+    13.1 ○ 附魔师（Cn110ExpertEnchantHandler）
+    13.2 ○ 分解师（Cn110ExpertDisjointHandler）
+    13.3 ○ 制作机（Cn110ExpertMachineHandler）
+    13.4 ○ 制造（Cn110BakalCraftHandler）
+    13.5 ○ 微积分/其它制作（Cn115WeiyangCraftHandler）
+
+14. ○ 装扮 / 皮肤 / 变身
+    14.1 ○ 装扮染色（Cn110AvatarDye）
+    14.2 ○ 装扮选项盒（Cn110AvatarOptionBox）
+    14.3 ○ 装扮重铸（Cn115AvatarRecastHandler）
+    14.4 ○ 装扮分解（Cn115AvatarDisjointHandler）
+    14.5 ○ 时装分解（Cn115DisjointHandler）
+    14.6 ○ 皮肤槽/皮肤选择（Cn115SoleEquipmentHandler、Cn115SkinSlotHandler、Cn115SkinSelectionHandler）
+    14.7 ○ 神器装扮（Cn115ArtifactAvatarHandler）
+    14.8 ○ 变身/伪装（Cn115DisguiseHandler、Cn115PrimerTransformHandler）
+
+15. ○ 宠物 —— Cn110CreatureHatchHandler、Cn110CreatureRenameHandler
+    15.1 ○ 宠物孵化
+    15.2 ○ 宠物改名
+    15.3 ○ 宠物属性/技能（按蓝本）
+
+============================================================
+二、物品 / 背包 / 经济 / 商店 / 邮件 / 仓库
+============================================================
+
+16. ◐ 消耗品使用、物品移动、空间同步、排序锁定
+    16.1 ● 普通消耗品使用（op44，[waste] 药水类）
+    16.2 ● 开箱道具（booster 权重开箱）
+    16.3 ◐ 升级药水（2C，已实现待实机喝）
+    16.4 ○ 其它特殊消耗品动作（经验药、复活币等）
+    16.5 ● 物品移动（op19，背包内/穿戴）
+    16.6 ● 背包整理（CMD20，重排后推 NOTI13）
+    16.7 ○ 空间同步（Cn110ItemSpaceSyncHandler）
+    16.8 ○ 锁定/解锁（Cn110SortLockHandler）
+
+17. ◐ 随机盒 / 礼包 / 罐子 / 契约 / 钻石售卖
+    17.1 ◐ 随机盒（Cn115RandomBoxHandler）——开箱有 booster 基础，全量未接
+    17.2 ○ 礼包开启（Cn115PackageOpenHandler）
+    17.3 ○ 罐子（Cn115DanjinJarHandler）
+    17.4 ○ 契约（Cn115CubeContractHandler）
+    17.5 ○ 钻石售卖（Cn115DiamondVendingHandler）
+
+18. ◐ 商店 —— Cn115ShopPurchaseHandler、Cn115NpcShopHandler、Cn115NpcFavorHandler
+    18.1 ● 出售给 NPC（已有：sell_settled 加金币）
+    18.2 ○ NPC 商店购买（普通/材料/消耗品）
+    18.3 ○ 购买数量/回购/折扣
+    18.4 ○ NPC 好感度
+
+19. ◐ 邮件 / 仓库 / 副职业
+    19.1 ◐ 邮件（收/读/附件金币）——库表与部分旧线代码在，细项待盘
+    19.2 ○ 仓库存取（Cn115StorageHandler）
+    19.3 ○ 账号金库 / 账号共享材料（对应 5.7/5.8）
+    19.4 ○ 副职业（Cn115MeisterHandler）
+
+============================================================
+三、角色 / 技能
+============================================================
+
+20. ○ 角色创建、删除、改名、名字检查、角色排序/背景
+    20.1 ○ 创建角色（Cn115CreateCharacterHandler）
+    20.2 ○ 删除角色（Cn115DeleteCharacterHandler）
+    20.3 ○ 改名（Cn110CharacterRenameHandler）
+    20.4 ○ 名字检查（Cn115NameCheckHandler）
+    20.5 ○ 角色排序（Cn115CharacterOrderHandler）
+    20.6 ○ 角色背景（Cn115RosterBackgroundHandler）
+    20.7 ○ 角色生命/其它（Cn115CharacterLifeHandler、Cn115RosterRequestHandler）
+
+21. ○ 技能学习、栏位、材料、偏好、觉醒、训练、Buff 换装、疲劳
+    21.1 ○ 技能学习/升级（Cn115SkillLearningHandler）
+    21.2 ○ 技能栏位（Cn115SkillSlotHandler）
+    21.3 ○ 技能材料（Cn115SkillMaterialHandler）
+    21.4 ○ 技能偏好（Cn115SkillPreferencesHandler）
+    21.5 ○ 技能觉醒（Cn115AwakeningHandler）
+    21.6 ○ 修炼/训练（Cn115BoostUpTrainingHandler）
+    21.7 ○ Buff 换装（Cn115BuffSwapHandler）
+    21.8 ○ 疲劳值/恶魔耐力（Cn115DevilStaminaHandler、Cn110PreferenceHandler）
+
+============================================================
+四、任务 / 教程 / 剧情（22/23/24 整体放后面：随主线任务推进时一起修，之后集中测试，不单独出卡）
+============================================================
+
+22. ○ 任务链路
+    22.1 ○ 接任务
+    22.2 ○ 任务进度（击杀/收集/对话/通关）
+    22.3 ○ 交任务/发奖（Cn115QuestFinishHandler）
+    22.4 ○ 放弃任务（Cn115AbandonQuestHandler）
+    22.5 ○ 历史任务（Cn115PastQuestsHandler）
+    22.6 ○ 任务冒险/引导（Cn115QuestAdventureHandler）
+    22.7 ○ 活动任务（Cn115ActivityEventHandler）
+    22.8 ○ PASS 领取（Cn115PassClaimHandler）
+
+23. ◐ 教程 / 剧情
+    23.1 ● 教程 flag 回包（op143）
+    23.2 ● 剧情摘要重播修复（495/1370/2310/426 快照）
+    23.3 ○ 教程结算（Cn115TutorialSettlementHandler）
+    23.4 ○ 教程返回（Cn115TutorialReturnHandler）
+    23.5 ○ 剧情边（Cn115StoryEdgeHandler）
+
+24. ○ 进图 / 结算（你说过这一块先不算，这里只列着不细拆）
+    24.1 ○ 选图（Cn115DungeonSelectionHandler）
+    24.2 ○ 进图加载（Cn115LoadingHandler、Cn115SceneEntryHandler）
+    24.3 ○ 图内移动/房间切换（Cn115MoveMapHandler）
+    24.4 ○ 怪物死亡（Cn115MonsterDeathHandler）
+    24.5 ○ 通关/结算（Cn115ExitSummaryHandler、Cn115SettlementKeyHandler）
+    24.6 ○ 回城/返回选图（Cn115ReturnTownReadyHandler、Cn115ReturnSelectionHandler）
+    24.7 ○ 其它（Cn115AssaultHandler）
+
+============================================================
+五、系统 / 界面 / 其它
+============================================================
+
+25. ○ 系统类杂项（一个类一个小项）
+    25.1 ○ UI 引导（Cn115UiGuideHandler）
+    25.2 ○ 选项/设置（Cn115OptionSystemsHandler）
+    25.3 ○ 心情（Cn110MoodHandler）
+    25.4 ○ 探索俱乐部（Cn115ExplorerClubHandler）
+    25.5 ○ 笔记本（Cn115NotebookHandler）
+    25.6 ○ 誓约选择（Cn115OathSelectionHandler）
+    25.7 ○ 骑士盾（Cn115KnightShieldsHandler）
+    25.8 ○ 图片通信（Cn115ImageCommunicationHandler）
+    25.9 ○ 延迟回声（Cn110LatencyEchoHandler）
+    25.10 ○ 神秘/其它（Cn115OculusHandler）
+
+============================================================
+六、团本 / 军团 / 组队 —— 暂不做（后面开源凑人）
+============================================================
+（不编号，不挑）
+
+============================================================
+附：挑完之后怎么办
+============================================================
+· 回编号即可，例如：“先做 6.1、6.2”、“18.2、18.3 先”。
+· 一个编号 = 一张执行卡；做完实机通过的我把它改成 ●，半成品/待实测改 ◐。
+· 本文件只做挑选用，不改动任何代码和配置。

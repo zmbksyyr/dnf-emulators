@@ -1,0 +1,143 @@
+阶段6d 客户端保护提示文案 35068 改动报告
+日期：2026-12-26
+范围：只改客户端本地化表 dstr.dat 中 ID 35068 的提示文案；Go 服务端、launcher.json、hotfix-g、源码、主库、Script.pvf、sk.dat 均未改；未启动登录器/服务端/客户端，未点界面，未发邮件。
+
+=====================================================================
+一、改动文件与备份
+=====================================================================
+改动文件（唯一改动）：
+  W\launcher\client-copy\dstr.dat
+  W = [workspace]\work\go-migrate-20261224
+  改前：1,980,924 B  SHA-256 3595255b9a7dff4f0491d160d5c1bc3bd7136704ddd46fd5b10e833545123965
+  改后：1,980,936 B  SHA-256 081abc2b2dafa3f48f9d1e56fcc7aa1f0c388e7a3ce3b4fa5e56ea333f45f84e
+
+表项位置与编码：
+  - 文件外层：SC01 头 + XOR 链密文；前 floor(size/256)*256 字节为 AES-256-CBC（零 IV，先 keyB 后 keyA 解密；写回先 keyA 后 keyB），尾部 size%256 字节原样。
+  - 解密后文本：UTF-8，CRLF 行；ID 35068 位于第 10479 行（1-based），旧行内偏移 393018..393032（15B）：
+      改前：35068>dnf_35068
+      改后：35068>保护券已被消耗
+    新行 UTF-8 hex：33353036383ee4bf9de68aa4e588b8e5b7b2e8a2abe6b688e88097（27B）。
+  - 解密文本 textLen：1,980,914 → 1,980,926；payload：1,980,916 → 1,980,928；尾对齐 2B 仍为 00 00。
+
+规格与报告：
+  - W\规格-阶段6d-客户端保护提示文案35068.md
+  - W\阶段6d-客户端保护提示文案35068改动报告.txt（本文件）
+
+备份目录（独立平级目录）：
+  W\backup-阶段6d-客户端保护文案35068-20261226\
+    client-copy\dstr.dat   1,980,924 B  SHA-256 3595255b9a7dff4f0491d160d5c1bc3bd7136704ddd46fd5b10e833545123965
+    manifest.tsv           relative_path / bytes / sha256
+    说明.txt               还原步骤与原件基线
+还原步骤：关闭登录器/客户端后，将备份 client-copy\dstr.dat 覆盖回 W\launcher\client-copy\dstr.dat，核对大小 1,980,924 B、SHA-256 3595255b...；其它文件未改，无需还原。
+
+=====================================================================
+二、定位结论
+=====================================================================
+1) 调用链（客户端 op80 回执保护槽分支）
+  - op80_handler\cmd80_handler.c L263 读取回执 [8:10] 到保护槽 v160；L505-511 当 v160 != 0xFFFF 时调用字符串查找 sub_1478F6ED0(0x88FC)（0x88FC = 35068），结果作为公告文本来源。
+  - 汇编证据：cmd80_handler.asm.txt L841-852
+      0x1450ABD62  mov ecx, 88FCh
+      0x1450ABD67  call sub_1478F6ED0
+      0x1450ABD6C  mov r9, rbx
+      0x1450ABD6F  mov r8, rax
+      0x1450ABD72  mov edx, 1C2h
+      0x1450ABD77  lea rcx, [Buffer]
+      0x1450ABD7E  call sub_1401CC3D0
+      0x1450ABD99  call sub_143220B20（edx=0xB3B=2875）
+  - 强化与增幅两条保护分支共用 35068，故文案为中性短句。
+
+2) 字符串表来源与加载方式
+  - sub_1478F6ED0（0x1478F6ED0）：
+      * 若 byte_150927164 == 0，调用 sub_1478F7070(&var) 懒加载表；成功后置 1。
+      * 表对象：sub_1494CCA30()；查表：sub_1494CB9C0(table, id, &out)；命中返回 *out。
+      * 未命中回退：sub_1476ABF10(&unk_14C05A648)，该内联加密串解出 getStr(%d) == none（并非 dnf_35068）。
+  - sub_1478F7070（0x1478F7070）：
+      * GetCurrentDirectoryW 取当前工作目录，拼 word_14C05A5E0 解出的 "\dstr.dat"；若 *(BYTE*)(qword_14F97CB38+363) != 0 则拼 word_14C05A600 的 "\krdstr.dat"；word_14C05A5C0 为日志标签 "loadString"。
+      * 调 sub_1494CBE20(table, path, log, keyA_ptr, keyB_ptr) 载入。
+  - sub_1494CBE20：读取文件；加密长度 = size - (size & 0xFF)（按 256 字节向下取整）；密钥为 0x14C217820 / 0x14C217870 两串 ASCII hex（01556378... keyA、81EA0E0D... keyB，hex 解码成 32B）；AES-256-CBC 零 IV 无填充，先 keyB 后 keyA，两次 in-place 解密；尾部 size%256 字节原样。
+  - sub_1494CBAC0：校验魔数 SC01；偏移 +4 取 uint32 textLen；偏移 +8 起按 4 字节做 XOR 链解码（首 dword 种子 0x5819AF17 = 1478078231，dec = enc ^ prev，prev = enc）；前 textLen 字节为 UTF-8 文本；尾部 4 字节对齐，原件尾 2B=00 00。
+  - 文本行格式（sub_1494CC1D0 + sub_1494CB740）：<十进制ID>><文本>，// 开头为注释；ID 为直接数值，无前缀、无偏移、无分表；查表按 ID 数值直接比较（不是哈希前缀，也不从 PVF 读取）。
+  - 自验：用原 dstr.dat 做“解密→重新编码→加密”逐字节比对，exactMatch=true，SHA-256 完全复现原文件，证明格式/密钥/尾部规则正确。
+
+3) ID 35068 为何显示 dnf_35068
+  - dstr.dat 解密文本第 10479 行原本就是：35068>dnf_35068。
+  - 即 ID 35068 条目存在、查表命中，返回的就是占位文本 "dnf_35068"；并非条目缺失、表截断或回退。真正查不到时回退文本是 "getStr(35068) == none"。
+  - 全表共 1,338 个 dnf_* 占位（本次只改 35068 后剩 1,337 个）。
+
+4) 游戏实际读取的资源与副本关系
+  - launcher.json：client.dir = "..\client-copy" → W\launcher\client-copy；启动器代码 launcher\cmd\launcher\gui_session.go:783 将 cfg.Client.Dir 传入 client.BuildPlan，客户端工作目录即该目录。
+  - 因此客户端 GetCurrentDirectoryW + "\dstr.dat" 实际读取：W\launcher\client-copy\dstr.dat（本次唯一修改）。
+  - [客户端目录]\dstr.dat 与改前 client-copy 原件相同（SHA-256 3595255b...），但本登录器不读取 F 盘；本轮未改 F 盘。
+  - client-copy\SideGamePlay\dstr.dat（1,783,504 B）属 DNF_SGM.exe 侧玩目录，不按主客户端 SC01/主密钥格式；主客户端不读它，本轮未改。
+  - Script.pvf / sk.dat 与本次 UI 公告字符串无关；未做 PVF 写回、未同步指纹、未跑 pvf.py stat。
+  - 校验影响：client-copy\LocalFileList.json 登记 Root dstr.dat 仅有 file_size=1980924（无哈希）；本登录器 Go 源码无 LocalFileList 引用（grep 0 命中），DNF.exe/DNFBase.dll/GameLoader.exe 二进制内无 LocalFileList/dstr.dat 明文字符串。改后大小 1,980,936，本登录器不受影响；官方更新器若运行可能按清单提示修复，提醒不要运行官方更新器。
+
+=====================================================================
+三、文案
+=====================================================================
+最终文本（用户 2026-12-26 本轮补充定稿，7 个字符，无句号、无前后缀）：
+  保护券已被消耗
+来源说明：
+  - 盘上官方 56.5.15.0 简体原文未找到；客户端 dstr.dat 中 35068 原值即占位 dnf_35068（此前 PVF string/*.chn.str 抽表也未见独立 35068 UI 串）。
+  - 按用户本轮补充口径定稿为“保护券已被消耗”，中性表述，强化/增幅保护分支共用均通顺。
+  - 待用户实机过目确认。
+
+=====================================================================
+四、实施与校验
+=====================================================================
+改动：
+  - 仅替换 dstr.dat 解密文本第 10479 行：35068>dnf_35068 → 35068>保护券已被消耗；
+  - 按原 SC01 头/XOR 链/双 AES-CBC 格式写回；其余行逐字节不变；未改其它文件。
+
+校验输出原文：
+$ dstr_tool.exe verify W\launcher\client-copy\dstr.dat
+  size=1980936 textLen=1980926 payloadLen=1980928 pad=2 sha256=081abc2b2dafa3f48f9d1e56fcc7aa1f0c388e7a3ce3b4fa5e56ea333f45f84e
+  padbytes=00 00
+  reenc-size=1980936 exactMatch=true reenc-sha=081abc2b2dafa3f48f9d1e56fcc7aa1f0c388e7a3ce3b4fa5e56ea333f45f84e
+
+$ dstr_tool.exe show W\launcher\client-copy\dstr.dat 35068
+  match: "35068>保护券已被消耗"
+
+$ dstr_tool.exe stats W\launcher\client-copy\dstr.dat
+  lines=46264 ids=40910 dupIDs=0 dnfPlaceholders=1337
+  35068 count=1 value="35068>保护券已被消耗"
+
+解密文本 diff：
+  old=1,980,914 B，new=1,980,926 B，delta=+12 B；
+  仅偏移 393018..393032 的 15B 行变为偏移 393018..393044 的 27B 行；
+  prefix equal=true，suffix equal=true，all other equal=true（old[:pre]+old[old_end:] == new[:pre]+new[new_end:]）。
+
+未跑 pvf.py stat / 指纹同步：本次修法不在 PVF（dstr.dat 是外部本地化表）；Script.pvf、sk.dat、LocalFileList.json 均未动，无需同步。
+其它同因占位 ID（只列不改）：
+  - 全表共 1,337 个 dnf_* 占位（改前 1,338 含 35068）；周边示例：35058、35059、35060、35066、35067、35069。
+
+受保护文件哈希复核（改动前后一致）：
+  hotfix-g exe      14,385,152 B  66b2dab93da3aae8872e10ed4f72556aa2310cf8e8bc512d766578838c677bb1
+  launcher.json         5,184 B  dc8899d5213aa38f99836b342bd5b2f255aa28f728873cbc50802676341149e4
+  characters.sqlite   319,488 B  bc00f96c0959f87a3d336c7693dc52395f1d3e2bfa12c2f9a20a78b2fdfcb4e1
+  Script.pvf      852,412,508 B  8e5bb991d551230d01b22fbc0d89f6a1ebd7bd7adbd9f91282fa012043e1a0f2
+  sk.dat                2,944 B  56e485dd780df4d99a684acd04b42ab5557d0f39e5052669b407c0285826bc11
+  LocalFileList.json 3,395,905 B  1f24a8b233753f29ba038bec187cb0b394601bda7704f68663e9d2d118ff2915
+  F dstr.dat         1,980,924 B  3595255b9a7dff4f0491d160d5c1bc3bd7136704ddd46fd5b10e833545123965
+
+=====================================================================
+五、未闭合 / 风险（最多 3 条）+ 下一步建议（最多 3 条）
+=====================================================================
+未闭合/风险：
+  1. 仅静态读回与格式自检通过，客户端 GUI 实际公告显示尚待用户重启登录器后实机确认。
+  2. LocalFileList.json 中 dstr.dat 的 file_size 仍为 1980924（本登录器不读该清单，DNF.exe 也未见 LocalFileList 引用）；若运行官方更新器可能提示文件大小不一致/尝试修复，建议勿运行官方更新器。
+  3. SideGamePlay\dstr.dat 与 F 盘副本未改；主客户端不走这两份，但若以后启动侧玩/官方目录，需要另行同步同样文案。
+下一步建议：
+  1. 用户按【六】步骤重启登录器 + 服务端 + 客户端，带保护券点至失败，确认公告显示“保护券已被消耗”。
+  2. 若实机仍显示 dnf_35068，先确认启动的客户端目录/工作目录确为 W\launcher\client-copy（或是否启动器尚未重启），再回报；可用备份 dstr.dat 一键还原。
+  3. 实机通过后阶段 6 按原计划收尾；不要运行官方更新器。
+
+=====================================================================
+六、用户实机复测步骤确认与提醒
+=====================================================================
+1) 【保护弹窗/文案】背包材料页槽 129 有 10007370×20（神圣的增幅保护券），带保护对 penalty3 档目标（slot33/34 增幅 +11，或 slot31/32 强化 +12）点至失败：主窗失败提示照旧，公告应显示“保护券已被消耗”（不再是 dnf_35068）；目标不碎、等级到保底、保护券 −1、材料金币照扣。
+   - 提醒：10007370 是增幅保护券；普通强化用仓库里的 2683432 旧保护券，要用需先从仓库移回背包。
+2) 【普通强化碎装】无保护用 slot31/32（+12，身上别带会被自动选中的保护券）：失败应得 无色小晶块×27 + 强烈之痕迹×4，都在背包“材料”页。
+3) 【增幅碎装】先把 10007370 从背包移出（否则付费增幅会自动选它挡碎装），用 slot33/34（增幅 +11）点至失败：应得 无色小晶块×27 + 浓缩的纯洁之骸×1，都在材料页。
+4) 【连续强化/增幅】成功后不重选可继续点、材料按行数量扣；2A 固定/便携券、Safe 仍正常。
+   - 本次阶段6d只改客户端保护提示文案（35068），Go 服务端/launcher.json/主库/hotfix-g 均未改；需重启登录器（及客户端）后才会读取新 dstr.dat。

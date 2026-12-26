@@ -1,0 +1,12 @@
+批次	优先级	业务ID	为何先做	涉及Go文件（预计）	565接口	验收路径	预计状态
+批次01	P0	频道(CHANNELINFO/目录/选择/切换)	用户点名核心缺口；图鉴等通知会话字段依赖CHANNELINFO	internal/gamewire/channelinfo*.go; internal/channel/channel.go; cmd/channelprobe/main.go	NOTI1 CHANNELINFO 0x50dc7d0；频道目录0x14563FD90/0x145643580	离线单测+隔离构建+565实机进游戏看频道信息	先取证后实现
+批次01	P0	游戏结束(退出/回选角/重登)	用户点名核心缺口；每日使用高频	cmd/channelprobe/main.go; internal/gamewire/menu.go; internal/world/relogin.go	CMD3/7/2285 565退出序列	离线会话测试+565实机退出/重登	先抓序列后修
+批次01	P0	主线任务闭环(含CMD36传送)	用户点名“主线BUG还在”；核心可玩链	internal/gamewire/world_requests.go; internal/world/session.go; internal/quest/*.go; internal/catalog/quest*.go	565 CMD36实测32B；NOTI21任务列表	单测+565实机按旧端主线节点走	本轮先做CMD36兼容
+批次01	P0	冒险团(CMD1395+完整业务)	用户点名核心缺口；当前adventure_info_rejected	internal/gamewire/adventure.go; internal/characters/adventure*.go; cmd/channelprobe/main.go	565 CMD1395 u32角色号+12B请求、handler 0x10938a0	单测+565实机打开冒险团	本轮先修请求识别/停止错包
+批次02	P0	掉落/Hell/未央/图书馆/组掉落	旧端阶段66-88核心业务证据	internal/catalog/dungeon.go; internal/catalog/drop_pool.go; internal/tutorial/loot.go	按565副本入口	数值向量+回归测试+实机副本	待批次01后
+批次02	P1	资金物品/商城/邮件/金库	旧端account_cash*等10表缺口	internal/characters/cera*.go; wallet.go; mail*.go; vault.go	565商店/邮件CMD	单测+实机	待批次01后
+批次03	P0	公会/假人/Lua	整块缺失	新增internal/guild、internal/robot、Lua桥	待565入口取证	先建表与离线测试	待后续
+批次04	P1	拍卖/结婚/同乡会/特殊副本	整块缺失	新增模块	待取证	先证语义	待后续
+批次05	P2	社交/技能combo/称号成就/其他	补充完整性	对应包	待取证	按业务域逐项	待后续
+WP4	P1	事务/幂等/回滚/重启/重连	总卡要求	跨模块+测试	无	独立内存库/OUT存档副本	贯穿各批
+WP6	P0	最终验收与总账收口	总卡要求	无	全量565实机	用户集中验收	最后

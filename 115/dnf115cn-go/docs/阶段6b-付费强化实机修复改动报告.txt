@@ -1,0 +1,192 @@
+阶段 6b（op80 付费强化/增幅实机修复 A/B/C + 夹具）改动报告
+生成日期：2026-12-26
+状态：A/B/C 源码、单测、gofmt/vet/全量与定向测试、hotfix-f 构建、launcher.json 三键、步骤 E 夹具均已完成；未启动登录器/服务端/客户端，未点界面。
+
+路径约定：
+T = [workspace]\DNF台改逆向资源\太初之路客户端逆向\频道协议P05-运行期观测-20261223\diag-channelinfo-fix-20261224-0320\src\server
+W = [workspace]\work\go-migrate-20261224
+BIN = [workspace]\DNF台改逆向资源\太初之路客户端逆向\频道协议P05-运行期观测-20261223\diag-channelinfo-fix-20261224-0320\bin
+
+======================================================================
+1. 改动文件与备份
+======================================================================
+已修改/新增源码与测试（T 下，行数/字节/SHA-256）：
+
+internal\catalog\paid_upgrade.go	712 行	24888B	49f2e690bf8dbd0072f402ebabe862091c08f41303da092c3a04d8aed42c9222
+internal\gamewire\upgrade_ticket.go	199 行	6827B	cd66790cc1a78a039b8b79331f04fd9f103c7632e6a93fe9f88fc79392b2c3bf
+internal\characters\upgrade_ticket.go	324 行	12952B	9c94748f9cc7ec9e8169f4dca7e59330442ceeaac26ab43fdf71bf61b6d9ee8c
+cmd\channelprobe\equip_ticket.go	819 行	27619B	279868a8aa69028919bf20db9a0e6cc80cfcac33fe17fc58b0c0fe5468173873
+cmd\channelprobe\main.go	4382 行	203482B	4d1ab6dcd53162d0a1e8c3a83e5edfe286e9c2a2d4f8628d6dca66f8bfa856db
+internal\catalog\upgrade_ticket_test.go	258 行	10971B	797f51a5ec0746372d9681188a92faeb875906e38c29f5a5a79c98a75b353548
+internal\gamewire\upgrade_ticket_test.go	180 行	6596B	72107ad5066cbcab8f0529973833c528472429b2d236a8db2a335e3d77fc9682
+internal\characters\upgrade_ticket_test.go	284 行	12356B	98652094ea08eaeddb510c12e54ef9992c3a73d324d41b9680064ab54dd529a5
+cmd\channelprobe\equip_ticket_stage6_test.go	502 行	29720B	d87de0b41e7e34d49aaa6ea9721084223af0ae37f930c08504d62a2b405e9460
+cmd\channelprobe\equip_ticket_test.go	508 行	25559B	866fa88994eb6c35d96aa0282e60ac402de79d6eccebcfc3e88aba1fef90f5f3
+
+本轮新增的报告/记录/工具（W 下）：
+- 阶段6b-付费强化实机修复改动报告.txt（本文件）
+- 记录\20261226-阶段6b-夹具发放记录.md	2926B	ac68a07b3d88157dd22682180d2ba532d415c74c0c8de86408cbedde37c70552
+- 记录\20261226-阶段6b-夹具-前后快照.json	23401B	33a661132b877b0a09374f4cb72ac5e8f2b148e498655d7123126c00de5d79d7
+- tools\stage6b_apply_fixture.py	9941B	e9844a9ed48a6ae05c82863a96da398b21689c73d3dcf91484c714e41cc06ab9
+- tools\tmp\stage6b-targeted-final.txt	3237B	c314be14991a1ed7fa6ed63ca6c03533d3960627fe0deb1b61fc0f04bdfe9dbd
+
+备份：
+- 改前基线目录 W\backup-阶段6b-实施-20261226\：7 个基线源码/测试文件 + manifest.tsv + 说明.txt。
+  * 实际情况说明：实施时该目录实际只落盘了 internal\catalog\paid_upgrade.go 一份基线副本，未生成 manifest.tsv/说明.txt；本轮收尾复核发现后，从上一份独立的改前基线目录 W\backup-阶段6b-付费强化实机修复-20261226\（03:54，manifest 与 hotfix-e 基线哈希一致）把其余 6 份基线文件原样补齐并生成 manifest.tsv（SHA-256 bbaee0e70fae31500197c54ba53d08672afb04f14d2b36813f8841ad5a149a44）与 说明.txt（SHA-256 2ae16f2ef5e6e689d34804b9bd80c53207c653192e787685ad1ac4fdc34bf74a）。7 份副本逐文件核对 SHA-256 均与步骤 0 卡面基线完全一致，未混入本轮修改后的内容；paid_upgrade.go 为 04:02 原基线副本（9607e151…，与上一目录同哈希）。
+  * manifest 基线摘要（相对路径 行数/字节/SHA-256）：
+    internal\catalog\paid_upgrade.go	643	21370	9607e1515c6693a7058189d00c7ae4c53f502073bdb9a824651079f85e63c7a5
+    internal\characters\upgrade_ticket.go	222	8679	af72f100b07ba8142555e572c2d15d49429177b183050a91b412b768ab74d7ab
+    internal\gamewire\upgrade_ticket.go	181	6142	3a3a356d72757ceca07733b09f04702d36f5b87cdf35d11e387a22aaadb7b037
+    cmd\channelprobe\equip_ticket.go	729	24652	1fff89fc7e419ca4929bb9e515ecc51a515dfedb5226ec7628eccc646c910d3c
+    cmd\channelprobe\main.go	4365	202737	991d7c0f377740ad1455c894e6d242ee77b674d23d76e72816afb1a642228207
+    cmd\channelprobe\equip_ticket_stage6_test.go	321	18680	2a7418338cc6ac360cf431698a309b5c001a457d199b040b23f877a9d4a8064a
+    cmd\channelprobe\equip_ticket_test.go	508	25530	1876d50fed588163d94d3ccdb263c957da502199d2c6c4eef737539a8696f210
+- 上一份改前基线目录 W\backup-阶段6b-付费强化实机修复-20261226\：保留 manifest.tsv（上述 7 文件哈希 + 旧 launcher/主库哈希）、launcher.json.pre-6b.bak、evidence\截图1..5、阶段6b-实机测试后总结-20261226.txt。
+- W\launcher\configs\launcher.json.hotfixf-pre.bak：5184B，SHA-256 9b608455ab1169fe759ade9a27bbe805527e19be4a9a9bd76834c5597096f88f（hotfix-e 版，与卡面一致）。
+- W\launcher\data\characters.sqlite.6bfix-pre.bak：311296B，SHA-256 54460a4e41840edf35fc68c3919d430f8c82972c82ba9696c7a16306a780b893，integrity ok（此前 backup API 备份，本轮未覆盖）。
+- hotfix-e 原地保留未动：14,341,120B，SHA-256 4df198c5df55568bfdaf47b7831b4db9cf89b201d304e04c8ad19f9fb1845816。
+
+======================================================================
+2. 构建与测试
+======================================================================
+- gofmt：对上述 10 个改动/新增文件执行 gofmt -l，输出为空（gofmt_l_count=0，exit 0）。
+- go vet ./...：仅剩既有告警 internal\catalog\amplify.go:269:9: return copies lock value: dnflocal/internal/catalog.Amplification contains sync.Mutex（exit 1）；本次新增/改动处无新增 vet 告警。
+- 定向新测试（2026-12-26 收尾复跑，日志 W\tools\tmp\stage6b-targeted-final.txt，全部 PASS）：
+  ./internal/gamewire -run 'TestEncodeDestructionNotice33Bytes|TestEncodeUpgradeTicketSuccessDestructionRewards'
+    --- PASS: TestEncodeUpgradeTicketSuccessDestructionRewards (0.00s)
+    --- PASS: TestEncodeDestructionNotice33Bytes (0.00s)
+    PASS / ok dnflocal/internal/gamewire 0.053s
+  ./internal/catalog -run 'TestPaidUpgradeDestructionBonusFromRealPVF|TestUpgradeTicketStackableDefFromRealPVF'
+    --- PASS: TestUpgradeTicketStackableDefFromRealPVF (13.62s)
+    --- PASS: TestPaidUpgradeDestructionBonusFromRealPVF (12.31s)
+    PASS / ok dnflocal/internal/catalog 26.537s
+  ./internal/characters -run 'TestCommitUpgradeTicketDestroyTargetAtomicRollbackAndReplay'
+    --- PASS: TestCommitUpgradeTicketDestroyTargetAtomicRollbackAndReplay (0.00s)
+    PASS / ok dnflocal/internal/characters 0.061s
+  ./cmd/channelprobe -run 'TestPaidUpgradeQuoteGoldFormula|TestPaidUpgradeRejectsUnaffordableGold|TestPaidUpgradeSafeFailureIncrementsCounter|TestPaidUpgradeProtectionBlocksPenalty3AndWinsBadge|TestPaidUpgradeCommitReplayDoesNotDoubleCharge|TestPaidUpgradeDestructionNormalReward3243AndAmplifyReward3244|TestPaidUpgradeDestructionRewardMergeAndStackLimit|TestProcessUpgradeTicketProtectionAndUnsupported2A'
+    --- PASS: TestPaidUpgradeQuoteGoldFormula (13.88s)
+    --- PASS: TestPaidUpgradeRejectsUnaffordableGold (0.04s)
+    --- PASS: TestPaidUpgradeSafeFailureIncrementsCounter (0.04s)
+    --- PASS: TestPaidUpgradeProtectionBlocksPenalty3AndWinsBadge (0.09s)
+    --- PASS: TestPaidUpgradeCommitReplayDoesNotDoubleCharge (0.04s)
+    --- PASS: TestPaidUpgradeDestructionNormalReward3243AndAmplifyReward3244 (0.09s)
+    --- PASS: TestPaidUpgradeDestructionRewardMergeAndStackLimit (0.09s)
+    --- PASS: TestProcessUpgradeTicketProtectionAndUnsupported2A (0.12s)
+    PASS / ok dnflocal/cmd/channelprobe 14.846s
+  注：这 4 条 go test 命令在测试全部 PASS、输出 ok 之后均因 W\tools\tmp 的既有清理问题返回 exit=1：
+    go: unlinkat [workspace]\work\go-migrate-20261224\tools\tmp\go-build[临时目录]\b001: The directory is not empty.
+  属既有 TEMP 清理环境问题，不是测试断言失败；日志中无 --- FAIL。
+- 旧用例更新点：equip_ticket_stage6_test.go 中 Quote 断言 Count 由旧预期 1 改为表 row.count（normal coat+4=50、weapon+0=10、high+4=50、amplify coat+4=5、normal coat+12=160/Penalty3、amplify coat+10/11/12=11/12/13）；相关付费测试材料种子改足量（如 seed3037×100、保护测试 seed3037×2000、Replay seed3037×100），原“paid 无保护 penalty3 被拒绝”预期改为碎装成功；equip_ticket_test.go 中 TestProcessUpgradeTicketProtectionAndUnsupported2A 的 paid seed 改 100、Remaining 预期 90、MaterialCount=10。
+- 全量 go test -work -count=1 ./...：结果存 W\tools\tmp\stage6b-go-test-full.txt（44893B，SHA-256 03812edc0d1db937521959572ff8006e02f413bf4b0d1fbfd94633bd67eebde7，exit 1）。包级失败集合：cmd/catalog560、cmd/channelprobe、internal/adminweb、internal/catalog、internal/characters、internal/gamewire、internal/quest、internal/tutorial、internal/world；与既有基线 W\阶段5b-go-test-all.log 的包级失败集合一致，原因主要是既有相对路径 data json 缺失、TEMP unlinkat 清理、既有基线断言；无本次升级券/付费强化相关新增失败。cmd/channelprobe 全包日志另存 W\tools\tmp\stage6b-channelprobe-all.txt，失败仅缺 data json、TEMP unlinkat 与既有 TestMissingMaterialNoticeUsesPVFNameAndBatchDeficit / TestLegacyQuestRestoreIsQuarantinedFor565 等，无 UpgradeTicket/TestPaid 失败。
+- 构建：在 T 下 GOOS=windows GOARCH=amd64 执行 go build -trimpath -o <BIN>\channelprobe-entry565-hotfix-f.exe ./cmd/channelprobe，exit 0。
+  产物：<BIN>\channelprobe-entry565-hotfix-f.exe
+  大小 14,373,376B；SHA-256 da59f836809db0df2a9d011b57350c7508ef09460f1d9f0fe0de752dbe7364b3；mtime 2026-12-26 04:19:34。
+  二进制检查：已找到 488 碎装文案 GBK 28 字节 needle，首个出现位置字节偏移 9318080（0x8E2EC0）。
+- launcher.json 三键已改（其余键未动）：
+  exePath: ...\bin\channelprobe-entry565-hotfix-f.exe
+  expectedExeSize: 14373376
+  expectedExeSha256: da59f836809db0df2a9d011b57350c7508ef09460f1d9f0fe0de752dbe7364b3
+  新 launcher.json：5184B，SHA-256 19e7ea27e2b48e2972779e11505b63a558c8be4bed4c7d1a6523d3b9c19b6974。
+  与 launcher.json.hotfixf-pre.bak 逐行对照：Compare-Object 共 6 项 = 3 行旧值 + 3 行新值，即只改了 exePath / expectedExeSize / expectedExeSha256 三处；按 configs 目录解析 exePath 得到 hotfix-f 且 size/sha 与 expected 一致。
+  未启动：当前无 dnf-launcher-v0/channelprobe 进程，39400/39401/40629 均无监听。
+
+======================================================================
+3. A 材料扣数（付费非 Safe 只扣 1 的修复）
+======================================================================
+改动位置：
+- internal\catalog\paid_upgrade.go:32-37：paidTableRow 原 cost float32 改为 count uint32。
+- internal\catalog\paid_upgrade.go:341-348：parsePaidRow 将 PVF 表 rowTokens[15]（第 15 列，材料数量）按整数解析，要求 >0 且可放入 uint32；非法时报 invalid material count cell 15。
+- internal\catalog\paid_upgrade.go:553-560：Safe 分支保持返回 Count: row.count（原有正确行为不变）。
+- internal\catalog\paid_upgrade.go:565-577：付费非 Safe 分支删除 Count: 1（原 L537 硬编码），改为 Count: row.count（L577）；RequirePaid 的 protectedDestruction 参数仍保留用于防御性检查，调用方 paid 恒传 true（见 B）。
+
+PVF 实抽 count 表（etc__upgrade.etc / etc__amplifyupgrade.etc 实表；单测用真实 PVF）：
+- 普通强化 normal：行 0（+0）count=10；行 4（+4）count=50；行 12（+12）count=160；weapon +0=10、高等级 +4=50（测试断言覆盖）。
+- 增幅 amplify：行 4 count=5；行 10（+10→+11）count=11；行 11（+11→+12）count=12；行 12（+12→+13）count=13。
+- 安全强化 safe：行 0 count=40 等，Safe 分支继续用 safe 行 count，未改变。
+- 例：付费安全强化 +0→+1→+2→+3 实机旧日志扣 40/41/43（safe 行）保持正常；本次修复后普通付费 +4 扣 50、+12 扣 160，增幅 +10→+11 扣 11、+11→+12 扣 12。
+新 Quote 断言：TestPaidUpgradeQuoteGoldFormula PASS（normal coat+4=50、weapon+0=10、high+4=50、amplify coat+4=5、normal coat+12 Count=160/Penalty3、amplify coat+10/11/12 Count=11/12/13）；TestPaidUpgradeDestructionNormalReward3243AndAmplifyReward3244 等断言实际扣 160/12 与金币。
+
+======================================================================
+4. B 无保护 penalty3 碎装
+======================================================================
+4.1 RequirePaid 参数调整：
+- cmd\channelprobe\equip_ticket.go:468：cat.RequirePaid(..., protectedDestruction=true, req.Safe, ...)。按蓝本 Cn115UpgradeTickets.cs UsePaid 的 paid.Require(protectedDestruction: true, ...) 恒 true；不再因“无保护”直接报 destruction unsupported。
+- internal\catalog\paid_upgrade.go:570-572：保留 penalty3 && !protectedDestruction 的拒绝检查（防御性，paid 调用恒 true）；Portable 无保护 penalty3 仍在 cmd\channelprobe\equip_ticket.go:619-622 明确拒绝（portable destructive upgrade compensation not implemented），paid Safe 出现破坏档在 623-625 拒绝（unsupported）。
+4.2 PVF 实抽与 DestructionBonus：
+- internal\catalog\paid_upgrade.go:243-289：实际解析 [disjoint bonus item]（DisjointBonusItem）、[equip level const]（DestructionMinLevel）、[upgrade const for bonus item count]（DestructionLevelOffset）、[upgrade failed bonus weight by rarity]（稀有度权重，支持 rare/unique/epic/chronicle/legendary/mythology/primeval；common/uncommon 未给缺省 0；重复/未知名/非法数值报错）。
+- internal\catalog\paid_upgrade.go:584-607：DestructionBonus(mode, level, target) 返回 (bonusItem, count, error)：item = DisjointBonusItem；若 target.MinimumLevel >= DestructionMinLevel 且 n=level-DestructionLevelOffset > 0，则 value = float32(n*n) * weight[target.Rarity]，拒绝 NaN/Inf/<0/>=2^32，返回 uint32(value)（按蓝本 checked((uint)num2) 截断）。
+- 实抽结果（TestPaidUpgradeDestructionBonusFromRealPVF PASS）：normal（强化）奖励模板 3243、amplify（增幅）奖励模板 3244；阈值 [equip level const]=40、offset=10；rarity2 权重 1.0：level10→0、level11→1、level12→4；amplify level11→1、level12→4；MinimumLevel 39 闸门→0、40 生效；rarity4（epic）权重 1.5：level11=1、level12=6；common 权重 0→0；非法 mode 报错。
+- 3243/3244 的 StackableDef 实抽：均为 [material]，stack_limit=0，EffectiveStackLimit=1,000,000；单测 TestUpgradeTicketStackableDefFromRealPVF PASS（日志值）。
+4.3 command488 通知：
+- internal\gamewire\upgrade_ticket.go:16-32：destructionNoticeGBK 为 GBK("装备因强化或增幅失败而破碎。") 共 28 字节：
+  d7b0b1b8 d2f2c7bf bbafbbf2 d4f6b7f9 caa7b0dc b6f8c6c6 cbe9a1a3
+- EncodeDestructionNotice() 返回 33 字节明文 body：[0]=0、[1:5]=LE32(28)=1c 00 00 00、[5:33]=上述 GBK；完整 hex：
+  001c000000d7b0b1b8d2f2c7bfbbafbbf2d4f6b7f9caa7b0dcb6f8c6c6cbe9a1a3
+- 单测 TestEncodeDestructionNotice33Bytes 逐字节断言 PASS；hotfix-f 二进制中已检索到该 GBK 28 字节（字节偏移 9318080）。
+4.4 equip_ticket.go 碎装判定/奖励/应答：
+- cmd\channelprobe\equip_ticket.go:618：destroyed := !won && step != nil && step.Penalty==3 && !protectTriggered（仅付费路径；portable 上方显式拒绝）。
+- :632-635：destroyed 时 targetAfter 拷贝 targetBefore，保持原等级/原 212B（不升不降）；:653-657：failureArg=3、OutputFailureResult=3；有保护时 :615-616 仍 FailureResult=2。
+- :660-667：consume = quote.Count（paid 路径按 row.count），out.MaterialCount=consume；金币/材料照扣。
+- :670-728：调 cat.DestructionBonus；bonusCount>0 时禁止奖励模板与支付材料同模板；校验 StackableDef 存在且可堆叠（stackable）与 count<=EffectiveStackLimit；优先合并 space0 中 slot9..159 现有同模板 stackable（quantity+bonusCount<=limit，取最小 slot）生成 Merge grant；否则扫描 space0 第一个被 items/stackable 都未占用的空槽 9..159 生成 insert grant；无空槽则 rejectUpgrade("No room for destruction reward")。
+- :778-798：应答带 Rewards（EncodeUpgradeTicketSuccess，仅 !Won && FailureResult==3 写入）；commit 带 DestroyTarget=destroyed、StackableGrants=grants；:816-817：只有 commit 成功后才把 out.Destroyed/out.Rewards 写入 outcome；:202-215：replay 回执 receipt[12]==3 时还原 Destroyed 与 Rewards（offset19 数量、offset20 起每条 10B: slot u16/item u32/count u32），replay 不重复删/发/扣。
+4.5 characters 原子事务（internal\characters\upgrade_ticket.go）：
+- :24-30 新增 StackableGrant{Slot,Template,Before,Quantity,Merge}；:53-58 UpgradeTicketCommit 新增 DestroyTarget bool 与 StackableGrants []StackableGrant。
+- :109-111：DestroyTarget 必须配 Response[12]==3，否则拒绝；:113+ 对接管 grants 做槽位/模板/数量/溢出/冲突校验；replay 命中在事务前段（约 :137）直接返回缓存响应，不重放删除/发奖。
+- 同一 SQL 事务内顺序：校验并扣减源材料（Stackables）、金币（GoldCost/GoldBefore，影响行数必须 1）；处理 grants：Merge(:245-270) 校验现有槽 template/quantity==Before 后 UPDATE quantity（影响1行），insert(:272-290) 校验 stackable_items 槽空且 items(space0) 槽空后 INSERT；destroy(:294-310) 依次 DELETE item_random_options、DELETE item_growth、DELETE items（id/character/space/slot/template 且 rowsAffected 必须 1）；非 destroy 才 upsert item_growth；写 item_use_replay(:316-319)；Commit(:320)；任一步失败整体回滚。
+- 单测 TestCommitUpgradeTicketDestroyTargetAtomicRollbackAndReplay PASS：先占用奖励槽10→整事务回滚（items/growth/random_options/钱包/材料不变且无 replay）；改槽9成功后目标及卫星表行消失、发3243×4、扣金币676728/材料200→40，replay 不二次删/发/扣。
+4.6 main.go events 与 488 发送（cmd\channelprobe\main.go）：
+- :2362-2367 构造 rewardEvents（每项 {slot,template,count}）。
+- :2368-2392 baseEvent 新增字段：material_count（outcome.MaterialCount）、destroyed（outcome.Destroyed）、rewards（rewardEvents）、replayed（outcome.Replayed）；原有 source_slot/source_item/source_before/remaining、failure_result/won/chance/roll、gold_cost、target_* 等保留。
+- :2414-2433 仅当 outcome.Committed && outcome.Destroyed && !outcome.Replayed：
+  1) 记事件 upgrade_80_destroyed，字段：role、target_space、target_slot、target_item、previous_level、new_level（保持不变）、failure_result（3）、gold_cost、material_item、material_count、rewards、guarantee=true。
+  2) send(0, 488, gamewire.EncodeDestructionNotice())；成功发送后记事件 upgrade_80_destruction_notice_sent，字段 role、command=488、plain_bytes=33。
+  3) 顺序在 op80 应答 send(1, frame.ID, outcome.Response) 之后（:2359）、后续刷新之前。
+4.7 单测与边界：
+- TestPaidUpgradeDestructionNormalReward3243AndAmplifyReward3244 PASS：normal coat+12 失败→3243×4 slot9；amp coat+11→+12 失败→3244×1 slot9；FailureResult=3、response 56B、receipt[12]==3、Delete 目标、扣 160/12 材料与金币、replay 复用。
+- TestPaidUpgradeDestructionRewardMergeAndStackLimit PASS：现有3243×2 slot70 合并至6；limit-3 无法合并时新开空槽9。
+- 有保护 penalty3 用例（TestPaidUpgradeProtectionBlocksPenalty3AndWinsBadge）PASS：FailureResult=2、耗保护券、不 Destroyed。
+- 边界：未做融合石/邮件/Armory 军械库链路、全量 RefreshAsync；portable 无保护 penalty3 保持拒绝；paid Safe 碎装未支持；这些均按卡面范围。
+
+======================================================================
+5. C 成功后只发单槽/删除尾部多余全量快照
+======================================================================
+- 删除的多余发送：基线 main.go 尾部（约为基线 L2477-2488 附近）`if outcome.Committed && hasSlots { send(0, 13, MainInventorySnapshot...) ... }` 无条件补发的 command13 全量背包快照已删除；当前 cmd\channelprobe\main.go:2444-2483 的结构是：
+  * if outcome.Committed && hasSlots：逐槽只发 command14（EncodeEquipmentEditSlot / 金币用 EncodeEquipmentEditGold），并记 upgrade_80_slot_update；发送完直接跳过 else；
+  * else（失败/拒绝/碎装无 slots）：才发 command13 MainInventorySnapshot，bagsSent=true，记 upgrade_80_bags_snapshot。
+  因此成功/普通失败有 slots 路径不再出现任何 command13；只有碎装/失败无槽位才发全量快照。
+- 当前 op80 回包及刷新顺序（main.go）：
+  1) :2359 先回 op80 response（碎装时为带 Rewards 的 56B receipt，receipt[12]==3）；
+  2) :2414-2433 若 destroyed&&!replayed 记 upgrade_80_destroyed，发 command488 碎装通告（33B），记 upgrade_80_destruction_notice_sent；
+  3) :2444-2483 有 slots（成功/普通失败）→ 逐槽 command14；无 slots（碎装/失败/拒绝）→ command13 全量背包快照；
+  4) :2484-2505 若 target_space==3（目标穿戴中）再发 command2 基本外观刷新（UserInfoBasic565WithEquipment）及 avatarVisualRefreshPackets 外观/角色刷新；
+  5) :2512-2514 记 upgrade_80_refreshed（含 target_space/slot/bag_rows/gold/bags_sent）。
+  即碎装 target_space=3 的顺序为：response → command488 → command13 全量 → command2 basic → avatarVisualRefreshPackets（target_space=0 碎装无最后这组角色外观包）。
+- 保留 target_space==3 外观刷新的依据：蓝本 Cn115UpgradeTicketHandler.cs L81-89 在 slots? SendEquipmentEditSlotsAsync : SendBagsAsync 之后无条件调 inventory.RefreshAsync；Cn115Inventory.cs L1165-1187 RefreshAsync 会发 avatar positions / saved equipment appearance / stats / restore scene / creature growth / oath / buff swap；Cn110EquipmentEditWire.cs 的 SendEquipmentEditSlotsAsync 本身只逐槽发 command14、不含外观刷新。所以必须去掉尾部 command13（非蓝本行为），但保留 Go 现有 target_space==3 的 basic+avatar 近似刷新（未实现完整 RefreshAsync/Armory，见边界）。
+- 对 2A 券路径影响：DestroyTarget/StackableGrants 仅 destroyed 付费路径赋值；fixed/portable 券未改逻辑；portable 无保护仍拒绝；fixed 不走保护。TestProcessUpgradeTicketProtectionAndUnsupported2A PASS，2A 固定券/便携测试均通过。
+- 未新增 main.go 分发级测试（卡面可选）；本次通过代码检查和 cmd 单测覆盖，客户端“成功后可连续点第二次、无需重选装备”需用户实机确认。
+
+======================================================================
+6. 步骤 E 夹具（理塘王 id2）与风险/下一步
+======================================================================
+- 主库备份（步骤0已做）：W\launcher\data\characters.sqlite.6bfix-pre.bak，311296B，SHA-256 54460a4e41840edf35fc68c3919d430f8c82972c82ba9696c7a16306a780b893，integrity ok。
+- 主库：W\launcher\data\characters.sqlite
+  发放前 SHA-256 7b53c44146e053ed3833e3820f788408e05683c13c64069215a7fc8fca485a53（311296B，integrity ok）
+  发放后 SHA-256 f52601e8804a104c16dd4882e9b3bdae8d3e20f0f7f2b26ce6c33c996274af5b（311296B，WAL=0，integrity ok；已复查）。
+- 发放方式：单事务 INSERT items + item_growth(212B)，无任何删改；前后快照与差异见 W\记录\20261226-阶段6b-夹具-前后快照.json 与 W\记录\20261226-阶段6b-夹具发放记录.md。
+- 钱包金币：49,165,856，未补发/未变化（>1000万）。
+- 材料：slot123 3326×498；slot124 3037×1999；slot125 3242×1995；slot126 10327281×76；均未改动（数量充足，不再补）。
+- 保护券：本轮决定不写回背包（原因：付费非 Safe 自动保护开启，背包里有 10007370 会被自动选中消耗，导致无法先验证无保护碎装）。保护券仍在 vault/空间2：slot5=10007370×199，slot6=2683432×100；测“有保护不碎”前请用户自行把 1 张 10007370 从空间2移回背包。
+- 新发目标（space0 背包空槽，共 4 件；均为模板 100050240 密制绸缎布衣，类型[coat]，稀有度2，MinimumLevel=80，耐久60，212B item_growth）：
+  space=0 slot=31 item_id=47 template=100050240 稀有度2 lv80 durability60 level=11 AmplifyType=3 AmplifyValue=5 → 增幅 +11 penalty3 碎装目标（origin gm:stage6b:20261226:31:100050240）
+  space=0 slot=32 item_id=48 template=100050240 稀有度2 lv80 durability60 level=11 AmplifyType=3 AmplifyValue=5 → 增幅 +11 penalty3 碎装目标（origin gm:stage6b:20261226:32:100050240）
+  space=0 slot=33 item_id=49 template=100050240 稀有度2 lv80 durability60 level=12 AmplifyType=0 AmplifyValue=0 → 普通强化 +12 penalty3 碎装目标（origin gm:stage6b:20261226:33:100050240）
+  space=0 slot=34 item_id=50 template=100050240 稀有度2 lv80 durability60 level=12 AmplifyType=0 AmplifyValue=0 → 普通强化 +12 penalty3 碎装目标（origin gm:stage6b:20261226:34:100050240）
+- 保留未动：现有穿戴 space3 slot12 401040130(+12)、slot14 100050240(+11 amp[3,5])、slot16 100100171(+12)；space0 slot11 401040140(+4)；旧夹具槽25-30；随机选项行数3→3；replay 行数34→34；stackable 变动无。
+- 未闭合/风险（最多3条）：
+  1) 碎装当前仅实现“扣金币材料 + 删目标 + 背包奖励 3243/3244 + command488 + command13/外观刷新近似”；融合石、邮件、Armory 军械库完整链路、完整 Cn115Inventory.RefreshAsync 未实现/未验证，客户端实际弹窗与碎装表现需实机确认。
+  2) 无保护碎装仅单测验证；客户端 op80 请求在无保护时实际 protectionSlot=-1 的编码与选中保护券 UI 行为，需要用户实机点一次确认；背包内若有旧保护券 10007370/2683432 会被自动选保护，本轮已不放入背包。
+  3) 全量 go test 存在既有环境/基线失败（cmd/catalog560、cmd/channelprobe、internal/adminweb、internal/catalog、internal/characters、internal/gamewire、internal/quest、internal/tutorial、internal/world）及 TEMP unlinkat 清理退出码1，非本次新增；2C 药水过期/replay、共享材料槽≥363、Super/新保护券等按卡面不在本轮。
+- 下一步建议（最多3条）：
+  1) 用户本人重新双击 W\launcher\bin\dnf-launcher-v0.exe（当前无旧进程）读取新 launcher.json → 启动服务端 → 进游戏；先用普通强化目标 slot33/34 在无保护情况下失败验证碎装（应弹“装备因强化或增幅失败而破碎。”、目标从背包消失、得到3243奖励、扣金币与3037按表数量）；再用增幅目标 slot31/32 同验 3244 奖励与 3242 扣数；events 对照 upgrade_80_ok（material_count/destroyed/rewards）、upgrade_80_destroyed、upgrade_80_destruction_notice_sent（command488/plain_bytes33）、upgrade_80_bags_snapshot。
+  2) 验证成功强化/增幅后不重新选择装备直接连续点第二次：客户端槽位不清空，成功事件后不再出现 command13 全量背包快照（仅逐槽 command14；space3 目标会再发 command2/avatar 外观刷新）。
+  3) 对照“有保护不碎”前，先将 1 张 10007370 从空间2移回背包；若实机出现异常，请回传截图 + W\launcher\data\run\events.jsonl 对应时间段，由 DSH 复核后再开下一轮。
