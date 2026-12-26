@@ -34,7 +34,7 @@
         ["people","角色与任务",["overview","quests","mercenary","wedding","save-values"]],
         ["items","资产与装备",["inventory","cargo","equip-options","wardrobe","market"]],
         ["mail","邮件与发放",["compose","give","stackables","mail"]],
-        ["dungeon","副本与周常",["dungeon-rules","weiyang","raid-progress","drop-rates","clears"]],
+        ["dungeon","副本与周常",["dungeon-rules","weiyang","raid-progress","drop-rates","clears","pickup-announce"]],
         ["server","全服管理",["account-manager","item-query","gifts","event-center","guild-hall","assist","self-loop","hot-update"]]
     ];
     const aliases = {
@@ -44,7 +44,8 @@
         "raid-progress":"团本", "dungeon-rules":"解锁", wardrobe:"时装 试衣", market:"拍卖行", "self-loop":"兑换 点券 金币 货架 流水 冻结",
         "account-manager":"账号 角色 UID CID 点券 等级 职业 在线",
         "item-query":"道具查询 全服道具 物品查询 金币查询 背包 仓库 穿戴 账号金库 邮件附件 持有数量",
-        "hot-update":"热更新 出售价 成功率 史诗掉率 智慧引导 圣者遗物箱 遗物箱 奖励 概率 道具 改库"
+        "hot-update":"热更新 出售价 成功率 史诗掉率 智慧引导 圣者遗物箱 遗物箱 奖励 概率 道具 改库",
+        "pickup-announce":"拾取播报 拾取 喇叭 公告 史诗 传说 神器 神话 物品链接 播报 奖励"
     };
     const pinned = new Set(read("favorites", ["overview","stackables","give","inventory","mail"]).filter(key => tabs.has(key)));
     const folded = new Set(read("folded", ["people","mail","dungeon","server"]));

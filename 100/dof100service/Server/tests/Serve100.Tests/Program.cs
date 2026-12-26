@@ -150,6 +150,7 @@ internal static class Program
                 .Concat(Group(nameof(NativeInventorySocialProbeTests),NativeInventorySocialProbeTests.Cases()))
                 .Concat(Group(nameof(LocalGuildLifecycleTests),LocalGuildLifecycleTests.Cases()))
                 .Concat(Group(nameof(LocalAuctionTests),LocalAuctionTests.Cases()))
+                .Concat(Group(nameof(LocalPickupRewardTests),LocalPickupRewardTests.Cases()))
                 .Concat(Group(nameof(LocalTradeTests),LocalTradeTests.Cases()))
                 .Concat(Group(nameof(AvatarDrillTests),AvatarDrillTests.Cases()))
                 .Concat(Group(nameof(AvatarDisassemblyTests),AvatarDisassemblyTests.Cases()))
