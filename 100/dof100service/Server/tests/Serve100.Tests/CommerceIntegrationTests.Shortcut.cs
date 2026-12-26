@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+using System.Diagnostics;
 using System.IO.Pipes;
 using System.Net;
 using System.Text;
@@ -14,6 +16,7 @@ internal static partial class CommerceIntegrationTests
     private static IEnumerable<(string,Func<Task>)> ShortcutCases()
     {
         yield return("Shortcut gear sells and disassembles only selected untouched equipment without an NPC",ShortcutGear);
+        yield return("Shortcut clear kills the live room through the server and stops when the dungeon clears",ShortcutClear);
         yield return("Self-loop ping answers the owning session over the game connection without touching the save",SelfLoopPing);
     }
     private static async Task SelfLoopPing()
@@ -39,6 +42,36 @@ internal static partial class CommerceIntegrationTests
         var picked=Serve100.Protocol.Native.NativeGameCodec.LengthCandidates(padded).Select(raw=>PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ClientToServer)).First(probe.Accepts);
         Check.True(picked.Body.ToArray().SequenceEqual(ping));
         foreach(byte[] bad in new[]{Array.Empty<byte>(),ping[..7],ping.Append((byte)0).ToArray(),new byte[8]})Check.True(!probe.Accepts(Packet(bad)));
+    }
+    private sealed record RoomStart : SessionCommand;
+    private sealed record RoomStarted(ImmutableArray<IModuleState> States) : IModuleOutcome
+    {public string Status=>"SyntheticRoom";public ImmutableArray<IModuleState> StateChanges=>States;}
+    private sealed class RoomExecutor : ICommandExecutor
+    {
+        public ImmutableArray<IModuleState> States;public ICommandExecutor Inner=null!;
+        public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
+            =>command is RoomStart?ValueTask.FromResult(new CommandEffect("SyntheticRoom",new RoomStarted(States))):Inner.ExecuteAsync(command,context,token);
+    }
+    private static async Task ShortcutClear()
+    {
+        var executor=new RoomExecutor();await using var owner=new GameSession(8,executor);
+        var f=await LocalGmGameTests.New("shortcut-clear",owner.Id);var quests=new LocalGameplayRulesTests.QuestCatalog();
+        var room=new LocalDungeonRoom(0,0,76126,[new(1,5,3),new(2,3,0,false)]);
+        var run=new LocalDungeonState(f.Account.OwnerGuid,f.Account.Epoch,f.Account.Selected!.Id,LocalDungeonPhase.Ready,2,[3u],
+            new LocalDungeonDefinition(3,1,0,0,0,room){Rooms=[room],ResourceHash=new('A',64)})
+            {RunId=Guid.NewGuid(),RewardLevel=1,Room=room,StartedAtTimestamp=Stopwatch.GetTimestamp(),InitializedRooms=ImmutableHashSet.Create(((byte)0,(byte)0))};
+        // 内辅清房不看 GM 名单：名单为空也要能清。
+        executor.States=[f.Account,f.Assets,run];executor.Inner=f.Executor(quests,new LocalGmPolicy([]),drops:new LocalGmGameTests.Drops());
+        await owner.SubmitAsync(new RoomStart());
+        var sent=new List<ushort>();
+        using var service=new LocalShortcutService(()=>[owner],session=>new(session,(raw,_)=>{sent.Add(BitConverter.ToUInt16(raw,1));return ValueTask.CompletedTask;},
+            (_,_)=>ValueTask.CompletedTask){RemoteEndPoint=new(IPAddress.Loopback,5000)},_=>null,CommerceTests.FixtureCatalog(),_=>1,
+            NullLogger<LocalShortcutService>.Instance,pipeName:"Serve100.Shortcut.Test."+Guid.NewGuid().ToString("N"),quests:quests);
+        var cleared=await service.RunAsync("clear",default);Check.True(cleared.Ok,cleared.Text);Check.True(cleared.Text.Contains(" 2 只",StringComparison.Ordinal),cleared.Text);
+        var after=owner.Snapshot.Get<LocalDungeonState>()!;
+        Check.True(after.DungeonCleared);Check.True(after.DeadActors.SetEquals(new ushort[]{402,403}));Check.Equal(2,after.GroundDrops.Count);
+        Check.Equal(2,sent.Count(opcode=>opcode==38));Check.Equal(50u,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Progression.Experience);
+        int packets=sent.Count;Check.True((await service.RunAsync("clear",default)).Ok);Check.Equal(packets,sent.Count);
     }
     private static async Task ShortcutGear()
     {
@@ -70,6 +103,7 @@ internal static partial class CommerceIntegrationTests
         grade=null;Check.True(!(await service.RunAsync("sell 255",default)).Ok);grade=1;
         address=IPAddress.Parse("192.168.1.9");Check.True(!(await service.RunAsync("sell 2",default)).Ok);address=IPAddress.Loopback;
         Check.True(!(await service.RunAsync("pickup",default)).Ok);Check.True(!(await service.RunAsync("left",default)).Ok);
+        Check.True((await service.RunAsync("clear",default)) is {Ok:false} town&&town.Text.Contains("副本房间",StringComparison.Ordinal));
         Check.Equal(1,Gear());Check.Equal(0,sent.Count);
         long gold=owner.Snapshot.Get<LocalAssetsSnapshot>()!.Gold;
         var sold=await service.RunAsync("sell 2",default);Check.True(sold.Ok,sold.Text);Check.Equal(0,Gear());

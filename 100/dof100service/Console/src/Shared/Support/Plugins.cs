@@ -19,7 +19,7 @@ internal static class Plugins
     public static readonly Info[] All =
     {
         new() { Key = Assist, Name = "内辅和自循环商店", Text = "一键拾取、出售、分解、顺图、按键连发，游戏左上角「内辅」「商店」「回收」", Files = new[] { "DnfDebug/DnfAssist.dll", "DnfDebug/RapidInputHelper.exe" } },
-        new() { Key = Kill, Name = "秒杀", Text = "秒杀、无敌、速度、技能无冷却、四维，进游戏后按 Ctrl+End 或点「秒杀」打开", Files = new[] { "DnfDebug/DnfDebug.dll" } },
+        new() { Key = Kill, Name = "秒杀", Text = "秒杀、清房、无敌、速度、技能无冷却、面板属性，进游戏后点「秒杀」打开", Files = new[] { "DnfDebug/DnfDebug.dll" } },
         new() { Key = Wide, Name = "真 16:9 宽屏", Text = "视野更宽，菜单更清晰", Files = new[] { "ClientEnhancement/" } },
         new() { Key = Ime, Name = "输入法修复", Text = "修复部分输入法打不了字，候选框跟随光标", Files = new[] { "DnfDebug/DnfIme.dll" } },
         new() { Key = Duel, Name = "决斗优化", Text = "缩短决斗场同步的等待时间", Files = new[] { "DnfDebug/DnfDuel.dll" } },

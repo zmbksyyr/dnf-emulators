@@ -15,12 +15,12 @@ public sealed partial class LocalGmOperatorService
 }
 
 /// <summary>
-/// 内辅插件的本机入口：一键拾取、出售、分解和顺图。只服务本机登录的角色，物品、价格和房间全部由服务端决定，
+/// 内辅和秒杀插件的本机入口：一键拾取、出售、分解、顺图和清房。只服务本机登录的角色，物品、价格和房间全部由服务端决定，
 /// 仍走原有命令、规则和存档事务。请求一行“动作 [品质掩码]”，回复一行“ok|warn 制表符 提示文字”。
 /// </summary>
 public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions,Func<GameSession,RouteContext?> route,
     Func<ushort,IFrameHandler?> handler,ILocalCommerceCatalog commerce,Func<uint,int?> rarity,
-    ILogger<LocalShortcutService> log,Func<bool>? enabled=null,string pipeName=LocalShortcutService.PipeName) : BackgroundService
+    ILogger<LocalShortcutService> log,Func<bool>? enabled=null,string pipeName=LocalShortcutService.PipeName,ILocalQuestCatalog? quests=null) : BackgroundService
 {
     public const string PipeName="Serve100.Shortcut";
     private const int MaximumRequest=64;
@@ -95,6 +95,8 @@ public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions
         if(online.Length==0)return Warn("没有找到本机登录的角色，请等角色载入后再按。");
         if(online.Length>1)return Warn("本机同时登录了多个角色，无法确定操作哪一个。");
         var (session,context)=online[0];
+        // 后面的处理有的会按当前账号读存档，整段都放在这个角色的账号下执行。
+        using var scope=LocalAccountContext.Use(session.Account);
         return parts[0] switch
         {
             "pickup"=>await PickupAsync(session,context!,token),
@@ -104,6 +106,7 @@ public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions
             "right"=>await MoveAsync(session,context!,1,0,token),
             "up"=>await MoveAsync(session,context!,0,-1,token),
             "down"=>await MoveAsync(session,context!,0,1,token),
+            "clear"=>await ClearAsync(session,context!,token),
             _=>Warn("插件请求了未知动作，请更新插件。")
         };
     }
@@ -182,6 +185,37 @@ public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions
                 :commerce.SalePrice(row.Template.TemplateId)>0;
         }
         catch(InvalidDataException){return false;}
+    }
+
+    /// <summary>清掉服务端认为还活着的怪：走网页 GM 的清怪命令，死亡由服务端提交并通知客户端，所以能开门、能结算；有普通掉落，没有觉醒材料等专属掉落。</summary>
+    private async Task<Reply> ClearAsync(GameSession session,RouteContext context,CancellationToken token)
+    {
+        await LocalRevivalModule.ProjectionGate(session).WaitAsync(token);
+        try
+        {
+            if(Playing(session) is not {} run)return Warn("请在副本房间加载完成且角色存活时使用。");
+            if(run.DungeonCleared)return new(true,"已经通关。");
+            if((await session.SubmitAsync(new LocalGmWebCommand(new LocalGmKillPlanCommand()),token)).Outcome is not LocalGmOutcome plan)
+                return Warn("清怪没有完成，请再试一次。");
+            if(plan.Result!=LocalGmStatus.KillPlanned)return Warn(plan.Reason??"这里不能清怪。");
+            int killed=0;string? refused=null;
+            foreach(ushort actor in plan.KillActors)
+            {
+                var outcome=(await session.SubmitAsync(new LocalGmWebCommand(new LocalGmKillActorCommand(plan.KillRunId,actor)),token)).Outcome;
+                if(outcome is not LocalDungeonCombatOutcome {Result:LocalDungeonCombatStatus.Accepted} combat)
+                {
+                    refused=(outcome as LocalGmOutcome)?.Reason??(outcome as LocalDungeonCombatOutcome)?.Reason??"服务端拒绝";
+                    break;
+                }
+                await LocalDungeonCombatModule.ProjectDeathAsync(combat,quests!,context,0,token);
+                killed++;
+                if(combat.DungeonClearCommitted)break;
+            }
+            log.LogInformation("ShortcutClear {Run} {Killed}/{Planned} {Refused}",run.RunId,killed,plan.KillActors.Length,refused);
+            return refused is null?new(true,killed==0?"当前房间已清完。":$"当前房间已清完，其中 {killed} 只由服务端清除。")
+                :Warn($"服务端清除了 {killed} 只后停下：{refused}");
+        }
+        finally{LocalRevivalModule.ProjectionGate(session).Release();}
     }
 
     private async Task<Reply> MoveAsync(GameSession session,RouteContext context,int dx,int dy,CancellationToken token)
