@@ -50,8 +50,35 @@ public sealed partial class GameServer
         return frame;
     }
 
-    private GameSession? FindRelayOwner(uint peer, string address) => _online.Values.FirstOrDefault(s =>
-        (uint)s.Peer == peer && s.RemoteAddress == address && CurrentPlayer(s));
+    // LOGIN sends a connection-specific 32-bit ID to its owner. Party/duel
+    // N11 only publishes Peer. Never accept a teammate's public ID as a login.
+    private readonly ConcurrentDictionary<int, GameSession> _relayLogins = new();
+
+    private int ReserveRelayLogin(GameSession s)
+    {
+        int id;
+        do { id = System.Security.Cryptography.RandomNumberGenerator.GetInt32(65536, int.MaxValue); }
+        while (id == s.Peer || !_relayLogins.TryAdd(id, s));
+        return s.RelayLoginId = id;
+    }
+
+    private GameSession? FindRelayOwner(uint login, string address)
+    {
+        if (!_relayLogins.TryGetValue((int)login, out var s) || s.RelayLoginId != login ||
+            s.Stream == null || !CurrentPlayer(s)) return null;
+        // A launcher-verified account (including its one-use channel handoff)
+        // may route the relay through a different or changing network.
+        if (s.LauncherAccount.Length != 0)
+            return s.LauncherAccount == s.Account ? s : null;
+        return s.RemoteAddress == address ? s : null;
+    }
+
+    private static byte[] RelayDelivery(byte[] frame, GameSession destination)
+    {
+        var outgoing = (byte[])frame.Clone();
+        BinaryPrimitives.WriteUInt32LittleEndian(outgoing.AsSpan(8), (uint)destination.RelayLoginId);
+        return outgoing;
+    }
 
     private bool RelayMembers(GameSession from, GameSession to)
     {
@@ -85,14 +112,18 @@ public sealed partial class GameServer
             {
                 var stream = client.GetStream();
                 byte[] first = await ReadRelayFrameAsync(stream, ct);
-                identity = BinaryPrimitives.ReadUInt32LittleEndian(first.AsSpan(4));
-                var owner = FindRelayOwner(identity, ((IPEndPoint)client.Client.RemoteEndPoint!).Address.ToString());
+                uint login = BinaryPrimitives.ReadUInt32LittleEndian(first.AsSpan(4));
+                var address = ((IPEndPoint)client.Client.RemoteEndPoint!).Address.ToString();
                 if (first.Length != 13 || BinaryPrimitives.ReadUInt16LittleEndian(first) != 0 || first[12] != 0 ||
-                    identity == 0 || BinaryPrimitives.ReadUInt32LittleEndian(first.AsSpan(8)) != identity || owner == null)
+                    login == 0 || BinaryPrimitives.ReadUInt32LittleEndian(first.AsSpan(8)) != login)
                     throw new InvalidDataException("relay registration rejected");
+                var owner = FindRelayOwner(login, address);
+                if (owner == null) throw new InvalidDataException("relay registration rejected: no verified online session");
+                identity = (uint)owner.Peer;
                 connection = new RelayConnection(owner, client, new SemaphoreSlim(1, 1));
                 if (!_relayClients.TryAdd(identity, connection)) throw new InvalidDataException("relay identity already connected");
-                _log.Write($"DIAG relay-registered peer={identity} char={owner.Selected!.Id} remote={remote}");
+                string route = owner.RemoteAddress == address ? "direct" : "launcher-session";
+                _log.Write($"DIAG relay-registered peer={identity} char={owner.Selected!.Id} remote={remote} route={route}");
                 await FlushPendingDuelRelayFramesAsync(identity, connection, ct);
                 uint auditedMap=0;int auditCount=0;
                 while (!ct.IsCancellationRequested && CurrentPlayer(owner))
@@ -102,14 +133,15 @@ public sealed partial class GameServer
                     uint source = BinaryPrimitives.ReadUInt32LittleEndian(frame.AsSpan(4));
                     uint target = BinaryPrimitives.ReadUInt32LittleEndian(frame.AsSpan(8));
                     if (kind == 2 && frame.Length == 13 && source == 0 && target == 0 && frame[12] == 0) { heartbeats++; continue; }
-                    if (++received <= 4)
-                        _log.Write($"DIAG relay-received peer={identity} kind={kind} source={source} target={target} bytes={frame.Length} compressed={frame[12]}");
-                    if (kind != 1 || frame.Length == 13 || source != identity || frame[12] > 1)
+                    if (kind != 1 || frame.Length == 13 || source != login || frame[12] > 1)
                     {
                         if (Interlocked.Increment(ref _relayRejectedHeaders) <= 16)
-                            _log.Write($"DIAG relay-rejected-header peer={identity} bytes={frame.Length} header13={Convert.ToHexString(frame.AsSpan(0,13))}");
+                            _log.Write($"DIAG relay-rejected-header peer={identity} bytes={frame.Length} kind={kind}");
                         throw new InvalidDataException("relay data header rejected");
                     }
+                    BinaryPrimitives.WriteUInt32LittleEndian(frame.AsSpan(4), identity);
+                    if (++received <= 4)
+                        _log.Write($"DIAG relay-received peer={identity} kind={kind} target={target} bytes={frame.Length} compressed={frame[12]}");
                     RelayConnection[] destinations;
                     bool discovery = target == 0;
                     if (discovery && owner.Phase == "DuelRoom" && _duelMembership.TryGetValue(owner, out var duelRoom))
@@ -174,12 +206,7 @@ public sealed partial class GameServer
                         }
                         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
                         timeout.CancelAfter(TimeSpan.FromSeconds(3));
-                        byte[] outgoing = frame;
-                        if (discovery)
-                        {
-                            outgoing = (byte[])frame.Clone();
-                            BinaryPrimitives.WriteUInt32LittleEndian(outgoing.AsSpan(8), target);
-                        }
+                        byte[] outgoing = RelayDelivery(frame, destination.Owner);
                         if(owner.Phase=="Dungeon"){
                             if(auditedMap!=owner.MapId){auditedMap=owner.MapId;auditCount=0;}
                             if(auditCount++<16){var slots=_parties.Members(owner.PartyId);int fromSlot=slots.FindIndex(m=>m.Item2==(uint)owner.Selected.Id);int toSlot=slots.FindIndex(m=>m.Item2==(uint)destination.Owner.Selected.Id);
@@ -238,7 +265,7 @@ public sealed partial class GameServer
                     !_relayClients.TryGetValue(target, out var current) || current != destination) continue;
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 timeout.CancelAfter(TimeSpan.FromSeconds(3));
-                await destination.Client.GetStream().WriteAsync(pending.Frame, timeout.Token);
+                await destination.Client.GetStream().WriteAsync(RelayDelivery(pending.Frame, destination.Owner), timeout.Token);
                 _log.Write($"DIAG duel-relay-replay source={pending.Owner.Peer} target={target} bytes={pending.Frame.Length}");
             }
             finally { destination.WriteGate.Release(); }

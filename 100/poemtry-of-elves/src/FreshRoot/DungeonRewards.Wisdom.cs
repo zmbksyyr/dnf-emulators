@@ -32,7 +32,7 @@ public static partial class DungeonRewards
     // Freeze this complete plan at admission; rendering, death and settlement reuse it.
     // epicPerTenThousand / mythicPerTenThousand 来自 GM 掉落管理（万分比）；为空时回退 wisdom-drops.json 默认值。
     public static WisdomPlan PrepareWisdom(byte difficulty, Func<long, long>? draw = null, bool luckyRing=false, bool watcher=false, bool potion=false,
-        int? epicPerTenThousand = null, int? mythicPerTenThousand = null)
+        int? epicPerTenThousand = null, int? mythicPerTenThousand = null, int mythicBoost = 0)
     {
         var cfg = WisdomRules.Value.RootElement;
         int scale = cfg.GetProperty("scale").GetInt32();
@@ -41,6 +41,15 @@ public static partial class DungeonRewards
         int mythic = ResolveWisdomWeight(rates.GetProperty("mythicWeight").GetInt32(), mythicPerTenThousand, scale);
         int gold = rates.GetProperty("goldPillarWeight").GetInt32();
         int companion = rates.TryGetProperty("rainbowEpicWeight", out var companionValue) ? companionValue.GetInt32() : epic;
+        // A valid GM profile can already be at the pillar limit. Only increase
+        // the event bonus as far as the configured gold and epic rates allow.
+        if (mythicBoost > 0 && scale > gold && companion >= 0 && companion <= scale)
+        {
+            long limit = scale - gold - 1;
+            if (companion > 0) limit = Math.Min(limit, (long)(epic - gold) * scale / companion);
+            if (companion < scale) limit = Math.Min(limit, (long)(scale - epic) * scale / (scale - companion));
+            mythic = (int)Math.Max(mythic, Math.Min(limit, (long)mythic * (1 + Math.Min(mythicBoost, 5))));
+        }
         // Item 490708540 doubles only the base epic rate. Ring 1364 adds
         // five percentage points separately. Neither changes the mythic roll.
         if(scale<=0)throw new InvalidDataException("Invalid Wisdom scale");

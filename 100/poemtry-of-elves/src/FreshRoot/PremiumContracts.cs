@@ -60,6 +60,7 @@ public sealed partial class CharStore {
   using var c=new NpgsqlConnection(_cfg.ConnectionString);c.Open();using var q=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=10003",c);q.Parameters.AddWithValue("a",account);return q.ExecuteScalar() is byte[] bytes?JsonSerializer.Deserialize<Dictionary<byte,long>>(bytes):new();
  }
  private CharRow CommitPremiumGift(CharRow expected,string state,IEnumerable<GiftCatalog.Reward> rewards,int cost=0,bool kingPack=false){
+  state=EnsureMythOptions(state);
   // Commodity 105773: account purchase window, server-only key outside the service and contract ranges.
   Dictionary<byte,long> ApplyOrder(Dictionary<byte,long> old){
    const byte kingPackReset=250;
@@ -90,9 +91,32 @@ public sealed partial class GameServer {
  private Dictionary<byte,long> GetPremiumDeadlines(GameSession s){var deadlines=_store.PremiumExpirations(s.Account ?? "");s.PremiumDeadlines=deadlines;return deadlines;}
  private bool PremiumActive(GameSession s,byte type,long now){if(s.PremiumDeadlines==null)s.PremiumDeadlines=_store.PremiumExpirations(s.Account ?? "");return s.PremiumDeadlines.TryGetValue(type,out long until)&&until>now;}
  private byte[] ServiceUsageFor(GameSession s,long now){var usage=CharStore.GetServiceUsage(s.Selected,DateTimeOffset.FromUnixTimeSeconds(now));if(s.Phase=="Dungeon"&&s.DungeonEnteredAt!=default&&s.HpMpRecoveryUsedRun==s.DungeonEnteredAt)usage[PremiumContracts.HpMpSlot]=1;return usage;}
- private async Task SendPremiumContractsAsync(Stream stream,GameSession s){if(s.Selected==null||s.Account==null)return;long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-  if(!IsDuelChannel(s)){var ex=_store.ExpireSkillMaster(s.Selected,now);if(ex!=null&&!ReferenceEquals(ex,s.Selected)){ApplyTicketRow(s,ex);_log.Write($"DIAG skill-master-expired char={s.Selected.Id} sp={CharStore.GetSpSpent(s.Selected)}");await SendAsync(stream,s,0,19,Packets.SkillInfoTown(AvailableSp(s,s.Selected.Level),SkillList(s),AvailableTp(s)),"skill-master-expired19");}var auto=_store.RestoreAutomaticAwakening(s.Selected,now);if(auto!=null&&!ReferenceEquals(auto,s.Selected)){ApplyTicketRow(s,auto);_log.Write($"DIAG awakening-auto-level char={s.Selected.Id}");await SendAsync(stream,s,0,19,Packets.SkillInfoTown(AvailableSp(s,s.Selected.Level),SkillList(s),AvailableTp(s)),"awakening-auto-level19");}}
+ private Task SendPremiumContractsAsync(Stream stream, GameSession s) =>
+     PublishPremiumContractsAsync(stream, s, refreshSkills: true);
+
+ private async Task PublishPremiumContractsAsync(Stream stream, GameSession s, bool refreshSkills)
+ {
+  if (s.Selected == null || s.Account == null) return;
+  long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+  bool previousMaster = s.SkillMasterRefreshAt > 0;
+  bool expiredSkills = false;
+  if (!IsDuelChannel(s))
+  {
+      var ex = _store.ExpireSkillMaster(s.Selected, now);
+      if (ex != null && !ReferenceEquals(ex, s.Selected))
+      {
+          ApplyTicketRow(s, ex);
+          expiredSkills = true;
+          _log.Write($"DIAG skill-master-expired char={s.Selected.Id} sp={CharStore.GetSpSpent(s.Selected)}");
+      }
+  }
   var deadlines=GetPremiumDeadlines(s);var active=deadlines.Where(p=>PremiumContracts.IsPremiumType(p.Key)&&p.Value>now).OrderBy(p=>p.Key).ToList();var list=new List<(byte Type,ulong Remaining)>();foreach(var p in active)list.Add((p.Key,(ulong)(p.Value-now)));if(!list.Any(x=>x.Type==128))list.Add((128,uint.MaxValue));var b=new List<byte>{(byte)list.Count};foreach(var p in list){b.Add(p.Type);b.AddRange(BitConverter.GetBytes(p.Remaining));}await SendAsync(stream,s,0,1755,b.ToArray(),"premium-active1755");foreach(var p in active){var change=new List<byte>{2,0,p.Key};change.AddRange(BitConverter.GetBytes((ulong)(p.Value-now)));await SendAsync(stream,s,0,66,change.ToArray(),"premium-change66");}if(deadlines.Keys.Any(PremiumContracts.IsServiceKey))await SendAsync(stream,s,1,897,Packets.PremiumServicesSnapshot(deadlines,now,ServiceUsageFor(s,now)),"premium-services897");var pc=GetPcRoomState(s.Account);await SendAsync(stream,s,0,1505,new byte[]{0,0,0,0,pc.Login?(byte)1:(byte)0},"pcroom-login1505");await SendAsync(stream,s,0,1627,new byte[]{pc.Box?(byte)1:(byte)0},"pcroom-rentalbox1627");await SendAsync(stream,s,0,1740,new byte[]{1},"pcroom-rental1740");
+  // Free awakening ranks are server-derived, so changing the contract alone
+  // cannot refresh an open skill window. Send N19 after the contract notices.
+  long until = deadlines.GetValueOrDefault(PremiumContracts.SkillMasterType);
+  s.SkillMasterRefreshAt = !IsDuelChannel(s) && until > now ? until : 0;
+  if (refreshSkills && !IsDuelChannel(s) && (expiredSkills || previousMaster != (s.SkillMasterRefreshAt != 0)))
+      await SendAsync(stream, s, 0, 19, SkillInfoFor(s, true), "skill-master-refresh19");
   // N889 晶之契约当前选择恢复（110 LocalCrystalContractModule 进城投影）。
   await SendAsync(stream,s,0,889,new byte[]{0,CharStore.GetCrystalSelection(s.Selected)},"premium-crystal889");}
  // 客户端上报角色服务状态（C897，76B = action U8 + 0 + slot U8 + 0 + 72B 零尾；80B 为块对齐补零）。

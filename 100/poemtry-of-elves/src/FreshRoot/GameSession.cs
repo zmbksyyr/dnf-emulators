@@ -67,6 +67,8 @@ public sealed class GameSession
     public (string Account, string Name, bool Confirmed)? PendingAdventureName;
 
 	public int Peer;
+    internal int RelayLoginId;
+    internal string LauncherAccount = string.Empty;
 
 	public int GamePort;
     public bool RaidWaiting;
@@ -140,6 +142,7 @@ public sealed class GameSession
     internal uint RaidFinalGold;
     internal (uint Item,uint Count)[] RaidFinalItems = [];
     public SettlementCardRound? CardRound;
+    internal bool ReturnedFromEvildom;
 	public int FreeCardIndex=-1, PaidCardIndex=-1;
 	public bool CardScrollReady;
 
@@ -173,6 +176,7 @@ public sealed class GameSession
     public DateTimeOffset DefenseStart;
     public DateTimeOffset? LastCombatWearRun;
     public Dictionary<byte,long>? PremiumDeadlines;
+    internal long SkillMasterRefreshAt;
     public string? ClientGuildName;
     public string? ClientGuildIntro;
     public string? ClientGuildWitness;

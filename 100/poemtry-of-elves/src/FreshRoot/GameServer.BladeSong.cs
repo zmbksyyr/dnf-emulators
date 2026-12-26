@@ -134,8 +134,12 @@ public sealed partial class GameServer
     {
         if (!CurrentPlayer(s) || PrimaryLevelupActivity(s) != LevelupActivity.BladeSong) return;
         var state = _store.GetBladeSong(s.Account);
-        if (!IsBladeSongChar(s.Selected) || state.CharId == 0 || s.Selected.Id != state.CharId) return;
-        if (!BladeSongRestrictions.IsBladeSongChar(s.Selected) && _store.MarkBladeSongChar(s.Selected) is {} marked)
+        if (!IsBladeSongChar(s.Selected) || state.CharId == 0 || s.Selected.Id != state.CharId)
+         {
+             await SendAsync(stream,s,0,1589,BladeInfo1589(false,0,true),"blade-nonparticipant1589");
+             return;
+         }
+         if (!BladeSongRestrictions.IsBladeSongChar(s.Selected) && _store.MarkBladeSongChar(s.Selected) is {} marked)
             ApplyTicketRow(s,marked);
         RefreshBladeSongProgress(state, s.Selected);
         if(Blade2021.Enabled) await JournalChapters(stream,s,state);

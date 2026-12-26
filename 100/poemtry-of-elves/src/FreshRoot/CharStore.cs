@@ -1020,7 +1020,7 @@ public sealed partial class CharStore
 						{
 							((IDisposable)val3)?.Dispose();
 						}
-						string text = mutate(arg);
+						string text = EnsureMythOptions(mutate(arg));
 						NpgsqlCommand val4 = new NpgsqlCommand("UPDATE characters SET state_json=@st, revision=revision+1 WHERE id=@id AND account_id=@a", val);
 						try
 						{
@@ -1063,7 +1063,7 @@ public sealed partial class CharStore
 				return null;
 			}
 			CharRow charRow = _file.Characters[num];
-			string stateJson = mutate(charRow.StateJson);
+			string stateJson = EnsureMythOptions(mutate(charRow.StateJson));
 			(int Level, int Job) tuple2 = ParseState(stateJson);
 			int item = tuple2.Level;
 			int item2 = tuple2.Job;
@@ -1416,10 +1416,11 @@ public sealed partial class CharStore
 	// 封印 + 耐久记录跟随物品。整格移动/交换：两槽记录对调；拆分且源格搬空：
 	// 记录从源格移到目标格；拆分后源格还有剩余：记录留在源格。
 	// 装备 count 恒为 1 不可拆分，拆分只发生在无封印/耐久的堆叠物上。
-	public CharRow? SwapBagRecords(string accountId, int charId, int srcSlot, int dstSlot, bool srcEmptied)
+	public CharRow? SwapBagRecords(string accountId, int charId, int srcSlot, int dstSlot, bool srcEmptied, List<(int Slot,long ItemId,long Count)>? items = null)
 	{
 		return MutateState(accountId, charId, (string st) =>
 		{
+			if (items != null) st = WithInventory(st,items);
 			Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)> unsealed = new();
 			Dictionary<int, int> dur = new();
 			try
@@ -2953,7 +2954,7 @@ public sealed partial class CharStore
 	// 新角色的初始状态；角色本身不存点券（点券是账号级，见 GetAccountCera）。
 	private string NewCharacterState(string accountId, int job, byte growType)
 	{
-		return NewState(job, growType: growType);
+		return EnsureMythOptions(NewState(job, growType: growType));
 	}
 
 	public CharRow? CreateCharacter(string accountId, string name, int job, int slot, byte growType = 0)

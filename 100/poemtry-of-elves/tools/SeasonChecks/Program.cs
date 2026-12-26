@@ -93,7 +93,9 @@ void Pass(string message) => Console.WriteLine($"PASS {tests} {message}");
     Check(new ushort[]{368,851,4171}.All(id => ids.Count(x=>x==id)==1)
         && ids.All(id=>id<62000), "V34 native events and deduplication");
     var ordinary=bell.VisibilityPacket(rows[0],false,false);
-    Check(!Enumerable.Range(0,ToUInt16(ordinary,0)).Any(i=>ToUInt16(ordinary,2+i*15) is 368 or 851 or 485),"ordinary town excludes Blade portal events");
+    var ordinaryEvents=Enumerable.Range(0,ToUInt16(ordinary,0)).Select(i=>ToUInt16(ordinary,2+i*15)).ToArray();
+    Check(ordinaryEvents.Count(id=>id==368)==1,"ordinary town retains the NPC event once");
+    Check(!ordinaryEvents.Any(id=>id is 851 or 485),"ordinary town excludes Blade participation and guide");
     ushort[] buttons = [2500,2622,2585,143,4170,2598,374,2603];
     Check(buttons.All(id=>ids.Count(x=>x==id)==1), "All eight V34 bell entries");
     foreach(var entry in entries) Check(bell.Active(entry.Id), $"Gameplay still active {entry.Name}");
@@ -395,7 +397,18 @@ async Task Run(uint id, int? watcherCost = null)
         }
         else await KillAll();
     }
-    if (id == 100002512) Check(endGuideStones == 2, "end guidestone rooms");
+    if (id == 100002512)
+    {
+        Check(endGuideStones == 2, "end guidestone rooms");
+        // The boss now drops equipment on the ground. Exercise the actual C43 pickup before leaving.
+        var gear = s.GroundDrops.Values.Where(d=>d.Map==run.Dungeon.Boss && !d.Picked && d.Item!=10312874 && d.Item>0).ToArray();
+        Check(gear.Length is 1 or 2 && gear.All(d=>d.Count==1), "end guide boss ground equipment");
+        foreach (var drop in gear)
+        {
+            await Op(43, GetBytes(drop.Key));
+            Check(s.GroundDrops[drop.Key].Picked, "end guide equipment pickup");
+        }
+    }
     int lightBefore = id == 100002511 ? db.GetSeason(s.Account).WatcherGauge.GetValueOrDefault(s.Selected.Id) : 0;
     await Clear();
     if (id == 100002511)

@@ -143,7 +143,9 @@ public sealed partial class AuthHttpHost
 				}
 				else
 				{
-					(status, payload) = Login(body, client.Client);
+					var socket = client.Client;
+					string remoteIp = (socket.RemoteEndPoint as IPEndPoint)?.Address.ToString() ?? "";
+					(status, payload) = Login(body, remoteIp, socket);
 				}
 				await WriteJsonAsync(stream, status, payload, ct);
 			}
@@ -183,7 +185,7 @@ public sealed partial class AuthHttpHost
 		});
 	}
 
-	private (int Status, object Payload) Login(byte[] body, Socket connection)
+	private (int Status, object Payload) Login(byte[] body, string remoteIp, Socket connection)
 	{
 		var (text, password, mac, text2) = ParseCredentials(body);
 		if (text2 != null)
@@ -213,34 +215,24 @@ public sealed partial class AuthHttpHost
 				error = "账号不存在，请先注册"
 			});
 		}
-		if (string.IsNullOrEmpty(text3) || !CharStore.CheckPassword(password, text3))
-		{
-			_log.Write("DIAG auth-login account=" + text + " result=wrong-password");
-			return (Status: 401, Payload: new
-			{
-				ok = false,
-				error = "密码不对"
-			});
-		}
-		_log.Write($"DIAG auth-login account={text} mac={AuthPending.NormalizeMac(mac)} result=verified");
+		if (!CharStore.CheckPassword(password, text3)) return Rejected();
 		var launcher = LocalLaunch.Peer(connection);
-		string remoteIp = "";
-		try
-		{
-			if (connection.RemoteEndPoint is IPEndPoint endpoint) remoteIp = endpoint.Address.ToString();
-		}
-		catch
-		{
-		}
-		_game?.ResetHandoff(mac, remoteIp);
-        _pending.SetVerified(text, mac, launcher, remoteIp);
+		if (remoteIp.Length == 0 || !_pending.SetVerified(text, mac, launcher, remoteIp, _game?.Handoff))
+			return Rejected();
+		_log.Write($"DIAG auth-login account={text} mac={AuthPending.NormalizeMac(mac)} result=verified");
 		if (launcher != null) _log.Write($"DIAG verified-launcher name={launcher.Name} pid={launcher.Id}");
-		if (remoteIp.Length != 0) _log.Write($"DIAG auth-login-source account={text} remote={AuthPending.NormalizeIp(remoteIp)}");
+		_log.Write($"DIAG auth-login-source account={text} remote={AuthPending.NormalizeIp(remoteIp)}");
 		return (Status: 200, Payload: new
 		{
 			ok = true,
 			account = text
 		});
+
+		(int Status, object Payload) Rejected()
+		{
+			_log.Write("DIAG auth-login account=" + text + " result=wrong-password");
+			return (401, new { ok = false, error = "密码不正确" });
+		}
 	}
 
 	private static (string Account, string Password, string Mac, string? Error) ParseCredentials(byte[] body)

@@ -60,7 +60,7 @@ public sealed partial class CharStore
             if(at>=0){var old=inventory[at];long total=checked(old.Count+grant.Count);if(total>int.MaxValue)return null;inventory[at]=(old.Slot,old.ItemId,total);}
             else {var range=gear?(Start:9,End:64):CategoryRange(grant.Item);int slot=FirstFreeSlot(inventory.Select(i=>i.Slot).ToHashSet(),range.Start,range.End);if(slot<0)return null;inventory.Add((slot,grant.Item,grant.Count));}
         }
-        var next=expected with{StateJson=WithInventory(expected.StateJson,inventory)};var saved=CopyPass(state);saved.Revision=checked(saved.Revision+1);
+        var next=expected with{StateJson=EnsureMythOptions(WithInventory(expected.StateJson,inventory))};var saved=CopyPass(state);saved.Revision=checked(saved.Revision+1);
         if(PostgresUp){try{using var c=new NpgsqlConnection(_cfg.ConnectionString);((DbConnection)c).Open();using var tx=((DbConnection)c).BeginTransaction();
             using(var guard=new NpgsqlCommand("SELECT id FROM accounts WHERE id=@a FOR UPDATE",c)){((DbCommand)guard).Transaction=tx;guard.Parameters.AddWithValue("a",state.AccountId);if(((DbCommand)guard).ExecuteScalar()==null){tx.Rollback();return null;}}
             byte[] existing=null;using(var read=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=-2520",c)){((DbCommand)read).Transaction=tx;read.Parameters.AddWithValue("a",state.AccountId);existing=((DbCommand)read).ExecuteScalar() as byte[];}

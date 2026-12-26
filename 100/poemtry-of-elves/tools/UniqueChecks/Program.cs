@@ -15,8 +15,9 @@ for(byte category=0;category<16;category++)
     byte[] body=new byte[42];body[0]=65;body[2]=1;body[6]=category;
     for(int i=0;i<8;i++)BitConverter.GetBytes((uint)ids[i]).CopyTo(body,8+4*i);
     var plan=GiftCatalog.Build(row,body,160,123456);
-    if(season==1)Check(!plan.Inventory.Any(i=>i.ItemId==490707211),"box materials consumed");
-    Check(plan.Avatars.Count==8 && plan.Inventory.Count==0,"open");
+    // The exchange already charged the vouchers. Opening a purchased box must not charge them twice.
+    if(season==1)Check(plan.Inventory.Single().ItemId==490707211 && plan.Inventory.Single().Count==14,"exchange vouchers preserved");
+    Check(plan.Avatars.Count==8 && plan.Inventory.Count==(season==1?1:0) && !plan.Inventory.Any(i=>i.ItemId==box),"open");
     var worn=plan.Avatars.Select(a=>new long[]{GiftCatalog.AvatarSlot(a.ItemId),a.ItemId,3,123456,a.Ability}).ToArray();
     var equipped=row with {StateJson=JsonSerializer.Serialize(new {worn_avatars=worn})};
     Check(UniqueAvatars.Equipped(equipped)==(8,parts[ids[0]].Effect),"set effect");
@@ -162,11 +163,21 @@ Console.WriteLine("PASS female second set 1786 summon/transform/revert/dismiss")
     Check(target==412510125 ? AvatarLooks.Resolve(user.Selected).Single()==(4,(uint)src) : !AvatarLooks.Resolve(user.Selected).Any(),"look after sort/reload");
     Check(CharStore.GetWornAvatars(user.Selected).Single()==(4,target,3,222,AvatarOptionRules.Default(target)),"original attributes");
     Check(CharStore.GetAvatarInventory(user.Selected).Single().ItemId==src,"source retained");
-    foreach(bool town in new[]{true,false}){
-        var info=(byte[])typeof(GameServer).GetMethod(town?"UserInfo637For":"DungeonUserInfo637For",flags)!.Invoke(server,town?[user,(byte)2,false]:[user,false])!;
+    bool linked=target==412510125;
+    uint visual=(uint)(linked?src:target);
+    var before=user.Selected.StateJson;
+    var detail=(byte[])typeof(GameServer).GetMethod("DungeonUserInfo549For",flags)!.Invoke(server,[user])!;
+    Check(detail[134]==4 && BitConverter.ToUInt32(detail,135)==visual &&
+        BitConverter.ToUInt16(detail,144)==AvatarOptionRules.Default(target) &&
+        (BitConverter.ToUInt32(detail,148)==src)==linked,"dungeon visual with original ability");
+    foreach(bool town in new[]{true,false})
+    foreach(bool peer in new[]{false,true}){
+        var info=(byte[])typeof(GameServer).GetMethod(town?"UserInfo637For":"DungeonUserInfo637For",flags)!.Invoke(server,town?[user,(byte)2,peer]:[user,peer])!;
         int pos=157+BitConverter.ToInt32(info,147)+4*25;
-        Check(BitConverter.ToUInt32(info,pos+1)==target && (target==412510125?BitConverter.ToUInt32(info,pos+12)==src:BitConverter.ToUInt32(info,pos+12)!=src),"separate display ID");
+        Check(BitConverter.ToUInt32(info,pos+1)==(town?target:visual) &&
+              (BitConverter.ToUInt32(info,pos+12)==src)==linked,"town and dungeon clone link for self and peer");
     }
+    Check(user.Selected.StateJson==before,"appearance projection preserves equipment");
     var tmp=System.Text.Json.Nodes.JsonNode.Parse(user.Selected.StateJson)!;
     tmp["avatar_inventory"]=new System.Text.Json.Nodes.JsonArray();
     Check(!AvatarLooks.Resolve(user.Selected with{StateJson=tmp.ToJsonString()}).Any(),"missing source");

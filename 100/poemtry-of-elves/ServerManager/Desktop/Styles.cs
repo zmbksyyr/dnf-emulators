@@ -48,7 +48,7 @@ partial class Glass
       </Border>
      </ControlTemplate></ToggleButton.Template>
     </ToggleButton>
-    <ContentPresenter IsHitTestVisible="False" Margin="12,9,32,9" Content="{TemplateBinding SelectionBoxItem}" VerticalAlignment="Center"/>
+    <ContentPresenter IsHitTestVisible="False" Margin="12,9,32,9" Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" VerticalAlignment="Center"/>
     <Popup x:Name="PART_Popup" AllowsTransparency="True" PopupAnimation="Fade" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}">
      <Border Margin="0,3" CornerRadius="10" Padding="6" Background="#FAF8FBFF" BorderThickness="1" BorderBrush="#BFD3F6" MinWidth="{Binding ActualWidth,RelativeSource={RelativeSource TemplatedParent}}">
       <ScrollViewer MaxHeight="315" VerticalScrollBarVisibility="Auto"><ItemsPresenter/></ScrollViewer>

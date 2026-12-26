@@ -125,7 +125,8 @@ try{
  T Field<T>(string name)=>(T)typeof(GameServer).GetField(name,flags).GetValue(game);
  var online=Field<ConcurrentDictionary<int,GameSession>>("_online");
  var lobby=new AntonRaid{Id=1,CharacterId=1};
- var players=chars.Select(c=>new GameSession{Authed=true,Account=c.AccountId,Phase="Town",Selected=db.FindCharacter(c.Id),Stream=new MemoryStream(),GamePort=port,Town=1}).ToArray();
+ // 1/0 is a private Seria room. Use its public exit for in-person raid recruitment.
+ var players=chars.Select(c=>new GameSession{Authed=true,Account=c.AccountId,Phase="Town",Selected=db.FindCharacter(c.Id),Stream=new MemoryStream(),GamePort=port,Town=1,Area=1}).ToArray();
  foreach(var s in players)online[s.Selected.Id]=s;
  Task Call(string m,params object[] a)=>(Task)typeof(GameServer).GetMethod(m,flags).Invoke(game,a);
  Task Op(GameSession s,ushort op,params byte[] body)=>Call("DispatchAsync",s.Stream,s,"fixture",op,body);
@@ -157,6 +158,7 @@ try{
   await Call("CompleteEntryQuestSyncAsync",viewer.Stream,viewer);
   var data=((MemoryStream)viewer.Stream).ToArray();
   var packets=new List<int>();
+  bool emptyActive=false;
   for(int pos=start;pos<data.Length;pos+=BitConverter.ToInt32(data,pos+3)){
    var op=BitConverter.ToUInt16(data,pos+1);
    if(data[pos]==1 && op==34)throw new Exception("replayed quest turn-in at entry");
@@ -165,11 +167,15 @@ try{
     foreach(int id in new[]{8672,8935,12312,12422})if(flags342[4+id]!=1)throw new Exception("lost raid gate");
     packets.Add(op);
    }
-   if(data[pos]!=0 || op is not (1220 or 577 or 579))continue;
+   if(data[pos]==0 && op==561)
+    emptyActive=BitConverter.ToInt32(data,pos+3)==20 && BitConverter.ToInt32(data,pos+16)==0;
+   if(data[pos]!=0 || op is not (561 or 1220 or 577 or 579))continue;
    packets.Add(op);
    if(op==577 && BitConverter.ToInt32(data,pos+16)!=expected)throw new Exception("raid directory count");
   }
-  if(!packets.SequenceEqual(new[]{342,1220,577,579}))throw new Exception("raid entry lists");
+  // V34 clears its unlocks on an empty N561. Verify the immediate N342 restoration too.
+  var order=emptyActive ? new[]{342,561,342,1220,577,579} : new[]{342,561,1220,577,579};
+  if(!packets.SequenceEqual(order))throw new Exception("raid entry lists: "+string.Join(",",packets));
  }
  await CheckLobby(leader,0);
  await CheckLobby(leader,0);
@@ -385,7 +391,7 @@ try{
  var snapshot=db.FindCharacter(last.Selected.Id);
  last.Stream=null;
  await Call("ClearPartyOnDisconnectAsync",last);
- var fresh=new GameSession{Authed=true,Account=last.Account,Selected=snapshot,Phase="Town",Stream=new MemoryStream(),GamePort=port+1,Town=1};
+ var fresh=new GameSession{Authed=true,Account=last.Account,Selected=snapshot,Phase="Town",Stream=new MemoryStream(),GamePort=port+1,Town=1,Area=1};
  online[snapshot.Id]=fresh;
  await Op(fresh,669,BitConverter.GetBytes(instance));
  if(fresh.PartyId!=0)throw new Exception("cross-channel rejoin");
@@ -739,7 +745,7 @@ try{
     var delta=g.Sum(x=>x.Count)-delayedQty.GetValueOrDefault(g.Key);
     if(delta>0)expected[delayed][(uint)g.Key]=expected[delayed].GetValueOrDefault((uint)g.Key)+delta;
    }
-   var p=new GameSession{Authed=true,Account=leader.Account,Phase="Town",Selected=db.FindCharacter(1),Stream=new MemoryStream(),GamePort=port,Town=1};
+   var p=new GameSession{Authed=true,Account=leader.Account,Phase="Town",Selected=db.FindCharacter(1),Stream=new MemoryStream(),GamePort=port,Town=1,Area=1};
    online[1]=p;
    await Call("SelectBurstAsync",p.Stream,p);
    await Call("SelectBurstAsync",p.Stream,p);
