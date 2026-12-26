@@ -446,6 +446,84 @@ fn v50_story_layers_helpers_and_town_movie() -> Result<()> {
 
 #[test]
 #[ignore = "需要 S9A5_PVF_ACCEPTANCE_CONFIG 指定本地原始 PVF"]
+fn v50_town_chain_after_skycastle() -> Result<()> {
+    let path = std::env::var_os("S9A5_PVF_ACCEPTANCE_CONFIG").unwrap();
+    let mut config = Config::load(std::path::Path::new(&path))?;
+    config.database = ":memory:".into();
+    config.solo_dungeon = None;
+    let mut app = App::fixture_from_config(&config)?;
+    let catalog = &app.resources.quests.native_quests;
+    let history = app.wire.characters[0]
+        .town
+        .iter_mut()
+        .find(|p| p.id == 342)
+        .unwrap();
+    *history = quests::completed(&[3156, 3160, 3181, 3191])?;
+    let (mut s, _) = login(&app, 11, 0);
+    let character = s.selected.unwrap();
+    s.refresh_role(app.db.change(character, |role| {
+        role.level = catalog.get(3197).unwrap().level.0;
+        role.skills.clear();
+        role.experience = None;
+        Ok(role.clone())
+    })?);
+    app.db
+        .edit_assets(character, app.db.asset_revision(character)?, |assets, _| {
+            for item in &catalog.get(3181).unwrap().progress.items {
+                assets.grant(
+                    app.resources.items.get(item.template)?,
+                    item.quantity,
+                    serde_json::Value::Null,
+                )?;
+            }
+            Ok(())
+        })?;
+    let send = |session: &mut Session, op: u16, id: u16, tail: &[u8]| {
+        let mut body = op.to_le_bytes().to_vec();
+        body.extend(id.to_le_bytes());
+        body.extend(tail);
+        app.dispatch(session, op, &body, 105)
+            .with_context(|| format!("任务 {id} C{op}"))
+    };
+    for (id, town, area) in [
+        (3192, 39, 0),
+        (21029, 39, 1),
+        (3193, 40, 2),
+        (3194, 40, 1),
+        (3195, 40, 0),
+        (3196, 40, 1),
+    ] {
+        send(&mut s, 31, id, &[])?;
+        s.loc = Location::new(town, area, 1, 1);
+        if let Objective::Deliver(cost) = &catalog.get(id).unwrap().objective {
+            assert_eq!(
+                game::quests::collection_remaining(
+                    &app.db.assets(character)?,
+                    &app.resources.items,
+                    cost
+                )?,
+                0
+            );
+            send(&mut s, 33, id, &[32, 0, 0, 0, 0, 0])?;
+        } else {
+            send(&mut s, 33, id, &[0; 5])?;
+        }
+        send(&mut s, 34, id, &[255, 255, 1, 0, 255, 255])?;
+        assert!(app.completed_quests(character)?.contains(&u32::from(id)));
+    }
+    let Objective::Deliver(cost) = &catalog.get(3193).unwrap().objective else {
+        panic!()
+    };
+    assert_eq!(
+        game::quests::collection_remaining(&app.db.assets(character)?, &app.resources.items, cost)?,
+        cost.iter().map(|i| i.quantity).sum::<u32>()
+    );
+    send(&mut s, 31, 3197, &[])?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_ACCEPTANCE_CONFIG 指定本地原始 PVF"]
 fn v50_behemoth_story_retirements() -> Result<()> {
     let path = std::env::var_os("S9A5_PVF_ACCEPTANCE_CONFIG").unwrap();
     let mut config = Config::load(std::path::Path::new(&path))?;

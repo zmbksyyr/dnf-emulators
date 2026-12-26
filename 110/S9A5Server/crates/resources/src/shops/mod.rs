@@ -6,6 +6,9 @@ use crate::{
 use anyhow::Result;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod navigation;
+pub use navigation::{TownMap, town_maps};
+
 const SERIA_ROOM_IMPORT: &str = "map/common/gate_seria.map";
 const SERIA_ROOM_VARIANTS: [&str; 5] = [
     "map/common/(f)gate_seria.map",
