@@ -20,7 +20,7 @@ internal sealed class GameRun
     readonly HashSet<int> _started = new();
     volatile bool _cancelled;
 
-    public GameRun(string client, string? ticket, int? channelPort, Action<string> log, bool additional = false, bool widescreen = false, bool filterTpHelper = true)
+    public GameRun(string client, string? ticket, int? channelPort, Action<string> log, bool additional = false, bool widescreen = false, bool filterTpHelper = true, IEnumerable<string>? plugins = null)
     {
         _additional = additional;
         var args = new List<string> { "--launcher", client };
@@ -29,6 +29,11 @@ internal sealed class GameRun
             args.Insert(0, Path.GetFullPath(Environment.GetCommandLineArgs()[0]));
         if (additional) args.Add("--multi");
         if (widescreen) args.Add("--enhance");
+        if (plugins != null)
+        {
+            string only = string.Join(",", plugins.Where(p => p != Plugins.Wide));
+            args.Add("--plugins"); args.Add(only.Length > 0 ? only : "none");
+        }
         if (!filterTpHelper) args.Add("--no-tp-helper-filter");
         if (ticket != null) { args.Add("--ticket"); args.Add(ticket); }
         if (channelPort is { } port) { args.Add("--channel-port"); args.Add(port.ToString()); }

@@ -5,6 +5,8 @@
     <Compile Include="$(MSBuildThisFileDirectory)Support\*.cs" Link="Shared\Support\%(Filename)%(Extension)" />
     <Compile Include="$(MSBuildThisFileDirectory)Ui\*.cs" Link="Shared\Ui\%(Filename)%(Extension)" />
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)Launcher\native-notify-blocks.bin" LogicalName="MiniLauncher.NativeNotify.Blocks.bin" />
+    <!-- 客户端插件包，由 Tool\Pack-Plugins.ps1 生成；没有它也能编译，只是不附带插件 -->
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)..\..\..\Work\plugins\plugins.zip" LogicalName="plugins.zip" Condition="Exists('$(MSBuildThisFileDirectory)..\..\..\Work\plugins\plugins.zip')" />
     <AssemblyMetadata Include="UpdateBaseUrl" Value="$(UpdateBaseUrl)" />
     <AssemblyMetadata Include="UpdatePublicKey" Value="$(UpdatePublicKey)" />
   </ItemGroup>

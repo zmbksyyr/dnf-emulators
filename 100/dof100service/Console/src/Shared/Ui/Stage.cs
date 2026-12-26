@@ -561,6 +561,7 @@ internal sealed class Pen2
             case "tune": Line(4, 7, 13, 7); Line(17, 7, 20, 7); Line(4, 17, 7, 17); Line(11, 17, 20, 17); Ring(15, 7, 2, 2); Ring(9, 17, 2, 2); break;
             case "down": Line(12, 3, 12, 14); Line(8, 10, 12, 14, 16, 10); Line(4, 17, 4, 21, 20, 21, 20, 17); break;
             case "ticket": Line(3, 7, 21, 7, 21, 11, 19, 13, 21, 15, 21, 18, 3, 18, 3, 15, 5, 13, 3, 11, 3, 7); Line(14, 10, 14, 12); Line(14, 14, 14, 16); break;
+            case "plug": Line(9, 2, 9, 7); Line(15, 2, 15, 7); Line(6, 7, 18, 7, 18, 12, 15, 16, 9, 16, 6, 12, 6, 7); Line(12, 16, 12, 22); break;
             case "again": Arc(4, 4, 16, 16, 0, 315); Line(20, 3, 20, 8, 15, 8); break;
             case "plus": Line(12, 4, 12, 20); Line(4, 12, 20, 12); break;
             case "star": case "favorite":

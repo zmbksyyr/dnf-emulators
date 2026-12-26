@@ -24,7 +24,11 @@ namespace Dnf100;
     [DataMember] public string ClientDir { get; set; } = "";
     /// <summary>玩家自己选过游戏文件夹，不再用登录器旁边的那个。</summary>
     [DataMember] public bool ClientPicked { get; set; }
-    [DataMember] public bool Widescreen { get; set; }
+    /// <summary>玩家自己关掉了宽屏。没关过就跟着服主的插件名单走。</summary>
+    [DataMember] public bool WideOff { get; set; }
+    [DataMember] public string[]? Plugins { get; set; }
+    [IgnoreDataMember] public string[] PluginsOn => (Plugins ?? Dnf100.Plugins.LoginDefault).Where(k => k != Dnf100.Plugins.Wide || !WideOff).ToArray();
+    [IgnoreDataMember] public bool Widescreen => PluginsOn.Contains(Dnf100.Plugins.Wide);
     [DataMember] public string? ScreenBefore { get; set; }
     [DataMember] public bool RememberPassword { get; set; }
     [DataMember] public string SavedPassword { get; set; } = "";
@@ -42,7 +46,7 @@ namespace Dnf100;
     public LoginSettings ForSave() => string.IsNullOrEmpty(Realm) ? this : new LoginSettings
     {
         Realm = Realm, Account = Account, SavedPassword = SavedPassword, RememberPassword = RememberPassword, Logins = Logins,
-        BootstrapIssued = BootstrapIssued, ClientDir = ClientDir, ClientPicked = ClientPicked, Widescreen = Widescreen, ScreenBefore = ScreenBefore
+        BootstrapIssued = BootstrapIssued, ClientDir = ClientDir, ClientPicked = ClientPicked, WideOff = WideOff, ScreenBefore = ScreenBefore
     };
 
     /// <summary>能直接登录的账号，最近用的排最前。</summary>
@@ -136,7 +140,7 @@ internal sealed class LoginWindow : Stage
             if (prior != current) _s.ForgetLogin();
             _s.Realm = pack.External ? current : null;
             _s.MadeAt = pack.MadeAt; _s.Server = pack.Server ?? ""; _s.HttpPort = pack.HttpPort; _s.ServerName = pack.Name ?? "";
-            _s.Subtitle = pack.Subtitle ?? ""; _s.Notices = pack.Notices; _s.LooseUpdate = !pack.StrictUpdate;
+            _s.Subtitle = pack.Subtitle ?? ""; _s.Notices = pack.Notices; _s.LooseUpdate = !pack.StrictUpdate; _s.Plugins = pack.Plugins;
             if (!pack.External)
                 try { if (pack.Background != null) File.WriteAllBytes(picture, pack.Background); else File.Delete(picture); } catch { }
         }
@@ -284,10 +288,13 @@ internal sealed class LoginWindow : Stage
             if (!reply.Ok) { Fail(reply.Message ?? "登录失败，请重试。"); return; }
             _s.Remember(account, password); Save();
             _ticket = reply.Ticket; _target = 36; _step = "登录成功";
+            string client = _s.ClientDir; var plugins = _s.PluginsOn;
+            if (!more) await Task.Run(() => Plugins.Release(client, plugins, Say));
+            if (_page != Page.Starting) return;
             bool wide = _s.Widescreen && Widescreen.Installed(_s.ClientDir);
             if (!more) ApplyWidescreen(wide);
             var gateway = new ChannelGateway(_s.Server, reply.ChannelPort, Say);
-            var run = new GameRun(_s.ClientDir, reply.Ticket, gateway.LocalPort, Say, more, wide);
+            var run = new GameRun(_s.ClientDir, reply.Ticket, gateway.LocalPort, Say, more, wide, plugins: plugins);
             _games.Add(mine = _opening = new Session(account, gateway, run));
             bool opened = await run.WaitWindow();
             if (_opening != mine) return; // 已取消
@@ -380,15 +387,11 @@ internal sealed class LoginWindow : Stage
             }
         }
 
-        async void ToggleWide()
+        void ToggleWide()
         {
             if (_indexing) return;
-            string client = _s.ClientDir;
-            bool found = _s.Widescreen;
-            try { if (!found) found = await Task.Run(() => client.Length > 0 && Widescreen.Install(client)); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Say("复制增强模块：" + e.Message); }
-            if (found) { _s.Widescreen = !_s.Widescreen; Save(); message = ""; }
-            else message = $"游戏文件夹里缺少 {Widescreen.Folder}，请向服主索取。";
+            if (!(_s.Plugins ?? Plugins.LoginDefault).Contains(Plugins.Wide)) { message = "服主没有开放宽屏。"; Rebuild(); return; }
+            _s.WideOff = !_s.WideOff; Save(); message = "";
             Rebuild();
         }
 

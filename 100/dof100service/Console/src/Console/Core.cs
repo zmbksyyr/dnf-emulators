@@ -381,8 +381,13 @@ internal sealed class Core(AppPaths paths, Settings settings)
                 throw new OperationCanceledException();
             now = now with { Ready = false };
         }
-        if (!now.Game) ApplyWidescreen(client);
-        GameRun Open(string ticket) => Game = new GameRun(client, ticket, null, Muted, now.Game, S.Widescreen && Widescreen.Installed(client), S.FilterTpHelper);
+        if (!now.Game)
+        {
+            await Task.Run(() => Plugins.Release(client, S.PluginsOn, text => Emit(text)));
+            if (S.Widescreen && !Widescreen.Installed(client)) await Task.Run(() => { try { Widescreen.Install(client); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } });
+            ApplyWidescreen(client);
+        }
+        GameRun Open(string ticket) => Game = new GameRun(client, ticket, null, Muted, now.Game, S.Widescreen && Widescreen.Installed(client), S.FilterTpHelper, S.PluginsOn);
         if (!now.Ready)
         {
             // 账号都有 UID、没有旧存档要转换时，才能在服务端就绪前打开游戏。
@@ -569,7 +574,7 @@ internal sealed class Core(AppPaths paths, Settings settings)
         new LoginPack
         {
             MadeAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), Server = address, HttpPort = LoginPort, Name = S.ServerName, Subtitle = S.Subtitle,
-            Notices = S.Notices, StrictUpdate = mode == Mode.Public, Background = background,
+            Notices = S.Notices, StrictUpdate = mode == Mode.Public, Background = background, Plugins = S.LoginPluginsOn,
         }.Build(P.LoginTemplate, target);
         Emit("登录器已生成：" + target, LogKind.Ok);
         return target;

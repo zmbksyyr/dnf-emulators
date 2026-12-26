@@ -14,8 +14,14 @@ internal sealed class Settings
     public bool AutoLaunchGame { get; set; }
     /// <summary>允许用不同账号同时启动多个游戏窗口。旧版设置没有此项时默认开启。</summary>
     public bool MultiOpen { get; set; } = true;
-    /// <summary>真 16:9 宽屏。ScreenBefore 是打开前的分辨率设置，关掉时还原。</summary>
-    public bool Widescreen { get; set; }
+    /// <summary>「插件」页里关掉的插件。存关掉的而不是开着的，以后新增的插件默认就是开启。</summary>
+    public string[] PluginsOff { get; set; } = [];
+    /// <summary>生成的玩家登录器不带的插件。</summary>
+    public string[] LoginPluginsOff { get; set; } = [Plugins.Kill];
+    [JsonIgnore] public string[] PluginsOn => Plugins.All.Select(p => p.Key).Except(PluginsOff ?? []).ToArray();
+    [JsonIgnore] public string[] LoginPluginsOn => Plugins.All.Select(p => p.Key).Except(LoginPluginsOff ?? []).ToArray();
+    /// <summary>ScreenBefore 是打开宽屏前的分辨率设置，关掉时还原。</summary>
+    [JsonIgnore] public bool Widescreen => PluginsOn.Contains(Plugins.Wide);
     public string ScreenBefore { get; set; } = "";
     /// <summary>进游戏时不让腾讯的 TPHelper 助手进程启动。游戏关掉后它常常留在后台占内存。</summary>
     public bool FilterTpHelper { get; set; } = true;

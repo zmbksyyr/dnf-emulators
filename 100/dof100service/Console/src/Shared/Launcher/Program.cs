@@ -114,6 +114,7 @@ internal static partial class MiniLauncherHost
         bool allowMulti = false;
         bool filterTpHelper = true;
         bool enhance = false;
+        string[]? plugins = null;
         bool clientSet = false;
         for (int i = 0; i < args.Length; i++)
         {
@@ -145,6 +146,10 @@ internal static partial class MiniLauncherHost
                     break;
                 case "--enhance":
                     enhance = true;
+                    break;
+                case "--plugins":
+                    if (++i >= args.Length) { Console.Error.WriteLine("Missing --plugins value."); return 1; }
+                    plugins = args[i].Split(',');
                     break;
                 case "--no-tp-helper-filter":
                     filterTpHelper = false;
@@ -445,7 +450,7 @@ internal static partial class MiniLauncherHost
 
             SetAcePbcFileState(dnfPath, AcePbcCompatible, "patch");
             StartAceWatcher(connectedPid);
-            DebugPlugin.TryLoad(connectedPid, clientDirectory, Log);
+            DebugPlugin.TryLoad(connectedPid, clientDirectory, plugins, Log);
             if (enhance) TryLoadClientEnhancement(connectedPid, clientDirectory);
             Log("SUCCESS: TCLS, loopback and native-notify patches are installed. The game keeps running; this launcher can be closed.");
             return 0;
@@ -1494,6 +1499,7 @@ internal static partial class MiniLauncherHost
         Console.WriteLine("  --client <dir>        WeGame client directory (default: " + DefaultClientDirectory + ")");
         Console.WriteLine("  --skip-native-notify  diagnostic only; town/area transitions will not work");
         Console.WriteLine("  --multi               allow more clients; bypass the new process's single-instance window/mutex gates");
+        Console.WriteLine("  --plugins <a,b>       load only these client plugins (assist,kill,ime,duel; \"none\" loads none)");
         Console.WriteLine("  --enhance             load ClientEnhancement from the client directory (true 16:9 widescreen)");
         Console.WriteLine("  --no-tp-helper-filter keep TPHelper/TP3Helper/TPHelper.Installer processes enabled (default: filtered)");
         Console.WriteLine("  -h, --help            show this help");
