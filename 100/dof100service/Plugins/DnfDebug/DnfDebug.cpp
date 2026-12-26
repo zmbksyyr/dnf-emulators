@@ -1275,11 +1275,8 @@ static void rapid_send_key(int vk, bool down) {
     in.ki.dwFlags = f;
     SendInput(1, &in, sizeof(in));
 }
-// ---- 游戏内界面：只要不是常驻 HUD 的窗口开着，就暂停连发（商店/数量框/拍卖行/搜索框/弹窗等）----
-static const uint32_t RAPID_UI_ALLOW_IDS[] = { 3, 800 };               // 始终常驻的 HUD 窗口，不拦截连发
-static const uint32_t RAPID_UI_FAST_IDS[] = { 325, 722, 1377, 1787, 1864 }; // 已知输入界面：每个 tick 立即检查
-static uint32_t g_rapid_scan_block;                                     // 100ms 全量扫描得到的新增窗口
-static bool rapid_ui_allowed(uint32_t id) { for (uint32_t a : RAPID_UI_ALLOW_IDS) if (a == id) return true; return false; }
+// ---- 游戏内输入界面：成交/搜索等已知弹窗打开时暂停连发；其余输入框由文本框标志（+0xE37）和输入法组合判断 ----
+static const uint32_t RAPID_UI_FAST_IDS[] = { 325, 722, 1377, 1787, 1864 }; // 325 商店/数量框、722 拍卖行、其余为搜索等临时弹窗
 static uint32_t rapid_ui_fast(void) {
     if (!g_shop.state) shop_locate();
     if (g_shop.state <= 0 || !g_shop.ui || !g_shop.is_open) return 0;
@@ -1289,24 +1286,6 @@ static uint32_t rapid_ui_fast(void) {
         for (uint32_t id : RAPID_UI_FAST_IDS) if (g_shop.is_open(ui, id)) return id;
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
     return 0;
-}
-// 兜底：每 100ms 枚举 1..6000 号窗口，只要出现非常驻 HUD 的窗口就暂停连发（商店/上架等已登记窗口）。
-static void rapid_ui_scan(void) {
-    if (!g_shop.state) shop_locate();
-    if (g_shop.state <= 0 || !g_shop.ui || !g_shop.is_open) return;
-    static DWORD next; DWORD now = GetTickCount();
-    if ((int)(now - next) < 0) return;
-    next = now + 100;
-    uint32_t block = 0;
-    __try {
-        void* ui = *g_shop.ui;
-        if (!ui) return;
-        for (uint32_t id = 1; id <= 6000; ++id) {
-            if (!g_shop.is_open(ui, id)) continue;
-            if (!block && !rapid_ui_allowed(id)) block = id;
-        }
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return; }
-    g_rapid_scan_block = block;
 }
 static volatile LONG g_rapid_ime_comp; // 输入法正在组合（文本框里打拼音/候选）时暂停连发
 struct KRange { uint64_t lo, hi; };
@@ -1438,10 +1417,9 @@ static void rapid_tick(void) {
         static int last_tf = -1;
         bool tf = rapid_text_input_focus();
         if ((int)tf != last_tf) { last_tf = (int)tf; log_line("text input focus=%d -> rapid %s", (int)tf, tf ? "paused" : "resumed"); }
-        rapid_ui_scan();
-        uint32_t fast = rapid_ui_fast();
-        uint32_t blocker = fast ? fast : g_rapid_scan_block;
-        pause_ui = blocker != 0 || tf;
+        // 只按已知输入弹窗和文本输入框标志暂停；不再全量扫描所有窗口。
+        // 城镇和副本的常驻 HUD 窗口编号不同（城镇 3,800；副本 4,743 等），按“出现非常驻窗口”判断会在副本里一直误判暂停。
+        pause_ui = rapid_ui_fast() != 0 || tf;
     }
     bool live = fg && !op && !wo && !cs && in_game && !pause_ui && !g_rapid_ime_comp;
     DWORD now = GetTickCount();
