@@ -25,6 +25,8 @@ public static class Client110AllQuestsAndMazesGateTests
             RelaxedStoryMazeMoveWarpsAllClearBossAndScriptedDeaths);
         yield return ("110CN GM Web complete_active emergency jump clears active ordinary and question quests atomically",
             GmWebCompleteActiveQuestsEmergencyJump);
+        yield return ("110CN GM Web complete_active emergency jump preserves awakening, advancement, skill, TP and expert-job quests",
+            GmWebCompleteActiveQuestsPreservesProgression);
         yield return ("110CN gateway no-reply opcodes, C744/C735/C782 padding trim, mixed archer job mask & town speed potion",
             GatewayProtocolGuardTownSpeedPotionAndMixedArcherCashRules);
         yield return ("110CN quest chain fixes: C467 image comm, ExtraCinematicLayers, HuntEnemy(kind=1), dynamic ReachRange, retired prereqs/rewards & dynamic scenery",
@@ -586,6 +588,51 @@ public static class Client110AllQuestsAndMazesGateTests
 
         var idempotent = LocalPastQuestsRules.CompleteActiveQuests(updated);
         Check.True(ReferenceEquals(updated, idempotent), "Empty active quest list must be a no-op");
+        return Task.CompletedTask;
+    }
+
+    private static Task GmWebCompleteActiveQuestsPreservesProgression()
+    {
+        static LocalQuestDefinition Define(ushort id, string grade = "side") => new(
+            id, LocalQuestKind.MeetNpc, -1, [1], new('E', 64), 75, 110, -1, 1, -1, grade, 0,
+            [], [], [], [], [], [], [], [], null);
+        var ordinary = Define(3145);
+        var growthGuide = Define(22001, "110lv growth guide") with { Client110Verified = true };
+        var awakening = Define(4929) with
+        {
+            AdvancementChain = 3,
+            AwakeningAward = new LocalQuestAwakening(-1, 1, 2)
+        };
+        var advancement = Define(4930) with { AdvancementChain = 3 };
+        var skillEffect = Define(4931) with { SkillEffects = [new LocalSkillQuestEffect(0, 91, true, false)] };
+        var expertJob = Define(4932) with { ExpertJobAward = 1 };
+        var tpAward = Define(4933) with { TpAward = 5 };
+        var creatureEvolution = Define(4934) with { CreatureEvolutionAward = 1 };
+        var catalog = new TestQuestCatalog(false, ordinary, growthGuide, awakening, advancement, skillEffect, expertJob, tpAward, creatureEvolution);
+        var active = ImmutableDictionary<ushort, LocalActiveQuest>.Empty;
+        foreach (ushort id in new ushort[] { 3145, 4929, 4930, 4931, 4932, 4933, 4934, 22001, 29999 })
+            active = active.Add(id, new LocalActiveQuest("h" + id, [1], []));
+        var original = CreateTestCharacter(level: 110, growType: 17) with
+        {
+            Gameplay = CreateTestCharacter(level: 110, growType: 17).Gameplay with
+            {
+                Quests = new LocalQuestState(active, ImmutableDictionary<ushort, byte>.Empty.Add(3000, 1))
+            }
+        };
+
+        var updated = LocalPastQuestsRules.CompleteActiveQuests(original, catalog);
+        Check.True(!updated.Gameplay.Quests.Active.ContainsKey(3145), "Ordinary active quest must still be clearable");
+        Check.Equal((byte)1, updated.Gameplay.Quests.Cleared[3145]);
+        foreach (ushort id in new ushort[] { 4929, 4930, 4931, 4932, 4933, 4934, 22001, 29999 })
+        {
+            Check.True(updated.Gameplay.Quests.Active.ContainsKey(id), $"Q{id} requires normal settlement and must stay active");
+            Check.Equal((byte)0, updated.Gameplay.Quests.Cleared.GetValueOrDefault(id));
+        }
+        Check.Equal((byte)1, updated.Gameplay.Quests.Cleared[3000]);
+        Check.Equal((byte)17, updated.Gameplay.Progression.GrowType);
+        Check.True(updated.Gameplay.Skills.SequenceEqual(original.Gameplay.Skills));
+        var idempotent = LocalPastQuestsRules.CompleteActiveQuests(updated, catalog);
+        Check.True(ReferenceEquals(updated, idempotent), "Only protected active quests must be a no-op");
         return Task.CompletedTask;
     }
 
