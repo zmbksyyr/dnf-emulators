@@ -1,9 +1,0 @@
-<Project>
-  <!-- The decompiled tree contains the generated regex sources. Disable only the SDK's regex
-       source generator so it does not emit a second copy of the same partial members. -->
-  <Target Name="RemoveCheckedInRegexGenerator" AfterTargets="ResolveTargetingPackAssets">
-    <ItemGroup>
-      <Analyzer Remove="@(Analyzer)" Condition="'%(Filename)%(Extension)' == 'System.Text.RegularExpressions.Generator.dll'" />
-    </ItemGroup>
-  </Target>
-</Project>

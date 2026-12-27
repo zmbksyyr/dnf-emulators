@@ -1,9 +1,0 @@
-.character-danger { margin-top:24px; padding:20px; border:1px solid #68424b; border-radius:12px; display:flex; gap:20px; align-items:center; justify-content:space-between; }
-.character-danger h3 { margin:0 0 8px; }
-.character-danger p { margin:0; }
-.character-danger button { flex-shrink:0; }
-.character-danger .danger,.character-delete-dialog .danger { background:#963e4b; color:#fff; }
-.character-delete-dialog input { width:100%; box-sizing:border-box; margin-top:10px; padding:10px 12px; min-height:42px; background:var(--canvas); color:var(--text); border:1px solid var(--border); border-radius:6px; font:inherit; }
-.character-delete-dialog .delete-target { overflow-wrap:anywhere; font-weight:600; }
-.character-delete-dialog .delete-error { color:#ffb4bc; }
-@media(max-width:600px) { .character-danger { align-items:stretch; flex-direction:column; } }

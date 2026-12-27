@@ -132,7 +132,7 @@ internal sealed partial class Core(AppPaths paths, Settings settings)
         .SelectMany(p => p.UnicastAddresses).Select(a => a.Address.ToString())
         .Where(a => IsServerAddress(a) && !a.StartsWith("169.254.") && !a.StartsWith("127.") && !IsProxy(a)).Distinct().ToList();
 
-    /// <summary>198.18.0.0/15 是代理软件虚拟网卡用的假地址，别人连不到。</summary>
+    /// <summary>排除代理软件虚拟网卡使用的保留网段，避免公布不可达地址。</summary>
     static bool IsProxy(string ip) => ip.StartsWith("198.18.") || ip.StartsWith("198.19.");
     public static bool ProxyOn() => NetworkInterface.GetAllNetworkInterfaces()
         .Any(n => n.OperationalStatus == OperationalStatus.Up && n.GetIPProperties().UnicastAddresses.Any(a => IsProxy(a.Address.ToString())));
@@ -253,7 +253,7 @@ internal sealed partial class Core(AppPaths paths, Settings settings)
             // game defaults to the derived config, never replace operator overrides.
             CompleteExpandedDefaults(bootstrap.AsObject());
         }
-        bootstrap["relayAddress"] = advertise; bootstrap["relayPort"] = RelayPort;
+        bootstrap["relayAddress"] = open ? address : bind; bootstrap["relayPort"] = RelayPort;
         bootstrap["avatarEndpoint"] = $"http://{(open ? address : bind)}:{LoginPort}/";
         PlanPorts(json, IPAddress.Parse(bind), IPAddress.Parse(game));
         if (P.TestData != null) { json["dataDirectory"] = P.TestData; json["pvfCacheDirectory"] = P.PvfCache; }

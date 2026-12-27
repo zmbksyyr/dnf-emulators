@@ -51,7 +51,9 @@ public class Program
 			Console.WriteLine("  --credit-cash <account> --amount <positive integer> --receipt <unique key>   Local-only credit with backup; no listeners");
 			Console.WriteLine("  --build-pvf-cache   预先建立当前客户端的 PVF 缓存（含物品索引），逐行输出进度；不监听端口、不碰存档");
 			Console.WriteLine("  --pvf-cache-status  只检查当前客户端的 PVF 缓存是否已完整建立");
+			Console.WriteLine("  --sync-shop-pvf     将 shop-extra.json 商品安全同步到 Script.pvf 的 etc/(r)cerashop.etc（支持 --organized-packages / --source-pvf / --dry-run / --extra / --sections / --target-section / --limit / --output）");
 			Console.WriteLine("  --audit-save <db>   只读审计存档 SQLite 数据库完整性、212B 状态与孤儿物品并输出 JSON 报告（健康返 0、发现异常返 1）");
+			Console.WriteLine("  --decode-wire <dir> 只读解析 WireCapture 抓包目录的频道/游戏包头统计并输出 JSON 摘要");
 			Console.WriteLine("  --launcher-control  登录器后台托管：标准输入关闭（或收到一行 stop）时正常停止");
 			Console.WriteLine("编解码自检已移到测试工程，用 test.bat 运行。");
 			return 0;
@@ -69,6 +71,20 @@ public class Program
 				return 2;
 			}
 			return SaveAuditCommand.Run(auditPath!, Console.Out, Console.Error);
+		}
+		if (args.Contains("--decode-wire", StringComparer.OrdinalIgnoreCase))
+		{
+			string? wireDir;
+			try
+			{
+				wireDir = ReadOption(args, "--decode-wire");
+			}
+			catch (ConfigException ex)
+			{
+				Console.Error.WriteLine(ex.Message);
+				return 2;
+			}
+			return WireDecodeCommand.Run(wireDir!, Console.Out, Console.Error);
 		}
 		string text;
 		ServerConfig config;
@@ -98,6 +114,10 @@ public class Program
 		if (args.Contains("--pvf-cache-status", StringComparer.OrdinalIgnoreCase))
 		{
 			return await PvfCacheBuilder.StatusAsync(config, Console.Out);
+		}
+		if (args.Contains("--sync-shop-pvf", StringComparer.OrdinalIgnoreCase))
+		{
+			return RunSyncShopPvf(args, config, text);
 		}
 		string cashAccount = ReadOption(args, "--credit-cash");
 		if (cashAccount != null)
@@ -164,7 +184,7 @@ public class Program
 				log.Write(DNF115CN.Server.Diagnostics.LogLevel.Info, "BOOT", "配置 " + text);
 				log.Write(DNF115CN.Server.Diagnostics.LogLevel.Info, "PROFILE", $"client={config.ClientProfile} capture={log.Capture?.RunId ?? "disabled"}；协议布局仍是参考实现，待 DOF 115 台改 实机请求验证");
 				log.Write(DNF115CN.Server.Diagnostics.LogLevel.Info, "BOOT", $"bind={config.BindAddress} advertise={composition.AdvertiseAddress} channelPort={config.ChannelPort} httpPort={config.HttpPort}");
-				log.Write(DNF115CN.Server.Diagnostics.LogLevel.Info, "BOOT", $"频道密钥后缀={config.Channel.KeySuffix} 回包头={config.Channel.ReplyDialect} msg1布局={config.Channel.ListLayoutForMsg1} msg17布局={config.Channel.ListLayoutForMsg17} msg17回包号={config.Channel.AckMsgNoForMsg17} msg17补发脚本={config.Channel.SendScriptWithMsg17} batchRepliesPerRead={config.Channel.BatchRepliesPerRead} writeGapMs={config.Channel.WriteGapMs}");
+				log.Write(DNF115CN.Server.Diagnostics.LogLevel.Info, "BOOT", $"回包头={config.Channel.ReplyDialect} msg1布局={config.Channel.ListLayoutForMsg1} msg17布局={config.Channel.ListLayoutForMsg17} msg17回包号={config.Channel.AckMsgNoForMsg17} msg17补发脚本={config.Channel.SendScriptWithMsg17} batchRepliesPerRead={config.Channel.BatchRepliesPerRead} writeGapMs={config.Channel.WriteGapMs}");
 				if (config.Channel.ListLayoutForMsg17 == ChannelListLayout.Probe)
 				{
 					log.Write(DNF115CN.Server.Diagnostics.LogLevel.Warn, "BOOT", $"msg17布局=probe：共 {ChannelProbePlan.Steps.Count} 个候选，每条连接换一个 —— " + string.Join(" → ", ChannelProbePlan.Steps) + "。只用于实测定位：客户端每 3 秒重连一次，看它停止重试时用的是哪个候选，然后把它固定回 config。");
@@ -232,12 +252,9 @@ public class Program
 					{
 						try
 						{
-							if (config.LocalEnhancedGm)
-							{
-								gmApp = GmV18Host.Build(composition);
-								await gmApp.StartAsync();
-								log.Write(DNF115CN.Server.Diagnostics.LogLevel.Info, "BOOT", $"GM 增强控制台 http://127.0.0.1:{7002}/ 已就绪");
-							}
+							gmApp = GmV18Host.Build(composition);
+							await gmApp.StartAsync();
+							log.Write(DNF115CN.Server.Diagnostics.LogLevel.Info, "BOOT", $"GM 增强控制台 http://127.0.0.1:{7002}/ 已就绪");
 						}
 						catch (Exception ex5)
 						{
@@ -385,9 +402,9 @@ public class Program
 			{
 				Console.ForegroundColor = item.Severity switch
 				{
-					PreflightSeverity.Error => ConsoleColor.Red,
-					PreflightSeverity.Warning => ConsoleColor.Yellow,
-					_ => ConsoleColor.Green,
+					PreflightSeverity.Error => ConsoleColor.Red, 
+					PreflightSeverity.Warning => ConsoleColor.Yellow, 
+					_ => ConsoleColor.Green, 
 				};
 				Console.WriteLine($"{item.Severity,-7} {item.Item,-18} {item.Message}");
 				Console.ResetColor();
@@ -395,6 +412,77 @@ public class Program
 			int num2 = Enumerable.Count(readOnlyList, (PreflightFinding f) => f.Severity == PreflightSeverity.Error);
 			Console.WriteLine((num2 == 0) ? "预检通过" : $"预检发现 {num2} 项错误");
 			return (num2 != 0) ? 1 : 0;
+		}
+		static int RunSyncShopPvf(string[] cliArgs, ServerConfig serverConfig, string configPath)
+		{
+			try
+			{
+				string clientDirectory = serverConfig.RequireClientDirectory();
+				string text4 = ReadOption(cliArgs, "--extra");
+				if (string.IsNullOrWhiteSpace(text4))
+				{
+					string directoryName = Path.GetDirectoryName(Path.GetFullPath(configPath));
+					string text5 = (string.IsNullOrEmpty(directoryName) ? "shop-extra.json" : Path.Combine(directoryName, "shop-extra.json"));
+					text4 = (File.Exists(text5) ? text5 : Path.Combine(AppContext.BaseDirectory, "config", "shop-extra.json"));
+				}
+				string targetSection = ReadOption(cliArgs, "--target-section") ?? "item event third category";
+				string text6 = ReadOption(cliArgs, "--sections");
+				HashSet<string> includeSections = null;
+				if (!string.IsNullOrWhiteSpace(text6))
+				{
+					includeSections = new HashSet<string>(text6.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), StringComparer.OrdinalIgnoreCase);
+				}
+				int? limit = null;
+				string text7 = ReadOption(cliArgs, "--limit");
+				if (!string.IsNullOrWhiteSpace(text7))
+				{
+					if (!int.TryParse(text7, out var result3) || result3 <= 0)
+					{
+						throw new ArgumentException("--limit 必须为正整数");
+					}
+					limit = result3;
+				}
+				bool dryRun = cliArgs.Contains("--dry-run", StringComparer.OrdinalIgnoreCase);
+				string outputPath = ReadOption(cliArgs, "--output");
+				bool flag = cliArgs.Contains("--no-backup", StringComparer.OrdinalIgnoreCase);
+				bool flag2 = cliArgs.Contains("--organized-packages", StringComparer.OrdinalIgnoreCase);
+				bool flag3 = cliArgs.Contains("--no-menu-patch", StringComparer.OrdinalIgnoreCase);
+				bool flag4 = cliArgs.Contains("--no-filter-patch", StringComparer.OrdinalIgnoreCase);
+				bool flag5 = cliArgs.Contains("--no-preview-patch", StringComparer.OrdinalIgnoreCase);
+				bool flag6 = cliArgs.Contains("--keep-need-material", StringComparer.OrdinalIgnoreCase);
+				bool flag7 = cliArgs.Contains("--keep-native-head", StringComparer.OrdinalIgnoreCase);
+				bool flag8 = cliArgs.Contains("--keep-native-community", StringComparer.OrdinalIgnoreCase);
+				string sourcePvfPath = ReadOption(cliArgs, "--source-pvf");
+				CeraShopPvfSync.SyncOptions syncOptions = new CeraShopPvfSync.SyncOptions(targetSection, includeSections, limit, SkipMileageTransition: true, dryRun, outputPath, !flag, flag2, !flag3, !flag4, FilterByPvfItems: true, 9000000u, sourcePvfPath, flag2 && !flag7, (flag2 && !flag8) ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "community package" } : null, flag2 && !flag5, flag2 && !flag6);
+				CeraShopPvfSync.ArchiveSyncResult archiveSyncResult = CeraShopPvfSync.SyncPaged115Archive(clientDirectory, text4, syncOptions);
+				Console.WriteLine($"[sync-shop-pvf] mode={(archiveSyncResult.DryRun ? "DRY-RUN" : "WRITE")} layout={(flag2 ? "ORGANIZED-PACKAGES" : "SINGLE-SECTION")} source={archiveSyncResult.SourcePvfPath}");
+				Console.WriteLine($"[sync-shop-pvf] extra={text4} targetSection=[{archiveSyncResult.TargetSection}]");
+				Console.WriteLine($"[sync-shop-pvf] candidates={archiveSyncResult.CandidateCount} inserted={archiveSyncResult.InsertedCount} removedManaged={archiveSyncResult.RemovedManagedCount} skippedDup={archiveSyncResult.SkippedDuplicateCount} skippedMissingPvf={archiveSyncResult.SkippedMissingPvfItemCount}");
+				if (archiveSyncResult.InsertedBySection != null && archiveSyncResult.InsertedBySection.Count > 0)
+				{
+					Console.WriteLine("[sync-shop-pvf] sections: " + string.Join(", ", archiveSyncResult.InsertedBySection.Select((KeyValuePair<string, int> kv) => $"[{kv.Key}]={kv.Value}")));
+				}
+				Console.WriteLine($"[sync-shop-pvf] cerashop.etc bytes: {archiveSyncResult.OriginalScriptBytes:N0} -> {archiveSyncResult.PatchedScriptBytes:N0} (menuPatched={archiveSyncResult.OptionMenuPatched}, searchFilterInserted={archiveSyncResult.SearchFilterInsertedCount}, extraUnicode={archiveSyncResult.AddedUnicodeBytes:N0}B)");
+				if (syncOptions.FixMissingPreviews || syncOptions.StripNeedMaterial)
+				{
+					Console.WriteLine($"[sync-shop-pvf] stk preview patches: converted={archiveSyncResult.ConvertedPreviewCount}, needMatStrippedOnly={archiveSyncResult.StrippedNeedMaterialOnlyCount}, unconvertible={archiveSyncResult.SkippedUnconvertiblePreviewCount}");
+				}
+				Console.WriteLine($"[sync-shop-pvf] page budget: pages={archiveSyncResult.PageBudget.OriginalPages}->{archiveSyncResult.PageBudget.ProposedPages} (+{archiveSyncResult.PageBudget.AddedBytes:N0}B, remaining={archiveSyncResult.PageBudget.RemainingInOriginalPages:N0}B, opaqueHashPreserved={archiveSyncResult.OpaqueHashPreserved})");
+				if (!archiveSyncResult.DryRun)
+				{
+					Console.WriteLine("[sync-shop-pvf] output=" + archiveSyncResult.OutputPvfPath);
+					if (!string.IsNullOrEmpty(archiveSyncResult.BackupPvfPath))
+					{
+						Console.WriteLine("[sync-shop-pvf] backup=" + archiveSyncResult.BackupPvfPath);
+					}
+				}
+				return 0;
+			}
+			catch (Exception ex7)
+			{
+				Console.Error.WriteLine("[sync-shop-pvf] 失败: " + ex7.Message);
+				return 2;
+			}
 		}
 		static async Task WatchLauncherAsync(CancellationTokenSource cancellationTokenSource)
 		{

@@ -1,0 +1,5 @@
+src/** -text
+deploy/** -text
+*.bin binary
+*.gz binary
+*.KhazadTables binary

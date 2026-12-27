@@ -1,0 +1,21 @@
+{
+  "_说明": "假人联网 AI（Lua API 3.0）的总开关、代理、预算与隐私。模型服务的地址和模型写在各个 MOD 的 server.ai.provider 里；每位使用者在登录器“脚本 MOD”的齿轮中勾选“允许联网 AI”，并填写自己的 API Key（只在本机加密保存，不随 MOD 分享）。enabled 改为 false 可一键关闭所有 MOD 的联网 AI。proxy：none 直连、system 用系统代理，或填不带账号的 http/https/socks 代理地址。修改后重启服务端生效。",
+  "enabled": false,
+  "proxy": "none",
+  "budgets": {
+    "maxConcurrent": 4,
+    "perRobotInFlight": 1,
+    "requestsPerMinute": 30,
+    "requestsPerDay": 2000,
+    "tokensPerDay": 400000,
+    "timeoutSeconds": 30,
+    "maxPromptChars": 6000,
+    "maxReplyChars": 600,
+    "conversationTurns": 8,
+    "conversationMinutes": 30
+  },
+  "privacy": {
+    "playerNames": "alias",
+    "logContent": false
+  }
+}

@@ -1,0 +1,12566 @@
+{
+ "source": "docs\\evidence\\town-quest-context-20260920-v2.json",
+ "areas": [
+  {
+   "town": 6,
+   "area": 0,
+   "map": "map/cataclysm/town/gent/gent_workshop.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 58,
+     "x": 504,
+     "y": 178
+    },
+    {
+     "npc": 59,
+     "x": 2004,
+     "y": 187
+    },
+    {
+     "npc": 362,
+     "x": 1653,
+     "y": 178
+    },
+    {
+     "npc": 562,
+     "x": 181,
+     "y": 191
+    }
+   ]
+  },
+  {
+   "town": 6,
+   "area": 0,
+   "map": "map/cataclysm/town/gent_afterwar/gent_workshop.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 58,
+     "x": 504,
+     "y": 178
+    },
+    {
+     "npc": 59,
+     "x": 2004,
+     "y": 187
+    },
+    {
+     "npc": 362,
+     "x": 1653,
+     "y": 178
+    },
+    {
+     "npc": 562,
+     "x": 232,
+     "y": 187
+    },
+    {
+     "npc": 100000301,
+     "x": 1328,
+     "y": 191
+    },
+    {
+     "npc": 100000299,
+     "x": 1674,
+     "y": 179
+    }
+   ]
+  },
+  {
+   "town": 6,
+   "area": 0,
+   "map": "map/cataclysm/town/gent_endwar/gent_workshop.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 58,
+     "x": 471,
+     "y": 179
+    },
+    {
+     "npc": 59,
+     "x": 2115,
+     "y": 176
+    },
+    {
+     "npc": 100000301,
+     "x": 1105,
+     "y": 189
+    },
+    {
+     "npc": 100000299,
+     "x": 1777,
+     "y": 183
+    },
+    {
+     "npc": 100000303,
+     "x": 2525,
+     "y": 145
+    }
+   ]
+  },
+  {
+   "town": 6,
+   "area": 1,
+   "map": "map/cataclysm/town/gent/gent2ant1.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 319,
+     "x": 467,
+     "y": 187
+    }
+   ]
+  },
+  {
+   "town": 6,
+   "area": 1,
+   "map": "map/cataclysm/town/gent_afterwar/gent2ant1.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 319,
+     "x": 429,
+     "y": 191
+    },
+    {
+     "npc": 100000196,
+     "x": 577,
+     "y": 194
+    }
+   ]
+  },
+  {
+   "town": 6,
+   "area": 1,
+   "map": "map/cataclysm/town/gent_endwar/gent2ant1.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 319,
+     "x": 453,
+     "y": 191
+    }
+   ]
+  },
+  {
+   "town": 6,
+   "area": 2,
+   "map": "map/cataclysm/town/gent/imperial_palace.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 133,
+     "x": 561,
+     "y": 59
+    },
+    {
+     "npc": 480,
+     "x": 562,
+     "y": 58
+    },
+    {
+     "npc": 478,
+     "x": 390,
+     "y": 197
+    },
+    {
+     "npc": 479,
+     "x": 726,
+     "y": 193
+    },
+    {
+     "npc": 483,
+     "x": 780,
+     "y": 219
+    }
+   ]
+  },
+  {
+   "town": 6,
+   "area": 2,
+   "map": "map/cataclysm/town/gent_afterwar/imperial_palace.map",
+   "gateQuests": [
+    13576
+   ],
+   "npcs": [
+    {
+     "npc": 133,
+     "x": 562,
+     "y": 62
+    },
+    {
+     "npc": 478,
+     "x": 338,
+     "y": 231
+    },
+    {
+     "npc": 480,
+     "x": 561,
+     "y": 62
+    },
+    {
+     "npc": 479,
+     "x": 670,
+     "y": 193
+    },
+    {
+     "npc": 483,
+     "x": 816,
+     "y": 231
+    },
+    {
+     "npc": 100000303,
+     "x": 338,
+     "y": 231
+    },
+    {
+     "npc": 100000305,
+     "x": 563,
+     "y": 63
+    },
+    {
+     "npc": 100000307,
+     "x": 456,
+     "y": 195
+    }
+   ]
+  },
+  {
+   "town": 6,
+   "area": 2,
+   "map": "map/cataclysm/town/gent_endwar/imperial_palace.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100000306,
+     "x": 746,
+     "y": 285
+    },
+    {
+     "npc": 100000307,
+     "x": 743,
+     "y": 276
+    },
+    {
+     "npc": 100000308,
+     "x": 559,
+     "y": 98
+    }
+   ]
+  },
+  {
+   "town": 6,
+   "area": 3,
+   "map": "map/cataclysm/town/gent/gent_dock.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 60,
+     "x": 1359,
+     "y": 181
+    },
+    {
+     "npc": 57,
+     "x": 2118,
+     "y": 190
+    },
+    {
+     "npc": 477,
+     "x": 374,
+     "y": 215
+    }
+   ]
+  },
+  {
+   "town": 6,
+   "area": 3,
+   "map": "map/cataclysm/town/gent_afterwar/gent_dock.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 60,
+     "x": 1325,
+     "y": 181
+    },
+    {
+     "npc": 57,
+     "x": 2118,
+     "y": 186
+    },
+    {
+     "npc": 477,
+     "x": 360,
+     "y": 216
+    },
+    {
+     "npc": 100000197,
+     "x": 1891,
+     "y": 124
+    },
+    {
+     "npc": 100000210,
+     "x": 123,
+     "y": 355
+    },
+    {
+     "npc": 100000211,
+     "x": 213,
+     "y": 245
+    },
+    {
+     "npc": 100000302,
+     "x": 347,
+     "y": 217
+    },
+    {
+     "npc": 100000304,
+     "x": 845,
+     "y": 180
+    }
+   ]
+  },
+  {
+   "town": 6,
+   "area": 3,
+   "map": "map/cataclysm/town/gent_endwar/gent_dock.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 60,
+     "x": 1442,
+     "y": 186
+    },
+    {
+     "npc": 57,
+     "x": 2033,
+     "y": 184
+    },
+    {
+     "npc": 100000302,
+     "x": 320,
+     "y": 209
+    },
+    {
+     "npc": 100000356,
+     "x": 738,
+     "y": 185
+    },
+    {
+     "npc": 100000357,
+     "x": 893,
+     "y": 183
+    }
+   ]
+  },
+  {
+   "town": 6,
+   "area": 4,
+   "map": "map/cataclysm/town/gent/gent_workshop_luf.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 6,
+   "area": 4,
+   "map": "map/cataclysm/town/gent_afterwar/gent_workshop_luf.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 6,
+   "area": 4,
+   "map": "map/cataclysm/town/gent_endwar/gent_workshop_luf.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 6,
+   "area": 5,
+   "map": "map/cataclysm/town/gent_afterwar/gent_1waitroom.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 319,
+     "x": 341,
+     "y": 172
+    }
+   ]
+  },
+  {
+   "town": 6,
+   "area": 5,
+   "map": "map/cataclysm/town/gent_endwar/gent_1waitroom.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 319,
+     "x": 326,
+     "y": 171
+    },
+    {
+     "npc": 100000390,
+     "x": 709,
+     "y": 181
+    },
+    {
+     "npc": 100002736,
+     "x": 626,
+     "y": 181
+    }
+   ]
+  },
+  {
+   "town": 8,
+   "area": 0,
+   "map": "map/guildagit_2019/guildagit_inside.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 99,
+     "x": 866,
+     "y": 183
+    },
+    {
+     "npc": 400001084,
+     "x": 620,
+     "y": 179
+    },
+    {
+     "npc": 400001060,
+     "x": 620,
+     "y": 179
+    },
+    {
+     "npc": 400001089,
+     "x": 363,
+     "y": 181
+    },
+    {
+     "npc": 400001061,
+     "x": 363,
+     "y": 181
+    },
+    {
+     "npc": 400001090,
+     "x": 363,
+     "y": 181
+    },
+    {
+     "npc": 400001132,
+     "x": 172,
+     "y": 203
+    }
+   ]
+  },
+  {
+   "town": 8,
+   "area": 0,
+   "map": "map/guildagit_2019/guildagit_inside_01.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 99,
+     "x": 866,
+     "y": 183
+    },
+    {
+     "npc": 400001085,
+     "x": 620,
+     "y": 179
+    },
+    {
+     "npc": 400001060,
+     "x": 620,
+     "y": 179
+    },
+    {
+     "npc": 400001089,
+     "x": 363,
+     "y": 181
+    },
+    {
+     "npc": 400001061,
+     "x": 363,
+     "y": 181
+    },
+    {
+     "npc": 400001090,
+     "x": 363,
+     "y": 181
+    },
+    {
+     "npc": 400001132,
+     "x": 185,
+     "y": 205
+    }
+   ]
+  },
+  {
+   "town": 8,
+   "area": 0,
+   "map": "map/guildagit_2019/guildagit_inside_02.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 99,
+     "x": 866,
+     "y": 183
+    },
+    {
+     "npc": 400001086,
+     "x": 620,
+     "y": 179
+    },
+    {
+     "npc": 400001060,
+     "x": 620,
+     "y": 179
+    },
+    {
+     "npc": 400001089,
+     "x": 363,
+     "y": 181
+    },
+    {
+     "npc": 400001061,
+     "x": 363,
+     "y": 181
+    },
+    {
+     "npc": 400001090,
+     "x": 363,
+     "y": 181
+    },
+    {
+     "npc": 400001132,
+     "x": 186,
+     "y": 204
+    }
+   ]
+  },
+  {
+   "town": 8,
+   "area": 0,
+   "map": "map/guildagit_2019/guildagit_inside_03.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 99,
+     "x": 880,
+     "y": 218
+    },
+    {
+     "npc": 400001087,
+     "x": 620,
+     "y": 179
+    },
+    {
+     "npc": 400001060,
+     "x": 620,
+     "y": 179
+    },
+    {
+     "npc": 400001089,
+     "x": 363,
+     "y": 181
+    },
+    {
+     "npc": 400001061,
+     "x": 363,
+     "y": 181
+    },
+    {
+     "npc": 400001090,
+     "x": 363,
+     "y": 181
+    },
+    {
+     "npc": 400001132,
+     "x": 171,
+     "y": 213
+    }
+   ]
+  },
+  {
+   "town": 8,
+   "area": 0,
+   "map": "map/guildagit_2019/guildagit_inside_04.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 99,
+     "x": 902,
+     "y": 234
+    },
+    {
+     "npc": 400001088,
+     "x": 620,
+     "y": 179
+    },
+    {
+     "npc": 400001060,
+     "x": 620,
+     "y": 179
+    },
+    {
+     "npc": 400001089,
+     "x": 363,
+     "y": 181
+    },
+    {
+     "npc": 400001061,
+     "x": 363,
+     "y": 181
+    },
+    {
+     "npc": 400001090,
+     "x": 363,
+     "y": 181
+    },
+    {
+     "npc": 400001132,
+     "x": 207,
+     "y": 234
+    }
+   ]
+  },
+  {
+   "town": 8,
+   "area": 1,
+   "map": "map/guildagit_2019/guildagit_outside_02.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 400001065,
+     "x": 1378,
+     "y": 176
+    },
+    {
+     "npc": 400001064,
+     "x": 500,
+     "y": 177
+    },
+    {
+     "npc": 400001066,
+     "x": 205,
+     "y": 219
+    },
+    {
+     "npc": 400001067,
+     "x": 1152,
+     "y": 173
+    }
+   ]
+  },
+  {
+   "town": 8,
+   "area": 1,
+   "map": "map/guildagit_2019/guildagit_outside_02_1.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 400001065,
+     "x": 1354,
+     "y": 176
+    },
+    {
+     "npc": 400001064,
+     "x": 503,
+     "y": 178
+    },
+    {
+     "npc": 400001066,
+     "x": 211,
+     "y": 219
+    },
+    {
+     "npc": 400001067,
+     "x": 1155,
+     "y": 173
+    }
+   ]
+  },
+  {
+   "town": 8,
+   "area": 1,
+   "map": "map/guildagit_2019/guildagit_outside_02_2.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 400001065,
+     "x": 1350,
+     "y": 176
+    },
+    {
+     "npc": 400001064,
+     "x": 499,
+     "y": 177
+    },
+    {
+     "npc": 400001066,
+     "x": 184,
+     "y": 219
+    },
+    {
+     "npc": 400001067,
+     "x": 1149,
+     "y": 173
+    }
+   ]
+  },
+  {
+   "town": 8,
+   "area": 1,
+   "map": "map/guildagit_2019/guildagit_outside_02_3.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 400001065,
+     "x": 1350,
+     "y": 176
+    },
+    {
+     "npc": 400001064,
+     "x": 474,
+     "y": 177
+    },
+    {
+     "npc": 400001066,
+     "x": 199,
+     "y": 219
+    },
+    {
+     "npc": 400001067,
+     "x": 1149,
+     "y": 173
+    }
+   ]
+  },
+  {
+   "town": 8,
+   "area": 1,
+   "map": "map/guildagit_2019/guildagit_outside_02_4.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 400001065,
+     "x": 1456,
+     "y": 179
+    },
+    {
+     "npc": 400001064,
+     "x": 474,
+     "y": 177
+    },
+    {
+     "npc": 400001066,
+     "x": 199,
+     "y": 219
+    },
+    {
+     "npc": 400001067,
+     "x": 1238,
+     "y": 175
+    }
+   ]
+  },
+  {
+   "town": 8,
+   "area": 2,
+   "map": "map/guildagit_2019/guildagit_outside_01.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 386,
+     "x": 530,
+     "y": 203
+    },
+    {
+     "npc": 400001062,
+     "x": 160,
+     "y": 199
+    },
+    {
+     "npc": 400001063,
+     "x": 343,
+     "y": 206
+    }
+   ]
+  },
+  {
+   "town": 8,
+   "area": 3,
+   "map": "map/guildagit_2019/guildagit_outside_03.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 8,
+   "area": 4,
+   "map": "map/guildagit_2019/guildagit_inside_01.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 99,
+     "x": 866,
+     "y": 183
+    },
+    {
+     "npc": 400001085,
+     "x": 620,
+     "y": 179
+    },
+    {
+     "npc": 400001060,
+     "x": 620,
+     "y": 179
+    },
+    {
+     "npc": 400001089,
+     "x": 363,
+     "y": 181
+    },
+    {
+     "npc": 400001061,
+     "x": 363,
+     "y": 181
+    },
+    {
+     "npc": 400001090,
+     "x": 363,
+     "y": 181
+    },
+    {
+     "npc": 400001132,
+     "x": 185,
+     "y": 205
+    }
+   ]
+  },
+  {
+   "town": 8,
+   "area": 5,
+   "map": "map/guildagit_2019/guildagit_inside_02.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 99,
+     "x": 866,
+     "y": 183
+    },
+    {
+     "npc": 400001086,
+     "x": 620,
+     "y": 179
+    },
+    {
+     "npc": 400001060,
+     "x": 620,
+     "y": 179
+    },
+    {
+     "npc": 400001089,
+     "x": 363,
+     "y": 181
+    },
+    {
+     "npc": 400001061,
+     "x": 363,
+     "y": 181
+    },
+    {
+     "npc": 400001090,
+     "x": 363,
+     "y": 181
+    },
+    {
+     "npc": 400001132,
+     "x": 186,
+     "y": 204
+    }
+   ]
+  },
+  {
+   "town": 8,
+   "area": 6,
+   "map": "map/guildagit_2019/guildagit_inside_03.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 99,
+     "x": 880,
+     "y": 218
+    },
+    {
+     "npc": 400001087,
+     "x": 620,
+     "y": 179
+    },
+    {
+     "npc": 400001060,
+     "x": 620,
+     "y": 179
+    },
+    {
+     "npc": 400001089,
+     "x": 363,
+     "y": 181
+    },
+    {
+     "npc": 400001061,
+     "x": 363,
+     "y": 181
+    },
+    {
+     "npc": 400001090,
+     "x": 363,
+     "y": 181
+    },
+    {
+     "npc": 400001132,
+     "x": 171,
+     "y": 213
+    }
+   ]
+  },
+  {
+   "town": 8,
+   "area": 7,
+   "map": "map/guildagit_2019/guildagit_inside_04.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 99,
+     "x": 902,
+     "y": 234
+    },
+    {
+     "npc": 400001088,
+     "x": 620,
+     "y": 179
+    },
+    {
+     "npc": 400001060,
+     "x": 620,
+     "y": 179
+    },
+    {
+     "npc": 400001089,
+     "x": 363,
+     "y": 181
+    },
+    {
+     "npc": 400001061,
+     "x": 363,
+     "y": 181
+    },
+    {
+     "npc": 400001090,
+     "x": 363,
+     "y": 181
+    },
+    {
+     "npc": 400001132,
+     "x": 207,
+     "y": 234
+    }
+   ]
+  },
+  {
+   "town": 8,
+   "area": 8,
+   "map": "map/guildagit_2019/guildagit_outside_02_1.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 400001065,
+     "x": 1354,
+     "y": 176
+    },
+    {
+     "npc": 400001064,
+     "x": 503,
+     "y": 178
+    },
+    {
+     "npc": 400001066,
+     "x": 211,
+     "y": 219
+    },
+    {
+     "npc": 400001067,
+     "x": 1155,
+     "y": 173
+    }
+   ]
+  },
+  {
+   "town": 8,
+   "area": 9,
+   "map": "map/guildagit_2019/guildagit_outside_02_2.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 400001065,
+     "x": 1350,
+     "y": 176
+    },
+    {
+     "npc": 400001064,
+     "x": 499,
+     "y": 177
+    },
+    {
+     "npc": 400001066,
+     "x": 184,
+     "y": 219
+    },
+    {
+     "npc": 400001067,
+     "x": 1149,
+     "y": 173
+    }
+   ]
+  },
+  {
+   "town": 8,
+   "area": 10,
+   "map": "map/guildagit_2019/guildagit_outside_02_3.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 400001065,
+     "x": 1350,
+     "y": 176
+    },
+    {
+     "npc": 400001064,
+     "x": 474,
+     "y": 177
+    },
+    {
+     "npc": 400001066,
+     "x": 199,
+     "y": 219
+    },
+    {
+     "npc": 400001067,
+     "x": 1149,
+     "y": 173
+    }
+   ]
+  },
+  {
+   "town": 8,
+   "area": 11,
+   "map": "map/guildagit_2019/guildagit_outside_02_4.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 400001065,
+     "x": 1456,
+     "y": 179
+    },
+    {
+     "npc": 400001064,
+     "x": 474,
+     "y": 177
+    },
+    {
+     "npc": 400001066,
+     "x": 199,
+     "y": 219
+    },
+    {
+     "npc": 400001067,
+     "x": 1238,
+     "y": 175
+    }
+   ]
+  },
+  {
+   "town": 9,
+   "area": 0,
+   "map": "map/town/lufthafen/lufthafent_market.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 66,
+     "x": 1285,
+     "y": 183
+    }
+   ]
+  },
+  {
+   "town": 9,
+   "area": 1,
+   "map": "map/town/lufthafen/lufthafent_platform.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 65,
+     "x": 269,
+     "y": 133
+    },
+    {
+     "npc": 319,
+     "x": 734,
+     "y": 133
+    }
+   ]
+  },
+  {
+   "town": 10,
+   "area": 0,
+   "map": "map/fair_pvp/gate_hendon_new.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 157,
+     "x": 233,
+     "y": 199
+    },
+    {
+     "npc": 22,
+     "x": 141,
+     "y": 293
+    },
+    {
+     "npc": 100000550,
+     "x": 122,
+     "y": 179
+    },
+    {
+     "npc": 325,
+     "x": 445,
+     "y": 343
+    },
+    {
+     "npc": 20113,
+     "x": 240,
+     "y": 343
+    }
+   ]
+  },
+  {
+   "town": 10,
+   "area": 1,
+   "map": "map/fair_pvp/hendon_pub_new.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 10,
+   "area": 2,
+   "map": "map/fair_pvp/hendon_pub_side.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 158,
+     "x": 450,
+     "y": 134
+    },
+    {
+     "npc": 22,
+     "x": 919,
+     "y": 304
+    },
+    {
+     "npc": 32,
+     "x": 821,
+     "y": 106
+    },
+    {
+     "npc": 324,
+     "x": 253,
+     "y": 202
+    }
+   ]
+  },
+  {
+   "town": 10,
+   "area": 3,
+   "map": "map/fair_pvp/acto_gate_hendon.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 32,
+     "x": 77,
+     "y": 172
+    },
+    {
+     "npc": 157,
+     "x": 253,
+     "y": 225
+    },
+    {
+     "npc": 22,
+     "x": 76,
+     "y": 271
+    },
+    {
+     "npc": 450,
+     "x": 217,
+     "y": 151
+    }
+   ]
+  },
+  {
+   "town": 10,
+   "area": 4,
+   "map": "map/fair_pvp/hendon_pub_top.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 323,
+     "x": 553,
+     "y": 153
+    }
+   ]
+  },
+  {
+   "town": 10,
+   "area": 5,
+   "map": "map/fair_pvp/classic_gate_hendon.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 32,
+     "x": 77,
+     "y": 172
+    },
+    {
+     "npc": 465,
+     "x": 290,
+     "y": 204
+    },
+    {
+     "npc": 22,
+     "x": 76,
+     "y": 271
+    },
+    {
+     "npc": 325,
+     "x": 202,
+     "y": 269
+    }
+   ]
+  },
+  {
+   "town": 10,
+   "area": 6,
+   "map": "map/fair_pvp/acto_gate_hendon.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 32,
+     "x": 77,
+     "y": 172
+    },
+    {
+     "npc": 157,
+     "x": 253,
+     "y": 225
+    },
+    {
+     "npc": 22,
+     "x": 76,
+     "y": 271
+    },
+    {
+     "npc": 450,
+     "x": 217,
+     "y": 151
+    }
+   ]
+  },
+  {
+   "town": 10,
+   "area": 7,
+   "map": "map/fair_pvp/acto_hendon_pub.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 11,
+   "area": 0,
+   "map": "map/town/shonan/shonan_gymnasium.map",
+   "gateQuests": [
+    12121
+   ],
+   "npcs": [
+    {
+     "npc": 125,
+     "x": 1190,
+     "y": 198
+    },
+    {
+     "npc": 126,
+     "x": 387,
+     "y": 213
+    }
+   ]
+  },
+  {
+   "town": 11,
+   "area": 1,
+   "map": "map/town/shonan/shonan_workshop.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 122,
+     "x": 218,
+     "y": 190
+    },
+    {
+     "npc": 124,
+     "x": 1233,
+     "y": 198
+    }
+   ]
+  },
+  {
+   "town": 11,
+   "area": 2,
+   "map": "map/town/shonan/shonan_tournament.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 320,
+     "x": 622,
+     "y": 210
+    }
+   ]
+  },
+  {
+   "town": 12,
+   "area": 0,
+   "map": "map/town/timegatearea/timegateareawr.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 320,
+     "x": 161,
+     "y": 181
+    },
+    {
+     "npc": 100002462,
+     "x": 894,
+     "y": 199
+    }
+   ]
+  },
+  {
+   "town": 14,
+   "area": 0,
+   "map": "map/town/slough/slough_down_street.map",
+   "gateQuests": [
+    12121
+   ],
+   "npcs": [
+    {
+     "npc": 79,
+     "x": 1185,
+     "y": 155
+    },
+    {
+     "npc": 136,
+     "x": 170,
+     "y": 196
+    }
+   ]
+  },
+  {
+   "town": 14,
+   "area": 0,
+   "map": "map/town/slough/slough_down_street_antonhide.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 79,
+     "x": 1185,
+     "y": 155
+    },
+    {
+     "npc": 136,
+     "x": 170,
+     "y": 196
+    }
+   ]
+  },
+  {
+   "town": 14,
+   "area": 0,
+   "map": "map/town/slough/slough_down_street_brighten.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 79,
+     "x": 1185,
+     "y": 155
+    },
+    {
+     "npc": 136,
+     "x": 170,
+     "y": 196
+    }
+   ]
+  },
+  {
+   "town": 14,
+   "area": 1,
+   "map": "map/town/slough/slough_up_street.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 76,
+     "x": 956,
+     "y": 210
+    },
+    {
+     "npc": 78,
+     "x": 1397,
+     "y": 210
+    },
+    {
+     "npc": 77,
+     "x": 1774,
+     "y": 210
+    }
+   ]
+  },
+  {
+   "town": 14,
+   "area": 1,
+   "map": "map/town/slough/slough_up_street_antonhide.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 76,
+     "x": 956,
+     "y": 210
+    },
+    {
+     "npc": 78,
+     "x": 1397,
+     "y": 210
+    },
+    {
+     "npc": 77,
+     "x": 1774,
+     "y": 210
+    }
+   ]
+  },
+  {
+   "town": 14,
+   "area": 1,
+   "map": "map/town/slough/slough_up_street_brighten.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 76,
+     "x": 956,
+     "y": 210
+    },
+    {
+     "npc": 78,
+     "x": 1397,
+     "y": 210
+    },
+    {
+     "npc": 77,
+     "x": 1774,
+     "y": 210
+    },
+    {
+     "npc": 100001497,
+     "x": 1176,
+     "y": 200
+    }
+   ]
+  },
+  {
+   "town": 14,
+   "area": 2,
+   "map": "map/town/slough/slough_powerstation.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 319,
+     "x": 591,
+     "y": 180
+    }
+   ]
+  },
+  {
+   "town": 14,
+   "area": 2,
+   "map": "map/town/slough/slough_powerstation_antonhide.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 319,
+     "x": 591,
+     "y": 180
+    }
+   ]
+  },
+  {
+   "town": 14,
+   "area": 2,
+   "map": "map/town/slough/slough_powerstation_brighten.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 319,
+     "x": 591,
+     "y": 180
+    }
+   ]
+  },
+  {
+   "town": 14,
+   "area": 3,
+   "map": "map/town/slough/gate_slough.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 14,
+   "area": 4,
+   "map": "map/town/slough/slough_airfield.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 512,
+     "x": 956,
+     "y": 231
+    },
+    {
+     "npc": 513,
+     "x": 750,
+     "y": 227
+    }
+   ]
+  },
+  {
+   "town": 14,
+   "area": 4,
+   "map": "map/town/slough/slough_airfield_antonhide.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 512,
+     "x": 955,
+     "y": 231
+    },
+    {
+     "npc": 513,
+     "x": 750,
+     "y": 227
+    }
+   ]
+  },
+  {
+   "town": 14,
+   "area": 4,
+   "map": "map/town/slough/slough_airfield_brighten.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 512,
+     "x": 956,
+     "y": 231
+    },
+    {
+     "npc": 513,
+     "x": 750,
+     "y": 227
+    }
+   ]
+  },
+  {
+   "town": 18,
+   "area": 0,
+   "map": "map/town/kor_dragon_shonan_holyland/38130_shonan_holy00.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 320,
+     "x": 788,
+     "y": 264
+    }
+   ]
+  },
+  {
+   "town": 18,
+   "area": 1,
+   "map": "map/town/kor_dragon_shonan_holyland/gate_shonan_holy01.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 18,
+   "area": 2,
+   "map": "map/town/kor_dragon_shonan_holyland/38132_shonan_holy02.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 18,
+   "area": 3,
+   "map": "map/town/kor_dragon_shonan_holyland/38133_shonan_holy03.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 333,
+     "x": 892,
+     "y": 201
+    },
+    {
+     "npc": 334,
+     "x": 569,
+     "y": 195
+    }
+   ]
+  },
+  {
+   "town": 19,
+   "area": 0,
+   "map": "map/town/battleship/gate_battleship.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 19,
+   "area": 1,
+   "map": "map/town/battleship/battleship_main.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 326,
+     "x": 1048,
+     "y": 180
+    },
+    {
+     "npc": 330,
+     "x": 1304,
+     "y": 241
+    }
+   ]
+  },
+  {
+   "town": 19,
+   "area": 1,
+   "map": "map/town/battleship/battleship_main_hide.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 326,
+     "x": 1048,
+     "y": 180
+    },
+    {
+     "npc": 330,
+     "x": 1304,
+     "y": 241
+    }
+   ]
+  },
+  {
+   "town": 19,
+   "area": 2,
+   "map": "map/town/battleship/battleship_anton.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 327,
+     "x": 580,
+     "y": 243
+    },
+    {
+     "npc": 328,
+     "x": 865,
+     "y": 243
+    },
+    {
+     "npc": 319,
+     "x": 1228,
+     "y": 217
+    }
+   ]
+  },
+  {
+   "town": 19,
+   "area": 2,
+   "map": "map/town/battleship/battleship_anton_hide.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 327,
+     "x": 580,
+     "y": 243
+    },
+    {
+     "npc": 328,
+     "x": 865,
+     "y": 243
+    },
+    {
+     "npc": 319,
+     "x": 1228,
+     "y": 217
+    }
+   ]
+  },
+  {
+   "town": 20,
+   "area": 0,
+   "map": "map/town/battleship2/gate_battleship.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 20,
+   "area": 1,
+   "map": "map/town/battleship2/battleship_main.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 332,
+     "x": 1048,
+     "y": 182
+    },
+    {
+     "npc": 338,
+     "x": 1304,
+     "y": 241
+    },
+    {
+     "npc": 481,
+     "x": 1304,
+     "y": 241
+    },
+    {
+     "npc": 100000440,
+     "x": 1304,
+     "y": 241
+    }
+   ]
+  },
+  {
+   "town": 20,
+   "area": 1,
+   "map": "map/town/battleship2/battleship_main_hide.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 332,
+     "x": 1048,
+     "y": 180
+    },
+    {
+     "npc": 338,
+     "x": 1304,
+     "y": 241
+    },
+    {
+     "npc": 481,
+     "x": 1304,
+     "y": 241
+    },
+    {
+     "npc": 100000440,
+     "x": 1305,
+     "y": 241
+    }
+   ]
+  },
+  {
+   "town": 20,
+   "area": 2,
+   "map": "map/town/battleship2/battleship_anton.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 335,
+     "x": 580,
+     "y": 243
+    },
+    {
+     "npc": 336,
+     "x": 865,
+     "y": 243
+    },
+    {
+     "npc": 319,
+     "x": 1228,
+     "y": 217
+    },
+    {
+     "npc": 482,
+     "x": 531,
+     "y": 243
+    }
+   ]
+  },
+  {
+   "town": 20,
+   "area": 2,
+   "map": "map/town/battleship2/battleship_anton_hide.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 335,
+     "x": 580,
+     "y": 243
+    },
+    {
+     "npc": 336,
+     "x": 865,
+     "y": 243
+    },
+    {
+     "npc": 319,
+     "x": 1228,
+     "y": 217
+    },
+    {
+     "npc": 482,
+     "x": 531,
+     "y": 243
+    }
+   ]
+  },
+  {
+   "town": 22,
+   "area": 0,
+   "map": "map/town/jelva/gate_jelva.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 22,
+   "area": 1,
+   "map": "map/commonmap/town/220113_110levelexpansion/destroyedjelva/1_destroyed_jelva_rg.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 342,
+     "x": 694,
+     "y": 210
+    }
+   ]
+  },
+  {
+   "town": 22,
+   "area": 1,
+   "map": "map/town/jelva/1_jelva_rg.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 342,
+     "x": 395,
+     "y": 243
+    },
+    {
+     "npc": 344,
+     "x": 681,
+     "y": 241
+    },
+    {
+     "npc": 345,
+     "x": 1625,
+     "y": 201
+    },
+    {
+     "npc": 346,
+     "x": 1971,
+     "y": 217
+    },
+    {
+     "npc": 518,
+     "x": 2130,
+     "y": 225
+    },
+    {
+     "npc": 519,
+     "x": 1903,
+     "y": 205
+    },
+    {
+     "npc": 565,
+     "x": 1078,
+     "y": 241
+    }
+   ]
+  },
+  {
+   "town": 22,
+   "area": 1,
+   "map": "map/town/jelva/1_jelva_rg_brighten.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 342,
+     "x": 395,
+     "y": 243
+    },
+    {
+     "npc": 344,
+     "x": 681,
+     "y": 241
+    },
+    {
+     "npc": 345,
+     "x": 1625,
+     "y": 201
+    },
+    {
+     "npc": 346,
+     "x": 1971,
+     "y": 217
+    },
+    {
+     "npc": 518,
+     "x": 2130,
+     "y": 225
+    },
+    {
+     "npc": 519,
+     "x": 1903,
+     "y": 205
+    },
+    {
+     "npc": 565,
+     "x": 1078,
+     "y": 241
+    }
+   ]
+  },
+  {
+   "town": 22,
+   "area": 2,
+   "map": "map/commonmap/town/220113_110levelexpansion/destroyedjelva/2_destroyed_jelva_waiting.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001203,
+     "x": 455,
+     "y": 193
+    },
+    {
+     "npc": 100001415,
+     "x": 672,
+     "y": 194
+    },
+    {
+     "npc": 100001416,
+     "x": 907,
+     "y": 194
+    }
+   ]
+  },
+  {
+   "town": 22,
+   "area": 2,
+   "map": "map/town/jelva/2_jelva_waiting.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 354,
+     "x": 596,
+     "y": 202
+    }
+   ]
+  },
+  {
+   "town": 22,
+   "area": 2,
+   "map": "map/town/jelva/2_jelva_waiting_brighten.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 354,
+     "x": 596,
+     "y": 202
+    }
+   ]
+  },
+  {
+   "town": 22,
+   "area": 3,
+   "map": "map/commonmap/town/220113_110levelexpansion/destroyedjelva/3_destroyed_jelva_ag.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 347,
+     "x": 494,
+     "y": 223
+    },
+    {
+     "npc": 348,
+     "x": 747,
+     "y": 223
+    }
+   ]
+  },
+  {
+   "town": 22,
+   "area": 3,
+   "map": "map/town/jelva/3_jelva_ag.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 347,
+     "x": 494,
+     "y": 223
+    },
+    {
+     "npc": 348,
+     "x": 747,
+     "y": 223
+    },
+    {
+     "npc": 331,
+     "x": 1369,
+     "y": 223
+    }
+   ]
+  },
+  {
+   "town": 22,
+   "area": 3,
+   "map": "map/town/jelva/3_jelva_ag_brighten.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 347,
+     "x": 494,
+     "y": 223
+    },
+    {
+     "npc": 348,
+     "x": 747,
+     "y": 223
+    },
+    {
+     "npc": 331,
+     "x": 1369,
+     "y": 223
+    }
+   ]
+  },
+  {
+   "town": 22,
+   "area": 4,
+   "map": "map/commonmap/town/220113_110levelexpansion/destroyedjelva/4_destroyed_jelva_g.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 352,
+     "x": 657,
+     "y": 212
+    },
+    {
+     "npc": 353,
+     "x": 911,
+     "y": 212
+    },
+    {
+     "npc": 100001415,
+     "x": 429,
+     "y": 212
+    }
+   ]
+  },
+  {
+   "town": 22,
+   "area": 4,
+   "map": "map/town/jelva/4_jelva_g.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 349,
+     "x": 196,
+     "y": 212
+    },
+    {
+     "npc": 352,
+     "x": 657,
+     "y": 212
+    },
+    {
+     "npc": 353,
+     "x": 911,
+     "y": 212
+    },
+    {
+     "npc": 354,
+     "x": 429,
+     "y": 212
+    }
+   ]
+  },
+  {
+   "town": 22,
+   "area": 4,
+   "map": "map/town/jelva/4_jelva_g_brighten.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 349,
+     "x": 196,
+     "y": 212
+    },
+    {
+     "npc": 352,
+     "x": 657,
+     "y": 212
+    },
+    {
+     "npc": 353,
+     "x": 911,
+     "y": 212
+    },
+    {
+     "npc": 354,
+     "x": 429,
+     "y": 212
+    }
+   ]
+  },
+  {
+   "town": 30,
+   "area": 0,
+   "map": "map/town/metrocenter/gate_metrocenter.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 30,
+   "area": 1,
+   "map": "map/town/metrocenter/metro_time.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 451,
+     "x": 1220,
+     "y": 210
+    },
+    {
+     "npc": 454,
+     "x": 1005,
+     "y": 210
+    },
+    {
+     "npc": 453,
+     "x": 1470,
+     "y": 210
+    },
+    {
+     "npc": 456,
+     "x": 1385,
+     "y": 190
+    },
+    {
+     "npc": 457,
+     "x": 1560,
+     "y": 205
+    },
+    {
+     "npc": 474,
+     "x": 340,
+     "y": 210
+    }
+   ]
+  },
+  {
+   "town": 30,
+   "area": 2,
+   "map": "map/town/metrocenter/metro_time_waiting.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 466,
+     "x": 510,
+     "y": 210
+    }
+   ]
+  },
+  {
+   "town": 31,
+   "area": 0,
+   "map": "map/town/centralpark/gate_centralpark.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 31,
+   "area": 1,
+   "map": "map/town/centralpark/centralpark.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 469,
+     "x": 1265,
+     "y": 200
+    },
+    {
+     "npc": 470,
+     "x": 880,
+     "y": 135
+    },
+    {
+     "npc": 471,
+     "x": 2255,
+     "y": 200
+    },
+    {
+     "npc": 472,
+     "x": 395,
+     "y": 179
+    },
+    {
+     "npc": 473,
+     "x": 2644,
+     "y": 183
+    },
+    {
+     "npc": 100000178,
+     "x": 395,
+     "y": 180
+    },
+    {
+     "npc": 400001710,
+     "x": 2745,
+     "y": 269
+    },
+    {
+     "npc": 400001711,
+     "x": 2745,
+     "y": 269
+    },
+    {
+     "npc": 400001712,
+     "x": 2745,
+     "y": 269
+    },
+    {
+     "npc": 400001713,
+     "x": 2745,
+     "y": 269
+    },
+    {
+     "npc": 400001714,
+     "x": 2745,
+     "y": 269
+    },
+    {
+     "npc": 400001715,
+     "x": 2745,
+     "y": 269
+    },
+    {
+     "npc": 400001716,
+     "x": 2745,
+     "y": 269
+    }
+   ]
+  },
+  {
+   "town": 31,
+   "area": 2,
+   "map": "map/town/centralpark/centralpark_waiting.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 466,
+     "x": 657,
+     "y": 225
+    }
+   ]
+  },
+  {
+   "town": 31,
+   "area": 3,
+   "map": "map/town/centralpark/centralpark_metrocenter.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 476,
+     "x": 873,
+     "y": 200
+    }
+   ]
+  },
+  {
+   "town": 32,
+   "area": 0,
+   "map": "map/town/jelva_raid/gate_jelva.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 32,
+   "area": 1,
+   "map": "map/town/jelva_raid/1_jelva_rg.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 343,
+     "x": 395,
+     "y": 243
+    },
+    {
+     "npc": 344,
+     "x": 681,
+     "y": 241
+    },
+    {
+     "npc": 345,
+     "x": 1625,
+     "y": 201
+    },
+    {
+     "npc": 346,
+     "x": 1971,
+     "y": 217
+    },
+    {
+     "npc": 518,
+     "x": 2130,
+     "y": 225
+    },
+    {
+     "npc": 519,
+     "x": 1903,
+     "y": 205
+    }
+   ]
+  },
+  {
+   "town": 32,
+   "area": 1,
+   "map": "map/town/jelva_raid/1_jelva_rg_brighten.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 343,
+     "x": 395,
+     "y": 243
+    },
+    {
+     "npc": 344,
+     "x": 681,
+     "y": 241
+    },
+    {
+     "npc": 345,
+     "x": 1625,
+     "y": 201
+    },
+    {
+     "npc": 346,
+     "x": 1971,
+     "y": 217
+    },
+    {
+     "npc": 518,
+     "x": 2130,
+     "y": 225
+    },
+    {
+     "npc": 519,
+     "x": 1903,
+     "y": 205
+    }
+   ]
+  },
+  {
+   "town": 32,
+   "area": 2,
+   "map": "map/town/jelva_raid/2_jelva_waiting.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 354,
+     "x": 596,
+     "y": 202
+    }
+   ]
+  },
+  {
+   "town": 32,
+   "area": 2,
+   "map": "map/town/jelva_raid/2_jelva_waiting_brighten.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 354,
+     "x": 596,
+     "y": 202
+    }
+   ]
+  },
+  {
+   "town": 32,
+   "area": 3,
+   "map": "map/town/jelva_raid/3_jelva_ag.map",
+   "gateQuests": [
+    12121
+   ],
+   "npcs": [
+    {
+     "npc": 459,
+     "x": 470,
+     "y": 237
+    },
+    {
+     "npc": 461,
+     "x": 1167,
+     "y": 263
+    },
+    {
+     "npc": 460,
+     "x": 587,
+     "y": 237
+    },
+    {
+     "npc": 458,
+     "x": 953,
+     "y": 237
+    },
+    {
+     "npc": 580,
+     "x": 297,
+     "y": 243
+    },
+    {
+     "npc": 495,
+     "x": 587,
+     "y": 237
+    },
+    {
+     "npc": 1311,
+     "x": 297,
+     "y": 242
+    },
+    {
+     "npc": 1311,
+     "x": 297,
+     "y": 242
+    }
+   ]
+  },
+  {
+   "town": 32,
+   "area": 3,
+   "map": "map/town/jelva_raid/3_jelva_ag_brighten.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 459,
+     "x": 470,
+     "y": 237
+    },
+    {
+     "npc": 461,
+     "x": 1167,
+     "y": 263
+    },
+    {
+     "npc": 460,
+     "x": 587,
+     "y": 237
+    },
+    {
+     "npc": 458,
+     "x": 953,
+     "y": 237
+    },
+    {
+     "npc": 580,
+     "x": 297,
+     "y": 243
+    },
+    {
+     "npc": 495,
+     "x": 587,
+     "y": 237
+    },
+    {
+     "npc": 1311,
+     "x": 297,
+     "y": 242
+    }
+   ]
+  },
+  {
+   "town": 32,
+   "area": 4,
+   "map": "map/town/jelva_raid/4_jelva_g.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 463,
+     "x": 160,
+     "y": 232
+    },
+    {
+     "npc": 464,
+     "x": 411,
+     "y": 232
+    },
+    {
+     "npc": 462,
+     "x": 936,
+     "y": 232
+    },
+    {
+     "npc": 354,
+     "x": 625,
+     "y": 232
+    }
+   ]
+  },
+  {
+   "town": 32,
+   "area": 4,
+   "map": "map/town/jelva_raid/4_jelva_g_brighten.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 463,
+     "x": 160,
+     "y": 232
+    },
+    {
+     "npc": 464,
+     "x": 411,
+     "y": 232
+    },
+    {
+     "npc": 462,
+     "x": 936,
+     "y": 232
+    },
+    {
+     "npc": 354,
+     "x": 625,
+     "y": 232
+    }
+   ]
+  },
+  {
+   "town": 35,
+   "area": 0,
+   "map": "map/town/centralpark/dvildom_c.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 486,
+     "x": 898,
+     "y": 177
+    },
+    {
+     "npc": 487,
+     "x": 729,
+     "y": 167
+    },
+    {
+     "npc": 100000503,
+     "x": 271,
+     "y": 260
+    }
+   ]
+  },
+  {
+   "town": 35,
+   "area": 0,
+   "map": "map/town/centralpark/dvildom_c_storm.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 486,
+     "x": 898,
+     "y": 177
+    },
+    {
+     "npc": 487,
+     "x": 729,
+     "y": 167
+    },
+    {
+     "npc": 100000503,
+     "x": 271,
+     "y": 260
+    }
+   ]
+  },
+  {
+   "town": 35,
+   "area": 1,
+   "map": "map/town/centralpark/dvildom_c_waiting.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 613,
+     "x": 635,
+     "y": 175
+    }
+   ]
+  },
+  {
+   "town": 35,
+   "area": 1,
+   "map": "map/town/centralpark/dvildom_c_waiting_storm.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 613,
+     "x": 635,
+     "y": 175
+    }
+   ]
+  },
+  {
+   "town": 35,
+   "area": 2,
+   "map": "map/town/centralpark/dvildom_c_waiting_down_storm.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 613,
+     "x": 725,
+     "y": 174
+    }
+   ]
+  },
+  {
+   "town": 36,
+   "area": 0,
+   "map": "map/cataclysm/town/hendonmyre/new_moonlight_bar_screen.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 590,
+     "x": 111,
+     "y": 244
+    }
+   ]
+  },
+  {
+   "town": 37,
+   "area": 0,
+   "map": "map/cataclysm/town/hendonmyre/new_moonlight_bar_place.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 490,
+     "x": 111,
+     "y": 244
+    }
+   ]
+  },
+  {
+   "town": 38,
+   "area": 0,
+   "map": "map/cataclysm/town/elvengard/new_elvengard.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 1,
+     "x": 1227,
+     "y": 164
+    },
+    {
+     "npc": 603,
+     "x": 2543,
+     "y": 165
+    },
+    {
+     "npc": 618,
+     "x": 2062,
+     "y": 160
+    },
+    {
+     "npc": 621,
+     "x": 2062,
+     "y": 160
+    },
+    {
+     "npc": 400000040,
+     "x": 2146,
+     "y": 160
+    },
+    {
+     "npc": 100000340,
+     "x": 1645,
+     "y": 159
+    },
+    {
+     "npc": 100001488,
+     "x": 317,
+     "y": 180
+    },
+    {
+     "npc": 100001578,
+     "x": 1958,
+     "y": 160
+    },
+    {
+     "npc": 100001579,
+     "x": 1959,
+     "y": 165
+    },
+    {
+     "npc": 100003034,
+     "x": 443,
+     "y": 200
+    }
+   ]
+  },
+  {
+   "town": 38,
+   "area": 1,
+   "map": "map/cataclysm/town/elvengard/new_seria_room.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 38,
+   "area": 2,
+   "map": "map/cataclysm/town/elvengard/new_d_elvengard_l.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 317,
+     "x": 421,
+     "y": 179
+    }
+   ]
+  },
+  {
+   "town": 38,
+   "area": 3,
+   "map": "map/cataclysm/town/elvengard/elvengard_hendon_storm.map",
+   "gateQuests": [
+    3156
+   ],
+   "npcs": []
+  },
+  {
+   "town": 38,
+   "area": 4,
+   "map": "map/cataclysm/town/elvengard/new_d_elvengard_r.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 317,
+     "x": 757,
+     "y": 141
+    }
+   ]
+  },
+  {
+   "town": 38,
+   "area": 5,
+   "map": "map/cataclysm/town/death_valley/new_death_valley.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 72,
+     "x": 517,
+     "y": 198
+    },
+    {
+     "npc": 317,
+     "x": 189,
+     "y": 200
+    },
+    {
+     "npc": 100000778,
+     "x": 378,
+     "y": 199
+    },
+    {
+     "npc": 400001850,
+     "x": 674,
+     "y": 200
+    }
+   ]
+  },
+  {
+   "town": 38,
+   "area": 6,
+   "map": "map/cataclysm/town/death_valley/new_death_valley_elven.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 39,
+   "area": 0,
+   "map": "map/cataclysm/town/hendonmyre/new_hendon_main.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 6,
+     "x": 1700,
+     "y": 156
+    },
+    {
+     "npc": 17,
+     "x": 2752,
+     "y": 161
+    },
+    {
+     "npc": 3,
+     "x": 3435,
+     "y": 170
+    },
+    {
+     "npc": 159,
+     "x": 1934,
+     "y": 162
+    },
+    {
+     "npc": 488,
+     "x": 2606,
+     "y": 171
+    },
+    {
+     "npc": 18,
+     "x": 1109,
+     "y": 156
+    },
+    {
+     "npc": 553,
+     "x": 1413,
+     "y": 156
+    },
+    {
+     "npc": 15,
+     "x": 838,
+     "y": 156
+    },
+    {
+     "npc": 445,
+     "x": 3066,
+     "y": 153
+    },
+    {
+     "npc": 20013,
+     "x": 2305,
+     "y": 157
+    },
+    {
+     "npc": 112,
+     "x": 3218,
+     "y": 159
+    },
+    {
+     "npc": 80,
+     "x": 3326,
+     "y": 159
+    },
+    {
+     "npc": 400000025,
+     "x": 2150,
+     "y": 401
+    }
+   ]
+  },
+  {
+   "town": 39,
+   "area": 1,
+   "map": "map/cataclysm/town/hendonmyre/new_hendon_city.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 149,
+     "x": 677,
+     "y": 200
+    },
+    {
+     "npc": 148,
+     "x": 560,
+     "y": 165
+    },
+    {
+     "npc": 100000396,
+     "x": 759,
+     "y": 255
+    },
+    {
+     "npc": 100000397,
+     "x": 399,
+     "y": 254
+    },
+    {
+     "npc": 100000506,
+     "x": 463,
+     "y": 200
+    },
+    {
+     "npc": 100000600,
+     "x": 638,
+     "y": 306
+    },
+    {
+     "npc": 100000599,
+     "x": 497,
+     "y": 309
+    },
+    {
+     "npc": 400001155,
+     "x": 189,
+     "y": 353
+    }
+   ]
+  },
+  {
+   "town": 39,
+   "area": 2,
+   "map": "map/cataclysm/town/hendonmyre/new_backstreet_1.map",
+   "gateQuests": [
+    3428
+   ],
+   "npcs": [
+    {
+     "npc": 64,
+     "x": 1032,
+     "y": 191
+    },
+    {
+     "npc": 27,
+     "x": 788,
+     "y": 193
+    },
+    {
+     "npc": 310,
+     "x": 291,
+     "y": 191
+    }
+   ]
+  },
+  {
+   "town": 39,
+   "area": 3,
+   "map": "map/cataclysm/town/hendonmyre/new_backstreet_2.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 444,
+     "x": 122,
+     "y": 171
+    },
+    {
+     "npc": 4,
+     "x": 1100,
+     "y": 169
+    },
+    {
+     "npc": 7,
+     "x": 773,
+     "y": 147
+    },
+    {
+     "npc": 9,
+     "x": 459,
+     "y": 171
+    }
+   ]
+  },
+  {
+   "town": 39,
+   "area": 4,
+   "map": "map/cataclysm/town/hendonmyre/new_moonlight_bar.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 5,
+     "x": 111,
+     "y": 244
+    },
+    {
+     "npc": 564,
+     "x": 762,
+     "y": 288
+    },
+    {
+     "npc": 308,
+     "x": 1103,
+     "y": 159
+    },
+    {
+     "npc": 599,
+     "x": 598,
+     "y": 174
+    },
+    {
+     "npc": 100001866,
+     "x": 928,
+     "y": 160
+    },
+    {
+     "npc": 400001160,
+     "x": 949,
+     "y": 278
+    },
+    {
+     "npc": 400001710,
+     "x": 1267,
+     "y": 215
+    },
+    {
+     "npc": 400001711,
+     "x": 1267,
+     "y": 215
+    },
+    {
+     "npc": 400001712,
+     "x": 1267,
+     "y": 215
+    },
+    {
+     "npc": 400001713,
+     "x": 1267,
+     "y": 215
+    },
+    {
+     "npc": 400001714,
+     "x": 1267,
+     "y": 215
+    },
+    {
+     "npc": 400001715,
+     "x": 1267,
+     "y": 215
+    },
+    {
+     "npc": 400001716,
+     "x": 1267,
+     "y": 215
+    }
+   ]
+  },
+  {
+   "town": 39,
+   "area": 5,
+   "map": "map/cataclysm/town/hendonmyre/new_backstreet_d.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 317,
+     "x": 221,
+     "y": 171
+    },
+    {
+     "npc": 100001824,
+     "x": 513,
+     "y": 186
+    }
+   ]
+  },
+  {
+   "town": 39,
+   "area": 6,
+   "map": "map/church/church.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 20010,
+     "x": 691,
+     "y": 193
+    },
+    {
+     "npc": 20014,
+     "x": 888,
+     "y": 328
+    }
+   ]
+  },
+  {
+   "town": 39,
+   "area": 7,
+   "map": "map/church/church.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 20010,
+     "x": 691,
+     "y": 193
+    },
+    {
+     "npc": 20014,
+     "x": 888,
+     "y": 328
+    }
+   ]
+  },
+  {
+   "town": 39,
+   "area": 8,
+   "map": "map/church/church.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 20010,
+     "x": 691,
+     "y": 193
+    },
+    {
+     "npc": 20014,
+     "x": 888,
+     "y": 328
+    }
+   ]
+  },
+  {
+   "town": 39,
+   "area": 9,
+   "map": "map/church/church.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 20010,
+     "x": 691,
+     "y": 193
+    },
+    {
+     "npc": 20014,
+     "x": 888,
+     "y": 328
+    }
+   ]
+  },
+  {
+   "town": 39,
+   "area": 10,
+   "map": "map/church/church.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 20010,
+     "x": 691,
+     "y": 193
+    },
+    {
+     "npc": 20014,
+     "x": 888,
+     "y": 328
+    }
+   ]
+  },
+  {
+   "town": 39,
+   "area": 11,
+   "map": "map/church/church.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 20010,
+     "x": 691,
+     "y": 193
+    },
+    {
+     "npc": 20014,
+     "x": 888,
+     "y": 328
+    }
+   ]
+  },
+  {
+   "town": 39,
+   "area": 12,
+   "map": "map/church/church.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 20010,
+     "x": 691,
+     "y": 193
+    },
+    {
+     "npc": 20014,
+     "x": 888,
+     "y": 328
+    }
+   ]
+  },
+  {
+   "town": 39,
+   "area": 13,
+   "map": "map/church/church.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 20010,
+     "x": 691,
+     "y": 193
+    },
+    {
+     "npc": 20014,
+     "x": 888,
+     "y": 328
+    }
+   ]
+  },
+  {
+   "town": 39,
+   "area": 14,
+   "map": "map/church/church.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 20010,
+     "x": 691,
+     "y": 193
+    },
+    {
+     "npc": 20014,
+     "x": 888,
+     "y": 328
+    }
+   ]
+  },
+  {
+   "town": 39,
+   "area": 15,
+   "map": "map/church/church.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 20010,
+     "x": 691,
+     "y": 193
+    },
+    {
+     "npc": 20014,
+     "x": 888,
+     "y": 328
+    }
+   ]
+  },
+  {
+   "town": 39,
+   "area": 16,
+   "map": "map/church/church.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 20010,
+     "x": 691,
+     "y": 193
+    },
+    {
+     "npc": 20014,
+     "x": 888,
+     "y": 328
+    }
+   ]
+  },
+  {
+   "town": 39,
+   "area": 17,
+   "map": "map/church/church.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 20010,
+     "x": 691,
+     "y": 193
+    },
+    {
+     "npc": 20014,
+     "x": 888,
+     "y": 328
+    }
+   ]
+  },
+  {
+   "town": 39,
+   "area": 18,
+   "map": "map/church/church.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 20010,
+     "x": 691,
+     "y": 193
+    },
+    {
+     "npc": 20014,
+     "x": 888,
+     "y": 328
+    }
+   ]
+  },
+  {
+   "town": 39,
+   "area": 19,
+   "map": "map/church/church.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 20010,
+     "x": 691,
+     "y": 193
+    },
+    {
+     "npc": 20014,
+     "x": 888,
+     "y": 328
+    }
+   ]
+  },
+  {
+   "town": 39,
+   "area": 20,
+   "map": "map/church/church.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 20010,
+     "x": 691,
+     "y": 193
+    },
+    {
+     "npc": 20014,
+     "x": 888,
+     "y": 328
+    }
+   ]
+  },
+  {
+   "town": 39,
+   "area": 21,
+   "map": "map/church/church.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 20010,
+     "x": 691,
+     "y": 193
+    },
+    {
+     "npc": 20014,
+     "x": 888,
+     "y": 328
+    }
+   ]
+  },
+  {
+   "town": 39,
+   "area": 22,
+   "map": "map/church/church.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 20010,
+     "x": 691,
+     "y": 193
+    },
+    {
+     "npc": 20014,
+     "x": 888,
+     "y": 328
+    }
+   ]
+  },
+  {
+   "town": 39,
+   "area": 23,
+   "map": "map/church/church.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 20010,
+     "x": 691,
+     "y": 193
+    },
+    {
+     "npc": 20014,
+     "x": 888,
+     "y": 328
+    }
+   ]
+  },
+  {
+   "town": 39,
+   "area": 24,
+   "map": "map/church/church.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 20010,
+     "x": 691,
+     "y": 193
+    },
+    {
+     "npc": 20014,
+     "x": 888,
+     "y": 328
+    }
+   ]
+  },
+  {
+   "town": 39,
+   "area": 25,
+   "map": "map/church/church.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 20010,
+     "x": 691,
+     "y": 193
+    },
+    {
+     "npc": 20014,
+     "x": 888,
+     "y": 328
+    }
+   ]
+  },
+  {
+   "town": 39,
+   "area": 26,
+   "map": "map/church/church.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 20010,
+     "x": 691,
+     "y": 193
+    },
+    {
+     "npc": 20014,
+     "x": 888,
+     "y": 328
+    }
+   ]
+  },
+  {
+   "town": 39,
+   "area": 27,
+   "map": "map/church/church.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 20010,
+     "x": 691,
+     "y": 193
+    },
+    {
+     "npc": 20014,
+     "x": 888,
+     "y": 328
+    }
+   ]
+  },
+  {
+   "town": 39,
+   "area": 28,
+   "map": "map/church/church.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 20010,
+     "x": 691,
+     "y": 193
+    },
+    {
+     "npc": 20014,
+     "x": 888,
+     "y": 328
+    }
+   ]
+  },
+  {
+   "town": 39,
+   "area": 29,
+   "map": "map/church/church.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 20010,
+     "x": 691,
+     "y": 193
+    },
+    {
+     "npc": 20014,
+     "x": 888,
+     "y": 328
+    }
+   ]
+  },
+  {
+   "town": 39,
+   "area": 30,
+   "map": "map/church/church.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 20010,
+     "x": 691,
+     "y": 193
+    },
+    {
+     "npc": 20014,
+     "x": 888,
+     "y": 328
+    }
+   ]
+  },
+  {
+   "town": 39,
+   "area": 31,
+   "map": "map/church/church.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 20010,
+     "x": 691,
+     "y": 193
+    },
+    {
+     "npc": 20014,
+     "x": 888,
+     "y": 328
+    }
+   ]
+  },
+  {
+   "town": 39,
+   "area": 32,
+   "map": "map/church/church.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 20010,
+     "x": 691,
+     "y": 193
+    },
+    {
+     "npc": 20014,
+     "x": 888,
+     "y": 328
+    }
+   ]
+  },
+  {
+   "town": 39,
+   "area": 33,
+   "map": "map/church/church.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 20010,
+     "x": 691,
+     "y": 193
+    },
+    {
+     "npc": 20014,
+     "x": 888,
+     "y": 328
+    }
+   ]
+  },
+  {
+   "town": 39,
+   "area": 34,
+   "map": "map/church/church.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 20010,
+     "x": 691,
+     "y": 193
+    },
+    {
+     "npc": 20014,
+     "x": 888,
+     "y": 328
+    }
+   ]
+  },
+  {
+   "town": 39,
+   "area": 35,
+   "map": "map/church/church.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 20010,
+     "x": 691,
+     "y": 193
+    },
+    {
+     "npc": 20014,
+     "x": 888,
+     "y": 328
+    }
+   ]
+  },
+  {
+   "town": 40,
+   "area": 0,
+   "map": "map/cataclysm/town/west_coast/westcoast.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 144,
+     "x": 1843,
+     "y": 150
+    },
+    {
+     "npc": 358,
+     "x": 2249,
+     "y": 148
+    },
+    {
+     "npc": 146,
+     "x": 930,
+     "y": 155
+    },
+    {
+     "npc": 1055,
+     "x": 846,
+     "y": 155
+    },
+    {
+     "npc": 8,
+     "x": 1998,
+     "y": 139
+    },
+    {
+     "npc": 100000454,
+     "x": 1367,
+     "y": 171
+    },
+    {
+     "npc": 100000454,
+     "x": 1175,
+     "y": 168
+    },
+    {
+     "npc": 100000454,
+     "x": 996,
+     "y": 164
+    },
+    {
+     "npc": 100000454,
+     "x": 2292,
+     "y": 152
+    },
+    {
+     "npc": 100000454,
+     "x": 349,
+     "y": 164
+    },
+    {
+     "npc": 100000454,
+     "x": 1720,
+     "y": 140
+    },
+    {
+     "npc": 100000454,
+     "x": 803,
+     "y": 145
+    },
+    {
+     "npc": 100000454,
+     "x": 718,
+     "y": 146
+    },
+    {
+     "npc": 100000454,
+     "x": 1998,
+     "y": 139
+    },
+    {
+     "npc": 100000454,
+     "x": 1214,
+     "y": 157
+    },
+    {
+     "npc": 100000454,
+     "x": 1042,
+     "y": 153
+    },
+    {
+     "npc": 100000454,
+     "x": 2161,
+     "y": 140
+    },
+    {
+     "npc": 100000454,
+     "x": 2341,
+     "y": 170
+    },
+    {
+     "npc": 100000454,
+     "x": 324,
+     "y": 148
+    },
+    {
+     "npc": 100000454,
+     "x": 1406,
+     "y": 163
+    },
+    {
+     "npc": 100000454,
+     "x": 591,
+     "y": 164
+    },
+    {
+     "npc": 100000454,
+     "x": 459,
+     "y": 161
+    },
+    {
+     "npc": 29,
+     "x": 1345,
+     "y": 157
+    },
+    {
+     "npc": 30,
+     "x": 1170,
+     "y": 153
+    }
+   ]
+  },
+  {
+   "town": 40,
+   "area": 0,
+   "map": "map/cataclysm/town/west_coast/westcoast_storm.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 144,
+     "x": 1843,
+     "y": 150
+    },
+    {
+     "npc": 358,
+     "x": 2249,
+     "y": 148
+    },
+    {
+     "npc": 505,
+     "x": 2379,
+     "y": 221
+    },
+    {
+     "npc": 146,
+     "x": 803,
+     "y": 145
+    },
+    {
+     "npc": 1055,
+     "x": 761,
+     "y": 155
+    },
+    {
+     "npc": 8,
+     "x": 1998,
+     "y": 139
+    },
+    {
+     "npc": 100000454,
+     "x": 1998,
+     "y": 139
+    },
+    {
+     "npc": 100000454,
+     "x": 1367,
+     "y": 171
+    },
+    {
+     "npc": 100000454,
+     "x": 1175,
+     "y": 168
+    },
+    {
+     "npc": 100000454,
+     "x": 996,
+     "y": 164
+    },
+    {
+     "npc": 100000454,
+     "x": 2292,
+     "y": 152
+    },
+    {
+     "npc": 100000454,
+     "x": 349,
+     "y": 164
+    },
+    {
+     "npc": 100000454,
+     "x": 1720,
+     "y": 140
+    },
+    {
+     "npc": 100000454,
+     "x": 803,
+     "y": 145
+    },
+    {
+     "npc": 100000454,
+     "x": 718,
+     "y": 146
+    },
+    {
+     "npc": 100000454,
+     "x": 1998,
+     "y": 139
+    },
+    {
+     "npc": 100000454,
+     "x": 1214,
+     "y": 157
+    },
+    {
+     "npc": 100000454,
+     "x": 1042,
+     "y": 153
+    },
+    {
+     "npc": 100000454,
+     "x": 2161,
+     "y": 140
+    },
+    {
+     "npc": 100000454,
+     "x": 2341,
+     "y": 170
+    },
+    {
+     "npc": 100000454,
+     "x": 324,
+     "y": 148
+    },
+    {
+     "npc": 100000454,
+     "x": 1406,
+     "y": 163
+    },
+    {
+     "npc": 100000454,
+     "x": 591,
+     "y": 164
+    },
+    {
+     "npc": 100000454,
+     "x": 459,
+     "y": 161
+    },
+    {
+     "npc": 29,
+     "x": 1214,
+     "y": 157
+    },
+    {
+     "npc": 30,
+     "x": 1042,
+     "y": 153
+    }
+   ]
+  },
+  {
+   "town": 40,
+   "area": 0,
+   "map": "map/cataclysm/town/westcoastalliancecamp/westcoast.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 144,
+     "x": 1720,
+     "y": 140
+    },
+    {
+     "npc": 146,
+     "x": 803,
+     "y": 145
+    },
+    {
+     "npc": 1055,
+     "x": 718,
+     "y": 146
+    },
+    {
+     "npc": 8,
+     "x": 1998,
+     "y": 139
+    },
+    {
+     "npc": 29,
+     "x": 1214,
+     "y": 157
+    },
+    {
+     "npc": 30,
+     "x": 1042,
+     "y": 153
+    },
+    {
+     "npc": 100000369,
+     "x": 2161,
+     "y": 140
+    },
+    {
+     "npc": 100000368,
+     "x": 2341,
+     "y": 170
+    },
+    {
+     "npc": 100000373,
+     "x": 324,
+     "y": 148
+    },
+    {
+     "npc": 100000454,
+     "x": 1843,
+     "y": 150
+    },
+    {
+     "npc": 100000454,
+     "x": 2249,
+     "y": 148
+    },
+    {
+     "npc": 100000454,
+     "x": 845,
+     "y": 155
+    },
+    {
+     "npc": 100000454,
+     "x": 761,
+     "y": 155
+    },
+    {
+     "npc": 100000454,
+     "x": 1551,
+     "y": 168
+    },
+    {
+     "npc": 100000454,
+     "x": 1998,
+     "y": 139
+    },
+    {
+     "npc": 100000454,
+     "x": 1367,
+     "y": 171
+    },
+    {
+     "npc": 100000454,
+     "x": 1175,
+     "y": 168
+    },
+    {
+     "npc": 100000454,
+     "x": 996,
+     "y": 164
+    },
+    {
+     "npc": 100000454,
+     "x": 2292,
+     "y": 152
+    },
+    {
+     "npc": 100000454,
+     "x": 349,
+     "y": 164
+    },
+    {
+     "npc": 100000454,
+     "x": 591,
+     "y": 164
+    },
+    {
+     "npc": 100000454,
+     "x": 476,
+     "y": 162
+    }
+   ]
+  },
+  {
+   "town": 40,
+   "area": 1,
+   "map": "map/cataclysm/town/west_coast/westcoast_post.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 318,
+     "x": 760,
+     "y": 149
+    },
+    {
+     "npc": 56,
+     "x": 578,
+     "y": 157
+    },
+    {
+     "npc": 13,
+     "x": 1330,
+     "y": 163
+    },
+    {
+     "npc": 36,
+     "x": 1527,
+     "y": 162
+    }
+   ]
+  },
+  {
+   "town": 40,
+   "area": 1,
+   "map": "map/cataclysm/town/west_coast/westcoast_post_storm.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 318,
+     "x": 760,
+     "y": 149
+    },
+    {
+     "npc": 56,
+     "x": 578,
+     "y": 157
+    },
+    {
+     "npc": 36,
+     "x": 1527,
+     "y": 162
+    },
+    {
+     "npc": 13,
+     "x": 1330,
+     "y": 163
+    }
+   ]
+  },
+  {
+   "town": 40,
+   "area": 1,
+   "map": "map/cataclysm/town/westcoastalliancecamp/westcoast_post.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 318,
+     "x": 760,
+     "y": 153
+    },
+    {
+     "npc": 56,
+     "x": 578,
+     "y": 157
+    },
+    {
+     "npc": 36,
+     "x": 1527,
+     "y": 162
+    },
+    {
+     "npc": 13,
+     "x": 1330,
+     "y": 163
+    },
+    {
+     "npc": 100000372,
+     "x": 1868,
+     "y": 164
+    },
+    {
+     "npc": 100001957,
+     "x": 270,
+     "y": 153
+    }
+   ]
+  },
+  {
+   "town": 40,
+   "area": 2,
+   "map": "map/cataclysm/town/west_coast/magicguild.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 12,
+     "x": 581,
+     "y": 200
+    },
+    {
+     "npc": 28,
+     "x": 248,
+     "y": 200
+    },
+    {
+     "npc": 100000478,
+     "x": 312,
+     "y": 238
+    },
+    {
+     "npc": 100000479,
+     "x": 460,
+     "y": 171
+    },
+    {
+     "npc": 100002738,
+     "x": 895,
+     "y": 215
+    },
+    {
+     "npc": 400001710,
+     "x": 735,
+     "y": 259
+    },
+    {
+     "npc": 400001711,
+     "x": 735,
+     "y": 259
+    },
+    {
+     "npc": 400001712,
+     "x": 735,
+     "y": 259
+    },
+    {
+     "npc": 400001713,
+     "x": 735,
+     "y": 259
+    },
+    {
+     "npc": 400001714,
+     "x": 735,
+     "y": 259
+    },
+    {
+     "npc": 400001715,
+     "x": 735,
+     "y": 259
+    },
+    {
+     "npc": 400001716,
+     "x": 735,
+     "y": 259
+    }
+   ]
+  },
+  {
+   "town": 40,
+   "area": 2,
+   "map": "map/cataclysm/town/westcoastalliancecamp/magicguild.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 12,
+     "x": 581,
+     "y": 200
+    },
+    {
+     "npc": 28,
+     "x": 248,
+     "y": 200
+    },
+    {
+     "npc": 100000478,
+     "x": 312,
+     "y": 238
+    },
+    {
+     "npc": 100000479,
+     "x": 460,
+     "y": 171
+    },
+    {
+     "npc": 100002738,
+     "x": 895,
+     "y": 215
+    },
+    {
+     "npc": 400001710,
+     "x": 735,
+     "y": 259
+    },
+    {
+     "npc": 400001711,
+     "x": 735,
+     "y": 259
+    },
+    {
+     "npc": 400001712,
+     "x": 735,
+     "y": 259
+    },
+    {
+     "npc": 400001713,
+     "x": 735,
+     "y": 259
+    },
+    {
+     "npc": 400001714,
+     "x": 735,
+     "y": 259
+    },
+    {
+     "npc": 400001715,
+     "x": 735,
+     "y": 259
+    },
+    {
+     "npc": 400001716,
+     "x": 735,
+     "y": 259
+    }
+   ]
+  },
+  {
+   "town": 40,
+   "area": 3,
+   "map": "map/cataclysm/town/west_coast/westcoast_d.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 505,
+     "x": 1034,
+     "y": 180
+    }
+   ]
+  },
+  {
+   "town": 40,
+   "area": 3,
+   "map": "map/cataclysm/town/west_coast/westcoast_d_storm.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 40,
+   "area": 3,
+   "map": "map/cataclysm/town/westcoastalliancecamp/westcoast_d.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100000374,
+     "x": 515,
+     "y": 102
+    },
+    {
+     "npc": 100000315,
+     "x": 739,
+     "y": 154
+    },
+    {
+     "npc": 100000316,
+     "x": 833,
+     "y": 164
+    },
+    {
+     "npc": 100000317,
+     "x": 299,
+     "y": 292
+    },
+    {
+     "npc": 100000318,
+     "x": 909,
+     "y": 806
+    },
+    {
+     "npc": 100000319,
+     "x": 370,
+     "y": 119
+    },
+    {
+     "npc": 100000320,
+     "x": 641,
+     "y": 122
+    },
+    {
+     "npc": 100000321,
+     "x": 276,
+     "y": 150
+    },
+    {
+     "npc": 100000323,
+     "x": 184,
+     "y": 189
+    },
+    {
+     "npc": 100000322,
+     "x": 238,
+     "y": 105
+    },
+    {
+     "npc": 100000341,
+     "x": 748,
+     "y": 275
+    },
+    {
+     "npc": 100000342,
+     "x": 856,
+     "y": 302
+    },
+    {
+     "npc": 100000343,
+     "x": 857,
+     "y": 301
+    },
+    {
+     "npc": 100000318,
+     "x": 184,
+     "y": 292
+    },
+    {
+     "npc": 100000375,
+     "x": 856,
+     "y": 302
+    },
+    {
+     "npc": 100000395,
+     "x": 778,
+     "y": 192
+    }
+   ]
+  },
+  {
+   "town": 40,
+   "area": 3,
+   "map": "map/cataclysm/town/westcoastalliancecamp/westcoast_d_symptom.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100000374,
+     "x": 515,
+     "y": 114
+    },
+    {
+     "npc": 100000315,
+     "x": 739,
+     "y": 154
+    },
+    {
+     "npc": 100000316,
+     "x": 833,
+     "y": 164
+    },
+    {
+     "npc": 100000317,
+     "x": 269,
+     "y": 290
+    },
+    {
+     "npc": 100000318,
+     "x": 909,
+     "y": 806
+    },
+    {
+     "npc": 100000319,
+     "x": 370,
+     "y": 119
+    },
+    {
+     "npc": 100000320,
+     "x": 641,
+     "y": 122
+    },
+    {
+     "npc": 100000321,
+     "x": 276,
+     "y": 150
+    },
+    {
+     "npc": 100000323,
+     "x": 188,
+     "y": 191
+    },
+    {
+     "npc": 100000322,
+     "x": 240,
+     "y": 113
+    },
+    {
+     "npc": 100000341,
+     "x": 748,
+     "y": 275
+    },
+    {
+     "npc": 100000342,
+     "x": 893,
+     "y": 296
+    },
+    {
+     "npc": 100000343,
+     "x": 834,
+     "y": 292
+    },
+    {
+     "npc": 100000318,
+     "x": 191,
+     "y": 295
+    },
+    {
+     "npc": 100000375,
+     "x": 865,
+     "y": 262
+    },
+    {
+     "npc": 100000395,
+     "x": 778,
+     "y": 192
+    },
+    {
+     "npc": 100000583,
+     "x": 301,
+     "y": 290
+    }
+   ]
+  },
+  {
+   "town": 40,
+   "area": 3,
+   "map": "map/cataclysm/town/westcoastalliancecamp/westcoast_d_symptom_after.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100000374,
+     "x": 515,
+     "y": 114
+    },
+    {
+     "npc": 100000315,
+     "x": 739,
+     "y": 154
+    },
+    {
+     "npc": 100000316,
+     "x": 833,
+     "y": 164
+    },
+    {
+     "npc": 100000317,
+     "x": 269,
+     "y": 290
+    },
+    {
+     "npc": 100000318,
+     "x": 909,
+     "y": 806
+    },
+    {
+     "npc": 100000319,
+     "x": 370,
+     "y": 119
+    },
+    {
+     "npc": 100000320,
+     "x": 641,
+     "y": 122
+    },
+    {
+     "npc": 100000321,
+     "x": 276,
+     "y": 150
+    },
+    {
+     "npc": 100000323,
+     "x": 188,
+     "y": 191
+    },
+    {
+     "npc": 100000322,
+     "x": 240,
+     "y": 113
+    },
+    {
+     "npc": 100000341,
+     "x": 748,
+     "y": 275
+    },
+    {
+     "npc": 100000342,
+     "x": 893,
+     "y": 296
+    },
+    {
+     "npc": 100000343,
+     "x": 834,
+     "y": 292
+    },
+    {
+     "npc": 100000318,
+     "x": 191,
+     "y": 295
+    },
+    {
+     "npc": 100000375,
+     "x": 865,
+     "y": 262
+    },
+    {
+     "npc": 100000395,
+     "x": 778,
+     "y": 192
+    },
+    {
+     "npc": 100000583,
+     "x": 306,
+     "y": 263
+    },
+    {
+     "npc": 100000684,
+     "x": 559,
+     "y": 120
+    },
+    {
+     "npc": 100000818,
+     "x": 595,
+     "y": 137
+    }
+   ]
+  },
+  {
+   "town": 40,
+   "area": 4,
+   "map": "map/cataclysm/town/west_coast/westcoast_post_d.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 317,
+     "x": 749,
+     "y": 226
+    },
+    {
+     "npc": 19,
+     "x": 1000,
+     "y": 237
+    },
+    {
+     "npc": 11,
+     "x": 879,
+     "y": 238
+    }
+   ]
+  },
+  {
+   "town": 40,
+   "area": 4,
+   "map": "map/cataclysm/town/west_coast/westcoast_post_d_storm.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 11,
+     "x": 879,
+     "y": 238
+    },
+    {
+     "npc": 19,
+     "x": 1000,
+     "y": 237
+    },
+    {
+     "npc": 100000575,
+     "x": 749,
+     "y": 226
+    }
+   ]
+  },
+  {
+   "town": 40,
+   "area": 4,
+   "map": "map/cataclysm/town/westcoastalliancecamp/westcoast_post_d.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 11,
+     "x": 885,
+     "y": 238
+    },
+    {
+     "npc": 100000370,
+     "x": 310,
+     "y": 181
+    },
+    {
+     "npc": 19,
+     "x": 1000,
+     "y": 237
+    },
+    {
+     "npc": 100000371,
+     "x": 75,
+     "y": 181
+    },
+    {
+     "npc": 317,
+     "x": 756,
+     "y": 226
+    }
+   ]
+  },
+  {
+   "town": 40,
+   "area": 5,
+   "map": "map/cataclysm/town/west_coast/westcoast_post_h.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 40,
+   "area": 5,
+   "map": "map/cataclysm/town/west_coast/westcoast_post_h_storm.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 40,
+   "area": 5,
+   "map": "map/cataclysm/town/westcoastalliancecamp/westcoast_post_h.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 40,
+   "area": 6,
+   "map": "map/cataclysm/town/west_coast/westcoast_post_dummy.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 318,
+     "x": 845,
+     "y": 149
+    },
+    {
+     "npc": 19,
+     "x": 1313,
+     "y": 149
+    },
+    {
+     "npc": 56,
+     "x": 578,
+     "y": 157
+    },
+    {
+     "npc": 11,
+     "x": 1557,
+     "y": 149
+    }
+   ]
+  },
+  {
+   "town": 40,
+   "area": 7,
+   "map": "map/cataclysm/town/west_coast/westcoast_skycastle.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 317,
+     "x": 544,
+     "y": 119
+    }
+   ]
+  },
+  {
+   "town": 40,
+   "area": 7,
+   "map": "map/cataclysm/town/west_coast/westcoast_skycastle_storm.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100000425,
+     "x": 544,
+     "y": 119
+    }
+   ]
+  },
+  {
+   "town": 40,
+   "area": 7,
+   "map": "map/cataclysm/town/westcoastalliancecamp/westcoast_skycastle.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 317,
+     "x": 580,
+     "y": 172
+    }
+   ]
+  },
+  {
+   "town": 40,
+   "area": 7,
+   "map": "map/cataclysm/town/westcoastalliancecamp/westcoast_skycastle_symptom.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100000575,
+     "x": 580,
+     "y": 172
+    }
+   ]
+  },
+  {
+   "town": 40,
+   "area": 7,
+   "map": "map/cataclysm/town/westcoastalliancecamp/westcoast_skycastle_symptom_after.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100000575,
+     "x": 580,
+     "y": 172
+    }
+   ]
+  },
+  {
+   "town": 40,
+   "area": 8,
+   "map": "map/cataclysm/town/west_coast/siroco_raid_waiting_town00.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100000575,
+     "x": 507,
+     "y": 179
+    },
+    {
+     "npc": 100000651,
+     "x": 361,
+     "y": 191
+    }
+   ]
+  },
+  {
+   "town": 41,
+   "area": 0,
+   "map": "map/cataclysm/town/alfhlyra/alfhlyra_l.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 554,
+     "x": 328,
+     "y": 130
+    },
+    {
+     "npc": 568,
+     "x": 616,
+     "y": 98
+    },
+    {
+     "npc": 569,
+     "x": 700,
+     "y": 101
+    },
+    {
+     "npc": 305,
+     "x": 654,
+     "y": 130
+    }
+   ]
+  },
+  {
+   "town": 41,
+   "area": 1,
+   "map": "map/cataclysm/town/alfhlyra/alfhlyra_r.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 556,
+     "x": 1040,
+     "y": 104
+    },
+    {
+     "npc": 155,
+     "x": 789,
+     "y": 105
+    },
+    {
+     "npc": 26,
+     "x": 473,
+     "y": 105
+    },
+    {
+     "npc": 20482,
+     "x": -156,
+     "y": 89
+    },
+    {
+     "npc": 400000036,
+     "x": -156,
+     "y": 83
+    }
+   ]
+  },
+  {
+   "town": 41,
+   "area": 2,
+   "map": "map/cataclysm/town/alfhlyra/d_alfhlyra.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 317,
+     "x": 417,
+     "y": 86
+    }
+   ]
+  },
+  {
+   "town": 41,
+   "area": 3,
+   "map": "map/cataclysm/town/alfhlyra/new_alfhlyra_hendon.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 41,
+   "area": 4,
+   "map": "map/cataclysm/town/alfhlyra/new_alfhlyra_under.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 596,
+     "x": 122,
+     "y": 197
+    }
+   ]
+  },
+  {
+   "town": 42,
+   "area": 0,
+   "map": "map/cataclysm/town/underfoot/underfoot_north.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 560,
+     "x": 1250,
+     "y": 198
+    },
+    {
+     "npc": 384,
+     "x": 374,
+     "y": 207
+    },
+    {
+     "npc": 385,
+     "x": 669,
+     "y": 207
+    }
+   ]
+  },
+  {
+   "town": 42,
+   "area": 1,
+   "map": "map/cataclysm/town/underfoot/underfoot_south.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 42,
+   "area": 2,
+   "map": "map/cataclysm/town/underfoot/royal_palace.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 303,
+     "x": 568,
+     "y": 140
+    },
+    {
+     "npc": 304,
+     "x": 393,
+     "y": 188
+    }
+   ]
+  },
+  {
+   "town": 42,
+   "area": 3,
+   "map": "map/cataclysm/town/underfoot/underfoot_d.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 317,
+     "x": 363,
+     "y": 100
+    }
+   ]
+  },
+  {
+   "town": 43,
+   "area": 0,
+   "map": "map/cataclysm/town/stormpass/stormpass.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 41,
+     "x": 473,
+     "y": 385
+    },
+    {
+     "npc": 42,
+     "x": 761,
+     "y": 389
+    },
+    {
+     "npc": 39,
+     "x": 821,
+     "y": 799
+    },
+    {
+     "npc": 40,
+     "x": 1552,
+     "y": 688
+    },
+    {
+     "npc": 309,
+     "x": 2022,
+     "y": 688
+    },
+    {
+     "npc": 557,
+     "x": 559,
+     "y": 800
+    }
+   ]
+  },
+  {
+   "town": 43,
+   "area": 1,
+   "map": "map/cataclysm/town/stormpass/d_stormpass_storm.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 317,
+     "x": 658,
+     "y": 332
+    }
+   ]
+  },
+  {
+   "town": 43,
+   "area": 2,
+   "map": "map/cataclysm/town/stormpass/stormpass_deathvalley_storm.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 44,
+   "area": 0,
+   "map": "map/cataclysm/town/death_valley/new_death_valley.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 72,
+     "x": 517,
+     "y": 198
+    },
+    {
+     "npc": 317,
+     "x": 189,
+     "y": 200
+    },
+    {
+     "npc": 100000778,
+     "x": 378,
+     "y": 199
+    },
+    {
+     "npc": 400001850,
+     "x": 674,
+     "y": 200
+    }
+   ]
+  },
+  {
+   "town": 44,
+   "area": 1,
+   "map": "map/cataclysm/town/death_valley/new_death_valley_elven.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 45,
+   "area": 0,
+   "map": "map/cataclysm/town/backstreet/new_backstreet_1.map",
+   "gateQuests": [
+    3428
+   ],
+   "npcs": [
+    {
+     "npc": 64,
+     "x": 1032,
+     "y": 191
+    },
+    {
+     "npc": 27,
+     "x": 788,
+     "y": 193
+    },
+    {
+     "npc": 310,
+     "x": 291,
+     "y": 191
+    }
+   ]
+  },
+  {
+   "town": 45,
+   "area": 1,
+   "map": "map/cataclysm/town/backstreet/new_backstreet_2.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 444,
+     "x": 122,
+     "y": 171
+    },
+    {
+     "npc": 9,
+     "x": 1100,
+     "y": 169
+    },
+    {
+     "npc": 7,
+     "x": 773,
+     "y": 147
+    }
+   ]
+  },
+  {
+   "town": 45,
+   "area": 2,
+   "map": "map/cataclysm/town/backstreet/new_moonlight_bar.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 5,
+     "x": 111,
+     "y": 244
+    },
+    {
+     "npc": 564,
+     "x": 762,
+     "y": 288
+    },
+    {
+     "npc": 308,
+     "x": 1103,
+     "y": 159
+    }
+   ]
+  },
+  {
+   "town": 45,
+   "area": 3,
+   "map": "map/cataclysm/town/backstreet/new_backstreet_d.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 570,
+     "x": 627,
+     "y": 171
+    },
+    {
+     "npc": 317,
+     "x": 336,
+     "y": 171
+    }
+   ]
+  },
+  {
+   "town": 54,
+   "area": 0,
+   "map": "map/town/harlem/blackmarket_before.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 605,
+     "x": 1828,
+     "y": 356
+    },
+    {
+     "npc": 607,
+     "x": 273,
+     "y": 118
+    },
+    {
+     "npc": 608,
+     "x": 579,
+     "y": 115
+    },
+    {
+     "npc": 609,
+     "x": 863,
+     "y": 82
+    },
+    {
+     "npc": 611,
+     "x": 381,
+     "y": 496
+    },
+    {
+     "npc": 610,
+     "x": 690,
+     "y": 487
+    },
+    {
+     "npc": 614,
+     "x": 578,
+     "y": 115
+    }
+   ]
+  },
+  {
+   "town": 54,
+   "area": 1,
+   "map": "map/town/harlem/blackmarket_before.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 605,
+     "x": 1828,
+     "y": 356
+    },
+    {
+     "npc": 607,
+     "x": 273,
+     "y": 118
+    },
+    {
+     "npc": 608,
+     "x": 579,
+     "y": 115
+    },
+    {
+     "npc": 609,
+     "x": 863,
+     "y": 82
+    },
+    {
+     "npc": 611,
+     "x": 381,
+     "y": 496
+    },
+    {
+     "npc": 610,
+     "x": 690,
+     "y": 487
+    },
+    {
+     "npc": 614,
+     "x": 578,
+     "y": 115
+    }
+   ]
+  },
+  {
+   "town": 54,
+   "area": 1,
+   "map": "map/town/harlem/blackmarket_liberation.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 605,
+     "x": 1828,
+     "y": 356
+    },
+    {
+     "npc": 607,
+     "x": 273,
+     "y": 118
+    },
+    {
+     "npc": 608,
+     "x": 579,
+     "y": 115
+    },
+    {
+     "npc": 609,
+     "x": 863,
+     "y": 82
+    },
+    {
+     "npc": 610,
+     "x": 690,
+     "y": 487
+    },
+    {
+     "npc": 614,
+     "x": 578,
+     "y": 115
+    },
+    {
+     "npc": 611,
+     "x": 381,
+     "y": 496
+    },
+    {
+     "npc": 8000,
+     "x": 1133,
+     "y": 91
+    },
+    {
+     "npc": 100000175,
+     "x": 381,
+     "y": 497
+    },
+    {
+     "npc": 400001710,
+     "x": 1427,
+     "y": 195
+    },
+    {
+     "npc": 400001711,
+     "x": 1427,
+     "y": 195
+    },
+    {
+     "npc": 400001712,
+     "x": 1427,
+     "y": 195
+    },
+    {
+     "npc": 400001713,
+     "x": 1427,
+     "y": 195
+    },
+    {
+     "npc": 400001714,
+     "x": 1427,
+     "y": 195
+    },
+    {
+     "npc": 400001715,
+     "x": 1427,
+     "y": 195
+    },
+    {
+     "npc": 400001716,
+     "x": 1427,
+     "y": 195
+    }
+   ]
+  },
+  {
+   "town": 54,
+   "area": 2,
+   "map": "map/town/harlem/blackmarket_waiting_before.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 612,
+     "x": 941,
+     "y": 77
+    }
+   ]
+  },
+  {
+   "town": 54,
+   "area": 2,
+   "map": "map/town/harlem/blackmarket_waiting_liberation.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 612,
+     "x": 941,
+     "y": 77
+    }
+   ]
+  },
+  {
+   "town": 54,
+   "area": 3,
+   "map": "map/town/harlem/blackmarketentrance_before.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100000091,
+     "x": 573,
+     "y": 88
+    }
+   ]
+  },
+  {
+   "town": 54,
+   "area": 3,
+   "map": "map/town/harlem/blackmarketentrance_liberation.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100000091,
+     "x": 573,
+     "y": 88
+    }
+   ]
+  },
+  {
+   "town": 54,
+   "area": 4,
+   "map": "map/town/harlem/operation_hope.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002813,
+     "x": 537,
+     "y": 77
+    }
+   ]
+  },
+  {
+   "town": 55,
+   "area": 0,
+   "map": "map/fiendwar_kr/town/fiendwar_main_town_epic.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 619,
+     "x": 862,
+     "y": 315
+    }
+   ]
+  },
+  {
+   "town": 55,
+   "area": 1,
+   "map": "map/fiendwar_kr/town/fiendwar_town00_epic.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 620,
+     "x": 224,
+     "y": 166
+    }
+   ]
+  },
+  {
+   "town": 57,
+   "area": 0,
+   "map": "map/fiendwar_kr/town/gate_fiend.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 1,
+   "map": "map/fiendwar_kr/town/fiendwar_main_town.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 624,
+     "x": 862,
+     "y": 315
+    }
+   ]
+  },
+  {
+   "town": 57,
+   "area": 2,
+   "map": "map/fiendwar_kr/town/fiendwar_town00.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 625,
+     "x": 224,
+     "y": 166
+    }
+   ]
+  },
+  {
+   "town": 57,
+   "area": 3,
+   "map": "map/fiendwar_kr/town/fiendwar_town01.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 4,
+   "map": "map/fiendwar_kr/town/fiendwar_town02.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 5,
+   "map": "map/fiendwar_kr/town/fiendwar_town03.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 6,
+   "map": "map/fiendwar_kr/town/fiendwar_town04.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 7,
+   "map": "map/fiendwar_kr/town/fiendwar_town05.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 8,
+   "map": "map/fiendwar_kr/town/fiendwar_town06.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 9,
+   "map": "map/fiendwar_kr/town/fiendwar_town07.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 10,
+   "map": "map/fiendwar_kr/town/fiendwar_town08.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 11,
+   "map": "map/fiendwar_kr/town/fiendwar_town09.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 12,
+   "map": "map/fiendwar_kr/town/fiendwar_town10.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 13,
+   "map": "map/fiendwar_kr/town/fiendwar_town11.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 14,
+   "map": "map/fiendwar_kr/town/fiendwar_town12.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 15,
+   "map": "map/fiendwar_kr/town/fiendwar_town13.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 16,
+   "map": "map/fiendwar_kr/town/fiendwar_town14.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 17,
+   "map": "map/fiendwar_kr/town/fiendwar_town15.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 18,
+   "map": "map/fiendwar_kr/town/fiendwar_town16.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 19,
+   "map": "map/fiendwar_kr/town/fiendwar_town17.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 20,
+   "map": "map/fiendwar_kr/town/fiendwar_town18.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 21,
+   "map": "map/fiendwar_kr/town/fiendwar_town19.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 22,
+   "map": "map/fiendwar_kr/town/fiendwar_town20.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 23,
+   "map": "map/fiendwar_kr/town/fiendwar_town21.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 24,
+   "map": "map/fiendwar_kr/town/fiendwar_town22.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 25,
+   "map": "map/fiendwar_kr/town/fiendwar_town23.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 26,
+   "map": "map/fiendwar_kr/town/fiendwar_town24.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 27,
+   "map": "map/fiendwar_kr/town/fiendwar_town25.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 28,
+   "map": "map/fiendwar_kr/town/fiendwar_town26.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 29,
+   "map": "map/fiendwar_kr/town/fiendwar_town27.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 30,
+   "map": "map/fiendwar_kr/town/fiendwar_town28.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 31,
+   "map": "map/fiendwar_kr/town/fiendwar_town29.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 32,
+   "map": "map/fiendwar_kr/town/fiendwar_town30.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 33,
+   "map": "map/fiendwar_g/town/fiendwar_town00.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 625,
+     "x": 224,
+     "y": 166
+    }
+   ]
+  },
+  {
+   "town": 57,
+   "area": 34,
+   "map": "map/fiendwar_g/town/fiendwar_town05.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 35,
+   "map": "map/fiendwar_g/town/fiendwar_town02.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 36,
+   "map": "map/fiendwar_g/town/fiendwar_town03.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 37,
+   "map": "map/fiendwar_g/town/fiendwar_town09.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 38,
+   "map": "map/fiendwar_g/town/fiendwar_town_radar.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 39,
+   "map": "map/fiendwar_g/town/fiendwar_town14.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 40,
+   "map": "map/fiendwar_g/town/fiendwar_town_force.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 41,
+   "map": "map/fiendwar_g/town/fiendwar_town19.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 42,
+   "map": "map/fiendwar_g/town/fiendwar_town23.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 57,
+   "area": 43,
+   "map": "map/fiendwar_g/town/fiendwar_town26.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 59,
+   "area": 0,
+   "map": "map/gcontents/190307_preyraid/town/gate_prey.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 59,
+   "area": 1,
+   "map": "map/gcontents/190307_preyraid/town/prey_main_town.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 20478,
+     "x": 891,
+     "y": 199
+    },
+    {
+     "npc": 100000031,
+     "x": 482,
+     "y": 199
+    },
+    {
+     "npc": 400001000,
+     "x": 1159,
+     "y": 199
+    },
+    {
+     "npc": 100000028,
+     "x": 935,
+     "y": 124
+    },
+    {
+     "npc": 100000269,
+     "x": 1030,
+     "y": 199
+    }
+   ]
+  },
+  {
+   "town": 59,
+   "area": 2,
+   "map": "map/gcontents/190307_preyraid/town/prey_town00.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 20479,
+     "x": 958,
+     "y": 203
+    },
+    {
+     "npc": 612,
+     "x": 468,
+     "y": 96
+    }
+   ]
+  },
+  {
+   "town": 59,
+   "area": 3,
+   "map": "map/gcontents/190307_preyraid/town/prey_town01.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 20480,
+     "x": 1027,
+     "y": 57
+    },
+    {
+     "npc": 100000095,
+     "x": 1027,
+     "y": 57
+    }
+   ]
+  },
+  {
+   "town": 59,
+   "area": 4,
+   "map": "map/gcontents/190307_preyraid/town/prey_town02.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 59,
+   "area": 5,
+   "map": "map/gcontents/190307_preyraid/town/prey_town03.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 60,
+   "area": 0,
+   "map": "map/town/ashy_graveyard/(f)gate_ashy_graveyard.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 60,
+   "area": 1,
+   "map": "map/town/ashy_graveyard/ashy_graveyard_main.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 8001,
+     "x": 1147,
+     "y": 190
+    },
+    {
+     "npc": 8003,
+     "x": 2050,
+     "y": 190
+    },
+    {
+     "npc": 8004,
+     "x": 1532,
+     "y": 190
+    },
+    {
+     "npc": 8007,
+     "x": 890,
+     "y": 190
+    },
+    {
+     "npc": 8008,
+     "x": 456,
+     "y": 201
+    },
+    {
+     "npc": 100000028,
+     "x": 933,
+     "y": 124
+    },
+    {
+     "npc": 8002,
+     "x": 1830,
+     "y": 175
+    },
+    {
+     "npc": 100000052,
+     "x": 1830,
+     "y": 175
+    },
+    {
+     "npc": 100000051,
+     "x": 2050,
+     "y": 190
+    },
+    {
+     "npc": 100000056,
+     "x": 1745,
+     "y": 173
+    },
+    {
+     "npc": 100000086,
+     "x": 1830,
+     "y": 176
+    },
+    {
+     "npc": 100000160,
+     "x": 456,
+     "y": 201
+    },
+    {
+     "npc": 100000161,
+     "x": 1532,
+     "y": 190
+    },
+    {
+     "npc": 100000270,
+     "x": 1030,
+     "y": 190
+    }
+   ]
+  },
+  {
+   "town": 60,
+   "area": 2,
+   "map": "map/town/ashy_graveyard/ashy_graveyard_waiting.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 612,
+     "x": 481,
+     "y": 189
+    }
+   ]
+  },
+  {
+   "town": 60,
+   "area": 3,
+   "map": "map/town/ashy_graveyard/ashy_graveyard_blackmarket_waiting.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 62,
+   "area": 0,
+   "map": "map/town/stadium/stadium.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 22,
+     "x": 418,
+     "y": 97
+    },
+    {
+     "npc": 100000077,
+     "x": 521,
+     "y": 100
+    },
+    {
+     "npc": 100000090,
+     "x": 646,
+     "y": 84
+    }
+   ]
+  },
+  {
+   "town": 63,
+   "area": 0,
+   "map": "map/town/stadium/stadium_quest.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100000092,
+     "x": 521,
+     "y": 100
+    },
+    {
+     "npc": 100000163,
+     "x": 521,
+     "y": 100
+    },
+    {
+     "npc": 100000094,
+     "x": 740,
+     "y": 100
+    },
+    {
+     "npc": 100000098,
+     "x": 740,
+     "y": 100
+    },
+    {
+     "npc": 100000164,
+     "x": 740,
+     "y": 85
+    },
+    {
+     "npc": 100000096,
+     "x": 340,
+     "y": 100
+    },
+    {
+     "npc": 100000097,
+     "x": 340,
+     "y": 100
+    },
+    {
+     "npc": 100000162,
+     "x": 340,
+     "y": 100
+    },
+    {
+     "npc": 100000192,
+     "x": 740,
+     "y": 100
+    }
+   ]
+  },
+  {
+   "town": 68,
+   "area": 0,
+   "map": "map/kcontents2/theevildomwar/town/normal/gate_theevildomwar.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 2,
+     "x": 443,
+     "y": 125
+    },
+    {
+     "npc": 32,
+     "x": 751,
+     "y": 190
+    },
+    {
+     "npc": 22,
+     "x": 255,
+     "y": 200
+    },
+    {
+     "npc": 3084,
+     "x": 130,
+     "y": 330
+    },
+    {
+     "npc": 3085,
+     "x": 130,
+     "y": 330
+    },
+    {
+     "npc": 100000088,
+     "x": 591,
+     "y": 182
+    },
+    {
+     "npc": 100000109,
+     "x": 710,
+     "y": 330
+    }
+   ]
+  },
+  {
+   "town": 68,
+   "area": 1,
+   "map": "map/kcontents2/theevildomwar/town/normal/theevildomwar_main_town.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100000179,
+     "x": 891,
+     "y": 180
+    },
+    {
+     "npc": 100000181,
+     "x": 1060,
+     "y": 190
+    },
+    {
+     "npc": 100000180,
+     "x": 460,
+     "y": 180
+    },
+    {
+     "npc": 100000173,
+     "x": 1250,
+     "y": 190
+    },
+    {
+     "npc": 100000174,
+     "x": 1250,
+     "y": 190
+    },
+    {
+     "npc": 100002737,
+     "x": 361,
+     "y": 59
+    }
+   ]
+  },
+  {
+   "town": 68,
+   "area": 2,
+   "map": "map/kcontents2/theevildomwar/town/normal/theevildomwar_town00_waiting.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 612,
+     "x": 815,
+     "y": 185
+    }
+   ]
+  },
+  {
+   "town": 70,
+   "area": 0,
+   "map": "map/town/sainthorn_heaven/gate_sainthorn_heaven.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 70,
+   "area": 1,
+   "map": "map/town/sainthorn_heaven/sainthorn_heaven_ship_middle.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 154,
+     "x": 1068,
+     "y": 158
+    },
+    {
+     "npc": 311,
+     "x": 918,
+     "y": 158
+    },
+    {
+     "npc": 150,
+     "x": 1449,
+     "y": 161
+    }
+   ]
+  },
+  {
+   "town": 70,
+   "area": 2,
+   "map": "map/town/sainthorn_heaven/sainthorn_heaven_ship_rear.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 381,
+     "x": 915,
+     "y": 155
+    }
+   ]
+  },
+  {
+   "town": 70,
+   "area": 3,
+   "map": "map/town/sainthorn_heaven/sainthorn_heaven_ship_prow.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 127,
+     "x": 825,
+     "y": 288
+    },
+    {
+     "npc": 100001494,
+     "x": 728,
+     "y": 229
+    }
+   ]
+  },
+  {
+   "town": 70,
+   "area": 4,
+   "map": "map/town/sainthorn_heaven/sainthorn_heaven_ship_rear_down.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 381,
+     "x": 868,
+     "y": 155
+    }
+   ]
+  },
+  {
+   "town": 75,
+   "area": 0,
+   "map": "map/cataclysm/town/episode/death_valley1/new_death_valley.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 317,
+     "x": 189,
+     "y": 200
+    },
+    {
+     "npc": 100000258,
+     "x": 383,
+     "y": 210
+    },
+    {
+     "npc": 100000257,
+     "x": 524,
+     "y": 208
+    }
+   ]
+  },
+  {
+   "town": 76,
+   "area": 0,
+   "map": "map/town/airship/airship_rear.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 22,
+     "x": 1193,
+     "y": 237
+    },
+    {
+     "npc": 100000198,
+     "x": 1916,
+     "y": 292
+    },
+    {
+     "npc": 100000253,
+     "x": 2409,
+     "y": 429
+    },
+    {
+     "npc": 100000271,
+     "x": 2027,
+     "y": 252
+    },
+    {
+     "npc": 100000697,
+     "x": 2174,
+     "y": 252
+    },
+    {
+     "npc": 100000696,
+     "x": 2324,
+     "y": 252
+    }
+   ]
+  },
+  {
+   "town": 78,
+   "area": 0,
+   "map": "map/town/airship_public/airship_public_rear.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100000282,
+     "x": 374,
+     "y": 266
+    },
+    {
+     "npc": 100000358,
+     "x": 1109,
+     "y": 263
+    },
+    {
+     "npc": 100000359,
+     "x": 952,
+     "y": 262
+    },
+    {
+     "npc": 100000458,
+     "x": 583,
+     "y": 260
+    },
+    {
+     "npc": 100000459,
+     "x": 699,
+     "y": 259
+    },
+    {
+     "npc": 100001524,
+     "x": 297,
+     "y": 137
+    }
+   ]
+  },
+  {
+   "town": 78,
+   "area": 0,
+   "map": "map/town/airship_public_110/airship_public_rear.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001746,
+     "x": 952,
+     "y": 262
+    },
+    {
+     "npc": 100001747,
+     "x": 426,
+     "y": 266
+    },
+    {
+     "npc": 100000358,
+     "x": 1109,
+     "y": 263
+    },
+    {
+     "npc": 100000458,
+     "x": 583,
+     "y": 260
+    },
+    {
+     "npc": 100000459,
+     "x": 699,
+     "y": 259
+    },
+    {
+     "npc": 100001524,
+     "x": 297,
+     "y": 137
+    }
+   ]
+  },
+  {
+   "town": 78,
+   "area": 0,
+   "map": "map/town/airship_public_arbitrator/airship_public_arbitrator.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001868,
+     "x": 952,
+     "y": 262
+    },
+    {
+     "npc": 100001747,
+     "x": 426,
+     "y": 266
+    },
+    {
+     "npc": 100000358,
+     "x": 1109,
+     "y": 263
+    },
+    {
+     "npc": 100000458,
+     "x": 583,
+     "y": 260
+    },
+    {
+     "npc": 100000459,
+     "x": 699,
+     "y": 259
+    },
+    {
+     "npc": 100001524,
+     "x": 299,
+     "y": 138
+    }
+   ]
+  },
+  {
+   "town": 79,
+   "area": 0,
+   "map": "map/town/airship_public_raid/airship_rear.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 22,
+     "x": 1193,
+     "y": 237
+    },
+    {
+     "npc": 100000536,
+     "x": 1916,
+     "y": 298
+    },
+    {
+     "npc": 100000253,
+     "x": 2389,
+     "y": 423
+    },
+    {
+     "npc": 100000199,
+     "x": 1744,
+     "y": 165
+    },
+    {
+     "npc": 100000254,
+     "x": 1360,
+     "y": 177
+    }
+   ]
+  },
+  {
+   "town": 79,
+   "area": 1,
+   "map": "map/town/airship_public_raid/airship_public_rear.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100000283,
+     "x": 374,
+     "y": 266
+    },
+    {
+     "npc": 100000553,
+     "x": 625,
+     "y": 251
+    },
+    {
+     "npc": 100000554,
+     "x": 730,
+     "y": 251
+    },
+    {
+     "npc": 100000551,
+     "x": 914,
+     "y": 237
+    },
+    {
+     "npc": 100000552,
+     "x": 1130,
+     "y": 256
+    }
+   ]
+  },
+  {
+   "town": 80,
+   "area": 0,
+   "map": "map/cataclysm/town/chesttown/chesttown_main.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100000310,
+     "x": 546,
+     "y": 169
+    },
+    {
+     "npc": 100000311,
+     "x": 1453,
+     "y": 162
+    },
+    {
+     "npc": 100000312,
+     "x": 1063,
+     "y": 155
+    },
+    {
+     "npc": 100000379,
+     "x": 459,
+     "y": 153
+    },
+    {
+     "npc": 100000382,
+     "x": 633,
+     "y": 155
+    },
+    {
+     "npc": 100000313,
+     "x": 225,
+     "y": 152
+    },
+    {
+     "npc": 100000380,
+     "x": 538,
+     "y": 80
+    }
+   ]
+  },
+  {
+   "town": 80,
+   "area": 0,
+   "map": "map/cataclysm/town/destroyed_chesttown/destroyed_chesttown_main.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100000682,
+     "x": 511,
+     "y": 135
+    },
+    {
+     "npc": 100000671,
+     "x": 399,
+     "y": 167
+    },
+    {
+     "npc": 100000670,
+     "x": 495,
+     "y": 182
+    },
+    {
+     "npc": 100000665,
+     "x": 1613,
+     "y": 185
+    },
+    {
+     "npc": 100000666,
+     "x": 1349,
+     "y": 175
+    },
+    {
+     "npc": 100000664,
+     "x": 1074,
+     "y": 157
+    },
+    {
+     "npc": 100000805,
+     "x": 599,
+     "y": 168
+    },
+    {
+     "npc": 100000673,
+     "x": 1919,
+     "y": 172
+    },
+    {
+     "npc": 100000814,
+     "x": 704,
+     "y": 158
+    },
+    {
+     "npc": 100000817,
+     "x": 1465,
+     "y": 184
+    }
+   ]
+  },
+  {
+   "town": 80,
+   "area": 1,
+   "map": "map/cataclysm/town/chesttown/chesttown_waitroom.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 317,
+     "x": 352,
+     "y": 128
+    }
+   ]
+  },
+  {
+   "town": 80,
+   "area": 1,
+   "map": "map/cataclysm/town/destroyed_chesttown/destroyed_waitroom.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100000681,
+     "x": 352,
+     "y": 128
+    }
+   ]
+  },
+  {
+   "town": 80,
+   "area": 2,
+   "map": "map/cataclysm/town/chesttown/chest-chantri.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 80,
+   "area": 3,
+   "map": "map/cataclysm/town/destroyed_chesttown/blackpurgatory_waitroom.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100000681,
+     "x": 409,
+     "y": 127
+    }
+   ]
+  },
+  {
+   "town": 81,
+   "area": 0,
+   "map": "map/kcontents2/theoculus/town/gate_theoculus.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 81,
+   "area": 1,
+   "map": "map/cataclysm/town/westcoastalliancecamp/westcoast_d_oculus.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100000318,
+     "x": 909,
+     "y": 806
+    },
+    {
+     "npc": 100000386,
+     "x": 722,
+     "y": 81
+    }
+   ]
+  },
+  {
+   "town": 81,
+   "area": 2,
+   "map": "map/cataclysm/town/westcoastalliancecamp/westcoast_skycastle_oculus.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100000339,
+     "x": 331,
+     "y": 171
+    },
+    {
+     "npc": 317,
+     "x": 580,
+     "y": 172
+    }
+   ]
+  },
+  {
+   "town": 81,
+   "area": 3,
+   "map": "map/cataclysm/town/westcoastalliancecamp/westcoast_post_oculus.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100000456,
+     "x": 514,
+     "y": 198
+    },
+    {
+     "npc": 317,
+     "x": 378,
+     "y": 200
+    }
+   ]
+  },
+  {
+   "town": 81,
+   "area": 4,
+   "map": "map/cataclysm/town/westcoastalliancecamp/westcoast_post_d_oculus.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100000445,
+     "x": 493,
+     "y": 196
+    }
+   ]
+  },
+  {
+   "town": 82,
+   "area": 0,
+   "map": "map/cataclysm/town/episode/room_for_memory/room_for_memory.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 317,
+     "x": 189,
+     "y": 200
+    },
+    {
+     "npc": 100000337,
+     "x": 524,
+     "y": 208
+    },
+    {
+     "npc": 100000338,
+     "x": 383,
+     "y": 210
+    }
+   ]
+  },
+  {
+   "town": 83,
+   "area": 0,
+   "map": "map/kcontents2/siroco_raid_hard/town/siroco_raid_seria_room.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 83,
+   "area": 1,
+   "map": "map/kcontents2/siroco_raid_hard/town/siroco_raid_main_town.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100000556,
+     "x": 738,
+     "y": 105
+    },
+    {
+     "npc": 100000558,
+     "x": 340,
+     "y": 100
+    }
+   ]
+  },
+  {
+   "town": 83,
+   "area": 2,
+   "map": "map/kcontents2/siroco_raid_hard/town/siroco_raid_waiting_town00.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100000557,
+     "x": 340,
+     "y": 176
+    },
+    {
+     "npc": 100000575,
+     "x": 507,
+     "y": 174
+    }
+   ]
+  },
+  {
+   "town": 83,
+   "area": 2,
+   "map": "map/kcontents2/siroco_raid_hard/town/siroco_raid_waiting_town01.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100000557,
+     "x": 450,
+     "y": 194
+    }
+   ]
+  },
+  {
+   "town": 83,
+   "area": 2,
+   "map": "map/kcontents2/siroco_raid_hard/town/siroco_raid_waiting_town02.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100000557,
+     "x": 422,
+     "y": 194
+    }
+   ]
+  },
+  {
+   "town": 83,
+   "area": 2,
+   "map": "map/kcontents2/siroco_raid_hard/town/siroco_raid_waiting_town03.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100000557,
+     "x": 504,
+     "y": 198
+    }
+   ]
+  },
+  {
+   "town": 85,
+   "area": 0,
+   "map": "map/kcontents2/black_purgatory/town/black_purgatory_gate.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 85,
+   "area": 1,
+   "map": "map/cataclysm/town/westcoastalliancecamp/westcoast_d_black_purgatory.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100000612,
+     "x": 540,
+     "y": 99
+    }
+   ]
+  },
+  {
+   "town": 85,
+   "area": 2,
+   "map": "map/cataclysm/town/westcoastalliancecamp/westcoast_skycastle_black_purgatory.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100000611,
+     "x": 331,
+     "y": 171
+    },
+    {
+     "npc": 100000690,
+     "x": 580,
+     "y": 172
+    }
+   ]
+  },
+  {
+   "town": 89,
+   "area": 0,
+   "map": "map/cataclysm/town/lemiedia/lemiedia_main.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100000329,
+     "x": 220,
+     "y": 344
+    },
+    {
+     "npc": 100000326,
+     "x": 567,
+     "y": 261
+    },
+    {
+     "npc": 45,
+     "x": 890,
+     "y": 330
+    },
+    {
+     "npc": 100001577,
+     "x": 645,
+     "y": 198
+    }
+   ]
+  },
+  {
+   "town": 89,
+   "area": 1,
+   "map": "map/cataclysm/town/lemiedia/lemiedia_left.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100000328,
+     "x": 296,
+     "y": 240
+    },
+    {
+     "npc": 100002739,
+     "x": 198,
+     "y": 42
+    }
+   ]
+  },
+  {
+   "town": 89,
+   "area": 2,
+   "map": "map/cataclysm/town/lemiedia/lemiedia_right.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100000327,
+     "x": 1276,
+     "y": 258
+    },
+    {
+     "npc": 100002740,
+     "x": 1370,
+     "y": 42
+    }
+   ]
+  },
+  {
+   "town": 92,
+   "area": 0,
+   "map": "map/cataclysm/town/chantri/chantri_main.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100000648,
+     "x": 1725,
+     "y": 155
+    },
+    {
+     "npc": 100000601,
+     "x": 1482,
+     "y": 166
+    },
+    {
+     "npc": 100000603,
+     "x": 291,
+     "y": 147
+    },
+    {
+     "npc": 100000602,
+     "x": 1257,
+     "y": 170
+    },
+    {
+     "npc": 100000636,
+     "x": 1257,
+     "y": 170
+    },
+    {
+     "npc": 100000606,
+     "x": 566,
+     "y": 150
+    },
+    {
+     "npc": 100000605,
+     "x": 956,
+     "y": 164
+    },
+    {
+     "npc": 100000672,
+     "x": 1277,
+     "y": 169
+    },
+    {
+     "npc": 100000669,
+     "x": 296,
+     "y": 155
+    }
+   ]
+  },
+  {
+   "town": 92,
+   "area": 1,
+   "map": "map/cataclysm/town/chantri/chantri_waitroom.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 317,
+     "x": 949,
+     "y": 189
+    }
+   ]
+  },
+  {
+   "town": 92,
+   "area": 2,
+   "map": "map/cataclysm/town/chantri/chantri_storm.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 98,
+   "area": 0,
+   "map": "map/commonmap/town/210527_ozmaraid/chesttown_ozmaraid_seria.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 98,
+   "area": 1,
+   "map": "map/commonmap/town/210527_ozmaraid/chesttown_ozmaraid_waitroom01.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100000767,
+     "x": 916,
+     "y": 167
+    },
+    {
+     "npc": 100000816,
+     "x": 429,
+     "y": 166
+    }
+   ]
+  },
+  {
+   "town": 98,
+   "area": 2,
+   "map": "map/commonmap/town/210527_ozmaraid/chesttown_ozmaraid_camp.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 317,
+     "x": 887,
+     "y": 234
+    },
+    {
+     "npc": 100000768,
+     "x": 302,
+     "y": 229
+    }
+   ]
+  },
+  {
+   "town": 98,
+   "area": 2,
+   "map": "map/commonmap/town/210527_ozmaraid/chesttown_ozmaraid_waitroom02.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 317,
+     "x": 173,
+     "y": 275
+    },
+    {
+     "npc": 100000768,
+     "x": 845,
+     "y": 261
+    },
+    {
+     "npc": 100000821,
+     "x": 594,
+     "y": 180
+    }
+   ]
+  },
+  {
+   "town": 99,
+   "area": 0,
+   "map": "map/chn_tournament/tournament00.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 98,
+     "x": 282,
+     "y": 146
+    }
+   ]
+  },
+  {
+   "town": 99,
+   "area": 1,
+   "map": "map/chn_tournament/tournament01.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 99,
+   "area": 2,
+   "map": "map/chn_tournament/tournament02.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 99,
+   "area": 3,
+   "map": "map/chn_tournament/tournament03.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 96,
+     "x": 651,
+     "y": 138
+    }
+   ]
+  },
+  {
+   "town": 101,
+   "area": 0,
+   "map": "map/coupleroom/coupleroom.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 20012,
+     "x": 799,
+     "y": 295
+    },
+    {
+     "npc": 20011,
+     "x": 954,
+     "y": 303
+    }
+   ]
+  },
+  {
+   "town": 107,
+   "area": 0,
+   "map": "map/town/weekdungeon/weekdungeon_town.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 400001081,
+     "x": 826,
+     "y": 199
+    }
+   ]
+  },
+  {
+   "town": 115,
+   "area": 0,
+   "map": "map/legend/chn_fiendwar_normal/town/chn_fiendwar_normal_main_town.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 400000041,
+     "x": 862,
+     "y": 315
+    }
+   ]
+  },
+  {
+   "town": 115,
+   "area": 1,
+   "map": "map/legend/chn_fiendwar_normal/town/chn_fiendwar_normal_town00.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 400000039,
+     "x": 224,
+     "y": 166
+    }
+   ]
+  },
+  {
+   "town": 117,
+   "area": 0,
+   "map": "map/gcontents/190523_teaching_fiendwar/town/chn_gate_xian.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 117,
+   "area": 1,
+   "map": "map/gcontents/190523_teaching_fiendwar/town/chn_fiendwar_xian_start.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 117,
+   "area": 2,
+   "map": "map/gcontents/190523_teaching_fiendwar/town/chn_fiendwar_xian.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 400000056,
+     "x": 296,
+     "y": 159
+    },
+    {
+     "npc": 400000061,
+     "x": 1372,
+     "y": 194
+    },
+    {
+     "npc": 400001162,
+     "x": 904,
+     "y": 171
+    }
+   ]
+  },
+  {
+   "town": 117,
+   "area": 3,
+   "map": "map/gcontents/190523_teaching_fiendwar/town/chn_fiendwar_room.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 400000057,
+     "x": 394,
+     "y": 166
+    }
+   ]
+  },
+  {
+   "town": 117,
+   "area": 4,
+   "map": "map/gcontents/191114_relic_play/town/chn_relic_main_road.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 121,
+   "area": 0,
+   "map": "map/gcontents/191114_relic_play/town/chn_relic_building.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 400001092,
+     "x": 361,
+     "y": 178
+    }
+   ]
+  },
+  {
+   "town": 122,
+   "area": 0,
+   "map": "map/gcontents/191114_relic_play/town/chn_relic_secret_building.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 400001093,
+     "x": 511,
+     "y": 192
+    },
+    {
+     "npc": 400001094,
+     "x": 788,
+     "y": 244
+    },
+    {
+     "npc": 400001096,
+     "x": 158,
+     "y": 90
+    },
+    {
+     "npc": 400001097,
+     "x": 290,
+     "y": 93
+    },
+    {
+     "npc": 400001098,
+     "x": 425,
+     "y": 97
+    },
+    {
+     "npc": 400001099,
+     "x": 1135,
+     "y": 88
+    },
+    {
+     "npc": 400001100,
+     "x": 1275,
+     "y": 90
+    },
+    {
+     "npc": 400001101,
+     "x": 1402,
+     "y": 89
+    }
+   ]
+  },
+  {
+   "town": 123,
+   "area": 0,
+   "map": "map/alfhlyra/alfhlyra.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 44,
+     "x": 2138,
+     "y": 128
+    },
+    {
+     "npc": 26,
+     "x": 1971,
+     "y": 152
+    },
+    {
+     "npc": 23,
+     "x": 321,
+     "y": 179
+    },
+    {
+     "npc": 24,
+     "x": 1582,
+     "y": 180
+    },
+    {
+     "npc": 25,
+     "x": 1117,
+     "y": 182
+    }
+   ]
+  },
+  {
+   "town": 123,
+   "area": 1,
+   "map": "map/alfhlyra/gate_alfh.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 2,
+     "x": 477,
+     "y": 160
+    },
+    {
+     "npc": 32,
+     "x": 691,
+     "y": 163
+    },
+    {
+     "npc": 22,
+     "x": 275,
+     "y": 225
+    },
+    {
+     "npc": 74,
+     "x": 184,
+     "y": 319
+    },
+    {
+     "npc": 20016,
+     "x": 633,
+     "y": 269
+    }
+   ]
+  },
+  {
+   "town": 123,
+   "area": 2,
+   "map": "map/alfhlyra/d_alfhlyra.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 123,
+   "area": 3,
+   "map": "map/alfhlyra/d_alfhlyra2.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 123,
+   "area": 4,
+   "map": "map/alfhlyra/d_alfhlyra3.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 62,
+     "x": 574,
+     "y": 153
+    }
+   ]
+  },
+  {
+   "town": 123,
+   "area": 5,
+   "map": "map/elvengard/elven2alfh.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 20001,
+     "x": 556,
+     "y": 175
+    },
+    {
+     "npc": 20002,
+     "x": 662,
+     "y": 175
+    }
+   ]
+  },
+  {
+   "town": 125,
+   "area": 0,
+   "map": "map/gcontents/200618_miangdevilpalce/town/chn_miangdevilpalce_01.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 400001114,
+     "x": 679,
+     "y": 232
+    }
+   ]
+  },
+  {
+   "town": 125,
+   "area": 1,
+   "map": "map/gcontents/200618_miangdevilpalce/town/chn_miangdevilpalce_02.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 400001122,
+     "x": 505,
+     "y": 224
+    },
+    {
+     "npc": 400001140,
+     "x": 505,
+     "y": 224
+    }
+   ]
+  },
+  {
+   "town": 126,
+   "area": 0,
+   "map": "map/gcontents/200618_miangdevilpalce/town/chn_miangdevilpalce_channel_01.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 2,
+     "x": 555,
+     "y": 112
+    },
+    {
+     "npc": 32,
+     "x": 866,
+     "y": 210
+    },
+    {
+     "npc": 22,
+     "x": 367,
+     "y": 200
+    },
+    {
+     "npc": 100001774,
+     "x": 630,
+     "y": 11
+    }
+   ]
+  },
+  {
+   "town": 126,
+   "area": 1,
+   "map": "map/gcontents/200618_miangdevilpalce/town/chn_miangdevilpalce_channel_02.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 400001144,
+     "x": 679,
+     "y": 224
+    }
+   ]
+  },
+  {
+   "town": 126,
+   "area": 2,
+   "map": "map/gcontents/200618_miangdevilpalce/town/chn_miangdevilpalce_channel_03.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 400001145,
+     "x": 506,
+     "y": 245
+    }
+   ]
+  },
+  {
+   "town": 127,
+   "area": 0,
+   "map": "map/dfo/2020/5th_viking_pubtycoon/pubtycoon.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 500000037,
+     "x": 256,
+     "y": 77
+    },
+    {
+     "npc": 400001503,
+     "x": 700,
+     "y": 24
+    },
+    {
+     "npc": 400001504,
+     "x": 920,
+     "y": 91
+    },
+    {
+     "npc": 400001505,
+     "x": 966,
+     "y": 147
+    },
+    {
+     "npc": 400001506,
+     "x": 1019,
+     "y": 201
+    },
+    {
+     "npc": 400001507,
+     "x": 1074,
+     "y": 251
+    },
+    {
+     "npc": 400001513,
+     "x": 324,
+     "y": 351
+    },
+    {
+     "npc": 400001514,
+     "x": 354,
+     "y": 351
+    },
+    {
+     "npc": 400001515,
+     "x": 384,
+     "y": 351
+    },
+    {
+     "npc": 400001516,
+     "x": 414,
+     "y": 351
+    },
+    {
+     "npc": 400001518,
+     "x": 444,
+     "y": 351
+    },
+    {
+     "npc": 400001519,
+     "x": 504,
+     "y": 351
+    },
+    {
+     "npc": 400001520,
+     "x": 534,
+     "y": 351
+    },
+    {
+     "npc": 400001521,
+     "x": 564,
+     "y": 351
+    },
+    {
+     "npc": 400001522,
+     "x": 594,
+     "y": 351
+    },
+    {
+     "npc": 400001523,
+     "x": 624,
+     "y": 351
+    },
+    {
+     "npc": 400001524,
+     "x": 654,
+     "y": 351
+    },
+    {
+     "npc": 400001525,
+     "x": 684,
+     "y": 351
+    },
+    {
+     "npc": 400001526,
+     "x": 714,
+     "y": 351
+    },
+    {
+     "npc": 400001527,
+     "x": 744,
+     "y": 351
+    },
+    {
+     "npc": 400001528,
+     "x": 774,
+     "y": 351
+    },
+    {
+     "npc": 400001529,
+     "x": 804,
+     "y": 351
+    },
+    {
+     "npc": 400001517,
+     "x": 474,
+     "y": 351
+    },
+    {
+     "npc": 400001508,
+     "x": 196,
+     "y": 134
+    },
+    {
+     "npc": 400001509,
+     "x": 139,
+     "y": 192
+    },
+    {
+     "npc": 400001534,
+     "x": 87,
+     "y": 246
+    },
+    {
+     "npc": 400001531,
+     "x": 455,
+     "y": 56
+    },
+    {
+     "npc": 400001530,
+     "x": 371,
+     "y": 56
+    },
+    {
+     "npc": 400001532,
+     "x": 539,
+     "y": 56
+    },
+    {
+     "npc": 400001533,
+     "x": 623,
+     "y": 56
+    }
+   ]
+  },
+  {
+   "town": 136,
+   "area": 0,
+   "map": "map/commonmap/town/220113_dungeonandlife/dungeonandlife_main.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 400001374,
+     "x": 94,
+     "y": 271
+    },
+    {
+     "npc": 400001354,
+     "x": 749,
+     "y": 127
+    },
+    {
+     "npc": 400001361,
+     "x": 749,
+     "y": 127
+    }
+   ]
+  },
+  {
+   "town": 137,
+   "area": 0,
+   "map": "map/commonmap/town/220113_110levelexpansion/herringarchipelago/herringarchipelago_town_01.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001439,
+     "x": 1682,
+     "y": 157
+    },
+    {
+     "npc": 100001425,
+     "x": 1534,
+     "y": 173
+    },
+    {
+     "npc": 100001829,
+     "x": 1811,
+     "y": 179
+    }
+   ]
+  },
+  {
+   "town": 137,
+   "area": 1,
+   "map": "map/commonmap/town/220113_110levelexpansion/herringarchipelago/herringarchipelago_town_02.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001441,
+     "x": 224,
+     "y": 146
+    },
+    {
+     "npc": 100001440,
+     "x": 601,
+     "y": 100
+    }
+   ]
+  },
+  {
+   "town": 139,
+   "area": 0,
+   "map": "map/commonmap/town/220113_110levelexpansion/wahrheit/wahrheit.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001445,
+     "x": 643,
+     "y": 180
+    },
+    {
+     "npc": 100001446,
+     "x": 921,
+     "y": 179
+    },
+    {
+     "npc": 100001447,
+     "x": 1070,
+     "y": 179
+    },
+    {
+     "npc": 100001448,
+     "x": 1409,
+     "y": 199
+    }
+   ]
+  },
+  {
+   "town": 139,
+   "area": 1,
+   "map": "map/commonmap/town/220113_110levelexpansion/wahrheit/wahrheit.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001445,
+     "x": 643,
+     "y": 180
+    },
+    {
+     "npc": 100001446,
+     "x": 921,
+     "y": 179
+    },
+    {
+     "npc": 100001447,
+     "x": 1070,
+     "y": 179
+    },
+    {
+     "npc": 100001448,
+     "x": 1409,
+     "y": 199
+    }
+   ]
+  },
+  {
+   "town": 140,
+   "area": 0,
+   "map": "map/commonmap/town/220113_110levelexpansion/namenlos/namenlos_town.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001449,
+     "x": 919,
+     "y": 200
+    },
+    {
+     "npc": 100001451,
+     "x": 586,
+     "y": 200
+    },
+    {
+     "npc": 100001452,
+     "x": 1159,
+     "y": 200
+    },
+    {
+     "npc": 100001450,
+     "x": 362,
+     "y": 205
+    },
+    {
+     "npc": 100001626,
+     "x": 1159,
+     "y": 199
+    }
+   ]
+  },
+  {
+   "town": 140,
+   "area": 1,
+   "map": "map/commonmap/town/220113_110levelexpansion/namenlos/namenlos_eternalflamelab_public.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 319,
+     "x": 591,
+     "y": 159
+    }
+   ]
+  },
+  {
+   "town": 140,
+   "area": 2,
+   "map": "map/commonmap/town/220113_110levelexpansion/namenlos/namenlos_meisterlaboratory_public.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001588,
+     "x": 704,
+     "y": 195
+    },
+    {
+     "npc": 319,
+     "x": 361,
+     "y": 190
+    },
+    {
+     "npc": 100001627,
+     "x": 704,
+     "y": 194
+    }
+   ]
+  },
+  {
+   "town": 140,
+   "area": 3,
+   "map": "map/commonmap/town/220113_110levelexpansion/namenlos/namenlos_eternalflamelab.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 319,
+     "x": 531,
+     "y": 162
+    }
+   ]
+  },
+  {
+   "town": 141,
+   "area": 0,
+   "map": "map/contents/2022/noblessecode/map/town/seriagate/gate.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 1,
+   "map": "map/contents/2022/noblessecode/map/town/hiring/area1.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 400001273,
+     "x": 1934,
+     "y": 158
+    },
+    {
+     "npc": 100001443,
+     "x": 982,
+     "y": 157
+    }
+   ]
+  },
+  {
+   "town": 141,
+   "area": 2,
+   "map": "map/contents/2022/noblessecode/map/town/hiring/area2.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 400001274,
+     "x": 612,
+     "y": 102
+    },
+    {
+     "npc": 100001441,
+     "x": 207,
+     "y": 143
+    },
+    {
+     "npc": 400001352,
+     "x": 742,
+     "y": 88
+    }
+   ]
+  },
+  {
+   "town": 141,
+   "area": 3,
+   "map": "map/contents/2022/noblessecode/map/town/zelle/00.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 4,
+   "map": "map/contents/2022/noblessecode/map/town/zelle/01.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 5,
+   "map": "map/contents/2022/noblessecode/map/town/zelle/02.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 6,
+   "map": "map/contents/2022/noblessecode/map/town/zelle/03.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 7,
+   "map": "map/contents/2022/noblessecode/map/town/zelle/04.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 8,
+   "map": "map/contents/2022/noblessecode/map/town/zelle/05.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 9,
+   "map": "map/contents/2022/noblessecode/map/town/zelle/06.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 10,
+   "map": "map/contents/2022/noblessecode/map/town/zelle/07.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 11,
+   "map": "map/contents/2022/noblessecode/map/town/zelle/08.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 12,
+   "map": "map/contents/2022/noblessecode/map/town/zelle/09.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 13,
+   "map": "map/contents/2022/noblessecode/map/town/rokeren/27.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 14,
+   "map": "map/contents/2022/noblessecode/map/town/rokeren/28.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 15,
+   "map": "map/contents/2022/noblessecode/map/town/rokeren/29.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 16,
+   "map": "map/contents/2022/noblessecode/map/town/rokeren/30.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 17,
+   "map": "map/contents/2022/noblessecode/map/town/rokeren/31.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 18,
+   "map": "map/contents/2022/noblessecode/map/town/rokeren/32.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 19,
+   "map": "map/contents/2022/noblessecode/map/town/rokeren/33.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 20,
+   "map": "map/contents/2022/noblessecode/map/town/rokeren/34.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 21,
+   "map": "map/contents/2022/noblessecode/map/town/rokeren/35.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 22,
+   "map": "map/contents/2022/noblessecode/map/town/rokeren/36.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 23,
+   "map": "map/contents/2022/noblessecode/map/town/rokeren/37.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 24,
+   "map": "map/contents/2022/noblessecode/map/town/rokeren/38.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 25,
+   "map": "map/contents/2022/noblessecode/map/town/security/56.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 26,
+   "map": "map/contents/2022/noblessecode/map/town/security/57.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 27,
+   "map": "map/contents/2022/noblessecode/map/town/security/58.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 28,
+   "map": "map/contents/2022/noblessecode/map/town/security/59.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 29,
+   "map": "map/contents/2022/noblessecode/map/town/security/60.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 30,
+   "map": "map/contents/2022/noblessecode/map/town/security/61.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 31,
+   "map": "map/contents/2022/noblessecode/map/town/security/62.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 32,
+   "map": "map/contents/2022/noblessecode/map/town/security/63.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 33,
+   "map": "map/contents/2022/noblessecode/map/town/security/64.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 34,
+   "map": "map/contents/2022/noblessecode/map/town/security/65.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 35,
+   "map": "map/contents/2022/noblessecode/map/town/security/66.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 36,
+   "map": "map/contents/2022/noblessecode/map/town/white/84.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 37,
+   "map": "map/contents/2022/noblessecode/map/town/white/85.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 38,
+   "map": "map/contents/2022/noblessecode/map/town/white/86.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 39,
+   "map": "map/contents/2022/noblessecode/map/town/white/87.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 40,
+   "map": "map/contents/2022/noblessecode/map/town/white/88.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 41,
+   "map": "map/contents/2022/noblessecode/map/town/white/89.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 42,
+   "map": "map/contents/2022/noblessecode/map/town/white/90.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 43,
+   "map": "map/contents/2022/noblessecode/map/town/white/91.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 44,
+   "map": "map/contents/2022/noblessecode/map/town/white/92.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 45,
+   "map": "map/contents/2022/noblessecode/map/town/white/93.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 46,
+   "map": "map/contents/2022/noblessecode/map/town/white/94.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 47,
+   "map": "map/contents/2022/noblessecode/map/town/white/95.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 48,
+   "map": "map/contents/2022/noblessecode/map/town/white/96.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 49,
+   "map": "map/contents/2022/noblessecode/map/town/queen/116.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 141,
+   "area": 50,
+   "map": "map/contents/2022/noblessecode/map/town/queen/117.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 143,
+   "area": 0,
+   "map": "map/commonmap/town/220113_110levelexpansion/sanctuaryoutermostpart/sanctuaryoutermostpart_basilica.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100000575,
+     "x": 766,
+     "y": 234
+    }
+   ]
+  },
+  {
+   "town": 143,
+   "area": 1,
+   "map": "map/commonmap/town/220113_110levelexpansion/sanctuaryoutermostpart/sanctuaryoutermostpart_center.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001406,
+     "x": 1382,
+     "y": 185
+    },
+    {
+     "npc": 100001405,
+     "x": 372,
+     "y": 179
+    },
+    {
+     "npc": 100001525,
+     "x": 1153,
+     "y": 101
+    }
+   ]
+  },
+  {
+   "town": 143,
+   "area": 2,
+   "map": "map/commonmap/town/220113_110levelexpansion/sanctuaryoutermostpart/sanctuaryoutermostpart_cappella.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100000575,
+     "x": 169,
+     "y": 204
+    }
+   ]
+  },
+  {
+   "town": 145,
+   "area": 0,
+   "map": "map/live/event/chn/2026/0611_anniversarytown/map/town.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 400001860,
+     "x": 2250,
+     "y": 244
+    },
+    {
+     "npc": 400001861,
+     "x": 2025,
+     "y": 150
+    },
+    {
+     "npc": 400001862,
+     "x": 855,
+     "y": 149
+    },
+    {
+     "npc": 400001863,
+     "x": 1609,
+     "y": 167
+    },
+    {
+     "npc": 400001864,
+     "x": 596,
+     "y": 143
+    },
+    {
+     "npc": 400001852,
+     "x": 2421,
+     "y": 320
+    },
+    {
+     "npc": 100000592,
+     "x": 1100,
+     "y": 380
+    },
+    {
+     "npc": 400001872,
+     "x": 339,
+     "y": 151
+    }
+   ]
+  },
+  {
+   "town": 145,
+   "area": 1,
+   "map": "map/live/event/chn/2026/0611_anniversarytown/map/town_01.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 400001860,
+     "x": 2250,
+     "y": 244
+    },
+    {
+     "npc": 400001861,
+     "x": 2025,
+     "y": 150
+    },
+    {
+     "npc": 400001862,
+     "x": 855,
+     "y": 149
+    },
+    {
+     "npc": 400001863,
+     "x": 1609,
+     "y": 167
+    },
+    {
+     "npc": 400001864,
+     "x": 596,
+     "y": 143
+    },
+    {
+     "npc": 400001852,
+     "x": 2421,
+     "y": 320
+    },
+    {
+     "npc": 100000592,
+     "x": 1100,
+     "y": 380
+    },
+    {
+     "npc": 400001872,
+     "x": 339,
+     "y": 151
+    }
+   ]
+  },
+  {
+   "town": 145,
+   "area": 2,
+   "map": "map/live/event/chn/2026/0611_anniversarytown/map/town_02.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 400001860,
+     "x": 2250,
+     "y": 244
+    },
+    {
+     "npc": 400001861,
+     "x": 2025,
+     "y": 150
+    },
+    {
+     "npc": 400001862,
+     "x": 855,
+     "y": 149
+    },
+    {
+     "npc": 400001863,
+     "x": 1609,
+     "y": 167
+    },
+    {
+     "npc": 400001864,
+     "x": 596,
+     "y": 143
+    },
+    {
+     "npc": 400001852,
+     "x": 2421,
+     "y": 320
+    },
+    {
+     "npc": 100000592,
+     "x": 1100,
+     "y": 380
+    },
+    {
+     "npc": 400001872,
+     "x": 339,
+     "y": 151
+    }
+   ]
+  },
+  {
+   "town": 145,
+   "area": 3,
+   "map": "map/live/event/chn/2026/0611_anniversarytown/map/town_03.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 400001860,
+     "x": 2250,
+     "y": 244
+    },
+    {
+     "npc": 400001861,
+     "x": 2025,
+     "y": 150
+    },
+    {
+     "npc": 400001862,
+     "x": 855,
+     "y": 149
+    },
+    {
+     "npc": 400001863,
+     "x": 1609,
+     "y": 167
+    },
+    {
+     "npc": 400001864,
+     "x": 596,
+     "y": 143
+    },
+    {
+     "npc": 400001852,
+     "x": 2421,
+     "y": 320
+    },
+    {
+     "npc": 100000592,
+     "x": 1100,
+     "y": 380
+    },
+    {
+     "npc": 400001872,
+     "x": 339,
+     "y": 151
+    }
+   ]
+  },
+  {
+   "town": 146,
+   "area": 0,
+   "map": "map/contents/2022/stolenlandispins/map/town/stolenlandispins_0.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 146,
+   "area": 1,
+   "map": "map/contents/2022/stolenlandispins/map/town/stolenlandispins_1.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001550,
+     "x": 1047,
+     "y": 250
+    },
+    {
+     "npc": 100001750,
+     "x": 887,
+     "y": 230
+    },
+    {
+     "npc": 100001788,
+     "x": 496,
+     "y": 251
+    }
+   ]
+  },
+  {
+   "town": 146,
+   "area": 2,
+   "map": "map/contents/2022/stolenlandispins/map/town/stolenlandispins_2.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001748,
+     "x": 791,
+     "y": 252
+    },
+    {
+     "npc": 100001549,
+     "x": 410,
+     "y": 262
+    }
+   ]
+  },
+  {
+   "town": 146,
+   "area": 2,
+   "map": "map/contents/2022/stolenlandispins/map/town/stolenlandispins_ashcore.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001748,
+     "x": 1025,
+     "y": 237
+    },
+    {
+     "npc": 100001551,
+     "x": 333,
+     "y": 242
+    },
+    {
+     "npc": 100001573,
+     "x": 705,
+     "y": 243
+    }
+   ]
+  },
+  {
+   "town": 146,
+   "area": 2,
+   "map": "map/contents/2022/stolenlandispins/map/town/stolenlandispins_itrenog.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001748,
+     "x": 1076,
+     "y": 224
+    },
+    {
+     "npc": 100001553,
+     "x": 519,
+     "y": 251
+    },
+    {
+     "npc": 100001556,
+     "x": 204,
+     "y": 307
+    },
+    {
+     "npc": 100001557,
+     "x": 782,
+     "y": 219
+    }
+   ]
+  },
+  {
+   "town": 146,
+   "area": 2,
+   "map": "map/contents/2022/stolenlandispins/map/town/stolenlandispins_nagor.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001596,
+     "x": 1143,
+     "y": 227
+    },
+    {
+     "npc": 100001555,
+     "x": 814,
+     "y": 233
+    },
+    {
+     "npc": 100001554,
+     "x": 507,
+     "y": 236
+    }
+   ]
+  },
+  {
+   "town": 146,
+   "area": 2,
+   "map": "map/contents/2022/stolenlandispins/map/town/stolenlandispins_nemaug.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001748,
+     "x": 907,
+     "y": 209
+    },
+    {
+     "npc": 100001552,
+     "x": 452,
+     "y": 249
+    }
+   ]
+  },
+  {
+   "town": 146,
+   "area": 3,
+   "map": "map/contents/2022/stolenlandispins/map/town/stolenlandispins_3.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 149,
+   "area": 0,
+   "map": "map/town/episode/sainthorn/sainthorn_heaven_ship_middle.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001521,
+     "x": 1068,
+     "y": 158
+    },
+    {
+     "npc": 100001520,
+     "x": 918,
+     "y": 158
+    },
+    {
+     "npc": 100001509,
+     "x": 1449,
+     "y": 161
+    }
+   ]
+  },
+  {
+   "town": 149,
+   "area": 1,
+   "map": "map/town/episode/sainthorn/sainthorn_heaven_ship_prow.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001510,
+     "x": 728,
+     "y": 229
+    }
+   ]
+  },
+  {
+   "town": 150,
+   "area": 0,
+   "map": "map/commonmap/town/220113_dungeonandlife/dungeonandlife_landmark.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001486,
+     "x": 1394,
+     "y": 426
+    },
+    {
+     "npc": 400001368,
+     "x": 1083,
+     "y": 187
+    },
+    {
+     "npc": 400001359,
+     "x": 2184,
+     "y": 209
+    },
+    {
+     "npc": 400001358,
+     "x": 270,
+     "y": 188
+    },
+    {
+     "npc": 100001487,
+     "x": 2556,
+     "y": 242
+    },
+    {
+     "npc": 400001366,
+     "x": 1662,
+     "y": 411
+    },
+    {
+     "npc": 100001623,
+     "x": -493,
+     "y": 407
+    },
+    {
+     "npc": 100001620,
+     "x": -354,
+     "y": 419
+    },
+    {
+     "npc": 100001619,
+     "x": 756,
+     "y": 369
+    },
+    {
+     "npc": 100001621,
+     "x": -665,
+     "y": 411
+    },
+    {
+     "npc": 100001622,
+     "x": -604,
+     "y": 346
+    },
+    {
+     "npc": 400001317,
+     "x": 1600,
+     "y": 410
+    },
+    {
+     "npc": 100001620,
+     "x": 1829,
+     "y": 551
+    },
+    {
+     "npc": 100001490,
+     "x": 1567,
+     "y": 147
+    },
+    {
+     "npc": 400001363,
+     "x": 560,
+     "y": 113
+    },
+    {
+     "npc": 400001376,
+     "x": 1692,
+     "y": 157
+    },
+    {
+     "npc": 100001623,
+     "x": 1436,
+     "y": 142
+    },
+    {
+     "npc": 100001621,
+     "x": 1135,
+     "y": 395
+    },
+    {
+     "npc": 100001622,
+     "x": 1200,
+     "y": 341
+    },
+    {
+     "npc": 400001433,
+     "x": 1252,
+     "y": 516
+    }
+   ]
+  },
+  {
+   "town": 152,
+   "area": 0,
+   "map": "map/contents/2022/bakalraid/map/town/seriagate/gate.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 152,
+   "area": 1,
+   "map": "map/contents/2022/bakalraid/map/town/waitroom.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001562,
+     "x": 886,
+     "y": 144
+    },
+    {
+     "npc": 100001565,
+     "x": 683,
+     "y": 142
+    },
+    {
+     "npc": 100001566,
+     "x": 1081,
+     "y": 146
+    },
+    {
+     "npc": 100001567,
+     "x": 1471,
+     "y": 197
+    },
+    {
+     "npc": 100001568,
+     "x": 573,
+     "y": 143
+    },
+    {
+     "npc": 100001569,
+     "x": 1285,
+     "y": 145
+    },
+    {
+     "npc": 100001772,
+     "x": 451,
+     "y": 137
+    }
+   ]
+  },
+  {
+   "town": 152,
+   "area": 1,
+   "map": "map/contents/2022/bakalraid/map/town/waitroom_clear.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001772,
+     "x": 451,
+     "y": 137
+    },
+    {
+     "npc": 100001913,
+     "x": 1312,
+     "y": 107
+    },
+    {
+     "npc": 100001914,
+     "x": 1441,
+     "y": 345
+    },
+    {
+     "npc": 100001915,
+     "x": 985,
+     "y": 171
+    },
+    {
+     "npc": 100001916,
+     "x": 1219,
+     "y": 432
+    },
+    {
+     "npc": 100001915,
+     "x": 98,
+     "y": 210
+    },
+    {
+     "npc": 100001916,
+     "x": 47,
+     "y": 352
+    },
+    {
+     "npc": 100001913,
+     "x": 562,
+     "y": 155
+    },
+    {
+     "npc": 100001914,
+     "x": 803,
+     "y": 173
+    },
+    {
+     "npc": 100001946,
+     "x": 887,
+     "y": 155
+    },
+    {
+     "npc": 100001915,
+     "x": 851,
+     "y": 433
+    },
+    {
+     "npc": 100001914,
+     "x": 440,
+     "y": 427
+    },
+    {
+     "npc": 100001913,
+     "x": 633,
+     "y": 430
+    },
+    {
+     "npc": 100001949,
+     "x": 1079,
+     "y": 157
+    }
+   ]
+  },
+  {
+   "town": 152,
+   "area": 2,
+   "map": "map/contents/2022/bakalraid/map/town/camp1.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001564,
+     "x": 551,
+     "y": 140
+    },
+    {
+     "npc": 100001563,
+     "x": 702,
+     "y": 159
+    },
+    {
+     "npc": 100001570,
+     "x": 1152,
+     "y": 146
+    }
+   ]
+  },
+  {
+   "town": 152,
+   "area": 2,
+   "map": "map/contents/2022/bakalraid/map/town/camp1_clear.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001570,
+     "x": 1152,
+     "y": 146
+    },
+    {
+     "npc": 100001913,
+     "x": 372,
+     "y": 187
+    },
+    {
+     "npc": 100001915,
+     "x": 258,
+     "y": 315
+    },
+    {
+     "npc": 100001914,
+     "x": 1241,
+     "y": 189
+    },
+    {
+     "npc": 100001914,
+     "x": 923,
+     "y": 419
+    },
+    {
+     "npc": 100001916,
+     "x": 1262,
+     "y": 258
+    },
+    {
+     "npc": 100001916,
+     "x": 1058,
+     "y": 413
+    },
+    {
+     "npc": 100001915,
+     "x": 1216,
+     "y": 316
+    },
+    {
+     "npc": 100001913,
+     "x": 1170,
+     "y": 388
+    },
+    {
+     "npc": 100001950,
+     "x": 512,
+     "y": 130
+    },
+    {
+     "npc": 100001948,
+     "x": 599,
+     "y": 137
+    },
+    {
+     "npc": 100001946,
+     "x": 702,
+     "y": 160
+    },
+    {
+     "npc": 100001949,
+     "x": 877,
+     "y": 106
+    },
+    {
+     "npc": 100001947,
+     "x": 956,
+     "y": 106
+    },
+    {
+     "npc": 100001915,
+     "x": 474,
+     "y": 421
+    },
+    {
+     "npc": 100001915,
+     "x": 653,
+     "y": 402
+    },
+    {
+     "npc": 100001914,
+     "x": 764,
+     "y": 361
+    },
+    {
+     "npc": 100001916,
+     "x": 359,
+     "y": 410
+    },
+    {
+     "npc": 100001913,
+     "x": 576,
+     "y": 444
+    }
+   ]
+  },
+  {
+   "town": 152,
+   "area": 3,
+   "map": "map/contents/2022/bakalraid/map/town/camp2.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001756,
+     "x": 792,
+     "y": 188
+    },
+    {
+     "npc": 100001564,
+     "x": 365,
+     "y": 149
+    }
+   ]
+  },
+  {
+   "town": 152,
+   "area": 4,
+   "map": "map/contents/2022/bakalraid/map/town/camp3.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001757,
+     "x": 737,
+     "y": 182
+    },
+    {
+     "npc": 100001564,
+     "x": 916,
+     "y": 203
+    }
+   ]
+  },
+  {
+   "town": 156,
+   "area": 0,
+   "map": "map/commonmap/town/220707_stolenlandispins/stolenlandispins_1_2.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001633,
+     "x": 585,
+     "y": 230
+    },
+    {
+     "npc": 100001763,
+     "x": 687,
+     "y": 237
+    },
+    {
+     "npc": 100001610,
+     "x": 1087,
+     "y": 224
+    },
+    {
+     "npc": 100001602,
+     "x": 682,
+     "y": 234
+    }
+   ]
+  },
+  {
+   "town": 156,
+   "area": 1,
+   "map": "map/commonmap/town/220707_stolenlandispins/stolenlandispins_2.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001748,
+     "x": 853,
+     "y": 260
+    },
+    {
+     "npc": 100001601,
+     "x": 443,
+     "y": 260
+    },
+    {
+     "npc": 100001603,
+     "x": 1383,
+     "y": 260
+    },
+    {
+     "npc": 100001604,
+     "x": 1097,
+     "y": 260
+    }
+   ]
+  },
+  {
+   "town": 156,
+   "area": 2,
+   "map": "map/commonmap/town/220825_machinerevolution/machinerevolution_normal1.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001759,
+     "x": 906,
+     "y": 138
+    },
+    {
+     "npc": 100001764,
+     "x": 241,
+     "y": 138
+    },
+    {
+     "npc": 100001761,
+     "x": 632,
+     "y": 137
+    },
+    {
+     "npc": 100001760,
+     "x": 450,
+     "y": 139
+    },
+    {
+     "npc": 100001775,
+     "x": 633,
+     "y": 136
+    },
+    {
+     "npc": 100001762,
+     "x": 1111,
+     "y": 138
+    }
+   ]
+  },
+  {
+   "town": 156,
+   "area": 3,
+   "map": "map/commonmap/town/220825_machinerevolution/machinerevolution_normal2.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001748,
+     "x": 1050,
+     "y": 155
+    }
+   ]
+  },
+  {
+   "town": 157,
+   "area": 0,
+   "map": "map/commonmap/town/220825_machinerevolution/machinerevolution_normal1.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001759,
+     "x": 906,
+     "y": 138
+    },
+    {
+     "npc": 100001764,
+     "x": 241,
+     "y": 138
+    },
+    {
+     "npc": 100001761,
+     "x": 632,
+     "y": 137
+    },
+    {
+     "npc": 100001760,
+     "x": 450,
+     "y": 139
+    },
+    {
+     "npc": 100001775,
+     "x": 633,
+     "y": 136
+    },
+    {
+     "npc": 100001762,
+     "x": 1111,
+     "y": 138
+    }
+   ]
+  },
+  {
+   "town": 157,
+   "area": 1,
+   "map": "map/commonmap/town/220825_machinerevolution/machinerevolution_normal2.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001748,
+     "x": 1050,
+     "y": 155
+    }
+   ]
+  },
+  {
+   "town": 160,
+   "area": 0,
+   "map": "map/contents/2022/dimensioncloister/town/dimensioncloister_0.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 160,
+   "area": 1,
+   "map": "map/contents/2022/dimensioncloister/town/dimensioncloister_1.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001796,
+     "x": 729,
+     "y": 173
+    }
+   ]
+  },
+  {
+   "town": 160,
+   "area": 2,
+   "map": "map/contents/2022/dimensioncloister/town/dimensioncloister_2.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001836,
+     "x": 165,
+     "y": 57
+    },
+    {
+     "npc": 100001797,
+     "x": 401,
+     "y": 72
+    }
+   ]
+  },
+  {
+   "town": 161,
+   "area": 0,
+   "map": "map/contents/2022/machinerevolution/town/machinerevolution_seria.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 161,
+   "area": 1,
+   "map": "map/contents/2022/machinerevolution/town/machinerevolution_wait1.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001644,
+     "x": 914,
+     "y": 143
+    },
+    {
+     "npc": 100001769,
+     "x": 1079,
+     "y": 135
+    },
+    {
+     "npc": 100001770,
+     "x": 666,
+     "y": 141
+    },
+    {
+     "npc": 100001772,
+     "x": 525,
+     "y": 142
+    },
+    {
+     "npc": 100001771,
+     "x": 1227,
+     "y": 144
+    },
+    {
+     "npc": 100001751,
+     "x": 100,
+     "y": 217
+    }
+   ]
+  },
+  {
+   "town": 161,
+   "area": 2,
+   "map": "map/contents/2022/machinerevolution/town/machinerevolution_wait2.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001643,
+     "x": 898,
+     "y": 158
+    },
+    {
+     "npc": 100001645,
+     "x": 1142,
+     "y": 122
+    }
+   ]
+  },
+  {
+   "town": 162,
+   "area": 0,
+   "map": "map/town/airship_public_110/airship_rear.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 22,
+     "x": 1193,
+     "y": 237
+    },
+    {
+     "npc": 100000536,
+     "x": 1916,
+     "y": 298
+    },
+    {
+     "npc": 100000253,
+     "x": 2389,
+     "y": 423
+    },
+    {
+     "npc": 100000199,
+     "x": 1744,
+     "y": 165
+    },
+    {
+     "npc": 100000254,
+     "x": 1360,
+     "y": 177
+    }
+   ]
+  },
+  {
+   "town": 162,
+   "area": 1,
+   "map": "map/town/airship_public_110/airship_public_rear.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001746,
+     "x": 952,
+     "y": 262
+    },
+    {
+     "npc": 100001747,
+     "x": 426,
+     "y": 266
+    },
+    {
+     "npc": 100000358,
+     "x": 1109,
+     "y": 263
+    },
+    {
+     "npc": 100000458,
+     "x": 583,
+     "y": 260
+    },
+    {
+     "npc": 100000459,
+     "x": 699,
+     "y": 259
+    },
+    {
+     "npc": 100001524,
+     "x": 297,
+     "y": 137
+    }
+   ]
+  },
+  {
+   "town": 166,
+   "area": 0,
+   "map": "map/commonmap/town/221126_dimensioncloister/dimensioncloister_1.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001777,
+     "x": 729,
+     "y": 174
+    },
+    {
+     "npc": 100001856,
+     "x": 562,
+     "y": 163
+    }
+   ]
+  },
+  {
+   "town": 166,
+   "area": 1,
+   "map": "map/commonmap/town/221126_dimensioncloister/dimensioncloister_2.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001841,
+     "x": 128,
+     "y": 71
+    }
+   ]
+  },
+  {
+   "town": 168,
+   "area": 0,
+   "map": "map/commonmap/town/230914_whiteocean/cheongyeon/area_commerce.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001875,
+     "x": 801,
+     "y": 167
+    },
+    {
+     "npc": 100001876,
+     "x": 1290,
+     "y": 121
+    }
+   ]
+  },
+  {
+   "town": 168,
+   "area": 1,
+   "map": "map/commonmap/town/230914_whiteocean/cheongyeon/mainsquare.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001880,
+     "x": 2096,
+     "y": 128
+    },
+    {
+     "npc": 100001882,
+     "x": 2482,
+     "y": 131
+    },
+    {
+     "npc": 100001881,
+     "x": 1642,
+     "y": 115
+    },
+    {
+     "npc": 100001883,
+     "x": 2363,
+     "y": 130
+    },
+    {
+     "npc": 100001969,
+     "x": 3002,
+     "y": 139
+    },
+    {
+     "npc": 100002054,
+     "x": 1642,
+     "y": 115
+    },
+    {
+     "npc": 100002055,
+     "x": 2096,
+     "y": 128
+    },
+    {
+     "npc": 100002085,
+     "x": 2482,
+     "y": 131
+    },
+    {
+     "npc": 100002209,
+     "x": 1642,
+     "y": 115
+    },
+    {
+     "npc": 100002032,
+     "x": 2096,
+     "y": 128
+    },
+    {
+     "npc": 100002205,
+     "x": 863,
+     "y": 122
+    },
+    {
+     "npc": 100002575,
+     "x": 1642,
+     "y": 115
+    },
+    {
+     "npc": 100002548,
+     "x": 2482,
+     "y": 131
+    }
+   ]
+  },
+  {
+   "town": 168,
+   "area": 2,
+   "map": "map/commonmap/town/230914_whiteocean/cheongyeon/area_inventor.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001873,
+     "x": 873,
+     "y": 240
+    },
+    {
+     "npc": 100001874,
+     "x": 1112,
+     "y": 243
+    }
+   ]
+  },
+  {
+   "town": 168,
+   "area": 3,
+   "map": "map/commonmap/town/230914_whiteocean/cheongyeon/area_living.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001877,
+     "x": 690,
+     "y": 138
+    },
+    {
+     "npc": 100001878,
+     "x": 1256,
+     "y": 138
+    }
+   ]
+  },
+  {
+   "town": 168,
+   "area": 4,
+   "map": "map/commonmap/town/230914_whiteocean/cheongyeon/area_scholar.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001872,
+     "x": 1041,
+     "y": 236
+    },
+    {
+     "npc": 100001897,
+     "x": 729,
+     "y": 235
+    }
+   ]
+  },
+  {
+   "town": 168,
+   "area": 5,
+   "map": "map/commonmap/town/230914_whiteocean/cheongyeon/waitingroom00.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001906,
+     "x": 627,
+     "y": 124
+    },
+    {
+     "npc": 100002021,
+     "x": 851,
+     "y": 120
+    }
+   ]
+  },
+  {
+   "town": 168,
+   "area": 6,
+   "map": "map/commonmap/town/230914_whiteocean/cheongyeon/waitingroom01.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001906,
+     "x": 376,
+     "y": 157
+    }
+   ]
+  },
+  {
+   "town": 168,
+   "area": 7,
+   "map": "map/commonmap/town/230914_whiteocean/cheongyeon/waitingroom02.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001906,
+     "x": 527,
+     "y": 145
+    },
+    {
+     "npc": 100002022,
+     "x": 800,
+     "y": 143
+    },
+    {
+     "npc": 100002735,
+     "x": 776,
+     "y": 137
+    }
+   ]
+  },
+  {
+   "town": 169,
+   "area": 0,
+   "map": "map/commonmap/town/230914_whiteocean/cheongyeon_airshipcenter/aswaitingroom.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001895,
+     "x": 554,
+     "y": 226
+    },
+    {
+     "npc": 100001896,
+     "x": 693,
+     "y": 227
+    },
+    {
+     "npc": 100002019,
+     "x": 305,
+     "y": 248
+    }
+   ]
+  },
+  {
+   "town": 169,
+   "area": 1,
+   "map": "map/commonmap/town/230914_whiteocean/cheongyeon_airshipcenter/spritia.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001943,
+     "x": 839,
+     "y": 110
+    },
+    {
+     "npc": 100001944,
+     "x": 948,
+     "y": 111
+    },
+    {
+     "npc": 100001945,
+     "x": 293,
+     "y": 179
+    },
+    {
+     "npc": 400001710,
+     "x": 1478,
+     "y": 165
+    },
+    {
+     "npc": 400001711,
+     "x": 1478,
+     "y": 165
+    },
+    {
+     "npc": 400001712,
+     "x": 1478,
+     "y": 165
+    },
+    {
+     "npc": 400001713,
+     "x": 1478,
+     "y": 165
+    },
+    {
+     "npc": 400001714,
+     "x": 1478,
+     "y": 165
+    },
+    {
+     "npc": 400001715,
+     "x": 1478,
+     "y": 165
+    },
+    {
+     "npc": 400001716,
+     "x": 1478,
+     "y": 165
+    }
+   ]
+  },
+  {
+   "town": 169,
+   "area": 2,
+   "map": "map/commonmap/town/230914_whiteocean/cheongyeon_airshipcenter/woohwajeong.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002124,
+     "x": 384,
+     "y": 284
+    }
+   ]
+  },
+  {
+   "town": 174,
+   "area": 0,
+   "map": "map/town/airship_public_arbitrator/airship_rear.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 22,
+     "x": 1193,
+     "y": 237
+    },
+    {
+     "npc": 100000536,
+     "x": 1916,
+     "y": 298
+    },
+    {
+     "npc": 100000253,
+     "x": 2389,
+     "y": 423
+    },
+    {
+     "npc": 100000254,
+     "x": 1360,
+     "y": 177
+    }
+   ]
+  },
+  {
+   "town": 174,
+   "area": 1,
+   "map": "map/town/airship_public_arbitrator/airship_public_arbitrator.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001868,
+     "x": 952,
+     "y": 262
+    },
+    {
+     "npc": 100001747,
+     "x": 426,
+     "y": 266
+    },
+    {
+     "npc": 100000358,
+     "x": 1109,
+     "y": 263
+    },
+    {
+     "npc": 100000458,
+     "x": 583,
+     "y": 260
+    },
+    {
+     "npc": 100000459,
+     "x": 699,
+     "y": 259
+    },
+    {
+     "npc": 100001524,
+     "x": 299,
+     "y": 138
+    }
+   ]
+  },
+  {
+   "town": 174,
+   "area": 1,
+   "map": "map/town/airship_public_arbitrator/airship_public_arbitrator_gray.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002063,
+     "x": 537,
+     "y": 372
+    },
+    {
+     "npc": 100002061,
+     "x": 1126,
+     "y": 285
+    },
+    {
+     "npc": 100002062,
+     "x": 1197,
+     "y": 357
+    },
+    {
+     "npc": 100002060,
+     "x": 758,
+     "y": 270
+    },
+    {
+     "npc": 100002095,
+     "x": 1014,
+     "y": 270
+    },
+    {
+     "npc": 100002096,
+     "x": 566,
+     "y": 283
+    },
+    {
+     "npc": 100002097,
+     "x": 652,
+     "y": 247
+    },
+    {
+     "npc": 100002463,
+     "x": 379,
+     "y": 294
+    },
+    {
+     "npc": 100002465,
+     "x": 298,
+     "y": 138
+    }
+   ]
+  },
+  {
+   "town": 178,
+   "area": 0,
+   "map": "map/contents/2023/duskyisland/town/watchervillage_0.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 178,
+   "area": 1,
+   "map": "map/contents/2023/duskyisland/town/watchervillage_1.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001951,
+     "x": 571,
+     "y": 203
+    },
+    {
+     "npc": 100001953,
+     "x": 914,
+     "y": 201
+    },
+    {
+     "npc": 100001955,
+     "x": 1323,
+     "y": 248
+    }
+   ]
+  },
+  {
+   "town": 178,
+   "area": 2,
+   "map": "map/contents/2023/duskyisland/town/dusky_faded_historic_site.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001954,
+     "x": 1033,
+     "y": 188
+    },
+    {
+     "npc": 100001952,
+     "x": 443,
+     "y": 199
+    }
+   ]
+  },
+  {
+   "town": 178,
+   "area": 2,
+   "map": "map/contents/2023/duskyisland/town/dusky_purple_sea.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001954,
+     "x": 364,
+     "y": 184
+    },
+    {
+     "npc": 100001952,
+     "x": 1042,
+     "y": 197
+    }
+   ]
+  },
+  {
+   "town": 178,
+   "area": 2,
+   "map": "map/contents/2023/duskyisland/town/dusky_watchervilage_after.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001954,
+     "x": 618,
+     "y": 98
+    }
+   ]
+  },
+  {
+   "town": 178,
+   "area": 2,
+   "map": "map/contents/2023/duskyisland/town/watchervillage_2.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001952,
+     "x": 796,
+     "y": 105
+    },
+    {
+     "npc": 100001954,
+     "x": 618,
+     "y": 98
+    }
+   ]
+  },
+  {
+   "town": 182,
+   "area": 0,
+   "map": "map/commonmap/town/231109_duskyisland/watchervillage_town.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002028,
+     "x": 930,
+     "y": 156
+    },
+    {
+     "npc": 100002029,
+     "x": 308,
+     "y": 194
+    },
+    {
+     "npc": 100002030,
+     "x": 778,
+     "y": 151
+    },
+    {
+     "npc": 100002079,
+     "x": 779,
+     "y": 152
+    },
+    {
+     "npc": 100002080,
+     "x": 1065,
+     "y": 246
+    },
+    {
+     "npc": 100002203,
+     "x": 308,
+     "y": 194
+    },
+    {
+     "npc": 100002204,
+     "x": 930,
+     "y": 156
+    }
+   ]
+  },
+  {
+   "town": 182,
+   "area": 1,
+   "map": "map/commonmap/town/231109_duskyisland/watchervillage_wait.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002074,
+     "x": 575,
+     "y": 84
+    }
+   ]
+  },
+  {
+   "town": 183,
+   "area": 0,
+   "map": "map/contents/2023/unknownforest/town/unknownforest_seria.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 2,
+     "x": 555,
+     "y": 112
+    },
+    {
+     "npc": 32,
+     "x": 866,
+     "y": 210
+    },
+    {
+     "npc": 22,
+     "x": 367,
+     "y": 200
+    },
+    {
+     "npc": 100001774,
+     "x": 630,
+     "y": 11
+    }
+   ]
+  },
+  {
+   "town": 183,
+   "area": 1,
+   "map": "map/contents/2023/unknownforest/town/unknownforest_village.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001859,
+     "x": 684,
+     "y": 194
+    }
+   ]
+  },
+  {
+   "town": 183,
+   "area": 2,
+   "map": "map/contents/2023/unknownforest/town/unknownforest_dungeon.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001860,
+     "x": 338,
+     "y": 158
+    },
+    {
+     "npc": 317,
+     "x": 616,
+     "y": 158
+    }
+   ]
+  },
+  {
+   "town": 184,
+   "area": 0,
+   "map": "map/commonmap/town/240222_asrahan/asrahan/asrahan_inner_passage_raid.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002206,
+     "x": 620,
+     "y": 206
+    },
+    {
+     "npc": 100002370,
+     "x": 1327,
+     "y": 188
+    },
+    {
+     "npc": 100000834,
+     "x": 456,
+     "y": 206
+    },
+    {
+     "npc": 100002446,
+     "x": 1463,
+     "y": 393
+    }
+   ]
+  },
+  {
+   "town": 184,
+   "area": 1,
+   "map": "map/commonmap/town/240222_asrahan/asrahan/asrahan_place_of_mu_raid.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002442,
+     "x": 579,
+     "y": 174
+    },
+    {
+     "npc": 100002470,
+     "x": 1008,
+     "y": 175
+    }
+   ]
+  },
+  {
+   "town": 184,
+   "area": 2,
+   "map": "map/commonmap/town/240222_asrahan/asrahan/asrahan_scriptorium.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002552,
+     "x": 706,
+     "y": 207
+    },
+    {
+     "npc": 100002551,
+     "x": 357,
+     "y": 204
+    }
+   ]
+  },
+  {
+   "town": 185,
+   "area": 0,
+   "map": "map/contents/2024/asrahanpre/town/machinerevolution_seria.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 185,
+   "area": 1,
+   "map": "map/contents/2024/asrahanpre/town/asrahaninnerpassage/asrahaninnerpassage_wait_1.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002119,
+     "x": 1241,
+     "y": 195
+    },
+    {
+     "npc": 100002474,
+     "x": 511,
+     "y": 188
+    },
+    {
+     "npc": 100002122,
+     "x": 1521,
+     "y": 212
+    }
+   ]
+  },
+  {
+   "town": 185,
+   "area": 2,
+   "map": "map/contents/2024/asrahanpre/town/asrahanplaceofmu/asrahanplaceofmu.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002120,
+     "x": 554,
+     "y": 184
+    },
+    {
+     "npc": 100002121,
+     "x": 1032,
+     "y": 185
+    }
+   ]
+  },
+  {
+   "town": 186,
+   "area": 0,
+   "map": "map/contents/2024/asrahanraid/town/seriagate/gate.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 186,
+   "area": 1,
+   "map": "map/contents/2024/asrahanraid/town/asrahaninnerpassage/asrahaninnerpassage_wait_1.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002108,
+     "x": 1241,
+     "y": 195
+    },
+    {
+     "npc": 100002111,
+     "x": 1520,
+     "y": 200
+    },
+    {
+     "npc": 100002474,
+     "x": 511,
+     "y": 188
+    }
+   ]
+  },
+  {
+   "town": 186,
+   "area": 1,
+   "map": "map/contents/2024/asrahanraid/town/asrahaninnerpassage/asrahaninnerpassage_wait_1_end.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002114,
+     "x": 1241,
+     "y": 195
+    },
+    {
+     "npc": 100002111,
+     "x": 1520,
+     "y": 200
+    },
+    {
+     "npc": 100002474,
+     "x": 511,
+     "y": 188
+    }
+   ]
+  },
+  {
+   "town": 186,
+   "area": 2,
+   "map": "map/contents/2024/asrahanraid/town/asrahanplaceofmu/asrahanplaceofmu_end.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002110,
+     "x": 530,
+     "y": 178
+    },
+    {
+     "npc": 100002112,
+     "x": 779,
+     "y": 132
+    },
+    {
+     "npc": 100002568,
+     "x": 1030,
+     "y": 178
+    }
+   ]
+  },
+  {
+   "town": 186,
+   "area": 2,
+   "map": "map/contents/2024/asrahanraid/town/asrahanplaceofmu/asrahanplaceofmu_wait_2.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002110,
+     "x": 530,
+     "y": 178
+    },
+    {
+     "npc": 100002109,
+     "x": 1030,
+     "y": 178
+    },
+    {
+     "npc": 100002112,
+     "x": 779,
+     "y": 132
+    }
+   ]
+  },
+  {
+   "town": 186,
+   "area": 2,
+   "map": "map/contents/2024/asrahanraid/town/worldofruminationentrance/worldofruminationentrance_phase_1.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002110,
+     "x": 460,
+     "y": 190
+    },
+    {
+     "npc": 100002565,
+     "x": 1100,
+     "y": 190
+    }
+   ]
+  },
+  {
+   "town": 186,
+   "area": 2,
+   "map": "map/contents/2024/asrahanraid/town/worldofruminationmutation/worldofruminationmutation_phase_2.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002110,
+     "x": 202,
+     "y": 170
+    },
+    {
+     "npc": 100002566,
+     "x": 1336,
+     "y": 170
+    }
+   ]
+  },
+  {
+   "town": 186,
+   "area": 2,
+   "map": "map/contents/2024/asrahanraid/town/worldofruminationseed/worldofruminationseed_phase_3.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002110,
+     "x": 300,
+     "y": 269
+    },
+    {
+     "npc": 100002567,
+     "x": 1200,
+     "y": 265
+    },
+    {
+     "npc": 100002113,
+     "x": 584,
+     "y": 229
+    }
+   ]
+  },
+  {
+   "town": 198,
+   "area": 0,
+   "map": "map/contents/2024/forestofawakening/town/forestofawakening_seria.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 198,
+   "area": 1,
+   "map": "map/contents/2024/forestofawakening/town/forestofawakening_wait1.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002518,
+     "x": 927,
+     "y": 203
+    },
+    {
+     "npc": 100002520,
+     "x": 455,
+     "y": 204
+    }
+   ]
+  },
+  {
+   "town": 198,
+   "area": 2,
+   "map": "map/contents/2024/forestofawakening/town/forestofawakening_wait2.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100003032,
+     "x": 436,
+     "y": 117
+    },
+    {
+     "npc": 100002521,
+     "x": 672,
+     "y": 123
+    }
+   ]
+  },
+  {
+   "town": 198,
+   "area": 2,
+   "map": "map/contents/2024/forestofawakening/town/hermitage.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100003032,
+     "x": 724,
+     "y": 142
+    },
+    {
+     "npc": 100002521,
+     "x": 915,
+     "y": 156
+    }
+   ]
+  },
+  {
+   "town": 198,
+   "area": 2,
+   "map": "map/contents/2024/forestofawakening/town/landofeternity.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100003032,
+     "x": 793,
+     "y": 139
+    },
+    {
+     "npc": 100002521,
+     "x": 984,
+     "y": 153
+    }
+   ]
+  },
+  {
+   "town": 198,
+   "area": 2,
+   "map": "map/contents/2024/forestofawakening/town/paradiseofcontemplation.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100003032,
+     "x": 851,
+     "y": 132
+    },
+    {
+     "npc": 100002521,
+     "x": 1042,
+     "y": 146
+    }
+   ]
+  },
+  {
+   "town": 198,
+   "area": 2,
+   "map": "map/contents/2024/forestofawakening/town/primordialhill.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100003032,
+     "x": 886,
+     "y": 149
+    },
+    {
+     "npc": 100002521,
+     "x": 1077,
+     "y": 163
+    }
+   ]
+  },
+  {
+   "town": 198,
+   "area": 3,
+   "map": "map/contents/2024/forestofawakening/town/ex_wait_1phase.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002577,
+     "x": 728,
+     "y": 208
+    },
+    {
+     "npc": 100003032,
+     "x": 499,
+     "y": 201
+    }
+   ]
+  },
+  {
+   "town": 198,
+   "area": 3,
+   "map": "map/contents/2024/forestofawakening/town/ex_wait_2phase.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002577,
+     "x": 728,
+     "y": 208
+    },
+    {
+     "npc": 100003032,
+     "x": 499,
+     "y": 201
+    }
+   ]
+  },
+  {
+   "town": 198,
+   "area": 3,
+   "map": "map/contents/2024/forestofawakening/town/ex_wait_3phase.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002577,
+     "x": 728,
+     "y": 208
+    },
+    {
+     "npc": 100003032,
+     "x": 499,
+     "y": 201
+    }
+   ]
+  },
+  {
+   "town": 198,
+   "area": 3,
+   "map": "map/contents/2024/forestofawakening/town/forestofawakening_ex_wait.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100003032,
+     "x": 499,
+     "y": 201
+    },
+    {
+     "npc": 100002577,
+     "x": 722,
+     "y": 206
+    }
+   ]
+  },
+  {
+   "town": 199,
+   "area": 0,
+   "map": "map/contents/2024/theborderline/town/theborderline_seria.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 199,
+   "area": 1,
+   "map": "map/contents/2024/theborderline/town/theborderline_village.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002118,
+     "x": 807,
+     "y": 242
+    },
+    {
+     "npc": 100002437,
+     "x": 574,
+     "y": 167
+    }
+   ]
+  },
+  {
+   "town": 199,
+   "area": 2,
+   "map": "map/contents/2024/theborderline/town/theborderline_dungeon.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100001906,
+     "x": 376,
+     "y": 157
+    },
+    {
+     "npc": 100002283,
+     "x": 577,
+     "y": 167
+    }
+   ]
+  },
+  {
+   "town": 202,
+   "area": 0,
+   "map": "map/commonmap/town/240222_asrahan/asrahan/asrahan_mu_shelter.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002481,
+     "x": 679,
+     "y": 68
+    }
+   ]
+  },
+  {
+   "town": 202,
+   "area": 1,
+   "map": "map/commonmap/town/240222_asrahan/asrahan/asrahan_mu_shelter.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002481,
+     "x": 679,
+     "y": 68
+    }
+   ]
+  },
+  {
+   "town": 203,
+   "area": 0,
+   "map": "map/commonmap/town/240718_forestofawakening/villageoflight_town_p0.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002533,
+     "x": 927,
+     "y": 203
+    },
+    {
+     "npc": 100002534,
+     "x": 455,
+     "y": 204
+    },
+    {
+     "npc": 100002553,
+     "x": 1244,
+     "y": 209
+    },
+    {
+     "npc": 100002631,
+     "x": 927,
+     "y": 203
+    },
+    {
+     "npc": 100002632,
+     "x": 455,
+     "y": 204
+    },
+    {
+     "npc": 100002633,
+     "x": 1244,
+     "y": 209
+    }
+   ]
+  },
+  {
+   "town": 203,
+   "area": 1,
+   "map": "map/commonmap/town/240718_forestofawakening/villageoflight_wait_p0.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002535,
+     "x": 439,
+     "y": 160
+    }
+   ]
+  },
+  {
+   "town": 204,
+   "area": 0,
+   "map": "map/contents/2025/venus/town/venus_seria.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 204,
+   "area": 1,
+   "map": "map/contents/2025/venus/town/venus_village.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002624,
+     "x": 760,
+     "y": 198
+    }
+   ]
+  },
+  {
+   "town": 204,
+   "area": 2,
+   "map": "map/contents/2025/venus/town/venus_dungeon.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002625,
+     "x": 159,
+     "y": 310
+    },
+    {
+     "npc": 100003032,
+     "x": 1014,
+     "y": 338
+    }
+   ]
+  },
+  {
+   "town": 205,
+   "area": 0,
+   "map": "map/contents/2025/artificialgodraid/town/seriagate/gate.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 205,
+   "area": 1,
+   "map": "map/contents/2025/artificialgodraid/town/waitroom.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002700,
+     "x": 1275,
+     "y": 201
+    },
+    {
+     "npc": 100002861,
+     "x": 369,
+     "y": 227
+    }
+   ]
+  },
+  {
+   "town": 205,
+   "area": 2,
+   "map": "map/contents/2025/artificialgodraid/town/camp1.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002699,
+     "x": 685,
+     "y": 241
+    },
+    {
+     "npc": 100002696,
+     "x": 318,
+     "y": 260
+    }
+   ]
+  },
+  {
+   "town": 205,
+   "area": 2,
+   "map": "map/contents/2025/artificialgodraid/town/camp2.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002698,
+     "x": 685,
+     "y": 241
+    },
+    {
+     "npc": 100002696,
+     "x": 318,
+     "y": 260
+    }
+   ]
+  },
+  {
+   "town": 208,
+   "area": 0,
+   "map": "map/contents/2025/memoryoffeat/map/town/gate_room.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 208,
+   "area": 1,
+   "map": "map/contents/2025/memoryoffeat/map/town/mof_waitroom.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002741,
+     "x": 1663,
+     "y": 228
+    },
+    {
+     "npc": 100003033,
+     "x": 414,
+     "y": 287
+    }
+   ]
+  },
+  {
+   "town": 209,
+   "area": 0,
+   "map": "map/commonmap/town/250100_joongcheon/inae/inae_0.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002682,
+     "x": 1107,
+     "y": 264
+    },
+    {
+     "npc": 100002685,
+     "x": 1632,
+     "y": 245
+    },
+    {
+     "npc": 100002730,
+     "x": 1358,
+     "y": 264
+    },
+    {
+     "npc": 100002865,
+     "x": 1355,
+     "y": 264
+    }
+   ]
+  },
+  {
+   "town": 209,
+   "area": 1,
+   "map": "map/commonmap/town/250100_joongcheon/inae/inae_1.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002725,
+     "x": 563,
+     "y": 276
+    },
+    {
+     "npc": 100002686,
+     "x": 861,
+     "y": 274
+    }
+   ]
+  },
+  {
+   "town": 209,
+   "area": 2,
+   "map": "map/commonmap/town/250100_joongcheon/inae/inae_2.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002725,
+     "x": 302,
+     "y": 240
+    }
+   ]
+  },
+  {
+   "town": 209,
+   "area": 3,
+   "map": "map/commonmap/town/250100_joongcheon/inae/inae_3.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002687,
+     "x": 913,
+     "y": 259
+    },
+    {
+     "npc": 100002688,
+     "x": 1104,
+     "y": 261
+    }
+   ]
+  },
+  {
+   "town": 209,
+   "area": 4,
+   "map": "map/commonmap/town/250100_joongcheon/inae/inae_4.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002704,
+     "x": 906,
+     "y": 223
+    },
+    {
+     "npc": 100002705,
+     "x": 1248,
+     "y": 224
+    }
+   ]
+  },
+  {
+   "town": 209,
+   "area": 5,
+   "map": "map/commonmap/town/250100_joongcheon/inae/inae_5.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002684,
+     "x": 1647,
+     "y": 257
+    },
+    {
+     "npc": 100002683,
+     "x": 444,
+     "y": 290
+    }
+   ]
+  },
+  {
+   "town": 209,
+   "area": 6,
+   "map": "map/commonmap/town/250100_joongcheon/inae/inae_6.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002818,
+     "x": 526,
+     "y": 112
+    }
+   ]
+  },
+  {
+   "town": 210,
+   "area": 0,
+   "map": "map/commonmap/town/250100_joongcheon/crimsonminevillage/crimsonminevillage_0.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002680,
+     "x": 1231,
+     "y": 155
+    },
+    {
+     "npc": 100002702,
+     "x": 1021,
+     "y": 157
+    },
+    {
+     "npc": 100002703,
+     "x": 1092,
+     "y": 157
+    },
+    {
+     "npc": 400001710,
+     "x": 229,
+     "y": 299
+    },
+    {
+     "npc": 400001711,
+     "x": 229,
+     "y": 299
+    },
+    {
+     "npc": 400001712,
+     "x": 229,
+     "y": 299
+    },
+    {
+     "npc": 400001713,
+     "x": 229,
+     "y": 299
+    },
+    {
+     "npc": 400001714,
+     "x": 229,
+     "y": 299
+    },
+    {
+     "npc": 400001715,
+     "x": 229,
+     "y": 299
+    },
+    {
+     "npc": 400001716,
+     "x": 229,
+     "y": 299
+    }
+   ]
+  },
+  {
+   "town": 210,
+   "area": 1,
+   "map": "map/commonmap/town/250100_joongcheon/crimsonminevillage/crimsonminevillage_1.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002725,
+     "x": 567,
+     "y": 157
+    },
+    {
+     "npc": 100002681,
+     "x": 828,
+     "y": 157
+    }
+   ]
+  },
+  {
+   "town": 210,
+   "area": 2,
+   "map": "map/commonmap/town/250100_joongcheon/crimsonminevillage/crimsonminevillage_2.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 211,
+   "area": 0,
+   "map": "map/commonmap/town/250100_joongcheon/shelterofscatteredstars/shelterofscatteredstars_0.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002706,
+     "x": 209,
+     "y": 237
+    }
+   ]
+  },
+  {
+   "town": 211,
+   "area": 1,
+   "map": "map/commonmap/town/250100_joongcheon/shelterofscatteredstars/shelterofscatteredstars_1.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002725,
+     "x": 784,
+     "y": 142
+    },
+    {
+     "npc": 100002689,
+     "x": 302,
+     "y": 140
+    }
+   ]
+  },
+  {
+   "town": 213,
+   "area": 0,
+   "map": "map/contents/2025/azuremain/town/azuremain_seria.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 213,
+   "area": 1,
+   "map": "map/contents/2025/azuremain/town/azuremain_village.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002721,
+     "x": 500,
+     "y": 260
+    }
+   ]
+  },
+  {
+   "town": 213,
+   "area": 2,
+   "map": "map/contents/2025/azuremain/town/azuremain_dungeon.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100003032,
+     "x": 563,
+     "y": 276
+    },
+    {
+     "npc": 100002719,
+     "x": 861,
+     "y": 274
+    }
+   ]
+  },
+  {
+   "town": 214,
+   "area": 0,
+   "map": "map/contents/2025/templeofdeath/town/templeofdeath_seria.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 214,
+   "area": 1,
+   "map": "map/contents/2025/templeofdeath/town/templeofdeath_village.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002636,
+     "x": 500,
+     "y": 255
+    },
+    {
+     "npc": 100002712,
+     "x": 1200,
+     "y": 157
+    },
+    {
+     "npc": 100002714,
+     "x": 1021,
+     "y": 157
+    },
+    {
+     "npc": 100002715,
+     "x": 1092,
+     "y": 157
+    }
+   ]
+  },
+  {
+   "town": 214,
+   "area": 2,
+   "map": "map/contents/2025/templeofdeath/town/templeofdeath_wait.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002634,
+     "x": 828,
+     "y": 155
+    },
+    {
+     "npc": 100002713,
+     "x": 567,
+     "y": 155
+    }
+   ]
+  },
+  {
+   "town": 215,
+   "area": 0,
+   "map": "map/contents/2025/moonlake/town/shelterofscatteredstars_seria.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 215,
+   "area": 1,
+   "map": "map/contents/2025/moonlake/town/shelterofscatteredstars_0.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002706,
+     "x": 209,
+     "y": 243
+    },
+    {
+     "npc": 100002716,
+     "x": 1136,
+     "y": 229
+    }
+   ]
+  },
+  {
+   "town": 215,
+   "area": 2,
+   "map": "map/contents/2025/moonlake/town/shelterofscatteredstars_1.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100003032,
+     "x": 479,
+     "y": 109
+    },
+    {
+     "npc": 100002724,
+     "x": 645,
+     "y": 131
+    }
+   ]
+  },
+  {
+   "town": 216,
+   "area": 0,
+   "map": "map/contents/2025/dreamywhitecloudvalley/town/dreamywhitecloudvalley_seria.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 216,
+   "area": 1,
+   "map": "map/contents/2025/dreamywhitecloudvalley/town/dreamywhitecloudvalley_village.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100003032,
+     "x": 456,
+     "y": 218
+    },
+    {
+     "npc": 100002679,
+     "x": 809,
+     "y": 223
+    }
+   ]
+  },
+  {
+   "town": 216,
+   "area": 2,
+   "map": "map/contents/2025/dreamywhitecloudvalley/town/dreamywhitecloudvalley_dungeon.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100003032,
+     "x": 638,
+     "y": 200
+    },
+    {
+     "npc": 100002710,
+     "x": 843,
+     "y": 209
+    }
+   ]
+  },
+  {
+   "town": 217,
+   "area": 0,
+   "map": "map/contents/2025/dreamysolidaris/town/dreamysolidaris_seria.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 217,
+   "area": 1,
+   "map": "map/contents/2025/dreamysolidaris/town/dreamysolidaris_village.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100003032,
+     "x": 456,
+     "y": 218
+    },
+    {
+     "npc": 100002701,
+     "x": 809,
+     "y": 223
+    }
+   ]
+  },
+  {
+   "town": 217,
+   "area": 2,
+   "map": "map/contents/2025/dreamysolidaris/town/dreamysolidaris_dungeon.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100003032,
+     "x": 862,
+     "y": 200
+    },
+    {
+     "npc": 100002711,
+     "x": 597,
+     "y": 196
+    }
+   ]
+  },
+  {
+   "town": 218,
+   "area": 0,
+   "map": "map/contents/2025/bleedingmine/town/bleedingmine_seria.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 218,
+   "area": 1,
+   "map": "map/contents/2025/bleedingmine/town/bleedingmine_village.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002731,
+     "x": 500,
+     "y": 255
+    }
+   ]
+  },
+  {
+   "town": 218,
+   "area": 2,
+   "map": "map/contents/2025/bleedingmine/town/bleedingmine_dungeon.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002899,
+     "x": 329,
+     "y": 202
+    }
+   ]
+  },
+  {
+   "town": 219,
+   "area": 0,
+   "map": "map/commonmap/town/250200_venus/venus_town.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002727,
+     "x": 820,
+     "y": 198
+    }
+   ]
+  },
+  {
+   "town": 219,
+   "area": 1,
+   "map": "map/commonmap/town/250200_venus/venus_wait.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002742,
+     "x": 886,
+     "y": 388
+    }
+   ]
+  },
+  {
+   "town": 220,
+   "area": 0,
+   "map": "map/contents/2025/unshacklednightmare/town/gate_room.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 220,
+   "area": 1,
+   "map": "map/contents/2025/unshacklednightmare/town/waitroom.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002769,
+     "x": 1663,
+     "y": 238
+    }
+   ]
+  },
+  {
+   "town": 221,
+   "area": 0,
+   "map": "map/contents/2025/unshacklednightmare/town/gate_room_challenge.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 221,
+   "area": 1,
+   "map": "map/contents/2025/unshacklednightmare/town/waitroom_challenge.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002772,
+     "x": 1688,
+     "y": 239
+    }
+   ]
+  },
+  {
+   "town": 222,
+   "area": 0,
+   "map": "map/event/2025_boostup/step_1/boostup_step_1.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002762,
+     "x": 561,
+     "y": 122
+    },
+    {
+     "npc": 22,
+     "x": 262,
+     "y": 154
+    }
+   ]
+  },
+  {
+   "town": 222,
+   "area": 1,
+   "map": "map/event/2025_boostup/step_2/boostup_step_2.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 22,
+     "x": 249,
+     "y": 98
+    },
+    {
+     "npc": 100002762,
+     "x": 397,
+     "y": 101
+    }
+   ]
+  },
+  {
+   "town": 222,
+   "area": 2,
+   "map": "map/event/2025_boostup/step_3/boostup_step_3.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 22,
+     "x": 249,
+     "y": 98
+    },
+    {
+     "npc": 100002762,
+     "x": 397,
+     "y": 101
+    }
+   ]
+  },
+  {
+   "town": 222,
+   "area": 3,
+   "map": "map/event/2025_boostup/step_4/boostup_step_4.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 22,
+     "x": 249,
+     "y": 98
+    },
+    {
+     "npc": 100002762,
+     "x": 397,
+     "y": 101
+    }
+   ]
+  },
+  {
+   "town": 222,
+   "area": 4,
+   "map": "map/event/2025_boostup/step_5/boostup_step_5.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 22,
+     "x": 249,
+     "y": 98
+    },
+    {
+     "npc": 100002762,
+     "x": 397,
+     "y": 101
+    }
+   ]
+  },
+  {
+   "town": 222,
+   "area": 5,
+   "map": "map/event/2025_boostup/step_6/boostup_step_6.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 22,
+     "x": 249,
+     "y": 98
+    },
+    {
+     "npc": 100002762,
+     "x": 397,
+     "y": 101
+    }
+   ]
+  },
+  {
+   "town": 222,
+   "area": 6,
+   "map": "map/event/2025_boostup/step_7/boostup_step_7.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 22,
+     "x": 249,
+     "y": 98
+    },
+    {
+     "npc": 100002762,
+     "x": 397,
+     "y": 101
+    }
+   ]
+  },
+  {
+   "town": 222,
+   "area": 7,
+   "map": "map/event/2025_boostup/step_8/boostup_step_8.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 22,
+     "x": 249,
+     "y": 98
+    },
+    {
+     "npc": 100002762,
+     "x": 397,
+     "y": 101
+    }
+   ]
+  },
+  {
+   "town": 222,
+   "area": 8,
+   "map": "map/event/2025_boostup/step_9/boostup_step_9.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 22,
+     "x": 249,
+     "y": 98
+    },
+    {
+     "npc": 100002762,
+     "x": 397,
+     "y": 101
+    }
+   ]
+  },
+  {
+   "town": 222,
+   "area": 9,
+   "map": "map/event/2025_boostup/step_10/boostup_step_10.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 22,
+     "x": 249,
+     "y": 98
+    },
+    {
+     "npc": 100002762,
+     "x": 397,
+     "y": 101
+    }
+   ]
+  },
+  {
+   "town": 222,
+   "area": 10,
+   "map": "map/event/2025_boostup/step_12/boostup_step_12.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 22,
+     "x": 628,
+     "y": 152
+    },
+    {
+     "npc": 100002762,
+     "x": 748,
+     "y": 152
+    }
+   ]
+  },
+  {
+   "town": 223,
+   "area": 0,
+   "map": "map/semiraidbidding/town/biddingtown_seria.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 223,
+   "area": 1,
+   "map": "map/semiraidbidding/town/biddingtown_main.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002807,
+     "x": 1691,
+     "y": 275
+    },
+    {
+     "npc": 100002573,
+     "x": 1738,
+     "y": 251
+    }
+   ]
+  },
+  {
+   "town": 224,
+   "area": 0,
+   "map": "map/commonmap/town/250417_forgedgodnabel/waitroom.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002810,
+     "x": 1266,
+     "y": 201
+    },
+    {
+     "npc": 100002811,
+     "x": 1298,
+     "y": 201
+    },
+    {
+     "npc": 100002860,
+     "x": 366,
+     "y": 227
+    }
+   ]
+  },
+  {
+   "town": 224,
+   "area": 1,
+   "map": "map/commonmap/town/250417_forgedgodnabel/camp1.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002821,
+     "x": 988,
+     "y": 247
+    }
+   ]
+  },
+  {
+   "town": 225,
+   "area": 0,
+   "map": "map/contents/2025/inaeduskwar/town/liemen_seria.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 225,
+   "area": 1,
+   "map": "map/contents/2025/inaeduskwar/town/liemen_0.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002826,
+     "x": 1136,
+     "y": 229
+    }
+   ]
+  },
+  {
+   "town": 225,
+   "area": 2,
+   "map": "map/contents/2025/inaeduskwar/town/liemen_1.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100003032,
+     "x": 568,
+     "y": 241
+    },
+    {
+     "npc": 100002827,
+     "x": 1085,
+     "y": 246
+    }
+   ]
+  },
+  {
+   "town": 228,
+   "area": 0,
+   "map": "map/contents/2025/delezie_of_plague/town/seria.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 228,
+   "area": 1,
+   "map": "map/contents/2025/delezie_of_plague/town/village.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002894,
+     "x": 960,
+     "y": 140
+    }
+   ]
+  },
+  {
+   "town": 228,
+   "area": 1,
+   "map": "map/contents/2025/delezie_of_plague/town/village_2.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002894,
+     "x": 960,
+     "y": 140
+    }
+   ]
+  },
+  {
+   "town": 228,
+   "area": 2,
+   "map": "map/contents/2025/delezie_of_plague/town/azuremain.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002895,
+     "x": 974,
+     "y": 192
+    },
+    {
+     "npc": 100003032,
+     "x": 376,
+     "y": 198
+    }
+   ]
+  },
+  {
+   "town": 228,
+   "area": 2,
+   "map": "map/contents/2025/delezie_of_plague/town/azuremain_1phase.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002895,
+     "x": 974,
+     "y": 192
+    },
+    {
+     "npc": 100003032,
+     "x": 376,
+     "y": 198
+    }
+   ]
+  },
+  {
+   "town": 228,
+   "area": 2,
+   "map": "map/contents/2025/delezie_of_plague/town/azuremain_2phase.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002895,
+     "x": 974,
+     "y": 192
+    },
+    {
+     "npc": 100003032,
+     "x": 376,
+     "y": 198
+    }
+   ]
+  },
+  {
+   "town": 228,
+   "area": 2,
+   "map": "map/contents/2025/delezie_of_plague/town/azuremain_ending.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002895,
+     "x": 974,
+     "y": 192
+    },
+    {
+     "npc": 100003032,
+     "x": 376,
+     "y": 198
+    }
+   ]
+  },
+  {
+   "town": 230,
+   "area": 0,
+   "map": "map/contents/2025/worldbosscontagion/town/worldboss_seria.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 230,
+   "area": 1,
+   "map": "map/contents/2025/worldbosscontagion/town/worldboss_waitroom_1.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002902,
+     "x": 849,
+     "y": 195
+    }
+   ]
+  },
+  {
+   "town": 230,
+   "area": 1,
+   "map": "map/contents/2025/worldbosscontagion/town/worldboss_waitroom_2.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002902,
+     "x": 849,
+     "y": 195
+    }
+   ]
+  },
+  {
+   "town": 230,
+   "area": 1,
+   "map": "map/contents/2025/worldbosscontagion/town/worldboss_waitroom_3.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002902,
+     "x": 849,
+     "y": 195
+    }
+   ]
+  },
+  {
+   "town": 230,
+   "area": 2,
+   "map": "map/contents/2025/worldbosscontagion/town/worldboss_dungeon_1.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002903,
+     "x": 427,
+     "y": 206
+    },
+    {
+     "npc": 100003032,
+     "x": 813,
+     "y": 207
+    }
+   ]
+  },
+  {
+   "town": 230,
+   "area": 2,
+   "map": "map/contents/2025/worldbosscontagion/town/worldboss_dungeon_2.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002903,
+     "x": 374,
+     "y": 162
+    },
+    {
+     "npc": 100003032,
+     "x": 806,
+     "y": 155
+    }
+   ]
+  },
+  {
+   "town": 230,
+   "area": 2,
+   "map": "map/contents/2025/worldbosscontagion/town/worldboss_dungeon_3.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002903,
+     "x": 376,
+     "y": 301
+    },
+    {
+     "npc": 100003032,
+     "x": 825,
+     "y": 278
+    }
+   ]
+  },
+  {
+   "town": 233,
+   "area": 0,
+   "map": "map/commonmap/town/251204_delezieofplague/azuremain.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002945,
+     "x": 1300,
+     "y": 150
+    }
+   ]
+  },
+  {
+   "town": 233,
+   "area": 1,
+   "map": "map/commonmap/town/251204_delezieofplague/bridge.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002725,
+     "x": 1200,
+     "y": 180
+    }
+   ]
+  },
+  {
+   "town": 234,
+   "area": 0,
+   "map": "map/contents/2025/delezie_of_plague/town/seria_match.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 234,
+   "area": 1,
+   "map": "map/contents/2025/delezie_of_plague/town/village_match.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002931,
+     "x": 960,
+     "y": 140
+    }
+   ]
+  },
+  {
+   "town": 234,
+   "area": 2,
+   "map": "map/contents/2025/delezie_of_plague/town/azuremain_match.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002932,
+     "x": 1009,
+     "y": 228
+    }
+   ]
+  },
+  {
+   "town": 235,
+   "area": 0,
+   "map": "map/commonmap/town/250100_joongcheon/inae/inae_7_q22966.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002886,
+     "x": 1231,
+     "y": 227
+    },
+    {
+     "npc": 100002885,
+     "x": 632,
+     "y": 224
+    },
+    {
+     "npc": 100002884,
+     "x": 490,
+     "y": 240
+    }
+   ]
+  },
+  {
+   "town": 236,
+   "area": 0,
+   "map": "map/contents/2025/sidegameplay/dungeon/map/seriagate/gate.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 236,
+   "area": 1,
+   "map": "map/contents/2023/monsterfighters/map/main_town.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002201,
+     "x": 721,
+     "y": 198
+    }
+   ]
+  },
+  {
+   "town": 236,
+   "area": 2,
+   "map": "map/contents/2023/monsterfighters/map/main_town2.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002201,
+     "x": 721,
+     "y": 198
+    }
+   ]
+  },
+  {
+   "town": 237,
+   "area": 0,
+   "map": "map/contents/2026/castleoftheapostate/town/godforsaken_plaza_seria.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 237,
+   "area": 1,
+   "map": "map/contents/2026/castleoftheapostate/town/godforsaken_plaza_0.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002862,
+     "x": 770,
+     "y": 157
+    }
+   ]
+  },
+  {
+   "town": 237,
+   "area": 2,
+   "map": "map/contents/2026/castleoftheapostate/town/godforsaken_plaza_1.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002863,
+     "x": 674,
+     "y": 190
+    },
+    {
+     "npc": 100003023,
+     "x": 476,
+     "y": 186
+    },
+    {
+     "npc": 100002713,
+     "x": 861,
+     "y": 204
+    }
+   ]
+  },
+  {
+   "town": 238,
+   "area": 0,
+   "map": "map/contents/2026/mercenarygroup/map/town/gate_room.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 238,
+   "area": 1,
+   "map": "map/contents/2026/mercenarygroup/map/town/bridgeofruin_town.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002953,
+     "x": 162,
+     "y": 183
+    },
+    {
+     "npc": 100002713,
+     "x": 684,
+     "y": 179
+    }
+   ]
+  },
+  {
+   "town": 239,
+   "area": 0,
+   "map": "map/contents/2026/apocalypse/town/apocalypse_seria.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 239,
+   "area": 1,
+   "map": "map/contents/2026/apocalypse/town/navigationroom_village.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002949,
+     "x": 928,
+     "y": 224
+    }
+   ]
+  },
+  {
+   "town": 239,
+   "area": 2,
+   "map": "map/contents/2026/apocalypse/town/navigationroom_watingroom.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002950,
+     "x": 973,
+     "y": 186
+    },
+    {
+     "npc": 100002725,
+     "x": 508,
+     "y": 175
+    },
+    {
+     "npc": 100003023,
+     "x": 700,
+     "y": 181
+    }
+   ]
+  },
+  {
+   "town": 240,
+   "area": 0,
+   "map": "map/contents/2026/grandconstellationturtlelibrary/town/grandconstellationturtlelibrary_seria.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 240,
+   "area": 1,
+   "map": "map/contents/2026/grandconstellationturtlelibrary/town/grandconstellationturtlelibrary_village.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002958,
+     "x": 908,
+     "y": 260
+    },
+    {
+     "npc": 100003022,
+     "x": 1565,
+     "y": 192
+    },
+    {
+     "npc": 100003031,
+     "x": 1168,
+     "y": 191
+    },
+    {
+     "npc": 100003030,
+     "x": 766,
+     "y": 257
+    }
+   ]
+  },
+  {
+   "town": 240,
+   "area": 2,
+   "map": "map/contents/2026/grandconstellationturtlelibrary/town/grandconstellationturtlelibrary_wait.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002959,
+     "x": 705,
+     "y": 178
+    },
+    {
+     "npc": 100002713,
+     "x": 361,
+     "y": 148
+    },
+    {
+     "npc": 100003023,
+     "x": 595,
+     "y": 166
+    }
+   ]
+  },
+  {
+   "town": 241,
+   "area": 0,
+   "map": "map/commonmap/town/260326_skyofathousandseas/finalsanctuary/finalsanctuary_0.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100003022,
+     "x": 1565,
+     "y": 192
+    },
+    {
+     "npc": 100002997,
+     "x": 766,
+     "y": 257
+    },
+    {
+     "npc": 100002992,
+     "x": 908,
+     "y": 260
+    },
+    {
+     "npc": 100002994,
+     "x": 1168,
+     "y": 191
+    },
+    {
+     "npc": 100003054,
+     "x": 520,
+     "y": 200
+    },
+    {
+     "npc": 100003056,
+     "x": 1725,
+     "y": 192
+    },
+    {
+     "npc": 100003063,
+     "x": 202,
+     "y": 535
+    },
+    {
+     "npc": 100003070,
+     "x": 1382,
+     "y": 569
+    },
+    {
+     "npc": 100003082,
+     "x": 1720,
+     "y": 395
+    },
+    {
+     "npc": 100003072,
+     "x": 888,
+     "y": -185
+    },
+    {
+     "npc": 100003074,
+     "x": 398,
+     "y": 383
+    }
+   ]
+  },
+  {
+   "town": 241,
+   "area": 1,
+   "map": "map/commonmap/town/260326_skyofathousandseas/finalsanctuary/finalsanctuary_1.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002713,
+     "x": 361,
+     "y": 148
+    },
+    {
+     "npc": 100002991,
+     "x": 705,
+     "y": 178
+    },
+    {
+     "npc": 100003036,
+     "x": 536,
+     "y": 280
+    },
+    {
+     "npc": 100003055,
+     "x": 821,
+     "y": 169
+    },
+    {
+     "npc": 100003061,
+     "x": 219,
+     "y": 150
+    },
+    {
+     "npc": 100003079,
+     "x": 202,
+     "y": 372
+    }
+   ]
+  },
+  {
+   "town": 242,
+   "area": 0,
+   "map": "map/commonmap/town/260326_skyofathousandseas/godforsakenplaza/godforsakenplaza_0.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002999,
+     "x": 1262,
+     "y": 189
+    },
+    {
+     "npc": 100002996,
+     "x": 1168,
+     "y": 183
+    }
+   ]
+  },
+  {
+   "town": 242,
+   "area": 1,
+   "map": "map/commonmap/town/260326_skyofathousandseas/godforsakenplaza/godforsakenplaza_1.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002998,
+     "x": 438,
+     "y": 223
+    },
+    {
+     "npc": 100002713,
+     "x": 777,
+     "y": 221
+    }
+   ]
+  },
+  {
+   "town": 243,
+   "area": 0,
+   "map": "map/commonmap/town/260326_skyofathousandseas/bridgeofruin/bridgeofruin_0.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002993,
+     "x": 437,
+     "y": 208
+    }
+   ]
+  },
+  {
+   "town": 243,
+   "area": 1,
+   "map": "map/commonmap/town/260326_skyofathousandseas/bridgeofruin/bridgeofruin_1.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002713,
+     "x": 575,
+     "y": 214
+    },
+    {
+     "npc": 100002995,
+     "x": 816,
+     "y": 215
+    }
+   ]
+  },
+  {
+   "town": 243,
+   "area": 2,
+   "map": "map/commonmap/town/260326_skyofathousandseas/bridgeofruin/bridgeofruin_2.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 244,
+   "area": 0,
+   "map": "map/contents/2026/fallensaintmichaela/town/seria.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 244,
+   "area": 1,
+   "map": "map/contents/2026/fallensaintmichaela/town/village.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100003011,
+     "x": 933,
+     "y": 238
+    },
+    {
+     "npc": 100002570,
+     "x": 1035,
+     "y": 187
+    },
+    {
+     "npc": 100002545,
+     "x": 1109,
+     "y": 234
+    },
+    {
+     "npc": 100002573,
+     "x": 1143,
+     "y": 244
+    }
+   ]
+  },
+  {
+   "town": 244,
+   "area": 1,
+   "map": "map/contents/2026/fallensaintmichaela/town/village1.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100003011,
+     "x": 933,
+     "y": 238
+    },
+    {
+     "npc": 100002570,
+     "x": 1029,
+     "y": 189
+    },
+    {
+     "npc": 100002545,
+     "x": 1099,
+     "y": 238
+    },
+    {
+     "npc": 100002573,
+     "x": 1133,
+     "y": 248
+    }
+   ]
+  },
+  {
+   "town": 244,
+   "area": 2,
+   "map": "map/contents/2026/fallensaintmichaela/town/waiting_room.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100003012,
+     "x": 758,
+     "y": 153
+    }
+   ]
+  },
+  {
+   "town": 244,
+   "area": 2,
+   "map": "map/contents/2026/fallensaintmichaela/town/waiting_room1.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100003130,
+     "x": 758,
+     "y": 153
+    }
+   ]
+  },
+  {
+   "town": 245,
+   "area": 0,
+   "map": "map/live/event/chn/2026/0205_redhorsedefence/map/2026_redhorse_event.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 400001829,
+     "x": 1614,
+     "y": 329
+    },
+    {
+     "npc": 400001835,
+     "x": 1100,
+     "y": 325
+    }
+   ]
+  },
+  {
+   "town": 246,
+   "area": 0,
+   "map": "map/contents/2026/thefinaltrial/town/thefinaltrial_seria.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 246,
+   "area": 1,
+   "map": "map/contents/2026/thefinaltrial/town/thefinaltrial_village.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100003018,
+     "x": 991,
+     "y": 94
+    }
+   ]
+  },
+  {
+   "town": 246,
+   "area": 2,
+   "map": "map/contents/2026/thefinaltrial/town/thefinaltrial_dungeon.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100003019,
+     "x": 821,
+     "y": 246
+    },
+    {
+     "npc": 100002725,
+     "x": 411,
+     "y": 345
+    },
+    {
+     "npc": 100003023,
+     "x": 504,
+     "y": 223
+    }
+   ]
+  },
+  {
+   "town": 247,
+   "area": 0,
+   "map": "map/commonmap/town/260423_apocalypse/navigationroom.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002928,
+     "x": 928,
+     "y": 224
+    }
+   ]
+  },
+  {
+   "town": 247,
+   "area": 1,
+   "map": "map/commonmap/town/260423_apocalypse/xavicompass.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002725,
+     "x": 508,
+     "y": 175
+    },
+    {
+     "npc": 100003064,
+     "x": 1105,
+     "y": 212
+    },
+    {
+     "npc": 100003080,
+     "x": 960,
+     "y": 382
+    }
+   ]
+  },
+  {
+   "town": 248,
+   "area": 0,
+   "map": "map/commonmap/town/260514_thefinaltrials/thefinaltrials_0.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 248,
+   "area": 1,
+   "map": "map/commonmap/town/260514_thefinaltrials/thefinaltrials_1.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100003027,
+     "x": 534,
+     "y": 108
+    }
+   ]
+  },
+  {
+   "town": 248,
+   "area": 2,
+   "map": "map/commonmap/town/260514_thefinaltrials/thefinaltrials_2.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002713,
+     "x": 406,
+     "y": 343
+    },
+    {
+     "npc": 100003068,
+     "x": 809,
+     "y": 201
+    },
+    {
+     "npc": 100003081,
+     "x": 1059,
+     "y": 492
+    }
+   ]
+  },
+  {
+   "town": 252,
+   "area": 0,
+   "map": "map/commonmap/town/260806_fallensaintmichaela/fallensaintmichaela_0.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100003106,
+     "x": 929,
+     "y": 115
+    },
+    {
+     "npc": 100002545,
+     "x": 1109,
+     "y": 112
+    },
+    {
+     "npc": 100002570,
+     "x": 1026,
+     "y": 68
+    },
+    {
+     "npc": 100002573,
+     "x": 1144,
+     "y": 119
+    }
+   ]
+  },
+  {
+   "town": 252,
+   "area": 1,
+   "map": "map/commonmap/town/260806_fallensaintmichaela/fallensaintmichaela_1.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100002713,
+     "x": 330,
+     "y": 151
+    }
+   ]
+  },
+  {
+   "town": 255,
+   "area": 0,
+   "map": "map/contents/2026/defianceofafterglow/town/seria.map",
+   "gateQuests": [],
+   "npcs": []
+  },
+  {
+   "town": 255,
+   "area": 1,
+   "map": "map/contents/2026/defianceofafterglow/town/village.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100003098,
+     "x": 1046,
+     "y": 228
+    }
+   ]
+  },
+  {
+   "town": 255,
+   "area": 2,
+   "map": "map/contents/2026/defianceofafterglow/town/waiting_room.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 100003099,
+     "x": 758,
+     "y": 153
+    }
+   ]
+  },
+  {
+   "town": 267,
+   "area": 0,
+   "map": "map/live/event/chn/2026/0910_wanderingbandtown/map/town.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 400001881,
+     "x": 610,
+     "y": 161
+    },
+    {
+     "npc": 400001882,
+     "x": 408,
+     "y": 187
+    },
+    {
+     "npc": 400001883,
+     "x": 897,
+     "y": 190
+    },
+    {
+     "npc": 400001884,
+     "x": 285,
+     "y": 280
+    },
+    {
+     "npc": 400001885,
+     "x": 1041,
+     "y": 269
+    }
+   ]
+  },
+  {
+   "town": 267,
+   "area": 1,
+   "map": "map/live/event/chn/2026/0910_wanderingbandtown/map/town_01.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 400001881,
+     "x": 610,
+     "y": 161
+    },
+    {
+     "npc": 400001882,
+     "x": 408,
+     "y": 187
+    },
+    {
+     "npc": 400001883,
+     "x": 897,
+     "y": 190
+    },
+    {
+     "npc": 400001884,
+     "x": 285,
+     "y": 280
+    },
+    {
+     "npc": 400001885,
+     "x": 1041,
+     "y": 269
+    }
+   ]
+  },
+  {
+   "town": 267,
+   "area": 2,
+   "map": "map/live/event/chn/2026/0910_wanderingbandtown/map/town_02.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 400001881,
+     "x": 610,
+     "y": 161
+    },
+    {
+     "npc": 400001882,
+     "x": 408,
+     "y": 187
+    },
+    {
+     "npc": 400001883,
+     "x": 897,
+     "y": 190
+    },
+    {
+     "npc": 400001884,
+     "x": 285,
+     "y": 280
+    },
+    {
+     "npc": 400001885,
+     "x": 1041,
+     "y": 269
+    }
+   ]
+  },
+  {
+   "town": 267,
+   "area": 3,
+   "map": "map/live/event/chn/2026/0910_wanderingbandtown/map/town_03.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 400001881,
+     "x": 610,
+     "y": 161
+    },
+    {
+     "npc": 400001882,
+     "x": 408,
+     "y": 187
+    },
+    {
+     "npc": 400001883,
+     "x": 897,
+     "y": 190
+    },
+    {
+     "npc": 400001884,
+     "x": 285,
+     "y": 280
+    },
+    {
+     "npc": 400001885,
+     "x": 1041,
+     "y": 269
+    }
+   ]
+  },
+  {
+   "town": 267,
+   "area": 4,
+   "map": "map/live/event/chn/2026/0910_wanderingbandtown/map/town_04.map",
+   "gateQuests": [],
+   "npcs": [
+    {
+     "npc": 400001881,
+     "x": 610,
+     "y": 161
+    },
+    {
+     "npc": 400001882,
+     "x": 408,
+     "y": 187
+    },
+    {
+     "npc": 400001883,
+     "x": 897,
+     "y": 190
+    },
+    {
+     "npc": 400001884,
+     "x": 285,
+     "y": 280
+    },
+    {
+     "npc": 400001885,
+     "x": 1041,
+     "y": 269
+    }
+   ]
+  }
+ ],
+ "missingMaps": []
+}

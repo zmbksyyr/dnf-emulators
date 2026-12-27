@@ -1,9 +1,0 @@
-{
-  "enabled": true,
-  "policy": "approximate-v1",
-  "compassFloorWeights": [70, 25, 5],
-  "compassGoldCost": 0,
-  "compassAdditionalRateDenominator": 1000000,
-  "magicPerAdditionalMonster": 10,
-  "compassTailHex": "0019000000000000"
-}

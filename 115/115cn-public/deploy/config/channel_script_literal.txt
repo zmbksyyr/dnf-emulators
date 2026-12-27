@@ -1,0 +1,1305 @@
+[dungeon]
+  `[Abnoba]` `chn_channel_info_035`
+
+[/dungeon]
+
+[dungeon]
+  `[abyssalskytower]` `chn_channel_info_064`
+
+[/dungeon]
+
+[dungeon]
+  `[Alfhlyra]` `chn_channel_info_031`
+  2012  165  164  163  162  161
+[/dungeon]
+
+[dungeon]
+  `[ancient]` `chn_channel_info_014`
+  1507  33  1500  1501  1502  1504  1506  180  181  182  183  184  185  62  63  64  65  66  67
+[/dungeon]
+
+[dungeon]
+  `[aniv_17th_event]` `chn_channel_info_119`
+
+[/dungeon]
+
+[dungeon]
+  `[another_world]` `chn_channel_info_103`
+
+[/dungeon]
+
+[dungeon]
+  `[Antwer]` `chn_channel_info_008`
+  80  81  82  83  84  85  88  89  2005
+[/dungeon]
+
+[dungeon]
+  `[apocalypse]` `chn_channel_info_129`
+
+[/dungeon]
+
+[dungeon]
+  `[asrahan_raid]` `chn_channel_info_101`
+
+[/dungeon]
+
+[dungeon]
+  `[auction_system]` `chn_channel_info_113`
+
+[/dungeon]
+
+[dungeon]
+  `[azuremain]` `chn_channel_info_105`
+
+[/dungeon]
+
+[dungeon]
+  `[bakal_raid]` `chn_channel_info_085`
+
+[/dungeon]
+
+[dungeon]
+  `[behemoth]` `chn_channel_info_030`
+  2011  152  153  154  155  150  151
+[/dungeon]
+
+[dungeon]
+  `[bel_myre_duchy]` `channel_slot_name_11`
+
+[/dungeon]
+
+[dungeon]
+  `[black_purgatory]` `chn_channel_info_073`
+
+[/dungeon]
+
+[dungeon]
+  `[bleeding_mine]` `chn_channel_info_118`
+
+[/dungeon]
+
+[dungeon]
+  `[borderline]` `chn_channel_info_098`
+
+[/dungeon]
+
+[dungeon]
+  `[CastleofDead]` `chn_channel_info_020`
+  190  191  192  193  194  195
+[/dungeon]
+
+[dungeon]
+  `[castle_of_apostate]` `chn_channel_info_126`
+
+[/dungeon]
+
+[dungeon]
+  `[central_park]` `channel_slot_name_7`
+  310  311  312  313  314  316  7155  7539  5097  5098  291100320
+[/dungeon]
+
+[dungeon]
+  `[Charnak]` `chn_channel_info_033`
+
+[/dungeon]
+
+[dungeon]
+  `[code_name_gaebolg]` `chn_channel_info_088`
+
+[/dungeon]
+
+[dungeon]
+  `[competition_pvp]` `chn_channel_info_056`
+
+[/dungeon]
+
+[dungeon]
+  `[dark_dimension]` `chn_channel_info_067`
+
+[/dungeon]
+
+[dungeon]
+  `[deathtower]` `chn_channel_info_001`
+
+[/dungeon]
+
+[dungeon]
+  `[defOfAfterGlow]` `chn_channel_info_134`
+
+[/dungeon]
+
+[dungeon]
+  `[delezie_raid]` `chn_channel_info_122`
+
+[/dungeon]
+
+[dungeon]
+  `[delezie_raid_match]` `chn_channel_info_123`
+
+[/dungeon]
+
+[dungeon]
+  `[dnfaos_free]` `chn_channel_info_060`
+
+[/dungeon]
+
+[dungeon]
+  `[dnfaos_rank]` `chn_channel_info_061`
+
+[/dungeon]
+
+[dungeon]
+  `[DnfFortress]` `chn_channel_info_058`
+
+[/dungeon]
+
+[dungeon]
+  `[dpl_e]` `chn_channel_info_059`
+
+[/dungeon]
+
+[dungeon]
+  `[dpl_e_fair]` `chn_channel_info_079`
+
+[/dungeon]
+
+[dungeon]
+  `[duskyisland_legion]` `chn_channel_info_097`
+
+[/dungeon]
+
+[dungeon]
+  `[d_castle_of_dead]` `chn_channel_info_082`
+  400001565
+[/dungeon]
+
+[dungeon]
+  `[d_solidaris]` `chn_channel_info_107`
+
+[/dungeon]
+
+[dungeon]
+  `[d_whitecloudvalley]` `chn_channel_info_108`
+
+[/dungeon]
+
+[dungeon]
+  `[eaton_industrial]` `channel_slot_name_6`
+  101  102  103  104  7153  7530  9595  190  191  192  193  194  7154  7533  5054
+[/dungeon]
+
+[dungeon]
+  `[empire_de_los]` `channel_slot_name_9`
+  100000177  100000176  100000178  100000179  100000524  100000525  100000523  100000522
+[/dungeon]
+
+[dungeon]
+  `[evildom]` `chn_channel_info_057`
+
+[/dungeon]
+
+[dungeon]
+  `[evildom_war]` `chn_channel_info_062`
+
+[/dungeon]
+
+[dungeon]
+  `[evildom_war_c]` `chn_channel_info_063`
+
+[/dungeon]
+
+[dungeon]
+  `[evildom_world]` `channel_slot_name_14`
+
+[/dungeon]
+
+[dungeon]
+  `[exceed]` `chn_channel_info_098`
+
+[/dungeon]
+
+[dungeon]
+  `[FallsToTheSky]` `chn_channel_info_006`
+
+[/dungeon]
+
+[dungeon]
+  `[fiendwar]` `chn_channel_info_048`
+
+[/dungeon]
+
+[dungeon]
+  `[flying_ship]` `channel_slot_name_10`
+  100000151  100000003
+[/dungeon]
+
+[dungeon]
+  `[foa_legion]` `chn_channel_info_102`
+
+[/dungeon]
+
+[dungeon]
+  `[grand_turtle_lib]` `chn_channel_info_125`
+
+[/dungeon]
+
+[dungeon]
+  `[granfloris]` `chn_channel_info_028`
+  144  145  146  147  148  149  2009
+[/dungeon]
+
+[dungeon]
+  `[harlem]` `chn_channel_info_050`
+
+[/dungeon]
+
+[dungeon]
+  `[higher_seon]` `chn_channel_info_096`
+
+[/dungeon]
+
+[dungeon]
+  `[ilrustrea]` `chn_channel_info_080`
+
+[/dungeon]
+
+[dungeon]
+  `[imperi_g_warfare]` `chn_channel_info_090`
+
+[/dungeon]
+
+[dungeon]
+  `[impossible]` `chn_channel_info_013`
+  62  63  64  65  66  67  1507  33  1500  1501  1502  1504  1506  180  181  182  183  184  185
+[/dungeon]
+
+[dungeon]
+  `[impossible]` `chn_channel_info_046`
+  62  63  64  65  66  67  1507  33  1500  1501  1502  1504  1506  180  181  182  183  184  185
+[/dungeon]
+
+[dungeon]
+  `[inae_dusk_war_raid]` `chn_channel_info_120`
+
+[/dungeon]
+
+[dungeon]
+  `[ispins_legion]` `chn_channel_info_083`
+
+[/dungeon]
+
+[dungeon]
+  `[ispin_island]` `channel_slot_name_4`
+  80  81  82  88  89  83  84  85  7150  100000002  86  87  92  93  7151  7542
+[/dungeon]
+
+[dungeon]
+  `[labyrinth_paradox]` `chn_channel_info_127`
+
+[/dungeon]
+
+[dungeon]
+  `[luke_raid]` `chn_channel_info_037`
+
+[/dungeon]
+
+[dungeon]
+  `[Meltdown]` `chn_channel_info_004`
+
+[/dungeon]
+
+[dungeon]
+  `[memory_of_feat]` `chn_channel_info_109`
+
+[/dungeon]
+
+[dungeon]
+  `[metro]` `chn_channel_info_024`
+
+[/dungeon]
+
+[dungeon]
+  `[miang]` `chn_channel_info_066`
+
+[/dungeon]
+
+[dungeon]
+  `[michaela_match]` `chn_channel_info_132`
+
+[/dungeon]
+
+[dungeon]
+  `[michaela_raid]` `chn_channel_info_133`
+
+[/dungeon]
+
+[dungeon]
+  `[mirror_arad]` `channel_slot_name_3`
+  144  145  146  148  7147  156  157  158  159  160  7148  161  162  163  164  7149
+[/dungeon]
+
+[dungeon]
+  `[mon_fighter_free]` `chn_channel_info_092`
+
+[/dungeon]
+
+[dungeon]
+  `[mon_fighter_rank]` `chn_channel_info_093`
+
+[/dungeon]
+
+[dungeon]
+  `[moonlake]` `chn_channel_info_110`
+
+[/dungeon]
+
+[dungeon]
+  `[MTRangeOfExile]` `chn_channel_info_071`
+
+[/dungeon]
+
+[dungeon]
+  `[myres_legion]` `chn_channel_info_087`
+
+[/dungeon]
+
+[dungeon]
+  `[nabel_match]` `chn_channel_info_115`
+
+[/dungeon]
+
+[dungeon]
+  `[nabel_raid]` `chn_channel_info_114`
+
+[/dungeon]
+
+[dungeon]
+  `[neo_dimension]` `chn_channel_info_074`
+  100000734  100000735  100000736  100000737  100000738  100000739
+[/dungeon]
+
+[dungeon]
+  `[new_harlem]` `channel_slot_name_8`
+  291100268  291100293  291100308  291100309  291100317  291100319  7322  530  7191
+[/dungeon]
+
+[dungeon]
+  `[night_revelation]` `chn_channel_info_072`
+
+[/dungeon]
+
+[dungeon]
+  `[noblesse_code]` `chn_channel_info_081`
+
+[/dungeon]
+
+[dungeon]
+  `[noblsky]` `chn_channel_info_015`
+  225  226  227  228  229  231  233  1005  1006  1007  225  226  227  228  229  231  233  1005  1006  1007
+[/dungeon]
+
+[dungeon]
+  `[Noirpera]` `chn_channel_info_032`
+
+[/dungeon]
+
+[dungeon]
+  `[none]` `chn_channel_info_038`
+
+[/dungeon]
+
+[dungeon]
+  `[none]` `chn_channel_info_039`
+
+[/dungeon]
+
+[dungeon]
+  `[none]` `chn_channel_info_040`
+
+[/dungeon]
+
+[dungeon]
+  `[none]` `chn_channel_info_041`
+
+[/dungeon]
+
+[dungeon]
+  `[none]` `chn_channel_info_042`
+
+[/dungeon]
+
+[dungeon]
+  `[none]` `chn_channel_info_043`
+
+[/dungeon]
+
+[dungeon]
+  `[none]` `chn_channel_info_044`
+
+[/dungeon]
+
+[dungeon]
+  `[none]` `chn_channel_info_045`
+
+[/dungeon]
+
+[dungeon]
+  `[normalfiend]` `chn_channel_info_052`
+
+[/dungeon]
+
+[dungeon]
+  `[north_bel_myre]` `channel_slot_name_0`
+  3  5  6  7  8  9  1000  40  41  42  43  141
+[/dungeon]
+
+[dungeon]
+  `[north_myre]` `chn_channel_info_034`
+
+[/dungeon]
+
+[dungeon]
+  `[oculus]` `chn_channel_info_065`
+
+[/dungeon]
+
+[dungeon]
+  `[operation_hope]` `chn_channel_info_053`
+
+[/dungeon]
+
+[dungeon]
+  `[ozma_guide]` `chn_channel_info_078`
+
+[/dungeon]
+
+[dungeon]
+  `[ozma_raid]` `chn_channel_info_076`
+
+[/dungeon]
+
+[dungeon]
+  `[pennes_kingdom]` `channel_slot_name_12`
+  31  32  150  151  34  35  36  152  153  154
+[/dungeon]
+
+[dungeon]
+  `[powerstation]` `chn_channel_info_010`
+  101  2008  104  103  102  2014  2016
+[/dungeon]
+
+[dungeon]
+  `[Prey_Raid]` `chn_channel_info_054`
+
+[/dungeon]
+
+[dungeon]
+  `[pre_asrahan]` `chn_channel_info_100`
+
+[/dungeon]
+
+[dungeon]
+  `[pre_bakal]` `chn_channel_info_084`
+
+[/dungeon]
+
+[dungeon]
+  `[raid]` `chn_channel_info_036`
+
+[/dungeon]
+
+[dungeon]
+  `[rod_match]` `chn_channel_info_93`
+
+[/dungeon]
+
+[dungeon]
+  `[rod_stream]` `chn_channel_info_92`
+
+[/dungeon]
+
+[dungeon]
+  `[sd_survival]` `chn_channel_info_091`
+
+[/dungeon]
+
+[dungeon]
+  `[seatrain]` `chn_channel_info_009`
+  2006  86  87  92  93
+[/dungeon]
+
+[dungeon]
+  `[seon]` `chn_channel_info_095`
+
+[/dungeon]
+
+[dungeon]
+  `[siroco_guide]` `chn_channel_info_070`
+
+[/dungeon]
+
+[dungeon]
+  `[siroco_raid]` `chn_channel_info_069`
+
+[/dungeon]
+
+[dungeon]
+  `[sky_catle]` `chn_channel_info_029`
+  2010  160  159  158  157  156
+[/dungeon]
+
+[dungeon]
+  `[sky_of_1k_seas]` `chn_channel_info_128`
+
+[/dungeon]
+
+[dungeon]
+  `[south_bel_myre]` `channel_slot_name_1`
+  10  12  13  14  15  17  21  22  23  24  25  26  27  50  51  52  53  61
+[/dungeon]
+
+[dungeon]
+  `[sujue]` `channel_slot_name_5`
+  70  71  72  74  75  76  77  7152  7527
+[/dungeon]
+
+[dungeon]
+  `[sunken_depths]` `chn_channel_info_104`
+
+[/dungeon]
+
+[dungeon]
+  `[survive_fighters]` `chn_channel_info_124`
+
+[/dungeon]
+
+[dungeon]
+  `[tag_tournament]` `chn_channel_info_049`
+
+[/dungeon]
+
+[dungeon]
+  `[tayberrs]` `chn_channel_info_051`
+
+[/dungeon]
+
+[dungeon]
+  `[temple_of_death]` `chn_channel_info_106`
+
+[/dungeon]
+
+[dungeon]
+  `[the_final_trial]` `chn_channel_info_130`
+
+[/dungeon]
+
+[dungeon]
+  `[timedoor]` `chn_channel_info_011`
+  2007  71  72  73  74  75  76  77  70  3200  3201  3202
+[/dungeon]
+
+[dungeon]
+  `[trade]` `chn_channel_info_002`
+
+[/dungeon]
+
+[dungeon]
+  `[unknown_forest]` `chn_channel_info_094`
+
+[/dungeon]
+
+[dungeon]
+  `[u_nightmare]` `chn_channel_info_117`
+
+[/dungeon]
+
+[dungeon]
+  `[u_nightmare_c]` `chn_channel_info_116`
+
+[/dungeon]
+
+[dungeon]
+  `[venus_legion]` `chn_channel_info_112`
+
+[/dungeon]
+
+[dungeon]
+  `[volleyball]` `chn_channel_info_068`
+
+[/dungeon]
+
+[dungeon]
+  `[wahrheit]` `channel_slot_name_15`
+  400001565
+[/dungeon]
+
+[dungeon]
+  `[white_ocean]` `chn_channel_info_111`
+
+[/dungeon]
+
+[dungeon]
+  `[world_boss]` `chn_channel_info_121`
+
+[/dungeon]
+
+[dungeon]
+  `[xian_village]` `chn_channel_info_055`
+
+[/dungeon]
+
+[dungeon]
+  `[ziben_kingdom]` `channel_slot_name_13`
+
+[/dungeon]
+
+[server] 1
+    1 `chn_channel_info_002`  3        `[trade]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+    2 `chn_channel_info_044` 13         `[none]`  0.0  0.0 29.0  4.0  1.0 50.0 200.0  0.0  0.0  0.0  0.0 ``
+    3 `chn_channel_info_045`  8         `[none]`  0.0  0.0 29.0  0.0  1.0 50.0 200.0  0.0  0.0  0.0  0.0 ``
+    4 `chn_channel_info_048` 45     `[fiendwar]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+    5 `chn_channel_info_054` 50    `[Prey_Raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+    6 `chn_channel_info_055` 56 `[xian_village]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+    7 `chn_channel_info_065` 63       `[oculus]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+    8 `chn_channel_info_069` 67  `[siroco_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+    9 `chn_channel_info_070` 68 `[siroco_guide]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   10 `chn_channel_info_073` 73 `[black_purgatory]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   11 `chn_channel_info_076` 76    `[ozma_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   12 `chn_channel_info_078` 78   `[ozma_guide]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   13 `chn_channel_info_098` 95   `[borderline]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   14 `chn_channel_info_083` 81 `[ispins_legion]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   15 `chn_channel_info_087` 84 `[myres_legion]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   16 `chn_channel_info_097` 91 `[duskyisland_legion]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   17 `chn_channel_info_102` 96   `[foa_legion]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   18 `chn_channel_info_084` 83    `[pre_bakal]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   19 `chn_channel_info_100` 92  `[pre_asrahan]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   20 `chn_channel_info_085` 82   `[bakal_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   21 `chn_channel_info_101` 93 `[asrahan_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   22 `channel_slot_name_11` 22 `[bel_myre_duchy]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   23 `channel_slot_name_11` 22 `[bel_myre_duchy]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   24 `channel_slot_name_13` 22 `[ziben_kingdom]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   25 `channel_slot_name_14` 22 `[evildom_world]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   26 `chn_channel_info_111` 22  `[white_ocean]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   27 `chn_channel_info_104` 22 `[sunken_depths]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   28 `chn_channel_info_128` 22 `[sky_of_1k_seas]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   29 `chn_channel_info_128` 22 `[sky_of_1k_seas]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   30 `chn_channel_info_128` 22 `[sky_of_1k_seas]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   31 `chn_channel_info_128` 22 `[sky_of_1k_seas]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   32 `chn_channel_info_128` 22 `[sky_of_1k_seas]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   33 `chn_channel_info_127` 118 `[labyrinth_paradox]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   34 `chn_channel_info_121` 113   `[world_boss]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   35 `chn_channel_info_066` 69        `[miang]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   36 `chn_channel_info_066` 69        `[miang]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   37 `chn_channel_info_118` 106 `[bleeding_mine]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   38 `chn_channel_info_113` 110 `[auction_system]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   39 `chn_channel_info_124` 115 `[survive_fighters]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   40 `chn_channel_info_109` 100 `[memory_of_feat]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   41 `chn_channel_info_116` 109 `[u_nightmare_c]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   42 `chn_channel_info_110` 101     `[moonlake]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   43 `chn_channel_info_105` 102    `[azuremain]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   44 `chn_channel_info_106` 103 `[temple_of_death]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   45 `chn_channel_info_117` 108  `[u_nightmare]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   46 `chn_channel_info_125` 116 `[grand_turtle_lib]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   47 `chn_channel_info_126` 117 `[castle_of_apostate]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   48 `chn_channel_info_130` 122 `[the_final_trial]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   49 `chn_channel_info_112` 99 `[venus_legion]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   50 `chn_channel_info_129` 119   `[apocalypse]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   51 `chn_channel_info_129` 119   `[apocalypse]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   52 `chn_channel_info_129` 119   `[apocalypse]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   53 `chn_channel_info_129` 119   `[apocalypse]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   54 `chn_channel_info_115` 107  `[nabel_match]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   55 `chn_channel_info_114` 98   `[nabel_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   56 `chn_channel_info_120` 111 `[inae_dusk_war_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   57 `chn_channel_info_123` 120 `[delezie_raid_match]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   58 `chn_channel_info_122` 112 `[delezie_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   59 `chn_channel_info_122` 112 `[delezie_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   60 `chn_channel_info_122` 112 `[delezie_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   61 `chn_channel_info_134` 130 `[defOfAfterGlow]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   62 `chn_channel_info_132` 126 `[michaela_match]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   63 `chn_channel_info_133` 121 `[michaela_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   64 `chn_channel_info_133` 121 `[michaela_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   65 `chn_channel_info_133` 121 `[michaela_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   66 `chn_channel_info_133` 121 `[michaela_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+[/server]
+[server] 2
+    1 `chn_channel_info_002`  3        `[trade]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+    2 `chn_channel_info_044` 13         `[none]`  0.0  0.0 29.0  4.0  1.0 50.0 200.0  0.0  0.0  0.0  0.0 ``
+    3 `chn_channel_info_045`  8         `[none]`  0.0  0.0 29.0  0.0  1.0 50.0 200.0  0.0  0.0  0.0  0.0 ``
+    4 `chn_channel_info_048` 45     `[fiendwar]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+    5 `chn_channel_info_054` 50    `[Prey_Raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+    6 `chn_channel_info_055` 56 `[xian_village]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+    7 `chn_channel_info_065` 63       `[oculus]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+    8 `chn_channel_info_069` 67  `[siroco_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+    9 `chn_channel_info_070` 68 `[siroco_guide]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   10 `chn_channel_info_073` 73 `[black_purgatory]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   11 `chn_channel_info_076` 76    `[ozma_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   12 `chn_channel_info_078` 78   `[ozma_guide]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   13 `chn_channel_info_098` 95   `[borderline]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   14 `chn_channel_info_083` 81 `[ispins_legion]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   15 `chn_channel_info_087` 84 `[myres_legion]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   16 `chn_channel_info_097` 91 `[duskyisland_legion]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   17 `chn_channel_info_102` 96   `[foa_legion]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   18 `chn_channel_info_084` 83    `[pre_bakal]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   19 `chn_channel_info_100` 92  `[pre_asrahan]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   20 `chn_channel_info_085` 82   `[bakal_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   21 `chn_channel_info_101` 93 `[asrahan_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   22 `channel_slot_name_11` 22 `[bel_myre_duchy]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   23 `channel_slot_name_11` 22 `[bel_myre_duchy]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   24 `channel_slot_name_11` 22 `[bel_myre_duchy]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   25 `channel_slot_name_13` 22 `[ziben_kingdom]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   26 `channel_slot_name_13` 22 `[ziben_kingdom]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   27 `channel_slot_name_14` 22 `[evildom_world]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   28 `channel_slot_name_14` 22 `[evildom_world]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   29 `chn_channel_info_111` 22  `[white_ocean]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   30 `chn_channel_info_111` 22  `[white_ocean]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   31 `chn_channel_info_104` 22 `[sunken_depths]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   32 `chn_channel_info_104` 22 `[sunken_depths]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   33 `chn_channel_info_128` 22 `[sky_of_1k_seas]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   34 `chn_channel_info_128` 22 `[sky_of_1k_seas]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   35 `chn_channel_info_128` 22 `[sky_of_1k_seas]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   36 `chn_channel_info_128` 22 `[sky_of_1k_seas]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   37 `chn_channel_info_128` 22 `[sky_of_1k_seas]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   38 `chn_channel_info_128` 22 `[sky_of_1k_seas]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   39 `chn_channel_info_128` 22 `[sky_of_1k_seas]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   40 `chn_channel_info_128` 22 `[sky_of_1k_seas]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   41 `chn_channel_info_128` 22 `[sky_of_1k_seas]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   42 `chn_channel_info_127` 118 `[labyrinth_paradox]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   43 `chn_channel_info_127` 118 `[labyrinth_paradox]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   44 `chn_channel_info_121` 113   `[world_boss]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   45 `chn_channel_info_066` 69        `[miang]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   46 `chn_channel_info_066` 69        `[miang]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   47 `chn_channel_info_066` 69        `[miang]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   48 `chn_channel_info_066` 69        `[miang]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   49 `chn_channel_info_118` 106 `[bleeding_mine]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   50 `chn_channel_info_113` 110 `[auction_system]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   51 `chn_channel_info_124` 115 `[survive_fighters]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   52 `chn_channel_info_109` 100 `[memory_of_feat]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   53 `chn_channel_info_116` 109 `[u_nightmare_c]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   54 `chn_channel_info_110` 101     `[moonlake]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   55 `chn_channel_info_105` 102    `[azuremain]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   56 `chn_channel_info_106` 103 `[temple_of_death]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   57 `chn_channel_info_117` 108  `[u_nightmare]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   58 `chn_channel_info_125` 116 `[grand_turtle_lib]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   59 `chn_channel_info_126` 117 `[castle_of_apostate]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   60 `chn_channel_info_130` 122 `[the_final_trial]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   61 `chn_channel_info_130` 122 `[the_final_trial]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   62 `chn_channel_info_112` 99 `[venus_legion]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   63 `chn_channel_info_129` 119   `[apocalypse]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   64 `chn_channel_info_129` 119   `[apocalypse]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   65 `chn_channel_info_129` 119   `[apocalypse]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   66 `chn_channel_info_129` 119   `[apocalypse]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   67 `chn_channel_info_129` 119   `[apocalypse]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   68 `chn_channel_info_129` 119   `[apocalypse]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   69 `chn_channel_info_115` 107  `[nabel_match]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   70 `chn_channel_info_114` 98   `[nabel_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   71 `chn_channel_info_120` 111 `[inae_dusk_war_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   72 `chn_channel_info_123` 120 `[delezie_raid_match]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   73 `chn_channel_info_122` 112 `[delezie_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   74 `chn_channel_info_122` 112 `[delezie_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   75 `chn_channel_info_122` 112 `[delezie_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   76 `chn_channel_info_122` 112 `[delezie_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   77 `chn_channel_info_122` 112 `[delezie_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   78 `chn_channel_info_134` 130 `[defOfAfterGlow]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   79 `chn_channel_info_132` 126 `[michaela_match]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   80 `chn_channel_info_133` 121 `[michaela_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   81 `chn_channel_info_133` 121 `[michaela_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   82 `chn_channel_info_133` 121 `[michaela_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   83 `chn_channel_info_133` 121 `[michaela_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   84 `chn_channel_info_133` 121 `[michaela_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+[/server]
+[server] 3
+    1 `chn_channel_info_002`  3        `[trade]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+    2 `chn_channel_info_044` 13         `[none]`  0.0  0.0 29.0  4.0  1.0 50.0 200.0  0.0  0.0  0.0  0.0 ``
+    3 `chn_channel_info_045`  8         `[none]`  0.0  0.0 29.0  0.0  1.0 50.0 200.0  0.0  0.0  0.0  0.0 ``
+    4 `chn_channel_info_048` 45     `[fiendwar]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+    5 `chn_channel_info_054` 50    `[Prey_Raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+    6 `chn_channel_info_055` 56 `[xian_village]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+    7 `chn_channel_info_065` 63       `[oculus]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+    8 `chn_channel_info_069` 67  `[siroco_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+    9 `chn_channel_info_070` 68 `[siroco_guide]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   10 `chn_channel_info_073` 73 `[black_purgatory]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   11 `chn_channel_info_076` 76    `[ozma_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   12 `chn_channel_info_078` 78   `[ozma_guide]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   13 `chn_channel_info_098` 95   `[borderline]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   14 `chn_channel_info_083` 81 `[ispins_legion]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   15 `chn_channel_info_087` 84 `[myres_legion]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   16 `chn_channel_info_097` 91 `[duskyisland_legion]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   17 `chn_channel_info_102` 96   `[foa_legion]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   18 `chn_channel_info_084` 83    `[pre_bakal]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   19 `chn_channel_info_100` 92  `[pre_asrahan]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   20 `chn_channel_info_085` 82   `[bakal_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   21 `chn_channel_info_101` 93 `[asrahan_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   22 `channel_slot_name_11` 22 `[bel_myre_duchy]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   23 `channel_slot_name_11` 22 `[bel_myre_duchy]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   24 `channel_slot_name_13` 22 `[ziben_kingdom]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   25 `channel_slot_name_14` 22 `[evildom_world]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   26 `chn_channel_info_111` 22  `[white_ocean]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   27 `chn_channel_info_111` 22  `[white_ocean]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   28 `chn_channel_info_104` 22 `[sunken_depths]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   29 `chn_channel_info_128` 22 `[sky_of_1k_seas]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   30 `chn_channel_info_128` 22 `[sky_of_1k_seas]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   31 `chn_channel_info_128` 22 `[sky_of_1k_seas]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   32 `chn_channel_info_128` 22 `[sky_of_1k_seas]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   33 `chn_channel_info_128` 22 `[sky_of_1k_seas]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   34 `chn_channel_info_128` 22 `[sky_of_1k_seas]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   35 `chn_channel_info_128` 22 `[sky_of_1k_seas]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   36 `chn_channel_info_127` 118 `[labyrinth_paradox]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   37 `chn_channel_info_121` 113   `[world_boss]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   38 `chn_channel_info_066` 69        `[miang]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   39 `chn_channel_info_066` 69        `[miang]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   40 `chn_channel_info_066` 69        `[miang]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   41 `chn_channel_info_118` 106 `[bleeding_mine]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   42 `chn_channel_info_113` 110 `[auction_system]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   43 `chn_channel_info_124` 115 `[survive_fighters]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   44 `chn_channel_info_109` 100 `[memory_of_feat]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   45 `chn_channel_info_116` 109 `[u_nightmare_c]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   46 `chn_channel_info_110` 101     `[moonlake]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   47 `chn_channel_info_105` 102    `[azuremain]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   48 `chn_channel_info_106` 103 `[temple_of_death]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   49 `chn_channel_info_117` 108  `[u_nightmare]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   50 `chn_channel_info_125` 116 `[grand_turtle_lib]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   51 `chn_channel_info_126` 117 `[castle_of_apostate]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   52 `chn_channel_info_130` 122 `[the_final_trial]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   53 `chn_channel_info_112` 99 `[venus_legion]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   54 `chn_channel_info_129` 119   `[apocalypse]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   55 `chn_channel_info_129` 119   `[apocalypse]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   56 `chn_channel_info_129` 119   `[apocalypse]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   57 `chn_channel_info_129` 119   `[apocalypse]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   58 `chn_channel_info_115` 107  `[nabel_match]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   59 `chn_channel_info_114` 98   `[nabel_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   60 `chn_channel_info_120` 111 `[inae_dusk_war_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   61 `chn_channel_info_123` 120 `[delezie_raid_match]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   62 `chn_channel_info_122` 112 `[delezie_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   63 `chn_channel_info_122` 112 `[delezie_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   64 `chn_channel_info_122` 112 `[delezie_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   65 `chn_channel_info_122` 112 `[delezie_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   66 `chn_channel_info_134` 130 `[defOfAfterGlow]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   67 `chn_channel_info_132` 126 `[michaela_match]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   68 `chn_channel_info_133` 121 `[michaela_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   69 `chn_channel_info_133` 121 `[michaela_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   70 `chn_channel_info_133` 121 `[michaela_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   71 `chn_channel_info_133` 121 `[michaela_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   72 `chn_channel_info_133` 121 `[michaela_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+[/server]
+[server] 4
+    1 `chn_channel_info_002`  3        `[trade]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+    2 `chn_channel_info_044` 13         `[none]`  0.0  0.0 29.0  4.0  1.0 50.0 200.0  0.0  0.0  0.0  0.0 ``
+    3 `chn_channel_info_045`  8         `[none]`  0.0  0.0 29.0  0.0  1.0 50.0 200.0  0.0  0.0  0.0  0.0 ``
+    4 `chn_channel_info_048` 45     `[fiendwar]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+    5 `chn_channel_info_054` 50    `[Prey_Raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+    6 `chn_channel_info_055` 56 `[xian_village]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+    7 `chn_channel_info_065` 63       `[oculus]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+    8 `chn_channel_info_069` 67  `[siroco_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+    9 `chn_channel_info_070` 68 `[siroco_guide]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   10 `chn_channel_info_073` 73 `[black_purgatory]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   11 `chn_channel_info_076` 76    `[ozma_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   12 `chn_channel_info_078` 78   `[ozma_guide]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   13 `chn_channel_info_098` 95   `[borderline]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   14 `chn_channel_info_083` 81 `[ispins_legion]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   15 `chn_channel_info_087` 84 `[myres_legion]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   16 `chn_channel_info_097` 91 `[duskyisland_legion]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   17 `chn_channel_info_102` 96   `[foa_legion]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   18 `chn_channel_info_084` 83    `[pre_bakal]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   19 `chn_channel_info_100` 92  `[pre_asrahan]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   20 `chn_channel_info_085` 82   `[bakal_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   21 `chn_channel_info_101` 93 `[asrahan_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   22 `channel_slot_name_11` 22 `[bel_myre_duchy]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   23 `channel_slot_name_11` 22 `[bel_myre_duchy]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   24 `channel_slot_name_13` 22 `[ziben_kingdom]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   25 `channel_slot_name_14` 22 `[evildom_world]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   26 `chn_channel_info_111` 22  `[white_ocean]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   27 `chn_channel_info_104` 22 `[sunken_depths]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   28 `chn_channel_info_128` 22 `[sky_of_1k_seas]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   29 `chn_channel_info_128` 22 `[sky_of_1k_seas]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   30 `chn_channel_info_128` 22 `[sky_of_1k_seas]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   31 `chn_channel_info_128` 22 `[sky_of_1k_seas]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   32 `chn_channel_info_128` 22 `[sky_of_1k_seas]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   33 `chn_channel_info_127` 118 `[labyrinth_paradox]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   34 `chn_channel_info_121` 113   `[world_boss]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   35 `chn_channel_info_066` 69        `[miang]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   36 `chn_channel_info_066` 69        `[miang]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   37 `chn_channel_info_066` 69        `[miang]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   38 `chn_channel_info_118` 106 `[bleeding_mine]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   39 `chn_channel_info_113` 110 `[auction_system]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   40 `chn_channel_info_124` 115 `[survive_fighters]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   41 `chn_channel_info_109` 100 `[memory_of_feat]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   42 `chn_channel_info_116` 109 `[u_nightmare_c]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   43 `chn_channel_info_110` 101     `[moonlake]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   44 `chn_channel_info_105` 102    `[azuremain]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   45 `chn_channel_info_106` 103 `[temple_of_death]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   46 `chn_channel_info_117` 108  `[u_nightmare]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   47 `chn_channel_info_125` 116 `[grand_turtle_lib]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   48 `chn_channel_info_126` 117 `[castle_of_apostate]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   49 `chn_channel_info_130` 122 `[the_final_trial]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   50 `chn_channel_info_112` 99 `[venus_legion]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   51 `chn_channel_info_129` 119   `[apocalypse]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   52 `chn_channel_info_129` 119   `[apocalypse]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   53 `chn_channel_info_129` 119   `[apocalypse]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   54 `chn_channel_info_115` 107  `[nabel_match]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   55 `chn_channel_info_114` 98   `[nabel_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   56 `chn_channel_info_120` 111 `[inae_dusk_war_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   57 `chn_channel_info_123` 120 `[delezie_raid_match]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   58 `chn_channel_info_122` 112 `[delezie_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   59 `chn_channel_info_122` 112 `[delezie_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   60 `chn_channel_info_122` 112 `[delezie_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   61 `chn_channel_info_134` 130 `[defOfAfterGlow]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   62 `chn_channel_info_132` 126 `[michaela_match]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   63 `chn_channel_info_133` 121 `[michaela_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   64 `chn_channel_info_133` 121 `[michaela_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   65 `chn_channel_info_133` 121 `[michaela_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   66 `chn_channel_info_133` 121 `[michaela_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+[/server]
+[twins] 5	1
+[/twins]
+[twins] 6	2
+[/twins]
+[twins] 7	3
+[/twins]
+[server] 8
+   50 `channel_info_cname_92`  0       `[Antwer]`  2.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   54 `channel_info_cname_92`  0   `[north_myre]`  2.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   56 `channel_info_cname_53`  0   `[north_myre]`  2.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   57 `channel_info_cname_53`  0   `[north_myre]`  2.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+  200 `channel_info_cname_53`  0   `[north_myre]`  2.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+  201 `channel_info_cname_509`  0   `[impossible]`  2.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+  202 `channel_info_cname_8000`  0   `[impossible]`  2.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+  203 `channel_info_cname_8000`  0   `[impossible]`  2.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+[/server]
+[twins] 9	1
+[/twins]
+[twins] 10	2
+[/twins]
+[twins] 11	3
+[/twins]
+[twins] 12	4
+[/twins]
+[twins] 13	2
+[/twins]
+[twins] 14	3
+[/twins]
+[twins] 15	1
+[/twins]
+[twins] 16	3
+[/twins]
+[twins] 17	1
+[/twins]
+[twins] 18	2
+[/twins]
+[twins] 19	2
+[/twins]
+[twins] 20	3
+[/twins]
+[twins] 21	3
+[/twins]
+[twins] 22	1
+[/twins]
+[twins] 23	2
+[/twins]
+[twins] 24	1
+[/twins]
+[twins] 25	1
+[/twins]
+[twins] 26	4
+[/twins]
+[twins] 27	2
+[/twins]
+[twins] 28	1
+[/twins]
+[twins] 29	3
+[/twins]
+[twins] 30	3
+[/twins]
+[twins] 31	2
+[/twins]
+[twins] 32	2
+[/twins]
+[twins] 33	1
+[/twins]
+[twins] 34	1
+[/twins]
+[twins] 35	2
+[/twins]
+[twins] 36	3
+[/twins]
+[twins] 37	2
+[/twins]
+[twins] 38	2
+[/twins]
+[twins] 39	1
+[/twins]
+[twins] 40	2
+[/twins]
+[twins] 41	3
+[/twins]
+[twins] 42	2
+[/twins]
+[twins] 43	2
+[/twins]
+[twins] 44	3
+[/twins]
+[twins] 45	1
+[/twins]
+[twins] 46	4
+[/twins]
+[server] 47
+    1 `chn_channel_info_002`  3        `[trade]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+    2 `chn_channel_info_044` 13         `[none]`  0.0  0.0 29.0  4.0  1.0 50.0 200.0  0.0  0.0  0.0  0.0 ``
+    3 `chn_channel_info_045`  8         `[none]`  0.0  0.0 29.0  0.0  1.0 50.0 200.0  0.0  0.0  0.0  0.0 ``
+    4 `chn_channel_info_048` 45     `[fiendwar]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+    5 `chn_channel_info_054` 50    `[Prey_Raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+    6 `chn_channel_info_055` 56 `[xian_village]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+    7 `chn_channel_info_065` 63       `[oculus]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+    8 `chn_channel_info_069` 67  `[siroco_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+    9 `chn_channel_info_070` 68 `[siroco_guide]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   10 `chn_channel_info_073` 73 `[black_purgatory]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   11 `chn_channel_info_076` 76    `[ozma_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   12 `chn_channel_info_078` 78   `[ozma_guide]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   13 `chn_channel_info_098` 95   `[borderline]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   14 `chn_channel_info_083` 81 `[ispins_legion]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   15 `chn_channel_info_087` 84 `[myres_legion]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   16 `chn_channel_info_097` 91 `[duskyisland_legion]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   17 `chn_channel_info_102` 96   `[foa_legion]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   18 `chn_channel_info_084` 83    `[pre_bakal]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   19 `chn_channel_info_100` 92  `[pre_asrahan]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   20 `chn_channel_info_085` 82   `[bakal_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   21 `chn_channel_info_101` 93 `[asrahan_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   22 `channel_slot_name_11` 22 `[bel_myre_duchy]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   23 `channel_slot_name_13` 22 `[ziben_kingdom]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   24 `channel_slot_name_14` 22 `[evildom_world]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   25 `chn_channel_info_111` 22  `[white_ocean]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   26 `chn_channel_info_104` 22 `[sunken_depths]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   27 `chn_channel_info_128` 22 `[sky_of_1k_seas]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   28 `chn_channel_info_128` 22 `[sky_of_1k_seas]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   29 `chn_channel_info_128` 22 `[sky_of_1k_seas]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   30 `chn_channel_info_128` 22 `[sky_of_1k_seas]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   31 `chn_channel_info_127` 118 `[labyrinth_paradox]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   32 `chn_channel_info_121` 113   `[world_boss]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   33 `chn_channel_info_066` 69        `[miang]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   34 `chn_channel_info_118` 106 `[bleeding_mine]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   35 `chn_channel_info_113` 110 `[auction_system]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   36 `chn_channel_info_124` 115 `[survive_fighters]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   37 `chn_channel_info_109` 100 `[memory_of_feat]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   38 `chn_channel_info_116` 109 `[u_nightmare_c]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   39 `chn_channel_info_110` 101     `[moonlake]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   40 `chn_channel_info_105` 102    `[azuremain]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   41 `chn_channel_info_106` 103 `[temple_of_death]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   42 `chn_channel_info_117` 108  `[u_nightmare]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   43 `chn_channel_info_125` 116 `[grand_turtle_lib]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   44 `chn_channel_info_126` 117 `[castle_of_apostate]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   45 `chn_channel_info_130` 122 `[the_final_trial]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   46 `chn_channel_info_112` 99 `[venus_legion]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   47 `chn_channel_info_129` 119   `[apocalypse]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   48 `chn_channel_info_129` 119   `[apocalypse]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   49 `chn_channel_info_115` 107  `[nabel_match]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   50 `chn_channel_info_114` 98   `[nabel_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   51 `chn_channel_info_120` 111 `[inae_dusk_war_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   52 `chn_channel_info_123` 120 `[delezie_raid_match]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   53 `chn_channel_info_122` 112 `[delezie_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   54 `chn_channel_info_122` 112 `[delezie_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   55 `chn_channel_info_134` 130 `[defOfAfterGlow]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   56 `chn_channel_info_132` 126 `[michaela_match]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   57 `chn_channel_info_133` 121 `[michaela_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   58 `chn_channel_info_133` 121 `[michaela_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   59 `chn_channel_info_133` 121 `[michaela_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   60 `chn_channel_info_133` 121 `[michaela_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+[/server]
+[twins] 48	1
+[/twins]
+[twins] 49	1
+[/twins]
+[twins] 50	1
+[/twins]
+[twins] 51	47
+[/twins]
+[twins] 52	1
+[/twins]
+[twins] 53	3
+[/twins]
+[twins] 54	2
+[/twins]
+[twins] 55	3
+[/twins]
+[twins] 56	4
+[/twins]
+[twins] 57	47
+[/twins]
+[twins] 58	3
+[/twins]
+[twins] 59	47
+[/twins]
+[twins] 61	47
+[/twins]
+[twins] 62	3
+[/twins]
+[twins] 63	1
+[/twins]
+[twins] 64	1
+[/twins]
+[twins] 65	1
+[/twins]
+[twins] 66	1
+[/twins]
+[twins] 67	47
+[/twins]
+[twins] 68	1
+[/twins]
+[twins] 69	47
+[/twins]
+[twins] 70	4
+[/twins]
+[twins] 71	1
+[/twins]
+[twins] 72	47
+[/twins]
+[twins] 73	1
+[/twins]
+[twins] 74	1
+[/twins]
+[twins] 75	47
+[/twins]
+[twins] 76	1
+[/twins]
+[twins] 77	47
+[/twins]
+[twins] 78	47
+[/twins]
+[server] 79
+    1 `chn_channel_info_002`  3        `[trade]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+    2 `chn_channel_info_044` 13         `[none]`  0.0  0.0 29.0  4.0  1.0 50.0 200.0  0.0  0.0  0.0  0.0 ``
+    3 `chn_channel_info_045`  8         `[none]`  0.0  0.0 29.0  0.0  1.0 50.0 200.0  0.0  0.0  0.0  0.0 ``
+    4 `chn_channel_info_048` 45     `[fiendwar]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+    5 `chn_channel_info_054` 50    `[Prey_Raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+    6 `chn_channel_info_055` 56 `[xian_village]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+    7 `chn_channel_info_065` 63       `[oculus]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+    8 `chn_channel_info_069` 67  `[siroco_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+    9 `chn_channel_info_070` 68 `[siroco_guide]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   10 `chn_channel_info_073` 73 `[black_purgatory]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   11 `chn_channel_info_076` 76    `[ozma_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   12 `chn_channel_info_078` 78   `[ozma_guide]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   13 `chn_channel_info_098` 95   `[borderline]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   14 `chn_channel_info_083` 81 `[ispins_legion]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   15 `chn_channel_info_087` 84 `[myres_legion]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   16 `chn_channel_info_097` 91 `[duskyisland_legion]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   17 `chn_channel_info_102` 96   `[foa_legion]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   18 `chn_channel_info_084` 83    `[pre_bakal]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   19 `chn_channel_info_100` 92  `[pre_asrahan]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   20 `chn_channel_info_085` 82   `[bakal_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   21 `chn_channel_info_101` 93 `[asrahan_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   22 `channel_slot_name_11` 22 `[bel_myre_duchy]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   23 `channel_slot_name_13` 22 `[ziben_kingdom]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   24 `channel_slot_name_14` 22 `[evildom_world]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   25 `chn_channel_info_111` 22  `[white_ocean]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   26 `chn_channel_info_104` 22 `[sunken_depths]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   27 `chn_channel_info_128` 22 `[sky_of_1k_seas]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   28 `chn_channel_info_128` 22 `[sky_of_1k_seas]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   29 `chn_channel_info_128` 22 `[sky_of_1k_seas]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   30 `chn_channel_info_127` 118 `[labyrinth_paradox]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   31 `chn_channel_info_121` 113   `[world_boss]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   32 `chn_channel_info_066` 69        `[miang]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   33 `chn_channel_info_118` 106 `[bleeding_mine]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   34 `chn_channel_info_113` 110 `[auction_system]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   35 `chn_channel_info_124` 115 `[survive_fighters]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   36 `chn_channel_info_109` 100 `[memory_of_feat]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   37 `chn_channel_info_116` 109 `[u_nightmare_c]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   38 `chn_channel_info_110` 101     `[moonlake]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   39 `chn_channel_info_105` 102    `[azuremain]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   40 `chn_channel_info_106` 103 `[temple_of_death]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   41 `chn_channel_info_117` 108  `[u_nightmare]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   42 `chn_channel_info_125` 116 `[grand_turtle_lib]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   43 `chn_channel_info_126` 117 `[castle_of_apostate]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   44 `chn_channel_info_130` 122 `[the_final_trial]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   45 `chn_channel_info_112` 99 `[venus_legion]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   46 `chn_channel_info_129` 119   `[apocalypse]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   47 `chn_channel_info_129` 119   `[apocalypse]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   48 `chn_channel_info_129` 119   `[apocalypse]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   49 `chn_channel_info_115` 107  `[nabel_match]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   50 `chn_channel_info_114` 98   `[nabel_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   51 `chn_channel_info_120` 111 `[inae_dusk_war_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   52 `chn_channel_info_123` 120 `[delezie_raid_match]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   53 `chn_channel_info_122` 112 `[delezie_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   54 `chn_channel_info_122` 112 `[delezie_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   55 `chn_channel_info_134` 130 `[defOfAfterGlow]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   56 `chn_channel_info_132` 126 `[michaela_match]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   57 `chn_channel_info_133` 121 `[michaela_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   58 `chn_channel_info_133` 121 `[michaela_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   59 `chn_channel_info_133` 121 `[michaela_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+   60 `chn_channel_info_133` 121 `[michaela_raid]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+[/server]
+[twins] 80	79
+[/twins]
+[twins] 81	1
+[/twins]
+[twins] 82	4
+[/twins]
+[twins] 83	47
+[/twins]
+[twins] 84	79
+[/twins]
+[twins] 85	1
+[/twins]
+[twins] 87	47
+[/twins]
+[twins] 88	1
+[/twins]
+[twins] 89	1
+[/twins]
+[twins] 90	79
+[/twins]
+[twins] 92	1
+[/twins]
+[twins] 93	79
+[/twins]
+[twins] 94	1
+[/twins]
+[twins] 95	47
+[/twins]
+[twins] 96	79
+[/twins]
+[twins] 98	1
+[/twins]
+[twins] 103	47
+[/twins]
+[twins] 104	79
+[/twins]
+[twins] 105	1
+[/twins]
+[twins] 106	47
+[/twins]
+[twins] 107	4
+[/twins]
+[twins] 109	79
+[/twins]
+[twins] 115	1
+[/twins]
+[twins] 116	79
+[/twins]
+[twins] 117	1
+[/twins]
+[twins] 118	47
+[/twins]
+[twins] 120	1
+[/twins]
+[twins] 121	47
+[/twins]
+[twins] 122	1
+[/twins]
+[twins] 123	4
+[/twins]
+[twins] 124	1
+[/twins]
+[twins] 125	47
+[/twins]
+[twins] 126	1
+[/twins]
+[twins] 127	1
+[/twins]
+[twins] 129	79
+[/twins]
+[twins] 132	47
+[/twins]
+[twins] 133	1
+[/twins]
+[twins] 134	1
+[/twins]
+[twins] 135	47
+[/twins]
