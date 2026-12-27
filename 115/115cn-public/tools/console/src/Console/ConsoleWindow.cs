@@ -8,7 +8,7 @@ namespace Dnf115;
 /// </summary>
 internal sealed partial class ConsoleWindow : Stage
 {
-    enum Page { Client, Single, Lan, Public, Accounts, Gm, Settings, More, Background }
+    enum Page { Client, Single, Lan, Public, Accounts, Gm, Plugins, Cdk, Settings, More, Background }
     /// <summary>正在做的一件长事：开服或进游戏。</summary>
     sealed class Job(Page page, bool play) { public readonly Page Page = page; public readonly bool Play = play; public readonly CancellationTokenSource Stop = new(); public bool Cancelling; }
 
@@ -75,6 +75,8 @@ internal sealed partial class ConsoleWindow : Stage
             case Page.Lan or Page.Public: ServerPage(_page == Page.Lan ? Mode.Lan : Mode.Public); break;
             case Page.Accounts: AccountsPage(); break;
             case Page.Gm: GmPage(); break;
+            case Page.Plugins: PluginsPage(); break;
+            case Page.Cdk: CdkPage(); break;
             case Page.Settings: SettingsPage(); break;
             case Page.More: MorePage(); break;
             case Page.Background: BackgroundPage(); break;
@@ -100,10 +102,12 @@ internal sealed partial class ConsoleWindow : Stage
         Add(R(28, 60, 180, 24), (p, _) => { p.Fill(R(28, 68, 8, 8), color, 2); p.Text(text, R(44, 60, 160, 24), 14, Ink.Mute, false); });
 
         float y = 118;
-        Nav("user", "单机", Page.Single, true); Nav("lan", "局域网", Page.Lan, true); Nav("globe", "公网", Page.Public, true);
-        y += 20;
-        Nav("users", "账号角色", Page.Accounts); Nav("web", "网页 GM", Page.Gm);
-        Item("ticket", "CDK 兑换", null, false, false, "敬请期待");
+        Nav("user", "单机", Page.Single, true);
+        Nav("lan", "局域网", Page.Lan, true); Nav("globe", "公网", Page.Public, true);
+        y += 8;
+        Nav("users", "账号角色", Page.Accounts); Nav("web", "GM 工具", Page.Gm);
+        Nav("plugin", "插件", Page.Plugins);
+        Nav("ticket", "CDK 兑换", Page.Cdk);
         Item("tune", "设置", () => Go(Page.Settings), _page is Page.Settings or Page.More or Page.Background,
             false, _available != null ? "新" : null, _available != null);
         y = H - 20 - 46;
@@ -113,7 +117,7 @@ internal sealed partial class ConsoleWindow : Stage
             Item(icon, name, () => Go(page), _page == page || _page == Page.Client && page == (_clientFor == Mode.Public ? Page.Public : Page.Lan), big);
         void Item(string icon, string name, Action? click, bool on, bool big, string? tail = null, bool badge = false)
         {
-            float top = y, h = big ? 52 : 46;
+            float top = y, h = big ? 44 : 40;
             y += h;
             Add(R(0, top, 216, h), (p, hover) =>
             {
@@ -131,6 +135,7 @@ internal sealed partial class ConsoleWindow : Stage
     void Go(Page page)
     {
         _page = page; _note = "";
+        _townDraft = null;
         if (page == Page.Accounts) LoadAccounts();
         if (page == Page.Public && _publicIp.Length == 0) FindPublicIp();
         Rebuild();
@@ -336,13 +341,18 @@ internal sealed partial class ConsoleWindow : Stage
     }
 
     /// <summary>只开（或重启）单机服务器，不进游戏。</summary>
-    void OnlyServer() => Start(Page.Single, false, async stop =>
+    void OnlyServer() => StartSingleServer(null);
+
+    void StartSingleServer(Page? returnTo) => Start(Page.Single, false, async stop =>
     {
         _core.ServerDataDir();
         if (_status.ServerPid != null && !await _core.StopServer()) throw new OperationCanceledException();
         stop.ThrowIfCancellationRequested();
         await _core.StartServer(Mode.Single, stop);
-    }, OnlyServer);
+    }, () => StartSingleServer(returnTo), () =>
+    {
+        if (returnTo is { } page && _page == Page.Single) Go(page);
+    });
 
     void SetDefault(string account)
     {
@@ -436,7 +446,7 @@ internal sealed partial class ConsoleWindow : Stage
         Label("服务器 IP", InX, CardY + 146, 160, 24, 14, Ink.Mute);
         if (!lan) Link("复制端口", InX + InW, CardY + 147, () => { Copy(_core.OpenPorts); Tell("已复制", "请在云服务器安全组或路由器端口转发中放行：\n" + _core.OpenPorts.Replace("\r\n", "\n")); }, right: true);
         else if (!mine && Core.LocalAddresses().Count > 1) Link("更换", InX + InW, CardY + 147, () =>
-            DropDown(InX, CardY + 176, InW, Core.LocalAddresses().Take(10).Select(a => (a, a == ip, (Action)(() => { S.LanAddress = a; S.Save(); Rebuild(); })))), right: true);
+            DropDown(InX, CardY + 176, InW, Core.LocalAddresses().Take(10).Select(a => (a, a == ip, (Action)(() => { S.LanAddress = a; S.Save(); _note = ""; Rebuild(); })))), right: true);
         Label(ip.Length > 0 ? ip : lan ? "未联网" : "正在获取", InX, CardY + 170, InW, 44, 28, bold: true);
         Rule(InX, CardY + 232, InW);
         if (mine)
@@ -448,12 +458,19 @@ internal sealed partial class ConsoleWindow : Stage
             CardSecond("停止服务器", StopServer);
             return;
         }
-        float h = Para(_status.Ready ? "服务器正以其他模式运行，启动后会切换到当前模式。"
-            : lan ? "启动后可制作登录器，发给同一局域网的朋友。" : "首次开服，请先在云服务器安全组或路由器里放行端口。", InX, CardY + 248, InW);
+        float h = Para(_note.Length > 0 ? _note : _status.Ready ? "服务器正以其他模式运行，启动后会切换到当前模式。"
+            : lan ? "可以先制作登录器发给同一局域网的朋友，开服后即可连接。" : "首次开服，请先在云服务器安全组或路由器里放行端口。", InX, CardY + 248, InW);
         if (!lan && Core.ProxyOn() && S.PublicAddress.Length == 0) h += Para("检测到代理软件，自动识别的 IP 可能不准确，请核对。", InX, CardY + 252 + h, InW, color: Ink.Gold) + 4;
         if (!lan) Link("手动填写 IP", InX, CardY + 256 + h, IpDialog);
+        Link("编辑登录器", InX + InW, CardY + 256 + h, TextDialog, right: true);
         CardMain("启动服务器", () => StartServer(mode));
-        if (_status.ServerPid != null) CardSecond("停止服务器", StopServer);
+        Action? make = Core.IsServerAddress(ip) ? () => MakeLogin(mode, ip) : null;
+        if (_status.ServerPid == null) CardSecond("制作登录器", make);
+        else
+        {
+            Button("制作登录器", InX, CardY + 478, (InW - 12) / 2, 46, make);
+            Button("停止服务器", InX + (InW + 12) / 2, CardY + 478, (InW - 12) / 2, 46, StopServer);
+        }
     }
 
     void StartServer(Mode mode, bool checkClient = true)
@@ -482,8 +499,9 @@ internal sealed partial class ConsoleWindow : Stage
 
     async void FindPublicIp()
     {
-        _publicIp = await _core.PublicAddress();
-        if (_publicIp.Length == 0) _publicIp = "获取失败";
+        string address = await _core.PublicAddress();
+        // 自动识别可能晚于手动填写完成，制作和开服必须使用同一地址。
+        _publicIp = Core.IsServerAddress(S.PublicAddress) ? S.PublicAddress : address.Length > 0 ? address : "获取失败";
         if (_page == Page.Public) Rebuild();
     }
 
@@ -501,7 +519,7 @@ internal sealed partial class ConsoleWindow : Stage
             {
                 string ip = Value("ip").Trim();
                 if (ip.Length > 0 && !Core.IsServerAddress(ip)) { error = "IP 格式不正确"; ShowDialogBody(Body); return; }
-                S.PublicAddress = ip; S.Save(); _publicIp = ""; CloseDialog(); FindPublicIp();
+                S.PublicAddress = ip; S.Save(); _publicIp = _note = ""; CloseDialog(); FindPublicIp();
             }), ("取消", CloseDialog));
         }
         ShowDialogBody(Body); FocusInput("ip");
@@ -827,7 +845,7 @@ internal sealed partial class ConsoleWindow : Stage
         PageFrame("更多设置", "返回", () => Go(Page.Settings));
         float right = PageX + PageW - 36;
         _setY = CardY + 12;
-        Check("", right - 18, SetRow("允许多开", "用不同账号同时开多个游戏窗口，关闭此项不影响已打开的窗口") + 10, S.MultiOpen, () => { S.MultiOpen = !S.MultiOpen; S.Save(); Rebuild(); });
+        ButtonLeft("管理插件", right, SetRow("双开与插件", "在插件页管理城镇假人、同账号编队、内辅助和双开"), 44, () => Go(Page.Plugins));
         if (_feed == null) SetRow("自动更新", "此版本未配置更新源", placeholder: true);
         else
         {

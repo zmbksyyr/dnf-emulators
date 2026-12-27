@@ -10,6 +10,7 @@ async function api(path,body,timeoutMs) {
     const options={signal:controller.signal};
     if(writing)Object.assign(options,{method:'POST',headers:{'Content-Type':'application/json','X-GM-Request':'1'},body:JSON.stringify(body)});
     const response=await fetch('/api/'+path,options);
+    if(response.status===401){location.replace('/gm/ui/login.html');throw Error('请重新登录。');}
     const data=await response.json();
     if(!response.ok){const error=Error(data.error||'请求未完成，请稍后重试。');error.confirmed=true;error.httpStatus=response.status;error.serverDetail=!!data.error;error.data=data;throw error;}
     if(operation)window.GmOperationActivity.finish(operation,'success',data.message||'服务端已确认操作完成。');

@@ -57,6 +57,11 @@ public sealed class GameConnectionState(long connectionId, int localPort, IPacke
 	/// </summary>
 	internal bool AiCompanionHooksWarmed { get; set; }
 
+	// Only a positive response from this game connection's launcher bridge permits
+	// external guest slots. A room load (C37) is not a capability advertisement.
+	internal long? TownCompanionBridgeAccount { get; set; }
+	public bool CanDeployTownVisitors => TownCompanionBridgeAccount is long account && Session.AccountId == account;
+
 	internal bool AiCompanionDungeonSelectionArmed { get; set; }
 
 	internal DateTimeOffset AiCompanionLastColdStartRearmUtc { get; set; }

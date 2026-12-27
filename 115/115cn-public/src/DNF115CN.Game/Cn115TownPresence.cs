@@ -39,11 +39,13 @@ public sealed partial class Cn115TownPresence
         public Dictionary<long, Seen> Visible { get; } = new();
         public (uint Town, uint Area, byte Server, byte Channel, long ReloadEpoch)? ViewScope;
         public Dictionary<long, SeenCompanion> VisibleCompanions { get; } = new();
+        public volatile Street? StreetView;
+        public LogicalSession.IdentityStamp CompanionOwner;
         public (uint Town, uint Area, byte Server, byte Channel, long ReloadEpoch)? CompanionViewScope;
     }
 
     private sealed record Seen(ushort Actor, long Revision, ushort X, ushort Y, byte Motion, ushort Speed);
-    private sealed record SeenCompanion(ushort Actor, byte Level, ushort X, ushort Y, byte Motion, ushort Speed);
+    private sealed record SeenCompanion(ushort Actor, byte Level, ushort X, ushort Y, byte Motion, ushort Speed, bool Visitor);
     private sealed record Actor(Projection Owner, LogicalSession.IdentityStamp Identity, long Account, ushort Id, byte Server, byte Channel,
         byte[] Entity, byte[] Stats, uint Town, uint Area, ushort X, ushort Y, byte Motion, ushort Speed, long Revision, long Group, long ReloadEpoch);
 
@@ -143,6 +145,7 @@ public sealed partial class Cn115TownPresence
                     projection.Speed = 0;
                     projection.ReloadEpoch = 0;
                     projection.ViewScope = null;
+                    projection.StreetView = null;
                 }
                 ref byte[]? previous = ref (plain[0] == 0 ? ref projection.Entity : ref projection.Stats);
                 if (previous is null || !previous.AsSpan().SequenceEqual(plain))
@@ -400,6 +403,12 @@ public sealed partial class Cn115TownPresence
     {
         Projection[] peers;
         lock (registryGate) peers = projections.Values.Where(p => p.Connection.Session.SelectedCharacterId == actor).ToArray();
+        if (peers.Length == 0 && Inventory != null && VisibleTownBot(viewer, actor) is { } bot)
+        {
+            foreach (byte[] frame in Inventory.BuildTownBotFrames(viewer, bot, inspect: view == 3))
+                await SendSealedTownPeerAsync(viewer, frame, ct);
+            return;
+        }
         if (peers.Length != 1) return;
         GameConnectionState targetConn = peers[0].Connection;
         if (!CanInspectPeer(viewer, targetConn, actor)) return;
@@ -627,6 +636,7 @@ public sealed partial class Cn115TownPresence
         {
             receiver.VisibleCompanions.Clear();
             receiver.CompanionViewScope = null;
+            receiver.StreetView = null;
             return;
         }
         if (c.QuestAdventure != null || c.PendingReturnTownCharacterId.HasValue || (c.SceneEntrySent && !c.TutorialReturnSent))
@@ -634,6 +644,7 @@ public sealed partial class Cn115TownPresence
             // Dungeon entry / town transition unloads town actors on the client automatically.
             receiver.VisibleCompanions.Clear();
             receiver.CompanionViewScope = null;
+            receiver.StreetView = null;
             return;
         }
         if (c.QuestDungeonMenu)
@@ -669,8 +680,8 @@ public sealed partial class Cn115TownPresence
                 && receiver.Town == townId && receiver.Area == areaId;
             leaderX = c.QuestTownX > 0 ? c.QuestTownX : receiver.X;
             leaderY = c.QuestTownY > 0 ? c.QuestTownY : receiver.Y;
-            leaderMotion = receiver.Motion;
-            leaderSpeed = receiver.Speed > 0 ? receiver.Speed : (ushort)220;
+            leaderMotion = receiver.Motion == 0 ? (byte)5 : receiver.Motion;
+            leaderSpeed = receiver.Speed > 0 ? receiver.Speed : (ushort)100;
             reloadEpoch = receiver.ReloadEpoch;
         }
         if (!placedInArea || (leaderX == 0 && leaderY == 0))
@@ -679,8 +690,9 @@ public sealed partial class Cn115TownPresence
         }
 
         var scope = (townId, areaId, c.Cn115ServerNo, c.Cn115ChannelNo, reloadEpoch);
-        if (receiver.CompanionViewScope != scope)
+        if (receiver.CompanionViewScope != scope || receiver.CompanionOwner != owner)
         {
+            receiver.CompanionOwner = owner;
             receiver.VisibleCompanions.Clear();
             receiver.CompanionViewScope = scope;
         }
@@ -688,10 +700,30 @@ public sealed partial class Cn115TownPresence
         IReadOnlyList<CharacterRecord> active = AiCompanions!.GetConfig(accountId).Enabled
             ? AiCompanions.GetActiveCompanions(accountId, selfCharId, EliteCompanionWireCn115.MaxCompanions)
             : Array.Empty<CharacterRecord>();
+        var invited = Parties?.Find(c)?.Members.Select(m => m.TownBot).OfType<TownBotLoadout>().ToArray() ?? [];
+        Street? street = BuildStreet(receiver, owner, scope, leaderX, leaderY, invited);
+        var bots = invited.ToDictionary(b => b.Character.Id);
         var activeById = active.ToDictionary(ch => ch.Id);
+        foreach (var bot in invited) activeById.TryAdd(bot.Character.Id, bot.Character);
+        // Player commands only move the squad. The street clock handles bystanders.
+        long[] followers = activeById.Keys.ToArray();
+        bool sameStreet = street != null && ReferenceEquals(street, receiver.StreetView)
+            && street.Followers.AsSpan().SequenceEqual(followers);
+        var idle = new Dictionary<long, Guest>();
+        if (!sameStreet && street != null)
+            foreach (Guest guest in street.Guests)
+            {
+                if (bots.TryAdd(guest.Bot.Character.Id, guest.Bot))
+                {
+                    idle.Add(guest.Bot.Character.Id, guest);
+                    activeById.Add(guest.Bot.Character.Id, guest.Bot.Character);
+                }
+                else guest.Goal = 0; // Hand an in-flight visitor to formation, no later street stop.
+            }
+        var models = activeById.Values.ToArray();
 
         // 1. Remove companions that were toggled off or dismissed from the squad.
-        foreach (KeyValuePair<long, SeenCompanion> old in receiver.VisibleCompanions.ToArray())
+        foreach (KeyValuePair<long, SeenCompanion> old in sameStreet ? [] : receiver.VisibleCompanions.ToArray())
         {
             if (activeById.ContainsKey(old.Key))
             {
@@ -703,6 +735,7 @@ public sealed partial class Cn115TownPresence
             }
             await RemovePeer(c, old.Value.Actor, ct).ConfigureAwait(false);
             receiver.VisibleCompanions.Remove(old.Key);
+            if (old.Value.Visitor) continue;
             c.ProjectedSocialCompanionIds.Remove(old.Key);
             // Re-register lightweight N2 appearance (no N23 placement) so the alt stays hidden on
             // the street yet immediately clickable again inside L-key Social ("冒险团好友").
@@ -726,33 +759,48 @@ public sealed partial class Cn115TownPresence
         }
 
         // 2. Place newly active companions beside the leader and follow leader motion via N22.
-        for (int idx = 0; idx < active.Count; idx++)
+        for (int idx = 0; idx < models.Length; idx++)
         {
-            CharacterRecord comp = active[idx];
+            CharacterRecord comp = models[idx];
             if (!c.Session.Owns(owner) || c.QuestAdventure != null || c.StreamBroken)
             {
                 return;
             }
             ushort actorId = checked((ushort)comp.Id);
-            (ushort tx, ushort ty) = ComputeCompanionFormation(leaderX, leaderY, idx);
+            bool waiting = idle.TryGetValue(comp.Id, out Guest? guest);
+            if (waiting && guest!.Goal != 0) continue; // Another visitor was invited mid-stride.
+            (ushort tx, ushort ty) = waiting ? (guest!.X, guest.Y) : ComputeCompanionFormation(leaderX, leaderY, idx);
             bool known = receiver.VisibleCompanions.TryGetValue(comp.Id, out SeenCompanion? prev);
             if (!known || prev!.Level != comp.Level)
             {
                 try
                 {
-                    await SendSealedTownPeerAsync(c, Inventory!.BuildAppearance(c, comp), ct).ConfigureAwait(false);
-                    c.ProjectedSocialCompanionIds.Add(comp.Id);
-                    await SendSealedTownPeerAsync(c, Inventory.BuildStats(c, comp), ct).ConfigureAwait(false);
+                    if (bots.TryGetValue(comp.Id, out TownBotLoadout? bot))
+                    {
+                        foreach (byte[] frame in Inventory!.BuildTownBotFrames(c, bot))
+                            await SendSealedTownPeerAsync(c, frame, ct).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await SendSealedTownPeerAsync(c, Inventory!.BuildAppearance(c, comp), ct).ConfigureAwait(false);
+                        c.ProjectedSocialCompanionIds.Add(comp.Id);
+                        await SendSealedTownPeerAsync(c, Inventory.BuildStats(c, comp), ct).ConfigureAwait(false);
+                    }
                     byte[] position = placement.ToArray();
                     BinaryPrimitives.WriteUInt16LittleEndian(position, actorId);
                     BinaryPrimitives.WriteUInt32LittleEndian(position.AsSpan(2), townId);
                     BinaryPrimitives.WriteUInt32LittleEndian(position.AsSpan(6), areaId);
                     BinaryPrimitives.WriteUInt16LittleEndian(position.AsSpan(10), tx);
                     BinaryPrimitives.WriteUInt16LittleEndian(position.AsSpan(12), ty);
-                    position[14] = 0;
+                    // N23 action 5 alone defaults to facing left. For a right-facing arrival use
+                    // the native 6 -> 5 pair at the same coordinates, never an ongoing walk.
+                    bool faceRight = waiting && Random.Shared.Next(2) != 0;
+                    position[14] = faceRight ? (byte)6 : (byte)5;
                     await Send(c, 23, position, ct).ConfigureAwait(false);
-                    receiver.VisibleCompanions[comp.Id] = new SeenCompanion(actorId, comp.Level, tx, ty, 0, leaderSpeed);
-                    log.Write(ProtocolLogLevel.Info, "AI-TOWN", $"Placed companion model actor={actorId}({comp.Name} Lv{comp.Level}) town={townId}/{areaId} pos=({tx},{ty})", c.ConnectionId);
+                    if (faceRight)
+                        await Send(c, 22, Cn110TownMotion.Notify(actorId, new(tx, ty, 5, 100)), ct).ConfigureAwait(false);
+                    receiver.VisibleCompanions[comp.Id] = new SeenCompanion(actorId, comp.Level, tx, ty, 5, 100, bot != null);
+                    if (!waiting) log.Write(ProtocolLogLevel.Info, "AI-TOWN", $"Placed companion model actor={actorId}({comp.Name} Lv{comp.Level}) town={townId}/{areaId} pos=({tx},{ty})", c.ConnectionId);
                 }
                 catch (Exception ex) when (ex is InvalidDataException or ArgumentException or OverflowException)
                 {
@@ -763,13 +811,28 @@ public sealed partial class Cn115TownPresence
             {
                 int dx = Math.Abs(tx - prev.X);
                 int dy = Math.Abs(ty - prev.Y);
-                bool shouldMove = dx >= 10 || dy >= 10 || (leaderMotion == 0 && prev.Motion != 0);
-                if (shouldMove)
+                byte motion = waiting ? (byte)5 : leaderMotion;
+                ushort speed = waiting ? (ushort)100 : leaderSpeed;
+                bool joined = !sameStreet && !waiting && street != null && !street.Followers.Contains(comp.Id);
+                if (joined || dx >= 10 || dy >= 10 || prev.Motion != motion || (motion != 5 && prev.Speed != speed))
+                    await SendCompanionMotion(receiver, prev, tx, ty, motion, speed, ct).ConfigureAwait(false);
+            }
+        }
+        // Only publish identities after successful N2/N23 placement.
+        if (!sameStreet)
+        {
+            if (street != null)
+                street = street with
                 {
-                    byte[] move = Cn110TownMotion.Notify(actorId, new Cn110TownMotion.Motion(tx, ty, leaderMotion, leaderSpeed));
-                    await Send(c, 22, move, ct).ConfigureAwait(false);
-                    receiver.VisibleCompanions[comp.Id] = prev with { X = tx, Y = ty, Motion = leaderMotion, Speed = leaderSpeed };
-                }
+                    Followers = followers,
+                    Guests = street.Guests.Where(g => receiver.VisibleCompanions.ContainsKey(g.Bot.Character.Id)).ToArray()
+                };
+            receiver.StreetView = street;
+            if (street != null && street.Guests.Length != 0 && OperationGate is { } operations)
+            {
+                // The clock outlives the request and must not retain its AsyncLocal latency trace.
+                using (ExecutionContext.SuppressFlow())
+                    _ = WalkStreetAsync(receiver, street, operations);
             }
         }
     }

@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>CDK 管理 · DNF115</title>
+<style>
+:root { color-scheme: dark; font: 15px/1.6 "Microsoft YaHei UI", sans-serif; color: #f3f6fa; background:#11151d; }
+* { box-sizing:border-box }
+body { width:min(1060px,94%); margin:0 auto 40px }
+header, .row, footer { display:flex; align-items:center; gap:14px; flex-wrap:wrap }
+header { padding:26px 0; border-bottom:1px solid #323b4c; margin-bottom:32px }
+header strong { letter-spacing:2px; color:#ffc53d; margin-right:auto }
+a { text-decoration:none; color:#d3dbe9 }
+a:hover { color:#ffc53d }
+h1 { font-size:28px; margin:0 }
+h2 { margin:0 0 20px; font-size:18px }
+p { color:#adb9cf; margin:6px 0 24px }
+main { display:grid; gap:20px; grid-template-columns:1fr 1fr }
+section,form { background:#1c222e; padding:28px; border:1px solid #323b4c; border-radius:12px; min-width:0 }
+form,section { display:flex; flex-direction:column; gap:16px }
+label { color:#d3dbe9; display:grid; gap:7px; flex:1; min-width:130px }
+input,select,textarea,button { font:inherit; border:1px solid #45516a; border-radius:6px; color:inherit; padding:10px 14px }
+input,select,textarea { background:#11161f; width:100%; min-width:0 }
+button { background:#283243; cursor:pointer; font-weight:bold }
+button:not(:disabled):hover { border-color:#ffc53d }
+button:disabled { opacity:.45; cursor:default }
+button.primary { color:#2a210c; background:#ffc53d; border:none; margin-top:auto }
+textarea { resize:vertical; min-height:226px; font:14px/1.9 Consolas, monospace; flex:1 }
+small,footer { color:#adb9cf; font-size:14px }
+footer { margin-top:22px }
+[hidden] { display:none !important }
+#notice { color:#ffd885; min-height:24px }
+#lookup { display:grid; gap:10px }
+#lookup input { flex:1 }
+@media (max-width:830px) { main {grid-template-columns:1fr} form,section {padding:20px} }
+</style>
+</head>
+<body>
+<header><strong>DOF 115 台改 / GM</strong><a href="/gm/ui/v2/index.html">返回 GM 工具</a></header>
+<h1>CDK 批量生成</h1>
+<p>每个码只可兑换一次。玩家在控制台或登录器选择收件角色，奖励通过游戏邮件发放。</p>
+<main>
+<form id="batch" autocomplete="off">
+  <h2>设置奖励</h2>
+  <label>奖励类型<select id="kind"><option value="gold">金币</option><option value="stackable">物品</option><option value="equipment">装备</option></select></label>
+  <div id="lookup" hidden>
+    <div class="row"><input id="query" placeholder="搜索物品名称或编号" aria-label="搜索物品名称或编号" maxlength="80"><button type="button" id="find">搜索</button></div>
+    <select id="results" aria-label="物品搜索结果" hidden></select>
+    <label>物品编号<input id="item" type="number" min="2" max="4294967294" step="1" placeholder="可直接输入编号" disabled required></label>
+  </div>
+  <div class="row">
+    <label>每码数量<input id="count" type="number" min="1" max="100000000" step="1" value="10000" required></label>
+    <label>生成码数<input id="quantity" type="number" min="1" max="500" step="1" value="1" required></label>
+  </div>
+  <small>每批 1–500 个码，每码最多 100 个邮件附件。请核对每码数量再生成。</small>
+  <div id="notice" role="status"></div>
+  <button id="issue" type="submit" class="primary">生成兑换码</button>
+</form>
+<section>
+  <h2 id="summary">本次生成</h2>
+  <textarea id="codes" readonly aria-label="本次生成的兑换码" placeholder="生成后，每行显示一个兑换码。" autocomplete="off" spellcheck="false"></textarea>
+  <small>兑换码只显示一次，离开页面前请复制或下载保存。</small>
+  <div class="row"><button id="copy" disabled>复制全部</button><button id="save" disabled>下载 TXT</button><button id="clear" disabled>清空显示</button></div>
+</section>
+</main>
+<footer>奖励邮件保留 30 天。清空显示不会作废已经生成的兑换码。</footer>
+<script src="js/cdk.js"></script>
+</body>
+</html>

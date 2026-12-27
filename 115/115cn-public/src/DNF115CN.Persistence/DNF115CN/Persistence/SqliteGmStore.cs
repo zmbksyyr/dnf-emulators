@@ -206,6 +206,13 @@ public sealed class SqliteGmStore(SqliteConnectionFactory factory)
 				Exec("INSERT INTO character_wallet(character_id,gold) VALUES($id,$gold) ON CONFLICT(character_id) DO UPDATE SET gold=excluded.gold");
 			}
 			q.Parameters.AddWithValue("$account", account);
+			if (gmChange.RepairTutorial)
+			{
+				// 不走正常序章的奖励结算，不改变等级、经验和任务。
+				q.CommandText = "UPDATE character SET tutorial_completed=1 WHERE account_id=$account AND character_id=$id AND level>2 AND tutorial_completed=0";
+				if (q.ExecuteNonQuery() != 1)
+					throw new InvalidOperationException("序章状态已变化，请刷新后重试。");
+			}
 			BlackDiamondExtension blackDiamond = gmChange.BlackDiamond;
 			if ((object)blackDiamond != null)
 			{

@@ -15,6 +15,8 @@ public sealed partial class Cn115PartyDirectory
 
 	public sealed record Member(long Account, long Character, byte Seat, GameConnectionState? Connection)
 	{
+		internal TownBotLoadout? TownBot { get; init; }
+
 		public LogicalSession.IdentityStamp? Identity { get; set; } = Connection?.Session.ReadIdentity();
 
 		internal bool Current

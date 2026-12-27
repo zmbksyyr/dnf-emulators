@@ -50,7 +50,8 @@ public static class Cn115AiCompanionTacticsBuilder
         int MeleeRange = 130,
         int Leash = 680,
         int FollowDist = 185,
-        Dictionary<ushort, int>? HoldMsBySkill = null);
+        Dictionary<ushort, int>? HoldMsBySkill = null,
+        Dictionary<ushort, AiSkillMeta>? SkillMeta = null);
 
     public static bool IsBufferBranch(byte job, byte growth)
         => Cn115AiProfessionProfiles.IsOfficialBuffer(job, growth);
@@ -74,6 +75,15 @@ public static class Cn115AiCompanionTacticsBuilder
         CharacterRecord character,
         Cn115Skills? skills,
         string tacticsMode)
+        => BuildProfile(character, skills, tacticsMode, null);
+
+    // A traveller has no saved skill page. Derive the profile from the same page as
+    // its N1382 snapshot, never by looking up its transient wire id in the save.
+    internal static CompanionTacticsProfile BuildVisitorProfile(TownBotLoadout bot, Cn115Skills skills)
+        => BuildProfile(bot.Character, skills, "smart", bot.Skills);
+
+    private static CompanionTacticsProfile BuildProfile(
+        CharacterRecord character, Cn115Skills? skills, string tacticsMode, SkillPageRecord? visitorPage)
     {
         string normalizedMode = NormalizeMode(tacticsMode);
         AiBranchProfile branch = Cn115AiProfessionProfiles.GetBranch(character.Job, character.Growth);
@@ -86,6 +96,7 @@ public static class Cn115AiCompanionTacticsBuilder
         var auras = new List<ushort>();
         var priorities = new List<ushort>();
         var holdMs = new Dictionary<ushort, int>();
+        var skillMeta = new Dictionary<ushort, AiSkillMeta>();
 
         bool isSupportBuild = branch.IsBuffer;
         ushort sun1 = branch.IsBuffer ? branch.Awaken1Id : (ushort)0;
@@ -97,10 +108,13 @@ public static class Cn115AiCompanionTacticsBuilder
         {
             PvfSkillCatalog.Profession profession = skills.Catalog.For(character.Job);
             IReadOnlyDictionary<ushort, PvfSkillCatalog.Skill> byId = profession.ById;
-            // Pure read-only skill load: zero SQLite write lock during tactics generation!
-            SkillPageRecord[] pages = skills.ReadReadOnly(character);
-            byte pageIndex = skills.SelectPreferredSkillPageIndex(character, pages);
-            SkillPageRecord activePage = pages.Length > pageIndex ? pages[pageIndex] : (pages.Length > 0 ? pages[0] : default);
+            SkillPageRecord? activePage = visitorPage;
+            if (activePage == null)
+            {
+                SkillPageRecord[] pages = skills.ReadReadOnly(character);
+                byte pageIndex = skills.SelectPreferredSkillPageIndex(character, pages);
+                activePage = pages.Length > pageIndex ? pages[pageIndex] : pages.FirstOrDefault();
+            }
             LearnedSkillRecord[] learned = activePage?.Skills ?? Array.Empty<LearnedSkillRecord>();
 
             // Detect Male Crusader manual Judge build (#97/#258 without #98)
@@ -121,7 +135,7 @@ public static class Cn115AiCompanionTacticsBuilder
             }
 
             // For Dark Knight, project the exact N1382 quickbar skills so priority list matches what the AI has bound on 0..11!
-            LearnedSkillRecord[] effectiveLearned = character.Job == 9 && activePage != null
+            LearnedSkillRecord[] effectiveLearned = (visitorPage != null || character.Job == 9) && activePage != null
                 ? skills.ProjectSkillsForAiSnapshot(character, activePage)
                 : learned;
 
@@ -200,7 +214,8 @@ public static class Cn115AiCompanionTacticsBuilder
             // 3. Collect all non-ultimate combat actives (NOW INCLUDING Lv60/70/75/80/95 heavy cube skills!)
             // Ordered by quickbar slot presence, RequiredLevel descending (95 > 80 > 75 > 70 > 60 > 45...), and invested level.
             foreach (LearnedSkillRecord row in effectiveLearned
-                .Where(r => byId.TryGetValue(r.Id, out var sk)
+                .Where(r => (visitorPage == null || r.Slot < 12)
+                    && byId.TryGetValue(r.Id, out var sk)
                     && !sk.Passive
                     && !sk.Expert
                     && sk.ComboSet == null
@@ -216,6 +231,7 @@ public static class Cn115AiCompanionTacticsBuilder
                 AiSkillMeta? meta = Cn115AiProfessionProfiles.GetSkillMeta(character.Job, row.Id);
                 if (meta != null)
                 {
+                    skillMeta[row.Id] = meta;
                     if ((meta.Flags & (AiSkillFlags.MaintainMpAura | AiSkillFlags.Transformation)) != 0)
                     {
                         auras.Add(row.Id);
@@ -275,7 +291,8 @@ public static class Cn115AiCompanionTacticsBuilder
             meleeRange,
             branch.Leash,
             branch.FollowDist,
-            holdMs.Count > 0 ? holdMs : null);
+            holdMs.Count > 0 ? holdMs : null,
+            skillMeta);
     }
 
     public static string NormalizeMode(string? mode)
@@ -467,8 +484,31 @@ public static class Cn115AiCompanionTacticsBuilder
             sb.Append('}');
         }
 
+        // One average reach per profession made short skills whiff and long ones wait.
+        // The dump holds the outermost extent, so stay inside it. Skills without one keep that average.
+        AiSkillMeta[] listed = p.PrioritySkillIds
+            .Select(id => p.SkillMeta?.GetValueOrDefault(id)).OfType<AiSkillMeta>().ToArray();
+        AppendTable(sb, "reach", listed.Where(s => s.RangeX > 0 && s.RangeY > 0),
+            s => string.Create(CultureInfo.InvariantCulture, $"{{{Math.Clamp(s.RangeX * 85 / 100, 80, 420)},{Math.Clamp(s.RangeY * 80 / 100, 24, 120)}}}"));
+        AppendTable(sb, "cd", listed.Where(s => s.CoolTimeMs > 0), s => s.CoolTimeMs.ToString(CultureInfo.InvariantCulture));
+        // Gunners and archers shoot their basic attack. It needs a tighter depth line.
+        if (p.Job is 2 or 5 or 16 && p.Role != "buffer")
+        {
+            sb.Append(", basicRange = 300, basicY = 22");
+        }
+
         sb.Append(" } }\n");
         return sb.ToString();
+    }
+
+    private static void AppendTable(StringBuilder sb, string name, IEnumerable<AiSkillMeta> rows, Func<AiSkillMeta, string> value)
+    {
+        string body = string.Join(',', rows.Select(s =>
+            string.Create(CultureInfo.InvariantCulture, $"[{s.Id}]={value(s)}")));
+        if (body.Length > 0)
+        {
+            sb.Append(", ").Append(name).Append(" = {").Append(body).Append('}');
+        }
     }
 
     private static void AppendU16List(StringBuilder sb, ushort[] values)

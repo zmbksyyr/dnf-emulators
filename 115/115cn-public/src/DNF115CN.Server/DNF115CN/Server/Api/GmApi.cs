@@ -33,19 +33,6 @@ public static class GmApi
 
 	public sealed record QuestRequest(long AccountId);
 
-	private const string AssetRoot = "wwwroot/gm";
-
-	private static readonly Dictionary<string, string> AssetTypes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-	{
-		[".html"] = "text/html; charset=utf-8",
-		[".css"] = "text/css; charset=utf-8",
-		[".js"] = "text/javascript; charset=utf-8",
-		[".json"] = "application/json; charset=utf-8",
-		[".svg"] = "image/svg+xml",
-		[".png"] = "image/png",
-		[".ico"] = "image/x-icon"
-	};
-
 	private const string OnlineNotice = "已写入存档，下次进入角色生效。";
 
 	public static bool IsLocal(HttpContext context)
@@ -67,59 +54,6 @@ public static class GmApi
 			return false;
 		}
 		return true;
-	}
-
-	public static string? ResolveAsset(string baseDirectory, string relative)
-	{
-		if (string.IsNullOrWhiteSpace(relative) || relative.Length > 200)
-		{
-			return null;
-		}
-		if (relative.Contains("..", StringComparison.Ordinal) || relative.Contains('\\', StringComparison.Ordinal) || relative.StartsWith('/') || relative.Split('/').Any((string segment) => segment.Length == 0))
-		{
-			return null;
-		}
-		if (relative.Any((char c) =>
-		{
-			bool flag = !char.IsAsciiLetterOrDigit(c);
-			bool flag2 = flag;
-			if (flag2)
-			{
-				bool flag3;
-				switch (c)
-				{
-				case '-':
-				case '.':
-				case '/':
-				case '_':
-					flag3 = true;
-					break;
-				default:
-					flag3 = false;
-					break;
-				}
-				flag2 = !flag3;
-			}
-			return flag2;
-		}))
-		{
-			return null;
-		}
-		if (!AssetTypes.ContainsKey(Path.GetExtension(relative)))
-		{
-			return null;
-		}
-		string fullPath = Path.GetFullPath(Path.Combine(baseDirectory, "wwwroot/gm"));
-		string fullPath2 = Path.GetFullPath(Path.Combine(fullPath, relative));
-		if (!fullPath2.StartsWith(fullPath + Path.DirectorySeparatorChar, StringComparison.Ordinal))
-		{
-			return null;
-		}
-		if (!File.Exists(fullPath2))
-		{
-			return null;
-		}
-		return fullPath2;
 	}
 
 	public static void Map(WebApplication app, ServerComposition composition)
@@ -211,16 +145,9 @@ public static class GmApi
         });
 		GmDropRulesApi.Map(routeGroupBuilder, composition);
 		GmActivitiesApi.Map(routeGroupBuilder, composition);
-		string baseDirectory = AppContext.BaseDirectory;
-		routeGroupBuilder.MapGet("", (Func<IResult>)(() =>
-		{
-			return Results.Redirect($"http://127.0.0.1:{GmV18Host.DefaultPort}/");
-		}));
-		routeGroupBuilder.MapGet("/ui/{**path}", (Func<string, IResult>)((string path) =>
-		{
-			string text3 = ResolveAsset(baseDirectory, path);
-			return (text3 != null) ? Results.File(text3, AssetTypes[Path.GetExtension(text3)]) : Results.NotFound();
-		}));
+		static IResult OpenGm() => Results.Redirect($"http://127.0.0.1:{GmV18Host.DefaultPort}/");
+		routeGroupBuilder.MapGet("", OpenGm);
+		routeGroupBuilder.MapGet("/ui/{**path}", OpenGm);
 		routeGroupBuilder.MapGet("/capabilities", (Func<IResult>)(() => Results.Json(new
 		{
 			items = GmCapabilities.All.Select((GmCapability c) => new { c.Key, c.Group, c.Label, c.Method, c.Route, c.Implemented, c.Note }),

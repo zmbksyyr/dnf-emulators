@@ -120,6 +120,14 @@ public sealed partial class Cn115Mail(SqliteInventoryStore store, Cn115Inventory
 
 	public bool Send(long account, long character, Guid requestId, IReadOnlyList<GmMailItem> items)
 	{
+		IReadOnlyList<MailAttachment> list = BuildGmAttachments(items);
+		long num = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+		return store.QueueMail(account, character, requestId, "GM", list, num, num + 2592000);
+	}
+
+	// Validate and plan with the native GM rules before acquiring the CDK write lock.
+	public IReadOnlyList<MailAttachment> BuildGmAttachments(IReadOnlyList<GmMailItem> items)
+	{
 		int count = items.Count;
 		bool flag = ((count < 1 || count > 100) ? true : false);
 		if (flag || items.Any((GmMailItem i) =>
@@ -210,8 +218,7 @@ public sealed partial class Cn115Mail(SqliteInventoryStore store, Cn115Inventory
 				list.Add(new MailAttachment(cashShopDelivery.Item, flag2 ? 1u : BinaryPrimitives.ReadUInt32LittleEndian(array2.AsSpan(6)), array2, cashShopDelivery.Sockets, cashShopDelivery.Auxiliary));
 			}
 		}
-		long num = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-		return store.QueueMail(account, character, requestId, "GM", list, num, num + 2592000);
+		return list;
 	}
 
 	public bool SendAttachments(long account, long character, Guid requestId, IReadOnlyList<MailAttachment> attachments)

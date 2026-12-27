@@ -62,7 +62,8 @@ public sealed record AiPartyCharacterView(
     bool Selected,
     bool IsBuffer,
     string JobName = "",
-    string Archetype = "mid");
+    string Archetype = "mid",
+    bool Online = false);
 
 public sealed record AiPartyStateView(
     long AccountId,
@@ -201,8 +202,19 @@ public sealed class Cn115AiCompanionService
         _questRuntime = questRuntime;
         _questRewards = questRewards;
         _ordinaryRewards = ordinaryRewards;
+        if (inventory != null) inventory.TownBotRewards = ordinaryRewards;
         _settlement = settlement;
         _maxLevel = Math.Min((byte)115, Math.Max((byte)1, options.SupportedTownMaximumLevel));
+    }
+
+    internal void ReserveCharacterIds(ISet<long> occupied, int floor)
+    {
+        using var conn = _factory.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT character_id FROM character WHERE character_id > $floor AND character_id < 65535";
+        cmd.Parameters.AddWithValue("$floor", floor);
+        using var rows = cmd.ExecuteReader();
+        while (rows.Read()) occupied.Add(rows.GetInt64(0));
     }
 
     public void EnsureSchema()
@@ -399,8 +411,32 @@ public sealed class Cn115AiCompanionService
             return built;
         }
 
+        return BuildAccountTactics(accountId.Value, [], playbookPreamble);
+    }
+
+    // Per-request only. Visitors can have the same name on different connections.
+    // Never publish them in the shared file, global cache, or saved character list.
+    public byte[]? TryBuildVisitorTactics(long accountId, GameConnectionState connection)
+    {
+        var identity = connection.Session.ReadIdentity();
+        if (_skills == null || accountId <= 0 || identity.Account != accountId || identity.Character == null
+            || connection.StreamBroken || connection.Disconnected.IsCancellationRequested)
+            return null;
+
+        var run = connection.QuestAdventure;
+        // The client only reads its tactics file when a run loads. A finished run must keep
+        // the invited party in it, or an immediate next run starts without their tactics.
+        var visitors = run == null || run.Clear || run.Settled ? InvitedVisitors(connection) : run.TownBots;
+        if (visitors.Length == 0 || visitors.Any(b => b.Character.AccountId != accountId)
+            || !connection.Session.Owns(identity))
+            return null;
+        EnsureSchema();
+        return BuildAccountTactics(accountId, visitors, _dungeonLearning?.BuildLuaPlaybookPreamble());
+    }
+
+    private byte[] BuildAccountTactics(long accId, TownBotLoadout[] visitors, string? playbookPreamble)
+    {
         var profiles = new List<Cn115AiCompanionTacticsBuilder.CompanionTacticsProfile>();
-        long accId = accountId.Value;
         if (accId > 0)
         {
             AiCompanionConfig cfg = GetConfig(accId);
@@ -408,6 +444,9 @@ public sealed class Cn115AiCompanionService
             {
                 profiles.Add(Cn115AiCompanionTacticsBuilder.BuildProfile(c, _skills, cfg.TacticsMode));
             }
+            // The name index keeps the first entry. Real characters take precedence.
+            foreach (var visitor in visitors)
+                profiles.Add(Cn115AiCompanionTacticsBuilder.BuildVisitorProfile(visitor, _skills!));
         }
 
         return Cn115AiCompanionTacticsBuilder.BuildFileBytes(profiles, playbookPreamble);
@@ -649,7 +688,8 @@ public sealed class Cn115AiCompanionService
                     selectedSet.Contains(c.Slot),
                     branch.IsBuffer,
                     branch.DisplayName,
-                    branch.Archetype);
+                    branch.Archetype,
+                    IsCharacterOnline?.Invoke(c.Id) == true);
             })
             .ToArray();
 
@@ -1098,6 +1138,7 @@ public sealed class Cn115AiCompanionService
         GameConnectionState connection,
         CharacterRecord leader,
         QuestAdventureState run,
+        int otherHumans,
         CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(run.RunId)
@@ -1133,8 +1174,12 @@ public sealed class Cn115AiCompanionService
             TryWriteLocalTacticsLua(leader.AccountId);
         }
 
+        // R302 can restore an unfinished ordinary dungeon after a new town invitation.
+        // The persisted roster intentionally has no visitors, even when it exists but is empty.
+        if (run.Profile.Ordinary && connection.CompanionTownPartySuspended)
+            FillTownVisitorSeats(connection, run, frozenEntries.Length, otherHumans);
         bool allOwn = refreshed.All(c => c.AccountId == leader.AccountId);
-        await PushTagBundleAsync(
+        bool sent = await PushTagBundleAsync(
             connection,
             leader,
             cfg,
@@ -1144,7 +1189,7 @@ public sealed class Cn115AiCompanionService
             contextLabel: "RECONNECT",
             ct).ConfigureAwait(false);
         run.AiCompanionsSynced = true;
-        return refreshed.Count > 0;
+        return sent;
     }
 
     internal static int CountOtherHumansInRun(QuestAdventureState run)
@@ -1277,6 +1322,45 @@ public sealed class Cn115AiCompanionService
         return Array.Empty<CharacterRecord>();
     }
 
+    private TownBotLoadout[] InvitedVisitors(GameConnectionState connection)
+    {
+        var party = OrdinaryParties?.Find(connection);
+        if (party == null || !Cn115PartyDirectory.IsCompanionOnlyParty(party) || party.Closing ||
+            party.Leader != connection.Session.SelectedCharacterId || IsRaidChannel?.Invoke(connection) == true)
+            return [];
+        return party.Members.OrderBy(m => m.Seat).Select(m => m.TownBot).OfType<TownBotLoadout>().ToArray();
+    }
+
+    // Only the current leader's invited visitors may fill free seats. Do not persist generated ids
+    // or replace frozen player characters (even if a saved character is no longer resolvable).
+    private void FillTownVisitorSeats(GameConnectionState connection, QuestAdventureState run, int reserved, int otherHumans)
+    {
+        if (connection.QuestAdventure != run || run.TownBots.Length != 0 || run.Clear || run.Settled
+            || run.Profile.IsTrainingRoom || run.Profile.IsBoostUpTraining
+            || reserved >= EliteCompanionWireCn115.MaxCompanions || otherHumans != 0 || CountOtherHumansInRun(run) != 0)
+            return;
+        run.TownBots = InvitedVisitors(connection)
+            .Take(EliteCompanionWireCn115.MaxCompanions - reserved).ToArray();
+    }
+
+    // Mode 2 needs the invited visitors before the room N29 is built, not after
+    // N30 when SyncForDungeonEntryAsync normally fills them. Only take this early
+    // path when no real/saved companion would be deployed, so existing elite-squad
+    // and roster logic keeps its own ordering.
+    internal void PrepareTownVisitorSeatsForRoom(GameConnectionState connection, QuestAdventureState run, long leaderId)
+    {
+        if (connection.QuestAdventure != run || !run.Profile.Ordinary || run.TownBots.Length != 0 ||
+            run.Clear || run.Settled || connection.CanDeployTownVisitors ||
+            connection.Session.SelectedCharacterId != leaderId ||
+            connection.Session.AccountId is not long accountId ||
+            run.Profile.IsTrainingRoom || run.Profile.IsBoostUpTraining ||
+            InvitedVisitors(connection).Length == 0) return;
+        AiCompanionConfig cfg = GetConfig(accountId);
+        if (cfg.Enabled && GetActiveCompanions(accountId, leaderId, EliteCompanionWireCn115.MaxCompanions).Count > 0)
+            return;
+        FillTownVisitorSeats(connection, run, 0, 0);
+    }
+
     /// <summary>
     /// Pushes N1754 (scripted slots 0xE1/0xE2/0xE3 when Lua tactics enabled, or real slots in native mode)
     /// + N1382 (full r12b=1 companion snapshots) + N1879 (mode=2 done) before/during dungeon entry.
@@ -1382,11 +1466,14 @@ public sealed class Cn115AiCompanionService
             int dgnId = (int)activeAdv.Profile.Id;
             if (dgnId > 0)
             {
-                _dungeonLearning?.OnDungeonEnter(leader.Id, dgnId);
+                _dungeonLearning?.OnDungeonEnter(leader.Id, dgnId, activeAdv.Profile.Ordinary ? MapGimmicks(activeAdv) : null);
             }
         }
 
-        if (companions.Count == 0)
+        if (connection.QuestAdventure is { } adventure && adventure.RunId == effectiveRunId
+            && (sharedPartyMembers == null || sharedPartyMembers.Count <= 1))
+            FillTownVisitorSeats(connection, adventure, companions.Count, otherHumanPartyMembers);
+        if (companions.Count == 0 && connection.QuestAdventure?.TownBots.Length is not > 0)
         {
             return false;
         }
@@ -1502,19 +1589,32 @@ public sealed class Cn115AiCompanionService
     /// </summary>
     public async Task<bool> TryRearmActiveDungeonColdStartAsync(GameConnectionState connection, string reason, CancellationToken ct)
     {
-        if (connection.Disconnected.IsCancellationRequested
-            || connection.StreamBroken
+        if (connection.Disconnected.IsCancellationRequested || connection.StreamBroken
             || connection.Cn115KeyMaterial is not { Length: 334 }
-            || connection.Session.State != SessionState.CharacterSelected
-            || !connection.AiCompanionDungeonSelectionArmed
-            || connection.Session.AccountId is not long accountId
-            || connection.Session.SelectedCharacterId is not long characterId)
-        {
+            || connection.Session.AccountId is not long accountId)
             return false;
-        }
 
+        // The 1.2.8 launcher's authenticated coldstart-rearm report can arrive in town
+        // or after the first room. Do not treat partial startup or the server's timer as ready.
+        bool readyReport = reason == "ready62-zero-spawn";
+        if (readyReport && !connection.CanDeployTownVisitors)
+        {
+            connection.TownCompanionBridgeAccount = accountId;
+            _log.Write(ProtocolLogLevel.Info, "AI-PARTY", "Town visitor bridge ready", connection.ConnectionId);
+        }
+        // Prefer the full visitors until the first APC dispatch. After that, keep the
+        // capability for the next run without putting a second team in the same room.
+        if (connection.QuestAdventure?.VisitorApcs is { SentGeneration: >= 0 }) return false;
+        bool visitorRun = connection.QuestAdventure is { AiCompanionsSynced: true, TownBots.Length: > 0 };
+        bool firstDelivery = visitorRun && readyReport && !connection.QuestAdventure!.TownVisitorSelectionSent;
+        if (connection.Session.State != SessionState.CharacterSelected
+            || connection.Session.SelectedCharacterId is not long characterId
+            || (visitorRun ? !firstDelivery : !connection.AiCompanionDungeonSelectionArmed))
+            return false;
+
+        // A delayed first selection is not a replay of the previous run's own-character bundle.
         DateTimeOffset now = DateTimeOffset.UtcNow;
-        if ((now - connection.AiCompanionLastColdStartRearmUtc) < TimeSpan.FromSeconds(2))
+        if (!firstDelivery && (now - connection.AiCompanionLastColdStartRearmUtc) < TimeSpan.FromSeconds(2))
         {
             return false;
         }
@@ -1546,14 +1646,16 @@ public sealed class Cn115AiCompanionService
         if (!string.IsNullOrWhiteSpace(runId)
             && _characters.Find(accountId, characterId) is { } leader
             && TryGetFrozenRunRosterEntries(runId, leader.Id, out long sourceAccountId, out var frozenEntries)
-            && frozenEntries.Length > 0)
+            && (frozenEntries.Length > 0 || connection.QuestAdventure?.TownBots.Length > 0))
         {
             long effectiveAccountId = sourceAccountId > 0 ? sourceAccountId : leader.AccountId;
             AiCompanionConfig cfg = GetConfig(effectiveAccountId);
             IReadOnlyList<CharacterRecord> companions = ResolveCharactersByEntries(leader.Id, frozenEntries);
-            if (companions.Count > 0)
+            if (companions.Count > 0 || connection.QuestAdventure?.TownBots.Length > 0)
             {
                 bool allOwn = companions.All(c => c.AccountId == leader.AccountId);
+                if (firstDelivery && connection.QuestAdventure is { } pendingRun)
+                    pendingRun.VisitorApcs = null;
                 await PushTagBundleAsync(
                     connection,
                     leader,
@@ -1567,8 +1669,20 @@ public sealed class Cn115AiCompanionService
             }
         }
 
+        if (visitorRun) return false;
         await SendColdStartTagDonePulseAsync(connection, $"rearm:{context}", ct).ConfigureAwait(false);
         return true;
+    }
+
+    // Actors a room clears without (flowers, switches). A template that also has to be killed
+    // somewhere in the dungeon, or is a boss, is a real monster.
+    private static int[] MapGimmicks(QuestAdventureState run)
+    {
+        var rows = run.Profile.Rooms.SelectMany(r => r.Scenes).SelectMany(s => s.Map.Records.Select(r => (
+            Template: BinaryPrimitives.ReadInt32LittleEndian(r.AsSpan(8)),
+            Gimmick: r[13] != 3 && s.NonBlockingEntities.Contains(BinaryPrimitives.ReadUInt16LittleEndian(r.AsSpan(6)))))).ToArray();
+        return rows.Where(r => r.Gimmick).Select(r => r.Template)
+            .Except(rows.Where(r => !r.Gimmick).Select(r => r.Template)).ToArray();
     }
 
     internal async Task SyncBoardSceneAsync(GameConnectionState c, long account, long actor,
@@ -1614,6 +1728,36 @@ public sealed class Cn115AiCompanionService
         string contextLabel,
         CancellationToken ct)
     {
+        var run = connection.QuestAdventure;
+        if (run?.VisitorApcs != null) return false; // C1811 is a query, not a spawn.
+        var visitors = run?.TownBots ?? [];
+        if (visitors.Length > 0 && !connection.CanDeployTownVisitors)
+        {
+            if (sendN1754 && refreshed.Count == 0 && run != null &&
+                Cn115QuestAdventure.TrySelectVisitorApcs(connection, run, leader.Id, _log))
+            {
+                await Cn115ChatHandler.SendLocalChatNoticeAsync(connection, checked((ushort)leader.Id),
+                    "[假人陪玩] 本局尝试使用同职业助战人偶，外观和技能以人偶为准。", ct).ConfigureAwait(false);
+                return false; // no Elite Squad slots, including pending ones from a previous run
+            }
+            // Keep the invited outfit frozen for a late ready report. Never send synthetic
+            // character selections to a vanilla client or overwrite the player's own actor.
+            if (sendN1754)
+            {
+                _log.Write(ProtocolLogLevel.Info, "AI-PARTY", $"Deferred {visitors.Length} visitor(s) [{contextLabel}]: waiting for companion bridge", connection.ConnectionId);
+                await Cn115ChatHandler.SendLocalChatNoticeAsync(connection, checked((ushort)leader.Id),
+                    "[假人陪玩] 伙伴模块尚未就绪，队友暂时留在城镇。", ct).ConfigureAwait(false);
+            }
+            visitors = [];
+            if (refreshed.Count == 0) return false;
+        }
+        if (visitors.Length > 0)
+        {
+            // Like a shared squad, a visitor is not in the owner's character list. Never
+            // refer to a vacant account slot: use the existing external companion positions.
+            useScriptedN1754 = true;
+            refreshed = refreshed.Concat(visitors.Select(b => b.Character)).Take(EliteCompanionWireCn115.MaxCompanions).ToArray();
+        }
         if (sendN1754)
         {
             byte[] n1754Body = useScriptedN1754
@@ -1628,7 +1772,8 @@ public sealed class Cn115AiCompanionService
         ushort ownerUid = SafeWireUid(leader.Id, reservedOther: 0);
         var usedUids = new HashSet<ushort> { ownerUid };
         EliteCompanionWireCn115.CompanionSnapshot[] snapshots = refreshed
-            .Select((c, idx) => BuildCompanionSnapshot(c, (byte)(idx + 1), AllocateUniqueWireUid(c.Id, usedUids)))
+            .Select((c, idx) => BuildCompanionSnapshot(c, (byte)(idx + 1), AllocateUniqueWireUid(c.Id, usedUids),
+                visitors.FirstOrDefault(b => ReferenceEquals(b.Character, c))))
             .ToArray();
         byte[] n1382Body = EliteCompanionWireCn115.BuildTagInfo(ownerUid, snapshots);
         byte[] n1879Body = EliteCompanionWireCn115.BuildTagInfoDone(EliteCompanionWireCn115.Mode);
@@ -1636,6 +1781,8 @@ public sealed class Cn115AiCompanionService
         await SendNotificationAsync(connection, EliteCompanionWireCn115.TagInfoNotification, n1382Body, compressed: true, "AI-PARTY-N1382", ct).ConfigureAwait(false);
         await SendNotificationAsync(connection, EliteCompanionWireCn115.TagDoneNotification, n1879Body, compressed: false, "AI-PARTY-N1879", ct).ConfigureAwait(false);
 
+        if (sendN1754 && visitors.Length > 0 && connection.QuestAdventure is { } sentRun)
+            sentRun.TownVisitorSelectionSent = true;
         _log.Write(
             ProtocolLogLevel.Info,
             "AI-PARTY",
@@ -1786,10 +1933,11 @@ public sealed class Cn115AiCompanionService
             return;
         }
         AiCompanionConfig cfg = GetConfig(accountId);
-        if (cfg.Enabled)
+        bool hadVisitors = OrdinaryParties?.Find(connection)?.Members.Any(m => m.TownBot != null) == true;
+        if (cfg.Enabled || hadVisitors)
         {
-            int[] realSlots = _eliteStore.LoadSelectionSlots(accountId, characterId, EliteCompanionWireCn115.Mode);
-            if (realSlots.Any(s => s >= 0))
+            int[] realSlots = cfg.Enabled ? _eliteStore.LoadSelectionSlots(accountId, characterId, EliteCompanionWireCn115.Mode) : [];
+            if (hadVisitors || realSlots.Any(s => s >= 0))
             {
                 await Cn115EliteCompanionWire.SendSync522Async(
                     connection,
@@ -2294,7 +2442,7 @@ public sealed class Cn115AiCompanionService
                         ? TryAutoOptimizeSkills(finished.Character, cfg)
                         : finished.Character;
                     string awakNote = afterOpt.Awakening > prevAwak ? $" 并完成{afterOpt.Awakening}觉" : string.Empty;
-                    levelUps.Add($"[AI假人] {afterOpt.Name} 同步完成任务升至 Lv.{afterOpt.Level}{awakNote}（已自动加点）");
+                    levelUps.Add($"[假人陪玩] {afterOpt.Name} 同步完成任务升至 Lv.{afterOpt.Level}{awakNote}（已自动加点）");
                 }
             }
         }
@@ -2351,7 +2499,7 @@ public sealed class Cn115AiCompanionService
         switch (sub)
         {
             case "help" or "?":
-                return "[AI假人] 指令：#ai list | #ai add <槽位或角色名> | #ai remove <槽位或角色名> | #ai clear | #ai mode <smart/aggressive/support/native> | #ai on/off | #ai toggle <xp/quest/skill/awaken> | #ai sync";
+                return "[假人陪玩] 指令：#ai list | #ai add <槽位或角色名> | #ai remove <槽位或角色名> | #ai clear | #ai mode <smart/aggressive/support/native> | #ai on/off | #ai toggle <xp/quest/skill/awaken> | #ai sync";
 
             case "list" or "status":
                 return FormatRosterStatus(accountId, leaderCharacterId, cfg);
@@ -2359,26 +2507,26 @@ public sealed class Cn115AiCompanionService
             case "on" or "enable":
                 SaveConfig(accountId, cfg with { Enabled = true });
                 TryWriteLocalTacticsLua(accountId);
-                return "[AI假人] 已开启全等级 AI 假人组队刷图。进图自动随行，用 #ai list 查看当前队伍。";
+                return "[假人陪玩] 已开启全等级 AI 假人组队刷图。进图自动随行，用 #ai list 查看当前队伍。";
 
             case "off" or "disable":
                 SaveConfig(accountId, cfg with { Enabled = false });
-                return "[AI假人] 已暂时关闭 AI 假人进图随行（已选名单保留，输入 #ai on 重新开启）。";
+                return "[假人陪玩] 已暂时关闭 AI 假人进图随行（已选名单保留，输入 #ai on 重新开启）。";
 
             case "mode":
                 if (parts.Length < 3)
                 {
-                    return $"[AI假人] 当前战术模式：{cfg.TacticsMode}。可选：smart（智能省觉醒）/ aggressive（全力倾泻）/ support（辅助优先）/ native（游戏原生AI）";
+                    return $"[假人陪玩] 当前战术模式：{cfg.TacticsMode}。可选：smart（智能省觉醒）/ aggressive（全力倾泻）/ support（辅助优先）/ native（游戏原生AI）";
                 }
                 string newMode = Cn115AiCompanionTacticsBuilder.NormalizeMode(parts[2]);
                 SaveConfig(accountId, cfg with { TacticsMode = newMode });
                 TryWriteLocalTacticsLua(accountId);
-                return $"[AI假人] 战术模式已切换为：{newMode}（下次进图自动生效）。";
+                return $"[假人陪玩] 战术模式已切换为：{newMode}（下次进图自动生效）。";
 
             case "toggle":
                 if (parts.Length < 3)
                 {
-                    return $"[AI假人] 当前开关：经验={(cfg.AutoXpSync ? "开" : "关")} 任务={(cfg.AutoQuestSync ? "开" : "关")} 加点={(cfg.AutoSkill ? "开" : "关")} 觉醒={(cfg.AutoAwaken ? "开" : "关")}";
+                    return $"[假人陪玩] 当前开关：经验={(cfg.AutoXpSync ? "开" : "关")} 任务={(cfg.AutoQuestSync ? "开" : "关")} 加点={(cfg.AutoSkill ? "开" : "关")} 觉醒={(cfg.AutoAwaken ? "开" : "关")}";
                 }
                 AiCompanionConfig toggled = parts[2].ToLowerInvariant() switch
                 {
@@ -2389,19 +2537,19 @@ public sealed class Cn115AiCompanionService
                     _ => cfg
                 };
                 SaveConfig(accountId, toggled);
-                return $"[AI假人] 开关已更新：经验={(toggled.AutoXpSync ? "开" : "关")} 任务={(toggled.AutoQuestSync ? "开" : "关")} 加点={(toggled.AutoSkill ? "开" : "关")} 觉醒={(toggled.AutoAwaken ? "开" : "关")}";
+                return $"[假人陪玩] 开关已更新：经验={(toggled.AutoXpSync ? "开" : "关")} 任务={(toggled.AutoQuestSync ? "开" : "关")} 加点={(toggled.AutoSkill ? "开" : "关")} 觉醒={(toggled.AutoAwaken ? "开" : "关")}";
 
             case "add":
                 if (parts.Length < 3)
                 {
-                    return "[AI假人] 用法：#ai add <槽位号或角色名>（支持任意等级，最多3名，可一次填多个，用空格隔开）";
+                    return "[假人陪玩] 用法：#ai add <槽位号或角色名>（支持任意等级，最多3名，可一次填多个，用空格隔开）";
                 }
                 return await HandleAddCommandAsync(connection, accountId, leaderCharacterId, parts.Skip(2).ToArray(), cfg, ct).ConfigureAwait(false);
 
             case "remove" or "del" or "rm":
                 if (parts.Length < 3)
                 {
-                    return "[AI假人] 用法：#ai remove <槽位号或角色名>";
+                    return "[假人陪玩] 用法：#ai remove <槽位号或角色名>";
                 }
                 return await HandleRemoveCommandAsync(connection, accountId, leaderCharacterId, parts.Skip(2).ToArray(), ct).ConfigureAwait(false);
 
@@ -2425,13 +2573,13 @@ public sealed class Cn115AiCompanionService
                 {
                     await NativeFriends.SyncAsync(connection, ct, force: true).ConfigureAwait(false);
                 }
-                return "[AI假人] 已清空所有 AI 假人队友。";
+                return "[假人陪玩] 已清空所有 AI 假人队友。";
 
             case "sync":
                 return HandleManualSyncCommand(accountId, leaderCharacterId, cfg);
 
             default:
-                return "[AI假人] 未知子命令，输入 #ai help 查看全部指令。";
+                return "[假人陪玩] 未知子命令，输入 #ai help 查看全部指令。";
         }
     }
 
@@ -2453,7 +2601,7 @@ public sealed class Cn115AiCompanionService
 
         string activeText = activeNames.Length > 0 ? string.Join("、", activeNames) : "无";
         string benchText = benchNames.Length > 0 ? string.Join("、", benchNames) : "无";
-        return $"[AI假人] 状态={(cfg.Enabled ? "开" : "关")} 模式={cfg.TacticsMode} | 出战({activeNames.Length}/3)：{activeText} | 可选小号：{benchText}";
+        return $"[假人陪玩] 状态={(cfg.Enabled ? "开" : "关")} 模式={cfg.TacticsMode} | 出战({activeNames.Length}/3)：{activeText} | 可选小号：{benchText}";
     }
 
     private async Task<string> HandleAddCommandAsync(
@@ -2479,7 +2627,7 @@ public sealed class Cn115AiCompanionService
             CharacterRecord? match = ResolveCharacterQuery(all, leaderId, q);
             if (match == null)
             {
-                return $"[AI假人] 找不到可出战的同账号角色：{q}（输入 #ai list 查看槽位和名字）";
+                return $"[假人陪玩] 找不到可出战的同账号角色：{q}（输入 #ai list 查看槽位和名字）";
             }
             if (!slots.Contains(match.Slot))
             {
@@ -2491,7 +2639,7 @@ public sealed class Cn115AiCompanionService
         var (applied, compacted, reason) = _eliteStore.SaveSelection(accountId, leaderId, EliteCompanionWireCn115.Mode, slots.ToArray());
         if (!applied)
         {
-            return $"[AI假人] 保存假人名单失败：{reason}";
+            return $"[假人陪玩] 保存假人名单失败：{reason}";
         }
 
         var added = new List<string>(addedChars.Count);
@@ -2523,8 +2671,8 @@ public sealed class Cn115AiCompanionService
         TryWriteLocalTacticsLua(accountId);
 
         return added.Count > 0
-            ? $"[AI假人] 已加入出战：{string.Join("、", added)}（当前 {compacted.Count(s => s >= 0)}/3 人，已自动配好技能，进图即随行！）"
-            : "[AI假人] 这些角色已在出战名单中或队伍已满（最多3名）。";
+            ? $"[假人陪玩] 已加入出战：{string.Join("、", added)}（当前 {compacted.Count(s => s >= 0)}/3 人，已自动配好技能，进图即随行！）"
+            : "[假人陪玩] 这些角色已在出战名单中或队伍已满（最多3名）。";
     }
 
     private async Task<string> HandleRemoveCommandAsync(
@@ -2556,7 +2704,7 @@ public sealed class Cn115AiCompanionService
         var (applied, compacted, reason) = _eliteStore.SaveSelection(accountId, leaderId, EliteCompanionWireCn115.Mode, slots.ToArray());
         if (!applied)
         {
-            return $"[AI假人] 移除失败：{reason}";
+            return $"[假人陪玩] 移除失败：{reason}";
         }
 
         if (connection.QuestAdventure == null)
@@ -2580,8 +2728,8 @@ public sealed class Cn115AiCompanionService
         }
 
         return removed > 0
-            ? $"[AI假人] 已移除 {removed} 名假人，当前剩余 {compacted.Count(s => s >= 0)}/3 人。"
-            : "[AI假人] 未在当前出战名单中找到对应角色。";
+            ? $"[假人陪玩] 已移除 {removed} 名假人，当前剩余 {compacted.Count(s => s >= 0)}/3 人。"
+            : "[假人陪玩] 未在当前出战名单中找到对应角色。";
     }
 
     private async Task SyncTownCompanionPartyHudAsync(
@@ -2652,7 +2800,7 @@ public sealed class Cn115AiCompanionService
         IReadOnlyList<CharacterRecord> companions = GetActiveCompanions(accountId, leaderId);
         if (companions.Count == 0)
         {
-            return "[AI假人] 当前没有出战假人，请先用 #ai add <槽位或角色名> 添加。";
+            return "[假人陪玩] 当前没有出战假人，请先用 #ai add <槽位或角色名> 添加。";
         }
 
         IReadOnlyList<QuestRecord> leaderActive = _characters.ActiveQuests(accountId, leaderId);
@@ -2676,7 +2824,7 @@ public sealed class Cn115AiCompanionService
             summaries.Add($"{afterOpt.Name}(Lv{afterOpt.Level}/觉{afterOpt.Awakening})");
         }
         TryWriteLocalTacticsLua(accountId);
-        return $"[AI假人] 已完成技能优化与任务同步（新同步接取 {syncedQuests} 个前置满足的任务）：{string.Join("、", summaries)}";
+        return $"[假人陪玩] 已完成技能优化与任务同步（新同步接取 {syncedQuests} 个前置满足的任务）：{string.Join("、", summaries)}";
     }
 
     private static CharacterRecord? ResolveCharacterQuery(IReadOnlyList<CharacterRecord> all, long leaderId, string query)
@@ -2719,11 +2867,19 @@ public sealed class Cn115AiCompanionService
         => BuildCompanionSnapshot(companion, slotIndex, SafeWireUid(companion.Id, 0));
 
     public EliteCompanionWireCn115.CompanionSnapshot BuildCompanionSnapshot(CharacterRecord companion, byte slotIndex, ushort wireUid)
+        => BuildCompanionSnapshot(companion, slotIndex, wireUid, null);
+
+    private EliteCompanionWireCn115.CompanionSnapshot BuildCompanionSnapshot(
+        CharacterRecord companion, byte slotIndex, ushort wireUid, TownBotLoadout? visitor)
     {
         byte[]? combatStats = null;
         try
         {
-            if (_inventory != null)
+            if (visitor != null)
+            {
+                combatStats = visitor.Combat;
+            }
+            else if (_inventory != null)
             {
                 combatStats = _inventory.BuildCombatVector(companion, out _);
             }
@@ -2762,7 +2918,7 @@ public sealed class Cn115AiCompanionService
         {
             try
             {
-                TownSlayerEntityCn115.Equipment[] app = _inventory.Appearance(companion);
+                TownSlayerEntityCn115.Equipment[] app = visitor?.Appearance ?? _inventory.Appearance(companion);
                 avatars = app.Select(a =>
                 {
                     byte[] data = a.Data is { Length: <= 4 } ? a.Data : new byte[4];
@@ -2780,7 +2936,7 @@ public sealed class Cn115AiCompanionService
             }
             try
             {
-                worn = _inventory.Worn(companion).Select(raw =>
+                worn = (visitor?.Worn ?? _inventory.Worn(companion)).Select(raw =>
                 {
                     if (raw.Length >= 40 && raw[0] == 9 && BinaryPrimitives.ReadUInt32LittleEndian(raw.AsSpan(24, 4)) != 0)
                     {
@@ -2797,7 +2953,7 @@ public sealed class Cn115AiCompanionService
             }
             try
             {
-                TownSlayerStatsCn115.OddItem[] rawOdds = _inventory.WornOdds(companion);
+                TownSlayerStatsCn115.OddItem[] rawOdds = visitor == null ? _inventory.WornOdds(companion) : [];
                 if (rawOdds.Length > 0)
                 {
                     oddItems = rawOdds
@@ -2813,7 +2969,7 @@ public sealed class Cn115AiCompanionService
             }
             try
             {
-                byte[] nt25 = _inventory.NameTagStats(companion);
+                byte[] nt25 = visitor == null ? _inventory.NameTagStats(companion) : [];
                 if (nt25 is { Length: >= 8 } && nt25.AsSpan(0, 8).IndexOfAnyExcept((byte)0) >= 0)
                 {
                     nameTag8 = nt25.AsSpan(0, 8).ToArray();
@@ -2840,7 +2996,7 @@ public sealed class Cn115AiCompanionService
         {
             try
             {
-                SkillPageRecord[] pages = _skills.ReadReadOnly(companion);
+                SkillPageRecord[] pages = visitor == null ? _skills.ReadReadOnly(companion) : [visitor.Skills];
                 if (pages.Length > 0)
                 {
                     selectedPageIndex = _skills.SelectPreferredSkillPageIndex(companion, pages);
@@ -2848,7 +3004,7 @@ public sealed class Cn115AiCompanionService
 
                     ushort swapSkillId = 0;
                     byte swapBonusLv = 0;
-                    if (BuffSwap != null)
+                    if (visitor == null && BuffSwap != null)
                     {
                         BuffSwapRecord? swapRec = BuffSwap.ReadValid(companion);
                         if (swapRec != null && swapRec.Skill != 0)

@@ -6,8 +6,11 @@
     <button class="write" type="button" data-progress-action="grow">转职 / 觉醒</button>
     <button class="write" type="button" data-progress-action="complete-quests">一键完成主线任务</button>
     <button class="write" type="button" data-progress-action="unlock-special-slots">开启特殊装备槽</button>
-    <button class="write" type="button" data-progress-action="add-sp">修改 SP</button>
-    <button class="write" type="button" data-progress-action="add-tp">修改技能定制点</button>
+    <button class="write" type="button" data-progress-action="set-sp">设置当前 SP</button>
+    <button class="write" type="button" data-progress-action="set-tp">设置额外技能定制点</button>
+    <button class="write" type="button" data-progress-action="add-sp">增减 SP</button>
+    <button class="write" type="button" data-progress-action="add-tp">增减技能定制点</button>
+    <button class="write" type="button" data-progress-action="repair-tutorial" hidden>修复序章</button>
     <button class="write" type="button" data-progress-action="expert-job">更改副职业</button>
     <button class="write" type="button" data-progress-action="black-diamond">开通 / 续期黑钻</button>
     ${SHELL_BUILD ? '' : '<button class="write" type="button" id="progression-fill-titles">称号簿一键填满</button>'}
@@ -135,11 +138,16 @@
   dialog.querySelectorAll('[data-close]').forEach(button => button.onclick = close);
   dialog.addEventListener('cancel', event => { if (sending) event.preventDefault(); else version++; });
   document.addEventListener('dnf110:character-selected', () => {
+    root.querySelector('[data-progress-action="repair-tutorial"]').hidden = !selected?.needsTutorialRepair;
     if (target && target.id !== selected?.id) close();
   });
   function blockedReason() {
     if (!snapshot) return '读取角色状态…';
     if (snapshot.requiresReselect) return '请先返回选择角色页面，再重新打开此窗口。';
+    if (operation === 'repair-tutorial' && (!target.needsTutorialRepair || snapshot.level <= 2)) return '当前角色无需修复序章。';
+    if (operation === 'set-tp' && !snapshot.customizationUnlocked) return '需要先完成三次觉醒，才能设置额外技能定制点。';
+    if (operation === 'set-sp' && !snapshot.absoluteSpAvailable || operation === 'set-tp' && !snapshot.absoluteTpAvailable)
+      return '当前服务端未加载技能点数据，暂时无法设置。';
     if (operation === 'add-tp' && field('sp-mode')?.value === 'sub') {
       if (!(Number(snapshot.bonusTp || 0) > 0)) return '技能定制点额外部分为 0，无法减少。';
     } else if (operation === 'add-tp') {
@@ -174,7 +182,8 @@
     if (!selected || busy || !onlineAdminReady) return;
     target = {...selected}; operation = action; snapshot = null;
     const ticket = ++version;
-    field('title').textContent = {'black-diamond':'开通 / 续期黑钻',grow:'转职 / 觉醒', level:'设置等级', 'complete-quests':'一键完成主线任务', 'unlock-special-slots':'开启特殊装备槽', 'add-sp':'修改 SP', 'add-tp':'修改技能定制点', 'expert-job':'更改副职业'}[action];
+    field('title').textContent = {'black-diamond':'开通 / 续期黑钻',grow:'转职 / 觉醒', level:'设置等级', 'complete-quests':'一键完成主线任务', 'unlock-special-slots':'开启特殊装备槽', 'add-sp':'增减 SP', 'add-tp':'增减技能定制点', 'expert-job':'更改副职业',
+      'set-sp':'设置当前 SP', 'set-tp':'设置额外技能定制点', 'repair-tutorial':'修复序章'}[action];
     field('owner').textContent = `${target.name} · ${characterJob(target)} · Lv.${target.level}`;
     field('fields').replaceChildren(); field('summary').textContent = '';
     field('status').textContent = '读取角色状态…'; field('submit').disabled = true;
@@ -186,6 +195,19 @@
       if (action === 'grow') {
         branchFields();
         field('summary').textContent = '更换转职或觉醒阶段将重置已学技能及技能栏，SP / 技能定制点 按新分支重新计算。等级、经验和装备保留。';
+      } else if (action === 'set-sp' || action === 'set-tp') {
+        const tp = action === 'set-tp';
+        const minimum = tp ? result.minimumBonusTp : result.minimumRemainingSp;
+        const maximum = tp ? result.maximumBonusTp : result.maximumRemainingSp;
+        field('summary').textContent = tp
+          ? `当前额外 ${result.bonusTp} 点，第 1 页剩余 ${result.remainingTp} 点。填写新的额外点数，保留两页方案可设 ${minimum} 至 ${maximum} 点。`
+          : `第 1 页剩余 SP ${result.remainingSp}。填写保存后的可用点数，已学技能保留。两页共享总额度，可设 ${minimum} 至 ${maximum} 点。`;
+        field('fields').innerHTML = `<label class="progression-sp">${tp ? '额外技能定制点' : '当前可用 SP'}<input id="progression-sp" type="number" step="1" required></label>`;
+        field('sp').min = String(minimum);
+        field('sp').max = String(maximum);
+        field('sp').value = String(preset ?? (tp ? result.bonusTp : result.remainingSp));
+      } else if (action === 'repair-tutorial') {
+        field('summary').textContent = '角色已超过 2 级但序章仍未完成。若改级后无法进城，确认后仅将序章标记为已完成。不会改动等级、经验、任务或装备槽。';
       } else if (action === 'add-sp') {
         const total = Number(result.totalSp || 0);
         const bonus = Number(result.bonusSp || 0);
@@ -294,7 +316,14 @@
   dialog.querySelector('form').onsubmit = async event => {
     event.preventDefault();
     if (!snapshot || sending || busy || field('submit').disabled || target.id !== selected?.id) return;
-    const data = operation === 'grow' ? {value:Number(field('branch').value),slot:Number(field('awakening').value)} : operation === 'add-sp' ? {value:Number(field('sp').value), mode:field('sp-mode').value, baseSp:Number(snapshot.totalSp || 0)} : operation === 'add-tp' ? {value:Number(field('sp').value), mode:field('sp-mode').value, baseTp:Number(snapshot.totalTp || 0)} : operation === 'expert-job' ? {job:Number(field('sp-mode').value)} : ['level','black-diamond'].includes(operation) ? {value:Number(field('sp').value)} : {};
+    const data = operation === 'grow' ? {value:Number(field('branch').value),slot:Number(field('awakening').value)} : operation === 'add-sp' ? {value:Number(field('sp').value), mode:field('sp-mode').value, baseSp:Number(snapshot.totalSp || 0)} : operation === 'add-tp' ? {value:Number(field('sp').value), mode:field('sp-mode').value, baseTp:Number(snapshot.totalTp || 0)} : operation === 'expert-job' ? {job:Number(field('sp-mode').value)} : ['set-sp','set-tp','level','black-diamond'].includes(operation) ? {value:Number(field('sp').value)} : {};
+    if (operation === 'set-sp' || operation === 'set-tp') {
+      const input = field('sp');
+      if (!Number.isInteger(data.value) || !input.checkValidity()) {
+        field('status').textContent = `请输入 ${input.min} 至 ${input.max} 之间的整数。`;
+        input.reportValidity(); return;
+      }
+    }
     if (operation === 'black-diamond' && (!Number.isInteger(data.value) || data.value < 1 || data.value > 3650)) return;
     if (operation === 'level' && (!Number.isInteger(data.value) || data.value < 1 || data.value > snapshot.maximumLevel)) return;
     if (operation === 'add-tp') {

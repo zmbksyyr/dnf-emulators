@@ -207,10 +207,10 @@ public sealed partial class Cn115PartyInvitations(Cn115PartyDirectory parties, C
 							await publish.NativeFriends.SyncAsync(value.Connection, ct, force: true);
 						}
 						string raidInviteMsg = added
-							? $"[AI假人] {raidCompanion.Name} 已加入攻坚随行编队（{totalSelected}/3）"
+							? $"[假人陪玩] {raidCompanion.Name} 已加入攻坚随行编队（{totalSelected}/3）"
 							: (removed
-								? $"[AI假人] {raidCompanion.Name} 已移出攻坚随行编队（当前 {totalSelected}/3）"
-								: "[AI假人] 攻坚随行编队已满 3/3，请先移出一名再添加");
+								? $"[假人陪玩] {raidCompanion.Name} 已移出攻坚随行编队（当前 {totalSelected}/3）"
+								: "[假人陪玩] 攻坚随行编队已满 3/3，请先移出一名再添加");
 						await Cn115ChatHandler.SendLocalChatNoticeAsync(value.Connection, checked((ushort)value.Character), raidInviteMsg, ct);
 					}
 					return;
@@ -253,7 +253,8 @@ public sealed partial class Cn115PartyInvitations(Cn115PartyDirectory parties, C
 		{
 			targets = online.Values.Where((Endpoint e) => e.Character == query.Target && e.Channel == actor.Channel && Current(e) && AllowPopupQueryPeer(actor.Connection, e.Connection)).ToArray();
 		}
-		if (targets.Length == 0 && characters.Find(actor.Account, query.Target) is CharacterRecord companion && companion.Id != actor.Character)
+		if (targets.Length == 0 && (characters.Find(actor.Account, query.Target) ??
+			publish.TownPresence?.VisibleTownBot(actor.Connection, query.Target)?.Character) is CharacterRecord companion && companion.Id != actor.Character)
 		{
 			if (!Current(actor))
 			{
@@ -309,8 +310,41 @@ public sealed partial class Cn115PartyInvitations(Cn115PartyDirectory parties, C
 		Endpoint[] array = online.Values.Where((Endpoint e) => e.Character == request.Target && e.Server == actor.Server && e.Channel == actor.Channel && Current(e)).ToArray();
 		// Same-account AI companion toggle MUST run before the party-leader check so non-leader
 		// party members and raid waiting-room members can always adjust their own AI roster via L-key.
-		if (array.Length == 0 && characters.Find(actor.Account, request.Target) is CharacterRecord companion && companion.Id != actor.Character)
+		CharacterRecord? own = array.Length == 0 ? characters.Find(actor.Account, request.Target) : null;
+		TownBotLoadout? bot = array.Length == 0 && own == null ? publish.TownPresence?.VisibleTownBot(actor.Connection, request.Target) : null;
+		if ((own ?? bot?.Character) is CharacterRecord companion && companion.Id != actor.Character)
 		{
+			if (bot != null)
+			{
+				// A repeated invite is not a dismissal. Only C13/C14 release an invited visitor.
+				if (snapshot?.Members.Any(m => m.TownBot == bot) == true)
+				{
+					await Send(actor.Connection, 1, 10, new byte[] { 1 }, ct);
+					return;
+				}
+				if (AiCompanions == null || !Current(actor))
+					throw new InvalidDataException("Town companion invite no longer current");
+				bool solo = snapshot is { RunId: null, Closing: false, Options.Mode: 0, Members.Length: 1 }
+					&& snapshot.Leader == actor.Character && snapshot.Members[0].Connection == actor.Connection;
+				if ((snapshot != null && !solo && !IsRetirableCompanionTownParty(snapshot)) ||
+					IsOtherGroup?.Invoke(actor.Account, actor.Character) == true ||
+					AiCompanions.IsRaidChannel?.Invoke(actor.Connection) == true)
+				{
+					await Send(actor.Connection, 1, 10, PartyInvitationCn115.Failure(options.FailureCode), ct);
+					await Cn115ChatHandler.SendLocalChatNoticeAsync(actor.Connection, checked((ushort)actor.Character),
+						"[假人陪玩] 请在普通频道单人邀请城镇假人。", ct);
+					return;
+				}
+				int selected = AiCompanions.GetConfig(actor.Account).Enabled
+					? AiCompanions.GetActiveCompanions(actor.Account, actor.Character).Count : 0;
+				if (selected + (snapshot?.Members.Count(m => m.TownBot != null) ?? 0) >= EliteCompanionWireCn115.MaxCompanions)
+				{
+					await Send(actor.Connection, 1, 10, new byte[] { 1 }, ct);
+					await Cn115ChatHandler.SendLocalChatNoticeAsync(actor.Connection, checked((ushort)actor.Character),
+						"[假人陪玩] 队友已满 3 人，请先移出一位。", ct);
+					return;
+				}
+			}
 			// 1. If the companion is already in our native companion-only town N9 party and the client still sent C10,
 			// cleanly remove them via native party walkout/disband semantics.
 			if (snapshot != null && IsRetirableCompanionTownParty(snapshot) && snapshot.Members.Any(m => m.Character == companion.Id)
@@ -357,8 +391,8 @@ public sealed partial class Cn115PartyInvitations(Cn115PartyDirectory parties, C
 						await publish.NativeFriends.SyncAsync(actor.Connection, ct, force: true);
 					}
 					string msg = keptIds.Length == 0
-						? $"[AI假人] 已将 {companion.Name} 请离队伍，队伍已解散"
-						: $"[AI假人] 已将 {companion.Name} 请离队伍（当前 {keptIds.Length}/3）";
+						? $"[假人陪玩] 已将 {companion.Name} 请离队伍，队伍已解散"
+						: $"[假人陪玩] 已将 {companion.Name} 请离队伍（当前 {keptIds.Length}/3）";
 					await Cn115ChatHandler.SendLocalChatNoticeAsync(actor.Connection, checked((ushort)actor.Character), msg, ct);
 				}
 				return;
@@ -371,7 +405,7 @@ public sealed partial class Cn115PartyInvitations(Cn115PartyDirectory parties, C
 			bool inHumanPartyOrSpecialChannel = (snapshot != null && !IsRetirableCompanionTownParty(snapshot))
 				|| IsOtherGroup?.Invoke(actor.Account, actor.Character) == true
 				|| AiCompanions?.IsRaidChannel?.Invoke(actor.Connection) == true;
-			if (inHumanPartyOrSpecialChannel)
+			if (bot == null && inHumanPartyOrSpecialChannel)
 			{
 				if (AiCompanions == null)
 				{
@@ -398,10 +432,10 @@ public sealed partial class Cn115PartyInvitations(Cn115PartyDirectory parties, C
 						await publish.NativeFriends.SyncAsync(actor.Connection, ct, force: true);
 					}
 					string raidMsg = added
-						? $"[AI假人] {companion.Name} 已加入随行编队（{totalSelected}/3，进图自动补位）"
+						? $"[假人陪玩] {companion.Name} 已加入随行编队（{totalSelected}/3，进图自动补位）"
 						: (removed
-							? $"[AI假人] {companion.Name} 已移出随行编队（当前 {totalSelected}/3）"
-							: "[AI假人] 随行编队已满 3/3，请先移出一名再添加");
+							? $"[假人陪玩] {companion.Name} 已移出随行编队（当前 {totalSelected}/3）"
+							: "[假人陪玩] 随行编队已满 3/3，请先移出一名再添加");
 					await Cn115ChatHandler.SendLocalChatNoticeAsync(actor.Connection, checked((ushort)actor.Character), raidMsg, ct);
 				}
 				return;
@@ -418,20 +452,20 @@ public sealed partial class Cn115PartyInvitations(Cn115PartyDirectory parties, C
 					await Cn115ChatHandler.SendLocalChatNoticeAsync(
 						actor.Connection,
 						checked((ushort)actor.Character),
-						"[AI假人] 队伍已满 3/3，请左键左上角队友头像或角色选「请离队伍」",
+						"[假人陪玩] 队伍已满 3/3，请左键左上角队友头像或角色选「请离队伍」",
 						ct);
 				}
 				return;
 			}
 
-			Cn115PartyDirectory.Snapshot joined = parties.AttachCompanionR121(actor.Connection, actor.Account, companion.Id, Cn110DirectPartyInvitations.Recruitment(options.InfoHex));
+			Cn115PartyDirectory.Snapshot joined = parties.AttachCompanionR121(actor.Connection, actor.Account, companion.Id, Cn110DirectPartyInvitations.Recruitment(options.InfoHex), bot);
 			actor.Connection.CompanionTownPartySuspended = false;
 			long[] companionIds = Cn115PartyDirectory.GetCompanionCharacterIds(joined);
 			log.Write(ProtocolLogLevel.Info, "AI-PARTY",
 				$"Native town party invite leader={actor.Character} companion={companion.Id}({companion.Name}) total={companionIds.Length}/3",
 				actor.Connection.ConnectionId);
 
-			if (AiCompanions != null && Current(actor))
+			if (bot == null && AiCompanions != null && Current(actor))
 			{
 				int[] slots = AiCompanions.SyncSelectionFromTownParty(actor.Account, actor.Character, companionIds);
 				await Cn115EliteCompanionWire.SendSync522Async(
@@ -457,7 +491,7 @@ public sealed partial class Cn115PartyInvitations(Cn115PartyDirectory parties, C
 				await Cn115ChatHandler.SendLocalChatNoticeAsync(
 					actor.Connection,
 					checked((ushort)companion.Id),
-					$"[AI假人] {companion.Name} 已加入队伍（{companionIds.Length}/3），点头像或角色可「请离队伍」/「退出队伍」",
+					$"[假人陪玩] {companion.Name} 已加入队伍（{companionIds.Length}/3），点头像或角色可「请离队伍」/「退出队伍」",
 					ct);
 			}
 			return;

@@ -102,6 +102,7 @@ internal static class PvfItemIndexBuilder
 		object writeGate = new object();
 		int done = 0;
 		int named = 0;
+		int skippedUntyped = 0;
 		int reported = -1;
 		ImportLoader imports = new ImportLoader(documents);
 		Exception? failure = null;
@@ -178,10 +179,15 @@ internal static class PvfItemIndexBuilder
 							{
 								continue;
 							}
-							ItemRow itemRow;
+							ItemRow? itemRow;
 							try
 							{
 								itemRow = Compute(item3, tokens, strings, imports, connection);
+								if (itemRow == null)
+								{
+									Interlocked.Increment(ref skippedUntyped);
+									continue;
+								}
 							}
 							catch (Exception ex3)
 							{
@@ -280,20 +286,21 @@ internal static class PvfItemIndexBuilder
 			transaction.Rollback();
 			throw new InvalidDataException("物品索引构建失败: " + failure.Message, failure);
 		}
-		if (done != num)
+		if (done + skippedUntyped != num)
 		{
 			transaction.Rollback();
-			throw new InvalidDataException($"物品索引条目数不一致: {done} / {num}");
+			throw new InvalidDataException($"物品索引条目数不一致: {done} + {skippedUntyped} / {num}");
 		}
 		using (SqliteCommand sqliteCommand3 = sqliteConnection.CreateCommand())
 		{
 			sqliteCommand3.Transaction = transaction;
 			sqliteCommand3.CommandText = Indexes;
 			sqliteCommand3.ExecuteNonQuery();
-			sqliteCommand3.CommandText = "INSERT INTO metadata(key,value) VALUES('source',$source),('total',$total),('names_resolved',$names),('complete','true')";
+			sqliteCommand3.CommandText = "INSERT INTO metadata(key,value) VALUES('source',$source),('total',$total),('names_resolved',$names),('skipped_untyped',$skipped),('complete','true')";
 			sqliteCommand3.Parameters.AddWithValue("$source", documents.Source.Fingerprint + ":items-v2");
 			sqliteCommand3.Parameters.AddWithValue("$total", done.ToString(CultureInfo.InvariantCulture));
 			sqliteCommand3.Parameters.AddWithValue("$names", named.ToString(CultureInfo.InvariantCulture));
+			sqliteCommand3.Parameters.AddWithValue("$skipped", skippedUntyped.ToString(CultureInfo.InvariantCulture));
 			sqliteCommand3.ExecuteNonQuery();
 		}
 		transaction.Commit();
@@ -404,14 +411,19 @@ internal static class PvfItemIndexBuilder
 		}
 	}
 
-	private static ItemRow Compute(Meta meta, PvfToken[] tokens, PvfStringTable strings, ImportLoader imports, SqliteConnection connection)
+	private static ItemRow? Compute(Meta meta, PvfToken[] tokens, PvfStringTable strings, ImportLoader imports, SqliteConnection connection)
 	{
 		Dictionary<string, List<List<object>>> dictionary = ParseSections(tokens);
 		string text = ((meta.Kind == "equipment") ? "[equipment type]" : "[stackable type]");
 		bool flag = Text(dictionary, text) == null;
 		if (flag)
 		{
-			string relative = Text(dictionary, "[import script]") ?? throw new InvalidDataException($"PVF item {meta.Id} has no type");
+			// 部分失效的堆叠物没有类型或可继承的脚本，不向 GM 目录提供虚构的发放类型。
+			string? relative = Text(dictionary, "[import script]");
+			if (relative == null && meta.Kind == "stackable")
+				return null;
+			if (relative == null)
+				throw new InvalidDataException($"PVF item {meta.Id} has no type");
 			(string, string) tuple = Resolve(meta.Kind, relative);
 			foreach (KeyValuePair<string, List<List<object>>> item in ParseSections(imports.Load(tuple.Item1, tuple.Item2, connection)))
 			{

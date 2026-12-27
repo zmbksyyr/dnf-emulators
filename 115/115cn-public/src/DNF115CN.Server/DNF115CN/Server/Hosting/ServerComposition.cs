@@ -75,13 +75,31 @@ public sealed class ServerComposition : IAsyncDisposable
 		return false;
 	}
 
+	internal byte[]? TryBuildVisitorTactics(long accountId)
+	{
+		if (accountId <= 0 || AiCompanions == null || _activeGameConnections == null) return null;
+		var current = _activeGameConnections.Values
+			.Where(c => c.Session.AccountId == accountId && !c.StreamBroken && !c.Disconnected.IsCancellationRequested)
+			.Take(2).ToArray();
+		return current.Length == 1 ? AiCompanions.TryBuildVisitorTactics(accountId, current[0]) : null;
+	}
+
+	// Readiness belongs to one game connection, so a new login has to report it again.
+	internal bool IsCompanionBridgeReady(long accountId)
+	{
+		if (accountId <= 0 || _activeGameConnections == null) return false;
+		var current = _activeGameConnections.Values
+			.Where(c => c.Session.AccountId == accountId && !c.StreamBroken && !c.Disconnected.IsCancellationRequested)
+			.Take(2).ToArray();
+		return current.Length == 1 && current[0].CanDeployTownVisitors;
+	}
+
 	public async Task<bool> TryRearmAccountColdStartAsync(long accountId, string reason, CancellationToken ct)
 	{
 		if (accountId <= 0 || AiCompanions == null || _activeGameConnections == null)
 		{
 			return false;
 		}
-		GameConnectionState[] snapshot = _activeGameConnections.Values.ToArray();
 		SemaphoreSlim? gate = GameDispatcher?.OperationGate;
 		bool locked = false;
 		if (gate != null)
@@ -91,13 +109,12 @@ public sealed class ServerComposition : IAsyncDisposable
 		}
 		try
 		{
+			// The launcher reports account, not a window id. Never enable party slots in a different game.
+			var current = _activeGameConnections.Values.Where(c => c.Session.AccountId == accountId && !c.Disconnected.IsCancellationRequested && !c.StreamBroken).ToArray();
+			if (current.Length != 1 && reason == "ready62-zero-spawn") return false;
 			bool anyRearmed = false;
-			foreach (GameConnectionState conn in snapshot)
+			foreach (GameConnectionState conn in current)
 			{
-				if (conn.Session.AccountId != accountId || conn.Disconnected.IsCancellationRequested || conn.StreamBroken)
-				{
-					continue;
-				}
 				if (await AiCompanions.TryRearmActiveDungeonColdStartAsync(conn, reason, ct).ConfigureAwait(false))
 				{
 					anyRearmed = true;
@@ -794,7 +811,9 @@ public sealed class ServerComposition : IAsyncDisposable
 					inventory.NpcFavor = cn115NpcFavor;
 					PvfEmblemUpgradeCatalog catalog = new PvfEmblemUpgradeCatalog(live.Source);
 					handlers.Add(new Cn115AvatarDisjointHandler(characters, new Cn115AvatarDisjoint(new SqliteInventoryStore(database), inventory, cn115ShopInventory2, new PvfAvatarDisjointCatalog(live)), inventory, log));
-					handlers.Add(new Cn115AvatarRecastHandler(characters, new Cn115AvatarRecast(new SqliteInventoryStore(database), inventory, cn115ShopInventory2, new PvfAvatarRecastCatalog(live)), inventory, log));
+					inventory.TownBotShop = cn115CashShopCatalog;
+					inventory.TownBotAvatars = new PvfAvatarRecastCatalog(live);
+					handlers.Add(new Cn115AvatarRecastHandler(characters, new Cn115AvatarRecast(new SqliteInventoryStore(database), inventory, cn115ShopInventory2, inventory.TownBotAvatars), inventory, log));
 					inventory.AccountCommonItemsEnabled = true;
 					inventory.ArtifactAvatars = new Cn115ArtifactAvatars(inventory);
 					handlers.Add(new Cn115ArtifactAvatarHandler(characters, inventory, inventory.ArtifactAvatars, log));
@@ -3311,6 +3330,7 @@ public sealed class ServerComposition : IAsyncDisposable
 					handlers.Add(new Cn115WeiyangFundingHandler(characters, store3, log));
 				}
 				operationGate = new SemaphoreSlim(1, 1);
+				if (townPresence != null) townPresence.OperationGate = operationGate;
 				mail = null;
 				skills2 = null;
 				cn115OrdinaryCards = null;

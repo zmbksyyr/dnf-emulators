@@ -18,6 +18,7 @@ public static class LoginApi
 {
 	public static void Map(WebApplication app, ServerComposition composition, DateTimeOffset startedAt)
 	{
+		CdkApi.MapPlayer(app, composition);
 		ServerConfig config = composition.Config;
 		AccountService accounts = composition.Accounts;
 		ServerLog log = composition.Log;
@@ -175,6 +176,20 @@ public static class LoginApi
 			}
 			return false;
 		}
+		IResult TacticsFile(HttpContext http, long accountId)
+		{
+			// An invitation or a reconnect can change a transient skill page without
+			// touching the saved roster revision. Only the leader gets this variant.
+			byte[]? personal = composition.TryBuildVisitorTactics(accountId);
+			string etag = personal == null ? composition.AiCompanions!.GetTacticsEtag()
+				: $"\"visitors-{Convert.ToHexString(SHA256.HashData(personal))}\"";
+			http.Response.Headers.ETag = etag;
+			if (http.Request.Headers.IfNoneMatch.ToString().Contains(etag, StringComparison.Ordinal))
+			{
+				return Results.StatusCode(304);
+			}
+			return Results.Bytes(personal ?? composition.AiCompanions!.BuildTacticsLuaBytes(null), "text/plain; charset=utf-8");
+		}
 		app.MapGet("/api/ai-party/tactics", (HttpContext http, string? token) =>
 		{
 			http.Response.Headers.CacheControl = "no-store";
@@ -189,19 +204,13 @@ public static class LoginApi
 				{
 					return Results.StatusCode(401);
 				}
+				return TacticsFile(http, session.AccountId);
 			}
-			else if (!GmApi.IsLocal(http))
+			if (!GmApi.IsLocal(http))
 			{
 				return Results.StatusCode(403);
 			}
-			string etag = composition.AiCompanions.GetTacticsEtag();
-			http.Response.Headers.ETag = etag;
-			if (http.Request.Headers.IfNoneMatch.ToString().Contains(etag, StringComparison.Ordinal))
-			{
-				return Results.StatusCode(304);
-			}
-			byte[] luaBytes = composition.AiCompanions.BuildTacticsLuaBytes(null);
-			return Results.Bytes(luaBytes, "text/plain; charset=utf-8");
+			return TacticsFile(http, 0);
 		});
 		app.MapPost("/api/ai-party/tactics", (AiPartyAuthRequest request, HttpContext http) =>
 		{
@@ -210,18 +219,11 @@ public static class LoginApi
 			{
 				return Results.StatusCode(404);
 			}
-			if (!TryResolveAiPartyAccount(request.Token, request.Account, request.Password, out _, out int errStatus))
+			if (!TryResolveAiPartyAccount(request.Token, request.Account, request.Password, out long accountId, out int errStatus))
 			{
 				return Results.StatusCode(errStatus);
 			}
-			string etag = composition.AiCompanions.GetTacticsEtag();
-			http.Response.Headers.ETag = etag;
-			if (http.Request.Headers.IfNoneMatch.ToString().Contains(etag, StringComparison.Ordinal))
-			{
-				return Results.StatusCode(304);
-			}
-			byte[] luaBytes = composition.AiCompanions.BuildTacticsLuaBytes(null);
-			return Results.Bytes(luaBytes, "text/plain; charset=utf-8");
+			return TacticsFile(http, accountId);
 		});
 		app.MapGet("/api/ai-party/state", (HttpContext http, string? token) =>
 		{
@@ -398,6 +400,7 @@ public static class LoginApi
 			{
 				ok = true,
 				tacticsRevision = composition.AiCompanions?.TacticsRevision ?? 0,
+				bridgeReady = composition.IsCompanionBridgeReady(accountId),
 				events
 			}, ServerConfig.JsonOptions);
 		});

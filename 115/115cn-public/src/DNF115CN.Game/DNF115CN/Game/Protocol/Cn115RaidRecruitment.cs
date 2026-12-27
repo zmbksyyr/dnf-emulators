@@ -660,8 +660,8 @@ public sealed partial class Cn115RaidRecruitment(Cn115RaidDirectory raids, Cn115
 						}
 						await Send(c, 1, opcode, RaidCommandCn115.FormationResponse(), ct);
 						string kickMsg = removed
-							? $"[AI假人] 已将 {kickCompanion.Name} 移出攻坚随行编队（当前 {totalSelected}/3）"
-							: $"[AI假人] {kickCompanion.Name} 当前不在攻坚随行编队中";
+							? $"[假人陪玩] 已将 {kickCompanion.Name} 移出攻坚随行编队（当前 {totalSelected}/3）"
+							: $"[假人陪玩] {kickCompanion.Name} 当前不在攻坚随行编队中";
 						await Cn115ChatHandler.SendLocalChatNoticeAsync(c, checked((ushort)character), kickMsg, ct);
 						log.Write(ProtocolLogLevel.Info, "AI-PARTY",
 							$"Raid kick companion via C661(action=1) leader={character} companion={kickCompanion.Id}({kickCompanion.Name}) removed={removed} remaining={totalSelected}/3",

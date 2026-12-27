@@ -1,10 +1,11 @@
--- DNF115CN AI v4: Full 71-subclass + zero-command autonomous dungeon learning brain (Lua 5.4.9 tacticsApi=2).
+-- DNF115CN AI v5: Full 71-subclass + zero-command autonomous dungeon learning brain (Lua 5.4.9 tacticsApi=2).
 -- Strict DLL sandbox compliance: pure Lua 5.4, no regex/os/io/protected-call/metatable, O(N) < 2ms/tick.
 local T = { tacticsApi = 2, thinkInterval = 60 }
 local SKIP_SKILLS = { [169]=true, [175]=true, [190]=true, [452]=true, [504]=true, [505]=true }
 local PB = type(PLAYBOOK) == "table" and PLAYBOOK or {}
 
 local function abs(n) if n < 0 then return -n end return n end
+local function min(a, b) if a < b then return a end return b end
 local function roomKeyOf(r) return r and ((r.x or 0) * 1000 + (r.y or 0)) or 0 end
 local function sep2(a, b)
     local x, y = abs((a.x or 0) - (b.x or 0)), abs((a.y or 0) - (b.y or 0))
@@ -22,14 +23,28 @@ local function splitTwo(s)
     return string.sub(s, 1, sp - 1), tonumber(string.sub(s, sp + 1))
 end
 
+-- The module starts ctx.time at zero separately for every robot, but all robots
+-- share ctx.team. Put them on one clock before storing any deadline in it.
+local function teamClock(ctx, m)
+    local team, raw = ctx.team, ctx.time or 0
+    if type(team) ~= "table" then return raw end
+    if not m.clockOffset then m.clockOffset = (team.clock or raw) - raw end
+    local now = raw + m.clockOffset
+    if not team.clock or now > team.clock then team.clock = now end
+    return now
+end
+
 local function ensureTeam(ctx, room, now)
     local team = ctx.team
     if type(team) ~= "table" then
         team = ctx.memory._team
         if type(team) ~= "table" then team = {}; ctx.memory._team = team end
     end
-    if team.room ~= room or (team.lastTime and now + 5000 < team.lastTime) then
+    if team.room ~= room or team.dungeon ~= ctx.dungeon or (team.lastTime and now + 5000 < team.lastTime) then
         team.room = room
+        if not team.duds or team.dungeon ~= ctx.dungeon then team.duds, team.hurt, team.swings = {}, {}, {} end
+        team.dungeon = ctx.dungeon
+        team.claims = {}
         team.entered = now
         team.members = {}
         team.mobTrack = {}
@@ -68,6 +83,7 @@ function T:Start(ctx)
         for k, v in pairs(c.holdMs) do m.holdMap[k] = v end
     end
     m.room, m.pending, m.approach, m.lastTime = nil, nil, nil, nil
+    m.busyUntil = 0
     m.reported = false
     m.prevHp = nil
     m.dmgWindowStart, m.dmgAccum = 0, 0
@@ -75,7 +91,8 @@ function T:Start(ctx)
     m.creatorBurstTicks = 0
     m.auraCastRoom = {}
     m.skillScore = {}
-    m.skillEffRange = {}
+    m.skillReach = {}
+    m.clockOffset, m.track, m.following, m.alignSince, m.shot = nil, nil, false, nil, nil
     m.sunTryStart = nil
 end
 
@@ -125,10 +142,59 @@ local function consumeAutoMessages(ctx, team, now)
     end
 end
 
-local function enemyKey(e)
-    if not e then return nil end
-    if e.handle and e.handle ~= 0 then return e.handle end
-    return e.id and (e.id * 10 + (e.isBoss and 1 or 0)) or nil
+-- e.handle is only this Think's index in a distance-sorted list: it names another
+-- monster as soon as anybody moves. Recognise monsters by template, max HP, HP
+-- (which practically never rises) and the distance they can have walked.
+local function identify(team, enemies, now)
+    local tracks = team.mobTrack
+    for key, t in pairs(tracks) do
+        if now - t.seen > 4000 then tracks[key] = nil end
+    end
+    local taken = {}
+    for _, e in ipairs(enemies) do
+        e.track = nil
+        if e.hp and e.hp > 0 then
+            local best, bestScore
+            for key, t in pairs(tracks) do
+                if not taken[key] and t.id == (e.id or 0) and t.maxHp == (e.maxHp or 0) and t.isBoss == (e.isBoss and true or false) then
+                    local healed = e.hp - t.lastHp
+                    local _, dx, dy = sep2(e, t)
+                    local d = dx + dy
+                    if healed <= t.maxHp * 0.02 and d <= 110 + 0.7 * (now - t.seen) then
+                        local score = d + (t.maxHp > 0 and abs(healed) * 160 / t.maxHp or 0)
+                        if not bestScore or score < bestScore then best, bestScore = key, score end
+                    end
+                end
+            end
+            if not best then
+                team.nextTrack = (team.nextTrack or 0) + 1
+                best = team.nextTrack
+                tracks[best] = {
+                    id = e.id or 0, maxHp = e.maxHp or 0, isBoss = e.isBoss and true or false,
+                    lastHp = e.hp, lastDrop = now, hitsSinceDrop = 0, wasInvul = false, invulUntil = 0,
+                    sampleTime = now, sampleHp = e.hp, dpsBase = 0,
+                }
+            end
+            taken[best] = true
+            local t = tracks[best]
+            t.x, t.y, t.seen = e.x or 0, e.y or 0, now
+            e.track = best
+        end
+    end
+end
+
+local function enemyKey(e) return e and e.track or nil end
+
+-- Some objects are listed as enemies but never lose HP. Count aimed attacks per template,
+-- not per track, so one without HP or one that keeps being replaced is caught as well.
+-- Once enough attacks did nothing, leave it alone for the rest of the dungeon. The first
+-- HP it loses to anybody takes that back.
+local function noteSwing(team, e, now)
+    if not e or e.isBoss or not e.id or team.hurt[e.id] then return end
+    local w = team.swings[e.id]
+    if not w then w = { n = 0, first = now }; team.swings[e.id] = w end
+    w.n = w.n + 1
+    if w.n >= 5 and now - w.first >= 2500 then team.duds[e.id] = true end
 end
 
 -- Track enemies for dynamic invulnerability, HP-lock, and Boss groggy DPS acceleration (shared via ctx.team)
@@ -136,26 +202,14 @@ local function updateEnemyIntelligence(self, ctx, team, pb, now)
     local enemies = ctx.enemies or {}
     local hpLock = pb and pb.hl or 0
     local rk = team.room or 0
+    identify(team, enemies, now)
     for _, e in ipairs(enemies) do
         if e and e.id and e.hp and e.hp > 0 then
             local key = enemyKey(e)
             local tr = team.mobTrack[key]
-            if not tr then
-                tr = {
-                    lastHp = e.hp,
-                    maxHp = e.maxHp or e.hp,
-                    lastDrop = now,
-                    hitsSinceDrop = 0,
-                    wasInvul = false,
-                    invulUntil = 0,
-                    sampleTime = now,
-                    sampleHp = e.hp,
-                    dpsBase = 0,
-                    isBoss = e.isBoss and true or false,
-                }
-                team.mobTrack[key] = tr
-            else
+            if tr then
                 if e.hp < tr.lastHp then
+                    team.hurt[tr.id], team.duds[tr.id] = true, nil
                     local drop = tr.lastHp - e.hp
                     local dt = now - tr.sampleTime
                     if dt >= 700 then
@@ -197,7 +251,7 @@ local function updateEnemyIntelligence(self, ctx, team, pb, now)
                     -- reset hitsSinceDrop/lastDrop on trigger so the hold window always expires cleanly!
                     local pct = hpPct(e)
                     local lockedByRule = (e.isBoss and hpLock > 0 and pct <= hpLock + 1 and tr.hitsSinceDrop >= 2 and (now - tr.lastDrop) >= 1600)
-                    local stalledByHits = (tr.hitsSinceDrop >= 3 and (now - tr.lastDrop) >= 1800)
+                    local stalledByHits = (tr.hitsSinceDrop >= 4 and (now - tr.lastDrop) >= 3500)
                     if lockedByRule or stalledByHits then
                         tr.wasInvul = true
                         tr.invulUntil = now + 3200
@@ -215,67 +269,101 @@ local function updateEnemyIntelligence(self, ctx, team, pb, now)
     end
 end
 
-local function recordPendingFeedback(m, team, now, skillId, succeeded)
-    local sc = m.skillScore[skillId] or 1.0
-    if succeeded then
-        m.skillScore[skillId] = sc * 0.8 + 1.0 * 0.2
-        if m.pendingTargetKey and team.mobTrack[m.pendingTargetKey] then
-            team.mobTrack[m.pendingTargetKey].hitsSinceDrop = team.mobTrack[m.pendingTargetKey].hitsSinceDrop + 1
+-- Did the previous confirmed attack hurt what it was aimed at? Shorten the reach of a
+-- skill that keeps missing. Whether a key press registered says nothing about reach.
+local function judgeShot(m, team, now)
+    local shot = m.shot
+    if not shot then return end
+    local tr = team.mobTrack[shot.track]
+    local score = m.skillScore[shot.id] or 1.0
+    if not tr or tr.lastHp < shot.hp then
+        m.skillScore[shot.id] = score * 0.7 + 0.3
+        if m.skillReach[shot.id] then m.skillReach[shot.id] = min(1, m.skillReach[shot.id] + 0.1) end
+        m.shot = nil
+    elseif now >= shot.due then
+        if tr.seen >= shot.due - 1500 then
+            m.skillScore[shot.id] = score * 0.75
+            m.skillReach[shot.id] = math.max(0.55, (m.skillReach[shot.id] or 1) * 0.8)
         end
-    else
-        m.skillScore[skillId] = sc * 0.7
+        m.shot = nil
     end
 end
 
--- Ready -> cooldown is the 115 API's observable acknowledgement. Never resend every frame.
+local function clearPending(m)
+    m.pending, m.pendingTrack, m.pendingKey, m.pendingReach, m.pendingEnemy = nil, nil, nil, nil, nil
+    m.pendingIsSun = false
+end
+
+-- Ready -> cooldown is the 115 API's observable acknowledgement.
 local function observe(self, m, team, now)
+    judgeShot(m, team, now)
     local skillId = m.pending
     if not skillId then return end
-    local confirmWindow = m.pendingWindow or 760
     if not self:Ready(skillId) or (m.buffs[skillId] and self:SkillOn(skillId)) then
         m.fails[skillId] = 0
         m.backoff[skillId] = now + (m.buffs[skillId] and 2400 or 90)
         if m.auras[skillId] or m.buffs[skillId] then m.auraCastRoom[skillId] = true end
-        recordPendingFeedback(m, team, now, skillId, true)
+        m.busyUntil = now + min(m.holdMap[skillId] or 0, 1800)
+        local tr = m.pendingTrack and team.mobTrack[m.pendingTrack]
+        if tr then
+            tr.hitsSinceDrop = tr.hitsSinceDrop + 1
+            noteSwing(team, m.pendingEnemy, now)
+            m.shot = { id = skillId, track = m.pendingTrack, hp = tr.lastHp, due = m.busyUntil + 1800 }
+        end
         if m.pendingIsSun then
             team.sunActiveUntil = now + 22000
             m.sunTryStart = nil
         end
         if not m.reported then
-            self:Note("v4 技能生效 id=" .. tostring(skillId))
+            self:Note("v5 技能生效 id=" .. tostring(skillId))
             m.reported = true
         end
-    elseif now - m.sent < confirmWindow then
-        return
-    else
+        clearPending(m)
+    elseif now - m.sent >= m.pendingWindow then
+        -- Often just the tail of a long animation, so retry attacks soon. A toggle or
+        -- buff that never confirms is worth much longer pauses.
         local f = (m.fails[skillId] or 0) + 1
         m.fails[skillId] = f
-        m.backoff[skillId] = now + (f == 1 and 1500 or f == 2 and 6000 or 30000)
-        recordPendingFeedback(m, team, now, skillId, false)
-        -- Online range contraction for skills that keep failing to confirm at edge of range
-        if m.pendingDist and m.pendingDist > 160 then
-            local cur = m.skillEffRange[skillId] or m.pendingDist
-            m.skillEffRange[skillId] = math.max(150, math.floor(cur * 0.82))
-        end
-        if f == 2 then self:Note("v4 技能退避 id=" .. tostring(skillId)) end
+        local buff = m.buffs[skillId] or m.pendingIsSun
+        m.backoff[skillId] = now + (f == 1 and 1500 or f == 2 and (buff and 6000 or 3000) or (buff and 30000 or 8000))
+        if f == 3 then self:Note("v5 技能退避 id=" .. tostring(skillId)) end
+        clearPending(m)
     end
-    m.pending = nil
-    m.pendingTargetKey = nil
-    m.pendingIsSun = false
-    m.pendingDist = nil
 end
 
-local function cast(m, now, id, target, key, isSun, dist)
+local function cast(m, now, id, target, key, isSun, reach)
     m.pending = id
-    m.sent = now
-    m.approach = nil
+    m.sent, m.pressed = now, now
+    m.approach, m.alignSince = nil, nil
     m.pendingIsSun = isSun and true or false
-    m.pendingDist = dist
-    m.pendingTargetKey = enemyKey(target)
-    local hold = m.holdMap[id] or 0
-    m.pendingWindow = hold > 760 and hold or 760
-    local dec = { target = target, action = { skill = id, key = key }, dest = target and "target" or "stay", move = "walk" }
-    if hold > 0 and hold <= 3000 then dec.hold = hold end
+    m.pendingKey = key
+    m.pendingTrack, m.pendingEnemy = enemyKey(target), target
+    m.pendingReach = reach
+    m.pendingWindow = (m.buffs[id] or isSun) and 1100 or 1800
+    return { target = target, action = { skill = id, key = key }, dest = target and "target" or "stay", move = "walk" }
+end
+
+-- An action is a single key press, and one that lands inside the previous animation
+-- is lost. Press again until the cooldown shows up; drop it when the target is gone.
+local function repress(ctx, m, now)
+    local target
+    if m.pendingTrack then
+        for _, e in ipairs(ctx.enemies or {}) do
+            if e.track == m.pendingTrack then target = e end
+        end
+        if not target then clearPending(m) return nil end
+        local r = m.pendingReach
+        if r and target.x and ctx.me.x then
+            local _, x, y = sep2(ctx.me, target)
+            if x > r[1] * 1.25 + 30 or y > r[2] * 1.25 + 15 then clearPending(m) return nil end
+        end
+    end
+    local dec = { target = target, action = "none", dest = target and "target" or "stay", move = "walk" }
+    -- A second press can switch a toggle back off, so give those time to register.
+    if now - m.pressed >= ((m.buffs[m.pending] or m.pendingIsSun) and 450 or 100) then
+        m.pressed = now
+        dec.action = { skill = m.pending, key = m.pendingKey }
+    end
     return dec
 end
 
@@ -285,9 +373,23 @@ local function follow(run, hold)
     return dec
 end
 
+-- Walk up to the leader, then stop at a personal distance instead of piling onto the
+-- leader's feet. Two thresholds, so a small step does not start everybody moving.
+local function gather(ctx, m, c)
+    local leader = ctx.leader
+    if not leader then return { action = "none", dest = "stay" } end
+    local far = (c.followDist or 185) + 45 * ((ctx.slot or 1) - 1)
+    local d2 = sep2(ctx.me, leader)
+    if d2 > far * far then m.following = true
+    elseif d2 < far * far * 0.64 then m.following = false end
+    if not m.following then return { action = "none", dest = "stay" } end
+    return follow(d2 > far * far * 1.7)
+end
+
 local function isMobIgnored(e, team, pb, now)
     if not e or not e.id then return false end
     if pb and pb.ig and pb.ig[e.id] and not e.isBoss then return true end
+    if team.duds[e.id] and not e.isBoss then return true end
     if team.ignoreMobs[e.id] and now < team.ignoreMobs[e.id] and not e.isBoss then return true end
     return false
 end
@@ -306,7 +408,8 @@ local function isMobFocused(e, team, pb, now)
     return false
 end
 
-local function pickTarget(ctx, m, team, pb, now)
+-- Scores are roughly pixels to walk, plus preferences expressed in pixels.
+local function pickTarget(ctx, m, team, pb, now, reachable)
     local best, bestScore
     local anyAttackable = false
     local bossRef = nil
@@ -315,31 +418,59 @@ local function pickTarget(ctx, m, team, pb, now)
         if isMobIgnored(e, team, pb, now) then return end
         if e.isBoss then bossRef = e end
         local inv = isMobInvuln(e, team, now)
+        if ctx.leader and e.x and sep2(ctx.leader, e) > reachable * reachable then return end
         if not inv then anyAttackable = true end
-        local d = sep2(ctx.me, e)
-        if e.distance then d = e.distance * e.distance end
-        if ctx.leader then d = d + 0.22 * sep2(ctx.leader, e) end
-        if isMobFocused(e, team, pb, now) and not inv then d = d - 3e9 end
-        if e.isBoss and not inv then d = d - 1e9 end
-        if inv then d = d + 4e9 end
-        if e.handle and now < (m.stuckTargets[e.handle] or 0) then d = d + 2e9 end
+        local _, x, y = sep2(ctx.me, e)
+        local d = x + 1.6 * y -- depth is walked much slower
+        if not e.x or not ctx.me.x then d = e.distance or 0 end
+        if ctx.leader and e.x then
+            local _, lx, ly = sep2(ctx.leader, e)
+            d = d + 0.15 * (lx + ly)
+        end
+        if isMobFocused(e, team, pb, now) and not inv then d = d - 1e5 end
+        if e.isBoss and not inv then d = d - 700 end
+        if inv then d = d + 4e5 end
+        if e.track then
+            if now < (m.stuckTargets[e.track] or 0) then d = d + 2e5 end
+            if e.track == m.track then d = d - 140 end -- finish what we started
+            if not e.isBoss then
+                d = d - 90 * (1 - hpPct(e) / 100)
+                -- Spread over a pack; everybody still joins on the last one.
+                for slot, claim in pairs(team.claims) do
+                    if slot ~= ctx.slot and claim.track == e.track and now - claim.time < 900 then d = d + 260 end
+                end
+            end
+        end
         if not bestScore or d < bestScore then best, bestScore = e, d end
     end
     for _, e in ipairs(ctx.enemies or {}) do consider(e) end
     if not best and ctx.target and (not ctx.target.hp or ctx.target.hp > 0) then consider(ctx.target) end
+    m.track = best and best.track or nil
+    if ctx.slot then team.claims[ctx.slot] = { track = m.track, time = now } end
     return best, anyAttackable, bossRef
 end
 
 local function chase(me, e, m, now, leader)
     local a = m.approach
-    if not a or a.handle ~= e.handle or sep2(me, a) > 16 then
-        m.approach = { x = me.x, y = me.y, handle = e.handle, start = now }
-    elseif leader and now - a.start >= 1100 then
-        if e.handle then m.stuckTargets[e.handle] = now + 3500 end
-        m.approach, m.escape = nil, now + 850
-        return follow(true)
+    local key = enemyKey(e)
+    if not a or a.key ~= key or sep2(me, a) > 16 then
+        m.approach = { x = me.x, y = me.y, key = key, start = now }
+    elseif now - a.start >= 1100 then
+        m.approach = nil
+        local _, x, y = sep2(me, e)
+        if e.x and x <= 230 and y <= 60 then
+            -- As close as native walking gets us. Swing rather than run away.
+            m.contactUntil = now + 1500
+            return { target = e, action = "attack", dest = "target", move = "walk" }
+        end
+        if key then m.stuckTargets[key] = now + 3500 end
+        if leader then
+            m.escape = now + 850
+            return follow(true)
+        end
     end
-    return { target = e, action = "none", dest = "target", move = "run" }
+    local _, x = sep2(me, e)
+    return { target = e, action = "none", dest = "target", move = x > 110 and "run" or "walk" }
 end
 
 local function tryCastAwakeningStage(self, ctx, m, c, team, now, stage, targetEnemy, isBufferSun)
@@ -357,10 +488,10 @@ local function tryCastAwakeningStage(self, ctx, m, c, team, now, stage, targetEn
         if team.sunActiveUntil < now + 2200 then team.sunActiveUntil = now + 2200 end
         -- 1A sun casts reliably in-place; 3A needs a target (boss/enemy, or ctx.leader fallback in empty room!)
         if stage == 1 then
-            return cast(m, now, id, nil, "awaken1", true, 0)
+            return cast(m, now, id, nil, "awaken1", true)
         end
         if targetEnemy then
-            return cast(m, now, id, targetEnemy, "awaken2", true, 0)
+            return cast(m, now, id, targetEnemy, "awaken2", true)
         end
         if ctx.leader then
             if not m.sunTryStart then m.sunTryStart = now end
@@ -370,7 +501,7 @@ local function tryCastAwakeningStage(self, ctx, m, c, team, now, stage, targetEn
             end
             m.sunTryStart = nil
         end
-        return cast(m, now, id, nil, "awaken1", true, 0)
+        return cast(m, now, id, nil, "awaken1", true)
     end
     -- DPS awakening: ensure reasonable distance to boss/target
     if not targetEnemy then return nil end
@@ -381,22 +512,28 @@ local function tryCastAwakeningStage(self, ctx, m, c, team, now, stage, targetEn
     if x > awRangeX or y > awRangeY then
         return chase(ctx.me, targetEnemy, m, now, ctx.leader)
     end
-    return cast(m, now, id, targetEnemy, key, false, x)
+    return cast(m, now, id, targetEnemy, key, false, { awRangeX, awRangeY })
 end
 
 function T:Think(ctx)
-    local me, m, c, now = ctx.me, ctx.memory, ctx.config or {}, ctx.time or 0
+    local me, m, c = ctx.me, ctx.memory, ctx.config or {}
     if not me or c.mode == "native" then return nil end
-    if not m.fails or (m.lastTime and now < m.lastTime) then T:Start(ctx) end
-    m.lastTime = now
+    local raw = ctx.time or 0
+    if not m.fails or (m.lastTime and raw < m.lastTime) then T:Start(ctx) end
+    m.lastTime = raw
+    local now = teamClock(ctx, m)
 
     local room = roomKeyOf(ctx.room)
     local team = ensureTeam(ctx, room, now)
     local pb = ctx.dungeon and PB[ctx.dungeon] or nil
+    -- Every dungeon the server has seen gets an entry. Only scripted raids want formation play.
+    local raid = pb and pb.raid == 1
 
     if room ~= m.room then
         m.room, m.entered, m.escape, m.stuckTargets = room, now, 0, {}
-        m.pending, m.approach, m.sunTryStart = nil, nil, nil
+        clearPending(m)
+        m.approach, m.sunTryStart, m.shot, m.track, m.alignSince, m.contactUntil = nil, nil, nil, nil, nil, nil
+        m.busyUntil, m.following = 0, false
         m.auraCastRoom = {}
         m.creatorBurstTicks = 0
         m.prevHp = me.hp
@@ -412,8 +549,8 @@ function T:Think(ctx)
     end
 
     consumeAutoMessages(ctx, team, now)
-    observe(self, m, team, now)
     updateEnemyIntelligence(self, ctx, team, pb, now)
+    observe(self, m, team, now)
 
     local leader = ctx.leader
     local myHpPct = hpPct(me)
@@ -437,8 +574,12 @@ function T:Think(ctx)
         m.prevHp = me.hp
     end
 
-    -- 1. If a skill action is still awaiting cooldown confirmation, wait cleanly (never spam every tick)
-    if m.pending then return { action = "none", dest = "stay" } end
+    -- 1. Keep pressing the chosen skill until it registers, and let a channelled one play out.
+    if m.pending then
+        local again = repress(ctx, m, now)
+        if again then return again end
+    end
+    if now < m.busyUntil then return { action = "none", dest = "stay" } end
 
     -- 2. Emergency backstep i-frame when taking sudden heavy melee hit (>= 10% maxHP in 1 tick)
     if suddenHitPct >= 10 and myHpPct < 80 and now >= (m.backstepCd or 0) then
@@ -469,8 +610,11 @@ function T:Think(ctx)
     end
 
     -- 4. Leash to leader when far away or recovering from wall-stuck escape
+    -- Raids with a playbook keep the tight formation. In an ordinary room the enemy list
+    -- is bounded by the room itself, so clear it even while the leader stands still.
     local leash = c.leash or 680
-    if leader and (now < m.escape or sep2(me, leader) > leash * leash) then
+    local reachable = raid and leash or math.max(leash, 2400)
+    if leader and (now < m.escape or sep2(me, leader) > reachable * reachable) then
         m.approach = nil
         return follow(true)
     end
@@ -558,17 +702,17 @@ function T:Think(ctx)
     end
 
     -- 8. Target selection (focus > attackable boss > nearest attackable > invuln fallback)
-    local e, anyAttackable, bossRef = pickTarget(ctx, m, team, pb, now)
+    local e, anyAttackable, bossRef = pickTarget(ctx, m, team, pb, now, reachable)
     if not e then
         m.approach = nil
-        if not leader then return { action = "none", dest = "stay" } end
-        local dist = c.followDist or 185
-        return follow(sep2(me, leader) > dist * dist)
+        return gather(ctx, m, c)
     end
+    m.following = false
 
     -- If EVERY enemy in the room is currently invulnerable / HP-locked:
     -- hold all big skills & awakenings, hug leader to dodge mechanics, and send a single light basic-attack probe every 2.4s!
-    if not anyAttackable then
+    -- (Bosses and scripted raids only: ordinary monsters that seem to shrug off hits are still attacked.)
+    if not anyAttackable and (raid or bossRef) then
         if (ctx.slot or 1) == 1 and now >= team.probeNext then
             team.probeNext = now + 2400
             local _, px, py = sep2(me, e)
@@ -576,7 +720,7 @@ function T:Think(ctx)
                 return { target = e, action = "attack", dest = "target", move = "walk" }
             end
         end
-        return leader and follow(sep2(me, leader) > 200 * 200) or { action = "none", dest = "stay" }
+        return gather(ctx, m, c)
     end
 
     local _, x, y = sep2(me, e)
@@ -626,65 +770,76 @@ function T:Think(ctx)
         return { target = e, action = "combo_creator", dest = "stay", move = "walk" }
     end
 
-    -- 11. Combat skill rotation (strictly bound quickbar keys 0..11 + PVF calibrated range + online Bandit scoring)
+    -- 11. Combat rotation: bound quickbar skills within their own PVF reach, basic attacks in between.
     local baseRange = c.skillRange or 280
     local yLimit = c.yAlign or 72
-    if x <= baseRange and y <= yLimit then
-        local bound = {}
-        for _, s in ipairs(me.skills or {}) do
-            if s.id and s.key and (not s.slot or s.slot < 12) and not m.buffs[s.id] and not m.heals[s.id] and not m.shields[s.id] and not m.revives[s.id] then
-                bound[s.id] = true
-            end
-        end
-
-        -- Pick highest-priority ready skill whose effective learned range covers current distance
-        local chosenId, chosenWeight = nil, -1
-        local list = c.skills or {}
-        local n = #list
-        for idx = 1, n do
-            local id = list[idx]
-            if bound[id] and isReady(self, m, id, now) then
-                local effR = m.skillEffRange[id] or baseRange
-                if x <= effR then
-                    local tierWeight = (n - idx + 1) * 10
-                    local bandit = m.skillScore[id] or 1.0
-                    local w = tierWeight * (0.45 + 0.55 * bandit)
-                    if w > chosenWeight then
-                        chosenId, chosenWeight = id, w
-                    end
-                end
-            end
-        end
-        if chosenId then
-            if c.archetype == "creator" then m.creatorBurstTicks = 3 end
-            return cast(m, now, chosenId, e, nil, false, x)
-        end
-
-        -- Fallback: any remaining bound non-awakening quickbar skill ready within its effective learned range
-        for _, s in ipairs(me.skills or {}) do
-            if bound[s.id] and not s.awakening and isReady(self, m, s.id, now) then
-                local effR = m.skillEffRange[s.id] or baseRange
-                if x <= effR then
-                    if c.archetype == "creator" then m.creatorBurstTicks = 2 end
-                    return cast(m, now, s.id, e, nil, false, x)
-                end
-            end
-        end
-
-        -- Archetype-aware basic attack / combo filler while skills are on cooldown
-        if c.archetype == "creator" then
-            return { target = e, action = "combo_creator", dest = "stay", move = "walk" }
-        end
-        if c.archetype == "darkknight" and x <= (c.meleeRange or 145) + 40 and y <= 70 then
-            m.approach = nil
-            return { target = e, action = "combo", dest = "target", move = "walk" }
-        end
-        if x <= (c.meleeRange or 130) and y <= 60 then
-            m.approach = nil
-            return { target = e, action = "attack", dest = "target", move = "walk" }
+    local function reachOf(id)
+        local r = c.reach and c.reach[id]
+        local k = m.skillReach[id] or 1
+        return (r and r[1] or baseRange) * k, r and r[2] or yLimit
+    end
+    local bound = {}
+    for _, s in ipairs(me.skills or {}) do
+        if s.id and s.key and not s.awakening and (not s.slot or s.slot < 12) and not m.buffs[s.id] and not m.heals[s.id] and not m.shields[s.id] and not m.revives[s.id] then
+            bound[s.id] = true
         end
     end
+    -- Leave long cooldowns for a pack or a boss when something shorter is up.
+    local crowd = 0
+    for _, o in ipairs(ctx.enemies or {}) do
+        if o.x and e.x and o.hp and o.hp > 0 then
+            local _, ox, oy = sep2(o, e)
+            if ox <= 260 and oy <= 100 then crowd = crowd + 1 end
+        end
+    end
+    local thrifty = c.saveAwakenForBoss and not isBossRoom and crowd < 3
+    local chosenId, chosenWeight
+    local closer = false -- a skill is ready, only the distance is missing
+    local function weigh(id, w)
+        if not bound[id] or not isReady(self, m, id, now) then return end
+        local long = thrifty and c.cd and (c.cd[id] or 0) >= 30000
+        local rx, ry = reachOf(id)
+        if x > rx or y > ry then closer = closer or not long return end
+        w = w * (0.45 + 0.55 * (m.skillScore[id] or 1.0))
+        if long then w = w * 0.1 end
+        if not chosenWeight or w > chosenWeight then chosenId, chosenWeight = id, w end
+    end
+    local list = c.skills or {}
+    for idx = 1, #list do weigh(list[idx], (#list - idx + 2) * 10) end
+    if not chosenId then
+        for _, s in ipairs(me.skills or {}) do weigh(s.id, 1) end
+    end
+    if chosenId then
+        if c.archetype == "creator" then m.creatorBurstTicks = 3 end
+        return cast(m, now, chosenId, e, nil, false, { reachOf(chosenId) })
+    end
 
+    if c.archetype == "creator" and x <= baseRange and y <= yLimit then
+        return { target = e, action = "combo_creator", dest = "stay", move = "walk" }
+    end
+    local basic = c.archetype == "darkknight" and "combo" or "attack"
+    local bx = c.basicRange or ((c.meleeRange or 130) + (basic == "combo" and 40 or 0))
+    local by = c.basicY or 34
+    -- Shooters fire between skills, not instead of closing in to use them.
+    if closer and c.basicRange and x > (c.meleeRange or 130) then bx = 0 end
+    if x <= bx and y <= 60 then
+        -- Line up in depth first, but never stand waiting for a perfect line.
+        if y > by and now >= (m.contactUntil or 0) then
+            m.alignSince = m.alignSince or now
+            if now - m.alignSince < (c.basicRange and 1800 or 700) then -- a bullet flies on one line
+                return { target = e, action = "none", dest = "target", move = "walk" }
+            end
+        else
+            m.alignSince = nil
+        end
+        m.approach = nil
+        if y <= by then noteSwing(team, e, now) end
+        return { target = e, action = basic, dest = y > by and "target" or c.basicRange and "stay" or "target", move = "walk" }
+    end
+    m.alignSince = nil
+    if now < (m.contactUntil or 0) and x <= 230 and y <= 60 then
+        return { target = e, action = basic, dest = "target", move = "walk" }
+    end
     return chase(me, e, m, now, leader)
 end
 

@@ -4977,7 +4977,7 @@ public sealed partial class Cn115QuestAdventure
 			}
 			try
 			{
-				if (!c.Disconnected.IsCancellationRequested && !c.StreamBroken && c.Session.Owns(owner) && c.QuestAdventure == targetRun && targetRun.Loaded && !targetRun.Clear && !targetRun.Settled && c.AiCompanionDungeonSelectionArmed && AiCompanions != null)
+				if (!c.Disconnected.IsCancellationRequested && !c.StreamBroken && c.Session.Owns(owner) && c.QuestAdventure == targetRun && targetRun.Loaded && !targetRun.Clear && !targetRun.Settled && !targetRun.TownVisitorSelectionSent && c.AiCompanionDungeonSelectionArmed && AiCompanions != null)
 				{
 					await AiCompanions.SendColdStartTagDonePulseAsync(c, $"dungeon={targetRun.Profile.Id} room={targetRun.Room}", c.Disconnected).ConfigureAwait(continueOnCapturedContext: false);
 				}
@@ -5001,6 +5001,7 @@ public sealed partial class Cn115QuestAdventure
 
 	private Task DispatchColdStartTagDonePulseAsync(GameConnectionState c, QuestAdventureState loadedRun, CancellationToken ct)
 	{
+		if (loadedRun.TownVisitorSelectionSent) return Task.CompletedTask;
 		if (AiCompanions == null || !c.AiCompanionDungeonSelectionArmed || !loadedRun.AiCompanionsSynced || loadedRun.Clear || loadedRun.Settled || IsMonsterlessMichaelaLobby(c, loadedRun) || loadedRun.Profile.IsBoostUpTraining || loadedRun.Profile.IsTrainingRoom)
 		{
 			return Task.CompletedTask;
@@ -5051,7 +5052,7 @@ public sealed partial class Cn115QuestAdventure
 		int otherHumans = Math.Max(val, Math.Max(val2, Math.Max((array != null && array.Length > 1) ? (run.Subjugation.EntryRoster.Length - 1) : 0, Math.Max(Raids?.CountOtherHumansInMichaelaCombat(c, run) ?? 0, Math.Max(0, sharedPartyMembers.Length - 1)))));
 		if (run.RestoreAiRoster)
 		{
-			bool flag = await AiCompanions.SyncFrozenRunIfPresentAsync(c, leader, run, ct);
+			bool flag = await AiCompanions.SyncFrozenRunIfPresentAsync(c, leader, run, otherHumans, ct);
 			if (run.AiCompanionsSynced)
 			{
 				if (!flag)
@@ -6087,6 +6088,7 @@ public sealed partial class Cn115QuestAdventure
 		{
 			map = ApplySpecialPassiveDrops(c, run, room, map);
 		}
+		map = ProjectVisitorApcRoom(c, run, map, revisit);
 		SaveWeiyang(c, run);
 		byte[] mapBody = (revisit ? StartMapCn115.BuildRevisit(map.Prefix, map.PartySlot) : StartMapCn115.Build(map, room.Compressed));
 		LegacyHellRun legacyHell = run.LegacyHell;
@@ -7165,7 +7167,10 @@ public sealed partial class Cn115QuestAdventure
 						await Cn115TownQuestRefresh.RestoreUserStateAsync(c, id, ct);
 						if (c.CompanionTownPartySuspended && AiCompanions != null)
 						{
-							await AiCompanions.RestoreSuspendedTownPartyAsync(c, ct);
+							if (c.AiCompanionDungeonSelectionArmed)
+								await AiCompanions.RestoreTownSelectionAsync(c, account, id, ct);
+							else
+								await AiCompanions.RestoreSuspendedTownPartyAsync(c, ct);
 						}
 						await RelayPartyMenuAsync(c, id, false, ct);
 						_log.Write(ProtocolLogLevel.Info, "TOWN", $"Cancelled dungeon selection with official town sequence; town={town} area={areaId} pos=({x},{y})", c.ConnectionId);
@@ -7416,6 +7421,10 @@ public sealed partial class Cn115QuestAdventure
 							{
 								await DispatchColdStartTagDonePulseAsync(c, run, ct);
 							}
+						}
+						if (run.VisitorApcs != null)
+						{
+							await SendVisitorApcsAsync(c, run, ct);
 						}
 						if (run.Legion != null)
 						{
@@ -9014,7 +9023,7 @@ public sealed partial class Cn115QuestAdventure
 						if (cn115KeyMaterial != null && cn115KeyMaterial.Length == 334)
 						{
 							string value4 = ((item8.NewAwakening > item8.OldAwakening) ? $" 并完成{item8.NewAwakening}觉" : string.Empty);
-							string message = $"[AI假人] {item8.Name} 共同刷图升至 Lv.{item8.NewLevel}{value4}（已自动加点）";
+							string message = $"[假人陪玩] {item8.Name} 共同刷图升至 Lv.{item8.NewLevel}{value4}（已自动加点）";
 							await Cn115RaidRecruitment.Send(c, 0, 488, Cn110RaidWave3.Notice(message), ct);
 						}
 					}

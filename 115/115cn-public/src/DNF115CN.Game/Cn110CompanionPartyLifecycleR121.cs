@@ -12,12 +12,19 @@ public sealed partial class Cn115PartyDirectory
     private sealed record CompanionOwnerR121(ushort Party, long Account, long Owner);
     private readonly Dictionary<long, CompanionOwnerR121> companionOwnersR121 = new();
 
+    internal void ReserveCompanionIds(ISet<long> occupied)
+    {
+        using (gate.EnterScope()) occupied.UnionWith(companionOwnersR121.Keys);
+    }
+
     internal Snapshot AttachCompanionR121(GameConnectionState leader, long guestAccount, long guestCharacter,
-        PartyCn115.CreateRequest ordinaryOptions)
+        PartyCn115.CreateRequest ordinaryOptions, TownBotLoadout? townBot = null)
     {
         using (gate.EnterScope())
         {
             RequireIdentity(leader, out long account, out long owner);
+            if (townBot != null && (townBot.Character.Id != guestCharacter || townBot.Character.AccountId != account))
+                throw new InvalidDataException("Mismatched town companion");
             if (account != guestAccount || owner == guestCharacter || guestCharacter <= 0 || ordinaryOptions.Mode != 0)
                 throw new InvalidDataException("Companion must be another character on the leader account");
 
@@ -72,7 +79,7 @@ public sealed partial class Cn115PartyDirectory
                 throw new InvalidDataException("Party has no companion seat");
             byte seat = checked((byte)Enumerable.Range(0, party.Options.Capacity)
                 .First(i => party.Members.All(m => m.Seat != i)));
-            party.Members.Add(new Member(account, guestCharacter, seat, null));
+            party.Members.Add(new Member(account, guestCharacter, seat, null) { TownBot = townBot });
             companionOwnersR121.Add(guestCharacter, new(party.Id, account, owner));
             return party.Capture();
         }

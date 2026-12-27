@@ -1230,15 +1230,15 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 			select new TownSlayerStatsCn115.OddItem(checked((byte)item.Address.Slot), item.Item, item.State.AsSpan(128, 16).ToArray())).ToArray();
 	}
 
-	private byte[][] Worn(CharacterRecord character, IReadOnlyList<InventoryItemRecord> items)
+	private byte[][] Worn(CharacterRecord character, IReadOnlyList<InventoryItemRecord> items, bool transient = false)
 	{
 		byte[] suffix = Convert.FromHexString(options.EquipmentStateSuffixHex);
 		if (suffix.Length != 151)
 		{
 			throw new InvalidDataException("Invalid configured equipment suffix");
 		}
-		IReadOnlyDictionary<long, long> links = store.AppearanceLinks(character.AccountId, character.Id);
-		if (Creatures != null)
+		var links = transient ? null : store.AppearanceLinks(character.AccountId, character.Id);
+		if (!transient && Creatures != null)
 		{
 			items = Creatures.Project(character, items);
 		}
@@ -1251,7 +1251,7 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 			byte[] array = new byte[40];
 			array[0] = checked((byte)item.Address.Slot);
 			EquipmentInstanceCn115.ProjectPrefix(item.State, array);
-			if (links.TryGetValue(item.Instance, out var linked))
+			if (links != null && links.TryGetValue(item.Instance, out var linked))
 			{
 				InventoryItemRecord inventoryItemRecord = items.FirstOrDefault((InventoryItemRecord i) => i.Instance == linked);
 				if ((object)inventoryItemRecord != null)
@@ -1272,9 +1272,9 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 		return Appearance(character, Items(character));
 	}
 
-	private TownSlayerEntityCn115.Equipment[] Appearance(CharacterRecord character, IReadOnlyList<InventoryItemRecord> items)
+	private TownSlayerEntityCn115.Equipment[] Appearance(CharacterRecord character, IReadOnlyList<InventoryItemRecord> items, bool transient = false)
 	{
-		IReadOnlyDictionary<long, long> links = store.AppearanceLinks(character.AccountId, character.Id);
+		var links = transient ? null : store.AppearanceLinks(character.AccountId, character.Id);
 		bool shield = character.Job == 12;
 		return items.Where((InventoryItemRecord i) =>
 		{
@@ -1292,7 +1292,7 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 		}).Select((InventoryItemRecord item) =>
 		{
 			byte[] array = new byte[26];
-			if (links.TryGetValue(item.Instance, out var look))
+			if (links != null && links.TryGetValue(item.Instance, out var look))
 			{
 				InventoryItemRecord inventoryItemRecord = items.FirstOrDefault((InventoryItemRecord i) => i.Instance == look);
 				if ((object)inventoryItemRecord != null && ValidCloneSource(item, inventoryItemRecord))

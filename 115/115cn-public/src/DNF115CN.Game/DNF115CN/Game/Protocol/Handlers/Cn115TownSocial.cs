@@ -49,7 +49,7 @@ public sealed partial class Cn115PartyCreateHandler
 public sealed class Cn115NativeFriends(Cn115PartyCreateHandler social,ICharacterStore characters,SqliteConnectionFactory database,IProtocolLog log)
 {
     private static readonly Encoding Cp936 = InitializeCp936();
-    private static readonly byte[] CompanionInviteMemo = Cp936.GetBytes("AI假人·点邀请入队");
+    private static readonly byte[] CompanionInviteMemo = Cp936.GetBytes("假人陪玩·点邀请入队");
     private static readonly byte[] CompanionFullMemo = Cp936.GetBytes("队满3/3·点移出退队");
     private static readonly byte[] CompanionInPartyMemo = Cp936.GetBytes("★在队中·点请离退队");
     private static readonly byte[] CompanionInSpecialMemo = Cp936.GetBytes("★已随行·再点移除");

@@ -92,6 +92,7 @@ public static class GmV18Host
 			kestrel.Limits.MaxRequestBodySize = 4 * 1024 * 1024;
 			kestrel.Listen(IPAddress.Loopback, port);
 		});
+		GmPlayerAccess.Configure(webApplicationBuilder.Services);
 		WebApplication webApplication = webApplicationBuilder.Build();
 		webApplication.Use(async (HttpContext ctx, Func<Task> next) =>
 		{
@@ -127,12 +128,10 @@ public static class GmV18Host
 		FileExtensionContentTypeProvider fileExtensionContentTypeProvider = new FileExtensionContentTypeProvider();
 		fileExtensionContentTypeProvider.Mappings[".gz"] = "application/gzip";
 		PhysicalFileProvider fileProvider = new PhysicalFileProvider(text);
-		webApplication.UseDefaultFiles(new DefaultFilesOptions
-		{
-			FileProvider = fileProvider
-		});
+		GmPlayerAccess.Map(webApplication, c, text);
 		webApplication.UseStaticFiles(new StaticFileOptions
 		{
+			RequestPath = "/gm/ui/v2",
 			FileProvider = fileProvider,
 			ContentTypeProvider = fileExtensionContentTypeProvider
 		});
@@ -142,6 +141,7 @@ public static class GmV18Host
 		MapRulesAndActivitiesRoutes(webApplication, c);
 		MapWardrobeRoutes(webApplication, c);
 		GmV18Graduation.Map(webApplication, c);
+		CdkApi.MapAdmin(webApplication, c);
 		return webApplication;
 	}
 
@@ -283,7 +283,7 @@ public static class GmV18Host
 
 	private static void MapCharacterRoutes(WebApplication app, ServerComposition c)
 	{
-		app.MapGet("/api/characters", (Func<IResult>)(() =>
+		app.MapGet("/api/characters", (Func<HttpContext, IResult>)((HttpContext http) =>
 		{
 			Cn115GmConsole console = c.Console;
 			Cn115GmAdministration admin = c.Administration;
@@ -292,7 +292,7 @@ public static class GmV18Host
 				return Results.StatusCode(503);
 			}
 			Dictionary<long, GmAccountSummary> accMap = console.Accounts().ToDictionary((GmAccountSummary a) => a.AccountId, (GmAccountSummary a) => a);
-			var data = console.Characters(-1L).Select((GmCharacterSummary row) =>
+			var data = console.Characters(GmPlayerAccess.AccountId(http)).Select((GmCharacterSummary row) =>
 			{
 				accMap.TryGetValue(row.AccountId, out var value);
 				string revision = "";
@@ -315,21 +315,24 @@ public static class GmV18Host
 					cera = (value?.CashBalance ?? 0),
 					growth = row.Growth,
 					tutorialCompleted = row.TutorialCompleted,
+					needsTutorialRepair = row.Level > 2 && !row.TutorialCompleted,
 					revision = revision
 				};
 			}).ToArray();
 			return Results.Json(data);
 		}));
-		app.MapGet("/api/accounts/list", (Func<IResult>)(() =>
+		app.MapGet("/api/accounts/list", (Func<HttpContext, IResult>)((HttpContext http) =>
 		{
 			Cn115GmConsole console = c.Console;
 			if (console == null)
 			{
 				return Results.StatusCode(503);
 			}
-			Dictionary<long, string[]> charsByAcc = (from ch in console.Characters(-1L)
+			Dictionary<long, string[]> charsByAcc = (from ch in console.Characters(GmPlayerAccess.AccountId(http))
 				group ch by ch.AccountId).ToDictionary((IGrouping<long, GmCharacterSummary> g) => g.Key, (IGrouping<long, GmCharacterSummary> g) => g.Select((GmCharacterSummary ch) => ch.Name).ToArray());
+			long owner = GmPlayerAccess.AccountId(http);
 			var accounts = (from a in console.Accounts()
+				where a.AccountId == owner
 				select new
 				{
 					accountId = a.AccountId,
@@ -3641,6 +3644,9 @@ public static class GmV18Host
 			long num = value ?? value2.GetValueOrDefault();
 			long valueOrDefault = value3.GetValueOrDefault();
 			long num2 = ResolveAccountId(c, num);
+			long owner = GmPlayerAccess.AccountId(req.HttpContext);
+			if (num2 != owner || valueOrDefault > 0 && ResolveAccountId(c, valueOrDefault) != owner)
+				return Results.StatusCode(403);
 			if (num2 <= 0)
 			{
 				return Results.NotFound(new
@@ -3916,6 +3922,13 @@ public static class GmV18Host
 			}
 			string rev = value ?? value2 ?? admin.ToolSnapshot(accId, characterId).Revision;
 			Guid reqId = TryGuid(value3);
+			if (action is "set-sp" or "set-tp" or "repair-tutorial")
+			{
+				if (string.IsNullOrWhiteSpace(value ?? value2) || !Guid.TryParse(value3, out Guid id) || id == Guid.Empty)
+					return Results.BadRequest(new { error = "请刷新角色后重新提交。" });
+				if (action != "repair-tutorial" && !TryReadStrictLongRange(obj, "value", 0, int.MaxValue, out _, out error))
+					return Results.BadRequest(new { error });
+			}
 			if (action == "paradox-main-tickets")
 			{
 				if (!TryReadStrictLongRange(obj, "value", 1L, 65535L, out long ticketAdd, out string error2))

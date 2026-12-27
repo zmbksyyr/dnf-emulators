@@ -1,18 +1,10 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DOF 115 台改 · 内置 GM 增强控制台</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="wardrobe.css"><link rel="stylesheet" href="gm110.css"><link rel="stylesheet" href="items110.css"><link rel="stylesheet" href="css/index-progress.css"><link rel="stylesheet" href="css/quests.css"><link rel="stylesheet" href="css/inventory.css"><link rel="stylesheet" href="css/workspace.css"><link rel="stylesheet" href="css/operation-feedback.css"></head><body>
-<!-- GM 服务连接 loading 遮罩（离线模式默认隐藏） -->
-<div id="gm-loading" style="position:fixed;inset:0;background:rgba(0,0,0,0.85);z-index:99999;display:none;flex-direction:column;align-items:center;justify-content:center;color:#fff;font-family:'Microsoft YaHei',sans-serif;">
-  <div style="font-size:22px;margin-bottom:20px;letter-spacing:2px;">正在连接 GM 服务</div>
-  <div style="width:320px;height:6px;background:#333;border-radius:3px;overflow:hidden;margin-bottom:16px;">
-    <div id="gm-loading-bar" style="width:0%;height:100%;background:linear-gradient(90deg,#4a9eff,#7b61ff);transition:width 0.3s;"></div>
-  </div>
-  <div id="gm-loading-text" style="font-size:14px;color:#999;">正在探测 GM 端口…</div>
-</div>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DOF 115 台改 · 角色管理</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="wardrobe.css"><link rel="stylesheet" href="gm110.css"><link rel="stylesheet" href="items110.css"><link rel="stylesheet" href="css/index-progress.css"><link rel="stylesheet" href="css/quests.css"><link rel="stylesheet" href="css/inventory.css"><link rel="stylesheet" href="css/workspace.css"><link rel="stylesheet" href="css/operation-feedback.css"></head><body>
 <!-- 首次使用红字提醒（配置完成后自动隐藏） -->
 <div id="first-run-hint" class="first-run-hint" hidden>⚠ 首次使用请在「连接设置」内设置服务端和客户端路径，服务端地址保持默认。</div>
 <link rel="stylesheet" href="css/progression.css"><script defer src="js/progression.js"></script>
 <link rel="stylesheet" href="css/drop-rates.css"><script defer src="js/drop-transfer.js"></script><script defer src="js/drop-items.js"></script><script defer src="js/drop-rates.js"></script>
 <link rel="stylesheet" href="css/activities.css"><script defer src="js/activities.js"></script>
-<header class="tool-header"><h1>角色工具</h1><div class="header-actions"><label>功能 <select id="tool-page" aria-label="工具功能"><option value="overview">角色属性</option><option value="wardrobe">时装工作室</option><option value="inventory">背包与装备</option><option value="give">发放装备</option><option value="stackables">发放物品</option><option value="weiyang">未央幻境</option><option value="cubes">晶体仓库</option><option value="quests">任务管理</option><option value="mail">邮件管理</option><option value="dungeon-rules">副本难度</option><option value="testing">测试辅助</option></select></label><label>角色 <select id="tool-character" aria-label="当前角色"><option value="">暂无角色</option></select></label><span id="status" class="status">离线模式</span><button id="setup-open" type="button" class="secondary">连接设置</button><button id="refresh" type="button">刷新</button></div></header>
+<header class="tool-header"><h1>角色工具</h1><div class="header-actions"><a href="/cdk.html" style="color:#f6c05f;white-space:nowrap">CDK 生成</a><label>功能 <select id="tool-page" aria-label="工具功能"><option value="overview">角色属性</option><option value="wardrobe">时装工作室</option><option value="inventory">背包与装备</option><option value="give">发放装备</option><option value="stackables">发放物品</option><option value="weiyang">未央幻境</option><option value="cubes">晶体仓库</option><option value="quests">任务管理</option><option value="mail">邮件管理</option><option value="dungeon-rules">副本难度</option><option value="testing">测试辅助</option></select></label><label>角色 <select id="tool-character" aria-label="当前角色"><option value="">暂无角色</option></select></label><span id="status" class="status">离线模式</span><button id="setup-open" type="button" class="secondary">连接设置</button><button id="refresh" type="button">刷新</button></div></header>
 <dialog id="setup-dialog" class="mail-delete-dialog setup-dialog"><form id="setup-form"><h2>连接你的DOF 115 台改服务端</h2><p class="hint">首次配置后自动保存。选一次服务端根目录，即可自动定位角色库与全量物品库。</p><button id="setup-pick-root" type="button" class="secondary">选择服务端根目录…</button><p class="hint">服务端根目录即包含 Server 文件夹的目录（如 DNF115CN-Test-…）。选后自动找到 Server\data\dnf115cn.db 与 Server\data\pvf-cache\*.items-v2.db。</p><label>客户端目录<input id="setup-client" required placeholder="例如 C:\Games\DFO" autocomplete="off"></label><button id="setup-browse" type="button" class="secondary">选择客户端目录…</button><p class="hint">选择包含 ImagePacks2 文件夹的客户端根目录，资源只读。</p><label>服务端地址<input id="setup-server" type="url" placeholder="自动检测，如 http://127.0.0.1:18110" autocomplete="off"></label><p class="hint">自动检测 GM 服务端口，服务端更新后打开本窗口即自动刷新；如需强制指定可手动填写。</p><div class="setup-diagnose"><div class="setup-diagnose-head"><h3>连接诊断</h3><div class="setup-diagnose-actions"><button id="setup-cancel" type="button" class="secondary">取消</button><button id="setup-save" type="submit">验证连接并保存</button><button id="setup-diagnose-btn" type="button" class="secondary">重新检测</button></div></div><ol id="setup-diagnose-list"><li class="diag-loading">正在检测…</li></ol><p id="setup-diagnose-summary" class="hint"></p></div><p id="setup-message" role="status"></p></form></dialog>
 <main id="workspace"><aside><div class="side-card"><div class="panel-title">账号与角色</div><input id="search" placeholder="搜索角色名 / 账号ID" aria-label="搜索角色"><ul id="characters" class="char-list"></ul></div></aside>
 <section id="detail" class="action-panel"><h2 id="selected">请选择角色</h2><div id="content" hidden><nav class="tabs"><button class="tab active" data-tab="overview">角色属性</button><button class="tab" data-tab="inventory">背包 / 装备</button><button class="tab" data-tab="wardrobe" data-tool-tab="wardrobe">时装工作室</button><button class="tab" data-tab="give">发放装备</button><button class="tab" data-tab="stackables">发放物品</button><button class="tab" data-tab="weiyang">未央幻境</button><button class="tab" data-tab="cubes">晶体仓库</button><button class="tab" data-tab="quests">任务管理</button><button class="tab" data-tab="mail">邮件管理</button><button class="tab" data-tab="dungeon-rules">副本难度</button><button class="tab" data-tab="testing">测试辅助</button></nav>
@@ -357,41 +349,9 @@
             </details>
           </section>
         </section></div><p id="message"></p></section></main><script src="js/polling.js"></script><script src="js/index-progress.js"></script><script src="js/setup.js"></script><script src="js/item-icons.js"></script><script src="js/mail-manager.js"></script><script src="js/ui-feedback.js"></script><script src="js/inventory.js"></script><script src="js/operation-feedback.js"></script><script src="js/app110.js"></script><link rel="stylesheet" href="css/character-delete.css"><script src="js/character-delete.js"></script><script src="js/account-delete.js"></script><script src="js/stackables.js"></script><script src="js/equipment.js"></script><script src="js/wardrobe-context.js"></script><script src="js/studio-renderer.js"></script><script src="js/wardrobe.js"></script><script src="js/quests.js"></script><link rel="stylesheet" href="css/weiyang.css"><script src="js/weiyang.js"></script><script src="js/workspace.js"></script><script src="js/test-assist.js"></script><link rel="stylesheet" href="css/guild-hall.css"><script src="js/guild-hall.js"></script><link rel="stylesheet" href="css/dungeon-rules.css"><script src="js/dungeon-rules.js"></script><script src="js/arbitrator-entitlements.js"></script><script src="js/gm-extra.js"></script>
-<script>
-// GM 服务连接状态轮询
-(function(){
-  var loading = document.getElementById('gm-loading');
-  var bar = document.getElementById('gm-loading-bar');
-  var text = document.getElementById('gm-loading-text');
-  var progress = 0;
-  var step = 0;
-  var steps = ['正在探测 GM 端口…', '正在拉起 GM 服务…', '正在加载角色列表…', '即将完成…'];
-
-  // 进度条动画
-  var timer = setInterval(function(){
-    progress = Math.min(progress + Math.random() * 8, 90);
-    bar.style.width = progress + '%';
-    step = Math.min(Math.floor(progress / 25), steps.length - 1);
-    text.textContent = steps[step];
-  }, 400);
-
-  // 轮询检测 GM 服务是否连上
-  function check(){
-    fetch('/api/characters', {method: 'GET'}).then(function(r){
-      if(r.ok){
-        // 连上了，隐藏遮罩
-        clearInterval(timer);
-        bar.style.width = '100%';
-        text.textContent = '连接成功';
-        setTimeout(function(){ loading.style.display = 'none'; }, 300);
-      } else {
-        setTimeout(check, 800);
-      }
-    }).catch(function(){
-      setTimeout(check, 800);
-    });
-  }
-  setTimeout(check, 500);
-})();
-</script>
+<form method="post" action="/gm/player-logout"><button type="submit" class="player-logout">退出登录</button></form>
+<link rel="stylesheet" href="css/arad.css">
+<script defer src="js/arad-icons.js"></script>
+<script defer src="js/arad-numeric.js"></script>
+<script defer src="js/arad-shell.js"></script>
 </body></html>

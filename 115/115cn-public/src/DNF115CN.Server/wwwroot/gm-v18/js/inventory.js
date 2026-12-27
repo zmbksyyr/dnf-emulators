@@ -80,6 +80,7 @@ function renderInventory() {
     if(activeKey===inventoryKey(row))tile.focus({preventScroll:true});
   }
   renderInventoryDetail(); updateInventoryControls();
+  document.dispatchEvent(new Event('dnf110:inventory-rendered'));
 }
 function renderInventoryDetail() {
   const root=document.getElementById('inventory-detail');root.replaceChildren();

@@ -18,6 +18,17 @@ namespace Dnf115;
     /// <summary>登录成功过的账号，密码加密保存。Account / SavedPassword 是最近用的那个。</summary>
     [DataMember] public List<SavedLogin>? Logins { get; set; }
     [DataMember] public string? Realm { get; set; }
+    // 旧登录器允许另开账号。缺字段的旧配置仍保持原行为，不误当成显式关闭。
+    [DataMember(EmitDefaultValue = false)] public bool? MultiOpen { get; set; }
+    public bool AllowSecond => MultiOpen != false;
+    // 仅供旧版回读，不触发安装。
+    [DataMember(EmitDefaultValue = false)] public bool? InstallAssist { get; set; }
+
+    public string? LaunchBlock(string account, bool running, IEnumerable<string> active)
+    {
+        if (active.Contains(account)) return "该账号已在游戏中，请换一个账号。";
+        return running && !AllowSecond ? "双开已关闭，请退出游戏或勾选「允许双开」。" : null;
+    }
 
     // 换服时不把上一个服记住的密码送到新地址。
     public static string RealmId(string server, int port)
@@ -108,7 +119,8 @@ internal sealed class LoginWindow : Stage
     protected override void Compose()
     {
         Label("DOF 115 台改", 36, 18, 300, 30, 18, bold: true);
-        if (_pack is { Gm: true } gm) Link("网页 GM", W - 220, 19, () => Process.Start(new ProcessStartInfo($"http://{gm.Server}:{gm.HttpPort}/gm") { UseShellExecute = true }), right: true, color: Ink.Gold);
+        if (_pack != null && _page != Page.Starting)
+            Link("CDK 兑换", W - 220, 19, () => CdkDialog.Redeem(this, _pack.Server, _pack.HttpPort, _s.Account), right: true, color: Ink.Gold);
         Link("导出诊断包", W - 194, 19, ExportDiagnostics);
         WindowButtons();
 
@@ -136,7 +148,7 @@ internal sealed class LoginWindow : Stage
                 Para(_error.Length > 0 ? _error : "进入城镇后，可以关闭登录器。", InX, CardY + 250, InW, color: _error.Length > 0 ? Ink.Red : Ink.Mute);
                 string close = _games.Count > 1 ? "关闭全部游戏" : "关闭游戏";
                 CardMain(close, async () => { if (await Ask(close + "？", _games.Count > 1 ? "只想关闭一个时，请在对应游戏窗口内退出。" : "游戏将立即关闭。", close)) await Task.Run(GameRun.KillGame); }, Look.Plain);
-                CardSecond("登录其他账号", _busy ? null : () => { _error = ""; Go(Page.Login); });
+                CardSecond(_s.AllowSecond ? "双开 · 登录其他账号" : "返回登录设置", _busy ? null : OtherAccount);
                 break;
             default:
                 Card(Title, _games.Count > 0 ? "运行中 · " + string.Join("、", _games.Select(g => g.Account)) : _pack?.Subtitle ?? "DOF 115 台改");
@@ -145,9 +157,10 @@ internal sealed class LoginWindow : Stage
                     Para(_packError.Length > 0 ? _packError : "这个登录器里没有服务器信息，请向服主索取他制作的登录器。", InX, CardY + 146, InW, 16, 28, Ink.Text);
                     break;
                 }
-                var saved = _s.Saved();
-                Input("account", "账号", InX, CardY + 146, InW, initial: _s.Account, tail: saved.Length > 1 ? 40 : 0);
-                if (saved.Length > 1)
+                var saved = _s.Saved().Where(s => !_games.Any(g => g.Account == s.Account)).ToArray();
+                bool choose = saved.Length > 1 || saved.Length == 1 && (_games.Count > 0 || saved[0].Account != _s.Account);
+                Input("account", "账号", InX, CardY + 146, InW, initial: _s.Account, tail: choose ? 40 : 0);
+                if (choose)
                     DropArrow(InX, CardY + 146, InW, () => DropDown(InX, CardY + 206, InW, saved.Select(l => (l.Account, l.Account == Value("account"), (Action)(() =>
                     {
                         _error = ""; SetValue("account", l.Account); SetValue("password", l.Password); Rebuild();
@@ -156,8 +169,13 @@ internal sealed class LoginWindow : Stage
                 Check("记住密码", InX, CardY + 290, _s.RememberPassword, () => { _s.RememberPassword = !_s.RememberPassword; if (!_s.RememberPassword) _s.ForgetPasswords(); Save(); Rebuild(); });
                 float w = Link("注册账号", InX + InW, CardY + 291, () => AccountDialog(true), right: true);
                 Link("改密码", InX + InW - w - 16, CardY + 291, () => AccountDialog(false), right: true);
-                if (_error.Length > 0) Para(_error, InX, CardY + 336, InW, color: Ink.Red);
-                CardMain(_busy ? "正在登录" : "进入游戏", _busy ? null : PlayGame);
+                Check("允许双开", InX, CardY + 320, _s.AllowSecond, () =>
+                {
+                    _s.MultiOpen = !_s.AllowSecond; _error = ""; Save(); Rebuild();
+                });
+                Link("内辅助检测", InX + InW, CardY + 321, () => ShowAssistDetails(_home), right: true);
+                if (_error.Length > 0) Para(_error, InX, CardY + 349, InW, 14, 22, Ink.Red);
+                CardMain(_busy ? "正在登录" : _games.Count == 0 ? "进入游戏" : "打开新窗口", _busy ? null : PlayGame);
                 if (_games.Count > 0) CardSecond("返回", _busy ? null : () => Go(Page.Playing));
                 else Label(_note, InX - 16, CardY + 478, InW + 32, 24, 14, Ink.Mute, align: ContentAlignment.MiddleCenter);
                 break;
@@ -190,6 +208,16 @@ internal sealed class LoginWindow : Stage
     void Go(Page page) { _page = page; Rebuild(); }
     void Fail(string text) { Say("出错：" + text); _error = text; Go(Page.Login); }
 
+    void OtherAccount()
+    {
+        // 不带入正在运行的上一个账号和口令；只让用户主动选择其他已保存账号。
+        _error = "";
+        Go(Page.Login);
+        SetValue("account", "");
+        SetValue("password", "");
+        FocusInput("account");
+    }
+
     // ───────────────────────── 进游戏 ─────────────────────────
     async void PlayGame()
     {
@@ -198,7 +226,10 @@ internal sealed class LoginWindow : Stage
         if (LoginApi.Check(account, password) is { } bad) { Fail(bad); FocusInput(account.Length == 0 ? "account" : "password"); return; }
         if (GameRun.Problem(_home) is { } error) { Fail(error); return; }
         GameRun.Client = _home;
-        if (_games.Any(g => g.Account == account)) { Fail("该账号已在游戏中，请换一个账号。"); return; }
+        if (_s.LaunchBlock(account, _games.Count > 0 || GameRun.Running(), _games.Select(g => g.Account)) is { } reason)
+        {
+            Fail(reason); return;
+        }
         _busy = true; _error = ""; _shown = 0; _target = 12; _step = "正在登录"; _opening = null;
         Session? mine = null;
         Go(Page.Starting);

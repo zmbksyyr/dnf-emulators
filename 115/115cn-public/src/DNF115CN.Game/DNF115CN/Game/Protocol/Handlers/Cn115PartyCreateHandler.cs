@@ -768,10 +768,22 @@ public sealed partial class Cn115PartyCreateHandler(Cn115PartyDirectory parties,
 			try
 			{
 				List<CharacterRecord>? companionStatsRefresh = null;
+				List<byte[]>? visitorStats = null;
 				bool isCompanionOnly = Cn115PartyDirectory.IsCompanionOnlyParty(party);
 				foreach (Cn115PartyDirectory.Member item in party.Members.Where((Cn115PartyDirectory.Member m) => m.Character != recipient.Character))
 				{
 					if (!StillCurrent()) return;
+					if (item.TownBot is { } bot)
+					{
+						byte[][] frames = inventory.BuildTownBotFrames(recipient.Connection, bot);
+						(visitorStats ??= new()).Add(frames[1]);
+						foreach (byte[] frame in frames)
+						{
+							if (!StillCurrent()) return;
+							await recipient.Connection.Sink.SendAsync(frame, "CN115 town companion identity and stats", ct);
+						}
+						continue;
+					}
 					CharacterRecord character = characters.Find(item.Account, item.Character) ?? throw new InvalidDataException("Party member disappeared");
 					await recipient.Connection.Sink.SendAsync(inventory.BuildAppearance(recipient.Connection, character), "CN115 party member identity", ct);
 					if (!StillCurrent()) return;
@@ -801,6 +813,14 @@ public sealed partial class Cn115PartyCreateHandler(Cn115PartyDirectory parties,
 					byte[] connected = Cn115PartyDirectory.BuildCompanionConnectedNotice(party);
 					await Send(recipient.Connection, 0, 2373, connected, ct);
 					log.Write(ProtocolLogLevel.Info, "PARTY-CHECK", $"N2373 (companion-ready) party={party.Id} body={Convert.ToHexString(connected)}", recipient.Connection.ConnectionId);
+					if (visitorStats != null)
+					{
+						foreach (byte[] stats in visitorStats)
+						{
+							if (!StillCurrent()) return;
+							await recipient.Connection.Sink.SendAsync(stats, "CN115 town companion HUD stats", ct);
+						}
+					}
 					if (companionStatsRefresh != null)
 					{
 						foreach (CharacterRecord companion in companionStatsRefresh)

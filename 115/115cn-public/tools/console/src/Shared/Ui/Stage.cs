@@ -563,6 +563,7 @@ internal sealed class Pen2
         void Rect(float l, float t, float w, float h) => path.AddRectangle(new RectangleF(l, t, w, h));
         switch (name)
         {
+            case "plugin": Line(8, 3, 8, 8); Line(16, 3, 16, 8); Line(5, 8, 19, 8, 19, 13, 15, 17, 9, 17, 5, 13, 5, 8); Line(12, 17, 12, 22); break;
             case "user": Ring(12, 8, 4, 4); Arc(4, 14, 16, 14, 180, 180); break;
             case "lan": Rect(8, 3, 8, 6); Rect(2, 15, 8, 6); Rect(14, 15, 8, 6); Line(12, 9, 12, 12); Line(6, 15, 6, 12, 18, 12, 18, 15); break;
             case "globe": Ring(12, 12, 9, 9); Ring(12, 12, 4, 9); Line(3, 12, 21, 12); break;

@@ -613,6 +613,8 @@ public sealed class Cn115GmAdministration(SqliteCharacterStore characters, Sqlit
 			totalTp = num3,
 			remainingTp = Cn115Skills.RemainingCustomizationPoints(num3, skillPageRecord?.Evolution),
 			maxAdditionalTp = MaximumAdditionalCustomization(gmSnapshot),
+            // 与 PointBounds 相同：离线 GM 读取第一个技能页。
+            activeSkillPage = 0,
             absoluteSpAvailable = Skills != null && SkillCatalog != null && SkillPreferences != null,
             absoluteTpAvailable = Bootstrap != null && SkillPreferences != null,
             minimumRemainingSp = bounds.MinSp,
@@ -638,12 +640,18 @@ public sealed class Cn115GmAdministration(SqliteCharacterStore characters, Sqlit
             // explicitly and encodes the target as a negative value so older servers reject it.
             case "add-sp" when r.ListType == 17:
             case "add-tp" when r.ListType == 17:
+            // 玩家 GM 直接提交非负目标；保留自修版旧接口的负数编码。
+            case "set-sp":
+            case "set-tp":
             {
-                if (r.Value >= 0 || r.Value < int.MinValue || SkillPreferences == null)
+                bool encoded = action is "add-sp" or "add-tp";
+                if (SkillPreferences == null || (encoded
+                    ? r.Value is >= 0 or < int.MinValue
+                    : r.Value is < 0 or > int.MaxValue))
                     throw new ArgumentException("无效的绝对点数请求。");
                 var bounds = PointBounds(s, SkillPreferences.Saved(r.AccountId, character) ?? Array.Empty<SkillPageRecord>());
-                int target = checked((int)(-1L - r.Value));
-                if (action == "add-sp")
+                int target = checked((int)(encoded ? -1L - r.Value : r.Value));
+                if (action is "add-sp" or "set-sp")
                 {
                     if (Skills == null || SkillCatalog == null || target < bounds.MinSp || target > bounds.MaxSp)
                         throw new InvalidDataException("目标SP超出额度，或会破坏已保存配点。");
@@ -670,6 +678,11 @@ public sealed class Cn115GmAdministration(SqliteCharacterStore characters, Sqlit
 				BlackDiamondExtension blackDiamond = new BlackDiamondExtension(BlackDiamond.Clock.GetUtcNow().ToUnixTimeSeconds(), checked(r.Value * 86400));
 				return new GmChange(null, null, 0, 0, 0, null, null, null, null, null, null, null, null, null, null, null, null, blackDiamond);
 			}
+			case "repair-tutorial":
+				// 仅显式修复已超出正常序章等级的旧档；改等级不连带完成序章。
+				if (s.Character.Level <= 2)
+					throw new InvalidOperationException("角色仍可正常完成序章。");
+				return new GmChange { RepairTutorial = !s.Character.TutorialCompleted };
 			case "level":
 			{
 				long value = r.Value;

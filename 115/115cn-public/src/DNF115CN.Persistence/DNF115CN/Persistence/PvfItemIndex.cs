@@ -284,11 +284,14 @@ public sealed class PvfItemIndex
 			list.Add("level<=$maxLevel");
 			list2.Add(("$maxLevel", filter.MaxLevel));
 		}
+		string orderBy = "type,id";
 		string text = filter.Query?.Trim();
 		if (!string.IsNullOrEmpty(text) && text.Length <= 80)
 		{
 			if (uint.TryParse(text, out var result))
 			{
+				// GM/CDK 只展示一页时，名称中的同号数字不能挤掉准确的物品编号。
+				orderBy = "(id=$id) DESC,type,id";
 				list.Add("(id=$id OR instr(name,$query)>0)");
 				list2.Add(("$id", result));
 			}
@@ -308,7 +311,7 @@ public sealed class PvfItemIndex
 		}
 		int total = Convert.ToInt32(sqliteCommand.ExecuteScalar());
 		using SqliteCommand sqliteCommand2 = sqliteConnection.CreateCommand();
-		sqliteCommand2.CommandText = $"SELECT {"id,kind,type,rarity,level,grade,name,reference,jobs,set_index,stack_limit,icon_path,icon_index,import_script,EXISTS(SELECT 1 FROM package_entry p WHERE p.container_id=item.id),EXISTS(SELECT 1 FROM package_entry p WHERE p.item_id=item.id)"} FROM item{text2} ORDER BY type,id LIMIT $limit OFFSET $offset";
+		sqliteCommand2.CommandText = $"SELECT {"id,kind,type,rarity,level,grade,name,reference,jobs,set_index,stack_limit,icon_path,icon_index,import_script,EXISTS(SELECT 1 FROM package_entry p WHERE p.container_id=item.id),EXISTS(SELECT 1 FROM package_entry p WHERE p.item_id=item.id)"} FROM item{text2} ORDER BY {orderBy} LIMIT $limit OFFSET $offset";
 		foreach (var (parameterName2, value2) in list2)
 		{
 			sqliteCommand2.Parameters.AddWithValue(parameterName2, value2);

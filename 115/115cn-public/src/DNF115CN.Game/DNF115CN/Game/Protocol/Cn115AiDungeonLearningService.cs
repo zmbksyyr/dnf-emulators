@@ -327,14 +327,23 @@ public sealed class Cn115AiDungeonLearningService
             using SqliteConnection conn = _factory.Open();
             using SqliteTransaction tx = conn.BeginTransaction(deferred: false);
             UpsertDungeonBaseline(conn, tx, dungeonId, nowIso, encounterDelta: 1, clearDelta: 0, deathDelta: 0, groggyDelta: 0, clearMsSample: 0);
+            bool added = false;
             if (nonBlockingMobIds is { Count: > 0 })
             {
+                using SqliteCommand known = conn.CreateCommand();
+                known.Transaction = tx;
+                known.CommandText = "SELECT COUNT(*) FROM ai_monster_behavior WHERE dungeon_id=$d AND is_static_nonblocking=1";
+                known.Parameters.AddWithValue("$d", dungeonId);
+                long before = Convert.ToInt64(known.ExecuteScalar(), CultureInfo.InvariantCulture);
                 foreach (int mobId in nonBlockingMobIds.Where(id => id > 0).Distinct().Take(32))
                 {
                     UpsertMonster(conn, tx, dungeonId, mobId, nowIso, encounterDelta: 1, killDelta: 0, invulDelta: 0, focusDelta: 0, isBoss: false, isStaticNonBlocking: true);
                 }
+                added = Convert.ToInt64(known.ExecuteScalar(), CultureInfo.InvariantCulture) != before;
+                if (added) BumpRevisionInTx(conn, tx);
             }
             tx.Commit();
+            if (added) NotifyUpdated();
         }
         catch (Exception ex)
         {
@@ -741,6 +750,7 @@ public sealed class Cn115AiDungeonLearningService
         foreach (AiDungeonPlaybookEntry e in entries)
         {
             sb.Append('[').Append(e.DungeonId.ToString(CultureInfo.InvariantCulture)).Append("]={");
+            if (SeedPlaybooks.ContainsKey(e.DungeonId)) sb.Append("raid=1,");
             if (e.WaitGroggy) sb.Append("wg=1,");
             if (e.BurstOnSight) sb.Append("bs=1,");
             if (e.RetreatHp != 30) sb.Append("rh=").Append(e.RetreatHp.ToString(CultureInfo.InvariantCulture)).Append(',');

@@ -62,7 +62,7 @@ namespace DNF115CN.Game.Protocol
             await ReconcileOrdinaryLeavesAsync(ct);
             if (wasCompanionOnly && Current(actor))
             {
-                if (AiCompanions != null)
+                if (AiCompanions != null && party.Members.Any(m => m.Connection == null && m.TownBot == null))
                 {
                     int[] cleared = AiCompanions.SyncSelectionFromTownParty(actor.Account, actor.Character, Array.Empty<long>());
                     await Cn115EliteCompanionWire.SendSync522Async(
@@ -83,7 +83,7 @@ namespace DNF115CN.Game.Protocol
                 await Cn115ChatHandler.SendLocalChatNoticeAsync(
                     c,
                     checked((ushort)actor.Character),
-                    "[AI假人] 已退出队伍，AI 假人编队已清空",
+                    "[假人陪玩] 已退出队伍，AI 假人编队已清空",
                     ct);
             }
             return true;
@@ -124,7 +124,8 @@ namespace DNF115CN.Game.Protocol
             {
                 return false;
             }
-            string removedName = characters.Find(actor.Account, removedCharId)?.Name ?? removedCharId.ToString();
+            TownBotLoadout? removedBot = before?.Members.FirstOrDefault(m => m.Character == removedCharId)?.TownBot;
+            string removedName = removedBot?.Character.Name ?? characters.Find(actor.Account, removedCharId)?.Name ?? removedCharId.ToString();
             long[] keptCompanions = Cn115PartyDirectory.GetCompanionCharacterIds(remaining);
             log.Write(ProtocolLogLevel.Info, "AI-PARTY",
                 $"C14 walkout leader={actor.Character} seat={seat} removed={removedCharId}({removedName}) remaining={keptCompanions.Length}/3",
@@ -154,7 +155,7 @@ namespace DNF115CN.Game.Protocol
             // 2. Sync persistent AI companion selection + N1754, remove town character model, refresh L-key UI, and log concise chat notice.
             if (Current(actor))
             {
-                if (AiCompanions != null)
+                if (AiCompanions != null && removedBot == null)
                 {
                     int[] slots = AiCompanions.SyncSelectionFromTownParty(actor.Account, actor.Character, keptCompanions);
                     await Cn115EliteCompanionWire.SendSync522Async(
@@ -173,8 +174,8 @@ namespace DNF115CN.Game.Protocol
                     await publish.NativeFriends.SyncAsync(c, ct, force: true);
                 }
                 string msg = keptCompanions.Length == 0
-                    ? $"[AI假人] 已将 {removedName} 请离队伍，队伍已解散"
-                    : $"[AI假人] 已将 {removedName} 请离队伍（当前 {keptCompanions.Length}/3）";
+                    ? $"[假人陪玩] 已将 {removedName} 请离队伍，队伍已解散"
+                    : $"[假人陪玩] 已将 {removedName} 请离队伍（当前 {keptCompanions.Length}/3）";
                 await Cn115ChatHandler.SendLocalChatNoticeAsync(c, checked((ushort)actor.Character), msg, ct);
             }
             return true;

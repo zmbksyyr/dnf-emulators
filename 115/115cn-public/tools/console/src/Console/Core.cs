@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -20,7 +21,7 @@ internal enum Mode { Single, Lan, Public }
 internal sealed record ServerMode(int Pid, Mode Mode = Mode.Single, string Address = "");
 
 /// <summary>界面每秒看一次的状态。</summary>
-internal sealed record Status(int? ServerPid, bool Ready, bool Starting, bool Game, string? GmUrl, ServerMode? Running, int GameCount = 0);
+internal sealed record Status(int? ServerPid, bool Ready, bool Starting, bool Game, string? GmUrl, ServerMode? Running, int GameCount = 0, bool EnhancedGm = false);
 
 /// <summary>要告诉用户的麻烦：一句标题、一段话；Fix 不为空时给一个按钮自动处理。</summary>
 internal sealed class Trouble(string sub, string message, string? button = null, Func<Task<bool>>? fix = null) : Exception(message)
@@ -70,7 +71,8 @@ internal sealed partial class Core(AppPaths paths, Settings settings)
         foreach (int pid in _accounts.Keys)
             if (!games.Contains(pid)) _accounts.TryRemove(pid, out _);
         return new Status(p?.Id, p != null && Listening(p.Id, owners), Volatile.Read(ref _starting) == 1, games.Length != 0,
-            p == null ? null : Listening(p.Id, owners) ? $"http://{Local}:{LoginPort}/gm" : null, p == null ? null : Running(p.Id), games.Length);
+            p == null ? null : Listening(p.Id, owners) ? $"http://{Local}:{LoginPort}/gm" : null, p == null ? null : Running(p.Id), games.Length,
+            p != null && owners.GetValueOrDefault(7002) == p.Id);
     }
 #if DEBUG
     /// <summary>开发时和别的服务器并排测试：只监听、只检查这个回环地址。配合 DNF115_TEST_DATA 使用独立存档。</summary>
@@ -382,7 +384,7 @@ internal sealed partial class Core(AppPaths paths, Settings settings)
     public string? LaunchBlock(Status status, string account)
     {
         if (!status.Game) return null;
-        if (!S.MultiOpen) return "多开已关闭，请先退出游戏，或在「设置」中打开「允许多开」。";
+        if (!S.MultiOpen) return "双开已关闭，请先退出游戏，或在「插件」中打开「允许双开」。";
         return _accounts.Values.Contains(account) ? "该账号已在游戏中，请选择另一个账号。" : null;
     }
 
