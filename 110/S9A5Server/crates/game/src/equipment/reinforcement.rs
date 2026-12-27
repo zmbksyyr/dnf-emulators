@@ -173,6 +173,7 @@ impl Assets {
                 slot,
             })
             .and_then(|index| items.get(self.items[index].template).ok())
+            .filter(|item| item.worn_slot().map(u16::from) == Some(slot))
             .and_then(|item| {
                 if amplification.is_some() {
                     item.amplification_discount
@@ -183,7 +184,7 @@ impl Assets {
             .unwrap_or_default()
         };
         let previous = gear.reinforcement();
-        let discounts = [discount(1), discount(26)];
+        let discounts = [discount(1), discount(crate::pets::PET_WORN_SLOT)];
         let quote = if amplification.is_some() {
             rules.quote_enhancement(definition, previous, discounts)?
         } else {
