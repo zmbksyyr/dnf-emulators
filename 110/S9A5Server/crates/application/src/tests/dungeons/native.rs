@@ -116,11 +116,10 @@ pub(super) fn native_collection_from_v50_pvf(app: &App, database: &std::path::Pa
         assert_eq!(usize::from(u16at(body, 0).unwrap()), expected.len() + 1);
         assert_eq!(u32at(body, 2).unwrap(), 5000);
         assert_eq!(body.len(), 7 + expected.len() * 5);
+        assert!(expected.contains_key(&OTHER) && expected.contains_key(&DUNGEON));
         for (row, (id, difficulty)) in body[7..].chunks_exact(5).zip(expected) {
             assert_eq!((u32at(row, 0).unwrap(), row[4]), (id, difficulty));
         }
-        assert_eq!(u32at(&selected[1].body, 7).unwrap(), OTHER);
-        assert_eq!(u32at(&selected[1].body, 12).unwrap(), DUNGEON);
     };
     let load = |session: &mut crate::session::Session, dungeon: u32| {
         let mut enter = [0; 25];

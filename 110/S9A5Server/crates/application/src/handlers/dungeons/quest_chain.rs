@@ -456,6 +456,36 @@ fn v50_quest_chain_on_growth_and_delivery() -> Result<()> {
         command(&mut session, 33, 3173, &meet)?[0],
         quests::acknowledgment(33, 3173, 0)
     );
+    // 会面后移走第二项，交付时须复核实物，不能扣掉第一项或发放奖励。
+    let met = app.db.progress(character, delivery.progress.id)?;
+    assert!(met.accepted && !met.claimed && met.completed == delivery.progress.target);
+    let missing = &items[1];
+    let partial = app.db.edit_assets(
+        character,
+        app.db.asset_revision(character)?,
+        |assets, _| {
+            let index = assets.items.iter().position(|item| item.template == missing.template)
+                .context("缺少第二项交付材料")?;
+            assets.take(index, missing.quantity)
+        },
+    )?;
+    assert_eq!(game::quests::collection_remaining(&partial, &app.resources.items, items)?, 2);
+    let before = app.db.get(character)?;
+    let error = command(&mut session, 34, 3173, &claim).unwrap_err();
+    assert!(format!("{error:#}").contains("任务道具数量不足"));
+    assert_eq!(app.db.assets(character)?, partial);
+    assert_eq!(app.db.progress(character, delivery.progress.id)?, met);
+    let unchanged = app.db.get(character)?;
+    assert_eq!(serde_json::to_value(&unchanged)?, serde_json::to_value(before)?);
+    let state = app.character_quests(&unchanged)?;
+    assert!(!app.available_quests(&unchanged, &state, Some(&partial))?.contains(&3175));
+    app.db.edit_assets(character, partial.revision, |assets, _| {
+        assets.grant(
+            app.resources.items.get(missing.template)?,
+            missing.quantity,
+            serde_json::Value::Null,
+        )
+    })?;
     let response = command(&mut session, 34, 3173, &claim)?;
     assert_eq!((response[0].body[3], response[0].body[8]), (25, 2));
     let saved = app.db.assets(character)?;
