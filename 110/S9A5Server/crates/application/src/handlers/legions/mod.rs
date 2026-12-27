@@ -324,6 +324,11 @@ impl App {
         op: u16,
         entry: Option<&crate::handlers::characters::TownEntry>,
     ) -> Result<()> {
+        if let Some(entry) = entry
+            && next.saves_town_position()
+        {
+            return self.restore_town_position(next, entry);
+        }
         if next.channel == 91
             && matches!(op, 12 | 15 | 42 | 666 | 2043 | 2045 | 2143)
             && let Some(character) = next.selected

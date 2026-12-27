@@ -9,6 +9,22 @@ use game::Repository;
 use resources::{Catalog, shops::STARTING_ROOM};
 use wire::{Packet, Templates, a, town::Location, u16at, u32at};
 impl App {
+    pub(crate) fn restore_town_position(
+        &self,
+        next: &mut Session,
+        entry: &super::characters::TownEntry,
+    ) -> Result<()> {
+        if let Some(spawn) = entry.role.town_spawn(
+            &self.resources.catalog,
+            &self.resources.town_shops,
+            &entry.quests.completed,
+            &entry.quests.active,
+        )? {
+            next.loc = Location::new(spawn.town, spawn.area, spawn.x, spawn.y);
+        }
+        Ok(())
+    }
+
     /// 剧情迷宫入场要求该任务进行中。只在结算并交付后使用 DGN 的 [move town]。
     pub(crate) fn story_return(&self, s: &Session) -> Result<Option<resources::TownSpawn>> {
         let Some(run) = s.solo.as_ref().filter(|run| run.can_confirm_result()) else {
@@ -61,11 +77,6 @@ impl Session {
         let mut v = vec![a(666, [1, 0, 0, 0, 0])];
         if self.scene == Scene::Selection {
             self.seria_return_town = None;
-            if self.saves_town_position()
-                && let Some(spawn) = role.town_spawn(c)
-            {
-                self.loc = Location::new(spawn.town, spawn.area, spawn.x, spawn.y);
-            }
             if self.channel == 91 && self.island.stage == game::legions::Stage::Recruiting {
                 self.loc = super::legions::island_location(c.island_entrance.recruit);
             }
