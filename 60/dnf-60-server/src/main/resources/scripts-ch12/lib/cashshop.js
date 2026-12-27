@@ -99,14 +99,21 @@ function parsePurchases(pkt, at, n, a12) {
     if (pkt.remaining() < head + 2) return null;
     const payment = pkt.u8();
     const option = a12 ? pkt.u8() : 0;
-    const sel = { payment, option, period: pkt.u8(), goods: pkt.u32(), extras: 0 };
+    const sel = { payment, option, period: pkt.u8(), goods: pkt.u32(), extras: 0, itemOptions: {}, choices: [] };
     if (sel.payment > 1 || !sel.goods) return null;
     const opts = pkt.u8();
     if (pkt.remaining() < opts * 5 + 1) return null;
-    pkt.skip(opts * 5);
+    for (let j = 0; j < opts; j++) {
+      const itemId = pkt.u32();
+      const optIdx = pkt.u8();
+      if (itemId > 0) sel.itemOptions[itemId] = optIdx;
+    }
     const choices = pkt.u8();
     if (pkt.remaining() < choices * 8) return null;
-    pkt.skip(choices * 8);
+    for (let j = 0; j < choices; j++) {
+      const pkg = pkt.u32(), grp = pkt.u16(), idx = pkt.u16();
+      sel.choices.push({ pkg, grp, idx });
+    }
     sel.extras = opts + choices;
     out.push(sel);
   }
@@ -150,22 +157,67 @@ function parseA12(pkt, at, n) {
   return pkt.remaining() === 0 ? out : null;
 }
 /**
+ * 解析礼包内容（[package data] 与 [package data include usable period]），递归展开嵌套礼包。
+ * @returns {Array<{itemId:number,count:number,days:number}>|null}
+ */
+function readPackageRewards(itemId, seen) {
+  const t = T();
+  const toks = t.itemTokens(itemId);
+  if (!toks || !toks.length) return null;
+  seen = seen || {};
+  if (seen[itemId]) return null;
+  seen[itemId] = true;
+  const out = [];
+  for (let i = 0; i < toks.length; i++) {
+    const sec = toks[i];
+    if (sec !== '[package data]' && sec !== '[package data include usable period]') continue;
+    const timed = sec === '[package data include usable period]';
+    const end = '[/' + sec.substring(1);
+    const w = timed ? 3 : 2;
+    for (i++; i < toks.length && toks[i] !== end; i += w) {
+      const id = t.num(toks[i]);
+      const cnt = t.num(toks[i + 1]);
+      const days = timed ? t.num(toks[i + 2]) : 0;
+      if (!id || !cnt || cnt <= 0 || days == null || days < 0 || days > 36500) {
+        delete seen[itemId];
+        return null;
+      }
+      const subToks = t.itemTokens(id);
+      const stIdx = subToks ? subToks.indexOf('[stackable type]') : -1;
+      const isPkg = stIdx >= 0 && String(subToks[stIdx + 1] || '').indexOf('[cera package]') >= 0;
+      if (isPkg) {
+        const nested = readPackageRewards(id, seen);
+        if (!nested) { delete seen[itemId]; return null; }
+        for (const nr of nested) out.push({ itemId: nr.itemId, count: nr.count * cnt, days: nr.days });
+      } else {
+        out.push({ itemId: id, count: cnt, days });
+      }
+      if (out.length > 100) { delete seen[itemId]; return null; }
+    }
+  }
+  delete seen[itemId];
+  return out.length ? out : null;
+}
+
+/**
  * 购买一件。
  * @param {Session} s
- * @param {{payment, option, period, goods, extras}} sel
- * @returns {{ok:boolean, error:number, category:number, rows?:ItemRow[]}} error：21 无此商品、1 不支持/限购、11 点券不足、10 金币不足、4 背包满
+ * @param {{payment, option, period, goods, extras, itemOptions?, choices?}} sel
+ * @returns {{ok:boolean, error:number, category:number, rows?:ItemRow[], rewards?:Array<{itemId:number,count:number}>}} error：21 无此商品、1 不支持/限购、11 点券不足、10 金币不足、4 背包满
  */
 function purchase(s, sel) {
   const I = inv();
   const g = goods()[sel.goods];
   if (!g) return { ok: false, error: 21, category: 0xFFFFFFFF };
   const fail = (e) => ({ ok: false, error: e, category: g.category });
-  if (g.medal || sel.payment || sel.extras) return fail(1);
+  const hasChoices = Array.isArray(sel.choices) && sel.choices.length > 0;
+  if (g.medal || sel.payment || (g.category !== 4 && sel.extras) || (g.category === 4 && hasChoices)) return fail(1);
   if (!s.ch) return fail(1);
   const bought = s.account.kv.get('cashLimit', {}) || {};
   if (g.limitGroup > 0 && bought[g.limitGroup]) return fail(1);
   let cera = g.cera, gold = g.gold;
   const grants = [];
+  const rewards = [];
   let coin = 0, cargoInc = 0;
   if (g.category === 0) {
     const d = I.itemDef(g.item);
@@ -174,6 +226,21 @@ function purchase(s, sel) {
     if (!price || sel.period !== g.period) return fail(1);
     cera = price.cera; gold = price.gold;
     grants.push({ itemId: g.item, count: 1, expireAt: price.expireAt });
+  } else if (g.category === 4) {
+    const list = readPackageRewards(g.item);
+    if (!list) return fail(1);
+    const itemOpts = sel.itemOptions || {};
+    for (const r of list) {
+      const d = I.itemDef(r.itemId);
+      if (!d) return fail(1);
+      const expireAt = r.days > 0 ? server.unix + r.days * 86400 : 0;
+      const grant = { itemId: r.itemId, count: r.count, expireAt };
+      if (d.isEquipment() && d.wearSlot >= 0 && d.wearSlot <= 8) {
+        grant.durability = itemOpts[r.itemId] != null ? itemOpts[r.itemId] : 0;
+      }
+      grants.push(grant);
+      rewards.push({ itemId: r.itemId, count: r.count });
+    }
   } else if (g.item === 50 || (g.item >= 57 && g.item <= 62)) {
     const need = g.item === 50 ? 8 : 24 + (g.item - 57) * 16;
     if (require('cargo').cargoCapacity(s) !== need) return fail(1);
@@ -185,7 +252,7 @@ function purchase(s, sel) {
     if (!I.itemDef(g.item)) return fail(1);
     grants.push({ itemId: g.item, count: g.count });
   } else {
-    return fail(1); // 礼包 / 会员：未实现
+    return fail(1); // 会员：未实现
   }
   if (cera > Number(s.account.cera || 0)) return fail(11);
   if (gold > I.gold(s)) return fail(10);
@@ -204,18 +271,22 @@ function purchase(s, sel) {
   I.addGold(s, -gold);
   if (g.limitGroup > 0) { bought[g.limitGroup] = server.unix; s.account.kv.set('cashLimit', bought); }
   log.info('点券购买', sel.goods, '物品', g.item, 'x' + g.count, '点券', cera, '余额', s.account.cera);
-  return { ok: true, error: 0, category: g.category, rows, cera, gold };
+  return { ok: true, error: 0, category: g.category, rows, rewards, cera, gold };
 }
 
 /**
  * 1:67 回包（A12 CashPurchaseReply）：u8 成功 + [失败：u8 错误码] + u8 0 + u32 分类 + u32 商品 + u32 序号 + u32 总数 + u32 0xFFFFFFFF
- * + [成功：u16 礼包内容数(0)]。
+ * + [成功：u16 礼包内容数 + N×(u32 物品 + u32 数量)]。
  */
-function reply(ok, error, category, goodsId, ordinal, total) {
+function reply(ok, error, category, goodsId, ordinal, total, rewards) {
   const w = writer().u8(ok ? 1 : 0);
   if (!ok) w.u8(error);
   w.u8(0).u32(category >>> 0).u32(goodsId >>> 0).u32(ordinal).u32(total).u32(0xFFFFFFFF);
-  if (ok) w.u16(0);
+  if (ok) {
+    const list = Array.isArray(rewards) ? rewards : [];
+    w.u16(list.length);
+    for (const r of list) w.u32(r.itemId >>> 0).u32(r.count >>> 0);
+  }
   return w;
 }
 
@@ -239,4 +310,4 @@ function addCera(s, delta) {
   return v;
 }
 
-module.exports = { goods, avatarPrice, readPurchases, purchase, reply, sendCera, addCera };
+module.exports = { goods, avatarPrice, readPackageRewards, readPurchases, purchase, reply, sendCera, addCera };

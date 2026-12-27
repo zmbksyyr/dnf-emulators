@@ -21,7 +21,7 @@ function handle(s, pkt) {
       any = true;
       inv.sendChanged(s, r.rows, r.gold > 0);
     }
-    s.reply(67, cs.reply(r.ok, r.error, r.category, sel.goods, i + 1, list.length));
+    s.reply(67, cs.reply(r.ok, r.error, r.category, sel.goods, i + 1, list.length, r.rewards));
   });
   if (any) cs.sendCera(s);
 }
