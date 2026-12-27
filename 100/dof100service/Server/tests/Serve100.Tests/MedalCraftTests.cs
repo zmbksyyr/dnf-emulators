@@ -12,6 +12,7 @@ internal static class MedalCraftTests
     {
         yield return("Guild gem and compound packets keep their captured native layouts",Packets);
         yield return("Medal upgrade, guardian gem embed and both guild compound families plan and revalidate",Flow);
+        yield return("Medal upgrade and compound commit through SQLite and survive a fresh read",Storage);
     }
 
     private static Task Packets()
@@ -194,5 +195,47 @@ internal static class MedalCraftTests
         Check.Equal((ushort)34,System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(socketWire.AsSpan(3+101)));
         Check.Equal((ushort)44,System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(socketWire.AsSpan(3+105)));
         return Task.CompletedTask;
+    }
+
+    private static async Task Storage()
+    {
+        using var f=new Fixture();
+        var db=await QuestCinematicTests.Fixture.Create("medal-craft");
+        var now=DateTimeOffset.UtcNow;
+        var grants=new[]
+        {
+            LocalGiftBoxRules.Grant(f.Template(100380036),1,now,123456),
+            LocalGiftBoxRules.Grant(f.Template(90033),1,now),
+            LocalGiftBoxRules.Grant(f.Template(90043),1,now),
+            LocalGiftBoxRules.Grant(f.Template(490011648),1000,now)
+        };
+        var seeded=LocalAssetMutations.PlanChange(db.Account,db.Assets,[],grants.ToImmutableArray(),new());
+        using(var write=await db.Store.PrepareGameplayChangeAsync(db.Account,db.Assets,db.Account.Selected!,seeded,default))
+        {write.Commit();db.Account=write.ProposedAccount;db.Assets=write.ProposedAssets;}
+        var medal=LocalItemRules.All(db.Assets).Single(row=>row.Template.TemplateId==100380036);
+        var gemA=LocalItemRules.All(db.Assets).Single(row=>row.Template.TemplateId==90033);
+        var gemB=LocalItemRules.All(db.Assets).Single(row=>row.Template.TemplateId==90043);
+        var coin=LocalItemRules.All(db.Assets).Single(row=>row.Template.TemplateId==490011648);
+        Check.True(medal.Location==38&&gemA.Location==38&&gemB.Location==38);
+        var upgrade=new LocalEquipmentCraftCommand(301,LocalEquipmentCraftMethod.MedalUpgrade,38,medal.Slot,100380036,checked((short)coin.Slot)){RawMethod=0};
+        var upgradePlan=LocalEquipmentCraftRules.Plan(db.Account,db.Assets,upgrade,f.Catalog,f.Templates,99999,1234);
+        using(var write=await db.Store.PrepareEquipmentCraftAsync(db.Account,db.Assets,upgradePlan.Assets,f.Catalog,f.Templates,default))
+        {write.Commit();db.Account=write.ProposedAccount;db.Assets=write.ProposedAssets;}
+        var reread=await db.Store.ReadAssetsAsync(db.Account,default);
+        var saved=LocalItemRules.All(reread).Single(row=>row.Template.TemplateId==100380036);
+        Check.True(saved.Location==38&&saved.Raw119[10]==1&&saved.Attributes.Reinforcement==1);
+        Check.Equal(995u,LocalItemRules.All(reread).Single(row=>row.Template.TemplateId==490011648).Count);
+        Check.True(reread.Receipts.Keys.Any(key=>key.StartsWith("equipment-craft:",StringComparison.Ordinal)));
+
+        var compound=new LocalEquipmentCraftCommand(302,LocalEquipmentCraftMethod.GuildCompoundGem,38,0,0)
+            {CompoundSlots=[gemA.Slot,gemB.Slot],CompoundGrade=3,CompoundCount=2};
+        var compoundPlan=LocalEquipmentCraftRules.Plan(db.Account,reread,compound,f.Catalog,f.Templates,1,1235);
+        using(var write=await db.Store.PrepareEquipmentCraftAsync(db.Account,reread,compoundPlan.Assets,f.Catalog,f.Templates,default))
+        {write.Commit();db.Account=write.ProposedAccount;db.Assets=write.ProposedAssets;}
+        var after=await db.Store.ReadAssetsAsync(db.Account,default);
+        var rows=LocalItemRules.All(after).Where(row=>row.Location==38).ToArray();
+        Check.True(!rows.Any(row=>row.Template.TemplateId is 90033 or 90043));
+        Check.Equal(1,rows.Count(row=>row.Template.TemplateId==LocalEquipmentCraftRules.GuildCompoundCandidates(true,3)[1]));
+        Check.Equal(1u,rows.Single(row=>row.Template.TemplateId==LocalEquipmentCraftRules.GuildCompoundCandidates(true,3)[1]).Count);
     }
 }
