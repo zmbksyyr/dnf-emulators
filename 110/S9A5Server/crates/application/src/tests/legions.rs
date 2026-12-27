@@ -302,6 +302,66 @@ fn island_fame_is_checked_against_the_current_equipment() {
     );
     assert_eq!(session.island.stage, Stage::Ready);
     assert_eq!(session.island.selected[0].unwrap().tier, 1);
+    // 名望只影响再入场。恢复队伍后仍可解散。
+    let (mut session, _) = login(&a, 91, 1);
+    assert_eq!(session.island.stage, Stage::Ready);
+    dispatch(&a, &mut session, 13, &[]);
+    assert!(a.db.resume(2).unwrap().is_none());
+}
+
+#[test]
+fn island_restore_requires_current_level_and_quests_at_town_entry() -> anyhow::Result<()> {
+    let path =
+        std::env::temp_dir().join(format!("s9a5-island-restore-{}.sqlite", Session::serial()));
+    let app = App::fixture(&path, None)?;
+    let (mut s, _) = login(&app, 91, 3);
+    enter_dusky_island_on_highest_tier(&app, &mut s);
+    dispatch(&app, &mut s, 37, &[]);
+    let saved = s.island;
+    assert_eq!(saved.stage, Stage::Fighting);
+    drop(app);
+    let mut app = App::open(&path, None)?;
+    let entrance = app.resources.catalog.island_entrance.clone();
+    let mut level = serde_json::to_value(&entrance)?;
+    level["minimum"] = serde_json::json!(app.db.get(4)?.level + 1);
+    let mut quest = serde_json::to_value(&entrance)?;
+    quest["quests"] = serde_json::json!([{"completed":[21284], "active":[], "closed":[]}]);
+
+    for rule in [level, quest] {
+        app.resources.catalog.island_entrance = serde_json::from_value(rule)?;
+        let mut client = crate::ClientSession::new(91, 33104);
+        client.dispatch(&app, 1, 1, b"\x05\0\0\x0010001", 1)?;
+        client.dispatch(&app, 4, 2, &[3, 0], 2)?;
+        assert_eq!(app.db.resume(4)?.as_ref(), Some(&saved));
+        let town = client.dispatch(&app, 666, 3, &[], 3)?;
+        assert!(!client.session.island_admitted);
+        assert_eq!(client.session.town_position(), Some(entrance.recruit));
+        assert_eq!(client.session.island.stage, Stage::Recruiting);
+        assert_eq!(client.town_presence(&app), None);
+        assert!(!town.iter().any(|p| matches!(p.id, 9 | 2474)));
+        assert!(town.contains(&client.session.loc.area_update(4)));
+        assert_eq!(app.db.resume(4)?.as_ref(), Some(&saved));
+
+        // 同一连接重获资格时不得以新队伍覆盖尚未恢复的旧局。
+        app.resources.catalog.island_entrance = entrance.clone();
+        assert!(client.dispatch(&app, 12, 4, &recruit_request(), 4).is_err());
+        assert_eq!(app.db.resume(4)?.as_ref(), Some(&saved));
+    }
+    assert_eq!(login(&app, 11, 3).0.island.stage, Stage::Recruiting);
+    assert_eq!(app.db.resume(4)?.as_ref(), Some(&saved));
+    let (mut s, packets) = login(&app, 91, 3);
+    assert_eq!(s.town_position(), Some(entrance.camp));
+    assert_eq!(s.island.stage, Stage::Ready);
+    assert_eq!(s.island.run, saved.run);
+    assert_eq!(s.island.selected, saved.selected);
+    assert!(packets.iter().any(|p| p.id == 9));
+    assert!(packets.iter().any(|p| p.id == 2474));
+    let repeated = dispatch(&app, &mut s, 666, &[]);
+    assert!(!repeated.iter().any(|p| matches!(p.id, 9 | 2474)));
+    assert_eq!(app.db.resume(4)?, Some(s.island));
+    drop(app);
+    std::fs::remove_file(path)?;
+    Ok(())
 }
 
 #[test]
@@ -660,6 +720,12 @@ fn sqlite_failure_does_not_publish_learn_or_abandon() {
     dispatch(&a, &mut s, 2045, &fields(&[103, 0]));
     let previous = s.island.clone();
     con.execute_batch("CREATE TRIGGER fail AFTER UPDATE ON island_runs BEGIN SELECT RAISE(ABORT, 'late run write'); END;").unwrap();
+    let mut reconnect = Session::new(91, 33104);
+    dispatch(&a, &mut reconnect, 1, b"\x05\0\0\x0010001");
+    dispatch(&a, &mut reconnect, 4, &[3, 0]);
+    assert!(a.dispatch(&mut reconnect, 666, &[], 0).is_err());
+    assert_eq!(reconnect.scene, crate::session::Scene::Selection);
+    assert_eq!(a.db.resume(4).unwrap().unwrap(), previous);
     for (op, body) in [(42, vec![]), (2044, fields(&[0]))] {
         assert!(
             a.dispatch(&mut s, op, &body, 0)
@@ -671,7 +737,9 @@ fn sqlite_failure_does_not_publish_learn_or_abandon() {
         assert_eq!(a.db.resume(4).unwrap().unwrap(), previous);
     }
     con.execute_batch("DROP TRIGGER fail").unwrap();
-    dispatch(&a, &mut s, 2044, &fields(&[0]));
+    dispatch(&a, &mut reconnect, 666, &[]);
+    assert_eq!(reconnect.island.stage, Stage::Ready);
+    dispatch(&a, &mut reconnect, 2044, &fields(&[0]));
     drop(con);
     drop(a);
     std::fs::remove_file(path).unwrap();

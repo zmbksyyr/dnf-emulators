@@ -38,6 +38,7 @@ impl Session {
         let s = &mut self.island;
         let out = match op {
             12 if self.scene == Scene::Town && at_recruit => {
+                ensure!(self.pending_island.is_none(), "请重选角色恢复已有作战队伍");
                 ensure!(
                     self.island_fame >= c.island_required_fame(0),
                     "名望不足以创建作战队伍"
@@ -302,21 +303,6 @@ impl Session {
     }
 }
 
-impl Session {
-    pub fn recover(&mut self, mut run: Island, c: &Catalog) -> Result<()> {
-        run.validate_checkpoint(c)?;
-        if run.stage == Stage::Recruiting {
-            return Ok(());
-        }
-        self.loc = island_location(c.island_entrance.camp);
-        if matches!(run.stage, Stage::Loading | Stage::Fighting) {
-            run.retreat()?;
-        }
-        self.island = run;
-        Ok(())
-    }
-}
-
 impl App {
     pub(crate) fn prepare_island(
         &self,
@@ -348,6 +334,18 @@ impl App {
             if let Some(entry) = fresh {
                 next.role = Some(entry.role);
                 next.town_quests = Some((entry.quests.completed, entry.quests.active).into());
+            } else if next.island_admitted
+                && let Some(run) = next.pending_island.take()
+            {
+                let c = &self.resources.catalog;
+                next.island = std::sync::Arc::unwrap_or_clone(run);
+                if matches!(
+                    next.island.stage,
+                    Stage::Loading | Stage::Fighting | Stage::Cleared
+                ) {
+                    next.island.camp(c)?;
+                }
+                next.loc = island_location(c.island_entrance.camp);
             }
         }
         Ok(())
@@ -364,11 +362,11 @@ impl App {
         if next.channel == 91 {
             if op == 4
                 && s.selected.is_none()
-                && let Some(run) = self.db.resume(next.selected.context("missing actor")?)?
+                && let Some(mut run) = self.db.resume(next.selected.context("missing actor")?)?
             {
-                next.recover(run, &self.resources.catalog)?;
-                if next.island.stage == game::legions::Stage::Cleared {
-                    next.island.camp(&self.resources.catalog)?
+                run.validate_checkpoint(&self.resources.catalog)?;
+                if run.stage != Stage::Recruiting {
+                    next.pending_island = Some(run.into());
                 }
             }
             if op == 666 && s.scene == Scene::Selection && next.scene == Scene::Town {
