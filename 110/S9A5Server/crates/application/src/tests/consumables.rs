@@ -193,3 +193,43 @@ fn use_from_bag_and_shortcut_persists_shared_cooldown_atomically() {
     std::fs::remove_file(items).unwrap();
     std::fs::remove_file(dungeon).unwrap();
 }
+
+#[test]
+fn use_respects_inclusive_recipe_level_limits_before_spending() -> anyhow::Result<()> {
+    let mut app = super::app();
+    app.resources.items.append_debug_items(br#"[
+        {"template":101,"name":"Starter packet","max_stack":20,"client_material":810101,"bag_page":"consumables",
+         "consumable":true,"use_recipe":{"maximum_level":1,"reward":{"template":103,"quantity":2},"cooldown_group":9,"cooldown_seconds":10,"scene":"town"}},
+        {"template":102,"name":"Veteran packet","max_stack":20,"client_material":810102,"bag_page":"consumables",
+         "minimum_level":110,"consumable":true,"use_recipe":{"reward":{"template":103,"quantity":2},"cooldown_group":9,"cooldown_seconds":10,"scene":"town"}},
+        {"template":103,"name":"Powder","max_stack":20,"client_material":810103,"bag_page":"materials"}
+    ]"#)?;
+    let starter = (65, 810101);
+    let veteran = (66, 810102);
+    for (id, level, denied, allowed) in [(1, 1, veteran, starter), (2, 110, starter, veteran)] {
+        let before = app.db.edit_assets(id, 0, |assets, _| {
+            assets.grant(app.resources.items.get(101)?, 1, Value::Null)?;
+            assets.grant(app.resources.items.get(102)?, 1, Value::Null)
+        })?;
+        let (mut session, _) = login(&app, 11, id - 1);
+        assert_eq!(session.level(), Some(level));
+        let mut use_at = |(slot, template): (u16, u32)| {
+            let mut body = [0; 15];
+            body[..2].copy_from_slice(&slot.to_le_bytes());
+            body[7..11].copy_from_slice(&template.to_le_bytes());
+            app.dispatch(&mut session, USE, &body, 100)
+        };
+        assert!(use_at(denied).is_err());
+        assert_eq!(app.db.assets(id)?, before);
+        let reply = use_at(allowed)?;
+        assert_eq!((reply[0].id, reply[0].body[0]), (USE, 1));
+        assert_eq!(u32at(&reply[1].body, 5)?, u32::MAX);
+        assert_eq!(u32at(&reply[2].body, 5)?, 810103);
+        let saved = app.db.assets(id)?;
+        assert_eq!(saved.revision, before.revision + 1);
+        assert_eq!(saved.cooldowns.get(&9), Some(&110));
+        let powder = saved.items.iter().find(|i| i.template == 103).unwrap();
+        assert_eq!(powder.quantity, 2);
+    }
+    Ok(())
+}

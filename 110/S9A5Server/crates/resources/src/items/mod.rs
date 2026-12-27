@@ -260,6 +260,8 @@ pub fn shared_material_template(slot: u16) -> Option<u32> {
 #[serde(deny_unknown_fields)]
 pub struct UseRecipe {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maximum_level: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clear_boost: Option<ClearBoost>,
     // 原生恢复品没有背包产物，调试配方仍须指定产物。
     pub reward: Option<crate::quests::milestones::RewardItem>,
@@ -272,7 +274,6 @@ pub struct UseRecipe {
 pub struct ClearBoost {
     pub basis_points: u32,
     pub seconds: u32,
-    pub maximum_level: u8,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]

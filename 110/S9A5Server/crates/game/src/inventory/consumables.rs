@@ -27,6 +27,7 @@ impl Assets {
         ensure!(
             definition.client_material == Some(expected_template)
                 && item.metadata.is_null()
+                && recipe.maximum_level.is_none_or(|max| role.level <= max)
                 && definition.can_wear(role.level, role.job, role.grow, |skill| {
                     role.skills
                         .iter()
@@ -56,7 +57,6 @@ impl Assets {
             candidate.grant(catalog.get(reward.template)?, reward.quantity, Value::Null)?;
         }
         if let Some(boost) = recipe.clear_boost {
-            ensure!(role.level <= boost.maximum_level, "超过经验药剂使用等级");
             ensure!(
                 role.clear_potion.is_none_or(|p| p.expires_at <= now),
                 "已有生效的通关经验药剂"
