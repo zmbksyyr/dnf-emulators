@@ -87,13 +87,13 @@ impl App {
             .gear_upgrade
             .as_ref()
             .context("神装备升级未开放")?;
-        let completed = self.completed_quests(character)?;
+        let (completed, active) = self.entry_quest_states(character)?;
         let request = crate::diagnostics::parsed(gear_upgrade::Request::parse(body))?;
         self.edit_player_assets(character, |base, assets, role| {
             ensure!(
                 self.resources
                     .town_shops
-                    .offers_gear_upgrade(location, role.level, &completed),
+                    .offers_gear_upgrade(location, role.level, &completed, &active),
                 "当前区域没有神装备升级 NPC"
             );
             assets.expire_trade_locks(now);

@@ -133,7 +133,7 @@ fn v50_pvf_loads_role_resources_and_drives_native_wear() {
     assert!(
         app.resources
             .town_shops
-            .offers_enhancement((2, 2), 110, &[], false)
+            .offers_enhancement((2, 2), 110, &[], &[], false)
     );
     let (mut smith, _) = crate::tests::login(&app, 11, 2);
     let before = app.db.assets(3).unwrap();
@@ -289,7 +289,11 @@ fn v50_pvf_loads_role_resources_and_drives_native_wear() {
             .success,
         5_000
     );
-    assert!(app.resources.town_shops.offers_forging((2, 2), 110, &[]));
+    assert!(
+        app.resources
+            .town_shops
+            .offers_forging((2, 2), 110, &[], &[])
+    );
     app.db
         .edit_assets(3, after_failure.revision, |assets, _| {
             assets.grant(
@@ -524,7 +528,7 @@ fn v50_pvf_loads_role_resources_and_drives_native_wear() {
     assert!(
         app.resources
             .town_shops
-            .offers_enhancement((2, 6), 110, &[], true)
+            .offers_enhancement((2, 6), 110, &[], &[], true)
     );
     sql.execute_batch(
         "CREATE TRIGGER reject_npc_amplify AFTER UPDATE ON character_assets

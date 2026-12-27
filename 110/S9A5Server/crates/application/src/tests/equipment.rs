@@ -131,7 +131,7 @@ fn v50_gear_progression_preserves_instances_and_receipts() {
     enter_town(&app, &mut session, |loc, completed| {
         app.resources
             .town_shops
-            .offers_gear_upgrade(loc, 110, completed)
+            .offers_gear_upgrade(loc, 110, completed, &[])
     });
     let mut upgrade = [0u8; 16];
     upgrade[..13].fill(0xC3);

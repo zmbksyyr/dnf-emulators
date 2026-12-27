@@ -475,19 +475,19 @@ impl Catalog {
         self.areas.get(&location).and_then(|area| area.layout(level, completed, active)).is_some()
     }
 
-    pub fn offers_enhancement(&self, location: (u32, u32), level: u8, completed: &[u32], amplify: bool) -> bool {
+    pub fn offers_enhancement(&self, location: (u32, u32), level: u8, completed: &[u32], active: &[u32], amplify: bool) -> bool {
         let npcs = if amplify { &self.amplification } else { &self.reinforcement };
-        self.areas.get(&location).and_then(|area| area.layout(level, completed, &[]))
+        self.areas.get(&location).and_then(|area| area.layout(level, completed, active))
             .is_some_and(|layout| layout.npcs.keys().any(|id| npcs.contains(id)))
     }
 
-    pub fn offers_forging(&self, location: (u32, u32), level: u8, completed: &[u32]) -> bool {
-        self.areas.get(&location).and_then(|area| area.layout(level, completed, &[]))
+    pub fn offers_forging(&self, location: (u32, u32), level: u8, completed: &[u32], active: &[u32]) -> bool {
+        self.areas.get(&location).and_then(|area| area.layout(level, completed, active))
             .is_some_and(|layout| layout.npcs.keys().any(|id| self.forging.contains(id)))
     }
 
-    pub fn offers_inheritance(&self, location: (u32, u32), level: u8, completed: &[u32]) -> bool {
-        self.areas.get(&location).and_then(|area| area.layout(level, completed, &[]))
+    pub fn offers_inheritance(&self, location: (u32, u32), level: u8, completed: &[u32], active: &[u32]) -> bool {
+        self.areas.get(&location).and_then(|area| area.layout(level, completed, active))
             .is_some_and(|layout| layout.npcs.keys().any(|id| self.inheritance.contains(id)))
     }
 
@@ -496,8 +496,8 @@ impl Catalog {
             .is_some_and(|layout| layout.npcs.keys().any(|id| self.gear_growth.contains(id)))
     }
 
-    pub fn offers_gear_upgrade(&self, location: (u32, u32), level: u8, completed: &[u32]) -> bool {
-        self.areas.get(&location).and_then(|area| area.layout(level, completed, &[]))
+    pub fn offers_gear_upgrade(&self, location: (u32, u32), level: u8, completed: &[u32], active: &[u32]) -> bool {
+        self.areas.get(&location).and_then(|area| area.layout(level, completed, active))
             .is_some_and(|layout| layout.npcs.keys().any(|id| self.gear_upgrade.contains(id)))
     }
 
@@ -957,5 +957,59 @@ mod tests {
             assert_eq!(road.exits.iter().any(|r| r[4..] == [97, 0]), open);
             assert!(road.exits.iter().any(|r| r[4..] == [143, 1]));
         }
+    }
+
+    #[test]
+    fn crafting_npcs_follow_area_quests_and_phases() {
+        let region = (1, 2);
+        let layout = |npcs: &[u32]| Layout {
+            airship: None,
+            shops: BTreeSet::new(),
+            npcs: npcs
+                .iter()
+                .map(|&id| (id, BTreeSet::from([[1, 2]])))
+                .collect(),
+            story_npcs: BTreeMap::new(),
+        };
+        let area = Area {
+            level: 10,
+            quests: QuestAdmission {
+                completed: vec![1],
+                completed_any: vec![2, 3],
+                active: vec![4, 5],
+                closed: vec![6],
+            },
+            base: layout(&[11, 13]),
+            phases: vec![(vec![7], layout(&[12, 14, 15]))],
+        };
+        let catalog = Catalog {
+            areas: BTreeMap::from([(region, area)]),
+            reinforcement: BTreeSet::from([11]),
+            amplification: BTreeSet::from([12]),
+            forging: BTreeSet::from([13]),
+            inheritance: BTreeSet::from([14]),
+            gear_upgrade: BTreeSet::from([15]),
+            ..Catalog::default()
+        };
+        let offers = |level, completed: &[u32], active: &[u32]| {
+            [
+                catalog.offers_enhancement(region, level, completed, active, false),
+                catalog.offers_enhancement(region, level, completed, active, true),
+                catalog.offers_forging(region, level, completed, active),
+                catalog.offers_inheritance(region, level, completed, active),
+                catalog.offers_gear_upgrade(region, level, completed, active),
+            ]
+        };
+        assert_eq!(offers(10, &[1, 2], &[4]), [true, false, true, false, false]);
+        assert_eq!(
+            offers(10, &[1, 3, 7], &[5]),
+            [false, true, false, true, true]
+        );
+        assert_eq!(offers(10, &[1, 2], &[]), [false; 5]);
+        assert_eq!(offers(10, &[1, 3, 7], &[8]), [false; 5]);
+        assert_eq!(offers(9, &[1, 2], &[4]), [false; 5]);
+        assert_eq!(offers(10, &[2], &[4]), [false; 5]);
+        assert_eq!(offers(10, &[1], &[4]), [false; 5]);
+        assert_eq!(offers(10, &[1, 3, 6, 7], &[5]), [false; 5]);
     }
 }
