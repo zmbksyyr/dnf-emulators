@@ -353,13 +353,19 @@ function purchase(s, sel) {
     const c = s.ch.items.get(I.SPACE.BAG, I.SLOTS.COIN);
     if (c && c.itemId === I.COIN_ITEM) { c.count = Math.min(I.LIMIT.COUNT, Number(c.count) + coin); rows.push(c); }
   }
-  if (cargoInc) s.ch.kv.set('cargoCapacity', require('cargo').cargoCapacity(s) + cargoInc);
+  let newCargoCapacity = 0;
+  if (cargoInc) {
+    newCargoCapacity = require('cargo').cargoCapacity(s) + cargoInc;
+    s.ch.kv.set('cargoCapacity', newCargoCapacity);
+  }
   s.account.cera = Math.max(0, Number(s.account.cera || 0) - cera);
   I.addGold(s, -gold);
   if (premium) grantPremium(s, premium.kind, premium.seconds);
   if (g.limitGroup > 0) { bought[g.limitGroup] = server.unix; s.account.kv.set('cashLimit', bought); }
-  log.info('点券购买', sel.goods, '物品', g.item, 'x' + g.count, '点券', cera, '余额', s.account.cera, premium ? ('契约 kind=' + premium.kind + ' ' + premium.seconds + 's') : '');
-  return { ok: true, error: 0, category: g.category, rows, rewards, cera, gold, premium };
+  log.info('点券购买', sel.goods, '物品', g.item, 'x' + g.count, '点券', cera, '余额', s.account.cera,
+    newCargoCapacity ? ('金库扩容->' + newCargoCapacity) : '',
+    premium ? ('契约 kind=' + premium.kind + ' ' + premium.seconds + 's') : '');
+  return { ok: true, error: 0, category: g.category, rows, rewards, cera, gold, premium, cargoCapacity: newCargoCapacity };
 }
 
 /**

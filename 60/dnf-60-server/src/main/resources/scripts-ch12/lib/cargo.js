@@ -8,8 +8,8 @@
 
 const P = require('proto');
 
-/** 个人仓库格数（A12 cargo_capacity 取值 8,24,...,120，默认 8；本服默认 120，可由 ch.kv 'cargoCapacity' 覆盖）。 */
-const CARGO_DEFAULT = 120;
+/** 个人仓库格数（A12 cargo_capacity 取值 8,24,...,120；新角色默认 8 格铁质金库，需通过金库升级工具逐步扩充到 120 格坚固的金刚石金库）。 */
+const CARGO_DEFAULT = 8;
 /** 账号金库格数（s.account.kv 'vault'.capacity 覆盖）。 */
 const VAULT_DEFAULT = 120;
 
