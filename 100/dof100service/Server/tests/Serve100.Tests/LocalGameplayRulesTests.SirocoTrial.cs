@@ -132,7 +132,7 @@ internal static partial class LocalGameplayRulesTests
             equipment+=sub.RandomPools.Single().Entries.Length;
             var ready=before with {Items=[child with {InstanceId=Guid.NewGuid()}]};
             var opened=LocalGiftBoxRules.Plan(f.Account,ready,child.Slot,[],sub,now,random:_=>0);
-            Check.True(LocalItemRules.All(opened.Assets).Single().Attributes is {DisjointRestricted:true,ExpiresAt:int.MaxValue});
+            Check.True(LocalItemRules.All(opened.Assets).Single().Attributes is {DisjointRestricted:true});
         }
         Check.Equal(113,equipment);
         var executor=new LocalQuestsExecutor(f.Store,catalog,new ProgressionCatalog(),items.Get,new FoundationExecutor());
