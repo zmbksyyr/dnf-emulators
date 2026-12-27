@@ -165,6 +165,123 @@ fn v50_equipment_fame_refreshes_available_quests_on_crossing() -> Result<()> {
 }
 
 #[test]
+#[ignore = "需要 S9A5_PVF_INPUT，丢弃快捷格纹章后按剩余装备刷新任务书"]
+fn v50_discard_charm_updates_offers_and_rolls_back_on_projection_failure() -> Result<()> {
+    let next = 21290;
+    let (mut app, slot, id) = archer_before(next)?;
+    let required = app
+        .resources
+        .quests
+        .native_quests
+        .get(next)
+        .unwrap()
+        .minimum_fame;
+    let role = app.db.get(id)?;
+    let initial = app.db.assets(id)?;
+    let base = role.fame(
+        &app.resources.catalog,
+        &app.resources.items,
+        initial.fame_equipment(),
+    );
+    assert!(base < required);
+    let charm = 1_930_012_003u32;
+    let seal = charm + 1;
+    app.resources
+        .items
+        .append_debug_items(&serde_json::to_vec(&json!([
+            {"template":charm,"name":"Charm","max_stack":1,"charm":true,
+             "fame":required - base,"client_equipment":{"template":charm,"durability":50}},
+            {"template":seal,"name":"Seal","max_stack":10,"client_material":seal,"bag_page":"quest"}
+        ]))?)?;
+    let bag = app.db.edit_assets(id, initial.revision, |assets, _| {
+        for template in [charm, seal] {
+            assets.grant(
+                app.resources.items.get(template)?,
+                1,
+                serde_json::Value::Null,
+            )?;
+        }
+        Ok(())
+    })?;
+    let position = |template| {
+        bag.items
+            .iter()
+            .find(|i| i.template == template)
+            .and_then(wire::inventory::client_bag_slot)
+            .unwrap()
+    };
+    let mut mount = [0; 28];
+    mount[1..3].copy_from_slice(&position(charm).to_le_bytes());
+    mount[3..7].copy_from_slice(&charm.to_le_bytes());
+    mount[12] = 3;
+    mount[22..26].fill(255);
+    let (mut s, _) = enter(&app, slot, id)?;
+    let reached = app.dispatch(&mut s, 19, &mount, 2)?;
+    assert!(reached.contains(&wire::character::fame(id, required)));
+    let saved = app.db.assets(id)?;
+    let before = app.character_quests(&role)?;
+    assert!(
+        app.available_quests(&role, &before, Some(&saved))?
+            .contains(&next)
+    );
+
+    // 同一批 C18 移除快捷格纹章和任务页物品。
+    let mut body = vec![0; 4];
+    let mut single = Vec::new();
+    for (slot, template) in [(3, charm), (position(seal), seal)] {
+        let start = body.len();
+        body.extend([26, 0, 8, 1, 16]);
+        for mut value in [u32::from(slot), 24, template, 32, 1] {
+            while value >= 128 {
+                body.push(value as u8 | 128);
+                value >>= 7;
+            }
+            body.push(value as u8);
+        }
+        body[start + 1] = u8::try_from(body.len() - start - 2)?;
+        let length = u32::try_from(body.len() - 4)?;
+        body[..4].copy_from_slice(&length.to_le_bytes());
+        if template == charm {
+            single = body.clone();
+        }
+    }
+    let mut recent = crate::replay::RecentRequests::default();
+    app.resources.quests.client_quests.push(u32::MAX);
+    assert!(app.dispatch(&mut s, 18, &single, 3).is_err());
+    assert_eq!(app.db.assets(id)?, saved);
+    assert!(recent.dispatch(&app, &mut s, 18, 3, &body, 3).is_err());
+    assert_eq!(app.db.assets(id)?, saved);
+    assert_eq!(app.resources.quests.client_quests.pop(), Some(u32::MAX));
+    let reply = recent.dispatch(&app, &mut s, 18, 3, &body, 4)?;
+    let after = app.db.assets(id)?;
+    assert_eq!(after.revision, saved.revision + 1);
+    assert!(
+        !after
+            .items
+            .iter()
+            .any(|i| i.template == charm || i.template == seal)
+    );
+    let offers = app.available_quests(&role, &before, Some(&after))?;
+    assert!(!offers.contains(&next));
+    let expected = quests::available(role.level, &offers)?;
+    let at = reply
+        .iter()
+        .position(|p| *p == wire::character::fame(id, base))
+        .unwrap();
+    assert!(reply[at + 1..].contains(&expected));
+    assert_eq!(
+        reply.iter().filter(|p| p.kind == 0 && p.id == 21).count(),
+        1
+    );
+    recent.dispatch(&app, &mut s, 18, 3, &body, 5)?;
+    assert_eq!(app.db.assets(id)?, after);
+    assert!(command(&app, &mut s, 31, next, &[]).is_err());
+    let (_, rejoined) = enter(&app, slot, id)?;
+    assert!(rejoined.contains(&expected));
+    Ok(())
+}
+
+#[test]
 #[ignore = "需要 S9A5_PVF_INPUT，验证新角色进入神界主线的临时名望"]
 fn v50_debug_epic_fame_top_up_survives_rejoin_without_changing_gear() -> Result<()> {
     let (mut app, slot, id) = archer_before(21092)?;

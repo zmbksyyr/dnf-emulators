@@ -214,64 +214,79 @@ impl App {
                 }
                 let quest_items = discard.includes_quest_slots()
                     && !self.resources.quests.client_quests.is_empty();
-                let states = quest_items
-                    .then(|| {
-                        self.db
-                            .quest_progress(id, self.resources.quests.client_quests.iter().copied())
-                    })
-                    .transpose()?;
                 let shortcut =
                     s.scene == Scene::Town && discarded_shortcuts(&discard).next().is_some();
-                let apply = |base: &[u8], assets: &mut Assets, role: &Role| {
-                    let previous_locks = trade_locks::rows(assets, 0);
-                    assets.expire_trade_locks(now);
-                    let prior = states
-                        .as_ref()
-                        .map(|states| self.active_quest_rows(states, Some(assets)))
-                        .transpose()?;
+                let revision = self.db.asset_revision(id)?;
+                return self.db.with_quest(id, |tx| {
+                    let role = tx.role()?;
+                    let base = self.main_bag_template_for(&role)?;
+                    // 混合丢弃只读一次任务进度。仅移除快捷格时等名望跨过门槛再读。
+                    let states = match (quest_items, shortcut) {
+                        (false, _) => None,
+                        (true, true) => Some(tx.quest_progress(self.quest_progress_ids())?),
+                        (true, false) => Some(
+                            tx.quest_progress(self.resources.quests.client_quests.iter().copied())?,
+                        ),
+                    };
                     let fame = |assets: &Assets| {
                         role.fame(
                             &self.resources.catalog,
                             &self.resources.items,
                             assets.fame_equipment(),
                         )
-                        .max(s.epic_fame_floor)
                     };
-                    let prior_fame = shortcut.then(|| fame(assets));
-                    operations::discard_items(&discard, assets, &self.resources.items)?;
+                    let mut before = None;
+                    let assets = tx.edit_assets(revision, |assets| {
+                        let locks = trade_locks::rows(assets, 0);
+                        assets.expire_trade_locks(now);
+                        let prior = states
+                            .as_ref()
+                            .map(|states| self.active_quest_rows(states, Some(assets)))
+                            .transpose()?;
+                        before = Some((locks, prior, shortcut.then(|| fame(assets))));
+                        operations::discard_items(&discard, assets, &self.resources.items)
+                    })?;
+                    let (previous_locks, prior, prior_fame) =
+                        before.context("缺少丢弃前的角色状态")?;
                     let mut packets = vec![
                         discard.ack(),
-                        inventory::main_inventory(base, assets, &self.resources.items)?,
+                        inventory::main_inventory(base, &assets, &self.resources.items)?,
                     ];
                     packets.extend(crate::projection::containers::shared_updates(
                         &discard,
-                        assets,
+                        &assets,
                         &self.resources.items,
                     )?);
-                    if let Some(previous) = prior_fame {
-                        let current = fame(assets);
-                        if current != previous {
-                            packets.extend(self.equipment_actors(s, assets, current)?);
+                    let change = prior_fame.map(|previous| (previous, fame(&assets)));
+                    if let Some((previous, current)) = change {
+                        if current.max(s.epic_fame_floor) != previous.max(s.epic_fame_floor) {
+                            packets.extend(self.equipment_actors(s, &assets, current)?);
                         }
                     }
                     packets.extend(crate::projection::containers::restore_after_move(
                         previous_locks,
-                        assets,
+                        &assets,
                         now,
                     ));
                     if let Some(states) = &states {
-                        let current = self.active_quest_rows(states, Some(assets))?;
+                        let current = self.active_quest_rows(states, Some(&assets))?;
                         if prior.as_ref() != Some(&current) {
                             packets.push(wire::quests::active_progress(&current)?);
                         }
                     }
+                    if let Some((previous, current)) = change {
+                        packets.extend(self.equipment_quest_update(
+                            &role,
+                            previous,
+                            current,
+                            || match states {
+                                Some(states) => Ok(states),
+                                None => tx.quest_progress(self.quest_progress_ids()),
+                            },
+                        )?);
+                    }
                     Ok(packets)
-                };
-                return if shortcut {
-                    self.edit_equipment(id, apply)
-                } else {
-                    self.edit_player_assets(id, apply)
-                };
+                });
             }
         }
         if op == 19
