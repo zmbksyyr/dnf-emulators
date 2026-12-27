@@ -12,12 +12,7 @@ fn v50_hunter_awakening_retires_scripted_actors_and_commits_stage() {
         std::process::id()
     ));
     config.database = database.clone();
-    config.solo_dungeon = Some(
-        serde_json::from_value(serde_json::json!({
-            "id": TRIAL, "town": 194, "area": 65,
-        }))
-        .unwrap(),
-    );
+    config.solo_dungeon = None;
     let mut app = App::fixture_from_config(&config).unwrap();
     let role_id = 4;
     let slot = 3;
@@ -109,22 +104,20 @@ fn v50_hunter_awakening_retires_scripted_actors_and_commits_stage() {
     let retire = report(keys[0], u16::MAX, 7);
     assert!(app.dispatch(&mut session, 39, &retire, 2).is_err());
     app.dispatch(&mut session, 37, &[], 2).unwrap();
-    assert!(
-        app.dispatch(&mut session, 39, &report(keys[0], role_id, 0), 2)
-            .is_err()
-    );
-    assert!(
-        app.dispatch(&mut session, 39, &report(keys[0], role_id, 7), 2)
-            .is_err()
-    );
-    assert_eq!(
-        u16at(
-            &app.dispatch(&mut session, 39, &retire, 2).unwrap()[1].body,
-            2
-        )
-        .unwrap(),
-        0
-    );
+    // flag 7 决定无奖励，角色本人上报同样有效。重报普通死亡也不补发奖励。
+    let retired = app
+        .dispatch(&mut session, 39, &report(keys[0], role_id, 7), 2)
+        .unwrap();
+    assert_eq!(retired[0], a(39, [1]));
+    assert_eq!(u16at(&retired[1].body, 2).unwrap(), 0);
+    let before = session.solo.clone();
+    assert!(before.as_ref().unwrap().defeated_actor(keys[0]));
+    let repeated = app
+        .dispatch(&mut session, 39, &report(keys[0], role_id, 0), 2)
+        .unwrap();
+    assert_eq!(repeated[0], a(39, [1]));
+    assert_eq!(u16at(&repeated[1].body, 2).unwrap(), 0);
+    assert_eq!(session.solo, before);
     assert!(session.solo.as_ref().unwrap().cleared.is_none());
     let (mut session, _) = login(&app, 11, slot as u16);
     assert_eq!(open(&mut session)[2], moved[1]);
@@ -209,8 +202,7 @@ fn v50_hunter_third_awakening_switches_layer_and_commits_stage() {
     let database =
         std::env::temp_dir().join(format!("s9a5-hunter-third-{}.sqlite", std::process::id()));
     config.database = database.clone();
-    config.solo_dungeon =
-        Some(serde_json::from_value(serde_json::json!({"id":TRIAL,"town":195,"area":65})).unwrap());
+    config.solo_dungeon = None;
     let mut app = App::fixture_from_config(&config).unwrap();
     let (role, slot) = (4, 3);
     let history = app.wire.characters[slot]
@@ -293,10 +285,11 @@ fn v50_hunter_third_awakening_switches_layer_and_commits_stage() {
     move_room[10] = 1;
     assert!(app.dispatch(&mut session, 45, &move_room, 1).is_err());
     app.dispatch(&mut session, 37, &[], 1).unwrap();
-    assert!(
-        app.dispatch(&mut session, 39, &report(base_keys[0]), 1)
-            .is_err()
-    );
+    let retired = app
+        .dispatch(&mut session, 39, &report(base_keys[0]), 1)
+        .unwrap();
+    assert_eq!(retired[0], a(39, [1]));
+    assert_eq!(u16at(&retired[1].body, 2).unwrap(), 0);
     assert!(app.dispatch(&mut session, 46, &[], 1).is_err());
     let layered = app.dispatch(&mut session, 45, &move_room, 1).unwrap();
     assert_eq!(u32at(&layered[1].body, 32).unwrap(), 100012083);

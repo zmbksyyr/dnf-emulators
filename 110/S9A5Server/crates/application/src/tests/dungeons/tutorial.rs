@@ -80,12 +80,12 @@ fn v50_tutorial_flow_resolves_original_jobs_and_locations() {
     );
 }
 
-fn tutorial_app(routes: Option<SoloConfig>) -> (App, std::path::PathBuf) {
+fn tutorial_app() -> (App, std::path::PathBuf) {
     let path = std::env::var_os("S9A5_PVF_ACCEPTANCE_CONFIG").unwrap();
     let mut config = Config::load(std::path::Path::new(&path)).unwrap();
     let database = std::env::temp_dir().join(format!("s9a5-tutorial-{}.sqlite", Session::serial()));
     config.database.clone_from(&database);
-    config.solo_dungeon = routes;
+    config.solo_dungeon = None;
     (App::fixture_from_config(&config).unwrap(), database)
 }
 
@@ -103,7 +103,7 @@ fn create_opening(app: &App, job: u8, grow: u8) -> u16 {
 }
 
 fn new_archer() -> (App, std::path::PathBuf, u16) {
-    let (app, database) = tutorial_app(Some(SoloConfig::Routes(Vec::new())));
+    let (app, database) = tutorial_app();
     let slot = create_opening(&app, 16, 3);
     let role = app.db.role_at_slot(slot).unwrap();
     assert_eq!((role.job, role.grow), (16, 3));
@@ -134,7 +134,7 @@ fn v50_all_careers_enter_own_tutorial() {
         (7145, 70576),
         (ID, 100008879),
     ];
-    let (app, database) = tutorial_app(None);
+    let (app, database) = tutorial_app();
     assert_eq!(app.resources.catalog.jobs.len(), expected.len());
     let mut branches = 0;
     for (&job, career) in &app.resources.catalog.jobs {
@@ -416,13 +416,20 @@ fn v50_new_archer_finishes_opening_and_restores_town() {
             }
             let mut death = u32::from(key).to_le_bytes().to_vec();
             death.extend(role.id.to_le_bytes());
+            let packets = app.dispatch(&mut session, 39, &death, 2).unwrap();
+            assert_eq!(packets[0], a(39, [1]));
             if actor.cinematic_retirement {
-                assert!(app.dispatch(&mut session, 39, &death, 2).is_err());
+                // 普通死亡可先于剧情撤场，后到的撤场回执不得二次结算。
+                let before = session.solo.clone();
+                assert!(before.as_ref().unwrap().defeated_actor(key));
                 death[4..6].fill(255);
                 death.resize(70, 0);
                 death[68] = 7;
+                let repeated = app.dispatch(&mut session, 39, &death, 2).unwrap();
+                assert_eq!(repeated[0], a(39, [1]));
+                assert_eq!(u16at(&repeated[1].body, 2).unwrap(), 0);
+                assert_eq!(session.solo, before);
             }
-            let packets = app.dispatch(&mut session, 39, &death, 2).unwrap();
             assert!(
                 !packets
                     .iter()
