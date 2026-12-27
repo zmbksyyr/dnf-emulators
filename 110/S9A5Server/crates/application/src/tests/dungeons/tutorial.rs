@@ -269,7 +269,7 @@ fn open_tutorial(app: &App, session: &mut Session) {
 #[test]
 #[ignore = "需要 S9A5_PVF_INPUT，关闭主线经验和名望补足，从真实建角检查自然成长"]
 fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
-    use crate::tests::mainline::{path, play};
+    use crate::tests::mainline::{path, play_with_rejoin};
     use anyhow::Context;
     use game::inventory::Container;
 
@@ -318,7 +318,7 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
     // 只用脚本排出本段接续顺序。每一步仍须经实际角色的任务书、接取和交付校验。
     let mut steps = vec![3145u16];
     while let Some(&last) = steps.last() {
-        if last == 3193 {
+        if last == 3216 {
             break;
         }
         let previous: Vec<u32> = steps.iter().copied().map(u32::from).collect();
@@ -344,7 +344,8 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
     };
     assert_eq!(delivery(3173).len(), 2);
     for id in [
-        4873, 3149, 3154, 3168, 3169, 3171, 3173, 3178, 3181, 3191, 21029, 3193,
+        4873, 3149, 3154, 3168, 3169, 3171, 3173, 3178, 3181, 3191, 21029, 3193, 3196, 3197, 3201,
+        3214, 3215, 3216,
     ] {
         assert!(steps.contains(&id), "主线未经过 Q{id}");
     }
@@ -354,7 +355,7 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
         let state = app.character_quests(&saved)?;
         let quest = quests.get(id).unwrap();
         let story = app.resources.quests.story_room(quest);
-        if matches!(id, 3146..=3151 | 3154 | 3168 | 3169) {
+        if matches!(id, 3146..=3151 | 3154 | 3168 | 3169 | 3214 | 3215) {
             assert!(story.is_some(), "Q{id} 缺少剧情迷宫");
         }
         let minimum = if let Some((dungeon, _)) = story {
@@ -394,7 +395,7 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
         }
         if xp < need {
             // 从最近交付的剧情入口找当前可进入的普通迷宫，保留原副本号和迷宫号。
-            let route = steps[..index]
+            let entrance = steps[..index]
                 .iter()
                 .rev()
                 .find_map(|&previous| {
@@ -403,27 +404,27 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
                     let episode = routes
                         .iter()
                         .find(|r| r.story_quest() == Some(previous.into()))?;
-                    let mut eligible = routes.iter().filter(|r| {
+                    routes.iter().find(|r| {
                         r.tutorial.is_none()
+                            && r.story_quest().is_none()
                             && r.shares_entrance(episode)
                             && r.allows_entry(saved.level, &state.completed, &state.active)
-                    });
-                    let route = eligible.next()?;
-                    (route.story_quest().is_none() && eligible.next().is_none()).then_some(route)
+                    })
                 })
                 .with_context(|| format!("Q{id} 前没有符合条件的普通迷宫"))?;
-            let rooms = path(route)?;
             let mut entry = [0; 25];
-            entry[..4].copy_from_slice(&route.id.to_le_bytes());
+            entry[..4].copy_from_slice(&entrance.id.to_le_bytes());
             let mut clears = 0;
             while xp < need {
-                session.loc = wire::town::Location::new(route.town, route.area, 1, 1);
-                app.dispatch(&mut session, 15, &route.selection.to_le_bytes(), 100)?;
-                assert!(session.solo_choices().contains(&route.id));
+                session.loc = wire::town::Location::new(entrance.town, entrance.area, 1, 1);
+                app.dispatch(&mut session, 15, &entrance.selection.to_le_bytes(), 100)?;
+                assert!(session.solo_choices().contains(&entrance.id));
                 app.dispatch(&mut session, 16, &entry, 100)?;
                 let run = session.solo.as_ref().context("普通副本未建局")?;
-                assert_eq!((run.dungeon_id(), run.maze()), (route.id, Some(route.maze)));
-                for &i in &rooms {
+                assert_eq!(run.dungeon_id(), entrance.id);
+                let route = app.frozen_solo_route(run).context("未找到入场迷宫")?;
+                assert!(route.story_quest().is_none() && route.shares_entrance(entrance));
+                for i in path(route)? {
                     let room = &route.rooms[i];
                     if i != 0 {
                         let mut movement = [0; 11];
@@ -478,7 +479,8 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
                 reject(&mut session, next)?;
             }
         }
-        play(&app, &mut session, id, 0).with_context(|| format!("自然成长交付 Q{id}"))?;
+        play_with_rejoin(&app, &mut session, id, 0, (id == 3215).then_some(slot))
+            .with_context(|| format!("自然成长交付 Q{id}"))?;
         let saved = app.db.get(role.id)?;
         let after = saved.cumulative_experience(&app.resources.catalog)?;
         eprintln!("交付 Q{id}，等级 {}，累计经验 {after}", saved.level);
@@ -577,6 +579,44 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
                 "Q3191 未发放绑定职业装备"
             );
         }
+        if matches!(id, 3201 | 3215 | 3216) {
+            let gear = |template| {
+                app.resources
+                    .items
+                    .get(template)
+                    .is_ok_and(|def| def.ordinary_shop_equipment())
+            };
+            let mut expected: Vec<_> = quest
+                .progress
+                .items
+                .iter()
+                .chain(quest.rewards_for_character(role.job, role.grow))
+                .filter(|reward| gear(reward.template))
+                .map(|reward| (reward.template, reward.quantity))
+                .collect();
+            let mut received = Vec::new();
+            let mut occupied = 0;
+            for item in &assets.items {
+                if item.position.container == Container::Bag && gear(item.template) {
+                    occupied += 1;
+                    if !before
+                        .items
+                        .iter()
+                        .any(|old| old.identity() == item.identity())
+                    {
+                        received.push((item.template, item.quantity));
+                    }
+                }
+            }
+            expected.sort_unstable();
+            received.sort_unstable();
+            assert_eq!(received, expected, "Q{id} 装备奖励");
+            eprintln!(
+                "Q{id} 直奖装备 {} 件，装备栏余 {} 格",
+                received.len(),
+                usize::from(game::inventory::BAG_EQUIPMENT_PAGE) - occupied
+            );
+        }
         if let resources::quests::Objective::Deliver(required) = &quest.objective {
             for cost in required {
                 let item = app.resources.items.get(cost.template)?;
@@ -611,6 +651,15 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
             &app.resources.items,
         )?;
         assert!(town.contains(&bag), "Q{id} 重登主背包与存档不一致");
+        if id == 3196 {
+            let state = app.character_quests(current)?;
+            let offers = app.available_quests(current, &state, Some(&assets))?;
+            assert!(town.contains(&wire::quests::available(current.level, &offers)?));
+            assert_eq!(
+                offers.contains(&3197),
+                current.level >= quests.get(3197).unwrap().level.0
+            );
+        }
         let history = town
             .iter()
             .find(|p| p.kind == 0 && p.id == 342)
