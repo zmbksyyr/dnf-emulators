@@ -79,7 +79,7 @@ impl App {
         } else {
             None
         };
-        self.prepare_island(&mut next, op, entry.as_ref())?;
+        self.prepare_island(&mut next, op, b, entry.as_ref())?;
         let mut solo = self.prepare_solo(s, &mut next, op, b, now, guide_complete)?;
         let mut packets = match solo.packets.take() {
             Some(packets) => packets,
@@ -198,7 +198,6 @@ impl Session {
         }
         let role = self.role.clone().context("尚未绑定角色")?;
         if self.channel == 91
-            && self.island_admitted
             && let Some(v) = self.island_request(op, b, &role, c, now)?
         {
             return Ok(v);

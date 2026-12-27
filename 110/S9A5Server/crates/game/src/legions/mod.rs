@@ -154,16 +154,24 @@ impl Island {
         self.roll(c)
     }
     pub fn pick(&mut self, c: &Catalog, id: u16, fame: u32) -> Result<()> {
-        if self.stage == Stage::Ready && self.selected[self.phase].is_some_and(|v| v.id == id) {
-            return Ok(());
-        }
-        ensure!(self.stage == Stage::Picking, "当前无法选牌");
+        ensure!(
+            matches!(self.stage, Stage::Picking | Stage::Ready),
+            "当前无法选牌"
+        );
+        // 首选和重发都先按牌号解释，未命中才按本轮候选槽位解释。
         let card = *self
             .choices
             .iter()
             .find(|v| v.id == id)
             .or_else(|| self.choices.get(usize::from(id)))
             .context("未提供的作战牌")?;
+        if self.stage == Stage::Ready {
+            ensure!(
+                self.selected[self.phase].is_some_and(|selected| selected.id == card.id),
+                "当前场次已选定其他作战牌"
+            );
+            return Ok(());
+        }
         ensure!(
             fame >= c.island_required_fame(card.tier),
             "名望不足以选择该作战档位"

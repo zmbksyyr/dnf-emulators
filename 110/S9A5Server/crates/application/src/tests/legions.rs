@@ -1,4 +1,6 @@
 use super::*;
+mod retry;
+
 fn fields(values: &[u32]) -> Vec<u8> {
     let mut v = vec![0; 13];
     v.extend(values.iter().flat_map(|n| n.to_le_bytes()));
@@ -290,12 +292,20 @@ fn island_fame_is_checked_against_the_current_equipment() {
     too_high.extend(session.island.choices[2].id.to_le_bytes());
     assert!(a.dispatch(&mut session, 2143, &too_high, 2).is_err());
     choose(&a, &mut session, 1);
+    assert_eq!(session.island_fame, a.resources.catalog.island_required_fame(1));
+    dispatch(&a, &mut session, 2045, &fields(&[103, 0]));
+    assert_eq!(session.scene, crate::session::Scene::Island);
     let assets = game::inventory::AssetRepository::assets(&a.db, 2).unwrap();
     game::inventory::AssetRepository::edit_assets(&a.db, 2, assets.revision, |assets, _| {
         assets.items.clear();
         Ok(())
     })
     .unwrap();
+    let camp = dispatch(&a, &mut session, 72, &[1, 2, 0]);
+    assert!(camp.contains(&wire::town::permission(&a.resources.catalog, false)));
+    let chosen = session.island.clone();
+    choose(&a, &mut session, 1);
+    assert_eq!(session.island, chosen);
     assert!(
         a.dispatch(&mut session, 2045, &fields(&[103, 0]), 3)
             .is_err()
@@ -341,6 +351,12 @@ fn island_restore_requires_current_level_and_quests_at_town_entry() -> anyhow::R
         assert!(!town.iter().any(|p| matches!(p.id, 9 | 2474)));
         assert!(town.contains(&client.session.loc.area_update(4)));
         assert_eq!(app.db.resume(4)?.as_ref(), Some(&saved));
+        // 未恢复的战局不能借用离场或解散例外。检查点仍归原角色。
+        for (op, body) in [(42, vec![]), (72, vec![1, 2, 1]), (2044, fields(&[0])), (13, vec![])] {
+            assert!(client.dispatch(&app, op, op, &body, 4)?.is_empty());
+            assert_eq!(client.session.island.stage, Stage::Recruiting);
+            assert_eq!(app.db.resume(4)?.as_ref(), Some(&saved));
+        }
 
         // 同一连接重获资格时不得以新队伍覆盖尚未恢复的旧局。
         app.resources.catalog.island_entrance = entrance.clone();

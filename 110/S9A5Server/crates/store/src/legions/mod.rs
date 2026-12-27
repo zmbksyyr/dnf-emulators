@@ -1,5 +1,5 @@
 use crate::{Store, accounts::require_role};
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use game::legions::{Island, Stage};
 use rusqlite::params;
 
@@ -8,13 +8,23 @@ impl Store {
         self.write(|tx| {
             require_role(tx, self.account_id(), id)?;
             if run.stage == Stage::Recruiting {
-                tx.execute("DELETE FROM island_runs WHERE character_id=?", [id])?;
+                let removed = tx.execute("DELETE FROM island_runs WHERE character_id=?", [id])?;
+                ensure!(
+                    removed == 1
+                        || !tx.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM island_runs WHERE character_id=?)",
+                            [id],
+                            |row| row.get::<_, bool>(0),
+                        )?,
+                    "幽暗岛检查点未清除"
+                );
             } else {
-                tx.execute(
+                let saved = tx.execute(
                     "INSERT INTO island_runs VALUES(?,?)
                  ON CONFLICT(character_id) DO UPDATE SET state=excluded.state",
                     params![id, serde_json::to_string(run)?],
                 )?;
+                ensure!(saved == 1, "幽暗岛检查点未保存");
             }
             Ok(())
         })
