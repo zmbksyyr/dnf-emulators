@@ -148,14 +148,29 @@ impl Catalog {
     }
 
     pub fn load(archive: &mut Archive) -> Result<Self> {
-        for path in ["list/town.lst", "list/npc.lst", "list/itemshop.lst"] {
-            if !archive.contains(path)? {
-                return Ok(Self::default());
-            }
+        if !archive.contains("list/town.lst")? {
+            return Ok(Self::default());
         }
         let towns = archive.read_list("list/town.lst")?;
-        let npcs = archive.read_list("list/npc.lst")?;
-        let shops = archive.read_list("list/itemshop.lst")?;
+        // 城镇通行不依赖商店清单。缺少索引时只关闭依赖它的服务，已存在的坏表仍须报错。
+        let mut optional = |path: &str| -> Result<_> {
+            if archive.contains(path)? {
+                archive.read_list(path)
+            } else {
+                Ok(BTreeMap::new())
+            }
+        };
+        let npcs = optional("list/npc.lst")?;
+        let shops = optional("list/itemshop.lst")?;
+        Self::from_lists(archive, &towns, &npcs, &shops)
+    }
+
+    fn from_lists(
+        archive: &mut Archive,
+        towns: &BTreeMap<i32, String>,
+        npcs: &BTreeMap<i32, String>,
+        shops: &BTreeMap<i32, String>,
+    ) -> Result<Self> {
         let paths = towns
             .values()
             .map(|path| resource_path("town", path))
@@ -788,6 +803,30 @@ mod tests {
         assert_eq!(phase(10, &[], &[1]), Some(0));
         assert_eq!(phase(10, &[2], &[1]), Some(1));
         assert_eq!(phase(10, &[2, 3], &[1]), None);
+    }
+
+    #[test]
+    #[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本原始 PVF"]
+    fn v50_town_admission_does_not_require_the_merchant_lists() -> Result<()> {
+        let source = std::path::PathBuf::from(std::env::var_os("S9A5_PVF_INPUT").unwrap());
+        let mut archive = Archive::open(&source)?;
+        let towns = archive.read_list("list/town.lst")?;
+        let npcs = archive.read_list("list/npc.lst")?;
+        let empty = BTreeMap::new();
+        let no_shops = Catalog::from_lists(&mut archive, &towns, &npcs, &empty)?;
+        assert!(no_shops.has_quest_npc((38, 1), 1, &[], &[3145], 2));
+        assert!(!no_shops.has_quest_npc((38, 0), 1, &[], &[3145], 2));
+        assert!(no_shops.shelves.is_empty());
+        let streets = Catalog::from_lists(&mut archive, &towns, &empty, &empty)?;
+        assert!(streets.seria_outdoor.is_some());
+        assert_eq!(streets.seria_outdoor, no_shops.seria_outdoor);
+        assert_eq!(streets.seria_warps, no_shops.seria_warps);
+        assert!(streets.has_region((38, 2)));
+        assert!(!streets.has_region((u32::MAX, 2)));
+        assert!(!streets.has_quest_npc((38, 1), 1, &[], &[3145], 2));
+        assert!(streets.reinforcement.is_empty());
+        assert!(streets.shelves.is_empty());
+        Ok(())
     }
 
     #[test]
