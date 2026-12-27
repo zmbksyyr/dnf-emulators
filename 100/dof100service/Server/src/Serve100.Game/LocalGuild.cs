@@ -183,6 +183,10 @@ public sealed class LocalGuildState
 {
     public uint NextId { get; set; } = 1;
     public List<LocalGuild> Guilds { get; set; } = [];
+    // GM 后台公会管理开关：自动入会（所有角色自动加入目标公会）和禁止退会（不能主动退出/解散）。
+    public bool AutoJoin { get; set; }
+    public bool BlockLeave { get; set; }
+    public uint AutoJoinGuildId { get; set; }
 }
 /// <summary>公会持久化：整份状态读写，保存须原子替换。</summary>
 public interface ILocalGuildStore
@@ -304,6 +308,38 @@ public sealed class LocalGuildRegistry
             State.Guilds.Remove(guild);disbanded=true;return LocalGuildError.None;
         }
         guild.Members.Remove(member);LocalGuildSmallGroupRules.Departed(guild,character);
+        return LocalGuildError.None;
+    }
+    /// <summary>
+    /// 角色被删除：按退会处理，不受禁止退会开关影响。
+    /// 会长被删时按职位、入会时间、角色号把会长转给剩余成员；没有剩余成员则解散公会。
+    /// </summary>
+    public LocalGuildError RemoveDeleted(ushort character,out LocalGuild? guild,out LocalGuildMember? removed,
+        out bool disbanded,out LocalGuildMember? newMaster)
+    {
+        guild=Of(character);removed=null;disbanded=false;newMaster=null;
+        if(guild?.Member(character) is not {} member)return LocalGuildError.Generic;
+        removed=member;
+        foreach(var g in State.Guilds)g.Applications.RemoveAll(a=>a.Id==character);
+        if(member.Grade!=LocalGuildRules.MasterGrade)
+        {
+            guild.Members.Remove(member);LocalGuildSmallGroupRules.Departed(guild,character);
+            return LocalGuildError.None;
+        }
+        var heir=guild.Members.Where(m=>m.Id!=character)
+            .OrderBy(m=>m.Grade).ThenBy(m=>m.JoinedAt).ThenBy(m=>m.Id).FirstOrDefault();
+        if(heir is null)
+        {
+            // 没有剩余成员：公会随角色一起消失，不再保留空壳公会。
+            State.Guilds.Remove(guild);disbanded=true;
+            if(State.AutoJoinGuildId==guild.Id)State.AutoJoinGuildId=0;
+            return LocalGuildError.None;
+        }
+        guild.Members.Remove(member);
+        LocalGuildSmallGroupRules.Departed(guild,character);
+        heir.Grade=LocalGuildRules.MasterGrade;
+        LocalGuildSmallGroupRules.Released(guild,heir.Id);
+        newMaster=heir;
         return LocalGuildError.None;
     }
     public LocalGuildError Kick(ushort actor,string targetName,out LocalGuild? guild,out LocalGuildMember? removed)

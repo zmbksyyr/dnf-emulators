@@ -18,6 +18,9 @@ public sealed partial class LocalGuildService
     private readonly ILocalGuildStore _store;
     public ILocalGuildCargoStore? CargoStore {get;init;}
     public bool CargoTransfersEnabled {get;init;}
+    // 自动入会需要用存档里的角色名单；网页 GM 和测试环境可分别提供数据库路径或名单。
+    public string? DatabasePath {get;init;}
+    public Func<IReadOnlyList<LocalGuildCharacter>?>? RosterProvider {get;set;}
     private LocalGuildRegistry _registry;
     private readonly LocalPartyWorld? _world;
     private readonly ILogger _log;
@@ -556,6 +559,9 @@ public sealed partial class LocalGuildService
                 bool self_=string.IsNullOrWhiteSpace(r.Text)||LocalGuildRules.SameName(r.Text,self.Name);
                 if(self_)
                 {
+                    // GM 开启禁止退会后，角色不能主动退出公会（包括会长单独退出即解散）。
+                    if(_registry.State.BlockLeave)
+                    {await Ack(context,packet,P.Fail((ushort)LocalGuildError.Forbidden),token);return "leave blocked by GM switch";}
                     var groups=_registry.Of(self.Id) is {} own?GroupRows(own):[];
                     var error=_registry.Leave(self.Id,out var guild,out bool disbanded);
                     if(error!=LocalGuildError.None||guild is null){await Ack(context,packet,P.Fail((ushort)error),token);return $"leave rejected {error}";}
@@ -647,6 +653,8 @@ public sealed partial class LocalGuildService
             }
             case P.DisbandOpcode:
             {
+                if(_registry.State.BlockLeave)
+                {await Ack(context,packet,P.Fail((ushort)LocalGuildError.Forbidden),token);return "disband blocked by GM switch";}
                 var members=_registry.Of(self.Id)?.Members.Select(m=>m.Id).ToArray()??[];
                 var error=_registry.Disband(self.Id,out var guild);
                 if(error!=LocalGuildError.None||guild is null){await Ack(context,packet,P.Fail((ushort)error),token);return $"disband rejected {error}";}
@@ -1180,6 +1188,7 @@ public sealed partial class LocalGuildService
         LocalGuild? guild;
         GuildStatePackets? packets=null;
         byte[]? grades=null;
+        bool autoJoined=false;string autoJoinedName="";
         (ushort Opcode,byte[] Body)[] groups=[];
         await _gate.WaitAsync(token);
         try
@@ -1187,9 +1196,25 @@ public sealed partial class LocalGuildService
             if(!online&&_selections.TryGetValue(peer.Session,out var state)&&state.Key.Actor==peer.Actor)
                 _selections.Remove(peer.Session);
             guild=_registry.Of(peer.Actor);
+            var character=online?CharacterOf(peer):null;
+            // GM 开启自动入会后，没有公会的角色一上线（进城）就加入目标公会。
+            if(online&&guild is null&&character is not null&&_registry.State.AutoJoin)
+            {
+                try
+                {
+                    if(TryAutoJoinLocked(character,out var joined))
+                    {
+                        guild=joined;autoJoined=true;autoJoinedName=character.Name;
+                        Commit();
+                    }
+                }
+                catch(InvalidDataException e)
+                {
+                    _log.LogWarning(e,"GuildAutoJoinPresenceFailed {Actor}",peer.Actor);
+                }
+            }
             if(guild is not null)
             {
-                var character=online?CharacterOf(peer):null;
                 if(character is not null)
                 {
                     _registry.Touch(character,Now);
@@ -1212,6 +1237,8 @@ public sealed partial class LocalGuildService
             if(guild is not null)await PublishGuildAsync(guild.Id,peer.Actor,token);
             return;
         }
+        if(autoJoined&&guild is not null)
+            await _world!.SendToActorAsync(peer.Actor,0,P.JoinedNoticeOpcode,P.Joined(guild.Id,guild.Name,peer.Actor,autoJoinedName),token);
         await SendStateAsync(ToActor(peer.Actor),packets!,token);
         foreach(var (opcode,body) in groups)await _world!.SendToActorAsync(peer.Actor,0,opcode,body,token);
         if(grades is not null)await _world!.SendToActorAsync(peer.Actor,1,P.MemberGradesOpcode,grades,token);

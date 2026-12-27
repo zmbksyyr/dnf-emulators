@@ -10,9 +10,11 @@ namespace Serve100.Host;
 public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScript, Func<int> gamePort,
     LocalChannelCatalog? channels=null,Func<int,int>? channelPort=null,RemoteAccounts? remoteAccounts=null,
     LocalPartyWorld? world=null,ServerOptions? serverOptions=null,LocalPartyOptions? partyOptions=null,
-    LocalDuelLobby? duelLobby=null) : IConnectionLifecycle, IDisposable
+    LocalDuelLobby? duelLobby=null,LocalGuildService? guilds=null) : IConnectionLifecycle, IDisposable
 {
     private readonly SemaphoreSlim _admission=new(1,1);
+    private readonly LocalGuildService? _guilds=guilds;
+    internal LocalGuildService? Guilds=>_guilds;
     private ValueTask<byte[]?> SavedSquadsAsync(RouteContext context,CancellationToken token)=>LocalNativeGapModule.SavedSquads(store,context,token);
     private ValueTask EnterRaidAsync(RouteContext context)=>LocalRaidModule.EnterDirectoryAsync(store,context);
     private ValueTask LeaveRaidAsync(GameSession session,bool disconnect)=>LocalRaidModule.ExitDirectoryAsync(store,session,disconnect);
@@ -652,10 +654,18 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 case LocalEntryStatus.NameAvailable: await Reply(packet.Opcode,LocalEntryPackets.Ack());break;
                 case LocalEntryStatus.Created:
                     var created=state.Characters.Single(c=>string.Equals(c.Name,((LocalCreateCommand)command).Name,StringComparison.Ordinal));
-                    await Reply(5,LocalEntryPackets.CreateAccepted(View(created)));await Roster();break;
+                    await Reply(5,LocalEntryPackets.CreateAccepted(View(created)));await Roster();
+                    // 自动入会开启时，新建角色直接进入目标公会；关闭时不影响角色创建。
+                    if(module.Guilds is {} guildsOnCreate)
+                        await guildsOnCreate.CharacterCreatedAsync(new(created.Id,created.Name,state.Account,created.Job,
+                            created.Gameplay.Progression.GrowType,created.Level),token);
+                    break;
                 case LocalEntryStatus.Deleted:
                     var removed=before!.Characters[((LocalDeleteCommand)command).DisplayIndex];
-                    await Reply(6,LocalEntryPackets.DeleteAccepted(removed.Id));await Roster();break;
+                    await Reply(6,LocalEntryPackets.DeleteAccepted(removed.Id));await Roster();
+                    // 删除角色始终按正常流程退出公会，不受禁止退会开关影响。
+                    if(module.Guilds is {} guildsOnDelete)await guildsOnDelete.CharacterDeletedAsync(removed.Id,token);
+                    break;
                 case LocalEntryStatus.DeleteRejected:
                     await Reply(6,LocalEntryPackets.Failure(20));await Roster();break;
                 case LocalEntryStatus.Selected:

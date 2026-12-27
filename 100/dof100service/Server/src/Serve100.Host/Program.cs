@@ -333,7 +333,7 @@ public static class Program
                     builder.Services.AddSingleton(sp=>new LocalDuelLobby(root,sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<LocalCharacterTemplates>()));
                 builder.Services.AddSingleton(sp=>new LocalEntryModule(sp.GetRequiredService<ILocalEntryStore>(),channels.ChannelScript,
                     ()=>sp.GetRequiredService<TcpServer>().GamePort,channels,id=>sp.GetRequiredService<TcpServer>().GameChannelPort(id),sp.GetService<RemoteAccounts>(),
-                    sp.GetService<LocalPartyWorld>(),options,partyOptions,sp.GetService<LocalDuelLobby>()));
+                    sp.GetService<LocalPartyWorld>(),options,partyOptions,sp.GetService<LocalDuelLobby>(),sp.GetService<LocalGuildService>()));
                 if(gameplay.ClientDelegatedCombatEnabled)
                     builder.Services.AddSingleton(sp=>new LocalSemiRaidReconnect(sp.GetRequiredService<ILocalAssetsStore>(),
                         crow:()=>sp.GetRequiredService<Lazy<LocalBlackCrowRules?>>().Value,logger:sp.GetRequiredService<ILogger<LocalSemiRaidReconnect>>()));
@@ -354,7 +354,7 @@ public static class Program
             if(gameplay.LocalAccountEnabled)
                 builder.Services.AddSingleton(sp=>new LocalGuildService(new Serve100.Infrastructure.Storage.LocalGuildFileStore(root),
                     sp.GetService<LocalPartyWorld>(),sp.GetRequiredService<ILoggerFactory>().CreateLogger<LocalGuildService>())
-                    {CargoStore=sp.GetRequiredService<SqliteStateStore>(),CargoTransfersEnabled=gameplay.GuildCargoTransfersEnabled});
+                    {CargoStore=sp.GetRequiredService<SqliteStateStore>(),CargoTransfersEnabled=gameplay.GuildCargoTransfersEnabled,DatabasePath=database});
             builder.Services.AddSingleton(_=>new JsonLinesDiagnosticSink(diagnostics,ownedRoot:root));
             builder.Services.AddSingleton<IDiagnosticSink>(sp=>sp.GetRequiredService<JsonLinesDiagnosticSink>());
             builder.Services.AddSingleton(sp=>new TcpServer(options,RouteRegistry.Foundation(gameplay.LocalAccountEnabled

@@ -52,6 +52,9 @@ internal static class LocalGuildLifecycleTests
         yield return("Guild small groups create, join by password, chat, invite, kick and dissolve with their leader",SmallGroups);
         yield return("Guild hall upgrades and contract options follow the captured native packets",HallFacilities);
         yield return("Guild hall trainer exposes purchasable levels and retains owned buffs on renewal",TrainerLevels);
+        yield return("Guild GM switches auto-join every character and block leaving without blocking kicks",Switches);
+        yield return("Guild character deletion leaves, promotes or disbands regardless of block-leave",GuildDeletion);
+        yield return("Guild auto-join admits newly online characters only while enabled",GuildAutoJoinPresence);
     }
 
     private sealed record Seed(LocalAccountSnapshot Account,LocalChannelState Channel):SessionCommand;
@@ -121,7 +124,7 @@ internal static class LocalGuildLifecycleTests
             }
             _service=new LocalGuildService(file is null?Store:file,World,NullLogger.Instance,Clock);
         }
-        private async Task Register(GameSession session,ushort actor,string name)
+        internal async Task Register(GameSession session,ushort actor,string name)
         {
             await Select(session,actor,name,1);
             await World.RegisterAsync(session,(raw,_)=>
@@ -1469,5 +1472,98 @@ internal static class LocalGuildLifecycleTests
         Check.True(region>0);captured[region]=1;
         Check.Equal("B8B1F07C63EA04D6B39D51F3D69E73ABF2CD8AD50BDFB88261A45C6D38FB75B1",
             Convert.ToHexString(SHA256.HashData(captured)));
+    }
+
+    private static async Task Switches()
+    {
+        await using var f=new Fixture();await f.Start();
+        var guild=f.Store.Data.Guilds.Single();
+        f.Service.RosterProvider=()=>new LocalGuildCharacter[]
+        {
+            new(1,"Tom","master",0,0,100),new(2,"Joe","creator",0,0,100),
+            new(3,"Eve","target",0,0,100),new(4,"Rook","new",0,0,1)
+        };
+        // 开启自动入会：存档里的角色全部入会，开关和目标公会落盘。
+        var enabled=await f.Service.GmSetGuildSwitchesAsync(true,null,null,default);
+        Check.True(f.Store.Data.AutoJoin);Check.Equal(guild.Id,f.Store.Data.AutoJoinGuildId);
+        Check.Equal(4,guild.Members.Count);Check.True(guild.Member(4) is not null);
+        Check.True(System.Text.Json.JsonSerializer.Serialize(enabled).Contains("\"guildCreated\":false",StringComparison.Ordinal));
+        Check.True(f.Received.Any(x=>x.Actor==2&&x.Frame.Class==0&&x.Frame.Opcode==58));
+        Check.True(f.Received.Any(x=>x.Actor==3&&x.Frame.Class==0&&x.Frame.Opcode==58));
+        // 开启后新建的角色同样自动入会。
+        await f.Service.CharacterCreatedAsync(new(5,"Five","new",0,0,1),default);
+        Check.True(guild.Member(5) is not null);
+        var settings=System.Text.Json.JsonSerializer.Serialize(await f.Service.GmGuildSettingsAsync(default));
+        Check.True(settings.Contains("\"autoJoin\":true",StringComparison.Ordinal));
+        // 禁止退会：主动退出和会长解散都被拒绝，踢人不受影响。
+        await f.Service.GmSetGuildSwitchesAsync(null,true,null,default);
+        f.Received.Clear();
+        await f.Send(f.Creator,153,To(""),36);
+        await f.Send(f.Master,303,[],36);
+        Check.True(guild.Member(2) is not null);
+        Check.True(f.Store.Data.Guilds.Any(g=>g.Id==guild.Id));
+        await f.Send(f.Master,153,To("Eve"),success:[1,2,..Text("First"),0,..Text("Eve")]);
+        Check.True(guild.Member(3) is null);
+        // 关闭禁止退会后可以正常退出。
+        await f.Service.GmSetGuildSwitchesAsync(null,false,null,default);
+        await f.Send(f.Creator,153,To(""),success:P.Left(1,"Joe",guild.Name));
+        Check.True(guild.Member(2) is null);
+    }
+
+    private static async Task GuildDeletion()
+    {
+        await using var f=new Fixture();await f.Start();
+        var guild=f.Store.Data.Guilds.Single();
+        await f.Send(f.Master,151,To("Joe"));await f.Send(f.Creator,152,[1]);
+        await f.Send(f.Master,151,To("Eve"));await f.Send(f.Target,152,[1]);
+        f.Service.RosterProvider=()=>new LocalGuildCharacter[]
+        {
+            new(1,"Tom","master",0,0,100),new(2,"Joe","creator",0,0,100),new(3,"Eve","target",0,0,100)
+        };
+        await f.Service.GmSetGuildSwitchesAsync(true,true,null,default);
+        Check.True(f.Store.Data.BlockLeave);
+        // 删除普通成员：即便开启禁止退会也照常移出公会。
+        await f.Service.CharacterDeletedAsync(3,default);
+        Check.True(guild.Member(3) is null);
+        Check.Bytes(P.Departed(guild.Id,guild.Name,3,"Eve",1),f.Notice(1,59));
+        // 删除会长：顺位转给剩余成员（同职位按入会时间、角色号）。
+        await f.Service.CharacterDeletedAsync(1,default);
+        Check.True(guild.Member(1) is null);
+        Check.Equal((ushort)2,guild.Master!.Id);
+        Check.Bytes(P.MasterChanged("Joe"),f.Notice(2,149));
+        // 删除最后一名会长兼成员：公会解散，自动入会目标清空。
+        await f.Service.CharacterDeletedAsync(2,default);
+        Check.Equal(0,f.Store.Data.Guilds.Count);
+        Check.Equal(0u,f.Store.Data.AutoJoinGuildId);
+        // 自动入会仍开启：之后新建的角色会按需重建默认公会并成为会长。
+        await f.Service.CharacterCreatedAsync(new(9,"Nine","acc",0,0,1),default);
+        var reborn=f.Store.Data.Guilds.Single();
+        Check.Equal("阿拉德冒险团",reborn.Name);
+        Check.Equal((ushort)9,reborn.Master!.Id);
+        Check.Equal(1,reborn.Members.Count);
+    }
+
+    private static async Task GuildAutoJoinPresence()
+    {
+        await using var f=new Fixture();await f.Start();
+        var guild=f.Store.Data.Guilds.Single();
+        f.Service.RosterProvider=()=>new LocalGuildCharacter[]{new(1,"Tom","master",0,0,100)};
+        await f.Service.GmSetGuildSwitchesAsync(true,null,null,default);
+        Check.Equal(1,guild.Members.Count);
+        // 自动入会开启后，新上线（进城）的角色无需申请或邀请就会入会。
+        var late=new GameSession(8,new Executor()){Account="late"};
+        await f.Register(late,4,"Late");
+        var deadline=DateTime.UtcNow.AddSeconds(5);
+        while(guild.Member(4) is null&&DateTime.UtcNow<deadline)await Task.Delay(50);
+        Check.True(guild.Member(4) is not null);
+        Check.True(f.Received.Any(x=>x.Actor==4&&x.Frame.Class==0&&x.Frame.Opcode==58));
+        await late.DisposeAsync();
+        // 关闭自动入会后，新上线角色不再自动入会。
+        await f.Service.GmSetGuildSwitchesAsync(false,null,null,default);
+        var other=new GameSession(8,new Executor()){Account="other"};
+        await f.Register(other,5,"Other");
+        await Task.Delay(1600);
+        Check.True(guild.Member(5) is null);
+        await other.DisposeAsync();
     }
 }
