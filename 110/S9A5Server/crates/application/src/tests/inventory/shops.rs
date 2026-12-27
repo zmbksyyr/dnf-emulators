@@ -296,6 +296,97 @@ fn player_vendor_fixed_growth_equipment_commits_gold_and_material_orders() {
 }
 
 #[test]
+fn player_vendor_exchange_frees_small_stacks_only_when_space_is_needed() -> anyhow::Result<()> {
+    use game::inventory::Position;
+    use wire::{u16at, u32at};
+
+    let items =
+        std::env::temp_dir().join(format!("s9a5-exchange-space-{}.json", std::process::id()));
+    std::fs::write(
+        &items,
+        br#"[
+            {"template":3033,"name":"Crystal","max_stack":10,"bag_page":"materials","client_material":3033},
+            {"template":90,"name":"Filler","max_stack":1,"bag_page":"materials","client_material":810090},
+            {"template":91,"name":"Ore","max_stack":1,"bag_page":"materials","client_material":810091}
+        ]"#,
+    )?;
+    let config = crate::Config {
+        database: ":memory:".into(),
+        items: Some(items.clone()),
+        shared_materials: true,
+        vendor: Some(serde_json::from_str(
+            r#"{"town":39,"area":0,"npc":9001,"shop":9010,
+                "material_prices":{"810091":{"template":3033,"quantity":2}}}"#,
+        )?),
+        ..Default::default()
+    };
+    for full in [false, true] {
+        let app = App::fixture_from_config(&config)?;
+        let catalog = &app.resources.items;
+        let before = app.db.edit_assets(2, 0, |assets, _| {
+            // 共享槽 10，普通材料栏按槽序为 10、3、1。
+            assets.grant(catalog.get(3033)?, 24, Value::Null)?;
+            assets.transfer(catalog, Position::bag(121)?, Position::bag(122)?, 1)?;
+            if full {
+                assets.grant(catalog.get(90)?, 53, Value::Null)?;
+            }
+            Ok(())
+        })?;
+        let (mut buyer, _) = crate::tests::login(&app, 11, 1);
+        let mut recent = crate::replay::RecentRequests::default();
+        let mut buy = |quantity| {
+            let body: Vec<_> = [810091, quantity, 9010, 9001]
+                .into_iter()
+                .flat_map(u32::to_le_bytes)
+                .chain([0])
+                .collect();
+            recent.dispatch(&app, &mut buyer, 21, 1, &body, 0)
+        };
+        if full {
+            assert!(buy(3).is_err());
+            assert_eq!(app.db.assets(2)?, before);
+        }
+        let paid = buy(2)?;
+        let first = if full { 122 } else { 124 };
+        let row = &paid[0].body[21..];
+        assert_eq!(
+            (u16at(row, 0)?, u32at(row, 2)?, u32at(row, 6)?),
+            (first, 810091, 1)
+        );
+        let saved = app.db.assets(2)?;
+        assert_eq!(saved.revision, before.revision + 1);
+        assert_eq!(saved.account_warehouse, before.account_warehouse);
+        assert_eq!(saved.gold, before.gold);
+        let (goods, remaining): (Vec<_>, Vec<_>) =
+            saved.items.iter().partition(|item| item.template == 91);
+        assert_eq!(goods.len(), 2);
+        for (item, slot) in goods.iter().zip([first, first + 1]) {
+            assert_eq!(
+                (item.position, item.quantity),
+                (Position::bag(slot - 1)?, 1)
+            );
+        }
+        let mut kept = before.items;
+        if full {
+            kept.retain(|item| item.template != 3033 || item.quantity == 10);
+        } else {
+            let large = Position::bag(120)?;
+            kept.iter_mut()
+                .find(|item| item.position == large)
+                .unwrap()
+                .quantity = 6;
+        }
+        assert!(remaining.into_iter().eq(&kept));
+        let replay = buy(2)?;
+        assert_eq!(replay[0], wire::a(21, [0, 19, 0]));
+        assert_eq!(replay[1], paid[1]);
+        assert_eq!(app.db.assets(2)?, saved);
+    }
+    std::fs::remove_file(items)?;
+    Ok(())
+}
+
+#[test]
 fn player_vendor_exchange_rolls_back_material_and_goods_together() {
     let base = std::env::temp_dir().join(format!("s9a5-exchange-{}", std::process::id()));
     let items = base.with_extension("json");

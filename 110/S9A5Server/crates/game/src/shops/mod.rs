@@ -247,6 +247,7 @@ impl Assets {
         let material = catalog.get(price.template)?;
         ensure!(
             quantity > 0
+                && product.max_stack > 0
                 && price.quantity > 0
                 && material.template != product.template
                 && !product.is_fusion_stone()
@@ -254,10 +255,10 @@ impl Assets {
                 && !matches!(product.bag_page, Some(BagPage::Quest)),
             "材料兑换定义无效"
         );
-        let mut remaining = quantity
+        let cost = quantity
             .checked_mul(price.quantity)
             .context("兑换材料数量超出范围")?;
-        let mut debits = Vec::new();
+        let mut sources = Vec::new();
         for (index, item) in self.items.iter().enumerate() {
             if item.template == material.template
                 && ((item.position.container == Container::Bag
@@ -266,21 +267,72 @@ impl Assets {
                         && item.position.container == Container::SharedMaterial))
                 && item.metadata.is_null()
             {
+                sources.push(index);
+            }
+        }
+        sources.sort_by_key(|&i| self.items[i].position.container);
+        let plan = |sources: &[usize]| -> Result<_> {
+            let mut remaining = cost;
+            let mut debits = Vec::new();
+            let mut freed = 0;
+            for &index in sources {
+                let item = &self.items[index];
                 let amount = remaining.min(item.quantity);
                 if amount > 0 {
                     debits.push((index, amount));
+                    if item.position.container == Container::Bag && amount == item.quantity {
+                        freed += 1;
+                    }
                     remaining -= amount;
                 }
                 if remaining == 0 {
                     break;
                 }
             }
+            ensure!(remaining == 0, "兑换材料不足");
+            Ok((debits, freed))
+        };
+        let (mut debits, freed) = plan(&sources)?;
+        let needed = self.material_slots_to_free(product, quantity);
+        if freed < needed
+            && debits
+                .iter()
+                .all(|&(i, _)| self.items[i].trade_lock_until.is_none())
+        {
+            // 常规扣料不能腾出足够位置时，优先扣空较小的私有堆，共享库存仍排在最后。
+            sources.retain(|&i| self.items[i].trade_lock_until.is_none());
+            sources.sort_by_key(|&i| (self.items[i].position.container, self.items[i].quantity));
+            let (alternate, available) = plan(&sources)?;
+            ensure!(available >= needed, "背包空间不足");
+            debits = alternate;
         }
-        ensure!(remaining == 0, "兑换材料不足");
+        debits.sort_unstable_by_key(|&(index, _)| index);
         for (index, amount) in debits.into_iter().rev() {
             self.take(index, amount)?;
         }
         self.grant(product, quantity, serde_json::Value::Null)
+    }
+
+    fn material_slots_to_free(&self, product: &ItemDefinition, mut quantity: u32) -> usize {
+        if !matches!(product.bag_page, Some(BagPage::Materials)) {
+            return 0;
+        }
+        let shared = product
+            .shared_material_slot()
+            .filter(|_| self.shared_materials);
+        let mut empty = BAG_MATERIAL_SLOTS.len() + usize::from(shared.is_some());
+        for item in &self.items {
+            match item.position.container {
+                Container::Bag if BAG_MATERIAL_SLOTS.contains(&item.position.slot) => {}
+                Container::SharedMaterial if shared == Some(item.position.slot) => {}
+                _ => continue,
+            }
+            empty -= 1;
+            if item.template == product.template && item.metadata.is_null() {
+                quantity = quantity.saturating_sub(product.max_stack.saturating_sub(item.quantity));
+            }
+        }
+        (quantity.div_ceil(product.max_stack) as usize).saturating_sub(empty)
     }
 
     pub fn trade(&mut self, catalog: &ItemCatalog, trade: Trade) -> Result<()> {
