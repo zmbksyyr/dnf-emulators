@@ -97,6 +97,11 @@ public sealed partial class SqliteStateStore
             string key=LocalEntryRules.NameKey(name);
             if(current.Characters.Any(c=>LocalEntryRules.NameKey(c.Name)==key))throw new LocalEntryNameTakenException();
             if(await NameUnavailable(db,transaction,name,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),token))throw new LocalEntryNameTakenException();
+            // 每日创建角色数量上限：按账号计数，删除角色不退次数；0 表示不限制。
+            long creationDay=LocalCashPurchaseLimits.DayStart(DateTimeOffset.FromUnixTimeSeconds(created));
+            int creationLimit=CharacterCreationLimitStore.Read(db,transaction);
+            if(creationLimit>0&&CharacterCreationLimitStore.Used(db,transaction,LocalAccountContext.Current,creationDay)>=creationLimit)
+                throw new LocalEntryDailyLimitException();
             // 新角色排在列表末尾；删角留下的空位只在末尾用完后才回填。
             int capacity=LocalCharacterSlots.Capacity(current.Premium),slot=current.Characters.Select(c=>c.StorageSlot+1).DefaultIfEmpty().Max();
             if(slot>=capacity)slot=Enumerable.Range(0,capacity).First(index=>current.Characters.All(c=>c.StorageSlot!=index));
@@ -122,6 +127,7 @@ public sealed partial class SqliteStateStore
             command.Parameters.AddWithValue("$coin",LocalEntryRules.InitialRevivalCoins);
             LocalExpected(command,expected);
             if(await command.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();
+            CharacterCreationLimitStore.CountCreated(db,transaction,LocalAccountContext.Current,creationDay);
             if(!template.StarterEquipment.IsDefaultOrEmpty)
             {
                 // 建角装备与角色行同一事务写入穿戴位。

@@ -624,11 +624,13 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             if(outcome.Status is LocalEntryStatus.LeaseLost or LocalEntryStatus.InvalidPhase or LocalEntryStatus.TownRouteUnavailable)
                 throw new ProtocolException("Local entry session/phase rejected: "+outcome.Status);
             if(outcome.Status is LocalEntryStatus.Invalid or LocalEntryStatus.NameTaken or LocalEntryStatus.CapacityReached
-                or LocalEntryStatus.JobUnavailable or LocalEntryStatus.PersistenceFailure)
+                or LocalEntryStatus.JobUnavailable or LocalEntryStatus.PersistenceFailure or LocalEntryStatus.DailyCreateLimitReached)
             {
                 if(packet.Opcode is not (5 or 692 or NativeNameOpcode))throw new ProtocolException("No confirmed wire failure envelope for this local entry rejection: "+outcome.Status);
                 byte code=outcome.Status==LocalEntryStatus.PersistenceFailure ? (byte)2
                     : packet.Opcode is 692 or NativeNameOpcode ? (byte)(outcome.Status==LocalEntryStatus.NameTaken?20:23)
+                    // 0x5F 是客户端“创建角色”专用失败码：弹出原生公告“每天最多可创建2个新角色”。
+                    : outcome.Status==LocalEntryStatus.DailyCreateLimitReached ? (byte)0x5F
                     : (byte)(outcome.Status==LocalEntryStatus.CapacityReached?4:18);
                 await Reply(packet.Opcode,LocalEntryPackets.Failure(code));return new("LocalEntry"+outcome.Status,outcome.FailurePhase);
             }
