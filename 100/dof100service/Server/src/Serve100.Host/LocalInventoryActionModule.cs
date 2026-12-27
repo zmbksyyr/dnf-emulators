@@ -7,17 +7,18 @@ namespace Serve100.Host;
 public static class LocalInventoryActionModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(
-        IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes,ILocalQuestCatalog quests,LocalTitleQuestModule titles,SqliteStateStore store)
+        IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes,ILocalQuestCatalog quests,LocalTitleQuestModule titles,SqliteStateStore store,
+        ILocalInventoryActionCatalog catalog)
     {
         foreach(var route in routes)
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:44 or 272}
-                ?new(route.Key,new Handler(quests,titles,store,route.Value))
+                ?new(route.Key,new Handler(quests,titles,store,catalog,route.Value))
                 :route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:26 or 120 or 143}
                 ?new(route.Key,new EpicProjection(store,route.Value)):route;
         foreach(ushort opcode in new ushort[]{404,405,549,780,1788,1902})
         {
             BodyProbes.Register(opcode,new ParseBodyProbe(body=>Parse(opcode,0,body)));
-            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(quests,titles,store,null));
+            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(quests,titles,store,catalog,null));
         }
     }
     public static byte[] EpicList(IReadOnlyDictionary<uint,uint> pieces)
@@ -42,7 +43,7 @@ public static class LocalInventoryActionModule
             return result;
         }
     }
-    public static LocalInventoryActionCommand? Parse(ushort opcode,ushort sequence,ReadOnlySpan<byte> body)
+    public static LocalInventoryActionCommand? Parse(ushort opcode,ushort sequence,ReadOnlySpan<byte> body,Func<uint,bool>? isStone=null)
     {
         if(opcode==44)
         {
@@ -51,7 +52,7 @@ public static class LocalInventoryActionModule
             if(use.TemplateId==10306646)return new(LocalInventoryAction.DaybreakExtra,sequence,use.Slot,Template:use.TemplateId);
             if(LocalInventoryActionRules.Volume(use.TemplateId))
                 return new(LocalInventoryAction.StoryBook,sequence,use.Slot,Template:use.TemplateId);
-            return use.TemplateId is LocalInventoryActionRules.Ticket or LocalInventoryActionRules.Converter||LocalInventoryActionRules.Stones.ContainsKey(use.TemplateId)
+            return use.TemplateId is LocalInventoryActionRules.Ticket or LocalInventoryActionRules.Converter||isStone?.Invoke(use.TemplateId)==true
                 ?new(LocalInventoryAction.Open,sequence,use.Slot,Template:use.TemplateId):null;
         }
         if(opcode==272)
@@ -98,7 +99,8 @@ public static class LocalInventoryActionModule
         throw new ProtocolException("Invalid inventory use body");
     }
 
-    private sealed class Handler(ILocalQuestCatalog quests,LocalTitleQuestModule titles,SqliteStateStore store,IFrameHandler? inner):IFrameHandler
+    private sealed class Handler(ILocalQuestCatalog quests,LocalTitleQuestModule titles,SqliteStateStore store,
+        ILocalInventoryActionCatalog catalog,IFrameHandler? inner):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -113,7 +115,7 @@ public static class LocalInventoryActionModule
                     :LocalEquipmentCraftPackets.Rejected(opcode switch {1788=>1,780=>3,_=>20}));
                 return new("LocalInventoryActionRejected",reason);
             }
-            try{use=Parse(opcode,packet.Sequence,packet.Body);}
+            try{use=Parse(opcode,packet.Sequence,packet.Body,id=>catalog.StoneType(id) is not null);}
             catch(ProtocolException ex)
             {
                 if(opcode==44)return await inner!.HandleAsync(packet,context,token);

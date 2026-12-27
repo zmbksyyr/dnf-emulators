@@ -16,6 +16,8 @@ public interface ILocalInventoryActionCatalog
     uint BrightUpgrade(uint emblem);
     LocalItemTemplate Item(uint template);
     ushort StoryQuest(uint source);
+    /// <summary>道具带 [cargo transport stone] 标签时返回它的规则编号，否则为 null。</summary>
+    int? StoneType(uint item);
     bool Transportable(uint stone,LocalItemTemplate template);
     bool TitleFits(LocalItemTemplate template,int category,ushort cell,LocalCharacter actor,bool depositing);
     (LocalEpicPieceRecipe Recipe,LocalItemTemplate Template) EpicRecipe(uint equipment);
@@ -42,13 +44,6 @@ public sealed record LocalInventoryActionResult(string Status,LocalAccountSnapsh
 public static class LocalInventoryActionRules
 {
     public const uint Ticket=490706394,Converter=490021213;
-    // 跨界石编号对应 cargotransportstone.etc 的规则编号；可放入的装备由各自规则决定。
-    public static readonly ImmutableDictionary<uint,int> Stones=new Dictionary<uint,int>
-    {
-        [490019418]=4047,[490022661]=4047,[490707227]=4047,[490707962]=4047,[490708658]=4047,[490709224]=4047,
-        [490709353]=4047,[490709665]=4047,[490016799]=4044,[490019419]=4044,[490707228]=4044,[490017289]=4045,
-        [490707894]=4048,[490707895]=4049,[490708031]=4050,[490709688]=4056
-    }.ToImmutableDictionary();
     public static bool Volume(uint item)=>item is >=10149044 and <=10149088 or >=10160467 and <=10160469 or >=10162995 and <=10162998 or 10317368;
     public static LocalInventoryActionPlan Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalInventoryActionCommand use,
         ILocalInventoryActionCatalog catalog,long time,int roll)
@@ -134,7 +129,7 @@ public static class LocalInventoryActionRules
                 var credit=new LocalRewardReceipt($"daybreak-extra:{day}:{source.InstanceId:N}",source.Template.ResourceHash,"credited");
                 return new(use,time,roll,catalog,actor,LocalAssetMutations.PlanChange(account,before,[..debits],[],new(),credit,actor));
             }
-            case LocalInventoryAction.Open when id is Ticket or Converter||Stones.ContainsKey(id)&&actor.Town==38&&actor.Area==1:
+            case LocalInventoryAction.Open when id is Ticket or Converter||catalog.StoneType(id) is not null&&actor.Town==38&&actor.Area==1:
                 return new(use,time,roll,catalog,actor,before);
             case LocalInventoryAction.BrightUpgrade when id==Ticket:
             {
@@ -185,7 +180,7 @@ public static class LocalInventoryActionRules
                 var next=actor with {Gameplay=actor.Gameplay with {StoryVolumes=actor.Gameplay.StoryVolumes.Add(chapter)}};
                 return new(use,time,roll,catalog,next,LocalAssetsRules.Consume(account,before,[..debits]));
             }
-            case LocalInventoryAction.Transport when Stones.ContainsKey(id):
+            case LocalInventoryAction.Transport when catalog.StoneType(id) is not null:
             {
                 var gear=Bag(use.Target);
                 if(actor.Town!=38||actor.Area!=1||gear.Slot is <9 or >64||gear.Count!=1||source.Count>ushort.MaxValue+1u

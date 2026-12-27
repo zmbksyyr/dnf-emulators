@@ -21,7 +21,7 @@ internal static class LocalInventoryActionTests
     }
     private static Task Packets()
     {
-        static LocalInventoryActionCommand? Read(ushort opcode,byte[] body)=>LocalInventoryActionModule.Parse(opcode,77,body);
+        static LocalInventoryActionCommand? Read(ushort opcode,byte[] body)=>LocalInventoryActionModule.Parse(opcode,77,body,id=>id==2682951);
         var pattern=new PacketWriter().U16(65).U16(66).U16(65).U32(0).U16(67).Bytes();
         Check.Equal(new LocalInventoryActionCommand(LocalInventoryAction.Pattern,77,67,Target:65,Material:66,Extra:65),Read(1902,pattern)!);
         Check.Equal(Read(1902,pattern)!,Read(1902,[..new byte[13],..pattern])!);
@@ -42,8 +42,7 @@ internal static class LocalInventoryActionTests
         Check.True(Read(44,Use(10149044)) is {Action:LocalInventoryAction.StoryBook});
         Check.True(Read(44,Use(10306646)) is {Action:LocalInventoryAction.DaybreakExtra});
         Check.True(Read(44,Use(490706394)) is {Action:LocalInventoryAction.Open});
-        Check.True(Read(44,Use(490707227)) is {Action:LocalInventoryAction.Open});
-        Check.True(Read(44,Use(490708031)) is {Action:LocalInventoryAction.Open});
+        Check.True(Read(44,Use(2682951)) is {Action:LocalInventoryAction.Open});
         Check.True(Read(44,Use(24)) is null);
         Check.True(Read(780,new PacketWriter().U32(450004).Bytes()) is {Action:LocalInventoryAction.CraftEpic,Template:450004});
         Check.Throws<ProtocolException>(()=>Read(780,[1,2,3]));
@@ -207,7 +206,30 @@ internal static class LocalInventoryActionTests
         Check.True(!catalog.Transportable(490708031,gear.Template)&&!catalog.Transportable(490709688,gear.Template));
         ordinary.PrepareGm(100050897);var myth=ordinary.GetGm(100050897)!;
         Check.True(catalog.Transportable(490708031,myth)&&!catalog.Transportable(490022661,myth));
+        Check.True(catalog.StoneType(490706394) is null&&catalog.StoneType(uint.MaxValue) is null);
+        // 所有带标签的石头都要能读出规则并完成一次判断。
+        var texts=provider.ReadCommerceIndex("stackable").Entries.Where(p=>p.Key is >=2682949 and <=2682952 or 2683802 or 2683828 or 10000705 or 10004534
+            or 10147922 or 10151412 or 10157997 or 10162260 or 10307370 or 10315793 or 10316238 or 10317332 or 10317874 or 10317893 or 10320638 or 10321496
+            or 490013724 or 490014151 or 490016799 or 490017289 or 490019418 or 490019419 or 490022661 or 490705481 or 490707227 or 490707228
+            or 490707894 or 490707895 or 490707962 or 490707964 or 490708031 or 490708658 or 490709224 or 490709234 or 490709353 or 490709413
+            or 490709589 or 490709665 or 490709688).Select(p=>(uint)p.Key).ToArray();
+        Check.Equal(43,texts.Length);
+        foreach(uint id in texts){Check.True(catalog.StoneType(id) is not null);catalog.Transportable(id,gear.Template);}
+        // 2682951：80 级及以下史诗武器、首饰，等级分多段。
+        const uint oldWeapon=27098,oldStone=2682951;
+        ordinary.PrepareGm(oldWeapon);var old=ordinary.GetGm(oldWeapon)!;
+        Check.True(catalog.Transportable(oldStone,old)&&!catalog.Transportable(oldStone,gear.Template));
+        Check.True(!catalog.Transportable(2682952,old)&&!catalog.Transportable(490022661,old)&&!catalog.Transportable(2682949,old));
+        ordinary.PrepareGm(26087);Check.True(catalog.Transportable(490705481,ordinary.GetGm(26087)!)&&!catalog.Transportable(oldStone,ordinary.GetGm(26087)!));
+        ordinary.PrepareGm(100322826);Check.True(catalog.Transportable(490709234,ordinary.GetGm(100322826)!));
         await Apply(transfer);Check.Equal(1u,Item(490022661).Count);
+        f.Sql("UPDATE local_entry_accounts SET cargo_capacity=2");
+        f.Assets=await f.Store.ReadAssetsAsync(f.Account,default);
+        ordinary.PrepareGm(oldStone);
+        Save(await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,LocalAssetsRules.PlanGrant(f.Account,f.Assets,
+            LocalGiftBoxRules.Grant(ordinary.GetGm(oldStone)!,1,now,1),LocalGiftBoxRules.Grant(old,1,now,1)),default));
+        await Apply(new(LocalInventoryAction.Transport,66,Slot(oldStone),Target:Slot(oldWeapon)));
+        Check.Equal((byte)12,Item(oldWeapon).Location);Check.True(!LocalItemRules.All(f.Assets).Any(x=>x.Template.TemplateId==oldStone));
         var story=q.Get(3104)!;
         Check.True(LocalQuestsRules.AcceptanceIssue(f.Account.Selected!,story,q) is not null);
         var read=new LocalInventoryActionCommand(LocalInventoryAction.StoryBook,7,Slot(10149044),Template:10149044);
