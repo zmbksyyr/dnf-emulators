@@ -23,6 +23,48 @@ impl App {
         self.collection_sources(id).is_some()
     }
 
+    pub(crate) fn check_story_material_discard(
+        &self,
+        role: &game::Role,
+        states: &BTreeMap<u32, Progress>,
+        assets: &Assets,
+        discard: &wire::discard::DiscardRequest,
+    ) -> Result<()> {
+        let quests = &self.resources.quests;
+        let mut checked = std::collections::BTreeSet::new();
+        let mut history = None;
+        for row in discard.rows() {
+            if !game::inventory::BAG_QUEST_SLOTS.contains(&row.slot.saturating_sub(1)) {
+                continue;
+            }
+            let Some(&(source, target, required)) =
+                quests.story_delivery_materials.get(&row.template)
+            else {
+                continue;
+            };
+            // 整批扣减后按模板核一次余量。后续任务尚未可接或已放弃时仍需保留材料。
+            if !checked.insert(row.template)
+                || !quests.native_quests.get(target).is_some_and(|quest| {
+                    u32::from(role.level) <= quest.level.1
+                        && quest.matches_character(role.job, role.grow, role.stage)
+                })
+                || game::quests::collection_held(assets, self.resources.items.get(row.template)?)
+                    >= required
+            {
+                continue;
+            }
+            let completed = match &history {
+                Some(ids) => ids,
+                None => history.insert(self.quest_lists(role, states)?.0),
+            };
+            ensure!(
+                !completed.contains(&u32::from(source)) || completed.contains(&u32::from(target)),
+                "剧情交付所需道具不能丢弃"
+            );
+        }
+        Ok(())
+    }
+
     pub(super) fn item_quest_remaining(
         &self,
         id: u32,

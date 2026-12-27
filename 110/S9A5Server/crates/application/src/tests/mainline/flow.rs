@@ -427,6 +427,7 @@ mod answers;
 mod awakening;
 mod fame;
 mod first_job;
+mod materials;
 mod side_quests;
 mod story_return;
 mod tournament;

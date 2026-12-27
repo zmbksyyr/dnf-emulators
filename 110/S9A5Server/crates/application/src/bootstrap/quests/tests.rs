@@ -277,6 +277,57 @@ fn hunt_target_in_a_combat_layer_reaches_the_progress_index() -> Result<()> {
 
 #[test]
 #[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本原始 PVF"]
+fn story_materials_with_another_reward_or_drop_remain_discardable() -> Result<()> {
+    let mut app = App::from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(PvfConfig {
+            path: std::env::var_os("S9A5_PVF_INPUT")
+                .context("缺少 PVF")?
+                .into(),
+        }),
+        ..Config::default()
+    })?;
+    let resources = &mut app.resources;
+    let protected = &resources.quests.story_delivery_materials;
+    for template in [10164787, 10164789, 10165043] {
+        assert!(protected.contains_key(&template), "缺少剧情道具 {template}");
+    }
+    let milestones = MilestoneCatalog::parse(
+        br#"[{"id":1,"name":"extra","target":1,"items":[{"template":10164787,"quantity":1}]}]"#,
+        &resources.items,
+    )?;
+    let room = resources
+        .solo_dungeons
+        .values_mut()
+        .flatten()
+        .flat_map(|route| &mut route.rooms)
+        .find(|room| room.monsters.iter().any(|actor| !actor.nonblocking))
+        .context("缺少战斗房间")?;
+    let actor = Arc::make_mut(room)
+        .monsters
+        .iter_mut()
+        .find(|actor| !actor.nonblocking)
+        .unwrap();
+    actor.drops = Box::new([RewardItem {
+        template: 10164789,
+        quantity: 1,
+    }]);
+    let rebuilt = QuestIndex::build(
+        std::mem::take(&mut resources.quests.native_quests),
+        &milestones,
+        &resources.solo_dungeons,
+        &resources.town_shops,
+        &app.wire,
+    )?;
+    let protected = &rebuilt.story_delivery_materials;
+    assert!(!protected.contains_key(&10164787));
+    assert!(!protected.contains_key(&10164789));
+    assert_eq!(protected.get(&10165043), Some(&(3178, 3181, 1)));
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本原始 PVF"]
 fn native_collection_catalog_preserves_loaded_sources() -> Result<()> {
     let path = std::path::PathBuf::from(std::env::var_os("S9A5_PVF_INPUT").unwrap());
     let app = App::from_config(&Config {
