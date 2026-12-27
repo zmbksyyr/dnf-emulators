@@ -291,6 +291,14 @@ impl SoloDungeon {
         level >= self.minimum_level && self.entrance.allows(completed, active)
     }
 
+    /// 只供原结算现场恢复。交付后仍要按真实任务状态检查城镇门和选图前置。
+    pub fn allows_quest_result(&self, level: u8, completed: &[u32], active: &[u32]) -> bool {
+        self.tutorial.is_none()
+            && level >= self.minimum_level
+            && self.story_quest().is_some_and(|quest| completed.contains(&quest))
+            && self.entrance.allows_bound_maze(completed, active)
+    }
+
     pub fn matches_selection(&self, key: u32) -> bool {
         self.selection == key || self.entrance.gate != 0 && self.entrance.gate == key
     }

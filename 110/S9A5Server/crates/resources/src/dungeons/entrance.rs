@@ -132,16 +132,11 @@ impl Rules {
     }
 
     pub fn allows(&self, completed: &[u32], active: &[u32]) -> bool {
+        if let Some(quest) = self.maze_quest {
+            return active.contains(&quest) && self.allows_bound_maze(completed, active);
+        }
         if !self.town_quests.allows(completed, active) {
             return false;
-        }
-        if let Some(quest) = self.maze_quest {
-            return active.contains(&quest)
-                && (self.dungeon_quests.is_empty()
-                    || self
-                        .dungeon_quests
-                        .iter()
-                        .any(|quest| completed.contains(quest)));
         }
         (self.dungeon_quests.is_empty() && self.active_quests.is_empty())
             || self
@@ -152,6 +147,12 @@ impl Rules {
                 .active_quests
                 .iter()
                 .any(|quest| active.contains(quest))
+    }
+
+    pub(super) fn allows_bound_maze(&self, completed: &[u32], active: &[u32]) -> bool {
+        self.town_quests.allows(completed, active)
+            && (self.dungeon_quests.is_empty()
+                || self.dungeon_quests.iter().any(|quest| completed.contains(quest)))
     }
 }
 

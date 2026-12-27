@@ -7,6 +7,8 @@ pub(crate) use native::native_route_from_v50_pvf;
 
 mod catalog;
 
+mod objectives;
+
 mod tutorial;
 
 mod rooms;
