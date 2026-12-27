@@ -22,13 +22,17 @@ fn v50_second_answers_unlock_only_the_claimed_branch() -> Result<()> {
         assert_eq!(usize::from(question.question_choices), branches.len());
         let expected = branches[1];
         let role = app.db.role_at_slot(slot)?;
-        let history = sweep::prior(cat, parent, role.job, role.grow);
-        *app.wire.characters[usize::from(slot)]
+        let mut history: Vec<_> = sweep::prior(cat, parent, role.job, role.grow)
+            .into_iter()
+            .map(u32::from)
+            .collect();
+        let template = usize::from(slot);
+        let row = app.wire.characters[template]
             .town
-            .iter_mut()
-            .find(|p| p.id == 342)
-            .context("缺少任务历史")? =
-            quests::completed(&history.into_iter().map(u32::from).collect::<Vec<_>>())?;
+            .iter()
+            .position(|p| p.kind == 0 && p.id == 342)
+            .context("缺少任务历史")?;
+        app.wire.characters[template].town[row] = quests::completed(&history)?;
         let role = app.db.change(role.id, |role| {
             role.level = question.level.0.max(cat.get(expected).unwrap().level.0);
             role.stage = stage;
@@ -84,9 +88,35 @@ fn v50_second_answers_unlock_only_the_claimed_branch() -> Result<()> {
         assert!(command(&app, &mut s, 31, expected, &[]).is_err());
         assert_eq!(progress(expected)?, before);
 
-        if let Some(npc) = question.complete_npc {
-            s.loc = visit(npc)?;
+        // 旧档的基础历史已列出问答，角色自己保存的选项仍未交付。
+        let assets = app.db.assets(role.id)?;
+        history.push(u32::from(parent));
+        let original = std::mem::replace(
+            &mut app.wire.characters[template].town[row],
+            quests::completed(&history)?,
+        );
+        let (mut legacy, town) = login(&app, 11, slot);
+        let stale = app.character_quests(&role)?;
+        let offers = app.available_quests(&role, &stale, Some(&assets))?;
+        assert!(town.contains(&quests::completed(&history)?));
+        assert!(town.contains(&quests::active_progress(&[])?));
+        assert!(!stale.active.contains(&u32::from(parent)));
+        assert!(town.contains(&quests::available(role.level, &offers)?));
+        assert!(!offers.contains(&parent));
+        for &child in branches {
+            assert!(!offers.contains(&child));
+            let before = progress(child)?;
+            assert!(command(&app, &mut legacy, 31, child, &[]).is_err());
+            assert_eq!(progress(child)?, before);
         }
+        assert_eq!(progress(parent)?, chosen);
+        assert_eq!(app.db.assets(role.id)?, assets);
+
+        app.wire.characters[template].town[row] = original;
+        let (mut s, town) = login(&app, 11, slot);
+        assert!(town.contains(&quests::active_progress(&[(parent, 0)])?));
+        assert_eq!(progress(parent)?, chosen);
+        s.loc = visit(question.complete_npc.unwrap_or(npc))?;
         let claim = [255, 255, 1, 0, 255, 255];
         command(&app, &mut s, 34, parent, &claim)?;
         let saved = progress(parent)?;

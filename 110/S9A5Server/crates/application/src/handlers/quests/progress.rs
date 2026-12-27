@@ -1,8 +1,16 @@
 use super::*;
 
 // 问答沿用进度事务，0 为未作答，正值为选项索引加一。交付后仍保留原选择。
-pub(super) fn question_answer(states: &BTreeMap<u32, Progress>, id: u16) -> Option<u8> {
+pub(super) fn question_answer(
+    states: &BTreeMap<u32, Progress>,
+    id: u16,
+    claiming: Option<u16>,
+) -> Option<u8> {
     let progress = states.get(&resources::quests::quest_progress_id(id))?;
+    // 只有本次交付预计算后继等级时，当前问题的答案还没有写入已交状态。
+    if !progress.claimed && !(progress.accepted && claiming == Some(id)) {
+        return None;
+    }
     u8::try_from(progress.completed.checked_sub(1)?).ok()
 }
 

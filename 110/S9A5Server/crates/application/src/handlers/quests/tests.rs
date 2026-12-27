@@ -5,6 +5,23 @@ use resources::dungeons::{PvfDungeon, SoloDungeon};
 use wire::a;
 
 #[test]
+fn pending_answer_only_applies_to_its_own_claim_preview() {
+    let id = 3868;
+    let key = resources::quests::quest_progress_id(id);
+    let pending = Progress {
+        accepted: true,
+        completed: 2,
+        claimed: false,
+    };
+    let mut states = BTreeMap::from([(key, pending)]);
+    assert_eq!(progress::question_answer(&states, id, None), None);
+    assert_eq!(progress::question_answer(&states, id, Some(3871)), None);
+    assert_eq!(progress::question_answer(&states, id, Some(id)), Some(1));
+    states.get_mut(&key).unwrap().claimed = true;
+    assert_eq!(progress::question_answer(&states, id, None), Some(1));
+}
+
+#[test]
 fn quest_progress_batch_filters_rows_and_preserves_defaults() -> Result<()> {
     let app = App::fixture(std::path::Path::new(":memory:"), None)?;
     let saved = app.db.accept_quest(1, 17, None)?;
