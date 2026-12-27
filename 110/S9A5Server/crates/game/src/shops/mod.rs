@@ -1,4 +1,4 @@
-use crate::inventory::{Assets, BAG_MATERIAL_SLOTS, Container};
+use crate::inventory::{Assets, BAG_MATERIAL_SLOTS, Container, Position};
 use anyhow::{Context, Result, ensure};
 use resources::{
     items::{BagPage, ItemCatalog, ItemDefinition},
@@ -302,42 +302,43 @@ impl Assets {
                 self.gold -= cost;
                 Ok(())
             }
-            Trade::Sell { from, quantity } => {
-                let slot = self.bag_item(from)?;
-                let item = &self.items[slot];
-                ensure!((1..=item.quantity).contains(&quantity), "出售数量超出库存");
-                ensure!(!item.bound(), "已绑定物品不可出售");
-                ensure!(item.trade_lock_until.is_none(), "交易保护中的物品不可出售");
-                let definition = catalog.get(item.template)?;
-                ensure!(
-                    !matches!(definition.bag_page, Some(BagPage::Quest)),
-                    "任务道具不可出售"
-                );
-                let price = if let Some(quote) = definition.equipment_sale {
-                    let maximum = definition
-                        .client_equipment
-                        .context("缺少装备原始耐久")?
-                        .durability;
-                    ensure!(quantity == 1 && item.quantity == 1, "装备只能按实例出售");
-                    let current = item.durability.unwrap_or(maximum).min(maximum);
-                    let base = quote.value as f32 * quote.rate as f32 * 0.001;
-                    let adjusted = if maximum > 0 {
-                        base * f32::from(current) / f32::from(maximum)
-                    } else {
-                        base
-                    };
-                    (adjusted as i64 * 90 / 100).clamp(0, i64::from(i32::MAX))
-                } else {
-                    definition.sell_price.context("商店不收购此物品")?
-                };
-                let amount = total(price, quantity)?;
-                if amount > 0 {
-                    self.credit(amount)?;
-                }
-                self.take(slot, quantity)?;
-                Ok(())
-            }
+            Trade::Sell { from, quantity } => self.sell_bag_item(catalog, from.into(), quantity),
         }
+    }
+
+    pub fn sell_bag_item(&mut self, catalog: &ItemCatalog, from: u16, quantity: u32) -> Result<()> {
+        let slot = self.index(Position::bag(from)?).context("背包槽为空")?;
+        let item = &self.items[slot];
+        ensure!((1..=item.quantity).contains(&quantity), "出售数量超出库存");
+        ensure!(!item.bound(), "已绑定物品不可出售");
+        ensure!(item.trade_lock_until.is_none(), "交易保护中的物品不可出售");
+        let definition = catalog.get(item.template)?;
+        ensure!(
+            !matches!(definition.bag_page, Some(BagPage::Quest)),
+            "任务道具不可出售"
+        );
+        let price = if let Some(quote) = definition.equipment_sale {
+            let maximum = definition
+                .client_equipment
+                .context("缺少装备原始耐久")?
+                .durability;
+            ensure!(quantity == 1 && item.quantity == 1, "装备只能按实例出售");
+            let current = item.durability.unwrap_or(maximum).min(maximum);
+            let base = quote.value as f32 * quote.rate as f32 * 0.001;
+            let adjusted = if maximum > 0 {
+                base * f32::from(current) / f32::from(maximum)
+            } else {
+                base
+            };
+            (adjusted as i64 * 90 / 100).clamp(0, i64::from(i32::MAX))
+        } else {
+            definition.sell_price.context("商店不收购此物品")?
+        };
+        let amount = total(price, quantity)?;
+        if amount > 0 {
+            self.credit(amount)?;
+        }
+        self.take(slot, quantity)
     }
 }
 

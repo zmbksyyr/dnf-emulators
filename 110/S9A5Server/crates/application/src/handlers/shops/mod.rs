@@ -191,13 +191,7 @@ pub(crate) fn execute_purchase(
                             && definition.ordinary_shop_equipment(),
                     "此物品不属于玩家商店"
                 );
-                assets.trade(
-                    catalog,
-                    Trade::Sell {
-                        from: position.slot.try_into()?,
-                        quantity,
-                    },
-                )?;
+                assets.sell_bag_item(catalog, position.slot, quantity)?;
             }
             wire::shop::sold(assets.gold, rows)
         }

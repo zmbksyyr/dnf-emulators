@@ -393,3 +393,104 @@ fn player_vendor_account_daily_limits_share_usage_and_reset_at_business_day() {
     std::fs::remove_file(database).unwrap();
     std::fs::remove_file(items).unwrap();
 }
+
+#[test]
+fn player_vendor_mixed_sale_keeps_emblem_slots_and_credits_once() {
+    use game::inventory::{Position, TradeLockAction};
+
+    let items = std::env::temp_dir().join(format!("s9a5-shop-emblems-{}.json", std::process::id()));
+    std::fs::write(
+        &items,
+        br#"[
+            {"template":90,"name":"Token","max_stack":10,"bag_page":"materials","client_material":810090,"sell_price":2},
+            {"template":91,"name":"Emblem","max_stack":3,"bag_page":"emblems","client_material":810091,
+             "socket_material":{"mask":4},"sell_price":5},
+            {"template":92,"name":"Keepsake","max_stack":10,"bag_page":"materials","client_material":810092},
+            {"template":93,"name":"Letter","max_stack":10,"bag_page":"quest","client_material":810093,"sell_price":1},
+            {"template":94,"name":"Blade","max_stack":1,"equipment_slot":0,"sell_price":8,
+             "client_equipment":{"template":810094,"durability":48}}
+        ]"#,
+    )
+    .unwrap();
+    let app = App::fixture_from_config(&crate::Config {
+        database: ":memory:".into(),
+        items: Some(items.clone()),
+        vendor: Some(
+            serde_json::from_str(r#"{"town":39,"area":0,"npc":9001,"shop":9010}"#).unwrap(),
+        ),
+        ..Default::default()
+    })
+    .unwrap();
+    std::fs::remove_file(items).unwrap();
+    app.db
+        .edit_assets(2, 0, |assets, _| {
+            let catalog = &app.resources.items;
+            assets.credit(i64::from(u32::MAX) - 12)?;
+            for (template, quantity) in [(90, 2), (91, 72 * 3), (92, 1), (93, 1), (94, 1)] {
+                assets.grant(catalog.get(template)?, quantity, Value::Null)?;
+            }
+            assets.change_trade_lock(catalog, Position::bag(0)?, TradeLockAction::Lock, 0)?;
+            Ok(())
+        })
+        .unwrap();
+    let (mut seller, _) = crate::tests::login(&app, 11, 1);
+    let mut recent = crate::replay::RecentRequests::default();
+    let batch = |last_slot, last_quantity| {
+        let mut body = 9001u32.to_le_bytes().to_vec();
+        body.extend(9010u32.to_le_bytes());
+        body.push(3);
+        for (slot, quantity) in [(121u16, 1u32), (289, 1), (last_slot, last_quantity)] {
+            body.push(0);
+            body.extend(slot.to_le_bytes());
+            body.extend(quantity.to_le_bytes());
+            body.extend(((u32::from(slot) + quantity) * 2).to_le_bytes());
+        }
+        body
+    };
+    let before = app.db.assets(2).unwrap();
+    for (slot, quantity, reason) in [
+        (360, 4, "出售数量超出库存"),
+        (360, 2, "金币余额超出上限"),
+        (122, 1, "商店不收购此物品"),
+        (177, 1, "任务道具不可出售"),
+        (9, 1, "交易保护中的物品不可出售"),
+    ] {
+        let error = recent
+            .dispatch(&app, &mut seller, 22, 7, &batch(slot, quantity), 0)
+            .unwrap_err();
+        assert!(format!("{error:#}").contains(reason), "{error:#}");
+        assert_eq!(app.db.assets(2).unwrap(), before);
+    }
+    let order = batch(360, 1);
+    let sold = recent
+        .dispatch(&app, &mut seller, 22, 7, &order, 0)
+        .unwrap();
+    assert_eq!((sold[0].id, sold[1].id), (22, 13));
+    let ack = &sold[0].body;
+    assert_eq!(ack[0], 1);
+    assert_eq!(wire::u32at(ack, 1).unwrap(), u32::MAX);
+    assert_eq!(wire::u32at(ack, 5).unwrap(), 3);
+    for (index, slot) in [121, 289, 360].into_iter().enumerate() {
+        assert_eq!(wire::u16at(ack, 10 + index * 7).unwrap(), slot);
+        assert_eq!(wire::u32at(ack, 12 + index * 7).unwrap(), 1);
+    }
+    let mut expected = before;
+    expected.gold = i64::from(u32::MAX);
+    expected.revision += 1;
+    for slot in [120, 288, 359] {
+        let position = Position::bag(slot).unwrap();
+        expected
+            .items
+            .iter_mut()
+            .find(|i| i.position == position)
+            .unwrap()
+            .quantity -= 1;
+    }
+    assert_eq!(app.db.assets(2).unwrap(), expected);
+    let replay = recent
+        .dispatch(&app, &mut seller, 22, 7, &order, 1)
+        .unwrap();
+    assert_eq!(replay[0], wire::a(22, [0, 19, 0]));
+    assert_eq!(replay[1], sold[1]);
+    assert_eq!(app.db.assets(2).unwrap(), expected);
+}
