@@ -9,6 +9,7 @@ public interface ILocalGuildCompoundCatalog
 {
     void PrepareGuildCompound();
     LocalItemTemplate? GuildCompoundTemplate(uint templateId);
+    int? GuildMedalRarity(uint templateId);
 }
 
 public static partial class LocalEquipmentCraftRules
@@ -160,11 +161,10 @@ public static partial class LocalEquipmentCraftRules
         var payment=new List<LocalAssetDebit>();
         if(paid)
         {
-            var definition=catalog.FindEquipment(target.Template.TemplateId)
-                ??throw new InvalidDataException("Medal rarity metadata is unavailable");
-            if((uint)definition.Rarity>=MedalCoinWeight.Length)
+            if(catalog is not ILocalGuildCompoundCatalog compound || compound.GuildMedalRarity(target.Template.TemplateId) is not int rarity
+                ||(uint)rarity>=MedalCoinWeight.Length)
                 throw new InvalidDataException("Medal rarity is outside the guild coin table");
-            uint remaining=(uint)((level+1)*MedalCoinWeight[definition.Rarity]);
+            uint remaining=(uint)((level+1)*MedalCoinWeight[rarity]);
             foreach(var part in inventory.Where(row=>row.Location==0 && row.Template.TemplateId==tool && row.Count>0)
                 .OrderBy(row=>row.Slot==command.MaterialSlot?0:1).ThenBy(row=>row.Slot))
             {

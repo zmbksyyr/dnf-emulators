@@ -37,4 +37,14 @@ public sealed partial class LocalEquipmentCraftCatalog
         PrepareGuildCompound();
         return _textureItems!.Get(templateId);
     }
+
+    public int? GuildMedalRarity(uint templateId)
+    {
+        // The ordinary equipment metadata reader intentionally rejects [flag] slot32.
+        // Guild coin cost still uses the medal's native [rarity] 0..4 weight row.
+        if(_resources.TryResolve("equipment",templateId) is not {} path)return null;
+        string value=CommerceResourceTexts.Section(_resources.Text(path),"rarity").Trim();
+        return int.TryParse(value,System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out int rarity)
+            &&rarity is >=0 and <=7?rarity:null;
+    }
 }
