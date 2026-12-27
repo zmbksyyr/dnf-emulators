@@ -6,7 +6,7 @@ namespace Serve100.Game;
 public sealed record LocalLevel100CapsuleCommand(ushort Slot,byte List,uint Reserved,uint Action,uint Argument0,uint Argument1,ushort Sequence) : SessionCommand;
 public sealed record LocalLevel100CapsuleDefinition(LocalItemTemplate Template,uint NativeAction,byte TargetLevel,
     uint CooldownMilliseconds,ImmutableArray<string> UsablePlaces)
-{public string? UnsupportedReason {get;init;} public byte MaximumLevel {get;init;}=99;public uint? CooldownGroup {get;init;}
+{public byte MaximumLevel {get;init;}=99;public uint? CooldownGroup {get;init;}
 public bool ForbidScene8 {get;init;}}
 public enum LocalLevel100CapsuleStatus { Used,Replay,Rejected,LeaseLost,PersistenceFailure }
 public sealed record LocalLevel100CapsuleReplay(string Scene,LocalLevel100CapsuleCommand? Request,long Revision,long AccountRevision) : IModuleState
@@ -105,12 +105,12 @@ public sealed class LocalLevel100CapsuleExecutor(ILocalAssetsStore store,Func<ui
             if(capsule.ForbidScene8)LocalNativeItemSceneRules.RequireOrdinaryTown(context,account,towns);
             long now=(clock??(()=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))();
             if(!LocalItemQuickSlots.OpenInventory(source,before))throw new InvalidDataException("Level capsule source slot is not open");
-            Qualify(character,source,capsule,now,towns);
+            Qualify(character,capsule,now);LocalUseItemRules.Source(before,use.Slot,capsule.Template.TemplateId,now);
             string cooldownKey=capsule.CooldownGroup is {} group?$"group:{group}":$"item:{capsule.Template.TemplateId}";
             var cooldowns=character.Gameplay.PotionCooldowns;
             if(cooldowns is null||cooldowns.Count>4096||cooldowns.Any(p=>p.Value<0||p.Key.Length>32||!ValidCooldownKey(p.Key)))
                 throw new InvalidDataException("Saved consumable cooldown state is invalid");
-            if(cooldowns.GetValueOrDefault(cooldownKey)>now)throw new InvalidDataException("Level capsule cooldown has not elapsed");
+            if(cooldowns.GetValueOrDefault(cooldownKey)>now)throw LocalUseItemRules.Refuse("道具冷却中，请稍后再用。");
             var nextCharacter=LocalLevel100CapsuleRules.Use(character,capsule.TargetLevel,use.Argument0,progression,skills,token);
             cooldowns=cooldowns.Where(p=>p.Value>now).ToImmutableDictionary();
             if(capsule.CooldownMilliseconds>0)
@@ -145,27 +145,17 @@ public sealed class LocalLevel100CapsuleExecutor(ILocalAssetsStore store,Func<ui
         catch(OverflowException){return Reject(LocalLevel100CapsuleStatus.Rejected,"Level100 capsule values exceed native bounds");}
     }
 
-    private static void Qualify(LocalCharacter character,LocalItemAsset source,LocalLevel100CapsuleDefinition capsule,long now,ILocalTownRoutes towns)
+    private static void Qualify(LocalCharacter character,LocalLevel100CapsuleDefinition capsule,long now)
     {
         var template=capsule.Template;
-        bool lifetime=template.ResourceExpiration is not null||template.RelativeLifetimeSeconds!=0||template.DailyDeletion||template.WeeklyDeletionDay is not null;
-        if(now<=0||capsule.UnsupportedReason is not null||capsule.TargetLevel is <2 or >LocalProgressionRules.MaximumLevel
-            ||capsule.MaximumLevel>=capsule.TargetLevel||capsule.MaximumLevel<template.MinimumLevel||capsule.CooldownMilliseconds>int.MaxValue
-            ||capsule.NativeAction!=LocalLevel100CapsuleRules.NativeAction||!LocalItemRules.ValidTemplate(template)
-            ||template.Kind!=LocalItemKind.Stackable||!template.PvfGiftItem||template.FirstBagSlot!=65||template.LastBagSlot!=120
-            ||!LocalItemRules.SameBoxSourceTemplate(source.Template,template)
-            ||source.InstanceId==Guid.Empty||source.Count==0||source.Location!=0||!LocalItemRules.OrdinaryNew(source)
-            ||source.Attributes.Locked||source.Attributes.ExpiresAt is {} expiry&&expiry<=now/1000
-            ||template.ResourceExpiration is {} resourceExpiry&&resourceExpiry<=now/1000
-            ||lifetime&&source.Attributes.ExpiresAt is null||!source.Detail.IsEmpty
-            ||character.Job>15||character.Level<template.MinimumLevel||character.Level>capsule.MaximumLevel||(template.UsableJobs&(1<<character.Job))==0
-            ||!character.Gameplay.Initialized||character.Gameplay.Progression.Hp==0
-            ||template.TemplateId==LocalLevel100CapsuleRules.TemplateId&&character.Gameplay.Level100CapsuleCooldownUntilMilliseconds>now)
-            throw new InvalidDataException(capsule.UnsupportedReason??"Level100 capsule source, level, job, expiry or cooldown is not qualified");
-        bool room=towns.IsRoom(character.Town,character.Area);
-        if(!room||capsule.UsablePlaces.IsDefault||!capsule.UsablePlaces.SequenceEqual(new[]{"seria room"})
-            ||!towns.AllowsPosition(character,LocalTownRules.Point(character)))
-            throw new InvalidDataException("Level100 capsule cannot be used in this town scene");
+        if(now<=0||capsule.TargetLevel is <2 or >LocalProgressionRules.MaximumLevel||capsule.CooldownMilliseconds>int.MaxValue
+            ||capsule.NativeAction!=LocalLevel100CapsuleRules.NativeAction||character.Job>15
+            ||!character.Gameplay.Initialized||character.Gameplay.Progression.Hp==0)
+            throw new InvalidDataException("Level capsule request is not qualified");
+        if(template.TemplateId==LocalLevel100CapsuleRules.TemplateId&&character.Gameplay.Level100CapsuleCooldownUntilMilliseconds>now)
+            throw LocalUseItemRules.Refuse("道具冷却中，请稍后再用。");
+        LocalUseItemRules.RequireCharacter(character,template.MinimumLevel,capsule.MaximumLevel,template.UsableJobs);
+        LocalUseItemRules.RequirePlace(capsule.UsablePlaces,inDungeon:false);
     }
     private static bool ValidCooldownKey(string key)
     {

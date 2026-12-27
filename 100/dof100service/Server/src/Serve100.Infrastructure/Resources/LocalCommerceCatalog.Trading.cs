@@ -45,13 +45,12 @@ public sealed partial class LocalCommerceCatalog
         }
         catch(InvalidDataException ex){_townGaps.Add(new(npc,uint.MaxValue,"etc/tradingsystem.etc",ex.Message));}
     }
-    public bool TradingAvailable(LocalCharacter character,uint npc)=>_tradingNpcs.Contains(npc)
-        &&_townScenes!.HasNpc(character,npc)&&_visibility!.Allows(character,npc);
+    public bool TradingAvailable(LocalCharacter character,uint npc)=>_tradingNpcs.Contains(npc);
     public LocalNpcOffer ResolveTradingNpc(LocalCharacter character,uint npc,uint template,byte kind)
     {
         Ready();
         if(!TradingAvailable(character,npc)||!_trades.TryGetValue((npc,template,kind),out var offer))
             throw new InvalidDataException("Trading NPC, product or payment is unavailable in the current scene");
-        return QualifiedPurchase(character,offer);
+        return offer;
     }
 }

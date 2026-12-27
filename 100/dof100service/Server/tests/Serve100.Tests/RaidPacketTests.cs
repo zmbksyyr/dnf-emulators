@@ -152,6 +152,20 @@ internal static class RaidPacketTests
         Check.Bytes(shortList,LocalQuestsModule.NativeCleared(With(pending)));
         expected[4+12312]=3;expected[4+12422]=2;
         Check.Bytes(expected,LocalQuestsModule.NativeCleared(With(quests with {Cleared=pending.Cleared.Add(12422,2)})));
+        // 主线进行中不投影 12422，选角与准入仍按满级开放；独立剧情 12408 不影响入口。
+        static byte Flag(byte[] body,int id)=>body.Length>4+id?body[4+id]:(byte)0;
+        var story=quests with {Cleared=quests.Cleared.Add(12312,1)};
+        Check.Equal((byte)1,Flag(LocalQuestsModule.NativeCleared(With(story)),12422));
+        foreach(ushort id in new ushort[]{12350,12360,12363,12371,12392,12401,12411,12421,12428})
+            foreach(var state in new[]{story with {Active=story.Active.Add(id,active)},story with {Cleared=story.Cleared.Add(id,1)}})
+            {
+                var inStory=With(state);
+                Check.Equal((byte)0,Flag(LocalQuestsModule.NativeCleared(inStory),12422));
+                Check.Equal((byte)1,LocalRaid.EntryFlags(inStory)[12422]);
+                Check.Equal((byte)2,Flag(LocalQuestsModule.NativeCleared(With(state with {Cleared=state.Cleared.Add(12422,2)})),12422));
+            }
+        foreach(ushort id in new ushort[]{12403,12408})
+            Check.Equal((byte)1,Flag(LocalQuestsModule.NativeCleared(With(story with {Active=story.Active.Add(id,active)})),12422));
         return Task.CompletedTask;
     }
 

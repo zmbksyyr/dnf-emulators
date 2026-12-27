@@ -44,38 +44,23 @@ public static class LocalFatigueItemRules
         if(!CanUse(account,run,recovery))throw new InvalidDataException("Fatigue item requires a living character in a ready town");
         var template=definition.Template;
         if(now<=0||use.List!=0||use.Action!=58||use.Reserved0!=0||use.Reserved1!=0||use.Reserved2!=0
-            ||!LocalItemRules.ValidTemplate(template)||template.Kind!=LocalItemKind.Stackable
-            ||template.FirstBagSlot!=65||template.LastBagSlot!=120||template.ResourceHash is not {Length:64}
-            ||!template.ResourceHash.All(Uri.IsHexDigit)||definition.Amount is 0 or >NativeMaximum
-            ||definition.CooldownMilliseconds>int.MaxValue||definition.MaximumLevel<template.MinimumLevel
-            ||definition.MaximumLevel>100||c.Job>15||c.Level<template.MinimumLevel||c.Level>definition.MaximumLevel
-            ||(template.UsableJobs&(1<<c.Job))==0)
-            throw new InvalidDataException("Fatigue item identity, arguments, level or job are not qualified");
-        string place=towns.IsRoom(c.Town,c.Area)?"seria room":"village";
-        if(!towns.AllowsPosition(c,LocalTownRules.Point(c))||definition.UsablePlaces.IsDefaultOrEmpty
-            ||definition.UsablePlaces.Any(p=>p is not ("village" or "seria room"))||!definition.UsablePlaces.Contains(place))
-            throw new InvalidDataException("Fatigue item cannot be used in this town scene");
-        var source=LocalItemRules.All(before).SingleOrDefault(i=>i.Location==0&&i.Slot==use.Slot)
-            ??throw new InvalidDataException("Fatigue item source slot is empty");
-        bool lifetime=template.ResourceExpiration is not null||template.RelativeLifetimeSeconds!=0
-            ||template.DailyDeletion||template.WeeklyDeletionDay is not null;
-        if(!LocalItemRules.SameBoxSourceTemplate(source.Template,template)||source.InstanceId==Guid.Empty||source.Count==0
-            ||!LocalItemQuickSlots.OpenInventory(source,before)||source.Attributes.Locked
-            ||source.Attributes.ExpiresAt is {} expiry&&expiry<=now/1000
-            ||template.ResourceExpiration is {} resourceExpiry&&resourceExpiry<=now/1000
-            ||lifetime&&source.Attributes.ExpiresAt is null||!source.Detail.IsEmpty||!LocalItemRules.OrdinaryNew(source))
-            throw new InvalidDataException("Fatigue item source, frozen resource, lifetime, lock or core is not qualified");
+            ||template.Kind!=LocalItemKind.Stackable||definition.Amount is 0 or >NativeMaximum
+            ||definition.CooldownMilliseconds>int.MaxValue||c.Job>15)
+            throw new InvalidDataException("Fatigue item request is not qualified");
+        LocalUseItemRules.RequireCharacter(c,template.MinimumLevel,definition.MaximumLevel,template.UsableJobs);
+        LocalUseItemRules.RequirePlace(definition.UsablePlaces,inDungeon:false);
+        var source=LocalUseItemRules.Source(before,use.Slot,template.TemplateId,now);
         string key=definition.CooldownGroup is {} group?$"group:{group}":$"item:{template.TemplateId}";
         var cooldowns=c.Gameplay.PotionCooldowns;
         if(cooldowns is null||cooldowns.Count>4096||cooldowns.Any(p=>p.Value<0||p.Key.Length>32||!ValidKey(p.Key)))
             throw new InvalidDataException("Saved consumable cooldown state is invalid");
-        if(cooldowns.GetValueOrDefault(key)>now)throw new InvalidDataException("Fatigue item cooldown has not elapsed");
+        if(cooldowns.GetValueOrDefault(key)>now)throw LocalUseItemRules.Refuse("道具冷却中，请稍后再用。");
         // Refresh the existing daily owner before applying the native fixed-156
         // eligibility check. A rollover cannot turn a full bar into a paid use.
         var progression=LocalProgressionRules.RefreshFatigue(c.Gameplay.Progression,DateTimeOffset.FromUnixTimeMilliseconds(now));
         uint restored=(uint)progression.Fatigue+definition.Amount;
         if(restored>NativeMaximum||restored>progression.FatigueLimit)
-            throw new InvalidDataException("Fatigue item would exceed the native maximum or saved fatigue limit");
+            throw LocalUseItemRules.Refuse("使用后会超过疲劳值上限，请先消耗一些疲劳值。");
         var uses=c.Gameplay.FatigueItemUses;
         if(definition.DailyLimit>0)
         {
@@ -85,7 +70,7 @@ public static class LocalFatigueItemRules
             var old=uses.GetValueOrDefault(template.TemplateId);
             if(old is not null&&old.Day>day)throw new InvalidDataException("Fatigue item use day is ahead of the server calendar");
             byte count=old?.Day==day?old.Count:(byte)0;
-            if(count>=definition.DailyLimit)throw new InvalidDataException("Fatigue item daily use limit has been reached");
+            if(count>=definition.DailyLimit)throw LocalUseItemRules.Refuse("今日使用次数已用完。");
             // Per-character/template daily policy shares the fatigue 06:00 boundary.
             // Keep future rows fail-closed; expired rows have no remaining entitlement.
             uses=uses.Where(p=>p.Value.Day>=day).ToImmutableDictionary();

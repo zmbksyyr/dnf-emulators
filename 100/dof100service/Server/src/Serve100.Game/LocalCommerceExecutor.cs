@@ -1,4 +1,4 @@
-﻿using System.Collections.Immutable;
+using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -82,9 +82,14 @@ public sealed record LocalCommerceOutcome(LocalCommerceStatus Result,LocalAccoun
     public ImmutableArray<LocalGiftBoxReward> GiftRewards { get; init; }=[];
     // Keep the exact committed rows for the list-48 delta, including command replay.
     public ImmutableArray<LocalWeiyangCompass> CompassGrants { get; init; }=[];
+    /// <summary>礼盒发放护石、符文后的完整列表 46。</summary>
+    public LocalTalismanState? Talismans { get; init; }
+    /// <summary>失败时直接发给玩家的中文原因。</summary>
+    public string? PlayerMessage { get; init; }
     public uint GiftCoins { get; init; }
     public uint GiftGold { get; init; }
-    public ImmutableArray<IModuleState> StateChanges=>!Apply || Assets is null?[]:Replay is null?[Account,Assets]:[Account,Assets,Replay];
+    public ImmutableArray<IModuleState> StateChanges=>!Apply || Assets is null?[]:
+        [Account,Assets,..Replay is null?[]:new IModuleState[]{Replay},..Talismans is null?[]:new IModuleState[]{Talismans}];
 }
 
 /// <summary>All commerce goes through the existing session and the shared actual asset prepared transaction.</summary>
@@ -108,7 +113,6 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 if(query.Trading)
                 {
                     bool visible=queryTown && current.Selected is {} buyer
-                        && (context.Snapshot.Get<LocalChannelState>() is not {} channel || !LocalRaid.IsLobby(channel.Kind))
                         && catalog.TradingAvailable(buyer,query.Npc);
                     return new("LocalCommerce",new LocalFateExchangeQueryOutcome(visible?LocalFateExchangeQueryStatus.Projected:
                         LocalFateExchangeQueryStatus.Rejected,current,[]));
@@ -130,8 +134,6 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                             &&context.Snapshot.Get<LocalRaidState>() is {Key:>0,Options:{Raid:7}})
                             return new("LocalCommerce",new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.Projected,current,[]));
                     }
-                    if(!LocalRaidShopRules.Shops.Any(row=>row.Npc==query.Npc))
-                        return new("LocalCommerce",new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.Rejected,current,[]));
                 }
                 var counts=LocalNpcPurchaseExecutor.Counts(catalog,current.Selected!,assets,query.Npc,clock?.Invoke()??DateTimeOffset.UtcNow,queryTown?null:queryRun);
                 return new("LocalCommerce",new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.Projected,current,counts){Assets=assets});
@@ -169,9 +171,6 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             bool inventoryAction=tool||emergencyCube||emergencyRepair||LocalMagicSealRules.CanUnsealInDungeon(commerce,account,run,recovery)
                 ||(commerce is LocalInventoryDiscardCommand or LocalDisassembleCommand
                     ||commerce is LocalSellCommand&&!oculusScene)&&LocalAssetsRules.CanExchangeInDungeon(account,run,recovery);
-            if(town&&commerce is LocalNpcBuyCommand raidBuy&&!LocalRaidShopRules.Contains(raidBuy.Npc,raidBuy.Shop)
-                &&context.Snapshot.Get<LocalChannelState>() is {} channel&&LocalRaid.IsLobby(channel.Kind))
-                return Failure(LocalCommerceStatus.Rejected,"No transaction is available at a raid lobby merchant");
             var dungeonRoom=town||oculusScene||deathCoin||inventoryAction?null:LocalDungeonCommerceRules.CurrentRoom(account,run,recovery);
             if(!town && !deathCoin && !inventoryAction && ((!oculusScene&&dungeonRoom is null)
                 ||commerce is not (LocalNpcBuyCommand or LocalSellCommand or LocalEquipmentRepairCommand)))
@@ -203,8 +202,6 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             {
                 var (npc,shop)=commerce switch
                 {LocalNpcBuyCommand buy=>(buy.Npc,buy.Shop),LocalSellCommand sale=>(sale.Npc,sale.Shop),_=>throw new InvalidDataException("Dungeon commerce command is unsupported")};
-                if(oculusScene&&npc!=oculus!.Get(context.Snapshot.Get<LocalOculusState>()!.Mode)!.Rules.ShopNpcId)
-                    throw new InvalidDataException("Oculus merchant differs from this admitted mode's NPC resource");
                 catalog.RequireDungeonShop(account.Selected!,run!.Definition!,dungeonRoom,npc,shop);
             }
             string scene=tool?"repair-tool:"+LocalPotionRules.Scene(account,run)
@@ -243,7 +240,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             string request=commerce is LocalSystemMailCommand or LocalMailReadCommand?string.Empty:JsonSerializer.Serialize(commerce,commerce.GetType());
             if(commerce is not (LocalSystemMailCommand or LocalMailReadCommand) && context.Snapshot.Get<LocalCommerceReplay>() is {} replay
                 && replay.Scene==scene && replay.Request==request && replay.Revision==before.Revision && replay.AccountRevision==before.AccountRevision)
-                return new("LocalCommerce",replay.Result with {Result=LocalCommerceStatus.Replayed,Account=account,Assets=before,Apply=true,Replay=replay});
+                return new("LocalCommerce",replay.Result with {Result=LocalCommerceStatus.Replayed,Account=account,Assets=before,Apply=true,Replay=replay,Talismans=null});
             var character=account.Selected!;var nextCharacter=character;LocalAssetsSnapshot next=before;
             LocalSeriaExchangeProof? seriaPurchase=null;
             LocalCashFreePurchaseProof? freePurchase=null;
@@ -252,7 +249,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             LocalCommerceStatus status;ImmutableArray<(long Mail,long Claim)> claims=[];long mailId=0;bool refreshPets=false;
             uint openedBoxTemplate=0;var giftAttachments=ImmutableDictionary<uint,byte>.Empty;
             ImmutableArray<LocalGiftBoxReward> giftRewards=[];
-            ImmutableArray<LocalWeiyangCompass> compasses=[];
+            ImmutableArray<LocalWeiyangCompass> compasses=[];LocalTalismanState? talismans=null;LocalTalismanChange? talismanChange=null;bool compassGift=false;
             ImmutableArray<LocalAssetDebit> giftDebits=[];
             LocalContractGrantProof? contractGrant=null;
             LocalEquipmentDisassemblyPlan? disassembly=null;
@@ -322,18 +319,18 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                         var choices=new LocalGiftBoxRequestChoices(open.Selections,[]);
                         if(!gift.RandomUse && gift.SelectionCount>=0)
                         {
-                            var category=gift.Categories.SingleOrDefault(c=>c.Index==open.Category && c.SubIndex==open.Subcategory)
+                            _=gift.Categories.FirstOrDefault(c=>c.Index==open.Category && c.SubIndex==open.Subcategory)
                                 ??throw new InvalidDataException("Gift category is unavailable");
-                            choices=LocalGiftBoxRules.ResolveChoices(open,gift.SelectionCount==0?category.Rewards.Length:gift.SelectionCount);
+                            choices=LocalGiftBoxRules.ResolveChoices(open,gift.SelectionCount);
                         }
                         else if(!open.Candidates.IsEmpty)throw new InvalidDataException("Non-selection gift cannot accept choice vectors");
-                        if(LocalWeiyangCompass.IsGiftBox(gift))
+                        if(LocalWeiyangCompass.IsGiftBox(gift) && gift.Usage is null && gift.Materials.IsEmpty)
                         {
                             if(store is not ILocalWeiyangStore compassStore||!open.Selections.IsEmpty||open.Category!=0||open.Subcategory!=0)
                                 throw new InvalidDataException("Compass gift requires a native inventory and a random request");
                             var (_,_,slots)=await compassStore.ReadWeiyangAsync(account,true,token);
                             compasses=LocalGiftBoxRules.DrawCompasses(character,before,box,gift,openTime,open.OpenCount,slots,WeiyangData?.Invoke());
-                            giftDebits=[new(box.InstanceId,open.OpenCount,box)];
+                            giftDebits=[new(box.InstanceId,open.OpenCount,box)];compassGift=true;
                             next=LocalAssetsRules.Consume(account,before,giftDebits[0]);
                             giftRewards=compasses.GroupBy(c=>c.Template).Select(g=>new LocalGiftBoxReward(g.Key,(uint)g.Count(),null)
                                 {AttachType=(byte)(g.First().Info.Tradable?0:5)}).ToImmutableArray();
@@ -343,9 +340,24 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                         var plan=LocalGiftBoxRules.Plan(account,before,open.Slot,choices.Items,gift,openTime,open.Category,open.Subcategory,choices.Attributes,
                             openCount:open.OpenCount);
                         next=plan.Assets;nextCharacter=plan.Character;giftDebits=plan.Debits;giftRewards=plan.Rewards;
-                        if(plan.Rewards.GroupBy(r=>r.TemplateId).Any(g=>g.Select(r=>r.AttachType).Distinct().Count()!=1))
-                            throw new InvalidDataException("Gift reward identity has incompatible attachment variants");
                         giftAttachments=plan.Rewards.GroupBy(r=>r.TemplateId).ToImmutableDictionary(g=>g.Key,g=>g.First().AttachType);
+                        if(plan.Rewards.Any(r=>r.Dedicated is LocalGiftDedicated.Talisman or LocalGiftDedicated.Rune))
+                        {
+                            if(store is not ILocalTalismanStore stones)throw LocalGiftBoxRules.Refusal("当前存档不支持护石和符文，礼盒已保留。");
+                            var (rows,_)=await stones.ReadTalismanRowsAsync(account,false,token);
+                            talismanChange=LocalGiftBoxRules.GrantTalismans(plan.Rewards,rows);
+                            talismans=new(account.OwnerGuid,account.Epoch,character.Id,
+                                rows.Concat(talismanChange.Put).OrderBy(r=>r.List).ThenBy(r=>r.Slot).ToImmutableArray());
+                        }
+                        if(plan.Rewards.Any(r=>r.Dedicated==LocalGiftDedicated.Compass))
+                        {
+                            if(store is not ILocalWeiyangStore compassStore)throw LocalGiftBoxRules.Refusal("当前存档不支持司南，礼盒已保留。");
+                            var (_,_,slots)=await compassStore.ReadWeiyangAsync(account,true,token);
+                            compasses=LocalGiftBoxRules.GrantCompasses(plan.Rewards,slots,WeiyangData?.Invoke());
+                        }
+                        (next,contractGrant)=GrantContracts(next,plan.Rewards,openTime);
+                        status=LocalCommerceStatus.PackageOpened;
+                        break;
                     }
                     else
                     {
@@ -379,34 +391,10 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     uint count=offer.Equipment?buy.Count<=1?1u:throw new InvalidDataException("Equipment purchase requires one instance"):buy.Count;
                     if(count is <1 or >ushort.MaxValue)throw new InvalidDataException("NPC purchase amount outside native range");
                     long debit=checked((long)offer.UnitPrice*count);if(debit>before.Gold)throw new InvalidDataException("Insufficient gold");
-                    if(dungeonRoom is not null && (character.Level<Template(offer.TemplateId).MinimumLevel
-                        || (Template(offer.TemplateId).UsableJobs&(1<<character.Job))==0))
-                        throw new InvalidDataException("Dungeon product does not permit selected character");
-                    LocalAssetGrant npcGrant;
-                    if(offer.TemplateId is 490016725 or 490016727)
-                    {
-                        var product=Template(offer.TemplateId);
-                        long expiry=new DateTimeOffset(2030,11,30,6,0,0,TimeSpan.FromHours(8)).ToUnixTimeSeconds();
-                        if(dungeonRoom is not null||buy.Npc!=2||buy.Shop!=15||offer.UnitPrice!=1||offer.Equipment||offer.Materials.IsDefault||!offer.Materials.IsEmpty
-                            ||product.Kind!=LocalItemKind.Stackable||!product.PvfGiftItem||product.ResourceExpiration!=expiry
-                            ||product.RelativeLifetimeSeconds!=0||product.DailyDeletion||product.WeeklyDeletionDay is not null)
-                            throw new InvalidDataException("DPL lifetime purchase requires its exact Seria product and acquisition policy");
-                        npcGrant=LocalGiftBoxRules.Grant(product,count,clock?.Invoke()??DateTimeOffset.UtcNow);
-                    }
-                    else if(offer.TemplateId is 10312870 or 10313330 or 10313331 or 10313949
-                        or 490015880 or 490015881 or 490015882 or 490015883)
-                    {
-                        var product=Template(offer.TemplateId);bool normal=offer.TemplateId is 10312870 or 10313330 or 10313331 or 10313949;
-                        if(dungeonRoom is null||buy.Template!=offer.TemplateId||offer.Equipment
-                            ||buy.Npc!=(normal?100000277u:400001123u)||buy.Shop!=(normal?100000075u:400000105u)
-                            ||(normal?run!.Definition!.Id is not (100000007 or 100002669):run!.Definition!.Id!=400000389)
-                            ||offer.Materials.IsDefault||!offer.Materials.IsEmpty||!product.PvfGiftItem
-                            ||product.Kind!=LocalItemKind.Stackable||product.WeeklyDeletionDay!=4
-                            ||product.DailyDeletion||product.RelativeLifetimeSeconds!=0)
-                            throw new InvalidDataException("Oculus recovery purchase requires its exact dungeon merchant and deletion policy");
-                        npcGrant=LocalGiftBoxRules.Grant(product,count,clock?.Invoke()??DateTimeOffset.UtcNow);
-                    }
-                    else npcGrant=Grant(offer.TemplateId,count);
+                    var npcProduct=Template(offer.TemplateId);
+                    // 带期限或删除日的商品按完整模板发放。
+                    var npcGrant=npcProduct.PvfGiftItem&&!offer.Equipment
+                        ?LocalGiftBoxRules.Grant(npcProduct,count,clock?.Invoke()??DateTimeOffset.UtcNow):Grant(offer.TemplateId,count);
                     next=LocalAssetMutations.PlanChange(account,before,PurchaseMaterials(before,offer,count),[npcGrant],new(Gold:-debit));status=LocalCommerceStatus.Bought;break;
                 case LocalCashBuyCommand cash:
                     var purchaseTime=clock?.Invoke()??DateTimeOffset.UtcNow;
@@ -506,7 +494,9 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             }
             if(LocalItemRules.SameAssets(before,next) && LocalItemRules.SameProfile(character.Gameplay,nextCharacter.Gameplay))
                 return new("LocalCommerce",new LocalCommerceOutcome(status,account,before,Claims:claims,MailId:mailId));
-            var write=!compasses.IsEmpty
+            var write=talismanChange is not null||!compasses.IsEmpty&&!compassGift
+                ?await store.PrepareGiftChangeAsync(account,before,nextCharacter,next,contractGrant,talismanChange,compasses,token)
+                :compassGift
                 ?await ((ILocalWeiyangStore)store).PrepareCompassGiftAsync(account,before,giftDebits[0],compasses,token)
                 :commerce is LocalAccountCargoGoldCommand goldTransferCommand
                 ?await store.PrepareAccountCargoGoldAsync(account,before,next,goldTransferCommand,catalog,token)
@@ -529,7 +519,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 :await store.PrepareGameplayChangeAsync(account,before,nextCharacter,next,token);
             try{return new("LocalCommerce",Prepared:new Prepared(write,account,before,nextCharacter,next,status,claims,mailId,
                 commerce is LocalSystemMailCommand?null:request,scene,refreshPets,openedBoxTemplate,giftAttachments,giftRewards,giftDebits,
-                seriaPurchase,clock,catalog,compasses));}catch{write.Dispose();throw;}
+                seriaPurchase,clock,catalog,compasses,talismans));}catch{write.Dispose();throw;}
         }
         catch(LocalEntryLeaseException){return Failure(LocalCommerceStatus.LeaseLost);}
         catch(LocalEntryPersistenceException ex){return Failure(LocalCommerceStatus.PersistenceFailure,ex.Phase);}
@@ -547,7 +537,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             if(commerce is LocalMailClaimCommand&&ex.Message!=LocalAssetMutations.DestinationFullReason)error=0;
             if(commerce is LocalAccountCargoGoldCommand)
                 error=ex.Message switch {"Account cargo gold limit exceeded"=>95,"Carried gold would exceed the prepared level limit"=>94,_=>10};
-            return Failure(LocalCommerceStatus.Rejected,ex.Message,error);
+            return new("LocalCommerce",new LocalCommerceOutcome(LocalCommerceStatus.Rejected,account,published,Reason:ex.Message,Error:error)
+                {PlayerMessage=LocalGiftBoxRules.PlayerMessage(ex)});
         }
         catch(OverflowException){return Failure(LocalCommerceStatus.Rejected,"Commerce quantity or wallet overflow",commerce is LocalCashBuyCommand?(ushort)20:(ushort)4);}
     }
@@ -555,7 +546,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
         =>[new(LocalSeriaExchangeRules.Product,(int)Math.Min(1u,LocalSeriaExchangeRules.Purchased(assets,now)))];
     private static ImmutableArray<LocalAssetDebit> PurchaseMaterials(LocalAssetsSnapshot assets,LocalNpcOffer offer,uint count)
     {
-        if(offer.Materials.IsDefault || offer.Materials.Length>2 || offer.Materials.Any(m=>m.TemplateId==0 || m.Count==0)
+        if(offer.Materials.IsDefault || offer.Materials.Any(m=>m.TemplateId==0 || m.Count==0)
             || offer.Materials.Select(m=>m.TemplateId).Distinct().Count()!=offer.Materials.Length)
             throw new InvalidDataException("NPC material purchase cost is invalid");
         var debits=ImmutableArray.CreateBuilder<LocalAssetDebit>();
@@ -580,7 +571,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
         public Prepared(IPreparedLocalAssetsWrite write,LocalAccountSnapshot beforeAccount,LocalAssetsSnapshot before,LocalCharacter plannedCharacter,
             LocalAssetsSnapshot planned,LocalCommerceStatus status,ImmutableArray<(long Mail,long Claim)> claims,long mailId,string? request,string scene,bool refreshPets,
             uint openedBoxTemplate,ImmutableDictionary<uint,byte> giftAttachments,ImmutableArray<LocalGiftBoxReward> giftRewards,ImmutableArray<LocalAssetDebit> giftDebits,
-            LocalSeriaExchangeProof? seria,Func<DateTimeOffset>? clock,ILocalCommerceCatalog catalog,ImmutableArray<LocalWeiyangCompass> compassGrants)
+            LocalSeriaExchangeProof? seria,Func<DateTimeOffset>? clock,ILocalCommerceCatalog catalog,ImmutableArray<LocalWeiyangCompass> compassGrants,
+            LocalTalismanState? talismans)
         {
             _seria=seria;_clock=clock;
             _write=write;var account=write.ProposedAccount;var assets=write.ProposedAssets;
@@ -588,7 +580,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             ValidatePrepared(beforeAccount,before,plannedCharacter,planned,account,assets);
             var prior=LocalItemRules.All(before).ToDictionary(r=>r.InstanceId,r=>r.Count);
             foreach(var debit in giftDebits)prior[debit.InstanceId]=checked(prior[debit.InstanceId]-debit.Count);
-            var grants=LocalItemRules.All(assets).Where(r=>r.Location==LocalItemRules.BagLocation(r.Template) && r.Count>prior.GetValueOrDefault(r.InstanceId))
+            var grants=LocalItemRules.All(assets).Where(r=>(r.Location==LocalItemRules.BagLocation(r.Template)
+                    || !claims.IsDefaultOrEmpty && r.Location==LocalItemRules.GrantLocation(r.Template)) && r.Count>prior.GetValueOrDefault(r.InstanceId))
                 .Select(r=>new LocalAssetGrantResult(r.InstanceId,r.Template.TemplateId,r.Location,r.Slot,r.Count-prior.GetValueOrDefault(r.InstanceId))).OrderBy(r=>r.Slot).ToImmutableArray();
             var result=new LocalCommerceOutcome(status,account,assets,grants,claims,mailId,true)
                 {RefreshSkillStyles=beforeAccount.Selected!.Gameplay.SkillStyles is null&&account.Selected!.Gameplay.SkillStyles is not null,
@@ -599,7 +592,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     RefreshAvatarCapacity=account.Selected!.Gameplay.SpecialAssets.AvatarExpansion!=beforeAccount.Selected!.Gameplay.SpecialAssets.AvatarExpansion,
                     RefreshNameTag=account.Selected!.Gameplay.NameTag!=beforeAccount.Selected!.Gameplay.NameTag,
                     PremiumChanged=account.Premium!=beforeAccount.Premium,
-                    OpenedBoxTemplate=openedBoxTemplate,GiftRewardAttachTypes=giftAttachments,GiftRewards=giftRewards,CompassGrants=compassGrants,
+                    OpenedBoxTemplate=openedBoxTemplate,GiftRewardAttachTypes=giftAttachments,GiftRewards=giftRewards,CompassGrants=compassGrants,Talismans=talismans,
                     SingleGiftSourceSlot=giftDebits is [{Expected:{Location:0} source}] && source.Template.TemplateId==openedBoxTemplate
                         ?source.Slot:null,
                     GiftCoins=openedBoxTemplate!=0?checked((uint)Math.Max(0,assets.Coin-before.Coin)):0,
@@ -655,6 +648,21 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
         var normalizedActual=actualAccount with {Selected=actualAccount.Selected with {Gameplay=plannedCharacter.Gameplay},Characters=actualAccount.Characters.Select(c=>c.Id==plannedCharacter.Id?c with {Gameplay=plannedCharacter.Gameplay}:c).ToImmutableArray()};
         if(!LocalAssetsRules.SameAccountFacts(expected,normalizedActual))throw new InvalidDataException("Prepared commerce changed unrelated account or character facts");
         LocalAssetsRules.Validate(actual,actualAccount);LocalMailboxRules.Validate(actualAccount.Selected.Gameplay.Mailbox);
+    }
+
+    // 礼盒里的契约不进背包，按数量直接延长账号特权。
+    private static (LocalAssetsSnapshot Assets,LocalContractGrantProof? Proof) GrantContracts(LocalAssetsSnapshot next,
+        ImmutableArray<LocalGiftBoxReward> rewards,DateTimeOffset now)
+    {
+        var premium=next.Premium;int granted=0;
+        foreach(var reward in rewards)
+        {
+            if(!reward.Contract||!LocalContractRegistry.TryGet(reward.TemplateId,out var grant))continue;
+            long seconds=checked((long)grant.Days*86400L*reward.Count);
+            if(seconds is <=0 or >int.MaxValue)throw LocalGiftBoxRules.Refusal("契约时长超过上限，礼盒已保留。");
+            premium=LocalPremiumRules.Grant(premium,grant.PremiumType,(int)seconds,now);granted=checked(granted+(int)reward.Count);
+        }
+        return granted==0?(next,null):(next with {Premium=premium},new(premium,granted));
     }
 
     /// <summary>

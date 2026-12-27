@@ -72,15 +72,8 @@ internal sealed partial class CommerceResourceTexts
             if(line.Equals(header.AsSpan(),StringComparison.OrdinalIgnoreCase))
             {
                 int start=lineEnd<text.Length?lineEnd+1:lineEnd;
-                if(headerStart>=0)
-                {
-                    // As in GiftResourceScript, only identical attachment declarations may repeat.
-                    string current=Value(start).Trim();
-                    if(!tag.Equals("attach type",StringComparison.OrdinalIgnoreCase)
-                        ||current.Length==0||current!=Value(contentStart).Trim())
-                        throw new InvalidDataException("Ambiguous commerce field: "+tag);
-                }
-                else{headerStart=at;contentStart=start;}
+                // 重复声明以最后一次为准，与客户端覆盖读取一致。
+                headerStart=at;contentStart=start;
             }
             if(lineEnd>=text.Length)break;at=lineEnd+1;
         }
@@ -104,7 +97,7 @@ internal sealed partial class CommerceResourceTexts
         Regex Create()=>new(@"(?ims)^\["+Regex.Escape(tag)+@"\]\s*(.*?)^\[/"+Regex.Escape(tag)+@"\]",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
         var pattern=tag.Length<=256?BlockPatterns.Get(tag,Create):Create();
         var matches=pattern.Matches(text);
-        return matches.Count switch {0=>Section(text,tag),1=>matches[0].Groups[1].Value,_=>throw new InvalidDataException("Ambiguous commerce block: "+tag)};
+        return matches.Count==0?Section(text,tag):matches[^1].Groups[1].Value;
     }
     public static double[] Numbers(string text)
     {

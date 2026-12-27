@@ -42,7 +42,7 @@ public sealed class LocalPvfAncientHeroLuckyBoxCatalog:ILocalAncientHeroLuckyBox
                 try
                 {
                     if(sourceScript.Section("stackable type")!="`[lucky box]` 1"||sourceScript.Section("action type")!="`[ancient hero lucky box]`")continue;
-                    if(sourceScript.Section("action usable place")!="`[seria room]` `[dont use assult]`")
+                    if(sourceScript.Section("action usable place") is not ("`[seria room]` `[dont use assult]`" or "`[seria room]`"))
                         throw new InvalidDataException("Lucky-box source requires an unverified place policy");
                     var source=LocalPvfGiftItemTemplates.Parse(id,false,text,_resources.Hash(path));
                     var pending=new Dictionary<uint,LocalItemTemplate>{{id,source}};

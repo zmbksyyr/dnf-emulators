@@ -31,6 +31,8 @@ public sealed record LocalAssetsSnapshot(Guid Owner, long Epoch, ushort Characte
     public uint TreasureGauge { get; init; }
     // 商城积分（账号级），存 local_entry_accounts.mileage；只经点券消费返还、积分商店、积分魔袋改变。
     public long Mileage { get; init; }
+    // 欢乐代币（账号级），对应 0/53 的第三个余额，存 local_entry_accounts.event_cera。
+    public long EventCera { get; init; }
     public ImmutableDictionary<uint,LocalCashPurchaseCount> CashPurchases { get; init; } = ImmutableDictionary<uint,LocalCashPurchaseCount>.Empty;
     public ushort PersonalCargoCapacity { get; init; } = 152;
     public ushort AccountCargoCapacity { get; init; }
@@ -74,6 +76,9 @@ public interface ILocalAssetsStore
     ValueTask<IPreparedLocalAssetsWrite> PrepareEquipmentDisassemblyAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
         LocalEquipmentDisassemblyPlan plan,CancellationToken token)
         =>throw new NotSupportedException("Equipment disassembly requires catalog-revalidated storage");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareExpertDisassemblyAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalCharacter character,LocalAssetsSnapshot next,LocalExpertDisassembly disassembly,CancellationToken token)
+        =>throw new NotSupportedException("Expert disassembly storage is unavailable");
     ValueTask<IPreparedLocalAssetsWrite> PrepareItemProtectionAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
         LocalItemProtectionTarget target,CancellationToken token)
         =>throw new NotSupportedException("Native item protection storage is unavailable");
@@ -223,6 +228,11 @@ public interface ILocalAssetsStore
     ValueTask<IPreparedLocalAssetsWrite> PrepareContractGrantAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalCharacter nextCharacter,LocalAssetsSnapshot next,LocalContractGrantProof proof,CancellationToken token)
         =>throw new NotSupportedException("This store does not support contract grants");
+    /// <summary>礼盒奖励含护石、符文或司南时，专用栏与背包在同一事务提交。</summary>
+    ValueTask<IPreparedLocalAssetsWrite> PrepareGiftChangeAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalCharacter nextCharacter,LocalAssetsSnapshot next,LocalContractGrantProof? contracts,LocalTalismanChange? talismans,
+        ImmutableArray<LocalWeiyangCompass> compasses,CancellationToken token)
+        =>throw new NotSupportedException("This store does not support dedicated gift rewards");
     ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarCloneMoveAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalAvatarCloneMovePlan plan,CancellationToken token)
         =>throw new NotSupportedException("Clone appearance changes require an exact move proof");
@@ -335,7 +345,8 @@ public static partial class LocalAssetsRules
             || assets.AccountCargoGold is <0 or >int.MaxValue || assets.AccountCargoGold!=account.AccountCargoGold
             || assets.Cera!=account.Cera || assets.AccountRevision!=account.AssetRevision || assets.PersonalCargoCapacity>264
             || assets.AccountCargoCapacity>256 || assets.BagExpansion is not (0 or 8 or 16 or 24)
-            || assets.TreasureGauge>int.MaxValue || assets.Mileage is <0 or >int.MaxValue || assets.Items.IsDefault)throw new InvalidDataException("Asset wallet, gauge or capacity is invalid");
+            || assets.TreasureGauge>int.MaxValue || assets.Mileage is <0 or >int.MaxValue
+            || assets.EventCera is <0 or >int.MaxValue || assets.EventCera!=account.EventCera || assets.Items.IsDefault)throw new InvalidDataException("Asset wallet, gauge or capacity is invalid");
         if(assets.Equipped!=selected.Weapon)throw new InvalidDataException("Actor weapon and asset position disagree");
         if(!selected.Worn.IsDefaultOrEmpty)
         {

@@ -10,7 +10,7 @@ public static partial class LocalGiftBoxRules
         var eligible=pools.Where(pool=>character.Job<16 && (pool.UsableJobs&(1<<character.Job))!=0
             && character.Level>=pool.MinimumLevel && character.Level<=pool.MaximumLevel
             && (pool.GrowType is null || pool.GrowType==(character.Gameplay.Progression.GrowType&15))).ToArray();
-        if(eligible.Length==0)throw new InvalidDataException("Gift random pool does not match the character");
+        if(eligible.Length==0)throw Refusal("当前角色的职业或等级没有可以抽取的奖励。");
         return eligible;
     }
     private static ImmutableArray<LocalGiftBoxReward> Draw(LocalCharacter character,
@@ -18,46 +18,15 @@ public static partial class LocalGiftBoxRules
         Action<IReadOnlyList<LocalGiftBoxRandomPool>>? beforeDraw=null,uint openCount=1)
     {
         if(pools.IsDefaultOrEmpty || pools.Length>4096)throw new InvalidDataException("Gift random pools are unavailable");
-        var eligible=EligiblePools(character,pools);
-        var totals=new ulong[eligible.Length];int draws=0;
-        // Validate every possible result before drawing; removing/retrying unsupported outcomes biases the pool.
-        for(int p=0;p<eligible.Length;p++)
-        {
-            var pool=eligible[p];
-            if(pool.UnavailableReason is {} why)throw new InvalidDataException(why);
-            if(pool.DrawCount is <1 or >255 || pool.Entries.IsDefaultOrEmpty || pool.Entries.Length>32768
-                || (draws=checked(draws+pool.DrawCount*(int)openCount))>4096)
-                throw new InvalidDataException("Gift random pool size or draw count is invalid");
-            if(openCount!=1)eligible[p]=pool with {DrawCount=checked(pool.DrawCount*(int)openCount)};
-            foreach(var entry in pool.Entries)
-            {
-                if(entry.Weight==0)continue;
-                var reward=entry.Reward;
-                if(reward.Count==0 || reward.TemplateId==uint.MaxValue
-                    || reward.Template is null && reward.SpecialProduct is null && reward.Wallet is null
-                    || reward.Template is {} template && (!LocalItemRules.ValidTemplate(template) || template.TemplateId!=reward.TemplateId)
-                    || reward.Template is {Kind:not LocalItemKind.Stackable} && reward.Count>56
-                    || reward.Wallet is {} wallet && !ValidWalletReward(reward,wallet)
-                    || reward.SpecialProduct is {} special && (!LocalSpecialAssetsRules.ValidTemplate(special.Template)
-                        || special.Template.TemplateId!=reward.TemplateId || special.ResourcePeriod!=0 && special.Template.RelativeLifetimeSeconds==0
-                        || !RandomSpecialCount(reward,special,character.Gameplay.SpecialAssets.AvatarExpansion) || !RandomSpecialAbility(reward,special))
-                    || reward.Template?.ResourceExpiration is {} end && end<=now.ToUnixTimeSeconds()
-                    || reward.SpecialProduct?.Template.ResourceExpiration is {} specialEnd && specialEnd<=now.ToUnixTimeSeconds())
-                    throw new InvalidDataException(reward.UnavailableReason??"Gift random pool contains an unavailable complete reward");
-                // Validate deterministic construction too, before any lottery draw. This allocates no UID
-                // or native serial and uses a fixed probe quality, never an extra random draw.
-                if(reward.Template is {} ordinary)Grant(ordinary,reward.Count,now,1);
-                if(reward.SpecialProduct is {} product)
-                {
-                    byte ability=product.Template.Kind!=LocalSpecialItemKind.Avatar?(byte)0:
-                        reward.FixedAbility??product.Abilities.Keys.Single();
-                    LocalGiftSpecialRewards.Create(product,ability,now,1);
-                }
-                if(entry.Weight>(ulong)long.MaxValue-totals[p])throw new InvalidDataException("Gift random weight sum is invalid");
-                totals[p]+=entry.Weight;
-            }
-            if(totals[p] is 0 or >long.MaxValue)throw new InvalidDataException("Gift random weight sum is invalid");
-        }
+        // 资源里不存在的奖励不参与抽取，其余奖励保持 PVF 的相对权重。
+        var eligible=EligiblePools(character,pools).Select(pool=>pool with
+            {DrawCount=checked(pool.DrawCount*(int)openCount),Entries=pool.Entries.Where(e=>e.Weight>0 && e.Reward.Available && e.Reward.Count>0).ToImmutableArray()})
+            .Where(pool=>!pool.Entries.IsEmpty).ToArray();
+        if(eligible.Length==0)throw Refusal(MissingReward);
+        int draws=0;foreach(var pool in eligible)draws=checked(draws+pool.DrawCount);
+        if(draws>4096)throw Refusal("一次打开的数量过多，请减少数量。");
+        var totals=new ulong[eligible.Length];
+        for(int p=0;p<eligible.Length;p++)foreach(var entry in eligible[p].Entries)totals[p]=checked(totals[p]+entry.Weight);
         beforeDraw?.Invoke(eligible);
         var result=ImmutableArray.CreateBuilder<LocalGiftBoxReward>(draws);
         for(int p=0;p<eligible.Length;p++)
@@ -74,18 +43,6 @@ public static partial class LocalGiftBoxRules
                 }
             }
         return result.ToImmutable();
-    }
-
-    private static bool RandomSpecialAbility(LocalGiftBoxReward reward,LocalGiftSpecialProduct product)
-    {
-        if(product.Template.Kind!=LocalSpecialItemKind.Avatar)return true;
-        byte ability=reward.FixedAbility??(product.Abilities.Count==1?product.Abilities.Keys.Single():(byte)255);
-        return ability!=255 && product.Abilities.TryGetValue(ability,out ushort jobs) && (jobs&product.Template.UsableJobs)!=0;
-    }
-    private static bool RandomSpecialCount(LocalGiftBoxReward reward,LocalGiftSpecialProduct product,ushort expansion)
-    {
-        var bag=LocalSpecialAssetsRules.Bag(product.Template.Kind,expansion);
-        return reward.Count<=bag.Last-bag.First+1;
     }
 
     private static ulong RandomBelow(ulong upper)
@@ -115,14 +72,16 @@ public static partial class LocalGiftBoxRules
                 debits[row.InstanceId]=new(row.InstanceId,checked(used+take),row);remaining-=take;
                 if(remaining==0)break;
             }
-            if(remaining!=0)throw new InvalidDataException("Gift required materials are insufficient");
+            if(remaining!=0)throw Refusal("打开礼盒需要的材料不足，请检查数量、锁定和使用期限。");
         }
         return debits.Values.ToImmutableArray();
     }
 
     public static LocalGiftBoxRequestChoices ResolveChoices(LocalCashPackageOpenCommand command,int expected)
     {
-        if(expected is <1 or >255 || command.RandomRequest || command.Candidates.IsDefault)
+        // expected 为 0 表示整类领取，奖励以资源为准，不核对客户端列出的数量。
+        if(expected==0 && command.Candidates is [{Items.IsDefault:false,Attributes.IsDefault:false} whole])return whole;
+        if(expected is <0 or >255 || command.RandomRequest || command.Candidates.IsDefault)
             throw new InvalidDataException("Gift selection shape does not match its resource");
         if(command.Candidates.IsEmpty)return new(command.Selections,[]);
         var choices=command.Candidates.Where(c=>!c.Items.IsDefault && c.Items.Length==expected).ToArray();

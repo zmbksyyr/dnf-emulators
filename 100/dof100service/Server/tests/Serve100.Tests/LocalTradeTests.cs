@@ -23,7 +23,7 @@ internal static class LocalTradeTests
         public LocalPlayerMailAttachmentPolicy? Attachment(uint id)=>id==110?new(id,new string('A',64),LocalMailAttachmentRule.Free,false):null;
     }
 
-    private static async Task Seed(SqliteStateStore store,string name,bool seller)
+    internal static async Task Seed(SqliteStateStore store,string name,bool seller)
     {
         using var scope=LocalAccountContext.Use(name);
         LocalAccountSnapshot account;
@@ -45,7 +45,7 @@ internal static class LocalTradeTests
     private static GameSession Session(SqliteStateStore store,string name)=>new(8,new LocalTradeExecutor(
         new LocalAssetsExecutor(store,new LocalEntryExecutor(store,new LocalEntryTests.SyntheticTemplates())))){Account=name};
 
-    private static async Task<LocalCharacter> Login(GameSession session)
+    internal static async Task<LocalCharacter> Login(GameSession session)
     {
         await session.SubmitAsync(new LocalLoginCommand());
         await session.SubmitAsync(new LocalSelectCommand(0));

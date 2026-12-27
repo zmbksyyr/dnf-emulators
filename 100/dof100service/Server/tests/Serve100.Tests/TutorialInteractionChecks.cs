@@ -40,7 +40,7 @@ internal static class TutorialInteractionChecks
         Check.Equal("LocalEntryAccountInfo",await Dispatch(63,21,[]));
         var replies=frames.Skip(start).ToArray();
         Check.Equal(2,replies.Length);
-        Check.Bytes(LocalEntryPackets.AccountWallet(current.Cera),replies.Single(p=>p is {Class:0,Opcode:53}).Body);
+        Check.Bytes(LocalEntryPackets.AccountWallet(current.Cera,0),replies.Single(p=>p is {Class:0,Opcode:53}).Body);
         var info=replies.Single(p=>p.Opcode==63);
         Check.Equal(NativeFinishedModule.FirstLoginMode?(byte)0:(byte)1,info.Class);
         Check.Bytes(NativeFinishedModule.FirstLoginMode?[]:LocalEntryPackets.Ack(),info.Body);

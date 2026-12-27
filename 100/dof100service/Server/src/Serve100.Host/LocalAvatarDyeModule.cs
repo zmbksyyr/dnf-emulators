@@ -33,7 +33,11 @@ public static class LocalAvatarDyeModule
                 bodies.Add((0,13,LocalAssetsModule.BagPacket(assets)));
                 bodies.Add((0,13,LocalSpecialAssetsPackets.AvatarBag(rows.Where(x=>x.Location==1).Select(LocalSpecialAssetsModule.ItemView).ToArray(),character.Gameplay.SpecialAssets.AvatarExpansion)));
             }
-            else bodies.Add((1,490,LocalAvatarDyePackets.Rejected()));
+            else
+            {
+                bodies.Add((1,490,LocalAvatarDyePackets.Rejected()));
+                bodies.Add((0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(LocalUseItemRules.Notice(outcome.Reason))));
+            }
             // Native ACK modifies the old target object. Replace the bags only
             // afterwards, and never repeat that success callback on replay.
             var frames=bodies.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,p.Class,p.Opcode,packet.Sequence,p.Body)).ToArray();

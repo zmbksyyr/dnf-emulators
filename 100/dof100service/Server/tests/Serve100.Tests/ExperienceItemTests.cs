@@ -34,7 +34,7 @@ internal static class ExperienceItemTests
         var now=new DateTimeOffset(2026,2,4,5,0,0,TimeSpan.FromHours(8));
         f.Now=now.ToUnixTimeMilliseconds();
         f.Catalog.Current=Definition() with {Kind=LocalExperienceItemKind.QuestGrowth,Value=10,
-            MaximumLevel=94,CooldownMilliseconds=1800000,CooldownGroup=326,DailyLimit=1};
+            MaximumLevel=94,CooldownMilliseconds=1800000,DurationMilliseconds=1800000,CooldownGroup=326,DailyLimit=1};
         var used=await f.Apply(LocalExperienceItemStatus.Used);
         Check.Equal(0u,used.ExperienceAward);Check.Equal(2u,f.Count);
         await f.Apply(LocalExperienceItemStatus.Replay);

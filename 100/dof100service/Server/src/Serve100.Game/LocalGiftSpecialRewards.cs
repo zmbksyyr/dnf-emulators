@@ -13,9 +13,9 @@ public sealed record LocalGiftSpecialProduct(LocalSpecialTemplate Template,Immut
 public static class LocalGiftSpecialRewards
 {
     public static LocalSpecialAssetGrant Create(LocalGiftSpecialProduct product,byte ability,DateTimeOffset now,uint? qualitySeed=null)
-        =>product.ResourcePeriod!=0 && product.Template.RelativeLifetimeSeconds==0
-        ?throw new InvalidDataException("Gift resource period requires its verified lifetime unit")
-        :product.Template.Kind switch
+        =>(product=product.Template.ResourceExpiration is {} end&&end<=now.ToUnixTimeSeconds()
+            // 活动截止日期已过的奖励按没有截止日期发放。
+            ?product with {Template=product.Template with {ResourceExpiration=null}}:product).Template.Kind switch
         {
             LocalSpecialItemKind.Avatar=>Avatar(new(product.Template,product.Abilities){Model=product.Model,ResourcePeriod=product.ResourcePeriod},ability,now,qualitySeed),
             LocalSpecialItemKind.Pet when ability==0=>Pet(product.Template,now,product.InitialPetName),

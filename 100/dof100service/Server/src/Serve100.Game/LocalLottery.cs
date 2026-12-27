@@ -35,7 +35,7 @@ public static class LocalLotteryRules
         var definition=catalog.FindLottery(source.Template.TemplateId)??throw new InvalidDataException("Complete lottery resources are unavailable");
         var gift=definition.Gift;
         if(definition.GoldCost>int.MaxValue||before.Gold<definition.GoldCost)
-            throw new InvalidDataException("Lottery use gold is invalid or insufficient");
+            throw LocalUseItemRules.Refuse("金币不足。");
         if(!gift.RandomUse||gift.RandomPools.IsDefaultOrEmpty||gift.RandomPools.Length!=1||gift.RandomPools[0].DrawCount!=1
             ||gift.Materials.IsDefault||gift.Materials.Length>1||gift.Usage is not null||gift.RandomPools[0].Entries.IsDefaultOrEmpty
             ||gift.RandomPools[0].Entries.Any(x=>x.Reward.Count!=1||x.Reward.Template is not {Kind:LocalItemKind.Weapon or LocalItemKind.Equipment}
@@ -81,9 +81,9 @@ public static class LocalLotteryRules
             ??throw new InvalidDataException("Gold pot source is absent");
         if(source.Template.TemplateId!=definition.TemplateId)throw new InvalidDataException("Gold pot source identity changed");
         if(source.Count==0||source.Attributes.Locked||source.Attributes.ExpiresAt is {} expiry&&expiry<=now.ToUnixTimeSeconds())
-            throw new InvalidDataException("Gold pot source is locked or expired");
+            throw LocalUseItemRules.Refuse("道具已锁定或已过期。");
         if(character.Level<source.Template.MinimumLevel||character.Job>15||(source.Template.UsableJobs&(1<<character.Job))==0)
-            throw new InvalidDataException("Gold pot character qualification changed");
+            throw LocalUseItemRules.Refuse("当前角色不能使用该道具。");
         uint gold=DrawGold(definition,random);
         if(gold==0)throw new InvalidDataException("Gold pot payout must be positive");
         var next=LocalAssetsRules.PlanChange(account,before,[new LocalAssetDebit(source.InstanceId,1,source)],[],new LocalWalletChange(Gold:gold));
@@ -158,7 +158,7 @@ public sealed class LocalLotteryExecutor(ILocalAssetsStore store,ILocalLotteryCa
         }
         catch(LocalEntryLeaseException){return Reject(LocalLotteryStatus.LeaseLost);}
         catch(LocalEntryPersistenceException ex){return Reject(LocalLotteryStatus.PersistenceFailure,ex.Phase);}
-        catch(InvalidDataException ex){return Reject(LocalLotteryStatus.Rejected,ex.Message);}
+        catch(InvalidDataException ex){return Reject(LocalLotteryStatus.Rejected,LocalGiftBoxRules.PlayerMessage(ex)??ex.Message);}
         catch(OverflowException){return Reject(LocalLotteryStatus.Rejected,"Lottery quantity or weight overflow");}
     }
 }

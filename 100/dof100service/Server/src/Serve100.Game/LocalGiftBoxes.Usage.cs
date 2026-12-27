@@ -42,11 +42,11 @@ public static partial class LocalGiftBoxRules
         long milliseconds=now.ToUnixTimeMilliseconds();
         if(old.NextUseMilliseconds>milliseconds || policy.CooldownGroup!=0
             && profile.GiftBoxCooldownGroups.GetValueOrDefault(policy.CooldownGroup)>milliseconds)
-            throw new InvalidDataException("Gift box cooldown has not elapsed");
+            throw Refusal("礼盒还在冷却中，请稍后再打开。");
         if(policy.DailyLimit>0 && (ulong)daily+openCount>policy.DailyLimit || policy.WeeklyLimit>0 && (ulong)weekly+openCount>policy.WeeklyLimit)
-            throw new InvalidDataException("Gift box period use limit has been reached");
+            throw Refusal("今日或本周的打开次数已用完。");
         uint maximum=Math.Max(policy.AccumulatedLimit,policy.AccumulatedRewards.Select(r=>r.Count).DefaultIfEmpty().Max());
-        uint accumulated=old.AccumulatedCount<maximum?checked(old.AccumulatedCount+1):old.AccumulatedCount;
+        uint accumulated=(uint)Math.Min((ulong)Math.Max(maximum,old.AccumulatedCount),(ulong)old.AccumulatedCount+openCount);
         var bonus=policy.AccumulatedRewards.Where(r=>r.Count>old.AccumulatedCount && r.Count<=accumulated)
             .SelectMany(r=>r.Rewards).ToImmutableArray();
         long next=checked(milliseconds+policy.CooldownMilliseconds);

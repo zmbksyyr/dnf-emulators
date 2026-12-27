@@ -710,7 +710,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     {await Wallet();break;} // Outer tutorial route starts after all initial projections.
                     await Late(120,LocalEntryPackets.TownScene());
                     await Late(22,LocalEntryPackets.Position(loading,login:true));await Late(23,LocalEntryPackets.Area(loading,login:true));
-                    await Late(53,LocalEntryPackets.AccountWallet(state.Cera));
+                    await Late(53,LocalEntryPackets.AccountWallet(state.Cera,state.EventCera));
                     await Late(24,LocalEntryPackets.Town(loading,login:true));
                     if(openingTown)await Late(LocalEntryPackets.SceneCompleteOpcode,LocalEntryPackets.SceneComplete());
                     if(RoomSign() is {} loginSign)await Late(LocalEntryPackets.SeriaSignOpcode,loginSign);
@@ -874,7 +874,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 await Notice(2,RosterBody(state,context.NativeChannelInformation?LocalActorProjection.Channel(context):(byte)0));
                 await LocalAdventureModule.RosterAsync(context,packet.Sequence,false,token);
             }
-            ValueTask Wallet()=>Notice(53,LocalEntryPackets.AccountWallet(state.Cera));
+            ValueTask Wallet()=>Notice(53,LocalEntryPackets.AccountWallet(state.Cera,state.EventCera));
             ValueTask ClearWorld()
             {
                 if(context.ChannelId is 45 or 50 or 67 or 76 or 78)return LeaveRaidWorld();

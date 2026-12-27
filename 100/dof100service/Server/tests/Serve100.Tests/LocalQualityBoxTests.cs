@@ -320,7 +320,7 @@ internal static class LocalQualityBoxTests
             var frames=new List<WirePacket>();
             var context=new RouteContext(owner,(raw,_)=>{frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask);
             await handler.HandleAsync(Client(81,(ushort)(80+mode),Body81(target.Slot,1001,source.Slot,mode)),context,default);
-            Check.Equal(1,frames.Count);Check.Equal((ushort)81,frames[0].Opcode);Check.Bytes(LocalQualityBoxPackets.Rejected(),frames[0].Body);
+            Check.Equal(2,frames.Count);Check.Equal((ushort)81,frames[0].Opcode);Check.Bytes(LocalQualityBoxPackets.Rejected(),frames[0].Body);
             var now=owner.Snapshot.Get<LocalAssetsSnapshot>()!;
             Check.Equal(source.Count,Source(now).Count);Check.Equal(seed,Target(now).Attributes.QualitySeed);
         }
@@ -344,7 +344,7 @@ internal static class LocalQualityBoxTests
                 var context=new RouteContext(owner,(raw,_)=>{frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask);
                 var source=Item(before,box);var target=Item(before,gear);
                 await handler.HandleAsync(Client(81,sequence++,Body81(target.Slot,gear,source.Slot,mode)),context,default);
-                Check.Equal(1,frames.Count);Check.Equal((ushort)81,frames[0].Opcode);Check.Bytes(LocalQualityBoxPackets.Rejected(),frames[0].Body);
+                Check.Equal(2,frames.Count);Check.Equal((ushort)81,frames[0].Opcode);Check.Bytes(LocalQualityBoxPackets.Rejected(),frames[0].Body);
                 var after=owner.Snapshot.Get<LocalAssetsSnapshot>()!;
                 Check.Equal(source.Count,Item(after,box).Count);Check.Equal(target.Attributes.QualitySeed,Item(after,gear).Attributes.QualitySeed);
             }
@@ -379,7 +379,7 @@ internal static class LocalQualityBoxTests
         // An out-of-range ordinal is a normal rejection and must not consume the source.
         frames.Clear();
         await handler.HandleAsync(Client(81,21,Body81(target.Slot,1001,box.Slot,3)),context,default);
-        Check.Equal(1,frames.Count);Check.Equal((ushort)81,frames[0].Opcode);Check.Bytes(LocalQualityBoxPackets.Rejected(),frames[0].Body);
+        Check.Equal(2,frames.Count);Check.Equal((ushort)81,frames[0].Opcode);Check.Bytes(LocalQualityBoxPackets.Rejected(),frames[0].Body);
         var rejected=owner.Snapshot.Get<LocalAssetsSnapshot>()!;
         Check.Equal(1u,Item(rejected,490017880).Count);Check.Equal(new LocalMythologyState(Hash,3,1,8,3),Item(rejected,1001).Attributes.Mythology);
     }

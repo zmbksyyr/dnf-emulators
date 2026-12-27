@@ -126,23 +126,15 @@ public sealed class LocalQuestTicketExecutor(ILocalAssetsStore store,Func<uint,L
 
     internal static void Qualify(LocalCharacter c,LocalItemAsset source,LocalQuestTicketDefinition ticket,long now,ILocalTownRoutes towns)
     {
-        if(!c.Gameplay.Initialized||now<=0||ticket.UnsupportedReason is not null||ticket.ResourceHash.Length!=64
-            ||!ticket.ResourceHash.All(Uri.IsHexDigit)||source.InstanceId==Guid.Empty||source.Count==0||source.Location!=0
-            ||source.Template.Kind!=LocalItemKind.Stackable||source.Template.TemplateId!=ticket.TemplateId
-            ||source.Template.ResourceHash!=ticket.ResourceHash||!LocalItemRules.OrdinaryNew(source)
-            ||source.Attributes.Locked||source.Attributes.ExpiresAt is {} expiry&&expiry<=now/1000
-            ||source.Template.ResourceExpiration is {} resourceExpiry&&resourceExpiry<=now/1000
-            ||c.Level<ticket.MinimumLevel||ticket.MaximumLevel!=0&&c.Level>ticket.MaximumLevel
-            ||(ticket.UsableJobs&(1<<c.Job))==0||(ticket.ImpossibleJobs&(1<<c.Job))!=0
-            ||ticket.UnableUseGrowTypes.Any(g=>g.Job==c.Job&&g.Grow==(c.Gameplay.Progression.GrowType&15))
-            ||c.Gameplay.QuestTicketCooldowns.GetValueOrDefault(ticket.TemplateId)>now)
-            throw new InvalidDataException(ticket.UnsupportedReason??"Quest ticket source, level, job, expiry or cooldown is not qualified");
-        bool room=towns.IsRoom(c.Town,c.Area);
-        // Native ticket use in Seria's room accepts village-only resources too.
-        // Room is a town subtype, not an alternative to village; an explicit
-        // seria-room-only resource must still reject outdoor use.
-        if(!ticket.UsablePlaces.IsEmpty&&!ticket.UsablePlaces.Contains("village")
-            &&!(room&&ticket.UsablePlaces.Contains("seria room")))
-            throw new InvalidDataException("Quest ticket cannot be used in this town scene");
+        if(!c.Gameplay.Initialized||now<=0||source.InstanceId==Guid.Empty||source.Count==0||source.Location!=0
+            ||source.Template.Kind!=LocalItemKind.Stackable||source.Template.TemplateId!=ticket.TemplateId)
+            throw new InvalidDataException("Quest ticket source is not qualified");
+        if(source.Attributes.Locked)throw LocalUseItemRules.Refuse("道具已锁定，请先解锁。");
+        if(source.Attributes.ExpiresAt is {} expiry&&expiry<=now/1000)throw LocalUseItemRules.Refuse("道具已过期。");
+        LocalUseItemRules.RequireCharacter(c,ticket.MinimumLevel,ticket.MaximumLevel==0?255u:ticket.MaximumLevel,ticket.UsableJobs,ticket.ImpossibleJobs);
+        if(ticket.UnableUseGrowTypes.Any(g=>g.Job==c.Job&&g.Grow==(c.Gameplay.Progression.GrowType&15)))
+            throw LocalUseItemRules.Refuse("当前职业不能使用该道具。");
+        if(c.Gameplay.QuestTicketCooldowns.GetValueOrDefault(ticket.TemplateId)>now)throw LocalUseItemRules.Refuse("道具冷却中，请稍后再用。");
+        LocalUseItemRules.RequirePlace(ticket.UsablePlaces,inDungeon:false);
     }
 }

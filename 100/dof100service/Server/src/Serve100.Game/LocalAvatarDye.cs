@@ -51,9 +51,9 @@ public static class LocalAvatarDyeRules
             ||detail.Colors.Length is not (0 or 4)
             ||detail.Colors.Length==4&&BinaryPrimitives.ReadInt16LittleEndian(detail.Colors.AsSpan(2,2))!=0
             ||definition.Grade==1&&rule.Grade is not (1 or 2)||definition.Grade==2&&rule.Grade!=3)
-            throw new InvalidDataException("Avatar dye target color layers, native grade or permission is unsupported");
+            throw LocalUseItemRules.Refuse("这件装扮不能使用该染色剂。");
         if(definition.Color==0&&(detail.Colors.IsEmpty||BinaryPrimitives.ReadInt16LittleEndian(detail.Colors.AsSpan(0,2))==0))
-            throw new InvalidDataException("A color remover requires an existing first-layer color");
+            throw LocalUseItemRules.Refuse("这件装扮没有染色，不需要清除。");
         // C490 selects no layer. The verified single-layer family keeps the
         // independent second layer zero; nonzero second layers stay unavailable.
         var color=new byte[4];BinaryPrimitives.WriteInt16LittleEndian(color,definition.Color);
@@ -107,7 +107,7 @@ public sealed class LocalAvatarDyeExecutor(ILocalAssetsStore store,ILocalAvatarD
         }
         catch(LocalEntryLeaseException){return Reject(LocalAvatarDyeStatus.LeaseLost);}
         catch(LocalEntryPersistenceException ex){return Reject(LocalAvatarDyeStatus.PersistenceFailure,ex.Phase);}
-        catch(InvalidDataException ex){return Reject(LocalAvatarDyeStatus.Rejected,ex.Message);}
+        catch(InvalidDataException ex){return Reject(LocalAvatarDyeStatus.Rejected,LocalGiftBoxRules.PlayerMessage(ex)??ex.Message);}
         catch(OverflowException){return Reject(LocalAvatarDyeStatus.Rejected,"Dye values exceed supported bounds");}
     }
 }

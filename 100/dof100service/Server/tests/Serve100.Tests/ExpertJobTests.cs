@@ -16,6 +16,7 @@ internal static class ExpertJobTests
         yield return ("Expert job requests and native replies keep their field layouts",Packets);
         yield return ("Expert job tables, recipes, tools and route quests load from the matched PVF",Catalog);
         yield return ("Expert job learning, crafting, machines, enchanting and giving up persist and reopen",Flow);
+        yield return ("Expert job stalls open, serve paying guests atomically and close",Stalls);
     }
 
     private static Task Packets()
@@ -27,10 +28,21 @@ internal static class ExpertJobTests
         var self=LocalExpertJobPackets.ReadSelfDisassembly([7,0,0,2,9,0,10,0,0,0]);
         Check.True(self.Owner==7&&self.Slots.SequenceEqual(new ushort[]{9,10}));
         Check.Bytes([2,0],LocalExpertJobPackets.Details(new(2,0,[],0,0)));
-        Check.Bytes([0,1,1,9,0,0,0,0,3,0,0,0,44,1,0,0],LocalExpertJobPackets.Details(new(0,1,[9],3,300)));
+        Check.Bytes([0,1,1,9,0,0,0,2,0,1,3,0,0,0,44,1,0,0],LocalExpertJobPackets.Details(new(0,1,[9],3,300){CardGrades=[0,1]}));
         Check.Bytes([0,2,1,9,0,0,0],LocalExpertJobPackets.Details(new(0,2,[9],3,300)));
         Check.Bytes([0,3,3,0,0,0,44,1,0,0],LocalExpertJobPackets.Details(new(0,3,[9],3,300)));
-        Check.Equal(19,LocalExpertJobPackets.Enchanted(true,5,299).Length);
+        Check.Bytes([1,1,5,0,0,0,0,43,1,0,0,2,0,0,0,1,0,0,0],LocalExpertJobPackets.Enchanted(true,5,299,2,1));
+        byte[] stall=[0,1,0,0,0,4,0xF4,1,0,0,10,0,20,0,0,0];
+        Check.True(LocalExpertJobPackets.ReadStall(stall) is {Kind:0,Fee:500,X:10,Y:20});
+        Check.True(LocalExpertJobPackets.ReadStall([3,0,0,0,0,0xF4,1,0,0,10,0,20,0,0,0]) is {Kind:3,Fee:500,X:10,Y:20});
+        Check.Throws<ProtocolException>(()=>LocalExpertJobPackets.ReadStall([1,..stall[1..]]));
+        Check.Throws<ProtocolException>(()=>LocalExpertJobPackets.ReadStall(stall[..14]));
+        LocalExpertStallView shown=new(3,7,4,38,1,10,20,500,[0,1]);
+        Check.Bytes([3,7,0,1,0,0,0,4,38,0,0,0,1,0,0,0,10,0,20,0,0xF4,1,0,0,0,2,0,1],LocalExpertJobPackets.StallShown(shown));
+        Check.Equal(25,LocalExpertJobPackets.StallShown(shown with {Kind=0}).Length);
+        Check.Bytes([1,3,7,0,44,1,0,0],LocalExpertJobPackets.StallVisited(shown,false,300));
+        Check.Bytes([1,0,4,0xF4,1,0,0,44,1,0,0],LocalExpertJobPackets.StallVisited(shown with {Kind=0},false,300));
+        Check.Bytes([7,0],LocalExpertJobPackets.StallRemoved(7));
         return Task.CompletedTask;
     }
 
@@ -43,10 +55,12 @@ internal static class ExpertJobTests
         foreach(byte job in new byte[]{1,2,3,4})Check.True(catalog.Table(job) is {Thresholds:[20,..],GiveUpCosts:[1000,..]},"Job table "+job);
         var enchanter=catalog.Table(1);
         Check.True(enchanter.CardRecipes.Length==6&&enchanter.CardRates[1].Rates[0]==100&&enchanter.Machines.Length==11&&enchanter.CardBeads.Count>500);
-        Check.True(catalog.Table(3).Disassembly.Count>10&&catalog.Table(3).RepairKit is {Level:80,Item:2610045,Count:1});
+        Check.True(catalog.Table(3).Disassembly.Count>10&&catalog.Table(3).SelfServicePart is {Rate:80,Item:2610045,Count:1});
         // 附加产物按组号取：传说用第 7 组（无尽的永恒/金色小晶块），不是第 6 组。
         var machine=catalog.Table(3);
         Check.True(machine.Disassembly.Where(x=>x.Key.Rarity==6).All(x=>x.Value is {BonusGroup:7,BigWinGroup:6}));
+        Check.True(machine.Disassembly.Where(x=>x.Key.Rarity==6).All(x=>x.Value.BigWinRate>0)&&machine.StallCharge==10000);
+        Check.True(LocalExpertJobRules.RepairPrice(300,299,300)==1&&LocalExpertJobRules.RepairPrice(300,0,300)==300);
         Check.True(machine.Bonuses.Where(x=>x.Group==7).Select(x=>x.Item).Order().SequenceEqual(new uint[]{3262,3332}));
         Check.True(machine.Disassembly.Where(x=>x.Key.Rarity==4).All(x=>x.Value is {BonusGroup:0,BigWinGroup:0}));
         Check.True(catalog.Formula(10015129) is {Job:1,Rank:1,Enchant:true,Inputs.Length:2});
@@ -222,12 +236,13 @@ internal static class ExpertJobTests
         Check.True(State() is {Grade:1,Endurance:300});
         ushort target=Slot(sword);
         long cards=Count(card),powder=Count(3227);
-        await Run(593,new PacketWriter().U16(1).U32(10015129).U8(2).U8(0).U16(target).U8(0).U16(Slot(card)).Bytes());
+        await Run(593,new PacketWriter().U16(Me().Id).U32(10015129).U8(2).U8(0).U16(target).U8(0).U16(Slot(card)).Bytes());
         var enchanted=LocalItemRules.All(Assets()).Single(x=>x.Location==0&&x.Slot==target);
         Check.True(enchanted.Attributes.Enchantment==card&&Count(card)==cards-1&&Count(3227)==powder-5&&State().Endurance==299);
-        await Run(236,[]);
-        Check.Equal(300,State().Endurance);
         await Refuse(236,[]);
+        await Run(603,[]);
+        Check.Equal(300,State().Endurance);
+        await Refuse(603,[]);
         await Refuse(240,[]);
         await Run(239,[]);
 
@@ -235,13 +250,13 @@ internal static class ExpertJobTests
         await Learn(3);
         await Refuse(240,[]);
         ushort spare=LocalItemRules.All(Assets()).First(x=>x.Location==0&&x.Template.TemplateId==sword&&x.Slot!=target).Slot;
-        await Run(235,new PacketWriter().U16(1).U8(0).U8(1).U16(spare).Bytes());
+        await Run(235,new PacketWriter().U16(Me().Id).U8(0).U8(1).U16(spare).Bytes());
         Check.True(LocalItemRules.All(Assets()).All(x=>x.Location!=0||x.Slot!=spare)&&State().Endurance==299);
         // 外网实报：分解师用自己的分解机分解史诗只出无色。史诗必出史诗灵魂，与 NPC 分解一致。
         long cubes=Count(3037),souls=Count(10158124),lights=Count(490023249);
         var batch=LocalItemRules.All(Assets()).Where(x=>x.Location==0&&x.Template.TemplateId is epic or mythic).ToArray();
         Check.True(batch.Length==9&&batch.Any(x=>x.Attributes is {Reinforcement:12,AmplificationValue:126}));
-        var request=new PacketWriter().U16(1).U8(0).U8(9);
+        var request=new PacketWriter().U16(Me().Id).U8(0).U8(9);
         foreach(var row in batch)request.U16(row.Slot);
         await Run(235,request.Bytes());
         Check.True(Count(3037)>cubes&&Count(10158124)>=souls+8&&Count(490023249)>lights&&State().Endurance==290);
@@ -258,5 +273,137 @@ internal static class ExpertJobTests
         Check.True(loaded.Job==3&&loaded.Experience==500&&loaded.Endurance==expected.Endurance&&loaded.Abandoned==3,"Reopened "+loaded);
         var view=LocalEntryModule.View(relogin.Proposed.Characters.Single());
         Check.True(view is {ExpertJob:3,ExpertJobExperience:500});
+    }
+
+    private static async Task Stalls()
+    {
+        using var resources=Pvf();
+        var items=new LocalPvfItemTemplates(resources);var catalog=items.ExpertJobs;
+        var craft=new LocalEquipmentCraftCatalog(resources);craft.Prepare([]);
+        var quests=new LocalQuestCatalog(resources);
+        LocalItemTemplate Template(uint id){items.PrepareGm(id);return items.GetGm(id)??throw new InvalidOperationException("Missing template "+id);}
+        const uint sword=401040091;
+        craft.PrepareUse(sword,catalog.Table(1).CardBeads.First().Value);
+        string type=craft.FindEquipment(sword)!.EquipmentType;
+        uint card=catalog.Table(1).CardBeads.Where(x=>catalog.CardRarity(x.Key)==0).First(x=>
+        {
+            try{craft.PrepareUse(sword,x.Value);return craft.FindEnchant(x.Value) is {} bead&&bead.CardTemplateId==x.Key&&bead.EquipmentTypes.Contains(type,StringComparer.OrdinalIgnoreCase);}
+            catch(InvalidDataException){return false;}
+        }).Key;
+        string root=Path.Combine(Program.Work,"stall-"+Guid.NewGuid().ToString("N")),path=Path.Combine(root,"players.sqlite3");
+        var store=SqliteStateStore.OpenPlayers(path,root);
+        await store.InitializeLocalEntryAsync(default);
+        await LocalTradeTests.Seed(store,"stallone",false);await LocalTradeTests.Seed(store,"stalltwo",false);
+        GameSession Open(string name)=>new(8,new Bootstrap(new LocalTradeExecutor(new LocalExpertJobExecutor(store,catalog,craft,Template,(_,_)=>{},
+            new LocalAssetsExecutor(store,new LocalEntryExecutor(store,new LocalEntryTests.SyntheticTemplates())))))){Account=name};
+        await using var one=Open("stallone");await using var two=Open("stalltwo");
+        LocalCharacter Who(GameSession s)=>s.Snapshot.Get<LocalAccountSnapshot>()!.Selected!;
+        LocalAssetsSnapshot Bag(GameSession s)=>s.Snapshot.Get<LocalAssetsSnapshot>()!;
+        LocalExpertJobState Job(GameSession s)=>LocalExpertJobRules.State(Who(s).Gameplay);
+        async Task Give(GameSession session,byte job)
+        {
+            await LocalTradeTests.Login(session);
+            using var scope=LocalAccountContext.Use(session.Account);
+            var account=session.Snapshot.Get<LocalAccountSnapshot>()!;var before=Bag(session);
+            var grants=Enumerable.Range(1,3).Select(i=>LocalGiftBoxRules.Grant(Template(sword),1,DateTimeOffset.UtcNow,(uint)(1000+i)))
+                .Concat(catalog.Formula(10015129)!.Inputs.Select(x=>new LocalAssetGrant(Template(x.Template),50,new(0,0)))).Append(new(Template(card),2,new(0,0))).ToImmutableArray();
+            var stats=new[]{"hp_max","mp_max","strength","vitality","intelligence","spirit","fire_resistance","water_resistance","dark_resistance",
+                "light_resistance","inventory_limit","hp_regen_speed","mp_regen_speed","move_speed","attack_speed","cast_speed","hit_recovery","jump_power","weight"}
+                .ToImmutableDictionary(k=>k,k=>k=="inventory_limit"?10000L:100L);
+            var character=account.Selected! with {Level=100,Stats=new(stats)};
+            character=character with {Gameplay=character.Gameplay with {ExpertJob=LocalExpertJobState.Empty with {Job=job,Grade=1,Endurance=3}}};
+            using var save=await store.PrepareGameplayChangeAsync(account,before,character,LocalAssetMutations.PlanChange(account,before,[],grants,new(Gold:9000)),default);
+            save.Commit();
+            await session.SubmitAsync(new Seed(save.ProposedAccount,save.ProposedAssets));
+        }
+        await Give(one,3);await Give(two,1);
+        ushort a=Who(one).Id,b=Who(two).Id;
+        await using var world=new LocalPartyWorld(new LocalPartyOptions{EnableUdp=false},new ServerOptions(),Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance,
+            LocalChannelCatalog.Read(Path.Combine(Program.Root,"Data","channel_info.etc"),publishAll:true))
+            {ExpertServices=new(new(catalog,craft,Template,(_,_)=>{}),store)};
+        var routes=LocalExpertJobModule.Routes([],catalog,quests,world).ToDictionary(r=>r.Key.Opcode,r=>r.Value);
+        var frames=new List<(GameSession Target,WirePacket Packet)>();
+        RouteContext Context(GameSession target)=>new(target,(raw,_)=>
+        {
+            frames.Add((target,PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient)));return ValueTask.CompletedTask;
+        },(_,_)=>ValueTask.CompletedTask){ChannelId=34};
+        async Task Enter(GameSession session,byte area)
+        {
+            var c=Who(session);
+            var view=new LocalCharacterView(c.Id,c.Name,c.Job,c.Level,0,1,new byte[92],true,38,area,450,234,5,3){Channel=34};
+            await world.EnterTownAsync(session,view,LocalEntryPackets.Mode0(view),default);
+        }
+        foreach(var s in new[]{one,two})
+        {
+            await world.RegisterAsync(s,Context(s).SendAsync,null,34,s.Account,Who(s).Id,default,Context(s));
+            await Enter(s,0);
+        }
+        ushort sequence=0;
+        async Task<string> Send(GameSession who,ushort op,byte[] body,IFrameHandler? handler=null)
+        {
+            frames.Clear();
+            var packet=PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,op,++sequence,body),TransportKind.Game,PacketDirection.ClientToServer);
+            if(BodyProbes.For(op) is {} probe)Check.True(probe.Accepts(packet));
+            var result=await (handler??routes[op]).HandleAsync(packet,Context(who),default);
+            return result.Outcome+" "+result.Detail;
+        }
+        bool Got(GameSession who,byte cls,ushort op,byte[]? body=null)=>frames.Any(f=>f.Target==who&&f.Packet.Class==cls&&f.Packet.Opcode==op
+            &&(body is null||f.Packet.Body.AsSpan().StartsWith(body)));
+        byte[] Stall(byte kind,uint fee)=>new PacketWriter().U8(kind).U32(1).U8(1).U32(fee).U16(450).U16(234).U16(0).Bytes();
+        byte[] Break(ushort owner,params ushort[] slots)
+        {
+            var w=new PacketWriter().U16(owner).U8(0).U8((byte)slots.Length);foreach(ushort s in slots)w.U16(s);return w.Bytes();
+        }
+        byte[] Target(ushort id)=>new PacketWriter().U16(id).Bytes();
+        ushort[] Swords(GameSession s)=>LocalItemRules.All(Bag(s)).Where(x=>x.Location==0&&x.Template.TemplateId==sword).Select(x=>x.Slot).ToArray();
+        async Task Stored(params GameSession[] sessions)
+        {
+            foreach(var s in sessions)
+            {
+                using var scope=LocalAccountContext.Use(s.Account);
+                Check.True(LocalItemRules.SameAssets(Bag(s),await store.ReadAssetsAsync(s.Snapshot.Get<LocalAccountSnapshot>()!,default)),"Stale "+s.Account);
+            }
+        }
+        // 任何拒绝都要回包，否则客户端界面会一直锁住。
+        var offline=LocalExpertJobModule.Routes([],catalog,quests).ToDictionary(r=>r.Key.Opcode,r=>r.Value);
+        await Send(one,590,Stall(0,500),offline[590]);Check.True(Got(one,1,590,[0,7]));
+        await Send(one,590,Stall(3,500));Check.True(Got(one,1,590,[0,7]));
+        await Send(one,590,Stall(0,10001));Check.True(Got(one,1,590,[0,7])&&!Got(two,0,525));
+        await Send(two,591,Target(a));Check.True(Got(two,1,591,[0,18]));
+
+        string opened=await Send(one,590,Stall(0,500));
+        Check.True(Got(one,1,590,[1])&&Got(one,0,525)&&Got(two,0,525,[0,(byte)a,(byte)(a>>8)]),opened);
+        await Send(one,590,Stall(0,500));Check.True(Got(one,1,590,[0,7]));
+        frames.Clear();await Enter(two,1);await Enter(two,0);Check.True(Got(two,0,525),"Arriving player must see the stall");
+        // 没有先访问摊位不能使用。
+        long paid=Bag(two).Gold;
+        await Send(two,235,Break(a,Swords(two)[0]));Check.True(Got(two,1,235,[0])&&Bag(two).Gold==paid);
+        await Send(two,591,Target(a));Check.True(Got(two,1,591,[1,0,1,0xF4,1,0,0,3,0,0,0]));
+        long earned=Bag(one).Gold;var used=Swords(two)[..2];
+        string served=await Send(two,235,Break(a,used));
+        Check.True(Got(two,1,235,[1])&&Got(two,0,13)&&Got(one,0,13)&&Got(one,0,205)&&Got(one,0,2),served);
+        Check.True(Bag(two).Gold==paid-1000&&Bag(one).Gold==earned+1000&&Job(one).Endurance==1&&Job(two)==LocalExpertJobState.Empty with {Job=1,Grade=1,Endurance=3});
+        Check.Equal(1,Swords(two).Length);await Stored(one,two);
+        // 剩余耐久不够整批时不收费；耐久用完自动收摊。
+        await Send(two,235,Break(a,Swords(two)[0],9));Check.True(Got(two,1,235,[0])&&Bag(two).Gold==paid-1000);
+        await Send(one,235,Break(a,Swords(one)[0]));
+        Check.True(Job(one).Endurance==0&&Got(one,0,526)&&Got(two,0,526,Target(a)));
+        await Send(two,591,Target(a));Check.True(Got(two,1,591,[0,18]));
+
+        // 附魔摊：卡片和材料由客人出，成败与费用同时落库。
+        await Send(two,590,Stall(3,700));Check.True(Got(two,1,590,[1])&&Got(one,0,525,[3]));
+        await Send(one,591,Target(b));Check.True(Got(one,1,591,new PacketWriter().U8(1).U8(3).U16(b).U32(3).Bytes()));
+        earned=Bag(two).Gold;paid=Bag(one).Gold;ushort gear=Swords(one)[0];
+        ushort cardSlot=LocalItemRules.All(Bag(one)).Single(x=>x.Location==0&&x.Template.TemplateId==card).Slot;
+        served=await Send(one,593,new PacketWriter().U16(b).U32(10015129).U8(2).U8(0).U16(gear).U8(0).U16(cardSlot).Bytes());
+        Check.True(Got(one,1,593,[1,1])&&Got(two,0,205),served);
+        Check.True(Bag(one).Gold==paid-700&&Bag(two).Gold==earned+700&&Job(two).Endurance==2
+            &&LocalItemRules.All(Bag(one)).Single(x=>x.Location==0&&x.Slot==gear).Attributes.Enchantment==card);
+        await Stored(one,two);
+        await Send(two,592,[]);Check.True(Got(one,0,526,Target(b))&&Got(two,0,526));
+        // 换区自动收摊。
+        await Send(two,590,Stall(3,700));frames.Clear();await Enter(two,1);
+        Check.True(Got(two,0,526));
+        await Send(one,591,Target(b));Check.True(Got(one,1,591,[0,18]));
     }
 }

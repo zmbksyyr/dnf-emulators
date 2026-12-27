@@ -120,7 +120,7 @@ internal static partial class SpecialAssetsIntegrationTests
         {using var socket=await restarted.Open();var packets=await Enter(socket);
             Check.Bytes([0,2,1,7],packets.Where(p=>p.Opcode==13).Select(p=>p.Body[0]).ToArray());
             Check.True(packets.Any(p=>p.Opcode==53));
-            foreach(var wallet in packets.Where(p=>p.Opcode==53))Check.Bytes(LocalEntryPackets.AccountWallet(45),wallet.Body);
+            foreach(var wallet in packets.Where(p=>p.Opcode==53))Check.Bytes(LocalEntryPackets.AccountWallet(45,0),wallet.Body);
             Check.True(packets.Any(p=>p.Opcode==105 && p.Body.Length>1));
             Check.True(restarted.Account.Selected!.Gameplay.SpecialAssets.Items.All(r=>r.Location==3));Check.Equal(seed.Items.Single(r=>r.Pet is not null).Pet,restarted.Account.Selected.Gameplay.SpecialAssets.Items.Single(r=>r.Pet is not null).Pet);}
     }

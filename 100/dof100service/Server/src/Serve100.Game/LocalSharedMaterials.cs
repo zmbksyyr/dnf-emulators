@@ -15,7 +15,7 @@ public static class LocalSharedMaterialRules
     // import; new shared grants use the matched fixed slot. Both are real grants.
     public static bool GrantSlot(LocalItemTemplate template,ushort slot)=>LocalItemQuickSlots.InventorySlot(template,slot)
         ||template.Kind==LocalItemKind.Stackable&&TrySlot(template.TemplateId,out ushort fixedSlot)&&slot==fixedSlot;
-    public static bool Plain(LocalItemAsset row)=>row.Template.Kind==LocalItemKind.Stackable&&LocalItemRules.OrdinaryNew(row)
+    public static bool Plain(LocalItemAsset row)=>row.Template.Kind==LocalItemKind.Stackable&&LocalItemRules.PlainCore(row)
         &&row.Attributes.QualitySeed==0&&row.Attributes.Durability==0;
     public static bool Stack(LocalItemAsset a,LocalItemAsset b)=>SameTemplate(a.Template,b.Template)&&a.Attributes==b.Attributes
         &&a.Raw119.Length==119&&b.Raw119.Length==119&&LocalItemRules.Bytes(a.Detail,b.Detail)

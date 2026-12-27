@@ -59,7 +59,7 @@ internal static class LocalAncientHeroLuckyBoxHostTests
         {
             executor.Status=status;executor.Reason="Asset destination category is full";frames.Clear();
             await handler.HandleAsync(request,context,default);
-            Check.Bytes([0,0,0],frames.Single(x=>x.Class==1).Body);
+            Check.Bytes([0,210,0],frames.Single(x=>x.Class==1).Body);
             Check.Bytes(LocalServerNoticePackets.Announcement("圣者遗物箱开启失败：物品栏对应分类空间不足，请整理背包后再开启。"),frames.Last().Body);
             Check.Equal((ushort)488,frames.Last().Opcode);
         }

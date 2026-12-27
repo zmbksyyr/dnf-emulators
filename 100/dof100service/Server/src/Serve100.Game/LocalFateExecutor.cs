@@ -51,7 +51,7 @@ public sealed class LocalFateExecutor(ILocalAssetsStore store,ILocalFateCatalog 
             bool planFromOwner=loaded&&command is (LocalFateNodeCommand or LocalFateAbilityReportCommand
                 or LocalFateFactionCommand or LocalFatePickupCommand)
                 &&oldAssets is not null&&oldAssets.Current(account)&&oldAssets.AccountRevision==account.AssetRevision
-                &&oldAssets.Cera==account.Cera&&oldAssets.AccountCargoGold==account.AccountCargoGold
+                &&oldAssets.Cera==account.Cera&&oldAssets.EventCera==account.EventCera&&oldAssets.AccountCargoGold==account.AccountCargoGold
                 &&oldAssets.Premium==account.Premium&&LocalFateExchangeRules.Same(oldAssets.Exchange,account.Exchange);
             var assets=planFromOwner?oldAssets!:await store.ReadAssetsAsync(account,token);
             LocalAssetsRules.Validate(assets,account);token.ThrowIfCancellationRequested();

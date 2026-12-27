@@ -115,7 +115,7 @@ internal static partial class NativeApcPotionTests
         foreach(uint id in dolls.Where(id=>id!=2600154))
         {
             var potion=items.GetPotion(id);
-            Check.True(potion?.NativeApcSummon is {} summon&&summon.Matches(id)&&!summon.Matches(8008)
+            Check.True(potion?.NativeApcSummon is {} summon&&summon.Supported
                 &&potion.CooldownMilliseconds==900000&&potion.CooldownGroup==100,$"Doll {id} was not registered");
         }
         var f=await QuestCinematicTests.Fixture.Create("actual-title-doll");

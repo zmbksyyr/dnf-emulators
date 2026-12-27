@@ -57,7 +57,7 @@ internal static partial class MedalDropTests
                 DROP VIEW s9a1_local_character_receipts;
                 DROP TABLE s9a1_local_receipt_index;
                 DROP TABLE s9a1_local_receipt_entries;
-                DROP TABLE s9a1_local_receipt_heads;
+                DROP TABLE s9a1_local_receipt_heads; ALTER TABLE s9a1_local_entry_accounts DROP COLUMN event_cera;
                 {table};
                 INSERT INTO s9a1_local_character_receipts
                   SELECT id,json_object('legacy:gem',json_object('Key','legacy:gem','Input','39','Result','saved','Revision',revision))

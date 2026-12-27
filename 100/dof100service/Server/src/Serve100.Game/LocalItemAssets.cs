@@ -99,7 +99,7 @@ public sealed record LocalItemAsset(Guid InstanceId,LocalItemTemplate Template,u
 public sealed record LocalAssetGrant(LocalItemTemplate Template,uint Count,LocalItemAttributes Attributes,
     ImmutableArray<byte> Raw119=default,ImmutableArray<byte> Detail=default,Guid PreserveIdentity=default);
 public sealed record LocalAssetDebit(Guid InstanceId,uint Count,LocalItemAsset? Expected=null);
-public sealed record LocalWalletChange(long Gold=0,long Coin=0,long Cera=0);
+public sealed record LocalWalletChange(long Gold=0,long Coin=0,long Cera=0,long EventCera=0);
 // Each business supplies its own stable source identity and full input/result, never a frame sequence.
 public sealed partial record LocalRewardReceipt(string Key,string Input,string Result,long Revision=0)
 {
@@ -136,6 +136,11 @@ public static class LocalItemRules
     public const ushort CommonInventorySlotCount=50;
     public const uint CommonInventoryMaximumCount=int.MaxValue;
     public static bool SharedLocation(byte location)=>location is 12 or 44 or CommonInventoryLocation;
+    // 发放物品的落点。账号公共栏物品只能放在公共栏，其余按各自背包页。
+    public static byte GrantLocation(LocalItemTemplate template)=>template.AccountCommonInventory?CommonInventoryLocation:BagLocation(template);
+    public static ushort GrantFirstSlot(LocalItemTemplate template)=>template.AccountCommonInventory?(ushort)0:BagFirstSlot(template);
+    public static ushort GrantLastSlot(LocalItemTemplate template,LocalAssetsSnapshot assets)
+        =>template.AccountCommonInventory?(ushort)(CommonInventorySlotCount-1):BagLastSlot(template,assets);
     public static uint StackCapacity(LocalItemTemplate template)=>template.AccountCommonInventory
         ?Math.Min(template.StackLimit,CommonInventoryMaximumCount):template.StackLimit;
     public static ushort BagLastSlot(LocalItemTemplate template,LocalAssetsSnapshot assets)
@@ -168,10 +173,7 @@ public static class LocalItemRules
         && (!t.PetConsumable || t.Kind==LocalItemKind.Stackable && !t.AccountCommonInventory && !t.FateCollection
             && t.FirstBagSlot==FirstPetConsumableSlot && t.LastBagSlot==LastPetConsumableSlot)
         && (t.Kind==LocalItemKind.Stackable ? t.WornSlot==ushort.MaxValue && t.MaximumDurability==0
-            : t.StackLimit==1 && (t.MaximumDurability>0 || t.Kind==LocalItemKind.Weapon
-                // 称号、首饰、辅助装备、魔法石、耳环、名称装饰、护石、旗帜的资源可以没有耐久。
-                || t is {Kind:LocalItemKind.Equipment,WornSlotIsNative:true,WornSlot:13 or (>=19 and <=23) or 25 or (>=30 and <=32)})
-                && t.WornSlot is >=12 and <=32);
+            : t.StackLimit==1 && t.WornSlot is >=12 and <=37);
     public static bool Position(LocalItemAsset item,LocalAssetsSnapshot assets)=>item.Template.FateCollection
         ?item.Location==44 && item.Slot<24 && item.Count==1
         :item.Template.AccountCommonInventory
@@ -187,21 +189,9 @@ public static class LocalItemRules
         LocalMedalInventory.Location=>LocalMedalInventory.Slot(item.Template,item.Slot),
         _=>false
     };
-    // Old stackable JSON predates weapon-only qualification metadata. Match
-    // only Unknown -> verified empty; preserve every other frozen template field.
-    // This neither rewrites saved facts nor authorizes an unknown weapon.
+    // 存档模板记录取得时的规则，资源解析方式变化后内容可能不同；同一个物品编号就是同一件道具。
     public static bool SameBoxSourceTemplate(LocalItemTemplate saved,LocalItemTemplate prepared)
-    {
-        if(saved==prepared)return true;
-        if(saved.Kind!=LocalItemKind.Stackable||prepared.Kind!=LocalItemKind.Stackable)return false;
-        // Legacy parsing mapped resource weekday0 to Thursday. Only compare a
-        // normalized copy of the same resource; the saved core/deadline stays intact.
-        if(SameAcquisitionWeekday(saved,prepared))saved=saved with {WeeklyDeletionDay=prepared.WeeklyDeletionDay};
-        if(LocalWeaponQualification.Unknown.Equals(saved.WeaponQualification)
-            && LocalWeaponQualification.None.Equals(prepared.WeaponQualification))
-            saved=saved with {WeaponQualification=prepared.WeaponQualification};
-        return saved==prepared;
-    }
+        =>saved.TemplateId==prepared.TemplateId&&saved.Kind==prepared.Kind;
     public static bool SameAcquisitionWeekday(LocalItemTemplate saved,LocalItemTemplate prepared)
         =>saved.WeeklyDeletionDay==prepared.WeeklyDeletionDay
             ||saved.WeeklyDeletionDay==4&&prepared.WeeklyDeletionDay==0
@@ -280,7 +270,7 @@ public static class LocalItemRules
     public static bool SameAssets(LocalAssetsSnapshot a,LocalAssetsSnapshot b)
     {
         if(!(a.UniqueAvatarGauge==b.UniqueAvatarGauge && a.Gold==b.Gold && a.AccountCargoGold==b.AccountCargoGold && a.Coin==b.Coin && a.Cera==b.Cera
-        && SameCashPurchases(a,b) && LocalOculusGuideBindingRules.Same(a,b) && a.Premium==b.Premium && a.TreasureGauge==b.TreasureGauge && a.Mileage==b.Mileage
+        && SameCashPurchases(a,b) && LocalOculusGuideBindingRules.Same(a,b) && a.Premium==b.Premium && a.TreasureGauge==b.TreasureGauge && a.Mileage==b.Mileage && a.EventCera==b.EventCera
         && LocalFateExchangeRules.Same(a.Exchange,b.Exchange) && a.PendingExchange==b.PendingExchange
         && a.AccountRevision==b.AccountRevision && a.PersonalCargoCapacity==b.PersonalCargoCapacity && a.AccountCargoCapacity==b.AccountCargoCapacity
         && a.BagExpansion==b.BagExpansion
@@ -367,7 +357,8 @@ public static class LocalItemRules
     // the ordinary-new restrictions, including unsupported detail rejection.
     public static bool SupportedNew(LocalItemAsset row)=>row.Attributes is
         {Amalgamation:0,FusionGrades:0,FusionSource:null,ChangeAbility:0,PendingChangeAbility:0}
-        &&(OrdinaryNew(row)||ReinforcedOrdinaryNew(row)||ForgedOrdinaryNew(row)
+        // 新生成的可堆叠道具不允许带来源不明的附加数据；已有道具的使用走 OrdinaryNew。
+        &&(row.Template.Kind==LocalItemKind.Stackable?PlainCore(row):OrdinaryNew(row)||ReinforcedOrdinaryNew(row)||ForgedOrdinaryNew(row)
             ||AmplifiedOrdinaryNew(row)||LocalMythologyRules.SupportedNew(row)||LocalOzmaCompound.SupportedNew(row));
     private static bool AmplifiedOrdinaryNew(LocalItemAsset row)
     {
@@ -395,7 +386,12 @@ public static class LocalItemRules
             ? OrdinaryNew(row with {Attributes=row.Attributes with {Forge=0},Raw119=row.Raw119.SetItem(0x57,0)})
             : row.Attributes.Reinforcement is >0 and <=31 && row.Raw119[10]==row.Attributes.Reinforcement
                 && OrdinaryNew(row with {Attributes=row.Attributes with {Forge=0,Reinforcement=0},Raw119=row.Raw119.SetItem(0x57,0).SetItem(10,0)}));
-    public static bool OrdinaryNew(LocalItemAsset row)=>
+    // 可堆叠道具没有强化、附魔等装备数据，只要未锁定、数据长度正确即可使用。
+    public static bool OrdinaryNew(LocalItemAsset row)=>row.Template.Kind==LocalItemKind.Stackable
+        ?!row.Attributes.Locked&&!row.Raw119.IsDefault&&row.Raw119.Length==119
+        :PlainCore(row);
+    /// <summary>实例上没有绑定、期限以外的任何附加数据。</summary>
+    internal static bool PlainCore(LocalItemAsset row)=>
         (!(row.Attributes.DisjointRestricted||row.Attributes.BanTransportStone||row.Attributes.EpicExchangeInstance)
             ||row.Template.Kind is LocalItemKind.Equipment or LocalItemKind.Weapon)
         && !row.Attributes.InitialAmplification&&row.Attributes.MagicSeal is null && row.Attributes.Mythology is null && row.Detail.IsEmpty && row.Attributes.Reinforcement==0
@@ -416,6 +412,18 @@ public static class LocalItemRules
 public static class LocalAssetMutations
 {
     internal const string DestinationFullReason="Asset destination category is full";
+    internal const string FullBagKey="FullBag";
+    internal static InvalidDataException Full(string message,byte location,ushort slot)
+    {
+        var error=new InvalidDataException(message);
+        error.Data[FullBagKey]=location switch
+        {
+            0=>slot switch {<65 and >=9=>"装备栏",<121=>"消耗品栏",<177=>"材料栏",<233=>"任务物品栏",<289=>"副职业栏",_=>"徽章栏"},
+            1=>"装扮栏",7=>slot>=216?"宠物消耗品栏":"宠物栏",LocalMedalInventory.Location=>"勋章宝珠栏",
+            LocalItemRules.CommonInventoryLocation=>"账号共享材料栏",_=>"物品栏"
+        };
+        return error;
+    }
     // Build only when a new slot is needed, after debits and stack merges.
     // The current list is authoritative when a grant switches containers.
     private struct GrantSlots
@@ -444,20 +452,20 @@ public static class LocalAssetMutations
         var rows=LocalItemRules.All(before).ToList();
         if(rows.Any(a=>a.InstanceId==source.InstanceId))throw new InvalidDataException("Mail source is already present in inventory");
         bool shared=LocalSharedMaterialRules.TrySlot(source.Template.TemplateId,out ushort sharedSlot);
-        byte destination=LocalItemRules.BagLocation(source.Template);
+        byte destination=LocalItemRules.GrantLocation(source.Template);uint capacity=LocalItemRules.StackCapacity(source.Template);
         if(shared&&!LocalSharedMaterialRules.Plain(source))throw new InvalidDataException("Shared mail material requires a plain frozen instance");
         var targets=ImmutableArray.CreateBuilder<LocalMailTransferTarget>();uint left=source.Count;
         if(source.Template.Kind==LocalItemKind.Stackable)
-            foreach(var row in rows.Where(a=>a.Location==destination && (shared?LocalSharedMaterialRules.IsShared(a):a.Slot<=LocalItemRules.BagLastSlot(a,before)) && LocalItemRules.Stack(a,source) && a.Count<a.Template.StackLimit).OrderBy(a=>a.Slot).ToArray())
+            foreach(var row in rows.Where(a=>a.Location==destination && (shared?LocalSharedMaterialRules.IsShared(a):a.Slot<=LocalItemRules.GrantLastSlot(source.Template,before)) && LocalItemRules.Stack(a,source) && a.Count<capacity).OrderBy(a=>a.Slot).ToArray())
             {
-                uint take=Math.Min(left,row.Template.StackLimit-row.Count);
+                uint take=Math.Min(left,capacity-row.Count);
                 rows[rows.IndexOf(row)]=row with {Count=checked(row.Count+take)};
                 targets.Add(new(row.InstanceId,row.Slot,take));left-=take;if(left==0)break;
             }
         if(left>0)
         {
-            ushort first=shared?sharedSlot:LocalItemRules.BagFirstSlot(source.Template);
-            ushort last=shared?sharedSlot:LocalItemRules.BagLastSlot(source.Template,before);
+            ushort first=shared?sharedSlot:LocalItemRules.GrantFirstSlot(source.Template);
+            ushort last=shared?sharedSlot:LocalItemRules.GrantLastSlot(source.Template,before);
             var occupied=new GrantSlots().For(rows,destination,last);
             int slot=Array.IndexOf(occupied,false,first,last-first+1);
             if(slot<0)throw new InvalidDataException(DestinationFullReason);
@@ -491,7 +499,8 @@ public static class LocalAssetMutations
         var next=PlanItems(account,before,debits,grants,placement) with
         {
             LastMove=null,Gold=Balance(before.Gold,wallet.Gold,uint.MaxValue),
-            Coin=Balance(before.Coin,wallet.Coin,uint.MaxValue),Cera=Balance(before.Cera,wallet.Cera,int.MaxValue)
+            Coin=Balance(before.Coin,wallet.Coin,uint.MaxValue),Cera=Balance(before.Cera,wallet.Cera,int.MaxValue),
+            EventCera=Balance(before.EventCera,wallet.EventCera,int.MaxValue)
         };
         if(receipt is not null)next=LocalReceiptAdditions.Append(next,receipt);
         LocalAssetCarryingRules.ValidateTransition(account,before,next,nextCharacter);return next;
@@ -521,9 +530,9 @@ public static class LocalAssetMutations
         foreach(var grant in grants)
         {
             var raw=grant.Raw119.IsDefault?ImmutableArray.CreateRange(new byte[119]):grant.Raw119;
-            byte destination=grant.Template.AccountCommonInventory?LocalItemRules.CommonInventoryLocation:LocalItemRules.BagLocation(grant.Template);
-            ushort first=grant.Template.AccountCommonInventory?(ushort)0:LocalItemRules.BagFirstSlot(grant.Template);
-            ushort last=grant.Template.AccountCommonInventory?(ushort)(LocalItemRules.CommonInventorySlotCount-1):LocalItemRules.BagLastSlot(grant.Template,before);
+            byte destination=LocalItemRules.GrantLocation(grant.Template);
+            ushort first=LocalItemRules.GrantFirstSlot(grant.Template);
+            ushort last=LocalItemRules.GrantLastSlot(grant.Template,before);
             uint capacity=LocalItemRules.StackCapacity(grant.Template);
             var sample=new LocalItemAsset(grant.PreserveIdentity,grant.Template,1,destination,first,grant.Attributes,raw,grant.Detail.IsDefault?[]:grant.Detail);
             // Identity-preserving transfers keep their exact reserved instance.
@@ -576,7 +585,7 @@ public static class LocalAssetMutations
                     useQuickSlots && LocalItemQuickSlots.PreferOnGrant(grant.Template)
                         ?LocalItemQuickSlots.AcquisitionSlots(grant.Template,before,placement==Placement.GroundPickup).FirstOrDefault(n=>!occupied[n],-1)
                         :Array.IndexOf(occupied,false,first,last-first+1);
-                if(slot<0)throw new InvalidDataException(DestinationFullReason);
+                if(slot<0)throw Full(DestinationFullReason,destination,first);
                 occupied[slot]=true;
                 uint take=Math.Min(left,capacity);
                 if(grant.PreserveIdentity!=Guid.Empty && (left!=grant.Count || take!=grant.Count || items.Any(x=>x.InstanceId==grant.PreserveIdentity)))

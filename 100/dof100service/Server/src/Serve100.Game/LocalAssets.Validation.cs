@@ -113,6 +113,7 @@ public static partial class LocalAssetsRules
             throw new InvalidDataException("Aura skin unlock requires its dedicated ticket proof");
         if(before.TreasureGauge!=next.TreasureGauge)throw new InvalidDataException("Treasure gauge changes require their dedicated lucky-box proof");
         LocalMileageRules.ValidateTransition(before,next);
+        if(next.EventCera<before.EventCera)throw new InvalidDataException("Event tokens cannot be spent by a gameplay change");
         LocalPremiumRules.ValidateNewWear(account,before,character,next);
         LocalSkillBuilds.Validate(character.Gameplay);
         LocalSkillStyles.ValidateTransition(previous.Gameplay,character.Gameplay,previous.Level!=character.Level);
@@ -319,7 +320,7 @@ public static partial class LocalAssetsRules
                 var old=oldInventory.SingleOrDefault(a=>a.InstanceId==target.InstanceId);
                 var retained=retainedSources.GetValueOrDefault(target.InstanceId);
                 bool batchTarget=old is null && retained is {Length:1} && LocalItemRules.Stack(retained[0].Source,receipt.Source);
-                if(target.Count==0 || row is null || row.Location!=LocalItemRules.BagLocation(receipt.Source.Template) || row.Slot!=target.Slot
+                if(target.Count==0 || row is null || row.Location!=LocalItemRules.GrantLocation(receipt.Source.Template) || row.Slot!=target.Slot
                     ||!(target.InstanceId==receipt.Source.InstanceId?Frozen(receipt.Source,row):LocalItemRules.Stack(receipt.Source,row))
                     || target.InstanceId!=receipt.Source.InstanceId && !(old is not null && LocalItemRules.Stack(old,receipt.Source) || batchTarget)
                     || target.InstanceId==receipt.Source.InstanceId && old is not null)
@@ -379,8 +380,8 @@ public static partial class LocalAssetsRules
             || actual.PersonalCargoCapacity!=planned.PersonalCargoCapacity || actual.AccountCargoCapacity!=planned.AccountCargoCapacity
             || actual.UniqueAvatarGauge!=planned.UniqueAvatarGauge || actual.BagExpansion!=planned.BagExpansion || !LocalItemRules.SameCashPurchases(actual,planned)
             || !LocalOculusGuideBindingRules.Same(actual,planned)
-            || actual.Receipts.Count!=planned.Receipts.Count || actual.LastMove!=planned.LastMove || actual.Premium!=planned.Premium || actual.TreasureGauge!=planned.TreasureGauge || actual.Mileage!=planned.Mileage)return false;
-        bool shared=before.AccountCargoGold!=planned.AccountCargoGold || before.UniqueAvatarGauge!=planned.UniqueAvatarGauge || before.Cera!=planned.Cera || before.Mileage!=planned.Mileage || before.Premium!=planned.Premium || before.TreasureGauge!=planned.TreasureGauge || before.AccountCargoCapacity!=planned.AccountCargoCapacity
+            || actual.Receipts.Count!=planned.Receipts.Count || actual.LastMove!=planned.LastMove || actual.Premium!=planned.Premium || actual.TreasureGauge!=planned.TreasureGauge || actual.Mileage!=planned.Mileage || actual.EventCera!=planned.EventCera)return false;
+        bool shared=before.AccountCargoGold!=planned.AccountCargoGold || before.UniqueAvatarGauge!=planned.UniqueAvatarGauge || before.Cera!=planned.Cera || before.Mileage!=planned.Mileage || before.EventCera!=planned.EventCera || before.Premium!=planned.Premium || before.TreasureGauge!=planned.TreasureGauge || before.AccountCargoCapacity!=planned.AccountCargoCapacity
             || !LocalItemRules.SameCashPurchases(before,planned) || !LocalOculusGuideBindingRules.Same(before,planned)
             || (before.Items!=planned.Items||before.Weapons!=planned.Weapons)&&!Cargo(before).SequenceEqual(Cargo(planned));
         if(actual.AccountRevision!=before.AccountRevision+(shared?1:0))return false;

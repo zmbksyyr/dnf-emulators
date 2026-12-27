@@ -45,8 +45,8 @@ public sealed class LocalExperienceItemModule(ILocalExperienceItemCatalog catalo
                             :LocalExperienceBookPackets.Accepted(slot,outcome.ExperienceAward)
                         :LocalExperienceBookPackets.Rejected()
                     :outcome.Result==LocalExperienceItemStatus.Used?LocalPotionPackets.Accepted(use!):LocalPotionPackets.Rejected(use!),false)};
-            if(book&&outcome.Result is LocalExperienceItemStatus.Rejected or LocalExperienceItemStatus.PersistenceFailure)
-                bodies.Add((0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(BookFailure(outcome)),false));
+            if(outcome.Result is LocalExperienceItemStatus.Rejected or LocalExperienceItemStatus.PersistenceFailure)
+                bodies.Add((0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(book?BookFailure(outcome):LocalUseItemRules.Notice(outcome.Reason)),false));
             if(outcome.Result is LocalExperienceItemStatus.Used or LocalExperienceItemStatus.Replay)
             {
                 if(outcome.Account.Selected is not {} character||outcome.Assets is not {} assets)

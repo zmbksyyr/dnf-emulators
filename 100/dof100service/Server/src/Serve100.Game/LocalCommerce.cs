@@ -140,8 +140,9 @@ public static partial class LocalMailboxRules
                 BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(20),grant.Attributes.AmplificationValue);
                 raw=bytes.ToImmutableArray();
             }
-            var asset=new LocalItemAsset(Guid.Empty,grant.Template,grant.Count,LocalItemRules.BagLocation(grant.Template),grant.Template.FirstBagSlot,grant.Attributes,raw,[]);
-            bool valid=LocalItemRules.OrdinaryNew(asset)
+            var asset=new LocalItemAsset(Guid.Empty,grant.Template,grant.Count,LocalItemRules.GrantLocation(grant.Template),
+                grant.Template.AccountCommonInventory?(ushort)0:grant.Template.FirstBagSlot,grant.Attributes,raw,[]);
+            bool valid=(asset.Template.Kind==LocalItemKind.Stackable?LocalItemRules.PlainCore(asset):LocalItemRules.OrdinaryNew(asset))
                 || allowUpgrades&&grant.Template.Kind!=LocalItemKind.Stackable&&LocalEquipmentCraftRules.Ordinary(asset);
             if(!valid || asset.Attributes.Durability>asset.Template.MaximumDurability
                 || asset.Template.Kind!=LocalItemKind.Stackable && (asset.Count!=1 || asset.Attributes.QualitySeed is 0 or >=999999999))

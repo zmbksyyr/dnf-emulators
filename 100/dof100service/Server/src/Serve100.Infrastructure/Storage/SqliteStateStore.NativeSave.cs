@@ -40,10 +40,11 @@ public sealed partial class SqliteStateStore
         long vaultGold=Wallet("SELECT money FROM native_account_vault WHERE account_id=@p0");
         long cash=Wallet("SELECT cash FROM native_cash_wallet WHERE account_id=@p0");
         long points=Wallet("SELECT points FROM native_cash_points WHERE account_id=@p0");
+        long eventPoints=Wallet("SELECT event_points FROM native_cash_points WHERE account_id=@p0");
         to.Execute("""
-            UPDATE local_entry_accounts SET cera=@p0,mileage=@p1,cargo_capacity=@p2,cargo_gold=@p3,
+            UPDATE local_entry_accounts SET cera=@p0,event_cera=@p6,mileage=@p1,cargo_capacity=@p2,cargo_gold=@p3,
                 character_slot_expansion=MAX(character_slot_expansion,@p4) WHERE account=@p5
-            """,cash,points,capacity,vaultGold,Math.Max(0,roster.Select(r=>r.Slot+1).DefaultIfEmpty().Max()-LocalCharacterSlots.BaseCapacity),account);
+            """,cash,points,capacity,vaultGold,Math.Max(0,roster.Select(r=>r.Slot+1).DefaultIfEmpty().Max()-LocalCharacterSlots.BaseCapacity),account,eventPoints);
         if(roster.Count==0)return 0;
         if(refresh is {All:false}&&!refresh.AssetsChanged&&!roster.Any(r=>refresh.HasCharacterChange(r.Id)))return roster.Count;
 

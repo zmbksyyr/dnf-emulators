@@ -117,13 +117,13 @@ internal static class LocalGmWebValues
                 if(live!=null)
                 {
                     // Keep the actual player's selection and inventory. Only the roster and shared wallet changed.
-                    var updated=live with {Characters=result.Account.Characters,Cera=result.Account.Cera,AccountCargoGold=result.Account.AccountCargoGold,
+                    var updated=live with {Characters=result.Account.Characters,Cera=result.Account.Cera,EventCera=result.Account.EventCera,AccountCargoGold=result.Account.AccountCargoGold,
                         AssetRevision=result.Account.AssetRevision,Premium=result.Account.Premium,Exchange=result.Account.Exchange};
                     publish=[updated];
                     if(live.Selected!=null&&context.Snapshot.Get<LocalAssetsSnapshot>() is {} current)
                     {
                         if(!current.Current(live))throw new LocalEntryLeaseException();
-                        var shared=current with {Cera=updated.Cera,AccountRevision=updated.AssetRevision,
+                        var shared=current with {Cera=updated.Cera,EventCera=updated.EventCera,AccountRevision=updated.AssetRevision,
                             Premium=updated.Premium,Exchange=updated.Exchange};
                         // 账号金库由全部角色共用，正在线的角色也要换上新内容。
                         if(command.Intent is LocalGmCargoCommand or LocalGmAuctionCommand or LocalGmItemCommand {Action:LocalGmItemAction.Manage}

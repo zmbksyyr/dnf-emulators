@@ -210,7 +210,7 @@ internal static partial class CommerceIntegrationTests
             {
                 await Send(1,799999,64,53,851);
                 Check.Bytes(LocalCommercePackets.CashRejected(799999,20),frames[0].Body);
-                Check.Bytes(LocalEntryPackets.AccountWallet(before.Cera),frames[1].Body);
+                Check.Bytes(LocalEntryPackets.AccountWallet(before.Cera,0),frames[1].Body);
                 Check.Bytes(LocalCommerceModule.CashLimitsPacket(before,context.CashPurchaseLimits),frames[2].Body);
                 Sql(path,"CREATE TRIGGER reject_native_cash BEFORE INSERT ON local_item_assets BEGIN SELECT RAISE(ABORT,'test rollback'); END");
                 await Send(2,105313,64);
@@ -225,7 +225,7 @@ internal static partial class CommerceIntegrationTests
                 var item=LocalItemRules.All(saved).Single(row=>row.Template.TemplateId==CashOrdinaryPurchaseTests.Source);
                 Check.Equal((uint)seq,item.Count);Check.Equal(before.Cera-seq*100,saved.Cera);
                 Check.Bytes(LocalCommercePackets.CashBought(105313),frames[0].Body);
-                Check.Bytes(LocalEntryPackets.AccountWallet(saved.Cera),frames[1].Body);
+                Check.Bytes(LocalEntryPackets.AccountWallet(saved.Cera,0),frames[1].Body);
                 Check.Bytes(LocalAssetsPackets.OrdinaryBagUpdate(null,[LocalAssetsModule.ItemView(item)]),frames[3].Body);
                 Check.Bytes(LocalSpecialAssetsPackets.AvatarBag([]),frames[4].Body);
                 Check.Bytes(LocalCommerceModule.CashLimitsPacket(saved,context.CashPurchaseLimits),frames[5].Body);

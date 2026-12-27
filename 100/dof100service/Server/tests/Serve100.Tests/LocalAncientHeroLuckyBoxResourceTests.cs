@@ -25,9 +25,9 @@ internal static class LocalAncientHeroLuckyBoxResourceTests
             +"[treasure gage info]\n`grade b` 10 `grade a` 10 `grade s` 10 `grade ss` 10\n[/treasure gage info]\n[treasure gage max]\n1000\n"
             +"[multi open bonus multiply count]\n2\n[limited item random]\n21 1 250 1 22 1 750 1\n[/limited item random]\n";
     }
-    private static LocalPvfAncientHeroLuckyBoxCatalog Catalog(string? configuration=null,string reward=Reward,bool commerceRoots=false)
+    private static LocalPvfAncientHeroLuckyBoxCatalog Catalog(string? configuration=null,string reward=Reward,bool commerceRoots=false,string place="`[seria room]` `[dont use assult]`")
     {
-        var texts=new Dictionary<string,string>{{"source",Source},{"reward",reward},{"limited1",Reward},{"limited2",Reward},
+        var texts=new Dictionary<string,string>{{"source",Source.Replace("`[seria room]` `[dont use assult]`",place)},{"reward",reward},{"limited1",Reward},{"limited2",Reward},
             {LocalPvfAncientHeroLuckyBoxCatalog.ConfigurationPath,configuration??Configuration()}};
         var index=new Dictionary<long,string>{{490708135,"source"},{20,"reward"},{21,"limited1"},{22,"limited2"}};
         if(commerceRoots)
@@ -60,6 +60,9 @@ internal static class LocalAncientHeroLuckyBoxResourceTests
             var catalog=Catalog(text);Check.Equal(0,catalog.Prepare([490708135]));Check.Equal(0,catalog.Templates.Count());
             Check.True(catalog.Unavailable.ContainsKey(490708135));Check.True(catalog.FindLuckyBox(490708135) is null);
         }
+        // 490018197 只写了赛丽亚房间，没有攻坚队限制；其他地点仍拒绝。
+        Check.Equal(1,Catalog(place:"`[seria room]`").Prepare([490708135]));
+        Check.Equal(0,Catalog(place:"`[village]`").Prepare([490708135]));
         var bad=Catalog(reward:Reward+"[unverified expiration]\n30\n");Check.Equal(0,bad.Prepare([490708135]));Check.Equal(0,bad.Templates.Count());
         return Task.CompletedTask;
     }
@@ -68,6 +71,8 @@ internal static class LocalAncientHeroLuckyBoxResourceTests
         using var config=EffectiveConfiguration.Load(Program.Root);using var provider=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
         var catalog=new LocalPvfAncientHeroLuckyBoxCatalog(provider);
         Check.True(catalog.Prepare([490708135])==1,catalog.Unavailable.GetValueOrDefault(490708135u,"Lucky-box complete resource unavailable"));
+        var both=new LocalPvfAncientHeroLuckyBoxCatalog(provider);
+        Check.True(both.Prepare([490708135,490018197])==2,both.Unavailable.GetValueOrDefault(490018197u,"490018197 unavailable"));
         var row=catalog.FindLuckyBox(490708135)!;
         Check.Equal(45,catalog.Templates.Count());Check.Equal(45,row.Rewards.Sum(x=>x.Value.Length));Check.Equal(2,row.LimitedRewards.Length);
         Check.Equal(1000u,row.LimitedRewards.Aggregate(0u,(sum,x)=>sum+x.Weight));Check.Equal(100000u,row.Types.Aggregate(0u,(sum,x)=>sum+x.Weight));

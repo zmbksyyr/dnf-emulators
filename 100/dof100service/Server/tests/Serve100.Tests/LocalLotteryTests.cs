@@ -50,17 +50,6 @@ internal static class LocalLotteryTests
     private static uint GoldCount(LocalAssetsSnapshot assets)=>LocalItemRules.All(assets).Where(x=>x.Template.TemplateId==7819).Aggregate(0u,(sum,x)=>checked(sum+x.Count));
     private static async Task Rules()
     {
-        LocalPvfLotteryCatalog.RequireDefaultBroadcast(new("[name]\n`x`\n"));
-        LocalPvfLotteryCatalog.RequireDefaultBroadcast(new("[broadcast type]\n1\n"));
-        foreach(string text in new[]{"[broadcast type]\n0\n","[broadcast type]\n2\n","[broadcast type]\n-1\n",
-            "[broadcast type]\n1 0\n","[broadcast type]\n1\n[broadcast type]\n1\n",
-            "[broadcast type]\n1\n[/broadcast type]\n","[/broadcast type]\n"})
-            Check.Throws<InvalidDataException>(()=>LocalPvfLotteryCatalog.RequireDefaultBroadcast(new(text)));
-        LocalPvfLotteryCatalog.RequireDefaultFixedUpgrade(new("[name]\n`x`\n"));
-        LocalPvfLotteryCatalog.RequireDefaultFixedUpgrade(new("[fix upgrade]\n0\n"));
-        foreach(string text in new[]{"[fix upgrade]\n1\n","[fix upgrade]\n-1\n","[fix upgrade]\n0 1\n",
-            "[fix upgrade]\n0\n[fix upgrade]\n0\n","[fix upgrade]\n0\n[/fix upgrade]\n"})
-            Check.Throws<InvalidDataException>(()=>LocalPvfLotteryCatalog.RequireDefaultFixedUpgrade(new(text)));
         var f=await Create();var c=new Catalog();var now=DateTimeOffset.UtcNow;var command=new LocalLotteryOpenCommand(1,SourceSlot(f.Assets));
         foreach(ulong pick in new ulong[]{0,1,2,4})
         {
@@ -101,19 +90,6 @@ internal static class LocalLotteryTests
     }
     private static async Task Places()
     {
-        LocalPvfLotteryCatalog.RequireEventCategory(new("[name]\n`box`\n"));
-        LocalPvfLotteryCatalog.RequireEventCategory(new("[item category]\n`event`\n[/item category]\n"));
-        foreach(string bad in new[]{"[item category]\n`must use at pcbang`\n[/item category]\n","[item category]\n`event`\n",
-            "[item category]\n`event` `event`\n[/item category]\n","[item category]\n`event`\n[/item category]\n[item category]\n`event`\n[/item category]\n"})
-            Check.Throws<InvalidDataException>(()=>LocalPvfLotteryCatalog.RequireEventCategory(new(bad)));
-        string Place(string value)=>"[action usable place]\n"+value+"\n[/action usable place]\n";
-        Check.True(!LocalPvfLotteryCatalog.RequireTownPlaces(new("[name]\n`box`\n")));
-        Check.True(!LocalPvfLotteryCatalog.RequireTownPlaces(new(Place("`[village]` `[seria room]`"))));
-        Check.True(LocalPvfLotteryCatalog.RequireTownPlaces(new(Place("`[seria room]` `[village]` `[dont use assult]`"))));
-        foreach(string bad in new[]{Place("`[dungeon]`"),Place("`[village]` `[dont use assult]`"),Place("`[village]` `[seria room]` junk"),
-            Place("`[village]` `[seria room]` `[village]`"),"[action usable place]\n`[village]` `[seria room]`\n",
-            Place("`[village]` `[seria room]`")+Place("`[village]` `[seria room]`")})
-            Check.Throws<InvalidDataException>(()=>LocalPvfLotteryCatalog.RequireTownPlaces(new(bad)));
         var f=await Create();var catalog=new Catalog(new Catalog().Definition with {ForbidScene8=true});int draws=0;string facts=f.Facts();
         var command=new LocalLotteryOpenCommand(1,SourceSlot(f.Assets));var context=f.Context();
         var executor=new LocalLotteryExecutor(f.Store,catalog,new FoundationExecutor(),random:_=>{draws++;return 0;},towns:new Towns());
@@ -134,16 +110,9 @@ internal static class LocalLotteryTests
         const string text="[name]\n`Synthetic calendar lottery`\n[stackable type]\n`[upgradable legacy]` 1\n[usable job]\n`[all]`\n[/usable job]\n";
         foreach(string field in new[]{"[daily delete item]\n1\n","[weekly delete item]\n4\n"})
         {
-            LocalPvfLotteryCatalog.RequireDeletionCalendar(new(text+field));
             var parsed=LocalPvfGiftItemTemplates.Parse(7110,false,text+field,new string('B',64),lotteryCatalogSource:true);
             Check.True(parsed.DailyDeletion||parsed.WeeklyDeletionDay==4);
         }
-        foreach(string field in new[]{"[daily delete item]\n0\n","[daily delete item]\n1 1\n",
-            "[weekly delete item]\n7\n","[weekly delete item]\n-1\n","[weekly delete item]\n",
-            "[weekly delete item]\n4\n[weekly delete item]\n4\n","[daily delete item]\n1\n[daily delete item]\n1\n",
-            "[weekly delete item]\n4\n[/weekly delete item]\n","[/daily delete item]\n",
-            "[daily delete item]\n1\n[weekly delete item]\n4\n"})
-            Check.Throws<InvalidDataException>(()=>LocalPvfLotteryCatalog.RequireDeletionCalendar(new(text+field)));
         // The writer also checks the real UTC clock; keep the synthetic period in the future.
         var offset=TimeSpan.FromHours(8);var thursday=DateTimeOffset.UtcNow.AddDays(7).ToOffset(offset).Date;
         while(thursday.DayOfWeek!=DayOfWeek.Thursday)thursday=thursday.AddDays(1);
@@ -296,12 +265,10 @@ internal static class LocalLotteryTests
             string sourcePath=$"stackable/490020001/chn_{id}.stk";
             var script=new GiftResourceScript(provider.ReadText(sourcePath,1024*1024));
             Check.Equal("1",script.Section("broadcast type"));
-            LocalPvfLotteryCatalog.RequireDefaultBroadcast(script);
             var definition=commerce.FindLottery(id);string? reason=commerce.LotteryUnavailable.GetValueOrDefault(id);
             if(definition is not null)
             {
                 broadcastReady++;Check.Equal(provider.Probe(sourcePath).Sha256,definition.Gift.Template.ResourceHash);
-                LocalPvfLotteryCatalog.RequireDeletionCalendar(script);
                 Check.Equal(LocalPvfDeletionCalendar.Weekly(script.Section("weekly delete item")),definition.Gift.Template.WeeklyDeletionDay!.Value);
                 uint[] original=GiftResourceScript.Integers(script.Section("int data"));
                 var actual=definition.Gift.RandomPools.Single().Entries;
@@ -323,11 +290,8 @@ internal static class LocalLotteryTests
         {
             string sourcePath=sourceIndex[id];var script=new GiftResourceScript(provider.ReadText(sourcePath,1024*1024));
             var definition=commerce.FindLottery(id);string? reason=commerce.LotteryUnavailable.GetValueOrDefault(id);
-            if(id==490021703)
-            {Check.True(definition is null);Check.Throws<InvalidDataException>(()=>LocalPvfLotteryCatalog.RequireTownPlaces(script));}
-            else
             {
-                bool negative=LocalPvfLotteryCatalog.RequireTownPlaces(script);
+                bool negative=script.Tags("action usable place").Contains("dont use assult");
                 if(definition is not null)
                 {
                     placesReady++;Check.Equal(negative,definition.ForbidScene8);

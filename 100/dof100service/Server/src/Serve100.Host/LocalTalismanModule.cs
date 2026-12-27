@@ -38,7 +38,7 @@ public static class LocalTalismanModule
     }
     private static LocalTalismanView View(LocalTalismanRow row)=>new(row.Slot,row.Template,row.Sockets.ToArray());
     private static byte[] Wire(LocalTalismanRow row)=>LocalTalismanPackets.Row(row.Slot,row.Template,row.Sockets.AsSpan());
-    private static byte[] Inventory(LocalTalismanState state)
+    internal static byte[] Inventory(LocalTalismanState state)
         =>LocalTalismanPackets.Inventory(state.Rows.Where(x=>!x.Worn).OrderBy(x=>x.Slot).Select(Wire).ToArray());
     private static byte[] Worn(LocalTalismanState state,ushort slot)
         =>LocalTalismanPackets.Worn(slot,state.Rows.SingleOrDefault(x=>x.Worn&&x.Slot==slot) is {} row?View(row):null);

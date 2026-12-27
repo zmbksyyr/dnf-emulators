@@ -115,8 +115,6 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
             if(!LocalItemRules.ValidTemplate(template))throw new InvalidDataException("Prepared gift template is invalid");
             if(next.TryGetValue(template.TemplateId,out var existing) && existing!=template)
             {
-                if(!AddsGiftLifetime(existing,template))throw new InvalidDataException(
-                    $"Gift acquisition differs from the prepared ordinary template {template.TemplateId}: {Differences(existing,template)}");
                 // Gift definitions own their complete creation policy. Keep existing shop/quest acquisition
                 // contracts and saved templates intact instead of changing every unrelated grant path.
                 PrepareDiscard(existing);
@@ -149,18 +147,16 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
         if(LocalPvfInventoryDiscard.Parse(template,_resources.Text(path)) is {} discard)
             _discard=_discard.SetItem(template.TemplateId,discard);
     }
-    private static string Differences(LocalItemTemplate existing,LocalItemTemplate gift)
-        =>string.Join(", ",typeof(LocalItemTemplate).GetProperties().Where(p=>p.CanRead&&p.GetIndexParameters().Length==0)
-            .Select(p=>(p.Name,Old:p.GetValue(existing),New:p.GetValue(gift))).Where(x=>!Equals(x.Old,x.New))
-            .Select(x=>$"{x.Name} {x.Old??"null"} -> {x.New??"null"}"));
-    private static bool AddsGiftLifetime(LocalItemTemplate existing,LocalItemTemplate gift)
-        =>!existing.PvfGiftItem && gift.PvfGiftItem && gift with
-        {
-            PvfGiftItem=false,ResourceExpiration=null,RelativeLifetimeSeconds=0,DailyDeletion=false,WeeklyDeletionDay=null,FatigueTimeMonthlyDeletion=false,InitialSealed=false
-        }==existing;
     public LocalMagicSealDefinition? GetMagicSeal(uint template)=>_magicSeal.GetMagicSeal(template);
     public IEnumerable<uint> PreparedTemplateIds=>_templates.Keys;
     public static LocalItemTemplate Parse(uint id,bool equipment,string definition,string hash,
+        IReadOnlyList<LocalItemRequirementToken>? tokens=null)
+    {
+        try{return ParseExact(id,equipment,definition,hash,tokens);}
+        catch(InvalidDataException){return LocalPvfGiftItemTemplates.Parse(id,equipment,definition,hash,tokens);}
+    }
+    // 已知形状的物品沿用原有模板，存档里的同一物品才能继续堆叠。
+    internal static LocalItemTemplate ParseExact(uint id,bool equipment,string definition,string hash,
         IReadOnlyList<LocalItemRequirementToken>? tokens=null)
     {
         definition=definition.Replace("\r","");
@@ -250,10 +246,7 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
             var match=Regex.Match(type,@"^`\[([^\]]+)\]`(?:\s+\d+)?$");if(!match.Success)throw new InvalidDataException("Equipment type grammar unsupported");
             string label=match.Groups[1].Value.ToLowerInvariant();
             // Pinned100 CharacterPackets.ActorSlot converts source internal slots into the native worn space.
-            worn=label switch {"weapon"=>12,"title name"=>13,"coat"=>14,"shoulder"=>15,"pants"=>16,"waist"=>18,"shoes"=>17,
-                "amulet"=>19,"wrist"=>20,"ring"=>21,"support"=>22,"magic stone"=>23,"earring"=>25,"flag"=>32,
-                "support weapon"=>24,"name tag"=>30,"charm"=>31,"talisman"=>34,"talisman addition"=>35,"talisman third"=>36,"odd"=>37,
-                _=>throw new InvalidDataException("Special equipment requires an independent detail owner")};
+            worn=EquipmentSlot(label)??throw new InvalidDataException("Special equipment requires an independent detail owner");
             kind=label=="weapon"?LocalItemKind.Weapon:LocalItemKind.Equipment;first=9;last=64;limit=1;
             // 资源没写耐久就是 0：外网存档里的称号和首饰都按 0 保存。
             durability=checked((ushort)Integer(CommerceResourceTexts.Section(definition,"durability"),label is "flag" or "weapon"?0u:1u,ushort.MaxValue,fallback:0));
@@ -470,6 +463,9 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
         }
         return (hp.Length!=0 || mp.Length!=0) && Recovery(hp) && Recovery(mp);
     }
+    internal static ushort? EquipmentSlot(string label)=>label switch {"weapon"=>12,"title name"=>13,"coat"=>14,"shoulder"=>15,"pants"=>16,
+        "waist"=>18,"shoes"=>17,"amulet"=>19,"wrist"=>20,"ring"=>21,"support"=>22,"magic stone"=>23,"earring"=>25,"flag"=>32,
+        "support weapon"=>24,"name tag"=>30,"charm"=>31,"odd"=>37,_=>null};
     private static uint Integer(string value,uint minimum,uint maximum,uint? fallback=null)
     {
         if(value.Trim().Length==0 && fallback is {} defaultValue)return defaultValue;
