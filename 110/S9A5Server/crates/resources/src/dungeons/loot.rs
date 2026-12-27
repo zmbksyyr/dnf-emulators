@@ -125,12 +125,9 @@ pub(super) fn load(
     prep: &mut Preparation,
 ) -> Result<(Option<MaterialDrops>, GoldDrops, Option<EquipmentDrops>)> {
     let rates = prepared(&mut prep.rates, || DropRates::load(archive))?;
+    let (levels, templates) = drop_sources(rooms);
     let (restrict_items, restrict_gold) =
-        restricted_monsters(archive, rooms, monsters, &mut prep.restrictions)?;
-    let levels: BTreeSet<_> = rooms
-        .iter()
-        .flat_map(|room| room.enemies().map(|monster| monster.level))
-        .collect();
+        restricted_monsters(archive, templates, monsters, &mut prep.restrictions)?;
     let groups = DropGroups::load(archive, dungeon, &mut prep.tables, &mut prep.proxies)?;
     let materials = groups
         .as_ref()
@@ -753,16 +750,28 @@ impl DropRates {
     }
 }
 
+fn drop_sources(rooms: &[Room]) -> (BTreeSet<u8>, BTreeSet<u32>) {
+    let mut levels = BTreeSet::new();
+    let mut templates = BTreeSet::new();
+    for room in rooms {
+        // C39 也能结算战斗分层，通关后的演出不再引入掉落规则。
+        let layers = room.battle_layers().iter().flat_map(|layer| &layer.monsters);
+        for actor in room.enemies().chain(layers.filter(|m| !m.nonblocking)) {
+            levels.insert(actor.level);
+            if !actor.ai_character {
+                templates.insert(actor.template);
+            }
+        }
+    }
+    (levels, templates)
+}
+
 fn restricted_monsters(
     archive: &mut Archive,
-    rooms: &[Room],
+    ids: BTreeSet<u32>,
     monsters: &BTreeMap<i32, String>,
     restrictions: &mut BTreeMap<u32, (bool, bool)>,
 ) -> Result<(BTreeSet<u32>, BTreeSet<u32>)> {
-    let ids: BTreeSet<_> = rooms
-        .iter()
-        .flat_map(|room| room.enemies().filter(|m| !m.ai_character).map(|monster| monster.template))
-        .collect();
     let mut paths = BTreeMap::<_, Vec<_>>::new();
     for &id in &ids {
         if restrictions.contains_key(&id) {
@@ -869,6 +878,61 @@ mod tests {
 
     fn int(value: i32) -> Token {
         Token { kind: 0, value, text: None }
+    }
+
+    #[test]
+    #[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本 PVF"]
+    fn v50_native_pool_routes() -> Result<()> {
+        use crate::dungeons::{DungeonLoader, PvfDungeon};
+
+        let path = std::path::PathBuf::from(std::env::var_os("S9A5_PVF_INPUT").unwrap());
+        let mut archive = Archive::open(&path)?;
+        let mut items = ItemCatalog::parse(b"[]")?;
+        items.merge_from_pvf(&mut archive)?;
+        let mut loader = DungeonLoader::new(&mut archive, None, None);
+        for (id, town, area, mazes) in [
+            (3, 38, 2, &[0, 1][..]),
+            (5, 38, 2, &[0, 1][..]),
+            (11, 40, 7, &[0, 3][..]),
+            (12, 40, 7, &[0, 4][..]),
+            (100003221, 162, 1, &[0][..]),
+        ] {
+            for &maze in mazes {
+                let source = PvfDungeon {
+                    id,
+                    town,
+                    area,
+                    selection: 0,
+                    maze,
+                    drops: Default::default(),
+                    clear_experience: None,
+                };
+                let route = loader.configured(&source, &mut items)?;
+                if matches!(id, 3 | 5) {
+                    // 组 11001 的唯一普通项 10333156 未在两份物品索引登记。
+                    assert!(route.material_drops.is_none() && route.equipment_drops.is_none());
+                    continue;
+                }
+                let pool = route.equipment_drops.as_ref().context("缺少原生装备池")?;
+                let (count, level, rates) = if id == 100003221 {
+                    assert!(route.material_drops.is_some());
+                    (151, 140, [27, 2268])
+                } else {
+                    (191, 15, [50, 4200])
+                };
+                assert_eq!(pool.normal.rows.len(), count);
+                assert!(pool.normal.rows.iter().all(|(_, gear)| gear.is_some()));
+                assert_eq!(pool.rates[&level], rates);
+                let role_level = if id == 100003221 { 110 } else { 15 };
+                assert!(pool.normal.rows.iter().any(|(_, gear)| {
+                    let item = items.get(gear.as_ref().unwrap().drop.template).unwrap();
+                    item.worn_slot().is_some_and(|slot| {
+                        item.can_wear_in_slot(slot, role_level, 0, 0, |_| false)
+                    })
+                }), "副本 {id} 迷宫 {maze} 缺少本角色能穿戴的装备");
+            }
+        }
+        Ok(())
     }
 
     #[test]
@@ -993,6 +1057,34 @@ mod tests {
         assert!(castle[&2].materials.is_empty());
         assert_eq!(castle[&2].equipment, [(16, 0), (17, 3)]);
         assert!(tables.select(&selected(3, false), false).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn battle_layer_adds_its_level_and_restriction_source_only_until_clear() -> Result<()> {
+        use crate::dungeons::{Layer, Monster};
+
+        let mut room: Room = serde_json::from_str(r#"{"map":1,"cell":[0,0],"monsters":[
+            {"ordinal":0,"template":101,"level":5}
+        ]}"#)?;
+        let mut monsters: Vec<Monster> = serde_json::from_str(r#"[
+            {"ordinal":0,"template":102,"level":7},
+            {"ordinal":1,"template":103,"level":8,"nonblocking":true},
+            {"ordinal":2,"template":104,"level":7}
+        ]"#)?;
+        monsters[2].ai_character = true;
+        room.layers.push(Layer {
+            map: 2,
+            monsters,
+            key_offset: 1,
+            object_rewards: vec![],
+        });
+        assert_eq!(
+            drop_sources(std::slice::from_ref(&room)),
+            (BTreeSet::from([5, 7]), BTreeSet::from([101, 102]))
+        );
+        room.post_clear_scenes = true;
+        assert_eq!(drop_sources(&[room]), (BTreeSet::from([5]), BTreeSet::from([101])));
         Ok(())
     }
 
