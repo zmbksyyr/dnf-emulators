@@ -20,6 +20,16 @@ fn command(app: &App, s: &mut Session, op: u16, id: u16, tail: &[u8]) -> Result<
 }
 
 fn battle(app: &App, s: &mut Session, id: u16, dungeon: u32) -> Result<()> {
+    battle_with_rejoin(app, s, id, dungeon, None)
+}
+
+fn battle_with_rejoin(
+    app: &App,
+    s: &mut Session,
+    id: u16,
+    dungeon: u32,
+    mirror_slot: Option<u16>,
+) -> Result<()> {
     let character = s.selected.context("未选角")?;
     let quest = app
         .resources
@@ -48,8 +58,10 @@ fn battle(app: &App, s: &mut Session, id: u16, dungeon: u32) -> Result<()> {
         tournament::rounds(app, s, id, d, &packets)?;
         return command(app, s, 33, id, &[0; 5]);
     }
+    let mut replayed = false;
     for i in path(d)? {
         let room = &d.rooms[i];
+        let mut original = None;
         for layer in 0..=room.battle_layers().len() + usize::from(room.return_to_original) {
             if i != 0 || layer != 0 {
                 let mut movement = [0; 11];
@@ -57,7 +69,43 @@ fn battle(app: &App, s: &mut Session, id: u16, dungeon: u32) -> Result<()> {
                 movement[10] = u8::from(layer != 0);
                 packets = app.dispatch(s, 45, &movement, 101).context("C45")?;
             }
-            app.dispatch(s, 37, &[], 101).context("C37")?;
+            let loaded = app.dispatch(s, 37, &[], 101).context("C37")?;
+            if let Some(slot) = mirror_slot.filter(|_| room.return_to_original) {
+                let run = s.solo.as_ref().context("镜像战局中断")?;
+                if layer == 0 {
+                    let gate = room
+                        .monsters
+                        .iter()
+                        .position(|a| room.awaits_before_return(a))
+                        .context("缺少切层目标")?;
+                    original = Some((run.keys().to_vec(), run.keys()[gate]));
+                } else if layer == 1 {
+                    // 切层加载完毕后丢弃会话，重走选角、选图和入场。
+                    let before = run.clone();
+                    let assets = app.db.assets(character)?;
+                    let xp = app.db.get(character)?.experience;
+                    *s = login(app, 11, slot).0;
+                    assert_eq!(s.selected, Some(character));
+                    s.loc = Location::new(d.town, d.area, 1, 1);
+                    app.dispatch(s, 15, &d.selection.to_le_bytes(), 101)?;
+                    packets = app.dispatch(s, 16, &entry, 101)?;
+                    let map = &packets
+                        .iter()
+                        .find(|p| p.kind == 0 && p.id == 29)
+                        .context("续局缺少 N29")?
+                        .body;
+                    assert_eq!(
+                        (map[2], map[31], wire::u32at(map, 32)?),
+                        (0, 1, before.current_map())
+                    );
+                    assert!(s.solo_rebuild_original);
+                    assert!(!s.solo.as_ref().context("镜像未恢复")?.loaded);
+                    app.dispatch(s, 37, &[], 101)?;
+                    assert_eq!(s.solo.as_ref(), Some(&before));
+                    assert_eq!(app.db.assets(character)?, assets);
+                    assert_eq!(app.db.get(character)?.experience, xp);
+                }
+            }
             let run = s.solo.as_ref().context("战局中断")?;
             ensure!(run.room == i, "未到目标房间");
             let restored = layer != 0 && room.return_to_original && run.current_map() == room.map;
@@ -67,10 +115,23 @@ fn battle(app: &App, s: &mut Session, id: u16, dungeon: u32) -> Result<()> {
                     .find(|p| p.kind == 0 && p.id == 29)
                     .context("回访缺少 N29")?
                     .body;
-                ensure!(
-                    body.len() == 34 && body[2] == 2 && body[31..] == [0, 0, 0xff],
-                    "回访不应重建原房"
-                );
+                if let Some((keys, gate)) = &original {
+                    assert_eq!(
+                        (body[2], body[31], wire::u32at(body, 32)?),
+                        (2, 1, room.map)
+                    );
+                    assert_eq!(usize::from(body[36]), keys.len());
+                    assert_eq!(run.keys(), keys);
+                    assert!(run.defeated_actor(*gate) && !s.solo_rebuild_original);
+                    assert!(loaded.iter().any(|p| p.kind == 0
+                        && p.id == 38
+                        && wire::u16at(&p.body, 0).ok() == Some(*gate)));
+                } else {
+                    ensure!(
+                        body.len() == 34 && body[2] == 2 && body[31..] == [0, 0, 0xff],
+                        "回访不应重建原房"
+                    );
+                }
             }
             if quest.dungeon_movie.is_some()
                 && matches!(quest.objective, Objective::Battle(SoloObjective::ClearMap {map, ..}) if map == run.current_map())
@@ -112,11 +173,37 @@ fn battle(app: &App, s: &mut Session, id: u16, dungeon: u32) -> Result<()> {
                 } else {
                     body.extend(character.to_le_bytes());
                 }
-                app.dispatch(s, 39, &body, 102)
+                let killed = app
+                    .dispatch(s, 39, &body, 102)
                     .with_context(|| format!("C39 地图 {} 对象 {}", room.map, actor.template))?;
+                if restored && original.is_some() && killed.contains(&wire::n(31, [0])) {
+                    let cleared = app.db.solo_run(character, dungeon)?.context("清场未保存")?;
+                    assert!(cleared.defeated_actor(key) && cleared.cleared.is_some());
+                    let xp = app.db.get(character)?.experience;
+                    let progress = app.db.progress(character, quest.progress.id)?;
+                    let duplicate = app.dispatch(s, 39, &body, 102)?;
+                    assert_eq!(duplicate.len(), 2);
+                    assert_eq!(duplicate[0], wire::a(39, [1]));
+                    assert_eq!(duplicate[1].id, 38);
+                    assert_eq!(
+                        (
+                            wire::u16at(&duplicate[1].body, 0)?,
+                            wire::u16at(&duplicate[1].body, 2)?
+                        ),
+                        (key, 0)
+                    );
+                    assert_eq!(app.db.solo_run(character, dungeon)?, Some(cleared));
+                    assert_eq!(app.db.get(character)?.experience, xp);
+                    assert_eq!(app.db.progress(character, quest.progress.id)?, progress);
+                    replayed = true;
+                }
             }
         }
     }
+    ensure!(
+        mirror_slot.is_none() || replayed,
+        "未核对镜像续局的重复清场"
+    );
     ensure!(
         s.solo.as_ref().is_some_and(|r| r.cleared.is_some()),
         "未清场"
@@ -135,6 +222,16 @@ fn battle(app: &App, s: &mut Session, id: u16, dungeon: u32) -> Result<()> {
 }
 
 pub(in crate::tests) fn play(app: &App, s: &mut Session, id: u16, answer: u8) -> Result<()> {
+    play_with_rejoin(app, s, id, answer, None)
+}
+
+pub(in crate::tests) fn play_with_rejoin(
+    app: &App,
+    s: &mut Session,
+    id: u16,
+    answer: u8,
+    mirror_slot: Option<u16>,
+) -> Result<()> {
     let cat = &app.resources.quests.native_quests;
     let q = cat.get(id).context("未登记")?;
     let character = s.selected.context("未选角")?;
@@ -161,7 +258,7 @@ pub(in crate::tests) fn play(app: &App, s: &mut Session, id: u16, answer: u8) ->
         Ok(Location::new(town, area, x.try_into()?, y.try_into()?))
     };
     if let Some((dungeon, _)) = app.resources.quests.story_room(q) {
-        battle(app, s, id, dungeon)?;
+        battle_with_rejoin(app, s, id, dungeon, mirror_slot)?;
     } else {
         match &q.objective {
             Objective::Cinematic { town, area, .. } => {

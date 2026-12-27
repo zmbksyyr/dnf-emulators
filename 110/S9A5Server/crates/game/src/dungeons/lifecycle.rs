@@ -8,7 +8,7 @@ const DEATH_RETURN_SECONDS: u64 = 11;
 
 impl Run {
     pub fn start(id: u64, now: u64, dungeon: &SoloDungeon, difficulty: u8) -> Result<Self> {
-        ensure!(difficulty <= dungeon.maximum_difficulty(), "副本难度不可用");
+        ensure!(dungeon.allows_difficulty(difficulty), "副本难度不可用");
         let mut run = Self::new(id, now, dungeon);
         run.difficulty = difficulty;
         Ok(run)

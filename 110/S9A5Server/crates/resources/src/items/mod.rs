@@ -208,6 +208,18 @@ pub struct EnchantBead {
     pub cooldown_group: Option<u16>,
 }
 
+impl EnchantBead {
+    pub fn allows_slot(
+        &self, equipment: &ItemDefinition, worn: Option<u8>, can_equip: impl FnOnce(u8) -> bool,
+    ) -> bool {
+        let Some(slot) = equipment.equipment_slot else { return false };
+        !equipment.is_avatar() && !equipment.is_creature() && self.slots.contains(&slot)
+            && worn.is_none_or(|actual| {
+                actual == slot || (slot == 0 && actual == OFFHAND_WORN_SLOT && can_equip(actual))
+            })
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SocketMaterial {

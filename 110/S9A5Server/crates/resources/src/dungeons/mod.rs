@@ -9,7 +9,7 @@ mod loot;
 mod pvf;
 
 pub use experience::{ClearExperience, MonsterExperience};
-pub use pvf::{DungeonLoader, death_movies};
+pub use pvf::{DungeonLoader, death_movies, harlem};
 pub(crate) use pvf::decode_door_grid;
 
 use crate::{items::ItemCatalog, quests::milestones::RewardItem};
@@ -229,6 +229,17 @@ pub struct Monster {
 impl SoloDungeon {
     pub fn maximum_difficulty(&self) -> u8 {
         self.difficulty_level_bonus.len() as u8
+    }
+
+    pub fn designated_difficulty(&self) -> Option<u8> {
+        self.harlem().map(|rule| rule.difficulty)
+    }
+
+    pub fn allows_difficulty(&self, difficulty: u8) -> bool {
+        self.designated_difficulty().map_or_else(
+            || difficulty <= self.maximum_difficulty(),
+            |fixed| difficulty == fixed,
+        )
     }
 
     pub fn clear_reward(&self, difficulty: u8) -> u32 {

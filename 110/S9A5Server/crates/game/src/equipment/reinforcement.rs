@@ -75,10 +75,7 @@ impl Assets {
         let previous = gear.forging();
         let (count, success, target_level) = if let Some(rules) = npc {
             let quote = rules.quote(definition, previous)?;
-            ensure!(
-                material.template == quote.material && material.metadata.is_null(),
-                "普通锻造材料不可使用"
-            );
+            ensure!(material.template == quote.material, "普通锻造材料不可使用");
             (quote.count, quote.success, previous + 1)
         } else {
             let source_definition = items.get(material.template)?;
@@ -103,7 +100,9 @@ impl Assets {
             )
         };
         ensure!(
-            material.quantity >= count && material.trade_lock_until.is_none(),
+            material.quantity >= count
+                && material.trade_lock_until.is_none()
+                && material.metadata.is_null(),
             "锻造材料不足或不可使用"
         );
         let roll = if matches!(success, 0 | 10_000) {
@@ -302,7 +301,6 @@ impl Assets {
                 && definition
                     .equipment_slot
                     .is_some_and(|slot| matches!(slot, 0 | 2..=11 | 13))
-                && self.items[source].metadata.is_null()
         } else {
             !definition.reinforcement_blocked
                 && definition.equipment_slot.is_some_and(|slot| slot < 14)
@@ -326,8 +324,8 @@ impl Assets {
             .checked_sub(1)
             .context("强化券已用完")?;
         ensure!(
-            self.items[source].trade_lock_until.is_none(),
-            "交易保护中的强化券不可使用"
+            self.items[source].trade_lock_until.is_none() && self.items[source].metadata.is_null(),
+            "强化券带有附加属性或处于交易保护中"
         );
         let roll = if ticket.success_chance == 100 {
             0

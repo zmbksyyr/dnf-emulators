@@ -11,6 +11,7 @@ mod tournament;
 mod maps;
 mod grid;
 mod sudden;
+pub mod harlem;
 #[cfg(test)]
 mod ordinary_actors;
 #[cfg(test)]
@@ -217,6 +218,9 @@ impl SoloDungeon {
         let maze = mazes
             .nth(usize::from(config.maze))
             .context("PVF 迷宫不存在")?;
+        if entrance.harlem.is_none() && (harlem::dedicated(header) || harlem::dedicated(maze)) {
+            bail!("该地下城需要专用入口，不能按普通迷宫装配");
+        }
         let story_quests = field(header, "[quest list]");
         if tutorial.is_some() {
             ensure!(header.iter().chain(maze).any(|(tag, values)| *tag == "[tutorial dungeon]"

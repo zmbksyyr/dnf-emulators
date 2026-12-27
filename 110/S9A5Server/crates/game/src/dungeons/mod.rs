@@ -1,6 +1,7 @@
 pub mod admission;
 pub mod benefits;
 pub mod experience;
+pub mod harlem;
 mod lifecycle;
 #[cfg(test)]
 mod story;
@@ -105,7 +106,7 @@ impl Run {
             started: now,
             cleared: None,
             settled: false,
-            difficulty: 0,
+            difficulty: dungeon.designated_difficulty().unwrap_or(0),
             dungeon: dungeon.id,
             maze: Some(dungeon.maze),
             map: 0,
@@ -176,8 +177,12 @@ impl Run {
 
     pub fn validate_route(&self, dungeon: &SoloDungeon) -> Result<()> {
         ensure!(
-            self.difficulty <= dungeon.maximum_difficulty(),
+            dungeon.allows_difficulty(self.difficulty),
             "已保存的难度不可用"
+        );
+        ensure!(
+            self.maze.is_some() || dungeon.designated_difficulty().is_none(),
+            "指定难度副本缺少原始迷宫"
         );
         let room = dungeon
             .rooms
