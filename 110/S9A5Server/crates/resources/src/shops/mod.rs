@@ -962,7 +962,8 @@ mod tests {
     #[test]
     fn crafting_npcs_follow_area_quests_and_phases() {
         let region = (1, 2);
-        let layout = |npcs: &[u32]| Layout {
+        let layout = |phase, npcs: &[u32]| Layout {
+            phase,
             airship: None,
             shops: BTreeSet::new(),
             npcs: npcs
@@ -979,11 +980,12 @@ mod tests {
                 active: vec![4, 5],
                 closed: vec![6],
             },
-            base: layout(&[11, 13]),
-            phases: vec![(vec![7], layout(&[12, 14, 15]))],
+            base: layout(0, &[11, 13]),
+            phases: vec![(vec![7], layout(1, &[12, 14, 15]))],
         };
         let catalog = Catalog {
             areas: BTreeMap::from([(region, area)]),
+            public_regions: BTreeSet::from([region]),
             reinforcement: BTreeSet::from([11]),
             amplification: BTreeSet::from([12]),
             forging: BTreeSet::from([13]),
@@ -1000,6 +1002,9 @@ mod tests {
                 catalog.offers_gear_upgrade(region, level, completed, active),
             ]
         };
+        assert_eq!(catalog.public_town_phase(region, 10, &[1, 2], &[4]), Some(0));
+        assert_eq!(catalog.public_town_phase(region, 10, &[1, 3, 7], &[5]), Some(1));
+        assert_eq!(catalog.public_town_phase(region, 10, &[1, 3, 7], &[]), None);
         assert_eq!(offers(10, &[1, 2], &[4]), [true, false, true, false, false]);
         assert_eq!(
             offers(10, &[1, 3, 7], &[5]),
