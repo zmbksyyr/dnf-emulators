@@ -446,10 +446,7 @@ impl App {
                 .with_context(|| format!("进度 {} 缺少对应的单人副本", entry.id))?;
             if let SoloObjective::Kill { monster, .. } = objective {
                 ensure!(
-                    variants
-                        .iter()
-                        .flat_map(|dungeon| &dungeon.rooms)
-                        .any(|room| room.enemies().any(|entry| entry.template == monster)),
+                    quests::has_kill_target(variants, monster),
                     "进度 {} 的怪物不在副本路线内",
                     entry.id
                 );
