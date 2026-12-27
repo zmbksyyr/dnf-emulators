@@ -23,6 +23,7 @@ fn v50_clear_experience_uses_pvf_and_settles_once() {
     assert_eq!(tables.rating(ROUTE, 1, 0, 1000), Some((100, 2000)));
     assert_eq!(tables.rating(ROUTE, 1, 0, 0), None);
     assert_eq!(tables.growth.get(&84), Some(&2000));
+    let contract_bp = u64::from(tables.growth[&84]);
     assert_eq!(tables.premium.get(&56), Some(&500));
     assert_eq!(tables.adventure.get(&2), Some(&1000));
     assert_eq!(tables.fatigue.get(&1), Some(&10000));
@@ -131,6 +132,7 @@ fn v50_clear_experience_uses_pvf_and_settles_once() {
     app.dispatch(&mut session, 16, &entry, 1).unwrap();
     let definition = &app.resources.solo_dungeons[&ROUTE][0];
     let mut previous = None;
+    let (mut kills, mut contract) = (0u64, 0u64);
     for (index, room) in definition.rooms.iter().enumerate() {
         if let Some(previous) = previous {
             assert_eq!(definition.destination(previous, room.cell), Some(index));
@@ -176,6 +178,10 @@ fn v50_clear_experience_uses_pvf_and_settles_once() {
             assert!(!actor.cinematic_retirement);
             death.extend(4u16.to_le_bytes());
             app.dispatch(&mut session, 39, &death, 2).unwrap();
+            // 分别按每只实际击杀对象取整，检查服务端入账没有额外按角色等级乘减。
+            let base = u64::from(actor.experience);
+            kills += base;
+            contract += base * contract_bp / 10_000;
         }
         previous = Some(index);
     }
@@ -188,6 +194,7 @@ fn v50_clear_experience_uses_pvf_and_settles_once() {
     assert!(after_kills > before);
     let ledger = &session.solo.as_ref().unwrap().experience;
     assert_eq!(ledger.kill_total(), after_kills - before);
+    assert_eq!((ledger.kill, ledger.growth_contract), (kills, contract));
     assert!(ledger.equipment > 0 && ledger.growth_contract > 0 && ledger.boss > 0);
     let expected = (after_kills + AMOUNT * 2 + AMOUNT / 10 + AMOUNT / 5 + AMOUNT / 20).min(cap);
     assert!(expected > after_kills);
