@@ -94,7 +94,7 @@ impl App {
         ) -> Result<Vec<(Role, Option<u32>)>>,
         isolated_routes: bool,
     ) -> Result<Self> {
-        Ok(Self::load_observed(config, initial_roles, isolated_routes, None)?.0)
+        Ok(Self::load_observed(config, initial_roles, isolated_routes, None, None)?.0)
     }
 
     pub fn from_config_observed(
@@ -109,7 +109,7 @@ impl App {
         config: &Config,
         report: &mut dyn FnMut(crate::diagnostics::Startup),
     ) -> Result<(Self, Option<Self>)> {
-        Self::load_observed(config, |_, _| Ok(Vec::new()), false, Some(report))
+        Self::load_observed(config, |_, _| Ok(Vec::new()), false, Some(report), None)
     }
 
     fn load_observed(
@@ -120,6 +120,7 @@ impl App {
         ) -> Result<Vec<(Role, Option<u32>)>>,
         isolated_routes: bool,
         report: Option<&mut dyn FnMut(crate::diagnostics::Startup)>,
+        import_database: Option<Database>,
     ) -> Result<(Self, Option<Self>)> {
         if config.secondary.is_some() {
             config.validate_local_accounts()?;
@@ -495,10 +496,11 @@ impl App {
                 }
             }
         }
-        if let Some(dir) = config
-            .database
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
+        if import_database.is_none()
+            && let Some(dir) = config
+                .database
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
         {
             fs::create_dir_all(dir)?
         }
@@ -507,16 +509,18 @@ impl App {
         }
         profile.mark("validation");
         profile.begin("database");
-        let roles = initial_roles(&c, &starter_weapons)?;
         let secondary = config.secondary.map(|entry| crate::AccountId(entry.account_id));
-        let database = Database::open_with_secondary(
-            &config.database,
-            LOCAL_ACCOUNT,
-            &roles,
-            config.shared_materials,
-            secondary,
-            Some(&|assets| assets.relocate_legacy_materials(&items)),
-        )?;
+        let database = match import_database {
+            Some(database) => database,
+            None => Database::open_with_secondary(
+                &config.database,
+                LOCAL_ACCOUNT,
+                &initial_roles(&c, &starter_weapons)?,
+                config.shared_materials,
+                secondary,
+                Some(&|assets| assets.relocate_legacy_materials(&items)),
+            )?,
+        };
         let mut primary = database.bind(LOCAL_ACCOUNT)?;
         let mut secondary = secondary.map(|id| database.bind(id)).transpose()?;
         let skill_milestones = game::skills::discount_milestones(&c);

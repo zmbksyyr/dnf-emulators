@@ -1,5 +1,5 @@
 use crate::runtime;
-use anyhow::{Result, bail, ensure};
+use anyhow::{Result, bail};
 use application::{App, Config};
 use std::path::Path;
 
@@ -8,14 +8,9 @@ pub(super) fn run(args: &[String]) -> Result<()> {
         [op, config] if op == "serve" => runtime::run(Path::new(config)),
         [op, config] if op == "stop" => runtime::stop(&Config::load(Path::new(config))?),
         [op, config, source] if op == "import" => {
-            let mut c = Config::load(Path::new(config))?;
-            let source = Path::new(source);
-            ensure!(source.is_dir(), "存档目录不存在");
-            ensure!(c.database.is_file(), "导入前需要已有角色存档");
-            // 导入只面向主账号，不装配第二个账号或触发其背包转换。
-            c.secondary = None;
-            let app = App::from_config(&c)?;
-            println!("已导入 {} 个角色存档", app.import(source)?);
+            let c = Config::load(Path::new(config))?;
+            let count = App::import_legacy(c, Path::new(source))?;
+            println!("已导入 {count} 个角色存档");
             Ok(())
         }
         [op, input, out] if op == "prepare" => {
@@ -68,6 +63,12 @@ fn import_requires_an_existing_save_and_only_opens_the_primary_account() -> Resu
     fs::create_dir(&source)?;
     assert!(run(&args).is_err());
     assert!(!database.exists());
+    for bytes in [&b""[..], b"not a save"] {
+        fs::write(&database, bytes)?;
+        assert!(run(&args).is_err());
+        assert_eq!(fs::read(&database)?, bytes);
+    }
+    fs::remove_file(&database)?;
     drop(App::open(&database, None)?);
     run(&args)?;
     // 导入没有自动创建配置中的第二账号。

@@ -42,6 +42,38 @@ fn legacy_private_crystals_reopen_in_material_page_with_original_identity() {
         .unwrap();
     drop(app);
 
+    // 旧技能导入不承担启动时的背包整理。坏页不能先落库，正常导入也保留原槽。
+    let source = base.with_extension("legacy");
+    std::fs::create_dir(&source).unwrap();
+    let page = source.join("character-4-skills.json");
+    let import = || {
+        App::import_legacy(
+            Config {
+                database: database.clone(),
+                items: Some(items.clone()),
+                ..Config::default()
+            },
+            &source,
+        )
+    };
+    let original = std::fs::read(&database).unwrap();
+    std::fs::write(&page, b"{").unwrap();
+    assert!(import().is_err());
+    assert_eq!(std::fs::read(&database).unwrap(), original);
+    std::fs::write(
+        &page,
+        br#"{"Stage":3,"BonusSP":0,"BonusTP":0,"Pages":[{"Context":0,"Skills":[]}]}"#,
+    )
+    .unwrap();
+    assert_eq!(import().unwrap(), 1);
+    assert_eq!(import().unwrap(), 0);
+    let db = store::Store::open(&database, crate::handlers::accounts::LOCAL_ACCOUNT, &[], false)
+        .unwrap();
+    assert_eq!(db.assets(2).unwrap(), seeded);
+    drop(db);
+    std::fs::remove_file(page).unwrap();
+    std::fs::remove_dir(source).unwrap();
+
     let app = App::fixture_from_config(&config).unwrap();
     let moved = app.db.assets(2).unwrap();
     assert_eq!(moved.revision, seeded.revision + 1);

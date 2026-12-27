@@ -148,6 +148,45 @@ fn secondary_startup_seeds_only_empty_stores_and_preserves_both_rosters() -> Res
 }
 
 #[test]
+fn skill_import_requires_a_current_initialized_save_and_never_migrates_it() -> Result<()> {
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let file = Scratch(std::env::temp_dir().join(format!("store-import-{nonce}.sqlite")));
+    let owner = AccountId(17);
+    let target = || Database::open_for_skill_import(&file.0, owner, false);
+    assert!(target().is_err());
+    assert!(!file.0.exists());
+    let db = Connection::open(&file.0)?;
+    db.execute_batch("CREATE TABLE scratch(value); DROP TABLE scratch;")?;
+    assert!(target().is_err());
+    db.execute_batch(include_str!("../migrations/001_initial.sql"))?;
+    file.add_account(owner)?;
+    let mut legacy = role(5);
+    db.execute(
+        "INSERT INTO characters(id,account,slot,state) VALUES(5,17,0,?)",
+        [serde_json::to_string(&legacy)?],
+    )?;
+    db.execute("INSERT INTO character_assets(character_id) VALUES(5)", [])?;
+    let before = std::fs::read(&file.0)?;
+    assert!(target().is_err());
+    assert_eq!(std::fs::read(&file.0)?, before);
+    drop(db);
+
+    // 正常开库负责迁移。升级后才允许导入，仍按原角色修订号防止覆盖。
+    drop(Store::open(&file.0, owner, &[], false)?);
+    assert!(Database::open_for_skill_import(&file.0, AccountId(23), false).is_err());
+    let store = target()?.bind(owner)?;
+    legacy.bonus_sp = 20;
+    assert_eq!(store.import(std::slice::from_ref(&legacy))?, 1);
+    assert_eq!(store.import(&[legacy])?, 0);
+    assert_eq!(store.get(5)?.bonus_sp, 20);
+    let db = Connection::open(&file.0)?;
+    db.execute_batch("DROP TABLE solo_runs;")?;
+    assert!(target().is_err());
+    assert!(store.import(&[]).is_err());
+    Ok(())
+}
+
+#[test]
 fn secondary_startup_rolls_back_migration_if_account_or_warehouse_is_missing() -> Result<()> {
     let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
     let file = Scratch(std::env::temp_dir().join(format!("store-dual-v1-{nonce}.sqlite")));

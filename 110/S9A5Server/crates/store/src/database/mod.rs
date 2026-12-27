@@ -41,6 +41,26 @@ pub(crate) fn next_character_id(tx: &Transaction<'_>) -> Result<u16> {
 }
 
 impl Database {
+    /// 导入预检只读，实际连接也禁止创建。写入前在事务内再次核实目标。
+    pub fn open_for_skill_import(
+        path: &Path,
+        account: AccountId,
+        shared_materials: bool,
+    ) -> Result<Self> {
+        {
+            let db = open_read_only(path)?;
+            migrations::require_current(&db)?;
+            crate::accounts::require_account(&db, account)?;
+        }
+        let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        db.busy_timeout(std::time::Duration::from_secs(5))?;
+        db.execute_batch("PRAGMA foreign_keys=ON;")?;
+        Ok(Self {
+            connection: Arc::new(Mutex::new(db)),
+            shared_materials,
+        })
+    }
+
     /// 初始化实例时指定首个账号。已有库必须包含该账号，不能借此创建账号。
     pub fn open(
         path: &Path,

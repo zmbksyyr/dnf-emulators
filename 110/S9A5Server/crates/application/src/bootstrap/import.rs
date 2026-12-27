@@ -5,6 +5,21 @@ use serde::Deserialize;
 use std::{fs, path::Path};
 
 impl App {
+    /// 离线命令只装配主账号。正常启动负责迁移及旧背包整理。
+    pub fn import_legacy(mut config: crate::Config, folder: &Path) -> Result<usize> {
+        ensure!(folder.is_dir(), "存档目录不存在");
+        ensure!(config.database.is_file(), "导入前需要已有角色存档");
+        config.secondary = None;
+        let database = store::Database::open_for_skill_import(
+            &config.database,
+            super::LOCAL_ACCOUNT,
+            config.shared_materials,
+        )?;
+        let (app, _) =
+            Self::load_observed(&config, |_, _| Ok(Vec::new()), false, None, Some(database))?;
+        app.import(folder)
+    }
+
     pub fn import(&self, folder: &Path) -> Result<usize> {
         ensure!(folder.is_dir(), "存档目录不存在");
         let mut rows = vec![];

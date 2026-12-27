@@ -145,6 +145,8 @@ impl Store {
 
     pub fn import(&self, rows: &[Role]) -> Result<usize> {
         self.write(|tx| {
+            crate::migrations::require_current(tx)?;
+            crate::accounts::require_account(tx, self.account_id())?;
             let mut count = 0;
             for r in rows {
                 let current = load_role(tx, self.account_id(), r.id)?;
