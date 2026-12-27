@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -26,7 +26,7 @@ public sealed class ChannelTable
 		102u, 115u, 114u, 113u, 109u
 	};
 
-	private static readonly HashSet<int> SpecialTypes = new HashSet<int> { 45, 50, 63, 67, 69, 71, 72, 73, 74, 75, 76 };
+	private static readonly HashSet<int> SpecialTypes = new HashSet<int> { 45, 50, 63, 67, 68, 69, 71, 72, 73, 74, 75, 76, 78 };
 
 	private const string Group111Block = "[server]\n111\n1 `魔界大战` 54 `[evildom_war]` 0 0 0 0 0 0 0 0 0 0 0 `Lv.95~100`\n[/server]\n";
 
@@ -40,7 +40,7 @@ public sealed class ChannelTable
 
 	public IReadOnlyList<ChanEndpoint> DirectoryEndpoints { get; private set; }
 
-	public IReadOnlyList<uint> GroupOrder => DirectoryGroupOrder.Where(g => DirectoryEndpoints.Any(e => e.Def.Group == g)).ToArray();
+	public IReadOnlyList<uint> GroupOrder => DirectoryGroupOrder.Concat(DirectoryEndpoints.Where(e=>e.Def.Dungeon=="[ilrustrea]" || e.Def.Type==NeoDimensionCN.Channel).Select(e=>e.Def.Group)).Distinct().Where(g => DirectoryEndpoints.Any(e => e.Def.Group == g)).ToArray();
 
 	internal void SetBoundGamePorts(IEnumerable<int> ports)
 	{
@@ -56,7 +56,24 @@ public sealed class ChannelTable
 		{
 			text = text.TrimEnd() + "\n\n[server]\n111\n1 `魔界大战` 54 `[evildom_war]` 0 0 0 0 0 0 0 0 0 0 0 `Lv.95~100`\n[/server]\n";
 		}
-		ScriptText = BuildScriptText(text);
+		// Type 75 is shared with Black Purgatory. Append a dedicated group after existing ports.
+		if (!Regex.IsMatch(text,@"\[server\]\s*117\s*\r?\n",RegexOptions.IgnoreCase) &&
+			!Regex.IsMatch(text,@"(?m)^\s*\d+\s+`[^`]+`\s+\d+\s+`\[ilrustrea\]`"))
+		{
+			if (!text.Contains("`[ilrustrea]`",StringComparison.OrdinalIgnoreCase))
+			{
+				var maps=AeternaCN.Arenas.Keys.OrderBy(id=>id);
+				text=text.TrimEnd()+"\n\n[dungeon]\n`[ilrustrea]` `永恒大陆` "+string.Join(" ",maps)+"\n[/dungeon]\n";
+			}
+			text=text.TrimEnd()+"\n\n[server]\n117\n1 `永恒大陆` 75 `[ilrustrea]` 0 0 0 0 0 0 0 0 0 0 0 `Lv.100~100`\n[/server]\n";
+		}
+		if (!Regex.IsMatch(text,@"(?m)^\s*\d+\s+`[^`]+`\s+79\s+"))
+        {
+            if (Regex.IsMatch(text,@"\[server\]\s*116\s*\r?\n")) throw new InvalidDataException("Channel group 116 already used");
+            text=text.TrimEnd()+"\n\n[dungeon]\n`[neo_dimension]` `魂·异界 - 彼方次元` 100000734 100000735 100000736 100000737 100000738 100000739\n[/dungeon]\n"
+                +"\n[server]\n116\n1 `魂·异界 - 彼方次元` 79 `[neo_dimension]` 0 0 0 0 0 0 0 0 0 0 0 `Lv.100~100`\n[/server]\n";
+        }
+        ScriptText = BuildScriptText(text);
 		List<ChanDef> list = new List<ChanDef>();
 		foreach (Match item in Regex.Matches(text, "\\[server\\](.*?)\\[/server\\]", RegexOptions.IgnoreCase | RegexOptions.Singleline))
 		{
@@ -108,9 +125,14 @@ public sealed class ChannelTable
 		{
 			list2.Add(new ChanEndpoint(item3, Assign(item3)));
 		}
-		foreach (ChanDef item4 in source.Where((ChanDef d) => SpecialTypes.Contains(d.Type) || d.Group == 111))
+		foreach (ChanDef item4 in source.Where((ChanDef d) => (SpecialTypes.Contains(d.Type) && d.Type is not (68 or 78)) || d.Group == 111 || d.Type==NeoDimensionCN.Channel).OrderBy(d=>d.Type==NeoDimensionCN.Channel ? 2 : d.Dungeon=="[ilrustrea]" ? 1 : 0))
 		{
 			list2.Add(new ChanEndpoint(item4, Assign(item4)));
+		}
+		// Guide channels are appended after every pre-existing endpoint so old port assignments stay stable.
+		foreach (ChanDef item5 in source.Where((ChanDef d) => d.Type is 68 or 78).OrderBy(d => d.Group).ThenBy(d => d.Id))
+		{
+			list2.Add(new ChanEndpoint(item5, Assign(item5)));
 		}
 		var freeDuel = source.SingleOrDefault(d => d.Group == FreeDuelGroup && d.Id == FreeDuelId && d.Type == FreeDuelType);
 		if (freeDuel != null)

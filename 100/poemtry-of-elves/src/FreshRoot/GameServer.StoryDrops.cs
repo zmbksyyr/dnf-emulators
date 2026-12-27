@@ -13,7 +13,7 @@ public static partial class DungeonRewards
         double[] Party, int[][] Gold, int[][] Ranges, int[][] Gear, int[][] Stacks);
     private static readonly Lazy<StoryRules> Story = new(() =>
     {
-        using var input = typeof(DungeonRewards).Assembly.GetManifestResourceStream("FreshRoot.story-drops.json.gz")!;
+        using var input = PvfAssetCache.Open("FreshRoot.story-drops.json.gz");
         using var gzip = new GZipStream(input, CompressionMode.Decompress);
         return JsonSerializer.Deserialize<StoryRules>(gzip)!;
     });
@@ -23,7 +23,7 @@ public static partial class DungeonRewards
     // difficulty rates followed by five counts. Conditional lists stay separate.
     private static readonly Lazy<ILookup<(int Source,int Key),int[]>> MaterialRules = new(() =>
     {
-        using var input = typeof(DungeonRewards).Assembly.GetManifestResourceStream("FreshRoot.story-materials.json")!;
+        using var input = PvfAssetCache.Open("FreshRoot.story-materials.json");
         return JsonSerializer.Deserialize<int[][]>(input)!.ToLookup(r => (r[0],r[1]));
     });
 
@@ -35,7 +35,7 @@ public static partial class DungeonRewards
     // rate in ppm and count or five difficulty rates followed by five counts.
     private static readonly Lazy<ILookup<(int Source,int Key),int[]>> ExtraRules = new(() =>
     {
-        using var input = typeof(DungeonRewards).Assembly.GetManifestResourceStream("FreshRoot.story-extra-drops.json")!;
+        using var input = PvfAssetCache.Open("FreshRoot.story-extra-drops.json");
         var rows = JsonSerializer.Deserialize<int[][]>(input)!;
         if (rows.Any(r => r.Length != (r[0] >= 2 ? 14 : 6) || r[0] is <0 or >3 ||
                           r[3] is not (9 or 65 or 233 or 289)) ||
@@ -48,7 +48,7 @@ public static partial class DungeonRewards
     // Monster, five difficulty rates, then (page ID, relative weight) pairs.
     private static readonly Lazy<ILookup<int,int[]>> StoryBooks = new(() =>
     {
-        using var input=typeof(DungeonRewards).Assembly.GetManifestResourceStream("FreshRoot.story-book-drops.json")!;
+        using var input=PvfAssetCache.Open("FreshRoot.story-book-drops.json");
         var groups=JsonSerializer.Deserialize<int[][]>(input)!;
         if(groups.Any(g=>g.Length<8 || g.Length%2!=0 || g.Skip(6).Any(x=>x<=0)))
             throw new System.IO.InvalidDataException("Invalid story book group");
@@ -173,10 +173,19 @@ public sealed partial class GameServer
     private static readonly Lazy<HashSet<uint>> StoryDungeonIds = new(() =>
         SirocoQuestChain.Layouts.Value.Select(l => l.Dungeon).ToHashSet());
 
+    // 普通副本/剧情副本/自动生成副本统一使用 PVF 怪物掉落表；
+    // 仅排除专用玩法（智慧引导/风暴航路/特殊战役/教程/修炼场/PVF 标记禁掉落的副本）。
     private static bool IsStoryDropRoom(GameSession s) =>
-        s.SpecialRunKind == 0 && s.MiangRun == null && s.SiroccoChallenge == null
-        && s.DungeonId is not (100000151u or 100000003u) && !TutorialCatalog.IsTutorial(s.DungeonId)
-        && (StoryDungeonIds.Value.Contains(s.DungeonId) || s.SirocoChainQuest != 0);
+        s.Selected != null && s.DungeonId != 0 && s.SpecialRunKind == 0
+        && s.MiangRun == null && s.SiroccoChallenge == null
+        && s.DungeonId is not (100000151u or 100000003u)
+        && !TutorialCatalog.IsTutorial(s.DungeonId) && !Packets.IsTrainingRoom(s.DungeonId)
+        && !DungeonDropRules.IsNoDrop(s.DungeonId)
+        && !ExileRun.IsExileDungeon(s.DungeonId) && (!BlackCrowRun.IsBlackCrowDungeon(s.DungeonId) || BlackCrowRun.IsDailyDungeon(s.DungeonId))
+        && !CosmoFiendWarRun.IsNormalSpaceMap(s.DungeonId) && !OzmaRun.IsOzmaDungeon(s.DungeonId)
+        && !PreyRun.IsPreyDungeon(s.DungeonId) && !SiroccoDungeons.IsRaidDungeon(s.DungeonId)
+        && !AntonRaidCatalog.IsAntonRaidDungeon((int)s.DungeonId)
+        && (SpecialDungeons.Find(s.DungeonId) == null || GuildDungeon.Find(s.DungeonId) != null);
 
     // Called only after the current room and duplicate death checks in op39.
     private List<DungeonGroundDrop> RollStoryDrops(GameSession s, ushort actor) =>
@@ -191,6 +200,19 @@ public sealed partial class GameServer
         int members = s.PartyId == 0 ? 1 : _parties.Members(s.PartyId).Count;
         var run = s.StoryParty?.Party == s.PartyId ? s.StoryParty : null;
         var loot = DungeonRewards.StoryLoot(mob.Item3,mob.Item4,s.DungeonDifficulty,members,rng);
+        if (mob.Item4 is 3 or 8)
+        {
+            foreach (var (item, count) in BossDropCatalog.RollIndependent(mob.Item2, s.DungeonDifficulty, rng))
+            {
+                loot.Add((item, count));
+                _log.Write($"DIAG story-independent-drop dungeon={s.DungeonId} map={s.MapId} monster={mob.Item2} item={item} count={count}");
+            }
+            if (SpecialRewardCatalog.TryRollSmartDrop(s.DungeonId, s.Selected?.Job ?? -1, rng, out uint smartItem))
+            {
+                loot.Add((smartItem, 1));
+                _log.Write($"DIAG story-smart-drop dungeon={s.DungeonId} map={s.MapId} monster={mob.Item2} item={smartItem}");
+            }
+        }
         if (run != null)
         {
             // One gold roll per actor, including a miss. Gear and materials stay personal.
@@ -210,8 +232,8 @@ public sealed partial class GameServer
         foreach (var (item,count) in loot.Concat(DungeonRewards.StoryMaterials(mob.Item3,mob.Item2,s.DungeonDifficulty,rng))
             .Concat(DungeonRewards.StoryExtras(mob.Item3,mob.Item2,s.DungeonDifficulty,rng)))
         {
-            ushort scene = run?.NextScene() ?? checked((ushort)(2000 + s.GroundDrops.Count));
-            uint key = run==null ? 200000u + scene : (uint)System.Threading.Interlocked.Increment(ref partyDropSequence);
+            ushort scene = run?.NextScene() ?? checked((ushort)(2000 + (s.GroundDropCounter % 60000)));
+            uint key = run==null ? 200000u + (uint)(++s.GroundDropCounter) : (uint)System.Threading.Interlocked.Increment(ref partyDropSequence);
             var drop = new DungeonGroundDrop(key,scene,item,count,s.MapId);
             s.GroundDrops.Add(key,drop);
             drops.Add(drop);

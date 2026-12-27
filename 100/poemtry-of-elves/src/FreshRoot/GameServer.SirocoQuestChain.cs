@@ -46,20 +46,24 @@ public sealed partial class GameServer {
    return true;
   }
   bool restoreLeg=strongleg && !changeLayer && target.Id is 310023 or 310024 or 310025;
-  bool resume=landingReturn || !target.Layer && s.LoadedStoryRooms.Contains(target.Id)
-      && (restoreLeg || (!changeLayer && Packets.ResumeBarrierRoom(target.Id,s.LoadedStoryRooms))
-          || layout.Rooms.Any(r=>r.Layer && r.X==x && r.Y==y));
+  // Revisiting any loaded room must keep its client state (broken buildings, entry
+  // animation, player position). Only a map reused by several layout cells refreshes.
+  bool uniqueRoom=layout.Rooms.Count(r=>r.Id==target.Id)<=1;
+  bool resume=landingReturn || (!target.Layer && uniqueRoom && s.LoadedStoryRooms.Contains(target.Id)
+      && (restoreLeg || !changeLayer || layout.Rooms.Any(r=>r.Layer && r.X==x && r.Y==y)));
   const uint seed=523124044u;
+  int targetIndex=Array.IndexOf(layout.Rooms,target);
+  if(targetIndex!=s.Room&&layout.Rooms.Count(r=>r.Id==target.Id)>1)s.KilledByMap.Remove(target.Id);
   s.KilledByMap.TryGetValue(target.Id,out var killed);
   var packet=resume ? Packets.ResumeStoryRoom(x,y,seed)
       : (layout.Dungeon==88 || target.Id==92416) ? Packets.GateStoryRoom(target.Id,seed,killed,s.LoadedStoryRooms.Contains(target.Id))
-      : Packets.StartMap(target.Id,seed,killed);
+      : Packets.StartMap(target.Id,seed,killed,roomX:target.X,roomY:target.Y);
   // Same XY does not identify the return floor. Exit the layer (2)
   // while retaining the base room (create=0), unlike a normal walk (0).
   bool returning=here.Layer && !target.Layer && here.X==x && here.Y==y;
   packet[2]=(byte)(landingReturn ? 0 : target.Layer ? 1 : returning ? 2 : 0);
   s.MapId=target.Id;
-  s.Room=Array.IndexOf(layout.Rooms,target);
+  s.Room=targetIndex;
   s.RoomKills.Clear();
   s.Phase="DungeonSelect";
   _log.Write($"DIAG story-room quest={layout.Quest} from={here.Id} to={target.Id} layer={target.Layer} transition={packet[2]} create={packet[13]} resume={resume} bytes={packet.Length}");

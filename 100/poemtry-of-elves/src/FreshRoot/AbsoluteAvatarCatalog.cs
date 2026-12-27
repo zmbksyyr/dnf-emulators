@@ -88,8 +88,7 @@ public static class AbsoluteAvatarCatalog
 
     private static Meta Load()
     {
-        using var file = typeof(AbsoluteAvatarCatalog).Assembly
-            .GetManifestResourceStream("FreshRoot.absolute-avatar-cube.json.gz")
+        using var file = PvfAssetCache.Open("FreshRoot.absolute-avatar-cube.json.gz")
             ?? throw new InvalidDataException("缺少嵌入资源 absolute-avatar-cube.json.gz");
         using var gzip = new GZipStream(file, CompressionMode.Decompress);
         using var doc = JsonDocument.Parse(gzip);

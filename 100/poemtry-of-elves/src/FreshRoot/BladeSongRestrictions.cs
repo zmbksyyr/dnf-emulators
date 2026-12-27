@@ -110,7 +110,7 @@ public static class BladeSongRestrictions
     {
         if (IsBladeQuest(questId) && !info.IsBlade) return false;
         if (IsUnmappedBladeQuest(questId)) return false;
-        if (level < 100 && !eventEnded && info.IsBlade && !info.Converted && !AcceptableSet.Contains(questId)) return false;
+        if (level < 100 && !eventEnded && info.IsBlade && !info.Converted && !AcceptableSet.Contains(questId) && questId is not (>=12462 and <=12473)) return false;
         return true;
     }
 
@@ -298,7 +298,7 @@ public sealed partial class CharStore
 
     // 背包加物品（仿 SaveBattlePass 的发放段）：非装备堆叠，装备进 9-64，其余按 CategoryRange。
     private static bool BladeSongGrant(List<(int Slot, long ItemId, long Count)> inventory,
-        long itemId, long count, List<(int Slot, long Item, long Count)> updates)
+        long itemId, long count, List<(int Slot, long Item, long Count)> updates, int expansion = 0)
     {
         if (itemId <= 0 || count <= 0) return false;
         bool gear = IsKnownEquipment(itemId);
@@ -313,7 +313,7 @@ public sealed partial class CharStore
             return true;
         }
         var range = gear ? (Start: 9, End: 64) : CategoryRange(itemId);
-        int slot = FirstFreeSlot(inventory.Select(i => i.Slot).ToHashSet(), range.Start, range.End);
+        int slot = FirstFreeSlot(inventory.Select(i => i.Slot).ToHashSet(), range.Start, Math.Min(range.End,range.Start+31+expansion));
         if (slot < 0) return false;
         inventory.Add((slot, itemId, count));
         updates.Add((slot, itemId, count));
@@ -366,7 +366,7 @@ public sealed partial class CharStore
         // 限购计数（PVF [purchase limit] character weekly/accumulate）
         if (blade["shop"] is not JsonObject shop) { shop = new JsonObject(); blade["shop"] = shop; }
         string itemKey = grantItem.ToString(CultureInfo.InvariantCulture);
-        string weekKey = $"{ISOWeek.GetYear(now.UtcDateTime)}-W{ISOWeek.GetWeekOfYear(now.UtcDateTime):D2}";
+        string weekKey = DungeonCountsWeek(now);
         if (limitKind == "weekly" && limitCount > 0)
         {
             if (shop["weekly"] is not JsonObject weekly) { weekly = new JsonObject(); shop["weekly"] = weekly; }
@@ -391,7 +391,7 @@ public sealed partial class CharStore
         if (badgeCost > 0 && !BladeSongConsume(inventory, BladeSongRestrictions.BadgeItemId,
                 checked(badgeCost * grantCount), updates))
             return new BladeSongTx(BladeSongTxResult.InsufficientBadge, expected, none);
-        if (!BladeSongGrant(inventory, grantItem, grantCount, updates))
+        if (!BladeSongGrant(inventory, grantItem, grantCount, updates, GetExpansionExtraSlots(expected)))
             return new BladeSongTx(BladeSongTxResult.BagFull, expected, none);
 
         BladeSongAddReceipt(blade, receiptKey);
@@ -425,7 +425,7 @@ public sealed partial class CharStore
         var inventory = GetInventory(expected);
         var updates = new List<(int Slot, long Item, long Count)>();
         foreach (var grant in grants)
-            if (!BladeSongGrant(inventory, grant.Item, grant.Count, updates))
+            if (!BladeSongGrant(inventory, grant.Item, grant.Count, updates, GetExpansionExtraSlots(expected)))
                 return new BladeSongTx(BladeSongTxResult.BagFull, expected, none);
 
         claimed.Add(claimId);

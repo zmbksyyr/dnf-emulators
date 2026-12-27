@@ -6,5 +6,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/FreshRoot/FreshRoot.csproj" />
+    <Compile Include="../TestSupport/TestDatabase.cs" Link="TestDatabase.cs" />
   </ItemGroup>
 </Project>

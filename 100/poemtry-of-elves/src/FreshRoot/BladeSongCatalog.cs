@@ -16,7 +16,7 @@ namespace FreshRoot;
 // - [enable mission reward] N：奖励解锁前置任务 index，无此节记 -1。
 //   语义（前置完成还是前置已领才解锁）原文没写，待实测。
 // - [reset type]：1=每日（任务 1/2/3）、2=每周（任务 4/5），无此节记 0。
-//   重置的时区/日界线原文没写，当前不做重置，待定。
+//   沿用全服每日及周四北京时间 06:00 重置。
 public static class BladeSongCatalog
 {
     // 活动编号候选（PVF control panel 证据，未实测证实，见 ActivityControl）。
@@ -89,21 +89,6 @@ public static class BladeSongCatalog
     };
 
     public static Mission MissionById(int id) => Missions.FirstOrDefault(m => m.Id == id);
-
-    // 等级奖励表：缺口。evt 原文只有任务表和 [exp reward mail info] 邮件
-    // 模板 key，没有等级->奖励物品的表；characgrowtheventdungeon.etc 也
-    // 没有。原文没有的不要编，所以这里是空表，cmd680 领等级奖励当前
-    // 一律回失败并打 DIAG，等 PVF 侧找到等级奖励定义再填。
-    public sealed record LevelReward(int Level, int Item, int Count);
-    public static readonly LevelReward[] LevelRewards = Array.Empty<LevelReward>();
-
-    // 修炼等级表 / 徽记兑换表：缺口。手头原文（evt + characgrowth etc）
-    // 里没有修炼等级经验表，也没有徽记兑换表；成长通行证脚本是 2111 线
-    // （无字节证据，不发），不能拿它的 pass 表冒充。留空，状态字段先行。
-    public sealed record TrainLevel(int Level, long Exp);
-    public static readonly TrainLevel[] TrainLevels = Array.Empty<TrainLevel>();
-    public sealed record BadgeExchange(string Key, int CostItem, int CostCount, int Item, int Count);
-    public static readonly BadgeExchange[] BadgeExchanges = Array.Empty<BadgeExchange>();
 
     // characgrowtheventdungeon.etc.txt 原文（活动角色/专属副本约束，
     // 地下城线与任务线共用；经验惩罚/加成表不在核心协议范围，未收录）：

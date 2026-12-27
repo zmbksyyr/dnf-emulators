@@ -5,8 +5,8 @@ using System.Text.Json;
 namespace FreshRoot;
 public static class AwakeningProfiles {
  public sealed record Profile(int Job,int Branch,int Stage,int[][] Skills,int[] Selectable,uint[] Quests,int MinLevel);
- private static readonly Lazy<Profile[]> Data=new(()=>{var asm=typeof(AwakeningProfiles).Assembly;using var file=asm.GetManifestResourceStream(asm.GetManifestResourceNames().Single(n=>n.EndsWith("awakening-profiles.json")));return JsonSerializer.Deserialize<Profile[]>(file);});
- private static readonly Lazy<Dictionary<int,Dictionary<int,int[]>>> Caps=new(()=>{var asm=typeof(AwakeningProfiles).Assembly;using var file=asm.GetManifestResourceStream(asm.GetManifestResourceNames().Single(n=>n.EndsWith("awakening-skill-caps.json")));return JsonSerializer.Deserialize<Dictionary<int,Dictionary<int,int[]>>>(file);});
+ private static readonly Lazy<Profile[]> Data=new(()=>{var asm=typeof(AwakeningProfiles).Assembly;using var file=PvfAssetCache.Open("FreshRoot.awakening-profiles.json");return JsonSerializer.Deserialize<Profile[]>(file);});
+ private static readonly Lazy<Dictionary<int,Dictionary<int,int[]>>> Caps=new(()=>{var asm=typeof(AwakeningProfiles).Assembly;using var file=PvfAssetCache.Open("FreshRoot.awakening-skill-caps.json");return JsonSerializer.Deserialize<Dictionary<int,Dictionary<int,int[]>>>(file);});
  public static int? Maximum(int job,int branch,int stage,int skill)=>stage is >=1 and <=3&&branch is >=0 and <=5&&Caps.Value.TryGetValue(job,out var bySkill)&&bySkill.TryGetValue(skill,out var values)?values[(stage-1)*6+branch]:null;
  public static Profile Get(int job,int branch,int stage)=>Data.Value.SingleOrDefault(p=>p.Job==job&&p.Branch==branch&&p.Stage==stage);
  public static IEnumerable<int[]> SkillFloors(int job,byte grow)=>Data.Value.Where(p=>p.Job==job&&p.Branch==(grow&15)&&p.Stage<=(grow>>4)).SelectMany(p=>p.Skills);

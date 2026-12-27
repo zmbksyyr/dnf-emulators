@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/FreshRoot/AuthPending.cs" />
+    <Compile Include="../../src/FreshRoot/LocalLaunch.cs" />
+    <Compile Include="../../src/FreshRoot/ChannelHandoff.cs" />
+    <Compile Include="../../src/FreshRoot/FileLog.cs" />
+  </ItemGroup>
+</Project>

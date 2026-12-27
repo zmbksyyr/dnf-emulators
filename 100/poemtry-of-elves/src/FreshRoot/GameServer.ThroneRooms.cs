@@ -38,39 +38,63 @@ public sealed partial class GameServer {
    if(s.KilledByMap.TryGetValue(map,out var dead))foreach(var member in party.Except(present))member.KilledByMap[map]=new HashSet<uint>(dead);
   }
  }
+ // Caller holds the party gate. The wire index is the local N9 squad
+ // position, never the raid-wide roster index or a character id.
+ private async Task SendPeerMapAsync(GameSession viewer,GameSession peer,SpecialDungeons.Room room,string source){
+  if(viewer==peer || viewer.PartyId==0 || viewer.PartyId!=peer.PartyId ||
+     viewer.DungeonId!=peer.DungeonId || viewer.MapId!=room.Id || peer.MapId!=room.Id ||
+     viewer.SpecialPeerReadyMap!=room.Id || peer.SpecialPeerReadyMap!=room.Id)return;
+  int slot=_parties.Members(viewer.PartyId).FindIndex(m=>m.Item2==(uint)peer.Selected.Id && m.Item1==peer.Account);
+  if(slot is <0 or >=4)return;
+  var move=Packets.ResumeStoryRoom(room.X,room.Y,523124044u);
+  move[^1]=(byte)slot;
+  await SendToSessionAsync(viewer,0,29,move,
+   $"{source}-peer-map29 char={peer.Selected.Id} to={viewer.Selected.Id} slot={slot} map={room.Id}");
+ }
  private async Task SendThroneRoomPeersAsync(GameSession s,GameSession[] party){
   var present=party.Where(p=>p.Phase=="Dungeon"&&p.DungeonId==s.DungeonId&&p.MapId==s.MapId&&p.SpecialPeerReadyMap==s.MapId).ToArray();
+  // Preserve the dungeon actor and transport across N29. Only readiness
+  // and death state are room-local. A late load must update both viewers.
+  bool refreshEndpoints=false;
+  var members=_parties.Members(s.PartyId);
+  var room=SpecialDungeons.Find(s.DungeonId).Rooms.Single(r=>r.Id==s.MapId);
   foreach(var viewer in present){
-   var peersHere=present.Where(p=>p!=viewer).ToArray();
-   bool needInit=!viewer.SpecialPeerActorsInitialized&&peersHere.Length>0;
-   // Independent movement clears the scene-local actors. Re-publish each
-   // newly present peer even when the party networking is already initialized.
-   {
-    foreach(var peer in peersHere.Where(p=>!viewer.ThroneVisibleActors.Contains(p.Selected.Id))){
-     await SendToSessionAsync(viewer,0,2,DungeonUserInfo637For(peer, peer: true),"throne-room-peer0");
-     await SendToSessionAsync(viewer,0,2,DungeonUserInfo549For(peer),"throne-room-peer1");
+   foreach(var peer in present.Where(p=>p!=viewer&&!viewer.ThroneInitializedActors.Contains(p.Selected.Id))){
+    await SendToSessionAsync(viewer,0,2,DungeonUserInfo637For(peer, peer:true),"throne-room-peer0");
+    await SendToSessionAsync(viewer,0,2,DungeonUserInfo549For(peer),"throne-room-peer1");
+    viewer.ThroneInitializedActors.Add(peer.Selected.Id);
+    refreshEndpoints=true;
+   }
+  }
+  foreach(var viewer in present){
+   var arrived=present.Where(p=>p!=viewer&&!viewer.ThroneVisibleActors.Contains(p.Selected.Id)).ToArray();
+   if(arrived.Length==0)continue;
+   // Independent rooms also need a remote START_MAP. N3 only announces
+   // readiness. Use the N9 roster index, never a character id or local FF.
+   // Both viewers have loaded this room, so do not recreate its monsters.
+   if(viewer.SpecialPeerActorsInitialized){
+    foreach(var peer in arrived){
+     await SendPeerMapAsync(viewer,peer,room,"throne");
     }
    }
-   // Update loaded states so peers become visible in the native actor registry.
-   if(peersHere.Length>0){
-    var states=new List<byte>{checked((byte)peersHere.Length)};
-    foreach(var peer in peersHere){Wire.PutU16(states,checked((ushort)peer.Selected.Id));states.Add(S100LogBytes.DungeonOp3[3]);}
-    await SendToSessionAsync(viewer,0,3,states.ToArray(),"throne-room-peer-loaded3");
-   }
-   if(needInit){
-    await RefreshPartyEndpointsAsync(viewer,includeHosts:false);
+   var states=new List<byte>{checked((byte)arrived.Length)};
+   foreach(var peer in arrived){Wire.PutU16(states,checked((ushort)peer.Selected.Id));states.Add(S100LogBytes.DungeonOp3[3]);}
+   await SendToSessionAsync(viewer,0,3,states.ToArray(),"throne-room-peer-loaded3");
+  }
+  if(refreshEndpoints)await RefreshPartyEndpointsAsync(s,includeHosts:false);
+
+  foreach(var viewer in present){
+   if(!viewer.SpecialPeerActorsInitialized&&present.Length>1){
     await SendToSessionAsync(viewer,0,9,NativePartyInfo(viewer),"throne-room-members9");
-    viewer.LastUdpHostSlot=byte.MaxValue;
-    await SendPartyHostAsync(viewer,_parties.Members(viewer.PartyId));
+    await SendPartyHostAsync(viewer,members,initializeScene:true);
     viewer.SpecialPeerActorsInitialized=true;
-   }else{
-    if(!viewer.ThroneVisibleActors.SetEquals(peersHere.Select(p=>p.Selected.Id)))
-     await RefreshPartyEndpointsAsync(viewer,includeHosts:false);
-    await SendPartyHostAsync(viewer,_parties.Members(viewer.PartyId),initializeScene:viewer==s);
+   }else if(viewer.SpecialPeerPublishedMap!=s.MapId){
+    await SendPartyHostAsync(viewer,members,initializeScene:true);
    }
-   viewer.ThroneVisibleActors.Clear();
-   foreach(var peer in peersHere)viewer.ThroneVisibleActors.Add(peer.Selected.Id);
-   foreach(var peer in present.Where(p=>p!=viewer&&p.PlayerDead))await SendToSessionAsync(viewer,0,32,PlayerLife32(peer),"throne-room-dead32");
+   foreach(var peer in present.Where(p=>p!=viewer)){
+    if(viewer.ThroneVisibleActors.Add(peer.Selected.Id)&&peer.PlayerDead)
+     await SendToSessionAsync(viewer,0,32,PlayerLife32(peer),"throne-room-dead32");
+   }
    viewer.SpecialPeerPublishedMap=s.MapId;
   }
   if(Packets.IsBossRoom(s.MapId)&&s.Evildom.Cleared.Contains(s.DungeonId)&&RoomClearedFor(s)&&!s.SettlementStarted){

@@ -20,11 +20,17 @@ public static partial class Packets {
  private static readonly Lazy<Dictionary<uint,ExtendedRoom>> ExtendedQuestRooms=new(()=>{
   var asm=typeof(Packets).Assembly;
   var map=new Dictionary<uint,ExtendedRoom>();
-  using(var gzRaw=asm.GetManifestResourceStream("FreshRoot.epic-quest-rooms.json.gz")){
+  using(var gzRaw=PvfAssetCache.Open("FreshRoot.epic-quest-rooms.json.gz")){
    if(gzRaw!=null){using var gz=new GZipStream(gzRaw,CompressionMode.Decompress);foreach(var r in JsonSerializer.Deserialize<ExtendedRoom[]>(gz)!)map[r.Id]=r;}
   }
-  using var input=asm.GetManifestResourceStream("FreshRoot.extended-quest-rooms.json")!;
+  using var input=PvfAssetCache.Open("FreshRoot.extended-quest-rooms.json");
   foreach(var r in JsonSerializer.Deserialize<ExtendedRoom[]>(input)!)map[r.Id]=r;
+  foreach(var r in SeriesMaps.Value.Rooms)map.TryAdd(r.Id,r);
+  foreach(var r in StormData.Value.Rooms){
+   var elite=r.Monsters.FirstOrDefault(m=>StormMaterials.IsAioliteEnemy(r.Id,(uint)m[1]));
+   if(elite!=null && elite[3]==0)elite[3]=1;
+   map[r.Id]=r;
+  }
   // White Night Q3204: cinematic 213/215 references APC 0 in the base
   // room, 214 references APC 0 and 1 on the layer. Enemy actors end at 456.
   // Keep the friendly cast out of Enemies, including after a revisit.
@@ -100,7 +106,7 @@ public static partial class Packets {
   map.TryAdd(76331,new ExtendedRoom(76331,1,0,new long[][]{
    new long[]{402,75067,48,0,0,255},new long[]{403,75072,48,0,0,255},
    new long[]{404,75099,48,3,0,255}},Array.Empty<int>(),Teams:new(){{404,100}}));
-  using var sub=asm.GetManifestResourceStream("FreshRoot.story-sub-rooms.json")!;
+  using var sub=PvfAssetCache.Open("FreshRoot.story-sub-rooms.json");
   foreach(var r in JsonSerializer.Deserialize<ExtendedRoom[]>(sub)!)map.TryAdd(r.Id,r);
   // 37055_21424.map: preserve the native placement order for scene 16415.
   int[] guards={61243,61244,61243,61243,61244,61244,61243};
@@ -108,6 +114,28 @@ public static partial class Packets {
    guards.Select((code,i)=>new long[]{5600+i,code,77,0,0,255}).ToArray(),
    Enumerable.Range(5600,guards.Length).ToArray());
   LoadStoryCast(map);
+  // Episode tower: APC placement 0 is the boss. The sword at placement 1
+  // in the last scene is needed by cinematic 13704, not a second clear gate.
+  void TowerRoom(uint id,int boss,int companion=0){
+   var actors=new List<long[]>{new long[]{402,boss,95,8,0,255}};
+   if(companion!=0)actors.Add(new long[]{403,companion,95,5,0,255});
+   map.Add(id,new ExtendedRoom(id,0,0,actors.ToArray(),new[]{402},Teams:new(){{402,100}}));
+  }
+  TowerRoom(100000151,25434);
+  TowerRoom(100000152,5447);
+  TowerRoom(100000153,10453);
+  TowerRoom(100000154,481,482);
+  // Watcher of the Rift. Dungeon number 100002576 is also an unrelated Blade map id.
+  map[100003453]=new(100003453,0,0,Array.Empty<long[]>(),Array.Empty<int>());
+  {
+   int[] codes=[109013270,109013255,109013255,109013255,109013255,109013254,109013254,109013254,109013255,109013255,109013255,109013255,109013254,109013254,109013254,109013254,109013254,109013276];
+   int[] triggers=[2,-1,-1,-1,-1,-1,-1,-1,-1,1,1,1,1,1,1,1,1,3];
+   var actors=Enumerable.Range(402,codes.Length).ToArray();
+   var mobs=codes.Select((code,i)=>new long[]{actors[i],code,100,i==codes.Length-1?3:0,0,255}).ToArray();
+   map[100003512]=new(100003512,1,0,mobs,actors,
+    Phases:actors.Where(id=>triggers[id-402]>0).ToDictionary(id=>id,id=>triggers[id-402]),
+    Teams:actors.ToDictionary(id=>id,_=>100u));
+  }
   return map;
  });
  private static void LoadExtendedQuestRooms(){foreach(var r in ExtendedQuestRooms.Value.Values)StartMapRooms[r.Id]=(r.X,r.Y,r.Monsters.Select(m=>((ushort)m[0],(uint)m[1],(byte)m[2],(byte)m[3],(byte)m[4],(byte)m[5])).ToArray());}
@@ -116,6 +144,6 @@ public static partial class Packets {
  public static uint NativeMonsterTeam(uint map,ushort actor)=>TutorialCatalog.Map(map) is {} tr?tr.Teams.GetValueOrDefault(actor):ExtendedQuestRooms.Value.TryGetValue(map,out var r)&&r.Teams!=null?r.Teams.GetValueOrDefault(actor):WisdomPhase(map,actor)!=0?100u:0u;
  public static bool IsWisdomBossMap(uint map)=>map is 100000222u or 100000491u or 100000492u or 100000493u;
  public static bool IsExtendedQuestMap(uint map)=>ExtendedQuestRooms.Value.ContainsKey(map);
- public static int ClearedEnemyCount(uint map,HashSet<uint> killed)=>TutorialCatalog.Map(map) is {} tr && !(map>=53127&&map<=53130)?tr.Enemies.Count(a=>killed.Contains((uint)a)):ExtendedQuestRooms.Value.TryGetValue(map,out var room)?room.Enemies.Count(a=>killed.Contains((uint)a)):killed.Count;
- public static bool IsExtendedFriend(uint map,uint actor)=>TutorialCatalog.Map(map) is {} tr && !(map>=53127&&map<=53130)?!tr.Enemies.Contains((int)actor):ExtendedQuestRooms.Value.TryGetValue(map,out var room)&&room.Monsters.Any(m=>m[0]==actor)&&!room.Enemies.Contains((int)actor);
+ public static int ClearedEnemyCount(uint map,HashSet<uint> killed)=>TutorialCatalog.Map(map) is {} tr?tr.Enemies.Count(a=>killed.Contains((uint)a)):ExtendedQuestRooms.Value.TryGetValue(map,out var room)?room.Enemies.Count(a=>killed.Contains((uint)a)):killed.Count;
+ public static bool IsExtendedFriend(uint map,uint actor)=>TutorialCatalog.Map(map) is {} tr?!tr.Enemies.Contains((int)actor):ExtendedQuestRooms.Value.TryGetValue(map,out var room)&&room.Monsters.Any(m=>m[0]==actor)&&!room.Enemies.Contains((int)actor);
 }

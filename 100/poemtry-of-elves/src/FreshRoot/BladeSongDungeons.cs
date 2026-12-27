@@ -16,7 +16,7 @@ public static class BladeSongDungeons {
  public static readonly string[] AreaNames={"格兰之森","诺斯玛尔","地轨中心"}; // Area 0/1/2
  // etc [recommend level by stage]: 阶段 -> (min,max)
  public static readonly (int Min,int Max)[] RecommendLevelByStage={(17,27),(28,36),(37,45),(46,53),(54,62),(63,71),(72,81),(82,91),(92,99),(100,100)};
- public static readonly Lazy<Layout[]> Layouts=new(()=>{using var f=typeof(BladeSongDungeons).Assembly.GetManifestResourceStream("FreshRoot.blade-dungeon-layouts.json")!;return JsonSerializer.Deserialize<Layout[]>(f)!;});
+ public static readonly Lazy<Layout[]> Layouts=new(()=>{using var f=PvfAssetCache.Open("FreshRoot.blade-dungeon-layouts.json");return JsonSerializer.Deserialize<Layout[]>(f)!;});
  public static Layout Find(uint id)=>Layouts.Value.FirstOrDefault(l=>l.Id==id);
  public static bool IsBladeSongDungeon(uint id)=>Find(id)!=null;
  public static bool IsActivityDungeon(uint id)=>Find(id)?.Kind=="activity";
@@ -65,7 +65,7 @@ public static partial class Packets {
  private sealed record BladeRoom(uint Id,byte X,byte Y,long[][] Monsters);
  // 仿 SpecialDungeons.LoadSpecialDungeonRooms: 房间灌入 StartMapRooms.
  // 由 SpecialDungeons.cs 的 LoadSpecialDungeonRooms 末尾调用.
- private static void LoadBladeSongRooms(){using var f=typeof(Packets).Assembly.GetManifestResourceStream("FreshRoot.blade-dungeon-rooms.json")!;foreach(var r in JsonSerializer.Deserialize<BladeRoom[]>(f)!)StartMapRooms[r.Id]=(r.X,r.Y,r.Monsters.Select(m=>((ushort)m[0],(uint)m[1],(byte)m[2],(byte)m[3],(byte)m[4],(byte)m[5])).ToArray());}
+ private static void LoadBladeSongRooms(){using var f=PvfAssetCache.Open("FreshRoot.blade-dungeon-rooms.json");foreach(var r in JsonSerializer.Deserialize<BladeRoom[]>(f)!)StartMapRooms[r.Id]=(r.X,r.Y,r.Monsters.Select(m=>((ushort)m[0],(uint)m[1],(byte)m[2],(byte)m[3],(byte)m[4],(byte)m[5])).ToArray());}
  // 刃影击杀经验: monsterexp.tbl[basis] x etc 修正 (不叠通用 LevelPenalty,
  // etc 修正表已含等级差). difficultyIndex 0=普通, 与 MonsterKillExp 同口径.
  public static uint BladeKillExp(int basisLevel,int charLevel,int difficultyIndex){

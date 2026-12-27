@@ -28,8 +28,8 @@ public sealed partial class GameServer {
   if(row==null){await SendAsync(stream,s,1,34,Packets.Fail(7),"siroco-story-finish-rejected34");return;}
   ApplyTicketRow(s,row);var ack=new List<byte>{1};Wire.PutU16(ack,(ushort)SirocoStory.Quest);ack.Add(0);Wire.PutU32(ack,0);ack.AddRange(new byte[3]);
   await SendAsync(stream,s,1,34,ack.ToArray(),"siroco-story-finish34");
-  await SendAsync(stream,s,0,342,QuestCatalog.Completed(row),"siroco-story-completed342",compressed:true);
+  await SendAsync(stream,s,0,342,QuestSnapshot(s, row),"siroco-story-completed342",compressed:true);
   await SendAsync(stream,s,0,561,Packets.ActiveQuestList(s.AcceptedQuests,row),"siroco-story-active561");
-  await SendAsync(stream,s,0,21,Packets.QuestList(row.Level,QuestCatalog.Available(row)),"siroco-story-next21");
+  await SendAsync(stream,s,0,21,Packets.QuestList(row.Level,QuestCatalog.GuidanceOffers(row)),"siroco-story-next21");
  }
 }

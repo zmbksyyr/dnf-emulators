@@ -5,9 +5,9 @@ using System.Linq;
 namespace FreshRoot;
 
 // 流放者山脉战役 (S100 MtRangeOfExile 协议行为参考, 只看行为, 不抄代码).
-// 战役地图用任务版 ID 100000491-495: 只有这 5 张图有服务端房间数据
-// (Packets.DungeonRooms), 普通版 100000377/379/380/381/490 无房间数据,
-// 进去是空图且永远触发不了 Boss 结算. 见 exile-s100-behavior-20261207.md.
+// 战役使用普通/引导/单人版地图 ID (100000377/379/380/381/490 等);
+// 任务版 100000491-500 是剧情任务副本(夏特利 92/1, 由 SirocoQuestChain 布局承接),
+// 不属于战役入口, 不能要求先开 op1816 战役.
 //   subtype 0: 491 荒废之地 / 492 流放者山脉 / 493 混沌之夜
 //     (创建时角色 Main/Passive/Active 随机打乱)
 //   subtype 1: 494 复仇要塞 (初始 Sealed, 清掉 role=Main 的 subtype-0 图解锁)
@@ -56,8 +56,7 @@ public sealed class ExileRun
     public static bool IsExileDungeon(uint id) =>
         id is MapWilderness or MapMountain or MapChaosNight or MapNemesis or MapExtinction
            or (>= 100000382u and <= 100000386u)
-           or (>= 100002664u and <= 100002668u)
-           or (>= 100000491u and <= 100000495u);
+           or (>= 100002664u and <= 100002668u);
 
     public static bool IsFinalDungeon(uint id) =>
         id is MapExtinction or GuideExtinction or SoloExtinction or 100000495u;

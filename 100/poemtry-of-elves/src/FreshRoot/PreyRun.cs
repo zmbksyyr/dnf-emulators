@@ -24,6 +24,7 @@ namespace FreshRoot;
 // 597/599/601/602. The Prey-specific S100 packets (PREY_RAID noti,
 // PREY_RAID_MONSTER_HP cmd) have no S4 wire number found — not implemented.
 public sealed class PreyRun {
+    internal readonly RaidLink Link = new();
  public const long EntryCostItem = 10308560L;
  public const long EntryCostItemGuide = 10309342L;
  public const int EntryCostCount = 1;
@@ -48,6 +49,7 @@ public sealed class PreyRun {
  public static bool IsSkyNest(uint id) => id is 5003u or 400000046u;
  public uint Id;
  public byte Phase;
+ public bool GuideMode;
  public bool Finished;
  public bool Failed;
  public DateTimeOffset StartedAt;
@@ -87,7 +89,11 @@ public sealed class PreyRun {
  }
  // Returns true when this clear newly changes the run (phase advance / finish).
  // Always credits the clearing character, even for a repeat clear.
+ private readonly HashSet<(uint Dungeon,uint Character)> credits=new();
  public bool MarkCleared(uint id, uint charId, DateTimeOffset now) {
+        Tick(now);
+        if (Failed || Finished || (!Cleared.Contains(id) && !CanEnter(id,now))) return false;
+  if (charId!=0 && !credits.Add((id,charId))) return false;
   if (charId != 0) {
    if (IsPhase1(id)) ClearedP1ByChar[charId] = ClearedP1ByChar.TryGetValue(charId, out int n) ? n + 1 : 1;
    else if (IsSkyNest(id)) ClearedP2BossByChar.Add(charId);

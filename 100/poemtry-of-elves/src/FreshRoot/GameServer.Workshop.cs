@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Collections.Generic;
 using System.Linq;
@@ -58,6 +58,11 @@ public sealed partial class GameServer
             {
                 CharRow saved=action switch
                 {
+                    "post-avatar" when !IsOnline(Num("owner"))=>_store.PostAvatar(row,Num("source",-1),item,Num("owner")),
+                    "claim-avatar"=>_store.CollectAvatar(row),
+                    "transport-charm"=>_store.MoveAccountCargo(row,true,Num("source",-1),ushort.MaxValue,1,item,true).Row,
+                    "seal-pet"=>_store.SealPet(row,Num("source",-1),Num("target",-1)),
+                    "redeem"=>_store.RedeemMileage(row,[(uint)item],DateTimeOffset.UtcNow,out _),
                     "open-stall"=>_store.SetStall(row,true,Num("fee",-1)),
                     "close-stall"=>_store.SetStall(row,false,0),
                     "order"=>OrderService(row,Num("owner"),Str("token"),Num("source",-1),Num("list"),Num("target",-1),Num("gear")),
@@ -69,12 +74,18 @@ public sealed partial class GameServer
                     _=>_store.ProfessionAction(row,action,item,Num("quantity",1))
                 };
                 row=saved
-                    ??throw new InvalidDataException("请检查副职业、等级、配方、材料、目标槽位及背包空间");
+                    ??throw new InvalidDataException(action is "redeem" or "seal-pet" or "post-avatar" or "transport-charm" or "claim-avatar" ? "请检查积分、限购、材料、背包或金库空间，并确认目标角色已下线" : "请检查副职业、等级、配方、材料、目标槽位及背包空间");
             }
             using var state=JsonDocument.Parse(row.StateJson);
             var stalls=_store.ListAllCharacters().Where(x=>x.AccountId!=row.AccountId&&!IsOnline(x.Id)&&x.StateJson.Contains("expert_stall"))
                 .Select(CharStore.ReadStall).Where(x=>x!=null).ToArray();
-            return new {row.Name,stalls,options=EquipmentEnchants.Equipped(row),revision=Revision(row),learned=Professions.Learned(System.Text.Json.Nodes.JsonNode.Parse(row.StateJson)!.AsObject()),gold=CharStore.GetGold(row),
+            return new {row.Name,stalls,
+                mileage=_store.GetSeason(row.AccountId).Mileage,
+                recipients=_store.ListCharacters(row.AccountId).Where(c=>c.Id!=row.Id).Select(c=>new{c.Id,c.Name}),
+                parcels=CharStore.Parcels(row),
+                postable=CharStore.GetAvatarInventory(row).Where(x=>x.Count==1&&x.Period==3&&CharStore.CanPostAvatar(x.ItemId)).Select(x=>new{x.Slot,x.ItemId}),
+                sealable=PetInventory.Read(row).Where(p=>p.Slot is >=0 and <160 && CharStore.PetCapsules.ContainsKey(p.Item)).Select(p=>new{p.Slot,p.Item,p.Name,p.Level}),
+                options=EquipmentEnchants.Equipped(row),revision=Revision(row),learned=Professions.Learned(System.Text.Json.Nodes.JsonNode.Parse(row.StateJson)!.AsObject()),gold=CharStore.GetGold(row),
                 job=state.RootElement.EnumerateObject().Where(p=>p.Name.StartsWith("expert_")).ToDictionary(p=>p.Name,p=>p.Value.Clone()),
                 inventory=CharStore.GetInventory(row).Select(i=>new{i.Slot,i.ItemId,i.Count,name=Professions.Catalog.Value.Names.GetValueOrDefault((int)i.ItemId),tool=Professions.Catalog.Value.Tools.ContainsKey((int)i.ItemId),bead=Professions.Catalog.Value.Beads.ContainsKey((int)i.ItemId),card=Professions.Catalog.Value.BeadOutput.ContainsKey((int)i.ItemId)}),
                 equipment=CharStore.GetEquipment(row).Select(e=>new{key=65536+e.EquipSlot,actor=CharStore.ActorSlotForEquipSlot(e.EquipSlot),e.ItemId}),

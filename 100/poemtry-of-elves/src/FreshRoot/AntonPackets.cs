@@ -33,25 +33,29 @@ public static class AntonPackets
     }
 
     // One raid member (used by the directory Object and the Modify create body).
-    private static void Member(List<byte> w, CharRow row, uint raidId)
+    public readonly record struct Seat(CharRow Row, byte Squad, byte Position);
+    private static void Member(List<byte> w, CharRow row, AntonRaid raid, byte squad = 1, byte position = 0)
     {
         Wire.PutU16(w, (ushort)row.Id);
-        w.Add(1);
+        // The local participant lookup matches name and origin server. LV is at +0x3D.
+        w.Add((byte)(raid.Id >> 24));
         PutStr(w, row.Name, 30);
         w.Add((byte)row.Job);
         w.Add((byte)CharStore.GetGrowType(row));
-        w.Add(0);
-        w.Add(0);
+        w.Add(squad);
+        w.Add(position);
         Wire.PutU32(w, (uint)row.Id);
-        w.Add((byte)(raidId >> 16));
-        w.Add((byte)(raidId >> 24));
+        w.Add((byte)(raid.Id >> 16));
+        // The raid list projects member +0x3D into character level.
+        // The channel index is already in the raid ID, not this byte.
+        w.Add(checked((byte)row.Level));
         w.Add((byte)row.Level);
         Wire.PutU32(w, 0);
         Wire.PutU16(w, 0);
         Wire.PutU32(w, 0);
         w.Add(0);
         PutStr(w, "", 30);
-        w.Add(0);
+        w.Add(raid.RaidType == 3 && squad > 0 ? checked((byte)(10*squad+position+1)) : (byte)0);
         Wire.PutU16(w, 0);
         Wire.PutU32(w, 0);
         Wire.PutU32(w, 0);
@@ -69,36 +73,62 @@ public static class AntonPackets
     }
 
     // One raid object (directory entry + create body).
-    private static void Object(List<byte> w, AntonRaid raid, CharRow row)
+    private static void Object(List<byte> w, AntonRaid raid, CharRow row, string displayTitle=null)
     {
         Wire.PutU32(w, raid.Id);
-        PutStr(w, raid.Title, 80);
+        PutStr(w, displayTitle??raid.Title, 80);
         w.Add(raid.RaidType);
         w.Add((byte)raid.State);
         w.Add((byte)raid.Phase);
         Wire.PutU32(w, 0);
-        Z(w, 8);
-        w.Add(7);
-        Z(w, 2);
-        Member(w, row, raid.Id);
+        // Object offsets 138,13a,13b..13f,141,140,145,142.
+        w.Add(raid.InviteMode);
+        w.Add(raid.HardMode);
+        Z(w,6);
+        w.Add(raid.RoleMask);
+        w.Add(0);
+        w.Add(raid.ModeOption);
+        Member(w, row, raid);
+    }
+
+    // N743 uses the same object as N577 followed by a count and one role/id pair per seat.
+    internal static void SearchEntry(List<byte> w, AntonRaid raid, CharRow leader, CharRow[] members)
+    {
+        Object(w,raid,leader);
+        w.Add(checked((byte)members.Length));
+        foreach(var member in members)
+        {
+            w.Add(0); // no special role declared
+            Wire.PutU32(w,(uint)member.Id);
+        }
     }
 
     // noti 577 RAID_LIST (directory): U32(count) + [Object + U8(1)] per raid.
-    public static byte[] Directory(IEnumerable<(AntonRaid Raid, CharRow Row)> raids)
+    public static byte[] Directory(IEnumerable<(AntonRaid Raid, CharRow Row, byte Count)> raids)
     {
         List<byte> w = new();
         var list = raids.ToArray();
         Wire.PutU32(w, (uint)list.Length);
-        foreach (var (raid, row) in list)
+        foreach (var (raid, row, count) in list)
         {
             Object(w, raid, row);
-            w.Add(1);
+            w.Add(count);
         }
         return w.ToArray();
     }
 
-    // noti 578 RAID_MODIFY, kind 0 = create (Object + members), 2 = object only.
-    public static byte[] Modify(AntonRaid raid, CharRow row, int kind, IReadOnlyList<CharRow>? members=null)
+    // 1353 reads kind + raid ID, then object (0), roster (1), or both (2).
+    internal static void AppendInfo(List<byte> w, AntonRaid raid, CharRow leader, byte kind, IReadOnlyList<Seat> roster)
+    {
+        if(kind is 0 or 2)Object(w,raid,leader);
+        if(kind is 1 or 2){
+            w.Add(checked((byte)roster.Count));
+            foreach(var member in roster)Member(w, member.Row, raid, member.Squad, member.Position);
+        }
+    }
+
+    // noti 578 RAID_MODIFY, kind 0 = create (Object + members), 2 = object only, 3 = roster only.
+    public static byte[] Modify(AntonRaid raid, CharRow row, int kind, IReadOnlyList<Seat>? members=null)
     {
         List<byte> w = new();
         Wire.PutU32(w, raid.Id);
@@ -106,9 +136,13 @@ public static class AntonPackets
         if (kind == 0)
         {
             Object(w, raid, row);
-            var roster=members??new[]{row};
+            var roster=members??new[]{new Seat(row,1,0)};
             w.Add((byte)roster.Count);
-            foreach(var member in roster)Member(w, member, raid.Id);
+            foreach(var member in roster)Member(w, member.Row, raid, member.Squad, member.Position);
+        }
+        else if (kind == 3)
+        {
+            AppendInfo(w,raid,row,1,members ?? throw new ArgumentNullException(nameof(members)));
         }
         else if (kind == 2)
         {

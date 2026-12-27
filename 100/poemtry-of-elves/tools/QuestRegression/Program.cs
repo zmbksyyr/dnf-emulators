@@ -7,6 +7,11 @@ static void Check(bool ok, string label)
     if (!ok) throw new InvalidOperationException(label);
 }
 
+// Representative collection drops from both quest tables and Shonan tickets.
+foreach (long item in new long[] { 4363, 10164801, 10164802, 10157840, 4730, 4731, 4726, 4727 })
+    Check(CharStore.CategoryRange(item) == (177, 232), $"quest tab {item}");
+Console.WriteLine("PASS collection and ticket tab routing");
+
 var row = new CharRow(1, "local", 0, "sample", 47, 11, CharStore.NewState(11, 47, 4));
 var inventory = CharStore.GetInventory(row);
 foreach (long ticket in new long[] { 490710141, 490710142 })
@@ -386,6 +391,164 @@ Console.WriteLine("PASS North Gate Maiwenn 3528/3529/3530 and walker faction 0/2
     Console.WriteLine("PASS 371 APCs, 271 maps, all story actor IDs, reentry and combat gates");
 }
 
+{
+    var folder=Directory.CreateTempSubdirectory("tower6062-").FullName;
+    Directory.CreateDirectory(Path.Combine(folder,"state"));
+    var cfg=new AppConfig();cfg.Database.Host="127.0.0.1";cfg.Database.Port=1;
+    var hero=new CharRow(1,"tower",0,"test",95,11,JsonSerializer.Serialize(new{level=95,exp=CharStore.TotalExpForLevel(95),job=11,accepted_quests=Array.Empty<int>(),completed_quests=new[]{6061}}));
+    File.WriteAllText(Path.Combine(folder,"state/store.json"),JsonSerializer.Serialize(new{Characters=new[]{hero}}));
+    var log=new FileLog(folder);
+    var store=new CharStore(cfg,log,folder);
+    var game=new GameServer(cfg,store,log);
+    using var wire=new MemoryStream();
+    var session=new GameSession{Selected=hero,Account=hero.AccountId,Authed=true,Phase="Town",Stream=wire,
+        Town=82,Area=0,AcceptedQuests=[]};
+    session.Roster.Add(hero);
+    const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+    ((System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",flags)!.GetValue(game)!)[1]=session;
+
+
+    void Tower(ushort op,int len,uint arg,uint hint=0)
+    {
+        var data=new byte[len];
+        BitConverter.GetBytes(arg).CopyTo(data,0);
+        if(op==16)BitConverter.GetBytes(hint).CopyTo(data,16);
+        if(op==34)data[4]=data[5]=255;
+        if(op==39)data[4]=1;
+        ((Task)typeof(GameServer).GetMethod("DispatchCoreAsync",flags)!.Invoke(game,[wire,session,"local",op,data])!).GetAwaiter().GetResult();
+    }
+    Tower(31,6,(6065u<<16)|31);
+    Check(!CharStore.GetAcceptedQuests(store.FindCharacter(1)).Contains(6065u),"tower rejects out of order");
+    uint[] bosses=[25434,5447,10453,481];
+    for(uint n=0;n<4;n++){
+        uint q=6062+n, map=100000151+n;
+        bool Done()=>CharStore.GetCompletedQuests(store.FindCharacter(1)).Contains(q);
+        Tower(31,6,(q<<16)|31);
+        Check(CharStore.GetAcceptedQuests(store.FindCharacter(1)).Contains(q),"tower accept "+q);
+        Tower(33,6,(q<<16)|33);
+        Tower(34,10,(q<<16)|34);
+        Check(!Done() && !CharStore.WisdomReady(session.Selected,q),"tower early turn-in "+q);
+        Tower(16,25,100000004,n%2==0?q:0);
+        Check(session.SirocoChainQuest==q && session.MapId==map && SirocoQuestChain.ForQuest(q).Maze==n,"tower route "+q);
+        Tower(37,8,0);
+        Check(Packets.RoomMonsterCount(map)==1 && Packets.TryGetRoomMonster(map,402,out var code,out _,out _) && code==bosses[n],"tower APC "+q);
+        if(n==3){
+            Check(Packets.IsExtendedFriend(map,403),"tower sword");
+            Tower(39,74,403);
+        }
+        Check(!session.SettlementStarted && !CharStore.WisdomReady(session.Selected,q),"tower waits for boss "+q);
+        Tower(39,74,402);
+        Check(session.SettlementStarted && CharStore.WisdomReady(store.FindCharacter(1),q),"tower clear "+q);
+        Tower(39,74,402);
+        Tower(46,42,0);
+        Check(session.SettlementPublished,"tower settlement "+q);
+        Tower(42,8,0);
+        Tower(34,10,(q<<16)|34);
+        Check(Done() && !CharStore.GetAcceptedQuests(store.FindCharacter(1)).Contains(q),"tower turn-in "+q);
+        Tower(34,10,(q<<16)|34);
+        Check(File.ReadLines(log.Path).Count(l=>l.Contains("quest-reward id=1 quest="+q+" "))==1,"tower reward once "+q);
+        Console.WriteLine("PASS Tower accept, reject premature turn-in, boss, settle and turn-in "+q);
+    }
+}
+
+foreach(bool bossFirst in new[]{true,false})
+{
+    var folder=Directory.CreateTempSubdirectory("furnace3858-").FullName;
+    Directory.CreateDirectory(Path.Combine(folder,"state"));
+    var cfg=new AppConfig();cfg.Database.Host="127.0.0.1";cfg.Database.Port=1;
+    var hero=new CharRow(1,"furnace",0,"test",87,11,"""{"level":87,"job":11,"accepted_quests":[3858],"completed_quests":[3857]}""");
+    File.WriteAllText(Path.Combine(folder,"state/store.json"),JsonSerializer.Serialize(new{Characters=new[]{hero}}));
+    var log=new FileLog(folder);
+    var store=new CharStore(cfg,log,folder);
+    var game=new GameServer(cfg,store,log);
+    using var wire=new MemoryStream();
+    var session=new GameSession{Selected=hero,Account=hero.AccountId,Authed=true,Phase="Dungeon",Stream=wire,
+        DungeonId=193,SirocoChainQuest=3858,MapId=70484,AcceptedQuests=[3858]};
+    session.Roster.Add(hero);
+    const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+    ((System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",flags)!.GetValue(game)!)[1]=session;
+
+    void SendFurnace(ushort op,int length,uint arg=0)
+    {
+        var data=new byte[length];
+        BitConverter.GetBytes(arg).CopyTo(data,0);
+        if(op==45)data[10]=1;
+        if(op==39)data[4]=data[5]=255;
+        ((Task)typeof(GameServer).GetMethod("DispatchCoreAsync",flags)!.Invoke(game,[wire,session,"local",op,data])!).GetAwaiter().GetResult();
+    }
+    SendFurnace(37,8);
+    SendFurnace(45,100,0x103);
+    Check(session.MapId==70487 && session.Phase=="DungeonSelect","3858 layer");
+    SendFurnace(39,102,477);
+    SendFurnace(117,39,476u<<16);
+    if(bossFirst)SendFurnace(117,39,477u<<16);
+    SendFurnace(37,8);
+    SendFurnace(39,74,69292);
+    Check(!session.SettlementStarted,"3858 no early clear");
+    SendFurnace(33,6,(3858u<<16)|33);
+    Check(CharStore.WisdomReady(store.FindCharacter(1),3858),"3858 ready");
+    if(!bossFirst){
+        Check(!session.SettlementStarted,"3858 wrong boss ignored");
+        SendFurnace(117,39,477u<<16);
+    }
+    Check(session.SettlementStarted,"3858 cinematic clear");
+    SendFurnace(117,39,477u<<16);
+    SendFurnace(33,6,(3858u<<16)|33);
+    Check(File.ReadLines(log.Path).Count(x=>x.Contains("story-scene-clear31"))==1,"3858 single clear");
+    SendFurnace(46,42);
+    Check(session.SettlementPublished,"3858 settlement");
+    Console.WriteLine("PASS furnace 3858 bossFirst="+bossFirst);
+}
+
+foreach(var (quest,dungeon,boss,layer,coord,actor) in new[]{
+    (3984u,312u,76979u,76989u,0x200u,461u),
+    (3991u,313u,77037u,77038u,0x007u,0u)})
+foreach(bool early in new[]{true,false})
+{
+    var folder=Directory.CreateTempSubdirectory("layer-clear-").FullName;
+    Directory.CreateDirectory(Path.Combine(folder,"state"));
+    var cfg=new AppConfig();cfg.Database.Host="127.0.0.1";cfg.Database.Port=1;
+    var hero=new CharRow(1,"furnace",0,"test",90,11,$$"""{"level":90,"job":11,"accepted_quests":[{{quest}}],"completed_quests":[{{quest-1}}]}""");
+    File.WriteAllText(Path.Combine(folder,"state/store.json"),JsonSerializer.Serialize(new{Characters=new[]{hero}}));
+    var log=new FileLog(folder);
+    var store=new CharStore(cfg,log,folder);
+    var game=new GameServer(cfg,store,log);
+    using var wire=new MemoryStream();
+    var session=new GameSession{Selected=hero,Account=hero.AccountId,Authed=true,Phase="Dungeon",Stream=wire,
+        DungeonId=dungeon,SirocoChainQuest=quest,MapId=boss,AcceptedQuests=[quest]};
+    session.Roster.Add(hero);
+    const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+    ((System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",flags)!.GetValue(game)!)[1]=session;
+
+    void SendScene(ushort op,int length,uint arg=0)
+    {
+        var data=new byte[length];
+        BitConverter.GetBytes(arg).CopyTo(data,0);
+        if(op==45)data[10]=1;
+        if(op==39)data[4]=data[5]=255;
+        ((Task)typeof(GameServer).GetMethod("DispatchCoreAsync",flags)!.Invoke(game,[wire,session,"local",op,data])!).GetAwaiter().GetResult();
+    }
+
+    SendScene(37,8);
+    if(early)SendScene(33,6,(quest<<16)|33);
+    Check(!session.SettlementStarted,"scene must wait for layer "+quest);
+    SendScene(45,100,coord);
+    Check(session.MapId==layer && session.Phase=="DungeonSelect","scene move "+quest);
+    if(actor!=0)SendScene(117,39,actor<<16);
+    Check(!session.SettlementStarted,"scene must wait for loading "+quest);
+    SendScene(37,8);
+    if(!early){
+        Check(!session.SettlementStarted,"scene missing trigger "+quest);
+        SendScene(33,6,(quest<<16)|33);
+    }
+    Check(session.SettlementStarted && CharStore.WisdomReady(store.FindCharacter(1),quest),"scene ready "+quest);
+    SendScene(33,6,(quest<<16)|33);
+    Check(File.ReadLines(log.Path).Count(x=>x.Contains("story-scene-clear31"))==1,"single scene clear "+quest);
+    SendScene(46,42);
+    Check(session.SettlementPublished,"scene settlement "+quest);
+    Console.WriteLine($"PASS layer {quest} early={early}");
+}
+
 foreach(bool rightFirst in new[]{true,false})
 {
     var folder=Directory.CreateTempSubdirectory("strongleg3772-").FullName;
@@ -436,6 +599,47 @@ foreach(bool rightFirst in new[]{true,false})
     DispatchLeg(46);
     Check(session.SettlementPublished,"3772 settlement");
     Console.WriteLine("PASS Strongleg 3772 both wings, cinematic and settlement rightFirst="+rightFirst);
+}
+
+{
+    // Any previously loaded room is restored with create=0 (no rebuilt buildings,
+    // no replayed entry animation, player keeps the portal entry position).
+    Check(!Packets.CanResumeLoadedRoom(148,53629,new HashSet<uint>())
+        && Packets.CanResumeLoadedRoom(148,53629,new HashSet<uint>{53629}),"loaded room helper 3442");
+    var prisonRoot=Directory.CreateTempSubdirectory("prison3442-").FullName;
+    var hero=new CharRow(1,"prison",0,"test",53,2,"""{"level":53,"job":2,"accepted_quests":[3442],"completed_quests":[3441]}""");
+    var cfg=new AppConfig(); cfg.Database.Host="127.0.0.1"; cfg.Database.Port=1;
+    var log=new FileLog(prisonRoot);
+    Directory.CreateDirectory(Path.Combine(prisonRoot,"state"));
+    File.WriteAllText(Path.Combine(prisonRoot,"state","store.json"), JsonSerializer.Serialize(new {Characters=new[]{hero},NextCharId=2}));
+    var store=new CharStore(cfg,log,prisonRoot);
+    var game=new GameServer(cfg,store,log);
+    using var wire=new MemoryStream();
+    var session=new GameSession{Selected=hero,Account=hero.AccountId,Authed=true,Phase="Dungeon",Stream=wire,
+        DungeonId=148,SirocoChainQuest=3442,MapId=53628,AcceptedQuests=[3442]};
+    session.Roster.Add(hero);
+    const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+    ((System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",flags)!.GetValue(game)!)[1]=session;
+    void Dispatch(ushort op,byte x=0,byte y=0)
+    {
+        var data=new byte[op==45?100:8];
+        if(op==45){data[0]=x;data[1]=y;}
+        ((Task)typeof(GameServer).GetMethod("DispatchCoreAsync",flags)!.Invoke(game,[wire,session,"local",op,data])!).GetAwaiter().GetResult();
+    }
+    void Move(byte x,byte y,uint map,string expect)
+    {
+        Dispatch(45,x,y);
+        Check(session.MapId==map && session.Phase=="DungeonSelect","3442 move "+map);
+        Dispatch(37);
+        Check(session.Phase=="Dungeon","3442 loaded "+map);
+        Check(File.ReadLines(log.Path).Any(line=>line.Contains("story-room quest=3442")
+            && line.Contains($"to={map} ") && line.Contains(expect)),"3442 room state "+map);
+    }
+    Dispatch(37);
+    Move(2,2,53629,"create=1 resume=False");
+    Move(2,3,53628,"create=0 resume=True");
+    Move(2,2,53629,"create=0 resume=True");
+    Console.WriteLine("PASS story room 3442 revisit restores loaded rooms with create=0");
 }
 
 {
@@ -502,7 +706,10 @@ foreach(bool rightFirst in new[]{true,false})
     foreach(var rule in extra)
     {
         int tab=rule[3];
-        Check(CharStore.CategoryRange(rule[2])==(tab,tab+55), $"story tab {rule[2]}");
+        // 徽章专属背包按 110 规则固定为 72 格（289-360）；其它故事页签仍为 56 格。
+        // 奇异的矿石 2683441 为 [etc] 材料，归材料栏 121-176。
+        var expectedRange = rule[2] == 2683441 ? (121, 176) : tab == 289 ? (289, 360) : (tab, tab + 55);
+        Check(CharStore.CategoryRange(rule[2])==expectedRange, $"story tab {rule[2]}");
         Check(!DungeonRewards.IsStoryMaterial(rule[2]), $"duplicate material {rule[2]}");
         Check(rule.Length==(rule[0]>=2 ? 14 : 6), "drop rule shape");
         for(int tier=0;tier<5;tier++)
@@ -643,7 +850,7 @@ foreach(var n in new[]{2,3,4}){
  }
  var other=row with{Level=100,StateJson=JsonSerializer.Serialize(new{inventory=new[]{new[]{65,1260,1}}})};
  try{GiftCatalog.Build(other,[65,0,1,0,0,0],0,0);Check(false,"other gift requirements");}
- catch(InvalidDataException ex) when(ex.Message.Contains("material is insufficient")){}
+ catch(InvalidOperationException ex) when(ex.Message.Contains("material is insufficient")){}
  var folder=Directory.CreateTempSubdirectory("reinforce-").FullName;
  Directory.CreateDirectory(Path.Combine(folder,"state"));
  var cfg=new AppConfig();cfg.Database.Host="127.0.0.1";cfg.Database.Port=1;
@@ -709,7 +916,7 @@ foreach(var n in new[]{2,3,4}){
 {
  var steps=Enumerable.Range(1,30000).Select(i=>(uint)i).Where(i=>EpicQuests.ParentOf(i)!=0).ToArray();
  var groups=steps.GroupBy(EpicQuests.ParentOf).ToArray();
- Check(groups.Length==31,"all epic quest groups");
+ Check(groups.Length==32 && groups.Single(g=>g.Key==8736u).Order().SequenceEqual(Enumerable.Range(8737,7).Select(i=>(uint)i)),"31 epic groups and seven linked objectives under 8736");
  CharRow StoryState(uint[] active,uint[] done)=>row with{Level=100,StateJson=JsonSerializer.Serialize(new{accepted_quests=active,completed_quests=done})};
  var idle=StoryState([],[]);
  Check(!QuestCatalog.Available(idle).Intersect(steps).Any(),"no standalone story steps");

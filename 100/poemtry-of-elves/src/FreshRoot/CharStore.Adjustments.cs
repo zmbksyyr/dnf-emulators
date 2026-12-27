@@ -8,7 +8,7 @@ namespace FreshRoot;
 public static class EquipmentAdjustments {
  public sealed record QualityRule(int MinimumPercent,int MaximumPercent,int MinimumLevel,string[] Jobs,string[] Parts,int[] ExcludedRarities,int MinimumItemLevel,int MaximumItemLevel,int Kind,int RequiredRarity);
  public sealed record Catalog(Dictionary<long,QualityRule> Quality,Dictionary<long,byte[][]> Myth,Dictionary<long,long[]> Texture,Dictionary<int,Dictionary<long,int>> TextureCosts);
- public static readonly Lazy<Catalog> Data=new(()=>{using var f=typeof(EquipmentAdjustments).Assembly.GetManifestResourceStream("FreshRoot.equipment-adjustments.json")!;return JsonSerializer.Deserialize<Catalog>(f)!;});
+ public static readonly Lazy<Catalog> Data=new(()=>{using var f=PvfAssetCache.Open("FreshRoot.equipment-adjustments.json");return JsonSerializer.Deserialize<Catalog>(f)!;});
  public static string Part(long item) => CharStore.WornSlotForEquipment(item) switch {11=>"[weapon]",12=>"[shoulder]",13=>"[coat]",14=>"[waist]",15=>"[pants]",16=>"[shoes]",18=>"[support]",19=>"[magic stone]",20=>"[earring]",21=>"[amulet]",22=>"[wrist]",23=>"[ring]",_=>""};
  public static bool Allowed(CharRow row,long source,long target) {
   if(!Data.Value.Quality.TryGetValue(source,out var r))return false;
@@ -28,7 +28,7 @@ public sealed partial class CharStore {
   if(op==81) {
    if(rule.Kind==5)return null;
    int percent=rule.MinimumPercent<0?System.Security.Cryptography.RandomNumberGenerator.GetInt32(101):System.Security.Cryptography.RandomNumberGenerator.GetInt32(rule.MinimumPercent,rule.MaximumPercent+1);
-   current=current with{Quality=percent==100?999999998u:999999893u+(uint)percent};
+   current=current with{Quality=DungeonRewards.EncodeQuality(percent)};
   } else if(op is 1733 or 1826) {
    if((op==1733&&rule.Kind!=0)||(op==1826&&rule.Kind!=5)||!EquipmentAdjustments.Data.Value.Myth.TryGetValue(target.ItemId,out var opts)||opts.Length==0||opts.Length>5||(op==1826&&option>=opts.Length))return null;
    var bytes=current.Myth.Length==10?Convert.FromHexString(current.Myth):new byte[5];

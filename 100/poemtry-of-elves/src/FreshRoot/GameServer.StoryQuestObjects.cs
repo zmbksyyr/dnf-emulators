@@ -12,6 +12,7 @@ internal static class StoryQuestObjects
     // [passive object] entries. Only accept as many reports as placed per room.
     private static readonly Dictionary<(uint Quest,uint Dungeon,uint Map,uint Code),int> Placements = new()
     {
+        [(13602, 4000, 11211, 37080)] = 1,
         [(3735, 102, 76511, 16111)] = 2,
         [(3735, 102, 76511, 16112)] = 2,
         [(3735, 102, 76512, 16111)] = 5,
@@ -106,6 +107,7 @@ public sealed partial class GameServer
     private async Task<bool> HandleStoryObjectAsync(Stream stream,GameSession s,uint code,byte[] body)
     {
         uint quest=s.SirocoChainQuest;
+        if(s.DungeonId==4000 && s.MapId==11211 && code==37080)quest=13602;
         // Gold Cave 3260 ends on a quest dummy, not an enemy death.
         // Keep it out of Placements: the hunt counts real enemies in earlier rooms.
         if (quest == 3260 && s.DungeonId == 153 && s.MapId == 70107 && code == 69291)
@@ -133,7 +135,9 @@ public sealed partial class GameServer
         if (quest is 3735 or 3545)
         {
             if (BitConverter.ToUInt16(body,4)!=ushort.MaxValue) return true;
-            var grants=_store.GrantQuestCollections(s.Selected,s.DungeonId,s.DungeonDifficulty,code,kind:3);
+            var grants=_store.GrantQuestCollections(s.Selected,s.DungeonId,s.DungeonDifficulty,code,kind:3,
+                growthActive: PremiumActive(s, PremiumContracts.GrowthType, DateTimeOffset.UtcNow.ToUnixTimeSeconds()),
+                    helperActive: PremiumActive(s, PremiumContracts.ServiceKey(PremiumContracts.QuestHelperSlot), DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
             if (grants.Row==null || grants.Updates.Count==0) return true;
             ApplyTicketRow(s,grants.Row);
             s.StoryObjectReports[key]=seen+1;
@@ -154,7 +158,7 @@ public sealed partial class GameServer
             ApplyTicketRow(s,saved);
             s.AcceptedQuests.Remove(child);
             s.StoryObjectReports[key]=seen+1;
-            await SendAsync(stream,s,0,342,QuestCatalog.Completed(saved),"story-child342",compressed:true);
+            await SendAsync(stream,s,0,342,QuestSnapshot(s, saved),"story-child342",compressed:true);
             await SendAsync(stream,s,0,561,Packets.ActiveQuestList(
                 QuestCatalog.EffectiveAccepted(saved,s.AcceptedQuests),saved),"story-child561");
             if(EpicQuests.QuestClearReady(saved,quest))await TryClearStorySceneAsync(stream,s,quest);
@@ -170,17 +174,32 @@ public sealed partial class GameServer
         // Replaying a quest with saved progress still needs a fresh terminal
         // report. Populated boss rooms continue to use the combat clear path.
         _log.Write($"DIAG story-object quest={quest} map={s.MapId} code={code} remaining={remaining}");
-        if(remaining==0)await TryClearStorySceneAsync(stream,s,quest);
+        if(remaining==0 && quest!=13602)await TryClearStorySceneAsync(stream,s,quest);
         return true;
     }
+
+    // Cinematics 2843 and 2863 end in CHANGE MAP. The new rooms contain
+    // a destroyed copy of the boss and a clear dummy respectively.
+    private static (uint Boss, uint End, ushort Actor) StoryEndLayer(GameSession s) =>
+        (s.SirocoChainQuest,s.DungeonId) switch {
+            (3858,193) => (70484,70487,477),
+            (3984,312) => (76979,76989,461),
+            (3991,313) => (77037,77038,0), // scene starts on map load
+            _ => default
+        };
 
     private async Task TryClearStorySceneAsync(Stream stream,GameSession s,uint quest)
     {
         if(s.Phase!="Dungeon" || s.SettlementStarted || !CurrentPlayer(s) ||
            s.SirocoChainQuest!=quest || !s.AcceptedQuests.Contains(quest) ||
            SirocoQuestChain.ForQuest(quest) is not {} layout ||
-           layout.Dungeon!=s.DungeonId || layout.Boss!=s.MapId ||
-           Packets.RoomMonsterCount(s.MapId)!=0)return;
+           layout.Dungeon!=s.DungeonId)return;
+        var end=StoryEndLayer(s);
+        if(end.End!=0){
+            if(layout.Boss!=end.Boss || s.MapId!=end.End || !s.LayerSceneConfirmed ||
+               !s.LoadedStoryRooms.Contains(end.Boss) || !s.LoadedStoryRooms.Contains(end.End) ||
+               (end.Actor!=0 && !s.LayerBossConfirmed))return;
+        }else if(layout.Boss!=s.MapId || Packets.RoomMonsterCount(s.MapId)!=0)return;
         s.SettlementStarted=true;
         await ReviveClearedPartyAsync(s);
         await SendAsync(stream,s,0,31,new byte[1],"story-scene-clear31");

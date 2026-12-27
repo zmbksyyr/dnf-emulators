@@ -39,6 +39,7 @@ public sealed partial class GameServer
     }
     private async Task HandlePartyReplyAsync(Stream stream,GameSession to,byte[] body)
     {
+        if(body.Length>=3&&body[2]==1&&body.Length is 7 or 9){await HandleTradeReplyAsync(stream,to,body);return;}
         if(body.Length==7&&body[2]==10){await HandleRaidReplyAsync(stream,to,body);return;}
         await _partyGate.WaitAsync();try{
         if(body.Length!=7||body[2]!=0||BitConverter.ToUInt32(body,3)>255||!CurrentPlayer(to)||!_invitations.TryGetValue(to.Selected.Id,out var invite)||invite.To!=to||invite.From.Selected?.Id!=BitConverter.ToUInt16(body,0))return;
@@ -75,6 +76,17 @@ public sealed partial class GameServer
         if(await HandleOculusCreateAsync(stream,s,body))return;
         // Native preset ordinary party; never reinterpret an untrusted U32 as a join permission.
         await _partyGate.WaitAsync();try{
+        // At raid start the client requests its already allocated "Party : N".
+        if(CurrentPlayer(s) && s.Phase=="Town" && s.PartyId!=0 && s.SpecialRunPartyId==s.PartyId &&
+           s.Anton?.State==AntonState.Fighting && ModernRun(s)!=null && body.Length==28 &&
+           s.Anton.SquadNumbers.TryGetValue(s.PartyId,out var squad) && squad is >=1 and <=8 &&
+           body.AsSpan(0,14).SequenceEqual("\0\0\x09\0\0\0Party : "u8) && body[14]=='0'+squad &&
+           body.AsSpan(15).SequenceEqual(new byte[]{4,255,255,255,255,5,0,0,0,0,0,0,7}) &&
+           SpecialMembers(s).FirstOrDefault()==s){
+            await SendAsync(stream,s,1,12,Packets.Ack(),"raid-existing-party12");
+            await SendAsync(stream,s,0,9,NativePartyInfo(s),"raid-existing-party9");
+            return;
+        }
         bool valid=CurrentPlayer(s)&&s.Phase=="Town"&&s.PartyId==0&&body.Length==15&&body[0]<=1&&body[1]==1&&body[2]==4;
         if(valid)for(int i=3;i<14;i++)if(body[i]!=0)valid=false;
         if(!valid||body[14]>7){await SendAsync(stream,s,1,12,Packets.Fail(20),"party-create-rejected");return;}
@@ -91,7 +103,27 @@ public sealed partial class GameServer
     }
     private async Task ClearPartyOnDisconnectAsync(GameSession s)
     {
-        await _partyGate.WaitAsync();try{foreach(var key in _invitations.Where(x=>x.Value.From==s||x.Value.To==s).Select(x=>x.Key).ToArray())_invitations.Remove(key);var left=_parties.Leave(s.PartyId,s.Account??"");s.PartyId=0;foreach(var m in left)if(_online.TryGetValue((int)m.Item2,out var member))await SendToSessionAsync(member,0,9,NativePartyInfo(member),"party-disconnect9");}finally{_partyGate.Release();}
+        await CancelPlayerTradeForSessionAsync(s);
+        await _partyGate.WaitAsync();
+        try
+        {
+            foreach(var key in _invitations.Where(x=>x.Value.From==s||x.Value.To==s).Select(x=>x.Key).ToArray())
+                _invitations.Remove(key);
+            var oldParty=s.PartyId;
+            var run=ModernRun(s);
+            ReserveRaidSeat(s, run, DateTimeOffset.UtcNow);
+            var left=_parties.Leave(oldParty,s.Account??"");
+            s.PartyId=0;
+            foreach(var m in left)
+            {
+                if(!_online.TryGetValue((int)m.Item2,out var member) || member.Account!=m.Item1 || member.PartyId!=oldParty)continue;
+                // Keep the frozen card indices, but validate later commands against the survivors.
+                if(run!=null && member.SpecialRunPartyId==oldParty && ReferenceEquals(ModernRun(member),run))
+                    member.SpecialRunMembers=left.Count;
+                await SendToSessionAsync(member,0,9,NativePartyInfo(member),"party-disconnect9");
+            }
+        }
+        finally{_partyGate.Release();}
     }
     private byte[] NativePartyRemoval(GameSession s,uint partyId)
     {var channel=ChannelOp1For(s);var b=new List<byte>();Wire.PutU16(b,1);Wire.PutU16(b,9999);Wire.PutU16(b,(ushort)partyId);b.Add(channel[7]);b.Add(channel[9]);b.Add(0);b.Add(3);b.Add(0);return b.ToArray();}
@@ -135,7 +167,7 @@ public sealed partial class GameServer
             if(row!=null){
                 limit=Math.Clamp(CharStore.GetFatigueLimit(row),1,ushort.MaxValue);
                 remaining=Math.Clamp(CharStore.GetFatigue(row),0,limit);
-                var c=CharStore.GetDungeonCounts(row,now);
+                var c=_store.DisplayDungeonCounts(row,now);
                 if(kind==5){daily=c.FiendDaily;weekly=c.FiendWeekly;}
                 else if(kind==7){daily=c.ExileDaily;weekly=c.ExileWeekly;}
             }
@@ -146,8 +178,9 @@ public sealed partial class GameServer
         byte contentKind=kind==5?(byte)5:kind==7?(byte)14:(byte)0;
         b.Add(contentKind);
         if(kind==5){
+            // Content 5 repeats counts only. Only content 14 repeats the fatigue pair.
             Wire.PutU32(b,(uint)members.Count);
-            foreach(var st in statuses){Wire.PutU16(b,st.Used);Wire.PutU16(b,st.Max);Wire.PutU32(b,(uint)Math.Max(0,st.Daily));Wire.PutU32(b,(uint)Math.Max(0,st.Weekly));}
+            foreach(var st in statuses){Wire.PutU32(b,(uint)Math.Max(0,st.Daily));Wire.PutU32(b,(uint)Math.Max(0,st.Weekly));}
         }else if(kind==7){
             Wire.PutU32(b,(uint)members.Count);
             foreach(var st in statuses){Wire.PutU16(b,st.Used);Wire.PutU16(b,st.Max);Wire.PutU32(b,(uint)Math.Max(0,st.Daily));Wire.PutU32(b,(uint)Math.Max(0,st.Weekly));}

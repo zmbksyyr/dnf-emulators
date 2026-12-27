@@ -105,7 +105,7 @@ public static class PetInventory
         {
             int actorSlot=packet[offset];
             int rowLen;
-            if(actorSlot<=11) rowLen=123;
+            if(actorSlot<=11) rowLen=Packets.ActorAvatarRowLength(packet,offset);
             else if(actorSlot==26||actorSlot==33)rowLen=119;
             else {int extra=packet[offset+35]*4;int n=packet[offset+38+extra];rowLen=115+extra+(n>0?3*n+2:0);
                 if(gear==null&&rowLen==115&&actorSlot>=12&&actorSlot<=23)gear=packet.AsSpan(offset,rowLen).ToArray();}

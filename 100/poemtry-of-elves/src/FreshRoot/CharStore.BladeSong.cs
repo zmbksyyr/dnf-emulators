@@ -51,6 +51,8 @@ public sealed partial class CharStore
         public int RosterIndex { get; set; } = -1;
         public int InitialLevel { get; set; }
         public long RegisteredAt { get; set; }
+        public string Day { get; set; } = "";
+        public string Week { get; set; } = "";
         // 首奖是否已发（noti1588 字节 0）。首奖物品 PVF 原文没查到，
         // 当前不发、恒为 false，见 GameServer.BladeSong.cs 缺口注释。
         public bool FirstRewardSent { get; set; }
@@ -65,13 +67,14 @@ public sealed partial class CharStore
         public List<BladeSongMissionRow> Missions { get; set; } = new();
         // 修炼等级/经验。修炼表数值原文没查到（成长通行证是 2111 线，
         // 无字节证据），这里只留字段，当前不增减。
+        public BladeJournal Journal { get; set; } = new();
         public int TrainLevel { get; set; }
         public long TrainExp { get; set; }
         public List<BladeSongBadgeExchange> BadgeExchanges { get; set; } = new();
 
         public BladeSongMissionRow Mission(int id)
         {
-            NormalizeBladeSong(this);
+            if (Missions == null || Missions.Count != BladeSongMissionRows || Missions[id]?.Id != id) NormalizeBladeSong(this);
             return Missions[id];
         }
     }

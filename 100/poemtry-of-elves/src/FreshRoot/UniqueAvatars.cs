@@ -11,7 +11,7 @@ public static class UniqueAvatars
     public static readonly IReadOnlyDictionary<long,Part> Parts = Load();
     private static Dictionary<long,Part> Load()
     {
-        using var stream=typeof(UniqueAvatars).Assembly.GetManifestResourceStream("FreshRoot.unique-avatars.json")!;
+        using var stream=PvfAssetCache.Open("FreshRoot.unique-avatars.json");
         return JsonSerializer.Deserialize<Dictionary<long,Part>>(stream)!;
     }
 
@@ -60,10 +60,6 @@ public static class UniqueAvatars
             AvatarOptionRules.CanWear(row,a.ItemId,a.Ability)).DistinctBy(a=>a.Slot).ToArray();
         int effect=parts.Length==8 && parts.All(a=>Parts[a.ItemId].Effect==Parts[parts[0].ItemId].Effect)
             ? Parts[parts[0].ItemId].Effect : 0;
-        // Female swordman's first clone set keeps its clone category and gets Gale only as a complete set.
-        if (row.Job == 11 && parts.Length == 8 && parts.All(a => a.ItemId is
-            412550192 or 412560118 or 412570084 or 412500151 or 412510125 or 412540126 or 412520110 or 412530102))
-            effect = 1040;
         return (parts.Length,effect);
     }
 }
@@ -86,7 +82,9 @@ public sealed partial class CharStore
         if (ticket.Count==1) inv.RemoveAt(at);
         else inv[at]=(ticket.Slot,ticket.ItemId,ticket.Count-1);
         bag[index]=(a.Slot,part.Other,a.Period,a.PurchasedAt,a.Count,a.Ability);
-        return CommitCharacterState(row,WithAvatarInventory(WithInventory(row.StateJson,inv),bag));
+        var initialSockets=new Dictionary<int,string>();
+        if(GetAvatarBagSocket(row,slot) is { Length: > 0 } socket)initialSockets[slot]=Convert.ToHexString(socket);
+        return CommitCharacterState(row,WithAvatarInventory(WithInventory(row.StateJson,inv),bag,null,initialSockets));
     }
 }
 

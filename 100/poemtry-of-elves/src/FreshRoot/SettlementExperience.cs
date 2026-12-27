@@ -26,17 +26,7 @@ public sealed class SettlementExperience
     }
 
     // Script.pvf monster list, only .mob entries with [is named monster] 1.
-    private static readonly FrozenSet<uint> NamedMonsters = LoadNamedMonsters();
-
-    private static FrozenSet<uint> LoadNamedMonsters()
-    {
-        using var stream = typeof(SettlementExperience).Assembly
-            .GetManifestResourceStream("FreshRoot.named-monsters.json")
-            ?? throw new InvalidDataException("Missing named monster catalog");
-        var ids = JsonSerializer.Deserialize<uint[]>(stream);
-        if (ids is not { Length: > 0 }) throw new InvalidDataException("Empty named monster catalog");
-        return ids.ToFrozenSet();
-    }
+    private static readonly FrozenSet<uint> NamedMonsters = NamedMonsterCatalog.Ids.ToFrozenSet();
 
     // Legacy .mob files can omit the flag, including Axion (57967) and
     // the named guards of the Despot King's altar. Do not match by display name.
@@ -72,11 +62,11 @@ public sealed class SettlementExperience
         57108 or 109010967 or 109011604 or 109011606 or 109012980 or
         74625 or 75122 or 75109 or 75110 or 75119 or 74653;
 
-    public void Record(byte kind, uint amount, uint monsterCode = 0, uint actorId = 0)
+    public void Record(byte kind, uint amount, uint monsterCode = 0, uint actorId = 0, bool namedPlacement = false)
     {
         // Only override normal placements. Keep explicit ranks, combat and drops unchanged.
         if (kind >= 4) kind = 0;
-        else if (kind == 0 && (NamedMonsters.Contains(monsterCode) || IsLegacyNamed(monsterCode)))
+        else if (kind == 0 && (namedPlacement || NamedMonsters.Contains(monsterCode) || IsLegacyNamed(monsterCode)))
             kind = 4;
         if (kind == 4 && actorId != 0) {
             // One settlement entry per actor, independent of the XP award.

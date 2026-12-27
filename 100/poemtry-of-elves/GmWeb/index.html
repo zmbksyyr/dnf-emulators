@@ -146,6 +146,13 @@ table button:hover{background:#f3f4f6;border-color:#9ca3af}
 .nav-sub button.active .nav-sub-note{color:#bfdbfe}
 /* ===== 分类提示（2026-11-06 新增） ===== */
 .cat-hint{font-size:12px;color:#6b7280;margin:10px 0 0}
+#itemResults td {vertical-align:middle}
+.gm-icon {display:inline-grid;place-items:center;vertical-align:middle;width:32px;height:32px;flex:none;background:#e2e8f0;border-radius:5px;color:#64748b;overflow:hidden}
+.gm-icon img {width:28px;height:28px;image-rendering:pixelated;object-fit:contain}
+#gmItemPreview:not(:empty) {display:flex;align-items:center;gap:12px;padding:10px 12px;margin-top:8px;border:1px solid #dbeafe;background:#eff6ff;border-radius:7px;word-break:break-word}
+#gmItemPreview .gm-icon {width:46px;height:46px}
+#gmItemPreview img {width:42px;height:42px}
+#gmItemPreview small {display:block;color:#475569}
 </style>
 </head>
 <body>
@@ -176,6 +183,7 @@ table button:hover{background:#f3f4f6;border-color:#9ca3af}
       <div class="nav-item"><button data-tab="config" class="active">数据源<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><ellipse cx="8" cy="3.2" rx="5.8" ry="2.2"/><path d="M2.2 3.2v9.6c0 1.2 2.6 2.2 5.8 2.2s5.8-1 5.8-2.2V3.2"/><path d="M2.2 8c0 1.2 2.6 2.2 5.8 2.2s5.8-1 5.8-2.2"/></svg></button></div>
       <div class="nav-item"><button data-tab="events">活动管理</button></div>
       <div class="nav-item"><button data-tab="status">状态<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8h3l1.8-4.5 3 9 1.7-4.5h3.5"/></svg></button></div>
+      <div class="nav-item"><button data-tab="privilege">优享礼遇</button></div>
       <div class="nav-group">角色相关</div>
       <div class="nav-item"><button data-tab="chars">角色<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="5" r="2.8"/><path d="M2.5 14c.6-3 2.8-4.6 5.5-4.6s4.9 1.6 5.5 4.6"/></svg></button></div>
       <div class="nav-item"><button data-tab="inbox">邮箱<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="1.5" y="3.5" width="13" height="9" rx="1.2"/><path d="M2.2 4.5 8 9l5.8-4.5"/></svg></button></div>
@@ -195,6 +203,7 @@ table button:hover{background:#f3f4f6;border-color:#9ca3af}
         <button id="gmItemCat-consumable" data-kind="consumable" onclick="setItemCat('consumable', '消耗品', this)">消耗品</button>
       </div>
       <div class="nav-group">玩法</div>
+      <div class="nav-item"><button data-tab="drops">掉落管理</button></div>
       <div class="nav-item"><button data-tab="quest">任务<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="2.5" width="10" height="11.5" rx="1.2"/><path d="M6 2.5h4v2H6zM5.5 7.5l1.5 1.5 3-3.5"/></svg></button><span class="tag">v3</span><button class="nav-caret" id="gmCaretQuest" aria-expanded="false" title="展开分类" onclick="toggleNavSub('gmSubQuest', this)">▾</button></div>
       <div class="nav-sub" id="gmSubQuest" hidden>
         <button id="gmQuestCat-all" data-cat="" onclick="setQuestCat('', this)">全部</button>
@@ -269,8 +278,16 @@ table button:hover{background:#f3f4f6;border-color:#9ca3af}
   </div>
   <div class="card">
     <label style="display:flex;align-items:center;gap:10px"><input type="checkbox" id="eventsMaster" style="width:auto">活动总开关</label>
+    <label style="display:flex;align-items:center;gap:10px"><input type="checkbox" id="eventsUnlimitedFatigue" style="width:auto">无限疲劳活动（所有副本不扣疲劳）</label>
+    <label style="display:flex;align-items:center;gap:10px"><input type="checkbox" id="eventsUnlimitedEntries" style="width:auto">无限入场次数（限次副本不扣次数且奖励不限次）</label>
     <p id="eventsSummary" role="status">尚未读取设置</p>
+    <section style="margin:12px 0;padding:12px 16px;background:#f3f7ff;border-radius:8px">
+      <label style="display:flex;gap:10px;align-items:center;margin:0 0 6px"><input id="jarToggle" type="checkbox" style="width:auto" disabled>土罐的笔记本 · 2636</label>
+      <p id="jarStatus" role="status">读取后可设置。勾选后点击下方“保存设置”。</p>
+      <button type="button" class="go secondary" onclick="document.getElementById('eventsSearch').value='2636';renderEvents()">查看开放时间</button>
+    </section>
     <p>关闭总开关会暂停全部活动，不清除各活动勾选。保存后需完全退出游戏并重新登录生效。</p>
+    <p class="cat-hint">无限疲劳只跳过疲劳扣减，不跳过各副本的最低疲劳门槛；无限入场次数让所有按每日/每周/账号限次的副本（含入场次数与奖励次数）不再消耗次数、不再受次数上限拦截，奖励照常发放（含洞察之眼、魔界大战、流放者山脉、黑鸦之境、奥兹玛、普雷、希洛克、超时空漩涡、希洛克征战、安徒恩、Hope 副本、遗忘之地、红玉匣与普通特殊副本）；保存后立即生效，无需重启服务端或重新登录。</p>
     <p class="cat-hint">每行可设开始 / 结束时间（留空表示不限）；到时间后活动自动从客户端列表隐藏或显示，无需重启服务端。</p>
     <p class="cat-hint">这些开关控制客户端活动启用；活动奖励和玩法仍取决于本服支持情况。未列出的活动可按编号添加。</p>
     <div class="btn-row"><button class="go" id="eventsSave" disabled onclick="saveEvents()">保存设置</button><button class="go secondary" id="eventsRefresh" onclick="loadEvents()">读取 / 刷新</button></div>
@@ -293,6 +310,21 @@ table button:hover{background:#f3f4f6;border-color:#9ca3af}
     <label for="eventAddName">活动名称</label><input id="eventAddName" maxlength="80" placeholder="便于识别的名称">
     <button class="go secondary" id="eventsAdd" disabled onclick="addEventSwitch()">添加（默认关闭）</button>
   </div>
+</div>
+
+<div class="panel" id="panel-drops">
+  <div class="page-head">
+    <div>
+      <div class="crumb">玩法</div>
+      <h2>掉落管理</h2>
+      <p class="page-desc">按副本调整刷图掉落、史诗/神话概率与通关结算收益，保存后立即生效，无需重启服务端或重新登录。当前已开放风暴航路、智慧的引导、裂缝注视者、终末的引导，后续副本会按同样方式加入本页。</p>
+    </div>
+  </div>
+  <div class="card">
+    <div class="btn-row"><button class="go" id="dropsSave" disabled onclick="saveDrops()">保存设置</button><button class="go secondary" id="dropsRefresh" onclick="loadDrops()">读取 / 刷新</button></div>
+    <pre id="dropsOut" aria-live="polite"></pre>
+  </div>
+  <div id="dropsList"></div>
 </div>
 
 <div class="panel" id="panel-status">
@@ -355,12 +387,13 @@ table button:hover{background:#f3f4f6;border-color:#9ca3af}
     <pre id="indexOut"></pre>
     <div id="itemResults"></div>
     <label>角色编号 cid</label><input id="itemCid" inputmode="numeric">
-    <label>物品编号</label><input id="itemId" inputmode="numeric">
+    <label>物品编号</label><input id="itemId" inputmode="numeric" oninput="previewItemId()">
+    <div id="gmItemPreview" aria-live="polite"></div>
     <label>数量</label><input id="itemCount" value="1" inputmode="numeric">
     <label>强化 / 增幅等级（0 = 不强化，1-31）</label><input id="itemEnhance" value="0" inputmode="numeric">
     <label>增幅属性（只在增幅时选，强化选无）</label>
     <select id="itemAmp"><option value="None">无（强化或不强化）</option><option value="Strength">力量 Strength</option><option value="Intelligence">智力 Intelligence</option><option value="Vitality">体力 Vitality</option><option value="Spirit">精神 Spirit</option></select>
-    <div class="btn-row"><button class="go" onclick="run('mail',{characterId:num('itemCid'),itemId:num('itemId'),count:num('itemCount'),enhance:num('itemEnhance'),amp:val('itemAmp')},'itemOut')">发放到邮箱</button></div>
+    <div class="btn-row"><button id="gmSendItem" class="go" onclick="run('mail',{characterId:num('itemCid'),itemId:num('itemId'),count:num('itemCount'),enhance:num('itemEnhance'),amp:val('itemAmp')},'itemOut')">发放到邮箱</button></div>
     <pre id="itemOut"></pre>
   </div>
 </div>
@@ -398,6 +431,35 @@ table button:hover{background:#f3f4f6;border-color:#9ca3af}
     <button class="go" onclick="run('gold',{characterId:num('goldCid'),amount:num('goldAmt'),set:true},'goldOut')">设为该金额</button>
     <button class="go" onclick="run('gold',{characterId:num('goldCid'),amount:num('goldAmt'),set:false},'goldOut')">增加该金额</button>
     <pre id="goldOut"></pre>
+  </div>
+</div>
+
+<div class="panel" id="panel-privilege">
+  <div class="page-head"><div>
+    <div class="crumb">账号权益</div><h2>优享礼遇</h2>
+    <p class="page-desc">第 8 季 · 同账号角色共享。请先在账号列表选择账号，所有角色退到选角界面后再修改。</p>
+  </div></div>
+  <div class="card">
+    <div class="card-title"><h3 id="passAccount">请选择账号</h3><span class="badge" id="passBadge">未查询</span></div>
+    <p id="passSummary" role="status"></p>
+    <p id="passActivities" class="cat-hint"></p>
+    <button class="go secondary" id="passRead" type="button">刷新合约</button>
+  </div>
+  <div class="card">
+    <label for="passMode">有效期限</label>
+    <select id="passMode">
+      <option value="days">从现在起按天计算</option>
+      <option value="date">指定到期时间</option>
+      <option value="forever">长期有效，直到手动取消</option>
+    </select>
+    <div id="passDaysBox"><label for="passDays">天数（重新计算，不累加）</label><input type="number" min="1" id="passDays" value="30"></div>
+    <div id="passDateBox" hidden><label for="passDate">到期时间（北京时间）</label><input id="passDate" type="datetime-local" max="2038-01-19T11:14"></div>
+    <div class="btn-row">
+      <button class="go" id="passApply" disabled>开通礼遇</button>
+      <button class="go secondary" id="passCancel" disabled>取消礼遇</button>
+    </div>
+    <pre id="passOut" aria-live="polite"></pre>
+    <p class="cat-hint">改期或重开保留本季领取进度。取消后不能再领取、传送或租装备，已租装备仍按原期限回收。长期合约在客户端最多显示到 2038 年。</p>
   </div>
 </div>
 
@@ -527,16 +589,90 @@ document.querySelectorAll('#tabs button').forEach(function(b){
     document.getElementById('panel-' + b.dataset.tab).classList.add('active');
   });
 });
+const passEl = id => document.getElementById(id);
+let passInfo=null, passBusy=false, passRequest=0;
+const passAccountId=()=>passEl('gmAccountSel').value;
+function renderPass(){
+  const p=passInfo, account=passAccountId();
+  const ready=p && p.accountId===account && !passBusy && !p.online;
+  passEl('passAccount').textContent=account?'账号 '+account:'请选择账号';
+  passEl('passBadge').textContent=!p?'未查询':p.forever?'长期有效':p.active?'已开通':p.until===0?'已取消':p.until?'已到期':'未开通';
+  const expiry=p && p.until && !p.forever?new Date(p.until*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'';
+  passEl('passSummary').textContent=p?[(expiry?'到期时间（北京） '+expiry:''),'本季累计 '+p.days+' 天',p.online?'有角色在线，请退出后刷新':'角色已离线'].filter(Boolean).join(' · '):'';
+  passEl('passActivities').textContent=!p?'':!p.enabled?'活动 2484 未生效，合约仍会计时。请检查活动管理。':!p.rentals?'活动 2483 未生效，租装暂停。':'礼遇和租装活动已启用';
+  passEl('passApply').textContent=p && p.active?'修改期限':'开通礼遇';
+  passEl('passRead').disabled=passBusy || !account;
+  passEl('passApply').disabled=!ready;
+  passEl('passCancel').disabled=!ready || !p.active;
+  for(const id of ['passMode','passDays','passDate'])passEl(id).disabled=!ready;
+  passEl('passDaysBox').hidden=passEl('passMode').value!=='days';
+  passEl('passDateBox').hidden=passEl('passMode').value!=='date';
+}
+async function queryPass(){
+  const n=++passRequest, accountId=passAccountId();
+  passInfo=null;passBusy=!!accountId;
+  passEl('passMode').value='days';passEl('passDays').value='30';passEl('passDate').value='';
+  const out=passEl('passOut');out.textContent=accountId?'正在查询…':'';
+  renderPass();
+  if(!accountId)return;
+  try{
+    const p=await eventsCall('privilege-status',{accountId});
+    if(n!==passRequest || accountId!==passAccountId())return;
+    if(p.accountId!==accountId)throw new Error('账号不匹配，请刷新');
+    passInfo=p;out.textContent='';
+    if(p.forever)passEl('passMode').value='forever';
+  }catch(e){if(n===passRequest)out.textContent=e.message;}
+  finally{if(n===passRequest){passBusy=false;renderPass();}}
+}
+async function changePass(cancel){
+  const p=passInfo, accountId=passAccountId(), out=passEl('passOut');
+  if(passBusy || !p || accountId!==p.accountId || p.online)return;
+  const action=cancel?'cancel':p.active?'change':'grant';
+  const payload={accountId,action,revision:p.revision,expectedActive:p.active};
+  let label='取消礼遇';
+  if(!cancel){
+    payload.mode=passEl('passMode').value;
+    let term='长期有效';
+    if(payload.mode==='days'){
+      payload.days=Number(passEl('passDays').value);
+      if(!Number.isInteger(payload.days)||payload.days<1){out.textContent='请输入正整数天数。';return;}
+      term='从现在起 '+payload.days+' 天';
+    }else if(payload.mode==='date'){
+      const value=passEl('passDate').value;
+      payload.until=Date.parse(value+'+08:00')/1000;
+      if(!Number.isInteger(payload.until)||payload.until<=Date.now()/1000||payload.until>2147483647){out.textContent='请填写有效的未来到期时间。';return;}
+      term='至北京时间 '+value.replace('T',' ');
+    }
+    label=(p.active?'修改礼遇期限为':'开通礼遇，')+term;
+  }
+  if(!confirm('确认给账号「'+accountId+'」'+label+'？'))return;
+  const n=++passRequest;
+  passBusy=true;out.textContent='正在保存…';renderPass();
+  try{
+    const result=await eventsCall('privilege-update',payload);
+    if(n!==passRequest || accountId!==passAccountId())return;
+    passInfo=result;out.textContent='已保存，请重新登录游戏。';
+  }catch(e){if(n===passRequest){passInfo=null;out.textContent=e.message+' 请刷新合约。';}}
+  finally{if(n===passRequest){passBusy=false;renderPass();}}
+}
+passEl('passMode').onchange=renderPass;
+passEl('passRead').onclick=queryPass;
+passEl('passApply').onclick=()=>changePass(false);
+passEl('passCancel').onclick=()=>changePass(true);
+document.querySelector('[data-tab="privilege"]').addEventListener('click',queryPass);
+passEl('gmAccountSel').addEventListener('change',()=>{
+  if(passEl('panel-privilege').classList.contains('active'))queryPass();
+});
 let eventsModel=null, eventsChanges=new Map(), eventsBusy=false;
 async function eventsCall(operation,payload){
   const response=await fetch('/api/call',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation,payload})});
   const result=await response.json();if(!result.success)throw new Error(result.error||'操作失败');return result.data;
 }
-function eventsSetBusy(busy){eventsBusy=busy;['eventsSave','eventsAdd','eventsMaster'].forEach(id=>document.getElementById(id).disabled=busy||!eventsModel);document.getElementById('eventsRefresh').disabled=busy;renderEvents();}
+function eventsSetBusy(busy){eventsBusy=busy;['eventsSave','eventsAdd','eventsMaster','eventsUnlimitedFatigue','eventsUnlimitedEntries'].forEach(id=>document.getElementById(id).disabled=busy||!eventsModel);document.getElementById('eventsRefresh').disabled=busy;renderEvents();}
 async function loadEvents(){
  if(eventsBusy)return;
  eventsSetBusy(true);document.getElementById('eventsOut').textContent='正在读取…';
- try{eventsModel=await eventsCall('events-status',{});eventsChanges.clear();document.getElementById('eventsMaster').checked=eventsModel.masterEnabled;document.getElementById('eventsOut').textContent='已读取服务端设置。';}
+ try{eventsModel=await eventsCall('events-status',{});eventsChanges.clear();document.getElementById('eventsMaster').checked=eventsModel.masterEnabled;document.getElementById('eventsUnlimitedFatigue').checked=eventsModel.unlimitedFatigue===true;document.getElementById('eventsUnlimitedEntries').checked=eventsModel.unlimitedEntries===true;document.getElementById('eventsOut').textContent='已读取服务端设置。';}
  catch(error){document.getElementById('eventsOut').textContent='读取失败：'+error.message;}
  finally{eventsSetBusy(false);}
 }
@@ -546,12 +682,27 @@ function eventDateStatus(entry){const now=Date.now();if(entry.startUtc&&now<new 
 function renderEvents(){
  const list=document.getElementById('eventsList');list.replaceChildren();if(!eventsModel)return;
  const master=document.getElementById('eventsMaster').checked;
+ const jar=eventsModel.events.find(e=>e.id===2636);
+ const toggleJar=document.getElementById('jarToggle');
+ toggleJar.disabled=eventsBusy || (!jar && eventsModel.events.length>=256);
+ toggleJar.checked=!!jar?.enabled;
+ document.getElementById('jarStatus').textContent=(eventsChanges.has(2636)?'待保存 · ':'')+
+   (!jar?'未配置，勾选可添加':!jar.enabled?'已关闭':!master?'已勾选，总开关暂停':'已勾选 · '+eventDateStatus(jar))+
+   '。修改后请点击“保存设置”。';
+ toggleJar.onchange=()=>{
+   if(eventsBusy)return;
+   const entry=jar || {id:2636,name:'土罐的笔记本',startUtc:null,endUtc:null};
+   if(!jar){eventsModel.events.push(entry);eventsModel.events.sort((a,b)=>a.id-b.id);}
+   entry.enabled=toggleJar.checked;eventsChanges.set(entry.id,entry);renderEvents();
+ };
  const blade=eventsModel.events.find(e=>e.id===2107);
  document.getElementById('bladeStatus').textContent=(eventsChanges.has(2107)||master!==eventsModel.masterEnabled?'待保存 · ':'')+
   (!blade?'未配置活动 2107':!master?'活动总开关已关闭':!blade.enabled?'刃影之歌已关闭':'已启用 · '+eventDateStatus(blade))+
   (blade?' ｜ '+(eventDateToLocal(blade.startUtc).replace('T',' ')||'不限开始时间')+' 至 '+(eventDateToLocal(blade.endUtc).replace('T',' ')||'不限结束时间'):'');
  const enabled=eventsModel.events.filter(e=>e.enabled).length;
- document.getElementById('eventsSummary').textContent=(master?'总开关已开启':'总开关已关闭')+' · 已勾选 '+enabled+' / '+eventsModel.events.length+' 项 · '+(master?'保存后启用勾选活动':'全部活动暂停，各项设置保留');
+ const unlimitedFatigue=document.getElementById('eventsUnlimitedFatigue').checked;
+ const unlimitedEntries=document.getElementById('eventsUnlimitedEntries').checked;
+ document.getElementById('eventsSummary').textContent=(master?'总开关已开启':'总开关已关闭')+' · '+(unlimitedFatigue?'无限疲劳已开启':'无限疲劳已关闭')+' · '+(unlimitedEntries?'无限入场已开启':'无限入场已关闭')+' · 已勾选 '+enabled+' / '+eventsModel.events.length+' 项 · '+(master?'保存后启用勾选活动':'全部活动暂停，各项设置保留');
  const q=document.getElementById('eventsSearch').value.trim().toLowerCase();
  const rows=eventsModel.events.filter(e=>(e.id+' '+e.name).toLowerCase().includes(q));
  if(!rows.length){list.textContent='没有匹配的活动。';return;}
@@ -580,7 +731,90 @@ function renderEvents(){
  });
 }
 document.getElementById('eventsMaster').addEventListener('change',renderEvents);
+document.getElementById('eventsUnlimitedFatigue').addEventListener('change',renderEvents);
+document.getElementById('eventsUnlimitedEntries').addEventListener('change',renderEvents);
 document.querySelector('[data-tab="events"]').addEventListener('click',()=>{if(!eventsModel)loadEvents();loadGrowthModeStatus();});
+let dropsModel=null, dropsBusy=false;
+async function dropsCall(operation,payload){
+  const response=await fetch('/api/call',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation,payload})});
+  const result=await response.json();
+  if(!result.success)throw new Error(result.error||'操作失败');
+  return result.data;
+}
+function dropsSetBusy(busy){
+  dropsBusy=busy;
+  document.getElementById('dropsSave').disabled=busy||!dropsModel;
+  document.getElementById('dropsRefresh').disabled=busy;
+  document.querySelectorAll('#dropsList input').forEach(function(el){el.disabled=busy||!dropsModel;});
+}
+async function loadDrops(){
+  if(dropsBusy)return;
+  const out=document.getElementById('dropsOut');
+  dropsSetBusy(true);out.className='';out.textContent='正在读取…';
+  try{dropsModel=await dropsCall('drops-status',{});renderDrops();out.textContent='已读取服务端设置。';}
+  catch(error){out.className='err';out.textContent='读取失败：'+error.message;}
+  finally{dropsSetBusy(false);}
+}
+function renderDrops(){
+  const host=document.getElementById('dropsList');host.replaceChildren();
+  if(!dropsModel)return;
+  const dungeons=dropsModel.dungeons||[];
+  const values=dropsModel.values||{};
+  if(!dungeons.length){host.textContent='暂无可用掉落配置。';return;}
+  dungeons.forEach(function(d){
+    const card=document.createElement('div');card.className='card';
+    const h=document.createElement('h3');h.textContent=d.name+'（'+d.key+'）';card.append(h);
+    if(d.description){const p=document.createElement('p');p.className='cat-hint';p.textContent=d.description;card.append(p);}
+    const current=values[d.key]||{};
+    const groups=[];
+    (d.fields||[]).forEach(function(f){let g=groups.find(function(x){return x.name===f.group;});if(!g){g={name:f.group,fields:[]};groups.push(g);}g.fields.push(f);});
+    groups.forEach(function(g){
+      const block=document.createElement('section');block.style.cssText='margin:12px 0;padding:12px 16px;background:#f3f7ff;border-radius:8px';
+      const gh=document.createElement('strong');gh.textContent=g.name;block.append(gh);
+      const grid=document.createElement('div');grid.style.cssText='display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:8px';
+      g.fields.forEach(function(f){
+        const label=document.createElement('label');label.style.cssText='margin:0;display:flex;align-items:center;gap:6px';label.textContent=f.label;
+        const input=document.createElement('input');input.type='number';input.min=f.min;input.max=f.max;input.step='1';input.style.width='110px';
+        input.value=current[f.key]!==undefined?current[f.key]:f.default;input.dataset.dungeon=d.key;input.dataset.field=f.key;
+        label.append(input);grid.append(label);
+      });
+      block.append(grid);
+      const hints=g.fields.filter(function(f){return f.hint;}).map(function(f){return f.label+'：'+f.hint;});
+      if(hints.length){const hp=document.createElement('p');hp.className='cat-hint';hp.textContent=hints.join('；');block.append(hp);}
+      card.append(block);
+    });
+    host.append(card);
+  });
+}
+async function saveDrops(){
+  if(!dropsModel||dropsBusy)return;
+  const out=document.getElementById('dropsOut');out.className='';
+  const payload={revision:dropsModel.revision,values:{}};
+  for(const d of (dropsModel.dungeons||[])){
+    payload.values[d.key]={};
+    for(const f of (d.fields||[])){
+      const input=document.querySelector('#dropsList input[data-dungeon="'+d.key+'"][data-field="'+f.key+'"]');
+      const raw=input?input.value.trim():'';const n=Number(raw);
+      if(raw===''||!Number.isInteger(n)||n<f.min||n>f.max){out.className='err';out.textContent=d.name+' · '+f.label+' 需填写 '+f.min+'~'+f.max+' 的整数。';return;}
+      payload.values[d.key][f.key]=n;
+    }
+  }
+  dropsSetBusy(true);out.textContent='正在保存…';
+  try{
+    try{dropsModel=await dropsCall('drops-update',payload);}
+    catch(error){
+      // 页面打开后设置被其他操作改过（revision 过期）：取最新 revision 后用当前表单值重试一次，不必重填。
+      if(!/已被其他操作修改/.test(error.message||''))throw error;
+      const latest=await dropsCall('drops-status',{});
+      payload.revision=latest.revision;
+      dropsModel=await dropsCall('drops-update',payload);
+    }
+    renderDrops();out.textContent='保存成功，立即生效，无需重启服务端。';
+  }
+  catch(error){out.className='err';out.textContent='保存失败：'+error.message;}
+  finally{dropsSetBusy(false);}
+}
+document.querySelector('[data-tab="drops"]').addEventListener('click',function(){if(!dropsModel)loadDrops();});
 let growthBusy=false;
 function setGrowthBusy(b){
  growthBusy=b;
@@ -655,9 +889,9 @@ function addEventSwitch(){
 async function saveEvents(){
  if(!eventsModel||eventsBusy)return;const out=document.getElementById('eventsOut');
  if([...eventsChanges.values()].some(e=>!e.name.trim())){out.textContent='活动名称不能为空。';return;}
- const payload={revision:eventsModel.revision,masterEnabled:document.getElementById('eventsMaster').checked,changes:[...eventsChanges.values()]};
+ const payload={revision:eventsModel.revision,masterEnabled:document.getElementById('eventsMaster').checked,unlimitedFatigue:document.getElementById('eventsUnlimitedFatigue').checked,unlimitedEntries:document.getElementById('eventsUnlimitedEntries').checked,changes:[...eventsChanges.values()]};
  eventsSetBusy(true);out.textContent='正在保存…';
- try{eventsModel=await eventsCall('events-update',payload);eventsChanges.clear();out.textContent='保存成功。请完全退出游戏并重新登录；无需重启服务端。';}
+ try{eventsModel=await eventsCall('events-update',payload);eventsChanges.clear();out.textContent='保存成功。无限疲劳 / 无限入场立即生效；活动开关需完全退出游戏并重新登录，无需重启服务端。';}
  catch(error){out.textContent='保存失败：'+error.message;}
  finally{eventsSetBusy(false);}
 }
@@ -820,7 +1054,65 @@ async function pollIndex(){
 var gmItemPage = 0;
 var gmItemPageSize = 50;
 var gmItemTotal = 0;
+var gmItemRows = [], gmItemRequest = 0, gmPreviewRequest = 0, gmPreviewTimer;
+function gmIcon(it) {
+  var image = it.icon && /^[A-Za-z0-9+/]+=*$/.test(it.icon)
+    ? '<img alt="" loading="lazy" src="data:image/png;base64,' + it.icon + '">'
+    : '<span title="暂无图标">?</span>';
+  return '<span class="gm-icon">' + image + '</span>';
+}
+function isReferenceItem(it) {
+  return it.kind === 'creature' || it.kind === 'skin';
+}
+function showItemPreview(it) {
+  document.getElementById('gmSendItem').disabled = isReferenceItem(it);
+  document.getElementById('gmItemPreview').innerHTML = gmIcon(it) +
+    '<div><strong>' + esc(it.name) + '</strong><small>' + esc(itemKindLabel(it.kind)) +
+    (isReferenceItem(it) ? ' · 图鉴编号 ' + it.id + '，请选择对应道具' : ' · ID ' + it.id) +
+    (it.icon ? '' : ' · 暂无图标') + '</small></div>';
+}
+function chooseItem(index) {
+  var it = gmItemRows[index];
+  if (!it) return;
+  ++gmPreviewRequest;
+  clearTimeout(gmPreviewTimer);
+  var field = document.getElementById('itemId');
+  if (isReferenceItem(it)) {
+    field.value = '';
+    previewItemId();
+    document.getElementById('itemSearch').value = it.name;
+    setItemCat('', '全部', document.getElementById('gmItemCat-all'));
+    document.getElementById('gmItemCatHint').textContent = '图鉴编号不能用于发放。已按名称重新查找，请选择相应的装备或道具。';
+    return;
+  }
+  field.value = it.id;
+  showItemPreview(it);
+  field.scrollIntoView({block:'center'});
+}
+function previewItemId() {
+  var request = ++gmPreviewRequest, id = val('itemId');
+  var preview = document.getElementById('gmItemPreview');
+  clearTimeout(gmPreviewTimer);
+  var send = document.getElementById('gmSendItem');
+  send.disabled = false;
+  preview.textContent = '';
+  if (!/^\d+$/.test(id) || +id <= 0 || +id > 2147483647) return;
+  send.disabled = true;
+  gmPreviewTimer = setTimeout(async function(){
+    try {
+      var res = await fetch('/api/items?exact=1&icons=1&limit=1&q=' + encodeURIComponent(id));
+      var data = await res.json();
+      if (request !== gmPreviewRequest) return;
+      var it = data.items && data.items[0];
+      if (it && it.id === +id) showItemPreview(it);
+      else { send.disabled = false; preview.textContent = '索引未收录，请核对物品编号。'; }
+    } catch(e) {
+      if (request === gmPreviewRequest) { send.disabled = false; preview.textContent = '暂时无法预览，请核对编号。'; }
+    }
+  },180);
+}
 async function searchItems(page){
+  var request = ++gmItemRequest;
   if (page === undefined || page === null) page = 0;
   if (page < 0) page = 0;
   gmItemPage = page;
@@ -828,9 +1120,11 @@ async function searchItems(page){
   var box = document.getElementById('itemResults');
   box.textContent = '读取中\u2026';
   try {
-    var res = await fetch('/api/items?q=' + encodeURIComponent(q) + '&kind=' + encodeURIComponent(itemKindFilter) + '&limit=' + gmItemPageSize + '&offset=' + (gmItemPage * gmItemPageSize));
+    var res = await fetch('/api/items?icons=1&q=' + encodeURIComponent(q) + '&kind=' + encodeURIComponent(itemKindFilter) + '&limit=' + gmItemPageSize + '&offset=' + (gmItemPage * gmItemPageSize));
     var data = await res.json();
+    if (request !== gmItemRequest) return;
     if (!data.success) { box.innerHTML = '<p class="err">失败：' + esc(data.error || '未知错误') + '</p>'; return; }
+    gmItemRows = data.items || [];
     gmItemTotal = data.total || 0;
     if (!data.items || !data.items.length) {
       box.innerHTML = q
@@ -843,17 +1137,17 @@ async function searchItems(page){
       ? '关键词“' + esc(q) + '”' + (itemKindFilter ? ' + 分类“' + esc(itemKindLabel(itemKindFilter)) + '”' : '')
       : (itemKindFilter ? '分类“' + esc(itemKindLabel(itemKindFilter)) + '”' : '全部物品');
     var countLine = '共 ' + gmItemTotal + ' 条（' + scope + '），第 ' + (gmItemPage + 1) + ' 页 / 共 ' + pageCount + ' 页，每页 ' + gmItemPageSize + ' 条：';
-    var t = '<p>' + countLine + '</p><table><tr><th>编号</th><th>名字</th><th>种类</th><th></th></tr>';
-    data.items.forEach(function(it){
-      t += '<tr><td>' + it.id + '</td><td>' + esc(it.name) + '</td><td>' + esc(itemKindLabel(it.kind)) + '</td>' +
-        '<td><button onclick="document.getElementById(\'itemId\').value=' + it.id + ';window.scrollTo(0,0);">选用</button></td></tr>';
+    var t = '<p>' + countLine + '</p><table><tr><th>图标</th><th>编号</th><th>名字</th><th>种类</th><th></th></tr>';
+    data.items.forEach(function(it,index){
+      t += '<tr><td>' + gmIcon(it) + '</td><td>' + it.id + '</td><td>' + esc(it.name) + '</td><td>' + esc(itemKindLabel(it.kind)) + '</td>' +
+        '<td><button onclick="chooseItem(' + index + ')">' + (isReferenceItem(it) ? '查对应物品' : '选用') + '</button></td></tr>';
     });
     t += '</table>';
     t += '<div class="btn-row"><button class="go secondary" onclick="gmItemPrevPage()"' + (gmItemPage <= 0 ? ' disabled' : '') + '>上一页</button>' +
       '<span>第 ' + (gmItemPage + 1) + ' 页 / 共 ' + pageCount + ' 页（共 ' + gmItemTotal + ' 条）</span>' +
       '<button class="go secondary" onclick="gmItemNextPage()"' + ((gmItemPage + 1) * gmItemPageSize >= gmItemTotal ? ' disabled' : '') + '>下一页</button></div>';
     box.innerHTML = t;
-  } catch (e) { box.textContent = '失败：' + e.message; }
+  } catch (e) { if (request === gmItemRequest) box.textContent = '失败：' + e.message; }
 }
 function gmItemPrevPage(){ if (gmItemPage > 0) searchItems(gmItemPage - 1); }
 function gmItemNextPage(){ if ((gmItemPage + 1) * gmItemPageSize < gmItemTotal) searchItems(gmItemPage + 1); }
@@ -979,8 +1273,8 @@ async function uncompleteQuest(){
 var itemKindFilter = '';
 function itemKindLabel(k){
   if (k === 'equipment') return '装备';
-  if (k === 'creature') return '宠物';
-  if (k === 'skin') return '皮肤';
+  if (k === 'creature') return '宠物图鉴';
+  if (k === 'skin') return '皮肤图鉴';
   if (k === 'material') return '材料';
   if (k === 'consumable') return '消耗品';
   if (k === 'questitem') return '任务物品';
@@ -1052,6 +1346,8 @@ document.querySelector('#tabs button[data-tab="quest"]').addEventListener('click
 var selectedCid = null;
 var charPickerRows = [];
 async function loadCharPicker(){
+  ++passRequest;passInfo=null;passBusy=false;
+  passEl('gmAccountSel').value='';passEl('passOut').textContent='';renderPass();
   var st = document.getElementById('gmCharStatus');
   var accSel = document.getElementById('gmAccountSel');
   var chSel = document.getElementById('gmCharSel');

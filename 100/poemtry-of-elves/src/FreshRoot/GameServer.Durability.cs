@@ -63,5 +63,38 @@ public sealed partial class GameServer
             await SendAsync(stream, s, 0, 14, Packets.WornUpdate14(actor, slot, item, seals, durability), "durability-worn14");
         }
         _log.Write($"DIAG durability-wear id={row.Id} dungeon={s.DungeonId} death={death} slots={changed.Count}");
+        await TryAutomaticRepairIfBrokenAsync(stream, s, saved, "wear");
+    }
+
+    // 100 客户端只在武器耐久归零等特定事件才主动发 C23 自动修理请求，防具归零常常静默；
+    // 服务端在耐久结算后主动检查契约并补触发一次免费全修（每日 6 次、未满不扣次数）。
+    private async Task TryAutomaticRepairIfBrokenAsync(Stream stream, GameSession s, CharRow? row, string source)
+    {
+        if (row == null || s.Selected == null || row.Id != s.Selected.Id || s.PlayerDead) return;
+        var nowUtc = DateTimeOffset.UtcNow;
+        long now = nowUtc.ToUnixTimeSeconds();
+        var deadlines = GetPremiumDeadlines(s);
+        if (!deadlines.TryGetValue(PremiumContracts.ServiceKey(PremiumContracts.AutoRepairSlot), out long until) || until <= now) return;
+        var usage = CharStore.GetServiceUsage(row, nowUtc);
+        if (usage[PremiumContracts.AutoRepairSlot] >= PremiumContracts.AutoRepairDailyLimit) return;
+        bool broken = false;
+        foreach (var e in CharStore.GetEquipment(row))
+        {
+            if (e.ItemId <= 0 || e.EquipSlot < 11 || e.EquipSlot > 25) continue;
+            if (RepairCatalog.MaxDurability((int)e.ItemId) <= 0) continue;
+            if (CharStore.GetDurabilityFor(row, (int)e.ItemId, 65536 + e.EquipSlot) <= 0) { broken = true; break; }
+        }
+        if (!broken)
+        {
+            foreach (var it in CharStore.GetInventory(row))
+            {
+                if (it.ItemId <= 0 || it.Slot < 3 || it.Slot > 8) continue;
+                if (RepairCatalog.MaxDurability((int)it.ItemId) <= 0) continue;
+                if (CharStore.GetDurabilityFor(row, (int)it.ItemId, it.Slot) <= 0) { broken = true; break; }
+            }
+        }
+        if (!broken) return;
+        _log.Write($"DIAG repair-auto-trigger id={row.Id} source={source} used={usage[PremiumContracts.AutoRepairSlot]}");
+        await HandleAutomaticRepairAsync(stream, s, row);
     }
 }

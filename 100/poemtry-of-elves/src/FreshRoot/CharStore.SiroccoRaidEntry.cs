@@ -10,25 +10,30 @@ public sealed partial class CharStore
     {
         granted = false;
         if (expected == null) return null;
-        string state = NormalizeDungeonCountsState(expected.StateJson, now, out var counts);
-        if (counts.SiroccoRaidDaily >= SiroccoDungeons.DailyEntryCap || counts.SiroccoRaidWeekly >= SiroccoDungeons.WeeklyClearCap)
-            return expected;
-        var root = JsonNode.Parse(state)!.AsObject();
-        root["sirocco_raid_daily"] = counts.SiroccoRaidDaily + 1;
+        var plan = PlanSiroccoRaidEntry(expected, now);
+        if (plan == null) return expected;
         granted = true;
-        return CommitCharacterState(expected, root.ToJsonString());
+        return CommitCharacterState(expected, plan);
+    }
+    private string PlanSiroccoRaidEntry(CharRow expected, DateTimeOffset now) {
+        string state = NormalizeDungeonCountsState(expected.StateJson, now, out var counts);
+        if (!UnlimitedEntries && (counts.SiroccoRaidDaily >= SiroccoDungeons.DailyEntryCap || counts.SiroccoRaidWeekly >= SiroccoDungeons.WeeklyClearCap))
+            return null;
+        var root = JsonNode.Parse(state)!.AsObject();
+        if (!UnlimitedEntries) root["sirocco_raid_daily"] = counts.SiroccoRaidDaily + 1;
+        return root.ToJsonString();
     }
 
-    public CharRow RecordSiroccoRaidClear(CharRow expected, DateTimeOffset now, out bool granted)
+    public CharRow RecordSiroccoRaidClear(CharRow expected, DateTimeOffset now, out bool granted, string rewardKey=null, (uint Item,uint Count)[] rewards=null, int gold=0)
     {
         granted = false;
         if (expected == null) return null;
         string state = NormalizeDungeonCountsState(expected.StateJson, now, out var counts);
-        if (counts.SiroccoRaidWeekly >= SiroccoDungeons.WeeklyClearCap)
+        if (!UnlimitedEntries && counts.SiroccoRaidWeekly >= SiroccoDungeons.WeeklyClearCap)
             return expected;
         var root = JsonNode.Parse(state)!.AsObject();
-        root["sirocco_raid_weekly"] = counts.SiroccoRaidWeekly + 1;
+        if (!UnlimitedEntries) root["sirocco_raid_weekly"] = counts.SiroccoRaidWeekly + 1;
         granted = true;
-        return CommitCharacterState(expected, root.ToJsonString());
+        return SaveRaidReservation(expected, root, rewardKey, rewards, gold);
     }
 }

@@ -39,7 +39,7 @@ public sealed partial class GameServer {
     if (body.Length < 4 || BitConverter.ToUInt32(body, 0) != s.Prey.Id) { await SendAsync(stream, s, 1, op, Packets.Fail(20), "prey-rejoin-mismatch669"); return true; }
     await SendAsync(stream, s, 1, op, Packets.Ack(), "prey-rejoin-ack669");
     await SendAsync(stream, s, 0, 581, Array.Empty<byte>(), "prey-rejoin-prepare595");
-    await SendAsync(stream, s, 0, 583, s.Prey.TimerPacket(now), "prey-rejoin-timer597");
+    await SendRaidClockAsync(s,now);
     _log.Write($"DIAG prey-rejoin id={s.Selected?.Id} raid={s.Prey.Id}");
     return true;
    }
@@ -70,9 +70,6 @@ public sealed partial class GameServer {
    case 867:
     await SendAsync(stream, s, 1, op, Packets.Ack(), "prey-members-ack867");
     return true;
-   case 1353:
-    await SendAsync(stream, s, 1, op, Packets.Ack(), "prey-info-ack1353");
-    return true;
   }
   return false;
  }
@@ -82,7 +79,9 @@ public sealed partial class GameServer {
   // No Prey ticket at all -> do not consume the op: let the dispatcher try
   // Ozma (the client sends 667 from a raid channel UI; a player without a
   // Prey ticket is not starting Prey).
-  long ownTickets = CharStore.GetInventory(s.Selected).Where(i => i.ItemId == PreyRun.EntryCostItem || i.ItemId == PreyRun.EntryCostItemGuide).Sum(i => i.Count);
+  // 普通模式 10308560，引导/单人模式 10309342。
+  long ticketItem = RaidEntryTicket(s);
+  long ownTickets = CharStore.GetInventory(s.Selected).Where(i => i.ItemId == ticketItem).Sum(i => i.Count);
   if (ownTickets < PreyRun.EntryCostCount) return false;
   await _partyGate.WaitAsync();
   try {
@@ -97,22 +96,18 @@ public sealed partial class GameServer {
    foreach (var (p, i) in party.Select((p, i) => (p, i))) {
     if (p.Selected == null || p.Selected.Level < PreyRun.MinLevel) { await SendAsync(stream, s, 1, ackOp, Packets.Fail(20), "prey-start-level667"); _log.Write($"DIAG prey-start-level party={s.PartyId} levels=[{string.Join(",", party.Select(p => p.Selected?.Level))}]"); return true; }
     var counts = CharStore.GetDungeonCounts(p.Selected, now);
-    if (counts.PreyDaily >= PreyRun.DailyEntryCap || counts.PreyWeekly >= PreyRun.WeeklyEntryCap) { await SendAsync(stream, s, 1, ackOp, Packets.Fail(20), "prey-start-count667"); _log.Write($"DIAG prey-start-count party={s.PartyId} char={p.Selected.Id} daily={counts.PreyDaily} weekly={counts.PreyWeekly}"); return true; }
+    if (!_store.UnlimitedEntries && (counts.PreyDaily >= PreyRun.DailyEntryCap || counts.PreyWeekly >= PreyRun.WeeklyEntryCap)) { await SendAsync(stream, s, 1, ackOp, Packets.Fail(20), "prey-start-count667"); _log.Write($"DIAG prey-start-count party={s.PartyId} char={p.Selected.Id} daily={counts.PreyDaily} weekly={counts.PreyWeekly}"); return true; }
     var inv = CharStore.GetInventory(p.Selected);
-    if (inv.Where(x => x.ItemId == PreyRun.EntryCostItem).Sum(x => x.Count) >= PreyRun.EntryCostCount) ticketPerMember[i] = PreyRun.EntryCostItem;
-    else if (inv.Where(x => x.ItemId == PreyRun.EntryCostItemGuide).Sum(x => x.Count) >= PreyRun.EntryCostCount) ticketPerMember[i] = PreyRun.EntryCostItemGuide;
-    else { await SendAsync(stream, s, 1, ackOp, Packets.Fail(20), "prey-start-cost667"); _log.Write($"DIAG prey-start-cost party={s.PartyId} char={p.Selected.Id} item={PreyRun.EntryCostItem}/{PreyRun.EntryCostItemGuide}"); return true; }
+    if (inv.Where(x => x.ItemId == ticketItem).Sum(x => x.Count) >= PreyRun.EntryCostCount) ticketPerMember[i] = ticketItem;
+    else { await SendAsync(stream, s, 1, ackOp, Packets.Fail(20), "prey-start-cost667"); _log.Write($"DIAG prey-start-cost party={s.PartyId} char={p.Selected.Id} item={ticketItem}"); return true; }
    }
-   // One commit per member: consume the entry ticket + record the entry.
-   var rows = new CharRow[party.Length];
-   for (int i = 0; i < party.Length; i++) {
-    var paid = _store.SpendPreyTicket(party[i].Selected, ticketPerMember[i], PreyRun.EntryCostCount);
-    if (paid == null) { await SendAsync(stream, s, 1, ackOp, Packets.Fail(22), "prey-start-spend667"); return true; }
-    var entered = _store.RecordPreyEntry(paid, now, out bool granted);
-    if (entered == null || !granted) { await SendAsync(stream, s, 1, ackOp, Packets.Fail(22), "prey-start-entry667"); return true; }
-    rows[i] = entered;
+   var rows = _store.StartRaidParty(party.Select(p => p.Selected).ToArray(), 9, now, ticketPerMember);
+   if (rows == null) {
+       await SendAsync(stream, s, 1, ackOp, Packets.Fail(22), "prey-start-entry667");
+       return true;
    }
-   var run = new PreyRun((uint)s.Selected.Id, now);
+   var run = new PreyRun((uint)s.Selected.Id, now) { GuideMode = RaidGuideMode(s) };
+            run.Link.Start(party, _parties);
    for (int i = 0; i < party.Length; i++) {
     party[i].Prey = run;
     party[i].PreyRewards = Array.Empty<(uint, uint)>();
@@ -125,10 +120,10 @@ public sealed partial class GameServer {
    _log.Write($"DIAG prey-start-accepted party={s.PartyId} raid={run.Id} members={party.Length} phase=1 expires={run.ExpiresAt:o}");
    await SendAsync(stream, s, 1, ackOp, Packets.Ack(), "prey-start-ack667");
    foreach (var p in party) {
-    long left = CharStore.GetInventory(p.Selected).Where(i => i.ItemId == PreyRun.EntryCostItem || i.ItemId == PreyRun.EntryCostItemGuide).Sum(i => i.Count);
+    long left = CharStore.GetInventory(p.Selected).Where(i => i.ItemId == ticketItem).Sum(i => i.Count);
     await SendAsync(p.Stream, p, 0, 585, PreyRun.CostPacket((ushort)p.Selected.Id, true, left), "prey-start-cost599");
     await SendAsync(p.Stream, p, 0, 581, Array.Empty<byte>(), "prey-start-prepare595");
-    await SendAsync(p.Stream, p, 0, 583, run.TimerPacket(now), "prey-start-timer597");
+    if(ackOp!=658)await SendRaidClockAsync(p,now); // C658 refreshes after N578.
     await SendDungeonCountsAsync(p.Stream, p);
    }
    return true;
@@ -138,46 +133,23 @@ public sealed partial class GameServer {
   if (s.SpecialRunKind != 9 || s.Prey == null || !PreyRun.IsPreyDungeon(s.DungeonId)) return;
   var now = DateTimeOffset.UtcNow;
   var run = s.Prey;
+  int elapsed = (int)Math.Max(0, (now - run.StartedAt).TotalSeconds);
+  bool wasFinished = run.Finished;
   bool changed = run.MarkCleared(s.DungeonId, (uint)(s.Selected?.Id ?? 0), now);
   _log.Write($"DIAG prey-clear id={s.Selected?.Id} raid={run.Id} dungeon={s.DungeonId} phase={run.Phase} changed={changed} cleared=[{string.Join(",", run.Cleared)}] p1credit={(run.ClearedP1ByChar.TryGetValue((uint)(s.Selected?.Id ?? 0), out int n) ? n : 0)}");
-  if (!changed) return;
-  foreach (var member in SpecialMembers(s)) await SendAsync(member.Stream, member, 0, 583, run.TimerPacket(now), "prey-clear-timer597");
+  if (!changed)return;
+  if (!wasFinished && run.Finished) await SettleRaidStageAsync(s, 2, true, elapsed);
+  await RefreshRaidClocksAsync(s,now);
  }
- // op46 settlement for Prey raid dungeons — 对齐官网 a20190618version/page1.htm:
- //   一阶段 (狙击战/圣地): 保持手动翻牌 (FreeCardClaimed=false), 翻牌获得 不渝之咏 (10308807) x50 + 永恒的黑瞳石 (10308559) x5/6/9.
- //   二阶段 天空巢穴 (5003 / 400000046, 满足个人通关次数门槛 RewardEligible): 翻牌获得 不渝之咏 (10308807) x150 + 永恒的黑瞳石 (10308559) x11/12/13/24.
- //   其他二阶段辅助图或未满足个人通关次数: 无翻牌奖励 (FreeCardClaimed=true).
- private async Task<CharRow> GrantPreyLootAsync(Stream stream, GameSession s) {
-  var run = s.Prey;
+ // op46 settlement for Prey raid dungeons: prey.etc 仅二阶段天空巢穴配置奖励池，
+ // 由 N588/N587 翻牌结算统一发放；一阶段与辅助图不再额外自由翻牌。
+ private Task<CharRow> GrantPreyLootAsync(Stream stream, GameSession s) {
   s.PreyRewards = Array.Empty<(uint, uint)>();
-  if (run == null || !PreyRun.IsPreyDungeon(s.DungeonId)) return s.Selected;
-  if (PreyRun.IsPhase1(s.DungeonId)) {
-   uint stones = Random.Shared.Next(100) switch { < 15 => 9u, < 55 => 6u, _ => 5u };
-   s.PreyRewards = new (uint, uint)[] { (10308807u, 50u), (10308559u, stones) };
-   s.CardEquipment = 0;
-   s.FreeCardClaimed = false;
-   _log.Write($"DIAG prey-settle-p1-card id={s.Selected?.Id} dungeon={s.DungeonId} stones={stones} undying=50");
-   return s.Selected;
-  }
-  if (!PreyRun.IsSkyNest(s.DungeonId)) {
-   s.CardEquipment = 0;
-   s.FreeCardClaimed = true;
-   _log.Write($"DIAG prey-settle-mid id={s.Selected?.Id} dungeon={s.DungeonId} phase={run.Phase}");
-   return s.Selected;
-  }
-  uint charId = (uint)(s.Selected?.Id ?? 0);
-  if (!run.RewardEligible(charId)) {
-   s.CardEquipment = 0;
-   s.FreeCardClaimed = true;
-   _log.Write($"DIAG prey-settle-sacrificed id={s.Selected?.Id} dungeon={s.DungeonId} p1={(run.ClearedP1ByChar.TryGetValue(charId, out int n) ? n : 0)} p2boss={run.ClearedP2BossByChar.Contains(charId)}");
-   return s.Selected;
-  }
-  uint p2Stones = Random.Shared.Next(100) switch { < 10 => 24u, < 40 => 13u, < 70 => 12u, _ => 11u };
-  s.PreyRewards = new (uint, uint)[] { (10308807u, 150u), (10308559u, p2Stones) };
+  var run = s.Prey;
+  if (run == null || !PreyRun.IsPreyDungeon(s.DungeonId)) return Task.FromResult(s.Selected);
   s.CardEquipment = 0;
-  s.FreeCardClaimed = false;
-  _log.Write($"DIAG prey-settle-p2-card id={s.Selected?.Id} dungeon={s.DungeonId} stones={p2Stones} undying=150");
-  await Task.CompletedTask;
-  return s.Selected;
+  s.FreeCardClaimed = true;
+  _log.Write($"DIAG prey-settle-raid-stage id={s.Selected?.Id} dungeon={s.DungeonId} phase={run.Phase} draw={s.RaidDraw!=null}");
+  return Task.FromResult(s.Selected);
  }
 }

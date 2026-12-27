@@ -2,7 +2,27 @@ using System;using System.IO;using System.Linq;using System.Threading.Tasks;
 namespace FreshRoot;
 public sealed partial class GameServer {
  private byte LoginChannelType(GameSession s){var endpoint=_table?.Endpoints.SingleOrDefault(e=>e.Port==s.GamePort);return endpoint!=null?checked((byte)endpoint.Def.Type):(byte)22;}
- private void SetChannelEntryTown(GameSession s){if(IsDuelChannel(s)){s.Town=10;s.Area=0;s.X=474;s.Y=234;s.Dir=5;}else if(IsOculusChannel(s)){var spawn=OculusRules.For(s.SpecialPartyMode).Recruiting;s.Town=(uint)spawn[0];s.Area=(uint)spawn[1];s.X=spawn[2];s.Y=spawn[3];s.Dir=5;}else if(IsSpecialChannel(s,111)){s.Town=67;s.Area=1;s.X=891;s.Y=291;s.Dir=5;}else if(IsSpecialChannel(s,105)){s.Town=93;s.Area=0;s.X=474;s.Y=234;s.Dir=5;}else if(IsSpecialChannel(s,107)){s.Town=85;s.Area=1;s.X=680;s.Y=130;s.Dir=5;}else if(IsSpecialChannel(s,110)){s.Town=40;s.Area=8;s.X=78;s.Y=225;s.Dir=5;}else if(IsSpecialChannel(s,115)){s.Town=57;s.Area=1;s.X=500;s.Y=230;s.Dir=5;}else if(IsSpecialChannel(s,114)){s.Town=59;s.Area=1;s.X=500;s.Y=230;s.Dir=5;}else if(IsSpecialChannel(s,113)){s.Town=83;s.Area=1;s.X=500;s.Y=230;s.Dir=5;}else if(IsSpecialChannel(s,108)){s.Town=126;s.Area=1;s.X=679;s.Y=224;s.Dir=5;}else if(IsSpecialChannel(s,109)){s.Town=98;s.Area=1;s.X=500;s.Y=230;s.Dir=5;}else if(IsAntonChannel(s)){s.Town=19;s.Area=2;s.X=400;s.Y=300;s.Dir=5;}else{s.Town=38;s.Area=1;s.X=450;s.Y=234;s.Dir=5;}}
+ private bool IsNeoChannel(GameSession s)=>LoginChannelType(s)==NeoDimensionCN.Channel;
+ private void SetChannelEntryTown(GameSession s){
+  if(IsNeoChannel(s)){s.Town=138;s.Area=0;s.X=474;s.Y=234;s.Dir=5;}
+  else if(ExpeditionChannel(s)){s.Town=47;s.Area=0;s.X=474;s.Y=234;s.Dir=5;}
+  else if(IsDuelChannel(s)){s.Town=10;s.Area=0;s.X=474;s.Y=234;s.Dir=5;}
+  else if(IsOculusChannel(s)){var spawn=OculusRules.For(s.SpecialPartyMode).Recruiting;s.Town=(uint)spawn[0];s.Area=(uint)spawn[1];s.X=spawn[2];s.Y=spawn[3];s.Dir=5;}
+  else if(IsSpecialChannel(s,111)){s.Town=67;s.Area=1;s.X=891;s.Y=291;s.Dir=5;}
+  // V34 Airship_public_Raid 和 Chantri_Revelation 的 [gate] 坐标。
+  else if(IsSpecialChannel(s,104)){s.Town=79;s.Area=0;s.X=1080;s.Y=360;s.Dir=5;}
+  else if(IsSpecialChannel(s,105)){s.Town=93;s.Area=0;s.X=474;s.Y=234;s.Dir=5;}
+  else if(IsSpecialChannel(s,106)){s.Town=94;s.Area=0;s.X=474;s.Y=234;s.Dir=5;}
+  else if(IsSpecialChannel(s,107)){s.Town=85;s.Area=1;s.X=680;s.Y=130;s.Dir=5;}
+  else if(IsSpecialChannel(s,110)){s.Town=40;s.Area=8;s.X=78;s.Y=225;s.Dir=5;}
+  else if(IsSpecialChannel(s,115)){s.Town=57;s.Area=1;s.X=500;s.Y=230;s.Dir=5;}
+  else if(IsSpecialChannel(s,114)){s.Town=59;s.Area=1;s.X=500;s.Y=230;s.Dir=5;}
+  else if(IsSpecialChannel(s,113)){s.Town=83;s.Area=1;s.X=500;s.Y=230;s.Dir=5;}
+  else if(IsSpecialChannel(s,108)){s.Town=126;s.Area=1;s.X=679;s.Y=224;s.Dir=5;}
+  else if(IsSpecialChannel(s,109)){s.Town=98;s.Area=1;s.X=500;s.Y=230;s.Dir=5;}
+  else if(IsAntonChannel(s)){s.Town=19;s.Area=2;s.X=400;s.Y=300;s.Dir=5;}
+  else{s.Town=38;s.Area=1;s.X=450;s.Y=234;s.Dir=5;}
+ }
  private bool IsSpecialChannel(GameSession s,uint group)=>_table?.Endpoints.Any(e=>e.Port==s.GamePort&&e.Def.Group==group)==true;
  private bool IsOculusChannel(GameSession s)=>_table?.Endpoints.Any(e=>e.Port==s.GamePort&&e.Def.Type==63&&e.Def.Group==103)==true;
  private async Task SendDungeonCountsAsync(Stream stream,GameSession s,bool force=true)
@@ -15,18 +35,24 @@ public sealed partial class GameServer {
   bool isExile=!isOculus&&!isFiend&&IsSpecialChannel(s,105);
   bool isBlackCrow=!isOculus&&!isFiend&&!isExile&&IsSpecialChannel(s,107);
   if(s.Town==SiroccoChallengeDungeons.WaitingTown && s.Area==SiroccoChallengeDungeons.WaitingArea)await SendSiroccoChallengeSequentialAsync(stream,s);
-  if(IsSpecialChannel(s,115)||IsSpecialChannel(s,114)||IsSpecialChannel(s,113)||IsSpecialChannel(s,109))await SendRaidEntranceInfoAsync(stream,s);
+  if(IsSpecialChannel(s,115)||IsSpecialChannel(s,114)||IsSpecialChannel(s,113)||IsSpecialChannel(s,109)){
+   await SendRaidEntranceInfoAsync(stream,s);
+   if(s.Phase=="Town" && s.Anton==null){
+    await SendAsync(stream,s,0,577,AntonPackets.Directory(ChannelRaidsFor(s)),"raid-initial-directory577");
+    await SendAsync(stream,s,0,579,RaidWaitingPacket(s),"raid-initial-waiting579");
+   }
+  }
   if(!isOculus&&!isFiend&&!isExile&&!isBlackCrow)return;
   var now=DateTimeOffset.UtcNow;
   var latest=s.Phase=="Town"?_store.FindCharacter(s.Selected.Id):s.Selected;
   if(latest!=null&&latest.AccountId==s.Account&&s.Phase=="Town"&&s.SpecialRunPartyId==0)ApplyTicketRow(s,latest);
-  var counts=CharStore.GetDungeonCounts(latest??s.Selected,now);
-  if(isOculus){var packet=OculusRules.CountsPacket(counts,s.SpecialPartyMode);if(!force&&s.LastOculusCounts!=null&&packet.SequenceEqual(s.LastOculusCounts))return;await SendAsync(stream,s,0,1734,OculusRules.RewardCountsPacket(counts),"oculus-reward-counts1734");await SendAsync(stream,s,0,1769,packet,"oculus-entry-counts1769");s.LastOculusCounts=packet;}
+  var counts=_store.DisplayDungeonCounts(latest??s.Selected,now);
+  if(isOculus){var packet=OculusRules.CountsPacket(counts,s.SpecialPartyMode);if(!force&&s.LastOculusCounts!=null&&packet.SequenceEqual(s.LastOculusCounts))return;await SendAsync(stream,s,0,1734,OculusRules.RewardCountsPacket(counts,_store.SpecialRewardCountRows(latest??s.Selected,now)),"oculus-reward-counts1734");await SendAsync(stream,s,0,1769,packet,"oculus-entry-counts1769");s.LastOculusCounts=packet;}
   // S100 DUNGEON_ENTER_COUNT_INFO(537): I32 dungeon + U8 daily remaining + U8 weekly remaining (DungeonEnterCountShape).
   // Fiend War count dungeon 5428 = evildomwar.etc [incount dungeon index]; caps daily 1 / weekly 1.
   if(isFiend){var body=new byte[6];BitConverter.GetBytes(5428u).CopyTo(body,0);body[4]=(byte)Math.Clamp(1-counts.FiendDaily,0,127);body[5]=(byte)Math.Clamp(1-counts.FiendWeekly,0,127);await SendAsync(stream,s,0,537,body,"evildom-entry-counts537");}
   if(isExile){await SendExileCounts1947Async(stream,s);if(s.Exile!=null)await SendExileProgressAsync(stream,s);}
-  if(isBlackCrow){await SendAsync(stream,s,0,537,BlackCrowRun.EntryCounts537(counts),"blackcrow-entry-counts537");await SendAsync(stream,s,0,1734,OculusRules.RewardCountsPacket(counts),"blackcrow-reward-counts1734");}
+  if(isBlackCrow){await SendAsync(stream,s,0,537,BlackCrowRun.EntryCounts537(counts),"blackcrow-entry-counts537");await SendAsync(stream,s,0,1734,OculusRules.RewardCountsPacket(counts,_store.SpecialRewardCountRows(latest??s.Selected,now)),"blackcrow-reward-counts1734");}
   _log.Write($"DIAG special-entry-counts char={s.Selected.Id} oculus={counts.OculusDaily}/{counts.OculusWeekly} evildom={counts.FiendDaily}/{counts.FiendWeekly} blackcrow={counts.BlackCrowDaily}/{counts.BlackCrowWeekly}/rew={counts.BlackCrowRewardWeekly}");
  }
  private byte SpecialPartyKind(GameSession s)=>IsOculusChannel(s)?(byte)6:IsSpecialChannel(s,111)?(byte)5:IsSpecialChannel(s,105)?(byte)7:IsSpecialChannel(s,107)?(byte)11:(byte)0;

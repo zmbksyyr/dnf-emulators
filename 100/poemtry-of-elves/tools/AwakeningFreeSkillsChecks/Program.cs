@@ -89,4 +89,25 @@ foreach(int level in new[]{84,85,90,95,100})
  Assert(skills.GetValueOrDefault(243).Level==expected,$"Level {level} didn't yield rank {expected}");
 }
 Console.WriteLine("PASS level progression: 84/85/90/95/100 -> 0/1/2/3/4");
+var live=store.FindCharacter(created.Id)!;
+var townSpent=CharStore.GetSpSpent(live);
+var setDuel=typeof(CharStore).GetMethod("SetDuelSkillsAndSpSpent",flags)!;
+var skillset=CharStore.GetDuelSkills(live);
+var floor=skillset.GetValueOrDefault(230).Level;
+skillset[230]=(9,102);
+var legacy=(CharRow)setDuel.Invoke(store,new object[]{account,live,skillset,1000L,true})!;
+var migrated=store.NormalizeDuelSkillQuestDiscount(legacy)!;
+Assert(migrated!=null && CharStore.GetDuelSpSpent(migrated)==1000-(9-floor)*35,"duel SP refund");
+Assert(store.NormalizeDuelSkillQuestDiscount(migrated!)==null&&CharStore.GetSpSpent(migrated!)==townSpent,"duel migration repeated or town affected");
+Console.WriteLine("PASS duel SP one-time discount, town unchanged");
+foreach(byte mode in new byte[]{1,2}){
+var type=typeof(GameServer).GetNestedType("DuelRoom",BindingFlags.NonPublic)!;
+var room=Activator.CreateInstance(type,new object[]{(ushort)42,(byte)0,new byte[]{65},(short)0,null!,mode})!;
+var seats=(Array)type.GetProperty("Seats")!.GetValue(room)!;
+for(int i=0;i<2;i++){
+var seat=seats.GetValue(i)!;
+typeof(GameServer).GetMethod("AddDuelMember",flags)!.Invoke(game,new object[]{room,seat,new GameSession{Selected=live with{Id=i+1}}});
+Assert((byte)seat.GetType().GetProperty("State")!.GetValue(seat)! ==(mode==1?0:i+1),"wrong seat");
+}}
+Console.WriteLine("PASS individual and team seats");
 Console.WriteLine("ALL CHECKS PASSED");

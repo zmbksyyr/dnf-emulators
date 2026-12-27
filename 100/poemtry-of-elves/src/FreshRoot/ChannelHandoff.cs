@@ -4,19 +4,8 @@ using System.Linq;
 
 namespace FreshRoot;
 
-// Channel-switch session handoff ticket store. One-time, 30s TTL, keyed by
-// MAC only (IP is checked, not a key). Derived from first principles: the
-// pending login is consumed once, MAC cannot distinguish two accounts on the
-// same machine, and op585 sends MAC only -- so a switch-time-bound, one-time,
-// account-carrying credential is the only way to tell the two accounts apart.
-// This is NOT a copy of Codex's patch: the ticket is a session handoff
-// (S100 Retire() model), keyed by MAC only, with a full retire in op3, and
-// built on the real display layer.
-// Multi-account: several tickets may share one MAC. TryTake serves them FIFO
-// (first IP-matching ticket wins), so two accounts on the same machine can
-// switch channels at once. This assumes clients reconnect in the same order
-// they switched; a reordered reconnect would swap the two accounts' tickets
-// (visible at once: the roster would show the other account's characters).
+// Only a validated session can grant a one-use switch ticket. C585 and C2
+// identify the device; the source endpoint can change during a switch.
 public sealed class ChannelHandoff
 {
 	private readonly object _gate = new object();
@@ -30,6 +19,13 @@ public sealed class ChannelHandoff
 		_log = log;
 	}
 
+    // A fresh password login on a shared PC supersedes the previous user's switch,
+    // even when the previous connection had a different public IP.
+    internal void RevokeDevice(string normalizedMac)
+    {
+        lock (_gate) _tickets.Remove(normalizedMac);
+    }
+
 	public void Grant(string account, string mac, string remoteIp)
 	{
 		lock (_gate)
@@ -41,12 +37,12 @@ public sealed class ChannelHandoff
 			}
 			DateTimeOffset now = DateTimeOffset.UtcNow;
 			Prune(now);
-			if (!_tickets.TryGetValue(mac, out List<(string, string, DateTimeOffset)> value))
+			if (!_tickets.TryGetValue(mac, out var value))
 			{
 				value = (_tickets[mac] = new List<(string, string, DateTimeOffset)>());
 			}
 			value.RemoveAll(((string Account, string RemoteIp, DateTimeOffset Expires) p) => p.Account == account);
-			value.Add((account, IpOf(remoteIp), now.AddSeconds(30.0)));
+			value.Add((account, AuthPending.NormalizeIp(remoteIp), now.AddSeconds(30.0)));
 		}
 	}
 
@@ -60,7 +56,7 @@ public sealed class ChannelHandoff
 			{
 				return false;
 			}
-			if (!_tickets.TryGetValue(mac, out List<(string, string, DateTimeOffset)> value))
+			if (!_tickets.TryGetValue(mac, out var value))
 			{
 				return false;
 			}
@@ -71,37 +67,20 @@ public sealed class ChannelHandoff
 				_tickets.Remove(mac);
 				return false;
 			}
-			// Multi-account: several tickets may share one MAC (same machine,
-			// two accounts switching channels at once). Take the FIRST ticket
-			// whose recorded IP matches this connection (FIFO: clients normally
-			// reconnect in the same order they switched). Do NOT fail closed
-			// on count>=2; that blocks simultaneous switches.
-			string takeIp = IpOf(remoteIp);
-			for (int i = 0; i < value.Count; i++)
-			{
-				(string Account, string RemoteIp, DateTimeOffset Expires) ticket = value[i];
-				// Remote IP is a check, not a key: it must match the grant-time IP
-				// when one was recorded, to stop cross-machine reuse. The port is
-				// ephemeral and differs per connection, so only the IP is compared.
-				string grantIp = ticket.RemoteIp;
-				if (!string.IsNullOrEmpty(grantIp) && !string.IsNullOrEmpty(takeIp) && !string.Equals(grantIp, takeIp, StringComparison.Ordinal))
-				{
-					continue;
-				}
-				value.RemoveAt(i);
-				if (value.Count == 0)
-				{
-					_tickets.Remove(mac);
-				}
-				account = ticket.Account;
-				if (value.Count > 0)
-				{
-					_log?.Write($"DIAG channel-handoff multi-ticket mac={mac} took={account} remaining={value.Count}");
-				}
-				return true;
-			}
-			_log?.Write($"DIAG channel-handoff ip-mismatch-all mac={mac} count={value.Count} refused");
-			return false;
+            var ip = AuthPending.NormalizeIp(remoteIp);
+            if (ip.Length == 0) return false;
+            int index = value.FindIndex(t => t.RemoteIp == ip);
+            if (index < 0)
+            {
+                if (value.Count != 1 || !AuthPending.CanFollowDevice(mac, value[0].RemoteIp, ip)) return false;
+                index = 0;
+                _log?.Write("DIAG channel-handoff gateway changed, one matching ticket");
+            }
+            else if (value.Count(t => t.RemoteIp == ip) != 1) return false;
+            account = value[index].Account;
+            value.RemoveAt(index);
+            if (value.Count == 0) _tickets.Remove(mac);
+            return true;
 		}
 	}
 
@@ -117,17 +96,4 @@ public sealed class ChannelHandoff
 		}
 	}
 
-	private static string IpOf(string? remote)
-	{
-		if (string.IsNullOrEmpty(remote))
-		{
-			return "";
-		}
-		int idx = remote.LastIndexOf(':');
-		if (idx > 0)
-		{
-			return remote.Substring(0, idx);
-		}
-		return remote;
-	}
 }

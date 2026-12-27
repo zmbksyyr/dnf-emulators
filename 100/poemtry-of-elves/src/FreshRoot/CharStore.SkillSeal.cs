@@ -8,7 +8,7 @@ public sealed partial class CharStore
     public static int AvailableTp(CharRow row) {
         if(row==null)return 0;int spent=0;
         foreach(var pair in GetSkills(row)) {var d=SkillBranches.Get(row.Job,pair.Key,GetGrowType(row));if(d?.UsesTp==true)for(int r=1;r<=pair.Value.Level;r++)spent+=SkillCatalog.Cost(d,r);}
-        return Math.Max(0,Math.Clamp(row.Level-49,0,51)-spent);
+        return Math.Max(0,Math.Clamp(row.Level-49,0,51)+(GetCompletedQuests(row).Contains(2674u)?2:0)-spent);
     }
     // DIAG fix5-seal / fix5-repair: canonical seal + durability keys.
     // Bag = bare bag slot, worn = 65536 + worn slot. Display reads
@@ -50,6 +50,15 @@ public sealed partial class CharStore
         if(moveDurBagToKey)state=WithDurability(state,key,bagDur);
         if(moveDurKeyToBag)state=WithDurability(state,bag,wornDur);
         state=MoveCraftRecords(state,bag,key,true);
+        var incoming=equipment.FirstOrDefault(x=>x.EquipSlot==worn).ItemId;
+        var outgoing=GetEquipment(expected).FirstOrDefault(x=>x.EquipSlot==worn).ItemId;
+        if(AmalgamationCN.NeedsBinding(incoming) || AmalgamationCN.NeedsBinding(outgoing))
+        {
+            var root=System.Text.Json.Nodes.JsonNode.Parse(state).AsObject();
+            if(AmalgamationCN.NeedsBinding(incoming) && !MarkWornBinding(root,key,incoming) ||
+               AmalgamationCN.NeedsBinding(outgoing) && !MarkWornBinding(root,bag,outgoing))return null;
+            state=root.ToJsonString();
+        }
         return CommitCharacterState(expected,state);
     }
 }

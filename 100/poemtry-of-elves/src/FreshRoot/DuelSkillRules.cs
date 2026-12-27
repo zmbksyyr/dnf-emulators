@@ -22,7 +22,7 @@ internal static class DuelSkillRules
     private static readonly Lazy<Dictionary<(int Job, int Branch, int Stage), int[][]>> Grants = new(() =>
     {
         var assembly = typeof(DuelSkillRules).Assembly;
-        using var input = assembly.GetManifestResourceStream("FreshRoot.pvp-awakening-grants.json");
+        using var input = PvfAssetCache.Open("FreshRoot.pvp-awakening-grants.json");
         return JsonSerializer.Deserialize<AwakeningRule[]>(input)
             .ToDictionary(rule => (rule.Job, rule.Branch, rule.Stage), rule => rule.Skills);
     });

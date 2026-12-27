@@ -57,11 +57,13 @@ public sealed partial class CharStore
             }
             case 3:
             {
+                if(slot==26) return PetInventory.Read(row).FirstOrDefault(p=>p.Slot==1000)?.Item ?? 0;
+                if(slot is >=0 and <=10) return GetWornAvatars(row).FirstOrDefault(a=>a.Slot==slot).ItemId;
                 int equipSlot=InternalSlotForActorSlot(slot);
                 return GetEquipment(row).FirstOrDefault(e=>e.EquipSlot==equipSlot).ItemId;
             }
             case 7:
-                return PetInventory.Read(row).FirstOrDefault(p=>p.Slot==slot).Item;
+                return PetInventory.Read(row).FirstOrDefault(p=>p.Slot==slot)?.Item ?? 0;
             default:
                 return 0;
         }
@@ -77,22 +79,73 @@ public sealed partial class CharStore
         return json.ToJsonString();
     }
 
+    // V34 etc/skilllevelupgroup.etc 第 17 组，按职业索引。组内顺序不是转职顺序。
+    // 只有当前转职能用且已学习的候选恰好一个时，才可代选。
+    private static ushort SingleLearnedSwitchBuff(CharRow row,Dictionary<int,(int Level,int Slot)> skills)
+    {
+        ReadOnlySpan<ushort> candidates=row.Job switch
+        {
+            0 => [38,18,40,52,290], 1 => [30,37,38,50], 2 => [60,62,46,261,365],
+            3 => [29,81,41,306,335], 4 => [45,258,35,47,48,131], 5 => [60,46,62,261],
+            6 => [235,50,85,101], 7 => [36,37,43,50], 8 => [28,31,119,75,98],
+            9 => [262], 10 => [267], 11 => [14,76,32,84,281], 12 => [41,80,114,137],
+            13 => [11,56,72,94], 14 => [14,44,57,82], 15 => [46,24,62,88],
+            _ => []
+        };
+        byte grow=GetGrowType(row);
+        ushort found=0;
+        foreach(ushort id in candidates)
+        {
+            if(!skills.TryGetValue(id,out var learned) || learned.Level<=0 ||
+                SkillBranches.Get(row.Job,id,grow) is not {GrowMax0:>0})continue;
+            if(found!=0)return 0;
+            found=id;
+        }
+        return found;
+    }
+
     // 1421 (SKILL_SWITCH_INVENTORY)：U16 技能 / U8 装备槽 / U8 来源 list / U16 来源槽。
     // 技能选择 = (38,49,0xFFFF)；取消 = (<38,49,0xFFFF)。
     public CharRow? ApplySkillSwitch(CharRow expected,ushort skill,int equipSlot,int list,int slot,out string reason)
     {
         reason="";
         var (currentSkill,currentRows)=ProjectSkillSwitch(expected);
-        ushort nextSkill=skill>0?skill:currentSkill;
+        bool remove=list==49 && slot==ushort.MaxValue;
+        var skills=GetSkills(expected);
+        if(skill!=0 && (!skills.TryGetValue(skill,out var learned) || learned.Level<=0))
+        {
+            reason="skill is not learned";
+            return null;
+        }
+        ushort nextSkill=equipSlot==38 || skill!=0 ? skill : currentSkill;
         var rows=currentRows.Where(r=>r.EquipSlot!=equipSlot).ToList();
-        if(equipSlot==38&&list==49&&slot==ushort.MaxValue)
+        if(equipSlot==38 && remove)
             return CommitCharacterState(expected,WithSkillSwitch(expected.StateJson,nextSkill,rows));
-        if(equipSlot>=38){reason=$"equipment slot {equipSlot}";return null;}
-        if(list==49&&slot==ushort.MaxValue)
+        if(equipSlot is <0 or >=38){reason=$"equipment slot {equipSlot}";return null;}
+        if(remove)
             return CommitCharacterState(expected,WithSkillSwitch(expected.StateJson,nextSkill,rows));
-        if(slot==ushort.MaxValue||list<0){reason=$"source {list}:{slot}";return null;}
+        // 客户端可以先点装备，直接发 skill=0 的登记包。仅在新增登记时补选，
+        // 不在进城、恢复、移除或明确清空时补选。装备校验完成后再一起保存。
+        if(nextSkill==0) nextSkill=SingleLearnedSwitchBuff(expected,skills);
+        if(nextSkill==0 || (skill!=0 && nextSkill!=currentSkill) ||
+            !skills.TryGetValue(nextSkill,out var selected) || selected.Level<=0)
+        { reason="select a learned skill first"; return null; }
+        if(slot<0||slot>=ushort.MaxValue||list<0){reason=$"source {list}:{slot}";return null;}
         long item=ResolveSwitchItem(expected,list,slot);
         if(item<=0){reason=$"no item at {list}:{slot}";return null;}
+        bool compatible = equipSlot switch
+        {
+            >= 12 and <= 23 or 25 =>
+                (list==3 && slot==equipSlot || list==0 && slot is >=3 and <=64 &&
+                    GetInventory(expected).Any(x=>x.Slot==slot && x.Count==1)) &&
+                WornSlotForEquipment(item)==InternalSlotForActorSlot(equipSlot),
+            >=0 and <=10 => (list==1 || list==3 && slot==equipSlot) && AvatarWornSlot(item)==equipSlot,
+            26 => (list==7 && slot<160 || list==3 && slot==26) &&
+                PetInventory.Read(expected).Any(p=>p.Slot==(list==3 ? 1000 : slot) && p.Serial!=0),
+            _ => false
+        };
+        if(!compatible || rows.Any(r=>r.List==list && r.Slot==slot))
+        { reason="incompatible or duplicate source"; return null; }
         rows.Add(new SwitchRow(equipSlot,list,slot,item));
         return CommitCharacterState(expected,WithSkillSwitch(expected.StateJson,nextSkill,rows.OrderBy(r=>r.EquipSlot)));
     }
@@ -113,6 +166,8 @@ public sealed partial class GameServer
         {
             _log.Write($"DIAG skill-switch-rejected char={s.Selected?.Id} body={Convert.ToHexString(body)} why={reason}");
             await SendAsync(stream,s,1,1421,Packets.Fail(20),"fail-skill-switch1421");
+            if(reason is "select a learned skill first" or "skill is not learned")
+                await ActivityFeedbackAsync(stream,s,"请先点击 Buff 强化窗口上方的技能图标，选择已学会的强化技能。");
             return;
         }
         ApplyTicketRow(s,saved);
@@ -124,7 +179,7 @@ public sealed partial class GameServer
         if(skillChanged) await SendAsync(stream,s,0,1361,Packets.SkillSwitchAll(after.Skill,after.Rows),"skill-switch-alldata");
         else if(!before.Rows.SequenceEqual(after.Rows))
             await SendAsync(stream,s,0,1360,Packets.SkillSwitchDelta(before.Rows,after.Rows),"skill-switch-equipment");
-        _log.Write($"DIAG skill-switch char={s.Selected?.Id} skill={BitConverter.ToUInt16(body,0)} part={body[2]} list={body[3]} source={BitConverter.ToUInt16(body,4)} rows={after.Rows.Count}");
+        _log.Write($"DIAG skill-switch char={s.Selected?.Id} skill={after.Skill} requested={BitConverter.ToUInt16(body,0)} part={body[2]} list={body[3]} source={BitConverter.ToUInt16(body,4)} rows={after.Rows.Count}");
     }
 
     private async Task SendSkillSwitchAsync(Stream stream,GameSession s,string tag)

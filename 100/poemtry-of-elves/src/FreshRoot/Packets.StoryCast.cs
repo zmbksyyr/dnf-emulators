@@ -16,7 +16,7 @@ public static partial class Packets
     // APC index is local to this vector. APC INDEX resolves a code across rooms.
     private static void LoadStoryCast(Dictionary<uint,ExtendedRoom> rooms)
     {
-        using var input=typeof(Packets).Assembly.GetManifestResourceStream("FreshRoot.story-cast.json")
+        using var input=PvfAssetCache.Open("FreshRoot.story-cast.json")
             ?? throw new InvalidDataException("Missing story cast");
         var ids=new HashSet<int>();
         foreach(var (id,cast) in JsonSerializer.Deserialize<Dictionary<uint,int[][]>>(input)!)

@@ -34,14 +34,14 @@ public sealed partial class CharStore
     }
 
 }
-public static class SkillBranches
+public static partial class SkillBranches
 {
     private static readonly Lazy<System.Collections.Generic.Dictionary<int,int[][]>> Grants=new(()=>{
-        var asm=typeof(SkillBranches).Assembly;using var input=asm.GetManifestResourceStream(asm.GetManifestResourceNames().Single(n=>n.EndsWith("branch-grants.json")))!;
+        var asm=typeof(SkillBranches).Assembly;using var input=PvfAssetCache.Open("FreshRoot.branch-grants.json");
         return JsonSerializer.Deserialize<System.Collections.Generic.Dictionary<int,int[][]>>(input)!;
     });
     private static readonly Lazy<System.Collections.Generic.Dictionary<int,System.Collections.Generic.Dictionary<int,int[][]>>> InitialGrants=new(()=>{
-        var asm=typeof(SkillBranches).Assembly;using var input=asm.GetManifestResourceStream(asm.GetManifestResourceNames().Single(n=>n.EndsWith("initial-job-skills.json")))!;
+        var asm=typeof(SkillBranches).Assembly;using var input=PvfAssetCache.Open("FreshRoot.initial-job-skills.json");
         return JsonSerializer.Deserialize<System.Collections.Generic.Dictionary<int,System.Collections.Generic.Dictionary<int,int[][]>>>(input)!;
     });
     private static System.Collections.Generic.IEnumerable<int[]> BasicGrants(int job,int branch) {
@@ -65,15 +65,30 @@ public static class SkillBranches
         Grant(skills,grow,level,job,duel);return skills.Select(s=>new[]{s.Key,s.Value.Level,s.Value.Slot}).ToArray();
     }
     private sealed record Metadata(int[] Growth,int[] Max,int[] Cost,int[] Required,int[] Interval,int[] Prereq,bool Active,int[] Tp);
-    private static readonly Lazy<System.Collections.Generic.Dictionary<int,System.Collections.Generic.Dictionary<int,Metadata>>> Data=new(()=>{
-        var asm=typeof(SkillBranches).Assembly;using var input=asm.GetManifestResourceStream(asm.GetManifestResourceNames().Single(n=>n.EndsWith("all-job-skills.json")))!;
+    private static Lazy<System.Collections.Generic.Dictionary<int,System.Collections.Generic.Dictionary<int,Metadata>>> Data=new Lazy<System.Collections.Generic.Dictionary<int,System.Collections.Generic.Dictionary<int,Metadata>>>(LoadSkills,true);
+    public static void ResetForTests()=>Data=new Lazy<System.Collections.Generic.Dictionary<int,System.Collections.Generic.Dictionary<int,Metadata>>>(LoadSkills,true);
+    private static System.Collections.Generic.Dictionary<int,System.Collections.Generic.Dictionary<int,Metadata>> LoadSkills(){
+        var cached=PvfModuleCache.LoadOrBuild<System.Collections.Generic.Dictionary<int,System.Collections.Generic.Dictionary<int,Metadata>>>("all-job-skills",1,BuildSkillsFromPvf);
+        if(cached!=null)return cached;
+        // PVF 不可用且无库缓存时回退旧嵌入快照。
+        var asm=typeof(SkillBranches).Assembly;using var input=PvfAssetCache.Open("FreshRoot.all-job-skills.json");
         return JsonSerializer.Deserialize<System.Collections.Generic.Dictionary<int,System.Collections.Generic.Dictionary<int,Metadata>>>(input)!;
-    });
+    }
     public static SkillCatalog.Def Get(int id,byte grow) => Get(0,id,grow);
     public static SkillCatalog.Def Get(int job,int id,byte grow)
     {
         if(!Data.Value.TryGetValue(job,out var skills)||!skills.TryGetValue(id,out var data))return null;
         int branch=grow&15;if(branch>5)return null;
+        // Some CN skills have conflicting or missing first sections. Normalize
+        // only the known legacy forms, including an existing PVF cache.
+        data=(job,id) switch
+        {
+            (4,49) when data.Cost is [10] => data with {Cost=[40]},
+            (6,122) when data.Prereq is [] => data with {Prereq=[50,1,37,1]},
+            (14,68) when data.Prereq is [12,1] => data with {Prereq=[]},
+            (4,253 or 298 or 299) or (8,138 or 139) when !data.Active => data with {Active=true},
+            _=>data
+        };
         SkillCatalog.Swordman.TryGetValue(id,out var old);
         int cap=data.Growth.Length>0?(data.Growth.Length>branch?data.Growth[branch]:0):data.Max.FirstOrDefault();
         int required=data.Required.FirstOrDefault(1);

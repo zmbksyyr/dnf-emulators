@@ -14,7 +14,7 @@ public sealed partial class GameServer
         bool valid=s.Selected!=null&&s.Account==s.Selected.AccountId&&CanManageSkills(s)&&body.Length==2&&body[0]<=1&&body[1]<=1;
         bool duel=IsDuelChannel(s);var updated=valid?(duel?_store.ResetDuelLearnedSkills(s.Account!,s.Selected!):_store.ResetLearnedSkills(s.Selected!)):null;
         if(updated!=null)ApplyTicketRow(s,updated);
-        if(s.Selected!=null)await SendAsync(stream,s,0,19,Packets.SkillInfoTown(AvailableSp(s,s.Selected.Level),SkillList(s),AvailableTp(s)),"skill483-snapshot19");
+        if(s.Selected!=null)await SendAsync(stream,s,0,19,SkillInfoFor(s,true,AvailableSp(s,s.Selected.Level),AvailableTp(s)),"skill483-snapshot19");
         await SendAsync(stream,s,1,483,updated!=null?new byte[]{1,body[0],body[1]}:Packets.BuySkillFail(19),"skill483-reset");
         _log.Write($"DIAG skill483 reset id={s.Selected?.Id} accepted={updated!=null} request={Convert.ToHexString(body)} sp={(s.Selected==null?0:AvailableSp(s,s.Selected.Level))}");
     }
@@ -25,8 +25,9 @@ public sealed partial class GameServer
         if(fixedRow!=null){s.Selected=fixedRow;int fixIndex=s.Roster.FindIndex(c=>c.Id==fixedRow.Id);if(fixIndex>=0)s.Roster[fixIndex]=fixedRow;}
         var row=s.Selected;int tree=body[0],count=body[1];
         if((tree!=0&&tree!=1&&tree!=255)||count<1||(body.Length!=3+4*count&&body.Length!=7+4*count)){await Fail("tree/length");return;}
+        if(!IsDuelChannel(s)&&CharStore.IsSkillTreeExpanded(row)&&tree!=CharStore.GetActiveSkillTree(row)){await Fail("tree/stale");return;}
         int mode=body[2+4*count];if(mode!=0&&mode!=1&&mode!=3){await Fail("mode");return;}
-        bool duel=IsDuelChannel(s);var skills=duel?CharStore.GetDuelSkills(row):CharStore.GetSkills(row);var planned=new Dictionary<int,(int Level,int Slot)>(skills);
+        bool duel=IsDuelChannel(s);int nonDuelLearningLevel=duel?0:_store.SkillLearningLevel(row,DateTimeOffset.UtcNow.ToUnixTimeSeconds());var skills=duel?CharStore.GetDuelSkills(row):CharStore.GetSkills(row);var planned=new Dictionary<int,(int Level,int Slot)>(skills);
         bool autoAllocation=mode==1&&body.Length==7+4*count;
         var changed=new List<(int Slot,int Skill,int Level)>();var used=skills.Values.Select(v=>v.Slot).ToHashSet();
         long spDelta=0;int tpDelta=0;var seen=new HashSet<int>();
@@ -34,7 +35,7 @@ public sealed partial class GameServer
         byte grow = CharStore.GetGrowType(row);
         int formOverride = duel ? DuelSkillRules.FormOverrideSkill(row.Job, grow) : 0;
         var floors=SkillBranches.Initial(grow,row.Level,row.Job,duel).ToDictionary(v=>v[0],v=>v[1]);
-        if (!duel) foreach (var floor in AwakeningFreeSkills.Floors(row)) floors[floor.Key] = Math.Max(floors.GetValueOrDefault(floor.Key), floor.Value);
+        if (!duel) foreach (var floor in AwakeningFreeSkills.Floors(row, nonDuelLearningLevel)) floors[floor.Key] = Math.Max(floors.GetValueOrDefault(floor.Key), floor.Value);
         var legacyFreeRanks = duel ? CharStore.DuelLegacyFreeRanks(row, skills) : null;
         var autoAwakeningPassives = new Dictionary<int, int>();
         if (duel && autoAllocation)
@@ -50,7 +51,7 @@ public sealed partial class GameServer
             }
         }
         var removedLegacyFreeRanks = autoAwakeningPassives.Keys.ToHashSet();
-        int? learningLevel = duel ? DuelSkillRules.LearningLevel : null;
+        int? learningLevel = duel ? DuelSkillRules.LearningLevel : nonDuelLearningLevel;
         bool questDiscount = CharStore.GetCompletedQuests(row).Contains(SkillQuestDiscounts.QuestId);
         for(int i=0;i<count;i++) {
             int at=2+4*i,id=body[at]|body[at+1]<<8,refund=body[at+2],n=body[at+3];
@@ -142,9 +143,10 @@ public sealed partial class GameServer
             _log.Write($"DIAG skill29 auto-allocation quest-SP allowance id={row.Id} used={spent-spLimit}");
         var updated=duel?_store.SetDuelSkillsAndSpSpent(s.Account,row,planned,spent, removeLegacyFreeRanks: autoAllocation ? removedLegacyFreeRanks : null):_store.SetSkillsAndSpSpent(s.Account,row.Id,planned,spent);if(updated==null){await Fail("persist");return;}
         s.Selected=updated;int index=s.Roster.FindIndex(c=>c.Id==row.Id);if(index>=0)s.Roster[index]=updated;
+        if(duel && autoAllocation)s.PracticeAuto=updated.Id;
         int sp=AvailableSp(s,updated.Level),tp=AvailableTp(s);
         await SendAsync(stream,s,1,29,Packets.BuySkillAck(tree,sp,tp,changed,mode),"skill29-ack");
-        await SendAsync(stream,s,0,19,Packets.SkillInfoTown(sp,SkillList(s),tp),"skill29-sync");
+        await SendAsync(stream,s,0,19,SkillInfoFor(s,true,sp,tp),"skill29-sync");
     }
 }
 

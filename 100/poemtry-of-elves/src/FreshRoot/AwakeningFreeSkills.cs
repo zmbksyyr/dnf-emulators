@@ -14,8 +14,7 @@ public static class AwakeningFreeSkills
     private static readonly Lazy<Dictionary<int, Rule[]>> Rules = new(() =>
     {
         var asm = typeof(AwakeningFreeSkills).Assembly;
-        using var file = asm.GetManifestResourceStream(asm.GetManifestResourceNames()
-            .Single(n => n.EndsWith("awakening-sp-discounts.json")))!;
+        using var file = PvfAssetCache.Open("FreshRoot.awakening-sp-discounts.json");
         var rules = JsonSerializer.Deserialize<Rule[]>(file)!;
         if (rules.Any(r => !r.FullyFree || r.Costs.Length == 0 || r.Discounts.Length == 0 ||
             Enumerable.Range(0, Math.Max(r.Costs.Length, r.Discounts.Length)).Any(i =>
@@ -24,7 +23,7 @@ public static class AwakeningFreeSkills
         return rules.GroupBy(r => r.Job).ToDictionary(g => g.Key, g => g.ToArray());
     });
 
-    public static IEnumerable<KeyValuePair<int, int>> Floors(CharRow row)
+    public static IEnumerable<KeyValuePair<int, int>> Floors(CharRow row, int? learningLevel = null)
     {
         if (!Rules.Value.TryGetValue(row.Job, out var rules)) yield break;
         var completed = CharStore.GetCompletedQuests(row).ToHashSet();
@@ -36,16 +35,16 @@ public static class AwakeningFreeSkills
             if (profile == null || !profile.Selectable.Contains(rule.Skill)) continue;
             var def = SkillBranches.Get(row.Job, rule.Skill, grow);
             if (def == null || def.UsesTp) continue;
-            int rank = SkillCatalog.Cap(def, row.Level);
+            int rank = SkillCatalog.Cap(def, learningLevel ?? row.Level);
             if (rank > 0) yield return new(rule.Skill, rank);
         }
     }
 
     public static Dictionary<int, (int Level, int Slot)> Apply(CharRow row,
-        Dictionary<int, (int Level, int Slot)> skills)
+        Dictionary<int, (int Level, int Slot)> skills, int? learningLevel = null)
     {
         var used = skills.Values.Select(s => s.Slot).ToHashSet();
-        foreach (var floor in Floors(row))
+        foreach (var floor in Floors(row, learningLevel))
         {
             bool exists = skills.TryGetValue(floor.Key, out var saved);
             if (exists && saved.Level >= floor.Value) continue;

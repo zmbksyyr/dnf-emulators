@@ -12,7 +12,7 @@ public sealed partial class GameServer
     private sealed record AuraTravelData(long[] Auras,AuraDestination[] Destinations);
     private static readonly Lazy<AuraTravelData> AuraTravel=new(()=>{
         var asm=typeof(GameServer).Assembly;
-        using var input=asm.GetManifestResourceStream(asm.GetManifestResourceNames().Single(n=>n.EndsWith("aura-travel.json")))!;
+        using var input=PvfAssetCache.Open("FreshRoot.aura-travel.json");
         return JsonSerializer.Deserialize<AuraTravelData>(input)!;
     });
     private async Task AuraTravelAsync(Stream stream,GameSession s,byte[] body)

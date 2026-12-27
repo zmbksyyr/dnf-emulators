@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO.Compression;
 using System.Linq;
@@ -18,7 +18,7 @@ public static class Professions
         Dictionary<int,int[]> Auto,Dictionary<int,Tool> Tools,Dictionary<int,int> BeadOutput,
         Dictionary<int,int[]> Remove,Dictionary<int,int> Stacks,HashSet<int> Trade,Dictionary<int,string> Names);
     public static readonly Lazy<Rules> Catalog = new(() => {
-        using var data = typeof(Professions).Assembly.GetManifestResourceStream("FreshRoot.professions.json.gz")!;
+        using var data = PvfAssetCache.Open("FreshRoot.professions.json.gz");
         using var gzip = new GZipStream(data,CompressionMode.Decompress);
         return JsonSerializer.Deserialize<Rules>(gzip)!;
     });
@@ -72,6 +72,9 @@ public sealed partial class CharStore
 
     public CharRow? EnchantEquipment(CharRow row,int source,int list,int target,uint context,int scroll=0)
     {
+        // scroll==0：272 宝珠附魔统一走 EnchantCatalog（EquipmentEnchant.cs）；
+        // scroll!=0：附魔师制作卡片/宝珠的卷轴路径仍走职业配方数据。
+        if(scroll==0)return EnchantWithBead(row,source,list,target,context,out _);
         var state=PlanEnchantment(row,source,list,target,context,scroll,null);
         return state==null?null:CommitCharacterState(row,state);
     }

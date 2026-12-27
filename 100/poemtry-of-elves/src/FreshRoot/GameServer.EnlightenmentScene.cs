@@ -5,13 +5,13 @@ using System.Threading.Tasks;
 namespace FreshRoot;
 public static class EnlightenmentScene {
  public const uint Dungeon=100000175,Map=100000443;
- public static uint Destination(CharRow row,uint requested)=>requested is 100000325 or Dungeon&&CharStore.EnlightenmentEligible(row)?Dungeon:requested;
+ public static uint Destination(CharRow row,uint requested)=>requested is 100000325 or Dungeon&&(CharStore.EnlightenmentEligible(row)||CharStore.LegacyScrollEligible(row))?Dungeon:requested;
  public static bool IsCurrent(GameSession s)=>s.DungeonId==Dungeon&&s.MapId==Map;
 }
 public sealed partial class GameServer {
  private async Task<bool> HandleEnlightenmentSceneDeathAsync(Stream stream,GameSession s,byte[] body){
   if(!EnlightenmentScene.IsCurrent(s))return false;
-  if(s.Phase!="Dungeon"||s.Selected==null||s.Account!=s.Selected.AccountId||!SirocoStory.TerminalReport(body)||!CharStore.EnlightenmentEligible(s.Selected))return true;
+  if(s.Phase!="Dungeon"||s.Selected==null||s.Account!=s.Selected.AccountId||!SirocoStory.TerminalReport(body)||!(CharStore.EnlightenmentEligible(s.Selected)||CharStore.LegacyScrollEligible(s.Selected)))return true;
   if(s.Op31Sent)return true;
   var row=_store.MeetEnlightenmentNpc(s.Selected);if(row==null)return true;ApplyTicketRow(s,row);
   if(!s.KilledByMap.TryGetValue(s.MapId,out var killed))s.KilledByMap[s.MapId]=killed=new HashSet<uint>();killed.Add(402);

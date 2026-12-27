@@ -22,8 +22,11 @@ s100_*.bin
 s100_*.log
 
 # Local / private
+login-routes.json
+item-icons.bin
 *.user
 .vs/
 
 # Local activity-switch backups
 成长活动保留/backups/
+/tmp

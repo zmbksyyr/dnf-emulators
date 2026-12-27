@@ -43,12 +43,16 @@ public sealed partial class CharStore {
  public CharRow RecordPreyEntry(CharRow expected, DateTimeOffset now, out bool granted) {
   granted = false;
   if (expected == null) return null;
-  string state = NormalizeDungeonCountsState(expected.StateJson, now, out var counts);
-  if (counts.PreyDaily >= PreyRun.DailyEntryCap || counts.PreyWeekly >= PreyRun.WeeklyEntryCap) return expected;
-  var root = JsonNode.Parse(state)!.AsObject();
-  root["prey_daily"] = counts.PreyDaily + 1;
-  root["prey_weekly"] = counts.PreyWeekly + 1;
+  var plan = PlanPreyEntry(expected, now);
+  if (plan == null) return expected;
   granted = true;
-  return CommitCharacterState(expected, root.ToJsonString());
+  return CommitCharacterState(expected, plan);
+ }
+ private string PlanPreyEntry(CharRow expected, DateTimeOffset now) {
+  string state = NormalizeDungeonCountsState(expected.StateJson, now, out var counts);
+  if (!UnlimitedEntries && (counts.PreyDaily >= PreyRun.DailyEntryCap || counts.PreyWeekly >= PreyRun.WeeklyEntryCap)) return null;
+  var root = JsonNode.Parse(state)!.AsObject();
+  if (!UnlimitedEntries) { root["prey_daily"] = counts.PreyDaily + 1; root["prey_weekly"] = counts.PreyWeekly + 1; }
+  return root.ToJsonString();
  }
 }

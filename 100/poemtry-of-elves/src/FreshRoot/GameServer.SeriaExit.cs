@@ -54,6 +54,10 @@ public sealed partial class GameServer
         [(123,1)] = (0,1227,313),
         [(126,0)] = (1,666,319),
         [(129,0)] = (1,565,380),
+        [(130,1)] = BladeExterior(130),
+        [(131,1)] = BladeExterior(131),
+        [(132,1)] = BladeExterior(132),
+        [(133,1)] = BladeExterior(133),
     };
 
     // seriaroomwarpinfo.etc destinations with a valid non-room area, excluding
@@ -112,11 +116,15 @@ public sealed partial class GameServer
             await SendAsync(stream,s,1,1418,Packets.Fail(20),"restricted-seria-exit");
             return;
         }
+        if (s.Town==132 && s.Area==1 && BladeDestination(s)==133)
+            s.Town=133;
         s.Area = exit.Area;
         s.X = exit.X;
         s.Y = exit.Y;
         s.Dir = 5;
         await SendTownAreaAsync(stream,s);
+        if(s.Town==133 && s.Area==0 && BladeTownGuideEnabled(s))
+            await SendBladeRoadArrivalAsync(stream,s);
         _log.Write($"DIAG seria-local-exit char={s.Selected.Id} town={s.Town} area={s.Area}");
     }
 }

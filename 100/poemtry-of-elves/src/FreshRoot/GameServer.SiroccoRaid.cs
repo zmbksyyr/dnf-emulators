@@ -12,7 +12,7 @@ public sealed partial class GameServer
     //   cmd 667 START_RAID (消耗净化之圣物 10316036 x1, 0 疲劳, 日 1 / 周 2, Lv100+, 1-16 人)
     //   cmd 668 SET_RAID_WAITING / 669 REJOIN_RAID / 670 RAID_MANAGER_WORK /
     //   662 RAID_DO_BEHAVIOR / 663 RAID_SET_SYMBOL / 696 RAID_MONSTER_HP /
-    //   867 RAID_REQUEST_RAID_MEMBERS / 1353 REQUEST_RAID_INFO.
+    //   867 RAID_REQUEST_RAID_MEMBERS.
     //   noti 594 (waiting), 595 (PREPARE_START_RAID), 597 (TIMER), 599 (COST), 602 (RESULT).
     private async Task<bool> HandleSiroccoRaidAsync(Stream stream, GameSession s, string remote, ushort op, byte[] body)
     {
@@ -36,7 +36,7 @@ public sealed partial class GameServer
                 }
                 await SendAsync(stream, s, 1, op, Packets.Ack(), "sirocco-rejoin-ack669");
                 await SendAsync(stream, s, 0, 581, Array.Empty<byte>(), "sirocco-rejoin-prepare595");
-                await SendAsync(stream, s, 0, 583, s.Sirocco.TimerPacket(now), "sirocco-rejoin-timer597");
+                await SendRaidClockAsync(s,now);
                 _log.Write($"DIAG sirocco-rejoin id={s.Selected?.Id} raid={s.Sirocco.Id}");
                 return true;
             }
@@ -66,9 +66,6 @@ public sealed partial class GameServer
             case 867:
                 await SendAsync(stream, s, 1, op, Packets.Ack(), "sirocco-members-ack867");
                 return true;
-            case 1353:
-                await SendAsync(stream, s, 1, op, Packets.Ack(), "sirocco-info-ack1353");
-                return true;
         }
         return false;
     }
@@ -77,8 +74,10 @@ public sealed partial class GameServer
     {
         if (!CurrentPlayer(s) || s.Phase != "Town") { await SendAsync(stream, s, 1, ackOp, Packets.Fail(20), "sirocco-start-phase667"); return true; }
         if (s.Sirocco != null) { await SendAsync(stream, s, 1, ackOp, Packets.Fail(20), "sirocco-start-active667"); return true; }
-        // 仅当玩家持有 净化之圣物 (10316036) 时接管 op667, 避免抢占奥兹玛/普雷 op667.
-        long ownTickets = CharStore.GetInventory(s.Selected).Where(i => i.ItemId == SiroccoDungeons.EntryCostItem).Sum(i => i.Count);
+        // 仅当玩家持有对应模式的入场材料时接管 op667，避免抢占奥兹玛/普雷 op667：
+        // 普通模式 净化之圣物 (10316036)，引导/小队模式 小型净化之圣物 (10316916)。
+        long ticketItem = RaidEntryTicket(s);
+        long ownTickets = CharStore.GetInventory(s.Selected).Where(i => i.ItemId == ticketItem).Sum(i => i.Count);
         if (ownTickets < SiroccoDungeons.EntryCostCount) return false;
         await _partyGate.WaitAsync();
         try
@@ -101,30 +100,34 @@ public sealed partial class GameServer
                     return true;
                 }
                 var counts = CharStore.GetDungeonCounts(p.Selected, now);
-                if (counts.SiroccoRaidDaily >= SiroccoDungeons.DailyEntryCap || counts.SiroccoRaidWeekly >= SiroccoDungeons.WeeklyClearCap)
+                if (!_store.UnlimitedEntries && (counts.SiroccoRaidDaily >= SiroccoDungeons.DailyEntryCap || counts.SiroccoRaidWeekly >= SiroccoDungeons.WeeklyClearCap))
                 {
                     await SendAsync(stream, s, 1, ackOp, Packets.Fail(20), "sirocco-start-count667");
                     _log.Write($"DIAG sirocco-start-count party={s.PartyId} char={p.Selected.Id} daily={counts.SiroccoRaidDaily} weekly={counts.SiroccoRaidWeekly}");
                     return true;
                 }
-                if (CharStore.GetInventory(p.Selected).Where(i => i.ItemId == SiroccoDungeons.EntryCostItem).Sum(i => i.Count) < SiroccoDungeons.EntryCostCount)
+                if (CharStore.GetInventory(p.Selected).Where(i => i.ItemId == ticketItem).Sum(i => i.Count) < SiroccoDungeons.EntryCostCount)
                 {
                     await SendAsync(stream, s, 1, ackOp, Packets.Fail(20), "sirocco-start-cost667");
+                    _log.Write($"DIAG sirocco-start-cost party={s.PartyId} char={p.Selected.Id} item={ticketItem}");
                     return true;
                 }
             }
-            var rows = new CharRow[party.Length];
-            for (int i = 0; i < party.Length; i++)
-            {
-                var paid = _store.SpendItem(party[i].Selected, SiroccoDungeons.EntryCostItem, SiroccoDungeons.EntryCostCount);
-                if (paid == null) { await SendAsync(stream, s, 1, ackOp, Packets.Fail(22), "sirocco-start-spend667"); return true; }
-                var entered = _store.RecordSiroccoRaidEntry(paid, now, out bool granted);
-                if (entered == null || !granted) { await SendAsync(stream, s, 1, ackOp, Packets.Fail(22), "sirocco-start-entry667"); return true; }
-                rows[i] = entered;
+            var rows = _store.StartRaidParty(party.Select(p => p.Selected).ToArray(), 10, now, party.Select(_ => ticketItem).ToArray());
+            if (rows == null) {
+                await SendAsync(stream, s, 1, ackOp, Packets.Fail(22), "siroccoraid-start-entry667");
+                return true;
             }
-            var run = new SiroccoRun((uint)s.Selected.Id, now);
+            var run = new SiroccoRun((uint)s.Selected.Id, now)
+            {
+                TrialMode = party.Length == 1 && s.SpecialPartyMode is 2 or 5 or 6,
+                SquadMode = party.Length == 1 && s.SpecialPartyMode == 5
+            };
+            run.Link.Start(party, _parties);
             for (int i = 0; i < party.Length; i++)
             {
+                party[i].RaidDraw=null;
+                party[i].TrialFacts.Clear();
                 party[i].Sirocco = run;
                 party[i].SiroccoRewards = Array.Empty<(uint, uint)>();
                 party[i].SpecialRunKind = SiroccoDungeons.Kind;
@@ -137,10 +140,10 @@ public sealed partial class GameServer
             await SendAsync(stream, s, 1, ackOp, Packets.Ack(), "sirocco-start-ack667");
             foreach (var p in party)
             {
-                long left = CharStore.GetInventory(p.Selected).Where(i => i.ItemId == SiroccoDungeons.EntryCostItem).Sum(i => i.Count);
+                long left = CharStore.GetInventory(p.Selected).Where(i => i.ItemId == ticketItem).Sum(i => i.Count);
                 await SendAsync(p.Stream, p, 0, 585, SiroccoRun.CostPacket((ushort)p.Selected.Id, true, left), "sirocco-start-cost599");
                 await SendAsync(p.Stream, p, 0, 581, Array.Empty<byte>(), "sirocco-start-prepare595");
-                await SendAsync(p.Stream, p, 0, 583, run.TimerPacket(now), "sirocco-start-timer597");
+                if(ackOp!=658)await SendRaidClockAsync(p,now); // C658 refreshes after N578.
                 await SendDungeonCountsAsync(p.Stream, p);
             }
             return true;
@@ -153,72 +156,32 @@ public sealed partial class GameServer
     {
         if (s.SpecialRunKind != SiroccoDungeons.Kind || s.Sirocco == null) return;
         var now = DateTimeOffset.UtcNow;
-        if (!s.Sirocco.MarkCleared(s.DungeonId, now)) return;
-        _log.Write($"DIAG sirocco-clear party={s.PartyId} raid={s.Sirocco.Id} dungeon={s.DungeonId} phase={s.Sirocco.Phase} inBreak={s.Sirocco.InBreak} finished={s.Sirocco.Finished}");
-        foreach (var member in SpecialMembers(s))
-        {
-            await SendAsync(member.Stream, member, 0, 583, s.Sirocco.TimerPacket(now), "sirocco-clear-timer597");
-            if (s.Sirocco.Finished)
-                await SendAsync(member.Stream, member, 0, 588, s.Sirocco.ResultPacket(true), "sirocco-clear-result602");
-        }
+        var run = s.Sirocco;
+        byte phaseBefore = run.Phase;
+        bool wasFinished = run.Finished, wasInBreak = run.InBreak;
+        int elapsed = (int)Math.Max(0, (now - run.PhaseStartedAt).TotalSeconds);
+        if (!run.MarkCleared(s.DungeonId, now)) return;
+        _log.Write($"DIAG sirocco-clear party={s.PartyId} raid={run.Id} dungeon={s.DungeonId} phase={run.Phase} inBreak={run.InBreak} finished={run.Finished}");
+        foreach(var p in SpecialMembers(s).Where(p=>p.Phase=="Dungeon" && p.DungeonId==s.DungeonId && p.Sirocco==s.Sirocco))
+            run.Credit(p.Selected.Id,s.DungeonId);
+        bool phase1Done = !wasFinished && phaseBefore == 1 && !wasInBreak &&
+            (run.InBreak || (run.TrialMode && SiroccoDungeons.IsPhase1Final(s.DungeonId)));
+        bool phase2Done = !wasFinished && run.Finished;
+        if (phase1Done) await SettleRaidStageAsync(s, 1, false, elapsed);
+        if (phase2Done) await SettleRaidStageAsync(s, 2, true, elapsed);
+        await RefreshRaidClocksAsync(s,now);
     }
 
-    // op46 结算 (官网 a20200922version/index.html):
-    //   一阶段阻截终图: 紫英花瓣 (10316031) 3~4 + 时间引导石 (10312874) 10~20
-    //   二阶段讨伐终图 (需通关 >= 2 图, 记录每周通关 +1):
-    //     紫英花瓣 (10316031) 12~20 + 精巧的紫英花瓣 (10316032) 3~5 + 时间引导石 (10312874) 20~40
-    //     + 8% 概率 无形残香 (10316033) x1
-    //   存入 s.SiroccoRewards, 保留玩家手动翻牌 (op71) 领取!
-    private async Task<CharRow> GrantSiroccoRaidLootAsync(Stream stream, GameSession s)
+    // op46 结算: 现代团本的阶段奖励统一由 N588/N587 翻牌结算发放，
+    // 这里只保留副本通关状态，不再走普通地下城的自由翻牌/自动入包。
+    private Task<CharRow> GrantSiroccoRaidLootAsync(Stream stream, GameSession s)
     {
         s.SiroccoRewards = Array.Empty<(uint, uint)>();
         var run = s.Sirocco;
-        if (run == null || !SiroccoDungeons.IsRaidDungeon(s.DungeonId)) return s.Selected;
-        bool isP1Final = SiroccoDungeons.IsPhase1Final(s.DungeonId);
-        bool isP2Final = SiroccoDungeons.IsPhase2Final(s.DungeonId);
-        if (!isP1Final && !isP2Final)
-        {
-            s.FreeCardClaimed = true;
-            s.CardEquipment = 0;
-            return s.Selected;
-        }
-        var now = DateTimeOffset.UtcNow;
-        CharRow row = s.Selected;
-        var list = new List<(uint Item, uint Count)>();
-        if (isP1Final)
-        {
-            list.Add((10316031u, (uint)Random.Shared.Next(3, 5))); // 紫英花瓣 3~4
-            list.Add((10312874u, (uint)Random.Shared.Next(10, 21))); // 时间引导石 10~20
-        }
-        else if (isP2Final)
-        {
-            if (!run.FlipEligible)
-            {
-                s.FreeCardClaimed = true;
-                s.CardEquipment = 0;
-                _log.Write($"DIAG sirocco-settle-ineligible id={s.Selected?.Id} cleared={run.Cleared.Count}");
-                return s.Selected;
-            }
-            row = _store.RecordSiroccoRaidClear(s.Selected, now, out bool granted);
-            if (row == null) return null;
-            if (!granted)
-            {
-                s.FreeCardClaimed = true;
-                s.CardEquipment = 0;
-                _log.Write($"DIAG sirocco-settle-quota id={s.Selected?.Id}");
-                return s.Selected;
-            }
-            ApplyTicketRow(s, row);
-            list.Add((10316031u, (uint)Random.Shared.Next(12, 21))); // 紫英花瓣 12~20
-            list.Add((10316032u, (uint)Random.Shared.Next(3, 6)));  // 精巧的紫英花瓣 3~5
-            list.Add((10312874u, (uint)Random.Shared.Next(20, 41))); // 时间引导石 20~40
-            if (Random.Shared.Next(100) < 8)
-                list.Add((10316033u, 1u)); // 无形残香 x1 (8% 大奖)
-        }
-        s.SiroccoRewards = list.ToArray();
+        if (run == null || !SiroccoDungeons.IsRaidDungeon(s.DungeonId)) return Task.FromResult(s.Selected);
         s.CardEquipment = 0;
-        s.FreeCardClaimed = false; // 保持玩家手动翻牌!
-        _log.Write($"DIAG sirocco-settle-prepared id={s.Selected?.Id} dungeon={s.DungeonId} items=[{string.Join(",", s.SiroccoRewards.Select(r => $"{r.Item}x{r.Count}"))}]");
-        return row;
+        s.FreeCardClaimed = true;
+        _log.Write($"DIAG sirocco-settle-raid-stage id={s.Selected?.Id} dungeon={s.DungeonId} phase={run.Phase} draw={s.RaidDraw!=null}");
+        return Task.FromResult(s.Selected);
     }
 }

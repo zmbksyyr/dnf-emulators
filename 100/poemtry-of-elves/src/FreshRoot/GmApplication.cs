@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -29,27 +29,34 @@ public sealed class GmApplication
 		case "workshop":
         case "guild":
             return await _game.WorkshopAsync(operation,RequireCharacterId(payload),payload);
+        case "privilege-status":
+        case "privilege-update":
+            return _store.ManagePrivilege(payload, operation == "privilege-update", _game, _log);
         case "events-status":
             return _game.Activities.Read();
         case "events-update":
         {
-            var revision=payload.GetProperty("revision").GetInt64();
-            var master=payload.GetProperty("masterEnabled").GetBoolean();
-            var current=_game.Activities.Read();
-            var changes=payload.GetProperty("changes").EnumerateArray().Select(e=>{
-                var id=e.GetProperty("id").GetUInt16();
-                var existing=current.Events.FirstOrDefault(x=>x.Id==id);
-                return new ActivityControl.Entry(id,e.GetProperty("name").GetString() ?? "",e.GetProperty("enabled").GetBoolean(),
-                    ReadEventDate(e,"startUtc",existing?.StartUtc),ReadEventDate(e,"endUtc",existing?.EndUtc));
-            }).ToArray();
-            var result=_game.Activities.Update(revision,master,changes);
-            _log.Write($"GM events-update revision={result.Revision} master={result.MasterEnabled} configured={result.Events.Length}");
+            var result=ApplyActivityUpdate(_game.Activities,payload);
+            _store.UnlimitedFatigue=result.UnlimitedFatigue;
+            _log.Write($"GM events-update revision={result.Revision} master={result.MasterEnabled} unlimitedFatigue={result.UnlimitedFatigue} unlimitedEntries={result.UnlimitedEntries} configured={result.Events.Length}");
             return result;
+        }
+        case "drops-status":
+            return DropControl.Status(_game.Drops.Read());
+        case "drops-update":
+        {
+            var result=ApplyDropUpdate(_game.Drops,payload);
+            _log.Write($"GM drops-update revision={result.Revision} dungeons={string.Join(",",result.Values.Keys)}");
+            return DropControl.Status(result);
+        }
+        case "drops-reload":
+        {
+            var result=_game.Drops.Reload();
+            _log.Write($"GM drops-reload revision={result.Revision} dungeons={string.Join(",",result.Values.Keys)}");
+            return DropControl.Status(result);
         }
         case "status":
 			return Status();
-		case "test-clear-room-now":
-            return await _game.TestClearRoomNowAsync(payload.GetProperty("charId").GetInt32());
 		case "characters":
 			return Characters();
 		case "fatigue-status":
@@ -124,6 +131,60 @@ public sealed class GmApplication
 		if(v.ValueKind==JsonValueKind.Null) return null;
 		if(v.ValueKind==JsonValueKind.String && DateTimeOffset.TryParse(v.GetString(), out var d)) return d;
 		throw new InvalidDataException("活动日期 " + name + " 格式无效");
+	}
+
+	// 活动修改的统一入口，支持无限疲劳开关。
+	public static ActivityControl.Snapshot ApplyActivityUpdate(ActivityControl activities, JsonElement payload)
+	{
+		var revision=payload.GetProperty("revision").GetInt64();
+		var master=payload.GetProperty("masterEnabled").GetBoolean();
+		var current=activities.Read();
+		var changes=payload.GetProperty("changes").EnumerateArray().Select(e=>{
+			var id=e.GetProperty("id").GetUInt16();
+			var existing=current.Events.FirstOrDefault(x=>x.Id==id);
+			return new ActivityControl.Entry(id,e.GetProperty("name").GetString() ?? "",e.GetProperty("enabled").GetBoolean(),
+				ReadEventDate(e,"startUtc",existing?.StartUtc),ReadEventDate(e,"endUtc",existing?.EndUtc));
+		}).ToArray();
+		bool? unlimitedFatigue=null;
+		if(payload.TryGetProperty("unlimitedFatigue", out var unlimited) && unlimited.ValueKind is JsonValueKind.True or JsonValueKind.False)
+			unlimitedFatigue=unlimited.GetBoolean();
+		else if(payload.TryGetProperty("UnlimitedFatigue", out var unlimitedPascal) && unlimitedPascal.ValueKind is JsonValueKind.True or JsonValueKind.False)
+			unlimitedFatigue=unlimitedPascal.GetBoolean();
+		bool? unlimitedEntries=null;
+		if(payload.TryGetProperty("unlimitedEntries", out var entriesUnlimited) && entriesUnlimited.ValueKind is JsonValueKind.True or JsonValueKind.False)
+			unlimitedEntries=entriesUnlimited.GetBoolean();
+		else if(payload.TryGetProperty("UnlimitedEntries", out var entriesUnlimitedPascal) && entriesUnlimitedPascal.ValueKind is JsonValueKind.True or JsonValueKind.False)
+			unlimitedEntries=entriesUnlimitedPascal.GetBoolean();
+		return activities.Update(revision,master,changes,unlimitedFatigue,unlimitedEntries);
+	}
+
+	// 掉落设置修改的统一入口（GmApplication 的 drops-update 与 GmWeb 直连数据库共用）。
+	public static DropControl.Snapshot ApplyDropUpdate(DropControl drops, JsonElement payload)
+	{
+		var revision=payload.GetProperty("revision").GetInt64();
+		if(!TryGetPropertyIgnoreCase(payload,"values",out var valuesElement) || valuesElement.ValueKind!=JsonValueKind.Object)
+			throw new InvalidDataException("缺少掉落设置 values");
+		var changes=new Dictionary<string,Dictionary<string,int>>();
+		foreach(var dungeon in valuesElement.EnumerateObject())
+		{
+			if(dungeon.Value.ValueKind!=JsonValueKind.Object) throw new InvalidDataException("掉落设置格式不对：" + dungeon.Name);
+			var map=new Dictionary<string,int>();
+			foreach(var field in dungeon.Value.EnumerateObject())
+			{
+				if(field.Value.ValueKind!=JsonValueKind.Number || !field.Value.TryGetInt32(out int value))
+					throw new InvalidDataException($"掉落设置 {dungeon.Name}.{field.Name} 必须是整数");
+				map[field.Name]=value;
+			}
+			changes[dungeon.Name]=map;
+		}
+		return drops.Update(revision,changes);
+	}
+
+	private static bool TryGetPropertyIgnoreCase(JsonElement obj, string name, out JsonElement value)
+	{
+		foreach(var p in obj.EnumerateObject())
+			if(string.Equals(p.Name,name,StringComparison.OrdinalIgnoreCase)){value=p.Value;return true;}
+		value=default;return false;
 	}
 
 	private static int RequireCharacterId(JsonElement payload)
