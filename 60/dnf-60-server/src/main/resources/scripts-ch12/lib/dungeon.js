@@ -703,8 +703,37 @@ function selectQuestMaze(ch, def, diff) {
   }
 }
 
-/** 解析单个 [maze info] 块并构建兼容 buildA12TutorialInstance 的副本实例（含 [map specification] 与 [ai character] APC）。 */
-function buildQuestMazeInstance(def, diff, maze) {
+/**
+ * 若当前角色有匹配 [appear map] <dungeonId> -1 <mapId> <chance> 的进行中任务（如 118/4601 行踪不明的罗莉安 → 1614），
+ * 按概率返回 { questId, mapId, chance }；否则返回 null。对齐 A12 dungeon_routes.cpp BuildQuestRoom。
+ */
+function pickQuestAppearRule(ch, def) {
+  if (!ch || !def) return null;
+  try {
+    for (const r of require('quests').activeRows(ch)) {
+      if (!Number(r.progress)) continue;
+      const q = pvf.quests.get(r.questId);
+      if (!q || !q.path) continue;
+      const raw = String(pvf.text(q.path) || '').replace(/\/\/[^\r\n]*/g, '');
+      const am = raw.match(/\[appear map\]([\s\S]*?)(?:\r?\n\[|$)/i);
+      if (!am) continue;
+      const nums = am[1].trim().split(/\s+/).map(n => parseInt(n, 10)).filter(n => isFinite(n));
+      if (nums.length !== 4) continue;
+      if (nums[0] !== def.id || nums[1] !== -1) continue;
+      const mapId = nums[2], chance = nums[3];
+      if (!(mapId >= 1 && mapId <= 65535 && chance >= 0 && chance <= 100)) continue;
+      if (util.random(0, 99) < chance) {
+        return { questId: Number(r.questId), mapId, chance };
+      }
+    }
+  } catch (e) {
+    log.warn('检查任务出现房失败 dungeon=' + def.id + ':', String(e));
+  }
+  return null;
+}
+
+/** 解析单个 [maze info] 块并构建兼容 buildA12TutorialInstance 的副本实例（含 [map specification]、[appear map] 与 [ai character] APC）。 */
+function buildQuestMazeInstance(def, diff, maze, appearRule) {
   const raw = maze.raw;
   const sm = raw.match(/\[size\]\s+(\d+)\s+(\d+)/i);
   if (!sm) return null;
@@ -740,6 +769,17 @@ function buildQuestMazeInstance(def, diff, maze) {
   let boss = hasBoss ? bosses[sIdx < bosses.length ? sIdx : util.random(0, bosses.length - 1)] : null;
   if (boss && boss.x === start.x && boss.y === start.y && bosses.length > 1) {
     for (const p of bosses) if (p.x !== start.x || p.y !== start.y) { boss = p; break; }
+  }
+  // A12 BuildQuestRoom (dungeon_routes.cpp:161-175): 若有 [appear map] 规则且候选 Boss 房 >= 2，选相邻的另一个 Boss 候选格作为任务房
+  let appearCell = null;
+  if (appearRule && hasBoss && bosses.length >= 2) {
+    const bIdx = bosses.findIndex(p => p.x === boss.x && p.y === boss.y);
+    if (bIdx >= 0) {
+      const alt = bIdx + 1 < bosses.length ? bosses[bIdx + 1] : bosses[bIdx - 1];
+      if (alt.x !== start.x || alt.y !== start.y) {
+        appearCell = { x: alt.x, y: alt.y, mapId: appearRule.mapId, questId: appearRule.questId };
+      }
+    }
   }
   const parseSpecs = (tag) => {
     const map = {};
@@ -792,7 +832,10 @@ function buildQuestMazeInstance(def, diff, maze) {
       const key = x + ',' + y;
       const specList = isBoss && bossSpecs[key] ? bossSpecs[key] : mapSpecs[key];
       let chosen = null;
-      if (specList && specList.length) {
+      if (appearCell && x === appearCell.x && y === appearCell.y) {
+        chosen = pvf.dungeons.map(appearCell.mapId);
+      }
+      if (!chosen && specList && specList.length) {
         const sid = specList[util.random(0, specList.length - 1)];
         chosen = pvf.dungeons.map(sid);
       }
@@ -980,12 +1023,20 @@ function enter(s, dungeonId, difficulty, mode) {
   }
   const tower = isTower ? require('tower') : null;
   let questMaze = (!tutorial && !isTower && !isAltar) ? selectQuestMaze(ch, def, diff) : null;
+  let appearRule = (!tutorial && !isTower && !isAltar && !questMaze) ? pickQuestAppearRule(ch, def) : null;
+  if (appearRule) {
+    const rawDgn = String(pvf.text(def.path) || '');
+    const mazes = splitDungeonMazes(rawDgn);
+    const m0 = mazes.length ? mazes[0] : { index: 0, raw: rawDgn.replace(/\/\/[^\r\n]*/g, ''), text: rawDgn };
+    questMaze = { index: m0.index, raw: m0.raw.replace(/\/\/[^\r\n]*/g, ''), text: m0.text, questId: appearRule.questId, appearRule };
+  }
   let inst = tutorial ? buildA12TutorialInstance(def)
     : (isTower ? tower.buildRunInstance(dungeonId, def)
-      : (questMaze ? buildQuestMazeInstance(def, diff, questMaze) : pvf.dungeons.buildInstance(dungeonId, diff)));
+      : (questMaze ? buildQuestMazeInstance(def, diff, questMaze, questMaze.appearRule) : pvf.dungeons.buildInstance(dungeonId, diff)));
   if (questMaze && !inst) {
     log.warn('构建任务迷宫失败，回退默认迷宫 dungeon=' + dungeonId + ' quest=' + questMaze.questId);
     questMaze = null;
+    appearRule = null;
     inst = pvf.dungeons.buildInstance(dungeonId, diff);
   }
   // 兼容旧版 jar（DungeonCatalog 解析多 [maze info] 会混入分支迷宫的起点/Boss，导致默认网格下无门）：重抽直到起点与 Boss 房门掩码均非 0。
@@ -1505,7 +1556,7 @@ function afterClear(s, action, cmd) {
 
 module.exports = {
   N, DROP_OBJ_START, tutorialId, state, active, currentRoom, roomKey, runInfo, canUseItem,
-  sendToRun, relayExcept, hostSlot, sendPartyInfo, sendDisbandParty, selectionBody, dungeonInfoBody, enterRoomBody, deathNoDropBody, applyMapMonsterLevels, selectQuestMaze, buildQuestMazeInstance,
+  sendToRun, relayExcept, hostSlot, sendPartyInfo, sendDisbandParty, selectionBody, dungeonInfoBody, enterRoomBody, deathNoDropBody, applyMapMonsterLevels, selectQuestMaze, pickQuestAppearRule, buildQuestMazeInstance,
   roomClearBody, sendStatsHideWeakness, setNamedTimer, clearNamedTimer, stopRewardTimers,
   worldmapRequirements, questAccess, maxDifficulty, entryCheck, openSelect, saveEntrance, leaveSelect, enter,
   consumeRoomFatigue, followEnter, followMove, forwardToLeader, memberPacket, finishLoading, adjacent, moveRoom,
