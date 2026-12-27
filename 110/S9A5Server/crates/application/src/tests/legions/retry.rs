@@ -160,7 +160,9 @@ fn island_three_clears_resume_once_without_replaying_settlement() -> anyhow::Res
         }
         let report = boss_report(s.island.object, 4);
         let kill = dispatch(&app, &mut s, 39, &report);
-        assert_eq!(kill.iter().filter(|p| p.id == 2260).count(), 1);
+        for id in [2260, 2261] {
+            assert_eq!(kill.iter().filter(|p| p.id == id).count(), 1);
+        }
         let cleared = s.island.clone();
         assert_eq!(cleared.cleared, phase + 1);
         assert_eq!(cleared.stage, Stage::Cleared);
@@ -168,7 +170,10 @@ fn island_three_clears_resume_once_without_replaying_settlement() -> anyhow::Res
         assert_eq!(app.db.resume(4)?, Some(cleared));
         // 击杀后，尚未确认回营就掉线。再次登录只能完成这一次回营。
         let (resumed, town) = login(&app, 91, 3);
-        assert!(!town.iter().any(|p| matches!(p.id, 2260..=2262)));
+        assert!(!town.iter().any(|p| matches!(p.id, 2260 | 2261)));
+        let mut entries = town.iter().filter(|p| p.id == 2262);
+        assert_eq!(&entries.next().unwrap().body[40..48], &[0; 8]);
+        assert!(entries.next().is_none());
         assert_eq!(resumed.island.run, run);
         assert_eq!(resumed.island.selected[phase], Some(card));
         assert_eq!(resumed.island.cleared, phase + 1);
