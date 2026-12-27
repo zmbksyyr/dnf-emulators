@@ -126,8 +126,8 @@ pub(crate) fn execute_purchase(
         Purchase::Buy { template, quantity } => {
             let definition = game::shops::product(catalog, template)?;
             ensure!(
-                !definition.ordinary_shop_equipment() || quantity == 1,
-                "普通装备每次购买一件"
+                !definition.npc_purchase_equipment() || quantity == 1,
+                "装备商品每次购买一件"
             );
             let before = assets.items.clone();
             if let Some(price) = material_price {
@@ -188,7 +188,7 @@ pub(crate) fn execute_purchase(
                     inventory::client_material(catalog, item).is_some()
                         || client_equipment(catalog, item).is_some()
                             && quantity == 1
-                            && definition.ordinary_shop_equipment(),
+                            && definition.npc_sale_equipment(),
                     "此物品不属于玩家商店"
                 );
                 assets.sell_bag_item(catalog, position.slot, quantity)?;

@@ -187,7 +187,7 @@ impl App {
         profile.cache_result("careers", cache.status("careers"));
         profile.resources("careers", archive.as_mut());
         let mut items = ItemCatalog::default();
-        let (account_warehouse_rules, town_shops, native_quests) = if let Some(archive) =
+        let (account_warehouse_rules, town_shops, native_quests, quest_rewards) = if let Some(archive) =
             &mut archive
         {
             profile.begin("equipment");
@@ -201,14 +201,14 @@ impl App {
             profile.cache_result("equipment", cache.status("equipment"));
             profile.resources("equipment", Some(archive));
             profile.begin("quests_shops");
-            items.prepare_epic_items(archive).context("读取 PVF 主线道具")?;
-            let quests = resources::quests::Catalog::load(archive, &items).context("读取 PVF 任务目录")?;
+            let (quests, rewards) = items.load_quests(archive).context("读取 PVF 任务目录与奖励道具")?;
             let mut shops = resources::shops::Catalog::load(archive).context("读取 PVF 城镇商店")?;
             shops.prepare_airship(archive, &quests).context("读取 PVF 飞船通讯器")?;
             (
                 account_warehouse::Catalog::load(archive).context("读取 PVF 账号金库档位")?,
                 shops,
                 quests,
+                rewards,
             )
         } else {
             profile.begin("quests_shops");
@@ -216,6 +216,7 @@ impl App {
                 None,
                 resources::shops::Catalog::fixture(),
                 resources::quests::Catalog::default(),
+                ItemCatalog::default(),
             )
         };
         profile.count(native_quests.definitions().len());
@@ -260,6 +261,14 @@ impl App {
             .map(resources::dungeons::ExperienceTables::load)
             .transpose()?
             .unwrap_or_default();
+        let benefits = if config.dungeon_benefits.is_empty() {
+            None
+        } else {
+            Some(Arc::new(game::dungeons::benefits::Schedule::new(
+                &config.dungeon_benefits,
+                &experience,
+            )?))
+        };
         let mut solo_dungeons = BTreeMap::<u32, Vec<SoloDungeon>>::new();
         let mut loader = archive.as_mut().map(|archive| {
             resources::dungeons::DungeonLoader::new(
@@ -445,10 +454,7 @@ impl App {
                 .with_context(|| format!("进度 {} 缺少对应的单人副本", entry.id))?;
             if let SoloObjective::Kill { monster, .. } = objective {
                 ensure!(
-                    variants
-                        .iter()
-                        .flat_map(|dungeon| &dungeon.rooms)
-                        .any(|room| room.enemies().any(|entry| entry.template == monster)),
+                    quests::has_kill_target(variants, monster),
                     "进度 {} 的怪物不在副本路线内",
                     entry.id
                 );
@@ -486,6 +492,7 @@ impl App {
             &town_shops,
             &wire,
         )?;
+        items.register_quest_rewards(&quests.native_quests, quest_rewards);
         let mut starter_weapons = BTreeMap::new();
         for (&job, career) in &c.jobs {
             for (grow, &weapon) in career.weapons.iter().enumerate() {
@@ -549,16 +556,24 @@ impl App {
             starter_weapons,
         });
         let wire = Arc::new(wire);
-        let view = |db| Self {
-            shared_materials: config.shared_materials,
-            debug_epic_level_top_up: cfg!(any(debug_assertions, test))
-                && config.features.debug_epic_level_top_up,
-            debug_epic_fame_top_up: cfg!(any(debug_assertions, test))
-                && config.features.debug_epic_fame_top_up,
-            resources: Shared(Arc::clone(&resources)),
-            db,
-            wire: Shared(Arc::clone(&wire)),
-            dungeon_benefits: None,
+        let view = |db| {
+            let mut app = Self {
+                shared_materials: config.shared_materials,
+                debug_epic_level_top_up: cfg!(any(debug_assertions, test))
+                    && config.features.debug_epic_level_top_up,
+                debug_epic_fame_top_up: cfg!(any(debug_assertions, test))
+                    && config.features.debug_epic_fame_top_up,
+                resources: Shared(Arc::clone(&resources)),
+                db,
+                wire: Shared(Arc::clone(&wire)),
+                dungeon_benefits: None,
+            };
+            if let Some(schedule) = benefits.clone() {
+                app.set_dungeon_benefits(move |account, character, at| {
+                    schedule.at(account, character, at)
+                });
+            }
+            app
         };
         Ok((view(primary), secondary.map(view)))
     }

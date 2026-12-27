@@ -1,4 +1,4 @@
-use crate::inventory::{Assets, BAG_EQUIPMENT_PAGE, BAG_MATERIAL_SLOTS, Container, Item, Position};
+use crate::inventory::{Assets, BAG_EQUIPMENT_PAGE, Container, Item, Position};
 use anyhow::{Context, Result, ensure};
 use resources::{
     equipment::inheritance::Rules,
@@ -87,15 +87,7 @@ impl Assets {
         } else {
             let mut remaining = count;
             for material in &self.items {
-                if material.template != request.currency
-                    || material.trade_lock_until.is_some()
-                    || !material.metadata.is_null()
-                {
-                    continue;
-                }
-                if material.position.container != Container::SharedMaterial
-                    && (material.position.container != Container::Bag
-                        || !BAG_MATERIAL_SLOTS.contains(&material.position.slot))
+                if material.template != request.currency || !self.can_spend_gear_material(material)
                 {
                     continue;
                 }

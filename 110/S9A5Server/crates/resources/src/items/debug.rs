@@ -270,6 +270,7 @@ impl ItemCatalog {
                 ensure!(
                     item.consumable
                         && matches!(item.bag_page, Some(BagPage::Consumables))
+                        && recipe.maximum_level.is_none_or(|max| max >= item.minimum_level && max > 0)
                         && reward.template != item.template
                         && matches!(reward.bag_page, Some(BagPage::Materials))
                         && grant.quantity > 0

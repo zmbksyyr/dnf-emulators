@@ -221,6 +221,110 @@ fn account_warehouse_moves_sorts_and_preserves_both_roles_item_identities() {
 }
 
 #[test]
+fn account_warehouse_preserves_timed_story_book_across_roles() -> anyhow::Result<()> {
+    use game::inventory::Position;
+
+    let database =
+        std::env::temp_dir().join(format!("s9a5-timed-book-{}.sqlite", std::process::id()));
+    let items = database.with_extension("json");
+    std::fs::write(
+        &items,
+        br#"[
+        {"template":11,"name":"Story book","max_stack":1,"client_material":810011,
+         "bag_page":"consumables","epic_period_days":14,"account_warehouse_allowed":true},
+        {"template":12,"name":"Restricted book","max_stack":1,"client_material":810012,
+         "bag_page":"consumables","epic_period_days":14,"account_warehouse_allowed":false}
+    ]"#,
+    )?;
+    let mut app = App::fixture_from_config(&crate::Config {
+        database: database.clone(),
+        items: Some(items.clone()),
+        ..Default::default()
+    })?;
+    std::fs::remove_file(items)?;
+    app.resources.account_warehouse_rules =
+        Some(resources::items::account_warehouse::Catalog::parse(
+            "[required level]\n60\n[upgrade info]\n8 10000 -1 0 100 -1",
+            "[gold limit from level]\n110 10000",
+        )?);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs();
+    let expiry = json!({"quest_expires_at": now + 14 * 86_400});
+    app.db.edit_assets(2, 0, |assets, _| {
+        assets.credit(100)?;
+        for template in [11, 12] {
+            assets.grant(app.resources.items.get(template)?, 1, expiry.clone())?;
+        }
+        Ok(())
+    })?;
+    let (mut first, _) = crate::tests::login(&app, 11, 1);
+    app.dispatch(&mut first, 305, &[], now)?;
+    app.dispatch(&mut first, wire::sorting::LOCK, &[0, 65, 0], now)?;
+    let before = app.db.assets(2)?;
+    let mut book = before
+        .items
+        .iter()
+        .find(|item| item.template == 11)
+        .unwrap()
+        .clone();
+    assert!(book.sort_locked);
+    assert_eq!(book.metadata, expiry);
+    let blocked = charm_move(66, 810012, 12, 0, 0);
+    let denied = app.dispatch(&mut first, 19, &blocked, now).unwrap_err();
+    assert!(denied.to_string().contains("该实例无法存入账号金库"));
+    assert_eq!(app.db.assets(2)?, before);
+
+    let deposit = charm_move(65, 810011, 12, 0, 0);
+    let moved = app.dispatch(&mut first, 19, &deposit, now)?;
+    assert_eq!(wire::u32at(&moved[2].body, 11)?, 810011);
+    let (mut second, entered) = crate::tests::login(&app, 11, 2);
+    assert!(entered.contains(&moved[2]));
+    book.position = Position::account_warehouse(0)?;
+    assert!(app.db.assets(3)?.items.contains(&book));
+    let mut withdraw = charm_move(0, 810011, 0, 65, 0);
+    withdraw[0] = 12;
+    app.dispatch(&mut second, 19, &withdraw, now + 1)?;
+    book.position = Position::bag(64)?;
+    assert!(app.db.assets(3)?.items.contains(&book));
+    assert!(
+        !app.db
+            .assets(2)?
+            .items
+            .iter()
+            .any(|item| item.identity() == book.identity())
+    );
+
+    // 仓储按事务的真实 UTC 秒过滤已到期实物。
+    app.dispatch(&mut second, 19, &deposit, now + 2)?;
+    let sql = rusqlite::Connection::open(&database)?;
+    let changed = sql.execute(
+        "UPDATE account_warehouse_items SET metadata=? WHERE account_id=? AND slot=0",
+        rusqlite::params![
+            json!({"quest_expires_at": now - 1}).to_string(),
+            app.db.account_id().0
+        ],
+    )?;
+    assert_eq!(changed, 1);
+    let expired = app.db.assets(2)?;
+    assert!(
+        !expired
+            .items
+            .iter()
+            .any(|item| item.identity() == book.identity())
+    );
+    let denied = app
+        .dispatch(&mut first, 19, &withdraw, now + 3)
+        .unwrap_err();
+    assert!(denied.to_string().contains("源槽为空"));
+    assert_eq!(app.db.assets(2)?, expired);
+    drop(sql);
+    drop(app);
+    std::fs::remove_file(database)?;
+    Ok(())
+}
+
+#[test]
 fn account_warehouse_open_upgrade_and_gold_are_atomic_across_roles() {
     let database = std::env::temp_dir().join(format!(
         "s9a5-account-warehouse-{}.sqlite",

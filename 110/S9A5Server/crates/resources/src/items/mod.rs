@@ -260,6 +260,8 @@ pub fn shared_material_template(slot: u16) -> Option<u32> {
 #[serde(deny_unknown_fields)]
 pub struct UseRecipe {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maximum_level: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clear_boost: Option<ClearBoost>,
     // 原生恢复品没有背包产物，调试配方仍须指定产物。
     pub reward: Option<crate::quests::milestones::RewardItem>,
@@ -272,7 +274,6 @@ pub struct UseRecipe {
 pub struct ClearBoost {
     pub basis_points: u32,
     pub seconds: u32,
-    pub maximum_level: u8,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -369,6 +370,20 @@ impl ItemDefinition {
             && self.max_stack == 1
             && !self.is_avatar()
             && !self.is_creature()
+    }
+
+    pub fn is_fusion_stone(&self) -> bool {
+        self.client_equipment.is_some()
+            && self.max_stack == 1
+            && self.pvf_wear.as_ref().is_some_and(|wear| wear.fusion_part.is_some())
+    }
+
+    pub fn npc_purchase_equipment(&self) -> bool {
+        self.ordinary_shop_equipment() || self.buy_price.is_some() && self.is_fusion_stone()
+    }
+
+    pub fn npc_sale_equipment(&self) -> bool {
+        self.ordinary_shop_equipment() || self.equipment_sale.is_some() && self.is_fusion_stone()
     }
 
     pub fn is_medal(&self) -> bool {

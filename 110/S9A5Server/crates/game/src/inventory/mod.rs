@@ -282,6 +282,24 @@ impl Item {
                     .is_some_and(|options| definition.allows_growth_options(options)))
     }
 
+    fn ordinary_inventory_metadata(&self, definition: &ItemDefinition) -> bool {
+        // 资产读取已按事务时间排除过期故事书。
+        self.plain_or_fixed_growth(definition)
+            || (definition.epic_period_days.is_some()
+                && definition.client_material.is_some()
+                && matches!(definition.bag_page, Some(BagPage::Consumables))
+                && definition.max_stack == 1
+                && self.quantity == 1
+                && self.trade_lock_until.is_none()
+                && self.metadata.as_object().is_some_and(|fields| {
+                    fields.len() == 1
+                        && fields
+                            .get("quest_expires_at")
+                            .and_then(Value::as_u64)
+                            .is_some_and(|end| end > 0)
+                }))
+    }
+
     pub fn medal_metadata(&self) -> bool {
         self.plain_equipment_metadata()
             || self.metadata.as_object().is_some_and(|fields| {
@@ -561,7 +579,7 @@ impl Assets {
                             && !item.bound()
                             && !matches!(item.trade_lock_until, Some(at) if at > 0)
                             && !matches!(definition.bag_page, Some(BagPage::Quest))
-                            && item.plain_or_fixed_growth(definition),
+                            && item.ordinary_inventory_metadata(definition),
                         "该实例无法存入账号金库"
                     );
                 }
@@ -837,7 +855,7 @@ impl Assets {
                 item.position.container,
                 Container::Bag | Container::Shortcut | Container::SharedMaterial
             ) && !definition.discard_blocked
-                && item.plain_or_fixed_growth(definition),
+                && item.ordinary_inventory_metadata(definition),
             "该物品无法丢弃"
         );
         self.take(index, quantity)

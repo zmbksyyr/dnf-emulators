@@ -27,8 +27,8 @@ fn battle_enemies(route: &SoloDungeon) -> impl Iterator<Item = &resources::dunge
     })
 }
 
-fn has_source(routes: &[SoloDungeon], source: &MonsterReward) -> bool {
-    routes.iter().flat_map(battle_enemies).any(|enemy| enemy.template == source.monster)
+pub(super) fn has_kill_target(routes: &[SoloDungeon], monster: u32) -> bool {
+    routes.iter().flat_map(battle_enemies).any(|enemy| enemy.template == monster)
 }
 
 fn retain_collection_sources(
@@ -39,7 +39,7 @@ fn retain_collection_sources(
     sources.retain(|source| {
         source.percent > 0
             && source.max_held != Some(0)
-            && dungeons.get(&source.dungeon).is_some_and(|routes| has_source(routes, source))
+            && dungeons.get(&source.dungeon).is_some_and(|routes| has_kill_target(routes, source.monster))
     });
     // 同一材料共享背包持有量。低上限来源仍可发放，但上限不能相加。
     items.iter().all(|item| {
@@ -156,10 +156,7 @@ impl QuestIndex {
                                 .flat_map(|dungeon| &dungeon.rooms)
                                 .any(|room| room.can_clear_map(map)),
                             SoloObjective::Clear { .. } => true,
-                            SoloObjective::Kill { monster, .. } => variants
-                                .iter()
-                                .flat_map(|dungeon| &dungeon.rooms)
-                                .any(|room| room.enemies().any(|enemy| enemy.template == monster)),
+                            SoloObjective::Kill { monster, .. } => has_kill_target(variants, monster),
                         }),
                 }
                 && (range
@@ -184,7 +181,7 @@ impl QuestIndex {
             if let Some(collection) = &entry.collection {
                 for source in &collection.sources {
                     ensure!(
-                        solo_dungeons.get(&source.dungeon).is_some_and(|routes| has_source(routes, source)),
+                        solo_dungeons.get(&source.dungeon).is_some_and(|routes| has_kill_target(routes, source.monster)),
                         "进度 {} 的收集来源不在副本路线内",
                         entry.id
                     );

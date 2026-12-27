@@ -177,13 +177,40 @@ fn delivery_maps(archive: &mut Archive, id: u16, dungeon: u32, npc: u32) -> Resu
     Ok(result)
 }
 
-/// 在构建物品目录时仅索引主线实际引用的模板，不把数量、职业或 NPC 当成道具。
-pub fn epic_item_templates(archive: &mut Archive) -> Result<BTreeSet<u32>> {
+fn supports_grade(grade: &str) -> bool {
+    matches!(grade, "[side]" | "[mission]" | "[epic]" | "[episode]" | "[guide]")
+}
+
+fn fixed_reward_templates(tokens: &[Token], ids: &mut BTreeSet<u32>) {
+    let mut fixed = false;
+    let mut data = &[][..];
+    for (tag, values) in sections(tokens) {
+        match tag {
+            "[reward type]" => fixed = text(values) == Some("[item]"),
+            "[reward int data]" => data = values,
+            "[reward selection int data]" | "[reward select int data]" if !values.is_empty() => return,
+            _ => (),
+        }
+    }
+    // 只识别整数对及物品编号。金币可以为零，数量由任务解析统一校验。
+    let (rows, tail) = data.as_chunks::<2>();
+    if fixed && tail.is_empty() && data.iter().all(|v| number(v).is_some()) {
+        ids.extend(rows.iter().filter_map(|[item, _]| positive(item)));
+    }
+}
+
+/// 主线独立处理职业、剧情和限时道具。其他任务只预读固定物品奖励。
+pub(crate) fn item_templates(archive: &mut Archive) -> Result<(BTreeSet<u32>, BTreeSet<u32>)> {
     let paths: Vec<_> = quest_paths(archive)?.into_keys().collect();
     let mut ids = BTreeSet::new();
-    if paths.is_empty() { return Ok(ids); }
+    let mut rewards = BTreeSet::new();
+    if paths.is_empty() { return Ok((ids, rewards)); }
     archive.visit_tokens(&paths, |_, tokens| {
-        if !sections(tokens).any(|(tag, values)| tag == "[grade]" && text(values) == Some("[epic]")) {
+        let grade = sections(tokens).find(|(tag, _)| *tag == "[grade]").and_then(|(_, v)| text(v));
+        if grade != Some("[epic]") {
+            if grade.is_some_and(supports_grade) {
+                fixed_reward_templates(tokens, &mut rewards);
+            }
             return Ok(());
         }
         let mut condition = None;
@@ -215,11 +242,17 @@ pub fn epic_item_templates(archive: &mut Archive) -> Result<BTreeSet<u32>> {
         }
         Ok(())
     })?;
-    Ok(ids)
+    Ok((ids, rewards))
 }
 
 impl Catalog {
     pub fn load(archive: &mut Archive, items: &ItemCatalog) -> Result<Self> {
+        Self::load_with_rewards(archive, items, &ItemCatalog::default())
+    }
+
+    pub(crate) fn load_with_rewards(
+        archive: &mut Archive, items: &ItemCatalog, extra: &ItemCatalog,
+    ) -> Result<Self> {
         let by_path = quest_paths(archive)?;
         if by_path.is_empty() { return Ok(Self::default()); }
         let present: Vec<_> = by_path.keys().cloned().collect();
@@ -244,7 +277,7 @@ impl Catalog {
         archive.visit_tokens(&present, |path, tokens| {
             for &id in &by_path[path] {
                 scripts.insert(id, QuestScript::read(path, tokens));
-                if let Some(quest) = Quest::parse(id, tokens, items, &jobs)
+                if let Some(quest) = Quest::parse_with_rewards(id, tokens, items, &jobs, extra)
                     && (quest.progress.gold > 0 || rewards.is_some())
                 {
                     quests.insert(id, quest);
@@ -510,7 +543,14 @@ impl Quest {
         current
     }
 
+    #[cfg(test)]
     fn parse(id: u16, tokens: &[Token], items: &ItemCatalog, jobs: &BTreeMap<String, u8>) -> Option<Self> {
+        Self::parse_with_rewards(id, tokens, items, jobs, &ItemCatalog::default())
+    }
+
+    fn parse_with_rewards(
+        id: u16, tokens: &[Token], items: &ItemCatalog, jobs: &BTreeMap<String, u8>, extra: &ItemCatalog,
+    ) -> Option<Self> {
         let mut fields = BTreeMap::new();
         let mut alternatives = Vec::new();
         let mut prerequisites = Vec::new();
@@ -856,7 +896,7 @@ impl Quest {
             // 两套限定同时出现且语义未确定时，不能把它们当作任选其一。
             return None;
         }
-        if !matches!(grade, "[side]" | "[mission]" | "[epic]" | "[episode]" | "[guide]")
+        if !supports_grade(grade)
             || !field("[reward selection int data]").is_empty()
             || !field("[reward select int data]").is_empty()
         {
@@ -1055,7 +1095,13 @@ impl Quest {
                     return None;
                 }
             } else {
-                let item = items.get(template).ok()?;
+                let item = match items.get(template) {
+                    Ok(item) => item,
+                    Err(_) if !epic && text(field("[reward type]")) == Some("[item]") => {
+                        extra.get(template).ok()?
+                    }
+                    Err(_) => return None,
+                };
                 if amount == 0 || !(item.client_material.is_some() || epic && item.ordinary_shop_equipment()) {
                     return None;
                 }
@@ -1393,14 +1439,104 @@ mod tests {
     use super::*;
 
     #[test]
+    fn side_quest_rewards_require_supported_fixed_items() -> Result<()> {
+        let field = |name: &str| Token { kind: 3, value: 0, text: Some(name.into()) };
+        let word = |name: &str| Token { kind: 6, value: 0, text: Some(name.into()) };
+        let int = |value| Token { kind: 0, value, text: None };
+        let items = ItemCatalog::default();
+        let extra = ItemCatalog::parse(br#"[{"template":51,"name":"gift","max_stack":99,
+            "client_material":51,"bag_page":"materials"}]"#)?;
+        let script = |grade: &str, reward: &[Token]| {
+            let mut data = vec![
+                field("[name]"), word("meeting"), field("[grade]"), word(grade),
+                field("[level]"), int(1), int(110), field("[npc index]"), int(12),
+                field("[type]"), word("[meet npc]"), field("[int data]"), int(13),
+                field("[reward type]"), word("[item]"), field("[reward int data]"),
+            ];
+            data.extend_from_slice(reward);
+            data
+        };
+        let parse = |grade: &str, reward: &[Token]| {
+            Quest::parse_with_rewards(41, &script(grade, reward), &items, &BTreeMap::new(), &extra)
+        };
+        let reward = [int(0), int(0), int(51), int(2)];
+        let mut ids = BTreeSet::new();
+        fixed_reward_templates(&script("[side]", &reward), &mut ids);
+        assert_eq!(ids, BTreeSet::from([51]));
+        for grade in ["[side]", "[mission]", "[episode]", "[guide]"] {
+            let q = parse(grade, &reward).unwrap();
+            assert_eq!(q.progress.gold, 0);
+            assert_eq!(q.progress.items, [RewardItem { template: 51, quantity: 2 }]);
+        }
+        assert!(parse("[epic]", &[int(51), int(2)]).is_none());
+        assert!(parse("[unknown]", &[int(51), int(2)]).is_none());
+        assert!(parse("[side]", &[int(52), int(2)]).is_none());
+        assert!(parse("[side]", &[int(51), int(0)]).is_none());
+        assert!(parse("[side]", &[int(51)]).is_none());
+        assert!(parse("[side]", &[int(51), word("[job]"), int(16), int(1), int(1)]).is_none());
+        assert!(parse("[side]", &[int(51), int(2), field("[reward select int data]"), int(51), int(1)]).is_none());
+        let mut catalog = Catalog::default();
+        catalog.quests.insert(41, parse("[side]", &reward).unwrap());
+        catalog.retain(|_, _| false);
+        let mut items = items;
+        items.register_quest_rewards(&catalog, extra);
+        assert!(items.get(51).is_err());
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本原始 PVF"]
+    fn side_quest_reward_availability() -> Result<()> {
+        let path = std::path::PathBuf::from(std::env::var_os("S9A5_PVF_INPUT").unwrap());
+        let mut archive = Archive::open(&path)?;
+        archive.prepare_index();
+        let mut items = ItemCatalog::default();
+        items.merge_from_pvf(&mut archive)?;
+        // 对照只准备主线物品时的任务定义。
+        let (epic, candidates) = item_templates(&mut archive)?;
+        items.prepare_reward_items(&mut archive, epic, &mut None, true)?;
+        let before = Catalog::load(&mut archive, &items)?;
+        let missing: BTreeSet<_> = candidates.into_iter().filter(|&id| items.get(id).is_err()).collect();
+        let (after, extra) = items.load_quests(&mut archive)?;
+        assert!(extra.get(10159143).is_ok() && items.get(10159143).is_err());
+        items.register_quest_rewards(&after, extra);
+        assert!(before.definitions().all(|(&id, q)| after.get(id) == Some(q)));
+        let added: Vec<_> = after.definitions().filter_map(|(&id, _)| before.get(id).is_none().then_some(id)).collect();
+        eprintln!("资源层补载固定奖励后新增任务 {added:?}");
+        for id in [2903, 2904, 6404, 8711, 9179, 12181, 12991, 12993, 22751] {
+            assert!(after.get(id).is_some(), "未解析任务 {id}");
+        }
+        for (id, grade, template, quantity) in [
+            (2903, "[side]", 10159143, 5),
+            (2904, "[side]", 10159623, 1),
+            (9179, "[guide]", 10327282, 36),
+        ] {
+            let quest = after.get(id).unwrap();
+            assert!(!quest.epic);
+            assert_eq!(after.scripts()[&id].grade, grade);
+            assert_eq!(quest.progress.items, [RewardItem { template, quantity }]);
+            let item = items.get(template)?;
+            assert_eq!(item.client_material, Some(template));
+            assert!(item.epic_period_days.is_none() && item.use_recipe.is_none());
+        }
+        // 只有通过完整校验的任务可以把候选奖励登记到物品目录。
+        let granted: BTreeSet<_> = added.iter().flat_map(|&id| &after.get(id).unwrap().progress.items)
+            .map(|item| item.template).collect();
+        assert!(missing.iter().any(|id| !granted.contains(id)));
+        for id in missing {
+            assert_eq!(items.get(id).is_ok(), granted.contains(&id), "模板 {id}");
+        }
+        Ok(())
+    }
+
+    #[test]
     #[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本原始 PVF"]
     fn v50_epic_branches_and_cinematics_follow_original_scripts() -> Result<()> {
         let source = std::path::PathBuf::from(std::env::var_os("S9A5_PVF_INPUT").unwrap());
         let mut archive = Archive::open(&source)?;
         let mut items = ItemCatalog::parse(b"[]")?;
         items.merge_from_pvf(&mut archive)?;
-        items.prepare_epic_items(&mut archive)?;
-        let catalog = Catalog::load(&mut archive, &items)?;
+        let (catalog, _) = items.load_quests(&mut archive)?;
         for (parent, choices) in [
             (3868, &[3870, 3871, 3873][..]),
             (3869, &[3872, 3874][..]),

@@ -78,9 +78,79 @@ fn collection_sources_require_a_reachable_limit_for_each_item() -> Result<()> {
     assert_eq!(sources.len(), 4);
     // 敌对地图角色能产生击杀回执，同一层的协助角色不能。
     let mut alternatives = vec![source(14, 52, None), source(15, 52, None)];
-    assert!(retain_collection_sources(&items[1..], &mut alternatives, &routes));
+    assert!(retain_collection_sources(
+        &items[1..],
+        &mut alternatives,
+        &routes
+    ));
     assert_eq!(alternatives.len(), 1);
     assert_eq!(alternatives[0].monster, 14);
+    assert!(has_kill_target(&routes[&7], 14));
+    assert!(!has_kill_target(&routes[&7], 15));
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本原始 PVF"]
+fn hunt_target_in_a_combat_layer_reaches_the_progress_index() -> Result<()> {
+    let mut app = App::from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(PvfConfig {
+            path: std::env::var_os("S9A5_PVF_INPUT").unwrap().into(),
+        }),
+        ..Config::default()
+    })?;
+    let mut route = app.resources.solo_dungeons[&26]
+        .iter()
+        .find(|route| route.story_quest() == Some(3215))
+        .context("缺少 3215 迷宫")?
+        .clone();
+    route.rooms = vec![route.rooms.last().unwrap().clone()];
+    let monster = 70160;
+    assert!(
+        !route.rooms[0]
+            .enemies()
+            .any(|actor| actor.template == monster)
+    );
+    assert!(has_kill_target(std::slice::from_ref(&route), monster));
+    // 在真实镜像房间上替换测试目标，原生 3215 的推进条件保持不变。
+    let target = SoloObjective::Kill {
+        dungeon: 26,
+        monster,
+    };
+    let mut catalog = std::mem::take(&mut app.resources.quests.native_quests);
+    catalog.retain(|&id, quest| {
+        if id != 3215 {
+            return false;
+        }
+        quest.objective = Objective::Battle(target);
+        quest.progress.solo = Some(target);
+        quest.dungeon_movie = None;
+        true
+    });
+    let routes = BTreeMap::from([(26, vec![route.clone()])]);
+    let index = QuestIndex::build(
+        catalog,
+        &app.resources.milestones,
+        &routes,
+        &app.resources.town_shops,
+        &app.wire,
+    )?;
+    let quest = index
+        .native_quests
+        .get(3215)
+        .context("镜像层的击杀目标未装配")?;
+    assert!(index.solo_targets[&target].contains(&(
+        quest.progress.id,
+        quest.progress.target,
+        true
+    )));
+    assert_eq!(
+        index.story_room(quest),
+        Some((26, route.rooms[0].final_map()))
+    );
+
+    assert!(!has_kill_target(&[route], u32::MAX));
     Ok(())
 }
 

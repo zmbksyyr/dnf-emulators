@@ -41,7 +41,7 @@ pub fn bought(
     body.extend(u32::try_from(gold)?.to_le_bytes());
     // The reader consumes five balances before the inventory row.
     body.extend([0; 16]);
-    if definition.ordinary_shop_equipment() {
+    if definition.npc_purchase_equipment() {
         inventory::append_stack_or_gear(&mut body, slot, template, item, catalog);
     } else {
         inventory::append_item(&mut body, slot, template, increase);

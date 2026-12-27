@@ -27,6 +27,8 @@ pub struct Config {
     pub items: Option<PathBuf>,
     pub milestones: Option<PathBuf>,
     pub vendor: Option<Vendor>,
+    #[serde(default)]
+    pub dungeon_benefits: Vec<game::dungeons::benefits::Grant>,
     pub solo_dungeon: Option<SoloConfig>,
     #[serde(default)]
     pub debug_mixed: bool,
@@ -173,6 +175,60 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::Config;
+
+    #[test]
+    fn dungeon_benefit_windows_check_resources_scope_and_time() -> anyhow::Result<()> {
+        use crate::AccountId;
+        use game::dungeons::benefits::Schedule;
+        use resources::dungeons::ExperienceTables;
+        use serde_json::json;
+
+        let mut settings: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../server.example.json"))?;
+        settings["database"] = json!(":memory:");
+        settings["pvf"] = json!(null);
+        let default: Config = serde_json::from_value(settings.clone())?;
+        assert!(default.dungeon_benefits.is_empty());
+        let first = json!({
+            "account_id": 8801, "starts_at": 10, "expires_at": 20,
+            "kind": "black_diamond", "tier": 3
+        });
+        let mut next = first.clone();
+        next["starts_at"] = json!(20);
+        next["expires_at"] = json!(40);
+        next["character_id"] = json!(9);
+        next["tier"] = json!(5);
+        settings["dungeon_benefits"] = json!([first, next, first]);
+        let config: Config = serde_json::from_value(settings.clone())?;
+        let failed = crate::App::from_config(&config).err().unwrap();
+        assert!(failed.to_string().contains("经验档位"));
+        let mut tables = ExperienceTables::default();
+        tables.premium.extend([(3, 500), (5, 1000)]);
+        let schedule = Schedule::new(&config.dungeon_benefits, &tables)?;
+        let tier = |account, role, at| schedule.at(AccountId(account), role, at).black_diamond;
+        assert_eq!(tier(8801, 8, 9), None);
+        assert_eq!(tier(8801, 8, 10), Some(3));
+        assert_eq!(tier(8801, 9, 19), Some(3));
+        assert_eq!(tier(8801, 8, 20), None);
+        assert_eq!(tier(8801, 9, 20), Some(5));
+        assert_eq!(tier(8802, 9, 20), None);
+        assert_eq!(tier(8801, 9, 40), None);
+        for (key, value) in [
+            ("account_id", json!(0)),
+            ("character_id", json!(0)),
+            ("starts_at", json!(19)),
+            ("expires_at", json!(20)),
+            ("kind", json!("growth_contract")),
+        ] {
+            let mut invalid = settings.clone();
+            invalid["dungeon_benefits"][1][key] = value;
+            let invalid: Config = serde_json::from_value(invalid)?;
+            assert!(Schedule::new(&invalid.dungeon_benefits, &tables).is_err());
+        }
+        settings["dungeon_benefits"][0]["multiplier"] = json!(100);
+        assert!(serde_json::from_value::<Config>(settings).is_err());
+        Ok(())
+    }
 
     #[test]
     fn local_accounts_require_distinct_identities_and_ports() {
