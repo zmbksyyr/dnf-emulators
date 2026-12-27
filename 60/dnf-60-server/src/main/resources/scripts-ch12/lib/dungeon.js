@@ -1230,13 +1230,32 @@ function enter(s, dungeonId, difficulty, mode) {
       return false;
     }
     const inv = require('inventory');
+    const missing = [];
     for (const c of hellInfo.costs) {
-      if (inv.countOf(s, c.itemId) < c.count) {
-        log.info('深渊门票不足 dungeon=' + dungeonId + ' need=' + c.itemId + 'x' + c.count + ' have=' + inv.countOf(s, c.itemId));
-        // A12 dungeon.cpp:613-615: {0, 27, missingCount, u16 slot...}
-        s.reply(P.C2S.SELECT_DUNGEON, writer().u8(0).u8(27).u8(1).u16(0));
-        return false;
+      const have = inv.countOf(s, c.itemId);
+      if (have < c.count) {
+        const meta = pvf.items.get(c.itemId);
+        const itemName = (meta && meta.name) ? String(meta.name) : ('物品#' + c.itemId);
+        missing.push({ itemId: c.itemId, itemName, need: c.count, have, short: c.count - have });
       }
+    }
+    if (missing.length) {
+      const gm = require('gm');
+      const otherSids = (p && party.memberCount(p) > 1) ? party.otherSessions(p, s) : [];
+      const others = otherSids.map((sid) => server.session(sid)).filter((peer) => peer && !peer.closed);
+      const slot = (p && party.memberCount(p) > 1) ? (party.hostSlot(s) || 0) : 0;
+      const refusal = writer().u8(0).u8(27).u8(1).u16(slot);
+      for (const m of missing) {
+        log.info('深渊门票不足 dungeon=' + dungeonId + ' need=' + m.itemId + 'x' + m.need + ' have=' + m.have);
+        const msg = '玩家[' + (ch.name || '') + ']缺少[' + m.itemName + ']' + m.short + '个，无法进入深渊派对。';
+        const body = gm.noticeBody(msg);
+        s.notify(P.S2C.CHAT, body);
+        for (const peer of others) peer.notify(P.S2C.CHAT, body);
+      }
+      // A12 dungeon.cpp:611-624: 0:12 提示缺票名称与数量，随后 1:16 {0, 27, ...} 重置等待状态
+      s.reply(P.C2S.SELECT_DUNGEON, refusal);
+      for (const peer of others) peer.reply(P.C2S.SELECT_DUNGEON, refusal);
+      return false;
     }
     hellSpec = { sealMap: seal.sealMap, sealX: seal.sealX, sealY: seal.sealY, hellDiff: rollHellDifficulty(true), costs: hellInfo.costs };
   }
