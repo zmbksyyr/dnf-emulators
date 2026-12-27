@@ -191,8 +191,18 @@ fn account_warehouse_moves_sorts_and_preserves_both_roles_item_identities() {
     }
     let mut withdrawn = charm_move(2, 810013, 0, 10, 0);
     withdrawn[0] = 12;
-    app.dispatch(&mut second, 19, &withdrawn, 0).unwrap();
+    let moved = recent
+        .dispatch(&app, &mut second, 19, 49, &withdrawn, 0)
+        .unwrap();
+    assert!(moved.contains(&wire::n(252, [12, 2, 0])));
+    assert!(moved.contains(&wire::n(251, [1, 0, 0, 10, 0, 1])));
     let saved = app.db.assets(3).unwrap();
+    let replay = recent
+        .dispatch(&app, &mut second, 19, 49, &withdrawn, 1)
+        .unwrap();
+    assert_eq!(replay[0].body[0], 0);
+    assert_eq!(replay[1..], moved[1..]);
+    assert_eq!(app.db.assets(3).unwrap(), saved);
     assert!(saved.items.contains(&second_sword));
     let entry = saved
         .items

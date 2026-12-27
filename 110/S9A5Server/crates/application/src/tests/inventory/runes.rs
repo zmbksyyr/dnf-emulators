@@ -255,11 +255,7 @@ fn rune_mount_replay_cold_read_and_return_on_talisman_exchange() {
     std::fs::remove_file(database).unwrap();
 }
 
-#[test]
-fn stacked_runes_split_return_and_replay_without_losing_the_source() -> anyhow::Result<()> {
-    use game::inventory::Position;
-    use wire::{runes, u16at, u32at};
-
+fn stacked_rune_app(count: u32, singles: u32) -> anyhow::Result<(App, crate::session::Session)> {
     let mut app = crate::tests::app();
     app.resources.items.append_debug_items(br#"[
           {"template":561,"name":"Talisman","max_stack":1,"equipment_slot":34,"client_equipment":{"template":100400000}},
@@ -267,7 +263,7 @@ fn stacked_runes_split_return_and_replay_without_losing_the_source() -> anyhow::
           {"template":572,"name":"Single","max_stack":1,"rune_color":3,"client_material":10355244}
         ]"#)?;
     app.db.edit_assets(2, 0, |assets, _| {
-        for (template, count) in [(561, 1), (571, 12), (572, 238)] {
+        for (template, count) in [(561, 1), (571, count), (572, singles)] {
             assets.grant(app.resources.items.get(template)?, count, Value::Null)?;
         }
         Ok(())
@@ -277,15 +273,99 @@ fn stacked_runes_split_return_and_replay_without_losing_the_source() -> anyhow::
     wear[0] = 46;
     wear[7] = 1;
     app.dispatch(&mut session, 19, &wear, 0)?;
+    Ok((app, session))
+}
 
-    let quantity = |packet: &wire::Packet, slot| {
-        let row = packet.body[3..]
-            .chunks_exact(203)
-            .find(|row| u16at(row, 0).unwrap() == slot)
-            .unwrap();
-        assert_eq!(u32at(row, 2).unwrap(), 10355242);
-        u32at(row, 6).unwrap()
+fn quantity(packet: &wire::Packet, slot: u16) -> u32 {
+    let row = packet.body[3..]
+        .chunks_exact(203)
+        .find(|row| wire::u16at(row, 0).unwrap() == slot)
+        .unwrap();
+    assert_eq!(wire::u32at(row, 2).unwrap(), 10355242);
+    wire::u32at(row, 6).unwrap()
+}
+
+#[test]
+fn empty_first_rune_split_preserves_both_stacks_across_mount_and_replay() -> anyhow::Result<()> {
+    use game::inventory::Position;
+    use wire::{runes, u16at, u32at};
+
+    let (app, mut session) = stacked_rune_app(6, 1)?;
+    let before = app.db.assets(2)?;
+    let split = |slot: u16, hint, template, count| {
+        let mut body = charm_move(0, hint, 46, 80, template);
+        body[0] = 46;
+        body[1..3].copy_from_slice(&slot.to_le_bytes());
+        body[7] = count;
+        body
     };
+    for invalid in [
+        split(79, 0, 10355242, 2),
+        split(81, 0, 10355242, 2),
+        split(320, 0, 10355242, 2),
+        split(319, 1, 10355242, 2),
+        split(319, 0, 10355244, 2),
+        split(319, 0, 10355242, 7),
+    ] {
+        assert!(app.dispatch(&mut session, 19, &invalid, 0).is_err());
+        assert_eq!(app.db.assets(2)?, before);
+    }
+    let mut recent = crate::replay::RecentRequests::default();
+    let stacks = |packet: &wire::Packet| [80, 319].map(|slot| quantity(packet, slot));
+    let move_two = split(319, u32::MAX, 10355242, 2);
+    let moved = recent.dispatch(&app, &mut session, 19, 1, &move_two, 0)?;
+    let ack = &moved[0].body;
+    assert_eq!((moved[0].id, ack[0], u32at(ack, 4)?), (19, 1, 2));
+    assert_eq!((u16at(ack, 2)?, u16at(ack, 9)?), (319, 80));
+    assert_eq!((moved[1].id, moved[1].body[0]), (14, 46));
+    assert_eq!(stacks(&moved[1]), [4, 2]);
+    let mut expected = before;
+    let source = expected
+        .items
+        .iter_mut()
+        .find(|i| i.template == 571)
+        .unwrap();
+    source.quantity = 4;
+    let mut part = source.clone();
+    part.position = Position::rune(239)?;
+    part.quantity = 2;
+    part.id = expected.next_item_id;
+    expected.items.push(part);
+    expected.items.sort_by_key(|item| item.position);
+    expected.next_item_id += 1;
+    expected.revision += 1;
+    assert_eq!(app.db.assets(2)?, expected);
+
+    let mut mount = [0; 8];
+    mount[..2].copy_from_slice(&326u16.to_le_bytes());
+    mount[2..4].copy_from_slice(&80u16.to_le_bytes());
+    mount[4..].copy_from_slice(&10355242u32.to_le_bytes());
+    let mounted = recent.dispatch(&app, &mut session, runes::MOUNT, 2, &mount, 0)?;
+    assert_eq!(stacks(&mounted[0]), [3, 2]);
+    assert_eq!(quantity(&mounted[0], 326), 1);
+    let replay = recent.dispatch(&app, &mut session, 19, 1, &move_two, 1)?;
+    assert_eq!(replay[0].body[0], 0);
+    assert_eq!(stacks(&replay[1]), [3, 2]);
+    let remove = &mount[..2];
+    let returned = recent.dispatch(&app, &mut session, runes::REMOVE, 3, remove, 1)?;
+    assert_eq!(stacks(&returned[0]), [4, 2]);
+    for (op, seq, body) in [(runes::MOUNT, 2, &mount[..]), (runes::REMOVE, 3, remove)] {
+        let retry = recent.dispatch(&app, &mut session, op, seq, body, 2)?;
+        assert_eq!(retry[0].body[0], 0);
+        assert_eq!(retry[1..], returned[..returned.len() - 1]);
+    }
+    expected.revision += 2;
+    expected.next_item_id += 1;
+    assert_eq!(app.db.assets(2)?, expected);
+    Ok(())
+}
+
+#[test]
+fn stacked_runes_split_return_and_replay_without_losing_the_source() -> anyhow::Result<()> {
+    use game::inventory::Position;
+    use wire::{runes, u32at};
+
+    let (app, mut session) = stacked_rune_app(12, 238)?;
     let mut merge = charm_move(80, 10355242, 46, 81, 10355242);
     merge[0] = 46;
     merge[7] = 9;
@@ -331,9 +411,10 @@ fn stacked_runes_split_return_and_replay_without_losing_the_source() -> anyhow::
         json!({"action":"grant","template":572,"quantity":1}),
     )?;
     let full = app.db.assets(2)?;
-    wear[3..7].fill(0);
-    wear[14..18].copy_from_slice(&100400000u32.to_le_bytes());
-    assert!(app.dispatch(&mut session, 19, &wear, 0).is_err());
+    let mut unequip = charm_move(0, 0, 3, 36, 100400000);
+    unequip[0] = 46;
+    unequip[7] = 1;
+    assert!(app.dispatch(&mut session, 19, &unequip, 0).is_err());
     assert_eq!(app.db.assets(2)?, full);
     Ok(())
 }

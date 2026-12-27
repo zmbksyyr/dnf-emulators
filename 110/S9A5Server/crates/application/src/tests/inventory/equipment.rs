@@ -78,12 +78,23 @@ fn single_guardian_gem_stays_with_the_medal_across_exchange_and_replay() -> anyh
         br#"[
           {"template":680,"name":"Medal","max_stack":1,"equipment_slot":32,
            "client_equipment":{"template":100380000}},
-          {"template":681,"name":"Gem","max_stack":1,"client_material":90000,"guardian_gem":true}
+          {"template":681,"name":"Gem","max_stack":1,"client_material":90000,"guardian_gem":true,
+           "wear_job":0,"wear_grow":0},
+          {"template":682,"name":"Job","max_stack":1,"client_material":90010,"guardian_gem":true,"wear_job":16},
+          {"template":683,"name":"Branch","max_stack":1,"client_material":90020,"guardian_gem":true,"wear_grow":1},
+          {"template":684,"name":"Level","max_stack":1,"client_material":90030,"guardian_gem":true,"minimum_level":110}
         ]"#,
     )?;
     app.db.edit_assets(1, 0, |assets, _| {
-        for template in [680, 681] {
-            assets.grant(app.resources.items.get(template)?, 2, Value::Null)?;
+        assets.grant(
+            app.resources.items.get(680)?,
+            1,
+            json!({"bound":true,"force_trade_attach":true}),
+        )?;
+        assets.grant(app.resources.items.get(680)?, 1, Value::Null)?;
+        assets.grant(app.resources.items.get(681)?, 2, Value::Null)?;
+        for template in 682..=684 {
+            assets.grant(app.resources.items.get(template)?, 1, Value::Null)?;
         }
         Ok(())
     })?;
@@ -105,7 +116,14 @@ fn single_guardian_gem_stays_with_the_medal_across_exchange_and_replay() -> anyh
         body
     };
     let mut expected = app.db.assets(1)?;
-    for invalid in [mount(55, GEM, 3), mount(56, GEM + 1, 3), mount(56, GEM, 4)] {
+    for invalid in [
+        mount(55, GEM, 3),
+        mount(56, GEM + 1, 3),
+        mount(56, GEM, 4),
+        mount(58, 90010, 3),
+        mount(59, 90020, 3),
+        mount(60, 90030, 3),
+    ] {
         assert!(
             app.dispatch(&mut session, MOUNT_GUARDIAN_GEM, &invalid, 0)
                 .is_err()
@@ -118,6 +136,8 @@ fn single_guardian_gem_stays_with_the_medal_across_exchange_and_replay() -> anyh
     assert_eq!(wire::u16at(&mounted[0].body, 206)?, 57);
     let key = 3 + 0x65 + 3 * 2;
     assert_eq!(wire::u16at(&mounted[1].body, key)?, 1);
+    assert_eq!(mounted[1].body[3 + 0x59], 1);
+    assert_eq!(mounted[1].body[3 + 0x5e], 1);
     let source = Position::medal(56)?;
     let worn = Position::worn(resources::items::MEDAL_WORN_SLOT.into())?;
     expected.items.retain(|item| item.position != source);
@@ -126,7 +146,11 @@ fn single_guardian_gem_stays_with_the_medal_across_exchange_and_replay() -> anyh
         .iter_mut()
         .find(|item| item.position == worn)
         .unwrap();
-    original.metadata = json!({"guardian_gems":[0,0,0,GEM]});
+    assert_eq!(
+        original.metadata,
+        json!({"bound":true,"force_trade_attach":true})
+    );
+    original.metadata["guardian_gems"] = json!([0, 0, 0, GEM]);
     let identity = original.identity();
     expected.revision += 1;
     assert_eq!(app.db.assets(1)?, expected);
@@ -141,6 +165,10 @@ fn single_guardian_gem_stays_with_the_medal_across_exchange_and_replay() -> anyh
     let swapped = recent.dispatch(&app, &mut session, 19, 3, &swap, 0)?;
     assert_eq!(wire::u16at(&swapped[1].body, key)?, 1);
     assert_eq!(wire::u16at(&swapped[2].body, key)?, 0);
+    for offset in [0x59, 0x5e] {
+        assert_eq!(swapped[1].body[3 + offset], 1);
+        assert_eq!(swapped[2].body[3 + offset], 0);
+    }
     let refill = movement(57, GEM, 38, 56, 0);
     recent.dispatch(&app, &mut session, 19, 4, &refill, 0)?;
     let before_retry = app.db.assets(1)?;
@@ -181,7 +209,7 @@ fn charm_discard_replays_current_fame_and_preserves_replacement() -> anyhow::Res
            "client_equipment":{"template":51,"durability":100}},
           {"template":52,"name":"Protected charm","max_stack":1,"charm":true,"fame":472,
            "discard_blocked":true,"client_equipment":{"template":52,"durability":50}},
-          {"template":53,"name":"Supply","max_stack":10,"client_material":53,"bag_page":"consumables",
+          {"template":53,"name":"Supply","max_stack":10,"client_material":53,"bag_page":"consumables","fame":37,
            "consumable":true,"use_recipe":{"reward":{"template":54,"quantity":1},
            "cooldown_group":9,"cooldown_seconds":10,"scene":"town"}},
           {"template":54,"name":"Ore","max_stack":10,"client_material":54,"bag_page":"materials"}
@@ -202,15 +230,25 @@ fn charm_discard_replays_current_fame_and_preserves_replacement() -> anyhow::Res
     let (mut session, _) = crate::tests::login(&app, 11, 0);
     let equipped = app.dispatch(&mut session, 19, &charm_move(9, 51, 0, 8, 0), 0)?;
     assert!(equipped.contains(&wire::character::fame(1, 325)));
-    app.dispatch(&mut session, 19, &charm_move(65, 53, 0, 6, 0), 0)?;
+    let roster = app.dispatch(&mut session, 8, &[], 0)?;
+    let supply = app.dispatch(&mut session, 19, &charm_move(65, 53, 0, 6, 0), 0)?;
+    assert_eq!(supply.iter().map(|p| p.id).collect::<Vec<_>>(), [19, 14]);
+    app.dispatch(&mut session, 7, &[], 0)?;
+    assert_eq!(app.dispatch(&mut session, 8, &[], 0)?, roster);
+    app.dispatch(&mut session, 4, &[0, 0], 0)?;
+    let entered = app.dispatch(&mut session, 666, &[], 0)?;
+    assert!(entered.contains(&wire::character::fame(1, 325)));
+
     let discard = |slot, template| [10, 0, 0, 0, 26, 8, 8, 1, 16, slot, 24, template, 32, 1, 0];
     let mut recent = crate::replay::RecentRequests::default();
     for (seq, ordinary) in [(1, discard(6, 53)), (2, discard(11, 51))] {
         let plain = recent.dispatch(&app, &mut session, 18, seq, &ordinary, 0)?;
         assert_eq!(plain.iter().map(|p| p.id).collect::<Vec<_>>(), [18, 13]);
+        assert_eq!(plain[0].body[0], 1);
         let replay = recent.dispatch(&app, &mut session, 18, seq, &ordinary, 0)?;
         assert_eq!(replay[1..], plain[1..]);
     }
+    assert_eq!(app.dispatch(&mut session, 8, &[], 0)?, roster);
 
     let mut expected = app.db.assets(1)?;
     let mut body = discard(8, 51);
@@ -761,5 +799,97 @@ fn charm_entry_checks_both_directions_and_warehouse_recipient() -> anyhow::Resul
             .iter()
             .any(|item| { item.identity() == original.identity() && item.position == bag })
     );
+    Ok(())
+}
+
+#[test]
+fn guardian_gem_empty_first_split_replays_balances_after_mount() -> anyhow::Result<()> {
+    use game::inventory::Position;
+    use wire::inventory::{MOUNT_GUARDIAN_GEM, move_rejected};
+
+    const MEDAL: u32 = 100380000;
+    const GEM: u32 = 90000;
+    let mut app = crate::tests::app();
+    app.resources.items.append_debug_items(
+        br#"[
+          {"template":680,"name":"Medal","max_stack":1,"equipment_slot":32,
+           "client_equipment":{"template":100380000}},
+          {"template":681,"name":"Gem","max_stack":10,"client_material":90000,"guardian_gem":true}
+        ]"#,
+    )?;
+    app.db.edit_assets(1, 0, |assets, _| {
+        assets.grant(app.resources.items.get(680)?, 1, Value::Null)?;
+        assets.grant(app.resources.items.get(681)?, 5, Value::Null)
+    })?;
+    let (mut session, _) = crate::tests::login(&app, 11, 0);
+    let mut recent = crate::replay::RecentRequests::default();
+    let mut wear = charm_move(0, MEDAL, 3, 32, 0);
+    wear[0] = 38;
+    wear[7] = 1;
+    recent.dispatch(&app, &mut session, 19, 1, &wear, 0)?;
+    let mut expected = app.db.assets(1)?;
+    let split = |slot, gem, count| {
+        let mut body = charm_move(slot, 0, 38, 56, gem);
+        body[0] = 38;
+        body[7] = count;
+        body
+    };
+    for invalid in [split(57, GEM, 6), split(57, 681, 2), split(55, GEM, 2)] {
+        assert!(
+            recent
+                .dispatch(&app, &mut session, 19, 2, &invalid, 0)
+                .is_err()
+        );
+        assert_eq!(app.db.assets(1)?, expected);
+    }
+    let rows = |received: u32| {
+        let mut body = vec![38, 2, 0];
+        for (slot, count) in [(57u16, received), (56, 3)] {
+            body.extend(slot.to_le_bytes());
+            body.extend(GEM.to_le_bytes());
+            body.extend(count.to_le_bytes());
+            body.extend([0; 193]);
+        }
+        wire::n(14, body)
+    };
+    let body = split(57, GEM, 2);
+    let moved = recent.dispatch(&app, &mut session, 19, 2, &body, 0)?;
+    let ack = wire::a(19, [1, 38, 57, 0, 2, 0, 0, 0, 38, 56, 0, 0, 0, 0, 0]);
+    assert_eq!(moved, [ack, rows(2)]);
+    let original = expected
+        .items
+        .iter_mut()
+        .find(|i| i.template == 681)
+        .unwrap();
+    let mut part = original.clone();
+    original.quantity = 3;
+    part.position = Position::medal(57)?;
+    part.quantity = 2;
+    part.id = expected.next_item_id;
+    expected.next_item_id += 1;
+    expected.items.push(part);
+    expected.items.sort_by_key(|i| i.position);
+    expected.revision += 1;
+    assert_eq!(app.db.assets(1)?, expected);
+
+    let mut mount = MEDAL.to_le_bytes().to_vec();
+    mount.extend(57u16.to_le_bytes());
+    mount.extend(GEM.to_le_bytes());
+    mount.push(0);
+    let mounted = recent.dispatch(&app, &mut session, MOUNT_GUARDIAN_GEM, 3, &mount, 1)?;
+    assert_eq!(mounted[2], wire::a(MOUNT_GUARDIAN_GEM, [1]));
+    assert_eq!(wire::u16at(&mounted[1].body, 3 + 0x65)?, 1);
+    for item in &mut expected.items {
+        if item.template == 680 {
+            item.metadata = json!({"guardian_gems":[GEM,0,0,0]});
+        } else if item.position == Position::medal(57)? {
+            item.quantity = 1;
+        }
+    }
+    expected.revision += 1;
+    assert_eq!(app.db.assets(1)?, expected);
+    let replay = recent.dispatch(&app, &mut session, 19, 2, &body, 2)?;
+    assert_eq!(replay, [move_rejected(&body), rows(1)]);
+    assert_eq!(app.db.assets(1)?, expected);
     Ok(())
 }
