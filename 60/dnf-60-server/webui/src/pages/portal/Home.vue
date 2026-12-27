@@ -78,7 +78,8 @@ onMounted(async () => {
         <h1 class="p-hero__title">重回阿拉德<br /><span>60 级怀旧服</span></h1>
         <p class="p-hero__desc">经典的六大职业、熟悉的格兰之森与天空之城。支持 2011 国服 A12 与进化之光 A5 双版本、Windows 与 macOS 客户端，全协议 JS 热更新，开源支持一句话私有部署与 AI 运维。</p>
         <div class="p-hero__actions">
-          <RLink to="/download" class="p-btn p-btn--primary p-btn--lg"><UiIcon name="download" :size="18" /> 下载游戏</RLink>
+          <a href="/webplay/" class="p-btn p-btn--primary p-btn--lg"><UiIcon name="play" :size="18" /> 网页版直接玩</a>
+          <RLink to="/download" class="p-btn p-btn--lg"><UiIcon name="download" :size="18" /> 下载游戏</RLink>
           <RLink v-if="!auth.token" to="/register" class="p-btn p-btn--lg"><UiIcon name="user" :size="18" /> 注册账号</RLink>
           <RLink v-else to="/me" class="p-btn p-btn--lg"><UiIcon name="user" :size="18" /> 个人中心</RLink>
           <RLink to="/docs" class="p-btn p-btn--lg"><UiIcon name="rocket" :size="18" /> 私有部署</RLink>

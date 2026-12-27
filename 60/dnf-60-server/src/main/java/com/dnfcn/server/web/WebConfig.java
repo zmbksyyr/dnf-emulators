@@ -92,6 +92,7 @@ public class WebConfig implements WebMvcConfigurer {
                         Resource r = loc.createRelative(resourcePath);
                         if (r.exists() && r.isReadable()) return r;
                         if (resourcePath.startsWith("api/") || resourcePath.startsWith("download/") || resourcePath.startsWith("webplay/")
+                                || resourcePath.startsWith("ws/")
                                 || resourcePath.startsWith(".well-known/") || resourcePath.equals("mcp") || resourcePath.startsWith("mcp/")) return null;
                         Resource index = loc.createRelative("index.html");
                         if (index.exists()) return index;

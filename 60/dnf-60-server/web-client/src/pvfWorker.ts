@@ -66,8 +66,9 @@ let cacheHits = 0
 let networkRequests = 0
 let networkBytes = 0
 
-// ---- OPFS Helpers ----
+// ---- Persistent Cache Helpers (OPFS on HTTPS/localhost, IndexedDB fallback on plain HTTP) ----
 let opfsRootPromise: Promise<FileSystemDirectoryHandle | null> | null = null
+let idbPromise: Promise<IDBDatabase | null> | null = null
 
 function getOpfsRoot(): Promise<FileSystemDirectoryHandle | null> {
   if (!opfsRootPromise) {
@@ -82,6 +83,68 @@ function getOpfsRoot(): Promise<FileSystemDirectoryHandle | null> {
     })()
   }
   return opfsRootPromise
+}
+
+function getIdb(): Promise<IDBDatabase | null> {
+  if (!idbPromise) {
+    idbPromise = new Promise((resolve) => {
+      try {
+        if (typeof indexedDB === 'undefined') {
+          resolve(null)
+          return
+        }
+        const req = indexedDB.open('dnf-a12-pvf-idb-v1', 1)
+        req.onupgradeneeded = () => {
+          const db = req.result
+          if (!db.objectStoreNames.contains('blobs')) db.createObjectStore('blobs')
+        }
+        req.onsuccess = () => resolve(req.result)
+        req.onerror = () => resolve(null)
+      } catch {
+        resolve(null)
+      }
+    })
+  }
+  return idbPromise
+}
+
+async function idbRead(fullKey: string): Promise<Uint8Array | null> {
+  const db = await getIdb()
+  if (!db) return null
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction('blobs', 'readonly')
+      const req = tx.objectStore('blobs').get(fullKey)
+      req.onsuccess = () => {
+        const res = req.result
+        if (res instanceof Uint8Array && res.byteLength > 0) {
+          cacheHits++
+          resolve(res)
+        } else if (res instanceof ArrayBuffer && res.byteLength > 0) {
+          cacheHits++
+          resolve(new Uint8Array(res))
+        } else {
+          resolve(null)
+        }
+      }
+      req.onerror = () => resolve(null)
+    } catch {
+      resolve(null)
+    }
+  })
+}
+
+async function idbWrite(fullKey: string, data: Uint8Array): Promise<void> {
+  const db = await getIdb()
+  if (!db) return
+  try {
+    const copy = new Uint8Array(data.byteLength)
+    copy.set(data)
+    const tx = db.transaction('blobs', 'readwrite')
+    tx.objectStore('blobs').put(copy, fullKey)
+  } catch {
+    // Ignore quota / private window errors
+  }
 }
 
 const subDirCache = new Map<string, Promise<FileSystemDirectoryHandle | null>>()
@@ -108,35 +171,42 @@ function safeOpfsName(key: string): string {
 }
 
 async function opfsRead(sub: string, key: string): Promise<Uint8Array | null> {
+  const safe = safeOpfsName(key)
   const dir = await getOpfsSubDir(sub)
-  if (!dir) return null
-  try {
-    const fh = await dir.getFileHandle(safeOpfsName(key), { create: false })
-    const file = await fh.getFile()
-    const ab = await file.arrayBuffer()
-    if (ab.byteLength > 0) {
-      cacheHits++
-      return new Uint8Array(ab)
+  if (dir) {
+    try {
+      const fh = await dir.getFileHandle(safe, { create: false })
+      const file = await fh.getFile()
+      const ab = await file.arrayBuffer()
+      if (ab.byteLength > 0) {
+        cacheHits++
+        return new Uint8Array(ab)
+      }
+      return null
+    } catch {
+      return null
     }
-    return null
-  } catch {
-    return null
   }
+  return idbRead(`${sub}/${safe}`)
 }
 
 async function opfsWrite(sub: string, key: string, data: Uint8Array): Promise<void> {
+  const safe = safeOpfsName(key)
   const dir = await getOpfsSubDir(sub)
-  if (!dir) return
-  try {
-    const fh = await dir.getFileHandle(safeOpfsName(key), { create: true })
-    const wr = await fh.createWritable()
-    const copy = new Uint8Array(data.byteLength)
-    copy.set(data)
-    await wr.write(copy)
-    await wr.close()
-  } catch {
-    // Ignore quota / private window errors
+  if (dir) {
+    try {
+      const fh = await dir.getFileHandle(safe, { create: true })
+      const wr = await fh.createWritable()
+      const copy = new Uint8Array(data.byteLength)
+      copy.set(data)
+      await wr.write(copy)
+      await wr.close()
+    } catch {
+      // Ignore quota / private window errors
+    }
+    return
   }
+  await idbWrite(`${sub}/${safe}`, data)
 }
 
 // ---- Network Helpers (Launcher Update API + HTTP 206 Range) ----

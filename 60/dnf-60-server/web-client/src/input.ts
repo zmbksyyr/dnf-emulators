@@ -18,10 +18,15 @@ const BLOCKED_CODES = new Set([
 export interface FrameInputSnapshot {
   mask: number
   justPressedCodes: ReadonlySet<string>
+  heldCodes: ReadonlySet<string>
   mouseX: number
   mouseY: number
+  mouseDownX: number
+  mouseDownY: number
   mouseDown: boolean
-  mouseClicked: boolean
+  mousePressed: boolean      // button-0 mousedown this tick (for starting drags only)
+  mouseClicked: boolean      // button-0 mouseup this tick without dragging (< 6px)
+  mouseJustReleased: boolean // button-0 mouseup this tick
   mouseDoubleClicked: boolean
   mouseRightClicked: boolean
   wheelDelta: number
@@ -31,6 +36,7 @@ export class InputSampler {
   private held = new Set<string>()
   private pendingPressed = new Set<string>()
   private tickJustPressed = new Set<string>()
+  private tickHeld = new Set<string>()
 
   // Double-tap dash detection in 60Hz logic frames (classic DNF <= 16 frames window)
   private frameCounter = 0
@@ -41,8 +47,13 @@ export class InputSampler {
   // Logical mouse state (mapped to 960x480)
   private mx = 320
   private my = 240
+  private downX = 320
+  private downY = 240
+  private maxDragDist = 0
   private mDown = false
+  private pendingPress = false
   private pendingClick = false
+  private pendingRelease = false
   private pendingDblClick = false
   private pendingRightClick = false
   private pendingWheel = 0
@@ -93,19 +104,36 @@ export class InputSampler {
       this.my = ((e.clientY - rect.top) / rect.height) * this.logicalH
     }
 
-    this.onMouseMove = (e: MouseEvent) => updateMouseCoords(e)
+    this.onMouseMove = (e: MouseEvent) => {
+      updateMouseCoords(e)
+      if (this.mDown) {
+        this.maxDragDist = Math.max(this.maxDragDist, Math.hypot(this.mx - this.downX, this.my - this.downY))
+      }
+    }
     this.onMouseDown = (e: MouseEvent) => {
       updateMouseCoords(e)
       if (e.button === 0) {
         this.mDown = true
-        this.pendingClick = true
+        this.downX = this.mx
+        this.downY = this.my
+        this.maxDragDist = 0
+        this.pendingPress = true
       } else if (e.button === 2) {
         this.pendingRightClick = true
       }
     }
     this.onMouseUp = (e: MouseEvent) => {
       updateMouseCoords(e)
-      if (e.button === 0) this.mDown = false
+      if (e.button === 0) {
+        if (this.mDown) {
+          this.maxDragDist = Math.max(this.maxDragDist, Math.hypot(this.mx - this.downX, this.my - this.downY))
+          if (this.maxDragDist < 6) {
+            this.pendingClick = true
+          }
+        }
+        this.mDown = false
+        this.pendingRelease = true
+      }
     }
     this.onDblClick = (e: MouseEvent) => {
       updateMouseCoords(e)
@@ -133,6 +161,8 @@ export class InputSampler {
     this.tickJustPressed.clear()
     for (const c of this.pendingPressed) this.tickJustPressed.add(c)
     this.pendingPressed.clear()
+    this.tickHeld.clear()
+    for (const c of this.held) this.tickHeld.add(c)
 
     const leftDown = this.held.has('ArrowLeft')
     const rightDown = this.held.has('ArrowRight')
@@ -167,16 +197,23 @@ export class InputSampler {
     const snap: FrameInputSnapshot = {
       mask: m,
       justPressedCodes: this.tickJustPressed,
+      heldCodes: this.tickHeld,
       mouseX: this.mx,
       mouseY: this.my,
+      mouseDownX: this.downX,
+      mouseDownY: this.downY,
       mouseDown: this.mDown,
+      mousePressed: this.pendingPress,
       mouseClicked: this.pendingClick,
+      mouseJustReleased: this.pendingRelease,
       mouseDoubleClicked: this.pendingDblClick,
       mouseRightClicked: this.pendingRightClick,
       wheelDelta: this.pendingWheel,
     }
 
+    this.pendingPress = false
     this.pendingClick = false
+    this.pendingRelease = false
     this.pendingDblClick = false
     this.pendingRightClick = false
     this.pendingWheel = 0
