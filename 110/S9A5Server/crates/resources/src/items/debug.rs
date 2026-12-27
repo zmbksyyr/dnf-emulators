@@ -162,6 +162,7 @@ impl ItemCatalog {
                         && client <= i32::MAX as u32
                         && (item.max_stack > 1
                             || item.rune_color.is_some()
+                            || item.guardian_gem
                             || item.bag_page.is_some())
                         && item.max_stack <= i32::MAX as u32
                         && item.equipment_slot.is_none()
@@ -284,4 +285,35 @@ impl ItemCatalog {
         Ok(catalog)
     }
 
+}
+
+#[test]
+fn single_guardian_gem_keeps_dedicated_mapping_checks() -> Result<()> {
+    use serde_json::json;
+
+    let gem = json!({"template":681,"name":"Gem","max_stack":1,
+                     "client_material":90000,"guardian_gem":true});
+    let parse = |item| ItemCatalog::parse(&serde_json::to_vec(&[item])?);
+    let mut catalog = parse(gem.clone())?;
+    assert!(catalog.get(681)?.guardian_gem);
+    for (key, value) in [
+        ("guardian_gem", json!(false)),
+        ("max_stack", json!(0)),
+        ("max_stack", json!(2_147_483_648u32)),
+        ("client_material", json!(null)),
+        ("client_material", json!(1)),
+        ("rune_color", json!(1)),
+        ("bag_page", json!("materials")),
+        ("consumable", json!(true)),
+    ] {
+        let mut invalid = gem.clone();
+        invalid[key] = value;
+        assert!(parse(invalid).is_err(), "{key}");
+    }
+    let mut duplicate = gem;
+    duplicate["template"] = json!(682);
+    let extra = serde_json::to_vec(&[duplicate])?;
+    assert!(catalog.append_debug_items(&extra).is_err());
+    assert!(catalog.get(682).is_err());
+    Ok(())
 }
