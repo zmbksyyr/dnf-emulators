@@ -1,6 +1,38 @@
 use super::*;
 
 #[test]
+fn adventure_experience_uses_only_the_account_level_at_clear() -> anyhow::Result<()> {
+    use crate::AccountId;
+    use game::dungeons::benefits::{Grant, Schedule};
+    use resources::dungeons::ExperienceTables;
+    use serde_json::json;
+
+    let mut tables = ExperienceTables::default();
+    tables.adventure.extend([(2, 1000), (3, 1500)]);
+    let mut grants = json!([
+        {"account_id":801,"kind":"adventure","tier":2,"starts_at":5,"expires_at":10},
+        {"account_id":801,"kind":"adventure","tier":3,"starts_at":10,"expires_at":20}
+    ]);
+    let load = |entries| {
+        let grants: Vec<Grant> = serde_json::from_value(entries)?;
+        Schedule::new(&grants, &tables)
+    };
+    let schedule = load(grants.clone())?;
+    let level = |account, role, at| schedule.at(AccountId(account), role, at).adventure_level;
+    assert_eq!(level(801, 1, 10), Some(3));
+    assert_eq!(level(801, 2, 9), Some(2));
+    assert_eq!(level(801, 1, 9), Some(2));
+    assert_eq!(level(802, 1, 9), None);
+    assert_eq!(level(801, 1, 20), None);
+    grants[0]["tier"] = json!(4);
+    assert!(load(grants.clone()).is_err());
+    grants[0]["tier"] = json!(2);
+    grants[0]["character_id"] = json!(1);
+    assert!(load(grants).is_err());
+    Ok(())
+}
+
+#[test]
 fn dungeon_benefit_windows_use_event_time_and_roll_back_failed_settlement() -> anyhow::Result<()> {
     use game::{
         Repository,
@@ -29,6 +61,7 @@ fn dungeon_benefit_windows_use_event_time_and_roll_back_failed_settlement() -> a
     monsters[0].experience = 100;
     monsters[1].experience = 200;
     app.resources.experience.growth.insert(84, 2000);
+    app.resources.experience.adventure.insert(2, 1000);
     app.resources
         .experience
         .premium
@@ -39,6 +72,7 @@ fn dungeon_benefit_windows_use_event_time_and_roll_back_failed_settlement() -> a
         {"account_id":account,"character_id":2,"kind":"growth_contract","tier":84,"starts_at":102,"expires_at":103},
         {"account_id":account+1,"kind":"growth_contract","tier":84,"starts_at":102,"expires_at":103},
         {"account_id":account,"character_id":1,"kind":"pc_room","tier":7,"starts_at":101,"expires_at":103},
+        {"account_id":account,"kind":"adventure","tier":2,"starts_at":102,"expires_at":103},
         {"account_id":account,"kind":"black_diamond","tier":56,"starts_at":102,"expires_at":103}
     ]))?;
     let schedule = Schedule::new(&grants, &app.resources.experience)?;
@@ -77,10 +111,11 @@ fn dungeon_benefit_windows_use_event_time_and_roll_back_failed_settlement() -> a
         (u32at(result, 85)?, u32at(result, 29)?, u32at(result, 25)?),
         (20, 35, 25)
     );
-    assert_eq!(app.db.get(1)?.experience, Some(880));
+    assert_eq!((u32at(result, 41)?, u32at(result, 189)?), (50, 50));
+    assert_eq!(app.db.get(1)?.experience, Some(930));
     app.set_dungeon_benefits(|_, _, _| panic!("结算重发不能重取权益"));
     assert_eq!(app.dispatch(&mut session, 46, &[], 105)?, paid);
-    assert_eq!(app.db.get(1)?.experience, Some(880));
+    assert_eq!(app.db.get(1)?.experience, Some(930));
     drop(sql);
     drop(app);
     std::fs::remove_file(database)?;

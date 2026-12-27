@@ -12,6 +12,7 @@ enum Kind {
     GrowthContract,
     PcRoom,
     BlackDiamond,
+    Adventure,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -41,6 +42,14 @@ impl Schedule {
             let rates = match grant.kind {
                 Kind::GrowthContract => &tables.growth,
                 Kind::PcRoom | Kind::BlackDiamond => &tables.premium,
+                Kind::Adventure => {
+                    ensure!(
+                        grant.character_id.is_none(),
+                        "冒险团等级必须授予账号，第 {} 项指定了角色",
+                        index + 1
+                    );
+                    &tables.adventure
+                }
             };
             ensure!(
                 rates.contains_key(&grant.tier),
@@ -79,6 +88,7 @@ impl Schedule {
                     Kind::GrowthContract => result.growth_contract = Some(grant.tier),
                     Kind::PcRoom => result.pc_room = Some(grant.tier),
                     Kind::BlackDiamond => result.black_diamond = Some(grant.tier),
+                    Kind::Adventure => result.adventure_level = Some(grant.tier),
                 }
             }
         }
