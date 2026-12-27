@@ -50,6 +50,7 @@ pub struct Session {
     // 从同格子层直接进图时，新客户端尚未建立原房缓存。
     pub(crate) solo_rebuild_original: bool,
     pub(crate) solo_death_deadline: Option<u64>,
+    pub(crate) trade_unlock_deadline: Option<u64>,
     pub(crate) tutorial_skip: Option<u32>,
     pub(crate) loc: Location,
     pub(super) seria_return_town: Option<u32>,
@@ -137,6 +138,7 @@ impl Session {
             solo_retry: None,
             solo_rebuild_original: false,
             solo_death_deadline: None,
+            trade_unlock_deadline: None,
             tutorial_skip: None,
             loc: Location::new(39, 0, 1808, 186),
             seria_return_town: None,
@@ -194,11 +196,19 @@ impl ClientSession {
     }
 
     pub fn deadline(&self) -> Option<u64> {
-        self.session.solo_death_deadline()
+        self.session
+            .solo_death_deadline()
+            .into_iter()
+            .chain(self.session.trade_unlock_deadline)
+            .min()
     }
 
     pub fn expire(&mut self, app: &crate::App, now: u64) -> Result<Option<Vec<Packet>>> {
         app.check_account(&self.session)?;
-        app.expire_solo_death(&mut self.session, now)
+        // 每次只交付一笔已提交的结果，同刻到期的下一项由连接立即继续处理。
+        if let Some(packets) = app.expire_solo_death(&mut self.session, now)? {
+            return Ok(Some(packets));
+        }
+        app.expire_trade_unlocks(&mut self.session, now)
     }
 }

@@ -63,7 +63,8 @@ pub(super) fn serve(
                     let mut timing = Timing::default();
                     let sent = send(io, packets, &mut timing);
                     let count = timing.sent;
-                    rt.log.emit(Level::Info, "solo_death_timeout", move || {
+                    let event = facts.operation.unwrap_or("solo_death_timeout");
+                    rt.log.emit(Level::Info, event, move || {
                         let mut row = json!(state);
                         row["connection"] = json!(id);
                         row["sent_replies"] = json!(count);
@@ -74,6 +75,7 @@ pub(super) fn serve(
                             json!({"stage":"expiry","connection":id,"sent_replies":count,"reason":"socket_write"})
                         });
                     })?;
+                    continue;
                 }
                 Ok(None) => {}
                 Err(_) => {
@@ -87,7 +89,7 @@ pub(super) fn serve(
         }
         // Winsock may leave a pending read blocked after shutdown. Even an idle
         // socket must periodically notice that the runtime retired its binding.
-        let wake = if session.deadline().is_some() {
+        let wake = if session.deadline().is_some_and(|due| due <= at.saturating_add(1)) {
             Duration::from_millis(100)
         } else {
             Duration::from_secs(1)

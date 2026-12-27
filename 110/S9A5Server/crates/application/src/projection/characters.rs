@@ -170,6 +170,7 @@ impl App {
             if let Some(packet) = packets.iter_mut().find(|p| p.kind == 0 && p.id == 2265) {
                 *packet = character::fame(id, fame);
             }
+            next.trade_unlock_deadline = assets.next_trade_unlock(now);
             packets.extend(trade_locks::snapshot(trade_locks::rows(assets, now)));
             if !self.resources.quests.client_quests.is_empty()
                 || next.equipment_slot_unlocks != 0
