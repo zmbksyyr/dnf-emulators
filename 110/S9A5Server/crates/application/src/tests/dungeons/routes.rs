@@ -1,13 +1,14 @@
 use super::*;
 #[test]
 fn solo_backtracking_restores_uncollected_drops_after_reopen() {
+    use game::inventory::BAG_MATERIAL_SLOTS;
     let database =
         std::env::temp_dir().join(format!("s9a5-room-drops-{}.sqlite", std::process::id()));
     let dungeon = database.with_extension("json");
     let items = database.with_extension("items.json");
     std::fs::write(
         &items,
-        br#"[{"template":3,"name":"Clay tokens","max_stack":20,"client_material":811003}]"#,
+        br#"[{"template":3,"name":"Clay tokens","max_stack":20,"client_material":811003,"bag_page":"materials"}]"#,
     )
     .unwrap();
     std::fs::write(
@@ -71,11 +72,34 @@ fn solo_backtracking_restores_uncollected_drops_after_reopen() {
             .iter()
             .any(|p| p.id == 38 && u16at(&p.body, 0).unwrap() == actor_key)
     );
+    let material = app.resources.items.get(3).unwrap();
+    let capacity = BAG_MATERIAL_SLOTS.len() as u32 * material.max_stack;
+    app.db
+        .edit_assets(2, app.db.assets(2).unwrap().revision, |assets, _| {
+            assets.grant(material, capacity, serde_json::Value::Null)
+        })
+        .unwrap();
+    let full = app.db.assets(2).unwrap();
+    let checkpoint = session.solo.clone();
+    let error = app.dispatch(&mut session, 43, &pickup, 2).unwrap_err();
+    assert!(format!("{error:#}").contains("背包空间不足"));
+    assert_eq!(session.solo, checkpoint);
+    assert_eq!(app.db.solo_run(2, 996).unwrap(), checkpoint);
+    assert_eq!(app.db.assets(2).unwrap(), full);
+    app.db
+        .edit_assets(2, full.revision, |assets, _| {
+            assets.items.retain(|item| {
+                item.template != 3 || item.position.slot != BAG_MATERIAL_SLOTS.start
+            });
+            Ok(())
+        })
+        .unwrap();
     let assets = app.db.assets(2).unwrap();
     let count = |assets: &game::inventory::Assets| {
         wire::inventory::visible_bag_quantity(assets, &app.resources.items, 3)
     };
     app.dispatch(&mut session, 43, &pickup, 2).unwrap();
+    assert!(app.dispatch(&mut session, 43, &pickup, 2).is_err());
     assert_eq!(count(&app.db.assets(2).unwrap()), count(&assets) + 2);
     app.dispatch(&mut session, 45, &right, 2).unwrap();
     app.dispatch(&mut session, 37, &[], 2).unwrap();
