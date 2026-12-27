@@ -34,11 +34,18 @@ fn solo_retry_only_reopens_the_confirmed_route_once() {
     app.dispatch(&mut session, 39, &death, 4).unwrap();
     assert!(app.dispatch(&mut session, 72, &[1, 0, 1], 5).is_err());
     app.dispatch(&mut session, 46, &[], 6).unwrap();
-    app.dispatch(&mut session, 72, &[2, 0, 1], 7).unwrap();
+    let (preview, facts) =
+        crate::diagnostics::observe(|| app.dispatch(&mut session, 72, &[2, 0, 1], 7));
+    assert_eq!(preview.unwrap(), [a(72, [1, 2, 0])]);
+    assert_eq!(facts.operation, Some("echo_reply"));
+    assert_eq!(facts.commits, 0);
     assert_eq!(session.scene, Scene::Solo);
     for option in [1, 2] {
         let mut control = session.clone();
-        app.dispatch(&mut control, 72, &[1, option, 1], 8).unwrap();
+        let (exit, facts) =
+            crate::diagnostics::observe(|| app.dispatch(&mut control, 72, &[1, option, 1], 8));
+        exit.unwrap();
+        assert_ne!(facts.operation, Some("echo_reply"));
         assert_eq!(control.scene, Scene::Town);
         assert!(app.dispatch(&mut control, 15, &id, 9).is_err());
         if option == 1 {

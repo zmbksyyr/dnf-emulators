@@ -27,7 +27,10 @@ impl Session {
                     Vec::new()
                 }
             }
-            69 if run.can_confirm_result() => vec![a(69, [1])],
+            69 if run.can_confirm_result() => {
+                crate::diagnostics::route("fixed_reply");
+                vec![a(69, [1])]
+            }
             70 | 71 => {
                 ensure!(
                     definition.tutorial.is_none() && run.can_confirm_result(),
@@ -41,6 +44,7 @@ impl Session {
                         "只能确认本地角色的免费牌"
                     );
                 }
+                crate::diagnostics::route("fixed_reply");
                 vec![solo_result::card_ack(op, true)]
             }
             72 => {
@@ -61,6 +65,8 @@ impl Session {
                             difficulty,
                         });
                     }
+                } else {
+                    crate::diagnostics::route("echo_reply");
                 }
                 packets
             }

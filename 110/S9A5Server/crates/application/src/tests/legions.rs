@@ -160,7 +160,20 @@ fn four_tiers_and_mixed_three_bosses() {
             assert_eq!(dispatch(&app, &mut s, 39, &death).len(), 2);
             let mut settled = fields(&[103, phase as u32]);
             settled.push(0);
-            assert_eq!(dispatch(&app, &mut s, 2046, &settled)[1].body.len(), 140);
+            let (result, facts) = crate::diagnostics::observe(|| {
+                app.dispatch(&mut s, 2046, &settled, 1_800_000_000)
+            });
+            let replies = result.unwrap();
+            assert_eq!(&replies[0].body[5..], &settled[13..]);
+            assert_eq!(replies[1], wire::n(2262, [0; 140]));
+            assert_eq!(replies[2].id, 2474);
+            assert_eq!(facts.operation, Some("echo_reply"));
+            assert_eq!(facts.commits, 0);
+            settled[13] = 0;
+            let (invalid, facts) =
+                crate::diagnostics::observe(|| app.dispatch(&mut s, 2046, &settled, 0));
+            assert!(invalid.is_err());
+            assert_ne!(facts.operation, Some("echo_reply"));
             dispatch(&app, &mut s, 72, &[1, 2, 1]);
         }
         assert_eq!(s.island.stage, Stage::Finished);

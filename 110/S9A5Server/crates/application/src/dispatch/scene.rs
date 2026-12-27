@@ -157,6 +157,7 @@ impl Session {
         let c = &app.resources.catalog;
         let t = &app.wire;
         if op == 1554 {
+            crate::diagnostics::route("fixed_reply");
             return Ok(vec![a(op, [1, 0, 0])]);
         }
         if self.account.is_none() {
@@ -173,7 +174,10 @@ impl Session {
                 self.role = Some(role.into());
                 return Ok(packets);
             }
-            637 | 143 => return Ok(vec![a(op, [1, 0])]),
+            637 | 143 => {
+                crate::diagnostics::route("fixed_reply");
+                return Ok(vec![a(op, [1, 0])]);
+            }
             1959 => return Ok(vec![server_time(now, 1)]),
             217 => return Ok(vec![]),
             _ => {}
