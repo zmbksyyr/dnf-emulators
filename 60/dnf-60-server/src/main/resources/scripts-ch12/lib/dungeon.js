@@ -604,8 +604,25 @@ function enter(s, dungeonId, difficulty, mode) {
     }
   }
   const tower = isTower ? require('tower') : null;
-  const inst = tutorial ? buildA12TutorialInstance(def)
+  let inst = tutorial ? buildA12TutorialInstance(def)
     : (isTower ? tower.buildRunInstance(dungeonId, def) : pvf.dungeons.buildInstance(dungeonId, diff));
+  // 兼容旧版 jar（DungeonCatalog 解析多 [maze info] 会混入分支迷宫的起点/Boss，导致默认网格下无门）：重抽直到起点与 Boss 房门掩码均非 0。
+  if (inst && !tutorial && !isTower && !isAltar && def && (def.gridWidth * def.gridHeight > 1)) {
+    const okInst = (x) => {
+      const sr = x.startRoom();
+      if (!sr || sr.gateMask === 0) return false;
+      if (x.hasBossRoom) {
+        const br = x.bossRoom();
+        if (!br || br.gateMask === 0) return false;
+      }
+      return true;
+    };
+    for (let tries = 0; tries < 64 && !okInst(inst); tries++) {
+      const cand = pvf.dungeons.buildInstance(dungeonId, diff);
+      if (cand) inst = cand;
+    }
+    if (!okInst(inst)) log.warn('副本起点/Boss门掩码仍为 0', dungeonId, 'start=', inst.startX, inst.startY, 'boss=', inst.bossX, inst.bossY);
+  }
   if (!inst) {
     s.reply(P.C2S.SELECT_DUNGEON, writer().u8(0).u8(0x08));
     log.warn('未知副本', dungeonId);

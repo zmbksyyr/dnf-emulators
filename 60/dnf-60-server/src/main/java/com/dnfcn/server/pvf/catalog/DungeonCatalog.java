@@ -120,9 +120,17 @@ public final class DungeonCatalog {
         List<String> lines = PvfText.lines(text);
         List<String> greed = new ArrayList<>();
         boolean inGreed = false, inStart = false, inBoss = false;
+        int mazeCount = 0;
         for (int i = 0; i < lines.size(); i++) {
             String line = PvfText.strip(lines.get(i));
             if (line.isEmpty()) continue;
+            if (PvfText.startsWithIgnoreCase(line, "[maze info]")) {
+                // 0:28 下发迷宫序号固定为 0，仅解析首个 [maze info]，避免把任务分支迷宫的起点/Boss 混进默认网格导致无门死房。
+                mazeCount++;
+                if (mazeCount > 1) break;
+                inGreed = false; inStart = false; inBoss = false;
+                continue;
+            }
             if (inGreed) {
                 String letters = upper(line);
                 if (!letters.isEmpty()) greed.add(letters);
