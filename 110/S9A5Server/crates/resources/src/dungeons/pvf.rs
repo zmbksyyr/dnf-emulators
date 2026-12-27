@@ -2,6 +2,8 @@ use super::entrance::Rules;
 use super::experience::{MonsterExperienceRoute, MonsterRank};
 use super::{ClearExperience, Layer, MAX_ROOMS, Monster, MonsterExperience, PvfDungeon, Room, SoloDungeon, loot};
 mod cinematic;
+mod death;
+pub use death::death_movies;
 mod actions;
 mod objects;
 mod return_movie;
