@@ -32,6 +32,8 @@ internal static partial class DungeonDropIntegrationTests
         yield return("Native APC summon TCP consumes C44 then confirms FFFF death once with rewards and rejects unbound actor",()=>SummonDeathTcp());
         yield return("Native APC summon unknown COMMIT keeps durable debit but publishes no source or success callback",()=>SummonDeathTcp(true));
         yield return("Dungeon synthetic TCP death rollback frozen equipment gold pickup replay packet order and reconnect",DeathAndPickup);
+        yield return("N86 dungeon and tower notice fields distinguish grief, despair and phantom",DungeonNoticeFields);
+        yield return("N86 event dungeon TCP equipment pickup only announces committed PVF rarity once",EventPickupNotice);
         yield return("Dungeon TCP full equipment bag retains gear on ground despite free quick slots",EquipmentQuickPickup);
         yield return("Dungeon TCP full consumable bag uses first quick slot once and survives reconnect",ConsumableQuickPickup);
         yield return("Native ground consumables TCP preserve full core pickup rollback stack UID and replay",ConsumableDrops);
@@ -569,7 +571,7 @@ internal static partial class DungeonDropIntegrationTests
         public static async Task<Fixture> Create(int monsters=2,ILocalAwakeningMaterialDropCatalog? materials=null,
             LocalDungeonDefinition? definition=null,bool ordinaryDrops=true,ILocalPotionCatalog? potions=null,
             ILocalDungeonDropCatalog? dropCatalog=null,Action? reviewInventory=null,bool nativePlayers=false,
-            Func<uint,LocalItemTemplate?>? materialItems=null)
+            Func<uint,LocalItemTemplate?>? materialItems=null,LocalGmOperatorService? announcements=null)
         {
             string folder=Path.Combine(Program.Work,"dungeon-drop-tcp-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
             string path=Path.Combine(folder,nativePlayers?"players.sqlite3":"state.sqlite");
@@ -585,7 +587,8 @@ internal static partial class DungeonDropIntegrationTests
             TcpServer? server=null;Fixture? fixture=null;
             var entry=new LocalEntryModule(store,Encoding.UTF8.GetBytes("[server]\n0\n19 `#ch.19` 22 `synthetic`\n[/server]\n"),()=>server!.GamePort);
             var routes=LocalRevivalModule.Routes(LocalDungeonDropsModule.Routes(LocalDungeonCombatModule.Routes(LocalSkillsModule.Routes(
-                new LocalQuestsModule(quests,LocalAssetsModule.ProjectGameplayAsync).Routes(LocalAssetsModule.Routes(entry.Routes()))),quests)),quests);
+                new LocalQuestsModule(quests,LocalAssetsModule.ProjectGameplayAsync).Routes(LocalAssetsModule.Routes(entry.Routes()))),quests),
+                announcements:announcements),quests);
             if(potions is not null)routes=routes.Concat(LocalPotionModule.Routes());
             if(reviewInventory is not null)routes=new LocalTitleQuestModule(()=>[]).Observe(routes);
             server=new(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(routes,false),sink,NullLogger.Instance,
@@ -601,7 +604,8 @@ internal static partial class DungeonDropIntegrationTests
                     if(reviewInventory is not null)executor=new LocalTitleQuestExecutor(store,executor,()=>[],
                         (character,_,_,_)=>{reviewInventory();return character;});
                     if(potions is not null)executor=new LocalPotionExecutor(faults,potions,executor,clientDelegatedCombatEnabled:true);
-                    var session=new GameSession(8,new ChannelEntryExecutor(executor));fixture!.Sessions.Add(session);return session;
+                    var session=new GameSession(8,new ChannelEntryExecutor(executor));fixture!.Sessions.Add(session);
+                    announcements?.Register(session);return session;
                 },new LocalDeathLifecycle(entry));
             fixture=new(){Store=store,Database=path,Server=server,Entry=entry,Sink=sink,Drops=drops,Faults=faults};
             try{await server.StartAsync(fixture.Token);return fixture;}catch{await fixture.DisposeAsync();throw;}

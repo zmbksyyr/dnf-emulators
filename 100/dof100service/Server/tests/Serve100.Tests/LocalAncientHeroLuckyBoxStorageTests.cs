@@ -11,6 +11,7 @@ internal static class LocalAncientHeroLuckyBoxStorageTests
         yield return("Lucky-box SQLite abort cancellation reward failure and generic gauge write preserve assets",Rollback);
         yield return("Lucky-box SQLite ordinary limited rewards and account gauge survive cold login and character switch",Restore);
         yield return("Lucky-box executor replay and replaced owner cannot debit or award twice",ReplayAndOwner);
+        yield return("Lucky-box executor opens repeatedly with a full bag and mails every reward",FullBagExecutor);
     }
     private static Func<long,long> Rolls(params long[] values)
     {var pending=new Queue<long>(values);return maximum=>pending.Count>0?pending.Dequeue():maximum-1;}
@@ -101,6 +102,21 @@ internal static class LocalAncientHeroLuckyBoxStorageTests
         public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
             =>command is ObserveFrameCommand {Name:"LuckyBoxStorageBoot"}
                 ?ValueTask.FromResult(new CommandEffect("LuckyBoxStorageBoot",new Boot(f.Account,f.Assets))):inner.ExecuteAsync(command,context,token);
+    }
+    private static async Task FullBagExecutor()
+    {
+        var f=await LocalAncientHeroLuckyBoxTests.CreateFull();
+        await using var owner=new GameSession(8,new Bootstrap(f,new LocalAncientHeroLuckyBoxExecutor(f.Store,
+            new LocalAncientHeroLuckyBoxTests.CommonCatalog(),new LocalAncientHeroLuckyBoxTests.Towns(),new FoundationExecutor(),random:maximum=>maximum==100000?0:maximum-1)));
+        await f.Reconnect(owner.Id);await owner.SubmitAsync(new ObserveFrameCommand("LuckyBoxStorageBoot"));
+        var request=LocalAncientHeroLuckyBoxTests.Request(f.Assets,1,9) with {Sequence=18};
+        var outcome=(LocalAncientHeroLuckyBoxOutcome)(await owner.SubmitAsync(request)).Outcome!;
+        Check.True(outcome.Result==LocalAncientHeroLuckyBoxStatus.Opened,outcome.Reason??"");Check.True(outcome.Mailed);
+        var single=(LocalAncientHeroLuckyBoxOutcome)(await owner.SubmitAsync(request with {Sequence=19,Mode=0,SelectedBoxIndex=0})).Outcome!;
+        Check.True(single.Result==LocalAncientHeroLuckyBoxStatus.Opened,single.Reason??"");
+        f.Account=owner.Snapshot.Get<LocalAccountSnapshot>()!;
+        Check.Equal(9u,Count(await f.Store.ReadAssetsAsync(f.Account,default),490708135));
+        Check.True(f.Account.Selected!.Gameplay.Mailbox.Mails.SelectMany(x=>x.Attachments).All(x=>x.Asset.InstanceId!=Guid.Empty));
     }
     private static async Task ReplayAndOwner()
     {

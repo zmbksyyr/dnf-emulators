@@ -73,6 +73,7 @@ public sealed record LocalAccountSnapshot(string Account, Guid OwnerGuid, long E
 {
     public const string LocalAccount="local";
     public long AccountCargoGold { get; init; }
+    public long EventCera { get; init; }
     public LocalAccountPremium Premium { get; init; } = LocalAccountPremium.Empty;
     public LocalFateExchangeState Exchange { get; init; } = LocalFateExchangeState.Empty;
     public ImmutableArray<byte> GameOptions { get; init; } = [];
@@ -306,7 +307,8 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     if(selected==null || selected.Revision!=displayed.Revision)return Result(LocalEntryStatus.LeaseLost);
                     if(LocalCharacterRenameRules.State(selected).Pending)return Result(LocalEntryStatus.InvalidPhase);
                     if(raidChannel&&!LocalRaid.Eligible(channel.Kind,selected))return Result(LocalEntryStatus.RaidSelectionUnavailable);
-                    if(duel && selected.Level<LocalDuelEntryRules.MinimumLevel)return Result(LocalEntryStatus.Invalid);
+                    if(duel && selected.Level<LocalDuelEntryRules.MinimumLevel
+                        &&!(channel.Kind==LocalChannelKind.RankedDuel&&LocalDuelStory.HasLesson(selected,quests)))return Result(LocalEntryStatus.Invalid);
                     if(oculusChannel&&(!LocalOculusLobbyRules.Eligible(selected)||LocalOculusLobbyRules.RecruitPoint(oculus) is null))
                         return Result(LocalEntryStatus.OculusSelectionUnavailable);
                     bool wuling=select.WulingChannel && channel.Kind==LocalChannelKind.Town && !LocalTutorialRules.Pending(selected)
@@ -486,7 +488,8 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                         // The explicit Arcade button is a shortcut. Ordinary exits
                         // must instead follow the directed PVF roads, including 4->1.
                         bool routeAllowed=arcadeButton
-                            ?towns.AllowsPosition(before.Selected,routeOrigin) && towns.AllowsPosition(before.Selected,duelTarget)
+                            ?LocalDuelStory.AllowsPosition(towns,before.Selected,channel.Kind,routeOrigin,quests)
+                                &&LocalDuelStory.AllowsPosition(towns,before.Selected,channel.Kind,duelTarget,quests)
                             :towns.AllowsTransition(before.Selected,routeOrigin,duelTarget);
                         if(!routeAllowed)return Result(LocalEntryStatus.Invalid);
                         return new("LocalEntry",new LocalEntryOutcome(arcadeButton?LocalEntryStatus.DuelArcadeEntrance:LocalEntryStatus.DuelAreaChanged,before)
@@ -562,7 +565,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                 if(arcade)return Result(LocalEntryStatus.DuelMovementObserved);
                 if(towns==null)return Result(LocalEntryStatus.TownRouteUnavailable);
                 var point=origin with {X=x,Y=y};
-                if(!towns.AllowsPosition(before.Selected,point))return Result(LocalEntryStatus.Invalid);
+                if(!LocalDuelStory.AllowsPosition(towns,before.Selected,channel.Kind,point,quests))return Result(LocalEntryStatus.Invalid);
                 // Only the channel owner projection moves. The persisted town,
                 // return point, character revision and account phase stay intact.
                 return new("LocalEntry",new LocalEntryOutcome(LocalEntryStatus.DuelMovementObserved,before)

@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Collections.Immutable;
 using Serve100.Game;
+using Serve100.Infrastructure.Resources;
 using Serve100.Protocol;
 
 namespace Serve100.Tests;
@@ -12,6 +13,31 @@ internal static class LostLandShopTests
         yield return("Lost Land shops bind five merchant lists to camp and three actual rooms",Merchants);
         yield return("Lost Land crystal purchase and assembly share atomic payment rollback and reconnect",Trade);
         yield return("Lost Land nine jewelry drawings preserve fragment order and C25 native result",Drawings);
+        yield return("N86 drawings and equipment compounds select distinct conditions and special reinforcement preserves both fields",DrawingNotices);
+    }
+
+    private static Task DrawingNotices()
+    {
+        const string recipe="[stackable type]\n`[recipe]` 1\n[output item]\n305419896 1\n[/output item]\n";
+        var parameters=new GiftResourceScript("[notice legacy with upgrade]\n10\n");
+        var rule=LocalPvfItemTemplates.ParseDrawingNotice(new(recipe+"[broadcast type]\n1\n"),parameters)!;
+        LocalItemAsset Gear(byte level)=>Stack(9,0x12345678) with {Attributes=new(9012,30,level)};
+        Check.Equal(LocalDrawingNotice.None,rule.Select(Gear(9),false));
+        Check.Equal(LocalDrawingNotice.Drawing,rule.Select(Gear(10),false));
+        Check.Equal(LocalDrawingNotice.Compound,rule.Select(Gear(0),true));
+        Check.Equal(LocalDrawingNotice.Compound,rule.Select(Gear(12),true));
+        Check.Equal(LocalDrawingNotice.None,rule.Select(Stack(9,100300097),true));
+        var quiet=LocalPvfItemTemplates.ParseDrawingNotice(new(recipe+"[broadcast type]\n0\n"),parameters)!;
+        Check.Equal(LocalDrawingNotice.None,quiet.Select(Gear(12),true));
+        Check.Bytes(Convert.FromHexString("0A013412785634120A"),LocalEquipmentNoticePackets.Drawing(0x1234,rule.Product,10));
+        Check.Bytes(Convert.FromHexString("1134127856341200"),LocalEquipmentNoticePackets.Compound(0x1234,rule.Product,0));
+        Check.Bytes(Convert.FromHexString("113412785634120C"),LocalEquipmentNoticePackets.Compound(0x1234,rule.Product,12));
+        var core=LocalMagicSealPackets.UnsealedCore(new byte[119],[new(1,2,3),new(4,5,6),new(7,8,9)],10,new(1,11,new(12,13,14)));
+        var gear=new LocalBagItemView(9,0x12345678,9012,30,core,true,12,0){Amalgamation=0x09ABCDEF};
+        Check.Bytes(Convert.FromHexString("1E013412785634120C030102030405060708090A010B0C0D0EEFCDAB0902000000A1A203000000A3A4A5"),
+            LocalEquipmentNoticePackets.SpecialUpgrade(0x1234,gear,[0xa3,0xa4,0xa5],[0xa1,0xa2]));
+        Check.Throws<ProtocolException>(()=>LocalEquipmentNoticePackets.SpecialUpgrade(0x1234,gear,[1],new byte[32]));
+        return Task.CompletedTask;
     }
 
     internal static LocalItemTemplate Template(uint id)

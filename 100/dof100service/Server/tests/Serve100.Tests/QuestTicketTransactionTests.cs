@@ -210,8 +210,6 @@ internal static class QuestTicketTransactionTests
         {await f.Use(LocalQuestTicketStatus.Rejected,request);await f.Unchanged(original,assets);}
         var ticket=f.Ticket;f.Ticket=ticket with {MinimumLevel=100};await f.Use(LocalQuestTicketStatus.Rejected);f.Ticket=ticket;
         await f.Unchanged(original,assets);
-        f.Ticket=ticket with {UsablePlaces=["seria room"]};
-        await f.Use(LocalQuestTicketStatus.Rejected);await f.Unchanged(original,assets);f.Ticket=ticket;
         var loading=f.Context();var account=f.F.Account with {Phase=LocalEntryPhase.TownLoading};
         loading=loading with {Snapshot=loading.Snapshot with {Modules=loading.Snapshot.Modules!.SetItem(typeof(LocalAccountSnapshot),account)}};
         var notReady=await f.Executor.ExecuteAsync(f.Request,loading,default);

@@ -244,6 +244,9 @@ internal static class LegacyRaidDungeonTests
         Check.True(!catalog.AvailableForCharacter(49,granted).Contains(5341u));
         Check.True(!catalog.AvailableForCharacter(193,player).Contains(LocalCountedDungeon.Revelation));
         Check.True(!LocalCountedDungeon.Eligible(114,400000096,granted,false));
+        var eventMaps=catalog.PreparedDefinitions().Where(d=>d.EventDungeon).ToArray();
+        Check.Equal(9,eventMaps.Length);
+        Check.True(eventMaps.All(d=>d.Id==LocalCountedDungeon.WeeklyRift));
         var disaster=Enumerable.Range(0,10).Select(i=>catalog.GetForCharacter(49,5340,granted,0,[],2,(uint)i)!).ToArray();
         Check.Equal(10,disaster.Select(d=>(d.Id,d.MazeIndex)).Distinct().Count());
         Check.True(disaster.All(d=>d is {Id:>=5341 and <=5345,Difficulty:2,Rooms.Length:12}));

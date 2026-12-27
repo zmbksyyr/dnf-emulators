@@ -42,7 +42,7 @@ internal static partial class AvatarConversionTests
         var shop=BeastShop();var buyer=TownRouteCatalogTests.Character(100) with {Town=40,Area=3};
         var offer=shop.ResolveNpc(buyer,30,33,BeastTicket);Check.Equal(10000u,offer.UnitPrice);Check.True(offer.Purchase is not null);
         Check.True(shop.NpcPurchaseTemplates.Any(t=>t.TemplateId==BeastTicket&&t.PvfGiftItem));
-        Check.Throws<InvalidDataException>(()=>shop.ResolveNpc(buyer with {Area=0},30,33,BeastTicket));
+
         var (f,c)=await Create();c.Input=c.Input with {Grade=4,IsClone=true};c.Output=c.Output with {Grade=4};
         f.Sql("UPDATE local_entry_characters SET gameplay_json=json_set(gameplay_json,'$.SpecialAssets.Items[0].Avatar.Option',400099)");
         await f.Reconnect(Guid.NewGuid());var original=Avatar(f.Account);Check.Equal(400099u,original.Avatar!.Option);

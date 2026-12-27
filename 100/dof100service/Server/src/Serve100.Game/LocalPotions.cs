@@ -20,32 +20,9 @@ public enum LocalPotionNativeAbnormalStatus : byte
 {Freeze=1,Poison=2,Stun=3,Blind=5,Stone=7,Sleep=8,Burn=9,Bleeding=11,Confuse=15}
 public sealed record LocalPotionSpecificStatusRecovery(LocalPotionNativeAbnormalStatus Status,uint MaximumLevel);
 // The matched ordinary-item callback consumes all five native summon fields.
-// 任务 6543/6544 中的普通人偶与活动 8008 分开核对。2600154 是 NPC，不能代替战斗 APC。
 public sealed record LocalPotionNativeApcSummon(uint ActorCode,byte Level,uint DurationMilliseconds,int NativeFlag)
 {
-    // 存档收据在没有 PVF 的重读路径也要验证原道具与 APC 的对应关系。
-    private static readonly Dictionary<uint,(uint Actor,byte Level,byte Minimum)> Dolls=new()
-    {
-        [8008]=(5409,60,1), [2600029]=(5405,25,25), [2600030]=(10407,25,25),
-        [2600031]=(15407,25,25), [2600032]=(20413,25,25), [2600033]=(20414,30,30),
-        [2600034]=(415,30,30), [2600035]=(416,30,30), [2600036]=(10406,30,30),
-        [2600037]=(15408,35,35), [2600038]=(20409,35,35), [2600039]=(413,35,35),
-        [2600040]=(414,35,35), [2600041]=(10405,40,40), [2600042]=(20410,40,40),
-        [2600043]=(20411,40,40), [2600044]=(5401,40,40), [2600045]=(5404,55,55),
-        [2600046]=(10408,45,45), [2600047]=(15405,45,45), [2600048]=(15406,50,50),
-        [2600049]=(5403,50,50), [2600050]=(5402,50,50), [2600051]=(418,55,55),
-        [2600052]=(20412,45,45), [2600053]=(417,55,55), [2600258]=(15409,70,60),
-        [2600259]=(15410,70,60), [2600260]=(20417,70,60), [2600261]=(5409,70,60),
-        [2600262]=(5311,70,35), [2600263]=(5410,70,35), [2600264]=(25301,70,35),
-        [2600265]=(424,70,35), [2600578]=(10415,70,70), [2600579]=(30411,65,65),
-        [2600580]=(36405,60,60), [2600581]=(20901,50,50), [2600582]=(40900,50,50),
-        [10015717]=(1303,85,80), [10015719]=(56300,75,70), [10015720]=(11303,80,75),
-        [10015721]=(26302,80,75),
-    };
-    public static (uint Actor,byte Level,byte Minimum) Source(uint template)=>Dolls.GetValueOrDefault(template);
-    public bool Supported=>DurationMilliseconds==900000&&NativeFlag==1&&Dolls.Values.Any(d=>d.Actor==ActorCode&&d.Level==Level);
-    public bool Matches(uint template)=>Dolls.TryGetValue(template,out var d)&&d.Actor==ActorCode&&d.Level==Level
-        &&DurationMilliseconds==900000&&NativeFlag==1;
+    public bool Supported=>ActorCode>0&&Level>0&&DurationMilliseconds is >0 and <=int.MaxValue;
 }
 // These names identify verified PVF properties, not protocol enum values or
 // server stat units. The native effect63 keeps the raw signed amount itself.
@@ -87,6 +64,8 @@ public sealed record LocalPotionDefinition(uint TemplateId,string ResourceHash,b
     public bool ClientEffect { get; init; }
     // PVF 的 action usable place 为 [dungeon]，但没有限定具体副本。
     public bool DungeonOnly { get; init; }
+    // 无限次使用的道具不扣数量，只计冷却。
+    public bool Unlimited { get; init; }
     public byte? WeeklyDeletionDay { get; init; }
     public LocalPotionNativeSelfStats? NativeSelfStats { get; init; }
 }
@@ -159,76 +138,22 @@ public static class LocalPotionRules
             ||definition.NativeAnyStatusRecoveryLevel is not null||definition.NativeSelfStatusRecovery is not null
             ||definition.NativeSelfStatChanges is not null||definition.NativeApcSummon is not null))
             throw new InvalidDataException("Town potions require a single qualified effect outside a dungeon");
-        var expectedStats=OculusStats(definition.TemplateId);
-        if((expectedStats is not null||definition.NativeSelfStats is not null)&&(definition.NativeSelfStats is not {} stats||stats!=expectedStats
-            ||definition.Hp is not null||definition.Mp is not null||definition.WeeklyDeletionDay!=4
-            ||definition.CooldownGroup!=10||definition.CooldownMilliseconds!=stats.DurationMilliseconds
-            ||definition.MinimumLevel!=(stats.JumpPower!=0?45:1)||definition.MaximumLevel!=255||definition.UsableJobs!=ushort.MaxValue
-            ||definition.Dungeons is null||!definition.Dungeons.SetEquals(definition.TemplateId is 10313330 or 10313331 or 10313949
-                ?new uint[]{100000007,100002669}:new uint[]{400000389})))
-            throw new InvalidDataException("Native Oculus stat potion differs from its complete matched resource effect");
-        var raidScope=LocalRaidPotions.Dungeons(definition.TemplateId);
-        if(definition.NativeRaidAttack!=LocalRaidPotions.Attack(definition.TemplateId)
-            ||definition.NativeRaidAttack is not null&&(definition.Hp is not null||definition.Mp is not null
-                ||definition.NativeAnyStatusRecoveryLevel is not null||definition.NativeSelfStatusRecovery is not null
-                ||definition.NativeSelfStatChanges is not null||definition.NativeApcSummon is not null))
-            throw new InvalidDataException("Raid attack potion differs from its native effect");
-        if(definition.Dungeons is null||(raidScope is null?definition.Dungeons.Count>2&&!definition.ClientEffect:!raidScope.SetEquals(definition.Dungeons))
-            ||definition.Dungeons.Any(id=>id is 0 or uint.MaxValue)
-            ||(definition.DungeonOnly||!definition.Dungeons.IsEmpty)&&(run is null||!LocalRevivalRules.Active(account,run)||run.Death is not null
-                ||run.DungeonCleared||run.Definition is null||!definition.Dungeons.IsEmpty&&!definition.Dungeons.Contains(run.Definition.Id)
-                ||run.Room is not {} room||!run.InitializedRooms.Contains((room.X,room.Y))
-                ||!LocalDungeonNavigation.OrderedRooms(run.Definition).Contains(room)))
-            throw new InvalidDataException("Potion requires its resource-authorized live dungeon");
-        if(now<=0||use.List!=0||use.Reserved!=0||use.NativeReference==0||use.TemplateId!=definition.TemplateId
-            ||!townEffect&&!definition.ClientEffect&&definition.Hp is null&&definition.Mp is null&&definition.NativeSelfStats is null&&definition.NativeAnyStatusRecoveryLevel is null
-                &&definition.NativeSelfStatusRecovery is null&&definition.NativeSelfStatChanges is null&&definition.NativeApcSummon is null&&definition.NativeRaidAttack is null
-            ||definition.NativeApcSummon is {} summon&&(!summon.Matches(definition.TemplateId)
-                ||LocalPotionNativeApcSummon.Source(definition.TemplateId).Minimum!=definition.MinimumLevel
-                ||definition.CooldownGroup!=100||definition.CooldownMilliseconds!=900000||definition.Hp is not null||definition.Mp is not null
-                ||definition.NativeAnyStatusRecoveryLevel is not null||definition.NativeSelfStatusRecovery is not null||definition.NativeSelfStatChanges is not null||definition.NativeSelfStats is not null)
+        // 场景限制来自 PVF 的可使用场所和副本列表。
+        if(definition.Dungeons is null||(definition.DungeonOnly||!definition.Dungeons.IsEmpty)
+            &&(run is null||!LocalRevivalRules.Active(account,run)||run.Death is not null||run.Definition is null
+                ||!definition.Dungeons.IsEmpty&&!definition.Dungeons.Contains(run.Definition.Id)))
+            throw LocalUseItemRules.Refuse("该道具只能在指定副本内使用。");
+        if(now<=0||use.List!=0||use.TemplateId!=definition.TemplateId||definition.CooldownMilliseconds>int.MaxValue
             ||definition.NativeSelfStatChanges is {} ordinaryStats&&!ValidNativeSelfStats(ordinaryStats)
-            ||definition.NativeAnyStatusRecoveryLevel is >int.MaxValue
-            ||definition.NativeAnyStatusRecoveryLevel is not null&&definition.NativeSelfStatusRecovery is not null
-            ||definition.NativeSelfStatusRecovery is {} cure&&(cure.MaximumLevel>int.MaxValue||cure.Status is not
-                (LocalPotionNativeAbnormalStatus.Freeze or LocalPotionNativeAbnormalStatus.Poison or LocalPotionNativeAbnormalStatus.Stun
-                    or LocalPotionNativeAbnormalStatus.Blind or LocalPotionNativeAbnormalStatus.Stone or LocalPotionNativeAbnormalStatus.Sleep
-                    or LocalPotionNativeAbnormalStatus.Burn or LocalPotionNativeAbnormalStatus.Bleeding or LocalPotionNativeAbnormalStatus.Confuse))
-            ||definition.MinimumLevel==0||definition.MaximumLevel<definition.MinimumLevel
-            ||definition.ResourceHash is not {Length:64}||!definition.ResourceHash.All(Uri.IsHexDigit)||definition.CooldownMilliseconds>int.MaxValue
-            ||character.Job>15||character.Level<definition.MinimumLevel||character.Level>definition.MaximumLevel
-            ||(definition.UsableJobs&(1<<character.Job))==0||!character.Gameplay.Initialized||character.Gameplay.Progression.Hp==0)
-            throw new InvalidDataException("Potion identity, level, job or life state is not qualified");
-        var source=LocalItemRules.All(before).SingleOrDefault(i=>i.Location==0&&i.Slot==use.Slot)
-            ??throw new InvalidDataException("Potion source slot is empty");
-        if(definition.WeeklyDeletionDay is {} day&&(day>6||!source.Template.PvfGiftItem
-            ||source.Template.WeeklyDeletionDay!=day||source.Attributes.ExpiresAt is null))
-            throw new InvalidDataException("Potion source has no frozen resource deletion deadline");
-        if(definition.NativeSelfStats is not null&&(source.Template.StackLimit!=5||source.Template.DailyDeletion
-            ||source.Template.MinimumLevel!=definition.MinimumLevel||source.Template.UsableJobs!=definition.UsableJobs
-            ||source.Template.RelativeLifetimeSeconds!=0||source.Template.ResourceExpiration is not null
-            ||source.Template.AccountAfterFirstTrade||source.Template.InitialSealed))
-            throw new InvalidDataException("Native Oculus stat potion source has a different acquisition policy");
-        if(source.Template.TemplateId!=use.TemplateId||source.Template.Kind!=LocalItemKind.Stackable
-            ||source.Template.ResourceHash!=definition.ResourceHash||source.InstanceId==Guid.Empty||source.Count==0
-            ||!LocalItemQuickSlots.OpenInventory(source,before)||source.Template.FirstBagSlot!=65
-            ||source.Attributes.Locked||source.Attributes.ExpiresAt is {} expiry&&expiry<=now/1000
-            ||source.Template.ResourceExpiration is {} resourceExpiry&&resourceExpiry<=now/1000
-            ||!source.Detail.IsEmpty||!LocalItemRules.OrdinaryNew(source))
-            throw new InvalidDataException("Potion source, resource identity, expiry, lock or core is not qualified");
-        if(definition.AcquisitionTemplate is {} acquired
-            &&(source.Template.ResourceExpiration!=acquired.ResourceExpiration||source.Template.RelativeLifetimeSeconds!=acquired.RelativeLifetimeSeconds
-                ||source.Template.DailyDeletion!=acquired.DailyDeletion||!LocalItemRules.SameAcquisitionWeekday(source.Template,acquired)
-                ||source.Template.FatigueTimeMonthlyDeletion!=acquired.FatigueTimeMonthlyDeletion
-                ||(acquired.ResourceExpiration is not null||acquired.RelativeLifetimeSeconds!=0||acquired.DailyDeletion
-                    ||acquired.WeeklyDeletionDay is not null||acquired.FatigueTimeMonthlyDeletion)
-                    &&source.Attributes.ExpiresAt is null))
-            throw new InvalidDataException("Potion source lacks its frozen acquisition lifetime");
+            ||character.Job>15||!character.Gameplay.Initialized||character.Gameplay.Progression.Hp==0)
+            throw new InvalidDataException("Potion request or life state is not qualified");
+        LocalUseItemRules.RequireCharacter(character,definition.MinimumLevel,definition.MaximumLevel,definition.UsableJobs);
+        var source=LocalUseItemRules.Source(before,use.Slot,use.TemplateId,now);
         string key=definition.CooldownGroup is {} group?$"group:{group}":$"item:{definition.TemplateId}";
         var cooldowns=character.Gameplay.PotionCooldowns;
         if(cooldowns is null||cooldowns.Count>4096||cooldowns.Any(p=>p.Value<0||p.Key.Length>32||!ValidKey(p.Key)))
             throw new InvalidDataException("Saved potion cooldown state is invalid");
-        if(cooldowns.GetValueOrDefault(key)>now)throw new InvalidDataException("Potion cooldown has not elapsed");
+        if(cooldowns.GetValueOrDefault(key)>now)throw LocalUseItemRules.Refuse("道具冷却中，请稍后再用。");
         var progression=character.Gameplay.Progression;
         uint hp=Recover(progression.Hp,character.Stats.Get("hp_max"),definition.Hp);
         uint mp=Recover(progression.Mp,character.Stats.Get("mp_max"),definition.Mp);
@@ -241,7 +166,7 @@ public static class LocalPotionRules
         var profile=character.Gameplay with {Progression=progression with {Hp=hp,Mp=mp},PotionCooldowns=cooldowns};
         if(definition.Wisdom is {} wisdom)profile=LocalWisdomPotionRules.Activate(profile,wisdom,now);
         if(definition.Upgrade is {} upgrade)profile=upgrade.Activate(profile,definition,now,guildMember);
-        if(LocalCargoOwl.Matches(use.TemplateId))return new(character with {Gameplay=profile},before);
+        if(definition.Unlimited||LocalCargoOwl.Matches(use.TemplateId))return new(character with {Gameplay=profile},before);
         var next=LocalTitleItemEvents.Used(character with {Gameplay=profile},source.Template.TemplateId);
         // This is an inventory decrement, not a one-time reward. Quantity and
         // cooldown are the durable facts; do not grow a permanent reward ledger
@@ -307,7 +232,7 @@ public sealed class LocalPotionExecutor(ILocalAssetsStore store,ILocalPotionCata
             bool owl=LocalCargoOwl.Matches(use.TemplateId);
             LocalDungeonState? summonRun=null;
             var definition=owl?LocalCargoOwl.Definition(account,assets,run,context.Snapshot.Get<LocalTownRecovery>(),use,out summonRun)
-                :catalog.GetPotion(use.TemplateId)??throw new InvalidDataException("Potion resource is unavailable or requires unsupported effects");
+                :catalog.GetPotion(use.TemplateId)??throw LocalUseItemRules.Refuse("服务端还没有这个道具的功能，道具已保留。");
             LocalDungeonPotionUses? dungeonUses=null;
             if(!owl&&run?.Definition is {} dungeon&&LocalRevivalRules.Active(account,run))
             {
@@ -318,15 +243,15 @@ public sealed class LocalPotionExecutor(ILocalAssetsStore store,ILocalPotionCata
                     // entry gets a new RunId. Only the committed outcome publishes it.
                     var prior=context.Snapshot.Get<LocalDungeonPotionUses>();
                     uint used=prior?.RunId==run.RunId&&prior.Dungeon==dungeon.Id?prior.Used:0;
-                    if(used>=maximum)return Reject(LocalPotionStatus.Rejected,"Dungeon potion limit reached");
+                    if(used>=maximum)return Reject(LocalPotionStatus.Rejected,"本副本内该道具的使用次数已用完。");
                     dungeonUses=new(run.RunId,dungeon.Id,used+1);
                 }
             }
             if(definition.NativeRaidAttack is not null&&(!clientDelegatedCombatEnabled||run is null||run.InCinematicLayer))
-                return Reject(LocalPotionStatus.Rejected,"Raid attack potion requires delegated combat in a battle room");
+                return Reject(LocalPotionStatus.Rejected,"该道具只能在副本战斗中使用。");
             if(definition.NativeApcSummon is not null&&(!clientDelegatedCombatEnabled||run is null
                 ||!LocalRevivalRules.Active(account,run)||run.InCinematicLayer))
-                return Reject(LocalPotionStatus.Rejected,"APC summon requires a loaded combat dungeon with local delegated combat enabled");
+                return Reject(LocalPotionStatus.Rejected,"该道具只能在副本战斗中使用。");
             long now=(clock??(()=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))();
             var plan=LocalPotionRules.Plan(account,assets,use,definition,now,run,
                 definition.Upgrade is {RequiresGuild:true}&&guildMember?.Invoke(account.Selected!.Id)==true);

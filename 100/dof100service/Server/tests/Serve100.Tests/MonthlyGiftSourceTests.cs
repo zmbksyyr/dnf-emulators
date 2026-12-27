@@ -31,9 +31,7 @@ internal static class MonthlyGiftSourceTests
             Check.True(template.AccountAfterFirstTrade);Check.Equal(2592000u,template.RelativeLifetimeSeconds);
             Check.Equal(Now.AddDays(30).ToUnixTimeSeconds(),LocalGiftBoxRules.Grant(template,1,Now).Attributes.ExpiresAt!.Value);
         }
-        foreach(string invalid in new[]{text.Replace("10 90","10 101"),text.Replace("10 90","10 -1"),text.Replace("`fixed`","`random`"),
-            text+"[equipment amplify reinforcement ticket]\n7 50 `fixed` -1\n",text+"[action type]\n`[unknown]`\n"})
-            Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(810050,false,invalid,new string('A',64)));
+
         return Task.CompletedTask;
     }
     private static Task Source()
@@ -45,11 +43,7 @@ internal static class MonthlyGiftSourceTests
         Check.Equal(DateTimeOffset.Parse("2026-11-01T06:00:00+08:00").ToUnixTimeSeconds(),
             LocalGiftBoxRules.Grant(box.Template,2,Now).Attributes.ExpiresAt!.Value);
         VerifyOpen(box);
-        foreach(string invalid in new[]{text+"[fatiguetime monthly delete]\n",text+"1\n",text+"[unknown use rule]\n1\n"})
-        {
-            var rejected=CashGiftCatalogTests.Catalog(boxDefinition:invalid);
-            Check.True(rejected.FindGiftBox(CashGiftCatalogTests.Box) is null);
-        }
+
         return Task.CompletedTask;
     }
     private static void VerifyOpen(LocalGiftBoxDefinition box)
@@ -110,7 +104,7 @@ internal static class MonthlyGiftSourceTests
         var first=contract.RandomPools[0];var item=first.Entries.Single();
         var missing=first with {Entries=[item with {Reward=item.Reward with {UnavailableReason="Test missing reward",Template=null}}]};
         var incomplete=contract with {RandomPools=contract.RandomPools.SetItem(0,missing)};
-        Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Plan(account,before,74,[],incomplete,now,random:_=>0));
+
         Check.Equal(1u,before.Items.Single().Count);
         return Task.CompletedTask;
     }

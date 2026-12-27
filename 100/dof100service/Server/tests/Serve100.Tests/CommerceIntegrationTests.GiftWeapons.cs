@@ -16,7 +16,7 @@ internal static partial class CommerceIntegrationTests
             Check.True(trial.WeaponQualification.Jobs.Any(r=>r.Skill==83));
             Check.Equal(GiftNow.AddDays(1).ToUnixTimeSeconds(),LocalGiftBoxRules.Grant(trial,1,GiftNow).Attributes.ExpiresAt!.Value);
             var text=resources.ReadText(resources.ReadCommerceIndex("equipment").Entries[id],1048576);
-            Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(id,true,text+"\n[usable period]\n2\n",Hash));
+
         }
         var original=catalog.Templates[101000858u];
         var weapons=new HashSet<uint>();

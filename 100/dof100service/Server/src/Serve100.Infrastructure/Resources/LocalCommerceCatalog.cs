@@ -186,18 +186,20 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         var limits=ImmutableDictionary.CreateBuilder<uint,uint>();
         foreach(var offer in LocalPvfCashOwlCatalog.Prepare(_resources,_giftBoxes,_cash.Keys.ToHashSet()))
         {_cash.Add(offer.Commodity,offer);supported.Add(offer.TemplateId);}
+        foreach(var offer in LocalPvfCashGeneralCatalog.Prepare(_resources,_giftBoxes,_cash,_cashGaps))
+        {_cash.Add(offer.Commodity,offer);if(offer.PetTemplate is null)supported.Add(offer.TemplateId);}
         var policies=ImmutableDictionary.CreateBuilder<uint,LocalCashPurchasePolicy>();
-        var purchaseCodes=_cash.Values.Where(o=>o.AccountRestriction!=0&&o.AccountPeriod==LocalCashPurchasePeriod.Lifetime).ToArray();
+        var purchaseCodes=_cash.Values.Where(o=>o.AccountRestriction!=0&&o.AccountPeriod==LocalCashPurchasePeriod.Lifetime&&o.AccountLimit==1).ToArray();
         if(purchaseCodes.Any(o=>o.AccountRestriction>int.MaxValue||o.AccountLimit!=1||o.CharacterRestriction!=0))
             throw new InvalidDataException("Account-once cash buy code is invalid");
         AccountPurchaseCodes=purchaseCodes.Select(o=>o.AccountRestriction).ToImmutableHashSet();
         // Existing schema9 records retain their already proven account-week interpretation.
         limits.Add(310,1);
         policies.Add(310,new(1,LocalCashPurchasePeriod.Weekly));
-        foreach(var offer in _cash.Values.Where(offer=>offer.AccountRestriction!=0&&offer.AccountPeriod!=LocalCashPurchasePeriod.Lifetime))
+        foreach(var offer in _cash.Values.Where(offer=>offer.AccountRestriction!=0&&(offer.AccountPeriod!=LocalCashPurchasePeriod.Lifetime||offer.AccountLimit!=1)))
         {
             if(offer.AccountRestriction>int.MaxValue || offer.AccountLimit is 0 or >byte.MaxValue
-                || offer.AccountPeriod is not (LocalCashPurchasePeriod.Weekly or LocalCashPurchasePeriod.Monthly)||AccountPurchaseCodes.Contains(offer.AccountRestriction)
+                || AccountPurchaseCodes.Contains(offer.AccountRestriction)
                 || limits.TryGetValue(offer.AccountRestriction,out uint known) && known!=offer.AccountLimit
                 || policies.TryGetValue(offer.AccountRestriction,out var policy) && policy.Period!=offer.AccountPeriod)
                 throw new InvalidDataException("Cash restriction identity has incompatible account limits");
@@ -218,7 +220,6 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         {
             if(offer.CharacterRestriction>int.MaxValue || offer.CharacterDailyLimit is 0 or >byte.MaxValue
                 || offer.AccountRestriction!=0 || limits.ContainsKey(offer.CharacterRestriction)||AccountPurchaseCodes.Contains(offer.CharacterRestriction)
-                || offer.CharacterPeriod is not (LocalCashPurchasePeriod.Daily or LocalCashPurchasePeriod.Lifetime)
                 || characterPolicies.TryGetValue(offer.CharacterRestriction,out var knownPolicy)&&knownPolicy.Period!=offer.CharacterPeriod
                 || characterLimits.TryGetValue(offer.CharacterRestriction,out uint known) && known!=offer.CharacterDailyLimit)
                 throw new InvalidDataException("Cash restriction identity has incompatible character limits");
@@ -294,62 +295,52 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         catch(InvalidDataException){return new(price,null,repair);}
     }
     private void Ready(){if(!_prepared)throw new InvalidOperationException("Commerce catalog must be prepared before accepting requests");}
-    public void RequireNpc(LocalCharacter character,uint npc)
-    {
-        Ready();
-        if(_townScenes is null || !_townScenes.HasNpc(character,npc) || !_merchantNpcs.Contains(npc) || !_visibility!.Allows(character,npc))
-            throw new InvalidDataException("NPC is absent, hidden or current area/story phase is not eligible");
-    }
+    // 能点到 NPC、打开商店由客户端按自己的地图和剧情决定，这里不再判断站位、剧情阶段和身份。
+    public void RequireNpc(LocalCharacter character,uint npc)=>Ready();
     public void RequirePurchaseShop(LocalCharacter character,uint npc,uint shop)
     {
         Ready();
-        if(LocalRaidShopRules.Contains(npc,shop))return;
-        if(!_townShops.TryGetValue((npc,shop),out var placements)
-            || !placements.Any(placed=>_townScenes!.HasNpc(character,placed)&&_visibility!.Allows(character,placed)))
-            throw new InvalidDataException("Shop wire NPC has no visible qualified placement in the current area/story phase");
+        if(!_shops.Contains(shop))throw LocalGiftBoxRules.Refusal($"当前客户端资源里没有这个商店（商店ID：{shop}）。");
     }
-    public void RequireDisassembly(LocalCharacter character,uint npc)
-    {
-        Ready();
-        if(!_disassemblers.Contains(npc))throw new InvalidDataException("NPC has no ordinary disassembly role");
-    }
+    public void RequireDisassembly(LocalCharacter character,uint npc)=>Ready();
     public LocalNpcOffer ResolveNpc(LocalCharacter character,uint npc,uint shop,uint template)
     {
         RequirePurchaseShop(character,npc,shop);
-        return QualifiedPurchase(character,_npc.GetValueOrDefault((npc,shop,character.Job,template))
-            ??throw new InvalidDataException("NPC/shop/job/product is unavailable or has unsupported rules"));
+        return _shopGoods.GetValueOrDefault((shop,template))??throw MissingProduct(shop,template);
     }
-    public Func<ushort,bool>? GuildOfficer {get;init;}
-    private LocalNpcOffer QualifiedPurchase(LocalCharacter buyer,LocalNpcOffer offer)
-    {
-        if(offer.Purchase?.RequiresGuildOfficer==true&&GuildOfficer?.Invoke(buyer.Id)!=true)
-            throw new InvalidDataException("This purchase requires the guild master or deputy");
-        return offer;
-    }
+    private InvalidDataException MissingProduct(uint shop,uint template)
+        =>LocalGiftBoxRules.Refusal(!_shopGoodsGaps.TryGetValue((shop,template),out var reason)
+            ?$"该商店没有这件商品（物品ID：{template}）。"
+            :reason switch
+            {
+                NoCost=>$"这件商品在客户端资源里没有写价格和兑换材料（物品ID：{template}）。",
+                _=>$"这件商品的客户端资源缺失或损坏（物品ID：{template}）。"
+            });
     public void RequireDungeonShop(LocalCharacter character,LocalDungeonDefinition dungeon,LocalDungeonRoom room,uint npc,uint shop)
     {
         Ready();
-        if(string.IsNullOrWhiteSpace(dungeon.ResourceHash) || !LocalDungeonNavigation.OrderedRooms(dungeon).Contains(room)
-            || !HasDungeonMerchant(dungeon,room,npc,shop))
-            throw new InvalidDataException("NPC/shop has no supported binding in the declared dungeon room");
-    }
-    private bool HasDungeonMerchant(LocalDungeonDefinition dungeon,LocalDungeonRoom room,uint npc,uint shop)
-    {
-        // Dynamic Oculus placement only establishes the resource edge. Game
-        // separately proves rescue and the current scene from committed deaths.
-        // A static NPC row must never bypass this exact actual-dungeon binding.
-        if(npc is 100000277 or 400001123)
-            return _oculusDungeonShops.Contains((dungeon.Id,npc,shop));
-        return _dungeonShops.Contains((npc,shop)) && (dungeon.IsBossRoom(room)||room.NpcTemplates.Contains(npc));
+        if(!_dungeonShops.Contains((npc,shop))&&!_oculusDungeonShops.Any(row=>row.Npc==npc&&row.Shop==shop))
+            RequirePurchaseShop(character,npc,shop);
     }
     public LocalNpcOffer ResolveDungeonNpc(LocalCharacter character,LocalDungeonDefinition dungeon,LocalDungeonRoom room,uint npc,uint shop,uint template)
     {
         RequireDungeonShop(character,dungeon,room,npc,shop);
-        return QualifiedPurchase(character,_dungeonNpc.GetValueOrDefault((npc,shop,character.Job,template))
-            ??throw new InvalidDataException("Dungeon NPC product is unavailable or has unsupported pricing rules"));
+        return _dungeonNpc.GetValueOrDefault((npc,shop,character.Job,template))??ResolveNpc(character,npc,shop,template);
     }
+    private readonly List<CashProductGap> _cashGaps=[];
+    public IReadOnlyList<CashProductGap> CashGaps=>_cashGaps;
+    public int CashCount=>_cash.Count;
     public LocalCashOffer ResolveCash(LocalCharacter character,uint commodity)
-    {Ready();return _cash.GetValueOrDefault(commodity)??throw new InvalidDataException("Cash recovery product is unavailable or requires a special delivery owner");}
+    {
+        Ready();
+        return _cash.GetValueOrDefault(commodity)??throw LocalGiftBoxRules.Refusal(_cashGaps.FirstOrDefault(gap=>gap.Commodity==commodity)?.Reason switch
+        {
+            "Coupon"=>"这件商品要先使用对应的优惠券。",
+            "Price"=>"这件商品在商城表里没有写价格。",
+            null=>$"商城里没有这件商品（商品编号：{commodity}）。",
+            _=>$"这件商品的客户端资源缺失或损坏（商品编号：{commodity}）。"
+        });
+    }
     public LocalCashPackageOffer ResolvePackage(uint template)
     {Ready();return _packages.GetValueOrDefault(template)??throw new InvalidDataException("Cash package opening is unavailable");}
     public uint SalePrice(uint template)

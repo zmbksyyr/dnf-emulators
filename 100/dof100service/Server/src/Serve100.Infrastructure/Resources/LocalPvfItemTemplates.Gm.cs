@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Serve100.Game;
@@ -119,62 +118,7 @@ public sealed partial class LocalPvfItemTemplates : ILocalGrantedQuestTickets
         for(int i=types.Length-2;i>=0;i--)definition=definition.Remove(types[i].Start,types[i].End-types[i].Start);
         if(types.Length>1)script=new GiftResourceScript(definition);
         if(equipment&&Regex.IsMatch(script.Section("equipment type"),@"^`\[(?:[^\]]+ avatar|creature|artifact (?:red|blue|green))\]`(?:\s+\d+)?$"))return null;
-        try{return LocalPvfGiftItemTemplates.Parse(id,equipment,definition,hash,tokens);}
-        catch(InvalidDataException){/* Use-action fields cannot disqualify an intact source instance. */}
-        if(!equipment&&id is 0 or 1 or 2)
-            throw new InvalidDataException("Virtual balances require their wallet owner");
-        if(script.Fields.Any(f=>f.Name=="usable period after unsealing"))
-            throw new InvalidDataException("GM acquisition needs the deferred unsealing lifetime owner");
-        string titleExpiry=script.Section("title expiry date");
-        if(titleExpiry.Length!=0&&!Regex.IsMatch(titleExpiry,@"^`\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}`$"))
-            throw new InvalidDataException("GM title expiration grammar is unsupported");
-        string type=script.Section(equipment?"equipment type":"stackable type");
-        var match=Regex.Match(type,@"^`\[([^\]]+)\]`(?:\s+\d+)*$");
-        if(!match.Success)throw new InvalidDataException("GM item has no valid resource classification");
-        string label=match.Groups[1].Value;
-        string storage=label switch
-        {
-            "material" or "material instant item"=>"material",
-            "material expert job"=>"material expert job",
-            "flag gem" when type=="`[flag gem]` 0"=>"flag gem",
-            "quest"=>"quest",
-            _=>"waste"
-        };
-        var plain=new StringBuilder();
-        void Field(string name,string value)=>plain.Append('[').Append(name).Append("]\n").Append(value).Append('\n');
-        Field("minimum level",script.Section("minimum level") is "" or "0"?"1":script.Section("minimum level"));
-        string jobs=script.Section("usable job") is ""?"`[all]`":script.Section("usable job");
-        if(!equipment)
-        {
-            try{_ = Parse(3,false,"[stackable type]\n`[material]` 0\n[usable job]\n"+jobs+"\n",hash);}
-            catch(InvalidDataException){jobs="`[all]`";} // Malformed use-only job labels do not block administrative storage.
-        }
-        Field("usable job",jobs);
-        Field("/usable job","");
-        Field(equipment?"equipment type":"stackable type",equipment?type:$"`[{storage}]` 0");
-        if(titleExpiry.Length!=0)Field("expiration date",titleExpiry);
-        // These are creation facts. Effect payloads, package contents and UI previews
-        // remain in the original PVF and do not become newly authorized use effects.
-        foreach(string name in new[]{"durability","stack limit","attach type","trade limit","trade limit max",
-            "expiration date","usable period","daily delete item","weekly delete item","fatiguetime monthly delete"})
-            foreach(var field in script.Fields.Where(f=>f.Name==name))
-            {
-                if(name=="trade limit"&&script.Section("attach type")=="`[account]`")continue;
-                if(name=="usable period"&&Regex.IsMatch(field.Value,@"^`\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}`$"))Field("expiration date",field.Value);
-                else Field(name,field.Value=="`[trade limit] 1`"?"`[trade limit]`":field.Value);
-            }
-        if(equipment&&HasQualificationField(definition))
-        {
-            Field("required job skill",script.Section("required job skill"));Field("/required job skill","");
-        }
-        var result=LocalPvfGiftItemTemplates.Parse(id,equipment,plain.ToString(),hash,tokens) with {PvfGiftItem=true};
-        if(!equipment&&label=="avatar emblem")result=result with {FirstBagSlot=289,LastBagSlot=360};
-        if(!equipment&&label is "feed" or "creature" or "creature expitem")
-            result=result with {PetConsumable=true,FirstBagSlot=216,LastBagSlot=271};
-        if(script.Fields.Any(f=>f.Name=="stack in account common item inventory"))
-            result=result with {AccountCommonInventory=true};
-        if(!LocalItemRules.ValidTemplate(result))throw new InvalidDataException("GM acquisition template is invalid");
-        return result;
+        return LocalPvfGiftItemTemplates.Parse(id,equipment,definition,hash,tokens);
     }
     internal static string NormalizeGmFields(string definition)
     {

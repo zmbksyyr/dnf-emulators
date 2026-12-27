@@ -23,6 +23,7 @@ internal static class ItemQuickSlotsTests
         yield return("Item quick slots acquisitions merge first then quick slots then bag with complete capacity and equipment policy",Acquisition);
         yield return("Item quick slots full consumable pages merge reuse debits and relocate pickups without overlapping grants",FullConsumables);
         yield return("Inventory acquisition native delta replaces consumed slot preserves wallet and excludes movement replay and owner changes",Projection);
+        yield return("Item gain notice covers committed bag gains once, late gains and pickup, never movement",GainNotice);
         yield return("Inventory acquisition mail real TCP delta rollback merge UID reopen and no false replay hint",CommerceIntegrationTests.AcquisitionMailTcp);
         yield return("Inventory acquisition equipment real TCP keeps native new-instance delta and replay full projection",CommerceIntegrationTests.AcquisitionEquipmentTcp);
         yield return("Item quick slots SQLite rollback reopen potion debit reward merge and discard preserve one UID",Storage);
@@ -203,6 +204,69 @@ internal static class ItemQuickSlotsTests
         Check.True(!LocalInventoryAcquisitionModule.HasAcquisition(before,split));
         Check.Equal((ushort)3,LocalCommercePackets.ReadGiftBoxUse(Convert.FromHexString("030001000000")).Slot);
         Check.Equal((ushort)8,LocalCommercePackets.ReadCashPackageOpen(Convert.FromHexString("080000")));
+    }
+    private sealed record PublishCommand(params IModuleState[] States):SessionCommand;
+    private sealed record PublishOutcome(ImmutableArray<IModuleState> StateChanges):IModuleOutcome{public string Status=>"Published";}
+    private sealed class PublishExecutor:ICommandExecutor
+    {
+        public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
+            =>new(new CommandEffect("Published",new PublishOutcome(((PublishCommand)command).States.ToImmutableArray())));
+    }
+    private sealed class PublishHandler:IFrameHandler
+    {
+        public IModuleState[] Next=[];
+        public string Outcome="Published";
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {if(Next.Length!=0)await context.Session.SubmitAsync(new PublishCommand(Next),token);Next=[];return new(Outcome);}
+    }
+    private static async Task GainNotice()
+    {
+        var f=await PotionTests.Fixture.Create();var before=f.F.Assets;var account=f.F.Account;
+        var source=LocalItemRules.All(before).Single(r=>r.Template.TemplateId==10);
+        LocalAssetsSnapshot With(LocalAssetsSnapshot prior,uint count)=>prior with {Revision=prior.Revision+1,
+            Items=prior.Items.Select(r=>r.InstanceId==source.InstanceId?r with {Count=count}:r).ToImmutableArray()};
+        await using var session=new GameSession(8,new PublishExecutor());
+        var inner=new PublishHandler();var lines=new List<string>();
+        var routes=LocalItemGainNoticeModule.Routes(new ushort[]{64,43,27,1715}.Select(op=>new KeyValuePair<RouteKey,IFrameHandler>(
+            new(TransportKind.Game,PacketDirection.ClientToServer,1,op),inner)),id=>id==10?"测试药水":null).ToDictionary(r=>r.Key.Opcode,r=>r.Value);
+        var context=new RouteContext(session,(frame,_)=>
+        {
+            var wire=PacketCodec.Decode(frame,TransportKind.Game,PacketDirection.ServerToClient);
+            Check.Equal((ushort)488,wire.Opcode);Check.Equal((byte)2,wire.Body[0]);
+            lines.Add(System.Text.Encoding.GetEncoding(936).GetString(wire.Body.AsSpan(5)));return ValueTask.CompletedTask;
+        },(_,_)=>ValueTask.CompletedTask);
+        async Task Run(ushort op,params IModuleState[] next)
+        {
+            inner.Next=next;
+            await routes[op].HandleAsync(PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,op,1,[]),
+                TransportKind.Game,PacketDirection.ClientToServer),context,default);
+        }
+        // 首次进城只建立基线。
+        await Run(64,account,before);Check.Equal(0,lines.Count);
+        var bought=With(before,source.Count+3);await Run(64,account,bought);
+        Check.Equal("获得 [测试药水] x3",lines.Single());
+        await Run(1715);Check.Equal(1,lines.Count);
+        // 拾取由客户端自带提示。
+        var picked=With(bought,source.Count+5);await Run(43,account,picked);Check.Equal(1,lines.Count);
+        // 请求之外入包的物品由下一次请求补发。
+        var late=With(picked,source.Count+6);await session.SubmitAsync(new PublishCommand(account,late));
+        await Run(1715);Check.Equal(2,lines.Count);Check.Equal("获得 [测试药水] x1",lines[1]);
+        // 开礼盒成功由客户端自带提示；失败时仍补发请求之外的入包。
+        var opened=late;
+        foreach(string outcome in new[]{"LocalTalismanApplied","LocalLotteryOpened"})
+        {
+            opened=With(opened,LocalItemRules.All(opened).Single(r=>r.InstanceId==source.InstanceId).Count+1);
+            inner.Outcome=outcome;await Run(27,account,opened);await Run(1715);Check.Equal(2,lines.Count);
+        }
+        opened=With(opened,LocalItemRules.All(opened).Single(r=>r.InstanceId==source.InstanceId).Count+1);
+        inner.Outcome="LocalLotteryRejected";await Run(27,account,opened);Check.Equal(3,lines.Count);
+        lines.RemoveAt(2);inner.Outcome="Published";
+        // 消耗、换位和拆分不提示。
+        var used=With(opened,1);await Run(64,account,used);
+        await Run(64,account,used with {Revision=used.Revision+1,Items=used.Items.Select(r=>r with {Slot=(ushort)(r.Slot+1)}).ToImmutableArray()});
+        Check.Equal(2,lines.Count);
+        var many=LocalItemGainNoticeModule.Lines(Enumerable.Range(1,20).Select(i=>((uint)i,(long)i)).ToArray(),_=>null).ToArray();
+        Check.True(many.Length>1&&many.All(line=>line.StartsWith("获得 [物品 ",StringComparison.Ordinal)&&line.Length<=60));
     }
     internal static LocalItemTemplate[] OrdinaryTypes()=>
     [

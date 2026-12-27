@@ -57,8 +57,8 @@ public static class LocalExperienceItemRules
     {
         const string group="group:326";
         var kept=ImmutableDictionary<string,long>.Empty;
-        if(gameplay.QuestGrowth is {ExpiresAt:>0} drug&&gameplay.PotionCooldowns.GetValueOrDefault(group)==drug.ExpiresAt)
-            kept=kept.Add(group,drug.ExpiresAt);
+        if(gameplay.QuestGrowth is {ExpiresAt:>0} drug&&gameplay.PotionCooldowns.GetValueOrDefault(group)>0)
+            kept=kept.Add(group,gameplay.PotionCooldowns[group]);
         // Some potions have a ten-minute cooldown but a thirty-minute effect.
         if(gameplay.ClearGrowth is {} clear&&gameplay.PotionCooldowns.TryGetValue(clear.CooldownKey,out long cooldown))
             kept=kept.SetItem(clear.CooldownKey,cooldown);
@@ -69,7 +69,7 @@ public static class LocalExperienceItemRules
     {
         uint ordinary=LocalPremiumRules.GrowthExperience(premium,amount,now);
         // The contract and drug add separate bonuses to the original quest award.
-        if(character.Gameplay.QuestGrowth is not {Percent:10 or 20 or 50,MaximumLevel:94 or 99} effect
+        if(character.Gameplay.QuestGrowth is not {Percent:>0} effect
             ||effect.ExpiresAt<=now.ToUnixTimeMilliseconds()||character.Level>effect.MaximumLevel)return ordinary;
         return (uint)Math.Min(uint.MaxValue,ordinary+(ulong)amount*effect.Percent/100);
     }
@@ -104,52 +104,34 @@ public static class LocalExperienceItemRules
             ||use.NativeBook!=definition.NativeBook
             ||(use.NativeBook?use.NativeReference!=0||!nativeSkill&&(LocalExperienceBookRules.Amount(template.TemplateId)==0
                 ||definition.Kind!=LocalExperienceItemKind.Fixed||definition.Value!=LocalExperienceBookRules.Amount(template.TemplateId))
-                :use.NativeReference==0||nativeSkill)
+                :nativeSkill)
             ||!LocalItemRules.ValidTemplate(template)||template.Kind!=LocalItemKind.Stackable
-            ||template.FirstBagSlot!=65||template.LastBagSlot!=120||template.ResourceHash is not {Length:64}
-            ||!template.ResourceHash.All(Uri.IsHexDigit)||definition.CooldownMilliseconds>int.MaxValue
-            ||definition.MaximumLevel<template.MinimumLevel||definition.MaximumLevel>LocalProgressionRules.MaximumLevel
-            ||character.Job>15||character.Level<template.MinimumLevel||character.Level>definition.MaximumLevel
-            ||!nativeSkill&&definition.Kind!=LocalExperienceItemKind.ClearGrowth&&character.Level>=LocalProgressionRules.MaximumLevel
-            ||(template.UsableJobs&(1<<character.Job))==0
-            ||(definition.ImpossibleJobs&(1<<character.Job))!=0
+            ||template.FirstBagSlot!=65||definition.CooldownMilliseconds>int.MaxValue||character.Job>15
             ||!character.Gameplay.Initialized||character.Gameplay.Progression.Hp==0)
-            throw new InvalidDataException("Experience item identity, level, job or life state is not qualified");
-        string place=inDungeon?"dungeon":towns.IsRoom(character.Town,character.Area)?"seria room":"village";
-        if((!inDungeon&&!towns.AllowsPosition(character,LocalTownRules.Point(character)))||definition.UsablePlaces.IsDefault
-            ||definition.UsablePlaces.Any(p=>p is not ("village" or "seria room" or "dungeon"))
-            ||!definition.UsablePlaces.IsEmpty&&!definition.UsablePlaces.Contains(place)
-            ||!definition.UsableDungeons.IsEmpty&&(!inDungeon||run?.Definition is not {} dungeon||!definition.UsableDungeons.Contains(dungeon.Id)))
-            throw new InvalidDataException("Experience item cannot be used in this scene");
-        var source=LocalItemRules.All(before).SingleOrDefault(i=>i.Location==0&&i.Slot==use.Slot)
-            ??throw new InvalidDataException("Experience item source slot is empty");
-        bool lifetime=template.ResourceExpiration is not null||template.RelativeLifetimeSeconds!=0
-            ||template.DailyDeletion||template.WeeklyDeletionDay is not null;
-        if(!LocalItemRules.SameBoxSourceTemplate(source.Template,template)||source.InstanceId==Guid.Empty||source.Count==0
-            ||!LocalItemQuickSlots.OpenInventory(source,before)||source.Attributes.Locked
-            ||source.Attributes.ExpiresAt is {} expiry&&expiry<=now/1000
-            ||template.ResourceExpiration is {} resourceExpiry&&resourceExpiry<=now/1000
-            ||lifetime&&source.Attributes.ExpiresAt is null||!source.Detail.IsEmpty||!LocalItemRules.OrdinaryNew(source))
-            throw new InvalidDataException("Experience item source, resource identity, lifetime, lock or core is not qualified");
+            throw new InvalidDataException("Experience item request or life state is not qualified");
+        if(!nativeSkill&&definition.Kind!=LocalExperienceItemKind.ClearGrowth&&character.Level>=LocalProgressionRules.MaximumLevel)
+            throw LocalUseItemRules.Refuse("角色已满级，无法使用该道具。");
+        LocalUseItemRules.RequireCharacter(character,template.MinimumLevel,definition.MaximumLevel,template.UsableJobs,definition.ImpossibleJobs);
+        LocalUseItemRules.RequirePlace(definition.UsablePlaces,inDungeon);
+        if(!definition.UsableDungeons.IsEmpty&&(!inDungeon||run?.Definition is not {} dungeon||!definition.UsableDungeons.Contains(dungeon.Id)))
+            throw LocalUseItemRules.Refuse("该道具只能在指定副本内使用。");
+        var source=LocalUseItemRules.Source(before,use.Slot,template.TemplateId,now);
         string key=definition.CooldownGroup is {} group?$"group:{group}":$"item:{template.TemplateId}";
         var cooldowns=character.Gameplay.PotionCooldowns;
         if(cooldowns is null||cooldowns.Count>4096||cooldowns.Any(p=>p.Value<0||p.Key.Length>32||!ValidCooldownKey(p.Key)))
             throw new InvalidDataException("Saved consumable cooldown state is invalid");
-        if(cooldowns.GetValueOrDefault(key)>now)throw new InvalidDataException("Experience item cooldown has not elapsed");
+        if(cooldowns.GetValueOrDefault(key)>now)throw LocalUseItemRules.Refuse("道具冷却中，请稍后再用。");
         if(definition.Kind is LocalExperienceItemKind.ClearGrowth or LocalExperienceItemKind.QuestGrowth)
         {
             bool clear=definition.Kind==LocalExperienceItemKind.ClearGrowth;
-            if(clear?definition is not {DurationMilliseconds:>0,Value:>0}
-                :definition is not {CooldownGroup:326,CooldownMilliseconds:1800000,Value:10 or 20 or 50,
-                    MaximumLevel:94 or 99,DailyLimit:0 or 1,SkillAward:null,NativeBook:false})
-                throw new InvalidDataException("Invalid growth drug policy");
+            if(definition is not {DurationMilliseconds:>0,Value:>0})throw new InvalidDataException("Invalid growth drug policy");
             var gameplay=character.Gameplay;
             var previousClear=gameplay.ClearGrowth;
             var previousQuest=gameplay.QuestGrowth;
             // For clear potions the PVF cooldown controls reuse. Refresh the one
             // effect when it is shorter than the duration; never multiply two buffs.
             if(!clear&&previousQuest?.ExpiresAt>now)
-                throw new InvalidDataException("Growth drug is already active");
+                throw LocalUseItemRules.Refuse("同类成长药剂的效果还在，请等效果结束后再用。");
             long day=LocalProgressionRules.DayKey(DateTimeOffset.FromUnixTimeMilliseconds(now));
             long? previousDay=clear?previousClear?.Day:previousQuest?.Day;
             if(previousDay>day)throw new InvalidDataException("Growth drug day moved backwards");
@@ -157,7 +139,7 @@ public static class LocalExperienceItemRules
             if(definition.DailyLimit!=0)
             {
                 byte used=uses.GetValueOrDefault(template.TemplateId);
-                if(used>=definition.DailyLimit)throw new InvalidDataException("Growth drug daily limit reached");
+                if(used>=definition.DailyLimit)throw LocalUseItemRules.Refuse("今日使用次数已用完。");
                 uses=uses.SetItem(template.TemplateId,(byte)(used+1));
             }
             long until=checked(now+definition.CooldownMilliseconds);
@@ -171,7 +153,7 @@ public static class LocalExperienceItemRules
             var enhanced=character with {Gameplay=clear
                 ?gameplay with {ClearGrowth=new(template.TemplateId,checked(now+definition.DurationMilliseconds))
                     {CooldownKey=key,Bonus=new(definition.Value,definition.StackWithEvent,definition.ExcludeValley),Day=day,Uses=uses}}
-                :gameplay with {QuestGrowth=new(definition.Value,definition.MaximumLevel,until,day,uses)}};
+                :gameplay with {QuestGrowth=new(definition.Value,definition.MaximumLevel,checked(now+definition.DurationMilliseconds),day,uses)}};
             return new(enhanced,LocalAssetsRules.PlanChange(account,before,[new(source.InstanceId,1,source)],[],new(),
                 nextCharacter:enhanced),0);
         }

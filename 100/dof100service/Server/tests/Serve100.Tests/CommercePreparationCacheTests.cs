@@ -24,12 +24,11 @@ internal static class CommercePreparationCacheTests
         var items=new LocalPvfItemTemplates(provider);
         Check.Equal(1,items.Prepare([10]));
         var prepared=items.PreparedTemplateIds;
-        Check.Equal(1,items.Prepare([10,10,12]));
-        Check.True(ReferenceEquals(prepared,items.PreparedTemplateIds));
+        Check.Equal(2,items.Prepare([10,10,12]));prepared=items.PreparedTemplateIds;
         Check.Throws<InvalidDataException>(()=>items.Prepare([11,999]));
         Check.True(items.Get(11) is null&&ReferenceEquals(prepared,items.PreparedTemplateIds));
-        Check.Equal(2,items.Prepare([11]));
-        Check.True(items.Get(11) is not null&&prepared.SequenceEqual(new uint[]{10}));
+        Check.Equal(3,items.Prepare([11]));
+        Check.True(items.Get(11) is not null&&prepared.Order().SequenceEqual(new uint[]{10,12}));
         return Task.CompletedTask;
     }
 

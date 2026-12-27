@@ -1,13 +1,23 @@
 namespace Serve100.Protocol;
 
 public sealed record LocalExpertProduceRequest(uint Recipe,ushort Count,ushort Catalyst);
-public sealed record LocalExpertJobView(byte Abandoned,byte Job,IReadOnlyList<uint> Recipes,uint Grade,uint Endurance);
+public sealed record LocalExpertJobView(byte Abandoned,byte Job,IReadOnlyList<uint> Recipes,uint Grade,uint Endurance)
+{
+    /// <summary>附魔师已能处理的卡片品级。</summary>
+    public IReadOnlyList<byte> CardGrades {get;init;}=[];
+}
+/// <summary>Kind：0 分解机，3 附魔机。价格是每件装备（或每次附魔）的费用。</summary>
+public sealed record LocalExpertStallRequest(byte Kind,uint Fee,ushort X,ushort Y);
+public sealed record LocalExpertStallView(byte Kind,ushort Owner,byte Grade,uint Town,uint Area,ushort X,ushort Y,uint Fee,IReadOnlyList<byte> CardGrades);
 
-/// <summary>副职业：N205 状态，C236 维修、C238 制作、C239 放弃、C240 升级、C593 附魔、C603 道具维修、C235 自助分解。</summary>
+/// <summary>副职业：N205 状态，C236 维修、C238 制作、C239 放弃、C240 升级、C593 附魔、C603 附魔机维修、C235 分解机分解，
+/// C590 开摊、C591 访问、C592 收摊，N525/N526 向同场景玩家显示和撤掉摊位。</summary>
 public static class LocalExpertJobPackets
 {
     public const ushort DetailsOpcode=205,RepairOpcode=236,ProduceOpcode=238,GiveUpOpcode=239,UpgradeOpcode=240,EnchantOpcode=593,
-        KitRepairOpcode=603,SelfDisassemblyOpcode=235;
+        EnchanterRepairOpcode=603,SelfDisassemblyOpcode=235,StallOpenOpcode=590,StallVisitOpcode=591,StallCloseOpcode=592,
+        StallNoticeOpcode=525,StallRemoveOpcode=526;
+    public const byte DisassemblyStall=0,EnchantStall=3;
 
     public static void ReadEmpty(ReadOnlySpan<byte> body){if(body.IndexOfAnyExcept((byte)0)>=0)throw new ProtocolException("Expert machine request carries unexpected data");}
     public static LocalExpertProduceRequest ReadProduce(ReadOnlySpan<byte> body)
@@ -32,7 +42,39 @@ public static class LocalExpertJobPackets
     private static ReadOnlySpan<byte> Padded(ReadOnlySpan<byte> body,int length)
         =>body.Length>=length&&body[length..].IndexOfAnyExcept((byte)0)<0?body[..length]:throw new ProtocolException("Expert job request length mismatch");
 
-    // 0x143089D70：放弃次数、职业；1/2/4 带配方；1 另带卡片附加分类；1/3 带机器等级和耐久。
+    // 职业等级按“长度+单字节”写入，等级为 0 时长度为 0；它只是客户端回显，服务端以存档为准。最后的 U16 未使用。
+    public static LocalExpertStallRequest ReadStall(ReadOnlySpan<byte> body)
+    {
+        if(body.Length<15||body[0] is not (DisassemblyStall or EnchantStall))throw new ProtocolException("Expert stall kind or length is invalid");
+        uint length=System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(body[1..]);
+        if(length>1)throw new ProtocolException("Expert stall grade length is invalid");
+        var r=new PacketReader(Padded(body,15+(int)length)[(5+(int)length)..]);
+        return new(body[0],r.U32(),r.U16(),r.U16());
+    }
+    public static ushort ReadStallOwner(ReadOnlySpan<byte> body)
+    {
+        ushort owner=new PacketReader(Padded(body,2)).U16();
+        return owner!=0?owner:throw new ProtocolException("Expert stall owner is absent");
+    }
+    public static byte[] StallOpened()=>[1];
+    public static byte[] StallVisited(LocalExpertStallView stall,bool self,uint endurance)
+        =>stall.Kind==DisassemblyStall
+            ?new PacketWriter().U8(1).U8(stall.Kind).U8(stall.Grade).U32(self?0:stall.Fee).U32(endurance).Bytes()
+            :new PacketWriter().U8(1).U8(stall.Kind).U16(stall.Owner).U32(endurance).Bytes();
+    public static byte[] StallShown(LocalExpertStallView stall)
+    {
+        var writer=new PacketWriter().U8(stall.Kind).U16(stall.Owner).U32(1).U8(stall.Grade).U32(stall.Town).U32(stall.Area)
+            .U16(stall.X).U16(stall.Y).U32(stall.Fee).U8(0);
+        if(stall.Kind==EnchantStall)
+        {
+            writer.U8(checked((byte)stall.CardGrades.Count));
+            foreach(byte grade in stall.CardGrades)writer.U8(grade);
+        }
+        return writer.Bytes();
+    }
+    public static byte[] StallRemoved(ushort owner)=>new PacketWriter().U16(owner).Bytes();
+
+    // 放弃次数、职业；1/2/4 带配方；1 另带已学卡片品级；1/3 带机器等级和耐久。
     public static byte[] Details(LocalExpertJobView view)
     {
         if(view.Job>4||view.Recipes.Count>255)throw new ProtocolException("Invalid expert job projection");
@@ -41,20 +83,25 @@ public static class LocalExpertJobPackets
         {
             writer.U8((byte)view.Recipes.Count);
             foreach(uint recipe in view.Recipes)writer.U32(recipe);
-            if(view.Job==1)writer.U8(0);
+            if(view.Job==1)
+            {
+                writer.U8(checked((byte)view.CardGrades.Count));
+                foreach(byte grade in view.CardGrades)writer.U8(grade);
+            }
         }
         if(view.Job is 1 or 3)writer.U32(view.Grade).U32(view.Endurance);
         return writer.Bytes();
     }
     public static byte[] Repaired(uint gold,uint endurance)=>new PacketWriter().U8(1).U32(gold).U32(endurance).Bytes();
     public static byte[] MachineUpgraded(uint gold,uint grade,uint endurance)=>new PacketWriter().U8(1).U32(gold).U32(grade).U32(endurance).Bytes();
-    public static byte[] KitRepaired()=>[1];
+    // 客户端自己把耐久补满，金币由随后的背包包刷新。
+    public static byte[] EnchanterRepaired()=>[1];
     public static byte[] GaveUp(uint gold,byte count)=>new PacketWriter().U8(1).U32(gold).U8(count).Bytes();
     public static byte[] Produced(uint item,uint quantity,uint successes,uint failed,byte experience)
         =>new PacketWriter().U8(1).U8(1).U32(item).U32(quantity).U32(successes).U32(failed).U8(experience).Bytes();
-    // 0x14302D1F0 依次读：成败、U32（未使用）、U8、耐久、配方等级提示、卡片。
-    public static byte[] Enchanted(bool success,uint card,uint endurance)
-        =>new PacketWriter().U8(1).U8(success?(byte)1:(byte)0).U32(card).U8(0).U32(endurance).U32(0).U32(card).Bytes();
+    // 成败、金币、U8、机器耐久、附魔师等级、最高卡片品级；等级变化时客户端把品级加入可用列表。
+    public static byte[] Enchanted(bool success,uint gold,uint endurance,uint rank,uint cardGrade)
+        =>new PacketWriter().U8(1).U8(success?(byte)1:(byte)0).U32(gold).U8(0).U32(endurance).U32(rank).U32(cardGrade).Bytes();
     public static byte[] RecipeLearned(ushort slot,uint instance,uint item)=>new PacketWriter().U8(1).U16(slot).U8(0).U32(instance).U32(item).Bytes();
     public static byte[] SelfDisassembled(ushort owner,IReadOnlyList<ushort> slots,IReadOnlyList<(ushort Slot,uint Template,uint Granted)> grants,uint gold,uint endurance)
         =>new PacketWriter().Raw(LocalCommercePackets.Disassembled(0,owner,slots,grants)).U32(gold).U32(endurance).Bytes();

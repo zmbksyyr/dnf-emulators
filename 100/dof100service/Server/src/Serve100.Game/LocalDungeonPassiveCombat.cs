@@ -199,7 +199,8 @@ internal static class LocalDungeonPassiveCombat
                 &&run.Definition.QuestConnections.Contains(quest.Id);
             var parent=quest.Parent==0?null:quests.Get(quest.Parent);
             if(!standalone&&(parent is not {Kind:LocalQuestKind.QuestClear,Subtype:2}
-                ||!run.Definition.QuestConnections.Contains(quest.Parent)||!parent.Children.Contains(id)
+                ||!(run.Definition.QuestConnections.Contains(quest.Parent)||run.Definition.QuestConnections.Contains(quest.Id))
+                ||!parent.Children.Contains(id)
                 ||!character.Gameplay.Quests.Active.ContainsKey(parent.Id)))continue;
             try
             {
@@ -230,14 +231,33 @@ internal static class LocalDungeonPassiveCombat
             if(!changed&&ground.IsEmpty&&questDrop.Receipt is null&&!nativeObject&&!guild)return Reject("The passive event cannot advance an active objective");
             dropHash=nativeObject?objectDrops?.Hash??"":ground.IsEmpty?"":objectDrops?.Hash??"";
             if((nativeObject||!ground.IsEmpty)&&(dropHash.Length!=64||!dropHash.All(Uri.IsHexDigit)))return Reject("Native object reward lacks frozen rule provenance");
-            nextAssets=LocalAssetMutations.PlanChange(account,assets,[],questDrop.Grants,new(),new(key,input,
-                JsonSerializer.Serialize(new LocalDungeonPassiveDeathReceiptResult(report.ActorKey,0,changed)
-                {QuestDrop=questDrop.Receipt,Drops=ground,DropRuleHash=dropHash})),nextCharacter);
             nextRun=run with {DeadPassiveObjects=run.DeadPassiveObjects.Add((room.X,room.Y,report.ActorKey)),
                 GroundDrops=run.GroundDrops.AddRange(ground.Select(drop=>new KeyValuePair<uint,LocalDungeonGroundDrop>(drop.ObjectKey,drop))),
                 NextGroundSlot=checked(run.NextGroundSlot+ground.Length)};
             if(guild&&LocalDungeonCombatRules.RoomCleared(nextRun,room))
                 nextRun=nextRun with {ClearedRooms=nextRun.ClearedRooms.Add((room.X,room.Y))};
+            // 3205/3210/3446 的终点房只有非阻塞布景；3455 等 Boss 房还有阻塞怪。
+            // 两种房都在最后一个 hunt enemy 物件收据落地、阻塞也已清掉后再补通关，
+            // 复用既有空房/待确认结算；不能由 Boss 先到就把后续物件 C39 拒掉。
+            if(!guild&&questQualifying&&!nextRun.DungeonCleared
+                &&room.X==run.Definition!.BossX&&room.Y==run.Definition.BossY
+                &&LocalDungeonCombatRules.RoomCleared(nextRun,room)
+                &&!LocalQuestsRules.HasPendingRoomObjective(nextCharacter,quests,nextRun,room))
+            {
+                nextRun=nextRun with {ClearedRooms=nextRun.ClearedRooms.Add((room.X,room.Y))};
+                long clearedAt=System.Diagnostics.Stopwatch.GetTimestamp();
+                uint elapsed=run.StartedAtTimestamp<=0||clearedAt<run.StartedAtTimestamp?0
+                    :(uint)Math.Min(uint.MaxValue,(clearedAt-run.StartedAtTimestamp)*1000d/System.Diagnostics.Stopwatch.Frequency);
+                nextRun=nextRun with {DungeonCleared=true,ClearElapsedMilliseconds=elapsed};
+                nextCharacter=LocalDungeonCombatRules.AdvanceRoom(nextCharacter,assets,nextRun,room,quests);
+                nextCharacter=LocalQuestsRules.AdvanceDungeon(nextCharacter,assets,
+                    new($"dungeon-clear:{run.RunId:N}",checked((int)run.Definition.Id),LocalQuestDungeonEventKind.DungeonCleared,
+                        MapId:room.MapId,Difficulty:run.Definition.Difficulty),quests);
+                changed=!LocalItemRules.SameProfile(character.Gameplay,nextCharacter.Gameplay)||!questDrop.Grants.IsEmpty;
+            }
+            nextAssets=LocalAssetMutations.PlanChange(account,assets,[],questDrop.Grants,new(),new(key,input,
+                JsonSerializer.Serialize(new LocalDungeonPassiveDeathReceiptResult(report.ActorKey,0,changed)
+                {QuestDrop=questDrop.Receipt,Drops=ground,DropRuleHash=dropHash})),nextCharacter);
         }
         catch(InvalidDataException error){return Reject(error.Message);}
         IPreparedLocalAssetsWrite write;

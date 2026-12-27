@@ -9,17 +9,10 @@ public sealed partial class LocalPvfPotionCatalog : ILocalPotionCatalog
 {
     private readonly Lazy<LocalWisdomPotionCatalog>? _wisdom;
     public LocalPvfPotionCatalog(){}
-    private readonly Lazy<ImmutableHashSet<int>>? _dolls;
     private readonly PvfResourceProvider? _provider;
     internal LocalPvfPotionCatalog(CommerceResourceTexts resources,PvfResourceProvider? provider=null)
     {
         _provider=provider;
-        if(provider is not null)_dolls=new(()=>
-        {
-            var quests=provider.ReadIndex("quest",1024*1024).Entries;
-            return new[]{6543,6544}.SelectMany(id=>LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(
-                provider.ReadText(quests[id],1024*1024),"int data")).Where((_,i)=>i%2==1)).ToImmutableHashSet();
-        });
         _wisdom=new(()=>LocalWisdomPotionCatalog.From(resources));
         _limits=new(()=>ReadLimits(resources.OptionalText("etc/stackabledungeonlimit.etc")));
     }
@@ -68,10 +61,10 @@ public sealed partial class LocalPvfPotionCatalog : ILocalPotionCatalog
             }
         }
         catch(InvalidDataException){return false;}
-        if(parsed.NativeApcSummon is {} doll&&template.TemplateId!=8008)
+        if(parsed.NativeApcSummon is {} doll&&_provider is not null)
         {
-            if(_provider is null||!_dolls!.Value.Contains((int)template.TemplateId)
-                ||!_provider.ReadIndex("aicharacter",1024*1024).Entries.TryGetValue(doll.ActorCode,out var path)
+            // 召唤对象不在客户端资源里时，使用后什么也不会出现。
+            if(!_provider.ReadIndex("aicharacter",1024*1024).Entries.TryGetValue(doll.ActorCode,out var path)
                 ||string.IsNullOrWhiteSpace(_provider.ReadText(path,1024*1024)))return false;
         }
         if(_limits is not null)_=_limits.Value;
@@ -86,7 +79,7 @@ public sealed partial class LocalPvfPotionCatalog : ILocalPotionCatalog
         var script=new GiftResourceScript(definition);
         if(LocalRaidPotions.Dungeons(template.TemplateId) is {} raidScope)
             return ParseRaid(template,script,raidScope);
-        if(LocalUpgradePotionCatalog.IsCandidate(script.Section("stackable type")))return LocalUpgradePotionCatalog.Parse(template,definition,script);
+        if(LocalUpgradePotionCatalog.IsCandidate(script.Section("stackable type")))return LocalUpgradePotionCatalog.Parse(template,script);
         bool nativePercent=template.TemplateId is 1085 or 6500 or 6501;
         // Finish-point price belongs to acquisition; the verified native use
         // callback for these two built-in recovery sources does not charge it.
@@ -198,16 +191,9 @@ public sealed partial class LocalPvfPotionCatalog : ILocalPotionCatalog
             // Parser052ED3C9 writes five I32s at resource+C64..C74; constructor
             // 03B09802 copies them into instance+920. Ordinary use03B106F9
             // dispatches that complete structure to the native summon callback.
-            var doll=LocalPotionNativeApcSummon.Source(template.TemplateId);
-            if(doll.Actor==0||template.MinimumLevel!=doll.Minimum
-                ||script.Section("summon apc")!=$"{doll.Actor} {doll.Level} {doll.Level} 900000 1"
-                ||script.Section("stackable type")!="`[waste]` 0"
-                ||script.Section("expert type")!="`[doll_controller]`"||script.Section("sub type")!="2"
-                ||script.Section("usable expired item").Length!=0
-                ||template.ResourceExpiration is not null||template.RelativeLifetimeSeconds!=0||template.DailyDeletion||template.WeeklyDeletionDay is not null
-                ||Number("cool time",0,int.MaxValue)!=900000||Number("cooltime group",uint.MaxValue)!=100)
-                throw new InvalidDataException("APC summon resource does not match its item, actor, level or duration");
-            summon=new(doll.Actor,doll.Level,900000,1);
+            if(GiftResourceScript.Numbers(script.Section("summon apc")) is not [>0 and <=uint.MaxValue and var actor,>0 and <=255 and var level,_,>0 and <=int.MaxValue and var duration,var flag])
+                throw new InvalidDataException("APC summon row is incomplete");
+            summon=new((uint)actor,(byte)level,(uint)duration,(int)flag);
         }
         else if(script.Fields.Any(f=>f.Name is "expert type" or "sub type" or "usable expired item"))
             throw new InvalidDataException("Potion has unsupported profession or expiry-use rules");

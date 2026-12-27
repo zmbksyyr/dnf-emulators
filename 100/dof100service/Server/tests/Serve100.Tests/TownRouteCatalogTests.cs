@@ -404,14 +404,14 @@ internal static partial class TownRouteCatalogTests
     // the catalog; no second production PVF load is hidden inside this helper.
     internal static Task ValidateActualResources(LocalTownRoutes routes)
     {
-        Check.Equal(92, routes.TownCount); Check.Equal(462, routes.DeclaredAreaCount); Check.Equal(457, routes.Prepare());
-        Check.Equal(614, routes.ResourceProbes.Length);
+        Check.Equal(95, routes.TownCount); Check.Equal(473, routes.DeclaredAreaCount); Check.Equal(468, routes.Prepare());
+        Check.Equal(628, routes.ResourceProbes.Length);
         foreach (var path in new[] { "Npc/353_Erika.npc", "Npc/100000257_Erika.npc" })
             Check.Equal(1, routes.ResourceProbes.Count(probe => probe.Path == path));
         CheckMiangTransfer(routes);
         CheckNormalRaidTransfer(routes);
-        Check.Equal(507, routes.ResourceProbes.Count(probe => probe.Path.EndsWith(".map", StringComparison.OrdinalIgnoreCase)));
-        Check.Equal(92, routes.ResourceProbes.Count(probe => probe.Path.EndsWith(".twn", StringComparison.OrdinalIgnoreCase)));
+        Check.Equal(518, routes.ResourceProbes.Count(probe => probe.Path.EndsWith(".map", StringComparison.OrdinalIgnoreCase)));
+        Check.Equal(95, routes.ResourceProbes.Count(probe => probe.Path.EndsWith(".twn", StringComparison.OrdinalIgnoreCase)));
         Check.True(routes.DeclaredRouteCount > 800, "Whole catalog retains ordinary, animated and phase declarations");
         var character = Character(100, 3156, 3159, 3161, 3223, 3248, 3280, 3616, 3194, 3332);
         foreach(var (town,area) in new (ushort,ushort)[]{(11,2),(39,5),(40,4)})

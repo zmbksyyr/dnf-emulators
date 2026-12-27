@@ -6,7 +6,7 @@ using Serve100.Game;
 namespace Serve100.Infrastructure.Resources;
 
 /// <summary>Startup and pre-plan preparation read PVF. Quotes and transaction revalidation use frozen definitions.</summary>
-public sealed partial class LocalEquipmentCraftCatalog : ILocalEquipmentCraftCatalog
+public sealed partial class LocalEquipmentCraftCatalog : ILocalEquipmentCraftCatalog,ILocalGuildCompoundCatalog
 {
     private readonly CommerceResourceTexts _resources;
     private readonly LocalCommerceCatalog? _commerce;
@@ -121,6 +121,8 @@ public sealed partial class LocalEquipmentCraftCatalog : ILocalEquipmentCraftCat
     public void RequireAccess(LocalCharacter character,LocalEquipmentCraftCommand command)
     {
         if(command.Method is LocalEquipmentCraftMethod.Enchant or LocalEquipmentCraftMethod.Ticket)return;
+        // C80 无指定 NPC 时，普通强化与增幅仍按城镇、装备、材料和金币逐项结算。
+        if(command.Npc==-1 && command.Method is LocalEquipmentCraftMethod.Reinforce or LocalEquipmentCraftMethod.Amplify)return;
         (_commerce??throw new InvalidDataException("Craft merchant scenes are unavailable")).RequireCraft(character,command.Method,command.Npc);
     }
 }

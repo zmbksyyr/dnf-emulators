@@ -6,6 +6,46 @@ namespace Serve100.Host;
 /// <summary>LocalRevivalModule wraps these routes in its shared projection gate.</summary>
 public static class LocalDungeonCombatModule
 {
+    private sealed record EarlyPassiveReport(Guid RunId,LocalDungeonDeathCommand Report);
+    // An early passive C39 is held only for the live session until its C37
+    // load confirmation. It is never a claim of progress or a synthesized kill.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid,System.Collections.Immutable.ImmutableArray<EarlyPassiveReport>> EarlyPassives=new();
+    internal static bool IsEarlyPassiveReport(LocalDungeonState? run,LocalDungeonDeathCommand report)
+    {
+        if(run is not {Phase:LocalDungeonPhase.Loading,InCinematicLayer:false,Definition:{} definition}||run.RunId==Guid.Empty)return false;
+        var room=run.Room??definition.Start;
+        return room is not null&&report.ReportedOwnerKey==ushort.MaxValue&&report.ActorKey>0
+            &&room.PassiveObjectCodes.Contains(report.ActorKey)
+            &&LocalDungeonCombatRules.PassiveBodyMatches(report);
+    }
+    internal static void HoldEarlyPassive(GameSession session,LocalDungeonState run,LocalDungeonDeathCommand report)
+    {
+        EarlyPassives.AddOrUpdate(session.Id,System.Collections.Immutable.ImmutableArray.Create(new EarlyPassiveReport(run.RunId,report)),
+            (_,held)=>held.Any(row=>row.RunId==run.RunId&&row.Report.ActorKey==report.ActorKey
+                    &&row.Report.CompleteBody.SequenceEqual(report.CompleteBody))
+                ?held:held.Add(new(run.RunId,report)));
+    }
+    internal static async ValueTask<bool> ReplayEarlyPassiveAsync(RouteContext context,ILocalQuestCatalog quests,ushort sequence,CancellationToken token)
+    {
+        var run=context.Session.Snapshot.Get<LocalDungeonState>();
+        if(run is not {Phase:LocalDungeonPhase.Ready}||run.RunId==Guid.Empty
+            ||!EarlyPassives.TryRemove(context.Session.Id,out var held))return false;
+        bool replayed=false;
+        foreach(var item in held)
+        {
+            if(item.RunId!=run.RunId)continue;
+            var effect=await context.Session.SubmitAsync(item.Report,token);
+            var outcome=effect.Outcome as LocalDungeonCombatOutcome;
+            await context.RecordResultAsync("LocalDungeonEarlyPassive"+(outcome?.Result.ToString()??"Missing"),
+                $"run={run.RunId}; actor={item.Report.ActorKey}; reason={outcome?.Reason}; UI=NOT_OBSERVED");
+            if(outcome is {Result:LocalDungeonCombatStatus.Accepted or LocalDungeonCombatStatus.Replay})
+            {
+                await ProjectDeathAsync(outcome,quests,context,sequence,token);
+                replayed|=outcome.Result==LocalDungeonCombatStatus.Accepted;
+            }
+        }
+        return replayed;
+    }
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,ILocalQuestCatalog quests)
     {
         BodyProbes.Register(LocalRaidPackets.SirocoDamageOpcode,new ParseBodyProbe(body=>LocalRaidPackets.ReadSirocoDamage(body)));
@@ -26,6 +66,8 @@ public static class LocalDungeonCombatModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var result=await inner.HandleAsync(packet,context,token);
+            if(result.Outcome is "LocalDungeonLoaded" or "LocalDungeonLoadReplay")
+                await ReplayEarlyPassiveAsync(context,quests,packet.Sequence,token);
             var run=context.Session.Snapshot.Get<LocalDungeonState>();var room=run?.Room??run?.Definition?.Start;
             if(result.Outcome is "LocalDungeonLoaded" or "LocalDungeonLoadReplay"&&run?.Phase==LocalDungeonPhase.Ready
                 &&room is not null&&room.Monsters.All(m=>!m.BlocksRoom)&&run.ClearedRooms.Contains((room.X,room.Y))
@@ -64,9 +106,12 @@ public static class LocalDungeonCombatModule
             ||account?.Selected is not {} character||snapshot.Get<LocalAssetsSnapshot>() is null
             ||snapshot.Get<LocalDungeonPendingConfirmationState>()?.Current(account,run)==true
             ||LocalQuestsRules.HasPendingRoomObjective(character,quests,run,room))return false;
-        // 舞台层加载完成时若还有本副本的电影任务在跑，必须等 op33 电影回调；
-        // 没有电影任务的重刷局（任务已清）才允许加载后直接补结算。
-        if(!questCallback&&HasActiveDungeonCinematicQuest(character,quests,definition))return false;
+        // 3599 的首领房全是布景，C37 已经清房，但退层后才播放目标电影 2406。
+        // 等 C33 提交后再用原本的空房结算。3984 等有真实首领的任务仍走下方死亡收据。
+        if(HasPendingStoryMovie(character,quests,definition,room)
+            ||snapshot.Get<LocalDungeonSettlementState>()?.Current(account,run)==true)return false;
+        if(questCallback&&LocalDungeonSettlementRules.ScriptedClearSupported(run))
+            return await TryScriptedSettlementAsync(context,sequence,quests,token);
         ushort? victim=null;int first=LocalDungeonNavigation.ActorBase(run);
         for(int i=0;i<room.Monsters.Length;i++)
         {
@@ -99,11 +144,14 @@ public static class LocalDungeonCombatModule
             return false;
         }
     }
-    private static bool HasActiveDungeonCinematicQuest(LocalCharacter character,ILocalQuestCatalog quests,LocalDungeonDefinition definition)
+    internal static bool HasPendingStoryMovie(LocalCharacter character,ILocalQuestCatalog quests,
+        LocalDungeonDefinition definition,LocalDungeonRoom room)
     {
-        foreach(ushort id in character.Gameplay.Quests.Active.Keys)
-            if(quests.Get(id) is {Kind:LocalQuestKind.Cinematic} quest&&quest.DungeonCinematicTarget is not null
-                &&quest.DestinationDungeons.Contains(checked((int)definition.Id)))return true;
+        if(room.CinematicLayer is null)return false;
+        foreach(var (id,active) in character.Gameplay.Quests.Active)
+            if(active.Remaining is [>0]&&quests.Get(id) is {Kind:LocalQuestKind.Cinematic,DungeonCinematicTarget:{} movie} quest
+                &&quest.DestinationDungeons.Contains(checked((int)definition.Id))
+                &&(movie.Map==room.MapId||movie.Map==room.CinematicLayer.MapId))return true;
         return false;
     }
     private static async ValueTask TryForgottenForestSettlementAsync(RouteContext context,ushort sequence,CancellationToken token)
@@ -150,6 +198,8 @@ public static class LocalDungeonCombatModule
         var account=snapshot.Get<LocalAccountSnapshot>();
         if(run is not {DungeonCleared:true}||room is null||account?.Selected is not {} character
             ||snapshot.Get<LocalDungeonPendingConfirmationState>()?.Current(account,run)==true
+            ||snapshot.Get<LocalDungeonSettlementState>()?.Current(account,run)==true
+            ||run.Definition is {} definition&&HasPendingStoryMovie(character,quests,definition,room)
             ||LocalQuestsRules.HasPendingRoomObjective(character,quests,run,room)
             ||LocalDungeonSettlementRules.ScriptedSettlementActor(run) is not {} target)return false;
         var body=new byte[39];
@@ -209,8 +259,11 @@ public static class LocalDungeonCombatModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var report=LocalDungeonPackets.ReadDeathReport(packet.Body);
-            var result=await context.Session.SubmitAsync(new LocalDungeonDeathCommand(report.ActorKey,report.ReportedOwnerKey,report.CompleteBody)
-                {TitleOfficers=LocalRaidModule.CurrentOfficers(context)},token);
+            var command=new LocalDungeonDeathCommand(report.ActorKey,report.ReportedOwnerKey,report.CompleteBody)
+                {TitleOfficers=LocalRaidModule.CurrentOfficers(context)};
+            var before=context.Session.Snapshot.Get<LocalDungeonState>();
+            if(IsEarlyPassiveReport(before,command))HoldEarlyPassive(context.Session,before!,command);
+            var result=await context.Session.SubmitAsync(command,token);
             var outcome=result.Outcome as LocalDungeonCombatOutcome??throw new ProtocolException("Unexpected delegated combat owner result");
             await context.RecordResultAsync("LocalDungeonCombat"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
                 {Source=LocalDungeonCombatRules.Source,Version=outcome.ProvenanceVersion,outcome.Run.RunId,outcome.Actor,outcome.PassiveObjectCode,
@@ -358,7 +411,7 @@ public static class LocalDungeonCombatModule
                     return;
                 }
                 if(drainPending&&context.Session.Snapshot.Get<LocalDungeonState>() is {} queued&&queued.RunId==outcome.Run.RunId)
-                    foreach(ushort actor in queued.PendingBossCleanup.Keys.Order().ToArray())
+                    foreach(ushort actor in LocalDungeonCombatRules.PendingCleanupOrder(queued))
                     {
                         var drained=await context.Session.SubmitAsync(new LocalDungeonDrainCleanupCommand(queued.RunId,actor,LocalRaidModule.CurrentOfficers(context)),token);
                         var cleanup=drained.Outcome as LocalDungeonCombatOutcome??throw new ProtocolException("Unexpected deferred cleanup result");

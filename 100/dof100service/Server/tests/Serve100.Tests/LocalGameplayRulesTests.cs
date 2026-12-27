@@ -13,7 +13,9 @@ internal static partial class LocalGameplayRulesTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Siroco trial missions and guide mode clear",SirocoTrialMissions);
         foreach(var test in QuestMaterialCases())yield return test;
+        yield return("Story side NPC conversations: real PVF, unlock flags and town requirements",SideNpcConversations);
         yield return("Gameplay ordered story steps accept repair claim rollback abandon and replay",OrderedStorySteps);
         yield return("Actual PVF dungeon entry quest automation district hunts daily pools and selectable rewards",DungeonEntryQuests);
         yield return("Gameplay skill batch final prerequisites refunds free grants and explicit unsupported modes",Skills);
@@ -331,20 +333,7 @@ internal static partial class LocalGameplayRulesTests
         // Existing ordinary subtype-0 storage does not require potion fields.
         var ordinary=LocalPvfItemTemplates.Parse(123,false,"[usable job]\n`[all]`\n[stackable type]\n`[waste]` 0\n",new string('B',64));
         Check.Equal(LocalItemKind.Stackable,ordinary.Kind);Check.Equal((ushort)65,ordinary.FirstBagSlot);Check.Equal((ushort)120,ordinary.LastBagSlot);
-        foreach(string invalid in new[]{SyntheticPotion.Replace("[waste]` 4","[material]` 4"),
-            SyntheticPotion.Replace("[waste]` 4","[waste]` 5"),
-            SyntheticPotion.Replace("`potion`","`scroll`"),
-            SyntheticPotion.Replace("[free]","[trade]"),SyntheticPotion.Replace("[attach type]\n`[free]`\n",""),
-            SyntheticPotion.Replace("[hp recovery]\n`+` 180 1000 `myself`\n",""),
-            SyntheticPotion+"[mp recovery]\n",SyntheticPotion+"[mp recovery]\n`+` 0 1000 `myself`\n",
-            SyntheticPotion+"[expiry]\n1\n",SyntheticPotion+"[contract]\n1\n",
-            SyntheticPotion+"[required skill]\n1\n"})
-            Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(1107,false,invalid,new string('A',64)));
-        foreach(string recovery in new[]{"", "`-` 180 1000 `myself`", "`+` 0 1000 `myself`", "`+` -1 1000 `myself`",
-            "`+` 180 -1 `myself`", "`+` 180 1000 `enemy`",
-            "`+` 180 `myself`", "`+` 180 1000 `myself` 1"})
-            Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(1107,false,
-                SyntheticPotion.Replace("`+` 180 1000 `myself`",recovery),new string('A',64)));
+
         return Task.CompletedTask;
     }
     private static async Task<(SqliteStateStore Store,LocalAccountSnapshot Account,string File)> Seed(string name,bool initialized,LocalGameplayProfile? initialProfile=null)

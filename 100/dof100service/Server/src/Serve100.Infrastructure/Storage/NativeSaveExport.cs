@@ -18,7 +18,7 @@ internal sealed record LocalSaveExtras(string CreationId,byte Job,LocalSkillBuil
 /// <summary>离线转换。调用方提供两个独立快照，目标必须为可丢弃的成品存档副本。</summary>
 public static partial class NativeSaveExport
 {
-    private sealed record Account(string Key,long Cera,long Mileage,int Capacity,long Money);
+    private sealed record Account(string Key,long Cera,long Mileage,int Capacity,long Money,long EventCera);
     private sealed record Origin(long CharacterId,long AccountId,string CreationId);
     private sealed record Character(long Id,int Slot,string Name,byte Job,byte Level,long Gold,int Capacity,
         int Town,int Area,int X,int Y,int Direction,int? ReturnTown,int? ReturnArea,int? ReturnX,int? ReturnY,
@@ -73,9 +73,9 @@ public static partial class NativeSaveExport
         if(output.Value("PRAGMA foreign_keys") is not 1L)
             throw new InvalidDataException("成品存档副本须开启外键检查。");
         var accounts=input.Read("""
-            SELECT account,cera,mileage,cargo_capacity,cargo_gold FROM local_entry_accounts a
+            SELECT account,cera,mileage,cargo_capacity,cargo_gold,event_cera FROM local_entry_accounts a
             WHERE EXISTS(SELECT 1 FROM local_entry_characters c WHERE c.account=a.account)
-            """,r=>new Account(r.GetString(0),r.GetInt64(1),r.GetInt64(2),r.GetInt32(3),r.GetInt64(4)));
+            """,r=>new Account(r.GetString(0),r.GetInt64(1),r.GetInt64(2),r.GetInt32(3),r.GetInt64(4),r.GetInt64(5)));
         var owners=output.Read("SELECT id FROM account",r=>r.GetInt64(0));
         if(accounts.Count!=1||owners.Count!=1)
             throw new InvalidDataException("需要恰好一个有角色的本服账号和一个成品账号，不能自动合并或选择多账号。");
@@ -458,9 +458,9 @@ public static partial class NativeSaveExport
             ON CONFLICT(account_id) DO UPDATE SET cash=excluded.cash
             """,owner,account.Cera);
         db.Execute("""
-            INSERT INTO native_cash_points(account_id,points) VALUES(@p0,@p1)
-            ON CONFLICT(account_id) DO UPDATE SET points=excluded.points
-            """,owner,account.Mileage);
+            INSERT INTO native_cash_points(account_id,points,event_points) VALUES(@p0,@p1,@p2)
+            ON CONFLICT(account_id) DO UPDATE SET points=excluded.points,event_points=excluded.event_points
+            """,owner,account.Mileage,account.EventCera);
         if(account.Capacity>0)
         {
             int capacity=Math.Min(account.Capacity,240);

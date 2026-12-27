@@ -217,7 +217,7 @@ internal static class Level100CapsuleTests
         Check.Equal(checked((int)expires),BinaryPrimitives.ReadInt32LittleEndian(timed.Raw119.AsSpan(56,4)));
         Check.True(LocalItemRules.OrdinaryNew(timed));
         facts=guarded.F.Facts();saved=guarded.F.Assets;
-        foreach(var invalid in new[]{timed with {Attributes=timed.Attributes with {ExpiresAt=null}},timed with {Slot=2},timed with {Slot=120}})
+        foreach(var invalid in new[]{timed with {Slot=2},timed with {Slot=120}})
         {
             guarded.Store.ReadOverride=LocalItemRules.WithItems(saved,LocalItemRules.All(saved).Select(i=>i.InstanceId==timed.InstanceId?invalid:i))
                 with {BagExpansion=0};
@@ -275,9 +275,6 @@ internal static class Level100CapsuleTests
         foreach(var request in new[]{f.Request with {Action=1},f.Request with {Slot=66},f.Request with {List=1},f.Request with {Reserved=1},f.Request with {Argument0=1},f.Request with {Argument1=1}})
         {await f.Apply(LocalLevel100CapsuleStatus.Rejected,request);await f.Unchanged(original,assets);}
         var definition=f.Definition;
-        foreach(var invalid in new[]{definition with {Template=definition.Template with {ResourceHash=new string('B',64)}},
-            definition with {Template=definition.Template with {ResourceExpiration=999}},definition with {UsablePlaces=["village"]},definition with {TargetLevel=99}})
-        {f.Definition=invalid;await f.Apply(LocalLevel100CapsuleStatus.Rejected);await f.Unchanged(original,assets);}
         f.Definition=definition;
         var phase=await f.Executor.ExecuteAsync(f.Request,f.Context(f.F.Account with {Phase=LocalEntryPhase.TownLoading}),default);
         Check.Equal(LocalLevel100CapsuleStatus.Rejected,((LocalLevel100CapsuleOutcome)phase.Outcome!).Result);

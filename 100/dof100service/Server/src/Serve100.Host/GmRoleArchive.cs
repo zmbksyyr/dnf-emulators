@@ -88,7 +88,7 @@ internal sealed partial class GmRoleArchive(SqliteConnection db,SqliteTransactio
     {
         ["profile"]="name job level created stats_json resource_hash town area x y direction state wire_tail return_town return_area return_x return_y return_direction".Split(),
         ["wallet"]=["gold","coin"],["bag"]=["bag_expansion"],["storage"]=["personal_capacity","personal_capacity_100"],
-        ["vault"]=["cargo_capacity","cargo_gold"],["cash"]=["cera","mileage"],
+        ["vault"]=["cargo_capacity","cargo_gold"],["cash"]=["cera","event_cera","mileage"],
         ["common"]=["game_options","treasure_gauge","unique_avatar_gauge","character_slot_expansion","hotkeys"]
     };
     private static string Category(string field)=>field switch

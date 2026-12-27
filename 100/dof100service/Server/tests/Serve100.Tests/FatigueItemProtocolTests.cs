@@ -76,7 +76,7 @@ internal static class FatigueItemProtocolTests
         await handlers.Other.HandleAsync(Packet(1422,[]),context,default);
         Check.Equal(5,handlers.Inner.Calls);Check.Equal(0,owner.Commands.Count);Check.Equal(0,frames.Count);
         await handlers.Fatigue.HandleAsync(Packet(507,Use),context,default);
-        Check.Equal(new LocalFatigueItemCommand(Sequence,65,0),owner.Commands.Single());Check.Bytes(Rejected,frames.Single().Body);
+        Check.Equal(new LocalFatigueItemCommand(Sequence,65,0),owner.Commands.Single());Check.Bytes(Rejected,frames[0].Body);
         // Reserved fields are business qualification, not a decoder rewrite.
         var opaque=Convert.FromHexString("FFFF00785634123A000000DDCCBBAA44332211");
         await handlers.Fatigue.HandleAsync(Packet(507,opaque),context,default);
@@ -116,7 +116,7 @@ internal static class FatigueItemProtocolTests
         foreach(var status in new[]{LocalFatigueItemStatus.Rejected,LocalFatigueItemStatus.PersistenceFailure})
         {
             owner.Status=status;frames.Clear();await handler.HandleAsync(packet,context,default);
-            Check.Equal(1,frames.Count);Check.Bytes(Rejected,frames.Single().Body);
+            Check.Bytes(Rejected,frames[0].Body);Check.True(frames.Skip(1).All(f=>f.Opcode==LocalServerNoticePackets.Opcode));
         }
         owner.Status=LocalFatigueItemStatus.LeaseLost;frames.Clear();
         await Check.ThrowsAsync<ProtocolException>(async()=>await handler.HandleAsync(packet,context,default));Check.Equal(0,frames.Count);

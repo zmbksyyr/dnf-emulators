@@ -68,7 +68,7 @@ public static class LocalCommerceModule
             return result;
         }
     }
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(LocalGmOperatorService? announcements=null)
     {
         ushort[] opcodes=[18,21,22,23,26,64,95,96,134,160,217,305,306,307,308,393,429,510];
         // Native frames are block-padded with trailing zeros. A parser probe
@@ -78,7 +78,7 @@ public static class LocalCommerceModule
         foreach(ushort probeOpcode in opcodes)
             BodyProbes.Register(probeOpcode,new ParseBodyProbe(body=>ValidateBody(probeOpcode,body)));
         foreach(ushort opcode in opcodes)
-            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(opcode));
+            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(opcode,announcements));
     }
     private static void ValidateBody(ushort opcode,ReadOnlySpan<byte> body)
     {
@@ -133,7 +133,7 @@ public static class LocalCommerceModule
         return (ack,delta,LocalAssetsModule.CommonInventoryPacket(assets),LocalFateModule.CollectionPacket(assets));
     }
 
-    private sealed class Handler(ushort opcode) : IFrameHandler
+    private sealed class Handler(ushort opcode,LocalGmOperatorService? announcements) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -167,7 +167,7 @@ public static class LocalCommerceModule
                     outcome is {Result:LocalCommerceStatus.Rejected,Error:20,Assets:{} previous} && outcome.Account.Selected is {} buyer &&
                     previous.Owner==outcome.Account.OwnerGuid && previous.Epoch==outcome.Account.Epoch && previous.CharacterId==buyer.Id)
                 {
-                    await Notice(53,LocalEntryPackets.AccountWallet(previous.Cera));
+                    await Notice(53,LocalEntryPackets.AccountWallet(previous.Cera,previous.EventCera));
                     await CashLimits(previous);
                 }
                 if(command is LocalMailClaimCommand&&(outcome.Error==0||outcome.Result==LocalCommerceStatus.PersistenceFailure))
@@ -176,8 +176,14 @@ public static class LocalCommerceModule
                     &&outcome is {Result:LocalCommerceStatus.Rejected,Error:20,Reason:LocalSkillStyles.AlreadyPurchasedReason,
                         Account.Selected.Gameplay.SkillStyles:not null})
                     await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("当前角色已开通技能类型2，请在技能窗口切换，无需重复购买。"));
+                if(command is LocalCashPackageOpenCommand or LocalAvatarBoxCommand)
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("打开失败："+(
+                        outcome.Result==LocalCommerceStatus.PersistenceFailure?"物品保存失败，请稍后重试。"
+                        :outcome.PlayerMessage??"服务端校验没有通过，礼盒已保留，请联系管理员查看日志。")));
+                else if(command is LocalCashBuyCommand&&outcome.PlayerMessage is {} cashReason)
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("购买失败："+cashReason));
                 if(command is LocalInventoryDiscardCommand or LocalSellCommand or LocalDisassembleCommand or LocalEquipmentRepairCommand {Quick:1}
-                    ||command is LocalNpcBuyCommand&&outcome.Error!=4)
+                    ||command is LocalNpcBuyCommand)
                     await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(InventoryFailure(command,outcome)));
                 return new("LocalCommerce"+outcome.Result,diagnostic);}
             var assets=outcome.Assets??throw new ProtocolException("Commerce result omitted its committed assets");
@@ -214,7 +220,7 @@ public static class LocalCommerceModule
                     // The result window reads the updated inventory; clear common command pending after the absolute update.
                     await Notice(14,update);await Ack([1]);break;
                 case LocalCashPackageOpenCommand open:
-                    if(opcode==160&&!outcome.CompassGrants.IsDefaultOrEmpty)
+                    if(opcode==160&&!outcome.CompassGrants.IsDefaultOrEmpty&&outcome.GiftRewards.All(r=>r.Template is null&&r.Dedicated is null))
                     {
                         // 233256 #1143..1191: N14 only adds the new compasses. The two result
                         // flags are zero even though the granted ticket is account-bound.
@@ -256,6 +262,13 @@ public static class LocalCommerceModule
                     else await Ack(LocalCommercePackets.CashPackageOpened(open.Slot));
                     await GiftBags();
                     if(outcome.RefreshPersonalCargo)await Notice(13,LocalAssetsModule.CargoPacket(assets,2));
+                    if(outcome.GiftRewards.Any(r=>r.Wallet is {EventCera:>0}))
+                        await Notice(53,LocalEntryPackets.AccountWallet(assets.Cera,assets.EventCera));
+                    if(outcome.GiftRewards.Any(r=>r.Dedicated is LocalGiftDedicated.Talisman or LocalGiftDedicated.Rune)
+                        &&(outcome.Talismans??context.Session.Snapshot.Get<LocalTalismanState>()) is {} stones)
+                        await Notice(13,LocalTalismanModule.Inventory(stones));
+                    if(!outcome.CompassGrants.IsDefaultOrEmpty)
+                        await Notice(14,LocalWeiyangPackets.Inventory(outcome.CompassGrants.Select(t=>t.Core.ToArray()).ToArray()));
                     break;
                 case LocalNpcBuyCommand:
                     if(outcome.Grants.IsDefaultOrEmpty)throw new ProtocolException("NPC purchase omitted actual grant rows");
@@ -279,7 +292,7 @@ public static class LocalCommerceModule
                 case LocalCashBuyCommand cash:
                     for(int i=0;i<cash.Commodities.Length;i++)
                         await Ack(LocalCommercePackets.CashBought(cash.Commodities[i],(uint)i,(uint)(cash.Commodities.Length-1),cash.Lines[i].Ordinary?-1:0));
-                    await Notice(53,LocalEntryPackets.AccountWallet(assets.Cera));
+                    await Notice(53,LocalEntryPackets.AccountWallet(assets.Cera,assets.EventCera));
                     // 成品服：0/53 之后紧跟 0/524 积分变动（点券实际扣除额的 1%）。
                     if(mileageBefore>=0&&assets.Mileage>mileageBefore)
                     {
@@ -349,6 +362,8 @@ public static class LocalCommerceModule
                         await Notice(13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,assets));
                     if(outcome.Grants.Any(grant=>grant.Location==LocalMedalInventory.Location))
                         await Notice(13,LocalAssetsModule.MedalPacket(assets));
+                    if(outcome.Grants.Any(grant=>grant.Location==LocalItemRules.CommonInventoryLocation))
+                        await Notice(13,LocalAssetsModule.CommonInventoryPacket(assets));
                     break;
                 case LocalMailChangeCommand change:
                     await Ack(LocalCommercePackets.MailChanged(change.Ids,change.State));
@@ -357,6 +372,21 @@ public static class LocalCommerceModule
             }
             if(!outcome.Grants.IsDefaultOrEmpty&&outcome.Grants.Any(grant=>grant.TemplateId==LocalWeiyangCompass.FirstFloor))
                 await LocalWeiyangModule.InventoryAsync(context,packet.Sequence,false,token);
+            if(opcode==160 && announcements is not null && outcome.Account.Selected is {} giftActor)
+            {
+                // 本版仅女枪手目标达成礼盒设置 [use broadcast] 1。获得礼盒、等级变更及开盒重放不触发。
+                if(outcome is {Apply:true,Result:LocalCommerceStatus.PackageOpened,BroadcastBoxUse:true,
+                    OpenedBoxTemplate:LocalEventNoticePackets.GunnerBox})
+                    await announcements.BroadcastNativeNoticeAsync(outcome.Account,
+                        LocalEventNoticePackets.FemaleGunnerGift(giftActor.Id),true,token);
+                foreach(var gift in LocalGiftBoxRules.Notices(outcome))
+                {
+                    var message=gift.UpgradedGift
+                        ?LocalGiftNoticePackets.UpgradedGift(giftActor.Id,outcome.OpenedBoxTemplate,gift.TemplateId,gift.Upgrade)
+                        :LocalGiftNoticePackets.Opened(giftActor.Id,outcome.OpenedBoxTemplate,gift.TemplateId,gift.Upgrade);
+                    await announcements.BroadcastNativeNoticeAsync(outcome.Account,message,true,token);
+                }
+            }
             return new("LocalCommerce"+outcome.Result);
             ValueTask Ack(byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,packet.Sequence,body),token);
             ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,packet.Sequence,body),token);
@@ -389,6 +419,7 @@ public static class LocalCommerceModule
                         {
                             if(w.Gold>0)all.Add(new(0,(uint)w.Gold,0));
                             if(w.Coin>0)all.Add(new(1,(uint)w.Coin,0));
+                            if(w.EventCera>0)all.Add(new(LocalGiftBoxRules.EventCeraItem,(uint)w.EventCera,0));
                             continue;
                         }
                         byte attach=outcome.GiftRewardAttachTypes.GetValueOrDefault(r.TemplateId,r.AttachType);
@@ -452,7 +483,7 @@ public static class LocalCommerceModule
                 LocalSellCommand=>"出售",LocalInventoryDiscardCommand=>"丢弃",LocalDisassembleCommand=>"分解",LocalNpcBuyCommand=>"购买",LocalEquipmentRepairCommand=>"紧急修理",
                 _=>throw new InvalidOperationException("Unsupported inventory failure command")
             };
-            string reason=outcome.Result==LocalCommerceStatus.PersistenceFailure?"物品保存失败，请稍后重试。":outcome.Reason switch
+            string reason=outcome.Result==LocalCommerceStatus.PersistenceFailure?"物品保存失败，请稍后重试。":command is LocalNpcBuyCommand&&outcome.PlayerMessage is {} text0?text0:outcome.Reason switch
             {
                 "Disassembly requires equipment from the bag"=>"请从装备背包选择要分解的装备。",
                 "Acquired equipment forbids disassembly"=>"该装备禁止分解。",
@@ -537,7 +568,7 @@ public static class LocalCommerceModule
         if(limits.Any(row=>row.Key is 0 or >int.MaxValue || row.Value is 0 or >byte.MaxValue))
             throw new ProtocolException("Cash purchase limit definition is invalid");
         if(policies is not null && policies.Any(row=>row.Value is null || !limits.TryGetValue(row.Key,out uint limit)
-            || limit!=row.Value.Limit || row.Value.Period is not (LocalCashPurchasePeriod.Daily or LocalCashPurchasePeriod.Weekly or LocalCashPurchasePeriod.Monthly)))
+            || limit!=row.Value.Limit))
             throw new ProtocolException("Account cash purchase period disagrees with the frozen catalog");
         var instant=now??DateTimeOffset.UtcNow;
         var rows=limits.Select(row=>
@@ -556,7 +587,7 @@ public static class LocalCommerceModule
                     || row.Value.PeriodStart<=0 || row.Value.Count>byte.MaxValue))
                 throw new ProtocolException("Character cash purchase projection is unavailable or invalid");
             if(characterPolicies is not null&&characterPolicies.Any(row=>row.Value is null||!characterLimits.TryGetValue(row.Key,out uint limit)
-                ||limit!=row.Value.Limit||row.Value.Period is not (LocalCashPurchasePeriod.Daily or LocalCashPurchasePeriod.Lifetime)))
+                ||limit!=row.Value.Limit))
                 throw new ProtocolException("Character cash period disagrees with the frozen catalog");
             foreach(var row in characterLimits)
             {

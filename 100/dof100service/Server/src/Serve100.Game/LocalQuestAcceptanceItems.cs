@@ -9,26 +9,42 @@ public sealed record LocalQuestAcceptItem(ushort Slot,uint Template,uint Count);
 // fill only the declared missing quantity, retaining existing stacks and identities.
 public static class LocalQuestAcceptanceItems
 {
-    // 20 级的“完成过去的任务”会跳过 19 级 3169，留下完成标记但不发人偶之心。
-    // 只恢复已跳过的前置任务所需的绑定交付物，不重发装备或其他奖励。
-    internal static LocalAssetsSnapshot RogerMaterials(LocalAccountSnapshot account,LocalAssetsSnapshot before,
+    private static bool EarlyStory(LocalQuestDefinition q)=>q is
+        {Grade:"epic" or "sub",MinimumLevel:>=1 and <=50,UnsupportedReason:null};
+
+    // 与 LevelStory.Transfers 一样，只结转已完成剧情的专用道具。PVF 固定奖励
+    // 减去已交付量，再由 Grant 扣掉持有量。普通材料、掉落物与可选奖励不补。
+    internal static LocalAssetsSnapshot StoryMaterials(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         LocalCharacter accepted,LocalQuestDefinition quest,ILocalQuestCatalog quests,Func<uint,LocalItemTemplate?> items)
     {
-        if(quest is not {Id:3173,Grade:"epic",Kind:LocalQuestKind.SeekAndMeetNpc,Data:[10164787,1,10164789,1,29]}
-            ||!accepted.Gameplay.Quests.Active.ContainsKey(3173))return before;
         var state=accepted.Gameplay.Quests;
-        if(state.Cleared.GetValueOrDefault((ushort)3173)!=0
-            ||!new ushort[]{3169,3170,3171,3172}.All(id=>state.Cleared.GetValueOrDefault(id)!=0))return before;
-        var missing=ImmutableArray.CreateBuilder<LocalQuestItemRequirement>();
-        foreach(var (id,material) in new (ushort,uint)[]{(3169,10164787),(3171,10164789)})
+        if(!EarlyStory(quest))return before;
+        if(quest.Kind==LocalQuestKind.QuestClear)
         {
-            var required=new LocalQuestItemRequirement(material,1);
-            if(quests.Get(id) is not {Grade:"epic"} source||!quest.Materials.Contains(required)
-                ||!source.Rewards.Contains(required)&&!source.RewardRows.Any(row=>row.Item==required)
-                ||before.Receipts.ContainsKey(LocalDailyQuestRules.CompletionKey(accepted.Gameplay,source)))continue;
-            missing.Add(required);
+            // 有序子任务可能直接由接父任务或交上一步挂上，没有独立的 C31。
+            if(quests.Get(quest.Children.FirstOrDefault(state.Active.ContainsKey)) is not {} child
+                ||child.Parent!=quest.Id||!EarlyStory(child))return before;
+            quest=child;
         }
-        return Grant(account,before,accepted,quest,missing.ToImmutable(),items);
+        if(quest.Kind is not (LocalQuestKind.Seeking or LocalQuestKind.SeekAndMeetNpc)
+            ||state.Active.GetValueOrDefault(quest.Id) is not {GmReady:false}
+            ||state.Cleared.GetValueOrDefault(quest.Id)!=0)return before;
+        var due=ImmutableArray.CreateBuilder<LocalQuestItemRequirement>();
+        foreach(var material in quest.Materials)
+        {
+            uint id=material.Template;
+            if(quest.DropRules.Any(r=>r.Template==id)||items(id) is not
+                {Kind:LocalItemKind.Stackable,FirstBagSlot:177,LastBagSlot:232})continue;
+            long earned=0;
+            foreach(var (completed,flag) in state.Cleared)
+            {
+                if(flag==0||quests.Get(completed) is not {} source||!EarlyStory(source))continue;
+                foreach(var reward in source.Rewards)if(reward.Template==id)earned+=reward.Count;
+                foreach(var used in source.Materials)if(used.Template==id)earned-=used.Count;
+            }
+            if(earned>0)due.Add(new(id,(uint)Math.Min(earned,material.Count)));
+        }
+        return Grant(account,before,accepted,quest,due.ToImmutable(),items);
     }
 
     public static LocalAssetsSnapshot Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,
@@ -69,11 +85,13 @@ public static class LocalQuestAcceptanceItems
     // inventory only, including existing stacks when an acceptance is replayed.
     public static ImmutableArray<LocalQuestAcceptItem> Project(LocalQuestDefinition quest,LocalAssetsSnapshot assets)
     {
-        var rowsToSend=quest is {Id:3173,Kind:LocalQuestKind.SeekAndMeetNpc,Data:[10164787,1,10164789,1,29]}
-            ?quest.Materials:quest.AcceptItems;
-        if(rowsToSend.IsDefaultOrEmpty)return [];
-        var ids=rowsToSend.Select(i=>i.Template).ToHashSet();
-        var rows=LocalItemRules.All(assets).Where(i=>i.Location==0&&ids.Contains(i.Template.TemplateId)).OrderBy(i=>i.Slot).ToArray();
+        var ids=quest.AcceptItems.Select(i=>i.Template).ToHashSet();
+        if(EarlyStory(quest)&&(quest.Kind is LocalQuestKind.Seeking or LocalQuestKind.SeekAndMeetNpc))
+            foreach(var item in quest.Materials)
+                if(!quest.DropRules.Any(r=>r.Template==item.Template))ids.Add(item.Template);
+        if(ids.Count==0)return [];
+        var rows=LocalItemRules.All(assets).Where(i=>i.Location==0&&ids.Contains(i.Template.TemplateId)
+            &&i.Template.FirstBagSlot==177).OrderBy(i=>i.Slot).ToArray();
         if(rows.Length>56||rows.Any(i=>i.InstanceId==Guid.Empty||i.Slot is <177 or >232||i.Count==0
             ||i.Template.Kind!=LocalItemKind.Stackable||i.Template.ResourceExpiration is not null||i.Attributes.ExpiresAt is not null))
             throw new InvalidDataException("Acceptance projection requires committed ordinary quest items");

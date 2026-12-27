@@ -23,10 +23,8 @@ public sealed class LocalPvfSpecialTemplates(PvfResourceProvider provider)
     public static LocalSpecialTemplate Parse(uint id,string definition,string hash)
     {
         definition=definition.Replace("\r","");
-        foreach(Match tag in Regex.Matches(definition,@"(?im)^\[([^/\]\r\n]+)\][ \t]*$"))
-            if(Regex.IsMatch(tag.Groups[1].Value,@"(?i)expiration|expiry|usable period|required skill|required job skill|package|contract"))
-                throw new InvalidDataException("Special template requires unsupported time or permission rules");
-        var type=Regex.Match(CommerceResourceTexts.Section(definition,"equipment type").Trim(),@"^`\[([^\]]+)\]`(?:\s+\d+)?$");
+        var script=new GiftResourceScript(definition);
+        var type=Regex.Match(script.Last("equipment type"),@"^`\[([^\]]+)\]`(?:\s+\d+)?$");
         if(!type.Success)throw new InvalidDataException("Special equipment type grammar is unsupported");
         string label=type.Groups[1].Value.ToLowerInvariant();string[] avatars=["hat avatar","hair avatar","face avatar","coat avatar","pants avatar","shoes avatar","breast avatar","waist avatar","skin avatar","aurora avatar","weapon avatar","aura skin avatar"];
         int avatar=Array.IndexOf(avatars,label);LocalSpecialItemKind kind;ushort slot;
@@ -34,27 +32,7 @@ public sealed class LocalPvfSpecialTemplates(PvfResourceProvider provider)
         else if(label=="creature"){kind=LocalSpecialItemKind.Pet;slot=26;}
         else{kind=LocalSpecialItemKind.PetArtifact;slot=label switch{"artifact red"=>27,"artifact blue"=>28,"artifact green"=>29,_=>throw new InvalidDataException("Unknown special detail owner")};}
         uint Read(string section,uint fallback,uint maximum)
-        {
-            if(section=="minimum level")
-            {
-                // Native052CDED9..052CDF86 assigns this protected scalar for each occurrence.
-                // Accept identical declarations; conflicting or malformed requirements stay rejected.
-                var fields=new GiftResourceScript(definition).Fields.Where(f=>f.Name==section).ToArray();
-                if(fields.Length==0)return fallback;
-                uint? value=null;
-                foreach(var field in fields)
-                {
-                    if(!uint.TryParse(field.Value,NumberStyles.None,CultureInfo.InvariantCulture,out uint next)
-                        || next==0 || next>maximum || value is uint previous && previous!=next)
-                        throw new InvalidDataException("Special minimum level is invalid or conflicting");
-                    value=next;
-                }
-                return value!.Value;
-            }
-            string raw=CommerceResourceTexts.Section(definition,section).Trim();
-            return raw.Length==0?fallback:uint.TryParse(raw,NumberStyles.None,CultureInfo.InvariantCulture,out uint result)&&result>0&&result<=maximum
-                ?result:throw new InvalidDataException("Special template integer is invalid");
-        }
+            =>uint.TryParse(script.Last(section),NumberStyles.None,CultureInfo.InvariantCulture,out uint value)&&value>0?Math.Min(value,maximum):fallback;
         // The ordinary source move supports a complete instance regardless of missing creation options; exact subtype owns its slot.
         ushort jobs=ushort.MaxValue;string usable=CommerceResourceTexts.Section(definition,"usable job");
         if(usable.Trim().Length>0)
@@ -68,33 +46,16 @@ public sealed class LocalPvfSpecialTemplates(PvfResourceProvider provider)
     public static LocalSpecialTemplate ParseGift(uint id,string definition,string hash,out long resourcePeriod,uint verifiedLifetimeSeconds=0)
     {
         definition=definition.Replace("\r","");
-        var script=new GiftResourceScript(definition);string period=script.Section("usable period");resourcePeriod=0;
-        if(period.Length>0 && (!long.TryParse(period,NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out resourcePeriod)
-            || resourcePeriod is <int.MinValue or >int.MaxValue))
-            throw new InvalidDataException("Gift special relative period grammar is unsupported");
-        string expiration=script.Section("expiration date");long? absolute=null;
-        if(expiration.Length>0)
-        {
-            if(!Regex.IsMatch(expiration,@"^`\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}`$")
-                || !DateTime.TryParseExact(expiration.Trim('`'),"yyyy-MM-dd HH:mm:ss",CultureInfo.InvariantCulture,DateTimeStyles.None,out var date))
-                throw new InvalidDataException("Gift special absolute expiration grammar is unsupported");
-            absolute=new DateTimeOffset(DateTime.SpecifyKind(date,DateTimeKind.Unspecified),TimeSpan.FromHours(8)).ToUnixTimeSeconds();
-            if(absolute is <=0 or >int.MaxValue)throw new InvalidDataException("Gift special absolute expiration is outside the native core range");
-        }
-        bool daily=false;byte? weekly=null;
-        if(script.Fields.Any(f=>f.Name=="daily delete item"))
-        {
-            if(script.Section("daily delete item")!="1")throw new InvalidDataException("Gift special daily deletion mode is unsupported");
-            daily=true;
-        }
-        if(script.Fields.Any(f=>f.Name=="weekly delete item"))
-            weekly=LocalPvfDeletionCalendar.Weekly(script.Section("weekly delete item"));
-        if(script.Fields.Any(f=>f.Name=="monthly delete item"))throw new InvalidDataException("Gift special monthly deletion calendar is unverified");
+        var script=new GiftResourceScript(definition);string period=script.Last("usable period");
+        resourcePeriod=long.TryParse(period,NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out long days)&&days is >=0 and <=int.MaxValue/86400?days:0;
+        long? absolute=LocalPvfItemTemplates.Deadline(script.Last("expiration date"))??LocalPvfItemTemplates.Deadline(period);
+        bool daily=script.Fields.Any(f=>f.Name=="daily delete item")&&script.Last("daily delete item")!="0";
+        byte? weekly=!daily&&byte.TryParse(script.Last("weekly delete item"),NumberStyles.None,CultureInfo.InvariantCulture,out byte day)&&day<=6?day:null;
         string plain=definition;
         foreach(var field in script.Fields.Where(f=>f.Name is "usable period" or "expiration date" or "daily delete item" or "weekly delete item").OrderByDescending(f=>f.Start))
             plain=plain.Remove(field.Start,field.End-field.Start);
         var result=Parse(id,plain,hash) with {ResourceExpiration=absolute,RelativeLifetimeSeconds=verifiedLifetimeSeconds,
-            DailyDeletion=daily,WeeklyDeletionDay=weekly,InitialSealed=script.Section("attach type") is "`[sealing]`" or "`[sealing trade]`"};
+            DailyDeletion=daily,WeeklyDeletionDay=weekly,InitialSealed=script.Last("attach type") is "`[sealing]`" or "`[sealing trade]`"};
         if(!LocalSpecialAssetsRules.ValidTemplate(result))throw new InvalidDataException("Gift special lifetime is invalid");return result;
     }
 }

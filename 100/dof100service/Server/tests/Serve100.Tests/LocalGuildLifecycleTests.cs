@@ -1000,7 +1000,7 @@ internal static class LocalGuildLifecycleTests
         f.Received.Clear();await f.Send(f.Target,1298,HongbaoBody(1),result:Taken);
         byte[] Taken()=>P.HongbaoTaken(0,guild.Hongbaos.Single().Takers[^1].Amount);
         uint first=guild.Hongbaos.Single().Takers.Single().Amount;
-        Check.Equal(first,Executor.Cera);Check.Bytes(LocalEntryPackets.AccountWallet(first),f.Notice(3,53));
+        Check.Equal(first,Executor.Cera);Check.Bytes(LocalEntryPackets.AccountWallet(first,0),f.Notice(3,53));
         await f.Send(f.Target,1298,HongbaoBody(1),P.ErrorGeneric);
         await f.Send(f.Target,1294,[],success:[1,5,0,0,0,0,0,1,0,0,0,1,0,0,0,..Row(4,1)]);
         await f.Send(f.Master,1296,HongbaoBody(1),success:[1,1,0,0,0,1,..System.Text.Encoding.ASCII.GetBytes("Eve"),..new byte[27],..BitConverter.GetBytes(first),0]);

@@ -356,6 +356,17 @@ public static partial class LocalDungeonCombatRules
     }
     public static bool IsBossCleanupReport(LocalDungeonDeathCommand report,LocalDungeonMonster monster)=>
         BodyMatches(report)&&report.ReportedOwnerKey==ushort.MaxValue&&report.CompleteBody[30]==0&&(monster.Type<3||monster.Dummy);
+    // 电影可能先送来占位怪，再送来最后的首领。占位怪的提交依赖首领收据，
+    // 即使它的 actor 较小，也必须让本房已排队的真实首领先完成校验。
+    public static IEnumerable<ushort> PendingCleanupOrder(LocalDungeonState run)
+    {
+        if(run.PendingBossCleanup.Count<2)return run.PendingBossCleanup.Keys;
+        var room=LocalWisdomStory.Room(run);
+        int first=LocalDungeonNavigation.ActorBase(run with {Room=room});
+        return run.PendingBossCleanup.Keys.OrderByDescending(actor=>
+            actor>=first&&actor-first<room.Monsters.Length&&room.Monsters[actor-first] is {Type:3,Dummy:false})
+            .ThenBy(actor=>actor);
+    }
     // dungeon164 树精繁殖地 boss room map91638: the Flare-worm adds 61601/61603 are
     // removed by the native boss script with a zero-row reason7 report (owner=FFFF)
     // while the Type3 木本植物 boss dies normally. Without binding these cleanup
@@ -384,14 +395,12 @@ public static partial class LocalDungeonCombatRules
         =>dungeonId==92&&room.MapId is 91247 or 91277&&index>=0&&index<room.Monsters.Length
             &&room.Monsters[index] is {Type:3,Dummy:false,AiScriptIndex:null,Code:107000145 or 107000147}
             &&room.Monsters.Any(value=>value.Type>=3&&!value.Dummy&&value.Code is not (107000145 or 107000147));
-    // 城主宫殿(3190) map57979 有三个同代码 63525 的 Boss，ACT 用计数触发器在结尾
-    // 电影里逐个销毁；实测第三个只报零行 owner=FFFF reason7，而它的两个同代码
-    // 兄弟已正常死亡。这里只放行这张地图上的 63525，且房内必须确有多只非 dummy
-    // Type3 —— CommittedCleanupBoss 仍会强制其余 Boss 持有更早的死亡收据。
+    // 任务 3190 进入副本 15。57979 的 ACT 按剩余数量启用电影 117/118，
+    // 只允许三只 63525 中的最后一只由电影清理。其余两只须有更早的死亡收据。
     public static bool IsPalaceOfLoadEndingBoss(LocalDungeonRoom room,int index,uint dungeonId)
-        =>dungeonId==3190&&room.MapId==57979&&index>=0&&index<room.Monsters.Length
-            &&room.Monsters[index] is {Code:63525,Type:3,Dummy:false}
-            &&room.Monsters.Count(m=>m.Type==3&&!m.Dummy)>1;
+        =>dungeonId==15&&room.MapId==57979&&index>=0&&index<room.Monsters.Length
+            &&room.Monsters[index] is {Code:63525,Type:3,Dummy:false,AiScriptIndex:null}
+            &&room.Monsters.Count(m=>m is {Code:63525,Type:3,Dummy:false,AiScriptIndex:null})==3;
     // 机械王座(5114) 4862/map312205：一阶段卢克 74637(Type3 fixed boss) 在转阶段时由
     // ACT 直接消失，客户端报零行 owner=FFFF reason5；必须记为已移除，否则后续 dummy
     // 70216 的电影销毁依赖「每个 Boss 都有更早死亡」永远不成立，房间清不掉（I-0129）。
@@ -858,7 +867,9 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         // 一直播放动画。这里把它当无副作用脚本移除接受，不写死亡/奖励/清房事实。
 
         if(!LocalEntryRules.Owns(account,context.SessionId)||!run.Current(account)||run.Phase!=LocalDungeonPhase.Ready
-            ||run.InCinematicLayer&&!LocalDungeonScriptTerminal.AwakeningLayerLoaded(run)&&!LocalNoireCinematic.Loaded(run)&&!LocalWisdomStory.Loaded(run)||run.RunId==Guid.Empty||run.Death is not null||account.Selected is not {Gameplay.Initialized:true} character
+            ||run.InCinematicLayer&&!LocalDungeonScriptTerminal.AwakeningLayerLoaded(run)&&!LocalNoireCinematic.Loaded(run)
+                &&!LocalStoryBossLayer.Loaded(run)&&!LocalWisdomStory.Loaded(run)
+            ||run.RunId==Guid.Empty||run.Death is not null||account.Selected is not {Gameplay.Initialized:true} character
             ||character.Gameplay.Progression.Hp==0)
         {
             // 智慧剧情(12176, dungeon 100000197)：层未加载/未准备好前必须拒绝，等客户端在
@@ -882,6 +893,26 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         var room=LocalWisdomStory.Room(run);
         if(!run.InitializedRooms.Contains((room.X,room.Y)))return Result(LocalDungeonCombatStatus.Rejected,reason:"The current room was not confirmed loaded");
         if(LocalWisdomRules.IsWatcherMarker(run,room,report.ActorKey))return Result(LocalDungeonCombatStatus.Accepted,0);
+        bool endingLayer=LocalStoryBossLayer.Loaded(run);
+        if(endingLayer)
+        {
+            ushort shared=LocalDungeonNavigation.SceneActorBase(run);
+            if(report.ActorKey!=shared)
+            {
+                // 演出层只保留一个战斗对象。友方和布景退场不产生战斗事实。
+                if(report.ActorKey>shared&&report.ActorKey<shared+run.Scene!.Monsters.Length+run.Scene.Companions.Length
+                    &&LocalDungeonCinematicDestroy.Matches(report))return Result(LocalDungeonCombatStatus.Accepted);
+                return Result(LocalDungeonCombatStatus.Rejected,reason:"Actor is outside the current story ending");
+            }
+            if(run.DeadActors.Contains(shared)&&!report.GmAuthorized
+                &&(LocalDungeonCinematicDestroy.Matches(report)||report.ReportedOwnerKey==character.Id))
+            {
+                if(assets is null||!assets.Current(account))assets=await store.ReadAssetsAsync(account,token);
+                try{LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,room,shared);}
+                catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,shared,error.Message);}
+                return Result(LocalDungeonCombatStatus.Replay,shared,"Story ending shares the committed boss death");
+            }
+        }
         if(context.Snapshot.Get<LocalDungeonSettlementState>() is {} settlement&&settlement.Current(account,run)
             &&(settlement.ExitOption is not null||!run.DungeonCleared||!LocalDungeonCombatRules.IsSettlementAltar(run,room,report.ActorKey)))
             return Result(LocalDungeonCombatStatus.Rejected,reason:"The run is already in settlement");
@@ -896,7 +927,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
                 nativeDropOnly?false:enableServerQuestDropRolls,objectDrops);
         if(report.ActorKey>=ushort.MaxValue)return Result(LocalDungeonCombatStatus.Rejected,reason:"Generated actor exceeds its native identity range");
         ushort actor=checked((ushort)report.ActorKey);
-        if(run.InCinematicLayer&&actor!=LocalDungeonNavigation.ActorBase(run with {Room=room})
+        if(run.InCinematicLayer&&!endingLayer&&actor!=LocalDungeonNavigation.ActorBase(run with {Room=room})
             &&!(run.Room is {} sourceRoom&&LocalWisdomStory.StormLayer(run.Definition,sourceRoom)))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Only the shared script terminal belongs to this layer");
         if(run.Definition?.Id==LocalWisdomRules.Dungeon)
@@ -945,7 +976,8 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             ||LocalStormLaneRules.IsArrival(run,room,index,report);
         if(stormCleanup&&!(room.StormCleanup?.Index==index?LocalStormLaneRules.MatchesCleanup(report,character.Id):LocalStormLaneRules.Matches(report)))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Storm Lane dummy requires its bound zero-reward cleanup report");
-        bool cinematic=LocalDungeonCinematicDestroy.Rule(room,index) is {} movieRule
+        bool movieApplies=endingLayer||!LocalStoryBossLayer.SharedLayer(run.Definition,room);
+        bool cinematic=movieApplies&&LocalDungeonCinematicDestroy.Rule(room,index) is {} movieRule
             &&LocalDungeonCinematicDestroy.Matches(report,run.Definition.Id,room.MapId,monster.Code,movieRule);
         if(run.Definition.Id==LocalWeiyangStory.Dungeon&&room.MapId==400000708)
         {
@@ -957,7 +989,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         }
         // A cinematic control dummy may only be removed by its frozen DESTROY,
         // never by an ordinary attributed kill (including a testing plugin).
-        if(monster.Dummy&&LocalDungeonCinematicDestroy.Rule(room,index) is not null&&!cinematic)
+        if(monster.Dummy&&movieApplies&&LocalDungeonCinematicDestroy.Rule(room,index) is not null&&!cinematic&&!endingLayer)
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Cinematic control dummy requires its native destruction report");
         bool terminal=cinematic||LocalDungeonScriptTerminal.IsTarget(run,room,monster);
         if(terminal&&!cinematic&&!LocalDungeonScriptTerminal.ReportMatches(report,run))
@@ -1318,9 +1350,11 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             &&(LocalWisdomStory.Loaded(run)?!run.DungeonCleared:!run.ClearedRooms.Contains((room.X,room.Y)))
             &&(!pendingKill||questTargetRemoval||!removal&&LocalQuestsRules.CompletesPendingMonsterKillInRoom(character,quests,run,room,monster.Code));
         if(clear)nextRun=nextRun with {ClearedRooms=nextRun.ClearedRooms.Add((room.X,room.Y))};
+        bool pendingPassiveClear=LocalQuestsRules.HasPendingPassiveHuntInRoom(character,quests,nextRun,room);
         bool dungeonClear=!run.DungeonCleared&&clear&&run.Definition.IsBossRoom(room)
             &&(run.Definition.Tournament is not null?LocalTournamentRules.Completed(nextRun)
-                :LocalDungeonCombatRules.DungeonClearEvidence(nextRun,room,cinematic));
+                :LocalDungeonCombatRules.DungeonClearEvidence(nextRun,room,cinematic))
+            &&!pendingPassiveClear;
         if(dungeonClear&&run.Definition.Hope is not null&&!LocalHopeAdmission.CanClear(assets,nextRun))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Operation Hope requires four paid areas and eight cleared rooms");
         if(dungeonClear)nextRun=nextRun with {DungeonCleared=true,ClearElapsedMilliseconds=Elapsed(run.StartedAtTimestamp)};
@@ -1421,7 +1455,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         // 但不计入本人战令（证明校验要求 owner==本人，否则提交抛异常并终止会话导致掉线）。
         bool playerKill=!removal&&!assisted&&!report.GmAuthorized&&companion==0&&summoned is null&&!monster.Dummy&&monster.AiScriptIndex is null;
         var battlePassCombat=playerKill&&report.ReportedOwnerKey==character.Id
-            ?new LocalBattlePassCombatProof(run,nextRun,room,actor):null;
+            ?new LocalBattlePassCombatProof(run,nextRun,room,actor){PendingPassiveHunt=pendingPassiveClear}:null;
         try{write=battlePassCombat is not null
             ?await store.PrepareBattlePassCombatAsync(account,assets,nextCharacter,nextAssets,battlePassCombat,growth,token)
             :playerKill&&teammate&&growth is null&&!dungeonClear&&!run.InCinematicLayer

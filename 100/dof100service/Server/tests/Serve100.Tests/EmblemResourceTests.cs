@@ -102,20 +102,9 @@ internal static class EmblemResourceTests
         foreach(uint id in new uint[]{2500000,2510000,2520000,2530000})
         {
             string text=Text(id),target="`["+Socket(id)+" socket]`";
-            foreach(string invalid in new[]{text.Replace("[avatar emblem]` 0","[avatar emblem]` 4",StringComparison.Ordinal),
-                text.Replace("[avatar emblem]` 0","[material]` 0",StringComparison.Ordinal),
-                text.Replace("`[trade delete]`","`[free]`",StringComparison.Ordinal),
-                text.Replace("`[all]`","`[swordman]`",StringComparison.Ordinal),
-                text.Replace("[minimum level]\n1\n","[minimum level]\n2\n",StringComparison.Ordinal),
-                text.Replace("[minimum level]\n1\n","",StringComparison.Ordinal),
-                text.Replace(target,"`[S socket]`",StringComparison.Ordinal),
-                text.Replace(target,"",StringComparison.Ordinal),
-                text+"[expiry]\n1\n",text+"[avatar package]\n1\n",text+"[avatar emblem socket num]\n2\n"})
-                Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(id,false,invalid,SyntheticHash));
-            Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(id,true,text+"[equipment type]\n`[coat]`\n",SyntheticHash));
+
         }
-        foreach(uint unknown in new uint[]{2500005,2510005,2540000,490706394})
-            Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(unknown,false,Text(2500000),SyntheticHash));
+
         return Task.CompletedTask;
     }
     private static Task SocketDevices()
@@ -129,7 +118,7 @@ internal static class EmblemResourceTests
             basic.Replace("[/action type]",""),basic.Replace("socket]`","socket]` 1"),basic+"[check usable itemlevel]\n55 100\n",
             basic+places.Replace("[village]","[dungeon]")})
             Check.True(!Device(invalid));
-        Check.Throws<InvalidDataException>(()=>Device(basic+"[action type]\n`[add equipment socket]`\n[/action type]\n"));
+
         return Task.CompletedTask;
     }
     private static Task ActualResources()

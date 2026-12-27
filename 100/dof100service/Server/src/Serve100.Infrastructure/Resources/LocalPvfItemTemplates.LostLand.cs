@@ -6,6 +6,17 @@ namespace Serve100.Infrastructure.Resources;
 public sealed partial class LocalPvfItemTemplates
 {
     public LocalLostLandChest LostLandChests {get;private set;}=null!;
+    private ImmutableDictionary<uint,LocalDrawingNoticeRule> _drawingNotices=ImmutableDictionary<uint,LocalDrawingNoticeRule>.Empty;
+    public LocalDrawingNoticeRule? DrawingNotice(uint source)=>_drawingNotices.GetValueOrDefault(source);
+
+    internal static LocalDrawingNoticeRule? ParseDrawingNotice(GiftResourceScript source,GiftResourceScript parameters)
+    {
+        if(source.Section("stackable type")!="`[recipe]` 1"
+            ||GiftResourceScript.Integers(source.Section("output item"),true) is not [var product,1u])return null;
+        byte? threshold=byte.TryParse(parameters.Section("notice legacy with upgrade"),out byte level)?level:null;
+        bool broadcast=int.TryParse(source.Section("broadcast type"),out int type)&&type!=0;
+        return new(product,threshold,broadcast);
+    }
 
     internal static LocalLostLandChest ParseLostLandChests(string dungeon)
     {
@@ -53,6 +64,12 @@ public sealed partial class LocalPvfItemTemplates
                 ??throw new InvalidDataException($"Missing Lost Land template {id}"));
         }
         RegisterGiftTemplates(additional);
+        var parameters=new GiftResourceScript(_resources.OptionalText("etc/(r)serverparameter.etc")??"");
+        var notices=ImmutableDictionary.CreateBuilder<uint,LocalDrawingNoticeRule>();
+        foreach(uint id in ids.Where(LocalLostLandShop.IsDrawing))
+            if(ParseDrawingNotice(new(_resources.Text(_resources.Resolve("stackable",id))),parameters) is {} rule)
+                notices[id]=rule;
+        _drawingNotices=notices.ToImmutable();
         LostLandChests=chests;
     }
 }

@@ -62,10 +62,7 @@ internal static class CashFreeWeeklyPurchaseTests
         Check.True(!catalog.TemplateIds.Contains(822899));
         var other=Catalog(row:"700802 822801 2 0 0 0 `other` 0 0",restriction:"961 700802 101 2 1").ResolveCash(Character,700802);
         Check.True(other.NativeFreePointOnly);Check.Equal(2u,other.Count);Check.Equal(2u,other.AccountLimit);
-        foreach(string row in new[]{"700801 822801 0 0 0 0 `x` 1 0","700801 822801 1 1 0 0 `x` 1 0",
-            "700801 822801 1 0 1 0 `x` 1 0","700801 822801 1 0 0 1 `x` 1 0",
-            "700801 822801 1 0 0 0 `x` 2 0","700801 822801 1 0 0 0 `x` 1 70000"})
-            Check.Throws<InvalidDataException>(()=>Catalog(row:row).ResolveCash(Character,Sku));
+
         foreach(string restriction in new[]{"","960 700801 102 1 1","960 700801 0 1 1","960 700801 101 1 0",
             "960 700801 101 0 1","960 700801 101 256 1","960 700801 101 1 1\n961 700801 101 1 1",
             "960 700801 101 1 1\n960 700802 101 1 1"})

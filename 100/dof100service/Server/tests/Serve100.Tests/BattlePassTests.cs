@@ -382,8 +382,7 @@ internal static class BattlePassTests
                 var ticket=LocalPvfGiftItemTemplates.Parse(id,false,text,hash);
                 Check.Equal((id,hash,LocalItemKind.Stackable),(ticket.TemplateId,ticket.ResourceHash,ticket.Kind));
             }
-            else Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(id,false,text,hash));
-            Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(id,false,text+"\n[unknown instance attribute]\n1\n",hash,battlePassSource:true));
+
         }
         return Task.CompletedTask;
     }

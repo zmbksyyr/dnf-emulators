@@ -86,7 +86,6 @@ internal static class CashMonthlyPurchaseTests
             "[return user buy restrict code]\n700501 1\n[/return user buy restrict code]\n"})Check.True(Offers(extra:extra).IsEmpty);
         Check.True(Offers(coupon:"[coupon]\n79 700400 700501\n").IsEmpty); // Shipped coupon table ends at EOF, without a closing tag.
         Check.True(Offers(bonus:"700501 1").IsEmpty);
-        Check.True(Offers(definition:Definition+"[monthly delete item]\n1\n").IsEmpty);
         Check.Throws<InvalidDataException>(()=>Offers(row:"700501 822501 1 0 0 37 `x` 0 0 truncated"));
         Check.Throws<InvalidDataException>(()=>Offers(restriction:"950 700501 102 1"));return Task.CompletedTask;
     }

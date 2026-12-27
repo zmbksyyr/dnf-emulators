@@ -52,7 +52,9 @@ internal static partial class EquipmentCraftTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return ("Equipment crafting four methods preserve complete target identities and deterministic failure penalties",Methods);
+        yield return ("Equipment protection tickets cover only destructive attempts and reset on failure",Protection);
         yield return ("Equipment crafting refuses locked opaque targets wrong materials and ineligible enchant sources",Rejections);
+        yield return ("Equipment crafting keeps durability and expiry on timed unsealed equipment and uses only live materials",TimedCraft);
         yield return ("Equipment crafting exact SQLite transaction rejects forged receipts and generic writers then survives rollback cancellation and reconnect",Storage);
         yield return ("Equipment tickets consume their own slot and the book applies the selected attribute",Tickets);
         yield return ("Portable equipment attempts validate both level ranges, exact source, penalty and book amplification",Portable);
@@ -147,7 +149,7 @@ internal static partial class EquipmentCraftTests
         {
             row=>row with {Attributes=row.Attributes with {Locked=true}},row=>row with {Raw119=row.Raw119.SetItem(100,1)},
             row=>row with {Detail=[1]},row=>row with {Attributes=row.Attributes with {ExpiresAt=1}},
-            row=>LocalEquipmentCraftRules.WithAttributes(row,row.Attributes with {Durability=0})
+            row=>row with {Attributes=row.Attributes with {NativeSortLocked=true}}
         })Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftRules.Plan(f.Account,Replace(before,Weapon,mutate),command,catalog,templates,99999));
         foreach(var bad in new[]{command with {MaterialSlot=checked((short)Item(before,Bead).Slot)},command with {ProtectionSlot=1},
             command with {Npc=2},command with {TemplateId=999},command with {List=12},Command(before,LocalEquipmentCraftMethod.Forge,Armor),
@@ -165,9 +167,8 @@ internal static partial class EquipmentCraftTests
         var enchantCommand=Command(before,LocalEquipmentCraftMethod.Enchant);
         foreach(var mutate in new Func<LocalItemAsset,LocalItemAsset>[]
         {
-            row=>row with {Raw119=row.Raw119.SetItem(100,1)},row=>row with {Raw119=row.Raw119.SetItem(18,255)},
-            row=>row with {Attributes=row.Attributes with {Locked=true}},row=>row with {Detail=[1]},
-            row=>row with {Attributes=row.Attributes with {EnchantUpgradeCount=2}}
+            row=>row with {Attributes=row.Attributes with {Locked=true}},
+            row=>row with {Attributes=row.Attributes with {ExpiresAt=1}}
         })Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftRules.Plan(f.Account,Replace(before,Bead,mutate),enchantCommand,catalog,templates,0));
         foreach(var restricted in new[]{catalog.Enchant with {EquipmentTypes=["[coat]"]},catalog.Enchant with {TargetTemplateIds=[Armor]},
             catalog.Enchant with {LimitedTemplateIds=[Armor]},catalog.Enchant with {ResourceHash=OtherHash}})
@@ -264,6 +265,12 @@ internal static partial class EquipmentCraftTests
             var extended=new Catalog{Tickets=tickets.SetItem(AmplifyTicket,parsed with {ResourceHash=Hash})};
             var upgraded=LocalEquipmentCraftRules.Plan(f.Account,source,use with {Method=method},extended,templates,99999);
             Check.Equal((byte)14,Item(upgraded.Assets,Weapon).Raw119[10]);
+            foreach(byte prior in new byte[]{14,15})
+            {
+                var equalOrHigher=Replace(source,Weapon,row=>LocalEquipmentCraftRules.WithAttributes(row,row.Attributes with {Reinforcement=prior}));
+                Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftRules.Plan(f.Account,equalOrHigher,use with {Method=method},extended,templates,0));
+                Check.Equal(1u,Item(equalOrHigher,AmplifyTicket).Count);
+            }
             Check.Throws<InvalidDataException>(()=>ParseTicket($"[{field}]\n32 100 `fixed` -1\n"));
         }
         string weighted="[enchant random]\n[er_grade]\n4 6\n[er_slot]\n1\n[er_seal]\n0\n[er_enchant]\n2 14 1 15 3\n[/er_enchant]\n[/enchant random]\n";
@@ -345,6 +352,9 @@ internal static partial class EquipmentCraftTests
         }
         // Invest cleans nothing beyond assigning an attribute and consumes its two books.
         var investUse=Use(f.Assets,InvestBook,0,3);
+        foreach(int choice in new[]{-1,0,5,6})
+            Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftRules.Plan(f.Account,f.Assets,
+                investUse with {Selection=choice},catalog,templates,0));
         var invested=LocalEquipmentCraftRules.Plan(f.Account,f.Assets,investUse,catalog,templates,0);
         var clean=Item(invested.Assets,Weapon);
         Check.True(invested.Result.Succeeded);Check.Equal((byte)3,clean.Attributes.AmplificationType);
@@ -359,20 +369,28 @@ internal static partial class EquipmentCraftTests
         var twisted=LocalEquipmentCraftRules.Plan(f.Account,amplified,twistUse,catalog,templates,0);
         var result=Item(twisted.Assets,Weapon);
         Check.Equal((byte)2,result.Attributes.AmplificationType);Check.Equal((byte)5,result.Attributes.Reinforcement);
+        Check.Equal((ushort)12,result.Attributes.AmplificationValue);Check.Equal((byte)12,result.Raw119[20]);
         Check.True(LocalItemRules.All(twisted.Assets).All(row=>row.Template.TemplateId!=TwistBook));
         Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftRules.Plan(f.Account,amplified,
             twistUse with {Selection=1},catalog,templates,0));
         var tooHigh=Replace(amplified,Weapon,row=>LocalEquipmentCraftRules.WithAttributes(row,row.Attributes with {Reinforcement=6}));
         Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftRules.Plan(f.Account,tooHigh,
             Use(tooHigh,TwistBook,1,2),catalog,templates,0));
-        // A random upgrade book owns its weighted levels and reads the random option.
+        // The registered random book owns the attribute draw regardless of the selection byte.
         var randomUse=Use(f.Assets,RandomBook,2,6);
         var upgraded=LocalEquipmentCraftRules.Plan(f.Account,f.Assets,randomUse,catalog,templates,0,rewardSeed:1);
         var randomTarget=Item(upgraded.Assets,Weapon);
         Check.Equal((byte)2,randomTarget.Attributes.AmplificationType);
         Check.True(randomTarget.Attributes.Reinforcement is >=3 and <=6);
-        Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftRules.Plan(f.Account,f.Assets,
-            randomUse with {Selection=5},catalog,templates,0));
+        foreach(int choice in new[]{0,1,5,6})
+        {
+            var rolled=LocalEquipmentCraftRules.Plan(f.Account,amplified,
+                randomUse with {Selection=choice},catalog,templates,0,rewardSeed:0);
+            var changed=Item(rolled.Assets,Weapon);
+            Check.Equal((byte)2,changed.Attributes.AmplificationType);
+            Check.Equal((ushort)12,changed.Attributes.AmplificationValue);
+            Check.Equal((byte)3,changed.Attributes.Reinforcement);
+        }
         Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftRules.Plan(f.Account,f.Assets,
             Use(f.Assets,TwistBook,2,2),catalog,templates,0));
     }

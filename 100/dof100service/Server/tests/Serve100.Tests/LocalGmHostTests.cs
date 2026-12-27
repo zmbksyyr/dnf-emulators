@@ -22,6 +22,7 @@ internal static partial class LocalGmHostTests
         yield return("GM launcher mail pipe selected target cold readback replay and conflict",LauncherMail);
         yield return("GM web mail to ordinary online player commits once and sends mailbox and unread notices over TCP",OnlineWebMail);
         yield return("GM gift campaigns deliver once and dungeon clears are recorded and announced over TCP",()=>GiftsAndClears());
+        yield return("N86 progression broadcasts level 100 and second awakening only on committed transitions over TCP",ProgressNotices);
         yield return("CDK HTTP launcher login, owned roles and single mail redemption",()=>GiftsAndClears(cdkHttp:true));
         yield return("GM real TCP item projection unknown text class rejection and reconnect retain committed UID",Items);
         yield return("GM real TCP forbidden and invalid owner never prepare resources or write player facts",Forbidden);

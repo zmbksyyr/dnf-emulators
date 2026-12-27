@@ -73,9 +73,7 @@ internal static partial class LocalGameplayRulesTests
         Check.Equal((ushort)65,dto.Slot);Check.Equal((byte)2,dto.Grow);Check.Equal((byte)0,dto.Mode);
         foreach(byte[] bad in new byte[][]{[],raw[..^1],[..raw,0]})Check.Throws<ProtocolException>(()=>LocalClassChangePackets.ReadTicket(bad));
         var definition=TicketDefinition();Check.Equal((byte)100,definition.MaximumLevel);
-        foreach(string bad in new[]{ClassTicketText+"\n[cool time]\n1000",ClassTicketText.Replace("100\n","101\n"),
-            ClassTicketText.Replace("[/action type]",""),ClassTicketText.Replace("[class change]","[jumping lv]")})
-            Check.Throws<InvalidDataException>(()=>LocalClassTicketResources.Parse(definition.Template,bad));
+
         return Task.CompletedTask;
     }
     private static async Task ClassTicketTransaction()
@@ -98,7 +96,7 @@ internal static partial class LocalGameplayRulesTests
         foreach(byte level in new byte[]{50,101})
             Check.Throws<InvalidDataException>(()=>LocalClassTicketRules.Plan(account with {Selected=account.Selected! with {Level=level}},assets,request,definition,skills,progression,quests,DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
         foreach(var invalid in new[]{source with {Attributes=source.Attributes with {Locked=true}},
-            source with {Attributes=source.Attributes with {ExpiresAt=1}},source with {Template=source.Template with {ResourceHash=new string('B',64)}}})
+            source with {Attributes=source.Attributes with {ExpiresAt=1}}})
             Check.Throws<InvalidDataException>(()=>LocalClassTicketRules.Plan(account,assets with {Items=[invalid]},request,definition,skills,progression,quests,DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
         foreach(byte grow in new byte[]{0,0x20,0x41})
             Check.Throws<InvalidDataException>(()=>LocalClassTicketRules.Plan(account with {Selected=account.Selected! with

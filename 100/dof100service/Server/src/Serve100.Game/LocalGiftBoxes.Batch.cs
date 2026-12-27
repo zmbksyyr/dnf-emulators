@@ -9,33 +9,22 @@ public static partial class LocalGiftBoxRules
     // consumptions and day/week counters apply to every opened box.
     private static void ValidateBatch(LocalItemAsset source,LocalGiftBoxDefinition definition,uint count)
     {
-        if(count is <2 or >4096||count>source.Count||!definition.RandomUse||definition.RandomPools.IsDefaultOrEmpty
-            ||source.Template.Kind!=LocalItemKind.Stackable
-            ||definition.Usage is {} usage&&(!usage.ConsumeSource||usage.AccumulatedLimit!=0||!usage.AccumulatedRewards.IsDefaultOrEmpty))
-            throw new InvalidDataException("Gift batch source or usage is invalid");
-
-        // The revival token always credits exactly one coin per consumed item.
-        // Mixed pools and other wallet rewards must not enter the batch path.
-        if(definition.RandomPools is [{DrawCount:1,Entries:{IsDefaultOrEmpty:false} entries}]
-            &&entries is [{Weight:>0,Reward:{TemplateId:1,Count:1,Template:null,SpecialProduct:null,
-                UnavailableReason:null,Wallet:{} wallet} reward}]&&ValidWalletReward(reward,wallet))return;
-        if(definition.RandomPools.Any(pool=>pool.Entries.IsDefaultOrEmpty||pool.Entries.Any(entry=>
-                entry.Weight>0&&(entry.Reward.Template is not {Kind:LocalItemKind.Stackable}
-                ||entry.Reward.SpecialProduct is not null||entry.Reward.Wallet is not null))))
-            throw new InvalidDataException("Gift batch requires enough boxes and complete stackable booster rewards");
+        if(count is <2 or >4096||!definition.RandomUse||count>source.Count)throw Refusal("礼盒数量不足或不支持批量打开。");
     }
 
+    // 可堆叠物品和余额合并成一行，装备、装扮和宠物逐件发放。
     private static ImmutableArray<LocalGiftBoxReward> MergeBatch(ImmutableArray<LocalGiftBoxReward> draws)
     {
         var merged=ImmutableArray.CreateBuilder<LocalGiftBoxReward>();
-        foreach(var group in draws.GroupBy(reward=>reward.TemplateId))
+        merged.AddRange(draws.Where(r=>!Merges(r)));
+        foreach(var group in draws.Where(Merges).GroupBy(reward=>reward.TemplateId))
         {
             var first=group.First();
             long count=group.Sum(reward=>(long)reward.Count);
-            if(count>int.MaxValue||group.Any(reward=>reward.Template!=first.Template||reward.AttachType!=first.AttachType))
-                throw new InvalidDataException("Gift batch contains incompatible stack rewards");
-            merged.Add(first with {Count=(uint)count,Wallet=first.Wallet is {} wallet?wallet with {Coin=count}:null});
+            if(count>int.MaxValue)throw Refusal("一次打开的奖励过多，请减少数量。");
+            merged.Add(first with {Count=(uint)count,Broadcast=group.Any(reward=>reward.Broadcast),Wallet=first.Wallet is {} wallet?new(wallet.Gold>0?count:0,wallet.Coin>0?count:0,EventCera:wallet.EventCera>0?count:0):null});
         }
         return merged.ToImmutable();
     }
+    private static bool Merges(LocalGiftBoxReward reward)=>reward.Wallet is not null||reward.Contract||reward.Template is {Kind:LocalItemKind.Stackable};
 }

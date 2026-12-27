@@ -9,6 +9,8 @@ public sealed record LocalGiftBoxAttributeSelection(uint TemplateId,byte Ability
 public sealed record LocalGiftBoxRequestChoices(ImmutableArray<LocalGiftBoxSelection> Items,
     ImmutableArray<LocalGiftBoxAttributeSelection> Attributes);
 public sealed record LocalGiftUpgrade(byte Level,uint Weight);
+/// <summary>有独立栏位的奖励：护石和符文在列表 46，司南在列表 48。</summary>
+public enum LocalGiftDedicated { Talisman,Rune,Compass }
 public sealed record LocalGiftBoxReward(uint TemplateId,uint Count,LocalItemTemplate? Template,string? UnavailableReason=null)
 {
     public byte AttachType { get; init; }
@@ -20,28 +22,10 @@ public sealed record LocalGiftBoxReward(uint TemplateId,uint Count,LocalItemTemp
     public byte? BroadcastUpgrade { get; init; }
     public bool Broadcast { get; init; }
     public LocalWalletChange? Wallet { get; init; }
-
-    public void ValidateEquipmentModifiers()
-    {
-        if(Upgrades.IsDefault)throw new InvalidDataException("Gift upgrade table is uninitialized");
-        if(EquipmentGrade is null && Forge is null && Upgrades.IsEmpty && BroadcastUpgrade is null)return;
-        if(Template is null || Template.TemplateId!=TemplateId || !LocalItemRules.ValidTemplate(Template)
-            || UnavailableReason is not null || SpecialProduct is not null || Wallet is not null)
-            throw new InvalidDataException("Gift equipment modifiers require a complete item template");
-        // Some selection tables list stackable orbs under [equipment]. Their grade is a
-        // category label. They have no equipment core to hold upgrades or a quality seed.
-        if(Template.Kind==LocalItemKind.Stackable)
-        {
-            if(EquipmentGrade is 3 or 4 && Forge is null && Upgrades.IsEmpty && BroadcastUpgrade is null)return;
-            throw new InvalidDataException("Gift stackable has incompatible equipment modifiers");
-        }
-        if(EquipmentGrade is <4 or >6 || Forge is >8 || Forge is >0 && Template.Kind!=LocalItemKind.Weapon
-            || BroadcastUpgrade is >31 || BroadcastUpgrade is not null && Upgrades.IsEmpty)
-            throw new InvalidDataException("Gift equipment grade, forge or broadcast threshold is invalid");
-        if((!Upgrades.IsEmpty || Forge is >0) && !Template.PvfGiftItem
-            && Template.Kind!=LocalItemKind.Weapon && !Template.WornSlotIsNative)
-            throw new InvalidDataException("Gift upgrade requires equipment with a supported native core");
-    }
+    public LocalGiftDedicated? Dedicated { get; init; }
+    public bool Available=>Template is not null || SpecialProduct is not null || Wallet is not null || Dedicated is not null;
+    // 契约开出后直接延长账号特权，不经过背包。
+    public bool Contract=>Wallet is null && LocalContractRegistry.TryGet(TemplateId,out _);
 }
 public sealed record LocalGiftBoxCategory(ImmutableArray<LocalGiftBoxReward> Rewards,ImmutableArray<uint> RequiredItems)
 {
@@ -66,6 +50,7 @@ public sealed record LocalGiftBoxDefinition(LocalItemTemplate Template,int Selec
     public bool SetDisjointInstanceType { get; init; }
     public bool SetBanTransportStone { get; init; }
     public bool RandomUse { get; init; }
+    public bool BroadcastOnUse { get; init; }
     public ImmutableArray<LocalGiftBoxRandomPool> RandomPools { get; init; }=[];
     public ImmutableArray<LocalGiftBoxMaterial> Materials { get; init; }=[];
     public long? UsableFrom { get; init; }
@@ -88,22 +73,23 @@ public static partial class LocalGiftBoxRules
     internal static void ValidateSource(LocalCharacter character,LocalAssetsSnapshot before,LocalItemAsset source,
         LocalGiftBoxDefinition definition,DateTimeOffset now)
     {
-        // Reopened event shops deliver a permanent stack. Compare the same PVF
-        // chooser without its archived date, leaving the saved instance untouched.
-        var expected=definition.Template;
-        if(!definition.RandomUse && definition.SelectionCount>0 && source.Attributes.ExpiresAt is null
-            && source.Template is {PvfGiftItem:false,ResourceExpiration:null}
-            && expected is {PvfGiftItem:true,ResourceExpiration:int.MaxValue,RelativeLifetimeSeconds:0,
-                DailyDeletion:false,WeeklyDeletionDay:null,FatigueTimeMonthlyDeletion:false})
-            expected=expected with {PvfGiftItem=false,ResourceExpiration=null};
-        if(!LocalItemRules.SameBoxSourceTemplate(source.Template,expected) || source.Attributes.Locked || !LocalItemRules.OrdinaryNew(source)
-            || source.Attributes.ExpiresAt is {} expiry && expiry<=now.ToUnixTimeSeconds()
-            || definition.UsableFrom is {} start && start>now.ToUnixTimeSeconds()
-            || character.Level<source.Template.MinimumLevel || character.Level>definition.MaximumLevel
-            || character.Job>=16 || (source.Template.UsableJobs&(1<<character.Job))==0
-            || !LocalItemQuickSlots.OpenInventory(source,before))
+        if(source.Attributes.Locked)throw Refusal("礼盒已锁定，请先解锁。");
+        if(source.Attributes.ExpiresAt is {} expiry && expiry<=now.ToUnixTimeSeconds())throw Refusal("礼盒已超过使用期限。");
+        if(definition.UsableFrom is {} start && start>now.ToUnixTimeSeconds())throw Refusal("礼盒还没有到可以打开的时间。");
+        if(character.Level<definition.Template.MinimumLevel)throw Refusal($"角色需要达到{definition.Template.MinimumLevel}级才能打开。");
+        if(character.Level>definition.MaximumLevel)throw Refusal($"角色超过{definition.MaximumLevel}级，不能打开。");
+        if(character.Job>=16 || (definition.Template.UsableJobs&(1<<character.Job))==0)throw Refusal("当前职业不能打开这个礼盒。");
+        if(source.Template.TemplateId!=definition.Template.TemplateId || !LocalItemQuickSlots.OpenInventory(source,before))
             throw new InvalidDataException("Gift box source, expiry or character is unavailable");
     }
+    // Message 直接作为公告发给玩家。
+    public const string RefusalKey="GiftRefusal";
+    public static InvalidDataException Refusal(string message)
+    {
+        var error=new InvalidDataException(message);error.Data[RefusalKey]=true;return error;
+    }
+    public const uint EventCeraItem=2681917;
+    private const string MissingReward="礼盒里的奖励在当前客户端资源中不存在，礼盒已保留。";
     internal static ImmutableArray<LocalWeiyangCompass> DrawCompasses(LocalCharacter character,LocalAssetsSnapshot before,
         LocalItemAsset box,LocalGiftBoxDefinition definition,DateTimeOffset now,uint count,ImmutableArray<ushort> slots,
         LocalWeiyangData? data=null)
@@ -124,7 +110,7 @@ public static partial class LocalGiftBoxRules
                 var reward=pool.Entries[at].Reward;
                 for(uint n=0;n<reward.Count;n++)
                 {
-                    if(tickets.Count>=slots.Length)throw new InvalidDataException("Compass inventory is full");
+                    if(tickets.Count>=slots.Length)throw Refusal("司南栏已满，请先整理出空位。");
                     ushort slot=slots[tickets.Count];
                     tickets.Add(data is null?LocalWeiyangCompass.Create(reward.TemplateId,slot,Guid.NewGuid())
                         :LocalWeiyangCompass.Create(reward.TemplateId,slot,Guid.NewGuid(),data.CreateCompass(reward.TemplateId,Random.Shared)));
@@ -159,7 +145,6 @@ public static partial class LocalGiftBoxRules
             if(selections.Length!=0 || attributes.Length!=0)throw new InvalidDataException("Random gift cannot accept client reward choices");
             rewards=Draw(character,definition.RandomPools,now,random,eligible=>
             {
-                RequireRestrictedEquipment(definition,eligible.SelectMany(p=>p.Entries.Where(e=>e.Weight>0).Select(e=>e.Reward)).Concat(usage.Bonus));
                 EnsureRandomCapacity(account,before,debits,eligible,usage.Bonus,now);
             },openCount);
             if(openCount!=1)rewards=MergeBatch(rewards);
@@ -169,8 +154,7 @@ public static partial class LocalGiftBoxRules
             if(selections.Length!=0 || definition.Categories.Length!=1)
                 throw new InvalidDataException("Fixed gift box cannot accept choices");
             var category=definition.Categories[0];
-            if(category.UnavailableReason is {} reason)throw new InvalidDataException(reason);
-            rewards=category.Rewards;
+            rewards=category.Rewards.Where(r=>r.Available).ToImmutableArray();
         }
         else
         {
@@ -180,46 +164,38 @@ public static partial class LocalGiftBoxRules
             var ids=selections.Select(s=>s.TemplateId).ToHashSet();
             var matching=definition.Categories.Where(c=>c.Index==categoryIndex && c.SubIndex==categorySubIndex
                 && !c.Rewards.IsDefaultOrEmpty && !c.RequiredItems.IsDefault
-                && c.RequiredItems.All(ids.Contains) && selections.All(s=>c.Rewards.Any(r=>r.TemplateId==s.TemplateId))
-                && (definition.SelectionCount!=0 || c.Rewards.Length==ids.Count)).ToArray();
+                && c.RequiredItems.All(ids.Contains) && selections.All(s=>c.Rewards.Any(r=>r.TemplateId==s.TemplateId))).ToArray();
             if(matching.Length==0)throw new InvalidDataException("Gift box choices do not belong to one resource category");
             var category=matching[0];
-            if(category.UnavailableReason is {} reason)throw new InvalidDataException(reason);
-            rewards=selections.Select(s=>category.Rewards.Single(r=>r.TemplateId==s.TemplateId)).ToImmutableArray();
-            if(matching.Skip(1).Any(c=>c.UnavailableReason is not null || rewards.Any(r=>
-                c.Rewards.Single(other=>other.TemplateId==r.TemplateId)!=r)))
-                throw new InvalidDataException("Gift box choices are ambiguous across resource categories");
+            rewards=definition.SelectionCount==0?category.Rewards:selections.Select(s=>category.Rewards.First(r=>r.TemplateId==s.TemplateId)).ToImmutableArray();
+            // 选好的单件奖励不存在时保留礼盒；整类领取则发放其余物品。
+            if(definition.SelectionCount==0)rewards=rewards.Where(r=>r.Available).ToImmutableArray();
+            if(rewards.Any(r=>!r.Available))throw Refusal("所选奖励在当前客户端资源中不存在，请选择其他奖励。");
         }
-        rewards=rewards.AddRange(usage.Bonus);
-        if(rewards.IsDefaultOrEmpty || rewards.Length>4096)
-            throw new InvalidDataException("Gift box complete rewards are unavailable");
+        if(rewards.IsDefaultOrEmpty)throw Refusal(MissingReward);
+        rewards=rewards.AddRange(usage.Bonus.Where(r=>r.Available));
+        if(rewards.Length>4096)throw Refusal("一次打开的奖励过多，请减少数量。");
         if(attributes.Any(a=>!rewards.Any(r=>r.TemplateId==a.TemplateId && r.SpecialProduct?.Template.Kind==LocalSpecialItemKind.Avatar)))
             throw new InvalidDataException("Gift box attribute does not belong to a selected avatar");
-        if(definition.SetEpicExchangeInstanceType && (definition.RandomUse || definition.SelectionCount<0
-            || rewards.Any(r=>r.Template is not {Kind:LocalItemKind.Weapon or LocalItemKind.Equipment}
-                || r.SpecialProduct is not null || r.Wallet is not null)))
-            throw new InvalidDataException("Epic exchange gift requires ordinary selected equipment");
-        RequireRestrictedEquipment(definition,rewards);
         var grants=ImmutableArray.CreateBuilder<LocalAssetGrant>();
         var specials=ImmutableArray.CreateBuilder<LocalSpecialAssetGrant>();
         var wallet=new LocalWalletChange();
         foreach(var reward in rewards)
         {
-            reward.ValidateEquipmentModifiers();
+            if(reward.Dedicated is not null || reward.Contract)continue;
             if(reward.Wallet is {} balance)
             {
                 if(!ValidWalletReward(reward,balance))
                     throw new InvalidDataException("Gift virtual reward is not a verified wallet grant");
-                wallet=wallet with {Gold=checked(wallet.Gold+balance.Gold),Coin=checked(wallet.Coin+balance.Coin)};
+                wallet=wallet with {Gold=checked(wallet.Gold+balance.Gold),Coin=checked(wallet.Coin+balance.Coin),
+                    EventCera=checked(wallet.EventCera+balance.EventCera)};
             }
             else if(reward.SpecialProduct is {} product)
             {
                 var bag=LocalSpecialAssetsRules.Bag(product.Template.Kind,account.Selected!.Gameplay.SpecialAssets.AvatarExpansion);
                 if(product.Template.TemplateId!=reward.TemplateId || reward.Count==0 || reward.Count>bag.Last-bag.First+1)
                     throw new InvalidDataException("Gift special reward identity or quantity is invalid");
-                byte ability=reward.FixedAbility??attributes.SingleOrDefault(a=>a.TemplateId==reward.TemplateId)?.Ability
-                    ??(product.Abilities.Count==1?product.Abilities.Keys.Single():(byte)255);
-                if(product.Template.Kind!=LocalSpecialItemKind.Avatar)ability=0;
+                byte ability=AvatarAbility(reward,product,attributes.FirstOrDefault(a=>a.TemplateId==reward.TemplateId)?.Ability);
                 for(uint n=0;n<reward.Count;n++)specials.Add(LocalGiftSpecialRewards.Create(product,ability,now));
             }
             else if(reward.Template is {} template && template.TemplateId==reward.TemplateId)
@@ -227,7 +203,7 @@ public static partial class LocalGiftBoxRules
                 if(template.Kind==LocalItemKind.Stackable)grants.Add(Grant(template,reward.Count,now));
                 else
                 {
-                    if(reward.Count is 0 or >56)throw new InvalidDataException("Gift equipment quantity exceeds the bag capacity");
+                    if(reward.Count is 0 or >56)throw LocalAssetMutations.Full("Gift equipment bag is full",0,9);
                     for(uint n=0;n<reward.Count;n++)
                     {
                         // Grades 5 and 6 request high quality. Keep the 100-client seed format.
@@ -256,13 +232,13 @@ public static partial class LocalGiftBoxRules
         return new(nextCharacter,assets,rewards){Debits=debits};
     }
 
-    private static void RequireRestrictedEquipment(LocalGiftBoxDefinition definition,IEnumerable<LocalGiftBoxReward> rewards)
+    // 玩家没有选或选了不合法的属性时，用第一个合法属性。
+    private static byte AvatarAbility(LocalGiftBoxReward reward,LocalGiftSpecialProduct product,byte? chosen=null)
     {
-        if((definition.SetDisjointInstanceType || definition.SetBanTransportStone)
-            && rewards.Any(r=>r.Template is not {Kind:LocalItemKind.Weapon or LocalItemKind.Equipment}
-                || !LocalItemRules.ValidTemplate(r.Template)
-                || r.SpecialProduct is not null || r.Wallet is not null || r.UnavailableReason is not null))
-            throw new InvalidDataException("Gift instance restrictions require complete ordinary equipment rewards");
+        if(product.Template.Kind!=LocalSpecialItemKind.Avatar)return 0;
+        bool Legal(byte id)=>product.Abilities.TryGetValue(id,out ushort jobs)&&(jobs&product.Template.UsableJobs)!=0;
+        if((chosen??reward.FixedAbility) is {} ability&&Legal(ability))return ability;
+        return product.Abilities.Keys.Where(Legal).DefaultIfEmpty((byte)0).Min();
     }
 
     private static byte DrawUpgrade(LocalGiftBoxReward reward,Func<ulong,ulong>? random)
@@ -281,7 +257,9 @@ public static partial class LocalGiftBoxRules
 
     public static LocalAssetGrant Grant(LocalItemTemplate template,uint count,DateTimeOffset now,uint? qualitySeed=null)
     {
-        if(!LocalItemRules.ValidTemplate(template) || count==0 || template.ResourceExpiration is {} end && end<=now.ToUnixTimeSeconds())
+        // 活动截止日期已过的奖励按没有截止日期发放，相对期限仍然有效。
+        if(template.ResourceExpiration is {} end && end<=now.ToUnixTimeSeconds())template=template with {ResourceExpiration=null};
+        if(!LocalItemRules.ValidTemplate(template) || count==0)
             throw new InvalidDataException("Gift box reward template, quantity or expiry is unavailable");
         var raw=new byte[119];
         byte binding=template.InitialSealed?(byte)1:(byte)0;
@@ -325,6 +303,8 @@ public static partial class LocalGiftBoxRules
         return new(template,count,new(quality,template.MaximumDurability,Binding:binding,ExpiresAt:expires),raw.ToImmutableArray());
     }
     private static bool ValidWalletReward(LocalGiftBoxReward reward,LocalWalletChange wallet)
-        =>reward.Count>0 && wallet.Cera==0 && (reward.TemplateId==0 && wallet.Gold==reward.Count && wallet.Coin==0
-            || reward.TemplateId==1 && wallet.Coin==reward.Count && wallet.Gold==0);
+        =>reward.Count>0 && wallet==(reward.TemplateId switch
+        {
+            0=>new LocalWalletChange(Gold:reward.Count),1=>new(Coin:reward.Count),EventCeraItem=>new(EventCera:reward.Count),_=>null
+        });
 }

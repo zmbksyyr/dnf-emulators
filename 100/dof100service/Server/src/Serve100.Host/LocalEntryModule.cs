@@ -433,7 +433,11 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                         {Difficulty=dungeon.Difficulty,ChallengeStage=dungeon.Field5,PartySize=partySize};break;
                 case 37: LocalDungeonPackets.ReadLoaded(packet.Body);command=new LocalDungeonLoadedCommand();break;
                 case 191: var control=LocalDungeonPackets.ReadSceneControl(packet.Body);command=new LocalDungeonSceneControlCommand(control.State,control.Kind);break;
-                case 45: var destination=LocalDungeonPackets.ReadMove(packet.Body);command=new LocalDungeonMoveCommand(destination.X,destination.Y){Layer=destination.Layer,Sequence=packet.Sequence};break;
+                case 45:
+                    var destination=LocalDungeonPackets.ReadMove(packet.Body);
+                    command=new LocalDungeonMoveCommand(destination.X,destination.Y)
+                        {Layer=destination.Layer,Sequence=packet.Sequence,PartyForwarded=LocalPartyWorld.Forwarding};
+                    break;
                 case 8: LocalEntryPackets.ReadListRequest(packet.Body);command=new LocalListCommand();break;
                 case 679: LocalEntryPackets.ReadEmptyRosterProbeRequest(packet.Body);command=new LocalEmptyRosterProbeCommand();break;
                 case 692 or NativeNameOpcode: command=new LocalNameCheckCommand(LocalEntryPackets.ReadNameRequest(packet.Body));break;
@@ -557,6 +561,9 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             }
             if(result.Outcome is LocalDungeonOutcome dungeonOutcome)
             {
+                if(packet.Opcode==15&&dungeonOutcome is {Result:LocalDungeonStatus.SelectorOpened,Run.Phase:LocalDungeonPhase.Selecting}
+                    &&module._world is {} town&&!LocalPartyWorld.Forwarding)
+                    await town.CompleteReservedLeavesAsync(context.Session,token);
                 if(module._world!=null&&module._world.PartyChannel(context.ChannelId)&&packet.Opcode==16
                     &&dungeonOutcome.Result is LocalDungeonStatus.EntryStarted or LocalDungeonStatus.EntryReplay)
                     await module._world.SetInDungeonAsync(context.Session,true,token);
@@ -710,7 +717,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     {await Wallet();break;} // Outer tutorial route starts after all initial projections.
                     await Late(120,LocalEntryPackets.TownScene());
                     await Late(22,LocalEntryPackets.Position(loading,login:true));await Late(23,LocalEntryPackets.Area(loading,login:true));
-                    await Late(53,LocalEntryPackets.AccountWallet(state.Cera));
+                    await Late(53,LocalEntryPackets.AccountWallet(state.Cera,state.EventCera));
                     await Late(24,LocalEntryPackets.Town(loading,login:true));
                     if(openingTown)await Late(LocalEntryPackets.SceneCompleteOpcode,LocalEntryPackets.SceneComplete());
                     if(RoomSign() is {} loginSign)await Late(LocalEntryPackets.SeriaSignOpcode,loginSign);
@@ -874,7 +881,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 await Notice(2,RosterBody(state,context.NativeChannelInformation?LocalActorProjection.Channel(context):(byte)0));
                 await LocalAdventureModule.RosterAsync(context,packet.Sequence,false,token);
             }
-            ValueTask Wallet()=>Notice(53,LocalEntryPackets.AccountWallet(state.Cera));
+            ValueTask Wallet()=>Notice(53,LocalEntryPackets.AccountWallet(state.Cera,state.EventCera));
             ValueTask ClearWorld()
             {
                 if(context.ChannelId is 45 or 50 or 67 or 76 or 78)return LeaveRaidWorld();

@@ -57,7 +57,7 @@ internal static class EquipmentRepairTests
         });
         var c=TownRouteCatalogTests.Character(100,10,11,12) with {Town=40,Area=4};
         catalog.RequireRepair(c,ushort.MaxValue);
-        Check.Throws<InvalidDataException>(()=>catalog.RequirePurchaseShop(c,1,2));
+
         Check.Throws<InvalidDataException>(()=>catalog.RequireRepair(c,1));
         catalog.RequireRepair(c with {Area=3},ushort.MaxValue);
         return Task.CompletedTask;

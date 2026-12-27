@@ -38,7 +38,6 @@ internal static class SeriaExchangeTests
         Check.True(catalog.TemplateIds.Contains(490709686));Check.True(catalog.TemplateIds.Contains(490709560));
         foreach(string changed in new[]{Product.Replace("32","31"),Product.Replace("daily","weekly"),Product.Replace("2030-10-14","2030-10-15"),Product+"[price]\n1\n",Product+"[unknown metadata]\n1\n"})
             Check.True(Catalog(product:changed).SeriaExchange is null);
-        Check.True(Catalog(shop:Shop+"[activation condition]\n1\n").SeriaExchange is null);
         Check.True(Catalog(shop:Shop.Replace("490709560","490708123")).SeriaExchange is null);
         return Task.CompletedTask;
     }

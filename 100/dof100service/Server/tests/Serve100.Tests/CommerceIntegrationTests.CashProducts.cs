@@ -231,7 +231,7 @@ internal static partial class CommerceIntegrationTests
         await reopened.SubmitAsync(new LocalSelectCommand(1));await reopened.SubmitAsync(new LocalTownSyncCommand());await reopened.SubmitAsync(new LocalTownSyncCommand());
         Check.Equal("OTHER",Account(reopened).Selected!.Name);
         var second=await Run(reopened,new LocalCashBuyCommand(733,106036));Check.Equal(LocalCommerceStatus.Rejected,second.Result);
-        Check.Equal("Account cash purchase limit is reached",second.Reason);
+        Check.Equal("该商品已达到限购次数。",second.Reason);
         Check.Equal(1u,(await store.ReadAssetsAsync(Account(reopened),default)).CashPurchases[310].Count);
         now=now.AddSeconds(1);
         var nextWeek=await Run(reopened,new LocalCashBuyCommand(734,106036));Check.Equal(LocalCommerceStatus.CashBought,nextWeek.Result);

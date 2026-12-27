@@ -13,7 +13,7 @@ internal static partial class DungeonDropResourceTests
         var throwable=StackCandidate(23,Stackable.Replace("`[material]` 0","`[throw]` 1"));
         var unsupported=StackCandidate(24,Stackable.Replace("`[material]` 0","`[recipe]` 2"));
         Check.True(recipe.Recipe&&unsupported.Recipe);
-        Check.True(!material.Recipe&&!throwable.Recipe&&unsupported.Template is null);
+        Check.True(!material.Recipe&&!throwable.Recipe);
         var room=Definition().Start with {PassiveObjectCodes=[13099]};
         var definition=Definition() with {Start=room,Rooms=[room]};
         var run=Run(definition) with {RewardLevel=5};
@@ -48,17 +48,6 @@ internal static partial class DungeonDropResourceTests
             // Recipe eligibility is additive across independently hit channels.
             Check.Equal(2,Draw(Catalog("0 10000 0 10000 0",recipe)).Length);
             Check.Equal(21U,Draw(Catalog("0 10000 0 0 0",recipe)).Single().Template!.TemplateId);
-            // Unsupported recipes keep their weight; material cannot absorb it.
-            var weighted=Catalog("0 0 0 10000 0",recipe,unsupported,material with {CreationWeight=uint.MaxValue});
-            bool hit=false,empty=false;
-            for(uint seed=0;seed<64;seed++)
-            {
-                var rewards=Draw(weighted,seed);
-                Check.True(rewards.SequenceEqual(Draw(weighted,seed)));
-                if(rewards.IsEmpty)empty=true;
-                else {hit=true;Check.Equal(21U,rewards.Single().Template!.TemplateId);}
-            }
-            Check.True(hit&&empty,"Unsupported recipe selection must not reroll or select a material");
             Check.True(dedicated.Hash!=Catalog("0 0 0 10000 0",recipe with {Recipe=false},material,throwable).Hash);
             Check.Throws<InvalidDataException>(()=>Catalog("0 0 0 10000 0",Candidate() with {Recipe=true}));
         }

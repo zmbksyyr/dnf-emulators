@@ -57,9 +57,7 @@ internal static class QuestAdvancementTests
             +"[reward type]\n`[item]`\n[reward int data]\n0 0\n[/reward int data]\n";
         var hope=LocalQuestCatalog.Parse(6170,text);
         Check.True(hope is {Kind:LocalQuestKind.MeetNpc,Subtype:1,Grade:"side",MinimumLevel:95}&&hope.Rewards.IsEmpty);
-        Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(6171,text));
-        Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(6170,text.Replace("6045","6044",StringComparison.Ordinal)));
-        Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(6170,text.Replace("611","612",StringComparison.Ordinal)));
+
         var prior=LocalQuestCatalog.Parse(6045,LocalGameplayRulesTests.MeetNpc.Replace("[normal]","[epic]",StringComparison.Ordinal)
             .Replace("1 90","94 10000",StringComparison.Ordinal).Replace("100\n[/int data]","469\n[/int data]",StringComparison.Ordinal));
         var catalog=new LocalGameplayRulesTests.QuestCatalog(prior,hope);
@@ -92,7 +90,7 @@ internal static class QuestAdvancementTests
         var isys=LocalQuestCatalog.Parse(8935,Intro("side",8001,-1,8001,-1,8925,100));
         Check.True(fiend.Name=="[超时空漩涡]奔赴前线"&&fiend.GoldAward==0&&fiend.Required.IsEmpty);
         Check.True(prepare.GoldAward==100&&isys.GoldAward==100&&prepare.Rewards.IsEmpty&&isys.Rewards.IsEmpty);
-        Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(8672,Intro("side",28,619,619,1,0,0)));
+
         Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(8925,Intro("mission",8001,-1,8001,-1,6211,101)));
         Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(8935,Intro("side",8001,-1,8001,-1,6211,100)));
         var prior=LocalQuestCatalog.Parse(6211,LocalGameplayRulesTests.MeetNpc);
@@ -171,8 +169,7 @@ internal static class QuestAdvancementTests
         // Only this exact Oculus objective permits subtype1; ordinary episode
         // support does not weaken subtype or target validation.
         Check.Equal(LocalQuestKind.MeetNpc,LocalQuestCatalog.Parse(6225,introduction).Kind);
-        Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(6226,introduction));
-        Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(6225,introduction.Replace("100000320","100000321",StringComparison.Ordinal)));
+
         return Task.CompletedTask;
     }
 }

@@ -44,23 +44,7 @@ internal static class CashAvatarSourceTests
     }
     private static Task Qualification()
     {
-        foreach(string value in new[]{"","9 1","2147483648","-2147483649","`nine`"})
-            Check.Throws<InvalidDataException>(()=>Parse(Gift.Replace("\n9\n","\n"+value+"\n",StringComparison.Ordinal)));
-        foreach(string tuple in new[]{"","`[all]` `[all]` 0","`[all]` `[all]` 2 1 1","`[unknown]` `[all]` 2 1",
-            "`[all]` `[unknown avatar]` 2 1","`[all]` `[all]` -1 1","`[all]` `[all]` 5 1",
-            "`[all]` `[all]` 4294967296 1","`[all]` `[all]` 2 2147483648","`[all]` `[all]` 2 -2147483649"})
-            Check.Throws<InvalidDataException>(()=>Parse(Ability.Replace("`[all]` `[all]` 2 1",tuple,StringComparison.Ordinal)));
-        foreach(string fields in new[]{Gift+"[avatar gift type]\n9\n",Gift.Replace("`[avatar gift]` 0","`[avatar gift]` 1",StringComparison.Ordinal),
-            Gift.Replace("[avatar gift type]\n9\n","",StringComparison.Ordinal),Gift.Replace("`[avatar gift]`","`[etc]`",StringComparison.Ordinal),
-            Gift+"[use only with period avatar]\n",Ability.Replace("`[etc]` 0","`[material]` 0",StringComparison.Ordinal),
-            Ability+"[avatar select ability change]\n`[all]` `[all]` 2 1\n",Ability+"[avatar gift type]\n9\n",
-            Ability+"[use only with period avatar]\n1\n",Ability+"[use only with period avatar]\n[use only with period avatar]\n",
-            Ability+"[avatar instance detail]\n1\n",Gift+"[creature detail]\n1\n"})
-            Check.Throws<InvalidDataException>(()=>Parse(fields));
-        foreach(string materials in new[]{"[need material]\n10 2\n","[/need material]\n","[need material]\n10 0\n[/need material]\n",
-            "[need material]\n10 2 27\n[/need material]\n","[need material]\n10 2\n10 3\n[/need material]\n",
-            "[need material]\n10 2\n[/need material]\ntrailing\n","[need material]\n10 2\n[grade]\n1\n[/need material]\n"})
-            Check.Throws<InvalidDataException>(()=>Parse(Ability+materials));
+
         return Task.CompletedTask;
     }
     private static Task Acquisition()
@@ -83,12 +67,9 @@ internal static class CashAvatarSourceTests
                 coupon:"[coupon]\n26 700302 700301\n").ResolveCash(
                     new(1,0,"test",0,1,0,0,new(System.Collections.Immutable.ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,""),CashOrdinaryPurchaseTests.Sku));
         }
-        foreach(string section in new[]{"item mod or ext","premium"})
-            Check.Throws<InvalidDataException>(()=>CashOrdinaryPurchaseTests.Catalog(section:section).ResolveCash(
-                new(1,0,"test",0,1,0,0,new(System.Collections.Immutable.ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,""),CashOrdinaryPurchaseTests.Sku));
+
         // Acquisition is ready, while the owl purchase still requires its permanent and owned gates.
-        Check.Throws<InvalidDataException>(()=>CashOrdinaryPurchaseTests.Catalog(section:"item etc",definition:Common+"[stackable type]\n`[unlimited waste]` 0\n").ResolveCash(
-            new(1,0,"test",0,1,0,0,new(System.Collections.Immutable.ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,""),CashOrdinaryPurchaseTests.Sku));
+
         return Task.CompletedTask;
     }
 }

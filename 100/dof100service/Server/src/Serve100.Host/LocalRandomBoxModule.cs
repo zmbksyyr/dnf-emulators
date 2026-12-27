@@ -5,16 +5,16 @@ namespace Serve100.Host;
 
 public static class LocalRandomBoxModule
 {
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(LocalGmOperatorService? announcements=null)
     {
         // Native frames are block-padded with trailing zeros; the U16 count's high
         // byte (any count < 256) is zero, so without a probe the transport trims the
         // body to 14 bytes and the parser rejects it, disconnecting the client.
         BodyProbes.Register(1122,new ParseBodyProbe(body=>LocalRandomBoxPackets.Read(body)));
-        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,1122),new Handler());
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,1122),new Handler(announcements));
     }
 
-    private sealed class Handler:IFrameHandler
+    private sealed class Handler(LocalGmOperatorService? announcements):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -29,6 +29,9 @@ public static class LocalRandomBoxModule
                         LocalAssetsPackets.ItemRow(LocalAssetsModule.ItemView(row)))).ToArray())
                 :LocalRandomBoxPackets.Rejected();
             var frames=new List<byte[]>{PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,1122,packet.Sequence,reply)};
+            if(outcome.Result is LocalRandomBoxStatus.Rejected or LocalRandomBoxStatus.PersistenceFailure)
+                frames.Add(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,packet.Sequence,
+                    LocalServerNoticePackets.Announcement(LocalUseItemRules.Notice(outcome.Reason))));
             if(outcome.Assets is {} assets)
             {
                 if(Serve100.Protocol.Native.NativeGameCodec.Enabled && outcome.Result==LocalRandomBoxStatus.Opened
@@ -49,6 +52,12 @@ public static class LocalRandomBoxModule
                 else frames.Add(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,13,packet.Sequence,LocalAssetsModule.BagPacket(assets)));
             }
             foreach(var frame in frames)await context.SendAsync(frame,token);
+            if(announcements is not null&&outcome is {Result:LocalRandomBoxStatus.Opened,Broadcast:true,Account.Selected:{} actor})
+            {
+                var prize=outcome.Rewards[0];
+                await announcements.BroadcastNativeNoticeAsync(outcome.Account,LocalGiftNoticePackets.MultiBox(
+                    actor.Id,request.SourceTemplateId,prize.Template.TemplateId,prize.Attributes.Reinforcement),true,token);
+            }
             await context.RecordResultAsync("LocalRandomBox"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
                 {request.SourceSlot,request.SourceTemplateId,request.KeySlot,request.KeyTemplateId,request.Count,outcome.Reason,ClientUI="NOT_OBSERVED"}));
             return new("LocalRandomBox"+outcome.Result,outcome.Reason);

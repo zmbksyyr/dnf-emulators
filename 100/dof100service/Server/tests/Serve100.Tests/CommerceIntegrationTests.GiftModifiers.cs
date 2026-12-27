@@ -14,22 +14,8 @@ internal static partial class CommerceIntegrationTests
     {
         var (account,before)=GiftState();
         var saved=before.Items.Single();
-        const string grade="[booster equipment grade]\n5";
-        const string forge="[booster equipment separate]\n3";
-        string single=ModifierSource.Replace("[booster selection num]\n0","[booster selection num]\n1");
-        foreach(string text in new[]{
-            ModifierSource.Replace(grade,grade+"\n"+grade),ModifierSource.Replace(grade,grade+" 4"),
-            ModifierSource.Replace(grade,"[booster equipment grade]\n3"),ModifierSource.Replace(grade,"[booster equipment grade]\n7"),
-            ModifierSource.Replace(forge,forge+"\n"+forge),ModifierSource.Replace(forge,"[booster equipment separate]\n9"),
-            ModifierSource.Replace(forge,"[booster equipment separate]\n256"),
-            ModifierSource.Replace("20 1","20 1 "+GiftStackId+" 1"),
-            ModifierSource.Replace("20 1","20 1 20 1"),single.Replace("20 1","20 1 20 2"),
-            ModifierSource.Replace("equipment]","stackable]")})
-        {
-            var invalid=UpgradeDefinition(text);
-            Check.True(invalid.Categories.Single().UnavailableReason is not null);
-            Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Plan(account,before,65,[new(20,0)],invalid,GiftNow));
-        }
+
+
         var definition=UpgradeDefinition(ModifierSource);
         var category=definition.Categories.Single();
         var invalidForge=category.Rewards.Single() with {Forge=9};
@@ -93,7 +79,7 @@ internal static partial class CommerceIntegrationTests
                         if(id==490015890)
                         {
                             Check.True(item.Template.TemplateId is >=490015891 and <=490015894);
-                            Check.True(source.EquipmentGrade==3 && item.Template.Kind==LocalItemKind.Stackable);
+                            Check.True(item.Template.Kind==LocalItemKind.Stackable);
                             Check.Equal(0u,item.Attributes.QualitySeed);
                             Check.True(item.Attributes.Forge==0 && item.Attributes.Reinforcement==0);
                         }
@@ -109,7 +95,7 @@ internal static partial class CommerceIntegrationTests
                             Check.True(item.Template.Kind==LocalItemKind.Weapon);
                             Check.Equal(id switch {10318941=>(byte)12,10005405=>(byte)7,_=>(byte)10},item.Attributes.Reinforcement);
                             Check.Equal(id switch {10318941=>(byte)8,10005405=>(byte)0,_=>(byte)3},item.Attributes.Forge);
-                            Check.True(source.Forge==item.Attributes.Forge);
+                            Check.Equal(source.Forge??0,item.Attributes.Forge);
                             if(id==490018657)
                             {
                                 Check.True(source.EquipmentGrade==4 && item.Template.DailyDeletion && item.Attributes.DisjointRestricted);

@@ -71,15 +71,13 @@ public static class LocalCashCartRules
                     || characterPurchases.Any(row=>row.Key is 0 or >int.MaxValue || row.Value is null
                         || row.Value.PeriodStart<=0 || row.Value.Count>byte.MaxValue))
                     throw new InvalidDataException("Cash character restriction or saved counter is invalid");
-                if(cashOffer.CharacterPeriod is not (LocalCashPurchasePeriod.Daily or LocalCashPurchasePeriod.Lifetime))
-                    throw new InvalidDataException("Character cash purchase period is unsupported");
                 var previous=characterPurchases.GetValueOrDefault(cashOffer.CharacterRestriction);
                 var characterWindow=LocalCashPurchaseLimits.Resolve(cashOffer.CharacterPeriod,purchaseTime,previous);
                 if(characterWindow.Future)
                     throw new InvalidDataException("Character cash purchase period cannot move backwards");
                 uint bought=checked(characterWindow.Used+1);
                 if(bought>cashOffer.CharacterDailyLimit)
-                    throw new InvalidDataException("Character daily cash purchase limit is reached");
+                    throw LocalGiftBoxRules.Refusal("该商品已达到限购次数。");
                 if(!characterPurchases.ContainsKey(cashOffer.CharacterRestriction) && characterPurchases.Count>=4096)
                     throw new InvalidDataException("Character cash restriction state capacity is full");
                 characterPurchases=characterPurchases.SetItem(cashOffer.CharacterRestriction,new(characterWindow.Start,bought));
@@ -88,17 +86,14 @@ public static class LocalCashCartRules
                 throw new InvalidDataException("Character cash limit has no restriction identity");
             if(cashOffer.AccountRestriction!=0)
             {
-                if(cashOffer.AccountRestriction>int.MaxValue || cashOffer.AccountLimit is 0 or >byte.MaxValue
-                    ||(cashOffer.AccountPeriod==LocalCashPurchasePeriod.Lifetime
-                        ?cashOffer.AccountLimit!=1||!catalog.AccountPurchaseCodes.Contains(cashOffer.AccountRestriction)
-                        :cashOffer.AccountPeriod is not (LocalCashPurchasePeriod.Weekly or LocalCashPurchasePeriod.Monthly)))
+                if(cashOffer.AccountRestriction>int.MaxValue || cashOffer.AccountLimit is 0 or >byte.MaxValue)
                     throw new InvalidDataException("Cash account restriction definition is invalid");
                 var previousPurchase=purchases.GetValueOrDefault(cashOffer.AccountRestriction);
                 var window=LocalCashPurchaseLimits.Resolve(cashOffer.AccountPeriod,purchaseTime,previousPurchase);
                 if(window.Future)throw new InvalidDataException("Cash purchase period cannot move backwards");
                 uint bought=checked(window.Used+1);
                 if(cashOffer.AccountLimit==0 || bought>cashOffer.AccountLimit)
-                    throw new InvalidDataException("Account cash purchase limit is reached");
+                    throw LocalGiftBoxRules.Refusal("该商品已达到限购次数。");
                 purchases=purchases.SetItem(cashOffer.AccountRestriction,new(window.Start,bought));
             }
             if(LocalGuildHongbaoRules.IsItem(cashOffer.TemplateId))
@@ -128,36 +123,31 @@ public static class LocalCashCartRules
             if(cashOffer.PetTemplate is {} pet)
             {
                 if(cashOffer.Count!=1 || pet.TemplateId!=cashOffer.TemplateId || pet.Kind!=LocalSpecialItemKind.Pet
-                    || !LocalSpecialAssetsRules.ValidTemplate(pet) || character.Level<pet.MinimumLevel || (pet.UsableJobs&(1<<character.Job))==0)
-                    throw new InvalidDataException("Cash pet egg product does not permit selected character");
+                    || !LocalSpecialAssetsRules.ValidTemplate(pet))
+                    throw new InvalidDataException("Cash pet egg product is invalid");
                 var core=new byte[153];System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(core.AsSpan(2),pet.TemplateId);
                 petGrants.Add(new(pet,new(0,0),core.ToImmutableArray(),Pet:new(Guid.Empty,0,"",1,0,100,0,0,0,0,0)));
                 continue;
             }
             var cashTemplate=Template(cashOffer.TemplateId);
-            if(cashOffer.NativeFreePointOnly&&(!cashTemplate.PvfGiftItem||cashTemplate.CashPackage))
-                throw new InvalidDataException("Free point-only cash product requires a complete ordinary source");
-            if(cashTemplate.Kind!=LocalItemKind.Stackable || character.Level<cashTemplate.MinimumLevel || (cashTemplate.UsableJobs&(1<<character.Job))==0)
-                throw new InvalidDataException("Cash recovery product does not permit selected character");
-            if(cashTemplate.CashPackage)
+            // 销售截止日期已过的礼包按没有期限发放。
+            if(cashTemplate is {CashPackage:true,ResourceExpiration:{} expiry}&&expiry>purchaseTime.ToUnixTimeSeconds())
             {
-                long expiry=cashTemplate.ResourceExpiration??throw new InvalidDataException("Cash package expiry is absent");
-                if(expiry<=purchaseTime.ToUnixTimeSeconds())throw new InvalidDataException("Cash package has expired");
                 var raw=new byte[119];System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(56),checked((int)expiry));
                 cashGrants.Add(new(cashTemplate,cashOffer.Count,new(0,0,ExpiresAt:expiry),raw.ToImmutableArray()));
-                if(cashOffer.AutumnGifts is {} gifts)
-                {
-                    var previous=purchases.GetValueOrDefault(LocalAutumnPurchaseGifts.Counter);
-                    uint ordinal=checked((previous?.Count??0)+1);
-                    if(ordinal<=gifts.Boxes.Length)
-                        cashGrants.Add(LocalGiftBoxRules.Grant(gifts.Boxes[(int)ordinal-1],1,purchaseTime));
-                    else if(ordinal<=gifts.LastPurchase)
-                        cashGrants.Add(LocalGiftBoxRules.Grant(gifts.Token,gifts.TokenCount,purchaseTime));
-                    purchases=purchases.SetItem(LocalAutumnPurchaseGifts.Counter,new(0,ordinal));
-                }
             }
-            else if(cashTemplate.PvfGiftItem)cashGrants.Add(LocalGiftBoxRules.Grant(cashTemplate,cashOffer.Count,purchaseTime));
+            else if(cashTemplate.PvfGiftItem||cashTemplate.CashPackage)cashGrants.Add(LocalGiftBoxRules.Grant(cashTemplate,cashOffer.Count,purchaseTime,cashTemplate.Kind==LocalItemKind.Stackable?null:Seed()));
             else cashGrants.Add(Grant(cashOffer.TemplateId,cashOffer.Count));
+            if(cashOffer.AutumnGifts is {} gifts)
+            {
+                var previous=purchases.GetValueOrDefault(LocalAutumnPurchaseGifts.Counter);
+                uint ordinal=checked((previous?.Count??0)+1);
+                if(ordinal<=gifts.Boxes.Length)
+                    cashGrants.Add(LocalGiftBoxRules.Grant(gifts.Boxes[(int)ordinal-1],1,purchaseTime));
+                else if(ordinal<=gifts.LastPurchase)
+                    cashGrants.Add(LocalGiftBoxRules.Grant(gifts.Token,gifts.TokenCount,purchaseTime));
+                purchases=purchases.SetItem(LocalAutumnPurchaseGifts.Counter,new(0,ordinal));
+            }
             if(cashOffer.BonusItems.IsDefault || cashOffer.BonusItems.Length>255 || cashOffer.BonusItems.Any(bonus=>bonus.Count==0))
                 throw new InvalidDataException("Cash product bonus list is unavailable");
             foreach(var bonus in cashOffer.BonusItems)cashGrants.Add(Grant(bonus.TemplateId,bonus.Count));
@@ -188,5 +178,5 @@ public static class LocalCashCartRules
         return new(nextCharacter,next,refreshPets,chosen.ToImmutable());
     }
     private static InvalidDataException Funds(ushort error)
-    {var ex=new InvalidDataException("Insufficient funds for complete cart");ex.Data["CashError"]=error;return ex;}
+    {var ex=LocalGiftBoxRules.Refusal(error==20?"金币不足。":"点券不足。");ex.Data["CashError"]=error;return ex;}
 }

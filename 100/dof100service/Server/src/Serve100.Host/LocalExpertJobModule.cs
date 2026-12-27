@@ -8,12 +8,13 @@ namespace Serve100.Host;
 public static class LocalExpertJobModule
 {
     private static readonly ushort[] Opcodes=[LocalExpertJobPackets.SelfDisassemblyOpcode,LocalExpertJobPackets.RepairOpcode,LocalExpertJobPackets.ProduceOpcode,
-        LocalExpertJobPackets.GiveUpOpcode,LocalExpertJobPackets.UpgradeOpcode,LocalExpertJobPackets.EnchantOpcode,LocalExpertJobPackets.KitRepairOpcode];
+        LocalExpertJobPackets.GiveUpOpcode,LocalExpertJobPackets.UpgradeOpcode,LocalExpertJobPackets.EnchantOpcode,LocalExpertJobPackets.EnchanterRepairOpcode];
+    private static readonly ushort[] StallOpcodes=[LocalExpertJobPackets.StallOpenOpcode,LocalExpertJobPackets.StallVisitOpcode,LocalExpertJobPackets.StallCloseOpcode];
 
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,
-        ILocalExpertJobCatalog catalog,ILocalQuestCatalog quests)
+        ILocalExpertJobCatalog catalog,ILocalQuestCatalog quests,LocalPartyWorld? world=null)
     {
-        var module=new Module(catalog,quests);
+        var module=new Module(catalog,quests,world);
         foreach(var route in inner)
         {
             if(route.Key is not {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1})yield return route;
@@ -26,6 +27,29 @@ public static class LocalExpertJobModule
             BodyProbes.Register(opcode,new ParseBodyProbe(body=>Read(opcode,body)));
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(module));
         }
+        foreach(ushort opcode in StallOpcodes)
+        {
+            BodyProbes.Register(opcode,new ParseBodyProbe(body=>
+            {
+                switch(opcode)
+                {
+                    case LocalExpertJobPackets.StallOpenOpcode:LocalExpertJobPackets.ReadStall(body);break;
+                    case LocalExpertJobPackets.StallVisitOpcode:LocalExpertJobPackets.ReadStallOwner(body);break;
+                    default:LocalExpertJobPackets.ReadEmpty(body);break;
+                }
+            }));
+            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new StallHandler(world));
+        }
+    }
+
+    internal static byte[] Details(ILocalExpertJobCatalog catalog,LocalCharacter character)
+    {
+        var state=LocalExpertJobRules.State(character.Gameplay);
+        if(state.Job==0)return LocalExpertJobPackets.Details(new(state.Abandoned,0,[],0,0));
+        var table=catalog.Table(state.Job);
+        return LocalExpertJobPackets.Details(new(state.Abandoned,state.Job,LocalExpertJobRules.Recipes(state,character.Level,table),
+            (uint)LocalExpertJobRules.Grade(state,character.Level,table),(uint)state.Endurance)
+            {CardGrades=LocalExpertJobRules.CardGrades(state,character.Level,table)});
     }
 
     private static LocalExpertCommand Read(ushort opcode,ReadOnlySpan<byte> body)
@@ -38,33 +62,26 @@ public static class LocalExpertJobModule
             case LocalExpertJobPackets.EnchantOpcode:
                 var enchant=LocalExpertJobPackets.ReadEnchant(body);
                 if(enchant.EquipmentList!=0||enchant.CardList!=0)throw new ProtocolException("Expert enchant requires ordinary inventory");
-                return new(LocalExpertAction.Enchant){Recipe=enchant.RecipeItemId,Slot=enchant.CardSlot,Other=enchant.EquipmentSlot};
+                return new(LocalExpertAction.Enchant){Recipe=enchant.RecipeItemId,Slot=enchant.CardSlot,Other=enchant.EquipmentSlot,Owner=enchant.OwnerUserId};
             case LocalExpertJobPackets.SelfDisassemblyOpcode:
                 var self=LocalExpertJobPackets.ReadSelfDisassembly(body);
-                return new(LocalExpertAction.SelfDisassemble){Slot=self.Owner,Slots=self.Slots.ToImmutableArray()};
+                return new(LocalExpertAction.SelfDisassemble){Owner=self.Owner,Slots=self.Slots.ToImmutableArray()};
         }
         LocalExpertJobPackets.ReadEmpty(body);
         return new(opcode switch
         {
             LocalExpertJobPackets.RepairOpcode=>LocalExpertAction.Repair,LocalExpertJobPackets.UpgradeOpcode=>LocalExpertAction.Upgrade,
-            LocalExpertJobPackets.GiveUpOpcode=>LocalExpertAction.GiveUp,_=>LocalExpertAction.KitRepair
+            LocalExpertJobPackets.GiveUpOpcode=>LocalExpertAction.GiveUp,_=>LocalExpertAction.EnchanterRepair
         });
     }
 
     private static ValueTask Send(RouteContext context,WirePacket packet,byte @class,ushort opcode,byte[] body,CancellationToken token,bool compressed=false)
         =>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,@class,opcode,packet.Sequence,body,compressed:compressed),token);
 
-    private sealed class Module(ILocalExpertJobCatalog catalog,ILocalQuestCatalog quests)
+    private sealed class Module(ILocalExpertJobCatalog catalog,ILocalQuestCatalog quests,LocalPartyWorld? world)
     {
         public ILocalExpertJobCatalog Catalog=>catalog;
-        public byte[] Details(LocalCharacter character)
-        {
-            var state=LocalExpertJobRules.State(character.Gameplay);
-            if(state.Job==0)return LocalExpertJobPackets.Details(new(state.Abandoned,0,[],0,0));
-            var table=catalog.Table(state.Job);
-            return LocalExpertJobPackets.Details(new(state.Abandoned,state.Job,LocalExpertJobRules.Recipes(state,character.Level,table),
-                (uint)LocalExpertJobRules.Grade(state,character.Level,table),(uint)state.Endurance));
-        }
+        public byte[] Details(LocalCharacter character)=>LocalExpertJobModule.Details(catalog,character);
         public static bool Practicing(LocalCharacter? character)=>character is not null&&LocalExpertJobRules.Routes.Any(r=>
             character.Gameplay.Quests.Active.TryGetValue(r.Final,out var active)&&active.Remaining is [>0]);
 
@@ -90,11 +107,11 @@ public static class LocalExpertJobModule
             {
                 LocalExpertAction.Produce=>LocalExpertJobPackets.Produced(result.Item,result.Quantity,result.Successes,result.Failed,(byte)Math.Min(255,result.Experience)),
                 LocalExpertAction.Repair=>LocalExpertJobPackets.Repaired(gold,endurance),
-                LocalExpertAction.KitRepair=>LocalExpertJobPackets.KitRepaired(),
+                LocalExpertAction.EnchanterRepair=>LocalExpertJobPackets.EnchanterRepaired(),
                 LocalExpertAction.Upgrade=>LocalExpertJobPackets.MachineUpgraded(gold,(uint)state.Grade,endurance),
                 LocalExpertAction.GiveUp=>LocalExpertJobPackets.GaveUp(gold,state.Abandoned),
-                LocalExpertAction.Enchant=>LocalExpertJobPackets.Enchanted(result.Succeeded,result.Item,endurance),
-                _=>LocalExpertJobPackets.SelfDisassembled(command.Slot,command.Slots,result.Rewards,gold,endurance)
+                LocalExpertAction.Enchant=>Enchanted(result,gold,character),
+                _=>LocalExpertJobPackets.SelfDisassembled(command.Owner,command.Slots,result.Rewards,gold,endurance)
             },token);
             await Send(context,packet,0,13,LocalAssetsModule.BagPacket(assets),token);
             await Send(context,packet,0,LocalExpertJobPackets.DetailsOpcode,Details(character),token);
@@ -104,7 +121,32 @@ public static class LocalExpertJobModule
             if(command.Action==LocalExpertAction.GiveUp||practicing&&!Practicing(character))
                 foreach(var projection in LocalQuestsModule.ProjectionPackets(character,assets,quests))
                     await Send(context,packet,0,projection.Opcode,projection.Body,token,projection.Opcode==356);
+            if(world is not null)await world.RefreshStallAsync(context.Session,token);
             return new("LocalExpertJobApplied");
+        }
+        // 机器数据取自机器主人，金币是操作者自己的余额。
+        private byte[] Enchanted(LocalExpertResult result,uint gold,LocalCharacter owner)
+        {
+            var state=LocalExpertJobRules.State(owner.Gameplay);var table=catalog.Table(1);
+            return LocalExpertJobPackets.Enchanted(result.Succeeded,gold,(uint)state.Endurance,(uint)LocalExpertJobRules.Rank(state,owner.Level,table),
+                LocalExpertJobRules.CardGrades(state,owner.Level,table).LastOrDefault());
+        }
+        /// <summary>使用别人摊位的机器；自己不需要有副职业。</summary>
+        public async ValueTask<RouteResult> GuestAsync(WirePacket packet,RouteContext context,LocalExpertCommand command,CancellationToken token)
+        {
+            var reply=world is null?new(null,null,null,20,"这里不能使用摊位。"):await world.UseStallAsync(context.Session,command,token);
+            if(reply is not {Result:{} result,Assets:{} assets,Owner:{} owner})
+            {
+                await Send(context,packet,1,packet.Opcode,LocalExpertJobPackets.Rejected(reply.Error),token);
+                if(!string.IsNullOrWhiteSpace(reply.Reason))
+                    await Send(context,packet,0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(reply.Reason),token);
+                return new("LocalExpertServiceRejected",reply.Reason);
+            }
+            uint gold=checked((uint)assets.Gold);
+            await Send(context,packet,1,packet.Opcode,command.Action==LocalExpertAction.Enchant?Enchanted(result,gold,owner)
+                :LocalExpertJobPackets.SelfDisassembled(command.Owner,command.Slots,result.Rewards,gold,(uint)LocalExpertJobRules.State(owner.Gameplay).Endurance),token);
+            await Send(context,packet,0,13,LocalAssetsModule.BagPacket(assets),token);
+            return new("LocalExpertServiceApplied",$"owner={command.Owner}");
         }
     }
 
@@ -155,6 +197,37 @@ public static class LocalExpertJobModule
     private sealed class Handler(Module module):IFrameHandler
     {
         public ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
-            =>module.RunAsync(packet,context,Read(packet.Opcode,packet.Body),null,null,token);
+        {
+            var command=Read(packet.Opcode,packet.Body);
+            return command.Action is LocalExpertAction.SelfDisassemble or LocalExpertAction.Enchant
+                &&context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is {} me&&me.Id!=command.Owner
+                ?module.GuestAsync(packet,context,command,token):module.RunAsync(packet,context,command,null,null,token);
+        }
+    }
+
+    /// <summary>C590 开摊、C591 访问、C592 收摊。客户端发 C590 后会锁住界面直到收到回包，因此任何拒绝都必须回复。</summary>
+    private sealed class StallHandler(LocalPartyWorld? world):IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            if(packet.Opcode==LocalExpertJobPackets.StallCloseOpcode)
+            {
+                if(world is not null)await world.CloseStallAsync(context.Session,token);
+                return new("LocalExpertStallClosed");
+            }
+            bool open=packet.Opcode==LocalExpertJobPackets.StallOpenOpcode;
+            string? reason="联机功能没有启用，不能使用摊位。";
+            if(world is not null)
+                try
+                {
+                    reason=open?await world.OpenStallAsync(context.Session,LocalExpertJobPackets.ReadStall(packet.Body),packet.Sequence,token)
+                        :await world.VisitStallAsync(context.Session,LocalExpertJobPackets.ReadStallOwner(packet.Body),packet.Sequence,token);
+                }
+                catch(ProtocolException){reason="摊位请求无效。";}
+            if(reason is null)return new(open?"LocalExpertStallOpened":"LocalExpertStallVisited");
+            await Send(context,packet,1,packet.Opcode,LocalExpertJobPackets.Rejected(open?(ushort)7:(ushort)18),token);
+            await Send(context,packet,0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(reason),token);
+            return new("LocalExpertStallRejected",reason);
+        }
     }
 }

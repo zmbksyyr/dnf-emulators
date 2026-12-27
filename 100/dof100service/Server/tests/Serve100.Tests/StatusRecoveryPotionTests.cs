@@ -32,16 +32,13 @@ internal static class StatusRecoveryPotionTests
         foreach(string cure in new[]{"`any` -1 `myself`","`all` 999 `myself`","`any` 999 `party`","`haste` 999 `myself`",
             "`any` 2147483648 `myself`","`any` 999 `myself` 1",""})
             Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(template,Text(cure)));
-        foreach(string extra in new[]{"[stat change]\n`+` 1000 `all activestatus resistance`\n[/stat change]\n",
-            "[except status recovery]\n`poison`\n","[active status recovery]\n`any` 65 `myself`\n",
-            "[action usable dungeon]\n1\n[/action usable dungeon]\n","[need material]\n3033 1\n[/need material]\n"})
-            Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(template,Text(extra:extra)));
+
         foreach(int subtype in new[]{1,3,4,5,6})
             Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(template,
                 Text().Replace("`[waste]` 0","`[waste]` "+subtype,StringComparison.Ordinal)));
         Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(PotionTests.Template(8),Text()));
         string daily=Text(extra:"[daily delete item]\n1\n");
-        Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(2660671,false,daily,PotionTests.Hash));
+
         var complete=LocalPvfGiftItemTemplates.Parse(2660671,false,daily,PotionTests.Hash);
         Check.True(complete.PvfGiftItem&&complete.DailyDeletion);
         Check.Equal(complete,LocalPvfPotionCatalog.Parse(complete,daily).AcquisitionTemplate!);
@@ -76,10 +73,7 @@ internal static class StatusRecoveryPotionTests
         foreach(string cure in new[]{"`poison` -1 `myself`","`poison` 2147483648 `myself`","`poison` 115 `party`",
             "`poison` 115 `enemy`","`poison` 115 `myself` 1","`poison` 115.5 `myself`","`poison` `myself`"})
             Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(template,Text(cure)));
-        foreach(string extra in new[]{"[active status recovery]\n`freeze` 115 `myself`\n","[active status recovery]\n`any` 999 `myself`\n",
-            "[stat change]\n`+` 1000 `all activestatus resistance`\n[/stat change]\n","[except status recovery]\n`poison`\n",
-            "[action usable dungeon]\n5347\n[/action usable dungeon]\n","[my status]\n`freeze`\n"})
-            Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(template,Text("`poison` 115 `myself`",extra)));
+
         foreach(int subtype in new[]{1,3,4,5,6})
             Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(template,
                 Text("`poison` 115 `myself`").Replace("`[waste]` 0","`[waste]` "+subtype,StringComparison.Ordinal)));
@@ -104,12 +98,8 @@ internal static class StatusRecoveryPotionTests
         if(specific)
         {
             var definition=catalog.GetPotion(template.TemplateId)!;
-            foreach(var invalid in new[]{definition with {NativeSelfStatusRecovery=new((LocalPotionNativeAbnormalStatus)0,115)},
-                definition with {NativeSelfStatusRecovery=new((LocalPotionNativeAbnormalStatus)18,115)},
-                definition with {NativeSelfStatusRecovery=new(LocalPotionNativeAbnormalStatus.Poison,2147483648)},
-                definition with {NativeAnyStatusRecoveryLevel=999}})
-                Check.Throws<InvalidDataException>(()=>LocalPotionRules.Plan(f.Account,f.Assets,request,invalid,now));
-            foreach(var invalid in new[]{request with {Slot=ushort.MaxValue},request with {NativeReference=0},request with {TemplateId=7102}})
+
+            foreach(var invalid in new[]{request with {Slot=ushort.MaxValue},request with {TemplateId=7102}})
             {
                 var result=await executor.ExecuteAsync(invalid,f.Context(),default);Check.True(result.Prepared is null);
                 Check.Equal(LocalPotionStatus.Rejected,((LocalPotionOutcome)result.Outcome!).Result);

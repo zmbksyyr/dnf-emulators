@@ -70,6 +70,14 @@ internal sealed class LocalDungeonCinematicBindings(PvfResourceProvider resource
                     throw new InvalidDataException("Noire layer lacks its final movie426 destruction");
                 return room with {CinematicDestroys=noireBindings};
             }
+            // 3508 的末场只销毁被动物件，3984 是 ACT 直接退场。其余五场由
+            // 末层电影销毁第 0 行，永久收据仍属于原战斗房的那个生成位。
+            if(LocalStoryBossLayer.Binding(definition,room) is {Quest:not (3508 or 3984)} ending)
+            {
+                var scene=room.CinematicLayer!;
+                var rule=Prepare(scene,false).Single(r=>r.Index==0&&r.Movie==ending.Movie&&r.TriggerIndex is null);
+                return room with {CinematicDestroys=[rule with {Index=ending.Slot}]};
+            }
             if(room.Monsters.IsEmpty||!room.MapAliases.IsEmpty||room.CinematicLayer is not null&&room.ScriptTransfer is null
                 ||room.Monsters.Any(m=>m.Code==107000909))return room;
             bool upperTerminal=definition.Id==100000175&&definition.MazeIndex==1

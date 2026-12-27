@@ -127,7 +127,7 @@ public sealed partial class LocalGmOperatorService
                 await NotifyCommittedAsync(outcome.Account,async (context,ct)=>
                 {
                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,53,0,
-                        LocalEntryPackets.AccountWallet(assets.Cera)),ct);
+                        LocalEntryPackets.AccountWallet(assets.Cera,assets.EventCera)),ct);
                 },token);
             }
             catch(Exception error) when(error is not OperationCanceledException)

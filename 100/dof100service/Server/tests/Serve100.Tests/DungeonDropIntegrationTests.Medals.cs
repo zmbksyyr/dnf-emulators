@@ -28,7 +28,7 @@ internal static partial class DungeonDropIntegrationTests
         await LocalEntryTests.Send(socket,43,ItemPickup,22);Check.Bytes([0,4,0],(await LocalEntryTests.ReadExpected(socket,1,43,22)).Body);
         await Barrier(socket,23);Check.Equal(revision,f.Character.Revision);Check.Equal(drop,f.Run.GroundDrops[drop.ObjectKey]);
         Check.True((await f.Store.ReadAssetsAsync(f.Account,f.Token)).Items.IsEmpty);SealFailure(f,false);
-        byte[] core=Core(0,100380021,reward.QualitySeed,0);
+        byte[] core=Core(0,100380021,999999998,0);
         await PickMedal(socket,id,24,core,false);var item=f.Assets.Items.Single();var uid=item.InstanceId;
         Check.True(uid!=Guid.Empty);Check.Equal((ushort)0,item.Attributes.Durability);Check.Equal(MedalDropTests.Template,item.Template);
         Check.True(item.Detail.IsEmpty);revision=f.Character.Revision;

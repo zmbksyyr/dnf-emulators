@@ -56,6 +56,10 @@ public static class LocalBurningFatigueModule
                     packet.Sequence,Acknowledge()),token);
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,StateOpcode,
                     packet.Sequence,State(true)),token);
+                // N86/21 只回扣款本人。当前免费开启不会产生额外聊天行。
+                if(outcome is {Apply:true,Result:LocalBurningFatigueStatus.Changed,ChargedGold:>0 and <=ushort.MaxValue})
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,86,0,
+                        LocalEventNoticePackets.BurningFatigue((ushort)outcome.ChargedGold)),token);
             }
             return new("LocalBurningFatigue"+outcome.Result,outcome.Reason);
         }

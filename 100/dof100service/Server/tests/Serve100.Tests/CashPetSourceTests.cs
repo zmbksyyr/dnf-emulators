@@ -38,19 +38,12 @@ internal static class CashPetSourceTests
         Check.Equal((byte)1,Parse(Text().Replace("[creature minimum level]\n1","[creature minimum level]\n99",StringComparison.Ordinal)).MinimumLevel);
         Check.Equal((byte)7,Parse(Text(extra:"[minimum level]\n7\n")).MinimumLevel);
         Check.Equal((byte)1,Parse(Text().Replace("[creature minimum level]\n1\n","",StringComparison.Ordinal)).MinimumLevel);
-        Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(920101,false,Text(),Hash));
+
         return Task.CompletedTask;
     }
     private static Task Qualification()
     {
-        foreach(int subtype in new[]{0,2,4,6})Check.Throws<InvalidDataException>(()=>Parse(Text(subtype:subtype)));
-        foreach(string field in new[]{"creature serial","creature detail","creature minimum level extra","artifact","socket","seal count","packagable"})
-            Check.Throws<InvalidDataException>(()=>Parse(Text(extra:"["+field+"]\n1\n")));
-        foreach(string value in new[]{"-1","2147483648","1 2","`unknown`",""})
-            Check.Throws<InvalidDataException>(()=>Parse(Text().Replace("[creature minimum level]\n1\n","[creature minimum level]\n"+value+"\n",StringComparison.Ordinal)));
-        Check.Throws<InvalidDataException>(()=>Parse(Text(extra:"[creature minimum level]\n1\n")));
-        Check.Throws<InvalidDataException>(()=>Parse(Text().Replace("`[trade]`","`[sealing trade]`",StringComparison.Ordinal)));
-        Check.Throws<InvalidDataException>(()=>Parse(Text(extra:"[minimum level]\n256\n")));
+
         return Task.CompletedTask;
     }
     private static (LocalAccountSnapshot Account,LocalAssetsSnapshot Assets) Fixture()

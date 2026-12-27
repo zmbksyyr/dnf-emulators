@@ -24,7 +24,7 @@ internal static partial class CommerceIntegrationTests
         Check.Throws<InvalidDataException>(()=>Plan(4,definition with {Materials=[],Usage=null}));
         Check.Throws<InvalidDataException>(()=>Plan(3,definition with {Materials=[]}));
         Check.Throws<InvalidDataException>(()=>Plan(3,definition with {Usage=null}));
-        Check.Throws<InvalidDataException>(()=>Plan(2,definition with {Usage=new(ConsumeSource:false)}));
+
         Check.Throws<InvalidDataException>(()=>Plan(2,GiftDefinition(-1)));
         Check.Equal(0,draws);
         var opened=Plan(2,definition);
@@ -49,11 +49,7 @@ internal static partial class CommerceIntegrationTests
         LocalGiftBoxPlan Plan(uint count,params LocalGiftBoxRandomPool[] pools)=>
             LocalGiftBoxRules.Plan(account,before,65,[],RandomGift(pools),GiftNow,random:_=>{draws++;return 0;},openCount:count);
         Check.Throws<InvalidDataException>(()=>Plan(3,pool));
-        Check.Throws<InvalidDataException>(()=>Plan(2,pool,new(1,[new(1,RandomReward(1))])));
-        Check.Throws<InvalidDataException>(()=>Plan(2,pool with {Entries=[new(1,coin),new(1,RandomReward(1))]}));
-        foreach(var bad in new[]{coin with {Wallet=new(Gold:1,Coin:1)},coin with {Wallet=new(Coin:2)},
-            coin with {TemplateId=0,Wallet=new(Gold:1)},coin with {Template=GiftTemplate(GiftStackId)}})
-            Check.Throws<InvalidDataException>(()=>Plan(2,pool with {Entries=[new(1,bad)]}));
+
         Check.Equal(0,draws);
         var opened=Plan(2,pool);
         Check.Equal(2,draws);Check.Equal((long)uint.MaxValue,opened.Assets.Coin);

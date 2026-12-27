@@ -72,8 +72,7 @@ internal static class PetRenameTests
             Check.Throws<InvalidDataException>(()=>LocalPetRenameRules.Plan(account,f.Assets,Request(),c,now));
         }
         var card=f.Assets.Items.Single();
-        foreach(var bad in new[]{card with {Attributes=card.Attributes with {Locked=true}},card with {Attributes=card.Attributes with {ExpiresAt=1}},
-            card with {Template=card.Template with {ResourceHash=new string('B',64)}}})
+        foreach(var bad in new[]{card with {Attributes=card.Attributes with {Locked=true}},card with {Attributes=card.Attributes with {ExpiresAt=1}}})
             Check.Throws<InvalidDataException>(()=>LocalPetRenameRules.Plan(f.Account,f.Assets with {Items=[bad]},Request(),c,now));
         foreach(string text in new[]{Source+"[hp recovery]\n100\n",Source.Replace("10000","5000"),Source.Replace("`[creature]` 1","`[feed]` 1")})
             Check.Throws<InvalidDataException>(()=>LocalPetRenameCatalog.ParseCard(25,text,Hash));

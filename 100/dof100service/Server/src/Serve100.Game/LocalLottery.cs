@@ -2,9 +2,18 @@ using System.Collections.Immutable;
 namespace Serve100.Game;
 
 public sealed record LocalLotteryDefinition(LocalGiftBoxDefinition Gift,uint GoldCost=0)
-{public bool ForbidScene8 {get;init;}}
+{
+    public bool ForbidScene8 {get;init;}
+    public ImmutableDictionary<uint,byte> NoticeLevels {get;init;}=ImmutableDictionary<uint,byte>.Empty;
+    public bool Announces(LocalItemAsset reward)=>NoticeLevels.TryGetValue(reward.Template.TemplateId,out var level)
+        && reward.Attributes.Reinforcement>=level;
+}
 public sealed record LocalGoldPotEntry(ulong Weight,uint Gold);
-public sealed record LocalGoldPotDefinition(uint TemplateId,string ResourceHash,ImmutableArray<LocalGoldPotEntry> Entries,ulong TotalWeight);
+public sealed record LocalGoldPotDefinition(uint TemplateId,string ResourceHash,ImmutableArray<LocalGoldPotEntry> Entries,ulong TotalWeight)
+{
+    public int NoticeThreshold {get;init;}
+    public bool Announces(uint gold)=>NoticeThreshold>0&&gold>=NoticeThreshold;
+}
 public interface ILocalLotteryCatalog
 {
     LocalLotteryDefinition? FindLottery(uint template);
@@ -20,6 +29,8 @@ public sealed record LocalLotteryOutcome(LocalLotteryStatus Result,LocalAccountS
 {
     public string Status=>Result.ToString();
     public uint GoldWon {get;init;}
+    public uint GoldNoticeSource {get;init;}
+    public uint EquipmentNoticeSource {get;init;}
     public ImmutableArray<IModuleState> StateChanges=>Result==LocalLotteryStatus.Opened&&Assets is not null&&Replay is not null?[Account,Assets,Replay]:[];
 }
 public static class LocalLotteryRules
@@ -35,7 +46,7 @@ public static class LocalLotteryRules
         var definition=catalog.FindLottery(source.Template.TemplateId)??throw new InvalidDataException("Complete lottery resources are unavailable");
         var gift=definition.Gift;
         if(definition.GoldCost>int.MaxValue||before.Gold<definition.GoldCost)
-            throw new InvalidDataException("Lottery use gold is invalid or insufficient");
+            throw LocalUseItemRules.Refuse("金币不足。");
         if(!gift.RandomUse||gift.RandomPools.IsDefaultOrEmpty||gift.RandomPools.Length!=1||gift.RandomPools[0].DrawCount!=1
             ||gift.Materials.IsDefault||gift.Materials.Length>1||gift.Usage is not null||gift.RandomPools[0].Entries.IsDefaultOrEmpty
             ||gift.RandomPools[0].Entries.Any(x=>x.Reward.Count!=1||x.Reward.Template is not {Kind:LocalItemKind.Weapon or LocalItemKind.Equipment}
@@ -81,9 +92,9 @@ public static class LocalLotteryRules
             ??throw new InvalidDataException("Gold pot source is absent");
         if(source.Template.TemplateId!=definition.TemplateId)throw new InvalidDataException("Gold pot source identity changed");
         if(source.Count==0||source.Attributes.Locked||source.Attributes.ExpiresAt is {} expiry&&expiry<=now.ToUnixTimeSeconds())
-            throw new InvalidDataException("Gold pot source is locked or expired");
+            throw LocalUseItemRules.Refuse("道具已锁定或已过期。");
         if(character.Level<source.Template.MinimumLevel||character.Job>15||(source.Template.UsableJobs&(1<<character.Job))==0)
-            throw new InvalidDataException("Gold pot character qualification changed");
+            throw LocalUseItemRules.Refuse("当前角色不能使用该道具。");
         uint gold=DrawGold(definition,random);
         if(gold==0)throw new InvalidDataException("Gold pot payout must be positive");
         var next=LocalAssetsRules.PlanChange(account,before,[new LocalAssetDebit(source.InstanceId,1,source)],[],new LocalWalletChange(Gold:gold));
@@ -129,7 +140,8 @@ public sealed class LocalLotteryExecutor(ILocalAssetsStore store,ILocalLotteryCa
                     LocalPreparedGameplayProof.Validate(goldWrite,account,assets,account.Selected!,nextAssets);
                     var next=goldWrite.ProposedAccount;var rows=goldWrite.ProposedAssets;
                     var goldSuccess=new CommandEffect("LocalLottery",new LocalLotteryOutcome(LocalLotteryStatus.Opened,next,rows,
-                        Replay:new(next.OwnerGuid,next.Epoch,next.Selected!.Id,request,rows.Revision,rows.AccountRevision)){GoldWon=gold});
+                        Replay:new(next.OwnerGuid,next.Epoch,next.Selected!.Id,request,rows.Revision,rows.AccountRevision))
+                        {GoldWon=gold,GoldNoticeSource=goldPot.Announces(gold)?goldPot.TemplateId:0});
                     return new("LocalLottery",Prepared:new LocalDungeonPreparedEffect(goldWrite,goldSuccess,Reject(LocalLotteryStatus.PersistenceFailure,"Commit rolled back")));
                 }
                 catch{goldWrite.Dispose();throw;}
@@ -151,14 +163,15 @@ public sealed class LocalLotteryExecutor(ILocalAssetsStore store,ILocalLotteryCa
                 var reward=LocalItemRules.All(rows).Single(x=>x.Location==expected.Location&&x.Slot==expected.Slot
                     &&x.Template==expected.Template&&x.Count==expected.Count);
                 var success=new CommandEffect("LocalLottery",new LocalLotteryOutcome(LocalLotteryStatus.Opened,next,rows,reward,
-                    Replay:new(next.OwnerGuid,next.Epoch,next.Selected!.Id,request,rows.Revision,rows.AccountRevision)));
+                    Replay:new(next.OwnerGuid,next.Epoch,next.Selected!.Id,request,rows.Revision,rows.AccountRevision))
+                    {EquipmentNoticeSource=lottery!.Announces(reward)?lottery.Gift.Template.TemplateId:0});
                 return new("LocalLottery",Prepared:new LocalDungeonPreparedEffect(write,success,Reject(LocalLotteryStatus.PersistenceFailure,"Commit rolled back")));
             }
             catch{write.Dispose();throw;}
         }
         catch(LocalEntryLeaseException){return Reject(LocalLotteryStatus.LeaseLost);}
         catch(LocalEntryPersistenceException ex){return Reject(LocalLotteryStatus.PersistenceFailure,ex.Phase);}
-        catch(InvalidDataException ex){return Reject(LocalLotteryStatus.Rejected,ex.Message);}
+        catch(InvalidDataException ex){return Reject(LocalLotteryStatus.Rejected,LocalGiftBoxRules.PlayerMessage(ex)??ex.Message);}
         catch(OverflowException){return Reject(LocalLotteryStatus.Rejected,"Lottery quantity or weight overflow");}
     }
 }

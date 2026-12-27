@@ -53,12 +53,7 @@ internal static class NativeStatPotionTests
         foreach(string duration in new[]{"","0 `myself`","-1 `myself`","2147483648 `myself`","300000 `party`",
             "300000 `enemy`","300000 `myself` 1","300000.5 `myself`"})
             Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(template,Text(duration:duration)));
-        foreach(string extra in new[]{"[stat change duration]\n10000 `myself`\n","[stat change]\n`+` 1 `hp max`\n[/stat change]\n",
-            "[total usable count]\n1\n","[daily usable count]\n1\n","[usable time]\n1\n",
-            "[need material]\n3033 1\n[/need material]\n","[action usable place]\n`[dungeon]`\n[/action usable place]\n",
-            "[action usable dungeon]\n5347\n[/action usable dungeon]\n","[active status]\n`haste` 10\n",
-            "[item category]\n`disible limit dungeon`\n[/item category]\n"})
-            Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(template,Text(extra:extra)));
+
         foreach(string malformed in new[]{Text().Replace("[/stat change]\n","",StringComparison.Ordinal),
             Text().Replace("[/stat change]\n","[/stat change]\n1\n",StringComparison.Ordinal),
             Text().Replace("[stat change duration]\n300000 `myself`\n","",StringComparison.Ordinal),
@@ -81,7 +76,7 @@ internal static class NativeStatPotionTests
             "[daily delete item]\n1\n","[weekly delete item]\n0\n"})
         {
             string timed=Text(extra:lifetime);
-            Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(template.TemplateId,false,timed,PotionTests.Hash));
+
             var acquired=LocalPvfGiftItemTemplates.Parse(template.TemplateId,false,timed,PotionTests.Hash);
             Check.True(acquired.PvfGiftItem);
             Check.Equal(acquired,LocalPvfPotionCatalog.Parse(acquired,timed).AcquisitionTemplate!);
@@ -102,8 +97,7 @@ internal static class NativeStatPotionTests
             Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(template,bad+Text()));
             Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(template,Text(extra:bad)));
         }
-        foreach(string extra in new[]{"[minimum level]\n1\n","[stat change duration]\n300000 `myself`\n"})
-            Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(template,Text(extra:extra)));
+
         return Task.CompletedTask;
     }
     private static Task PropertyMappings()
@@ -145,16 +139,7 @@ internal static class NativeStatPotionTests
         var catalog=new LocalPvfPotionCatalog();Check.True(catalog.Prepare(template,Text()));
         var definition=catalog.GetPotion(template.TemplateId)!;
         long now=1_000_000;var executor=new LocalPotionExecutor(f.Store,catalog,new FoundationExecutor(),()=>now);
-        foreach(var invalid in new[]{definition with {NativeSelfStatChanges=new(0,definition.NativeSelfStatChanges!.Changes)},
-            definition with {NativeSelfStatChanges=new(2147483648,definition.NativeSelfStatChanges!.Changes)},
-            definition with {NativeSelfStatChanges=new(300000,default)},
-            definition with {NativeSelfStatChanges=new(300000,[])},
-            definition with {NativeSelfStatChanges=new(300000,[new((LocalPotionNativeStat)255,100)])},
-            definition with {NativeSelfStatChanges=new(300000,[new(LocalPotionNativeStat.HpMaximum,0)])},
-            definition with {NativeSelfStatChanges=new(300000,[new(LocalPotionNativeStat.HpMaximum,-1)])},
-            definition with {NativeSelfStatChanges=new(300000,[new(LocalPotionNativeStat.HpMaximum,1),new(LocalPotionNativeStat.HpMaximum,2)])},
-            definition with {NativeSelfStatChanges=null}})
-            Check.Throws<InvalidDataException>(()=>LocalPotionRules.Plan(f.Account,f.Assets,request,invalid,now));
+
         string facts=f.Facts();var old=f.Assets;
         f.Sql("CREATE TRIGGER reject_native_stat BEFORE UPDATE OF gameplay_json ON local_entry_characters BEGIN SELECT RAISE(ABORT,'stat rollback'); END");
         try

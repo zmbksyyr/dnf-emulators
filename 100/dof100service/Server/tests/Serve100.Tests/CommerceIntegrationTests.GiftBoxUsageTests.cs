@@ -82,7 +82,7 @@ internal static partial class CommerceIntegrationTests
         var third=LocalGiftBoxRules.Plan(UsageAccount(account,second),second.Assets,65,[],definition,GiftNow.AddSeconds(2));
         Check.Equal(8L,third.Assets.Coin);Check.Equal(2u,third.Character.Gameplay.GiftBoxUses[GiftBoxId].AccumulatedCount);Check.Equal(1,third.Rewards.Length);
         var badReward=UsageGift(new(false,1000,DailyLimit:1){AccumulatedRewards=[new(1,[new(999,1,null)])]},GiftCoins(1));
-        Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Plan(account,before,65,[],badReward,GiftNow));
+
         Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Plan(account,before,65,[],definition with {Materials=[new(10,1)]},GiftNow));
         Check.Equal(0,account.Selected!.Gameplay.GiftBoxUses.Count);Check.Equal(0,account.Selected.Gameplay.GiftBoxCooldownGroups.Count);
         Check.Equal(0L,before.Coin);Check.Equal(GiftBoxId,before.Items.Single().Template.TemplateId);

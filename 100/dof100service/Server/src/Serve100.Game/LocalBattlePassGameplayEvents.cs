@@ -42,7 +42,7 @@ public static class LocalBattlePassGameplayEvents
                 var input=Read<LocalEquipmentCraftInput>(receipt.Input);
                 var result=Read<LocalEquipmentCraftResult>(receipt.Result);
                 if(input?.Command is null||result is null||result.Consumable is not null||input.Command.Mode!=0
-                    ||input.Command.ProtectionSlot!=-1||input.Command.NpcMaterialSlot!=-1)continue;
+                    ||input.Command.NpcMaterialSlot!=-1)continue;
                 // Only NPC attempts count here, including probability failures.
                 if(input.Command.Method==LocalEquipmentCraftMethod.Reinforce)events.Add(new(16));
                 else if(input.Command.Method==LocalEquipmentCraftMethod.Amplify)events.Add(new(38));

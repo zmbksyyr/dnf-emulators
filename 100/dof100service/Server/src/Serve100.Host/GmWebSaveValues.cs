@@ -21,7 +21,7 @@ public sealed partial class GmWebService
 
     private static readonly (string Column,string Label,long Max)[] WalletColumns=
     [
-        ("mileage","商城积分",int.MaxValue),("cera","点券",int.MaxValue),("cargo_gold","账号金库金币",uint.MaxValue),
+        ("mileage","商城积分",int.MaxValue),("cera","点券",int.MaxValue),("event_cera","欢乐代币",int.MaxValue),("cargo_gold","账号金库金币",uint.MaxValue),
         ("treasure_gauge","宝箱进度",uint.MaxValue),("unique_avatar_gauge","装扮合成进度",uint.MaxValue)
     ];
     // 佣兵旧文档并入 adventure_arad 后不再读取，不列出来。

@@ -91,6 +91,8 @@ public static class LocalArcadeModule
                 packets.Add((0,LocalEntryPackets.AreaOpcode,LocalEntryPackets.Area(actor)));
                 packets.Add((0,LocalEntryPackets.TownOpcode,LocalEntryPackets.Town(actor)));
             }
+            if(outcome.Result==LocalArcadeStatus.Completed&&!outcome.ActiveQuests.IsEmpty)
+                packets.Add((0,561,LocalQuestsPackets.Active(outcome.ActiveQuests.Select(q=>new LocalActiveQuestWire(q.Id,q.Remaining)).ToArray())));
             // C1279 and C52 have no confirmed ACK consumer. Their state changes
             // are in this owner; only the native room notifications drive leave.
             var frames=packets.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,p.Class,p.Opcode,packet.Sequence,p.Body)).ToArray();

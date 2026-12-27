@@ -17,7 +17,12 @@ namespace Serve100.Tests;
 internal static partial class LocalDungeonSettlementTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases() {
+        yield return ("Story navigation keeps seven cached scenes and requires three current-run objectives",StoryNavigation);
+        yield return ("Story boss deaths reuse the combat actor across seven PVF ending scenes",StoryBossDeaths);
         yield return ("Story reports 3173 Roger: skipped quest material, real hand-in and replay",RogerHandIn);
+        yield return ("Story reports 3193 Sharan: native C33 NPC hand-in and replay",StoryNpcCallbacks);
+        yield return ("Story production 10023 to 10026 and Anton 12829 with real PVF and SQLite",ProductionAndAnton);
+        yield return ("Story reports early quests: PVF story items, NPC areas and delivery",EarlyStoryMaterials);
         yield return ("Story reports 12430 12376 12483: accept then C15 C16 C37 without quest hint",ReportedStoryGates);
         foreach(var test in ClearExperienceCases())yield return test;
         foreach(var test in FarmingCountCases())yield return ("Los Chest "+test.Item1,test.Item2);
@@ -69,6 +74,11 @@ internal static partial class LocalDungeonSettlementTests
         yield return("Dungeon 5114 transformed first-phase boss removal satisfies dummy cleanup and settles",DungeonTransformedBossRemoval);
         yield return("Dungeon scripted empty boss room settles through a synthesized actor0 confirmation",ScriptedClearSettlement);
         yield return("Dungeon crystal vein146 scripted clear settles through the synthesized actor0 confirmation",CrystalVein146ScriptedClear);
+        yield return("Dungeon first-spine 3205 3210 3446 wait for the wide quest object before clearing and settling",FirstSpineObjectCompletesBeforeClear);
+        yield return("Dungeon 3455 boss room waits for its pending passive hunt objects before clearing",BossRoomPassiveHuntOrder);
+        yield return("Dungeon 3425 credits the wide passive object through its parent-child quest connection",MinettePassiveChildCredits);
+        yield return("Dungeon hunt children 3472 3687 3767 have their resume shape and parent chains",HuntResumeShapes);
+        yield return("Daily collections 4111 4112 8557 parse as supported seeking quests",DailyCollectionsSupported);
         yield return("Dungeon 236 Anton upper Type0 body script removal clears once the boss receipt exists",AntonTowerUpperCleanup);
         foreach(var test in CardTimeoutCases())yield return test;
         yield return("Wisdom story battle layer terminal quest proof rollback replay settlement and return",WisdomStorySynthetic);
