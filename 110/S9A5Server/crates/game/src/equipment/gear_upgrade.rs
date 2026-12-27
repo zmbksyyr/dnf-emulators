@@ -10,6 +10,7 @@ impl Assets {
         &mut self,
         items: &ItemCatalog,
         rules: &Rules,
+        role: &crate::Role,
         position: Position,
     ) -> Result<u32> {
         let index = self.index(position).context("神装备升级目标槽为空")?;
@@ -27,8 +28,9 @@ impl Assets {
             .context("神装备升级结果缺少装备资源")?;
         let correct_slot = match position.container {
             Container::Bag => position.slot < BAG_EQUIPMENT_PAGE,
-            Container::Worn => u8::try_from(position.slot)
-                .is_ok_and(|slot| source.fits_worn_slot(slot) && target.fits_worn_slot(slot)),
+            Container::Worn => u8::try_from(position.slot).is_ok_and(|slot| {
+                source.fits_worn_slot(slot) && role.can_equip_in_slot(target, slot)
+            }),
             _ => false,
         };
         ensure!(
