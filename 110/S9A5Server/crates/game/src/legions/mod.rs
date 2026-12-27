@@ -280,13 +280,13 @@ impl Island {
         );
         let known_card = |card: &Card| {
             c.cards.iter().any(|known| {
-                (
-                    known.id,
-                    known.tier,
-                    known.step,
-                    known.maximum,
-                    known.weight,
-                ) == (card.id, card.tier, card.step, card.maximum, card.weight)
+                // 权重只影响下一次抽牌，不能用新权重否定已经抽出的牌。
+                known.id == card.id
+                    && known.tier == card.tier
+                    && known.weight > 0
+                    && card.weight > 0
+                    && known.step == card.step
+                    && known.maximum == card.maximum
                     && (known.value..=known.maximum.max(known.value)).contains(&card.value)
             })
         };

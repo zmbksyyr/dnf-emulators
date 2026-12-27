@@ -649,7 +649,14 @@ fn v50_original_story_unlocks_airship_after_real_quest_completion() {
                 if actor.cinematic_retirement {
                     let mut death = u32::from(key).to_le_bytes().to_vec();
                     death.extend(2u16.to_le_bytes());
-                    assert!(app.dispatch(&mut session, 39, &death, 2).is_err());
+                    if actor.nonblocking {
+                        assert!(app.dispatch(&mut session, 39, &death, 2).is_err());
+                    } else {
+                        // 敌对目标也能先被击杀。用战局副本核对，不改变后续撤场路线。
+                        let mut probe = session.solo.clone().unwrap();
+                        let killed = probe.kill(definition, key, 2, true, false).unwrap();
+                        assert!(killed.is_some() || session.solo.as_ref().unwrap().defeated_actor(key));
+                    }
                     death[4..6].fill(255);
                     death.resize(70, 0);
                     death[68] = 7;
@@ -734,13 +741,9 @@ fn v50_original_story_unlocks_airship_after_real_quest_completion() {
     );
     let gate = visit(&mut session, 162, 1);
     let available = gate.iter().find(|p| p.id == 5).unwrap();
-    assert_eq!(
-        (
-            u32at(&available.body, 7).unwrap(),
-            u32at(&available.body, 12).unwrap()
-        ),
-        (100003220, 100003221)
-    );
+    let routes: Vec<_> = available.body[7..].chunks_exact(5)
+        .map(|row| u32at(row, 0).unwrap()).collect();
+    assert!(routes.contains(&100003220) && routes.contains(&100003221));
     app.dispatch(&mut session, 15, &[0; 4], 1).unwrap();
     super::native::native_collection_from_v50_pvf(&app, &database);
     drop(app);

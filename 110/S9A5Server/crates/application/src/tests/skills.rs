@@ -10,6 +10,96 @@ fn set_hunter_discount_quest(app: &mut App) {
 }
 
 #[test]
+fn hunter_discount_import_uses_target_stage_and_committed_claims() -> anyhow::Result<()> {
+    use game::quests::ProgressRepository;
+    use resources::quests::quest_progress_id;
+    use std::fs;
+
+    let root = std::env::temp_dir().join(format!("s9-skill-import-{}", std::process::id()));
+    fs::create_dir(&root)?;
+    let catalog = root.join("catalog.json");
+    let page = root.join("character-4-skills.json");
+    let mut fixture = app();
+    set_hunter_discount_quest(&mut fixture);
+    fs::write(&catalog, serde_json::to_vec(&fixture.resources.catalog)?)?;
+    let mut hunter = fixture.db.get(4)?;
+    hunter.skills.clear();
+    hunter.edit(&fixture.resources.catalog, 2, 1000, 20)?;
+    let quest = quest_progress_id(22619);
+    for claimed in [true, false] {
+        let database = root.join(format!("{claimed}.sqlite"));
+        let config = || crate::Config {
+            database: database.clone(),
+            catalog: Some(catalog.clone()),
+            ..Default::default()
+        };
+        let initial = App::load(&config(), |_, _| Ok(vec![(hunter.clone(), None)]), false)?;
+        initial.db.accept_quest(4, quest, None)?;
+        initial.db.record_progress(4, quest, |progress| {
+            progress.completed = 1;
+            progress.claimed = claimed;
+            Ok(())
+        })?;
+        let before = initial.db.get(4)?;
+        assert_eq!(before.stage, 2);
+        assert!(before.claimed_milestones.is_empty());
+        drop(initial);
+
+        let mut legacy = serde_json::json!({
+            "Stage":3, "BonusSP":hunter.bonus_sp, "BonusTP":hunter.bonus_tp,
+            "Pages":[{"Context":0, "Skills":[{"ID":98,"Level":2,"GrantedLevel":1,"Slot":11}]}]
+        });
+        let import = || App::import_legacy(config(), &root);
+        if claimed {
+            let original = fs::read(&database)?;
+            legacy["BonusSP"] = i32::MIN.into();
+            fs::write(&page, serde_json::to_vec(&legacy)?)?;
+            assert!(import().is_err());
+            assert_eq!(fs::read(&database)?, original);
+            legacy["BonusSP"] = hunter.bonus_sp.into();
+        }
+        fs::write(&page, serde_json::to_vec(&legacy)?)?;
+        assert_eq!(import()?, 1);
+        assert_eq!(import()?, 0);
+        let reopened = App::from_config(&config())?;
+        let c = &reopened.resources.catalog;
+        let role = reopened.db.get(4)?;
+        assert_eq!(role.stage, 3);
+        assert_eq!(role.claimed_milestones.contains(&quest), claimed);
+        // 二觉时已赠送一级。旧页第二级才是按任务交付情况结算的已购等级。
+        let learned = role.skills.iter().find(|r| r.id == 98).unwrap();
+        assert_eq!((learned.slot, learned.floor, learned.level), (11, 1, 2));
+        let free = role.skills.iter().find(|r| r.id == 101);
+        assert_eq!(free.map(|r| (r.floor, r.level)), claimed.then_some((6, 6)));
+        let remaining = if claimed { 955 } else { 920 };
+        assert_eq!(role.points(c)?, (remaining, 20));
+        let (mut session, town) = login(&reopened, 11, 0);
+        assert!(town.contains(&wire::town::book(&role, c)?));
+        let mut change = |body: &[u8]| -> anyhow::Result<_> {
+            let reply = reopened.dispatch(&mut session, 29, body, 100)?;
+            Ok((wire::u16at(&reply[0].body, 2)?, wire::u16at(&reply[0].body, 4)?))
+        };
+        assert_eq!(change(&[0, 1, 98, 0, 1, 1, 0])?, (1000, 20));
+        assert_eq!(change(&[0, 1, 98, 0, 0, 1, 0])?, (remaining, 20));
+        if !claimed {
+            reopened.db.record_progress(4, quest, |progress| {
+                progress.claimed = true;
+                Ok(())
+            })?;
+            assert_eq!(change(&[0, 1, 94, 0, 0, 1, 0])?, (925, 20));
+            let updated = reopened.db.get(4)?;
+            assert!(updated.skills.iter().any(|r| r.id == 101 && r.floor == 6));
+        }
+        drop(reopened);
+        fs::remove_file(database)?;
+    }
+    fs::remove_file(page)?;
+    fs::remove_file(catalog)?;
+    fs::remove_dir(root)?;
+    Ok(())
+}
+
+#[test]
 fn hunter_discount_requires_third_awakening_and_matching_claim() -> anyhow::Result<()> {
     use game::quests::ProgressRepository;
     use resources::quests::quest_progress_id;

@@ -52,11 +52,13 @@ impl App {
             r.bonus_sp = data.bonus_sp;
             r.bonus_tp = data.bonus_tp;
             r.stage = data.stage;
-            r.refresh(&self.resources.catalog, false)?;
-            r.points(&self.resources.catalog)?;
             rows.push(r)
         }
-        self.db.import(&rows)
+        self.db.import(&rows, |role| {
+            role.refresh(&self.resources.catalog, false)?;
+            role.points(&self.resources.catalog)?;
+            Ok(())
+        })
     }
 }
 

@@ -3,20 +3,32 @@ use super::*;
 #[test]
 fn solo_retry_only_reopens_the_confirmed_route_once() {
     let dungeon = std::env::temp_dir().join(format!("s9a5-retry-{}.json", std::process::id()));
+    let alternate = dungeon.with_extension("alternate.json");
     std::fs::write(
         &dungeon,
-        br#"{"id":997,"town":39,"area":0,"difficulty_level_bonus":[2,6],
+        br#"{"id":997,"town":39,"area":0,"maze":1,"difficulty_level_bonus":[2,6],
         "rooms":[{"cell":[0,0],"map":1101,"monsters":[
             {"ordinal":1,"template":7301,"level":8,"boss":true}]}]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        &alternate,
+        br#"{"id":997,"town":39,"area":0,"maze":0,"minimum_level":111,"difficulty_level_bonus":[2,6,8],
+        "rooms":[{"cell":[0,0],"map":1102,"monsters":[
+            {"ordinal":1,"template":7302,"level":8,"boss":true}]}]}"#,
     )
     .unwrap();
     let database = dungeon.with_extension("sqlite");
     let mut app = App::fixture_from_config(&Config {
         database: database.clone(),
-        solo_dungeon: Some(SoloConfig::File(dungeon.clone())),
+        solo_dungeon: Some(SoloConfig::Routes(vec![
+            SoloConfig::File(alternate.clone()),
+            SoloConfig::File(dungeon.clone()),
+        ])),
         ..Config::default()
     })
     .unwrap();
+    std::fs::remove_file(alternate).unwrap();
     std::fs::remove_file(dungeon).unwrap();
     let (mut session, _) = login(&app, 11, 1);
     let id = 997u32.to_le_bytes();
@@ -28,6 +40,7 @@ fn solo_retry_only_reopens_the_confirmed_route_once() {
     app.dispatch(&mut session, 16, &entry, 2).unwrap();
     app.dispatch(&mut session, 37, &[], 3).unwrap();
     let run = session.solo.as_ref().unwrap();
+    assert_eq!(run.maze(), Some(1));
     let first = run.id;
     let mut death = u32::from(run.keys()[0]).to_le_bytes().to_vec();
     death.extend(2u16.to_le_bytes());
@@ -94,11 +107,17 @@ fn solo_retry_only_reopens_the_confirmed_route_once() {
             .is_err()
     );
 
-    app.dispatch(&mut session, 15, &id, 20).unwrap();
-    assert_eq!(session.solo_choices(), &[997]);
-    app.resources.solo_dungeons.get_mut(&997).unwrap()[0].minimum_level = 111;
-    assert!(app.dispatch(&mut session, 16, &entry, 21).is_err());
+    // 同编号的另一条路线也已开放，重试仍只发布原迷宫的最高难度。
     app.resources.solo_dungeons.get_mut(&997).unwrap()[0].minimum_level = 1;
+    let reopened = app.dispatch(&mut session, 15, &id, 20).unwrap();
+    assert_eq!(session.solo_choices(), &[997]);
+    assert_eq!(reopened[1].body[11], 2);
+    app.resources.solo_dungeons.get_mut(&997).unwrap()[1].minimum_level = 111;
+    assert!(app.dispatch(&mut session, 16, &entry, 21).is_err());
+    assert_eq!(session.scene, Scene::SoloSelection);
+    assert_eq!(session.solo_retry.unwrap().maze, 1);
+    assert!(app.db.solo_run(2, 997).unwrap().is_none());
+    app.resources.solo_dungeons.get_mut(&997).unwrap()[1].minimum_level = 1;
     entry[4] = 1;
     assert!(app.dispatch(&mut session, 16, &entry, 21).is_err());
     assert!(app.db.solo_run(2, 997).unwrap().is_none());
@@ -109,11 +128,15 @@ fn solo_retry_only_reopens_the_confirmed_route_once() {
         BEGIN SELECT RAISE(ABORT,'retry rollback'); END;",
     )
     .unwrap();
-    assert!(app.dispatch(&mut session, 16, &entry, 22).is_err());
+    let error = app.dispatch(&mut session, 16, &entry, 22).unwrap_err();
+    assert!(format!("{error:#}").contains("retry rollback"));
     assert_eq!(session.scene, Scene::SoloSelection);
     assert!(app.db.solo_run(2, 997).unwrap().is_none());
     sql.execute_batch("DROP TRIGGER fail_retry").unwrap();
-    app.dispatch(&mut session, 16, &entry, 22).unwrap();
+    let entered = app.dispatch(&mut session, 16, &entry, 22).unwrap();
+    assert_eq!(entered[1].body[7], 1);
+    assert_eq!(u32at(&entered[2].body, 32).unwrap(), 1101);
+    assert!(session.solo_retry.is_none());
     assert!(
         app.dispatch(&mut session, 16, &entry, 22)
             .unwrap()
@@ -122,7 +145,7 @@ fn solo_retry_only_reopens_the_confirmed_route_once() {
     app.dispatch(&mut session, 37, &[], 23).unwrap();
     let retry = session.solo.as_ref().unwrap();
     assert_ne!(retry.id, first);
-    assert_eq!(retry.difficulty, 2);
+    assert_eq!((retry.maze(), retry.difficulty), (Some(1), 2));
     assert!(retry.loaded && !retry.settled && retry.cleared.is_none());
     assert!(app.dispatch(&mut pending, 16, &entry, 23).is_err());
     app.dispatch(&mut pending, 42, &[], 23).unwrap();

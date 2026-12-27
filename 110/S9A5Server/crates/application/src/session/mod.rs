@@ -43,6 +43,8 @@ pub struct Session {
     pub(crate) epic_fame_floor: u32,
     pub island_fame: u32,
     pub island_admitted: bool,
+    // C4 仅校验旧局，C666 用入城快照核对准入后才恢复。
+    pub(crate) pending_island: Option<std::sync::Arc<Island>>,
     pub island: Island,
     pub solo: Option<game::dungeons::Run>,
     pub(crate) solo_choices: Vec<u32>,
@@ -134,6 +136,7 @@ impl Session {
             epic_fame_floor: 0,
             island_fame: 0,
             island_admitted: false,
+            pending_island: None,
             island: Island::default(),
             solo: None,
             solo_choices: Vec::new(),

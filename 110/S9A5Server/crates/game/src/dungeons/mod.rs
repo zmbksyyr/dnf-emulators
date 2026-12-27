@@ -212,28 +212,34 @@ impl Run {
             valid_object_drops(&self.ground, self.room, room, self.map),
             "存档箱桶与当前房间不匹配"
         );
+        // 回访子层结束时只能取回首访现场，重新生成原图会丢失已击杀对象和未拾取物。
+        ensure!(
+            self.suspended.is_some() == (room.return_to_original && self.map != room.map)
+                && (!self.restored || room.return_to_original && self.map == room.map),
+            "回访状态与地图不符"
+        );
         if let Some(original) = &self.suspended {
+            let actors = Self::room_keys(self.id, self.room, room.monsters.len(), 0)
+                .zip(&room.monsters);
             ensure!(
-                room.return_to_original
-                    && self.map != room.map
-                    && !self.restored
-                    && original.map == room.map
+                original.map == room.map
                     && original
                         .monsters
                         .iter()
                         .copied()
                         .eq(room_monsters(&room.monsters))
-                    && room.return_gate.is_none_or(|gate| original
-                        .killed
-                        .contains(&room_object_key(self.id, self.room, gate as usize)))
+                    && actors
+                        .filter(|(key, actor)| !actor.nonblocking && original.killed.contains(key))
+                        .count()
+                        == original.killed.len()
                     && valid_object_drops(&original.ground, self.room, room, original.map),
                 "回访原图存档不符"
             );
         }
-        ensure!(
-            !self.restored || room.return_to_original && room.map == self.map,
-            "回访状态与地图不符"
-        );
+        if self.restored || self.suspended.is_some() {
+            let killed = self.suspended.as_ref().map_or(&self.killed, |r| &r.killed);
+            ensure!(self.reached_return_gate(room, killed), "回访原图缺少首访击杀记录");
+        }
         for (&index, cleared) in &self.visited {
             let room = dungeon.rooms.get(index).context("存档中的已清房间不存在")?;
             let (monsters, offset) = room.actors(cleared.map).context("存档中的已清地图不存在")?;
@@ -371,6 +377,12 @@ impl Run {
         Ok(())
     }
 
+    fn reached_return_gate(&self, room: &Room, killed: &BTreeSet<u16>) -> bool {
+        Self::room_keys(self.id, self.room, room.monsters.len(), 0)
+            .zip(&room.monsters)
+            .all(|(key, actor)| !room.awaits_before_return(actor) || killed.contains(&key))
+    }
+
     pub fn switch_layer(&mut self, dungeon: &SoloDungeon, cell: [u8; 2]) -> Result<bool> {
         let room = &dungeon.rooms[self.room];
         ensure!(
@@ -399,10 +411,7 @@ impl Run {
         );
         let suspend = index == 0 && room.return_to_original;
         let ready = if suspend {
-            self.keys
-                .iter()
-                .zip(&room.monsters)
-                .all(|(key, actor)| !room.awaits_before_return(actor) || self.killed.contains(key))
+            self.reached_return_gate(room, &self.killed)
         } else {
             self.room_cleared(self.current_monsters(room))
         };

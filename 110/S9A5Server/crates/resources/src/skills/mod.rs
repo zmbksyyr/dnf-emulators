@@ -159,8 +159,7 @@ fn sp_discount(rows: &[(String, String)]) -> Result<(Option<u16>, Vec<i32>)> {
 
 pub(crate) fn load(source: &mut impl ScriptSource, skill_list: &str) -> Result<BTreeMap<u16, Skill>> {
     let mut skills = BTreeMap::new();
-    let list = source.text(skill_list)?;
-    for (id, path) in skill_paths(&list)? {
+    for (id, path) in source.skill_paths(skill_list)? {
         let rows = sections(&source.text(&path)?);
         let mut closed = String::new();
         let ordinary: Vec<_> = rows

@@ -17,9 +17,20 @@ impl Role {
                     .emblems
                     .into_iter()
                     .zip(&item.socket_colors)
-                    .filter(|_| !item.avatar_drill_required || gear.avatar_drilled)
+                    .filter(|(id, _)| {
+                        *id != 0 && (!item.avatar_drill_required || gear.avatar_drilled)
+                    })
                     .filter_map(|(id, color)| {
-                        let emblem = items.get(id).ok()?;
+                        // 镶嵌记录保存客户端编号，内部同号的物品可能另有映射。
+                        let emblem = items
+                            .get(id)
+                            .ok()
+                            .filter(|entry| entry.client_material == Some(id))
+                            .or_else(|| {
+                                items
+                                    .definitions()
+                                    .find(|entry| entry.client_material == Some(id))
+                            })?;
                         (emblem.socket_material.as_ref()?.mask & color != 0).then_some(emblem.fame)
                     })
                     .fold(0u32, u32::saturating_add);

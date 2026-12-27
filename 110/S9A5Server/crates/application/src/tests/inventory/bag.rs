@@ -138,6 +138,97 @@ fn player_bag_projection_moves_items_and_recovers_on_reselect() {
 }
 
 #[test]
+fn partial_stack_merge_reports_only_the_quantity_received() -> anyhow::Result<()> {
+    use game::inventory::Position;
+    use wire::{inventory, u16at, u32at};
+
+    let path = std::env::temp_dir().join(format!("s9a5-partial-merge-{}.json", std::process::id()));
+    std::fs::write(
+        &path,
+        br#"[
+          {"template":101,"name":"Packet","max_stack":10,"client_material":810101,
+           "bag_page":"consumables","consumable":true,
+           "use_recipe":{"reward":{"template":103,"quantity":1},"cooldown_group":9,"cooldown_seconds":10,"scene":"town"}},
+          {"template":103,"name":"Ore","max_stack":10,"client_material":810103,"bag_page":"materials"}
+        ]"#,
+    )?;
+    let app = App::fixture_from_config(&crate::Config {
+        database: ":memory:".into(),
+        items: Some(path.clone()),
+        ..Default::default()
+    })?;
+    std::fs::remove_file(path)?;
+    let stack = |packet: &wire::Packet, slot: u16| {
+        let header = if packet.id == 14 { 3 } else { 5 };
+        let row = packet.body[header..]
+            .chunks_exact(203)
+            .find(|row| u16at(row, 0).unwrap() == slot)
+            .unwrap();
+        (u32at(row, 2).unwrap(), u32at(row, 6).unwrap())
+    };
+    for (slot, list, to) in [(0u16, 0, 3), (1, 2, 7), (2, 0, 67)] {
+        let id = slot + 1;
+        app.db.edit_assets(id, 0, |assets, _| {
+            assets.credit(50)?;
+            assets.grant(app.resources.items.get(101)?, 15, Value::Null)
+        })?;
+        let (mut session, _) = crate::tests::login(&app, 11, slot);
+        let mut split = charm_move(65, 810101, list, to, 0);
+        split[7] = 9;
+        let moved = app.dispatch(&mut session, 19, &split, 0)?;
+        assert_eq!(u32at(&moved[0].body, 4)?, 9);
+
+        let mut expected = app.db.assets(id)?;
+        let mut merge = charm_move(66, 810101, list, to, 810101);
+        merge[7] = 3;
+        let mut stale = merge;
+        stale[14..18].fill(0);
+        assert!(app.dispatch(&mut session, 19, &stale, 0).is_err());
+        assert_eq!(app.db.assets(id)?, expected);
+
+        let mut recent = crate::replay::RecentRequests::default();
+        let result = recent.dispatch(&app, &mut session, 19, 1, &merge, 0)?;
+        assert_eq!(u32at(&result[0].body, 4)?, 1);
+        let ids = result.iter().map(|p| p.id).collect::<Vec<_>>();
+        match (list, to) {
+            (0, 3) => assert_eq!(ids, [19, 14]),
+            (2, _) => assert_eq!(ids, [19, 13, 13]),
+            _ => assert_eq!(ids, [19, 13]),
+        }
+        assert_eq!(stack(&result[1], 66), (810101, 4));
+        let target = result.last().unwrap();
+        assert_eq!(target.body[0], list);
+        assert_eq!(stack(target, to.into()), (810101, 10));
+        expected.revision += 1;
+        for (position, before, after) in [
+            (Position::bag(64)?, 1, 1),
+            (Position::bag(65)?, 5, 4),
+            (inventory::position(list, to.into())?, 9, 10),
+        ] {
+            let item = expected
+                .items
+                .iter_mut()
+                .find(|i| i.position == position)
+                .unwrap();
+            assert_eq!((item.template, item.quantity), (101, before));
+            item.quantity = after;
+        }
+        assert_eq!(app.db.assets(id)?, expected);
+        let replay = recent.dispatch(&app, &mut session, 19, 1, &merge, 1)?;
+        assert_eq!(replay[0], inventory::move_rejected(&merge));
+        assert_eq!(replay[1..result.len()], result[1..]);
+        assert_eq!(app.db.assets(id)?, expected);
+        assert!(
+            recent
+                .dispatch(&app, &mut session, 19, 2, &merge, 2)
+                .is_err()
+        );
+        assert_eq!(app.db.assets(id)?, expected);
+    }
+    Ok(())
+}
+
+#[test]
 fn player_sorts_unlocked_slots_without_moving_assets_twice() {
     let app = native_asset_app(None);
     request(

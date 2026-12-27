@@ -1,10 +1,10 @@
 use anyhow::{Context, Result, ensure};
 use resources::{
     dungeons::SoloDungeon,
-    quests::milestones::{MilestoneCatalog, SoloObjective},
+    quests::milestones::{MilestoneCatalog, MonsterReward, RewardItem, SoloObjective},
     quests::{Objective, Quest},
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use wire::{Templates, quests::known_completed};
 
 pub(crate) struct QuestIndex {
@@ -14,8 +14,40 @@ pub(crate) struct QuestIndex {
     pub(crate) practice_milestones: Vec<(u32, u32, bool)>,
     pub(crate) client_quests: Vec<u32>,
     pub(crate) history_only: BTreeMap<u32, u16>,
-    pub(crate) fame_from_level: Option<u8>,
+    /// 最低等级、名望门槛和主线标记，按等级排序并合并相同条件。
+    pub(crate) fame_requirements: BTreeSet<(u8, u32, bool)>,
     pub(crate) collection_kills: BTreeMap<(u32, u32), Vec<u32>>,
+}
+
+fn battle_enemies(route: &SoloDungeon) -> impl Iterator<Item = &resources::dungeons::Monster> {
+    route.rooms.iter().flat_map(|room| {
+        room.monsters.iter()
+            .chain(room.battle_layers().iter().flat_map(|layer| &layer.monsters))
+            .filter(|actor| !actor.nonblocking)
+    })
+}
+
+fn has_source(routes: &[SoloDungeon], source: &MonsterReward) -> bool {
+    routes.iter().flat_map(battle_enemies).any(|enemy| enemy.template == source.monster)
+}
+
+fn retain_collection_sources(
+    items: &[RewardItem],
+    sources: &mut Vec<MonsterReward>,
+    dungeons: &BTreeMap<u32, Vec<SoloDungeon>>,
+) -> bool {
+    sources.retain(|source| {
+        source.percent > 0
+            && source.max_held != Some(0)
+            && dungeons.get(&source.dungeon).is_some_and(|routes| has_source(routes, source))
+    });
+    // 同一材料共享背包持有量。低上限来源仍可发放，但上限不能相加。
+    items.iter().all(|item| {
+        sources.iter().any(|source| {
+            source.template == item.template
+                && source.max_held.is_none_or(|limit| limit >= item.quantity)
+        })
+    })
 }
 
 fn story_dungeon(
@@ -39,11 +71,7 @@ fn story_dungeon(
         // 目标可能在中间房。击杀进度仍由死亡回执驱动，副本内交付绑定该任务迷宫的终房。
         let route = dungeons.get(&dungeon)?.iter().find(|route| {
             route.story_quest() == Some(id)
-                && route.rooms.iter().any(|room| {
-                    room.monsters.iter()
-                        .chain(room.battle_layers().iter().flat_map(|layer| &layer.monsters))
-                        .any(|actor| !actor.ai_character && !actor.nonblocking && actor.template == monster)
-                })
+                && battle_enemies(route).any(|actor| !actor.ai_character && actor.template == monster)
         })?;
         return Some((dungeon, route.rooms.last()?.final_map()));
     }
@@ -95,11 +123,16 @@ impl QuestIndex {
                 );
             }
         }
-        let native_story_rooms: BTreeMap<_, _> = native_quests
-            .definitions()
-            .filter_map(|(&id, quest)| story_dungeon(quest, solo_dungeons).map(|room| (id, room)))
-            .collect();
+        let mut native_story_rooms = BTreeMap::new();
         native_quests.retain(|id, quest| {
+            if let Objective::Collect { items, sources } = &mut quest.objective
+                && !retain_collection_sources(items, sources, solo_dungeons)
+            {
+                return false;
+            }
+            if let Some(room) = story_dungeon(quest, solo_dungeons) {
+                native_story_rooms.insert(*id, room);
+            }
             let range = quest.npc_range.is_some() || matches!(quest.objective, Objective::ReachTown(_));
             // 主线可在任务书接取，接取人可能只在演出中出现。目标及交付人仍按实际场景判定。
             (quest.epic || native_story_rooms.contains_key(id)
@@ -111,7 +144,7 @@ impl QuestIndex {
                     Objective::Cinematic { town, area, npc, .. } => town_shops.places_npc_in((town, area), npc),
                     Objective::Deliver(_) => quest.complete_npc.is_some()
                         && (quest.delivery_dungeon.is_none() || native_story_rooms.contains_key(id)),
-                    Objective::UseItem(_) => true,
+                    Objective::UseItem(_) | Objective::Collect { .. } => true,
                     resources::quests::Objective::ReachTown(ref range) => {
                         town_shops.has_region((range.town, range.area))
                     }
@@ -128,20 +161,6 @@ impl QuestIndex {
                                 .flat_map(|dungeon| &dungeon.rooms)
                                 .any(|room| room.enemies().any(|enemy| enemy.template == monster)),
                         }),
-                    resources::quests::Objective::Collect { ref sources, .. } => {
-                        sources.iter().any(|source| {
-                            source.percent > 0
-                                && solo_dungeons.get(&source.dungeon).is_some_and(|variants| {
-                                    variants
-                                        .iter()
-                                        .flat_map(|dungeon| &dungeon.rooms)
-                                        .any(|room| {
-                                            room.enemies()
-                                                .any(|monster| monster.template == source.monster)
-                                        })
-                                })
-                        })
-                    }
                 }
                 && (range
                     || quest.meeting_guide.is_some()
@@ -151,8 +170,8 @@ impl QuestIndex {
                         .is_none_or(|npc| town_shops.places_npc(npc)))
         });
         let mut collection_kills = BTreeMap::<_, Vec<_>>::new();
-        let mut register = |id, sources: &[resources::quests::milestones::MonsterReward]| {
-            for source in sources.iter().filter(|source| source.percent > 0) {
+        let mut register = |id, sources: &[MonsterReward]| {
+            for source in sources {
                 let quests = collection_kills
                     .entry((source.dungeon, source.monster))
                     .or_default();
@@ -165,15 +184,7 @@ impl QuestIndex {
             if let Some(collection) = &entry.collection {
                 for source in &collection.sources {
                     ensure!(
-                        solo_dungeons.get(&source.dungeon).is_some_and(|variants| {
-                            variants
-                                .iter()
-                                .flat_map(|dungeon| &dungeon.rooms)
-                                .any(|room| {
-                                    room.enemies()
-                                        .any(|monster| monster.template == source.monster)
-                                })
-                        }),
+                        solo_dungeons.get(&source.dungeon).is_some_and(|routes| has_source(routes, source)),
                         "进度 {} 的收集来源不在副本路线内",
                         entry.id
                     );
@@ -237,15 +248,15 @@ impl QuestIndex {
                 history_only.insert(key, id);
             }
         }
-        let fame_from_level = native_quests
+        let fame_requirements = native_quests
             .definitions()
             .filter(|(_, quest)| quest.minimum_fame > 0)
-            .map(|(_, quest)| quest.level.0)
-            .min();
+            .map(|(_, quest)| (quest.level.0, quest.minimum_fame, quest.epic))
+            .collect();
         Ok(Self {
             native_quests,
             history_only,
-            fame_from_level,
+            fame_requirements,
             story_rooms: native_story_rooms,
             solo_targets,
             practice_milestones,
@@ -254,3 +265,6 @@ impl QuestIndex {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

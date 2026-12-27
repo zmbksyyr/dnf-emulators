@@ -159,13 +159,38 @@ fn v50_lotus_resume_rebuilds_the_missing_original_room() -> Result<()> {
             assert!(saved.switch_layer(route, room.cell)?);
             saved.confirm_loaded();
         }
+        if start == 100008786 {
+            // 未记录迷宫号的旧档仍可由当前地图和对象唯一识别。
+            let mut legacy = serde_json::to_value(&saved)?;
+            legacy.as_object_mut().unwrap().remove("maze");
+            saved = serde_json::from_value(legacy)?;
+        }
         app.db.checkpoint_solo(hero, None, Some(&saved))?;
         s.loc = Location::new(route.town, route.area, 1, 1);
         app.dispatch(&mut s, 15, &route.selection.to_le_bytes(), 3)?;
         let mut entry = [0; 25];
         entry[..4].copy_from_slice(&route.id.to_le_bytes());
         entry[16..20].copy_from_slice(&3215u32.to_le_bytes());
+        let reject = |s: &mut Session, state| -> Result<()> {
+            let damaged: Run = serde_json::from_value(state)?;
+            let valid = app.db.solo_run(hero, route.id)?;
+            app.db.checkpoint_solo(hero, valid.as_ref(), Some(&damaged))?;
+            assert!(app.dispatch(s, 16, &entry, 4).is_err());
+            assert_eq!(s.scene, Scene::SoloSelection);
+            assert!(s.solo.is_none());
+            assert_eq!(app.db.solo_run(hero, route.id)?.as_ref(), Some(&damaged));
+            app.db.checkpoint_solo(hero, Some(&damaged), valid.as_ref())
+        };
+        let mut missing = serde_json::to_value(&saved)?;
+        missing.as_object_mut().unwrap().remove("suspended");
+        reject(&mut s, missing)?;
+        for killed in [vec![], vec![original[0], 0]] {
+            let mut damaged = serde_json::to_value(&saved)?;
+            damaged["suspended"]["killed"] = serde_json::json!(killed);
+            reject(&mut s, damaged)?;
+        }
         let entered = app.dispatch(&mut s, 16, &entry, 4)?;
+        assert_eq!(s.solo.as_ref().unwrap().maze(), Some(route.maze));
         let map = &entered.iter().find(|p| p.id == 29).unwrap().body;
         assert_eq!((map[2], map[31], wire::u32at(map, 32)?), (0, 1, start));
         app.dispatch(&mut s, 37, &[], 5)?;
@@ -205,6 +230,43 @@ fn v50_lotus_resume_rebuilds_the_missing_original_room() -> Result<()> {
         assert_eq!(run.keys(), original);
         assert!(run.defeated_actor(original[0]) && !run.defeated_actor(original[6]));
         assert!(!s.solo_rebuild_original);
+
+        // 回到原图后再次断线。冷重连直接创建当前地图，不推断客户端的过场状态。
+        let mut missing_gate = serde_json::to_value(run)?;
+        missing_gate["killed"] = serde_json::json!([]);
+        let (mut cold, _) = login(&app, 11, slot);
+        cold.loc = Location::new(route.town, route.area, 1, 1);
+        app.dispatch(&mut cold, 15, &route.selection.to_le_bytes(), 12)?;
+        reject(&mut cold, missing_gate)?;
+        let entered = app.dispatch(&mut cold, 16, &entry, 13)?;
+        let map = &entered.iter().find(|p| p.id == 29).unwrap().body;
+        assert_eq!((map[2], map[31], wire::u32at(map, 32)?), (0, 1, room.map));
+        let loaded = app.dispatch(&mut cold, 37, &[], 14)?;
+        assert!(loaded.iter().any(|p| p.id == 38 && wire::u16at(&p.body, 0).ok() == Some(original[0])));
+        assert_eq!(cold.solo.as_ref().unwrap().keys(), original);
+        assert!(!app.dispatch(&mut cold, 45, &change, 15)?.iter().any(|p| p.id == 29));
+        for ordinal in [2, 5] {
+            let index = room.monsters.iter()
+                .position(|actor| !actor.ai_character && actor.ordinal == ordinal).unwrap();
+            let mut retire = [0; 74];
+            retire[..4].copy_from_slice(&u32::from(original[index]).to_le_bytes());
+            retire[4..6].copy_from_slice(&u16::MAX.to_le_bytes());
+            retire[68] = 7;
+            app.dispatch(&mut cold, 39, &retire, 16)?;
+        }
+        death[..4].copy_from_slice(&u32::from(original[6]).to_le_bytes());
+        let boss = app.dispatch(&mut cold, 39, &death, 17)?;
+        assert!(boss.contains(&wire::n(31, [0])));
+        let cleared = app.db.solo_run(hero, route.id)?.unwrap();
+        assert!(cleared.defeated_actor(original[6]) && cleared.cleared.is_some());
+        let experience = app.db.get(hero)?.experience;
+        let progress = app.db.progress(hero, quest_progress_id(3215))?;
+        let duplicate = app.dispatch(&mut cold, 39, &death, 18)?;
+        assert_eq!(duplicate.len(), 2);
+        assert_eq!(wire::u16at(&duplicate[1].body, 2)?, 0);
+        assert_eq!(app.db.solo_run(hero, route.id)?, Some(cleared));
+        assert_eq!(app.db.get(hero)?.experience, experience);
+        assert_eq!(app.db.progress(hero, quest_progress_id(3215))?, progress);
     }
     Ok(())
 }
@@ -456,6 +518,36 @@ fn v50_quest_chain_on_growth_and_delivery() -> Result<()> {
         command(&mut session, 33, 3173, &meet)?[0],
         quests::acknowledgment(33, 3173, 0)
     );
+    // 会面后移走第二项，交付时须复核实物，不能扣掉第一项或发放奖励。
+    let met = app.db.progress(character, delivery.progress.id)?;
+    assert!(met.accepted && !met.claimed && met.completed == delivery.progress.target);
+    let missing = &items[1];
+    let partial = app.db.edit_assets(
+        character,
+        app.db.asset_revision(character)?,
+        |assets, _| {
+            let index = assets.items.iter().position(|item| item.template == missing.template)
+                .context("缺少第二项交付材料")?;
+            assets.take(index, missing.quantity)
+        },
+    )?;
+    assert_eq!(game::quests::collection_remaining(&partial, &app.resources.items, items)?, 2);
+    let before = app.db.get(character)?;
+    let error = command(&mut session, 34, 3173, &claim).unwrap_err();
+    assert!(format!("{error:#}").contains("任务道具数量不足"));
+    assert_eq!(app.db.assets(character)?, partial);
+    assert_eq!(app.db.progress(character, delivery.progress.id)?, met);
+    let unchanged = app.db.get(character)?;
+    assert_eq!(serde_json::to_value(&unchanged)?, serde_json::to_value(before)?);
+    let state = app.character_quests(&unchanged)?;
+    assert!(!app.available_quests(&unchanged, &state, Some(&partial))?.contains(&3175));
+    app.db.edit_assets(character, partial.revision, |assets, _| {
+        assets.grant(
+            app.resources.items.get(missing.template)?,
+            missing.quantity,
+            serde_json::Value::Null,
+        )
+    })?;
     let response = command(&mut session, 34, 3173, &claim)?;
     assert_eq!((response[0].body[3], response[0].body[8]), (25, 2));
     let saved = app.db.assets(character)?;
@@ -601,13 +693,39 @@ fn v50_story_layers_helpers_and_town_movie() -> Result<()> {
                         .any(|p| p.id == 29)
                 );
             }
+            if id == 3185 && index == stages.len() {
+                // 目标层已清，下一层尚未确认加载。
+                assert!(quest(&mut s, 33, id).is_err());
+            }
             app.dispatch(&mut s, 37, &[], 103)?;
             let run = s.solo.as_ref().unwrap();
             run.validate_route(d)?;
             let map = run.current_map();
             let actors = run.current_monsters(room);
             let mut reports: Vec<_> = run.keys().to_vec().into_iter().zip(actors).collect();
+            if id == 3185 && map == 100008595 {
+                assert_eq!(objective, 57962);
+                let saved = s.solo.clone();
+                let before = app.db.progress(character, quest_progress_id(id))?;
+                assert!(before.accepted && !before.claimed && before.completed == 1);
+                assert!(saved.as_ref().unwrap().cleared.is_none());
+                for _ in 0..2 {
+                    assert_eq!(quest(&mut s, 33, id)?, [quests::acknowledgment(33, id, 0)]);
+                }
+                assert!(quest(&mut s, 34, id).is_err());
+                assert!(quest(&mut s, 33, 3191).is_err());
+                let mut invalid = s.clone();
+                invalid.solo.as_mut().unwrap().dead = true;
+                assert!(quest(&mut invalid, 33, id).is_err());
+                let mut stale = s.clone();
+                stale.solo.as_mut().unwrap().id += 1;
+                assert!(quest(&mut stale, 33, id).is_err());
+                assert_eq!(s.solo, saved);
+                assert_eq!(app.db.solo_run(character, dungeon)?, saved);
+                assert_eq!(app.db.progress(character, quest_progress_id(id))?, before);
+            }
             if map == 100008324 {
+                assert!(quest(&mut s, 33, id).is_err());
                 reports.sort_by_key(|(_, m)| !m.cinematic_retirement);
             }
             for (key, m) in reports {
@@ -679,6 +797,9 @@ fn v50_story_layers_helpers_and_town_movie() -> Result<()> {
         app.dispatch(&mut s, 46, &[], 105)?;
         quest(&mut s, 34, id).with_context(|| format!("领奖 {id}"))?;
         assert!(app.completed_quests(character)?.contains(&u32::from(id)));
+        if id == 3185 {
+            assert!(quest(&mut s, 33, id).is_err());
+        }
         if let Some(next) = match id {
             3185 => Some(3189),
             3189 => Some(3190),

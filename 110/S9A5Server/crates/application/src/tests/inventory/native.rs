@@ -133,7 +133,7 @@ fn v50_pvf_loads_role_resources_and_drives_native_wear() {
     assert!(
         app.resources
             .town_shops
-            .offers_enhancement((2, 2), 110, &[], false)
+            .offers_enhancement((2, 2), 110, &[], &[], false)
     );
     let (mut smith, _) = crate::tests::login(&app, 11, 2);
     let before = app.db.assets(3).unwrap();
@@ -289,7 +289,11 @@ fn v50_pvf_loads_role_resources_and_drives_native_wear() {
             .success,
         5_000
     );
-    assert!(app.resources.town_shops.offers_forging((2, 2), 110, &[]));
+    assert!(
+        app.resources
+            .town_shops
+            .offers_forging((2, 2), 110, &[], &[])
+    );
     app.db
         .edit_assets(3, after_failure.revision, |assets, _| {
             assets.grant(
@@ -524,7 +528,7 @@ fn v50_pvf_loads_role_resources_and_drives_native_wear() {
     assert!(
         app.resources
             .town_shops
-            .offers_enhancement((2, 6), 110, &[], true)
+            .offers_enhancement((2, 6), 110, &[], &[], true)
     );
     sql.execute_batch(
         "CREATE TRIGGER reject_npc_amplify AFTER UPDATE ON character_assets
@@ -1479,14 +1483,14 @@ fn v50_pvf_loads_role_resources_and_drives_native_wear() {
     assert!(
         app.resources
             .town_shops
-            .shelf((40, 1), 110, &[3156], 11, 4)
+            .shelf((40, 1), 110, &[3156], &[], 11, 4)
             .unwrap()
             .sells(16, 3164)
     );
     assert!(
         app.resources
             .town_shops
-            .shelf((40, 1), 110, &[], 11, 4)
+            .shelf((40, 1), 110, &[], &[], 11, 4)
             .is_none()
     );
     let revision = app.db.assets(4).unwrap().revision;
@@ -1517,7 +1521,7 @@ fn v50_pvf_loads_role_resources_and_drives_native_wear() {
     let shelf = app
         .resources
         .town_shops
-        .shelf((40, 1), hunter.level, &[3156], 11, 4)
+        .shelf((40, 1), hunter.level, &[3156], &[], 11, 4)
         .unwrap();
     let weapon = app
         .resources
@@ -1664,7 +1668,18 @@ fn v50_pvf_loads_role_resources_and_drives_native_wear() {
     baseline
         .jobs
         .retain(|job, _| legacy.resources.catalog.jobs.contains_key(job));
-    for career in baseline.jobs.values_mut() {
+    for (&job, career) in &mut baseline.jobs {
+        // 旧目录保留了各阶减免额，但未保存任务号。先核对任务与金额的对应关系，再仅去除新字段。
+        for (&id, skill) in &mut career.skills {
+            let old = &legacy.resources.catalog.jobs[&job].skills[&id];
+            assert_eq!(skill.discounts, old.discounts, "职业 {job} 技能 {id} 的 SP 减免额变化");
+            assert_eq!(
+                skill.discount_quest.is_some(), !skill.discounts.is_empty(),
+                "职业 {job} 技能 {id} 的 SP 条件不完整"
+            );
+            assert!(old.discount_quest.is_none(), "旧目录已包含 SP 任务号，请直接对比");
+            skill.discount_quest = None;
+        }
         career.branches.clear();
         career.fame_profiles.clear();
     }

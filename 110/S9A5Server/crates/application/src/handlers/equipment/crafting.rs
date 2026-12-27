@@ -65,7 +65,7 @@ impl App {
         if op == wire::inheritance::INHERIT {
             let character = s.selected.context("缺少继承角色")?;
             let location = s.town_region().context("装备继承只能在城镇使用")?;
-            let completed = self.completed_quests(character)?;
+            let (completed, active) = self.entry_quest_states(character)?;
             let rules = self
                 .resources
                 .equipment
@@ -77,7 +77,7 @@ impl App {
                 ensure!(
                     self.resources
                         .town_shops
-                        .offers_inheritance(location, role.level, &completed),
+                        .offers_inheritance(location, role.level, &completed, &active),
                     "当前区域没有装备继承 NPC"
                 );
                 assets.expire_trade_locks(now);
@@ -246,13 +246,14 @@ impl App {
             .as_ref()
             .context("该 NPC 打造类型未开放")?;
             let location = session.town_region().context("当前区域没有打造 NPC")?;
-            let completed = self.completed_quests(character)?;
+            let (completed, active) = self.entry_quest_states(character)?;
             let level = session.level().context("缺少强化角色等级")?;
             ensure!(
                 self.resources.town_shops.offers_enhancement(
                     location,
                     level,
                     &completed,
+                    &active,
                     request.amplify
                 ),
                 "当前区域没有对应打造 NPC"
@@ -321,12 +322,12 @@ impl App {
                 .npc_forging
                 .as_ref()
                 .context("普通 NPC 锻造未开放")?;
-            let completed = self.completed_quests(character)?;
+            let (completed, active) = self.entry_quest_states(character)?;
             let level = session.level().context("缺少锻造角色等级")?;
             ensure!(
                 self.resources
                     .town_shops
-                    .offers_forging(location, level, &completed),
+                    .offers_forging(location, level, &completed, &active),
                 "当前区域没有锻造 NPC"
             );
             Some(rules)

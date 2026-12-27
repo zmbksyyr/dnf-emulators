@@ -265,3 +265,85 @@ fn pc_room_uses_only_the_finishing_kill_and_premium_table() {
         (17, 1018, 500)
     );
 }
+
+#[test]
+fn dungeon_benefits_use_clear_time_and_character_after_reconnect() -> anyhow::Result<()> {
+    use game::Repository;
+
+    const ID: u32 = 998;
+    const EXPIRES: u64 = 100;
+    let dungeon = std::env::temp_dir().join(format!("s9a5-benefits-{}.json", std::process::id()));
+    std::fs::write(
+        &dungeon,
+        br#"{"id":998,"town":39,"area":0,"rooms":[{"cell":[0,0],"map":1100,
+        "monsters":[{"ordinal":1,"template":7301,"level":1,"boss":true}]}]}"#,
+    )?;
+    let mut app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        solo_dungeon: Some(SoloConfig::File(dungeon.clone())),
+        ..Default::default()
+    })?;
+    std::fs::remove_file(dungeon)?;
+    app.resources.catalog.experience = (0..110).map(|n| n * 1000).collect();
+    app.resources
+        .experience
+        .premium
+        .extend([(7, 1750), (8, 1000)]);
+    let route = &mut app.resources.solo_dungeons.get_mut(&ID).unwrap()[0];
+    route.clear_experience = 200;
+    std::sync::Arc::make_mut(&mut route.rooms[0]).monsters[0].experience = 100;
+    app.db.change(2, |role| {
+        role.level = 108;
+        role.skills.clear();
+        role.refresh(&app.resources.catalog, false)
+    })?;
+    let (record, calls) = std::sync::mpsc::channel();
+    app.set_dungeon_benefits(move |account, character, at| {
+        record.send((account, character, at)).unwrap();
+        crate::DungeonBenefits {
+            pc_room: (at < EXPIRES).then_some(7),
+            black_diamond: (at < EXPIRES).then_some(8),
+            ..Default::default()
+        }
+    });
+    let enter = |character: u16, now| -> anyhow::Result<_> {
+        let (mut session, _) = login(&app, 11, character - 1);
+        app.dispatch(&mut session, 15, &[0; 4], now)?;
+        let mut entry = [0; 25];
+        entry[..4].copy_from_slice(&ID.to_le_bytes());
+        app.dispatch(&mut session, 16, &entry, now)?;
+        app.dispatch(&mut session, 37, &[], now)?;
+        Ok(session)
+    };
+    for (character, cleared, pc_room, diamond) in [(1, EXPIRES - 1, 17, 20), (2, EXPIRES, 0, 0)] {
+        let before = app
+            .db
+            .get(character)?
+            .cumulative_experience(&app.resources.catalog)?;
+        let lookup = [(app.db.account_id(), character, cleared)];
+        let mut session = enter(character, cleared - 1)?;
+        let key = session.solo.as_ref().unwrap().keys()[0];
+        let mut kill = u32::from(key).to_le_bytes().to_vec();
+        kill.extend(character.to_le_bytes());
+        app.dispatch(&mut session, 39, &kill, cleared)?;
+        app.dispatch(&mut session, 39, &kill, cleared + 1)?;
+        assert_eq!(calls.try_iter().collect::<Vec<_>>(), lookup);
+        app.dispatch(&mut session, 3, &[1], cleared + 1)?;
+
+        let mut session = enter(character, cleared + 2)?;
+        let result = app.dispatch(&mut session, 46, &[], cleared + 3)?;
+        assert_eq!(result[2].id, 35);
+        assert_eq!(u32at(&result[2].body, 29)?, pc_room);
+        assert_eq!(u32at(&result[2].body, 25)?, diamond);
+        let retry = app.dispatch(&mut session, 46, &[], cleared + 4)?;
+        assert_eq!(retry[..3], result[..3]);
+        assert_eq!(calls.try_iter().collect::<Vec<_>>(), lookup);
+        let run = app.db.solo_run(character, ID)?.unwrap();
+        assert_eq!(run.cleared, Some(cleared));
+        assert_eq!(run.experience.pc_room, u64::from(pc_room));
+        assert_eq!(run.experience.black_diamond, u64::from(diamond));
+        let total = before + 300 + u64::from(pc_room + diamond);
+        assert_eq!(app.db.get(character)?.experience, Some(total));
+    }
+    Ok(())
+}

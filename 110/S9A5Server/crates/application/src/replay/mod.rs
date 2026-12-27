@@ -68,6 +68,14 @@ impl RecentRequests {
         }
         let consumes_revival_coin = op == 41 && session.solo_death_deadline().is_some();
         let packets = app.dispatch_routed(session, op, body, at, asset)?;
+        // 选角等场景可能静默忽略购买，未成交的请求不能占用入城后的订单序号。
+        if op == 21
+            && !packets
+                .iter()
+                .any(|p| p.kind == 1 && p.id == op && p.body.first() == Some(&1))
+        {
+            return Ok(packets);
+        }
         if track {
             if self.0.len() == 64 {
                 self.0.pop_front();
@@ -95,7 +103,8 @@ impl RecentRequests {
                 wire::sorting::LOCK | wire::sorting::UNLOCK => body.first() == Some(&12),
                 wire::trade_locks::LOCK..=wire::trade_locks::CANCEL_UNLOCK => true,
                 wire::character::CREATE | wire::character::DELETE => true,
-                _ => matches!(*id, 18 | 305..=308 | 400 | wire::consumables::USE),
+                // 同一连接重选后，旧购买请求不能再次扣料、发货或占用新周期额度。
+                _ => matches!(*id, 18 | 21 | 305..=308 | 400 | wire::consumables::USE),
             });
         } else if matches!(op, 1 | 3) {
             self.0.clear();

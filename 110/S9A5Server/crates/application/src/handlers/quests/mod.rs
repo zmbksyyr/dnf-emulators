@@ -139,15 +139,36 @@ impl App {
                 && ((run.cleared.is_some() && run.current_map() == *map)
                     || self.cleared_story_room(run, quest)
                     || self.frozen_solo_route(run).is_some_and(|route| {
-                        route.story_quest() == Some(u32::from(id))
-                            && run.current_map() == *map
-                            && route.rooms.last().is_some_and(|room| {
-                                room.layers.iter().any(|stage| stage.map == *map)
-                            })
+                        if run.cleared.is_some()
+                            || route.story_quest() != Some(u32::from(id))
+                            || route.rooms.len().checked_sub(1) != Some(run.room)
+                        {
+                            return false;
+                        }
+                        // 同格切层后仍可确认已经清完的目标层，不能提前确认后续层。
+                        let room = &route.rooms[run.room];
+                        let layers = room.battle_layers();
+                        room.can_clear_map(*map)
+                            && layers
+                                .iter()
+                                .position(|layer| layer.map == run.current_map())
+                                .is_some_and(|at| {
+                                    layers[..=at].iter().any(|layer| layer.map == *map)
+                                })
                     })),
             "当前战局尚未通关任务指定地图"
         );
         let character = session.selected.context("缺少清图任务的角色")?;
+        if run.cleared.is_none() && run.current_map() != *map {
+            ensure!(
+                session
+                    .role
+                    .as_ref()
+                    .is_some_and(|role| role.id == character)
+                    && self.db.solo_run(character, *dungeon)?.as_ref() == Some(run),
+                "清图任务的剧情战局已变更"
+            );
+        }
         let progress = self.db.progress(character, quest.progress.id)?;
         ensure!(
             progress.accepted && !progress.claimed && progress.completed >= quest.progress.target,

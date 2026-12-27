@@ -48,7 +48,6 @@ impl Assets {
                 && item.trade_lock_until.is_none()
                 && !equipment.enchant_blocked
                 && item.enchant_card() != bead.card
-                && equipment.client_equipment.is_some()
                 && equipment
                     .equipment_slot
                     .is_some_and(|slot| bead.slots.contains(&slot)
@@ -57,7 +56,17 @@ impl Assets {
                 && bead
                     .equipment_levels
                     .is_none_or(|[min, max]| (min..=max).contains(&equipment.minimum_level))
-                && (bead.targets.is_empty() || bead.targets.contains(&item.template)),
+                && equipment.client_equipment.is_some_and(|gear| {
+                    // 客户端编号与其他内部模板重号时，保留内部模板的原有指向。
+                    bead.targets.is_empty()
+                        || bead.targets.contains(&item.template)
+                        || (bead.targets.contains(&gear.template)
+                            && items.get(gear.template).map_or(true, |owner| {
+                                owner
+                                    .client_equipment
+                                    .is_some_and(|mapped| mapped.template == gear.template)
+                            }))
+                }),
             "目标不满足普通宝珠附魔条件"
         );
         let cooldown = bead
