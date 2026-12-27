@@ -612,3 +612,88 @@ fn charm_warehouse_replay_restores_current_shortcut_fame_and_both_bags() -> anyh
     assert_eq!(app.db.assets(1)?, expected);
     Ok(())
 }
+
+#[test]
+fn charm_entry_checks_both_directions_and_warehouse_recipient() -> anyhow::Result<()> {
+    use game::inventory::Position;
+
+    let mut app = crate::tests::app();
+    app.resources.items.append_debug_items(br#"[
+        {"template":101,"name":"Basic","max_stack":1,"charm":true,
+         "wear_job":0,"wear_grow":0,"client_equipment":{"template":400360001,"durability":20}},
+        {"template":102,"name":"Advanced","max_stack":1,"charm":true,"minimum_level":110,
+         "fame":325,"account_warehouse_allowed":true,"client_equipment":{"template":400360002,"durability":20}},
+        {"template":103,"name":"Job","max_stack":1,"charm":true,"wear_job":16,
+         "client_equipment":{"template":400360003,"durability":20}},
+        {"template":104,"name":"Branch","max_stack":1,"charm":true,"wear_grow":1,
+         "client_equipment":{"template":400360004,"durability":20}}
+    ]"#)?;
+    app.resources.account_warehouse_rules =
+        Some(resources::items::account_warehouse::Catalog::parse(
+            "[required level]\n1\n[upgrade info]\n8 10000 -1 0 100 -1",
+            "[gold limit from level]\n1 10000",
+        )?);
+    app.db.edit_assets(1, 0, |assets, _| {
+        assets.credit(100)?;
+        for template in 101..=104 {
+            assets.grant(app.resources.items.get(template)?, 1, Value::Null)?;
+        }
+        Ok(())
+    })?;
+    let (mut first, _) = crate::tests::login(&app, 11, 0);
+    app.dispatch(&mut first, 305, &[], 0)?;
+    app.dispatch(&mut first, 19, &charm_move(9, 400360001, 0, 3, 0), 0)?;
+    let worn = app.db.assets(1)?;
+    for movement in [
+        charm_move(10, 400360002, 0, 4, 0),
+        charm_move(4, 0, 0, 11, 400360003),
+        charm_move(3, 400360001, 0, 12, 400360004),
+    ] {
+        let err = app.dispatch(&mut first, 19, &movement, 0).unwrap_err();
+        assert!(err.to_string().contains("不满足纹章穿戴条件"), "{err:#}");
+        assert_eq!(app.db.assets(1)?, worn);
+    }
+    // 旧档中已处于快捷栏的不合资格纹章仍可卸下。
+    app.db.edit_assets(1, worn.revision, |assets, _| {
+        let old = assets
+            .items
+            .iter_mut()
+            .find(|item| item.template == 104)
+            .unwrap();
+        old.position = Position::shortcut(5)?;
+        Ok(())
+    })?;
+    app.dispatch(&mut first, 19, &charm_move(8, 400360004, 0, 12, 0), 0)?;
+    assert_eq!(app.db.assets(1)?.items, worn.items);
+    app.dispatch(&mut first, 19, &charm_move(10, 400360002, 12, 3, 0), 0)?;
+    let stored = app.db.assets(1)?;
+    let original = stored
+        .items
+        .iter()
+        .find(|item| item.template == 102)
+        .unwrap();
+    let mut withdraw = charm_move(3, 400360002, 0, 4, 0);
+    withdraw[0] = 12;
+    assert!(app.dispatch(&mut first, 19, &withdraw, 0).is_err());
+    assert_eq!(app.db.assets(1)?, stored);
+    let (mut second, _) = crate::tests::login(&app, 11, 1);
+    app.dispatch(&mut second, 19, &withdraw, 0)?;
+    let owned = app.db.assets(2)?;
+    let charm = owned
+        .items
+        .iter()
+        .find(|item| item.template == 102)
+        .unwrap();
+    assert_eq!(charm.identity(), original.identity());
+    assert_eq!(charm.position, Position::shortcut(1)?);
+    app.dispatch(&mut second, 19, &charm_move(4, 400360002, 0, 9, 0), 0)?;
+    let removed = app.db.assets(2)?;
+    let bag = Position::bag(0)?;
+    assert!(
+        removed
+            .items
+            .iter()
+            .any(|item| { item.identity() == original.identity() && item.position == bag })
+    );
+    Ok(())
+}

@@ -464,6 +464,17 @@ impl Assets {
         to: Position,
         quantity: u32,
     ) -> Result<()> {
+        self.transfer_for_role(catalog, None, from, to, quantity)
+    }
+
+    pub fn transfer_for_role(
+        &mut self,
+        catalog: &ItemCatalog,
+        role: Option<&crate::Role>,
+        from: Position,
+        to: Position,
+        quantity: u32,
+    ) -> Result<()> {
         if [from, to]
             .iter()
             .any(|position| position.container == Container::SharedMaterial)
@@ -522,6 +533,20 @@ impl Assets {
         };
         let validate_destination = |item: &Item, target: Position| -> Result<()> {
             let definition = catalog.get(item.template).ok();
+            if target.container == Container::Shortcut
+                && item.position.container != Container::Shortcut
+                && let Some(charm) = definition.filter(|item| item.charm)
+            {
+                let role = role.context("佩戴纹章需要角色")?;
+                ensure!(
+                    charm.can_wear(role.level, role.job, role.grow, |skill| {
+                        role.skills
+                            .iter()
+                            .any(|row| row.id == skill && row.level > 0)
+                    }),
+                    "不满足纹章穿戴条件"
+                );
+            }
             let consumable = definition.is_some_and(|item| item.use_recipe.is_some());
             ensure!(
                 if definition.is_some_and(|item| item.charm) {

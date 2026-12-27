@@ -89,7 +89,7 @@ pub(super) fn move_bag(
         let count = item.quantity;
         let identity = item.identity();
         let same_template = destination.is_some_and(|other| other.template == item.template);
-        assets.transfer(catalog, from, to, request.quantity)?;
+        assets.transfer_for_role(catalog, Some(role), from, to, request.quantity)?;
         if ((request.uses_account_warehouse() || same_template) && request.quantity != 0
             || request.uses_shared_materials())
             && from != to
