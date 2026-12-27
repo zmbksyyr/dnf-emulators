@@ -59,6 +59,7 @@ impl Vendor {
             ensure!(
                 price.quantity > 0
                     && material.template != product.template
+                    && !product.is_fusion_stone()
                     && matches!(material.bag_page, Some(BagPage::Materials))
                     && !matches!(product.bag_page, Some(BagPage::Quest)),
                 "兑换商品 {template} 的材料价格无效"
@@ -82,10 +83,10 @@ pub fn product(catalog: &ItemCatalog, template: u32) -> Result<&ItemDefinition> 
         .definitions()
         .find(|item| {
             item.client_material == Some(template)
-                || item.ordinary_shop_equipment()
-                    && item
-                        .client_equipment
-                        .is_some_and(|gear| gear.template == template)
+                || item
+                    .client_equipment
+                    .is_some_and(|gear| gear.template == template)
+                    && item.npc_purchase_equipment()
         })
         .context("货架上没有此商品")
 }
@@ -248,6 +249,7 @@ impl Assets {
             quantity > 0
                 && price.quantity > 0
                 && material.template != product.template
+                && !product.is_fusion_stone()
                 && matches!(material.bag_page, Some(BagPage::Materials))
                 && !matches!(product.bag_page, Some(BagPage::Quest)),
             "材料兑换定义无效"

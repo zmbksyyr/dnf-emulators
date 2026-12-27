@@ -372,6 +372,20 @@ impl ItemDefinition {
             && !self.is_creature()
     }
 
+    pub fn is_fusion_stone(&self) -> bool {
+        self.client_equipment.is_some()
+            && self.max_stack == 1
+            && self.pvf_wear.as_ref().is_some_and(|wear| wear.fusion_part.is_some())
+    }
+
+    pub fn npc_purchase_equipment(&self) -> bool {
+        self.ordinary_shop_equipment() || self.buy_price.is_some() && self.is_fusion_stone()
+    }
+
+    pub fn npc_sale_equipment(&self) -> bool {
+        self.ordinary_shop_equipment() || self.equipment_sale.is_some() && self.is_fusion_stone()
+    }
+
     pub fn is_medal(&self) -> bool {
         self.equipment_slot == Some(32) && self.client_equipment.is_some()
     }
