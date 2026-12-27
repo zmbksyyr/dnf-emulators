@@ -355,6 +355,83 @@ fn account_warehouse_open_upgrade_and_gold_are_atomic_across_roles() {
 }
 
 #[test]
+fn personal_warehouse_restriction_applies_to_shared_and_private_materials() {
+    let database =
+        std::env::temp_dir().join(format!("warehouse-material-{}.sqlite", std::process::id()));
+    let items = database.with_extension("json");
+    let open = |blocked: bool| {
+        let material = json!([{
+            "template":3033, "name":"Crystal", "client_material":3033, "max_stack":10,
+            "bag_page":"materials", "personal_warehouse_blocked":blocked
+        }]);
+        std::fs::write(&items, material.to_string()).unwrap();
+        App::fixture_from_config(&crate::Config {
+            database: database.clone(),
+            items: Some(items.clone()),
+            shared_materials: true,
+            ..Default::default()
+        })
+        .unwrap()
+    };
+    let app = open(false);
+    let initial = app
+        .db
+        .edit_assets(2, 0, |assets, _| {
+            assets.grant(app.resources.items.get(3033)?, 12, Value::Null)
+        })
+        .unwrap();
+    let (mut session, _) = crate::tests::login(&app, 11, 1);
+    let mut deposit = charm_move(0, 3033, 2, 0, 0);
+    deposit[1..3].copy_from_slice(&363u16.to_le_bytes());
+    deposit[7] = 3;
+    let mut recent = crate::replay::RecentRequests::default();
+    let reply = recent
+        .dispatch(&app, &mut session, 19, 1, &deposit, 1)
+        .unwrap();
+    assert_eq!(wire::u32at(&reply[2].body, 11).unwrap(), 3);
+    let stored = app.db.assets(2).unwrap();
+    assert_eq!(stored.revision, initial.revision + 1);
+    assert_eq!(
+        stored.account_warehouse.revision,
+        initial.account_warehouse.revision + 1
+    );
+    let retry = recent
+        .dispatch(&app, &mut session, 19, 1, &deposit, 2)
+        .unwrap();
+    assert_eq!(retry[0].body[0], 0);
+    assert_eq!(app.db.assets(2).unwrap(), stored);
+    drop(app);
+
+    // 禁存规则生效后，普通栏和共享槽都不能新存入，已有库存仍可取回。
+    let app = open(true);
+    let (mut session, _) = crate::tests::login(&app, 11, 1);
+    let other = app.db.assets(3).unwrap();
+    for (source, slot, target) in [(121u16, 1, 0), (363, 1, 0), (363, 0, 3033)] {
+        let mut blocked = charm_move(0, 3033, 2, slot, target);
+        blocked[1..3].copy_from_slice(&source.to_le_bytes());
+        blocked[7] = 1;
+        let error = app.dispatch(&mut session, 19, &blocked, 3).unwrap_err();
+        assert!(error.to_string().contains("该物品无法存入个人仓库"));
+        assert_eq!(app.db.assets(2).unwrap(), stored);
+        assert_eq!(app.db.assets(3).unwrap(), other);
+    }
+    let mut withdraw = charm_move(0, 3033, 0, 0, 3033);
+    withdraw[0] = 2;
+    withdraw[12..14].copy_from_slice(&363u16.to_le_bytes());
+    app.dispatch(&mut session, 19, &withdraw, 4).unwrap();
+    let restored = app.db.assets(2).unwrap();
+    assert_eq!(restored.items, initial.items);
+    assert_eq!(restored.revision, stored.revision + 1);
+    assert_eq!(
+        restored.account_warehouse.revision,
+        stored.account_warehouse.revision + 1
+    );
+    drop(app);
+    std::fs::remove_file(database).unwrap();
+    std::fs::remove_file(items).unwrap();
+}
+
+#[test]
 fn personal_warehouse_ticket_commits_and_reopens_high_slots() {
     let database =
         std::env::temp_dir().join(format!("s9a5-warehouse-{}.sqlite", std::process::id()));

@@ -50,6 +50,10 @@ impl Assets {
         };
         ensure!(valid(from) && valid(to), "共享材料的来源或目标槽无效");
         ensure!(
+            to.container != Container::Warehouse || !definition.personal_warehouse_blocked,
+            "该物品无法存入个人仓库"
+        );
+        ensure!(
             item.metadata.is_null() && !item.sort_locked && item.trade_lock_until.is_none(),
             "锁定的材料不可转移"
         );
