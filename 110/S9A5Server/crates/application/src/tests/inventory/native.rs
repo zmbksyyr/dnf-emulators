@@ -1668,7 +1668,18 @@ fn v50_pvf_loads_role_resources_and_drives_native_wear() {
     baseline
         .jobs
         .retain(|job, _| legacy.resources.catalog.jobs.contains_key(job));
-    for career in baseline.jobs.values_mut() {
+    for (&job, career) in &mut baseline.jobs {
+        // 旧目录保留了各阶减免额，但未保存任务号。先核对任务与金额的对应关系，再仅去除新字段。
+        for (&id, skill) in &mut career.skills {
+            let old = &legacy.resources.catalog.jobs[&job].skills[&id];
+            assert_eq!(skill.discounts, old.discounts, "职业 {job} 技能 {id} 的 SP 减免额变化");
+            assert_eq!(
+                skill.discount_quest.is_some(), !skill.discounts.is_empty(),
+                "职业 {job} 技能 {id} 的 SP 条件不完整"
+            );
+            assert!(old.discount_quest.is_none(), "旧目录已包含 SP 任务号，请直接对比");
+            skill.discount_quest = None;
+        }
         career.branches.clear();
         career.fame_profiles.clear();
     }
