@@ -545,7 +545,7 @@ impl SoloDungeon {
                 loot::load(archive, sections, &ordered, &monsters, items, basis, &mut preparation.loot)?;
             (materials, Some(gold), equipment)
         };
-        let dungeon = Self {
+        let mut dungeon = Self {
             id: config.id,
             town: config.town,
             area: config.area,
@@ -564,6 +564,7 @@ impl SoloDungeon {
             material_drops: material_drops.map(Arc::new),
             gold_drops: gold_drops.map(Arc::new),
             equipment_drops: equipment_drops.map(Arc::new),
+            configured_equipment: BTreeMap::new(),
         };
         dungeon.validate(items)?;
         check_connections(&dungeon)?;

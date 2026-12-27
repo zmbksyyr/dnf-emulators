@@ -4,8 +4,11 @@ use game::Repository;
 use game::inventory::{Assets, BAG_MATERIAL_SLOTS, Item, Position};
 use serde_json::{Value, json};
 
-fn with_drop(template: u32, test: impl FnOnce(&mut Config)) {
-    let base = std::env::temp_dir().join(format!("pickup-{template}-{}", std::process::id()));
+fn with_drop(template: u32, quantity: u32, test: impl FnOnce(&mut Config)) {
+    let base = std::env::temp_dir().join(format!(
+        "pickup-{template}-{quantity}-{}",
+        std::process::id()
+    ));
     let items = base.with_extension("items.json");
     let dungeon = base.with_extension("dungeon.json");
     std::fs::write(
@@ -14,13 +17,15 @@ fn with_drop(template: u32, test: impl FnOnce(&mut Config)) {
             {"template":101,"name":"Packet","max_stack":10,"client_material":810101,
              "bag_page":"consumables","consumable":true,
              "use_recipe":{"reward":{"template":3033,"quantity":1},"cooldown_group":9,"cooldown_seconds":10,"scene":"town"}},
-            {"template":3033,"name":"Crystal","max_stack":10,"client_material":3033,"bag_page":"materials"}
+            {"template":3033,"name":"Crystal","max_stack":10,"client_material":3033,"bag_page":"materials"},
+            {"template":202,"name":"Coat","max_stack":1,"equipment_slot":2,"minimum_level":1,"fame":345,
+             "client_equipment":{"template":810202,"durability":48,"fixed_growth":[1,2,3,4],"initial_growth_exp":100}}
         ]"#,
     )
     .unwrap();
     let route = json!({"id":990,"town":39,"area":0,"rooms":[
         {"cell":[0,0],"map":991,"monsters":[{"ordinal":1,"template":993,"level":12,
-            "boss":true,"drops":[{"template":template,"quantity":3}]}]}
+            "boss":true,"drops":[{"template":template,"quantity":quantity}]}]}
     ]});
     std::fs::write(&dungeon, route.to_string()).unwrap();
     let mut config = Config {
@@ -46,15 +51,15 @@ fn shortcut_move(slot: u16, template: u32, quantity: u32) -> [u8; 28] {
     body
 }
 
-fn enter(app: &App, session: &mut Session) {
+fn enter(app: &App, session: &mut Session) -> Vec<Packet> {
     let mut entry = [0; 25];
     entry[..4].copy_from_slice(&990u32.to_le_bytes());
     app.dispatch(session, 15, &[0; 4], 1).unwrap();
     app.dispatch(session, 16, &entry, 2).unwrap();
-    app.dispatch(session, 37, &[], 3).unwrap();
+    app.dispatch(session, 37, &[], 3).unwrap()
 }
 
-fn drop_request(app: &App, session: &mut Session) -> [u8; 20] {
+fn drop_request(app: &App, session: &mut Session, quantity: u32) -> ([u8; 20], Packet) {
     enter(app, session);
     let key = session.solo.as_ref().unwrap().keys()[0];
     let mut death = u32::from(key).to_le_bytes().to_vec();
@@ -63,10 +68,10 @@ fn drop_request(app: &App, session: &mut Session) -> [u8; 20] {
     let drops = &killed[1];
     assert_eq!((drops.kind, drops.id), (0, 38));
     assert_eq!(u16at(&drops.body, 2).unwrap(), 1);
-    assert_eq!(u32at(&drops.body, 14).unwrap(), 3);
+    assert_eq!(u32at(&drops.body, 14).unwrap(), quantity);
     let mut request = [0; 20];
     request[..4].copy_from_slice(&drops.body[4..8]);
-    request
+    (request, drops.clone())
 }
 
 fn inventory_rows(body: &[u8], header: usize) -> Vec<(u16, u32, u32)> {
@@ -121,7 +126,7 @@ fn at(assets: &Assets, position: Position) -> &Item {
 
 #[test]
 fn matching_consumable_keeps_the_shortcut_and_only_updates_the_bag_stack() {
-    with_drop(101, |config| {
+    with_drop(101, 3, |config| {
         let app = App::fixture_from_config(config).unwrap();
         app.db
             .edit_assets(2, 0, |assets, _| {
@@ -136,7 +141,7 @@ fn matching_consumable_keeps_the_shortcut_and_only_updates_the_bag_stack() {
         let bag = Position::bag(64).unwrap();
         assert_eq!(at(&before, shortcut).quantity, 6);
         assert_eq!(at(&before, bag).quantity, 2);
-        let request = drop_request(&app, &mut session);
+        let (request, _) = drop_request(&app, &mut session, 3);
         let packets = app.dispatch(&mut session, 43, &request, 5).unwrap();
         assert_pickup(&packets, &request, (2, 65), &[(65, 810101, 5)]);
         let after = app.db.assets(2).unwrap();
@@ -148,8 +153,129 @@ fn matching_consumable_keeps_the_shortcut_and_only_updates_the_bag_stack() {
 }
 
 #[test]
+fn solo_growth_drop_keeps_one_instance_through_reopen_retry_and_equip() {
+    with_drop(202, 1, |config| {
+        let app = App::fixture_from_config(config).unwrap();
+        // 回归角色满级时有名望保底，调低一级以观察这件装备本身的名望。
+        app.db
+            .change(2, |role| {
+                role.level = 109;
+                Ok(())
+            })
+            .unwrap();
+        let (mut session, _) = login(&app, 11, 1);
+        let (request, ground) = drop_request(&app, &mut session, 1);
+        let row = &ground.body[8..8 + 203];
+        assert_eq!(u32at(row, 2).unwrap(), 810202);
+        assert_eq!(u16at(row, 11).unwrap(), 48);
+        assert_eq!(&row[0x9a..0xa2], &[1, 0, 2, 0, 3, 0, 4, 0]);
+        assert_eq!(&row[0xa7..0xaf], &100u64.to_le_bytes());
+        drop((session, app));
+
+        // 重新打开存档时模板初值已变，地面实物仍按原来的耐久、词条和经验领取。
+        let path = config.items.as_ref().unwrap();
+        let mut items: Vec<Value> = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let gear =
+            &mut items.iter_mut().find(|v| v["template"] == 202).unwrap()["client_equipment"];
+        gear["durability"] = json!(52);
+        gear["fixed_growth"] = json!([5, 6, 7, 8]);
+        gear["initial_growth_exp"] = json!(999);
+        std::fs::write(path, serde_json::to_vec(&items).unwrap()).unwrap();
+        let app = App::fixture_from_config(config).unwrap();
+        let catalog = &app.resources.items;
+        let (mut session, _) = login(&app, 11, 1);
+        assert!(enter(&app, &mut session).contains(&ground));
+        let saved = session.solo.clone();
+        let full = app
+            .db
+            .edit_assets(2, app.db.assets(2).unwrap().revision, |assets, _| {
+                assets.grant(
+                    catalog.get(202)?,
+                    u32::from(game::inventory::BAG_EQUIPMENT_PAGE),
+                    Value::Null,
+                )
+            })
+            .unwrap();
+        let failed = app.dispatch(&mut session, 43, &request, 5).unwrap_err();
+        assert!(format!("{failed:#}").contains("背包空间不足"));
+        assert_eq!(app.db.assets(2).unwrap(), full);
+        assert_eq!(app.db.solo_run(2, 990).unwrap(), saved);
+        assert_eq!(session.solo, saved);
+
+        let bag = Position::bag(0).unwrap();
+        let before = app
+            .db
+            .edit_assets(2, full.revision, |assets, _| {
+                assets.transfer(catalog, bag, Position::warehouse(0)?, 0)
+            })
+            .unwrap();
+        let picked = app.dispatch(&mut session, 43, &request, 6).unwrap();
+        assert_pickup(&picked, &request, (2, 9), &[(9, 810202, 1)]);
+        assert_eq!(&picked[2].body[5..], &row[2..]);
+        let after = app.db.assets(2).unwrap();
+        let item = at(&after, bag);
+        assert_eq!(item.identity(), (2, before.next_item_id));
+        assert_eq!(item.durability, Some(48));
+        assert_eq!(item.fixed_growth(), Some([1, 2, 3, 4]));
+        assert_eq!(item.growth_exp(), 100);
+        assert!(app.dispatch(&mut session, 43, &request, 7).is_err());
+        assert_eq!(app.db.assets(2).unwrap(), after);
+        app.dispatch(&mut session, 46, &[], 8).unwrap();
+        app.dispatch(&mut session, 72, &[1, 2, 1], 8).unwrap();
+
+        let mut wear = shortcut_move(9, 810202, 1);
+        wear[11] = 3;
+        wear[12] = 14;
+        let worn = Position::worn(2).unwrap();
+        let check = |app: &App, packets: &[Packet]| {
+            assert!(packets.contains(&wire::character::fame(2, 345)));
+            let actor = packets
+                .iter()
+                .find(|p| p.kind == 0 && p.id == 2 && p.body[0] == 1)
+                .unwrap();
+            let start = actor.body[347..]
+                .windows(5)
+                .position(|w| w[0] == 14 && w[1..] == 810202u32.to_le_bytes())
+                .unwrap()
+                + 347;
+            assert_eq!(&actor.body[start + 112..start + 133], &row[0x9a..0xaf]);
+            let mut expected = item.clone();
+            expected.position = worn;
+            assert_eq!(at(&app.db.assets(2).unwrap(), worn), &expected);
+        };
+        check(&app, &app.dispatch(&mut session, 19, &wear, 9).unwrap());
+        drop((session, app));
+        let app = App::fixture_from_config(config).unwrap();
+        check(&app, &login(&app, 11, 1).1);
+        assert!(app.db.solo_run(2, 990).unwrap().is_none());
+    });
+}
+
+#[test]
+fn solo_multistack_consumable_is_one_drop_and_only_uses_its_page() {
+    with_drop(101, 21, |config| {
+        let app = App::fixture_from_config(config).unwrap();
+        let (mut session, _) = login(&app, 11, 1);
+        let (request, _) = drop_request(&app, &mut session, 21);
+        let packets = app.dispatch(&mut session, 43, &request, 5).unwrap();
+        assert_pickup(
+            &packets,
+            &request,
+            (u16::MAX, u16::MAX),
+            &[(65, 810101, 10), (66, 810101, 10), (67, 810101, 1)],
+        );
+        assert!(app.dispatch(&mut session, 43, &request, 6).is_err());
+        let saved = app.db.assets(2).unwrap();
+        assert_eq!(
+            wire::inventory::visible_bag_quantity(&saved, &app.resources.items, 101),
+            21
+        );
+    });
+}
+
+#[test]
 fn shared_overflow_rolls_back_then_retries_once_and_reopens_across_characters() {
-    with_drop(3033, |config| {
+    with_drop(3033, 3, |config| {
         config.directory = 33101;
         config.ordinary = 33102;
         config.gm = 33103;
@@ -210,7 +336,7 @@ fn shared_overflow_rolls_back_then_retries_once_and_reopens_across_characters() 
             app.dispatch(&mut session, 19, &shortcut_move(121, 3033, 0), 0)
                 .is_err()
         );
-        let request = drop_request(&app, &mut session);
+        let (request, _) = drop_request(&app, &mut session, 3);
         let checkpoint = session.solo.clone();
         let db = rusqlite::Connection::open(&config.database).unwrap();
         let receipts = || {

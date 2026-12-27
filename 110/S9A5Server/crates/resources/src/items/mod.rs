@@ -12,6 +12,8 @@ pub const MEDAL_WORN_SLOT: u8 = 35;
 pub const INITIAL_WAREHOUSE_CAPACITY: u16 = 8;
 pub const MAX_WAREHOUSE_CAPACITY: u16 = 264;
 pub const WAREHOUSE_CAPACITY_STEP: u16 = 16;
+pub const BAG_CONSUMABLE_SLOTS: std::ops::Range<u16> = 64..120;
+pub const BAG_MATERIAL_SLOTS: std::ops::Range<u16> = 120..176;
 
 mod jade;
 mod snapshot;

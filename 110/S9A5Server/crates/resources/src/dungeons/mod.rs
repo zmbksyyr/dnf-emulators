@@ -76,6 +76,8 @@ pub struct SoloDungeon {
     pub gold_drops: Option<Arc<loot::GoldDrops>>,
     #[serde(skip)]
     pub equipment_drops: Option<Arc<loot::EquipmentDrops>>,
+    #[serde(skip)]
+    configured_equipment: BTreeMap<u32, loot::EquipmentChoice>,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Deserialize)]
@@ -234,9 +236,17 @@ impl SoloDungeon {
     }
 
     pub fn parse(bytes: &[u8], items: &ItemCatalog) -> Result<Self> {
-        let value: Self = serde_json::from_slice(bytes)?;
+        let mut value: Self = serde_json::from_slice(bytes)?;
         value.validate(items)?;
         Ok(value)
+    }
+
+    pub fn configured_equipment(
+        &self,
+        template: u32,
+        draw: impl FnMut(u64) -> u64,
+    ) -> Result<Option<loot::EquipmentDrop>> {
+        self.configured_equipment.get(&template).map(|gear| gear.select(draw)).transpose()
     }
 
     pub fn destination(&self, from: usize, cell: [u8; 2]) -> Option<usize> {
@@ -290,8 +300,9 @@ impl SoloDungeon {
         self.story_return
     }
 
-    fn validate(&self, items: &ItemCatalog) -> Result<()> {
-        let value = self;
+    fn validate(&mut self, items: &ItemCatalog) -> Result<()> {
+        let value = &*self;
+        let mut equipment = BTreeMap::new();
         ensure!(
             self.difficulty_level_bonus.len() <= 4
                 && self
@@ -336,18 +347,21 @@ impl SoloDungeon {
                         && ordinals.insert((monster.ai_character, monster.deferred_parent, monster.ordinal))
                         && monster.deferred_parent.is_none_or(|parent| {
                             parent <= i8::MAX as u8 && !monster.boss && !monster.nonblocking && !monster.cinematic_retirement
-                        })
-                        && monster.drops.len() <= 16
-                        && (!monster.nonblocking || monster.drops.is_empty()),
-                    "单人副本怪物定义或掉落数量无效"
+                        }),
+                    "单人副本怪物定义无效"
                 );
+            }
+            for monster in room.monsters.iter().chain(room.layers.iter().flat_map(|l| &l.monsters)) {
+                ensure!(monster.drops.len() <= 16 && (!monster.nonblocking || monster.drops.is_empty()),
+                    "单人副本怪物掉落数量无效");
                 for reward in &monster.drops {
                     let item = items.get(reward.template)?;
-                    ensure!(
-                        item.client_material.is_some()
-                            && (1..=item.max_stack).contains(&reward.quantity),
-                        "副本掉落需要可显示的普通材料及有效数量"
-                    );
+                    if let Some(choice) = loot::EquipmentChoice::new(item) {
+                        ensure!(reward.quantity == 1, "普通装备每条掉落必须为单件");
+                        equipment.insert(reward.template, choice);
+                    } else {
+                        ensure!(loot::fits_stack(item, reward.quantity), "副本掉落物无法入包或数量无效");
+                    }
                 }
             }
         }
@@ -387,6 +401,7 @@ impl SoloDungeon {
                     .all(|room| room.enemies().all(|monster| !monster.boss))),
             "单人副本末房首领配置无效"
         );
+        self.configured_equipment = equipment;
         Ok(())
     }
 }
