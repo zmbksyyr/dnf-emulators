@@ -101,6 +101,9 @@ pub struct Room {
     /// 原图击杀此序号后进入演出，末层切回原图继续战斗。
     #[serde(skip)]
     pub return_gate: Option<u32>,
+    /// 末层改变被动对象状态后，仅在原图回访时触发的过场。
+    #[serde(skip)]
+    pub return_movie: Option<Box<ReturnMovie>>,
     #[serde(skip)]
     pub boss_retirements: Vec<u32>,
     #[serde(skip)]
@@ -110,6 +113,13 @@ pub struct Room {
     /// MAP 被动对象在首领死亡后自行销毁的演出时长，供验收端等待画面。
     #[serde(skip)]
     pub scripted_clear_delay_ms: Option<u32>,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct ReturnMovie {
+    pub id: u32,
+    /// CMT 明确销毁的 MAP 怪物序号及其 IS REWARD。实际离场与奖励仍以死亡回执为准。
+    pub monsters: BTreeMap<u32, bool>,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]

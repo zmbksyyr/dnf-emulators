@@ -4,6 +4,211 @@ use game::{Repository, inventory::AssetRepository, quests::ProgressRepository};
 use resources::quests::{Objective, quest_progress_id};
 use wire::quests;
 
+fn lotus_fixture() -> Result<(App, usize)> {
+    let mut app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(crate::PvfConfig {
+            path: std::env::var_os("S9A5_PVF_INPUT")
+                .context("缺少 PVF")?
+                .into(),
+        }),
+        ..Config::default()
+    })?;
+    let variants = app.resources.solo_dungeons.get_mut(&26).unwrap();
+    let index = variants
+        .iter()
+        .position(|d| d.story_quest() == Some(3215))
+        .context("缺少 3215 迷宫")?;
+    let route = &mut variants[index];
+    route.rooms = vec![route.rooms.last().unwrap().clone()];
+    Ok((app, index))
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，复现 3215 双撤场、镜像与原房首领"]
+fn v50_lotus_opening_and_mirror_wait_for_the_actual_gates() -> Result<()> {
+    let (app, index) = lotus_fixture()?;
+    let route = &app.resources.solo_dungeons[&26][index];
+    let room = &route.rooms[0];
+    let (mut s, _) = login(&app, 11, 1);
+    let hero = s.selected.unwrap();
+    s.scene = Scene::Solo;
+    s.solo = Some(Run::new(1, 1, route));
+    let send = |s: &mut Session, op, body: &[u8]| -> Result<_> {
+        let mut facts = BattleProgress::default();
+        let packets = app
+            .solo_combat(s, op, body, route, 2, &mut facts)?
+            .context("未处理战斗请求")?;
+        Ok((packets, facts))
+    };
+    send(&mut s, 37, &[])?;
+    let keys = s.solo.as_ref().unwrap().keys().to_vec();
+    let [x, y] = room.cell;
+    let change = [x, y, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+    let retire = |s: &mut Session, apc, ordinal| -> Result<()> {
+        let i = room
+            .monsters
+            .iter()
+            .position(|m| m.ai_character == apc && m.ordinal == ordinal)
+            .unwrap();
+        assert!(room.monsters[i].nonblocking && room.monsters[i].cinematic_retirement);
+        let mut receipt = [0; 74];
+        receipt[..4].copy_from_slice(&u32::from(keys[i]).to_le_bytes());
+        receipt[4..6].copy_from_slice(&u16::MAX.to_le_bytes());
+        receipt[68] = 7;
+        let (reply, facts) = send(s, 39, &receipt)?;
+        assert!(reply.contains(&a(39, [1])));
+        let notice = reply.iter().find(|p| p.kind == 0 && p.id == 38).unwrap();
+        assert_eq!(wire::u16at(&notice.body, 2)?, 0);
+        assert!(facts.killed.is_none() && facts.experience == 0 && !facts.cleared);
+        Ok(())
+    };
+    // 226 依次移除 APC 0 和怪物 1。均不占用怪物 0 的击杀进度。
+    retire(&mut s, true, 0)?;
+    retire(&mut s, false, 1)?;
+    let hit = |key: u16| [u32::from(key).to_le_bytes().as_slice(), &hero.to_le_bytes()].concat();
+    for (map, template, destination) in [(53543, 107004987, 100008786), (100008697, 70160, 53543)] {
+        let run = s.solo.as_ref().unwrap();
+        assert_eq!(run.current_map(), map);
+        let actor = &run.current_monsters(room)[0];
+        assert_eq!(actor.template, template);
+        assert!(!actor.nonblocking && !actor.cinematic_retirement);
+        let key = run.keys()[0];
+        assert!(!run.defeated_actor(key));
+        assert!(!send(&mut s, 45, &change)?.0.iter().any(|p| p.id == 29));
+        let (reply, facts) = send(&mut s, 39, &hit(key))?;
+        assert!(!facts.cleared);
+        assert_eq!(s.solo.as_ref().unwrap().current_map(), destination);
+        let mut maps = reply.iter().filter(|p| p.kind == 0 && p.id == 29);
+        let body = &maps.next().context("切层缺少 N29")?.body;
+        assert!(maps.next().is_none());
+        if destination == room.map {
+            assert_eq!(&body[..3], &[x, y, 2]);
+            assert_eq!(&body[31..], &[0, 0, 0xff]);
+        } else {
+            assert_eq!(
+                (body[2], body[31], wire::u32at(body, 32)?),
+                (1, 1, destination)
+            );
+        }
+        send(&mut s, 37, &[])?;
+        if destination == 100008786 {
+            send(&mut s, 45, &change)?;
+            send(&mut s, 37, &[])?;
+        }
+    }
+    let run = s.solo.as_ref().unwrap();
+    assert_eq!(run.keys(), keys.as_slice());
+    assert!(run.defeated_actor(keys[0]) && run.cleared.is_none());
+    let mut resumed = run.clone();
+    resumed.resume(route, 5)?;
+    let restart = wire::solo::map_packet(&resumed, route, &app.resources.items)?;
+    assert_eq!((restart.body[2], restart.body[31]), (0, 1));
+    assert_eq!(wire::u32at(&restart.body, 32)?, room.map);
+    let movie = room.return_movie.as_ref().context("回访缺少被动对象触发的过场")?;
+    assert_eq!(movie.id, 14950);
+    assert_eq!(movie.monsters, [(2, false), (5, false), (6, true)].into());
+    retire(&mut s, false, 2)?;
+    retire(&mut s, false, 5)?;
+    assert!(!room.monsters[6].cinematic_retirement);
+    let (_, boss) = send(&mut s, 39, &hit(keys[6]))?;
+    assert_eq!(boss.killed, Some((keys[6], 109015886)));
+    assert!(boss.boss && boss.cleared);
+    let (_, duplicate) = send(&mut s, 39, &hit(keys[6]))?;
+    assert!(duplicate.killed.is_none() && duplicate.experience == 0 && !duplicate.cleared);
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对子层续局后重建原图并恢复已击杀目标"]
+fn v50_lotus_resume_rebuilds_the_missing_original_room() -> Result<()> {
+    let (app, index) = lotus_fixture()?;
+    let route = &app.resources.solo_dungeons[&26][index];
+    let room = &route.rooms[0];
+    let [x, y] = room.cell;
+    let change = [x, y, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+    for (slot, start) in [(1, 100008786), (2, 100008697)] {
+        let (mut s, _) = login(&app, 11, slot);
+        let hero = s.selected.unwrap();
+        s.refresh_role(app.db.change(hero, |r| {
+            r.level = app
+                .resources
+                .quests
+                .native_quests
+                .get(3215)
+                .unwrap()
+                .level
+                .0;
+            r.experience = None;
+            r.skills.clear();
+            Ok(r.clone())
+        })?);
+        // 3195 解锁 40/4，3214 是任务前置。
+        for id in [3195, 3214, 3215] {
+            app.db.record_progress(hero, quest_progress_id(id), |p| {
+                p.accepted = true;
+                p.claimed = id != 3215;
+                Ok(())
+            })?;
+        }
+        let mut saved = Run::new(u64::from(hero), 1, route);
+        let original = saved.keys().to_vec();
+        saved.confirm_loaded();
+        saved.kill(route, original[0], 2, true, false)?;
+        while saved.current_map() != start {
+            assert!(saved.switch_layer(route, room.cell)?);
+            saved.confirm_loaded();
+        }
+        app.db.checkpoint_solo(hero, None, Some(&saved))?;
+        s.loc = Location::new(route.town, route.area, 1, 1);
+        app.dispatch(&mut s, 15, &route.selection.to_le_bytes(), 3)?;
+        let mut entry = [0; 25];
+        entry[..4].copy_from_slice(&route.id.to_le_bytes());
+        entry[16..20].copy_from_slice(&3215u32.to_le_bytes());
+        let entered = app.dispatch(&mut s, 16, &entry, 4)?;
+        let map = &entered.iter().find(|p| p.id == 29).unwrap().body;
+        assert_eq!((map[2], map[31], wire::u32at(map, 32)?), (0, 1, start));
+        app.dispatch(&mut s, 37, &[], 5)?;
+        if start == 100008786 {
+            app.dispatch(&mut s, 45, &change, 6)?;
+            app.dispatch(&mut s, 37, &[], 7)?;
+        }
+        let key = s.solo.as_ref().unwrap().keys()[0];
+        let mut death = u32::from(key).to_le_bytes().to_vec();
+        death.extend(hero.to_le_bytes());
+        let (first, second) = if start == 100008786 {
+            (39, 45)
+        } else {
+            (45, 39)
+        };
+        let body = |op| if op == 45 { &change[..] } else { &death[..] };
+        let early = app.dispatch(&mut s, first, body(first), 8)?;
+        assert!(!early.iter().any(|p| p.id == 29));
+        let reply = app.dispatch(&mut s, second, body(second), 9)?;
+        let map = &reply.iter().find(|p| p.id == 29).context("缺回访包")?.body;
+        assert_eq!((map[2], map[31], wire::u32at(map, 32)?), (2, 1, room.map));
+        assert_eq!(usize::from(map[36]), original.len());
+        let loaded = app.dispatch(&mut s, 37, &[], 10)?;
+        assert!(
+            loaded
+                .iter()
+                .any(|p| p.id == 38 && wire::u16at(&p.body, 0).ok() == Some(original[0]))
+        );
+        // 重建原图后客户端会再次报告首访的死亡，回应空掉落且不重复计奖。
+        death[..4].copy_from_slice(&u32::from(original[0]).to_le_bytes());
+        let repeated = app.dispatch(&mut s, 39, &death, 11)?;
+        assert!(repeated.contains(&a(39, [1])));
+        let notice = repeated.iter().find(|p| p.kind == 0 && p.id == 38).unwrap();
+        assert_eq!(wire::u16at(&notice.body, 0)?, original[0]);
+        assert_eq!(wire::u16at(&notice.body, 2)?, 0);
+        let run = s.solo.as_ref().unwrap();
+        assert_eq!(run.keys(), original);
+        assert!(run.defeated_actor(original[0]) && !run.defeated_actor(original[6]));
+        assert!(!s.solo_rebuild_original);
+    }
+    Ok(())
+}
+
 #[test]
 #[ignore = "需要 S9A5_PVF_INPUT"]
 fn v50_hunt_6210_retirement_counts_only_the_quest_target_without_rewards() -> Result<()> {

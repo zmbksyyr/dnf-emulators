@@ -4,6 +4,7 @@ use super::{ClearExperience, Layer, MAX_ROOMS, Monster, MonsterExperience, PvfDu
 mod cinematic;
 mod actions;
 mod objects;
+mod return_movie;
 mod tournament;
 mod maps;
 #[cfg(test)]
@@ -367,6 +368,7 @@ impl SoloDungeon {
             let mut scene = maps::SceneScripts { archive, cache: &mut preparation.maps };
             let mut layers = Vec::new();
             let mut return_gate = None;
+            let mut return_movie = None;
             let mut return_to_original = false;
             let mut post_clear_scenes = false;
             if let Some(stages) = layered.get(&cell) {
@@ -376,7 +378,8 @@ impl SoloDungeon {
                     && quest_target_map(scene.archive, entrance.maze_quest.unwrap())? == Some(map);
                 return_to_original = original_goal && cinematic::changes_map(&mut scene, end, &scripts[end.as_str()])?;
                 if return_to_original {
-                    return_gate = cinematic::cycle_gate(&mut scene, &path, map, tokens, &mut actors)?;
+                    return_gate = cinematic::cycle_gate(&mut scene, &path, map, tokens, &mut actors)?
+                        .map(|(gate, _)| gate);
                 } else if cell == finish && clear.is_some() {
                     actions::characters(&mut scene, tokens, &mut actors, false)?;
                     // 一觉的切层条件来自 DGN 和职业演出，入口房本身可无 MAP 动作。
@@ -396,9 +399,10 @@ impl SoloDungeon {
                         .with_context(|| format!("分层地图 {layer_map} 的场景对象"))?;
                     let last = i + 1 == stages.len();
                     if return_gate.is_some() && last {
-                        let gate = cinematic::cycle_gate(&mut scene, layer_path, *layer_map, layer_tokens, &mut group)?
+                        let (gate, exit) = cinematic::cycle_gate(&mut scene, layer_path, *layer_map, layer_tokens, &mut group)?
                             .context("镜像返回缺少死亡门槛")?;
                         ensure!(group.iter().all(|a| a.nonblocking || a.ordinal == gate), "镜像演出尚有其他敌人");
+                        return_movie = return_movie::read(&mut scene, &exit, layer_tokens, map, tokens, &mut actors)?;
                     } else if (!last || return_to_original) && return_gate.is_none() && clear.is_none() {
                         cinematic::validate_layer_entry(&mut scene, layer_path, *layer_map, layer_tokens, &mut group)?;
                     } else if !last {
@@ -492,6 +496,7 @@ impl SoloDungeon {
                 return_to_original,
                 post_clear_scenes,
                 return_gate,
+                return_movie,
                 boss_retirements,
                 boss_retirement_threshold,
                 object_rewards: room_object_rewards,

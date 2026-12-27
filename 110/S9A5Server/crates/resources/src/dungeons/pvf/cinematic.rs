@@ -287,7 +287,7 @@ pub(super) fn changes_map(scene: &mut SceneScripts<'_>, path: &str, tokens: &[To
 /// 进入镜像层和返回原图都由 ACT 判断指定对象离场后播放的 CMT 决定。
 pub(super) fn cycle_gate(
     scene: &mut SceneScripts<'_>, path: &str, map: u32, tokens: &[Token], actors: &mut [Monster],
-) -> Result<Option<u32>> {
+) -> Result<Option<(u32, Arc<Vec<Token>>)>> {
     if !sections(tokens).any(|(tag, _)| tag == "[basic action]") {
         return Ok(None);
     }
@@ -308,9 +308,10 @@ pub(super) fn cycle_gate(
     let mut matches = actors.iter_mut().filter(|m| m.template == template && !m.ai_character);
     let gate = matches.next().context("回访层触发演员未登记")?;
     ensure!(matches.next().is_none(), "回访层触发演员不唯一");
+    // ACT 在指定模板清零后才播放切层电影。仅有 displayhuntdummy 标签不能当作已安排撤场。
     gate.nonblocking = false;
-    gate.cinematic_retirement = true;
-    Ok(Some(gate.ordinal))
+    gate.cinematic_retirement = false;
+    Ok(Some((gate.ordinal, movie)))
 }
 
 /// 同格剧情允许起始演出直接切层，或在真实首领死亡后由 ACT 触发切层。
@@ -460,7 +461,7 @@ pub(super) fn validate_movie(movie: &[Token], map_id: u32, actors: &[Monster], l
                 if (story || layer) && !rewarded { continue; }
                 anyhow::bail!("过场撤场对象未在房间登记");
             };
-            ensure!(matching.next().is_none() && (layer || actor.nonblocking || actor.cinematic_retirement),
+            ensure!(matching.next().is_none() && (layer || rewarded || actor.nonblocking || actor.cinematic_retirement),
                 "过场撤场不得跳过战斗对象");
             if story || layer || actor.cinematic_retirement {
                 retired.insert(actor.ordinal, rewarded);
