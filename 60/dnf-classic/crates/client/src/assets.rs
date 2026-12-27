@@ -16,6 +16,11 @@ type PackageArchive = Archive<fs::File>;
 #[cfg(not(windows))]
 type PackageArchive = Archive<std::io::Cursor<Vec<u8>>>;
 
+// 独立内嵌以免与同名原帧相互覆盖，桌面和移动客户端共用。
+const BACKGROUND_UPPER: &[u8] = include_bytes!("../../../dnf-client/native/wide-upper.npk");
+const BACKGROUND_LEFT: &[u8] = include_bytes!("../../../dnf-client/native/wide-left.npk");
+const CUTSCENE_SIDES: &[u8] = include_bytes!("../../../dnf-client/native/wide-cutscene.npk");
+
 #[derive(Clone)]
 pub struct Sprite {
     pub width: usize,
@@ -52,6 +57,53 @@ pub(crate) struct SpriteRaster {
 }
 
 impl Sprite {
+    /// 17 张 TWN/DGN 原帧的画芯均为 [24,616) × [24,456)，横框花饰止于第 174 和 466 列。
+    /// 左右框整列外移，补画只取靠画芯的部分。上下框各保留两端 176 列，只延长中间直木纹。
+    fn with_cutscene_frame(&self, sides: &Sprite, width: usize) -> Result<Self> {
+        use crate::town::{VIEW_WIDTH, mobile};
+        const W: usize = VIEW_WIDTH as usize;
+        const H: usize = mobile::HEIGHT as usize;
+        const SIDE: usize = (mobile::WIDTH as usize - W).div_ceil(2);
+        const EDGE: usize = 24;
+        const CORE: usize = W - 2 * EDGE;
+        const END: usize = 176;
+        ensure!(
+            [self.width, self.height] == [W, H] && self.trim == [0, 0]
+                && [sides.width, sides.height] == [2 * SIDE + CORE, H - 2 * EDGE]
+                && sides.trim == [0, 0],
+            "invalid cutscene frame dimensions"
+        );
+        let left = (width - W) / 2;
+        let right = width - W - left;
+        let middle = width - 2 * END;
+        let mut pixels = Vec::with_capacity(width * H);
+        for (y, row) in self.pixels.chunks_exact(W).enumerate() {
+            if (EDGE..H - EDGE).contains(&y) {
+                let start = (y - EDGE) * sides.width + SIDE;
+                pixels.extend_from_slice(&row[..EDGE]);
+                pixels.extend_from_slice(&sides.pixels[start - left..start]);
+                // 画芯内只有去除旧框阴影、衔接建筑轮廓等需要修订的像素不透明。
+                let overlay = &sides.pixels[start..start + CORE];
+                pixels.extend(row[EDGE..W - EDGE].iter().zip(overlay).map(|(&base, &patch)| {
+                    if patch[3] == 0 { base } else { patch }
+                }));
+                pixels.extend_from_slice(&sides.pixels[start + CORE..start + CORE + right]);
+                pixels.extend_from_slice(&row[W - EDGE..]);
+            } else {
+                pixels.extend_from_slice(&row[..END]);
+                // 按目标像素中心取样，保留木纹原色及内描边的透明度。
+                pixels.extend((0..middle).map(|x| {
+                    row[END + (2 * x + 1) * (W - 2 * END) / (2 * middle)]
+                }));
+                pixels.extend_from_slice(&row[W - END..]);
+            }
+        }
+        Ok(Self {
+            width, height: H, canvas: self.canvas, trim: [-(left as i32), 0],
+            pixels: Arc::new(pixels), additive: Default::default(), raster: Default::default(),
+        })
+    }
+
     /// 统计已实际分配的解码和加速缓冲，供通用资源缓存按字节预算回收。
     fn cached_bytes(&self) -> usize {
         self.pixels.capacity() * 4
@@ -243,7 +295,17 @@ impl MountedManifest {
     }
 }
 
+/// 选图层和城镇场景都可能重建，按实际画幅保留最近一幅底画，避免重复解包、拼接和上传。
+struct WideCutscene {
+    path: String,
+    frame: i32,
+    width: usize,
+    picture: Option<Sprite>,
+}
+
 pub struct Assets {
+    /// 由移动入口或显式离屏触控回放设置。场景生成期间也必须知道所用的界面布局。
+    pub(crate) touch_controls: bool,
     pub(crate) root: PathBuf,
     font_profile: Value,
     dialog_fonts: Option<crate::font::DialogFonts>,
@@ -253,6 +315,7 @@ pub struct Assets {
     sprites: BTreeMap<(String, usize), CachedSprite>,
     sprite_frame: u64,
     sprite_lookup: String,
+    wide_cutscene: Option<WideCutscene>,
     portraits: Vec<Portrait>,
     animations: BTreeMap<String, Arc<crate::animation::Clip>>,
     checked_titles: std::collections::BTreeSet<String>,
@@ -304,6 +367,8 @@ struct CachedSprite {
 struct CachedImage {
     raw: Vec<u8>,
     used_frame: u64,
+    // 只记录因离屏而推迟解码的帧。与 IMG 正文同寿命，真正解码后移除。
+    deferred: BTreeMap<usize, ([i32; 2], [usize; 2])>,
 }
 
 struct ImageLocation {
@@ -878,6 +943,7 @@ impl Assets {
                 CachedImage {
                     raw,
                     used_frame: self.sprite_frame,
+                    deferred: BTreeMap::new(),
                 },
             );
             self.loaded_avatar_images.insert(path.to_owned());
@@ -1132,6 +1198,7 @@ impl Assets {
         strings.install_numbered(&text)?;
         Ok(Self {
             root: root.to_owned(),
+            touch_controls: false,
             font_profile,
             dialog_fonts: None,
             images: BTreeMap::new(),
@@ -1140,6 +1207,7 @@ impl Assets {
             sprites: BTreeMap::new(),
             sprite_frame: 0,
             sprite_lookup: String::new(),
+            wide_cutscene: None,
             portraits: Default::default(),
             animations: BTreeMap::new(),
             checked_titles: Default::default(),
@@ -1177,7 +1245,15 @@ impl Assets {
         })
     }
 
-    /// 读取已明确登记和打包的字体，运行时不查询系统字体或按文件名隐式替换。
+    /// 移动端只沿用界面字号，字面由平台的默认字体和系统中文回退决定。
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    pub fn font(&self) -> Result<crate::font::FontSource> {
+        let size = self.font_profile["faces"][0]["pixel_size"].as_f64().context("UI font pixel size missing")?;
+        crate::font::FontSource::mobile(size as f32)
+    }
+
+    /// 桌面读取已明确登记和打包的字体。
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub fn font(&self) -> Result<crate::font::FontSource> {
         let faces = self.font_profile["faces"]
             .as_array()
@@ -1313,6 +1389,7 @@ impl Assets {
                     CachedImage {
                         raw,
                         used_frame: self.sprite_frame,
+                        deferred: BTreeMap::new(),
                     },
                 );
             } else {
@@ -1328,25 +1405,126 @@ impl Assets {
 
     /// 将 IMG 原始颜色转换为 RGBA 并缓存，保留裁剪位置和逻辑画布尺寸。
     pub fn sprite(&mut self, path: &str, index: i32) -> Result<Sprite> {
+        self.sprite_if_visible(path, index, |_, _| true)?.context("missing requested sprite")
+    }
+
+    /// 先解析 IMG 引用帧的裁剪边和实际尺寸，只有需要绘制时才解压像素、续用解码缓存。
+    pub(crate) fn sprite_if_visible(
+        &mut self,
+        path: &str,
+        index: i32,
+        visible: impl Fn([i32; 2], [usize; 2]) -> bool,
+    ) -> Result<Option<Sprite>> {
         ensure!(index >= 0, "negative IMG frame index");
         Self::sprite_key(&mut self.sprite_lookup, path);
         let path = std::mem::take(&mut self.sprite_lookup);
-        if let Some(image) = self.images.get_mut(&path) {
-            image.used_frame = self.sprite_frame;
-        }
         let key = (path, index as usize);
         if let Some(entry) = self.sprites.get_mut(&key) {
+            if !visible(entry.sprite.trim, [entry.sprite.width, entry.sprite.height]) {
+                self.sprite_lookup = key.0;
+                return Ok(None);
+            }
             entry.used_frame = self.sprite_frame;
+            if let Some(image) = self.images.get_mut(&key.0) {
+                image.used_frame = self.sprite_frame;
+            }
             self.sprite_lookup = key.0;
-            return Ok(entry.sprite.clone());
+            return Ok(Some(entry.sprite.clone()));
         }
         let path = &key.0;
+        if let Some(&(trim, size)) = self.images.get(path).and_then(|img| img.deferred.get(&key.1))
+            && !visible(trim, size)
+        {
+            self.sprite_lookup = key.0;
+            return Ok(None);
+        }
         let image = self.sprite_image(path.clone())?;
         let (_, frame) = image
             .resolve(index as usize)
             .with_context(|| format!("IMG {path} frame {index}"))?;
+        let trim = [frame.trim_x as i32, frame.trim_y as i32];
+        let size = [frame.width as usize, frame.height as usize];
+        if !visible(trim, size) {
+            self.images.get_mut(path).unwrap().deferred.insert(key.1, (trim, size));
+            self.sprite_lookup = key.0;
+            return Ok(None);
+        }
+        let sprite = Self::decode_sprite(&image, key.1, frame)?;
+        let stored = self.images.get_mut(path).unwrap();
+        stored.used_frame = self.sprite_frame;
+        stored.deferred.remove(&key.1);
+        self.sprites.insert(
+            key,
+            CachedSprite {
+                sprite: sprite.clone(),
+                used_frame: self.sprite_frame,
+            },
+        );
+        Ok(Some(sprite))
+    }
+
+    /// 静态背景的上沿独立查询，不能将同名补图挂进普通 IMG 的查找表。
+    pub(crate) fn background_upper(path: &str, index: i32) -> Result<Option<Sprite>> {
+        Self::background_part(BACKGROUND_UPPER, path, index)
+    }
+
+    /// 用左边界原图帧号查找独立左边列，透明占位帧不参与地形绘制。
+    pub(crate) fn background_left(path: &str, index: i32) -> Result<Option<Sprite>> {
+        Self::background_part(BACKGROUND_LEFT, path, index)
+    }
+
+    /// TWN 和 DGN 使用同一套带框插图。原始 640 画幅或缺少配套补图时沿用原控件。
+    pub(crate) fn wide_cutscene(
+        &mut self, path: &str, frame: i32, original: &Sprite, width: usize,
+    ) -> Result<Option<&Sprite>> {
+        use crate::town::{VIEW_WIDTH, mobile};
+        if width <= VIEW_WIDTH as usize || width > mobile::WIDTH as usize {
+            return Ok(None);
+        }
+        if !self.wide_cutscene.as_ref().is_some_and(|entry| {
+            entry.width == width && entry.frame == frame && entry.path == path
+        }) {
+            let picture = Self::background_part(CUTSCENE_SIDES, path, frame)?
+                .map(|sides| original.with_cutscene_frame(&sides, width))
+                .transpose()?;
+            self.wide_cutscene = Some(WideCutscene { path: path.into(), frame, width, picture });
+        }
+        Ok(self.wide_cutscene.as_ref().and_then(|entry| entry.picture.as_ref()))
+    }
+
+    /// 复用标准 NPK 目录和 IMG 引用解析，仅在准备场景时读取补图。
+    fn background_part(bytes: &[u8], path: &str, index: i32) -> Result<Option<Sprite>> {
+        let mut package = Archive::new(
+            std::io::Cursor::new(bytes),
+            &dnf_npk::FILENAME_KEY,
+            Default::default(),
+        )?;
+        let mut key = String::new();
+        Self::sprite_key(&mut key, path);
+        let Some(entry) = package.find(&key) else {
+            return Ok(None);
+        };
+        let raw = package.read_entry(entry)?;
+        let image = Image::parse(&raw)?;
+        let index = usize::try_from(index)?;
+        if index >= image.frames().len() {
+            return Ok(None);
+        }
+        let (_, frame) = image.resolve(index)?;
+        if frame.empty {
+            return Ok(None);
+        }
+        Ok(Some(Self::decode_sprite(&image, index, frame)?))
+    }
+
+    /// 普通素材和背景上沿共用相同的色深展开、透明度及裁剪规则。
+    fn decode_sprite(
+        image: &Image<'_>,
+        index: usize,
+        frame: &dnf_npk::img::PixelFrame,
+    ) -> Result<Sprite> {
         let mut pixels = Vec::new();
-        if let Some(raw) = image.decode_frame(index as usize)? {
+        if let Some(raw) = image.decode_frame(index)? {
             let chunks = raw.chunks_exact(if frame.color == 16 { 4 } else { 2 });
             pixels.reserve_exact(chunks.len());
             for chunk in chunks {
@@ -1376,7 +1554,7 @@ impl Assets {
                 pixels.push(rgba);
             }
         }
-        let sprite = Sprite {
+        Ok(Sprite {
             width: frame.width as usize,
             height: frame.height as usize,
             canvas: [frame.canvas_width as i32, frame.canvas_height as i32],
@@ -1384,20 +1562,77 @@ impl Assets {
             pixels: Arc::new(pixels),
             additive: Default::default(),
             raster: Default::default(),
-        };
-        self.sprites.insert(
-            key,
-            CachedSprite {
-                sprite: sprite.clone(),
-                used_frame: self.sprite_frame,
-            },
-        );
-        Ok(sprite)
+        })
     }
 }
 
 #[cfg(test)]
 mod cache_tests {
+    /// 逐行校验左补图和原图边界，防止空帧或其它原始图块被误用。
+    #[test]
+    fn left_background_join() -> anyhow::Result<()> {
+        use super::{Archive, Assets, BACKGROUND_LEFT, Image};
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dnf-client");
+        let mut assets = Assets::open(&root)?;
+        assets.mount("dungeon-maps-resources.json")?;
+        let mut pack = Archive::new(
+            std::io::Cursor::new(BACKGROUND_LEFT),
+            &dnf_npk::FILENAME_KEY,
+            Default::default(),
+        )?;
+        let mut joined = 0;
+        for i in 0..pack.entries().len() {
+            let path = pack.entries()[i].path.clone();
+            let data = pack.read_entry(i)?;
+            let image = Image::parse(&data)?;
+            for n in 0..image.frames().len() {
+                let side = Assets::background_left(&path, n as i32)?;
+                if image.resolve(n)?.1.empty {
+                    assert!(side.is_none());
+                    continue;
+                }
+                let side = side.unwrap();
+                let base = assets.sprite(&path, n as i32)?;
+                assert_eq!(side.height, base.height);
+                for y in 0..base.height {
+                    assert_eq!(side.pixels[(y + 1) * side.width - 1], base.pixels[y * base.width]);
+                }
+                joined += 1;
+            }
+        }
+        assert!(joined > 0);
+        Ok(())
+    }
+
+    /// 以实际原包的首行核对补图末行，复查同名路径未覆盖原图和其它帧。
+    #[test]
+    fn upper_background_join() -> anyhow::Result<()> {
+        use super::{Archive, Assets, BACKGROUND_UPPER};
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dnf-client");
+        let mut assets = Assets::open(&root)?;
+        assets.mount("dungeon-maps-resources.json")?;
+        let pack = Archive::new(
+            std::io::Cursor::new(BACKGROUND_UPPER),
+            &dnf_npk::FILENAME_KEY,
+            Default::default(),
+        )?;
+        assert!(!pack.entries().is_empty());
+        for entry in pack.entries() {
+            let original = assets.sprite(&entry.path, 0)?;
+            let top = Assets::background_upper(&entry.path, 0)?.unwrap();
+            assert_eq!(top.width, original.width);
+            assert_eq!(top.trim, [0; 2]);
+            assert!(top.height > 0 && top.height < original.height);
+            let last = &top.pixels[(top.height - 1) * top.width..];
+            for (a, b) in last.iter().zip(original.pixels.iter()) {
+                assert!(a == b || (a[3] == 0 && b[3] == 0), "{}", entry.path);
+            }
+            assert!(Assets::background_upper(&entry.path, 1)?.is_none());
+            assert_eq!(assets.sprite(&entry.path, 0)?.pixels, original.pixels);
+        }
+        Ok(())
+    }
+
     /// 生成记录更新不能中断换房，实际使用的文件、包和缺图声明仍然必须匹配。
     #[test]
     fn vilmark_manifest() -> anyhow::Result<()> {
@@ -1620,6 +1855,44 @@ mod cache_tests {
         }
     }
 
+    /// 离屏重复提交不能续用缓存。压缩正文和像素都被清理后，再入屏仍按原 NPK 解码。
+    #[test]
+    fn jungle_effect_cache_lifetime() -> Result<()> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dnf-client");
+        let mut assets = Assets::open(&root)?;
+        assets.mount("dungeon-monster-objects-resources.json")?;
+        let path = "sprite/monster/hunter/sonic.img";
+        let key = (path.to_owned(), 0);
+        assets.begin_frame();
+        assert!(assets.sprite_if_visible(path, 0, |_, _| false)?.is_none());
+        let geometry = assets.images[path].deferred[&0];
+        assert!(!assets.sprites.contains_key(&key));
+        assets.begin_frame();
+        assert!(assets.sprite_if_visible(path, 0, |_, _| false)?.is_none());
+        assert_eq!(assets.images[path].used_frame, 1);
+        let expected = assets.sprite(path, 0)?;
+        assert_eq!(geometry, (expected.trim, [expected.width, expected.height]));
+        assert!(!expected.pixels.is_empty() && assets.images[path].deferred.is_empty());
+        let mut current = expected.clone();
+        current.pixels = Arc::new(Vec::with_capacity(16 * 1024 * 1024 / 4 + 1));
+        assets.sprites.insert(("pressure".into(), 0), CachedSprite {sprite: current, used_frame: 64});
+        assets.images.insert("pressure".into(), CachedImage {
+            raw: Vec::with_capacity(8 * 1024 * 1024 + 1),
+            used_frame: 64,
+            deferred: BTreeMap::new(),
+        });
+        assets.sprite_frame = 64;
+        assert!(assets.sprite_if_visible(path, 0, |_, _| false)?.is_none());
+        assert_eq!(assets.images[path].used_frame, 2);
+        assert_eq!(assets.sprites[&key].used_frame, 2);
+        assets.finish_frame();
+        assert!(!assets.sprites.contains_key(&key) && !assets.images.contains_key(path));
+        let actual = assets.sprite(path, 0)?;
+        assert!(actual.pixels == expected.pixels);
+        assert!(!Arc::ptr_eq(&actual.pixels, &expected.pixels));
+        Ok(())
+    }
+
     /// 压缩正文回收后必须能从已校验的原条目恢复完全相同的像素与几何。
     #[test]
     fn evicted_images_reload_original_pixels() -> Result<()> {
@@ -1637,6 +1910,7 @@ mod cache_tests {
             CachedImage {
                 raw: vec![0; 9 * 1024 * 1024],
                 used_frame: 63,
+                deferred: BTreeMap::new(),
             },
         );
         assets.sprite_frame = 64;
@@ -1652,3 +1926,6 @@ mod cache_tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/wide_audit/source.rs"));

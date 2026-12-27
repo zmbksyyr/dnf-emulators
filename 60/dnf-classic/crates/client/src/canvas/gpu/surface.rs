@@ -51,13 +51,15 @@ enum Target {
 
 pub(crate) struct WgpuWindow {
     renderer: Renderer,
-    surface: Option<wgpu::Surface<'static>>,
-    #[cfg(windows)]
-    instance: wgpu::Instance,
+    surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     pipeline: wgpu::RenderPipeline,
     view: wgpu::Buffer,
     group: wgpu::BindGroup,
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    letters: wgpu::Buffer,
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    text_revision: Option<u64>,
     pub(super) description: String,
     configured: bool,
     presenter: Option<Presenter>,
@@ -123,10 +125,11 @@ impl WgpuWindow {
         });
         renderer.check()?;
         let view = buffer(device, 32, Usage::UNIFORM | Usage::COPY_DST);
+        let letters = buffer(device,4,Usage::STORAGE | Usage::COPY_DST);
         let group = bindings(
             device,
             pipeline.get_bind_group_layout(0),
-            &[&renderer.pixels, &view],
+            &[&renderer.pixels, &view, &letters],
         );
         renderer.check()?;
         let info = adapter.get_info();
@@ -148,36 +151,21 @@ impl WgpuWindow {
         let presenter = None;
         Ok(Self {
             renderer,
-            surface: Some(surface),
-            #[cfg(windows)]
-            instance: instance.clone(),
+            surface,
             config,
             pipeline,
             view,
             group,
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            letters,
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            text_revision: None,
             description,
             configured: false,
             #[cfg(target_os = "macos")]
             shared: None,
             presenter,
         })
-    }
-
-    /// 软件绘制期间释放与窗口关联的交换链，保留设备、队列、缓冲区和管线。
-    #[cfg(windows)]
-    pub(super) fn park(&mut self) {
-        self.surface = None;
-        self.configured = false;
-    }
-
-    /// 在 HWND 所属线程重新绑定同一窗口，下一次呈现重新读取尺寸。
-    #[cfg(windows)]
-    pub(super) fn attach(&mut self, window: &std::sync::Arc<winit::window::Window>) -> Result<()> {
-        self.renderer.check()?;
-        if self.surface.is_none() {
-            self.surface = Some(self.instance.create_surface(window.clone())?);
-        }
-        Ok(())
     }
 
     /// 保存指令顺序并编码本帧合成任务。
@@ -242,7 +230,7 @@ impl WgpuWindow {
             wgpu::PresentMode::AutoNoVsync
         };
         let r = &mut self.renderer;
-        let surface = self.surface.as_ref().context("GPU 未绑定窗口")?;
+        let surface = &self.surface;
         if !self.configured
             || self.config.width != width
             || self.config.height != height
@@ -280,12 +268,23 @@ impl WgpuWindow {
                     canvas.width as u32,
                     canvas.height as u32,
                     self.config.format.is_srgb() as u32,
-                    0,
+                    cfg!(any(target_os = "android", target_os = "ios")) as u32,
                 ],
             ];
             r.queue
                 .write_buffer(&self.view, 0, bytemuck::cast_slice(&params));
             self.configured = true;
+        }
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        if self.text_revision != Some(canvas.text_revision()) {
+            let bytes = bytemuck::cast_slice(canvas.text_pixels());
+            if self.letters.size() < bytes.len() as u64 {
+                self.letters = buffer(&r.device,(bytes.len() as u64).next_power_of_two(),Usage::STORAGE | Usage::COPY_DST);
+                self.group = bindings(&r.device,self.pipeline.get_bind_group_layout(0),
+                    &[&r.pixels,&self.view,&self.letters]);
+            }
+            r.queue.write_buffer(&self.letters,0,bytes);
+            self.text_revision=Some(canvas.text_revision());
         }
         let start = sample.as_ref().map(|_| Instant::now());
         let mut acquire = || -> Result<Option<Target>> {

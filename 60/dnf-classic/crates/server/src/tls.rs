@@ -81,6 +81,7 @@ pub fn configs(local: bool) -> Result<(Arc<ServerConfig>, Arc<ServerConfig>)> {
 pub struct Socket {
     pub tcp: TcpStream,
     deadline: Option<Instant>,
+    readiness: Option<(Arc<polling::Poller>,polling::Events)>,
 }
 impl Read for Socket {
     /// 认证前每次底层读取都受同一绝对截止时间约束，包括 TLS 半包。
@@ -90,6 +91,16 @@ impl Read for Socket {
                 .checked_duration_since(Instant::now())
                 .ok_or(io::ErrorKind::TimedOut)?;
             self.tcp.set_read_timeout(Some(left))?;
+        }
+        if let Some((poller,events))=&mut self.readiness{
+            events.clear();
+            // 通知唤醒和定时维护都返回外层 TownReader，保留 rustls 已收到的半帧。
+            if poller.wait(events,Some(Duration::from_millis(20)))?==0{
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+            let result=self.tcp.read(bytes);
+            poller.modify(&self.tcp,polling::Event::readable(1))?;
+            return result;
         }
         self.tcp.read(bytes)
     }
@@ -104,7 +115,29 @@ impl Write for Socket {
         self.tcp.flush()
     }
 }
+impl Drop for Socket {
+    /// 先注销系统等待，再由 Rust 关闭连接。
+    fn drop(&mut self){let _=self.stop_notifications();}
+}
+
 impl Socket {
+    /// 每个在线连接只有一个等待线程，入队即可唤醒，无须等到下一次读超时。
+    pub(super) fn notifications(&mut self)->io::Result<Arc<polling::Poller>>{
+        self.stop_notifications()?;
+        let poller=Arc::new(polling::Poller::new()?);
+        let events=polling::Events::with_capacity(std::num::NonZeroUsize::MIN);
+        // 安全性：tcp 由 Socket 独占，退选角和 Drop 均先 delete 再关闭 tcp。
+        unsafe {poller.add(&self.tcp,polling::Event::readable(1))?;}
+        self.readiness=Some((poller.clone(),events));
+        Ok(poller)
+    }
+
+    /// 返回角色列表后恢复普通的频道读取。
+    pub(super) fn stop_notifications(&mut self)->io::Result<()>{
+        if let Some((poller,_))=self.readiness.take(){poller.delete(&self.tcp)?;}
+        Ok(())
+    }
+
     /// 登录成功后恢复原频道空闲超时。
     pub fn authenticated(&mut self) -> Result<()> {
         self.deadline = None;
@@ -113,12 +146,13 @@ impl Socket {
     }
 }
 
-/// 完成 TLS 协商后发送独立随机票据；此时仍未取得中继权限。
-pub fn channel(tcp: TcpStream, config: Arc<ServerConfig>) -> Result<(Channel, Ticket)> {
+/// TLS 与 PVF 校验共用认证前截止时间。版本通过才签发票据，此时仍未取得中继权限。
+pub fn channel(tcp: TcpStream, config: Arc<ServerConfig>, pvf: &tls::PvfCheck) -> Result<(Channel, Ticket)> {
     tcp.set_nodelay(true)?;
     tcp.set_write_timeout(Some(Duration::from_secs(5)))?;
     let mut sock = Socket {
         tcp,
+        readiness: None,
         deadline: Some(Instant::now() + Duration::from_secs(10)),
     };
     let mut conn = ServerConnection::new(config)?;
@@ -128,6 +162,11 @@ pub fn channel(tcp: TcpStream, config: Arc<ServerConfig>) -> Result<(Channel, Ti
         "channel TLS protocol required"
     );
     let mut stream = StreamOwned::new(conn, sock);
+    if let Err(error) = pvf.verify(&mut stream, rand::random()) {
+        stream.conn.send_close_notify();
+        let _ = stream.flush();
+        return Err(error);
+    }
     let ticket = rand::random::<Ticket>();
     stream.write_all(&ticket)?;
     stream.flush()?;

@@ -57,15 +57,16 @@ impl Scene {
 /// 绘制顺序为霸体、取消帧、当前外观。每个对象只记录一次层范围，不复制角色控件。
 pub(crate) struct BodyEffects {
     armor: Option<ArmorFrame>,
+    outline: Option<[u8;4]>,
     cancel: Option<(Frame, CancelFrame)>,
     redraw: Option<(usize, [u8; 4])>,
     layers: usize,
     body: usize,
 }
 impl BodyEffects {
-    /// 怪物的主体和装备沿用与角色相同的八向剪影绘制。
-    pub(crate) fn monster(armor: ArmorFrame, layers: usize, body: usize) -> Self {
-        Self { armor: Some(armor), cancel: None, redraw: None, layers, body }
+    /// 4087E0 的普通八向描边保留装备层，与霸体的加法剪影分开。
+    pub(crate) fn monster(armor: Option<ArmorFrame>, outline: Option<[u8;4]>, layers: usize, body: usize) -> Option<Self> {
+        (armor.is_some() || outline.is_some()).then_some(Self { armor, outline, cancel: None, redraw: None, layers, body })
     }
 
     /// 原 AD8760 从负层遍历到主体、非负层。开启过滤时负层首帧为 LINEARDODGE
@@ -79,6 +80,9 @@ impl BodyEffects {
     ) -> Result<()> {
         if let Some((start, rgba)) = self.redraw {
             return draw_body_pass(scene, start..start + self.layers, assets, canvas, rgba, [0; 2]);
+        }
+        if let Some(rgba)=self.outline {
+            draw_body_outline(scene,first..first+self.layers,assets,canvas,rgba)?;
         }
         let mirrored = scene.mirrored_animations.contains(&first);
         let position = scene.states[first].position;
@@ -531,6 +535,7 @@ impl ActorView {
                     assets,
                 )?;
                 scene.sync_game_animation(id, &eye.animation, false, eye.scale)?;
+                scene.states[id.index()].screen_placement = Some(eye.placement);
                 scene.set_alpha(id, eye.alpha)?;
             }
         }
@@ -692,14 +697,13 @@ impl ActorView {
         let appearances=&cache.as_ref().context("missing temporary equipment composition")?.1;
         let screen = world.screen_position(actor.runtime.position(), Layer::Normal);
         if let Some(layer) = &actor.effects.mono_layer {
-            let alpha = layer.alpha(world.screen_position(layer.origin, Layer::Normal), actor.runtime.resources.now_ms);
+            let alpha = layer.alpha(|| world.in_view(layer.origin), actor.runtime.resources.now_ms);
             if alpha != 0 {
                 scene.mono_layers.push((layer.layer.draw_order(), layer.frame, alpha));
             }
         }
         for flash in &actor.effects.flashes {
-            let [x, y] = world.screen_position(flash.origin, Layer::Normal);
-            if (0..640).contains(&x) && (0..480).contains(&y)
+            if world.in_view(flash.origin)
                 && let Some(rgba) = flash.sample(actor.runtime.resources.now_ms)
                 && rgba[3] != 0
             {
@@ -832,6 +836,7 @@ impl ActorView {
                 {
                     scene.actor_effects.insert(scene.states.len(), BodyEffects {
                         armor: None,
+                        outline: None,
                         cancel: None,
                         redraw: Some((start, rgba)),
                         layers: appearance.layers.len(),
@@ -858,7 +863,8 @@ impl ActorView {
                 if let Some(alpha)=alpha {scene.states[id.index()].animation_alpha=Some(alpha);}
                 if effect.clip_ground {
                     // 643C21..643C99 只画地面线以上的两个剑身图层。
-                    scene.set_clip(id,Some([-at[0],-at[1],640,at[1].max(0)]))?;
+                    let view = world.screen_view();
+                    scene.set_clip(id, Some([view.left - at[0], -at[1], view.width, at[1].max(0)]))?;
                 }
             }
             Ok(())
@@ -952,6 +958,7 @@ impl ActorView {
                 first,
                 BodyEffects {
                     armor: effects.armor,
+                    outline: None,
                     cancel,
                     redraw: None,
                     layers: appearance.layers.len(),

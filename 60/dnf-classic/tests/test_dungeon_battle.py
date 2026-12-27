@@ -449,6 +449,12 @@ class DungeonBattle(unittest.TestCase):
 
     def test_ridge_upper_slash(self):
         """正式山脊首房装备无影剑，确认上挑和追加段同时命中后，存活的怪物离地再落地。"""
+        # MAP 5601 的第二名战士在右门左侧 106、上方 25，门图块合入后再向左修正 12 像素。
+        source = session.Archive.open(session.PVF).read('map/charnakridge/s5601.map').decode('cp949')
+        gx, gy = session.numbers(source, 'pathgate pos', 8)[2:4]
+        spawn = list(map(int, session.block(source, 'monster').split()[13:16]))
+        self.assertEqual(spawn, [gx - 106, gy - 25, 0])
+        resolved = [spawn[0] - 12, spawn[1], spawn[2]]
         self.create()
         with closing(sqlite3.connect(self.root / 'characters.sqlite')) as db, db:
             db.execute('UPDATE characters SET level=60')
@@ -487,12 +493,14 @@ class DungeonBattle(unittest.TestCase):
                         self.assertIn(27098, [e['item'] for e in r['appearance']])
                     held = []
                     monsters = r['battle']['monsters']
-                    if not i and any(g['object'] in (604, 605) for g in r['gates']):
-                        # 实际门图块从 x=768 禁行，出生 x=759 的战士脚底半宽为 20。
-                        gate_uid = monsters[1]['uid']
-                        self.assertEqual(monsters[1]['position'], [747, 374, 0])
+                    if not i:
+                        for gate in r['gates']:
+                            if gate['object'] in (604, 605):
+                                self.assertEqual(gate['position'], [gx, gy])
+                                gate_uid = monsters[1]['uid']
+                                self.assertEqual(monsters[1]['position'], resolved)
                     if gate_uid is not None:
-                        gate_moved |= any(m['uid'] == gate_uid and m['position'][0] < 747 for m in monsters)
+                        gate_moved |= any(m['uid'] == gate_uid and m['position'][0] < resolved[0] for m in monsters)
                     if peaks:
                         for m in monsters:
                             uid, z = m['uid'], m['position'][2]
@@ -620,7 +628,7 @@ class DungeonBattle(unittest.TestCase):
         peer.read_player_sync()
         self.assertEqual(peer.receive(), (0, 5, struct.pack('<HHB', 1, index, 1)))
 
-    def fight(self, client, index, pair=None, recovery_only=False):
+    def fight(self, client, index, pair=None, recovery_only=False, *, frame_limit=4500):
         """从上一帧读取场景，下一帧仅交给客户端键盘和时间。"""
         keys, seen, rooms = {}, set(), set()
         path, goal, current = [], None, None
@@ -640,7 +648,7 @@ class DungeonBattle(unittest.TestCase):
         grid = None
         clicked = False
         samples_taken = set()
-        for i in range(4500):
+        for i in range(frame_limit):
             keys = {k: k in held for k in set(held) | set(keys)}
             step = dict(ms=32, keys=keys, passable=grid is None)
             if i and b.get('reward'):

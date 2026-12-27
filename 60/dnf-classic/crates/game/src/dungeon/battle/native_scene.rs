@@ -662,8 +662,9 @@ impl Battle {
         inventory.extend(
             self.monsters
                 .iter()
-                .flat_map(|m| m.objects.instances.iter().filter(|o| !o.dead)
-                    .map(move |o| o.candidate_in(m.identity()))),
+                .flat_map(|m| m.objects.inactive_candidates(Some(m.identity())).chain(
+                    m.objects.instances.iter().filter(|o| !o.dead)
+                        .map(move |o| o.candidate_in(m.identity())))),
         );
         for p in std::iter::once(player)
             .chain(others.iter().copied())
@@ -680,13 +681,18 @@ impl Battle {
             .iter()
             .map(|c| c.key)
             .collect::<std::collections::HashSet<_>>();
-        // MAP 机关没有所属角色。其余被动对象已从本帧各表取得，禁止从上帧快照捡回已销毁的实例。
+        // 房间注销过的身份不能从上帧 ACT 快照补回。同一场景仍可能有外部登记的怪物和无主机关。
+        seen.extend(self.monsters.iter().filter(|m| m.acknowledged).map(|m| Key::Monster(m.identity())));
         inventory.extend(
             player
                 .objects
                 .action_scene()
                 .iter()
-                .filter(|c| !matches!(c.key, Key::Passive(Some(_), _)) && seen.insert(c.key))
+                .filter(|c| match c.key {
+                    Key::Monster(id) => !self.summons.retired.contains(&id) && seen.insert(c.key),
+                    Key::Passive(None, _) | Key::Summon(_) => seen.insert(c.key),
+                    Key::Passive(Some(_), _) | Key::Character(_) => false,
+                })
                 .copied(),
         );
         let inventory: Arc<[Candidate]> = inventory.into();
@@ -696,7 +702,13 @@ impl Battle {
         } else {
             inventory.clone()
         };
+        let plants=self.monsters.iter().any(|m|m.objects.instances.iter().any(|o|o.plant_device()))
+            .then(||self.plant_targets(std::iter::once(player).chain(others.iter().copied())));
         for m in &mut self.monsters {
+            if let Some(targets)=&plants {
+                m.objects.plant_targets=targets.clone();
+                for o in &mut m.objects.instances {o.set_plant_basis(self.summon_basis);}
+            }
             m.objects.hold_targets=holds.clone();
             m.objects.install_native_targets(targets.clone());
             if m.acknowledged {

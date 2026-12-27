@@ -126,7 +126,7 @@ impl Monster {
                 .sound_groups
                 .push((17, Some("ROBOT_CLICK_LOOP")));
         }
-        if self.info.monster_index == 50070 {
+        if self.ivan_captain() {
             self.advance_ivan_tint(now);
         }
         if self.ivan() || self.info.monster_index == 60011 {
@@ -211,10 +211,18 @@ impl Monster {
 
     /// 85852B 清空当前攻击的元素集合，再写入所选属性。共享模板与其他实例不变。
     pub(super) fn enchanted_attack(&self, attack: &AttackInfo) -> Option<AttackInfo> {
-        let element = self.vilmark.as_ref()?.element?;
+        let element = self.vilmark.as_ref().and_then(|v| v.element);
+        if element.is_none() && (!attack.weapon_damage_apply || self.attack_motion.enchantments.is_empty()) {
+            return None;
+        }
         let mut current = attack.clone();
-        current.elemental_properties.clear();
-        current.elemental_properties.insert(element);
+        for e in &self.attack_motion.enchantments {
+            e.install(&mut current, self.attack_motion.started);
+        }
+        if let Some(element) = element {
+            current.elemental_properties.clear();
+            current.elemental_properties.insert(element);
+        }
         Some(current)
     }
 
@@ -242,10 +250,20 @@ impl Monster {
         native_rtti::krazy_ivan(self.info.monster_index)
     }
 
+    /// 84AD3A…84AD63 的 +3064 是模板变体，与房间的精英或领主类型无关。
+    pub(super) fn ivan_captain(&self) -> bool {
+        self.info.monster_index == 50070
+    }
+
+    /// 84AFAB、84AFE8 经 +1D8 取两份 MOB 各自的追击增量，84AFF2 覆盖 +2460 第七项。
+    pub(super) fn ivan_pursuit_speed(&self) -> i32 {
+        self.data.vilmark.as_ref().unwrap().ints[if self.ivan_captain() { 2 } else { 6 }]
+    }
+
     /// 848834 的 40008 与其他 4FA8F0 来源共享生成和接收流程。
     pub(super) fn ivan_level(&self) -> Option<i32> {
         self.ivan().then(|| {
-            self.data.vilmark.as_ref().unwrap().ints[if self.info.monster_index == 50070 {
+            self.data.vilmark.as_ref().unwrap().ints[if self.ivan_captain() {
                 1
             } else {
                 4
@@ -270,7 +288,7 @@ impl Monster {
         if !self.ivan() || self.hp <= 0 || self.act_destroyed {
             return None;
         }
-        let captain = self.info.monster_index == 50070;
+        let captain = self.ivan_captain();
         if !front {
             return captain.then(|| (self.vilmark.as_ref().unwrap().tint_offset, [255, 0, 0, 200]));
         }
@@ -295,7 +313,7 @@ impl Monster {
         projectile: Option<u32>,
         now: i32,
     ) -> Result<()> {
-        let captain = self.info.monster_index == 50070;
+        let captain = self.ivan_captain();
         let p = &self.data.vilmark.as_ref().unwrap().ints;
         if !captain
             && ((self.position()[0] - x).abs() < p[3]
@@ -605,7 +623,7 @@ impl Monster {
         map: &CNRDMap,
         now: i32,
     ) -> Result<()> {
-        if self.info.monster_index == 50070 {
+        if self.ivan_captain() {
             self.advance_ivan_tint(now);
         }
         match self.info.monster_index {

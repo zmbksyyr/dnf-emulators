@@ -21,6 +21,16 @@ impl Monster {
         self.removed_equipment.extend(slots);
         self.refresh_instance_clip();
     }
+    /// 5B78C0 仅染色仍在穿戴的武器层，附加寿命独立于已安装的攻击资料。
+    pub fn weapon_overlay(&self, index: usize) -> Option<(i16, [u8; 4])> {
+        let slots = self.equipment_motion.as_ref().map_or_else(
+            || self.attack_body().equipment_slots.as_slice(), |m| m.slots.as_slice());
+        if slots.get(index) != Some(&Some(9)) || !self.layer_enabled(index) {
+            return None;
+        }
+        self.enchantments.iter().rev().find_map(|e| e.color(self.last.unwrap_or(self.created)))
+    }
+
     /// 身体没有装备槽，不能随着帽子、护腕或鞋被卸下而隐藏。
     pub fn layer_enabled(&self, index: usize) -> bool {
         self.equipment_motion.as_ref().map_or_else(
@@ -30,11 +40,11 @@ impl Monster {
     }
     /// 每次都从原主体框与仍穿戴的装备框重建，避免累计缩放或从重复的框值推测来源。
     pub(super) fn refresh_instance_clip(&mut self) {
-        let scale = self.knight_scale();
+        let scale = self.instance_scale();
         let motion=self.attack_body();
         let (tag,index)=&motion.declaration;
         let temporary=self.temporary_equipment.layers_at(tag,*index).collect::<Vec<_>>();
-        if self.knight.is_none() && self.removed_equipment.is_empty() && temporary.is_empty()
+        if self.knight.is_none() && scale == 1. && self.removed_equipment.is_empty() && temporary.is_empty()
             && self.equipment_motion.is_none() {
             self.equipment_motion=None;
             return;

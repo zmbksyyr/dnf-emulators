@@ -95,6 +95,7 @@ def source(report):
         ('ghoul', 'CNGhoul', None, '7E5440 为公共模式，7E5BA0 和 7E5EB3 均转入此函数。'),
         ('morgan', 'CNGhoulMorgan', (0x6F4, 0x7E58E0), '7E58E0 在公共两层上附加第三层。'),
         ('lightning_kinol', 'CNLightningKinol', (0x194, 0x852260), '852830、852950 的两组落雷和 852D00 状态参数。'),
+        ('vinoshu', 'CNVinoshu', (0x194, 0x83CB50), '83C7D0、83CDF0 按原类读取施法动作和召唤槽。'),
         ('keraha', 'CNKeraha', (0x194, 0x839C10), '8398F0、839A10 的冰针预警沿用同一攻击原槽。'),
         ('dingo', 'CNDingo', (0x194, 0x7E1DD0), '7E1DD0 检查援军与防御，7E26A0 读取各自的恢复量。'),
         ('expeller', 'CNExpeller', (0x194, 0x80AB60), '8149B0 的驱逐者含装备召唤登记，同走 80AB60。'),
@@ -111,6 +112,7 @@ def source(report):
         ('hela', 'CNBurningHela', (0x194, 0x838E80), '838E80 持续灼伤和 8393A0 命中出口。'),
         ('zombie', 'CNZombie', (0x238, 0x8394C0), '8394C0 的撕咬与松开状态。'),
         ('hollow_eye', 'CNZombieHollowEye', (0x194, 0x838310), '838C27 的独立眼球参数和 83832C 的发射。'),
+        ('goblin_goblin', 'CNGoblinGoblin', None, '849F60 为哥布林及其派生类写入各 AI 模式的移动速度增量。'),
         ('krazy_ivan', 'CNGoblinKrazyIvan', (0x4, 0x849060), '849060 接收自爆通知，848E21 创建爆炸物，848E6C 经 +67C 自行销毁。'),
         ('gero', 'CNGoblinGero', (0x238, 0x847710), '84831C 赋初值，CNPrag 的构造器另覆盖投掷物。'),
         ('alex', 'CNHunterAlex', (0x194, 0x81D3F0), '81D3F0 的跳跃和落地。'),
@@ -125,6 +127,7 @@ def source(report):
                 '    matches!(index, '+ ' | '.join(map(str, sorted(indices))) + ')', '}', '']
     # 503F6F 先由最终 +578 决定是否显示，+574 的派生入口另有投影修正。
     for name, slot, entry, comment in (
+        ('base_facing', 0x6C8, 0x5017A0, '50E00E 经 +6C8 调用 5017A0。站立朝向由目标与 +2D4C 决定。'),
         ('alert_before_hit', 0x274, 0x86EB20, '86EB28 在 50A220 检查领主之前另调一次 +5F0。'),
         ('golem_alert', 0x274, 0x7F93F0, '7F9459 在父受击回调之后检查生命和同伴条件。'),
         ('dogri_alert', 0x274, 0x7FA580, '7FA595 直接调用 7F93F0，继承石巨人操纵师的通知。'),

@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+time = "=0.3.55"
 rustls.workspace = true
 rcgen = { version = "0.14", default-features = false, features = ["ring"] }
 anyhow.workspace = true
@@ -14,9 +15,11 @@ dnf-game = { path = "../game" }
 rusqlite = { version = "=0.32.1", features = ["bundled"] }
 pbkdf2 = { version = "=0.12.2", features = ["simple"] }
 rand = "=0.9.2"
+regex = "1"
+polling = "3.11"
+serde.workspace = true
+serde_json.workspace = true
+mysql = { version = "26", default-features = false, features = ["minimal-rust", "rustls-tls-ring"] }
 
 [features]
 packaged = ["dnf-protocol/packaged"]
-
-[dev-dependencies]
-serde_json.workspace = true

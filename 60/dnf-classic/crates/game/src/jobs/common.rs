@@ -26,7 +26,7 @@ pub(crate) use area::{AreaChange, TimedIcon};
 
 // FCD974 的实际查询顺序，受身蹲伏由倒地状态另行查询。
 const BUFFS: [i32; 3] = [176, 175, 180];
-const QUICK: i32 = 190;
+pub(super) const QUICK: i32 = 190;
 const ICON_SPACING: i32 = 30;
 /// 5793D9 在三层开始动画入场之后播放，结束阶段不重播。
 pub(crate) const ICON_SOUND: &str = "BUFF_ICON_SET";
@@ -39,6 +39,7 @@ pub struct Visual {
 }
 
 pub(super) struct TimedEffect {
+    order: u64,
     /// 4CD500 的派生 +40 回调策略；已证空回调的 CNChangeStatus 不因死亡失效。
     pub(super) clear_on_death: bool,
     dispellable: bool,
@@ -467,6 +468,10 @@ impl CommonSkills {
     }
     /// 派生职业读取状态十四正在准备的技能，不以图标或动画路径推断施放身份。
     pub(crate) fn preparing_skill(&self)->Option<i32> {self.preparing}
+    /// 快速起身的持续时间沿用当前等级写入的原最大按住时长。
+    pub(super) fn quick_standing_limit(&self) -> i32 {
+        self.hold[1]
+    }
     /// 5C4A08 → B48BA0 的保护消息和装备共用 4BE277，不修改角色装备的持续时间。
     pub fn protection_alpha(&self) -> Option<u8> {
         self.phased.then_some(crate::character::equipment_effects::buff::PROTECTION_ALPHA)
@@ -486,6 +491,7 @@ impl CommonSkills {
     /// 4770B0 来源不互斥时每次命中各有独立计时，已有实例不被延长或替换。
     pub(crate) fn append_timed_changes(&mut self, skill:i32, now:i32, duration:i32, changes:Vec<ChangeStatus>) {
         self.active.push(TimedEffect {
+            order: crate::character::appendage_order(),
             clear_on_death: false,
             dispellable: false,
             skill, start: now, duration, changes,
@@ -501,7 +507,28 @@ impl CommonSkills {
     }
 
     /// 827DB0 按正在生效的附加判断，不把已学技能当作已施放。
-    pub(crate) fn has_dispellable(&self)->bool {self.active.iter().any(|e|e.dispellable)||self.super_armor.has_dispellable()}
+    pub(crate) fn has_dispellable(&self)->bool {self.active.iter().any(|e|e.dispellable)||self.super_armor.first_dispellable().is_some()}
+
+    /// 7FD610 找到可驱散附加后立即退出，不能调用全量驱散。
+    pub(crate) fn remove_one_dispellable(
+        &mut self,
+        enchantments: &mut Vec<crate::character::equipment_attack::CNEnchantWeapon>,
+    ) -> bool {
+        let armor = self.super_armor.first_dispellable();
+        let skill = self.active.iter().enumerate().find(|(_, e)| e.dispellable);
+        let spell = enchantments.iter().enumerate().find_map(|(i, e)| Some((i, e.dispel_order?)));
+        let first = armor.into_iter().chain(skill.map(|(_, e)| e.order)).chain(spell.map(|(_, o)| o)).min();
+        let Some(first) = first else { return false };
+        if Some(first) == armor {
+            return self.super_armor.remove_one_dispellable();
+        }
+        if let Some((i, _)) = spell.filter(|(_, order)| *order == first) {
+            enchantments.remove(i);
+        } else if let Some((i, _)) = skill {
+            self.active.remove(i);
+        }
+        true
+    }
 
     /// 827FD1 和 6C6CBC 按附加效果逐项解除。装备变化和异常状态不属于主动施放的增益。
     pub(crate) fn disenchant(&mut self) {
@@ -586,6 +613,15 @@ impl CommonSkills {
             .chain(self.sustain.iter().flat_map(|s| &s.changes))
             .chain(self.waves.changes())
             .chain(self.super_armor.changes())
+    }
+
+    /// 状态提示只读取生效中的属性与剩余时间。技能自身维持的效果没有倒计时。
+    pub fn timed_statuses(&self, now: i32) -> impl Iterator<Item = (i32, i32, &[ChangeStatus])> {
+        self.active.iter().filter_map(move |effect| {
+            let remaining = effect.duration.saturating_sub(now.wrapping_sub(effect.start));
+            (Some(effect.skill) != self.held_effect && remaining > 0)
+                .then_some((effect.skill, remaining, effect.changes.as_slice()))
+        })
     }
 
     /// 角色持有的施法效果由统一时钟移除，受击时只查询仍在生效的实例。
@@ -857,6 +893,7 @@ pub(super) fn exit(player: &mut PlayerCharacter, request: &StateRequest) -> Resu
         return Ok(());
     }
     let mut effect = TimedEffect {
+        order: crate::character::appendage_order(),
         // 4E7290 的 175/176 为 D20144，180 为 D1FDAC；两张表的 +40 均为 9A00B0。
         clear_on_death: !matches!(id,175|176|180),
         dispellable: true,

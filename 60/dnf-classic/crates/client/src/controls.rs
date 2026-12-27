@@ -7,12 +7,45 @@ use crate::{
     scene::{Action, ControlId, Hit, Report, Scene, TextLayout},
 };
 use anyhow::{Context, Result};
+use dnf_game::character::action_effects::ScreenPlacement;
 use dnf_pvf::ui::{
     Parameters, TextStyle,
     parameters::{Button, ListBox, NumberSet, Scroll},
 };
 pub(crate) mod package_item_list;
 const COMMON: &str = "interface/windowcommon.img";
+
+/// 相邻物件、地图粒子和独立特效可复用同一张 IMG。只在更换来源时更新缓存键。
+#[derive(Default)]
+struct LastImage(Option<((String, i32), crate::assets::Sprite)>);
+
+impl LastImage {
+    /// 只裁掉完全不可见的帧。重复列、武器光环和覆盖颜色有独立边界或透明度。
+    fn get(
+        &mut self,
+        assets: &mut Assets,
+        image: &(String, i32),
+        visible: impl Fn([i32; 2], [usize; 2]) -> bool,
+    ) -> Result<Option<&crate::assets::Sprite>> {
+        if let Some((key, sprite)) = &self.0 && key == image {
+            if !visible(sprite.trim, [sprite.width, sprite.height]) {
+                return Ok(None);
+            }
+        } else {
+            let Some(sprite) = assets.sprite_if_visible(&image.0, image.1, visible)? else {
+                return Ok(None);
+            };
+            if let Some((key, cached)) = &mut self.0 {
+                key.0.clone_from(&image.0);
+                key.1 = image.1;
+                *cached = sprite;
+            } else {
+                self.0 = Some((image.clone(), sprite));
+            }
+        }
+        Ok(self.0.as_ref().map(|(_, sprite)| sprite))
+    }
+}
 
 /// 普通按钮的布局和四态绘制按同一份 UTF-16 长度规则选择底图。
 pub(crate) fn basic_button_frame(text: &str) -> i32 {
@@ -26,6 +59,7 @@ pub(crate) fn basic_button_frame(text: &str) -> i32 {
 impl Scene {
     /// 使用同一矩形规则登记按钮、列表行和拖动区域。
     pub(crate) fn add_hit(&mut self, index: usize, part: usize, rect: [i32; 4], action: Action) {
+        let rect = self.hud_rect(index, rect);
         self.hits.push(Hit {
             control: index,
             part,
@@ -43,7 +77,8 @@ impl Scene {
         }
         let hover = index >= self.modal_start
             && self.pointer.is_some_and(|p| {
-                crate::input::contains(rect, p) && self.window_allows_hover(index, p)
+                crate::input::contains(self.hud_rect(index, rect), p)
+                    && self.window_allows_hover(index, p)
             });
         if hover && self.pressed == Some((index, part)) {
             2
@@ -80,6 +115,13 @@ impl Scene {
             self.button_state(index, part, rect)
         };
         let frame = button.frames[state];
+        if self.touch_controls && let Some(sprite) = self.touch_sprites.get(&index) {
+            let shade = [255, 255, 182, 112][state];
+            canvas.sprite_styled(sprite, position, SpriteStyle {
+                rgba: [shade, shade, shade, self.states[index].alpha],
+                ..Default::default()
+            });
+        }
         if frame >= 0 && !self.dragging_icon(index) {
             canvas.sprite_styled(
                 &assets.sprite(&button.path, frame)?,
@@ -633,13 +675,24 @@ impl Scene {
         canvas: &mut Canvas,
         cursor_visible: bool,
         hover: Option<crate::town::TownTarget>,
-    ) -> Result<(usize, Option<crate::help::HelpReport>)> {
+    ) -> Result<(usize, Option<crate::help::HelpReport>, bool)> {
         canvas.clip(None);
+        // 教学在插图显现前清全屏黑底。普通选图仍按原场景绘制，直到过场控件真正可见。
+        let mut wide = self.mobile_wide && !self.fullscreen_cutscene
+            || self.fullscreen_cutscene && self.area_cutscene.is_some_and(|id| {
+                let state = &self.states[id.index()];
+                state.alive && !state.visible
+            });
+        let view = crate::town::mobile::ScreenView::new(
+            self.mobile_wide && !self.fullscreen_cutscene && canvas.mobile_surface,
+            canvas.width as i32,
+        );
         canvas.clear(if self.fullscreen_cutscene {
             0
         } else {
             0x27232b
         });
+        if let Some(view) = &self.terrain { view.back(canvas); }
         self.hits.clear();
         let mut help = None;
         let mut drawn = 0;
@@ -647,11 +700,43 @@ impl Scene {
         // AD93DB 使用与投影和粒子相同的当前特效档位。
         let show_auras = assets.effect_monitor.frame(assets.options.game.0[3]).grade > 0;
         // 同帧相邻物件常引用同一 IMG 帧。只借用已解码像素，各实例仍独立计算变换、颜色和裁剪。
-        let mut last_image: Option<((String, i32), crate::assets::Sprite)> = None;
+        let mut last_image = LastImage::default();
         // 即使覆盖层后没有其他控件，也提交第二次绘制。
         let mut next_hit = 0;
+        let mut next_particle = 0;
         let mut bars = 0;
+        #[cfg(not(any(target_os="android",target_os="ios")))]
+        let mut hud = canvas.take_hud(self.hud_layout, false)?;
         for index in 0..=self.states.len() {
+            #[cfg(not(any(target_os="android",target_os="ios")))]
+            {
+                let layout = self.hud_layout;
+                if index == layout.end && let Some(layer) = hud.take() {
+                    canvas.present_hud(layer, layout, false);
+                }
+                // 弹出菜单必须盖住中间的窗口，屏幕外部点击遮罩仍按整幅画面命中。
+                let [first, end] = layout.menu;
+                if first < end {
+                    if index == first {
+                        hud = canvas.take_hud(layout, true)?;
+                    } else if index == end && let Some(layer) = hud.take() {
+                        canvas.present_hud(layer, layout, true);
+                    }
+                }
+            }
+            // 上一控件后登记的同源粒子须先于本层结束处的遮罩、阴影和命中批次。
+            while let Some(p) = self.map_particles.get(next_particle)
+                && p.before == index
+            {
+                next_particle += 1;
+                drawn += 1;
+                let image = p.clip.frames[p.frame].image.as_ref().expect("map particle IMG");
+                if let Some(sprite) = last_image.get(assets, image, |trim, size|
+                    canvas.frame_visible(trim, size, p.position, p.offset, p.style))?
+                {
+                    canvas.sprite_anchored(sprite, p.position, p.offset, p.style);
+                }
+            }
             for &(order, frame, alpha) in &self.mono_layers {
                 if self.map_layer_end[usize::from(order)] == index {
                     Self::draw_mono_layer(assets, canvas, frame, alpha)?;
@@ -666,9 +751,15 @@ impl Scene {
                 let frame = flash.frames.first().context("missing flash frame")?;
                 let (path, number) = frame.image.as_ref().context("missing flash image")?;
                 let mono = assets.sprite(path, *number)?;
-                canvas.sprite_anchored(&mono, [0, 0], frame.position, SpriteStyle {
-                    scale: frame.scale, rgba, effect, ..Default::default()
+                let mut scale = frame.scale;
+                let at = view.fill(&mut scale);
+                canvas.sprite_anchored(&mono, at, frame.position, SpriteStyle {
+                    scale, rgba, effect, ..Default::default()
                 });
+            }
+            if let Some(view) = &self.terrain {
+                if index == self.tile_controls.end { view.sides(canvas); }
+                if index == self.foreground.start { view.shade(canvas); }
             }
             self.shadows.draw(index, self, assets, canvas)?;
             // 在后续控件和前景遮罩之前提交同一位置登记的命中批次。
@@ -686,11 +777,16 @@ impl Scene {
                     front.draw(canvas);
                 }
             }
+            // 与底栏一起进入同一帧的局部重绘，弹窗、模态蒙层与提示均在触控之上。
+            if canvas.mobile_surface && index == self.hud_layout.end
+                && let Some(pad) = &self.touch_pad && !pad.editing() {
+                pad.draw(canvas, assets, font)?;
+            }
             if index == self.states.len() {
                 break;
             }
             if let Some((before, color)) = self.modal_tint && before == ControlId(index) {
-                canvas.rect(0, 0, canvas.width as i32, canvas.height as i32, color);
+                canvas.rect(-canvas.origin_x(), 0, canvas.width as i32, canvas.height as i32, color);
             }
             if self.screen_fade_before == Some(ControlId(index)) {
                 self.draw_screen_fade(assets, canvas)?;
@@ -727,6 +823,11 @@ impl Scene {
             if !self.states[index].alive || !self.states[index].visible {
                 continue;
             }
+            #[cfg(not(any(target_os="android",target_os="ios")))]
+            let canvas = match hud.as_mut() {
+                Some(layer) if self.hud_layout.contains(index) => &mut layer.canvas,
+                _ => &mut *canvas,
+            };
             let profile_start = canvas.profile_start();
             let outer_clip = self.visual_clips.get(&index).map(|rect| {
                 canvas.intersect_clip([
@@ -803,49 +904,53 @@ impl Scene {
                     } else {
                         [x, y]
                     };
-                    let image_ref = self.states[index].image.as_ref().unwrap_or(&image.sprite);
-                    let sprite = assets.sprite(&image_ref.path, image_ref.frame)?;
-                    if let Some(&color) = self.sprite_outlines.get(&index) {
-                        let ([ax, ay], scale) = self.states[index].image_transform.unwrap_or(([0; 2], [1.; 2]));
-                        let style = self.sprite_styles.get(&index).copied()
-                            .unwrap_or(SpriteStyle { scale, ..Default::default() });
-                        canvas.sprite_outline(&sprite, [x + ax, y + ay], [-ax, -ay], SpriteStyle {
-                            effect: 2, effect_rgb: Some(color), ..style
-                        });
-                    }
-                    if let Some(&style)=self.sprite_styles.get(&index) {
-                        if let Some(([ax,ay],_)) = self.states[index].image_transform {
-                            canvas.sprite_anchored(&sprite,[x+ax,y+ay],[-ax,-ay],style);
-                        } else {
-                            canvas.sprite_styled(&sprite,[x,y],style);
+                    let state = &self.states[index];
+                    let image_ref = state.image.as_ref().unwrap_or(&image.sprite);
+                    let custom = self.sprite_styles.get(&index).copied();
+                    let outline = self.sprite_outlines.get(&index).copied();
+                    let tiled = custom.is_none() && self.tiled_images.contains(&index);
+                    let tile = custom.is_none() && self.tile_controls.contains(&index)
+                        && state.image_transform.is_none() && state.image_rgb == [255; 3]
+                        && state.alpha == 255 && state.alpha_ref == 0 && image.effect == 0;
+                    let ([ax, ay], scale) = state.image_transform.unwrap_or(([0; 2], [1.; 2]));
+                    let position = [x + ax, y + ay];
+                    let offset = [-ax, -ay];
+                    let [r, g, b] = state.image_rgb;
+                    let style = custom.unwrap_or(SpriteStyle {
+                        scale, effect: image.effect, alpha_ref: state.alpha_ref,
+                        rgba: [r, g, b, state.alpha], ..Default::default()
+                    });
+                    // PTL 可直接引用 IMG。平铺、地图列和描边的范围超出原图，保留各自的裁剪。
+                    if self.touch_controls && let Some(sprite) = self.touch_sprites.get(&index) {
+                        canvas.sprite_anchored(sprite, position, offset, style);
+                    } else if let Some(sprite) = assets.sprite_if_visible(&image_ref.path, image_ref.frame, |trim, size| {
+                        tiled || tile || outline.is_some() || canvas.frame_visible(trim, size, position, offset, style)
+                    })? {
+                        if let Some(color) = outline {
+                            let base = custom.unwrap_or(SpriteStyle { scale, ..Default::default() });
+                            canvas.sprite_outline(&sprite, position, offset, SpriteStyle {
+                                effect: 2, effect_rgb: Some(color), ..base
+                            });
                         }
-                    } else if self.tiled_images.contains(&index) {
-                        let [w, h] = self.states[index].size.expect("tile size");
-                        canvas.tile(&sprite, [x, y, w, h]);
-                    } else if self.tile_controls.contains(&index)
-                        && self.states[index].image_transform.is_none()
-                        && self.states[index].image_rgb == [255; 3]
-                        && self.states[index].alpha == 255 && self.states[index].alpha_ref == 0
-                        && image.effect == 0
-                    {
-                        canvas.map_tile(&sprite, [x, y], self.tile_camera);
-                    } else {
-                        let ([ax,ay],scale)=self.states[index].image_transform.unwrap_or(([0;2],[1.;2]));
-                        canvas.sprite_anchored(
-                            &sprite,
-                            [x+ax, y+ay],
-                            [-ax,-ay],
-                            SpriteStyle {
-                                scale,
-                                effect: image.effect,
-                                alpha_ref: self.states[index].alpha_ref,
-                                rgba: {
-                                    let [r, g, b] = self.states[index].image_rgb;
-                                    [r, g, b, self.states[index].alpha]
-                                },
-                                ..Default::default()
-                            },
-                        );
+                        if tiled {
+                            let [w, h] = state.size.expect("tile size");
+                            canvas.tile(&sprite, [x, y, w, h]);
+                        } else if tile {
+                            canvas.map_tile(&sprite, [x, y], self.tile_camera);
+                        } else if self.area_cutscene == Some(ControlId(index))
+                            && canvas.mobile_surface
+                            && let Some(picture) = assets.wide_cutscene(
+                                &image_ref.path, image_ref.frame, &sprite, canvas.width,
+                            )?
+                        {
+                            canvas.sprite_anchored(picture, position, offset, style);
+                            wide = true;
+                        } else {
+                            if self.mobile_backgrounds.contains(&index) {
+                                canvas.extend_backdrop(&sprite, position, offset, style);
+                            }
+                            canvas.sprite_anchored(&sprite, position, offset, style);
+                        }
                     }
                 }
                 Parameters::Button(button) => {
@@ -939,12 +1044,13 @@ impl Scene {
                     let player = self.players[index].as_mut().expect("animation created");
                     let initial = if !player.started {
                         player.started = true;
-                        Some(player.clip.frames[player.state.frame].clone())
+                        let frame = &player.clip.frames[player.state.frame];
+                        Some((frame.flag, frame.sound.clone()))
                     } else {
                         None
                     };
-                    if let Some(frame) = initial {
-                        if let Some(flag) = frame.flag {
+                    if let Some((flag, sound)) = initial {
+                        if let Some(flag) = flag {
                             self.players[index]
                                 .as_mut()
                                 .expect("animation created")
@@ -952,7 +1058,7 @@ impl Scene {
                                 .flag = Some(flag);
                             self.emit(index, crate::scene::EventKind::AnimationFlag(flag));
                         }
-                        if let Some(sound) = frame.sound {
+                        if let Some(sound) = sound {
                             self.emit(index, crate::scene::EventKind::Sound(sound));
                         }
                         self.states[index].animation = Some(
@@ -963,18 +1069,16 @@ impl Scene {
                                 .clone(),
                         );
                     }
-                    let mut frame = self.players[index]
+                    let (mut frame, image) = self.players[index]
                         .as_ref()
                         .expect("animation created")
-                        .scaled_visual();
-                    if self.mirrored_animations.contains(&index) {
-                        // 朝向镜像绕 ANI 锚点反射；IMG flip 绕整张画布翻转，会把角色移到屏幕外。
-                        frame.scale[0] = -frame.scale[0];
-                        frame.rotation = -frame.rotation;
-                        if let Some(clip) = &mut frame.clip {
-                            clip[0] = clip[0].wrapping_neg().wrapping_sub(clip[2]);
-                        }
-                    }
+                        .drawing_frame(self.mirrored_animations.contains(&index));
+                    // 在可见性检查前换算锚点和比例，插值、裁剪和最终绘制使用同一帧。
+                    let [x, y] = match self.states[index].screen_placement {
+                        Some(ScreenPlacement::Fill) => view.fill(&mut frame.scale),
+                        Some(ScreenPlacement::Point) => view.point([x, y]),
+                        None => [x, y],
+                    };
                     // AD7F30 覆盖当前帧的图形效果、颜色及透明度，保留控件的另外一层透明度。
                     if let Some([r, g, b, a]) = self.states[index].animation_color {
                         frame.effect = 2;
@@ -997,20 +1101,22 @@ impl Scene {
                     if let Some(alpha) = self.states[index].animation_alpha {
                         frame.rgba[3] = alpha;
                     }
-                    frame.rgba[3] =
-                        ((u32::from(frame.rgba[3]) * u32::from(self.states[index].alpha) + 127)
-                            / 255) as u8;
-                    if let Some(image) = frame.image {
-                        if last_image.as_ref().is_none_or(|(key, _)| key != &image) {
-                            let sprite = assets.sprite(&image.0, image.1)?;
-                            last_image = Some((image, sprite));
-                        }
-                        let sprite = &last_image.as_ref().expect("animation sprite").1;
+                    let style = frame.sprite_style(self.states[index].alpha, self.states[index].alpha_ref);
+                    let repeat = self.background_periods.get(&index).copied();
+                    if let Some(image) = image
+                        && let Some(sprite) = last_image.get(assets, image, |trim, size| {
+                            repeat.is_some() || self.states[index].weapon_attribute.is_some()
+                                || self.states[index].animation_overlay.is_some()
+                                || canvas.frame_visible(trim, size, [x, y], frame.position, style)
+                        })?
+                    {
                         let aura = match self.states[index].weapon_attribute {
                             Some(value) if show_auras => assets.weapon_effect(value)?,
                             _ => None,
                         };
                         let elapsed = self.players[index].as_ref().expect("animation created").state.elapsed_ms;
+                        use crate::map_objects::BackgroundRepeat;
+                        let y = y - repeat.map_or(Ok(0), |r| r.height(elapsed))?;
                         // 每列共用本帧的图像、颜色和时间，裁剪区域仍跟随各自的锚点。
                         let mut draw_at = |x: i32| {
                             let old = if let Some(c) = frame.clip {
@@ -1022,15 +1128,6 @@ impl Scene {
                                 ])
                             } else {
                                 None
-                            };
-                            let style = SpriteStyle {
-                                rgba: frame.rgba,
-                                scale: frame.scale,
-                                rotation: frame.rotation,
-                                flip: frame.flip,
-                                effect: frame.effect,
-                                effect_rgb: frame.effect_rgb,
-                                alpha_ref: self.states[index].alpha_ref,
                             };
                             let draw_aura = |canvas: &mut Canvas, front| {
                                 if let Some(effect) = aura {
@@ -1045,6 +1142,9 @@ impl Scene {
                                 }
                             };
                             draw_aura(canvas, false);
+                            if self.mobile_backgrounds.contains(&index) {
+                                canvas.extend_backdrop(sprite, [x, y], frame.position, style);
+                            }
                             canvas.sprite_anchored(sprite, [x, y], frame.position, style);
                             if let Some(gate)=&self.states[index].draw_gate
                                 && canvas.sprite_submission_visible(sprite,[x,y],frame.position,style) {gate.commit();}
@@ -1064,19 +1164,27 @@ impl Scene {
                                 canvas.clip(old);
                             }
                         };
-                        if let Some(&width) = self.background_periods.get(&index) {
+                        if let Some(BackgroundRepeat::Viewport(width)) = repeat {
                             // 48FD1B..48FD70 在 ADABE0 更新插值后，用当前位移乘缩放判断左右边界。
                             let offset = (frame.position[0] as f32 * frame.scale[0]) as i32;
                             let mut anchor = x % width;
-                            while anchor + offset > 0 {
+                            while anchor + offset > view.left {
                                 anchor -= width;
                             }
-                            while anchor + offset < crate::town::VIEW_WIDTH {
+                            while anchor + offset < view.left + view.width {
                                 draw_at(anchor);
                                 anchor += width;
                             }
+                        } else if let Some(BackgroundRepeat::GravityChangeBack { step, limit, .. }) = repeat {
+                            // 61D950 的附层 X 是相对物件的投影偏移，不能按视窗宽度折回负列。
+                            for dx in (0..limit).step_by(step as usize) {
+                                draw_at(x + dx);
+                            }
                         } else {
                             draw_at(x);
+                            if let Some(offsets) = self.mobile_edges.get(&index) {
+                                for &dx in offsets { draw_at(x + dx); }
+                            }
                         }
                     }
                 }
@@ -1300,7 +1408,7 @@ impl Scene {
                             bold: false, outline: false, line_limit: 1, rgba: [255; 4],
                         })?;
                 }
-                return Ok((drawn, help));
+                return Ok((drawn, help, wide));
             }
             let offset = match &self.specs[index] {
                 Parameters::BasicComboBox(c) if c.editable => 16,
@@ -1316,7 +1424,7 @@ impl Scene {
             };
             self.draw_list(assets, font, canvas, index, &config, [x, top])?;
         }
-        Ok((drawn, help))
+        Ok((drawn, help, wide))
     }
     /// 49331B 和 94FCC7 将 MonoLayer 第零帧按整倍数铺满视口，绘制顺序由所在场景指定。
     fn draw_screen_fade(&self, assets: &mut Assets, canvas: &mut Canvas) -> Result<()> {
@@ -1335,7 +1443,7 @@ impl Scene {
         ];
         canvas.sprite_styled(
             &mono,
-            [0, 0],
+            [-canvas.origin_x(), 0],
             SpriteStyle {
                 scale: scale.map(|s| s as f32),
                 rgba: [255, 255, 255, alpha],
@@ -1378,7 +1486,7 @@ impl Scene {
             content = self.draw_content(assets, font, canvas, cursor_visible, target)?;
         }
         self.resume_buttons(font)?;
-        let (drawn, window_help) = content;
+        let (drawn, window_help, wide) = content;
         let help = self
             .render_help(assets, font, canvas, cursor_visible, None)?
             .or(window_help);
@@ -1386,6 +1494,10 @@ impl Scene {
         let item_info =
             self.draw_item_info(assets, font, canvas, cursor_visible, item_hover.as_ref())?;
         let skill_info = self.draw_skill_info(assets, font, canvas, cursor_visible)?;
+        // 触控编辑器拥有自己的点击区域，预览与设置必须在原有业务窗口之上。
+        if canvas.mobile_surface && let Some(pad) = &self.touch_pad && pad.editing() {
+            pad.draw(canvas, assets, font)?;
+        }
         if self.screen_fade_before.is_none() {
             self.draw_screen_fade(assets, canvas)?;
         }
@@ -1398,7 +1510,9 @@ impl Scene {
                 None => None,
             };
             let action = self.effective_cursor(item_hover.as_ref());
-            cursor.report(self.window_focused, cursor_visible, self.elapsed_ms, action, hover)
+            // 触摸后保留说明命中，不让普通手形压住文字。拖动物品和操作模式仍显示对应图标。
+            let visible = cursor_visible && (!self.touch_controls || action != crate::cursor::CursorAction::Normal);
+            cursor.report(self.window_focused, visible, self.elapsed_ms, action, hover)
         });
         if let Some(report) = &cursor {
             // A6C080 的可见门同时覆盖附加图和最后的手形。
@@ -1414,6 +1528,7 @@ impl Scene {
                 item_info.as_ref().map_or(255, |r| r.cursor_alpha),
             )?;
         }
+        canvas.mask_mobile_edges(wide);
         // 密码编辑框的正文和输入法预编辑只留在活跃控件，报告和检查点仅保留掩码。
         let mut states = if snapshot {
             self.states.clone()

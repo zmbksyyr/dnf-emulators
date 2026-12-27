@@ -42,7 +42,17 @@ enum Transition {
 
 /// 81DD32、81DE69 的 +301D 开关，和落地虚表对应。
 pub(super) fn can_jump(index: u16) -> bool {
-    factory::route(index) == Route::Master || native_rtti::alex(index)
+    hunter_master(index) || native_rtti::alex(index)
+}
+
+/// +6F0 的 81C340 与 CNHunterMaster 原工厂同域，选敌、吐毒、台词和起身复用。
+pub(super) fn hunter_master(index: u16) -> bool {
+    factory::route(index) == Route::Master
+}
+
+/// 81C290 的三个派生入口都经过 CNHunter 的 81D190 和 81BC00。
+pub(super) fn hunter(index: u16) -> bool {
+    factory::route(index).hunter()
 }
 
 impl Route {
@@ -269,6 +279,8 @@ impl Battle {
             // 48001 模式二还由角色和 APC 的狂龙之吼使用。
             return Ok(if p.index == 48001 { None } else { Some(false) });
         };
+        // 806377 的 30022 由铁锤武器第五帧创建，继续交给原攻击槽验收。
+        if p.index==30022 && matches!(m.info.monster_index,76|78) {return Ok(None);}
         if !accepted
             || m.master() != Some(sender)
             || m.acknowledged

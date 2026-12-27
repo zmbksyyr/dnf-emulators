@@ -1,6 +1,8 @@
 //! 公共城镇场景加载和绘制；房间使用 TWN → MAP → TIL/ANI，不在页面中拼接专用背景。
 mod background;
 mod tile_layer;
+pub(crate) mod panorama;
+pub(crate) mod mobile;
 mod cutscene;
 #[cfg(test)]
 mod background_test;
@@ -31,10 +33,20 @@ pub use presence::TownPlayer;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// 原 4918C0 的普通图块步距和逻辑窗口宽度；51BE50 的世界纵坐标偏移。
+pub use dnf_game::world::{VIEW_WIDTH, WORLD_Y_OFFSET};
+/// 原 4918C0 的普通图块步距。
 pub const TILE_WIDTH: i32 = 224;
-pub const VIEW_WIDTH: i32 = 640;
-pub const WORLD_Y_OFFSET: i32 = 120;
+
+/// 已由场景 PTL 推进的独立图像。在下一控件前逐张提交，保留各自的取样、混色与先后顺序。
+pub(crate) struct ParticleDraw {
+    pub before: usize,
+    pub clip: std::sync::Arc<crate::animation::Clip>,
+    pub frame: usize,
+    pub position: [i32; 2],
+    pub offset: [i32; 2],
+    pub style: crate::canvas::SpriteStyle,
+}
+
 /// 953F3F 通过 ADE260 构造的普通层落点动画。
 const MOVE_DESTINATION_MARK: &str = "Common/Etc/Animation/MoveDestinationMark.ani";
 
@@ -157,6 +169,8 @@ pub struct TownScene {
     #[serde(skip)]
     input_devices: BindingInputContext,
     #[serde(skip)]
+    pub(crate) touch_input: crate::touch_pad::Input,
+    #[serde(skip)]
     input_bindings: CharacterInputBindings,
     #[serde(skip)]
     appearances: Option<[crate::appearance::AppearanceMotion; 2]>,
@@ -206,6 +220,12 @@ impl GroundImage {
 /// 城镇和地下城都按 MAP 资源原点装入，不在地下城创建城镇虚拟角色。
 #[derive(Serialize)]
 pub struct MapScene {
+    #[serde(skip)]
+    pub(crate) mobile_wide: bool,
+    #[serde(skip)]
+    mobile_town: mobile::TownEdges,
+    #[serde(skip)]
+    pub(crate) mobile_edges: std::collections::BTreeMap<usize, Vec<i32>>,
     #[serde(skip)]
     draw_order:std::cell::RefCell<draw_order::Order>,
     #[serde(skip)]
@@ -294,7 +314,10 @@ impl MapScene {
         particles.configure(frame, &assets.particle_random);
         for object in &objects {
             for path in &object.particles {
-                particles.emit_map(&assets.pvf, path, object.position)?;
+                particles.emit_map_object(
+                    &assets.pvf, path, object.position, object.id,
+                    &object.declaration.int_data, tiles.len() as i32 * TILE_WIDTH,
+                )?;
             }
         }
         particles.advance(&assets.pvf, &mut world, 0)?;
@@ -307,6 +330,9 @@ impl MapScene {
             object_scene,
             shadow_type: dnf_game::character::character_entry::ShadowType::from_map(&map),
             map_path,
+            mobile_wide: false,
+            mobile_town: Default::default(),
+            mobile_edges: Default::default(),
             room_position: None,
             map,
             map_visuals,
@@ -342,7 +368,10 @@ impl TownScene {
         let (path, town) = Town::load_with_path(&assets.pvf, entry.town)?;
         let area = town.area(entry.area)?;
         let (map_path, map) = Map::load(&assets.pvf, area)?;
-        let world = MapScene::load(assets, map_path, map, Vec::new(), None)?;
+        let mut world = MapScene::load(assets, map_path, map, Vec::new(), None)?;
+        if mobile::active() {
+            world.enable_mobile_town(assets)?;
+        }
         let map = &world.map;
         let collision_map = &world.collision_map;
         let position = collision_map.town_entry_position(entry.position.map(i32::from));
@@ -402,6 +431,7 @@ impl TownScene {
             input_devices: previous
                 .map(|old| old.input_devices.clone())
                 .unwrap_or_default(),
+            touch_input: Default::default(),
             input_bindings: previous.map_or_else(CharacterInputBindings::fixed, |old| {
                 old.input_bindings.clone()
             }),
@@ -491,6 +521,8 @@ impl TownScene {
     }
     /// 窗口失焦清除平台仍按住的快照，避免缺少松键事件使角色永久移动。
     pub fn clear_input(&mut self) {
+        self.touch_input=Default::default();
+        self.input_devices.secondary=None;
         self.player.cancel_move_to();
         self.input_devices.primary.current_scan_codes.clear();
         self.input_devices.primary.previous_scan_codes.clear();
@@ -534,6 +566,7 @@ impl TownScene {
 
     /// 使用连续的会话时钟读取方向，地图和动画时钟可以在过门时归零。
     fn sample_movement(&mut self, session_ms: u64, accepts_input: bool) -> Result<()> {
+        self.touch_input.bind(&mut self.input_devices,&self.input_bindings);
         let held = self.input_bindings.pressed_keys(&self.input_devices);
         let empty = BTreeSet::new();
         self.checker.update(
@@ -543,6 +576,8 @@ impl TownScene {
         self.input_devices.primary.finish_frame();
         if !accepts_input {
             self.player.cancel_move_to();
+        } else if let Some(stick)=self.touch_input.stick {
+            return self.player.update_stick(stick);
         }
         self.player.update_local_input(&self.checker)
     }
@@ -587,7 +622,7 @@ impl TownScene {
         }
         Ok(Some(dnf_protocol::town::PositionUpdate {
             position: self.player.position().map(|value| value as u16),
-            direction: encode_direction(self.player.directions)?,
+            direction: encode_direction(self.player.network_directions())?,
             speed: self.player.network_speed(),
         }))
     }
@@ -625,6 +660,21 @@ impl MapScene {
     }
     /// 根据公共层比例将世界锚点变为屏幕坐标，Z 继续从纵坐标中扣除。
     pub fn screen_position(&self, position: [i32; 3], layer: Layer) -> [i32; 2] {
+        if self.mobile_wide {
+            let mut point = self.project_at(position, layer, self.mobile_camera_x());
+            point[0] -= mobile::inset();
+            return point;
+        }
+        self.logical_position(position, layer)
+    }
+
+    /// 保留画幅的场景使用原相机坐标，宽屏场景通过 screen_position 取实际投影。
+    pub(crate) fn logical_position(&self, position: [i32; 3], layer: Layer) -> [i32; 2] {
+        self.project_at(position, layer, self.camera[0])
+    }
+
+    /// 背景的各层滚动率只乘相机世界坐标，不乘 UI 留边尺寸。
+    fn project_at(&self, position: [i32; 3], layer: Layer, camera_x: i32) -> [i32; 2] {
         let rate = match layer {
             Layer::Distantback => self.map.scroll[0],
             Layer::Middleback => self.map.scroll[1],
@@ -632,7 +682,7 @@ impl MapScene {
             _ => 100,
         };
         [
-            position[0] - self.camera[0] * rate / 100,
+            position[0] - camera_x * rate / 100,
             position[1] - position[2] + WORLD_Y_OFFSET - self.camera[1],
         ]
     }
@@ -673,15 +723,16 @@ impl MapScene {
             let (image, number) = frame.image.as_ref().context("background without image")?;
             let width = (assets.sprite(image, *number)?.canvas[0] as f32 * frame.scale[0]) as i32;
             ensure!(width > 0, "invalid background animation width");
+            let origin = self.screen_position([0, 0, WORLD_Y_OFFSET], bg.layer);
             let id = scene.add_control(
                 Control::new(
                     format!("map-background-{index}"),
-                    self.screen_position([0, 0, WORLD_Y_OFFSET], bg.layer),
+                    origin,
                     Parameters::Animation { path },
                 )?,
                 assets,
             )?;
-            scene.background_periods.insert(id.index(), width);
+            scene.background_periods.insert(id.index(), crate::map_objects::BackgroundRepeat::Viewport(width));
         }
         Ok(())
     }
@@ -692,6 +743,8 @@ impl MapScene {
         now: u64,
     ) -> dnf_game::particle_quality::EffectFrame {
         let mut frame = assets.effect_monitor.frame(assets.options.game.0[3]);
+        let view = self.screen_view();
+        frame.view_width = view.width;
         frame.origins = Some(
             [
                 Layer::Normal,
@@ -699,7 +752,10 @@ impl MapScene {
                 Layer::Middleback,
                 Layer::Close,
             ]
-            .map(|layer| self.screen_position([0; 3], layer)),
+            .map(|layer| {
+                let [x, y] = self.screen_position([0; 3], layer);
+                [x - view.left, y]
+            }),
         );
         frame.room_start = self
             .particle_start
@@ -948,6 +1004,44 @@ impl MapScene {
         self.scene_with_layers(assets, world_y, |_| Layer::Normal, |_|None, [], [], [], draw)
     }
 
+    /// 连续的同源地图粒子借用首个控件的不可变 ANI。时钟、位置、朝向和透明度仍逐粒子读取。
+    /// 有局部裁剪的帧交回完整控件路径，保留控件裁剪和帧内裁剪的相交顺序。
+    fn append_map_particle(
+        &self,
+        scene: &mut Scene,
+        p: &Particle,
+        clock: &dnf_game::animation::CNRDAnimation,
+        layer: Layer,
+    ) -> Result<bool> {
+        let Some(Some(first)) = scene.players.last() else {
+            return Ok(false);
+        };
+        ensure!(p.scale.is_finite(), "nonfinite animation scale");
+        let mut player = crate::animation::Player::new(first.clip.clone());
+        player.apply_game_frame(clock)?;
+        player.visual_scale = p.scale;
+        let (frame, image) = player.drawing_frame(!p.motion.right);
+        if frame.clip.is_some() {
+            return Ok(false);
+        }
+        let style = frame.sprite_style(p.motion.opacity(), 0);
+        if image.is_some() {
+            scene.map_particles.push(ParticleDraw {
+                before: scene.states.len(),
+                position: self.screen_position(
+                    p.motion.position.map(dnf_game::physics::round_coordinate),
+                    layer,
+                ),
+                offset: frame.position,
+                // 列队条件排除了替换图，保留不可变 ANI 和当前帧号即可借用 IMG 路径。
+                clip: player.clip,
+                frame: player.state.frame,
+                style,
+            });
+        }
+        Ok(true)
+    }
+
     /// ANI 和 IMG 共用粒子图层、世界坐标及透明度，替换图像只作用于当前 ANI。
     pub(crate) fn draw_particle(
         &self,
@@ -966,7 +1060,7 @@ impl MapScene {
             Visual::Image(path, frame) => layout::image(scene, assets, &name, path, *frame, pos)?,
             Visual::Animation(path, clock) => {
                 let id = scene.add_control(
-                    Control::new(name.clone(), pos, Parameters::Animation { path: path.clone() })?,
+                    Control::new(name.clone(), pos, Parameters::Animation { path: path.to_string() })?,
                     assets,
                 )?;
                 scene.sync_game_animation(id, clock, !p.motion.right, p.scale)?;
@@ -1001,7 +1095,7 @@ impl MapScene {
         groups: impl IntoIterator<Item = (String, &'a ParticleScene)>,
         draw: impl FnMut(&mut Scene, &mut Assets, usize) -> Result<()>,
     ) -> Result<Scene> {
-        self.scene_with_graphics(assets,world_y,layer_for,|i| identity_for(i).map(DrawKey::network),actors,circles,groups,[],draw)
+        self.scene_with_graphics(assets,world_y,layer_for,|i| identity_for(i).map(DrawKey::network),actors,circles,groups,[],[],draw)
     }
 
     /// 角色与怪物世界的独立图形共用51F090注册、引用关系和脚底纵深，不能并入主体动画。
@@ -1015,16 +1109,17 @@ impl MapScene {
         circles: impl IntoIterator<Item = GroundImage>,
         groups: impl IntoIterator<Item = (String, &'a ParticleScene)>,
         graphics: impl IntoIterator<Item = &'a dnf_game::passive_object::WorldAnimation>,
+        monster_objects: impl IntoIterator<Item = ([u16; 2], &'a PassiveObject)>,
         mut draw: impl FnMut(&mut Scene, &mut Assets, usize) -> Result<()>,
     ) -> Result<Scene> {
         let object_layer = |object: &PassiveObject| {
             object.definition.document.layer.as_deref().map_or(Ok(Layer::Normal), Layer::parse)
         };
-        let mut objects = Vec::with_capacity(world_y.len());
         let mut entries = Vec::with_capacity(world_y.len());
         let mut submit = |index, layer: Layer, y, identity:Option<DrawKey>, registration, reference| {
             let depth = if layer == Layer::Normal { y } else { 0 };
-            objects.push((index, layer.draw_order(), depth));
+            // 按场景索引连续登记。排序结果直接指向本次登记表，无须再复制层和深度。
+            debug_assert_eq!(index, entries.len());
             entries.push(draw_order::Entry {
                 key:identity.unwrap_or(DrawKey::Entry(index)),
                 layer:layer.draw_order(),depth,registration,reference,
@@ -1039,10 +1134,17 @@ impl MapScene {
             Image(GroundImage),
             Attachment(&'a ActorView, &'a PlayerCharacter, usize),
             Object(&'a ActorView, &'a PlayerCharacter, &'a PassiveObject),
+            MonsterObject([u16; 2], &'a PassiveObject),
         }
         let mut ground: Vec<_> = circles.into_iter()
             .map(|image| (image.position[1], Ground::Image(image)))
             .collect();
+        // 6D1C29 的地面动画在普通物件之前进入地面队列，复用原物件的时钟和脚点。
+        for (id, object) in monster_objects {
+            if !object.dead && object.object_layers().iter().any(|a| a.ground) {
+                ground.push((object.position()[1], Ground::MonsterObject(id, object)));
+            }
+        }
         let mut independent:Vec<_> = graphics.into_iter().collect();
         let mut flying = Vec::new();
         let mut viewer=None;
@@ -1110,7 +1212,7 @@ impl MapScene {
             let (view, actor, object, layer) = passive[index - world_y.len()];
             view.draw_object(scene, assets, self, actor, object, layer, false)
         };
-        let objects:Vec<_>=self.draw_order.borrow_mut().sort(&entries).into_iter().map(|i|objects[i]).collect();
+        let objects = self.draw_order.borrow_mut().sort(&entries);
         let mut next_object = 0;
         let mut scene = Scene::from_document(
             &self.map_path,
@@ -1120,6 +1222,8 @@ impl MapScene {
             },
             assets,
         )?;
+        scene.mobile_wide = self.mobile_wide;
+        self.install_terrain(&mut scene);
         scene.audio.map.path.clone_from(&self.map_path);
         scene.audio.map.room = self.room_position;
         scene.audio.stage.clone_from(&self.map.sounds);
@@ -1131,7 +1235,7 @@ impl MapScene {
             .chain(
                 self.objects
                     .iter()
-                    .flat_map(|object| &object.animations)
+                    .flat_map(|object| object.animations.iter())
                     .map(|a| (a.layer, a.position, a.path.as_str())),
             )
             .collect();
@@ -1176,20 +1280,22 @@ impl MapScene {
             .enumerate()
             .map(|(i, &(layer, position, _))| (layer, position[1], i, None))
             .collect();
-        for (prefix, group) in std::iter::once(("town-particle".to_owned(), &self.particles))
+        // 角色和怪物的粒子需要按名字单独索引。地图发射器只在同层连续的 ANI 之间共享控件。
+        let groups = groups.into_iter().collect::<Vec<_>>();
+        for (prefix, group, map) in std::iter::once(("town-particle", &self.particles, true))
             .chain(
                 self.traps
                     .iter()
-                    .map(|t| ("map-trap".to_owned(), &t.particles)),
+                    .map(|t| ("map-trap", &t.particles, true)),
             )
-            .chain(groups)
+            .chain(groups.iter().map(|(prefix, group)| (prefix.as_str(), *group, false)))
         {
             for (i, p) in group.particles.iter().enumerate() {
                 animations.push((
                     p.layer()?,
                     dnf_game::physics::round_coordinate(p.motion.position[1]),
                     i,
-                    Some((format!("{prefix}-{i}"), p)),
+                    Some((prefix, p, map)),
                 ));
             }
         }
@@ -1231,25 +1337,51 @@ impl MapScene {
                         Ground::Object(view, actor, object) => {
                             view.draw_object(&mut scene, assets, self, actor, object, Layer::Normal, true)?;
                         }
+                        Ground::MonsterObject([net, uid], object) => {
+                            let [x, _, _] = object.position();
+                            let at = self.screen_position([x, y, 0], Layer::Normal);
+                            for (j, sub) in object.object_layers().iter().enumerate().filter(|(_, a)| a.ground) {
+                                let name = format!("mob-{net}-{uid}-object-{}-layer-{j}", object.id);
+                                let id = scene.add_control(Control::new(name, at,
+                                    Parameters::Animation { path: sub.path.clone() })?, assets)?;
+                                scene.set_alpha(id, object.motion.opacity())?;
+                                scene.sync_game_animation(id, &sub.clock, !object.motion.right,
+                                    sub.scale * object.layer_scale(sub.layer))?;
+                            }
+                        }
                     }
                     scene.shadows.after_ground(y, scene.states.len());
                 }
             }
+            let mut previous_motion = None;
             while let Some((layer, y, index, particle)) =
                 animations.next_if(|a| a.0.draw_order() == order)
             {
                 while layer == Layer::Normal
                     && objects
                         .get(next_object)
-                        .is_some_and(|&(_, current, depth)| current == order && y > depth)
+                        .is_some_and(|&i| entries[i].layer == order && y > entries[i].depth)
                 {
-                    draw(&mut scene, assets, objects[next_object].0)?;
+                    draw(&mut scene, assets, objects[next_object])?;
                     next_object += 1;
                 }
-                if let Some((name, p)) = particle {
-                    self.draw_particle(&mut scene, assets, name, p, layer)?;
+                if let Some((prefix, p, map)) = particle {
+                    if map && p.image.is_none() && p.overlay.is_none()
+                        && let Visual::Animation(path, clock) = &p.visual
+                    {
+                        if previous_motion == Some((scene.states.len(), path))
+                            && self.append_map_particle(&mut scene, p, clock, layer)?
+                        {
+                            continue;
+                        }
+                        previous_motion = Some((scene.states.len() + 1, path));
+                    } else {
+                        previous_motion = None;
+                    }
+                    self.draw_particle(&mut scene, assets, format!("{prefix}-{index}"), p, layer)?;
                     continue;
                 }
+                previous_motion = None;
                 let (layer, position, path) = visuals[index];
                 let id = scene.add_control(
                     Control::new(
@@ -1259,6 +1391,28 @@ impl MapScene {
                     )?,
                     assets,
                 )?;
+                if self.mobile_wide && index < self.map_visuals.len()
+                    && layer == Layer::Closeback && self.tiles.len() as i32 * TILE_WIDTH < mobile::width()
+                    && self.tiles.iter().all(|t| t.images.iter().all(|(path, _)| path.is_empty()))
+                {
+                    scene.mobile_backgrounds.insert(id.index());
+                }
+                if self.mobile_wide && self.tiles.len() as i32 * TILE_WIDTH < mobile::width() {
+                    if let Some(dx) = self.mobile_edges.get(&index) {
+                        scene.mobile_edges.insert(id.index(), dx.clone());
+                    }
+                    // 门占边列时，外墙有独立的纵向锚点。仅生成绘制控件，不登记门、机关或碰撞。
+                    if let Some((source, anchor)) = self.mobile_town.gate_wall && index == source {
+                        scene.add_control(
+                            Control::new(
+                                format!("map-outer-wall-{index}"),
+                                self.screen_position(anchor, layer),
+                                Parameters::Animation { path: path.into() },
+                            )?,
+                            assets,
+                        )?;
+                    }
+                }
                 if index >= first_trap {
                     let (clock, mirrored, scale, alpha) = clocks[index - first_trap];
                     scene.sync_game_animation(id, clock, mirrored, scale)?;
@@ -1268,8 +1422,8 @@ impl MapScene {
                 }
                 scene.map_animations[index] = Some(id);
             }
-            while let Some(&(index, current, _)) = objects.get(next_object) {
-                if current != order {
+            while let Some(&index) = objects.get(next_object) {
+                if entries[index].layer != order {
                     break;
                 }
                 draw(&mut scene, assets, index)?;
@@ -1285,6 +1439,8 @@ impl MapScene {
                 let id=scene.add_control(Control::new(format!("map-skill-layer-{order}"),[0,0],
                     Parameters::Animation{path:layer.path.to_owned()})?,assets)?;
                 scene.sync_game_animation(id,&layer.clock,false,1.)?;
+                scene.states[id.index()].screen_placement =
+                    Some(dnf_game::character::action_effects::ScreenPlacement::Fill);
                 scene.states[id.index()].animation_alpha=Some(alpha);
             }
             self.backgrounds(&mut scene, assets, order, false)?;
@@ -1292,6 +1448,17 @@ impl MapScene {
         }
         // 54EF74 在 cover 的上方背景画完后提交第二层。
         scene.foreground.end = scene.states.len();
+        // 与 update_object_alpha 使用同一组原始序号。每层只有一个控件，重复列不新增对象或时钟。
+        let mut offset = self.map_visuals.len();
+        for object in &self.objects {
+            let end = offset + object.animations.len();
+            if let Some(repeat) = object.background_repeat(self.tiles.len()) {
+                for id in scene.map_animations[offset..end].iter().flatten() {
+                    scene.background_periods.insert(id.index(), repeat);
+                }
+            }
+            offset = end;
+        }
         Ok(scene)
     }
 }

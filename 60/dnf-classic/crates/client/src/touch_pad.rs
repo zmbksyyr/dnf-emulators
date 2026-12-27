@@ -1,0 +1,445 @@
+//! 移动端双圈摇杆与动作键。窗口和离屏回放都把触点投影到 480 行画布后再分派。
+mod art;
+pub(crate) use art::decode;
+mod editor;
+mod paint;
+pub(crate) mod ring;
+pub(crate) use editor::Settings;
+use editor::{Editor, Geometry};
+#[cfg(test)]
+mod tests;
+use crate::{font::Font, scene::Scene};
+use anyhow::Result;
+use dnf_game::{
+    character::{
+        input::{CharacterInputBindings, LogicalKey},
+        movement::{MovementDirection, StickDirection},
+    },
+    input::BindingInputContext,
+};
+use std::{f32::consts::TAU, rc::Rc};
+use winit::event::TouchPhase;
+
+// 来自本次确认的 512 像素双圈设计及同一套预览的判定半径。
+const SIZE: i32 = 176;
+const DEAD: f32 = 32.;
+const WALK: f32 = 148.;
+const RIM: f32 = 236.;
+const TRAVEL: f32 = 165.;
+
+const ACTIONS: [LogicalKey; 3] = [LogicalKey::Attack, LogicalKey::Jump, LogicalKey::Skill];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mode {
+    Town,
+    Waiting,
+    Battle(u8),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Layout {
+    mode: Mode,
+    center: [i32; 2],
+    buttons: [[i32; 2]; 3],
+}
+
+impl Layout {
+    /// 屏幕安全区、可编辑布局与触点判定共用同一套坐标。
+    fn placed(mode: Mode, geometry: &Geometry) -> Self {
+        Self {
+            mode,
+            center: geometry.at(0),
+            buttons: std::array::from_fn(|i| geometry.at(i + 1)),
+        }
+    }
+
+    /// 离屏渲染用例也使用首次启动的默认布局。
+    #[cfg(test)]
+    fn new(scene: &Scene, mode: Mode) -> Self {
+        Self::placed(mode, &Settings::default().project(scene))
+    }
+
+    /// 城镇不接受战斗动作，决斗等待室只允许跳跃。
+    fn icon(self, i: usize) -> Option<u8> {
+        match self.mode {
+            Mode::Battle(job) => Some([job, 6, 7][i]),
+            Mode::Waiting if i == 1 => Some(6),
+            _ => None,
+        }
+    }
+}
+
+/// 触点用原图半径判定走跑。滚出底盘时只限制摇球的显示距离。
+fn motion([x, y]: [i32; 2], [cx, cy]: [i32; 2], diameter: i32) -> Option<(u8, bool, f32)> {
+    let (x, y) = (x as f32 - cx as f32, y as f32 - cy as f32);
+    let r = x.hypot(y) * 512. / diameter as f32;
+    let i = ((y.atan2(x) * 32. / TAU).round() as i32).rem_euclid(32) as u8;
+    (r > DEAD).then_some((i, r > WALK, r.min(RIM) * TRAVEL / RIM))
+}
+
+/// 仅圆内允许初次捕获。已抓住的摇杆可以拖出圆周。
+fn hit([x, y]: [i32; 2], [cx, cy]: [i32; 2], diameter: i32) -> bool {
+    (x as f32 - cx as f32).hypot(y as f32 - cy as f32) <= diameter as f32 * 0.5
+}
+
+#[derive(Default)]
+pub(crate) struct Pad {
+    pub enabled: bool,
+    pub(crate) settings: Settings,
+    pub(crate) rings: ring::Rings,
+    editor: Option<Editor>,
+    geo: Geometry,
+    save: bool,
+    pulses: [u32; 2],
+    layout: Option<Layout>,
+    path: String,
+    blocked: bool,
+    stick: Option<u64>,
+    stick_start: [i32; 2],
+    town_tap: Option<([i32; 2], crate::town::TownTarget)>,
+    motion: Option<(u8, bool, f32)>,
+    buttons: [Option<u64>; 3],
+    button_starts: [[i32; 2]; 3],
+    taps: [bool; 3],
+    art: Option<Rc<art::Art>>,
+}
+
+impl Pad {
+    /// 布局或操控权限变化时撤销捕获，不把旧场景的手势续到新场景。
+    pub fn layout(&mut self, next: Option<Layout>) {
+        if self.layout != next {
+            self.rings.clear();
+            self.layout = next;
+            self.blocked = false;
+            self.stick = None;
+            self.town_tap = None;
+            self.motion = None;
+            self.buttons = [None; 3];
+            self.taps = [false; 3];
+        }
+    }
+
+    /// 同步设置草稿和画面位置，编辑时也预览角色的全部战斗键。
+    pub(crate) fn prepare(&mut self, scene: &Scene, mode: Option<Mode>, blocked: bool, job: u8) {
+        if mode.is_none() || blocked || self.path != scene.path {
+            self.editor = None;
+        }
+        let profile = self.profile();
+        self.geo = profile.project(scene);
+        if !self.editing() && self.geo.conflicts() {
+            self.geo = Settings::default().project(scene);
+        }
+        let next = mode.map(|m| {
+            Layout::placed(
+                if self.editing() { Mode::Battle(job) } else { m },
+                &self.geo,
+            )
+        });
+        self.sync(scene, next, blocked || self.editing());
+    }
+
+    /// 角色技能数据与绘制共享的位置和槽位映射。
+    pub(crate) fn ring_layout(&self) -> ([u8; 12], [[i32; 3]; 3]) {
+        (
+            self.profile().order,
+            std::array::from_fn(|i| self.geo.circles[4 + i]),
+        )
+    }
+
+    /// 仅消费有效换向和满蓄的单次触感事件，不随画面帧数重复。
+    pub(crate) fn feedback(&mut self) {
+        if let Some(full) = self.rings.feedback()
+            && self.settings.buzz
+            && !self.blocked
+        {
+            self.pulses[full as usize] = self.pulses[full as usize].saturating_add(1);
+            editor::vibrate(full);
+        }
+    }
+
+    /// 同一地图重建控件时保留手势。换图即使布局完全相同，也不能沿用前一张地图的按压。
+    pub fn sync(&mut self, scene: &Scene, next: Option<Layout>, blocked: bool) {
+        if self.path != scene.path {
+            self.layout(None);
+            self.path.clone_from(&scene.path);
+        }
+        self.layout(next);
+        self.restrict(blocked, |p| scene.covers_touch_pad(p));
+    }
+
+    /// 模态层撤销全部捕获，普通窗口只撤销被覆盖的起点，拖出摇杆圆周仍按原规则移动。
+    fn restrict(&mut self, blocked: bool, covered: impl Fn([i32; 2]) -> bool) {
+        self.blocked = blocked;
+        self.rings.restrict(blocked, &covered);
+        if self.stick.is_some() && (blocked || covered(self.stick_start)) {
+            self.stick = None;
+            self.town_tap = None;
+            self.motion = None;
+        }
+        for i in 0..self.buttons.len() {
+            if (self.buttons[i].is_some() || self.taps[i])
+                && (blocked || covered(self.button_starts[i]))
+            {
+                self.buttons[i] = None;
+                self.taps[i] = false;
+            }
+        }
+    }
+
+    /// 城镇目标可能被摇杆覆盖。起点有目标时，拖出死区即专属移动，原地抬起才走公共点击。
+    pub fn dispatch(
+        &mut self,
+        scene: &mut Scene,
+        font: &mut Font,
+        mouse_free: bool,
+        id: u64,
+        phase: TouchPhase,
+        point: Option<[i32; 2]>,
+    ) -> Result<bool> {
+        if self.editing() {
+            self.edit_touch(id, phase, point);
+            return Ok(true);
+        }
+        if phase == TouchPhase::Started && point.is_some_and(|p| scene.covers_touch_pad(p)) {
+            return Ok(false);
+        }
+        if self.stick == Some(id)
+            && let Some((start, target)) = self.town_tap
+        {
+            let near = point.is_some_and(|p| motion(p, start, self.geo.size(0)).is_none());
+            if near && phase == TouchPhase::Moved {
+                return Ok(true);
+            }
+            self.town_tap = None;
+            if phase == TouchPhase::Ended
+                && near
+                && mouse_free
+                && scene.town_target_at(start) == Some(target)
+            {
+                self.event(id, phase, point);
+                scene.pointer_move(Some(start), font)?;
+                scene.mouse(true, font)?;
+                scene.mouse(false, font)?;
+                return Ok(true);
+            }
+        }
+        let captured = self.event(id, phase, point);
+        if captured
+            && phase == TouchPhase::Started
+            && self.stick == Some(id)
+            && mouse_free
+            && self.layout.is_some_and(|l| l.mode == Mode::Town)
+            && let Some(p) = point
+            && let Some(target) = scene.town_target_at(p)
+        {
+            self.town_tap = Some((p, target));
+            self.motion = None;
+        }
+        Ok(captured)
+    }
+
+    /// 捕获以触点编号为单位。其他手指既不接管摇杆，也不释放已有按钮。
+    pub fn event(&mut self, id: u64, phase: TouchPhase, point: Option<[i32; 2]>) -> bool {
+        if self.blocked {
+            return false;
+        }
+        let Some(layout) = self.layout else {
+            return false;
+        };
+        if matches!(layout.mode, Mode::Battle(_)) && self.rings.event(id, phase, point) {
+            return true;
+        }
+        if self.stick == Some(id) {
+            match phase {
+                TouchPhase::Ended | TouchPhase::Cancelled => {
+                    self.stick = None;
+                    self.motion = None;
+                }
+                _ => {
+                    if let Some(p) = point {
+                        self.motion = motion(p, layout.center, self.geo.size(0));
+                    }
+                }
+            }
+            return true;
+        }
+        if let Some(i) = self.buttons.iter().position(|owner| *owner == Some(id)) {
+            if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                self.buttons[i] = None;
+                if phase == TouchPhase::Cancelled {
+                    self.taps[i] = false;
+                }
+            }
+            return true;
+        }
+        let (TouchPhase::Started, Some(p)) = (phase, point) else {
+            return false;
+        };
+        if hit(p, layout.center, self.geo.size(0)) {
+            if self.stick.is_none() {
+                self.stick = Some(id);
+                self.stick_start = p;
+                self.motion = motion(p, layout.center, self.geo.size(0));
+            }
+            return true;
+        }
+        for i in 0..3 {
+            let size = self.geo.size(i + 1);
+            if layout.icon(i).is_some() && hit(p, layout.buttons[i], size) {
+                if self.buttons[i].is_none() {
+                    self.buttons[i] = Some(id);
+                    self.button_starts[i] = p;
+                    // Android 可以在两次逻辑采样之间交付一次完整的轻点。
+                    self.taps[i] = true;
+                }
+                return true;
+            }
+        }
+        false
+    }
+
+    /// 同时保留长按和一帧内的短按；取消事件不产生按下沿。
+    pub fn sample(&mut self) -> Input {
+        let pending = std::mem::take(&mut self.taps);
+        Input {
+            shortcuts: self.rings.sample(),
+            stick: self
+                .motion
+                .map(|(index, run, _)| StickDirection::new(index, run)),
+            buttons: std::array::from_fn(|i| self.buttons[i].is_some() || pending[i]),
+        }
+    }
+
+    /// 页面每帧只复制按键快照，图像只在首次显示时解码。
+    pub fn overlay(&mut self) -> Result<Option<Overlay>> {
+        let Some(layout) = self.layout else {
+            return Ok(None);
+        };
+        if self.art.is_none() {
+            self.art = Some(Rc::new(art::Art::load()?));
+        }
+        Ok(Some(Overlay {
+            layout,
+            art: self.art.as_ref().unwrap().clone(),
+            geo: self.geo,
+            editor: self.editor,
+            groups: if matches!(layout.mode, Mode::Battle(_)) {
+                if self.editing() {
+                    self.rings.all_groups().to_vec()
+                } else {
+                    self.rings.groups().to_vec()
+                }
+            } else {
+                Vec::new()
+            },
+            motion: self.motion,
+            pressed: self.buttons.map(|o| o.is_some()),
+        }))
+    }
+
+    /// 自动化只记录控件逻辑状态，不保留设备触点编号。
+    pub fn inspect(&self) -> Option<serde_json::Value> {
+        let l = self.layout?;
+        let button = |i| l.icon(i).map(|_| l.buttons[i]);
+        Some(serde_json::json!({
+            "center":l.center,"attack":button(0),"jump":button(1),"skill":button(2),
+            "blocked":self.blocked,
+            "rings":self.rings.inspect(),"haptic":self.pulses,
+            "settings":self.profile(),"editing":self.edit_report(),"circles":self.geo.circles,
+            "pressed":self.buttons.map(|o|o.is_some()),"job":l.icon(0),
+            "index":self.motion.map(|m|m.0),
+            "mode":match self.motion {None=>"idle",Some((_,true,_))=>"run",_=>"walk"},
+        }))
+    }
+}
+
+pub(crate) struct Overlay {
+    layout: Layout,
+    art: Rc<art::Art>,
+    geo: Geometry,
+    editor: Option<Editor>,
+    groups: Vec<ring::Group>,
+    motion: Option<(u8, bool, f32)>,
+    pressed: [bool; 3],
+}
+
+#[derive(Default, Clone, Copy)]
+pub(crate) struct Input {
+    pub stick: Option<StickDirection>,
+    pub(crate) shortcuts: u16,
+    buttons: [bool; 3],
+}
+impl Input {
+    /// 借用既有第二输入设备及玩家当前键位，触屏松开不改动真实键盘的扫描码。
+    pub fn bind(self, ctx: &mut BindingInputContext, bindings: &CharacterInputBindings) {
+        if (self.stick.is_none() && !self.buttons.contains(&true) && self.shortcuts == 0)
+            || !ctx.primary.window_active
+        {
+            ctx.secondary = None;
+            return;
+        }
+        let device = ctx.secondary.get_or_insert_with(Default::default);
+        device.current_scan_codes.clear();
+        ring::bind(self.shortcuts, device, bindings);
+        let mut press = |logical: LogicalKey| {
+            if let Some(binding) = bindings.keys.get(&(logical as i32)) {
+                device.set_key(binding.key, true);
+            }
+        };
+        for (down, action) in self.buttons.into_iter().zip(ACTIONS) {
+            if down {
+                press(action);
+            }
+        }
+        if let Some(stick) = self.stick {
+            for direction in stick.directions() {
+                press(match direction {
+                    MovementDirection::Up => LogicalKey::Up,
+                    MovementDirection::Down => LogicalKey::Down,
+                    MovementDirection::Left => LogicalKey::Left,
+                    MovementDirection::Right => LogicalKey::Right,
+                    MovementDirection::Stopped => continue,
+                });
+            }
+        }
+    }
+}
+
+mod gesture;
+pub(crate) use gesture::Gesture;
+
+/// 窗口系统与回放共用主触点，未开启移动界面时保留原有鼠标事件顺序。
+pub(crate) fn pointer(
+    finger: &mut Option<u64>,
+    scene: &mut Scene,
+    font: &mut Font,
+    id: u64,
+    phase: TouchPhase,
+    pos: Option<[i32; 2]>,
+) -> Result<bool> {
+    if scene.touch_controls {
+        return gesture::pointer(finger, scene, font, id, phase, pos);
+    }
+    match phase {
+        TouchPhase::Started if finger.is_none() && pos.is_some() => {
+            scene.pointer_move(pos, font)?;
+            scene.mouse(true, font)?;
+            *finger = Some(id);
+        }
+        TouchPhase::Moved if *finger == Some(id) => scene.pointer_move(pos, font)?,
+        TouchPhase::Ended | TouchPhase::Cancelled if *finger == Some(id) => {
+            *finger = None;
+            scene.pointer_move(
+                if phase == TouchPhase::Cancelled {
+                    None
+                } else {
+                    pos
+                },
+                font,
+            )?;
+            scene.mouse(false, font)?;
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}

@@ -72,6 +72,9 @@ pub struct State {
     pub(crate) image_rgb: [u8; 3],
     #[serde(skip)]
     pub(crate) image_transform: Option<([i32;2],[f32;2])>,
+    /// 只有屏幕层在绘制时按当前视口展开，地图物件和界面沿用自己的投影。
+    #[serde(skip)]
+    pub(crate) screen_placement: Option<dnf_game::character::action_effects::ScreenPlacement>,
     // AD79D0 覆写 ANI 颜色的高字节，独立于控件整体透明度。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) animation_alpha: Option<u8>,
@@ -138,6 +141,10 @@ pub struct Hit {
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "type", content = "value", rename_all = "snake_case")]
 pub enum EventKind {
+    /// 触屏只切换详情，不派发左键抓取或右键使用。
+    ItemInspected(crate::game_ui::item_info::ItemAddress),
+    /// 底栏触摸和道具快捷键共用角色的可用性判断。
+    TouchQuickItem(crate::game_ui::item_info::ItemAddress),
     ItemRightClicked(crate::game_ui::item_info::ItemAddress),
     ShopItem(u16, u32),
     ShopDrop(crate::game_ui::item_info::ItemAddress),
@@ -204,6 +211,10 @@ pub struct Report {
 }
 
 pub struct Scene {
+    pub(crate) gesture: crate::touch_pad::Gesture,
+    pub(crate) touch_controls: bool,
+    pub(crate) touch_pad: Option<crate::touch_pad::Overlay>,
+    pub(crate) hud_layout: crate::canvas::hud::HudLayout,
     pub audio: crate::audio::SceneAudio,
     pub path: String,
     pub(crate) document: Document,
@@ -227,6 +238,8 @@ pub struct Scene {
     pub(crate) allow_window_drag: bool,
     /// 右上角原生标题占用高度，用于避开项目的帧率与延迟。
     pub(crate) hud_title_height: i32,
+    /// 右侧固定面板在场景上占用的宽度，频道、帧率和领取入口一起避让。
+    pub(crate) hud_right_reserve: i32,
     /// 本场景两个球的损失区间，每段依次保存原色压暗层和白色闪光层。
     pub(crate) gauge_trails: [Vec<[ControlId; 2]>; 2],
     pub(crate) help_texts: Vec<crate::help::HelpText>,
@@ -276,15 +289,21 @@ pub struct Scene {
     /// 强化机的四个加色控件只在本次场景内有效，换帧后按新窗口重新登记。
     pub(crate) upgrade_lights: Option<[ControlId; 4]>,
     pub(crate) fullscreen_cutscene: bool,
+    /// 只有 TWN/DGN 的插图使用宽幅木框。沿用原控件的存活、显隐和透明度。
+    pub(crate) area_cutscene: Option<ControlId>,
     // 当前画面本地玩家的主体控件及世界坐标，不能使用最后绘制的角色代替。
     pub(crate) local_body: Option<(ControlId, [i32; 3])>,
     // 静态 TIL 声明位于同一段控件中，共用本帧镜头。
     pub(crate) tile_controls: std::ops::Range<usize>,
     pub(crate) tile_camera: [i32; 2],
+    pub(crate) mobile_wide: bool,
+    pub(crate) terrain: Option<crate::town::panorama::View>,
+    pub(crate) mobile_edges: std::collections::BTreeMap<usize, Vec<i32>>,
+    pub(crate) mobile_backgrounds: std::collections::BTreeSet<usize>,
     // 地图按层及 Y 排序绘制，按原始动画序号保存句柄，供主体和附件直接定位。
     pub(crate) map_animations: Vec<Option<ControlId>>,
-    /// 4911EC 每条地图背景动画只登记一份时钟和一个固定的横向平铺周期。
-    pub(crate) background_periods: std::collections::BTreeMap<usize, i32>,
+    /// MAP 背景与物件附层各自登记一次。重复列沿用同一 ANI 的时间和裁剪。
+    pub(crate) background_periods: std::collections::BTreeMap<usize, crate::map_objects::BackgroundRepeat>,
     pub(crate) actor_objects:
         std::collections::BTreeMap<(u16, u32), crate::map_objects::ActorObjectView>,
     pub(crate) sprite_outlines: std::collections::BTreeMap<usize, [u8; 3]>,
@@ -293,7 +312,15 @@ pub struct Scene {
     /// 9F80A1 的绘制时偏移只作用于图像，不修改布局或命中区。
     pub(crate) jitter_images: std::collections::BTreeSet<usize>,
     pub(crate) sprite_styles: std::collections::BTreeMap<usize, crate::canvas::SpriteStyle>,
+    /// 触屏面板和无图按钮共用控件的层次、透明度、位置及裁剪。
+    pub(crate) touch_sprites: std::collections::BTreeMap<usize, crate::assets::Sprite>,
+    /// 人物状态先于 HUD 生成，触屏模式在主界面按优先级和展开状态统一排版。
+    pub(crate) touch_statuses: Vec<crate::game_ui::TouchStatus>,
+    /// 窄屏队伍条、怪物血量和决斗席位按实际占用向下推移状态栏和聊天页签。
+    pub(crate) touch_status_top: i32,
+    pub(crate) touch_chat_top: i32,
     pub(crate) hit_draws: Vec<crate::hit_layers::HitDraw>,
+    pub(crate) map_particles: Vec<crate::town::ParticleDraw>,
     /// 按姓名绘制顺序登记的决斗场保护条，仅在有受击额度时分配。
     pub(crate) protection_bars: Vec<crate::dungeon::pvp::ProtectionBars>,
     pub(crate) shadows: crate::shadow::GroundShadows,
@@ -314,6 +341,47 @@ pub struct Scene {
 }
 
 impl Scene {
+    /// 控件构建阶段还没有画布，按当前窗口和场景是否留边取得屏幕效果的可见范围。
+    pub(crate) fn screen_view(&self) -> crate::town::mobile::ScreenView {
+        use crate::town::mobile;
+        mobile::ScreenView::new(self.mobile_wide && !self.fullscreen_cutscene, mobile::width())
+    }
+
+    /// 从旧坐标的右边界到当前可交互区域右边界的距离。
+    pub(crate) fn right_offset(&self) -> i32 {
+        let view = self.screen_view();
+        view.left + view.width - crate::town::VIEW_WIDTH
+    }
+
+    /// 左侧控件以视口首列为原点，奇数宽度下两侧的扩展量可能相差一列。
+    pub(crate) fn align_left_from(&mut self, first: usize) {
+        if self.mobile_wide && !self.fullscreen_cutscene {
+            let offset = crate::town::mobile::inset();
+            for state in &mut self.states[first..] {
+                state.position[0] -= offset;
+            }
+        }
+    }
+
+    /// 一组右侧控件共用原始相对布局，在计算裁剪、文字和命中前整体右移。
+    pub(crate) fn align_right_from(&mut self, first: usize) {
+        self.shift_group_x(first, self.right_offset());
+    }
+
+    /// 顶部状态区贴可用场景右侧，固定面板本身仍贴整幅画面右边。
+    pub(crate) fn align_hud_right_from(&mut self, first: usize) {
+        self.shift_group_x(first, self.right_offset() - self.hud_right_reserve);
+    }
+
+    /// 控件绘制和点击命中均使用移动后的状态坐标。
+    fn shift_group_x(&mut self, first: usize, shift: i32) {
+        if shift != 0 {
+            for state in &mut self.states[first..] {
+                state.position[0] += shift;
+            }
+        }
+    }
+
     /// 为场景安装同一指针所有者，窗口业务只提供原管理器的常驻槽条件。
     pub fn set_cursor(&mut self, cursor: crate::cursor::CNRDCursor) {
         self.cursor = Some(cursor);
@@ -326,6 +394,13 @@ impl Scene {
     }
     /// 页面切换仍保留平台指针位置与焦点；仅同一场景的指针对象续接按键和空闲状态。
     pub fn inherit_pointer_input(&mut self, previous: &Self) {
+        if self.touch_controls && self.path == previous.path && previous.window_focused
+            && self.fullscreen_cutscene == previous.fullscreen_cutscene
+            && (self.modal_start == 0) == (previous.modal_start == 0)
+            && self.cursor_action == previous.cursor_action
+        {
+            self.gesture.clone_from(&previous.gesture);
+        }
         self.pointer = previous.pointer;
         self.window_focused = previous.window_focused;
         self.right_pressed = previous.right_pressed
@@ -487,6 +562,10 @@ impl Scene {
             specs: Vec::new(),
             states: Vec::new(),
             pointer: None,
+            hud_layout: Default::default(),
+            gesture: Default::default(),
+            touch_controls: assets.touch_controls,
+            touch_pad: None,
             town_bodies: Vec::new(),
             spectra: Default::default(),
             town_npcs: Vec::new(),
@@ -501,6 +580,7 @@ impl Scene {
             windowed: false,
             allow_window_drag: true,
             hud_title_height: 0,
+            hud_right_reserve: 0,
             gauge_trails: Default::default(),
             help_texts: Vec::new(),
             scroll_regions: Default::default(),
@@ -531,18 +611,28 @@ impl Scene {
             alpha_cycles: Vec::new(),
             upgrade_lights: None,
             fullscreen_cutscene: false,
+            area_cutscene: None,
             local_body: None,
             foreground: 0..0,
             blind: None,
             tile_controls: 0..0,
             tile_camera: [0; 2],
+            mobile_wide: false,
+            terrain: None,
+            mobile_edges: Default::default(),
+            mobile_backgrounds: Default::default(),
             map_animations: vec![],
             actor_objects: Default::default(),
             dialog_colors: Default::default(),
             jitter_images: Default::default(),
             sprite_styles: Default::default(),
+            touch_sprites: Default::default(),
+            touch_statuses: Default::default(),
+            touch_status_top: 79,
+            touch_chat_top: 98,
             sprite_outlines: Default::default(),
             hit_draws: Vec::new(),
+            map_particles: Vec::new(),
             protection_bars: Vec::new(),
             shadows: Default::default(),
             actor_effects: Default::default(),
@@ -592,6 +682,7 @@ impl Scene {
             alpha_ref: 0,
             image_rgb: [255; 3],
             image_transform: None,
+            screen_placement: None,
             animation_alpha: None,
             animation_rgb: None,
             animation_color: None,
@@ -1357,7 +1448,11 @@ impl Scene {
     ) -> Result<Report> {
         font.begin_frame();
         self.advance_game_animations()?;
-        self.draw_controls(assets, font, canvas, true)
+        let record = canvas.mobile_surface && !canvas.recording;
+        if record {canvas.begin_frame();}
+        let report = self.draw_controls(assets, font, canvas, true);
+        if record {canvas.finish_frame();}
+        report
     }
 
     /// 实时窗口沿用完整绘制与命中登记，仅省略导出报告所需的整页状态快照。

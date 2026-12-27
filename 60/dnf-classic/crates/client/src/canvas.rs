@@ -1,10 +1,14 @@
 //! 窗口 GPU 与软件合成共享绘制指令，逻辑坐标独立于系统 DPI。
 mod blend;
+pub(crate) mod hud;
 pub(crate) mod gpu;
 mod hit_raster;
 pub(crate) use hit_raster::{HitRaster, TintedFrame};
 mod profile;
 mod retained;
+mod mobile;
+#[cfg(any(test, target_os = "android", target_os = "ios"))]
+mod native_text;
 #[cfg(test)]
 mod space_distort;
 use crate::assets::Sprite;
@@ -12,6 +16,10 @@ use anyhow::{Result, ensure};
 use std::{fs::OpenOptions, io::BufWriter, path::Path};
 
 pub struct Canvas {
+    pub(crate) mobile_surface: bool,
+    mobile_content: bool,
+    #[cfg(any(test, target_os = "android", target_os = "ios"))]
+    text_layer: native_text::TextLayer,
     pub width: usize,
     pub height: usize,
     pub pixels: Vec<u32>,
@@ -21,11 +29,11 @@ pub struct Canvas {
     tile_pixels: Vec<[u8; 4]>,
     sampled_pixels: Vec<[u8; 4]>,
     profile: Option<profile::Profile>,
+    #[cfg(not(any(target_os="android",target_os="ios")))]
+    hud_layers: [Option<Box<hud::Layer>>; 2],
     retained: Option<retained::Frame>,
-    recording: bool,
+    pub(super) recording: bool,
     pub(crate) gpu_recording: bool,
-    #[cfg(windows)]
-    pub(crate) probe: Option<gpu::Snapshot>,
     outline_clip: Option<[i32; 4]>,
     pub(crate) frame_damage: [usize; 3],
 }
@@ -593,13 +601,31 @@ impl Default for SpriteStyle {
 }
 
 impl SpriteStyle {
+    /// 未缩放且没有展开的帧按整数合并锚点，镜像时连同动画自身的偏移一起反向。
+    fn integer_anchor(self, position: [i32; 2], offset: [i32; 2]) -> Option<[i32; 2]> {
+        if self.scale[0].abs() != 1. || self.scale[1] != 1. || self.rotation != 0. || self.flip != 0 {
+            return None;
+        }
+        let x = if self.scale[0] < 0. {
+            position[0].saturating_sub(offset[0])
+        } else {
+            position[0].saturating_add(offset[0])
+        };
+        Some([x, position[1].saturating_add(offset[1])])
+    }
+
     /// AD5E07、BBC686..BBCA5B 以 ANI 锚点为拼接线。两轴同时展开时共用九个顶点。
     /// 这里给出未旋转的外边界，整帧绘制和局部重绘须覆盖相同的区域。
     fn local_corners(self, sprite: &Sprite, offset: [i32; 2]) -> [(f64, f64); 4] {
-        let left = f64::from(sprite.trim[0]) + f64::from(offset[0]);
-        let top = f64::from(sprite.trim[1]) + f64::from(offset[1]);
-        let right = if matches!(self.flip, 1 | 3) { -left } else { left + sprite.width as f64 };
-        let bottom = if matches!(self.flip, 2 | 3) { -top } else { top + sprite.height as f64 };
+        self.frame_corners(sprite.trim, [sprite.width, sprite.height], offset)
+    }
+
+    /// 只需 IMG 帧头即可算出原版按锚点展开后的边界，解码前后使用相同的翻面规则。
+    fn frame_corners(self, trim: [i32; 2], [width, height]: [usize; 2], offset: [i32; 2]) -> [(f64, f64); 4] {
+        let left = f64::from(trim[0]) + f64::from(offset[0]);
+        let top = f64::from(trim[1]) + f64::from(offset[1]);
+        let right = if matches!(self.flip, 1 | 3) { -left } else { left + width as f64 };
+        let bottom = if matches!(self.flip, 2 | 3) { -top } else { top + height as f64 };
         [(left, top), (right, top), (left, bottom), (right, bottom)]
     }
 
@@ -610,10 +636,8 @@ impl SpriteStyle {
 }
 
 impl Canvas {
-    /// 表面重建后旧的变化记录不再对应新设备的像素。运行中回退时先重绘本帧。
+    /// 窗口挂起时丢弃旧表面的变化记录，像素测试还可要求重绘指定帧。
     pub(crate) fn reset_backend(&mut self, replay: Option<bool>) {
-        #[cfg(windows)]
-        { self.probe = None; }
         self.gpu_recording = false;
         self.recording = false;
         if let Some(frame) = self.retained.take()
@@ -633,25 +657,38 @@ impl Canvas {
             width,
             height,
             pixels: vec![0; width * height],
+            mobile_surface: false,
+            mobile_content: false,
+            #[cfg(any(test, target_os = "android", target_os = "ios"))]
+            text_layer: Default::default(),
             clip: None,
             columns: Vec::new(),
             tile_rgb: Vec::new(),
             tile_pixels: Vec::new(),
             sampled_pixels: Vec::new(),
             profile: profile::Profile::from_environment(),
+            #[cfg(not(any(target_os="android",target_os="ios")))]
+            hud_layers: [None, None],
             retained: None,
             recording: false,
             gpu_recording: false,
-            #[cfg(windows)]
-            probe: None,
             outline_clip: None,
             frame_damage: [0; 3],
         })
     }
 
+    /// 返回中心 UI 原点。桌面、离屏旧画布和已换算过的回放指令保持原坐标。
+    #[inline]
+    pub(crate) fn origin_x(&self) -> i32 {
+        if self.mobile_surface && self.recording { return (self.width as i32 - crate::town::VIEW_WIDTH) / 2; }
+        0
+    }
+
     /// 实时窗口在完整帧边界收集绘制指令；游戏更新和命中登记不经过缓存。
     pub(crate) fn begin_frame(&mut self) {
-        if std::env::var_os("DNF_DISABLE_DRAW_CACHE").is_none() {
+        let enabled = std::env::var_os("DNF_DISABLE_DRAW_CACHE").is_none();
+        let enabled = enabled || self.mobile_surface;
+        if enabled {
             #[cfg(test)]
             {
                 self.gpu_recording = std::env::var_os("DNF_TEST_GPU").is_some();
@@ -684,24 +721,15 @@ impl Canvas {
         if !self.recording {
             return false;
         }
-        #[cfg(windows)]
-        if let Some(probe) = &mut self.probe
-            && !matches!(operation, retained::Operation::Hit(..))
-        {
-            probe.push(operation.clone(), self.clip, None);
+        if self.mobile_surface {
+            let mut operation = operation;
+            operation.mobile_translate(self.origin_x());
+            let clip = self.clip.map(|[x,y,w,h]| [x.saturating_add(self.origin_x()),y,w,h]);
+            self.retained.as_mut().unwrap().push(operation, clip);
+            return true;
         }
         self.retained.as_mut().unwrap().push(operation, self.clip);
         true
-    }
-
-    /// 仅在后台采样需要的两帧中，额外保留软件命中缓存所对应的 GPU 原图和变换。
-    #[cfg(windows)]
-    pub(crate) fn probe_sprite(&mut self, sprite: &Sprite, position: [i32; 2], offset: [i32; 2], style: SpriteStyle) {
-        if let Some(probe) = &mut self.probe {
-            probe.push(retained::Operation::Sprite {
-                sprite: sprite.clone(), position, offset, style, outline: false,
-            }, self.clip, None);
-        }
     }
 
     /// 只在显式诊断时取得计时起点，普通绘制不逐控件读取时钟。
@@ -851,8 +879,6 @@ impl Canvas {
         if self.recording && !self.gpu_recording
             && let Some(image) = sprite.tinted_frame(offset, style)
         {
-            #[cfg(windows)]
-            self.probe_sprite(sprite, position, offset, style);
             self.hit_raster(image, position, false);
             return;
         }
@@ -893,17 +919,105 @@ impl Canvas {
         self.draw_sprite::<true>(sprite, position, offset, style);
     }
 
-    /// 绘制提交回调与取样共用旋转四角和当前裁剪；离屏节点不能提前激活逻辑附加。
-    pub(crate) fn sprite_submission_visible(&self,sprite:&Sprite,position:[i32;2],offset:[i32;2],style:SpriteStyle)->bool {
-        if sprite.pixels.is_empty() || style.rgba[3]<=style.alpha_ref || style.scale.contains(&0.) {return false;}
-        let [sx,sy]=style.scale.map(f64::from);let (sin,cos)=(-f64::from(style.rotation)).sin_cos();
-        let corners=style.local_corners(sprite,offset).map(|(x,y)|(f64::from(position[0])+x*sx*cos-y*sy*sin,f64::from(position[1])+x*sx*sin+y*sy*cos));
-        let left=corners.iter().map(|c|c.0).fold(f64::INFINITY,f64::min).floor().max(0.);
-        let top=corners.iter().map(|c|c.1).fold(f64::INFINITY,f64::min).floor().max(0.);
-        let right=corners.iter().map(|c|c.0).fold(f64::NEG_INFINITY,f64::max).ceil().min(self.width as f64);
-        let bottom=corners.iter().map(|c|c.1).fold(f64::NEG_INFINITY,f64::max).ceil().min(self.height as f64);
-        let [l,t,r,b]=if let Some([x,y,w,h])=self.clip {[left.max(f64::from(x)),top.max(f64::from(y)),right.min(f64::from(x.saturating_add(w))),bottom.min(f64::from(y.saturating_add(h)))]}else{[left,top,right,bottom]};
-        l<r && t<b
+    /// 绘制提交回调与取样共用旋转四角和当前裁剪。离屏节点不能提前激活逻辑附加。
+    pub(crate) fn sprite_submission_visible(&self, sprite: &Sprite, position: [i32; 2], offset: [i32; 2], style: SpriteStyle) -> bool {
+        !sprite.pixels.is_empty()
+            && self.frame_visible(sprite.trim, [sprite.width, sprite.height], position, offset, style)
+    }
+
+    /// 按 IMG 的实际裁剪边计算边界，原尺寸复用整数路径，变换帧保留所有可能相交的像素。
+    pub(crate) fn frame_visible(
+        &self,
+        trim: [i32; 2],
+        size: [usize; 2],
+        position: [i32; 2],
+        offset: [i32; 2],
+        style: SpriteStyle,
+    ) -> bool {
+        if style.rgba[3] <= style.alpha_ref || style.scale.contains(&0.) {
+            return false;
+        }
+        if let Some(anchor) = style.integer_anchor(position, offset) {
+            let (_, [l, t, r, b]) = self.integer_bounds(trim, size, anchor, style.scale[0] < 0., false);
+            return l < r && t < b;
+        }
+        let [sx, sy] = style.scale.map(f64::from);
+        let (sin, cos) = (-f64::from(style.rotation)).sin_cos();
+        let corners = style.frame_corners(trim, size, offset).map(|(x, y)| (
+            f64::from(position[0]) + x * sx * cos - y * sy * sin,
+            f64::from(position[1]) + x * sx * sin + y * sy * cos,
+        ));
+        let [l, t, r, b] = self.transformed_bounds(corners, false);
+        l < r && t < b
+    }
+
+    /// 旋转与翻面的外接矩形与画布、当前裁剪取交集。描边保留一像素的邻域。
+    fn transformed_bounds(&self, corners: [(f64, f64); 4], outline: bool) -> [i32; 4] {
+        let margin = if outline { 1. } else { 0. };
+        let mut left = corners
+            .iter()
+            .map(|p| p.0)
+            .fold(f64::INFINITY, f64::min)
+            .floor()
+            .max(-margin - f64::from(self.origin_x())) as i32;
+        let mut top = corners
+            .iter()
+            .map(|p| p.1)
+            .fold(f64::INFINITY, f64::min)
+            .floor()
+            .max(-margin) as i32;
+        let mut right = corners
+            .iter()
+            .map(|p| p.0)
+            .fold(f64::NEG_INFINITY, f64::max)
+            .ceil()
+            .min(self.width as f64 + margin - f64::from(self.origin_x())) as i32;
+        let mut bottom = corners
+            .iter()
+            .map(|p| p.1)
+            .fold(f64::NEG_INFINITY, f64::max)
+            .ceil()
+            .min(self.height as f64 + margin) as i32;
+        // 裁剪先限制取样范围，不能为每个变化区域再次遍历整张缩放图像。
+        if let Some([x, y, w, h]) = self.clip {
+            left = left.max(x);
+            top = top.max(y);
+            right = right.min(x.saturating_add(w));
+            bottom = bottom.min(y.saturating_add(h));
+        }
+        [left, top, right, bottom]
+    }
+
+    /// 原尺寸绘制和解码前的可见性判断共用裁剪范围及镜像后的取样起点。
+    fn integer_bounds(
+        &self,
+        trim: [i32; 2],
+        [width, height]: [usize; 2],
+        position: [i32; 2],
+        mirror: bool,
+        outline: bool,
+    ) -> ([i64; 2], [i64; 4]) {
+        let x = i64::from(position[0])
+            + if mirror {
+                -i64::from(trim[0]) - width as i64
+            } else {
+                i64::from(trim[0])
+            };
+        let y = i64::from(position[1]) + i64::from(trim[1]);
+        let margin = i64::from(outline);
+        let mut bounds = [
+            x.max(-margin - i64::from(self.origin_x())),
+            y.max(-margin),
+            (x + width as i64).min(self.width as i64 + margin - i64::from(self.origin_x())),
+            (y + height as i64).min(self.height as i64 + margin),
+        ];
+        if let Some([left, top, width, height]) = self.clip {
+            bounds[0] = bounds[0].max(i64::from(left));
+            bounds[1] = bounds[1].max(i64::from(top));
+            bounds[2] = bounds[2].min(i64::from(left) + i64::from(width));
+            bounds[3] = bounds[3].min(i64::from(top) + i64::from(height));
+        }
+        ([x, y], bounds)
     }
 
     /// 普通 ANI 与单色描边共用几何、翻转和取样规则。
@@ -922,23 +1036,8 @@ impl Canvas {
         {
             return;
         }
-        if style.scale[0].abs() == 1.
-            && style.scale[1] == 1.
-            && style.rotation == 0.0
-            && style.flip == 0
-        {
-            self.sprite_untransformed::<OUTLINE>(
-                sprite,
-                [
-                    if style.scale[0] < 0. {
-                        position[0].saturating_sub(offset[0])
-                    } else {
-                        position[0].saturating_add(offset[0])
-                    },
-                    position[1].saturating_add(offset[1]),
-                ],
-                style,
-            );
+        if let Some(anchor) = style.integer_anchor(position, offset) {
+            self.sprite_untransformed::<OUTLINE>(sprite, anchor, style);
             return;
         }
         let [x, y] = position;
@@ -955,40 +1054,12 @@ impl Canvas {
                 f64::from(y) + px * sx * sin + py * sy * cos,
             )
         });
-        let margin = if OUTLINE { 1. } else { 0. };
-        let mut left = corners
-            .iter()
-            .map(|p| p.0)
-            .fold(f64::INFINITY, f64::min)
-            .floor()
-            .max(-margin) as i32;
-        let mut top = corners
-            .iter()
-            .map(|p| p.1)
-            .fold(f64::INFINITY, f64::min)
-            .floor()
-            .max(-margin) as i32;
-        let mut right = corners
-            .iter()
-            .map(|p| p.0)
-            .fold(f64::NEG_INFINITY, f64::max)
-            .ceil()
-            .min(self.width as f64 + margin) as i32;
-        let mut bottom = corners
-            .iter()
-            .map(|p| p.1)
-            .fold(f64::NEG_INFINITY, f64::max)
-            .ceil()
-            .min(self.height as f64 + margin) as i32;
-        // 裁剪先限制取样范围，不能为每个变化区域再次遍历整张缩放图像。
-        if let Some([x, y, w, h]) = self.clip {
-            left = left.max(x);
-            top = top.max(y);
-            right = right.min(x.saturating_add(w));
-            bottom = bottom.min(y.saturating_add(h));
+        let [left, top, right, bottom] = self.transformed_bounds(corners, OUTLINE);
+        if left >= right || top >= bottom {
+            return;
         }
         // 无旋转缩放可分轴取样。一次生成横向列号，所有行共用，避免逐点求逆矩阵。
-        if angle == 0. && !flip_x && !flip_y && left < right && top < bottom {
+        if angle == 0. && !flip_x && !flip_y {
             self.columns.clear();
             let mut start = left;
             for xx in left..right {
@@ -1070,27 +1141,17 @@ impl Canvas {
         style: SpriteStyle,
     ) {
         let mirror = style.scale[0] < 0.;
-        let x = i64::from(position[0])
-            + if mirror {
-                -i64::from(sprite.trim[0]) - sprite.width as i64
-            } else {
-                i64::from(sprite.trim[0])
-            };
-        let y = i64::from(position[1]) + i64::from(sprite.trim[1]);
-        let margin = i64::from(OUTLINE);
-        let mut bounds = [
-            x.max(-margin),
-            y.max(-margin),
-            (x + sprite.width as i64).min(self.width as i64 + margin),
-            (y + sprite.height as i64).min(self.height as i64 + margin),
-        ];
-        if let Some([left, top, width, height]) = self.clip {
-            bounds[0] = bounds[0].max(i64::from(left));
-            bounds[1] = bounds[1].max(i64::from(top));
-            bounds[2] = bounds[2].min(i64::from(left) + i64::from(width));
-            bounds[3] = bounds[3].min(i64::from(top) + i64::from(height));
-        }
+        let ([x, y], bounds) = self.integer_bounds(
+            sprite.trim, [sprite.width, sprite.height], position, mirror, OUTLINE,
+        );
         if bounds[0] >= bounds[2] || bounds[1] >= bounds[3] {
+            return;
+        }
+        if OUTLINE
+            && style.effect == 2
+            && let Some(color) = style.effect_rgb
+        {
+            self.outline_rows((&sprite.pixels, sprite.width), [x, y], bounds, mirror, style, color);
             return;
         }
         // 不透明区段的 Alpha 只由样式决定，入口已经检验过；半透明帧须逐像素比较。
@@ -1174,11 +1235,11 @@ impl Canvas {
             }
             return;
         }
-        // 已预乘的共享图层正反向都可直接饱和相加，单次绘制仍可用 AVX2 即时计算。
+        // 正向可用 AVX2 即时调制。镜像复用同一份预乘图，按行倒序相加，避免逐像素调制。
         if !OUTLINE
             && style.alpha_ref == 0
             && style.plain_additive()
-            && (sprite.additive.get().is_some() || !blend::wide_supported())
+            && (mirror || sprite.additive.get().is_some() || !blend::wide_supported())
         {
             let colors = sprite.additive_pixels();
             let len = (bounds[2] - bounds[0]) as usize;
@@ -1246,6 +1307,67 @@ impl Canvas {
                     );
                 } else {
                     self.sprite_pixel::<OUTLINE>(xx as i32, yy as i32, source, style);
+                }
+            }
+        }
+    }
+
+    /// 原尺寸单色描边按源行调制一次。饱和加法可交换，八个偏移仍分别累加，不能先合并 Alpha。
+    fn outline_rows(
+        &mut self,
+        (pixels, width): (&[[u8; 4]], usize),
+        [x, y]: [i64; 2],
+        [left, top, right, bottom]: [i64; 4],
+        mirror: bool,
+        style: SpriteStyle,
+        color: [u8; 3],
+    ) {
+        // 源中心允许位于画布外一像素，目标只写入本次重绘区域。
+        let [l, t, w, h] = self
+            .outline_clip
+            .unwrap_or([0, 0, self.width as i32, self.height as i32])
+            .map(i64::from);
+        let ranges = [-1, 0, 1].map(|dx| {
+            let start = (left + dx).max(l);
+            let end = (right + dx).min(l + w);
+            (
+                start as usize,
+                (start - dx - left) as usize,
+                (end - start).max(0) as usize,
+            )
+        });
+        let colors: [u32; 256] = std::array::from_fn(|a| {
+            let alpha = (a as u32 * u32::from(style.rgba[3]) + 127) / 255;
+            if alpha <= u32::from(style.alpha_ref) {
+                return 0;
+            }
+            let [r, g, b] = color.map(|c| ((u32::from(c) * alpha + 127) / 255) as u8);
+            u32::from_le_bytes([b, g, r, 0])
+        });
+        let len = (right - left) as usize;
+        let first = if mirror {
+            width - (right - x) as usize
+        } else {
+            (left - x) as usize
+        };
+        self.tile_rgb.resize(len, 0);
+        for yy in top..bottom {
+            let src = (yy - y) as usize * width + first;
+            for (out, p) in self.tile_rgb.iter_mut().zip(&pixels[src..src + len]) {
+                *out = colors[p[3] as usize];
+            }
+            for row in (yy - 1).max(t)..=(yy + 1).min(t + h - 1) {
+                for (i, &(dst, offset, count)) in ranges.iter().enumerate() {
+                    if count == 0 || (i == 1 && row == yy) {
+                        continue;
+                    }
+                    let dst = row as usize * self.width + dst;
+                    let start = if mirror { len - offset - count } else { offset };
+                    blend::add_packed_row(
+                        &mut self.pixels[dst..dst + count],
+                        &self.tile_rgb[start..start + count],
+                        mirror,
+                    );
                 }
             }
         }
@@ -1489,10 +1611,11 @@ impl Canvas {
             style: SpriteStyle::default(),
             outline: false,
         };
-        #[cfg(windows)]
-        if let Some(probe) = &mut self.probe {
-            probe.push(operation.clone(), None, Some(camera));
-        }
+        let operation = {
+            let mut operation = operation;
+            if self.mobile_surface { operation.mobile_translate(self.origin_x()); }
+            operation
+        };
         let frame = self.retained.as_mut().unwrap();
         if self.gpu_recording {
             frame.push_world(operation, camera);
@@ -1506,11 +1629,24 @@ impl Canvas {
         self.sprite_styled(sprite, [x, y], SpriteStyle::default());
     }
 
+    /// 传统页面的状态文字仍停靠在 640 区域，宽屏地图停靠在实际右边缘。
+    pub(crate) fn content_right(&self) -> usize {
+        if self.mobile_surface && !self.mobile_content { return crate::town::VIEW_WIDTH as usize; }
+        self.width - self.origin_x() as usize
+    }
+
+    /// 平台输入法在画布结束录制之后仍需保留 UI 原点。
+    pub(crate) fn ime_origin_x(&self) -> i32 {
+        if self.mobile_surface { return (self.width as i32 - crate::town::VIEW_WIDTH) / 2; }
+        0
+    }
+
     /// 计算物理像素视口：放大只取整数倍，居中留边；小于原图时才缩小。
     pub fn viewport(&self, width: usize, height: usize) -> Option<[usize; 4]> {
         if width == 0 || height == 0 {
             return None;
         }
+        if self.mobile_surface { return self.mobile_viewport(width, height); }
         let scale = (width / self.width).min(height / self.height);
         let (w, h) = if scale > 0 {
             (self.width * scale, self.height * scale)
@@ -1562,6 +1698,12 @@ impl Canvas {
         }
         let [left, top, w, h] = self.viewport(width, height)?;
         let (x, y) = (x - left as f64, y - top as f64);
+        if self.mobile_surface {
+            if x < 0. || y < 0. || x >= w as f64 || y >= h as f64 {return None;}
+            let px = (x.floor() as usize * self.width / w) as i32 - self.ime_origin_x();
+            let py = (y.floor() as usize * self.height / h) as i32;
+            return (self.mobile_content || (0..crate::town::VIEW_WIDTH).contains(&px)).then_some([px,py]);
+        }
         (x >= 0.0 && y >= 0.0 && x < w as f64 && y < h as f64).then(|| {
             [
                 (x.floor() as usize * self.width / w) as i32,

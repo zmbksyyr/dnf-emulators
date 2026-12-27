@@ -15,7 +15,10 @@ pub fn contains([x, y, w, h]: [i32; 4], p: [i32; 2]) -> bool {
 impl Scene {
     /// 从后绘制的命中区域开始查找，隐藏、禁用及销毁控件不接收输入。
     fn hit_record(&self) -> Option<Hit> {
-        let p = self.pointer?;
+        self.hit_record_at(self.pointer?)
+    }
+    /// 触点预判与鼠标悬停使用相同的控件顺序，无须改变当前鼠标指针。
+    pub(crate) fn hit_record_at(&self, p: [i32; 2]) -> Option<Hit> {
         self.hits
             .iter()
             .rev()
@@ -36,6 +39,17 @@ impl Scene {
     /// 返回当前逻辑坐标下的控件和组成部分序号。
     pub fn hit(&self) -> Option<(usize, usize)> {
         self.hit_record().map(|h| (h.control, h.part))
+    }
+    /// 重建后首帧先检查窗口几何，绘制完成后也尊重伸出窗口的按钮。透明聊天背景不独占摇杆。
+    pub(crate) fn covers_touch_pad(&self, p: [i32; 2]) -> bool {
+        self.touch_skill_region(p).is_some() || self.control_windows.iter().any(|w| {
+            let state = &self.states[w.first];
+            w.end > self.modal_start && state.alive && state.visible
+                && (contains(w.rect, p) || contains(w.title_rect, p))
+        }) || self.hit_record_at(p).is_some_and(|hit| {
+            hit.control >= self.hud_layout.end
+                && self.document().controls[hit.control].name != "chat:background"
+        })
     }
     /// 设置公共焦点，原焦点的预编辑立即取消并通知调用方。
     pub(crate) fn set_focus(&mut self, id: Option<ControlId>) {
@@ -88,6 +102,7 @@ impl Scene {
             cursor.focus(focused, self.elapsed_ms);
         }
         if !focused {
+            self.gesture = Default::default();
             self.cancel_item_drag();
             self.audio.hover(None);
             self.town_pressed = false;
@@ -187,19 +202,27 @@ impl Scene {
         }
         Ok(())
     }
+    /// 调整比例后，底栏空隙不向角色或 NPC 传递按下、悬停和释放事件。
+    fn scaled_hud_covers(&self, point: [i32; 2]) -> bool {
+        self.hud_layout.percent != 100 && contains(self.hud_control_rect(), point)
+    }
     /// 51C6E0 按渲染次序逆查，角色与 NPC 共用遮挡条件，点击、光标及描边使用同一目标。
     pub(crate) fn town_target(&self) -> Option<crate::town::TownTarget> {
+        self.town_target_at(self.pointer?)
+    }
+    /// 摇杆下方的城镇目标也要遵守模态层、窗口遮挡和人物顺序。
+    pub(crate) fn town_target_at(&self, point: [i32; 2]) -> Option<crate::town::TownTarget> {
         use crate::town::TownTarget;
-        let point = self.pointer?;
         if self.cursor_action == crate::cursor::CursorAction::PlaceStore {
             return None;
         }
         if (self.town_bodies.is_empty() && self.town_npcs.is_empty())
             || !self.window_focused
             || self.modal_start != 0
-            || self.hit().is_some()
+            || self.hit_record_at(point).is_some()
             || self.pressed.is_some()
             || self.control_window_drag.is_some()
+            || self.scaled_hud_covers(point)
         {
             return None;
         }
@@ -304,7 +327,7 @@ impl Scene {
             if hit.is_none() && !self.town_bodies.is_empty()
                 && !self.pointer_over_window()
                 && let Some(point) = self.pointer
-                && !contains(crate::game_ui::CNRDBaseInterface::CONTROL_RECT, point)
+                && !contains(self.hud_control_rect(), point)
             {
                 // 953E1B 只接受右键释放时命中地图控件的坐标，角色拾取由左键单独处理。
                 self.town_destination = Some(point);
@@ -328,7 +351,7 @@ impl Scene {
             self.dismiss_popup = self.popup_press(hit.as_ref());
             self.town_pressed = hit.is_none()
                 && self.window_focused
-                && self.pointer.is_some()
+                && self.pointer.is_some_and(|p| !self.scaled_hud_covers(p))
                 && self.modal_start == 0
                 && (!self.town_bodies.is_empty() || !self.town_npcs.is_empty());
             if self
@@ -441,7 +464,7 @@ impl Scene {
             if self.cursor_action == crate::cursor::CursorAction::PlaceStore {
                 if self.hit().is_none() && !self.pointer_over_window()
                     && let Some(p) = self.pointer
-                    && !contains(crate::game_ui::CNRDBaseInterface::CONTROL_RECT, p) {
+                    && !contains(self.hud_control_rect(), p) {
                     self.store_position = Some(p);
                 }
                 return Ok(None);
@@ -479,6 +502,7 @@ impl Scene {
         };
         let i = hit.control;
         match hit.action {
+            Action::Activate if self.touch_controls && self.touch_bag_action(i) => {}
             Action::Activate => self.activate(ControlId(i))?,
             Action::Check => self.toggle_check(ControlId(i))?,
             Action::Radio(n) => self.choose_item(ControlId(i), n as i32)?,
@@ -541,7 +565,7 @@ impl Scene {
         }
     }
     /// 取得独立滚动值，不混同选中项序号。
-    fn scroll_value(&self, index: usize) -> i32 {
+    pub(crate) fn scroll_value(&self, index: usize) -> i32 {
         if self.list_config(index).is_some() {
             self.states[index].scroll as i32
         } else {
@@ -561,10 +585,9 @@ impl Scene {
             self.set_value(ControlId(index), value)
         }
     }
-    /// 分派鼠标滚轮，正数向上滚动，不改变列表选择。
-    pub fn wheel(&mut self, lines: i32) -> Result<()> {
-        if let Some(pointer) = self.pointer
-            && let Some(index) = self.scroll_regions.iter().rev().find_map(|(&index, rect)| {
+    /// 查询窗口内最上层的可滚内容区。鼠标滚轮和触屏滑动共用模态及可见性条件。
+    pub(crate) fn scroll_region_at(&self, pointer: [i32; 2]) -> Option<usize> {
+        self.scroll_regions.iter().rev().find_map(|(&index, rect)| {
                 let state = &self.states[index];
                 (index >= self.modal_start
                     && state.alive
@@ -582,6 +605,11 @@ impl Scene {
                     ))
                 .then_some(index)
             })
+    }
+    /// 分派鼠标滚轮，正数向上滚动，不改变列表选择。
+    pub fn wheel(&mut self, lines: i32) -> Result<()> {
+        if let Some(pointer) = self.pointer
+            && let Some(index) = self.scroll_region_at(pointer)
         {
             return self.scroll_to(index, self.scroll_value(index).saturating_sub(lines));
         }

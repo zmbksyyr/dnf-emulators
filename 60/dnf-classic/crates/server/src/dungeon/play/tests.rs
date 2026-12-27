@@ -5,6 +5,10 @@ use dnf_pvf::{
 };
 use std::{collections::BTreeSet, path::Path};
 
+mod bloodhell_events;
+mod vehemos_objects;
+mod jungle_objects;
+
 /// 使用与正式服务相同的脚本，不依赖运行中的服务或玩家数据库。
 fn archive() -> Result<Archive> {
     Archive::open(
@@ -48,7 +52,7 @@ fn noirpera_event_monsters() -> Result<()> {
         })?;
         assert!(disabled.plan(&[[0, 0]], |_| panic!("无效计划不得抽取")).is_empty());
     }
-    let db = rusqlite::Connection::open_in_memory()?;
+    let db = crate::db::Connection::open_in_memory()?;
     db.execute_batch("CREATE TABLE dnf_event_log(event_type INTEGER PRIMARY KEY,start_time INTEGER,end_time INTEGER);")?;
     assert!(!event_monsters::enabled(&db)?);
     db.execute("INSERT INTO dnf_event_log VALUES(36,unixepoch()+100,0)", [])?;
@@ -61,8 +65,8 @@ fn noirpera_event_monsters() -> Result<()> {
     db.execute("UPDATE dnf_event_log SET end_time=0", [])?;
     assert!(event_monsters::enabled(&db)?);
     let mut initial = Combat::default();
-    assert_eq!(initial.prepare_room(&pvf, &entry, &maps, 7101, 1, [0, 0])?.monsters.len(), 8);
-    assert!(!initial.event_monster_plan_known);
+    assert_eq!(initial.prepare_room(&pvf, &entry, &maps, 7101, 1, [0, 0], &db, 0)?.monsters.len(), 8);
+    assert!(initial.event_monster_plan_known && initial.event_monster_plan.is_empty());
     let mut combat = Combat::default();
     combat.plan_event_monsters(&pvf, &entry, &db, |_| 0)?;
     // 本次挑战已经锁定，后续过门不再依赖活动表，空计划同样有效。
@@ -74,7 +78,7 @@ fn noirpera_event_monsters() -> Result<()> {
     combat.append_event_monsters(&entry, [0, 0], &mut empty, |_| panic!("空房不得抽取"))?;
     assert!(empty.monsters.is_empty() && combat.next_uid.is_none());
     assert_eq!(combat.event_monster_plan.keys().copied().collect::<Vec<_>>(), [[0, 0]]);
-    let data = combat.prepare_room(&pvf, &entry, &maps, 7101, 1, [0, 0])?;
+    let data = combat.prepare_room(&pvf, &entry, &maps, 7101, 1, [0, 0], &db, 0)?;
     assert_eq!(data.monsters.len(), 9);
     let event = data.monsters.last().unwrap();
     assert_eq!((event.monster_index, event.monster_level, event.monster_type), (61728, 58, 0));
@@ -91,11 +95,216 @@ fn noirpera_event_monsters() -> Result<()> {
     Ok(())
 }
 
+/// 悬空城付票由 28 安装封印，随机深渊要等 29。活动 36 只投第一类，另验第二类原位置收包。
+#[test]
+fn floating_castle_event_and_seal() -> Result<()> {
+    let pvf = archive()?;
+    let maps = MapCatalog::load(&pvf)?;
+    let world = [3, 4].into_iter().map(|id| WorldMap::load(&pvf, id))
+        .collect::<Result<Vec<_>>>()?.into_iter()
+        .find(|w| w.dungeons.iter().any(|r| r[0] == 17)).context("missing gate")?;
+    let db = crate::db::Connection::open_in_memory()?;
+    db.execute_batch("CREATE TABLE dnf_event_log(event_type INTEGER PRIMARY KEY,start_time INTEGER,end_time INTEGER);")?;
+    for (mode, random) in [(0, false), (0, true), (1, false)] {
+        let mut entry = DungeonEntry::select(&pvf, &world, 60, SelectDungeon {
+            dungeon_index: 17, dungeon_difficulty: 0, mode,
+        })?;
+        let script = entry.script();
+        assert_eq!(script.hit_count, [50; 4]);
+        assert_eq!(script.seal_door_appear_rate, 10);
+        assert_eq!(script.seal(0), Some(([0, 5], 60007)));
+        let second = script.event_monster2.as_ref().unwrap();
+        assert_eq!(second.header, [1, 7000]);
+        assert_eq!(second.entries, [[61459, 1, 300, 1, 1]]);
+        let info = DungeonInfo { dungeon_index: 17, dungeon_difficulty: 0, maze_index: 0,
+            boss_position: [0, 0], seal_door_position: [0, 5] };
+        entry.notify(&pvf, &maps, &Notification::DungeonInfo(info).frame()?)?;
+        let cell = |entry: &DungeonEntry| entry.layout().unwrap().rooms.iter()
+            .find(|r|r.position == [0, 5]).unwrap().maps.clone();
+        assert_eq!(cell(&entry), [if mode == 1 {60007} else {4604}]);
+        let mut combat = Combat::default();
+        if mode == 0 && !random {
+            combat.plan_event_monsters(&pvf, &entry, &db, |_| panic!("未开启活动"))?;
+            assert!(combat.event_monster_plan.is_empty());
+            db.execute("INSERT INTO dnf_event_log VALUES(36,0,0)", [])?;
+            let mut active = Combat::default();
+            active.plan_event_monsters(&pvf, &entry, &db, |_| 0)?;
+            assert_eq!(active.event_monster_plan.len(), 1);
+            assert_eq!(active.event_monster_plan.values().next().unwrap().monster, 61727);
+        }
+        if mode == 1 || random {combat.plan_hell(&pvf, &entry, &maps, 0, mode == 1, 100)?;}
+        let mut data = combat.prepare_room(&pvf, &entry, &maps, 4601, 2, [0, 8], &db, 0)?;
+        let count = data.monsters.len();
+        if mode == 0 && !random {
+            // 仅模拟收到通知，活动表不产生此行。
+            let mut row = data.monsters[0].clone();
+            row.list_index = 100;
+            row.monster_unique_id = 20000;
+            row.monster_index = 61459;
+            row.monster_level = 27;
+            row.monster_type = 0;
+            data.monsters.push(row);
+        }
+        let start = StartMap {position:[0, 8],map_random_seed:0,dungeon_flags:combat.grade(),info:MapInfo::Create(data)};
+        entry.notify(&pvf, &maps, &Notification::StartMap(start).frame()?)?;
+        assert_eq!(cell(&entry), [if mode == 1 || random {60007} else {4604}]);
+        if mode == 0 && !random {
+            let b = dnf_game::dungeon::battle::Battle::load(&pvf, &maps, entry.room().unwrap(), false, 0)?;
+            assert_eq!(b.monsters.len(), count + 1);
+            assert_eq!(b.monsters[count].info.monster_index, 61459);
+            assert_eq!(b.monsters[count].position(), [945, 285, 0]);
+        }
+    }
+    Ok(())
+}
+
+/// 城主宫殿两套迷宫、领主等级、活动计划和 28/29 的封印图替换。
+#[test]
+fn palace_layout_and_seal() -> Result<()> {
+    let pvf = archive()?;
+    let maps = MapCatalog::load(&pvf)?;
+    let world = WorldMap::load(&pvf, 3)?;
+    let db = crate::db::Connection::open_in_memory()?;
+    db.execute_batch("CREATE TABLE dnf_event_log(event_type INTEGER PRIMARY KEY,start_time INTEGER,end_time INTEGER);")?;
+    for (maze_index, mode, random) in [(0,0,false), (0,1,false), (0,0,true), (1,0,false)] {
+        let mut entry = DungeonEntry::select(&pvf, &world, 60, SelectDungeon {
+            dungeon_index: 15, dungeon_difficulty: 2, mode,
+        })?;
+        let script = entry.script();
+        assert_eq!(script.mazes.len(), 2);
+        assert_eq!(script.mazes[1].quest_connection, Some((0,4312,Some(2))));
+        assert_eq!(script.mazes[1].escape_hell, Some(1));
+        assert_eq!(script.hit_count,[50;4]);
+        assert_eq!(script.seal_door_appear_rate,10);
+        assert_eq!(script.seal(maze_index as usize),Some(([1,2],60005)));
+        assert_eq!(script.event_monster2.as_ref().unwrap().header,[2,7000]);
+        let info = DungeonInfo { dungeon_index:15, dungeon_difficulty:2, maze_index,
+            boss_position:[1,0],seal_door_position:[1,2] };
+        entry.notify(&pvf,&maps,&Notification::DungeonInfo(info).frame()?)?;
+        let cell = |entry:&DungeonEntry,position| entry.layout().unwrap().rooms.iter()
+            .find(|r|r.position==position).unwrap().maps.clone();
+        assert_eq!(cell(&entry,[1,2]),[if mode==1 {60005} else {2410}]);
+        assert_eq!(cell(&entry,[1,0]),[2408]);
+        let mut combat=Combat::default();
+        if mode==1 || random {combat.plan_hell(&pvf,&entry,&maps,0,mode==1,100)?;}
+        if maze_index==0 && mode==0 && !random {
+            combat.plan_event_monsters(&pvf,&entry,&db,|_|panic!("活动尚未开启"))?;
+            assert!(combat.event_monster_plan.is_empty());
+            db.execute("INSERT INTO dnf_event_log VALUES(36,0,0)",[])?;
+            let mut active=Combat::default();
+            active.plan_event_monsters(&pvf,&entry,&db,|_|0)?;
+            assert!(!active.event_monster_plan.is_empty());
+            assert!(active.event_monster_plan.values().all(|r|r.monster==61727));
+        }
+        let (position,ids)=entry.layout().unwrap().starts.first().unwrap();
+        let position=*position;
+        assert_eq!(position[1],5);
+        assert_eq!(position[0]==1,maze_index==1);
+        let data=combat.prepare_room(&pvf,&entry,&maps,ids[0],2,position,&db,0)?;
+        let start=StartMap{position,map_random_seed:0,dungeon_flags:combat.grade(),info:MapInfo::Create(data)};
+        entry.notify(&pvf,&maps,&Notification::StartMap(start).frame()?)?;
+        assert_eq!(cell(&entry,[1,2]),[if mode==1 || random {60005} else {2410}]);
+        let data=combat.prepare_room(&pvf,&entry,&maps,2408,2,[1,0],&db,0)?;
+        let boss=data.monsters.iter().find(|m|m.monster_index==3000).unwrap();
+        assert_eq!((boss.list_index,boss.monster_level,boss.monster_type),(4,30,3));
+    }
+    Ok(())
+}
+
+/// 神殿外围三种领主位置各从两个起点走实际通道。两种检查顺序都只允许一次通知 31。
+#[test]
+fn temple_bosses_and_events() -> Result<()> {
+    let pvf = archive()?;
+    let maps = MapCatalog::load(&pvf)?;
+    let world = WorldMap::load(&pvf, 4)?;
+    let db = crate::db::Connection::open_in_memory()?;
+    db.execute_batch("CREATE TABLE dnf_event_log(event_type INTEGER PRIMARY KEY,start_time INTEGER,end_time INTEGER);")?;
+    let rooms = [([2, 0], 3023), ([5, 2], 3022), ([5, 0], 3024)];
+    for (boss_position, boss, mode) in rooms.into_iter()
+        .flat_map(|(pos, map)| [0, 1].map(|mode| (pos, map, mode)))
+    {
+        let mut entry = DungeonEntry::select(&pvf, &world, 60, SelectDungeon {
+            dungeon_index:21, dungeon_difficulty:2, mode,
+        })?;
+        let script=entry.script();
+        assert_eq!(script.hit_count,[50;4]);
+        assert_eq!(script.seal_door_appear_rate,5);
+        assert_eq!(script.seal(0),Some(([4,2],60008)));
+        assert_eq!(script.event_monster.as_ref().unwrap().header,[2,8000]);
+        assert_eq!(script.event_monster2.as_ref().unwrap().header,[2,6000]);
+        let info=DungeonInfo{dungeon_index:21,dungeon_difficulty:2,maze_index:0,
+            boss_position,seal_door_position:[4,2]};
+        entry.notify(&pvf,&maps,&Notification::DungeonInfo(info).frame()?)?;
+        let mut combat=Combat::default();
+        if mode==1 {combat.plan_hell(&pvf,&entry,&maps,0,true,100)?;}
+        combat.plan_event_monsters(&pvf,&entry,&db,|_|panic!("未开启活动"))?;
+        assert!(combat.event_monster_plan.is_empty());
+        db.execute("INSERT INTO dnf_event_log VALUES(36,0,0)",[])?;
+        let mut events=Combat::default();
+        events.plan_event_monsters(&pvf,&entry,&db,|_|0)?;
+        assert!(!events.event_monster_plan.is_empty());
+        assert!(events.event_monster_plan.values().all(|r|r.monster==61727));
+        db.execute("DELETE FROM dnf_event_log",[])?;
+        let layout=entry.layout().unwrap();
+        assert_eq!(layout.quest_rooms.iter().find(|r|r.quest==23).unwrap().map,3025);
+        assert_eq!(layout.starts.len(), 2);
+        let (start, start_maps) = &layout.starts[usize::from(mode)];
+        let (start, start_map) = (*start, start_maps[0]);
+        let mut paths=BTreeMap::from([(start,vec![start])]);
+        let mut queue=std::collections::VecDeque::from([start]);
+        while let Some(pos)=queue.pop_front() {
+            let cell=layout.rooms.iter().find(|r|r.position==pos).unwrap();
+            for next in &cell.exits {
+                if paths.contains_key(next) {continue}
+                let mut path=paths[&pos].clone();
+                path.push(*next);
+                paths.insert(*next,path);
+                queue.push_back(*next);
+            }
+        }
+        for &pos in &paths[&boss_position] {
+            let layout=entry.layout().unwrap();
+            let map=if pos==start {start_map}
+                else {layout.rooms.iter().find(|r|r.position==pos).unwrap().maps[0]};
+            let data=combat.prepare_room(&pvf,&entry,&maps,map,2,pos,&db,0)?;
+            let start=StartMap{position:pos,map_random_seed:0,dungeon_flags:combat.grade(),info:MapInfo::Create(data)};
+            entry.notify(&pvf,&maps,&Notification::StartMap(start).frame()?)?;
+            entry.release_loading()?;
+            if pos!=boss_position {combat.alive.clear();}
+        }
+        assert_eq!(entry.room().unwrap().map_index,boss);
+        let ids=combat.bosses.keys().copied().collect::<Vec<_>>();
+        let mut monsters=ids.iter().map(|id|{
+            let m=&combat.alive[id];
+            (m.monster_index,m.monster_level,m.monster_type)
+        }).collect::<Vec<_>>();
+        monsters.sort();
+        assert_eq!(monsters,[(265,32,3),(266,32,3)]);
+        let mut frames=vec![];
+        let first=usize::from(mode);
+        combat.bosses.insert(ids[first],true);
+        if mode==0 {combat.alive.clear();}
+        combat.finish(&entry,&mut frames,2);
+        assert!(frames.is_empty());
+        combat.bosses.insert(ids[1-first],true);
+        combat.finish(&entry,&mut frames,2);
+        assert_eq!(frames.len(),usize::from(mode==0));
+        combat.alive.clear();
+        combat.finish(&entry,&mut frames,2);
+        assert_eq!(frames.len(),1);
+        assert_eq!(frames[0].opcode,DUNGEON_CLEAR);
+        assert!(frames[0].body.is_empty());
+    }
+    Ok(())
+}
+
 /// 全量检查封印门难度、怪物组权重两端和通知 29 的延迟成员。
 #[test]
 fn breakable_sealed_maps() -> Result<()> {
     use dnf_pvf::town::{dungeon_map::SpecialObjectContent, hellparty::HellParty};
     let pvf = archive()?;
+    let db = crate::db::Connection::open_in_memory()?;
+    db.execute_batch("CREATE TABLE dnf_event_log(event_type INTEGER PRIMARY KEY,start_time INTEGER,end_time INTEGER);")?;
     let maps = MapCatalog::load(&pvf)?;
     let rules = HellParty::load(&pvf)?;
     assert_eq!(rules.groups.len(), 87);
@@ -210,7 +419,7 @@ fn breakable_sealed_maps() -> Result<()> {
                         continue;
                     }
                     plan.with_context(|| format!("waves {map}"))?;
-                    let data = run.prepare_room(&pvf, &entry, &maps, map, 2, position)?;
+                    let data = run.prepare_room(&pvf, &entry, &maps, map, 2, position, &db, 0)?;
                     let waves = data
                         .monsters
                         .iter()
@@ -265,7 +474,7 @@ fn breakable_sealed_maps() -> Result<()> {
     Ok(())
 }
 
-/// 在普通布局中检查每个候选的服务端分配，不把 AI 角色充作已经可击杀的 MOB 领主。
+/// 在普通布局中检查每个候选的服务端分配及公共 42 入口，区分地图怪物和 APC 领主。
 #[test]
 fn ordinary_rooms() -> Result<()> {
     let pvf = archive()?;
@@ -274,6 +483,7 @@ fn ordinary_rooms() -> Result<()> {
     let mut checked = BTreeSet::new();
     let mut apc_boss = BTreeSet::new();
     let mut layouts = 0;
+    let mut death_rows = [0usize; 2];
     for id in numbered_paths(&pvf.read("worldmap/worldmap.lst")?)?.into_keys() {
         let world = WorldMap::load(&pvf, id.try_into()?)?;
         for d in world
@@ -352,8 +562,33 @@ fn ordinary_rooms() -> Result<()> {
                             if !checked.insert(map) {
                                 continue;
                             }
+                            // 独立于具体机关测频道准入。用本房 29 及脚本中的摆放点，
+                            // 跳过尚未进场的边界外出生点，不把它们当作房间内的死亡位置。
+                            let loaded = layout.room(&pvf, &maps, entry.script(), StartMap {
+                                position: room.position,
+                                map_random_seed: 0,
+                                dungeon_flags: run.grade(),
+                                info: MapInfo::Create(MapCreateInfo {
+                                    map_index: map, monsters, items: vec![], hell_enabled: 0,
+                                }),
+                            })?;
                             let mut kills = [0; 4];
                             for m in run.alive.values() {
+                                let [x, y, _] = if m.is_apc() {
+                                    data.ai_characters[usize::from(m.list_index)].position
+                                } else {
+                                    data.placement(m.list_index).unwrap().position
+                                };
+                                if [x, y] != [0; 2] && loaded.collision.contains_position([x, y]) {
+                                    let cmd = DieMonster {
+                                        uid: m.monster_unique_id, killer: u16::MAX, values: [0; 4],
+                                        contributions: vec![], position: [x as u16, y as u16], random: 0,
+                                    };
+                                    let seats = [Some(1), Some(2), None, None];
+                                    assert!(run.can_report_death(&pvf, &loaded, &cmd, 1, 1, seats)?);
+                                    assert!(!run.can_report_death(&pvf, &loaded, &cmd, 2, 1, seats)?);
+                                    death_rows[usize::from(m.is_apc())] += 1;
+                                }
                                 let row = data.drop_counts(m.list_index,m.is_apc()).unwrap();
                                 kills[usize::from(m.role())] += 1;
                                 rewards.experience(
@@ -383,6 +618,8 @@ fn ordinary_rooms() -> Result<()> {
         }
     }
     assert_eq!((layouts, checked.len()), (69, 821));
+    assert!(death_rows.iter().all(|&count| count > 0));
+    eprintln!("普通布局 {} 张 MAP，房间内可报告 42 的 MOB 和 APC 行数 {death_rows:?}", checked.len());
     assert_eq!(apc_boss, BTreeSet::from([7027, 7028, 7029, 7030, 16009]));
     Ok(())
 }
@@ -661,7 +898,7 @@ fn escort_mazes() -> Result<()> {
 #[test]
 fn pickup_stack() -> Result<()> {
     let pvf = archive()?;
-    let db = rusqlite::Connection::open_in_memory()?;
+    let db = crate::db::Connection::open_in_memory()?;
     db.execute_batch("CREATE TABLE characters(character_id INTEGER PRIMARY KEY); INSERT INTO characters VALUES(1);")?;
     crate::player_store::schema(&db)?;
     let mut rules = RewardRules::load(&pvf)?;
@@ -714,7 +951,7 @@ fn pickup_stack() -> Result<()> {
     })?;
     assert_eq!(row, (first, 2));
     for slot in first..=last {
-        db.execute("INSERT OR REPLACE INTO character_items(character_id,space,slot,item_id,additional) VALUES(1,0,?1,?2,?3)",rusqlite::params![slot,index,limit])?;
+        db.execute("INSERT OR REPLACE INTO character_items(character_id,space,slot,item_id,additional) VALUES(1,0,?1,?2,?3)",crate::db::params![slot,index,limit])?;
     }
     assert_eq!(
         run.pickup(3, [1, 0], 1, &db, seats, &mut updates)?
@@ -729,7 +966,7 @@ fn pickup_stack() -> Result<()> {
 /// 第二席空缺，第三席拾取。最后一席余额达到上限时整笔回滚，重试仍能拾取同一地面 UID。
 #[test]
 fn review_party_gold() -> Result<()> {
-    let db = rusqlite::Connection::open_in_memory()?;
+    let db = crate::db::Connection::open_in_memory()?;
     db.execute_batch(
         "CREATE TABLE characters(character_id INTEGER PRIMARY KEY);
         INSERT INTO characters VALUES(1),(3),(4);",
@@ -904,7 +1141,7 @@ fn breakable_buildings() -> Result<()> {
         assert_eq!(bound[2].monsters[0].box_index, 2);
         assert!(matches!(bound[5].trap, Some((2600 | 2010, 1))));
         let item = bound[1].items[0].ground();
-        let db = rusqlite::Connection::open_in_memory()?;
+        let db = crate::db::Connection::open_in_memory()?;
         db.execute_batch("CREATE TABLE characters(character_id INTEGER PRIMARY KEY); INSERT INTO characters VALUES(1);")?;
         crate::player_store::schema(&db)?;
         let mut run = Combat {
@@ -976,7 +1213,7 @@ fn material_items() -> Result<()> {
     let pvf = archive()?;
     let catalog = dnf_pvf::equipment::Catalog::load_runtime(&pvf)?;
     let mut rules = RewardRules::load(&pvf)?;
-    let db = rusqlite::Connection::open_in_memory()?;
+    let db = crate::db::Connection::open_in_memory()?;
     db.execute_batch("CREATE TABLE characters(character_id INTEGER PRIMARY KEY); INSERT INTO characters VALUES(1);")?;
     crate::player_store::schema(&db)?;
     let mut totals = [0; 5];
@@ -1003,7 +1240,7 @@ fn material_items() -> Result<()> {
         let first = dest.slots.start;
         let add = |slot: u16, n: u32| tx.execute(
             "INSERT INTO character_items(character_id,space,slot,item_id,additional) VALUES(1,0,?1,?2,?3)",
-            rusqlite::params![slot,id,n],
+            crate::db::params![slot,id,n],
         );
         add(3, 1)?;
         if stk.stack_limit.is_some() {
@@ -1110,6 +1347,32 @@ fn screaming_cave_deaths() -> Result<()> {
         combat.retired.clear();
         assert!(!combat.scripted_death(&pvf, target)?);
         combat.alive.clear();
+    }
+    Ok(())
+}
+
+/// 神殿外围 260 的 835146 自身死亡可没有击杀者。须是本房间的活动地图行，已结算的信徒不能让其他行过门。
+#[test]
+fn temple_starfish_sacrifice_death() -> Result<()> {
+    let pvf = archive()?;
+    let maps = MapCatalog::load(&pvf)?;
+    let mut state = Combat::default();
+    let uid = 10000;
+    let mut row = MapMonster {
+        prefix: 0, list_index: 0, monster_unique_id: uid,
+        monster_index: maps.maps[&3001].map.dungeon.placement(0).unwrap().index.try_into()?,
+        monster_level: 30, monster_type: 0, is_box_monster: 0, box_index: 0,
+    };
+    assert_eq!(row.monster_index, 260);
+    state.alive.insert(uid, row.clone());
+    assert!(state.scripted_death(&pvf, uid)?);
+    assert!(!state.scripted_death(&pvf, uid+1)?);
+    state.retired.push(state.alive.remove(&uid).unwrap());
+    assert!(!state.scripted_death(&pvf, uid)?);
+    for id in [250,252,263,265,266] {
+        row.monster_index = id;
+        state.alive.insert(uid, row.clone());
+        assert!(!state.scripted_death(&pvf, uid)?, "{id}");
     }
     Ok(())
 }

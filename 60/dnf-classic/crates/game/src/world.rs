@@ -11,6 +11,10 @@ mod reachable;
 pub use reachable::WalkableArea;
 pub use passive::{ObjectPassList, PassType, PassiveObjectCollision};
 
+/// 原 4918C0 的画幅与 51BE50 的地面纵向偏移。屏幕特效和客户端投影共用同一基准。
+pub const VIEW_WIDTH: i32 = 640;
+pub const WORLD_Y_OFFSET: i32 = 120;
+
 /// 原碰撞对象虚函数所提供的整数坐标、地面足迹和通行属性。
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 pub struct CollisionFootprint {
@@ -89,6 +93,22 @@ impl CNRDMap {
         valid: impl Fn(i32, i32) -> bool,
     ) -> Option<[i32; 2]> {
         Self::find_position_step(point, limit, 3, valid)
+    }
+
+    /// 4A646A 的方向零先沿 X 搜尽一行，再依次扩大正负 Y 偏移。同一偏移先检查正轴。
+    pub fn find_position_horizontal(
+        [x,y]:[i32;2],limit:i32,step:i32,valid:impl Fn(i32,i32)->bool,
+    )->Option<[i32;2]> {
+        if step<=0 {return None}
+        for dy in (0..=limit).step_by(step as usize) {
+            for dx in (0..=limit).step_by(step as usize) {
+                if valid(x+dx,y+dy){return Some([x+dx,y+dy])}
+                if dy!=0 && valid(x+dx,y-dy){return Some([x+dx,y-dy])}
+                if dx!=0 && valid(x-dx,y+dy){return Some([x-dx,y+dy])}
+                if dx!=0 && dy!=0 && valid(x-dx,y-dy){return Some([x-dx,y-dy])}
+            }
+        }
+        None
     }
 
     /// 4A61A0 的方向 -1 分支，初始选点与落地后解困传入不同步长。
@@ -213,6 +233,10 @@ impl CNRDMap {
     pub(crate) fn contains_x(&self, x: i32) -> bool {
         x >= 0 && i64::from(x) < self.tiles.len() as i64 * 224
     }
+    /// 4905E0 的地图中心点边界。死亡时可能处于浮空或击退中，不检查站立足迹和地面通行类型。
+    pub fn contains_position(&self, [x, y]: [i32; 2]) -> bool {
+        self.contains_x(x) && y >= 0 && i64::from(y) < self.rows() as i64 * 12
+    }
     /// 原 4903C0：缺失图块视为通行类型 2；拒绝读取脚本之外的行列内存。
     pub fn pass_type(&self, x: usize, y: usize) -> i32 {
         let column = x / 14;
@@ -240,11 +264,7 @@ impl CNRDMap {
     /// 原 4905E0：先查受限对象中心边界；虚拟区域覆盖格子判定，否则含末端格子扫描足迹。
     fn can_place_on_tiles(&self, object: &CollisionFootprint, floating_height: i32) -> bool {
         let [x, y, _] = object.position;
-        if object.bounded_by_map
-            && (!self.contains_x(x)
-                || y < 0
-                || i64::from(y) >= self.rows() as i64 * 12)
-        {
+        if object.bounded_by_map && !self.contains_position([x, y]) {
             return false;
         }
         if object.width == 0 && object.depth == 0 {

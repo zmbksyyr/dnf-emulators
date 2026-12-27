@@ -1,6 +1,10 @@
 //! 95681F、A4E810、954010。底部按钮和子菜单共用一次命中、模式检查与动作映射。
-use super::{GameUi, WindowKind, window};
-use crate::{assets::Assets, layout, scene::Scene};
+use super::{
+    GameUi, WindowKind,
+    mobile_hud::{Emblem, GOLD, Skin},
+    window,
+};
+use crate::{assets::Assets, font::Font, layout, scene::Scene};
 use anyhow::Result;
 use dnf_pvf::ui::{Control, Parameters, parameters::Button};
 use serde::Serialize;
@@ -30,6 +34,9 @@ impl Menu {
 
     /// A4E828 从 +58 起按四字节指针步进。
     pub(crate) fn button(name: &str) -> Option<Self> {
+        if name == "hud:menu" {
+            return Some(Self::MyInfo);
+        }
         Self::ALL
             .get(
                 name.strip_prefix("hud:navigation:")?
@@ -134,6 +141,18 @@ impl Menu {
 
     /// A4BD90、A53650。模态层重建时仍只登记一组底栏按钮，允许直接切换和再次点击收起。
     pub(super) fn buttons(scene: &mut Scene, assets: &mut Assets, show_help: bool) -> Result<()> {
+        if scene.touch_controls {
+            let view = scene.screen_view();
+            let right = view.left + view.width - scene.hud_right_reserve;
+            for (name, emblem, offset) in [
+                ("hud:touch-settings", Emblem::Gear, 224),
+                ("hud:inventory", Emblem::Bag, 178),
+                ("hud:menu", Emblem::Menu, 132),
+            ] {
+                scene.touch_emblem(assets, name, [right - offset, 40], emblem)?;
+            }
+            return Ok(());
+        }
         for index in 0..5 {
             let first = 5 + index * 3;
             let id = scene.add_control(
@@ -159,10 +178,78 @@ impl Menu {
         Ok(())
     }
 
-    /// 956C0A 以 435 为行区下沿，上方按实际按钮数展开。
-    pub(crate) fn rect(self) -> [i32; 4] {
+    const PANEL_EDGE: i32 = 11;
+
+    /// 956C0A 以 435 为行区下沿。桌面端让外框下沿落在这里，给下面的疲劳条留出空间。
+    fn rect(self) -> [i32; 4] {
         let height = self.rows().1.len() as i32 * 26;
-        [264, 435 - height, 108, height]
+        let bottom = if cfg!(any(target_os = "android", target_os = "ios")) {
+            435
+        } else {
+            435 - Self::PANEL_EDGE
+        };
+        [264, bottom - height, 108, height]
+    }
+
+    /// 原始行区与弹出菜单采用同一变换，禁用行不让点击传给下层。
+    pub(crate) fn screen_rect(self, scene: &Scene) -> [i32; 4] {
+        if scene.touch_controls {
+            let view = scene.screen_view();
+            let rows = self.rows().1.len().div_ceil(3) as i32;
+            return [view.left + view.width - 524, 67, 416, 60 + 40 * rows];
+        }
+        scene.hud_layout.rect(self.rect())
+    }
+
+    /// 五个入口集中在弹层页签中。原菜单图片在触屏行内居中，空白边缘也属于同一按钮。
+    fn build_touch(
+        self,
+        scene: &mut Scene,
+        assets: &mut Assets,
+        font: &mut Font,
+        ui: &GameUi,
+        dungeon: bool,
+    ) -> Result<()> {
+        let [x, y, w, h] = self.screen_rect(scene);
+        let (group, rows) = self.rows();
+        scene.touch_panel(assets, &format!("{group}:panel"), [x, y, w, h])?;
+        for (i, menu) in Self::ALL.into_iter().enumerate() {
+            let x = x + 10 + 80 * i as i32;
+            let tab =
+                scene.touch_button(assets, &format!("hud:navigation:{i}"), [x, y + 9, 76, 37])?;
+            if self == menu {
+                scene.touch_sprite(tab, Skin::Selected.sprite(76, 37)?);
+            }
+            let label = assets.strings.getStr(21140 + i as i32)?.to_owned();
+            scene.touch_label(
+                assets,
+                font,
+                &format!("hud:tab-label:{i}"),
+                &label,
+                [x, y + 21, 76],
+                GOLD,
+            )?;
+        }
+        for (i, &(name, frame, _)) in rows.iter().enumerate() {
+            let x = x + 10 + 133 * (i % 3) as i32;
+            let y = y + 53 + 40 * (i / 3) as i32;
+            let enabled = self.enabled(name, ui, dungeon);
+            let id = scene.touch_button(assets, name, [x, y, 129, 36])?;
+            scene.touch_sprite(id, Skin::Slot.sprite(129, 36)?);
+            scene.set_disabled(id, !enabled)?;
+            let path = format!("interface/globalnavigation/{group}menu.img");
+            let label = if enabled { frame } else { frame + 3 };
+            let [w, h] = assets.sprite(&path, label)?.canvas;
+            layout::image(
+                scene,
+                assets,
+                &format!("{name}:label"),
+                &path,
+                label,
+                [x + (129 - w) / 2, y + (36 - h) / 2],
+            )?;
+        }
+        Ok(())
     }
 
     /// 菜单外捕获点击，禁用行仍遮挡下层控件。
@@ -170,6 +257,7 @@ impl Menu {
         self,
         scene: &mut Scene,
         assets: &mut Assets,
+        font: &mut Font,
         ui: &GameUi,
         dungeon: bool,
     ) -> Result<()> {
@@ -187,12 +275,21 @@ impl Menu {
             )?,
             assets,
         )?;
-        scene.set_size(outside, [640, 480])?;
+        // 两侧扩展画幅也属于菜单外部，点在下层摇杆或动作键处同样只收起菜单。
+        let view = scene.screen_view();
+        scene.set_position(outside, [view.left, 0])?;
+        scene.set_size(outside, [view.width, crate::town::mobile::HEIGHT])?;
+        if scene.touch_controls {
+            scene.modal_tint = Some((outside, [0, 0, 0, 96]));
+            return self.build_touch(scene, assets, font, ui, dungeon);
+        }
+        let first = scene.states.len();
+        let edge = Self::PANEL_EDGE;
         layout::panel(
             scene,
             assets,
             &format!("{group}:panel"),
-            [x - 11, y - 11, w + 22, h + 22],
+            [x - edge, y - edge, w + 2 * edge, h + 2 * edge],
             layout::COMMON,
             0,
         )?;
@@ -215,7 +312,11 @@ impl Menu {
                 scene.register_help_text(id, [0, 0, w, 26], [120, 25], label)?;
             }
         }
-        Self::buttons(scene, assets, false)
+        Self::buttons(scene, assets, false)?;
+        if !cfg!(any(target_os = "android", target_os = "ios")) {
+            scene.hud_layout.menu = [first, scene.states.len()];
+        }
+        Ok(())
     }
 }
 
