@@ -41,11 +41,10 @@ public static class LocalDungeonDropsModule
             }
             if(outcome.Assets is not {} assets||outcome.Drop is not {} drop)
                 throw new ProtocolException("Pickup omitted its committed asset projection");
-            // If a duplicate arrives after that item was moved/sold, do not
-            // resurrect its historical inventory row. Always replace with the
-            // current complete bag following the ground-object acknowledgement.
+            // Replays restore current inventory, never a historical row. A new
+            // gold pickup changes only the absolute wallet row already in N14.
             var identities=outcome.GrantedRows.Select(row=>row.InstanceId).ToHashSet();
-            LocalBagItemView[] updates=LocalItemRules.All(assets).Where(row=>row.Location==0&&identities.Contains(row.InstanceId))
+            LocalBagItemView[] updates=identities.Count==0?[]:LocalItemRules.All(assets).Where(row=>row.Location==0&&identities.Contains(row.InstanceId))
                 .OrderBy(row=>row.Slot).Select(LocalAssetsModule.ItemView).ToArray();
             var packets=new List<(byte Class,ushort Opcode,byte[] Body)>{(1,43,LocalDungeonDropPackets.PickupAccepted())};
             // NOTI39 is an increment/ground feedback, not an absolute snapshot.
@@ -73,7 +72,8 @@ public static class LocalDungeonDropsModule
                     &&identities.Contains(row.InstanceId)).Select(LocalAssetsModule.ItemView).ToArray())));
                 packets.Add((0,13,LocalAssetsModule.MedalPacket(assets)));
             }
-            packets.Add((0,13,LocalAssetsModule.BagPacket(assets)));
+            if(!drop.Reward.IsGold||outcome.Result==LocalDungeonPickupStatus.Replay)
+                packets.Add((0,13,LocalAssetsModule.BagPacket(assets)));
             if(outcome.Talismans is {} stones)
                 packets.Add((0,13,LocalTalismanPackets.Inventory(stones.Rows.Where(x=>!x.Worn).OrderBy(x=>x.Slot)
                     .Select(x=>LocalTalismanPackets.Row(x.Slot,x.Template,x.Sockets.AsSpan())).ToArray())));

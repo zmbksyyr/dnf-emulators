@@ -388,6 +388,23 @@ public static class LocalItemRules
 public static class LocalAssetMutations
 {
     internal const string DestinationFullReason="Asset destination category is full";
+    // Build only when a new slot is needed, after debits and stack merges.
+    // The current list is authoritative when a grant switches containers.
+    private struct GrantSlots
+    {
+        private byte location;
+        private bool[]? occupied;
+        public bool[] For(List<LocalItemAsset> items,byte destination,ushort last)
+        {
+            if(occupied is not null && location==destination && occupied.Length>last)return occupied;
+            location=destination;
+            occupied=new bool[last+1];
+            foreach(var item in items)
+                if(item.Location==destination && item.Slot<=last)occupied[item.Slot]=true;
+            return occupied;
+        }
+    }
+
     public static (LocalAssetsSnapshot Assets,ImmutableArray<LocalMailTransferTarget> Targets) PlanMailTransfer(
         LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalItemAsset source)
     {
@@ -411,8 +428,10 @@ public static class LocalAssetMutations
             }
         if(left>0)
         {
-            int slot=Enumerable.Range(shared?sharedSlot:LocalItemRules.BagFirstSlot(source.Template),shared?1:LocalItemRules.BagLastSlot(source.Template,before)-LocalItemRules.BagFirstSlot(source.Template)+1)
-                .FirstOrDefault(n=>rows.All(a=>a.Location!=destination || a.Slot!=n),-1);
+            ushort first=shared?sharedSlot:LocalItemRules.BagFirstSlot(source.Template);
+            ushort last=shared?sharedSlot:LocalItemRules.BagLastSlot(source.Template,before);
+            var occupied=new GrantSlots().For(rows,destination,last);
+            int slot=Array.IndexOf(occupied,false,first,last-first+1);
             if(slot<0)throw new InvalidDataException(DestinationFullReason);
             rows.Add(source with {Location=destination,Slot=checked((ushort)slot),Count=left});
             targets.Add(new(source.InstanceId,checked((ushort)slot),left));
@@ -440,6 +459,7 @@ public static class LocalAssetMutations
                 || debit.Expected is {} expected && !LocalItemRules.Same(row,expected))throw new InvalidDataException("Asset source quantity, lock, expiry or identity changed");
             items.Remove(row);if(debit.Count<row.Count)items.Add(row with {Count=row.Count-debit.Count});
         }
+        var slots=new GrantSlots();
         foreach(var grant in grants)
         {
             var raw=grant.Raw119.IsDefault?ImmutableArray.CreateRange(new byte[119]):grant.Raw119;
@@ -474,8 +494,10 @@ public static class LocalAssetMutations
                     &&LocalItemRules.Stack(x,sample)).OrderBy(x=>x.Slot).FirstOrDefault();
                 if(quick is not null)
                 {
-                    int canonical=Enumerable.Range(first,last-first+1)
-                        .FirstOrDefault(n=>items.All(x=>x.InstanceId==quick.InstanceId||x.Location!=destination||x.Slot!=n),-1);
+                    var occupied=slots.For(items,destination,Math.Max(last,quick.Slot));
+                    occupied[quick.Slot]=false;
+                    int canonical=Array.IndexOf(occupied,false,first,last-first+1);
+                    occupied[canonical>=0?canonical:quick.Slot]=true;
                     if(canonical>=0)
                     {
                         items.Remove(quick);
@@ -497,10 +519,13 @@ public static class LocalAssetMutations
                 // templates also use a synthetic template first slot, so always use
                 // their actual medal range here.
                 bool useQuickSlots=preferQuickSlots&&!LocalMedalInventory.Dedicated(grant.Template);
-                int slot=shared?(items.Any(x=>x.Location==destination&&x.Slot==sharedSlot)?-1:sharedSlot):
-                    (grant.Template.AccountCommonInventory||!useQuickSlots?Enumerable.Range(first,last-first+1):LocalItemQuickSlots.AcquisitionSlots(grant.Template,before))
-                    .FirstOrDefault(n=>items.All(x=>x.Location!=destination || x.Slot!=n),-1);
+                var occupied=slots.For(items,destination,shared?sharedSlot:last);
+                int slot=shared?(occupied[sharedSlot]?-1:sharedSlot):
+                    useQuickSlots && LocalItemQuickSlots.PreferOnGrant(grant.Template)
+                        ?LocalItemQuickSlots.AcquisitionSlots(grant.Template,before).FirstOrDefault(n=>!occupied[n],-1)
+                        :Array.IndexOf(occupied,false,first,last-first+1);
                 if(slot<0)throw new InvalidDataException(DestinationFullReason);
+                occupied[slot]=true;
                 uint take=Math.Min(left,capacity);
                 if(grant.PreserveIdentity!=Guid.Empty && (left!=grant.Count || take!=grant.Count || items.Any(x=>x.InstanceId==grant.PreserveIdentity)))
                     throw new InvalidDataException("Identity-preserving transfer must retain one complete instance");

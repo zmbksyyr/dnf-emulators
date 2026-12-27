@@ -17,7 +17,7 @@ C 表示客户端请求，N 表示服务端通知。状态按 S9A1 实际处理�
 | 奥兹玛竞拍 | 部分 | C1901、N2067/2068/2069 | 普通混沌 1 至 3 级，按 PVF 抽拍品。采用 3060 示例的 10% 费率。当前收盘统一扣款、发货及分红，与出价时托管有差异。结算时有参拍成员离线则该拍品无法成交。 | [竞拍](../../Server/src/Serve100.Host/LocalRaidAuctionModule.cs)、[拍品](../../Server/src/Serve100.Infrastructure/Resources/LocalDungeonCatalog.RaidAuction.cs) |
 | 普雷·伊希斯 | 部分 | C35/36，N22/23/24；待补 N570 | 频道 50、团本类型 3。仅接入 59/0、59/1，仍缺建团、登船、机翼编队、航线计时与到站入场。 | `TownPreyFlight`、`PreyFlightProjection100` |
 | 超时空漩涡 | 部分 | C35/36，N22/23/24；待补 C1546，N1511–1518、N1542、N584 | 频道 45、团本类型 2。仅接入 57/0、57/1，仍缺建团、三路战场、敌军推进及首领轮次。已有的武器外观通知 N1546 与此请求方向不同。 | `FiendwarClient100Commands`、`FiendwarClient100Packets`、`FiendwarBattlefield` |
-| 四团本专用药剂 | 部分 | C44、N13 | 已按道具和地下城编号限制使用、扣除库存。普雷和漩涡的药剂规则不开放对应频道。 | [LocalRaidPotions](../../Server/src/Serve100.Game/LocalRaidPotions.cs)、[LocalPotionModule](../../Server/src/Serve100.Host/LocalPotionModule.cs) |
+| 四团本专用药剂 | 部分 | C44、N14（重放 N13） | 已按道具和地下城编号限制使用、扣除库存。普雷和漩涡的药剂规则不开放对应频道。 | [LocalRaidPotions](../../Server/src/Serve100.Game/LocalRaidPotions.cs)、[LocalPotionModule](../../Server/src/Serve100.Host/LocalPotionModule.cs) |
 
 ## 验证范围
 

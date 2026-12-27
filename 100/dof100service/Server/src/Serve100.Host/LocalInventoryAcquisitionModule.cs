@@ -24,6 +24,11 @@ public static class LocalInventoryAcquisitionModule
             return await inner.HandleAsync(packet,context with {SendAsync=Send},token);
             async ValueTask Send(byte[] frame,CancellationToken cancellation)
             {
+                // Only N13 list 0 can be replaced. Never group both inventories for
+                // every ACK, combat notification or single-slot update in a burst.
+                int header=WireRules.HeaderSize(TransportKind.Game,PacketDirection.ServerToClient);
+                if(frame is not [0,13,0,..] || frame.Length<=header || frame[header]!=0)
+                {await context.SendAsync(frame,cancellation);return;}
                 var after=context.Session.Snapshot.Get<LocalAssetsSnapshot>();
                 if(after is null || !HasAcquisition(before,after))
                 {await context.SendAsync(frame,cancellation);return;}

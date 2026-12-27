@@ -28,6 +28,7 @@ internal static partial class DungeonDropIntegrationTests
         yield return("Native APC summon unknown COMMIT keeps durable debit but publishes no source or success callback",()=>SummonDeathTcp(true));
         yield return("Dungeon synthetic TCP death rollback frozen equipment gold pickup replay packet order and reconnect",DeathAndPickup);
         yield return("Native ground consumables TCP preserve full core pickup rollback stack UID and replay",ConsumableDrops);
+        yield return("Full consumables TCP repeated pickup refusal, gold, use last potion and retry same drop",FullConsumablePickup);
         yield return("Native zero-durability medal TCP freezes equipment core and preserves pickup rollback replay and reconnect",MedalDrops);
         yield return("Native scalar skill weapon TCP pickup preserves full permission through rollback replay and reconnect",QualifiedWeaponDrops);
         yield return("Object inline and external independent equipment TCP preserve core pickup and reconnect",GeneratedObjectEquipmentTcp);
@@ -61,6 +62,38 @@ internal static partial class DungeonDropIntegrationTests
     private static readonly byte[] GoldPickup=Convert.FromHexString("0100930100000000000000000000000000000000");
     private static byte[] Death(ushort actor,ushort owner)
     {var body=new byte[74];BinaryPrimitives.WriteUInt32LittleEndian(body,actor);BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4),owner);return body;}
+
+    private sealed class ConsumableDropsCatalog : ILocalDungeonDropCatalog
+    {
+        public string Hash=>new('D',64);
+        public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
+            =>monster.Code==101?[new(0,PotionTests.Template(11))]:[GoldReward];
+    }
+    private static async Task FullConsumablePickup()
+    {
+        await using var f=await Fixture.Create(dropCatalog:new ConsumableDropsCatalog(),potions:new PotionTests.Catalog());
+        // New characters have 32 open ordinary slots and six shortcuts.
+        var seed=Enumerable.Range(0,38).Select(i=>new LocalAssetGrant(PotionTests.Template(i==6?10u:(uint)(7000+i)),1,new(0,0))).ToArray();
+        ushort id=await SeedSealInventory(f,seed);
+        using var socket=await f.Open();await LocalEntryTests.List(socket);await SelectTown(f,socket,id,3);await Enter(f,socket,id,6);
+        Check.Equal(32,f.Assets.Items.Count(i=>i.Location==0&&i.Slot is >=65 and <=96));
+        await Kill(socket,Death(402,id),20,10);
+        var drop=f.Run.GroundDrops[0x01920001];long revision=f.Character.Revision;
+        for(ushort seq=21;seq<=40;seq++)await LocalEntryTests.Send(socket,43,ItemPickup,seq);
+        for(ushort seq=21;seq<=40;seq++)Check.Bytes([0,4,0],(await LocalEntryTests.ReadExpected(socket,1,43,seq)).Body);
+        Check.Equal(revision,f.Character.Revision);Check.Equal(drop,f.Run.GroundDrops[drop.ObjectKey]);
+        await Kill(socket,Death(403,id),41,20);
+        var gold=await Pickup(socket,GoldPickup,42,id,true,17);
+        Check.Bytes(Core(0,0,17,0),gold.Update[3..]);await Barrier(socket,43);
+        await LocalEntryTests.Send(socket,44,Convert.FromHexString("410000040302010A00000000000000"),44);
+        Check.Equal((byte)1,(await LocalEntryTests.ReadExpected(socket,1,44,44)).Body[0]);
+        Check.Bytes(LocalAssetsPackets.OrdinaryBagDelta(null,[],[65]),(await LocalEntryTests.ReadExpected(socket,0,14,44)).Body);
+        await PickupSeal(socket,ItemPickup,45,id,65,11,1);
+        var durable=await f.Store.ReadAssetsAsync(f.Account,f.Token);
+        Check.Equal(17L,durable.Gold);Check.Equal(38,durable.Items.Length);
+        Check.Equal(11u,durable.Items.Single(i=>i.Slot==65).Template.TemplateId);
+        Check.True(f.Run.GroundDrops.IsEmpty);Check.Equal(4,durable.Receipts.Count);
+    }
 
     private static async Task DeathAndPickup()
     {
@@ -123,11 +156,11 @@ internal static partial class DungeonDropIntegrationTests
         Check.Equal(goldDrop,f.Run.GroundDrops[0x01930001]);Check.Equal(1,f.Run.GroundDrops.Count);Check.Equal(3,f.Run.NextGroundSlot);
         Check.Equal(rolls+1,f.Drops.Calls);
         Check.Equal(20,GoldPickup.Length);var goldPicked=await Pickup(socket,GoldPickup,38,id,true,17);
-        Check.Bytes(Core(0,0,17,0),goldPicked.Update.AsSpan(3,119).ToArray());AssertBag(goldPicked.Bag,17,true);
+        Check.Bytes(Core(0,0,17,0),goldPicked.Update.AsSpan(3,119).ToArray());await Barrier(socket,39);
         Check.Equal(17L,f.Assets.Gold);Check.True(f.Run.GroundDrops.IsEmpty);AssertPickupReceipt(f,goldDrop,GoldPickup,null);
         revision=f.Character.Revision;
         var goldReplay=await Pickup(socket,GoldPickup,40,id,true,17,replay:true);
-        Check.Bytes(goldPicked.Update,goldReplay.Update);Check.Bytes(goldPicked.Bag,goldReplay.Bag);
+        Check.Bytes(goldPicked.Update,goldReplay.Update);AssertBag(goldReplay.Bag,17,true);
         Check.Equal(17L,f.Assets.Gold);Check.Equal(revision,f.Character.Revision);Check.Equal(uid,f.Assets.Items.Single().InstanceId);
         await LocalEntryTests.Send(socket,39,goldDeath,42);
         Check.Bytes(Convert.FromHexString("930100000000FF00"),(await LocalEntryTests.ReadExpected(socket,0,38,42)).Body);await Barrier(socket,43);
@@ -223,7 +256,8 @@ internal static partial class DungeonDropIntegrationTests
             (6009U,"`[only effect]` 0",7),(6010U,"`[material]` 3",8),(6011U,"`[material]` 3",9),
             (10154434U,"`[material expert job]` 1",10),(10154436U,"`[material expert job]` 1",11)})
         {
-            int expiry=sourceKind==3?checked((int)new DateTimeOffset(2030,1,1,6,0,0,TimeSpan.FromHours(8)).ToUnixTimeSeconds()):0;
+            // LocalItemTemplate normalizes valid absolute PVF dates to the native permanent deadline.
+            int expiry=sourceKind==3?int.MaxValue:0;
             string script="[grade]\n5\n[rarity]\n0\n[creation rate]\n100\n[minimum level]\n1\n"
                 +"[attach type]\n`[free]`\n[usable job]\n`[all]`\n[stack limit]\n100\n[stackable type]\n"+type+"\n";
             if(sourceKind==3)script+="[expiration date]\n`2030-01-01 06:00:00`\n";
@@ -306,6 +340,7 @@ internal static partial class DungeonDropIntegrationTests
         }
         var update=(await LocalEntryTests.ReadExpected(socket,0,14,seq)).Body;
         Check.Equal(122,update.Length);Check.Equal((byte)0,update[0]);Check.Equal((ushort)1,BinaryPrimitives.ReadUInt16LittleEndian(update.AsSpan(1)));
+        if(gold&&!replay)return(update,[]);
         var bag=(await LocalEntryTests.ReadExpected(socket,0,13,seq)).Body;AssertBag(bag,balance,true,expectedItemCore);return(update,bag);
     }
     private static byte[] Core(ushort slot,uint template,uint quality,ushort durability)
