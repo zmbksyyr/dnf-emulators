@@ -257,6 +257,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         MapHotUpdate(web);
         MapAuctionBot(web);
         MapPickupAnnounce(web);
+        MapMailBroadcast(web);
         MapItemQuery(web);
         web.MapMethods("/api/{**rest}",["GET","POST"],(HttpContext context,CancellationToken token)=>DispatchNative(context,token));
     }
@@ -1290,26 +1291,15 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
     {
         var body=await ReadJsonAsync(context,token);
         if(body is null)return Error("请求正文无效。");
-        long itemId=Number(body.Value,"itemId");
-        long count=Number(body.Value,"count",1);
-        if(itemId<=0||itemId>uint.MaxValue||count<=0||count>1_000_000)return Error("物品编号或数量无效。");
-        long reinforcement=0,forging=0,amplification=0;
-        if(TryGet(body.Value,"equipment",out var equipment)&&equipment.ValueKind==JsonValueKind.Object)
-        {
-            reinforcement=Number(equipment,"upgradeLevel");
-            forging=Number(equipment,"forgingLevel");
-            if(TryGet(equipment,"amplifyType",out _))amplification=Number(equipment,"amplifyType",-1);
-            if(amplification is <0 or >4)return Error("增幅属性须为 0–4 的整数。");
-            if(reinforcement is <0 or >31||forging is <0 or >8)return Error("强化或增幅等级须为 0–31，锻造须为 0–8。");
-        }
+        if(ParseMailGrant(body.Value,out var mail) is {} invalid)return Error(invalid);
         var row=ReadCharacter(id);
         if(row is null)return Error("角色不存在，请刷新角色列表。",404);
         if(id is <1 or >ushort.MaxValue||!Guid.TryParse(Text(body.Value,"requestId"),out var operation)||operation==Guid.Empty)
             return Error("角色或邮件请求编号无效，请刷新重试。");
         try
         {
-            var reply=await operators.GrantWebMailAsync(new LocalGmMailGrantCommand(row.Account,(ushort)id,(uint)itemId,(uint)count,
-                operation,"网页 GM 发放",(byte)reinforcement,(byte)forging,(byte)amplification),token);
+            var reply=await operators.GrantWebMailAsync(new LocalGmMailGrantCommand(row.Account,(ushort)id,(uint)mail.ItemId,(uint)mail.Count,
+                operation,"网页 GM 发放",mail.Reinforcement,mail.Forging,mail.Amplification),token);
             if(reply.Status is "Granted" or "Replay")
             {
                 if(!reply.ReadBack||reply.MailGrant is not {} grant)
@@ -1323,7 +1313,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         }
         catch(Exception error) when(error is InvalidDataException or IOException or OverflowException or InvalidOperationException)
         {
-            log.LogWarning(error,"GmWebMailGrantFailed {Character} {Item} {Count}",id,itemId,count);
+            log.LogWarning(error,"GmWebMailGrantFailed {Character} {Item} {Count}",id,mail.ItemId,mail.Count);
             return Error("邮件发放失败："+error.Message,503);
         }
     }
