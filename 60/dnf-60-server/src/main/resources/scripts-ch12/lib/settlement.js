@@ -140,7 +140,7 @@ function sendClear(s) {
   }
   // 任务：通关条件（C# 回 1:35 {1, 任务, u32 0}）与 [clear reward item]
   const quests = require('quests');
-  for (const qid of quests.clearDungeon(s, d.dungeonId, d.difficulty)) {
+  for (const qid of quests.clearDungeon(s, d.dungeonId, d.difficulty, d.inst)) {
     s.reply(P.C2S.SET_QUEST_TRIGGER, writer().u8(1).u16(qid).u32(0));
   }
   const granted = clearRewardItems(s, d);

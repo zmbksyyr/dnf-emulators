@@ -211,7 +211,7 @@ function selectionBody(s, actors) {
  */
 function dungeonInfoBody(d) {
   // 2011 CN A12 0:28 (0x00444660): u16 dg + u8 diff + u8 maze + u8 bx + u8 by + u8 sealX + u8 sealY + u8 flag(0) + u8 count(0)
-  return writer().u16(d.dungeonId).u8(d.difficulty).u8(0).u8(d.inst.bossX & 0xFF).u8(d.inst.bossY & 0xFF).u8(0xFF).u8(0xFF).u8(0).u8(0);
+  return writer().u16(d.dungeonId).u8(d.difficulty).u8((d.mazeIndex || 0) & 0xFF).u8(d.inst.bossX & 0xFF).u8(d.inst.bossY & 0xFF).u8(0xFF).u8(0xFF).u8(0).u8(0);
 }
 
 /**
@@ -226,12 +226,14 @@ function enterRoomBody(room, revisit) {
   if (revisit) {
     return writer().u8(room.x).u8(room.y).u32(12345).u8(0).u8(0);
   }
-  // 2011 CN A12 0:29 (0x0044E030): 14-byte monster row (u16 hellWave, u32 placementIdx, u16 objId, u16 tplId, u8 lv, u8 role, u8 hid, u8 hidIdx)
-  const mobs = Array.from(room.aliveMonsters).sort((a, b) => a.spawnIndex - b.spawnIndex).slice(0, 250);
-  const w = writer().u8(room.x).u8(room.y).u32(12345).u8(0).u8(room.cleared ? 2 : 1).u16(room.mapId).u8(mobs.length);
-  for (const m of mobs) {
+  // 2011 CN A12 0:29 (0x0044E030): 14-byte monster row (u16 hellWave, u32 placementIdx, u16 objId, u16 tplId, u8 lv, u8 kindOrRole, u8 hid, u8 hidIdx)
+  const mobs = Array.from(room.aliveMonsters).sort((a, b) => a.spawnIndex - b.spawnIndex);
+  const apcs = room.apcs ? Array.from(room.apcs).sort((a, b) => a.spawnIndex - b.spawnIndex) : [];
+  const all = mobs.concat(apcs).slice(0, 250);
+  const w = writer().u8(room.x).u8(room.y).u32(12345).u8(0).u8(room.cleared ? 2 : 1).u16(room.mapId).u8(all.length);
+  for (const m of all) {
     w.u16(0).u32(m.spawnIndex >>> 0).u16(m.objId).u16(m.monsterId)
-      .u8(Math.max(1, Math.min(255, m.level))).u8(m.role).u8(0).u8(0);
+      .u8(Math.max(1, Math.min(255, m.level))).u8(m.kind !== undefined ? m.kind : m.role).u8(0).u8(0);
   }
   w.u8(0).u8(0);
   return w;
@@ -602,6 +604,312 @@ function applyMapMonsterLevels(inst, def) {
   return fixed;
 }
 
+const _apcLevelCache = {};
+const _mapStartAreaCache = {};
+
+function apcLevelOf(tplId) {
+  if (_apcLevelCache[tplId] != null) return _apcLevelCache[tplId];
+  let lv = 1;
+  try {
+    const lst = pvf.lst('aicharacter/aicharacter.lst') || {};
+    let path = lst[tplId] || lst[String(tplId)];
+    if (path) {
+      path = String(path).toLowerCase().replace(/\\/g, '/');
+      if (path.indexOf('/') < 0) path = 'aicharacter/' + path;
+      const raw = String(pvf.text(path) || '').replace(/\/\/[^\r\n]*/g, '');
+      const sec = raw.match(/\[minimum info\]([\s\S]*?)(?:\r?\n\[|$)/i);
+      if (sec) {
+        const toks = sec[1].trim().split(/\s+/).filter(Boolean);
+        // name(0) job(1) growType(2) secondGrow(3) visGrow(4) level(5)
+        const n = parseInt(toks[5], 10);
+        if (isFinite(n) && n >= 1 && n <= 255) lv = n;
+      }
+    }
+  } catch (e) {
+    log.warn('读取 APC 等级失败 id=' + tplId + ':', String(e));
+  }
+  _apcLevelCache[tplId] = lv;
+  return lv;
+}
+
+function mapHasStartArea(mapId) {
+  if (_mapStartAreaCache[mapId] != null) return _mapStartAreaCache[mapId];
+  let ok = false;
+  try {
+    const md = pvf.dungeons.map(mapId);
+    if (md && md.path) {
+      const raw = String(pvf.text(md.path) || '').replace(/\/\/[^\r\n]*/g, '');
+      const m = raw.match(/\[dungeon start area\]\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)/i);
+      ok = !!(m && parseInt(m[3], 10) > 0);
+    }
+  } catch (e) {}
+  _mapStartAreaCache[mapId] = ok;
+  return ok;
+}
+
+/** 切分 .dgn 中的 [maze info] 块（对齐 A12 dungeon_routes.cpp SelectDungeonMaze）。 */
+function splitDungeonMazes(source) {
+  const src = String(source || '');
+  const idx = [];
+  const re = /\[maze info\]/gi;
+  let m;
+  while ((m = re.exec(src)) !== null) {
+    // 跳过行内注释 // ... [maze info]
+    const ls = src.lastIndexOf('\n', m.index) + 1;
+    const prefix = src.slice(ls, m.index);
+    if (prefix.indexOf('//') >= 0) continue;
+    idx.push(m.index);
+  }
+  if (!idx.length) return [];
+  const common = src.slice(0, idx[0]);
+  const out = [];
+  for (let i = 0; i < idx.length; i++) {
+    const end = i + 1 < idx.length ? idx[i + 1] : src.length;
+    out.push({ index: i, raw: src.slice(idx[i], end), text: common + '\n' + src.slice(idx[i], end) });
+  }
+  return out;
+}
+
+/**
+ * 若当前角色有匹配 [quest connection] 0 <questId> <minDiff> 的进行中任务迷宫（如 龙人之塔 4307 G.S.D亲自出马 王者级），
+ * 返回 { index, raw, text, questId }；否则返回 null（走原有默认逻辑）。
+ */
+function selectQuestMaze(ch, def, diff) {
+  if (!ch || !def || !def.path) return null;
+  try {
+    const mazes = splitDungeonMazes(pvf.text(def.path));
+    if (mazes.length <= 1) return null;
+    const active = {};
+    for (const r of require('quests').activeRows(ch)) {
+      if (Number(r.progress)) active[Number(r.questId)] = true;
+    }
+    const matched = [];
+    for (const mz of mazes) {
+      const raw = mz.raw.replace(/\/\/[^\r\n]*/g, '');
+      const qc = raw.match(/\[quest connection\]\s+(-?\d+)\s+(\d+)\s+(-?\d+)/i);
+      if (!qc) continue;
+      const type = parseInt(qc[1], 10);
+      const qid = parseInt(qc[2], 10);
+      const minDiff = parseInt(qc[3], 10);
+      if (type === 0 && active[qid] && (minDiff < 0 || diff >= minDiff)) {
+        matched.push({ index: mz.index, raw, text: mz.text, questId: qid });
+      }
+    }
+    if (!matched.length) return null;
+    return matched[util.random(0, matched.length - 1)];
+  } catch (e) {
+    log.warn('选择任务迷宫失败 dungeon=' + def.id + ':', String(e));
+    return null;
+  }
+}
+
+/** 解析单个 [maze info] 块并构建兼容 buildA12TutorialInstance 的副本实例（含 [map specification] 与 [ai character] APC）。 */
+function buildQuestMazeInstance(def, diff, maze) {
+  const raw = maze.raw;
+  const sm = raw.match(/\[size\]\s+(\d+)\s+(\d+)/i);
+  if (!sm) return null;
+  const w = parseInt(sm[1], 10), h = parseInt(sm[2], 10);
+  if (!(w > 0 && h > 0)) return null;
+  const gm = raw.match(/\[greed\]\s*`([^`]+)`/i);
+  if (!gm) return null;
+  // .dgn [greed] 每格 2 个字母（如 JJNNEEAA），行内可能无空格
+  const cells = gm[1].replace(/\s+/g, '').match(/.{2}/g) || [];
+  if (cells.length < w * h) return null;
+  const maskOf = (x, y) => {
+    const code = String(cells[y * w + x] || 'AA').toUpperCase();
+    const n = code.charCodeAt(0) - 65;
+    return n >= 0 && n <= 15 ? n : 0;
+  };
+  const parsePairs = (tag) => {
+    const re = new RegExp('\\[' + tag + '\\]([\\s\\S]*?)\\[\\/' + tag + '\\]', 'i');
+    const m = raw.match(re);
+    if (!m) return [];
+    const nums = m[1].trim().split(/\s+/).map(n => parseInt(n, 10)).filter(n => isFinite(n));
+    const out = [];
+    for (let i = 0; i + 1 < nums.length; i += 2) {
+      if (nums[i] >= 0 && nums[i + 1] >= 0) out.push({ x: nums[i], y: nums[i + 1] });
+    }
+    return out;
+  };
+  const starts = parsePairs('start map');
+  const bosses = parsePairs('boss map');
+  if (!starts.length) return null;
+  const sIdx = util.random(0, starts.length - 1);
+  const start = starts[sIdx];
+  const hasBoss = bosses.length > 0;
+  let boss = hasBoss ? bosses[sIdx < bosses.length ? sIdx : util.random(0, bosses.length - 1)] : null;
+  if (boss && boss.x === start.x && boss.y === start.y && bosses.length > 1) {
+    for (const p of bosses) if (p.x !== start.x || p.y !== start.y) { boss = p; break; }
+  }
+  const parseSpecs = (tag) => {
+    const map = {};
+    const re = new RegExp('\\[' + tag + '\\]([\\s\\S]*?)\\[\\/' + tag + '\\]', 'gi');
+    let m;
+    while ((m = re.exec(raw)) !== null) {
+      const nums = m[1].trim().split(/\s+/).map(n => parseInt(n, 10)).filter(n => isFinite(n));
+      if (nums.length >= 3) {
+        const key = nums[0] + ',' + nums[1];
+        if (!map[key]) map[key] = [];
+        for (let k = 2; k < nums.length; k++) if (nums[k] > 0) map[key].push(nums[k]);
+      }
+    }
+    return map;
+  };
+  const mapSpecs = parseSpecs('map specification');
+  const bossSpecs = parseSpecs('boss map specification');
+  const pool = Array.from(pvf.dungeons.mapPool(def.id) || []);
+  const normalPool = pool.filter(m => !m.isBossMap);
+  const bossPool = pool.filter(m => m.isBossMap);
+  const pickMap = (candPool, req, isStart, isBoss, used) => {
+    if (!candPool.length) return null;
+    for (let tier = 0; tier < 5; tier++) {
+      const cands = [];
+      for (const m of candPool) {
+        if (isBoss && m.monsters.length === 0 && tier < 4) continue;
+        const unused = !used[m.id];
+        const exact = m.capableGateMask === req;
+        const sup = (m.capableGateMask & req) === req;
+        const startOk = !isStart || mapHasStartArea(m.id);
+        if (tier === 0 && unused && exact && startOk) cands.push(m);
+        else if (tier === 1 && unused && sup && startOk) cands.push(m);
+        else if (tier === 2 && unused && exact) cands.push(m);
+        else if (tier === 3 && sup) cands.push(m);
+        else if (tier === 4) cands.push(m);
+      }
+      if (cands.length) return cands[util.random(0, cands.length - 1)];
+    }
+    return candPool[0];
+  };
+  const basis = Math.max(1, (def.basisLevel || 1) | 0);
+  const used = {};
+  const rooms = [];
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const gate = maskOf(x, y);
+      const isStart = x === start.x && y === start.y;
+      const isBoss = hasBoss && x === boss.x && y === boss.y;
+      if (gate === 0 && !isStart && !isBoss) continue;
+      const key = x + ',' + y;
+      const specList = isBoss && bossSpecs[key] ? bossSpecs[key] : mapSpecs[key];
+      let chosen = null;
+      if (specList && specList.length) {
+        const sid = specList[util.random(0, specList.length - 1)];
+        chosen = pvf.dungeons.map(sid);
+      }
+      if (!chosen) chosen = pickMap(isBoss ? bossPool : normalPool, gate, isStart, isBoss, used);
+      if (!chosen && isBoss) chosen = pickMap(normalPool, gate, false, true, used);
+      if (!chosen) continue;
+      used[chosen.id] = true;
+      const alive = [];
+      const apcs = [];
+      let nextObjId = 100;
+      const lvlRows = mapMonsterLevelRows(chosen.id);
+      let hasBossMob = false;
+      for (const sp of Array.from(chosen.monsters || [])) {
+        const lrow = lvlRows[sp.spawnIndex];
+        let lv = basis;
+        if (lrow && lrow.mob === sp.monsterId) {
+          lv = lrow.relative ? (basis + lrow.param) : lrow.param;
+        }
+        lv = Math.max(1, Math.min(255, lv));
+        let role = Number(sp.role) || 0;
+        if (!isBoss && role === 3) role = 1;
+        if (role === 3) hasBossMob = true;
+        alive.push({
+          objId: nextObjId++,
+          monsterId: Number(sp.monsterId),
+          level: lv,
+          role,
+          spawnIndex: Number(sp.spawnIndex),
+          isBoss() { return this.role === 3; },
+        });
+      }
+      if (isBoss && alive.length > 0 && !hasBossMob) {
+        let best = alive[0];
+        for (const mob of alive) if (mob.monsterId >= best.monsterId) best = mob;
+        best.role = 3;
+      }
+      // 解析 [ai character]（如 map 1618 的 G.S.D: 201 250 245 0 `[character]` `[normal]` 0 0）
+      try {
+        const mraw = String(pvf.text(chosen.path) || '').replace(/\/\/[^\r\n]*/g, '');
+        const am = mraw.match(/(?:^|\n)\s*\[ai character\]([\s\S]*?)\[\/ai character\]/i);
+        if (am) {
+          let aiIdx = 0;
+          for (const ln of am[1].split(/\r?\n/)) {
+            const s = ln.trim();
+            if (!s) continue;
+            const mm = s.match(/^(\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+`(\[[^\]]+\])`\s+`(\[[^\]]+\])`/i);
+            if (!mm) continue;
+            const tplId = parseInt(mm[1], 10);
+            if (!(tplId > 0 && tplId <= 65535)) continue;
+            const campTag = mm[5].toLowerCase();
+            const kindTag = mm[6].toLowerCase();
+            const camp = campTag === '[character]' ? 0 : (campTag === '[neutral]' ? 200 : 100);
+            let kind = 5;
+            if (kindTag === '[boss]') kind = 8;
+            else if (kindTag === '[super champion]') kind = 7;
+            else if (kindTag === '[champion]') kind = 6;
+            const ent = {
+              objId: nextObjId++,
+              monsterId: tplId,
+              level: apcLevelOf(tplId),
+              kind,
+              role: kind - 5,
+              camp,
+              spawnIndex: aiIdx++,
+              isBoss() { return this.kind === 8; },
+            };
+            // 友方 APC（如 G.S.D，camp=0）放入 apcs，不计入清房怪数，避免杀完怪不开门
+            if (camp === 0) apcs.push(ent);
+            else alive.push(ent);
+          }
+        }
+      } catch (e) {
+        log.warn('解析任务房间 APC 失败 mapId=' + chosen.id + ':', String(e));
+      }
+      rooms.push({
+        x, y, mapId: chosen.id, gateMask: gate,
+        isStartRoom: isStart, isBossRoom: isBoss,
+        aliveMonsters: alive, apcs, killedMonsters: [], destroyedObjects: [],
+        visited: false, cleared: alive.length === 0 && !isBoss,
+        hasGate(dir) { return (this.gateMask & (1 << dir)) !== 0; },
+        monster(id) { for (const m of this.aliveMonsters) if (m.objId === id) return m; return null; },
+        killMonster(id) {
+          for (let i = 0; i < this.aliveMonsters.length; i++) {
+            if (this.aliveMonsters[i].objId === id) {
+              const m = this.aliveMonsters.splice(i, 1)[0];
+              this.killedMonsters.push(m);
+              if (this.aliveMonsters.length === 0) this.cleared = true;
+              return m;
+            }
+          }
+          return null;
+        },
+        destroyObject(id) { if (this.destroyedObjects.indexOf(id) < 0) this.destroyedObjects.push(id); },
+        isCleared() { return this.cleared || this.aliveMonsters.length === 0; },
+        aliveCount() { return this.aliveMonsters.length; },
+      });
+    }
+  }
+  return {
+    dungeonId: def.id, difficulty: diff, basisLevel: basis,
+    expIncreasingPoint: def.expIncreasingPoint || 1,
+    gridWidth: w, gridHeight: h,
+    startX: start.x, startY: start.y,
+    bossX: hasBoss ? boss.x : 0xFF, bossY: hasBoss ? boss.y : 0xFF,
+    hasBossRoom: hasBoss, mazeIndex: maze.index,
+    rooms, cleared: false, startTimeMs: server.now, killCount: 0, totalScore: 0,
+    currentX: start.x, currentY: start.y,
+    roomKey(x, y) { return (y << 8) | x; },
+    room(x, y) { for (const r of this.rooms) if (r.x === x && r.y === y) return r; return null; },
+    startRoom() { return this.room(this.startX, this.startY); },
+    bossRoom() { return this.room(this.bossX, this.bossY); },
+    currentRoom() { return this.room(this.currentX, this.currentY); },
+    clearedRoomCount() { let n = 0; for (const r of this.rooms) if (r.isCleared()) n++; return n; },
+    elapsedSeconds() { return Math.max(0, Math.floor((server.now - this.startTimeMs) / 1000)); },
+  };
+}
+
 /** 2011 CN A12 地下城精英怪晋升（DNF60A12-Server data/map_entities.cpp ApplyDungeonChampions）。
  *  读取 .dgn 的 [champion] 各难度数量（如 3 6 9 12 15），按公式 weighted = count * scale / 100、
  *  threshold = weighted * 100 / (w * h) 将房间内普通怪物随机晋升为精英（role=1），
@@ -671,10 +979,17 @@ function enter(s, dungeonId, difficulty, mode) {
     }
   }
   const tower = isTower ? require('tower') : null;
+  let questMaze = (!tutorial && !isTower && !isAltar) ? selectQuestMaze(ch, def, diff) : null;
   let inst = tutorial ? buildA12TutorialInstance(def)
-    : (isTower ? tower.buildRunInstance(dungeonId, def) : pvf.dungeons.buildInstance(dungeonId, diff));
+    : (isTower ? tower.buildRunInstance(dungeonId, def)
+      : (questMaze ? buildQuestMazeInstance(def, diff, questMaze) : pvf.dungeons.buildInstance(dungeonId, diff)));
+  if (questMaze && !inst) {
+    log.warn('构建任务迷宫失败，回退默认迷宫 dungeon=' + dungeonId + ' quest=' + questMaze.questId);
+    questMaze = null;
+    inst = pvf.dungeons.buildInstance(dungeonId, diff);
+  }
   // 兼容旧版 jar（DungeonCatalog 解析多 [maze info] 会混入分支迷宫的起点/Boss，导致默认网格下无门）：重抽直到起点与 Boss 房门掩码均非 0。
-  if (inst && !tutorial && !isTower && !isAltar && def && (def.gridWidth * def.gridHeight > 1)) {
+  if (inst && !questMaze && !tutorial && !isTower && !isAltar && def && (def.gridWidth * def.gridHeight > 1)) {
     const okInst = (x) => {
       const sr = x.startRoom();
       if (!sr || sr.gateMask === 0) return false;
@@ -696,7 +1011,7 @@ function enter(s, dungeonId, difficulty, mode) {
     return false;
   }
   if (!tutorial && !isTower && !isAltar) {
-    applyMapMonsterLevels(inst, def);
+    if (!questMaze) applyMapMonsterLevels(inst, def);
     applyDungeonChampions(inst, def, diff);
   }
   const ticketRows = tutorial ? [] : consumeTicket(s, def);
@@ -704,6 +1019,10 @@ function enter(s, dungeonId, difficulty, mode) {
   s.reply(P.C2S.SELECT_DUNGEON, writer().u8(1));
   stopRewardTimers(s);
   const d = newRun(s, inst, def, dungeonId, diff, mode | 0, tutorial);
+  if (questMaze) {
+    d.mazeIndex = questMaze.index;
+    log.info('A12 进入任务迷宫 dungeon=' + dungeonId + ' quest=' + questMaze.questId + ' maze=' + questMaze.index + ' start=' + inst.startX + ',' + inst.startY);
+  }
   if (isTower) {
     d.usesFatigue = false;
     d.towerFloor = 1;
@@ -790,7 +1109,7 @@ function bytesToArray(b) {
 /** 新建运行状态对象。 */
 function newRun(s, inst, def, dungeonId, diff, mode, tutorial) {
   return {
-    active: true, dungeonId, difficulty: diff, mode, inst, tutorial,
+    active: true, dungeonId, difficulty: diff, mode, inst, tutorial, mazeIndex: 0,
     basisLevel: inst ? inst.basisLevel : 1, expMult: inst ? inst.expIncreasingPoint : 1,
     usesFatigue: tutorial ? false : (def ? !!def.usesFatigue : true),
     weaknessExempt: tutorial || (def ? !!def.weaknessExempt : false),
@@ -1186,7 +1505,7 @@ function afterClear(s, action, cmd) {
 
 module.exports = {
   N, DROP_OBJ_START, tutorialId, state, active, currentRoom, roomKey, runInfo, canUseItem,
-  sendToRun, relayExcept, hostSlot, sendPartyInfo, sendDisbandParty, selectionBody, dungeonInfoBody, enterRoomBody, deathNoDropBody, applyMapMonsterLevels,
+  sendToRun, relayExcept, hostSlot, sendPartyInfo, sendDisbandParty, selectionBody, dungeonInfoBody, enterRoomBody, deathNoDropBody, applyMapMonsterLevels, selectQuestMaze, buildQuestMazeInstance,
   roomClearBody, sendStatsHideWeakness, setNamedTimer, clearNamedTimer, stopRewardTimers,
   worldmapRequirements, questAccess, maxDifficulty, entryCheck, openSelect, saveEntrance, leaveSelect, enter,
   consumeRoomFatigue, followEnter, followMove, forwardToLeader, memberPacket, finishLoading, adjacent, moveRoom,
