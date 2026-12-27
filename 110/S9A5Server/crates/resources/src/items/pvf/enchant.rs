@@ -161,7 +161,8 @@ pub(super) fn base_fame(tokens: &[Token], table: Option<&BTreeMap<i32, i32>>) ->
             ("[rarity]", [value]) => rarity = integer(Some(value)),
             ("[enchant index]", [value]) => stage = integer(Some(value)),
             ("[/enchant index]" | "[/enchant table]", _) => stage = None,
-            ("[fame table]", [name, value]) if stage == Some(0) && text(Some(name), 6) == Some("enchant") => {
+            ("[fame table]", [name, value]) if stage == Some(0)
+                && text(Some(name), 6).is_some_and(|name| name.eq_ignore_ascii_case("enchant")) => {
                 key = integer(Some(value));
             }
             _ => (),
@@ -171,4 +172,24 @@ pub(super) fn base_fame(tokens: &[Token], table: Option<&BTreeMap<i32, i32>>) ->
         .and_then(|value| u32::try_from(value).ok().filter(|&value| value != 0))
         .or_else(|| [69, 86, 130, 178].get(usize::try_from(rarity?.min(3)).ok()?).copied())
         .unwrap_or_default()
+}
+
+#[test]
+fn base_fame_matches_enchant_table_case_only_at_stage_zero() {
+    let tag = |name: &str| Token { kind: 3, value: 0, text: Some(name.into()) };
+    let int = |value| Token { kind: 0, value, text: None };
+    let table = BTreeMap::from([(7, 123)]);
+    let fame = |stage, name: &str, key| {
+        let tokens = [
+            tag("[rarity]"), int(0), tag("[enchant index]"), int(stage),
+            tag("[fame table]"), Token { kind: 6, value: 0, text: Some(name.into()) }, int(key),
+            tag("[/enchant index]"),
+        ];
+        base_fame(&tokens, Some(&table))
+    };
+    assert_eq!(fame(0, "enchant", 7), 123);
+    assert_eq!(fame(0, "Enchant", 7), 123);
+    assert_eq!(fame(1, "Enchant", 7), 69);
+    assert_eq!(fame(0, "other", 7), 69);
+    assert_eq!(fame(0, "Enchant", 8), 69);
 }
