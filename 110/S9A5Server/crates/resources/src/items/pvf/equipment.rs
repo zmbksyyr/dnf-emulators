@@ -56,6 +56,8 @@ pub(super) struct Fields<'a> {
     enchant_blocked: bool,
     inheritance_blocked: bool,
     pub(super) growth_parent: Option<String>,
+    creation_rate: Option<u32>,
+    special_creation: bool,
 }
 
 fn lowercase(value: &str) -> Cow<'_, str> {
@@ -67,6 +69,21 @@ fn lowercase(value: &str) -> Cow<'_, str> {
 }
 
 impl<'a> Fields<'a> {
+    pub(super) fn creation(&self, template: u32) -> Option<EquipmentCreation> {
+        let weight = self.creation_rate.filter(|&weight| weight > 0)?;
+        let field = |key: Field| self.values[key as usize].as_deref().unwrap_or_default();
+        let kind = lowercase(text(field(EquipmentType).first(), 6)?);
+        if slot(&kind)?.0 != Category::Ordinary {
+            return None;
+        }
+        let ([grade], [rarity]) = (field(Grade), field(Rarity)) else { return None };
+        let grade = u32::try_from(integer(Some(grade))?).ok()?;
+        let rarity = u8::try_from(integer(Some(rarity))?).ok()?;
+        let plain = !self.unsupported && !self.special_creation
+            && matches!(field(AttachType), [mode] if text(Some(mode), 6) == Some("[free]"));
+        (grade > 0).then_some(EquipmentCreation { template, grade, rarity, weight, plain })
+    }
+
     pub(super) fn parse(tokens: &'a [Token]) -> Self {
         Self::parse_with(tokens, Cow::Borrowed)
     }
@@ -124,6 +141,14 @@ impl<'a> Fields<'a> {
             } else {
                 if blocks.is_empty() {
                     match (key, values) {
+                        ("[creation rate]", [value]) if fields.creation_rate.is_none() => {
+                            fields.creation_rate = Some(integer(Some(value)).unwrap_or_default().max(0) as u32);
+                        }
+                        ("[creation rate]", _) => fields.creation_rate = Some(0),
+                        ("[generation type]", _) => fields.special_creation = true,
+                        ("[random option]" | "[rental type]", values) => {
+                            fields.special_creation |= !matches!(values, [v] if integer(Some(v)) == Some(0));
+                        }
                         ("[fame value]", [value]) => fields.fame = integer(Some(value)),
                         ("[exp advantage]", [value]) => {
                             fields.kill_experience_bp = crate::dungeons::basis_points(value, 100);
@@ -245,6 +270,27 @@ impl<'a> Fields<'a> {
         }
         fields
     }
+}
+
+#[test]
+fn ordinary_creation_requires_one_explicit_rate_and_preserves_special_weight() {
+    let tag = |key: &str| Token { kind: 3, value: 0, text: Some(key.into()) };
+    let word = |key: &str| Token { kind: 6, value: 0, text: Some(key.into()) };
+    let int = |value| Token { kind: 0, value, text: None };
+    let mut script = vec![
+        tag("[equipment type]"), word("[weapon]"), int(0),
+        tag("[attach type]"), word("[free]"),
+        tag("[grade]"), int(5), tag("[rarity]"), int(1),
+    ];
+    assert!(Fields::parse(&script).creation(77).is_none());
+    script.extend([tag("[creation rate]"), int(375)]);
+    let entry = Fields::parse(&script).creation(77).unwrap();
+    assert_eq!((entry.grade, entry.rarity, entry.weight, entry.plain), (5, 1, 375, true));
+    script.extend([tag("[random option]"), int(1)]);
+    let entry = Fields::parse(&script).creation(77).unwrap();
+    assert_eq!((entry.weight, entry.plain), (375, false));
+    script.extend([tag("[creation rate]"), int(375)]);
+    assert!(Fields::parse(&script).creation(77).is_none());
 }
 
 #[test]

@@ -470,10 +470,29 @@ impl ItemDefinition {
     }
 }
 
+#[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
+pub(crate) struct EquipmentCreation {
+    pub template: u32,
+    pub grade: u32,
+    pub rarity: u8,
+    pub weight: u32,
+    pub plain: bool,
+}
+
 #[derive(Default)]
-pub struct ItemCatalog(BTreeMap<u32, ItemDefinition>, BTreeMap<u32, u32>, growth::Curves, BTreeMap<u32, u32>);
+pub struct ItemCatalog(
+    BTreeMap<u32, ItemDefinition>,
+    BTreeMap<u32, u32>,
+    growth::Curves,
+    BTreeMap<u32, u32>,
+    Vec<EquipmentCreation>,
+);
 
 impl ItemCatalog {
+    pub(crate) fn equipment_creations(&self) -> &[EquipmentCreation] {
+        &self.4
+    }
+
     pub fn get(&self, id: u32) -> Result<&ItemDefinition> {
         self.0.get(&id).with_context(|| format!("未知物品 {id}"))
     }

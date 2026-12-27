@@ -108,12 +108,19 @@ fn v50_creation_branch_sells_prior_gear_before_next_reward() -> Result<()> {
             }
             Ok(())
         })?;
-    let (mut s, _) = enter(&app, slot)?;
-    let shop = s.loc;
+    sell_for_3259(&app, slot, false)?;
+    Ok(())
+}
+
+pub(in crate::tests) fn sell_for_3259(app: &App, slot: u16, split_sale: bool) -> Result<Session> {
+    let (mut s, _) = enter(app, slot)?;
+    let id = s.selected.context("未选角")?;
+    let cat = &app.resources.quests.native_quests;
+    let quest = cat.get(3259).context("缺少后继主线")?;
     let story = app.resources.quests.story_room(quest);
     if let Some((dungeon, _)) = story {
-        command(&app, &mut s, 31, 3259, &[])?;
-        battle(&app, &mut s, 3259, dungeon)?;
+        command(app, &mut s, 31, 3259, &[])?;
+        battle(app, &mut s, 3259, dungeon)?;
     }
     // 若在剧情副本交付，清场与 C46 的收益已入账，只比较 C34 前后。
     let ready = app.db.get(id)?;
@@ -132,7 +139,7 @@ fn v50_creation_branch_sells_prior_gear_before_next_reward() -> Result<()> {
         .progress
         .items
         .iter()
-        .chain(quest.rewards_for_character(role.job, role.grow))
+        .chain(quest.rewards_for_character(ready.job, ready.grow))
         .filter(|r| {
             app.resources
                 .items
@@ -141,11 +148,11 @@ fn v50_creation_branch_sells_prior_gear_before_next_reward() -> Result<()> {
         })
         .collect();
     assert_eq!(rewards.len(), 2);
-    let claim = |s: &mut Session| command(&app, s, 34, 3259, &[255, 255, 1, 0, 255, 255]);
+    let claim = |s: &mut Session| command(app, s, 34, 3259, &[255, 255, 1, 0, 255, 255]);
     let error = if story.is_some() {
         claim(&mut s).unwrap_err()
     } else {
-        let error = play(&app, &mut s, 3259, 0).unwrap_err();
+        let error = play(app, &mut s, 3259, 0).unwrap_err();
         assert_eq!(error.to_string(), "交付");
         error
     };
@@ -157,47 +164,84 @@ fn v50_creation_branch_sells_prior_gear_before_next_reward() -> Result<()> {
 
     // 仅预置城镇位置。副本内交付失败须先正常返城，再去赛丽亚处出售。
     let target = s.loc;
-    if s.solo.is_some() {
-        app.dispatch(&mut s, 72, &[1, 2, 1], 104)?;
-    }
-    s.loc = shop;
-    let mut sold_ids = Vec::new();
+    let return_to_town = |s: &mut Session| -> Result<()> {
+        if s.solo.is_some() {
+            app.dispatch(s, 72, &[1, 2, 1], 104)?;
+            assert!(s.solo.is_none());
+        }
+        Ok(())
+    };
+    return_to_town(&mut s)?;
     // 赛丽亚的物品商店。只卖出最早一批奖励中需要腾出的格数。
-    let mut sale = 2u32.to_le_bytes().to_vec();
-    sale.extend(15u32.to_le_bytes());
-    sale.push(rewards.len() as u8);
+    let room = app
+        .resources
+        .catalog
+        .starting_town
+        .context("缺少赛丽亚房间")?;
+    let shop = Location::new(room.town, room.area, room.x, room.y);
     let first = cat.get(3145).unwrap();
-    for item in before
+    let to_sell: Vec<_> = before
         .items
         .iter()
         .filter(gear)
         .filter(|item| {
             first
-                .rewards_for_character(16, 1)
+                .rewards_for_character(ready.job, ready.grow)
                 .any(|r| r.template == item.template)
         })
         .take(rewards.len())
-    {
-        sold_ids.push(item.id);
-        let index = wire::inventory::client_bag_slot(item).context("没有客户端装备格")?;
-        sale.push(0);
-        sale.extend(index.to_le_bytes());
-        sale.extend(1u32.to_le_bytes());
-        sale.extend(((u32::from(index) + 1) * 2).to_le_bytes());
+        .collect();
+    assert_eq!(to_sell.len(), rewards.len());
+    let mut sold_count = 0;
+    let mut gold = before.gold;
+    for batch in to_sell.chunks(if split_sale { 1 } else { to_sell.len() }) {
+        s.loc = shop;
+        let mut sale = 2u32.to_le_bytes().to_vec();
+        sale.extend(15u32.to_le_bytes());
+        sale.push(batch.len() as u8);
+        for item in batch {
+            let index = wire::inventory::client_bag_slot(item).context("没有客户端装备格")?;
+            sale.push(0);
+            sale.extend(index.to_le_bytes());
+            sale.extend(1u32.to_le_bytes());
+            sale.extend(((u32::from(index) + 1) * 2).to_le_bytes());
+        }
+        let sold = app
+            .dispatch(&mut s, 22, &sale, 105)
+            .context("C22 出售前置奖励")?;
+        assert_eq!(sold[0].body[0], 1);
+        sold_count += batch.len();
+        let after = app.db.assets(id)?;
+        assert_eq!(after.items.len() + sold_count, before.items.len());
+        assert!(after.gold > gold);
+        gold = after.gold;
+        assert_eq!(app.db.progress(id, quest.progress.id)?, pending);
+        if let Some((dungeon, _)) = story {
+            battle(app, &mut s, 3259, dungeon)?;
+        } else {
+            s.loc = target;
+        }
+        if sold_count < rewards.len() {
+            // 只腾一格时第二件发放失败，第一件也不能留下。
+            let partial = app.db.assets(id)?;
+            let role = app.db.get(id)?;
+            let error = claim(&mut s).unwrap_err();
+            assert_eq!(error.root_cause().to_string(), "背包空间不足", "{error:#}");
+            assert_eq!(app.db.assets(id)?, partial);
+            assert_eq!(json!(app.db.get(id)?), json!(role));
+            assert_eq!(app.db.progress(id, quest.progress.id)?, pending);
+            return_to_town(&mut s)?;
+            let (resumed, town) = enter(app, slot)?;
+            assert_eq!(resumed.selected, Some(id));
+            assert_eq!(app.db.assets(id)?, partial);
+            assert_eq!(app.db.progress(id, quest.progress.id)?, pending);
+            assert!(town.contains(&app.quest_snapshots(id)?[1]));
+            let (completed, active) = app.entry_quest_states(id)?;
+            assert!(!completed.contains(&3259) && active.contains(&3259));
+            s = resumed;
+        }
     }
-    let sold = app
-        .dispatch(&mut s, 22, &sale, 105)
-        .context("C22 出售前置奖励")?;
-    assert_eq!(sold[0].body[0], 1);
     let after = app.db.assets(id)?;
-    assert_eq!(after.items.len() + rewards.len(), before.items.len());
-    assert!(after.gold > before.gold);
-    assert_eq!(app.db.progress(id, quest.progress.id)?, pending);
-    if let Some((dungeon, _)) = story {
-        battle(&app, &mut s, 3259, dungeon)?;
-    } else {
-        s.loc = target;
-    }
     let retry = app.db.get(id)?;
     claim(&mut s)?;
     let saved = app.db.assets(id)?;
@@ -210,7 +254,7 @@ fn v50_creation_branch_sells_prior_gear_before_next_reward() -> Result<()> {
     );
     assert_eq!(saved.items.iter().filter(gear).count(), capacity);
     for old in before.items.iter().filter(gear) {
-        assert_eq!(saved.items.contains(old), !sold_ids.contains(&old.id));
+        assert_eq!(saved.items.contains(old), !to_sell.contains(&old));
     }
     let mut added: Vec<_> = saved
         .items
@@ -227,10 +271,9 @@ fn v50_creation_branch_sells_prior_gear_before_next_reward() -> Result<()> {
     claim(&mut s)?;
     assert_eq!(app.db.assets(id)?, saved);
     assert_eq!(json!(app.db.get(id)?), json!(credited));
-    if s.solo.is_some() {
-        app.dispatch(&mut s, 72, &[1, 2, 1], 104)?;
-    }
-    let (resumed, packets) = enter(&app, slot)?;
+    return_to_town(&mut s)?;
+    let (resumed, packets) = enter(app, slot)?;
+    assert_eq!(resumed.selected, Some(id));
     let completed = app.completed_quests(id)?;
     assert!(completed.contains(&3259));
     assert!(packets.contains(&quests::completed(&completed)?));
@@ -240,7 +283,7 @@ fn v50_creation_branch_sells_prior_gear_before_next_reward() -> Result<()> {
         (credited.level, credited.experience)
     );
     assert_eq!(app.db.assets(id)?, saved);
-    Ok(())
+    Ok(resumed)
 }
 
 fn check_actor(app: &App, role: &game::Role, packets: &[Packet]) -> Result<()> {

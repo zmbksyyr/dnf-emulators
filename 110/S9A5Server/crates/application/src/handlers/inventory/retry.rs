@@ -172,7 +172,7 @@ impl App {
                     packets.extend(self.equipment_actors(session, &assets, fame)?);
                 }
             } else if op == 19 {
-                use game::inventory::Container;
+                use game::inventory::{BAG_EQUIPMENT_PAGE, Container};
 
                 let movement = BagMove::parse(body)?;
                 packets.extend(crate::projection::containers::movement(
@@ -182,11 +182,14 @@ impl App {
                     &assets,
                     &self.resources.items,
                 )?);
+                let from = (movement.from_list, movement.from);
+                let to = (movement.to_list, movement.to);
+                let ends = [
+                    inventory::position(from.0, from.1)?,
+                    inventory::position(to.0, to.1)?,
+                ];
                 let warehouse_shortcut = movement.uses_account_warehouse()
-                    && (inventory::position(movement.from_list, movement.from)?.container
-                        == Container::Shortcut
-                        || inventory::position(movement.to_list, movement.to)?.container
-                            == Container::Shortcut);
+                    && ends.iter().any(|p| p.container == Container::Shortcut);
                 if movement.changes_equipment() || movement.moves_shortcut() || warehouse_shortcut {
                     let fame = role.fame(
                         &self.resources.catalog,
@@ -200,12 +203,17 @@ impl App {
                 packets.extend(crate::projection::containers::cleared_locks(
                     &stored, &current,
                 ));
-                // 穿脱可能把空格放在前面。按两端当前状态清除对侧旧标记，到期格已在上面处理。
-                let from = (movement.from_list, movement.from);
-                let to = (movement.to_list, movement.to);
-                if matches!((from.0, to.0), (0 | 1, 3) | (3, 0 | 1)) {
+                // 接收空格可能在前。按两端当前状态清除对侧旧标记，到期格已在上面处理。
+                if ends.iter().all(|p| match p.container {
+                    Container::Bag => p.slot < BAG_EQUIPMENT_PAGE,
+                    Container::Avatar
+                    | Container::Worn
+                    | Container::Warehouse
+                    | Container::AccountWarehouse => true,
+                    _ => false,
+                }) {
                     for (slot, other) in [(from, to), (to, from)] {
-                        if current.contains_key(&other) && !stored.contains_key(&slot) {
+                        if stored.contains_key(&other) && !stored.contains_key(&slot) {
                             packets.push(trade_locks::cleared(slot.0, slot.1));
                         }
                     }

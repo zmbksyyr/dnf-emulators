@@ -84,7 +84,10 @@ impl RecentRequests {
         } else {
             None
         };
-        if track
+        // 普通副本和大会的下一局可以复用 C72 的序号和内容。局内重查当前结算，
+        // 离场后同一请求仍可重发确认包。
+        let solo_result = op == 72 && session.solo.is_some();
+        if track && !solo_result
             && let Some((number, _, _, ack)) = self
                 .receipts
                 .iter()
@@ -138,6 +141,10 @@ impl RecentRequests {
                 .iter()
                 .any(|p| p.kind == 1 && p.id == op && p.body.first() == Some(&1))
         {
+            return Ok(packets);
+        }
+        // 预览未离场，不产生可在城镇重放的收据。
+        if solo_result && session.solo.is_some() {
             return Ok(packets);
         }
         if track {

@@ -269,7 +269,7 @@ fn open_tutorial(app: &App, session: &mut Session) {
 #[test]
 #[ignore = "需要 S9A5_PVF_INPUT，关闭主线经验和名望补足，从真实建角检查自然成长"]
 fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
-    use crate::tests::mainline::{path, play_with_rejoin};
+    use crate::tests::mainline::{path, play_with_rejoin, sell_for_3259};
     use anyhow::Context;
     use game::inventory::Container;
 
@@ -318,7 +318,7 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
     // 只用脚本排出本段接续顺序。每一步仍须经实际角色的任务书、接取和交付校验。
     let mut steps = vec![3145u16];
     while let Some(&last) = steps.last() {
-        if last == 3216 {
+        if last == 3259 {
             break;
         }
         let previous: Vec<u32> = steps.iter().copied().map(u32::from).collect();
@@ -345,26 +345,35 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
     assert_eq!(delivery(3173).len(), 2);
     for id in [
         4873, 3149, 3154, 3168, 3169, 3171, 3173, 3178, 3181, 3191, 21029, 3193, 3196, 3197, 3201,
-        3214, 3215, 3216,
+        3214, 3215, 3216, 3217, 3223, 3226, 3227, 3230, 3231, 21001, 3232, 3240, 3244, 3247, 3257,
+        3259,
     ] {
         assert!(steps.contains(&id), "主线未经过 Q{id}");
     }
+    assert!(!steps.contains(&3237));
     for (index, &id) in steps.iter().enumerate() {
         let saved = app.db.get(role.id)?;
         let mut before = app.db.assets(role.id)?;
         let state = app.character_quests(&saved)?;
         let quest = quests.get(id).unwrap();
         let story = app.resources.quests.story_room(quest);
-        if matches!(id, 3146..=3151 | 3154 | 3168 | 3169 | 3214 | 3215) {
+        if matches!(
+            id,
+            3146..=3151 | 3154 | 3168 | 3169 | 3214 | 3215 | 3230 | 3244 | 3247
+        ) {
             assert!(story.is_some(), "Q{id} 缺少剧情迷宫");
         }
         let minimum = if let Some((dungeon, _)) = story {
+            // 同一剧情可从不同城镇进入。预估等级时也要求该入口在接取后开放。
+            let mut active = state.active.clone();
+            active.push(id.into());
             let entry = app.resources.solo_dungeons[&dungeon]
                 .iter()
                 .filter(|route| route.story_quest() == Some(u32::from(id)))
+                .filter(|route| route.allows_entry(route.minimum_level, &state.completed, &active))
                 .map(|route| route.minimum_level)
                 .min()
-                .context("缺少剧情入口")?;
+                .with_context(|| format!("Q{id} 当前阶段缺少剧情入口"))?;
             quest.level.0.max(entry)
         } else {
             quest.level.0
@@ -380,7 +389,7 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
             "Q{id} 角色等级 {}，任务最低 {}，含入口最低 {minimum}，经验 {xp}/{need}，名望 {fame}/{}",
             saved.level, quest.level.0, quest.minimum_fame
         );
-        let available = app.available_quests(&saved, &state, Some(&before))?;
+        let mut available = app.available_quests(&saved, &state, Some(&before))?;
         if id == 4873 {
             assert_eq!((saved.level, quest.level.0), (4, 5));
             assert!(xp < need);
@@ -401,15 +410,17 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
                 .find_map(|&previous| {
                     let (dungeon, _) = app.resources.quests.story_room(quests.get(previous)?)?;
                     let routes = app.resources.solo_dungeons.get(&dungeon)?;
-                    let episode = routes
+                    routes
                         .iter()
-                        .find(|r| r.story_quest() == Some(previous.into()))?;
-                    routes.iter().find(|r| {
-                        r.tutorial.is_none()
-                            && r.story_quest().is_none()
-                            && r.shares_entrance(episode)
-                            && r.allows_entry(saved.level, &state.completed, &state.active)
-                    })
+                        .filter(|r| r.story_quest() == Some(previous.into()))
+                        .find_map(|episode| {
+                            routes.iter().find(|r| {
+                                r.tutorial.is_none()
+                                    && r.story_quest().is_none()
+                                    && r.shares_entrance(episode)
+                                    && r.allows_entry(saved.level, &state.completed, &state.active)
+                            })
+                        })
                 })
                 .with_context(|| format!("Q{id} 前没有符合条件的普通迷宫"))?;
             let mut entry = [0; 25];
@@ -422,8 +433,14 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
                 app.dispatch(&mut session, 16, &entry, 100)?;
                 let run = session.solo.as_ref().context("普通副本未建局")?;
                 assert_eq!(run.dungeon_id(), entrance.id);
-                let route = app.frozen_solo_route(run).context("未找到入场迷宫")?;
-                assert!(route.story_quest().is_none() && route.shares_entrance(entrance));
+                let route = app.resources.solo_dungeons[&run.dungeon_id()]
+                    .iter()
+                    .find(|r| {
+                        Some(r.maze) == run.maze()
+                            && r.shares_entrance(entrance)
+                            && r.story_quest().is_none()
+                    })
+                    .context("未找到当前入口的普通迷宫")?;
                 for i in path(route)? {
                     let room = &route.rooms[i];
                     if i != 0 {
@@ -467,10 +484,8 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
             assert!(grown.level >= minimum);
             let state = app.character_quests(&grown)?;
             before = app.db.assets(role.id)?;
-            assert!(
-                app.available_quests(&grown, &state, Some(&before))?
-                    .contains(&id)
-            );
+            available = app.available_quests(&grown, &state, Some(&before))?;
+            assert!(available.contains(&id));
         }
         assert!(xp >= need);
         if let Some(&next) = steps.get(index + 1) {
@@ -479,8 +494,16 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
                 reject(&mut session, next)?;
             }
         }
-        play_with_rejoin(&app, &mut session, id, 0, (id == 3215).then_some(slot))
-            .with_context(|| format!("自然成长交付 Q{id}"))?;
+        if matches!(id, 21001 | 3232) {
+            assert!(!available.contains(&3237));
+            reject(&mut session, 3237)?;
+        }
+        if id == 3259 {
+            session = sell_for_3259(&app, slot, true)?;
+        } else {
+            play_with_rejoin(&app, &mut session, id, 0, (id == 3215).then_some(slot))
+                .with_context(|| format!("自然成长交付 Q{id}"))?;
+        }
         let saved = app.db.get(role.id)?;
         let after = saved.cumulative_experience(&app.resources.catalog)?;
         eprintln!("交付 Q{id}，等级 {}，累计经验 {after}", saved.level);
@@ -579,7 +602,7 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
                 "Q3191 未发放绑定职业装备"
             );
         }
-        if matches!(id, 3201 | 3215 | 3216) {
+        if matches!(id, 3201 | 3215 | 3216 | 3257 | 3259) {
             let gear = |template| {
                 app.resources
                     .items
@@ -611,6 +634,9 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
             expected.sort_unstable();
             received.sort_unstable();
             assert_eq!(received, expected, "Q{id} 装备奖励");
+            if matches!(id, 3257 | 3259) {
+                assert_eq!(occupied, usize::from(game::inventory::BAG_EQUIPMENT_PAGE));
+            }
             eprintln!(
                 "Q{id} 直奖装备 {} 件，装备栏余 {} 格",
                 received.len(),
@@ -665,6 +691,10 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
             .find(|p| p.kind == 0 && p.id == 342)
             .context("重登缺少任务完成列表")?;
         let completed = wire::quests::known_completed(&history.body)?;
+        if matches!(id, 3232 | 3240) {
+            assert!(completed.contains(&21001) && completed.contains(&3232));
+            assert!(!completed.contains(&3237));
+        }
         for &done in &steps[..=index] {
             assert!(completed.contains(&u32::from(done)), "重登缺少 Q{done}");
             assert!(

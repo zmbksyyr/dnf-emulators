@@ -31,6 +31,8 @@ pub(super) fn move_bag(
     };
     let jade = request.from_list == 47 || request.to_list == 47;
     let dedicated = jade
+        || (from.container == to.container
+            && matches!(from.container, Container::Avatar | Container::Pet))
         || [request.from_list, request.to_list]
             .iter()
             .any(|list| matches!(list, 38 | 46));
@@ -39,10 +41,14 @@ pub(super) fn move_bag(
         || dedicated
         || request.moves_shortcut()
         || request.uses_shared_materials())
-        && (request.quantity <= 1 || request.uses_shared_materials())
         && empty_hint(from, source)
         && item_at(from).is_none()
-        && item_at(to).is_some()
+        && let Some(actual_source) = item_at(to)
+        && (request.quantity <= 1
+            || request.uses_shared_materials()
+            || (from.container == to.container
+                && matches!(from.container, Container::Rune | Container::Medal)
+                && request.quantity <= catalog.get(actual_source.template)?.max_stack))
     {
         std::mem::swap(&mut from, &mut to);
         std::mem::swap(&mut source, &mut target);

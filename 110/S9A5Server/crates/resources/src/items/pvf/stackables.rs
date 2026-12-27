@@ -10,19 +10,23 @@ impl ItemCatalog {
         // 支线奖励先独立解析，等实际路线与 NPC 校验完成后再登记。
         rewards.retain(|id| !self.0.contains_key(id));
         let mut extra = Self::default();
-        extra.prepare_reward_items(archive, rewards, &mut names, false)?;
+        extra.prepare_reward_items(archive, rewards, &mut names, true)?;
         let quests = crate::quests::Catalog::load_with_rewards(archive, self, &extra)?;
         Ok((quests, extra))
     }
 
-    pub fn register_quest_rewards(&mut self, quests: &crate::quests::Catalog, mut extra: Self) {
+    pub fn register_quest_rewards(&mut self, quests: &crate::quests::Catalog, mut extra: Self) -> Result<()> {
         for (_, quest) in quests.definitions().filter(|(_, quest)| !quest.epic) {
-            for item in &quest.progress.items {
+            for item in quest.fixed_rewards() {
                 if let Some(definition) = extra.0.remove(&item.template) {
-                    self.0.entry(item.template).or_insert(definition);
+                    let period = definition.epic_period_days;
+                    let registered = self.0.entry(item.template).or_insert(definition);
+                    ensure!(registered.epic_period_days == period,
+                        "任务奖励 {} 与已有物品的有效期冲突", item.template);
                 }
             }
         }
+        Ok(())
     }
 
     pub(crate) fn prepare_reward_items(
@@ -30,7 +34,7 @@ impl ItemCatalog {
         archive: &mut Archive,
         ids: BTreeSet<u32>,
         names: &mut Option<HashMap<String, String>>,
-        epic: bool,
+        quest_reward: bool,
     ) -> Result<()> {
         if ids.iter().all(|id| self.0.contains_key(id)) {
             return Ok(());
@@ -49,7 +53,7 @@ impl ItemCatalog {
             if !archive.contains(&path)? { continue; }
             let tokens = archive.read_tokens(&path)?;
             let label = |key: &str| names.get(key).map(String::as_str);
-            if let Some(item) = stackable_definition(id, &tokens, label, None, false, true, None, epic) {
+            if let Some(item) = stackable_definition(id, &tokens, label, None, false, true, None, quest_reward) {
                 self.0.insert(id, item);
             }
         }
@@ -445,7 +449,7 @@ fn stackable_definition<'a>(
     enhancement_ticket: bool,
     equipment_consumable: bool,
     recovery_path: Option<&str>,
-    epic: bool,
+    quest_reward: bool,
 ) -> Option<ItemDefinition> {
     let fields: HashMap<_, _> = sections(tokens).collect();
     let field = |key| fields.get(key).copied().unwrap_or_default();
@@ -495,12 +499,17 @@ fn stackable_definition<'a>(
         _ => return None,
     };
     let quest = matches!(page, BagPage::Quest);
-    // 仅主线发放的单件故事书支持相对有效期，开箱、消耗和其他定时规则保持原状。
+    // 仅任务发放的单件故事书支持相对有效期，开箱、消耗和其他定时规则保持原状。
+    if quest_reward && fields.contains_key("[usable period]")
+        && sections(tokens).any(|(tag, values)| tag == "[usable period]" && values != field(tag))
+    {
+        return None;
+    }
     let epic_period_days = match field("[usable period]") {
-        [] => None,
+        [] if !quest_reward || !fields.contains_key("[usable period]") => None,
         [days] if integer(Some(days)) == Some(0) => None,
-        [days] if epic && matches!(page, BagPage::Consumables)
-            && integer(field("[stack limit]").first()) == Some(1)
+        [days] if quest_reward && matches!(page, BagPage::Consumables)
+            && matches!(field("[stack limit]"), [limit] if integer(Some(limit)) == Some(1))
             && text(field("[action type]").first(), 6) == Some("[story book]") =>
         {
             Some(std::num::NonZeroU16::new(u16::try_from(integer(Some(days))?).ok()?)?)
@@ -687,6 +696,41 @@ fn stackable_definition<'a>(
         wear_grow: None,
         pvf_wear: None,
     })
+}
+
+#[test]
+fn quest_story_book_period_requires_a_single_nonstacking_book() {
+    let tag = |name: &str| Token { kind: 3, value: 0, text: Some(name.into()) };
+    let word = |name: &str| Token { kind: 6, value: 0, text: Some(name.into()) };
+    let int = |value| Token { kind: 0, value, text: None };
+    let parse = |quest, action, limit, days| {
+        let tokens = [
+            tag("[stackable type]"), word("[waste]"), int(0),
+            tag("[stack limit]"), int(limit), tag("[action type]"), word(action),
+            tag("[usable period]"), int(days),
+        ];
+        stackable_definition(61, &tokens, |_| None, None, false, true, None, quest)
+    };
+    for days in [7, 14] {
+        let book = parse(true, "[story book]", 1, days).unwrap();
+        assert_eq!(i32::from(book.epic_period_days.unwrap().get()), days);
+        assert!(parse(false, "[story book]", 1, days).is_none());
+        assert!(parse(true, "[story book]", 2, days).is_none());
+        assert!(parse(true, "[selection]", 1, days).is_none());
+    }
+    assert!(parse(true, "[story book]", 1, 0).unwrap().epic_period_days.is_none());
+    assert!(parse(true, "[story book]", 1, 65_536).is_none());
+    let mut tokens = vec![
+        tag("[stackable type]"), word("[waste]"), int(0),
+        tag("[stack limit]"), int(1), tag("[action type]"), word("[story book]"),
+        tag("[usable period]"),
+    ];
+    let read = |tokens: &[Token]| stackable_definition(61, tokens, |_| None, None, false, true, None, true);
+    assert!(read(&tokens).is_none());
+    tokens.extend([int(7), tag("[usable period]"), int(7)]);
+    assert_eq!(read(&tokens).unwrap().epic_period_days.unwrap().get(), 7);
+    *tokens.last_mut().unwrap() = int(0);
+    assert!(read(&tokens).is_none());
 }
 
 #[test]

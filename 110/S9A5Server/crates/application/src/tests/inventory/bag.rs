@@ -138,6 +138,89 @@ fn player_bag_projection_moves_items_and_recovers_on_reselect() {
 }
 
 #[test]
+fn protected_gear_moves_replay_lock_changes_in_bag_and_personal_warehouse() -> anyhow::Result<()> {
+    use wire::{inventory, n, trade_locks::LOCK};
+
+    let mut app = crate::tests::app();
+    app.resources.items.append_debug_items(
+        br#"[{"template":120,"name":"Blade","max_stack":1,"equipment_slot":0,
+              "client_equipment":{"template":810120,"durability":20}}]"#,
+    )?;
+    app.db.edit_assets(2, 0, |assets, _| {
+        assets.grant(app.resources.items.get(120)?, 2, Value::Null)
+    })?;
+    let (mut session, _) = crate::tests::login(&app, 11, 1);
+    app.dispatch(&mut session, LOCK, &[0, 9, 0], 0)?;
+    let mut expected = app.db.assets(2)?;
+    let mut recent = crate::replay::RecentRequests::default();
+    for (seq, list, from, dest, to) in [
+        (1, 0, 9, 0, 11),
+        (2, 0, 11, 2, 0),
+        (3, 2, 0, 2, 1),
+        (4, 2, 1, 0, 9),
+    ] {
+        let mut body = charm_move(from, 810120, dest, to, 0);
+        body[0] = list;
+        body[7] = 1;
+        let moved = recent.dispatch(&app, &mut session, 19, seq, &body, 0)?;
+        assert_eq!(moved[0].body[0], 1);
+        assert_eq!(
+            moved[moved.len() - 2..],
+            [n(252, [list, from, 0]), n(251, [1, 0, dest, to, 0, 1])]
+        );
+        let source = inventory::position(list, from.into())?;
+        let blade = expected
+            .items
+            .iter_mut()
+            .find(|i| i.position == source)
+            .unwrap();
+        blade.position = inventory::position(dest, to.into())?;
+        expected.items.sort_by_key(|i| i.position);
+        expected.revision += 1;
+        assert_eq!(app.db.assets(2)?, expected);
+        let replay = recent.dispatch(&app, &mut session, 19, seq, &body, 1)?;
+        assert_eq!(replay[0], inventory::move_rejected(&body));
+        assert_eq!(replay[1..], moved[1..]);
+        assert_eq!(app.db.assets(2)?, expected);
+    }
+
+    // 两把武器均有交易保护，交换后两个槽的标记都应保留。
+    app.dispatch(&mut session, LOCK, &[0, 10, 0], 2)?;
+    let swap = charm_move(9, 810120, 0, 10, 810120);
+    let moved = recent.dispatch(&app, &mut session, 19, 5, &swap, 2)?;
+    let saved = app.db.assets(2)?;
+    let replay = recent.dispatch(&app, &mut session, 19, 5, &swap, 3)?;
+    assert_eq!(moved[0].body[0], 1);
+    assert_eq!(moved[2..], [n(251, [2, 0, 0, 9, 0, 1, 0, 10, 0, 1])]);
+    assert_eq!(replay[0], inventory::move_rejected(&swap));
+    assert_eq!(replay[1..], moved[1..]);
+    assert_eq!(app.db.assets(2)?, saved);
+
+    // 移动后恰逢等待期满，定时清锁还未写回。原格和到期格都只清一次。
+    let waiting = app.dispatch(
+        &mut session,
+        wire::trade_locks::REQUEST_UNLOCK,
+        &[0, 9, 0],
+        4,
+    )?;
+    let deadline = 4 + u64::from(wire::u32at(&waiting[0].body, 4)?);
+    let pending = charm_move(9, 810120, 0, 11, 0);
+    recent.dispatch(&app, &mut session, 19, 6, &pending, 5)?;
+    let saved = app.db.assets(2)?;
+    let due = recent.dispatch(&app, &mut session, 19, 6, &pending, deadline)?;
+    assert_eq!(
+        due[2..],
+        [
+            n(252, [0, 11, 0]),
+            n(252, [0, 9, 0]),
+            n(251, [1, 0, 0, 10, 0, 1])
+        ]
+    );
+    assert_eq!(app.db.assets(2)?, saved);
+    Ok(())
+}
+
+#[test]
 fn partial_stack_merge_reports_only_the_quantity_received() -> anyhow::Result<()> {
     use game::inventory::Position;
     use wire::{inventory, u16at, u32at};

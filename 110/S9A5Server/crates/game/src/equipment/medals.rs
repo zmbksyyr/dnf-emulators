@@ -75,7 +75,7 @@ impl Assets {
                 && guardian_gem_key(gem).is_some()
                 && expense.metadata.is_null()
                 && expense.trade_lock_until.is_none()
-                && definition.minimum_level <= role.level,
+                && definition.can_wear(role.level, role.job, role.grow, |_| false),
             "守护珠实例不可使用"
         );
         let mut gems = target

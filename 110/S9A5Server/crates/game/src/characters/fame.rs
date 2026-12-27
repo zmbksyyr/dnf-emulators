@@ -12,6 +12,8 @@ impl Role {
         let equipment_fame = equipment
             .into_iter()
             .filter_map(|gear| items.get(gear.template).ok().map(|item| (item, gear)))
+            // 穿戴快照也包含快捷栏，配方消耗品不提供装备名望。
+            .filter(|(item, _)| item.use_recipe.is_none())
             .map(|(item, gear)| {
                 let emblem_fame = gear
                     .emblems

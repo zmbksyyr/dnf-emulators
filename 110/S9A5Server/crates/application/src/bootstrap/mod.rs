@@ -492,7 +492,7 @@ impl App {
             &town_shops,
             &wire,
         )?;
-        items.register_quest_rewards(&quests.native_quests, quest_rewards);
+        items.register_quest_rewards(&quests.native_quests, quest_rewards)?;
         let mut starter_weapons = BTreeMap::new();
         for (&job, career) in &c.jobs {
             for (grow, &weapon) in career.weapons.iter().enumerate() {

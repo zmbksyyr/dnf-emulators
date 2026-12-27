@@ -259,3 +259,62 @@ fn npc_enhancement_discounts_apply_title_then_pet_and_ignore_weapon_avatar() -> 
     assert!(!full_price.items.iter().any(|item| item.template == 605));
     Ok(())
 }
+
+#[test]
+fn empty_first_slot_moves_pet_and_artifact_within_their_pages() -> anyhow::Result<()> {
+    let mut app = crate::tests::app();
+    app.resources.items.append_debug_items(
+        br#"[
+            {"template":601,"name":"Pet","max_stack":1,"equipment_slot":26,
+             "client_equipment":{"template":812601,"creature":true}},
+            {"template":602,"name":"Red Artifact","max_stack":1,"equipment_slot":27,
+             "client_equipment":{"template":812602,"creature":true}}
+        ]"#,
+    )?;
+    app.db.edit_assets(2, 0, |assets, _| {
+        assets.grant(app.resources.items.get(601)?, 1, Value::Null)?;
+        assets.grant(app.resources.items.get(602)?, 1, Value::Null)
+    })?;
+    let (mut session, entered) = crate::tests::login(&app, 11, 1);
+    let mut expected = app.db.assets(2)?;
+    let movement = |empty, slot, template, quantity| {
+        let mut body = charm_move(empty, u32::MAX, 7, slot, template);
+        body[0] = 7;
+        body[7] = quantity;
+        body
+    };
+    for invalid in [
+        movement(161, 0, 812601, 1),
+        movement(1, 160, 812602, 1),
+        movement(160, 0, 812601, 1),
+        movement(1, 0, 812602, 1),
+        movement(161, 160, 812602, 2),
+    ] {
+        assert!(app.dispatch(&mut session, 19, &invalid, 0).is_err());
+        assert_eq!(app.db.assets(2)?, expected);
+    }
+    let registration = entered.iter().find(|p| p.id == 105).unwrap();
+    let mut bag = entered
+        .iter()
+        .find(|p| p.id == 13 && p.body[0] == 7)
+        .unwrap()
+        .clone();
+    for (slot, template, quantity, offset) in [(0, 601, 0, 3), (160, 602, 1, 206)] {
+        let body = movement(slot + 1, slot, 812000 + template, quantity);
+        let moved = app.dispatch(&mut session, 19, &body, 0)?;
+        assert_eq!(&moved[0].body[..5], &[1, 7, slot + 1, 0, quantity]);
+        bag.body[offset] = slot + 1;
+        assert_eq!(moved[1], bag);
+        let item = expected
+            .items
+            .iter_mut()
+            .find(|i| i.template == template)
+            .unwrap();
+        item.position = game::inventory::Position::pet(u16::from(slot + 1))?;
+        expected.revision += 1;
+        assert_eq!(app.db.assets(2)?, expected);
+    }
+    let (_, entered) = crate::tests::login(&app, 11, 1);
+    assert!(entered.contains(registration) && entered.contains(&bag));
+    Ok(())
+}

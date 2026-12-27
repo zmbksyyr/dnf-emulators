@@ -302,12 +302,53 @@ impl Item {
     pub fn medal_metadata(&self) -> bool {
         self.plain_equipment_metadata()
             || self.metadata.as_object().is_some_and(|fields| {
-                fields.len() == 1
-                    && fields
-                        .get("guardian_gems")
-                        .and_then(medals::saved_guardian_gems)
-                        .is_some()
+                fields.contains_key("guardian_gems")
+                    && fields.iter().all(|(key, value)| match key.as_str() {
+                        "guardian_gems" => medals::saved_guardian_gems(value).is_some(),
+                        "bound" | "force_trade_attach" => value.as_bool() == Some(true),
+                        _ => false,
+                    })
             })
+    }
+}
+
+#[test]
+fn medal_gems_accept_only_valid_binding_flags() {
+    use serde_json::json;
+
+    let valid = |metadata| {
+        Item {
+            id: 1,
+            origin_character: 1,
+            template: 100380000,
+            quantity: 1,
+            position: Position::worn(MEDAL_WORN_SLOT.into()).unwrap(),
+            durability: None,
+            metadata,
+            sort_locked: false,
+            trade_lock_until: None,
+        }
+        .medal_metadata()
+    };
+    let gems = [90000, 0, 90010, 0];
+    for metadata in [
+        json!({"reinforcement":1}),
+        json!({"guardian_gems":gems}),
+        json!({"guardian_gems":gems,"bound":true}),
+        json!({"guardian_gems":gems,"force_trade_attach":true}),
+        json!({"guardian_gems":gems,"bound":true,"force_trade_attach":true}),
+    ] {
+        assert!(valid(metadata));
+    }
+    for invalid in [
+        json!({"guardian_gems":gems,"bound":false}),
+        json!({"guardian_gems":gems,"force_trade_attach":1}),
+        json!({"guardian_gems":gems,"unknown":true}),
+        json!({"guardian_gems":gems,"reinforcement":1}),
+        json!({"guardian_gems":[90000,0,0]}),
+        json!({"guardian_gems":[89999,0,0,0]}),
+    ] {
+        assert!(!valid(invalid));
     }
 }
 

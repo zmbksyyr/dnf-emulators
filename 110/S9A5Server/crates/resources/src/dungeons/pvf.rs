@@ -589,8 +589,10 @@ impl SoloDungeon {
         let (material_drops, gold_drops, equipment_drops) = if tutorial.is_some() || tournament {
             (None, None, None)
         } else {
-            let (materials, gold, equipment) =
-                loot::load(archive, sections, &ordered, &monsters, items, basis, &mut preparation.loot)?;
+            let ordinary = entrance.maze_quest.is_none() && config.drops.is_empty();
+            let (materials, gold, equipment) = loot::load(
+                archive, sections, &ordered, &monsters, items, basis, ordinary, &mut preparation.loot,
+            )?;
             (materials, Some(gold), equipment)
         };
         let mut dungeon = Self {
