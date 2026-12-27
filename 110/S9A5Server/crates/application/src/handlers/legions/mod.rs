@@ -333,13 +333,10 @@ impl App {
             && matches!(op, 12 | 15 | 42 | 666 | 2043 | 2045 | 2143)
             && let Some(character) = next.selected
         {
-            let fresh;
+            let mut fresh = None;
             let entry = match entry {
                 Some(entry) => entry,
-                None => {
-                    fresh = self.town_entry(character)?;
-                    &fresh
-                }
+                None => fresh.insert(self.town_entry(character)?),
             };
             next.island_admitted = self.resources.catalog.island_entrance.allows(
                 entry.role.level,
@@ -347,6 +344,11 @@ impl App {
                 &entry.quests.active,
             );
             next.island_fame = entry.fame;
+            // 重查准入时让候选同场状态沿用同一次读取的等级和任务，失败随候选丢弃。
+            if let Some(entry) = fresh {
+                next.role = Some(entry.role);
+                next.town_quests = Some((entry.quests.completed, entry.quests.active).into());
+            }
         }
         Ok(())
     }
