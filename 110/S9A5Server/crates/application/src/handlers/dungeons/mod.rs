@@ -48,6 +48,7 @@ impl Session {
         self.scene = Scene::Town;
         self.solo = None;
         self.solo_choices.clear();
+        self.solo_retry = None;
         self.solo_rebuild_original = false;
         self.solo_death_deadline = None;
         let mut packets = vec![scene(id, 0)];
@@ -105,6 +106,7 @@ impl App {
             }
             16 if next.scene == Scene::SoloSelection => {
                 if EntryRequest::is_training(body) {
+                    ensure!(s.solo_retry.is_none(), "再次挑战不能切换到修炼场");
                     next.scene = Scene::Gate;
                     next.solo_choices.clear();
                     return Ok(request);
@@ -122,6 +124,7 @@ impl App {
             42 if matches!(next.scene, Scene::SoloSelection | Scene::Solo) => {
                 ensure!(body.is_empty(), "返回请求长度");
                 if s.scene == Scene::SoloSelection
+                    && s.solo_retry.is_none()
                     && let [only] = s.solo_choices()
                 {
                     request.resumed = self

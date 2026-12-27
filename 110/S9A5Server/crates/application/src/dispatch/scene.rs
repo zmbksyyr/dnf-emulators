@@ -20,6 +20,7 @@ impl App {
             if previous.town_region() == next.town_region() {
                 return Ok(None);
             }
+            next.solo_retry = None;
         }
         if next.channel != 11 || self.resources.solo_dungeons.is_empty() {
             return Ok(None);

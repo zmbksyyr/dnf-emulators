@@ -21,6 +21,15 @@ pub enum Scene {
     SoloSelection,
     Solo,
 }
+
+#[derive(Clone, Copy)]
+pub(crate) struct SoloRetry {
+    pub character: u16,
+    pub dungeon: u32,
+    pub maze: u8,
+    pub difficulty: u8,
+}
+
 #[derive(Clone)]
 pub struct Session {
     pub(crate) role: Option<std::sync::Arc<Role>>,
@@ -37,6 +46,7 @@ pub struct Session {
     pub island: Island,
     pub solo: Option<game::dungeons::Run>,
     pub(crate) solo_choices: Vec<u32>,
+    pub(crate) solo_retry: Option<SoloRetry>,
     // 从同格子层直接进图时，新客户端尚未建立原房缓存。
     pub(crate) solo_rebuild_original: bool,
     pub(crate) solo_death_deadline: Option<u64>,
@@ -124,6 +134,7 @@ impl Session {
             island: Island::default(),
             solo: None,
             solo_choices: Vec::new(),
+            solo_retry: None,
             solo_rebuild_original: false,
             solo_death_deadline: None,
             tutorial_skip: None,
