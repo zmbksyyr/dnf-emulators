@@ -109,9 +109,21 @@ impl Store {
         before: &Run,
         complete: impl FnOnce(&mut Role) -> Result<T>,
     ) -> Result<T> {
+        self.finish_solo(character, before, |role| {
+            before.finish_tutorial(role)?;
+            complete(role)
+        })
+    }
+
+    /// 角色落点与本次战局一同提交，旧战局已变化时两者都不写入。
+    pub fn finish_solo<T>(
+        &self,
+        character: u16,
+        before: &Run,
+        complete: impl FnOnce(&mut Role) -> Result<T>,
+    ) -> Result<T> {
         self.write(|tx| {
             let mut role = characters::load_role(tx, self.account_id(), character)?;
-            before.finish_tutorial(&mut role)?;
             replace_run(tx, self.account_id(), character, Some(before), None)?;
             let result = complete(&mut role)?;
             ensure!(role.id == character, "角色编号不可变更");

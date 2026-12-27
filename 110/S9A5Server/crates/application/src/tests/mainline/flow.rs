@@ -199,7 +199,7 @@ pub(super) fn play(app: &App, s: &mut Session, id: u16, answer: u8) -> Result<()
         "未持久化"
     );
     if s.solo.is_some() {
-        app.dispatch(s, 72, &[1, 0, 1], 104).context("返城")?;
+        app.dispatch(s, 72, &[1, 2, 1], 104).context("返城")?;
     }
     Ok(())
 }
@@ -357,4 +357,5 @@ fn v50_archer_continuous_story() -> Result<()> {
 }
 
 mod fame;
+mod story_return;
 mod tournament;

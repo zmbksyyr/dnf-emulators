@@ -9,6 +9,29 @@ use game::Repository;
 use resources::{Catalog, shops::STARTING_ROOM};
 use wire::{Packet, Templates, a, town::Location, u16at, u32at};
 impl App {
+    /// 剧情迷宫入场要求该任务进行中。只在结算并交付后使用 DGN 的 [move town]。
+    pub(crate) fn story_return(&self, s: &Session) -> Result<Option<resources::TownSpawn>> {
+        let Some(run) = s.solo.as_ref().filter(|run| run.can_confirm_result()) else {
+            return Ok(None);
+        };
+        let Some(route) = self.frozen_solo_route(run) else {
+            return Ok(None);
+        };
+        let (Some(quest), Some(destination)) = (route.story_quest(), route.story_return()) else {
+            return Ok(None);
+        };
+        let role = s.role.as_ref().context("缺少剧情返城角色")?;
+        let state = self.character_quests(role)?;
+        let allowed = state.completed.contains(&quest)
+            && self.resources.town_shops.allows_region(
+                (destination.town, destination.area),
+                role.level,
+                &state.completed,
+                &state.active,
+            );
+        Ok(allowed.then_some(destination))
+    }
+
     pub(crate) fn save_town_location(
         &self,
         s: &Session,

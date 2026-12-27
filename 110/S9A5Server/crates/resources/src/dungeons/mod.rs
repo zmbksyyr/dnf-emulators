@@ -61,6 +61,8 @@ pub struct SoloDungeon {
     #[serde(skip)]
     pub tutorial: Option<crate::TownSpawn>,
     #[serde(skip)]
+    story_return: Option<crate::TownSpawn>,
+    #[serde(skip)]
     entrance: entrance::Rules,
     #[serde(skip)]
     minimum_before_town: u8,
@@ -271,6 +273,11 @@ impl SoloDungeon {
 
     pub fn story_quest(&self) -> Option<u32> {
         self.entrance.maze_quest
+    }
+
+    /// 当前剧情迷宫在 DGN 中指定的通关返城落点。
+    pub fn story_return(&self) -> Option<crate::TownSpawn> {
+        self.story_return
     }
 
     fn validate(&self, items: &ItemCatalog) -> Result<()> {

@@ -534,6 +534,7 @@ impl SoloDungeon {
             clear_experience,
             higher_clear_experience: Some(higher_clear_experience),
             tutorial: tutorial.map(|route| route.destination),
+            story_return: entrance.maze_quest.and_then(|quest| super::entrance::story_return(header, quest)),
             entrance,
             allow_backtracking: false,
             difficulty_level_bonus: Vec::new(),

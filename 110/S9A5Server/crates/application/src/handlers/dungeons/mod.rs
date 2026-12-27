@@ -37,6 +37,7 @@ pub(crate) struct SoloRequest {
     progress: BattleProgress,
     resumed: Option<Run>,
     clear_experience: u32,
+    story_return: Option<resources::TownSpawn>,
 }
 
 impl Session {
@@ -88,6 +89,15 @@ impl App {
         } else {
             (op, b)
         };
+        // 只在离场时切到剧情落点。预览、再次挑战和重选沿用原入口。
+        if !guide_complete
+            && matches!((op, body), (42, []) | (72, [1, 2, 1]))
+            && let Some(destination) = self.story_return(s)?
+        {
+            next.loc = Location::new(destination.town, destination.area, destination.x, destination.y);
+            next.seria_return_town = None;
+            request.story_return = Some(destination);
+        }
         request.packets = match op {
             15 if next.scene == Scene::Town && body.len() == 4 => {
                 self.open_solo_gate(next, wire::u32at(body, 0)?)?
@@ -158,6 +168,18 @@ impl App {
             let character = s.selected.context("缺少职业教程角色")?;
             let role = self.db.finish_tutorial(character, before, |role| {
                 role.remember_town(destination);
+                Ok(role.clone())
+            })?;
+            next.refresh_role(role);
+            return Ok(());
+        }
+        if let Some(destination) = solo.story_return {
+            let character = s.selected.context("缺少剧情返城角色")?;
+            let before = s.solo.as_ref().context("缺少剧情返城战局")?;
+            let role = self.db.finish_solo(character, before, |role| {
+                if role.created {
+                    role.remember_town(destination);
+                }
                 Ok(role.clone())
             })?;
             next.refresh_role(role);

@@ -500,6 +500,30 @@ fn number(token: &Token) -> Option<i32> {
     (token.kind == 0).then_some(token.value)
 }
 
+pub(super) fn story_return(header: &[(&str, &[Token])], quest: u32) -> Option<crate::TownSpawn> {
+    for block in header.split(|(tag, _)| *tag == "[story mode]").skip(1) {
+        let end = block.iter().position(|(tag, _)| *tag == "[/story mode]")?;
+        let story = &block[..end];
+        // 任务表可在落点之后；空表由已核验的迷宫任务连接确定归属。
+        if let Some((_, quests)) = story.iter().find(|(tag, _)| *tag == "[quest list]")
+            && !quests.is_empty()
+            && !quests.iter().any(|id| number(id).and_then(|n| u32::try_from(n).ok()) == Some(quest))
+        {
+            continue;
+        }
+        let Some((_, [town, area, x, y])) = story.iter().find(|(tag, _)| *tag == "[move town]") else {
+            continue;
+        };
+        return Some(crate::TownSpawn {
+            town: number(town)?.try_into().ok()?,
+            area: number(area)?.try_into().ok()?,
+            x: number(x)?.try_into().ok()?,
+            y: number(y)?.try_into().ok()?,
+        });
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -525,6 +549,22 @@ mod tests {
             kind: 3,
             ..word(text)
         }
+    }
+
+    #[test]
+    fn story_return_is_bound_to_its_story_block_and_maze() {
+        let spawn = crate::TownSpawn { town: 175, area: 0, x: 1320, y: 252 };
+        let coords = [num(175), num(0), num(1320), num(252)];
+        let quests = [num(21185)];
+        let mut header: [(&str, &[Token]); 5] = [
+            ("[story mode]", &[]), ("[move town]", &coords), ("[/move town]", &[]),
+            ("[quest list]", &quests), ("[/story mode]", &[]),
+        ];
+        assert_eq!(story_return(&header, 21185), Some(spawn));
+        assert_eq!(story_return(&header, 21166), None);
+        assert_eq!(story_return(&header[1..], 21185), None);
+        header[3].1 = &[];
+        assert_eq!(story_return(&header, 21166), Some(spawn));
     }
 
     #[test]
