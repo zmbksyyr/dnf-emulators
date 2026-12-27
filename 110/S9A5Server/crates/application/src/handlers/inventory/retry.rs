@@ -160,6 +160,8 @@ impl App {
                     packets.extend(self.equipment_actors(session, &assets, fame)?);
                 }
             } else if op == 19 {
+                use game::inventory::Container;
+
                 let movement = BagMove::parse(body)?;
                 packets.extend(crate::projection::containers::movement(
                     &movement,
@@ -168,7 +170,12 @@ impl App {
                     &assets,
                     &self.resources.items,
                 )?);
-                if movement.changes_equipment() || movement.moves_shortcut() {
+                let warehouse_shortcut = movement.uses_account_warehouse()
+                    && (inventory::position(movement.from_list, movement.from)?.container
+                        == Container::Shortcut
+                        || inventory::position(movement.to_list, movement.to)?.container
+                            == Container::Shortcut);
+                if movement.changes_equipment() || movement.moves_shortcut() || warehouse_shortcut {
                     let fame = role.fame(
                         &self.resources.catalog,
                         &self.resources.items,
