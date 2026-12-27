@@ -39,6 +39,13 @@ function giveItem(s, characterId, body) {
       require('exp').sendExpUp(s);
       return '已发放决斗胜点 ' + count + '（在线）';
     }
+    const cs = require('cashshop');
+    const pp = cs.premiumPurchase(itemId, count);
+    if (pp) {
+      cs.grantPremium(s, pp.kind, pp.seconds);
+      cs.sendPremiumUpdate(s, pp.kind);
+      return '已激活 ' + itemName(itemId) + ' ×' + count + '（账号通用，+' + pp.days + '天，在线已推送 0:66）';
+    }
     const rows = inv.addItems(s, itemId, count, { upgrade, grade });
     if (rows.length === 0) {
       require('mail').sendGmMail(characterId, { itemId, count, upgrade, grade, body: '背包已满，转为邮件' });

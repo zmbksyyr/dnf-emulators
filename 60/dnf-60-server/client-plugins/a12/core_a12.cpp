@@ -60,16 +60,66 @@ static void __cdecl h_sub_1BBB5A0(const BYTE* a1) {
     return;
 }
 
+// Unpacked 2011 CN A12 DNF.exe MainHUD::DrawFatigueBar (0x00C7E290) reads
+// [this+0x13B0] (normal bar) and [this+0x13B4] (low-fatigue warning bar) and
+// draws them at (277, 436) clipped to remaining fatigue width. MainHUD::ctor
+// (0x00C7F443/0x00C7F449) zeroes both pointers and nothing in DNF.exe ever
+// populates them, so the fatigue bar stays invisible even though 0:36 and the
+// hover tooltip (0x00C8C2E0) work properly. Populate both slots lazily from
+// MainHUD.img ([this+0x14FC]) frames 3 (86x3 blue) and 25 (86x3 red).
+static volatile LONG g_fatigueBarPatched = 0;
+typedef int (__thiscall *DrawFatigueBarFn)(void* self);
+static DrawFatigueBarFn o_sub_C7E290 = NULL;
+static int __fastcall h_sub_C7E290(void* self, void* /*edx*/) {
+    if (self) {
+        uintptr_t base = (uintptr_t)self;
+        void* normal = *(void**)(base + 0x13B0);
+        void* warn = *(void**)(base + 0x13B4);
+        if (!normal || !warn) {
+            void* mainHudImg = *(void**)(base + 0x14FC);
+            if (mainHudImg) {
+                typedef void* (__thiscall *GetFrameFn)(void* img, unsigned int idx);
+                auto getFrame = (GetFrameFn)0x00E5C0A0;
+                if (!normal) {
+                    normal = getFrame(mainHudImg, 3);
+                    *(void**)(base + 0x13B0) = normal;
+                }
+                if (!warn) {
+                    warn = getFrame(mainHudImg, 25);
+                    *(void**)(base + 0x13B4) = warn;
+                }
+                if (InterlockedIncrement(&g_fatigueBarPatched) == 1) {
+                    HostLog("[core-a12][hud] Initialized fatigue bar sprites from MainHUD.img: normal=%p (f3) warn=%p (f25)",
+                        normal, warn);
+                }
+            }
+        }
+    }
+    return o_sub_C7E290(self);
+}
+
 static void InstallDiagHooks(HMODULE hExe) {
     if ((uintptr_t)hExe != 0x00400000) return;
     BYTE sig[6] = { 0 };
     MEMORY_BASIC_INFORMATION mbi = { 0 };
-    if (!VirtualQuery((void*)0x01BBB5A0, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT) return;
-    memcpy(sig, (const void*)0x01BBB5A0, 6);
-    if (sig[0] == 0x55 && sig[1] == 0x8B && sig[2] == 0xEC && sig[3] == 0x83 && sig[4] == 0xEC && sig[5] == 0x18) {
-        if (MH_CreateHook((void*)0x01BBB5A0, (void*)h_sub_1BBB5A0, (void**)&o_sub_1BBB5A0) == MH_OK &&
-            MH_EnableHook((void*)0x01BBB5A0) == MH_OK) {
-            HostLog("[core-a12][tvmp] Installed bypass hook on unpacked TVMP observer sub_1BBB5A0");
+    if (VirtualQuery((void*)0x01BBB5A0, &mbi, sizeof(mbi)) && mbi.State == MEM_COMMIT) {
+        memcpy(sig, (const void*)0x01BBB5A0, 6);
+        if (sig[0] == 0x55 && sig[1] == 0x8B && sig[2] == 0xEC && sig[3] == 0x83 && sig[4] == 0xEC && sig[5] == 0x18) {
+            if (MH_CreateHook((void*)0x01BBB5A0, (void*)h_sub_1BBB5A0, (void**)&o_sub_1BBB5A0) == MH_OK &&
+                MH_EnableHook((void*)0x01BBB5A0) == MH_OK) {
+                HostLog("[core-a12][tvmp] Installed bypass hook on unpacked TVMP observer sub_1BBB5A0");
+            }
+        }
+    }
+    BYTE sigHud[9] = { 0 };
+    if (VirtualQuery((void*)0x00C7E290, &mbi, sizeof(mbi)) && mbi.State == MEM_COMMIT) {
+        memcpy(sigHud, (const void*)0x00C7E290, 9);
+        if (sigHud[0] == 0x56 && sigHud[1] == 0x57 && sigHud[2] == 0x8B && sigHud[3] == 0xF9 &&
+            sigHud[4] == 0xB9 && sigHud[5] == 0xC4 && sigHud[6] == 0xF2 && sigHud[7] == 0x87 && sigHud[8] == 0x01) {
+            if (MH_CreateHook((void*)0x00C7E290, (void*)h_sub_C7E290, (void**)&o_sub_C7E290) == MH_OK &&
+                MH_EnableHook((void*)0x00C7E290) == MH_OK) {
+                HostLog("[core-a12][hud] Installed fatigue bar sprite fix hook on sub_C7E290");
+            }
         }
     }
 }

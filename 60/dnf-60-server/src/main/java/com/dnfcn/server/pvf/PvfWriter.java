@@ -23,7 +23,8 @@ import java.util.function.Consumer;
 /**
  * PVF 回写：基于当前归档 + 变更集（路径 → 新明文字节，null 表示删除）写出新的 Script.pvf。
  * <ul>
- *   <li>目录项按原顺序保留（文件号、原始路径字节不变），新增文件追加在末尾，文件号 = 现有最大值 + 1 起递增。</li>
+ *   <li>目录项按原顺序保留（文件号、原始路径字节不变）；新增文件按客户端路径哈希（{@link #pathHash}）计算文件号，
+ *       有新增文件时目录按无符号文件号升序排列，以匹配客户端 {@code Pack::PackSet::get} 的二分查找。</li>
  *   <li>文件体按原偏移顺序依次排列（每个补齐到 4 字节）；未修改的文件直接拷贝磁盘上的密文（连续区间合并拷贝），
  *       修改/新增的文件重新计算文件校验并加密。</li>
  *   <li>不做任何修改时输出与原文件逐字节相同（原文件布局本身是紧凑连续的前提下）。</li>
@@ -81,11 +82,9 @@ public final class PvfWriter {
         // ---------- 1. 目录项 ----------
         List<PvfArchive.Entry> srcEntries = src.entries();
         List<Item> items = new ArrayList<>(srcEntries.size() + 16);
-        int maxNumber = -1;
         int modified = 0, deleted = 0, added = 0;
         Map<String, Boolean> seen = new HashMap<>();
         for (PvfArchive.Entry e : srcEntries) {
-            maxNumber = Math.max(maxNumber, e.number());
             String np = PvfArchive.normalize(e.path());
             // 同名重复项：变更只作用于 find() 命中的那一项（最后一项）
             boolean target = src.find(np) == e;
@@ -107,10 +106,14 @@ public final class PvfWriter {
             if (seen.containsKey(e.getKey())) continue;
             if (e.getValue() == null) continue; // 删除不存在的文件：忽略
             byte[] raw = encodePath(e.getKey());
-            items.add(new Item(++maxNumber, raw, e.getKey(), null, e.getValue(), order++));
+            items.add(new Item(pathHash(raw), raw, e.getKey(), null, e.getValue(), order++));
             added++;
         }
         if (items.isEmpty()) throw new IOException("PVF 不能没有任何文件");
+        if (added > 0) {
+            // 客户端 Pack::PackSet::get 按无符号文件号（路径哈希）二分查找目录；仅在有新增时重排，确保无修改重写逐字节一致。
+            items.sort((a, b) -> Integer.compareUnsigned(a.number, b.number));
+        }
 
         // ---------- 2. 体区布局 ----------
         // 非空文件按原偏移顺序紧凑排列；长度为 0 的文件不占空间，其偏移按「原偏移 → 新偏移」映射保留
@@ -253,6 +256,22 @@ public final class PvfWriter {
             p += n;
             left -= n;
         }
+    }
+
+    /**
+     * Neople PVF 目录文件号（路径哈希），与客户端 {@code Pack::PackSet::get} 的二分查找键逐位一致：
+     * 初值 {@code 0x0002B5A5}（{@code 5381 * 33}），按 C 有符号 {@code char} 逐字节执行
+     * {@code h = (h + c) * 33}（{@code '\\'} 视作 {@code '/'}，{@code 'A'..'Z'} 转小写）。
+     */
+    public static int pathHash(byte[] rawPath) {
+        int h = 0x0002B5A5;
+        for (byte raw : rawPath) {
+            int c = raw;
+            if (c == '\\') c = '/';
+            else if (c >= 'A' && c <= 'Z') c += 32;
+            h = (h + c) * 33;
+        }
+        return h;
     }
 
     /** 路径按 CP949 编码，含无法表示的字符时报错。 */

@@ -19,9 +19,13 @@ function handle(s, pkt) {
     const r = cs.purchase(s, sel);
     if (r.ok) {
       any = true;
-      inv.sendChanged(s, r.rows, r.gold > 0);
+      // 契约类商品不发放道具，改为下发 0:66 会员状态让客户端立即生效。
+      if (r.premium) cs.sendPremiumUpdate(s, r.premium.kind);
+      // 金库升级工具（50/57..62）：下发 0:66 {u16 7, u16 newCapacity}（A12 cash_shop.cpp:179-183 / DNF.exe sub_447560）立即升级仓库格数与外观。
+      if (r.cargoCapacity) s.notify(66, writer().u16(7).u16(r.cargoCapacity));
+      if (r.rows && r.rows.length) inv.sendChanged(s, r.rows, r.gold > 0);
     }
-    s.reply(67, cs.reply(r.ok, r.error, r.category, sel.goods, i + 1, list.length));
+    s.reply(67, cs.reply(r.ok, r.error, r.category, sel.goods, i + 1, list.length, r.rewards));
   });
   if (any) cs.sendCera(s);
 }

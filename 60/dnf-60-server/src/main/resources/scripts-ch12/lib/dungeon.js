@@ -221,7 +221,11 @@ function dungeonInfoBody(d) {
  * @param {Room} room
  * @returns {PacketWriter}
  */
-function enterRoomBody(room) {
+function enterRoomBody(room, revisit) {
+  // 2011 CN A12 0:29 (0x0044E030): mode=0 表示重访已进入过的房间（仅 8 字节，客户端保留已死怪物与已破坏建筑等状态）
+  if (revisit) {
+    return writer().u8(room.x).u8(room.y).u32(12345).u8(0).u8(0);
+  }
   // 2011 CN A12 0:29 (0x0044E030): 14-byte monster row (u16 hellWave, u32 placementIdx, u16 objId, u16 tplId, u8 lv, u8 role, u8 hid, u8 hidIdx)
   const mobs = Array.from(room.aliveMonsters).sort((a, b) => a.spawnIndex - b.spawnIndex).slice(0, 250);
   const w = writer().u8(room.x).u8(room.y).u32(12345).u8(0).u8(room.cleared ? 2 : 1).u16(room.mapId).u8(mobs.length);
@@ -535,6 +539,69 @@ function buildA12TutorialInstance(def) {
   };
 }
 
+const _mapMonsterLevelsCache = {};
+
+/** 解析 .map [monster] 的 (relativeLevel, levelParameter)（对齐 A12 monster_level.h / dungeon_data.cpp:190-227）。 */
+function mapMonsterLevelRows(mapId) {
+  if (_mapMonsterLevelsCache[mapId]) return _mapMonsterLevelsCache[mapId];
+  const rows = {};
+  try {
+    const mdef = pvf.dungeons.map(mapId);
+    if (!mdef || !mdef.path) return rows;
+    const lines = String(pvf.text(mdef.path) || '').split(/\r?\n/);
+    let inMonster = false;
+    let idx = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].replace(/\/\/.*$/, '').trim();
+      if (!line) continue;
+      if (/^\[\/monster\]/i.test(line)) { inMonster = false; continue; }
+      if (inMonster) {
+        if (line[0] === '[') { inMonster = false; i--; continue; }
+        const p = line.split(/\s+/);
+        if (p.length >= 5) {
+          const mob = parseInt(p[0], 10);
+          const rel = parseInt(p[1], 10);
+          const param = parseInt(p[2], 10);
+          if (isFinite(mob) && mob >= 0 && mob <= 65535 && isFinite(rel) && isFinite(param)) {
+            rows[idx] = { mob, relative: rel !== 0, param };
+          }
+        }
+        idx++;
+        continue;
+      }
+      if (/^\[monster\]$/i.test(line)) inMonster = true;
+    }
+  } catch (e) {
+    log.warn('解析地图怪物等级失败 mapId=' + mapId + ':', String(e));
+  }
+  _mapMonsterLevelsCache[mapId] = rows;
+  return rows;
+}
+
+/**
+ * 兼容旧版 jar（DungeonCatalog 曾误把 .map 第 2/3 列当 team/minDiff 并钳制到 .mob [level] 下限）：
+ * 按 A12 ResolveMapMonsterLevel(basisLevel, relative, param) 修正每个房间的怪物等级。
+ */
+function applyMapMonsterLevels(inst, def) {
+  if (!inst || !def) return 0;
+  const basis = Math.max(1, (inst.basisLevel || def.basisLevel || 1) | 0);
+  let fixed = 0;
+  for (const room of Array.from(inst.rooms || [])) {
+    const rows = mapMonsterLevelRows(room.mapId);
+    for (const mob of Array.from(room.aliveMonsters || [])) {
+      const row = rows[mob.spawnIndex];
+      if (!row || row.mob !== mob.monsterId) continue;
+      const lv = row.relative ? (basis + row.param) : row.param;
+      if (lv >= 1 && lv <= 255 && mob.level !== lv) {
+        mob.level = lv;
+        fixed++;
+      }
+    }
+  }
+  if (fixed > 0) log.info('A12 monster levels corrected dungeon=' + def.id + ' basis=' + basis + ' fixed=' + fixed);
+  return fixed;
+}
+
 /** 2011 CN A12 地下城精英怪晋升（DNF60A12-Server data/map_entities.cpp ApplyDungeonChampions）。
  *  读取 .dgn 的 [champion] 各难度数量（如 3 6 9 12 15），按公式 weighted = count * scale / 100、
  *  threshold = weighted * 100 / (w * h) 将房间内普通怪物随机晋升为精英（role=1），
@@ -604,14 +671,34 @@ function enter(s, dungeonId, difficulty, mode) {
     }
   }
   const tower = isTower ? require('tower') : null;
-  const inst = tutorial ? buildA12TutorialInstance(def)
+  let inst = tutorial ? buildA12TutorialInstance(def)
     : (isTower ? tower.buildRunInstance(dungeonId, def) : pvf.dungeons.buildInstance(dungeonId, diff));
+  // 兼容旧版 jar（DungeonCatalog 解析多 [maze info] 会混入分支迷宫的起点/Boss，导致默认网格下无门）：重抽直到起点与 Boss 房门掩码均非 0。
+  if (inst && !tutorial && !isTower && !isAltar && def && (def.gridWidth * def.gridHeight > 1)) {
+    const okInst = (x) => {
+      const sr = x.startRoom();
+      if (!sr || sr.gateMask === 0) return false;
+      if (x.hasBossRoom) {
+        const br = x.bossRoom();
+        if (!br || br.gateMask === 0) return false;
+      }
+      return true;
+    };
+    for (let tries = 0; tries < 64 && !okInst(inst); tries++) {
+      const cand = pvf.dungeons.buildInstance(dungeonId, diff);
+      if (cand) inst = cand;
+    }
+    if (!okInst(inst)) log.warn('副本起点/Boss门掩码仍为 0', dungeonId, 'start=', inst.startX, inst.startY, 'boss=', inst.bossX, inst.bossY);
+  }
   if (!inst) {
     s.reply(P.C2S.SELECT_DUNGEON, writer().u8(0).u8(0x08));
     log.warn('未知副本', dungeonId);
     return false;
   }
-  if (!tutorial && !isTower && !isAltar) applyDungeonChampions(inst, def, diff);
+  if (!tutorial && !isTower && !isAltar) {
+    applyMapMonsterLevels(inst, def);
+    applyDungeonChampions(inst, def, diff);
+  }
   const ticketRows = tutorial ? [] : consumeTicket(s, def);
 
   s.reply(P.C2S.SELECT_DUNGEON, writer().u8(1));
@@ -897,6 +984,7 @@ function moveRoom(s, x, y, fromSid) {
     return;
   }
   d.drops = {};
+  const revisit = !!room.visited;
   inst.currentX = room.x;
   inst.currentY = room.y;
   if (!d.altar) consumeRoomFatigue(s, room);
@@ -911,10 +999,11 @@ function moveRoom(s, x, y, fromSid) {
     log.info('A12 祭坛换房 ->', room.x, room.y, 'mapId', room.mapId);
     return;
   }
-  const body = enterRoomBody(room);
+  const body = enterRoomBody(room, revisit);
   s.notify(N.START_MAP, body);
-  log.info('A12 MOVE_MAP ->', room.x, room.y, 'mapId', room.mapId, 'mobs', room.aliveMonsters.length);
-  const destroyed = Array.from(room.destroyedObjects).map(Number);
+  log.info('A12 MOVE_MAP ->', room.x, room.y, 'mapId', room.mapId, 'revisit', revisit, 'mobs', room.aliveMonsters.length);
+  // 重访发 mode=0 时客户端保留本地房间状态（已破坏建筑不会复活），无需重放 0:38（0:38 只作用于怪物/APC）。
+  const destroyed = revisit ? [] : Array.from(room.destroyedObjects).map(Number);
   for (const id of destroyed) s.notify(N.DIE_MONSTER, deathNoDropBody(id));
   const cleared = room.isCleared() && !room.isBossRoom;
   if (cleared) {
@@ -1097,7 +1186,7 @@ function afterClear(s, action, cmd) {
 
 module.exports = {
   N, DROP_OBJ_START, tutorialId, state, active, currentRoom, roomKey, runInfo, canUseItem,
-  sendToRun, relayExcept, hostSlot, sendPartyInfo, sendDisbandParty, selectionBody, dungeonInfoBody, enterRoomBody, deathNoDropBody,
+  sendToRun, relayExcept, hostSlot, sendPartyInfo, sendDisbandParty, selectionBody, dungeonInfoBody, enterRoomBody, deathNoDropBody, applyMapMonsterLevels,
   roomClearBody, sendStatsHideWeakness, setNamedTimer, clearNamedTimer, stopRewardTimers,
   worldmapRequirements, questAccess, maxDifficulty, entryCheck, openSelect, saveEntrance, leaveSelect, enter,
   consumeRoomFatigue, followEnter, followMove, forwardToLeader, memberPacket, finishLoading, adjacent, moveRoom,

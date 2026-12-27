@@ -3,10 +3,11 @@
 param(
     [string]$Target = "root@192.168.1.25",
     [string]$PublicHost = "192.168.1.25",
-    [string]$Version = "1.2.3",
+    [string]$Version = "1.2.9",
     [switch]$SkipBuild,
     [switch]$SkipGameFiles,
-    [switch]$BuildFull
+    [switch]$BuildFull,
+    [switch]$NoRestart
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -71,14 +72,18 @@ if ($LASTEXITCODE -ne 0) { throw "scp game files failed" }
 Remove-Item $gf -Force
 }
 
-Step "Write compose files and start"
-$compose = [IO.File]::ReadAllText((Join-Path $root "deploy\docker-compose.yml")).Replace("`r`n", "`n")
-$compose | & ssh @ssh "cat > /opt/dnf-server/docker-compose.yml"
-$secrets = Join-Path $root "config\.db-secrets.txt"
-$dbPass = ((Get-Content $secrets) | Where-Object { $_ -like "app=*" }).Substring(4)
-"DNF_DB_PASSWORD=$dbPass`nDNF_PUBLIC_HOST=$PublicHost`nDNF_IMAGE=dnf60-server:$Version`n" | & ssh @ssh "cat > /opt/dnf-server/.env && chmod 600 /opt/dnf-server/.env"
-& ssh @ssh "cd /opt/dnf-server && docker compose up -d --force-recreate && docker compose ps"
+if (-not $NoRestart) {
+    Step "Write compose files and start"
+    $compose = [IO.File]::ReadAllText((Join-Path $root "deploy\docker-compose.yml")).Replace("`r`n", "`n")
+    $compose | & ssh @ssh "cat > /opt/dnf-server/docker-compose.yml"
+    $secrets = Join-Path $root "config\.db-secrets.txt"
+    $dbPass = ((Get-Content $secrets) | Where-Object { $_ -like "app=*" }).Substring(4)
+    "DNF_DB_PASSWORD=$dbPass`nDNF_PUBLIC_HOST=$PublicHost`nDNF_IMAGE=dnf60-server:$Version`n" | & ssh @ssh "cat > /opt/dnf-server/.env && chmod 600 /opt/dnf-server/.env"
+    & ssh @ssh "cd /opt/dnf-server && docker compose up -d --force-recreate && docker compose ps"
 
-Step "Open firewall ports"
-& ssh @ssh "if systemctl is-active --quiet firewalld; then for p in 8080/tcp 7000-7004/tcp 7101/tcp 7200/tcp 10001-10002/tcp 5063/udp; do firewall-cmd -q --permanent --add-port=`$p; done; firewall-cmd -q --reload; firewall-cmd --list-ports; fi"
-Step "Done. Portal: http://$PublicHost`:8080/  Console: http://$PublicHost`:8080/admin"
+    Step "Open firewall ports"
+    & ssh @ssh "if systemctl is-active --quiet firewalld; then for p in 8080/tcp 7000-7004/tcp 7101/tcp 7200/tcp 10001-10002/tcp 5063/udp; do firewall-cmd -q --permanent --add-port=`$p; done; firewall-cmd -q --reload; firewall-cmd --list-ports; fi"
+    Step "Done. Portal: http://$PublicHost`:8080/  Console: http://$PublicHost`:8080/admin"
+} else {
+    Step "Skipped container restart (-NoRestart). Built images: dnf60-server:$Version$(if ($BuildFull) { ", dnf60-server:$Version-full" })"
+}

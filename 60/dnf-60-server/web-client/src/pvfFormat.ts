@@ -33,6 +33,8 @@ export interface AniFrameDef {
   graphicEffect: number // 0 = normal, 1/2 = linear dodge (additive)
   flipH: boolean
   flipV: boolean
+  attackBoxes: AniBox3D[]
+  damageBoxes: AniBox3D[]
   sound?: string
 }
 
@@ -181,11 +183,26 @@ export function parseBinaryAni(path: string, data: Uint8Array): AniDef {
     const boxCnt = dv.getUint16(pos, true)
     pos += 2
     if (boxCnt > 128) break
+    const attackBoxes: AniBox3D[] = []
+    const damageBoxes: AniBox3D[] = []
     for (let b = 0; b < boxCnt && pos + 2 <= data.byteLength; b++) {
       const btag = dv.getUint16(pos, true)
       pos += 2
-      if (btag === 0x0e || btag === 0x0f) pos += 24
-      else break
+      if ((btag === 0x0e || btag === 0x0f) && pos + 24 <= data.byteLength) {
+        const box: AniBox3D = {
+          x: dv.getInt32(pos, true),
+          y: dv.getInt32(pos + 4, true),
+          z: dv.getInt32(pos + 8, true),
+          w: dv.getInt32(pos + 12, true),
+          h: dv.getInt32(pos + 16, true),
+          d: dv.getInt32(pos + 20, true),
+        }
+        if (btag === 0x0e) damageBoxes.push(box)
+        else attackBoxes.push(box)
+        pos += 24
+      } else {
+        break
+      }
     }
     if (pos + 2 > data.byteLength) break
     const imageIndex = dv.getInt16(pos, true)
@@ -253,9 +270,22 @@ export function parseBinaryAni(path: string, data: Uint8Array): AniDef {
           pos += 2
           break
         case 0x0e:
-        case 0x0f: // Box3D
+        case 0x0f: { // Box3D (0x0e = DAMAGE BOX, 0x0f = ATTACK BOX)
+          if (pos + 24 <= data.byteLength) {
+            const box: AniBox3D = {
+              x: dv.getInt32(pos, true),
+              y: dv.getInt32(pos + 4, true),
+              z: dv.getInt32(pos + 8, true),
+              w: dv.getInt32(pos + 12, true),
+              h: dv.getInt32(pos + 16, true),
+              d: dv.getInt32(pos + 20, true),
+            }
+            if (ptag === 0x0e) damageBoxes.push(box)
+            else attackBoxes.push(box)
+          }
           pos += 24
           break
+        }
         case 0x10: { // [PLAY SOUND] u32 len + string
           const slen = dv.getUint32(pos, true)
           pos += 4
@@ -310,6 +340,8 @@ export function parseBinaryAni(path: string, data: Uint8Array): AniDef {
       graphicEffect,
       flipH,
       flipV,
+      attackBoxes,
+      damageBoxes,
       sound,
     })
   }
@@ -362,6 +394,8 @@ function parseTextAniFallback(path: string, data: Uint8Array): AniDef {
       graphicEffect,
       flipH: false,
       flipV: false,
+      attackBoxes: [],
+      damageBoxes: [],
     })
   }
 

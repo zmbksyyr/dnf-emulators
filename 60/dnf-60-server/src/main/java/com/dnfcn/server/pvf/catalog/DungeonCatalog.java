@@ -120,9 +120,17 @@ public final class DungeonCatalog {
         List<String> lines = PvfText.lines(text);
         List<String> greed = new ArrayList<>();
         boolean inGreed = false, inStart = false, inBoss = false;
+        int mazeCount = 0;
         for (int i = 0; i < lines.size(); i++) {
             String line = PvfText.strip(lines.get(i));
             if (line.isEmpty()) continue;
+            if (PvfText.startsWithIgnoreCase(line, "[maze info]")) {
+                // 0:28 下发迷宫序号固定为 0，仅解析首个 [maze info]，避免把任务分支迷宫的起点/Boss 混进默认网格导致无门死房。
+                mazeCount++;
+                if (mazeCount > 1) break;
+                inGreed = false; inStart = false; inBoss = false;
+                continue;
+            }
             if (inGreed) {
                 String letters = upper(line);
                 if (!letters.isEmpty()) greed.add(letters);
@@ -332,14 +340,16 @@ public final class DungeonCatalog {
                 String[] p = PvfText.split(line);
                 Integer mob = p.length >= 5 ? PvfText.toInt(p[0]) : null;
                 if (mob != null && mob >= 0 && mob <= 65535) {
-                    int team = PvfText.toInt(p[1], 0), minDiff = PvfText.toInt(p[2], 0);
+                    // A12 monster_level.h / dungeon_data.cpp:190-227: 第 2 列为 relativeLevel，第 3 列为 levelParameter
+                    boolean relativeLevel = PvfText.toInt(p[1], 0) != 0;
+                    int levelParam = PvfText.toInt(p[2], 0);
                     Integer mx = PvfText.toInt(p[3]), my = PvfText.toInt(p[4]);
                     int role = 0;
                     String ll = line.toLowerCase(Locale.ROOT);
                     if (ll.contains("[boss]")) { role = 3; boss = true; }
                     else if (ll.contains("[super champion]")) role = 2;
                     else if (ll.contains("[champion]")) role = 1;
-                    mobs.add(new MapDef.MapMonster(monsterLine, mob, team == 0 && minDiff > 0 && minDiff <= 3 ? minDiff : 0,
+                    mobs.add(new MapDef.MapMonster(monsterLine, mob, 0, relativeLevel, levelParam,
                             mx == null ? 0 : (short) (int) mx, my == null ? 0 : (short) (int) my, role));
                 }
                 monsterLine++;
@@ -501,13 +511,15 @@ public final class DungeonCatalog {
         boolean hasBossMob = false;
         if (map != null) {
             for (MapDef.MapMonster sp : map.monsters) {
-                if (sp.minDifficulty > difficulty) continue;
-                int lv = monsters.level(sp.monsterId, basis + difficulty);
+                int resolved = sp.relativeLevel ? (basis + sp.levelParameter) : sp.levelParameter;
+                int lv = (resolved >= 1 && resolved <= 255)
+                        ? resolved
+                        : monsters.level(sp.monsterId, basis + difficulty);
                 int role = sp.role;
                 if (!isBoss && role == 3) role = 1;
                 if (role == 3) hasBossMob = true;
                 room.aliveMonsters.add(new DungeonInstance.Monster(next++, sp.spawnIndex, sp.monsterId,
-                        Math.max(1, Math.min(99, lv)), role, sp.x, sp.y));
+                        Math.max(1, Math.min(255, lv)), role, sp.x, sp.y));
             }
         }
         if (isBoss) {

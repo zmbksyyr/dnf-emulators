@@ -83,7 +83,8 @@ function blobField(blob, field) {
  */
 function writeWorn(w, row) {
   const inv = require('inventory');
-  w.u8(row.slot).u32(row.itemId).u32(inv.wireCount(row)).u8(row.upgrade).u16(row.durability)
+  const dataVal = row.slot < 9 ? inv.avatarRemainingSeconds(row) : inv.wireCount(row);
+  w.u8(row.slot).u32(row.itemId).u32(dataVal).u8(row.upgrade).u16(row.durability)
     .u32(0xFFFFFFFF).u32(row.enchantCard || 0).u8(row.amplifyType || 0).u16(row.amplifyValue || 0);
   if (row.slot < 9) {
     w.u32(30).zero(30); // AvatarSockets

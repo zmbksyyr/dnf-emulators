@@ -164,6 +164,24 @@ function pvfSkillExtra(def) {
   return ex;
 }
 
+/** 达人之契约的会员类型（etc/premiumlist.etc `[type] 27`）。 */
+const EXPERT_PREMIUM_KIND = 27;
+/** 达人之契约允许的额外技能学习等级（`[over skill] 5`）。 */
+const EXPERT_SKILL_LEVEL_ALLOWANCE = 5;
+
+/**
+ * 账号当前有效的达人之契约等级宽限（0 表示无有效契约）。
+ * 契约状态存于 account_kv 'premiums'（{ "<kind>": 到期 Unix 秒 }），与商城契约购买共用同一份数据。
+ * @param {Object} account 会话账号（s.account）
+ * @returns {number}
+ */
+function expertSkillAllowance(account) {
+  if (!account || !account.kv) return 0;
+  const all = account.kv.get('premiums', null) || {};
+  const expires = Number(all[String(EXPERT_PREMIUM_KIND)] || 0) || 0;
+  return expires > server.unix ? EXPERT_SKILL_LEVEL_ALLOWANCE : 0;
+}
+
 /**
  * 学习/升级技能核心逻辑（2011 国服 A12 DNF.exe 0x005B7B70 / 0x0042A100）：
  * 支持一次学习 count 级（>=1），校验技能树、职业技能表、转职/觉醒最大等级、前置技能、逐级需求等级与累计 SP。
@@ -200,10 +218,11 @@ function learn(s, skillId, count, tree) {
   const cur = row ? row.level : 0;
   const targetLv = cur + steps;
   if (maxLv <= 0 || targetLv > maxLv || targetLv > 255) return { ok: false, error: 0x12 };
+  const skillAllowance = expertSkillAllowance(s.account);
   let totalCost = 0;
   for (let lv = cur; lv < targetLv; lv++) {
     const reqLv = def.requiredLevel + lv * Math.max(0, def.levelStep);
-    if (ch.level < reqLv) return { ok: false, error: 0x12 };
+    if (Number(ch.level) + skillAllowance < reqLv) return { ok: false, error: 0x12 };
     let stepCost;
     if (typeof def.purchaseCosts !== 'undefined') {
       stepCost = def.spCostAt(ch.growType, lv);
@@ -274,4 +293,4 @@ function grant(ch, grants) {
   return n;
 }
 
-module.exports = { TREE, BACKSTEP, QUICK_SLOTS, list, occupied, allocSlot, validSlot, sendSkillList, grantDefaultSkills, normalize, learn, swapSlots, grant };
+module.exports = { TREE, BACKSTEP, QUICK_SLOTS, list, occupied, allocSlot, validSlot, sendSkillList, grantDefaultSkills, normalize, expertSkillAllowance, learn, swapSlots, grant };

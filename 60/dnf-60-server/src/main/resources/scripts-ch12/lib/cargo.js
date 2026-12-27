@@ -8,8 +8,8 @@
 
 const P = require('proto');
 
-/** 个人仓库格数（A12 cargo_capacity 取值 8,24,...,120，默认 8；本服默认 120，可由 ch.kv 'cargoCapacity' 覆盖）。 */
-const CARGO_DEFAULT = 120;
+/** 个人仓库格数（A12 cargo_capacity 取值 8,24,...,120；新角色默认 8 格铁质金库，需通过金库升级工具逐步扩充到 120 格坚固的金刚石金库）。 */
+const CARGO_DEFAULT = 8;
 /** 账号金库格数（s.account.kv 'vault'.capacity 覆盖）。 */
 const VAULT_DEFAULT = 120;
 
@@ -203,7 +203,8 @@ function move(s, m) {
       heldRow = alt;
     }
     if (!heldRow && !wornRow) return fail;
-    if (heldRow && require('equip').wearError(s.ch, heldRow.itemId, equipSlot)) return fail;
+    // 霸王之契约有效期内放宽穿戴等级（客户端详情面板同样会把需求等级显示为降低后的绿色数值）。
+    if (heldRow && require('equip').wearError(s.ch, heldRow.itemId, equipSlot, require('equip').monarchLevelAllowance(s.account))) return fail;
     if (wornRow && space === I.SPACE.BAG && !bagSlotOk(heldRow ? heldRow.slot : slot, wornRow.itemId)) return fail;
     const realSlot = heldRow ? heldRow.slot : slot;
     s.ch.items.move([space, realSlot], [I.SPACE.WORN, equipSlot]);

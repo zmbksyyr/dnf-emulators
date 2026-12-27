@@ -104,7 +104,12 @@ class PvfWriterTest {
             assertTrue(got.endsWith("// roundtrip 테스트\r\n"), "修改后的文本应能读回");
             assertEquals(oldNumber, n.find(modPath).number(), "修改的文件保留原文件号");
             assertArrayEquals("新文件".getBytes(PvfArchive.GBK), n.read("test/new_file.txt"));
-            assertEquals(maxNumber + 1, n.find("test/new_file.txt").number(), "新增文件号 = 最大值 + 1");
+            assertEquals(PvfWriter.pathHash(PvfWriter.encodePath("test/new_file.txt")), n.find("test/new_file.txt").number(), "新增文件号 = 客户端路径哈希");
+            int prev = n.entries().get(0).number();
+            for (PvfArchive.Entry e : n.entries()) {
+                assertTrue(Integer.compareUnsigned(prev, e.number()) <= 0, "目录未按无符号文件号升序: " + e.path());
+                prev = e.number();
+            }
             assertNull(n.find(delPath));
             assertNotNull(o.find(delPath));
             // 其余文件内容与 key 不变

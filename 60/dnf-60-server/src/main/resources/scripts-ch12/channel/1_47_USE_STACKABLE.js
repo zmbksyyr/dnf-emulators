@@ -13,6 +13,10 @@ function handle(s, pkt) {
   const slot = pkt.u16();
   const wire = pkt.u8();
   const r = require('consumable').use(s, slot, wire);
-  if (!r.ok) { s.reply(47, writer().u8(0).u8(19).u8(wire)); return; }
+  if (!r.ok) {
+    log.info('USE_STACKABLE fail slot=' + slot + ' wire=' + wire + (r.reason ? ' reason=' + r.reason : ''));
+    s.reply(47, writer().u8(0).u8(19).u8(wire));
+    return;
+  }
   s.reply(47, writer().u8(1).u16(slot).u8(wire));
 }
