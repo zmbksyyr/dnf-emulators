@@ -36,7 +36,7 @@ internal sealed partial class GameGetItemCommandHandler
             ? new(picked.Status, picked.ItemId, ItemGrantWireProjection.Index(granted, picked.SlotIndex),
                 Change: picked.Change, QuestProgress: picked.QuestProgress, PendingCommit: picked.PendingCommit,
                 AccountMaterial: await ItemGrantWireProjection.SharedAsync(granted, cancellationToken).ConfigureAwait(false))
-            : new(picked.Status, picked.ItemId, 0, picked.Amount, picked.Total, picked.Change,
+            : new(picked.Status, picked.ItemId, picked.RestoredSlot is { } slot ? A21InventoryLayout.ToGameSlot(slot).Index : 0, picked.Amount, picked.Total, picked.Change,
                 picked.QuestProgress, picked.PendingCommit, EpicPiece: picked.EpicPiece);
     }
 
@@ -139,13 +139,13 @@ internal sealed partial class GameGetItemCommandHandler
         }
     }
 
-    internal ValueTask RefuseInventoryFullAsync(
-        SelectedSessionIdentity requester,
-        CancellationToken cancellationToken) =>
-        outbox.RegisterExplicitAsync(
-            requester.ConnectionId,
-            new GameExplicitMessageDelivery([new GetItemResponse(Accepted: false)], []),
-            cancellationToken);
+    private ValueTask RefusePickupAsync(SelectedSessionIdentity requester, bool inventoryFull, CancellationToken token)
+    {
+        if (!sessions.IsInWorld(requester)) return ValueTask.CompletedTask;
+        var reason = inventoryFull ? GetItemResponse.InventoryFull : GetItemResponse.Unavailable;
+        return outbox.RegisterExplicitAsync(requester.ConnectionId,
+            new GameExplicitMessageDelivery([new GetItemResponse(false, reason)], []), token);
+    }
 
 
     internal static ValueTask<DungeonClearChange?> EvaluateClearAsync(IDungeonClearDomainService clearEvaluator,

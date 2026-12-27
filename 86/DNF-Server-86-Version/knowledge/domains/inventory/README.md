@@ -11,6 +11,7 @@ protocols:
   - 0x0017
   - 0x001A
   - 0x002C
+  - 0x002F
   - 0x0050
   - 0x0051
   - 0x0063
@@ -61,6 +62,7 @@ code_roots:
   - Server/src/Dfo.Server.Protocol/Game/Warehouse
   - Server/src/Dfo.Server.Protocol/Game/GuildWarehouse
   - Server/src/Dfo.Server.Protocol/Game/DeleteItem
+  - Server/src/Dfo.Server.Protocol/Game/DropItem
   - Server/src/Dfo.Server.Protocol/Game/UseStackable
   - Server/src/Dfo.Server.Protocol/Game/RepairItem
   - Server/src/Dfo.Server.Protocol/Game/DisjointItem
@@ -87,6 +89,7 @@ code_roots:
   - Server/src/Dfo.Server.Protocol/Game/ExpertJobs
   - Server/src/Dfo.Server.Protocol/Game/StateSynchronization
 evidence:
+  - protocol/game/client-to-server/0x002F.md
   - eacd6d279731:Docs/ItemWorldModel.md
   - eacd6d279731:Docs/InventoryCoordinateDissonances.md
   - eacd6d279731:Docs/CharacterEntryFacesInventory.md
@@ -119,7 +122,7 @@ evidence:
   - E:/Project/DNF/Backups/docs-retired-202612/workspace-document-root/Document/A21-disjoint-contextValue-client-investigation.md
   - E:/Project/DNF/Backups/docs-retired-202612/workspace-document-root/Document/JP86-消耗品CD全链路分析与重构方案-20261128.md
   - E:/Project/DNF/Document/tasks/expert-jobs/DomainDesign.md
-updated: 2026-12-13
+updated: 2026-12-25
 ---
 
 # 背包与物品总览
@@ -184,6 +187,7 @@ updated: 2026-12-13
 ### 3. 容器准入与默认/易失绑定
 
 - **Flag 准入（`ItemAdmissionRule`）**：每个业务空间通过 `ItemContainerAdmission.For(space)` 暴露只读三掩码规则——`Allowed`（物品全部标志必须落入允许集）、`All`（必须具备全部指定标志）、`Any`（至少具备其一）。物品自身为 `None` 或 `default(ItemAdmissionRule)` 一律拒绝。例如塔快捷栏 `TowerQuickSlot` 为 `Allowed = Tower | Consumable | Material`、`All = Tower`、`Any = Consumable | Material`，确保塔物品不会流入普通背包。
+- **新发装备耐久**：GM 角色初始化等按模板发放的普通装备由 `BusinessItemContainer.AddAsync` 使用 PVF 根级 `[durability]`，未声明时为 0。地面拾取以掉落实例的耐久为准。已有装备的 0 耐久可能来自正常磨损，读取或移动时不自动补满。
 - **容器绑定**：`IsDefault` 标记默认绑定（每类型至多一个且不可移除），`IsPersistent` 独立描述存储生命周期。选角时显式注册空的内存类型 29 容器（`TowerQuickSlot`），进死亡塔替换为本局 6 格、退塔/断线换回空容器；`Main` 与 `SharedMaterial` 不切换。离线发放显式走 `GetPersistentStore` / `IItemGrantDomainService.GrantAllPersistentAsync`。
 
 ### 4. 物品期限与过期清理（`ItemLifetime`）
@@ -259,6 +263,7 @@ updated: 2026-12-13
 
 | 协议号 | 方向 | 业务用途 | 协议资料 |
 |---|---|---|---|
+| `0x002F` | C2S | 主背包物品及金币转入地面托管，队友可见、仅本人拾回，副本销毁时未拾取物一并销毁。A21 返房残影复测通过 | [0x002F.md](../../../protocol/game/client-to-server/0x002F.md) |
 | `0x0012` | C2S | 物品丢弃、跨栏位/仓库存取、晶之契约扣料 | [0x0012.md](../../../protocol/game/client-to-server/0x0012.md) |
 | `0x0013` | C2S | 同容器/跨容器移动、拆分、合并、装备穿戴与卸下 | [0x0013.md](../../../protocol/game/client-to-server/0x0013.md) |
 | `0x0014` | C2S | 背包/装扮/宠物/仓库分区自动整理 | [0x0014.md](../../../protocol/game/client-to-server/0x0014.md) |

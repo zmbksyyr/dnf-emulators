@@ -1,5 +1,17 @@
 # 协议清单
 
+## 安徒恩共享掉落与拾取回执（2026-12-26）
+
+普通及觉醒安徒恩的每日独立掉落按[队伍共享规则](../knowledge/domains/dungeon/special-modes.md#61-安徒恩普通征伐与觉醒安徒恩78)生成。[CMD 0x002B](game/client-to-server/0x002B.md#拾取失败与等待状态) 普通拾取拒绝回复请求者，容量不足 `00 04`，其他失败 `00 15`。A21 等待项处理有静态证据，组队用药、复活仍待实机验证。
+
+## 特殊单人副本（#181）
+
+**ClientVerified，隐藏房收齐后结算已确认，超时路径仅自动化验证**。黄金王两个 Boss 房在 [0x0027](game/client-to-server/0x0027.md#黄金王的秘密洞穴181) 上报收齐或 500 ms 兜底清场后结算。
+
+**ClientStatic / ContentStatic / ClientVerified，隐藏路线已实测**。黄金王 2011 的 Boss 过场通过 [CMD 0x002D](game/client-to-server/0x002D.md#黄金王的秘密洞穴181) 在清房前请求 (7,1)。普通路线已有实机结算记录。
+
+**ClientStatic / ContentStatic / CurrentImplementation，玩家已通关，协议细节未逐项验证**。遗忘之森精灵击杀复用 [NOTI 0x01EA](game/server-to-client/NOTI-0x01EA.md) 与 0x01E8、0x01E9。时空裂隙装置不计击杀。[NOTI 0x022D](game/server-to-client/NOTI-0x022D.md) 已证控偶计量读写，三个副本的触发均未证，未接线。
+
 ## 劳动节称号变更（#151，2026-12-24）
 
 **ClientStatic / ContentStatic / CurrentImplementation / ClientVerified（总体实机反馈）**。核对 PVF `0.4.2` 与 A21 反汇编确认两条独立路径：
@@ -837,6 +849,10 @@ A21 在环境 24 发出第 0 页的 [加点 CMD001D](game/client-to-server/0x001
 2026-11-28 用户确认附魔师 3 升 4、摊位自用与修理、缺料拒绝、提取和 2 档宝珠上装符合预期。亚贝罗[副职业设计图购买](game/client-to-server/0x0015.md#亚贝罗副职业设计图商店2026-11-28)已取得下级魔力提取器图纸购买实机记录。[怪物卡升级 CMD 0x025C](game/client-to-server/0x025C.md#2026-11-28-a21-请求样本)已取得 A21 请求样本，存档确认卡片可升到 2 档。
 
 ## 2026-11-19 安图恩攻坚（A21 招募主流程已实测）
+
+能量阻截战（218）已接入[小地图分组](game/server-to-client/NOTI-0x001C.md#安徒恩能量阻截战218)、[首次进房对象](game/server-to-client/NOTI-0x001D.md#安徒恩能量阻截战218)和[电池扣减](game/client-to-server/0x0297.md#安徒恩能量阻截战218)。[破柱、门禁、领主削弱与全团同步](../Document/tasks/anton-energy-249/user-test.md)待 A21 实机。
+
+[点击队员申请入队](game/client-to-server/0x000A.md#点击队员申请入队)（子型 0）由普通队伍或安图恩小队现任队长审批。四开日志已核实修改前的请求目标和应答人，改后弹窗待实机。
 
 2026-12-20 补测。同团未编队者重连后补发 [NOTI 0009 小队名册](game/server-to-client/NOTI-0x0009.md)，供[角色菜单区分邀请与申请](game/client-to-server/0x000A.md)。隔离服 TCP 已验证受众和入队方向，新版左键菜单待实机。
 
@@ -1800,6 +1816,7 @@ CMD `0x01DE` / NOTI `0x01A1` = Primary；CMD `0x01F8` / NOTI `0x01B9` = Secondar
 | `0x01` | `0x0022` | `FINISH_QUEST` | Mutation / 有响应 | 实现服务端常规结算；A21 另一静态构包路径末字段非恒定哨兵，具体触发与实帧待查 | [0x0022.md](game/client-to-server/0x0022.md) |
 | `0x01` | `0x0023` | `SET_USER_POSITION` | Report / A12 无响应，A21 推 `NOTI 0x0016` | 实现服务端功能 | [0x0023.md](game/client-to-server/0x0023.md) |
 | `0x01` | `0x002D` | `MOVE_MAP` | Mutation / 结构规则选图、回访复用；成功推 `START_MAP` | 实现服务端功能（A21 线级重放，真客户端待复验） | [0x002D.md](game/client-to-server/0x002D.md) |
+| `0x01` | `0x002F` | `DROP_ITEM` | 已实现丢弃、拾回和副本销毁清理 | 真实 Host 单人及组队自动化通过，A21 返房残影复测通过 | [0x002F](game/client-to-server/0x002F.md) |
 | `0x01` | `0x0030` | `DECREASE_DURABILITY` | Mutation / 有响应 | 实现服务端功能；A21 双向静态支持请求 `u8`/成功回复 `01+u8`，成对实帧和显示待验证 | [0x0030.md](game/client-to-server/0x0030.md) |
 | `0x01` | `0x003F` | `CERA` | Report / 无响应 | 实现服务端功能 | [0x003F.md](game/client-to-server/0x003F.md) |
 | `0x01` | `0x0040` | `BUY_CERASHOP_ITEM` | Mutation / 有响应 | 实现服务端功能（A21 ClientVerified：宠物蛋、契约礼包、技能页、完整装扮选项、单角色限购与角色栏扩展均已实机验收） | [0x0040.md](game/client-to-server/0x0040.md) |
@@ -2194,6 +2211,7 @@ seq 只在真正发送时递增（第五次会话少发一帧，其后每个 seq
 | `0x01` | `0x002C` | `UseStackableDecoder` | 仅证明 decoder 已注册 | [0x002C](game/client-to-server/0x002C.md) |
 | `0x01` | `0x002D` | `MoveMapDecoder` | 仅证明 decoder 已注册 | [0x002D](game/client-to-server/0x002D.md) |
 | `0x01` | `0x002E` | `SetPlayResultDecoder` | 仅证明 decoder 已注册 | [0x002E](game/client-to-server/0x002E.md) |
+| `0x01` | `0x002F` | `DropItemMessageDecoder` | WireCaptured 12B，固定拒绝 | [0x002F](game/client-to-server/0x002F.md) |
 | `0x01` | `0x0030` | `DecreaseDurabilityMessageDecoder` | 仅证明 decoder 已注册 | [0x0030](game/client-to-server/0x0030.md) |
 | `0x01` | `0x003F` | `CeraQueryDecoder` | 仅证明 decoder 已注册 | [0x003F](game/client-to-server/0x003F.md) |
 | `0x01` | `0x0040` | `CeraShopPurchaseMessageDecoder` | 仅证明 decoder 已注册 | [0x0040](game/client-to-server/0x0040.md) |
@@ -2426,6 +2444,7 @@ seq 只在真正发送时递增（第五次会话少发一帧，其后每个 seq
 | `0x01` CMD | `0x002B` | `GetItemResponse` | 普通拾取 ACK 已抓包，本服掷点成功 01、满包 00 04 已打线，原生线序待证 | [0x002B](game/client-to-server/0x002B.md) |
 | `0x01` CMD | `0x002C` | `UseStackableResponse` | 仅证明 encoder 可产生该 identity | [0x002C](game/client-to-server/0x002C.md) |
 | `0x01` CMD | `0x002E` | `RuinsAcknowledgement` | 仅证明 encoder 可产生该 identity | [0x002E](game/client-to-server/0x002E.md) |
+| `0x01` CMD | `0x002F` | `DropItemResponse` | ClientStatic 拒绝 00 11 list，待实机 | [0x002F](game/client-to-server/0x002F.md) |
 | `0x01` CMD | `0x0030` | `DecreaseDurabilityResponse` | 仅证明 encoder 可产生该 identity | [0x0030](game/client-to-server/0x0030.md) |
 | `0x01` CMD | `0x0040` | `CeraShopPurchaseResponse` | 仅证明 encoder 可产生该 identity | [0x0040](game/client-to-server/0x0040.md) |
 | `0x01` CMD | `0x0041` | `GenCeraTicketUnavailable` | 仅证明 encoder 可产生该 identity | [0x0041](game/client-to-server/0x0041.md) |

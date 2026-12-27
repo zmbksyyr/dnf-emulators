@@ -90,6 +90,7 @@
 | `0x002D` | [0x002D.md](../protocol/game/client-to-server/0x002D.md) | [地下城与副本域总览](domains/dungeon/README.md), [特殊副本模式（深渊、塔、循环、异界与团本）](domains/dungeon/special-modes.md) |
 | `NOTI-0x002D` | [NOTI-0x002D.md](../protocol/game/server-to-client/NOTI-0x002D.md) | [决斗场与 PVP 系统总览](domains/pvp/README.md) |
 | `NOTI-0x002E` | [NOTI-0x002E.md](../protocol/game/server-to-client/NOTI-0x002E.md) | [决斗场与 PVP 系统总览](domains/pvp/README.md) |
+| `0x002F` | [0x002F.md](../protocol/game/client-to-server/0x002F.md) | [背包与物品总览](domains/inventory/README.md) |
 | `NOTI-0x002F` | [NOTI-0x002F.md](../protocol/game/server-to-client/NOTI-0x002F.md) | [决斗场与 PVP 系统总览](domains/pvp/README.md) |
 | `NOTI-0x0030` | [NOTI-0x0030.md](../protocol/game/server-to-client/NOTI-0x0030.md) | [决斗场与 PVP 系统总览](domains/pvp/README.md) |
 | `NOTI-0x0031` | [NOTI-0x0031.md](../protocol/game/server-to-client/NOTI-0x0031.md) | [决斗场与 PVP 系统总览](domains/pvp/README.md) |
@@ -220,6 +221,7 @@
 | `0x00C5` | [0x00C5.md](../protocol/game/client-to-server/0x00C5.md) | [角色、经验、技能与外观总览](domains/character/README.md) |
 | `0x00C6` | [0x00C6.md](../protocol/game/client-to-server/0x00C6.md) | [角色、经验、技能与外观总览](domains/character/README.md) |
 | `0x00C9` | [0x00C9.md](../protocol/game/client-to-server/0x00C9.md) | [背包与物品总览](domains/inventory/README.md), [装备穿戴、分解与养成操作](domains/inventory/equipment-and-disjoint.md) |
+| `0x00CA` | [0x00CA.md](../protocol/game/client-to-server/0x00CA.md) | [装备穿戴、分解与养成操作](domains/inventory/equipment-and-disjoint.md) |
 | `NOTI-0x00CB` | [NOTI-0x00CB.md](../protocol/game/server-to-client/NOTI-0x00CB.md) | [副职业、制作与跨栏位存取专题](domains/inventory/expert-jobs-and-crafting.md) |
 | `0x00CC` | [0x00CC.md](../protocol/game/client-to-server/0x00CC.md) | [装备穿戴、分解与养成操作](domains/inventory/equipment-and-disjoint.md) |
 | `NOTI-0x00CD` | [NOTI-0x00CD.md](../protocol/game/server-to-client/NOTI-0x00CD.md) | [新版背包底座、统一资产赋予与副职业架构](architecture/inventory-and-asset-core.md), [装备穿戴、分解与养成操作](domains/inventory/equipment-and-disjoint.md), [副职业、制作与跨栏位存取专题](domains/inventory/expert-jobs-and-crafting.md) |

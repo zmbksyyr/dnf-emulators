@@ -219,10 +219,14 @@ public sealed record DungeonLayout(
     public int? LinkedNextDungeonId { get; init; }
     /// <summary>Whether this run clears on its conditions alone rather than on its boss room.</summary>
     public bool ClearsOnConditions => this.ClearConditions.Any(condition => condition.IsCounted);
+    public ImmutableHashSet<int> InvincibleMonsterCodes { get; init; } = [];
+    public ImmutableDictionary<int, int> BuffByMonsterCode { get; init; } = ImmutableDictionary<int, int>.Empty;
     /// <summary>Rule-declared combatants whose script dummy flag must not make a room skippable.</summary>
     public ImmutableHashSet<int> RequiredCombatantCodes { get; init; } = [];
     /// <summary>Combatants accepted in order. Actors absent from the sequence use the normal kill rules.</summary>
     public ImmutableArray<int> OrderedCombatantCodes { get; init; } = [];
+    // A21 identifies the icon by declaration order, and receives only the selected cells.
+    public ImmutableArray<ImmutableArray<MazeCell>> MinimapGroups { get; init; } = [];
     public ImmutableArray<DungeonObjectSpawn> RandomObjects { get; init; } = [];
     public ImmutableArray<PlannedDungeonPlacement> Placements { get; init; } = [];
     public ImmutableDictionary<MazeCell, MazeCell> Warps { get; init; } = ImmutableDictionary<MazeCell, MazeCell>.Empty;
@@ -231,10 +235,16 @@ public sealed record DungeonLayout(
 
     public bool IsSeaChaseOpening(MazeCell cell) => Mode is DungeonRunMode.SeaChase && cell == StartCell;
 
-    public bool IsSeaChaseHiddenBossWarp(MazeCell from, MazeCell target) =>
-        Mode is DungeonRunMode.SeaChase(var chase)
-        && from == BossCell
-        && target == chase.HiddenBossCell
+    public MazeCell? SeizeMoneyHiddenBoss { get; init; }
+    public bool WaitsForSeizeMoneyDeaths(MazeCell cell) =>
+        DungeonId == 2011 && Mode.Kind == DungeonRunKind.Ordinary && SeizeMoneyHiddenBoss is { } hidden
+        && (cell == BossCell || cell == hidden);
+
+    public MazeCell? HiddenBossCell => Mode is DungeonRunMode.SeaChase(var chase) ? chase.HiddenBossCell
+        : Mode.Kind == DungeonRunKind.Ordinary ? SeizeMoneyHiddenBoss : null;
+
+    public bool IsHiddenBossWarp(MazeCell from, MazeCell target) =>
+        from == BossCell && target == HiddenBossCell
         && Cells.ContainsKey(target);
 
     /// <summary>Both cells must expose the matching door, not just be adjacent on the grid.</summary>
@@ -245,11 +255,9 @@ public sealed record DungeonLayout(
             if (target == StartCell) return false;
             if (from == StartCell)
                 return (target == chase.FailureCell || target == chase.SuccessCell) && Cells.ContainsKey(target);
-            if (from == BossCell)
-                return target == chase.HiddenBossCell && Cells.ContainsKey(target);
-            if (from == chase.HiddenBossCell || target == chase.HiddenBossCell)
-                return false;
         }
+        if (HiddenBossCell is { } hidden && (from == BossCell || from == hidden || target == hidden))
+            return IsHiddenBossWarp(from, target);
         if (Mode is DungeonRunMode.LostLand { Plan: var exploration })
         {
             if (from == target || !Cells.TryGetValue(from, out var origin) || origin.MapCandidates.Count == 0
@@ -306,7 +314,7 @@ public sealed record DungeonLayout(
         Mode is DungeonRunMode.LostLand ? DungeonRoomKind.Exploration
         : cell == BossCell
             || (Mode is DungeonRunMode.HerasTrial trial && cell == trial.Plan.MidBossCell)
-            || (Mode is DungeonRunMode.SeaChase(var chase) && cell == chase.HiddenBossCell)
+            || cell == HiddenBossCell
             ? DungeonRoomKind.Boss
         : cell == StartCell ? DungeonRoomKind.Start
         : DungeonRoomKind.Ordinary;
