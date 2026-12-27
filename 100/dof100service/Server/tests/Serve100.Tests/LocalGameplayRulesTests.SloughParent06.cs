@@ -9,7 +9,7 @@ internal static partial class LocalGameplayRulesTests
 {
     // 3736「转交魔刹石」：parent QuestClear(2) -> 3764 把50个研究用魔刹石交给
     // 贝伦·博内哥特(136)、3765 拜访尼贝尔(76)。客户端在尼贝尔处先发父任务 trigger=0，
-    // 服务端白名单确认后才继续父任务完成；缺白名单会卡在“点完成没反应”。
+    // 服务端检查前置交付回执和末子目标后才继续完成父任务。
     private static async Task SloughParent06()
     {
         var first=LocalQuestCatalog.Parse(3764,MeetNpc.Replace("[normal]","[sub]").Replace("meet npc","seek n meet npc")
@@ -37,7 +37,7 @@ internal static partial class LocalGameplayRulesTests
         {w.Commit();account=w.ProposedAccount;assets=w.ProposedAssets;}
         await Apply(new LocalQuestTriggerCommand(3764,0,0));await Apply(new LocalQuestCompleteCommand(3764));
         await Apply(new LocalQuestAcceptCommand(3765));await Apply(new LocalQuestTriggerCommand(3765,0,0));
-        // 父任务 trigger 先走白名单确认；确认后 Ready 才允许客户端继续完成。
+        // 父任务 trigger 先核对前置回执；确认后 Ready 才允许客户端继续完成。
         Check.Equal(0U,LocalQuestsRules.Remaining(account.Selected!,assets,last,catalog));
         Check.True(LocalQuestTownHandInParent.Ready(account.Selected!,assets,parent,catalog));
         await Apply(new LocalQuestTriggerCommand(3736,0,0));
@@ -46,7 +46,7 @@ internal static partial class LocalGameplayRulesTests
         foreach(ushort id in new ushort[]{3736,3764,3765})Check.Equal((byte)1,account.Selected.Gameplay.Quests.Cleared[id]);
         Check.True(!LocalQuestTownHandInParent.Supported(parent with {Data=[3764]},new QuestCatalog(parent,first,last)));
         Check.True(!LocalQuestTownHandInParent.Supported(parent,new QuestCatalog(parent,first with {Data=[10164801,49,136]},last)));
-        Check.True(!LocalQuestTownHandInParent.Supported(parent,new QuestCatalog(parent,first,last with {Data=[77]})));
+        Check.True(LocalQuestTownHandInParent.Supported(parent,new QuestCatalog(parent,first,last with {Data=[77]})));
         var replay=Commit(await Execute(new LocalQuestCompleteCommand(3736)));
         Check.Equal(LocalGameplayStatus.Completed,replay.Result);
     }

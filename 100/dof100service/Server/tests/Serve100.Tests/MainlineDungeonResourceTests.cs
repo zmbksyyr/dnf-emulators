@@ -424,7 +424,8 @@ internal static partial class MainlineDungeonResourceTests
             {
                 Check.True(!LocalDungeonCombatRules.MarkerRoomClear(dungeon,target,_=>false));
                 Check.True(LocalDungeonCombatRules.MarkerRoomClear(dungeon,target,_=>true));
-                Check.True(!LocalDungeonCombatRules.MarkerRoomClear(dungeon with {MazeIndex=0},target,_=>true));
+                Check.True(LocalDungeonCombatRules.MarkerRoomClear(dungeon with {MazeIndex=0},target,_=>true));
+                Check.True(!LocalDungeonCombatRules.MarkerRoomClear(dungeon,dungeon.Start,_=>true));
             }
         }
     }

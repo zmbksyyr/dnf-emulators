@@ -7,7 +7,7 @@ using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
-// Isolated synthetic databases. No player saves, PVF or client process is used.
+// Test databases only. The archived selector case also reads the configured PVF.
 internal static partial class GameplayAssetsTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
@@ -29,6 +29,8 @@ internal static partial class GameplayAssetsTests
         yield return("Gameplay receipt and wallet keep inventory identity and reject invalid weapons and balances",ReceiptOnlyInventory);
         yield return("Gameplay assets SQL fault disposal and zero-change read preserve every fact",RollbackAndNoChange);
         yield return("Gameplay daily inventory expiry is atomic audited and stable across restart",DailyExpiry);
+        yield return("Gameplay bag expiry retires locked sorted missing and changed templates at their saved deadline",BagExpiry);
+        yield return("Gameplay archived exchange selector survives expiry and grants each choice from current PVF",ArchivedSelector);
         yield return("Gameplay account cargo has one account owner across two characters and rejects stale owner",SharedCargo);
         yield return("Gameplay mailbox allocates attachment identity once and claims that exact instance",MailboxIdentity);
         yield return("Gameplay unknown stored asset fields survive moves and new opaque creation is rejected",OpaqueAndSplit);

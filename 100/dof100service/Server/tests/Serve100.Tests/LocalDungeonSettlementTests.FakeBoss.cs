@@ -102,17 +102,21 @@ internal static partial class LocalDungeonSettlementTests
     // 没有真 Type3 Boss：击杀它就是副本通关事实，Host 用它自己的收据补结算确认。
     private static async Task DungeonClearScriptedBossMarker()
     {
-        // 只有白名单内的副本/地图/模板码才按脚本标记怪通关（5109 map312116 的 74669）。
         var room=new LocalDungeonRoom(0,0,312116,[new LocalDungeonMonster(74669,90,0,true)]);
         var f=await Seed("dungeon-clear-scripted-marker",room,dungeonId:5109);
         var owner=f.Account.Selected!.Id;
         await Kill(f,402);
         Check.True(f.Run.DungeonCleared);
-        // 负例：同样的单只 Type0 房间，换到未登记的副本里不得被判通关。
-        var ordinary=new LocalDungeonRoom(0,0,901,[new LocalDungeonMonster(74669,90,0,true)]);
-        var g=await Seed("dungeon-clear-scripted-marker-negative",ordinary);
-        await Kill(g,402);
-        Check.True(!g.Run.DungeonCleared,"An unlisted Type0 marker room must not count as a clear");
+        // 新的终点没有 Type3。非阻塞友军不能作确认目标，阻塞怪未死齐时不能结算。
+        var ordinary=new LocalDungeonRoom(0,0,901,[new(51,90,0,false),new(52,90,1),new(53,90,0)]);
+        var g=await Seed("dungeon-clear-ordinary-terminal",ordinary);
+        await Kill(g,403);
+        Check.True(!g.Run.DungeonCleared);Check.True(LocalDungeonSettlementRules.ScriptedSettlementActor(g.Run) is null);
+        await Kill(g,404);
+        Check.True(g.Run.DungeonCleared);Check.Equal((ushort?)403,LocalDungeonSettlementRules.ScriptedSettlementActor(g.Run));
+        Check.Equal(LocalDungeonSettlementStatus.ObjectConfirmed,(await Execute(g,Confirmation(402,g.Account.Selected!.Id))).Result);
+        Check.Equal(LocalDungeonSettlementStatus.Entered,(await Execute(g,Confirmation(403,g.Account.Selected.Id))).Result);
+        Check.Equal(LocalDungeonSettlementStatus.Completed,(await Execute(g,Play())).Result);
         Check.Equal((ushort?)402,LocalDungeonSettlementRules.ScriptedSettlementActor(f.Run));
         var entered=await Execute(f,Confirmation(402,owner));
         Check.Equal(LocalDungeonSettlementStatus.Entered,entered.Result);

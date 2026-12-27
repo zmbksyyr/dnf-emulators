@@ -78,14 +78,8 @@ public static class LocalDungeonDropsModule
             // 19-byte absent-object branch. Do not replay a55-byte gold update.
             if(outcome.Result==LocalDungeonPickupStatus.Accepted)
             {
-                // The native pickup acknowledgement reports the ordinary
-                // category's first slot if a legacy committed stack remains
-                // in a client quick position (3..8). The inventory delta
-                // below still carries the committed real slot.
+                // N39 and the inventory updates must identify the same committed slot.
                 ushort destination=outcome.Granted?.Slot??outcome.SpecialGranted?.Slot??outcome.WeiyangGranted?.Slot??outcome.RuneSlot??0;
-                if(outcome.Granted is {} granted&&drop.Reward.Template is {Kind:LocalItemKind.Stackable,AccountCommonInventory:false} stackTemplate
-                    &&granted.Slot<LocalItemRules.BagFirstSlot(stackTemplate))
-                    destination=LocalItemRules.BagFirstSlot(stackTemplate);
                 packets.Add((0,39,LocalDungeonDropPackets.PickupResult(Wire(drop),outcome.Account.Selected!.Id,destination)));
             }
             if(drop.Reward.Weiyang is null&&outcome.Talismans is null)

@@ -24,6 +24,7 @@ internal static partial class DungeonPassiveCombatTests
         yield return("Passive quest5947 saves ten wide slaves109034854 across the full-eclipse map set",Quest5947WideSlaves);
         yield return("Passive quest5947 counts two wide slaves in the same room with distinct reports",Quest5947WideSlavesDuplicateRoom);
         yield return("Passive quest5964 saves fifteen wide sacrifices109022849 across the dark city map set",Quest5964WideSacrifices);
+        yield return("Passive new quest and wide object use frozen map and difficulty through town hand-in",()=>StandaloneWide(19998));
         foreach(ushort id in new ushort[]{3205,3210,3258})
         {
             ushort questId=id;
@@ -329,7 +330,7 @@ internal static partial class DungeonPassiveCombatTests
             if(!standalone)accepted=LocalQuestsRules.Accept(accepted,assets,Passive,catalog);
             using(var write=await store.PrepareGameplayChangeAsync(account,assets,accepted,assets,default))
             {write.Commit();account=write.ProposedAccount;assets=write.ProposedAssets;}
-            var room=new LocalDungeonRoom(0,0,standalone?(standaloneId switch {3210=>53508U,3258=>70092U,_=>53493U}):76131U,[new(1,5,0)]){PassiveObjectCodes=[standalone?(uint)quest.Data[2]:Code]};
+            var room=new LocalDungeonRoom(0,0,standalone?(standaloneId switch {3210=>53508U,3258=>70092U,19998=>120089U,_=>53493U}):76131U,[new(1,5,0)]){PassiveObjectCodes=[standalone?(uint)quest.Data[2]:Code]};
             var definition=new LocalDungeonDefinition(standalone?(uint)quest.Data[0]:3U,1,2,0,0,room)
                 {Rooms=[room],ResourceHash=new('A',64),QuestConnections=ImmutableHashSet.Create(standalone?standaloneId:(ushort)3146)};
             var run=new LocalDungeonState(account.OwnerGuid,account.Epoch,account.Selected!.Id,LocalDungeonPhase.Ready,2,[definition.Id],definition)

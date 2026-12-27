@@ -53,7 +53,7 @@ internal sealed class LocalNpcPurchaseExecutor(ILocalAssetsStore store,ILocalCom
         var result=LocalNpcPurchaseRules.Counts(buyer,assets,offers,now);
         if(npc==2&&catalog.SeriaExchange is not null)
         {
-            catalog.RequireSale(buyer,2,15);
+            catalog.RequirePurchaseShop(buyer,2,15);
             result=result.Where(r=>r.Product!=LocalSeriaExchangeRules.Product).Append(new(LocalSeriaExchangeRules.Product,
                 (int)Math.Min(1u,LocalSeriaExchangeRules.Purchased(assets,now)))).OrderBy(r=>r.Product).ToImmutableArray();
         }

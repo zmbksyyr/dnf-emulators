@@ -105,8 +105,8 @@ internal static partial class CommerceIntegrationTests
         }
         int Gear()=>LocalItemRules.All(owner.Snapshot.Get<LocalAssetsSnapshot>()!).Count(r=>r.Slot==9);
         await Buy(60);
-        // 直接发普通命令仍要核对 NPC，内部标记不影响原来的限制。
-        Check.Equal(LocalCommerceStatus.Rejected,(await Run(owner,new LocalSellCommand(61,0,0,[new(0,9,1)]))).Result);
+        // 商店编号不参与出售，仍按实际库存核对数量。
+        Check.Equal(LocalCommerceStatus.Rejected,(await Run(owner,new LocalSellCommand(61,0,0,[new(0,9,2)]))).Result);
         Check.True(!(await service.RunAsync("sell 0",default)).Ok);
         Check.True(!(await service.RunAsync("sell 253",default)).Ok); // 没选品质 1
         grade=null;Check.True(!(await service.RunAsync("sell 255",default)).Ok);grade=1;

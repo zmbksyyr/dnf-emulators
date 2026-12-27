@@ -45,7 +45,7 @@ internal static class OculusCommerceTests
         public int Calls {get;private set;}
         public LocalNpcOffer ResolveNpc(LocalCharacter character,uint npc,uint shop,uint template)
         {Calls++;return new(template,1,false);}
-        public void RequireSale(LocalCharacter character,uint npc,uint shop)=>Calls++;
+        public void RequirePurchaseShop(LocalCharacter character,uint npc,uint shop)=>Calls++;
         public void RequireNpc(LocalCharacter character,uint npc)=>Calls++;
         public LocalCashOffer ResolveCash(LocalCharacter character,uint commodity)=>throw new InvalidDataException("No cash fixture");
         public uint SalePrice(uint template)=>0;

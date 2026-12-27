@@ -54,7 +54,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         // The full directory depends only on this provider's immutable resources.
         // Explicit subsets still read just their own rows and title rewards.
         var prepared=selected is null
-            ?resources.Cached("quest-catalog","tower-dialogue-story-v10",()=>new CachedRows(PrepareRows(index,null))).Value
+            ?resources.Cached("quest-catalog","town-quest-guides-v12",()=>new CachedRows(PrepareRows(index,null))).Value
             :PrepareRows(index,selected);
         _quests=prepared.Quests;_experience=prepared.Experience;PastQuests=prepared.Past;TicketQuests=prepared.Tickets;
         All=_quests.Values.OrderBy(q=>q.Id).ToImmutableArray();
@@ -67,10 +67,13 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         var rows=ImmutableDictionary.CreateBuilder<ushort,LocalQuestDefinition>();var policies=ImmutableDictionary.CreateBuilder<ushort,LocalQuestExperiencePolicy>();
         var past=ImmutableArray.CreateBuilder<LocalPastQuestDefinition>();
         var tickets=ImmutableArray.CreateBuilder<LocalQuestTicketQuestDefinition>();
+        var townRoutes=new TownRouteCatalog(resources);
+        var childRanges=new LocalQuestChildRangeResources(resources,townRoutes);
         foreach(var entry in index.Entries)
         {
             if(entry.Key is <=0 or >=30000 || selected is not null&&!selected.Contains((ushort)entry.Key))continue;
             ushort id=(ushort)entry.Key;string text=resources.ReadText(entry.Value,1024*1024);
+            bool npcRange=false;
             try{tickets.Add(ParseTicket(id,text));}
             catch(InvalidDataException ex){tickets.Add(UnsupportedTicket(id,text,ex.Message));}
             try{if(ParsePast(id,text) is {} skippable)past.Add(skippable);}
@@ -78,30 +81,12 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
             try
             {
                 var quest=StoryBookIds.Contains(id)?ParseStoryBook(id,text):Parse(id,text);
-                if(LocalQuestChildRangeResources.IsKnown(id))quest=LocalQuestChildRangeResources.Prepare(resources,quest);
+                npcRange=quest is {Kind:LocalQuestKind.ReachRange,Subtype:0};
+                if(npcRange)quest=quest.Grade=="sub"?childRanges.Prepare(quest):MainlineNpcRangeResources.Prepare(resources,townRoutes,quest);
                 if(quest.Kind==LocalQuestKind.UseItemAndMeetNpc)quest=LocalCommunicatorResources.Prepare(resources,quest);
                 if(quest.Kind==LocalQuestKind.Question)
                 {
                     var target=LocalQuestQuestionResources.Prepare(resources,quest);
-                    quest=quest with {NpcRangeTarget=target,Hash=Hash(quest.Hash+"\n"+target.ResourceHash)};
-                }
-                if(quest.Kind==LocalQuestKind.ReachRange && quest.Subtype==0 && quest.Id==3162)
-                {
-                    var towns=resources.ReadIndex("town",1024*1024);
-                    if(!towns.Entries.TryGetValue(40,out string? path))throw new InvalidDataException("Quest3162 town40 is missing from the town index");
-                    string townPath=LocalGameplayResourceText.Path(path,"town");
-                    string town=resources.ReadText(townPath,1024*1024);
-                    var target=TownNpcPlacements.FreezeQuest3162Target(town,resources.Probe(townPath).Sha256,mapPath=>
-                        (resources.ReadText(mapPath,1024*1024),resources.Probe(mapPath).Sha256));
-                    string hidden=resources.ReadText(TownNpcPlacements.HiddenNpcPath,1024*1024);
-                    string npc=resources.ReadText(TownNpcPlacements.Quest3162NpcPath,1024*1024);
-                    string hiddenHash=resources.Probe(TownNpcPlacements.HiddenNpcPath).Sha256,npcHash=resources.Probe(TownNpcPlacements.Quest3162NpcPath).Sha256;
-                    TownNpcPlacements.ValidateQuest3162Visibility(hidden,npc,npcHash);
-                    quest=quest with {NpcRangeTarget=target,Hash=Hash(quest.Hash+"\n"+target.ResourceHash+"\n"+hiddenHash+"\n"+npcHash)};
-                }
-                if(quest.Kind==LocalQuestKind.ReachRange && quest.Subtype==0 && quest.Id!=3162 && !LocalQuestChildRangeResources.IsKnown(quest.Id))
-                {
-                    var target=MainlineNpcRangeResources.Prepare(resources,quest);
                     quest=quest with {NpcRangeTarget=target,Hash=Hash(quest.Hash+"\n"+target.ResourceHash)};
                 }
                 if(quest.Kind==LocalQuestKind.Cinematic)
@@ -129,7 +114,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
                 policies.Add(id,policy.Difficulty.Length==0&&LocalExpertJobRules.Route(id) is not null?policy with {NoExperience=true}:policy);
             }
             catch(InvalidDataException ex){rows.Add(id,Unsupported(id,text,ex.Message));}
-            catch(FileNotFoundException ex) when(id is 3162 or 3868 or 3869 or 12122||MainlineNpcRangeResources.IsKnown(id)||LocalQuestChildRangeResources.IsKnown(id)){rows.Add(id,Unsupported(id,text,ex.Message));}
+            catch(FileNotFoundException ex) when(id is 3868 or 3869 or 12122||npcRange){rows.Add(id,Unsupported(id,text,ex.Message));}
         }
         return new(rows.ToImmutable(),policies.ToImmutable(),past.OrderBy(q=>q.Id).ToImmutableArray(),
             PrepareTicketTitles(tickets.OrderBy(q=>q.Id).ToImmutableArray()));
@@ -329,8 +314,8 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
             case LocalQuestKind.ReachRange:
                 if(subtype==0)
                 {
-                    if(!(grade is "epic" or "episode" && (id==3162&&data.SequenceEqual(new[]{13,350,250}) || MainlineNpcRangeResources.Supports(id,data)))
-                        &&!LocalQuestChildRangeResources.Supports(id,grade,subtype,data,text))
+                    if(!(grade is "epic" or "episode" && Data("main quest").IsEmpty && data is [>0,>0,>0])
+                        &&!LocalQuestChildRangeResources.Supports(grade,subtype,data,text))
                         throw new InvalidDataException("NPC range target or visibility is not confirmed for this quest");
                 }
                 else if(subtype!=1||data.Length!=6||data[0]<=0||data.Skip(1).Any(n=>n<0)||data[4]==0||data[5]==0)
@@ -398,8 +383,6 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         // not an empty OR-group; drop it instead of broadening eligibility.
         var required=LocalGameplayResourceText.Blocks(text,"pre required quest").Select(b=>LocalGameplayResourceText.Integers(b).Select(IdValue).ToImmutableArray())
             .Where(g=>!g.IsEmpty).ToImmutableArray();
-        if(id==3162&&kind==LocalQuestKind.ReachRange&&subtype==0&&(required.Length!=1||required[0].Length!=1||required[0][0]!=3161))
-            throw new InvalidDataException("Supported NPC range3162 requires the original quest3161 prerequisite");
         var answers=ImmutableArray.CreateBuilder<(ushort,byte)>();
         foreach(string block in LocalGameplayResourceText.Blocks(text,"pre required quest answer"))
         {var values=LocalGameplayResourceText.Integers(block);if(values.Length%2!=0||values.IsEmpty)throw new InvalidDataException("Invalid prerequisite answer pairs");for(int i=0;i<values.Length;i+=2){if(values[i+1] is <0 or >=255)throw new InvalidDataException("Answer branch out of range");answers.Add((IdValue(values[i]),(byte)values[i+1]));}}
@@ -507,6 +490,12 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         return new(id,kind,subtype,data,Hash(text),(byte)low,(byte)high,job,grow,awakening,grade,(ushort)parent,required,answers.ToImmutable(),collisions,targets,nonTargets,children,materials,rewards,award)
             {Name=LocalGameplayResourceText.Blocks(text,"name").FirstOrDefault()?.Trim('`').Trim()??"",
                 LevelExperiencePercent=levelPercent,
+                // 通信器指向米娅，交付对象是另一名远程 NPC。接取 NPC 可以与两者都不同。
+                VideoCallNpc=kind==LocalQuestKind.MeetNpc&&grade=="epic"&&subtype==-1&&data is [>0 and not 78]
+                    &&LocalGameplayResourceText.Blocks(text,"go guide") is [var videoGuide]
+                    &&Regex.IsMatch(videoGuide,@"\A14\s+1\s+78\s+-1\s+`\[bottom\]`\z")
+                    &&LocalGameplayResourceText.Blocks(text,"complete npc index") is [var completeNpc]
+                    &&int.TryParse(completeNpc,NumberStyles.None,CultureInfo.InvariantCulture,out int remote)&&remote==data[0]?remote:0,
                 StorySuccessor=grade is "episode" or "epic"&&kind==LocalQuestKind.ClearMap&&parent==0
                     &&LocalGameplayResourceText.Blocks(text,"complete npc index") is [var npc]&&npc.Trim()=="-1"
                     &&LocalGameplayResourceText.Blocks(text,"relation quest") is [var related]

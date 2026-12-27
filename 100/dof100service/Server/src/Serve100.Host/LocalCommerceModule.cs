@@ -461,6 +461,8 @@ public static class LocalCommerceModule
                 "Asset destination category is full"=>"分解材料所在物品栏已满，请整理对应栏位。",
                 "Carried gold would exceed the prepared level limit"=>"角色携带金币已达到上限，请先存入金库或减少携带金币。",
                 "Sale product is unavailable or requires unsupported rules"=>"该物品不允许出售或出售规则尚未接入。",
+                "NPC/shop has no supported binding in the declared dungeon room"=>"当前地下城的商店与资源不符，请重新打开商店。",
+                "Commerce requires a ready town or qualified dungeon merchant"=>"当前场景还不能交易，请在城镇或通关后打开商店。",
                 "Inventory discard source changed"=>"物品位置或数量已变化，请重新打开背包。",
                 "Inventory discard protected category"=>"特殊物品不能从普通背包丢弃。",
                 "Inventory discard locked"=>"物品已锁定，请先解锁。",
@@ -468,7 +470,9 @@ public static class LocalCommerceModule
                 "Inventory discard resource unavailable"=>"无法核对当前物品资源，请向管理员反馈物品ID。",
                 "Inventory discard template changed"=>"物品属性与当前资源不符，请向管理员反馈物品ID。",
                 "Inventory discard not permitted"=>"当前物品规则不允许丢弃。",
-                "Asset source quantity, lock, expiry or identity changed"=>"物品已锁定、已到期或数量发生变化，请检查后重试。",
+                "Asset source expired"=>"物品已超过使用期限。",
+                "Asset source locked"=>"物品已锁定，请先解锁。",
+                "Asset source quantity or identity changed"=>"物品或数量已变化，请重新打开背包。",
                 "Sale source is absent" or "Inventory discard source is absent"=>"该位置已没有物品，请重新打开背包。",
                 "Shop wire NPC has no visible qualified placement in the current area/story phase"=>"当前商店不可用，请重新打开可交易的NPC商店。",
                 "NPC/shop/job/product is unavailable or has unsupported rules"=>"该商店没有可供当前职业购买的此商品。",
@@ -497,8 +501,7 @@ public static class LocalCommerceModule
                         :new LocalInventoryDiscardCommand(packet.Sequence,discard.List,discard.Context,discard.State,rows);
                 case 23:var repair=LocalEquipmentRepairPackets.Read(packet.Body);return new LocalEquipmentRepairCommand(packet.Sequence,repair.List,repair.Slot,repair.Npc,repair.Mode,repair.Quick);
                 // 本版客户端修理机/一键修理入口发送217（body 3字节，实测 01 27 00）。
-                // 该入口语义为全部修理：沿用同一修理事务、目录资格与耐久/金币校验，
-                // RequireRepair 按当前区域的商店放置判定，不依赖具体交易 NPC 的剧情阶段。
+                // 全部修理沿用 C23 的修理事务与耐久、金币校验。
                 case 217:LocalEquipmentRepairPackets.ReadAll(packet.Body);return new LocalEquipmentRepairCommand(packet.Sequence,0,ushort.MaxValue,ushort.MaxValue,0,0);
                 case 393:var unseal=LocalMagicSealPackets.ReadUnseal(packet.Body);return new LocalMagicSealCommand(packet.Sequence,unseal.EquipmentSlot,unseal.ScrollSlot);
                 case 429:var modify=LocalMagicSealPackets.ReadModify(packet.Body);return new LocalMagicSealModifyCommand(packet.Sequence,modify.EquipmentSlot,modify.Index);

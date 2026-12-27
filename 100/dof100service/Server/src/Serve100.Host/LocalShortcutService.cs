@@ -147,8 +147,8 @@ public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions
         if(mask==0)return Warn($"还没有选择要{verb}的品质，请先在内辅里设置。");
         var snapshot=session.Snapshot;
         if(snapshot.Get<LocalAccountSnapshot>() is not {} account||snapshot.Get<LocalAssetsSnapshot>() is not {} assets||!assets.Current(account)
-            ||!LocalAssetsRules.CanMove(account,snapshot.Get<LocalDungeonState>(),snapshot.Get<LocalTownRecovery>()))
-            return Warn($"请回到城镇，等背包加载完成再{verb}。");
+            ||!LocalDungeonCommerceRules.CanManageBag(account,snapshot.Get<LocalDungeonState>(),snapshot.Get<LocalTownRecovery>()))
+            return Warn($"请等城镇或副本房间加载完成，角色存活时再{verb}。");
         ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,0,body),token);
         int unsupported=0,locked=0;
         var picked=LocalItemRules.All(assets)

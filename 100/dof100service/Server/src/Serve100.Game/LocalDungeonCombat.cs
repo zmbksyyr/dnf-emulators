@@ -182,23 +182,16 @@ public static partial class LocalDungeonCombatRules
             &&room.X==definition.BossX&&room.Y==definition.BossY
             &&room.Monsters.Length>0&&room.Monsters.Any(m=>m.BlocksRoom&&m.Dummy)
             &&room.Monsters.All(m=>!m.BlocksRoom||m.Type!=3||m.Dummy);
-    // 单只 Type0 脚本标记 Boss 房白名单：只有核对过的副本/地图与模板码才按"阻塞全灭即通关"
-    // 处理。新增副本必须在这里显式登记，避免把普通 Type0 房判成通关。
+    // PVF [boss map] 指定终点，怪物的 [boss] 只表示该生成物的品级。
+    // 普通终点可只有普通/精英怪。专用玩法、剧情终端和电影销毁仍走各自的通关条件。
     public static bool MarkerRoomClear(LocalDungeonDefinition definition,LocalDungeonRoom room,Func<int,bool> dead)
-    {
-        bool known=(definition.Id,room.MapId) switch
-        {
-            (5107,292101555)=>definition.MazeIndex==7&&definition.IsBossRoom(room)&&definition.QuestConnections.SetEquals([6378])
-                &&room.Monsters is [{Code:74672,Type:0,BlocksRoom:true,Dummy:false}],
-            (5109,312116)=>room.Monsters.Any(m=>m.Code==74669),
-            _ when definition.Aeterna is {} field&&definition.Id==field.Dungeon&&definition.IsBossRoom(room)
-                =>room.Monsters.All(m=>m is {Type:0,BlocksRoom:true,Dummy:false}),
-            (336,44918)=>room.Monsters is [{Code:107001253,Type:0,BlocksRoom:true,Dummy:false}],
-            _=>false
-        };
-        return known&&room.Monsters.Length>0&&room.Monsters.All(m=>m.Type!=3)
+        =>definition.IsBossRoom(room)&&definition.Hope is null&&definition.Tournament is null
+            &&definition.SpiritHeaven is null&&definition.WisdomReward is null&&!definition.DedicatedDropsOnly
+            &&definition.LegacyStage is null&&definition.OzmaRewards is null&&definition.SirocoRewards is null
+            &&room.ScriptTransfer is null&&room.CinematicDestroys.IsEmpty&&room.StormCleanup is null
+            &&!LocalWisdomStory.CombatLayer(definition,room)&&!ForgottenForestRoom(definition,room)
+            &&room.Monsters.Any(m=>m.BlocksRoom)&&room.Monsters.All(m=>m.Type<3)
             &&room.Monsters.Select((m,i)=>(m,i)).All(row=>!row.m.BlocksRoom||dead(row.i));
-    }
     // 通往结算的通关依据。除真实 Type3 Boss 死亡外还有两种剧本形状：
     // 1) 剧情清图 Boss 房没有任何 Type3 生成物（如任务3343 map76317 只有 Type0
     //    脚本对象），结束电影销毁后客户端完成 [clear map] —— 电影销毁本身已由
@@ -257,11 +250,7 @@ public static partial class LocalDungeonCombatRules
         if(room.Monsters.Select((m,i)=>(m,i)).Any(row=>row.m.Type==3&&dead(row.i)))return true;
         if(ForgottenForestRoom(next.Definition,room))return room.Monsters.Select((m,i)=>(m,i)).All(row=>dead(row.i));
         if(cinematic&&room.Monsters.All(m=>m.Type!=3))return true;
-        // 单只 Type0 脚本标记 Boss 房（诞生之圣所 5109 map312116 的 74669）作为通关触发：
-        // 只放行明确核对过的副本/地图，普通 Type0 房不能靠"阻塞生成物全灭"蒙混通关
-        // （评审意见；负例见 DungeonClearEvidenceRules）。
-        if(next.Definition is {} markerDefinition&&room.X==markerDefinition.BossX&&room.Y==markerDefinition.BossY
-            &&MarkerRoomClear(markerDefinition,room,dead))return true;
+        if(next.Definition is {} markerDefinition&&MarkerRoomClear(markerDefinition,room,dead))return true;
         // 通关占位怪 Boss 房：阻塞生成物全是 dummy 占位怪（Type0 或 Type3）。
         if(DungeonClearPlaceholderRoom(next.Definition,room))
             return room.Monsters.Select((m,i)=>(m,i)).All(row=>!row.m.BlocksRoom||dead(row.i));
@@ -603,6 +592,17 @@ public static partial class LocalDungeonCombatRules
         if(run.Definition is not {} definition)throw new InvalidDataException("Uncredited cleanup is outside the boss room");
         if(room.X!=definition.BossX||room.Y!=definition.BossY)
         {
+            // 代号：希望的 QuestClearCheck 在目标清完后执行 GET OUT，不发奖励。
+            // 只提交本房生成的检查器退场，普通怪仍由 RoomCleared 逐一核对。
+            if(definition is {Id:LocalOperationHope.Dungeon,Hope:not null}
+                &&endingReport is {ReportedOwnerKey:ushort.MaxValue,CompleteBody.Length:74} hope
+                &&hope.ActorKey==cleanupActor&&BodyMatches(hope)&&hope.CompleteBody[68]==7)
+            {
+                int index=cleanupActor-LocalDungeonNavigation.ActorBase(run with {Room=room});
+                if(index>=0&&index<room.Monsters.Length
+                    &&room.Monsters[index] is {Type:0,Code:109006519 or 109006520 or 109006521 or 109006522})
+                    return cleanupActor;
+            }
             // 第一次觉醒剧情副本(7123)：客户端切到剧情/过场层时，会用零行 owner=FFFF
             // reason7 移除房间里的剧情演员（实测痛苦之村列瑟芬房间(3,0) map70183 的
             // 70155）。该 spawn 阻塞房间，不接受脚本移除则过场结束的 MOVE MAP 会因

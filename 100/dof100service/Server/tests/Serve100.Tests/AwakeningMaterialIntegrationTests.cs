@@ -23,7 +23,8 @@ internal static partial class DungeonDropIntegrationTests
     private static LocalDungeonDefinition SealDungeon(params LocalDungeonMonster[] monsters)=>new(3,1,0,1,0,new(0,0,100,monsters.ToImmutableArray()))
         {Rooms=[new(1,0,101,[new(103,5,3)])],ResourceHash=Hash,UsesOrdinaryRewards=false};
 
-    private static async Task<ushort> SeedSealInventory(Fixture f,params LocalAssetGrant[] grants)
+    private static Task<ushort> SeedSealInventory(Fixture f,params LocalAssetGrant[] grants)=>SeedInventory(f,true,grants);
+    private static async Task<ushort> SeedInventory(Fixture f,bool preferQuickSlots,params LocalAssetGrant[] grants)
     {
         using var created=await f.Open();await LocalEntryTests.List(created);
         ushort id=await LocalEntryTests.Create(created,"SEALTCP",2);
@@ -33,7 +34,7 @@ internal static partial class DungeonDropIntegrationTests
         using(var select=await f.Store.PrepareSaveAsync(seed,seed with {Phase=LocalEntryPhase.TownReady,Selected=seed.Characters.Single()},false,f.Token))
         {select.Commit();seed=select.Proposed;}
         var initial=await f.Store.ReadAssetsAsync(seed,f.Token);
-        var next=LocalAssetMutations.PlanGrant(seed,initial,grants);
+        var next=LocalAssetMutations.PlanChange(seed,initial,[],[..grants],new(),preferQuickSlots:preferQuickSlots);
         using(var write=await f.Store.PrepareGameplayChangeAsync(seed,initial,seed.Selected!,next,f.Token))
         {write.Commit();seed=write.ProposedAccount;}
         await f.Store.ReleaseOwnerAsync(seed.OwnerGuid,f.Token);return id;

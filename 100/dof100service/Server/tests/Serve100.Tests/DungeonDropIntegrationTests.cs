@@ -32,6 +32,8 @@ internal static partial class DungeonDropIntegrationTests
         yield return("Native APC summon TCP consumes C44 then confirms FFFF death once with rewards and rejects unbound actor",()=>SummonDeathTcp());
         yield return("Native APC summon unknown COMMIT keeps durable debit but publishes no source or success callback",()=>SummonDeathTcp(true));
         yield return("Dungeon synthetic TCP death rollback frozen equipment gold pickup replay packet order and reconnect",DeathAndPickup);
+        yield return("Dungeon TCP full equipment bag retains gear on ground despite free quick slots",EquipmentQuickPickup);
+        yield return("Dungeon TCP full consumable bag uses first quick slot once and survives reconnect",ConsumableQuickPickup);
         yield return("Native ground consumables TCP preserve full core pickup rollback stack UID and replay",ConsumableDrops);
         yield return("Full consumables TCP repeated pickup refusal, gold, use last potion and retry same drop",FullConsumablePickup);
         yield return("Native zero-durability medal TCP freezes equipment core and preserves pickup rollback replay and reconnect",MedalDrops);
@@ -100,6 +102,39 @@ internal static partial class DungeonDropIntegrationTests
         Check.Equal(17L,durable.Gold);Check.Equal(38,durable.Items.Length);
         Check.Equal(11u,durable.Items.Single(i=>i.Slot==65).Template.TemplateId);
         Check.True(f.Run.GroundDrops.IsEmpty);Check.Equal(4,durable.Receipts.Count);
+    }
+    private static async Task EquipmentQuickPickup()
+    {
+        await using var f=await Fixture.Create();
+        ushort id=await SeedSealInventory(f,new LocalAssetGrant(Equipment,32,new(123,45)));
+        using var socket=await f.Open();await LocalEntryTests.List(socket);await SelectTown(f,socket,id,3);await Enter(f,socket,id,6);
+        Check.Equal(32,f.Assets.Items.Length);Check.True(f.Assets.Items.All(row=>row.Slot>=9));
+        AssertGroundNotice(await Kill(socket,Death(402,id),20,10),402,id,0x01920001,1,ItemReward);
+        var drop=f.Run.GroundDrops[0x01920001];long revision=f.Character.Revision;
+        await LocalEntryTests.Send(socket,43,ItemPickup,22);
+        Check.Bytes([0,4,0],(await LocalEntryTests.ReadExpected(socket,1,43,22)).Body);await Barrier(socket,23);
+        Check.Equal(drop,f.Run.GroundDrops[drop.ObjectKey]);Check.Equal(revision,f.Character.Revision);
+        var durable=await f.Store.ReadAssetsAsync(f.Account,f.Token);
+        Check.Equal(32,durable.Items.Length);Check.True(durable.Items.All(row=>row.Slot>=9));
+    }
+    private static async Task ConsumableQuickPickup()
+    {
+        var potion=PotionTests.Template(11);
+        await using var f=await Fixture.Create(dropCatalog:new WorldPrefix(potion));
+        ushort id=await SeedInventory(f,false,new LocalAssetGrant(PotionTests.Template(10),99*32,new(0,0)));
+        using var socket=await f.Open();await LocalEntryTests.List(socket);await SelectTown(f,socket,id,3);await Enter(f,socket,id,6);
+        var occupied=f.Assets.Items;Check.Equal(32,occupied.Length);Check.True(occupied.All(row=>row.Slot>=65));
+        AssertSealGround(await Kill(socket,Death(402,id),20,10),402,id,0x01920001,1,11);
+        var pickup=await PickupSeal(socket,ItemPickup,22,id,3,11,1);
+        var item=f.Assets.Items.Single(x=>x.Slot==3);Check.Equal(potion,item.Template);Check.True(item.InstanceId!=Guid.Empty);
+        Check.True(f.Run.GroundDrops.IsEmpty);
+        long revision=f.Character.Revision;
+        var replay=await PickupSeal(socket,ItemPickup,24,id,3,11,1,replay:true);
+        Check.Bytes(pickup.Bag,replay.Bag);Check.Equal(revision,f.Character.Revision);
+        socket.Dispose();await Check.Eventually(()=>f.Server.ActiveConnections==0);
+        using var reconnect=await f.Open();await LocalEntryTests.List(reconnect);await SelectTown(f,reconnect,id,30);
+        Check.Equal(33,f.Assets.Items.Length);
+        foreach(var row in occupied.Append(item))Check.True(LocalItemRules.Same(row,f.Assets.Items.Single(x=>x.Slot==row.Slot)));
     }
 
     private static async Task DeathAndPickup()

@@ -399,14 +399,17 @@ public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandE
         if(reward.Template is not {} item || !LocalItemQuickSlots.PreferOnGrant(item)
             ||item.TemplateId==LocalExileRunePickup.Box||LocalSharedMaterialRules.TrySlot(item.TemplateId,out _)
             ||LocalMedalInventory.Dedicated(item))return false;
-        int last=LocalItemRules.BagLastSlot(item,assets),free=last-item.FirstBagSlot+1;
-        if(assets.Items.Length<free)return false;
+        // A full page still falls back to the six quick positions, which can also hold a weapon.
+        int last=LocalItemRules.BagLastSlot(item,assets),free=last-item.FirstBagSlot+1+6;
+        if(assets.Items.Length+assets.Weapons.Length<free)return false;
         foreach(var row in assets.Items)
         {
             if(row.Location!=0)continue;
             if(row.Template.TemplateId==item.TemplateId&&row.Count<item.StackLimit)return false;
-            if(row.Slot>=item.FirstBagSlot&&row.Slot<=last)free--;
+            if(LocalItemQuickSlots.Slot(row.Slot)||row.Slot>=item.FirstBagSlot&&row.Slot<=last)free--;
         }
+        foreach(var weapon in assets.Weapons)
+            if(weapon.Location==0&&LocalItemQuickSlots.Slot(weapon.Slot))free--;
         return free==0;
     }
 
@@ -507,7 +510,7 @@ public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandE
                     AmplificationType:drop.Reward.AmplificationType,AmplificationValue:drop.Reward.AmplificationValue,
                     Binding:template.InitialSealed?(byte)1:(byte)0,ExpiresAt:drop.Reward.ExpiresAt){Mythology=drop.Reward.Mythology,InitialAmplification=drop.Reward.AmplificationType!=0},
                     raw)]:[];
-            var next=LocalAssetMutations.PlanChange(account,assets,[],grants,new(Gold:drop.Reward.Gold),preferQuickSlots:false);
+            var next=LocalAssetMutations.PlanGroundPickup(account,assets,grants,new(Gold:drop.Reward.Gold));
             ushort slot=grants.IsEmpty?(ushort)0:LocalAssetMutations.Granted(assets,next)[0].Slot;
             ImmutableArray<LocalSpecialAsset> special=default;
             // 只有新拾取的地面奖励进这里，既有收据的重试在上面已返回。

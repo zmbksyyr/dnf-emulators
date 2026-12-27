@@ -1331,29 +1331,17 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                         TransitionMode=run.InCinematicLayer?(byte)2:(byte)1,LastLayerSequence=move.Sequence,PendingWisdomLayer=null,Phase=LocalDungeonPhase.Loading},true);
                 }
                 bool scriptExit=run.InCinematicLayer&&LocalDungeonScriptTransfers.IsExit(run,room,move.X,move.Y);
-                // Native MOVE_MAP mode0 leaves a cinematic layer. Ordinary cinematic scenes
-                // still require their base return (GranForestTests pins that), but 疑惑之村(53)
-                // exits its elevator layer with a plain move — rejecting it leaves the scene
-                // descending forever, so only that exact room gets the mode0 reset.
-                //
-                // 中央竞技场(9609)：开场演出舞台层 655501 播完后，客户端用普通
-                // MOVE_MAP mode0 直接从起始房(1,0)走到 Boss 房(0,0)，不走回基座
-                // 场景；拒绝会卡在 "The cinematic must return to its base scene"。
-                //
-                // 第一次觉醒剧情副本(7123) 的 (3,0) 房间常只有剧情层 53663、没有
-                // ScriptTransfer：剧情 ACT 播完后客户端按原生流程发普通 MOVE_MAP 到
-                // (3,1)/53545。拒绝会把角色永久卡在过场层，Boss 房与任务结算都到不了。
-                // 两条白名单各自独立，这里是并集：任一命中即按 mode0 退出过场层。
-                if(run.InCinematicLayer&&!scriptExit)
+                // C45 mode0 从已加载的剧情层沿基座房间的出口移动。
+                // Destination 仍核对基座清房和地图连通性，成功换房才退出剧情层。
+                if(run.InCinematicLayer)
                 {
+                    if(room.CinematicLayer is null||!run.InitializedRooms.Contains((room.X,room.Y))
+                        ||!run.InitializedLayers.Contains((room.X,room.Y))||run.Phase!=LocalDungeonPhase.Ready)
+                        return Result(LocalDungeonStatus.Rejected,run,reason:"The cinematic layer has not finished loading");
+                    if(room.ScriptTransfer is not null&&!scriptExit)
+                        return Result(LocalDungeonStatus.Rejected,run,reason:"Script transit requires its configured destination");
                     if(LocalWeiyangStory.Layer(run.Definition,room))
                         return Result(LocalDungeonStatus.Rejected,run,reason:"Weiyang cannot leave its terminal movie by ordinary movement");
-                    bool leavesByOrdinaryMove=run.Definition is {Id:53,MazeIndex:2}&&room is {X:1,Y:2,MapId:76383}
-                        ||run.Definition is {Id:9609 or 100000006 or >=100000326 or >=291100428 and <=291100460};
-                    bool firstAwakeningExit=run.Definition is {Id:7123}&&room is {X:3,Y:0}&&room.CinematicLayer is {MapId:53663};
-                    if(!leavesByOrdinaryMove&&!firstAwakeningExit&&!stormExit)
-                        return Result(LocalDungeonStatus.Rejected,run,reason:"The cinematic must return to its base scene");
-                    run=run with {InCinematicLayer=false,TransitionMode=0};
                 }
                 if(move.X==room.X&&move.Y==room.Y)return run.Phase==LocalDungeonPhase.Loading?Result(LocalDungeonStatus.RoomReplay,run)
                     :Result(LocalDungeonStatus.Rejected,run,reason:"No ordinary scene change at the current coordinates");
@@ -1362,6 +1350,9 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 LocalDungeonRoom destination;
                 try
                 {
+                    if(run.InCinematicLayer&&!stormExit&&room.CinematicLayer is {Monsters.Length:>0} layer
+                        &&!LocalDungeonCombatRules.RoomCleared(run,layer))
+                        return Result(LocalDungeonStatus.Rejected,run,reason:"The cinematic layer still has blocking spawns");
                     destination=scriptExit?LocalDungeonScriptTransfers.Destination(run,room,move.X,move.Y):LocalDungeonNavigation.Destination(run,move.X,move.Y);
                     if(!scriptExit)destination=LocalDungeonNavigation.PrepareMemoryLandBossRoom(run,destination);
                 }

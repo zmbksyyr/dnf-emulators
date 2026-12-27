@@ -49,7 +49,7 @@ internal static class OculusCommerceResourceTests
             foreach(uint id in NormalProducts.Concat(GuideProducts).Except(supported))
                 Check.Throws<InvalidDataException>(()=>catalog.ResolveDungeonNpc(Character,dungeon,room,binding.Npc,binding.Shop,id));
             Check.Throws<InvalidDataException>(()=>catalog.RequireNpc(Character,binding.Npc));
-            Check.Throws<InvalidDataException>(()=>catalog.RequireSale(Character,binding.Npc,binding.Shop));
+            Check.Throws<InvalidDataException>(()=>catalog.RequirePurchaseShop(Character,binding.Npc,binding.Shop));
         }
         Check.True(Supported(false).Concat(Supported(true)).All(id=>catalog.TemplateIds.Contains(id)));
         Check.True(!NormalProducts.Concat(GuideProducts).Except(Supported(false).Concat(Supported(true))).Any(id=>catalog.TemplateIds.Contains(id)));
