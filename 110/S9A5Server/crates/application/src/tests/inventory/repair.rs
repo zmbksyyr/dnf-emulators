@@ -150,3 +150,71 @@ fn combat_wear_and_town_repair_preserve_equipment_and_gold() {
     std::fs::remove_file(database).unwrap();
     std::fs::remove_file(items).unwrap();
 }
+
+#[test]
+fn repair_accepts_wide_intermediate_cost_and_rejects_out_of_range_quote() -> anyhow::Result<()> {
+    use crate::{replay::RecentRequests, session::Scene};
+
+    let mut app = crate::tests::app();
+    app.resources.items.append_debug_items(
+        br#"[
+        {"template":121,"name":"Coat","max_stack":1,"equipment_slot":2,
+         "client_equipment":{"template":811121,"durability":128},
+         "repair":{"grade":75,"price":33554432,"rate":0.5}},
+        {"template":122,"name":"Shoulder","max_stack":1,"equipment_slot":3,
+         "client_equipment":{"template":811122,"durability":1},
+         "repair":{"grade":75,"price":536870912,"rate":0.5}}
+    ]"#,
+    )?;
+    app.db.edit_assets(2, 0, |assets, _| {
+        assets.grant(app.resources.items.get(121)?, 1, Value::Null)?;
+        assets.grant(app.resources.items.get(122)?, 1, Value::Null)?;
+        assets.gold = 1_048_575;
+        Ok(())
+    })?;
+    let (mut session, _) = crate::tests::login(&app, 91, 1);
+    for (from, template, slot) in [(9, 811121, 14), (10, 811122, 15)] {
+        app.dispatch(&mut session, 19, &charm_move(from, template, 3, slot, 0), 0)?;
+    }
+    session.scene = Scene::Island;
+    session.island.stage = game::legions::Stage::Fighting;
+    for (slot, remaining) in [(14, 127), (15, 0)] {
+        let wear = app.dispatch(&mut session, 48, &[slot], 0)?;
+        assert_eq!(wire::u16at(&wear[0].body, 14)?, remaining);
+    }
+    session.scene = Scene::Town;
+    let worn = app.db.assets(2)?;
+    let repair = |slot| [3, slot, 0, 255, 255, 0, 0, 0];
+    // 护肩整件修理费为 2^31，超出最终报价上限。
+    let error = app.dispatch(&mut session, 23, &repair(15), 0).unwrap_err();
+    assert!(error.to_string().contains("修理价格超出范围"), "{error:#}");
+    assert_eq!(app.db.assets(2)?, worn);
+
+    // 上衣的价格与品级系数相乘超出 i32，修复一点耐久只需 1_048_576。
+    let mut recent = RecentRequests::default();
+    let error = recent
+        .dispatch(&app, &mut session, 23, 1, &repair(14), 0)
+        .unwrap_err();
+    assert!(error.to_string().contains("修理金币不足"), "{error:#}");
+    assert_eq!(app.db.assets(2)?, worn);
+    let mut expected = app
+        .db
+        .edit_assets(2, worn.revision, |assets, _| assets.credit(1))?;
+    let repaired = recent.dispatch(&app, &mut session, 23, 1, &repair(14), 0)?;
+    assert_eq!(repaired, [wire::a(23, [1, 0, 0, 0, 0, 3, 14, 0, 0, 0])]);
+    expected.revision += 1;
+    expected.gold = 0;
+    expected
+        .items
+        .iter_mut()
+        .find(|item| item.template == 121)
+        .unwrap()
+        .durability = None;
+    assert_eq!(app.db.assets(2)?, expected);
+    assert_eq!(
+        recent.dispatch(&app, &mut session, 23, 1, &repair(14), 0)?,
+        [wire::a(23, [0, 17, 0])]
+    );
+    assert_eq!(app.db.assets(2)?, expected);
+    Ok(())
+}
