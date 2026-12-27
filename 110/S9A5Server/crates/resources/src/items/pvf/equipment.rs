@@ -435,8 +435,13 @@ pub(super) fn definition(
         values if category == Category::Ordinary && values.len() == 12 => {
             let level = match growth_values(FixedOptionLevel) {
                 [] => 1,
-                [level] => u8::try_from(integer(Some(level))?).ok().filter(|&level| level > 0)?,
-                levels if levels.len() == 4 && levels.iter().all(|level| integer(Some(level)) == Some(1)) => 1,
+                [first, rest @ ..] if matches!(rest.len(), 0 | 3) => {
+                    let level = integer(Some(first))?;
+                    if level <= 0 || rest.iter().any(|value| integer(Some(value)) != Some(level)) {
+                        return None;
+                    }
+                    u8::try_from(level).ok()?
+                }
                 _ => return None,
             };
             if level > 1 {
@@ -690,4 +695,42 @@ pub(super) fn definition(
             pvf_wear: Some(wear),
         },
     ))
+}
+
+#[test]
+fn fixed_option_levels_use_one_growth_curve() -> Result<()> {
+    let growth = serde_json::from_value(serde_json::json!({
+        "levels": {"110": [0, 20, 90]}, "fame": {}, "pools": {}
+    }))?;
+    let parse = |minimum, levels: &[i32]| {
+        let tag = |key: &str| Token { kind: 3, value: 0, text: Some(key.into()) };
+        let int = |value| Token { kind: 0, value, text: None };
+        let mut tokens = vec![
+            tag("[equipment type]"), Token { kind: 6, value: 0, text: Some("[coat]".into()) },
+            tag("[minimum level]"), int(minimum), tag("[create random option]"),
+        ];
+        for index in 1..=4 {
+            tokens.extend([int(index), int(-1), int(10 + index)]);
+        }
+        tokens.push(tag("[fixed option level]"));
+        tokens.extend(levels.iter().copied().map(int));
+        let (_, item) = definition(
+            1, &[&Fields::parse(&tokens)], &HashMap::new(), &Arc::default(),
+            &mut HashSet::new(), None, &HashMap::new(), None, None, &FameTables::new(), &growth,
+        )?;
+        item.client_equipment
+    };
+    for levels in [&[2][..], &[2; 4]] {
+        let gear = parse(110, levels).unwrap();
+        assert_eq!(gear.initial_growth_exp, 90);
+        assert_eq!(gear.fixed_growth, Some([11, 12, 13, 14]));
+    }
+    for levels in [&[][..], &[1; 4]] {
+        assert_eq!(parse(110, levels).unwrap().initial_growth_exp, 20);
+    }
+    assert!(parse(105, &[2; 4]).is_none());
+    for levels in [&[0; 4][..], &[2, 1, 2, 2], &[2; 2], &[2; 3], &[2; 5], &[3; 4], &[258; 4]] {
+        assert!(parse(110, levels).is_none(), "{levels:?}");
+    }
+    Ok(())
 }
