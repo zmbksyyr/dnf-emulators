@@ -1,4 +1,105 @@
 use super::*;
+
+#[test]
+fn purchase_replay_after_reselection_uses_current_bag_and_week() -> anyhow::Result<()> {
+    use game::inventory::Position;
+    let items = std::env::temp_dir().join(format!("shop-reselect-{}.json", std::process::id()));
+    std::fs::write(
+        &items,
+        br#"[
+          {"template":3033,"name":"Crystal","max_stack":20,"bag_page":"materials","client_material":3033},
+          {"template":91,"name":"Salve","max_stack":10,"bag_page":"consumables","client_material":810091}
+        ]"#,
+    )?;
+    let app = App::fixture_from_config(&crate::Config {
+        database: ":memory:".into(),
+        items: Some(items.clone()),
+        vendor: Some(serde_json::from_str(
+            r#"{"town":39,"area":0,"npc":9001,"shop":9010,
+            "material_prices":{"810091":{"template":3033,"quantity":3}},
+            "purchase_limits":{"810091":{"owner":"account","period":"weekly","limit":2}}}"#,
+        )?),
+        shared_materials: true,
+        ..Default::default()
+    })?;
+    std::fs::remove_file(items)?;
+    app.db.edit_assets(2, 0, |assets, _| {
+        assets.grant(app.resources.items.get(3033)?, 12, Value::Null)
+    })?;
+    let order = |quantity| {
+        let mut body = [810091u32, quantity, 9010, 9001]
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect::<Vec<_>>();
+        body.push(0);
+        body
+    };
+    let balance = |role| -> anyhow::Result<_> {
+        let assets = app.db.assets(role)?;
+        let quantity = |pos| {
+            assets
+                .items
+                .iter()
+                .find(|i| i.position == pos)
+                .map_or(0, |i| i.quantity)
+        };
+        Ok((
+            quantity(Position::shared_material(363)?),
+            quantity(Position::bag(64)?),
+        ))
+    };
+    let reset = 7 * 86_400 - 7_200;
+    let (mut session, _) = crate::tests::login(&app, 11, 1);
+    let mut recent = crate::replay::RecentRequests::default();
+    let paid = recent.dispatch(&app, &mut session, 21, 10, &order(1), reset - 2)?;
+    assert_eq!(balance(2)?, (9, 1));
+
+    // 同一连接切换两次。先重放上一角色的旧单，再提交本角色的新单。
+    for (slot, seq, now) in [(2u16, 10, reset - 1), (1, 11, reset)] {
+        recent.dispatch(&app, &mut session, 7, 20, &[], now)?;
+        recent.dispatch(&app, &mut session, 8, 21, &[], now)?;
+        if slot == 2 {
+            // 选角时忽略的订单，入城后仍可用同一个序号正式购买。
+            assert!(
+                recent
+                    .dispatch(&app, &mut session, 21, 11, &order(1), now)?
+                    .is_empty()
+            );
+        }
+        recent.dispatch(&app, &mut session, 4, 22, &slot.to_le_bytes(), now)?;
+        let entered = recent.dispatch(&app, &mut session, 666, 23, &[], now)?;
+        let before = [app.db.assets(2)?, app.db.assets(3)?];
+        let replay = recent.dispatch(&app, &mut session, 21, seq, &order(1), now)?;
+        assert_eq!(replay[0], wire::a(21, [0, 19, 0]));
+        assert_eq!(replay[1].id, 13);
+        assert!(entered.contains(&replay[1]));
+        assert_eq!(replay[2].id, 1569);
+        assert_eq!([app.db.assets(2)?, app.db.assets(3)?], before);
+        if slot == 2 {
+            assert_ne!(replay[1], paid[1]);
+            assert_eq!(replay[2], paid[2]);
+            recent.dispatch(&app, &mut session, 21, 11, &order(1), now)?;
+            assert_eq!(balance(3)?, (6, 1));
+            assert!(
+                recent
+                    .dispatch(&app, &mut session, 21, 12, &order(1), now)
+                    .is_err()
+            );
+        } else {
+            assert_eq!(replay[2].body, [0; 16]);
+            // 同一序号的不同正文仍应按新订单结算。
+            let bought = recent.dispatch(&app, &mut session, 21, seq, &order(2), now)?;
+            assert_eq!(bought[0].body[0], 1);
+            assert_eq!(balance(2)?, (0, 3));
+            assert_eq!(balance(3)?, (0, 1));
+            let retry = recent.dispatch(&app, &mut session, 21, seq, &order(2), now)?;
+            assert_eq!(retry[1..3], bought[1..3]);
+            assert_eq!(balance(2)?, (0, 3));
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn player_vendor_transactions_follow_matching_scene_and_refresh_retries() {
     let app = native_asset_app(Some(game::shops::Vendor {
