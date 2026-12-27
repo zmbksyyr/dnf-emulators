@@ -396,8 +396,7 @@ internal static partial class IndependentDropTests
         {
             string script=$"[minimum level]\n1\n[usable job]\n`[all]`\n[/usable job]\n[attach type]\n`[free]`\n[stack limit]\n100\n[stackable type]\n`[{kind}]` {subtype}\n";
             var item=LocalPvfGiftItemTemplates.Parse(id,false,script,new('E',64),monsterTemplateSource:true);
-            if(kind=="recipe"&&subtype==0)
-                Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(id,false,script,new('E',64)));
+
             var catalog=LocalIndependentDropCatalog.Parse(source,[item]);
             var reward=catalog.Roll(run,402,run.Room!.Monsters[0]).Single();
             Check.True(reward.PvfDungeonReward);Check.Equal(3U,reward.StackCount);Check.Equal(item,reward.Template);

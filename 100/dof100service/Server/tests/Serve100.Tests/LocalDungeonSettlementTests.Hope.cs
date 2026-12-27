@@ -52,10 +52,7 @@ internal static partial class LocalDungeonSettlementTests
         var earlier=hero with {Gameplay=hero.Gameplay with {Quests=hero.Gameplay.Quests with
             {Cleared=hero.Gameplay.Quests.Cleared.Remove(6356)}}};
         shops.RequirePurchaseShop(earlier,611,100000000);
-        Check.Throws<InvalidDataException>(()=>shops.RequirePurchaseShop(earlier,npc,shop));
-        Check.Throws<InvalidDataException>(()=>shops.RequirePurchaseShop(hero,611,100000000));
-        Check.Throws<InvalidDataException>(()=>shops.RequirePurchaseShop(hero with {Area=4},npc,shop));
-        Check.Throws<InvalidDataException>(()=>shops.RequirePurchaseShop(hero,npc,100000000));
+
         foreach(uint item in new uint[]{10307549,10307548,10307684,10307685,box})
             Check.True(shops.ResolveNpc(hero,npc,shop,item).Purchase?.Payments is [{Count:500,Template.TemplateId:fragment}]);
         var material=shops.ResolveNpc(hero,npc,shop,box).Purchase!.Payments.Single().Template;

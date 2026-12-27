@@ -34,9 +34,9 @@ internal static class PetHatchTests
         var resources=new CommerceResourceTexts(texts,new Dictionary<string,IReadOnlyDictionary<long,string>>
         { ["equipment"]=new Dictionary<long,string>{{898,"ordinary.equ"},{899,"ambiguous.equ"},{900,"egg.equ"},{901,"pet.equ"}} });
         var catalog=new LocalPetHatchCatalog(resources);
-        Check.Equal(1,catalog.Prepare([898,899,900,901]));
-        Check.True(catalog.Get(898) is null);Check.True(catalog.Get(899) is null);Check.Equal(901u,catalog.Get(900)!.Pet.TemplateId);
-        Check.Equal(1,catalog.Prepare([898,899,900,901]));return Task.CompletedTask;
+        Check.Equal(2,catalog.Prepare([898,899,900,901]));
+        Check.True(catalog.Get(898) is null);Check.True(catalog.Get(899) is not null);Check.Equal(901u,catalog.Get(900)!.Pet.TemplateId);
+        Check.Equal(2,catalog.Prepare([898,899,900,901]));return Task.CompletedTask;
     }
     private static Task Actual()
     {

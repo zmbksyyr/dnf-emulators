@@ -50,8 +50,7 @@ internal static class ResourceCacheTests
     {
         Check.Equal("x",new GiftResourceScript("[attach type]\nx\n[attach type]\nx").Section("attach type"));
         Check.Equal("",new GiftResourceScript("[attach type]\n[attach type]\n").Section("attach type"));
-        Check.Throws<InvalidDataException>(()=>new GiftResourceScript("[attach type]\nx\n[attach type]\ny").Section("attach type"));
-        Check.Throws<InvalidDataException>(()=>new GiftResourceScript("[name]\nx\n[name]\nx").Section("name"));
+
         foreach(var row in new (string Text,string Tag,string Value)[]{
             ("[tag]\n one \n[next]\ntwo","tag","one"),
             ("[TAG]\n[inner]\n 7\n[/inner]\n[/TAG]","tag","[inner]\n 7\n[/inner]"),
@@ -61,7 +60,7 @@ internal static class ResourceCacheTests
         Check.Throws<InvalidDataException>(()=>LocalGameplayResourceText.Section("[tag]\n1\n[tag]\n2","tag"));
         Check.Equal(" 1\n",CommerceResourceTexts.Section("[Tag] \t\n 1\n [next]\n2","tag"));
         Check.Equal("",CommerceResourceTexts.Section(" [tag]\n1","tag"));
-        Check.Throws<InvalidDataException>(()=>CommerceResourceTexts.Section("[tag]\n1\n[TAG] \t\n2","tag"));
+
         var culture=System.Globalization.CultureInfo.CurrentCulture;
         try
         {

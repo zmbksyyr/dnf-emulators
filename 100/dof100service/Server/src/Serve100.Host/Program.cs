@@ -407,7 +407,6 @@ public static class Program
                  altarPrizes:gameplay.ClientDelegatedCombatEnabled ? sp.GetRequiredService<LocalAltarPrizeCatalog>() : null,
                  disguises:gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalDisguiseCatalog>() : null,
                  characterRenames:gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPvfCharacterRenameCatalog>() : null,
-                 containerCoupons:gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPvfContainerCouponCatalog>() : null,
                  cargoStageGifts:gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPvfCargoStageGiftCatalog>() : null,
                  wisdomEquipment:gameplay.ClientDelegatedCombatEnabled?sp.GetRequiredService<LocalWisdomEquipmentCatalog>():null,
                  tutorials:gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalTutorialCatalog>():null));
@@ -867,7 +866,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
     LocalOculusCatalog? oculus=null,LocalOculusRewardCatalog? oculusRewards=null,bool localGmCommands=false,
     LocalPvfRandomBoxCatalog? randomBoxes=null,LocalPvfAncientHeroLuckyBoxCatalog? ancientHeroLuckyBoxes=null,
     LocalAltarPrizeCatalog? altarPrizes=null,LocalDisguiseCatalog? disguises=null,LocalPvfCharacterRenameCatalog? characterRenames=null,
-    LocalPvfContainerCouponCatalog? containerCoupons=null,LocalPvfCargoStageGiftCatalog? cargoStageGifts=null,
+    LocalPvfCargoStageGiftCatalog? cargoStageGifts=null,
     LocalWisdomEquipmentCatalog? wisdomEquipment=null,LocalTutorialCatalog? tutorials=null) : IHostedService
 {
     private readonly CancellationTokenSource _watchStop=new();
@@ -1020,7 +1019,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                 timer.Restart();
                 // These catalogs own their data; item registration stays on the
                 // original serial path after all resource jobs have joined.
-                OptionalRun("CharacterRenames",()=>characterRenames?.Prepare());OptionalRun("Disguises",()=>disguises?.Prepare());OptionalRun("ContainerCoupons",()=>containerCoupons?.Prepare());OptionalRun("CargoStageGifts",()=>cargoStageGifts?.Prepare());OptionalRun("CashAvatars",()=>cashAvatars?.Prepare());
+                OptionalRun("CharacterRenames",()=>characterRenames?.Prepare());OptionalRun("Disguises",()=>disguises?.Prepare());OptionalRun("CargoStageGifts",()=>cargoStageGifts?.Prepare());OptionalRun("CashAvatars",()=>cashAvatars?.Prepare());
                 log.LogInformation("StartupTask Phase={Phase} Milliseconds={Milliseconds} ParallelGroup=WorldAndCommerce",
                     "SpecialItemsAndCashAvatars",Math.Round(timer.Elapsed.TotalMilliseconds,2));
                 return prepared;
@@ -1039,7 +1038,6 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             Phase("Commerce");
             if(characterRenames is not null)items!.RegisterGiftTemplates(characterRenames.Templates);
             items!.RegisterGiftTemplates(commerce.BattlePassRewardTemplates);
-            if(containerCoupons is not null)items.RegisterGiftTemplates(containerCoupons.Templates);
             if(cargoStageGifts?.Source is {} cargoStageSource)items.RegisterGiftTemplates([cargoStageSource]);
             uint[] existingIds=localStore is SqliteStateStore sqlite?(await sqlite.ReadOwnedItemTemplateIdsAsync(cancellationToken)).ToArray():[];
             if(randomBoxes is not null)

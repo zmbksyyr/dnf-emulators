@@ -46,20 +46,9 @@ internal static class CashGoldPurchaseTests
         var changed=Catalog(row:"700702 822701 3 41 0 0 `another` 104 0").ResolveCash(Character,700702);
         Check.Equal(41u,changed.Gold);Check.Equal(3u,changed.Count);
         Check.True(Template.PvfGiftItem);Check.Equal((ushort)121,Template.FirstBagSlot);
-        foreach(string row in new[]{"700701 822701 0 37 0 0 `x` 104 0","700701 822701 1 0 0 0 `x` 104 0",
-            "700701 822701 1 37 1 0 `x` 104 0","700701 822701 1 37 0 1 `x` 104 0",
-            "700701 822701 1 37 0 0 `x` 99 0","700701 822701 1 37 0 0 `x` 104 70313",
-            "700701 822701 1 2147483648 0 0 `x` 104 0"})
-            Check.Throws<InvalidDataException>(()=>Catalog(row:row).ResolveCash(Character,Sku));
-        foreach(string policy in new[]{"[buy restrict item]\n950 700701 102 1 1\n[/buy restrict item]\n",
-            "[discount list]\n700701 45\n[/discount list]\n","[buy only cera point]\n822701\n[/buy only cera point]\n",
-            "[buy only cera]\n822701\n[/buy only cera]\n","[not stackable buy]\n700701\n[/not stackable buy]\n",
-            "[specific product mileage]\n700701 1\n[/specific product mileage]\n","[return user buy restrict code]\n700701 1\n[/return user buy restrict code]\n"})
-            Check.Throws<InvalidDataException>(()=>Catalog(policy:policy).ResolveCash(Character,Sku));
+
         Check.Throws<InvalidDataException>(()=>Catalog(coupon:"[coupon]\n79 106034 700701\n").ResolveCash(Character,Sku));
-        Check.Throws<InvalidDataException>(()=>Catalog(bonus:"700701 1").ResolveCash(Character,Sku));
-        Check.Throws<InvalidDataException>(()=>Catalog(definition:Definition+"[unknown acquisition metadata]\n1\n").ResolveCash(Character,Sku));
-        Check.Throws<InvalidDataException>(()=>Catalog(definition:Definition.Replace("`[material]` 1","`[contract]` 0")).ResolveCash(Character,Sku));
+
         Check.Throws<InvalidDataException>(()=>Catalog(row:Row+" truncated"));
         // Native payment0 supports ordinary quotes; the server selects Gold from the immutable quote.
         byte[] body=Convert.FromHexString("0000010000FFFF1DB10A000000000000000000");

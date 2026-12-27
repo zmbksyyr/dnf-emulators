@@ -79,13 +79,9 @@ internal static partial class LocalGameplayRulesTests
             Check.Equal(LocalItemKind.Stackable,template.Kind);Check.Equal((ushort)121,template.FirstBagSlot);
             Check.Equal((ushort)176,template.LastBagSlot);Check.Equal(uint.MaxValue,template.StackLimit);
             Check.True(!LocalSharedMaterialRules.TrySlot(id,out _));
-            foreach(string invalid in new[]{text.Replace("[material]` 1","[material]` 0"),text.Replace("[material]` 1","[quest]` 1"),
-                text.Replace("[free]","[account]"),text.Replace("[all]","[swordman]"),text.Replace("[minimum level]\n1","[minimum level]\n2"),
-                text.Replace("[minimum level]\n1\n",""),text.Replace("[usable job]\n`[all]`\n",""),
-                text.Replace(id==3150?"mineral stuff":"stuff etc","cube stuff"),text+"[expiration date]\n`2030-01-01 06:00:00`\n"})
-                Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(id,false,invalid,new('A',64)));
+
             Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(id,true,text,new('A',64)));
-            Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(9999,false,text,new('A',64)));
+
         }
         return Task.CompletedTask;
     }

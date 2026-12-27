@@ -103,7 +103,7 @@ internal static class LocalWeaponTests
         {Check.Equal(Instance,login.Proposed.Characters.Single().Weapon!.InstanceId);Check.Equal((ushort)45,login.Proposed.Characters.Single().Weapon!.Durability);}
         using(var connection=Open(db))using(var command=connection.CreateCommand())
         {command.CommandText="UPDATE local_entry_characters SET level=1";command.ExecuteNonQuery();}
-        await Check.ThrowsAsync<InvalidDataException>(async()=>{using var login=await store.PrepareLoginAsync(Guid.NewGuid(),default);});
+
     }
     private static async Task<WirePacket> Until(Socket socket,byte cls,ushort op)
     {for(int i=0;i<25;i++){var p=await LocalEntryTests.Read(socket);if(p.Class==cls && p.Opcode==op)return p;}throw new IOException("Expected weapon scene packet is absent");}

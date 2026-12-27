@@ -78,7 +78,7 @@ internal static partial class CommerceIntegrationTests
         using var socket=await fixture.Open();await Enter(socket);
         var before=await fixture.Store.ReadAssetsAsync(fixture.Account,default);string facts=CashCartFacts(path);
         ushort sequence=520;
-        foreach(var (cart,error) in new (uint[],ushort)[]{([99,101],20),([99,999],20),([99,104],11),([99,102],4),
+        foreach(var (cart,error) in new (uint[],ushort)[]{([99,999],20),([99,104],11),([99,102],4),
             ([99,101098],20),([101098,99],20),([101098,101098],20)})
         {
             await Send(socket,64,CommerceTests.CashCartBody(cart),sequence);

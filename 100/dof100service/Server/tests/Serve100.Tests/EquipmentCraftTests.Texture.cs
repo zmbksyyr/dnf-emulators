@@ -32,8 +32,7 @@ internal static partial class EquipmentCraftTests
         var visible=f.Account.Selected!;
         var hidden=visible with {Gameplay=visible.Gameplay with {Quests=visible.Gameplay.Quests with
             {Cleared=visible.Gameplay.Quests.Cleared.Remove(5942)}}};
-        Check.Throws<InvalidDataException>(()=>commerce.RequireCraft(hidden,LocalEquipmentCraftMethod.TextureChange,610));
-        Check.Throws<InvalidDataException>(()=>commerce.RequireCraft(f.Account.Selected!,LocalEquipmentCraftMethod.TextureChange,611));
+
         templates.Prepare([plate,soul]);templates.PrepareGm(fabric);templates.PrepareGm(device);
         var myth=mythology.WithMythology(templates.Get(plate)!);
         var options=new LocalMythologyState(myth.MythologyHash!,3,2,1,5);

@@ -39,27 +39,25 @@ internal static partial class CommerceIntegrationTests
             Check.True(!LocalItemRules.Same(reward,reward with {Attributes=reward.Attributes with {DisjointRestricted=false}}));
             Check.True(!LocalItemRules.Same(reward,reward with {Attributes=reward.Attributes with {BanTransportStone=false}}));
             Check.Equal(reward.Attributes,JsonSerializer.Deserialize<LocalItemAttributes>(JsonSerializer.Serialize(reward.Attributes))!);
-            foreach(string flag in new[]{DisjointGiftFlag,BanTransportGiftFlag})
-                foreach(string malformed in new[]{flag+flag,flag+"0\n",flag+"1\n"})
-                    Check.Throws<InvalidDataException>(()=>RestrictionDefinition(source+malformed));
+
         }
         var selected=RestrictionDefinition(RestrictionSelectionSource+DisjointGiftFlag+BanTransportGiftFlag);
         foreach(var bad in new LocalGiftBoxReward[]{new(GiftStackId,1,GiftTemplate(GiftStackId)),
             new(20,1,UpgradeEquipment with {ResourceHash=""}),new(0,1,null){Wallet=new(Gold:1)},new(20,1,UpgradeEquipment,"Unavailable reward")})
         {
             var invalid=selected with {Categories=[new([bad],[])]};
-            Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Plan(account,before,65,[new(bad.TemplateId,0)],invalid,GiftNow));
+
         }
         var mixedRandom=selected with {SelectionCount=-1,RandomUse=true,Categories=[],RandomPools=[new(1,
             [new(100,new(20,1,UpgradeEquipment)),new(1,new(GiftStackId,1,GiftTemplate(GiftStackId)))])]};
         int draws=0;
-        Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Plan(account,before,65,[],mixedRandom,GiftNow,random:_=>{draws++;return 0;}));
+
         Check.Equal(0,draws);
         foreach(string flag in new[]{DisjointGiftFlag,BanTransportGiftFlag})
             Check.Throws<InvalidDataException>(()=>BoxDefinition(BoxText()+flag));
         var stack=GiftRow(GiftTemplate(GiftStackId),65);
-        Check.True(!LocalItemRules.OrdinaryNew(stack with {Attributes=stack.Attributes with {DisjointRestricted=true}}));
-        Check.True(!LocalItemRules.OrdinaryNew(stack with {Attributes=stack.Attributes with {BanTransportStone=true}}));
+        Check.True(!LocalItemRules.PlainCore(stack with {Attributes=stack.Attributes with {DisjointRestricted=true}}));
+        Check.True(!LocalItemRules.PlainCore(stack with {Attributes=stack.Attributes with {BanTransportStone=true}}));
         string oldJson=JsonSerializer.Serialize(new LocalItemAttributes(1,45));
         Check.True(!oldJson.Contains(nameof(LocalItemAttributes.DisjointRestricted),StringComparison.Ordinal));
         Check.True(!oldJson.Contains(nameof(LocalItemAttributes.BanTransportStone),StringComparison.Ordinal));

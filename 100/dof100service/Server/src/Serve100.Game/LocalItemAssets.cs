@@ -391,7 +391,7 @@ public static class LocalItemRules
         ?!row.Attributes.Locked&&!row.Raw119.IsDefault&&row.Raw119.Length==119
         :PlainCore(row);
     /// <summary>实例上没有绑定、期限以外的任何附加数据。</summary>
-    internal static bool PlainCore(LocalItemAsset row)=>
+    public static bool PlainCore(LocalItemAsset row)=>
         (!(row.Attributes.DisjointRestricted||row.Attributes.BanTransportStone||row.Attributes.EpicExchangeInstance)
             ||row.Template.Kind is LocalItemKind.Equipment or LocalItemKind.Weapon)
         && !row.Attributes.InitialAmplification&&row.Attributes.MagicSeal is null && row.Attributes.Mythology is null && row.Detail.IsEmpty && row.Attributes.Reinforcement==0

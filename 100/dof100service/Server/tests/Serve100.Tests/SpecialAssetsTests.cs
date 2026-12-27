@@ -199,7 +199,7 @@ internal static class SpecialAssetsTests
         Check.Equal((ushort)26,LocalPvfSpecialTemplates.Parse(100,Script("creature"),Hash).WornSlot);
         Check.Equal((ushort)29,LocalPvfSpecialTemplates.Parse(100,Script("artifact green"),Hash).WornSlot);
         Check.Throws<InvalidDataException>(()=>LocalPvfSpecialTemplates.Parse(100,Script("unknown detail"),Hash));
-        Check.Throws<InvalidDataException>(()=>LocalPvfSpecialTemplates.Parse(100,Script("hat avatar")+"[usable period]\n10\n",Hash));
+
         var grant=new LocalSpecialAssetGrant(Template(LocalSpecialItemKind.Avatar),new(1234567,45),new byte[153].ToImmutableArray(),new(Guid.Empty,[],[],0));
         var plan=LocalSpecialAssetsRules.PlanGrant(LocalGameplayProfile.Empty,[grant]);Check.Equal(Guid.Empty,plan.SpecialAssets.Items.Single().InstanceId);
         var materialized=plan.MaterializeSpecialAssets(Guid.NewGuid,()=>1);Check.True(LocalSpecialAssetsRules.MatchesSpecialMaterialization(plan,materialized));

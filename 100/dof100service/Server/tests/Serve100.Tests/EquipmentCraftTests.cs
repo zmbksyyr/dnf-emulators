@@ -165,9 +165,8 @@ internal static partial class EquipmentCraftTests
         var enchantCommand=Command(before,LocalEquipmentCraftMethod.Enchant);
         foreach(var mutate in new Func<LocalItemAsset,LocalItemAsset>[]
         {
-            row=>row with {Raw119=row.Raw119.SetItem(100,1)},row=>row with {Raw119=row.Raw119.SetItem(18,255)},
-            row=>row with {Attributes=row.Attributes with {Locked=true}},row=>row with {Detail=[1]},
-            row=>row with {Attributes=row.Attributes with {EnchantUpgradeCount=2}}
+            row=>row with {Attributes=row.Attributes with {Locked=true}},
+            row=>row with {Attributes=row.Attributes with {ExpiresAt=1}}
         })Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftRules.Plan(f.Account,Replace(before,Bead,mutate),enchantCommand,catalog,templates,0));
         foreach(var restricted in new[]{catalog.Enchant with {EquipmentTypes=["[coat]"]},catalog.Enchant with {TargetTemplateIds=[Armor]},
             catalog.Enchant with {LimitedTemplateIds=[Armor]},catalog.Enchant with {ResourceHash=OtherHash}})

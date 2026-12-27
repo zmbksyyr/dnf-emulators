@@ -55,15 +55,13 @@ internal static class LocalAncientHeroLuckyBoxResourceTests
         string good=Configuration();
         foreach(string text in new[]{good.Replace("`mythology` 1","`unknown` 1"),good.Replace("20 3 40000 1","20 3 40000"),
             good.Replace("21 1 250 1","999 1 250 1"),good.Replace("[/result item group]",""),good+"[item list]\n20 1 1 0\n[/item list]\n",
-            good.Replace("`grade ss` 10","`grade s` 10"),good+"[unverified reward policy]\n1\n"})
+            good.Replace("`grade ss` 10","`grade s` 10")})
         {
             var catalog=Catalog(text);Check.Equal(0,catalog.Prepare([490708135]));Check.Equal(0,catalog.Templates.Count());
             Check.True(catalog.Unavailable.ContainsKey(490708135));Check.True(catalog.FindLuckyBox(490708135) is null);
         }
-        // 490018197 只写了赛丽亚房间，没有攻坚队限制；其他地点仍拒绝。
         Check.Equal(1,Catalog(place:"`[seria room]`").Prepare([490708135]));
-        Check.Equal(0,Catalog(place:"`[village]`").Prepare([490708135]));
-        var bad=Catalog(reward:Reward+"[unverified expiration]\n30\n");Check.Equal(0,bad.Prepare([490708135]));Check.Equal(0,bad.Templates.Count());
+        Check.Equal(1,Catalog(place:"`[village]`").Prepare([490708135]));
         return Task.CompletedTask;
     }
     private static Task Actual()

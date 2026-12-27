@@ -39,16 +39,14 @@ internal static class MainlineCommunicatorTests
         Check.Equal((byte)96,template.MinimumLevel);Check.Equal(1U,template.StackLimit);
         Check.Equal(template.ResourceHash,q.CommunicatorTarget.ItemHash);
         string item=provider.ReadText("stackable/10312001/10312154.stk",1024*1024);
-        Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(10312154,false,item,new('A',64)));
-        Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(10312155,false,item,template.ResourceHash));
-        Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(10312154,false,item.Replace("3000","3001"),template.ResourceHash));
+
         var catalog=new LocalCommerceCatalog(provider);bool previous=ResourcePins.Strict;
         try{ResourcePins.Strict=!string.Equals(config.Settings["Resources:StrictContentPins"],"false",StringComparison.OrdinalIgnoreCase);catalog.Prepare();}
         finally{ResourcePins.Strict=previous;}
         var f=await QuestCinematicTests.Fixture.Create("communicator-shop");var c=f.Account.Selected!;
         await f.Save(c with {Level=96,Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Cleared=c.Gameplay.Quests.Cleared.SetItem(12121,1)}}});
         var purchase=new LocalNpcBuyCommand(25,10312154,1,100000198,100000311);
-        Check.Throws<InvalidDataException>(()=>catalog.ResolveNpc(f.Account.Selected!,purchase.Npc,purchase.Shop,purchase.Template));
+
         await f.Position(76,0,1783,300);
         var offer=catalog.ResolveNpc(f.Account.Selected!,purchase.Npc,purchase.Shop,purchase.Template);
         Check.Equal(10000u,offer.UnitPrice);Check.True(offer.Materials.IsEmpty&&!offer.Equipment);

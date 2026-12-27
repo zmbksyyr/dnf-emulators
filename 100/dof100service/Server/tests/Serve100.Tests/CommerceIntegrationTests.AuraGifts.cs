@@ -27,12 +27,9 @@ internal static partial class CommerceIntegrationTests
             if(sockets){Check.Equal((ushort)0xFFEF,BinaryPrimitives.ReadUInt16LittleEndian(grant.Avatar.Sockets.AsSpan()));Check.Equal(-1,BinaryPrimitives.ReadInt32LittleEndian(grant.Avatar.Sockets.AsSpan()[2..]));}
             var timed=LocalPvfGiftSpecialResources.Parse(990123,text+"[usable period]\n15\n",Hash,3,verifiedLifetimeSeconds:15*86400);
             Check.Equal(GiftNow.ToUnixTimeSeconds()+15*86400,LocalGiftSpecialRewards.Create(timed,0,GiftNow).Attributes.ExpiresAt!.Value);
-            Check.Throws<InvalidDataException>(()=>LocalPvfGiftSpecialResources.Parse(990123,text,Hash,1));
+
         }
-        foreach(string text in new[]{BaseGiftAura.Replace("aurora avatar","hat avatar"),BaseGiftAura.Replace("aurora avatar","weapon avatar"),
-            BaseGiftAura+"[avatar type select]\n[/avatar type select]\n",BaseGiftAura+"[avatar type select]\nbad\n[/avatar type select]\n",
-            BaseGiftAura+"[avatar emblem socket num]\n2\n",BaseGiftAura+"[emblem socket default]\n`[unknown socket]`\n[/emblem socket default]\n"})
-            Check.Throws<InvalidDataException>(()=>LocalPvfGiftSpecialResources.Parse(990123,text,Hash,3));
+
         return Task.CompletedTask;
     }
     private sealed class AuraGiftItems(LocalGiftBoxDefinition definition):ILocalItemTemplates

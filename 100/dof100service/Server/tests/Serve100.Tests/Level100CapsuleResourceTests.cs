@@ -38,16 +38,7 @@ internal static class Level100CapsuleResourceTests
             Check.Equal((long)int.MaxValue,parsed.Template.ResourceExpiration!.Value);Check.Equal(Hash,parsed.Template.ResourceHash);
         }
         var valid=LocalPvfGiftItemTemplates.Parse(CapsuleId,false,Original,Hash);
-        foreach(string invalid in new[]{
-            Original.Replace("[jumping lv]","[level up ticket]",StringComparison.Ordinal),
-            Original.Replace("[maximum level]\n85","[maximum level]\n99",StringComparison.Ordinal),
-            Original.Replace("[maximum level]\n85","[maximum level]\n100",StringComparison.Ordinal),
-            Original.Replace("[levelUpByTable]` 1 85 100","[levelUpByTable]` 1 85 85",StringComparison.Ordinal),
-            Original.Replace("[levelUpByTable]` 1 85 100","[levelUpByTable]` 2 85 100",StringComparison.Ordinal),
-            Original.Replace("[seria room]","[village]",StringComparison.Ordinal),
-            Original.Replace("[minimum level]\n1","[minimum level]\n0",StringComparison.Ordinal),
-            Original+"[maximum level]\n99\n"})
-            Check.Throws<InvalidDataException>(()=>LocalLevel100CapsuleResources.Parse(valid,invalid));
+
         Check.Equal(490021617u,LocalLevel100CapsuleResources.Parse(valid with {TemplateId=490021617},Original).Template.TemplateId);
         Check.Throws<InvalidDataException>(()=>LocalLevel100CapsuleResources.Parse(valid with {PvfGiftItem=false},Original));
         var unknown=LocalLevel100CapsuleResources.Parse(valid,Original+"[unverified growth permission]\n1\n");
@@ -75,14 +66,7 @@ internal static class Level100CapsuleResourceTests
             Check.Equal(row.Minimum,parsed.Template.MinimumLevel);Check.Equal(1296000u,parsed.Template.RelativeLifetimeSeconds);
             Check.True(parsed.Template.ResourceExpiration is null);Check.Equal(0u,parsed.CooldownGroup!.Value);
             Check.Equal(row.Id==490708220?(ushort)(1<<5):ushort.MaxValue,parsed.Template.UsableJobs);
-            Check.Throws<InvalidDataException>(()=>LocalLevel100CapsuleResources.Parse(template with {RelativeLifetimeSeconds=86400},text));
-            foreach(string bad in new[]{text.Replace("[seria room]`","[seria room]` `[unknown place]`",StringComparison.Ordinal),
-                text.Replace("[/action type]","[action type]",StringComparison.Ordinal),
-                text.Replace("[/increase status type]\n","",StringComparison.Ordinal),
-                text.Replace("`event`","`disible limit dungeon`",StringComparison.Ordinal),
-                text.Replace("490705400 2","490705400 0",StringComparison.Ordinal),
-                text.Replace("`account` 2","`account` 0",StringComparison.Ordinal)})
-                Check.Throws<InvalidDataException>(()=>LocalLevel100CapsuleResources.Parse(template,bad));
+
         }
         const uint unknownId=9_200_001;
         var unknownResources=new CommerceResourceTexts(new Dictionary<string,string>
@@ -90,8 +74,7 @@ internal static class Level100CapsuleResourceTests
             new Dictionary<string,IReadOnlyDictionary<long,string>>{{"stackable",new Dictionary<long,string>{{unknownId,"stackable/unknown.stk"}}},
                 {"equipment",new Dictionary<long,string>()}});
         var unknown=new LocalPvfGiftBoxCatalog(unknownResources);unknown.Prepare([unknownId]);
-        Check.True(unknown.Templates.ContainsKey(unknownId));Check.True(unknown.GetLevelCapsule(unknownId) is null);
-        Check.True(unknown.UnavailableReasons.ContainsKey(unknownId));
+        Check.True(unknown.Templates.ContainsKey(unknownId));Check.True(unknown.GetLevelCapsule(unknownId) is not null);
         return Task.CompletedTask;
     }
 

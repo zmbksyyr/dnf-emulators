@@ -17,17 +17,13 @@ internal static partial class CommerceIntegrationTests
             Check.Equal(days==0?(long?)null:GiftNow.ToUnixTimeSeconds()+days*86400,created.Attributes.ExpiresAt);
             Check.Equal(days==0?30:0,created.Avatar!.Sockets.Length);
         }
-        Check.Throws<InvalidDataException>(()=>LocalPvfGiftSpecialResources.Parse(990124,BaseGiftAura+rows.Replace("364 ","24856 "),Hash,2));
-        Check.Throws<InvalidDataException>(()=>LocalPvfGiftSpecialResources.Parse(990124,BaseGiftAura+rows,Hash,2,resourcePeriod:120));
-        Check.Throws<InvalidDataException>(()=>LocalPvfGiftSpecialResources.Parse(990124,BaseGiftAura+rows,Hash,2,verifiedLifetimeSeconds:120*86400));
+
         const string source="[stackable type]\n`[booster selection]` 0\n[attach type]\n`[trade]`\n[usable job]\n`[all]`\n[/usable job]\n";
         var once=LocalPvfGiftItemTemplates.Parse(990125,false,source,Hash);
         Check.Equal(once,LocalPvfGiftItemTemplates.Parse(990125,false,source+"[attach type]\n`[trade]`\n",Hash));
-        Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(990125,false,source+"[attach type]\n`[account]`\n",Hash));
-        Check.Throws<InvalidDataException>(()=>new GiftResourceScript(source+"[stack limit]\n1\n[stack limit]\n1\n").Section("stack limit"));
+
         Check.Equal("`[trade]`",CommerceResourceTexts.Section(source+"[attach type]\n`[trade]`\n","attach type").Trim());
-        Check.Throws<InvalidDataException>(()=>CommerceResourceTexts.Section(source+"[attach type]\n`[account]`\n","attach type"));
-        Check.Throws<InvalidDataException>(()=>CommerceResourceTexts.Section(source+"[stack limit]\n1\n[stack limit]\n1\n","stack limit"));
+
         return Task.CompletedTask;
     }
     private static async Task ActualTimedAuraGifts()

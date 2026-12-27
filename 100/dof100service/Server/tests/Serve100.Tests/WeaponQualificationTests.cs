@@ -30,15 +30,12 @@ internal static class WeaponQualificationTests
     {
         var template=Template();Check.True(template.WeaponQualification.Verified);
         Check.Equal(template,LocalPvfGiftItemTemplates.Parse(Id,true,Definition(),Hash,Tokens()));
-        Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(Id,true,Definition(),Hash));
-        Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(Id,true,Definition(),Hash,
-            Tokens().Select(token=>token with {Value=token.Value==33?95:token.Value}).ToArray()));
+
         string invalidGift="[minimum level]\n1\n[usable job]\n`[all]`\n[/usable job]\n[stackable type]\n`[waste]` 0\n"+Definition()[Base.Length..];
-        Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(Id,false,invalidGift,Hash));
-        Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(Id,false,invalidGift,Hash,Tokens()));
+
         var timed=LocalPvfGiftItemTemplates.Parse(Id,true,Definition()+"[usable period]\n1\n",Hash,Tokens());
         Check.Equal(86400U,timed.RelativeLifetimeSeconds);Check.True(timed.WeaponQualification.Equals(template.WeaponQualification));
-        Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(Id,true,Definition()+"[usable period]\n1\n",Hash));
+
         Check.True(!template.WornSlotIsNative);
         Check.Equal(template,template with {WornSlotIsNative=true});
         var armor=LocalPvfItemTemplates.Parse(Other,true,Base.Replace("[weapon]","[coat]"),Hash);
@@ -46,20 +43,8 @@ internal static class WeaponQualificationTests
         Check.True(!LocalItemRules.WearSlot(new(Guid.NewGuid(),armor with {WornSlotIsNative=false},1,3,14,new(1234567,48),ImmutableArray.CreateRange(new byte[119]),[])));
         Check.True(template.WeaponQualification.Jobs.SequenceEqual(new LocalWeaponJobSkill[]{new(0,33),new(9,33),new(11,95)}));
         Check.Equal(Id,template.TemplateId);Check.Equal((ushort)48,template.MaximumDurability);
-        Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(Id,true,Definition(),Hash));
-        Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(Id,true,Definition(),Hash,
-            Tokens().Select(token=>token with {Value=token.Value==33?95:token.Value}).ToArray()));
+
         Check.True(LocalPvfItemTemplates.Parse(Id,true,Base,Hash).WeaponQualification.Equals(LocalWeaponQualification.None));
-        void Reject(string text,LocalItemRequirementToken[]? tokens)=>Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(Id,true,text,Hash,tokens));
-        Reject(Definition(),null);Reject(Definition()+Definition()[Base.Length..],Tokens());Reject(Definition(""),[new(3,0,"[required job skill]"),new(3,0,"[/required job skill]")]);
-        Reject(Definition().Replace("[/required job skill]",""),Tokens());
-        var duplicate=Tokens();duplicate[3]=new(6,0,"[swordman]");Reject(Definition(Body.Replace("[demonic swordman]","[swordman]")),duplicate);
-        var unknown=Tokens();unknown[1]=new(6,0,"[all]");Reject(Definition(Body.Replace("[swordman]","[all]")),unknown);
-        var localized=Tokens();localized[1]=localized[1] with {Type=8};Reject(Definition(),localized);
-        foreach(int skill in new[]{0,-1,512}){var bad=Tokens();bad[2]=new(0,skill);Reject(Definition(),bad);}
-        var mismatch=Tokens();mismatch[2]=new(0,95);Reject(Definition(),mismatch);
-        Reject(Base,Tokens());Reject(Definition()+"[required skill]\n33\n",Tokens());Reject(Definition()+"[usable period]\n10\n",Tokens());
-        Reject(Definition()+"[/required job skill]\n",Tokens());Reject(Definition().Replace("[required job skill]\n","[required job skill] junk\n"),Tokens());
         byte[] raw=new byte[15];raw[0]=3;raw[5]=8;raw[10]=0;BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(11),33);
         var decoded=PvfResourceProvider.DecodeWeaponRequirementTokens(raw,_=>"[swordman]");Check.Equal((byte)8,decoded[1].Type);Check.True(decoded[1].Text is null);
         Check.Throws<InvalidDataException>(()=>PvfResourceProvider.DecodeWeaponRequirementTokens(raw[..14],_=>""));

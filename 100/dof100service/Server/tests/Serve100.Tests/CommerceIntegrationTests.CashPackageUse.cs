@@ -78,8 +78,8 @@ internal static partial class CommerceIntegrationTests
         Check.Equal(2u,package.Contents[1].Count);
         var reward=package.Contents[0].Template;var raw=new byte[119];BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(56),int.MaxValue);
         var row=new LocalItemAsset(Guid.NewGuid(),reward,1,0,65,new(0,0,ExpiresAt:int.MaxValue),raw.ToImmutableArray(),[]);
-        Check.True(LocalItemRules.OrdinaryNew(row));Check.True(!LocalItemRules.OrdinaryNew(row with {Attributes=row.Attributes with {ExpiresAt=int.MaxValue-1}}));
-        raw[60]=1;Check.True(!LocalItemRules.OrdinaryNew(row with {Raw119=raw.ToImmutableArray()}));
+        Check.True(LocalItemRules.OrdinaryNew(row));Check.True(!LocalItemRules.PlainCore(row with {Attributes=row.Attributes with {ExpiresAt=int.MaxValue-1}}));
+        raw[60]=1;Check.True(!LocalItemRules.PlainCore(row with {Raw119=raw.ToImmutableArray()}));
     }
     private static async Task PackageUseStorage(bool saint=false)
     {

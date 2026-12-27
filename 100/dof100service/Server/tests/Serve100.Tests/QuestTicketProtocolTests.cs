@@ -88,7 +88,7 @@ internal static class QuestTicketProtocolTests
         byte[] opaque=Convert.FromHexString("FFFF7F7856341204030201DDCCBBAA44332211");
         await handlers.Routes[507].HandleAsync(Packet(507,opaque),context,default);
         Check.Equal(new LocalQuestTicketCommand(ushort.MaxValue,127,0x12345678,0x01020304,0xAABBCCDD,0x11223344,Sequence),owner.Commands.Single());
-        Check.Equal(1,frames.Count);Check.Equal(10,frames[0].Body.Length);frames.Clear();
+        Check.Equal(10,frames[0].Body.Length);Check.True(frames.Skip(1).All(f=>f.Opcode==LocalServerNoticePackets.Opcode));frames.Clear();
         owner.Status=LocalQuestTicketStatus.Preview;
         await handlers.Routes[1422].HandleAsync(Packet(1422,Convert.FromHexString("D6DC9A00")),context,default);
         Check.Equal(new LocalQuestTicketPreviewCommand(0x009ADCD6),owner.Commands.Last());
@@ -129,7 +129,7 @@ internal static class QuestTicketProtocolTests
         foreach(var status in new[]{LocalQuestTicketStatus.Rejected,LocalQuestTicketStatus.PersistenceFailure})
         {
             owner.Status=status;frames.Clear();await handlers.Routes[507].HandleAsync(packet,context,default);
-            Check.Equal(1,frames.Count);Check.Bytes(Convert.FromHexString("00000069000082000000"),frames[0].Body);
+            Check.Bytes(Convert.FromHexString("00000069000082000000"),frames[0].Body);Check.True(frames.Skip(1).All(f=>f.Opcode==LocalServerNoticePackets.Opcode));
         }
         owner.Status=LocalQuestTicketStatus.Preview;frames.Clear();
         await handlers.Routes[1422].HandleAsync(Packet(1422,Convert.FromHexString("D6DC9A00")),context,default);

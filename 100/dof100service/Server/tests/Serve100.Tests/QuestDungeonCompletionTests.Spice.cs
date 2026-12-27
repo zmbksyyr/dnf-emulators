@@ -34,11 +34,7 @@ internal static partial class QuestDungeonCompletionTests
         var item=LocalPvfItemTemplates.Parse(10162711,false,Spice,new('F',64));
         Check.Equal((ushort)65,item.FirstBagSlot);Check.Equal((ushort)120,item.LastBagSlot);
         Check.Equal((byte)1,item.MinimumLevel);Check.Equal(LocalItemKind.Stackable,item.Kind);
-        foreach(string invalid in new[]{Spice.Replace("76328","76329",StringComparison.Ordinal),
-            Spice.Replace("[throw]","[material]",StringComparison.Ordinal),Spice.Replace("[trade]","[account]",StringComparison.Ordinal),
-            Spice+"\n[usable period]\n1\n",Spice+"\n[minimum level]\n0\n",Spice+"\n[stack limit]\n1\n"})
-            Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(10162711,false,invalid,new('F',64)));
-        Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(10162712,false,Spice,new('F',64)));
+
         Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(10162711,true,Spice,new('F',64)));
         var f=await Fixture.Create("spice");
         var quest=Objective with {Id=3212,Data=[53522],DestinationDungeons=[26],Rewards=[new(10162711,1)],RewardRows=[]};

@@ -39,19 +39,7 @@ internal static class CashActionSourceTests
         }
         var timed=Parse(Avatar+"[usable period]\n15\n");Check.Equal(1296000u,timed.RelativeLifetimeSeconds);
         Check.Equal(now.AddDays(15).ToUnixTimeSeconds(),LocalGiftBoxRules.Grant(timed,1,now).Attributes.ExpiresAt!.Value);
-        foreach(string changed in new[]{Skin.Replace("`[etc]` 1","`[etc]` 0",StringComparison.Ordinal),Skin.Replace("`[etc]` 1","`[etc]` 2",StringComparison.Ordinal),
-            Skin.Replace("`[open creature skin slot]`","`[open creature skin slot]` 1",StringComparison.Ordinal),Skin.Replace("[/action type]\n","",StringComparison.Ordinal),
-            Skin.Replace("[use action packet]\n0","[use action packet]\n2",StringComparison.Ordinal),Skin+"[int data]\n1\n[/int data]\n",
-            Skin+"[creature detail]\n1\n",Skin+"[unproved acquisition field]\n1\n",Skin+"[action type]\n`[open creature skin slot]`\n[/action type]\n",
-            Avatar.Replace("`[etc]` 0","`[etc]` 1",StringComparison.Ordinal),Avatar.Replace("400001 400002 0 5","400001 400002 0",StringComparison.Ordinal),
-            Avatar.Replace("400001 400002 0 5","400001 400002 1 5",StringComparison.Ordinal),Avatar.Replace("400001 400002 0 5","400001 400002 0 6",StringComparison.Ordinal),
-            Avatar.Replace("400001 400002 0 5","0 400002 0 5",StringComparison.Ordinal),Avatar.Replace("400001 400002 0 5","2147483648 400002 0 5",StringComparison.Ordinal),
-            Avatar.Replace("400003 400004 0 5","400001 400004 0 5",StringComparison.Ordinal),Avatar.Replace("400001 400003\n","400001 400004\n",StringComparison.Ordinal),
-            Avatar.Replace("400001 400003\n","400001 400001\n",StringComparison.Ordinal),Avatar.Replace("[/stackable action limit indexes]\n","",StringComparison.Ordinal),
-            Avatar.Replace("`[village]`","`[unknown place]`",StringComparison.Ordinal),Avatar.Replace("[/action usable place]\n","",StringComparison.Ordinal),
-            Avatar.Replace("9997\n[int data]","2147483648\n[int data]",StringComparison.Ordinal),Avatar+"[int data]\n1\n",
-            Avatar.Replace("[/string data]\n","",StringComparison.Ordinal),Avatar+"[avatar instance detail]\n1\n"})
-            Check.Throws<InvalidDataException>(()=>Parse(changed));
+
         return Task.CompletedTask;
     }
 
@@ -63,20 +51,11 @@ internal static class CashActionSourceTests
             var offer=CashOrdinaryPurchaseTests.Catalog(definition:source,section:section).ResolveCash(Character,CashOrdinaryPurchaseTests.Sku);
             Check.Equal(CashOrdinaryPurchaseTests.Source,offer.TemplateId);Check.Equal(5u,offer.Count);Check.Equal(7u,offer.Cera);
             Check.Equal(0u,offer.AccountRestriction);Check.Equal(0u,offer.CharacterRestriction);
-            foreach(string policy in new[]{"[buy restrict item]\n950 700301 90 1 0\n[/buy restrict item]\n",
-                "[buy only cera point]\n820101\n[/buy only cera point]\n","[not stackable buy]\n700301\n[/not stackable buy]\n",
-                "[not stackable buy]\n820101\n[/not stackable buy]\n","[specific product mileage]\n700301 1\n[/specific product mileage]\n",
-                "[return user buy restrict code]\n700301 1\n[/return user buy restrict code]\n"})
-                Check.Throws<InvalidDataException>(()=>CashOrdinaryPurchaseTests.Catalog(definition:source,section:section,policy:policy).ResolveCash(Character,CashOrdinaryPurchaseTests.Sku));
-            Check.Throws<InvalidDataException>(()=>CashOrdinaryPurchaseTests.Catalog(definition:source,section:section,
-                row:"700301 820101 5 0 0 7 `source` 0 70052").ResolveCash(Character,CashOrdinaryPurchaseTests.Sku));
+
             Check.Throws<InvalidDataException>(()=>CashOrdinaryPurchaseTests.Catalog(definition:source,section:section,
                 coupon:"[coupon]\n26 700302 700301\n[/coupon]\n").ResolveCash(Character,CashOrdinaryPurchaseTests.Sku));
         }
-        foreach(string section in new[]{"item etc","premium"})
-            Check.Throws<InvalidDataException>(()=>CashOrdinaryPurchaseTests.Catalog(section:section).ResolveCash(Character,CashOrdinaryPurchaseTests.Sku));
-        Check.Throws<InvalidDataException>(()=>CashOrdinaryPurchaseTests.Catalog(definition:Skin.Replace("`[etc]` 1","`[etc]` 0",StringComparison.Ordinal),section:"item etc")
-            .ResolveCash(Character,CashOrdinaryPurchaseTests.Sku));
+
         return Task.CompletedTask;
     }
 

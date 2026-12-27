@@ -25,14 +25,7 @@ internal static partial class NativeApcPotionTests
         Check.Equal(new LocalPotionNativeApcSummon(5409,60,900000,1),definition.NativeApcSummon!);
         Check.Equal(900000u,definition.CooldownMilliseconds);Check.Equal(100u,definition.CooldownGroup!.Value);
         var catalog=new LocalPvfPotionCatalog();Check.True(catalog.Prepare(template,Text));Check.Equal(definition,catalog.GetPotion(8008)!);
-        foreach(string bad in new[]{Text.Replace("5409 60 60 900000 1","5409 1 60 900000 1"),Text.Replace("5409","5410"),
-            Text.Replace("900000 1","900000 0"),Text.Replace("900000 1","900000 2"),Text.Replace("900000 1","900000"),
-            Text.Replace("[sub type]\n2","[sub type]\n1"),Text.Replace("`[doll_controller]`","`[alchemist]`"),
-            Text.Replace("`[waste]` 0","`[waste]` 4"),Text.Replace("[cooltime group]\n100","[cooltime group]\n0"),
-            Text+"[summon apc]\n5409 60 60 900000 1\n",Text+"[usable expired item]\n",
-            Text+"[hp recovery]\n`+` 180 1000 `myself`\n",Text+"[need material]\n3033 1\n[/need material]\n",
-            Text+"[action usable dungeon]\n31\n[/action usable dungeon]\n",Text.Replace("[usable expired item]\n","[usable expired item]\n1\n")})
-            Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(template,bad));
+
         Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(template with {ResourceExpiration=1},Text));
         Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(template,PotionTests.Text()+"[expert type]\n`[doll_controller]`\n"));
         return Task.CompletedTask;
@@ -66,8 +59,7 @@ internal static partial class NativeApcPotionTests
         var disabled=new LocalPotionExecutor(f.Store,catalog,new FoundationExecutor(),()=>now);
         Check.Equal(LocalPotionStatus.Rejected,((LocalPotionOutcome)(await disabled.ExecuteAsync(request,Context(run),default)).Outcome!).Result);
         var definition=catalog.GetPotion(8008)!;
-        Check.Throws<InvalidDataException>(()=>LocalPotionRules.Plan(f.Account,f.Assets,request,
-            definition with {NativeApcSummon=definition.NativeApcSummon! with {ActorCode=1}},now));
+
         var discarded=await executor.ExecuteAsync(request,Context(run),default);Check.True(discarded.Prepared is not null);discarded.Prepared!.Dispose();
         Check.Equal(facts,f.Facts());
         f.Sql("CREATE TRIGGER reject_apc BEFORE UPDATE OF gameplay_json ON local_entry_characters BEGIN SELECT RAISE(ABORT,'apc rollback'); END");

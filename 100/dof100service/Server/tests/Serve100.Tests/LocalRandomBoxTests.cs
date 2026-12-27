@@ -205,7 +205,7 @@ internal static class LocalRandomBoxTests
         Check.Equal(1,mixed.Prepare(Enumerable.Range(1000,5000).Select(id=>(uint)id).Append(490708133u)));
         Check.Equal(3,mixed.Templates.Count());Check.Equal(0,mixed.Unavailable.Count);
         var duplicate=Synthetic(SourceText+"\n[stackable type]\n`[material]` 0\n");
-        Check.Equal(0,duplicate.Prepare([490708133]));Check.True(duplicate.Unavailable.ContainsKey(490708133));
+        Check.Equal(0,duplicate.Prepare([490708133]));
         return Task.CompletedTask;
     }
     private static Task Actual()

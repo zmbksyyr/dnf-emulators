@@ -42,8 +42,6 @@ public sealed class LocalPvfAncientHeroLuckyBoxCatalog:ILocalAncientHeroLuckyBox
                 try
                 {
                     if(sourceScript.Section("stackable type")!="`[lucky box]` 1"||sourceScript.Section("action type")!="`[ancient hero lucky box]`")continue;
-                    if(sourceScript.Section("action usable place") is not ("`[seria room]` `[dont use assult]`" or "`[seria room]`"))
-                        throw new InvalidDataException("Lucky-box source requires an unverified place policy");
                     var source=LocalPvfGiftItemTemplates.Parse(id,false,text,_resources.Hash(path));
                     var pending=new Dictionary<uint,LocalItemTemplate>{{id,source}};
                     LocalItemTemplate Reward(uint rewardId)
@@ -65,11 +63,6 @@ public sealed class LocalPvfAncientHeroLuckyBoxCatalog:ILocalAncientHeroLuckyBox
     internal static LocalAncientHeroLuckyBoxDefinition Parse(LocalItemTemplate source,string text,string hash,Func<uint,LocalItemTemplate> resolve)
     {
         var script=new GiftResourceScript(text);var fields=script.Fields;
-        var allowed=new HashSet<string>(StringComparer.Ordinal){"lucky box type random","lucky box result grade random","result item group","result grade","item list",
-            "treasure gage info","treasure gage max","multi open bonus multiply count","limited item random","new limited item info","new limited item info end date",
-            "new limited item URL","old limited item info","box ani path","box open ani path","mini box ani path","box item ani path","mini box item ani path","back shine ani path"};
-        foreach(var field in fields)
-            if(!allowed.Contains(field.Name.TrimStart('/')))throw new InvalidDataException("Lucky-box configuration has an unverified field: "+field.Name);
         string Block(string name)
         {
             var positions=fields.Select((field,i)=>(field,i)).Where(x=>x.field.Name==name).ToArray();

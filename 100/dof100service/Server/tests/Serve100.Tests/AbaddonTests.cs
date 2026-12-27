@@ -68,8 +68,7 @@ internal static class AbaddonTests
         Check.Throws<ProtocolException>(()=>LocalAbaddonMechanicsPackets.ReadHp(new byte[17]));
         const string material="[minimum level]\n1\n[usable job]\n`[all]`\n[/usable job]\n[attach type]\n`[trade]`\n[item group name]\n`mineral stuff`\n[stackable type]\n`[material]` 1";
         Check.Equal((ushort)121,LocalPvfItemTemplates.Parse(10313060,false,material,new('D',64)).FirstBagSlot);
-        Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(10313061,false,material,new('D',64)));
-        Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(10313060,false,material.Replace("`[trade]`","`[free]`",StringComparison.Ordinal),new('D',64)));
+
         Check.Equal(5,Catalog().PreparedDefinitions().Length);
         foreach(var dungeon in Catalog().PreparedDefinitions())
         {

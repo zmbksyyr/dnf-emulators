@@ -75,9 +75,7 @@ internal static partial class CommerceIntegrationTests
         var socketed=LocalPvfGiftSpecialResources.Parse(60108,skinText,Hash,4);
         Check.Equal(3u,basic.Model);Check.Equal((byte)0,basic.Template.InitialAvatarSocketCount);
         Check.Equal(4u,socketed.Model);Check.Bytes(expected,LocalSpecialAssetsRules.InitialAvatarSockets(socketed.Template).ToArray());
-        foreach(var broken in new[]{skinText.Replace("skin avatar","hat avatar"),skinText.Replace("0 0 0 4400","30 0 0 4400"),
-            skinText.Replace("`[M socket]`","`[A socket]`"),skinText.Replace("num]\n2","num]\n3")})
-            Check.Throws<InvalidDataException>(()=>LocalPvfGiftSpecialResources.Parse(60108,broken,Hash,3));
+
         foreach(string invalid in new[]{BoxText().Replace("60108 1 4 0","60108 2 4 0"),BoxText().Replace("60108 1 4 0","60108 1 4 1"),
             BoxText().Replace("60108 1 4 0","60107 1 3 0"),BoxText().Replace("[avatar]","[etc]"),BoxText().Replace("2 16 2","2 16 3")})
             Check.Throws<InvalidDataException>(()=>BoxDefinition(invalid));

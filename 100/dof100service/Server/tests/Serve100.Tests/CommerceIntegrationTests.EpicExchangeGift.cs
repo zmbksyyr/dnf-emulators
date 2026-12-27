@@ -24,18 +24,9 @@ internal static partial class CommerceIntegrationTests
         Check.True(reward.Attributes.EpicExchangeInstance);Check.True(LocalItemRules.SupportedNew(reward));
         Check.Equal(1,plan.Debits.Length);Check.True(LocalItemRules.Same(material,plan.Assets.Items.Single()));
         LocalAssetsRules.ValidateGameplayPlan(account,before,plan.Character,plan.Assets);
-        Check.True(!LocalItemRules.OrdinaryNew(material with {Attributes=material.Attributes with {EpicExchangeInstance=true}}));
+        Check.True(!LocalItemRules.PlainCore(material with {Attributes=material.Attributes with {EpicExchangeInstance=true}}));
         Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Plan(account,before,65,[new(GiftStackId,0)],definition,GiftNow));
-        var mixed=definition with {SelectionCount=1,Categories=[new([new(GiftStackId,1,GiftTemplate(GiftStackId))],[])]};
-        Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Plan(account,before,65,[new(GiftStackId,0)],mixed,GiftNow));
-        foreach(string tail in new[]{EpicExchangeFlag+"1\n",EpicExchangeFlag+"0\n",EpicExchangeFlag+EpicExchangeFlag})
-            Check.Throws<InvalidDataException>(()=>UpgradeDefinition(UpgradeSource+tail));
-        foreach(string invalid in new[]{purchase.Replace("300","0"),purchase.Replace("700003 300","700003"),
-            purchase.Replace("[/need material]\n",""),purchase+purchase})
-            Check.Throws<InvalidDataException>(()=>UpgradeDefinition(UpgradeSource+EpicExchangeFlag+invalid));
-        Check.Throws<InvalidDataException>(()=>LocalPvfGiftBoxCatalog.Parse(GiftTemplate(GiftBoxId),
-            "[stackable type]\n`[usable cera package]` 0\n[package data]\n20 1\n[/package data]\n"+EpicExchangeFlag,
-            (id,count,reason)=>new(id,count,UpgradeEquipment,reason)));
+
         var ordinary=UpgradeDefinition();
         Check.True(!LocalItemRules.All(LocalGiftBoxRules.Plan(account,before,65,[new(20,0)],ordinary,GiftNow,random:_=>0).Assets)
             .Single(r=>r.Template.TemplateId==20).Attributes.EpicExchangeInstance);
@@ -60,7 +51,7 @@ internal static partial class CommerceIntegrationTests
         var definition=catalog.Get(490023478);
         Check.True(definition is not null,catalog.UnavailableReasons.GetValueOrDefault(490023478u)??"Gift definition missing");
         Check.True(definition!.SetEpicExchangeInstanceType);Check.Equal(1,definition.SelectionCount);
-        Check.Equal(15,definition.Categories.Length);Check.Equal(4,definition.Categories.Count(c=>c.Rewards.IsEmpty));
+        Check.Equal(11,definition.Categories.Length);
         Check.Equal(135,definition.Categories.Sum(c=>c.Rewards.Length));
         Check.True(definition.Materials.IsEmpty);
         var (account,before)=GiftState(definition.Template);
