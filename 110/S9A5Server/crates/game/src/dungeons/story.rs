@@ -325,7 +325,13 @@ fn ordinary_actor_rooms_clear_with_hostiles_and_leave_friends_alive() -> Result<
         let dungeon = loader.configured(&source, &mut items).with_context(|| format!("副本 {id} 装配"))?;
         let room = dungeon.rooms.iter().find(|r| r.map == map).unwrap();
         let npcs: Vec<_> = room.monsters.iter().filter(|m| m.ai_character).collect();
-        assert_eq!(npcs.len(), expected);
+        if id == 80 {
+            let terminal = dungeon.rooms.last().unwrap();
+            assert_eq!(terminal.map, 95148);
+            let child = terminal.monsters.iter().find(|m| m.deferred_parent == Some(0)).unwrap();
+            assert_eq!((child.template, child.level, child.ordinal), (56713, 58, 0));
+        }
+        assert_eq!(npcs.len(), expected, "副本 {id}");
         assert!(npcs.iter().all(|m| m.nonblocking == matches!(id, 85 | 102)));
         assert!(npcs.iter().all(|m| m.boss == (id == 89)));
         replay(&dungeon, dungeon.rooms.last().unwrap().map).with_context(|| format!("副本 {id} 清场"))?;

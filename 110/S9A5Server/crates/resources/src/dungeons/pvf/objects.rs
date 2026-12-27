@@ -359,8 +359,10 @@ pub(super) fn read(
                 let (a, b, c, d, e) = (a?, b?, c?, d?, e?);
                 rows = tail;
                 let kind = word(kind);
-                // 延迟怪物的负值尾参数不参与父子序号和等级计算。物品和陷阱仍要求原占位。
-                ensure!(e == -1 || kind == Some("[monster]") && e < 0, "未支持的场景对象条件");
+                // 单个延迟怪物可有尾标记 1。只登记原父子关系，不据此立即生成或计入清场。
+                let delayed = kind == Some("[monster]")
+                    && (e < 0 || (count, c, d, e) == (1, -1, -1, 1));
+                ensure!(e == -1 || delayed, "未支持的场景对象条件");
                 match kind {
                     Some("[item]") => {
                         ensure!(
