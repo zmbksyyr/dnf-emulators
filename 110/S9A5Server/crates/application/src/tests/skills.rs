@@ -47,7 +47,7 @@ fn hunter_discount_import_uses_target_stage_and_committed_claims() -> anyhow::Re
 
         let mut legacy = serde_json::json!({
             "Stage":3, "BonusSP":hunter.bonus_sp, "BonusTP":hunter.bonus_tp,
-            "Pages":[{"Context":0, "Skills":[{"ID":98,"Level":1,"GrantedLevel":0,"Slot":11}]}]
+            "Pages":[{"Context":0, "Skills":[{"ID":98,"Level":2,"GrantedLevel":1,"Slot":11}]}]
         });
         let import = || App::import_legacy(config(), &root);
         if claimed {
@@ -66,7 +66,9 @@ fn hunter_discount_import_uses_target_stage_and_committed_claims() -> anyhow::Re
         let role = reopened.db.get(4)?;
         assert_eq!(role.stage, 3);
         assert_eq!(role.claimed_milestones.contains(&quest), claimed);
-        assert_eq!(role.skills.iter().find(|r| r.id == 98).unwrap().slot, 11);
+        // 二觉时已赠送一级。旧页第二级才是按任务交付情况结算的已购等级。
+        let learned = role.skills.iter().find(|r| r.id == 98).unwrap();
+        assert_eq!((learned.slot, learned.floor, learned.level), (11, 1, 2));
         let free = role.skills.iter().find(|r| r.id == 101);
         assert_eq!(free.map(|r| (r.floor, r.level)), claimed.then_some((6, 6)));
         let remaining = if claimed { 955 } else { 920 };

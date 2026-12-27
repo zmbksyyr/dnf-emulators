@@ -184,6 +184,7 @@ impl App {
         self.resources.milestones.get(id)
     }
 
+    #[cfg(test)]
     pub(crate) fn completed_quests(&self, character: u16) -> Result<Vec<u32>> {
         Ok(self.character_quests(&self.db.get(character)?)?.completed)
     }
