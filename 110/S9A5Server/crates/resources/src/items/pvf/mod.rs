@@ -420,6 +420,10 @@ fn member_id(path: &str, extension: &str) -> Option<u32> {
     (1 < id && id <= i32::MAX as u32).then_some(id)
 }
 
+fn permanent_period(period: Option<&[Token]>) -> bool {
+    matches!(period, None | Some([Token { kind: 0, value: 0, .. }]))
+}
+
 fn allows_town_use(places: &[Token]) -> bool {
     let mut town = false;
     for place in places {

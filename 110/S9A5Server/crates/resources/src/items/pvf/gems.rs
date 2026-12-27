@@ -50,22 +50,40 @@ impl ItemCatalog {
 
 }
 
+fn gem_fields(tokens: &[Token]) -> Option<HashMap<String, &[Token]>> {
+    let mut fields = HashMap::new();
+    for (tag, values) in sections(tokens) {
+        let tag = tag.to_ascii_lowercase();
+        let unique = match tag.as_str() {
+            "[expiration date]" => return None,
+            "[usable period]" | "[daily delete item]" | "[weekly delete item]"
+            | "[monthly delete]" | "[fatiguetime monthly delete]" => {
+                if !permanent_period(Some(values)) {
+                    return None;
+                }
+                true
+            }
+            "[stack limit]" | "[usable job]" | "[usable first growtype]"
+            | "[minimum level]" | "[stackable type]" | "[rune option]" => true,
+            _ => false,
+        };
+        if fields.insert(tag, values).is_some() && unique {
+            return None;
+        }
+    }
+    Some(fields)
+}
+
 fn guardian_gem(id: u32, tokens: &[Token]) -> Option<ItemDefinition> {
-    let fields: HashMap<_, _> = sections(tokens).collect();
+    let fields = gem_fields(tokens)?;
     let field = |key| fields.get(key).copied().unwrap_or_default();
     if text(field("[stackable type]").first(), 6)? != "[flag gem]"
         || integer(field("[stackable type]").get(1))? != 0
-        || [
-            "[expiration date]",
-            "[usable period]",
-            "[daily delete item]",
-        ]
-        .into_iter()
-        .any(|tag| !field(tag).is_empty())
     {
         return None;
     }
-    let max_stack = u32::try_from(integer(field("[stack limit]").first())?).ok()?;
+    let [limit] = field("[stack limit]") else { return None };
+    let max_stack = u32::try_from(integer(Some(limit))?).ok()?;
     if max_stack == 0 {
         return None;
     }
@@ -124,28 +142,10 @@ fn guardian_gem(id: u32, tokens: &[Token]) -> Option<ItemDefinition> {
 }
 
 fn rune_definition(id: u32, tokens: &[Token], jobs: &Arc<Jobs>) -> Option<ItemDefinition> {
-    let mut fields = HashMap::new();
-    for (tag, values) in sections(tokens) {
-        let tag = tag.to_ascii_lowercase();
-        let unique = matches!(
-            tag.as_str(),
-            "[stack limit]" | "[usable job]" | "[usable first growtype]"
-                | "[minimum level]" | "[stackable type]" | "[rune option]"
-        );
-        if fields.insert(tag, values).is_some() && unique {
-            return None;
-        }
-    }
+    let fields = gem_fields(tokens)?;
     let field = |tag| fields.get(tag).copied().unwrap_or_default();
     if text(field("[stackable type]").first(), 6)? != "[rune]"
         || integer(field("[stackable type]").get(1))? != 0
-        || [
-            "[expiration date]",
-            "[usable period]",
-            "[daily delete item]",
-        ]
-        .into_iter()
-        .any(|tag| !field(tag).is_empty())
     {
         return None;
     }
@@ -248,6 +248,34 @@ fn rune_definition(id: u32, tokens: &[Token], jobs: &Arc<Jobs>) -> Option<ItemDe
             fusion_part: None,
         })),
     })
+}
+
+#[test]
+fn permanent_runes_and_guardian_gems_reject_expiration_rules() {
+    let tag = |name: &str| Token { kind: 3, value: 0, text: Some(name.into()) };
+    let word = |name: &str| Token { kind: 6, value: 0, text: Some(name.into()) };
+    let int = |value| Token { kind: 0, value, text: None };
+    let jobs = Arc::new(Jobs::default());
+    let gem = [tag("[stackable type]"), word("[flag gem]"), int(0)];
+    let rune = [
+        tag("[stackable type]"), word("[rune]"), int(0),
+        tag("[rune option]"), word("Terracotta"),
+    ];
+    let common = [tag("[minimum level]"), int(1), tag("[stack limit]"), int(1)];
+    let check = |extra: &[Token], expected| {
+        let script = |base: &[Token]| [base, common.as_slice(), extra].concat();
+        assert_eq!(guardian_gem(90001, &script(&gem)).is_some(), expected, "{extra:?}");
+        assert_eq!(rune_definition(91002, &script(&rune), &jobs).is_some(), expected, "{extra:?}");
+    };
+    check(&[], true);
+    check(&[tag("[expiration date]"), int(0)], false);
+    for field in ["[usable period]", "[daily delete item]", "[weekly delete item]",
+        "[monthly delete]", "[fatiguetime monthly delete]"] {
+        check(&[tag(field), int(0)], true);
+        check(&[tag(field), int(1)], false);
+        check(&[tag(field), word("0")], false);
+        check(&[tag(field), int(1), tag(field), int(0)], false);
+    }
 }
 
 #[test]

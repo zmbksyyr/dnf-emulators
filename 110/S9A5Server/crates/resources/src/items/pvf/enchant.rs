@@ -14,13 +14,16 @@ pub(super) fn bead(tokens: &[Token], jobs: &Jobs) -> Option<EnchantBead> {
             | "[/need material]" | "[daily purchase limit]" => (),
             "[stackable type]" | "[monster card id]" | "[minimum level]" | "[maximum level]"
             | "[usable job]" | "[cool time]" | "[cooltime group]" | "[check usable itemlevel]"
-            | "[bead limited usable item]" | "[target item id]" | "[action usable place]" => {
+            | "[bead limited usable item]" | "[target item id]" | "[action usable place]" | "[usable period]" => {
                 if fields.insert(tag, values).is_some() {
                     return None;
                 }
             }
             _ => return None,
         }
+    }
+    if !super::permanent_period(fields.get("[usable period]").copied()) {
+        return None;
     }
     let field = |tag| fields.get(tag).copied().unwrap_or_default();
     let scalar = |tag, default| match field(tag) {
@@ -92,6 +95,12 @@ fn bead_accepts_known_places_that_include_town() {
         tag("[monster card id]"), int(3600),
     ];
     assert!(bead(&base, &jobs).is_some());
+    let period = || tag("[usable period]");
+    let read = |extra: &[Token]| bead(&[base.as_slice(), extra].concat(), &jobs);
+    assert_eq!(read(&[period(), int(0)]).unwrap().card, 3600);
+    assert!(read(&[period(), int(1)]).is_none());
+    assert!(read(&[period(), int(0), period(), int(0)]).is_none());
+    assert!(read(&[period(), int(0), tag("[expiration date]"), int(0)]).is_none());
     let accepts = |places: &[&str]| {
         let mut tokens = base.to_vec();
         tokens.push(tag("[action usable place]"));

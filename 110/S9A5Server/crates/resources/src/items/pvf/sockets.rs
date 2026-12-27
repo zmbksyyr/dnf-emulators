@@ -61,6 +61,7 @@ pub(super) fn material(tokens: &[Token], jobs: &Jobs, kind: Kind) -> Option<Sock
     let mut action = None;
     let mut stack = None;
     let mut places = None;
+    let mut period = None;
     for (tag, values) in sections(tokens) {
         match tag {
             "[minimum level]" => {
@@ -75,6 +76,7 @@ pub(super) fn material(tokens: &[Token], jobs: &Jobs, kind: Kind) -> Option<Sock
             "[stackable type]" if stack.is_none() => stack = Some(values),
             "[action type]" if action.is_none() => action = Some(values),
             "[action usable place]" if places.is_none() => places = Some(values),
+            "[usable period]" if period.is_none() => period = Some(values),
             "[usable job]" | "[stackable type]" | "[action type]" | "[action usable place]" => return None,
             "[avatar emblem target type]" if kind == Kind::Emblem && !values.is_empty() => {
                 for value in values { mask |= color(value)?; }
@@ -86,7 +88,7 @@ pub(super) fn material(tokens: &[Token], jobs: &Jobs, kind: Kind) -> Option<Sock
         }
     }
     let [system, tab] = stack? else { return None };
-    if integer(Some(tab)) != Some(0) {
+    if integer(Some(tab)) != Some(0) || !super::permanent_period(period) {
         return None;
     }
     let valid = match (kind, text(Some(system), 6)?, action) {
@@ -165,6 +167,7 @@ fn socket_materials_accept_town_places_without_overriding_restrictions() {
     let word = |name: &str| Token { kind: 6, value: 0, text: Some(name.into()) };
     let int = |value| Token { kind: 0, value, text: None };
     let place = || tag("[action usable place]");
+    let period = || tag("[usable period]");
     let mut jobs = Jobs::default();
     jobs.labels.insert("[swordman]".into(), 0);
     for (kind, system, details, mask) in [
@@ -181,7 +184,10 @@ fn socket_materials_accept_town_places_without_overriding_restrictions() {
         ];
         base.extend_from_slice(&details);
         let read = |extra: &[Token]| material(&[base.as_slice(), extra].concat(), &jobs, kind);
-        for allowed in [vec![], vec![place(), word("[all]")], vec![place(), word("[village]"), word("[dungeon]")]] {
+        for allowed in [
+            vec![], vec![period(), int(0)], vec![place(), word("[all]")],
+            vec![place(), word("[village]"), word("[dungeon]")],
+        ] {
             let item = read(&allowed).unwrap();
             assert_eq!((item.mask, item.avatar_drill, item.maximum), (mask, kind == Kind::Avatar, Some(110)));
             assert_eq!(item.jobs, [0]);
@@ -193,6 +199,10 @@ fn socket_materials_accept_town_places_without_overriding_restrictions() {
             vec![place(), word("[dungeon]"), place(), word("[village]")],
             vec![tag("[usable job]"), word("[all]")],
             vec![tag("[stackable type]"), word(system), int(0)],
+            vec![period()],
+            vec![period(), int(7)],
+            vec![period(), int(0), period(), int(0)],
+            vec![period(), int(0), tag("[expiration date]"), int(0)],
         ] {
             assert!(read(&invalid).is_none());
         }
