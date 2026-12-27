@@ -259,7 +259,7 @@ impl ItemCatalog {
             let id = item.template;
             ensure!(items.insert(id, item).is_none(), "物品定义重复，编号 {id}");
         }
-        let catalog = Self(items, BTreeMap::new(), growth::Curves::default(), BTreeMap::new());
+        let catalog = Self(items, BTreeMap::new(), growth::Curves::default(), BTreeMap::new(), Vec::new());
         for item in catalog.definitions() {
             if let Some(recipe) = &item.use_recipe {
                 let grant = recipe.reward.as_ref().context("调试道具使用配方缺少产物")?;

@@ -13,13 +13,13 @@ fn unlock_airship(app: &mut App) {
     }
 }
 
-fn wear_earring(slot: u16, gear: u32) -> [u8; 28] {
+fn wear_gear(slot: u16, gear: u32, worn: u8) -> [u8; 28] {
     let mut wear = [0; 28];
     wear[1..3].copy_from_slice(&slot.to_le_bytes());
     wear[3..7].copy_from_slice(&gear.to_le_bytes());
     wear[7] = 1;
     wear[11] = 3;
-    wear[12] = 25;
+    wear[12] = 12 + worn;
     wear[22..26].fill(255);
     wear
 }
@@ -69,29 +69,87 @@ fn v50_discovered_native_earring_survives_pickup_and_wear() -> anyhow::Result<()
     death[4..].copy_from_slice(&2u16.to_le_bytes());
     let killed = app.dispatch(&mut session, 39, &death, 2)?;
     let ground = killed.iter().find(|p| p.id == 38).unwrap();
+    assert_native_wear(&app, &mut session, ground, GEAR, 13, Some([3040, 3041, 3042, 3043]))
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本原始 PVF"]
+fn v50_discovered_native_low_level_equipment() -> anyhow::Result<()> {
+    use game::Repository;
+    const GEAR: u32 = 400070176;
+    let app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(crate::PvfConfig {
+            path: std::env::var_os("S9A5_PVF_INPUT").unwrap().into(),
+        }),
+        ..Config::default()
+    })?;
+    app.db.change(2, |role| {
+        role.level = 5;
+        Ok(())
+    })?;
+    let route = app.resources.solo_dungeons[&5]
+        .iter()
+        .find(|r| (r.town, r.area, r.maze) == (38, 2, 1))
+        .unwrap();
+    assert!(route.story_quest().is_none());
+    assert_eq!(route.rooms[0].map, 58554);
+    assert!(route.rooms[0].monsters[0].drops.is_empty());
+    let (mut session, _) = login(&app, 11, 1);
+    let mut gate = [0; 13];
+    gate[..4].copy_from_slice(&38u32.to_le_bytes());
+    gate[4..8].copy_from_slice(&2u32.to_le_bytes());
+    app.dispatch(&mut session, 36, &gate, 0)?;
+    app.dispatch(&mut session, 15, &2u32.to_le_bytes(), 0)?;
+    assert!(session.solo_choices().contains(&5));
+    // 固定原局编号，不指定怪物掉落，也不替换资源权重。
+    let checkpoint = game::dungeons::Run::new(110, 0, route);
+    app.db.checkpoint_solo(2, None, Some(&checkpoint))?;
+    let mut entry = [0; 25];
+    entry[..4].copy_from_slice(&5u32.to_le_bytes());
+    let entered = app.dispatch(&mut session, 16, &entry, 0)?;
+    assert_eq!(u32at(&entered[2].body, 32)?, 58554);
+    app.dispatch(&mut session, 37, &[], 1)?;
+    let mut death = [0; 6];
+    let key = session.solo.as_ref().unwrap().keys()[0];
+    death[..2].copy_from_slice(&key.to_le_bytes());
+    death[4..].copy_from_slice(&2u16.to_le_bytes());
+    let killed = app.dispatch(&mut session, 39, &death, 2)?;
+    let ground = killed.iter().find(|p| p.id == 38).unwrap();
+    assert_native_wear(&app, &mut session, ground, GEAR, 2, None)
+}
+
+fn assert_native_wear(
+    app: &App,
+    session: &mut crate::session::Session,
+    ground: &Packet,
+    template: u32,
+    worn: u8,
+    growth: Option<[u16; 4]>,
+) -> anyhow::Result<()> {
     let gear = ground.body[4..]
         .chunks_exact(215)
-        .find(|row| u32at(row, 6).ok() == Some(GEAR))
+        .find(|row| u32at(row, 6).ok() == Some(template))
         .unwrap();
     let mut collect = [0; 20];
     collect[..4].copy_from_slice(&gear[..4]);
     let identity = (2, app.db.assets(2)?.next_item_id);
-    let picked = app.dispatch(&mut session, 43, &collect, 3)?;
+    let picked = app.dispatch(session, 43, &collect, 3)?;
     assert_eq!(picked[0], a(43, [1]));
     let slot = u16at(&picked[1].body, 16)?;
     assert_eq!(&picked[2].body[5..], &gear[6..207]);
     let saved = app.db.assets(2)?;
     let mut item = saved.items.iter().find(|i| i.identity() == identity).unwrap().clone();
-    assert_eq!(item.template, GEAR);
+    assert_eq!(item.template, template);
     assert_eq!(item.durability, Some(u16at(gear, 15)?));
-    assert_eq!(item.fixed_growth(), Some([3040, 3041, 3042, 3043]));
-    assert!(app.dispatch(&mut session, 43, &collect, 4).is_err());
+    assert_eq!(item.fixed_growth(), growth);
+    assert!(app.dispatch(session, 43, &collect, 4).is_err());
     assert_eq!(app.db.assets(2)?, saved);
-    app.dispatch(&mut session, 42, &[], 5)?;
-    let equipped = app.dispatch(&mut session, 19, &wear_earring(slot, GEAR), 6)?;
+    app.dispatch(session, 42, &[], 5)?;
+    let equipped = app.dispatch(session, 19, &wear_gear(slot, template, worn), 6)?;
     assert_eq!(equipped[0].body[0], 1);
-    item.position = game::inventory::Position::worn(13)?;
-    let _ = login(&app, 11, 1);
+    item.position = game::inventory::Position::worn(u16::from(worn))?;
+    let _ = login(app, 11, 1);
     assert!(app.db.assets(2)?.items.contains(&item));
     Ok(())
 }
@@ -633,7 +691,7 @@ pub(super) fn native_collection_from_v50_pvf(app: &App, database: &std::path::Pa
         (slot, durability)
     );
     assert_eq!(&row[0x9a..0xaf], growth_block);
-    let wear = wear_earring(slot, gear);
+    let wear = wear_gear(slot, gear, 13);
     let equipped = app.dispatch(&mut session, 19, &wear, 3).unwrap();
     assert_eq!(equipped[0].body[0], 1);
     let actor = equipped
