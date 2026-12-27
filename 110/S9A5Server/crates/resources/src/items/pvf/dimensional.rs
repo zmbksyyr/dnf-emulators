@@ -77,13 +77,16 @@ pub(super) fn book(tokens: &[Token], jobs: &Jobs, registration: Registration) ->
             | "[need material]" | "[/need material]" | "[purchase limit]" | "[/purchase limit]"
             | "[mileage item version]" | "[daily purchase limit]" => (),
             "[minimum level]" | "[maximum level]" | "[cool time]" | "[check usable itemlevel]"
-            | "[usable job]" | "[action usable place]" => {
+            | "[usable job]" | "[action usable place]" | "[usable period]" => {
                 if fields.insert(tag, values).is_some() {
                     return None;
                 }
             }
             _ => return None,
         }
+    }
+    if !super::permanent_period(fields.get("[usable period]").copied()) {
+        return None;
     }
     let field = |name| fields.get(name).copied().unwrap_or_default();
     let minimum = match field("[minimum level]") {
@@ -165,13 +168,16 @@ pub(super) fn protection(tokens: &[Token], jobs: &Jobs) -> Option<AmplificationP
             | "[/action usable place]" | "[/action type]" | "[icon marks]" | "[/icon marks]"
             | "[item category]" | "[/item category]" | "[need material]" | "[/need material]" => (),
             "[action type]" | "[action usable place]" | "[stackable type]" | "[minimum level]"
-            | "[maximum level]" | "[check usable itemlevel]" | "[usable job]" => {
+            | "[maximum level]" | "[check usable itemlevel]" | "[usable job]" | "[usable period]" => {
                 if fields.insert(tag, values).is_some() {
                     return None;
                 }
             }
             _ => return None,
         }
+    }
+    if !super::permanent_period(fields.get("[usable period]").copied()) {
+        return None;
     }
     let field = |tag| fields.get(tag).copied().unwrap_or_default();
     if !matches!(field("[action type]"), [action] if text(Some(action), 6) == Some("[amplify protect equipment]"))
@@ -180,9 +186,7 @@ pub(super) fn protection(tokens: &[Token], jobs: &Jobs) -> Option<AmplificationP
         return None;
     }
     let places = field("[action usable place]");
-    if !places.is_empty() && (!places.iter().all(|place| {
-        matches!(text(Some(place), 6), Some("[all]" | "[village]" | "[seria room]" | "[dungeon]" | "[dont use assult]"))
-    }) || !places.iter().any(|place| matches!(text(Some(place), 6), Some("[all]" | "[village]")))) {
+    if !places.is_empty() && !super::allows_town_use(places) {
         return None;
     }
     let min = match field("[minimum level]") {
@@ -213,4 +217,34 @@ pub(super) fn protection(tokens: &[Token], jobs: &Jobs) -> Option<AmplificationP
 
 fn levels(min: i32, max: i32) -> Option<[u8; 2]> {
     (min <= max).then_some([u8::try_from(min).ok()?, u8::try_from(max).ok()?])
+}
+
+#[test]
+fn books_and_protection_accept_only_absent_or_single_zero_period() {
+    let tag = |name: &str| Token { kind: 3, value: 0, text: Some(name.into()) };
+    let word = |name: &str| Token { kind: 6, value: 0, text: Some(name.into()) };
+    let int = |value| Token { kind: 0, value, text: None };
+    let period = || tag("[usable period]");
+    let jobs = Jobs::default();
+    let registration = Registration { fixed_attribute: 0, count: 1, maximum_rank: None };
+    let book_fields = [tag("[stackable type]"), word("[etc]"), int(0)];
+    let guard_fields = [
+        tag("[stackable type]"), word("[material]"), int(0),
+        tag("[action type]"), word("[amplify protect equipment]"),
+    ];
+    for (extra, valid) in [
+        (vec![], true),
+        (vec![period(), int(0)], true),
+        (vec![period()], false),
+        (vec![period(), word("0")], false),
+        (vec![period(), int(-1)], false),
+        (vec![period(), int(7)], false),
+        (vec![period(), int(0), int(0)], false),
+        (vec![period(), int(0), period(), int(0)], false),
+        (vec![period(), int(0), tag("[expiration date]"), int(0)], false),
+    ] {
+        let script = |base: &[Token]| [base, extra.as_slice()].concat();
+        assert_eq!(book(&script(&book_fields), &jobs, registration).is_some(), valid, "{extra:?}");
+        assert_eq!(protection(&script(&guard_fields), &jobs).is_some(), valid, "{extra:?}");
+    }
 }

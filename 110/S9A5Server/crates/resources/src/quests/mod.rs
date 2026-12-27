@@ -532,6 +532,10 @@ impl Quest {
             && !self.excluded_characters.iter().any(matches)
     }
 
+    pub fn alternative_quest_ids(&self) -> impl Iterator<Item = u16> + '_ {
+        self.alternative_npcs.iter().map(|&(_, _, required)| required)
+    }
+
     pub fn npc(&self, original: u32, completed: &[u32]) -> u32 {
         let mut current = original;
         for &(source, replacement, required) in &self.alternative_npcs {
@@ -1692,6 +1696,32 @@ mod tests {
         let difficulty = invalid.iter().position(|token| token.text.as_deref() == Some("[dungeon info]")).unwrap() + 2;
         invalid[difficulty] = int(3);
         assert!(Quest::parse(501, &invalid, &items, &BTreeMap::new()).is_none());
+    }
+
+    #[test]
+    fn alternative_npc_history_is_independent_of_prerequisites() {
+        let field = |name: &str| Token { kind: 3, value: 0, text: Some(name.into()) };
+        let word = |name: &str| Token { kind: 6, value: 0, text: Some(name.into()) };
+        let int = |value| Token { kind: 0, value, text: None };
+        let mut data = [
+            field("[name]"), word("meeting"), field("[grade]"), word("[side]"),
+            field("[level]"), int(1), int(110), field("[npc index]"), int(11),
+            field("[type]"), word("[meet npc]"), field("[int data]"), int(12),
+            field("[complete npc index]"), int(12), field("[pre required quest]"), int(21),
+            field("[alternative npc index]"), int(12), int(13), word("[cleared quest]"), int(22),
+            field("[alternative npc index]"), int(13), int(14), word("[cleared quest]"), int(23),
+        ];
+        let parse = |tokens: &[Token]| Quest::parse(501, tokens, &ItemCatalog::default(), &BTreeMap::new());
+        let quest = parse(&data).unwrap();
+        assert!(quest.alternative_quest_ids().eq([22, 23]));
+        assert!(quest.prerequisites_met(&[21]));
+        assert!(!quest.prerequisites_met(&[22, 23]));
+        assert_eq!(quest.npc(12, &[21, 23]), 12);
+        assert_eq!(quest.npc(12, &[21, 22]), 13);
+        assert_eq!(quest.npc(12, &[21, 22, 23]), 14);
+        assert_eq!(quest.npc(11, &[21, 22, 23]), 11);
+        *data.last_mut().unwrap() = int(501);
+        assert!(parse(&data).is_none());
     }
 
     #[test]

@@ -241,7 +241,7 @@ impl QuestIndex {
                     .map(|(_, quest)| quest.progress.id),
             )
             .collect();
-        // 本次未载入前置任务的副本时，原先交付过的记录仍可作为后续任务的凭据。
+        // 只读取当前任务直接引用的历史。替代 NPC 也可能取决于本次未载入的已交任务。
         let mut history_only = BTreeMap::new();
         for (&id, quest) in native_quests.definitions() {
             let script = &native_quests.scripts()[&id];
@@ -253,10 +253,15 @@ impl QuestIndex {
                 .copied()
                 .chain(script.required_answers.iter().map(|&(id, _)| i32::from(id)))
                 .chain(quest.cascade_ids().map(i32::from))
+                .chain(quest.alternative_quest_ids().map(i32::from))
             {
                 if let Ok(previous) = u16::try_from(previous)
                     && native_quests.scripts().contains_key(&previous)
                     && native_quests.get(previous).is_none()
+                    && !milestones.definitions().any(|m| {
+                        m.id == resources::quests::quest_progress_id(previous)
+                            || m.client_quest == Some(previous)
+                    })
                 {
                     history_only.insert(resources::quests::quest_progress_id(previous), previous);
                 }

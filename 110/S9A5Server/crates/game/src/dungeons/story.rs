@@ -139,6 +139,48 @@ fn story_layers_return_to_the_right_map_and_clear_once() -> Result<()> {
     Ok(())
 }
 
+#[test]
+#[ignore = "需要 V50 S9A5_PVF_INPUT"]
+fn ordinary_candidate_rooms_replay_the_selected_map_until_clear() -> Result<()> {
+    use resources::dungeons::PvfDungeon;
+    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    let mut items = ItemCatalog::default();
+    let mut loader = resources::dungeons::DungeonLoader::new(&mut archive, None, None);
+    for (id, town, area, maze, gate, level, count, start, boss) in [
+        (86, 9, 1, 0, 15, 61, 9, 20307, 20314),
+        (86, 9, 1, 1, 15, 61, 9, 20303, 20310),
+        (87, 9, 1, 0, 15, 62, 9, 20321, 20329),
+        (92, 9, 1, 0, 15, 63, 14, 95149, 95164),
+        (92, 9, 1, 1, 15, 63, 14, 95149, 95162),
+        (154, 123, 2, 0, 5, 38, 14, 58864, 58877),
+    ] {
+        let source = PvfDungeon {
+            id,
+            town,
+            area,
+            maze,
+            selection: 0,
+            drops: Default::default(),
+            clear_experience: None,
+        };
+        let dungeon = loader
+            .configured(&source, &mut items)
+            .with_context(|| format!("副本 {id} 迷宫 {maze} 装配"))?;
+        assert_eq!(dungeon.story_quest(), None);
+        assert_eq!(dungeon.maximum_difficulty(), 0);
+        assert!(dungeon.matches_selection(gate));
+        assert!(!dungeon.allows_entry(level - 1, &[], &[]));
+        if id == 87 {
+            assert!(dungeon.rooms.iter().any(|room| room.map == 20322));
+            assert!(!dungeon.rooms.iter().any(|room| room.map == 20323));
+        }
+        assert_eq!((dungeon.rooms.len(), dungeon.rooms[0].map), (count, start));
+        assert_eq!(dungeon.rooms.last().unwrap().map, boss);
+        replay(&dungeon, boss).with_context(|| format!("副本 {id} 迷宫 {maze}"))?;
+    }
+    Ok(())
+}
+
 fn replay(dungeon: &SoloDungeon, goal: u32) -> Result<()> {
     let mut path = vec![dungeon.rooms.len() - 1];
     let mut previous = BTreeMap::new();

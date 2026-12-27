@@ -89,11 +89,7 @@ impl Assets {
                 "不支持此耐久实例"
             );
             let price = definition.repair.context("缺少该装备的普通修理价格")?;
-            let base = price
-                .price
-                .checked_mul(i32::from(price.grade) + 5)
-                .context("修理价格超出范围")?
-                / 10;
+            let base = i64::from(price.price) * (i64::from(price.grade) + 5) / 10;
             let amount = (base as f32 * price.rate / f32::from(maximum)
                 * f32::from(maximum - current)
                 + 0.5)

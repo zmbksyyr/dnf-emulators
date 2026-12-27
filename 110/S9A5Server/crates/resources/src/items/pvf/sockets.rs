@@ -61,6 +61,7 @@ pub(super) fn material(tokens: &[Token], jobs: &Jobs, kind: Kind) -> Option<Sock
     let mut action = None;
     let mut stack = None;
     let mut places = None;
+    let mut period = None;
     for (tag, values) in sections(tokens) {
         match tag {
             "[minimum level]" => {
@@ -71,10 +72,12 @@ pub(super) fn material(tokens: &[Token], jobs: &Jobs, kind: Kind) -> Option<Sock
                 let [level] = values else { return None };
                 if maximum.replace(u8::try_from(integer(Some(level))?).ok()?).is_some() { return None; }
             }
-            "[usable job]" if owners.replace(values).is_none() => (),
-            "[stackable type]" if stack.replace(values).is_none() => (),
-            "[action type]" if action.replace(values).is_none() => (),
-            "[action usable place]" if places.replace(values).is_none() => (),
+            "[usable job]" if owners.is_none() => owners = Some(values),
+            "[stackable type]" if stack.is_none() => stack = Some(values),
+            "[action type]" if action.is_none() => action = Some(values),
+            "[action usable place]" if places.is_none() => places = Some(values),
+            "[usable period]" if period.is_none() => period = Some(values),
+            "[usable job]" | "[stackable type]" | "[action type]" | "[action usable place]" => return None,
             "[avatar emblem target type]" if kind == Kind::Emblem && !values.is_empty() => {
                 for value in values { mask |= color(value)?; }
             }
@@ -85,7 +88,7 @@ pub(super) fn material(tokens: &[Token], jobs: &Jobs, kind: Kind) -> Option<Sock
         }
     }
     let [system, tab] = stack? else { return None };
-    if integer(Some(tab)) != Some(0) {
+    if integer(Some(tab)) != Some(0) || !super::permanent_period(period) {
         return None;
     }
     let valid = match (kind, text(Some(system), 6)?, action) {
@@ -96,14 +99,8 @@ pub(super) fn material(tokens: &[Token], jobs: &Jobs, kind: Kind) -> Option<Sock
         (Kind::Emblem, "[avatar emblem]", None) => mask != 0,
         _ => false,
     };
-    if !valid {
+    if !valid || places.is_some_and(|values| !super::allows_town_use(values)) {
         return None;
-    }
-    if let Some(places) = places {
-        if !places.iter().any(|tag| text(Some(tag), 6) == Some("[village]"))
-            || !places.iter().all(|tag| matches!(text(Some(tag), 6), Some("[village]" | "[seria room]" | "[dont use assult]"))) {
-            return None;
-        }
     }
     if maximum.is_some_and(|level| level < minimum.unwrap_or(0)) {
         return None;
@@ -162,4 +159,55 @@ fn color(token: &Token) -> Option<u16> {
         "[All socket]" => 0xffff,
         _ => return None,
     })
+}
+
+#[test]
+fn socket_materials_accept_town_places_without_overriding_restrictions() {
+    let tag = |name: &str| Token { kind: 3, value: 0, text: Some(name.into()) };
+    let word = |name: &str| Token { kind: 6, value: 0, text: Some(name.into()) };
+    let int = |value| Token { kind: 0, value, text: None };
+    let place = || tag("[action usable place]");
+    let period = || tag("[usable period]");
+    let mut jobs = Jobs::default();
+    jobs.labels.insert("[swordman]".into(), 0);
+    for (kind, system, details, mask) in [
+        (Kind::Equipment, "[etc]", vec![tag("[action type]"), word("[add equipment socket]")], 0),
+        (Kind::Avatar, "[waste]", vec![tag("[action type]"), word("[add avatar socket]"), int(2)], 0),
+        (Kind::Emblem, "[avatar emblem]", vec![
+            tag("[avatar emblem target type]"), word("[A socket]"),
+            tag("[avatar emblem target type]"), word("[C socket]"),
+        ], 5),
+    ] {
+        let mut base = vec![
+            tag("[stackable type]"), word(system), int(0),
+            tag("[usable job]"), word("[swordman]"), tag("[maximum level]"), int(110),
+        ];
+        base.extend_from_slice(&details);
+        let read = |extra: &[Token]| material(&[base.as_slice(), extra].concat(), &jobs, kind);
+        for allowed in [
+            vec![], vec![period(), int(0)], vec![place(), word("[all]")],
+            vec![place(), word("[village]"), word("[dungeon]")],
+        ] {
+            let item = read(&allowed).unwrap();
+            assert_eq!((item.mask, item.avatar_drill, item.maximum), (mask, kind == Kind::Avatar, Some(110)));
+            assert_eq!(item.jobs, [0]);
+        }
+        for invalid in [
+            vec![place()],
+            vec![place(), word("[dungeon]")],
+            vec![place(), word("[village]"), word("[unknown]")],
+            vec![place(), word("[dungeon]"), place(), word("[village]")],
+            vec![tag("[usable job]"), word("[all]")],
+            vec![tag("[stackable type]"), word(system), int(0)],
+            vec![period()],
+            vec![period(), int(7)],
+            vec![period(), int(0), period(), int(0)],
+            vec![period(), int(0), tag("[expiration date]"), int(0)],
+        ] {
+            assert!(read(&invalid).is_none());
+        }
+        if kind != Kind::Emblem {
+            assert!(read(&details).is_none());
+        }
+    }
 }
