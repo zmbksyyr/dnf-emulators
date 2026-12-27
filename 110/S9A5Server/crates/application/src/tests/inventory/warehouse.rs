@@ -556,3 +556,91 @@ fn personal_warehouse_ticket_commits_and_reopens_high_slots() {
     std::fs::remove_file(database).unwrap();
     std::fs::remove_file(items).unwrap();
 }
+
+#[test]
+fn full_personal_warehouse_keeps_locked_stack_and_rejects_closed_slots() -> anyhow::Result<()> {
+    use game::inventory::Position;
+
+    let database =
+        std::env::temp_dir().join(format!("warehouse-full-{}.sqlite", std::process::id()));
+    let items = database.with_extension("json");
+    std::fs::write(
+        &items,
+        br#"[{"template":11,"name":"Ore","max_stack":10,"client_material":810011,"bag_page":"materials"}]"#,
+    )?;
+    let config = crate::Config {
+        database: database.clone(),
+        items: Some(items.clone()),
+        ..Default::default()
+    };
+    let app = App::fixture_from_config(&config)?;
+    request(
+        &app,
+        2,
+        0,
+        json!({"action":"grant","template":11,"quantity":87}),
+    )?;
+    let (mut session, _) = crate::tests::login(&app, 11, 1);
+    for slot in 0..8 {
+        let deposit = charm_move(121 + slot, 810011, 2, slot, 0);
+        app.dispatch(&mut session, 19, &deposit, 0)?;
+    }
+    app.dispatch(&mut session, wire::sorting::LOCK, &[2, 7, 0], 0)?;
+    let before = app.db.assets(2)?;
+    for (slot, target) in [(6, 810011), (7, 810011), (8, 0)] {
+        let mut split = charm_move(129, 810011, 2, slot, target);
+        split[7] = 1;
+        assert!(app.dispatch(&mut session, 19, &split, 0).is_err());
+        assert_eq!(app.db.assets(2)?, before);
+    }
+
+    let swap = |left, right| {
+        let mut slots: Vec<_> = (0..resources::items::MAX_WAREHOUSE_CAPACITY).collect();
+        slots.swap(left, right);
+        let mut body = vec![2, 22];
+        body.extend(resources::items::MAX_WAREHOUSE_CAPACITY.to_le_bytes());
+        body.extend(slots.into_iter().flat_map(u16::to_le_bytes));
+        body
+    };
+    let mut recent = crate::replay::RecentRequests::default();
+    for rejected in [swap(6, 7), swap(6, 8)] {
+        assert!(
+            recent
+                .dispatch(&app, &mut session, 20, 1, &rejected, 0)
+                .is_err()
+        );
+        assert_eq!(app.db.assets(2)?, before);
+    }
+    let valid = swap(0, 1);
+    let sorted = recent.dispatch(&app, &mut session, 20, 1, &valid, 0)?;
+    let mut expected = before;
+    expected.revision += 1;
+    for item in &mut expected.items {
+        if item.position == Position::warehouse(0)? {
+            item.position = Position::warehouse(1)?;
+        } else if item.position == Position::warehouse(1)? {
+            item.position = Position::warehouse(0)?;
+        }
+    }
+    expected.items.sort_by_key(|item| item.position);
+    let retry = recent.dispatch(&app, &mut session, 20, 1, &valid, 0)?;
+    assert_eq!(retry[0].body[0], 0);
+    assert_eq!(retry[1], sorted[1]);
+    assert_eq!(app.db.assets(2)?, expected);
+    drop(app);
+
+    let app = App::fixture_from_config(&config)?;
+    assert_eq!(app.db.assets(2)?, expected);
+    let (_, entered) = crate::tests::login(&app, 11, 1);
+    assert!(entered.contains(&sorted[1]));
+    let warehouse = &sorted[1].body;
+    assert_eq!(&warehouse[..5], &[2, 8, 0, 8, 0]);
+    let last = 5 + 7 * 203;
+    assert_eq!(wire::u16at(warehouse, last)?, 7);
+    assert_eq!(wire::u32at(warehouse, last + 6)?, 10);
+    assert_eq!(warehouse[last + 0x60], 1);
+    drop(app);
+    std::fs::remove_file(database)?;
+    std::fs::remove_file(items)?;
+    Ok(())
+}
