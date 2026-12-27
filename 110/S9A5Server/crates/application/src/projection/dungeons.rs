@@ -11,10 +11,14 @@ pub(crate) fn clear_packets(
         .chain(definition.tutorial.is_none().then(solo::cleared))
 }
 
-pub(crate) fn settlement(started: u64, cleared: u64) -> [Packet; 3] {
+pub(crate) fn settlement(
+    started: u64,
+    cleared: u64,
+    earned: &game::dungeons::experience::Experience,
+) -> [Packet; 3] {
     [
         solo_result::accepted(),
-        solo_result::elapsed(started, cleared),
-        solo_result::rewards(),
+        solo_result::elapsed(started, cleared, earned.score),
+        solo_result::rewards(earned),
     ]
 }

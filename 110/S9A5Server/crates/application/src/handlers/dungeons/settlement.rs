@@ -16,7 +16,13 @@ impl Session {
         let packets = match op {
             46 => {
                 let end = run.settle(definition)?;
-                crate::projection::dungeons::settlement(run.started, end).into()
+                // 有通关收益时，等候选分项入账再生成结果，不能用清场前的账本。
+                if definition.clear_reward(run.difficulty) == 0 {
+                    crate::projection::dungeons::settlement(run.started, end, &run.experience)
+                        .into()
+                } else {
+                    Vec::new()
+                }
             }
             69 if run.can_confirm_result() => vec![a(69, [1])],
             70 | 71 => {
@@ -58,9 +64,16 @@ impl App {
         packets: &mut Vec<Packet>,
     ) -> Result<()> {
         let character = next.selected.context("缺少结算角色")?;
-        let after = next.solo.as_ref().context("缺少结算战局")?;
+        let after = next.solo.as_mut().context("缺少结算战局")?;
+        let at = after.cleared.context("缺少清场时间")?;
+        let started = after.started;
         if before.settled {
             let role = self.db.get(character)?;
+            packets.extend(crate::projection::dungeons::settlement(
+                started,
+                at,
+                &after.experience,
+            ));
             packets.extend(crate::projection::experience::experience(
                 &role,
                 &self.resources.catalog,
@@ -68,15 +81,23 @@ impl App {
             )?);
             next.refresh_role(role);
         } else {
-            let (role, updates) = self.db.settle_solo(character, before, after, |role| {
-                let old_level = role.level;
-                role.gain_experience(&self.resources.catalog, u64::from(experience))?;
-                crate::projection::experience::experience(
-                    role,
-                    &self.resources.catalog,
-                    old_level != role.level,
-                )
-            })?;
+            let reward = game::dungeons::experience::Reward::Clear {
+                base: experience,
+                dungeon: after.dungeon_id(),
+                difficulty: after.difficulty,
+                elapsed_ms: at.saturating_sub(after.started).saturating_mul(1000),
+                members: 1,
+            };
+            let (inspect, award) = self.battle_award(character, at, reward);
+            let (role, updates) =
+                self.db
+                    .settle_solo(character, before, after, inspect, |role, ledger, worn| {
+                        let growth = award(role, ledger, worn)?;
+                        let mut result =
+                            Vec::from(crate::projection::dungeons::settlement(started, at, ledger));
+                        result.extend(growth);
+                        Ok(result)
+                    })?;
             next.refresh_role(role);
             packets.extend(updates);
         }

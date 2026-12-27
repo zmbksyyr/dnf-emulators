@@ -33,6 +33,7 @@ impl App {
                         created: false,
                         last_town: None,
                         pending_tutorial: None,
+                        clear_potion: None,
                     };
                     role.refresh(c, false)?;
                     role.points(c)?;

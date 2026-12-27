@@ -111,7 +111,7 @@ fn percent(values: &[Token]) -> Result<f64> {
 
 pub struct ClearExperience {
     base: BTreeMap<u8, u32>,
-    normal_rate: f64,
+    rates: Vec<f64>,
     weights: BTreeMap<u32, f64>,
 }
 
@@ -128,18 +128,17 @@ impl ClearExperience {
         ) else {
             return Ok(None);
         };
-        let [normal, ..] = *difficulties else {
-            anyhow::bail!("副本经验缺少普通难度倍率")
-        };
+        ensure!(!difficulties.is_empty(), "副本经验缺少普通难度倍率");
         let [clear] = *clear else {
             anyhow::bail!("副本经验缺少通关倍率")
         };
-        let normal_rate = factor(normal)
+        let clear_rate = factor(clear)
             .filter(|rate| *rate >= 0.0)
-            .context("副本难度经验倍率无效")?
-            * factor(clear)
-                .filter(|rate| *rate >= 0.0)
-                .context("副本通关经验倍率无效")?;
+            .context("副本通关经验倍率无效")?;
+        let rates = difficulties.iter().map(|token| {
+            factor(token).filter(|rate| *rate >= 0.0).map(|v| v * clear_rate)
+                .context("副本难度经验倍率无效")
+        }).collect::<Result<_>>()?;
         let (rows, rest) = fields
             .get(WEIGHT)
             .copied()
@@ -164,12 +163,12 @@ impl ClearExperience {
             .collect();
         Ok(Some(Self {
             base,
-            normal_rate,
+            rates,
             weights,
         }))
     }
 
-    pub(super) fn amount(&self, dungeon: u32, basis: u8, header: &[(&str, &[Token])]) -> u32 {
+    pub(super) fn amounts(&self, dungeon: u32, basis: u8, header: &[(&str, &[Token])]) -> [u32; 5] {
         let mut declarations = header
             .iter()
             .filter_map(|(tag, values)| (*tag == WEIGHT).then_some(*values));
@@ -177,27 +176,22 @@ impl ClearExperience {
             None => None,
             Some([value]) if declarations.next().is_none() => match factor(value) {
                 Some(value) => Some(value).filter(|value| *value >= 0.0),
-                None => return 0,
+                None => return [0; 5],
             },
-            _ => return 0,
+            _ => return [0; 5],
         };
         let weight = explicit
             .or_else(|| self.weights.get(&dungeon).copied())
             .unwrap_or(1.0);
-        let amount = self
-            .base
-            .get(&basis)
-            .map_or(0.0, |&base| f64::from(base) * self.normal_rate * weight)
-            .floor();
-        if amount <= f64::from(u32::MAX) {
-            amount as u32
-        } else {
-            0
-        }
+        let base = f64::from(self.base.get(&basis).copied().unwrap_or_default());
+        std::array::from_fn(|i| {
+            let value = (base * self.rates.get(i).copied().unwrap_or_default() * weight).floor();
+            if value <= f64::from(u32::MAX) { value as u32 } else { 0 }
+        })
     }
 }
 
-fn factor(token: &Token) -> Option<f64> {
+pub(super) fn factor(token: &Token) -> Option<f64> {
     let value = match token.kind {
         0 => f64::from(token.value),
         2 => f32::from_bits(token.value as u32)

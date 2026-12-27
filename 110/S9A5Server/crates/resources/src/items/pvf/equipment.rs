@@ -42,6 +42,7 @@ pub(super) struct Fields<'a> {
     special_shop_cost: bool,
     repair: Vec<(&'static str, i32)>,
     fame: Option<i32>,
+    kill_experience_bp: Option<u32>,
     fame_addition: Option<i32>,
     fame_table: Option<(String, i32)>,
     fame_excluded: bool,
@@ -124,6 +125,9 @@ impl<'a> Fields<'a> {
                 if blocks.is_empty() {
                     match (key, values) {
                         ("[fame value]", [value]) => fields.fame = integer(Some(value)),
+                        ("[exp advantage]", [value]) => {
+                            fields.kill_experience_bp = crate::dungeons::basis_points(value, 100);
+                        }
                         ("[add fame value]", [value]) => fields.fame_addition = integer(Some(value)),
                         ("[fame table]", [name, index]) => {
                             fields.fame_table = text(Some(name), 6)
@@ -618,6 +622,7 @@ pub(super) fn definition(
             max_stack: 1,
             equipment_slot: (!matches!(category, Category::Jade | Category::Charm | Category::FusionStone)).then_some(slot),
             fame: item_fame(chain, fame),
+            kill_experience_bp: chain.iter().find_map(|layer| layer.kill_experience_bp).unwrap_or_default(),
             enhancement_fame_rarity,
             enhancement_grade,
             reinforcement_blocked: category == Category::FusionStone || chain.iter().any(|layer| layer.reinforcement_blocked),

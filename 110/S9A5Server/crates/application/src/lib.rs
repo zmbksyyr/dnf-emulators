@@ -14,9 +14,11 @@ mod tests;
 pub use bootstrap::prepare;
 pub use config::{Config, PvfConfig, SoloConfig};
 pub use game::accounts::AccountId;
+pub use game::dungeons::experience::Benefits as DungeonBenefits;
 pub use session::ClientSession;
 
 pub struct App {
+    dungeon_benefits: Option<Box<dyn Fn(AccountId, u16, u64) -> DungeonBenefits + Send + Sync>>,
     db: store::Store,
     resources: bootstrap::Resources,
     wire: wire::Templates,

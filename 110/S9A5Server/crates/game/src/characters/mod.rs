@@ -14,6 +14,8 @@ pub struct Role {
     pub level: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub experience: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clear_potion: Option<crate::dungeons::experience::ClearPotion>,
     pub stage: u8,
     pub bonus_sp: i32,
     pub bonus_tp: i32,
@@ -45,6 +47,7 @@ impl Role {
             grow,
             level: 1,
             experience: None,
+            clear_potion: None,
             stage: 0,
             bonus_sp: 0,
             bonus_tp: 0,

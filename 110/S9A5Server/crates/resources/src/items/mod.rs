@@ -30,6 +30,8 @@ pub struct ItemDefinition {
     pub equipment_slot: Option<u8>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub fame: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub kill_experience_bp: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enhancement_fame_rarity: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -255,10 +257,20 @@ pub fn shared_material_template(slot: u16) -> Option<u32> {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct UseRecipe {
-    pub reward: crate::quests::milestones::RewardItem,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clear_boost: Option<ClearBoost>,
+    // 原生恢复品没有背包产物，调试配方仍须指定产物。
+    pub reward: Option<crate::quests::milestones::RewardItem>,
     pub cooldown_group: u32,
     pub cooldown_seconds: u32,
     pub scene: UseScene,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+pub struct ClearBoost {
+    pub basis_points: u32,
+    pub seconds: u32,
+    pub maximum_level: u8,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -480,6 +492,7 @@ impl ItemCatalog {
                 enhancement_fame_rarity: source.and_then(|item| item.enhancement_fame_rarity),
                 enhancement_grade: source.and_then(|item| item.enhancement_grade),
                 reinforcement_discount: None,
+                kill_experience_bp: 0,
                 amplification_discount: None,
                 reinforcement_blocked: source.is_some_and(|item| item.reinforcement_blocked),
                 forging_blocked: source.is_some_and(|item| item.forging_blocked),

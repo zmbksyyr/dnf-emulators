@@ -34,6 +34,28 @@ pub(crate) fn edit_at_revision(
 }
 
 impl Store {
+    pub fn use_consumable<T>(
+        &self,
+        character: u16,
+        revision: i64,
+        consume: impl FnOnce(&mut Assets, &mut game::Role) -> Result<T>,
+    ) -> Result<(game::Role, T)> {
+        self.write(|tx| {
+            let account = self.account_id();
+            let mut role = crate::characters::load_role(tx, account, character)?;
+            let previous = role.clear_potion;
+            let before = read::load_at_revision(tx, self.asset_scope(), character, Some(revision))?;
+            let mut after = before.clone();
+            let output = consume(&mut after, &mut role)?;
+            anyhow::ensure!(role.id == character, "角色编号不可变更");
+            save(tx, self.asset_scope(), character, before, after)?;
+            if previous != role.clear_potion {
+                crate::characters::save_role(tx, account, &role)?;
+            }
+            Ok((role, output))
+        })
+    }
+
     pub fn update_legacy_bags(&self, update: impl Fn(&mut Assets)) -> Result<()> {
         self.write(|tx| {
             let characters = tx

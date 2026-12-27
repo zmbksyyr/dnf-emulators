@@ -20,6 +20,8 @@ use std::{collections::BTreeMap, fs, path::Path};
 use store::Store;
 
 pub(crate) struct Resources {
+    pub(crate) experience: resources::dungeons::ExperienceTables,
+    pub(crate) equipment_experience: bool,
     pub(crate) catalog: Catalog,
     pub(crate) items: ItemCatalog,
     pub(crate) milestones: MilestoneCatalog,
@@ -219,6 +221,11 @@ impl App {
         } else {
             None
         };
+        let experience = archive
+            .as_mut()
+            .map(resources::dungeons::ExperienceTables::load)
+            .transpose()?
+            .unwrap_or_default();
         let mut solo_dungeons = BTreeMap::<u32, Vec<SoloDungeon>>::new();
         let mut loader = archive.as_mut().map(|archive| {
             resources::dungeons::DungeonLoader::new(
@@ -476,9 +483,12 @@ impl App {
         )?;
         db.update_legacy_bags(|assets| assets.relocate_legacy_materials(&items))?;
         profile.mark("database");
+        let equipment_experience = items.definitions().any(|item| item.kill_experience_bp > 0);
         Ok(Self {
             shared_materials: config.shared_materials,
             resources: Resources {
+                experience,
+                equipment_experience,
                 catalog: c,
                 items,
                 milestones,
@@ -496,6 +506,7 @@ impl App {
             },
             db,
             wire,
+            dungeon_benefits: None,
         })
     }
     pub fn summary(&self) -> Result<String> {

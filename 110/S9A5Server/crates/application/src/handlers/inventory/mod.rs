@@ -91,7 +91,8 @@ impl App {
             let id = s.selected.context("缺少道具使用角色")?;
             let request = crate::diagnostics::parsed(wire::consumables::UseItem::parse(b))?;
             crate::diagnostics::record(|f| f.item = Some(request.template));
-            return self.edit_player_assets(id, |_, assets, role| {
+            let revision = self.db.asset_revision(id)?;
+            let (role, packets) = self.db.use_consumable(id, revision, |assets, role| {
                 let before = assets.clone();
                 assets.use_item(
                     &self.resources.items,
@@ -117,7 +118,9 @@ impl App {
                     &self.resources.items,
                 )?);
                 Ok(packets)
-            });
+            })?;
+            s.refresh_role(role);
+            return Ok(packets);
         }
         if op == 400 {
             ensure!(

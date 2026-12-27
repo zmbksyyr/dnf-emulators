@@ -1,4 +1,5 @@
 use super::*;
+use crate::items::{UseRecipe, UseScene};
 
 impl ItemCatalog {
     pub(super) fn merge_stackables(
@@ -31,6 +32,7 @@ impl ItemCatalog {
             let ids = &entries[path];
             let mut ticket = false;
             let mut quest = false;
+            let mut clear_boost = false;
             let mut legacy_acquisition = false;
             let mut enchant_table = false;
             let mut device = None;
@@ -43,6 +45,7 @@ impl ItemCatalog {
             for (i, token) in tokens.iter().enumerate() {
                 let Some(tag) = token.text.as_deref() else { continue };
                 match (token.kind, tag) {
+                    (3, "[exp bonus rate]") => clear_boost = true,
                     (3, "[stackable type]") => {
                         let fields = &tokens[i + 1..];
                         quest |= text(fields.first(), 6) == Some("[quest]");
@@ -78,7 +81,7 @@ impl ItemCatalog {
             let story_food = matches!(path, "stackable/food_strawberry.stk" | "stackable/plant_lamihwaleaf.stk");
             if !ticket && !enhancement && protection.is_none() && bead.is_none() && socket_material.is_none()
                 && !quest && !legacy_acquisition && !path.starts_with("stackable/material/")
-                && !story_food
+                && !story_food && !clear_boost
                 && !ids.iter().any(|&id| dimensional.contains_key(&id) || crate::items::shared_material_slot(id).is_some())
             {
                 return Ok(());
@@ -244,6 +247,39 @@ fn fixed_enhancement_ticket(
     Some(FixedEnhancementTicket { target_level: level, success_chance, role_maximum, equipment_levels, jobs: allowed })
 }
 
+fn experience_potion(fields: &HashMap<&str, &[Token]>) -> Option<UseRecipe> {
+    let [amount] = *fields.get("[exp bonus rate]")? else { return None };
+    let [duration, target] = *fields.get("[stat change duration]")? else { return None };
+    let [job] = *fields.get("[usable job]")? else { return None };
+    let [cooldown] = *fields.get("[cool time]")? else { return None };
+    let [group] = *fields.get("[cooltime group]")? else { return None };
+    if text(Some(target), 6)? != "myself" || text(Some(job), 6)? != "[all]"
+        || fields.contains_key("[action type]") || fields.contains_key("[action usable place]")
+        || fields.contains_key("[total usable count]") {
+        return None;
+    }
+    let seconds = |value: &Token| {
+        let ms = u32::try_from(integer(Some(value))?).ok()?;
+        (ms > 0 && ms % 1000 == 0).then_some(ms / 1000)
+    };
+    let maximum_level = match fields.get("[maximum level]").copied() {
+        None => u8::MAX,
+        Some([level]) => u8::try_from(integer(Some(level))?).ok()?,
+        _ => return None,
+    };
+    Some(UseRecipe {
+        clear_boost: Some(crate::items::ClearBoost {
+            basis_points: crate::dungeons::basis_points(amount, 10000).filter(|v| *v > 0)?,
+            seconds: seconds(duration)?,
+            maximum_level,
+        }),
+        reward: None,
+        cooldown_group: u32::try_from(integer(Some(group))?).ok()?,
+        cooldown_seconds: seconds(cooldown)?,
+        scene: UseScene::Combat,
+    })
+}
+
 fn stackable_definition(
     id: u32,
     tokens: &[Token],
@@ -265,6 +301,7 @@ fn stackable_definition(
         if text(Some(operation), 6) == Some("+") && integer(Some(amount)) == Some(story_food.1)
             && integer(Some(cadence)) == Some(1000) && text(Some(target), 6) == Some("myself"));
     let type_fields = field("[stackable type]");
+    let mut use_recipe = None;
     let page = match (
         ticket,
         text(type_fields.first(), 6)?,
@@ -273,6 +310,10 @@ fn stackable_definition(
         (true, "[etc]", 0) => BagPage::Consumables,
         (false, "[etc]", 0 | 1) if equipment_consumable => BagPage::Consumables,
         (false, "[enchant waste]", 0) if equipment_consumable => BagPage::Consumables,
+        (false, "[waste]", 0) if fields.contains_key("[exp bonus rate]") => {
+            use_recipe = Some(Box::new(experience_potion(&fields)?));
+            BagPage::Consumables
+        }
         (false, "[waste]", 0) if equipment_consumable => BagPage::Consumables,
         (false, "[waste]", 5) if story_food => BagPage::Consumables,
         (false, "[upgradable legacy]", 1) if equipment_consumable => BagPage::Consumables,
@@ -400,6 +441,7 @@ fn stackable_definition(
         _ => None,
     };
     let ordinary_gold = !ticket && !enhancement_ticket && !equipment_consumable && !quest && !story_food
+        && !fields.contains_key("[exp bonus rate]")
         && !fields.keys().any(|tag| special_shop_cost(tag));
     Some(ItemDefinition {
         template: id,
@@ -414,6 +456,7 @@ fn stackable_definition(
         enhancement_fame_rarity: None,
         enhancement_grade: None,
         reinforcement_discount: None,
+        kill_experience_bp: 0,
         amplification_discount: None,
         reinforcement_blocked: false,
         forging_blocked: false,
@@ -431,8 +474,8 @@ fn stackable_definition(
         dimensional_blocked: false,
         dimensional_role_levels: None,
         minimum_level,
-        consumable: false,
-        use_recipe: None,
+        consumable: use_recipe.is_some(),
+        use_recipe,
         buy_price: price.filter(|_| ordinary_gold).map(i64::from),
         sell_price: sale_value
             .map(|value| i64::from(value / 5))

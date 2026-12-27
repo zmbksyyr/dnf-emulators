@@ -100,10 +100,165 @@ fn solo_kill_awards_experience_and_quest_progress_in_one_checkpoint() {
             .any(|packet| packet.kind == 0 && packet.id == 37)
     );
     assert_eq!(app.db.get(1).unwrap().experience, Some(250));
+    let ledger = &session.solo.as_ref().unwrap().experience;
+    assert_eq!((ledger.boss, ledger.kill_total()), (250, 250));
     drop(app);
     drop(sql);
     for file in [catalog_file, dungeon, milestones, database] {
         std::fs::remove_file(file).unwrap();
     }
     std::fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn dungeon_benefits_credit_only_available_experience() {
+    use game::{
+        Repository,
+        dungeons::experience::{Benefits, ClearPotion, Experience, Reward, Rules},
+    };
+    let mut app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        ..Default::default()
+    })
+    .unwrap();
+    app.resources.catalog.experience = (0..110).map(|n| n * 1000).collect();
+    let mut role = app.db.get(1).unwrap();
+    let rules = || Rules {
+        catalog: &app.resources.catalog,
+        items: &app.resources.items,
+        tables: &app.resources.experience,
+    };
+    let benefits = Benefits {
+        guild_clear_bp: 500,
+        guild_npc_bp: 1000,
+        returning_bp: 1000,
+        avatar_bp: 1000,
+        creature_bp: 1000,
+        pc_room: Some(7),
+        lucky_clear_bp: 1000,
+        lucky_party_bp: 1000,
+        event_clear_bp: 1000,
+        ..Default::default()
+    };
+    role.clear_potion = Some(ClearPotion {
+        basis_points: 10000,
+        expires_at: 100,
+    });
+    let reward = Reward::Clear {
+        base: 101,
+        dungeon: 1,
+        difficulty: 0,
+        elapsed_ms: 1000,
+        members: 1,
+    };
+    let mut ledger = Experience::default();
+    assert_eq!(
+        ledger
+            .credit(&mut role, rules(), reward, benefits, &[], 100)
+            .unwrap(),
+        141
+    );
+    assert_eq!(ledger.clear_total(), 141);
+    assert_eq!(
+        (
+            ledger.potion,
+            ledger.guild,
+            ledger.lucky_party,
+            ledger.avatar,
+            ledger.creature
+        ),
+        (0, 10, 0, 0, 0)
+    );
+    let cap = *app.resources.catalog.experience.last().unwrap();
+    role.experience = Some(cap - 104);
+    let mut last = Experience::default();
+    assert_eq!(
+        last.credit(&mut role, rules(), reward, benefits, &[], 101)
+            .unwrap(),
+        104
+    );
+    assert_eq!((last.clear, last.guild, last.clear_total()), (101, 3, 104));
+    assert_eq!(role.experience, Some(cap));
+    assert_eq!(
+        last.credit(
+            &mut role,
+            rules(),
+            Reward::Kill {
+                base: 101,
+                boss: true,
+                clears_dungeon: true
+            },
+            benefits,
+            &[],
+            102
+        )
+        .unwrap(),
+        0
+    );
+    assert_eq!(last.kill_total(), 0);
+}
+
+#[test]
+fn pc_room_uses_only_the_finishing_kill_and_premium_table() {
+    use game::{
+        Repository,
+        dungeons::experience::{Benefits, Experience, Reward, Rules},
+    };
+    let mut app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        ..Default::default()
+    })
+    .unwrap();
+    app.resources.catalog.experience = (0..110).map(|n| n * 1000).collect();
+    app.resources.experience.premium.insert(7, 1750);
+    let mut role = app.db.get(1).unwrap();
+    let mut ledger = Experience::default();
+    let benefits = Benefits {
+        pc_room: Some(7),
+        ..Default::default()
+    };
+    for (reward, expected) in [
+        (
+            Reward::Kill {
+                base: 900,
+                boss: true,
+                clears_dungeon: false,
+            },
+            900,
+        ),
+        (
+            Reward::Kill {
+                base: 101,
+                boss: false,
+                clears_dungeon: true,
+            },
+            118,
+        ),
+        (
+            Reward::Clear {
+                base: 500,
+                dungeon: 1,
+                difficulty: 0,
+                elapsed_ms: 1000,
+                members: 1,
+            },
+            500,
+        ),
+    ] {
+        let rules = Rules {
+            catalog: &app.resources.catalog,
+            items: &app.resources.items,
+            tables: &app.resources.experience,
+        };
+        assert_eq!(
+            ledger
+                .credit(&mut role, rules, reward, benefits, &[], 100)
+                .unwrap(),
+            expected
+        );
+    }
+    assert_eq!(
+        (ledger.pc_room, ledger.kill_total(), ledger.clear_total()),
+        (17, 1018, 500)
+    );
 }

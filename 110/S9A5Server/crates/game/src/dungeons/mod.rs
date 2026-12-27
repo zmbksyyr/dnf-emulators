@@ -1,3 +1,4 @@
+pub mod experience;
 mod lifecycle;
 
 use anyhow::{Context, Result, ensure};
@@ -26,6 +27,7 @@ pub struct Drop {
 }
 
 pub struct Defeat {
+    pub boss: bool,
     pub template: u32,
     pub experience: u32,
     pub drops: Vec<Drop>,
@@ -45,6 +47,8 @@ struct ClearedRoom {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Run {
     pub id: u64,
+    #[serde(default, skip_serializing_if = "experience::Experience::empty")]
+    pub experience: experience::Experience,
     pub room: usize,
     pub loaded: bool,
     pub dead: bool,
@@ -83,6 +87,7 @@ impl Run {
     pub fn new(id: u64, now: u64, dungeon: &SoloDungeon) -> Self {
         let mut run = Self {
             id,
+            experience: Default::default(),
             room: 0,
             loaded: false,
             dead: false,
@@ -455,6 +460,7 @@ impl Run {
             self.cleared = Some(now);
         }
         Ok(Some(Defeat {
+            boss: monster.boss,
             template: monster.template,
             experience: if grants_drops { monster.experience } else { 0 },
             drops,

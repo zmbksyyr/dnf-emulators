@@ -87,6 +87,7 @@ impl App {
                     progress.killed = grants_drops.then_some((key, defeat.template));
                     if reporter == id {
                         progress.experience = defeat.experience;
+                        progress.boss = defeat.boss;
                     }
                     progress.cleared = defeat.cleared;
                     progress.cleared_map = defeat.cleared_map;

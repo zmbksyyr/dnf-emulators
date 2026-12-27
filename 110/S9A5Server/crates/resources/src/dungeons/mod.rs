@@ -1,5 +1,8 @@
 mod entrance;
+mod bonuses;
 mod experience;
+pub use bonuses::ExperienceTables;
+pub(crate) use bonuses::basis_points;
 mod loot;
 mod pvf;
 
@@ -46,6 +49,8 @@ pub struct SoloDungeon {
     pub rooms: Vec<Arc<Room>>,
     #[serde(default)]
     pub clear_experience: u32,
+    #[serde(skip)]
+    higher_clear_experience: Option<[u32; 4]>,
     #[serde(skip)]
     pub tutorial: Option<crate::TownSpawn>,
     #[serde(skip)]
@@ -140,6 +145,13 @@ pub struct Monster {
 impl SoloDungeon {
     pub fn maximum_difficulty(&self) -> u8 {
         self.difficulty_level_bonus.len() as u8
+    }
+
+    pub fn clear_reward(&self, difficulty: u8) -> u32 {
+        match (difficulty, &self.higher_clear_experience) {
+            (0, _) | (_, None) => self.clear_experience,
+            (d, Some(amounts)) => amounts.get(usize::from(d - 1)).copied().unwrap_or_default(),
+        }
     }
 
     pub fn monster_level(&self, base: u8, difficulty: u8) -> u8 {

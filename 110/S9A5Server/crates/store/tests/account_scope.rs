@@ -49,6 +49,7 @@ fn role(id: u16) -> Role {
         created: false,
         last_town: None,
         pending_tutorial: None,
+        clear_potion: None,
     }
 }
 

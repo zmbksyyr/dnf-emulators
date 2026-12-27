@@ -363,13 +363,13 @@ impl SoloDungeon {
         let last = rooms.remove(&boss).unwrap();
         ordered.extend(rooms.into_values());
         ordered.push(last);
-        let clear_experience = config.clear_experience.unwrap_or_else(|| {
-            if sections.iter().any(|(tag, _)| matches!(*tag, "[disable exp]" | "[no experience monster and result]"))
+        let [clear_experience, higher_clear_experience @ ..] = config.clear_experience.map(|value| [value; 5]).unwrap_or_else(|| {
+            if header.iter().chain(maze).any(|(tag, _)| matches!(*tag, "[disable exp]" | "[no experience monster and result]"))
                 || ordered.iter().flat_map(Room::enemies).all(|actor| actor.cinematic_retirement)
             {
-                return 0;
+                return [0; 5];
             }
-            preparation.experience.map_or(0, |rules| rules.amount(config.id, basis, header))
+            preparation.experience.map_or([0; 5], |rules| rules.amounts(config.id, basis, header))
         });
         let (material_drops, gold_drops, equipment_drops) = if tutorial.is_some() {
             (None, None, None)
@@ -388,6 +388,7 @@ impl SoloDungeon {
             maze: config.maze,
             rooms: ordered.into_iter().map(Arc::new).collect(),
             clear_experience,
+            higher_clear_experience: Some(higher_clear_experience),
             tutorial: tutorial.map(|route| route.destination),
             entrance,
             allow_backtracking: false,

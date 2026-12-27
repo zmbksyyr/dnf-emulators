@@ -260,15 +260,19 @@ impl ItemCatalog {
         let catalog = Self(items, BTreeMap::new(), growth::Curves::default(), BTreeMap::new());
         for item in catalog.definitions() {
             if let Some(recipe) = &item.use_recipe {
-                let reward = catalog.0.get(&recipe.reward.template)
-                    .or_else(|| base?.0.get(&recipe.reward.template))
-                    .with_context(|| format!("未知物品 {}", recipe.reward.template))?;
+                let grant = recipe.reward.as_ref().context("调试道具使用配方缺少产物")?;
+                ensure!(recipe.clear_boost.is_none(), "调试配方不能混用原生通关药剂效果");
+                let reward = catalog
+                    .0
+                    .get(&grant.template)
+                    .or_else(|| base?.0.get(&grant.template))
+                    .with_context(|| format!("未知物品 {}", grant.template))?;
                 ensure!(
                     item.consumable
                         && matches!(item.bag_page, Some(BagPage::Consumables))
                         && reward.template != item.template
                         && matches!(reward.bag_page, Some(BagPage::Materials))
-                        && recipe.reward.quantity > 0
+                        && grant.quantity > 0
                         && recipe.cooldown_group > 0
                         && recipe.cooldown_seconds > 0,
                     "道具使用配方无效，编号 {}",

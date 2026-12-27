@@ -2,9 +2,37 @@ mod persistence;
 
 use crate::{Store, characters, inventory, quests};
 use anyhow::{Result, ensure};
+use game::dungeons::experience::Experience;
 use game::{Role, accounts::AccountId, dungeons::Run, inventory::Assets, quests::Progress};
 use persistence::replace_run;
 use std::collections::BTreeMap;
+
+fn award_experience<T>(
+    tx: &rusqlite::Transaction<'_>,
+    account: AccountId,
+    character: u16,
+    ledger: &mut Experience,
+    read_equipment: bool,
+    award: impl FnOnce(&mut Role, &mut Experience, &[(u8, u32)]) -> Result<T>,
+) -> Result<(Role, T)> {
+    let mut role = characters::load_role(tx, account, character)?;
+    let mut worn = Vec::new();
+    if read_equipment {
+        let mut query = tx.prepare_cached(
+            "SELECT slot,template FROM character_items WHERE character_id=? AND container=1 AND quantity=1"
+        )?;
+        for row in query.query_map([character], |r| Ok((r.get(0)?, r.get(1)?)))? {
+            worn.push(row?);
+        }
+    }
+    let previous = role.experience;
+    let output = award(&mut role, ledger, &worn)?;
+    ensure!(role.id == character, "角色编号不可变更");
+    if role.experience != previous {
+        characters::save_role(tx, account, &role)?;
+    }
+    Ok((role, output))
+}
 
 impl Store {
     pub fn has_pending_tutorial_or_solo(
@@ -68,17 +96,22 @@ impl Store {
         &self,
         character: u16,
         before: &Run,
-        next: &Run,
-        award: impl FnOnce(&mut Role) -> Result<T>,
+        next: &mut Run,
+        read_equipment: bool,
+        award: impl FnOnce(&mut Role, &mut Experience, &[(u8, u32)]) -> Result<T>,
     ) -> Result<(Role, T)> {
         before.require_new_settlement(next)?;
         self.write(|tx| {
+            let result = award_experience(
+                tx,
+                self.account_id(),
+                character,
+                &mut next.experience,
+                read_equipment,
+                award,
+            )?;
             replace_run(tx, self.account_id(), character, Some(before), Some(next))?;
-            let mut role = characters::load_role(tx, self.account_id(), character)?;
-            let output = award(&mut role)?;
-            ensure!(role.id == character, "角色编号不可变更");
-            characters::save_role(tx, self.account_id(), &role)?;
-            Ok((role, output))
+            Ok(result)
         })
     }
 
@@ -86,17 +119,17 @@ impl Store {
         &self,
         character: u16,
         before: &Run,
-        next: &Run,
+        next: &mut Run,
         milestones: &[(u32, u32, bool)],
         visible_quests: &[u32],
         has_collection_rewards: bool,
-        award: Option<impl FnOnce(&mut Role) -> Result<T>>,
+        read_equipment: bool,
+        award: Option<impl FnOnce(&mut Role, &mut Experience, &[(u8, u32)]) -> Result<T>>,
         is_collection: impl Fn(u32) -> bool,
-        grant: impl FnOnce(&BTreeMap<u32, Progress>, &mut Assets) -> Result<()>,
+        grant: impl FnOnce(&Run, &BTreeMap<u32, Progress>, &mut Assets) -> Result<()>,
         project: impl FnOnce(&BTreeMap<u32, Progress>, Option<(&Assets, &Assets)>) -> Result<T>,
     ) -> Result<(Option<(Role, T)>, Option<T>)> {
         self.write(|tx| {
-            replace_run(tx, self.account_id(), character, Some(before), Some(next))?;
             let advanced = quests::advance(tx, self.account_id(), character, milestones)?;
             let output = if advanced || has_collection_rewards {
                 let states = quests::load_all(
@@ -110,11 +143,16 @@ impl Store {
                     .any(|(&id, state)| state.accepted && !state.claimed && is_collection(id));
                 if active_collection {
                     let before = inventory::load(tx, self.asset_scope(), character)?;
-                    let mut next = before.clone();
-                    grant(&states, &mut next)?;
-                    let changed = next != before;
-                    let saved =
-                        inventory::save(tx, self.asset_scope(), character, before.clone(), next)?;
+                    let mut candidate = before.clone();
+                    grant(next, &states, &mut candidate)?;
+                    let changed = candidate != before;
+                    let saved = inventory::save(
+                        tx,
+                        self.asset_scope(),
+                        character,
+                        before.clone(),
+                        candidate,
+                    )?;
                     (advanced || changed)
                         .then(|| project(&states, Some((&before, &saved))))
                         .transpose()?
@@ -126,15 +164,19 @@ impl Store {
             } else {
                 None
             };
-            let growth = if let Some(award) = award {
-                let mut role = characters::load_role(tx, self.account_id(), character)?;
-                let packets = award(&mut role)?;
-                ensure!(role.id == character, "角色编号不可变更");
-                characters::save_role(tx, self.account_id(), &role)?;
-                Some((role, packets))
-            } else {
-                None
-            };
+            let growth = award
+                .map(|f| {
+                    award_experience(
+                        tx,
+                        self.account_id(),
+                        character,
+                        &mut next.experience,
+                        read_equipment,
+                        f,
+                    )
+                })
+                .transpose()?;
+            replace_run(tx, self.account_id(), character, Some(before), Some(next))?;
             Ok((growth, output))
         })
     }

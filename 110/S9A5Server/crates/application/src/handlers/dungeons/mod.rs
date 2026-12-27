@@ -1,5 +1,6 @@
 mod combat;
 mod entrance;
+mod experience;
 mod settlement;
 mod training;
 
@@ -8,7 +9,7 @@ use crate::{
     session::{Scene, Session},
 };
 use anyhow::{Context, Result, ensure};
-use game::{Role, dungeons::Run};
+use game::dungeons::{Run, experience::Reward};
 use resources::Catalog;
 use wire::{
     Packet, a, inventory,
@@ -18,6 +19,7 @@ use wire::{
 
 #[derive(Default)]
 pub struct BattleProgress {
+    pub boss: bool,
     pub killed: Option<(u16, u32)>,
     pub experience: u32,
     pub cleared: bool,
@@ -124,7 +126,7 @@ impl App {
                 if matches!(op, 46 | 69..=72) {
                     let packets = next.solo_result(op, body, route, &self.resources.catalog)?;
                     if op == 46 {
-                        request.clear_experience = route.clear_experience;
+                        request.clear_experience = route.clear_reward(run.difficulty);
                     }
                     packets
                 } else {
@@ -201,7 +203,18 @@ impl App {
                 self.db
                     .checkpoint_solo(character, previous_solo, next.solo.as_ref())?;
             } else {
-                let run = next.solo.as_ref().context("缺少击杀后的副本存档")?;
+                let run = next.solo.as_mut().context("缺少击杀后的副本存档")?;
+                let award = (experience != 0).then(|| {
+                    self.battle_award(
+                        character,
+                        now,
+                        Reward::Kill {
+                            base: experience,
+                            boss: battle_progress.boss,
+                            clears_dungeon: battle_progress.cleared,
+                        },
+                    )
+                });
                 let (growth, update) = self.db.checkpoint_solo_with_progress(
                     character,
                     previous_solo.context("缺少击杀前的副本存档")?,
@@ -209,21 +222,10 @@ impl App {
                     &advances,
                     &self.resources.quests.client_quests,
                     !collections.is_empty(),
-                    (experience != 0).then_some(|role: &mut Role| {
-                        let old_level = role.level;
-                        let old_experience = role.cumulative_experience(&self.resources.catalog)?;
-                        role.gain_experience(&self.resources.catalog, u64::from(experience))?;
-                        if role.cumulative_experience(&self.resources.catalog)? == old_experience {
-                            return Ok(Vec::new());
-                        }
-                        crate::projection::experience::experience(
-                            role,
-                            &self.resources.catalog,
-                            old_level != role.level,
-                        )
-                    }),
+                    award.as_ref().is_some_and(|(inspect, _)| *inspect),
+                    award.map(|(_, apply)| apply),
                     |id| self.is_collection_quest(id),
-                    |states, assets| {
+                    |run, states, assets| {
                         if let Some((key, monster)) = battle_progress.killed {
                             self.grant_collection_items(
                                 run,
