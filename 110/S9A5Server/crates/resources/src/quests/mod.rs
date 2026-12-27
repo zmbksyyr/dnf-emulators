@@ -735,7 +735,8 @@ impl Quest {
                     }
                     continue;
                 }
-                "[job change quest]" | "[episode town use]" | "[target character]" | "[reward type]" | "[reward int data]"
+                "[job change quest]" | "[episode town use]" | "[target character]" | "[non target character]"
+                | "[reward type]" | "[reward int data]"
                     if fields.get(tag) == Some(&values) => continue,
                 "[add episode check quest]" => {
                     let [other] = values else { return None };
@@ -843,10 +844,15 @@ impl Quest {
             if targets.is_empty() || !tail.is_empty() {
                 return None;
             }
-            for [job, grow, stage] in targets {
+            for (index, target) in targets.iter().enumerate() {
+                let [job, grow, stage] = target;
                 let label = text(std::slice::from_ref(job))?.to_ascii_lowercase();
                 let row = (*jobs.get(&label)?, selector(number(grow)?, 15)?, selector(number(stage)?, 3)?);
                 if rows.contains(&row) {
+                    // 只合并本组内完全相同的声明，不合并映射到同一职业的不同写法。
+                    if targets[..index].contains(target) {
+                        continue;
+                    }
                     return None;
                 }
                 rows.push(row);
@@ -1844,6 +1850,49 @@ mod tests {
         assert!(!quest.matches_character(1, 0, 1));
         assert!(!quest.matches_character(1, 3, 2));
         assert!(!quest.matches_character(2, 2, 2));
+    }
+
+    #[test]
+    fn quest_character_selectors_only_deduplicate_identical_declarations() {
+        let field = |name: &str| Token { kind: 3, value: 0, text: Some(name.into()) };
+        let word = |name: &str| Token { kind: 6, value: 0, text: Some(name.into()) };
+        let int = |value| Token { kind: 0, value, text: None };
+        let jobs = BTreeMap::from([("[archer]".into(), 16), ("[gunner]".into(), 1)]);
+        let base = [
+            field("[name]"), word("meeting"), field("[grade]"), word("[side]"),
+            field("[level]"), int(1), int(110), field("[npc index]"), int(11),
+            field("[type]"), word("[meet npc]"), field("[int data]"), int(12),
+            field("[target character]"), word("[gunner]"), int(2), int(-1),
+            word("[archer]"), int(-1), int(-1),
+        ];
+        let parse = |tail: &[Token]| {
+            let mut data = base.to_vec();
+            data.extend_from_slice(tail);
+            Quest::parse(503, &data, &ItemCatalog::default(), &jobs)
+        };
+        let excluded = [
+            field("[non target character]"), word("[gunner]"), int(2), int(1),
+            word("[gunner]"), int(2), int(1), field("[/non target character]"),
+        ];
+        let mut repeated = vec![word("[gunner]"), int(2), int(-1), field("[/target character]")];
+        repeated.extend_from_slice(&excluded);
+        repeated.extend_from_slice(&excluded);
+        let quest = parse(&repeated).unwrap();
+        assert_eq!(quest.character_targets.len(), 2);
+        assert_eq!(quest.excluded_characters.len(), 1);
+        assert!(quest.matches_character(16, 3, 1));
+        assert!(quest.matches_character(1, 2, 2));
+        assert!(!quest.matches_character(1, 2, 1));
+        assert!(!quest.matches_character(1, 3, 2));
+        repeated.extend([field("[non target character]"), word("[gunner]"), int(2), int(0)]);
+        assert!(parse(&repeated).is_none());
+        assert!(parse(&[field("[target character]"), word("[archer]"), int(2), int(0)]).is_none());
+        assert!(parse(&[field("[job]"), word("[archer]")]).is_none());
+        assert!(parse(&[word("[GUNNER]"), int(2), int(-1)]).is_none());
+        assert!(parse(&[word("[unknown]"), int(2), int(0)]).is_none());
+        assert!(parse(&[word("[gunner]"), int(16), int(0)]).is_none());
+        assert!(parse(&[word("[gunner]"), int(2), int(4)]).is_none());
+        assert!(parse(&[word("[gunner]"), int(2)]).is_none());
     }
 
     #[test]
