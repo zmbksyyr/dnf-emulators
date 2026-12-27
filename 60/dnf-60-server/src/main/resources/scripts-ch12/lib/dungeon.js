@@ -227,7 +227,7 @@ function dungeonInfoBody(d) {
 function enterRoomBody(room, revisit) {
   // 2011 CN A12 0:29 (0x0044E030): mode=0 表示重访已进入过的房间（仅 8 字节，客户端保留已死怪物与已破坏建筑等状态）
   if (revisit) {
-    return writer().u8(room.x).u8(room.y).u32(12345).u8(0).u8(0);
+    return writer().u8(room.x).u8(room.y).u32(12345).u8((room.hellDifficulty || 0) & 0xFF).u8(0);
   }
   // 2011 CN A12 0:29 (0x0044E030): 14-byte monster row (u16 hellWave, u32 placementIdx, u16 objId, u16 tplId, u8 lv, u8 kindOrRole, u8 hid, u8 hidIdx)
   const mobs = Array.from(room.aliveMonsters).sort((a, b) => a.spawnIndex - b.spawnIndex);
@@ -1098,12 +1098,16 @@ function buildQuestMazeInstance(def, diff, maze, appearRule, hellSpec) {
         const objRef = { v: nextObjId };
         hellAdded = appendHellWaves(chosen.id, basis, alive, objRef, hellSpec.hellDiff);
         nextObjId = objRef.v;
+        if (hellAdded === 0) log.warn('深渊封印房未生成波次 dungeon=' + def.id + ' map=' + chosen.id + ' hellDiff=' + hellSpec.hellDiff);
       }
+      // 对齐 A12 dungeon_rooms.cpp:311-312：深渊副本的所有房间（含起始房）0:29 均需携带 hellEnabled 与 hellDifficulty，
+      // 否则客户端起始房 byte_181C2C9=0 / byte_181C3B9=0，会按普通图渲染。
+      const hellOn = !!hellSpec;
       rooms.push({
         x, y, mapId: chosen.id, gateMask: gate,
         isStartRoom: isStart, isBossRoom: isBoss,
-        hellEnabled: isSeal && hellAdded > 0,
-        hellDifficulty: isSeal && hellAdded > 0 ? hellSpec.hellDiff : 0,
+        hellEnabled: hellOn,
+        hellDifficulty: hellOn ? hellSpec.hellDiff : 0,
         aliveMonsters: alive, apcs, killedMonsters: [], destroyedObjects: [],
         visited: false, cleared: alive.length === 0 && !isBoss,
         hasGate(dir) { return (this.gateMask & (1 << dir)) !== 0; },
