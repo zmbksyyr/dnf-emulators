@@ -38,6 +38,8 @@ internal static partial class CommerceIntegrationTests
         yield return("Gift box selected SQLite opcode160 all rewards rollback replay and reconnect facts",()=>GiftBoxStorage(2));
         yield return("Gift box complete-category SQLite exact set rollback replay and reconnect facts",()=>GiftBoxStorage(0));
         yield return("Gift upgrade PVF weighted ranks complete cores and invalid metadata refuse",GiftUpgradeRules);
+        yield return("Gift notice N86 uses drawn flags, common item list and committed upgrade thresholds",GiftNoticeRules);
+        yield return("Gift notice TCP N86 follows a committed open once and skips rollback and replay",GiftNoticeTcp);
         yield return("Gift upgrade TCP rollback persisted core and reconnect",GiftUpgradeTcp);
         yield return("Gift modifiers reject incompatible fields and ambiguous quantities",GiftModifierRefusals);
         yield return("Gift modifiers TCP grade upgrade forge rollback and reconnect",()=>GiftUpgradeTcp(false,true));

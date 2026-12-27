@@ -171,6 +171,8 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         =>await PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,petGrowth:plan);
     public async ValueTask<IPreparedLocalAssetsWrite> PreparePetRenameAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalPetRenamePlan plan,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,rename:plan);
+    public ValueTask<IPreparedLocalAssetsWrite> PreparePetChangeAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalPetChangePlan plan,CancellationToken token)
+        =>PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,petChange:plan);
     public async ValueTask<IPreparedLocalAssetsWrite> PreparePetHatchAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalPetHatchPlan plan,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,plan.Character,before,null,token,hatch:plan);
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareAutomaticRepairAsync(LocalAccountSnapshot expected,
@@ -334,6 +336,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         LocalAssetsSnapshot before,LocalCharacter nextCharacter,LocalAssetsSnapshot next,LocalPlayerMailPlan? playerMail,CancellationToken token,LocalCommunicatorPlan? communicator=null,
         ILocalCommerceCatalog? repairCatalog=null,ILocalEquipmentCraftCatalog? craftCatalog=null,ILocalItemTemplates? craftTemplates=null,LocalAvatarDyePlan? dye=null,
         LocalCashFreePurchaseProof? freePurchase=null,ILocalCommerceCatalog? freeCatalog=null,ILocalItemTemplates? freeTemplates=null,LocalPetHatchPlan? hatch=null,LocalCharacterRenameGrantPlan? characterRename=null,LocalPetCarePlan? petCare=null,LocalPetGrowthPlan? petGrowth=null,LocalPetRenamePlan? rename=null,
+        LocalPetChangePlan? petChange=null,
         LocalPremiumPurchase? premium=null,ILocalCommerceCatalog? premiumCatalog=null,ILocalCashAvatarCatalog? premiumAvatars=null,
         LocalBattlePassPlan? battlePass=null,ILocalItemTemplates? battlePassTemplates=null,
         LocalBattlePassSocialPlan? passSocial=null,LocalBattlePassMissionPlan? battlePassMission=null,LocalBattlePassCombatProof? battlePassCombat=null,LocalSkillMaterialConsumePlan? skillMaterial=null,ILocalItemTemplates? skillMaterialTemplates=null,
@@ -398,6 +401,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         if(petCare is not null)LocalPetCareRules.ValidatePlan(expected,before,petCare);
         if(petGrowth is not null)LocalPetGrowthRules.ValidatePlan(expected,before,petGrowth);
         if(rename is not null)LocalPetRenameRules.ValidatePlan(expected,before,rename);
+        if(petChange is not null)LocalPetChangeRules.ValidatePlan(expected,before,petChange);
         if(premium is not null)LocalPremiumRules.ValidatePlan(expected,before,nextCharacter,next,premium,premiumCatalog??throw new InvalidDataException("Premium catalog is absent"),premiumAvatars,freeTemplates);
         if(skillMasterExpiry is not null)LocalSkillMasterRules.ValidatePlan(expected,nextCharacter,skillMasterExpiry,skillCatalog!);
         if(compound is not null)LocalAvatarCompoundRules.ValidatePlan(expected,before,compound);
@@ -424,7 +428,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         if(crystalSelection is not null)verifiedCharacter=LocalCrystalContractRules.RestoreSelection(verifiedCharacter,expected.Selected!);
         if(dye is not null)verifiedCharacter=LocalAvatarDyeRules.RestoreDetails(verifiedCharacter,expected.Selected!);
         if(cloneMove is not null)verifiedCharacter=LocalAvatarDyeRules.RestoreDetails(verifiedCharacter,expected.Selected!);
-        if(hatch is not null)verifiedCharacter=LocalPetHatchRules.RestoreDetails(verifiedCharacter,expected.Selected!);
+        if(hatch is not null||petChange is not null)verifiedCharacter=LocalPetHatchRules.RestoreDetails(verifiedCharacter,expected.Selected!);
         if(skillMasterExpiry is not null)verifiedCharacter=verifiedCharacter with {Gameplay=expected.Selected!.Gameplay};
         if(awakeningRecovery is not null)
         {
@@ -572,6 +576,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(petCare is not null)LocalPetCareRules.ValidatePlan(current,actual,petCare);
             if(petGrowth is not null)LocalPetGrowthRules.ValidatePlan(current,actual,petGrowth);
             if(rename is not null)LocalPetRenameRules.ValidatePlan(current,actual,rename);
+            if(petChange is not null)LocalPetChangeRules.ValidatePlan(current,actual,petChange);
             if(auraSkin is not null)LocalAuraSkinRules.ValidatePlan(current,actual,auraSkin);
             if(weaponSkin is not null)LocalWeaponSkinRules.ValidatePlan(current,actual,weaponSkin);
             if(disassembly is not null)LocalEquipmentDisassemblyRules.ValidatePlan(current,actual,disassembly);

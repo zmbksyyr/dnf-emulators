@@ -205,6 +205,7 @@ public static class Program
             builder.Services.AddSingleton<LocalEmblemCompoundCatalog>();
             builder.Services.AddSingleton<LocalAuraSkinCatalog>();
             builder.Services.AddSingleton<LocalPetNameCatalog>();
+            builder.Services.AddSingleton<LocalPetChangeCatalog>();
             builder.Services.AddSingleton<IResourceProvider>(sp=>sp.GetRequiredService<PvfResourceProvider>());
             builder.Services.AddSingleton(sp=>new LocalGmApcCatalog(sp.GetRequiredService<PvfResourceProvider>()));
             if(gameplay.LocalAccountEnabled)
@@ -532,7 +533,10 @@ public static class Program
         var questModule=new LocalQuestsModule(quests,LocalAssetsModule.ProjectGameplayAsync);
         IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes=LocalSkillsModule.Routes(questModule
             .Routes(LocalSpecialAssetsModule.Routes(LocalAssetsModule.Routes(services.GetRequiredService<LocalEntryModule>().Routes(),services.GetRequiredService<LocalInventorySortCatalog>().Prepare),services.GetRequiredService<LocalAvatarCloneCatalog>().Prepare)),quests)
-            .Concat(LocalCommerceModule.Routes()).Concat(LocalLotteryModule.Routes()).Concat(LocalEquipmentCraftModule.Routes()).Concat(LocalPotionModule.Routes()).Concat(LocalTeleportModule.Routes()).Concat(LocalPlayerMailModule.Routes(world:services.GetService<LocalPartyWorld>())).Concat(LocalFateExchangeModule.Routes())
+            .Concat(LocalCommerceModule.Routes(services.GetRequiredService<LocalGmOperatorService>()))
+            .Concat(LocalLotteryModule.Routes(services.GetRequiredService<LocalGmOperatorService>()))
+            .Concat(LocalEquipmentCraftModule.Routes(services.GetRequiredService<LocalGmOperatorService>()))
+            .Concat(LocalPotionModule.Routes()).Concat(LocalTeleportModule.Routes()).Concat(LocalPlayerMailModule.Routes(world:services.GetService<LocalPartyWorld>())).Concat(LocalFateExchangeModule.Routes())
             .Concat(LocalFateExchangeModule.TradingRoutes())
             .Concat(LocalAmalgamationModule.Routes()).Concat(LocalBlackCrowRemodelModule.Routes())
             .Concat(LocalBlackCrowToolsModule.Routes())
@@ -569,6 +573,7 @@ public static class Program
         routes=routes.Concat(LocalGuildCompoundModule.Routes());
         routes=routes.Select(x=>LocalUniqueAvatarModule.WithGauge(x,services.GetRequiredService<ILocalAssetsStore>())).Concat(LocalUniqueAvatarModule.Routes(services.GetRequiredService<LocalUniqueAvatarCatalog>().Prepare));
         routes=LocalPetHatchModule.Routes(routes);
+        routes=LocalPetChangeModule.Routes(routes);
         routes=LocalCharacterRenameModule.Routes(routes);
         routes=LocalCharacterOrderModule.Routes(routes);
         routes=LocalPetRenameModule.Routes(routes);
@@ -581,7 +586,8 @@ public static class Program
         {
             Action<GmPickupNotice>? pickup=services.GetService<GmWebService>() is {} gmWeb?gmWeb.NotifyPickup:null;
             routes=LocalRubyTreasureModule.Routes(LocalTournamentModule.Routes(LocalDungeonSettlementModule.Routes(
-                LocalDungeonDropsModule.Routes(LocalDungeonCombatModule.Routes(routes,quests),pickup))));
+                LocalDungeonDropsModule.Routes(LocalDungeonCombatModule.Routes(routes,quests),pickup,
+                    services.GetRequiredService<LocalGmOperatorService>()))));
             routes=questModule.StoryRoutes(routes,services.GetRequiredService<ILocalDungeonCatalog>());
         }
         if(delegatedCombat)routes=LocalDungeonSpecialRewardsModule.Routes(routes);
@@ -597,20 +603,22 @@ public static class Program
             routes=LocalExpertJobModule.Routes(routes,services.GetRequiredService<LocalPvfItemTemplates>().ExpertJobs,quests,services.GetService<LocalPartyWorld>());
         }
         if(delegatedCombat)routes=LocalAbaddonModule.Routes(routes);
-        if(delegatedCombat)routes=LocalLostLandModule.Routes(routes,quests,services.GetService<LocalPartyWorld>());
-        if(delegatedCombat)routes=LocalValleyTowerModule.Routes(routes,quests,services.GetService<LocalPartyWorld>());
+        if(delegatedCombat)routes=LocalLostLandModule.Routes(routes,quests,services.GetService<LocalPartyWorld>(),
+            services.GetRequiredService<LocalGmOperatorService>());
+        if(delegatedCombat)routes=LocalValleyTowerModule.Routes(routes,quests,services.GetService<LocalPartyWorld>(),
+            services.GetRequiredService<LocalGmOperatorService>());
         routes=routes.Concat(LocalRaidModule.Routes()).Concat(LocalRaidCardsModule.Routes()).Concat(LocalRaidAuctionModule.Routes());
         var gmItems=new LocalGmModule(services.GetRequiredService<LocalGmPolicy>(),
             quests,services.GetRequiredService<LocalPvfItemTemplates>(),services.GetRequiredService<LocalPlayerMailPolicy>(),
             services.GetRequiredService<LocalCommerceCatalog>(),services.GetRequiredService<LocalCashAvatarCatalog>(),services.GetRequiredService<LocalGmApcCatalog>(),
             services.GetRequiredService<LocalEquipmentCraftCatalog>());
         routes=LocalRevivalModule.Routes(routes,quests,services.GetRequiredService<ILocalOculusCatalog>()).Concat(gmItems.Routes());
-        routes=routes.Concat(LocalRandomBoxModule.Routes());
+        routes=routes.Concat(LocalRandomBoxModule.Routes(services.GetRequiredService<LocalGmOperatorService>()));
         routes=routes.Concat(LocalSelfLoopModule.Routes(()=>services.GetRequiredService<LocalGmOperatorService>().Operations?.AssistEnabled()??true,
             services.GetService<SelfLoopStore>(),gmItems.PrepareItem,
             services.GetRequiredService<LocalGmPolicy>(),services.GetRequiredService<LocalPvfItemTemplates>().GmItemName,
             template=>services.GetRequiredService<LocalEquipmentCraftCatalog>().FindEquipment(template)?.Rarity));
-        routes=LocalAncientHeroLuckyBoxModule.Routes(routes);
+        routes=LocalAncientHeroLuckyBoxModule.Routes(routes,services.GetRequiredService<LocalGmOperatorService>());
         routes=LocalFissureWatcherModule.Routes(routes);
         routes=routes.Concat(LocalAdventureModule.Routes(services.GetRequiredService<AdventureResources>().Rules));
         routes=LocalBattlePassModule.Routes(LocalPremiumModule.Routes(routes),()=>services.GetRequiredService<LocalCommerceCatalog>().BattlePass,
@@ -725,7 +733,8 @@ public static class Program
         executor=new LocalClassChangeExecutor(assets,services.GetRequiredService<ILocalSkillCatalog>(),progression,executor);
         executor=new LocalClassTicketExecutor(assets,services.GetRequiredService<LocalCommerceCatalog>().FindClassTicket,
             services.GetRequiredService<ILocalSkillCatalog>(),progression,quests,services.GetRequiredService<ILocalTownRoutes>(),executor);
-        executor=new LocalQuestsExecutor(assets,services.GetRequiredService<ILocalQuestCatalog>(),services.GetRequiredService<ILocalProgressionCatalog>(),services.GetRequiredService<ILocalItemTemplates>().Get,executor,services.GetRequiredService<ILocalTownRoutes>(),services.GetRequiredService<ILocalSkillCatalog>(),delegatedCombat);
+        executor=new LocalQuestsExecutor(assets,services.GetRequiredService<ILocalQuestCatalog>(),services.GetRequiredService<ILocalProgressionCatalog>(),services.GetRequiredService<ILocalItemTemplates>().Get,executor,services.GetRequiredService<ILocalTownRoutes>(),services.GetRequiredService<ILocalSkillCatalog>(),delegatedCombat,
+            catalystWeapon:services.GetRequiredService<LocalPvfItemTemplates>().IsCatalystWeapon);
         executor=new LocalDuelTrainingManualExecutor(assets,quests,services.GetRequiredService<ILocalItemTemplates>().Get,executor,delegatedCombat);
         executor=new LocalQuestAnswerExecutor(assets,services.GetRequiredService<ILocalQuestCatalog>(),services.GetRequiredService<ILocalTownRoutes>(),executor);
         executor=new LocalCommunicatorExecutor(assets,services.GetRequiredService<ILocalQuestCatalog>(),services.GetRequiredService<ILocalTownRoutes>(),executor);
@@ -761,6 +770,7 @@ public static class Program
         executor=new LocalEquipmentSocketExecutor(assets,services.GetRequiredService<LocalEmblemSocketCatalog>(),executor);
         executor=new LocalUniqueAvatarExecutor(assets,services.GetRequiredService<LocalUniqueAvatarCatalog>(),executor);
         executor=new LocalPetHatchExecutor(assets,services.GetRequiredService<LocalCommerceCatalog>().PetHatches,executor);
+        executor=new LocalPetChangeExecutor(assets,services.GetRequiredService<LocalPetChangeCatalog>(),executor);
         executor=new LocalPetRenameExecutor(assets,services.GetRequiredService<LocalCommerceCatalog>().PetRenames,executor);
         executor=new LocalRandomBoxExecutor(assets,services.GetRequiredService<LocalPvfRandomBoxCatalog>(),executor);
         executor=new LocalAncientHeroLuckyBoxExecutor(assets,services.GetRequiredService<LocalPvfAncientHeroLuckyBoxCatalog>(),
@@ -1098,7 +1108,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                 catch(Exception starterError){log.LogWarning("LocalStarterEquipmentUnavailable Template={Template} Reason={Reason}",starterId,starterError.Message);}
             }
             int itemCount=items!.Prepare(quests.RewardTemplateIds.Concat(quests.MaterialTemplateIds).Concat(commerce.TemplateIds).Concat(existingIds).Concat(LocalDungeonCatalog.TournamentRewardTemplates)
-                .Concat(dungeons?.RubyResources?.TreasureIds??[]));
+                .Concat(LocalEpicProduction.Outputs).Concat(dungeons?.RubyResources?.TreasureIds??[]));
             Phase("ItemTemplates");
             if(ghentSpecial is not null)
             {

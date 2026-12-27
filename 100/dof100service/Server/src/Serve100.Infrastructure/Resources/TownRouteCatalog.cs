@@ -24,13 +24,15 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
         ImmutableArray<ushort> Except, bool Blocked)
     {
         public ImmutableArray<ushort> Started { get; init; }=[];
+        public ushort BladeTown {get;init;}
         public static readonly Permission Empty = new(0, [], [], [], false);
-        public bool Unconditional => !Blocked && All.IsEmpty && Any.IsEmpty && Except.IsEmpty && Started.IsEmpty;
+        public bool Unconditional => !Blocked && BladeTown==0 && All.IsEmpty && Any.IsEmpty && Except.IsEmpty && Started.IsEmpty;
         public string Signature => $"{Level}:{Blocked}:{string.Join(',', All)}:{string.Join(',', Any)}:{string.Join(',', Except)}:{string.Join(',', Started)}";
         public bool Allows(byte level, LocalCharacter? character)
         {
             if (Blocked || level < Level) return false;
             if (character is null) return Unconditional;
+            if(BladeTown!=0)return LocalBladeStory.AllowsTown(character,BladeTown);
             bool Cleared(ushort id) => character.Gameplay.Quests.Cleared.GetValueOrDefault(id) != 0
                 || id==LocalOperationHope.Quest && LocalOperationHope.StoryEntrance(character);
             return All.All(Cleared) && (Any.IsEmpty || Any.Any(Cleared)) && !Except.Any(Cleared)
@@ -103,6 +105,15 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
             probes.Add(resources.Probe(index.SourcePath));
             if (index.Entries.Count > MaximumTowns) throw new InvalidDataException("Town index exceeds its entry capacity");
             var definitions = new List<(ushort Town, string Path, string Text)>();
+            // 本版 town.lst 缺少 130–132。原图的 [town movable area] 和成长活动表保留了城镇号。
+            foreach(var (town,path) in new (ushort,string)[]{(130,"town/namelesstown.twn"),(131,"town/chantri_blade.twn"),(132,"town/namelesstown_132.twn")})
+            {
+                if(index.Entries.ContainsKey(town))continue;
+                string text;
+                try{text=resources.ReadText(path,MaximumBytes);}catch(FileNotFoundException){continue;}
+                definitions.Add((town,path,text));
+                probes.Add(resources.Probe(path));
+            }
             foreach (var (id, source) in index.Entries.OrderBy(row => row.Key))
             {
                 if (id is < 0 or > byte.MaxValue) throw new InvalidDataException("Town index ID is outside the native byte range");
@@ -160,10 +171,14 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
                 if (!header.Success || Number(header.Groups[1].Value) > byte.MaxValue)
                     throw new InvalidDataException("Town area has an invalid header");
                 var key = new AreaKey(town, (ushort)Number(header.Groups[1].Value));
-                string mapPath = Path(header.Groups[2].Value, "map", ".map");
+                string source=header.Groups[2].Value;
+                string mapPath = Path(source,town==132&&source.StartsWith("Contents/2021/BladeAreaDungeon/Map/Town/",StringComparison.OrdinalIgnoreCase)
+                    ?"Contents":"map",".map");
                 var permissionBlocks = Blocks(body, "permission");
                 if (permissionBlocks.Count > 1) throw new InvalidDataException("Town area has duplicate permissions");
-                Permission permission = ReadPermission(permissionBlocks.Count == 0 ? "" : permissionBlocks[0].Groups[1].Value,
+                Permission permission = town is >=130 and <=132&&permissionBlocks.Count==1
+                    ?BladePermission(town,permissionBlocks[0].Groups[1].Value)
+                    :ReadPermission(permissionBlocks.Count == 0 ? "" : permissionBlocks[0].Groups[1].Value,
                     false, reason => gaps.Add(key, mapPath, reason),key==new AreaKey(82,0),key.Town==97,key==new AreaKey(75,0));
                 if (BareTagCount(body, "permission") != permissionBlocks.Count || BareTagCount(body, "/permission") != permissionBlocks.Count)
                 {
@@ -513,6 +528,15 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
         return (matches[0].Key.Town,matches[0].Key.Area);
     }
 
+    // 对话允许同一区域的剧情阶段切图。到达指定坐标的任务仍走 HasNpc。
+    public bool HasQuestNpc(LocalCharacter character,uint npc)
+    {
+        var snapshot=Current();
+        return snapshot.Areas.TryGetValue(new(character.Town,character.Area),out var area)
+            &&area.Phases.Prepend(area.Path).Any(path=>snapshot.Maps.TryGetValue(path,out var map)
+                &&map.Npcs.Any(placement=>placement.Id==npc));
+    }
+
     public bool HasNpc(LocalCharacter character, LocalQuestNpcRangeTarget target)
     {
         var snapshot = Current();
@@ -551,6 +575,7 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
         return source != target && from.Direction <= 7 && to.Direction <= 7
             && Position(snapshot, source, level, from.X, from.Y, character) && Position(snapshot, target, level, to.X, to.Y, character)
             && (Road(snapshot, source, target, level, character) || AirshipRoomReturn(snapshot, source, to, character)
+                ||character is not null&&BladeTransfer(character,source,target)
                 || MenuTransport(snapshot,source,to,character));
     }
     private static bool Road(Snapshot snapshot, AreaKey source, AreaKey target, byte level, LocalCharacter? character) =>
@@ -596,6 +621,9 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
     public LocalTownPoint? RoomEntry(LocalCharacter character)
     {
         var snapshot = Current(); var source = new AreaKey(character.Town, character.Area);
+        // 活动镇自带独立的赛丽亚房间。保留有效的在途存档，公共 38/1 没有回到这些镇的出口。
+        if(source.Town is >=130 and <=132&&LocalBladeStory.AllowsTown(character,source.Town)
+            &&character.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)12446)==0)return null;
         // Selection is a login placement policy, not a town36 road traversal.
         // The saved outdoor point supplies the regional context for the shared
         // Seria room and is committed with the room position by LocalEntry.

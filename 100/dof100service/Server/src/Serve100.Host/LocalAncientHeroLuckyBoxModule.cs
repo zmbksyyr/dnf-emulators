@@ -5,7 +5,8 @@ namespace Serve100.Host;
 
 public static class LocalAncientHeroLuckyBoxModule
 {
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner)
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,
+        LocalGmOperatorService? announcements=null)
     {
         // Native frames are block-padded with trailing zeros: C1829 ends with the
         // selected index (0 for a single open) and the C1830/C1831 opaque prefixes may end
@@ -15,12 +16,12 @@ public static class LocalAncientHeroLuckyBoxModule
         BodyProbes.Register(1831,new ParseBodyProbe(LocalAncientHeroLuckyBoxPackets.ReadGaugeQuery));
         foreach(var route in inner)
             yield return route;
-        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,1829),new OpenHandler());
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,1829),new OpenHandler(announcements));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,1830),new FinishHandler());
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,1831),new GaugeQueryHandler());
     }
 
-    private sealed class OpenHandler:IFrameHandler
+    private sealed class OpenHandler(LocalGmOperatorService? announcements):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -71,6 +72,10 @@ public static class LocalAncientHeroLuckyBoxModule
             if(outcome.Mailed)Add(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("背包空间不足，圣者遗物箱奖励已寄往邮箱。"));
             foreach(var frame in frames)await context.SendAsync(frame,token);
             if(outcome.Mailed)await LocalCommerceModule.ProjectMailAlarmAsync(context,packet.Sequence,outcome.Account,token);
+            if(opened&&announcements is not null&&outcome.Account.Selected is {} actor)
+                foreach(uint item in outcome.NoticeItems)
+                    await announcements.BroadcastNativeNoticeAsync(outcome.Account,
+                        LocalGiftNoticePackets.NamedGift(actor.Name,request.SourceTemplateId,item),false,token);
             await context.RecordResultAsync("LocalAncientHeroLuckyBox"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
             {request.Mode,request.SourceSlot,request.SourceTemplateId,request.SelectedBoxIndex,outcome.Reason,
                 TreasureGauge=outcome.Assets?.TreasureGauge,ClientUI="NOT_OBSERVED"}));

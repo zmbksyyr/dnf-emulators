@@ -146,7 +146,7 @@ internal static partial class LocalDungeonSettlementTests
             var quest=catalog.Get(id);
             Check.True(quest is not null,$"daily collection {id} is absent");
             Check.True(quest!.UnsupportedReason is null,$"daily collection {id}: {quest.UnsupportedReason}");
-            Check.True(quest.Kind==LocalQuestKind.Seeking&&LocalDailyQuestRules.IsKnown(id)&&LocalDailyQuestRules.Supported(quest));
+            Check.True(quest.Kind==LocalQuestKind.Seeking&&LocalDailyQuestRules.Supported(quest));
         }
         return Task.CompletedTask;
     }

@@ -28,6 +28,7 @@ public sealed class LocalTownRoutes : ILocalTownRoutes
     public bool AllowsPosition(LocalCharacter character, LocalTownPoint point) => _routes.AllowsPosition(character, point);
     public bool AllowsMovement(LocalCharacter character, LocalTownPoint point) => _routes.AllowsMovement(character, point);
     public bool HasNpc(LocalCharacter character, LocalQuestNpcRangeTarget target) => _routes.HasNpc(character, target);
+    public bool HasQuestNpc(LocalCharacter character,uint npc)=>_routes.HasQuestNpc(character,npc);
     public bool AllowsTransition(LocalTownPoint from, LocalTownPoint to, byte level) => _routes.AllowsTransition(from, to, level);
     public bool AllowsTransition(LocalCharacter character, LocalTownPoint from, LocalTownPoint to) =>
         _routes.AllowsTransition(character, from, to);

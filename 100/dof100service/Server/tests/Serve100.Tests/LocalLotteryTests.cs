@@ -22,7 +22,8 @@ internal static class LocalLotteryTests
     }
     private sealed class GoldCatalog:ILocalLotteryCatalog
     {
-        public LocalGoldPotDefinition Definition {get;}=new(7819,new string('C',64),[new(2,100),new(3,500)],5);
+        public LocalGoldPotDefinition Definition {get;}=new(7819,new string('C',64),[new(2,100),new(3,500)],5)
+            {NoticeThreshold=LocalPvfLotteryCatalog.GoldNoticeThreshold(new("[chat notice gold]\n0 500\n[/chat notice gold]\n"))};
         public LocalLotteryDefinition? FindLottery(uint id)=>null;
         public LocalGoldPotDefinition? FindGoldPot(uint id)=>id==7819?Definition:null;
     }
@@ -33,7 +34,7 @@ internal static class LocalLotteryTests
         yield return("Lottery daily weekly acquisition deadlines and existing source lifetime survive opening and cold restore",Calendar);
         yield return("Lottery native place qualifiers reject scene8 before any draw or write",Places);
         yield return("Lottery actual C27 handler ACK before N13 replay rejected and committed reward core",Handler);
-        yield return("Gold pot C27 wire form weighted payout native gold reply and bag sync",GoldPot);
+        yield return("Gold pot C27 wire form weighted payout native gold reply and bag sync with N86 threshold and replay",GoldPot);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {yield return("Actual100 legacy1 family full pool registration and explicit unavailable source ledger",Actual);}
@@ -172,7 +173,13 @@ internal static class LocalLotteryTests
         =>command is ObserveFrameCommand {Name:"LotteryBoot"}?ValueTask.FromResult(new CommandEffect("LotteryBoot",new Boot(fixture.Account,fixture.Assets))):inner.ExecuteAsync(command,context,token);}
     private static async Task Handler()
     {
-        var f=await Create();int draws=0;var catalog=new Catalog(new Catalog().Definition with {GoldCost=7});
+        var parameters=new GiftResourceScript("[notice legacy with rarity]\n2\n[notice legacy with upgrade]\n10\n");
+        byte? Level(string fields)=>LocalPvfLotteryCatalog.EquipmentNoticeLevel(parameters,new(fields));
+        Check.Equal((byte)0,Level("[rarity]\n2\n")!.Value);
+        Check.Equal((byte)10,Level("[rarity]\n1\n")!.Value);
+        foreach(int flag in new[]{0,1})Check.True(Level($"[rarity]\n4\n[random option]\n{flag}\n") is null);
+        var f=await Create();int draws=0;var catalog=new Catalog(new Catalog().Definition with
+            {GoldCost=7,NoticeLevels=ImmutableDictionary<uint,byte>.Empty.Add(20,0)});
         var duplicate=LocalAssetMutations.PlanChange(f.Account,f.Assets,[],[LocalGiftBoxRules.Grant(Reward(20),1,DateTimeOffset.UtcNow,77)],new());
         using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,duplicate,default))
         {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
@@ -180,16 +187,24 @@ internal static class LocalLotteryTests
         await using var owner=new GameSession(8,new Bootstrap(f,new LocalLotteryExecutor(f.Store,catalog,new FoundationExecutor(),random:_=>{draws++;return 0;})));
         await f.Reconnect(owner.Id);await owner.SubmitAsync(new ObserveFrameCommand("LotteryBoot"));
         var frames=new List<WirePacket>();var context=new RouteContext(owner,(raw,_)=>{frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask);
-        var handler=LocalLotteryModule.Routes().Single().Value;byte[] body=new byte[4];BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(2),SourceSlot(f.Assets));
+        using var notices=new LocalGmOperatorService(Program.Work,new LocalGmPolicy([]),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<LocalGmOperatorService>.Instance,route:_=>context);
+        notices.Register(owner);
+        var handler=LocalLotteryModule.Routes(notices).Single().Value;byte[] body=new byte[4];BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(2),SourceSlot(f.Assets));
         WirePacket Packet(ushort seq)=>PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,27,seq,body),TransportKind.Game,PacketDirection.ClientToServer);
         await handler.HandleAsync(Packet(10),context,default);
-        Check.True(frames.Select(x=>(x.Class,x.Opcode)).SequenceEqual(new (byte,ushort)[]{(1,27),(0,13)}));Check.Equal((byte)1,frames[0].Body[0]);
+        Check.True(frames.Select(x=>(x.Class,x.Opcode)).SequenceEqual(new (byte,ushort)[]{(1,27),(0,13),(0,86)}));Check.Equal((byte)1,frames[0].Body[0]);
+        Check.Bytes(new PacketWriter().U8(2).U8(1).U16(f.Account.Selected!.Id).U32(7110).U32(20).U8(0).Bytes(),frames[2].Body);
         var assets=owner.Snapshot.Get<LocalAssetsSnapshot>()!;var reward=LocalItemRules.All(assets).Single(x=>x.Template.TemplateId==20&&x.InstanceId!=existing.InstanceId);
         Check.True(reward.InstanceId!=Guid.Empty&&reward.Slot!=existing.Slot);
+        var low=catalog.Definition with {NoticeLevels=ImmutableDictionary<uint,byte>.Empty.Add(20,10)};
+        Check.True(!low.Announces(reward with {Attributes=reward.Attributes with {Reinforcement=9}}));
+        Check.True(low.Announces(reward with {Attributes=reward.Attributes with {Reinforcement=10}}));
         Check.True(LocalItemRules.Same(existing,LocalItemRules.All(assets).Single(x=>x.InstanceId==existing.InstanceId)));
         Check.Bytes(LocalAssetsPackets.ItemRow(LocalAssetsModule.ItemView(reward)),frames[0].Body.AsSpan(3,119).ToArray());Check.Equal(2u,SourceCount(assets));Check.Equal(1,draws);
         Check.Equal(93L,assets.Gold);Check.Equal(93u,BinaryPrimitives.ReadUInt32LittleEndian(frames[1].Body.AsSpan(11,4)));
         string facts=f.Facts();frames.Clear();await handler.HandleAsync(Packet(10),context,default);
+        Check.Equal(2,frames.Count);
         Check.Equal((byte)0,frames[0].Body[0]);Check.Equal((ushort)13,frames[1].Opcode);Check.Equal(facts,f.Facts());Check.Equal(1,draws);
         frames.Clear();await handler.HandleAsync(Packet(11),context,default);Check.Equal((byte)1,frames[0].Body[0]);Check.Equal(2,draws);
         Check.Equal(1u,SourceCount(owner.Snapshot.Get<LocalAssetsSnapshot>()!));
@@ -199,6 +214,11 @@ internal static class LocalLotteryTests
     {
         var f=await Create(GoldSource);
         var catalog=new GoldCatalog();var now=DateTimeOffset.UtcNow;var slot=GoldSlot(f.Assets);
+        Check.Equal(500,catalog.Definition.NoticeThreshold);
+        Check.True(!catalog.Definition.Announces(499)&&catalog.Definition.Announces(500)&&catalog.Definition.Announces(501));
+        foreach(string field in new[]{"","[chat notice gold]\n100 0\n","[chat notice gold]\n100 -1\n"})
+            Check.True(!(catalog.Definition with {NoticeThreshold=LocalPvfLotteryCatalog.GoldNoticeThreshold(new(field))}).Announces(500));
+        Check.Throws<InvalidDataException>(()=>LocalPvfLotteryCatalog.GoldNoticeThreshold(new("[chat notice gold]\n500\n")));
         var command=new LocalLotteryOpenCommand(1,slot);
         Check.Equal(100L,f.Assets.Gold);Check.Equal(3u,GoldCount(f.Assets));
         foreach(var pair in new (ulong Pick,long Gold)[]{(0,200),(1,200),(2,600),(3,600),(4,600)})
@@ -222,15 +242,20 @@ internal static class LocalLotteryTests
         Check.True(pending.Commit() is null);f.Account=outcome.Account;f.Assets=outcome.Assets!;
 
         var h=await Create(GoldSource);int hdraws=0;
-        await using var owner=new GameSession(8,new Bootstrap(h,new LocalLotteryExecutor(h.Store,catalog,new FoundationExecutor(),random:_=>{hdraws++;return 3;})));
+        await using var owner=new GameSession(8,new Bootstrap(h,new LocalLotteryExecutor(h.Store,catalog,new FoundationExecutor(),random:_=>hdraws++==0?3UL:0UL)));
         await h.Reconnect(owner.Id);await owner.SubmitAsync(new ObserveFrameCommand("LotteryBoot"));
         var frames=new List<WirePacket>();
         var context=new RouteContext(owner,(raw,_)=>{frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask);
-        var handler=LocalLotteryModule.Routes().Single().Value;
+        using var notices=new LocalGmOperatorService(Program.Work,new LocalGmPolicy([]),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<LocalGmOperatorService>.Instance,route:_=>context);
+        notices.Register(owner);
+        var handler=LocalLotteryModule.Routes(notices).Single().Value;
         byte[] body=new byte[8];BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(2),GoldSlot(h.Assets));
         WirePacket Packet(ushort seq)=>PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,27,seq,body),TransportKind.Game,PacketDirection.ClientToServer);
         await handler.HandleAsync(Packet(10),context,default);
-        Check.True(frames.Select(x=>(x.Class,x.Opcode)).SequenceEqual(new (byte,ushort)[]{(1,27),(0,13)}));
+        Check.True(frames.Select(x=>(x.Class,x.Opcode)).SequenceEqual(new (byte,ushort)[]{(1,27),(0,13),(0,86)}));
+        ushort actor=h.Account.Selected!.Id;
+        Check.Bytes([13,(byte)(actor&255),(byte)(actor>>8),0x8b,0x1e,0,0,0xf4,1,0,0],frames[2].Body);
         Check.Equal(160,frames[0].Body.Length);Check.Equal((byte)1,frames[0].Body[0]);
         Check.Equal(GoldSlot(h.Assets),BinaryPrimitives.ReadUInt16LittleEndian(frames[0].Body.AsSpan(1,2)));
         Check.Bytes(new byte[153],frames[0].Body.AsSpan(3,153).ToArray());
@@ -240,6 +265,10 @@ internal static class LocalLotteryTests
         Check.Equal(600u,BinaryPrimitives.ReadUInt32LittleEndian(frames[1].Body.AsSpan(11,4)));
         string facts=h.Facts();frames.Clear();await handler.HandleAsync(Packet(10),context,default);
         Check.Equal((byte)0,frames[0].Body[0]);Check.Equal((ushort)13,frames[1].Opcode);Check.Equal(facts,h.Facts());Check.Equal(1,hdraws);
+        Check.Equal(2,frames.Count);
+        frames.Clear();await handler.HandleAsync(Packet(11),context,default);
+        Check.Equal(700L,owner.Snapshot.Get<LocalAssetsSnapshot>()!.Gold);
+        Check.Equal(2,hdraws);Check.Equal(2,frames.Count); // 余额达标，本次只抽到100，不发 N86。
     }
     private static Task Actual()
     {
@@ -247,6 +276,7 @@ internal static class LocalLotteryTests
         var catalog=new LocalPvfLotteryCatalog(provider);catalog.Prepare([7110,2682272,2683808,490708133,490707167]);
         var box=catalog.FindLottery(7110)??throw new InvalidDataException(catalog.Unavailable.GetValueOrDefault(7110u,"7110 absent"));
         Check.Equal(33,box.Gift.RandomPools.Single().Entries.Length);Check.Equal(98002UL,box.Gift.RandomPools.Single().Entries.Aggregate(0UL,(sum,x)=>sum+x.Weight));
+        Check.Equal((byte)0,box.NoticeLevels[20053]);Check.Equal((byte)10,box.NoticeLevels[20002]);
         Check.True(box.Gift.RandomPools.Single().Entries.All(x=>x.Reward.Template is {Kind:LocalItemKind.Equipment}&&x.Reward.Count==1));
         Check.True(catalog.FindLottery(2682272) is null&&catalog.FindLottery(2683808) is null&&catalog.FindLottery(490708133) is null);
         var fixedDefault=catalog.FindLottery(490707167)??throw new InvalidDataException(catalog.Unavailable.GetValueOrDefault(490707167u,"default fix upgrade absent"));
@@ -256,6 +286,7 @@ internal static class LocalLotteryTests
         var commerce=new LocalCommerceCatalog(provider);Check.True(commerce.PrepareLottery([])>0);
         var pot=commerce.FindGoldPot(7819)??throw new InvalidDataException(commerce.GoldPotUnavailable.GetValueOrDefault(7819u,"7819 absent"));
         Check.Equal(232,pot.Entries.Length);
+        Check.Equal(1_000_000,pot.NoticeThreshold);
         Check.Equal(100000000u,pot.Entries.Max(x=>x.Gold));
         Check.True(commerce.FindLottery(7110) is not null);Check.True(commerce.LotteryUnavailable.Count>0);
         uint[] broadcastIds=[..Enumerable.Range(490020889,37).Select(x=>(uint)x),490020947,490020948,490020949];

@@ -37,8 +37,8 @@ public sealed class LocalPvfRandomBoxCatalog:ILocalRandomBoxCatalog
                     if(script.Section("stackable type")!="`[random upgradable legacy]` 1"||script.Section("action type")!="`[randombox]` 1")continue;
                     ushort activity=(ushort)script.Scalar("usable event",0,ushort.MaxValue);
                     uint[] pool=GiftResourceScript.Integers(script.Section("int data"));
-                    if(pool.Length!=7||pool[0]!=pool[3]||pool[1]!=1||pool[2]!=0||pool[3] is 0 or uint.MaxValue
-                        ||pool[4]==0||pool[5]!=1||pool[6]!=0)
+                    if(pool.Length!=7||pool[0]!=pool[3]||pool[1]!=1||pool[2]>1||pool[3] is 0 or uint.MaxValue
+                        ||pool[4]==0||pool[5]!=1||pool[6]>1)
                         throw new InvalidDataException("Random-box requires one complete fixed result; no pool entries may be filtered");
                     uint[] materials=GiftResourceScript.Integers(script.Section("sealing removal item"));
                     if(materials.Length!=5||materials[0]!=2||materials[1] is 0 or uint.MaxValue||materials[1]==id
@@ -53,7 +53,8 @@ public sealed class LocalPvfRandomBoxCatalog:ILocalRandomBoxCatalog
                         ||source.PetConsumable||key.PetConsumable||reward.PetConsumable||key.AccountCommonInventory||reward.AccountCommonInventory)
                         throw new InvalidDataException("Random-box complete acquisition requires ordinary source, material and reward containers");
                     templates[id]=source;templates[key.TemplateId]=key;templates[reward.TemplateId]=reward;
-                    definitions[id]=new(source,key,reward,activity);
+                    definitions[id]=new(source,key,reward,activity)
+                        {RewardWeight=pool[4],DefaultBroadcast=pool[2]==1,RewardBroadcast=pool[6]==1};
                 }
                 catch(Exception ex) when(ex is InvalidDataException or OverflowException){unavailable[id]=ex.Message;}
             }

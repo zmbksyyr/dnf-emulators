@@ -39,9 +39,14 @@ public sealed partial class LocalDungeonCatalog
             foreach(int maze in DistinctAdvancementMazes(mazes))
             {
                 var connections=QuestConnections(mazes[maze]);
+                // 7123 的普通剧情与一觉奖励分支共用 53546，但各有自己的迷宫。
+                // 普通分支须同时出现在选图表和本迷宫的任务连接里，角色资格仍按原任务核对。
                 var candidates=selectors.Where(q=>connections.IsEmpty||connections.Contains(q))
                     .Select(q=>quests!.Get(q)).Where(q=>q is {UnsupportedReason:null,Kind:LocalQuestKind.ClearMap}
-                        &&(exactQuest!=0?q.Id==exactQuest:q.AwakeningAward?.Stage==stage)&&q.Data.Length>0&&q.Data[0]==target).ToArray();
+                        &&q.Data.Length>0&&q.Data[0]==target
+                        &&(exactQuest!=0?q.Id==exactQuest:q.AwakeningAward?.Stage==stage
+                            ||id==7123&&!connections.IsEmpty&&q is {Grade:"epic",Subtype:-1,Parent:0,MinimumLevel:50,
+                                AdvancementChain:0,AwakeningAward:null,DestinationDungeons:[7123]})).ToArray();
                 if(candidates.Length==0)continue;
                 var definition=ParseDefinition(id,dungeon,map=>maps.Entries.TryGetValue(map,out var mapPath)
                     ?resources.ReadText(mapPath,Budget):throw new InvalidDataException("Advancement room is missing"),

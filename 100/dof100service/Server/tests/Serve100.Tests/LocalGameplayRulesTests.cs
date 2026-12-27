@@ -13,7 +13,9 @@ internal static partial class LocalGameplayRulesTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Siroco trial missions and guide mode clear",SirocoTrialMissions);
         foreach(var test in QuestMaterialCases())yield return test;
+        yield return("Story side NPC conversations: real PVF, unlock flags and town requirements",SideNpcConversations);
         yield return("Gameplay ordered story steps accept repair claim rollback abandon and replay",OrderedStorySteps);
         yield return("Actual PVF dungeon entry quest automation district hunts daily pools and selectable rewards",DungeonEntryQuests);
         yield return("Gameplay skill batch final prerequisites refunds free grants and explicit unsupported modes",Skills);

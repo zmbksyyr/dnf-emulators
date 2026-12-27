@@ -5,22 +5,23 @@ namespace Serve100.Host;
 
 public static class LocalEquipmentCraftModule
 {
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(LocalGmOperatorService? announcements=null)
     {
         // 原生打造请求体按加密块补齐，末尾槽位、模式与选项常为 0；按各解析器判定应用层长度。
         BodyProbes.Register(LocalEquipmentCraftPackets.UpgradeOpcode,new ParseBodyProbe(body=>LocalEquipmentCraftPackets.ReadUpgrade(body)));
         BodyProbes.Register(LocalEquipmentCraftPackets.ForgeOpcode,new ParseBodyProbe(body=>LocalEquipmentCraftPackets.ReadForge(body)));
         BodyProbes.Register(LocalEquipmentCraftPackets.BeadOpcode,new ParseBodyProbe(body=>LocalEquipmentCraftPackets.ReadBead(body)));
+        BodyProbes.Register(LocalEquipmentPurifyPackets.Opcode,new ParseBodyProbe(body=>LocalEquipmentPurifyPackets.Read(body)));
         BodyProbes.Register(LocalEquipmentCraftPackets.AmplifyBookOpcode,new ParseBodyProbe(body=>LocalEquipmentCraftPackets.ReadAmplifyBook(body)));
         BodyProbes.Register(LocalEquipmentCraftPackets.RemodelOpcode,new ParseBodyProbe(body=>LocalEquipmentCraftPackets.ReadRemodel(body)));
         BodyProbes.Register(LocalEquipmentCraftPackets.InheritOpcode,new ParseBodyProbe(body=>LocalEquipmentCraftPackets.ReadInherit(body)));
         BodyProbes.Register(LocalEquipmentCraftPackets.TextureOpcode,new ParseBodyProbe(body=>LocalEquipmentCraftPackets.ReadTexture(body)));
         BodyProbes.Register(823,new ParseBodyProbe(body=>LocalMedalPackets.ReadGem(body)));
-        foreach(ushort opcode in new ushort[]{80,430,272,205,1734,LocalEquipmentCraftPackets.InheritOpcode,LocalEquipmentCraftPackets.TextureOpcode})
-            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(opcode));
+        foreach(ushort opcode in new ushort[]{80,430,272,LocalEquipmentPurifyPackets.Opcode,205,1734,LocalEquipmentCraftPackets.InheritOpcode,LocalEquipmentCraftPackets.TextureOpcode})
+            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(opcode,announcements));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,823),new MedalGemHandler());
     }
-    private sealed class Handler(ushort opcode) : IFrameHandler
+    private sealed class Handler(ushort opcode,LocalGmOperatorService? announcements) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -29,10 +30,12 @@ public static class LocalEquipmentCraftModule
             {await Send(1,opcode,LocalEquipmentCraftPackets.Rejected(Error()));return new("LocalEquipmentCraftRejected",ex.Message);}
             var effect=await context.Session.SubmitAsync(command,token);
             var outcome=effect.Outcome as LocalEquipmentCraftOutcome??throw new ProtocolException("Crafting owner omitted its result");
+            if(opcode==80 && outcome.Result?.Consumable is LocalEquipmentTicketKind.Forge or LocalEquipmentTicketKind.PortableForge)
+                command=command with {Method=LocalEquipmentCraftMethod.Forge};
             await context.RecordResultAsync("LocalEquipmentCraft"+outcome.Status,System.Text.Json.JsonSerializer.Serialize(new
                 {Opcode=opcode,Method=command.Method.ToString(),command.RawMethod,command.Mode,command.List,command.Slot,command.TemplateId,command.MaterialSlot,command.Npc,
                     MaterialId=outcome.Result?.MaterialId??(outcome.BeforeAssets??outcome.Assets)?.Items.FirstOrDefault(x=>x.Location==0 && x.Slot==command.MaterialSlot)?.Template.TemplateId,
-                    command.SourceSlot,command.InheritTargetId,command.InheritDeviceId,command.TextureType,command.TextureDeviceId,
+                    command.ProtectionSlot,command.SourceSlot,command.InheritTargetId,command.InheritDeviceId,command.TextureType,command.TextureDeviceId,
                     outcome.Reason,Character=outcome.Account.Selected?.Id,
                     Revision=outcome.Assets?.Revision,Result=outcome.Result,ClientUI="NOT_OBSERVED"}));
             if(outcome.LeaseLost)throw new ProtocolException("Equipment crafting account owner is retired");
@@ -55,23 +58,29 @@ public static class LocalEquipmentCraftModule
             else if(opcode is 80 or 1734)
             {
                 var receipt=assets.Receipts[$"equipment-craft:{assets.CharacterId}:{assets.Revision}"];
-                byte method=command.Method==LocalEquipmentCraftMethod.Amplify?(byte)1:(byte)0;
+                byte method=command.RawMethod;
                 byte kind=result.Consumable is LocalEquipmentTicketKind.Reinforce or LocalEquipmentTicketKind.Amplify?(byte)1:(byte)0;
                 ack=LocalEquipmentCraftPackets.Upgraded(new(method,
-                    command.List,command.Slot,result.MaterialSlot,result.MaterialRemaining,-1,kind,result.PreviousLevel,result.ResultCode,result.NewLevel)
+                    command.List,command.Slot,result.MaterialSlot,result.MaterialRemaining,result.ConsumedProtectionSlot??-1,kind,result.PreviousLevel,result.ResultCode,result.NewLevel)
                 {Rewards=result.ResultCode==3?receipt.Grants.Select(grant=>new LocalEquipmentUpgradeReward(checked((short)grant.Slot),grant.TemplateId,grant.Granted)).ToArray():[]});
+            }
+            else if(opcode==LocalEquipmentPurifyPackets.Opcode)
+            {
+                var target=LocalItemRules.All(assets).Single(row=>row.Location==0 && row.Slot==command.Slot);
+                ack=LocalEquipmentPurifyPackets.Success(result.MaterialSlot,result.MaterialRemaining,command.Slot,
+                    target.Attributes.AmplificationType,target.Attributes.AmplificationValue);
             }
             else if(opcode==205)
             {
-                var target=LocalItemRules.All(assets).SingleOrDefault(row=>row.Location==0 && row.Slot==command.Slot);
+                var target=LocalItemRules.All(assets).Single(row=>row.Location==0 && row.Slot==command.Slot);
                 ack=LocalEquipmentCraftPackets.AmplifyBooked(command.RawMethod,result.MaterialSlot,result.MaterialRemaining,
-                    checked((short)command.Slot),target?.Attributes.AmplificationType??0,result.NewLevel);
+                    checked((short)command.Slot),target.Attributes.AmplificationType,target.Attributes.AmplificationValue,result.NewLevel);
             }
             else ack=opcode==430?LocalEquipmentCraftPackets.Forged(command.List,command.Slot,result.MaterialSlot,result.MaterialRemaining,
                 result.PreviousLevel,result.Succeeded,result.NewLevel,result.Consumable==LocalEquipmentTicketKind.Forge):LocalEquipmentCraftPackets.BeadSucceeded(command.List,command.Slot);
             // Prepare every projection before sending; no post-commit retry may draw
             // another outcome or charge the click again if a socket write fails.
-            if(opcode is 80 or 205 or 1734 or LocalEquipmentCraftPackets.InheritOpcode or LocalEquipmentCraftPackets.TextureOpcode
+            if(opcode is 80 or LocalEquipmentPurifyPackets.Opcode or 205 or 1734 or LocalEquipmentCraftPackets.InheritOpcode or LocalEquipmentCraftPackets.TextureOpcode
                 || opcode==430 && result.Consumable is not null)
             {
                 var before=outcome.BeforeAssets??throw new ProtocolException("Upgrade omitted its committed inventory input");
@@ -97,12 +106,8 @@ public static class LocalEquipmentCraftModule
                 if(wornDelta is not null)await Send(0,14,wornDelta);
                 if(actorDelta is not null)await Send(0,2,actorDelta);
                 if(appearanceDelta is not null)await Send(0,2,appearanceDelta);
-                if(opcode==LocalEquipmentCraftPackets.UpgradeOpcode && command.Method is LocalEquipmentCraftMethod.Reinforce or LocalEquipmentCraftMethod.Amplify
-                    && !outcome.Replayed && result.Succeeded && result.NewLevel>result.PreviousLevel)
-                {
-                    string method=command.Method==LocalEquipmentCraftMethod.Amplify?"增幅":"强化";
-                    await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine($"装备{method}成功：+{result.PreviousLevel} → +{result.NewLevel}。"));
-                }
+                if(opcode is 80 or 430 or 1734 && command.Method!=LocalEquipmentCraftMethod.MedalUpgrade && announcements is not null && !outcome.Replayed)
+                    await announcements.BroadcastEquipmentUpgradeAsync(command,outcome,token);
                 return new("LocalEquipmentCrafted");
             }
             byte[] bag=LocalAssetsModule.BagPacket(assets),worn=LocalAssetsModule.WornPacket(assets);
@@ -112,11 +117,14 @@ public static class LocalEquipmentCraftModule
             await Send(0,13,bag);await Send(0,14,worn);await Send(0,2,actor);
             if(appearance is not null)await Send(0,2,appearance);
             if(opcode==272)await Send(1,opcode,ack);
+            if(opcode==430 && announcements is not null && !outcome.Replayed)
+                await announcements.BroadcastEquipmentUpgradeAsync(command,outcome,token);
             return new("LocalEquipmentCrafted");
             // Empty requests have a distinct observed error. A failed attempt or
             // a nonempty invalid request cannot be classified from that evidence.
             ushort Error()=>opcode==LocalEquipmentCraftPackets.TextureOpcode?
                     (packet.Body.Length==0?(ushort)21:packet.Body.AsSpan().IndexOfAnyExcept((byte)0)<0?(ushort)3:(ushort)19):
+                opcode==LocalEquipmentPurifyPackets.Opcode?(ushort)20:
                 opcode==LocalEquipmentCraftPackets.InheritOpcode?(ushort)2:
                 opcode==LocalEquipmentCraftPackets.AmplifyBookOpcode?(ushort)17:
                 packet.Body.Length==0?(ushort)2:(ushort)19;
@@ -140,10 +148,17 @@ public static class LocalEquipmentCraftModule
             {
                 var r=LocalEquipmentCraftPackets.ReadUpgrade(packet.Body);
                 var method=r.Method switch{0=>LocalEquipmentCraftMethod.Reinforce,1=>LocalEquipmentCraftMethod.Amplify,
+                    2=>LocalEquipmentCraftMethod.Forge,
                     _=>throw new ProtocolException("Unsupported equipment upgrade method")};
                 if(r.Method==0 && r.List==LocalMedalInventory.Location)method=LocalEquipmentCraftMethod.MedalUpgrade;
                 return new(packet.Sequence,method,r.List,r.Slot,r.TemplateId,r.MaterialSlot,r.ProtectionSlot,r.Npc,r.NpcMaterialSlot,
                     DisplayName:r.DisplayName){RawMethod=r.Method};
+            }
+            if(opcode==LocalEquipmentPurifyPackets.Opcode)
+            {
+                var r=LocalEquipmentPurifyPackets.Read(packet.Body);
+                return new(packet.Sequence,LocalEquipmentCraftMethod.Purify,0,r.TargetSlot,r.TargetId,r.MaterialSlot)
+                    {BookItemId=r.MaterialId};
             }
             if(opcode==205)
             {

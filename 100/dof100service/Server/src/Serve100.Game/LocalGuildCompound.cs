@@ -226,7 +226,10 @@ public static partial class LocalEquipmentCraftRules
         {
             var row=inventory.SingleOrDefault(item=>item.Location==LocalMedalInventory.Location && item.Slot==slot)
                 ??throw new InvalidDataException("Guild compound material slot is empty");
-            if(GuildCompoundGrade(row.Template.TemplateId,gem)!=grade || row.Raw119.Length!=119
+            int own=GuildCompoundGrade(row.Template.TemplateId,gem);
+            // 配方表之外的勋章按 PVF 稀有度归档。
+            if(own<0&&!gem)own=templates.GuildMedalRarity(row.Template.TemplateId)??-1;
+            if(own!=grade || row.Raw119.Length!=119
                 || row.Attributes.PinnedForSort || row.Raw119[10]!=0 || row.Attributes.Reinforcement!=0
                 || !gem && (row.Raw119.AsSpan(101,8).IndexOfAnyExcept((byte)0)>=0))
                 throw new InvalidDataException("Guild compound material grade, enhancement, sockets or lock is ineligible");

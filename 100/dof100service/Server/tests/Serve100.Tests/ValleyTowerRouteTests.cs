@@ -68,13 +68,14 @@ internal static class ValleyTowerRouteTests
         }
     }
 
-    private sealed class Play(string name,bool full=false):IAsyncDisposable
+    private sealed class Play(string name,bool full=false,bool nativeNotices=false):IAsyncDisposable
     {
         public readonly Clock Time=new();
         public readonly Prizes Altar=new();
         private readonly MemorySink sink=new();
         private readonly Socket client=new(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true};
         private LocalEntryModule? entry;
+        private LocalGmOperatorService? announcements;
         private TcpServer? server;
         private GameSession? owner;
         private ushort seq;
@@ -100,6 +101,8 @@ internal static class ValleyTowerRouteTests
             {write.Commit();Data.Account=write.ProposedAccount;}
             await Data.Store.ReleaseOwnerAsync(Data.Account.OwnerGuid,default);
             var towns=new Towns();var quests=Data.Catalog;
+            if(nativeNotices)announcements=new(Program.Work,new(["local"]),NullLogger<LocalGmOperatorService>.Instance,
+                route:session=>server?.GameRoute(session));
             entry=new(Data.Store,System.Text.Encoding.UTF8.GetBytes("[server]\n0\n19 `#ch.19` 22 `synthetic`\n[/server]\n"),()=>server!.GamePort);
             GameSession NewOwner()
             {
@@ -108,12 +111,14 @@ internal static class ValleyTowerRouteTests
                 executor=new LocalDungeonExecutor(Data.Store,towns,new Dungeons(),executor,Data.Store,quests,true);
                 executor=new LocalRevivalExecutor(Data.Store,executor);
                 executor=new LocalValleyTowerExecutor(Data.Store,quests,GriefTests.Ticket,executor,Time,new Roll(),Altar);
-                return owner=new(8,new ChannelEntryExecutor(new LocalMailboxPresentationExecutor(executor)));
+                owner=new(8,new ChannelEntryExecutor(new LocalMailboxPresentationExecutor(executor)));
+                announcements?.Register(owner);
+                return owner;
             }
             var routes=LocalDungeonSettlementModule.Routes(LocalDungeonDropsModule.Routes(LocalDungeonCombatModule.Routes(
                 new LocalQuestsModule(quests,LocalAssetsModule.ProjectGameplayAsync).Routes(entry.Routes())
                     .Concat(LocalCommerceModule.Routes()).Concat(LocalPotionModule.Routes()),quests)));
-            routes=LocalRevivalModule.Routes(LocalValleyTowerModule.Routes(routes,quests),quests);
+            routes=LocalRevivalModule.Routes(LocalValleyTowerModule.Routes(routes,quests,announcements:announcements),quests);
             server=new(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(routes,false),sink,NullLogger.Instance,NewOwner,
                 new LocalDeathLifecycle(entry,timeProvider:Time));
             await server.StartAsync();
@@ -222,13 +227,16 @@ internal static class ValleyTowerRouteTests
             return count;
         }
         public async ValueTask DisposeAsync()
-        {client.Dispose();if(server is not null)await server.DisposeAsync();entry?.Dispose();}
+        {client.Dispose();if(server is not null)await server.DisposeAsync();entry?.Dispose();announcements?.Dispose();}
     }
 
     private static Task Packets()
     {
         Check.Bytes([0xFE,0x2A,0,0,2,255],LocalValleyTowerPackets.Count(11006,2));
         Check.Bytes([232,3,0,0,50,0,1,3,0,0,0,4,0,0,0],LocalValleyTowerPackets.Grief(1000,50,[(3,4)]));
+        Check.Bytes(Convert.FromHexString("0B0D0002000000B0B204000000BCD7D2D234"),LocalEntryPackets.GriefNotice(13,"安","甲乙"));
+        Check.Throws<ProtocolException>(()=>LocalEntryPackets.GriefNotice(0,"安","甲乙"));
+        Check.Throws<ProtocolException>(()=>LocalEntryPackets.GriefNotice(1," ","甲乙"));
         Check.Bytes([1,0,9,0,0,0,2,1,3,0,0,0,0,0,0],LocalValleyTowerPackets.Room(1,3,9));
         Check.Bytes([2,136,19,0,0],LocalValleyTowerPackets.Interval(2,5000));
         Check.Bytes([1,0,7,146,1,100,0,0,0,3,60,5,0,10,0,20,0,0,0,0,0],LocalValleyTowerPackets.Wave([new(7,402,100,3,60,5,10,20,0)],true));
@@ -360,11 +368,12 @@ internal static class ValleyTowerRouteTests
 
     private static async Task Grief()
     {
-        await using var play=await new Play("valley-grief").Start();
+        await using var play=await new Play("valley-grief",nativeNotices:true).Start();
         await play.Select();await play.Enter(5115);await play.Load();
         var id=play.Dungeon.RunId;ushort actor=LocalDungeonNavigation.ActorBase(play.Dungeon);
         await play.Die(actor);await play.Until(0,31);
         Check.Bytes([52,1],await play.Until(0,1291));
+        Check.Bytes(LocalEntryPackets.GriefNotice(1,"蓝色银光",play.Account.Selected!.Name),await play.Until(0,86));
         Check.True(play.Dungeon.DungeonCleared);
         Check.Equal(8u,play.Has(GriefTests.Piece));
         long revision=play.Assets.Revision;
@@ -374,7 +383,7 @@ internal static class ValleyTowerRouteTests
         await play.Send(117,new PacketWriter().U16(play.Account.Selected!.Id).U16(actor).Raw(new byte[35]).Bytes());
         await play.Send(46,new byte[42]);
         var page=await play.Until(0,1255);
-        Check.True(!play.Skipped.Any(op=>op is 34 or 35 or 261 or 32));
+        Check.True(!play.Skipped.Any(op=>op is 34 or 35 or 261 or 32 or 86));
         Check.Equal((ushort)1,BinaryPrimitives.ReadUInt16LittleEndian(page.AsSpan(4)));Check.Equal((byte)1,page[6]);
         Check.Equal(GriefTests.Piece,BinaryPrimitives.ReadUInt32LittleEndian(page.AsSpan(7)));Check.Equal(8u,BinaryPrimitives.ReadUInt32LittleEndian(page.AsSpan(11)));
         Check.Equal(id,play.Dungeon.RunId);
@@ -389,8 +398,10 @@ internal static class ValleyTowerRouteTests
         Check.Equal(1,LocalGriefRules.Cleared(history));Check.Equal(2,LocalGriefRules.NextFloor(history));
         await play.Enter(5115,difficulty:0);Check.Equal(2,play.Dungeon.Definition!.GriefFloor);
         await play.Load();await play.Die(LocalDungeonNavigation.ActorBase(play.Dungeon));await play.Until(0,1291);
+        Check.Bytes(LocalEntryPackets.GriefNotice(2,"蓝色银光",play.Account.Selected!.Name),await play.Until(0,86));
         play.Time.Add(TimeSpan.FromSeconds(5));
         Check.Equal((ushort)2,BinaryPrimitives.ReadUInt16LittleEndian((await play.Until(0,1255)).AsSpan(4)));
+        Check.True(!play.Skipped.Contains(86));
         await play.Returned(TimeSpan.FromSeconds(10));
         Check.Equal(16u,play.Has(GriefTests.Piece));
     }

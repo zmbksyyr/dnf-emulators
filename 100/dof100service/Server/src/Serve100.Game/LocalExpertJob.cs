@@ -532,12 +532,12 @@ public sealed class LocalExpertJobPlanner(ILocalExpertJobCatalog catalog,ILocalE
         }
         var definition=crafting.FindEnchant(bead)??throw new LocalExpertException("该卡片没有可用的附魔资料。");
         crafting.PrepareUse(target.Template.TemplateId,bead);
-        if(definition.CardTemplateId!=cardId||!LocalEquipmentCraftRules.Ordinary(target with {Attributes=target.Attributes with {MagicSeal=null}})
+        if(definition.CardTemplateId!=cardId||!LocalEquipmentCraftRules.Available(target)||!LocalEquipmentCraftRules.UpgradeShape(target)
             ||crafting.FindEquipment(target.Template.TemplateId) is not {} equipment
             ||!definition.EquipmentTypes.Contains(equipment.EquipmentType,StringComparer.OrdinalIgnoreCase)
             ||!definition.TargetTemplateIds.IsEmpty&&!definition.TargetTemplateIds.Contains(equipment.TemplateId)
-            ||!definition.LimitedTemplateIds.IsEmpty&&!definition.LimitedTemplateIds.Contains(equipment.TemplateId)
-            ||target.Attributes.Durability==0&&target.Template.MaximumDurability>0)throw new LocalExpertException("该卡片不能附魔到所选装备。",10);
+            ||!definition.LimitedTemplateIds.IsEmpty&&!definition.LimitedTemplateIds.Contains(equipment.TemplateId))
+            throw new LocalExpertException("该卡片不能附魔到所选装备。",10);
         return new(debits,[],progress,success?result with {Enchanted=target.InstanceId}:result,cardId);
     }
 }

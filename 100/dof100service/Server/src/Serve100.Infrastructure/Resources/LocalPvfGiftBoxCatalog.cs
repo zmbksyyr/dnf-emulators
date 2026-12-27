@@ -11,6 +11,9 @@ public sealed class LocalPvfGiftBoxCatalog
     private const int MaximumTemplates=1<<20;
     private readonly object _prepareGate=new();
     private readonly CommerceResourceTexts _resources;
+    private HashSet<uint>? _broadcastItems;
+    private HashSet<uint> BroadcastItems=>_broadcastItems??=GiftResourceScript.Integers(
+        new GiftResourceScript(_resources.OptionalText("etc/broadcastitem.etc")??"").Section("common items"),true).ToHashSet();
     private readonly HashSet<uint> _prepared=[];
     private int _dependencyCount;
     internal static bool IsUseSource(GiftResourceScript script,string text)
@@ -92,6 +95,8 @@ public sealed class LocalPvfGiftBoxCatalog
                 LocalItemTemplate template;
                 try
                 {
+                    // 8736 礼盒的三个选项已经在抽罐表中。只登记未开启的罐，实际抽取仍由抽罐表处理。
+                    bool trialJar=!equipment&&id is >=490018171 and <=490018173;
                     string key=id.ToString(CultureInfo.InvariantCulture)+"|"+path;
                     var parsed=_resources.Cached("gift-template",key,()=>
                     {
@@ -99,7 +104,7 @@ public sealed class LocalPvfGiftBoxCatalog
                         {
                             var (definition,qualificationPath)=equipment?LocalPvfGiftItemTemplates.ResolveImport(_resources,path,text):(text,path);
                             var tokens=LocalPvfItemTemplates.HasQualificationField(definition)?_resources.WeaponRequirementTokens(qualificationPath):null;
-                            return new PreparedGiftTemplate(LocalPvfGiftItemTemplates.Parse(id,equipment,definition,hash,tokens),null);
+                            return new PreparedGiftTemplate(LocalPvfGiftItemTemplates.Parse(id,equipment,definition,hash,tokens,lotteryCatalogSource:trialJar),null);
                         }
                         catch(InvalidDataException error){return new PreparedGiftTemplate(null,error.Message);}
                     });
@@ -141,7 +146,7 @@ public sealed class LocalPvfGiftBoxCatalog
                 if(!IsSelectionType(type)&&!IsPackageType(type)&&!LocalPvfRandomGiftPools.IsRandomType(type))return;
                 try
                 {
-                    var parsed=Parse(template,text,(target,count,forcedReason)=>
+                    LocalGiftBoxReward ResolveReward(uint target,uint count,string? forcedReason)
                     {
                         if(forcedReason is not null)return new(target,count,null,forcedReason);
                         if(target==0)return new(target,count,null){Wallet=new(Gold:count)};
@@ -167,7 +172,13 @@ public sealed class LocalPvfGiftBoxCatalog
                                 .Select(a=>a.Key).DefaultIfEmpty((byte)0).Min()};
                         }
                         return special;
-                    },ResolveSpecial);
+                    }
+                    LocalGiftBoxReward ResolveBooster(uint target,uint count,string? forcedReason)
+                    {
+                        var reward=ResolveReward(target,count,forcedReason);
+                        return BroadcastItems.Contains(target)?reward with {Broadcast=true}:reward;
+                    }
+                    var parsed=Parse(template,text,type=="`[usable cera package]` 0"?ResolveReward:ResolveBooster,ResolveSpecial);
                     definitions[id]=parsed;
                 }
                 catch(InvalidDataException ex){unavailable[id]=ex.Message;}
@@ -242,7 +253,7 @@ public sealed class LocalPvfGiftBoxCatalog
             SetBanTransportStone=script.Fields.Any(f=>f.Name=="set ban transport stone")
         };
         if(LocalPvfRandomGiftPools.IsRandomType(type))
-            return Finish(new(template,-1,[]){RandomUse=true,RandomPools=LocalPvfRandomGiftPools.Parse(BoosterRows(script.Fields),resolve,resolveSpecial)});
+            return Finish(new(template,-1,[]){RandomUse=true,BroadcastOnUse=script.Last("use broadcast")=="1",RandomPools=LocalPvfRandomGiftPools.Parse(BoosterRows(script.Fields),resolve,resolveSpecial)});
         if(IsPackageType(type))
         {
             var values=GiftResourceScript.Numbers(script.Last("package data"));

@@ -27,6 +27,7 @@ public interface ILocalTownRoutes
     bool AllowsNpcWarp(LocalCharacter character, LocalTownPoint from, LocalTownPoint to, uint targetNpcId) => false;
     bool RecordsRoomReturnFrom(ushort town, ushort area) => true;
     bool HasNpc(LocalCharacter character, LocalQuestNpcRangeTarget target) => false;
+    bool HasQuestNpc(LocalCharacter character,uint npc) => false;
     LocalTownPoint? RoomExit(ushort town, ushort area, byte level);
     LocalTownPoint? RoomEntry(ushort town, byte level) => null;
     LocalTownPoint? RoomEntry(ushort town, ushort area, byte level) => RoomEntry(town, level);

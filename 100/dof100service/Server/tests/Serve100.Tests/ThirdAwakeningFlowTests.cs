@@ -19,7 +19,7 @@ internal static class ThirdAwakeningFlowTests
     private static Task ActualResources()
     {
         using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
-        ushort[] storyIds=[3357,3362,3367,3372,3377,3382,3387,3392,3398,3403,3408,3413,3418];
+        ushort[] storyIds=[3357,3362,3367,3372,3377,3382,3387,3392,3398,3403,3408,3413,3418,6875];
         var quests=new LocalQuestCatalog(resources);quests.Prepare(storyIds.Concat(new ushort[]{3356,3368,12301,12313,6413,6420,6421,6422,6423}));
         foreach(ushort id in new ushort[]{12301,12313,6420,6421,6422,6423})
             Check.True(quests.Get(id) is {UnsupportedReason:null},$"Actual quest{id}: {quests.Get(id)?.UnsupportedReason}");

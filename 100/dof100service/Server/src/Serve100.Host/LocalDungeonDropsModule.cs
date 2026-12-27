@@ -8,11 +8,12 @@ namespace Serve100.Host;
 /// <summary>Included inside LocalRevivalModule's existing shared projection gate.</summary>
 public static class LocalDungeonDropsModule
 {
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,Action<GmPickupNotice>? picked=null)
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,
+        Action<GmPickupNotice>? picked=null,LocalGmOperatorService? announcements=null)
     {
         foreach(var route in inner)
             if(route.Key is not {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:43})yield return route;
-        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,43),new Handler(picked));
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,43),new Handler(picked,announcements));
     }
     public static LocalDungeonWireDrop Wire(LocalDungeonGroundDrop drop)=>new(drop.ObjectKey,drop.SceneSlot,
         drop.Reward.Template?.TemplateId??drop.Reward.Artifact?.TemplateId??drop.Reward.Weiyang?.Template??0,drop.Reward.IsGold?drop.Reward.Gold:drop.Reward.ItemCount,
@@ -22,7 +23,7 @@ public static class LocalDungeonDropsModule
             AmplificationValue=LocalItemAmplificationRules.VisibleValue(drop.Reward.AmplificationType,drop.Reward.AmplificationValue),
             ExpiresAt=drop.Reward.ExpiresAt is {} expiry?checked((int)expiry):null,
             Binding=drop.Reward.Template?.InitialSealed==true||drop.Reward.Artifact?.InitialSealed==true?(byte)1:(byte)0};
-    private sealed class Handler(Action<GmPickupNotice>? picked) : IFrameHandler
+    private sealed class Handler(Action<GmPickupNotice>? picked,LocalGmOperatorService? announcements) : IFrameHandler
     {
         // Once, at route construction. Prepare the two async entry points and
         // serialization contracts without executing a command or touching a save.
@@ -124,6 +125,8 @@ public static class LocalDungeonDropsModule
             }
             var frames=packets.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,p.Class,p.Opcode,packet.Sequence,p.Body)).ToArray();
             foreach(var frame in frames)await context.SendAsync(frame,token);
+            if(announcements is not null&&outcome.Result==LocalDungeonPickupStatus.Accepted)
+                await announcements.BroadcastDungeonPickupAsync(outcome,token);
             return new("LocalDungeonPickup"+outcome.Result,outcome.Reason);
         }
     }

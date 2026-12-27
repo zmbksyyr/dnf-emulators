@@ -82,6 +82,8 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         public string DirectoryKeyword {get;set;}="";
         // 队伍可以保留跨区身份，但只有已发送 N23 的角色才在城镇落地。
         public Dictionary<Guid,(ushort Actor,bool Placed)> Known {get;}=[];
+        // 临时公告资料与真实角色的登记、撤销按接收连接串行。
+        public SemaphoreSlim ActorFrames {get;}=new(1,1);
         // 组队副本：连接的路由上下文与串行信箱（在该连接自己的上下文里执行跟随进图/重放），
         // 以及当前所在的组队副本运行。
         public RouteContext? Context {get;set;}
@@ -101,6 +103,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         // 非 0 时是攻坚队（团队编号、小队序号）分出来的小队。
         public (uint Team,byte Squad) Raid {get;init;}
         public HashSet<(Guid Target,Guid Peer)> PublishedRoutes {get;}=[];
+        public HashSet<Guid> ReservedLeaves {get;}=[];
         public IEnumerable<Peer> Members=>Slots.OfType<Peer>().Where(p=>!p.Closed&&p.Actor!=0&&p.Profile is not null);
         public int Capacity=>Math.Clamp((int)Settings.Capacity,1,4);
         public Peer? LeaderPeer=>Slots.OfType<Peer>().FirstOrDefault(p=>p.Id==Leader&&!p.Closed);
@@ -1377,6 +1380,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         }
         bool leaderChanged=party.Slots.OfType<Peer>().All(p=>p.Id!=party.Leader);
         if(leaderChanged)party.Leader=members[0].Id;
+        party.ReservedLeaves.RemoveWhere(id=>id==party.Leader||!members.Any(member=>member.Id==id));
         RelayDirectory?.Team(members.Select(m=>m.RoutingKey).ToArray());
         if(members.Length==1)
         {
@@ -1487,8 +1491,14 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
 
     private async ValueTask<bool> SendFramesAsync(Peer target,ushort sequence,IReadOnlyList<(byte Class,ushort Opcode,byte[] Body)> frames,CancellationToken token)
     {
+        bool reserved=false;
         try
         {
+            if(frames.Any(f=>f.Class==0&&f.Opcode is 2 or LocalPartyWorldPackets.ActorRemoveOpcode))
+            {
+                await target.ActorFrames.WaitAsync(token);
+                reserved=true;
+            }
             foreach(var frame in frames)
             {
                 using var cts=CancellationTokenSource.CreateLinkedTokenSource(token);cts.CancelAfter(TimeSpan.FromSeconds(5));
@@ -1502,6 +1512,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
             _log.LogWarning(e,"PartySendFailed Session={Session} Frames={Count}",target.Id,frames.Count);
             return false;
         }
+        finally{if(reserved)target.ActorFrames.Release();}
     }
 
     public ValueTask DisposeAsync()

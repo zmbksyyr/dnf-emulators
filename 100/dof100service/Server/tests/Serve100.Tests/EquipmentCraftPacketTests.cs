@@ -10,9 +10,33 @@ internal static class EquipmentCraftPacketTests
     {
         yield return("Equipment craft native80 430 272 593 1734 complete request boundaries",Requests);
         yield return("Equipment craft independent success rejection and destruction tails",Responses);
+        yield return("N86 equipment announcement templates, forge and modified magic-seal tails",NativeAnnouncements);
         yield return("Equipment craft inventory delta independent rows and clear boundaries",InventoryDelta);
         yield return("Equipment craft worn delta single slot and clear boundaries",WornDelta);
         yield return("Equipment craft C1538 texture change sends ACK then the converted armor, wallet and material deltas",TextureProjection);
+    }
+    private static Task NativeAnnouncements()
+    {
+        var row=new LocalBagItemView(11,0x12345678,9012,43,new byte[119],true,12,5);
+        Check.Bytes(Convert.FromHexString("01013412785634120C000000000000"),
+            LocalEquipmentNoticePackets.Upgrade(0x1234,row,0,12,true));
+        Check.Bytes(Convert.FromHexString("01003412785634120C000100000000"),
+            LocalEquipmentNoticePackets.Upgrade(0x1234,row,1,12,false));
+        Check.Bytes(Convert.FromHexString("010134127856341205000600000000"),
+            LocalEquipmentNoticePackets.Upgrade(0x1234,row,6,5,true));
+        Check.Bytes(Convert.FromHexString("01013412785634120C0001EFCDAB09"),
+            LocalEquipmentNoticePackets.Upgrade(0x1234,row with {Amalgamation=0x09ABCDEF},1,12,true));
+        Check.Bytes(Convert.FromHexString("0E003412785634120C050000000000"),
+            LocalEquipmentNoticePackets.Forge(0x1234,row,5,false));
+        var core=LocalMagicSealPackets.UnsealedCore(row.Raw119,[new(1,2,3),new(4,5,6),new(7,8,9)],10,new(1,11,new(12,13,14)));
+        var magic=row with {Raw119=core};
+        Check.Bytes(Convert.FromHexString("01013412785634120C030102030405060708090A010B0C0D0E0000000000"),
+            LocalEquipmentNoticePackets.Upgrade(0x1234,magic,0,12,true));
+        Check.Bytes(Convert.FromHexString("0E013412785634120C06030102030405060708090A010B0C0D0E00000000"),
+            LocalEquipmentNoticePackets.Forge(0x1234,magic,6,true));
+        core[0x47]=4;
+        Check.Throws<ProtocolException>(()=>LocalEquipmentNoticePackets.Forge(0x1234,magic,6,true));
+        return Task.CompletedTask;
     }
     private sealed class TextureOwner:ICommandExecutor
     {
@@ -76,13 +100,24 @@ internal static class EquipmentCraftPacketTests
             LocalEquipmentCraftPackets.ReadRemodel(Convert.FromHexString("000C00785634120B00")));
         Check.Equal(new LocalEquipmentRemodelRequest(3,12,0x12345678,11),
             LocalEquipmentCraftPackets.ReadRemodel(Convert.FromHexString("030C00785634120B00000000")));
-        // Invest and twist books carry no display name; only the random upgrade adds it.
+        // Both the short request and a request with a name occur on all three actions.
         Check.Equal(new LocalEquipmentAmplifyBookRequest(0,26,100390336,73,1286,3,""),
             LocalEquipmentCraftPackets.ReadAmplifyBook(Convert.FromHexString("001A00C0D5FB0549000605000003")));
         Check.Equal(new LocalEquipmentAmplifyBookRequest(1,25,100050903,74,1284,2,""),
             LocalEquipmentCraftPackets.ReadAmplifyBook(Convert.FromHexString("011900D7A7F6054A000405000002")));
         Check.Equal(new LocalEquipmentAmplifyBookRequest(2,26,100390336,73,1286,5,"测"),
             LocalEquipmentCraftPackets.ReadAmplifyBook(Convert.FromHexString("021A00C0D5FB054900060500000502000000B2E2")));
+        foreach(byte action in new byte[]{0,1,2})
+        {
+            string prefix=$"{action:X2}1A00C0D5FB0549000605000000";
+            var core=new LocalEquipmentAmplifyBookRequest(action,26,100390336,73,1286,0,"");
+            foreach(string suffix in new[]{"","0000","00000000"})
+                Check.Equal(core,LocalEquipmentCraftPackets.ReadAmplifyBook(Convert.FromHexString(prefix+suffix)));
+            foreach(string suffix in new[]{"02000000B2E2","02000000B2E2"+new string('0',24)})
+                Check.Equal(core with {DisplayName="测"},LocalEquipmentCraftPackets.ReadAmplifyBook(Convert.FromHexString(prefix+suffix)));
+            foreach(string suffix in new[]{"01","0001","010000","02000000B2","020000000000","02000000B2E201","02000000B2E2"+new string('0',56)})
+                Check.Throws<ProtocolException>(()=>LocalEquipmentCraftPackets.ReadAmplifyBook(Convert.FromHexString(prefix+suffix)));
+        }
         Check.Throws<ProtocolException>(()=>LocalEquipmentCraftPackets.ReadAmplifyBook(Convert.FromHexString("001A00C0D5FB05490006050000")));
         foreach(var parser in new Func<byte[],object>[]
         {
@@ -109,6 +144,8 @@ internal static class EquipmentCraftPacketTests
         Check.Bytes(Convert.FromHexString("010B00F4010000070008030C00"),LocalEquipmentCraftPackets.Forged(3,12,11,500,7,true,8));
         Check.Bytes(Convert.FromHexString("010B00F4010000070107030C00"),LocalEquipmentCraftPackets.Forged(3,12,11,500,7,false,7));
         Check.Bytes(Convert.FromHexString("010B00F4010000010008030C00"),LocalEquipmentCraftPackets.Forged(3,12,11,500,1,true,8,true));
+        Check.Bytes(Convert.FromHexString("01010B00F40100000C00033412"),LocalEquipmentCraftPackets.AmplifyBooked(1,11,500,12,3,0x1234,8));
+        Check.Bytes(Convert.FromHexString("01020B00F40100000C0003341208"),LocalEquipmentCraftPackets.AmplifyBooked(2,11,500,12,3,0x1234,8));
         Check.Throws<ProtocolException>(()=>LocalEquipmentCraftPackets.Forged(3,12,11,500,1,true,8));
         Check.Throws<ProtocolException>(()=>LocalEquipmentCraftPackets.Forged(3,12,11,500,1,false,8,true));
         Check.Bytes(Convert.FromHexString("01030C00"),LocalEquipmentCraftPackets.BeadSucceeded(3,12));

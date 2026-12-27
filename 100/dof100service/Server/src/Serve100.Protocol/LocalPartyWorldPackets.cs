@@ -10,7 +10,7 @@ namespace Serve100.Protocol;
 public static class LocalPartyWorldPackets
 {
     public const ushort InviteRequestOpcode=10, InviteAnswerOpcode=11, KickOpcode=14,
-        LeaderOpcode=121, VitalsRequestOpcode=166, ChatOpcode=17, PathReportOpcode=2;
+        LeaderOpcode=121, VitalsRequestOpcode=166, ChatOpcode=17, PathReportOpcode=2, ReserveLeaveOpcode=683;
     public const ushort InviteNoticeOpcode=7, DeclineNoticeOpcode=8, RosterOpcode=9,
         KickNoticeOpcode=10, EndpointOpcode=11, ChatNoticeOpcode=12, LeaderNoticeOpcode=26,
         VitalsNoticeOpcode=153, ActorRemoveOpcode=6, PositionNoticeOpcode=22,
@@ -75,6 +75,14 @@ public static class LocalPartyWorldPackets
     // 写错种类会把交易失败提示成“对方无法加入队伍”。
     public static byte[] PeerRejected(ushort error,byte kind)=>[0,(byte)error,(byte)(error>>8),kind];
     public static byte[] CommandAccepted()=>[1];
+
+    // 0x144CEC4B5 / 0x144CEC59E 发单字节开关，0x143398C50 按开关和角色编号更新队伍。
+    public static bool ReadReserveLeave(ReadOnlySpan<byte> body)=>body switch
+    {
+        [0]=>false,[1]=>true,_=>throw new ProtocolException("Invalid party reservation flag")
+    };
+    public static byte[] ReserveLeaveAck(bool enabled,ushort actor)
+        =>new PacketWriter(4).U8(1).U8(enabled?(byte)1:(byte)0).U16(actor).Bytes();
 
     // 0/7 mode0 party invitation: actor, mode, context, fatigue, stamina%,
     // level, tail. The 37.9.13 reader maps +9 to both HP and stamina percent

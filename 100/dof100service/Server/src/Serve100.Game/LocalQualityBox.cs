@@ -81,7 +81,7 @@ public static class LocalQualityBoxRules
             ||character.Level<source.Template.MinimumLevel||character.Job>15||(source.Template.UsableJobs&(1<<character.Job))==0)
             throw LocalUseItemRules.Refuse("调整箱数量不足，或当前角色不能使用。");
         LocalMagicSealRules.ValidateState(target);
-        bool supported=SupportedTarget(target);
+        bool supported=LocalEquipmentCraftRules.Available(target)&&LocalEquipmentCraftRules.UpgradeShape(target);
         if(target.Template.TemplateId!=targetTemplate||!SameTargetTemplate(target.Template,definition)
             ||target.Template.WornSlot is <12 or >25||target.Count!=1||target.InstanceId==Guid.Empty
             ||!supported||!LocalItemRules.Position(target,before)
@@ -159,21 +159,6 @@ public static class LocalQualityBoxRules
         if(saved==definition)return true;
         return saved.MythologyHash is null&&saved.MythologyOptions==0
             &&saved with {MythologyHash=definition.MythologyHash,MythologyOptions=definition.MythologyOptions}==definition;
-    }
-    // Grade adjustment accepts the same reinforcement/amplify/forge/enchant surface as ordinary
-    // crafting; mythology only contributes its validated five-byte variant window.
-    private static bool SupportedTarget(LocalItemAsset target)
-    {
-        var stripped=target with {Attributes=target.Attributes with {MagicSeal=null}};
-        if(stripped.Attributes.Mythology is not {} state)return LocalEquipmentCraftRules.Ordinary(stripped);
-        if(!LocalMythologyRules.Valid(stripped.Template,state)||stripped.Raw119.Length!=119
-            ||!stripped.Raw119.AsSpan(114,5).SequenceEqual(state.Bytes()))return false;
-        var raw=stripped.Raw119.ToArray();Array.Clear(raw,114,5);
-        return LocalEquipmentCraftRules.Ordinary(stripped with
-        {
-            Template=stripped.Template with {MythologyHash=null,MythologyOptions=0},
-            Attributes=stripped.Attributes with {Mythology=null},Raw119=raw.ToImmutableArray()
-        });
     }
     // Variant IDs occupy the native mythology window; every other opaque byte stays owned by the target.
     private static LocalItemAsset WithMythology(LocalItemAsset target,LocalMythologyState state)

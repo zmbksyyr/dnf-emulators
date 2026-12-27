@@ -13,6 +13,7 @@ public sealed class LocalFateTownRoutes(ILocalTownRoutes ordinary,ILocalFateCata
     public LocalTownPoint? LoginRoomReturnPoint(LocalCharacter character)=>ordinary.LoginRoomReturnPoint(character);
     public bool RecordsRoomReturnFrom(ushort town,ushort area)=>ordinary.RecordsRoomReturnFrom(town,area);
     public bool HasNpc(LocalCharacter character,LocalQuestNpcRangeTarget target)=>ordinary.HasNpc(character,target);
+    public bool HasQuestNpc(LocalCharacter character,uint npc)=>ordinary.HasQuestNpc(character,npc);
     public bool AllowsMovement(LocalCharacter character,LocalTownPoint point)=>
         LocalTownRules.SameArea(LocalTownRules.Point(character),point) && (ordinary.AllowsMovement(character,point)
             || fate.Definition is {} definition && point.Town==definition.Town.Camp.Town && point.Area==definition.Town.Camp.Area

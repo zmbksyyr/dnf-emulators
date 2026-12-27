@@ -50,9 +50,11 @@ internal static class LocalAncientHeroLuckyBoxTests
         var ordinary=Plan(f,before,Rolls(0,0,0,99999));Check.Equal(990u,ordinary.Assets.TreasureGauge);
         Check.Equal(19u,Count(ordinary.Assets,490708135));Check.Equal(2u,Count(ordinary.Assets,21));Check.Equal(0u,Count(ordinary.Assets,30));
         Check.Equal(0u,ordinary.Results[0].LimitedTemplateId);
+        Check.True(ordinary.NoticeItems.IsEmpty);
         foreach(var gauge in new uint[]{990,1000})
         {
             var guaranteed=Plan(f,before with {TreasureGauge=gauge},Rolls(0,0,0));
+            Check.Equal(30u,guaranteed.NoticeItems.Single());
             Check.Equal(2u,Count(guaranteed.Assets,21));Check.Equal(5u,Count(guaranteed.Assets,30));Check.Equal(0u,guaranteed.Assets.TreasureGauge);
         }
         var independent=Plan(f,f.Assets,Rolls(0,0,0,999));Check.Equal(2u,independent.Results[0].Count);

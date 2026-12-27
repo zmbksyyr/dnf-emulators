@@ -22,6 +22,9 @@ internal static partial class PartyWorldTests
         yield return("Oculus world CH65 native roster cancels and clears once per account",()=>OculusWorld(65));
         yield return("Party world protocol vectors and N9 single/multi layout",ProtocolVectors);
         yield return("Party world town presence movement area change and disconnect",TownPresence);
+        yield return("N86 preserves known actors and temporarily projects strangers across channels",NativeEquipmentNotice);
+        yield return("N86 party reservation C683 targets team and drains on leader selection once",ReserveLeaveNotices);
+        yield return("N86 special item events, personal notices and UI bodies",EventNoticeBodies);
         yield return("Party world CH35 area change rebinds teammates once without moving them or changing leader",PartyAreaChange);
         yield return("Party world private Seria rooms hide peers even in party and restore outdoor actors",SeriaPrivate);
         yield return("Party world CH34 town presence and movement stay isolated from CH19",CatalogTownPresence);

@@ -71,6 +71,7 @@ public sealed record LocalCommerceOutcome(LocalCommerceStatus Result,LocalAccoun
     public bool RefreshNameTag { get; init; }
     public bool PremiumChanged { get; init; }
     public uint OpenedBoxTemplate { get; init; }
+    public bool BroadcastBoxUse { get; init; }
     public LocalInventoryDiscardLine? FailedDiscard { get; init; }
     // Retain the committed debit shape on replay. Additional material costs require full projection.
     public ushort? SingleGiftSourceSlot { get; init; }
@@ -247,7 +248,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             LocalPremiumPurchase? premiumPurchase=null;
             LocalSkillStylePurchase? skillStylePurchase=null;
             LocalCommerceStatus status;ImmutableArray<(long Mail,long Claim)> claims=[];long mailId=0;bool refreshPets=false;
-            uint openedBoxTemplate=0;var giftAttachments=ImmutableDictionary<uint,byte>.Empty;
+            uint openedBoxTemplate=0;bool broadcastBoxUse=false;var giftAttachments=ImmutableDictionary<uint,byte>.Empty;
             ImmutableArray<LocalGiftBoxReward> giftRewards=[];
             ImmutableArray<LocalWeiyangCompass> compasses=[];LocalTalismanState? talismans=null;LocalTalismanChange? talismanChange=null;bool compassGift=false;
             ImmutableArray<LocalAssetDebit> giftDebits=[];
@@ -340,6 +341,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                         var plan=LocalGiftBoxRules.Plan(account,before,open.Slot,choices.Items,gift,openTime,open.Category,open.Subcategory,choices.Attributes,
                             openCount:open.OpenCount);
                         next=plan.Assets;nextCharacter=plan.Character;giftDebits=plan.Debits;giftRewards=plan.Rewards;
+                        broadcastBoxUse=gift.BroadcastOnUse;
                         giftAttachments=plan.Rewards.GroupBy(r=>r.TemplateId).ToImmutableDictionary(g=>g.Key,g=>g.First().AttachType);
                         if(plan.Rewards.Any(r=>r.Dedicated is LocalGiftDedicated.Talisman or LocalGiftDedicated.Rune))
                         {
@@ -518,7 +520,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 ?await store.PrepareContractGrantAsync(account,before,nextCharacter,next,contractGrant,token)
                 :await store.PrepareGameplayChangeAsync(account,before,nextCharacter,next,token);
             try{return new("LocalCommerce",Prepared:new Prepared(write,account,before,nextCharacter,next,status,claims,mailId,
-                commerce is LocalSystemMailCommand?null:request,scene,refreshPets,openedBoxTemplate,giftAttachments,giftRewards,giftDebits,
+                commerce is LocalSystemMailCommand?null:request,scene,refreshPets,openedBoxTemplate,broadcastBoxUse,giftAttachments,giftRewards,giftDebits,
                 seriaPurchase,clock,catalog,compasses,talismans));}catch{write.Dispose();throw;}
         }
         catch(LocalEntryLeaseException){return Failure(LocalCommerceStatus.LeaseLost);}
@@ -570,7 +572,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
         public CommandEffect Success {get;}
         public Prepared(IPreparedLocalAssetsWrite write,LocalAccountSnapshot beforeAccount,LocalAssetsSnapshot before,LocalCharacter plannedCharacter,
             LocalAssetsSnapshot planned,LocalCommerceStatus status,ImmutableArray<(long Mail,long Claim)> claims,long mailId,string? request,string scene,bool refreshPets,
-            uint openedBoxTemplate,ImmutableDictionary<uint,byte> giftAttachments,ImmutableArray<LocalGiftBoxReward> giftRewards,ImmutableArray<LocalAssetDebit> giftDebits,
+            uint openedBoxTemplate,bool broadcastBoxUse,ImmutableDictionary<uint,byte> giftAttachments,ImmutableArray<LocalGiftBoxReward> giftRewards,ImmutableArray<LocalAssetDebit> giftDebits,
             LocalSeriaExchangeProof? seria,Func<DateTimeOffset>? clock,ILocalCommerceCatalog catalog,ImmutableArray<LocalWeiyangCompass> compassGrants,
             LocalTalismanState? talismans)
         {
@@ -592,7 +594,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     RefreshAvatarCapacity=account.Selected!.Gameplay.SpecialAssets.AvatarExpansion!=beforeAccount.Selected!.Gameplay.SpecialAssets.AvatarExpansion,
                     RefreshNameTag=account.Selected!.Gameplay.NameTag!=beforeAccount.Selected!.Gameplay.NameTag,
                     PremiumChanged=account.Premium!=beforeAccount.Premium,
-                    OpenedBoxTemplate=openedBoxTemplate,GiftRewardAttachTypes=giftAttachments,GiftRewards=giftRewards,CompassGrants=compassGrants,Talismans=talismans,
+                    OpenedBoxTemplate=openedBoxTemplate,BroadcastBoxUse=broadcastBoxUse,GiftRewardAttachTypes=giftAttachments,GiftRewards=giftRewards,CompassGrants=compassGrants,Talismans=talismans,
                     SingleGiftSourceSlot=giftDebits is [{Expected:{Location:0} source}] && source.Template.TemplateId==openedBoxTemplate
                         ?source.Slot:null,
                     GiftCoins=openedBoxTemplate!=0?checked((uint)Math.Max(0,assets.Coin-before.Coin)):0,

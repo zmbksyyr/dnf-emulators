@@ -28,6 +28,24 @@ internal static partial class SpecialAssetsIntegrationTests
             var dressed=view with {Worn=[new(14,100001,17,30,new byte[119])],PetSkin=pet with {NativeSerial=2}};
             var changed=LocalEntryPackets.Mode1(dressed,true);Check.Equal((byte)3,changed[130]);
             Check.Bytes(expected,changed[234..341]);expected[0]=33;expected[5]=2;Check.Bytes(expected,changed[341..448]);
+            // N13/N14 使用库存行，随后 N2 重建宠物时必须保留同一张卡和升级数。
+            var core=new byte[153];
+            BinaryPrimitives.WriteUInt32LittleEndian(core.AsSpan(14),490708076);core[18]=2; // 非零测试值，单独验证升级数字节
+            BinaryPrimitives.WriteUInt32LittleEndian(core.AsSpan(56),1798790400);
+            var enchanted=pet with {TemplateId=400990574,NativeSerial=17,Core119=core[..119],RemainingSeconds=600};
+            var item=new LocalSpecialItemView(14,enchanted.TemplateId,0,0,core,Pet:enchanted);
+            var bag=LocalSpecialAssetsPackets.PetBag([item]);
+            var worn=LocalSpecialAssetsPackets.PetWorn(item with {Slot=26});
+            Check.Bytes(core[14..19],bag[17..22]);Check.Bytes(bag[17..22],worn[17..22]);
+            var projected=view with {Pet=enchanted,PetSkin=dressed.PetSkin};
+            foreach(var (body,start) in new[]{(LocalEntryPackets.Mode1(projected),131),(LocalEntryPackets.Mode3(projected),34+LocalEntryPackets.StatsBytes)})
+            {
+                Check.Equal((byte)26,body[start]);
+                Check.Bytes(worn[17..22],body[(start+22)..(start+27)]);
+                Check.Equal(600,BinaryPrimitives.ReadInt32LittleEndian(body.AsSpan(start+30)));
+                Check.Bytes(core[56..60],body[(start+35)..(start+39)]);
+                Check.Bytes(expected,body[(start+107)..(start+214)]);
+            }
             var renamed=LocalEntryPackets.Mode0(view with {Pet=pet with {Name="BOB"},PetSkin=pet with {TemplateId=200,NativeSerial=2}});
             Check.Bytes(Convert.FromHexString("C800000003000000424F4201"),renamed[^95..^83]);Check.Bytes(town[^83..],renamed[^83..]);
             Check.Throws<ProtocolException>(()=>LocalEntryPackets.Mode1(view with {PetSkin=pet}));

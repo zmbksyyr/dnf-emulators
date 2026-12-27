@@ -22,7 +22,7 @@ public static partial class LocalGiftBoxRules
             var first=group.First();
             long count=group.Sum(reward=>(long)reward.Count);
             if(count>int.MaxValue)throw Refusal("一次打开的奖励过多，请减少数量。");
-            merged.Add(first with {Count=(uint)count,Wallet=first.Wallet is {} wallet?new(wallet.Gold>0?count:0,wallet.Coin>0?count:0,EventCera:wallet.EventCera>0?count:0):null});
+            merged.Add(first with {Count=(uint)count,Broadcast=group.Any(reward=>reward.Broadcast),Wallet=first.Wallet is {} wallet?new(wallet.Gold>0?count:0,wallet.Coin>0?count:0,EventCera:wallet.EventCera>0?count:0):null});
         }
         return merged.ToImmutable();
     }

@@ -29,6 +29,7 @@ internal static class EquipmentCraftResourceTests
         yield return("Equipment craft actual100 C44 upgrade potions enforce shared groups and adjust only matching attempts after reconnect",EquipmentCraftTests.UpgradePotions);
         yield return("Equipment craft actual100 beamsword101040585 and wisdom sword101040708 prices materials penalties and forging limits",ActualResources);
         yield return("Equipment craft actual100 portable devices and fixed tickets via quick slots and TCP",CommerceIntegrationTests.EquipmentConsumableTcp);
+        yield return("Equipment craft actual100 C393 then C80 keeps magic seal on katana 101010374 with a +12 ticket",CommerceIntegrationTests.MagicSealTicketTcp);
         yield return("Equipment craft actual100 portable amplifier 490708084 preserves mythic coat on success and grants all destruction returns on failure",EquipmentCraftTests.Amplifier);
         yield return("Equipment craft actual100 amplification book 490709503 validates target level and book identity before TCP replay and reconnect",CommerceIntegrationTests.EquipmentBookTcp);
     }
@@ -118,9 +119,10 @@ internal static class EquipmentCraftResourceTests
             {Cleared=modern.Gameplay.Quests.Cleared.Add(3254,1).Add(3280,1)}}};
         commerce.RequireCraft(restored,LocalEquipmentCraftMethod.Amplify,26);
         commerce.RequireCraft(restored,LocalEquipmentCraftMethod.Amplify,-1);
-
+        // CommerceScenes accepts any phase of this area for skipped quests. Explicit hide rules above still apply.
+        commerce.RequireCraft(character with {Town=41,Area=1},LocalEquipmentCraftMethod.Amplify,26);
         var shonan=character with {Town=11,Area=1};
-
+        commerce.RequireCraft(shonan,LocalEquipmentCraftMethod.Forge,-1);
         shonan=shonan with {Gameplay=shonan.Gameplay with {Quests=shonan.Gameplay.Quests with {Cleared=shonan.Gameplay.Quests.Cleared.SetItem(3616,1)}}};
         commerce.RequireCraft(shonan,LocalEquipmentCraftMethod.Forge,-1);
         commerce.RequireCraft(shonan,LocalEquipmentCraftMethod.Forge,124);

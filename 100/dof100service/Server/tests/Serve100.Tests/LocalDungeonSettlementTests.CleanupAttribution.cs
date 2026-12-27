@@ -1,6 +1,8 @@
 using System.Buffers.Binary;
 using System.Collections.Immutable;
 using Serve100.Game;
+using Serve100.Host;
+using Serve100.Infrastructure.Resources;
 
 namespace Serve100.Tests;
 
@@ -230,31 +232,82 @@ internal static partial class LocalDungeonSettlementTests
     }
     private static async Task PalaceOfLoadEndingBossCleanup()
     {
-        // 3190 城主宫殿 map57979：三个同代码 63525 的 Boss。前两个正常击杀，第三个
-        // 被结尾电影销毁，客户端只报零行 owner=FFFF reason7 —— 其余 Boss 都已有
-        // 更早的死亡收据，所以它按清场对象处理，房间才能清掉、任务3190 才能完成。
-        var room=new LocalDungeonRoom(0,0,57979,[new(63525,70,3),new(63525,70,3),new(63525,70,3)]);
-        var f=await Seed("palace-of-load",room);
-        f.Run=f.Run with {Definition=f.Run.Definition! with {Id=3190,MazeIndex=1,BossX=0,BossY=0},
-            Visited=ImmutableHashSet.Create(((byte)0,(byte)0)),InitializedRooms=ImmutableHashSet.Create(((byte)0,(byte)0))};
-        ushort first=LocalDungeonNavigation.ActorBase(f.Run with {Room=room});
-        // 同代码三只 Boss 只有一只能被规则认成"结尾电影销毁"之前，必须先确认
-        // 白名单只放行 63525 且要求房内确有多只非 dummy Type3。
-        Check.True(LocalDungeonCombatRules.IsPalaceOfLoadEndingBoss(room,0,3190));
-        Check.True(LocalDungeonCombatRules.IsCinematicBossCleanup(Report(first,ushort.MaxValue,7),room,0,3190));
-        Check.True(!LocalDungeonCombatRules.IsPalaceOfLoadEndingBoss(room,0,3191));
-        Check.True(!LocalDungeonCombatRules.IsPalaceOfLoadEndingBoss(room with {MapId=57980},0,3190));
-        Check.True(!LocalDungeonCombatRules.IsCinematicBossCleanup(Report(first,2,7),room,0,3190));
-        // 前两只正常击杀。
-        await Kill(f,first);
-        await Kill(f,checked((ushort)(first+1)));
-        Check.True(!f.Run.DungeonCleared);
-        // 第三只由结尾电影销毁，零行 reason7。
-        var effect=await Combat(f,Report(first+2,ushort.MaxValue,7));
-        var outcome=(LocalDungeonCombatOutcome)f.Apply(effect).Outcome!;
-        Check.Equal(LocalDungeonCombatStatus.Accepted,outcome.Result);
+        // 按 23:54 的 C117/C39 顺序重放。由真实 PVF 选择迷宫和生成行，不能用任务号构造副本。
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        using var resources=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        var catalog=new LocalQuestCatalog(resources);catalog.Prepare();
+        var quest=catalog.Get(3190)!;
+        var dungeon=new LocalDungeonCatalog(resources,catalog).PreparedDefinitions()
+            .Single(d=>d.QuestConnections.Contains(quest.Id)&&quest.DestinationDungeons.Contains((int)d.Id));
+        var room=dungeon.Rooms.Single(r=>r.MapId==quest.Data.Single());
+        Check.Equal(15u,dungeon.Id);Check.Equal(57979u,room.MapId);Check.True(dungeon.IsBossRoom(room));
+        Check.True(room.Monsters[10] is {Dummy:true,Code:63821});
+        var f=await Seed("palace-of-load",room,quests:new LocalGameplayRulesTests.QuestCatalog(catalog.Get(3189)!,quest),dungeonId:dungeon.Id);
+        var c=f.Account.Selected!;
+        var character=c with {Level=23,Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with
+            {Active=c.Gameplay.Quests.Active.Remove(3189),Cleared=ImmutableDictionary<ushort,byte>.Empty.Add(3189,1)}}};
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,character,f.Assets,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        f.Run=f.Run with {Definition=dungeon,Gate=185,RewardLevel=23,
+            Visited=dungeon.Rooms.Select(r=>(r.X,r.Y)).ToImmutableHashSet(),
+            InitializedRooms=dungeon.Rooms.Select(r=>(r.X,r.Y)).ToImmutableHashSet()};
+        ushort first=LocalDungeonNavigation.ActorBase(f.Run);
+        ushort Actor(int i)=>checked((ushort)(first+i));
+        var ending=Report(Actor(11),ushort.MaxValue,7);
+        var queued=f.Run with {PendingBossCleanup=new[]{10,11,12}.ToImmutableDictionary(Actor,
+            i=>new LocalDungeonPendingCleanup(room.X,room.Y,room.MapId,Report(Actor(i),ushort.MaxValue,7).CompleteBody))};
+        Check.True(LocalDungeonCombatRules.PendingCleanupOrder(queued).SequenceEqual(new[]{Actor(11),Actor(10),Actor(12)}));
+        Check.True(LocalDungeonCombatRules.IsCinematicBossCleanup(ending,room,11,dungeon.Id));
+        Check.True(!LocalDungeonCombatRules.IsCinematicBossCleanup(ending,room,11,quest.Id));
+        Check.True(!LocalDungeonCombatRules.IsCinematicBossCleanup(ending,room with {MapId=57980},11,dungeon.Id));
+        Check.True(!LocalDungeonCombatRules.IsCinematicBossCleanup(Report(Actor(11),c.Id,7),room,11,dungeon.Id));
+        Check.True(!LocalDungeonCombatRules.IsCinematicBossCleanup(Report(Actor(11),ushort.MaxValue,6),room,11,dungeon.Id));
+        Check.Throws<InvalidDataException>(()=>LocalDungeonCombatRules.CommittedCleanupBoss(f.Account,f.Assets,f.Run,room,
+            cleanupActor:Actor(11),endingReport:ending));
+        async Task Hit(LocalDungeonDeathCommand report,LocalDungeonCombatStatus expected=LocalDungeonCombatStatus.Accepted)
+        {
+            var outcome=(LocalDungeonCombatOutcome)f.Apply(await Combat(f,report)).Outcome!;
+            Check.True(outcome.Result==expected,$"Actor {report.ActorKey} {outcome.Result} {outcome.Reason}");
+        }
+        Task Companion(int index,ushort helper)=>Hit(Report(Actor(index),ushort.MaxValue,0,(0xF111,helper,299,1,0)));
+        await Kill(f,Actor(0));
+        Check.Equal(LocalDungeonSettlementStatus.PendingConfirmation,(await Execute(f,Confirmation(Actor(4),c.Id))).Result);
+        await Kill(f,Actor(4));await Kill(f,Actor(2));
+        await Companion(3,407);await Companion(5,407);
+        Check.Equal(LocalDungeonSettlementStatus.PendingConfirmation,(await Execute(f,Confirmation(Actor(9),c.Id))).Result);
+        await Companion(9,408);await Companion(7,408);await Companion(1,408);
+        await Hit(Report(Actor(12),ushort.MaxValue,7),LocalDungeonCombatStatus.Deferred);
+        await Hit(ending);
+        var executor=new LocalDungeonCombatExecutor(f.Store,f.Quests,new LocalGameplayRulesTests.ProgressionCatalog(),new Exp(),new FoundationExecutor(),true);
+        var drain=await executor.ExecuteAsync(new LocalDungeonDrainCleanupCommand(f.Run.RunId,Actor(12)),f.Context,default);
+        Check.Equal(LocalDungeonCombatStatus.Accepted,((LocalDungeonCombatOutcome)f.Apply(drain).Outcome!).Result);
+        await Hit(Report(Actor(10),ushort.MaxValue,7));
+        Check.True(f.Run.PendingBossCleanup.IsEmpty&&!f.Run.DungeonCleared);
+        await Companion(8,407);await Companion(6,407);
         Check.True(f.Run.DungeonCleared);
-        Check.Equal(0U,outcome.ExperienceAward);
+        foreach(int index in new[]{10,11,12})
+        {
+            var death=LocalDungeonCombatRules.ReadCommittedDeath(f.Account,f.Assets,f.Run,room,Actor(index));
+            Check.Equal(0u,death.ExperienceAward);Check.True(death.Drops.IsEmpty);
+        }
+        Check.Equal(0u,f.Account.Selected!.Gameplay.Quests.Active[quest.Id].Remaining.Single());
+        LocalQuestsRules.RequireCompletedDungeonObjective(f.Account.Selected,f.Assets,quest,f.Quests,f.Run,f.Account);
+        var entered=await Execute(f,new LocalDungeonTryConfirmPendingCommand());
+        Check.True(entered.Result==LocalDungeonSettlementStatus.Entered,entered.Reason??entered.Result.ToString());
+        Check.Equal(LocalDungeonSettlementStatus.Completed,(await Execute(f,Play())).Result);
+        var claims=new LocalQuestsExecutor(f.Store,f.Quests,new LocalGameplayRulesTests.ProgressionCatalog(),_=>null,new FoundationExecutor());
+        async Task Quest(SessionCommand cmd,LocalGameplayStatus expected)
+        {
+            var result=(LocalGameplayOutcome)f.Apply(await claims.ExecuteAsync(cmd,f.Context,default)).Outcome!;
+            Check.True(result.Result==expected,$"{cmd} {result.Result} {result.Reason}");
+        }
+        await Quest(new LocalQuestTriggerCommand(quest.Id,0,0),LocalGameplayStatus.Progressed);
+        await Quest(new LocalQuestCompleteCommand(quest.Id),LocalGameplayStatus.Completed);
+        Check.True(f.Account.Selected!.Gameplay.Quests.Cleared.ContainsKey(quest.Id));
+        Check.True(LocalQuestsRules.AcceptanceIssue(f.Account.Selected,catalog.Get(3191)!,catalog) is null);
+        var claimed=f.Assets;
+        await Quest(new LocalQuestCompleteCommand(quest.Id),LocalGameplayStatus.Completed);
+        Check.True(LocalItemRules.SameAssets(claimed,f.Assets));
     }
     private static async Task PlayerAssistedKillReport()
     {
