@@ -77,6 +77,124 @@ fn player_vendor_transactions_follow_matching_scene_and_refresh_retries() {
 }
 
 #[test]
+fn player_vendor_fixed_growth_equipment_commits_gold_and_material_orders() {
+    let items = std::env::temp_dir().join(format!("s9a5-shop-growth-{}.json", std::process::id()));
+    std::fs::write(
+        &items,
+        br#"[
+            {"template":90,"name":"Token","max_stack":10,"bag_page":"materials","client_material":810090},
+            {"template":91,"name":"Blade","max_stack":1,"equipment_slot":0,"minimum_level":111,"buy_price":8,
+             "client_equipment":{"template":810091,"durability":48,"fixed_growth":[1,2,3,4],"initial_growth_exp":100}}
+        ]"#,
+    )
+    .unwrap();
+    let mut order = [810091u32, 1, 9010, 9001]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect::<Vec<_>>();
+    order.push(0);
+    for by_material in [false, true] {
+        let mut vendor: game::shops::Vendor = serde_json::from_str(
+            r#"{"town":39,"area":0,"npc":9001,"shop":9010,"purchase_limits":{"810091":2}}"#,
+        )
+        .unwrap();
+        if by_material {
+            vendor.material_prices.insert(
+                810091,
+                resources::quests::milestones::RewardItem {
+                    template: 90,
+                    quantity: 3,
+                },
+            );
+        }
+        let app = App::fixture_from_config(&crate::Config {
+            database: ":memory:".into(),
+            items: Some(items.clone()),
+            vendor: Some(vendor),
+            ..Default::default()
+        })
+        .unwrap();
+        let (mut buyer, _) = crate::tests::login(&app, 11, 1);
+        let empty = app.db.assets(2).unwrap();
+        let error = app.dispatch(&mut buyer, 21, &order, 0).unwrap_err();
+        let reason = if by_material {
+            "兑换材料不足"
+        } else {
+            "金币不足"
+        };
+        assert!(format!("{error:#}").contains(reason));
+        assert_eq!(app.db.assets(2).unwrap(), empty);
+
+        let gear = app.resources.items.get(91).unwrap();
+        assert!(app.db.get(2).unwrap().level < gear.minimum_level);
+        app.db
+            .edit_assets(2, empty.revision, |assets, _| {
+                assets.credit(100)?;
+                assets.grant(app.resources.items.get(90)?, 6, Value::Null)?;
+                assets.grant(gear, 1, Value::Null)
+            })
+            .unwrap();
+        let before = app.db.assets(2).unwrap();
+        let mut pair = order.clone();
+        pair[4] = 2;
+        assert!(app.dispatch(&mut buyer, 21, &pair, 0).is_err());
+        assert_eq!(app.db.assets(2).unwrap(), before);
+
+        let mut recent = crate::replay::RecentRequests::default();
+        let paid = recent.dispatch(&app, &mut buyer, 21, 1, &order, 0).unwrap();
+        let (gold, tokens) = if by_material { (100, 3) } else { (92, 6) };
+        assert_eq!((paid[0].id, paid[1].id, paid[2].id), (21, 13, 1569));
+        assert_eq!(paid[0].body[0], 1);
+        assert_eq!(wire::u32at(&paid[0].body, 1).unwrap(), gold);
+        let row = &paid[0].body[21..224];
+        assert_eq!(wire::u16at(row, 0).unwrap(), 10);
+        assert_eq!(wire::u32at(row, 2).unwrap(), 810091);
+        assert_eq!(&row[0x9a..0xa2], &[1, 0, 2, 0, 3, 0, 4, 0]);
+        assert_eq!(&row[0xa7..0xaf], &100u64.to_le_bytes());
+        assert!(paid[1].body[5..].chunks_exact(203).any(|item| item == row));
+        assert_eq!(wire::u32at(&paid[2].body, 4).unwrap(), 810091);
+        assert_eq!(wire::u32at(&paid[2].body, 8).unwrap(), 1);
+        let saved = app.db.assets(2).unwrap();
+        assert_eq!(saved.revision, before.revision + 1);
+        assert_eq!(saved.gold, i64::from(gold));
+        assert_eq!(saved.vendor_purchases.get(&810091), Some(&1));
+        let balance = saved.items.iter().find(|i| i.template == 90).unwrap();
+        assert_eq!(balance.quantity, tokens);
+        let old = before.items.iter().find(|i| i.template == 91).unwrap();
+        assert!(saved.items.contains(old));
+        let bought = saved
+            .items
+            .iter()
+            .find(|i| i.template == 91 && i.identity() != old.identity())
+            .unwrap();
+        assert_eq!(bought.fixed_growth(), Some([1, 2, 3, 4]));
+        assert_eq!(bought.growth_exp(), 100);
+        let replay = recent.dispatch(&app, &mut buyer, 21, 1, &order, 1).unwrap();
+        assert_eq!(replay[0], wire::a(21, [0, 19, 0]));
+        assert_eq!(replay[1..], paid[1..]);
+        let mut wear = charm_move(10, 810091, 3, 12, 0);
+        wear[7] = 1;
+        assert!(app.dispatch(&mut buyer, 19, &wear, 1).is_err());
+        assert_eq!(app.db.assets(2).unwrap(), saved);
+
+        app.db
+            .edit_assets(2, saved.revision, |assets, _| {
+                assets.grant(
+                    gear,
+                    u32::from(game::inventory::BAG_EQUIPMENT_PAGE) - 2,
+                    Value::Null,
+                )
+            })
+            .unwrap();
+        let full = app.db.assets(2).unwrap();
+        let error = app.dispatch(&mut buyer, 21, &order, 2).unwrap_err();
+        assert!(format!("{error:#}").contains("背包空间不足"));
+        assert_eq!(app.db.assets(2).unwrap(), full);
+    }
+    std::fs::remove_file(items).unwrap();
+}
+
+#[test]
 fn player_vendor_exchange_rolls_back_material_and_goods_together() {
     let base = std::env::temp_dir().join(format!("s9a5-exchange-{}", std::process::id()));
     let items = base.with_extension("json");
