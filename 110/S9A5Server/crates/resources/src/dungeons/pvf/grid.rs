@@ -1,29 +1,32 @@
 use super::*;
 
-// 只有同格多图或多入口触发这项复核。难度及专属玩法的字段也可出现在末个迷宫之后。
+// 同格多图、多入口与普通末房多首领共用。难度及专属玩法的字段也可出现在末个迷宫之后。
 pub(super) fn require_normal(
     archive: &mut Archive,
-    zero_fame: &mut Option<BTreeSet<u32>>,
+    normal_fame: &mut Option<BTreeMap<u32, bool>>,
     dungeon: u32,
     fields: &[(&str, &[Token])],
 ) -> Result<()> {
-    ensure!(ordinary(fields), "候选地图或入口需要专用副本规则");
-    let allowed = match zero_fame {
+    ensure!(ordinary(fields), "普通档未开放或需要专用副本规则");
+    let allowed = match normal_fame {
         Some(ids) => ids,
         None => {
             let tokens = archive.read_tokens("etc/dungeonetc/antievilinfo.etc")?;
-            zero_fame.insert(normal_without_fame(&tokens))
+            normal_fame.insert(read_normal_fame(&tokens))
         }
     };
     ensure!(
-        allowed.contains(&dungeon),
-        "候选地图的普通档名望条件未确认或非零"
+        allowed.get(&dungeon).copied().unwrap_or_else(|| !fields
+            .iter()
+            .any(|(tag, _)| *tag == "[enter limit anti evil]")),
+        "普通档名望条件未确认或非零"
     );
     Ok(())
 }
 
 fn ordinary(fields: &[(&str, &[Token])]) -> bool {
     let mut declared = false;
+    let mut size = None;
     for &(tag, row) in fields {
         match tag {
             "[difficulty level]" => {
@@ -33,6 +36,15 @@ fn ordinary(fields: &[(&str, &[Token])]) -> bool {
                     return false;
                 }
                 declared = true;
+            }
+            "[difficulty size]" => {
+                let [count] = row else { return false };
+                let Some(n @ 1..=5) = positive(count) else {
+                    return false;
+                };
+                if size.replace(n).is_some_and(|previous| previous != n) {
+                    return false;
+                }
             }
             "[difficulty]"
             | "[designate dungeon difficulty]"
@@ -66,11 +78,12 @@ fn ordinary(fields: &[(&str, &[Token])]) -> bool {
             _ => (),
         }
     }
-    declared
+    // 早期普通图只给出一个档位。显式关闭普通档的声明已在上方拒绝。
+    declared || size == Some(1)
 }
 
-// 只认普通表中明确的 normal 0。剧情、特定频道或模式的名望行不能代替普通档。
-fn normal_without_fame(tokens: &[Token]) -> BTreeSet<u32> {
+// 记录每个有普通声明的副本。缺项和已声明但不能准入必须分开，剧情、频道和特定模式不能替代普通档。
+fn read_normal_fame(tokens: &[Token]) -> BTreeMap<u32, bool> {
     let fields = sections(tokens).collect::<Vec<_>>();
     let mut result = BTreeMap::new();
     for block in fields.split(|(tag, _)| *tag == "[specific info]").skip(1) {
@@ -110,9 +123,6 @@ fn normal_without_fame(tokens: &[Token]) -> BTreeSet<u32> {
         }
     }
     result
-        .into_iter()
-        .filter_map(|(id, valid)| valid.then_some(id))
-        .collect()
 }
 
 #[cfg(test)]

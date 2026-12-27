@@ -3,7 +3,7 @@ use crate::{
     session::{Scene, Session},
 };
 use anyhow::{Context, Result, ensure};
-use game::{Repository, dungeons::Run};
+use game::{Repository, dungeons::Run, quests::ProgressRepository};
 use resources::{Catalog, dungeons::SoloDungeon};
 use std::collections::BTreeMap;
 use wire::{
@@ -114,7 +114,11 @@ impl App {
         let level = session.level().context("缺少普通副本角色等级")?;
         let (completed, active) = self.route_quest_states(session, &routes, request.quest)?;
         let mut allowed = routes.into_iter().filter(|route| {
-            route.allows_entry(level, &completed, &active)
+            (route.allows_entry(level, &completed, &active)
+                || saved.is_some_and(|run| {
+                    run.settled_in_last_room(route)
+                        && route.allows_quest_result(level, &completed, &active)
+                }))
                 && request.difficulty <= route.maximum_difficulty()
                 && (request.quest == 0
                     || route.story_quest() == Some(request.quest)
@@ -128,6 +132,24 @@ impl App {
             let mut matching = allowed.filter(|route| saved.validate_route(route).is_ok());
             let route = matching.next().context("入场请求与已保存的迷宫不匹配")?;
             ensure!(matching.next().is_none(), "旧存档无法唯一确定迷宫");
+            // 断线后可在城镇交付。基础完成列表和联动历史不能代替该角色的接取、清场和领取记录。
+            if !route.allows_entry(level, &completed, &active) {
+                let id = u16::try_from(route.story_quest().context("缺少已交付的迷宫任务")?)?;
+                let quest = self
+                    .resources
+                    .quests
+                    .native_quests
+                    .get(id)
+                    .context("缺少原迷宫任务")?;
+                let state = self.db.progress(
+                    session.selected.context("缺少原结算角色")?,
+                    quest.progress.id,
+                )?;
+                ensure!(
+                    state.accepted && state.claimed && state.completed >= quest.progress.target,
+                    "原战局任务尚未交付"
+                );
+            }
             return Ok(route);
         }
         let mut story = allowed

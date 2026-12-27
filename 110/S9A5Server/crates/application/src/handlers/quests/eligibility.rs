@@ -68,7 +68,7 @@ impl App {
         level >= min
             && u32::from(level) <= max
             && quest.matches_character(role.job, role.grow, role.stage)
-            && quest.prerequisites_with_answers(completed, |id| progress::question_answer(states, id))
+            && quest.prerequisites_with_answers(completed, |id| progress::question_answer(states, id, None))
             && quest
                 .progress
                 .client_quest

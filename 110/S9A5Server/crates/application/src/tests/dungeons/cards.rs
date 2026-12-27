@@ -76,6 +76,60 @@ fn reject_ordinary_result(app: &App, s: &mut Session) -> Result<()> {
 }
 
 #[test]
+fn ordinary_multiple_bosses_resume_and_settle_only_after_every_enemy() -> Result<()> {
+    let mut app = fixture(false, 100)?;
+    let route = &mut app.resources.solo_dungeons.get_mut(&DUNGEON).unwrap()[0];
+    let actors = &mut std::sync::Arc::make_mut(&mut route.rooms[0]).monsters;
+    // 同模板首领也按对象键独立结算。先清首领，剩余普通敌人仍须上报。
+    actors[0].boss = true;
+    actors[0].template = actors[3].template;
+    actors[0].experience = 20;
+    actors[3].experience = 30;
+    let mut s = enter(&app, 100)?;
+    app.dispatch(&mut s, 37, &[], 101)?;
+    let keys = s.solo.as_ref().unwrap().keys().to_vec();
+    let death = |index: usize| {
+        let mut report = u32::from(keys[index]).to_le_bytes().to_vec();
+        report.extend(1u16.to_le_bytes());
+        report
+    };
+    let notices = |packets: &[Packet]| {
+        packets
+            .iter()
+            .filter(|p| p.kind == 0 && matches!(p.id, 115 | 31))
+            .map(|p| p.id)
+            .collect::<Vec<_>>()
+    };
+    assert!(notices(&app.dispatch(&mut s, 39, &death(0), 102)?).is_empty());
+    assert!(app.dispatch(&mut s, 46, &[], 103).is_err());
+    let first = s.solo.as_ref().unwrap();
+    assert!(first.cleared.is_none() && first.defeated_actor(keys[0]));
+    assert!(!first.defeated_actor(keys[3]));
+    assert_eq!(app.db.get(1)?.experience, Some(20));
+    let mut resumed = enter(&app, 104)?;
+    assert!(notices(&app.dispatch(&mut resumed, 37, &[], 105)?).is_empty());
+    assert_eq!(resumed.solo.as_ref().unwrap().id, first.id);
+    for (index, expected) in [(0, 20), (3, 50), (3, 50), (1, 50)] {
+        assert!(notices(&app.dispatch(&mut resumed, 39, &death(index), 106)?).is_empty());
+        assert_eq!(app.db.get(1)?.experience, Some(expected));
+        assert!(resumed.solo.as_ref().unwrap().cleared.is_none());
+    }
+    assert_eq!(
+        notices(&app.dispatch(&mut resumed, 39, &death(2), 107)?),
+        [115, 31]
+    );
+    assert!(notices(&app.dispatch(&mut resumed, 39, &death(2), 108)?).is_empty());
+    let run = resumed.solo.as_ref().unwrap();
+    assert_eq!((run.cleared, run.experience.boss), (Some(107), 50));
+    app.dispatch(&mut resumed, 46, &[], 109)?;
+    let paid = app.db.solo_run(1, DUNGEON)?;
+    app.dispatch(&mut resumed, 46, &[], 110)?;
+    assert_eq!(app.db.solo_run(1, DUNGEON)?, paid);
+    assert_eq!(app.db.get(1)?.experience, Some(150));
+    Ok(())
+}
+
+#[test]
 fn confirmed_run_can_retry_but_cannot_confirm_the_next_run() -> Result<()> {
     for reward in [0, 100] {
         let app = fixture(false, reward)?;

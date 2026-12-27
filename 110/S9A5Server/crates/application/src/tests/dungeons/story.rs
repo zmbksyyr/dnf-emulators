@@ -261,6 +261,8 @@ fn v50_clear_experience_uses_pvf_and_settles_once() {
 #[test]
 #[ignore = "需要 S9A5_PVF_INPUT 指向本地 雾神版本原始 PVF"]
 fn v50_range_story_claims_at_scripted_guard_locations() {
+    use game::Repository;
+
     let source = std::path::PathBuf::from(std::env::var_os("S9A5_PVF_INPUT").unwrap());
     let mut app = App::fixture_from_config(&Config {
         database: ":memory:".into(),
@@ -278,7 +280,7 @@ fn v50_range_story_claims_at_scripted_guard_locations() {
     })
     .unwrap();
     assert!(app.resources.quests.native_quests.get(3169).is_none());
-    for slot in [1, 2] {
+    for slot in [1, 2, 3] {
         let history = app.wire.characters[slot]
             .town
             .iter_mut()
@@ -286,7 +288,7 @@ fn v50_range_story_claims_at_scripted_guard_locations() {
             .unwrap();
         let mut completed = wire::quests::known_completed(&history.body).unwrap();
         assert!(completed.contains(&3156));
-        if slot == 1 {
+        if slot != 2 {
             completed.retain(|&id| id != 3156);
         }
         if !completed.contains(&3155) {
@@ -341,11 +343,8 @@ fn v50_range_story_claims_at_scripted_guard_locations() {
         .iter()
         .find(|packet| packet.kind == 0 && packet.id == 342)
         .unwrap();
-    assert!(
-        wire::quests::known_completed(&history.body)
-            .unwrap()
-            .contains(&3156)
-    );
+    let legacy_completed = wire::quests::known_completed(&history.body).unwrap();
+    assert_eq!(legacy_completed.iter().filter(|&&id| id == 3156).count(), 1);
     let legacy_character = legacy.selected.unwrap();
     let legacy_assets = app.db.assets(legacy_character).unwrap();
     visit(&mut legacy, 38, 1, 561, 234);
@@ -451,6 +450,49 @@ fn v50_range_story_claims_at_scripted_guard_locations() {
         let assets = app.db.assets(character).unwrap();
         assert_eq!(quest(&mut session, 34, id).unwrap()[0], claimed[0]);
         assert_eq!(app.db.assets(character).unwrap(), assets);
+    }
+
+    // 同一份旧模板分别覆盖已交和刚接取的 3156。切换模板只影响任务书，不改存档。
+    let (mut pending, _) = login(&app, 11, 3);
+    let active = wire::quests::active_progress(&[(3156, 1)]).unwrap();
+    assert!(quest(&mut pending, 31, 3156).unwrap().contains(&active));
+    for (slot, role, claimed) in [
+        (1u16, character, true),
+        (3, pending.selected.unwrap(), false),
+    ] {
+        let progress = app.db.progress(role, to_hendon.progress.id).unwrap();
+        assert_eq!(progress.claimed, claimed);
+        assert!(claimed || progress.accepted);
+        let assets = app.db.assets(role).unwrap();
+        let experience = app.db.get(role).unwrap().experience;
+        let index = app.wire.characters[usize::from(slot)]
+            .town
+            .iter()
+            .position(|p| (p.kind, p.id) == (0, 342))
+            .unwrap();
+        let original = std::mem::replace(
+            &mut app.wire.characters[usize::from(slot)].town[index],
+            history.clone(),
+        );
+        let (_, town) = login(&app, 11, slot);
+        let mut expected = legacy_completed.clone();
+        if claimed {
+            expected.extend([3160, 3168, 21094]);
+        }
+        assert!(town.contains(&wire::quests::completed(&expected).unwrap()));
+        assert!(town.contains(&wire::quests::active_progress(&[]).unwrap()));
+        assert_eq!(
+            app.db.progress(role, to_hendon.progress.id).unwrap(),
+            progress
+        );
+        assert_eq!(app.db.assets(role).unwrap(), assets);
+        assert_eq!(app.db.get(role).unwrap().experience, experience);
+
+        app.wire.characters[usize::from(slot)].town[index] = original;
+        if !claimed {
+            let (_, restored) = login(&app, 11, slot);
+            assert!(restored.contains(&active));
+        }
     }
 }
 

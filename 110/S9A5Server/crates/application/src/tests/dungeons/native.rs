@@ -1,5 +1,101 @@
 use super::*;
 
+fn unlock_airship(app: &mut App) {
+    let completed = app.wire.characters[1]
+        .town
+        .iter_mut()
+        .find(|p| p.id == 342)
+        .unwrap();
+    let count = u32at(&completed.body, 0).unwrap() + 4;
+    completed.body[..4].copy_from_slice(&count.to_le_bytes());
+    for id in [3514u32, 12122, 13488, 13595] {
+        completed.body.extend(id.to_le_bytes());
+    }
+}
+
+fn wear_earring(slot: u16, gear: u32) -> [u8; 28] {
+    let mut wear = [0; 28];
+    wear[1..3].copy_from_slice(&slot.to_le_bytes());
+    wear[3..7].copy_from_slice(&gear.to_le_bytes());
+    wear[7] = 1;
+    wear[11] = 3;
+    wear[12] = 25;
+    wear[22..26].fill(255);
+    wear
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本原始 PVF"]
+fn v50_discovered_native_earring_survives_pickup_and_wear() -> anyhow::Result<()> {
+    const DUNGEON: u32 = 100003221;
+    const GEAR: u32 = 100390990;
+    let mut app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(crate::PvfConfig {
+            path: std::env::var_os("S9A5_PVF_INPUT").unwrap().into(),
+        }),
+        ..Config::default()
+    })?;
+    // 只设置已完成的入场前置任务。使用自动发现的普通路线，不接取收集任务。
+    unlock_airship(&mut app);
+    let mut gate = 162u32.to_le_bytes().to_vec();
+    gate.extend(1u32.to_le_bytes());
+    gate.extend([1, 0, 1, 0, 0]);
+    let (mut session, _) = login(&app, 11, 1);
+    app.dispatch(&mut session, 36, &gate, 0)?;
+    app.dispatch(&mut session, 15, &340u32.to_le_bytes(), 0)?;
+    assert!(session.solo_choices().contains(&DUNGEON));
+    let route = app.resources.solo_dungeons[&DUNGEON]
+        .iter()
+        .find(|r| (r.town, r.area, r.maze) == (162, 1, 0))
+        .unwrap();
+    assert!(
+        route.rooms.iter().flat_map(|r| r.enemies()).all(|m| m.drops.is_empty())
+    );
+    // 只固定空白首房的战局编号，击杀走原生概率、权重和装备实例生成。
+    let checkpoint = game::dungeons::Run::new(985549, 0, route);
+    app.db.checkpoint_solo(2, None, Some(&checkpoint))?;
+    let mut enter = [0; 25];
+    enter[..4].copy_from_slice(&DUNGEON.to_le_bytes());
+    app.dispatch(&mut session, 16, &enter, 0)?;
+    app.dispatch(&mut session, 37, &[], 0)?;
+    let mut next = [0; 11];
+    next[1] = 1;
+    let entered = app.dispatch(&mut session, 45, &next, 1)?;
+    assert_eq!(u32at(&entered[1].body, 45)?, 109015161);
+    app.dispatch(&mut session, 37, &[], 1)?;
+    let mut death = [0; 6];
+    death[..2].copy_from_slice(&entered[1].body[43..45]);
+    death[4..].copy_from_slice(&2u16.to_le_bytes());
+    let killed = app.dispatch(&mut session, 39, &death, 2)?;
+    let ground = killed.iter().find(|p| p.id == 38).unwrap();
+    let gear = ground.body[4..]
+        .chunks_exact(215)
+        .find(|row| u32at(row, 6).ok() == Some(GEAR))
+        .unwrap();
+    let mut collect = [0; 20];
+    collect[..4].copy_from_slice(&gear[..4]);
+    let identity = (2, app.db.assets(2)?.next_item_id);
+    let picked = app.dispatch(&mut session, 43, &collect, 3)?;
+    assert_eq!(picked[0], a(43, [1]));
+    let slot = u16at(&picked[1].body, 16)?;
+    assert_eq!(&picked[2].body[5..], &gear[6..207]);
+    let saved = app.db.assets(2)?;
+    let mut item = saved.items.iter().find(|i| i.identity() == identity).unwrap().clone();
+    assert_eq!(item.template, GEAR);
+    assert_eq!(item.durability, Some(u16at(gear, 15)?));
+    assert_eq!(item.fixed_growth(), Some([3040, 3041, 3042, 3043]));
+    assert!(app.dispatch(&mut session, 43, &collect, 4).is_err());
+    assert_eq!(app.db.assets(2)?, saved);
+    app.dispatch(&mut session, 42, &[], 5)?;
+    let equipped = app.dispatch(&mut session, 19, &wear_earring(slot, GEAR), 6)?;
+    assert_eq!(equipped[0].body[0], 1);
+    item.position = game::inventory::Position::worn(13)?;
+    let _ = login(&app, 11, 1);
+    assert!(app.db.assets(2)?.items.contains(&item));
+    Ok(())
+}
+
 #[test]
 #[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本原始 PVF"]
 fn v50_solo_collection_selection_uses_active_source() -> anyhow::Result<()> {
@@ -73,16 +169,7 @@ pub(crate) fn native_route_from_v50_pvf(app: &mut App, database: &std::path::Pat
     assert_eq!(locked.scene, Scene::Town);
 
     // Seed the existing 110 story completion in the selected character's fixture.
-    let completed = app.wire.characters[1]
-        .town
-        .iter_mut()
-        .find(|p| p.id == 342)
-        .unwrap();
-    let count = u32at(&completed.body, 0).unwrap() + 4;
-    completed.body[..4].copy_from_slice(&count.to_le_bytes());
-    for id in [3514u32, 12122, 13488, 13595] {
-        completed.body.extend(id.to_le_bytes());
-    }
+    unlock_airship(app);
     native_collection_from_v50_pvf(app, database);
 }
 
@@ -546,13 +633,7 @@ pub(super) fn native_collection_from_v50_pvf(app: &App, database: &std::path::Pa
         (slot, durability)
     );
     assert_eq!(&row[0x9a..0xaf], growth_block);
-    let mut wear = [0; 28];
-    wear[1..3].copy_from_slice(&slot.to_le_bytes());
-    wear[3..7].copy_from_slice(&gear.to_le_bytes());
-    wear[7] = 1;
-    wear[11] = 3;
-    wear[12] = 25;
-    wear[22..26].fill(255);
+    let wear = wear_earring(slot, gear);
     let equipped = app.dispatch(&mut session, 19, &wear, 3).unwrap();
     assert_eq!(equipped[0].body[0], 1);
     let actor = equipped

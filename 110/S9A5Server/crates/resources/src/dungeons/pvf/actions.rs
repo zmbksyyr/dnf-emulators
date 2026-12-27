@@ -5,13 +5,21 @@ use std::collections::BTreeSet;
 
 type Field<'a> = (&'a str, &'a [Token]);
 
-pub(super) fn validate_allies(archive: &mut Archive, map: &[Token], validated: &mut BTreeSet<i32>) -> Result<()> {
+// 旧普通图的单个场景友军已由地图生成，仍不分配战局对象键。
+pub(super) fn ordinary_actor_rows(archive: &mut Archive, map: &[Token], validated: &mut BTreeSet<i32>) -> Result<bool> {
+    let mut emit = false;
     for (_, values) in
         sections(map).filter(|(tag, values)| *tag == "[ai character]" && !values.is_empty())
     {
+        ensure!(values.len().is_multiple_of(8), "普通地图角色摆放行不完整");
         let [id, x, y, z, kind, mode, a, b] = values else {
-            bail!("未支持的地图协助角色")
+            emit = true;
+            continue;
         };
+        if word(kind) == Some("[monster]") {
+            emit = true;
+            continue;
+        }
         ensure!(
             word(kind) == Some("[character]")
                 && word(mode) == Some("[normal]")
@@ -29,14 +37,16 @@ pub(super) fn validate_allies(archive: &mut Archive, map: &[Token], validated: &
             list.get(&id.value).context("协助角色未登记")?,
         );
         let tokens = archive.read_tokens(&path)?;
-        ensure!(
-            sections(&tokens).any(|(tag, values)| tag == "[hp destroy]"
-                && matches!(values, [hp] if integer(hp) == Some(0))),
-            "地图协助角色具有未支持的清场条件"
-        );
+        let mut conditions = sections(&tokens).filter(|(tag, _)| *tag == "[hp destroy]").peekable();
+        if conditions.peek().is_none() {
+            emit = true;
+            continue;
+        }
+        ensure!(conditions.all(|(_, row)| matches!(row, [hp] if integer(hp) == Some(0))),
+            "地图协助角色具有未支持的清场条件");
         validated.insert(id.value);
     }
-    Ok(())
+    Ok(emit)
 }
 
 // MAP 的 APC 和普通怪物各自从序号 0 开始，房内对象键则由战局统一分配。
@@ -53,7 +63,8 @@ pub(super) fn characters(
             let [rank, a, b, rest @ ..] = &tail[usize::from(cinematic)..] else { bail!("地图角色摆放行不完整") };
             rows = rest;
             ensure!([id, x, y, z, a, b].into_iter().all(|t| integer(t).is_some())
-                && matches!(a.value, 0 | 2) && b.value == 0, "地图角色摆放字段无效");
+                && (matches!(a.value, 0 | 2) || a.value == 5 && !cinematic && word(rank) == Some("[normal]"))
+                && b.value == 0, "地图角色摆放字段无效");
             let (nonblocking, boss) = match (word(faction), word(rank)) {
                 (Some("[character]"), Some("[normal]")) => (true, false),
                 (Some("[character]"), Some("[boss]")) if cinematic => (true, true),

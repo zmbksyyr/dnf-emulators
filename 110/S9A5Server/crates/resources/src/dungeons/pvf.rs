@@ -11,6 +11,8 @@ mod tournament;
 mod maps;
 mod grid;
 #[cfg(test)]
+mod ordinary_actors;
+#[cfg(test)]
 mod champion;
 #[cfg(test)]
 mod variants;
@@ -46,7 +48,7 @@ struct Preparation<'a> {
     maps: maps::MapCache,
     objects: objects::Preparation,
     allies: BTreeSet<i32>,
-    zero_fame: Option<BTreeSet<u32>>,
+    normal_fame: Option<BTreeMap<u32, bool>>,
 }
 
 impl<'a> DungeonLoader<'a> {
@@ -329,7 +331,6 @@ impl SoloDungeon {
         if has_candidates || starts.len() > 1 {
             ensure!(tutorial.is_none() && entrance.maze_quest.is_none() && !tournament,
                 "多入口仅用于普通迷宫");
-            grid::require_normal(archive, &mut preparation.zero_fame, config.id, sections)?;
             ensure!(starts.iter().all(|row| pair(row).is_some_and(|cell| cells.contains(&cell))),
                 "迷宫入口候选不在地图表中");
         }
@@ -380,15 +381,15 @@ impl SoloDungeon {
         let scripts = preparation.maps.load(archive, paths)?;
         let mut rooms = BTreeMap::new();
         let mut off_map_door = false;
+        let mut ordinary_apc = false;
         for (path, cell, map) in placements {
             let [x, y] = cell;
             let tokens = &scripts[path.as_str()];
             // 已绑定的剧情迷宫会直接借用其它副本的 MAP，包含末房和分层。
             let owner = (tournament || entrance.maze_quest.is_none()).then_some(config.id);
-            if tutorial.is_none() && entrance.maze_quest.is_none() {
-                actions::validate_allies(archive, tokens, &mut preparation.allies)
+            let place_actors = tutorial.is_none() && entrance.maze_quest.is_none() && !tournament
+                && actions::ordinary_actor_rows(archive, tokens, &mut preparation.allies)
                     .with_context(|| format!("PVF 地图 {map} 的协助角色"))?;
-            }
             let mut actors = read_monsters(tokens, owner, basis, &monsters, monster_experience.as_ref())
                 .with_context(|| format!("PVF 地图 {map}"))?;
             let bracket = if tournament {
@@ -398,6 +399,11 @@ impl SoloDungeon {
                 monster_experience.as_ref(), &mut actors, &mut preparation.objects, tutorial.is_some())
                 .with_context(|| format!("PVF 地图 {map} 的场景对象"))?;
             let mut scene = maps::SceneScripts { archive, cache: &mut preparation.maps };
+            if place_actors {
+                actions::characters(&mut scene, tokens, &mut actors, false)
+                    .with_context(|| format!("PVF 地图 {map} 的普通战斗角色"))?;
+                ordinary_apc = true;
+            }
             let mut layers = Vec::new();
             let mut return_gate = None;
             let mut return_movie = None;
@@ -545,6 +551,12 @@ impl SoloDungeon {
             ordered.push(rooms.remove(&start).unwrap());
         }
         let last = rooms.remove(&finish).context("缺少结算房间")?;
+        if tutorial.is_none() && entrance.maze_quest.is_none()
+            && (ordinary_apc || has_candidates || starts.len() > 1
+                || last.enemies().filter(|m| m.boss).nth(1).is_some())
+        {
+            grid::require_normal(archive, &mut preparation.normal_fame, config.id, sections)?;
+        }
         ordered.extend(rooms.into_values());
         ordered.push(last);
         let [clear_experience, higher_clear_experience @ ..] = config.clear_experience.map(|value| [value; 5]).unwrap_or_else(|| {

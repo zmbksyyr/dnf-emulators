@@ -70,7 +70,7 @@ impl App {
         }
         let target = parents.into_iter().filter_map(|parent| {
             quests.next_epic_level_with_answers(parent, role.job, role.grow, stage, &completed, &active, |id| {
-                progress::question_answer(states, id)
+                progress::question_answer(states, id, Some(quest))
             })
         }).min().and_then(|level| catalog.experience.get(usize::from(level.checked_sub(1)?)));
         match target {
