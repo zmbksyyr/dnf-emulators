@@ -17,7 +17,7 @@ use std::{
     path::PathBuf,
 };
 
-fn path(d: &SoloDungeon) -> Result<Vec<usize>> {
+pub(super) fn path(d: &SoloDungeon) -> Result<Vec<usize>> {
     let mut parent = vec![None; d.rooms.len()];
     parent[0] = Some(0);
     let mut queue = VecDeque::from([0]);

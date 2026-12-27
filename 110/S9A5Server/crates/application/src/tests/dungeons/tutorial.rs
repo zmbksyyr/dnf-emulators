@@ -269,6 +269,9 @@ fn open_tutorial(app: &App, session: &mut Session) {
 #[test]
 #[ignore = "需要 S9A5_PVF_INPUT，关闭主线经验和名望补足，从真实建角检查自然成长"]
 fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
+    use crate::tests::mainline::{path, play};
+    use anyhow::Context;
+
     let app = App::from_config(&Config {
         database: ":memory:".into(),
         pvf: Some(crate::PvfConfig {
@@ -289,13 +292,12 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
     assert!(app.db.get(role.id)?.pending_tutorial.is_none());
 
     let (mut session, _) = select_character(&app, slot);
-    let mut delivered = Vec::new();
-    for id in [3145, 4873, 3146, 3147, 3148, 3149, 3150, 3151, 3154] {
+    for id in [3145, 4873] {
         let saved = app.db.get(role.id)?;
         let assets = app.db.assets(role.id)?;
         let state = app.character_quests(&saved)?;
         let quest = app.resources.quests.native_quests.get(id).unwrap();
-        let xp = saved.cumulative_experience(&app.resources.catalog)?;
+        let mut xp = saved.cumulative_experience(&app.resources.catalog)?;
         let need = app.resources.catalog.experience[usize::from(quest.level.0 - 1)];
         let fame = saved.fame(
             &app.resources.catalog,
@@ -307,8 +309,12 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
             saved.level, quest.level.0, quest.minimum_fame
         );
         let available = app.available_quests(&saved, &state, Some(&assets))?;
-        if !available.contains(&id) {
-            assert!(xp < need || fame < quest.minimum_fame);
+        if id == 3145 {
+            assert!(available.contains(&id));
+        } else {
+            assert_eq!((saved.level, quest.level.0), (4, 5));
+            assert!(xp < need && fame >= quest.minimum_fame);
+            assert!(!available.contains(&id));
             let before = app.db.progress(role.id, quest.progress.id)?;
             assert!(!before.accepted && !before.claimed);
             let mut request = 31u16.to_le_bytes().to_vec();
@@ -317,21 +323,88 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
             assert_eq!(app.db.assets(role.id)?, assets);
             assert_eq!(app.db.progress(role.id, quest.progress.id)?, before);
             assert_eq!(app.db.get(role.id)?.experience, saved.experience);
-            break;
+
+            // 与 3145 共用副本号，只走当前角色可进入的普通幽暗密林。
+            let route = app.resources.solo_dungeons[&3]
+                .iter()
+                .find(|d| {
+                    d.tutorial.is_none()
+                        && d.story_quest().is_none()
+                        && d.allows_entry(saved.level, &state.completed, &state.active)
+                })
+                .context("交付 3145 后没有可进入的普通幽暗密林")?;
+            let rooms = path(route)?;
+            let mut entry = [0; 25];
+            entry[..4].copy_from_slice(&route.id.to_le_bytes());
+            let mut clears = 0;
+            while xp < need {
+                session.loc = wire::town::Location::new(route.town, route.area, 1, 1);
+                app.dispatch(&mut session, 15, &route.selection.to_le_bytes(), 100)?;
+                assert!(session.solo_choices().contains(&route.id));
+                app.dispatch(&mut session, 16, &entry, 100)?;
+                let run = session.solo.as_ref().context("普通副本未建局")?;
+                assert_eq!((run.dungeon_id(), run.maze()), (route.id, Some(route.maze)));
+                for &i in &rooms {
+                    let room = &route.rooms[i];
+                    if i != 0 {
+                        let mut movement = [0; 11];
+                        movement[..2].copy_from_slice(&room.cell);
+                        app.dispatch(&mut session, 45, &movement, 101)?;
+                    }
+                    app.dispatch(&mut session, 37, &[], 101)?;
+                    let run = session.solo.as_ref().unwrap();
+                    assert_eq!((run.room, run.current_map()), (i, room.map));
+                    let keys = run.keys().to_vec();
+                    for (actor, key) in room.monsters.iter().zip(keys) {
+                        if actor.nonblocking || actor.deferred_parent.is_some() {
+                            continue;
+                        }
+                        let mut death = u32::from(key).to_le_bytes().to_vec();
+                        death.extend(role.id.to_le_bytes());
+                        app.dispatch(&mut session, 39, &death, 102)?;
+                    }
+                }
+                app.dispatch(&mut session, 46, &[], 103)?;
+                let settled = session.solo.as_ref().unwrap();
+                assert!(settled.settled && settled.cleared.is_some());
+                let kills = settled.experience.kill_total();
+                let clear = settled.experience.clear_total();
+                app.dispatch(&mut session, 72, &[1, 2, 1], 104)?;
+                assert!(session.solo.is_none() && app.db.solo_run(role.id, route.id)?.is_none());
+                let grown = app.db.get(role.id)?;
+                let after = grown.cumulative_experience(&app.resources.catalog)?;
+                clears += 1;
+                eprintln!(
+                    "普通幽暗密林迷宫 {} 第 {clears} 次通关，等级 {}，经验 {after}/{need}，击杀 {kills}，通关 {clear}",
+                    route.maze, grown.level
+                );
+                assert!(after > xp, "普通路线未获得经验");
+                assert_eq!(after, xp + kills + clear);
+                xp = after;
+            }
+            let grown = app.db.get(role.id)?;
+            assert!(grown.level >= quest.level.0);
+            let state = app.character_quests(&grown)?;
+            let assets = app.db.assets(role.id)?;
+            assert!(
+                app.available_quests(&grown, &state, Some(&assets))?
+                    .contains(&id)
+            );
         }
         assert!(xp >= need && fame >= quest.minimum_fame);
-        crate::tests::mainline::play(&app, &mut session, id, 0)?;
-        delivered.push(id);
+        play(&app, &mut session, id, 0)?;
     }
-    assert_eq!(delivered.first(), Some(&3145));
     let saved = app.db.get(role.id)?;
     let assets = app.db.assets(role.id)?;
     let (loaded, _) = select_character(&app, slot);
     let current = loaded.role.as_ref().unwrap();
-    assert_eq!((current.level, current.experience), (saved.level, saved.experience));
+    assert_eq!(
+        (current.level, current.experience),
+        (saved.level, saved.experience)
+    );
     assert_eq!(current.skills, saved.skills);
     assert_eq!(app.db.assets(role.id)?, assets);
-    for id in delivered {
+    for id in [3145, 4873] {
         let quest = app.resources.quests.native_quests.get(id).unwrap();
         assert!(app.db.progress(role.id, quest.progress.id)?.claimed);
     }
