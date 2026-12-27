@@ -63,12 +63,17 @@ function saveOptions(s, pkt) {
   return true;
 }
 
-/** 注意：调用方已完成 a12Decrypt，此处不再重复解密。 */
+/** 注意：调用方已完成 a12Decrypt，此处不再重复解密。校验长度与 u16 键码格式，防止遥测/异常包覆盖已保存的键位。 */
 function saveKeys(s, pkt) {
   if (!s.account || !pkt || pkt.remaining() < 4) return false;
   const n = pkt.u32();
-  if (n === 0 || n > KEYS_MAX || pkt.remaining() < n) return false;
-  s.account.settings.keyBindings = pkt.bytes(n);
+  if (n < KEYS_MIN_LEN || n > KEYS_MAX || n % 2 !== 0 || pkt.remaining() < n) return false;
+  const data = pkt.bytes(n);
+  // 合法键位为 u16 LE 键码数组（高字节为 0）；拒绝混淆文本等非法载荷。
+  for (let i = 1; i < data.length; i += 2) {
+    if ((data[i] & 0xFF) !== 0) return false;
+  }
+  s.account.settings.keyBindings = data;
   return true;
 }
 
