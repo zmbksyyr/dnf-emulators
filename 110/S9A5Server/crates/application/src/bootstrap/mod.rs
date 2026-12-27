@@ -171,16 +171,20 @@ impl App {
             profile.cache_result("equipment", cache.status("equipment"));
             profile.resources("equipment", Some(archive));
             profile.begin("quests_shops");
+            items.prepare_epic_items(archive).context("读取 PVF 主线道具")?;
+            let quests = resources::quests::Catalog::load(archive, &items).context("读取 PVF 任务目录")?;
+            let mut shops = resources::shops::Catalog::load(archive).context("读取 PVF 城镇商店")?;
+            shops.prepare_airship(archive, &quests).context("读取 PVF 飞船通讯器")?;
             (
                 account_warehouse::Catalog::load(archive).context("读取 PVF 账号金库档位")?,
-                resources::shops::Catalog::load(archive).context("读取 PVF 城镇商店")?,
-                resources::quests::Catalog::load(archive, &items).context("读取 PVF 任务目录")?,
+                shops,
+                quests,
             )
         } else {
             profile.begin("quests_shops");
             (
                 None,
-                resources::shops::Catalog::default(),
+                resources::shops::Catalog::fixture(),
                 resources::quests::Catalog::default(),
             )
         };
@@ -486,6 +490,10 @@ impl App {
         let equipment_experience = items.definitions().any(|item| item.kill_experience_bp > 0);
         Ok(Self {
             shared_materials: config.shared_materials,
+            debug_epic_level_top_up: cfg!(any(debug_assertions, test))
+                && config.features.debug_epic_level_top_up,
+            debug_epic_fame_top_up: cfg!(any(debug_assertions, test))
+                && config.features.debug_epic_fame_top_up,
             resources: Resources {
                 experience,
                 equipment_experience,

@@ -21,6 +21,15 @@ pub enum Scene {
     SoloSelection,
     Solo,
 }
+
+#[derive(Clone, Copy)]
+pub(crate) struct SoloRetry {
+    pub character: u16,
+    pub dungeon: u32,
+    pub maze: u8,
+    pub difficulty: u8,
+}
+
 #[derive(Clone)]
 pub struct Session {
     pub(crate) role: Option<std::sync::Arc<Role>>,
@@ -30,15 +39,20 @@ pub struct Session {
     pub selected: Option<u16>,
     pub scene: Scene,
     pub equipment_slot_unlocks: u8,
+    // 仅供当前主线的角色显示使用，不进入角色存档或其他玩法的准入计算。
+    pub(crate) epic_fame_floor: u32,
     pub island_fame: u32,
     pub island_admitted: bool,
     pub island: Island,
     pub solo: Option<game::dungeons::Run>,
     pub(crate) solo_choices: Vec<u32>,
+    pub(crate) solo_retry: Option<SoloRetry>,
+    // 从同格子层直接进图时，新客户端尚未建立原房缓存。
+    pub(crate) solo_rebuild_original: bool,
     pub(crate) solo_death_deadline: Option<u64>,
     pub(crate) tutorial_skip: Option<u32>,
     pub(crate) loc: Location,
-    pub(super) seria_exit_to_west_coast: bool,
+    pub(super) seria_return_town: Option<u32>,
 }
 impl Session {
     pub fn town_region(&self) -> Option<(u32, u32)> {
@@ -114,15 +128,18 @@ impl Session {
             selected: None,
             scene: Scene::Selection,
             equipment_slot_unlocks: 0,
+            epic_fame_floor: 0,
             island_fame: 0,
             island_admitted: false,
             island: Island::default(),
             solo: None,
             solo_choices: Vec::new(),
+            solo_retry: None,
+            solo_rebuild_original: false,
             solo_death_deadline: None,
             tutorial_skip: None,
             loc: Location::new(39, 0, 1808, 186),
-            seria_exit_to_west_coast: false,
+            seria_return_town: None,
         }
     }
     pub(crate) fn serial() -> u64 {

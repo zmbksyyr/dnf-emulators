@@ -7,17 +7,24 @@ mod loot;
 mod pvf;
 
 pub use experience::{ClearExperience, MonsterExperience};
-pub use pvf::DungeonLoader;
+pub use pvf::{DungeonLoader, death_movies};
 pub(crate) use pvf::decode_door_grid;
 
 use crate::{items::ItemCatalog, quests::milestones::RewardItem};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 pub const MAX_ROOMS: usize = 64;
 pub const MAX_ROOM_MONSTERS: usize = 64;
+
+// 单张 MAP 的对象数限制不变。同格多张 MAP 共享一组不重复的对象键。
+fn room_key_capacity(base: &[Monster], layers: &[Layer]) -> Result<usize> {
+    let count = base.len() + layers.iter().map(|l| l.monsters.len()).sum::<usize>();
+    ensure!(count <= usize::from(u16::MAX) / MAX_ROOMS, "迷宫对象键超出协议范围");
+    Ok(MAX_ROOM_MONSTERS.max(count))
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -54,6 +61,8 @@ pub struct SoloDungeon {
     #[serde(skip)]
     pub tutorial: Option<crate::TownSpawn>,
     #[serde(skip)]
+    story_return: Option<crate::TownSpawn>,
+    #[serde(skip)]
     entrance: entrance::Rules,
     #[serde(skip)]
     minimum_before_town: u8,
@@ -75,16 +84,42 @@ pub struct Room {
     pub map: u32,
     #[serde(skip)]
     exits: Option<u8>,
+    #[serde(skip)]
+    warps: Vec<[u8; 2]>,
     #[serde(default)]
     pub monsters: Vec<Monster>,
+    /// 单人武斗大会。显示签表与对战对象使用同一组 MAP 候选。
+    #[serde(skip)]
+    pub tournament: Option<Box<[u32; 15]>>,
     #[serde(skip)]
     pub layers: Vec<Layer>,
+    /// 末层 CMT 回到原图，继续原有战斗，保留对象键和已击杀记录。
+    #[serde(skip)]
+    pub return_to_original: bool,
+    #[serde(skip)]
+    post_clear_scenes: bool,
+    /// 原图击杀此序号后进入演出，末层切回原图继续战斗。
+    #[serde(skip)]
+    pub return_gate: Option<u32>,
+    /// 末层改变被动对象状态后，仅在原图回访时触发的过场。
+    #[serde(skip)]
+    pub return_movie: Option<Box<ReturnMovie>>,
     #[serde(skip)]
     pub boss_retirements: Vec<u32>,
     #[serde(skip)]
     pub boss_retirement_threshold: usize,
     #[serde(skip)]
     pub object_rewards: Vec<ObjectReward>,
+    /// MAP 被动对象在首领死亡后自行销毁的演出时长，供验收端等待画面。
+    #[serde(skip)]
+    pub scripted_clear_delay_ms: Option<u32>,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct ReturnMovie {
+    pub id: u32,
+    /// CMT 明确销毁的 MAP 怪物序号及其 IS REWARD。实际离场与奖励仍以死亡回执为准。
+    pub monsters: BTreeMap<u32, bool>,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -111,6 +146,7 @@ pub struct Layer {
     pub map: u32,
     pub monsters: Vec<Monster>,
     pub key_offset: usize,
+    pub object_rewards: Vec<ObjectReward>,
 }
 
 impl Room {
@@ -120,11 +156,38 @@ impl Room {
 
     pub fn can_clear_map(&self, map: u32) -> bool {
         self.map == map && self.enemies().next().is_some()
-            || self.layers.iter().any(|layer| layer.map == map && layer.monsters.iter().any(|monster| !monster.nonblocking))
+            || self.battle_layers().iter().any(|layer| layer.map == map && layer.monsters.iter().any(|monster| !monster.nonblocking))
+    }
+
+    /// QST 指向原图清场、尾层仅有过场且没有回访动作时，尾层不产生第二个通关事件。
+    pub fn battle_layers(&self) -> &[Layer] {
+        if self.post_clear_scenes { &[] } else { &self.layers }
     }
 
     pub fn final_map(&self) -> u32 {
-        self.layers.last().map_or(self.map, |layer| layer.map)
+        if self.return_to_original { self.map }
+        else { self.battle_layers().last().map_or(self.map, |layer| layer.map) }
+    }
+
+    /// 在进入回访演出前，只等待明确绑定的触发对象。其他原图敌人留到返回后。
+    pub fn awaits_before_return(&self, actor: &Monster) -> bool {
+        !self.return_to_original || !actor.ai_character && Some(actor.ordinal) == self.return_gate
+    }
+
+    pub fn actors(&self, map: u32) -> Option<(&[Monster], usize)> {
+        if self.map == map {
+            return Some((&self.monsters, 0));
+        }
+        self.layers.iter().find(|layer| layer.map == map)
+            .map(|layer| (layer.monsters.as_slice(), layer.key_offset))
+    }
+
+    pub fn rewards(&self, map: u32) -> &[ObjectReward] {
+        if map == self.map {
+            &self.object_rewards
+        } else {
+            self.layers.iter().find(|l| l.map == map).map_or(&[], |l| &l.object_rewards)
+        }
     }
 }
 
@@ -178,6 +241,9 @@ impl SoloDungeon {
 
     pub fn destination(&self, from: usize, cell: [u8; 2]) -> Option<usize> {
         let here = self.rooms.get(from)?;
+        if here.warps.contains(&cell) {
+            return self.rooms.iter().position(|room| room.cell == cell);
+        }
         if let Some(exits) = here.exits {
             let (outgoing, incoming) = exit_bits(here.cell, cell)?;
             return self.rooms.iter().position(|room| {
@@ -217,6 +283,11 @@ impl SoloDungeon {
 
     pub fn story_quest(&self) -> Option<u32> {
         self.entrance.maze_quest
+    }
+
+    /// 当前剧情迷宫在 DGN 中指定的通关返城落点。
+    pub fn story_return(&self) -> Option<crate::TownSpawn> {
+        self.story_return
     }
 
     fn validate(&self, items: &ItemCatalog) -> Result<()> {
@@ -282,8 +353,6 @@ impl SoloDungeon {
         }
         let last = value.rooms.last().unwrap();
         let layer = last.layers.last();
-        ensure!(value.rooms[..value.rooms.len() - 1].iter().all(|room| room.layers.is_empty()),
-            "当前只支持任务末房的过场切层");
         ensure!(value.rooms[..value.rooms.len() - 1].iter().all(|room| room.boss_retirements.is_empty())
             && (last.boss_retirements.is_empty() || (self.entrance.maze_quest.is_some() && layer.is_none()
                 && last.enemies().filter(|actor| actor.boss).count() == 1
@@ -291,32 +360,31 @@ impl SoloDungeon {
                     last.enemies().any(|actor| actor.ordinal == *ordinal && !actor.boss
                         && !actor.cinematic_retirement && actor.deferred_parent.is_none())
                 }))), "首领触发的撤场名单只能属于对应任务末房");
-        let mut offset = MAX_ROOM_MONSTERS;
-        let mut maps = BTreeSet::from([last.map]);
-        for stage in &last.layers {
-            ensure!(self.entrance.maze_quest.is_some() && maps.insert(stage.map)
-                && stage.key_offset >= last.monsters.len()
-                && stage.key_offset + stage.monsters.len() == offset
-                && stage.monsters.iter().all(|m| m.level > 0 && m.template > 0 && m.deferred_parent.is_none()),
-                "任务末房分层对象配置无效");
-            offset = stage.key_offset;
+        for room in &value.rooms {
+            let mut offset = room_key_capacity(&room.monsters, &room.layers)?;
+            let mut maps = BTreeSet::from([room.map]);
+            for stage in &room.layers {
+                ensure!(self.entrance.maze_quest.is_some() && maps.insert(stage.map)
+                    && stage.key_offset >= room.monsters.len() && stage.monsters.len() <= MAX_ROOM_MONSTERS
+                    && stage.key_offset + stage.monsters.len() == offset
+                    && stage.monsters.iter().all(|m| m.level > 0 && m.template > 0 && m.deferred_parent.is_none()),
+                    "任务分层对象配置无效");
+                offset = stage.key_offset;
+            }
         }
-        let mut leaders = layer.map_or(&last.monsters, |layer| &layer.monsters).iter()
-            .filter(|monster| monster.boss && !monster.nonblocking);
-        // 教程按末房实际清场判定，可没有首领，也可能同时有首领和占位首领。
-        let valid_leaders = if self.tutorial.is_some() {
-            last.enemies().any(|actor| actor.deferred_parent.is_none())
+        let (actors, _) = last.actors(last.final_map()).context("末房结算地图无效")?;
+        // 教程和剧情依据末房实际清场，可没有首领，也可能同时有首领和占位首领。
+        let valid_leaders = if self.tutorial.is_some() || self.entrance.maze_quest.is_some() {
+            actors.iter().any(|actor| !actor.nonblocking && actor.deferred_parent.is_none()
+                && (actor.ai_character || Some(actor.ordinal) != last.return_gate))
         } else {
-            leaders.next().is_some_and(|first| {
-                leaders.all(|other| self.entrance.maze_quest.is_some()
-                    && first.cinematic_retirement == other.cinematic_retirement)
-            })
+            actors.iter().filter(|a| a.boss && !a.nonblocking).count() == 1
         };
         ensure!(
             valid_leaders
-                && value.rooms[..value.rooms.len() - 1]
+                && (self.entrance.maze_quest.is_some() || value.rooms[..value.rooms.len() - 1]
                     .iter()
-                    .all(|room| room.enemies().all(|monster| !monster.boss)),
+                    .all(|room| room.enemies().all(|monster| !monster.boss))),
             "单人副本末房首领配置无效"
         );
         Ok(())

@@ -4,6 +4,71 @@ use serde_json::Value;
 use wire::{a, consumables::USE, u32at};
 
 #[test]
+#[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本原始 PVF"]
+fn v50_shop_recovery_items_from_bag_and_shortcut() {
+    let app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(crate::PvfConfig {
+            path: std::env::var_os("S9A5_PVF_INPUT").unwrap().into(),
+        }),
+        ..Config::default()
+    })
+    .unwrap();
+    let (mut session, _) = login(&app, 11, 3);
+    let mut destination = [0; 13];
+    destination[0] = 2;
+    destination[4] = 5;
+    app.dispatch(&mut session, 36, &destination, 90).unwrap();
+    let assets = || app.db.assets(4).unwrap();
+    app.db
+        .edit_assets(4, assets().revision, |wallet, _| wallet.credit(1000))
+        .unwrap();
+    let balance = assets().gold;
+    let mut buy = |template: u32| {
+        let mut body = template.to_le_bytes().to_vec();
+        for value in [2u32, 94, 144] {
+            body.extend(value.to_le_bytes());
+        }
+        body.push(0);
+        let packets = app.dispatch(&mut session, 21, &body, 91).unwrap();
+        assert_eq!(u32at(&packets[0].body, 23).unwrap(), template);
+        wire::u16at(&packets[0].body, 21).unwrap()
+    };
+    let hp = buy(1106);
+    let mp = buy(1112);
+    assert_eq!(assets().gold, balance - 400);
+    let mut movement = [0; 28];
+    movement[1..3].copy_from_slice(&mp.to_le_bytes());
+    movement[3..7].copy_from_slice(&1112u32.to_le_bytes());
+    movement[12..14].copy_from_slice(&3u16.to_le_bytes());
+    movement[22..26].fill(255);
+    app.dispatch(&mut session, 19, &movement, 92).unwrap();
+    for (slot, template) in [(hp, 1106u32), (3, 1112)] {
+        let mut body = [0; 15];
+        body[..2].copy_from_slice(&slot.to_le_bytes());
+        body[7..11].copy_from_slice(&template.to_le_bytes());
+        let used = app.dispatch(&mut session, USE, &body, 100).unwrap();
+        assert_eq!((used[0].id, used[0].body[0]), (USE, 1));
+        assert_eq!((used[1].id, u32at(&used[1].body, 9).unwrap()), (14, 1));
+        assert_eq!(used.len(), 2);
+    }
+    let saved = assets();
+    assert_eq!(saved.cooldowns.get(&0), Some(&110));
+    assert_eq!(saved.cooldowns.get(&1), Some(&110));
+    for template in [1106, 1112] {
+        assert_eq!(
+            saved
+                .items
+                .iter()
+                .find(|i| i.template == template)
+                .unwrap()
+                .quantity,
+            1
+        );
+    }
+}
+
+#[test]
 fn use_from_bag_and_shortcut_persists_shared_cooldown_atomically() {
     let base = std::env::temp_dir().join(format!("s9a5-use-{}", std::process::id()));
     let items = base.with_extension("json");

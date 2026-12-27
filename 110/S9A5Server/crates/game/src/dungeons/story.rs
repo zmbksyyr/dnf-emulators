@@ -1,0 +1,120 @@
+use super::*;
+use resources::{items::ItemCatalog, pvf::Archive};
+use std::collections::VecDeque;
+
+#[test]
+#[ignore = "需要 V50 S9A5_PVF_INPUT"]
+fn story_layers_return_to_the_right_map_and_clear_once() -> Result<()> {
+    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    let mut items = ItemCatalog::default();
+    items.merge_from_pvf(&mut archive)?;
+    let routes = SoloDungeon::discover(&mut archive, &mut items, None, None)?;
+    for (quest, goal) in [
+        (3185, 57962),
+        (3204, 53493),
+        (3211, 53515),
+        (3214, 53544),
+        (3215, 53543),
+        (3232, 91337),
+        (3244, 91437),
+        (3350, 76377),
+        (3362, 100008696),
+        (6348, 500194),
+        (12165, 292106929),
+        (12900, 100004385),
+        (21096, 100008696),
+        (22607, 100008696),
+    ] {
+        let dungeon = routes
+            .iter()
+            .find(|d| d.story_quest() == Some(quest))
+            .with_context(|| format!("任务 {quest} 迷宫未登记"))?;
+        let last = dungeon.rooms.last().unwrap();
+        match quest {
+            6348 => assert_eq!(last.scripted_clear_delay_ms, Some(5100)),
+            12165 => assert!(last.return_to_original && last.return_gate.is_none()),
+            12900 => assert!(!last.layers.is_empty() && last.battle_layers().is_empty()),
+            _ => (),
+        }
+        replay(dungeon, goal).with_context(|| format!("任务 {quest}"))?;
+    }
+    Ok(())
+}
+
+fn replay(dungeon: &SoloDungeon, goal: u32) -> Result<()> {
+    let mut path = vec![dungeon.rooms.len() - 1];
+    let mut previous = BTreeMap::new();
+    let mut queue = VecDeque::from([0]);
+    while let Some(room) = queue.pop_front() {
+        for next in dungeon
+            .rooms
+            .iter()
+            .filter_map(|r| dungeon.destination(room, r.cell))
+        {
+            if next != 0 && !previous.contains_key(&next) {
+                previous.insert(next, room);
+                queue.push_back(next);
+            }
+        }
+    }
+    while path.last() != Some(&0) {
+        path.push(*previous.get(path.last().unwrap()).context("结算房不可达")?);
+    }
+    let mut run = Run::new(123, 0, dungeon);
+    let mut clears = 0;
+    let mut reached = false;
+    for (i, index) in path.into_iter().rev().enumerate() {
+        let room = &dungeon.rooms[index];
+        if i > 0 {
+            run.walk(dungeon, room.cell)?;
+        }
+        let mut maps = vec![room.map];
+        maps.extend(room.battle_layers().iter().map(|layer| layer.map));
+        if room.return_to_original {
+            maps.push(room.map);
+        }
+        for (layer, map) in maps.into_iter().enumerate() {
+            if layer > 0 {
+                assert!(run.switch_layer(dungeon, room.cell)?);
+            }
+            assert!(run.confirm_loaded());
+            assert_eq!(run.current_map(), map);
+            assert_eq!(run.initialized_rooms(), i + 1);
+            run.validate_route(dungeon)?;
+            let gate = room.return_gate.filter(|_| layer == 0);
+            if gate.is_some() {
+                assert!(!run.switch_layer(dungeon, room.cell)?);
+            }
+            for (key, actor) in run
+                .keys()
+                .to_vec()
+                .into_iter()
+                .zip(run.current_monsters(room))
+            {
+                if actor.nonblocking
+                    || actor.deferred_parent.is_some()
+                    || layer == 0 && !room.awaits_before_return(actor)
+                {
+                    continue;
+                }
+                let cinematic = actor.cinematic_retirement;
+                let hit = run.kill(dungeon, key, 1, !cinematic, cinematic)?;
+                if run.restored && Some(actor.ordinal) == room.return_gate && !actor.ai_character {
+                    assert!(hit.is_none());
+                }
+                reached |= hit
+                    .as_ref()
+                    .is_some_and(|hit| hit.cleared_map == Some(goal));
+                if hit.is_some_and(|hit| hit.cleared) {
+                    clears += 1;
+                    assert_eq!(map, room.final_map());
+                }
+            }
+            run = serde_json::from_slice(&serde_json::to_vec(&run)?)?;
+            run.validate_route(dungeon)?;
+        }
+    }
+    assert_eq!(clears, 1);
+    assert!(reached);
+    Ok(())
+}

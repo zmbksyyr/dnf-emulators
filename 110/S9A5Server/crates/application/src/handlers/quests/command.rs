@@ -20,7 +20,7 @@ impl App {
             let mut role = tx.role()?;
             let mut states = tx.quest_progress(self.quest_progress_ids())?;
             let mut gold = entry.gold;
-            let mut experience = entry.experience;
+            let mut experience = u64::from(entry.experience);
             let awakening = native.and_then(|quest| quest.awakening);
             let mut awakened_reply = None;
             let mut character_rewards = Vec::new();
@@ -35,7 +35,8 @@ impl App {
                 if op == 31 && definition.minimum_fame > 0 {
                     let assets = tx.assets()?;
                     ensure!(
-                        self.quest_fame(&role, &assets) >= definition.minimum_fame,
+                        self.quest_fame(&role, &assets).max(self.epic_fame_requirement(definition))
+                            >= definition.minimum_fame,
                         "角色名望未达到任务要求"
                     );
                     inventory_state = Some(assets);
@@ -56,7 +57,13 @@ impl App {
                             .quests
                             .native_quests
                             .experience(definition, level)
+                            .map(u64::from)
                             .unwrap_or(0);
+                        if self.debug_epic_level_top_up && definition.epic {
+                            let stage = awakening.unwrap_or(role.stage);
+                            let gap = self.epic_level_gap(&role, quest, stage, &states)?;
+                            experience = experience.max(gap);
+                        }
                     }
                 }
             }
@@ -64,6 +71,11 @@ impl App {
                 .collection_sources(entry.id)
                 .map(|(required, _)| required);
             let delivery = native.is_some_and(|q| matches!(q.objective, Objective::Deliver(_)));
+            let choices = native.map_or(0, |q| q.question_choices);
+            let used_item = native.and_then(|q| match q.objective {
+                Objective::UseItem(template) => Some(template),
+                _ => None,
+            });
             let item_claim = if delivery {
                 quests::delivery_claim
             } else {
@@ -78,6 +90,33 @@ impl App {
             let saved = match op {
                 31 => tx.accept_quest(entry.id, entry.requires)?,
                 32 => tx.record_progress(entry.id, Progress::abandon)?,
+                33 if used_item.is_some() => {
+                    let template = used_item.context("缺少任务使用道具")?;
+                    let assets = tx.assets()?;
+                    ensure!(
+                        inventory::visible_bag_quantity(&assets, &self.resources.items, template)
+                            >= u64::from(entry.target),
+                        "主背包缺少剧情使用道具"
+                    );
+                    inventory_state = Some(assets);
+                    // [unlimited waste] 由客户端触发剧情，不按交付材料扣除。
+                    tx.record_progress(entry.id, |progress| {
+                        ensure!(progress.accepted && !progress.claimed, "任务未进行");
+                        progress.completed = entry.target;
+                        Ok(())
+                    })?
+                }
+                33 if choices != 0 => {
+                    let answer = quests::question_answer(body)?;
+                    ensure!(answer < choices, "选项超出问答范围");
+                    let selected = u32::from(answer) + 1;
+                    tx.record_progress(entry.id, |progress| {
+                        ensure!(progress.accepted && !progress.claimed, "任务未进行");
+                        ensure!(progress.completed == 0 || progress.completed == selected, "问答已选择其他选项");
+                        progress.completed = selected;
+                        Ok(())
+                    })?
+                }
                 33 if delivery => {
                     let trigger = quests::delivery_trigger(body)?;
                     let assets = tx.assets()?;
@@ -125,6 +164,9 @@ impl App {
                         revision.context("缺少任务资产版本")?,
                         |progress, assets| {
                             ensure!(progress.accepted, "任务尚未接取");
+                            if choices != 0 {
+                                ensure!((1..=u32::from(choices)).contains(&progress.completed), "尚未选择有效答案");
+                            }
                             if let Some(required) = collection {
                                 ensure!(
                                     !delivery || progress.completed == entry.target,
@@ -145,6 +187,7 @@ impl App {
                                 gold,
                                 &character_rewards,
                                 native.is_some_and(|q| q.force_trade_attach),
+                                tx.now_secs(),
                             )
                         },
                         (experience != 0 || awakening.is_some()).then_some(
@@ -155,6 +198,21 @@ impl App {
                             },
                         ),
                     )?;
+                    // 只在首次交付的同一事务内登记 QST 联动历史，不复发奖励或执行觉醒。
+                    if let Some(definition) = native.filter(|_| !states[&entry.id].claimed) {
+                        for linked in definition.cascade_for(role.grow, role.stage) {
+                            let id = resources::quests::quest_progress_id(linked);
+                            if !states.contains_key(&id) { continue; }
+                            let history = tx.record_progress(id, |progress| {
+                                if !progress.claimed {
+                                    progress.claimed = true;
+                                    progress.accepted = false;
+                                }
+                                Ok(())
+                            })?;
+                            states.insert(id, history);
+                        }
+                    }
                     if let Some((updated_role, (updates, awakened))) = updated {
                         role = updated_role;
                         next.refresh_role(role.clone());
@@ -192,6 +250,10 @@ impl App {
             };
             let response = awakened_reply.or(collection_reply).unwrap_or_else(|| {
                 match (op, native.map(|definition| &definition.objective)) {
+                    (34, _) if choices != 0 => quests::question_claim(quest),
+                    (34, Some(Objective::UseItem(_))) => quests::use_item_claim(quest),
+                    (34, _) if native.is_some_and(|q| q.dungeon_movie.is_some()) => quests::cinematic_claim(quest),
+                    (34, _) if native.is_some_and(|q| q.npc_range.is_some()) => quests::range_claim(quest),
                     (34, Some(Objective::ReachTown(_))) => quests::range_claim(quest),
                     (34, Some(Objective::Cinematic { .. })) => quests::cinematic_claim(quest),
                     (34, Some(Objective::Battle(SoloObjective::Kill { .. }))) => {
@@ -214,6 +276,7 @@ impl App {
                 return Ok(packets);
             }
             let quests = self.quest_state(&role, states)?;
+            self.refresh_epic_fame(&mut next.epic_fame_floor, &role, &quests, assets, &mut packets)?;
             packets.extend(self.project_quest_snapshots(&role, &quests, assets)?);
             if op == 34
                 && equipment::SLOT_UNLOCK_QUESTS

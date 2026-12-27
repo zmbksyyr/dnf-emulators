@@ -55,10 +55,24 @@ fn hunter_learning_requests() {
         let ack = &result[0].body;
         assert_eq!((ack[0], ack[6]), (1, count));
         assert_eq!(wire::u16at(ack, 2).unwrap(), before - spent);
-        if count == 1 {
+        let target = if count == 1 {
             assert_eq!(wire::u16at(ack, 8).unwrap(), 82);
+            let from = ack[7];
+            let to = if from == 0 { 1 } else { 0 };
+            let moved = dispatch(&a, &mut s, 28, &[0, from, to, 255, 255, 255, 255]);
+            assert_eq!(moved, [wire::a(28, [1, 0, from, to])]);
+            Some(to)
+        } else {
+            None
+        };
+        dispatch(&a, &mut s, 7, &[]);
+        let (mut fresh, town) = login(&a, 11, 3);
+        if let Some(to) = target {
+            let role = a.db.get(4).unwrap();
+            let skill = role.skills.iter().find(|row| row.id == 82).unwrap();
+            assert_eq!((skill.level, skill.slot), (ack[10], u16::from(to)));
+            assert!(town.contains(&wire::town::book(&role, &a.resources.catalog).unwrap()));
         }
-        let (mut fresh, _) = login(&a, 11, 3);
         assert_eq!(
             a.db.get(4).unwrap().points(&a.resources.catalog).unwrap().0,
             before - spent

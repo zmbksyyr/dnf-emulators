@@ -8,7 +8,7 @@ use game::inventory::Assets;
 use resources::dungeons::SoloDungeon;
 use wire::{
     Packet, a, inventory, n, solo as solo_wire,
-    solo::{DeathReport, map_packet, monster_drops},
+    solo::{DeathReport, layer_packet, map_packet, monster_drops},
     town::{book, crystals},
 };
 
@@ -39,6 +39,9 @@ impl App {
             37 => {
                 let mut packets = vec![a(37, [1])];
                 if run.confirm_loaded() {
+                    if run.current_map() == definition.rooms[run.room].map {
+                        next.solo_rebuild_original = false;
+                    }
                     packets.extend([book(role, &self.resources.catalog)?, n(30, [0; 5])]);
                     for (key, drops) in run.defeated() {
                         packets.push(monster_drops(id, key, &drops, items)?);
@@ -64,7 +67,7 @@ impl App {
                 let mut packets = vec![a(op, [1])];
                 if next_layer {
                     if run.switch_layer(definition, cell)? {
-                        packets.push(map_packet(run, definition, items)?);
+                        packets.push(layer_packet(run, definition, items, next.solo_rebuild_original)?);
                     }
                 } else {
                     run.walk(definition, cell)?;
@@ -84,19 +87,39 @@ impl App {
                 let drops = defeat.as_ref().map_or(&[][..], |defeat| &defeat.drops);
                 let mut packets = vec![a(39, [1]), monster_drops(id, key, drops, items)?];
                 if let Some(defeat) = defeat {
-                    progress.killed = grants_drops.then_some((key, defeat.template));
-                    if reporter == id {
+                    if grants_drops {
+                        progress.killed = Some((key, defeat.template));
                         progress.experience = defeat.experience;
                         progress.boss = defeat.boss;
+                    } else {
+                        progress.retired_actor = Some(defeat.template);
                     }
                     progress.cleared = defeat.cleared;
                     progress.cleared_map = defeat.cleared_map;
                     if defeat.cleared {
-                        packets.extend(crate::projection::dungeons::clear_packets(
-                            run,
-                            definition,
-                            Some(key),
-                        ));
+                        // 武斗大会在原图打完全部对手后直接结算，客户端不走普通 C46。
+                        if definition.rooms[run.room].tournament.is_some() {
+                            let end = run.settle(definition)?;
+                            progress.tournament_rounds = Some(run.keys().len() as u8);
+                            let base = definition.clear_reward(run.difficulty);
+                            if base != 0 {
+                                progress.immediate_clear = Some(super::Reward::Clear {
+                                    base,
+                                    dungeon: run.dungeon_id(),
+                                    difficulty: run.difficulty,
+                                    elapsed_ms: end.saturating_sub(run.started).saturating_mul(1000),
+                                    members: 1,
+                                });
+                            }
+                        } else {
+                            packets.extend(crate::projection::dungeons::clear_packets(
+                                run,
+                                definition,
+                                Some(key),
+                            ));
+                        }
+                    } else if run.finish_requested_layer(definition)? {
+                        packets.push(layer_packet(run, definition, items, next.solo_rebuild_original)?);
                     }
                 }
                 packets
@@ -121,6 +144,19 @@ impl App {
                 next.solo_death_deadline = None;
                 let [lo, hi] = id.to_le_bytes();
                 vec![a(41, [1, lo, hi]), n(32, [lo, hi, 1, 0])]
+            }
+            449 | 450 if definition.rooms[run.room].tournament.is_some()
+                && run.can_confirm_result() =>
+            {
+                if op == 449 {
+                    crate::diagnostics::parsed(wire::checked(body, 0))?;
+                    vec![solo_wire::tournament_cards(true)]
+                } else {
+                    // 两组牌均为空，无论选哪一组、哪一张都不产生奖励。
+                    crate::diagnostics::parsed(wire::checked(body, 2))?;
+                    crate::diagnostics::reject("validate", "tournament_cards_empty");
+                    vec![a(450, [0, 0, 0])]
+                }
             }
             _ => return Ok(None),
         };

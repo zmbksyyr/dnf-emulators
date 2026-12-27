@@ -1,0 +1,198 @@
+//! 每条任务使用独立内存库，按角色选择一组前置。预置前置只能证明单条可交付。
+use super::*;
+use crate::{handlers::accounts::LOCAL_ACCOUNT, session::Session};
+use game::{Repository, inventory::AssetRepository};
+use wire::quests;
+
+pub(super) fn prior(cat: &Catalog, id: u16, job: u8, grow: u8) -> Vec<u16> {
+    let mut history = BTreeSet::new();
+    let mut pending = vec![id];
+    while let Some(key) = pending.pop() {
+        if !history.insert(key) {
+            continue;
+        }
+        let Some(script) = cat.scripts().get(&key) else {
+            continue;
+        };
+        let compatible = |key| {
+            cat.get(key)
+                .is_some_and(|q| (0..=3).any(|s| q.matches_character(job, grow, s)))
+        };
+        if let Some(group) = script
+            .prerequisites
+            .iter()
+            .find(|group| {
+                group
+                    .iter()
+                    .all(|&p| u16::try_from(p).is_ok_and(compatible))
+            })
+            .or_else(|| script.prerequisites.first())
+        {
+            pending.extend(group.iter().filter_map(|&p| u16::try_from(p).ok()));
+        }
+        pending.extend(script.required_answers.iter().map(|&(p, _)| p));
+    }
+    history.remove(&id);
+    history.into_iter().collect()
+}
+
+fn single(
+    app: &mut App,
+    roles: &[(game::Role, Option<u32>)],
+    id: u16,
+    job: u8,
+    grow: u8,
+    stage: u8,
+) -> Result<()> {
+    let cat = &app.resources.quests.native_quests;
+    let q = cat.get(id).context("缺少任务")?;
+    let level = q.level.0;
+    let mut steps = q.required_answers.clone();
+    if matches!(q.objective, Objective::UseItem(_)) {
+        if let Some(&p) = cat.scripts()[&id]
+            .prerequisites
+            .first()
+            .and_then(|group| group.first())
+        {
+            steps.push((p.try_into()?, 0));
+        }
+    }
+    steps.push((id, 0));
+    let mut history = prior(cat, id, job, grow);
+    history.retain(|p| !steps.iter().any(|(key, _)| p == key));
+    let slot = if job == 16 { grow } else { 1 };
+    *app.wire.characters[usize::from(slot)]
+        .town
+        .iter_mut()
+        .find(|p| p.id == 342)
+        .context("缺少基础任务列表")? =
+        quests::completed(&history.into_iter().map(u32::from).collect::<Vec<_>>())?;
+    let mut roster = roles.to_vec();
+    let (role, weapon) = &mut roster[usize::from(slot)];
+    role.job = job;
+    role.grow = grow;
+    role.level = level;
+    role.stage = stage;
+    role.experience = None;
+    role.skills.clear();
+    *weapon = app.resources.starter_weapons.get(&(job, grow)).copied();
+    app.db = store::Store::open(
+        std::path::Path::new(":memory:"),
+        LOCAL_ACCOUNT,
+        &roster,
+        app.shared_materials,
+    )?;
+    let mut s = Session::new(11, 33102);
+    for (op, body) in [
+        (1, &b"\x05\0\0\x0010001"[..]),
+        (8, &[][..]),
+        (4, &u16::from(slot).to_le_bytes()[..]),
+        (666, &[][..]),
+    ] {
+        app.dispatch(&mut s, op, body, 100)
+            .with_context(|| format!("选角 C{op}"))?;
+    }
+    // 独立用例只还原已完成前置任务确实发放的材料，当前任务的怪物收集仍要实打。
+    if let Objective::Deliver(required) = &q.objective {
+        let character = s.selected.unwrap();
+        app.db
+            .edit_assets(character, app.db.asset_revision(character)?, |assets, _| {
+                for item in required {
+                    let source = prior(cat, id, job, grow)
+                        .into_iter()
+                        .filter_map(|p| cat.get(p))
+                        .flat_map(|p| &p.progress.items)
+                        .find(|reward| {
+                            reward.template == item.template && reward.quantity >= item.quantity
+                        })
+                        .with_context(|| format!("前置未发放 {}", item.template))?;
+                    assets.grant(
+                        app.resources.items.get(item.template)?,
+                        source.quantity,
+                        serde_json::Value::Null,
+                    )?;
+                }
+                Ok(())
+            })?;
+    }
+    for (key, answer) in steps {
+        flow::play(app, &mut s, key, answer).with_context(|| format!("Q{key}"))?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "原版 PVF，独立内存库逐条接交"]
+fn v50_archer_individual_delivery() -> Result<()> {
+    sweep(true)
+}
+
+#[test]
+#[ignore = "原版 PVF，其他职业专属任务"]
+fn v50_other_job_delivery() -> Result<()> {
+    sweep(false)
+}
+
+fn sweep(archer: bool) -> Result<()> {
+    let dir = PathBuf::from(std::env::var_os("S9A5_MAINLINE_AUDIT").context("缺少输出目录")?);
+    ensure!(dir.is_absolute());
+    fs::create_dir_all(&dir)?;
+    let mut app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(PvfConfig {
+            path: std::env::var_os("S9A5_PVF_INPUT")
+                .context("缺少 PVF")?
+                .into(),
+        }),
+        ..Config::default()
+    })?;
+    let roles: Vec<_> = app
+        .db
+        .roster()?
+        .into_iter()
+        .map(|(_, r)| {
+            let weapon = app.resources.starter_weapons.get(&(r.job, r.grow)).copied();
+            (r, weapon)
+        })
+        .collect();
+    let filter = std::env::var("S9A5_SWEEP_IDS").unwrap_or_default();
+    let only: BTreeSet<u16> = filter.split(',').filter_map(|v| v.parse().ok()).collect();
+    let mut cases = Vec::new();
+    for (&id, q) in app.resources.quests.native_quests.definitions() {
+        if !q.epic || !only.is_empty() && !only.contains(&id) {
+            continue;
+        }
+        let selected = app
+            .resources
+            .starter_weapons
+            .keys()
+            .copied()
+            .flat_map(|(j, g)| (0..=3).map(move |s| (j, g, s)))
+            .filter(|&(j, g, s)| q.matches_character(j, g, s))
+            .min_by_key(|&(j, g, s)| (j != 16, g == 0, j, g, s));
+        if let Some((job, grow, stage)) = selected
+            && (job == 16) == archer
+        {
+            cases.push((id, job, grow, stage));
+        }
+    }
+    let mut rows = Vec::new();
+    let mut passed = 0;
+    for (id, job, grow, stage) in cases {
+        let result = single(&mut app, &roles, id, job, grow, stage);
+        passed += usize::from(result.is_ok());
+        rows.push(json!({"id":id,"job":job,"grow":grow,"stage":stage,"error":result.err().map(|e|format!("{e:#}"))}));
+    }
+    let file = if archer {
+        "delivery.json"
+    } else {
+        "other_jobs.json"
+    };
+    fs::write(dir.join(file), serde_json::to_vec(&rows)?)?;
+    eprintln!("{file} 单条接交成功 {passed}/{}", rows.len());
+    ensure!(
+        !rows.is_empty() && passed == rows.len(),
+        "尚有未通过的接交，见 {file}"
+    );
+    Ok(())
+}

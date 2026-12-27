@@ -60,6 +60,245 @@ fn practice_return_rolls_back_when_quest_projection_fails() {
 }
 
 #[test]
+#[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本原始 PVF"]
+fn v50_epic_cascade_claim_records_skip_without_changing_awakening() -> Result<()> {
+    let path = std::env::var_os("S9A5_PVF_INPUT").unwrap().into();
+    let mut app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(PvfConfig { path }),
+        ..Config::default()
+    })?;
+    app.debug_epic_level_top_up = true;
+    for (slot, parent, prior, skip, next, town, area, stage) in [
+        (0, 3678_u16, 3677, 22212_u16, 3697, 40, 2, 0),
+        (1, 12422, 12421, 22473, 12876, 89, 0, 1),
+    ] {
+        let catalog = &app.resources.quests.native_quests;
+        let level = catalog.get(parent).unwrap().level.0;
+        let history = app.wire.characters[slot].town.iter_mut().find(|p| p.id == 342).unwrap();
+        *history = quests::completed(&[3156, prior])?;
+        let (mut session, _) = login(&app, 11, slot as u16);
+        let character = session.selected.unwrap();
+        session.refresh_role(app.db.change(character, |role| {
+            role.level = level;
+            role.stage = stage;
+            role.grow = 1;
+            role.experience = Some(app.resources.catalog.experience[usize::from(level - 1)]);
+            role.skills.clear();
+            Ok(role.clone())
+        })?);
+        session.loc = wire::town::Location::new(town, area, 1, 1);
+        let mut send = |op: u16, tail: &[u8]| {
+            let mut body = op.to_le_bytes().to_vec();
+            body.extend(parent.to_le_bytes());
+            body.extend(tail);
+            app.dispatch(&mut session, op, &body, 105)
+        };
+        let linked = resources::quests::quest_progress_id(skip);
+        let claim = [255, 255, 1, 0, 255, 255];
+        send(31, &[])?;
+        assert!(send(34, &claim).is_err());
+        send(33, &[0; 5])?;
+        assert!(!app.db.progress(character, linked)?.claimed);
+        send(34, &claim)?;
+        let role = app.db.get(character)?;
+        assert_eq!(role.stage, stage);
+        assert!(role.level >= catalog.get(next).unwrap().level.0);
+        let quests = app.character_quests(&role)?;
+        assert!(quests.completed.contains(&u32::from(skip)));
+        assert!(!quests.active.contains(&u32::from(skip)));
+        assert!(app.available_quests(&role, &quests, Some(&app.db.assets(character)?))?.contains(&next));
+        let saved = app.db.progress(character, linked)?;
+        assert!(saved.claimed && !saved.accepted);
+        send(34, &claim)?;
+        assert_eq!(app.db.progress(character, linked)?, saved);
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本原始 PVF"]
+fn v50_epic_timed_story_book_uses_pvf_period_and_survives_replay() -> Result<()> {
+    let path = std::env::var_os("S9A5_PVF_INPUT").unwrap().into();
+    let app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(PvfConfig { path }),
+        ..Config::default()
+    })?;
+    let quest = app.resources.quests.native_quests.get(13559).unwrap();
+    let entry = &quest.progress;
+    let rewards = quest.rewards_for_character(16, 1).collect::<Vec<_>>();
+    let item = rewards.iter().find(|r| r.template == 10160467).unwrap();
+    let days = app.resources.items.get(item.template)?.epic_period_days.unwrap().get();
+    let character = 1;
+    app.db.accept_quest(character, entry.id, None)?;
+    app.db.record_progress(character, entry.id, |progress| {
+        progress.completed = entry.target;
+        Ok(())
+    })?;
+    let claim = |revision| app.db.with_quest(character, |tx| {
+        let now = tx.now_secs();
+        let (_, assets, _) = tx.claim_progress(
+            entry.id, revision,
+            |progress, assets| app.grant_quest_reward(entry, progress, assets, 0, &rewards, false, now),
+            None::<fn(&mut game::Role, &Assets) -> Result<()>>,
+        )?;
+        Ok((now, assets))
+    });
+    let (now, first) = claim(app.db.asset_revision(character)?)?;
+    let book = first.items.iter().find(|row| row.template == item.template).unwrap();
+    assert_eq!(inventory::client_material(&app.resources.items, book), Some(item.template));
+    assert_eq!(book.metadata["quest_expires_at"], now + u64::from(days) * 86_400);
+    assert_eq!(claim(first.revision)?.1, first);
+    assert_eq!(app.db.assets(character)?, first);
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本原始 PVF"]
+fn v50_epic_question_rehydrates_only_the_claimed_branch() -> Result<()> {
+    let path = std::env::var_os("S9A5_PVF_INPUT").unwrap().into();
+    let mut app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(PvfConfig { path }),
+        ..Config::default()
+    })?;
+    let history = app.wire.characters[0].town.iter_mut().find(|p| p.id == 342).unwrap();
+    *history = quests::completed(&[3779, 3867])?;
+    let (mut session, _) = login(&app, 11, 0);
+    let character = session.selected.unwrap();
+    session.refresh_role(app.db.change(character, |role| {
+        role.level = 79;
+        role.experience = None;
+        role.skills.clear();
+        Ok(role.clone())
+    })?);
+    let location = wire::town::Location::new(22, 3, 1369, 223);
+    session.loc = location;
+    let send = |session: &mut Session, op: u16, id: u16, tail: &[u8]| {
+        let mut body = op.to_le_bytes().to_vec();
+        body.extend(id.to_le_bytes());
+        body.extend(tail);
+        app.dispatch(session, op, &body, 105)
+    };
+    let available = || -> Result<Vec<u16>> {
+        let role = app.db.get(character)?;
+        let state = app.character_quests(&role)?;
+        let assets = app.db.assets(character)?;
+        let available = app.available_quests(&role, &state, Some(&assets))?;
+        Ok(available.into_iter().filter(|id| (3870..=3874).contains(id)).collect())
+    };
+    send(&mut session, 31, 3868, &[])?;
+    assert!(send(&mut session, 33, 3868, &[0, 0, 0, 0, 3]).is_err());
+    send(&mut session, 33, 3868, &[0; 5])?;
+    assert!(available()?.is_empty());
+    send(&mut session, 32, 3868, &[])?;
+    send(&mut session, 31, 3868, &[])?;
+    send(&mut session, 33, 3868, &[0, 0, 0, 0, 2])?;
+    let (mut resumed, town) = login(&app, 11, 0);
+    assert!(town.contains(&quests::active_progress(&[(3868, 0)])?));
+    resumed.loc = location;
+    assert!(send(&mut resumed, 33, 3868, &[0; 5]).is_err());
+    send(&mut resumed, 33, 3868, &[0, 0, 0, 0, 2])?;
+    assert!(available()?.is_empty());
+    let claim = [255, 255, 1, 0, 255, 255];
+    assert!(send(&mut resumed, 34, 3868, &claim)?.contains(&quests::question_claim(3868)));
+    let experience = app.db.get(character)?.experience;
+    assert_eq!(available()?, [3873]);
+    let (mut rejoined, town) = login(&app, 11, 0);
+    assert!(town.contains(&quests::completed(&[3779, 3867, 3868])?));
+    assert!(town.contains(&quests::active_progress(&[])?));
+    assert!(town.contains(&app.quest_snapshots(character)?[2]));
+    rejoined.loc = location;
+    send(&mut rejoined, 34, 3868, &claim)?;
+    assert_eq!(app.db.get(character)?.experience, experience);
+    assert_eq!(available()?, [3873]);
+    assert!(send(&mut rejoined, 31, 3870, &[]).is_err());
+    send(&mut rejoined, 31, 3873, &[])?;
+    let (_, town) = login(&app, 11, 0);
+    assert!(town.contains(&quests::active_progress(&[(3873, 1)])?));
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本原始 PVF"]
+fn v50_debug_epic_level_top_up_on_claim() -> Result<()> {
+    let path = std::env::var_os("S9A5_PVF_INPUT").unwrap().into();
+    let mut config = Config {
+        database: ":memory:".into(),
+        pvf: Some(PvfConfig { path }),
+        ..Config::default()
+    };
+    config.features.debug_epic_level_top_up = true;
+    let mut app = App::fixture_from_config(&config)?;
+    assert!(app.debug_epic_level_top_up);
+    let catalog = &app.resources.quests.native_quests;
+    for (parent, successor) in [(3145, 4873), (3156, 3160), (3201, 3204)] {
+        let level = catalog.scripts()[&successor].level.unwrap().0;
+        assert_eq!(
+            catalog.next_epic_level(parent, 16, 0, 0, &[parent.into()], &[]),
+            Some(u8::try_from(level)?)
+        );
+    }
+    let current = catalog.get(3196).unwrap();
+    let level = current.level.0;
+    let next = catalog.get(3197).unwrap().level.0;
+    let thresholds = &app.resources.catalog.experience;
+    let start = thresholds[usize::from(level - 1)];
+    let target = thresholds[usize::from(next - 1)];
+    let reward = u64::from(catalog.experience(current, level).unwrap());
+    assert!(start + reward < target && reward > 1);
+    for (slot, enabled, before, expected) in [
+        (0, false, start, start + reward),
+        (1, true, start, target),
+        (2, true, target - 1, target - 1 + reward),
+    ] {
+        app.debug_epic_level_top_up = enabled;
+        let history = app.wire.characters[slot]
+            .town
+            .iter_mut()
+            .find(|p| p.id == 342)
+            .unwrap();
+        *history = quests::completed(&[3156, 3160, 3195])?;
+        let (mut s, _) = login(&app, 11, slot as u16);
+        let character = s.selected.unwrap();
+        s.refresh_role(app.db.change(character, |role| {
+            role.level = level;
+            role.experience = Some(before);
+            role.skills.clear();
+            Ok(role.clone())
+        })?);
+        s.loc = wire::town::Location::new(40, 1, 1, 1);
+        let mut send = |op: u16, id: u16, tail: &[u8]| {
+            let mut body = op.to_le_bytes().to_vec();
+            body.extend(id.to_le_bytes());
+            body.extend(tail);
+            app.dispatch(&mut s, op, &body, 105)
+        };
+        send(31, 3196, &[])?;
+        send(33, 3196, &[0; 5])?;
+        assert_eq!(app.db.get(character)?.experience, Some(before));
+        let claim = [255, 255, 1, 0, 255, 255];
+        let reply = send(34, 3196, &claim)?;
+        let role = app.db.get(character)?;
+        assert_eq!(role.experience, Some(expected));
+        assert_eq!(role.level, if enabled { next } else { level });
+        assert!(reply.contains(&wire::character::experience(&role, &app.resources.catalog)?));
+        assert_eq!(
+            reply.contains(&wire::character::skill_book(&role, &app.resources.catalog)?),
+            enabled
+        );
+        let available = app.available_quests(&role, &app.character_quests(&role)?, None)?;
+        assert_eq!(available.contains(&3197), enabled);
+        assert!(reply.contains(&quests::available(role.level, &available)?));
+        send(34, 3196, &claim)?;
+        assert_eq!(app.db.get(character)?.experience, Some(expected));
+        assert_eq!(send(31, 3197, &[]).is_ok(), enabled);
+    }
+    Ok(())
+}
+
+#[test]
 #[ignore = "需要 S9A5_PVF_INPUT 指向本地 雾神版本原始 PVF"]
 fn v50_solo_clear_quest_ack_uses_persisted_progress() {
     let path = std::env::var_os("S9A5_PVF_INPUT").unwrap().into();

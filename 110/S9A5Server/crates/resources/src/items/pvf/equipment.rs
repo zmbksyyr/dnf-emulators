@@ -620,6 +620,7 @@ pub(super) fn definition(
             template: id,
             name,
             max_stack: 1,
+            epic_period_days: None,
             equipment_slot: (!matches!(category, Category::Jade | Category::Charm | Category::FusionStone)).then_some(slot),
             fame: item_fame(chain, fame),
             kill_experience_bp: chain.iter().find_map(|layer| layer.kill_experience_bp).unwrap_or_default(),

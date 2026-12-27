@@ -126,8 +126,14 @@ impl App {
             .clone()
             .filter(|route| route.story_quest().is_some());
         if let Some(route) = story.next() {
+            // PVF 可能把同一任务、同一入口的同一条路线重复登记到不同迷宫号。
+            // 新局选第一条。续局已在上方按原迷宫号匹配，不合并存档。
             ensure!(
-                story.next().is_none(),
+                story.all(|other| {
+                    let mut normalized = other.clone();
+                    normalized.maze = route.maze;
+                    &normalized == route
+                }),
                 "当前任务对应多个迷宫，请在客户端选择具体任务"
             );
             return Ok(route);
@@ -193,6 +199,10 @@ impl App {
         next: &mut Session,
         requested: u32,
     ) -> Result<Option<Vec<Packet>>> {
+        // 确认再次挑战后，客户端用上一局的副本号代替选图键。
+        next.solo_retry = next
+            .solo_retry
+            .filter(|retry| next.selected == Some(retry.character) && retry.dungeon == requested);
         let allowed =
             if requested == resources::tutorial::GATE || self.solo_tutorial(requested).is_some() {
                 let character = next.selected.context("缺少职业教程角色")?;
@@ -205,7 +215,14 @@ impl App {
                 let tutorial = self.solo_tutorial(id).context("缺少当前职业教程副本")?;
                 vec![(id, tutorial.maximum_difficulty())]
             } else {
-                let routes = self.solo_routes_here(next, Some(requested));
+                let routes = if let Some(retry) = next.solo_retry {
+                    let mut routes = self.solo_routes_here(next, None);
+                    routes.retain(|r| r.id == retry.dungeon && r.maze == retry.maze);
+                    ensure!(!routes.is_empty(), "原副本不在当前区域");
+                    routes
+                } else {
+                    self.solo_routes_here(next, Some(requested))
+                };
                 if routes.is_empty() {
                     return Ok(None);
                 }
@@ -225,6 +242,16 @@ impl App {
         now: u64,
     ) -> Result<Vec<Packet>> {
         let definition = self.select_solo_maze(next, &request, saved)?;
+        if let Some(retry) = next.solo_retry.take() {
+            ensure!(
+                saved.is_none()
+                    && next.selected == Some(retry.character)
+                    && definition.id == retry.dungeon
+                    && definition.maze == retry.maze
+                    && request.difficulty == retry.difficulty,
+                "再次挑战需要原角色、原迷宫、原难度且无其他存档"
+            );
+        }
         if saved.is_some() {
             crate::diagnostics::route("dungeon_resume");
         } else if definition.tutorial.is_some() {
@@ -237,11 +264,15 @@ impl App {
         } else {
             Run::start(Session::serial(), now, definition, request.difficulty)?
         };
-        let packets = vec![
-            a(16, [1]),
-            solo::dungeon_start(definition, run.difficulty),
-            solo::map_packet(&run, definition, &self.resources.items)?,
-        ];
+        let mut packets = vec![a(16, [1])];
+        if let Some(bracket) = &definition.rooms[run.room].tournament {
+            packets.extend(solo::tournament_start(&run, definition, bracket)?);
+        } else {
+            packets.push(solo::dungeon_start(definition, run.difficulty));
+            packets.push(solo::map_packet(&run, definition, &self.resources.items)?);
+        }
+        let room = &definition.rooms[run.room];
+        next.solo_rebuild_original = room.return_to_original && run.current_map() != room.map;
         next.solo = Some(run);
         next.scene = Scene::Solo;
         next.solo_choices.clear();

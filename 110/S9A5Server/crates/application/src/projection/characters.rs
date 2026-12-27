@@ -59,7 +59,8 @@ impl App {
             let role = entry.role.as_ref();
             let id = role.id;
             let assets = &entry.assets;
-            let fame = entry.fame;
+            next.epic_fame_floor = self.epic_fame_floor(role, &entry.quests);
+            let fame = entry.fame.max(next.epic_fame_floor);
             next.equipment_slot_unlocks = equipment::slot_unlocks(&entry.quests.completed);
             if role.experience.is_some() && !self.resources.catalog.experience.is_empty() {
                 packets.extend(crate::projection::experience::experience(

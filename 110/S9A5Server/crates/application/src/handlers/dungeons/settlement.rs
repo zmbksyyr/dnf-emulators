@@ -1,4 +1,7 @@
-use crate::{App, session::Session};
+use crate::{
+    App,
+    session::{Session, SoloRetry},
+};
 use anyhow::{Context, Result, ensure};
 use game::{Repository, dungeons::Run};
 use resources::{Catalog, dungeons::SoloDungeon};
@@ -42,10 +45,22 @@ impl Session {
             }
             72 => {
                 ensure!(run.can_confirm_result(), "结果请求无效");
-                let [action, card] = solo::result_choice(body)?;
-                let mut packets = vec![a(op, [1, action, card])];
+                let [action, option] = solo::result_choice(body)?;
+                let mut packets = vec![a(op, [1, action, option])];
                 if action == 1 {
+                    let difficulty = run.difficulty;
                     packets.extend(self.exit_solo(catalog)?);
+                    if option == 0
+                        && definition.tutorial.is_none()
+                        && definition.story_quest().is_none()
+                    {
+                        self.solo_retry = Some(SoloRetry {
+                            character: self.selected.context("缺少再次挑战角色")?,
+                            dungeon: definition.id,
+                            maze: definition.maze,
+                            difficulty,
+                        });
+                    }
                 }
                 packets
             }
@@ -88,7 +103,7 @@ impl App {
                 elapsed_ms: at.saturating_sub(after.started).saturating_mul(1000),
                 members: 1,
             };
-            let (inspect, award) = self.battle_award(character, at, reward);
+            let (inspect, award) = self.battle_award(character, at, &mut next.epic_fame_floor, [reward]);
             let (role, updates) =
                 self.db
                     .settle_solo(character, before, after, inspect, |role, ledger, worn, quests| {

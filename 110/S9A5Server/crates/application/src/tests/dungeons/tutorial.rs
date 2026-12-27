@@ -80,12 +80,12 @@ fn v50_tutorial_flow_resolves_original_jobs_and_locations() {
     );
 }
 
-fn tutorial_app(routes: Option<SoloConfig>) -> (App, std::path::PathBuf) {
+fn tutorial_app() -> (App, std::path::PathBuf) {
     let path = std::env::var_os("S9A5_PVF_ACCEPTANCE_CONFIG").unwrap();
     let mut config = Config::load(std::path::Path::new(&path)).unwrap();
     let database = std::env::temp_dir().join(format!("s9a5-tutorial-{}.sqlite", Session::serial()));
     config.database.clone_from(&database);
-    config.solo_dungeon = routes;
+    config.solo_dungeon = None;
     (App::fixture_from_config(&config).unwrap(), database)
 }
 
@@ -103,7 +103,7 @@ fn create_opening(app: &App, job: u8, grow: u8) -> u16 {
 }
 
 fn new_archer() -> (App, std::path::PathBuf, u16) {
-    let (app, database) = tutorial_app(Some(SoloConfig::Routes(Vec::new())));
+    let (app, database) = tutorial_app();
     let slot = create_opening(&app, 16, 3);
     let role = app.db.role_at_slot(slot).unwrap();
     assert_eq!((role.job, role.grow), (16, 3));
@@ -134,7 +134,7 @@ fn v50_all_careers_enter_own_tutorial() {
         (7145, 70576),
         (ID, 100008879),
     ];
-    let (app, database) = tutorial_app(None);
+    let (app, database) = tutorial_app();
     assert_eq!(app.resources.catalog.jobs.len(), expected.len());
     let mut branches = 0;
     for (&job, career) in &app.resources.catalog.jobs {
@@ -264,6 +264,68 @@ fn enter_tutorial(app: &App, session: &mut Session, gate: u32, id: u32) -> Packe
 
 fn open_tutorial(app: &App, session: &mut Session) {
     enter_tutorial(app, session, ID, ID);
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，普通建角选择缪斯，跳过教程后连续交付至 3154"]
+fn v50_archer_creation_branch_reaches_first_epics() -> anyhow::Result<()> {
+    use game::inventory::Container;
+
+    let mut config = Config {
+        database: ":memory:".into(),
+        pvf: Some(crate::PvfConfig {
+            path: std::env::var_os("S9A5_PVF_INPUT").unwrap().into(),
+        }),
+        ..Config::default()
+    };
+    config.features.debug_epic_level_top_up = true;
+    let app = App::fixture_from_config(&config)?;
+    let slot = create_opening(&app, 16, 1);
+    let role = app.db.role_at_slot(slot)?;
+    assert_eq!((role.job, role.grow, role.level), (16, 1, 1));
+    let weapon = app.resources.starter_weapons[&(role.job, role.grow)];
+    assert!(app.db.assets(role.id)?.items.iter().any(|i| {
+        i.position.container == Container::Worn && i.position.slot == 0 && i.template == weapon
+    }));
+    let (mut session, _) = select_character(&app, slot);
+    let tutorial = role.pending_tutorial.unwrap();
+    enter_tutorial(&app, &mut session, tutorial, tutorial);
+    app.dispatch(&mut session, 37, &[], 1)?;
+    app.dispatch(&mut session, 42, &[], 2)?;
+    app.dispatch(&mut session, 143, &FINISH_GUIDE, 3)?;
+
+    // 重选后只走主线命令，不发首次转职，也不清理背包。
+    let (mut session, _) = select_character(&app, slot);
+    let loaded = app.db.get(role.id)?;
+    assert_eq!((loaded.grow, loaded.pending_tutorial), (1, None));
+    assert_eq!(loaded.skills, role.skills);
+    for id in [3145, 4873, 3146, 3147, 3148, 3149, 3150, 3151, 3154] {
+        crate::tests::mainline::play(&app, &mut session, id, 0)?;
+        if matches!(id, 3145 | 3149 | 3154) {
+            let q = app.resources.quests.native_quests.get(id).unwrap();
+            let assets = app.db.assets(role.id)?;
+            let rewards: Vec<_> = q
+                .rewards_for_character(role.job, role.grow)
+                .filter(|r| {
+                    !q.rewards_for_character(role.job, 0)
+                        .any(|b| b.template == r.template)
+                })
+                .collect();
+            assert_eq!(rewards.len(), 6, "Q{id}");
+            for reward in rewards {
+                assert!(
+                    assets.items.iter().any(|item| {
+                        item.position.container == Container::Bag
+                            && item.template == reward.template
+                    }),
+                    "Q{id} 缺少分支奖励 {}",
+                    reward.template
+                );
+            }
+        }
+    }
+    assert_eq!(app.db.get(role.id)?.grow, role.grow);
+    Ok(())
 }
 
 #[test]
@@ -416,13 +478,20 @@ fn v50_new_archer_finishes_opening_and_restores_town() {
             }
             let mut death = u32::from(key).to_le_bytes().to_vec();
             death.extend(role.id.to_le_bytes());
+            let packets = app.dispatch(&mut session, 39, &death, 2).unwrap();
+            assert_eq!(packets[0], a(39, [1]));
             if actor.cinematic_retirement {
-                assert!(app.dispatch(&mut session, 39, &death, 2).is_err());
+                // 普通死亡可先于剧情撤场，后到的撤场回执不得二次结算。
+                let before = session.solo.clone();
+                assert!(before.as_ref().unwrap().defeated_actor(key));
                 death[4..6].fill(255);
                 death.resize(70, 0);
                 death[68] = 7;
+                let repeated = app.dispatch(&mut session, 39, &death, 2).unwrap();
+                assert_eq!(repeated[0], a(39, [1]));
+                assert_eq!(u16at(&repeated[1].body, 2).unwrap(), 0);
+                assert_eq!(session.solo, before);
             }
-            let packets = app.dispatch(&mut session, 39, &death, 2).unwrap();
             assert!(
                 !packets
                     .iter()

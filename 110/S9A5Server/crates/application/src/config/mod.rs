@@ -31,6 +31,15 @@ pub struct Config {
     pub debug_mixed: bool,
     #[serde(default)]
     pub shared_materials: bool,
+    #[serde(default)]
+    pub features: Features,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct Features {
+    pub debug_epic_level_top_up: bool,
+    pub debug_epic_fame_top_up: bool,
 }
 
 #[derive(Deserialize)]
@@ -138,5 +147,27 @@ impl Config {
             "端口冲突"
         );
         Ok(c)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Config;
+
+    #[test]
+    fn debug_epic_top_ups_require_independent_opt_in() {
+        let mut json: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../server.example.json")).unwrap();
+        let enabled = |value| {
+            let features = serde_json::from_value::<Config>(value).unwrap().features;
+            (features.debug_epic_level_top_up, features.debug_epic_fame_top_up)
+        };
+        assert_eq!(enabled(json.clone()), (false, false));
+        json["features"]["debug_epic_level_top_up"] = true.into();
+        assert_eq!(enabled(json.clone()), (true, false));
+        json["features"] = serde_json::json!({"debug_epic_fame_top_up": true});
+        assert_eq!(enabled(json.clone()), (false, true));
+        json.as_object_mut().unwrap().remove("features");
+        assert_eq!(enabled(json), (false, false));
     }
 }

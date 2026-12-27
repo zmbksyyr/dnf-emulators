@@ -7,8 +7,15 @@ pub(crate) fn clear_packets(
     definition: &SoloDungeon,
     last_kill: Option<u16>,
 ) -> impl Iterator<Item = Packet> {
-    std::iter::once(solo::boss_defeated(run, definition, last_kill))
-        .chain(definition.tutorial.is_none().then(solo::cleared))
+    let room = &definition.rooms[run.room];
+    let result = if room.tournament.is_some() {
+        solo::tournament_result(room.monsters.len() as u8, run.experience.clear_total())
+    } else {
+        solo::boss_defeated(run, definition, last_kill)
+    };
+    std::iter::once(result).chain(
+        (definition.tutorial.is_none() && room.tournament.is_none()).then(solo::cleared),
+    )
 }
 
 pub(crate) fn settlement(

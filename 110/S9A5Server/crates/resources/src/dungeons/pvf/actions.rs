@@ -46,15 +46,19 @@ pub(super) fn characters(
     let mut ordinal = 0;
     for (_, values) in sections(map).filter(|(tag, values)| *tag == "[ai character]" && !values.is_empty()) {
         let list = scene.archive.shared_list("list/aicharacter.lst")?;
-        let (rows, rest) = values.as_chunks::<8>();
-        ensure!(rest.is_empty(), "地图角色摆放行不完整");
-        for [id, x, y, z, faction, rank, a, b] in rows {
+        let mut rows = values;
+        while !rows.is_empty() {
+            let [id, x, y, z, faction, tail @ ..] = rows else { bail!("地图角色摆放行不完整") };
+            let cinematic = tail.first().and_then(word) == Some("[cinematic]");
+            let [rank, a, b, rest @ ..] = &tail[usize::from(cinematic)..] else { bail!("地图角色摆放行不完整") };
+            rows = rest;
             ensure!([id, x, y, z, a, b].into_iter().all(|t| integer(t).is_some())
-                && a.value == 0 && b.value == 0, "地图角色摆放字段无效");
+                && matches!(a.value, 0 | 2) && b.value == 0, "地图角色摆放字段无效");
             let (nonblocking, boss) = match (word(faction), word(rank)) {
                 (Some("[character]"), Some("[normal]")) => (true, false),
-                (Some("[monster]"), Some("[normal]")) if tutorial => (false, false),
-                (Some("[monster]"), Some("[boss]")) if tutorial => (false, true),
+                (Some("[character]"), Some("[boss]")) if cinematic => (true, true),
+                (Some("[monster]"), Some("[normal]")) => (false, false),
+                (Some("[monster]"), Some("[boss]")) => (false, true),
                 _ => bail!("未知的地图角色阵营或品质"),
             };
             let path = list.get(&id.value).context("地图角色未登记")?;
@@ -75,13 +79,37 @@ pub(super) fn characters(
                 boss,
                 ai_character: true,
                 nonblocking,
-                cinematic_retirement: false,
+                cinematic_retirement: cinematic && nonblocking,
                 experience: 0,
                 deferred_parent: None,
                 drops: Box::default(),
             });
             ordinal += 1;
         }
+    }
+    Ok(())
+}
+
+// 明确指定另一格为清图目标的职业迷宫，途中 boss 格和职业演出都不结算。
+// [cinematic] 仅标记演出控制，未声明 DESTROY 的敌人也要等实际死亡回执。
+pub(super) fn story_encounter(
+    scene: &mut super::maps::SceneScripts<'_>, path: &str, tokens: &[Token],
+    actors: &mut [Monster], layered: bool,
+) -> Result<()> {
+    if !sections(tokens).any(|(tag, _)| tag == "[basic action]") {
+        return Ok(());
+    }
+    let action = cinematic::map_action(scene, path, tokens)?;
+    for (tag, values) in sections(&action) {
+        ensure!(tag != "[CREATE MONSTER]", "途中演出含额外战斗对象");
+        if let ("[CINEMATIC]", [id]) = (tag, values) {
+            let movie = cinematic::read_movie(scene, id)?;
+            ensure!(!sections(&movie).any(|(tag, _)| tag == "[CREATE MONSTER]" || !layered && tag == "[CHANGE MAP]"),
+                "途中演出含额外战斗对象或切图");
+        }
+    }
+    for actor in actors.iter_mut().filter(|actor| actor.nonblocking && !actor.ai_character) {
+        actor.cinematic_retirement = true;
     }
     Ok(())
 }
@@ -93,16 +121,17 @@ pub(super) fn interpret(
     tokens: &[Token],
     actors: &mut [Monster],
     final_room: bool,
+    story: bool,
 ) -> Result<(Vec<u32>, usize)> {
     if !sections(tokens).any(|(tag, _)| tag == "[basic action]") {
         ensure!(
-            !actors.iter().any(|actor| actor.cinematic_retirement),
+            story || !actors.iter().any(|actor| actor.cinematic_retirement),
             "撤场对象没有原始动作脚本"
         );
         return Ok((Vec::new(), 0));
     }
     let action_path = cinematic::action_path(path, tokens)?;
-    if !scene.archive.contains(&action_path)? && !actors.iter().any(|actor| actor.cinematic_retirement) {
+    if !scene.archive.contains(&action_path)? && (story || !actors.iter().any(|actor| actor.cinematic_retirement)) {
         // A MAP can reference a client-only action without assigning any of its actors
         // to the script. The server still requires normal C39/C45 for these rooms.
         return Ok((Vec::new(), 0));
@@ -112,17 +141,18 @@ pub(super) fn interpret(
     let blocks = fields
         .split_inclusive(|(tag, _)| matches!(*tag, "[/TRIGGER]" | "[/BEHAVIOR]"))
         .collect::<Vec<_>>();
-    // 普通战斗房的延时播放由客户端执行。索引缺项时不推断任何撤场或切图。
+    // 无脚本演员的普通战斗房，客户端播放的过场可能未收入电影索引。
     if !final_room && !actors.is_empty()
         && actors.iter().all(|a| !a.nonblocking && !a.cinematic_retirement && !a.boss)
-        && let [[("[TRIGGER]", []), ("[LIMIT]", [limit]), ("[DELAY DO BEHAVIOR]", [owner, index, delay]),
-            ("[/TRIGGER]", [])], behavior] = blocks.as_slice()
-        && integer(limit) == Some(1) && word(owner) == Some("ME") && integer(index) == Some(0)
-        && integer(delay).is_some_and(|ms| ms > 0)
-        && let Some(id) = movie(behavior).and_then(integer)
-        && !scene.archive.shared_list("list/cinematic.lst")?.contains_key(&id)
+        && fields.iter().any(|(tag, _)| *tag == "[CINEMATIC]")
+        && !fields.iter().any(|(tag, _)| matches!(*tag, "[CREATE MONSTER]" | "[CHANGE MAP]" | "[DESTROY]" | "[KILL ALL MONSTER NOT BOSS]"))
     {
-        return Ok((Vec::new(), 0));
+        let movies = scene.archive.shared_list("list/cinematic.lst")?;
+        if fields.iter().filter(|(tag, _)| *tag == "[CINEMATIC]").all(|(_, values)|
+            matches!(values, [id] if integer(id).is_some_and(|id| !movies.contains_key(&id))))
+        {
+            return Ok((Vec::new(), 0));
+        }
     }
     let (fight, trigger_offset, behavior_offset) = if let [start, opening, tail @ ..] =
         blocks.as_slice()
@@ -135,8 +165,15 @@ pub(super) fn interpret(
     };
     let mut retirements = Vec::new();
     let mut threshold = 0;
-    if let Some((death, tail)) = fight.split_first()
+    if story && final_room && fields.iter().any(|(tag, _)| *tag == "[DESTROY]")
+        && !fields.iter().any(|(tag, _)| *tag == "[KILL ALL MONSTER NOT BOSS]")
+        && let Some((targets, remaining)) = death_sweep(&blocks, actors)
+    {
+        retirements = targets;
+        threshold = remaining;
+    } else if (final_room || !story) && let Some((death, tail)) = fight.split_first()
         && let Some(boss) = defeated(death, behavior_offset, 0)
+        && (!story || actors.iter().any(|a| a.boss && !a.nonblocking && !a.cinematic_retirement && a.template == boss))
     {
         ensure!(
             final_room
@@ -218,6 +255,8 @@ pub(super) fn interpret(
                     retirements.extend(group.into_iter().map(|actor| actor.ordinal));
                 }
             }
+            // 剧情 ACT 还可附带动画、被动对象等触发器，未绑定的离场仍然逐个等待客户端上报。
+            _ if story && !fields.iter().any(|(tag, _)| *tag == "[CREATE MONSTER]") => (),
             _ => bail!("未支持的首领死亡动作链"),
         }
     } else if final_room && let [trigger, body] = blocks.as_slice()
@@ -235,15 +274,18 @@ pub(super) fn interpret(
         for actor in actors.iter_mut().filter(|m| retired.contains_key(&m.ordinal)) {
             actor.nonblocking = false;
             actor.cinematic_retirement = true;
-            actor.experience = 0;
         }
     } else if let [start, body] = blocks.as_slice()
         && startup(start)
         && let Some(id) = movie(body)
     {
+        if story && !scene.archive.shared_list("list/cinematic.lst")?.contains_key(&id.value) {
+            return Ok((retirements, threshold));
+        }
         let movie = cinematic::read_movie(scene, id)?;
-        if !cinematic::preserve_confirmed_kills(&movie, map, actors)?
-            && actors.iter().any(|actor| actor.cinematic_retirement)
+        if actors.iter().any(|a| a.cinematic_retirement)
+            && !cinematic::preserve_confirmed_kills(&movie, map, actors, story)?
+            && !story
         {
             cinematic::validate(scene, path, map, tokens, actors)?;
             return Ok((retirements, threshold));
@@ -252,7 +294,7 @@ pub(super) fn interpret(
         ensure!(
             !fields
                 .iter()
-                .any(|(tag, _)| matches!(*tag, "[CREATE MONSTER]" | "[CHANGE MAP]" | "[DESTROY]")),
+                .any(|(tag, _)| *tag == "[CREATE MONSTER]" || !story && matches!(*tag, "[CHANGE MAP]" | "[DESTROY]")),
             "地图动作需要未支持的战局行为"
         );
     }
@@ -261,16 +303,69 @@ pub(super) fn interpret(
             let [id] = values else {
                 bail!("地图动作缺少过场编号")
             };
+            // 缺失电影索引不能作为击杀或撤场证据，MAP 上的敌人仍需客户端逐个上报。
+            if story && !scene.archive.shared_list("list/cinematic.lst")?.contains_key(&id.value) {
+                continue;
+            }
             let movie = cinematic::read_movie(scene, id)?;
             ensure!(
                 !sections(&movie)
-                    .any(|(tag, _)| matches!(tag, "[CHANGE MAP]" | "[CREATE MONSTER]")),
+                    .any(|(tag, _)| tag == "[CREATE MONSTER]" || !story && tag == "[CHANGE MAP]"),
                 "非分层过场含未支持的切图或新增怪物"
             );
         }
     }
-    cinematic::validate_tutorial_retirements(scene, path, map, tokens, actors, true)?;
+    if story {
+        // ACT 可以使用 GET OUT，或由 MOB 自身移除。未声明 CMT DESTROY 时仍须等待真实回执。
+        for actor in actors.iter_mut().filter(|a| a.nonblocking) {
+            actor.cinematic_retirement = true;
+        }
+    } else {
+        cinematic::validate_tutorial_retirements(scene, path, map, tokens, actors, true)?;
+    }
     Ok((retirements, threshold))
+}
+
+/// FRAME / CHECK TIME 在首领死亡后启用另一个触发器，用模板清除残余敌人。
+fn death_sweep(blocks: &[&[Field<'_>]], actors: &[Monster]) -> Option<(Vec<u32>, usize)> {
+    let triggers: Vec<_> = blocks.iter().filter(|b| b.first().is_some_and(|t| t.0 == "[TRIGGER]")).collect();
+    let behaviors: Vec<_> = blocks.iter().filter(|b| b.first().is_some_and(|t| t.0 == "[BEHAVIOR]")).collect();
+    let boss = actors.iter().find(|a| a.boss && !a.nonblocking)?;
+    let first = **triggers.iter().find(|trigger|
+        trigger.iter().any(|(tag,v)| *tag == "[IS INDEX]" && matches!(v, [id] if id.value == boss.template as i32))
+        && trigger.iter().any(|(tag,v)| match (*tag, *v) {
+            ("[==]" | "[<=]", [n]) => integer(n) == Some(0),
+            ("[<]", [n]) => integer(n) == Some(1),
+            _ => false,
+        }))?;
+    for (tag, values) in first {
+        let ("[DO BEHAVIOR]", [owner, index]) = (*tag, *values) else { continue; };
+        if word(owner) != Some("ME") { continue; }
+        let body = behaviors.get(usize::try_from(integer(index)?).ok()?)?;
+        let Some(index) = body.iter().find_map(|(tag, v)| match (*tag, *v) {
+            ("[SET TRIGGER ENABLE]", [idx, on]) if word(on) == Some("ON") => integer(idx),
+            _ => None,
+        }) else { continue };
+        let trigger = triggers.get(usize::try_from(index).ok()?)?;
+        let target = trigger.iter().find(|(tag, _)| *tag == "[IS INDEX]")?.1;
+        // 取撤场触发器自身的剩余数量条件，不能沿用首领死亡的零计数。
+        let threshold = match trigger.iter().position(|(tag, _)| *tag == "[CHECKED NO]") {
+            None => 0,
+            Some(at) => match trigger.get(at + 1)? {
+                ("[>]", [count]) => usize::try_from(integer(count)?).ok()?,
+                ("[>=]", [count]) => usize::try_from(integer(count)?).ok()?.saturating_sub(1),
+                _ => return None,
+            },
+        };
+        let [owner, command] = trigger.iter().find(|(tag, _)| *tag == "[DO BEHAVIOR]")?.1 else { return None };
+        let destroy = behaviors.get(usize::try_from(integer(command)?).ok()?)?;
+        if word(owner) == Some("CHECKUP OBJECT") && destroy.iter().any(|(tag, _)| *tag == "[DESTROY]") {
+            let ids = actors.iter().filter(|a| !a.boss && !a.nonblocking && target.iter().any(|t| t.value == a.template as i32))
+                .map(|a| a.ordinal).collect::<Vec<_>>();
+            return (!ids.is_empty()).then_some((ids, threshold));
+        }
+    }
+    None
 }
 
 pub(super) fn startup(trigger: &[Field<'_>]) -> bool {

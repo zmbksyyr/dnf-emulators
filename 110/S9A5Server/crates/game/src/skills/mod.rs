@@ -41,11 +41,13 @@ impl Role {
         Ok((s.try_into()?, t.try_into()?))
     }
     pub fn refresh(&mut self, c: &Catalog, changing: bool) -> Result<()> {
+        let job = self.career(c)?;
+        // 外传职业在基础分支直接声明觉醒技能，不需要先转入另一分支。
         ensure!(
-            self.stage <= 3 && (self.grow != 0 || self.stage == 0),
+            self.stage <= 3 && (self.grow != 0 || self.stage == 0
+                || job.grants.iter().any(|&(grow, stage, ..)| grow == self.grow && stage == self.stage)),
             "觉醒阶段无效"
         );
-        let job = self.career(c)?;
         let mut grants: Vec<(u16, u8)> = vec![];
         let mut grant = |id: u16, rank: u8| {
             if rank > 0 {

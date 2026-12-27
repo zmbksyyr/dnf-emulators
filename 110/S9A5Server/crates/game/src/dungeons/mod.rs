@@ -1,5 +1,7 @@
 pub mod experience;
 mod lifecycle;
+#[cfg(test)]
+mod story;
 
 use anyhow::{Context, Result, ensure};
 use resources::dungeons::{
@@ -51,6 +53,8 @@ pub struct Run {
     pub experience: experience::Experience,
     pub room: usize,
     pub loaded: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    layer_requested: bool,
     pub dead: bool,
     pub started: u64,
     pub cleared: Option<u64>,
@@ -68,6 +72,10 @@ pub struct Run {
     ground: BTreeMap<u32, Drop>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     visited: BTreeMap<usize, ClearedRoom>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    suspended: Option<ClearedRoom>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    restored: bool,
 }
 
 fn difficulty_is_normal(difficulty: &u8) -> bool {
@@ -80,7 +88,7 @@ fn room_object_key(run: u64, room: usize, actor: usize) -> u16 {
     let bank = actor / HISTORICAL_ROOM_SIZE * MAX_ROOMS;
     let offset = (bank + room) * HISTORICAL_ROOM_SIZE + actor % HISTORICAL_ROOM_SIZE;
     let base = run % (u16::MAX as u64 + 1 - (MAX_ROOMS * MAX_ROOM_MONSTERS) as u64);
-    (base as usize + offset + 1) as u16
+    ((base as usize + offset) % usize::from(u16::MAX) + 1) as u16
 }
 
 impl Run {
@@ -90,6 +98,7 @@ impl Run {
             experience: Default::default(),
             room: 0,
             loaded: false,
+            layer_requested: false,
             dead: false,
             started: now,
             cleared: None,
@@ -104,6 +113,8 @@ impl Run {
             killed: BTreeSet::new(),
             ground: BTreeMap::new(),
             visited: BTreeMap::new(),
+            suspended: None,
+            restored: false,
         };
         run.set_room(0, &dungeon.rooms[0]);
         run
@@ -112,7 +123,12 @@ impl Run {
     fn set_room(&mut self, index: usize, room: &Room) {
         self.room = index;
         self.set_map(room.map, &room.monsters, 0);
-        for reward in &room.object_rewards {
+        self.set_object_drops(room);
+    }
+
+    fn set_object_drops(&mut self, room: &Room) {
+        let index = self.room;
+        for reward in room.rewards(self.map) {
             for attempt in 0..reward.attempts {
                 let key = OBJECT_DROP_START
                     | ((index as u32) << 16)
@@ -139,6 +155,7 @@ impl Run {
 
     fn set_map(&mut self, map: u32, monsters: &[Monster], offset: usize) {
         self.map = map;
+        self.layer_requested = false;
         self.loaded = false;
         self.keys = Self::room_keys(self.id, self.room, monsters.len(), offset).collect();
         self.monsters = room_monsters(monsters).collect();
@@ -192,21 +209,40 @@ impl Run {
             "存档中的击杀目标与当前配置不匹配"
         );
         ensure!(
-            valid_object_drops(&self.ground, self.room, room),
+            valid_object_drops(&self.ground, self.room, room, self.map),
             "存档箱桶与当前房间不匹配"
         );
-        for (&index, cleared) in &self.visited {
-            let room = dungeon.rooms.get(index).context("存档中的已清房间不存在")?;
-            let combatants = Self::room_keys(self.id, index, room.monsters.len(), 0)
-                .zip(&room.monsters)
-                .filter(|(_, monster)| !monster.nonblocking);
+        if let Some(original) = &self.suspended {
             ensure!(
-                room.map == cleared.map
-                    && cleared
+                room.return_to_original
+                    && self.map != room.map
+                    && !self.restored
+                    && original.map == room.map
+                    && original
                         .monsters
                         .iter()
                         .copied()
                         .eq(room_monsters(&room.monsters))
+                    && room.return_gate.is_none_or(|gate| original
+                        .killed
+                        .contains(&room_object_key(self.id, self.room, gate as usize)))
+                    && valid_object_drops(&original.ground, self.room, room, original.map),
+                "回访原图存档不符"
+            );
+        }
+        ensure!(
+            !self.restored || room.return_to_original && room.map == self.map,
+            "回访状态与地图不符"
+        );
+        for (&index, cleared) in &self.visited {
+            let room = dungeon.rooms.get(index).context("存档中的已清房间不存在")?;
+            let (monsters, offset) = room.actors(cleared.map).context("存档中的已清地图不存在")?;
+            let combatants = Self::room_keys(self.id, index, monsters.len(), offset)
+                .zip(monsters)
+                .filter(|(_, monster)| !monster.nonblocking);
+            ensure!(
+                room.final_map() == cleared.map
+                    && cleared.monsters.iter().copied().eq(room_monsters(monsters))
                     && combatants.clone().all(|(key, monster)| {
                         monster.deferred_parent.is_some() || cleared.killed.contains(&key)
                     })
@@ -214,7 +250,7 @@ impl Run {
                         .filter(|(key, _)| cleared.killed.contains(key))
                         .count()
                         == cleared.killed.len()
-                    && valid_object_drops(&cleared.ground, index, room),
+                    && valid_object_drops(&cleared.ground, index, room, cleared.map),
                 "存档中的已清房间与当前配置不匹配"
             );
         }
@@ -230,6 +266,7 @@ impl Run {
                 .saturating_add(now.saturating_sub(self.checkpoint_at));
         }
         self.loaded = false;
+        self.layer_requested = false;
         self.mark_checkpoint(now);
         Ok(())
     }
@@ -264,11 +301,14 @@ impl Run {
         self.map
     }
 
+    /// 按地图格计数，同格切层和回访不重复增加。
+    pub fn initialized_rooms(&self) -> usize {
+        self.visited.len() + usize::from(self.loaded)
+    }
+
     pub fn current_monsters<'a>(&self, room: &'a Room) -> &'a [Monster] {
-        room.layers
-            .iter()
-            .find(|layer| layer.map == self.map)
-            .map_or(room.monsters.as_slice(), |layer| &layer.monsters)
+        room.actors(self.map)
+            .map_or(&room.monsters, |(monsters, _)| monsters)
     }
 
     pub fn quest_reward_roll(&self, key: u16, quest: u32, template: u32) -> u64 {
@@ -294,35 +334,47 @@ impl Run {
             self.loaded && !self.dead && self.cleared.is_none(),
             "当前不能换房"
         );
+        let current = &dungeon.rooms[self.room];
         ensure!(
-            dungeon.rooms[self.room].layers.is_empty()
-                && self.room_cleared(&dungeon.rooms[self.room].monsters),
+            self.map == current.final_map() && self.room_cleared(self.current_monsters(current)),
             "应先清除当前房间的怪物"
         );
         let index = dungeon
             .destination(self.room, cell)
             .context("目标不在当前房间的出口")?;
-        self.visited.insert(
-            self.room,
-            ClearedRoom {
-                map: self.map,
-                monsters: std::mem::take(&mut self.monsters),
-                killed: std::mem::take(&mut self.killed),
-                ground: std::mem::take(&mut self.ground),
-            },
-        );
-        self.set_room(index, &dungeon.rooms[index]);
+        let saved = self.take_room();
+        self.visited.insert(self.room, saved);
+        self.restored = false;
         if let Some(cleared) = self.visited.remove(&index) {
-            self.killed = cleared.killed;
-            self.ground = cleared.ground;
+            self.restore_room(index, &dungeon.rooms[index], cleared)?;
+        } else {
+            self.set_room(index, &dungeon.rooms[index]);
         }
+        Ok(())
+    }
+
+    fn take_room(&mut self) -> ClearedRoom {
+        ClearedRoom {
+            map: self.map,
+            monsters: std::mem::take(&mut self.monsters),
+            killed: std::mem::take(&mut self.killed),
+            ground: std::mem::take(&mut self.ground),
+        }
+    }
+
+    fn restore_room(&mut self, index: usize, room: &Room, saved: ClearedRoom) -> Result<()> {
+        let (actors, offset) = room.actors(saved.map).context("回访地图已变更")?;
+        self.room = index;
+        self.set_map(saved.map, actors, offset);
+        self.killed = saved.killed;
+        self.ground = saved.ground;
         Ok(())
     }
 
     pub fn switch_layer(&mut self, dungeon: &SoloDungeon, cell: [u8; 2]) -> Result<bool> {
         let room = &dungeon.rooms[self.room];
         ensure!(
-            room.cell == cell && !room.layers.is_empty(),
+            room.cell == cell && !room.battle_layers().is_empty(),
             "当前房间没有目标分层"
         );
         let index = if self.map == room.map {
@@ -334,21 +386,49 @@ impl Run {
                 .context("当前分层与迷宫不匹配")?
                 + 1
         };
-        let Some(layer) = room.layers.get(index) else {
+        let layer = room.battle_layers().get(index);
+        if self.restored || layer.is_none() && self.suspended.is_none() {
             return Ok(false);
-        };
+        }
         if !self.loaded && index != 0 {
             return Ok(false);
         }
         ensure!(
-            self.loaded
-                && !self.dead
-                && self.cleared.is_none()
-                && self.room_cleared(self.current_monsters(room)),
-            "过场未结束，不能切层"
+            self.loaded && !self.dead && self.cleared.is_none(),
+            "当前不可切层"
         );
-        self.set_map(layer.map, &layer.monsters, layer.key_offset);
+        let suspend = index == 0 && room.return_to_original;
+        let ready = if suspend {
+            self.keys
+                .iter()
+                .zip(&room.monsters)
+                .all(|(key, actor)| !room.awaits_before_return(actor) || self.killed.contains(key))
+        } else {
+            self.room_cleared(self.current_monsters(room))
+        };
+        if !ready {
+            // 同格 C45 可能早于最后一条 C39，先保存请求，清场后再执行。
+            self.layer_requested = true;
+            return Ok(false);
+        }
+        if let Some(layer) = layer {
+            if suspend {
+                self.suspended = Some(self.take_room());
+            }
+            self.set_map(layer.map, &layer.monsters, layer.key_offset);
+            self.set_object_drops(room);
+        } else if let Some(saved) = self.suspended.take() {
+            self.restore_room(self.room, room, saved)?;
+            self.restored = true;
+        }
         Ok(true)
+    }
+
+    pub fn finish_requested_layer(&mut self, dungeon: &SoloDungeon) -> Result<bool> {
+        if !self.layer_requested {
+            return Ok(false);
+        }
+        self.switch_layer(dungeon, dungeon.rooms[self.room].cell)
     }
 
     fn room_cleared(&self, actors: &[Monster]) -> bool {
@@ -381,10 +461,7 @@ impl Run {
             );
             return Ok(None);
         }
-        ensure!(
-            !monster.cinematic_retirement || cinematic && !grants_drops,
-            "当前演出对象需要过场撤场回执"
-        );
+        // 预定撤场的怪物也能先被击杀。奖励由本次死亡报告决定。
         if self.settled && monster.deferred_parent.is_some() {
             return Ok(None);
         }
@@ -397,8 +474,11 @@ impl Run {
                 .iter()
                 .zip(actors)
                 .filter_map(|(&key, actor)| {
-                    (room.boss_retirements.contains(&actor.ordinal) && !self.killed.contains(&key))
-                        .then_some(key)
+                    (!actor.ai_character
+                        && !actor.nonblocking
+                        && room.boss_retirements.contains(&actor.ordinal)
+                        && !self.killed.contains(&key))
+                    .then_some(key)
                 })
                 .collect::<Vec<_>>();
             if survivors.len() > room.boss_retirement_threshold {
@@ -466,7 +546,9 @@ impl Run {
         }
         // The client releases the child through the map-owned parent. An unseen child
         // does not block the route, and its later death cannot repeat the clear event.
-        let room_cleared = monster.deferred_parent.is_none() && self.room_cleared(actors);
+        let room_cleared = monster.deferred_parent.is_none()
+            && self.room_cleared(actors)
+            && (!room.return_to_original || self.map != room.map || self.restored);
         let cleared =
             self.room == dungeon.rooms.len() - 1 && room_cleared && self.map == room.final_map();
         if cleared {
@@ -580,7 +662,7 @@ fn room_monsters(monsters: &[Monster]) -> impl Iterator<Item = (u32, u32)> {
         .map(|monster| (monster.ordinal, monster.template))
 }
 
-fn valid_object_drops(ground: &BTreeMap<u32, Drop>, index: usize, room: &Room) -> bool {
+fn valid_object_drops(ground: &BTreeMap<u32, Drop>, index: usize, room: &Room, map: u32) -> bool {
     ground
         .range(OBJECT_DROP_START..OBJECT_DROP_END)
         .all(|(&key, drop)| {
@@ -590,7 +672,7 @@ fn valid_object_drops(ground: &BTreeMap<u32, Drop>, index: usize, room: &Room) -
                 && drop.durability.is_none()
                 && drop.fixed_growth.is_none()
                 && drop.growth_exp.is_none()
-                && room.object_rewards.iter().any(|reward| {
+                && room.rewards(map).iter().any(|reward| {
                     reward.association == (key >> 8) as u8
                         && (key as u8) < reward.attempts
                         && reward.pool.iter().any(|&(item, _)| item == drop.template)
@@ -625,4 +707,11 @@ fn expanded_room_keys_do_not_overlap_and_keep_old_keys() {
     }
     assert_eq!(keys.first(), Some(&61_440));
     assert_eq!(keys.last(), Some(&u16::MAX));
+    for room in 0..MAX_ROOMS {
+        for actor in MAX_ROOM_MONSTERS..(MAX_ROOM_MONSTERS * 2) {
+            let key = room_object_key(run, room, actor);
+            assert_ne!(key, 0);
+            assert!(keys.insert(key));
+        }
+    }
 }

@@ -23,7 +23,10 @@ use wire::{
 pub struct BattleProgress {
     pub boss: bool,
     pub killed: Option<(u16, u32)>,
+    pub retired_actor: Option<u32>,
     pub experience: u32,
+    immediate_clear: Option<Reward>,
+    tournament_rounds: Option<u8>,
     pub cleared: bool,
     pub cleared_map: Option<u32>,
 }
@@ -34,6 +37,7 @@ pub(crate) struct SoloRequest {
     progress: BattleProgress,
     resumed: Option<Run>,
     clear_experience: u32,
+    story_return: Option<resources::TownSpawn>,
 }
 
 impl Session {
@@ -44,6 +48,8 @@ impl Session {
         self.scene = Scene::Town;
         self.solo = None;
         self.solo_choices.clear();
+        self.solo_retry = None;
+        self.solo_rebuild_original = false;
         self.solo_death_deadline = None;
         let mut packets = vec![scene(id, 0)];
         packets.extend(crate::projection::towns::location(self.loc, id));
@@ -85,12 +91,22 @@ impl App {
         } else {
             (op, b)
         };
+        // 只在离场时切到剧情落点。预览、再次挑战和重选沿用原入口。
+        if !guide_complete
+            && matches!((op, body), (42, []) | (72, [1, 2, 1]))
+            && let Some(destination) = self.story_return(s)?
+        {
+            next.loc = Location::new(destination.town, destination.area, destination.x, destination.y);
+            next.seria_return_town = None;
+            request.story_return = Some(destination);
+        }
         request.packets = match op {
             15 if next.scene == Scene::Town && body.len() == 4 => {
                 self.open_solo_gate(next, wire::u32at(body, 0)?)?
             }
             16 if next.scene == Scene::SoloSelection => {
                 if EntryRequest::is_training(body) {
+                    ensure!(s.solo_retry.is_none(), "再次挑战不能切换到修炼场");
                     next.scene = Scene::Gate;
                     next.solo_choices.clear();
                     return Ok(request);
@@ -108,6 +124,7 @@ impl App {
             42 if matches!(next.scene, Scene::SoloSelection | Scene::Solo) => {
                 ensure!(body.is_empty(), "返回请求长度");
                 if s.scene == Scene::SoloSelection
+                    && s.solo_retry.is_none()
                     && let [only] = s.solo_choices()
                 {
                     request.resumed = self
@@ -160,6 +177,18 @@ impl App {
             next.refresh_role(role);
             return Ok(());
         }
+        if let Some(destination) = solo.story_return {
+            let character = s.selected.context("缺少剧情返城角色")?;
+            let before = s.solo.as_ref().context("缺少剧情返城战局")?;
+            let role = self.db.finish_solo(character, before, |role| {
+                if role.created {
+                    role.remember_town(destination);
+                }
+                Ok(role.clone())
+            })?;
+            next.refresh_role(role);
+            return Ok(());
+        }
         if solo.clear_experience != 0 {
             return self.award_solo_clear(
                 next,
@@ -187,7 +216,7 @@ impl App {
                 return Ok(());
             }
             let advances = next.solo.as_ref().map_or_else(Vec::new, |run| {
-                self.solo_quest_advances(run.dungeon_id(), &battle_progress)
+                self.solo_quest_advances(run, &battle_progress)
             });
             let collections = next
                 .solo
@@ -200,23 +229,24 @@ impl App {
                         .get(&(run.dungeon_id(), monster))
                 })
                 .map_or(&[][..], Vec::as_slice);
-            let experience = battle_progress.experience;
-            if advances.is_empty() && collections.is_empty() && experience == 0 {
+            let kill = (battle_progress.experience != 0).then_some(Reward::Kill {
+                base: battle_progress.experience,
+                boss: battle_progress.boss,
+                clears_dungeon: battle_progress.cleared,
+            });
+            let award = (kill.is_some() || battle_progress.immediate_clear.is_some()).then(|| {
+                self.battle_award(
+                    character,
+                    now,
+                    &mut next.epic_fame_floor,
+                    kill.into_iter().chain(battle_progress.immediate_clear),
+                )
+            });
+            if advances.is_empty() && collections.is_empty() && award.is_none() {
                 self.db
                     .checkpoint_solo(character, previous_solo, next.solo.as_ref())?;
             } else {
                 let run = next.solo.as_mut().context("缺少击杀后的副本存档")?;
-                let award = (experience != 0).then(|| {
-                    self.battle_award(
-                        character,
-                        now,
-                        Reward::Kill {
-                            base: experience,
-                            boss: battle_progress.boss,
-                            clears_dungeon: battle_progress.cleared,
-                        },
-                    )
-                });
                 let (growth, update) = self.db.checkpoint_solo_with_progress(
                     character,
                     previous_solo.context("缺少击杀前的副本存档")?,
@@ -259,6 +289,11 @@ impl App {
                     packets.extend(updates);
                 }
                 packets.extend(update.into_iter().flatten());
+            }
+            if let Some(rounds) = battle_progress.tournament_rounds
+                && let Some(run) = next.solo.as_ref()
+            {
+                packets.push(wire::solo::tournament_result(rounds, run.experience.clear_total()));
             }
         }
         Ok(())

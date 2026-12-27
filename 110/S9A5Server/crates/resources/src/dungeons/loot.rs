@@ -734,7 +734,7 @@ fn restricted_monsters(
 ) -> Result<(BTreeSet<u32>, BTreeSet<u32>)> {
     let ids: BTreeSet<_> = rooms
         .iter()
-        .flat_map(|room| room.enemies().map(|monster| monster.template))
+        .flat_map(|room| room.enemies().filter(|m| !m.ai_character).map(|monster| monster.template))
         .collect();
     let mut paths = BTreeMap::<_, Vec<_>>::new();
     for &id in &ids {

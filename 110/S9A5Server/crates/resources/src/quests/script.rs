@@ -17,6 +17,8 @@ pub struct QuestScript {
     pub objective: Vec<i32>,
     pub dungeons: Vec<i32>,
     pub prerequisites: Vec<Vec<i32>>,
+    pub required_answers: Vec<(u16, u8)>,
+    pub question_choices: u8,
     pub related: Vec<i32>,
     pub collisions: Vec<i32>,
     pub accept_collisions: Vec<i32>,
@@ -26,6 +28,7 @@ pub struct QuestScript {
     pub rewards: Vec<Token>,
     pub selection: Vec<Token>,
     pub characters: Vec<Token>,
+    pub excluded_characters: Vec<Token>,
 }
 
 impl QuestScript {
@@ -66,6 +69,12 @@ impl QuestScript {
                         script.prerequisites.push(group);
                     }
                 }
+                "[pre required quest answer]" => {
+                    if let Some(pair) = required_answer(values) {
+                        script.required_answers.push(pair);
+                    }
+                }
+                "[question info]" => script.question_choices = question_choices(values).unwrap_or_default(),
                 "[relation quest]" => script.related.extend(integers().unwrap_or_default()),
                 "[collision quest]" => script.collisions.extend(integers().unwrap_or_default()),
                 "[collision accept quest]" => script
@@ -73,6 +82,7 @@ impl QuestScript {
                     .extend(integers().unwrap_or_default()),
                 "[fame value]" => script.fame = first(),
                 "[target character]" => script.characters.extend_from_slice(values),
+                "[non target character]" => script.excluded_characters.extend_from_slice(values),
                 "[reward type]" => script.reward_type = label(),
                 "[reward int data]" => script.rewards.extend_from_slice(values),
                 "[reward select int data]" | "[reward selection int data]" => {
@@ -83,4 +93,18 @@ impl QuestScript {
         }
         script
     }
+}
+
+pub(super) fn required_answer(values: &[Token]) -> Option<(u16, u8)> {
+    let [parent, choice] = values else { return None };
+    let id = u16::try_from(number(parent)?).ok().filter(|n| (1..40000).contains(n))?;
+    Some((id, u8::try_from(number(choice)?).ok()?))
+}
+
+// 问题和自动完成文案排在选项之前，分支从零开始编号。
+pub(super) fn question_choices(values: &[Token]) -> Option<u8> {
+    if !values.iter().all(super::display_text) {
+        return None;
+    }
+    u8::try_from(values.len().checked_sub(2)?).ok().filter(|&n| n > 0)
 }

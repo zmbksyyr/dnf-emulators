@@ -35,17 +35,28 @@ pub struct Quest {
     pub minimum_fame: u32,
     pub force_trade_attach: bool,
     prerequisites: Vec<Vec<u16>>,
+    pub required_answers: Vec<(u16, u8)>,
+    pub question_choices: u8,
+    /// [reach the range] 0 的中心是当前地图上 NPC 的位置。
+    pub npc_range: Option<[u32; 2]>,
+    pub minimum_room_transitions: usize,
+    pub dungeon_movie: Option<u32>,
+    pub meeting_guide: Option<(u32, u32, u32)>,
+    pub delivery_dungeon: Option<u32>,
+    pub delivery_maps: Vec<u32>,
     pub accept_collision: Option<u16>,
     collisions: Vec<u16>,
     pub related: Vec<u16>,
+    cascades: Vec<(Option<(u8, u8)>, u16)>,
     pub epic: bool,
     pub awakening: Option<u8>,
     character_targets: Vec<(u8, Option<u8>, Option<u8>)>,
+    excluded_characters: Vec<(u8, Option<u8>, Option<u8>)>,
     minimum_stage: Option<u8>,
     pub episode_town: bool,
     alternative_npcs: Vec<(u32, u32, u16)>,
     reveal_on_accept: Vec<u32>,
-    character_rewards: Vec<(u8, Option<u8>, RewardItem)>,
+    character_rewards: Vec<(Option<u8>, Option<u8>, RewardItem)>,
     gold_multiple: u32,
     difficulty: String,
     reward_uses_role_level: bool,
@@ -57,6 +68,7 @@ pub enum Objective {
     Cinematic { movie: u32, town: u32, area: u32, npc: u32 },
     ReachTown(TownRange),
     Battle(SoloObjective),
+    UseItem(u32),
     Deliver(Vec<RewardItem>),
     Collect {
         items: Vec<RewardItem>,
@@ -93,26 +105,124 @@ struct RewardTable {
     epic_penalties: Option<[[u32; 3]; 2]>,
 }
 
+fn quest_paths(archive: &mut Archive) -> Result<BTreeMap<String, Vec<u16>>> {
+    if !archive.contains("list/quest.lst")? {
+        return Ok(BTreeMap::new());
+    }
+    let mut by_path = BTreeMap::<_, Vec<_>>::new();
+    for (id, path) in archive.read_list("list/quest.lst")? {
+        let path = path.replace('\\', "/").to_ascii_lowercase();
+        if (1..40000).contains(&id) && path.ends_with(".qst") {
+            by_path.entry(path).or_default().push(id as u16);
+        }
+    }
+    let paths: Vec<_> = by_path.keys().cloned().collect();
+    archive.index(&paths)?;
+    for path in paths {
+        if !archive.contains(&path)? {
+            by_path.remove(&path);
+        }
+    }
+    Ok(by_path)
+}
+
+fn matches_town_map(archive: &mut Archive, town: u32, area: u32, map: i32) -> Result<bool> {
+    if !archive.contains("list/town.lst")? || !archive.contains("list/map.lst")? {
+        return Ok(false);
+    }
+    let towns = archive.shared_list("list/town.lst")?;
+    let maps = archive.shared_list("list/map.lst")?;
+    let Some(path) = towns.get(&(town as i32)) else { return Ok(false) };
+    let Some(map_path) = maps.get(&map) else { return Ok(false) };
+    let path = resource_path("town", path);
+    if !archive.contains(&path)? { return Ok(false); }
+    let map_path = resource_path("map", map_path);
+    let town = archive.read_tokens(&path)?;
+    Ok(sections(&town).any(|row| matches!(row, ("[area]", [index, name, ..])
+        if number(index) == Some(area as i32) && name.text.as_deref().is_some_and(|name| {
+            resource_path("map", name).eq_ignore_ascii_case(&map_path)
+        }))))
+}
+
+fn delivery_maps(archive: &mut Archive, id: u16, dungeon: u32, npc: u32) -> Result<Vec<u32>> {
+    let mut result = Vec::new();
+    if !archive.contains("list/dungeon.lst")? || !archive.contains("list/map.lst")? {
+        return Ok(result);
+    }
+    let dungeons = archive.shared_list("list/dungeon.lst")?;
+    let maps = archive.shared_list("list/map.lst")?;
+    let Some(path) = dungeons.get(&(dungeon as i32)) else { return Ok(result) };
+    let path = resource_path("dungeon", path);
+    if !archive.contains(&path)? { return Ok(result); }
+    let mut connected = false;
+    for (tag, values) in sections(&archive.read_tokens(&path)?) {
+        match tag {
+            "[maze info]" => connected = false,
+            "[quest connection]" => connected |= matches!(values, [_, quest, _] if number(quest) == Some(i32::from(id))),
+            "[map specification]" if connected => {
+                for row in values.chunks_exact(4) {
+                    let Some(map) = positive(&row[3]) else { continue };
+                    let Some(path) = maps.get(&(map as i32)) else { continue };
+                    let path = resource_path("map", path);
+                    if archive.contains(&path)? && sections(&archive.read_tokens(&path)?).any(|(tag, rows)| {
+                        tag.eq_ignore_ascii_case("[npc]") && rows.chunks_exact(5).any(|row| positive(&row[0]) == Some(npc))
+                    }) {
+                        result.push(map);
+                    }
+                }
+            }
+            _ => (),
+        }
+    }
+    Ok(result)
+}
+
+/// 在构建物品目录时仅索引主线实际引用的模板，不把数量、职业或 NPC 当成道具。
+pub fn epic_item_templates(archive: &mut Archive) -> Result<BTreeSet<u32>> {
+    let paths: Vec<_> = quest_paths(archive)?.into_keys().collect();
+    let mut ids = BTreeSet::new();
+    if paths.is_empty() { return Ok(ids); }
+    archive.visit_tokens(&paths, |_, tokens| {
+        if !sections(tokens).any(|(tag, values)| tag == "[grade]" && text(values) == Some("[epic]")) {
+            return Ok(());
+        }
+        let mut condition = None;
+        let mut reward = None;
+        for (tag, values) in sections(tokens) {
+            match tag {
+                "[type]" => condition = text(values),
+                "[reward type]" => reward = text(values),
+                "[int data]" => match (condition, values) {
+                    (Some("[use item]"), [_, item, _]) => ids.extend(positive(item)),
+                    (Some("[seeking]") | Some("[seek n meet npc]"), _) => {
+                        ids.extend(values.chunks_exact(2).filter_map(|row| positive(&row[0])));
+                    }
+                    _ => (),
+                },
+                "[reward int data]" if reward == Some("[item]") => {
+                    let mut row = values;
+                    while let [item, marker, tail @ ..] = row {
+                        ids.extend(positive(item));
+                        row = if text(std::slice::from_ref(marker)) == Some("[job]") {
+                            tail.get(3..).unwrap_or_default()
+                        } else {
+                            tail
+                        };
+                    }
+                }
+                _ => (),
+            }
+        }
+        Ok(())
+    })?;
+    Ok(ids)
+}
+
 impl Catalog {
     pub fn load(archive: &mut Archive, items: &ItemCatalog) -> Result<Self> {
-        if !archive.contains("list/quest.lst")? {
-            return Ok(Self::default());
-        }
-        let mut by_path = BTreeMap::<_, Vec<_>>::new();
-        for (id, path) in archive.read_list("list/quest.lst")? {
-            let path = path.replace('\\', "/").to_ascii_lowercase();
-            if (1..40000).contains(&id) && path.ends_with(".qst") {
-                by_path.entry(path).or_default().push(id as u16);
-            }
-        }
-        let paths: Vec<_> = by_path.keys().cloned().collect();
-        archive.index(&paths)?;
-        let mut present = Vec::new();
-        for path in paths {
-            if archive.contains(&path)? {
-                present.push(path);
-            }
-        }
+        let by_path = quest_paths(archive)?;
+        if by_path.is_empty() { return Ok(Self::default()); }
+        let present: Vec<_> = by_path.keys().cloned().collect();
         let rewards = if archive.contains("n_quest/questparameter.etc")? {
             RewardTable::parse(&archive.read_tokens("n_quest/questparameter.etc")?)
         } else {
@@ -142,27 +252,69 @@ impl Catalog {
             }
             Ok(())
         })?;
-        // 城镇过场只在电影表登记且 CMT 自身声明城镇地图时开放。
-        let movies = if quests.values().any(|q| matches!(q.objective, Objective::Cinematic { .. }))
+        for (&id, quest) in &mut quests {
+            if let (Some(dungeon), Some(npc)) = (quest.delivery_dungeon, quest.complete_npc) {
+                quest.delivery_maps = delivery_maps(archive, id, dungeon, npc)?;
+            }
+            if let Some((_, _, guide)) = quest.meeting_guide {
+                // 通讯接线人和实际剧情人物不同，普通导航不替换会面对象。
+                let remote = if archive.contains("list/npc.lst")?
+                    && let Some(path) = archive.shared_list("list/npc.lst")?.get(&(guide as i32)) {
+                    let path = resource_path("npc", path);
+                    archive.contains(&path)? && sections(&archive.read_tokens(&path)?).any(|(tag, data)| {
+                        tag == "[role]" && data.iter().any(|v| v.text.as_deref() == Some("[image communication]"))
+                    })
+                } else { false };
+                if !remote { quest.meeting_guide = None; }
+            }
+        }
+        // 过场由 CMT 自己的 [MAP] 确定。缺失的影片不能降级为普通通关目标。
+        let movie_id = |q: &Quest| match q.objective {
+            Objective::Cinematic { movie, .. } => Some(movie),
+            _ => q.dungeon_movie,
+        };
+        let movies = if quests.values().any(|q| movie_id(q).is_some())
             && archive.contains("list/cinematic.lst")? {
             Some(archive.shared_list("list/cinematic.lst")?)
         } else { None };
-        let mut town_movies = BTreeSet::new();
-        for quest in quests.values() {
-            let Objective::Cinematic { movie, .. } = quest.objective else { continue };
+        let mut movie_maps = BTreeMap::new();
+        for movie in quests.values().filter_map(movie_id) {
             let Some(listed) = movies.as_ref().and_then(|m| m.get(&(movie as i32))) else { continue };
             let path = listed.replace('\\', "/").to_ascii_lowercase();
             let path = if archive.contains(&path)? { path } else { resource_path("cinematic", &path) };
-            if archive.contains(&path)? && sections(&archive.read_tokens(&path)?)
-                .any(|(tag, values)| tag == "[MAP]" && matches!(values, [v] if number(v) == Some(-1))) {
-                town_movies.insert(movie);
+            if archive.contains(&path)? && let Some(map) = sections(&archive.read_tokens(&path)?)
+                .find_map(|row| match row { ("[MAP]", [v]) => number(v), _ => None }) {
+                movie_maps.insert(movie, map);
             }
         }
-        quests.retain(|_, q| !matches!(q.objective, Objective::Cinematic { movie, .. } if !town_movies.contains(&movie)));
+        let mut town_movies = BTreeSet::new();
+        for (&id, quest) in &quests {
+            if let Objective::Cinematic { movie, town, area, .. } = quest.objective
+                && let Some(&map) = movie_maps.get(&movie)
+                && (map == -1 || map > 0 && matches_town_map(archive, town, area, map)?)
+            {
+                town_movies.insert(id);
+            }
+        }
+        quests.retain(|id, q| {
+            let Some(movie) = movie_id(q) else { return true };
+            match (&q.objective, movie_maps.get(&movie).copied()) {
+                (Objective::Cinematic { .. }, _) => town_movies.contains(id),
+                (Objective::Battle(SoloObjective::Clear { dungeon }), Some(map)) if map > 0 => {
+                    let scene = SoloObjective::ClearMap { dungeon: *dungeon, map: map as u32 };
+                    q.objective = Objective::Battle(scene);
+                    q.progress.solo = Some(scene);
+                    true
+                }
+                _ => false,
+            }
+        });
         // 反向索引只表示候选关系。接取仍须逐组验证前置、职业、等级和互斥。
         let mut successors = BTreeMap::<_, Vec<_>>::new();
         for (&id, script) in &scripts {
-            for &parent in script.prerequisites.iter().flatten() {
+            for parent in script.prerequisites.iter().flatten().copied()
+                .chain(script.required_answers.iter().map(|&(q, _)| i32::from(q)))
+            {
                 if let Ok(parent) = u16::try_from(parent)
                     && parent != id && scripts.contains_key(&parent)
                 {
@@ -182,6 +334,53 @@ impl Catalog {
 
     pub fn successors(&self, id: u16) -> &[u16] {
         self.successors.get(&id).map_or(&[], Vec::as_slice)
+    }
+
+    /// 使用交付后的任务状态。并行主线只需满足最低门槛，不沿后继继续跳级。
+    pub fn next_epic_level(
+        &self, id: u16, job: u8, grow: u8, stage: u8, completed: &[u32], active: &[u32],
+    ) -> Option<u8> {
+        self.next_epic_level_with_answers(id, job, grow, stage, completed, active, |_| None)
+    }
+
+    pub fn next_epic_level_with_answers(
+        &self, id: u16, job: u8, grow: u8, stage: u8, completed: &[u32], active: &[u32],
+        answer: impl Fn(u16) -> Option<u8>,
+    ) -> Option<u8> {
+        let done = |q: &i32| completed.contains(&(*q as u32));
+        let running = |q: &i32| active.contains(&(*q as u32));
+        self.successors(id).iter().filter_map(|&next| {
+            let script = self.scripts.get(&next)?;
+            if script.grade != "[epic]" || completed.contains(&u32::from(next))
+                || active.contains(&u32::from(next))
+            {
+                return None;
+            }
+            let answer_parent = script.required_answers.iter().any(|&(q, _)| q == id);
+            if !script.required_answers.iter().all(|&(q, expected)| {
+                completed.contains(&u32::from(q)) && answer(q) == Some(expected)
+            }) || !(answer_parent && script.prerequisites.is_empty()
+                || script.prerequisites.iter().any(|group| {
+                    (answer_parent || group.contains(&i32::from(id))) && group.iter().all(done)
+                })) || script.collisions.iter().any(done)
+                || script.collisions.iter().chain(&script.accept_collisions).any(running)
+            {
+                return None;
+            }
+            if let Some(quest) = self.get(next) {
+                return quest.matches_character(job, grow, stage).then_some(quest.level.0);
+            }
+            // 地图或 NPC 尚未装配时，通用主线仍可从 QST 取得等级，不开放接取。
+            let (min, max) = script.level?;
+            if !matches!(script.job.as_str(), "" | "[all]") || !script.characters.is_empty()
+                || !script.excluded_characters.is_empty()
+                || script.grow.unwrap_or(-1) != -1 || script.stage.unwrap_or(-1) != -1
+                || min <= 0 || min > max
+            {
+                return None;
+            }
+            u8::try_from(min).ok()
+        }).min()
     }
 
     pub fn get(&self, id: u16) -> Option<&Quest> {
@@ -248,12 +447,23 @@ impl Catalog {
 }
 
 impl Quest {
+    pub fn cascade_ids(&self) -> impl Iterator<Item = u16> + '_ {
+        self.cascades.iter().map(|&(_, id)| id)
+    }
+
+    pub fn cascade_for(&self, grow: u8, stage: u8) -> impl Iterator<Item = u16> + '_ {
+        self.cascades.iter().filter_map(move |&(selector, id)| {
+            selector.is_none_or(|pair| pair == (grow, stage)).then_some(id)
+        })
+    }
+
     pub fn requires_quest(&self, id: u16) -> bool {
         self.prerequisites.iter().any(|group| group.contains(&id))
+            || self.required_answers.iter().any(|&(parent, _)| parent == id)
     }
     pub fn rewards_for_character(&self, job: u8, grow: u8) -> impl Iterator<Item = &RewardItem> {
         self.character_rewards.iter().filter_map(move |(owner, branch, reward)| {
-            (*owner == job && branch.is_none_or(|branch| branch == grow)).then_some(reward)
+            (owner.is_none_or(|owner| owner == job) && branch.is_none_or(|branch| branch == grow)).then_some(reward)
         })
     }
 
@@ -263,7 +473,14 @@ impl Quest {
     }
 
     pub fn prerequisites_met(&self, completed: &[u32]) -> bool {
+        self.prerequisites_with_answers(completed, |_| None)
+    }
+
+    pub fn prerequisites_with_answers(&self, completed: &[u32], answer: impl Fn(u16) -> Option<u8>) -> bool {
         (self.prerequisites.is_empty() || self.completed_prerequisite_groups(completed).next().is_some())
+            && self.required_answers.iter().all(|&(id, expected)| {
+                completed.contains(&u32::from(id)) && answer(id) == Some(expected)
+            })
             && !self.collisions.iter().any(|&id| completed.contains(&u32::from(id)))
     }
 
@@ -273,11 +490,13 @@ impl Quest {
     }
 
     pub fn matches_character(&self, job: u8, grow: u8, stage: u8) -> bool {
+        let matches = |&(owner, branch, phase): &(u8, Option<u8>, Option<u8>)| {
+            owner == job && branch.is_none_or(|branch| branch == grow) && phase.is_none_or(|phase| phase == stage)
+        };
         self.minimum_stage.is_none_or(|minimum| stage >= minimum)
             && self.awakening.is_none_or(|next| stage.checked_add(1) == Some(next))
-            && (self.character_targets.is_empty() || self.character_targets.iter().any(|&(owner, branch, phase)| {
-                owner == job && branch.is_none_or(|branch| branch == grow) && phase.is_none_or(|phase| phase == stage)
-            }))
+            && (self.character_targets.is_empty() || self.character_targets.iter().any(matches))
+            && !self.excluded_characters.iter().any(matches)
     }
 
     pub fn npc(&self, original: u32, completed: &[u32]) -> u32 {
@@ -295,17 +514,21 @@ impl Quest {
         let mut fields = BTreeMap::new();
         let mut alternatives = Vec::new();
         let mut prerequisites = Vec::new();
+        let mut required_answers = Vec::new();
+        let mut cascades = Vec::new();
+        let mut related = Vec::new();
         let mut accept_collision = None;
         let mut collisions = Vec::new();
         let mut reveal_on_accept = Vec::new();
-        let mut visibility: Option<(Option<u32>, Option<&str>, Option<&str>)> = None;
+        let mut visibility: Option<(Option<Vec<u32>>, Option<&str>, Option<&str>)> = None;
         let mut text_variant: Option<bool> = None;
+        let mut variant_is_duplicate = false;
         let mut dialog_end = None;
         let mut reward_notice = None;
         let mut script = sections(tokens);
         while let Some((tag, values)) = script.next() {
             if let Some(end) = dialog_end.take() {
-                if tag != end || !values.is_empty() {
+                if (tag != end && tag != "[/dialog]") || !values.is_empty() {
                     return None;
                 }
                 continue;
@@ -317,7 +540,9 @@ impl Quest {
                         *has_selector = true;
                     }
                     ("[name]" | "[depend message]" | "[condition message]" | "[solve message]", [message])
-                        if *has_selector && display_text(message) => (),
+                        if *has_selector && display_text(message) => {
+                        variant_is_duplicate &= fields.get(tag) == Some(&values);
+                    }
                     ("[/change depend on grow job]", []) if *has_selector => text_variant = None,
                     _ => return None,
                 }
@@ -325,7 +550,12 @@ impl Quest {
             }
             if let Some((npc, condition, action)) = &mut visibility {
                 match (tag, values) {
-                    ("[npc]", [value]) if npc.is_none() => *npc = Some(positive(value)?),
+                    ("[npc]", values) if npc.is_none() && !values.is_empty() => {
+                        let ids = values.iter().filter(|v| v.kind != 7)
+                            .map(positive).collect::<Option<Vec<_>>>()?;
+                        if ids.is_empty() { return None; }
+                        *npc = Some(ids);
+                    }
                     ("[/npc]", []) if npc.is_some() => (),
                     ("[condition]", _) if condition.is_none() => {
                         let value = text(values)?;
@@ -342,10 +572,10 @@ impl Quest {
                         *action = Some(value);
                     }
                     ("[/npc visibility]", []) => {
-                        let npc = (*npc)?;
+                        let npc = npc.take()?;
                         // The client applies the QST visibility rules from the current quest snapshot.
                         if ((*condition)?, (*action)?) == ("[accept]", "[show]") {
-                            reveal_on_accept.push(npc);
+                            reveal_on_accept.extend(npc);
                         }
                         visibility = None;
                     }
@@ -354,8 +584,23 @@ impl Quest {
                 continue;
             }
             match tag {
+                "[substitutive names]" if !values.is_empty() && values.iter().all(display_text) => continue,
+                "[/substitutive names]" if values.is_empty() => continue,
+                "[solve video]" | "[male depend message]" | "[male solve message]"
+                    if matches!(values, [v] if display_text(v)) => continue,
+                "[exception filter]" if text(values) == Some("character") => continue,
+                "[quest clear noti]" if values.is_empty() => {
+                    let Some(("[image info]", [image, frame])) = script.next() else { return None };
+                    let Some(("[noti message]", [message])) = script.next() else { return None };
+                    if !display_text(image) || number(frame)? < 0 || !display_text(message)
+                        || !matches!(script.next(), Some(("[/quest clear noti]", []))) {
+                        return None;
+                    }
+                    continue;
+                }
                 "[change depend on grow job]" if values.is_empty() => {
                     text_variant = Some(false);
+                    variant_is_duplicate = true;
                     continue;
                 }
                 "[depend message depend on job]" | "[solve message depend on job]" => {
@@ -364,6 +609,9 @@ impl Quest {
                     continue;
                 }
                 "[/int data]"
+                | "[/question info]"
+                | "[/pre required quest answer]"
+                | "[/non target character]"
                 | "[/pre required quest]"
                 | "[/reward int data]"
                 | "[/reward selection int data]"
@@ -405,6 +653,26 @@ impl Quest {
                     }
                     continue;
                 }
+                "[pre required quest answer]" => {
+                    let pair = script::required_answer(values)?;
+                    if pair.0 == id { return None; }
+                    required_answers.push(pair);
+                    continue;
+                }
+                "[casecade clear]" => {
+                    for value in values {
+                        cascades.push((None, quest_reference(value, id)?));
+                    }
+                    continue;
+                }
+                "[target casecade clear]" => {
+                    let [job, grow, stage, target] = values else { return None };
+                    if text(std::slice::from_ref(job)) != Some("[all]") { return None; }
+                    let selector = (u8::try_from(number(grow)?).ok()?, u8::try_from(number(stage)?).ok()?);
+                    cascades.push((Some(selector), quest_reference(target, id)?));
+                    continue;
+                }
+                "[/casecade clear]" | "[/target casecade clear]" if values.is_empty() => continue,
                 "[collision accept quest]" if accept_collision.is_none() => {
                     let [value] = values else { return None };
                     accept_collision = Some(quest_reference(value, id)?);
@@ -413,11 +681,33 @@ impl Quest {
                 "[/collision accept quest]" if accept_collision.is_some() && values.is_empty() => continue,
                 "[collision quest]" => {
                     for value in values {
-                        collisions.push(quest_reference(value, id)?);
+                        // 个别脚本把自身列为互斥项，已接取/完成状态本身就排除再次接取。
+                        if positive(value)? != u32::from(id) {
+                            collisions.push(quest_reference(value, id)?);
+                        }
                     }
                     continue;
                 }
                 "[/collision quest]" if values.is_empty() => continue,
+                "[relation quest]" => {
+                    for token in values {
+                        related.push(quest_reference(token, id)?);
+                    }
+                    continue;
+                }
+                "[job change quest]" | "[episode town use]" | "[target character]" | "[reward type]" | "[reward int data]"
+                    if fields.get(tag) == Some(&values) => continue,
+                "[add episode check quest]" => {
+                    let [other] = values else { return None };
+                    quest_reference(other, id)?;
+                    continue;
+                }
+                "[awakening skip quest]" => {
+                    let [owner, stage] = values else { return None };
+                    if !character_label(owner) || number(stage)? != 1 { return None; }
+                    continue;
+                }
+                "[/awakening skip quest]" | "[/add episode check quest]" if values.is_empty() => continue,
                 "[go guide]" => (),
                 "[/go guide]" => continue,
                 "[alternative npc index]" => {
@@ -447,6 +737,8 @@ impl Quest {
                 | "[grow number]"
                 | "[job change quest]"
                 | "[target character]"
+                | "[non target character]"
+                | "[question info]"
                 | "[episode town use]"
                 | "[not use fatigue quest]"
                 | "[change town name on quest clear]"
@@ -468,16 +760,17 @@ impl Quest {
                 | "[ignore quest level 4 exp]"
                 | "[gold multiple]"
                 | "[exposed by npc]"
-                | "[first exposed by npc]"
-                | "[relation quest]" => (),
+                | "[first exposed by npc]" => (),
                 _ => return None,
             }
-            if fields.insert(tag, values).is_some() {
+            if fields.insert(tag, values).is_some() && tag != "[npc index]" {
                 return None;
             }
         }
         // 部分原始脚本以完整普通对话行结束，省略尾部闭标签。职业对话仍需显式闭合。
-        if visibility.is_some() || text_variant.is_some() || dialog_end == Some("[/dialog depend on job]") {
+        // 个别职业文本段在文件尾省略闭标签，仅在原文重复、未覆盖任何字段时容忍。
+        if visibility.is_some() || text_variant.is_some_and(|selector| !selector || !variant_is_duplicate)
+            || dialog_end == Some("[/dialog depend on job]") {
             return None;
         }
         let field = |tag| fields.get(tag).copied().unwrap_or_default();
@@ -489,39 +782,44 @@ impl Quest {
             return None;
         }
         let advancement = scalar(field("[job change quest]"), 0)?;
+        let first_awakening = epic && advancement == 2;
         let awakening_route = epic && matches!(advancement, 3 | 4);
         let target_stage = advancement.checked_sub(1).and_then(|stage| u8::try_from(stage).ok());
         let awakening = match (text(field("[reward type]")), field("[reward int data]")) {
-            (Some("[awakening type]"), [stage]) if awakening_route
+            (Some("[awakening type]"), [stage]) if (first_awakening || awakening_route)
                 && u8::try_from(number(stage)?).ok() == target_stage => target_stage,
             (None, _) if !fields.contains_key("[reward type]") => None,
             (Some("[item]"), _) => None,
             _ => return None,
         };
-        let mut character_targets = Vec::new();
         let selector = |value: i32, maximum: u8| match value {
             -1 => Some(None),
             value => Some(Some(u8::try_from(value).ok().filter(|&value| value <= maximum)?)),
         };
-        if fields.contains_key("[target character]") {
-            let (targets, tail) = field("[target character]").as_chunks::<3>();
+        let selectors = |tag| {
+            let mut rows = Vec::new();
+            if !fields.contains_key(tag) { return Some(rows); }
+            let (targets, tail) = field(tag).as_chunks::<3>();
             if targets.is_empty() || !tail.is_empty() {
                 return None;
             }
             for [job, grow, stage] in targets {
                 let label = text(std::slice::from_ref(job))?.to_ascii_lowercase();
                 let row = (*jobs.get(&label)?, selector(number(grow)?, 15)?, selector(number(stage)?, 3)?);
-                if character_targets.contains(&row) {
+                if rows.contains(&row) {
                     return None;
                 }
-                character_targets.push(row);
+                rows.push(row);
             }
-        }
+            Some(rows)
+        };
+        let mut character_targets = selectors("[target character]")?;
+        let excluded_characters = selectors("[non target character]")?;
         if awakening_route {
             let Some(&(first_job, first_branch, _)) = character_targets.first() else { return None };
             if !field("[episode town use]").is_empty()
                 || !field("[not use fatigue quest]").is_empty()
-                || !first_branch.is_some_and(|branch| (1..=5).contains(&branch))
+                || !first_branch.is_some_and(|branch| branch <= 5)
                 || character_targets.iter().any(|&(job, branch, stage)| {
                     job != first_job || branch != first_branch || !stage.is_some_and(|stage| i32::from(stage) >= advancement - 2)
                 }) {
@@ -540,7 +838,7 @@ impl Quest {
             {
                 return None;
             }
-        } else if advancement != 0 || ["[episode town use]", "[not use fatigue quest]",
+        } else if (advancement != 0 && !first_awakening) || ["[episode town use]", "[not use fatigue quest]",
             "[change town name on quest clear]", "[change name]", "[name change town index]"]
             .iter().any(|tag| fields.contains_key(tag))
         {
@@ -581,7 +879,23 @@ impl Quest {
             _ => None,
         };
         let mut target_count = 1;
+        let mut question_choices = 0;
+        let mut npc_range = None;
+        let mut minimum_room_transitions = 0;
+        let mut dungeon_movie = None;
+        let mut meeting_guide = None;
+        let mut delivery_dungeon = None;
         let objective = match (text(field("[type]"))?, subtype, field("[int data]")) {
+            ("[question]", -1, [npc]) if epic && field("[dungeon info]").is_empty() => {
+                question_choices = script::question_choices(field("[question info]"))?;
+                Objective::Meet(positive(npc)?)
+            }
+            ("[look cinematic]", -1, [movie]) if !field("[dungeon info]").is_empty()
+                && field("[monster reward item]").is_empty() =>
+            {
+                dungeon_movie = Some(positive(movie)?);
+                Objective::Battle(SoloObjective::Clear { dungeon: battle_dungeon()? })
+            }
             ("[look cinematic]", -1, [movie]) if field("[dungeon info]").is_empty()
                 && field("[monster reward item]").is_empty() =>
             {
@@ -592,11 +906,23 @@ impl Quest {
                     area: u32::try_from(number(area)?).ok()?, npc: positive(npc)?,
                 }
             }
-            ("[meet npc]", -1 | 1, [target])
+            ("[meet npc]", -1..=2, [target])
                 if !fields.contains_key("[monster reward item]")
                     && !fields.contains_key("[dungeon info]") =>
             {
-                Objective::Meet(positive(target)?)
+                let target = positive(target)?;
+                if let [town, area, guide, mode, _] = field("[go guide]")
+                    && number(mode)? == -1 && let Some(guide) = positive(guide)
+                    && target != guide && number(town)? >= 0 && number(area)? >= 0 {
+                    meeting_guide = Some((number(town)? as u32, number(area)? as u32, guide));
+                }
+                Objective::Meet(target)
+            }
+            ("[reach the range]", 0, [npc, width, height])
+                if field("[dungeon info]").is_empty() && field("[monster reward item]").is_empty() =>
+            {
+                npc_range = Some([positive(width)?, positive(height)?]);
+                Objective::Meet(positive(npc)?)
             }
             ("[reach the range]", 1, [town, area, x, y, width, height])
                 if field("[dungeon info]").is_empty() && field("[monster reward item]").is_empty() =>
@@ -614,11 +940,20 @@ impl Quest {
                 field("[monster reward item]"),
                 items,
             )?,
+            ("[use item]", 1, [kind, item, count])
+                if number(kind)? == 1 && field("[dungeon info]").is_empty() =>
+            {
+                let template = positive(item)?;
+                items.get(template).ok()?;
+                target_count = positive(count)?;
+                Objective::UseItem(template)
+            }
             ("[seek n meet npc]", -1, [target @ .., npc])
                 if field("[monster reward item]").is_empty()
-                    && field("[dungeon info]").is_empty()
+                    && (field("[dungeon info]").is_empty() || battle_dungeon().is_some())
                     && positive(npc)? == u32::try_from(scalar(field("[complete npc index]"), -1)?).ok()? =>
             {
+                delivery_dungeon = battle_dungeon();
                 Objective::Deliver(collection_items(target, items)?)
             }
             ("[hunt monster]", -1, [id, difficulty, monster, count])
@@ -638,6 +973,16 @@ impl Quest {
                     map: positive(map)?,
                 })
             }
+            ("[condition under clear]", 11, [id, difficulty, parameter])
+                if number(difficulty)? == -1 && field("[monster reward item]").is_empty() =>
+            {
+                let dungeon = positive(id)?;
+                if battle_dungeon() != Some(dungeon) { return None; }
+                if number(parameter)? != -1 {
+                    minimum_room_transitions = usize::try_from(positive(parameter)?).ok()?;
+                }
+                Objective::Battle(SoloObjective::Clear { dungeon })
+            }
             ("[clear a dungeon]", -1, [id, difficulty])
                 if matches!(number(difficulty)?, -1 | 0)
                     && field("[monster reward item]").is_empty() =>
@@ -650,13 +995,19 @@ impl Quest {
             }
             _ => return None,
         };
-        if awakening.is_some() && !matches!(objective, Objective::Meet(_)) {
+        if first_awakening {
+            if awakening != Some(1) || character_targets.is_empty()
+                || !matches!(objective, Objective::Battle(SoloObjective::ClearMap { .. })) {
+                return None;
+            }
+        } else if awakening.is_some() && !matches!(objective, Objective::Meet(_)) {
             return None;
         }
-        let accept_npc = u32::try_from(scalar(field("[npc index]"), -1)?).ok()?;
-        if accept_npc == 0 {
-            return None;
-        }
+        let accept_npc = match field("[npc index]") {
+            [value] if epic && number(value)? == -1 => 0,
+            [value] => positive(value)?,
+            _ => return None,
+        };
         let complete_npc = match scalar(field("[complete npc index]"), -1)? {
             -1 => None,
             0 if matches!(objective, Objective::Battle(_)) => None,
@@ -677,6 +1028,7 @@ impl Quest {
         let mut gold = None;
         let mut grants = Vec::new();
         let mut character_rewards = Vec::new();
+        let force_trade_attach = scalar(field("[reward item trade instance]"), 0)? == 1;
         while let Some((template, tail)) = rewards.split_first() {
             let template = u32::try_from(number(template)?).ok()?;
             if let [marker, job, grow, amount, rest @ ..] = tail
@@ -691,7 +1043,7 @@ impl Quest {
                     grow => Some(u8::try_from(grow).ok().filter(|&grow| grow <= 15)?),
                 };
                 // Validate the selected reward at delivery, since another job's item is irrelevant there.
-                character_rewards.push((job, grow, RewardItem { template, quantity: positive(amount)? }));
+                character_rewards.push((Some(job), grow, RewardItem { template, quantity: positive(amount)? }));
                 rewards = rest;
                 continue;
             }
@@ -707,16 +1059,18 @@ impl Quest {
                 if amount == 0 || !(item.client_material.is_some() || epic && item.ordinary_shop_equipment()) {
                     return None;
                 }
-                grants.push(RewardItem {
-                    template,
-                    quantity: amount,
-                });
+                let grant = RewardItem { template, quantity: amount };
+                if epic && item.epic_period_days.is_some() || force_trade_attach && item.ordinary_shop_equipment() {
+                    // 限时物品和带交易属性的装备都要在交付时写入实例属性。
+                    character_rewards.push((None, None, grant));
+                } else {
+                    grants.push(grant);
+                }
             }
         }
         if reward_notice.is_some_and(|item| grants.iter().all(|reward| reward.template != item)) {
             return None;
         }
-        let force_trade_attach = scalar(field("[reward item trade instance]"), 0)? == 1;
         if force_trade_attach {
             if grants.iter().any(|reward| {
                 !items.get(reward.template).is_ok_and(|item| matches!(item.bag_page, Some(BagPage::Quest)))
@@ -729,7 +1083,7 @@ impl Quest {
                 id: quest_progress_id(id),
                 name: field("[name]").first()?.text.as_deref()?.to_owned(),
                 target: match &objective {
-                    Objective::Meet(_) | Objective::Cinematic { .. } | Objective::ReachTown(_) | Objective::Battle(_) | Objective::Deliver(_) => target_count,
+                    Objective::Meet(_) | Objective::Cinematic { .. } | Objective::ReachTown(_) | Objective::Battle(_) | Objective::Deliver(_) | Objective::UseItem(_) => target_count,
                     Objective::Collect { items, .. } => items.len() as u32,
                 },
                 track_practice: false,
@@ -754,13 +1108,22 @@ impl Quest {
             minimum_fame: u32::try_from(scalar(field("[fame value]"), 0)?).ok()?,
             force_trade_attach,
             prerequisites,
+            required_answers,
+            cascades,
+            question_choices,
+            npc_range,
+            minimum_room_transitions,
+            dungeon_movie,
+            meeting_guide,
+            delivery_dungeon,
+            delivery_maps: Vec::new(),
             accept_collision,
             collisions,
-            related: field("[relation quest]").iter()
-                .map(|token| quest_reference(token, id)).collect::<Option<_>>()?,
+            related,
             epic,
             awakening,
             character_targets,
+            excluded_characters,
             minimum_stage: target_stage.filter(|_| awakening_route).map(|stage| stage - 1),
             episode_town: fields.contains_key("[episode town use]"),
             gold_multiple: u32::try_from(scalar(field("[gold multiple]"), 100)?).ok()?,
@@ -825,8 +1188,7 @@ fn collection(
     if !tail.is_empty() || rows.is_empty() {
         return None;
     }
-    let mut seen = BTreeSet::new();
-    let sources = rows
+    let mut sources = rows
         .iter()
         .map(
             |[
@@ -852,8 +1214,7 @@ fn collection(
                 };
                 (matches!(number(difficulty)?, -1 | 0)
                     && dungeons.contains(&dungeon)
-                    && items.iter().any(|item| item.template == template)
-                    && seen.insert((dungeon, monster, template)))
+                    && items.iter().any(|item| item.template == template))
                 .then_some(MonsterReward {
                     dungeon,
                     monster,
@@ -865,6 +1226,13 @@ fn collection(
             },
         )
         .collect::<Option<Vec<_>>>()?;
+    // 同一掉落来源可能按刷怪点重复声明，完全相同的行只处理一次。
+    let mut seen = BTreeSet::new();
+    sources.retain(|s| seen.insert((s.dungeon, s.monster, s.template, s.quantity, s.percent, s.max_held)));
+    let mut keys = BTreeSet::new();
+    if !sources.iter().all(|s| keys.insert((s.dungeon, s.monster, s.template))) {
+        return None;
+    }
     if items.iter().any(|item| {
         !sources
             .iter()
@@ -1003,24 +1371,121 @@ fn quest_reference(token: &Token, own_id: u16) -> Option<u16> {
 fn room_dialog(values: &[Token], job_dependent: bool) -> Option<()> {
     let values = if job_dependent {
         let [job, first_selector, second_selector, values @ ..] = values else { return None };
-        if !character_label(job) || number(first_selector)? != -1 || number(second_selector)? != -1 {
+        if !character_label(job) || number(first_selector)? < -1 || number(second_selector)? < -1 {
             return None;
         }
         values
     } else {
         values
     };
-    // Eight integers precede the display text. The original rows vary only at positions 2 and 3.
-    let [a, b, third, map, c, d, e, f, message] = values else { return None };
-    if [a, b, c, d, e, f].into_iter().any(|token| number(token) != Some(0)) || !display_text(message) {
+    // 房间、触发参数与可选对白由客户端读取，不能把演员或进度参数限定为零。
+    let [a, b, third, map, c, d, actor, percent, message @ ..] = values else { return None };
+    if [a, third, d].into_iter().any(|v| !matches!(number(v), Some(0 | 1)))
+        || number(b)? != 0 || number(c)? != 0 || positive(map).is_none()
+        || number(actor)? < 0 || !(0..=100).contains(&number(percent)?) {
         return None;
     }
-    (matches!(number(third)?, 0 | 1) && positive(map).is_some()).then_some(())
+    (message.is_empty() || matches!(message, [v] if display_text(v))).then_some(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本原始 PVF"]
+    fn v50_epic_branches_and_cinematics_follow_original_scripts() -> Result<()> {
+        let source = std::path::PathBuf::from(std::env::var_os("S9A5_PVF_INPUT").unwrap());
+        let mut archive = Archive::open(&source)?;
+        let mut items = ItemCatalog::parse(b"[]")?;
+        items.merge_from_pvf(&mut archive)?;
+        items.prepare_epic_items(&mut archive)?;
+        let catalog = Catalog::load(&mut archive, &items)?;
+        for (parent, choices) in [
+            (3868, &[3870, 3871, 3873][..]),
+            (3869, &[3872, 3874][..]),
+            (12884, &[12912, 12885][..]),
+        ] {
+            assert_eq!(catalog.get(parent).unwrap().question_choices as usize, choices.len());
+            for (answer, &child) in choices.iter().enumerate() {
+                let next = catalog.get(child).unwrap();
+                assert!(catalog.successors(parent).contains(&child));
+                let completed = [u32::from(parent)];
+                assert!(!next.prerequisites_met(&completed));
+                assert!(!next.prerequisites_with_answers(&[], |_| Some(answer as u8)));
+                for candidate in 0..choices.len() {
+                    assert_eq!(
+                        next.prerequisites_with_answers(&completed, |id| (id == parent).then_some(candidate as u8)),
+                        candidate == answer
+                    );
+                }
+            }
+        }
+        assert!(catalog.get(3868).unwrap().matches_character(16, 1, 1));
+        assert!(!catalog.get(3869).unwrap().matches_character(16, 1, 1));
+        for (index, id) in [21096, 21137, 22606, 22607].into_iter().enumerate() {
+            let awakening = catalog.get(id).unwrap();
+            assert_eq!(awakening.awakening, Some(1));
+            assert!(awakening.matches_character(16, index as u8 + 1, 0));
+            assert!(!awakening.matches_character(16, index as u8 + 1, 1));
+            assert!(matches!(awakening.objective, Objective::Battle(SoloObjective::ClearMap {
+                dungeon: 7123, map: 100008696,
+            })));
+        }
+        for (parent, stage, skip) in [(3678, 0, 22212), (12422, 1, 22473)] {
+            let definition = catalog.get(parent).unwrap();
+            assert!(definition.cascade_for(1, stage).eq([skip]));
+            assert!(definition.cascade_for(1, stage + 1).next().is_none());
+            assert_eq!(definition.awakening, None);
+        }
+        assert_eq!(catalog.get(3281).unwrap().npc_range, Some([250, 250]));
+        assert_eq!(catalog.get(3741).unwrap().meeting_guide, Some((14, 1, 78)));
+        assert_eq!(catalog.get(21174).unwrap().meeting_guide, None);
+        assert_eq!(catalog.get(3634).unwrap().delivery_maps, [91798]);
+        assert_eq!(catalog.get(3952).unwrap().npc_range, Some([2000, 2000]));
+        for (id, item) in [(13559, 10160467), (13560, 10160468), (13561, 10160469)] {
+            assert_eq!(items.get(item)?.epic_period_days.unwrap().get(), 14);
+            assert!(catalog.get(id).unwrap().rewards_for_character(16, 1).any(|r| r.template == item));
+        }
+        assert_eq!(catalog.get(13130).unwrap().minimum_room_transitions, 7);
+        assert!(matches!(catalog.get(12122).unwrap().objective, Objective::UseItem(10312154)));
+        for (id, movie, dungeon, map) in [
+            (3599, 2406, 96, 76114),
+            (4861, 2910, 5114, 312203),
+            (4862, 2911, 5114, 312205),
+            (4863, 2912, 5114, 312207),
+        ] {
+            let quest = catalog.get(id).unwrap();
+            assert_eq!(quest.dungeon_movie, Some(movie));
+            assert!(quest.objective == Objective::Battle(SoloObjective::ClearMap { dungeon, map }));
+        }
+        for id in [22557, 22603] {
+            assert!(matches!(catalog.get(id).unwrap().objective, Objective::Cinematic { town: 184, .. }));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn next_epic_level_uses_only_matching_direct_branches() {
+        let mut catalog = Catalog::default();
+        catalog.successors.insert(1, vec![2, 3, 4]);
+        for (id, grade, min, group) in [
+            (2, "[side]", 5, vec![1]),
+            (3, "[epic]", 20, vec![1, 8]),
+            (4, "[epic]", 25, vec![1]),
+        ] {
+            catalog.scripts.insert(id, QuestScript {
+                grade: grade.into(),
+                level: Some((min, 110)),
+                prerequisites: vec![group],
+                ..Default::default()
+            });
+        }
+        let next = |done: &[u32], active: &[u32]| catalog.next_epic_level(1, 0, 0, 0, done, active);
+        assert_eq!(next(&[1], &[]), Some(25));
+        assert_eq!(next(&[1, 8], &[]), Some(20));
+        assert_eq!(next(&[1, 8, 3], &[4]), None);
+    }
 
     #[test]
     fn battle_quest_requires_consistent_dungeon_map_and_difficulty() {

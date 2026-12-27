@@ -4,10 +4,33 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use game::Repository;
-use resources::Catalog;
-use wire::{Packet, Templates, a, builders::accounts::server_time, u16at};
+use wire::{Packet, a, builders::accounts::server_time, u16at};
 
 impl App {
+    pub(crate) fn town_move_permissions(
+        &self,
+        previous: &Session,
+        next: &mut Session,
+        quests: Option<(&[u32], &[u32])>,
+    ) -> Result<Option<Packet>> {
+        if next.scene != Scene::Town {
+            return Ok(None);
+        }
+        if previous.scene == Scene::Town {
+            if previous.town_region() == next.town_region() {
+                return Ok(None);
+            }
+            next.solo_retry = None;
+        }
+        if next.channel != 11 || self.resources.solo_dungeons.is_empty() {
+            return Ok(None);
+        }
+        match quests {
+            Some((completed, active)) => self.solo_permissions_with_quests(next, completed, active),
+            None => self.solo_permissions(next),
+        }.map(Some)
+    }
+
     pub(crate) fn dispatch_scene(
         &self,
         s: &mut Session,
@@ -61,14 +84,7 @@ impl App {
         let mut packets = match solo.packets.take() {
             Some(packets) => packets,
             None if op == 1 && next.account.is_none() => self.login(&mut next, b, now)?,
-            None => next.character_and_town_request(
-                op,
-                b,
-                &self.db,
-                &self.resources.catalog,
-                &self.wire,
-                now,
-            )?,
+            None => next.character_and_town_request(op, b, self, now)?,
         };
         let tutorial_exit = s.solo.as_ref().and_then(|run| {
             if !(op == 42 || guide_complete) || !run.loaded {
@@ -99,22 +115,10 @@ impl App {
         }
         self.project_character_transition(s, &mut next, op, now, entry.as_ref(), &mut packets)?;
         self.commit_island(s, &mut next, op, now, &mut packets)?;
-        let permissions = if next.channel == 11
-            && next.scene == Scene::Town
-            && (s.scene != Scene::Town || s.town_region() != next.town_region())
-            && !self.resources.solo_dungeons.is_empty()
-        {
-            Some(match &entry {
-                Some(entry) => self.solo_permissions_with_quests(
-                    &next,
-                    &entry.quests.completed,
-                    &entry.quests.active,
-                )?,
-                None => self.solo_permissions(&next)?,
-            })
-        } else {
-            None
-        };
+        let quests = entry.as_ref().map(|entry| {
+            (entry.quests.completed.as_slice(), entry.quests.active.as_slice())
+        });
+        let permissions = self.town_move_permissions(s, &mut next, quests)?;
         if s.scene == Scene::Training && next.scene == Scene::Town {
             let role = next.selected.context("练习角色不存在")?;
             packets.extend(self.practice_return(role)?.into_iter().flatten());
@@ -146,11 +150,12 @@ impl Session {
         &mut self,
         op: u16,
         b: &[u8],
-        db: &impl Repository,
-        c: &Catalog,
-        t: &Templates,
+        app: &App,
         now: u64,
     ) -> Result<Vec<Packet>> {
+        let db = &app.db;
+        let c = &app.resources.catalog;
+        let t = &app.wire;
         if op == 1554 {
             return Ok(vec![a(op, [1, 0, 0])]);
         }
@@ -193,13 +198,13 @@ impl Session {
         }
         match op {
             28 | 29 => self.skill_request(id, op, b, db, c),
-            35 | 623 | 36 | 237 | 1633 | 1418 => self.town_request(id, op, b),
+            35 | 623 | 36 | 237 | 1633 | 1418 => self.town_request(id, op, b, app),
             _ => {
                 if let Some(out) = self.training_request(id, op, b, c)? {
                     return Ok(out);
                 }
                 // 已知命令的状态拒绝仍按原协议静默。只有分派链终点能判定未匹配。
-                if matches!(op,1|4|12|13|15|16|18..=23|31..=34|37..=43|45|46|69..=72|117|166|439|2043..=2046|2143)
+                if matches!(op,1|4|12|13|15|16|18..=23|31..=34|37..=43|45|46|69..=72|117|166|439|449|450|2043..=2046|2143)
                     || crate::diagnostics::already_rejected()
                 {
                     crate::diagnostics::reject("validate", "wrong_scene");

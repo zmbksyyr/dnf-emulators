@@ -12,7 +12,7 @@ mod session;
 mod tests;
 
 pub use bootstrap::prepare;
-pub use config::{Config, PvfConfig, SoloConfig};
+pub use config::{Config, Features, PvfConfig, SoloConfig};
 pub use game::accounts::AccountId;
 pub use game::dungeons::experience::Benefits as DungeonBenefits;
 pub use session::ClientSession;
@@ -23,4 +23,6 @@ pub struct App {
     resources: bootstrap::Resources,
     wire: wire::Templates,
     shared_materials: bool,
+    debug_epic_level_top_up: bool,
+    debug_epic_fame_top_up: bool,
 }

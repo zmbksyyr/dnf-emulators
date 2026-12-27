@@ -31,6 +31,32 @@ impl Store {
         })
     }
 
+    /// 首次转职只写角色。技能、装备外观和任务书使用同一笔事务内的快照预检。
+    pub fn choose_first_job<T>(
+        &self,
+        character: u16,
+        ids: impl IntoIterator<Item = u32>,
+        choose: impl FnOnce(
+            &mut Role,
+            &game::inventory::Assets,
+            BTreeMap<u32, game::quests::Progress>,
+        ) -> Result<T>,
+    ) -> Result<T> {
+        self.write(|tx| {
+            let account = self.account_id();
+            let mut role = load_role(tx, account, character)?;
+            let before = role.grow;
+            let assets = crate::inventory::load(tx, self.asset_scope(), character)?;
+            let states = crate::quests::load_all(tx, account, character, ids)?;
+            let reply = choose(&mut role, &assets, states)?;
+            ensure!(role.id == character, "角色编号不可变更");
+            if role.grow != before {
+                save_role(tx, account, &role)?;
+            }
+            Ok(reply)
+        })
+    }
+
     pub fn roster_assets(&self) -> Result<Vec<RosterEntry>> {
         self.snapshot(|tx| roster_assets(tx, self.account_id()))
     }
@@ -56,10 +82,11 @@ impl Store {
             role.id = database::next_character_id(tx)?;
             write::insert_role(tx, self.account_id(), slot, &role)?;
             if let Some(template) = starter_weapon {
-                let original = crate::inventory::load(tx, self.asset_scope(), role.id)?;
+                let scope = self.asset_scope();
+                let original = crate::inventory::load(tx, scope, role.id)?;
                 let mut assets = original.clone();
                 assets.add_starter_weapon(template)?;
-                crate::inventory::save(tx, self.asset_scope(), role.id, original, assets)?;
+                crate::inventory::save(tx, scope, role.id, original, assets)?;
             }
             project(slot, &role, &roster_assets(tx, self.account_id())?)
         })
