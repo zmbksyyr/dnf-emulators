@@ -3,6 +3,62 @@ use resources::{items::ItemCatalog, pvf::Archive};
 use std::collections::VecDeque;
 
 #[test]
+fn monster_drops_stay_with_their_original_layer_on_resume() -> Result<()> {
+    let items = ItemCatalog::parse(
+        br#"[{"template":3,"name":"Clay","max_stack":20,"client_material":811003,"bag_page":"materials"}]"#,
+    )?;
+    let mut dungeon = SoloDungeon::parse(
+        br#"{"id":17,"town":1,"area":0,"rooms":[
+            {"cell":[0,0],"map":100,"monsters":[
+                {"ordinal":19,"template":1002,"level":1,"drops":[{"template":3,"quantity":2}]},
+                {"ordinal":42,"template":1003,"level":1,"boss":true}]}]}"#,
+        &items,
+    )?;
+    let room = std::sync::Arc::make_mut(&mut dungeon.rooms[0]);
+    room.return_to_original = true;
+    room.return_gate = Some(19);
+    room.object_rewards.push(resources::dungeons::ObjectReward {
+        association: 2,
+        attempts: 1,
+        pool: vec![(3, OBJECT_REWARD_SCALE)],
+    });
+    room.layers.push(resources::dungeons::Layer {
+        map: 101,
+        monsters: vec![room.monsters[0].clone()],
+        key_offset: MAX_ROOM_MONSTERS - 1,
+        object_rewards: Vec::new(),
+    });
+    let mut run = Run::new(513, 1, &dungeon);
+    run.confirm_loaded();
+    let original = run.kill(&dungeon, run.keys()[0], 2, true, false)?.unwrap().drops[0];
+    assert!(run.switch_layer(&dungeon, [0, 0])?);
+    run.confirm_loaded();
+    let child = run.kill(&dungeon, run.keys()[0], 3, true, false)?.unwrap().drops[0];
+    assert_ne!(original.key, child.key);
+
+    // 两层的怪物模板和序号相同，各自只接受本层的掉落。
+    for stray in [original, Drop { key: OBJECT_DROP_END | child.key, ..child }] {
+        let mut damaged = run.clone();
+        damaged.ground.insert(stray.key, stray);
+        assert!(damaged.resume(&dungeon, 4).is_err());
+    }
+    let mut damaged = run.clone();
+    damaged.suspended.as_mut().unwrap().ground.insert(child.key, child);
+    assert!(damaged.resume(&dungeon, 4).is_err());
+
+    run.resume(&dungeon, 4)?;
+    run.confirm_loaded();
+    assert_eq!(run.pickup(child.key)?, child);
+    assert!(run.switch_layer(&dungeon, [0, 0])?);
+    run.resume(&dungeon, 5)?;
+    run.confirm_loaded();
+    assert_eq!(run.pickup(original.key)?, original);
+    assert!(run.pickup(child.key).is_err());
+    assert_eq!(run.object_drops().next().unwrap().1.key as u8, 0);
+    Ok(())
+}
+
+#[test]
 fn mirror_resume_uses_actor_keys_for_sparse_ordinals_and_optional_gates() -> Result<()> {
     let mut dungeon = SoloDungeon::parse(
         br#"{"id":17,"maze":3,"town":1,"area":0,"rooms":[

@@ -1,4 +1,107 @@
 use super::*;
+
+#[test]
+fn solo_resume_checks_monster_drop_ownership_and_keeps_gaps() -> anyhow::Result<()> {
+    use crate::tests::dispatch;
+    use game::dungeons::{Drop, Run};
+
+    const ID: u32 = 997;
+    let path = std::env::temp_dir().join(format!("s9a5-drop-keys-{}.json", std::process::id()));
+    let items = path.with_extension("items.json");
+    std::fs::write(
+        &items,
+        br#"[{"template":14,"name":"Clay","max_stack":20,"client_material":810014,"bag_page":"materials"}]"#,
+    )?;
+    std::fs::write(
+        &path,
+        br#"{"id":997,"town":39,"area":0,"rooms":[
+            {"cell":[0,0],"map":991,"monsters":[
+                {"ordinal":1,"template":993,"level":1,"drops":[{"template":14,"quantity":4}]}]},
+            {"cell":[1,0],"map":992,"monsters":[
+                {"ordinal":1,"template":993,"level":1,"drops":[
+                    {"template":14,"quantity":1},{"template":14,"quantity":2},{"template":14,"quantity":3}]},
+                {"ordinal":2,"template":994,"level":1,"boss":true}]}]}"#,
+    )?;
+    let mut app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        items: Some(items.clone()),
+        solo_dungeon: Some(SoloConfig::File(path.clone())),
+        ..Config::default()
+    })?;
+    std::fs::remove_file(path)?;
+    std::fs::remove_file(items)?;
+
+    let mut entry = [0; 25];
+    entry[..4].copy_from_slice(&ID.to_le_bytes());
+    let (mut s, _) = login(&app, 11, 1);
+    dispatch(&app, &mut s, 15, &[0; 4]);
+    dispatch(&app, &mut s, 16, &entry);
+    let defeat_first = |s: &mut crate::session::Session| {
+        dispatch(&app, s, 37, &[]);
+        let key = s.solo.as_ref().unwrap().keys()[0];
+        let mut death = u32::from(key).to_le_bytes().to_vec();
+        death.extend(2u16.to_le_bytes());
+        dispatch(&app, s, 39, &death);
+    };
+    defeat_first(&mut s);
+    let mut walk = [0; 11];
+    walk[0] = 1;
+    dispatch(&app, &mut s, 45, &walk);
+    defeat_first(&mut s);
+    let (_, drops) = s.solo.as_ref().unwrap().defeated().next().unwrap();
+    assert_eq!(drops.iter().map(|d| d.key as u8).collect::<Vec<_>>(), [1, 2, 3]);
+    let mut pickup = [0; 20];
+    pickup[..4].copy_from_slice(&drops[1].key.to_le_bytes());
+    dispatch(&app, &mut s, 43, &pickup);
+    let saved = app.db.solo_run(2, ID)?.unwrap();
+    let assets = app.db.assets(2)?;
+
+    // 调整掉落配置后，续局仍使用已落地的实物。
+    for room in &mut app.resources.solo_dungeons.get_mut(&ID).unwrap()[0].rooms {
+        std::sync::Arc::make_mut(room).monsters[0].drops = Box::default();
+    }
+    let (mut cold, _) = login(&app, 11, 1);
+    dispatch(&app, &mut cold, 15, &[0; 4]);
+    let mut reject = |data| -> anyhow::Result<()> {
+        let damaged: Run = serde_json::from_value(data)?;
+        app.db.checkpoint_solo(2, Some(&saved), Some(&damaged))?;
+        assert!(app.dispatch(&mut cold, 16, &entry, 2).is_err());
+        assert_eq!(cold.scene, Scene::SoloSelection);
+        assert!(cold.solo.is_none());
+        assert_eq!(app.db.solo_run(2, ID)?.as_ref(), Some(&damaged));
+        assert_eq!(app.db.assets(2)?, assets);
+        app.db.checkpoint_solo(2, Some(&damaged), Some(&saved))
+    };
+    let snapshot = serde_json::to_value(&saved)?;
+    let mut damaged = snapshot.clone();
+    damaged["ground"] = snapshot["visited"]["0"]["ground"].clone();
+    reject(damaged)?;
+    let mut damaged = snapshot.clone();
+    damaged["visited"]["0"]["ground"] = snapshot["ground"].clone();
+    reject(damaged)?;
+    let mut damaged = snapshot.clone();
+    damaged["ground"][drops[0].key.to_string()]["key"] = drops[2].key.into();
+    reject(damaged)?;
+    for key in [drops[0].key & !255, (u32::from(saved.keys()[1]) << 8) | 1] {
+        let mut damaged = snapshot.clone();
+        damaged["ground"][key.to_string()] = serde_json::to_value(Drop { key, ..drops[0] })?;
+        reject(damaged)?;
+    }
+
+    dispatch(&app, &mut cold, 16, &entry);
+    let loaded = dispatch(&app, &mut cold, 37, &[]);
+    let replay = loaded.iter().find(|p| p.id == 38).unwrap();
+    assert_eq!(u16at(&replay.body, 2)?, 2);
+    let run = cold.solo.as_ref().unwrap();
+    assert_eq!(run.defeated().next().unwrap().1, [drops[0], drops[2]]);
+    assert!(app.dispatch(&mut cold, 43, &pickup, 3).is_err());
+    pickup[..4].copy_from_slice(&drops[2].key.to_le_bytes());
+    dispatch(&app, &mut cold, 43, &pickup);
+    assert_eq!(wire::inventory::visible_bag_quantity(&app.db.assets(2)?, &app.resources.items, 14), 5);
+    assert_eq!(app.db.solo_run(2, ID)?, cold.solo);
+    Ok(())
+}
+
 #[test]
 fn same_dungeon_legacy_maze_resumes_frozen_route() {
     use game::Repository;

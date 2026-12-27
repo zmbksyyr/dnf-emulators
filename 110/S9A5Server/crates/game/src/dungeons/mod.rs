@@ -209,8 +209,8 @@ impl Run {
             "存档中的击杀目标与当前配置不匹配"
         );
         ensure!(
-            valid_object_drops(&self.ground, self.room, room, self.map),
-            "存档箱桶与当前房间不匹配"
+            valid_ground(&self.ground, &self.killed, self.room, room, self.map),
+            "存档掉落与当前房间不匹配"
         );
         // 回访子层结束时只能取回首访现场，重新生成原图会丢失已击杀对象和未拾取物。
         ensure!(
@@ -232,7 +232,7 @@ impl Run {
                         .filter(|(key, actor)| !actor.nonblocking && original.killed.contains(key))
                         .count()
                         == original.killed.len()
-                    && valid_object_drops(&original.ground, self.room, room, original.map),
+                    && valid_ground(&original.ground, &original.killed, self.room, room, original.map),
                 "回访原图存档不符"
             );
         }
@@ -256,7 +256,7 @@ impl Run {
                         .filter(|(key, _)| cleared.killed.contains(key))
                         .count()
                         == cleared.killed.len()
-                    && valid_object_drops(&cleared.ground, index, room, cleared.map),
+                    && valid_ground(&cleared.ground, &cleared.killed, index, room, cleared.map),
                 "存档中的已清房间与当前配置不匹配"
             );
         }
@@ -671,22 +671,33 @@ fn room_monsters(monsters: &[Monster]) -> impl Iterator<Item = (u32, u32)> {
         .map(|monster| (monster.ordinal, monster.template))
 }
 
-fn valid_object_drops(ground: &BTreeMap<u32, Drop>, index: usize, room: &Room, map: u32) -> bool {
-    ground
-        .range(OBJECT_DROP_START..OBJECT_DROP_END)
-        .all(|(&key, drop)| {
-            key == drop.key
-                && ((key >> 16) as u8 as usize) == index
-                && drop.quantity == 1
-                && drop.durability.is_none()
-                && drop.fixed_growth.is_none()
-                && drop.growth_exp.is_none()
-                && room.rewards(map).iter().any(|reward| {
-                    reward.association == (key >> 8) as u8
-                        && (key as u8) < reward.attempts
-                        && reward.pool.iter().any(|&(item, _)| item == drop.template)
-                })
-        })
+fn valid_ground(
+    ground: &BTreeMap<u32, Drop>,
+    killed: &BTreeSet<u16>,
+    index: usize,
+    room: &Room,
+    map: u32,
+) -> bool {
+    ground.iter().all(|(&key, drop)| {
+        if key != drop.key {
+            return false;
+        }
+        if key < OBJECT_DROP_START {
+            // 怪物掉落低字节从 1 起，拾取后允许缺号，只认本层已击杀的对象键。
+            return key as u8 != 0 && killed.contains(&((key >> 8) as u16));
+        }
+        key < OBJECT_DROP_END
+            && ((key >> 16) as u8 as usize) == index
+            && drop.quantity == 1
+            && drop.durability.is_none()
+            && drop.fixed_growth.is_none()
+            && drop.growth_exp.is_none()
+            && room.rewards(map).iter().any(|reward| {
+                reward.association == (key >> 8) as u8
+                    && (key as u8) < reward.attempts
+                    && reward.pool.iter().any(|&(item, _)| item == drop.template)
+            })
+    })
 }
 
 fn loot_draw(run: u64, monster: u16, channel: u64) -> impl FnMut(u64) -> u64 {
