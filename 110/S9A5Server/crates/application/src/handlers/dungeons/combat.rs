@@ -150,12 +150,12 @@ impl App {
             449 | 450 if definition.rooms[run.room].tournament.is_some()
                 && run.can_confirm_result() =>
             {
+                crate::diagnostics::parsed(wire::checked(body, if op == 449 { 0 } else { 2 }))?;
+                self.check_solo_result(next.selected, run)?;
                 if op == 449 {
-                    crate::diagnostics::parsed(wire::checked(body, 0))?;
                     vec![solo_wire::tournament_cards(true)]
                 } else {
                     // 两组牌均为空，无论选哪一组、哪一张都不产生奖励。
-                    crate::diagnostics::parsed(wire::checked(body, 2))?;
                     crate::diagnostics::reject("validate", "tournament_cards_empty");
                     vec![a(450, [0, 0, 0])]
                 }

@@ -8,6 +8,16 @@ use resources::dungeons::SoloDungeon;
 use wire::{Packet, a, solo, solo_result};
 
 impl App {
+    pub(super) fn check_solo_result(&self, character: Option<u16>, run: &Run) -> Result<()> {
+        let character = character.context("缺少结算角色")?;
+        let current = self.db.solo_run(character, run.dungeon_id())?;
+        ensure!(
+            current.is_some_and(|r| r.id == run.id && r.can_confirm_result()),
+            "当前角色的已结算战局已变化"
+        );
+        Ok(())
+    }
+
     pub(super) fn solo_result(
         &self,
         next: &mut Session,
@@ -28,12 +38,7 @@ impl App {
             );
             if run.can_confirm_result() {
                 // 首次 C46 由战局写事务复核。重发和空奖单确认不写库，也不能只信旧会话。
-                let character = next.selected.context("缺少结算角色")?;
-                let current = self.db.solo_run(character, run.dungeon_id())?;
-                ensure!(
-                    current.is_some_and(|r| r.id == run.id && r.can_confirm_result()),
-                    "当前角色的已结算战局已变化"
-                );
+                self.check_solo_result(next.selected, run)?;
             }
         }
         let packets = match op {
@@ -83,6 +88,8 @@ impl App {
                         });
                     }
                 } else {
+                    // 离场由删除存档的事务复核。预览没有写事务，须检查是否仍是本局。
+                    self.check_solo_result(next.selected, run)?;
                     crate::diagnostics::route("echo_reply");
                 }
                 packets

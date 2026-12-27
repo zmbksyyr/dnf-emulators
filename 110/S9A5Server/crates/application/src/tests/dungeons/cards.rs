@@ -188,6 +188,59 @@ fn confirmed_run_can_retry_but_cannot_confirm_the_next_run() -> Result<()> {
 }
 
 #[test]
+fn result_preview_and_exit_recheck_the_current_run_even_when_numbers_repeat() -> Result<()> {
+    for tournament in [false, true] {
+        let app = fixture(tournament, 100)?;
+        let mut recent = RecentRequests::default();
+        let mut s = enter(&app, 100)?;
+        let preview = &[2, 2, 1];
+        let leave = &[1, 2, 1];
+        let mut entry = [0; 25];
+        entry[..4].copy_from_slice(&DUNGEON.to_le_bytes());
+        for round in 1..=2u64 {
+            let at = round * 100;
+            if round == 2 {
+                app.dispatch(&mut s, 15, &[0; 4], at)?;
+                app.dispatch(&mut s, 16, &entry, at)?;
+                // 上局的确认包不能代替本局的结算检查。
+                for (seq, body) in [(20, preview), (21, leave)] {
+                    assert!(recent.dispatch(&app, &mut s, 72, seq, body, at).is_err());
+                }
+            }
+            clear(&app, &mut s, at + 1)?;
+            if !tournament {
+                app.dispatch(&mut s, 46, &[], at + 3)?;
+            }
+            let mut stale = s.clone();
+            let settled = app.db.solo_run(1, DUNGEON)?;
+            for _ in 0..2 {
+                let (result, facts) =
+                    observe(|| recent.dispatch(&app, &mut s, 72, 20, preview, at + 4));
+                assert_eq!(result?, [a(72, [1, 2, 2])]);
+                assert_eq!(facts.commits, 0);
+            }
+            assert_eq!(app.db.solo_run(1, DUNGEON)?, settled);
+            let exit = recent.dispatch(&app, &mut s, 72, 21, leave, at + 5)?;
+            assert_eq!(exit[0], a(72, [1, 1, 2]));
+            assert_eq!(s.scene, Scene::Town);
+            assert!(app.db.solo_run(1, DUNGEON)?.is_none());
+            let (result, facts) =
+                observe(|| recent.dispatch(&app, &mut s, 72, 21, leave, at + 6));
+            assert_eq!(result?, [exit[0].clone()]);
+            assert!(facts.replayed);
+            assert_eq!(facts.commits, 0);
+            // 已回城，先前的结果预览没有可重放的回执。
+            assert!(recent.dispatch(&app, &mut s, 72, 20, preview, at + 6)?.is_empty());
+            for (seq, body) in [(20, preview), (21, leave)] {
+                assert!(recent.dispatch(&app, &mut stale, 72, seq, body, at + 7).is_err());
+            }
+            assert_eq!(app.db.get(1)?.experience, Some(round * 100));
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn resume_requires_loaded_room_before_confirming_a_settled_free_card() -> Result<()> {
     let app = fixture(false, 100)?;
     let mut original = enter(&app, 100)?;
@@ -226,7 +279,12 @@ fn tournament_uses_its_own_cards_before_and_after_reconnect() -> Result<()> {
     assert!(result.iter().any(|p| p.id == 374));
     assert!(s.solo.as_ref().unwrap().can_confirm_result());
     reject_ordinary_result(&app, &mut s)?;
+    let mut original = s;
     let mut s = enter(&app, 110)?;
+    // 旧连接已加载，存档在本次重登后须等新连接确认房间。
+    for (op, body) in [(449, &[][..]), (450, &[0, 0][..]), (72, &[2, 2, 1][..])] {
+        assert!(app.dispatch(&mut original, op, body, 110).is_err());
+    }
     let restored = app.dispatch(&mut s, 37, &[], 111)?;
     assert!(restored.iter().any(|p| p.id == 374));
     reject_ordinary_result(&app, &mut s)?;
@@ -240,6 +298,9 @@ fn tournament_uses_its_own_cards_before_and_after_reconnect() -> Result<()> {
         [a(450, [0, 0, 0])]
     );
     app.dispatch(&mut s, 72, &[1, 2, 1], 113)?;
+    for (op, body) in [(449, &[][..]), (450, &[0, 0][..])] {
+        assert!(app.dispatch(&mut original, op, body, 114).is_err());
+    }
     assert_eq!(s.scene, Scene::Town);
     assert!(app.db.solo_run(1, DUNGEON)?.is_none());
     assert_eq!(app.db.get(1)?.experience, Some(100));
