@@ -158,8 +158,37 @@ fn account_warehouse_moves_sorts_and_preserves_both_roles_item_identities() {
         .dispatch(&app, &mut second, 19, 40, &whole, 0)
         .unwrap();
     assert_eq!(repeated[0].body[0], 0);
-    app.dispatch(&mut second, wire::sorting::LOCK, &[12, 2, 0], 0)
-        .unwrap();
+    // 另一角色看得见共享实物，档位不可用时仍不能更改两种锁。
+    for (seq, op) in (43..).zip([
+        wire::sorting::LOCK,
+        wire::sorting::UNLOCK,
+        wire::trade_locks::LOCK,
+        wire::trade_locks::REQUEST_UNLOCK,
+        wire::trade_locks::CANCEL_UNLOCK,
+        wire::sorting::LOCK,
+    ]) {
+        let before = app.db.assets(3).unwrap();
+        let rules = app.resources.account_warehouse_rules.take();
+        let error = recent
+            .dispatch(&app, &mut second, op, seq, &[12, 2, 0], 0)
+            .unwrap_err();
+        assert!(error.to_string().contains("账号金库未开通或档位不可用"));
+        assert_eq!(app.db.assets(3).unwrap(), before);
+        app.resources.account_warehouse_rules = rules;
+        recent
+            .dispatch(&app, &mut second, op, seq, &[12, 2, 0], 0)
+            .unwrap();
+        let after = app.db.assets(3).unwrap();
+        assert_eq!(after.revision, before.revision);
+        assert_eq!(
+            after.account_warehouse.revision,
+            before.account_warehouse.revision + 1
+        );
+        assert_eq!(
+            app.db.assets(2).unwrap().account_warehouse,
+            after.account_warehouse
+        );
+    }
     let mut withdrawn = charm_move(2, 810013, 0, 10, 0);
     withdrawn[0] = 12;
     app.dispatch(&mut second, 19, &withdrawn, 0).unwrap();
@@ -173,6 +202,7 @@ fn account_warehouse_moves_sorts_and_preserves_both_roles_item_identities() {
     assert_eq!(entry.position, Position::bag(1).unwrap());
     assert_eq!(entry.durability, sword.durability);
     assert!(entry.sort_locked);
+    assert_eq!(entry.trade_lock_until, Some(0));
     assert_eq!(
         saved
             .items

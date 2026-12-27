@@ -8,7 +8,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use game::{
     Role,
-    inventory::{AssetRepository, Assets},
+    inventory::{AssetRepository, Assets, Container},
 };
 use wire::{
     Packet,
@@ -329,6 +329,9 @@ impl App {
             let request = SortLock::parse(b)?;
             let locked = op == sorting::LOCK;
             return self.edit_player_assets(character, |_, assets, _| {
+                if request.position.container == Container::AccountWarehouse {
+                    self.check_account_warehouse_stage(assets)?;
+                }
                 operations::set_sort_lock(&request, assets, &self.resources.items, locked)?;
                 Ok(vec![request.acknowledgment(locked)])
             });
@@ -342,6 +345,9 @@ impl App {
             let request = trade_locks::Request::parse(op, b)?;
             let mut deadline = None;
             let packets = self.edit_player_assets(id, |_, assets, _| {
+                if request.position.container == Container::AccountWarehouse {
+                    self.check_account_warehouse_stage(assets)?;
+                }
                 let previous_locks = trade_locks::rows(assets, 0);
                 assets.expire_trade_locks(now);
                 let state = assets.change_trade_lock(
