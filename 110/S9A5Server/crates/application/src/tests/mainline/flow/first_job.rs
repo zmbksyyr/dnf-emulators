@@ -68,7 +68,7 @@ fn enter(app: &App, slot: u16) -> Result<(Session, Vec<Packet>)> {
 }
 
 #[test]
-#[ignore = "需要 S9A5_PVF_INPUT，缪斯保留前置装备到满包，正常出售旧装备后领取下一条主线"]
+#[ignore = "需要 S9A5_PVF_INPUT，缪斯满包交付失败后出售旧装备，重试领取并核对重登"]
 fn v50_creation_branch_sells_prior_gear_before_next_reward() -> Result<()> {
     let (app, slot, role) = archer(1)?;
     let cat = &app.resources.quests.native_quests;
@@ -109,6 +109,14 @@ fn v50_creation_branch_sells_prior_gear_before_next_reward() -> Result<()> {
             Ok(())
         })?;
     let (mut s, _) = enter(&app, slot)?;
+    let shop = s.loc;
+    let story = app.resources.quests.story_room(quest);
+    if let Some((dungeon, _)) = story {
+        command(&app, &mut s, 31, 3259, &[])?;
+        battle(&app, &mut s, 3259, dungeon)?;
+    }
+    // 若在剧情副本交付，清场与 C46 的收益已入账，只比较 C34 前后。
+    let ready = app.db.get(id)?;
     let before = app.db.assets(id)?;
     let gear = |item: &&game::inventory::Item| {
         item.position.container == Container::Bag
@@ -133,6 +141,27 @@ fn v50_creation_branch_sells_prior_gear_before_next_reward() -> Result<()> {
         })
         .collect();
     assert_eq!(rewards.len(), 2);
+    let claim = |s: &mut Session| command(&app, s, 34, 3259, &[255, 255, 1, 0, 255, 255]);
+    let error = if story.is_some() {
+        claim(&mut s).unwrap_err()
+    } else {
+        let error = play(&app, &mut s, 3259, 0).unwrap_err();
+        assert_eq!(error.to_string(), "交付");
+        error
+    };
+    assert_eq!(error.root_cause().to_string(), "背包空间不足", "{error:#}");
+    let pending = app.db.progress(id, quest.progress.id)?;
+    assert!(pending.accepted && !pending.claimed);
+    assert_eq!(app.db.assets(id)?, before);
+    assert_eq!(json!(app.db.get(id)?), json!(ready));
+
+    // 仅预置城镇位置。副本内交付失败须先正常返城，再去赛丽亚处出售。
+    let target = s.loc;
+    if s.solo.is_some() {
+        app.dispatch(&mut s, 72, &[1, 2, 1], 104)?;
+    }
+    s.loc = shop;
+    let mut sold_ids = Vec::new();
     // 赛丽亚的物品商店。只卖出最早一批奖励中需要腾出的格数。
     let mut sale = 2u32.to_le_bytes().to_vec();
     sale.extend(15u32.to_le_bytes());
@@ -149,6 +178,7 @@ fn v50_creation_branch_sells_prior_gear_before_next_reward() -> Result<()> {
         })
         .take(rewards.len())
     {
+        sold_ids.push(item.id);
         let index = wire::inventory::client_bag_slot(item).context("没有客户端装备格")?;
         sale.push(0);
         sale.extend(index.to_le_bytes());
@@ -156,22 +186,60 @@ fn v50_creation_branch_sells_prior_gear_before_next_reward() -> Result<()> {
         sale.extend(((u32::from(index) + 1) * 2).to_le_bytes());
     }
     let sold = app
-        .dispatch(&mut s, 22, &sale, 5)
+        .dispatch(&mut s, 22, &sale, 105)
         .context("C22 出售前置奖励")?;
     assert_eq!(sold[0].body[0], 1);
     let after = app.db.assets(id)?;
     assert_eq!(after.items.len() + rewards.len(), before.items.len());
     assert!(after.gold > before.gold);
-    play(&app, &mut s, 3259, 0)?;
+    assert_eq!(app.db.progress(id, quest.progress.id)?, pending);
+    if let Some((dungeon, _)) = story {
+        battle(&app, &mut s, 3259, dungeon)?;
+    } else {
+        s.loc = target;
+    }
+    let retry = app.db.get(id)?;
+    claim(&mut s)?;
     let saved = app.db.assets(id)?;
+    let credited = app.db.get(id)?;
+    assert!(app.db.progress(id, quest.progress.id)?.claimed);
+    assert_eq!(
+        credited.cumulative_experience(&app.resources.catalog)?,
+        retry.cumulative_experience(&app.resources.catalog)?
+            + u64::from(cat.experience(quest, retry.level).unwrap_or(0))
+    );
     assert_eq!(saved.items.iter().filter(gear).count(), capacity);
-    assert!(rewards.iter().all(|r| {
-        saved
-            .items
-            .iter()
-            .filter(gear)
-            .any(|i| i.template == r.template)
-    }));
+    for old in before.items.iter().filter(gear) {
+        assert_eq!(saved.items.contains(old), !sold_ids.contains(&old.id));
+    }
+    let mut added: Vec<_> = saved
+        .items
+        .iter()
+        .filter(gear)
+        .filter(|item| !after.items.contains(item))
+        .map(|item| (item.template, item.quantity))
+        .collect();
+    let mut expected: Vec<_> = rewards.iter().map(|r| (r.template, r.quantity)).collect();
+    added.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(added, expected);
+
+    claim(&mut s)?;
+    assert_eq!(app.db.assets(id)?, saved);
+    assert_eq!(json!(app.db.get(id)?), json!(credited));
+    if s.solo.is_some() {
+        app.dispatch(&mut s, 72, &[1, 2, 1], 104)?;
+    }
+    let (resumed, packets) = enter(&app, slot)?;
+    let completed = app.completed_quests(id)?;
+    assert!(completed.contains(&3259));
+    assert!(packets.contains(&quests::completed(&completed)?));
+    let loaded = resumed.role.as_deref().context("重登未选角")?;
+    assert_eq!(
+        (loaded.level, loaded.experience),
+        (credited.level, credited.experience)
+    );
+    assert_eq!(app.db.assets(id)?, saved);
     Ok(())
 }
 
