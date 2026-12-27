@@ -331,6 +331,92 @@ fn island_start_keeps_stage_order_on_repeat_and_reconnect() {
 }
 
 #[test]
+fn island_card_weight_change_keeps_choices_and_selection_until_redraw() {
+    let mut app = app();
+    let (mut session, _) = login(&app, 91, 3);
+    create(&app, &mut session);
+    let picking = session.island.clone();
+    let new_weight = picking.choices.iter().map(|card| card.weight).max().unwrap() + 1;
+    for card in &mut app.resources.catalog.cards {
+        card.weight = new_weight;
+    }
+    app.resources.catalog.validate().unwrap();
+
+    let repeated = dispatch(&app, &mut session, 2043, &fields(&[103]));
+    assert_eq!(session.island, picking);
+    let (mut session, town) = login(&app, 91, 3);
+    assert_eq!(session.island, picking);
+    assert_eq!(town.iter().find(|p| p.id == 2474), Some(&repeated[1]));
+
+    choose(&app, &mut session, 1);
+    let ready = app.db.resume(4).unwrap().unwrap();
+    assert_eq!(ready.selected[0], Some(picking.choices[1]));
+    let (mut session, town) = login(&app, 91, 3);
+    assert_eq!(session.island, ready);
+    assert_eq!(app.db.resume(4).unwrap(), Some(ready));
+    let status = town.iter().find(|p| p.id == 2474).unwrap();
+    assert_eq!(wire::u16at(&status.body, 59).unwrap(), picking.choices[1].id);
+    assert_eq!(&status.body[89..129], &repeated[1].body[89..129]);
+
+    let mut redraw = fields(&[4]);
+    redraw.extend(u16::MAX.to_le_bytes());
+    dispatch(&app, &mut session, 2143, &redraw);
+    assert_eq!(session.island.rerolls, 1);
+    assert_eq!(session.island.selected[0], None);
+    assert_eq!(session.island.choices.map(|card| card.weight), [new_weight; 4]);
+    assert_eq!(login(&app, 91, 3).0.island, session.island);
+}
+
+#[test]
+fn island_card_weight_change_still_rejects_invalid_cards() {
+    use resources::Card;
+
+    let mut app = app();
+    let (mut session, _) = login(&app, 91, 3);
+    create(&app, &mut session);
+    choose(&app, &mut session, 3);
+    let saved = session.island.clone();
+    let picked = saved.selected[0].unwrap();
+    dispatch(&app, &mut session, 7, &[]);
+    let cards = &mut app.resources.catalog.cards;
+    let next_phase = *cards.iter().filter(|card| card.tier == 3).nth(1).unwrap();
+    for card in cards {
+        card.weight += 1;
+    }
+    app.resources.catalog.validate().unwrap();
+    let mut reject = |run: &game::legions::Island| {
+        app.db.checkpoint(4, run).unwrap();
+        assert!(app.dispatch(&mut session, 4, &3u16.to_le_bytes(), 3).is_err());
+        assert_eq!(session.selected, None);
+        assert_eq!(app.db.resume(4).unwrap().as_ref(), Some(run));
+    };
+    for invalid in [
+        Card { weight: 0, ..picked },
+        Card { id: 0, ..picked },
+        Card { tier: 2, ..picked },
+        Card { step: picked.step + 1, ..picked },
+        Card { maximum: picked.maximum + 1, ..picked },
+        Card { value: picked.maximum + 1, ..picked },
+        next_phase,
+    ] {
+        let mut run = saved.clone();
+        run.selected[0] = Some(invalid);
+        reject(&run);
+    }
+    let mut run = saved.clone();
+    run.choices[0].weight = 0;
+    reject(&run);
+    app.db.checkpoint(4, &saved).unwrap();
+    assert_eq!(login(&app, 91, 3).0.island, saved);
+
+    let cards = &mut app.resources.catalog.cards;
+    cards.iter_mut().find(|card| card.id == picked.id).unwrap().weight = 0;
+    assert!(app.resources.catalog.validate().is_err());
+    assert!(app.dispatch(&mut session, 4, &3u16.to_le_bytes(), 3).is_err());
+    assert_eq!(app.db.resume(4).unwrap(), Some(saved));
+}
+
+#[test]
 fn island_uses_catalog_dungeons_cards_and_gate_on_reconnect() {
     let mut app = app();
     let stages = [700023, 700007, 700091];
