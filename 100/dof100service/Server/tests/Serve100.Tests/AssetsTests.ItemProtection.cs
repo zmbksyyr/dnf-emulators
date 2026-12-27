@@ -50,6 +50,20 @@ internal static partial class AssetsTests
         }
     }
 
+    private sealed record ProtectionRunCommand(LocalDungeonState Run):SessionCommand;
+    private sealed record ProtectionRunOutcome(LocalDungeonState Run):IModuleOutcome
+    {
+        public string Status=>"ProtectionRun";
+        public ImmutableArray<IModuleState> StateChanges=>[Run];
+    }
+    private sealed class ProtectionRunExecutor(ICommandExecutor inner):ICommandExecutor
+    {
+        public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
+            =>command is ProtectionRunCommand enter
+                ?ValueTask.FromResult(new CommandEffect("ProtectionRun",new ProtectionRunOutcome(enter.Run)))
+                :inner.ExecuteAsync(command,context,token);
+    }
+
     private static async Task<ProtectionFixture> NewProtectionFixture(string name,bool identical=false)
     {
         var source=await LocalGmGameTests.New("b17-"+name);
@@ -66,7 +80,8 @@ internal static partial class AssetsTests
         await SqliteStateStore.CreatePlayersAsync(path,source.Path,null,default);
         var store=SqliteStateStore.OpenPlayers(path,System.IO.Path.GetDirectoryName(path)!);
         await store.InitializeLocalEntryAsync(default);
-        var session=new GameSession(8,new LocalAssetsExecutor(store,new LocalEntryExecutor(store,new CommerceIntegrationTests.Characters())));
+        var session=new GameSession(8,new LocalAssetsExecutor(store,
+            new ProtectionRunExecutor(new LocalEntryExecutor(store,new CommerceIntegrationTests.Characters()))));
         await session.SubmitAsync(new LocalLoginCommand());
         await session.SubmitAsync(new LocalListCommand());
         await session.SubmitAsync(new LocalSelectCommand(0));
@@ -396,8 +411,46 @@ internal static partial class AssetsTests
         Check.True(after.Items.Single(i=>i.InstanceId==f.Secondary) is {Slot:19,Attributes:{Locked:false}});
         Check.Bytes(Convert.FromHexString("0100001500010000"),LocalItemProtectionModule.LockStates(after)!);
     }
+    private static async Task ItemProtectionDungeon()
+    {
+        await using var f=await NewProtectionFixture("dungeon");
+        var room=new LocalDungeonRoom(0,0,1,[]);
+        var ready=new LocalDungeonState(f.Account.OwnerGuid,f.Account.Epoch,f.Account.Selected!.Id,LocalDungeonPhase.Ready,
+            1,[],new(1,1,0,0,0,room){ResourceHash=ProtectionHash})
+            {RunId=Guid.NewGuid(),Room=room,InitializedRooms=ImmutableHashSet.Create(((byte)0,(byte)0))};
+        byte[] gear=Convert.FromHexString("0013000000000000"),stack=Convert.FromHexString("0042000000000000");
+        await f.Session.SubmitAsync(new ProtectionRunCommand(ready with {Phase=LocalDungeonPhase.Loading}));
+        await SendProtection(f,HttpCommand.PositionLock,gear,400);
+        Check.Equal(0,f.Sent.Count);
+
+        await f.Session.SubmitAsync(new ProtectionRunCommand(ready));
+        await SendProtection(f,HttpCommand.PositionLock,stack,401);
+        Check.True(f.Sent.Single() is {Class:1,Opcode:705});
+        await SendProtection(f,HttpCommand.PositionLock,gear,402);
+        Check.True(f.Sent.Single() is {Class:1,Opcode:705});
+        await SendProtection(f,HttpCommand.EquipmentLock,gear,403);
+        Check.True(f.Sent.Select(p=>((int)p.Class,(int)p.Opcode)).SequenceEqual([(1,267),(0,251)]));
+
+        // 副本里加的锁回城后整理仍留在原位，图标重发。
+        await f.Session.SubmitAsync(new ProtectionRunCommand(LocalDungeonState.Empty));
+        await SendProtection(f,HttpCommand.Sort,Convert.FromHexString("06000000100018012000"),404);
+        Check.True(f.Sent.Any(p=>p is {Class:0,Opcode:251}));
+        Check.Equal(2,f.Sent.Count(p=>p is {Class:1,Opcode:705}));
+        var sorted=await f.Store.ReadAssetsAsync(f.Account,default);
+        Check.True(sorted.Items.Single(i=>i.InstanceId==f.Primary) is
+            {Slot:19,Attributes:{NativeLockOverlay:true,NativeSortLocked:true}});
+        Check.True(sorted.Items.Single(i=>i.InstanceId==f.Tertiary).Slot!=25);
+
+        await f.Session.SubmitAsync(new ProtectionRunCommand(ready));
+        await SendProtection(f,HttpCommand.EquipmentUnlock,Convert.FromHexString("00130000000000000000000000000000"),405);
+        await SendProtection(f,HttpCommand.PositionUnlock,gear,406);
+        Check.True(f.Sent.Single() is {Class:1,Opcode:706});
+        var unlocked=await f.Store.ReadAssetsAsync(f.Account,default);
+        Check.True(unlocked.Items.Single(i=>i.InstanceId==f.Primary).Attributes is {Locked:false,NativeSortLocked:false});
+    }
     private static IEnumerable<(string,Func<Task>)> ItemProtectionCases()
     {
+        yield return("Item protection locks sorts and unlocks inside a loaded dungeon room",ItemProtectionDungeon);
         yield return("Item protection captured 267/268/705 request ACK and 251 push bytes",ItemProtectionWire);
         yield return("Item protection Ctrl pins an ordinary stack through consumable sorting and readback",StackPositionLock);
         yield return("Item protection C706 clears only the position lock and allows locking again",ItemProtectionPositionUnlock);

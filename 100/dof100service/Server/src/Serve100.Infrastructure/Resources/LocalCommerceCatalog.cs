@@ -12,6 +12,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     private readonly Dictionary<(uint Npc,uint Shop,byte Job,uint Item),LocalNpcOffer> _npc=[];
     private readonly HashSet<(uint Npc,uint Shop)> _dungeonShops=[];
     private readonly Dictionary<(uint Npc,uint Shop,byte Job,uint Item),LocalNpcOffer> _dungeonNpc=[];
+    private readonly Dictionary<uint,LocalNpcOffer> _emergencyCubes=[];
     private readonly Dictionary<uint,LocalCashOffer> _cash=[];
     private readonly Dictionary<uint,uint> _sale=[];
     private readonly Dictionary<uint,LocalDisassemblyRecipe> _disassembly=[];
@@ -50,7 +51,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     public IReadOnlyDictionary<uint,LocalCashPurchasePolicy> CashPurchasePolicies {get;private set;}=ImmutableDictionary<uint,LocalCashPurchasePolicy>.Empty;
     public IReadOnlyDictionary<uint,uint> CharacterCashPurchaseLimits {get;private set;}=ImmutableDictionary<uint,uint>.Empty;
     public IReadOnlyDictionary<uint,LocalCashPurchasePolicy> CharacterCashPurchasePolicies {get;private set;}=ImmutableDictionary<uint,LocalCashPurchasePolicy>.Empty;
-    public ImmutableArray<uint> TemplateIds=>_npc.Values.Concat(_dungeonNpc.Values).SelectMany(o=>o.Materials.Select(m=>m.TemplateId).Append(o.TemplateId)).Concat(_cash.Values.Where(o=>o.TargetBagExpansion==0 && o.TargetPersonalCargoCapacity==0 && o.TargetAccountCargoCapacity==0 && o.TargetAvatarExpansion==0 && o.NameTag is null && !o.RevivalCoins && o.PetTemplate is null && o.Premium is null && o.BattlePass is null && o.SkillStyle is null).Select(o=>o.TemplateId))
+    public ImmutableArray<uint> TemplateIds=>_npc.Values.Concat(_dungeonNpc.Values).Concat(_emergencyCubes.Values).SelectMany(o=>o.Materials.Select(m=>m.TemplateId).Append(o.TemplateId)).Concat(_cash.Values.Where(o=>o.TargetBagExpansion==0 && o.TargetPersonalCargoCapacity==0 && o.TargetAccountCargoCapacity==0 && o.TargetAvatarExpansion==0 && o.NameTag is null && !o.RevivalCoins && o.PetTemplate is null && o.Premium is null && o.BattlePass is null && o.SkillStyle is null).Select(o=>o.TemplateId))
         .Concat(_packages.Values.SelectMany(package=>package.Contents.Select(r=>r.Template.TemplateId)))
         .Concat(SeriaExchange is {} seria?new[]{seria.Product.TemplateId,seria.Material.TemplateId}:Array.Empty<uint>())
         .Concat(GiftTemplateIds)
@@ -66,6 +67,8 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         var supported=new HashSet<uint>();
         PrepareTownMerchants(supported);
         PrepareOculusMerchants(supported);
+        PrepareEmergencyCubes(supported);
+        PrepareQuickRepair();
         // Only the matched native clear-visible Delilah role is admitted.
         // Placement remains a fact of the current parsed dungeon room.
         if(_resources.TryResolve("npc",1000) is {} delilahPath)
@@ -223,6 +226,19 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
             PreheatItem(3340);
         _prepared=true;return _npc.Count+_dungeonNpc.Count+_cash.Count;
     }
+    // 商品取自商店 280，单价取自客户端显示价格所用的同一张表；两处都有的才出售。
+    private void PrepareEmergencyCubes(HashSet<uint> supported)
+    {
+        if(_resources.TryResolve("itemshop",LocalEmergencyCubeRules.Shop) is not {} path
+            ||_resources.OptionalText("etc/serverparameter_chn.etc") is not {} parameters)return;
+        var prices=CommerceResourceTexts.Numbers(CommerceResourceTexts.Block(parameters,"emergency consumable shop")).Chunk(2)
+            .ToDictionary(row=>checked((uint)row[0]),row=>checked((uint)row[1]));
+        foreach(double id in CommerceResourceTexts.Numbers(CommerceResourceTexts.Block(_resources.Text(path),"item list")))
+            if(prices.TryGetValue(checked((uint)id),out uint price)&&price>0)
+            {_emergencyCubes.Add((uint)id,new((uint)id,price,false));supported.Add((uint)id);}
+    }
+    public LocalNpcOffer ResolveEmergencyCube(uint template)
+    {Ready();return _emergencyCubes.GetValueOrDefault(template)??throw new InvalidDataException("Emergency cube shop does not sell this product");}
     // Explicit startup preload also covers already saved ordinary instances and reward inputs.
     public void PreheatItem(uint id)
     {

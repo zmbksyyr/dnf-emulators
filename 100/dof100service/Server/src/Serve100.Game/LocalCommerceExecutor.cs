@@ -145,7 +145,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
         var published=context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Failure(LocalCommerceStatus result,string? reason=null,ushort error=4)=>new("LocalCommerce",new LocalCommerceOutcome(result,account,published,Reason:reason,Error:error));
         if(!LocalEntryRules.Owns(account,context.SessionId))return Failure(LocalCommerceStatus.LeaseLost);
-        if(commerce is LocalNpcBuyCommand or LocalSellCommand or LocalDisassembleCommand
+        bool emergencyCube=LocalEmergencyCubeRules.IsRequest(commerce);
+        if(!emergencyCube&&commerce is LocalNpcBuyCommand or LocalSellCommand or LocalDisassembleCommand
             &&context.Snapshot.Get<LocalChannelState>() is {} merchantChannel&&LocalRaid.IsLobby(merchantChannel.Kind))
             return Failure(LocalCommerceStatus.Rejected,"No transaction is available at a raid lobby merchant");
         var run=context.Snapshot.Get<LocalDungeonState>();var recovery=context.Snapshot.Get<LocalTownRecovery>();
@@ -161,12 +162,17 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
         {
             ILocalCommerceCatalog repairCatalog=catalog;
             bool tool=commerce is LocalEquipmentRepairCommand {Npc:not ushort.MaxValue};
-            bool inventoryAction=tool||LocalMagicSealRules.CanUnsealInDungeon(commerce,account,run,recovery);
+            // 战斗中即可使用，只要求角色存活且房间已就绪，不要求通关或商人。
+            if(emergencyCube)_=LocalSkillMaterialConsumeRules.RequireRun(account,run);
+            bool emergencyRepair=LocalEquipmentRepairRules.IsEmergency(commerce);
+            if(emergencyRepair&&!LocalAssetsRules.CanMove(account,run,recovery)&&!LocalAssetsRules.CanExchangeInDungeon(account,run,recovery))
+                return Failure(LocalCommerceStatus.Rejected,"Emergency repair requires a ready town or a living character in a loaded dungeon room",0);
+            bool inventoryAction=tool||emergencyCube||emergencyRepair||LocalMagicSealRules.CanUnsealInDungeon(commerce,account,run,recovery);
             var dungeonRoom=town||oculusScene||deathCoin||inventoryAction?null:LocalDungeonCommerceRules.CurrentRoom(account,run,recovery);
             if(!town && !deathCoin && !inventoryAction && ((!oculusScene&&dungeonRoom is null)
                 ||commerce is not (LocalNpcBuyCommand or LocalSellCommand)&&!(oculusScene&&commerce is LocalEquipmentRepairCommand)))
                 return Failure(LocalCommerceStatus.Rejected,"Commerce requires a ready town or qualified dungeon merchant",commerce is LocalCashBuyCommand?(ushort)20:(ushort)4);
-            if(!tool&&!oculusScene&&commerce is LocalEquipmentRepairCommand && (run is not null && run.Current(account) && run.Phase!=LocalDungeonPhase.Idle
+            if(!tool&&!emergencyRepair&&!oculusScene&&commerce is LocalEquipmentRepairCommand && (run is not null && run.Current(account) && run.Phase!=LocalDungeonPhase.Idle
                 || recovery is not null && recovery.Current(account)))
                 return Failure(LocalCommerceStatus.Rejected,"Equipment repair is unavailable during dungeon selection or town recovery",0);
             if(commerce is LocalEquipmentRepairCommand repairInput)
@@ -174,7 +180,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 LocalEquipmentRepairRules.RequireRequest(repairInput);
                 if(tool)repairCatalog=new LocalRepairToolCatalog(catalog,repairInput,account,run,recovery,
                     context.Snapshot.Get<LocalDungeonSettlementState>());
-                else if(!oculusScene)catalog.RequireRepair(account.Selected!,repairInput.Npc);
+                else if(!oculusScene&&!emergencyRepair)catalog.RequireRepair(account.Selected!,repairInput.Npc);
             }
             var before=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(before,account);
             if(commerce.ExpectedRevision is {} revision&&before.Revision!=revision)throw new InvalidDataException("Inventory changed before the shortcut");
@@ -198,6 +204,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 catalog.RequireDungeonShop(account.Selected!,run!.Definition!,dungeonRoom,npc,shop);
             }
             string scene=tool?"repair-tool:"+LocalPotionRules.Scene(account,run)
+                :emergencyCube?"emergency-cube:"+LocalPotionRules.Scene(account,run)
+                :emergencyRepair?"emergency-repair:"+LocalPotionRules.Scene(account,run)
                 :inventoryAction?"unseal:"+LocalPotionRules.Scene(account,run)
                 :deathCoin?$"death-coin:{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{run!.RunId:N}:{run.DeathCycle}"
                 :dungeonRoom is null?$"town:{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{account.Selected.Town}:{account.Selected.Area}"
@@ -360,7 +368,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     seriaPurchase=new(seria,seriaPurchaseTime??throw new InvalidDataException("Seria exchange time is unavailable"));
                     next=LocalSeriaExchangeRules.Plan(account,before,seriaPurchase,catalog);status=LocalCommerceStatus.Bought;break;
                 case LocalNpcBuyCommand buy:
-                    var offer=dungeonRoom is null?catalog.ResolveNpc(character,buy.Npc,buy.Shop,buy.Template)
+                    var offer=emergencyCube?catalog.ResolveEmergencyCube(buy.Template):dungeonRoom is null?catalog.ResolveNpc(character,buy.Npc,buy.Shop,buy.Template)
                         :catalog.ResolveDungeonNpc(character,run!.Definition!,dungeonRoom,buy.Npc,buy.Shop,buy.Template);
                     if(offer.Purchase is not null)
                         return await new LocalNpcPurchaseExecutor(store,catalog,clock).ExecuteAsync(account,before,buy,context,token,dungeonRoom is null?null:run);

@@ -50,6 +50,8 @@ public interface ILocalCommerceCatalog
     IReadOnlyDictionary<uint,LocalCashPurchasePolicy> CharacterCashPurchasePolicies=>System.Collections.Immutable.ImmutableDictionary<uint,LocalCashPurchasePolicy>.Empty;
     void RequireRepair(LocalCharacter character,uint npc)=>throw new InvalidDataException("NPC equipment repair is unavailable");
     bool IsRepairTool(LocalItemTemplate template)=>false;
+    /// <summary>紧急修理费率（百分数），0 表示资源里没有。</summary>
+    int QuickRepairPercent=>0;
     LocalEquipmentRepairDefinition? FindRepair(uint template)=>null;
     LocalGiftBoxDefinition? FindGiftBox(uint template)=>null;
     // A single owned box/package row may be admitted after startup; catalogs that can
@@ -71,4 +73,11 @@ public interface ILocalCommerceCatalog
         =>throw new InvalidDataException("Dungeon NPC shop is not supported");
     LocalNpcOffer ResolveDungeonNpc(LocalCharacter character,LocalDungeonDefinition dungeon,LocalDungeonRoom room,uint npc,uint shop,uint template)
         =>throw new InvalidDataException("Dungeon NPC product is not supported");
+    LocalNpcOffer ResolveEmergencyCube(uint template)=>throw new InvalidDataException("Emergency cube shop is unavailable");
+}
+public static class LocalEmergencyCubeRules
+{
+    // 应急晶块窗口没有 NPC，C21 固定带这个商店号。
+    public const uint Shop=280;
+    public static bool IsRequest(LocalCommerceCommand command)=>command is LocalNpcBuyCommand {Shop:Shop,Npc:0,Kind:0};
 }
