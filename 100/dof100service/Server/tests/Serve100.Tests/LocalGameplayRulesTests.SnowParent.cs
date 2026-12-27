@@ -45,7 +45,7 @@ internal static partial class LocalGameplayRulesTests
             assets with {Receipts=assets.Receipts.Remove("quest:3613")},parent,catalog));
         Check.Throws<InvalidDataException>(()=>LocalQuestTownHandInParent.RequireCompleted(account.Selected!,assets,parent,
             new QuestCatalog(parent,first with {Hash=new('B',64)},last)));
-        foreach(var invalid in new[]{last with {Data=[41]},last with {Parent=3249},last with {Kind=LocalQuestKind.Seeking}})
+        foreach(var invalid in new[]{last with {Data=[0]},last with {Parent=3249},last with {Kind=LocalQuestKind.Seeking}})
             Check.True(!LocalQuestTownHandInParent.Supported(parent,new QuestCatalog(parent,first,invalid)));
         if(separateLast)await Apply(new LocalQuestCompleteCommand(3614));
         var before=assets;

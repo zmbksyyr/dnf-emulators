@@ -13,7 +13,15 @@ internal static partial class LocalGameplayRulesTests
     {
         using var p=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),
             Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
-        var catalog=new LocalQuestCatalog(p);catalog.Prepare([3249,3609,3610,3286,3613,3614,3698,3758,3759,3699,3760,3761,3729,3762,3763,3736,3764,3765,3830,3831,3832,3851,3852,3853]);
+        var catalog=new LocalQuestCatalog(p);catalog.Prepare([3249,3609,3610,3286,3613,3614,3469,3476,3477,3637,3684,3685,
+            3698,3758,3759,3699,3760,3761,3729,3762,3763,3736,3764,3765,3830,3831,3832,3851,3852,3853]);
+        // 「棋局的秘密」清图后见 NPC，「衣服碎片」先交材料再见 NPC。
+        Check.True(LocalQuestTownHandInParent.Supported(catalog.Get(3469)!,catalog));
+        Check.True(catalog.Get(3476)!.Data is [70347]&&catalog.Get(3476)!.DestinationDungeons is [160]);
+        Check.True(catalog.Get(3477)!.Data is [497]);
+        Check.True(LocalQuestTownHandInParent.Supported(catalog.Get(3637)!,catalog));
+        Check.True(catalog.Get(3684)!.Materials is [{Template:10165047,Count:1}]);
+        Check.True(catalog.Get(3685)!.Data is [126]);
         var parent=catalog.Get(3249)!;
         Check.True(LocalQuestTownHandInParent.Supported(parent,catalog));
         Check.Equal((byte)35,parent.MinimumLevel);
@@ -41,17 +49,19 @@ internal static partial class LocalGameplayRulesTests
         Check.Equal(LocalQuestKind.SeekAndMeetNpc,catalog.Get(3764)!.Kind);Check.True(catalog.Get(3764)!.Data.SequenceEqual(new[]{10164801,50,136}));
         Check.Equal(LocalQuestKind.MeetNpc,catalog.Get(3765)!.Kind);Check.True(catalog.Get(3765)!.Data.SequenceEqual(new[]{76}));
         // I-0118: 3830「为了前往寂静城」：3831 见皇女艾丽婕(133)，3832 到达克洛诺斯岛
-        // 临时机场的纳维罗·尤尔根(344)范围；到达后由父任务白名单确认并联合完成。
+        // 临时机场的纳维罗·尤尔根(344)范围；到达后由父任务核对到达事实并联合完成。
         var silent=catalog.Get(3830)!;Check.True(LocalQuestTownHandInParent.Supported(silent,catalog));
         Check.Equal((byte)85,silent.MinimumLevel);Check.True(silent.Required.Single().SequenceEqual(new ushort[]{3779}));
         Check.Equal(LocalQuestKind.MeetNpc,catalog.Get(3831)!.Kind);Check.True(catalog.Get(3831)!.Data.SequenceEqual(new[]{133}));
         Check.Equal(LocalQuestKind.ReachRange,catalog.Get(3832)!.Kind);Check.True(catalog.Get(3832)!.Data.SequenceEqual(new[]{344,200,200}));
         Check.True(LocalQuestChildNpcRanges.Supported(catalog.Get(3832)));
+        Check.True(catalog.Get(3759)!.ChildRangeBinding!.HiddenOnClear.SequenceEqual(new ushort[]{12121,12122}));
+        Check.True(catalog.Get(3832)!.ChildRangeBinding!.HiddenOnClear.SequenceEqual(new ushort[]{6359,12119}));
         var silentRange=catalog.Get(3832)!.NpcRangeTarget!;
         Check.Equal((ushort)344,silentRange.NpcId);Check.Equal((ushort)22,silentRange.Town);
         Check.Equal((ushort)1,silentRange.Area);Check.Equal((ushort)681,silentRange.X);Check.Equal((ushort)241,silentRange.Y);
         // I-0121: 3851「能源熔炉」：3852 在副本 193 清图 70486 完成，3853 回城找梅丽(347)；
-        // 父任务由白名单确认后与末子 3853 联合完成。
+        // 父任务核对清图收据后与末子 3853 联合完成。
         var furnace=catalog.Get(3851)!;Check.True(LocalQuestTownHandInParent.Supported(furnace,catalog));
         Check.Equal((byte)85,furnace.MinimumLevel);Check.True(furnace.Required.Single().SequenceEqual(new ushort[]{3850}));
         Check.True(furnace.DestinationDungeons.SequenceEqual(new[]{193}));
@@ -110,6 +120,13 @@ internal static partial class LocalGameplayRulesTests
         Check.Throws<InvalidDataException>(()=>LocalQuestTownHandInParent.RequireCompleted(account.Selected!,assets,parent,stale));
         Check.True(!LocalQuestTownHandInParent.Supported(parent with {Id=3250},catalog));
         Check.True(!LocalQuestTownHandInParent.Supported(parent,new QuestCatalog(parent,first,last with {Data=[10164786,2,303]})));
+        // 未登记过的任务、新 NPC 与材料数，交付行必须与材料表匹配。
+        var alternate=parent with {Id=21000,Children=[21001,21002],Data=[21001,21002]};
+        var previous=first with {Id=21001,Parent=21000,Data=[6001]};
+        var delivery=last with {Id=21002,Parent=21000,Data=[3010,7,6002],Materials=[new(3010,7)]};
+        Check.True(LocalQuestTownHandInParent.Supported(alternate,new QuestCatalog(alternate,previous,delivery)));
+        Check.True(!LocalQuestTownHandInParent.Supported(alternate,new QuestCatalog(alternate,previous,delivery with {Data=[3010,8,6002]})));
+        Check.True(!LocalQuestTownHandInParent.Supported(alternate with {Children=[21001,21001],Data=[21001,21001]},new QuestCatalog(alternate,previous,delivery)));
         if(separateLast)await Apply(new LocalQuestCompleteCommand(3610));
         var before=assets;var revision=account.Selected!.Revision;
         var discarded=await Execute(new LocalQuestCompleteCommand(3249));Check.True(discarded.Prepared is not null);discarded.Prepared!.Dispose();

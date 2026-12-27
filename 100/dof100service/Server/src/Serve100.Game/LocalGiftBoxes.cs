@@ -88,7 +88,15 @@ public static partial class LocalGiftBoxRules
     internal static void ValidateSource(LocalCharacter character,LocalAssetsSnapshot before,LocalItemAsset source,
         LocalGiftBoxDefinition definition,DateTimeOffset now)
     {
-        if(!LocalItemRules.SameBoxSourceTemplate(source.Template,definition.Template) || source.Attributes.Locked || !LocalItemRules.OrdinaryNew(source)
+        // Reopened event shops deliver a permanent stack. Compare the same PVF
+        // chooser without its archived date, leaving the saved instance untouched.
+        var expected=definition.Template;
+        if(!definition.RandomUse && definition.SelectionCount>0 && source.Attributes.ExpiresAt is null
+            && source.Template is {PvfGiftItem:false,ResourceExpiration:null}
+            && expected is {PvfGiftItem:true,ResourceExpiration:int.MaxValue,RelativeLifetimeSeconds:0,
+                DailyDeletion:false,WeeklyDeletionDay:null,FatigueTimeMonthlyDeletion:false})
+            expected=expected with {PvfGiftItem=false,ResourceExpiration=null};
+        if(!LocalItemRules.SameBoxSourceTemplate(source.Template,expected) || source.Attributes.Locked || !LocalItemRules.OrdinaryNew(source)
             || source.Attributes.ExpiresAt is {} expiry && expiry<=now.ToUnixTimeSeconds()
             || definition.UsableFrom is {} start && start>now.ToUnixTimeSeconds()
             || character.Level<source.Template.MinimumLevel || character.Level>definition.MaximumLevel

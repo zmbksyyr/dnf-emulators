@@ -35,7 +35,7 @@ internal static class EquipmentRepairTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Equipment repair independent native23 fields and scalar-float cost rounding",WireAndCost);
-        yield return("Equipment repair accepts regional dynamic shops without granting trade or accepting other areas",RegionalShop);
+        yield return("Equipment repair uses default gold source independent of static shop placement",RegionalShop);
         yield return("Equipment repair exact batch payment UID guards rollback poison plan and reconnect",Storage);
         yield return("Equipment repair real TCP23 and 217 single all replay rejection and SQL rollback",CommerceIntegrationTests.EquipmentRepairTcp);
         yield return("Equipment repair tool TCP23 pays one coupon per damaged item and replays absolute rows",CommerceIntegrationTests.EquipmentRepairToolTcp);
@@ -55,9 +55,9 @@ internal static class EquipmentRepairTests
         });
         var c=TownRouteCatalogTests.Character(100,10,11,12) with {Town=40,Area=4};
         catalog.RequireRepair(c,ushort.MaxValue);
-        Check.Throws<InvalidDataException>(()=>catalog.RequireSale(c,1,2));
+        Check.Throws<InvalidDataException>(()=>catalog.RequirePurchaseShop(c,1,2));
         Check.Throws<InvalidDataException>(()=>catalog.RequireRepair(c,1));
-        Check.Throws<InvalidDataException>(()=>catalog.RequireRepair(c with {Area=3},ushort.MaxValue));
+        catalog.RequireRepair(c with {Area=3},ushort.MaxValue);
         return Task.CompletedTask;
     }
     private static Task WireAndCost()
@@ -254,7 +254,7 @@ internal static class EquipmentRepairTests
         var character=new LocalCharacter(1,0,"catalog",0,100,0,0,new(ImmutableDictionary<string,long>.Empty),38,2,0,0,0,0,"");
         catalog.RequireRepair(character,ushort.MaxValue);
         catalog.RequireRepair(character with {Town=80,Area=0},ushort.MaxValue); // 切斯特小镇，净化之圣杯
-        Check.Throws<InvalidDataException>(()=>catalog.RequireRepair(character with {Area=ushort.MaxValue},ushort.MaxValue));
+        Check.Throws<InvalidDataException>(()=>catalog.RequireRepair(character,12));
         Check.Equal(1680,definition!.RepairPrice);Check.Equal(3,definition.Grade);Check.Equal((ushort)45,definition.MaximumDurability);
         Check.Equal(0.08415f,definition.CostRate);Check.Equal(113u,LocalEquipmentRepairRules.Cost(definition,0));
         // 传承成长装备的修理价随等级变化。

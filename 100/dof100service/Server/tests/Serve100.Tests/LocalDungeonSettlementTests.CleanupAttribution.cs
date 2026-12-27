@@ -191,9 +191,9 @@ internal static partial class LocalDungeonSettlementTests
         ushort movieActor=LocalDungeonNavigation.ActorBase(movie.Run with {Room=movieRoom});
         movie.Run=movie.Run with {DeadActors=ImmutableHashSet.Create(movieActor)};
         Check.Equal(movieActor,LocalDungeonSettlementRules.ScriptedSettlementActor(movie.Run));
-        // 同样是 Type0 但**没有**电影销毁规则的房间不算剧本房，不能被合成确认。
+        // 普通终点没有电影销毁规则时，阻塞怪全灭同样使用真实死亡演员。
         movie.Run=movie.Run with {Room=movieRoom with {CinematicDestroys=[]}};
-        Check.True(LocalDungeonSettlementRules.ScriptedSettlementActor(movie.Run) is null);
+        Check.Equal(movieActor,LocalDungeonSettlementRules.ScriptedSettlementActor(movie.Run));
     }
     private static async Task DungeonClearEvidenceRules()
     {
@@ -209,7 +209,8 @@ internal static partial class LocalDungeonSettlementTests
         Check.True(fake.Run.DungeonCleared);
         // I-0051 剧情清图 Boss 房：全 Type0，结束电影销毁后按脚本清场通关。
         // 电影销毁本身要过 CinematicDestroy.Prepare 的任务/资源校验，这里只测判定层。
-        var scriptedRoom=new LocalDungeonRoom(0,0,76317,[new(65235,70,0)]);
+        var scriptedRoom=new LocalDungeonRoom(0,0,76317,[new(65235,70,0)])
+            {CinematicDestroys=[new(0,2521,null,new string('A',64))]};
         var scriptedDefinition=new LocalDungeonDefinition(3343,70,1,0,0,scriptedRoom){ResourceHash=new('A',64)};
         ushort scriptedFirst=LocalDungeonNavigation.ActorBase(
             new LocalDungeonState(Guid.NewGuid(),1,1,LocalDungeonPhase.Ready,2,[3343],scriptedDefinition){Room=scriptedRoom});
@@ -218,10 +219,11 @@ internal static partial class LocalDungeonSettlementTests
         Check.True(LocalDungeonCombatRules.DungeonClearEvidence(scriptedState,scriptedRoom,cinematic:true));
         // 没有电影销毁证明时，全 Type0 房不算通关（必须真的发生过脚本销毁）。
         Check.True(!LocalDungeonCombatRules.DungeonClearEvidence(scriptedState,scriptedRoom,cinematic:false));
-        // 普通房间（既没有 Type3、也没有假 Boss 75100）不能靠这条判定蒙混通关。
+        // 普通中间房全灭仅清房，不能结算整局。
         var ordinaryRoom=new LocalDungeonRoom(0,0,70001,[new(61175,70,0)]);
         var ordinary=await Seed("ordinary-no-boss",ordinaryRoom);
-        ordinary.Run=ordinary.Run with {Definition=ordinary.Run.Definition! with {Id=3000,MazeIndex=1,BossX=0,BossY=0},
+        ordinary.Run=ordinary.Run with {Definition=ordinary.Run.Definition! with {Id=3000,MazeIndex=1,BossX=1,BossY=0,
+            Rooms=[ordinaryRoom,new(1,0,70002,[new(111,70,3)])]},
             Visited=ImmutableHashSet.Create(((byte)0,(byte)0)),InitializedRooms=ImmutableHashSet.Create(((byte)0,(byte)0))};
         await Kill(ordinary,LocalDungeonNavigation.ActorBase(ordinary.Run with {Room=ordinaryRoom}));
         Check.True(!ordinary.Run.DungeonCleared);
@@ -277,15 +279,15 @@ internal static partial class LocalDungeonSettlementTests
         // 读回/结算复核路径必须用玩家角色 id 而不是怪物 actor id 放行：owner=FFFF 的
         // 助手尾刀提交成功后，结算死亡复核曾拿 actor 当玩家 uid → 永远拒绝（I-0127，
         // 恐怖的信息地 312 map76918 actor1369）。这里只验证"提交→读回"这条链路：
-        // 普通 Type0 房不再自动判通关（评审意见：DungeonClear 不得对普通 Type0 房放行）。
+        // 只有一个普通怪的终点同样可使用已提交的玩家助攻死亡。
         var room=new LocalDungeonRoom(0,0,901,[new LocalDungeonMonster(65740,90,0)]);
         var f=await Seed("dungeon-assisted-kill-settlement",room);
         var owner=f.Account.Selected!.Id;
         var effect=await Combat(f,Report(402,ushort.MaxValue,0,(0x0111,owner,180,24,0)));
         var outcome=(LocalDungeonCombatOutcome)f.Apply(effect).Outcome!;
         Check.Equal(LocalDungeonCombatStatus.Accepted,outcome.Result);
-        Check.True(!f.Run.DungeonCleared,"An ordinary Type0 room must not auto-clear");
-        Check.True(LocalDungeonCombatRules.ReadCommittedDeath(f.Account,f.Assets,f.Run,room,402).DungeonCleared==false);
-        await Task.CompletedTask;
+        Check.True(f.Run.DungeonCleared);
+        Check.True(LocalDungeonCombatRules.ReadCommittedDeath(f.Account,f.Assets,f.Run,room,402).DungeonCleared);
+        Check.Equal(LocalDungeonSettlementStatus.Entered,(await Execute(f,Confirmation(402,owner))).Result);
     }
 }

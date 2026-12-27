@@ -33,7 +33,7 @@ internal static partial class LocalDungeonSettlementTests
         Check.True(!LocalDungeonSettlementRules.ScriptedClearSupported(
             f.Run with {DeadActors=ImmutableHashSet.Create((ushort)402)}));
         // 宽被动 80454 是任务3446 在本房间的目标，走 Quest3446 的独立来源版本。
-        Check.Equal((ushort)3446,LocalDungeonCombatRules.WidePassiveQuest(80454,146,53627));
+        Check.True(!LocalDungeonCombatRules.SupportedWidePassive(f.Run,room with {MapId=53628},80454));
         Check.True(LocalDungeonCombatRules.SupportedWidePassive(f.Run,room,80454));
         Check.Equal(LocalDungeonCombatRules.Quest3446PassiveVersion,
             LocalDungeonCombatRules.PassiveSourceVersion(80454));

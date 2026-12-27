@@ -450,9 +450,17 @@ public static class LocalAssetMutations
     }
     public static LocalGameplayProfile PlanSpecialGrant(LocalGameplayProfile before,params LocalSpecialAssetGrant[] grants)
         =>LocalSpecialAssetsRules.PlanGrant(before,grants.ToImmutableArray());
+    private enum Placement { Standard, BagOnly, GroundPickup }
+    internal static LocalAssetsSnapshot PlanGroundPickup(LocalAccountSnapshot account,LocalAssetsSnapshot before,
+        ImmutableArray<LocalAssetGrant> grants,LocalWalletChange wallet)
+        =>PlanChange(account,before,[],grants,wallet,null,null,Placement.GroundPickup);
     public static LocalAssetsSnapshot PlanChange(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         ImmutableArray<LocalAssetDebit> debits,ImmutableArray<LocalAssetGrant> grants,LocalWalletChange wallet,
         LocalRewardReceipt? receipt=null,LocalCharacter? nextCharacter=null,bool preferQuickSlots=true)
+        =>PlanChange(account,before,debits,grants,wallet,receipt,nextCharacter,preferQuickSlots?Placement.Standard:Placement.BagOnly);
+    private static LocalAssetsSnapshot PlanChange(LocalAccountSnapshot account,LocalAssetsSnapshot before,
+        ImmutableArray<LocalAssetDebit> debits,ImmutableArray<LocalAssetGrant> grants,LocalWalletChange wallet,
+        LocalRewardReceipt? receipt,LocalCharacter? nextCharacter,Placement placement)
     {
         if(!before.Current(account))throw new LocalEntryLeaseException();
         if(receipt is not null && before.Receipts.TryGetValue(receipt.Key,out var prior))
@@ -461,7 +469,7 @@ public static class LocalAssetMutations
             return before;
         }
         static long Balance(long value,long delta,long maximum){long next=checked(value+delta);return next>=0&&next<=maximum?next:throw new InvalidDataException("Wallet funds are insufficient or overflow");}
-        var next=PlanItems(account,before,debits,grants,preferQuickSlots) with
+        var next=PlanItems(account,before,debits,grants,placement) with
         {
             LastMove=null,Gold=Balance(before.Gold,wallet.Gold,uint.MaxValue),
             Coin=Balance(before.Coin,wallet.Coin,uint.MaxValue),Cera=Balance(before.Cera,wallet.Cera,int.MaxValue)
@@ -470,7 +478,7 @@ public static class LocalAssetMutations
         LocalAssetCarryingRules.ValidateTransition(account,before,next,nextCharacter);return next;
     }
     private static LocalAssetsSnapshot PlanItems(LocalAccountSnapshot account,LocalAssetsSnapshot before,
-        ImmutableArray<LocalAssetDebit> debits,ImmutableArray<LocalAssetGrant> grants,bool preferQuickSlots)
+        ImmutableArray<LocalAssetDebit> debits,ImmutableArray<LocalAssetGrant> grants,Placement placement)
     {
         // Inventory observers use immutable array identity. A death receipt or wallet
         // change alone must not look like a bag or equipment change.
@@ -483,8 +491,11 @@ public static class LocalAssetMutations
         foreach(var debit in debits)
         {
             var row=items.SingleOrDefault(x=>x.InstanceId==debit.InstanceId)??throw new InvalidDataException("Asset source is absent");
-            if(debit.Count==0 || debit.Count>row.Count || row.Attributes.Locked || row.Attributes.ExpiresAt is {} end && end<=DateTimeOffset.UtcNow.ToUnixTimeSeconds()
-                || debit.Expected is {} expected && !LocalItemRules.Same(row,expected))throw new InvalidDataException("Asset source quantity, lock, expiry or identity changed");
+            if(row.Attributes.ExpiresAt is {} end && end<=DateTimeOffset.UtcNow.ToUnixTimeSeconds())
+                throw new InvalidDataException("Asset source expired");
+            if(row.Attributes.Locked)throw new InvalidDataException("Asset source locked");
+            if(debit.Count==0 || debit.Count>row.Count || debit.Expected is {} expected && !LocalItemRules.Same(row,expected))
+                throw new InvalidDataException("Asset source quantity or identity changed");
             items.Remove(row);if(debit.Count<row.Count)items.Add(row with {Count=row.Count-debit.Count});
         }
         foreach(var grant in grants)
@@ -510,13 +521,10 @@ public static class LocalAssetMutations
                     throw new InvalidDataException("Identity-preserving grant must transfer an exact committed reserved asset");
             }
             LocalItemRules.Validate(sample,before,pending:true);uint left=grant.Count;
-            if(!preferQuickSlots&&grant.Template.Kind==LocalItemKind.Stackable
+            if(placement==Placement.BagOnly&&grant.Template.Kind==LocalItemKind.Stackable
                 &&!grant.Template.AccountCommonInventory&&!shared&&LocalItemQuickSlots.Eligible(grant.Template))
             {
-                // A ground pickup uses the canonical ordinary bag range. If
-                // an earlier grant put the same stack in a quick position,
-                // relocate that committed stack before applying the pickup so
-                // the durable row and the native pickup packets agree.
+                // Only bag-only grants relocate a quick stack. C43 merges in place.
                 var quick=items.Where(x=>x.Location==destination&&LocalItemQuickSlots.Slot(x.Slot)
                     &&LocalItemRules.Stack(x,sample)).OrderBy(x=>x.Slot).FirstOrDefault();
                 if(quick is not null)
@@ -538,14 +546,9 @@ public static class LocalAssetMutations
                 {uint take=Math.Min(left,capacity-row.Count);items[items.IndexOf(row)]=row with {Count=checked(row.Count+take)};left-=take;if(left==0)break;}
             while(left>0)
             {
-                // Ground pickups use the native first available bag slot.  Quick-slot
-                // placement is a client convenience for ordinary grants and must not
-                // change the slot carried by the native pickup result packet.  Medal
-                // templates also use a synthetic template first slot, so always use
-                // their actual medal range here.
-                bool useQuickSlots=preferQuickSlots&&!LocalMedalInventory.Dedicated(grant.Template);
+                bool useQuickSlots=placement!=Placement.BagOnly&&destination==0;
                 int slot=shared?(items.Any(x=>x.Location==destination&&x.Slot==sharedSlot)?-1:sharedSlot):
-                    (grant.Template.AccountCommonInventory||!useQuickSlots?Enumerable.Range(first,last-first+1):LocalItemQuickSlots.AcquisitionSlots(grant.Template,before))
+                    (useQuickSlots?LocalItemQuickSlots.AcquisitionSlots(grant.Template,before,placement==Placement.GroundPickup):Enumerable.Range(first,last-first+1))
                     .FirstOrDefault(n=>items.All(x=>x.Location!=destination || x.Slot!=n),-1);
                 if(slot<0)throw new InvalidDataException(DestinationFullReason);
                 uint take=Math.Min(left,capacity);

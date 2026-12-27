@@ -41,6 +41,8 @@ public sealed record LocalQuestDefinition(ushort Id,LocalQuestKind Kind,int Subt
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public ushort StorySuccessor {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public int VideoCallNpc {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public byte LevelExperiencePercent {get;init;}
     public LocalCommunicatorTarget? CommunicatorTarget {get;init;}
     public byte QuestionChoices {get;init;}
@@ -586,22 +588,10 @@ public static class LocalQuestsRules
     public static bool IsOrderedPassiveFirstChild(LocalQuestDefinition q,ILocalQuestCatalog catalog)=>q.Kind==LocalQuestKind.HuntEnemy
         &&q.Data.Length>=5&&q.Data.Length%5==0&&q.Data[3]==3&&q.Parent!=0&&catalog.Get(q.Parent) is {} parent
         &&IsOrderedDungeonParent(parent,catalog)&&parent.Children[0]==q.Id;
-    public static bool IsStandalonePassiveObjective(LocalQuestDefinition q)=>q is {Parent:0,Grade:"epic",Kind:LocalQuestKind.HuntEnemy,Subtype:-1,AwakeningAward:null,UnsupportedReason:null}
-        &&q.Materials.IsEmpty&&(q.Id==3205&&q.Data.SequenceEqual(new[]{25,-1,80458,3,1})&&q.DestinationDungeons.Contains(25)
-            ||q.Id==3210&&q.Data.SequenceEqual(new[]{27,-1,80456,3,1})&&q.DestinationDungeons.Contains(27)
-            ||q.Id==3258&&q.Data.SequenceEqual(new[]{152,-1,69268,3,1})&&q.DestinationDungeons.Contains(152)
-            // I-0052 quest3425 destroys the poison bog wide passive 109001851 three times
-            ||q.Id==3425&&WidePassiveRow(q,61,109001851)&&q.DestinationDungeons.Contains(61)
-            // I-0062/0063/0064 quest3446 purifies the crystal vein wide passive 80454
-            ||q.Id==3446&&WidePassiveRow(q,146,80454)&&q.DestinationDungeons.Contains(146)
-            // I-0069 quest3455 clears five ant nests 18568 in dungeon157
-            ||q.Id==3455&&WidePassiveRow(q,157,18568)&&q.DestinationDungeons.Contains(157)
-            // I-0075 quest3519 frees fifteen iron cages 8824 in Ghent outskirts 80
-            ||q.Id==3519&&WidePassiveRow(q,80,8824)&&q.DestinationDungeons.Contains(80));
-    // 主线副本里独立存在的被动目标任务（无父任务，如 3577「小美人鱼」在副本87
-    // 摧毁 10199/10197/10198 兵器）。与上面按 id+固定值白名单的旧判定不同，这里
-    // 按行形状约束：每个 5 元组都是 kind3 目标。实际副本身份仍由调用方要求迷宫
-    // QuestConnections 包含该任务，进度只由被动事件 owner 写入。
+    public static bool IsStandalonePassiveObjective(LocalQuestDefinition q)=>IsDungeonStandaloneHuntPassive(q)
+        &&q.Data is [>0,>=-1 and <=byte.MaxValue,>0 and not ushort.MaxValue,3,>0]
+        &&q.DestinationDungeons.Contains(q.Data[0]);
+    // 副本内也可包含多行被动目标。迷宫要关联任务，进度只由被动事件写入。
     public static bool IsDungeonStandaloneHuntPassive(LocalQuestDefinition q)
         =>q is {Parent:0,Grade:"epic",Kind:LocalQuestKind.HuntEnemy,Subtype:-1,AwakeningAward:null,UnsupportedReason:null}
             &&q.Materials.IsEmpty&&q.Data.Length>=5&&q.Data.Length%5==0
@@ -678,11 +668,6 @@ public static class LocalQuestsRules
         return false;
     }
 
-    // Only the fields confirmed from the ledger are asserted here: dungeon, wildcard
-    // difficulty, wide passive code and the hunt kind byte. The trailing required count
-    // differs per quest and is validated by the normal objective accounting.
-    private static bool WidePassiveRow(LocalQuestDefinition q,int dungeon,uint code)=>q.Data.Length==5
-        &&q.Data[0]==dungeon&&q.Data[1]==-1&&q.Data[2]==checked((int)code)&&q.Data[3]==3;
     public static Guid RequireCompletedTownPassive(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,
         ILocalQuestCatalog catalog,LocalAccountSnapshot account)
     {
@@ -720,16 +705,17 @@ public static class LocalQuestsRules
                         ||nativeObject&&(input.Code>=ushort.MaxValue||result.DropRuleHash is not {Length:64}||!result.DropRuleHash.All(Uri.IsHexDigit))
                         ||input.OwnerGuid==Guid.Empty||input.Epoch<=0||input.Character!=c.Id||input.RunId==Guid.Empty
                         ||input.Dungeon is 0 or >int.MaxValue||q.Data[at]!=-1&&input.Dungeon!=q.Data[at]
-                        ||!q.DestinationDungeons.Contains(checked((int)input.Dungeon))||q.Data[at+1]!=-1
+                        ||!q.DestinationDungeons.Contains(checked((int)input.Dungeon))||q.Data[at+1]!=-1&&q.Data[at+1]!=input.Difficulty
                         ||input.MapId==0||input.PassiveOrdinal<0||input.Class!=1||input.Opcode!=39
-                        ||!(input.Code is >0 and <ushort.MaxValue or 80458 or 80456 or 69268 or 109000551 or 109034854 or 109022849)||input.ResourceHash is not {Length:64}||!input.ResourceHash.All(Uri.IsHexDigit)
-                        ||input.Code>=ushort.MaxValue&&LocalDungeonCombatRules.WidePassiveQuest(input.Code,input.Dungeon,input.MapId)!=q.Id
-                        ||key!=$"dungeon-passive-death:{input.RunId:N}:{input.MazeIndex}:{input.RoomX}:{input.RoomY}:{input.Code}"
+                        ||input.ResourceHash is not {Length:64}||!input.ResourceHash.All(Uri.IsHexDigit)
                         ||result.Actor!=input.Code||result.ExperienceAward!=0||!result.QuestChanged)
                         throw new InvalidDataException("Town passive confirmation differs from its complete permanent source");
                     var body=Convert.FromBase64String(input.Body).ToImmutableArray();
                     var report=new LocalDungeonDeathCommand(input.Code,ushort.MaxValue,body);
                     if(!LocalDungeonCombatRules.PassiveBodyMatches(report))throw new InvalidDataException("Town passive death report is incomplete or inconsistent");
+                    string baseKey=$"dungeon-passive-death:{input.RunId:N}:{input.MazeIndex}:{input.RoomX}:{input.RoomY}:{input.Code}";
+                    if(key!=baseKey&&key!=baseKey+":"+Convert.ToHexString(SHA256.HashData(body.AsSpan())))
+                        throw new InvalidDataException("Town passive death key differs from its room or report");
                     if(run!=Guid.Empty&&run!=input.RunId)throw new InvalidDataException("Town passive targets belong to different dungeon runs");
                     run=input.RunId;facts++;
                 }

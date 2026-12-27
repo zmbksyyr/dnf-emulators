@@ -424,8 +424,9 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
                 }
                 // The import proof requires all unrelated items to survive intact.
                 // Only an unchanged import can share this read with expiry.
-                if(ReferenceEquals(next,before)&&command is not LocalSharedMaterialImportCommand&&templates is not null)
-                    next=LocalInventoryExpiryRules.Plan(account,before,templates,DateTimeOffset.UtcNow);
+                if(ReferenceEquals(next,before)&&command is not LocalSharedMaterialImportCommand)
+                    next=LocalInventoryExpiryRules.Plan(account,before,
+                        account.Phase==LocalEntryPhase.TownLoading?templates:null,DateTimeOffset.UtcNow);
                 if(ReferenceEquals(next,before))return new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.Projected,account,before,Apply:true));
                 var change=await store.PrepareGameplayChangeAsync(account,before,character,next,token);
                 try{return new("LocalAssets",Prepared:new ImportPrepared(change,account,before,character,next,status));}

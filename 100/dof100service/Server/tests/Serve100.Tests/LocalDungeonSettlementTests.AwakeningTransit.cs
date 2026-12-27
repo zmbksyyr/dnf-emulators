@@ -31,6 +31,12 @@ internal static partial class LocalDungeonSettlementTests
         Check.True(f.Run.InCinematicLayer);
         var loaded=await Navigate(new LocalDungeonLoadedCommand());
         Check.True(loaded.Result is LocalDungeonStatus.Loaded or LocalDungeonStatus.LoadReplay,loaded.Reason??loaded.Status);
+        var inLayer=f.Run;
+        var blocked=source with {Monsters=[new(2005,50,0)]};
+        f.Run=inLayer with {Room=blocked,Definition=definition with {Start=blocked,Rooms=[blocked,transit,boss]}};
+        Check.Equal(LocalDungeonStatus.Rejected,(await Navigate(new LocalDungeonMoveCommand(3,1){Sequence=101})).Result);
+        Check.True(f.Run.InCinematicLayer);
+        f.Run=inLayer;
         var exit=await Navigate(new LocalDungeonMoveCommand(3,1){Sequence=101});
         Check.True(exit.Result==LocalDungeonStatus.RoomStarted,exit.Reason??exit.Status);
         Check.True(!f.Run.InCinematicLayer);Check.Equal(53545U,f.Run.Room!.MapId);

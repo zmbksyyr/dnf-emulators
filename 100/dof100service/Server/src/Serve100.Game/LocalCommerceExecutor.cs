@@ -7,7 +7,7 @@ namespace Serve100.Game;
 
 public abstract record LocalCommerceCommand(ushort Sequence) : SessionCommand
 {
-    // 内辅在城镇直接出售、分解时由服务端设置，不经过 NPC；网络包里没有这个字段，客户端无法指定。
+    // 内辅直接出售、分解时由服务端设置，不经过 NPC；网络包里没有这个字段，客户端无法指定。
     // 每次操作用新的编号，避免和上一批相同格子的请求被当成重放。
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public Guid Shortcut {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public long? ExpectedRevision {get;init;}
@@ -145,9 +145,6 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
         var published=context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Failure(LocalCommerceStatus result,string? reason=null,ushort error=4)=>new("LocalCommerce",new LocalCommerceOutcome(result,account,published,Reason:reason,Error:error));
         if(!LocalEntryRules.Owns(account,context.SessionId))return Failure(LocalCommerceStatus.LeaseLost);
-        if(commerce is LocalNpcBuyCommand or LocalSellCommand or LocalDisassembleCommand
-            &&context.Snapshot.Get<LocalChannelState>() is {} merchantChannel&&LocalRaid.IsLobby(merchantChannel.Kind))
-            return Failure(LocalCommerceStatus.Rejected,"No transaction is available at a raid lobby merchant");
         var run=context.Snapshot.Get<LocalDungeonState>();var recovery=context.Snapshot.Get<LocalTownRecovery>();
         bool oculusScene=LocalOculusCommerceRules.IsDungeon(run)||context.Snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Oculus;
         bool town=!oculusScene&&LocalAssetsRules.CanMove(account,run,recovery);
@@ -161,12 +158,18 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
         {
             ILocalCommerceCatalog repairCatalog=catalog;
             bool tool=commerce is LocalEquipmentRepairCommand {Npc:not ushort.MaxValue};
-            bool inventoryAction=tool||LocalMagicSealRules.CanUnsealInDungeon(commerce,account,run,recovery);
+            // 普通出售只结算角色实际持有的物品。洞察商人另核对本局救援状态。
+            bool inventoryAction=tool||LocalMagicSealRules.CanUnsealInDungeon(commerce,account,run,recovery)
+                ||(commerce is LocalInventoryDiscardCommand or LocalDisassembleCommand
+                    ||commerce is LocalSellCommand&&!oculusScene)&&LocalAssetsRules.CanExchangeInDungeon(account,run,recovery);
+            if(town&&commerce is LocalNpcBuyCommand
+                &&context.Snapshot.Get<LocalChannelState>() is {} channel&&LocalRaid.IsLobby(channel.Kind))
+                return Failure(LocalCommerceStatus.Rejected,"No transaction is available at a raid lobby merchant");
             var dungeonRoom=town||oculusScene||deathCoin||inventoryAction?null:LocalDungeonCommerceRules.CurrentRoom(account,run,recovery);
             if(!town && !deathCoin && !inventoryAction && ((!oculusScene&&dungeonRoom is null)
-                ||commerce is not (LocalNpcBuyCommand or LocalSellCommand)&&!(oculusScene&&commerce is LocalEquipmentRepairCommand)))
+                ||commerce is not (LocalNpcBuyCommand or LocalSellCommand or LocalEquipmentRepairCommand)))
                 return Failure(LocalCommerceStatus.Rejected,"Commerce requires a ready town or qualified dungeon merchant",commerce is LocalCashBuyCommand?(ushort)20:(ushort)4);
-            if(!tool&&!oculusScene&&commerce is LocalEquipmentRepairCommand && (run is not null && run.Current(account) && run.Phase!=LocalDungeonPhase.Idle
+            if(!tool&&town&&commerce is LocalEquipmentRepairCommand && (run is not null && run.Current(account) && run.Phase!=LocalDungeonPhase.Idle
                 || recovery is not null && recovery.Current(account)))
                 return Failure(LocalCommerceStatus.Rejected,"Equipment repair is unavailable during dungeon selection or town recovery",0);
             if(commerce is LocalEquipmentRepairCommand repairInput)
@@ -189,7 +192,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             }
             // Validate the current merchant before replay too: a cached transaction
             // cannot authorize another room, run or NPC with the same frame sequence.
-            if(dungeonRoom is not null&&commerce is not LocalEquipmentRepairCommand)
+            if(dungeonRoom is not null&&(commerce is LocalNpcBuyCommand||oculusScene&&commerce is LocalSellCommand))
             {
                 var (npc,shop)=commerce switch
                 {LocalNpcBuyCommand buy=>(buy.Npc,buy.Shop),LocalSellCommand sale=>(sale.Npc,sale.Shop),_=>throw new InvalidDataException("Dungeon commerce command is unsupported")};
@@ -198,7 +201,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 catalog.RequireDungeonShop(account.Selected!,run!.Definition!,dungeonRoom,npc,shop);
             }
             string scene=tool?"repair-tool:"+LocalPotionRules.Scene(account,run)
-                :inventoryAction?"unseal:"+LocalPotionRules.Scene(account,run)
+                :inventoryAction?"inventory:"+LocalPotionRules.Scene(account,run)
                 :deathCoin?$"death-coin:{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{run!.RunId:N}:{run.DeathCycle}"
                 :dungeonRoom is null?$"town:{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{account.Selected.Town}:{account.Selected.Area}"
                 :$"dungeon:{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{run!.RunId:N}:{run.Definition!.Id}:{run.Definition.MazeIndex}:{dungeonRoom.X}:{dungeonRoom.Y}:{dungeonRoom.MapId}:{run.Definition.ResourceHash}";
@@ -462,7 +465,6 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                         next=next with {Mileage=checked(before.Mileage+LocalMileageRules.Earn(before.Cera-next.Cera-hongbao))};
                     status=LocalCommerceStatus.CashBought;break;
                 case LocalSellCommand sale:
-                    if(dungeonRoom is null&&sale.Shortcut==Guid.Empty)catalog.RequireSale(character,sale.Npc,sale.Shop);
                     if(sale.Rows.IsDefault || sale.Rows.Length is <1 or >255 || sale.Rows.Select(r=>(r.List,r.Slot)).Distinct().Count()!=sale.Rows.Length)throw new InvalidDataException("Sale sources invalid or repeated");
                     var debits=ImmutableArray.CreateBuilder<LocalAssetDebit>();long credit=0;
                     foreach(var line in sale.Rows)

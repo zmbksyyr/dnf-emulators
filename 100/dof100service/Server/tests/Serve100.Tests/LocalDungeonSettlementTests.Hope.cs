@@ -34,23 +34,28 @@ internal static partial class LocalDungeonSettlementTests
         return f;
     }
 
+    private static LocalCommerceCatalog HopeShops(PvfResourceProvider pvf,IConfiguration settings)
+    {
+        var shops=new LocalCommerceCatalog(pvf);bool strict=ResourcePins.Strict;
+        try{ResourcePins.Strict=settings.GetValue("Resources:StrictContentPins",true);shops.Prepare();}
+        finally{ResourcePins.Strict=strict;}
+        return shops;
+    }
     private static async Task HopeMarket()
     {
         using var config=EffectiveConfiguration.Load(Program.Root);
         using var pvf=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
-        var shops=new LocalCommerceCatalog(pvf);bool strict=ResourcePins.Strict;
-        try{ResourcePins.Strict=config.Settings.GetValue("Resources:StrictContentPins",true);shops.Prepare();}
-        finally{ResourcePins.Strict=strict;}
+        var shops=HopeShops(pvf,config.Settings);
         var f=await HopeHarlem(5936,5962,6045,6356);
         var hero=f.Account.Selected!;
         const uint npc=100000175,shop=100000065,box=10307918,fragment=10307438;
         var earlier=hero with {Gameplay=hero.Gameplay with {Quests=hero.Gameplay.Quests with
             {Cleared=hero.Gameplay.Quests.Cleared.Remove(6356)}}};
-        shops.RequireSale(earlier,611,100000000);
-        Check.Throws<InvalidDataException>(()=>shops.RequireSale(earlier,npc,shop));
-        Check.Throws<InvalidDataException>(()=>shops.RequireSale(hero,611,100000000));
-        Check.Throws<InvalidDataException>(()=>shops.RequireSale(hero with {Area=4},npc,shop));
-        Check.Throws<InvalidDataException>(()=>shops.RequireSale(hero,npc,100000000));
+        shops.RequirePurchaseShop(earlier,611,100000000);
+        Check.Throws<InvalidDataException>(()=>shops.RequirePurchaseShop(earlier,npc,shop));
+        Check.Throws<InvalidDataException>(()=>shops.RequirePurchaseShop(hero,611,100000000));
+        Check.Throws<InvalidDataException>(()=>shops.RequirePurchaseShop(hero with {Area=4},npc,shop));
+        Check.Throws<InvalidDataException>(()=>shops.RequirePurchaseShop(hero,npc,100000000));
         foreach(uint item in new uint[]{10307549,10307548,10307684,10307685,box})
             Check.True(shops.ResolveNpc(hero,npc,shop,item).Purchase?.Payments is [{Count:500,Template.TemplateId:fragment}]);
         var material=shops.ResolveNpc(hero,npc,shop,box).Purchase!.Payments.Single().Template;
@@ -165,8 +170,10 @@ internal static partial class LocalDungeonSettlementTests
     }
     private static async Task HopeRun()
     {
-        var d=OperationHopeRouteTests.LoadLayouts()[0];var f=await HopeFixture(156);
-        using var pvf=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        var layouts=OperationHopeRouteTests.LoadLayouts();
+        var d=layouts[0];var f=await HopeFixture(156);
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        using var pvf=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
         var items=new LocalPvfItemTemplates(pvf);
         var drops=new HopeDrops(OperationHopeDropTests.ReadDrops(pvf,items));
         var entry=new LocalDungeonExecutor(f.Store,new HopeTowns(),new HopeCatalog(d),new FoundationExecutor(),f.Store,f.Quests,true);
@@ -179,7 +186,30 @@ internal static partial class LocalDungeonSettlementTests
         Check.Equal(LocalDungeonStatus.EntryStarted,(await Do(enter)).Result);
         Check.Equal(LocalDungeonStatus.EntryReplay,(await Do(enter with {Difficulty=2})).Result);
         Check.Equal((1,1),LocalHopeAdmission.Used(f.Assets,f.Run.HopePeriod!.Value));
+        // 一条路线不会经过所有分支，先核对四种检查器在 PVF 里的实际出生位。
+        var checks=new HashSet<uint>();
+        var checkerMaps=new HashSet<uint>();
+        foreach(var layout in layouts)
+        foreach(var map in layout.Rooms)
+        for(int i=0;i<map.Monsters.Length;i++)
+        {
+            if(map.Monsters[i].Code is <109006519 or >109006522)continue;
+            checks.Add(map.Monsters[i].Code);
+            checkerMaps.Add(map.MapId);
+            var run=f.Run with {Definition=layout,Room=map};
+            var first=LocalDungeonNavigation.ActorBase(run);
+            var actor=checked((ushort)(first+i));
+            ushort Cleanup(ushort key,byte reason)=>LocalDungeonCombatRules.CommittedCleanupBoss(
+                f.Account,f.Assets,run,map,cleanupActor:key,endingReport:Report(key,ushort.MaxValue,reason));
+            Check.Equal(actor,Cleanup(actor,7));
+            Check.True(!LocalDungeonCombatRules.RoomCleared(run with {DeadActors=[actor]},map));
+            Check.Throws<InvalidDataException>(()=>Cleanup(actor,6));
+            Check.Throws<InvalidDataException>(()=>Cleanup(first,7));
+        }
+        Check.Equal(4,checks.Count);
+        Check.Equal(12,checkerMaps.Count);
         ushort expected=156,boss=0;
+        int removals=0;
         for(int step=0;step<8;step++)
         {
             Check.Equal(LocalDungeonStatus.Loaded,(await Do(new LocalDungeonLoadedCommand())).Result);
@@ -188,11 +218,23 @@ internal static partial class LocalDungeonSettlementTests
             for(int i=0;i<room.Monsters.Length;i++)
             {
                 var actor=checked((ushort)(first+i));
-                var effect=await Combat(f,Death(actor,f.Account.Selected!.Id),drops:drops);
+                bool checker=checks.Contains(room.Monsters[i].Code);
+                var report=checker?Report(actor,ushort.MaxValue,7):Death(actor,f.Account.Selected!.Id);
+                var effect=await Combat(f,report,drops:drops);
                 Check.True(effect.Prepared is not null,((LocalDungeonCombatOutcome?)effect.Outcome)?.Reason??"Missing Hope combat preparation");
-                f.Apply(effect);
+                var result=(LocalDungeonCombatOutcome)f.Apply(effect).Outcome!;
+                if(checker)
+                {
+                    removals++;
+                    Check.True(result.Result==LocalDungeonCombatStatus.Accepted&&result.ExperienceAward==0&&result.Drops.IsEmpty);
+                    var receipt=LocalDungeonCombatRules.ReadCommittedDeath(f.Account,f.Assets,f.Run,room,actor);
+                    Check.True(receipt.CleanupBossActor==actor&&receipt.ExperienceAward==0&&receipt.Drops.IsEmpty&&receipt.QuestDrop is null);
+                    var replay=(LocalDungeonCombatOutcome)f.Apply(await Combat(f,report,drops:drops)).Outcome!;
+                    Check.True(replay.Result==LocalDungeonCombatStatus.Replay&&replay.ExperienceAward==0&&replay.Drops.IsEmpty);
+                }
                 if(room.Monsters[i].Type==3)boss=actor;
             }
+            Check.True(f.Run.ClearedRooms.Contains((room.X,room.Y)));
             Check.Equal(step==7,f.Run.DungeonCleared);
             if(step==7)break;
             var next=d.Rooms.Single(r=>r.MapId==d.Hope!.Cells[room.MapId].Exits[0]);
@@ -202,6 +244,7 @@ internal static partial class LocalDungeonSettlementTests
             if(LocalOperationHope.Paid(d,next))expected-=4;
             Check.Equal(expected,f.Account.Selected!.Gameplay.Progression.Fatigue);
         }
+        Check.True(removals>0);
         Check.Equal((ushort)140,expected);
         var gear=f.Run.GroundDrops.Values.Single(o=>o.Reward.Template?.Kind is LocalItemKind.Equipment or LocalItemKind.Weapon);
         var pickup=new LocalDungeonPickupExecutor(f.Store,new FoundationExecutor());
@@ -230,5 +273,18 @@ internal static partial class LocalDungeonSettlementTests
         Check.Equal(1,assets.Items.Count(i=>i.Template.TemplateId==gear.Reward.Template!.TemplateId));
         Check.Equal((1,1),LocalHopeAdmission.Used(assets,f.Run.HopePeriod!.Value));
         Check.True(LocalHopeAdmission.CanClear(assets,f.Run));
+        var shops=HopeShops(pvf,config.Settings);
+        foreach(var layout in layouts)
+        foreach(var terminal in layout.Rooms.Where(layout.IsBossRoom))
+            shops.RequireDungeonShop(f.Account.Selected!,layout,terminal,1000,1000);
+        var sell=new LocalCommerceExecutor(f.Store,shops,items,new FoundationExecutor());
+        var item=assets.Items.Single(i=>i.Template.TemplateId==gear.Reward.Template!.TemplateId);
+        var sale=new LocalSellCommand(452,1000,1000,[new(0,item.Slot,1)]);
+        var sold=(LocalCommerceOutcome)f.Apply(await sell.ExecuteAsync(sale,f.Context,default)).Outcome!;
+        Check.True(sold.Result==LocalCommerceStatus.Sold,sold.Reason??sold.Status);
+        var after=await cold.ReadAssetsAsync(f.Account,default);
+        Check.Equal(assets.Gold+shops.SalePrice(item.Template.TemplateId,f.Account.Selected!.Id),after.Gold);
+        Check.True(!after.Items.Any(i=>i.InstanceId==item.InstanceId));
+        Check.True(f.Run.DungeonCleared&&LocalHopeAdmission.CanClear(after,f.Run));
     }
 }

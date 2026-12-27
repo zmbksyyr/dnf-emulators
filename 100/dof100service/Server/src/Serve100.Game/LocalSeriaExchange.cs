@@ -22,7 +22,7 @@ public static class LocalSeriaExchangeRules
         LocalAssetsRules.Validate(before,account);
         var buyer=account.Selected!;var request=proof.Request;
         var offer=catalog.SeriaExchange??throw new InvalidDataException("Seria exchange product is unavailable");
-        catalog.RequireSale(buyer,request.Npc,request.Shop);
+        catalog.RequirePurchaseShop(buyer,request.Npc,request.Shop);
         if(request.Npc!=2||request.Shop!=15||request.Template!=Product||request.Count!=1
             ||account.Phase!=LocalEntryPhase.TownReady||buyer.Town!=38||buyer.Area!=1
             ||offer.Product.TemplateId!=Product||offer.Material.TemplateId!=Material||offer.Cost!=32||offer.Limit!=1

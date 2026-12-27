@@ -9,7 +9,7 @@ internal static partial class LocalGameplayRulesTests
 {
     // 3830「为了前往寂静城」：parent QuestClear(2) -> 3831 在宫殿见皇女艾丽婕(133)、
     // 3832 到达克洛诺斯岛临时机场的纳维罗·尤尔根(344)范围。客户端到达后只发父任务
-    // trigger=0 确认，不投影完成按钮；白名单确认后 Remaining 归零才会继续完成。
+    // trigger=0 确认，不投影完成按钮；确认到达后 Remaining 归零才会继续完成。
     private static async Task SilentCityParent()
     {
         var first=LocalQuestCatalog.Parse(3831,MeetNpc.Replace("[normal]","[sub]")
@@ -59,9 +59,9 @@ internal static partial class LocalGameplayRulesTests
         foreach(ushort id in new ushort[]{3830,3831,3832})Check.Equal((byte)1,account.Selected.Gameplay.Quests.Cleared.GetValueOrDefault(id));
         Check.Equal((ushort)3832,JsonSerializer.Deserialize<LocalQuestCompletionReceipt>(assets.Receipts["quest:3830"].Result)!.TerminalQuestId);
         Check.Equal((ushort)3830,JsonSerializer.Deserialize<LocalQuestCompletionReceipt>(assets.Receipts["quest:3832"].Result)!.ParentQuestId);
-        Check.True(!LocalQuestTownHandInParent.Supported(parent,new QuestCatalog(parent,first,last with {Data=[344,50,50]})));
+        Check.True(!LocalQuestTownHandInParent.Supported(parent,new QuestCatalog(parent,first,last with {Data=[344,0,50]})));
         Check.True(!LocalQuestTownHandInParent.Supported(parent,new QuestCatalog(parent,first,last with {Kind=LocalQuestKind.MeetNpc})));
-        Check.True(!LocalQuestTownHandInParent.Supported(parent,new QuestCatalog(parent,first with {Data=[56]},last)));
+        Check.True(!LocalQuestTownHandInParent.Supported(parent,new QuestCatalog(parent,first with {Data=[0]},last)));
         var replay=Commit(await Execute(new LocalQuestCompleteCommand(3830)));
         Check.Equal(LocalGameplayStatus.Completed,replay.Result);
     }

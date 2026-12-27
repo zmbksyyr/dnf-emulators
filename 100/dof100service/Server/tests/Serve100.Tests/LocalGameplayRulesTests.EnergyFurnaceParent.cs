@@ -9,7 +9,7 @@ internal static partial class LocalGameplayRulesTests
 {
     // I-0121：3851「能源熔炉」= 副本首子 3852（副本 193 清图 70486，已在副本里完成，
     // 回执带 run id + room-clear 收据）+ 城镇末子 3853（回城找梅丽 347 的 MeetNpc）。
-    // 客户端在梅丽处只发父任务 trigger=0 确认；白名单确认后 Remaining 归零，客户端才会
+    // 客户端在梅丽处只发父任务 trigger=0 确认；核对清图回执后 Remaining 归零，客户端才会
     // 继续发父任务完成，服务端在同一事务里联合完成 3853+3851。
     private static async Task EnergyFurnaceParent()
     {
@@ -26,7 +26,7 @@ internal static partial class LocalGameplayRulesTests
         Check.True(first.Data.SequenceEqual(new[]{70486}));
         Check.True(!LocalQuestTownHandInParent.Supported(parent with {Data=[3852]},catalog));
         Check.True(!LocalQuestTownHandInParent.Supported(parent,new QuestCatalog(parent,first with {DestinationDungeons=[194]},last)));
-        Check.True(!LocalQuestTownHandInParent.Supported(parent,new QuestCatalog(parent,first,last with {Data=[348]})));
+        Check.True(LocalQuestTownHandInParent.Supported(parent,new QuestCatalog(parent,first,last with {Data=[348]})));
 
         var seeded=await Seed("ENERGYFURNACE",true);
         var account=seeded.Account;var store=seeded.Store;

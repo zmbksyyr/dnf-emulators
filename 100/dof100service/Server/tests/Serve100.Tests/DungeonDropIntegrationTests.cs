@@ -32,6 +32,8 @@ internal static partial class DungeonDropIntegrationTests
         yield return("Native APC summon TCP consumes C44 then confirms FFFF death once with rewards and rejects unbound actor",()=>SummonDeathTcp());
         yield return("Native APC summon unknown COMMIT keeps durable debit but publishes no source or success callback",()=>SummonDeathTcp(true));
         yield return("Dungeon synthetic TCP death rollback frozen equipment gold pickup replay packet order and reconnect",DeathAndPickup);
+        yield return("Dungeon TCP full equipment bag retains gear on ground despite free quick slots",EquipmentQuickPickup);
+        yield return("Dungeon TCP full consumable bag uses first quick slot once and survives reconnect",ConsumableQuickPickup);
         yield return("Native ground consumables TCP preserve full core pickup rollback stack UID and replay",ConsumableDrops);
         yield return("Native zero-durability medal TCP freezes equipment core and preserves pickup rollback replay and reconnect",MedalDrops);
         yield return("Native scalar skill weapon TCP pickup preserves full permission through rollback replay and reconnect",QualifiedWeaponDrops);
@@ -68,6 +70,40 @@ internal static partial class DungeonDropIntegrationTests
     private static readonly byte[] GoldPickup=Convert.FromHexString("0100930100000000000000000000000000000000");
     private static byte[] Death(ushort actor,ushort owner)
     {var body=new byte[74];BinaryPrimitives.WriteUInt32LittleEndian(body,actor);BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4),owner);return body;}
+
+    private static async Task EquipmentQuickPickup()
+    {
+        await using var f=await Fixture.Create();
+        ushort id=await SeedSealInventory(f,new LocalAssetGrant(Equipment,32,new(123,45)));
+        using var socket=await f.Open();await LocalEntryTests.List(socket);await SelectTown(f,socket,id,3);await Enter(f,socket,id,6);
+        Check.Equal(32,f.Assets.Items.Length);Check.True(f.Assets.Items.All(row=>row.Slot>=9));
+        AssertGroundNotice(await Kill(socket,Death(402,id),20,10),402,id,0x01920001,1,ItemReward);
+        var drop=f.Run.GroundDrops[0x01920001];long revision=f.Character.Revision;
+        await LocalEntryTests.Send(socket,43,ItemPickup,22);
+        Check.Bytes([0,4,0],(await LocalEntryTests.ReadExpected(socket,1,43,22)).Body);await Barrier(socket,23);
+        Check.Equal(drop,f.Run.GroundDrops[drop.ObjectKey]);Check.Equal(revision,f.Character.Revision);
+        var durable=await f.Store.ReadAssetsAsync(f.Account,f.Token);
+        Check.Equal(32,durable.Items.Length);Check.True(durable.Items.All(row=>row.Slot>=9));
+    }
+    private static async Task ConsumableQuickPickup()
+    {
+        var potion=PotionTests.Template(11);
+        await using var f=await Fixture.Create(dropCatalog:new WorldPrefix(potion));
+        ushort id=await SeedInventory(f,false,new LocalAssetGrant(PotionTests.Template(10),99*32,new(0,0)));
+        using var socket=await f.Open();await LocalEntryTests.List(socket);await SelectTown(f,socket,id,3);await Enter(f,socket,id,6);
+        var occupied=f.Assets.Items;Check.Equal(32,occupied.Length);Check.True(occupied.All(row=>row.Slot>=65));
+        AssertSealGround(await Kill(socket,Death(402,id),20,10),402,id,0x01920001,1,11);
+        var pickup=await PickupSeal(socket,ItemPickup,22,id,3,11,1);
+        var item=f.Assets.Items.Single(x=>x.Slot==3);Check.Equal(potion,item.Template);Check.True(item.InstanceId!=Guid.Empty);
+        Check.True(f.Run.GroundDrops.IsEmpty);
+        long revision=f.Character.Revision;
+        var replay=await PickupSeal(socket,ItemPickup,24,id,3,11,1,replay:true);
+        Check.Bytes(pickup.Bag,replay.Bag);Check.Equal(revision,f.Character.Revision);
+        socket.Dispose();await Check.Eventually(()=>f.Server.ActiveConnections==0);
+        using var reconnect=await f.Open();await LocalEntryTests.List(reconnect);await SelectTown(f,reconnect,id,30);
+        Check.Equal(33,f.Assets.Items.Length);
+        foreach(var row in occupied.Append(item))Check.True(LocalItemRules.Same(row,f.Assets.Items.Single(x=>x.Slot==row.Slot)));
+    }
 
     private static async Task DeathAndPickup()
     {
@@ -249,7 +285,8 @@ internal static partial class DungeonDropIntegrationTests
             (6009U,"`[only effect]` 0",7),(6010U,"`[material]` 3",8),(6011U,"`[material]` 3",9),
             (10154434U,"`[material expert job]` 1",10),(10154436U,"`[material expert job]` 1",11)})
         {
-            int expiry=sourceKind==3?checked((int)new DateTimeOffset(2030,1,1,6,0,0,TimeSpan.FromHours(8)).ToUnixTimeSeconds()):0;
+            // LocalItemTemplate.ResourceExpiration projects positive PVF deadlines to the client maximum.
+            int expiry=sourceKind==3?int.MaxValue:0;
             string script="[grade]\n5\n[rarity]\n0\n[creation rate]\n100\n[minimum level]\n1\n"
                 +"[attach type]\n`[free]`\n[usable job]\n`[all]`\n[stack limit]\n100\n[stackable type]\n"+type+"\n";
             if(sourceKind==3)script+="[expiration date]\n`2030-01-01 06:00:00`\n";

@@ -66,6 +66,17 @@ public static class LocalAssetsModule
             ValueTask Reply(byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,20,packet.Sequence,body),token);
         }
     }
+    // Only send a replacement bag after the character's expiry transaction commits.
+    internal static async ValueTask ExpireBagAsync(RouteContext context,LocalAssetsSnapshot bag,CancellationToken token)
+    {
+        var snapshot=context.Session.Snapshot;
+        if(snapshot.Get<LocalAccountSnapshot>() is not {} account || !bag.Current(account)
+            || !LocalDungeonCommerceRules.CanManageBag(account,snapshot.Get<LocalDungeonState>(),snapshot.Get<LocalTownRecovery>()))return;
+        var effect=await context.Session.SubmitAsync(new LocalInventoryExpiryCommand(),token);
+        if(effect.Outcome is not LocalAssetsOutcome {Result:LocalAssetsStatus.Projected,ApplyAccount:true,Assets:{} after})return;
+        await Notice(context,0,13,BagPacket(after),token);
+        await LocalItemProtectionModule.ReplayLocksAsync(context,0,after,token);
+    }
     private sealed class ProjectionHandler(IFrameHandler entry) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)

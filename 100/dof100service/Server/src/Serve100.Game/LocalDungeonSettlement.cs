@@ -322,8 +322,7 @@ public static class LocalDungeonSettlementRules
                 if(run.DeadActors.Contains(actor))return actor;
             }
         }
-        // 没有 Type3 Boss 的 Boss 房只靠单只脚本标记怪（Type0，如诞生之圣所5109
-        // map312116 的 74669）触发通关：只对白名单副本放行（与 DungeonClearEvidence 一致）。
+        // 没有 Type3 的普通终点全灭后，选取确定的首个阻塞演员作结算确认。
         if(LocalDungeonCombatRules.MarkerRoomClear(definition,room,
             i=>run.DeadActors.Contains(checked((ushort)(first+i)))))
         {
@@ -391,10 +390,9 @@ public static class LocalDungeonSettlementRules
                 &&LocalDungeonCombatRules.DungeonClearPlaceholderRoom(definition,room);
             if(!placeholderClear&&(bossIndex<0 || bossIndex>=room.Monsters.Length || !run.DeadActors.Contains(bossActor)))
                 throw new InvalidDataException("Boss confirmation is outside this run's committed spawn");
-            // 单只 Type0 脚本标记 Boss（诞生之圣所5109 map312116 的74669）：只对白名单副本放行，
-            // 与 DungeonClearEvidence 同一约束。
+            // 同战斗提交一样检查 PVF 终点、本房阻塞生成物和已提交的击杀。
             bool markerClear=bossIndex>=0&&bossIndex<room.Monsters.Length
-                &&room.Monsters[bossIndex] is {Type:0,BlocksRoom:true,Dummy:false}
+                &&room.Monsters[bossIndex] is {Type:<3,BlocksRoom:true,Dummy:false}
                 &&run.DeadActors.Contains(bossActor)
                 &&LocalDungeonCombatRules.MarkerRoomClear(definition,room,
                     n=>run.DeadActors.Contains(checked((ushort)(LocalDungeonNavigation.ActorBase(run)+n))));
@@ -1019,10 +1017,9 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                     &&boss.Actor==LocalDungeonNavigation.ActorBase(run)+cleanup.Index;
                 // 通关用假 Boss(75100) 与遗忘之森(7157) 的脚本怪都是 Type0：它们的确认
                 // 是副本通关确认，不是普通对象点击，必须允许进入结算 entry。
-                // 没有 Type3 Boss 的脚本标记 Boss 房（诞生之圣所5109 map312116 的74669）：
-                // 唯一阻塞标记怪的击杀就是副本通关确认。
-                bool markerConfirmation=target is {Type:0,Dummy:false}
-                    &&room.X==run.Definition!.BossX&&room.Y==run.Definition.BossY
+                // 无 Type3 的终点完成清场后才把阻塞演员的确认送入结算。
+                bool markerConfirmation=run.DungeonCleared&&target is {Type:<3,BlocksRoom:true,Dummy:false}
+                    &&run.Definition.IsBossRoom(room)
                     &&room.Monsters.All(m=>m.Type!=3)&&run.DeadActors.Contains(boss.Actor);
                 bool dungeonClearConfirmation=target.Code==LocalDungeonCombatRules.DungeonClearFakeBossCode
                     ||target.Dummy||markerConfirmation

@@ -2,6 +2,9 @@ namespace Serve100.Game;
 
 public static class LocalDungeonCommerceRules
 {
+    public static bool CanManageBag(LocalAccountSnapshot account,LocalDungeonState? run,LocalTownRecovery? recovery)
+        =>LocalAssetsRules.CanMove(account,run,recovery)||LocalAssetsRules.CanExchangeInDungeon(account,run,recovery);
+
     // Delilah's resource says visible on dungeon clear. Town return coordinates
     // are deliberately retained during a run and cannot prove shop permission.
     public static LocalDungeonRoom? CurrentRoom(LocalAccountSnapshot account,LocalDungeonState? run,LocalTownRecovery? recovery=null)
