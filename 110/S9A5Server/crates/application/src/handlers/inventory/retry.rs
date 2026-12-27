@@ -50,12 +50,24 @@ impl App {
             let base = self.main_bag_template_for(&role)?;
             if op == wire::consumables::USE {
                 let request = wire::consumables::UseItem::parse(body)?;
+                let items = &self.resources.items;
                 packets.push(inventory::bag_slot_update(
                     request.slot,
                     request.source,
                     &assets,
-                    &self.resources.items,
+                    items,
                 )?);
+                // 来源可能已经耗尽或换槽，按请求中的客户端编号恢复配方产物。
+                let recipe = items
+                    .get(request.template)
+                    .ok()
+                    .into_iter()
+                    .chain(items.definitions())
+                    .find(|item| item.client_material == Some(request.template))
+                    .and_then(|item| item.use_recipe.as_ref());
+                if recipe.is_some_and(|recipe| recipe.reward.is_some()) {
+                    packets.push(inventory::main_inventory(base, &assets, items)?);
+                }
             } else if op == reinforcement::USE_TICKET {
                 packets.push(inventory::main_inventory(
                     base,

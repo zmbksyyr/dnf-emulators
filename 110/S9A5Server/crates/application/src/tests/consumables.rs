@@ -69,6 +69,93 @@ fn v50_shop_recovery_items_from_bag_and_shortcut() {
 }
 
 #[test]
+fn recipe_retry_restores_live_rewards_with_empty_or_replaced_source() -> anyhow::Result<()> {
+    use game::inventory::{BAG_MATERIAL_SLOTS, Position};
+
+    let items = std::env::temp_dir().join(format!("s9a5-recipe-retry-{}.json", std::process::id()));
+    std::fs::write(&items, br#"[
+        {"template":101,"name":"Packet","max_stack":10,"client_material":810101,"bag_page":"consumables",
+         "consumable":true,"use_recipe":{"reward":{"template":103,"quantity":3},"cooldown_group":9,"cooldown_seconds":10,"scene":"town"}},
+        {"template":810101,"name":"Replacement","max_stack":10,"client_material":810102,"bag_page":"consumables"},
+        {"template":103,"name":"Crystal","max_stack":10,"client_material":3033,"bag_page":"materials"},
+        {"template":104,"name":"Filler","max_stack":1,"client_material":810104,"bag_page":"materials"}
+    ]"#)?;
+    let app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        items: Some(items.clone()),
+        shared_materials: true,
+        ..Config::default()
+    })?;
+    std::fs::remove_file(items)?;
+    let catalog = &app.resources.items;
+    let full = app.db.edit_assets(2, 0, |assets, _| {
+        assets.grant(catalog.get(101)?, 1, Value::Null)?;
+        assets.grant(catalog.get(103)?, 9, Value::Null)?;
+        assets.grant(
+            catalog.get(104)?,
+            BAG_MATERIAL_SLOTS.len() as u32,
+            Value::Null,
+        )
+    })?;
+    let (mut session, _) = login(&app, 11, 1);
+    let mut body = [0; 15];
+    body[0] = 65;
+    body[7..11].copy_from_slice(&810101u32.to_le_bytes());
+    let mut recent = RecentRequests::default();
+    let mut send = |at| recent.dispatch(&app, &mut session, USE, 1, &body, at);
+    let error = send(100).unwrap_err();
+    assert!(format!("{error:#}").contains("背包空间不足"));
+    assert_eq!(app.db.assets(2)?, full);
+
+    let private = Position::bag(120)?;
+    app.db.edit_assets(2, full.revision, |assets, _| {
+        assets.transfer(catalog, private, Position::warehouse(0)?, 0)
+    })?;
+    let read = |packet: &wire::Packet, slot: u16| {
+        let header = match packet.id {
+            13 => 5,
+            14 => 3,
+            _ => panic!("缺少背包回执"),
+        };
+        packet.body[header..]
+            .chunks_exact(203)
+            .find(|row| wire::u16at(row, 0).unwrap() == slot)
+            .map(|row| (u32at(row, 2).unwrap(), u32at(row, 6).unwrap()))
+    };
+    let paid = send(100)?;
+    assert_eq!((paid[0].body[0], paid[1].id, paid[2].id), (1, 14, 14));
+    assert_eq!(read(&paid[1], 65), Some((u32::MAX, 0)));
+    assert_eq!(read(&paid[2], 363), Some((3033, 10)));
+    assert_eq!(read(&paid[2], 121), Some((3033, 2)));
+    let saved = app.db.assets(2)?;
+    assert_eq!(saved.cooldowns.get(&9), Some(&110));
+    let empty = send(110)?;
+    assert_eq!(&empty[0].body[..3], &[0, 123, 0]);
+    assert_eq!(empty[1], paid[1]);
+    assert_eq!(empty[2].id, 13);
+    assert_eq!(read(&empty[2], 363), Some((3033, 10)));
+    assert_eq!(read(&empty[2], 121), Some((3033, 2)));
+    assert_eq!(app.db.assets(2)?, saved);
+
+    let changed = app.db.edit_assets(2, saved.revision, |assets, _| {
+        // 替补物品的内部编号恰好等于原请求中的客户端编号。
+        assets.grant(catalog.get(810101)?, 4, Value::Null)?;
+        assets.transfer(catalog, Position::shared_material(363)?, private, 2)?;
+        assets.credit(17)
+    })?;
+    let replay = send(120)?;
+    assert_eq!(replay[0], empty[0]);
+    assert_eq!((replay[1].id, replay[2].id), (14, 13));
+    assert_eq!(read(&replay[1], 65), Some((810102, 4)));
+    assert_eq!(read(&replay[2], 65), Some((810102, 4)));
+    assert_eq!(read(&replay[2], 363), Some((3033, 8)));
+    assert_eq!(read(&replay[2], 121), Some((3033, 4)));
+    assert_eq!(read(&replay[2], 0), Some((0, u32::try_from(changed.gold)?)));
+    assert_eq!(app.db.assets(2)?, changed);
+    Ok(())
+}
+
+#[test]
 fn use_from_bag_and_shortcut_persists_shared_cooldown_atomically() {
     let base = std::env::temp_dir().join(format!("s9a5-use-{}", std::process::id()));
     let items = base.with_extension("json");
