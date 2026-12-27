@@ -1,6 +1,72 @@
 use super::*;
 
 #[test]
+fn weapon_bead_rejects_an_unqualified_offhand_and_accepts_main_hand() -> anyhow::Result<()> {
+    use crate::replay::RecentRequests;
+    use game::inventory::Position;
+    use wire::enchant::APPLY_BEAD;
+
+    let mut app = App::fixture(Path::new(":memory:"), None)?;
+    let items = &mut app.resources.items;
+    items.append_debug_items(
+        br#"[
+        {"template":701,"name":"Blade","max_stack":1,"equipment_slot":0,
+         "client_equipment":{"template":811701,"durability":48}},
+        {"template":702,"name":"Weapon bead","max_stack":5,"client_material":811702,
+         "bag_page":"consumables","enchant_bead":{"card":3600,"slots":[0]}}
+    ]"#,
+    )?;
+    let before = app.db.edit_assets(1, 0, |assets, _| {
+        assets.grant(items.get(701)?, 1, Value::Null)?;
+        assets.grant(items.get(702)?, 2, Value::Null)
+    })?;
+    let (mut session, _) = crate::tests::login(&app, 11, 0);
+    let mut movement = charm_move(9, 811701, 3, 24, 0);
+    movement[7] = 1;
+    assert!(app.dispatch(&mut session, 19, &movement, 1).is_err());
+    assert_eq!(app.db.assets(1)?, before);
+    movement[12] = 12;
+    app.dispatch(&mut session, 19, &movement, 1)?;
+
+    // 旧存档即使已把武器放在副手，也不能替代角色的副手资格。
+    let place = |revision, slot| {
+        app.db.edit_assets(1, revision, |assets, _| {
+            let weapon = assets.items.iter_mut().find(|i| i.template == 701).unwrap();
+            weapon.position = Position::worn(slot)?;
+            Ok(())
+        })
+    };
+    let stale = place(before.revision + 1, 12)?;
+    let mut recent = RecentRequests::default();
+    let mut body = [0, 65, 0, 3, 24, 0, 0, 0, 0, 0];
+    let error = recent
+        .dispatch(&app, &mut session, APPLY_BEAD, 10, &body, 2)
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("目标不满足普通宝珠附魔条件"));
+    assert_eq!(app.db.assets(1)?, stale);
+
+    let mut expected = place(stale.revision, 0)?;
+    body[4] = 12;
+    let applied = recent.dispatch(&app, &mut session, APPLY_BEAD, 10, &body, 2)?;
+    assert_eq!(&applied[0].body[..5], &[3, 1, 0, 12, 0]);
+    assert_eq!(wire::u32at(&applied[0].body, 17)?, 3600);
+    assert_eq!(applied[2], wire::a(APPLY_BEAD, [1, 3, 12, 0]));
+    expected.revision += 1;
+    for item in &mut expected.items {
+        match item.template {
+            701 => item.metadata["enchant_card"] = 3600.into(),
+            702 => item.quantity -= 1,
+            _ => (),
+        }
+    }
+    assert_eq!(app.db.assets(1)?, expected);
+    let retry = recent.dispatch(&app, &mut session, APPLY_BEAD, 10, &body, 3)?;
+    assert_eq!(retry[1..3], applied[..2]);
+    assert_eq!(app.db.assets(1)?, expected);
+    Ok(())
+}
+
+#[test]
 fn single_guardian_gem_stays_with_the_medal_across_exchange_and_replay() -> anyhow::Result<()> {
     use game::inventory::Position;
     use wire::inventory::MOUNT_GUARDIAN_GEM;

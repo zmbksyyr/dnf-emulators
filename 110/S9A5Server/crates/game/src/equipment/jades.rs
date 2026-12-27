@@ -4,9 +4,9 @@ use anyhow::{Context, Result, ensure};
 use resources::items::{ItemCatalog, JadeDefinition};
 use serde_json::{Value, json};
 
-pub(crate) fn grant_options(definition: &JadeDefinition, metadata: Value) -> Result<Value> {
+pub(crate) fn grant_options(definition: &JadeDefinition, mut metadata: Value) -> Result<Value> {
     if metadata.is_null() {
-        return Ok(json!({ "jade_options": definition.default_options() }));
+        metadata = json!({ "jade_options": definition.default_options() });
     }
     validate_options(definition, &metadata)?;
     Ok(metadata)
@@ -62,4 +62,18 @@ impl Assets {
         self.items[source].position = to;
         Ok(())
     }
+}
+
+#[test]
+fn granted_real_jade_options_survive_validation() -> Result<()> {
+    let jade: JadeDefinition = serde_json::from_value(json!({
+        "options": 1, "colors": ["Real"],
+        "pools": [{"color":"Real", "code":1, "min":-7, "max":0, "special":false}]
+    }))?;
+    let mut metadata = grant_options(&jade, Value::Null)?;
+    let options = validate_options(&jade, &metadata)?;
+    assert_eq!(options[4] as i8, -1);
+    metadata["jade_options"][4] = json!(0);
+    assert!(grant_options(&jade, metadata).is_err());
+    Ok(())
 }

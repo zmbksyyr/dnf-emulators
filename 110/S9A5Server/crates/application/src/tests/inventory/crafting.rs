@@ -364,6 +364,7 @@ fn fixed_forging_ticket_preserves_weapon_and_consumes_once() {
 #[test]
 fn fixed_tickets_reject_worn_avatar_and_apply_to_weapon_once() {
     use crate::{Config, replay::RecentRequests, tests::login};
+    use game::inventory::Position;
     use wire::{forging::FORGE, reinforcement::USE_TICKET};
 
     let path = std::env::temp_dir().join(format!("s9a5-ticket-target-{}.json", std::process::id()));
@@ -392,6 +393,13 @@ fn fixed_tickets_reject_worn_avatar_and_apply_to_weapon_once() {
         .edit_assets(1, 0, |assets, _| {
             for template in 400..=403 {
                 assets.grant(app.resources.items.get(template)?, 1, Value::Null)?;
+            }
+            for template in 402..=403 {
+                assets.grant(
+                    app.resources.items.get(template)?,
+                    2,
+                    json!({"reserved":true}),
+                )?;
             }
             Ok(())
         })
@@ -429,17 +437,35 @@ fn fixed_tickets_reject_worn_avatar_and_apply_to_weapon_once() {
 
         body[offset + 1] = 12;
         body[offset + 3..offset + 7].copy_from_slice(&811400u32.to_le_bytes());
+        let (slot, field, level) = if op == USE_TICKET {
+            (64, "reinforcement", 11)
+        } else {
+            (65, "forging", 8)
+        };
+        // 同款预约券换入请求槽，不能扣预约券，也不能改扣已移到其他槽的普通券。
+        let source = Position::bag(slot).unwrap();
+        let swap = |revision| {
+            app.db
+                .edit_assets(1, revision, |assets, _| {
+                    assets.transfer(&app.resources.items, source, Position::bag(slot + 2)?, 0)
+                })
+                .unwrap()
+        };
+        let reserved = swap(expected.revision);
+        assert!(
+            recent
+                .dispatch(&app, &mut session, op, seq, body, 2)
+                .is_err()
+        );
+        assert_eq!(app.db.assets(1).unwrap(), reserved);
+        expected = swap(reserved.revision);
         let applied = recent
             .dispatch(&app, &mut session, op, seq, body, 2)
             .unwrap();
         assert_eq!(applied[0].body[0], 1);
-        let (ticket, field, level) = if op == USE_TICKET {
-            (402, "reinforcement", 11)
-        } else {
-            (403, "forging", 8)
-        };
+        assert_eq!(wire::u32at(&applied[0].body, 3 + offset).unwrap(), 0);
         expected.revision += 1;
-        expected.items.retain(|item| item.template != ticket);
+        expected.items.retain(|item| item.position != source);
         let blade = expected
             .items
             .iter_mut()

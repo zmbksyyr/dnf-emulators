@@ -73,7 +73,7 @@ impl JadeDefinition {
             bytes[index + 4] = (if ability.max > 0 {
                 ability.min.max(1)
             } else {
-                ability.max
+                ability.max.min(-1)
             }) as u8;
         }
         bytes
@@ -200,5 +200,29 @@ impl JadePools {
                 pools: self.clone(),
             }))
         })
+    }
+}
+
+#[test]
+fn real_jade_defaults_stay_nonzero_within_range() {
+    let mounting = [Token {
+        kind: 6,
+        value: 0,
+        text: Some("[real]".into()),
+    }];
+    for (min, max, expected) in [(-7, 0, -1), (-7, -3, -3), (-7, 7, 1), (0, 7, 1), (3, 7, 3)] {
+        let pool = Arc::new(JadePools(vec![Ability {
+            color: Color::Real,
+            code: 1,
+            min,
+            max,
+            special: false,
+        }]));
+        let jade = pool.definition(0, 2, &mounting).unwrap();
+        let mut options = jade.default_options();
+        assert_eq!(options[4] as i8, expected);
+        assert!(jade.accepts_options(&options));
+        options[4] = 0;
+        assert!(!jade.accepts_options(&options));
     }
 }

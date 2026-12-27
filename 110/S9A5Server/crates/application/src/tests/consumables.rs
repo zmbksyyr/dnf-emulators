@@ -156,6 +156,86 @@ fn recipe_retry_restores_live_rewards_with_empty_or_replaced_source() -> anyhow:
 }
 
 #[test]
+fn recipe_grants_fixed_growth_gear_once_after_freeing_an_equipment_slot() -> anyhow::Result<()> {
+    use game::inventory::{BAG_EQUIPMENT_PAGE, Position};
+    use serde_json::json;
+
+    let mut app = super::app();
+    let mut items = json!([
+        {"template":101,"name":"Packet","max_stack":10,"client_material":810101,"bag_page":"consumables",
+         "consumable":true,"use_recipe":{"reward":{"template":104,"quantity":1},"cooldown_group":9,"cooldown_seconds":10,"scene":"town"}},
+        {"template":102,"name":"Shoes","max_stack":1,"equipment_slot":5,"client_equipment":{"template":810102,"durability":30}},
+        {"template":103,"name":"Coat","max_stack":1,"equipment_slot":2,
+         "client_equipment":{"template":810103,"durability":48,"fixed_growth":[1,2,3,4],"initial_growth_exp":100}},
+        {"template":104,"name":"Avatar","max_stack":1,"equipment_slot":2,"client_equipment":{"template":810104,"avatar_ability":0}}
+    ]);
+    let catalog = &mut app.resources.items;
+    let avatar_recipe = serde_json::to_vec(&items)?;
+    assert!(catalog.append_debug_items(&avatar_recipe).is_err());
+    items[0]["use_recipe"]["reward"]["template"] = json!(103);
+    catalog.append_debug_items(&serde_json::to_vec(&items)?)?;
+    let full = app.db.edit_assets(2, 0, |assets, _| {
+        assets.grant(catalog.get(101)?, 2, Value::Null)?;
+        assets.grant(catalog.get(102)?, BAG_EQUIPMENT_PAGE.into(), Value::Null)
+    })?;
+    let (mut session, _) = login(&app, 11, 1);
+    let mut body = [0; 15];
+    body[0] = 65;
+    body[7..11].copy_from_slice(&810101u32.to_le_bytes());
+    let mut recent = RecentRequests::default();
+    let error = recent
+        .dispatch(&app, &mut session, USE, 1, &body, 100)
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("背包空间不足"));
+    assert_eq!(app.db.assets(2)?, full);
+
+    let wear = |template: u32, slot| {
+        let mut movement = [0; 28];
+        movement[1] = 64;
+        movement[3..7].copy_from_slice(&template.to_le_bytes());
+        movement[7] = 1;
+        movement[11] = 3;
+        movement[12] = slot;
+        movement[22..26].fill(255);
+        movement
+    };
+    app.dispatch(&mut session, 19, &wear(810102, 17), 100)?;
+    let paid = recent.dispatch(&app, &mut session, USE, 1, &body, 100)?;
+    assert_eq!((paid[0].body[0], paid[1].id, paid[2].id), (1, 14, 14));
+    assert_eq!(u32at(&paid[1].body, 9)?, 1);
+    assert_eq!(&paid[2].body[..5], &[0, 1, 0, 64, 0]);
+    let row = &paid[2].body[3..];
+    assert_eq!((u32at(row, 2)?, wire::u16at(row, 11)?), (810103, 48));
+    assert_eq!(&row[0x9a..0xa2], &[1, 0, 2, 0, 3, 0, 4, 0]);
+    assert_eq!(&row[0xa7..0xaf], &100u64.to_le_bytes());
+    let mut expected = app.db.assets(2)?;
+    assert_eq!(expected.cooldowns.get(&9), Some(&110));
+    let coat = expected
+        .items
+        .iter_mut()
+        .find(|i| i.template == 103)
+        .unwrap();
+    assert_eq!(coat.identity(), (2, full.next_item_id));
+    assert_eq!(coat.position, Position::bag(55)?);
+    assert_eq!(coat.fixed_growth(), Some([1, 2, 3, 4]));
+    assert_eq!(coat.growth_exp(), 100);
+    let worn = app.dispatch(&mut session, 19, &wear(810103, 14), 101)?;
+    coat.position = Position::worn(2)?;
+    expected.items.sort_by_key(|i| i.position);
+    expected.revision += 1;
+    assert_eq!(app.db.assets(2)?, expected);
+
+    // 冷却已过、仍有一份配方且装备页又有空位，重发只恢复当前背包。
+    let replay = recent.dispatch(&app, &mut session, USE, 1, &body, 120)?;
+    assert_eq!(&replay[0].body[..3], &[0, 123, 0]);
+    assert_eq!(replay[1], paid[1]);
+    assert_eq!(replay[2].id, 13);
+    assert_eq!(replay[2], worn[1]);
+    assert_eq!(app.db.assets(2)?, expected);
+    Ok(())
+}
+
+#[test]
 fn use_from_bag_and_shortcut_persists_shared_cooldown_atomically() {
     let base = std::env::temp_dir().join(format!("s9a5-use-{}", std::process::id()));
     let items = base.with_extension("json");

@@ -781,3 +781,49 @@ fn fixed_option_levels_use_one_growth_curve() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn offhand_weapon_keeps_main_slot_and_checks_job_branch_and_skill() {
+    use crate::items::{EnchantBead, OFFHAND_WORN_SLOT};
+
+    let jobs = Arc::new(Jobs {
+        labels: HashMap::from([("[gunner]".into(), 1)]),
+        offhand_weapons: BTreeMap::from([
+            ((1, 2), BTreeSet::from([3])),
+            ((2, 2), BTreeSet::from([3])),
+        ]),
+        weapon_skills: BTreeMap::from([((1, 2, 3), Some(17))]),
+        ..Default::default()
+    });
+    let parse = |kind: &str| {
+        let tag = |key: &str| Token { kind: 3, value: 0, text: Some(key.into()) };
+        let word = |key: &str| Token { kind: 6, value: 0, text: Some(key.into()) };
+        let int = |value| Token { kind: 0, value, text: None };
+        let tokens = [
+            tag("[equipment type]"), word(kind), int(0),
+            tag("[sub type]"), int(3), tag("[usable job]"), word("[gunner]"),
+        ];
+        definition(
+            1, &[&Fields::parse(&tokens)], &HashMap::new(), &jobs, &mut HashSet::new(),
+            None, &HashMap::new(), None, None, &FameTables::new(), &Default::default(),
+        ).unwrap().1
+    };
+    let weapon = parse("[weapon]");
+    let bead: EnchantBead = serde_json::from_str(r#"{"card":3600,"slots":[0]}"#).unwrap();
+    let accepts = |item: &ItemDefinition, job, grow, learned: bool| {
+        bead.allows_slot(item, Some(OFFHAND_WORN_SLOT), |slot| {
+            item.can_wear_in_slot(slot, 110, job, grow, |skill| learned && skill == 17)
+        })
+    };
+    assert_eq!(weapon.equipment_slot, Some(0));
+    assert!(weapon.fits_worn_slot(OFFHAND_WORN_SLOT));
+    assert!(accepts(&weapon, 1, 2, true));
+    assert!(!accepts(&weapon, 2, 2, true));
+    assert!(!accepts(&weapon, 1, 1, true));
+    assert!(!accepts(&weapon, 1, 2, false));
+    assert!(!bead.allows_slot(&weapon, Some(2), |_| true));
+    for avatar in [parse("[hat avatar]"), parse("[weapon avatar]")] {
+        assert!(!avatar.fits_worn_slot(OFFHAND_WORN_SLOT));
+        assert!(!accepts(&avatar, 1, 2, true));
+    }
+}

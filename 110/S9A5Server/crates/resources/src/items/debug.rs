@@ -216,7 +216,8 @@ impl ItemCatalog {
                 } else if equipment.avatar_ability.is_some() {
                     matches!(item.equipment_slot, Some(0..=11)) && equipment.durability == 0
                 } else {
-                    matches!(item.equipment_slot, Some(0..=13)) && equipment.durability > 0
+                    matches!(item.equipment_slot, Some(0..=13))
+                        && (item.equipment_slot == Some(1) || equipment.durability > 0)
                 };
                 ensure!(
                     equipment.template > 1
@@ -273,7 +274,8 @@ impl ItemCatalog {
                         && matches!(item.bag_page, Some(BagPage::Consumables))
                         && recipe.maximum_level.is_none_or(|max| max >= item.minimum_level && max > 0)
                         && reward.template != item.template
-                        && matches!(reward.bag_page, Some(BagPage::Materials))
+                        && (matches!(reward.bag_page, Some(BagPage::Materials))
+                            || reward.ordinary_shop_equipment())
                         && grant.quantity > 0
                         && recipe.cooldown_group > 0
                         && recipe.cooldown_seconds > 0,
@@ -285,6 +287,28 @@ impl ItemCatalog {
         Ok(catalog)
     }
 
+}
+
+#[test]
+fn zero_durability_title_keeps_slot_and_repair_checks() -> Result<()> {
+    use serde_json::json;
+
+    let mut title = json!({"template":701,"name":"Title","max_stack":1,"equipment_slot":1,
+                           "client_equipment":{"template":812701,"durability":0}});
+    let parse = |item| ItemCatalog::parse(&serde_json::to_vec(&[item])?);
+    let catalog = parse(title.clone())?;
+    let item = catalog.get(701)?;
+    assert_eq!(item.worn_slot(), Some(1));
+    assert_eq!(item.client_equipment.unwrap().durability, 0);
+    for (slot, durability) in [(0, 0), (2, 0), (14, 1)] {
+        let mut invalid = title.clone();
+        invalid["equipment_slot"] = json!(slot);
+        invalid["client_equipment"]["durability"] = json!(durability);
+        assert!(parse(invalid).is_err(), "{slot}");
+    }
+    title["repair"] = json!({"grade":1,"price":60,"rate":0.5});
+    assert!(parse(title).is_err());
+    Ok(())
 }
 
 #[test]
