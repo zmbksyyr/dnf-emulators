@@ -1,0 +1,67 @@
+/* GM 数值热更新 */
+.hot-update{display:flex;flex-direction:column;gap:14px;padding:6px 2px 30px}
+.hot-update .hot-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+.hot-update .hot-head h2{margin:2px 0 4px;font-size:22px;letter-spacing:.02em}
+.hot-update .hot-eyebrow{margin:0;font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--text-faint,#8a8f9c)}
+.hot-update .hot-status{min-height:20px;font-size:13px;color:var(--text-muted,#a2acc3)}
+.hot-update .hot-status[data-kind="error"]{color:#ff8f8f}
+.hot-update .hot-status[data-kind="ok"]{color:#9fe2a5}
+.hot-update .hot-tabs{display:flex;flex-wrap:wrap;gap:8px}
+.hot-update .hot-tab{padding:7px 14px;border-radius:999px;border:1px solid var(--line,#3a4052);background:var(--surface,#242b3e);color:var(--text-muted,#a2acc3);font-size:13px;cursor:pointer}
+.hot-update .hot-tab.active{border-color:var(--accent,#e8bd69);background:var(--surface-raised,#2d344b);color:var(--accent,#e8bd69)}
+.hot-update .hot-card{border:1px solid var(--line,#343b4d);border-radius:12px;background:var(--surface,#242b3e);padding:16px}
+.hot-update .hot-card h3{margin:0 0 4px;font-size:16px}
+.hot-update .hot-card .hint{margin:0 0 12px;font-size:12px;color:var(--text-muted,#a2acc3);line-height:1.55}
+/* 表单/作用域行内：清掉全局 label 的 18px 外边距，按钮与输入框等高并底部对齐 */
+.hot-update label{margin:0}
+.hot-update .hot-form{display:flex;flex-wrap:wrap;gap:10px 12px;align-items:flex-end;margin-bottom:14px}
+.hot-update .hot-scope{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:10px}
+.hot-update .hot-scope label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--text-muted,#a2acc3)}
+.hot-update .hot-scope input,.hot-update .hot-scope select{height:34px;box-sizing:border-box;padding:6px 8px;border-radius:8px;border:1px solid var(--line,#3a4052);background:var(--canvas,#191f2d);color:var(--text,#e6e9f5)}
+.hot-update .hot-scope button,.hot-update .hot-form button{height:34px;box-sizing:border-box;padding-top:0;padding-bottom:0;display:inline-flex;align-items:center;justify-content:center}
+.hot-update .hot-form label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--text-muted,#a2acc3)}
+.hot-update .hot-form input,.hot-update .hot-form select{min-width:120px;padding:6px 8px;border-radius:8px;border:1px solid var(--line,#3a4052);background:var(--canvas,#191f2d);color:var(--text,#e6e9f5)}
+.hot-update .hot-form input[type=number]{width:140px}
+.hot-update .hot-form input,.hot-update .hot-form select{height:34px;box-sizing:border-box}
+.hot-update .hot-form input[readonly]{opacity:.75}
+.hot-update .hot-actions{display:flex;gap:8px;flex-wrap:wrap}
+.hot-update .hot-table{width:100%;border-collapse:collapse;font-size:13px}
+.hot-update .hot-table th,.hot-update .hot-table td{padding:7px 8px;border-bottom:1px solid var(--line,#343b4d);text-align:left;vertical-align:top}
+.hot-update .hot-table th{font-weight:600;color:var(--text-muted,#a2acc3);font-size:12px}
+.hot-update .hot-table td.num{font-variant-numeric:tabular-nums}
+.hot-update .hot-table button{padding:3px 9px;font-size:12px}
+.hot-update .hot-empty{padding:18px 8px;text-align:center;color:var(--text-faint,#8a8f9c);font-size:13px}
+.hot-update .hot-scope{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:10px}
+.hot-update .hot-rarity-grid{display:grid;grid-template-columns:repeat(8,minmax(84px,1fr));gap:8px;margin:10px 0}
+.hot-update .hot-rarity-grid label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--text-muted,#a2acc3)}
+.hot-update .hot-rarity-grid input{width:100%;box-sizing:border-box;padding:6px 6px;border-radius:8px;border:1px solid var(--line,#3a4052);background:var(--canvas,#191f2d);color:var(--text,#e6e9f5)}
+.hot-update .hot-sum{font-size:12px;color:var(--text-muted,#a2acc3)}
+.hot-update .hot-sum[data-ok="false"]{color:#ff9b9b}
+.hot-update .hot-magic-row td{padding:4px 6px}
+.hot-update .hot-magic-row label{display:flex;flex-direction:column;gap:2px;font-size:11px;color:var(--text-muted,#a2acc3)}
+.hot-update .hot-magic-row input{width:100%;box-sizing:border-box;padding:5px 6px;border-radius:6px;border:1px solid var(--line,#3a4052);background:var(--canvas,#191f2d);color:var(--text,#e6e9f5)}
+.hot-update .hot-tag{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;border:1px solid var(--line,#3a4052);color:var(--text-muted,#a2acc3)}
+.hot-update .hot-scroll{overflow-x:auto}
+@media(max-width:900px){.hot-update .hot-rarity-grid{grid-template-columns:repeat(4,minmax(84px,1fr))}}
+
+/* 圣者遗物箱奖励 */
+.hot-update .hot-tag.is-ready{border-color:var(--accent,#e0c28e);color:var(--accent,#e0c28e)}
+.hot-update .hot-saint-meta{margin:-4px 0 2px}
+.hot-update .hot-saint-pools{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 6px}
+.hot-update .hot-saint-pool{padding:6px 14px;border-radius:999px;border:1px solid var(--line,#3a4052);background:var(--surface,#242b3e);color:var(--text-muted,#a2acc3);font-size:13px;cursor:pointer}
+.hot-update .hot-saint-pool.active{border-color:var(--accent,#e8bd69);background:var(--surface-raised,#2d344b);color:var(--accent,#e8bd69)}
+.hot-update .hot-saint-poolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:4px 0 6px;flex-wrap:wrap}
+.hot-update .hot-saint-table input{box-sizing:border-box;padding:5px 6px;border-radius:6px;border:1px solid var(--line,#3a4052);background:var(--canvas,#191f2d);color:var(--text,#e6e9f5);font-size:13px}
+.hot-update .hot-saint-num{width:130px}
+.hot-update .hot-saint-count{width:92px}
+.hot-update .hot-saint-pct{width:110px}
+.hot-update .hot-saint-name{max-width:280px;white-space:normal;color:var(--text-muted,#a2acc3);font-size:12px}
+.hot-update .hot-saint-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px}
+.hot-update .hot-saint-actions input{box-sizing:border-box;padding:6px 8px;border-radius:8px;border:1px solid var(--line,#3a4052);background:var(--canvas,#191f2d);color:var(--text,#e6e9f5);font-size:13px}
+.hot-update #hot-saint-add-id{width:150px}
+.hot-update #hot-saint-add-count{width:88px}
+.hot-update #hot-saint-message{margin-top:6px}
+.hot-update .hot-saint-list-title{margin:16px 0 4px;font-size:14px;color:var(--text-muted,#a2acc3)}
+.hot-update .hot-saint-odds{margin-bottom:8px;gap:8px 10px}
+.hot-update .hot-saint-odds label{min-width:92px}
+.hot-update #hot-saint-grade-b,.hot-update #hot-saint-grade-a,.hot-update #hot-saint-grade-s,.hot-update #hot-saint-grade-ss,.hot-update #hot-saint-limited{width:112px;min-width:112px}

@@ -42,7 +42,7 @@ internal static partial class CommerceIntegrationTests
         await Expected(socket,0,13,983);
         Check.True(LocalItemRules.All(await fixture.Store.ReadAssetsAsync(fixture.Account,default)).All(r=>r.Template.TemplateId!=20));
         await Send(socket,18,weapon,984);Check.Bytes(LocalInventoryDiscardPackets.Rejected(),(await Expected(socket,1,18,984)).Body);
-        Check.Bytes(LocalServerNoticePackets.Announcement("丢弃失败：该位置已没有物品，请重新打开背包。"),(await Expected(socket,0,488,984)).Body);
+        Check.Bytes(LocalServerNoticePackets.Announcement("丢弃失败：该位置已没有物品，请重新打开背包。（物品ID：20，格位：9）"),(await Expected(socket,0,488,984)).Body);
         await Send(socket,18,request[..^1],985);Check.Bytes(LocalInventoryDiscardPackets.Rejected(),(await Expected(socket,1,18,985)).Body);
         var invalid=request.ToArray();invalid[^1]=1;await Send(socket,18,invalid,986);Check.Bytes(LocalInventoryDiscardPackets.Rejected(),(await Expected(socket,1,18,986)).Body);
         Check.Bytes(LocalServerNoticePackets.Announcement("丢弃失败：当前物品状态不满足操作条件，请重新确认物品数量及所在位置。"),(await Expected(socket,0,488,986)).Body);

@@ -61,7 +61,6 @@ async function test(page) {
     await page.waitForFunction(() => window.GmCapabilities?.loaded && window.DNF100GMContext?.getCharacter()?.id === 1);
     const identity = page.locator('.gm-selected-identity');
     assert.equal(await identity.textContent(), 'Town · UID ' + uid + ' · CID ' + cid);
-    await page.locator('.arad-character-open').click();
     const search = page.locator('#search');
     const names = page.locator('#characters .account-characters button');
     await search.fill('UID:' + uid);

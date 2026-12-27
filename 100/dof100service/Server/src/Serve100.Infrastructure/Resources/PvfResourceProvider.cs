@@ -78,6 +78,8 @@ public sealed partial class PvfResourceProvider : IResourceProvider
         if(_preparationCache is null)return;
         using var read=Acquire();SourceCurrent(read.Archive);_preparationCache.Flush();SourceCurrent(read.Archive);
     }
+    /// <summary>Drops the serialized startup rows; later preparation parses the PVF directly.</summary>
+    public void ReleasePreparationCache()=>_preparationCache?.Release();
     public string PreparationCacheSkipped=>_preparationCache?.Skipped??"";
     public (int Entries,long Bytes,long Hits,long Misses) PreparationCacheInfo=>_preparationCache?.Info??default;
 

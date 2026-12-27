@@ -117,6 +117,11 @@ public sealed partial class SqliteStateStore
             ValidatePlayersFile(sql);
             bool first=sql.Value("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='s9a1_store'")==null;
             if(first)await CreateExtensionsAsync(db,tx,null,token);
+            if(sql.Value("SELECT version FROM s9a1_next_schema_modules WHERE module='local-entry'") is 39L)
+            {
+                await SqliteSchemaMigrations.WidenGemPartitionAsync(db,tx,"s9a1_local_item_assets",token);
+                sql.Execute("UPDATE s9a1_next_schema_modules SET version=40 WHERE module='local-entry' AND version=39");
+            }
             ValidateExtensions(sql);
             UpgradeChangeLog(sql);
             // Performance only: ordinary indexes are outside the versioned schema, and older builds still open the file.
@@ -125,6 +130,11 @@ public sealed partial class SqliteStateStore
                 CREATE INDEX IF NOT EXISTS s9a1_perf_weapon_account ON s9a1_local_weapon_assets(account);
                 """);
             await RefreshPlayersAsync(db,tx,first,token);
+            // Reconcile outside edits first, then move by UID through the normal two-way
+            // save path so native_item, locks, expiry and the local projection stay together.
+            BeginPlayersWrite(db,tx);
+            SqliteSchemaMigrations.MoveLegacyGems(db,tx,token);
+            FlushPlayers(db,tx,token);
             token.ThrowIfCancellationRequested();
             tx.CommitWrite();
             _ready=true;

@@ -227,7 +227,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     public void PreheatItem(uint id)
     {
         if(_preheatedItems.Contains(id))return;
-        var item=_resources.Cached("commerce-item-sale-price",id.ToString(CultureInfo.InvariantCulture),()=>ParseItemPreheat(id));
+        var item=_resources.Cached("commerce-item-sale-price-v2",id.ToString(CultureInfo.InvariantCulture),()=>ParseItemPreheat(id));
         if(item.SalePrice is {} price)_sale.Add(id,price);
         if(item.Disassembly is {} recipe)_disassembly.Add(id,recipe);
         if(item.Repair is {} repair)_repairItems.Add(id,repair);
@@ -251,9 +251,12 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
             return new((uint)((long)saleRaw/5),null,null);
         }
         var repair=ParseEquipmentRepair(id,equipmentPath,text);
-        double raw=CommerceResourceTexts.ItemValue(text);
-        if(raw<0 || raw>uint.MaxValue || raw!=Math.Truncate(raw) || CommerceResourceTexts.Number(text,"not for sale")!=0 || CommerceResourceTexts.Number(text,"cannot sell")!=0)
+        double raw=CommerceResourceTexts.ItemValue(text,missing:0);
+        if(raw<0 || raw>uint.MaxValue || raw!=Math.Truncate(raw) || CommerceResourceTexts.Number(text,"not for sale")!=0
+            || CommerceResourceTexts.Number(text,"not sell")!=0 || CommerceResourceTexts.Number(text,"cannot sell")!=0)
             return new(null,null,repair);
+        // 无标价的装备只扣物品，不能套用正价装备最低 1 金币的计算，也不生成分解配方。
+        if(raw==0)return new(0,null,repair);
         uint price=CommerceResourceTexts.EquipmentSalePrice(raw,_resources.Text("equipment/pricetable.tbl"));
         try
         {
@@ -341,8 +344,15 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     public uint SalePrice(uint template)
     {
         Ready();
-        return _sale.TryGetValue(template,out uint price)?price:LateItem(template)?.SalePrice
+        uint basePrice=_sale.TryGetValue(template,out uint price)?price:LateItem(template)?.SalePrice
             ??throw new InvalidDataException("Sale product is unavailable or requires unsupported rules");
+        return basePrice;
+    }
+    public uint SalePrice(uint template, ushort characterId)
+    {
+        uint basePrice=SalePrice(template);
+        long overridden=Serve100.Game.LocalHotUpdateOverrides.SellPrice(template,characterId,basePrice);
+        return overridden<0||overridden>uint.MaxValue?throw new InvalidDataException("热更新售价超出本版金币范围"):(uint)overridden;
     }
     public IReadOnlyDictionary<uint,uint> DisassemblyRewards(uint template,Random? random=null)
     {

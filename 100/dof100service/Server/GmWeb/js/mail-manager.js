@@ -9,18 +9,24 @@ function mailNode(tag,text,css){
 function mailState(row){
     if(row.cancelled)return "cancelled";
     if(row.deleted)return "deleted";
-    if(row.known!==true)return "unknown";
+    if(row.known!==true&&!window.GmCopy?.active)return "unknown";
     if(row.claimed)return "claimed";
     if(row.expired)return "expired";
     return row.itemId>0&&row.count>0||row.gold>0?"pending":"empty";
 }
 const mailStateNames={cancelled:"已撤销",deleted:"已删除",claimed:"已领取",expired:"已过期",pending:"待领取",empty:"无附件",unknown:"状态不明"};
 const mailName=row=>row.itemName||row.display?.name||(row.itemId?"物品 #"+row.itemId:row.gold?"金币 "+Number(row.gold).toLocaleString("zh-CN"):"无附件");
-const mailDeleteOpen=()=>window.GmCapabilities?.implemented("mail.delete")===true;
+const mailDeleteOpen=()=>{
+    const available=window.GmCapabilities?.implemented("mail.delete");
+    return window.GmCopy?.active?available!==false:available===true;
+};
 // 选中是本地操作。能否提交删除必须以后端当前角色、城镇和版本的回执为准。
-const mailSelectable=row=>!row.deleted&&!row.cancelled&&row.saved===false&&typeof row.id==="string"
-    &&(row.selectable??(row.known===true||row.deletable===true));
-const mailDeletable=row=>mailSelectable(row)&&row.deletable===true&&typeof row.revision==="string";
+function mailSelectable(row){
+    if(row.deleted||row.cancelled)return false;
+    if(window.GmCopy?.active)return !row.saved&&row.deletable!==false;
+    return row.saved===false&&typeof row.id==="string"&&(row.selectable??(row.known===true||row.deletable===true));
+}
+const mailDeletable=row=>mailSelectable(row)&&(window.GmCopy?.active||row.deletable===true&&typeof row.revision==="string");
 function filteredMail(){
     const query=mailEl("mail-query").value.trim().toLowerCase();
     return mailView.rows.filter(row=>(mailView.filter==="all"?!row.deleted:mailState(row)===mailView.filter)
@@ -59,7 +65,9 @@ document.addEventListener("DOMContentLoaded",()=>{
     const label=mailNode("label",undefined,"mail-select-label");
     label.append(mailEl("mail-select-all"),"全选");
     header.append(label);
-    panel.querySelector(".mail-footnote").textContent="全选包含筛选后的其他页，跳过收藏及受保护邮件。支持离线删除；游戏中请回普通城镇。单次最多删除 100 封。";
+    panel.querySelector(".mail-footnote").textContent=window.GmCopy?.active
+        ?"全选包含筛选后的其他页。删除未领取的邮件会同时丢弃附件和金币。单次最多删除 100 封。"
+        :"全选包含筛选后的其他页，跳过收藏及受保护邮件。支持离线删除；游戏中请回普通城镇。单次最多删除 100 封。";
     renderMailPager=window.GmCatalogLayout.pager("mail",offset=>{
         mailView.offset=offset;
         renderMail();
@@ -109,7 +117,8 @@ function renderMail(){
         info.append(mailNode("strong",mailName(row)),mailNode("small",row.itemId?"#"+row.itemId+" · 数量 × "+row.count+(row.gold?" · 金币 "+Number(row.gold).toLocaleString("zh-CN"):""):row.sender?"发信人 "+row.sender:""));
         if(row.refusal&&!row.deleted)info.title=row.refusal;
         info.querySelector("strong").title=mailName(row);
-        group.append(createItemIcon(row.itemId,row.listType),info);attachment.append(group);
+        if(row.itemId||row.gold)group.append(createItemIcon(row.itemId||0,row.listType));
+        group.append(info);attachment.append(group);
         const status=mailState(row),date=new Date(Number(row.createdAt)*1000);
         state.append(mailNode("span",mailStateNames[status],"mail-badge "+status));
         if(mailDeletable(row)){
@@ -153,7 +162,12 @@ function confirmMailDelete(ids){
     const rows=mailView.rows.filter(row=>ids.includes(row.id)&&mailDeletable(row));
     if(!rows.length||rows.length>100||rows.length!==ids.length)return;
     const pending=rows.filter(row=>mailState(row)==="pending");
-    mailView.deletion={owner:selected.id,mailIds:rows.map(row=>row.id),revision:rows[0].revision};
+    // 副本按角色版本校验，附件作废须随确认结果显式提交。本服按邮件版本校验。
+    const mailIds=rows.map(row=>row.id);
+    const payload=window.GmCopy?.active
+        ? {mailIds:mailIds.sort((a,b)=>a-b),discardMailAttachments:pending.length>0}
+        : {mailIds,revision:rows[0].revision};
+    mailView.deletion={owner:selected.id,payload};
     mailEl("mail-delete-dialog").returnValue="";
     const names=list=>list.slice(0,5).map(mailName).join("、")+(list.length>5?" 等":"");
     mailEl("mail-delete-description").textContent="将删除「"+selected.name+"」的 "+rows.length+" 封邮件："+names(rows)+"。"+
@@ -165,7 +179,7 @@ mailEl("mail-delete-dialog").addEventListener("close",async()=>{
     const entry=mailView.deletion;
     mailView.deletion=null;
     if(mailEl("mail-delete-dialog").returnValue==="confirm"&&entry&&selected?.id===entry.owner&&!mailBlocked())
-        await manage("delete-mail",{mailIds:entry.mailIds,revision:entry.revision});
+        await manage("delete-mail",entry.payload);
 });
 mailEl("mail-select-all").onchange=event=>{
     mailView.selected.clear();

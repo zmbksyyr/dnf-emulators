@@ -17,6 +17,7 @@ internal static class FateRulesTests
         yield return("Fate ranks enforce blessing budgets sin unlock caps and three distinct owned effects",RanksAndEquipment);
         yield return("Fate daily and weekly reset boundaries preserve settled reward receipts",RewardCalendar);
         yield return("Fate actual owner entry collection pickup retries shared UID and scene high-water survive return",CollectionTransaction);
+        yield return("Fate fifth phase ground pickup after settlement grants once and leaves the results intact",SettledPickup);
         yield return("Fate completed phase and system mail share rollback and known COMMIT failure",SettlementRollback);
         yield return("Fate unknown SQLite COMMIT retires owner and reconnect forfeits only durable completed phases",UnknownCommitRecovery);
         yield return("Fate lost result acknowledgement reloads exact mail UIDs and never repeats daily phase rewards",LostResultAcknowledgement);
@@ -265,7 +266,9 @@ internal static class FateRulesTests
         await fixture.Expect(new LocalFateAuthorizeCommand(),LocalFateStatus.Rejected);
         await fixture.Session.SubmitAsync(new LocalTownRecoveryConfirmedCommand());
         await fixture.Enter();await fixture.Node(0,0);await fixture.Node(0,1);var nextBoss=await fixture.Node(0,2);
-        Check.True(nextBoss.Ground!.ObjectKey>ground.ObjectKey);Check.True(fixture.Run.ActorFirst>402);Check.True(fixture.Run.RunId!=entryRun);
+        // 新一局怪物从 402 重新分配，只有念珠的地面对象号需要跨局递增。
+        Check.True(nextBoss.Ground!.ObjectKey>ground.ObjectKey);
+        Check.Equal((ushort)402,fixture.Run.ActorFirst);Check.True(fixture.Run.RunId!=entryRun);
         await fixture.Expect(Pickup(ground.ObjectKey),LocalFateStatus.Rejected);
         var nativePickup=Pickup(nextBoss.Ground);nativePickup=nativePickup with {CompleteBody=nativePickup.CompleteBody[..20]};
         shared=fixture.Account.AssetRevision;await fixture.Expect(nativePickup,LocalFateStatus.PickedUp);
@@ -291,6 +294,26 @@ internal static class FateRulesTests
         // A replaced owner cannot mint or pick up objects, even with its retained snapshot.
         await fixture.Expect(new LocalFateAuthorizeCommand(),LocalFateStatus.LeaseLost);
         await fixture.Expect(new LocalFateAuxiliaryReportCommand(449,[0xA5]),LocalFateStatus.LeaseLost);
+    }
+
+    private static async Task SettledPickup()
+    {
+        await using var fixture=await Fixture.Create(Definition((_,_)=>101));
+        await fixture.Enter();await fixture.Clear(5);
+        var drops=fixture.Character.Gameplay.Fate.Run!.Drops;
+        var pickup=Pickup(drops.Single(x=>x.Phase==4));
+        await fixture.Expect(Result(),LocalFateStatus.Result);
+        var mailIds=fixture.Character.Gameplay.Mailbox.Mails.SelectMany(m=>m.Attachments).Select(a=>a.Asset.InstanceId).ToArray();
+        Check.Equal(5,mailIds.Length);
+        await fixture.Expect(Pickup(drops.Single(x=>x.Phase==3)),LocalFateStatus.Rejected);
+        await fixture.Expect(pickup,LocalFateStatus.PickedUp);
+        var item=fixture.Assets.Items.Single(x=>x.Location==44);
+        Check.True(item.InstanceId!=Guid.Empty);Check.Equal(1u,item.Count);
+        await fixture.Expect(pickup,LocalFateStatus.PickupReplay);
+        await fixture.Expect(Result(),LocalFateStatus.ResultReplay);
+        Check.Equal(item.InstanceId,fixture.Assets.Items.Single(x=>x.Location==44).InstanceId);
+        Check.Equal(1,fixture.Character.Gameplay.Fate.FullClears);
+        Check.True(mailIds.SequenceEqual(fixture.Character.Gameplay.Mailbox.Mails.SelectMany(m=>m.Attachments).Select(a=>a.Asset.InstanceId)));
     }
 
     private static async Task SettlementRollback()

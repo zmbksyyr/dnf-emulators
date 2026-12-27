@@ -108,6 +108,17 @@ internal static class NativePaddedRequestTests
             BinaryPrimitives.WriteUInt32LittleEndian(appearance.AsSpan(125),0x12345678);
             Check.Bytes(appearance,LocalEntryPackets.Mode0(projected));
             Check.Bytes(LocalEntryPackets.Mode1(baseline),LocalEntryPackets.Mode1(projected));
+            // 首次选角和回选角均只显示当前幻化，取消即显示实装，不凭空产生武器。
+            byte[] Roster(LocalCharacter c)=>LocalEntryModule.RosterBody(Account(c) with {Selected=null});
+            var preview=Roster(active);
+            Check.Equal((byte)1,preview[32]);Check.Equal((byte)12,preview[33]);
+            Check.Equal(0x12345678u,BinaryPrimitives.ReadUInt32LittleEndian(preview.AsSpan(34)));
+            Check.Equal(27098u,BinaryPrimitives.ReadUInt32LittleEndian(Roster(cancelled).AsSpan(34)));
+            Check.Equal((byte)0,Roster(active with {Weapon=null})[32]);
+            Check.Equal(27098u,active.Weapon!.TemplateId);
+            byte[] hidden=new byte[512],visible=Enumerable.Repeat((byte)255,512).ToArray();
+            Check.Equal((byte)0,Roster(active with {Gameplay=active.Gameplay with {CommandLocks=[..hidden]}})[^15]);
+            Check.Equal((byte)1,Roster(active with {Gameplay=active.Gameplay with {CommandLocks=[..visible]}})[^15]);
             return Task.CompletedTask;
         }
         finally{NativeGameCodec.Enabled=previous;}
@@ -123,6 +134,7 @@ internal static class NativePaddedRequestTests
                 {AvatarColors=[1,2,3,4],LinkedTemplateId=i is 0 or 9?777u:0,LinkedRaw=i==9?new byte[30]:[]}:Equipment((byte)i)).ToArray();
             var hero=new LocalCharacterView(1,"TEST",0,100,0,0,new byte[92],true){Worn=rows};
             var roster=LocalEntryPackets.Roster(Enumerable.Range(1,100).Select(i=>hero with {Id=(ushort)i}).ToArray(),100);
+            Check.Bytes([2,0,0,100,0,100,0,100,0,0,0,0,0,100,0],roster[..15]);
             int pos=15;
             for(ushort i=0;i<100;i++)
             {
@@ -131,11 +143,11 @@ internal static class NativePaddedRequestTests
                 Check.Equal((byte)13,roster[pos++]);
                 for(byte slot=0;slot<=12;slot++)
                 {
-                    Check.Equal(slot,roster[pos]);Check.Equal(401500000u+slot,BinaryPrimitives.ReadUInt32LittleEndian(roster.AsSpan(pos+1)));
+                    Check.Equal(slot,roster[pos]);Check.Equal(slot==0?777u:401500000u+slot,BinaryPrimitives.ReadUInt32LittleEndian(roster.AsSpan(pos+1)));
                     int colors=slot<12?4:0;
                     Check.Equal(colors,BinaryPrimitives.ReadInt32LittleEndian(roster.AsSpan(pos+5)));
                     if(colors!=0)Check.Bytes([1,2,3,4],roster[(pos+9)..(pos+13)]);
-                    Check.Equal(slot is 0 or 9?777u:0,BinaryPrimitives.ReadUInt32LittleEndian(roster.AsSpan(pos+12+colors)));
+                    Check.Equal(slot==9?777u:0,BinaryPrimitives.ReadUInt32LittleEndian(roster.AsSpan(pos+12+colors)));
                     if(slot==9)Check.Equal(30,BinaryPrimitives.ReadInt32LittleEndian(roster.AsSpan(pos+20+colors)));
                     pos+=25+colors+(slot==9?34:0);
                 }
@@ -423,6 +435,9 @@ internal static class NativePaddedRequestTests
                 Check.True(frames.Select(p=>Convert.ToHexString(p.Body)).SequenceEqual(flags.Select(x=>Convert.ToHexString([(byte)actor,(byte)(actor>>8),x]))));
                 var look=LocalActorProjection.Mode0(context,LocalEntryModule.View(session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!));
                 Check.Equal(awakening==0?(byte)0x18:(byte)0x08,look[^32]);
+                var roster=LocalEntryModule.RosterBody(session.Snapshot.Get<LocalAccountSnapshot>()!,33);
+                Check.Bytes([2,0,33],roster[..3]);
+                Check.Equal((byte)(4|look[^32]),roster[^42]);
             }
             await Save(1);await Save(0,0x18);await Save(0);await Save(1,0x08);
             await f.Store.ReleaseOwnerAsync(session.Id,default);
@@ -452,13 +467,17 @@ internal static class NativePaddedRequestTests
                 var context=new RouteContext(session,(bytes,_)=>{
                     frames.Add(PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ServerToClient));
                     return ValueTask.CompletedTask;
-                },(_,_)=>ValueTask.CompletedTask);
+                },(_,_)=>ValueTask.CompletedTask){NativeChannelInformation=true,ChannelId=saved?62:33};
                 async Task List(params ushort[] expected)
                 {
                     frames.Clear();
                     var result=await handler.HandleAsync(Packet(8,[255,255,2]),context,default);
                     Check.Equal("LocalEntryList",result.Outcome);
                     Check.True(frames.All(p=>p.Class==0)&&frames.Select(p=>p.Opcode).SequenceEqual(expected));
+                    var roster=frames[0].Body;
+                    Check.Bytes([2,0,(byte)context.ChannelId],roster[..3]);
+                    Check.Equal((ushort)1,BinaryPrimitives.ReadUInt16LittleEndian(roster.AsSpan(7)));
+                    Check.Equal((ushort)1,BinaryPrimitives.ReadUInt16LittleEndian(roster.AsSpan(13)));
                 }
                 if(saved)
                 {
@@ -471,6 +490,7 @@ internal static class NativePaddedRequestTests
                 await session.SubmitAsync(new LocalSaveGameOptionsCommand([..new byte[LocalGameOptionPackets.DataLength]]));
                 await session.SubmitAsync(new LocalReturnCommand());
                 await List(2,1767);
+                Check.Equal((byte)0x1C,frames[0].Body[^42]);
                 await f.Store.ReleaseOwnerAsync(session.Id,default);
             }
         }
@@ -568,8 +588,11 @@ internal static class NativePaddedRequestTests
         var off=NativeEventListTemplate.WithoutEvent(projected,2520);
         foreach(var schedule in new[]{LocalBattlePassSchedule.Disabled,new LocalBattlePassSchedule(1,2),
             new LocalBattlePassSchedule(int.MaxValue-1,int.MaxValue)})
-            Check.Bytes(off,NativeFinishedModule.PushBody(push,null,schedule));
-        var live=NativeFinishedModule.PushBody(push,null,LocalBattlePassSchedule.Permanent);
+            Check.Bytes(NativeEventListTemplate.WithEvent(off,2378),NativeFinishedModule.PushBody(push,null,schedule));
+        var sent=NativeFinishedModule.PushBody(push,null,LocalBattlePassSchedule.Permanent);
+        // 公会红包页签的活动 2378 加在最前，其余行原样保留。
+        Check.Equal((ushort)20,new PacketReader(sent).U16());Check.Equal((ushort)2378,new PacketReader(sent.AsSpan(2)).U16());
+        var live=NativeEventListTemplate.WithoutEvent(sent,2378);
         Check.Bytes(off,NativeEventListTemplate.WithoutEvent(live,2520));
         Check.Equal(projected.Length,live.Length);
         var original=new PacketWriter().U32(1796508000).U32(1800568800).Bytes();

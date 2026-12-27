@@ -206,7 +206,8 @@ internal static partial class SqliteSchemaMigrations
                     version INTEGER NOT NULL DEFAULT 0);
                 CREATE TABLE native_skin_dynamic_template(
                     template INTEGER PRIMARY KEY CHECK(template BETWEEN 1 AND 4294967294));
-                """)])
+                """),
+             new(40,"开放勋章栏后半区并归位旧守护珠",UpgradeFlagGemInventoryAsync)])
     ];
 
     private static SqliteSchemaMigration Sql(int version, string name, string sql) =>

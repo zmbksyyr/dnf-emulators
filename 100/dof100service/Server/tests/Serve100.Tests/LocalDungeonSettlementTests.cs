@@ -61,6 +61,7 @@ internal static partial class LocalDungeonSettlementTests
         yield return("Dungeon 291100423 story arc cleanup reopens the room and ignores companion removals",DungeonStoryArcCleanupAndCompanion);
         yield return("Dungeon 291100434 scripted oculus boss removal clears and settles",DungeonScriptedOculusBoss);
         yield return("Dungeon 100000326 scripted moving boss cleanup reopens the room",DungeonSkyCastleScriptedCleanup);
+        yield return("Sky Castle 12308 separates base and stage actors at 2,0 and settles C46 once",SkyCastleStageSettlement);
         yield return("Dungeon 5114 transformed first-phase boss removal satisfies dummy cleanup and settles",DungeonTransformedBossRemoval);
         yield return("Dungeon scripted empty boss room settles through a synthesized actor0 confirmation",ScriptedClearSettlement);
         yield return("Dungeon crystal vein146 scripted clear settles through the synthesized actor0 confirmation",CrystalVein146ScriptedClear);

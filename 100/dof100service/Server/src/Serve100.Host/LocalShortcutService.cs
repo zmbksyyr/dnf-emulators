@@ -15,12 +15,12 @@ public sealed partial class LocalGmOperatorService
 }
 
 /// <summary>
-/// 内辅插件的本机入口：一键拾取、出售、分解和顺图。只服务本机登录的角色，物品、价格和房间全部由服务端决定，
+/// 内辅和秒杀插件的本机入口：一键拾取、出售、分解、顺图和清房。只服务本机登录的角色，物品、价格和房间全部由服务端决定，
 /// 仍走原有命令、规则和存档事务。请求一行“动作 [品质掩码]”，回复一行“ok|warn 制表符 提示文字”。
 /// </summary>
 public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions,Func<GameSession,RouteContext?> route,
     Func<ushort,IFrameHandler?> handler,ILocalCommerceCatalog commerce,Func<uint,int?> rarity,
-    ILogger<LocalShortcutService> log,Func<bool>? enabled=null,string pipeName=LocalShortcutService.PipeName) : BackgroundService
+    ILogger<LocalShortcutService> log,Func<bool>? enabled=null,string pipeName=LocalShortcutService.PipeName,ILocalQuestCatalog? quests=null) : BackgroundService
 {
     public const string PipeName="Serve100.Shortcut";
     private const int MaximumRequest=64;
@@ -85,14 +85,18 @@ public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions
         int mask=0;
         if(parts.Length is 0 or >2||parts.Length==2&&(!int.TryParse(parts[1],out mask)||mask is <0 or >255))return Warn("插件请求格式不对，请更新插件。");
         if(enabled?.Invoke()==false)return Warn("内辅已在 GM 工具里关闭。");
+        // 这里的后台服务不在会话自己的异步上下文里：LocalAccountContext.Current 是空的，
+        // 必须显式用快照自己的账号（其他 GM 操作入口同样用三个参数的 Owns）。
         var online=sessions().Where(s=>s.Snapshot.Active&&s.Snapshot.Get<LocalAccountSnapshot>() is {Selected.Gameplay.Initialized:true} a
-                &&LocalEntryRules.Owns(a,s.Id))
+                &&LocalEntryRules.Owns(a,s.Id,a.Account))
             .Select(s=>(Session:s,Context:route(s)))
             .Where(x=>x.Context?.RemoteEndPoint is {} peer&&IPAddress.IsLoopback(peer.Address.IsIPv4MappedToIPv6?peer.Address.MapToIPv4():peer.Address))
             .ToArray();
         if(online.Length==0)return Warn("没有找到本机登录的角色，请等角色载入后再按。");
         if(online.Length>1)return Warn("本机同时登录了多个角色，无法确定操作哪一个。");
         var (session,context)=online[0];
+        // 后面的处理有的会按当前账号读存档，整段都放在这个角色的账号下执行。
+        using var scope=LocalAccountContext.Use(session.Account);
         return parts[0] switch
         {
             "pickup"=>await PickupAsync(session,context!,token),
@@ -102,6 +106,7 @@ public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions
             "right"=>await MoveAsync(session,context!,1,0,token),
             "up"=>await MoveAsync(session,context!,0,-1,token),
             "down"=>await MoveAsync(session,context!,0,1,token),
+            "clear"=>await ClearAsync(session,context!,token),
             _=>Warn("插件请求了未知动作，请更新插件。")
         };
     }
@@ -133,13 +138,6 @@ public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions
         return left==0?new(true,text):Warn(text+$"还有 {left} 份没捡起来，请检查背包空间。");
     }
 
-    /// <summary>批量处理只碰普通装备栏里没锁定、没打造、没附魔、没限时、没开封过的装备。</summary>
-    internal static bool Untouched(LocalItemAsset row)
-        =>row.Location==0&&row.Slot is >=9 and <=64&&row.Count==1&&row.Template.Kind!=LocalItemKind.Stackable
-            &&row.Attributes is {Locked:false,NativeSortLocked:false,Reinforcement:0,Forge:0,AmplificationType:0,AmplificationValue:0,Enchantment:0,ExpiresAt:null}
-            &&(!row.Template.InitialSealed||row.Attributes.Binding!=0)
-            &&row.Raw119[10]==0&&row.Raw119[19]==0&&row.Raw119[20]==0&&row.Raw119[21]==0&&row.Raw119[0x57]==0;
-
     private async Task<Reply> GearAsync(GameSession session,RouteContext context,int mask,bool disjoint,CancellationToken token)
     {
         string verb=disjoint?"分解":"出售";
@@ -148,11 +146,23 @@ public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions
         if(snapshot.Get<LocalAccountSnapshot>() is not {} account||snapshot.Get<LocalAssetsSnapshot>() is not {} assets||!assets.Current(account)
             ||!LocalAssetsRules.CanMove(account,snapshot.Get<LocalDungeonState>(),snapshot.Get<LocalTownRecovery>()))
             return Warn($"请回到城镇，等背包加载完成再{verb}。");
-        int unsupported=0;
-        var picked=LocalItemRules.All(assets).Where(Untouched)
+        ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,0,body),token);
+        int unsupported=0,locked=0;
+        var picked=LocalItemRules.All(assets)
+            .Where(row=>row.Location==0&&row.Slot is >=9 and <=64&&row.Template.Kind!=LocalItemKind.Stackable)
             .Where(row=>rarity(row.Template.TemplateId) is >=0 and <=7 and var grade&&(mask&1<<grade)!=0)
+            .Where(row=>{
+                if(disjoint&&(row.Attributes.Locked||row.Attributes.NativeSortLocked))locked++;
+                return LocalSelfLoopRules.Untouched(row);
+            })
             .Where(row=>{bool ok=Supported(row,disjoint);if(!ok)unsupported++;return ok;})
             .OrderBy(row=>row.Slot).ToArray();
+        ValueTask LockedMessage()=>Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("目前无法分解"));
+        if(picked.Length==0&&locked!=0)
+        {
+            await LockedMessage();
+            return Warn($"已跳过 {locked} 件锁定装备，目前无法分解。");
+        }
         if(picked.Length==0)return Warn(unsupported==0?$"背包里没有符合所选品质的可{verb}装备。":$"符合品质的 {unsupported} 件装备暂不支持{verb}。");
         LocalCommerceCommand command=disjoint
             ?new LocalDisassembleCommand(0,0,ushort.MaxValue,0,picked.Select(r=>r.Slot).ToImmutableArray()){Shortcut=Guid.NewGuid()}
@@ -169,11 +179,19 @@ public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions
                 log.LogWarning("ShortcutGearRejected {Action} {Result} {Reason}",verb,outcome.Result,outcome.Reason);
                 return Warn($"{verb}没有完成，装备没有变化。请检查背包空间和金币上限。");
             }
-            ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,0,body),token);
+            // 与 NPC 分解相同：先发实际成交的来源和产物，再替换背包。不能用 N13 刷新代替分解结果。
+            if(command is LocalDisassembleCommand dis)
+            {
+                var body=LocalCommercePackets.Disassembled(dis.List,dis.Tool,dis.Slots,outcome.Grants.Select(g=>(g.Slot,g.TemplateId,g.Granted)).ToArray());
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,26,0,body),token);
+            }
             await Notice(13,LocalAssetsModule.BagPacket(after));
             await Notice(14,LocalAssetsPackets.OrdinaryBagUpdate(checked((uint)after.Gold),[]));
+            await LocalItemProtectionModule.ReplayLocksAsync(context,0,after,token);
+            if(locked!=0)await LockedMessage();
             log.LogInformation("ShortcutGear {Action} {Items}",verb,string.Join(',',picked.Select(r=>$"{r.Slot}:{r.Template.TemplateId}")));
             string tail=unsupported==0?"":$"另有 {unsupported} 件暂不支持{verb}。";
+            if(locked!=0)tail+=$"已跳过 {locked} 件锁定装备。";
             return new(true,(disjoint?$"分解了 {picked.Length} 件装备，获得材料 {(outcome.Grants.IsDefault?0:outcome.Grants.Sum(g=>(long)g.Granted))} 个。"
                 :$"出售了 {picked.Length} 件装备，获得 {after.Gold-assets.Gold} 金币。")+tail);
         }
@@ -183,10 +201,42 @@ public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions
     {
         try
         {
-            return disjoint?!row.Attributes.DisjointRestricted&&commerce.DisassemblyRewards(row.Template.TemplateId).Count>0
-                :commerce.SalePrice(row.Template.TemplateId)>0;
+            if(disjoint)return !row.Attributes.DisjointRestricted&&row.Attributes.Amalgamation==0&&commerce.DisassemblyRewards(row.Template.TemplateId).Count>0;
+            _=commerce.SalePrice(row.Template.TemplateId); // 零价也可出售，明确禁售时目录会拒绝。
+            return true;
         }
         catch(InvalidDataException){return false;}
+    }
+
+    /// <summary>清掉服务端认为还活着的怪：走网页 GM 的清怪命令，死亡由服务端提交并通知客户端，所以能开门、能结算；有普通掉落，没有觉醒材料等专属掉落。</summary>
+    private async Task<Reply> ClearAsync(GameSession session,RouteContext context,CancellationToken token)
+    {
+        await LocalRevivalModule.ProjectionGate(session).WaitAsync(token);
+        try
+        {
+            if(Playing(session) is not {} run)return Warn("请在副本房间加载完成且角色存活时使用。");
+            if(run.DungeonCleared)return new(true,"已经通关。");
+            if((await session.SubmitAsync(new LocalGmWebCommand(new LocalGmKillPlanCommand()),token)).Outcome is not LocalGmOutcome plan)
+                return Warn("清怪没有完成，请再试一次。");
+            if(plan.Result!=LocalGmStatus.KillPlanned)return Warn(plan.Reason??"这里不能清怪。");
+            int killed=0;string? refused=null;
+            foreach(ushort actor in plan.KillActors)
+            {
+                var outcome=(await session.SubmitAsync(new LocalGmWebCommand(new LocalGmKillActorCommand(plan.KillRunId,actor)),token)).Outcome;
+                if(outcome is not LocalDungeonCombatOutcome {Result:LocalDungeonCombatStatus.Accepted} combat)
+                {
+                    refused=(outcome as LocalGmOutcome)?.Reason??(outcome as LocalDungeonCombatOutcome)?.Reason??"服务端拒绝";
+                    break;
+                }
+                await LocalDungeonCombatModule.ProjectDeathAsync(combat,quests!,context,0,token);
+                killed++;
+                if(combat.DungeonClearCommitted)break;
+            }
+            log.LogInformation("ShortcutClear {Run} {Killed}/{Planned} {Refused}",run.RunId,killed,plan.KillActors.Length,refused);
+            return refused is null?new(true,killed==0?"当前房间已清完。":$"当前房间已清完，其中 {killed} 只由服务端清除。")
+                :Warn($"服务端清除了 {killed} 只后停下：{refused}");
+        }
+        finally{LocalRevivalModule.ProjectionGate(session).Release();}
     }
 
     private async Task<Reply> MoveAsync(GameSession session,RouteContext context,int dx,int dy,CancellationToken token)

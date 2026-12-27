@@ -9,7 +9,7 @@ namespace Serve100.Host;
 /// </summary>
 public static class LocalPartyDungeonModule
 {
-    private static readonly HashSet<ushort> Wrapped=[37,39,45,46,117,LocalRaidPackets.SirocoDamageOpcode,LocalEvildomWarPackets.MovieClosedOpcode];
+    private static readonly HashSet<ushort> Wrapped=[37,39,42,45,46,117,LocalRaidPackets.SirocoDamageOpcode,LocalEvildomWarPackets.MovieClosedOpcode];
 
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,LocalPartyWorld? world)
     {
@@ -34,8 +34,11 @@ public static class LocalPartyDungeonModule
                 return new("LocalPartyDungeonLoadHeld","Held until the whole party has loaded");
             }
             var before=packet.Opcode==117?context.Session.Snapshot.Get<LocalDungeonPendingConfirmationState>():null;
-            var run=LocalPartyWorld.Forwarding||packet.Opcode==37?null:await world.LoadedRunAsync(context.Session,token);
+            var run=LocalPartyWorld.Forwarding||packet.Opcode is 37 or 42?null:await world.LoadedRunAsync(context.Session,token);
             var result=await inner.HandleAsync(packet,context,token);
+            // C42 已提交退图。此时就释放留图队友的加载等待，不能等退出者加载完城镇才换主机。
+            if(packet.Opcode==42&&result.Outcome=="LocalRevivalReturned")
+                await world.DetachReturningMemberAsync(context.Session,token);
             if(run is not null&&(Forwardable(packet.Opcode,result.Outcome,before,
                 packet.Opcode==117?context.Session.Snapshot.Get<LocalDungeonPendingConfirmationState>():null)
                 // 希洛克守门 Boss 的死亡先挂起，等最后一次伤害到了才提交；队友也要先记下这次死亡。

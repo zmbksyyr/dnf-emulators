@@ -1,17 +1,121 @@
-(()=>{let m=null,w=0,N=0,F=0,q="",H=null,M="",K=null,o=null,z=0;async function ee(e){const t=++z;o={loading:!0},window.updateEquipmentControls();try{const l=await api(`items/${e.id}`);if(t!==z)return;o=l}catch(l){if(t!==z)return;o={error:l.message,notImplemented:l.notImplemented}}const a=$("#equipment-upgrade"),n=$("#equipment-forging"),c=$("#equipment-count");a.max=String(o.reinforceMaximum??31),n.max=String(o.forgeMaximum??8),c.max=String(D()),a.title=o.reinforceRefusal||"",n.title=o.forgeRefusal||"",window.updateEquipmentControls()}const W=()=>window.GmCapabilities?.implemented("give.amplify")===!1,j=()=>o?.grant||"mail",R=()=>["grant","creature","talisman"].includes(j()),G=()=>["creature","talisman"].includes(j())&&(o?.maximumCount??0)>9,D=()=>G()?o.maximumCount:Math.min(9,o?.maximumCount??9),k=new Map,U=["普通","高级","稀有","神器","史诗","勇者","传说","神话"];let Q=!1,setInfo=null,setLoading=0,setLoadPromise=null;const setSent=new Map;async function te(){if(!Q)try{const e=await api("item-labels"),t=(e.presentRarities||[]).map(Number).filter(Number.isInteger).sort((l,u)=>l-u);if(!t.length)return;for(const l of t)U[l]=e.rarities?.[l]||U[l]||`品质 ${l}`;const a=$("#item-rarity"),n=a.value;a.replaceChildren();const c=d("option","全部品质");c.value="-1",a.append(c);for(const l of t){const u=d("option",U[l]);u.value=String(l),a.append(u)}a.value=[...a.options].some(l=>l.value===n)?n:"-1",Q=!0}catch{}}const I={武器与称号:{weapon:"武器","title name":"称号"},防具:{coat:"上衣",pants:"下装",shoulder:"肩部",waist:"腰带",shoes:"鞋子"},首饰与特殊装备:{amulet:"项链",wrist:"手镯",ring:"戒指",support:"辅助装备","magic stone":"魔法石",earring:"耳环"}};I.护石={talisman:"护石"},I.时装={"hat avatar":"帽子","hair avatar":"头部","face avatar":"脸部","breast avatar":"胸部","coat avatar":"上衣","pants avatar":"下装","waist avatar":"腰带","shoes avatar":"鞋","skin avatar":"皮肤","weapon avatar":"武器装扮"},I.光环={"aurora avatar":"光环装扮"},I.宠物与宠物装备={creature:"宠物 / 宠物蛋","artifact red":"红色宠物装备","artifact blue":"蓝色宠物装备","artifact green":"绿色宠物装备"},I.武器外观卡={"skin-card":"选武器做外观卡"};const E=()=>q==="skin-card",P=Object.assign({},...Object.values(I)),_=new Set(Object.keys(I.时装)),V=e=>_.has(e)?`时装·${P[e]}`:P[e]||e,X=e=>e&&(e.type==="creature"||e.type.startsWith("artifact ")),A=["swordman","fighter","gunner","mage","priest","at gunner","thief","at fighter","at mage","demonic swordman","creator mage","at swordman","knight","demonic lancer","at priest","gun blader"],d=(e,t,a)=>{const n=document.createElement(e);return t!==void 0&&(n.textContent=t),a&&(n.className=a),n},Y=e=>{const t=String(e||"").split(",").map(n=>n.trim().replace(/^\[|\]$/g,"")).filter(Boolean);if(!t.length||t.includes("all"))return String((1n<<BigInt(A.length))-1n);let a=0n;for(const n of t){const c=A.indexOf(n);c>=0&&(a|=1n<<BigInt(c))}return String(a)};function T(){$("#item-job").value=window.GmLastStatus?.nativeEditing===false?"":A[selected?.classId]??""}function Z(e,t){e.classList.remove("loaded"),e.onload=()=>e.classList.add("loaded"),e.onerror=()=>e.classList.remove("loaded"),e.dataset.itemId=t,window.GmLocalAssets?.item?.(e,t)||(e.src=`/api/equipment/${t}/icon`)}function J(){const e=$("#item-category-nav");e.replaceChildren();function t(a,n){const c=d("button",n,"cat"+(q===a?" active":""));c.type="button",c.onclick=()=>{q=a,J(),C()},e.append(c)}t("","全部");for(const[a,n]of Object.entries(I)){e.append(d("div",a,"group-title"));for(const[c,l]of Object.entries(n))t(c,l)}window.GmCatalogLayout?.fitNav(e)}const O=(()=>{let e=null,t=null,a="";const n=new Map,c=[],l=()=>window.GmCapabilities?.implemented("give.skin-card")===!1,u=i=>i.attachType==="[account]"?"账号绑定外观卡":i.attachType==="[trade]"?"无法交易外观卡":"外观卡",b=i=>i.attachType==="[account]"?"只能同账号邮寄":i.attachType==="[trade]"?"不能交易、不能寄出":"",g=()=>(e||[]).find(i=>String(i.itemId)===$("#skin-card-ticket").value)||null;function s(i){return l()?`未实现：${window.GmCapabilities.note("give.skin-card")||"服务端还没有武器外观卡"}`:onlineMailReady?selected?g()?busy?"正在处理上一项操作。":(BigInt(i.jobs)&1n<<BigInt(selected.classId))===0n?"这件武器不适用于当前角色职业。":"":a||(t?"正在读取外观卡模板…":"请先选外观卡模板。"):"请先选择角色。":"本地服务暂不能发放物品（GM 接口未连接或物品规则未加载）。"}const p=(i,v)=>{const y=s(v);i.disabled=!!y,i.title=y};function r(){const i=$("#skin-card-bar"),v=$("#skin-card-ticket");if(i.hidden=!E(),!E())return;const y=v.value;v.replaceChildren();for(const h of e||[])v.append(new Option(`${u(h)} #${h.itemId}${h.name?` · ${h.name}`:""}${b(h)?`（${b(h)}）`:""}`,String(h.itemId)));y&&[...v.options].some(h=>h.value===y)&&(v.value=y),v.disabled=busy||!e?.length,$("#skin-card-state").textContent=a||(t?"正在读取外观卡模板…":e?.length?"先选卡模板，再在下方武器行点“发外观卡”：经游戏邮件发放，原武器身份写在卡上，到游戏邮箱领取。服务端按皮肤规则核对本职业与等级，未核实的专用武器许可会拒绝。":"服务端没有可发的外观卡模板。");for(const[h,L]of c)p(h,L)}function B(){if(l()){a=`未实现：${window.GmCapabilities.note("give.skin-card")||"服务端还没有武器外观卡"}`,r();return}e||t||(t=api("skin-cards").then(i=>{e=Array.isArray(i)?i:[],a=""},i=>{e=null,a=i.notImplemented?`未实现：${i.message}`:i.message}).finally(()=>{t=null,r()}),r())}async function f(i){const v=s(i);if(v){message(v,"warning","不能发放");return}const y=g(),h={id:selected.id,name:selected.name};if(!confirm(`给「${h.name}」发一张${u(y)}（#${y.itemId}），外观取自 ${i.name}（#${i.id}）？经游戏邮件发放，到邮箱领取。`))return;const L=JSON.stringify([h.id,y.itemId,i.id]);n.has(L)||n.set(L,crypto.randomUUID()),busy=!0,lock(),r();try{const reply=await api(`characters/${h.id}/skin-card`,{requestId:n.get(L),ticket:y.itemId,weapon:i.id});n.delete(L);await afterMailDelivery(h,`${i.name}${y.name||"的外观卡"}`,1,reply)}catch(S){(S.notImplemented||S.confirmed&&S.httpStatus<500&&S.httpStatus!==408)&&n.delete(L),message(S.message,S.notImplemented?"warning":"error",S.notImplemented?"未实现":"没有发放")}finally{busy=!1,lock(),r()}}return $("#skin-card-ticket").onchange=r,document.addEventListener("dnf100:state-changed",r),{load:B,render:r,send:f,reset:()=>{c.length=0},track:(i,v)=>{c.push([i,v]),p(i,v)}}})();
-// 邮件只核对投递资格，职业和等级由游戏在穿戴时判断。目录的 jobs 可以是 PVF 文字标签。
+(() => {
+"use strict";
+let item = null, trigger = null, failure = "", detail = null, ticketField, ticketPicker, abilityField, abilityPicker;
+const requests = new Map();
+const rarities = ["普通","高级","稀有","神器","史诗","勇者","传说","神话"];
+const method = () => detail?.grant || "mail";
+const directSlots = {avatar:"时装栏",creature:"宠物栏",talisman:"护石栏","skin-card":"背包"};
+const isDirect = () => Object.hasOwn(directSlots, method());
+const inventoryGrant = () => isDirect() && method() !== "talisman";
+const maxCount = () => isDirect() ? detail.maximumCount : Math.min(9,detail?.maximumCount ?? 9);
+const isPet = type => type === "creature" || type?.startsWith("artifact ");
+const hasSet = row => row?.setId > 0 && !isAvatar(row.type) && !isPet(row.type);
+
+function skinTicket() {
+    if (!ticketField) {
+        ticketField = document.createElement("label");
+        ticketField.className = "mail-field";
+        ticketField.textContent = "外观卡模板";
+        ticketPicker = document.createElement("select");
+        ticketPicker.id = "skin-card-ticket";
+        ticketPicker.onchange = () => window.updateEquipmentControls();
+        ticketField.append(ticketPicker);
+        $("#mail-form .mail-dialog-body").append(ticketField);
+    }
+    ticketField.hidden = false;
+}
+async function loadDetail(row) {
+    const token = ++detailVersion;
+    detail = {loading:true};
+    if (ticketField) ticketField.hidden = !row.skin;
+    if (abilityField) abilityField.hidden = true;
+    if (row.skin) skinTicket();
+    window.updateEquipmentControls();
+    try {
+        if (row.skin) {
+            const cards = await api("skin-cards");
+            if (token !== detailVersion) return;
+            const previous = ticketPicker.value;
+            ticketPicker.replaceChildren();
+            for (const card of cards) {
+                const note = card.attachType === "[account]" ? "账号绑定" :
+                    card.attachType === "[trade]" ? "无法交易" : "外观卡";
+                const option = document.createElement("option");
+                option.value = String(card.itemId);
+                option.textContent = note + " · " + (card.name || "武器外观卡") + " #" + card.itemId;
+                option.selected = option.value === previous;
+                ticketPicker.append(option);
+            }
+            detail = {grant:"skin-card", grantable:cards.length > 0, maximumCount:1, refusal:"没有可用的外观卡模板。"};
+        } else {
+            const response = await api("items/" + row.id);
+            if (token !== detailVersion) return;
+            detail = response;
+            if (detail.grant === "avatar" && detail.abilities?.length > 1) {
+                if (!abilityField) {
+                    abilityField = document.createElement("label");
+                    abilityField.className = "mail-field";
+                    abilityField.textContent = "时装属性";
+                    abilityPicker = document.createElement("select");
+                    abilityPicker.id = "equipment-avatar-ability";
+                    abilityField.append(abilityPicker);
+                    $("#mail-form .mail-dialog-body").append(abilityField);
+                }
+                abilityPicker.replaceChildren(...detail.abilities.map(id => {
+                    const option = document.createElement("option");
+                    option.value = String(id);
+                    option.textContent = "属性编号 " + id;
+                    return option;
+                }));
+                abilityField.hidden = false;
+            }
+        }
+    } catch (error) {
+        if (token !== detailVersion) return;
+        detail = {error:error.message};
+    }
+    const upgrade = $("#equipment-upgrade"), forge = $("#equipment-forging");
+    upgrade.max = String(detail.reinforceMaximum ?? 31);
+    forge.max = String(detail.forgeMaximum ?? 8);
+    $("#equipment-count").max = String(maxCount());
+    upgrade.title = detail.reinforceRefusal || "";
+    forge.title = detail.forgeRefusal || "";
+    window.updateEquipmentControls();
+}
+let detailVersion = 0;
+let setInfo = null, setLoading = 0, setLoadPromise = null;
+const setSent = new Map();
+// 与本服 EquipmentType 返回的目录分类一致。装扮和普通装备共用查询与详情校验。
+const groups = {
+    武器与称号: {weapon:"武器","title name":"称号"},
+    防具: {coat:"上衣",pants:"下装",shoulder:"肩部",waist:"腰带",shoes:"鞋子"},
+    首饰与特殊装备: {amulet:"项链",wrist:"手镯",ring:"戒指",support:"辅助装备","magic stone":"魔法石",earring:"耳环",talisman:"护石"},
+    时装: {"hat avatar":"帽子","hair avatar":"头部","face avatar":"脸部","breast avatar":"胸部",
+        "coat avatar":"上衣","pants avatar":"下装","waist avatar":"腰带","shoes avatar":"鞋",
+        "skin avatar":"皮肤","weapon avatar":"武器装扮","aurora avatar":"光环装扮",avatar:"其他时装"},
+    宠物与宠物装备: {creature:"宠物 / 宠物蛋","artifact red":"红色宠物装备","artifact blue":"蓝色宠物装备","artifact green":"绿色宠物装备"},
+    外观卡: {"skin-card":"武器外观卡"},
+    其他: {equipment:"其他装备"}
+};
+const labels = Object.assign({}, ...Object.values(groups));
+const isAvatar = type => Object.hasOwn(groups.时装, type);
+const typeLabel = type => isAvatar(type) ? "时装·" + labels[type] : labels[type] || type;
+function showIcon(img,id) {
+    img.classList.remove("loaded");
+    img.onload = () => img.classList.add("loaded");
+    img.onerror = () => img.classList.remove("loaded");
+    img.dataset.itemId = id;
+    if (!window.GmLocalAssets?.item?.(img,id)) img.src = "/api/equipment/" + id + "/icon";
+}
 function equipmentRefusal() {
     if (!selected) return "请先选择收件角色。";
-    if (!m) return "请先选择装备。";
-    if (!o || o.loading) return "正在向服务端核对这件物品…";
-    if (o.error || o.grantable !== true) return o.error || o.refusal || "这件物品不能经邮件发放。";
-    if (j() === "mail") {
-        // S9A1 verifies mail eligibility on the server, separately from wearing the item.
-        if (typeof window.GmLastStatus?.nativeEditing === "boolean") return "";
-    } else if (!R()) return "不支持该发放方式。";
-    if (!X(m) && (!/^[0-9]+$/.test(m.jobs) || (BigInt(m.jobs) & (1n << BigInt(selected.classId))) === 0n))
-        return "该装备不适用于当前角色职业。";
-    return "";
+    if (!item) return "请先选择装备。";
+    if (!detail || detail.loading) return "正在向服务端核对这件物品…";
+    if (detail.error || detail.grantable !== true) return detail.error || detail.refusal || "这件物品不能发放。";
+    const route = method();
+    if (item.skin) return ticketPicker.value ? "" : "请选择外观卡模板。";
+    if (inventoryGrant() && window.GmCapabilities?.implemented("give." + route) === true) return "";
+    return route === "mail" || route === "talisman" ? "" : "不支持该发放方式。";
 }
 function mailEquipment() {
     return {
@@ -21,22 +125,49 @@ function mailEquipment() {
     };
 }
 function updateUpgradeControls() {
-    const amplify = $("#equipment-amplify"), limit = o?.reinforceMaximum ?? 31;
-    const refusal = W() ? window.GmCapabilities.note("give.amplify") || "当前服务端不支持增幅。" : o?.amplifyRefusal;
+    const amplify = $("#equipment-amplify"), limit = detail?.reinforceMaximum ?? 31;
+    const refusal = window.GmCapabilities?.implemented("give.amplify") === false ? window.GmCapabilities.note("give.amplify") || "当前服务端不支持增幅。" : detail?.amplifyRefusal;
     // 发送时临时锁定表单，保留所选属性和请求参数，便于原样重试。
-    amplify.disabled = busy || !o || o.loading || !!o.error || !!refusal;
+    amplify.disabled = busy || !detail || detail.loading || !!detail.error || !!refusal;
     amplify.title = refusal || "";
     if (refusal) amplify.value = "0";
     const active = Number(amplify.value) > 0;
-    $("#equipment-upgrade-label").textContent = o?.remodel ? "改造阶段" : active ? "增幅等级" : "强化等级";
-    $("#equipment-upgrade-hint").textContent = o?.remodel
+    $("#equipment-upgrade-label").textContent = detail?.remodel ? "改造阶段" : active ? "增幅等级" : "强化等级";
+    $("#equipment-upgrade-hint").textContent = detail?.remodel
         ? "0～" + limit + "，改造装备不支持增幅与锻造。"
         : refusal || ("0～" + limit + (active ? "，按所选异次元属性增幅。" : "，选择异次元属性后变为增幅。"));
-    $("#equipment-upgrade").disabled = busy || !!o?.reinforceRefusal;
-    $("#equipment-forging").disabled = busy || m?.type !== "weapon" || !!o?.forgeRefusal;
+    $("#equipment-upgrade").disabled = busy || !!detail?.reinforceRefusal;
+    $("#equipment-forging").disabled = busy || item?.type !== "weapon" || !!detail?.forgeRefusal;
     $("#equipment-count").disabled = busy;
 }
-window.updateEquipmentControls=()=>{const t=equipmentRefusal(),a=[[$("#equipment-upgrade"),o?.reinforceMaximum],[$("#equipment-forging"),o?.forgeMaximum],[$("#equipment-count"),D()]],n=R()?onlineAdminReady?selected?.accountOnline?"此账号有角色在游戏中：直接放入栏位需要先返回选角或退出游戏。":"":"本地服务暂不能直接写入角色栏位（在线判断未接入）。":"",c=a.find(([p,r])=>r!=null&&Number(p.value)>r);updateUpgradeControls();updateSetControls();m&&o&&!o.loading&&R()&&($("#equipment-upgrades").hidden=!0),$("#equipment-send").disabled=!onlineMailReady||busy||!!window.GmOperationActivity?.pending()||!!t||!!c||!!n,$("#mail-state").textContent=M||(onlineMailReady?t||n||(c?`超过游戏内上限：最多 ${c[1]}。`:j()==="grant"?gmSaveText("直接放进时装栏或称号槽（账号需离线），重新进入角色后可见。","仅支持已核对的称号模板，写入后请在游戏中核对。"):j()==="talisman"?gmSaveText("直接放进护石栏（账号须离线），孔位由服务端按护石领域政策生成；重新进入角色后可见。","当前游戏服尚未支持完整的护石栏直发。"):j()==="creature"?gmSaveText("直接放进宠物栏（账号需离线），重新进入角色后可见。","当前游戏服尚未支持完整的宠物栏直发。"):"邮件发放不限角色等级和职业，穿戴时仍需满足装备要求。"):"本地服务暂不能发放物品（GM 接口未连接或物品规则未加载）。"),$("#mail-form .mail-dialog-heading .hint").textContent=R()?"直接放入角色栏位":"通过游戏邮件发放物品",$("#mail-form .mail-field small").textContent=G()?`一次最多 ${D()} 个。`:R()?"每批最多 9 件。":"每次最多 "+D()+" 件，每件单独一封邮件。"};
+window.updateEquipmentControls = () => {
+    const direct = isDirect(), card = item?.skin;
+    const limits = [[$("#equipment-upgrade"),detail?.reinforceMaximum],[$("#equipment-forging"),detail?.forgeMaximum],
+        [$("#equipment-count"),maxCount()]];
+    const excess = limits.find(([field,max]) => max != null && Number(field.value) > max);
+    const refusal = equipmentRefusal() || (!direct && !onlineMailReady ? "本地服务暂不能发放物品。" :
+        direct && !onlineAdminReady ? "本地服务暂不能直接写入角色栏位。" :
+        method() === "talisman" && selected.accountOnline ? "直发护石需要先返回选角或退出游戏。" :
+        excess ? "超过游戏内上限，最多 " + excess[1] + "。" : "");
+    updateUpgradeControls();
+    updateSetControls();
+    if (direct) $("#equipment-upgrades").hidden = true;
+    if (abilityPicker) abilityPicker.disabled = busy;
+    if (card) {
+        ticketPicker.disabled = busy || detail?.loading || !detail?.grantable;
+        $("#equipment-count").disabled = true;
+    }
+    $("#equipment-send").disabled = busy || !!window.GmOperationActivity?.pending() || !!refusal;
+    const state = $("#mail-state");
+    const lifetime = detail?.lifetimeSeconds ? "，有效期 " + detail.lifetimeSeconds / 86400 + " 天" : "";
+    state.textContent = failure || refusal || (direct ?
+        "直接放进" + directSlots[method()] + lifetime + (method() === "talisman" ? "，账号须离线。" : "。") :
+        "邮件发放不限角色等级和职业，穿戴时仍需满足装备要求。");
+    $("#mail-form .mail-dialog-heading .hint").textContent = direct ? "自动入包，不发送邮件" : "通过游戏邮件发放物品";
+    $("#equipment-send").textContent = direct ? "确认放入" + directSlots[method()] : "确认发放";
+    $("#mail-form .mail-field small").textContent = direct ? "每次最多 " + maxCount() + " 个。" :
+        card ? "每次发放 1 张外观卡。" : "每次最多 " + maxCount() + " 件，每件单独一封邮件。";
+};
 function setKey(target, info, equipment) {
     return [target.id, info.id, JSON.stringify(equipment)].join(":");
 }
@@ -45,23 +176,23 @@ function updateSetControls() {
     const progress = setSent.get(setKey(selected, setInfo, mailEquipment()));
     const left = setInfo.items.filter(item => !progress?.has(item.id)).length;
     const job = selected.classId;
-    $("#equipment-set-meta").textContent = (Number.isInteger(job) ? "当前职业「" + (A[job] || job) + "」" : "")
+    $("#equipment-set-meta").textContent = (Number.isInteger(job) ? "当前职业「" + (jobNames[job] || job) + "」" : "")
         + "剩余 " + left + " 件，采用下方等级和属性";
     const button = $("#equipment-set-send");
     button.textContent = left < setInfo.count ? "继续发放整套（剩余 " + left + " 件）" : "一键发放整套（" + left + " 件）";
     button.disabled = !onlineMailReady || busy || !!window.GmOperationActivity?.pending() || !!equipmentRefusal() || !left;
 }
-async function loadSet(item) {
+async function loadSet(row) {
     const card = $("#equipment-set-card");
     if (!card) return;
     const token = ++setLoading;
     setInfo = null;
     card.hidden = true;
-    if (!item || !(item.setId > 0) || E()) return;
+    if (!hasSet(row)) return;
     try {
         const job = Number.isInteger(selected?.classId) ? selected.classId : -1;
-        const info = await api("sets/" + item.setId + (job >= 0 ? "?job=" + job : ""));
-        if (token !== setLoading || !m || m.id !== item.id) return;
+        const info = await api("sets/" + row.setId + (job >= 0 ? "?job=" + job : ""));
+        if (token !== setLoading || !item || item.id !== row.id) return;
         setInfo = info;
         $("#equipment-set-items").textContent = info.items.map(i => i.name).join("、");
         $("#equipment-set-title").textContent = "检测到套装 · 共 " + info.count + " 件";
@@ -80,7 +211,7 @@ async function sendSet() {
     const owner = selected, token = setLoading;
     if (setLoadPromise) await setLoadPromise;
     if (owner !== selected || token !== setLoading || busy || !onlineMailReady) return;
-    if (!m || !setInfo || !selected || j() !== "mail" || $("#equipment-set-send").disabled) return;
+    if (!item || !setInfo || !selected || method() !== "mail" || $("#equipment-set-send").disabled) return;
     if (!$("#equipment-upgrade").reportValidity() || !$("#equipment-forging").reportValidity()) return;
     const info = setInfo, target = selected, options = mailEquipment();
     const progressKey = setKey(target, info, options);
@@ -94,7 +225,7 @@ async function sendSet() {
         + remaining.length + " 件？\n如需调整等级或增幅属性，请取消后在发放窗口选择。")) return;
     busy = true;
     lock();
-    M = "";
+    failure = "";
     // 续发时也要保留之前每件的回执；已排队不代表已投递。
     const receipt = () => {
         const queued = [...progress.values()].filter(Boolean).length;
@@ -104,36 +235,168 @@ async function sendSet() {
         for (const item of remaining) {
             const equipment = {...options, forgingLevel: item.type === "weapon" ? options.forgingLevel : 0};
             const key = "set:" + progressKey + ":" + item.id;
-            if (!k.has(key)) k.set(key, crypto.randomUUID());
+            if (!requests.has(key)) requests.set(key, crypto.randomUUID());
             try {
-                const reply = await api("characters/" + target.id + "/equipment-mail", {requestId: k.get(key), itemId: item.id, count: 1, equipment});
+                const reply = await api("characters/" + target.id + "/equipment-mail", {requestId: requests.get(key), itemId: item.id, count: 1, equipment});
                 progress.set(item.id, reply.queued === true || reply.status === "Queued");
             } catch (error) {
-                if (error.confirmed && error.httpStatus < 500 && error.httpStatus !== 408) k.delete(key);
+                if (error.confirmed && error.httpStatus < 500 && error.httpStatus !== 408) requests.delete(key);
                 throw new Error(item.name + "（#" + item.id + "）：" + error.message);
             }
-            k.delete(key);
+            requests.delete(key);
         }
         const waiting = [...progress.values()].some(Boolean);
         message("「" + target.name + "」套装 #" + info.id + "，" + settings + "。" + receipt()
             + (waiting ? "角色进入城镇后投递，请勿重复发送。" : ""),
             waiting ? "warning" : "success", waiting ? "等待投递" : "整套已发放");
-        x(true);
+        closeEquipment(true);
         await refresh();
     } catch (error) {
-        M = "整套发放中断。" + receipt() + "剩余 " + (info.items.length - progress.size) + " 件待确认。保持相同设置重试。"
+        failure = "整套发放中断。" + receipt() + "剩余 " + (info.items.length - progress.size) + " 件待确认。保持相同设置重试。"
             + error.message;
-        $("#mail-state").textContent = M;
-        message(M, "error", "整套发放中断");
+        $("#mail-state").textContent = failure;
+        message(failure, "error", "整套发放中断");
     } finally {
         busy = false;
         lock();
     }
 }
-function x(e=!1){if(busy&&e!==!0)return;++setLoading;$("#mail-overlay").classList.add("hidden");H?.focus()}function ae(e,t){setInfo=null,++setLoading,setLoadPromise=null,$("#equipment-set-card").hidden=!0,M="",m=e;const detail=ee(e);H=t,$("#mail-item-name").textContent=m.name,$("#mail-item-name").className=`rarity-${m.rarity}`,$("#mail-item-meta").textContent=`#${m.id} · ${V(m.type)} · Lv.${m.level} · 耐久 ${m.durability}`,$("#mail-target").textContent=selected?.name||"请选择角色",Z($("#mail-item-icon-image"),m.id),$("#equipment-count").value=1,$("#equipment-upgrade").value=0,$("#equipment-amplify").value=0,$("#equipment-forging").value=0,$("#equipment-upgrades").hidden=X(m)||m.type==="title name"||m.type==="aurora avatar"||_.has(m.type)||m.server&&!P[m.type],$("#equipment-forging").disabled=m.type!=="weapon",$("#mail-overlay").classList.remove("hidden"),window.updateEquipmentControls(),$("#equipment-count").focus(),setLoadPromise=Promise.all([detail,loadSet(e)])}["#equipment-upgrade","#equipment-forging","#equipment-count","#equipment-amplify"].forEach(e=>$(e).addEventListener("input",()=>window.updateEquipmentControls()));
-const presentPage = window.GmCatalogLayout?.pager("item", offset => { w=offset; C(false); });
-let catalogueOwner;
-async function C(e=!0){catalogueOwner=selected?.id;te(),O.reset(),O.render(),E()&&O.load(),e&&(w=0);const t=++F,a=window.GmCatalogLayout?.size("item")??35,n=$("#item-results");n.replaceChildren();let c=d("tr"),l=d("td","正在读取物品…","hint");l.colSpan=7,c.append(l),n.append(c);try{let u;if(_.has(q)){if(window.GmCapabilities?.implemented("give.browse")===!1)throw Object.assign(Error(`未实现：${window.GmCapabilities.note("give.browse")||"服务端还没有分类浏览"}`),{notImplemented:!0});const s={kind:"equipment",type:`[${q}]`,q:$("#item-query").value,offset:w,limit:a,minLevel:$("#item-min-level").value||0,maxLevel:$("#item-max-level").value||150};Number($("#item-rarity").value)>=0&&(s.rarity=$("#item-rarity").value),$("#item-job").value&&(s.job=`[${$("#item-job").value}]`);const p=await api("server-items/browse?"+new URLSearchParams(s));u={total:p.total,items:p.rows.map(r=>({id:r.id,name:r.name,level:r.level,rarity:r.rarity,type:String(r.type).replace(/^\[|\]$/g,""),jobs:Y(r.jobs),jobLabel:r.jobLabel,path:r.path,durability:"—",server:!0,setId:r.setId}))}}else u=await api("equipment?"+new URLSearchParams({q:$("#item-query").value,type:E()?"weapon":q,offset:w,limit:a,minLevel:$("#item-min-level").value||0,maxLevel:$("#item-max-level").value||150,rarity:$("#item-rarity").value,job:A.indexOf($("#item-job").value)}));if(t!==F)return;N=u.total;if(w>0&&w>=N)return C();n.replaceChildren();for(const s of u.items){const p=d("tr");p.dataset.itemRow=w+n.childElementCount+1;p.style.setProperty("--row-index",p.dataset.itemRow);const r=d("td",void 0,`rarity-${s.rarity}`),B=d("span",void 0,"item-name-with-icon"),f=d("span",void 0,"item-result-icon");f.dataset.itemId=s.id,f.tabIndex=0,f.setAttribute("aria-label",s.name+" 详情"),f.append(d("span","物"));const i=d("img");i.alt="",i.loading="lazy",Z(i,s.id),f.append(i);const title=d("span",s.name,"item-card-name");title.title=[s.name,s.path].filter(Boolean).join("\n"),B.append(f,title),r.append(B);p.append(r,...["Lv."+s.level,s.rarity==null?"—":U[s.rarity]||s.rarity,V(s.type),s.jobLabel||"—",s.id].map(value=>{const cell=d("td",value);cell.title=cell.textContent;return cell}));const v=d("td"),y=d("button",E()?"发外观卡":"发放","mini");y.type="button",E()?(y.onclick=()=>O.send(s),O.track(y,s)):y.onclick=()=>ae(s,y),v.append(y),s.setId>0&&!E()&&(()=>{const setBtn=d("button","整套","mini set-row-action");setBtn.type="button";setBtn.title="检测到套装：打开并发放当前职业的整套";setBtn.onclick=()=>{ae(s,y);return sendSet()};v.append(setBtn)})(),p.append(v),n.append(p)}if(!u.items.length){const s=d("tr"),p=d("td","没有找到物品","hint");p.colSpan=7,s.append(p),n.append(s)}$("#item-total").textContent=`共 ${N.toLocaleString()} 个匹配`,presentPage?.(w,a,N)}catch(u){if(t!==F)return;n.replaceChildren();const b=d("tr"),g=d("td",u.message,"hint");g.colSpan=7,b.append(g),n.append(b)}}$("#item-search").onsubmit=e=>{e.preventDefault(),C()},["#item-job","#item-rarity"].forEach(id=>$(id).addEventListener("change",()=>C())),$("#item-filter-reset").onclick=()=>{$("#item-search").reset(),T(),q="",J(),C()},$("#mail-close").onclick=x,$("#mail-cancel").onclick=x,document.addEventListener("keydown",e=>{if(!$("#mail-overlay").classList.contains("hidden")&&(e.key==="Escape"&&x(),e.key==="Tab")){const t=[...$("#mail-form").querySelectorAll("button,input,select")].filter(a=>!a.disabled);e.shiftKey&&document.activeElement===t[0]?(e.preventDefault(),t.at(-1).focus()):!e.shiftKey&&document.activeElement===t.at(-1)&&(e.preventDefault(),t[0].focus())}}),document.addEventListener("dnf100:character-selected",()=>{busy||x();const e=selected!=null&&selected.id===K;K=selected?.id??null,e||T(),window.updateEquipmentControls(),document.querySelector('[data-panel="give"]').hidden||C(!e)}),document.querySelector('[data-tab="give"]').addEventListener("click",()=>{
-    if(catalogueOwner===selected?.id && $("#item-results tr[data-item-row]"))return;
-    T();C();
-}),$("#mail-form").onsubmit=async e=>{if(e.preventDefault(),busy||!onlineMailReady||$("#equipment-send").disabled||equipmentRefusal())return;const t=Number($("#equipment-count").value);if(!Number.isInteger(t)||t<1||t>D())return;if(R()){if(!onlineAdminReady||selected.accountOnline)return;const g=j(),s={id:selected.id,name:selected.name},p=m.id,r=`${g}:${s.id}:${p}:${t}`;k.has(r)||k.set(r,crypto.randomUUID());const B={requestId:k.get(r),itemIds:G()?[p]:Array(t).fill(p),value:G()?t:1,revision:selected.revision};M="",busy=!0,lock();try{const f=await api(`characters/${s.id}/${g}`,B);k.delete(r),x(!0),message(f.message||gmSaveText("已放入角色栏位，重新进入角色后可见。","已写入角色栏位存档。")),await refresh()}catch(f){(f.notImplemented||f.confirmed&&f.httpStatus<500&&f.httpStatus!==408)&&k.delete(r),M=f.message,$("#mail-state").textContent=f.message,message(f.message,f.notImplemented?"warning":"error",f.notImplemented?"未实现":f.reason==="gm_account_online"?"请先下线":f.reason==="gm_revision_changed"?"数据已变化":"没有放入"),["gm_revision_changed","gm_account_online"].includes(f.reason)&&refresh()}finally{busy=!1,lock()}return}const a={id:selected.id,name:selected.name},n=m.name,c=a.id,l=m.id,u=mailEquipment(),b=`${c}:${l}:${t}:${JSON.stringify(u)}`;k.has(b)||k.set(b,crypto.randomUUID()),M="",busy=!0,lock();try{const g=await api(`characters/${c}/equipment-mail`,{requestId:k.get(b),itemId:l,count:t,equipment:u});k.delete(b),x(!0),await afterMailDelivery(a,n,t,g)}catch(g){if(g.confirmed&&g.httpStatus<500&&g.httpStatus!==408)k.delete(b);M=g.message,$("#mail-state").textContent=g.message,message(g.message,"error","邮件未发送")}finally{busy=!1,lock()}},$("#equipment-set-send").onclick=()=>sendSet(),T(),J(),document.querySelector('[data-panel="give"]')?.hidden||C()})();
+// 弹窗挂在内容区，切换物品筛选不重建装备编辑表单。
+$("#content").append($("#mail-overlay"));
+function closeEquipment(force = false) {
+    if (busy && force !== true) return;
+    ++setLoading;
+    ++detailVersion;
+    $("#mail-overlay").classList.add("hidden");
+    trigger?.focus();
+    trigger = null;
+}
+function openEquipment(row, button, count = 1) {
+    setInfo = null;
+    ++setLoading;
+    setLoadPromise = null;
+    $("#equipment-set-card").hidden = true;
+    failure = "";
+    item = row;
+    trigger = button;
+    $("#mail-dialog-title").textContent = row.skin ? "发放武器外观卡" : "发放装备";
+    $("#mail-item-name").textContent = row.name;
+    $("#mail-item-name").className = "rarity-" + row.rarity;
+    $("#mail-item-meta").textContent = "#" + row.id + " · " + typeLabel(row.type) + " · Lv." + row.level +
+        (row.durability && row.durability !== "—" ? " · 耐久 " + row.durability : "");
+    $("#mail-target").textContent = selected?.name || "请选择角色";
+    showIcon($("#mail-item-icon-image"), row.id);
+    $("#equipment-count").value = row.skin ? 1 : count;
+    $("#equipment-upgrade").value = 0;
+    $("#equipment-amplify").value = 0;
+    $("#equipment-forging").value = 0;
+    $("#equipment-upgrades").hidden = !!row.skin || isPet(row.type) || row.type === "title name" || isAvatar(row.type)
+        || row.server && !labels[row.type];
+    $("#mail-overlay").classList.remove("hidden");
+    setLoadPromise = Promise.all([loadDetail(row), loadSet(row.skin ? null : row)]);
+    if (!row.skin) $("#equipment-count").focus();
+}
+function actions(item, getCount) {
+    const container = document.createDocumentFragment();
+    function add(text, className, onclick) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = text;
+        button.className = className;
+        button.onclick = () => onclick(button);
+        container.append(button);
+        return button;
+    }
+    if (item.skin) {
+        add("发外观卡…", "mini", button => openEquipment(item, button));
+        return container;
+    }
+    const give = add("发放…", "mini", button => openEquipment(item, button, getCount?.()));
+    give.title = "设置强化、增幅、锻造及发送方式";
+    if (hasSet(item)) {
+        const set = add("整套", "mini set-row-action", button => {
+            openEquipment(item, button);
+            return sendSet();
+        });
+        set.title = "检测到套装，打开并发放当前职业的整套";
+    }
+    return container;
+}
+window.GmSendEquipment = {
+    actions, open: openEquipment, typeLabel, groups,
+    get jobs() { return jobNames; },
+    rarities,
+    rarityLabel: value => value == null ? "—" : rarities[value] || String(value)
+};
+["#equipment-upgrade", "#equipment-forging", "#equipment-count", "#equipment-amplify"].forEach(id =>
+    $(id).addEventListener("input", () => window.updateEquipmentControls()));
+$("#mail-close").onclick = $("#mail-cancel").onclick = closeEquipment;
+$("#equipment-set-send").onclick = () => sendSet();
+document.addEventListener("keydown", event => {
+    if ($("#mail-overlay").classList.contains("hidden")) return;
+    if (event.key === "Escape") closeEquipment();
+    if (event.key !== "Tab") return;
+    const controls = [...$("#mail-form").querySelectorAll("button,input,select")]
+        .filter(el => !el.disabled && !el.closest("[hidden]"));
+    if (document.activeElement !== (event.shiftKey ? controls[0] : controls.at(-1))) return;
+    event.preventDefault();
+    (event.shiftKey ? controls.at(-1) : controls[0]).focus();
+});
+document.addEventListener("dnf100:character-selected", () => {
+    if (!busy) closeEquipment();
+    window.updateEquipmentControls();
+});
+$("#mail-form").onsubmit = async event => {
+    event.preventDefault();
+    if (busy || $("#equipment-send").disabled || equipmentRefusal()) return;
+    const count = Number($("#equipment-count").value);
+    if (!Number.isInteger(count) || count < 1 || count > maxCount()) return;
+    const direct = isDirect(), card = item.skin;
+    if (direct ? !onlineAdminReady || method() === "talisman" && selected.accountOnline : !onlineMailReady) return;
+    const recipient = {id:selected.id, name:selected.name};
+    const name = item.name + (card ? "外观卡" : "");
+    const slot = directSlots[method()];
+    const route = inventoryGrant() ? "manage-items" : direct ? method() : "equipment-mail";
+    const payload = inventoryGrant() ? {action:"add", itemId:card ? Number(ticketPicker.value) : item.id, count, destination:0} :
+        direct ? {itemIds:[item.id], value:count, revision:selected.revision} : {itemId:item.id, count, equipment:mailEquipment()};
+    if (card) payload.skinWeapon = item.id;
+    if (method() === "avatar" && detail.abilities.length > 1) payload.avatarAbility = Number(abilityPicker.value);
+    const key = JSON.stringify([route,recipient.id,payload]);
+    failure = "";
+    busy = true;
+    lock();
+    try {
+        const base = "characters/" + recipient.id + "/";
+        if (!requests.has(key)) {
+            if (route === "manage-items") {
+                const [wallet] = await api(base + "inventory");
+                if (wallet.refusal) throw Error(wallet.refusal);
+                payload.revision = wallet.revision;
+                payload.accountRevision = wallet.accountRevision;
+            }
+            // 超时后重试同一请求，要连同首次读取的存档版本一起重用。
+            requests.set(key, {...payload, requestId:crypto.randomUUID()});
+        }
+        const response = await api(base + route, requests.get(key));
+        requests.delete(key);
+        closeEquipment(true);
+        if (direct) {
+            // 物品管理接口的通用回执没有说明去向；保留重放、回读或游戏内刷新提示。
+            const note = (response.message || "").replace(`已添加 ${count} 件物品。`, "").trim();
+            const receipt = `${name} ×${count} 已自动放入「${recipient.name}」的${slot}，无需到邮箱领取。`;
+            message(receipt + note, response.readBack === false || note.includes("未确认") ? "warning" : "success",
+                response.replay ? "已自动入包，未重复发放" : "已自动入包");
+            await refresh();
+        } else await afterMailDelivery(recipient,name,count,response);
+    } catch (error) {
+        if (error.notImplemented || error.confirmed && error.httpStatus < 500 && error.httpStatus !== 408) requests.delete(key);
+        failure = error.message;
+        $("#mail-state").textContent = failure;
+        message(failure, error.notImplemented ? "warning" : "error", direct ? "没有放入" : "邮件未发送");
+        if (["gm_revision_changed","gm_account_online"].includes(error.reason)) await refresh();
+    } finally {
+        busy = false;
+        lock();
+    }
+};
+})();

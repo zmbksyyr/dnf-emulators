@@ -76,6 +76,12 @@ internal static class PlayerReportedDisconnectTests
     {
         public ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)=>throw new ProtocolException("not understood");
     }
+    private sealed class SearchClock:TimeProvider
+    {
+        public long Milliseconds;
+        public override long TimestampFrequency=>1000;
+        public override long GetTimestamp()=>Milliseconds;
+    }
     private static async Task Tcp()
     {
         bool previous=NativeGameCodec.Enabled;NativeGameCodec.Enabled=true;
@@ -85,13 +91,15 @@ internal static class PlayerReportedDisconnectTests
             var (store,viewer)=await EpicWishTests.Ready(path+"-a.sqlite",1);var (_,other)=await EpicWishTests.Ready(path+"-b.sqlite",2);
             await using var viewerSession=viewer;await using var otherSession=other;
             ushort self=Selected(viewer).Id,target=Selected(other).Id;Check.True(self!=target);
+            var clock=new SearchClock();
             await using var world=new LocalPartyWorld(new(){Enabled=true,EnableUdp=false,RelayBindAddress="127.0.0.1",RelayAdvertisedAddress="127.0.0.1"},
-                new(){Address="127.0.0.1",AdvertisedAddress="127.0.0.1"},NullLogger.Instance);
+                new(){Address="127.0.0.1",AdvertisedAddress="127.0.0.1"},NullLogger.Instance,clock:clock);
             var pushed=new System.Collections.Concurrent.ConcurrentQueue<byte[]>();
             foreach(var (session,name,key) in new[]{(viewer,"a",101u),(other,"b",102u)})
             {
                 await world.RegisterAsync(session,(raw,_)=>{if(session==viewer)pushed.Enqueue(raw);return ValueTask.CompletedTask;},new(IPAddress.Loopback,40000+(int)key),19,name,key,default);
-                var view=LocalEntryModule.View(Selected(session));await world.EnterTownAsync(session,view,LocalEntryPackets.Mode0(view),default);
+                var view=LocalEntryModule.View(Selected(session)) with {Town=38,Area=1};
+                await world.EnterTownAsync(session,view,LocalEntryPackets.Mode0(view),default);
             }
             byte[] material=System.Security.Cryptography.RandomNumberGenerator.GetBytes(LocalChannelInformationPackets.CodecMaterialLength);
             using var module=new LocalEntryModule(store,[],()=>10019,world:world);
@@ -114,13 +122,38 @@ internal static class PlayerReportedDisconnectTests
             await client.SendAsync(1396,search[..2].Concat(new byte[]{2}).Concat(new byte[19]).ToArray());
             var second=await client.ReadAsync();Check.Equal(((byte)1,(ushort)1396),(second.Class,second.Opcode));Check.Equal(1,Directories());
 
-            // 查看别人和自己。
-            foreach(ushort actor in new[]{target,self})
+            // CH19 “推荐队伍”：一次点击连续收到 816 个相同类型 1；N9 会让窗口再次查询。
+            byte[] recommended=new byte[62];
+            Convert.FromHexString("0100010000000000000000FFFFFFFF0000130001000D0000010000010007").CopyTo(recommended,0);
+            pushed.Clear();
+            for(int i=0;i<816;i++)
+            {
+                clock.Milliseconds=i*470/816;
+                await client.SendAsync(1396,recommended);
+                var ack=await client.ReadAsync();
+                Check.Equal(((byte)1,(ushort)1396,(byte)1),(ack.Class,ack.Opcode,ack.Body[0]));
+            }
+            // 第二个玩家不共享抑制窗口；同一玩家稍后可正常刷新。
+            Check.True(await world.SendDirectoryAsync(other,default,search:recommended));
+            Check.Equal(1,Directories());
+            clock.Milliseconds+=1000;
+            await client.SendAsync(1396,recommended);await client.ExpectAsync(1,1396);
+            await Check.Eventually(()=>Directories()==2);
+            await client.SendAsync(1396,search);await client.ExpectAsync(1,1396);
+            await Check.Eventually(()=>Directories()==3);
+
+            // 隔着私人房间查看：首次只登记对方资料，重复打开与查看自己都不重复注册，不落地。
+            pushed.Clear();
+            foreach(ushort actor in new[]{target,target,self})
             {
                 await client.SendAsync(8,[(byte)actor,(byte)(actor>>8),3]);
                 byte[] info=await client.ExpectAsync(0,2);
                 Check.Equal((byte)3,info[0]);Check.Equal(actor,BinaryPrimitives.ReadUInt16LittleEndian(info.AsSpan(32)));
+                Check.Equal(92u,BinaryPrimitives.ReadUInt32LittleEndian(info.AsSpan(42)));
             }
+            var profile=pushed.Single(raw=>BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(1))==2);
+            Check.Equal((byte)0,profile[16]);Check.Equal(target,BinaryPrimitives.ReadUInt16LittleEndian(profile.AsSpan(16+145)));
+            Check.True(!pushed.Any(raw=>BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(1))==23));
             // 对方不在：提示一句，不断线。其余模式、完全看不懂的请求：不回包，也不断线。
             await client.SendAsync(8,[0x99,0x77,3]);await client.ExpectAsync(0,LocalServerNoticePackets.Opcode);
             foreach(byte[] body in new[]{new byte[]{1,0,7,1,0,0,0},[1,0,16],[1,0,5,9]})await client.SendAsync(8,body);
@@ -154,19 +187,42 @@ internal static class PlayerReportedDisconnectTests
         {
             var plain=new LocalCharacterView(0x1234,"测试",0,100,0,1,new byte[92],true,38,1,450,234,5,3){AdventureLevel=17,ServerGroup=0,Channel=19,
                 Skills=[new(0,5,1),new(1,169,3)]};
-            foreach(var view in new[]{plain,plain with {SocketedRunes=[1,2,3,0,0,0,0,0,0]},plain with {NameTag=null,Skills=[]}})
+            plain.Stats[91]=42;
+            byte[] raw=new byte[119];raw[60]=2;raw[0x47]=1;raw[0x52]=255;
+            var equipped=plain with {EquipmentSlotMask=0x13,SkillStyle=1,SecondSkills=[new(2,8,2)],
+                Worn=[new(9,10001,1,0,new byte[119]){LinkedTemplateId=4001,LinkedRaw=[5,6],AvatarColors=[1,2,3,4],AvatarSockets=new byte[12]},
+                    new(12,10002,2,30,raw)],NameTag=new(1234,1900000000),Pet=new(20001,11,"小宠",23,0,90,0,0,0,0),
+                PetSkin=new(20002,12,"",1,0,90,0,0,0,0),Talismans=[new(34,30001,new byte[LocalTalismanPackets.SocketBytes])],
+                SocketedRunes=[1,0,3,0,0,0,0,0,0]};
+            foreach(var view in new[]{plain,equipped,plain with {Skills=[]}})
             {
                 byte[] body=LocalEntryPackets.Mode3(view);int at=0;
                 byte U8()=>body[at++];
                 ushort U16(){at+=2;return BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(at-2));}
                 uint U32(){at+=4;return BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(at-4));}
                 Check.Equal((byte)3,U8());Check.Equal((ushort)1,U16());Check.Equal((byte)0,U8());Check.Equal((byte)19,U8());
-                Check.Equal(17u,U32());at+=23;Check.Equal((ushort)0x1234,U16());at+=8;Check.Equal(89u,U32());at+=89;U8();
-                Check.Equal((byte)0,U8()); // 没有穿戴行
-                U32();int runes=U8();Check.Equal(view.SocketedRunes.Count==0?0:3,runes);at+=4*runes;Check.Equal((byte)0,U8());
-                at+=16; // 名称装饰与到期
-                U8();for(int tree=0;tree<2;tree++){int n=U8();Check.Equal(view.Skills.Count,n);at+=3*n;}
-                U8();at+=16;Check.Equal((byte)0,U8());U32();at+=8;Check.Equal(0u,U32());Check.Equal((byte)0,U8());Check.Equal((byte)0,U8());
+                Check.Equal(17u,U32());at+=23;Check.Equal((ushort)0x1234,U16());at+=8;Check.Equal(92u,U32());
+                Check.Bytes(view.Stats,body[at..(at+92)]);at+=92;Check.Equal(view.EquipmentSlotMask,U8());
+                Check.Equal(view.Worn.Count==0?0:6,(int)U8());
+                if(view.Worn.Count!=0)
+                {
+                    // 变长光环、染色徽章、开孔装备、宠物/名称/宠物皮肤、护石。与进城包逐字节对比。
+                    int rowsStart=at;
+                    foreach(var (slot,width) in new[]{(9,133),(12,116),(26,107),(30,103),(33,107),(34,103)})
+                    {Check.Equal(slot,(int)U8());at+=width-1;}
+                    var login=LocalEntryPackets.Mode1(view);
+                    Check.Bytes(login[131..(131+at-rowsStart)],body[rowsStart..at]);
+                }
+                Check.Equal(0u,U32());int runes=U8();Check.Equal(view.SocketedRunes.Count==0?0:3,runes);
+                for(int i=0;i<runes;i++)Check.Equal(view.SocketedRunes[i],U32());
+                Check.Equal((byte)0,U8());Check.Equal(view.NameTag?.TemplateId??0,U32());Check.Equal(view.NameTag?.ExpiresAt??0,U32());at+=8;
+                Check.Equal(view.SkillStyle==255?(byte)0:view.SkillStyle,U8());
+                foreach(var tree in new[]{view.Skills,view.SecondSkills??view.Skills})
+                {
+                    Check.Equal(tree.Count,(int)U8());
+                    foreach(var skill in tree){Check.Equal(skill.Id,U16());Check.Equal(skill.Level,U8());}
+                }
+                Check.Equal(view.Pet?.Level??(byte)0,U8());at+=16;Check.Equal((byte)0,U8());U32();at+=8;Check.Equal(0u,U32());Check.Equal((byte)0,U8());Check.Equal((byte)0,U8());
                 Check.Equal(body.Length,at);
             }
         }

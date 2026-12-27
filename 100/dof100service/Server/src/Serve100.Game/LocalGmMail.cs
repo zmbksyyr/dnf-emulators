@@ -30,7 +30,7 @@ internal static class LocalGmMailExecution
         CommandEffect Result(LocalGmStatus status, string? reason = null) => new("LocalGm",
             new LocalGmOutcome(status, account, assets, LocalGmOperation.Item, command.TemplateId, command.Count, reason));
         if (!LocalEntryRules.Owns(account, context.SessionId)) return Result(LocalGmStatus.LeaseLost);
-        if (!policy.CanUse(webOperator ? LocalAccountSnapshot.LocalAccount : account.Account))
+        if (!webOperator && !policy.CanUse(account.Account))
             return Result(LocalGmStatus.Forbidden, "Account is not authorized for GM mail grants");
         if (command.Account != account.Account
             || account.Selected is not { Gameplay.Initialized: true } character || command.Character != character.Id)

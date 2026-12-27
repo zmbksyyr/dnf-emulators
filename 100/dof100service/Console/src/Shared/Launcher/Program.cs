@@ -57,19 +57,34 @@ internal static partial class MiniLauncherHost
     private static readonly byte[] LoopbackPre = FromHex("4C8965E8BA10000000E8D771CC0284DB");
     private static readonly byte[] LoopbackPost = FromHex("488B06488BCEFF50");
 
-    // 客户端解析 audio.xml 时，对约 3.7 万条音效逐条打开所属 NPK、只为核对文件大小（函数 RVA 0x49F4F90）。
-    // 第一处直接跳到 fclose 之后，不再开文件；第二处去掉“偏移+大小超出文件”的分支。两处都落在整条指令上，
-    // 即使线程正停在这个函数里也能安全改写。先写第二处，再写第一处。
-    private sealed record AudioSite(int Rva, byte[] Original, byte[] Patched, byte[] Post);
-    private static readonly AudioSite[] AudioSites =
-    [
-        new(0x49F50E2, FromHex("0F8F46010000"), FromHex("909090909090"),
-            FromHex("488B5D97E8FFF4FEFF488BF848895DA7")),
-        new(0x49F5088, FromHex("488D0DB1FFCA01"), FromHex("BF02000000EB42"),
-            FromHex("E8FC1C0000488BD0488B4D97E868580901")),
-    ];
-    // 窗口出现后约 2 秒才开始读音效表，过了这个时限就不再等，不影响进游戏。
-    private const int AudioPatchGraceMilliseconds = 1000;
+    // ───────── TP 助手过滤（从旧 ClientTools 启动器移植） ─────────
+    // 在 DNF 进程的 kernelbase!CreateProcessW 入口装 20 字节 indirect jump，转到下面这段过滤代码：
+    // 参数是 TPHelper.exe / TP3Helper.exe / TPHelper.Installer.exe 时返回失败（Win32 2），
+    // 其余请求原样转回被覆盖的 20 字节序言 + CreateProcessW+@20 继续。只改本进程内存，
+    // 不删客户端 TP 文件、不杀已经由别的程序启动的 TP 助手。Windows 11 24H2 的序言固定如下。
+    private static readonly byte[] ProcessPrologue = FromHex("4C8BDC4883EC68498363F000488B8424B8000000");
+    private const string HelperHookHex =
+        "5356574889CEE83200000085C075144889D6E82600000085C075085F5E5BE9F6000000FF054101000041BA680000006541" +
+        "C702020000005F5E5B31C0C34885F60F84D000000031FF81FF008000000F83C200000066833E000F84B800000031DB4C" +
+        "8D15D40000000FB7045E83C820450FB61C1A4439D8750DFFC383FB0D72E8B801000000C331DB4C8D15BA0000000FB704" +
+        "5E83C820450FB61C1A4439D8750DFFC383FB0C72E8B801000000C385FF741D0FB746FE83F85C741483F82F740F83F822" +
+        "740A83F820740583F809753E31DB4C8D157E0000000FB7045E83C820450FB61C1A4439D87524FFC383FB1672E80FB704" +
+        "5E85C0740F83F822740A83F820740583F8097506B801000000C34883C602FFC7E932FFFFFF31C0C34C8BDC4883EC6849" +
+        "8363F000488B8424B8000000FF2500000000777777777777777774703368656C7065722E657865747068656C7065722E" +
+        "657865747068656C7065722E696E7374616C6C65722E65786500000000";
+
+    // ───────── 多开：脱壳 DNF.exe（37.9.13.0，F8AAF5…）的两道单实例闸门 ─────────
+    // WinMain 开头：
+    //   0x145028D74 call FindWindowW(窗口类 "地下城与勇士", 0)；找到同名窗口就 SetForegroundWindow 后 return 0。
+    //   0x144FBF6A7 call CreateMutexW(0, 1, "dbefeuate_ccen_khxfor_lcar_blr")；GetLastError()==183 时返回 0。
+    // 只改新进程的内核映像：第一处 74(je) → EB(jmp)，第二处把 jz 整条 6 字节 NOP 掉，
+    // 两个分支就都走“没找到旧窗口 / 新建互斥体成功”的路径。原文件、旧游戏进程都不动。
+    private const int MultiWindowGateRva = 0x5028D7A;
+    private static readonly byte[] MultiWindowGateOriginal = FromHex("4885C07410");
+    private static readonly byte[] MultiWindowGatePatched = FromHex("4885C0EB10");
+    private const int MultiMutexGateRva = 0x4FBF6B6;
+    private static readonly byte[] MultiMutexGateOriginal = FromHex("3DB70000000F84B1000000");
+    private static readonly byte[] MultiMutexGatePatched = FromHex("3DB7000000909090909090");
 
     // TCLS stubs from S9A1 ClientTools/Launcher/Stubs.cs, with the FetchTail length
     // adjusted to 4 characters to match the finished ClientHost's observed code.
@@ -97,6 +112,9 @@ internal static partial class MiniLauncherHost
         string clientDirectory = DefaultClientDirectory;
         bool skipNativeNotify = false;
         bool allowMulti = false;
+        bool filterTpHelper = true;
+        bool enhance = false;
+        string[]? plugins = null;
         bool clientSet = false;
         for (int i = 0; i < args.Length; i++)
         {
@@ -125,6 +143,16 @@ internal static partial class MiniLauncherHost
                     break;
                 case "--multi":
                     allowMulti = true;
+                    break;
+                case "--enhance":
+                    enhance = true;
+                    break;
+                case "--plugins":
+                    if (++i >= args.Length) { Console.Error.WriteLine("Missing --plugins value."); return 1; }
+                    plugins = args[i].Split(',');
+                    break;
+                case "--no-tp-helper-filter":
+                    filterTpHelper = false;
                     break;
                 case "--channel-port":
                     if (++i >= args.Length || !int.TryParse(args[i], out _channelPort) || _channelPort is < 1000 or > 9999)
@@ -185,9 +213,7 @@ internal static partial class MiniLauncherHost
             return 1;
         }
 
-        if (!VerifyFile(dnfPath, DnfExpectedSha256) ||
-            !VerifyFile(Path.Combine(clientDirectory, "DNFBase.dll"), DnfBaseExpectedSha256) ||
-            !VerifyFile(Path.Combine(clientDirectory, "TenProxy.dll"), TenProxyExpectedSha256))
+        if (!VerifyPinnedFiles(clientDirectory))
         {
             Log("ERROR: this launcher only supports the pinned WeGame build.");
             return 1;
@@ -214,6 +240,8 @@ internal static partial class MiniLauncherHost
 
         if (!skipNativeNotify)
             Log("Native-notify: built-in payload will be applied after the game connects to port " + GamePort + ".");
+        if (!filterTpHelper)
+            Log("TP helper filter is disabled by console setting (ACE/TenProtect itself is unaffected).");
 
         if (_remote) Log($"Remote login: channel gateway {_channelHost}:{_channelPort}, game ports from the server's advertised address.");
         else CheckServerListener();
@@ -280,8 +308,23 @@ internal static partial class MiniLauncherHost
                     sawTarget = true;
                     if (!targets.TryGetValue(pid, out TargetState? state))
                     {
+                        if (allowMulti && pid != launchedPid) Log($"New DNF process PID {pid}");
                         state = new TargetState();
                         targets[pid] = state;
+                    }
+
+                    if (allowMulti && !state.MultiOpenPatched)
+                    {
+                        if (TryPatchMultiOpen(pid, dnfPath, state, out string multiReason))
+                        {
+                            state.MultiError = null;
+                            Log($"Multi-instance: client single-instance gates bypassed in PID {pid} (window check skipped, existing mutex allowed)");
+                        }
+                        else if (state.MultiError != multiReason)
+                        {
+                            state.MultiError = multiReason;
+                            Log($"Waiting for multi-instance gates in PID {pid}: {multiReason}");
+                        }
                     }
 
                     if (!state.TclsPatched)
@@ -314,7 +357,22 @@ internal static partial class MiniLauncherHost
                         }
                     }
 
-                    TryPatchAudioOnce(pid, dnfPath, state);
+                    if (filterTpHelper && !state.HelperDone)
+                    {
+                        if (TryInstallHelperFilter(pid, dnfPath, out string helperReason, out bool unsupported))
+                        {
+                            state.HelperDone = true;
+                            state.HelperError = null;
+                            Log($"TP helper filter installed in PID {pid} (TPHelper.exe / TP3Helper.exe / TPHelper.Installer.exe blocked)");
+                        }
+                        else if (state.HelperError != helperReason)
+                        {
+                            state.HelperError = helperReason;
+                            state.HelperDone = unsupported;
+                            Log(unsupported ? $"TP helper filter skipped in PID {pid}: {helperReason}"
+                                : $"Waiting to install TP helper filter in PID {pid}: {helperReason}");
+                        }
+                    }
 
                     if (state.TclsPatched && state.LoopbackPatched)
                     {
@@ -350,7 +408,8 @@ internal static partial class MiniLauncherHost
                     ? "no matching process yet"
                     : string.Join("; ", targets.Select(pair =>
                         $"PID {pair.Key}: TCLS={(pair.Value.TclsPatched ? "ok" : pair.Value.TclsError ?? "waiting")}, " +
-                        $"loopback={(pair.Value.LoopbackPatched ? "ok" : pair.Value.LoopbackError ?? "waiting")}"));
+                        $"loopback={(pair.Value.LoopbackPatched ? "ok" : pair.Value.LoopbackError ?? "waiting")}" +
+                        (allowMulti ? $", multi={(pair.Value.MultiOpenPatched ? "ok" : pair.Value.MultiError ?? "waiting")}" : "")));
                 Log($"Still waiting after {clock.Elapsed.TotalSeconds:F0}s ({waiting})");
             }
 
@@ -360,10 +419,6 @@ internal static partial class MiniLauncherHost
         if (windowTitle is not null)
         {
             Log($"Game window detected: PID {windowPid} title=\"{windowTitle}\"");
-            TargetState audio = targets[windowPid];
-            for (var grace = Stopwatch.StartNew(); !audio.AudioPatched && grace.ElapsedMilliseconds < AudioPatchGraceMilliseconds; Thread.Sleep(10))
-                TryPatchAudioOnce(windowPid, dnfPath, audio);
-            if (!audio.AudioPatched) Log($"Audio pack check patch skipped (startup is only slower): {audio.AudioError}");
             if (skipNativeNotify)
             {
                 Log("SUCCESS: TCLS and loopback patches are installed; native-notify was skipped by --skip-native-notify.");
@@ -376,6 +431,7 @@ internal static partial class MiniLauncherHost
                 .Select(pair => pair.Key));
 
             Log($"Waiting for a patched DNF process to connect to game port {GamePort}...");
+            if (!_remote) Log("Local server: a connection to a game channel port in 10001-10501 also counts.");
             int connectedPid = WaitForGameConnection(
                 candidatePids, GamePort, TimeSpan.FromSeconds(NativeConnectionTimeoutSeconds), _remote);
             if (connectedPid == 0)
@@ -394,7 +450,8 @@ internal static partial class MiniLauncherHost
 
             SetAcePbcFileState(dnfPath, AcePbcCompatible, "patch");
             StartAceWatcher(connectedPid);
-            DebugPlugin.TryLoad(connectedPid, clientDirectory, Log);
+            DebugPlugin.TryLoad(connectedPid, clientDirectory, plugins, Log);
+            if (enhance) TryLoadClientEnhancement(connectedPid, clientDirectory);
             Log("SUCCESS: TCLS, loopback and native-notify patches are installed. The game keeps running; this launcher can be closed.");
             return 0;
         }
@@ -544,6 +601,68 @@ internal static partial class MiniLauncherHost
         }
     }
 
+    /// <summary>
+    /// --multi 专用：新 DNF 的子进程一解开 .text 就打掉两道单实例闸门。父进程（壳）读不到签名会一直跳过；
+    /// 只有字节与脱壳产物 37.9.13.0 完全一致、且尚未执行过闸门时才写。两处各自就绪就各自写。
+    /// </summary>
+    private static bool TryPatchMultiOpen(int pid, string expectedImagePath, TargetState state, out string message)
+    {
+        message = "";
+        IntPtr handle = OpenProcess(0x1C38, false, pid);
+        if (handle == IntPtr.Zero)
+        {
+            message = "OpenProcess failed (Win32 " + Marshal.GetLastWin32Error() + ")";
+            return false;
+        }
+        try
+        {
+            if (!PathEquals(GetImagePath(handle), expectedImagePath))
+            {
+                message = "not the target client image";
+                return false;
+            }
+            long imageBase = GetMainModuleBase(handle, pid);
+            if (imageBase != 0x140000000L)
+            {
+                message = $"unexpected DNF image base 0x{imageBase:X}";
+                return false;
+            }
+
+            byte[]? window = ReadBytes(handle, imageBase + MultiWindowGateRva, MultiWindowGateOriginal.Length);
+            if (window is null) { message = "window gate is not readable yet"; return false; }
+            if (!window.SequenceEqual(MultiWindowGatePatched))
+            {
+                if (!window.SequenceEqual(MultiWindowGateOriginal))
+                {
+                    message = "window gate is not unpacked yet: " + ToHex(window);
+                    return false;
+                }
+                WriteCode(handle, imageBase + MultiWindowGateRva, MultiWindowGatePatched);
+            }
+
+            byte[]? mutex = ReadBytes(handle, imageBase + MultiMutexGateRva, MultiMutexGateOriginal.Length);
+            if (mutex is null) { message = "mutex gate is not readable yet"; return false; }
+            if (!mutex.SequenceEqual(MultiMutexGatePatched))
+            {
+                if (!mutex.SequenceEqual(MultiMutexGateOriginal))
+                {
+                    message = "mutex gate is not unpacked yet: " + ToHex(mutex);
+                    return false;
+                }
+                WriteCode(handle, imageBase + MultiMutexGateRva, MultiMutexGatePatched);
+            }
+
+            state.MultiOpenPatched = true;
+            return true;
+        }
+        catch (Exception error)
+        {
+            message = error.Message;
+            return false;
+        }
+        finally { CloseHandle(handle); }
+    }
+
     private static bool TryPatchLoopback(int pid, string expectedImagePath, out string message)
     {
         message = "";
@@ -635,97 +754,90 @@ internal static partial class MiniLauncherHost
         }
     }
 
-    /// <summary>可选的提速补丁：没装上只是启动慢一点，不影响其他补丁和进游戏。</summary>
-    private static void TryPatchAudioOnce(int pid, string expectedImagePath, TargetState state)
-    {
-        if (state.AudioPatched) return;
-        if (TryPatchAudio(pid, expectedImagePath, out string reason))
-        {
-            state.AudioPatched = true;
-            Log($"Audio pack check skipped in PID {pid}");
-        }
-        else state.AudioError = reason;
-    }
-
-    private static bool TryPatchAudio(int pid, string expectedImagePath, out string message)
+    /// <summary>移植旧启动器的 TP 助手过滤：只在这个 DNF 进程的 CreateProcessW 上装钩子。</summary>
+    private static bool TryInstallHelperFilter(int pid, string expectedImagePath, out string message, out bool unsupported)
     {
         message = "";
-        IntPtr handle = OpenProcess(0x1C38, false, pid);
-        if (handle == IntPtr.Zero)
-        {
-            message = "OpenProcess failed (Win32 " + Marshal.GetLastWin32Error() + ")";
-            return false;
-        }
+        unsupported = false;
+        IntPtr local = GetModuleHandle("kernelbase.dll");
+        IntPtr localProc = local == IntPtr.Zero ? IntPtr.Zero : GetProcAddress(local, "CreateProcessW");
+        if (localProc == IntPtr.Zero) { message = "CreateProcessW is unavailable in this launcher"; return false; }
+        long offset = localProc.ToInt64() - local.ToInt64();
 
+        ProcessModule? module = null;
         try
         {
-            if (!PathEquals(GetImagePath(handle), expectedImagePath))
+            using var process = Process.GetProcessById(pid);
+            module = process.Modules.Cast<ProcessModule>().FirstOrDefault(m =>
+                m.ModuleName.Equals("kernelbase.dll", StringComparison.OrdinalIgnoreCase));
+        }
+        catch (Exception error) { message = "module list unavailable: " + error.Message; return false; }
+        if (module is null) { message = "kernelbase.dll is not loaded yet"; return false; }
+        long at = module.BaseAddress.ToInt64() + offset;
+
+        IntPtr handle = OpenProcess(0x1C38, false, pid);
+        if (handle == IntPtr.Zero) { message = "OpenProcess failed (Win32 " + Marshal.GetLastWin32Error() + ")"; return false; }
+        try
+        {
+            if (!PathEquals(GetImagePath(handle), expectedImagePath)) { message = "not the target client image"; return false; }
+            byte[]? current = ReadBytes(handle, at, 20);
+            if (current is null) { message = "CreateProcessW is unreadable"; return false; }
+            // 已经是我们的钩子（FF 25 + 指针）时只认那段代码原文，别的钩子不碰。
+            if (current[0] == 0xFF && current[1] == 0x25 && BitConverter.ToInt32(current, 2) == 0)
             {
-                message = "not the target client image";
+                long block = BitConverter.ToInt64(current, 6);
+                byte[] expected = Bind(FromHex(HelperHookHex), 0x7777777777777777, at + 20);
+                byte[]? installed = block == 0 ? null : ReadBytes(handle, block, expected.Length - 4);
+                if (installed is not null && installed.Length == expected.Length - 4)
+                {
+                    bool same = true;
+                    for (int i = 0; i < installed.Length; i++) if (installed[i] != expected[i]) { same = false; break; }
+                    if (same) return true;
+                }
+                message = "CreateProcessW is hooked by another program";
+                unsupported = true;
                 return false;
             }
-            long imageBase = GetMainModuleBase(handle, pid);
-            if (imageBase == 0)
+            if (!BytesEqual(current, ProcessPrologue))
             {
-                message = "main module base address is unavailable";
-                return false;
-            }
-            if (AudioSites.All(site => BytesEqual(handle, imageBase + site.Rva, site.Patched))) return true;
-            if (!AudioSitesOriginal(handle, imageBase))
-            {
-                // 记下实际字节，便于核对客户端运行时代码和分析用镜像差在哪。
-                message = "audio site signature mismatch: " + string.Join("; ", AudioSites.Select(site =>
-                    $"0x{site.Rva:X}=" + (ReadBytes(handle, imageBase + site.Rva, site.Original.Length + site.Post.Length) is { } bytes
-                        ? ToHex(bytes) : "unreadable")));
+                message = "CreateProcessW prologue mismatch: " + ToHex(current);
+                unsupported = true;
                 return false;
             }
 
             int suspend = NtSuspendProcess(handle);
-            if (suspend != 0)
-            {
-                message = "NtSuspendProcess failed (status 0x" + suspend.ToString("X") + ")";
-                return false;
-            }
+            if (suspend != 0) { message = "NtSuspendProcess failed (status 0x" + suspend.ToString("X") + ")"; return false; }
+            long allocated = 0;
             try
             {
-                if (!AudioSitesOriginal(handle, imageBase))
-                    throw new InvalidOperationException("audio site changed while patching");
-                try
-                {
-                    foreach (AudioSite site in AudioSites)
-                    {
-                        WriteCode(handle, imageBase + site.Rva, site.Patched);
-                        if (!BytesEqual(handle, imageBase + site.Rva, site.Patched))
-                            throw new InvalidOperationException("audio site read-back mismatch");
-                    }
-                }
-                catch
-                {
-                    foreach (AudioSite site in AudioSites.Reverse())
-                        try { WriteCode(handle, imageBase + site.Rva, site.Original); } catch { }
-                    throw;
-                }
+                if (!BytesEqual(handle, at, ProcessPrologue)) throw new InvalidOperationException("CreateProcessW changed while patching");
+                byte[] hook = Bind(FromHex(HelperHookHex), 0x7777777777777777, at + 20);
+                allocated = VirtualAllocEx(handle, IntPtr.Zero, (UIntPtr)hook.Length, MemCommitReserve, PageExecuteReadWrite).ToInt64();
+                if (allocated == 0) throw new InvalidOperationException("VirtualAllocEx failed (Win32 " + Marshal.GetLastWin32Error() + ")");
+                WriteRemote(handle, allocated, hook);
+                // 钩子里的命中计数器要自增（inc dword [rip+...]），这一页必须保持可写；旧启动器也是 0x40。
+                if (!VirtualProtectEx(handle, (IntPtr)allocated, (UIntPtr)hook.Length, PageExecuteReadWrite, out _))
+                    throw new InvalidOperationException("VirtualProtectEx failed (Win32 " + Marshal.GetLastWin32Error() + ")");
+                var jump = new byte[20];
+                jump[0] = 0xFF; jump[1] = 0x25;
+                BitConverter.GetBytes(allocated).CopyTo(jump, 6);
+                for (int i = 14; i < 20; i++) jump[i] = 0x90;
+                WriteCode(handle, at, jump);
+                if (!BytesEqual(handle, at, jump)) throw new InvalidOperationException("CreateProcessW hook read-back mismatch");
+                return true;
             }
-            finally
+            catch (Exception error)
             {
-                NtResumeProcess(handle);
+                if (allocated != 0) try { VirtualFreeEx(handle, (IntPtr)allocated, UIntPtr.Zero, MemRelease); } catch { }
+                if (BytesEqual(handle, at, ProcessPrologue)) message = error.Message;
+                else { try { WriteCode(handle, at, ProcessPrologue); } catch { } message = error.Message + " (original restored)"; }
+                return false;
             }
-            return true;
+            finally { NtResumeProcess(handle); }
         }
-        catch (Exception error)
-        {
-            message = error.Message;
-            return false;
-        }
-        finally
-        {
-            CloseHandle(handle);
-        }
+        catch (Exception error) { message = error.Message; return false; }
+        finally { CloseHandle(handle); }
     }
-
-    private static bool AudioSitesOriginal(IntPtr handle, long imageBase) => AudioSites.All(site =>
-        BytesEqual(handle, imageBase + site.Rva, site.Original) &&
-        BytesEqual(handle, imageBase + site.Rva + site.Original.Length, site.Post));
 
     private static long AllocateBlock(IntPtr handle, long imageBase)
     {
@@ -1254,23 +1366,93 @@ internal static partial class MiniLauncherHost
         return string.Equals(path, expected, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool VerifyFile(string path, string expectedSha256)
-    {
-        if (!File.Exists(path))
-        {
-            Log("ERROR: missing file: " + path);
-            return false;
-        }
+    private sealed record CachedHash(long Length, long ModifiedUtcTicks, string Sha256);
 
-        using FileStream stream = File.OpenRead(path);
-        string actual = Sha256Hex(stream);
-        if (!string.Equals(actual, expectedSha256, StringComparison.OrdinalIgnoreCase))
+    // 上次完整校验通过的文件（大小、修改时间、哈希）。三项未变时直接复用结果；
+    // 任一变化（比如客户端更新）就重新算，结果不符仍然拒绝启动。放在日志同目录，可随时删。
+    private static string VerificationCachePath => Path.Combine(LogDirectory ?? AppContext.BaseDirectory, "verify-cache.json");
+
+    private static Dictionary<string, CachedHash> ReadVerificationCache()
+    {
+        var result = new Dictionary<string, CachedHash>(StringComparer.OrdinalIgnoreCase);
+        try
         {
-            Log($"ERROR: {Path.GetFileName(path)} SHA256 mismatch: {actual}");
-            return false;
+            if (!File.Exists(VerificationCachePath)) return result;
+            foreach (string line in File.ReadAllLines(VerificationCachePath))
+            {
+                string[] parts = line.Split('\t');
+                if (parts.Length == 4 && parts[3].Length > 0
+                    && long.TryParse(parts[1], out long length) && long.TryParse(parts[2], out long ticks))
+                    result[parts[3]] = new CachedHash(length, ticks, parts[0]);
+            }
         }
-        Log($"SHA256 OK: {Path.GetFileName(path)}");
-        return true;
+        catch { }
+        return result;
+    }
+
+    private static void WriteVerificationCache(Dictionary<string, CachedHash> cache)
+    {
+        var lines = new List<string>();
+        foreach (var pair in cache)
+            lines.Add(pair.Value.Sha256 + "\t" + pair.Value.Length + "\t" + pair.Value.ModifiedUtcTicks + "\t" + pair.Key);
+        string temp = VerificationCachePath + "." + Process.GetCurrentProcess().Id + ".tmp";
+        try
+        {
+            File.WriteAllLines(temp, lines);
+            File.Copy(temp, VerificationCachePath, true);
+            File.Delete(temp);
+        }
+        catch { try { File.Delete(temp); } catch { } }
+    }
+
+    private static bool VerifyPinnedFiles(string clientDirectory)
+    {
+        var files = new (string Path, string Expected)[]
+        {
+            (Path.Combine(clientDirectory, "DNF.exe"), DnfExpectedSha256),
+            (Path.Combine(clientDirectory, "DNFBase.dll"), DnfBaseExpectedSha256),
+            (Path.Combine(clientDirectory, "TenProxy.dll"), TenProxyExpectedSha256),
+        };
+        var cache = ReadVerificationCache();
+        var results = new (bool Ok, string Actual, bool Cached, bool Missing)[files.Length];
+        var fresh = new CachedHash?[files.Length];
+        Parallel.For(0, files.Length, i =>
+        {
+            var (path, expected) = files[i];
+            try
+            {
+                if (!File.Exists(path)) { results[i] = (false, "", false, true); return; }
+                var info = new FileInfo(path);
+                if (cache.TryGetValue(path, out var entry) && entry.Length == info.Length
+                    && entry.ModifiedUtcTicks == info.LastWriteTimeUtc.Ticks
+                    && string.Equals(entry.Sha256, expected, StringComparison.OrdinalIgnoreCase))
+                {
+                    results[i] = (true, entry.Sha256, true, false);
+                    return;
+                }
+                using FileStream stream = File.OpenRead(path);
+                string actual = Sha256Hex(stream);
+                bool ok = string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase);
+                results[i] = (ok, actual, false, false);
+                if (ok) fresh[i] = new CachedHash(info.Length, info.LastWriteTimeUtc.Ticks, actual);
+            }
+            catch (Exception error) { results[i] = (false, error.Message, false, false); }
+        });
+        bool all = true;
+        for (int i = 0; i < files.Length; i++)
+        {
+            var (path, _) = files[i];
+            var result = results[i];
+            if (result.Missing) { Log("ERROR: missing file: " + path); all = false; }
+            else if (!result.Ok) { Log($"ERROR: {Path.GetFileName(path)} SHA256 mismatch: {result.Actual}"); all = false; }
+            else
+            {
+                Log(result.Cached ? $"SHA256 OK: {Path.GetFileName(path)} (cached)" : $"SHA256 OK: {Path.GetFileName(path)}");
+                if (fresh[i] is { } entry) cache[path] = entry;
+            }
+        }
+        if (all) WriteVerificationCache(cache);
+        return all;
     }
 
     private static void CheckServerListener()
@@ -1316,7 +1498,10 @@ internal static partial class MiniLauncherHost
         Console.WriteLine("Usage: dotnet MiniLauncher.dll [client-directory] [options]");
         Console.WriteLine("  --client <dir>        WeGame client directory (default: " + DefaultClientDirectory + ")");
         Console.WriteLine("  --skip-native-notify  diagnostic only; town/area transitions will not work");
-        Console.WriteLine("  --multi               allow a second client; already-running DNF processes are left untouched");
+        Console.WriteLine("  --multi               allow more clients; bypass the new process's single-instance window/mutex gates");
+        Console.WriteLine("  --plugins <a,b>       load only these client plugins (assist,kill,ime,duel; \"none\" loads none)");
+        Console.WriteLine("  --enhance             load ClientEnhancement from the client directory (true 16:9 widescreen)");
+        Console.WriteLine("  --no-tp-helper-filter keep TPHelper/TP3Helper/TPHelper.Installer processes enabled (default: filtered)");
         Console.WriteLine("  -h, --help            show this help");
         Console.WriteLine();
         Console.WriteLine("Native-notify patches are embedded in this launcher; no external kernel DLL is loaded.");
@@ -1349,37 +1534,39 @@ internal static partial class MiniLauncherHost
                 Log($"Waiting for game connection (PID {string.Join(",", candidatePids)}) to port {port}, " +
                     $"elapsed {clock.Elapsed.TotalSeconds:F0}s");
             }
-            Thread.Sleep(500);
+            Thread.Sleep(100);
         }
         return 0;
     }
 
+    // 直接读内核 TCP 表（与 netstat -ano 同源），不再每 0.5 秒起一次 netstat 进程。
+    private const int TcpTableOwnerPidConnections = 4;
+    private const int TcpStateEstablished = 5;
+
     private static HashSet<int> GetConnectedPids(int port, bool anyRemoteConnection = false)
     {
         var result = new HashSet<int>();
+        int size = 0;
+        GetExtendedTcpTable(IntPtr.Zero, ref size, false, 2 /* AF_INET */, TcpTableOwnerPidConnections, 0);
+        if (size <= 0) return result;
+        IntPtr buffer = Marshal.AllocHGlobal(size);
         try
         {
-            var start = new ProcessStartInfo("netstat", "-ano -p tcp")
+            if (GetExtendedTcpTable(buffer, ref size, false, 2, TcpTableOwnerPidConnections, 0) != 0) return result;
+            int count = Marshal.ReadInt32(buffer);
+            for (int i = 0; i < count; i++)
             {
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                CreateNoWindow = true,
-            };
-            using Process? netstat = Process.Start(start);
-            if (netstat is null) return result;
-            string output = netstat.StandardOutput.ReadToEnd();
-            netstat.WaitForExit();
-            foreach (string line in output.Split('\n'))
-            {
-                string[] fields = line.Trim().Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                IntPtr row = buffer + 4 + i * 24;
+                if (Marshal.ReadInt32(row) != TcpStateEstablished) continue;
+                var remote = new IPAddress((uint)Marshal.ReadInt32(row + 12));
+                int remotePort = (ushort)IPAddress.NetworkToHostOrder((short)Marshal.ReadInt16(row + 16));
+                int pid = Marshal.ReadInt32(row + 20);
                 // 连别人的服务器时游戏端口由对方下发，不一定是 10019：等 DNF 连上任意一个非回环远端，只连本机频道口不算。
-                if (fields.Length >= 5 &&
-                    fields[3].Equals("ESTABLISHED", StringComparison.OrdinalIgnoreCase) &&
-                    (fields[2].EndsWith(":" + port, StringComparison.Ordinal) || anyRemoteConnection && !IsLoopbackEndpoint(fields[2])) &&
-                    int.TryParse(fields[4], out int pid))
-                {
+                // 连本机服务端时，账号模式会在选角前就切到某个频道游戏口（10001-10501，例如 10034），不一定还停在 10019。
+                // 这才是“已经接入本机游戏服”的信号，用来装 native-notify；不把频道/中继端口算进去。
+                if (remotePort == port || anyRemoteConnection && !IsLoopback(remote)
+                    || port == GamePort && IsLocalGameChannelEndpoint(remote, remotePort))
                     result.Add(pid);
-                }
             }
         }
         catch
@@ -1388,13 +1575,12 @@ internal static partial class MiniLauncherHost
         return result;
     }
 
-    private static bool IsLoopbackEndpoint(string endpoint)
-    {
-        int colon = endpoint.LastIndexOf(':');
-        string host = colon > 0 ? endpoint.Substring(0, colon).Trim('[', ']') : endpoint;
-        return IPAddress.TryParse(host, out IPAddress? address) &&
-            (IPAddress.IsLoopback(address) || address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any));
-    }
+    private static bool IsLoopback(IPAddress address) =>
+        IPAddress.IsLoopback(address) || address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any);
+
+    /// <summary>本机服务端的频道游戏口：与 10019 同在 10001-10501 段，由 ServerOptions.ConfigureLocalGameChannels 分配。</summary>
+    private static bool IsLocalGameChannelEndpoint(IPAddress address, int port) =>
+        IsLoopback(address) && port is >= 10001 and <= 10501;
 
     private static bool IsProcessAlive(int pid)
     {
@@ -1413,10 +1599,12 @@ internal static partial class MiniLauncherHost
     {
         public bool TclsPatched;
         public bool LoopbackPatched;
+        public bool MultiOpenPatched;
         public string? TclsError;
         public string? LoopbackError;
-        public bool AudioPatched;
-        public string? AudioError;
+        public string? MultiError;
+        public bool HelperDone;
+        public string? HelperError;
     }
 
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -1467,4 +1655,7 @@ internal static partial class MiniLauncherHost
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+
+    [DllImport("iphlpapi.dll", SetLastError = true)]
+    private static extern uint GetExtendedTcpTable(IntPtr table, ref int size, bool order, int addressFamily, int tableClass, uint reserved);
 }

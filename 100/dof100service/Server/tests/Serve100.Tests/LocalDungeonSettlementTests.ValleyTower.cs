@@ -30,15 +30,13 @@ internal static partial class LocalDungeonSettlementTests
         async Task<LocalDungeonOutcome> Exec(SessionCommand command)
             =>(LocalDungeonOutcome)f.Apply(await executor.ExecuteAsync(command,f.Context,default)).Outcome!;
 
-        // 祭坛只有在目录中可见,选择/进入都不得获得许可或产生运行状态。
-        Check.Equal(LocalDungeonStatus.Rejected,(await Exec(new LocalDungeonSelectCommand(11006))).Result);
-        Check.Equal(LocalDungeonStatus.Rejected,(await Exec(new LocalDungeonSelectCommand(11007))).Result);
+        // 祭坛有选图许可,但通用副本流程没有它的定义,不能由这里开局。
         Check.Equal(LocalDungeonPhase.Idle,f.Run.Phase);
         Check.Equal(LocalDungeonStatus.SelectorOpened,(await Exec(new LocalDungeonSelectCommand(0))).Result);
         Check.Equal(LocalDungeonPhase.Selecting,f.Run.Phase);
         Check.Equal(100,f.Run.Gate);
-        Check.True(f.Run.Permissions.SequenceEqual(new uint[]{7601}));
-        Check.Equal(LocalDungeonStatus.Rejected,(await Exec(new LocalDungeonSelectCommand(11006))).Result);
+        Check.True(f.Run.Permissions.SequenceEqual(new uint[]{7601,11006,11007}));
+        Check.Equal(LocalDungeonStatus.SelectorAcknowledged,(await Exec(new LocalDungeonSelectCommand(11006))).Result);
         Check.Equal(LocalDungeonStatus.Rejected,(await Exec(new LocalDungeonEnterCommand(11007,true,0))).Result);
         Check.Equal(LocalDungeonPhase.Selecting,f.Run.Phase);
         Check.Equal(LocalDungeonStatus.SelectorAcknowledged,(await Exec(new LocalDungeonSelectCommand(7601))).Result);

@@ -10,7 +10,7 @@ public sealed partial class GmWebService
 {
     private async Task<IResult> WeiyangLobby(long id,HttpContext context,CancellationToken token)
     {
-        if(!NativeEditing||!operators.LocalGmEnabled)return Error(AuthorizationMessage,403);
+        if(!NativeEditing)return Error(UnsupportedOperation,501,true);
         if(id is <=0 or >=ushort.MaxValue)return Error("角色编号无效。");
         if(await ReadJsonAsync(context,token) is not {ValueKind:JsonValueKind.Object} body||body.EnumerateObject().Any())
             return Error("传送到未央幻境不接受额外参数。");
@@ -38,7 +38,7 @@ public sealed partial class LocalGmOperatorService
     internal async Task<LocalGmOperatorReply> WeiyangLobbyAsync(ushort character,CancellationToken token)
     {
         static LocalGmOperatorReply Reject(string reason)=>new("Rejected",Guid.Empty,reason);
-        if(!LocalGmEnabled||route is null||character is 0 or ushort.MaxValue)return Reject("需要本机 GM 权限和有效角色。");
+        if(route is null||character is 0 or ushort.MaxValue)return Reject("需要有效的在线角色。");
         var candidates=_sessions.Values.Select(s=>(Session:s,Snapshot:s.Snapshot))
             .Where(p=>p.Snapshot.Active&&p.Snapshot.Get<LocalAccountSnapshot>() is
                 {Account:LocalAccountSnapshot.LocalAccount,Phase:LocalEntryPhase.TownReady,Selected:{} c}&&c.Id==character).ToArray();

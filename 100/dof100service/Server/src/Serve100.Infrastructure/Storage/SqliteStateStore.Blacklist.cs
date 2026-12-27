@@ -13,7 +13,7 @@ public sealed partial class SqliteStateStore
 {
     private const string BlacklistNoteDomain="s9a1_blacklist_notes";
 
-    private sealed record SocialIdentity(LocalSocialCharacter Character,string Account);
+    private sealed record SocialIdentity(LocalSocialCharacter Character,string Account,string Group);
 
     private static IReadOnlyList<T> SocialRows<T>(SqliteConnection db,SqliteTransaction tx,string sql,Func<SqliteDataReader,T> read,params (string,object)[] values)
     {
@@ -27,13 +27,32 @@ public sealed partial class SqliteStateStore
     private static string? SocialAccount(SqliteConnection db,SqliteTransaction tx,ushort id)
         =>SocialRows(db,tx,"SELECT account FROM local_entry_characters WHERE id=$id",r=>r.GetString(0),("$id",(long)id)).FirstOrDefault();
 
-    // 没起过冒险团名的账号用“冒险团+角色编号”代替，保证名单里每一行都能单独移除。
-    private static string SocialGroup(SqliteConnection db,SqliteTransaction tx,SocialIdentity target)
+    private static bool SocialBlockedPair(SqliteConnection db,SqliteTransaction tx,string mine,string theirs)
     {
-        string? name=db is NativeStorageSql.PlayersConnection?SocialRows(db,tx,"""
-            SELECT n.name FROM s9a1_accounts a JOIN native_adventure_account n ON n.account_id=a.native_id WHERE a.local_key=$account
-            """,r=>r.GetString(0),("$account",target.Account)).FirstOrDefault():null;
-        return string.IsNullOrWhiteSpace(name)?"冒险团"+target.Character.Id:name;
+        using var query=db.StoreCommand();
+        query.Transaction=tx;
+        query.CommandText="""
+            SELECT 1 FROM local_character_social s
+            JOIN local_entry_characters o ON o.id=s.owner_id JOIN local_entry_characters t ON t.id=s.target_id
+            WHERE s.kind=1 AND ((o.account=$mine AND t.account=$theirs) OR (o.account=$theirs AND t.account=$mine)) LIMIT 1
+            """;
+        query.Parameters.AddWithValue("$mine",mine);
+        query.Parameters.AddWithValue("$theirs",theirs);
+        return query.ExecuteScalar()!=null;
+    }
+
+    // 账号服按冒险团名查找和读整表时一起取名称，不再为每个候选角色单独开查询。
+    private static string SocialGroupSql(SqliteConnection db)=>db is NativeStorageSql.PlayersConnection
+        ?"""
+            (SELECT n.name FROM s9a1_accounts a JOIN native_adventure_account n ON n.account_id=a.native_id WHERE a.local_key=c.account)
+            """:"NULL";
+
+    private static SocialIdentity ReadSocialIdentity(SqliteDataReader row)
+    {
+        var c=ReadSocialCharacter(row);
+        string? name=row.IsDBNull(6)?null:row.GetString(6);
+        // 旧存档的“本地冒险团”是共用占位名，不能作为移除和备注时的账号标识。
+        return new(c,row.GetString(5),LocalAdventureName.Named(name)?name!:"冒险团"+c.Id);
     }
     private static JsonObject BlacklistNotes(SqliteConnection db,SqliteTransaction tx,string account)
     {
@@ -46,11 +65,11 @@ public sealed partial class SqliteStateStore
     {
         var notes=BlacklistNotes(db,tx,account);
         return SocialRows(db,tx,$"""
-            SELECT {SocialCharacterColumns},c.account,MIN(s.created) FROM local_character_social s
+            SELECT {SocialCharacterColumns},c.account,{SocialGroupSql(db)},MIN(s.created) FROM local_character_social s
             JOIN local_entry_characters o ON o.id=s.owner_id JOIN local_entry_characters c ON c.id=s.target_id
             WHERE o.account=$account AND s.kind=1 GROUP BY c.account ORDER BY MIN(s.created),c.id
-            """,r=>(new SocialIdentity(ReadSocialCharacter(r),r.GetString(5)),r.GetInt64(6)),("$account",account))
-            .Select(row=>new LocalBlockedAccount(row.Item1.Character,row.Item1.Account,SocialGroup(db,tx,row.Item1),
+            """,r=>(ReadSocialIdentity(r),r.GetInt64(7)),("$account",account))
+            .Select(row=>new LocalBlockedAccount(row.Item1.Character,row.Item1.Account,row.Item1.Group,
                 notes[row.Item1.Character.Id.ToString()] is JsonValue v&&v.TryGetValue(out string? note)?note:"",row.Item2)).ToList();
     }
 
@@ -71,10 +90,10 @@ public sealed partial class SqliteStateStore
             using var db=await OpenLocal(token);using var tx=await db.BeginWriteAsync(token);
             if(SocialAccount(db,tx,owner) is not {} account)return new("NotFound");
             // 名字能唯一确定角色；只填冒险团名时在全部角色里找，必须只对应一个账号。
-            var found=SocialRows(db,tx,$"SELECT {SocialCharacterColumns},c.account FROM local_entry_characters c "
-                +(name.Length>0?"WHERE c.name_key=$key ":"")+"ORDER BY c.id",r=>new SocialIdentity(ReadSocialCharacter(r),r.GetString(5)),
+            var found=SocialRows(db,tx,$"SELECT {SocialCharacterColumns},c.account,{SocialGroupSql(db)} FROM local_entry_characters c "
+                +(name.Length>0?"WHERE c.name_key=$key ":"")+"ORDER BY c.id",ReadSocialIdentity,
                 name.Length>0?[("$key",LocalEntryRules.NameKey(name))]:[])
-                .Where(c=>group.Length==0||string.Equals(SocialGroup(db,tx,c),group,StringComparison.OrdinalIgnoreCase)).ToArray();
+                .Where(c=>group.Length==0||string.Equals(c.Group,group,StringComparison.OrdinalIgnoreCase)).ToArray();
             if(found.Select(c=>c.Account).Distinct(StringComparer.Ordinal).Count()!=1)return new("NotFound");
             var target=found[0];
             if(target.Account==account)return new("Self");
@@ -89,7 +108,7 @@ public sealed partial class SqliteStateStore
                 insert.Parameters.AddWithValue("$owner",(long)owner);insert.Parameters.AddWithValue("$target",(long)target.Character.Id);
                 insert.Parameters.AddWithValue("$created",now);insert.ExecuteNonQuery();
             }
-            var added=new LocalBlockedAccount(target.Character,target.Account,SocialGroup(db,tx,target),"",now);
+            var added=new LocalBlockedAccount(target.Character,target.Account,target.Group,"",now);
             token.ThrowIfCancellationRequested();tx.CommitWrite();
             return new("Added",added);
         }
@@ -110,7 +129,13 @@ public sealed partial class SqliteStateStore
             // 对方改过冒险团名时，按角色名仍然能找到。
             var rows=Blocked(db,tx,account);
             var found=rows.Where(b=>group.Length>0&&string.Equals(b.Group,group,StringComparison.OrdinalIgnoreCase)).ToArray();
-            if(found.Length!=1&&name.Length>0)found=rows.Where(b=>string.Equals(b.Character.Name,name,StringComparison.OrdinalIgnoreCase)).ToArray();
+            if(found.Length!=1&&name.Length>0)
+            {
+                // 0x144025330 可只发当前角色名。该角色可能是被屏蔽账号的另一个角色。
+                var accounts=SocialRows(db,tx,"SELECT account FROM local_entry_characters WHERE name_key=$key",
+                    r=>r.GetString(0),("$key",LocalEntryRules.NameKey(name)));
+                found=rows.Where(b=>accounts.Contains(b.Account)).ToArray();
+            }
             if(found.Length!=1)return new("NotFound");
             var target=found[0];
             if(note is null)

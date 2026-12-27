@@ -6,7 +6,7 @@ using Serve100.Game;
 namespace Serve100.Infrastructure.Resources;
 
 /// <summary>亡者峡谷 gate100 的高层目录。眩惑之塔首层由真实 map 资源组合成可被通用
-/// 副本加载器承载的两房间静态定义;祭坛登记真实静态元数据但因波次生成语法未实现而列为不可进入。</summary>
+/// 副本加载器承载的两房间静态定义,只用来核对资源;实际变体和祭坛波次由 LocalValleyTowerExecutor 决定。</summary>
 public sealed partial class LocalDungeonCatalog
 {
     // 本地确定性策略:优先使用列表里可被通用解析器完整读取的正常难度变体。
@@ -91,7 +91,7 @@ public sealed partial class LocalDungeonCatalog
             LocalMainlineDungeonCatalog.RequireReachable(definition);
             var entry = new LocalValleyTowerEntry(LocalValleyTowerRules.Dazzlement, LocalValleyTowerKind.Dazzlement,
                 DazzlementName(text), definition.MinimumLevel, definition.BasisLevel,
-                definition.Rooms.OrderBy(room => room.X).Select(room => room.MapId).ToImmutableArray(), LocalValleyTowerRules.DazzlementIssue);
+                definition.Rooms.OrderBy(room => room.X).Select(room => room.MapId).ToImmutableArray(), "");
             return (definition, entry);
         }
         throw new InvalidDataException("Dazzlement has no normal variant that the generic dungeon loader can construct");
@@ -159,10 +159,9 @@ public sealed partial class LocalDungeonCatalog
                 || !string.IsNullOrWhiteSpace(Block(mapText, "monster", optional: true)))
                 throw new InvalidDataException("Altar room lacks its unsupported wave spawn grammar");
         }
-        string reason = LocalValleyTowerRules.Issue(id);
-        if (!LocalValleyTowerRules.Known(id) || LocalValleyTowerRules.Enterable(id) || reason.Length == 0)
-            throw new InvalidDataException("Altar directory entry must not be enterable");
-        return new(id, kind, nativeName, checked((byte)minimum), checked((byte)basis), declared.ToImmutableArray(), reason);
+        if (LocalValleyTowerRules.MinimumLevel(id) != minimum)
+            throw new InvalidDataException("Altar admission level differs from the supported PVF text");
+        return new(id, kind, nativeName, checked((byte)minimum), checked((byte)basis), declared.ToImmutableArray(), "");
     }
 
     internal static LocalDungeonCatalog ParseValleyTowerResources(string world, string etc, ResourceIndex maps,

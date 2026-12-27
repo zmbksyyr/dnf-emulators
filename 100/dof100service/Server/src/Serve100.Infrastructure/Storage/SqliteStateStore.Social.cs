@@ -67,6 +67,12 @@ public sealed partial class SqliteStateStore : ILocalSocialStore
         try
         {
             using var db=await OpenLocal(token);using var transaction=await db.BeginWriteAsync(token);
+            if(kind==LocalSocialKind.Friend)
+            {
+                // 在写入关系的同一事务核对双方账号，屏蔽期间重复添加也不能触发成功刷新。
+                if(SocialAccount(db,transaction,owner) is not {} mine||SocialAccount(db,transaction,target) is not {} theirs
+                    ||mine==theirs||SocialBlockedPair(db,transaction,mine,theirs))return LocalSocialAddOutcome.Unavailable;
+            }
             using(var exists=db.StoreCommand())
             {
                 exists.Transaction=transaction;

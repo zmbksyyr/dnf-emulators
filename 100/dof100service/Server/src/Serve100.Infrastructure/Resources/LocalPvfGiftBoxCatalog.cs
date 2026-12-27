@@ -115,9 +115,10 @@ public sealed class LocalPvfGiftBoxCatalog
                 LocalItemTemplate template;
                 try
                 {
-                    // Earlier parses cached a rejection for tickets with multiple restriction blocks.
+                    // Earlier parses cached rejections for these tickets and weekly rune boxes.
                     string key=id.ToString(CultureInfo.InvariantCulture)+"|"+path
-                        +(!equipment&&text.Contains("`[level up ticket]`",StringComparison.Ordinal)?"|level-ticket-v2":"");
+                        +(!equipment&&text.Contains("`[level up ticket]`",StringComparison.Ordinal)?"|level-ticket-v2":"")
+                        +(id is 10311013 or 10311014?"|weekly-rune-v2":"");
                     var parsed=_resources.Cached("gift-template",key,()=>
                     {
                         try

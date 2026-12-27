@@ -8,12 +8,14 @@ internal static class ValleyTowerTests
 {
     internal static IEnumerable<(string,Func<Task>)> Cases()
     {
-        yield return("Valley tower directory separates enterable Dazzlement from unsupported altars",Rules);
+        yield return("Valley tower admission levels cover Dazzlement and both altars",Rules);
+        yield return("Altar prize draw follows the round progress and never leaves an empty page",AltarDraw);
     }
 
     internal static IEnumerable<(string,Func<Task>)> FullCases()
     {
-        yield return("Valley tower actual PVF builds Dazzlement static floors and directory while altars stay rejected",Actual);
+        yield return("Valley tower actual PVF builds Dazzlement static floors and enterable altar directory",Actual);
+        yield return("Altar prizes from the actual PVF pay gold and grantable items",ActualPrizes);
         yield return("Valley tower generic select enter load room clear and boss clear share existing dungeon flow",LocalDungeonSettlementTests.ValleyTowerEntryFlow);
     }
 
@@ -28,12 +30,12 @@ internal static class ValleyTowerTests
         Check.True(LocalValleyTowerRules.Known(7601)&&LocalValleyTowerRules.Known(11006)&&LocalValleyTowerRules.Known(11007));
         Check.True(!LocalValleyTowerRules.Known(337)&&!LocalValleyTowerRules.Known(5115)&&!LocalValleyTowerRules.Known(100002473));
         Check.True(LocalValleyTowerRules.Enterable(7601));
-        foreach(uint altar in new uint[]{11006,11007})
+        foreach(var (altar,level) in new (uint,byte)[]{(11006,60),(11007,65)})
         {
-            Check.True(LocalValleyTowerRules.Known(altar)&&!LocalValleyTowerRules.Enterable(altar));
-            Check.True(LocalValleyTowerRules.Issue(altar).Length>0);
-            Check.True(!LocalValleyTowerRules.Allowed(Character(110),altar),"Altar must never be admitted by the generic loader");
+            Check.True(LocalValleyTowerRules.Enterable(altar)&&LocalValleyTowerRules.Altar(altar)&&LocalValleyTowerRules.Owned(altar));
+            Check.True(LocalValleyTowerRules.Allowed(Character(level),altar)&&!LocalValleyTowerRules.Allowed(Character((byte)(level-1)),altar));
         }
+        Check.True(!LocalValleyTowerRules.Altar(7601)&&LocalValleyTowerRules.Owned(100002473)&&!LocalValleyTowerRules.Owned(5115));
         Check.True(LocalValleyTowerRules.Allowed(Character(95),7601));
         Check.True(LocalValleyTowerRules.Allowed(Character(255),7601));
         Check.True(!LocalValleyTowerRules.Allowed(Character(94),7601));
@@ -42,6 +44,59 @@ internal static class ValleyTowerTests
         Check.True(!LocalValleyTowerRules.Allowed(Character(99),0));
         Check.Equal(100,LocalValleyTowerRules.Gate);
         Check.Equal(95,(int)LocalValleyTowerRules.DazzlementMinimumLevel);
+        return Task.CompletedTask;
+    }
+
+    private sealed class Rolls(params int[] values):Random
+    {
+        private int at;
+        public override int Next(int maxValue)=>values[at++%values.Length];
+    }
+    private static Task AltarDraw()
+    {
+        var rules=LocalAltarPrizeCatalog.Rules.Parse("[reward item prob]\n50 47 100\n[reward gold weight]\n7\n");
+        Check.Equal(new LocalAltarPrizeCatalog.Rules(50,47,100,7),rules);
+        Check.Throws<InvalidDataException>(()=>LocalAltarPrizeCatalog.Rules.Parse("[reward item prob]\n50 60 100\n[reward gold weight]\n7\n"));
+        var item=LocalGiftBoxRules.Grant(GriefTests.Ticket(9),1,DateTimeOffset.UnixEpoch);
+        LocalAltarPrizePlan Draw(int round,int rounds,LocalAssetGrant? grant,params int[] rolls)
+            =>LocalAltarPrizeCatalog.Draw(rules,round,rounds,new Rolls(rolls),()=>100,()=>grant);
+        // 打满时 0–499 金币、500–969 物品、其余为空。
+        var plan=Draw(15,15,item,0,499,500,969,970);
+        Check.Equal(8,plan.Cards.Length);Check.Equal(400u,plan.Gold);Check.Equal(4,plan.Grants.Length);
+        Check.Equal(new LocalValleyPrize(0,100),plan.Cards[0]);Check.Equal(new LocalValleyPrize(9,1),plan.Cards[2]);
+        // 七轮时概率按七成计算。
+        plan=Draw(7,7,item,349,350,678,679);Check.Equal(300u,plan.Gold);Check.Equal(5,plan.Grants.Length);
+        // 全部落空也要有一件。
+        foreach(var empty in new[]{Draw(15,15,item,999),Draw(15,15,null,500)})
+        {Check.Equal(new LocalValleyPrize(0,100),empty.Cards.Single());Check.Equal(100u,empty.Gold);Check.True(empty.Grants.IsEmpty);}
+        return Task.CompletedTask;
+    }
+    private static Task ActualPrizes()
+    {
+        using var p=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        var cards=new LocalDungeonCardRewardCatalog(p,new LocalPvfItemTemplates(p));cards.Prepare();
+        var altar=new LocalAltarPrizeCatalog(p,cards);Check.Equal(new LocalAltarPrizeCatalog.Rules(50,47,100,7),altar.Prepare());
+        var random=new Random(1);var now=DateTimeOffset.UtcNow;
+        foreach(var (level,rounds) in new (byte,int)[]{(60,15),(70,7)})
+        {
+            var seen=new HashSet<uint>();int equipment=0;
+            for(int n=0;n<300;n++)
+            {
+                var plan=altar.Draw(level,rounds,rounds,200,now,random);
+                Check.True(plan.Cards.Length is >=1 and <=10);
+                foreach(var grant in plan.Grants)
+                {
+                    seen.Add(grant.Template.TemplateId);if(grant.Template.Kind!=LocalItemKind.Stackable)equipment++;
+                    Check.True(LocalItemRules.ValidTemplate(grant.Template),"Invalid altar prize "+grant.Template.TemplateId);
+                    var row=LocalBindingOnWearRules.Unseal(new LocalItemAsset(Guid.Empty,grant.Template,1,LocalItemRules.BagLocation(grant.Template),
+                        LocalItemRules.BagFirstSlot(grant.Template),grant.Attributes,grant.Raw119,[]));
+                    Check.True(LocalItemRules.SupportedNew(row),"Altar prize cannot enter the bag "+grant.Template.TemplateId);
+                    Check.True(grant.Detail.IsDefaultOrEmpty&&grant.Attributes.Enchantment==0,"Altar prize cannot be mailed "+grant.Template.TemplateId);
+                }
+            }
+            Console.WriteLine($"Altar {level}: items={seen.Count} equipment={equipment} gold={altar.Draw(level,rounds,rounds,200,now,random).Gold}");
+            Check.True(seen.Count>20&&equipment>0);
+        }
         return Task.CompletedTask;
     }
 
@@ -86,14 +141,16 @@ internal static class ValleyTowerTests
         Check.True(directory[2].MapIds.SequenceEqual(new uint[]{17030}));
         foreach(var altar in directory.Where(row=>row.Kind!=LocalValleyTowerKind.Dazzlement))
         {
-            Check.True(!altar.Enterable&&altar.UnsupportedReason.Length>0);
-            Check.True(!LocalValleyTowerRules.Enterable(altar.Id));
+            Check.True(altar.Enterable&&altar.UnsupportedReason.Length==0);
+            Check.True(LocalValleyTowerRules.Enterable(altar.Id));
         }
 
-        // Gate100 permission and C1/16 definition lookup are granted only to the static Dazzlement floor.
+        // 祭坛只有选图许可，没有通用定义：波次不能由通用加载器承载。
         var high=Character(100);
-        Check.True(catalog.AvailableForCharacter(100,high).SequenceEqual(new uint[]{7601}));
-        Check.True(catalog.AvailableForCharacter(100,Character(94)).IsEmpty);
+        Check.True(catalog.AvailableForCharacter(100,high).SequenceEqual(new uint[]{7601,11006,11007}));
+        Check.True(catalog.AvailableForCharacter(100,Character(94)).SequenceEqual(new uint[]{11006,11007}));
+        Check.True(catalog.AvailableForCharacter(100,Character(64)).SequenceEqual(new uint[]{11006}));
+        Check.True(catalog.AvailableForCharacter(100,Character(59)).IsEmpty);
         Check.True(catalog.AvailableForCharacter(100,Character(100,false)).IsEmpty);
         Check.True(catalog.AvailableForCharacter(101,high).IsEmpty);
         Check.True(catalog.AvailableForCharacter(2,high).IsEmpty);
@@ -111,7 +168,7 @@ internal static class ValleyTowerTests
         Check.True(catalog.Get(100,7601,100) is {Id:7601});
         Check.True(catalog.Get(100,7601,94) is null);
         Check.Equal((byte?)95,catalog.MinimumEntryLevel(100,7601,Character(94)));
-        Check.True(catalog.MinimumEntryLevel(100,11006,Character(100)) is null);
+        Check.Equal((byte?)60,catalog.MinimumEntryLevel(100,11006,Character(59)));
         return Task.CompletedTask;
     }
 

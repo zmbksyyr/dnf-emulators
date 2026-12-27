@@ -15,7 +15,7 @@
     aside.setAttribute("aria-label", "账号与角色");
     card.innerHTML = `
         <div class="gm-target-tools">
-            <strong>查找玩家</strong><small>右键管理</small>
+            <strong title="右键账号或角色可打开管理菜单">查找玩家</strong>
             <button type="button" class="secondary" id="gm-target-online" aria-pressed="false">只看在线</button>
             <button type="button" class="secondary" id="gm-target-collapse" aria-label="收起账号与角色">收起</button>
         </div>
@@ -173,13 +173,16 @@
                 li.dataset.key = key;
                 li.innerHTML = '<button type="button" class="gm-target-' + type + '" aria-haspopup="menu">' +
                     '<small class="gm-target-no"></small><i class="gm-target-state" role="img"></i>' +
-                    '<span class="gm-target-name"></span><small class="gm-target-meta"></small></button>';
+                    '<span class="gm-target-name"><span class="gm-target-name-text"></span><small class="gm-target-id"></small></span>' +
+                    '<small class="gm-target-meta"></small></button>';
             }
             old.delete(key);
             const button = li.firstElementChild;
-            const [number, state, name, meta] = button.children;
+            const [number, state, nameWrap, meta] = button.children;
+            const name = nameWrap.firstElementChild, idBadge = nameWrap.lastElementChild;
             if (number.textContent !== String(index + 1)) number.textContent = index + 1;
             if (name.textContent !== String(model.name)) name.textContent = model.name;
+            if (idBadge.textContent !== String(model.idText || "")) idBadge.textContent = model.idText || "";
             if (meta.textContent !== model.meta) meta.textContent = model.meta;
             const status = model.online ? "在线" : "离线";
             if (state.getAttribute("aria-label") !== status) {
@@ -225,6 +228,7 @@
         const locked = busy || !!window.GmOperationActivity?.pending();
         renderEntries(characters, "role", visible.map(role => ({
             id:role.id, name:role.name, online:role.online === true,
+            idText:"CID " + (role.cid == null || role.cid === "" ? "未映射" : role.cid),
             meta:"Lv." + role.level + (shown.length > 1 ? " · " + (role.accountName || role.accountId) : " " + characterJob(role)),
             title:["Lv." + role.level + " " + characterJob(role), role.accountName, gmIdentityText(role)],
             active:role.id === selected?.id, disabled:locked, click:() => select(role), role,
@@ -262,6 +266,7 @@
             const user = group.account;
             const uid = user.uid ?? group.all[0]?.uid;
             return {id:group.id, name:user.accountName || group.id, online:group.online, account:user,
+                idText:uid == null ? "" : "UID " + uid,
                 meta:group.all.length + " 个角色", title:[uid == null ? "本地账号" : "UID " + uid],
                 active:group.id === previewId, click:() => {
                 previewId = previewId === group.id ? null : group.id;
@@ -352,6 +357,7 @@
             };
         }
         function transfer(text, action) {
+            if (window.GmCopy?.active) return;
             option(text, target(() => window.GmTransfer.open(action, account, role)), locked || !window.GmTransfer?.open);
         }
         if (role) {
@@ -371,7 +377,7 @@
         transfer(role ? "导入 / 覆盖该角色" : "导入为新角色", "import");
         if (role) {
             menu.append(node("hr", ""));
-            for (const [tab, text] of [["overview","角色总览"],["inventory","背包与装备"],["cargo","仓库与金库"],["mail","邮件记录"]])
+            for (const [tab, text] of [["overview","角色总览"],["cargo","仓库与金库"],["mail","邮件记录"]])
                 option(text, target(() => $('.tool-navigation [data-tab="' + tab + '"]').click()), locked);
         } else option("刷新账号列表", () => people.refresh(), locked);
         menu.onkeydown = e => {
@@ -398,7 +404,7 @@
     const differs = (previous, next, fields) => !previous || fields.some(k => previous[k] !== next[k]);
     const isBusy = () => busy || window.GmOperationActivity?.pending() || $("#refresh").disabled;
     const editing = () => document.querySelector("dialog[open]:not(.arad-character-dialog), #mail-overlay:not(.hidden)") ||
-        document.activeElement?.closest("[data-panel=inventory] input, [data-panel=cargo] input, [data-panel=cargo] select");
+        document.activeElement?.closest(".inventory-manager input, [data-panel=cargo] input, [data-panel=cargo] select");
     const activeInterval = 1500, idleInterval = 3000;
     async function pollRoster() {
         // 弹窗编辑时不能应用新版本，先不请求；关闭后最迟下一轮接收。

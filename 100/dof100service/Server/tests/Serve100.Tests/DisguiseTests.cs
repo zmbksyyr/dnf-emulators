@@ -24,6 +24,7 @@ internal static class DisguiseTests
         yield return("Disguise211 independent request and Mode0 native form field vector",Wire);
         yield return("Disguise source rollback pending follow-up whitelist replay expiry and cold reload",Storage);
         yield return("Disguise native44 committed send failure suppresses duplicate callback and follows211/212",Handler);
+        yield return("Disguise apply, replay and cancel restore native guild identity after Mode0 and N1330",GuildAppearance);
         yield return("Disguise pending211 fences character and account asset versions without cancelling applied form",PendingVersionFence);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
@@ -203,6 +204,46 @@ internal static class DisguiseTests
         Check.True(LocalDisguiseModule.Decorate(context,view).Disguise is null);
         Check.Equal((byte)19,frames[0].Body[4]);Check.Equal(((byte)0,0u),ReadSceneDisguise(frames[0].Body));
         Check.Equal(2u,Count(owner.Snapshot.Get<LocalAssetsSnapshot>()!));
+    }
+    private static async Task GuildAppearance()
+    {
+        var (f,c)=await Create();
+        await using var owner=new GameSession(8,new Bootstrap(f,new LocalDisguiseExecutor(f.Store,c,new Towns(),new FoundationExecutor())));
+        await f.Reconnect(owner.Id);await owner.SubmitAsync(new ObserveFrameCommand("DisguiseBoot"));
+        var actor=f.Account.Selected!;
+        var file=new Serve100.Infrastructure.Storage.LocalGuildFileStore(Path.Combine(Program.Work,"disguise-guild"));
+        file.Save(new(){Guilds=[new(){Id=23,Name="风铃",Members=[new(){Id=actor.Id,Name=actor.Name,Grade=1}],
+            SmallGroups=[new(){Id=7,Name="111",Leader=actor.Id,Members=[actor.Id]}],NextSmallGroupId=8}]});
+        var guilds=new LocalGuildService(file,null,Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
+        var routes=LocalDisguiseModule.Routes(LocalPotionModule.Routes()).ToDictionary(x=>x.Key.Opcode,x=>x.Value);
+        var frames=new List<WirePacket>();
+        var context=new RouteContext(owner,(raw,_)=>{
+            frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;
+        },(_,_)=>ValueTask.CompletedTask){NativeChannelInformation=true,NativeTownProfile140=true,ChannelId=19,Guilds=guilds};
+        await owner.SubmitAsync(new LocalDisguiseUseCommand(Use(f.Assets)));
+        bool previous=Serve100.Protocol.Native.NativeGameCodec.Enabled;
+        try
+        {
+            Serve100.Protocol.Native.NativeGameCodec.Enabled=true;
+            var view=LocalEntryModule.View(actor) with {Pet=null};
+            var login=LocalActorProjection.Mode0(context,view);
+            Check.Bytes(Convert.FromHexString("1700000007000000"),login.AsSpan(login.Length-126+25,8).ToArray());
+            foreach(ushort opcode in new ushort[]{211,211,212})
+            {
+                frames.Clear();
+                var request=new WirePacket(TransportKind.Game,PacketDirection.ClientToServer,1,opcode,opcode,false,
+                    opcode==211?Convert.FromHexString("02020000009E9C3F1D"):[],[]);
+                await routes[opcode].HandleAsync(request,context,default);
+                Check.True(frames.Select(p=>(int)p.Opcode).SequenceEqual([2,1330,283]));
+                Check.Equal((byte)0,frames[0].Body[0]);
+                Check.Bytes(Convert.FromHexString("1700000007000000"),frames[0].Body.AsSpan(login.Length-126+25,8).ToArray());
+                Check.Equal((byte)0,frames[2].Class);
+                Check.Bytes(LocalGuildPackets.ActorGuild(actor.Id,23,"风铃"),frames[2].Body);
+            }
+            Check.True(guilds.GuildLabelOf((ushort)(actor.Id+1)) is null);
+            Check.Equal(2u,Count(owner.Snapshot.Get<LocalAssetsSnapshot>()!));
+        }
+        finally{Serve100.Protocol.Native.NativeGameCodec.Enabled=previous;}
     }
     private static Task Actual()
     {

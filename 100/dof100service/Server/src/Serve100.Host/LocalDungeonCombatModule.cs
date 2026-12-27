@@ -276,7 +276,8 @@ public static class LocalDungeonCombatModule
                     // projects this transition; a death replay cannot reopen it.
                     if(outcome.DungeonClearCommitted&&LocalRubyCurse.Supported(outcome.Run.Definition!.Id))
                         bodies.AddRange(LocalRubyProjection.Packets(outcome.Assets!,outcome.Run));
-                    if(outcome.DungeonClearCommitted&&(outcome.Run.Definition?.Id==LocalWisdomRules.Dungeon
+                    if(outcome.DungeonClearCommitted&&(LocalWisdomRules.Supported(outcome.Run.Definition?.Id)
+                        ||LocalDarkDimension.Courtyard(outcome.Run.Definition?.Id??0)
                         ||LocalRubyCurse.Supported(outcome.Run.Definition?.Id??0)||outcome.Run.Gate==LocalSirocoChallenge.Gate))
                         bodies.Add((31,LocalDungeonSettlementPackets.Entry()));
                 }
@@ -291,6 +292,11 @@ public static class LocalDungeonCombatModule
                 // Build every body before writing; replay never recalculates EXP.
                 var frames=bodies.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,p.Opcode,sequence,p.Body,compressed:p.Opcode==356)).ToArray();
                 foreach(var frame in frames)await context.SendAsync(frame,token);
+                if(outcome.DungeonClearCommitted&&outcome.DarkBoard is {} dark)
+                {
+                    await LocalSemiRaidLobbyModule.SendDarkBoard(context,sequence,dark,token);
+                    if(outcome.DarkMailId!=0)await LocalCommerceModule.ProjectMailAlarmAsync(context,sequence,outcome.Account,token);
+                }
                 if(outcome.Result==LocalDungeonCombatStatus.Accepted&&outcome.AbaddonMailId!=0)
                     await LocalAbaddonModule.ProjectMailAsync(outcome.Account,outcome.AbaddonMailId,context,sequence,token);
                 if(outcome.Result==LocalDungeonCombatStatus.Accepted&&outcome.OzmaMailId!=0

@@ -51,7 +51,9 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
             string definition=_resources.Text(path),hash=_resources.Hash(path);
             // Existing saves can contain a standalone event item with no parent
             // gift box left. Do not reuse a negative ordinary-template cache entry.
-            bool eventConsumable=!equipment&&(LocalRaidPotions.Dungeons(id) is not null||LocalWisdomPotionCatalog.IsCandidate(definition)
+            // 命运硬币也是 [waste] 1，但没有普通恢复行。与 GM、礼盒使用同一种消耗品模板。
+            bool eventConsumable=!equipment&&(id==1047||LocalRaidPotions.Dungeons(id) is not null||LocalWisdomPotionCatalog.IsCandidate(definition)
+                ||definition.Contains("[exp bonus rate]",StringComparison.Ordinal)
                 ||definition.Contains("`[quest_growth_drug]`",StringComparison.Ordinal)
                 ||definition.Contains("`[item upgrad buff ",StringComparison.Ordinal)
                 ||definition.Contains("`[event action]`",StringComparison.Ordinal));
@@ -281,6 +283,8 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
                 // Acquisition retains the ordinary stack core. Actual use is
                 // independently authorized by the prepared bead/card catalog.
                 "enchant waste" when match.Groups[2].Value=="0"=>(65,120),
+                "flag gem" when match.Groups[2].Value=="0"&&LocalMedalInventory.GemId(id)
+                    =>(LocalMedalInventory.FirstGemSlot,LocalMedalInventory.LastGemSlot),
                 "avatar emblem" when emblem=>(289,360),
                 "unlimited waste" when LocalCommunicatorResources.SupportsItem(id,definition,hash)=>(65,120),
                 _=>throw new InvalidDataException("Stackable requires an unsupported use/detail owner")};
@@ -290,6 +294,7 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
         var qualification=ParseQualification(definition,kind,jobs,tokens,questWeapon);
         var template=new LocalItemTemplate(id,kind,first,last,worn,limit,durability,(byte)minimum,jobs,hash)
             {WornSlotIsNative=kind==LocalItemKind.Equipment,WeaponQualification=qualification,MonsterCard=monsterCard};
+        if(LocalMedalInventory.IsGem(template))template=template with {PvfGiftItem=true};
         if(monsterCard||oculusCard||!equipment && CommerceResourceTexts.Section(definition,"stackable type").Trim()=="`[enchant waste]` 0")
         {
             string trade=CommerceResourceTexts.Section(definition,"trade limit").Trim();

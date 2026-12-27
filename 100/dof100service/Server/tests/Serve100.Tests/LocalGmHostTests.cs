@@ -21,11 +21,13 @@ internal static partial class LocalGmHostTests
         yield return("GM offline mail CLI persists intent and later online owner delivers exactly once",OfflineMail);
         yield return("GM launcher mail pipe selected target cold readback replay and conflict",LauncherMail);
         yield return("GM web mail to ordinary online player commits once and sends mailbox and unread notices over TCP",OnlineWebMail);
-        yield return("GM gift campaigns deliver once and dungeon clears are recorded and announced over TCP",GiftsAndClears);
+        yield return("GM gift campaigns deliver once and dungeon clears are recorded and announced over TCP",()=>GiftsAndClears());
+        yield return("CDK HTTP launcher login, owned roles and single mail redemption",()=>GiftsAndClears(cdkHttp:true));
         yield return("GM real TCP item projection unknown text class rejection and reconnect retain committed UID",Items);
         yield return("GM real TCP forbidden and invalid owner never prepare resources or write player facts",Forbidden);
         yield return("GM real TCP quest clear projects complete flags without reward or unrelated task changes",QuestClear);
         yield return("GM web quest batch sends a single committed projection over TCP",WebQuestBatch);
+        yield return("GM web quest offline batch, ready, replay and another selected character",WebQuestOffline);
         yield return("GM web skill changes refresh only the current town owner after commit",WebSkills);
         yield return("GM native web quest edits reject stale owners and preserve commits on send failure",WebQuestNative);
         yield return("GM launch readiness exposes explicit local account permission and disables nonlocal entry",LaunchReadiness);

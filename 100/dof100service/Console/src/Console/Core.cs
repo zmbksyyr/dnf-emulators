@@ -20,7 +20,7 @@ internal enum Mode { Single, Lan, Public }
 internal sealed record ServerMode(int Pid, bool AccountMode, Mode Mode = Mode.Single, string Address = "");
 
 /// <summary>界面每秒看一次的状态。</summary>
-internal sealed record Status(int? ServerPid, bool Ready, bool Starting, bool Game, string? GmUrl, ServerMode? Running);
+internal sealed record Status(int? ServerPid, bool Ready, bool Starting, bool Game, string? GmUrl, ServerMode? Running, int GameCount = 0);
 
 /// <summary>要告诉用户的麻烦：一句标题、一段话；Fix 不为空时给一个按钮自动处理。</summary>
 internal sealed class Trouble(string sub, string message, string? button = null, Func<Task<bool>>? fix = null) : Exception(message)
@@ -43,6 +43,8 @@ internal sealed class Core(AppPaths paths, Settings settings)
     public AccountStore Accounts => new(P.AccountsDb);
     /// <summary>弹窗问用户，界面实现：标题、内容、确定按钮的字。</summary>
     public Func<string, string, string, Task<bool>> Ask { get; set; } = null!;
+    /// <summary>让用户选一个 Script.pvf，界面实现；取消返回 null。</summary>
+    public Func<string?> PickPvf { get; set; } = null!;
 
     // ───────────────────────── 日志 ─────────────────────────
     public ConcurrentQueue<(DateTime Time, string Text, LogKind Kind)> Log { get; } = new();
@@ -58,8 +60,11 @@ internal sealed class Core(AppPaths paths, Settings settings)
     {
         using var p = ServerProcess();
         var owners = ListenerOwners();
-        return new Status(p?.Id, p != null && Listening(p.Id, owners), Volatile.Read(ref _starting) == 1, GameRun.Running(),
-            p == null ? null : LiveGmUrl(p, owners), p == null ? null : Running(p.Id));
+        var games = GameRun.Pids();
+        foreach (int pid in _accounts.Keys)
+            if (!games.Contains(pid)) _accounts.TryRemove(pid, out _);
+        return new Status(p?.Id, p != null && Listening(p.Id, owners), Volatile.Read(ref _starting) == 1, games.Length != 0,
+            p == null ? null : LiveGmUrl(p, owners), p == null ? null : Running(p.Id), games.Length);
     }
 #if DEBUG
     /// <summary>开发时和正式服务器并排测试：只监听、只检查这个地址，不碰 127.0.0.1 上的端口。</summary>
@@ -177,7 +182,7 @@ internal sealed class Core(AppPaths paths, Settings settings)
     public string Step { get; private set; } = "";
     /// <summary>这次要重新整理游戏数据，会慢。</summary>
     public bool Slow { get; private set; }
-    volatile bool _readySeen, _cacheWarm, _nearReady;
+    volatile bool _readySeen, _cacheWarm, _nearReady, _ticketAccepted;
 
     // 每个阶段结束时大概走完多少（按实际启动日志里的累计耗时定）
     static readonly (string Phase, double Percent, string Step)[] Phases =
@@ -189,21 +194,28 @@ internal sealed class Core(AppPaths paths, Settings settings)
         ("QualityAndMail", 95, "马上就好"), ("CacheFlush", 98, "马上就好"),
     ];
 
-    public async Task StartServer(Mode mode, bool accountMode, CancellationToken cancel, Action? canLaunchEarly = null)
+    /// <summary>early：服务端收下提前票据、并且很快就能好时调用一次，用来提前打开游戏。</summary>
+    public async Task StartServer(Mode mode, CancellationToken cancel, string? preissued = null, Action? early = null)
     {
         if (Interlocked.Exchange(ref _starting, 1) == 1) throw new Trouble("服务器正在启动", "请稍候。");
-        try { await StartServerCore(mode, accountMode || mode != Mode.Single, cancel, canLaunchEarly); }
+        try { await StartServerCore(mode, cancel, preissued, early); }
         finally { Volatile.Write(ref _starting, 0); }
     }
 
-    async Task StartServerCore(Mode mode, bool accountMode, CancellationToken cancel, Action? canLaunchEarly)
+    async Task StartServerCore(Mode mode, CancellationToken cancel, string? preissued, Action? early)
     {
         Percent = 3; Step = "正在准备"; Slow = !File.Exists(P.PreparedCache);
         if (!File.Exists(P.HostExe)) throw new Trouble("缺少服务器文件", "控制台目录下没有 Server 文件夹，请重新解压。");
         using (var left = ServerProcess()) if (left != null) throw Leftover(left.Id);
         var owners = ListenerOwners();
-        foreach (int port in accountMode ? [ChannelPort, GamePort, LoginPort] : new[] { ChannelPort, GamePort })
+        foreach (int port in new[] { ChannelPort, GamePort, LoginPort })
             if (owners.TryGetValue(port, out int pid)) throw Occupied(port, pid);
+        string? gmUrl = Environment.GetEnvironmentVariable("SERVE100_GM_WEB_URL"); // 开发测试时另外指定的地址
+        if (gmUrl == null)
+        {
+            if (owners.ContainsKey(S.GmPort)) throw new Trouble("网页 GM 端口被占用", $"{S.GmPort} 端口正被其他程序使用。请在「网页 GM」页换一个端口。", "重试");
+            gmUrl = $"http://127.0.0.1:{S.GmPort}";
+        }
         await EnsurePvf(cancel);
 
         string address = mode switch { Mode.Lan => LanAddress(), Mode.Public => await PublicAddress(), _ => TestAddress ?? "127.0.0.1" };
@@ -213,7 +225,7 @@ internal sealed class Core(AppPaths paths, Settings settings)
         var env = new Dictionary<string, string>
         {
             ["Server__RemoteAccess"] = open ? "true" : "false", ["Server__Address"] = open ? "0.0.0.0" : "127.0.0.1", ["Server__AdvertisedAddress"] = address,
-            ["Server__HttpPort"] = accountMode ? LoginPort.ToString() : "0", ["Server__AutoRegister"] = "false",
+            ["Server__HttpPort"] = LoginPort.ToString(), ["Server__AutoRegister"] = "false",
         };
         if (open)
         {
@@ -226,14 +238,17 @@ internal sealed class Core(AppPaths paths, Settings settings)
         if (ClientDir() is { } client) env["Gameplay__ClientDirectory"] = client;
         cancel.ThrowIfCancellationRequested();
 
+        GmAccess.Ensure(P);
         Directory.CreateDirectory(P.LogDir);
         File.AppendAllText(P.ServerOut, $"\r\n===== 控制台启动 {DateTime.Now:yyyy-MM-dd HH:mm:ss} =====\r\n");
         _logOffset = new FileInfo(P.ServerOut).Length;
-        _readySeen = _cacheWarm = _nearReady = false; _hiddenWarnings = 0;
+        _readySeen = _cacheWarm = _nearReady = _ticketAccepted = false; _hiddenWarnings = 0;
         // cmd 自己把输出重定向到文件：关掉控制台后服务端继续跑。
         var psi = new ProcessStartInfo("cmd.exe", $"/c \"\"{P.HostExe}\" --root \"{P.ServerRoot}\" --gm-web >> \"{P.ServerOut}\" 2>&1\"")
         { WorkingDirectory = P.ServerRoot, UseShellExecute = false, CreateNoWindow = true };
         foreach (var (k, v) in env) psi.Environment["SERVE100_NEXT_" + k] = v;
+        psi.Environment["SERVE100_GM_WEB_URL"] = gmUrl;
+        if (preissued != null) psi.Environment["SERVE100_PREISSUED_LOGIN"] = preissued;
         using (Process.Start(psi)) { }
         Emit($"启动服务器（{mode switch { Mode.Lan => "局域网 " + address, Mode.Public => "公网 " + address, _ => "单机" }}）");
         Percent = 5; Step = "正在打开存档";
@@ -249,14 +264,15 @@ internal sealed class Core(AppPaths paths, Settings settings)
             if (p != null && !written)
             {
                 Directory.CreateDirectory(P.ConsoleDir);
-                File.WriteAllText(P.ServerModePath, JsonSerializer.Serialize(new ServerMode(p.Id, accountMode, mode, address)));
+                File.WriteAllText(P.ServerModePath, JsonSerializer.Serialize(new ServerMode(p.Id, true, mode, address)));
                 written = true;
             }
             if (p == null && clock.Elapsed > TimeSpan.FromSeconds(10))
                 throw new Trouble("服务器意外退出", "请查看日志，或导出诊断包反馈。", "重试");
-            // 客户端从打开到第一次连服务器约 15 秒，服务端确定很快就好时先打开游戏，两边一起加载。
+            // 客户端从打开到第一次连服约 17 秒，数据缓存齐全时服务端只要十来秒，两边一起加载。
+            // 旧版服务端不认提前票据，不会有这条回应，照旧等它就绪再登录。
             if (_cacheWarm) warmAt ??= clock.Elapsed;
-            if (canLaunchEarly != null && p != null && warmAt is { } at && (at <= TimeSpan.FromSeconds(6) || _nearReady)) { canLaunchEarly(); canLaunchEarly = null; }
+            if (early != null && p != null && _ticketAccepted && warmAt is { } at && (at <= TimeSpan.FromSeconds(12) || _nearReady)) { early(); early = null; }
             if (p != null && _readySeen && Listening(p.Id, ListenerOwners()))
             {
                 Percent = 100; Step = "启动完成";
@@ -291,12 +307,14 @@ internal sealed class Core(AppPaths paths, Settings settings)
         return new("端口被占用", $"「{(name.Length > 0 ? name : "PID " + pid)}」占用了 {port} 端口。请关闭后重试。", "重试");
     }
 
-    /// <summary>服务端要用和客户端一模一样的 Script.pvf；没有就从客户端复制。</summary>
+    string? _pvfSource;
+    /// <summary>开服只要 Script.pvf，不要客户端。没有就从客户端复制，也没有客户端时让用户选这一个文件。</summary>
     async Task EnsurePvf(CancellationToken cancel)
     {
         if (File.Exists(P.Pvf)) return;
-        string source = Path.Combine(ClientDir() ?? throw new Trouble("未设置游戏位置", "请在「设置」里选择游戏文件夹。"), "Script.pvf");
-        if (!File.Exists(source)) throw new Trouble("游戏文件不全", "游戏文件夹里缺少 Script.pvf，请使用完整的 100 级客户端。");
+        string source = _pvfSource ?? Path.Combine(ClientDir() ?? "", "Script.pvf");
+        if (!File.Exists(source)) throw new Trouble("缺少 Script.pvf", "开服只需要 100 级客户端里的这一个文件，不需要整个客户端。选好后会复制到服务器目录。", "选择 Script.pvf",
+            () => Task.FromResult((_pvfSource = PickPvf()) != null));
         Step = "正在复制游戏数据"; Slow = true;
         Directory.CreateDirectory(Path.GetDirectoryName(P.Pvf)!);
         await Task.Run(() => File.Copy(source, P.Pvf + ".tmp", true), cancel);
@@ -329,63 +347,190 @@ internal sealed class Core(AppPaths paths, Settings settings)
 
     // ───────────────────────── 进游戏 ─────────────────────────
     public GameRun? Game { get; private set; }
+    readonly ConcurrentDictionary<int, string> _accounts = new();
+    public string[] ActiveAccounts => _accounts.Values.ToArray();
+
+    /// <summary>单机页、账号页和实际启动共用同一条规则。只追加到本控制台管理的单机游戏。</summary>
+    public string? LaunchBlock(Status status, string account)
+    {
+        if (!status.Game) return null;
+        if (!S.MultiOpen) return "多开已关闭，请先退出游戏或在「插件」中开启「允许多开」。";
+        if (_accounts.Values.Contains(account, StringComparer.OrdinalIgnoreCase))
+            return "该账号已在游戏中，请选择另一个账号。";
+        if (status is not { Ready: true, Running: { Mode: Mode.Single, AccountMode: true } } ||
+            status.GameCount != _accounts.Count)
+            return "多开需要先通过本控制台登录同一台单机服。";
+        return null;
+    }
+
     /// <summary>新的一次启动前把进度清零。</summary>
     public void Reset() { Game = null; Percent = 0; Step = "正在准备"; Slow = false; }
 
-    /// <summary>单机页的“进入游戏”：服务器没开就开，方式不对就问一下再换，然后登录、打开游戏，等到游戏窗口出来。</summary>
-    public async Task Play(string account, string password, CancellationToken cancel)
+    /// <summary>列表选中的本机单机存档可由控制台认证（password 为 null）；手输及联机走原密码登录。</summary>
+    public async Task Play(string account, string? password, CancellationToken cancel)
     {
+        if (account == AccountStore.LocalAccount || (password == null ? !Accounts.List().Any(a => a.Account == account) : !Accounts.Verify(account, password)))
+            throw new Trouble("账号或密码错误", "请重新输入注册账号和密码。");
         string client = ClientDir() ?? throw new Trouble("未设置游戏位置", "请在「设置」里选择游戏文件夹。");
-        if (GameRun.Running()) throw new Trouble("游戏已在运行", "需要先关闭当前游戏。", "关闭并重新进入", async () => { await Task.Run(GameRun.KillGame); return true; });
-        bool local = account == AccountStore.LocalAccount;
-        if (!local && !Accounts.Verify(account, password)) throw new Trouble("账号或密码错误", "请返回单机页重新输入。");
-
         var now = await Task.Run(Snap);
+        if (LaunchBlock(now, account) is { } reason) throw new Trouble("无法再开窗口", reason);
         if (now.ServerPid != null && !now.Ready) throw Leftover(now.ServerPid.Value);
-        if (now.Ready && now.Running?.AccountMode != !local)
+        if (now.Ready && now.Running?.AccountMode != true)
         {
-            bool open = now.Running is { Mode: not Mode.Single };
-            if (!await Ask("需要重启服务器", open ? "local 账号只能在单机模式使用，切换后在线玩家会掉线。" : "切换账号类型需要重启服务器，约十几秒。", "重启并进入")) throw new OperationCanceledException();
-            if (!await StopServer()) throw new OperationCanceledException();
+            if (!await Ask("升级为账号登录", "需要重启旧版服务器，在线玩家会掉线。", "重启并进入") || !await StopServer())
+                throw new OperationCanceledException();
             now = now with { Ready = false };
         }
+        if (!now.Game)
+        {
+            await Task.Run(() => Plugins.Release(client, S.PluginsOn, text => Emit(text)));
+            if (S.Widescreen && !Widescreen.Installed(client)) await Task.Run(() => { try { Widescreen.Install(client); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } });
+            ApplyWidescreen(client);
+        }
+        GameRun Open(string ticket) => Game = new GameRun(client, ticket, null, Muted, now.Game, S.Widescreen && Widescreen.Installed(client), S.FilterTpHelper, S.PluginsOn);
         if (!now.Ready)
-            await StartServer(Mode.Single, !local, cancel, local ? () => Game = new GameRun(client, null, null, Muted) : null);
+        {
+            // 账号都有 UID、没有旧存档要转换时，才能在服务端就绪前打开游戏。
+            string? early = NeedsUpgrade() || Accounts.List().Any(a => a.Uid == null) ? null
+                : Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+            try { await StartServer(Mode.Single, cancel, early == null ? null : account + " " + early, early == null ? null : () => Open(early)); }
+            catch { await CancelGame(); throw; }
+        }
+        if (Game == null) await SyncAccounts(cancel);
         Percent = 100; Step = "正在登录";
         cancel.ThrowIfCancellationRequested();
-        if (Game == null)
-        {
-            string? ticket = null;
-            if (!local)
-            {
-                var reply = await LoginApi.Login(TestAddress ?? "127.0.0.1", LoginPort, account, password);
-                if (!reply.Ok) throw new Trouble("登录失败", reply.Message ?? "请重试。", "重试");
-                ticket = reply.Ticket;
-            }
-            cancel.ThrowIfCancellationRequested();
-            Game = new GameRun(client, ticket, null, Muted);
-        }
-        var run = Game;
-        var window = run.WaitWindow();
-        await Task.WhenAny(window, Task.Delay(Timeout.Infinite, cancel));
+        var run = Game ?? Open(await Ticket(account, password));
         cancel.ThrowIfCancellationRequested();
-        if (!await window && !GameRun.Running()) throw new Trouble("游戏启动失败", run.Explain(), "重试");
-        Emit("游戏已打开。", LogKind.Ok);
+        if (await run.Exit.WaitAsync(cancel) != 0 || run.WindowPid == 0 || !GameRun.Pids().Contains(run.WindowPid))
+            throw new Trouble("游戏启动失败", run.Explain(), "重试");
+        _accounts[run.WindowPid] = account;
+        Emit("游戏已连接。", LogKind.Ok);
     }
+
+    /// <summary>宽屏改不了不拦着进游戏，按原来的画面进。</summary>
+    void ApplyWidescreen(string client)
+    {
+        try
+        {
+            bool on = S.Widescreen && Widescreen.Installed(client);
+            string saved = Widescreen.Apply(client, on, S.ScreenBefore);
+            if (saved != S.ScreenBefore) { S.ScreenBefore = saved; S.Save(); }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Emit("宽屏设置没有生效：" + e.Message, LogKind.Warn); }
+    }
+
+    async Task<string> Ticket(string account, string? password)
+    {
+        string? ticket;
+        if (password == null)
+        {
+            var current = await Task.Run(Snap);
+            if (current.Running is not { Mode: Mode.Single, AccountMode: true })
+                throw new Trouble("登录失败", "联机模式需要输入账号密码。");
+            var result = await GmAccess.Request(P, current, "/api/transfer/play-profile", new { account });
+            ticket = result.GetProperty("ticket").GetString();
+        }
+        else
+        {
+            var reply = await LoginApi.Login(TestAddress ?? "127.0.0.1", LoginPort, account, password);
+            if (!reply.Ok) throw new Trouble("登录失败", reply.Message ?? "请重试。", "重试");
+            ticket = reply.Ticket;
+        }
+        if (string.IsNullOrEmpty(ticket)) throw new Trouble("登录失败", "未收到登录凭证。", "重试");
+        return ticket;
+    }
+
+    public bool NeedsUpgrade() => S.PendingUpgrade.Length > 0 || Accounts.LegacySave() != null ||
+        (!File.Exists(P.CharactersDb) && File.Exists(Path.Combine(P.DataDir, "next-local.db")));
+
+    public async Task Upgrade(CancellationToken cancel)
+    {
+        var status = await Task.Run(Snap);
+        if (status.Game || status.Running is { Mode: not Mode.Single })
+            throw new Trouble("旧存档等待转换", "请退出游戏并停止联机服，再重新尝试。", "重试");
+        if (status.ServerPid != null && status.Running?.AccountMode != true)
+        {
+            if (!await StopServer()) throw new OperationCanceledException();
+            status = await Task.Run(Snap);
+        }
+        if (status.ServerPid == null) await StartServer(Mode.Single, cancel);
+        await SyncAccounts(cancel);
+    }
+
+    // 先绑定旧档，再为空注册账号分配 UID。不能用排序、名称或“唯一注册账号”推测角色归属。
+    public async Task SyncAccounts(CancellationToken cancel)
+    {
+        var users = Accounts.List();
+        var old = Accounts.LegacySave();
+        if (old == null && S.PendingUpgrade.Length == 0 && users.All(a => a.Uid.HasValue)) return;
+        var status = await Task.Run(Snap);
+        for (int i = 0; i < 40 && status.GmUrl == null && status.Ready; i++)
+        {
+            await Task.Delay(250, cancel);
+            status = await Task.Run(Snap);
+        }
+        cancel.ThrowIfCancellationRequested();
+        if (old is { } legacy)
+        {
+            if (status.Game || status.Running is not { Mode: Mode.Single, AccountMode: true } || status.GmUrl == null)
+                throw new Trouble("旧存档等待转换", "请在没有游戏运行时用单机账号服完成转换。", "重试");
+            Step = "正在转换旧版账号";
+            if (S.PendingUpgrade.Length == 0)
+            {
+                string name = $"player{legacy.Uid}";
+                while (users.Any(a => a.Account == name)) name = "player" + Guid.NewGuid().ToString("N")[..8];
+                string password = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(18));
+                S.PendingUpgrade = name;
+                S.RememberPassword = true;
+                S.Remember(name, password);
+                if (S.PasswordFor(name) != password) throw new InvalidOperationException("无法安全保存初始密码，未修改存档。");
+                S.SaveChecked();
+            }
+            string target = S.PendingUpgrade, pass = S.PasswordFor(target);
+            if (!users.Any(a => a.Account == target) && Accounts.Register(target, pass) is { } error)
+                throw new InvalidOperationException(error);
+            if (pass.Length == 0 || !Accounts.Verify(target, pass))
+                throw new InvalidOperationException("升级账号与之前的记录不符，未关联其他账号。");
+            var roles = new CharacterStore(P.CharactersDb);
+            var ids = roles.List().Where(c => c.Account == AccountStore.LocalAccount).Select(c => c.Id).Order().ToArray();
+            if (ids.Length != legacy.Count) throw new InvalidOperationException("旧档角色列表有变动，未转换。");
+            await AccountAdmin.BindLegacy(P, status, target, legacy.Uid);
+            if (!Accounts.List().Any(a => a.Account == target && a.Uid == legacy.Uid) ||
+                !ids.SequenceEqual(roles.List().Where(c => c.Account == target).Select(c => c.Id).Order()))
+                throw new InvalidOperationException("迁移后 UID 或角色数量不一致，请检查存档后再登录。");
+            Emit($"原账号已转换，UID {legacy.Uid}，保留 {legacy.Count} 个角色。", LogKind.Ok);
+        }
+        if (S.PendingUpgrade.Length > 0)
+        {
+            if (!Accounts.List().Any(a => a.Account == S.PendingUpgrade && a.Uid.HasValue))
+                throw new InvalidOperationException("转换尚未完成，请重试。");
+            if (S.DefaultAccount.Length == 0) S.SetDefault(S.PendingUpgrade);
+            S.PendingUpgrade = "";
+            S.SaveChecked();
+        }
+        if (users.Any(a => !a.Uid.HasValue) && status.GmUrl != null) await AccountAdmin.Provision(P, status);
+    }
+
     void Muted(string text) => Emit(text, text.Contains("ERROR") || text.Contains("错误") ? LogKind.Error : LogKind.Muted);
 
     /// <summary>取消进游戏：停掉启动器和刚打开的游戏。</summary>
     public async Task CancelGame() { var run = Game; Game = null; if (run != null) await Task.Run(run.Cancel); }
 
     // ───────────────────────── GM、备份、索引、防火墙 ─────────────────────────
-    public async Task OpenGm()
+    /// <summary>改网页 GM 端口：避开游戏自己要用的端口。</summary>
+    public void SetGmPort(string text)
     {
-        for (int i = 0; i < 20; i++)
-        {
-            if ((await Task.Run(Snap)).GmUrl is { } url) { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); return; }
-            await Task.Delay(500);
-        }
-        throw new Trouble("网页 GM 不可用", "请重启服务器后再试。");
+        if (!int.TryParse(text.Trim(), out int port) || port is < 1024 or > 65535) throw new InvalidOperationException("端口请填 1024–65535 之间的数字。");
+        if (port is LoginPort or ChannelPort or (>= 10001 and <= 10501)) throw new InvalidOperationException("这个端口游戏要用，请换一个。");
+        S.GmPort = port;
+        S.SaveChecked();
+    }
+
+    public static void OpenGm(string address)
+    {
+        if (!Uri.TryCreate(address.Trim(), UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https") || url.UserInfo.Length != 0 || string.IsNullOrWhiteSpace(url.Host))
+            throw new InvalidOperationException("请输入有效的网页地址。");
+        Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true });
     }
 
     /// <summary>复制一份存档。服务器开着也能备份：数据库用 SQLite 自己的备份接口，保证是完整的一份。</summary>
@@ -419,7 +564,7 @@ internal sealed class Core(AppPaths paths, Settings settings)
         return await Run("netsh.exe", $"advfirewall firewall add rule name=\"{FirewallRule}\" dir=in action=allow program=\"{P.HostExe}\" enable=yes profile=any", P.Root) == 0;
     }
 
-    /// <summary>把服务器地址、名字、公告和底图写进登录器，返回做好的 exe。</summary>
+    /// <summary>生成通用登录器和独立的服务器配置文件，返回 exe 路径。</summary>
     public string MakeLogin(Mode mode, string address, byte[]? background)
     {
         if (!File.Exists(P.LoginTemplate)) throw new Trouble("缺少登录器模板", "请重新解压控制台。");
@@ -429,7 +574,7 @@ internal sealed class Core(AppPaths paths, Settings settings)
         new LoginPack
         {
             MadeAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), Server = address, HttpPort = LoginPort, Name = S.ServerName, Subtitle = S.Subtitle,
-            Notices = S.Notices, StrictUpdate = mode == Mode.Public, Background = background,
+            Notices = S.Notices, StrictUpdate = mode == Mode.Public, Background = background, Plugins = S.LoginPluginsOn,
         }.Build(P.LoginTemplate, target);
         Emit("登录器已生成：" + target, LogKind.Ok);
         return target;
@@ -464,6 +609,7 @@ internal sealed class Core(AppPaths paths, Settings settings)
                 if (phase == "Commerce") _nearReady = true;
                 Emit(msg, LogKind.Muted);
             }
+            else if (msg == "PreissuedLoginAccepted") _ticketAccepted = true;
             else if (msg.StartsWith("FoundationReady"))
             {
                 _readySeen = true;

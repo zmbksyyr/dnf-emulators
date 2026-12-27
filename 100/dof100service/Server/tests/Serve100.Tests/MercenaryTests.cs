@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Text.Json;
 using Serve100.Game;
 using Serve100.Infrastructure.Resources;
@@ -39,8 +40,8 @@ internal static class MercenaryTests
             LocalMercenaryPackets.Recruited([(1007,1,7,4,true)]));
         LocalMercenaryPackets.DailyAttributes daily=new(3,[..Enumerable.Range(1,8).Select(i=>new byte[]{(byte)i,15,20})],
             [..Enumerable.Range(1,14).Select(i=>i%7==0?new byte[]{(byte)i,16,21,9,22}:[(byte)i,16,21])]);
-        var frames=LocalMercenaryPackets.State([(1007,1,7,4,2,801),(2,0,0,2,1,401)],17,1,true,
-            [(25,"A",1,3,4,1,15)],2000000000,daily,new Dictionary<int,byte[]>{[4]=[..new byte[21],30,..new byte[47]]});
+        var frames=LocalMercenaryPackets.State([new(1007,1,7,4,12,801,56789,10),new(2,0,0,2,1,401,3,0)],17,1,true,
+            [new(25,4,1,3,21,15,123456,20,"A")],2000000000,daily,new Dictionary<int,byte[]>{[4]=[..new byte[21],30,..new byte[47]]});
         Check.True(frames.Select(f=>f.Op).SequenceEqual(new ushort[]{1880,1882,1879,1883,1969,1970}));
         Check.True(frames.Select(f=>f.Body.Length).SequenceEqual(new[]{77,146,442,11,8020,2048}));
         Check.Equal((byte)'A',frames[0].Body[17]);
@@ -48,6 +49,11 @@ internal static class MercenaryTests
         Check.Equal(2,BitConverter.ToInt32(frames[1].Body,13));
         Check.Equal(1007,BitConverter.ToInt32(frames[1].Body,82));
         Check.Equal(801,BitConverter.ToInt32(frames[1].Body,130));
+        Check.Equal(123456,BitConverter.ToInt32(frames[0].Body,57));
+        Check.Equal(20,BitConverter.ToInt32(frames[0].Body,69));
+        Check.Equal(3,BitConverter.ToInt32(frames[1].Body,57));
+        Check.Equal(56789,BitConverter.ToInt32(frames[1].Body,126));
+        Check.Equal(10,BitConverter.ToInt32(frames[1].Body,138));
         Check.Bytes([17,0,0,0,1,0,0,0,1,1,1],frames[3].Body);
         Check.Equal(30001,BitConverter.ToInt32(frames[4].Body,20));
         Check.Equal(30008,BitConverter.ToInt32(frames[4].Body,4028));
@@ -220,6 +226,35 @@ internal static class MercenaryTests
         Check.True(Save(state,Party(2,"",(7,42)))==null);
         var json=JsonSerializer.SerializeToElement(state);
         Check.Equal("""[{"Slot":4,"Members":[7,0,0,0],"Name":""},{"Slot":1,"Members":[0,0,0,0],"Name":""}]""",json.GetProperty("Parties").GetRawText());
+        static byte[] Rename(int slot,string name)
+        {
+            var encoded=System.Text.Encoding.GetEncoding(54936).GetBytes(name);
+            var body=new byte[8+encoded.Length];
+            BitConverter.TryWriteBytes(body,slot);
+            BitConverter.TryWriteBytes(body.AsSpan(4),encoded.Length);
+            encoded.CopyTo(body,8);
+            return body;
+        }
+        // C1799 只改已有编队的名字，队伍成员、顺序和另一支编队不动。
+        var renameBytes=Rename(1,"新队伍");
+        var renamed=LocalMercenary.Apply(state,1799,1,0,now,rules,payload:renameBytes)!;
+        Check.Equal("新队伍",renamed.State.Parties.Single(p=>p.Slot==1).Name);
+        Check.Equal("",renamed.State.Parties.Single(p=>p.Slot==4).Name);
+        Check.True(renamed.State.Parties.Single(p=>p.Slot==1).Members.SequenceEqual([0L,0,0,0]));
+        Check.Equal("",state.Parties.Single(p=>p.Slot==1).Name);
+        Check.Equal("新队伍",LocalMercenary.ReadParty(1,LocalMercenary.WriteParty(renamed.State.Parties.Single(p=>p.Slot==1)))!.Name);
+        // 客户端请求体按加密块对齐，名字后补零仍应通过。
+        var padded=renameBytes.Concat(new byte[16-renameBytes.Length]).ToArray();
+        Check.Equal("新队伍",LocalMercenary.Apply(state,1799,1,0,now,rules,payload:padded)!.State.Parties.Single(p=>p.Slot==1).Name);
+        var dirty=renameBytes.Concat(new byte[]{0,1}).ToArray();
+        Check.True(LocalMercenary.Apply(state,1799,1,0,now,rules,payload:dirty)==null);
+        Check.True(LocalMercenary.Apply(state,1799,2,0,now,rules,payload:Rename(2,"无此队"))==null);
+        Check.True(LocalMercenary.Apply(state,1799,1,0,now,rules,payload:Rename(1,""))==null);
+        Check.True(LocalMercenary.Apply(state,1799,1,0,now,rules,payload:Rename(1,"十个字十个字十个字十"))==null);
+        var truncated=renameBytes[..^1];
+        Check.True(LocalMercenary.Apply(state,1799,1,0,now,rules,payload:truncated)==null);
+        var control=Rename(1,"队\u0002");
+        Check.True(LocalMercenary.Apply(state,1799,1,0,now,rules,payload:control)==null);
 
         var battle=new byte[72];
         battle[0]=1;battle[4]=1;
@@ -241,6 +276,51 @@ internal static class MercenaryTests
         Check.Equal(61,ended.AddedTokens);
         Check.True(ended.State.Normal.Run is null&&ended.State.Tokens==run.Tokens);
         Check.True(LocalMercenary.Apply(ended.State,1794,2,0,now,rules,squad:first)==null);
+
+        // C1802/C1836：u8 区、u32 角色、u32 佣兵、i32 份数；对齐补零后仍按 seat 前缀读。
+        static byte[] Capsule(uint character,uint mercenary,int count,int length)
+        {
+            var b=new byte[length]; b[0]=1;
+            BitConverter.TryWriteBytes(b.AsSpan(1),character);
+            BitConverter.TryWriteBytes(b.AsSpan(5),mercenary);
+            if(length>=13)BitConverter.TryWriteBytes(b.AsSpan(9),count);
+            return b;
+        }
+        var hero=new LocalMercenaryRole(1000042,0,0,0,4){Character=42};
+        var capsuleState=state with {Capsules=2,Normal=new LocalAdventureNormal(),Roles=[..state.Roles,hero]};
+        Check.True(LocalMercenary.Apply(capsuleState,1802,0,0,now,rules,payload:Capsule(0,7,0,13))==null);
+        Check.True(LocalMercenary.Apply(capsuleState,1802,0,0,now,rules,payload:Capsule(0,0,1,13))==null);
+        Check.True(LocalMercenary.Apply(capsuleState,1802,0,0,now,rules,payload:Capsule(0,7,1,12))==null);
+        var fed=LocalMercenary.Apply(capsuleState,1802,1,0,now,rules,payload:Capsule(0,7,1,16))!;
+        Check.Equal(1,fed.State.Capsules);
+        Check.Equal(11L,fed.State.Roles[0].Experience);
+        Check.Equal(0,fed.State.Normal.Tokens);
+        Check.Equal(0L,fed.State.Roles[1].Experience);
+        Check.True(LocalMercenary.Apply(fed.State,1802,1,0,now,rules,payload:Capsule(0,7,1,13))==null);
+        var heroFed=LocalMercenary.Apply(capsuleState,1802,1,0,now,rules,payload:Capsule(42,0,1,13))!;
+        Check.Equal(33L,heroFed.State.Roles[2].Experience);
+        Check.Equal(1,heroFed.State.Capsules);
+        var richRules=rules with {Experience=[Enumerable.Range(1,20).ToImmutableArray()]};
+        var richState=new LocalMercenaryState{Roles=[new LocalMercenaryRole(7,6,7,4,0,20)]};
+        var claimed=LocalMercenary.Apply(richState,1836,0,0,now,richRules,payload:Capsule(0,7,0,9))!;
+        Check.Equal(100,claimed.State.Normal.Tokens);
+        Check.Equal(20,claimed.State.Roles[0].ClaimedLevel);
+        Check.True(LocalMercenary.Apply(claimed.State,1836,0,0,now,richRules,payload:Capsule(0,7,0,16))==null);
+        Check.True(LocalMercenary.Apply(richState,1836,0,0,now,richRules,payload:Capsule(0,99,0,9))==null);
+
+        // C1804：本版 Gabriel 字段强类型化；只允许关掉已打开的摊位（空体）。
+        var gabriel=new LocalGabrielState(20261221,1,true,10316619,70,0);
+        var withGabriel=capsuleState with {Gabriel=gabriel};
+        var jsonGab=JsonSerializer.SerializeToElement(withGabriel);
+        Check.Equal("""{"Day":20261221,"DailyOpens":1,"Open":true,"Item":10316619,"Price":70,"Purchased":0}""",jsonGab.GetProperty("Gabriel").GetRawText());
+        var closedGab=LocalMercenary.Apply(withGabriel,1804,0,0,now,rules,payload:[])!;
+        Check.True(closedGab.State.Gabriel is {Open:false,Item:0u,Price:0,Purchased:0});
+        Check.True(LocalMercenary.Apply(closedGab.State,1804,0,0,now,rules,payload:[] )==null);
+        Check.True(LocalMercenary.Apply(capsuleState,1804,0,0,now,rules,payload:[] )==null);
+        var parsedGab=JsonSerializer.Deserialize<LocalMercenaryState>(
+            """{"Roles":[],"Gabriel":{"Day":20261221,"DailyOpens":0,"Open":false,"Item":0,"Price":0,"Purchased":0}}""")!;
+        Check.True(parsedGab.Gabriel is {Day:20261221,DailyOpens:0,Open:false,Item:0u,Price:0,Purchased:0});
+        Check.True(parsedGab.Extra is null||!parsedGab.Extra.ContainsKey("Gabriel"));
         return Task.CompletedTask;
     }
 
@@ -291,6 +371,8 @@ internal static class MercenaryTests
         Check.True(rules.Duplicates.SequenceEqual(new[]{1,4,8,12}));
         Check.Equal((100000,1,10),(rules.GoldPrice,rules.SinglePrice,rules.MultiPrice));
         Check.Equal((100,10000,100,150),(rules.ConnectTokens,rules.TokenLimit,rules.RubyPrice,rules.RubyLimit));
+        Check.Equal(13,rules.GabrielItems.Count);
+        Check.True(rules.GabrielItems.ContainsKey(10316619));
         return Task.CompletedTask;
     }
 }

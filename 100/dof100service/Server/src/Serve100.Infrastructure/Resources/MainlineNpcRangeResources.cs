@@ -10,11 +10,12 @@ internal static class MainlineNpcRangeResources
 {
     internal const string BoardHash = "7EDF83117E63E07B22C7BE24A34D96E0A0F9602509A9697C8484370538ED996E";
     internal const string MintaiHash = "82FFA8FFB03B05323AEE3C0804EFC030CEC4D51A3BCB5521DEABBDD59F9E850B";
-    internal static bool IsKnown(ushort id) => id is 3224 or 3672 or 3281 or 6301 or 12302 or 12312 or 12314;
+    internal static bool IsKnown(ushort id) => id is 3224 or 3672 or 3281 or 6301 or 8662 or 12302 or 12312 or 12314;
     internal static bool Supports(ushort id, ImmutableArray<int> data) => !data.IsDefault && (id switch
     {
         3224 => data.SequenceEqual(new[] { 15, 100, 100 }),
         3672 => data.SequenceEqual(new[] { 15, 50, 50 }),
+        8662 => data.SequenceEqual(new[] { 15, 100, 50 }),
         3281 => data.SequenceEqual(new[] { 39, 250, 250 }),
         6301 => data.SequenceEqual(new[] { 100000091, 100, 100 }),
         12302 or 12312 or 12314 => data.SequenceEqual(new[] { 100000374, 2000, 2000 }),

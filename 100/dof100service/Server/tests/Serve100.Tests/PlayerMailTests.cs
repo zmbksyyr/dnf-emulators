@@ -1,6 +1,8 @@
 using System.Collections.Immutable;
 using Microsoft.Data.Sqlite;
 using Serve100.Game;
+using Serve100.Host;
+using Serve100.Protocol;
 using Serve100.Infrastructure.Resources;
 using Serve100.Infrastructure.Storage;
 
@@ -12,6 +14,8 @@ internal static class PlayerMailTests
     {
         yield return("Player mail fee quota CP936 attachment permissions and pure plan boundaries",Rules);
         yield return("Player mail shared SQLite sender recipient gold full UID split UID quota and cold claim",SharedTransaction);
+        yield return("Cross account mail survives cold login, rolls back atomically and rejects account items",()=>CrossAccount(false));
+        yield return("Cross account mail on native players saves preserves frozen attachments under the receiving account",()=>CrossAccount(true));
         yield return("Player mail recipient SQL failure trigger mutation disposal stale owner and writer rollback",Failures);
         yield return("Player mail escrow stack merge target UID residual UID complete receipt and rollback",Merging);
         yield return("Mail committed payload delivery receipts and claimed read deleted states cannot be reversed",MailboxHistory);
@@ -37,9 +41,11 @@ internal static class PlayerMailTests
             =>command is Boot?ValueTask.FromResult(new CommandEffect("Boot",new LocalPlayerMailOutcome(LocalPlayerMailStatus.Sent,account,assets,Apply:true))):next.ExecuteAsync(command,context,token);
     }
     private sealed record Boot : SessionCommand;
-    private static async Task<(SqliteStateStore Store,string Path,LocalAccountSnapshot Account,LocalAssetsSnapshot Assets,Policy Policy)> New(string name,Guid? owner=null)
+    private static async Task<(SqliteStateStore Store,string Path,LocalAccountSnapshot Account,LocalAssetsSnapshot Assets,Policy Policy)> New(string name,Guid? owner=null,bool native=false)
     {
-        string path=Path.Combine(Program.Work,"player-mail-"+name+"-"+Guid.NewGuid().ToString("N")+".db");var policy=new Policy();var store=new SqliteStateStore(path,policy);
+        string root=Path.Combine(Program.Work,"player-mail-"+name+"-"+Guid.NewGuid().ToString("N"));
+        string path=native?Path.Combine(root,"players.sqlite3"):root+".db";var policy=new Policy();
+        var store=native?SqliteStateStore.OpenPlayers(path,root,policy):new SqliteStateStore(path,policy);
         await store.InitializeLocalEntryAsync(default);LocalAccountSnapshot account;
         using(var write=await store.PrepareLoginAsync(owner??Guid.NewGuid(),default)){write.Commit();account=write.Proposed;}
         using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.CharacterList},false,default)){write.Commit();account=write.Proposed;}
@@ -111,6 +117,75 @@ internal static class PlayerMailTests
         using(var write=await cold.PrepareGameplayChangeAsync(selected,inventory,selected.Selected! with {Gameplay=selected.Selected.Gameplay with {Mailbox=claimed.Claim.Mailbox}},claimed.Assets,default))
         {write.Commit();Check.Equal(500L,write.ProposedAssets.Gold);Check.Equal(mail.Attachments[0].Asset.InstanceId,write.ProposedAssets.Items.Single().InstanceId);Check.Equal(weapon,write.ProposedAssets.Weapons.Single().Weapon.InstanceId);}
         await Check.ThrowsAsync<LocalEntryLeaseException>(async()=>await f.Store.ReadAssetsAsync(f.Account,default));
+    }
+    private static async Task CrossAccount(bool native)
+    {
+        await using var session=new GameSession(8,new Dispatch());
+        var f=await New("other-account",session.Id,native);
+        LocalAccountSnapshot receiver;
+        using(LocalAccountContext.Use("other_account"))
+        {
+            using(var w=await f.Store.PrepareLoginAsync(Guid.NewGuid(),default)){w.Commit();receiver=w.Proposed;}
+            using(var w=await f.Store.PrepareSaveAsync(receiver,receiver with {Phase=LocalEntryPhase.CharacterList},false,default))
+            {w.Commit();receiver=w.Proposed;}
+            using(var w=await f.Store.PrepareCreateAsync(receiver,"OtherHero",
+                new(0,new(ImmutableDictionary<string,long>.Empty.Add("inventory_limit",10000)),new string('A',64)),1,default))
+            {w.Commit();receiver=w.Proposed;}
+            receiver=await Select(f.Store,receiver,0);
+        }
+        Dispatch.Current=new Initial(f.Account,f.Assets,new LocalPlayerMailExecutor(f.Store,f.Policy,new Inner()));
+        await session.SubmitAsync(new Boot());
+        var lookup=(LocalPlayerMailOutcome)(await session.SubmitAsync(new LocalPlayerMailRecipientCommand(1,"otherhero"))).Outcome!;
+        Check.Equal(receiver.Selected!.Id,lookup.Recipient!.Id);
+        var handler=LocalPlayerMailModule.Routes().Single(x=>x.Key.Opcode==136).Value;
+        async Task<string> GiftQuery(string name,byte region)
+        {
+            var replies=new List<WirePacket>();
+            var context=new RouteContext(session,(raw,_)=>
+            {
+                replies.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));
+                return ValueTask.CompletedTask;
+            },(_,_)=>ValueTask.CompletedTask);
+            var body=new PacketWriter().Block(System.Text.Encoding.ASCII.GetBytes(name)).U8(region).Bytes();
+            await handler.HandleAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,136,18,false,body,[]),context,default);
+            var reply=replies.Single();
+            Check.Equal((ushort)136,reply.Opcode);
+            return Convert.ToHexString(reply.Body);
+        }
+        Check.Equal("01090000004F746865724865726F0100000001000000",await GiftQuery("otherhero",6));
+        Check.Equal("000700",await GiftQuery("MailSender",0));
+        Check.Equal("001500",await GiftQuery("NotFound",6));
+        Check.Equal("001500",await GiftQuery("otherhero",7));
+        var send=Send(f.Assets) with {Recipient="OtherHero"};
+        f.Policy.Rule=LocalMailAttachmentRule.Account;
+        Check.Equal(LocalPlayerMailError.AccountBound,((LocalPlayerMailOutcome)(await session.SubmitAsync(send)).Outcome!).Error);
+        f.Policy.Rule=LocalMailAttachmentRule.Free;
+        var plan=LocalPlayerMailRules.Plan(f.Account,f.Assets,send,f.Policy,1770000000,Guid.NewGuid(),lookup.Recipient);
+        using(var rollback=await f.Store.PreparePlayerMailAsync(f.Account,f.Assets,plan,default)){}
+        Check.Equal(0,(await f.Store.FindMailRecipientAsync("OtherHero",default))!.Gameplay.Mailbox.Mails.Length);
+        var sent=(LocalPlayerMailOutcome)(await session.SubmitAsync(send)).Outcome!;
+        Check.True(sent.Result==LocalPlayerMailStatus.Sent,sent.Reason??sent.Status);
+        Check.Equal(f.Assets.Gold-1525,sent.Assets!.Gold);
+        Check.Equal(6u,sent.Assets.Items.Single().Count);
+        Check.Equal(2,sent.Account.Characters.Length);
+        Check.Equal(LocalPlayerMailStatus.Replayed,((LocalPlayerMailOutcome)(await session.SubmitAsync(send)).Outcome!).Result);
+        using var scope=LocalAccountContext.Use("other_account");
+        var cold=native?SqliteStateStore.OpenPlayers(f.Path,Path.GetDirectoryName(f.Path)!,f.Policy):new SqliteStateStore(f.Path,f.Policy);
+        await cold.InitializeLocalEntryAsync(default);
+        Check.True((await cold.ReadOwnedItemTemplateIdsAsync(default)).Contains(Stack.TemplateId));
+        using(var rollback=await cold.PrepareInboxAsync(receiver,default))Check.True(rollback is not null);
+        LocalAssetsSnapshot bags;
+        using(var w=(await cold.PrepareInboxAsync(receiver,default))!)
+        {w.Commit();receiver=w.ProposedAccount;bags=w.ProposedAssets;}
+        Check.True(await cold.PrepareInboxAsync(receiver,default) is null);
+        var mail=receiver.Selected!.Gameplay.Mailbox.Mails.Single();
+        Check.Equal(sent.MailId,mail.MailId);
+        var attachment=mail.Attachments.Single();
+        Check.True(attachment.Asset.InstanceId!=Guid.Empty&&attachment.Asset.InstanceId!=f.Assets.Items.Single().InstanceId);
+        var claim=LocalMailboxRules.ClaimIntoInventory(receiver,bags,[attachment.ClaimId]);
+        using(var w=await cold.PrepareGameplayChangeAsync(receiver,bags,receiver.Selected with
+              {Gameplay=receiver.Selected.Gameplay with {Mailbox=claim.Claim.Mailbox}},claim.Assets,default))
+        {w.Commit();Check.Equal(500L,w.ProposedAssets.Gold);Check.Equal(4u,w.ProposedAssets.Items.Single().Count);}
     }
     private static async Task Failures()
     {
@@ -319,13 +394,18 @@ internal static class PlayerMailTests
         // A post-startup gift reward can be weighed from its single frozen row.
         var lazy=LocalPlayerMailPolicy.Parse(texts,indices,new Templates(Stack with {ResourceHash=hash}));
         Check.Equal(12L,lazy.ItemWeight(110));Check.Equal(15L,lazy.ItemWeight(111));Check.True(lazy.Attachment(110) is null);
+        lazy.Prepare([]);
+        Check.Equal(LocalMailAttachmentRule.Free,lazy.Attachment(110)!.Rule);
+        Check.True(lazy.Attachment(111) is null&&lazy.Attachment(999) is null);
+        var mismatched=LocalPlayerMailPolicy.Parse(texts,indices,new Templates(Stack));mismatched.Prepare([]);
+        Check.True(mismatched.Attachment(110) is null&&mismatched.Mismatched.Contains(110));
         foreach(var (tail,rule) in new[]{("[trade limit max]\n1\n",LocalMailAttachmentRule.TradeLimit),
             ("[trade limit]\n1 `[account]`\n",LocalMailAttachmentRule.TradeLimit),
             ("[explain]\n`Localized prose\n[trade limit max]\n1\n`\n",LocalMailAttachmentRule.Free)})
         {
             string definition=ordinary+tail;texts["stackable/ordinary.stk"]=definition;
             string fullHash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(definition)));
-            var limited=LocalPlayerMailPolicy.Parse(texts,indices,new Templates(Stack with {ResourceHash=fullHash}));limited.Prepare([110]);
+            var limited=LocalPlayerMailPolicy.Parse(texts,indices,new Templates(Stack with {ResourceHash=fullHash}));limited.Prepare([]);
             Check.Equal(rule,limited.Attachment(110)!.Rule);Check.Equal(fullHash,limited.Attachment(110)!.ResourceHash);
         }
         // Full acquisition catalogs exceed the original 8192 entries. Keep the larger bound enforced.

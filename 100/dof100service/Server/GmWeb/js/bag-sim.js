@@ -1,17 +1,14 @@
 // 固定槽位只负责排版。编辑、选择与版本检查仍由 inventory / item-manager 处理。
 (() => {
     "use strict";
-    const panel=document.querySelector('[data-panel="inventory"]');
+    const panel=document.querySelector('.inventory-manager');
     if(!panel)return;
     const modes=panel.querySelector(".inventory-view-switch");
-    const preference="gm100.inventory-view.v1";
+    const preference="gm100.overview-view.v1";
     const button=(text,action)=>{
         const b=inventoryNode("button",text);
         b.type="button";b.onclick=action;return b;
     };
-    const mode=button("背包模拟",()=>{inventoryView.mode="simulation";renderInventory()});
-    mode.dataset.inventoryView="simulation";
-    modes.append(mode);
     try{
         const saved=localStorage.getItem(preference);
         if(["grid","list","simulation"].includes(saved))inventoryView.mode=saved;
@@ -47,6 +44,7 @@
     document.addEventListener("gm:assets-changed",()=>{
         if(!skinRequested)return;
         skinRequested=false;
+        if(!window.GmLocalAssets?.enabled)skin.href="/client-inventory.css?v="+Date.now();
         ensureSkin();
     });
     if(cargo){
@@ -87,7 +85,7 @@
         const enabled=inventoryView.mode==="simulation";
         panel.classList.toggle("gm-sim",enabled);
         panel.querySelector(".inventory-footnote").textContent=enabled?
-            "按存档槽位排列。双击编辑，右键管理，Ctrl 多选、Shift 连选。空格不代表可直接穿戴。":originalHint;
+            "右键管理物品，Ctrl 多选，Shift 连选。":originalHint;
         if(!enabled)return null;
         ensureSkin();
         if(tab===3)loadTalismans();
@@ -174,7 +172,7 @@
             stage.append(toolbar);
         }
         frame.append(stage,tabs(book.bags.map(a=>a[0]),part,i=>navigate(tab,i)));
-        if(tab===0&&part===0)frame.append(iconButton("book","打开装备目录",()=>route("give")));
+        if(tab===0&&part===0)frame.append(iconButton("book","物品发送",()=>route("stackables")));
         const space=inventoryNode("div",undefined,"sim-scroll");
         const bag=inventoryNode("div",undefined,"sim-grid");
         for(const key of slots)bag.append(slot(key));
@@ -218,14 +216,7 @@
     function summary(detail){
         if(!plan||inventoryView.mode!=="simulation"||inventoryView.loading||inventoryView.error||!selected)return;
         const {worn,rows,book}=plan;
-        const tools=inventoryNode("div",undefined,"sim-links");
-        for(const [label,route] of [["试穿装扮","wardrobe"],["装备词条","equip-options"],["查看仓库","cargo"]]){
-            const open=button(label,()=>document.querySelector('.tool-navigation [data-tab="'+route+'"]')?.click());
-            open.className="secondary";
-            tools.append(open);
-        }
-        detail.replaceChildren(inventoryNode("span",characterJob(selected)+" · Lv."+selected.level,"inventory-detail-kicker"),
-            inventoryNode("strong",selected.name),tools);
+        detail.replaceChildren(inventoryNode("strong",book.name+" · 穿戴明细"));
         const list=inventoryNode("div",undefined,"sim-equipped");
         for(const key of worn){
             const item=rows.get(key);
@@ -238,11 +229,12 @@
             list.append(line);
         }
         if(list.childElementCount)detail.append(list);
-        detail.append(inventoryNode("p",book.name+" · 选择格子查看详情，双击可编辑的物品可修改属性。","hint"));
+        detail.append(inventoryNode("p","选择格子查看属性，双击物品可编辑。","hint"));
     }
     document.addEventListener("dnf100:inventory-rendered",()=>{
         if(!inventoryView.chosen&&!panel.hidden)summary(document.getElementById("inventory-detail"));
     });
     document.addEventListener("dnf100:character-selected",()=>{scroll=0;});
     window.GmBagSimulation={prepare,paint};
+    if(inventoryView.owner!=null&&!inventoryView.loading)renderInventory();
 })();

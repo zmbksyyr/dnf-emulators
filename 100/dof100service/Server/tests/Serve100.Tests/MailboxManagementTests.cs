@@ -145,6 +145,17 @@ internal static class MailboxManagementTests
         var read=fewer with {Characters=[readCharacter],Selected=readCharacter};
         var clear=LocalMailAlarmRules.Plan(read,reduction.Next,false,false);Check.Equal(0,clear.Count);
         Check.Equal<int?>(null,LocalMailAlarmRules.Plan(read,clear.Next,false,false).Count);
+        // 在线时收到外部 N99。C96 合并托管信件，只发列表。C134 全部已读后清零一次。
+        var emptyCharacter=character with {Gameplay=character.Gameplay with {Mailbox=State()}};
+        var empty=LocalMailAlarmRules.Plan(account with {Characters=[emptyCharacter],Selected=emptyCharacter},null,false,true);
+        Check.Equal(0,empty.Count);
+        var opened=LocalMailAlarmRules.Plan(nextAccount,empty.Next,true,false);
+        Check.Equal<int?>(null,opened.Count);Check.True(opened.Next.Positive);
+        var reopened=LocalMailAlarmRules.Plan(nextAccount,opened.Next,true,false);
+        Check.Equal<int?>(null,reopened.Count);
+        var afterRead=LocalMailAlarmRules.Plan(read,reopened.Next,false,false);
+        Check.Equal(0,afterRead.Count);
+        Check.Equal<int?>(null,LocalMailAlarmRules.Plan(read,afterRead.Next,true,false).Count);
         Check.Equal<int?>(null,LocalMailAlarmRules.Plan(nextAccount,sent,true,false).Count);
         Check.Equal(2,LocalMailAlarmRules.Plan(nextAccount,newMail.Next,false,true).Count);
         var other=nextCharacter with {Id=2};Check.Equal(2,LocalMailAlarmRules.Plan(nextAccount with {Characters=[other],Selected=other},newMail.Next,false,false).Count);

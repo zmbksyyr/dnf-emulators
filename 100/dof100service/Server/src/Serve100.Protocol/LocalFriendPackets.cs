@@ -22,13 +22,19 @@ namespace Serve100.Protocol;
 public static class LocalFriendPackets
 {
     public const ushort FriendListOpcode=273,FriendPresenceOpcode=274,WhisperNoticeOpcode=65,DeleteFriendOpcode=291;
-    public const byte WhisperMode=1,WhisperSentMode=7;
+    public const byte WhisperMode=1,WhisperSentMode=7,ConversationMode=38;
+    public const ushort LinkedWhisperNoticeOpcode=357;
     public const byte WhisperOffline=0x15,WhisperBlocked=0x4D;
     public const byte FriendErrorFull=4,FriendErrorNotFound=0x15;
     public const int NameMaximumBytes=30;
 
     public sealed record FriendRow(byte Region,ushort Channel,byte[] Name,byte Level,uint Job,byte GrowType);
-    public sealed record WhisperRequest(ushort TargetId,byte[] Text,byte[] TargetName);
+    public sealed record WhisperRequest(ushort TargetId,byte[] Text,byte[] TargetName,byte Mode=WhisperMode,byte Region=0)
+    {
+        public byte[] Links {get;init;}=[];
+        public bool Conversation=>Mode is ConversationMode or 42;
+    }
+    public static bool IsWhisperMode(byte mode)=>mode is WhisperMode or ConversationMode or 42 or 43 or 68 or 70;
 
     private static PacketWriter Row(PacketWriter writer,FriendRow row)
     {
@@ -62,12 +68,15 @@ public static class LocalFriendPackets
         return new PacketWriter().U16(channel).U8(region).Block(name).U8(0).U8(0).U32(0).Bytes();
     }
 
-    /// <summary>0/65 悄悄话行或状态提示；模式 6/0x26 会多读字段，这里只生成不带分支字段的模式。</summary>
-    public static byte[] Whisper(byte mode,byte status,ReadOnlySpan<byte> name,byte flag,ReadOnlySpan<byte> text)
+    /// <summary>N65 对话窗在末尾另读对方名。N357 (0x14406C260) 的物品链接在正文之后，无对方名字段。</summary>
+    public static byte[] Whisper(byte mode,byte status,ReadOnlySpan<byte> name,byte flag,ReadOnlySpan<byte> text,
+        ReadOnlySpan<byte> peer=default,ReadOnlySpan<byte> links=default)
     {
-        if(mode is 6 or 0x26)throw new ProtocolException("Whisper mode needs branch fields");
-        if(name.Length>NameMaximumBytes||text.Length>256)throw new ProtocolException("Whisper fields exceed the native range");
-        return new PacketWriter().U8(mode).U8(status).Block(name).U8(flag).Block(text).U32(0).Bytes();
+        if(mode==6||name.Length is <1 or >NameMaximumBytes||text.Length>256||peer.Length>NameMaximumBytes)
+            throw new ProtocolException("Whisper fields exceed the native range");
+        var writer=new PacketWriter().U8(mode).U8(status).Block(name).U8(flag).Block(text).Raw(links).U32(0);
+        if(mode==ConversationMode&&links.IsEmpty)writer.Block(peer.IsEmpty?name:peer);
+        return writer.Bytes();
     }
 
     /// <summary>ACK 失败体：00 + U16 错误码。</summary>
@@ -85,16 +94,19 @@ public static class LocalFriendPackets
     }
 
     /// <summary>
-    /// C2S 1/17 悄悄话(模式 1)：U8 模式、U16 目标(按名字发送时为 FFFF)、U32、dstr 正文、dstr 目标名、
-    /// 可选 U8 标记，其后只能是原生块补零（与 90CN 同号请求一致）。
+    /// C17/C416 (0x14408F6A1、0x144C05C01)：U8 模式、U16 目标、U32、dstr 正文、dstr 目标名、
+    /// U8 区。C416 再写 U8 数量及每件 206 字节的物品信息。
     /// </summary>
-    public static WhisperRequest ReadWhisper(ReadOnlySpan<byte> body)
+    public static WhisperRequest ReadWhisper(ReadOnlySpan<byte> body,bool linked=false)
     {
-        if(body.Length<16||body.Length>600||body[0]!=WhisperMode)throw new ProtocolException("Whisper request is outside the native range");
+        if(body.Length<16||!IsWhisperMode(body[0]))throw new ProtocolException("Whisper request is outside the native range");
         if(!TryBlock(body,7,256,out var text,out int next)||text.Length==0)throw new ProtocolException("Whisper text is outside the native range");
         if(!TryBlock(body,next,NameMaximumBytes,out var name,out next)||name.Length==0)throw new ProtocolException("Whisper target name is outside the native range");
-        if(next<body.Length&&body[(next+1)..].IndexOfAnyExcept((byte)0)>=0)throw new ProtocolException("Whisper request tail is not native padding");
-        return new(BinaryPrimitives.ReadUInt16LittleEndian(body[1..]),text,name);
+        byte region=next<body.Length?body[next++]:(byte)0;
+        var tail=body[next..];
+        if(linked?!LocalMegaphonePackets.LinkedText(text,tail):tail.Length>15||tail.IndexOfAnyExcept((byte)0)>=0)
+            throw new ProtocolException("Whisper request tail is invalid");
+        return new(BinaryPrimitives.ReadUInt16LittleEndian(body[1..]),text,name,body[0],region){Links=linked?tail.ToArray():[]};
     }
 
     /// <summary>

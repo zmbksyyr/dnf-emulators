@@ -26,11 +26,12 @@ public static class LocalFarmingDungeonRules
         // server score from the persisted PVF-qualified worn rows and their
         // saved upgrades so naked/low-level characters cannot enter merely
         // because the native selector remains visible for its warning.
-        var worn=character.Worn.Where(LocalItemRules.WearSlot).ToArray();
+        var worn=character.Worn.Where(i=>i.Location==3&&LocalItemRules.WearSlot(i)).DistinctBy(i=>i.Slot).ToArray();
         return worn.Sum(item=>item.Template.MinimumLevel>=100?650L:0)
             +worn.Sum(item=>(long)item.Attributes.Reinforcement*40
                 +(long)item.Attributes.AmplificationValue*40
-                +(long)item.Attributes.Forge*40);
+                +(long)item.Attributes.Forge*40)
+            +LocalEquipmentFame.Bonus(worn);
     }
 
     public static bool ChallengeFameEligible(LocalCharacter character)

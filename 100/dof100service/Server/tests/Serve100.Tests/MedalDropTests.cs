@@ -11,7 +11,33 @@ internal static partial class MedalDropTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Medal native38 grant capacity wear and repair preserve complete equipment boundaries",Rules);
+        yield return("Guardian gems stack only in inventory38 slots56 through111 and never displace medals",GemPartition);
+        yield return("Guardian gems migrate legacy quick and bag slots to inventory38 with native locks and UIDs",GemMigration);
         yield return("Medal schema25 preserves legacy instances receipts and auxiliary graph with atomic failure",Migration);
+    }
+    private static Task GemPartition()
+    {
+        const string text="[minimum level]\n1\n[usable job]\n`[all]`\n[/usable job]\n[stackable type]\n`[flag gem]` 0\n[stack limit]\n1000\n[packagable]\n0\n";
+        var gem=LocalPvfGiftItemTemplates.Parse(90003,false,text,new('B',64));
+        Check.Equal(gem,LocalPvfItemTemplates.ParseGm(90003,false,text,new('B',64)));
+        Check.True(LocalMedalInventory.IsGem(gem));
+        var c=new LocalCharacter(1,0,"GEM",0,100,1,0,new(ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,new('A',64));
+        var account=new LocalAccountSnapshot("gem",Guid.NewGuid(),1,LocalEntryPhase.TownReady,[c],c);
+        var empty=new LocalAssetsSnapshot(account.OwnerGuid,1,1,0,[]);
+        var grant=LocalGiftBoxRules.Grant(gem,1,DateTimeOffset.UtcNow);
+        var both=LocalAssetsRules.PlanGrant(account,empty,LocalGiftBoxRules.Grant(Template,1,DateTimeOffset.UtcNow),grant);
+        Check.True(both.Items.Any(x=>x.Location==38&&x.Slot==0&&x.Template==Template));
+        var row=both.Items.Single(x=>x.Template==gem);
+        Check.Equal(((byte)38,(ushort)56),(row.Location,row.Slot));
+        var full=LocalAssetsRules.PlanGrant(account,both,grant with {Count=55999});
+        Check.Equal(57,full.Items.Length);Check.True(full.Items.Any(x=>x.Location==38&&x.Slot==111&&x.Count==1000));
+        Check.Throws<InvalidDataException>(()=>LocalAssetsRules.PlanGrant(account,full,grant));
+        Check.True(!LocalItemRules.Position(row with {Slot=55},both)&&!LocalItemRules.Position(row with {Slot=112},both));
+        var wire=Serve100.Host.LocalAssetsModule.MedalPacket(full);
+        Check.Bytes([38,57,0],wire[..3]);Check.Equal((ushort)56,System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(wire.AsSpan(3+119)));
+        Check.Equal(1000U,System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(wire.AsSpan(3+119+6)));
+        Check.Bytes(Serve100.Host.LocalAssetsModule.BagPacket(empty),Serve100.Host.LocalAssetsModule.BagPacket(full));
+        return Task.CompletedTask;
     }
     private static Task Rules()
     {
@@ -43,9 +69,13 @@ internal static partial class MedalDropTests
         Check.Equal((ushort)55,System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(wire.AsSpan(3+55*119)));
         Check.Bytes(new byte[]{38,0,0},Serve100.Host.LocalAssetsModule.MedalPacket(empty));
         Check.Throws<InvalidDataException>(()=>LocalItemRules.Validate(row with {Attributes=row.Attributes with {Durability=1}},assets));
-        foreach(var changed in new[]{template with {WornSlot=14},template with {WornSlot=12,Kind=LocalItemKind.Weapon,WornSlotIsNative=false},template with {WornSlotIsNative=false}})
+        foreach(var changed in new[]{template with {WornSlot=14},template with {WornSlot=12,Kind=LocalItemKind.Weapon},template with {WornSlotIsNative=false}})
             Check.True(!LocalItemRules.ValidTemplate(changed));
-        foreach(string kind in new[]{"coat","weapon","odd"})
+        // Since schema26 a weapon may also have 0/0 durability. It is still not a medal.
+        var weapon=LocalPvfItemTemplates.Parse(33900,true,Definition.Replace("[flag]","[weapon]",StringComparison.Ordinal),new('A',64));
+        Check.True(LocalItemRules.ValidTemplate(weapon)&&weapon.MaximumDurability==0&&!weapon.WornSlotIsNative);
+        Check.True(!LocalMedalInventory.Dedicated(weapon)&&!LocalItemRules.Position(row with {Template=weapon},assets));
+        foreach(string kind in new[]{"coat","odd"})
             Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(1,true,Definition.Replace("[flag]",$"[{kind}]",StringComparison.Ordinal),new('A',64)));
         foreach(string value in new[]{"-1","65536","0 0"})
             Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(1,true,Definition.Replace("[durability]\n0","[durability]\n"+value,StringComparison.Ordinal),new('A',64)));

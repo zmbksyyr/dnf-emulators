@@ -10,8 +10,10 @@ public sealed record LocalGmAuditInput(string Source,string Version,string Accou
     ushort Character,Guid OperationId,string Text,LocalGmRequest Request,string ResourceHash,LocalGmGrantIntent? Grant);
 public sealed record LocalGmGrantIntent(LocalItemTemplate Template,uint Count,LocalItemAttributes Attributes);
 public sealed record LocalGmAuditResult(LocalGmStatus Status,uint Id,uint Count,LocalActiveQuest? Active=null,byte Cleared=0);
+// 网页 GM 操作只作用于本次会话命令，不更改玩家的聊天指令权限。
+public sealed record LocalGmWebCommand(SessionCommand Intent) : SessionCommand;
 public sealed record LocalGmResetSkillsCommand(string Account,ushort Character,long Revision) : SessionCommand;
-public enum LocalGmWebQuestAction { Accept,Complete,Abandon,Uncomplete }
+public enum LocalGmWebQuestAction { Accept,Complete,Abandon,Uncomplete,Ready }
 public sealed record LocalGmSelection(Guid Owner,string Account,ushort Character,long Epoch,long? SelectionGeneration)
 {
     public bool Matches(Guid owner,SessionSnapshot snapshot)=>owner==Owner&&snapshot.Active
@@ -25,24 +27,32 @@ public sealed record LocalGmWebQuestCommand(LocalGmSelection Target,LocalGmWebQu
 /// <summary>GM intents use the existing session owner and shared prepared asset transaction.
 /// OperationId identifies one accepted server intent and its audit; another typed //item is a new grant.</summary>
 public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog quests,Func<uint,LocalItemTemplate?> items,
-    LocalGmPolicy policy,ICommandExecutor inner,Func<uint,LocalGiftSpecialProduct?>? specialItems=null,
+    LocalGmPolicy playerPolicy,ICommandExecutor inner,Func<uint,LocalGiftSpecialProduct?>? specialItems=null,
     Func<uint,LocalGmApcDefinition?>? apcs=null,bool delegatedCombat=false,Func<DateTimeOffset>? clock=null,
     ILocalProgressionCatalog? progression=null,ILocalSkillCatalog? skills=null) : ICommandExecutor
 {
+    public ILocalSelfLoopStore? SelfLoop {get;init;}
     public const string Source="GameMaster",Version="AuthorizedLocalGm/v1";
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
+        var policy=playerPolicy;
+        if(command is LocalGmWebCommand webCommand)
+        {
+            command=webCommand.Intent;
+            policy=new LocalGmPolicy([LocalAccountSnapshot.LocalAccount,LocalAccountContext.Current]);
+        }
         if(command is LocalGmWebQuestCommand editQuest)
         {
             // The owner may have selected another character while the web request was queued.
             var target=editQuest.Target;
-            if(!target.Matches(context.SessionId,context.Snapshot)||!policy.CanUse(target.Account))
+            if(!target.Matches(context.SessionId,context.Snapshot))
                 return new("LocalGm",new LocalGmOutcome(LocalGmStatus.LeaseLost,
                     context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId),null,
                     Reason:"目标角色会话已变化，请刷新角色列表。"));
             command=editQuest.Action switch
             {
                 LocalGmWebQuestAction.Accept=>new LocalGmCommand($"//quest {editQuest.QuestId}",editQuest.OperationId.ToString("N")),
+                LocalGmWebQuestAction.Ready=>editQuest,
                 LocalGmWebQuestAction.Complete=>new LocalGmCommand($"//questclear2 {editQuest.QuestId}",editQuest.OperationId.ToString("N")),
                 LocalGmWebQuestAction.Abandon=>new LocalQuestAbandonCommand(editQuest.QuestId),
                 LocalGmWebQuestAction.Uncomplete=>new LocalGmQuestUncompleteCommand(target.Account,target.Character,editQuest.QuestId,
@@ -66,10 +76,18 @@ public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog q
             // Resolve the active ordinary page once, in the same owner turn as the reset.
             return await inner.ExecuteAsync(new LocalSkillResetCommand(target.Gameplay.SkillStyles?.Active??0,0),context,token);
         }
+        // 自循环商店是玩家功能，不看 GM 权限；价格和限购由它自己的库决定。
+        if(command is LocalSelfLoopCommand exchange)
+            return await LocalSelfLoopExecution.ExecuteAsync(store,SelfLoop,items,specialItems,exchange,context,token);
+        if(command is LocalPickupRewardCommand pickupReward)
+            return await LocalPickupRewardExecution.ExecuteAsync(store,items,pickupReward,context,token);
         if(command is LocalGmLiveEditCommand live)
             return await LocalGmLiveEdits.ExecuteAsync(policy,live,context,token);
         if(command is LocalGmItemCommand edit)
             return await LocalGmItemRules.OnlineAsync(store,policy,edit,context,token);
+        if(command is LocalGmAuctionCommand auction)
+            return await LocalGmItemRules.OnlineAsync(store,policy,auction.Account,auction.Character,context,
+                (storage,current,held)=>LocalGmAuction.ExecuteAsync(storage,null,current,held,auction,token),token);
         if(command is LocalGmCargoCommand cargo)
             return await LocalGmItemRules.OnlineAsync(store,policy,cargo.Account,cargo.Character,context,
                 (storage,current,held)=>LocalGmCargoRules.ExecuteAsync(storage,null,current,held,cargo,token),token);
@@ -97,7 +115,7 @@ public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog q
             return await LocalGmProgressionExecution.ExecuteAsync(store,policy,progression,skills,command,context,token);
         if(command is LocalGmQuestUncompleteCommand uncomplete)
             return await LocalGmQuestUncompleteExecution.ExecuteAsync(store,policy,quests,uncomplete,context,token);
-        if(command is not (LocalGmCommand or LocalGmKillPlanCommand or LocalGmKillActorCommand))
+        if(command is not (LocalGmCommand or LocalGmKillPlanCommand or LocalGmKillActorCommand or LocalGmWebQuestCommand))
             return await inner.ExecuteAsync(command,context,token);
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
         var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
@@ -107,7 +125,13 @@ public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog q
         if(!LocalEntryRules.Owns(account,context.SessionId))return Result(LocalGmStatus.LeaseLost);
         if(!policy.CanUse(account.Account))return Result(LocalGmStatus.Forbidden,"Account is not authorized for GM commands");
         if(account.Selected is not {Gameplay.Initialized:true} character)return Result(LocalGmStatus.Rejected,"No initialized selected character");
-        if(command is LocalGmCommand text&&!LocalGmParser.TryParse(text.Text,out request,out string? issue))return Result(LocalGmStatus.Rejected,issue);
+        if(command is LocalGmWebQuestCommand ready)
+        {
+            // 复用 GM 的事务和操作回执，不开放同名聊天命令。
+            request=new(LocalGmOperation.QuestReady,ready.QuestId);
+            command=new LocalGmCommand($"quest.ready {ready.QuestId}",ready.OperationId.ToString("N"));
+        }
+        else if(command is LocalGmCommand text&&!LocalGmParser.TryParse(text.Text,out request,out string? issue))return Result(LocalGmStatus.Rejected,issue);
         bool kill=command is LocalGmKillPlanCommand or LocalGmKillActorCommand||request?.Operation==LocalGmOperation.Kill;
         bool apc=request?.Operation==LocalGmOperation.Apc;
         var run=context.Snapshot.Get<LocalDungeonState>();
@@ -187,7 +211,7 @@ public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog q
             {
                 if(prior.Key!=key||prior.Input!=input||prior.Revision<=0||prior.Revision>assets.Revision)
                     throw new InvalidDataException("GM intent conflicts with its committed complete input");
-                LocalGmStatus expected=request.Operation switch {LocalGmOperation.Item=>LocalGmStatus.Granted,
+                LocalGmStatus expected=request.Operation switch {LocalGmOperation.Item or LocalGmOperation.QuestReady=>LocalGmStatus.Granted,
                     LocalGmOperation.Quest=>LocalGmStatus.QuestAccepted,_=>LocalGmStatus.QuestCleared};
                 var expectedResult=new LocalGmAuditResult(expected,request.Id,request.Count,
                     request.Operation==LocalGmOperation.Quest?LocalQuestsRules.InitialActive(quest!):null,
@@ -205,9 +229,13 @@ public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog q
             }
             var nextCharacter=character;LocalGmStatus status;LocalActiveQuest? active=null;byte cleared=0;
             if(request.Operation==LocalGmOperation.Item)status=LocalGmStatus.Granted;
+            else if(request.Operation==LocalGmOperation.QuestReady)
+            {
+                nextCharacter=LocalGmQuestRules.Ready(character,quest!,assets);status=LocalGmStatus.Granted;
+            }
             else if(request.Operation==LocalGmOperation.Quest)
             {
-                nextCharacter=LocalGmQuestRules.Accept(character,quest!);status=LocalGmStatus.QuestAccepted;
+                nextCharacter=LocalGmQuestRules.Accept(character,quest!,quests);status=LocalGmStatus.QuestAccepted;
                 active=nextCharacter.Gameplay.Quests.Active.GetValueOrDefault(quest!.Id);
             }
             else
@@ -251,13 +279,61 @@ public static class LocalGmQuestRules
             ||!quest.Targets.IsEmpty&&!quest.Targets.Any(t=>t.Matches(character))||quest.NonTargets.Any(t=>t.Matches(character)))
             throw new InvalidDataException("Quest character branch does not match");
     }
-    public static LocalCharacter Accept(LocalCharacter character,LocalQuestDefinition quest)
+    public static LocalCharacter Accept(LocalCharacter character,LocalQuestDefinition quest,ILocalQuestCatalog catalog)
     {
-        RequireBranch(character,quest);var state=character.Gameplay.Quests;
-        if(state.Cleared.GetValueOrDefault(quest.Id)!=0)throw new InvalidDataException("Quest is already cleared");
+        RequireBranch(character,quest);
+        if(character.Gameplay.Quests.Cleared.GetValueOrDefault(quest.Id)!=0)throw new InvalidDataException("Quest is already cleared");
+        // 先补前置，再检查是否已接取，旧 GM 留下的断链也能原地补齐。
+        character=CompletePrerequisites(character,quest,catalog,[])
+            ??throw new InvalidDataException($"任务 #{quest.Id} 没有适用的前置任务分支，未修改任务。");
+        var state=character.Gameplay.Quests;
         if(state.Active.TryGetValue(quest.Id,out var existing)){LocalQuestsRules.ValidateActive(quest,existing);return character;}
         if(state.Active.Count>=20)throw new InvalidDataException("Active quest capacity is full");
         return character with {Gameplay=character.Gameplay with {Quests=state with {Active=state.Active.Add(quest.Id,LocalQuestsRules.InitialActive(quest))}}};
+    }
+    // 组间任选一组，组内全部完成。每个候选分支从原角色计算，只有完整的一条随接取事务保存。
+    private static LocalCharacter? CompletePrerequisites(LocalCharacter character,LocalQuestDefinition quest,
+        ILocalQuestCatalog catalog,HashSet<ushort> path)
+    {
+        if(quest.Required.IsEmpty||quest.Required.Any(group=>group.All(id=>character.Gameplay.Quests.Cleared.GetValueOrDefault(id)!=0)))
+            return character;
+        if(!path.Add(quest.Id))return null;
+        try
+        {
+            foreach(var group in quest.Required)
+            {
+                var next=character;
+                bool valid=true;
+                foreach(ushort id in group)
+                {
+                    if(next.Gameplay.Quests.Cleared.GetValueOrDefault(id)!=0)continue;
+                    if(catalog.Get(id) is not {} required||path.Contains(id)){valid=false;break;}
+                    try{RequireBranch(next,required);}
+                    catch(InvalidDataException){valid=false;break;}
+                    if(CompletePrerequisites(next,required,catalog,path) is not {} ready){valid=false;break;}
+                    next=Clear(ready,required);
+                }
+                if(valid)return next;
+            }
+            return null;
+        }
+        finally{path.Remove(quest.Id);}
+    }
+    public static LocalCharacter Ready(LocalCharacter character,LocalQuestDefinition quest,LocalAssetsSnapshot assets)
+    {
+        RequireBranch(character,quest);
+        var state=character.Gameplay.Quests;
+        if(state.Cleared.GetValueOrDefault(quest.Id)!=0||!state.Active.TryGetValue(quest.Id,out var active))
+            throw new InvalidDataException("只能将已接取、未完成的任务标记为可交。");
+        LocalQuestsRules.ValidateActive(quest,active);
+        if(quest.Kind==LocalQuestKind.Question&&active.Answer is null)
+            throw new InvalidDataException("该任务有剧情分支，请先在游戏中选择答案。");
+        if((!LocalDailyQuestRules.Supported(quest)||state.DailyDay!=0)
+            &&assets.Receipts.ContainsKey(LocalDailyQuestRules.CompletionKey(character.Gameplay,quest)))
+            throw new InvalidDataException("该任务已有领奖记录，不能重复领取。");
+        if(active.GmReady)return character;
+        return character with {Gameplay=character.Gameplay with {Quests=state with
+            {Active=state.Active.SetItem(quest.Id,active with {GmReady=true})}}};
     }
     // Administrative clear flag only. It does not invent normal completion evidence or award EXP, materials, items or awakening.
     public static LocalCharacter Clear(LocalCharacter character,LocalQuestDefinition quest)

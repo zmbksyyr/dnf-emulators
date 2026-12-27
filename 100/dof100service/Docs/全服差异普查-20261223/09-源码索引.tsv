@@ -1,0 +1,1148 @@
+﻿系统编码	层	路径	工作区	相对旧索引基线	主机组装行号	测试引用文件数	测试引用样例
+G06	ClientTools	ClientTools/Launcher/AttackPanelCompatibility.cs				0	
+G06	ClientTools	ClientTools/Launcher/ChainObserver.cs				0	
+G06,X03	ClientTools	ClientTools/Launcher/ChatEnterCompatibility.cs				0	
+G06,X03	ClientTools	ClientTools/Launcher/ChatEnterSelfTests.cs				0	
+G06,X03	ClientTools	ClientTools/Launcher/ChatEnterStub.cs				0	
+G06	ClientTools	ClientTools/Launcher/ChatPasteCompatibility.cs				0	
+G06	ClientTools	ClientTools/Launcher/ChatPasteSelfTests.cs				0	
+G06	ClientTools	ClientTools/Launcher/ChatPasteStub.cs				0	
+G06	ClientTools	ClientTools/Launcher/ClientFileVerification.cs				0	
+G06	ClientTools	ClientTools/Launcher/ClientLaunchScope.cs				0	
+G06	ClientTools	ClientTools/Launcher/ClientLaunchScopeSelfTests.cs				0	
+G06	ClientTools	ClientTools/Launcher/CompanionLoader.cs				0	
+G06	ClientTools	ClientTools/Launcher/DamageObserver.cs				0	
+G06	ClientTools	ClientTools/Launcher/DungeonVisibilityCompatibility.cs				0	
+G06	ClientTools	ClientTools/Launcher/DungeonVisibilityStub.cs				0	
+G06	ClientTools	ClientTools/Launcher/FormulaProbe.cs				0	
+G06	ClientTools	ClientTools/Launcher/FormulaProbeStub.cs				0	
+G06	ClientTools	ClientTools/Launcher/HelperFilterSelfTests.cs				0	
+G06	ClientTools	ClientTools/Launcher/ImageLoadObserver.cs				0	
+G06	ClientTools	ClientTools/Launcher/ImageLoadObserverStub.cs				0	
+G06	ClientTools	ClientTools/Launcher/Launcher.cs				0	
+G06	ClientTools	ClientTools/Launcher/LauncherStartupReadiness.cs				0	
+G06	ClientTools	ClientTools/Launcher/LocalBackgroundCompatibility.cs				0	
+G06	ClientTools	ClientTools/Launcher/LocalBackgroundNotification.cs				0	
+G06	ClientTools	ClientTools/Launcher/LocalBackgroundRuntime.cs				0	
+G06	ClientTools	ClientTools/Launcher/LocalBackgroundStubs.cs				0	
+G06	ClientTools	ClientTools/Launcher/LocalDisconnectNotice.cs				0	
+G03,G06	ClientTools	ClientTools/Launcher/LocalGmCompatibility.cs				0	
+G03,G06	ClientTools	ClientTools/Launcher/LocalGmStub.cs				0	
+G06	ClientTools	ClientTools/Launcher/LocalTelemetrySelfTests.cs				0	
+G06	ClientTools	ClientTools/Launcher/LocalTelemetrySuppression.cs				0	
+G06	ClientTools	ClientTools/Launcher/MonsterDeathOutlineSelfTests.cs				0	
+G06	ClientTools	ClientTools/Launcher/MonsterDeathOutlineStub.cs				0	
+G06	ClientTools	ClientTools/Launcher/MonsterDeathVisibilityCompatibility.cs				0	
+G06	ClientTools	ClientTools/Launcher/MonsterDeathVisibilitySelfTests.cs				0	
+G06	ClientTools	ClientTools/Launcher/MonsterDeathVisibilityStub.cs				0	
+G06	ClientTools	ClientTools/Launcher/MusicAbsolutePathCompatibility.cs				0	
+G06	ClientTools	ClientTools/Launcher/MusicAbsolutePathStub.cs				0	
+G06	ClientTools	ClientTools/Launcher/NativeOculusMapCompatibility.cs				0	
+G06	ClientTools	ClientTools/Launcher/NativeOculusRescueCompatibility.cs				0	
+G06	ClientTools	ClientTools/Launcher/NativePartyNoticeCompatibility.cs				0	
+G06	ClientTools	ClientTools/Launcher/NpkAbsolutePathCompatibility.cs				0	
+G06	ClientTools	ClientTools/Launcher/NpkAbsolutePathStub.cs				0	
+E09,G06	ClientTools	ClientTools/Launcher/OculusExitCompatibility.cs				0	
+E09,G06	ClientTools	ClientTools/Launcher/OculusMovieSettlementCompatibility.cs				0	
+E09,G06	ClientTools	ClientTools/Launcher/OculusMovieSettlementSelfTests.cs				0	
+G06	ClientTools	ClientTools/Launcher/OwnedThreadInspection.cs				0	
+C15,G06	ClientTools	ClientTools/Launcher/PartyVitalsCompatibility.cs				0	
+C15,G06	ClientTools	ClientTools/Launcher/PartyVitalsSelfTests.cs				0	
+G06	ClientTools	ClientTools/Launcher/Platform.cs				0	
+G06	ClientTools	ClientTools/Launcher/PvfCompatibility.cs				0	
+G06	ClientTools	ClientTools/Launcher/QuestDungeonCompletionCompatibility.cs				0	
+G06	ClientTools	ClientTools/Launcher/QuestDungeonCompletionSelfTests.cs				0	
+G06	ClientTools	ClientTools/Launcher/QuestDungeonCompletionStub.cs				0	
+G06	ClientTools	ClientTools/Launcher/QuestNavigationCompatibility.cs				0	
+G06	ClientTools	ClientTools/Launcher/QuestNavigationStub.cs				0	
+G06	ClientTools	ClientTools/Launcher/ResourcePathOwnership.cs				0	
+G06	ClientTools	ClientTools/Launcher/SceneCompatLayout.cs				0	
+G06	ClientTools	ClientTools/Launcher/SceneCompatLayoutSelfTests.cs				0	
+G06	ClientTools	ClientTools/Launcher/SceneCompatSites.cs				0	
+G06	ClientTools	ClientTools/Launcher/SlashPriorityCompatibility.cs				0	
+G06	ClientTools	ClientTools/Launcher/SlashPrioritySelfTests.cs				0	
+G06	ClientTools	ClientTools/Launcher/SlashPriorityStub.cs				0	
+G06	ClientTools	ClientTools/Launcher/StartupObserver.cs				0	
+G06	ClientTools	ClientTools/Launcher/StartupStub.cs				0	
+G06	ClientTools	ClientTools/Launcher/Stubs.cs				0	
+G06	ClientTools	ClientTools/Launcher/VideoAbsolutePathCompatibility.cs				0	
+G06	ClientTools	ClientTools/Launcher/VideoAbsolutePathSelfTests.cs				0	
+G06	ClientTools	ClientTools/Launcher/VideoAbsolutePathStub.cs				0	
+G07	ClientTools	ClientTools/ResourceCompatibility/DiscoveryIdentitySelfTests.cs				0	
+G07	ClientTools	ClientTools/ResourceCompatibility/ExperienceCompatibility.cs				0	
+G07	ClientTools	ClientTools/ResourceCompatibility/ExperienceSelfTests.cs				0	
+G07	ClientTools	ClientTools/ResourceCompatibility/MusicAbsolutePathCompatibility.cs				0	
+G07	ClientTools	ClientTools/ResourceCompatibility/MusicAbsolutePathStub.cs				0	
+G07	ClientTools	ClientTools/ResourceCompatibility/MusicSelfTests.cs				0	
+G07	ClientTools	ClientTools/ResourceCompatibility/Native.cs				0	
+G07	ClientTools	ClientTools/ResourceCompatibility/NpkAbsolutePathStub.cs				0	
+G07	ClientTools	ClientTools/ResourceCompatibility/NpkCompatibility.cs				0	
+G07	ClientTools	ClientTools/ResourceCompatibility/Ownership.cs				2	Server/tests/Serve100.Tests/DuelTrainingSkillsTests.cs,Server/tests/Serve100.Tests/IndependentCardDropTests.cs
+G01,G07	ClientTools	ClientTools/ResourceCompatibility/Program.cs				0	
+G07	ClientTools	ClientTools/ResourceCompatibility/ResourcePathOwnershipSelfTests.cs				0	
+G07	ClientTools	ClientTools/ResourceCompatibility/SelfTests.cs				0	
+G07	ClientTools	ClientTools/ResourceCompatibility/SoundAbsolutePathStub.cs				0	
+G07	ClientTools	ClientTools/ResourceCompatibility/SoundPathCompatibility.cs				0	
+G07	ClientTools	ClientTools/ResourceCompatibility/SoundSelfTests.cs				0	
+G07	ClientTools	ClientTools/ResourceCompatibility/SourcePairSelfTests.cs				0	
+G06,G08	Console	Console/src/Accounts.cs				0	
+G06,G08	Console	Console/src/Core.cs		有变		0	
+G06,G08	Console	Console/src/MainForm.Duel.cs				0	
+G06,G08	Console	Console/src/MainForm.cs		有变		0	
+G06,G08,X03	Console	Console/src/MiniLauncher/ClientEnhancement.cs	本机改动			0	
+G06,G08	Console	Console/src/MiniLauncher/DebugPlugin.cs		有变		0	
+G06,G08	Console	Console/src/MiniLauncher/NativeNotify.cs				0	
+G06,G08	Console	Console/src/MiniLauncher/NativeNotifyPayload.cs				0	
+G06,G08	Console	Console/src/MiniLauncher/NpkIndexCache.cs				0	
+G01,G06,G08	Console	Console/src/MiniLauncher/Program.cs	本机改动	有变		0	
+G01,G06,G08	Console	Console/src/Program.cs				0	
+G06,G08	Console	Console/src/Settings.cs		有变		22	Server/tests/Serve100.Tests/AutomaticRepairTests.cs,Server/tests/Serve100.Tests/BatTests.cs,Server/tests/Serve100.Tests/CashGoldPurchaseTests.cs,Server/tests/Serve100.Tests/ConfigurationTests.cs
+G06,G08	Console	Console/src/Theme.cs				0	
+G01,G08	Login	Login/Core/ChannelGateway.cs				0	
+G01,G08	Login	Login/Core/LoginCli.cs				0	
+G01,G08	Login	Login/Core/LoginForm.cs				0	
+G01,G08	Login	Login/Core/Program.cs				0	
+H07	Plugins	Plugins/QuickTest100/Loader/LoaderOptionsTests.cs				0	
+H07	Plugins	Plugins/QuickTest100/Loader/PinnedDll.cs				0	
+G01,H07	Plugins	Plugins/QuickTest100/Loader/Program.cs				0	
+H07	Plugins	Plugins/QuickTest100/Loader/RemoteLoadTests.cs				0	
+H07	Plugins	Plugins/QuickTest100/Loader/WindowLoad.cs				0	
+H07	Plugins	Plugins/QuickTest100/Loader/WindowLoadTests.cs				0	
+G01	Game	Server/src/Serve100.Game/ChannelEntry.cs				19	Server/tests/Serve100.Tests/AssetsTests.cs,Server/tests/Serve100.Tests/CashFatigueProtocolTests.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.GoldExpansion.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.cs
+C09	Game	Server/src/Serve100.Game/Contracts.cs				285	Server/tests/Serve100.Tests/AbsoluteAvatarTests.cs,Server/tests/Serve100.Tests/AccountCargoGoldTests.cs,Server/tests/Serve100.Tests/AccountCargoOpeningTests.cs,Server/tests/Serve100.Tests/ActivityFixture.cs
+G01	Game	Server/src/Serve100.Game/GameSession.cs		有变		225	Server/tests/Serve100.Tests/AbsoluteAvatarTests.cs,Server/tests/Serve100.Tests/AccountCargoGoldTests.cs,Server/tests/Serve100.Tests/ActivityFixture.cs,Server/tests/Serve100.Tests/AdventureStoreTests.BattlePass.cs
+E16	Game	Server/src/Serve100.Game/LocalAbaddon.cs				7	Server/tests/Serve100.Tests/AbaddonTests.cs,Server/tests/Serve100.Tests/LegacyRaidDungeonTests.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.Abaddon.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.AbaddonMechanics.cs
+E16	Game	Server/src/Serve100.Game/LocalAbaddonMail.cs				2	Server/tests/Serve100.Tests/LocalDungeonSettlementTests.Abaddon.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.AbaddonMechanics.cs
+E16	Game	Server/src/Serve100.Game/LocalAbaddonMechanics.cs				2	Server/tests/Serve100.Tests/LocalDungeonSettlementTests.AbaddonMechanics.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.AbaddonTcp.cs
+D12	Game	Server/src/Serve100.Game/LocalAbsoluteAvatarCompound.cs				2	Server/tests/Serve100.Tests/AbsoluteAvatarTests.cs,Server/tests/Serve100.Tests/PotionTests.cs
+C02	Game	Server/src/Serve100.Game/LocalAccountCargoGold.cs				1	Server/tests/Serve100.Tests/AccountCargoGoldTests.cs
+C02	Game	Server/src/Serve100.Game/LocalAccountCargoUpgrade.cs				2	Server/tests/Serve100.Tests/AccountCargoOpeningTests.cs,Server/tests/Serve100.Tests/CashAccountCargoTests.cs
+G02	Game	Server/src/Serve100.Game/LocalAccountContext.cs				8	Server/tests/Serve100.Tests/AdventureStoreTests.Blacklist.cs,Server/tests/Serve100.Tests/AdventureStoreTests.Mileage.cs,Server/tests/Serve100.Tests/AdventureStoreTests.cs,Server/tests/Serve100.Tests/LocalGmHostTests.Mail.cs
+C09	Game	Server/src/Serve100.Game/LocalAccountPremium.cs		有变		18	Server/tests/Serve100.Tests/AutomaticRepairTests.cs,Server/tests/Serve100.Tests/BattlePassMissionProtocolTests.cs,Server/tests/Serve100.Tests/BattlePassTests.cs,Server/tests/Serve100.Tests/CashGoldPurchaseTests.cs
+	Game	Server/src/Serve100.Game/LocalActivityFacts.cs		有变		3	Server/tests/Serve100.Tests/FissureWatcherTests.cs,Server/tests/Serve100.Tests/WeeklyMissionTests.cs,Server/tests/Serve100.Tests/WiseDnfLifeTests.cs
+C18,C19,C20	Game	Server/src/Serve100.Game/LocalAdventure.cs		有变		13	Server/tests/Serve100.Tests/AdventureShopTests.cs,Server/tests/Serve100.Tests/AdventureStoreTests.BattlePass.cs,Server/tests/Serve100.Tests/AdventureStoreTests.Native.cs,Server/tests/Serve100.Tests/AdventureStoreTests.Proficiency.cs
+C18,C19,C20	Game	Server/src/Serve100.Game/LocalAdventureName.cs		有变		1	Server/tests/Serve100.Tests/AdventureStoreTests.LiveEdit.cs
+C18,C19,C20	Game	Server/src/Serve100.Game/LocalAdventureRotation.cs		有变		113	Server/tests/Serve100.Tests/AdventureStoreTests.Blacklist.cs,Server/tests/Serve100.Tests/AdventureStoreTests.Native.cs,Server/tests/Serve100.Tests/AdventureStoreTests.Support.cs,Server/tests/Serve100.Tests/AdventureStoreTests.cs
+C18,C19,C20	Game	Server/src/Serve100.Game/LocalAdventureShop.cs		有变		2	Server/tests/Serve100.Tests/AdventureShopTests.cs,Server/tests/Serve100.Tests/MercenaryTests.cs
+C18,C19,C20	Game	Server/src/Serve100.Game/LocalAdventureTraits.cs		有变		1	Server/tests/Serve100.Tests/MercenaryTests.cs
+C07	Game	Server/src/Serve100.Game/LocalAncientHeroLuckyBox.cs				3	Server/tests/Serve100.Tests/LocalAncientHeroLuckyBoxHostTests.cs,Server/tests/Serve100.Tests/LocalAncientHeroLuckyBoxStorageTests.cs,Server/tests/Serve100.Tests/LocalAncientHeroLuckyBoxTests.cs
+C07	Game	Server/src/Serve100.Game/LocalAncientHeroLuckyBoxDefinition.cs				1	Server/tests/Serve100.Tests/LocalAncientHeroLuckyBoxTests.cs
+A06	Game	Server/src/Serve100.Game/LocalArcade.cs				8	Server/tests/Serve100.Tests/DuelTrainingArcadeTests.cs,Server/tests/Serve100.Tests/DuelTrainingPersistenceTests.Tcp.cs,Server/tests/Serve100.Tests/DuelTrainingPersistenceTests.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.DuelDialogue.cs
+A06	Game	Server/src/Serve100.Game/LocalArcadeCatalog.cs				4	Server/tests/Serve100.Tests/DuelTrainingArcadeTests.cs,Server/tests/Serve100.Tests/DuelTrainingPersistenceTests.cs,Server/tests/Serve100.Tests/LocalEntryTests.ArcadeBattle.cs,Server/tests/Serve100.Tests/LocalEntryTests.cs
+C03	Game	Server/src/Serve100.Game/LocalAssetCarrying.cs				13	Server/tests/Serve100.Tests/AccountCargoGoldTests.cs,Server/tests/Serve100.Tests/AssetCarryingTests.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.RandomGiftCapacity.cs,Server/tests/Serve100.Tests/FateIntroductionTests.cs
+C01,C02	Game	Server/src/Serve100.Game/LocalAssets.CargoStacks.cs				0	
+C01	Game	Server/src/Serve100.Game/LocalAssets.Gameplay.cs		有变		0	
+C01	Game	Server/src/Serve100.Game/LocalAssets.Validation.cs		有变		0	
+C01	Game	Server/src/Serve100.Game/LocalAssets.cs		有变		285	Server/tests/Serve100.Tests/AbsoluteAvatarTests.cs,Server/tests/Serve100.Tests/AccountCargoGoldTests.cs,Server/tests/Serve100.Tests/ActivityFixture.cs,Server/tests/Serve100.Tests/AdventureShopTests.cs
+D11	Game	Server/src/Serve100.Game/LocalAuraSkin.cs				2	Server/tests/Serve100.Tests/AuraSkinTests.cs,Server/tests/Serve100.Tests/PotionTests.cs
+D01	Game	Server/src/Serve100.Game/LocalAutomaticRepair.cs				1	Server/tests/Serve100.Tests/AutomaticRepairTests.cs
+D13	Game	Server/src/Serve100.Game/LocalAvatarAbilityChange.cs				2	Server/tests/Serve100.Tests/AvatarAbilityChangeTests.cs,Server/tests/Serve100.Tests/PotionTests.cs
+D13	Game	Server/src/Serve100.Game/LocalAvatarBox.cs				6	Server/tests/Serve100.Tests/AbsoluteAvatarTests.cs,Server/tests/Serve100.Tests/AvatarCompoundTests.cs,Server/tests/Serve100.Tests/AvatarDisassemblyTests.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.AvatarBox.cs
+D11,D13	Game	Server/src/Serve100.Game/LocalAvatarCloneMove.cs				2	Server/tests/Serve100.Tests/AvatarCloneMoveTests.cs,Server/tests/Serve100.Tests/PotionTests.cs
+D12,F10	Game	Server/src/Serve100.Game/LocalAvatarCompound.cs				4	Server/tests/Serve100.Tests/AbsoluteAvatarTests.cs,Server/tests/Serve100.Tests/AvatarCompoundTests.cs,Server/tests/Serve100.Tests/PotionTests.cs,Server/tests/Serve100.Tests/UniqueAvatarTests.cs
+D12	Game	Server/src/Serve100.Game/LocalAvatarConversion.cs				3	Server/tests/Serve100.Tests/AvatarConversionTests.Beast.cs,Server/tests/Serve100.Tests/AvatarConversionTests.cs,Server/tests/Serve100.Tests/PotionTests.cs
+D14	Game	Server/src/Serve100.Game/LocalAvatarDisassembly.cs				2	Server/tests/Serve100.Tests/AvatarDisassemblyTests.cs,Server/tests/Serve100.Tests/PotionTests.cs
+D14	Game	Server/src/Serve100.Game/LocalAvatarDrill.cs				2	Server/tests/Serve100.Tests/AvatarDrillTests.cs,Server/tests/Serve100.Tests/PotionTests.cs
+D13	Game	Server/src/Serve100.Game/LocalAvatarDye.cs				2	Server/tests/Serve100.Tests/AvatarDyeTests.cs,Server/tests/Serve100.Tests/PotionTests.cs
+A04	Game	Server/src/Serve100.Game/LocalAwakeningMaterialDrop.cs		有变		10	Server/tests/Serve100.Tests/AwakeningMaterialIntegrationTests.cs,Server/tests/Serve100.Tests/AwakeningMaterialResourceTests.cs,Server/tests/Serve100.Tests/DungeonDropIntegrationTests.CompleteWorld.cs,Server/tests/Serve100.Tests/DungeonDropIntegrationTests.Restrictions.cs
+A04	Game	Server/src/Serve100.Game/LocalAwakeningSkills.cs				1	Server/tests/Serve100.Tests/LocalGameplayRulesTests.AwakeningRecovery.cs
+F02	Game	Server/src/Serve100.Game/LocalBattlePass.cs				5	Server/tests/Serve100.Tests/BattlePassMissionProtocolTests.cs,Server/tests/Serve100.Tests/BattlePassMissionStorageTests.cs,Server/tests/Serve100.Tests/BattlePassMissionTests.cs,Server/tests/Serve100.Tests/BattlePassSocialTests.cs
+F02	Game	Server/src/Serve100.Game/LocalBattlePassCombatProof.cs		有变		2	Server/tests/Serve100.Tests/BattlePassCombatProofTests.cs,Server/tests/Serve100.Tests/DungeonDropIntegrationTests.cs
+F02	Game	Server/src/Serve100.Game/LocalBattlePassExecutor.cs				4	Server/tests/Serve100.Tests/BattlePassMissionProtocolTests.cs,Server/tests/Serve100.Tests/BattlePassMissionStorageTests.cs,Server/tests/Serve100.Tests/BattlePassSocialTests.cs,Server/tests/Serve100.Tests/BattlePassTests.cs
+F02	Game	Server/src/Serve100.Game/LocalBattlePassGameplayEvents.cs		有变		3	Server/tests/Serve100.Tests/BattlePassGameplayEventTests.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.EquipmentCraft.cs,Server/tests/Serve100.Tests/OculusSettlementTests.cs
+F02	Game	Server/src/Serve100.Game/LocalBattlePassGameplayProgress.cs		有变		2	Server/tests/Serve100.Tests/LocalCrystalContractTests.cs,Server/tests/Serve100.Tests/LocalSkillStyleIntegrationTests.cs
+F02	Game	Server/src/Serve100.Game/LocalBattlePassMissions.cs				11	Server/tests/Serve100.Tests/AdventureStoreTests.BattlePass.cs,Server/tests/Serve100.Tests/BattlePassCombatProofTests.cs,Server/tests/Serve100.Tests/BattlePassGameplayEventTests.cs,Server/tests/Serve100.Tests/BattlePassMissionProtocolTests.cs
+F02	Game	Server/src/Serve100.Game/LocalBattlePassSchedule.cs				5	Server/tests/Serve100.Tests/BattlePassMissionStorageTests.cs,Server/tests/Serve100.Tests/BattlePassSocialTests.cs,Server/tests/Serve100.Tests/BattlePassTests.cs,Server/tests/Serve100.Tests/FateHostTests.cs
+D01	Game	Server/src/Serve100.Game/LocalBindingOnWear.cs				1	Server/tests/Serve100.Tests/AssetsTests.SealingOnWear.cs
+D05,E12	Game	Server/src/Serve100.Game/LocalBlackCrow.cs		有变		19	Server/tests/Serve100.Tests/AssetsTests.NativeWeaponLogin.cs,Server/tests/Serve100.Tests/AvatarEmblemTests.cs,Server/tests/Serve100.Tests/BlackCrowEliteTests.cs,Server/tests/Serve100.Tests/BlackCrowTests.cs
+D05,E12	Game	Server/src/Serve100.Game/LocalBlackCrowCounts.cs		有变		3	Server/tests/Serve100.Tests/BlackCrowTests.cs,Server/tests/Serve100.Tests/LocalSemiRaidRetryTests.cs,Server/tests/Serve100.Tests/PlayPolicyTests.cs
+C19,D05,E12	Game	Server/src/Serve100.Game/LocalBlackCrowEliteTeam.cs		有变		0	
+A07	Game	Server/src/Serve100.Game/LocalBuffRegistration.cs		有变		3	Server/tests/Serve100.Tests/BuffRegistrationTests.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.cs,Server/tests/Serve100.Tests/OffhandWeaponTests.cs
+H05	Game	Server/src/Serve100.Game/LocalBurningFatigue.cs				1	Server/tests/Serve100.Tests/BurningFatigueTests.cs
+C02	Game	Server/src/Serve100.Game/LocalCargoStageGift.cs				1	Server/tests/Serve100.Tests/CargoStageGiftTests.cs
+C02,C06	Game	Server/src/Serve100.Game/LocalCashAccountCargo.cs				1	Server/tests/Serve100.Tests/CashAccountCargoTests.cs
+C06,D13	Game	Server/src/Serve100.Game/LocalCashAvatar.cs				7	Server/tests/Serve100.Tests/CashAvatarPeriodTests.cs,Server/tests/Serve100.Tests/CashAvatarTradeTests.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.AvatarBox.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.CashAvatar.cs
+C06,D13	Game	Server/src/Serve100.Game/LocalCashAvatarCapacity.cs				1	Server/tests/Serve100.Tests/CashAvatarCapacityTests.cs
+C01,C06	Game	Server/src/Serve100.Game/LocalCashCargo.cs				1	Server/tests/Serve100.Tests/CashCargoTests.cs
+C06	Game	Server/src/Serve100.Game/LocalCashCart.cs				4	Server/tests/Serve100.Tests/CashPetCapsulePurchaseTests.cs,Server/tests/Serve100.Tests/LocalCharacterSlotTests.cs,Server/tests/Serve100.Tests/LocalPremiumTests.cs,Server/tests/Serve100.Tests/LocalSkillStylePurchaseTests.cs
+C06	Game	Server/src/Serve100.Game/LocalCashCoupon.cs				1	Server/tests/Serve100.Tests/CashCouponPurchaseTests.cs
+C06	Game	Server/src/Serve100.Game/LocalCashFreePurchase.cs				1	Server/tests/Serve100.Tests/CashFreeWeeklyPurchaseTests.cs
+C06	Game	Server/src/Serve100.Game/LocalCashNameTag.cs				2	Server/tests/Serve100.Tests/CashNameTagIntegrationTests.cs,Server/tests/Serve100.Tests/CashNameTagTests.cs
+C06	Game	Server/src/Serve100.Game/LocalCashOwnedItems.cs				1	Server/tests/Serve100.Tests/CashOwlPurchaseTests.cs
+C06,C07	Game	Server/src/Serve100.Game/LocalCashPackage.cs				4	Server/tests/Serve100.Tests/CommerceIntegrationTests.CashPackageUse.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.GiftBoxes.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.GiftRestrictions.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.RandomGiftBoxes.cs
+C06	Game	Server/src/Serve100.Game/LocalCashPayment.cs				1	Server/tests/Serve100.Tests/CashGoldPurchaseTests.cs
+C06	Game	Server/src/Serve100.Game/LocalCashPurchaseLimits.cs				12	Server/tests/Serve100.Tests/CashActionSourceTests.cs,Server/tests/Serve100.Tests/CashFatigueProtocolTests.cs,Server/tests/Serve100.Tests/CashFatiguePurchaseTests.cs,Server/tests/Serve100.Tests/CashFreeWeeklyPurchaseTests.cs
+A01	Game	Server/src/Serve100.Game/LocalCharacterOrder.cs		有变		1	Server/tests/Serve100.Tests/LocalCharacterOrderTests.cs
+C06	Game	Server/src/Serve100.Game/LocalCharacterRename.cs				1	Server/tests/Serve100.Tests/LocalCharacterRenameTests.cs
+C06	Game	Server/src/Serve100.Game/LocalCharacterRenameExecutor.cs				1	Server/tests/Serve100.Tests/LocalCharacterRenameTests.cs
+A01	Game	Server/src/Serve100.Game/LocalCharacterServices.cs				3	Server/tests/Serve100.Tests/AutomaticRepairTests.cs,Server/tests/Serve100.Tests/FastJarServiceTests.cs,Server/tests/Serve100.Tests/SevenBuffServiceTests.cs
+A01	Game	Server/src/Serve100.Game/LocalCharacterSlots.cs				1	Server/tests/Serve100.Tests/LocalCharacterSlotTests.cs
+A03	Game	Server/src/Serve100.Game/LocalClassChange.cs				3	Server/tests/Serve100.Tests/GameplayFullFlowTests.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.ClassChange.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.ClassReplacementTransaction.cs
+A03,A04	Game	Server/src/Serve100.Game/LocalClassReplacement.cs				1	Server/tests/Serve100.Tests/LocalGameplayRulesTests.ClassReplacementTransaction.cs
+A03,A04	Game	Server/src/Serve100.Game/LocalClassReplacementSkills.cs				6	Server/tests/Serve100.Tests/LocalEntryHostTests.ClassReplacement.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.ClassReplacementSkills.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.ClassTicket.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.DuelBuilds.cs
+A03	Game	Server/src/Serve100.Game/LocalClassTicket.cs				2	Server/tests/Serve100.Tests/GameplayFullFlowTests.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.ClassTicket.cs
+C01	Game	Server/src/Serve100.Game/LocalCommerce.cs		有变		78	Server/tests/Serve100.Tests/ActivityFixture.cs,Server/tests/Serve100.Tests/AdventureStoreTests.Attendance.cs,Server/tests/Serve100.Tests/AdventureStoreTests.Support.cs,Server/tests/Serve100.Tests/BattlePassMissionStorageTests.cs
+B08,C01	Game	Server/src/Serve100.Game/LocalCommerceCatalog.cs				39	Server/tests/Serve100.Tests/AccountCargoGoldTests.cs,Server/tests/Serve100.Tests/AutomaticRepairTests.cs,Server/tests/Serve100.Tests/BattlePassTests.cs,Server/tests/Serve100.Tests/CashAccountCargoTests.cs
+C01,D08	Game	Server/src/Serve100.Game/LocalCommerceExecutor.cs		有变		83	Server/tests/Serve100.Tests/AccountCargoGoldTests.cs,Server/tests/Serve100.Tests/AccountCargoOpeningTests.cs,Server/tests/Serve100.Tests/AssetCarryingTests.cs,Server/tests/Serve100.Tests/BattlePassMissionStorageTests.cs
+C14	Game	Server/src/Serve100.Game/LocalCommunicator.cs				2	Server/tests/Serve100.Tests/ItemQuickSlotsTests.cs,Server/tests/Serve100.Tests/MainlineCommunicatorTests.cs
+C03	Game	Server/src/Serve100.Game/LocalContainerCoupon.cs				1	Server/tests/Serve100.Tests/ContainerCouponTests.cs
+C09	Game	Server/src/Serve100.Game/LocalContractGrant.cs				0	
+C09	Game	Server/src/Serve100.Game/LocalContractRegistry.cs				2	Server/tests/Serve100.Tests/LocalPremiumTests.cs,Server/tests/Serve100.Tests/MonthlyGiftSourceTests.cs
+C09	Game	Server/src/Serve100.Game/LocalCrystalContract.cs				2	Server/tests/Serve100.Tests/LocalCrystalContractHostTests.cs,Server/tests/Serve100.Tests/LocalCrystalContractTests.cs
+F06	Game	Server/src/Serve100.Game/LocalDailyAttendance.cs				1	Server/tests/Serve100.Tests/DailyAttendanceTests.cs
+B11	Game	Server/src/Serve100.Game/LocalDailyQuestRules.cs		有变		1	Server/tests/Serve100.Tests/GameplayFullFlowTests.Daily.cs
+C10	Game	Server/src/Serve100.Game/LocalDevilSlotServices.cs				2	Server/tests/Serve100.Tests/AutomaticRepairTests.cs,Server/tests/Serve100.Tests/LocalPremiumTests.cs
+C12	Game	Server/src/Serve100.Game/LocalDisguise.cs				2	Server/tests/Serve100.Tests/DisguiseTests.cs,Server/tests/Serve100.Tests/LocalSkillStylePurchaseTests.cs
+A06	Game	Server/src/Serve100.Game/LocalDuelRoster.cs				1	Server/tests/Serve100.Tests/ArcadeResourceTests.cs
+A06	Game	Server/src/Serve100.Game/LocalDuelTrainingManual.cs				1	Server/tests/Serve100.Tests/DuelTrainingPersistenceTests.cs
+A06	Game	Server/src/Serve100.Game/LocalDuelTrainingSkills.cs				4	Server/tests/Serve100.Tests/ArcadeResourceTests.Training.cs,Server/tests/Serve100.Tests/DuelTrainingPersistenceTests.Tcp.cs,Server/tests/Serve100.Tests/DuelTrainingPersistenceTests.cs,Server/tests/Serve100.Tests/DuelTrainingSkillsTests.cs
+B10	Game	Server/src/Serve100.Game/LocalDungeon.cs		有变		217	Server/tests/Serve100.Tests/AdventureStoreTests.BattlePass.cs,Server/tests/Serve100.Tests/AdventureStoreTests.Proficiency.cs,Server/tests/Serve100.Tests/AdventureStoreTests.ProgressRead.cs,Server/tests/Serve100.Tests/AssetCarryingTests.cs
+B12	Game	Server/src/Serve100.Game/LocalDungeonApcDrops.cs				1	Server/tests/Serve100.Tests/DungeonDropIntegrationTests.Apc.cs
+B07	Game	Server/src/Serve100.Game/LocalDungeonCardArtifactRules.cs		有变		1	Server/tests/Serve100.Tests/DungeonDropTests.Artifacts.cs
+B07	Game	Server/src/Serve100.Game/LocalDungeonCardLuck.cs				0	
+B07	Game	Server/src/Serve100.Game/LocalDungeonCardRewards.cs				10	Server/tests/Serve100.Tests/AssetCarryingTests.cs,Server/tests/Serve100.Tests/BattlePassGameplayEventTests.cs,Server/tests/Serve100.Tests/DungeonDropTests.Artifacts.cs,Server/tests/Serve100.Tests/LocalDungeonPaidCardRewardCatalogTests.GhentPremium.cs
+B06	Game	Server/src/Serve100.Game/LocalDungeonCinematicDestroy.cs				2	Server/tests/Serve100.Tests/LocalDungeonSettlementTests.CleanupAttribution.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.Weiyang.cs
+B12	Game	Server/src/Serve100.Game/LocalDungeonClearExperience.cs		有变		4	Server/tests/Serve100.Tests/Level100ProgressionTests.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.Experience.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.Joann.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.NamedRank.cs
+B12	Game	Server/src/Serve100.Game/LocalDungeonCombat.cs		有变		85	Server/tests/Serve100.Tests/AdventureStoreTests.Proficiency.cs,Server/tests/Serve100.Tests/AssetCarryingTests.cs,Server/tests/Serve100.Tests/AwakeningMaterialIntegrationTests.cs,Server/tests/Serve100.Tests/BattlePassCombatProofTests.cs
+C06	Game	Server/src/Serve100.Game/LocalDungeonCommerceRules.cs				1	Server/tests/Serve100.Tests/DungeonCommerceTests.cs
+B07	Game	Server/src/Serve100.Game/LocalDungeonCompletionRewards.cs				2	Server/tests/Serve100.Tests/LocalDungeonCompletionRewardTests.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.cs
+B12	Game	Server/src/Serve100.Game/LocalDungeonDrops.cs		有变		48	Server/tests/Serve100.Tests/AssetCarryingTests.cs,Server/tests/Serve100.Tests/AwakeningMaterialIntegrationTests.cs,Server/tests/Serve100.Tests/DungeonCombatTests.cs,Server/tests/Serve100.Tests/DungeonDropIntegrationTests.Amplification.cs
+B12	Game	Server/src/Serve100.Game/LocalDungeonFirstHunt.cs				2	Server/tests/Serve100.Tests/DungeonDropIntegrationTests.FirstHunt.cs,Server/tests/Serve100.Tests/DungeonDropResourceTests.FirstHunt.cs
+B12	Game	Server/src/Serve100.Game/LocalDungeonLuck.cs				3	Server/tests/Serve100.Tests/DungeonDropResourceTests.Luck.cs,Server/tests/Serve100.Tests/DungeonLuckTests.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.cs
+B12	Game	Server/src/Serve100.Game/LocalDungeonNamedExperience.cs				1	Server/tests/Serve100.Tests/LocalDungeonSettlementTests.NamedRank.cs
+B12	Game	Server/src/Serve100.Game/LocalDungeonPassiveCombat.cs				6	Server/tests/Serve100.Tests/DungeonDropIntegrationTests.ObjectGeneration.cs,Server/tests/Serve100.Tests/DungeonDropIntegrationTests.PassivePickup.cs,Server/tests/Serve100.Tests/DungeonPassiveCombatTests.Standalone.cs,Server/tests/Serve100.Tests/DungeonPassiveCombatTests.cs
+B03,B12	Game	Server/src/Serve100.Game/LocalDungeonPassiveQuestDrops.cs				1	Server/tests/Serve100.Tests/MainlineQuestDropTests.cs
+B06	Game	Server/src/Serve100.Game/LocalDungeonScriptTerminal.cs				3	Server/tests/Serve100.Tests/GranForestTests.Cinematic.cs,Server/tests/Serve100.Tests/ScriptTerminalTests.cs,Server/tests/Serve100.Tests/ScriptTerminalTransactionTests.cs
+B06	Game	Server/src/Serve100.Game/LocalDungeonScriptTransfers.cs				0	
+B07,B10,B13	Game	Server/src/Serve100.Game/LocalDungeonSettlement.cs		有变		70	Server/tests/Serve100.Tests/AssetCarryingTests.cs,Server/tests/Serve100.Tests/BattlePassGameplayEventTests.cs,Server/tests/Serve100.Tests/BlackCrowTests.cs,Server/tests/Serve100.Tests/DungeonCommerceTests.cs
+B09,B10	Game	Server/src/Serve100.Game/LocalDungeonSpecialRewardCount.cs		有变		8	Server/tests/Serve100.Tests/BlackCrowEliteTests.cs,Server/tests/Serve100.Tests/BlackCrowTests.cs,Server/tests/Serve100.Tests/ExileReconnectTests.cs,Server/tests/Serve100.Tests/ExileTests.cs
+B09,B10	Game	Server/src/Serve100.Game/LocalDungeonSpecialRewardCredits.cs				2	Server/tests/Serve100.Tests/LocalDungeonSettlementTests.GhentCredits.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.GhentSpecial.cs
+B09,B10	Game	Server/src/Serve100.Game/LocalDungeonSpecialRewards.cs				18	Server/tests/Serve100.Tests/BlackCrowEliteTests.cs,Server/tests/Serve100.Tests/BlackCrowTests.cs,Server/tests/Serve100.Tests/ExileReconnectTests.cs,Server/tests/Serve100.Tests/ExileTests.cs
+B12	Game	Server/src/Serve100.Game/LocalDungeonSummons.cs				1	Server/tests/Serve100.Tests/NativeApcPotionTests.Combat.cs
+E19	Game	Server/src/Serve100.Game/LocalDungeonTournament.cs				2	Server/tests/Serve100.Tests/GameplayFullFlowTests.cs,Server/tests/Serve100.Tests/TournamentGameplayTests.cs
+D09,D14,D15	Game	Server/src/Serve100.Game/LocalEmblem.cs				2	Server/tests/Serve100.Tests/AvatarEmblemTests.cs,Server/tests/Serve100.Tests/EmblemResourceTests.cs
+D09,D14,D15	Game	Server/src/Serve100.Game/LocalEmblemCompound.cs				1	Server/tests/Serve100.Tests/EmblemCompoundTests.cs
+D09,D14,D15	Game	Server/src/Serve100.Game/LocalEmblems.cs				0	
+A11	Game	Server/src/Serve100.Game/LocalEntry.cs		有变		423	Server/tests/Serve100.Tests/AbsoluteAvatarTests.cs,Server/tests/Serve100.Tests/AccountCargoGoldTests.cs,Server/tests/Serve100.Tests/AccountCargoOpeningTests.cs,Server/tests/Serve100.Tests/ActivityFixture.cs
+A11	Game	Server/src/Serve100.Game/LocalEntryQuotas.cs		有变		2	Server/tests/Serve100.Tests/OculusEntryLedgerTests.cs,Server/tests/Serve100.Tests/PlayPolicyTests.cs
+D02,D04,D05,D06,D09	Game	Server/src/Serve100.Game/LocalEquipmentCraft.Inheritance.cs				0	
+D02,D04,D05,D06,D09	Game	Server/src/Serve100.Game/LocalEquipmentCraft.Texture.cs				0	
+D02,D04,D05,D06,D09	Game	Server/src/Serve100.Game/LocalEquipmentCraft.cs		有变		11	Server/tests/Serve100.Tests/BattlePassGameplayEventTests.cs,Server/tests/Serve100.Tests/BattlePassMissionStorageTests.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.EquipmentCraft.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.cs
+D02,D04,D05,D06,D09	Game	Server/src/Serve100.Game/LocalEquipmentCraftExecutor.cs				6	Server/tests/Serve100.Tests/BattlePassMissionStorageTests.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.EquipmentCraft.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.cs,Server/tests/Serve100.Tests/EquipmentCraftPacketTests.cs
+	Game	Server/src/Serve100.Game/LocalEquipmentDisassembly.cs		有变		1	Server/tests/Serve100.Tests/SharedMaterialSourcesTests.cs
+B12,D01	Game	Server/src/Serve100.Game/LocalEquipmentDurability.cs				1	Server/tests/Serve100.Tests/EquipmentDurabilityTests.cs
+D01	Game	Server/src/Serve100.Game/LocalEquipmentRepair.cs				8	Server/tests/Serve100.Tests/AutomaticRepairTests.cs,Server/tests/Serve100.Tests/BattlePassGameplayEventTests.cs,Server/tests/Serve100.Tests/BattlePassMissionStorageTests.cs,Server/tests/Serve100.Tests/CommercePreparationCacheTests.cs
+D01	Game	Server/src/Serve100.Game/LocalEquipmentSlotRules.cs				2	Server/tests/Serve100.Tests/QuestTicketProtocolTests.cs,Server/tests/Serve100.Tests/QuestTicketResourceTests.cs
+D01	Game	Server/src/Serve100.Game/LocalEquippedWeapon.cs				4	Server/tests/Serve100.Tests/AssetsTests.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.SpecialAssets.cs,Server/tests/Serve100.Tests/LocalWeaponTests.cs,Server/tests/Serve100.Tests/WeaponQualificationTests.cs
+E11	Game	Server/src/Serve100.Game/LocalEvildomWar.cs		有变		3	Server/tests/Serve100.Tests/EvildomWarTests.cs,Server/tests/Serve100.Tests/ExileReconnectTests.cs,Server/tests/Serve100.Tests/LocalSemiRaidRetryTests.cs
+E11	Game	Server/src/Serve100.Game/LocalEvildomWarAdmission.cs		有变		4	Server/tests/Serve100.Tests/AdventureStoreTests.LiveEdit.cs,Server/tests/Serve100.Tests/EvildomWarTests.cs,Server/tests/Serve100.Tests/LocalSemiRaidRetryTests.cs,Server/tests/Serve100.Tests/PlayPolicyTests.cs
+E11	Game	Server/src/Serve100.Game/LocalEvildomWarRewards.cs		有变		1	Server/tests/Serve100.Tests/EvildomWarTests.cs
+E11	Game	Server/src/Serve100.Game/LocalEvildomWarTalismans.cs		有变		0	
+E10	Game	Server/src/Serve100.Game/LocalExile.cs		有变		5	Server/tests/Serve100.Tests/ExileReconnectTests.cs,Server/tests/Serve100.Tests/ExileRuneTests.cs,Server/tests/Serve100.Tests/ExileTests.cs,Server/tests/Serve100.Tests/LocalSemiRaidRetryTests.cs
+E10	Game	Server/src/Serve100.Game/LocalExileReconnect.cs		有变		1	Server/tests/Serve100.Tests/ExileReconnectTests.cs
+E10	Game	Server/src/Serve100.Game/LocalExileRewards.cs		有变		3	Server/tests/Serve100.Tests/BlackCrowTests.cs,Server/tests/Serve100.Tests/EvildomWarTests.cs,Server/tests/Serve100.Tests/ExileTests.cs
+E10	Game	Server/src/Serve100.Game/LocalExileRunePickup.cs		有变		0	
+E10	Game	Server/src/Serve100.Game/LocalExileTickets.cs		有变		1	Server/tests/Serve100.Tests/ExileTests.cs
+A02	Game	Server/src/Serve100.Game/LocalExperienceBooks.cs				1	Server/tests/Serve100.Tests/ExperienceBookTests.cs
+H05	Game	Server/src/Serve100.Game/LocalExperienceEventPolicy.cs				2	Server/tests/Serve100.Tests/DungeonCombatTests.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.cs
+A02	Game	Server/src/Serve100.Game/LocalExperienceItems.cs				6	Server/tests/Serve100.Tests/CommerceIntegrationTests.cs,Server/tests/Serve100.Tests/ExperienceBookTests.cs,Server/tests/Serve100.Tests/ExperienceItemProtocolTests.cs,Server/tests/Serve100.Tests/ExperienceItemResourceTests.cs
+D08	Game	Server/src/Serve100.Game/LocalExpertJob.cs		有变		1	Server/tests/Serve100.Tests/ExpertJobTests.cs
+E27	Game	Server/src/Serve100.Game/LocalFarmingDungeonRules.cs				0	
+C08	Game	Server/src/Serve100.Game/LocalFastJarService.cs				1	Server/tests/Serve100.Tests/FastJarServiceTests.cs
+F03	Game	Server/src/Serve100.Game/LocalFate.cs				14	Server/tests/Serve100.Tests/AdventureStoreTests.LiveEdit.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.InventoryDiscard.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.cs,Server/tests/Serve100.Tests/FateBoxTests.cs
+F03	Game	Server/src/Serve100.Game/LocalFateBoxes.cs				5	Server/tests/Serve100.Tests/FateBoxTests.cs,Server/tests/Serve100.Tests/FateExchangeResourceTests.cs,Server/tests/Serve100.Tests/FateHostTests.cs,Server/tests/Serve100.Tests/FateRewardBoxGameTests.cs
+C21,F03	Game	Server/src/Serve100.Game/LocalFateExchange.cs				11	Server/tests/Serve100.Tests/CashActionSourceTests.cs,Server/tests/Serve100.Tests/CashOrdinaryPurchaseTests.cs,Server/tests/Serve100.Tests/FateExchangeGameTests.cs,Server/tests/Serve100.Tests/FateExchangeProtocolTests.cs
+C21,F03	Game	Server/src/Serve100.Game/LocalFateExchangeExecutor.cs				2	Server/tests/Serve100.Tests/FateExchangeGameTests.cs,Server/tests/Serve100.Tests/LocalEntryTests.cs
+F03	Game	Server/src/Serve100.Game/LocalFateExecutor.cs				3	Server/tests/Serve100.Tests/FateHostTests.cs,Server/tests/Serve100.Tests/FateRulesTests.cs,Server/tests/Serve100.Tests/FateStoryCloseTests.cs
+F03	Game	Server/src/Serve100.Game/LocalFateProfile.cs				3	Server/tests/Serve100.Tests/FateHostTests.cs,Server/tests/Serve100.Tests/FateRulesTests.cs,Server/tests/Serve100.Tests/FateStoryCloseTests.cs
+F03	Game	Server/src/Serve100.Game/LocalFateRewardBoxes.cs				2	Server/tests/Serve100.Tests/FateRewardBoxGameTests.cs,Server/tests/Serve100.Tests/FateRewardBoxResourceTests.cs
+F03	Game	Server/src/Serve100.Game/LocalFateRules.cs				1	Server/tests/Serve100.Tests/FateRulesTests.cs
+F03	Game	Server/src/Serve100.Game/LocalFateStageBoxes.cs				1	Server/tests/Serve100.Tests/LocalGmHostTests.GiftMail.cs
+A10	Game	Server/src/Serve100.Game/LocalFatigueItems.cs				2	Server/tests/Serve100.Tests/FatigueItemProtocolTests.cs,Server/tests/Serve100.Tests/FatigueItemTests.cs
+E26,F08	Game	Server/src/Serve100.Game/LocalFissureWatcher.cs		有变		2	Server/tests/Serve100.Tests/FissureWatcherTests.cs,Server/tests/Serve100.Tests/WiseDnfLifeTests.cs
+G02	Game	Server/src/Serve100.Game/LocalGameplayExecution.cs				67	Server/tests/Serve100.Tests/AdventureStoreTests.Proficiency.cs,Server/tests/Serve100.Tests/AssetsTests.NativeWeaponLogin.cs,Server/tests/Serve100.Tests/BuffRegistrationTests.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.cs
+A02	Game	Server/src/Serve100.Game/LocalGameplayProfile.cs				137	Server/tests/Serve100.Tests/ArcadeResourceTests.cs,Server/tests/Serve100.Tests/AssetsTests.NativeWeaponLogin.cs,Server/tests/Serve100.Tests/AuraSkinTests.cs,Server/tests/Serve100.Tests/AvatarAbilityChangeTests.cs
+C07	Game	Server/src/Serve100.Game/LocalGiftBoxes.Batch.cs				0	
+C07	Game	Server/src/Serve100.Game/LocalGiftBoxes.Capacity.cs				0	
+C07	Game	Server/src/Serve100.Game/LocalGiftBoxes.Random.cs				0	
+C07	Game	Server/src/Serve100.Game/LocalGiftBoxes.Usage.cs				1	Server/tests/Serve100.Tests/CommerceIntegrationTests.GiftBoxUsageTests.cs
+C07	Game	Server/src/Serve100.Game/LocalGiftBoxes.cs				13	Server/tests/Serve100.Tests/CommerceIntegrationTests.AuraGifts.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.GiftBatch.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.GiftBoxUsageTests.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.GiftBoxes.cs
+	Game	Server/src/Serve100.Game/LocalGiftMail.cs		有变		0	
+C07	Game	Server/src/Serve100.Game/LocalGiftSpecialRewards.cs				24	Server/tests/Serve100.Tests/AbsoluteAvatarTests.cs,Server/tests/Serve100.Tests/AvatarAbilityChangeTests.cs,Server/tests/Serve100.Tests/AvatarCompoundTests.cs,Server/tests/Serve100.Tests/AvatarConversionTests.cs
+G03	GM	Server/src/Serve100.Game/LocalGm.cs				36	Server/tests/Serve100.Tests/AdventureStoreTests.LiveEdit.cs,Server/tests/Serve100.Tests/GmMainQuestTests.cs,Server/tests/Serve100.Tests/GmWebCargoTests.cs,Server/tests/Serve100.Tests/GmWebItemTests.cs
+G03	GM	Server/src/Serve100.Game/LocalGmAdvancement.cs				1	Server/tests/Serve100.Tests/LocalGameplayRulesTests.AdvancementSkills.cs
+G03	GM	Server/src/Serve100.Game/LocalGmApc.cs				5	Server/tests/Serve100.Tests/LocalDungeonSettlementTests.FriendlyMonster.cs,Server/tests/Serve100.Tests/LocalGmApcTests.cs,Server/tests/Serve100.Tests/LocalGmGameTests.cs,Server/tests/Serve100.Tests/LocalGmHostTests.Apc.cs
+G03	GM	Server/src/Serve100.Game/LocalGmCargo.cs		有变		3	Server/tests/Serve100.Tests/AdventureStoreTests.LiveEdit.cs,Server/tests/Serve100.Tests/GmWebCargoTests.cs,Server/tests/Serve100.Tests/GmWebItemTests.cs
+G03	GM	Server/src/Serve100.Game/LocalGmCera.cs				1	Server/tests/Serve100.Tests/LocalGmCeraTests.cs
+G03	GM	Server/src/Serve100.Game/LocalGmDeleteMail.cs				1	Server/tests/Serve100.Tests/GmWebMailDeleteTests.cs
+G03	GM	Server/src/Serve100.Game/LocalGmExecution.cs		有变		22	Server/tests/Serve100.Tests/GmWebServiceTests.cs,Server/tests/Serve100.Tests/LocalEntryTests.Ozma.cs,Server/tests/Serve100.Tests/LocalGmAcquisitionTests.cs,Server/tests/Serve100.Tests/LocalGmApcTests.cs
+G03	GM	Server/src/Serve100.Game/LocalGmInventory.cs		有变		1	Server/tests/Serve100.Tests/GmWebItemTests.cs
+G03	GM	Server/src/Serve100.Game/LocalGmItems.cs		有变		1	Server/tests/Serve100.Tests/GmWebItemTests.cs
+G03	GM	Server/src/Serve100.Game/LocalGmLiveEdit.cs		有变		0	
+G03	GM	Server/src/Serve100.Game/LocalGmMail.cs				5	Server/tests/Serve100.Tests/LocalGmHostTests.GiftMail.cs,Server/tests/Serve100.Tests/LocalGmHostTests.Mail.cs,Server/tests/Serve100.Tests/LocalGmHostTests.MailMatrix.cs,Server/tests/Serve100.Tests/LocalGmHostTests.WebMail.cs
+G03	GM	Server/src/Serve100.Game/LocalGmMainQuests.cs		有变		1	Server/tests/Serve100.Tests/GmMainQuestTests.cs
+G03	GM	Server/src/Serve100.Game/LocalGmProgression.cs				3	Server/tests/Serve100.Tests/LocalGmHostTests.WebSkills.cs,Server/tests/Serve100.Tests/LocalGmProgressionTests.cs,Server/tests/Serve100.Tests/LocalGmWebOfflineTests.cs
+G03	GM	Server/src/Serve100.Game/LocalGmQuestUncomplete.cs				1	Server/tests/Serve100.Tests/LocalGmQuestUncompleteTests.cs
+G03	GM	Server/src/Serve100.Game/LocalGmSpecialExecution.cs				0	
+G03	GM	Server/src/Serve100.Game/LocalGmWallet.cs				4	Server/tests/Serve100.Tests/GmWebServiceTests.cs,Server/tests/Serve100.Tests/LocalGmCeraTests.cs,Server/tests/Serve100.Tests/LocalGmWalletDecreaseTests.cs,Server/tests/Serve100.Tests/LocalGmWebOfflineTests.cs
+G03	GM	Server/src/Serve100.Game/LocalGmWalletDecrease.cs				1	Server/tests/Serve100.Tests/LocalGmWalletDecreaseTests.cs
+G03	GM	Server/src/Serve100.Game/LocalGmWebValues.cs		有变		3	Server/tests/Serve100.Tests/GmMainQuestTests.cs,Server/tests/Serve100.Tests/GmWebCargoTests.cs,Server/tests/Serve100.Tests/LocalGmWebOfflineTests.cs
+G03	GM	Server/src/Serve100.Game/LocalGmWisdomSupply.cs				1	Server/tests/Serve100.Tests/LocalGmCeraTests.Wisdom.cs
+H07	Game	Server/src/Serve100.Game/LocalGoldExpansion.cs				2	Server/tests/Serve100.Tests/CommerceIntegrationTests.GoldExpansion.cs,Server/tests/Serve100.Tests/GoldExpansionTests.cs
+E18	Game	Server/src/Serve100.Game/LocalGrave.cs				1	Server/tests/Serve100.Tests/LocalDungeonSettlementTests.Grave.cs
+E18	Game	Server/src/Serve100.Game/LocalGrief.cs		有变		2	Server/tests/Serve100.Tests/GriefTests.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.Grief.cs
+C13	Game	Server/src/Serve100.Game/LocalGuild.cs				1	Server/tests/Serve100.Tests/LocalGuildLifecycleTests.cs
+A10,C12	Game	Server/src/Serve100.Game/LocalHpMpRecovery.cs				1	Server/tests/Serve100.Tests/HpMpRecoveryTests.cs
+C03	Game	Server/src/Serve100.Game/LocalInventoryDiscard.cs				2	Server/tests/Serve100.Tests/InventoryDiscardTests.cs,Server/tests/Serve100.Tests/ItemQuickSlotsTests.cs
+C03	Game	Server/src/Serve100.Game/LocalInventoryExpansion.cs				1	Server/tests/Serve100.Tests/InventoryExpansionTests.cs
+C03	Game	Server/src/Serve100.Game/LocalInventoryExpiry.cs				2	Server/tests/Serve100.Tests/AssetsTests.NativeWeaponLogin.cs,Server/tests/Serve100.Tests/GameplayAssetsTests.Expiry.cs
+C03	Game	Server/src/Serve100.Game/LocalInventorySort.cs				8	Server/tests/Serve100.Tests/AssetsTests.InventorySort.cs,Server/tests/Serve100.Tests/AssetsTests.ItemProtection.cs,Server/tests/Serve100.Tests/AssetsTests.NativeProtection.cs,Server/tests/Serve100.Tests/AssetsTests.SortOrders.cs
+D02	Game	Server/src/Serve100.Game/LocalItemAmplification.cs				0	
+C03	Game	Server/src/Serve100.Game/LocalItemAssets.cs		有变		379	Server/tests/Serve100.Tests/AbaddonTests.cs,Server/tests/Serve100.Tests/AbsoluteAvatarTests.cs,Server/tests/Serve100.Tests/AccountCargoGoldTests.cs,Server/tests/Serve100.Tests/AccountCargoOpeningTests.cs
+C03	Game	Server/src/Serve100.Game/LocalItemProtection.cs		有变		1	Server/tests/Serve100.Tests/OffhandWeaponTests.cs
+A09,C03	Game	Server/src/Serve100.Game/LocalItemQuickSlots.cs				4	Server/tests/Serve100.Tests/BattlePassTests.cs,Server/tests/Serve100.Tests/ExileTests.cs,Server/tests/Serve100.Tests/ItemQuickSlotsTests.cs,Server/tests/Serve100.Tests/Level100CapsuleTests.cs
+A02	Game	Server/src/Serve100.Game/LocalLevel100Capsule.cs				2	Server/tests/Serve100.Tests/Level100CapsuleProtocolTests.cs,Server/tests/Serve100.Tests/Level100CapsuleTests.cs
+F04	Game	Server/src/Serve100.Game/LocalLevelTickets.cs				2	Server/tests/Serve100.Tests/CommerceIntegrationTests.cs,Server/tests/Serve100.Tests/LevelTicketTests.cs
+E14	Game	Server/src/Serve100.Game/LocalLostLandAdmission.cs		有变		5	Server/tests/Serve100.Tests/LostLandChestTests.cs,Server/tests/Serve100.Tests/LostLandQuestTests.cs,Server/tests/Serve100.Tests/LostLandRouteTests.cs,Server/tests/Serve100.Tests/LostLandShopTests.cs
+E14	Game	Server/src/Serve100.Game/LocalLostLandChest.cs		有变		1	Server/tests/Serve100.Tests/LostLandChestTests.cs
+E14	Game	Server/src/Serve100.Game/LocalLostLandEffects.cs		有变		2	Server/tests/Serve100.Tests/LocalDungeonSettlementTests.Joann.cs,Server/tests/Serve100.Tests/LostLandRouteTests.cs
+E14	Game	Server/src/Serve100.Game/LocalLostLandExecutor.cs		有变		2	Server/tests/Serve100.Tests/LostLandChestTests.cs,Server/tests/Serve100.Tests/LostLandRouteTests.cs
+E14	Game	Server/src/Serve100.Game/LocalLostLandIsland.cs		有变		2	Server/tests/Serve100.Tests/LostLandChestTests.cs,Server/tests/Serve100.Tests/LostLandRouteTests.cs
+E14	Game	Server/src/Serve100.Game/LocalLostLandMap.cs		有变		0	
+E14	Game	Server/src/Serve100.Game/LocalLostLandQuests.cs		有变		1	Server/tests/Serve100.Tests/LostLandQuestTests.cs
+E14	Game	Server/src/Serve100.Game/LocalLostLandRun.cs		有变		0	
+E14	Game	Server/src/Serve100.Game/LocalLostLandShop.cs		有变		1	Server/tests/Serve100.Tests/LostLandShopTests.cs
+E14	Game	Server/src/Serve100.Game/LocalLostLandSpawns.cs		有变		1	Server/tests/Serve100.Tests/LostLandTests.cs
+C08	Game	Server/src/Serve100.Game/LocalLottery.cs				3	Server/tests/Serve100.Tests/GiftOrdinaryAcquisitionTests.cs,Server/tests/Serve100.Tests/LocalGmAcquisitionTests.cs,Server/tests/Serve100.Tests/LocalLotteryTests.cs
+D07	Game	Server/src/Serve100.Game/LocalMagicSeal.cs				4	Server/tests/Serve100.Tests/CommerceIntegrationTests.MagicSeal.cs,Server/tests/Serve100.Tests/EquipmentRepairTests.cs,Server/tests/Serve100.Tests/LocalQualityBoxTests.cs,Server/tests/Serve100.Tests/MagicSealResourceTests.cs
+C04	Game	Server/src/Serve100.Game/LocalMailboxAlarms.cs				10	Server/tests/Serve100.Tests/CommerceIntegrationTests.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.cs,Server/tests/Serve100.Tests/GmWebMailDeleteTests.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.AbaddonTcp.cs
+C04	Game	Server/src/Serve100.Game/LocalMailboxPresentation.cs				0	
+C04	Game	Server/src/Serve100.Game/LocalMailboxRules.GmGift.cs		有变		0	
+D15	Game	Server/src/Serve100.Game/LocalMedalInventory.cs				0	
+C14	Game	Server/src/Serve100.Game/LocalMegaphone.cs		有变		0	
+C19,C20	Game	Server/src/Serve100.Game/LocalMercenary.cs		有变		5	Server/tests/Serve100.Tests/AdventureShopTests.cs,Server/tests/Serve100.Tests/AdventureStoreTests.Native.cs,Server/tests/Serve100.Tests/AdventureStoreTests.cs,Server/tests/Serve100.Tests/BattlePassGameplayEventTests.cs
+H03	Game	Server/src/Serve100.Game/LocalMileage.cs				2	Server/tests/Serve100.Tests/MileageBagProtocolTests.cs,Server/tests/Serve100.Tests/MileageLedgerTests.cs
+H02	Game	Server/src/Serve100.Game/LocalMining.cs		有变		3	Server/tests/Serve100.Tests/AdventureStoreTests.LiveEdit.cs,Server/tests/Serve100.Tests/MiningCarbonTests.cs,Server/tests/Serve100.Tests/MiningTests.cs
+H02	Game	Server/src/Serve100.Game/LocalMiningAreas.cs		有变		0	
+H02	Game	Server/src/Serve100.Game/LocalMiningFurnace.cs				2	Server/tests/Serve100.Tests/MiningAreasTests.cs,Server/tests/Serve100.Tests/MiningTests.cs
+H02	Game	Server/src/Serve100.Game/LocalMiningUpgrades.cs				1	Server/tests/Serve100.Tests/MiningAreasTests.cs
+D03	Game	Server/src/Serve100.Game/LocalMythConversion.cs		有变		1	Server/tests/Serve100.Tests/MythConversionTests.cs
+D03	Game	Server/src/Serve100.Game/LocalMythology.cs				9	Server/tests/Serve100.Tests/DungeonDropIntegrationTests.Amplification.cs,Server/tests/Serve100.Tests/EquipmentCraftTests.Amplifier.cs,Server/tests/Serve100.Tests/EquipmentCraftTests.Inheritance.cs,Server/tests/Serve100.Tests/EquipmentCraftTests.Texture.cs
+C03	Game	Server/src/Serve100.Game/LocalNativeItemSceneRules.cs				0	
+B06	Game	Server/src/Serve100.Game/LocalNoireCinematic.cs				3	Server/tests/Serve100.Tests/GranForestTests.Cinematic.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.Noire.cs,Server/tests/Serve100.Tests/MainlineDungeonResourceTests.cs
+B08	Game	Server/src/Serve100.Game/LocalNpcPurchaseExecutor.cs				0	
+B08	Game	Server/src/Serve100.Game/LocalNpcPurchases.cs				1	Server/tests/Serve100.Tests/NpcPurchaseTests.cs
+E09	Game	Server/src/Serve100.Game/LocalOculus.Start.cs				1	Server/tests/Serve100.Tests/OculusEntryTests.Countdown.cs
+E09	Game	Server/src/Serve100.Game/LocalOculus.cs		有变		20	Server/tests/Serve100.Tests/OculusBossDropTests.cs,Server/tests/Serve100.Tests/OculusChannelTests.cs,Server/tests/Serve100.Tests/OculusCoinTests.cs,Server/tests/Serve100.Tests/OculusCommerceTests.cs
+E09	Game	Server/src/Serve100.Game/LocalOculusBossDrops.cs				1	Server/tests/Serve100.Tests/OculusBossDropTests.cs
+E09	Game	Server/src/Serve100.Game/LocalOculusBossEquipment.cs				3	Server/tests/Serve100.Tests/OculusBossDropTests.cs,Server/tests/Serve100.Tests/OculusBossEquipmentTests.cs,Server/tests/Serve100.Tests/OculusPartyTests.cs
+E09	Game	Server/src/Serve100.Game/LocalOculusClear.cs				0	
+E09	Game	Server/src/Serve100.Game/LocalOculusCoins.cs				3	Server/tests/Serve100.Tests/DungeonDropIntegrationTests.cs,Server/tests/Serve100.Tests/OculusCoinTests.cs,Server/tests/Serve100.Tests/OculusLayoutTests.cs
+E09	Game	Server/src/Serve100.Game/LocalOculusCommerceRules.cs				2	Server/tests/Serve100.Tests/OculusCommerceTests.cs,Server/tests/Serve100.Tests/OculusLayoutTests.cs
+E09	Game	Server/src/Serve100.Game/LocalOculusEntry.cs		有变		5	Server/tests/Serve100.Tests/OculusBossDropTests.cs,Server/tests/Serve100.Tests/OculusEntryLedgerTests.cs,Server/tests/Serve100.Tests/OculusEntryTests.Credits.cs,Server/tests/Serve100.Tests/OculusRetreatTests.cs
+E09	Game	Server/src/Serve100.Game/LocalOculusEntryCredits.cs		有变		1	Server/tests/Serve100.Tests/OculusEntryTests.Credits.cs
+E09	Game	Server/src/Serve100.Game/LocalOculusGuideBindings.cs				3	Server/tests/Serve100.Tests/OculusEntryLedgerTests.cs,Server/tests/Serve100.Tests/OculusEntryTests.Credits.cs,Server/tests/Serve100.Tests/OculusGuideBindingTests.cs
+E09	Game	Server/src/Serve100.Game/LocalOculusLayout.cs				2	Server/tests/Serve100.Tests/OculusLayoutTests.cs,Server/tests/Serve100.Tests/OculusResourceTests.cs
+E09	Game	Server/src/Serve100.Game/LocalOculusLobbyRules.cs				0	
+E09	Game	Server/src/Serve100.Game/LocalOculusNavigation.cs				0	
+E09	Game	Server/src/Serve100.Game/LocalOculusRepairCatalog.cs				1	Server/tests/Serve100.Tests/OculusRepairTests.cs
+E09	Game	Server/src/Serve100.Game/LocalOculusResources.cs				8	Server/tests/Serve100.Tests/OculusChannelTests.cs,Server/tests/Serve100.Tests/OculusEntryLedgerTests.cs,Server/tests/Serve100.Tests/OculusEntryTests.cs,Server/tests/Serve100.Tests/OculusLayoutTests.cs
+E09	Game	Server/src/Serve100.Game/LocalOculusRewardEntitlements.cs		有变		2	Server/tests/Serve100.Tests/OculusBossDropTests.cs,Server/tests/Serve100.Tests/OculusSettlementTests.cs
+E09	Game	Server/src/Serve100.Game/LocalOculusRewardJson.cs				0	
+E09	Game	Server/src/Serve100.Game/LocalOculusRewards.cs				3	Server/tests/Serve100.Tests/OculusPartyTests.cs,Server/tests/Serve100.Tests/OculusRewardResourceTests.cs,Server/tests/Serve100.Tests/OculusSettlementTests.cs
+E09	Game	Server/src/Serve100.Game/LocalOculusRitual.cs				4	Server/tests/Serve100.Tests/OculusEntryLedgerTests.cs,Server/tests/Serve100.Tests/OculusRetreatTests.cs,Server/tests/Serve100.Tests/OculusRitualTests.cs,Server/tests/Serve100.Tests/OculusSceneRulesTests.cs
+E09	Game	Server/src/Serve100.Game/LocalOculusScenes.cs				2	Server/tests/Serve100.Tests/OculusCoinTests.cs,Server/tests/Serve100.Tests/OculusSceneRulesTests.cs
+A08	Game	Server/src/Serve100.Game/LocalOffhandWeapon.cs				0	
+C15	Game	Server/src/Serve100.Game/LocalOrdinaryParty.cs				2	Server/tests/Serve100.Tests/OculusPartyTests.Ordinary.cs,Server/tests/Serve100.Tests/PartyWorldTests.cs
+E07	Game	Server/src/Serve100.Game/LocalOzmaGuide.cs				6	Server/tests/Serve100.Tests/LocalDungeonSettlementTests.SirocoRaid.cs,Server/tests/Serve100.Tests/LocalEntryTests.Ozma.cs,Server/tests/Serve100.Tests/LocalEntryTests.cs,Server/tests/Serve100.Tests/LocalGmHostTests.Ozma.cs
+E07	Game	Server/src/Serve100.Game/LocalOzmaRewards.cs				2	Server/tests/Serve100.Tests/LocalDungeonSettlementTests.SirocoChallenge.cs,Server/tests/Serve100.Tests/LocalGmHostTests.OzmaMaps.cs
+E07	Game	Server/src/Serve100.Game/LocalOzmaRun.cs		有变		7	Server/tests/Serve100.Tests/LocalGmHostTests.Ozma.cs,Server/tests/Serve100.Tests/LocalGmHostTests.OzmaMaps.cs,Server/tests/Serve100.Tests/OzmaGuideProgressTests.cs,Server/tests/Serve100.Tests/RaidAuctionTests.cs
+C15	Game	Server/src/Serve100.Game/LocalPartyLeave.cs				1	Server/tests/Serve100.Tests/LocalEntryTests.PartyLeave.cs
+B05	Game	Server/src/Serve100.Game/LocalPastQuests.cs				3	Server/tests/Serve100.Tests/GmMainQuestTests.cs,Server/tests/Serve100.Tests/QuestCallbackReplayTests.Past.cs,Server/tests/Serve100.Tests/ThirdAwakeningFlowTests.cs
+F06	Game	Server/src/Serve100.Game/LocalPeriodConnection.cs				1	Server/tests/Serve100.Tests/PeriodConnectionTests.cs
+D16	Game	Server/src/Serve100.Game/LocalPetCare.cs				3	Server/tests/Serve100.Tests/PetCareTests.cs,Server/tests/Serve100.Tests/PetGrowthTests.cs,Server/tests/Serve100.Tests/PotionTests.cs
+D16	Game	Server/src/Serve100.Game/LocalPetGrowth.cs				2	Server/tests/Serve100.Tests/DungeonDropIntegrationTests.cs,Server/tests/Serve100.Tests/PetGrowthTests.cs
+D16	Game	Server/src/Serve100.Game/LocalPetHatch.cs				2	Server/tests/Serve100.Tests/SpecialAssetsIntegrationTests.Hatch.cs,Server/tests/Serve100.Tests/SpecialAssetsIntegrationTests.cs
+D16	Game	Server/src/Serve100.Game/LocalPetNames.cs				4	Server/tests/Serve100.Tests/AuraSkinTests.cs,Server/tests/Serve100.Tests/SpecialAssetsIntegrationTests.PetNames.cs,Server/tests/Serve100.Tests/SpecialAssetsIntegrationTests.cs,Server/tests/Serve100.Tests/SpecialAssetsTests.cs
+D16	Game	Server/src/Serve100.Game/LocalPetRename.cs				2	Server/tests/Serve100.Tests/PetRenameTests.cs,Server/tests/Serve100.Tests/PotionTests.cs
+	Game	Server/src/Serve100.Game/LocalPlayPolicy.cs		有变		1	Server/tests/Serve100.Tests/PlayPolicyTests.cs
+C04	Game	Server/src/Serve100.Game/LocalPlayerMail.cs				8	Server/tests/Serve100.Tests/CommerceIntegrationTests.GoldExpansion.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.PlayerMail.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.cs,Server/tests/Serve100.Tests/CommercePreparationCacheTests.cs
+C04	Game	Server/src/Serve100.Game/LocalPlayerMailValidation.cs				0	
+C12	Game	Server/src/Serve100.Game/LocalPotions.cs		有变		16	Server/tests/Serve100.Tests/BuiltInPotionTests.cs,Server/tests/Serve100.Tests/ClientEffectPotionTests.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.cs,Server/tests/Serve100.Tests/DisguiseTests.cs
+C09,C10,C11,F21	Game	Server/src/Serve100.Game/LocalPremiumOffer.cs				1	Server/tests/Serve100.Tests/LocalPremiumTests.cs
+G02	Game	Server/src/Serve100.Game/LocalPreparedGameplayProof.cs				0	
+F21	Game	Server/src/Serve100.Game/LocalPrivilege.cs		有变		2	Server/tests/Serve100.Tests/LocalPremiumTests.cs,Server/tests/Serve100.Tests/LocalPrivilegeTests.cs
+H06	Game	Server/src/Serve100.Game/LocalProficiency.cs				3	Server/tests/Serve100.Tests/AdventureStoreTests.Proficiency.cs,Server/tests/Serve100.Tests/Level100ProgressionTests.cs,Server/tests/Serve100.Tests/Level100ResourceTests.cs
+A02	Game	Server/src/Serve100.Game/LocalProgression.cs		有变		34	Server/tests/Serve100.Tests/AdventureStoreTests.Proficiency.cs,Server/tests/Serve100.Tests/AutomaticRepairTests.cs,Server/tests/Serve100.Tests/DuelTrainingPersistenceTests.cs,Server/tests/Serve100.Tests/DungeonLuckTests.cs
+D03	Game	Server/src/Serve100.Game/LocalQualityBox.cs				1	Server/tests/Serve100.Tests/LocalQualityBoxTests.cs
+B02	Game	Server/src/Serve100.Game/LocalQuestAcceptReplay.cs				10	Server/tests/Serve100.Tests/DuelTrainingPersistenceTests.cs,Server/tests/Serve100.Tests/FateIntroductionTests.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.NpcRange.cs
+B02	Game	Server/src/Serve100.Game/LocalQuestAcceptanceItems.cs				0	
+A03,A04	Game	Server/src/Serve100.Game/LocalQuestAdvancement.cs				2	Server/tests/Serve100.Tests/QuestAdvancementTests.cs,Server/tests/Serve100.Tests/ThirdAwakeningFlowTests.cs
+B02	Game	Server/src/Serve100.Game/LocalQuestChildNpcRanges.cs				2	Server/tests/Serve100.Tests/LocalGameplayRulesTests.QueenHandIn.cs,Server/tests/Serve100.Tests/MainlineChildNpcRangeTests.cs
+B06	Game	Server/src/Serve100.Game/LocalQuestCinematic.cs				1	Server/tests/Serve100.Tests/MainlineCinematicTests.cs
+B03	Game	Server/src/Serve100.Game/LocalQuestDrops.cs				4	Server/tests/Serve100.Tests/LostLandQuestTests.cs,Server/tests/Serve100.Tests/MainlineDungeonResourceTests.cs,Server/tests/Serve100.Tests/MainlineHuntSelectorTests.cs,Server/tests/Serve100.Tests/MainlineQuestDropTests.cs
+A06	Game	Server/src/Serve100.Game/LocalQuestDuelDialogue.cs				2	Server/tests/Serve100.Tests/GameplayFullFlowTests.DuelDialogue.cs,Server/tests/Serve100.Tests/QuestNpcRangeResourceTests.Duel.cs
+A06	Game	Server/src/Serve100.Game/LocalQuestDuelTraining.cs				5	Server/tests/Serve100.Tests/ArcadeResourceTests.Training.cs,Server/tests/Serve100.Tests/DuelTrainingArcadeTests.cs,Server/tests/Serve100.Tests/DuelTrainingPersistenceTests.Tcp.cs,Server/tests/Serve100.Tests/DuelTrainingPersistenceTests.cs
+B02	Game	Server/src/Serve100.Game/LocalQuestMixedDungeonParents.cs				1	Server/tests/Serve100.Tests/QuestDungeonCompletionTests.Noire.cs
+B02	Game	Server/src/Serve100.Game/LocalQuestNpcVisibility.cs				0	
+A14,B02	Game	Server/src/Serve100.Game/LocalQuestQuestions.cs				1	Server/tests/Serve100.Tests/MainlineQuestionTests.cs
+B04	Game	Server/src/Serve100.Game/LocalQuestRewardWeapons.cs				1	Server/tests/Serve100.Tests/QuestDungeonCompletionTests.RewardWeapons.cs
+B05	Game	Server/src/Serve100.Game/LocalQuestTicketDefinitions.cs				5	Server/tests/Serve100.Tests/DplQuestTicketTests.cs,Server/tests/Serve100.Tests/LevelTicketTests.cs,Server/tests/Serve100.Tests/QuestTicketResourceTests.cs,Server/tests/Serve100.Tests/QuestTicketRuleTests.cs
+B05	Game	Server/src/Serve100.Game/LocalQuestTickets.Rules.cs				3	Server/tests/Serve100.Tests/DplQuestTicketTests.cs,Server/tests/Serve100.Tests/QuestTicketResourceTests.cs,Server/tests/Serve100.Tests/QuestTicketRuleTests.cs
+B05	Game	Server/src/Serve100.Game/LocalQuestTickets.cs				3	Server/tests/Serve100.Tests/QuestTicketProtocolTests.cs,Server/tests/Serve100.Tests/QuestTicketResourceTests.cs,Server/tests/Serve100.Tests/QuestTicketTransactionTests.cs
+B04	Game	Server/src/Serve100.Game/LocalQuestTownHandInParent.cs				8	Server/tests/Serve100.Tests/LocalGameplayRulesTests.EnergyFurnaceParent.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.QueenHandIn.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.SilentCityParent.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.SloughParent.cs
+B02	Game	Server/src/Serve100.Game/LocalQuestTownRange.cs				10	Server/tests/Serve100.Tests/LocalGameplayRulesTests.NpcRange.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.SilentCityParent.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.SloughParent.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.cs
+B02,B04	Game	Server/src/Serve100.Game/LocalQuests.cs		有变		100	Server/tests/Serve100.Tests/AdventureStoreTests.Proficiency.cs,Server/tests/Serve100.Tests/ArcadeResourceTests.Training.cs,Server/tests/Serve100.Tests/BattlePassGameplayEventTests.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.cs
+E08	Game	Server/src/Serve100.Game/LocalRaid.cs		有变		11	Server/tests/Serve100.Tests/LocalDungeonSettlementTests.SirocoRaid.cs,Server/tests/Serve100.Tests/LocalEntryTests.Ozma.cs,Server/tests/Serve100.Tests/LocalEntryTests.Raid.cs,Server/tests/Serve100.Tests/LocalEntryTests.Siroco.cs
+E08	Game	Server/src/Serve100.Game/LocalRaidAuction.cs				2	Server/tests/Serve100.Tests/RaidAuctionTests.cs,Server/tests/Serve100.Tests/RaidCardTests.cs
+B10,E08	Game	Server/src/Serve100.Game/LocalRaidPotions.cs				1	Server/tests/Serve100.Tests/RaidPotionTests.cs
+C19,E08	Game	Server/src/Serve100.Game/LocalRaidSquad.cs		有变		2	Server/tests/Serve100.Tests/AdventureStoreTests.cs,Server/tests/Serve100.Tests/BlackCrowEliteTests.cs
+E08	Game	Server/src/Serve100.Game/LocalRaidTeam.cs				2	Server/tests/Serve100.Tests/RaidAuctionTests.cs,Server/tests/Serve100.Tests/RaidDirectoryTests.cs
+C08	Game	Server/src/Serve100.Game/LocalRandomBox.cs				1	Server/tests/Serve100.Tests/LocalRandomBoxTests.cs
+D01,E14	Game	Server/src/Serve100.Game/LocalRepairToolCatalog.cs				0	
+A10	Game	Server/src/Serve100.Game/LocalRevival.cs		有变		70	Server/tests/Serve100.Tests/AdventureStoreTests.BattlePass.cs,Server/tests/Serve100.Tests/AssetsTests.cs,Server/tests/Serve100.Tests/BlackCrowEliteTests.cs,Server/tests/Serve100.Tests/BlackCrowTests.cs
+E15	Game	Server/src/Serve100.Game/LocalRubyCompound.cs				2	Server/tests/Serve100.Tests/LocalDungeonSettlementTests.RubyCompound.cs,Server/tests/Serve100.Tests/RubyExtensionTests.cs
+E15	Game	Server/src/Serve100.Game/LocalRubyCurse.cs				5	Server/tests/Serve100.Tests/LocalDungeonSettlementTests.Ruby.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.RubyClaimViews.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.RubyExtensions.cs,Server/tests/Serve100.Tests/RubyCurseTests.cs
+E15	Game	Server/src/Serve100.Game/LocalRubyRoutes.cs				3	Server/tests/Serve100.Tests/LocalDungeonSettlementTests.RubyCompound.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.RubyExtensions.cs,Server/tests/Serve100.Tests/RubyExtensionTests.cs
+E15	Game	Server/src/Serve100.Game/LocalRubyTreasure.cs				4	Server/tests/Serve100.Tests/LocalDungeonSettlementTests.RubyClaimViews.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.RubyCompound.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.RubyExtensions.cs,Server/tests/Serve100.Tests/RubyExtensionTests.cs
+	Game	Server/src/Serve100.Game/LocalSemiRaidCheckpoint.cs		有变		2	Server/tests/Serve100.Tests/ExileReconnectTests.cs,Server/tests/Serve100.Tests/LocalSemiRaidRetryTests.cs
+	Game	Server/src/Serve100.Game/LocalSemiRaidDeadline.cs		有变		1	Server/tests/Serve100.Tests/ExileTests.cs
+	Game	Server/src/Serve100.Game/LocalSemiRaidLobby.cs		有变		2	Server/tests/Serve100.Tests/BlackCrowEliteTests.cs,Server/tests/Serve100.Tests/ExileReconnectTests.cs
+	Game	Server/src/Serve100.Game/LocalSemiRaidMail.cs		有变		0	
+	Game	Server/src/Serve100.Game/LocalSemiRaidReconnect.cs		有变		1	Server/tests/Serve100.Tests/ExileReconnectTests.cs
+	Game	Server/src/Serve100.Game/LocalSemiRaidRetry.cs		有变		2	Server/tests/Serve100.Tests/ExileReconnectTests.cs,Server/tests/Serve100.Tests/LocalSemiRaidRetryTests.cs
+B08	Game	Server/src/Serve100.Game/LocalSeriaExchange.cs				1	Server/tests/Serve100.Tests/SeriaExchangeTests.cs
+F01	Game	Server/src/Serve100.Game/LocalServerActivities.cs				6	Server/tests/Serve100.Tests/AutomaticRepairTests.cs,Server/tests/Serve100.Tests/FastJarServiceTests.cs,Server/tests/Serve100.Tests/FateHostTests.cs,Server/tests/Serve100.Tests/FateProtocolTests.cs
+C15	Game	Server/src/Serve100.Game/LocalSevenBuffService.cs				1	Server/tests/Serve100.Tests/SevenBuffServiceTests.cs
+C03	Game	Server/src/Serve100.Game/LocalSharedMaterials.cs				7	Server/tests/Serve100.Tests/AssetsTests.NativeWeaponLogin.cs,Server/tests/Serve100.Tests/DisassemblyMaterialTests.cs,Server/tests/Serve100.Tests/FateRewardBoxGameTests.cs,Server/tests/Serve100.Tests/ItemQuickSlotsTests.cs
+E05	Game	Server/src/Serve100.Game/LocalSirocoChallenge.cs				2	Server/tests/Serve100.Tests/LegacyRaidDungeonTests.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.SirocoChallenge.cs
+E06	Game	Server/src/Serve100.Game/LocalSirocoDamage.cs		有变		1	Server/tests/Serve100.Tests/LocalDungeonSettlementTests.SirocoRaid.cs
+E06	Game	Server/src/Serve100.Game/LocalSirocoRun.cs		有变		4	Server/tests/Serve100.Tests/LocalDungeonSettlementTests.SirocoRaid.cs,Server/tests/Serve100.Tests/RaidCardTests.cs,Server/tests/Serve100.Tests/RaidDirectoryTests.cs,Server/tests/Serve100.Tests/SirocoPacketTests.cs
+A02,A05	Game	Server/src/Serve100.Game/LocalSkillBuilds.cs				8	Server/tests/Serve100.Tests/DatabaseMigrationTests.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.SkillCommands.cs,Server/tests/Serve100.Tests/LocalCrystalContractHostTests.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.DuelBuilds.cs
+A05	Game	Server/src/Serve100.Game/LocalSkillMaster.cs				1	Server/tests/Serve100.Tests/LocalSkillMasterTests.cs
+A05	Game	Server/src/Serve100.Game/LocalSkillMaterialConsume.cs				1	Server/tests/Serve100.Tests/SkillMaterialConsumptionTests.cs
+A05	Game	Server/src/Serve100.Game/LocalSkillResetRules.cs				7	Server/tests/Serve100.Tests/LocalEntryHostTests.TpSkills.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.AwakeningRecovery.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.DuelBuilds.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.SkillLocks.cs
+A02,A05	Game	Server/src/Serve100.Game/LocalSkillStyleState.cs				1	Server/tests/Serve100.Tests/LocalSkillMasterTests.cs
+A02,A05	Game	Server/src/Serve100.Game/LocalSkillStyles.cs				4	Server/tests/Serve100.Tests/LocalGameplayRulesTests.AdvancementSkills.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.AwakeningRecovery.cs,Server/tests/Serve100.Tests/LocalSkillStylePurchaseTests.cs,Server/tests/Serve100.Tests/LocalSkillStyleStateTests.cs
+A02,A05	Game	Server/src/Serve100.Game/LocalSkills.cs		有变		30	Server/tests/Serve100.Tests/AvatarAbilityChangeTests.cs,Server/tests/Serve100.Tests/DplQuestTicketTests.cs,Server/tests/Serve100.Tests/DuelTrainingPersistenceTests.cs,Server/tests/Serve100.Tests/DuelTrainingSkillsTests.cs
+C14	Game	Server/src/Serve100.Game/LocalSocial.cs		有变		0	
+C03	Game	Server/src/Serve100.Game/LocalSpecialAssets.Moves.cs				9	Server/tests/Serve100.Tests/AssetsTests.SealingOnWear.cs,Server/tests/Serve100.Tests/AuraSkinTests.cs,Server/tests/Serve100.Tests/AvatarCloneMoveTests.cs,Server/tests/Serve100.Tests/CashAvatarCapacityTests.cs
+C03	Game	Server/src/Serve100.Game/LocalSpecialAssets.cs				53	Server/tests/Serve100.Tests/AbsoluteAvatarTests.cs,Server/tests/Serve100.Tests/AssetsTests.SealingOnWear.cs,Server/tests/Serve100.Tests/AssetsTests.SortOrders.cs,Server/tests/Serve100.Tests/AuraSkinTests.cs
+C03	Game	Server/src/Serve100.Game/LocalSpecialAssetsExecutor.cs				7	Server/tests/Serve100.Tests/AuraSkinTests.cs,Server/tests/Serve100.Tests/AvatarCloneMoveTests.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.cs
+C03	Game	Server/src/Serve100.Game/LocalSpecialReceiptRules.cs		有变		0	
+E18	Game	Server/src/Serve100.Game/LocalSpiritHeaven.cs				2	Server/tests/Serve100.Tests/LocalDungeonSettlementTests.SpiritHeaven.cs,Server/tests/Serve100.Tests/SpiritHeavenTests.cs
+E25	Game	Server/src/Serve100.Game/LocalStormLane.cs				4	Server/tests/Serve100.Tests/BattlePassCombatProofTests.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.StormLane.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.StormLaneHidden.cs,Server/tests/Serve100.Tests/StormLaneTests.cs
+F05	Game	Server/src/Serve100.Game/LocalSupportGift.cs		有变		6	Server/tests/Serve100.Tests/AdventureStoreTests.Attendance.cs,Server/tests/Serve100.Tests/AdventureStoreTests.Native.cs,Server/tests/Serve100.Tests/AdventureStoreTests.Support.cs,Server/tests/Serve100.Tests/BurningFatigueTests.cs
+D18	Game	Server/src/Serve100.Game/LocalTalisman.cs		有变		3	Server/tests/Serve100.Tests/EvildomWarTests.cs,Server/tests/Serve100.Tests/ExileRuneTests.cs,Server/tests/Serve100.Tests/TalismanTests.cs
+C16	Game	Server/src/Serve100.Game/LocalTeleport.cs		有变		3	Server/tests/Serve100.Tests/LocalGmHostTests.cs,Server/tests/Serve100.Tests/LocalPrivilegeTests.cs,Server/tests/Serve100.Tests/LocalTeleportTests.cs
+E19	Game	Server/src/Serve100.Game/LocalTournamentExit.cs				2	Server/tests/Serve100.Tests/GameplayFullFlowTests.cs,Server/tests/Serve100.Tests/TournamentGameplayTests.cs
+A11,C16	Game	Server/src/Serve100.Game/LocalTownRoutes.cs				76	Server/tests/Serve100.Tests/CargoStageGiftTests.cs,Server/tests/Serve100.Tests/ContainerCouponTests.cs,Server/tests/Serve100.Tests/DatabaseMigrationTests.cs,Server/tests/Serve100.Tests/DisguiseTests.cs
+H01	Game	Server/src/Serve100.Game/LocalTrade.cs				0	
+B01	Game	Server/src/Serve100.Game/LocalTutorial.cs				2	Server/tests/Serve100.Tests/RaidPacketTests.cs,Server/tests/Serve100.Tests/TutorialTests.cs
+D12	Game	Server/src/Serve100.Game/LocalUniqueAvatar.cs				2	Server/tests/Serve100.Tests/PotionTests.cs,Server/tests/Serve100.Tests/UniqueAvatarTests.cs
+D12	Game	Server/src/Serve100.Game/LocalUniqueAvatarAction.cs				1	Server/tests/Serve100.Tests/UniqueAvatarActionTests.cs
+A02	Game	Server/src/Serve100.Game/LocalUpgradePotion.cs				1	Server/tests/Serve100.Tests/EquipmentCraftTests.UpgradePotions.cs
+E17	Game	Server/src/Serve100.Game/LocalValleyTower.cs				2	Server/tests/Serve100.Tests/LocalDungeonSettlementTests.ValleyTower.cs,Server/tests/Serve100.Tests/ValleyTowerTests.cs
+A08	Game	Server/src/Serve100.Game/LocalWeaponQualification.cs				39	Server/tests/Serve100.Tests/AssetsTests.cs,Server/tests/Serve100.Tests/BuffRegistrationTests.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.GiftLifetimes.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.GiftUpgrades.cs
+D11	Game	Server/src/Serve100.Game/LocalWeaponSkin.cs				1	Server/tests/Serve100.Tests/WeaponSkinTests.cs
+F20	Game	Server/src/Serve100.Game/LocalWeeklyMission.cs		有变		1	Server/tests/Serve100.Tests/WeeklyMissionTests.cs
+E13	Game	Server/src/Serve100.Game/LocalWeiyang.cs		有变		2	Server/tests/Serve100.Tests/LocalWeiyangTests.cs,Server/tests/Serve100.Tests/WeiyangRuleTests.cs
+E13	Game	Server/src/Serve100.Game/LocalWeiyangCraft.cs		有变		1	Server/tests/Serve100.Tests/WeiyangCraftFlowTests.cs
+E13	Game	Server/src/Serve100.Game/LocalWeiyangData.cs		有变		1	Server/tests/Serve100.Tests/WeiyangRuleTests.cs
+E13	Game	Server/src/Serve100.Game/LocalWeiyangDrops.cs		有变		0	
+E13	Game	Server/src/Serve100.Game/LocalWeiyangOdd.cs		有变		2	Server/tests/Serve100.Tests/LocalWeiyangCraftPacketTests.cs,Server/tests/Serve100.Tests/WeiyangRuleTests.cs
+E13	Game	Server/src/Serve100.Game/LocalWeiyangReturn.cs		有变		2	Server/tests/Serve100.Tests/WeiyangCraftFlowTests.cs,Server/tests/Serve100.Tests/WeiyangRuleTests.cs
+E13	Game	Server/src/Serve100.Game/LocalWeiyangStory.cs		有变		2	Server/tests/Serve100.Tests/LocalDungeonSettlementTests.Weiyang.cs,Server/tests/Serve100.Tests/LocalWeiyangTests.cs
+E13	Game	Server/src/Serve100.Game/LocalWeiyangTicket.cs		有变		3	Server/tests/Serve100.Tests/LocalWeiyangTests.cs,Server/tests/Serve100.Tests/WeiyangCraftFlowTests.cs,Server/tests/Serve100.Tests/WeiyangRuleTests.cs
+E26	Game	Server/src/Serve100.Game/LocalWisdom.Pillar.cs				0	
+E26	Game	Server/src/Serve100.Game/LocalWisdom.cs		有变		1	Server/tests/Serve100.Tests/WisdomTests.cs
+E26	Game	Server/src/Serve100.Game/LocalWisdomPotion.cs				1	Server/tests/Serve100.Tests/WisdomTests.Potion.cs
+E26	Game	Server/src/Serve100.Game/LocalWisdomStory.cs		有变		2	Server/tests/Serve100.Tests/LocalDungeonSettlementTests.WisdomStory.cs,Server/tests/Serve100.Tests/MainlineDungeonResourceTests.WisdomIntroduction.cs
+H04	Game	Server/src/Serve100.Game/LocalWiseDnfLife.cs		有变		2	Server/tests/Serve100.Tests/WisdomTests.cs,Server/tests/Serve100.Tests/WiseDnfLifeTests.cs
+G07	Game	Server/src/Serve100.Game/ResourcePins.cs				17	Server/tests/Serve100.Tests/AutomaticRepairTests.cs,Server/tests/Serve100.Tests/CashGoldPurchaseTests.cs,Server/tests/Serve100.Tests/DisassemblyMaterialTests.cs,Server/tests/Serve100.Tests/EquipmentCraftResourceTests.cs
+G05	Game	Server/src/Serve100.Game/SampleAdjustment.cs				1	Server/tests/Serve100.Tests/SharedBoundaryTests.cs
+G05	Game	Server/src/Serve100.Game/SampleCounter.cs				6	Server/tests/Serve100.Tests/BatTests.cs,Server/tests/Serve100.Tests/CommitDiagnosticTests.cs,Server/tests/Serve100.Tests/CounterTests.cs,Server/tests/Serve100.Tests/PublicationTests.cs
+D03	Host	Server/src/Serve100.Host/AdjustmentModule.cs				1	Server/tests/Serve100.Tests/SharedBoundaryTests.cs
+C18,C19,C20	Host	Server/src/Serve100.Host/AdventureResources.cs				0	
+G05	Host	Server/src/Serve100.Host/BoundedConsoleTextWriter.cs				1	Server/tests/Serve100.Tests/BoundedConsoleTests.cs
+G06	Host	Server/src/Serve100.Host/ClientLaunchPreparation.cs				5	Server/tests/Serve100.Tests/BatTests.cs,Server/tests/Serve100.Tests/ClientSourcePackageTests.cs,Server/tests/Serve100.Tests/InputPreflightTests.cs,Server/tests/Serve100.Tests/LocalEntryHostTests.cs
+G06	Host	Server/src/Serve100.Host/ClientSourcePackage.cs				1	Server/tests/Serve100.Tests/ClientSourcePackageTests.cs
+G05	Host	Server/src/Serve100.Host/CounterModule.cs				3	Server/tests/Serve100.Tests/CommitDiagnosticTests.cs,Server/tests/Serve100.Tests/CounterTests.cs,Server/tests/Serve100.Tests/SharedBoundaryTests.cs
+G02	Host	Server/src/Serve100.Host/EffectiveConfiguration.cs				114	Server/tests/Serve100.Tests/ArcadeResourceTests.cs,Server/tests/Serve100.Tests/AutomaticRepairTests.cs,Server/tests/Serve100.Tests/AvatarDyeTests.cs,Server/tests/Serve100.Tests/BatTests.cs
+G03	GM	Server/src/Serve100.Host/GmClientIndexCommand.cs				0	
+G03	GM	Server/src/Serve100.Host/GmDropPreview.cs				0	
+G03	GM	Server/src/Serve100.Host/GmNativeCatalog.cs		有变		0	
+G03	GM	Server/src/Serve100.Host/GmNativeCharacter.Account.cs		有变		1	Server/tests/Serve100.Tests/PetHatchTests.cs
+G03	GM	Server/src/Serve100.Host/GmNativeCharacter.Dungeon.cs		有变		0	
+G03	GM	Server/src/Serve100.Host/GmNativeCharacter.Growth.cs				0	
+G03	GM	Server/src/Serve100.Host/GmNativeCharacter.cs		有变		0	
+G03	GM	Server/src/Serve100.Host/GmNativeGlobal.Account.cs				0	
+F01,G03	GM	Server/src/Serve100.Host/GmNativeGlobal.Events.cs				0	
+G03	GM	Server/src/Serve100.Host/GmNativeGlobal.Guild.cs		有变		0	
+G03	GM	Server/src/Serve100.Host/GmNativeGlobal.cs		有变		0	
+G03	GM	Server/src/Serve100.Host/GmNativeItems.Equipment.cs		有变		77	Server/tests/Serve100.Tests/AssetsTests.ItemProtection.cs,Server/tests/Serve100.Tests/AssetsTests.SealingOnWear.cs,Server/tests/Serve100.Tests/AssetsTests.SortOrders.cs,Server/tests/Serve100.Tests/AvatarDisassemblyTests.cs
+G03	GM	Server/src/Serve100.Host/GmNativeItems.Grant.cs		有变		0	
+G03	GM	Server/src/Serve100.Host/GmNativeItems.cs		有变		0	
+G03	GM	Server/src/Serve100.Host/GmRoleArchive.cs		有变		0	
+G03	GM	Server/src/Serve100.Host/GmRoleRestore.cs		有变		0	
+G03	GM	Server/src/Serve100.Host/GmWebCargo.cs		有变		0	
+G03	GM	Server/src/Serve100.Host/GmWebDungeons.cs		有变		0	
+G03	GM	Server/src/Serve100.Host/GmWebItems.cs		有变		120	Server/tests/Serve100.Tests/AbsoluteAvatarTests.cs,Server/tests/Serve100.Tests/AdventureStoreTests.Blacklist.cs,Server/tests/Serve100.Tests/AdventureStoreTests.LiveEdit.cs,Server/tests/Serve100.Tests/AssetsTests.cs
+G03	GM	Server/src/Serve100.Host/GmWebMailDelete.cs				0	
+G03	GM	Server/src/Serve100.Host/GmWebMainQuests.cs		有变		0	
+G03	GM	Server/src/Serve100.Host/GmWebManageItems.cs		有变		0	
+G03	GM	Server/src/Serve100.Host/GmWebMarket.cs				0	
+G03	GM	Server/src/Serve100.Host/GmWebNative.cs		有变		0	
+G03	GM	Server/src/Serve100.Host/GmWebNativeStats.cs		有变		0	
+G03	GM	Server/src/Serve100.Host/GmWebOperations.cs		有变		0	
+G03	GM	Server/src/Serve100.Host/GmWebQuotas.cs		有变		0	
+G03	GM	Server/src/Serve100.Host/GmWebSaveValues.Adventure.cs		有变		0	
+G03	GM	Server/src/Serve100.Host/GmWebSaveValues.cs		有变		0	
+G03	GM	Server/src/Serve100.Host/GmWebService.cs		有变		0	
+G03	GM	Server/src/Serve100.Host/GmWebSoloRoom.cs		有变		0	
+G03	GM	Server/src/Serve100.Host/GmWebTransfers.cs		有变		0	
+G03	GM	Server/src/Serve100.Host/GmWebWardrobe.cs		有变		0	
+G03	GM	Server/src/Serve100.Host/GmWebWeiyang.cs		有变		0	
+G05	Host	Server/src/Serve100.Host/GoldenReplay.cs				0	
+G07	Host	Server/src/Serve100.Host/InputPreflight.cs				3	Server/tests/Serve100.Tests/ClientSourcePackageTests.cs,Server/tests/Serve100.Tests/InputPreflightTests.cs,Server/tests/Serve100.Tests/PvfStartupIntegrityTests.cs
+G03	Host	Server/src/Serve100.Host/ItemIconService.cs		有变		0	
+E16	Host	Server/src/Serve100.Host/LocalAbaddonModule.cs			536	2	Server/tests/Serve100.Tests/LocalDungeonSettlementTests.AbaddonTcp.cs,Server/tests/Serve100.Tests/NativeInventorySocialProbeTests.cs
+D12	Host	Server/src/Serve100.Host/LocalAbsoluteAvatarModule.cs			511	2	Server/tests/Serve100.Tests/AbsoluteAvatarTests.cs,Server/tests/Serve100.Tests/NativePaddedRequestTests.cs
+G01	Host	Server/src/Serve100.Host/LocalActorProjection.cs		有变		3	Server/tests/Serve100.Tests/AdventureStoreTests.Proficiency.cs,Server/tests/Serve100.Tests/DisguiseTests.cs,Server/tests/Serve100.Tests/QuestTicketResourceTests.cs
+C18,C19,C20	Host	Server/src/Serve100.Host/LocalAdventureModule.cs		有变	546	4	Server/tests/Serve100.Tests/AdventureStoreTests.BattlePass.cs,Server/tests/Serve100.Tests/AdventureStoreTests.LiveEdit.cs,Server/tests/Serve100.Tests/AdventureStoreTests.Native.cs,Server/tests/Serve100.Tests/AdventureStoreTests.Proficiency.cs
+C07	Host	Server/src/Serve100.Host/LocalAncientHeroLuckyBoxModule.cs		有变	544	2	Server/tests/Serve100.Tests/LocalAncientHeroLuckyBoxHostTests.cs,Server/tests/Serve100.Tests/NativePaddedRequestTests.cs
+A06	Host	Server/src/Serve100.Host/LocalArcadeModule.cs			496	3	Server/tests/Serve100.Tests/DuelTrainingPersistenceTests.Tcp.cs,Server/tests/Serve100.Tests/LocalEntryTests.cs,Server/tests/Serve100.Tests/NativeInventorySocialProbeTests.cs
+C01	Host	Server/src/Serve100.Host/LocalAssetsModule.cs		有变	485,486	51	Server/tests/Serve100.Tests/AccountCargoGoldTests.cs,Server/tests/Serve100.Tests/AssetsTests.ItemProtection.cs,Server/tests/Serve100.Tests/AssetsTests.NativeWeaponLogin.cs,Server/tests/Serve100.Tests/AssetsTests.SealingOnWear.cs
+D11	Host	Server/src/Serve100.Host/LocalAuraSkinModule.cs		有变	508,554	1	Server/tests/Serve100.Tests/AuraSkinTests.cs
+D01	Host	Server/src/Serve100.Host/LocalAutomaticRepairModule.cs			550,551	4	Server/tests/Serve100.Tests/AutomaticRepairTests.cs,Server/tests/Serve100.Tests/FastJarServiceTests.cs,Server/tests/Serve100.Tests/HpMpRecoveryTests.cs,Server/tests/Serve100.Tests/SevenBuffServiceTests.cs
+D13	Host	Server/src/Serve100.Host/LocalAvatarAbilityChangeModule.cs			506	2	Server/tests/Serve100.Tests/AvatarAbilityChangeTests.cs,Server/tests/Serve100.Tests/NativeInventorySocialProbeTests.cs
+D12,F10	Host	Server/src/Serve100.Host/LocalAvatarCompoundModule.cs			510	2	Server/tests/Serve100.Tests/AvatarCompoundTests.cs,Server/tests/Serve100.Tests/NativeInventorySocialProbeTests.cs
+D12	Host	Server/src/Serve100.Host/LocalAvatarConversionModule.cs			509	2	Server/tests/Serve100.Tests/AvatarConversionTests.Beast.cs,Server/tests/Serve100.Tests/AvatarConversionTests.cs
+D14	Host	Server/src/Serve100.Host/LocalAvatarDisassemblyModule.cs			512	2	Server/tests/Serve100.Tests/AvatarDisassemblyTests.cs,Server/tests/Serve100.Tests/NativeInventorySocialProbeTests.cs
+D14	Host	Server/src/Serve100.Host/LocalAvatarDrillModule.cs			513	3	Server/tests/Serve100.Tests/AvatarDrillTests.cs,Server/tests/Serve100.Tests/AvatarEmblemTests.cs,Server/tests/Serve100.Tests/NativePaddedRequestTests.cs
+D13	Host	Server/src/Serve100.Host/LocalAvatarDyeModule.cs			503	2	Server/tests/Serve100.Tests/AvatarDyeTests.cs,Server/tests/Serve100.Tests/NativeInventorySocialProbeTests.cs
+F02	Host	Server/src/Serve100.Host/LocalBattlePassFeedback.cs				0	
+F02	Host	Server/src/Serve100.Host/LocalBattlePassModule.cs			547	6	Server/tests/Serve100.Tests/AdventureStoreTests.BattlePass.cs,Server/tests/Serve100.Tests/BattlePassMissionProtocolTests.cs,Server/tests/Serve100.Tests/BattlePassSocialTests.cs,Server/tests/Serve100.Tests/BattlePassTests.cs
+C19,D05,E12	Host	Server/src/Serve100.Host/LocalBlackCrowEliteModule.cs		有变	566	1	Server/tests/Serve100.Tests/BlackCrowEliteTests.cs
+D05,E12	Host	Server/src/Serve100.Host/LocalBlackCrowModule.cs		有变	565	2	Server/tests/Serve100.Tests/BlackCrowEliteTests.cs,Server/tests/Serve100.Tests/BlackCrowTests.cs
+C14	Host	Server/src/Serve100.Host/LocalBlacklistModule.cs		有变	494	1	Server/tests/Serve100.Tests/AdventureStoreTests.Blacklist.cs
+A07	Host	Server/src/Serve100.Host/LocalBuffRegistrationModule.cs		有变	553	3	Server/tests/Serve100.Tests/BuffRegistrationTests.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.cs,Server/tests/Serve100.Tests/NativePaddedRequestTests.cs
+H05	Host	Server/src/Serve100.Host/LocalBurningFatigueModule.cs				2	Server/tests/Serve100.Tests/BurningFatigueTests.cs,Server/tests/Serve100.Tests/NativePaddedRequestTests.cs
+G01	Host	Server/src/Serve100.Host/LocalChannelCatalog.cs		有变		13	Server/tests/Serve100.Tests/ExileReconnectTests.cs,Server/tests/Serve100.Tests/ExpertJobTests.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.cs,Server/tests/Serve100.Tests/LocalChannelTests.cs
+A01	Host	Server/src/Serve100.Host/LocalCharacterOrderModule.cs			519	0	
+C06	Host	Server/src/Serve100.Host/LocalCharacterRenameModule.cs			518	1	Server/tests/Serve100.Tests/LocalCharacterRenameTests.cs
+A03	Host	Server/src/Serve100.Host/LocalClassChangeModule.cs			489	3	Server/tests/Serve100.Tests/GameplayFullFlowTests.cs,Server/tests/Serve100.Tests/NativePaddedRequestTests.cs,Server/tests/Serve100.Tests/TutorialTests.cs
+C01	Host	Server/src/Serve100.Host/LocalCommerceModule.cs		有变	487,569	25	Server/tests/Serve100.Tests/AutomaticRepairTests.cs,Server/tests/Serve100.Tests/CargoStageGiftTests.cs,Server/tests/Serve100.Tests/CashFatigueProtocolTests.cs,Server/tests/Serve100.Tests/CashFatiguePurchaseTests.cs
+C14	Host	Server/src/Serve100.Host/LocalCommunicatorModule.cs			492	3	Server/tests/Serve100.Tests/AvatarConversionTests.Beast.cs,Server/tests/Serve100.Tests/AvatarConversionTests.cs,Server/tests/Serve100.Tests/MainlineCommunicatorTests.cs
+C03	Host	Server/src/Serve100.Host/LocalContainerCouponModule.cs			504	1	Server/tests/Serve100.Tests/ContainerCouponTests.cs
+C09	Host	Server/src/Serve100.Host/LocalCrystalContractModule.cs			552	1	Server/tests/Serve100.Tests/LocalCrystalContractHostTests.cs
+F06	Host	Server/src/Serve100.Host/LocalDailyAttendanceModule.cs			562	1	Server/tests/Serve100.Tests/DailyAttendanceTests.cs
+A10	Host	Server/src/Serve100.Host/LocalDeathLifecycle.cs		有变		10	Server/tests/Serve100.Tests/DungeonDropIntegrationTests.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.AbaddonTcp.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.SpiritHeaven.cs
+C12	Host	Server/src/Serve100.Host/LocalDisguiseModule.cs			522	2	Server/tests/Serve100.Tests/DisguiseTests.cs,Server/tests/Serve100.Tests/NativeInventorySocialProbeTests.cs
+A06	Host	Server/src/Serve100.Host/LocalDuelLobby.cs				1	Server/tests/Serve100.Tests/ArcadeResourceTests.cs
+B12	Host	Server/src/Serve100.Host/LocalDungeonCombatModule.cs		有变	525	26	Server/tests/Serve100.Tests/AdventureStoreTests.Proficiency.cs,Server/tests/Serve100.Tests/DungeonDropIntegrationTests.cs,Server/tests/Serve100.Tests/DungeonPassiveCombatTests.Standalone.cs,Server/tests/Serve100.Tests/FrostGateTests.cs
+B12	Host	Server/src/Serve100.Host/LocalDungeonDropsModule.cs		有变	525	7	Server/tests/Serve100.Tests/DungeonDropIntegrationTests.cs,Server/tests/Serve100.Tests/DungeonDropTests.Timed.cs,Server/tests/Serve100.Tests/DungeonDropTests.cs,Server/tests/Serve100.Tests/ExileRuneTests.cs
+B13	Host	Server/src/Serve100.Host/LocalDungeonFlow.cs		有变		1	Server/tests/Serve100.Tests/LocalDungeonSettlementTests.SpecialAssets.cs
+B07,B10,B13	Host	Server/src/Serve100.Host/LocalDungeonSettlementModule.cs		有变	525	24	Server/tests/Serve100.Tests/FateHostTests.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.AbaddonTcp.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.Cinematic.cs
+B09,B10	Host	Server/src/Serve100.Host/LocalDungeonSpecialRewardsModule.cs		有变	526	3	Server/tests/Serve100.Tests/GameplayFullFlowTests.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.GhentSpecial.cs,Server/tests/Serve100.Tests/OculusSettlementTests.cs
+D09,D14,D15	Host	Server/src/Serve100.Host/LocalEmblemCompoundModule.cs			515	3	Server/tests/Serve100.Tests/AvatarEmblemTests.cs,Server/tests/Serve100.Tests/EmblemCompoundTests.cs,Server/tests/Serve100.Tests/NativePaddedRequestTests.cs
+D09,D14,D15	Host	Server/src/Serve100.Host/LocalEmblemModule.cs			514	2	Server/tests/Serve100.Tests/AvatarEmblemTests.cs,Server/tests/Serve100.Tests/NativePaddedRequestTests.cs
+A11,G01	Host	Server/src/Serve100.Host/LocalEntryModule.cs		有变	486	78	Server/tests/Serve100.Tests/AdventureStoreTests.Native.cs,Server/tests/Serve100.Tests/AdventureStoreTests.Proficiency.cs,Server/tests/Serve100.Tests/AssetsTests.NativeWeaponLogin.cs,Server/tests/Serve100.Tests/AssetsTests.cs
+A11	Host	Server/src/Serve100.Host/LocalEntryOptions.cs				2	Server/tests/Serve100.Tests/ConfigurationTests.cs,Server/tests/Serve100.Tests/LocalGmWireTests.cs
+D02,D04,D05,D06,D09	Host	Server/src/Serve100.Host/LocalEquipmentCraftModule.cs			487	3	Server/tests/Serve100.Tests/CommerceIntegrationTests.cs,Server/tests/Serve100.Tests/EquipmentCraftPacketTests.cs,Server/tests/Serve100.Tests/NativePaddedRequestTests.cs
+B12,D01	Host	Server/src/Serve100.Host/LocalEquipmentDurabilityModule.cs			507	0	
+E11	Host	Server/src/Serve100.Host/LocalEvildomWarModule.cs		有变	563	1	Server/tests/Serve100.Tests/EvildomWarTests.cs
+E10	Host	Server/src/Serve100.Host/LocalExileModule.cs		有变	564	3	Server/tests/Serve100.Tests/ExileReconnectTests.cs,Server/tests/Serve100.Tests/ExileRuneTests.cs,Server/tests/Serve100.Tests/ExileTests.cs
+A02	Host	Server/src/Serve100.Host/LocalExperienceItemModule.cs			523	3	Server/tests/Serve100.Tests/CommerceIntegrationTests.cs,Server/tests/Serve100.Tests/ExperienceBookTests.cs,Server/tests/Serve100.Tests/ExperienceItemProtocolTests.cs
+D08	Host	Server/src/Serve100.Host/LocalExpertJobModule.cs		有变	534	2	Server/tests/Serve100.Tests/ExpertJobTests.cs,Server/tests/Serve100.Tests/WeiyangCraftFlowTests.cs
+F03	Host	Server/src/Serve100.Host/LocalFateBoxModule.cs		有变	569	3	Server/tests/Serve100.Tests/CommerceIntegrationTests.cs,Server/tests/Serve100.Tests/FateHostTests.cs,Server/tests/Serve100.Tests/FateRewardBoxTcpTests.cs
+C21,F03	Host	Server/src/Serve100.Host/LocalFateExchangeModule.cs			487,488	7	Server/tests/Serve100.Tests/CommerceIntegrationTests.cs,Server/tests/Serve100.Tests/FateExchangeProtocolTests.cs,Server/tests/Serve100.Tests/FateExchangeTcpTests.cs,Server/tests/Serve100.Tests/FateRewardBoxTcpTests.cs
+F03	Host	Server/src/Serve100.Host/LocalFateModule.cs		有变	569	5	Server/tests/Serve100.Tests/CommerceIntegrationTests.cs,Server/tests/Serve100.Tests/FateHostTests.cs,Server/tests/Serve100.Tests/FateStoryCloseTests.cs,Server/tests/Serve100.Tests/MiningTests.cs
+A10	Host	Server/src/Serve100.Host/LocalFatigueItemModule.cs			500	1	Server/tests/Serve100.Tests/FatigueItemProtocolTests.cs
+E26,F08	Host	Server/src/Serve100.Host/LocalFissureWatcherModule.cs		有变	545	1	Server/tests/Serve100.Tests/FissureWatcherTests.cs
+C14	Host	Server/src/Serve100.Host/LocalFriendService.cs				0	
+G03	GM	Server/src/Serve100.Host/LocalGmModule.cs		有变		1	Server/tests/Serve100.Tests/LocalGmHostTests.cs
+G03	GM	Server/src/Serve100.Host/LocalGmOperatorService.Events.cs		有变		0	
+G03	GM	Server/src/Serve100.Host/LocalGmOperatorService.LiveEdit.cs		有变		0	
+G03	GM	Server/src/Serve100.Host/LocalGmOperatorService.Mail.cs				0	
+G03	GM	Server/src/Serve100.Host/LocalGmOperatorService.Notifications.cs				0	
+G03	GM	Server/src/Serve100.Host/LocalGmOperatorService.Outbox.cs				0	
+G03	GM	Server/src/Serve100.Host/LocalGmOperatorService.Ozma.cs		有变		0	
+G03	GM	Server/src/Serve100.Host/LocalGmOperatorService.WebValues.cs		有变		0	
+G03	GM	Server/src/Serve100.Host/LocalGmOperatorService.Wisdom.cs				0	
+G03	GM	Server/src/Serve100.Host/LocalGmOperatorService.cs		有变		1	Server/tests/Serve100.Tests/LocalGmHostTests.MailMatrix.cs
+H07	Host	Server/src/Serve100.Host/LocalGoldExpansionModule.cs			490	2	Server/tests/Serve100.Tests/CommerceIntegrationTests.GoldExpansion.cs,Server/tests/Serve100.Tests/OculusPartyTests.cs
+C13	Host	Server/src/Serve100.Host/LocalGuildModule.cs			558	1	Server/tests/Serve100.Tests/LocalGuildLifecycleTests.cs
+A10,C12	Host	Server/src/Serve100.Host/LocalHpMpModule.cs			551	2	Server/tests/Serve100.Tests/HpMpRecoveryTests.cs,Server/tests/Serve100.Tests/NativeInventorySocialProbeTests.cs
+C03	Host	Server/src/Serve100.Host/LocalInventoryAcquisitionModule.cs			569	3	Server/tests/Serve100.Tests/BattlePassTests.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.cs,Server/tests/Serve100.Tests/ItemQuickSlotsTests.cs
+C03	Host	Server/src/Serve100.Host/LocalItemProtectionModule.cs		有变		1	Server/tests/Serve100.Tests/AssetsTests.ItemProtection.cs
+A02	Host	Server/src/Serve100.Host/LocalLevel100CapsuleModule.cs			499	1	Server/tests/Serve100.Tests/Level100CapsuleProtocolTests.cs
+F04	Host	Server/src/Serve100.Host/LocalLevelTicketModule.cs			524	2	Server/tests/Serve100.Tests/CommerceIntegrationTests.cs,Server/tests/Serve100.Tests/LevelTicketTests.cs
+E14	Host	Server/src/Serve100.Host/LocalLostLandModule.cs		有变	537	1	Server/tests/Serve100.Tests/LostLandRouteTests.cs
+C08	Host	Server/src/Serve100.Host/LocalLotteryModule.cs			487	2	Server/tests/Serve100.Tests/LocalLotteryTests.cs,Server/tests/Serve100.Tests/NativePaddedRequestTests.cs
+H03	Host	Server/src/Serve100.Host/LocalMileageLedger.cs				1	Server/tests/Serve100.Tests/MileageLedgerTests.cs
+H03	Host	Server/src/Serve100.Host/LocalMileageModule.cs		有变	501	3	Server/tests/Serve100.Tests/CashNameTagIntegrationTests.cs,Server/tests/Serve100.Tests/MileageBagProtocolTests.cs,Server/tests/Serve100.Tests/MileageLedgerTests.cs
+H02	Host	Server/src/Serve100.Host/LocalMiningCarbonModule.cs			502	1	Server/tests/Serve100.Tests/MiningCarbonTests.cs
+D03	Host	Server/src/Serve100.Host/LocalMythConversionModule.cs		有变	531	1	Server/tests/Serve100.Tests/MythConversionTests.cs
+G01	Host	Server/src/Serve100.Host/LocalNativeGapModule.cs		有变	569	3	Server/tests/Serve100.Tests/AdventureStoreTests.Native.cs,Server/tests/Serve100.Tests/BlackCrowEliteTests.cs,Server/tests/Serve100.Tests/NativePaddedRequestTests.cs
+E09	Host	Server/src/Serve100.Host/LocalOculusModule.cs		有变	497	4	Server/tests/Serve100.Tests/LocalEntryTests.cs,Server/tests/Serve100.Tests/OculusLayoutTests.cs,Server/tests/Serve100.Tests/OculusPartyTests.cs,Server/tests/Serve100.Tests/PartyWorldTests.cs
+B13,C15	Host	Server/src/Serve100.Host/LocalPartyDungeonModule.cs		有变	569	1	Server/tests/Serve100.Tests/PartyWorldTests.cs
+C15	Host	Server/src/Serve100.Host/LocalPartyOptions.cs				2	Server/tests/Serve100.Tests/LocalGuildLifecycleTests.cs,Server/tests/Serve100.Tests/PartyWorldTests.cs
+C15	Host	Server/src/Serve100.Host/LocalPartyRunLog.cs		有变		1	Server/tests/Serve100.Tests/LocalGmHostTests.Operations.cs
+C15	Host	Server/src/Serve100.Host/LocalPartyUdp.cs				0	
+C15	Host	Server/src/Serve100.Host/LocalPartyWorld.Dungeon.cs		有变		1	Server/tests/Serve100.Tests/PartyWorldTests.Multiplayer.cs
+C13,C15	Host	Server/src/Serve100.Host/LocalPartyWorld.Guild.cs				0	
+C15	Host	Server/src/Serve100.Host/LocalPartyWorld.Megaphone.cs		有变		0	
+C15	Host	Server/src/Serve100.Host/LocalPartyWorld.Raid.cs		有变		0	
+C14,C15	Host	Server/src/Serve100.Host/LocalPartyWorld.Social.cs		有变		0	
+C15,H01	Host	Server/src/Serve100.Host/LocalPartyWorld.Trade.cs				0	
+C15	Host	Server/src/Serve100.Host/LocalPartyWorld.cs		有变		0	
+C15	Host	Server/src/Serve100.Host/LocalPartyWorldModule.cs			559	3	Server/tests/Serve100.Tests/OculusPartyTests.cs,Server/tests/Serve100.Tests/PartyWorldTests.Megaphone.cs,Server/tests/Serve100.Tests/PartyWorldTests.cs
+F06	Host	Server/src/Serve100.Host/LocalPeriodConnectionModule.cs			561	1	Server/tests/Serve100.Tests/PeriodConnectionTests.cs
+D16	Host	Server/src/Serve100.Host/LocalPetCareModule.cs			569	1	Server/tests/Serve100.Tests/PetCareTests.cs
+D16	Host	Server/src/Serve100.Host/LocalPetHatchModule.cs			517	2	Server/tests/Serve100.Tests/NativeInventorySocialProbeTests.cs,Server/tests/Serve100.Tests/SpecialAssetsIntegrationTests.cs
+D16	Host	Server/src/Serve100.Host/LocalPetRenameModule.cs			520	2	Server/tests/Serve100.Tests/NativeInventorySocialProbeTests.cs,Server/tests/Serve100.Tests/PetRenameTests.cs
+D16	Host	Server/src/Serve100.Host/LocalPetSpeechModule.cs			521	1	Server/tests/Serve100.Tests/PetRenameTests.cs
+C04	Host	Server/src/Serve100.Host/LocalPlayerMailModule.cs			487	1	Server/tests/Serve100.Tests/CommerceIntegrationTests.cs
+C12	Host	Server/src/Serve100.Host/LocalPotionModule.cs			487	5	Server/tests/Serve100.Tests/CommerceIntegrationTests.cs,Server/tests/Serve100.Tests/DisguiseTests.cs,Server/tests/Serve100.Tests/DungeonDropIntegrationTests.cs,Server/tests/Serve100.Tests/LostLandRouteTests.cs
+C09,C10,C11,F21	Host	Server/src/Serve100.Host/LocalPremiumModule.cs			547	2	Server/tests/Serve100.Tests/LocalCrystalContractHostTests.cs,Server/tests/Serve100.Tests/LocalPremiumTests.cs
+F21	Host	Server/src/Serve100.Host/LocalPrivilegeModule.cs		有变	548	1	Server/tests/Serve100.Tests/LocalPrivilegeTests.cs
+D03	Host	Server/src/Serve100.Host/LocalQualityBoxModule.cs			505	1	Server/tests/Serve100.Tests/LocalQualityBoxTests.cs
+A14,B02	Host	Server/src/Serve100.Host/LocalQuestQuestionModule.cs			491	1	Server/tests/Serve100.Tests/MainlineQuestionTests.cs
+B05	Host	Server/src/Serve100.Host/LocalQuestTicketModule.cs			498	3	Server/tests/Serve100.Tests/NativePaddedRequestTests.cs,Server/tests/Serve100.Tests/QuestTicketProtocolTests.cs,Server/tests/Serve100.Tests/QuestTicketResourceTests.cs
+B02,B04	Host	Server/src/Serve100.Host/LocalQuestsModule.cs		有变	485	24	Server/tests/Serve100.Tests/AdventureStoreTests.Proficiency.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.cs,Server/tests/Serve100.Tests/DplQuestTicketTests.cs,Server/tests/Serve100.Tests/DuelTrainingPersistenceTests.Tcp.cs
+E08	Host	Server/src/Serve100.Host/LocalRaidAuctionModule.cs			538	1	Server/tests/Serve100.Tests/RaidCardTests.cs
+E08	Host	Server/src/Serve100.Host/LocalRaidCardsModule.cs			538	1	Server/tests/Serve100.Tests/RaidCardTests.cs
+E06,E07,E08	Host	Server/src/Serve100.Host/LocalRaidModule.Board.cs			538,560	0	
+E06,E07,E08	Host	Server/src/Serve100.Host/LocalRaidModule.Directory.cs		有变	538,560	0	
+E06,E07,E08	Host	Server/src/Serve100.Host/LocalRaidModule.Guide.cs	本机改动	有变	538,560	0	
+E06,E07,E08	Host	Server/src/Serve100.Host/LocalRaidModule.Progress.cs			538,560	0	
+E06,E07,E08	Host	Server/src/Serve100.Host/LocalRaidModule.Recruitment.cs		有变	538,560	0	
+E06,E07,E08	Host	Server/src/Serve100.Host/LocalRaidModule.Team.cs			538,560	0	
+E06,E07,E08	Host	Server/src/Serve100.Host/LocalRaidModule.cs			538,560	0	
+C08	Host	Server/src/Serve100.Host/LocalRandomBoxModule.cs			543	1	Server/tests/Serve100.Tests/LocalRandomBoxTests.cs
+	Host	Server/src/Serve100.Host/LocalRelayDirectory.cs		有变		1	Server/tests/Serve100.Tests/PartyWorldTests.Multiplayer.cs
+A10	Host	Server/src/Serve100.Host/LocalRevivalModule.cs		有变	539	27	Server/tests/Serve100.Tests/DungeonDropIntegrationTests.cs,Server/tests/Serve100.Tests/FateHostTests.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.cs,Server/tests/Serve100.Tests/LocalDungeonSelectionReturnTests.cs
+E15	Host	Server/src/Serve100.Host/LocalRubyProjection.cs				1	Server/tests/Serve100.Tests/LocalDungeonSettlementTests.RubyExtensions.cs
+E15	Host	Server/src/Serve100.Host/LocalRubyTreasureModule.cs			525	2	Server/tests/Serve100.Tests/LocalDungeonSettlementTests.RubyCompound.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.RubyExtensions.cs
+	Host	Server/src/Serve100.Host/LocalSemiRaidLobbyModule.cs		有变	565	0	
+	Host	Server/src/Serve100.Host/LocalSemiRaidParty.cs		有变		1	Server/tests/Serve100.Tests/PartyWorldTests.Multiplayer.cs
+	Host	Server/src/Serve100.Host/LocalSemiRaidReconnect.cs		有变		19	Server/tests/Serve100.Tests/BatTests.cs,Server/tests/Serve100.Tests/ConfigurationTests.cs,Server/tests/Serve100.Tests/ExileReconnectTests.cs,Server/tests/Serve100.Tests/ExperienceBookTests.cs
+C15	Host	Server/src/Serve100.Host/LocalSevenBuffModule.cs			551	3	Server/tests/Serve100.Tests/HpMpRecoveryTests.cs,Server/tests/Serve100.Tests/NativeInventorySocialProbeTests.cs,Server/tests/Serve100.Tests/SevenBuffServiceTests.cs
+	Host	Server/src/Serve100.Host/LocalShortcutService.cs		有变		1	Server/tests/Serve100.Tests/CommerceIntegrationTests.Shortcut.cs
+A02,A05	Host	Server/src/Serve100.Host/LocalSkillsModule.cs		有变	485	14	Server/tests/Serve100.Tests/AssetsTests.NativeWeaponLogin.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.cs,Server/tests/Serve100.Tests/DplQuestTicketTests.cs,Server/tests/Serve100.Tests/DuelTrainingPersistenceTests.Tcp.cs
+C14	Host	Server/src/Serve100.Host/LocalSocialModule.cs			493	1	Server/tests/Serve100.Tests/NativeInventorySocialProbeTests.cs
+C03	Host	Server/src/Serve100.Host/LocalSpecialAssetsModule.NativePet.cs			486	0	
+C03	Host	Server/src/Serve100.Host/LocalSpecialAssetsModule.cs			486	0	
+F05	Host	Server/src/Serve100.Host/LocalSupportGiftModule.cs		有变		2	Server/tests/Serve100.Tests/AdventureStoreTests.Attendance.cs,Server/tests/Serve100.Tests/AdventureStoreTests.Support.cs
+D18	Host	Server/src/Serve100.Host/LocalTalismanModule.cs		有变	533	1	Server/tests/Serve100.Tests/TalismanTests.cs
+G01	Host	Server/src/Serve100.Host/LocalTcpRelay.cs		有变		1	Server/tests/Serve100.Tests/PartyWorldTests.Multiplayer.cs
+C16	Host	Server/src/Serve100.Host/LocalTeleportModule.cs			487,557	2	Server/tests/Serve100.Tests/LocalGmHostTests.cs,Server/tests/Serve100.Tests/NativePaddedRequestTests.cs
+E19	Host	Server/src/Serve100.Host/LocalTournamentModule.cs			525	1	Server/tests/Serve100.Tests/GameplayFullFlowTests.cs
+B01	Host	Server/src/Serve100.Host/LocalTutorialModule.cs			569	1	Server/tests/Serve100.Tests/TutorialTests.cs
+D12	Host	Server/src/Serve100.Host/LocalUniqueAvatarActionModule.cs			556	1	Server/tests/Serve100.Tests/UniqueAvatarActionTests.cs
+D12	Host	Server/src/Serve100.Host/LocalUniqueAvatarModule.cs			516	2	Server/tests/Serve100.Tests/NativePaddedRequestTests.cs,Server/tests/Serve100.Tests/UniqueAvatarTests.cs
+H07	Host	Server/src/Serve100.Host/LocalVideoCommunicationModule.cs			495	1	Server/tests/Serve100.Tests/LocalVideoCommunicationTests.cs
+D11	Host	Server/src/Serve100.Host/LocalWeaponSkinModule.cs		有变	555	1	Server/tests/Serve100.Tests/WeaponSkinTests.cs
+F20	Host	Server/src/Serve100.Host/LocalWeeklyMissionModule.cs		有变	567	1	Server/tests/Serve100.Tests/WeeklyMissionTests.cs
+E13	Host	Server/src/Serve100.Host/LocalWeiyangCraftHandler.cs		有变		0	
+E13	Host	Server/src/Serve100.Host/LocalWeiyangModule.cs		有变	530	2	Server/tests/Serve100.Tests/LocalWeiyangTests.cs,Server/tests/Serve100.Tests/WeiyangCraftFlowTests.cs
+H04	Host	Server/src/Serve100.Host/LocalWiseDnfLifeModule.cs		有变		1	Server/tests/Serve100.Tests/WiseDnfLifeTests.cs
+G01	Host	Server/src/Serve100.Host/NativeClientViewFlags.cs		有变		1	Server/tests/Serve100.Tests/SupportGuideTests.cs
+F01	Host	Server/src/Serve100.Host/NativeFinishedModule.cs		有变	569	16	Server/tests/Serve100.Tests/AdventureStoreTests.Native.cs,Server/tests/Serve100.Tests/AdventureStoreTests.Support.cs,Server/tests/Serve100.Tests/BurningFatigueTests.cs,Server/tests/Serve100.Tests/DailyAttendanceTests.cs
+G01	Host	Server/src/Serve100.Host/Program.cs		有变		0	
+G07	Host	Server/src/Serve100.Host/PvfStartupIntegrity.cs		有变		1	Server/tests/Serve100.Tests/PvfStartupIntegrityTests.cs
+G02	Host	Server/src/Serve100.Host/ReleaseDatabaseCommand.cs				0	
+G01	Host	Server/src/Serve100.Host/RemoteAddressFilter.cs				0	
+G01	Host	Server/src/Serve100.Host/RemoteLogin.cs		有变		1	Server/tests/Serve100.Tests/GmWebItemTests.cs
+G01	Host	Server/src/Serve100.Host/RemoteLoginLimiter.cs		有变		1	Server/tests/Serve100.Tests/PartyWorldTests.Multiplayer.cs
+G01	Host	Server/src/Serve100.Host/Routing.cs				177	Server/tests/Serve100.Tests/AbsoluteAvatarTests.cs,Server/tests/Serve100.Tests/ActivityFixture.cs,Server/tests/Serve100.Tests/AdventureStoreTests.BattlePass.cs,Server/tests/Serve100.Tests/AdventureStoreTests.Blacklist.cs
+G05	Host	Server/src/Serve100.Host/RuntimeLogging.cs				2	Server/tests/Serve100.Tests/DiagnosticHostFailureTests.cs,Server/tests/Serve100.Tests/ServerLoggingTests.cs
+G02	Host	Server/src/Serve100.Host/SaveConversionCommand.cs				0	
+G02	Host	Server/src/Serve100.Host/ServerOptions.cs				10	Server/tests/Serve100.Tests/ConfigurationTests.cs,Server/tests/Serve100.Tests/CounterTests.cs,Server/tests/Serve100.Tests/LocalChannelTests.cs,Server/tests/Serve100.Tests/LocalEntryTests.cs
+G01	Host	Server/src/Serve100.Host/TcpServer.cs		有变		86	Server/tests/Serve100.Tests/AbsoluteAvatarTests.cs,Server/tests/Serve100.Tests/AssetsTests.cs,Server/tests/Serve100.Tests/AuraSkinTests.cs,Server/tests/Serve100.Tests/AvatarCloneMoveTests.cs
+G05	Diagnostics	Server/src/Serve100.Infrastructure/Diagnostics/BoundedLogFile.cs				1	Server/tests/Serve100.Tests/BoundedLogRetentionTests.cs
+G05	Diagnostics	Server/src/Serve100.Infrastructure/Diagnostics/DiagnosticTestAccess.cs				0	
+G05	Diagnostics	Server/src/Serve100.Infrastructure/Diagnostics/JsonLinesDiagnosticSink.cs				25	Server/tests/Serve100.Tests/AssetsTests.cs,Server/tests/Serve100.Tests/CashFatigueProtocolTests.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.GoldExpansion.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.cs
+C01	Resources	Server/src/Serve100.Infrastructure/Resources/CommerceResourceTexts.ArchivedShops.cs				0	
+C01	Resources	Server/src/Serve100.Infrastructure/Resources/CommerceResourceTexts.cs		有变		0	
+A11	Resources	Server/src/Serve100.Infrastructure/Resources/FocusedTownRoutes.cs				0	
+G03	GM	Server/src/Serve100.Infrastructure/Resources/GmItemCatalog.cs				2	Server/tests/Serve100.Tests/GmItemCatalogTests.cs,Server/tests/Serve100.Tests/GmWebServiceTests.cs
+D12	Resources	Server/src/Serve100.Infrastructure/Resources/LocalAbsoluteAvatarCatalog.cs				1	Server/tests/Serve100.Tests/AbsoluteAvatarTests.cs
+C02	Resources	Server/src/Serve100.Infrastructure/Resources/LocalAccountCargoUpgradeCatalog.cs				2	Server/tests/Serve100.Tests/AccountCargoOpeningTests.cs,Server/tests/Serve100.Tests/CashAccountCargoTests.cs
+	Resources	Server/src/Serve100.Infrastructure/Resources/LocalActivityCatalog.cs		有变		1	Server/tests/Serve100.Tests/WiseDnfLifeTests.cs
+A06	Resources	Server/src/Serve100.Infrastructure/Resources/LocalArcadeCatalog.cs				2	Server/tests/Serve100.Tests/ArcadeResourceTests.Training.cs,Server/tests/Serve100.Tests/ArcadeResourceTests.cs
+B12	Resources	Server/src/Serve100.Infrastructure/Resources/LocalAreaMonsterCardGroupingCatalog.cs				1	Server/tests/Serve100.Tests/LocalAreaMonsterCardGroupingTests.cs
+D11	Resources	Server/src/Serve100.Infrastructure/Resources/LocalAuraSkinCatalog.cs				1	Server/tests/Serve100.Tests/AuraSkinTests.cs
+D11	Resources	Server/src/Serve100.Infrastructure/Resources/LocalAvatarCloneCatalog.cs				1	Server/tests/Serve100.Tests/AvatarCloneMoveTests.cs
+D12,F10	Resources	Server/src/Serve100.Infrastructure/Resources/LocalAvatarCompoundCatalog.cs				3	Server/tests/Serve100.Tests/AbsoluteAvatarTests.cs,Server/tests/Serve100.Tests/AvatarCompoundTests.cs,Server/tests/Serve100.Tests/UniqueAvatarTests.cs
+D12	Resources	Server/src/Serve100.Infrastructure/Resources/LocalAvatarConversionCatalog.cs				2	Server/tests/Serve100.Tests/AvatarConversionTests.Beast.cs,Server/tests/Serve100.Tests/AvatarConversionTests.cs
+D14	Resources	Server/src/Serve100.Infrastructure/Resources/LocalAvatarDisassemblyCatalog.cs				1	Server/tests/Serve100.Tests/AvatarDisassemblyTests.cs
+D14	Resources	Server/src/Serve100.Infrastructure/Resources/LocalAvatarDrillCatalog.cs				1	Server/tests/Serve100.Tests/AvatarDrillTests.cs
+D13	Resources	Server/src/Serve100.Infrastructure/Resources/LocalAvatarDyeCatalog.cs				2	Server/tests/Serve100.Tests/AvatarDyeTests.cs,Server/tests/Serve100.Tests/NpcPurchaseTests.cs
+A04	Resources	Server/src/Serve100.Infrastructure/Resources/LocalAwakeningMaterialDropCatalog.A21.cs		有变		1	Server/tests/Serve100.Tests/AwakeningMaterialResourceTests.cs
+A04	Resources	Server/src/Serve100.Infrastructure/Resources/LocalAwakeningMaterialDropCatalog.cs		有变		0	
+F02	Resources	Server/src/Serve100.Infrastructure/Resources/LocalBattlePassCatalog.cs				0	
+F02	Resources	Server/src/Serve100.Infrastructure/Resources/LocalBattlePassMissionCatalog.cs				1	Server/tests/Serve100.Tests/BattlePassMissionTests.cs
+D05,E12	Resources	Server/src/Serve100.Infrastructure/Resources/LocalBlackCrowCatalog.cs		有变		3	Server/tests/Serve100.Tests/BlackCrowEliteTests.cs,Server/tests/Serve100.Tests/BlackCrowTests.cs,Server/tests/Serve100.Tests/ExileReconnectTests.cs
+C02,C06	Resources	Server/src/Serve100.Infrastructure/Resources/LocalCashAccountCargoCatalog.cs				1	Server/tests/Serve100.Tests/CashAccountCargoTests.cs
+C06,D13	Resources	Server/src/Serve100.Infrastructure/Resources/LocalCashAvatarCapacityCatalog.cs				1	Server/tests/Serve100.Tests/CashAvatarCapacityTests.cs
+C06,D13	Resources	Server/src/Serve100.Infrastructure/Resources/LocalCashAvatarCatalog.Boxes.cs				0	
+C06,D13	Resources	Server/src/Serve100.Infrastructure/Resources/LocalCashAvatarCatalog.cs				0	
+C01,C06	Resources	Server/src/Serve100.Infrastructure/Resources/LocalCashCargoCatalog.cs				1	Server/tests/Serve100.Tests/CashCargoTests.cs
+C06	Resources	Server/src/Serve100.Infrastructure/Resources/LocalCashNameTagCatalog.cs				1	Server/tests/Serve100.Tests/CashNameTagTests.cs
+A01	Resources	Server/src/Serve100.Infrastructure/Resources/LocalCharacterServiceCatalog.cs				0	
+A01	Resources	Server/src/Serve100.Infrastructure/Resources/LocalCharacterSlotCatalog.cs				0	
+A01	Resources	Server/src/Serve100.Infrastructure/Resources/LocalCharacterTemplates.cs				6	Server/tests/Serve100.Tests/ArcadeResourceTests.cs,Server/tests/Serve100.Tests/GranForestTests.cs,Server/tests/Serve100.Tests/LocalEntryAllJobsTests.cs,Server/tests/Serve100.Tests/LocalEntryHostTests.cs
+A03	Resources	Server/src/Serve100.Infrastructure/Resources/LocalClassTicketResources.cs				1	Server/tests/Serve100.Tests/LocalGameplayRulesTests.ClassTicket.cs
+B08,C01	Resources	Server/src/Serve100.Infrastructure/Resources/LocalCommerceCatalog.Craft.cs				0	
+B08,C01	Resources	Server/src/Serve100.Infrastructure/Resources/LocalCommerceCatalog.EquipmentRepair.cs				0	
+B08,C01	Resources	Server/src/Serve100.Infrastructure/Resources/LocalCommerceCatalog.GiftBoxes.cs		有变		0	
+B08,C01	Resources	Server/src/Serve100.Infrastructure/Resources/LocalCommerceCatalog.Lottery.cs				0	
+B08,C01	Resources	Server/src/Serve100.Infrastructure/Resources/LocalCommerceCatalog.NpcPurchases.cs				0	
+B08,C01	Resources	Server/src/Serve100.Infrastructure/Resources/LocalCommerceCatalog.Oculus.cs				0	
+B08,C01	Resources	Server/src/Serve100.Infrastructure/Resources/LocalCommerceCatalog.Seria.cs				0	
+B08,C01	Resources	Server/src/Serve100.Infrastructure/Resources/LocalCommerceCatalog.Towns.cs				0	
+B08,C01,C21	Resources	Server/src/Serve100.Infrastructure/Resources/LocalCommerceCatalog.Trading.cs				0	
+B08,C01	Resources	Server/src/Serve100.Infrastructure/Resources/LocalCommerceCatalog.cs		有变		0	
+C14	Resources	Server/src/Serve100.Infrastructure/Resources/LocalCommunicatorResources.cs				0	
+C09	Resources	Server/src/Serve100.Infrastructure/Resources/LocalCrystalContractResources.cs				0	
+D08	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDisassemblyRecipe.cs		有变		0	
+C12	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDisguiseCatalog.cs				1	Server/tests/Serve100.Tests/DisguiseTests.cs
+B07	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonCardRewardCatalog.Creatures.cs				0	
+B07	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonCardRewardCatalog.Stackables.cs				0	
+B07	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonCardRewardCatalog.cs				0	
+E16	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonCatalog.Abaddon.cs				0	
+E16	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonCatalog.AbaddonMechanics.cs				0	
+A04	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonCatalog.Advancement.cs				0	
+B10	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonCatalog.Discovered.cs				0	
+B10	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonCatalog.Entrances.cs				0	
+E27	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonCatalog.Farming.cs				0	
+A04	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonCatalog.FirstAwakening.cs				0	
+B10	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonCatalog.FrostGate.cs				0	
+E18	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonCatalog.Grave.cs				0	
+E18	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonCatalog.Grief.cs				0	
+E01,E02,E05	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonCatalog.LegacyRaids.cs				0	
+	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonCatalog.Names.cs		有变		0	
+E07	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonCatalog.Ozma.cs				0	
+E07	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonCatalog.OzmaRewards.cs				0	
+E08	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonCatalog.RaidAuction.cs				0	
+E25	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonCatalog.Rifts.cs				0	
+E15	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonCatalog.Ruby.cs				0	
+E06	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonCatalog.Siroco.cs				0	
+E05,E06	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonCatalog.SirocoChallenge.cs				0	
+E18	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonCatalog.SpiritHeaven.cs				0	
+E25	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonCatalog.StormLane.cs				0	
+E19,E20	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonCatalog.Tournament.cs				0	
+E17	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonCatalog.ValleyTowers.cs				0	
+E26	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonCatalog.Wisdom.cs				0	
+B10	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonCatalog.cs		有变		0	
+B06	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonCinematicBindings.cs				2	Server/tests/Serve100.Tests/DplQuestTicketTests.cs,Server/tests/Serve100.Tests/DungeonAdvancementTests.cs
+B07	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonClearRewardSource.cs				4	Server/tests/Serve100.Tests/GameplayFullFlowTests.cs,Server/tests/Serve100.Tests/NativeClearRewardResourceTests.cs,Server/tests/Serve100.Tests/TournamentGameplayTests.cs,Server/tests/Serve100.Tests/TournamentResourceTests.cs
+B12	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonDropCatalog.FirstHunt.cs				0	
+B12	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonDropCatalog.Preview.cs		有变		0	
+B12	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonDropCatalog.cs		有变		10	Server/tests/Serve100.Tests/DungeonDropIntegrationTests.Apc.cs,Server/tests/Serve100.Tests/DungeonDropIntegrationTests.ObjectGeneration.cs,Server/tests/Serve100.Tests/DungeonDropResourceTests.Durability.cs,Server/tests/Serve100.Tests/DungeonDropResourceTests.Extra.cs
+B12	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonEquipmentGenerationParameters.cs				6	Server/tests/Serve100.Tests/DungeonDropIntegrationTests.Apc.cs,Server/tests/Serve100.Tests/DungeonDropIntegrationTests.ObjectGeneration.cs,Server/tests/Serve100.Tests/DungeonDropResourceTests.Durability.cs,Server/tests/Serve100.Tests/DungeonDropResourceTests.ObjectGeneration.cs
+B12	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonExperienceCatalog.cs				7	Server/tests/Serve100.Tests/Level100ResourceTests.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.Experience.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.NamedRank.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.cs
+B12	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonLuckParameters.cs				3	Server/tests/Serve100.Tests/DungeonDropResourceTests.Artifacts.cs,Server/tests/Serve100.Tests/DungeonDropResourceTests.Luck.cs,Server/tests/Serve100.Tests/DungeonDropResourceTests.Restrictions.cs
+B13	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonPaidCardEquipmentIds.cs				0	
+B13	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonPaidCardGroupSource.cs				0	
+B13	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonPaidCardRewardCatalog.cs				6	Server/tests/Serve100.Tests/LocalDungeonPaidCardRewardCatalogTests.cs,Server/tests/Serve100.Tests/MainlineDungeonResourceTests.Ghent.cs,Server/tests/Serve100.Tests/MainlineDungeonResourceTests.MemoryLand.cs,Server/tests/Serve100.Tests/MainlineDungeonResourceTests.cs
+B13	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonPvFRewardCatalog.cs		有变		2	Server/tests/Serve100.Tests/LocalDungeonSettlementTests.Abaddon.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.AbaddonMechanics.cs
+B13	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonSecondaryDropSource.cs				16	Server/tests/Serve100.Tests/AvatarCompoundTests.cs,Server/tests/Serve100.Tests/DungeonDropResourceTests.Artifacts.cs,Server/tests/Serve100.Tests/DungeonDropResourceTests.Basis.cs,Server/tests/Serve100.Tests/DungeonDropResourceTests.Extra.cs
+B09,B10	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonSpecialRewardNativeSource.cs				1	Server/tests/Serve100.Tests/NativeDungeonSpecialRewardResourceTests.cs
+B13	Resources	Server/src/Serve100.Infrastructure/Resources/LocalDungeonSpecificCardSource.cs				0	
+D09,D14,D15	Resources	Server/src/Serve100.Infrastructure/Resources/LocalEmblemCompoundCatalog.cs				1	Server/tests/Serve100.Tests/EmblemCompoundTests.cs
+D09,D14,D15	Resources	Server/src/Serve100.Infrastructure/Resources/LocalEmblemSocketCatalog.cs				3	Server/tests/Serve100.Tests/AvatarEmblemTests.cs,Server/tests/Serve100.Tests/EmblemResourceTests.cs,Server/tests/Serve100.Tests/UniqueAvatarTests.cs
+D02,D04,D05,D06,D09	Resources	Server/src/Serve100.Infrastructure/Resources/LocalEquipmentCraftCatalog.Book.cs				0	
+D02,D04,D05,D06,D09	Resources	Server/src/Serve100.Infrastructure/Resources/LocalEquipmentCraftCatalog.Destruction.cs				0	
+D02,D04,D05,D06,D09	Resources	Server/src/Serve100.Infrastructure/Resources/LocalEquipmentCraftCatalog.Enchant.cs		有变		0	
+D02,D04,D05,D06,D09	Resources	Server/src/Serve100.Infrastructure/Resources/LocalEquipmentCraftCatalog.Remodel.cs				0	
+D02,D04,D05,D06,D09	Resources	Server/src/Serve100.Infrastructure/Resources/LocalEquipmentCraftCatalog.Texture.cs				0	
+D02,D04,D05,D06,D09	Resources	Server/src/Serve100.Infrastructure/Resources/LocalEquipmentCraftCatalog.Ticket.cs				0	
+D02,D04,D05,D06,D09	Resources	Server/src/Serve100.Infrastructure/Resources/LocalEquipmentCraftCatalog.Upgrade.cs				0	
+D02,D04,D05,D06,D09	Resources	Server/src/Serve100.Infrastructure/Resources/LocalEquipmentCraftCatalog.cs				0	
+E11	Resources	Server/src/Serve100.Infrastructure/Resources/LocalEvildomWarCatalog.cs		有变		2	Server/tests/Serve100.Tests/EvildomWarTests.cs,Server/tests/Serve100.Tests/ExileReconnectTests.cs
+E10	Resources	Server/src/Serve100.Infrastructure/Resources/LocalExileCatalog.cs		有变		3	Server/tests/Serve100.Tests/ExileReconnectTests.cs,Server/tests/Serve100.Tests/ExileTests.cs,Server/tests/Serve100.Tests/ReferenceGapResourceTests.cs
+A02	Resources	Server/src/Serve100.Infrastructure/Resources/LocalExperienceBookResources.cs				1	Server/tests/Serve100.Tests/ExperienceBookTests.cs
+A02	Resources	Server/src/Serve100.Infrastructure/Resources/LocalExperienceItemResources.cs				2	Server/tests/Serve100.Tests/ExperienceBookTests.cs,Server/tests/Serve100.Tests/ExperienceItemResourceTests.cs
+D08	Resources	Server/src/Serve100.Infrastructure/Resources/LocalExpertJobCatalog.cs		有变		2	Server/tests/Serve100.Tests/DisassemblyMaterialTests.cs,Server/tests/Serve100.Tests/ExpertJobTests.cs
+E27	Resources	Server/src/Serve100.Infrastructure/Resources/LocalFarmingBossDropCatalog.cs				1	Server/tests/Serve100.Tests/FarmingBossDropTests.cs
+F03	Resources	Server/src/Serve100.Infrastructure/Resources/LocalFateCatalog.cs				1	Server/tests/Serve100.Tests/FateResourceTests.cs
+C21,F03	Resources	Server/src/Serve100.Infrastructure/Resources/LocalFateExchangeCatalog.cs				2	Server/tests/Serve100.Tests/FateExchangeResourceTests.cs,Server/tests/Serve100.Tests/FateResourceTests.cs
+F03	Resources	Server/src/Serve100.Infrastructure/Resources/LocalFateRewardBoxCatalog.cs				2	Server/tests/Serve100.Tests/FateResourceTests.cs,Server/tests/Serve100.Tests/FateRewardBoxResourceTests.cs
+F03	Resources	Server/src/Serve100.Infrastructure/Resources/LocalFateTownRoutes.cs				3	Server/tests/Serve100.Tests/FateHostTests.cs,Server/tests/Serve100.Tests/TownEpisodeTests.cs,Server/tests/Serve100.Tests/TownTransitionTests.cs
+A10	Resources	Server/src/Serve100.Infrastructure/Resources/LocalFatigueItemResources.cs				1	Server/tests/Serve100.Tests/FatigueItemTests.cs
+G07	Resources	Server/src/Serve100.Infrastructure/Resources/LocalGameplayResourceText.cs				2	Server/tests/Serve100.Tests/IndependentDropTests.cs,Server/tests/Serve100.Tests/ResourceCacheTests.cs
+E27	Resources	Server/src/Serve100.Infrastructure/Resources/LocalGhentPremiumCardRewardCatalog.cs				5	Server/tests/Serve100.Tests/LocalDungeonPaidCardRewardCatalogTests.FarmingPremium.cs,Server/tests/Serve100.Tests/LocalDungeonPaidCardRewardCatalogTests.GhentPremium.cs,Server/tests/Serve100.Tests/MainlineDungeonResourceTests.Farming.cs,Server/tests/Serve100.Tests/MainlineDungeonResourceTests.GhentSpecial.cs
+E27	Resources	Server/src/Serve100.Infrastructure/Resources/LocalGhentSpecialRewardCatalog.cs				7	Server/tests/Serve100.Tests/ContainerCouponTests.cs,Server/tests/Serve100.Tests/MainlineDungeonResourceTests.Farming.cs,Server/tests/Serve100.Tests/MainlineDungeonResourceTests.GhentSpecial.cs,Server/tests/Serve100.Tests/MainlineDungeonResourceTests.MemorySpecial.cs
+G03	GM	Server/src/Serve100.Infrastructure/Resources/LocalGmApcCatalog.cs		有变		0	
+C08	Resources	Server/src/Serve100.Infrastructure/Resources/LocalGoldPotSourceSnapshot.cs				0	
+B12	Resources	Server/src/Serve100.Infrastructure/Resources/LocalIndependentCardDropCatalog.cs		有变		6	Server/tests/Serve100.Tests/DungeonDropIntegrationTests.ZeroWeights.cs,Server/tests/Serve100.Tests/DungeonDropIntegrationTests.cs,Server/tests/Serve100.Tests/DungeonDropResourceTests.Restrictions.cs,Server/tests/Serve100.Tests/IndependentCardDropTests.ZeroWeights.cs
+B12	Resources	Server/src/Serve100.Infrastructure/Resources/LocalIndependentDropCatalog.External.cs				0	
+B12	Resources	Server/src/Serve100.Infrastructure/Resources/LocalIndependentDropCatalog.cs		有变		9	Server/tests/Serve100.Tests/AuraSkinTests.cs,Server/tests/Serve100.Tests/CashNameTagTests.cs,Server/tests/Serve100.Tests/MainlineDungeonResourceTests.Farming.cs,Server/tests/Serve100.Tests/QuestAdvancementTests.cs
+C03	Resources	Server/src/Serve100.Infrastructure/Resources/LocalInventorySortCatalog.cs				1	Server/tests/Serve100.Tests/AssetsTests.SortOrders.cs
+A02	Resources	Server/src/Serve100.Infrastructure/Resources/LocalLevel100CapsuleResources.cs				1	Server/tests/Serve100.Tests/Level100CapsuleResourceTests.cs
+F04	Resources	Server/src/Serve100.Infrastructure/Resources/LocalLevelTicketResources.cs				1	Server/tests/Serve100.Tests/LevelTicketTests.cs
+C08	Resources	Server/src/Serve100.Infrastructure/Resources/LocalLotterySourceSnapshot.cs				0	
+B06	Resources	Server/src/Serve100.Infrastructure/Resources/LocalMainlineDungeonCatalog.cs				11	Server/tests/Serve100.Tests/AbaddonTests.cs,Server/tests/Serve100.Tests/GraveTests.cs,Server/tests/Serve100.Tests/GriefTests.cs,Server/tests/Serve100.Tests/MainlineDungeonResourceTests.PreparationCache.cs
+B03	Resources	Server/src/Serve100.Infrastructure/Resources/LocalMainlineQuestDrops.cs				0	
+C19,C20	Resources	Server/src/Serve100.Infrastructure/Resources/LocalMercenaryCatalog.cs				1	Server/tests/Serve100.Tests/MercenaryTests.cs
+B12	Resources	Server/src/Serve100.Infrastructure/Resources/LocalMonsterDropItemTemplates.cs				0	
+B12	Resources	Server/src/Serve100.Infrastructure/Resources/LocalMonsterObjectTypes.cs				0	
+B12	Resources	Server/src/Serve100.Infrastructure/Resources/LocalMonsterTemplateDropCatalog.cs		有变		5	Server/tests/Serve100.Tests/DungeonDropIntegrationTests.cs,Server/tests/Serve100.Tests/DungeonDropResourceTests.Extra.cs,Server/tests/Serve100.Tests/DungeonDropResourceTests.FirstHunt.cs,Server/tests/Serve100.Tests/DungeonDropResourceTests.Restrictions.cs
+D03	Resources	Server/src/Serve100.Infrastructure/Resources/LocalMythConversionCatalog.cs		有变		1	Server/tests/Serve100.Tests/MythConversionTests.cs
+E09	Resources	Server/src/Serve100.Infrastructure/Resources/LocalOculusBossEquipmentCatalog.Pools.cs				0	
+E09	Resources	Server/src/Serve100.Infrastructure/Resources/LocalOculusBossEquipmentCatalog.cs		有变		0	
+E09	Resources	Server/src/Serve100.Infrastructure/Resources/LocalOculusCatalog.cs				3	Server/tests/Serve100.Tests/OculusCommerceResourceTests.cs,Server/tests/Serve100.Tests/OculusResourceTests.cs,Server/tests/Serve100.Tests/OculusRewardResourceTests.cs
+E09	Resources	Server/src/Serve100.Infrastructure/Resources/LocalOculusRewardCatalog.cs				2	Server/tests/Serve100.Tests/OculusRewardResourceTests.cs,Server/tests/Serve100.Tests/OculusSettlementTests.cs
+D16	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPetCareCatalog.cs				2	Server/tests/Serve100.Tests/PetCareTests.cs,Server/tests/Serve100.Tests/PetGrowthTests.cs
+D16	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPetGrowthCatalog.cs				1	Server/tests/Serve100.Tests/PetGrowthTests.cs
+D16	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPetHatchCatalog.cs				1	Server/tests/Serve100.Tests/PetHatchTests.cs
+D16	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPetNameCatalog.cs				2	Server/tests/Serve100.Tests/PetRenameTests.cs,Server/tests/Serve100.Tests/SpecialAssetsTests.cs
+D16	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPetRenameCatalog.cs				1	Server/tests/Serve100.Tests/PetRenameTests.cs
+C04	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPlayerMailPolicy.cs		有变		12	Server/tests/Serve100.Tests/AvatarDisassemblyTests.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.TimedAuraGifts.cs,Server/tests/Serve100.Tests/CommercePreparationCacheTests.cs,Server/tests/Serve100.Tests/EmblemCompoundTests.cs
+C09,C10,C11,F21	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPremiumCatalog.cs		有变		1	Server/tests/Serve100.Tests/LocalPremiumTests.cs
+A02	Resources	Server/src/Serve100.Infrastructure/Resources/LocalProgressionCatalog.cs				7	Server/tests/Serve100.Tests/FateResourceTests.cs,Server/tests/Serve100.Tests/Level100ResourceTests.cs,Server/tests/Serve100.Tests/LocalEntryAllJobsTests.cs,Server/tests/Serve100.Tests/LocalEntryHostTests.ClassReplacement.cs
+C07	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfActionSourceAcquisition.cs				0	
+C07	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfAncientHeroLuckyBoxCatalog.cs				2	Server/tests/Serve100.Tests/LocalAncientHeroLuckyBoxResourceTests.cs,Server/tests/Serve100.Tests/NpcPurchaseTests.cs
+D13	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfAvatarAbilityChangeCatalog.cs		有变		1	Server/tests/Serve100.Tests/AvatarAbilityChangeTests.cs
+D13	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfAvatarSourceAcquisition.cs				0	
+F02	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfBattlePassRewardAcquisition.cs				0	
+C02	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfCargoStageGiftCatalog.cs				1	Server/tests/Serve100.Tests/CargoStageGiftTests.cs
+C06	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfCashCommunityMaterialCatalog.cs				1	Server/tests/Serve100.Tests/CashCommunityMaterialTests.cs
+C06	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfCashCouponCatalog.cs				1	Server/tests/Serve100.Tests/CashCouponResourceTests.cs
+C06	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfCashDisguiseCatalog.cs				1	Server/tests/Serve100.Tests/CashDisguiseResourceTests.cs
+C06	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfCashDisguiseTemplates.cs				1	Server/tests/Serve100.Tests/CashDisguiseResourceTests.cs
+C06	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfCashFatigueCatalog.cs				0	
+C06	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfCashFreeWeeklyCatalog.cs				0	
+C06	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfCashGiftCatalog.cs				0	
+C06	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfCashGoldCatalog.cs				0	
+C06	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfCashMaterialCatalog.cs				1	Server/tests/Serve100.Tests/CashMaterialResourceTests.cs
+C06	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfCashMonthlyCatalog.cs				1	Server/tests/Serve100.Tests/CashMonthlyPurchaseTests.cs
+C06	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfCashOrdinaryCatalog.cs		有变		0	
+C06	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfCashOwlCatalog.cs				1	Server/tests/Serve100.Tests/CashOwlPurchaseTests.cs
+C06	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfCashPackageCatalog.cs				0	
+C06	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfCashPackageTemplates.cs				0	
+C06	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfCashPackageUse.cs				0	
+C06	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfCashShopCatalog.cs				1	Server/tests/Serve100.Tests/CommerceTests.cs
+C06	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfCharacterRenameCatalog.cs				1	Server/tests/Serve100.Tests/LocalCharacterRenameTests.cs
+C03	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfContainerCouponCatalog.cs				1	Server/tests/Serve100.Tests/ContainerCouponTests.cs
+C09	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfContractResources.cs				0	
+C03	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfDeletionCalendar.cs				1	Server/tests/Serve100.Tests/LocalLotteryTests.cs
+C07	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfGiftBoxCatalog.cs				24	Server/tests/Serve100.Tests/CashCommunityMaterialTests.cs,Server/tests/Serve100.Tests/CashCouponResourceTests.cs,Server/tests/Serve100.Tests/CashMonthlyPurchaseTests.cs,Server/tests/Serve100.Tests/CashOwlPurchaseTests.cs
+C07	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfGiftItemTemplates.cs				59	Server/tests/Serve100.Tests/AuraSkinTests.cs,Server/tests/Serve100.Tests/AvatarEmblemTests.cs,Server/tests/Serve100.Tests/BattlePassTests.cs,Server/tests/Serve100.Tests/CashActionSourceTests.cs
+C07	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfGiftSpecialResources.cs				7	Server/tests/Serve100.Tests/CashAvatarTradeTests.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.AuraGifts.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.AvatarBox.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.GiftBoxes.cs
+C07	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfGiftUsagePolicies.cs				0	
+G03	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfGmSpecialResources.cs				0	
+C03	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfInventoryDiscard.cs				1	Server/tests/Serve100.Tests/InventoryDiscardTests.cs
+C03	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfInventoryExpansionCatalog.cs				1	Server/tests/Serve100.Tests/InventoryExpansionTests.cs
+C03	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfItemTemplates.EventActions.cs				0	
+C03	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfItemTemplates.Gm.cs		有变		0	
+C03	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfItemTemplates.LostLand.cs		有变		0	
+C03	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfItemTemplates.cs		有变		2	Server/tests/Serve100.Tests/QuestDungeonCompletionTests.RewardWeapons.cs,Server/tests/Serve100.Tests/WeaponQualificationTests.cs
+C08	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfLotteryCatalog.cs				4	Server/tests/Serve100.Tests/GiftOrdinaryAcquisitionTests.cs,Server/tests/Serve100.Tests/LocalGmAcquisitionTests.cs,Server/tests/Serve100.Tests/LocalLotteryTests.cs,Server/tests/Serve100.Tests/NpcPurchaseTests.cs
+D07	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfMagicSealCatalog.cs				1	Server/tests/Serve100.Tests/MagicSealResourceTests.cs
+B12	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfMonsterSourceAcquisition.cs				0	
+B08	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfNpcShopCatalog.cs				3	Server/tests/Serve100.Tests/ArchivedShopTests.cs,Server/tests/Serve100.Tests/NpcPurchaseTests.cs,Server/tests/Serve100.Tests/SeriaDplPurchaseTests.cs
+B08	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfNpcSourcePurchaseMetadata.cs				0	
+A10	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfPotionCatalog.ClientEffects.cs		有变		0	
+A10	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfPotionCatalog.Raids.cs				0	
+A10	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfPotionCatalog.cs		有变		0	
+B04	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfQuestRewardWeapons.cs				0	
+C08	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfRandomBoxCatalog.cs				2	Server/tests/Serve100.Tests/LocalRandomBoxTests.cs,Server/tests/Serve100.Tests/NpcPurchaseTests.cs
+C08	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfRandomGiftPools.cs				0	
+C07	Resources	Server/src/Serve100.Infrastructure/Resources/LocalPvfSpecialTemplates.cs				5	Server/tests/Serve100.Tests/AuraSkinTests.cs,Server/tests/Serve100.Tests/CashAvatarPeriodTests.cs,Server/tests/Serve100.Tests/CashAvatarTradeTests.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.GiftBoxes.cs
+D03	Resources	Server/src/Serve100.Infrastructure/Resources/LocalQualityBoxCatalog.cs				1	Server/tests/Serve100.Tests/LocalQualityBoxTests.cs
+B02	Resources	Server/src/Serve100.Infrastructure/Resources/LocalQuestCatalog.Past.cs				0	
+B02	Resources	Server/src/Serve100.Infrastructure/Resources/LocalQuestCatalog.StoryContinuation.cs				0	
+B02	Resources	Server/src/Serve100.Infrastructure/Resources/LocalQuestCatalog.Tickets.cs				0	
+B02	Resources	Server/src/Serve100.Infrastructure/Resources/LocalQuestCatalog.cs		有变		3	Server/tests/Serve100.Tests/ArcadeResourceTests.Training.cs,Server/tests/Serve100.Tests/Level100ResourceTests.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.cs
+B02	Resources	Server/src/Serve100.Infrastructure/Resources/LocalQuestChildRangeResources.cs				0	
+A14,B02	Resources	Server/src/Serve100.Infrastructure/Resources/LocalQuestQuestionResources.cs				0	
+B04	Resources	Server/src/Serve100.Infrastructure/Resources/LocalQuestRewardItems.cs				0	
+B05	Resources	Server/src/Serve100.Infrastructure/Resources/LocalQuestTicketResources.cs				2	Server/tests/Serve100.Tests/DplQuestTicketTests.cs,Server/tests/Serve100.Tests/QuestTicketResourceTests.cs
+A05	Resources	Server/src/Serve100.Infrastructure/Resources/LocalSkillCatalog.cs		有变		17	Server/tests/Serve100.Tests/ArcadeResourceTests.Training.cs,Server/tests/Serve100.Tests/AvatarAbilityChangeTests.cs,Server/tests/Serve100.Tests/DplQuestTicketTests.cs,Server/tests/Serve100.Tests/LocalEntryAllJobsTests.cs
+A02,A05	Resources	Server/src/Serve100.Infrastructure/Resources/LocalSkillStyleCatalog.cs				0	
+F05	Resources	Server/src/Serve100.Infrastructure/Resources/LocalSupportGiftCatalog.cs				3	Server/tests/Serve100.Tests/AdventureStoreTests.Native.cs,Server/tests/Serve100.Tests/AdventureStoreTests.Support.cs,Server/tests/Serve100.Tests/SupportGiftResourceTests.cs
+D18	Resources	Server/src/Serve100.Infrastructure/Resources/LocalTalismanCatalog.cs		有变		1	Server/tests/Serve100.Tests/TalismanTests.cs
+C16	Resources	Server/src/Serve100.Infrastructure/Resources/LocalTeleportCatalog.cs		有变		2	Server/tests/Serve100.Tests/LocalTeleportTests.cs,Server/tests/Serve100.Tests/UniqueAvatarActionTests.cs
+A11,C16	Resources	Server/src/Serve100.Infrastructure/Resources/LocalTownRoutes.cs				27	Server/tests/Serve100.Tests/ArcadeResourceTests.cs,Server/tests/Serve100.Tests/DungeonDropIntegrationTests.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.cs,Server/tests/Serve100.Tests/GranForestTests.cs
+B01	Resources	Server/src/Serve100.Infrastructure/Resources/LocalTutorialCatalog.cs		有变		1	Server/tests/Serve100.Tests/TutorialTests.cs
+D12	Resources	Server/src/Serve100.Infrastructure/Resources/LocalUniqueAvatarActionCatalog.cs				1	Server/tests/Serve100.Tests/UniqueAvatarActionTests.cs
+D12	Resources	Server/src/Serve100.Infrastructure/Resources/LocalUniqueAvatarCatalog.cs				1	Server/tests/Serve100.Tests/UniqueAvatarTests.cs
+A02	Resources	Server/src/Serve100.Infrastructure/Resources/LocalUpgradePotionCatalog.cs				0	
+D11	Resources	Server/src/Serve100.Infrastructure/Resources/LocalWeaponSkinCatalog.cs				1	Server/tests/Serve100.Tests/WeaponSkinTests.cs
+E13	Resources	Server/src/Serve100.Infrastructure/Resources/LocalWeiyangCatalog.cs		有变		3	Server/tests/Serve100.Tests/LocalWeiyangTests.cs,Server/tests/Serve100.Tests/WeiyangCraftFlowTests.cs,Server/tests/Serve100.Tests/WeiyangRuleTests.cs
+E13	Resources	Server/src/Serve100.Infrastructure/Resources/LocalWeiyangDropCatalog.cs		有变		0	
+E26	Resources	Server/src/Serve100.Infrastructure/Resources/LocalWisdomEquipmentCatalog.cs		有变		2	Server/tests/Serve100.Tests/MainlineDungeonResourceTests.WisdomIntroduction.cs,Server/tests/Serve100.Tests/WisdomTests.cs
+E26	Resources	Server/src/Serve100.Infrastructure/Resources/LocalWisdomPotionCatalog.cs				0	
+B02	Resources	Server/src/Serve100.Infrastructure/Resources/MainlineHiddenNpcRangeResources.cs				1	Server/tests/Serve100.Tests/MainlineNpcRangeTests.cs
+B02	Resources	Server/src/Serve100.Infrastructure/Resources/MainlineNpcRangeResources.cs				1	Server/tests/Serve100.Tests/MainlineNpcRangeTests.cs
+G01	Resources	Server/src/Serve100.Infrastructure/Resources/NativePvf100/Client100Envelope.cs				0	
+	Resources	Server/src/Serve100.Infrastructure/Resources/NativePvf100/LocalizedStrings.cs				0	
+G07	Resources	Server/src/Serve100.Infrastructure/Resources/NativePvf100/PvfArchive.cs				3	Server/tests/Serve100.Tests/Level100ResourceTests.cs,Server/tests/Serve100.Tests/MainlineDungeonResourceTests.cs,Server/tests/Serve100.Tests/ResourceCacheTests.cs
+G07	Resources	Server/src/Serve100.Infrastructure/Resources/NativePvf100/PvfDecryptor.cs				0	
+G07	Resources	Server/src/Serve100.Infrastructure/Resources/PvfPreparationCache.cs				1	Server/tests/Serve100.Tests/PvfPreparationCacheTests.cs
+G07	Resources	Server/src/Serve100.Infrastructure/Resources/PvfResourceProvider.cs		有变		1	Server/tests/Serve100.Tests/LocalEntryHostTests.cs
+G07	Resources	Server/src/Serve100.Infrastructure/Resources/PvfTextDiskCache.cs				1	Server/tests/Serve100.Tests/PvfTextDiskCacheTests.cs
+G07	Resources	Server/src/Serve100.Infrastructure/Resources/ResourceReadCache.cs				2	Server/tests/Serve100.Tests/CommercePreparationCacheTests.cs,Server/tests/Serve100.Tests/ResourceCacheTests.cs
+A11,C16	Resources	Server/src/Serve100.Infrastructure/Resources/SeriaWarpCatalog.cs				0	
+B08	Resources	Server/src/Serve100.Infrastructure/Resources/TownCommerceVisibility.cs				0	
+A11	Resources	Server/src/Serve100.Infrastructure/Resources/TownNpcPlacements.cs				4	Server/tests/Serve100.Tests/MainlineNpcRangeTests.cs,Server/tests/Serve100.Tests/QuestNpcRangeResourceTests.Duel.cs,Server/tests/Serve100.Tests/QuestNpcRangeResourceTests.cs,Server/tests/Serve100.Tests/SeriaCommerceImportTests.cs
+C16	Resources	Server/src/Serve100.Infrastructure/Resources/TownRouteCatalog.Airship.cs				0	
+C16	Resources	Server/src/Serve100.Infrastructure/Resources/TownRouteCatalog.Commerce.cs				0	
+C16	Resources	Server/src/Serve100.Infrastructure/Resources/TownRouteCatalog.Episode.cs				0	
+C16	Resources	Server/src/Serve100.Infrastructure/Resources/TownRouteCatalog.Miang.cs				0	
+C16	Resources	Server/src/Serve100.Infrastructure/Resources/TownRouteCatalog.Transport.cs				0	
+C16	Resources	Server/src/Serve100.Infrastructure/Resources/TownRouteCatalog.cs				6	Server/tests/Serve100.Tests/CommerceIntegrationTests.TownShops.cs,Server/tests/Serve100.Tests/TownCommerceTests.cs,Server/tests/Serve100.Tests/TownRouteCatalogTests.Airship.cs,Server/tests/Serve100.Tests/TownRouteCatalogTests.Miang.cs
+C18,C19,C20	Storage	Server/src/Serve100.Infrastructure/Storage/AdventureDocument.cs		有变		0	
+G03	GM	Server/src/Serve100.Infrastructure/Storage/GmOperationsStore.cs		有变		2	Server/tests/Serve100.Tests/CommerceIntegrationTests.Shortcut.cs,Server/tests/Serve100.Tests/LocalGmHostTests.Operations.cs
+G03	GM	Server/src/Serve100.Infrastructure/Storage/LocalGmMailOutbox.cs				3	Server/tests/Serve100.Tests/LocalGmHostTests.Amplification.cs,Server/tests/Serve100.Tests/LocalGmHostTests.MailMatrix.cs,Server/tests/Serve100.Tests/LocalGmHostTests.WebMail.cs
+C13	Storage	Server/src/Serve100.Infrastructure/Storage/LocalGuildFileStore.cs				0	
+	Storage	Server/src/Serve100.Infrastructure/Storage/LocalPlayPolicyStore.cs		有变		1	Server/tests/Serve100.Tests/PlayPolicyTests.cs
+	Storage	Server/src/Serve100.Infrastructure/Storage/LocalReceiptEditor.cs		有变		0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/NativeSaveConversion.cs				0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/NativeSaveDelta.CharacterOrder.cs				0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/NativeSaveDelta.cs				0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/NativeSaveDeltaItems.cs		有变		0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/NativeSaveExport.Advancement.cs				0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/NativeSaveExport.cs		有变		77	Server/tests/Serve100.Tests/AwakeningMaterialIntegrationTests.cs,Server/tests/Serve100.Tests/BatTests.cs,Server/tests/Serve100.Tests/CommitDiagnosticTests.cs,Server/tests/Serve100.Tests/ConfigurationTests.cs
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/NativeStorageSql.cs		有变		0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/ReleaseDatabaseSeed.cs				1	Server/tests/Serve100.Tests/ReleaseDatabaseSeedTests.cs
+	Storage	Server/src/Serve100.Infrastructure/Storage/SavedItemJson.cs		有变		1	Server/tests/Serve100.Tests/GameplayAssetsTests.Equality.cs
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteSchemaMigrations.AvatarCapacity.cs				0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteSchemaMigrations.CharacterServices.cs				0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteSchemaMigrations.CharacterSlots.cs				0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteSchemaMigrations.CommonInventory.cs				0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteSchemaMigrations.Crystal.cs				0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteSchemaMigrations.FateExchange.cs				0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteSchemaMigrations.Gameplay.cs				0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteSchemaMigrations.Growth.cs				0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteSchemaMigrations.ItemQuickSlots.cs				0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteSchemaMigrations.Medals.cs				0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteSchemaMigrations.MultiAccount.cs				0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteSchemaMigrations.OculusBindings.cs				0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteSchemaMigrations.OculusLegacy.cs				0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteSchemaMigrations.OffhandWeapon.cs				0	
+C01,G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteSchemaMigrations.PersonalCargo.cs				0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteSchemaMigrations.PetBag.cs				0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteSchemaMigrations.PetConsumables.cs				0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteSchemaMigrations.Receipts.cs				0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteSchemaMigrations.SharedMaterials.cs				0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteSchemaMigrations.SkillMaster.cs				0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteSchemaMigrations.ZeroDurability.cs				0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteSchemaMigrations.cs				20	Server/tests/Serve100.Tests/AccountCargoGoldTests.cs,Server/tests/Serve100.Tests/AvatarCapacityMigrationTests.cs,Server/tests/Serve100.Tests/CommonInventoryTests.cs,Server/tests/Serve100.Tests/DatabaseMigrationTests.cs
+E16,G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.Abaddon.cs		有变		0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.Accounts.cs				0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.Activities.cs		有变		0	
+D03,G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.Adjustment.cs		有变		0	
+C18,C19,C20,G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.Adventure.cs		有变		14	Server/tests/Serve100.Tests/AdventurePacketTests.cs,Server/tests/Serve100.Tests/AssetCarryingTests.cs,Server/tests/Serve100.Tests/AvatarConversionTests.Beast.cs,Server/tests/Serve100.Tests/BattlePassTests.cs
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.AssetRows.cs		有变		0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.AssetTemplates.cs		有变		0	
+F02,G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.BattlePass.cs				0	
+F02,G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.BattlePassProgress.cs				0	
+C19,D05,E12,G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.BlackCrowElite.cs		有变		0	
+C14,G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.Blacklist.cs		有变		0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.Carrying.cs				0	
+A01,G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.CharacterOrder.cs		有变		0	
+C06,G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.CharacterRename.cs		有变		0	
+A01,G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.CharacterServices.cs				0	
+G02,G05	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.Counter.cs		有变		0	
+C21,F03,G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.FateExchange.cs				0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.GameplayJson.cs		有变		0	
+G02,G03	GM	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.GmItems.cs		有变		0	
+C03,G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.ItemProtection.cs		有变		0	
+C01,G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.LocalAssets.cs		有变		0	
+C14,G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.LocalCommunicator.cs				0	
+A11,G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.LocalEntry.cs		有变		0	
+C16,G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.LocalTeleport.cs				0	
+G02,H03	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.MileageMission.cs		有变		0	
+G02,H02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.Mining.cs		有变		0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.NativeEditor.cs		有变		0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.NativeItems.cs		有变		0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.NativeProfile.cs				0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.NativeSave.cs		有变		0	
+F06,G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.PeriodConnection.cs		有变		0	
+C04,G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.PlayerMail.cs		有变		0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.Players.cs		有变		0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.PlayersRefresh.cs		有变		0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.PlayersSeed.cs		有变		0	
+C09,C10,C11,F21,G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.Premium.cs		有变		0	
+F21,G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.Privilege.cs		有变		0	
+E08,G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.Raid.cs		有变		0	
+E08,G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.RaidProgress.cs				0	
+C19,E08,G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.RaidSquad.cs		有变		0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.ReceiptJson.cs		有变		0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.RoleTransfer.cs		有变		0	
+C14,G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.Social.cs		有变		0	
+C03,G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.SpecialAssets.cs		有变		0	
+F05,G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.SupportGift.cs		有变		0	
+D18,G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.Talisman.cs		有变		0	
+G02,H01	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.Trade.cs		有变		0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.WeaponTemplates.cs				0	
+E13,G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.Weiyang.cs		有变		0	
+E13,G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.WeiyangCraft.cs		有变		0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.WriteQueue.cs		有变		1	Server/tests/Serve100.Tests/StoreConnectionReuseTests.cs
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.cs		有变		0	
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/SqliteWindowsLoader.cs				1	Server/tests/Serve100.Tests/ReleaseDatabaseSeedTests.cs
+G02	Storage	Server/src/Serve100.Infrastructure/Storage/StoredReceiptConverter.cs				0	
+D03	Protocol	Server/src/Serve100.Protocol/AdjustmentPackets.cs				2	Server/tests/Serve100.Tests/BatTests.cs,Server/tests/Serve100.Tests/SharedBoundaryTests.cs
+G01	Protocol	Server/src/Serve100.Protocol/ChannelDirectoryPackets.cs				3	Server/tests/Serve100.Tests/LocalChannelTests.cs,Server/tests/Serve100.Tests/LocalEntryTests.Raid.cs,Server/tests/Serve100.Tests/LocalEntryTests.cs
+G01	Protocol	Server/src/Serve100.Protocol/ChannelProtection.cs				4	Server/tests/Serve100.Tests/EvidenceTests.cs,Server/tests/Serve100.Tests/LocalEntryTests.Raid.cs,Server/tests/Serve100.Tests/LocalEntryTests.cs,Server/tests/Serve100.Tests/ProtocolTests.cs
+G01	Protocol	Server/src/Serve100.Protocol/Compression.cs				19	Server/tests/Serve100.Tests/CommerceIntegrationTests.cs,Server/tests/Serve100.Tests/DuelTrainingPersistenceTests.Tcp.cs,Server/tests/Serve100.Tests/EvidenceTests.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.cs
+G05	Protocol	Server/src/Serve100.Protocol/CounterPackets.cs				3	Server/tests/Serve100.Tests/BatTests.cs,Server/tests/Serve100.Tests/CounterTests.cs,Server/tests/Serve100.Tests/SqlitePathBoundaryTests.cs
+G01	Protocol	Server/src/Serve100.Protocol/FrameAccumulator.cs				3	Server/tests/Serve100.Tests/EvidenceTests.cs,Server/tests/Serve100.Tests/LocalDungeonPaidCardProtocolTests.cs,Server/tests/Serve100.Tests/ProtocolTests.cs
+C03	Protocol	Server/src/Serve100.Protocol/ItemCore.cs				3	Server/tests/Serve100.Tests/AvatarEmblemTests.cs,Server/tests/Serve100.Tests/BattlePassTests.cs,Server/tests/Serve100.Tests/TutorialTests.cs
+G04	Protocol	Server/src/Serve100.Protocol/LauncherCompatibility.cs				9	Server/tests/Serve100.Tests/AssetsTests.cs,Server/tests/Serve100.Tests/EvidenceTests.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.SkillLocks.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.cs
+E16	Protocol	Server/src/Serve100.Protocol/LocalAbaddonMechanicsPackets.cs				1	Server/tests/Serve100.Tests/AbaddonTests.cs
+E16	Protocol	Server/src/Serve100.Protocol/LocalAbaddonPackets.cs				1	Server/tests/Serve100.Tests/AbaddonTests.cs
+D12	Protocol	Server/src/Serve100.Protocol/LocalAbsoluteAvatarPackets.cs				2	Server/tests/Serve100.Tests/AbsoluteAvatarTests.cs,Server/tests/Serve100.Tests/NativePaddedRequestTests.cs
+C02	Protocol	Server/src/Serve100.Protocol/LocalAccountCargoPackets.cs		有变		2	Server/tests/Serve100.Tests/AccountCargoGoldTests.cs,Server/tests/Serve100.Tests/AccountCargoOpeningTests.cs
+C18,C19,C20	Protocol	Server/src/Serve100.Protocol/LocalAdventureExpeditionPackets.cs		有变		1	Server/tests/Serve100.Tests/AdventurePacketTests.cs
+C18,C19,C20	Protocol	Server/src/Serve100.Protocol/LocalAdventurePackets.cs		有变		2	Server/tests/Serve100.Tests/AdventurePacketTests.cs,Server/tests/Serve100.Tests/AdventureStoreTests.LiveEdit.cs
+C07	Protocol	Server/src/Serve100.Protocol/LocalAncientHeroLuckyBoxPackets.cs				1	Server/tests/Serve100.Tests/LocalAncientHeroLuckyBoxProtocolTests.cs
+A06	Protocol	Server/src/Serve100.Protocol/LocalArcadePackets.cs				2	Server/tests/Serve100.Tests/DuelTrainingArcadeTests.cs,Server/tests/Serve100.Tests/LocalEntryTests.ArcadeBattle.cs
+C01	Protocol	Server/src/Serve100.Protocol/LocalAssetsPackets.cs				31	Server/tests/Serve100.Tests/AccountCargoGoldTests.cs,Server/tests/Serve100.Tests/AssetsTests.cs,Server/tests/Serve100.Tests/AvatarDisassemblyTests.cs,Server/tests/Serve100.Tests/CashAccountCargoTests.cs
+D11	Protocol	Server/src/Serve100.Protocol/LocalAuraSkinPackets.cs				1	Server/tests/Serve100.Tests/AuraSkinTests.cs
+D13	Protocol	Server/src/Serve100.Protocol/LocalAvatarAbilityChangePackets.cs				1	Server/tests/Serve100.Tests/AvatarAbilityChangeTests.cs
+D13	Protocol	Server/src/Serve100.Protocol/LocalAvatarBoxPackets.cs				1	Server/tests/Serve100.Tests/CommerceIntegrationTests.AvatarBox.cs
+D12,F10	Protocol	Server/src/Serve100.Protocol/LocalAvatarCompoundPackets.cs				1	Server/tests/Serve100.Tests/AvatarCompoundTests.cs
+D14	Protocol	Server/src/Serve100.Protocol/LocalAvatarDisassemblyPackets.cs				1	Server/tests/Serve100.Tests/AvatarDisassemblyTests.cs
+D14	Protocol	Server/src/Serve100.Protocol/LocalAvatarDrillPackets.cs				1	Server/tests/Serve100.Tests/AvatarDrillTests.cs
+D13	Protocol	Server/src/Serve100.Protocol/LocalAvatarDyePackets.cs				2	Server/tests/Serve100.Tests/AvatarDyeTests.cs,Server/tests/Serve100.Tests/CashAvatarCapacityTests.cs
+F02	Protocol	Server/src/Serve100.Protocol/LocalBattlePassPackets.cs				4	Server/tests/Serve100.Tests/BattlePassMissionProtocolTests.cs,Server/tests/Serve100.Tests/BattlePassSocialTests.cs,Server/tests/Serve100.Tests/BattlePassTests.cs,Server/tests/Serve100.Tests/NativePaddedRequestTests.cs
+C19,D05,E12	Protocol	Server/src/Serve100.Protocol/LocalBlackCrowElitePackets.cs		有变		0	
+D05,E12	Protocol	Server/src/Serve100.Protocol/LocalBlackCrowPackets.cs		有变		1	Server/tests/Serve100.Tests/BlackCrowTests.cs
+C14	Protocol	Server/src/Serve100.Protocol/LocalBlacklistPackets.cs		有变		2	Server/tests/Serve100.Tests/AdventureStoreTests.Blacklist.cs,Server/tests/Serve100.Tests/PartyWorldTests.Multiplayer.cs
+A07	Protocol	Server/src/Serve100.Protocol/LocalBuffRegistrationPackets.cs				2	Server/tests/Serve100.Tests/BuffRegistrationTests.cs,Server/tests/Serve100.Tests/NativePaddedRequestTests.cs
+G01	Protocol	Server/src/Serve100.Protocol/LocalChannelInformationPackets.cs				3	Server/tests/Serve100.Tests/AdventureStoreTests.Native.cs,Server/tests/Serve100.Tests/LocalEntryTests.NativeClock.cs,Server/tests/Serve100.Tests/PartyWorldTests.Megaphone.cs
+A01	Protocol	Server/src/Serve100.Protocol/LocalCharacterOrderPackets.cs				1	Server/tests/Serve100.Tests/LocalCharacterOrderTests.cs
+C06	Protocol	Server/src/Serve100.Protocol/LocalCharacterRenamePackets.cs				1	Server/tests/Serve100.Tests/LocalCharacterRenameTests.cs
+A01	Protocol	Server/src/Serve100.Protocol/LocalCharacterServicePackets.cs				1	Server/tests/Serve100.Tests/AutomaticRepairTests.cs
+A03	Protocol	Server/src/Serve100.Protocol/LocalClassChangePackets.cs				6	Server/tests/Serve100.Tests/LocalGameplayRulesTests.ClassChange.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.ClassReplacementResource.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.ClassReplacementTransaction.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.ClassTicket.cs
+C01	Protocol	Server/src/Serve100.Protocol/LocalCommercePackets.cs				30	Server/tests/Serve100.Tests/CargoStageGiftTests.cs,Server/tests/Serve100.Tests/CashAccountCargoTests.cs,Server/tests/Serve100.Tests/CashAvatarCapacityTests.cs,Server/tests/Serve100.Tests/CashCargoTests.cs
+C01	Protocol	Server/src/Serve100.Protocol/LocalCommonInventoryPackets.cs				1	Server/tests/Serve100.Tests/FateBoxProtocolTests.cs
+C14	Protocol	Server/src/Serve100.Protocol/LocalCommunicatorPackets.cs				1	Server/tests/Serve100.Tests/MainlineCommunicatorTests.cs
+C03	Protocol	Server/src/Serve100.Protocol/LocalContainerCouponPackets.cs				1	Server/tests/Serve100.Tests/ContainerCouponTests.cs
+C09	Protocol	Server/src/Serve100.Protocol/LocalCrystalContractPackets.cs				1	Server/tests/Serve100.Tests/LocalCrystalContractPacketTests.cs
+F06	Protocol	Server/src/Serve100.Protocol/LocalDailyAttendancePackets.cs				1	Server/tests/Serve100.Tests/DailyAttendanceTests.cs
+C12	Protocol	Server/src/Serve100.Protocol/LocalDisguisePackets.cs				1	Server/tests/Serve100.Tests/DisguiseTests.cs
+A06	Protocol	Server/src/Serve100.Protocol/LocalDuelEntryPackets.cs				1	Server/tests/Serve100.Tests/LocalEntryTests.Duel.cs
+B12	Protocol	Server/src/Serve100.Protocol/LocalDungeonDropPackets.cs				2	Server/tests/Serve100.Tests/DungeonDropProtocolTests.cs,Server/tests/Serve100.Tests/LocalWeiyangTests.Ground.cs
+B10	Protocol	Server/src/Serve100.Protocol/LocalDungeonPackets.cs				24	Server/tests/Serve100.Tests/DungeonAdvancementTests.cs,Server/tests/Serve100.Tests/DungeonCombatTests.cs,Server/tests/Serve100.Tests/DungeonCompanionProtocolTests.cs,Server/tests/Serve100.Tests/DungeonPassiveCombatTests.cs
+B07,B10,B13	Protocol	Server/src/Serve100.Protocol/LocalDungeonSettlementPackets.cs		有变		11	Server/tests/Serve100.Tests/AbaddonTests.cs,Server/tests/Serve100.Tests/Level100ProtocolTests.cs,Server/tests/Serve100.Tests/LocalDungeonPaidCardProtocolTests.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.AbaddonTcp.cs
+B09,B10	Protocol	Server/src/Serve100.Protocol/LocalDungeonSpecialRewardPackets.cs		有变		6	Server/tests/Serve100.Tests/BlackCrowTests.cs,Server/tests/Serve100.Tests/ExileTests.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.Daily.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.FarmingCounts.cs
+D09,D14,D15	Protocol	Server/src/Serve100.Protocol/LocalEmblemCompoundPackets.cs				1	Server/tests/Serve100.Tests/EmblemCompoundTests.cs
+D09,D14,D15	Protocol	Server/src/Serve100.Protocol/LocalEmblemPackets.cs				1	Server/tests/Serve100.Tests/AvatarEmblemTests.cs
+A11	Protocol	Server/src/Serve100.Protocol/LocalEntryPackets.cs		有变		42	Server/tests/Serve100.Tests/ArcadeResourceTests.cs,Server/tests/Serve100.Tests/AssetsTests.NativeWeaponLogin.cs,Server/tests/Serve100.Tests/AuraSkinTests.cs,Server/tests/Serve100.Tests/BuffRegistrationTests.cs
+D02,D04,D05,D06,D09	Protocol	Server/src/Serve100.Protocol/LocalEquipmentCraftPackets.cs				2	Server/tests/Serve100.Tests/EquipmentCraftPacketTests.cs,Server/tests/Serve100.Tests/NativePaddedRequestTests.cs
+B12,D01	Protocol	Server/src/Serve100.Protocol/LocalEquipmentDurabilityPackets.cs				1	Server/tests/Serve100.Tests/EquipmentDurabilityTests.cs
+D01	Protocol	Server/src/Serve100.Protocol/LocalEquipmentPackets.cs		有变		8	Server/tests/Serve100.Tests/AvatarCloneMoveTests.cs,Server/tests/Serve100.Tests/BlackCrowEliteTests.cs,Server/tests/Serve100.Tests/CashNameTagTests.cs,Server/tests/Serve100.Tests/EquipmentAssetsTests.cs
+D01	Protocol	Server/src/Serve100.Protocol/LocalEquipmentRepairPackets.cs				2	Server/tests/Serve100.Tests/EquipmentRepairTests.cs,Server/tests/Serve100.Tests/NativePaddedRequestTests.cs
+E11	Protocol	Server/src/Serve100.Protocol/LocalEvildomWarPackets.cs				1	Server/tests/Serve100.Tests/EvildomWarTests.cs
+E10	Protocol	Server/src/Serve100.Protocol/LocalExilePackets.cs		有变		1	Server/tests/Serve100.Tests/ExileTests.cs
+A02	Protocol	Server/src/Serve100.Protocol/LocalExperienceBookPackets.cs				1	Server/tests/Serve100.Tests/ExperienceBookTests.cs
+D08	Protocol	Server/src/Serve100.Protocol/LocalExpertJobPackets.cs		有变		1	Server/tests/Serve100.Tests/ExpertJobTests.cs
+F03	Protocol	Server/src/Serve100.Protocol/LocalFateBoxPackets.cs				1	Server/tests/Serve100.Tests/FateBoxProtocolTests.cs
+C21,F03	Protocol	Server/src/Serve100.Protocol/LocalFateExchangePackets.cs				3	Server/tests/Serve100.Tests/FateExchangeProtocolTests.cs,Server/tests/Serve100.Tests/NativePaddedRequestTests.cs,Server/tests/Serve100.Tests/NpcPurchaseTests.cs
+F03	Protocol	Server/src/Serve100.Protocol/LocalFatePackets.cs		有变		6	Server/tests/Serve100.Tests/AutomaticRepairTests.cs,Server/tests/Serve100.Tests/BattlePassTests.cs,Server/tests/Serve100.Tests/FateHostTests.cs,Server/tests/Serve100.Tests/FateProtocolTests.cs
+E26,F08	Protocol	Server/src/Serve100.Protocol/LocalFissureWatcherPackets.cs		有变		1	Server/tests/Serve100.Tests/FissureWatcherTests.cs
+C14	Protocol	Server/src/Serve100.Protocol/LocalFriendPackets.cs				2	Server/tests/Serve100.Tests/PartyWorldTests.Multiplayer.cs,Server/tests/Serve100.Tests/PartyWorldTests.cs
+A09,G05	Protocol	Server/src/Serve100.Protocol/LocalGameOptionPackets.cs				2	Server/tests/Serve100.Tests/LocalEntryTests.GameOptions.cs,Server/tests/Serve100.Tests/NativePaddedRequestTests.cs
+G03	GM	Server/src/Serve100.Protocol/LocalGmPackets.cs				2	Server/tests/Serve100.Tests/LocalGmApcTests.cs,Server/tests/Serve100.Tests/LocalGmWireTests.cs
+H07	Protocol	Server/src/Serve100.Protocol/LocalGoldExpansionPackets.cs				1	Server/tests/Serve100.Tests/GoldExpansionTests.cs
+C13	Protocol	Server/src/Serve100.Protocol/LocalGuildPackets.cs				2	Server/tests/Serve100.Tests/LocalGuildLifecycleTests.cs,Server/tests/Serve100.Tests/MailboxManagementTests.cs
+A09	Protocol	Server/src/Serve100.Protocol/LocalHotkeyPackets.cs				1	Server/tests/Serve100.Tests/LocalEntryTests.Hotkeys.cs
+A10,C12	Protocol	Server/src/Serve100.Protocol/LocalHpMpRecoveryPackets.cs				1	Server/tests/Serve100.Tests/HpMpRecoveryTests.cs
+C03	Protocol	Server/src/Serve100.Protocol/LocalInventoryDiscardPackets.cs				3	Server/tests/Serve100.Tests/CommerceIntegrationTests.InventoryDiscard.cs,Server/tests/Serve100.Tests/InventoryDiscardTests.cs,Server/tests/Serve100.Tests/SkillMaterialConsumptionTests.cs
+C03	Protocol	Server/src/Serve100.Protocol/LocalInventorySortPackets.cs				2	Server/tests/Serve100.Tests/CommerceTests.cs,Server/tests/Serve100.Tests/SpecialAssetsIntegrationTests.Sort.cs
+C03	Protocol	Server/src/Serve100.Protocol/LocalItemProtectionPackets.cs		有变		2	Server/tests/Serve100.Tests/AssetsTests.ItemProtection.cs,Server/tests/Serve100.Tests/NativePaddedRequestTests.cs
+C12	Protocol	Server/src/Serve100.Protocol/LocalItemUsePackets.cs				0	
+F04	Protocol	Server/src/Serve100.Protocol/LocalLevelTicketPackets.cs				1	Server/tests/Serve100.Tests/LevelTicketTests.cs
+E14	Protocol	Server/src/Serve100.Protocol/LocalLostLandPackets.cs		有变		1	Server/tests/Serve100.Tests/LostLandTests.cs
+E14	Protocol	Server/src/Serve100.Protocol/LocalLostLandShopPackets.cs		有变		1	Server/tests/Serve100.Tests/LostLandShopTests.cs
+C08	Protocol	Server/src/Serve100.Protocol/LocalLotteryPackets.cs				2	Server/tests/Serve100.Tests/LocalLotteryProtocolTests.cs,Server/tests/Serve100.Tests/NativePaddedRequestTests.cs
+D07	Protocol	Server/src/Serve100.Protocol/LocalMagicSealPackets.cs				1	Server/tests/Serve100.Tests/MagicSealProtocolTests.cs
+C04	Protocol	Server/src/Serve100.Protocol/LocalMailPackets.cs				2	Server/tests/Serve100.Tests/CommerceTests.MailProtocol.cs,Server/tests/Serve100.Tests/MailboxManagementTests.cs
+D15	Protocol	Server/src/Serve100.Protocol/LocalMedalPackets.cs				1	Server/tests/Serve100.Tests/MedalDropTests.cs
+C14	Protocol	Server/src/Serve100.Protocol/LocalMegaphonePackets.cs		有变		2	Server/tests/Serve100.Tests/LocalGmHostTests.Operations.cs,Server/tests/Serve100.Tests/PartyWorldTests.Megaphone.cs
+C19,C20	Protocol	Server/src/Serve100.Protocol/LocalMercenaryPackets.cs		有变		3	Server/tests/Serve100.Tests/AdventurePacketTests.cs,Server/tests/Serve100.Tests/AdventureStoreTests.Native.cs,Server/tests/Serve100.Tests/MercenaryTests.cs
+D03	Protocol	Server/src/Serve100.Protocol/LocalMythConversionPackets.cs		有变		0	
+E09	Protocol	Server/src/Serve100.Protocol/LocalOculusPackets.cs				2	Server/tests/Serve100.Tests/OculusProtocolTests.cs,Server/tests/Serve100.Tests/OculusSettlementTests.Movie.cs
+C15	Protocol	Server/src/Serve100.Protocol/LocalPartyCreatePackets.cs				2	Server/tests/Serve100.Tests/OculusProtocolTests.cs,Server/tests/Serve100.Tests/PartyWorldTests.Multiplayer.cs
+C15	Protocol	Server/src/Serve100.Protocol/LocalPartyPackets.cs		有变		4	Server/tests/Serve100.Tests/LocalEntryTests.NativeClock.cs,Server/tests/Serve100.Tests/LocalEntryTests.PartyLeave.cs,Server/tests/Serve100.Tests/OculusProtocolTests.cs,Server/tests/Serve100.Tests/PartyWorldTests.cs
+C15	Protocol	Server/src/Serve100.Protocol/LocalPartyWorldPackets.cs				1	Server/tests/Serve100.Tests/PartyWorldTests.cs
+B05	Protocol	Server/src/Serve100.Protocol/LocalPastQuestsPackets.cs				1	Server/tests/Serve100.Tests/QuestCallbackReplayTests.Past.cs
+F06	Protocol	Server/src/Serve100.Protocol/LocalPeriodConnectionPackets.cs				1	Server/tests/Serve100.Tests/PeriodConnectionTests.cs
+D16	Protocol	Server/src/Serve100.Protocol/LocalPetGrowthPackets.cs				1	Server/tests/Serve100.Tests/PetGrowthTests.cs
+D16	Protocol	Server/src/Serve100.Protocol/LocalPetHatchPackets.cs				1	Server/tests/Serve100.Tests/PetHatchTests.cs
+D16	Protocol	Server/src/Serve100.Protocol/LocalPetRenamePackets.cs				1	Server/tests/Serve100.Tests/PetRenameTests.cs
+D16	Protocol	Server/src/Serve100.Protocol/LocalPetSpeechPackets.cs				1	Server/tests/Serve100.Tests/PetRenameTests.cs
+C04	Protocol	Server/src/Serve100.Protocol/LocalPlayerMailPackets.cs				1	Server/tests/Serve100.Tests/CommerceTests.MailProtocol.cs
+C12	Protocol	Server/src/Serve100.Protocol/LocalPotionPackets.cs				6	Server/tests/Serve100.Tests/EquipmentCraftTests.UpgradePotions.cs,Server/tests/Serve100.Tests/ExperienceItemProtocolTests.cs,Server/tests/Serve100.Tests/PetCareTests.cs,Server/tests/Serve100.Tests/PetSupplyWireTests.cs
+C09,C10,C11,F21	Protocol	Server/src/Serve100.Protocol/LocalPremiumPackets.cs				4	Server/tests/Serve100.Tests/LocalCharacterSlotTests.cs,Server/tests/Serve100.Tests/LocalCrystalPremiumTests.cs,Server/tests/Serve100.Tests/LocalPremiumTests.cs,Server/tests/Serve100.Tests/LocalSkillMasterTests.cs
+F21	Protocol	Server/src/Serve100.Protocol/LocalPrivilegePackets.cs		有变		1	Server/tests/Serve100.Tests/LocalPrivilegeTests.cs
+D03	Protocol	Server/src/Serve100.Protocol/LocalQualityBoxPackets.cs				1	Server/tests/Serve100.Tests/LocalQualityBoxTests.cs
+A14,B02	Protocol	Server/src/Serve100.Protocol/LocalQuestQuestionPackets.cs				1	Server/tests/Serve100.Tests/MainlineQuestionTests.cs
+B05	Protocol	Server/src/Serve100.Protocol/LocalQuestTicketPackets.cs				8	Server/tests/Serve100.Tests/AuraSkinTests.cs,Server/tests/Serve100.Tests/AvatarConversionTests.Beast.cs,Server/tests/Serve100.Tests/AvatarConversionTests.cs,Server/tests/Serve100.Tests/BlackCrowTests.cs
+B02,B04	Protocol	Server/src/Serve100.Protocol/LocalQuestsPackets.cs				15	Server/tests/Serve100.Tests/AdventureStoreTests.Proficiency.cs,Server/tests/Serve100.Tests/DplQuestTicketTests.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.Daily.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.NpcRange.cs
+E08	Protocol	Server/src/Serve100.Protocol/LocalRaidCards.cs				1	Server/tests/Serve100.Tests/RaidCardTests.cs
+E08	Protocol	Server/src/Serve100.Protocol/LocalRaidPackets.Auction.cs				2	Server/tests/Serve100.Tests/RaidAuctionTests.cs,Server/tests/Serve100.Tests/RaidCardTests.cs
+E08	Protocol	Server/src/Serve100.Protocol/LocalRaidPackets.Board.cs				1	Server/tests/Serve100.Tests/RaidMultiplayerPacketTests.cs
+E08	Protocol	Server/src/Serve100.Protocol/LocalRaidPackets.Multiplayer.cs				1	Server/tests/Serve100.Tests/RaidMultiplayerPacketTests.cs
+E08	Protocol	Server/src/Serve100.Protocol/LocalRaidPackets.Progress.cs				1	Server/tests/Serve100.Tests/RaidProgressPacketTests.cs
+E08	Protocol	Server/src/Serve100.Protocol/LocalRaidPackets.Siroco.cs				0	
+E08	Protocol	Server/src/Serve100.Protocol/LocalRaidPackets.cs	本机改动	有变		4	Server/tests/Serve100.Tests/RaidMultiplayerPacketTests.cs,Server/tests/Serve100.Tests/RaidPacketTests.cs,Server/tests/Serve100.Tests/RaidProgressPacketTests.cs,Server/tests/Serve100.Tests/SirocoPacketTests.cs
+C19,E08	Protocol	Server/src/Serve100.Protocol/LocalRaidSquadPackets.cs		有变		2	Server/tests/Serve100.Tests/AdventurePacketTests.cs,Server/tests/Serve100.Tests/BlackCrowEliteTests.cs
+C08	Protocol	Server/src/Serve100.Protocol/LocalRandomBoxPackets.cs				1	Server/tests/Serve100.Tests/LocalRandomBoxProtocolTests.cs
+A10	Protocol	Server/src/Serve100.Protocol/LocalRevivalPackets.cs				1	Server/tests/Serve100.Tests/RevivalMigrationTests.cs
+E15	Protocol	Server/src/Serve100.Protocol/LocalRubyPackets.cs				4	Server/tests/Serve100.Tests/LocalDungeonSettlementTests.RubyCompound.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.RubyExtensions.cs,Server/tests/Serve100.Tests/RubyCurseTests.cs,Server/tests/Serve100.Tests/RubyExtensionTests.cs
+G05	Protocol	Server/src/Serve100.Protocol/LocalServerNoticePackets.cs				17	Server/tests/Serve100.Tests/AdventureStoreTests.Blacklist.cs,Server/tests/Serve100.Tests/AvatarConversionTests.Beast.cs,Server/tests/Serve100.Tests/BattlePassSocialTests.cs,Server/tests/Serve100.Tests/BattlePassTests.cs
+C15	Protocol	Server/src/Serve100.Protocol/LocalSevenBuffPackets.cs				1	Server/tests/Serve100.Tests/SevenBuffServiceTests.cs
+A02,A05	Protocol	Server/src/Serve100.Protocol/LocalSkillStylePackets.cs				1	Server/tests/Serve100.Tests/LocalSkillStyleStateTests.cs
+A02,A05	Protocol	Server/src/Serve100.Protocol/LocalSkillsPackets.cs				8	Server/tests/Serve100.Tests/DplQuestTicketTests.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.AttackType.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.SkillLocks.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.cs
+C14	Protocol	Server/src/Serve100.Protocol/LocalSocialPackets.cs				1	Server/tests/Serve100.Tests/ProtocolTests.cs
+C03	Protocol	Server/src/Serve100.Protocol/LocalSpecialAssetsPackets.cs				11	Server/tests/Serve100.Tests/AvatarCloneMoveTests.cs,Server/tests/Serve100.Tests/CashAvatarCapacityTests.cs,Server/tests/Serve100.Tests/CashOrdinaryPurchaseTests.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.SpecialAssets.cs
+E18	Protocol	Server/src/Serve100.Protocol/LocalSpiritHeavenPackets.cs				2	Server/tests/Serve100.Tests/LocalDungeonSettlementTests.SpiritHeaven.cs,Server/tests/Serve100.Tests/SpiritHeavenTests.cs
+C10	Protocol	Server/src/Serve100.Protocol/LocalSupportGuidePackets.cs		有变		1	Server/tests/Serve100.Tests/AdventureStoreTests.Support.cs
+D18	Protocol	Server/src/Serve100.Protocol/LocalTalismanPackets.cs		有变		1	Server/tests/Serve100.Tests/TalismanTests.cs
+C16	Protocol	Server/src/Serve100.Protocol/LocalTeleportPackets.cs				1	Server/tests/Serve100.Tests/LocalTeleportTests.cs
+E19	Protocol	Server/src/Serve100.Protocol/LocalTournamentPackets.cs				1	Server/tests/Serve100.Tests/TournamentProtocolTests.cs
+H01	Protocol	Server/src/Serve100.Protocol/LocalTradePackets.cs				0	
+D12	Protocol	Server/src/Serve100.Protocol/LocalUniqueAvatarActionPackets.cs				1	Server/tests/Serve100.Tests/UniqueAvatarActionTests.cs
+D12	Protocol	Server/src/Serve100.Protocol/LocalUniqueAvatarPackets.cs				2	Server/tests/Serve100.Tests/NativePaddedRequestTests.cs,Server/tests/Serve100.Tests/UniqueAvatarTests.cs
+D11	Protocol	Server/src/Serve100.Protocol/LocalWeaponSkinPackets.cs				1	Server/tests/Serve100.Tests/NativePaddedRequestTests.cs
+F20	Protocol	Server/src/Serve100.Protocol/LocalWeeklyMissionPackets.cs		有变		1	Server/tests/Serve100.Tests/WeeklyMissionTests.cs
+E13	Protocol	Server/src/Serve100.Protocol/LocalWeiyangCraftPackets.cs		有变		2	Server/tests/Serve100.Tests/LocalWeiyangCraftPacketTests.cs,Server/tests/Serve100.Tests/LocalWeiyangTests.Ground.cs
+E13	Protocol	Server/src/Serve100.Protocol/LocalWeiyangPackets.cs		有变		1	Server/tests/Serve100.Tests/LocalWeiyangTests.cs
+G01	Protocol	Server/src/Serve100.Protocol/Native/ChannelInfoCipher.cs				0	
+G01	Protocol	Server/src/Serve100.Protocol/Native/Cn115CipherDispatch.cs				3	Server/tests/Serve100.Tests/ContainerCouponTests.cs,Server/tests/Serve100.Tests/NativeInventorySocialProbeTests.cs,Server/tests/Serve100.Tests/NativePaddedRequestTests.cs
+G01	Protocol	Server/src/Serve100.Protocol/Native/Cn115CipherSlot.cs				0	
+G01	Protocol	Server/src/Serve100.Protocol/Native/DfoBlowfishCipher.cs				0	
+G01	Protocol	Server/src/Serve100.Protocol/Native/DfoCustom16Cipher.cs				0	
+G01	Protocol	Server/src/Serve100.Protocol/Native/DfoCustom8Cipher.cs				0	
+G01	Protocol	Server/src/Serve100.Protocol/Native/DfoKhazadCipher.cs				0	
+G01	Protocol	Server/src/Serve100.Protocol/Native/DfoMisty1Cipher.cs				0	
+G01	Protocol	Server/src/Serve100.Protocol/Native/DfoRc6Cipher.cs				0	
+G01	Protocol	Server/src/Serve100.Protocol/Native/DfoRijndael12Cipher.cs				0	
+F01	Protocol	Server/src/Serve100.Protocol/Native/NativeEventClock.cs				1	Server/tests/Serve100.Tests/NativePaddedRequestTests.cs
+F01	Protocol	Server/src/Serve100.Protocol/Native/NativeEventListTemplate.cs				1	Server/tests/Serve100.Tests/NativePaddedRequestTests.cs
+G01	Protocol	Server/src/Serve100.Protocol/Native/NativeFinishedTemplates.cs		有变		8	Server/tests/Serve100.Tests/AdventureStoreTests.Support.cs,Server/tests/Serve100.Tests/BattlePassMissionProtocolTests.cs,Server/tests/Serve100.Tests/FateHostTests.cs,Server/tests/Serve100.Tests/FissureWatcherTests.cs
+G01	Protocol	Server/src/Serve100.Protocol/Native/NativeGameCodec.cs				50	Server/tests/Serve100.Tests/AdventureStoreTests.Native.cs,Server/tests/Serve100.Tests/AdventureStoreTests.Proficiency.cs,Server/tests/Serve100.Tests/AdventureStoreTests.Support.cs,Server/tests/Serve100.Tests/AssetsTests.NativeWeaponLogin.cs
+G01	Protocol	Server/src/Serve100.Protocol/Native/Rijndael12Tables.cs				0	
+B01	Protocol	Server/src/Serve100.Protocol/Native/TutorialCipherTables.cs				0	
+G01	Protocol	Server/src/Serve100.Protocol/Native/Xor32Cipher.cs				0	
+G01	Protocol	Server/src/Serve100.Protocol/Native/XteaBigEndianCipher.cs				0	
+G01	Protocol	Server/src/Serve100.Protocol/Native/XteaLittleEndianCipher.cs				0	
+G01	Protocol	Server/src/Serve100.Protocol/PacketCodec.cs				122	Server/tests/Serve100.Tests/ActivityFixture.cs,Server/tests/Serve100.Tests/AdventureStoreTests.BattlePass.cs,Server/tests/Serve100.Tests/AdventureStoreTests.Blacklist.cs,Server/tests/Serve100.Tests/AdventureStoreTests.Native.cs
+G01	Protocol	Server/src/Serve100.Protocol/PacketFields.cs				82	Server/tests/Serve100.Tests/AdventureStoreTests.Blacklist.cs,Server/tests/Serve100.Tests/AssetsTests.cs,Server/tests/Serve100.Tests/AuraSkinTests.cs,Server/tests/Serve100.Tests/AvatarCloneMoveTests.cs
+G01	Protocol	Server/src/Serve100.Protocol/Requests.cs				7	Server/tests/Serve100.Tests/EvidenceTests.cs,Server/tests/Serve100.Tests/GranForestTests.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.Weiyang.cs,Server/tests/Serve100.Tests/LocalEntryHostTests.cs
+G01	Protocol	Server/src/Serve100.Protocol/VerificationTail.cs				3	Server/tests/Serve100.Tests/EvidenceTests.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.cs,Server/tests/Serve100.Tests/ProtocolTests.cs
+G01	Protocol	Server/src/Serve100.Protocol/WireTypes.cs				237	Server/tests/Serve100.Tests/AbaddonTests.cs,Server/tests/Serve100.Tests/AbsoluteAvatarTests.cs,Server/tests/Serve100.Tests/AccountCargoGoldTests.cs,Server/tests/Serve100.Tests/AccountCargoOpeningTests.cs
+H07	Tool	Tool/GmStudio/Editor.cs				0	
+H07	Tool	Tool/GmStudio/JournalProxy.cs				0	
+G01,H07	Tool	Tool/GmStudio/Program.cs				0	
+H07	Tool	Tool/GmStudio/Session.cs				0	
+H07	Tool	Tool/GmStudy/NativeStoreTest/NativeProbe.cs				0	
+G01,H07	Tool	Tool/GmStudy/NativeStoreTest/Program.cs				0	

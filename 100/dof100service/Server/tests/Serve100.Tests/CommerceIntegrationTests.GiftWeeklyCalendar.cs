@@ -74,6 +74,36 @@ internal static partial class CommerceIntegrationTests
         Check.True(LocalItemRules.Same(saved,restored.Items.Single(row=>row.Template.TemplateId==GiftMaterialId)));
     }
 
+    internal static Task ActualWeeklyRuneGifts()
+    {
+        using var config=EffectiveConfiguration.Load(Program.Root);using var provider=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        var gifts=new LocalPvfGiftBoxCatalog(provider);gifts.Prepare([10311017,10312087]);
+        var talismans=new LocalTalismanCatalog(provider);
+        var now=DateTimeOffset.Parse("2035-10-24T23:00:00+08:00");
+        long deadline=DateTimeOffset.Parse("2035-10-25T06:00:00+08:00").ToUnixTimeSeconds();
+        foreach(var (id,stones,runes,roll) in new[]{(10311017u,3u,14u,0UL),(10312087u,4u,21u,499UL),(10312087u,5u,21u,500UL)})
+        {
+            var box=gifts.Get(id)??throw new Exception(gifts.UnavailableReasons[id]);
+            var (account,before)=GiftState(box.Template);
+            var grant=LocalGiftBoxRules.Grant(box.Template,1,now);
+            var source=before.Items.Single() with {Attributes=grant.Attributes,Raw119=grant.Raw119};
+            var plan=LocalGiftBoxRules.Plan(account,before with {Items=[source]},65,[],box,now,random:_=>roll);
+            Check.Equal(2,plan.Assets.Items.Length);
+            // 在实际开子盒前，存储层已为两份新物品分配各自的实例号。
+            var saved=plan.Assets with {Items=[..plan.Assets.Items.Select(row=>row with {InstanceId=Guid.NewGuid()})]};
+            foreach(var (child,count,family) in new[]{(10311013u,stones,1),(10311014u,runes,0)})
+            {
+                var reward=saved.Items.Single(row=>row.Template.TemplateId==child);
+                Check.Equal(count,reward.Count);Check.Equal(deadline,reward.Attributes.ExpiresAt!.Value);
+                var opened=talismans.Rules.Plan(account,saved,[],new(LocalTalismanAction.Open){Slots=[reward.Slot]},
+                    talismans.Box,talismans.EquipmentRarity,now,_=>0);
+                Check.Equal((byte)family,talismans.Rules.Find(opened.Awards.Single().Row.Template)!.Family);
+                Check.Equal(count-1,opened.Next.Items.Single(row=>row.Template.TemplateId==child).Count);
+            }
+        }
+        return Task.CompletedTask;
+    }
+
     internal static Task ActualWeeklyGiftMaterial()
     {
         using var config=EffectiveConfiguration.Load(Program.Root);using var provider=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);

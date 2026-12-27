@@ -40,7 +40,7 @@ public sealed partial class GmWebService
                 """,i.Cid,progress["FatigueDay"]?.ToString()??"");
             int n=reset.ExecuteNonQuery();
             if(n==0&&(int?)progress["Fatigue"]<(int?)progress["FatigueLimit"])
-                throw new InvalidDataException("当前疲劳记录无法与角色周期对齐，请用 GM 完整版重置。");
+                throw new InvalidDataException("疲劳记录与角色当前周期不一致，未重置疲劳。");
             return new {message=n==0?"当前没有可重置的疲劳。":"当前周期已用疲劳已重置。"};
         }
         var bonus=PlayerDoc(db,tx,i.Cid,"skill_point_bonus");
@@ -146,11 +146,13 @@ public sealed partial class GmWebService
             string status=states.GetValueOrDefault(id,"available");
             var q=ObjectOf(raw);
             q["state"]=status;q["status"]=status;q["accountRecorded"]=false;
+            q["gmReady"]=status=="ready";
+            if(status=="ready")q["trigger"]=0;
             rows.Add(q);states.Remove(id);
         }
         rows.AddRange(values.Where(x=>states.ContainsKey(x.Id)).Select(x=>x.Row));
-        bool editable=operators.IsCharacterOnline(row.Account,(ushort)row.Id);
+        bool editable=operators.CanEditQuests(row.Account,(ushort)row.Id);
         return new {revision=row.Revision.ToString(CultureInfo.InvariantCulture),canEdit=editable,editable,total=rows.Count,
-            active=values.Count(x=>ObjectOf(x.Row)["status"]?.ToString()=="active"),completed=values.Count(x=>ObjectOf(x.Row)["status"]?.ToString()=="completed"),quests=rows};
+            active=values.Count(x=>ObjectOf(x.Row)["status"]?.ToString() is "active" or "ready"),completed=values.Count(x=>ObjectOf(x.Row)["status"]?.ToString()=="completed"),quests=rows};
     }
 }

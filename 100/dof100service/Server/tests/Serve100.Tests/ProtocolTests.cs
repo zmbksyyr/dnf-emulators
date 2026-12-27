@@ -232,8 +232,8 @@ internal static class ProtocolTests
             Convert.FromHexString("FFFF0109000000313233313233313233")[..16]));
         byte[] search=Convert.FromHexString("0100010000000000000000FFFFFFFF00000700010001000001000001000700000000000000000000000000000000000000000000000000000000000000000000")[..64];
         LocalSocialPackets.ReadPartySearch(search);
-        // TcpServer presents the first native padding candidate, not always the full 64 bytes.
-        LocalSocialPackets.ReadPartySearch(search.AsSpan(0,57));
+        // 原生补位有多种候选长度，收包层逐个试；截断的候选必须拒绝，才会选中带完整关键词的 62 字节正文。
+        Check.Throws<ProtocolException>(()=>LocalSocialPackets.ReadPartySearch(search.AsSpan(0,57)));
         byte[] board=Convert.FromHexString("02000000000000000000000000000000");
         LocalSocialPackets.ReadGuildBoardRequest(board);
         LocalSocialPackets.ReadGuildBoardRequest(board.AsSpan(0,9));

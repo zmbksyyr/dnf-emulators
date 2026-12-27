@@ -172,6 +172,7 @@ async function check(browser) {
     assert.equal(await loc('.gm-preset').count(),1);
     await page.reload();
     await loaded();
+    await click('#gm-favorites-open');
     await click('#batch-presets');
     await click('#batch-stars');
     await click('.gm-preset-load');
@@ -247,6 +248,8 @@ async function check(browser) {
     assert.equal(await loc('#workspace > #gm-targets').count(),0);
     await click('[data-tab=stackables]');
     await page.setViewportSize({width:1000, height:720});
+    assert(await loc("#workspace > #gm-targets").isVisible());
+    await page.setViewportSize({width:960, height:720});
     await click('.arad-character-open');
     assert(await loc('.arad-character-dialog #search').isVisible());
     await page.keyboard.press('Escape');

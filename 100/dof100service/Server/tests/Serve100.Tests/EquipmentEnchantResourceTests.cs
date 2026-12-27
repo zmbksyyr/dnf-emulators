@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Serve100.Game;
 using Serve100.Host;
 using Serve100.Infrastructure.Resources;
@@ -98,6 +99,41 @@ internal static class EquipmentEnchantResourceTests
         }
         catalog.Prepare([100353401U]);
         Check.Equal("[magic stone]",(catalog.FindEquipment(100353401)??throw new InvalidDataException("Magic stone missing")).EquipmentType);
+        catalog.Prepare([400330361,400330362]);
+        var title=catalog.FindEnchant(490708470)??throw new InvalidDataException("Missing 九霄之誉五气朝元");
+        Check.True(title.CardTemplateId==490706126&&title.LimitedTemplateIds.SequenceEqual(new uint[]{400330361,400330362})
+            &&title.LimitedTemplateIds.All(id=>catalog.FindEquipment(id)?.EquipmentType=="[title name]"));
+        var librarian=catalog.FindEnchant(490708055)??throw new InvalidDataException("Missing 图书管理员希瑞");
+        Check.True(librarian.CardTemplateId==490708058&&librarian.EquipmentTypes.SequenceEqual(new[]{"[weapon]"}));
+        // 不只核对卡片目录：用发放出的完整实例跑实际附魔扣珠、覆盖旧附魔、保留强化。
+        var c=TownRouteCatalogTests.Character(100);
+        c=c with {Gameplay=c.Gameplay with {Initialized=true,Progression=c.Gameplay.Progression with {Hp=100}}};
+        var account=new LocalAccountSnapshot("enchant",Guid.NewGuid(),1,LocalEntryPhase.TownReady,[c],c);
+        var empty=new LocalAssetsSnapshot(account.OwnerGuid,1,c.Id,c.Revision,[]);
+        foreach(var (gear,bead,card) in new (uint,uint,uint)[]{
+            (400330361,490708470,490706126),(100353401,490021385,490021384),
+            (100353401,490021750,490021384),(101040192,490708055,490708058)})
+        {
+            catalog.PrepareUse(gear,bead);templates.PrepareGm(gear);templates.PrepareGm(bead);
+            LocalAssetGrant Grant(uint id)=>LocalGiftBoxRules.Grant(templates.GetGm(id)!,1,DateTimeOffset.UtcNow);
+            var input=LocalAssetsRules.PlanGrant(account,empty,Grant(gear),Grant(bead));
+            var rows=input.Items.Select(row=>row with {InstanceId=Guid.NewGuid()}).ToImmutableArray();
+            if(gear==100353401)
+            {
+                var stone=rows.Single(row=>row.Template.TemplateId==gear);
+                rows=rows.Replace(stone,LocalEquipmentCraftRules.WithAttributes(stone,
+                    stone.Attributes with {Reinforcement=13,Enchantment=490021384}));
+            }
+            input=input with {Items=rows,Weapons=input.Weapons.Select(w=>w with
+                {Weapon=w.Weapon with {InstanceId=Guid.NewGuid()}}).ToImmutableArray()};
+            var target=LocalItemRules.All(input).Single(row=>row.Template.TemplateId==gear);
+            var request=new LocalEquipmentCraftCommand(1,LocalEquipmentCraftMethod.Enchant,0,target.Slot,gear,
+                SourceSlot:rows.Single(row=>row.Template.TemplateId==bead).Slot);
+            var result=LocalEquipmentCraftRules.Plan(account,input,request,catalog,templates,0);
+            var after=LocalItemRules.All(result.Assets).Single();
+            Check.Equal(target.InstanceId,after.InstanceId);Check.Equal(card,after.Attributes.Enchantment);
+            Check.Equal(target.Attributes.Reinforcement,after.Attributes.Reinforcement);
+        }
         return Task.CompletedTask;
     }
     private static Task Templates()

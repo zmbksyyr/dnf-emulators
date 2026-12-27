@@ -1,0 +1,118 @@
+﻿远端分支	提交	共同基线	与HEAD对比	本机改动	系统编码	路径
+upstream/fix/concurrent-save-latency	69a6258c	10e014c6	主线文件一致		G02	Server/src/Serve100.Infrastructure/Storage/NativeStorageSql.cs
+upstream/fix/concurrent-save-latency	69a6258c	10e014c6	主线文件一致		E16,G02	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.Abaddon.cs
+upstream/fix/concurrent-save-latency	69a6258c	10e014c6	主线文件一致		G02	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.Activities.cs
+upstream/fix/concurrent-save-latency	69a6258c	10e014c6	主线文件一致		D03,G02	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.Adjustment.cs
+upstream/fix/concurrent-save-latency	69a6258c	10e014c6	两侧都改过		C18,C19,C20,G02	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.Adventure.cs
+upstream/fix/concurrent-save-latency	69a6258c	10e014c6	主线文件一致		G02	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.AssetTemplates.cs
+upstream/fix/concurrent-save-latency	69a6258c	10e014c6	主线文件一致		C14,G02	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.Blacklist.cs
+upstream/fix/concurrent-save-latency	69a6258c	10e014c6	两侧都改过		A01,G02	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.CharacterOrder.cs
+upstream/fix/concurrent-save-latency	69a6258c	10e014c6	主线文件一致		C06,G02	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.CharacterRename.cs
+upstream/fix/concurrent-save-latency	69a6258c	10e014c6	主线文件一致		G02,G05	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.Counter.cs
+upstream/fix/concurrent-save-latency	69a6258c	10e014c6	两侧都改过		G02	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.GameplayJson.cs
+upstream/fix/concurrent-save-latency	69a6258c	10e014c6	两侧都改过		C01,G02	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.LocalAssets.cs
+upstream/fix/concurrent-save-latency	69a6258c	10e014c6	两侧都改过		A11,G02	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.LocalEntry.cs
+upstream/fix/concurrent-save-latency	69a6258c	10e014c6	主线文件一致		G02,H03	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.MileageMission.cs
+upstream/fix/concurrent-save-latency	69a6258c	10e014c6	主线文件一致		G02,H02	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.Mining.cs
+upstream/fix/concurrent-save-latency	69a6258c	10e014c6	两侧都改过		G02	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.NativeEditor.cs
+upstream/fix/concurrent-save-latency	69a6258c	10e014c6	主线文件一致		G02	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.NativeSave.cs
+upstream/fix/concurrent-save-latency	69a6258c	10e014c6	主线文件一致		F06,G02	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.PeriodConnection.cs
+upstream/fix/concurrent-save-latency	69a6258c	10e014c6	主线文件一致		C04,G02	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.PlayerMail.cs
+upstream/fix/concurrent-save-latency	69a6258c	10e014c6	两侧都改过		G02	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.Players.cs
+upstream/fix/concurrent-save-latency	69a6258c	10e014c6	主线文件一致		G02	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.PlayersSeed.cs
+upstream/fix/concurrent-save-latency	69a6258c	10e014c6	主线文件一致		E08,G02	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.Raid.cs
+upstream/fix/concurrent-save-latency	69a6258c	10e014c6	两侧都改过		C19,E08,G02	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.RaidSquad.cs
+upstream/fix/concurrent-save-latency	69a6258c	10e014c6	两侧都改过		G02	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.ReceiptJson.cs
+upstream/fix/concurrent-save-latency	69a6258c	10e014c6	主线文件一致		C14,G02	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.Social.cs
+upstream/fix/concurrent-save-latency	69a6258c	10e014c6	主线文件一致		C03,G02	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.SpecialAssets.cs
+upstream/fix/concurrent-save-latency	69a6258c	10e014c6	主线文件一致		F05,G02	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.SupportGift.cs
+upstream/fix/concurrent-save-latency	69a6258c	10e014c6	主线文件一致		D18,G02	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.Talisman.cs
+upstream/fix/concurrent-save-latency	69a6258c	10e014c6	主线文件一致		G02,H01	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.Trade.cs
+upstream/fix/concurrent-save-latency	69a6258c	10e014c6	主线文件一致		E13,G02	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.Weiyang.cs
+upstream/fix/concurrent-save-latency	69a6258c	10e014c6	主线文件一致		E13,G02	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.WeiyangCraft.cs
+upstream/fix/concurrent-save-latency	69a6258c	10e014c6	两侧都改过		G02	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.WriteQueue.cs
+upstream/fix/concurrent-save-latency	69a6258c	10e014c6	两侧都改过		G02	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.cs
+upstream/fix/concurrent-save-latency	69a6258c	10e014c6	两侧都改过		G01	Server/tests/Serve100.Tests/Program.cs
+upstream/fix/concurrent-save-latency	69a6258c	10e014c6	主线文件一致		G02	Server/tests/Serve100.Tests/StoreWriteQueueTests.cs
+upstream/fix/concurrent-save-latency	69a6258c	10e014c6	两侧都改过			Server/tests/Serve100.Tests/TestSelection.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化			Server/src/Serve100.Game/LocalActivityFacts.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		C01	Server/src/Serve100.Game/LocalAssets.Validation.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		D01	Server/src/Serve100.Game/LocalAutomaticRepair.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		C01,D08	Server/src/Serve100.Game/LocalCommerceExecutor.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		B10	Server/src/Serve100.Game/LocalDungeon.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		B12	Server/src/Serve100.Game/LocalDungeonCombat.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		E26	Server/src/Serve100.Game/LocalEpicWish.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		D01	Server/src/Serve100.Game/LocalEquipmentRepair.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		G03	Server/src/Serve100.Game/LocalGmDeleteMail.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		C03	Server/src/Serve100.Game/LocalItemAssets.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		C04	Server/src/Serve100.Game/LocalMailboxPresentation.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化			Server/src/Serve100.Game/LocalPlayPolicy.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		B02,B04	Server/src/Serve100.Game/LocalQuests.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		E08	Server/src/Serve100.Game/LocalRaid.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		A05	Server/src/Serve100.Game/LocalSkillMaterialConsume.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		E26	Server/src/Serve100.Game/LocalWisdom.Pillar.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		E26	Server/src/Serve100.Game/LocalWisdom.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		H04	Server/src/Serve100.Game/LocalWiseDnfLife.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		G03	Server/src/Serve100.Host/GmWebMailDelete.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		G03	Server/src/Serve100.Host/GmWebTransfers.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		G01	Server/src/Serve100.Host/IgnoredRequestBudget.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		G01	Server/src/Serve100.Host/LocalActorProjection.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		C01	Server/src/Serve100.Host/LocalCommerceModule.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		B13	Server/src/Serve100.Host/LocalDungeonFlow.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		A11,G01	Server/src/Serve100.Host/LocalEntryModule.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		E26	Server/src/Serve100.Host/LocalEpicWishModule.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		C13	Server/src/Serve100.Host/LocalGuildModule.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		C13,C15	Server/src/Serve100.Host/LocalPartyWorld.Guild.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		C15	Server/src/Serve100.Host/LocalPartyWorld.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		E06,E07,E08	Server/src/Serve100.Host/LocalRaidModule.Recruitment.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		E06,E07,E08	Server/src/Serve100.Host/LocalRaidModule.Team.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		E06,E07,E08	Server/src/Serve100.Host/LocalRaidModule.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		C14	Server/src/Serve100.Host/LocalSocialModule.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		A13	Server/src/Serve100.Host/LocalTitleBookPackets.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		H04	Server/src/Serve100.Host/LocalWiseDnfLifeModule.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		F01	Server/src/Serve100.Host/NativeFinishedModule.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		G01	Server/src/Serve100.Host/Program.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		G01	Server/src/Serve100.Host/RemoteLogin.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		G01	Server/src/Serve100.Host/TcpServer.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		D13	Server/src/Serve100.Infrastructure/Resources/LocalAvatarDyeCatalog.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		B08,C01	Server/src/Serve100.Infrastructure/Resources/LocalCommerceCatalog.EquipmentRepair.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		B10	Server/src/Serve100.Infrastructure/Resources/LocalDungeonCatalog.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		B12	Server/src/Serve100.Infrastructure/Resources/LocalDungeonDropCatalog.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		E09	Server/src/Serve100.Infrastructure/Resources/LocalOculusBossEquipmentCatalog.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		D16	Server/src/Serve100.Infrastructure/Resources/LocalPetHatchCatalog.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		D16	Server/src/Serve100.Infrastructure/Resources/LocalPetRenameCatalog.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		C04	Server/src/Serve100.Infrastructure/Resources/LocalPlayerMailPolicy.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		D13	Server/src/Serve100.Infrastructure/Resources/LocalPvfAvatarAbilityChangeCatalog.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		C03	Server/src/Serve100.Infrastructure/Resources/LocalPvfItemTemplates.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		C08	Server/src/Serve100.Infrastructure/Resources/LocalPvfLotteryCatalog.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		E26	Server/src/Serve100.Infrastructure/Resources/LocalWisdomEquipmentCatalog.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		G07	Server/src/Serve100.Infrastructure/Resources/PvfResourceProvider.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化			Server/src/Serve100.Infrastructure/Storage/LocalPlayPolicyStore.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		G02	Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.RenameAccount.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		A11	Server/src/Serve100.Protocol/LocalEntryPackets.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		E26	Server/src/Serve100.Protocol/LocalEpicWishPackets.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		A09,G05	Server/src/Serve100.Protocol/LocalGameOptionPackets.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		C03	Server/src/Serve100.Protocol/LocalInventoryDiscardPackets.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		C14	Server/src/Serve100.Protocol/LocalSocialPackets.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化			Server/tests/Serve100.Tests/A21MigrationTests.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		C18,C19,C20	Server/tests/Serve100.Tests/AdventureStoreTests.Proficiency.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		C01	Server/tests/Serve100.Tests/CommerceIntegrationTests.Mailbox.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		C01	Server/tests/Serve100.Tests/CommerceIntegrationTests.PlayerMail.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		C01	Server/tests/Serve100.Tests/CommerceIntegrationTests.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		E26	Server/tests/Serve100.Tests/EpicWishTests.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		D01	Server/tests/Serve100.Tests/EquipmentRepairTests.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		G03	Server/tests/Serve100.Tests/GmWebMailDeleteTests.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		A11	Server/tests/Serve100.Tests/LocalEntryTests.GameOptions.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		G03	Server/tests/Serve100.Tests/LocalGmHostTests.Ozma.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化			Server/tests/Serve100.Tests/NativeInventorySocialProbeTests.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化			Server/tests/Serve100.Tests/NativePaddedRequestTests.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		C15	Server/tests/Serve100.Tests/PartyWorldTests.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化			Server/tests/Serve100.Tests/PlayPolicyTests.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		C04	Server/tests/Serve100.Tests/PlayerMailTests.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化			Server/tests/Serve100.Tests/PlayerReportedDisconnectTests.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		G01	Server/tests/Serve100.Tests/Program.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		A05	Server/tests/Serve100.Tests/SkillMaterialConsumptionTests.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化			Server/tests/Serve100.Tests/StoreConnectionReuseTests.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		E26	Server/tests/Serve100.Tests/WisdomTests.EntryTcp.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		E26	Server/tests/Serve100.Tests/WisdomTests.cs
+upstream/integrate/semi-raids-exile-tickets	7563d709	05d7cf7a	分支单侧变化		H04	Server/tests/Serve100.Tests/WiseDnfLifeTests.cs

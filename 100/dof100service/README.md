@@ -1,15 +1,16 @@
 # DNF100 本地服务端（S9A1 / Server100）
 
-面向 WeGame DNF100 37.9.13 客户端的本地学习与测试服务端，包含 **.NET 10 服务端、SQLite 存档、DNF 控制台、控制台内置的精简启动器、资源兼容工具和客户端测试插件源码**。
+面向 WeGame DNF100 37.9.13 客户端的本地学习与测试服务端，包含 .NET 10 服务端、SQLite 存档和[三合一控制台 v4](Console/README.md)。
 
-当前主线把“启动客户端 → 角色选择 → 进入城镇 → 传送门切区”所需的原生链路收进仓库：`DNF控制台` 内置精简启动器，TCLS（5 个调用点）、回环频道和 native-notify 补丁均由控制台自身完成；不再启动成品 `ClientHost`，也不再加载或分发 `DNF100CN.Launcher.Kernel.dll`。
+日常使用从 `dist\DNF控制台.exe` 开始。首次构建和本机开服见[开始使用](开始使用.md)。控制台与玩家登录器共用 [Console/src/Shared](Console/src/Shared) 中的代码。
 
 ## 单机和多账号共用 players.sqlite3
 
-日常存档在 `dist\Server\runtime\data\players.sqlite3`。本机免登录和账号登录都读写这一个游戏库。新版首次启动会在缺少该文件时读取旧库，已有成品服存档则直接使用。用 `dist\存档快照.cmd` 可以分别取出两边已提交的完整主文件。停服复制、认证和兼容范围见[存档使用说明](Docs/OfflineMaintenance.md#直接使用成品存档)。网页 GM 可以按 UID 查账号、按 CID 查角色。
+日常存档在 `dist\Server\runtime\data\players.sqlite3`。控制台的单机、局域网与公网都采用注册账号登录，共用这个游戏库。新版首次启动会在缺少该文件时读取旧库，已有成品服存档则直接使用。用 `dist\存档快照.cmd` 可以分别取出两边已提交的完整主文件。停服复制、认证和兼容范围见[存档使用说明](Docs/OfflineMaintenance.md#直接使用成品存档)。网页 GM 可以按 UID 查账号、按 CID 查角色。
 
 ## 最近维护
 
+- **控制台 v4.1.0**：账号行可直接进入游戏、点星标切换默认账号。网页 GM 增加访问密码（明文，可随时改），端口默认 5700、可修改。控制台可生成一次性 CDK，玩家通过登录器选角色兑换，复用 GM 邮件并在投递后播报。分发时把通用 `DNF100登录器.exe` 和该服的 `DNF100登录器.dnfconfig` 放在一起。
 - **三合一控制台 v4.0.0（2026-12-25）**：控制台、精简登录器、外网登录器合成一套源码，界面重做。单机、局域网、公网各一页，联机时直接制作发给玩家的登录器；旧的 `Login\` 目录已删除。用法见 [Console/README.md](Console/README.md)。
 
 - **控制台 v4 重构 + 一键编译成品**：根目录 [BUILD.bat](BUILD.bat) 直接生成成品目录 `dist\`（`DNF控制台.exe` + `Console\` + `Server\`），目标机器不用装 .NET。控制台改为原生 WinForms（左菜单右内容），服务端路径自动识别、客户端只需选文件夹；点“GM 工具”用默认浏览器打开网页 GM。旧控制台、旧 PUBLISH 发布流程、`Local-Run`/`Launcher-UI` 启动链已归档到 `100banben/_archive/S9A1-console-20261215`。
@@ -28,7 +29,7 @@
 - Windows x64。
 - .NET 10 SDK、Windows PowerShell 5.1；首次编译需要访问 NuGet。Git 可选：有 Git 仓库时构建身份记录提交/树哈希；没有 Git（或下载源码 ZIP）时按源码文件内容摘要生成构建身份，不影响编译和启动。
 - 匹配的完整客户端：当前固定为 WeGame DNF100 37.9.13。启动器校验 `DNF.exe`、`DNFBase.dll`、`TenProxy.dll`，固定哈希见[内置启动器说明](Console/src/Shared/Launcher/README.md)。
-- `Script.pvf`：Git 不提供。放在 `Server/Data/Pvf/Script.pvf` 时 BUILD.bat 会带进成品；没有也行，成品控制台第一次启动服务端时会从客户端文件夹复制。本地 PVF 可以自行修改，但禁止重新加入 Git。
+- `Script.pvf`：Git 不提供。放在 `Server/Data/Pvf/Script.pvf` 时 BUILD.bat 会带进成品；没有也行，成品控制台第一次启动服务端时会从客户端文件夹复制，没设置客户端时提示选这一个文件。本地 PVF 可以自行修改，但禁止重新加入 Git。
 
 ### 服务端配置
 
@@ -53,7 +54,7 @@
 - TCP：`7000`（HTTP 登录）、`7001`（频道）、`10019`（城镇）及启用的其它频道端口；
 - UDP：`12311-12312`（NoPack 探测）与 `30000-30499`（服务端组队中继，默认端口池）。
 
-云服务器需在安全组/NAT 放通同一 UDP 范围并保持端口映射不变；防火墙规则需要自己建，控制台不会修改。日常开服直接用控制台“公网”页，见 [Console/README.md](Console/README.md)；从控制台启动时，监听地址、公网 IP 和白名单以“公网”页为准。可在 `Server/config/local.json` 追加（示例）：
+从[控制台](Console/README.md)的「公网」页启动时，控制台会尝试通过 Windows 防火墙放行服务端。云安全组和路由器端口映射需另行配置。服务端的组队配置示例如下。
 
 ```json
 {
@@ -80,19 +81,19 @@
 
 1. 双击仓库根目录 [BUILD.bat](BUILD.bat)，得到 `dist\` 成品目录（可以整个复制到别处用）。
 2. 双击 `dist\DNF控制台.exe`（需要管理员权限，会弹 UAC）。
-3. 点“▶ 启动服务器”，等状态变成“运行中”。勾选“服务器启动后自动进游戏”则自动拉起游戏（本机 local 方式会在服务端加载时提前拉起）。
-4. 点“进入游戏”：第一次会让你选客户端所在文件夹，控制台自己在里面找 `DNF.exe`。服务端没开时会先问是否启动。
+3. 首次先注册账号。只开服不需要客户端，第一次点“进入游戏”时才会找客户端目录。升级时原单机角色会自动转到独立注册账号，保留 UID 和角色 ID。
+4. 单机页下拉选择账号，点“进入游戏”自动开服登录。也可在“账号角色”页启动、设置默认账号、右键修改账号或密码。
 5. “停止服务器”只停服务端（先保存存档）；“停止游戏进程”单独结束 DNF.exe。
 
-控制台用法见 [Console/README.md](Console/README.md)。**GM 工具** 连接运行中的 S9A1，成功写入会直接保存。**GM 完整版** 使用本机成品组件，在隔离副本上打开原版网页。可以只保存副本，或停服后确认写回本服整库。完整版本依赖同级 `service100`、本地资源及 .NET 10 运行时。入口、存档路径和功能边界见 [GM 使用说明](Server/GmWeb/README.md)。
+控制台用法见 [Console/README.md](Console/README.md)。本服启动后，在 **网页 GM** 中点 **打开网页 GM**。默认操作本服。选装工作区组件后可通过「存档管理」独立编辑副本并在停服后确认写回。物品发送、收藏和功能范围见 [网页 GM 使用说明](Server/GmWeb/README.md)。
 
-启动器在独立子进程中运行（`DNF控制台.exe --launcher <客户端目录>`），不会阻塞控制台界面；详细日志在 `dist\Console\minilauncher.log`。控制台发现已有 DNF 进程时会拒绝重复启动。
+启动器在独立子进程中运行（`DNF控制台.exe --launcher <客户端目录>`），不会阻塞控制台界面；详细日志在 `dist\Console\minilauncher.log`。单机调试可对第二个不同的注册账号请求启动新窗口，不允许重复登录当前账号。
 
 > `Tool/Commands` 流程仍保留用于测试、抓包和排查；日常入口只有 `BUILD.bat` 和成品里的 `DNF控制台.exe`。
 
 ## 内置精简启动器
 
-控制台把精简启动器直接编入自身，源码与 payload 位于：
+控制台和玩家登录器都编入了同一套启动组件。相关文件如下。
 
 - `Console/src/Shared/Launcher/Program.cs`、`NativeNotify.cs`、`NativeNotifyPayload.cs`
 - `Console/src/Shared/Launcher/native-notify-blocks.bin`（作为程序集嵌入资源）
@@ -112,17 +113,17 @@
 服务端已接入账号、角色创建与选择、城镇/频道/传送、技能与任务、装备/背包/仓库/商店/邮件、初始装备、主线与多个副本流程，并通过原生 codec 与客户端对齐。当前逐项状态和未完成项见[功能状态](Docs/Features.md)。
 
 - **协议**：原生游戏 codec（`Serve100.Protocol/Native`，按 `op%14` 分派 14 种分组加密）、频道别名监听、32 字节频道 IPv4 字段、原生协议包体；见[协议依据](Docs/Protocol.md)。
-- **控制台/启动器**：见上；控制台同时提供服务端编译、启停、状态检测和日志。
-- **扩展能力**：原登录器/客户端工具链仍包含 QuickTest100 测试插件与 GM 聊天桥接；内置精简启动器只负责最小启动和切区补丁，不加载它们。详见下文和对应文档。
+- [三合一控制台](Console/README.md) 提供服务端启停、状态检测、日志和玩家登录器制作。
+- [ClientTools](ClientTools/README.md) 仅供专项开发与测试。
 - **成品**：BUILD.bat 生成自包含 Windows x64 成品目录，详见[程序包分发](Docs/Distribution.md)。
 
-## 扩展能力：测试插件与 GM（原登录器/客户端工具）
+## 专项开发工具和测试插件
 
-> 内置精简启动器不加载 `ClientEnhancement`、`DnfCapture`、QuickTest100 或 GM 聊天桥接。需要以下功能时，使用原登录器/客户端工具流程（`Tool/Commands` 或兼容的 `DNF100Launcher`），并确认客户端版本与文件校验匹配。
+> 下列功能属于独立的开发工具链。日常开服、进游戏及制作玩家登录器均使用三合一控制台。
 
 ### QuickTest100
 
-测试插件提供怪物秒杀与移速调整。安装版本后，通过原登录器加载；每次加载后两项功能默认关闭：
+测试插件的两项功能在每次加载后默认关闭。
 
 | 按键 | 功能 |
 | --- | --- |
@@ -143,7 +144,7 @@ GM 默认关闭。在 `Server/config/local.json` 的 `Gameplay` 对象中加入 
 }
 ```
 
-保存后重新启动服务端与客户端。使用支持 GM 桥接的原登录器进入角色后，按 **Enter** 打开聊天框，输入以下命令并发送（物品 ID、任务 ID 等替换为当前 PVF 的数值 ID）：
+保存后重新启动服务端与客户端。在支持 GM 桥接的专项测试环境中进入角色后，按 **Enter** 打开聊天框，输入以下命令并发送（物品 ID、任务 ID 等替换为当前 PVF 的数值 ID）：
 
 | 命令 | 说明 |
 | --- | --- |
@@ -155,7 +156,7 @@ GM 默认关闭。在 `Server/config/local.json` 的 `Gameplay` 对象中加入 
 
 未知 ID、不支持的特殊物品/任务、职业不匹配、空间不足或场景不符会被拒绝。详细权限与限制见 [GM 说明](Docs/Modules/Gm.md)。
 
-## 编译、测试与发布
+## 服务端专项测试
 
 ```powershell
 .\Tool\Commands\BUILD.bat
@@ -166,7 +167,7 @@ GM 默认关闭。在 `Server/config/local.json` 的 `Gameplay` 对象中加入 
 
 构建输出位于 `Server/artifacts`。可用 `TEST.bat --group <组>` 或 `--case '<用例名称子串>'` 选择用例；`--list` 查看用例，`--rerun-failed '<JSON报告路径>'` 复跑失败项。
 
-成品（控制台 + 服务端 + GM）统一用根目录 [BUILD.bat](BUILD.bat) 生成到 `dist\`，版本号为“日期_当天第几次编译”；详见[程序包分发](Docs/Distribution.md)。
+[根目录 BUILD.bat](BUILD.bat) 负责生成成品。产品版本见 [Console/Directory.Build.props](Console/Directory.Build.props)，编译号按日期和当天构建次数生成。详见[程序包分发](Docs/Distribution.md)。
 
 ## 目录结构
 
@@ -176,8 +177,8 @@ GM 默认关闭。在 `Server/config/local.json` 的 `Gameplay` 对象中加入 
 | `Server/Data` | 频道脚本、`sk.dat`、资源解码配置及清单；`Script.pvf` 由本地补齐 |
 | `BUILD.bat` | 一键编译成品到 `dist\` |
 | `Console` | 三合一控制台和玩家登录器源码（开服、进游戏、制作登录器、账号、自动更新） |
-| `Console/src/Shared/Launcher` | 控制台内置的精简启动器源码、补丁表和 native-notify payload |
-| `ClientTools` | 原 `DNF100Launcher`、资源兼容工具等源码 |
+| `Console/src/Shared/Launcher` | 控制台和玩家登录器共用的启动组件 |
+| `ClientTools` | 专项开发和测试使用的独立工具链 |
 | `Tool` | 编译、启停、抓包和发布工具 |
 | `Plugins/QuickTest100` | 客户端测试插件源码 |
 | `Docs` | 配置、协议、模块、测试和分发文档 |
@@ -201,4 +202,4 @@ GM 默认关闭。在 `Server/config/local.json` 的 `Gameplay` 对象中加入 
 
 本项目属于实验性软件，按现状提供，在法律允许范围内不对其稳定性、适用性或无错误运行作出保证。学习、免费及非商业用途不当然构成合法使用或免责依据；各方应依法就自身行为承担相应责任。本声明不排除或限制法律规定不得免除的责任，其效力以适用法律及实际事实为准。
 
-旧登录器/一键启动流程和仓库详细说明见 [开始使用.md](开始使用.md)、[Docs/README.md](Docs/README.md)。
+更多说明见[开始使用](开始使用.md)和[文档目录](Docs/README.md)。

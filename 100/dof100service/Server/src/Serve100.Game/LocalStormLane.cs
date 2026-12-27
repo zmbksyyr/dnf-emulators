@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Buffers.Binary;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -27,6 +28,20 @@ public static class LocalStormLaneRules
     public static readonly ImmutableArray<uint> AllIds=[..NormalIds,..HiddenIds];
     public static bool Hidden(uint id)=>id is >=100000139 and <=100000150;
     public static bool Supported(uint id)=>id==100000003||id is >=100000008 and <=100000150;
+    // CN100 典藏版 StormMaterials：PVF 列出可掉物品，怪物来源和概率由服端指定。
+    public static readonly string MaterialHash=Convert.ToHexString(SHA256.HashData(
+        "StormMaterials/v1;100000092:5000,50001;100000097:56134;10312876x1;boss:10312874x1:8000/10000"u8));
+    public static uint Material(LocalDungeonDefinition dungeon,LocalDungeonRoom room,LocalDungeonMonster monster,int roll)
+    {
+        if(!Supported(dungeon.Id)||dungeon.DisableDrops||dungeon.Difficulty!=4||monster.Dummy||!monster.BlocksRoom)return 0;
+        uint item=(room.MapId,monster.Code) switch
+        {
+            (100000092,5000 or 50001) or (100000097,56134)=>LocalAmalgamation.Iolite,
+            _ when monster.Type==3&&dungeon.IsBossRoom(room)&&roll<8000=>LocalDungeonCompletionRewardRules.TimeGuideStone,
+            _=>0
+        };
+        return item!=0&&dungeon.DifficultyDropItems[4].Contains(item)?item:0;
+    }
     public static bool Allowed(LocalCharacter character)=>character.Gameplay.Initialized&&character.Level>=96
         &&character.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)12172)!=0;
     public static string EntryKey(Guid run)=>$"storm-lane-entry:{run:N}";
@@ -71,13 +86,15 @@ public static class LocalStormLaneRules
             ||!LocalDungeonCombatRules.BodyMatches(report))return false;
         var body=report.CompleteBody.AsSpan();
         if(body[30]==0||body[68+14*body[30]]!=0)return false;
-        // Observed native C39: the map dummy can die with the current player's
-        // attribution and positive 0111 statistics. It still grants no rewards.
+        // Map 100000118 also reports the dummy's own 0211 row before the
+        // player's 0111 row. Never accept self damage alone as player credit.
         for(int i=0;i<body[30];i++)
         {
             var row=body.Slice(31+14*i,14);
-            if(BinaryPrimitives.ReadUInt16LittleEndian(row)!=0x0111||BinaryPrimitives.ReadUInt16LittleEndian(row[2..])!=player
-                ||BinaryPrimitives.ReadUInt64LittleEndian(row[4..])==0||BinaryPrimitives.ReadUInt16LittleEndian(row[12..])==0)return false;
+            ushort kind=BinaryPrimitives.ReadUInt16LittleEndian(row),actor=BinaryPrimitives.ReadUInt16LittleEndian(row[2..]);
+            bool self=i==0&&body[30]==2&&kind==0x0211&&actor==report.ActorKey;
+            if(!self&&(kind!=0x0111||actor!=player))return false;
+            if(BinaryPrimitives.ReadUInt64LittleEndian(row[4..])==0||BinaryPrimitives.ReadUInt16LittleEndian(row[12..])==0)return false;
         }
         return true;
     }

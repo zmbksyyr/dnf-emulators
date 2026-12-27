@@ -1,6 +1,8 @@
-# 放在客户端目录的启动工具
+# 客户端专项开发工具
 
-将本目录的START_CLIENT.bat、INIT_CLIENT_CONFIG.bat、Start-Client.ps1、Resource-Launcher.ps1、QuickTest-Plugin.ps1与client-launch.example.json复制到完整客户端根目录，即DNF.exe旁边。使用仓库一键启动时不需要复制这些脚本。仓库自带 [DNF100Launcher](Launcher/README.md)、[ResourceCompatibility](ResourceCompatibility/README.md) 和试用版 [LauncherUI](LauncherUI/README.md) 的完整源码，工具需要 Windows x64 .NET 10 运行时；二进制由本机编译，不随Git提供。
+日常开服、进游戏和制作玩家登录器请使用 [三合一控制台 v4](../Console/README.md)。根目录 [BUILD.bat](../BUILD.bat) 生成 `dist\DNF控制台.exe`，无需复制本目录的脚本。
+
+以下步骤仅供独立测试 [DNF100Launcher](Launcher/README.md) 和 [ResourceCompatibility](ResourceCompatibility/README.md)。工具需要 Windows x64 和 .NET 10 运行时。将本目录的 `START_CLIENT.bat`、`INIT_CLIENT_CONFIG.bat`、`Start-Client.ps1`、`Resource-Launcher.ps1`、`QuickTest-Plugin.ps1` 与 `client-launch.example.json` 复制到测试客户端根目录，与 `DNF.exe` 同级。
 
 ## 首次编译与安装
 
@@ -14,7 +16,7 @@
 
 旧工具包及旧配置保留；已有当前指针时备份为 `source-tools.previous.local.json`。回滚时关闭该客户端，将备份指针复制回当前指针。无源码构建指针时仍识别已匹配的 `LocalTools/DNF100Launcher.exe` 与 `LocalTools/ResourceCompatibility/sound-v1` 固定旧包。手工 `dotnet publish` 的产物须通过统一入口形成完整清单后才可用于正常启动。
 
-## 独立客户端启动
+## 独立工具测试
 
 直接双击START_CLIENT.bat即可；首次运行会自动生成仅供本机的client-launch.local.json，已有配置不会覆盖。默认启动器路径为LocalTools/DNF100Launcher.exe；若使用其他路径，修改配置中的Launcher。INIT_CLIENT_CONFIG.bat仅供需要提前编辑配置时使用，不是启动前置步骤。按顺序：
 

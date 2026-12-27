@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace Serve100.Protocol;
 
 /// <summary>Original N9 grammar for one known local member; no auxiliary or foreign members.</summary>
@@ -8,12 +10,32 @@ public static class LocalPartyPackets
         // 半团本类型（5 魔界、7 流放、8 黑鸦）与模式；普通队为 0。
         public byte SemiRaidType {get;init;}
         public ushort SemiRaidMode {get;init;}
+        public string Title {get;init;}="";
     }
     public sealed record RosterMember(byte Slot,ushort Actor);
 
+    // N9 0x1434237EC 只在预设为 0 时读取 dstr，宽字符缓冲区容量为 64（含结尾）。
+    private static readonly Encoding PartyEncoding=CreateEncoding();
+    private static Encoding CreateEncoding()
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        return Encoding.GetEncoding(54936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback);
+    }
+    public static bool TryReadTitle(ReadOnlySpan<byte> bytes,out string title)
+    {
+        title="";
+        if(bytes.Length>128)return false;
+        try
+        {
+            title=PartyEncoding.GetString(bytes);
+            return title.Length<64&&!title.Any(char.IsControl)&&PartyEncoding.GetBytes(title).AsSpan().SequenceEqual(bytes);
+        }
+        catch(ArgumentException){return false;}
+    }
+
     // 100CN 0/9 snapshot. The single-member vectors already sent for ordinary
     // and Oculus parties are the n=1 case of this layout (57+13n bytes for a
-    // non-zero title preset, 61+13n for title style 0 which keeps the U32
+    // non-zero title preset, 61+titleBytes+13n for title style 0 which keeps the U32
     // length). Member rows are 13 bytes; the leader slot sits after the member
     // list, and title/member counts stay bounded to the native four slots.
     public static byte[] Roster(ushort partyIndex,byte group,byte channel,RosterSettings settings,
@@ -28,9 +50,9 @@ public static class LocalPartyPackets
             ||members.Select(m=>m.Actor).Distinct().Count()!=members.Count
             ||members.All(m=>m.Slot!=leaderSlot))
             throw new ProtocolException("Party roster members must have unique slots and a known leader");
-        var writer=new PacketWriter(128).U16(1).U16(9999).U16(partyIndex).U8(group).U8(channel)
+        var writer=new PacketWriter(128+128).U16(1).U16(9999).U16(partyIndex).U8(group).U8(channel)
             .U8(0).U8(0).U8(0).U8(0).U8(settings.KindRaw).U8(settings.TitleStyle);
-        if(settings.TitleStyle==0)writer.U32(0);
+        if(settings.TitleStyle==0)writer.Block(PartyEncoding.GetBytes(settings.Title));
         writer.U8(0).U8(settings.Capacity).U32(0).U8(settings.Difficulty).U16(0).U8(settings.DetailRaw8)
             .U8(settings.SemiRaidType).U16(settings.SemiRaidMode).U8(0).U8(0).U8(0).U8(0).U32(0).U8(0).U8(0).U8(0).U8(0).U8(0)
             .U8(checked((byte)members.Count));
@@ -85,15 +107,15 @@ public static class LocalPartyPackets
         return new PacketWriter(12).U16(1).U16(9999).U16(characterId).U8(group).U8(channel).U8(0).U8(3).U16(0).Bytes();
     }
 
-    public static byte[] Self(LocalOculusPartySelfView view)
+    public static byte[] Self(LocalOculusPartySelfView view,string title="")
     {
         if(view is null || view.SelfSlot!=0 || view.SemiRaidType is not (0 or 5 or 6 or 7 or 8))
             throw new ProtocolException("Native N9 requires one known slot0 member and ordinary, Evildom, Oculus, Exile or Black Purgatory type");
         var header=view.HeaderRaw;var detail=view.DetailRaw;var member=view.MemberRaw;var post=view.PostRaw;
-        var writer=new PacketWriter(74).U16(1).U16(view.HeaderWordRaw).U16(view.PartyIndex)
+        var writer=new PacketWriter(74+128).U16(1).U16(view.HeaderWordRaw).U16(view.PartyIndex)
             .U8(view.ChannelGroup).U8(view.ChannelIndex).U8(header.Raw2).U8(0).U8(header.Raw4).U8(header.Raw5)
             .U8(detail.Raw0).U8(view.TitleStyleRaw);
-        if(view.TitleStyleRaw==0)writer.U32(0);
+        if(view.TitleStyleRaw==0)writer.Block(PartyEncoding.GetBytes(title));
         return writer.U8(detail.Raw5A).U8(detail.Raw3)
             .U32(view.DungeonIndex).U8(view.Difficulty).U16(detail.Raw6).U8(detail.Raw8)
             .U8(view.SemiRaidType).U16(view.SemiRaidMode).U8(detail.Raw64).U8(detail.Raw6D)

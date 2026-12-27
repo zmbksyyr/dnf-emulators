@@ -118,10 +118,10 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
             string xui = resources.ReadText(SeriaWarpCatalog.ResourcePath, MaximumBytes);
             probes.Add(resources.Probe(SeriaWarpCatalog.ResourcePath));
             var npcs=new Dictionary<uint,string>();
-            if(definitions.Any(d=>d.Town is 75 or 82 or 125))
+            if(definitions.Any(d=>d.Town is 75 or 82 or 115 or 118 or 125))
             {
                 var npcIndex=resources.ReadIndex("npc",MaximumBytes);probes.Add(resources.Probe(npcIndex.SourcePath));
-                foreach(uint npc in new uint[]{352,100000338,353,100000257,400001114,400001093})
+                foreach(uint npc in new uint[]{352,100000338,353,100000257,400001114,400001093,400000040,400000041,8001,400000062})
                     if(npcIndex.Entries.TryGetValue(npc,out string? path))
                     {npcs[npc]=resources.ReadText(path,MaximumBytes);probes.Add(resources.Probe(path));}
             }
@@ -257,6 +257,7 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
         var npcWarps=ReadEpisodeNpcWarps(readable,maps,npcDefinitions,gaps);
         npcWarps=npcWarps.AddRange(ReadEpisodeNpcWarps(readable,maps,npcDefinitions,gaps,tower:true));
         if(ReadMiangNpcWarp(readable,maps,npcDefinitions,gaps) is {} miang)npcWarps=npcWarps.Add(miang);
+        npcWarps=npcWarps.AddRange(ReadNormalRaidNpcWarps(readable,maps,npcDefinitions,gaps));
         var menus=ReadTransportMenus(dock,board,gaps);
         return new(readable, maps.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase), phases.ToImmutableDictionary(),
             returns, room.Gate, exit, towns.Count, declared.Count, declaredRoutes, probes.ToImmutableArray(), gaps.Freeze(), warps,

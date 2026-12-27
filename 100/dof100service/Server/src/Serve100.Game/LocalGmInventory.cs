@@ -10,7 +10,9 @@ public sealed record LocalGmInventoryEdit(string Action,long AccountRevision,Imm
     uint? QualitySeed=null,byte? AmplificationType=null,ushort? AmplificationValue=null,uint? Enchantment=null,
     byte? Binding=null,string? PetName=null,byte? Satiety=null)
 {
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public uint? SkinWeapon {get;init;}
     [JsonIgnore] public DateTimeOffset Created {get;init;}=DateTimeOffset.UtcNow;
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public byte? AvatarAbility {get;init;}
     [JsonIgnore] public ImmutableDictionary<uint,LocalItemTemplate> Templates {get;init;}=ImmutableDictionary<uint,LocalItemTemplate>.Empty;
     [JsonIgnore] public ImmutableDictionary<uint,LocalGiftSpecialProduct> Products {get;init;}=ImmutableDictionary<uint,LocalGiftSpecialProduct>.Empty;
     [JsonIgnore] public bool Gear=>Upgrade!=null||Forge!=null||AmplificationType!=null||AmplificationValue!=null||Enchantment!=null;
@@ -35,6 +37,10 @@ internal static class LocalGmInventory
             ||edit.ItemIds.Length>1&&edit.Count>1
             ||edit.Action is "unlock" or "unequip"&&(edit.Destination!=0||edit.Slot!=null||edit.Count!=null))
             throw new InvalidDataException("操作参数错误，请重新选择物品及目标格。");
+        if(edit.AvatarAbility is {} choice&&(!create||edit.ItemIds.Length!=1
+            ||!edit.Products.TryGetValue(edit.ItemIds[0],out var chosenAvatar)||chosenAvatar.Template.Kind!=LocalSpecialItemKind.Avatar
+            ||choice==255||!chosenAvatar.Abilities.TryGetValue(choice,out ushort jobs)||(jobs&chosenAvatar.Template.UsableJobs)==0))
+            throw new InvalidDataException("请选择该时装支持的属性。");
 
         var old=LocalItemRules.All(before);
         var rows=old.ToList();
@@ -169,7 +175,13 @@ internal static class LocalGmInventory
                 {
                     uint take=Math.Min(count,capacity);
                     var grant=LocalGiftBoxRules.Grant(t,take,edit.Created,NextQuality());
-                    var item=LocalBindingOnWearRules.Unseal(new LocalItemAsset(Guid.Empty,t,take,0,0,grant.Attributes,grant.Raw119,[]));
+                    var item=LocalBindingOnWearRules.Acquire(new LocalItemAsset(Guid.Empty,t,take,0,0,grant.Attributes,grant.Raw119,[]));
+                    if(edit.SkinWeapon is {} weapon)
+                    {
+                        if(weapon==0||LocalWeaponSkinRules.RecipeFor(id)==0||take!=1||edit.ItemIds.Length!=1||edit.Action!="add")
+                            throw new InvalidDataException("武器外观卡的模板或数量不正确。");
+                        item=LocalWeaponSkinRules.SetAppearance(item,weapon);
+                    }
                     Place(item,destination,slot);
                     count-=take;
                 }
@@ -178,7 +190,7 @@ internal static class LocalGmInventory
             {
                 if(count>255||count>1&&slot!=null)throw new InvalidDataException("专用物品最多 255 件，指定位置时限 1 件。");
                 byte ability=product.Template.Kind==LocalSpecialItemKind.Avatar
-                    ?product.Abilities.Where(x=>x.Key!=255&&(x.Value&product.Template.UsableJobs)!=0)
+                    ?edit.AvatarAbility??product.Abilities.Where(x=>x.Key!=255&&(x.Value&product.Template.UsableJobs)!=0)
                         .Select(x=>x.Key).Order().FirstOrDefault((byte)255):(byte)0;
                 for(int i=0;i<count;i++)
                 {

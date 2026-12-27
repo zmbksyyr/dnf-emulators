@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.RegularExpressions;
@@ -17,7 +18,11 @@ public sealed class LocalPvfAncientHeroLuckyBoxCatalog:ILocalAncientHeroLuckyBox
     private readonly HashSet<uint> _prepared=[];
     public LocalPvfAncientHeroLuckyBoxCatalog(PvfResourceProvider provider):this(new CommerceResourceTexts(provider)){}
     internal LocalPvfAncientHeroLuckyBoxCatalog(CommerceResourceTexts resources)=>_resources=resources;
-    public LocalAncientHeroLuckyBoxDefinition? FindLuckyBox(uint template)=>_definitions.GetValueOrDefault(template);
+    public IReadOnlyDictionary<uint,LocalAncientHeroLuckyBoxDefinition> Definitions=>_definitions;
+    public LocalAncientHeroLuckyBoxDefinition? FindLuckyBox(uint template)
+        =>_definitions.GetValueOrDefault(template);
+    public LocalAncientHeroLuckyBoxDefinition? FindLuckyBox(uint template,ushort characterId)
+        =>_definitions.TryGetValue(template,out var definition)?ApplyHotOverride(definition,characterId):null;
     public IEnumerable<LocalItemTemplate> Templates=>_templates.Values;
     public IReadOnlyDictionary<uint,string> Unavailable=>_unavailable;
 
@@ -145,4 +150,90 @@ public sealed class LocalPvfAncientHeroLuckyBoxCatalog:ILocalAncientHeroLuckyBox
     {if(!values.Order().SequenceEqual(new byte[]{1,2,3,4}))throw new InvalidDataException("Lucky-box requires each of its four native types or grades exactly once");}
     private static void RequirePositiveTotal(IEnumerable<uint> weights)
     {ulong total=weights.Aggregate(0UL,(sum,weight)=>checked(sum+weight));if(total is 0 or >int.MaxValue)throw new InvalidDataException("Lucky-box weight total is invalid");}
+    private readonly ConcurrentDictionary<uint,LocalItemTemplate> _lateTemplates=new();
+
+    public LocalItemTemplate? FindRewardTemplate(uint id)
+    {
+        if(_templates.TryGetValue(id,out var ready))return ready;
+        if(_lateTemplates.TryGetValue(id,out var late))return late;
+        try
+        {
+            string? path=_resources.TryResolve("stackable",id);
+            if(path is null)return null;
+            var parsed=LocalPvfGiftItemTemplates.Parse(id,false,_resources.Text(path),_resources.Hash(path));
+            if(parsed.TemplateId!=id||!LocalItemRules.ValidTemplate(parsed))return null;
+            return _lateTemplates.GetOrAdd(id,parsed);
+        }
+        catch(Exception error) when(error is InvalidDataException or IOException){return null;}
+    }
+
+    private LocalAncientHeroLuckyBoxDefinition ApplyHotOverride(LocalAncientHeroLuckyBoxDefinition definition,ushort characterId)
+    {
+        var hot=LocalHotUpdateOverrides.LuckyBox(definition.Source.TemplateId,characterId);
+        if(hot is null||hot.Pools.IsEmpty)return definition;
+        var rewards=definition.Rewards.ToBuilder();
+        var limited=definition.LimitedRewards;
+        foreach(var pair in hot.Pools)
+        {
+            if(pair.Key is < 1 or > LocalHotUpdateRules.LuckyBoxPoolCount)continue;
+            var entries=pair.Value;
+            if(entries.IsDefaultOrEmpty)continue;
+            ulong total=0;
+            foreach(var entry in entries)
+            {
+                if(entry.Weight>100_000||entry.Count is 0 or >1_000_000)
+                    throw new InvalidDataException($"圣者遗物箱奖励覆盖 #{entry.ItemId} 的权重或数量超出范围");
+                total+=entry.Weight;
+            }
+            if(total!=100_000)
+                throw new InvalidDataException("圣者遗物箱奖池内道具概率合计须为 100000（100%）。");
+            uint[]? scaled=null;
+            if(pair.Key==5)
+            {
+                uint limitedTotal=hot.LimitedWeight is >=1 and <=100_000?hot.LimitedWeight
+                    :checked((uint)Math.Clamp(definition.LimitedRewards.Sum(x=>(long)x.Weight),1,100_000));
+                scaled=LocalHotUpdateRules.ScaleWeights(entries.Select(entry=>(long)entry.Weight).ToArray(),limitedTotal);
+            }
+            var rows=ImmutableArray.CreateBuilder<LocalLuckyBoxReward>();
+            for(int index=0;index<entries.Length;index++)
+            {
+                var entry=entries[index];
+                var template=FindRewardTemplate(entry.ItemId)
+                    ??throw new InvalidDataException($"圣者遗物箱奖励覆盖 #{entry.ItemId} 的物品模板不可用");
+                if(entry.ItemId==definition.Source.TemplateId||template.Kind!=LocalItemKind.Stackable||!LocalItemRules.ValidTemplate(template))
+                    throw new InvalidDataException($"圣者遗物箱奖励覆盖 #{entry.ItemId} 不能作为奖励道具");
+                uint flag=0;
+                if(pair.Key<=4&&definition.Rewards.TryGetValue((byte)pair.Key,out var original))
+                {
+                    var same=original.FirstOrDefault(x=>x.Template.TemplateId==entry.ItemId&&x.Count==entry.Count);
+                    if(same is not null)flag=same.Flag;
+                }
+                else if(pair.Key==5)
+                {
+                    var same=definition.LimitedRewards.FirstOrDefault(x=>x.Template.TemplateId==entry.ItemId&&x.Count==entry.Count);
+                    if(same is not null)flag=same.Flag;
+                }
+                rows.Add(new(template,entry.Count,scaled is null?entry.Weight:scaled[index],flag));
+            }
+            if(pair.Key<=4)rewards[(byte)pair.Key]=rows.ToImmutable();
+            else limited=rows.ToImmutable();
+        }
+        var grades=definition.Grades;
+        if(!hot.GradeWeights.IsDefaultOrEmpty)
+        {
+            if(hot.GradeWeights.Length!=4||hot.GradeWeights.Sum(x=>(long)x)!=100_000
+                ||(long)hot.GradeWeights[1]+hot.GradeWeights[2]+hot.GradeWeights[3]<=0)
+                throw new InvalidDataException("圣者遗物箱奖池概率配置无效（B/A/S/SS 须合计 100%，且 A/S/SS 合计须大于 0%）。");
+            var built=ImmutableDictionary.CreateBuilder<byte,ImmutableArray<LocalLuckyBoxWeight>>();
+            foreach(byte type in new byte[]{1,2,3,4})
+                built[type]=ImmutableArray.Create(
+                    new LocalLuckyBoxWeight(1,hot.GradeWeights[0]),
+                    new LocalLuckyBoxWeight(2,hot.GradeWeights[1]),
+                    new LocalLuckyBoxWeight(3,hot.GradeWeights[2]),
+                    new LocalLuckyBoxWeight(4,hot.GradeWeights[3]));
+            grades=built.ToImmutable();
+        }
+        return definition with {Rewards=rewards.ToImmutable(),LimitedRewards=limited,Grades=grades};
+    }
+
 }

@@ -33,7 +33,7 @@ public sealed partial class LocalGmOperatorService
     }
     private async Task<LocalGmOperatorReply> GrantMailCoreAsync(LocalGmMailGrantCommand intent, CancellationToken token, bool webOperator)
     {
-        if (!policy.CanUse(webOperator ? LocalAccountSnapshot.LocalAccount : intent.Account))
+        if (!webOperator && !policy.CanUse(intent.Account))
             return new("Forbidden", intent.OperationId, "Account is not authorized for operator mail grants");
         var pending = mailOutbox.Read(intent.OperationId);
         if (pending is not null && (pending.Intent != intent || pending.WebOperator != webOperator))

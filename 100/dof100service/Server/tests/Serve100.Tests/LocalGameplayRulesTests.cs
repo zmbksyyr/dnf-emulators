@@ -14,6 +14,8 @@ internal static partial class LocalGameplayRulesTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         foreach(var test in QuestMaterialCases())yield return test;
+        yield return("Gameplay ordered story steps accept repair claim rollback abandon and replay",OrderedStorySteps);
+        yield return("Actual PVF dungeon entry quest automation district hunts daily pools and selectable rewards",DungeonEntryQuests);
         yield return("Gameplay skill batch final prerequisites refunds free grants and explicit unsupported modes",Skills);
         foreach(var test in TpSkillCases())yield return test;
         foreach(var test in SkillResetCases())yield return test;
@@ -205,6 +207,14 @@ internal static partial class LocalGameplayRulesTests
         Check.Equal((ushort)3145,LocalQuestsPackets.ReadId(Convert.FromHexString("1F00490C"),31));
         Check.Bytes(Convert.FromHexString("01490C0000000000"),LocalQuestsPackets.Accepted(3145,0));
         Check.Bytes(Convert.FromHexString("01490C002A000000000000"),LocalQuestsPackets.Completed(3145,42));
+        Check.Bytes(new byte[4],LocalQuestsPackets.StoryBooks([]));
+        Check.Bytes([1,0,0,0,1,0,0,0,0x59,0x0B,..new byte[42]],LocalQuestsPackets.StoryBooks([2905,0,2905,30000]));
+        var reader=new LocalCharacter(1,0,"reader",0,1,0,0,new(ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,"");
+        LocalCharacter Chapter(ushort actor,ushort chapter)=>reader with {Id=actor,Gameplay=reader.Gameplay with
+            {Quests=reader.Gameplay.Quests with {Cleared=reader.Gameplay.Quests.Cleared.SetItem(chapter,1)}}};
+        var shelf=LocalAccountSnapshot.Empty(Guid.Empty) with {Characters=[Chapter(1,2905),Chapter(2,2906),Chapter(3,3145)]};
+        Check.Bytes(LocalQuestsPackets.StoryBooks([2906,2907]),
+            Serve100.Host.LocalQuestsModule.StoryBooks(shelf,Chapter(1,2907),[2905,2906,2907]));
         Check.Throws<ProtocolException>(()=>LocalQuestsPackets.ReadComplete(new byte[9]));
         byte[] clear=Compression.Expand(LocalQuestsPackets.Cleared(ImmutableDictionary<ushort,byte>.Empty.Add(3145,1)));
         Check.Equal(30000U,BinaryPrimitives.ReadUInt32LittleEndian(clear));Check.Equal((byte)1,clear[3145+4]);Check.Equal(30004,clear.Length);

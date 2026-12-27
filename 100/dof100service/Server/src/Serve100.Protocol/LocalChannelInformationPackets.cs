@@ -22,7 +22,7 @@ public static class LocalChannelInformationPackets
     {
         if(channelId is 0 or >255||unixSeconds is <=0 or >int.MaxValue||codecMaterial.Length!=CodecMaterialLength)
             throw new ProtocolException("Invalid initial channel information");
-        if(udp is not null&&(!System.Net.IPAddress.TryParse(udp.Address,out var probe)||probe.AddressFamily!=System.Net.Sockets.AddressFamily.InterNetwork
+        if(udp is not null&&(!System.Net.IPAddress.TryParse(udp.Address,out var probe)||probe.GetAddressBytes().Length!=4
             ||probe.Equals(System.Net.IPAddress.Any)||udp.FirstPort==0||udp.SecondPort==0||udp.FirstPort==udp.SecondPort))
             throw new ProtocolException("Invalid native UDP probe endpoint");
         var protobuf=new PacketWriter(512);

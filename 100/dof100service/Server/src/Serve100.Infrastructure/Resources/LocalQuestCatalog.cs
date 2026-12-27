@@ -9,12 +9,13 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
-public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int experienceMultiplier=1) : ILocalQuestCatalog,ILocalPastQuestCatalog,ILocalQuestTicketCatalog
+public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int experienceMultiplier=1) : ILocalQuestCatalog,ILocalPastQuestCatalog,ILocalQuestTicketCatalog,ILocalDungeonEntryQuestCatalog
 {
     private readonly LocalExperienceEventPolicy _experienceEvent=new(experienceMultiplier);
     private ImmutableDictionary<ushort,LocalQuestDefinition> _quests=ImmutableDictionary<ushort,LocalQuestDefinition>.Empty;
     private ImmutableDictionary<ushort,LocalQuestExperiencePolicy> _experience=ImmutableDictionary<ushort,LocalQuestExperiencePolicy>.Empty;
     private LocalQuestExperienceTable? _table;
+    public ImmutableArray<ushort> StoryBookIds {get;private set;}=[];
     public ImmutableArray<LocalQuestDefinition> All=>_quests.Values.OrderBy(q=>q.Id).ToImmutableArray();
     public ImmutableArray<uint> MaterialTemplateIds=>_quests.Values.Where(q=>q.UnsupportedReason is null)
         .SelectMany(q=>q.Materials).Select(m=>m.Template).Distinct().Order().ToImmutableArray();
@@ -42,6 +43,10 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         // Native100 indexes quests in list/quest.lst. Its full entries point
         // into n_quest/; the script directory is not the index category.
         var index=resources.ReadIndex("quest",1024*1024);var selected=ids?.ToHashSet();
+        // The story book directory includes play-only chapters outside ordinary quest acceptance.
+        StoryBookIds=index.Entries.Where(p=>p.Key is >0 and <30000&&(selected is null||selected.Contains((ushort)p.Key))
+            &&p.Value.StartsWith("n_quest/StoryBook/",StringComparison.OrdinalIgnoreCase))
+            .Select(p=>(ushort)p.Key).Order().ToImmutableArray();
         const string ticketPolicyPath="etc/chn_questclearcoupon.etc";
         try{TicketPolicy=ParseTicketPolicy(resources.ReadText(ticketPolicyPath,1024*1024),resources.Probe(ticketPolicyPath).Sha256);}
         catch(FileNotFoundException){TicketPolicy=LocalQuestTicketPolicy.Empty with {UnsupportedReason="Native action110 table is absent"};}
@@ -49,9 +54,10 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         // The full directory depends only on this provider's immutable resources.
         // Explicit subsets still read just their own rows and title rewards.
         var prepared=selected is null
-            ?resources.Cached("quest-catalog","all-storm-hope-v3",()=>new CachedRows(PrepareRows(index,null))).Value
+            ?resources.Cached("quest-catalog","dungeon-entry-v8",()=>new CachedRows(PrepareRows(index,null))).Value
             :PrepareRows(index,selected);
         _quests=prepared.Quests;_experience=prepared.Experience;PastQuests=prepared.Past;TicketQuests=prepared.Tickets;
+        PrepareEntryOffers();
         return _quests.Count;
     }
 
@@ -132,6 +138,12 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         // Archived activity introduction is reopened for already level100 characters.
         // The matching archive ends its EXP table at90; no level100 EXP is fabricated.
         if(quest.FateIntroduction||quest.FateDungeon)return 0;
+        if(quest.LevelExperiencePercent>0)
+        {
+            if(level>=LocalProgressionRules.MaximumLevel)return 0;
+            long span=_levelThresholds[level-1]-(level==1?0:_levelThresholds[level-2]);
+            return _experienceEvent.Apply(checked((uint)(span*quest.LevelExperiencePercent/100)));
+        }
         if(_table is null || !_experience.TryGetValue(quest.Id,out var policy))throw new InvalidDataException("Quest experience policy is unsupported or unprepared");
         uint ordinaryReward=_table.Calculate(policy,level);
         return _experienceEvent.Apply(ordinaryReward);
@@ -173,7 +185,12 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         // Episode is a narrative grade, not the event/account ownership flag.
         // Restore ordinary episode objectives without relaxing the guards above
         // or changing the resource identity held by already accepted quests.
-        if(grade is not ("" or "normal" or "side" or "sub" or "epic" or "episode" or "mission" or "achievement" or "common unique" or "realization" or "system") && !fateIntroduction&&!fateDungeon&&!dailyCollection)throw new InvalidDataException("Repeated/daily or unknown quest grade is unsupported");
+        bool autoClear=grade=="automission"&&Tag("type")=="clear a dungeon"&&Tag("reward type")=="percent exp";
+        bool districtHunt=grade=="auto daily mission"&&Tag("type")=="hunt monster";
+        bool autoDaily=grade=="daily mission"&&(id==6117&&Tag("type")=="hunt monster"||id==8926&&Tag("type")=="condition under clear");
+        if(grade is not ("" or "normal" or "side" or "sub" or "epic" or "episode" or "mission" or "achievement" or "common unique" or "realization" or "system")
+            &&!fateIntroduction&&!fateDungeon&&!dailyCollection&&!autoClear&&!districtHunt&&!autoDaily)
+            throw new InvalidDataException("Repeated/daily or unknown quest grade is unsupported");
         int subtype=Scalar("sub type",-1);var data=Data("int data");if(data.IsEmpty)throw new InvalidDataException("Quest objective data is empty");
         string type=Tag("type");var kind=type switch {"meet npc"=>LocalQuestKind.MeetNpc,"clear map"=>LocalQuestKind.ClearMap,
             "ui click" when id==12196&&grade=="episode"&&subtype==6&&data is [2]
@@ -184,6 +201,9 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
             "hunt enemy"=>LocalQuestKind.HuntEnemy,"hunt monster"=>LocalQuestKind.HuntMonster,"seeking"=>LocalQuestKind.Seeking,
             "seek n meet npc"=>LocalQuestKind.SeekAndMeetNpc,"quest clear"=>LocalQuestKind.QuestClear,"reach the range"=>LocalQuestKind.ReachRange,
             "condition under clear"=>LocalQuestKind.ClearCondition,"look cinematic"=>LocalQuestKind.Cinematic,"question"=>LocalQuestKind.Question,"custom quest" or "self disjoint item" when LocalExpertJobRules.Route(id)?.Final==id=>LocalQuestKind.ExpertPractice,"use item n meet npc"=>LocalQuestKind.UseItemAndMeetNpc,"custom multi condition" when LocalQuestDuelTraining.IsKnown(id)=>LocalQuestKind.DuelTraining,"clear a dungeon" when fateDungeon=>LocalQuestKind.FateDungeon,
+            // [裂缝注视者]被蚕食的裂缝：通关剧情本 100002576，目标行与 condition under clear 同形。
+            "clear a dungeon" when (autoClear||grade is "episode" or "side" or "mission")&&subtype==6
+                &&data is [>0,>=-1 and <=4]=>LocalQuestKind.ClearCondition,
             _=>throw new InvalidDataException("Quest objective has no migrated owner: "+type)};
         var materials=ImmutableArray<LocalQuestItemRequirement>.Empty;var children=ImmutableArray<ushort>.Empty;uint goldRequirement=0;
         LocalQuestTownCinematicTarget? cinematicTarget=null;byte questionChoices=0;
@@ -216,12 +236,32 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
                     &&data.SequenceEqual(new[]{611})&&Scalar("npc index",0)==607&&Scalar("complete npc index",0)==611
                     &&Data("pre required quest").SequenceEqual(new[]{6045})&&Data("level").SequenceEqual(new[]{95,10000})
                     &&Tag("reward type")=="item"&&Data("reward int data").SequenceEqual(new[]{0,0});
-                if(subtype!=-1&&!scroll&&!oculusIntroduction&&!hopeIntroduction||data.Length!=1||data[0]<=0)throw new InvalidDataException("Invalid meet-NPC objective");
+                // 奔赴前线：从 28 接取，交给假面骑士；与普通超时空之战任务无关。
+                bool fiendWarIntroduction=id==8672&&subtype==1&&grade=="side"&&data is [618]
+                    &&Scalar("npc index",0)==28&&Scalar("complete npc index",0)==618
+                    &&Data("pre required quest").IsEmpty&&Data("level") is [95,10000]
+                    &&Tag("reward type")=="item"&&Data("reward int data") is [0,0];
+                bool dialogue=subtype==1&&grade is "episode" or "side"&&data is [>0]&&Scalar("complete npc index",0)==data[0]
+                    &&Scalar("npc index",0)>0&&Scalar("job change quest",0)==0&&Tag("reward type")=="item";
+                if(subtype!=-1&&!scroll&&!oculusIntroduction&&!hopeIntroduction&&!fiendWarIntroduction&&!dialogue||data.Length!=1||data[0]<=0)throw new InvalidDataException("Invalid meet-NPC objective");
                 break;
-            case LocalQuestKind.ClearMap: if(subtype!=-1||data[0]<=0||!(data.Length==1||data.Length==2&&data[1]==-1))throw new InvalidDataException("Invalid clear-map objective");break;
+            case LocalQuestKind.ClearMap:
+                // 朋友与敌人：第二项为首房同行的 APC，并非第二个通关目标。
+                if(id==6376&&grade=="episode"&&subtype==0&&data is [292101143,12008]
+                    &&Data("dungeon info") is [5107,-1]&&Data("pre required quest") is [6375])break;
+                if(subtype!=-1||data[0]<=0||!(data.Length==1||data.Length==2&&data[1]==-1))
+                    throw new InvalidDataException("Invalid clear-map objective");
+                break;
             case LocalQuestKind.HuntEnemy: case LocalQuestKind.HuntMonster:
+                if(districtHunt)
+                {
+                    // -4 区域号 难度 目标 数量。目标行归一为普通猎杀，区域边界由 dungeon info 限定。
+                    if(data.Length%5!=0||data.Chunk(5).Any(row=>row[0]!=-4||row[1]<=0||row[1]!=data[1]))
+                        throw new InvalidDataException("Invalid district hunt region");
+                    data=data.Chunk(5).SelectMany(row=>new[]{-1,row[2],row[3],row[4]}).ToImmutableArray();
+                }
                 int stride=kind==LocalQuestKind.HuntEnemy?5:4;
-                if(subtype!=-1||data.Length%stride!=0||data.Length/stride is <1 or >3 || data.Chunk(stride).Any(r=>(r[0]!=-1&&r[0]<=0)||r[1] is < -1 or > 4||(r[2]<=0&&!(kind==LocalQuestKind.HuntMonster&&r[2] is (-1 or -5)))||r[^1] is <1 or >511||stride==5&&r[3] is not (1 or 2 or 3)))
+                if(subtype!=-1||data.Length%stride!=0||data.Length/stride is <1 or >3 || data.Chunk(stride).Any(r=>(r[0]!=-1&&r[0]<=0)||r[1] is < -1 or > 4||(r[2]<=0&&!(kind==LocalQuestKind.HuntMonster&&r[2] is (-1 or -2 or -3 or -5)))||r[^1] is <1 or >511||stride==5&&r[3] is not (1 or 2 or 3)))
                     // Hunt rows may pin a native difficulty (674/675 require 勇士 level 2) or use -1 for any.
                     throw new InvalidDataException("Hunt objective requires a native difficulty, positive monster codes and one to three bounded rows");break;
             case LocalQuestKind.Seeking: case LocalQuestKind.SeekAndMeetNpc:
@@ -256,7 +296,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
             case LocalQuestKind.ReachRange:
                 if(subtype==0)
                 {
-                    if(!(grade=="epic" && (id==3162&&data.SequenceEqual(new[]{13,350,250}) || MainlineNpcRangeResources.Supports(id,data)))
+                    if(!(grade is "epic" or "episode" && (id==3162&&data.SequenceEqual(new[]{13,350,250}) || MainlineNpcRangeResources.Supports(id,data)))
                         &&!LocalQuestChildRangeResources.Supports(id,grade,subtype,data,text))
                         throw new InvalidDataException("NPC range target or visibility is not confirmed for this quest");
                 }
@@ -264,12 +304,19 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
                     throw new InvalidDataException("Only saved town/area rectangular reach objectives are supported");
                 break;
             case LocalQuestKind.ClearCondition:
-                if(data.Length is <2 or >3||data[0]<=0||data[1]!=-1
+                if(data.Length is <2 or >3||data[0]<=0||data[1]!=-1&&!(subtype==6&&data[1] is >=0 and <=4)
                     ||!(subtype==6&&(data.Length==2||data[2] is >0 and <=511)
                         ||subtype==11&&data.Length==3&&(data[2]==-1||data[2] is >0 and <=511)))
                     throw new InvalidDataException("Clear condition difficulty/runtime is unsupported");
                 break;
             case LocalQuestKind.Cinematic:
+                // 永恒大陆降临：MAP -1，剧情回调可以来自大陆内，领取只能在港口。
+                if(id==8775&&grade=="episode"&&subtype==-1&&data is [400000067]
+                    &&Data("pre required quest") is [8774]&&Scalar("complete npc index",0)==400001172)
+                {
+                    cinematicTarget=new(400000067,LocalAeternaEncounter.Town,1);
+                    break;
+                }
                 bool mainlineChild=id==3817&&grade=="sub"&&Scalar("main quest",0)==3494&&data.SequenceEqual(new[]{2123});
                 if(subtype!=-1||grade!="epic"&&!mainlineChild||data.Length!=1||data[0]<=0)
                     throw new InvalidDataException("Town cinematic requires one positive movie ID");
@@ -302,6 +349,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         if(dungeonInfo.Length%2!=0||dungeonInfo.Chunk(2).Any(row=>row[0]<=0||row[1] is < -1 or >4||!nativeDifficulty&&row[1]!=-1))
             throw new InvalidDataException("Quest dungeon info requires positive dungeon and native difficulty pairs");
         var destinationDungeons=dungeonInfo.Where((_,index)=>index%2==0).Distinct().ToImmutableArray();
+        if(districtHunt&&destinationDungeons.IsEmpty)throw new InvalidDataException("District quest has no dungeon list");
         var destinationRequirements=dungeonInfo.Chunk(2).Select(row=>new LocalQuestDungeonRequirement(row[0],row[1])).Distinct().ToImmutableArray();
         if(kind==LocalQuestKind.Cinematic&&grade=="sub"&&(!destinationDungeons.SequenceEqual(new[]{163})||cinematicTarget is not null))
             throw new InvalidDataException("Mainline cinematic child differs from its frozen dungeon destination");
@@ -338,7 +386,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         var targets=StoryContinuationTargets(id,text);var nonTargets=Targets(text,"non target character");
         string reward=Tag("reward type"),rewardText=LocalGameplayResourceText.Section(text,"reward int data");var rewards=ImmutableArray<LocalQuestItemRequirement>.Empty;
         var rewardRows=ImmutableArray<LocalQuestRewardRow>.Empty;LocalQuestAwakening? award=null;
-        int chain=Scalar("job change quest",0);uint goldAward=0;ushort tpAward=0;
+        int chain=Scalar("job change quest",0);uint goldAward=0;ushort tpAward=0;byte levelPercent=0;
         // 20 是副职业任务分类，与转职觉醒链无关；资格由副职业路线决定。
         if(chain==20&&LocalExpertJobRules.Route(id) is not null)chain=0;
         if(chain is not (0 or 2 or 3 or 4))throw new InvalidDataException("Legacy or unknown class-change quest chain is unsupported");
@@ -366,9 +414,16 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         {
             if(reward=="expert job"&&LocalExpertJobRules.Route(id) is {} expert&&expert.Start==id
                 &&LocalGameplayResourceText.Integers(rewardText).SequenceEqual(new[]{(int)expert.Job})){ }
+            else if(autoClear&&Data("reward int data") is [var percent]&&percent is >0 and <=100)
+                levelPercent=(byte)percent;
             else if(reward=="item")
             {
-                if((fateIntroduction||WeiyangIntroduction(id,text)) && LocalGameplayResourceText.Integers(rewardText).SequenceEqual(new[]{0,100}))goldAward=100;
+                // 亚瑟的两次对话：6211 → 决战准备 → 前往夜之摩天楼。0 100 是金币，不是物品 0。
+                bool isysIntroduction=(id==8925&&grade=="mission"&&required is [[6211]]
+                        ||id==8935&&grade=="side"&&required is [[8925]])
+                    &&kind==LocalQuestKind.MeetNpc&&subtype==-1&&data is [8001]&&levels is [95,10000]
+                    &&Scalar("npc index",0)==8001&&Scalar("complete npc index",0)==-1;
+                if((fateIntroduction||WeiyangIntroduction(id,text)||isysIntroduction) && LocalGameplayResourceText.Integers(rewardText) is [0,100])goldAward=100;
                 else (rewards,rewardRows)=ItemRewards(rewardText);
             }
             else if(reward=="tp"&&id==2674&&kind==LocalQuestKind.DuelTraining&&rewardText.Length==0
@@ -400,14 +455,20 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         if(selectionBlocks.Length==1&&selectionBlocks[0].Length>0)
         {
             if(Regex.Matches(text,@"(?im)^\[/reward selection int data\]\s*$").Count!=1
-                ||id!=6405||grade!="side"||kind!=LocalQuestKind.Seeking||reward!="item"
+                ||!LocalQuestsRules.SupportsSelection(grade,kind)||reward!="item"
                 ||parent!=0||!children.IsEmpty||chain!=0||award is not null||!Data("casecade clear").IsEmpty)
                 throw new InvalidDataException("Selectable quest reward owner is unsupported");
             (_,selectionRows)=ItemRewards(selectionBlocks[0],selection:true);
             if(selectionRows.IsEmpty||selectionRows.Length>ushort.MaxValue)throw new InvalidDataException("Selectable quest reward rows are empty or exceed the wire index");
         }
         return new(id,kind,subtype,data,Hash(text),(byte)low,(byte)high,job,grow,awakening,grade,(ushort)parent,required,answers.ToImmutable(),collisions,targets,nonTargets,children,materials,rewards,award)
-            {FateIntroduction=fateIntroduction,FateDungeon=fateDungeon,GoldAward=goldAward,GoldRequirement=goldRequirement,TpAward=tpAward,QuestionChoices=questionChoices,CanAbandon=Scalar("cant giveup",0)==0,RewardRows=rewardRows,DestinationDungeons=destinationDungeons,DestinationRequirements=destinationRequirements,AdvancementChain=chain,TownCinematicTarget=cinematicTarget,DropRules=LocalMainlineQuestDrops.Parse(id,grade,kind,materials,destinationDungeons,text),
+            {Name=LocalGameplayResourceText.Blocks(text,"name").FirstOrDefault()?.Trim('`').Trim()??"",
+                LevelExperiencePercent=levelPercent,
+                StorySuccessor=grade is "episode" or "epic"&&kind==LocalQuestKind.ClearMap&&parent==0
+                    &&LocalGameplayResourceText.Blocks(text,"complete npc index") is [var npc]&&npc.Trim()=="-1"
+                    &&LocalGameplayResourceText.Blocks(text,"relation quest") is [var related]
+                    &&ushort.TryParse(related.Trim(),out var successor)&&successor is >0 and <30000?successor:(ushort)0,
+                FateIntroduction=fateIntroduction,FateDungeon=fateDungeon,GoldAward=goldAward,GoldRequirement=goldRequirement,TpAward=tpAward,QuestionChoices=questionChoices,CanAbandon=Scalar("cant giveup",0)==0,RewardRows=rewardRows,DestinationDungeons=destinationDungeons,DestinationRequirements=destinationRequirements,AdvancementChain=chain,TownCinematicTarget=cinematicTarget,DropRules=LocalMainlineQuestDrops.Parse(id,grade,kind,materials,destinationDungeons,text),
                 LegacyUpperAwakening=legacyUpper,AcceptItems=ParseAcceptanceItems(text,kind,materials),SelectionRewardRows=selectionRows,CascadeClear=Data("casecade clear").Select(IdValue).Distinct().ToImmutableArray(),SkillEffects=SkillEffects(text)};
     }
     // MiangDevilPalace_01..04.qst. Pin the exact NPCs, prerequisites, side

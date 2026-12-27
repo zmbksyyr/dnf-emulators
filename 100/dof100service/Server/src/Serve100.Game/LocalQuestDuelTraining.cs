@@ -9,6 +9,15 @@ public static class LocalQuestDuelTraining
 {
     public const uint Manual=10158452;
     public static bool IsKnown(ushort id)=>id is 2672 or 2673 or 2674;
+    // 客户端 14236A8E0 要求 2670～2674（另一分支 2675～2678）全部完成，才启用风铃窗口的“开始游戏”。
+    // 无双频道内按已完成投影，不写存档；已接其中任务时保持真实进度，训练流程照常。
+    public static ImmutableDictionary<ushort,byte> LobbyFlags(LocalCharacter character,LocalChannelState? channel,
+        ImmutableDictionary<ushort,byte> flags)
+    {
+        var training=Enumerable.Range(2670,9).Select(id=>(ushort)id).ToArray();
+        if(channel?.Kind!=LocalChannelKind.RankedDuel||training.Any(character.Gameplay.Quests.Active.ContainsKey))return flags;
+        return flags.AddRange(training.Where(id=>!flags.ContainsKey(id)).Select(id=>KeyValuePair.Create(id,(byte)1)));
+    }
     public static bool Supported(LocalQuestDefinition? q)=>q is
         {Kind:LocalQuestKind.DuelTraining,Subtype:-1,UnsupportedReason:null,Data.Length:4}
         &&IsKnown(q.Id)&&q.Data.SequenceEqual(q.Id==2673?new[]{1,0,0,2}:new[]{1,1,1,q.Id==2672?0:1});

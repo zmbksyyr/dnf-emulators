@@ -53,8 +53,8 @@
 #include <algorithm>
 #include "dnf100_plugin_api.h"
 
-#define DNFDEBUG_VERSION "v21"
-#define DNFDEBUG_VERSION_W L"v21"
+#define DNFDEBUG_VERSION "v26"
+#define DNFDEBUG_VERSION_W L"v26"
 // 同一份源码编两个 DLL：DnfAssist.dll（DNF_ASSIST，内辅：拾取/出售/分解/顺图，人人可用）和
 // DnfDebug.dll（秒杀等调试功能，客户端里有这个文件就加载）。各有自己的按钮、面板、ini 和日志。
 #ifdef DNF_ASSIST
@@ -97,13 +97,15 @@ static const uint32_t R_HP_BASE_ALT = 0x47435A0;    // 173 vtables
 static const uint32_t R_HP_CORE = 0x3CB8A80;        // shared core, called by main / alt paths
 static const uint32_t R_HP_BASE_3 = 0x3D010C0;      // 14 vtables + start of player-class setter
 static const uint32_t R_HP_BASE_PLAYER = 0x473D3E0; // player-class vtable
-// Room actor vector (same layout as Plugins/QuickTest100 read_bootstrap_identity).
-static const uint32_t R_ROOM_SCENE = 0xA236BF0;
-static const uint32_t R_ROOM_SCENE_VT = 0x871FC00;
+// 房间对象表：对象 +0x138 是所在地图，地图 +0x130/+0x138 是全部对象的指针数组（引擎按下标取对象的函数就读这里）。
+static const uint32_t R_MAP_OBJECT_AT = 0x3E89890;
+static const uint32_t O_MAP = 0x138, O_MAP_BEGIN = 0x130, O_MAP_END = 0x138;
+// 死亡相关：479 个对象类共用同一个“是否已死”，死亡入口在虚表 +0x1160，参数 1 表示死亡。
+static const uint32_t R_IS_DEAD = 0x3C9B050;
+enum : uint32_t { O_DIE_SLOT = 0x1160, O_HP_FLOOR = 0x1444, O_HP_LOCK = 0x4D20 };
 enum : uint32_t { TYPE_PLAYER = 273 };
 
 struct SpeedConfig { double target[3]; };
-static const uint32_t g_speed_offsets[3] = { O_ATTACK_SPEED, O_CAST_SPEED, O_MOVE_SPEED };
 static const wchar_t* const g_speed_keys[3] = { L"Attack", L"Cast", L"Move" };
 
 static HMODULE g_module;
@@ -132,9 +134,8 @@ static volatile LONG g_ghost_toggle_req; // 1 = turn on, 2 = turn off (executed 
 static HWND g_gui_hwnd; // 内辅面板（Panel.h）
 
 static SpeedConfig g_cfg = { { 2.0, 2.0, 2.0 } };
-static float g_orig_speed[3];
-static bool g_have_orig, g_cfg_loaded;
-static uint64_t g_speed_player, g_cfg_size;
+static bool g_cfg_loaded;
+static uint64_t g_cfg_size;
 static FILETIME g_cfg_write_time;
 static SRWLOCK g_speed_lock = SRWLOCK_INIT;
 
@@ -164,6 +165,7 @@ static bool consume_flag(const wchar_t* path) {
     return true;
 }
 static inline bool in_image(uint64_t p) { return p >= (uint64_t)(uintptr_t)g_base + 0x100000 && p < g_image_end && !(p & 7); }
+static inline bool in_code(uint64_t p) { return p >= (uint64_t)(uintptr_t)g_base + 0x1000 && p < g_image_end; } // 函数入口不要求 8 字节对齐
 static uint64_t read_player(void) {
     __try {
         uint64_t p = *(volatile uint64_t*)(g_base + R_PLAYER);
@@ -210,15 +212,6 @@ static bool attr_encode(uint64_t addr, uint32_t value) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
     return true;
 }
-static bool read_speed(uint64_t player, int i, float* out) {
-    uint32_t bits = 0;
-    if (!attr_decode(player + g_speed_offsets[i], &bits)) return false;
-    float f; memcpy(&f, &bits, 4);
-    if (!isfinite(f) || f < 0.05f || f > 1000.0f) return false;
-    *out = f;
-    return true;
-}
-
 // ---- hostile actor validation -------------------------------------------------
 typedef void (__fastcall *HpSetterFn)(void*, int64_t, void*, uint8_t);
 typedef int64_t (__fastcall *HpGetterFn)(void*);
@@ -262,32 +255,31 @@ static void cand_add(uint64_t a) {
     ReleaseSRWLockExclusive(&g_cand_lock);
 }
 
-// Room vector: scene -> wrapper(+0xA8) -> group(+0x128) -> [begin,end) of actor pointers.
-static volatile LONG g_room_mode = -1; // -1 unknown, 0 unavailable, 1 active
+static volatile LONG g_room_mode = -1; // -1 还没确认 0 布局不符 1 可用
+static volatile LONG64 g_clear_until;  // 一键清房：到这个时间为止按全怪秒杀处理
+static bool killing(void) { return g_kill_enabled || (uint64_t)g_clear_until > GetTickCount64(); }
 static bool room_vector_signature(void) {
     __try {
-        static const uint8_t getter_a8[] = { 0x48, 0x8B, 0x81, 0xA8, 0x00, 0x00, 0x00, 0xC3 };
-        return memcmp(g_base + 0x2FA47A0, getter_a8, sizeof(getter_a8)) == 0;
+        static const uint8_t head[] = { 0x48, 0x83, 0xEC, 0x28, 0x4C, 0x8B, 0x81, 0x30, 0x01, 0x00, 0x00, 0x48, 0x8B, 0x81, 0x38, 0x01 };
+        return memcmp(g_base + R_MAP_OBJECT_AT, head, sizeof(head)) == 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
-// Returns number of actor pointers copied, -1 if the layout does not verify.
-static int read_room_actors(uint64_t* out, int cap) {
+// 返回复制出来的对象个数；has_player 表示玩家自己也在表里，用来确认读的就是当前房间。
+static int read_room_actors(uint64_t player, uint64_t* out, int cap, bool* has_player) {
+    *has_player = false;
     __try {
-        uint64_t scene = *(volatile uint64_t*)(g_base + R_ROOM_SCENE);
-        if (!scene) return 0;
-        if (*(volatile uint64_t*)scene != (uint64_t)(uintptr_t)(g_base + R_ROOM_SCENE_VT)) return -1;
-        uint64_t wrapper = *(volatile uint64_t*)(scene + 0xA8); if (!wrapper) return 0;
-        uint64_t group = *(volatile uint64_t*)(wrapper + 0x128); if (!group) return 0;
-        if (*(volatile uint64_t*)(group + 0x198) != wrapper) return -1;
-        uint64_t begin = *(volatile uint64_t*)(group + 0x10), end = *(volatile uint64_t*)(group + 0x18);
-        if (!begin || end < begin || ((end - begin) & 7) || end - begin > 0x10000) return -1;
+        uint64_t map = *(volatile uint64_t*)(player + O_MAP);
+        if (!map || (map & 7)) return 0;
+        uint64_t begin = *(volatile uint64_t*)(map + O_MAP_BEGIN), end = *(volatile uint64_t*)(map + O_MAP_END);
+        if (!begin || end < begin || ((end - begin) & 7) || end - begin > 0x10000) return 0;
         int n = 0;
         for (uint64_t p = begin; p < end && n < cap; p += 8) {
             uint64_t a = *(volatile uint64_t*)p;
-            if (a && !(a & 7)) out[n++] = a;
+            if (a == player) *has_player = true;
+            else if (a && !(a & 7)) out[n++] = a;
         }
         return n;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
 
 // Fallback discovery: low-priority, read-only, small private regions only.
@@ -333,7 +325,7 @@ static DWORD WINAPI discovery_worker(void*) {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
     uint64_t refresh = 0; int cursor = 0;
     while (!g_stop) {
-        if ((!g_kill_enabled && !g_knife_enabled) || g_room_mode == 1 || !read_player()) { Sleep(200); continue; }
+        if ((!killing() && !g_knife_enabled) || g_room_mode == 1 || !read_player()) { Sleep(200); continue; }
         uint64_t now = GetTickCount64();
         if (now >= refresh || !g_region_count) { collect_scan_regions(); cursor = 0; refresh = now + 5000; }
         // hot regions first
@@ -379,13 +371,57 @@ static void soft_mark(uint64_t a, uint64_t now) {
     if (g_soft_count < 256) g_soft[g_soft_count++] = { a, now };
 }
 
-static bool kill_one(uint64_t a, uint64_t player, bool knife) {
+// 写 0 血杀不死的怪：血量下限和锁血会把血弹回去，或者血到 0 却不进死亡流程。
+// 记下每个目标从什么时候开始打不死，超时就解锁并走引擎自己的死亡入口。
+typedef int32_t (*TeamGetterFn)(void*);
+typedef uint8_t (*IsEnemyFn)(void*, void*);
+typedef bool (__fastcall *IsDeadFn)(void*);
+typedef void (__fastcall *DieFn)(void*, uint8_t);
+struct Stubborn { uint64_t addr, since, seen; };
+static Stubborn g_stubborn[256];
+static Stubborn* stubborn_touch(uint64_t a, uint64_t now) {
+    Stubborn* oldest = &g_stubborn[0];
+    for (Stubborn& s : g_stubborn) {
+        if (s.addr == a) { if (now - s.seen > 3000) s.since = now; s.seen = now; return &s; }
+        if (s.seen < oldest->seen) oldest = &s;
+    }
+    *oldest = { a, now, now };
+    return oldest;
+}
+static bool is_dead(uint64_t a) { return ((IsDeadFn)(g_base + R_IS_DEAD))((void*)(uintptr_t)a); }
+static bool is_hostile(uint64_t a, uint64_t player) {
+    int32_t team = ((TeamGetterFn)(g_base + R_TEAM_GETTER))((void*)(uintptr_t)a);
+    return team >= 100 && team < 200 && ((IsEnemyFn)(g_base + R_IS_ENEMY))((void*)(uintptr_t)player, (void*)(uintptr_t)a);
+}
+static bool force_kill(uint64_t a, uint64_t player, uint64_t setter, int64_t hp) {
+    uint64_t die = read_u64(read_u64(a) + O_DIE_SLOT);
+    if (!in_code(die)) return false;
+    uint8_t lock = 0; uint32_t floor = 0xFFFF; bool native = false, ok = false;
+    ++t_setter_bypass;
+    __try {
+        lock = *(volatile uint8_t*)(a + O_HP_LOCK); floor = *(volatile uint32_t*)(a + O_HP_FLOOR);
+        *(volatile uint8_t*)(a + O_HP_LOCK) = 0;
+        *(volatile uint32_t*)(a + O_HP_FLOOR) = 0xFFFF; // 0xFFFF = 没有血量下限
+        ((HpSetterFn)setter)((void*)(uintptr_t)a, 0, (void*)(uintptr_t)player, 1);
+        native = is_dead(a);
+        if (!native) ((DieFn)die)((void*)(uintptr_t)a, 1);
+        ok = is_dead(a);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    --t_setter_bypass;
+    static int logged;
+    if (logged < 200) { ++logged; log_line("FORCE actor=0x%llX type=%u hp=%lld lock=%u floor=%X via=%s dead=%d", (unsigned long long)a, read_u32(a + O_TYPE), (long long)hp, lock, floor, native ? "setter" : "die", (int)ok); }
+    return ok;
+}
+static bool kill_one(uint64_t a, uint64_t player, bool knife, uint64_t force_ms) {
     uint64_t getter, setter;
     if (!actor_shape_ok(a, &getter, &setter)) return false;
-    int64_t hp = -1;
-    __try { hp = ((HpGetterFn)getter)((void*)(uintptr_t)a); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
     uint64_t now = GetTickCount64();
-    if (hp <= 0) {
+    int64_t hp = -1; bool dead = false, hostile = false;
+    __try {
+        dead = is_dead(a); hostile = is_hostile(a, player);
+        hp = ((HpGetterFn)getter)((void*)(uintptr_t)a);
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    if (dead || (knife && hp <= 0)) {
         int i = soft_find(a, now);
         if (i >= 0) g_soft[i].tick = 0; // died for real; the slot can be reused
         return false;
@@ -402,8 +438,12 @@ static bool kill_one(uint64_t a, uint64_t player, bool knife) {
             return false; // ordinary low-HP mob: knife mode leaves it alone
         }
         target = KNIFE_HP_TARGET;
+    } else if (hostile) {
+        Stubborn* s = stubborn_touch(a, now);
+        if (now - s->since >= force_ms) { s->since = now; return force_kill(a, player, setter, hp); }
     }
-    // Never let the F10 damage multiplier amplify the plugin's own HP writes:
+    if (hp <= 0) return false;
+    // Never let the damage multiplier amplify the plugin's own HP writes:
     // 1 HP (knife) would otherwise become a direct kill and skip the raid flow.
     ++t_setter_bypass;
     bool raised = false;
@@ -418,24 +458,19 @@ static bool kill_one(uint64_t a, uint64_t player, bool knife) {
     return true;
 }
 static void kill_tick(uint64_t player) {
-    bool knife = g_knife_enabled != 0;
+    bool clearing = (uint64_t)g_clear_until > GetTickCount64(), knife = g_knife_enabled != 0 && !clearing;
+    uint64_t force_ms = clearing ? 300 : 1200;
     unsigned killed = 0;
     if (g_room_mode == -1 && !room_vector_signature()) {
         InterlockedExchange(&g_room_mode, 0);
         log_line("kill source: room vector signature differs, using low-priority discovery");
     }
     if (g_room_mode != 0) {
-        static uint64_t room[512];
-        int n = read_room_actors(room, 512);
-        for (int i = 0; i < n; ++i) {
-            // Trust the room vector only after it produced a verified hostile actor.
-            if (g_room_mode == -1) {
-                uint64_t g, s;
-                if (!actor_shape_ok(room[i], &g, &s)) continue;
-                InterlockedExchange(&g_room_mode, 1);
-                log_line("kill source: room actor vector verified (no memory scan)");
-            }
-            if (kill_one(room[i], player, knife)) ++killed;
+        static uint64_t room[1024]; bool here = false;
+        int n = read_room_actors(player, room, 1024, &here);
+        if (here) {
+            if (g_room_mode == -1) { InterlockedExchange(&g_room_mode, 1); log_line("kill source: room object list verified, %d object(s), no memory scan", n); }
+            for (int i = 0; i < n; ++i) if (kill_one(room[i], player, knife, force_ms)) ++killed;
         }
     }
     if (g_room_mode != 1) {
@@ -443,7 +478,7 @@ static void kill_tick(uint64_t player) {
         AcquireSRWLockExclusive(&g_cand_lock);
         n = g_cand_count; memcpy(local, g_cand, n * sizeof(uint64_t)); g_cand_count = 0;
         ReleaseSRWLockExclusive(&g_cand_lock);
-        for (int i = 0; i < n; ++i) if (kill_one(local[i], player, knife)) ++killed;
+        for (int i = 0; i < n; ++i) if (kill_one(local[i], player, knife, force_ms)) ++killed;
     }
     g_kill_total += killed;
     uint64_t now = GetTickCount64();
@@ -468,8 +503,6 @@ static void kill_tick(uint64_t player) {
 static volatile LONG g_dmg_multiplier = 100;
 static volatile LONG g_dmg_logged, g_dmg_boost_total;
 static volatile LONG g_dh_tried, g_dh_mask;
-typedef int32_t (*TeamGetterFn)(void*);
-typedef uint8_t (*IsEnemyFn)(void*, void*);
 
 static int64_t damage_boost_hp(int64_t old_hp, int64_t new_hp, int64_t multiplier) {
     // Same saturating formula as qt110_boost_hp: heal / zero old HP / <=1x is
@@ -720,18 +753,18 @@ static void damage_toggle(void) {
         load_damage_config();
         if (!damage_hooks_ensure()) {
             log_line("damage-kill ENABLE failed: no HP setter hook available");
-            MessageBeep(MB_ICONHAND);
+
             return;
         }
         InterlockedExchange(&g_dmg_logged, 0);
         InterlockedExchange(&g_dmg_boost_total, 0);
         InterlockedExchange(&g_dmg_enabled, 1);
         log_line("ENABLED: DAMAGE-KILL (伤害秒杀) real-hit HP loss x%ld; normal hit/death/raid flow", g_dmg_multiplier);
-        MessageBeep(MB_OK);
+
     } else {
         InterlockedExchange(&g_dmg_enabled, 0);
         log_line("DISABLED: DAMAGE-KILL (伤害秒杀)");
-        MessageBeep(MB_ICONASTERISK);
+
     }
 }
 
@@ -750,12 +783,12 @@ static void ghost_game_tick(uint64_t player) {
         InterlockedExchange(&g_ghost_enabled, ok ? 1 : 0);
         g_ghost_next_tick = GetTickCount64() + 1500;
         log_line(ok ? "ENABLED: transparency + invincibility" : "ENABLE failed: no character or ghost call faulted");
-        MessageBeep(ok ? MB_OK : MB_ICONHAND);
+
     } else if (req == 2) {
         call_ghost(player, 0);
         InterlockedExchange(&g_ghost_enabled, 0);
         log_line("DISABLED: transparency + invincibility");
-        MessageBeep(MB_ICONASTERISK);
+
     }
     if (!g_ghost_enabled || !player) return;
     uint64_t now = GetTickCount64();
@@ -764,16 +797,33 @@ static void ghost_game_tick(uint64_t player) {
     if (!call_ghost(player, 1)) { log_line("ghost refresh failed; disabled"); InterlockedExchange(&g_ghost_enabled, 0); }
 }
 
+#include <vector>
+#include "GameLink.h"
+static void show_tip(const wchar_t* text, bool warn);
+#include "ShopWindow.h"
+
+static void pins_tick(uint64_t player);
 // ---- game-thread tick dispatch -----------------------------------------------------
 static void game_tick(void) {
     InterlockedExchange(&g_tick_pending, 0);
     uint64_t player = read_player();
     ghost_game_tick(player);
-    if ((g_kill_enabled || g_knife_enabled) && player) kill_tick(player);
+    shop_game_tick();
+    pins_tick(player);
+    if ((killing() || g_knife_enabled) && player) kill_tick(player);
 }
+static void rapid_sniff_msg(UINT msg, WPARAM wp);
+static bool ui_esc_wanted(void);
+static void ui_esc_close(void);
+static volatile LONG g_esc_down_swallowed;
 static LRESULT CALLBACK tick_hook(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION && wp == PM_REMOVE) {
         MSG* m = (MSG*)lp;
+        if (m && (m->message == WM_KEYDOWN || m->message == WM_SYSKEYDOWN) && m->wParam == VK_ESCAPE) {
+            if (ui_esc_wanted()) { InterlockedExchange(&g_esc_down_swallowed, 1); m->message = WM_NULL; ui_esc_close(); } // 面板/连发设置开着时 Esc 只关自己的界面，不触发游戏菜单
+        } else if (m && (m->message == WM_KEYUP || m->message == WM_SYSKEYUP) && m->wParam == VK_ESCAPE) {
+            if (InterlockedExchange(&g_esc_down_swallowed, 0)) m->message = WM_NULL;
+        }
         if (m && m->message == g_tick_msg && g_tick_msg) { m->message = WM_NULL; game_tick(); }
     }
     return CallNextHookEx(nullptr, code, wp, lp);
@@ -794,15 +844,12 @@ static bool ensure_tick_hook(void) {
     g_game_thread = GetWindowThreadProcessId(w, nullptr);
     g_tick_hook = SetWindowsHookExW(WH_GETMESSAGE, tick_hook, g_module, g_game_thread);
     if (g_tick_hook) log_line("game-thread tick installed (window thread %lu)", (unsigned long)g_game_thread);
-    else log_line("tick hook failed err=%lu; falling back to helper-thread calls", (unsigned long)GetLastError());
+    else log_line("tick hook failed err=%lu", (unsigned long)GetLastError());
     return g_tick_hook != nullptr;
 }
 static void request_game_tick(void) {
-    if (ensure_tick_hook()) {
-        if (!InterlockedExchange(&g_tick_pending, 1)) PostMessageW(g_game_hwnd, g_tick_msg, 0, 0);
-    } else {
-        game_tick(); // fallback (v12 behaviour)
-    }
+    // 只在游戏主线程执行：别的线程和游戏抢着读写同一批对象会崩溃。
+    if (ensure_tick_hook() && !InterlockedExchange(&g_tick_pending, 1)) PostMessageW(g_game_hwnd, g_tick_msg, 0, 0);
 }
 
 // ---- skill no-cooldown -----------------------------------------------------------
@@ -855,62 +902,75 @@ static void nocd_toggle(void) {
     bool ok = nocd_apply(now != 0);
     if (ok) InterlockedExchange(&g_nocd_enabled, now);
     log_line(ok ? (now ? "ENABLED: skill no-cooldown" : "DISABLED: skill no-cooldown") : "no-CD toggle failed");
-    MessageBeep(ok ? (now ? MB_OK : MB_ICONASTERISK) : MB_ICONHAND);
+
 }
 
-// ---- four base stats (力量/智力/体力/精神) ----------------------------------------
-// Offsets are not hard-coded: they come from dnfdebug.ini [Stats] *Offset (hex, in the
-// player object). dnfdebug-attrdump.flag writes every decodable encrypted
-// attribute of the player to dnfdebug-attrs-<pid>.txt so the offsets can be matched
-// against the in-game character panel, then filled into the ini (no rebuild needed).
-static const wchar_t* const g_stat_keys[4] = { L"Str", L"Int", L"Vit", L"Spr" };
-static const char* const g_stat_names[4] = { "str", "int", "vit", "spr" };
-// Each stat may list several fields: "StrOffset=3290,2330,2AE0". The first is the
-// displayed (final) value and is pinned to the target; the others are base copies the
-// client recomputes the final value from. They are written as target - (orig_final -
-// orig_base) so a client recompute lands on the target too (no flicker).
-static const int MAX_STAT_COPIES = 4;
-static uint32_t g_stat_off[4][MAX_STAT_COPIES]; // 0 = unused
-static int g_stat_n[4];
-static int64_t g_stat_target[4];        // 0 = leave untouched
-static bool g_stat_float;               // false = int32, true = float
-static uint32_t g_stat_orig[4][MAX_STAT_COPIES];
-static bool g_stat_have_orig;
-static uint64_t g_stat_player;
+// ---- 面板属性和速度 ---------------------------------------------------------------
+// 每个属性有三份：最终值（面板显示）和两份基础值，客户端随时用基础值重算最终值。三份都写，
+// 基础值写成“目标 -（原最终值 - 原基础值）”，重算后正好等于目标，面板不会来回跳。
+// 三份在对象里的基址是 0x3210 / 0x22B0 / 0x2A60，结构相同，同一个属性的偏移一样。
+// 加密字段的键表是和游戏共用的，读写分两步，所以只能在游戏主线程写，否则游戏会读到写了一半的值。
+static const int STAT_COUNT = 5;
+static const wchar_t* const g_stat_keys[STAT_COUNT] = { L"Str", L"Int", L"Vit", L"Spr", L"Element" };
+static volatile LONG g_stat_target[STAT_COUNT]; // 0 = 不改
 static volatile LONG g_stats_enabled, g_toggle_stats, g_toggle_attrdump;
 static wchar_t g_stats_flag[MAX_PATH * 2], g_attrdump_flag[MAX_PATH * 2];
-
-static void load_stats_config(void) {
-    wchar_t buf[128];
-    for (int i = 0; i < 4; ++i) {
-        g_stat_target[i] = GetPrivateProfileIntW(L"Stats", g_stat_keys[i], 9999, g_ini_path);
-        wchar_t key[32]; swprintf_s(key, L"%lsOffset", g_stat_keys[i]);
-        GetPrivateProfileStringW(L"Stats", key, L"", buf, 127, g_ini_path);
-        g_stat_n[i] = 0;
-        for (wchar_t* q = buf; *q && g_stat_n[i] < MAX_STAT_COPIES;) {
-            wchar_t* end = nullptr; unsigned long v = wcstoul(q, &end, 16);
-            if (end == q) { ++q; continue; }
-            if (v >= 0x100 && v <= 0x10000 && !(v & 7)) g_stat_off[i][g_stat_n[i]++] = (uint32_t)v;
-            q = end;
+struct Pin { int stat, speed; uint32_t field; bool touched; uint32_t orig[3]; }; // stat / speed 二选一，另一个为 -1
+static Pin g_pins[] = {
+    { 0, -1, 0x80 }, { 1, -1, 0xA0 }, { 2, -1, 0x90 }, { 3, -1, 0xB0 },
+    { 4, -1, 0x100 }, { 4, -1, 0x108 }, { 4, -1, 0x110 }, { 4, -1, 0x118 }, // 四种属性强化
+    { -1, 0, O_ATTACK_SPEED - 0x3210 }, { -1, 1, O_CAST_SPEED - 0x3210 }, { -1, 2, O_MOVE_SPEED - 0x3210 },
+};
+static const uint32_t PIN_BASE[3] = { 0x3210, 0x22B0, 0x2A60 };
+static uint64_t g_pin_player;
+static bool pins_touched(void) { for (const Pin& p : g_pins) if (p.touched) return true; return false; }
+static void pins_tick(uint64_t player) {
+    if (!player) return;
+    AcquireSRWLockExclusive(&g_speed_lock);
+    if (player != g_pin_player) { g_pin_player = player; for (Pin& p : g_pins) p.touched = false; }
+    for (Pin& p : g_pins) {
+        const int n = p.stat >= 0 ? 3 : 1; // 速度只写最终值
+        const double target = p.stat >= 0 ? (g_stats_enabled ? g_stat_target[p.stat] : 0) : (g_speed_enabled ? g_cfg.target[p.speed] : 0);
+        const uint64_t at = player + p.field;
+        if (target <= 0) {
+            if (p.touched) for (int j = 0; j < n; ++j) attr_encode(at + PIN_BASE[j], p.orig[j]);
+            p.touched = false; continue;
+        }
+        if (!p.touched) {
+            bool ok = true; for (int j = 0; j < n; ++j) ok &= attr_decode(at + PIN_BASE[j], &p.orig[j]);
+            if (!ok) continue;
+            p.touched = true;
+        }
+        for (int j = 0; j < n; ++j) {
+            uint32_t cur, want;
+            if (p.speed >= 0) { float f = (float)target; memcpy(&want, &f, 4); }
+            else { int64_t v = (int64_t)target - (j ? (int64_t)(int32_t)p.orig[0] - (int32_t)p.orig[j] : 0); want = (uint32_t)(int32_t)(v < 1 ? 1 : v); }
+            if (attr_decode(at + PIN_BASE[j], &cur) && cur != want) attr_encode(at + PIN_BASE[j], want);
         }
     }
-    GetPrivateProfileStringW(L"Stats", L"Type", L"int", buf, 63, g_ini_path);
-    g_stat_float = _wcsicmp(buf, L"float") == 0;
-    log_line("stats config: str=%lld(%d fields) int=%lld(%d) vit=%lld(%d) spr=%lld(%d) type=%s",
-        g_stat_target[0], g_stat_n[0], g_stat_target[1], g_stat_n[1], g_stat_target[2], g_stat_n[2],
-        g_stat_target[3], g_stat_n[3], g_stat_float ? "float" : "int");
+    ReleaseSRWLockExclusive(&g_speed_lock);
 }
-static uint32_t stat_bits(int64_t v) {
-    if (g_stat_float) { float f = (float)v; uint32_t b; memcpy(&b, &f, 4); return b; }
-    return (uint32_t)(int32_t)v;
-}
-static bool stats_configured(void) {
-    for (int i = 0; i < 4; ++i) if (g_stat_n[i] && g_stat_target[i] > 0) return true;
+// 面板上显示的“当前值”：改动中的显示原值。
+static bool stat_original(int stat, int* out) {
+    uint64_t player = read_player();
+    for (const Pin& p : g_pins) {
+        if (p.stat != stat || !player) continue;
+        uint32_t v; if (p.touched) v = p.orig[0]; else if (!attr_decode(player + p.field + PIN_BASE[0], &v)) return false;
+        *out = (int32_t)v; return true;
+    }
     return false;
+}
+static void load_stats_config(void) {
+    for (int i = 0; i < STAT_COUNT; ++i) g_stat_target[i] = (LONG)GetPrivateProfileIntW(L"Stats", g_stat_keys[i], i < 4 ? 9999 : 0, g_ini_path);
+    log_line("stats config: str=%ld int=%ld vit=%ld spr=%ld element=%ld", g_stat_target[0], g_stat_target[1], g_stat_target[2], g_stat_target[3], g_stat_target[4]);
+}
+static void stats_toggle(void) {
+    LONG on = !g_stats_enabled; InterlockedExchange(&g_stats_enabled, on);
+    log_line(on ? "ENABLED: stats override" : "DISABLED: stats override (originals restored on the next game tick)");
 }
 static void attr_dump(void) {
     uint64_t p = read_player();
-    if (!p) { log_line("attr dump: no character yet"); MessageBeep(MB_ICONHAND); return; }
+    if (!p) { log_line("attr dump: no character yet"); return; }
     wchar_t path[MAX_PATH * 2]; swprintf_s(path, L"%ls\\dnfdebug-attrs-%lu.txt", g_dir, (unsigned long)GetCurrentProcessId());
     HANDLE h = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) return;
@@ -927,71 +987,13 @@ static void attr_dump(void) {
     }
     CloseHandle(h);
     log_line("attr dump: %u encrypted fields -> %s", n, to_utf8(path));
-    MessageBeep(MB_OK);
-}
-static void stats_restore(uint64_t player) {
-    if (!g_stat_have_orig || !player || player != g_stat_player) return;
-    for (int i = 0; i < 4; ++i)
-        if (g_stat_target[i] > 0)
-            for (int j = 0; j < g_stat_n[i]; ++j) attr_encode(player + g_stat_off[i][j], g_stat_orig[i][j]);
-}
-static void stats_toggle(void) {
-    AcquireSRWLockExclusive(&g_speed_lock);
-    if (!g_stats_enabled) {
-        load_stats_config();
-        if (!stats_configured()) {
-            log_line("stats ON skipped: fill [Stats] StrOffset/IntOffset/VitOffset/SprOffset in dnfdebug.ini (see attr dump)");
-            MessageBeep(MB_ICONHAND);
-        } else {
-            g_stat_have_orig = false; g_stat_player = 0; InterlockedExchange(&g_stats_enabled, 1);
-            log_line("ENABLED: stats override"); MessageBeep(MB_OK);
-        }
-    } else {
-        InterlockedExchange(&g_stats_enabled, 0);
-        stats_restore(read_player()); g_stat_have_orig = false;
-        log_line("DISABLED: stats override (originals restored)"); MessageBeep(MB_ICONASTERISK);
-    }
-    ReleaseSRWLockExclusive(&g_speed_lock);
-}
-static int64_t stat_value(uint32_t bits) {
-    if (g_stat_float) { float f; memcpy(&f, &bits, 4); return (int64_t)f; }
-    return (int32_t)bits;
-}
-// called from the guard thread with g_speed_lock held
-static void stats_guard(uint64_t player) {
-    if (!g_stats_enabled) return;
-    if (player != g_stat_player) { g_stat_player = player; g_stat_have_orig = false; }
-    if (!g_stat_have_orig) {
-        for (int i = 0; i < 4; ++i)
-            if (g_stat_target[i] > 0)
-                for (int j = 0; j < g_stat_n[i]; ++j)
-                    if (!attr_decode(player + g_stat_off[i][j], &g_stat_orig[i][j])) return;
-        g_stat_have_orig = true;
-        log_line("stats baseline (displayed) str=%lld int=%lld vit=%lld spr=%lld",
-            stat_value(g_stat_orig[0][0]), stat_value(g_stat_orig[1][0]), stat_value(g_stat_orig[2][0]), stat_value(g_stat_orig[3][0]));
-    }
-    for (int i = 0; i < 4; ++i) {
-        if (!g_stat_n[i] || g_stat_target[i] <= 0) continue;
-        int64_t final0 = stat_value(g_stat_orig[i][0]);
-        for (int j = 0; j < g_stat_n[i]; ++j) {
-            int64_t v = j == 0 ? g_stat_target[i] : g_stat_target[i] - (final0 - stat_value(g_stat_orig[i][j]));
-            if (v < 1) v = 1;
-            uint32_t cur, want = stat_bits(v);
-            if (attr_decode(player + g_stat_off[i][j], &cur) && cur != want) attr_encode(player + g_stat_off[i][j], want);
-        }
-    }
-}
 
-// ---- speed (unchanged logic; guard thread only does 3 decodes per pass) --------
+}
+// ---- 设置文件 ---------------------------------------------------------------------
 static const char* const DEFAULT_INI =
-    "; DNF100 DnfDebug settings. Speed: 1.0 = 100%, 0 = leave this stat untouched.\r\n"
-    "; Edit while the game is running and save; it reloads within a second.\r\n"
+    "[Debug]\r\nSelected=2\r\n"
     "[Speed]\r\nAttack=2.0\r\nCast=2.0\r\nMove=2.0\r\n"
-    "\r\n; Stats: target values, 0 = leave untouched. *Offset = hex field offset in the player\r\n"
-    "; object (fill after dnfdebug-attrdump.flag). Type = int or float.\r\n"
-    "[Stats]\r\nStr=9999\r\nInt=9999\r\nVit=9999\r\nSpr=9999\r\nStrOffset=3290,2330,2AE0\r\nIntOffset=32B0,2350,2B00\r\nVitOffset=32A0,2340,2AF0\r\nSprOffset=32C0,2360,2B10\r\nType=int\r\n"
-    "\r\n; Damage-kill [F10]: multiplies the HP loss of every REAL hit on a hostile\r\n"
-    "; monster by this value (2..1000000). 100 = the QuickTest110-style 100x boost.\r\n"
+    "[Stats]\r\nStr=9999\r\nInt=9999\r\nVit=9999\r\nSpr=9999\r\nElement=0\r\n"
     "[Damage]\r\nMultiplier=100\r\n";
 static void ensure_default_ini(void) {
     HANDLE h = CreateFileW(g_ini_path, GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -1024,91 +1026,364 @@ static void load_speed_config(void) {
     remember_cfg_timestamp(); g_cfg_loaded = true;
     log_line("speed config: attack=%.3g cast=%.3g move=%.3g (0=keep original)", g_cfg.target[0], g_cfg.target[1], g_cfg.target[2]);
 }
-static bool apply_speed_targets(uint64_t player, bool restore_unconfigured) {
-    bool ok = true;
-    for (int i = 0; i < 3; ++i) {
-        if (g_cfg.target[i] > 0.0) { float v = (float)g_cfg.target[i]; uint32_t b; memcpy(&b, &v, 4); ok &= attr_encode(player + g_speed_offsets[i], b); }
-        else if (restore_unconfigured && g_have_orig) { uint32_t b; memcpy(&b, &g_orig_speed[i], 4); ok &= attr_encode(player + g_speed_offsets[i], b); }
-    }
-    return ok;
-}
-static void speed_restore_and_stop(void) {
-    uint64_t player = read_player();
-    if (g_have_orig && player && player == g_speed_player) {
-        bool ok = true;
-        for (int i = 0; i < 3; ++i) { uint32_t b; memcpy(&b, &g_orig_speed[i], 4); ok &= attr_encode(player + g_speed_offsets[i], b); }
-        log_line("speed OFF: restore %s", ok ? "ok" : "partly failed");
-    } else log_line("speed OFF");
-    g_have_orig = false; g_speed_player = 0;
-}
 static void speed_toggle(void) {
-    AcquireSRWLockExclusive(&g_speed_lock);
-    if (!g_speed_enabled) {
-        load_speed_config();
-        if (g_cfg.target[0] <= 0 && g_cfg.target[1] <= 0 && g_cfg.target[2] <= 0) {
-            log_line("speed ON skipped: all [Speed] values are 0"); MessageBeep(MB_ICONHAND);
-        } else {
-            g_have_orig = false; g_speed_player = 0; InterlockedExchange(&g_speed_enabled, 1);
-            log_line("ENABLED: speed override"); MessageBeep(MB_OK);
-        }
-    } else {
-        InterlockedExchange(&g_speed_enabled, 0); speed_restore_and_stop(); MessageBeep(MB_ICONASTERISK);
-    }
-    ReleaseSRWLockExclusive(&g_speed_lock);
+    LONG on = !g_speed_enabled; InterlockedExchange(&g_speed_enabled, on);
+    log_line(on ? "ENABLED: speed override" : "DISABLED: speed override");
 }
-static void reload_speed_config(void) {
+static void reload_config(void) {
     AcquireSRWLockExclusive(&g_speed_lock);
     load_speed_config();
     load_stats_config();
     load_damage_config();
-    uint64_t p = read_player();
-    if (g_speed_enabled && p) apply_speed_targets(p, true);
     ReleaseSRWLockExclusive(&g_speed_lock);
-}
-// The client recomputes these fields during play; keep them pinned. Idle when off.
-static DWORD WINAPI speed_guard_worker(void*) {
-    while (!g_stop) {
-        if (!g_speed_enabled && !g_stats_enabled) { Sleep(100); continue; }
-        Sleep(5);
-        uint64_t player = read_player(); if (!player) continue;
-        AcquireSRWLockExclusive(&g_speed_lock);
-        stats_guard(player);
-        if (g_speed_enabled) {
-            if (player != g_speed_player) { g_speed_player = player; g_have_orig = false; }
-            if (!g_have_orig) {
-                bool cap = true;
-                for (int i = 0; i < 3; ++i) cap &= read_speed(player, i, &g_orig_speed[i]);
-                if (cap) {
-                    g_have_orig = true;
-                    log_line("speed baseline attack=%.4g cast=%.4g move=%.4g", g_orig_speed[0], g_orig_speed[1], g_orig_speed[2]);
-                    apply_speed_targets(player, false);
-                }
-            } else {
-                for (int i = 0; i < 3; ++i) {
-                    if (g_cfg.target[i] <= 0.0) continue;
-                    float cur = 0.0f, want = (float)g_cfg.target[i];
-                    if (read_speed(player, i, &cur) && fabsf(cur - want) > fabsf(want) * 0.0005f + 1e-6f) {
-                        uint32_t b; memcpy(&b, &want, 4); attr_encode(player + g_speed_offsets[i], b);
-                    }
-                }
-            }
-        }
-        ReleaseSRWLockExclusive(&g_speed_lock);
-    }
-    return 0;
 }
 
 #include "Skin.h"
 #include "Tip.h"
 #include "Panel.h"
+static bool ui_esc_wanted(void) { return ui::opened; }
+// 辅助程序在线时由 rapid_poll_shared 关闭面板；秒杀 DLL 没有辅助程序，内辅的也可能缺失，这时在这里关。
+static void ui_esc_close(void) { if (!g_raw_ready) PostMessageW(g_gui_hwnd, WM_CLOSE, 0, 0); }
+
+// ---- 按键连发引擎：物理键由低级键盘钩子跟踪，合成事件带 LLKHF_INJECTED 被忽略 ----
+#ifndef GCS_COMPSTR
+#define GCS_COMPSTR 0x0008
+#endif
+typedef void* RapidHimc;
+typedef RapidHimc (WINAPI* RapidImmGetContext)(HWND);
+typedef LONG (WINAPI* RapidImmGetCompositionStringW)(RapidHimc, DWORD, LPVOID, DWORD);
+typedef BOOL (WINAPI* RapidImmReleaseContext)(HWND, RapidHimc);
+static RapidImmGetContext p_imm_get_context;
+static RapidImmGetCompositionStringW p_imm_get_comp;
+static RapidImmReleaseContext p_imm_release;
+struct SynthTok { DWORD tick; unsigned char vk; unsigned char down; };
+static SynthTok g_tok[128];
+static int g_tok_head, g_tok_tail;
+static SRWLOCK g_tok_lock = SRWLOCK_INIT;
+
+static bool rapid_is_synth_echo(unsigned vk, bool down) {
+    DWORD now = GetTickCount();
+    bool echo = false;
+    AcquireSRWLockExclusive(&g_tok_lock);
+    while (g_tok_head != g_tok_tail) {
+        const SynthTok& t = g_tok[g_tok_head & 127];
+        if ((DWORD)(now - t.tick) > 100) { ++g_tok_head; continue; }
+        if (t.vk == vk && t.down == (unsigned char)(down ? 1 : 0)) { ++g_tok_head; echo = true; }
+        break;
+    }
+    ReleaseSRWLockExclusive(&g_tok_lock);
+    return echo;
+}
+
+static void rapid_sniff_msg(UINT msg, WPARAM wp) {
+    if (msg != WM_KEYDOWN && msg != WM_SYSKEYDOWN && msg != WM_KEYUP && msg != WM_SYSKEYUP) return;
+    unsigned vk = (unsigned)wp;
+    if (vk >= 256) return;
+    bool down = (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN);
+    if (rapid_is_synth_echo(vk, down)) return;
+    InterlockedExchange(&g_phys[vk], down ? 1 : 0);
+    if (down && g_game_hwnd && GetForegroundWindow() == g_game_hwnd) {
+        if (vk == VK_RETURN) InterlockedExchange(&g_chat_suspend, g_chat_suspend ? 0 : 1);
+        else if (vk == VK_ESCAPE) {
+            if (g_chat_suspend) InterlockedExchange(&g_chat_suspend, 0);
+        }
+    }
+}
+#pragma pack(push, 1)
+struct RapidShared {
+    volatile LONG magic;
+    volatile LONG seq;
+    volatile LONG heartbeat;
+    volatile LONG state[256];
+    volatile LONG events[256];
+};
+#pragma pack(pop)
+static const LONG RAPID_SHARED_MAGIC = 0x52494431;
+static RapidShared* g_rapid_shared;
+static HANDLE g_rapid_map;
+static LONG g_rapid_seq_seen;
+
+// 每个客户端各用一个辅助程序和一块共享内存，多开时互不影响。
+static HANDLE rapid_open_map(void) {
+    wchar_t name[64]; swprintf_s(name, L"Local\\DNF100RapidInputV1-%lu", (unsigned long)GetCurrentProcessId());
+    return OpenFileMappingW(FILE_MAP_READ, FALSE, name);
+}
+static void rapid_install_helper(void) {
+    static bool tried; if (tried) return; tried = true;
+    HANDLE map = rapid_open_map();
+    if (!map) {
+        wchar_t exe[MAX_PATH * 2];
+        swprintf_s(exe, L"%ls\\RapidInputHelper.exe", g_dir);
+        if (GetFileAttributesW(exe) != INVALID_FILE_ATTRIBUTES) {
+            wchar_t cmd[MAX_PATH * 2 + 64];
+            swprintf_s(cmd, L"\"%ls\" --parent %lu", exe, (unsigned long)GetCurrentProcessId());
+            STARTUPINFOW si{}; si.cb = sizeof(si);
+            PROCESS_INFORMATION pi{};
+            if (CreateProcessW(exe, cmd, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, g_dir, &si, &pi)) {
+                CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+                log_line("rapid helper launched: %ls", exe);
+            } else {
+                log_line("rapid helper launch FAILED err=%lu", (unsigned long)GetLastError());
+            }
+        } else {
+            log_line("rapid helper missing: %ls", exe);
+        }
+        map = rapid_open_map();
+    }
+    if (map) {
+        g_rapid_map = map;
+        g_rapid_shared = (RapidShared*)MapViewOfFile(map, FILE_MAP_READ, 0, 0, sizeof(RapidShared));
+    }
+    log_line("rapid shared input %s", g_rapid_shared ? "mapped" : "not ready yet");
+}
+static void rapid_poll_shared(void) {
+    if (!g_rapid_shared) {
+        static DWORD last_try;
+        DWORD now = GetTickCount();
+        if (!last_try || now - last_try >= 500) {
+            last_try = now;
+            HANDLE map = rapid_open_map();
+            if (map) {
+                g_rapid_map = map;
+                g_rapid_shared = (RapidShared*)MapViewOfFile(map, FILE_MAP_READ, 0, 0, sizeof(RapidShared));
+            }
+        }
+        if (!g_rapid_shared) return;
+    }
+    if (g_rapid_shared->magic != RAPID_SHARED_MAGIC) return;
+    InterlockedExchange(&g_raw_ready, 1);
+    LONG cur = g_rapid_shared->seq;
+    if (g_rapid_seq_seen == 0) { g_rapid_seq_seen = cur; return; }
+    LONG n = cur - g_rapid_seq_seen;
+    if (n <= 0) return;
+    if (n > 256) n = 256;
+    for (LONG k = 0; k < n; ++k) {
+        LONG s = cur - n + k + 1;
+        LONG ev = g_rapid_shared->events[(s - 1) & 255];
+        unsigned vk = (unsigned)(ev & 0xff);
+        bool down = (ev & 0x100) != 0;
+        if (rapid_is_synth_echo(vk, down)) continue;
+        InterlockedExchange(&g_phys[vk], down ? 1 : 0);
+        if (down && g_game_hwnd && GetForegroundWindow() == g_game_hwnd) {
+            if (vk == VK_RETURN) InterlockedExchange(&g_chat_suspend, g_chat_suspend ? 0 : 1);
+            else if (vk == VK_ESCAPE) {
+                if (g_chat_suspend) InterlockedExchange(&g_chat_suspend, 0);
+                else if (ui::opened) PostMessageW(g_gui_hwnd, WM_CLOSE, 0, 0);            // Esc 关闭内辅面板
+            }
+        }
+    }
+    g_rapid_seq_seen = cur;
+}
+static bool rapid_ext_key(int vk) {
+    switch (vk) {
+    case VK_LEFT: case VK_RIGHT: case VK_UP: case VK_DOWN: case VK_PRIOR: case VK_NEXT:
+    case VK_HOME: case VK_END: case VK_INSERT: case VK_DELETE: case VK_DIVIDE: case VK_NUMLOCK:
+        return true;
+    }
+    return false;
+}
+static void rapid_send_key(int vk, bool down) {
+    AcquireSRWLockExclusive(&g_tok_lock);
+    SynthTok& t = g_tok[g_tok_tail & 127];
+    t.tick = GetTickCount(); t.vk = (unsigned char)vk; t.down = down ? 1 : 0;
+    ++g_tok_tail;
+    ReleaseSRWLockExclusive(&g_tok_lock);
+    INPUT in{}; in.type = INPUT_KEYBOARD;
+    in.ki.wVk = (WORD)vk;
+    in.ki.wScan = (WORD)MapVirtualKeyW((UINT)vk, MAPVK_VK_TO_VSC);
+    DWORD f = down ? 0 : KEYEVENTF_KEYUP;
+    if (in.ki.wScan && rapid_ext_key(vk)) f |= KEYEVENTF_EXTENDEDKEY;
+    in.ki.dwFlags = f;
+    SendInput(1, &in, sizeof(in));
+}
+// ---- 游戏内输入界面：成交/搜索等已知弹窗打开时暂停连发；其余输入框由文本框标志（+0xE37）和输入法组合判断 ----
+static const uint32_t RAPID_UI_FAST_IDS[] = { 325, 722, 1377, 1787, 1864 }; // 325 商店/数量框、722 拍卖行、其余为搜索等临时弹窗
+static uint32_t rapid_ui_fast(void) {
+    if (!g_shop.state) shop_locate();
+    if (g_shop.state <= 0 || !g_shop.ui || !g_shop.is_open) return 0;
+    __try {
+        void* ui = *g_shop.ui;
+        if (!ui) return 0;
+        for (uint32_t id : RAPID_UI_FAST_IDS) if (g_shop.is_open(ui, id)) return id;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    return 0;
+}
+static volatile LONG g_rapid_ime_comp; // 输入法正在组合（文本框里打拼音/候选）时暂停连发
+struct KRange { uint64_t lo, hi; };
+static KRange g_kr[4096];
+static int g_krn;
+static bool k_range_ok(uint64_t v, uint64_t need) {
+    int lo = 0, hi = g_krn - 1;
+    while (lo <= hi) {
+        int mid = (lo + hi) >> 1;
+        if (v < g_kr[mid].lo) hi = mid - 1;
+        else if (v >= g_kr[mid].hi) lo = mid + 1;
+        else return v + need <= g_kr[mid].hi;
+    }
+    return false;
+}
+// ---- 文本框激活检测 ----
+// 在游戏数据区里找到键盘对象：对象 +0x115 起是 256 字节 DirectInput 按键表（0x00/0x80，按扫描码索引），
+// 对象 +0xE37 是“文本输入框激活”（exclusive text input）标志，相当于 90 版键盘对象的 +0x1310。
+// 搜索栏、聊天、邮箱、数量框聚焦时该字节为 1，退出输入框为 0。
+static uint64_t g_kbd_obj;
+static DWORD g_kbd_try_tick;
+static uint64_t rapid_locate_keyboard(void) {
+    if (g_kbd_obj) return g_kbd_obj;
+    DWORD now = GetTickCount();
+    if (g_kbd_try_tick && (int)(now - g_kbd_try_tick) < 800) return 0;
+    unsigned sc = 0;
+    for (int vk = 8; vk < 255; ++vk) if (g_phys[vk]) { sc = (unsigned)MapVirtualKeyW((UINT)vk, MAPVK_VK_TO_VSC); if (sc) break; }
+    if (!sc) return 0;
+    g_kbd_try_tick = now;
+    g_krn = 0;
+    uint64_t a = 0x10000;
+    while (a < 0x7FFFFFFF0000ull && g_krn < 4096) {
+        MEMORY_BASIC_INFORMATION m;
+        if (!VirtualQuery((void*)(uintptr_t)a, &m, sizeof(m))) break;
+        uint64_t b = (uint64_t)(uintptr_t)m.BaseAddress + m.RegionSize;
+        if (m.State == MEM_COMMIT && (m.Protect & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE)) && !(m.Protect & PAGE_GUARD)) {
+            g_kr[g_krn].lo = (uint64_t)(uintptr_t)m.BaseAddress; g_kr[g_krn].hi = b; ++g_krn;
+        }
+        if (b <= a) break;
+        a = b;
+    }
+    static uint8_t buf[0xE40];
+    uint8_t* p = g_base; MEMORY_BASIC_INFORMATION m;
+    while (p < (uint8_t*)(uintptr_t)g_image_end && VirtualQuery(p, &m, sizeof(m))) {
+        uint8_t* next = (uint8_t*)m.BaseAddress + m.RegionSize;
+        bool writable = m.State == MEM_COMMIT && (m.Protect & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE)) && !(m.Protect & PAGE_GUARD);
+        if (writable) {
+            uint64_t* q = (uint64_t*)m.BaseAddress;
+            uint64_t* qe = (uint64_t*)next;
+            for (; q < qe; ++q) {
+                uint64_t v;
+                __try { v = *q; } __except (EXCEPTION_EXECUTE_HANDLER) { break; }
+                if (!v || (v & 7) || v < 0x10000) continue;
+                if (!k_range_ok(v, sizeof(buf))) continue;
+                bool copied = false;
+                __try { memcpy(buf, (void*)(uintptr_t)v, sizeof(buf)); copied = true; } __except (EXCEPTION_EXECUTE_HANDLER) { copied = false; }
+                if (!copied) continue;
+                if (buf[0xE37] != 0) continue; // 城镇无输入框时该标志必须是 0，过滤掉长驻为 1 的对象
+                const uint8_t* arr = buf + 0x115;
+                int nz = 0; bool ok = true;
+                for (int i = 0; i < 256; ++i) {
+                    uint8_t b = arr[i];
+                    if (!b) continue;
+                    if (b != 0x80) { ok = false; break; }
+                    if (++nz > 12) { ok = false; break; }
+                }
+                if (!ok || nz < 1 || arr[sc] != 0x80) continue;
+                g_kbd_obj = v;
+                log_line("text-input watch ready: kbdobj=0x%llX ptr_rva=+0x%llX nz=%d sc=%u", (unsigned long long)v,
+                    (unsigned long long)((uint8_t*)q - g_base), nz, sc);
+                return v;
+            }
+        }
+        if (next <= p) break;
+        p = next;
+    }
+    return 0;
+}
+static bool rapid_text_input_focus(void) {
+    if (!g_kbd_obj) return false;
+    uint8_t f = 0;
+    __try { f = *(volatile uint8_t*)(g_kbd_obj + 0xE37); } __except (EXCEPTION_EXECUTE_HANDLER) { f = 0; }
+    return f != 0;
+}
+// 输入法组合状态（拼音候选）轻量监视：comp=1 时暂停连发。
+static void rapid_ime_watch(void) {
+    static DWORD next; DWORD now = GetTickCount();
+    if ((int)(now - next) < 0) return;
+    next = now + 100;
+    if (!p_imm_get_context) {
+        HMODULE imm = GetModuleHandleW(L"imm32.dll"); if (!imm) imm = LoadLibraryW(L"imm32.dll");
+        if (imm) {
+            p_imm_get_context = (RapidImmGetContext)GetProcAddress(imm, "ImmGetContext");
+            p_imm_get_comp = (RapidImmGetCompositionStringW)GetProcAddress(imm, "ImmGetCompositionStringW");
+            p_imm_release = (RapidImmReleaseContext)GetProcAddress(imm, "ImmReleaseContext");
+        }
+    }
+    int comp = 0;
+    if (g_game_hwnd && p_imm_get_context && p_imm_get_comp && p_imm_release) {
+        __try {
+            RapidHimc h = p_imm_get_context(g_game_hwnd);
+            if (h) { comp = p_imm_get_comp(h, GCS_COMPSTR, nullptr, 0) > 0 ? 1 : 0; p_imm_release(g_game_hwnd, h); }
+        } __except (EXCEPTION_EXECUTE_HANDLER) { comp = 0; }
+    }
+    if (comp != g_rapid_ime_comp) InterlockedExchange(&g_rapid_ime_comp, comp);
+}
+
+static void rapid_tick(void) {
+    unsigned char keys[256];
+    AcquireSRWLockShared(&g_rapid_lock); memcpy(keys, g_rapid, sizeof(keys)); ReleaseSRWLockShared(&g_rapid_lock);
+    rapid_poll_shared();
+    // 辅助程序停了就收不到松开事件，按全部松开处理，避免一直连发。
+    if (g_rapid_shared && (LONG)(GetTickCount() - (DWORD)g_rapid_shared->heartbeat) > 3000)
+        for (int vk = 0; vk < 256; ++vk) InterlockedExchange(&g_phys[vk], 0);
+    bool any = false;
+    for (int vk = 8; vk < 255 && !any; ++vk) any = keys[vk] != 0;
+    static DWORD next_at[256], release_at[256], hold_since[256];
+    static bool synth_down[256], seen_up[256], was_firing[256];
+    bool fg = game_foreground();
+    bool op = ui::opened != 0;
+    bool cs = g_chat_suspend != 0;
+    bool ti = false;
+    bool in_game = read_player() != 0;
+    bool pause_ui = false;
+    if (any && in_game && fg) { // 没启用任何键时不扫描内存和窗口
+        rapid_ime_watch();
+        if (!g_kbd_obj) rapid_locate_keyboard();
+        static int last_tf = -1;
+        bool tf = rapid_text_input_focus();
+        if ((int)tf != last_tf) { last_tf = (int)tf; log_line("text input focus=%d -> rapid %s", (int)tf, tf ? "paused" : "resumed"); }
+        // 只按已知输入弹窗和文本输入框标志暂停；不再全量扫描所有窗口。
+        // 城镇和副本的常驻 HUD 窗口编号不同（城镇 3,800；副本 4,743 等），按“出现非常驻窗口”判断会在副本里一直误判暂停。
+        pause_ui = rapid_ui_fast() != 0 || tf;
+    }
+    bool live = fg && !op && !cs && in_game && !pause_ui && !g_rapid_ime_comp;
+    DWORD now = GetTickCount();
+    for (int vk = 8; vk < 255; ++vk) {
+        bool phys = g_raw_ready && (g_phys[vk] != 0);
+        if (!phys) seen_up[vk] = true;
+        bool firing = false;
+        if (!keys[vk]) {
+            if (synth_down[vk]) { rapid_send_key(vk, false); synth_down[vk] = false; }
+            next_at[vk] = 0; hold_since[vk] = 0;
+        } else if (!live || !phys) {
+            if (synth_down[vk]) { rapid_send_key(vk, false); synth_down[vk] = false; }
+            next_at[vk] = 0; hold_since[vk] = 0;
+        } else if (!seen_up[vk]) {
+            if (synth_down[vk]) { rapid_send_key(vk, false); synth_down[vk] = false; }
+            next_at[vk] = 0;
+        } else {
+            if (!hold_since[vk]) { hold_since[vk] = now ? now : 1; was_firing[vk] = false; }
+            if ((DWORD)(now - hold_since[vk]) > 60000 && !synth_down[vk]) {
+                seen_up[vk] = false; next_at[vk] = 0; hold_since[vk] = 0;
+            } else {
+                firing = true;
+                if (synth_down[vk]) {
+                    if ((LONG)(now - release_at[vk]) >= 0) { rapid_send_key(vk, false); synth_down[vk] = false; }
+                } else if (!next_at[vk]) {
+                    next_at[vk] = now + 40;
+                } else if ((LONG)(now - next_at[vk]) >= 0) {
+                    rapid_send_key(vk, true);
+                    synth_down[vk] = true; release_at[vk] = now + 20; next_at[vk] = now + 40;
+                }
+            }
+        }
+        was_firing[vk] = firing;
+    }
+}
 
 // ---- input + housekeeping worker ----------------------------------------------------
 static void request_ghost_toggle(void) { InterlockedExchange(&g_ghost_toggle_req, g_ghost_enabled ? 2 : 1); }
 static DWORD WINAPI assist_worker(void*) { // 内辅只管按键和 ini
     remember_cfg_timestamp();
     log_line("ready " DNFDEBUG_VERSION " assist pid=%lu", (unsigned long)GetCurrentProcessId());
-    for (uint64_t next = 0; !g_stop; Sleep(20)) {
+    for (uint64_t next = 0; !g_stop; Sleep(10)) {
         poll_hotkeys();
+        rapid_tick();
         if (GetTickCount64() < next) continue;
         next = GetTickCount64() + 500;
         if (cfg_timestamp_changed()) { remember_cfg_timestamp(); load_hotkeys(); if (g_gui_hwnd) PostMessageW(g_gui_hwnd, UM_CONFIG, 0, 0); }
@@ -1118,16 +1393,21 @@ static DWORD WINAPI assist_worker(void*) { // 内辅只管按键和 ini
 static DWORD WINAPI worker(void*) {
     Sleep(800);
     ensure_default_ini();
-    load_speed_config();
-    load_damage_config();
+    reload_config();
     log_line("ready " DNFDEBUG_VERSION " pid=%lu base=%p; all features OFF", (unsigned long)GetCurrentProcessId(), g_base);
     Sleep(2000);
     dump_code_once();
-    uint64_t next_files = 0, next_tick = 0;
-    bool shown[A_COUNT] = {};
+    uint64_t next_files = 0, next_tick = 0, next_switch = 0;
+    LONG applied = 0; // 已经按勾选处理过的功能
     while (!g_stop) {
         uint64_t now = GetTickCount64();
-        poll_hotkeys();
+        // 一键激活：逐项打开勾选的功能，每项隔一小会儿，不让所有改动挤在同一刻。
+        LONG want = g_active ? g_selected : 0, diff = want ^ applied;
+        if (diff && now >= next_switch && read_player()) {
+            int a = A_KILL; while (!(diff >> a & 1)) ++a;
+            applied ^= 1L << a; next_switch = now + 150;
+            if ((*feature_state(a) != 0) != ((want >> a & 1) != 0)) run_action(a);
+        }
         if (now >= next_files) {
             next_files = now + 500;
             if (consume_flag(g_kill_flag)) InterlockedExchange(&g_toggle_kill, 1);
@@ -1141,18 +1421,18 @@ static DWORD WINAPI worker(void*) {
             if (consume_flag(g_attrdump_flag)) InterlockedExchange(&g_toggle_attrdump, 1);
             if (g_cfg_loaded && cfg_timestamp_changed()) { log_line("dnfdebug.ini changed on disk"); InterlockedExchange(&g_toggle_reload, 1); }
         }
-        if (InterlockedExchange(&g_toggle_reload, 0)) { reload_speed_config(); load_hotkeys(); if (g_gui_hwnd) PostMessageW(g_gui_hwnd, UM_CONFIG, 0, 0); }
+        if (InterlockedExchange(&g_toggle_reload, 0)) { reload_config(); if (g_gui_hwnd) PostMessageW(g_gui_hwnd, UM_CONFIG, 0, 0); }
         if (InterlockedExchange(&g_toggle_kill, 0)) {
             LONG on = !g_kill_enabled; InterlockedExchange(&g_kill_enabled, on);
             if (on && InterlockedExchange(&g_knife_enabled, 0)) log_line("DISABLED: KNIFE-KILL (刀刀秒杀) [switched to KILL-ALL]");
             log_line(on ? "ENABLED: KILL-ALL (全怪秒杀) direct HP=0" : "DISABLED: KILL-ALL (全怪秒杀)");
-            MessageBeep(on ? MB_OK : MB_ICONASTERISK);
+
         }
         if (InterlockedExchange(&g_toggle_knife, 0)) {
             LONG on = !g_knife_enabled; InterlockedExchange(&g_knife_enabled, on);
             if (on && InterlockedExchange(&g_kill_enabled, 0)) log_line("DISABLED: KILL-ALL (全怪秒杀) [switched to KNIFE-KILL]");
             log_line(on ? "ENABLED: KNIFE-KILL (刀刀秒杀) high HP -> 1 sticky; next real hit finishes" : "DISABLED: KNIFE-KILL (刀刀秒杀)");
-            MessageBeep(on ? MB_OK : MB_ICONASTERISK);
+
         }
         if (InterlockedExchange(&g_toggle_dmg, 0)) damage_toggle();
         if (g_dmg_enabled) {
@@ -1163,19 +1443,15 @@ static DWORD WINAPI worker(void*) {
                 if (hits) log_line("damage-kill: amplified %ld hit(s) in the last interval (x%ld)", hits, g_dmg_multiplier);
             }
         }
-        if (InterlockedExchange(&g_toggle_ghost, 0)) { request_ghost_toggle(); next_tick = 0; }
+        if (InterlockedExchange(&g_toggle_ghost, 0)) request_ghost_toggle();
         if (InterlockedExchange(&g_toggle_speed, 0)) speed_toggle();
         if (InterlockedExchange(&g_toggle_nocd, 0)) nocd_toggle();
         if (InterlockedExchange(&g_toggle_stats, 0)) stats_toggle();
         if (InterlockedExchange(&g_toggle_attrdump, 0)) attr_dump();
 
-        for (int a = A_KILL; a <= A_STATS; ++a) {
-            bool on = *feature_state(a) != 0;
-            if (on != shown[a]) { shown[a] = on; show_tip((std::wstring(g_actions[a].label) + (on ? L" 已开启" : L" 已关闭")).c_str(), false); }
-        }
-
-        bool need_tick = g_kill_enabled || g_knife_enabled || g_ghost_enabled || g_ghost_toggle_req;
-        if (need_tick && now >= next_tick) { next_tick = now + 60; request_game_tick(); }
+        bool pins = g_speed_enabled || g_stats_enabled || pins_touched();
+        bool need_tick = killing() || g_knife_enabled || g_ghost_enabled || g_ghost_toggle_req || pins;
+        if (need_tick && now >= next_tick) { next_tick = now + (pins ? 20 : 60); request_game_tick(); }
         Sleep(20);
     }
     return 0;
@@ -1195,7 +1471,7 @@ static DWORD start_internal(const Dnf100PluginHost* host) {
     // Everything (ini, flags, logs) lives next to this DLL.
     GetModuleFileNameW(g_module, g_dir, (DWORD)(sizeof(g_dir) / sizeof(g_dir[0])));
     wchar_t* slash = wcsrchr(g_dir, L'\\'); if (slash) *slash = 0;
-    wchar_t logPath[MAX_PATH * 2]; swprintf_s(logPath, L"%ls\\" APP_FILE L"-%lu.log", g_dir, (unsigned long)GetCurrentProcessId());
+    wchar_t logPath[MAX_PATH * 2]; swprintf_s(logPath, L"%ls\\" APP_FILE L"-%lu.log", g_dir, (unsigned long)GetCurrentProcessId()); // 控制台按这个文件名判断是否加载成功，多开也靠它区分
     g_log = CreateFileW(logPath, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     swprintf_s(g_kill_flag, L"%ls\\dnfdebug-toggle.flag", g_dir);
     swprintf_s(g_knife_flag, L"%ls\\dnfdebug-knife.flag", g_dir);
@@ -1207,7 +1483,8 @@ static DWORD start_internal(const Dnf100PluginHost* host) {
     swprintf_s(g_ini_path, L"%ls\\" APP_FILE L".ini", g_dir);
     swprintf_s(g_stats_flag, L"%ls\\dnfdebug-stats.flag", g_dir);
     swprintf_s(g_attrdump_flag, L"%ls\\dnfdebug-attrdump.flag", g_dir);
-    g_tick_msg = RegisterWindowMessageW(L"DnfDebug.GameTick.v13");
+    // 两个 DLL 会同时加载，消息名必须不同，否则先收到的一方会吞掉另一方的消息。
+    g_tick_msg = RegisterWindowMessageW(L"DnfDebug.GameTick." APP_FILE);
     log_line("loaded " DNFDEBUG_VERSION " into pid=%lu (%s)", (unsigned long)GetCurrentProcessId(), to_utf8(g_dir));
 
     g_sc_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
@@ -1215,7 +1492,7 @@ static DWORD start_internal(const Dnf100PluginHost* host) {
 #ifdef DNF_ASSIST
     LPTHREAD_START_ROUTINE threads[] = { assist_worker, shortcut_worker, gui_worker };
 #else
-    LPTHREAD_START_ROUTINE threads[] = { worker, speed_guard_worker, discovery_worker, gui_worker };
+    LPTHREAD_START_ROUTINE threads[] = { worker, shortcut_worker, discovery_worker, gui_worker };
 #endif
     for (auto fn : threads) { HANDLE th = CreateThread(nullptr, 0, fn, nullptr, 0, nullptr); if (th) CloseHandle(th); }
     return 0;

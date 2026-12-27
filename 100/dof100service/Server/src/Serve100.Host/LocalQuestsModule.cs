@@ -3,7 +3,7 @@ using Serve100.Protocol;
 
 namespace Serve100.Host;
 
-public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
+public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
     Func<RouteContext,ushort,LocalAccountSnapshot,LocalAssetsSnapshot,CancellationToken,ValueTask> assetsProjection)
 {
     private readonly ILocalQuestCatalog _quests=quests;
@@ -125,7 +125,8 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
             bool delivery=quest.Kind is LocalQuestKind.Seeking or LocalQuestKind.ClearMap;
             bool npcHandIn=quest.Kind==LocalQuestKind.SeekAndMeetNpc;
             if(!delivery&&!npcHandIn)continue;
-            if(!character.Gameplay.Quests.Active.ContainsKey(quest.Id)
+            if(character.Gameplay.Quests.Active.GetValueOrDefault(quest.Id) is not {GmReady:false}
+                ||character.Gameplay.Quests.Active.GetValueOrDefault(quest.Parent)?.GmReady==true
                 ||module._quests.Get(quest.Parent) is not {Kind:LocalQuestKind.QuestClear,Subtype:2} parent)continue;
             // 副本内 NPC 交材料的末子(如3640→3688)：回城时目标已完成(NpcMet+材料持有)，
             // 客户端常常不会自己发完成请求，这里按同一完成事务补交并连父任务完成。
@@ -189,6 +190,11 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
             else if(packet.Opcode==32)command=new LocalQuestAbandonCommand(LocalQuestsPackets.ReadId(packet.Body,32));
             else if(packet.Opcode==33){var dto=LocalQuestsPackets.ReadTrigger(packet.Body);command=new LocalQuestTriggerCommand(dto.Id,dto.Trigger,dto.Increment){HasExplicitTrigger=dto.HasExplicitTrigger};}
             else{var dto=LocalQuestsPackets.ReadComplete(packet.Body);command=new LocalQuestCompleteCommand(dto.Id,dto.Selection,dto.Multiplier,dto.Tail);}
+            return await ExecuteAsync(command,(packet.Opcode,packet.Sequence),context,token);
+        }
+        internal async ValueTask<RouteResult> ExecuteAsync(SessionCommand command,(ushort Opcode,ushort Sequence) packet,
+            RouteContext context,CancellationToken token)
+        {
             var result=await context.Session.SubmitAsync(command,token);var outcome=result.Outcome as LocalGameplayOutcome??throw new ProtocolException("Unexpected quest owner result");
             var run=context.Session.Snapshot.Get<LocalDungeonState>();
             bool inDungeon=run is {Phase:LocalDungeonPhase.Ready}&&run.Current(outcome.Account);
@@ -291,12 +297,20 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
     public async ValueTask ProjectAsync(RouteContext context,ushort sequence,LocalCharacter character,LocalAssetsSnapshot assets,CancellationToken token)
     {
         bool inDungeon=context.Session.Snapshot.Get<LocalDungeonState>() is {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready};
-        foreach(var packet in ProjectionPackets(character,assets,_quests,inDungeon))
+        foreach(var packet in ProjectionPackets(character,assets,_quests,inDungeon,context.Session.Snapshot.Get<LocalChannelState>()))
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,packet.Opcode,sequence,packet.Body,compressed:packet.Opcode==356),token);
+        if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {} account)
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,703,sequence,
+                StoryBooks(account,character,_quests.StoryBookIds)),token);
     }
-    public static byte[] NativeCleared(LocalCharacter character)
-        =>LocalQuestsPackets.ClearedNative(LocalRaid.EntryFlags(character));
-    public static (ushort Opcode,byte[] Body)[] ProjectionPackets(LocalCharacter character,LocalAssetsSnapshot assets,ILocalQuestCatalog quests,bool inDungeon=false)
+    // The selected character has the latest commit; its roster row can be stale.
+    internal static byte[] StoryBooks(LocalAccountSnapshot account,LocalCharacter selected,IEnumerable<ushort> storyIds)
+        =>LocalQuestsPackets.StoryBooks(storyIds.Where(id=>selected.Gameplay.Quests.Cleared.GetValueOrDefault(id)!=0
+            ||account.Characters.Any(c=>c.Id!=selected.Id&&c.Gameplay.Quests.Cleared.GetValueOrDefault(id)!=0)));
+    public static byte[] NativeCleared(LocalCharacter character,LocalChannelState? channel=null)
+        =>LocalQuestsPackets.ClearedNative(LocalQuestDuelTraining.LobbyFlags(character,channel,LocalRaid.EntryFlags(character,forQuestBook:true)));
+    public static (ushort Opcode,byte[] Body)[] ProjectionPackets(LocalCharacter character,LocalAssetsSnapshot assets,ILocalQuestCatalog quests,bool inDungeon=false,
+        LocalChannelState? channel=null)
     {
         var active=character.Gameplay.Quests.Active.Keys.Order().Select(id=>new LocalActiveQuestWire(id,LocalQuestsRules.Remaining(character,assets,
             quests.Get(id)??throw new ProtocolException("Persisted quest definition is unavailable"),quests,inDungeon))).ToArray();
@@ -306,7 +320,7 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
         ushort[] available=ordinary.Concat(equipment).Concat(dpl).Distinct().Order().ToArray();
         return [(561,LocalQuestsPackets.Active(active)),(21,LocalQuestsPackets.Available(character.Level,available)),
             Serve100.Protocol.Native.NativeGameCodec.Enabled
-                ?((ushort)342,NativeCleared(character))
+                ?((ushort)342,NativeCleared(character,channel))
                 :((ushort)356,LocalQuestsPackets.Cleared(character.Gameplay.Quests.Cleared))];
     }
 }

@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using Serve100.Game;
 using Serve100.Protocol;
 
 namespace Serve100.Tests;
@@ -73,6 +74,9 @@ internal static class AdventurePacketTests
 
     private static Task Progress()
     {
+        Check.Equal(0u,LocalAdventureGrowthCapsule.Preview(LocalAdventureGrowthCapsule.Unit-1));
+        Check.Equal(2_000_000u,LocalAdventureGrowthCapsule.Preview(2*LocalAdventureGrowthCapsule.Unit));
+        Check.Equal(10_000_000u,LocalAdventureGrowthCapsule.Preview(ulong.MaxValue));
         Check.Equal((ushort)1337,LocalAdventurePackets.ProgressOpcode);
         // Synthetic high words keep both 64-bit counters distinct from adjacent reserved fields.
         Check.Bytes(Convert.FromHexString("341228000000280000000000000005040302010000000000000000000000"
@@ -187,8 +191,15 @@ internal static class AdventurePacketTests
         }
         foreach(var invalid in new[]{candidate with {Level=0},candidate with {Level=101},candidate with {Job=16},
             candidate with {Grow=16}})
-            Check.Throws<ProtocolException>(()=>LocalAdventureExpeditionPackets.Info(attributes,[invalid]));
+        Check.Throws<ProtocolException>(()=>LocalAdventureExpeditionPackets.Info(attributes,[invalid]));
         Check.Throws<ProtocolException>(()=>LocalAdventureExpeditionPackets.Info(attributes[..5],[]));
+        // A whole account of level-100 characters is now the normal case after
+        // bulk promotion. 100 maximum-length names must fit the response budget.
+        var full=Enumerable.Range(0,LocalAdventureExpeditionPackets.MaximumCandidates)
+            .Select(_=>candidate with {Name=new string('月',15)}).ToArray();
+        var many=LocalAdventureExpeditionPackets.Info(attributes,full);
+        Check.Equal((ushort)100,(ushort)(many[13]|many[14]<<8));
+        Check.True(many.Length>256);
         return Task.CompletedTask;
     }
 }

@@ -18,6 +18,7 @@ public static class LocalActorProjection
         =>character with {ServerGroup=Serve100.Protocol.LocalChannelInformationPackets.ServerGroup,Channel=context.NativeChannelInformation?Channel(context):(byte)0};
     public static byte[] Mode0(RouteContext context,LocalCharacterView character)
     {
+        if(context.Guilds is {} guilds)character=guilds.WithMembership(character);
         // 和 N105 一致，只在模板摘要和实例都匹配时省略默认名，保留角色自定义的名字。
         if(Serve100.Protocol.Native.NativeGameCodec.Enabled && character.Pet is {} pet && context.PetNames is {} names
             && context.Session.Snapshot.Get<Serve100.Game.LocalAccountSnapshot>()?.Selected is {} selected && selected.Id==character.Id

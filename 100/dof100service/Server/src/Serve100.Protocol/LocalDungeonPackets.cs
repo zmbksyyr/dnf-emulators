@@ -7,6 +7,7 @@ public sealed record LocalDungeonWireMonster(uint Code,byte Level,byte Type)
     public byte? AiScriptIndex {get;init;}
     public uint? NativeSpawnIndex {get;init;}
     public ushort HellPhase {get;init;}
+    public bool FriendlyFollower {get;init;}
 }
 public sealed record LocalDungeonWireCompanion(uint Code,byte Level,byte Type,byte ScriptIndex);
 public sealed record LocalDungeonWireRun(uint Dungeon,byte Maze,byte BossX,byte BossY,byte X,byte Y,uint Map,uint Seed,
@@ -48,9 +49,10 @@ public static class LocalDungeonPackets
         &&NormalOptions(request with {Field8=0});
     public static bool SupportedOptions(EnterDungeonRequest request)
     {
+        // 裂缝注视者正式本与智慧同为 [guidance of wisdom]，用同一个选图发送器，只有难度 0。
         // The matched native Wisdom sender writes its mode at offset7.
         // Retain the existing (0,0)/(0,1) forms without accepting (1,1).
-        if(request.Dungeon==100000151&&request.Difficulty<=1&&request.Field5==0
+        if((request.Dungeon==100000151&&request.Difficulty<=1||request.Dungeon==100002511&&request.Difficulty==0)&&request.Field5==0
             &&(request.Field7,request.Field8) is (0,0) or (0,1) or (1,0))
             return NormalOptions(request with {Difficulty=0,Field7=0,Field8=0});
         if(request.Difficulty>4||request.Field5>5)return false;
@@ -113,7 +115,13 @@ public static class LocalDungeonPackets
     // any body read. Twenty fixed reads cover47 bytes when every list count
     // and optional flag is0; opaque scalar fields keep the existing solo
     // selector's zero projection. This prepares the scene, not a loaded ACK.
-    public static byte[] SelectorPreparation47()=>new byte[47];
+    // 偏移 43 是悲叹之塔的当前层数，其余字段为空列表。
+    public static byte[] SelectorPreparation47(ushort towerFloor=0)
+    {
+        var body=new byte[47];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(43),towerFloor);
+        return body;
+    }
     // fin-create #743..747: stale opening reports echo the instance after U16 error 4.
     public static byte[] TutorialCleanupRejected(ushort actor)=>new PacketWriter(8).U8(0).U16(4).U16(actor).Raw([0,0,0]).Bytes();
     public static byte[] DeathRejected(uint actor)=>new PacketWriter(3).U8(0).U16(actor<ushort.MaxValue?(ushort)actor:ushort.MaxValue).Bytes();
@@ -162,7 +170,7 @@ public static class LocalDungeonPackets
         if(count>byte.MaxValue || count>0&&(run.ActorBase<402 || (uint)run.ActorBase+count>ushort.MaxValue))
             throw new ProtocolException("Dungeon actors exceed their reserved native identity range");
         // 原生客户端没有 AbsentFlag255 桩：每行在 hellflag 后多一个真实 U8(255)，行宽 22。
-        // 原生每只普通怪后面的 U32 都是 100。
+        // 普通敌人 team 100；剧情友方随行演员为 team 0，并携带跟随标志。
         bool native=Native.NativeGameCodec.Enabled;
         var w=new PacketWriter(23+count*22).U8(run.X).U8(run.Y).U8(run.TransitionMode).U32(run.Seed)
             .U8(2).U8(0).U32(1).U8(run.CreateRoom?(byte)1:(byte)0).U32(run.Map).U8((byte)count);
@@ -174,7 +182,8 @@ public static class LocalDungeonPackets
             // AbsentFlag255 stub supplies255 without consuming wire bytes.
             w.U16(m.HellPhase).U32(m.AiScriptIndex is {} script?(uint)script:m.NativeSpawnIndex??(uint)i).U16(checked((ushort)(run.ActorBase+i))).U32(m.Code).U8(m.Level)
                 .U8(m.HellPhase!=0?(byte)0:m.AiScriptIndex is null?m.Type:m.Type==3?(byte)8:(byte)5).U8(0).U8(m.HellPhase!=0?(byte)1:(byte)0);
-            if(native)w.U8(255).U32(100).U8(0);else w.U32(m.HellPhase!=0?100U:0U).U8(0);
+            if(native)w.U8(255).U32(m.FriendlyFollower?0U:100U).U8(m.FriendlyFollower?(byte)1:(byte)0);
+            else w.U32(m.HellPhase!=0?100U:0U).U8(0);
         }
         for(int i=0;run.CreateRoom&&i<run.Companions.Count;i++)
         {

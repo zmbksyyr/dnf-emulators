@@ -21,8 +21,9 @@ internal static class LocalGmQuestUncompleteExecution
         CommandEffect Result(LocalGmStatus status,string? reason=null)=>new("LocalGm",
             new LocalGmOutcome(status,account,assets,LocalGmOperation.QuestUncomplete,command.QuestId,Reason:reason));
         if(!LocalEntryRules.Owns(account,context.SessionId))return Result(LocalGmStatus.LeaseLost);
-        if(!policy.CanUse(account.Account))return Result(LocalGmStatus.Forbidden,"Account is not authorized for GM quest changes");
-        if(!policy.CanUse(command.Account)||command.Account!=account.Account
+        if(!policy.CanUse(account.Account))
+            return Result(LocalGmStatus.Forbidden,"Account is not authorized for GM quest changes");
+        if(command.Account!=account.Account
             ||account.Selected is not {Gameplay.Initialized:true} character||command.Character!=character.Id)
             return Result(LocalGmStatus.Rejected,"Operator target is not the currently selected local account and character");
         if(command.QuestId is 0 or >=30000)return Result(LocalGmStatus.Rejected,"Quest id is outside the supported range");
@@ -49,11 +50,8 @@ internal static class LocalGmQuestUncompleteExecution
                 return new("LocalGm",new LocalGmOutcome(LocalGmStatus.Replay,account,assets,LocalGmOperation.QuestUncomplete,
                     command.QuestId,Apply:true));
             }
-            var state=character.Gameplay.Quests;
-            if(state.Active.ContainsKey(command.QuestId))return Result(LocalGmStatus.Rejected,"Quest is still active");
-            if(state.Cleared.GetValueOrDefault(command.QuestId)==0)return Result(LocalGmStatus.Unchanged);
-            var nextCharacter=character with
-                {Gameplay=character.Gameplay with {Quests=state with {Cleared=state.Cleared.Remove(command.QuestId)}}};
+            var nextCharacter=Remove(character,quest);
+            if(ReferenceEquals(nextCharacter,character))return Result(LocalGmStatus.Unchanged);
             var planned=LocalAssetMutations.PlanChange(account,assets,[],[],new(),new(key,input,result),nextCharacter);
             var write=await store.PrepareGameplayChangeAsync(account,assets,nextCharacter,planned,token);
             try
@@ -77,5 +75,13 @@ internal static class LocalGmQuestUncompleteExecution
         catch(InvalidDataException error){return Result(LocalGmStatus.Rejected,error.Message);}
         catch(InvalidOperationException error){return Result(LocalGmStatus.Rejected,error.Message);}
         catch(JsonException){return Result(LocalGmStatus.Rejected,"GM quest uncomplete audit result is invalid");}
+    }
+    internal static LocalCharacter Remove(LocalCharacter character,LocalQuestDefinition quest)
+    {
+        LocalGmQuestRules.RequireBranch(character,quest);
+        var state=character.Gameplay.Quests;
+        if(state.Active.ContainsKey(quest.Id))throw new InvalidDataException("Quest is still active");
+        if(state.Cleared.GetValueOrDefault(quest.Id)==0)return character;
+        return character with {Gameplay=character.Gameplay with {Quests=state with {Cleared=state.Cleared.Remove(quest.Id)}}};
     }
 }

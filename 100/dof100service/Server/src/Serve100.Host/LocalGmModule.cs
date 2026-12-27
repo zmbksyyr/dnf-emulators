@@ -29,6 +29,8 @@ public sealed class LocalGmModule(LocalGmPolicy policy,ILocalQuestCatalog quests
     private readonly ILocalQuestCatalog _quests=quests;
     private readonly Action<uint> _prepareItem=prepareItem;
     private readonly Action<uint>? _prepareApc=prepareApc;
+    /// <summary>自循环商店发货前用同一份准备逻辑。</summary>
+    public void PrepareItem(uint id){lock(_preparation)_prepareItem(id);}
     public IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
     {yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalGmPackets.Opcode),new SerializedHandler(new Handler(this)));}
     private sealed class SerializedHandler(IFrameHandler inner):IFrameHandler

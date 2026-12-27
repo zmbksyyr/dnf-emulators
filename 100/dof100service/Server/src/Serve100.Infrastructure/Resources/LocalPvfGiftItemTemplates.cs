@@ -114,7 +114,7 @@ public static class LocalPvfGiftItemTemplates
                 && !(monsterSource&&field.Name=="maintain socket stat")
                 && !(!equipment&&(shopProductSource||shopPaymentSource)&&field.Name=="maintain socket stat"
                     &&field.Value.Length==0&&stackableType is "`[recipe]` 1" or "`[etc]` 0" or "`[etc]` 1")
-                && !(shopProductSource&&!equipment&&field.Name=="packagable"&&field.Value=="0"&&stackableType=="`[flag gem]` 0")
+                && !(!equipment&&field.Name=="packagable"&&field.Value=="0"&&stackableType=="`[flag gem]` 0"&&LocalMedalInventory.GemId(id))
                 && !(shopProductSource&&!equipment&&field.Name=="action expiration info"
                     &&script.Section("action type").Length>0&&(field.Value=="`[unlimit]`"
                         ||field.Value.StartsWith("`[date]` ",StringComparison.Ordinal)&&Expiration(field.Value[9..])!=null))
@@ -220,7 +220,10 @@ public static class LocalPvfGiftItemTemplates
                 // Acquire the intact source in65..120; do not run its use effect.
                 "recipe" when match.Groups[2].Value=="1"||monsterTemplateSource&&match.Groups[2].Value=="0"||ordinaryBag=>"waste",
                 "throw" when throwable||shopProductSource&&match.Groups[2].Value=="0"=>"waste",
-                "flag gem" when shopProductSource&&match.Groups[2].Value=="0"=>"waste",
+                "flag gem" when match.Groups[2].Value=="0"&&LocalMedalInventory.GemId(id)=>"flag gem",
+                // 魔界大战奖励先发周四删除的子盒；使用子盒时才由护石系统抽取实物。
+                "legacy" when id is 10311013 or 10311014 && weekly==4 && stackableType=="`[legacy]` 0"
+                    &&script.Section("action type")==(id==10311013?"`[rune random box]` 1 0":"`[rune random box]` 0 0")=>"waste",
                 "legacy" when shopProductSource&&match.Groups[2].Value=="0"
                     &&script.Section("action type").StartsWith("`[rune random box]` ",StringComparison.Ordinal)=>"waste",
                 "unlimited waste" when shopProductSource&&match.Groups[2].Value=="0"=>"waste",
@@ -261,9 +264,12 @@ public static class LocalPvfGiftItemTemplates
             // original hash and every reward tuple; never generalize this label.
             if(((LocalRubyTreasure.BoxIds.Contains(id)||id is 10319993 or 10319994 or 10319995 or 10319997)||id is >=10312935 and <=10312950)&&usableJobs=="`[account]`"&&attach=="`[account]`"
                 &&stackableType=="`[booster]` 0"&&minimum=="1")usableJobs="`[all]`";
+            // Two three-day group-99 potions declare 1000 then override it with 1.
+            string limit=stackableType=="`[waste]` 0"&&script.Section("exp bonus rate").Length!=0&&script.Fields.Where(f=>f.Name=="stack limit")
+                .Select(f=>f.Value).SequenceEqual(["1000","1"])?"1":script.Section("stack limit",allowIdentical:conquestBox);
             string plain="[minimum level]\n"+minimum
                 +"\n[usable job]\n"+usableJobs+"\n[/usable job]\n[stackable type]\n`["
-                +storageType+"]` 0\n[stack limit]\n"+Default(script.Section("stack limit",allowIdentical:conquestBox),uint.MaxValue.ToString(CultureInfo.InvariantCulture))+"\n";
+                +storageType+"]` 0\n[stack limit]\n"+Default(limit,uint.MaxValue.ToString(CultureInfo.InvariantCulture))+"\n";
             result=LocalPvfItemTemplates.Parse(id,false,plain,hash);
         }
         if(emblem)result=result with {FirstBagSlot=289,LastBagSlot=360};

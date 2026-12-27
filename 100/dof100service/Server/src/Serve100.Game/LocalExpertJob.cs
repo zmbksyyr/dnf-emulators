@@ -341,9 +341,11 @@ public sealed class LocalExpertJobExecutor(ILocalAssetsStore store,ILocalExpertJ
                 foreach(ushort slot in request.Slots)
                 {
                     var row=At(before,slot);
-                    if(slot is <9 or >64||row.Count!=1||row.Template.Kind==LocalItemKind.Stackable||row.Attributes.DisjointRestricted
-                        ||row.Attributes.Forge!=0||row.Attributes.AmplificationType!=0||row.Attributes.AmplificationValue!=0)
-                        throw new LocalExpertException("所选装备不能分解，请检查锻造、增幅或封装状态。");
+                    if(slot is <9 or >64||row.Count!=1||row.Template.Kind==LocalItemKind.Stackable||row.Attributes.DisjointRestricted)
+                        throw new LocalExpertException("请从装备背包选择允许分解的装备。");
+                    // C235 与 NPC 普通分解一样销毁整个实例；提取器仍保留原限制。
+                    if(!self&&(row.Attributes.Forge!=0||row.Attributes.AmplificationType!=0||row.Attributes.AmplificationValue!=0))
+                        throw new LocalExpertException("提取器不能处理锻造或增幅装备。");
                     var item=catalog.Equipment(row.Template.TemplateId);
                     var rule=self?table.Disassembly.GetValueOrDefault((Math.Min(grade,1+table.Disassembly.Keys.Max(x=>x.Grade))-1,item.Rarity))
                         :table.Extraction.GetValueOrDefault((tool,item.Rarity));

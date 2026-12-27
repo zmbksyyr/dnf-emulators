@@ -16,7 +16,7 @@ namespace S9A1.GmStudio;
 
 internal sealed class JournalProxy : IAsyncDisposable
 {
-    private readonly WebApplication app;
+    private readonly WebApplication? app;
     private readonly string origin;
     private readonly string connection;
     private readonly string journal;
@@ -27,7 +27,7 @@ internal sealed class JournalProxy : IAsyncDisposable
     }){Timeout=TimeSpan.FromMinutes(3)};
     public Uri Address {get;private set;}=null!;
 
-    private JournalProxy(WebApplication app,Uri upstream,string database,string journalFile)
+    private JournalProxy(WebApplication? app,Uri upstream,string database,string journalFile)
     {
         this.app=app;
         origin=upstream.GetLeftPart(UriPartial.Authority);
@@ -38,7 +38,7 @@ internal sealed class JournalProxy : IAsyncDisposable
         journal=journalFile;
     }
 
-    public static async Task<JournalProxy> StartAsync(Uri upstream,string database,string journalFile,CancellationToken token)
+    public static async Task<JournalProxy> StartAsync(Uri upstream,string database,string journalFile,CancellationToken token,Uri? address=null)
     {
         if(!upstream.IsAbsoluteUri||upstream.Scheme!="http"||upstream.Host!="127.0.0.1"||upstream.Port<1
             ||upstream.UserInfo.Length!=0||upstream.AbsolutePath!="/"||upstream.Query.Length!=0||upstream.Fragment.Length!=0)
@@ -48,22 +48,20 @@ internal sealed class JournalProxy : IAsyncDisposable
         if(!File.Exists(database)||string.Equals(database,journalFile,StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("请提供独立的数据库副本和日志路径。");
         Directory.CreateDirectory(Path.GetDirectoryName(journalFile)!);
-        var builder=WebApplication.CreateSlimBuilder(new WebApplicationOptions{Args=[],ContentRootPath=AppContext.BaseDirectory});
-        builder.Logging.ClearProviders();
-        builder.WebHost.ConfigureKestrel(server=>
-        {
-            server.AddServerHeader=false;
-            server.Listen(IPAddress.Loopback,0);
-        });
-        var app=builder.Build();
+        // 正常使用时共享网页 GM 的资源和监听器。只有 --check-copy 需要单独的临时监听器。
+        var app=address is null?CreateTestServer():null;
         var instance=new JournalProxy(app,upstream,database,journalFile);
         try
         {
             instance.Snapshot();
             await File.AppendAllTextAsync(journalFile,"\n# GM 隔离副本变更日志\n\n仅记录表、列与允许展示的业务数值。前后快照可能包含副本内的后台变化。\n",new UTF8Encoding(false),token);
-            app.Run(instance.HandleAsync);
-            await app.StartAsync(token);
-            instance.Address=new Uri(app.Urls.Single());
+            if(app!=null)
+            {
+                app.Run(instance.HandleAsync);
+                await app.StartAsync(token);
+                address=new Uri(app.Urls.Single());
+            }
+            instance.Address=address!;
             return instance;
         }
         catch
@@ -73,17 +71,29 @@ internal sealed class JournalProxy : IAsyncDisposable
         }
     }
 
+    private static WebApplication CreateTestServer()
+    {
+        var builder=WebApplication.CreateSlimBuilder(new WebApplicationOptions{Args=[],ContentRootPath=AppContext.BaseDirectory});
+        builder.Logging.ClearProviders();
+        builder.WebHost.ConfigureKestrel(server=>
+        {
+            server.AddServerHeader=false;
+            server.Listen(IPAddress.Loopback,0);
+        });
+        return builder.Build();
+    }
+
     public async ValueTask DisposeAsync()
     {
         try
         {
-            await app.StopAsync();
+            if(app!=null)await app.StopAsync();
             await writes.WaitAsync();
             writes.Release();
         }
         finally
         {
-            await app.DisposeAsync();
+            if(app!=null)await app.DisposeAsync();
             client.Dispose();
             writes.Dispose();
         }
@@ -95,7 +105,7 @@ internal sealed class JournalProxy : IAsyncDisposable
         return ctx.Response.WriteAsJsonAsync(new {error=message});
     }
 
-    private async Task HandleAsync(HttpContext ctx)
+    internal async Task HandleAsync(HttpContext ctx)
     {
         var r=ctx.Request;
         bool post=HttpMethods.IsPost(r.Method);

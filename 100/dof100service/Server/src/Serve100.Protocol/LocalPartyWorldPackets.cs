@@ -91,14 +91,14 @@ public static class LocalPartyWorldPackets
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(13),tail);
         return body;
     }
-    // 0/7 menu reply (mode15) returned to the requester.
-    public static byte[] MenuNotice(ushort target,uint value0,bool partyPresent)
+    // 0/7 mode15：末尾是 N9 中的实际队伍编号，无队伍才发 FFFF。
+    public static byte[] MenuNotice(ushort target,uint value0,ushort? partyId)
     {
         byte[] body=new byte[9];
         BinaryPrimitives.WriteUInt16LittleEndian(body,target);
         body[2]=15;
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(3),value0);
-        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(7),partyPresent?(ushort)0:ushort.MaxValue);
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(7),partyId??ushort.MaxValue);
         return body;
     }
     // 0/3 user state: U8 count, then U16 actor + U8 state per row.
@@ -157,14 +157,27 @@ public static class LocalPartyWorldPackets
         return body;
     }
 
-    // C2S 1/17 chat: mode U8, opcode-ish word, target word, dword, length I32 at 7,
-    // text at 11, then zero tail. Only the party/area modes are accepted here.
+    public const byte ChannelChatMode=5,PartyAlternateMode=9;
+    public const ushort LinkedChatNoticeOpcode=356;
+    public static bool IsChatMode(byte mode)=>mode is 0 or 2 or 3 or PartyAlternateMode or ChannelChatMode or GuildChatMode or GuildChatLegacyMode or SmallGroupChatMode;
+
+    // C17/C416: mode U8, target U16, slot U32, dstr text, [item links].
     public static (byte Mode,byte[] Text) ReadChat(ReadOnlySpan<byte> body)
     {
         if(body.IsEmpty)throw new ProtocolException("Chat request length is outside the native range");
         byte mode=body[0];
-        if(mode is not (0 or 2 or 3 or GuildChatMode or GuildChatLegacyMode))throw new ProtocolException("Chat mode is unsupported by the local world");
+        if(!IsChatMode(mode))throw new ProtocolException("Chat mode is unsupported by the local world");
         return (mode,ChatText(body).ToArray());
+    }
+    public static (byte Mode,byte[] Text,byte[] Links) ReadLinkedChat(ReadOnlySpan<byte> body)
+    {
+        if(body.Length<12||!IsChatMode(body[0]))throw new ProtocolException("Invalid linked chat header");
+        int length=BinaryPrimitives.ReadInt32LittleEndian(body[7..]);
+        if(length is <1 or >256||11+length>body.Length)throw new ProtocolException("Invalid linked chat text");
+        var text=body.Slice(11,length);
+        var links=body[(11+length)..];
+        if(!LocalMegaphonePackets.LinkedText(text,links))throw new ProtocolException("Invalid linked chat items");
+        return (body[0],text.ToArray(),links.ToArray());
     }
 
     // C17 uses the same slot and length fields for each ordinary horn.
@@ -190,27 +203,32 @@ public static class LocalPartyWorldPackets
 
     // 公会频道聊天：90CN 轮回实测为 6，旧版为 4（同版客户端两值都按公会频道处理）。
     public const byte GuildChatMode=6, GuildChatLegacyMode=4;
-    // 本人回显的第二个字符串为空。转发给其他玩家仍需要发送者姓名。
-    public static byte[] ChatEcho(byte mode,ushort actor,byte group,ReadOnlySpan<byte> text)
+    // 小组聊天：C17 类型 73（发送检查 0x408ec35），回 N1910 定长 313B（0x344dca0）：
+    // U32 未用、U16 角色、U16 0、U8 0、U8 大区、名字[30]、称号[17]、正文[256]。
+    public const byte SmallGroupChatMode=73;
+    public const ushort SmallGroupChatNoticeOpcode=1910;
+    public static byte[] SmallGroupMessage(ushort actor,ReadOnlySpan<byte> name,ReadOnlySpan<byte> text)
     {
-        if(mode is not (2 or 3)||actor is 0 or ushort.MaxValue||text.Length is <1 or >256)
-            throw new ProtocolException("Chat echo is outside the native range");
-        return new PacketWriter().U8(mode).U16(actor).U8(group).Block(text).U32(0).Bytes();
-    }
-    // 0/12 chat notice: mode, actor, group, text length, text, name length, name.
-    public static byte[] Chat(byte mode,ushort actor,byte group,ReadOnlySpan<byte> text,ReadOnlySpan<byte> name)
-    {
-        if(mode is not (0 or 2 or 3 or GuildChatMode or GuildChatLegacyMode)||actor is 0 or ushort.MaxValue||text.Length is <1 or >256||name.Length is <1 or >30)
-            throw new ProtocolException("Chat notice is outside the native range");
-        byte[] body=new byte[12+text.Length+name.Length];
-        body[0]=mode;
-        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(1),actor);
-        body[3]=group;
-        BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(4),text.Length);
-        text.CopyTo(body.AsSpan(8));
-        BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(8+text.Length),name.Length);
-        name.CopyTo(body.AsSpan(12+text.Length));
+        var body=new byte[313];
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4),actor);
+        body[9]=LocalGuildPackets.MemberRegion;
+        name.CopyTo(body.AsSpan(10,29));
+        text[..Math.Min(text.Length,255)].CopyTo(body.AsSpan(57));
         return body;
+    }
+    // 本人回显的第二个字符串为空。转发给其他玩家仍需要发送者姓名。
+    public static byte[] ChatEcho(byte mode,ushort actor,byte group,ReadOnlySpan<byte> text,ReadOnlySpan<byte> links=default)
+    {
+        if(mode is not (2 or 3 or PartyAlternateMode)||actor is 0 or ushort.MaxValue||text.Length is <1 or >256)
+            throw new ProtocolException("Chat echo is outside the native range");
+        return new PacketWriter().U8(mode).U16(actor).U8(group).Block(text).Raw(links).U32(0).Bytes();
+    }
+    // N12 0x143449060 / N356 0x14406BF30: mode, actor, group, text, [links], name.
+    public static byte[] Chat(byte mode,ushort actor,byte group,ReadOnlySpan<byte> text,ReadOnlySpan<byte> name,ReadOnlySpan<byte> links=default)
+    {
+        if(!IsChatMode(mode)||actor is 0 or ushort.MaxValue||text.Length is <1 or >256||name.Length is <1 or >30)
+            throw new ProtocolException("Chat notice is outside the native range");
+        return new PacketWriter().U8(mode).U16(actor).U8(group).Block(text).Raw(links).Block(name).Bytes();
     }
 
     // C2S 1/2 path report: 32 bytes, NAT type, two IPv4 fields, BE port at 9,

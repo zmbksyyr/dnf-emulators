@@ -191,46 +191,70 @@ namespace Serve100.Infrastructure.Diagnostics
             _files.Sort(delegate(RetainedFile left, RetainedFile right)
             { int time = left.Time.CompareTo(right.Time); return time != 0 ? time : string.CompareOrdinal(left.Path, right.Path); });
         }
-        private void DeleteKnown(string path)
+        private bool DeleteKnown(string path)
         {
             AssertOwnedPath(_root, path);
             RetainedFile file = _files.Find(delegate(RetainedFile candidate) { return Same(candidate.Path, path); });
             if (file == null) throw new IOException("Runtime log was not accounted before retention: " + path);
             // Do not follow a junction/symlink replaced since enumeration.
-            File.Delete(path); _total -= file.Length; _files.Remove(file);
+            try { File.Delete(path); }
+            catch (IOException error)
+            {
+                // A Windows reader may not grant FILE_SHARE_DELETE. Only defer a known generation;
+                // it stays in the catalog and consumes its full quota until a later delete succeeds.
+                if (Path.DirectorySeparatorChar != '\\' || !Generation.IsMatch(path) ||
+                    error.HResult != unchecked((int)0x80070020) && error.HResult != unchecked((int)0x80070021)) throw;
+                return false;
+            }
+            _total -= file.Length; _files.Remove(file); return true;
         }
         private void Prune(long reservation)
         {
-            while (_total > _quota - reservation)
+            long target = _quota - reservation;
+            for (int attempt = 0; _total > target; attempt++)
             {
-                string identity = !_housekeeping && _pool == "events" ? Path.Combine(Path.GetDirectoryName(_current), "run.json") : "";
-                RetainedFile oldest = _files.Find(delegate(RetainedFile file) { return _housekeeping || !Same(file.Path, _current) && !Same(file.Path, identity); });
-                if (oldest == null) throw new IOException("Runtime log pool cannot reserve a complete record: " + _pool);
-                DeleteKnown(oldest.Path);
+                bool pinned = PruneOlder(target);
+                if (_total <= target) return;
+                // Wait only if a complete reservation is impossible, never for optional headroom.
+                if (!pinned || attempt >= 10) throw new IOException("Runtime log pool cannot reserve a complete record: " + _pool);
+                Thread.Sleep(10);
             }
         }
         /// <summary>Deletes oldest files other than the current file and its run identity until the target is met
         /// or nothing else is deletable; the caller still applies the exact reservation afterwards.</summary>
-        private void PruneOlder(long target)
+        private bool PruneOlder(long target)
         {
             string identity = !_housekeeping && _pool == "events" ? Path.Combine(Path.GetDirectoryName(_current), "run.json") : "";
-            while (_total > target)
+            bool pinned = false;
+            foreach (RetainedFile file in _files.ToArray())
             {
-                RetainedFile oldest = _files.Find(delegate(RetainedFile file) { return !Same(file.Path, _current) && !Same(file.Path, identity); });
-                if (oldest == null) return;
-                DeleteKnown(oldest.Path);
+                if (_total <= target) break;
+                if (!_housekeeping && (Same(file.Path, _current) || Same(file.Path, identity))) continue;
+                if (!DeleteKnown(file.Path)) pinned = true;
             }
+            return pinned;
         }
         private void Rotate()
         {
             _output.Flush(); _output.Dispose();
             AssertOwnedPath(_root, _current);
-            foreach (RetainedFile file in _files.ToArray()) if (IsGenerationOf(file.Path, _current)) DeleteKnown(file.Path);
-            string archive = _current + "." + DateTime.UtcNow.Ticks.ToString("D20", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N") + ".retained";
-            AssertOwnedPath(_root, archive); File.Move(_current, archive);
+            bool pinned = false;
+            foreach (RetainedFile file in _files.ToArray())
+                if (IsGenerationOf(file.Path, _current) && !DeleteKnown(file.Path)) pinned = true;
+            if (pinned)
+            {
+                // Keep at most one previous generation. Retire the entire flushed current segment
+                // rather than piling up extra archives behind a reader that might stay open.
+                RefreshFiles(); DeleteKnown(_current);
+            }
+            else
+            {
+                string archive = _current + "." + DateTime.UtcNow.Ticks.ToString("D20", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N") + ".retained";
+                AssertOwnedPath(_root, archive); File.Move(_current, archive);
+                RefreshFiles();
+            }
             _currentLength = 0; _unfinishedTail = false;
-            // Refresh sees the just-flushed current generation and metadata written by this same owner.
-            RefreshFiles(); _output = OpenCurrent();
+            _output = OpenCurrent();
         }
         private void EnsureOpen()
         { if (_disposed) throw new ObjectDisposedException("BoundedLogFile"); if (_housekeeping) throw new InvalidOperationException("A retention maintenance lease cannot append records"); }

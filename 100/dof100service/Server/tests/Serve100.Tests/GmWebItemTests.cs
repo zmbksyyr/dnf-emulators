@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
@@ -278,18 +279,33 @@ internal static class GmWebItemTests
             login.Commit();
             await store.ReleaseOwnerAsync(login.Proposed.OwnerGuid,default);
         }
+        var quests=new LocalGameplayRulesTests.QuestCatalog(LocalQuestCatalog.Parse(62,LocalGameplayRulesTests.MeetNpc) with {Name="亡者峡谷"});
         using var operators=new LocalGmOperatorService(root,new(["local"]),NullLogger<LocalGmOperatorService>.Instance,
-            webExecutor:()=>f.Executor(store:store));
+            webExecutor:()=>f.Executor(quests,store:store));
         string pvf=ResourceCacheTests.Write("web-native-inventory",
-            ("list/equipment.lst","120 `equipment/sword.equ`"u8.ToArray(),0),
-            ("list/stackable.lst","110 `stackable/material.stk`"u8.ToArray(),0),
+            ("list/equipment.lst","120 `equipment/sword.equ`\n400990526 `equipment/creature/seria.equ`\n63501 `equipment/creature/artifact_red/tooth.equ`\n39000 `equipment/character/swordman/avatar/cap/hat.equ`"u8.ToArray(),0),
+            ("equipment/creature/seria.equ","[name]\n`Seria`\n[equipment type]\n`[creature]` 0\n[usable job]\n`[all]`\n[/usable job]\n[usable period]\n30\n"u8.ToArray(),0),
+            ("equipment/creature/artifact_red/tooth.equ","[name]\n`Tooth`\n[equipment type]\n`[artifact red]` 0\n"u8.ToArray(),0),
+            ("equipment/character/swordman/avatar/cap/hat.equ","[name]\n`Hat`\n[equipment type]\n`[hat avatar]` 0\n[avatar select ability]\n2 `[INT]` `+` 20 7 `[HP]` `+` 50\n[/avatar select ability]\n"u8.ToArray(),0),
+            ("list/stackable.lst","110 `stackable/material.stk`\n490704427 `stackable/mould.stk`\n490012391 `stackable/skin.stk`"u8.ToArray(),0),
+            ("etc/weaponskiniteminfo.dat","120 1 `Sword` 0 0"u8.ToArray(),0),
+            ("etc/goldlimitbylevel.etc",System.Text.Encoding.UTF8.GetBytes("[gold limit from level] "+
+                string.Join(" ",Enumerable.Range(0,101).Select(x=>$"{x} 1000000"))+" [/gold limit from level]"),0),
+            ("skin/weaponskincontainer.etc",System.Text.Encoding.UTF8.GetBytes("[make enchanted skin] [recipe] 1 [enchanted result] 490012391 [material] 490704427 `fixed` 1 [/material] [/recipe] "+
+                "[recipe] 2 [enchanted result] 10308800 [material] 490704411 `fixed` 1 [/material] [/recipe] [/make enchanted skin]"),0),
+            ("stackable/mould.stk","[stackable type]\n`[material]` 0\n[attach type]\n`[account]`\n[usable job]\n`[all]`\n[stack limit]\n20\n[weight]\n0\n"u8.ToArray(),0),
+            ("stackable/skin.stk","[stackable type]\n`[waste]` 0\n[attach type]\n`[account]`\n[action type]\n`[add skin storage]` 40000\n[action target]\n`[character]`\n[action expiration info]\n`[unlimit]`\n[minimum level]\n1\n[usable job]\n`[all]`\n[weight]\n0\n"u8.ToArray(),0),
             ("equipment/sword.equ","[equipment type]\n`[weapon]`\n[usable job]\n`[all]`\n[minimum level]\n1\n[durability]\n45\n[weight]\n0\n"u8.ToArray(),0),
             ("stackable/material.stk","[stackable type]\n`[material]` 0\n[stack limit]\n20\n[weight]\n0\n"u8.ToArray(),0));
         using var resources=new PvfResourceProvider(pvf);
+        var guilds=new LocalGuildFileStore(root);var guildState=new LocalGuildState();
+        new LocalGuildRegistry(guildState).Create(new(1,"Tom","local",0,0,100),"First","",null,1);
+        guilds.Save(guildState);
         var loginAccounts=new RemoteAccounts(Path.Combine(root,"accounts.db"),TimeSpan.FromHours(1));
         var web=new GmWebService(root,pvf,null,path,operators,new LocalPvfItemTemplates(resources),
-            new LocalGameplayRulesTests.QuestCatalog(),new CashAccountCargoTests.Catalog(),NullLogger<GmWebService>.Instance,store)
-            {LoginAccounts=loginAccounts};
+            quests,new LocalCommerceCatalog(resources),NullLogger<GmWebService>.Instance,store)
+            {WeaponSkinCatalog=new(resources,new LocalPlayerMailPolicy(resources,new LocalPvfItemTemplates(resources))),
+                LoginAccounts=loginAccounts,Guilds=new LocalGuildService(guilds,null,NullLogger.Instance)};
         string? url=Environment.GetEnvironmentVariable("SERVE100_GM_WEB_URL");
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
         try
@@ -302,6 +318,7 @@ internal static class GmWebItemTests
             http.DefaultRequestHeaders.Add("Origin",uri.GetLeftPart(UriPartial.Authority));
             http.DefaultRequestHeaders.Add("X-GM-Request","1");
             if(transfer){await TransferHttp(http,root,path,loginAccounts,timeout.Token);return;}
+            await GuildRankingHttp(http,guilds,timeout.Token);
             Task<JsonElement> Read()=>http.GetFromJsonAsync<JsonElement>("api/characters/1/inventory",timeout.Token);
             async Task<JsonElement> Post(object body)
             {
@@ -347,12 +364,104 @@ internal static class GmWebItemTests
             using var command=db.CreateCommand();
             command.CommandText="SELECT change_ability FROM native_item_growth WHERE list=2 AND slot=7";
             Check.Equal(7L,(long)command.ExecuteScalar()!);
+            await SpecialHttp(http,Read,Post,timeout.Token);
+            Check.Equal(LocalWeaponSkinRules.AccountSkin,web.WeaponSkinCatalog!.Prepare(120,1).Recipe!.Product.TemplateId);
+            var cards=await http.GetFromJsonAsync<JsonElement>("api/skin-cards",timeout.Token);
+            Check.Equal(2,cards.GetArrayLength());
+            var current=(await Read())[0];
+            var skin=new {action="add",revision=current.GetProperty("revision"),accountRevision=current.GetProperty("accountRevision"),
+                requestId=Guid.NewGuid(),itemId=cards[0].GetProperty("itemId").GetUInt32(),count=1,destination=0,skinWeapon=120};
+            using(var invalid=await http.PostAsJsonAsync("api/characters/1/manage-items",skin with {skinWeapon=110},timeout.Token))
+                Check.True(!invalid.IsSuccessStatusCode);
+            await Post(skin);
+            Check.True((await Post(skin)).GetProperty("replay").GetBoolean());
+            var stored=await Confirm(operators,GmWebService.ParseInventoryEdit("local",1,JsonSerializer.SerializeToElement(skin)),
+                timeout.Token,LocalGmStatus.Replay);
+            Check.Equal(120u,LocalWeaponSkinRules.Appearance(stored.Items.Single(i=>i.Template.TemplateId==LocalWeaponSkinRules.AccountSkin)));
+            const string pathQuests="api/characters/1/quests";
+            foreach(string action in new[]{"accept","ready","complete","uncomplete"})
+            {
+                var state=await http.GetFromJsonAsync<JsonElement>(pathQuests,timeout.Token);
+                Check.True(state.GetProperty("canEdit").GetBoolean());
+                using var reply=await http.PostAsJsonAsync(pathQuests,new {action,questIds=new[]{62},requestId=Guid.NewGuid(),
+                    revision=state.GetProperty("revision")},timeout.Token);
+                Check.True(reply.IsSuccessStatusCode,await reply.Content.ReadAsStringAsync(timeout.Token));
+                var saved=await http.GetFromJsonAsync<JsonElement>(pathQuests,timeout.Token);
+                Check.True(saved.GetProperty("quests").EnumerateArray().Any(x=>x.GetProperty("questId").GetInt32()==62),"Missing quest after "+action);
+                var entry=saved.GetProperty("quests").EnumerateArray().Single(x=>x.GetProperty("questId").GetInt32()==62);
+                Check.Equal(action switch {"accept"=>"active","ready"=>"ready","complete"=>"completed",_=>"available"},
+                    entry.GetProperty("status").GetString()!);
+                if(action=="ready")Check.True(entry.GetProperty("gmReady").GetBoolean()&&entry.GetProperty("trigger").GetInt32()==0);
+            }
         }
         finally
         {
             Environment.SetEnvironmentVariable("SERVE100_GM_WEB_URL",url);
             await web.StopAsync(default);
         }
+    }
+
+    private static async Task SpecialHttp(HttpClient http,Func<Task<JsonElement>> read,Func<object,Task<JsonElement>> post,CancellationToken token)
+    {
+        var caps=(await http.GetFromJsonAsync<JsonElement>("api/capabilities",token)).GetProperty("items");
+        foreach(string key in new[]{"give.avatar","give.creature"})
+            Check.True(caps.EnumerateArray().Single(x=>x.GetProperty("key").GetString()==key).GetProperty("implemented").GetBoolean());
+        foreach(var (id,kind,grant,amount) in new[]{(400990526,"creature","creature",2),(63501,"artifact red","creature",1),(39000,"hat avatar","avatar",1)})
+        {
+            var detail=await http.GetFromJsonAsync<JsonElement>("api/items/"+id,token);
+            Check.True(detail.GetProperty("grantable").GetBoolean(),detail.ToString());
+            Check.Equal(kind,detail.GetProperty("type").GetString()!);
+            Check.Equal(grant,detail.GetProperty("grant").GetString()!);
+            var wallet=(await read())[0];
+            var op=new Dictionary<string,object>{["action"]="add",["requestId"]=Guid.NewGuid(),["itemId"]=id,["count"]=amount,
+                ["revision"]=wallet.GetProperty("revision"),["accountRevision"]=wallet.GetProperty("accountRevision"),["destination"]=0};
+            if(grant=="avatar")
+            {
+                Check.True(detail.GetProperty("abilities").EnumerateArray().Select(x=>x.GetInt32()).SequenceEqual([2,7]));
+                op["avatarAbility"]=7;
+            }
+            long start=DateTimeOffset.UtcNow.AddDays(30).ToUnixTimeSeconds();
+            await post(op);
+            Check.True((await post(op)).GetProperty("replay").GetBoolean());
+            var granted=(await read()).EnumerateArray().Where(x=>x.GetProperty("itemId").GetInt32()==id).ToArray();
+            Check.Equal(amount,granted.Length);
+            Check.True(granted.All(x=>x.GetProperty("listType").GetInt32()==(grant=="avatar"?1:7)));
+            if(id==400990526)
+            {
+                Check.Equal(2592000,detail.GetProperty("lifetimeSeconds").GetInt32());
+                Check.True(granted.All(x=>x.GetProperty("petName").GetString()=="Seria"&&x.GetProperty("expiresAt").GetInt64()>=start
+                    &&x.GetProperty("expiresAt").GetInt64()<=DateTimeOffset.UtcNow.AddDays(30).ToUnixTimeSeconds()));
+            }
+            if(id==63501)Check.Equal(160,granted.Single().GetProperty("slot").GetInt32());
+            if(id==39000)Check.Equal(7,granted.Single().GetProperty("durability").GetInt32());
+        }
+    }
+
+    // 公会排名点数：留空按实际数据，超过客户端标尺上限或页面数据已过期时拒绝，保存后写进公会存档。
+    private static async Task GuildRankingHttp(HttpClient http,LocalGuildFileStore guilds,CancellationToken token)
+    {
+        async Task<JsonElement> Ranking()=>(await http.GetFromJsonAsync<JsonElement>("api/guild-hall?guildId=1",token)).GetProperty("selected").GetProperty("ranking");
+        async Task<HttpStatusCode> Post(int contribution,int lastDuel,JsonElement expected)
+        {
+            using var response=await http.PostAsJsonAsync("api/guild-hall/ranking",new Dictionary<string,object?>
+            {
+                ["expected"]=expected,
+                ["guildId"]=1,["previousRank"]=3,["current0"]=null,["current1"]=null,["current2"]=contribution,["current3"]=0,["current4"]=null,["current5"]=null,
+                ["last0"]=10,["last1"]=0,["last2"]=0,["last3"]=0,["last4"]=0,["last5"]=lastDuel
+            },token);
+            return response.StatusCode;
+        }
+        var opened=await Ranking();
+        Check.Equal(HttpStatusCode.OK,await Post(500,7000,opened));
+        Check.Equal(HttpStatusCode.Conflict,await Post(400,1,opened));
+        var ranking=await Ranking();
+        Check.Equal(HttpStatusCode.BadRequest,await Post(1001,1,ranking));
+        Check.Equal(501L,ranking.GetProperty("currentTotal").GetInt64());Check.Equal(7010L,ranking.GetProperty("lastTotal").GetInt64());
+        Check.Equal(1u,ranking.GetProperty("lastRank").GetUInt32());Check.Equal(3u,ranking.GetProperty("previousRank").GetUInt32());
+        var items=ranking.GetProperty("items");
+        Check.Equal(6,items.GetArrayLength());Check.Equal(JsonValueKind.Null,items[0].GetProperty("current").ValueKind);
+        Check.Equal(500,items[2].GetProperty("current").GetInt32());
+        Check.Equal(7000u,guilds.Load().Guilds.Single().Ranking.Last[5]);
     }
 
     private static async Task TransferHttp(HttpClient http,string root,string path,RemoteAccounts login,CancellationToken token)
@@ -444,5 +553,41 @@ internal static class GmWebItemTests
         Check.True(login.Resolve(started.Ticket)==null);
         Check.Equal(RemoteAccounts.Result.WrongPassword,login.Login(target,password,null,false).Result);
         Check.Equal(RemoteAccounts.Result.Ok,login.Login(target,changed,null,false).Result);
+
+        // 旧单机号只允许绑定到从未入档的新注册号，绑定必须保留 UID、全部角色 ID 和物品实例。
+        const string fresh="legacyowner";
+        Check.Equal(RemoteAccounts.Result.Ok,login.Register(fresh,password));
+        var beforePassword=login.Login(fresh,password,null,false);
+        Check.Equal(RemoteAccounts.Result.Ok,beforePassword.Result);
+        await Post("password",new {account=fresh,password=changed});
+        Check.True(login.Resolve(beforePassword.Ticket)==null);
+        var beforeBind=login.Login(fresh,changed,null,false);
+        Check.Equal(RemoteAccounts.Result.Ok,beforeBind.Result);
+        long legacyUid=(long)Sql("SELECT native_id FROM s9a1_accounts WHERE local_key='local'")!;
+        string Ids()=>(string)Sql($"""
+            SELECT group_concat(pair) FROM (
+                SELECT r.local_id||':'||r.native_id AS pair FROM s9a1_roster r JOIN character c ON c.id=r.native_id
+                WHERE c.account_id={legacyUid} ORDER BY r.local_id)
+            """)!;
+        string ids=Ids(),items=Inventory();
+        await Post("rename",new {account,target=fresh},true);
+        await Post("bind-legacy",new {account=target,target=fresh,legacyUid},true);
+        await Post("bind-legacy",new {account,target,legacyUid},true);
+        await Post("bind-legacy",new {account,target="unregistered",legacyUid},true);
+        await Post("bind-legacy",new {account,target=fresh,legacyUid=legacyUid+1},true);
+        Check.Equal(fresh,login.Resolve(beforeBind.Ticket)!);
+        await Post("bind-legacy",new {account,target=fresh,legacyUid});
+        Check.True(login.Resolve(beforeBind.Ticket)==null);
+        Check.Equal(RemoteAccounts.Result.Ok,login.Login(fresh,changed,null,false).Result);
+        await SqliteStateStore.OpenPlayers(path,root).InitializeLocalEntryAsync(token);
+        Check.True(Sql("SELECT 1 FROM s9a1_accounts WHERE local_key='local'")==null);
+        Check.Equal(legacyUid,(long)Sql("SELECT native_id FROM s9a1_accounts WHERE local_key='legacyowner'")!);
+        Check.Equal(2L,(long)Sql("SELECT count(*) FROM s9a1_local_entry_characters WHERE account='legacyowner'")!);
+        Check.Equal(ids,Ids());
+        Check.Equal(items,Inventory());
+        Check.Equal(RemoteAccounts.Result.Ok,login.Register("nextowner",password));
+        await Post("bind-legacy",new {account,target="nextowner",legacyUid},true);
+        await Post("provision-accounts",new {});
+        Check.True(Sql("SELECT 1 FROM s9a1_accounts WHERE local_key='nextowner'")!=null);
     }
 }

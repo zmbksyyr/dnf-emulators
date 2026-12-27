@@ -28,6 +28,10 @@ public sealed record LocalTutorialOutcome(bool Completed,LocalAccountSnapshot Ac
 public static class LocalTutorialRules
 {
     public const int Gate=65534;
+    // 女鬼剑帝国外围：电影 5210 在黑幕中销毁屏幕外的 107000125，而非由玩家击杀。
+    public static bool EmpireEnding(LocalDungeonDeathCommand report,uint dungeon,uint map,LocalDungeonMonster monster)
+        =>dungeon==7118&&map==91210&&monster is {Code:107000125,Type:3,BlocksRoom:true,Dummy:false}
+            &&LocalDungeonCinematicDestroy.Matches(report);
     public static bool Pending(LocalCharacter c)=>c.Gameplay.Tutorial is {Completed:false};
     public static LocalTutorialDefinition? Match(LocalCharacter c,ILocalTutorialCatalog? catalog)
     {

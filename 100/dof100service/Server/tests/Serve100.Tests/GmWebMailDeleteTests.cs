@@ -53,7 +53,7 @@ internal static class GmWebMailDeleteTests
         await using var owner=new GameSession(8,new Bootstrap());
         var f=await LocalGmGameTests.New("web-delete-mail",owner.Id);
         await owner.SubmitAsync(new Seed(f),token);
-        using var service=new LocalGmOperatorService(Program.Work,new(["local"]),NullLogger<LocalGmOperatorService>.Instance);
+        using var service=new LocalGmOperatorService(Program.Work,new([]),NullLogger<LocalGmOperatorService>.Instance);
         service.Register(owner);
         LocalCharacter Current()=>owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!;
         async Task<LocalCommerceOutcome> Run(SessionCommand intent,LocalCommerceStatus expected)
@@ -80,9 +80,6 @@ internal static class GmWebMailDeleteTests
         Check.True(LocalGmDeleteMailRules.Refusal(claimed with {Attachments=mail.Attachments},page)==null);
         Check.True(LocalGmDeleteMailRules.Refusal(claimed with {Saved=true},page)!=null);
         var edit=Edit();
-        using var disabled=new LocalGmOperatorService(Program.Work,new([]),NullLogger<LocalGmOperatorService>.Instance);
-        disabled.Register(owner);
-        Check.True(!(await disabled.DeleteWebMailAsync(edit,token)).Deleted);
         foreach(var bad in new[]{pending,edit with {Character=2},edit with {Account="other"},edit with {MailIds=[0]},edit with {MailIds=[mail.MailId,1]}})
             Check.True(!(await service.DeleteWebMailAsync(bad,token)).Deleted);
         Check.Equal(edit.Revision,Current().Revision);

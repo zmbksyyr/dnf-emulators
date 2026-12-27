@@ -15,9 +15,26 @@ internal sealed class GameRun
     public string LastError { get; private set; } = "";
     Process? _process;
 
-    public GameRun(string client, string? ticket, int? channelPort, Action<string> log)
+    public int WindowPid { get; private set; }
+    readonly bool _additional;
+    readonly HashSet<int> _started = new();
+    volatile bool _cancelled;
+
+    public GameRun(string client, string? ticket, int? channelPort, Action<string> log, bool additional = false, bool widescreen = false, bool filterTpHelper = true, IEnumerable<string>? plugins = null)
     {
+        _additional = additional;
         var args = new List<string> { "--launcher", client };
+        // 以 dotnet xxx.dll 运行时程序路径是 dotnet.exe，要把入口 dll 带上。
+        if (Path.GetFileNameWithoutExtension(UpdateFeed.ExecutablePath).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+            args.Insert(0, Path.GetFullPath(Environment.GetCommandLineArgs()[0]));
+        if (additional) args.Add("--multi");
+        if (widescreen) args.Add("--enhance");
+        if (plugins != null)
+        {
+            string only = string.Join(",", plugins.Where(p => p != Plugins.Wide));
+            args.Add("--plugins"); args.Add(only.Length > 0 ? only : "none");
+        }
+        if (!filterTpHelper) args.Add("--no-tp-helper-filter");
         if (ticket != null) { args.Add("--ticket"); args.Add(ticket); }
         if (channelPort is { } port) { args.Add("--channel-port"); args.Add(port.ToString()); }
         Exit = Task.Run(async () =>
@@ -34,8 +51,10 @@ internal sealed class GameRun
                 };
                 p.OutputDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) { log("启动器: " + Strip(e.Data!)); Read(e.Data!); } };
                 p.ErrorDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) { log("启动器错误: " + e.Data); LastError = e.Data!; } };
+                if (_cancelled) return -1;
                 p.Start(); p.BeginOutputReadLine(); p.BeginErrorReadLine();
                 _process = p;
+                if (_cancelled) try { p.Kill(); } catch { }
                 await Task.Run(p.WaitForExit).ConfigureAwait(false);
                 _process = null;
                 log("启动器退出码 " + p.ExitCode);
@@ -52,8 +71,13 @@ internal sealed class GameRun
     /// <summary>取消：停掉还没干完的启动器，再结束这次拉起的游戏。</summary>
     public void Cancel()
     {
+        _cancelled = true;
         try { _process?.Kill(); } catch { }
-        KillGame();
+        try { Exit.Wait(3000); } catch { }
+        if (!_additional) { KillGame(); return; }
+        // 不能用“目录里所有进程”取消第二次启动，尤其是首个窗口还在城镇时。
+        foreach (var p in Mine())
+            using (p) lock (_started) if (_started.Contains(p.Id)) try { p.Kill(); } catch { }
     }
 
     /// <summary>本程序管的游戏文件夹。只认从这里打开的 DNF.exe，电脑上别的版本的 DNF 不碰。</summary>
@@ -74,16 +98,29 @@ internal sealed class GameRun
             using (p) try { p.Kill(); p.WaitForExit(5000); } catch { }
     }
 
-    public static bool Running()
+    public static int[] Pids()
     {
         var list = Mine();
+        var ids = list.Select(p => p.Id).ToArray();
         foreach (var p in list) p.Dispose();
-        return list.Count > 0;
+        return ids;
     }
+    public static bool Running() => Pids().Length != 0;
 
     void Read(string line)
     {
         void At(double percent, string step) { if (percent > Percent) { Percent = percent; Step = step; } }
+        string message = Strip(line);
+        const string started = "Started DNF bootstrap PID ", child = "New DNF process PID ", window = "Game window detected: PID ";
+        if (message.StartsWith(started) || message.StartsWith(child) || message.StartsWith(window))
+        {
+            int offset = message.StartsWith(window) ? window.Length : message.StartsWith(child) ? child.Length : started.Length;
+            if (int.TryParse(message.Substring(offset).Split(' ')[0], out int pid))
+            {
+                lock (_started) _started.Add(pid);
+                if (message.StartsWith(window)) WindowPid = pid;
+            }
+        }
         if (line.Contains("ERROR")) LastError = Strip(line);
         if (line.Contains("正在生成")) At(15, "首次启动，正在建立资源索引");
         else if (line.Contains("TCLS patch installed")) At(60, "正在等待游戏窗口");
@@ -101,6 +138,7 @@ internal sealed class GameRun
         if (e.Contains("mismatch") || e.Contains("pinned")) return "客户端版本不符，需要 100 级版本（37.9.13）。";
         if (e.Contains("administrator")) return "请以管理员身份运行。";
         if (e.Contains("already") && e.Contains("DNF")) return "游戏已在运行，请先关闭。";
+        if (_additional) return "新窗口未能连接游戏服。请查看启动日志，原窗口不会被关闭。";
         var all = Process.GetProcessesByName("DNF");
         foreach (var p in all) p.Dispose();
         if (all.Length > 0) return "检测到其他版本的 DNF 正在运行，请关闭后重试。";

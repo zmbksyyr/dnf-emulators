@@ -10,6 +10,8 @@ public sealed record LocalEquipmentView(byte Slot,uint TemplateId,uint QualitySe
     public byte AmplificationType { get; init; }
     public ushort AmplificationValue { get; init; }
     public uint LinkedTemplateId { get; init; }
+    public uint Amalgamation {get;init;}
+    public uint ChangeAbility {get;init;}
     public byte[] LinkedRaw { get; init; } = [];
     public byte[] AvatarSockets { get; init; } = [];
     public byte[] AvatarColors { get; init; } = [];
@@ -67,7 +69,15 @@ public static class LocalEquipmentPackets
         return r;
     }
     internal static byte[] NativeActorCreature(LocalCreatureView pet,byte slot)
-        =>NativeActorCore(new(slot,pet.TemplateId,pet.NativeSerial,0,pet.Core119??new byte[119]),true);
+    {
+        var core=pet.Core119??new byte[119];
+        var row=NativeActorCore(new(slot,pet.TemplateId,pet.NativeSerial,0,core),true);
+        // N14 之后的原生 N2 重新创建穿戴宠物。增幅后比装备多四字节剩余秒，
+        // 永久仍为 0；随后的绝对到期时间也需相应顺移，不能用全零行覆盖。
+        BinaryPrimitives.WriteInt32LittleEndian(row.AsSpan(30),LocalSpecialAssetsPackets.CreatureLifetime(pet,native:true));
+        core.AsSpan(56,4).CopyTo(row.AsSpan(35,4));
+        return row;
+    }
     // 3060 121438 N2 Mode1: slot 30 has a 103-byte fixed row. Keep it out of
     // ordinary equipment validation and project the account-backed expiry at +31.
     internal static byte[] NativeActorNameTag(LocalNameTagView tag)
@@ -92,15 +102,18 @@ public static class LocalEquipmentPackets
         // 22..25 为附魔卡片 ID，26 为卡片升级数，27/28..29 为增幅类型/数值，39 为锻造等级。
         // 这些与库存核心 raw119[14..18]、raw119[19..21]、raw119[0x57] 同义，不能只写耐久与强化。
         var raw=row.Raw119;
+        // 绝对期限位于固定部分 +31；装扮的徽章孔和染色块在它之前插入。
+        raw.AsSpan(56,4).CopyTo(r.AsSpan(31,4));
         if(row.Slot>11)
         {
             BinaryPrimitives.WriteUInt32LittleEndian(r.AsSpan(22),BinaryPrimitives.ReadUInt32LittleEndian(raw.AsSpan(14,4)));
             r[26]=raw[18];r[27]=row.AmplificationType;BinaryPrimitives.WriteUInt16LittleEndian(r.AsSpan(28),row.AmplificationValue);r[39]=row.Forge;
-            // 与背包、N14 及 115 的穿戴行共用绝对到期时间，避免后发的 Mode1 把期限清零。
-            raw.AsSpan(56,4).CopyTo(r.AsSpan(31,4));
             // 库存 +114 的五字节是 Mode1 的第一个五字节块（+62）；最后一块（+98）对应库存 +148。
             // 成品服 20261221-222433 神话 100390336：库存 01 01 01 01 00，Mode1 +62 同值，+98 全零。
             raw.AsSpan(114,5).CopyTo(r.AsSpan(62,5));
+            if(row.Amalgamation!=0)r[81]|=4;
+            BinaryPrimitives.WriteUInt32LittleEndian(r.AsSpan(82),row.Amalgamation);
+            BinaryPrimitives.WriteUInt32LittleEndian(r.AsSpan(90),row.ChangeAbility);
             // 0340A4AE 读完期限后，0340A4BF 读普通装备的孔位块。与库存核心一样，
             // 每个已开孔都有一个 U32（空孔为 FFFFFFFF），锻造及后续字段整体顺延。
             if(raw[60]==0&&raw[0x47]==0)return r;

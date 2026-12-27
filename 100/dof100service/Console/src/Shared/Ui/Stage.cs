@@ -29,6 +29,8 @@ internal sealed class Node
     public RectangleF Box;
     public Action<Pen2, bool>? Draw;
     public Action? Click;
+    /// <summary>右键松开时的设计坐标，可直接传给 DropDown。</summary>
+    public Action<float, float>? RightClick;
     public Action<int>? Wheel = null;
     public int Layer;
 }
@@ -37,7 +39,7 @@ internal sealed class Node
 /// 整窗自绘的底子：底图铺满、半透明磨砂面板、方正按钮。窗口比例照原来的外网登录器（1447×785），按屏幕和缩放整体放大缩小。
 /// 子类在 Compose 里按当前状态把整页摆一遍；状态变了调 Rebuild。
 /// </summary>
-internal abstract class Stage : Form
+internal abstract partial class Stage : Form
 {
     public const int W = 1447, H = 785;
     public const string FontName = "Microsoft YaHei UI";
@@ -48,9 +50,10 @@ internal abstract class Stage : Form
     float _k = 1;
     Bitmap? _back;
     TextureBrush? _frost;
-    Node? _hover, _down;
+    Node? _hover, _down, _rightDown;
     int _layer;
     Action? _dialog;
+    Action? _dialogClosed;
     Action? _enter;
 
     protected Stage(string title)
@@ -63,7 +66,8 @@ internal abstract class Stage : Form
         KeyPreview = true;
         BackColor = Color.FromArgb(0x11, 0x11, 0x11);
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
-        using (var g = CreateGraphics()) _k = g.DpiX / 96f;
+        // 用屏幕的 DC 量缩放：CreateGraphics 会提前建出窗口，系统按默认的小尺寸居中，放大后就歪到右下角。
+        using (var g = Graphics.FromHwnd(IntPtr.Zero)) _k = g.DpiX / 96f;
         var area = Screen.PrimaryScreen!.WorkingArea;
         _k = Math.Min(_k, Math.Min(area.Width * 0.96f / W, area.Height * 0.96f / H));
         ClientSize = new Size((int)Math.Round(W * _k), (int)Math.Round(H * _k));
@@ -121,7 +125,7 @@ internal abstract class Stage : Form
     public void Rebuild()
     {
         if (IsDisposed) return;
-        _nodes.Clear(); _used.Clear(); _hover = _down = null; _layer = 0; _enter = null;
+        _nodes.Clear(); _used.Clear(); _hover = _down = _rightDown = null; _layer = 0; _enter = null;
         Compose();
         if (_dialog != null)
         {
@@ -134,12 +138,21 @@ internal abstract class Stage : Form
     }
 
     protected bool DialogOpen => _dialog != null;
-    protected void ShowDialogBody(Action compose) { _dialog = compose; Rebuild(); }
-    protected void CloseDialog() { _dialog = null; Rebuild(); }
-
-    protected Node Add(RectangleF box, Action<Pen2, bool> draw, Action? click = null)
+    protected void ShowDialogBody(Action compose, Action? onClose = null)
     {
-        var n = new Node { Box = box, Draw = draw, Click = click, Layer = _layer };
+        _dialogClosed?.Invoke(); _dialogClosed = onClose;
+        _dialog = compose; Rebuild();
+    }
+    protected void CloseDialog()
+    {
+        _dialog = null;
+        _dialogClosed?.Invoke(); _dialogClosed = null;
+        Rebuild();
+    }
+
+    protected Node Add(RectangleF box, Action<Pen2, bool> draw, Action? click = null, Action<float, float>? rightClick = null)
+    {
+        var n = new Node { Box = box, Draw = draw, Click = click, RightClick = rightClick, Layer = _layer };
         _nodes.Add(n);
         return n;
     }
@@ -248,6 +261,13 @@ internal abstract class Stage : Form
         if (live && hint != null) SetCue(control, hint);
         return box;
     }
+
+    /// <summary>账号框右侧的下拉箭头。</summary>
+    protected void DropArrow(float x, float y, float w, Action open) => Add(R(x + w - 52, y, 52, 58), (p, hover) =>
+    {
+        float cx = x + w - 24, cy = y + 28;
+        p.Lines(hover ? Ink.Gold : Ink.Text, 2, new PointF(cx - 6, cy - 2), new PointF(cx, cy + 4), new PointF(cx + 6, cy - 2));
+    }, open);
 
     protected string Value(string id) => _boxes.TryGetValue(id, out var b) ? b.Text : "";
     protected void SetValue(string id, string text) { if (_boxes.TryGetValue(id, out var b)) b.Text = text; }
@@ -422,6 +442,11 @@ internal abstract class Stage : Form
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
+        if (e.Button == MouseButtons.Right)
+        {
+            _rightDown = Hit(e.Location, n => n.RightClick != null);
+            return;
+        }
         if (e.Button != MouseButtons.Left) return;
         _down = Hit(e.Location, n => n.Click != null);
         if (_down == null) { ActiveControl = null; ReleaseCapture(); SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); }
@@ -429,6 +454,13 @@ internal abstract class Stage : Form
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
+        if (e.Button == MouseButtons.Right)
+        {
+            var row = _rightDown; _rightDown = null;
+            if (row != null && ReferenceEquals(row, Hit(e.Location, n => n.RightClick != null)))
+                row.RightClick?.Invoke(e.X / _k, e.Y / _k);
+            return;
+        }
         var hit = Hit(e.Location, n => n.Click != null);
         var down = _down; _down = null;
         if (e.Button == MouseButtons.Left && hit != null && ReferenceEquals(hit, down)) hit.Click!();
@@ -529,11 +561,17 @@ internal sealed class Pen2
             case "tune": Line(4, 7, 13, 7); Line(17, 7, 20, 7); Line(4, 17, 7, 17); Line(11, 17, 20, 17); Ring(15, 7, 2, 2); Ring(9, 17, 2, 2); break;
             case "down": Line(12, 3, 12, 14); Line(8, 10, 12, 14, 16, 10); Line(4, 17, 4, 21, 20, 21, 20, 17); break;
             case "ticket": Line(3, 7, 21, 7, 21, 11, 19, 13, 21, 15, 21, 18, 3, 18, 3, 15, 5, 13, 3, 11, 3, 7); Line(14, 10, 14, 12); Line(14, 14, 14, 16); break;
+            case "plug": Line(9, 2, 9, 7); Line(15, 2, 15, 7); Line(6, 7, 18, 7, 18, 12, 15, 16, 9, 16, 6, 12, 6, 7); Line(12, 16, 12, 22); break;
             case "again": Arc(4, 4, 16, 16, 0, 315); Line(20, 3, 20, 8, 15, 8); break;
             case "plus": Line(12, 4, 12, 20); Line(4, 12, 20, 12); break;
+            case "star": case "favorite":
+                Line(12, 2, 15, 8.5f, 22, 9.5f, 17, 14.5f, 18, 22, 12, 18.5f, 6, 22, 7, 14.5f, 2, 9.5f, 9, 8.5f);
+                path.CloseFigure(); break;
+            case "play": Line(6, 3, 21, 12, 6, 21); path.CloseFigure(); break;
         }
         using var m = new Matrix(size / 24 * _k, 0, 0, size / 24 * _k, x * _k, y * _k);
         path.Transform(m);
+        if (name is "favorite" or "play") { using var fill = new SolidBrush(color); G.FillPath(fill, path); return; }
         using var pen = new Pen(color, 1.8f * size / 24 * _k) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
         G.DrawPath(pen, path);
     }

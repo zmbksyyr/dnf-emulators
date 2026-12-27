@@ -73,7 +73,8 @@ internal static partial class PartyWorldTests
         byte mode=first[0];ushort slot=first[3];
         bool linked=links.Length>0;
         ushort opcode=linked?(ushort)416:(ushort)17,notice=linked?(ushort)358:(ushort)118;
-        await using var world=new LocalPartyWorld(Options(),Server(),NullLogger.Instance);
+        var catalog=LocalChannelCatalog.Read(Path.Combine(Program.Root,"Data","channel_info.etc"),publishAll:true);
+        await using var world=new LocalPartyWorld(Options(),Server(),NullLogger.Instance,catalog);
         var exec=new HornOwner();
         var sender=new Peer(1,"GmTest",38,1,executor:exec);
         var other=new Peer(2,"Test",39,0,executor:new PartyExecutor());
@@ -128,6 +129,32 @@ internal static partial class PartyWorldTests
                     await f.ColdUnchanged(f.Assets);
                 }
                 int count=11+first[7];
+                // C416 除了喇叭还发送带物品的普通聊天、私聊与公会消息。
+                // 原生 N356/N357 的链接紧跟正文，无喇叭扣费，保留物品末端的零。
+                byte[] Display(byte kind)
+                {
+                    var w=new PacketWriter().U8(kind).U16(2).U32(0).Raw(first.AsSpan(7,count-7));
+                    if(kind==38)w.Block("Test"u8).U8(1);
+                    return w.Raw(first.AsSpan(count)).Bytes();
+                }
+                await Send(10,Display(3));
+                Check.Bytes(new PacketWriter().U8(3).U16(1).U8(0).Raw(first.AsSpan(7)).U32(0).Bytes(),
+                    sender.Frames().Single(f=>f.Opcode==356).Body);
+                Check.True(sender.Frames().Single(f=>f.Class==1) is {Opcode:416,Body:[1]});
+                Check.Equal(0,other.Out.Count);
+                await Send(11,Display(38));
+                Check.Bytes(new PacketWriter().U8(38).U8(0).Block("GmTest"u8).U8(0).Raw(first.AsSpan(7)).U32(0).Bytes(),
+                    other.Frames().Single(f=>f.Opcode==357).Body);
+                world.GuildMembersOf=_=>[1,2];
+                await Send(12,Display(6));
+                Check.Bytes(new PacketWriter().U8(6).U16(1).U8(0).Raw(first.AsSpan(7)).Block("GmTest"u8).Bytes(),
+                    other.Frames().Single(f=>f.Opcode==356).Body);
+                Check.True(sender.Frames().Single(f=>f.Class==1) is {Opcode:416,Body:[1]});
+                world.GuildMembersOf=null;
+                var wrongGear=Display(38);wrongGear[wrongGear.Length-206+12]++;
+                await Reject(wrongGear,false);
+                await Reject(Display(3)[..^8],true);
+                await f.ColdUnchanged(f.Assets);
                 await Reject(first[..^8],true);
                 foreach(int index in new[]{11,count-1,count})
                 {
@@ -167,6 +194,9 @@ internal static partial class PartyWorldTests
                     channel=34;
                     await world.RegisterAsync(owner,sender.Send,null,channel,"local",1,default);
                     Check.True(!(await world.OnlinePeersAsync(default)).Any(p=>p.Session==owner));
+                    profile[4]=(byte)channel;
+                    await world.EnterTownAsync(owner,sender.View() with {Channel=(byte)channel},profile,default);
+                    Check.True((await world.OnlinePeersAsync(default)).Any(p=>p.Session==owner&&p.Channel==channel));
                 }
                 await Send(sequence,body);
                 var frames=sender.Frames();

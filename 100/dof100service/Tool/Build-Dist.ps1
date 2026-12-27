@@ -72,7 +72,10 @@ foreach($rel in @('channel_info.etc','resource-manifest.json','README.md','Pvf\s
     Copy-Item -LiteralPath $src -Destination $dst
 }
 
-# ── 5. 控制台 ──
+# ── 5. 客户端插件（嵌进控制台和玩家登录器）、控制台 ──
+Step '编译客户端插件'
+try { & (Join-Path $PSScriptRoot 'Pack-Plugins.ps1') -Root $Root } catch { Fail $_.Exception.Message }
+
 Step '编译控制台（单文件，自带运行库）'
 $consoleStage=Join-Path $stage 'console-publish'
 Invoke-Checked '控制台编译失败' { dotnet publish (Join-Path $Root 'Console\src\Console\DnfConsole.csproj') -c Release --nologo -v q `
@@ -82,13 +85,13 @@ Step '编译玩家登录器（单个小 exe，Win7 可用）'
 $loginStage=Join-Path $stage 'login'
 Invoke-Checked '玩家登录器编译失败' { dotnet build (Join-Path $Root 'Console\src\Login\DnfLogin.csproj') -c Release --nologo -v q -o $loginStage }
 
-# 本机选装的 GM 组件与玩家库、服务端发布目录分离，不把个人存档打进程序。
-$studioStage=Join-Path $stage 'gm-studio'
-$sdk=Join-Path (Split-Path -Parent $Root) '_gm_extract\full\login'
-$install=Join-Path (Split-Path -Parent $Root) 'service100'
-if((Test-Path -LiteralPath (Join-Path $sdk 'DNF100CN.GM.dll')) -and (Test-Path -LiteralPath (Join-Path $install 'Dnf100.Launcher.Core.dll'))){
-    Step '编译 GM 完整版副本编辑器'
-    Invoke-Checked 'GM 完整版编译失败' { dotnet publish (Join-Path $Root 'Tool\GmStudio\GmStudio.csproj') -c Release -r $rid --self-contained false --nologo -v q -p:DebugType=none -o $studioStage }
+# 本机选装的存档副本服务。网页始终使用 Server\GmWeb，工作区和外部组件不进更新包。
+$gmStage=Join-Path $stage 'gm-workspace'
+$gmSdk=Join-Path (Split-Path -Parent $Root) '_gm_extract\full\login'
+$gmInstall=Join-Path (Split-Path -Parent $Root) 'service100'
+if((Test-Path -LiteralPath (Join-Path $gmSdk 'DNF100CN.GM.dll')) -and (Test-Path -LiteralPath (Join-Path $gmInstall 'Dnf100.Launcher.Core.dll'))){
+    Step '编译网页 GM 存档工作区'
+    Invoke-Checked '网页 GM 工作区编译失败' { dotnet publish (Join-Path $Root 'Tool\GmStudio\GmStudio.csproj') -c Release -r $rid --self-contained false --nologo -v q -p:DebugType=none -o $gmStage }
 }
 
 # ── 6. 装进 dist ──
@@ -127,21 +130,35 @@ if($LASTEXITCODE -ge 8){ Fail "复制网页 GM 到 dist 失败 (robocopy $LASTEX
 # 只合并已复制的页面；不支持的资源格式或写入故障均保留原始入口。
 try { & (Join-Path $PSScriptRoot 'Pack-GmWeb.ps1') -WebRoot (Join-Path $dist 'Server\GmWeb') }
 catch { Write-Warning ("网页 GM 合并未完成，保留原版页面："+$_.Exception.Message) }
-# 顶层 GM 目录由可选的独立编辑器使用，保留本机组件。
 # 控制台 exe：正在运行就先改名让位
 $consoleWasRunning=(Get-Running $consoleExe).Count -gt 0
 if($consoleWasRunning){
     Move-Item -LiteralPath $consoleExe -Destination ($consoleExe+'.old'+(Get-Date -Format 'HHmmss')) -Force
 }
 Copy-Item -LiteralPath (Join-Path $consoleStage 'DnfConsole.exe') -Destination $consoleExe -Force
+# 有的沙箱工具会给源码目录加“低完整性”标签，编译出的 exe 继承后以低权限运行：控制台一启动就崩、存档转换失败、游戏弹 TP 540。
+# 只在带这个标签时改：控制台要高级别（管理员运行时进程级别不会超过文件的级别），服务端普通级别即可。
+foreach($item in @(@($consoleExe,'H'),@($serverExe,'M'))){
+    if(!((& icacls $item[0]) -match 'Low Mandatory Level|S-1-16-4096')){ continue }
+    & icacls $item[0] /setintegritylevel $item[1] | Out-Null
+    if($LASTEXITCODE -ne 0){ Write-Warning "没能设置完整性级别：$($item[0])。如果打不开，请用管理员身份重新编译。" }
+}
 # 控制台「制作登录器」用的模板
 $template=Join-Path $dist 'Console\登录器模板'
 New-Item -ItemType Directory -Force -Path $template | Out-Null
 Copy-Item -LiteralPath (Join-Path $loginStage 'DNF100登录器.exe') -Destination $template -Force
 Copy-Item -LiteralPath (Join-Path $Root 'Tool\GmStudy\SnapshotPlayers.cmd') -Destination (Join-Path $dist '存档快照.cmd') -Force
-if(Test-Path -LiteralPath $studioStage){
-    & robocopy $studioStage (Join-Path $dist 'GM') /E /NFL /NDL /NJH /NJS /NP | Out-Null
-    if($LASTEXITCODE -ge 8){ Fail '请先关闭 GM 完整版，再重试编译。' }
+if(Test-Path -LiteralPath $gmStage){
+    $gmDir=Join-Path $dist 'GM组件'
+    $gmExe=Join-Path $gmDir 'GmStudio.exe'
+    # 控制台启动的工作区可能以管理员身份运行，普通构建进程读不到它的 Path。
+    $gmRunning=Get-Process -Name GmStudio -ErrorAction SilentlyContinue | Where-Object { !$_.Path -or $_.Path -ieq $gmExe }
+    if($gmRunning){
+        Write-Warning '网页 GM 工作区正在运行，已保留该组件的当前版本。关闭工作区后可重新构建以更新组件。'
+    }else{
+        & robocopy $gmStage $gmDir /E /R:0 /W:0 /NFL /NDL /NJH /NJS /NP | Out-Null
+        if($LASTEXITCODE -ge 8){ Fail "复制网页 GM 工作区失败 (robocopy $LASTEXITCODE)" }
+    }
 }
 $catalog=Join-Path $Root 'Work\GmCatalog'
 if(Test-Path -LiteralPath $catalog){

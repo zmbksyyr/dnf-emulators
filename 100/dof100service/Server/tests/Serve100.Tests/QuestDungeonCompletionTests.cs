@@ -27,12 +27,14 @@ internal static partial class QuestDungeonCompletionTests
         yield return("Quest dungeon completion enforces loaded living current owner and saved objective evidence",Eligibility);
         yield return("Dungeon NPC material hand-in admits only a connected parentless epic seek-and-meet goal and debits materials once",DungeonNpcHandIn);
         yield return("Quest completed dungeon callback is read-only and settlement permits exact permanent claim replay",ClaimAndReplay);
+        yield return("Quest12308 Sky Castle swapped combat layer requires committed stage death before dungeon hand-in",SkyCastleHandIn);
         yield return("Quest dungeon claim disposal SQL rollback capacity and reconnect preserve one complete reward",TransactionFailures);
         yield return("Real TCP quest reward capacity returns native visible error in town and dungeon without mutation",CapacityFeedbackTcp);
         yield return("Quest3212 spice acquisition validates resource and commits one reward with rollback and replay",SpiceReward);
         yield return("Real TCP unsupported quest reward returns explicit local feedback without mutation",UnsupportedRewardTcp);
         yield return("Quest dungeon committed claim with lost COMMIT result retires owner and restores receipt once",UnknownCommit);
         yield return("Ordered dungeon children confirm permanent passive death and accept late clear objectives across runs",OrderedChildren);
+        yield return("Quest3146 C42 before settlement preserves terminal room across late child hand-in and reconnect",EarlyGoblinReturn);
         yield return("Dungeon ending cinematic boss death advances its hunt objective and confirms only the committed death",EndingCinematicHunt);
         yield return("Native last-child parent claim commits both flags receipts reward and growth atomically",ParentTransaction);
         yield return("Real TCP ordered child31 passive39 native33 and parent34 preserve receipt-backed completion and replay suppression",OrderedTcp);
@@ -193,6 +195,35 @@ internal static partial class QuestDungeonCompletionTests
         Check.Equal(f.Run.RunId,JsonSerializer.Deserialize<LocalQuestCompletionReceipt>(
             f.Assets.Receipts["quest:3634"].Result)!.DungeonRunId);
         var replay=await f.Execute(new LocalQuestCompleteCommand(3634));
+        Check.True(replay.Prepared is null);Check.Equal(LocalGameplayStatus.Completed,Outcome(replay).Result);
+    }
+    private static async Task SkyCastleHandIn()
+    {
+        var f=await Fixture.Create("sky");
+        var q=Objective with {Id=12308,Data=[100001178],DestinationDungeons=[100000326],Hash=new('E',64),Rewards=[],RewardRows=[]};
+        f.Catalog=new LocalGameplayRulesTests.QuestCatalog(f.Catalog.All.Add(q).ToArray());
+        var character=LocalQuestsRules.Accept(f.Account.Selected!,f.Assets,q,f.Catalog);
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,character,f.Assets,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        var stage=new LocalDungeonRoom(2,0,100001178,[new(1,1,3)]);
+        var parent=new LocalDungeonRoom(2,0,100001177,[]){CinematicLayer=stage};
+        var dungeon=f.Run.Definition! with {Id=100000326,MazeIndex=5,Start=parent,Rooms=[parent],BossX=2,BossY=0,
+            QuestConnections=ImmutableHashSet.Create(q.Id)};
+        f.Run=f.Run with {Definition=dungeon,Room=stage,InitializedRooms=ImmutableHashSet.Create(((byte)2,(byte)0))};
+        var beforeSwap=LocalDungeonCombatRules.AdvanceRoom(f.Account.Selected!,f.Assets,f.Run,parent,f.Catalog);
+        Check.Equal(1U,beforeSwap.Gameplay.Quests.Active[q.Id].Remaining[0]);
+        Rejected(await f.Execute(new LocalQuestCompleteCommand(q.Id)));
+        await f.Kill();
+        Check.Equal(0U,f.Account.Selected!.Gameplay.Quests.Active[q.Id].Remaining[0]);
+        var callback=await f.Execute(new LocalQuestTriggerCommand(q.Id,0,0));
+        Check.Equal(LocalGameplayStatus.Progressed,Outcome(callback).Result);
+        Rejected(await f.Executor().ExecuteAsync(new LocalQuestCompleteCommand(q.Id),f.Context(run:f.Run with {RunId=Guid.NewGuid()}),default));
+        string death=LocalDungeonCombatRules.DeathKey(f.Run,stage,LocalDungeonNavigation.ActorBase(f.Run));
+        Check.Throws<InvalidDataException>(()=>LocalQuestsRules.RequireCompletedDungeonObjective(f.Account.Selected!,
+            f.Assets with {Receipts=f.Assets.Receipts.Remove(death)},q,f.Catalog,f.Run,f.Account));
+        f.Adopt(Commit(await f.Execute(new LocalQuestCompleteCommand(q.Id))));
+        Check.Equal((byte)1,f.Account.Selected!.Gameplay.Quests.Cleared[q.Id]);
+        var replay=await f.Execute(new LocalQuestCompleteCommand(q.Id));
         Check.True(replay.Prepared is null);Check.Equal(LocalGameplayStatus.Completed,Outcome(replay).Result);
     }
     private static async Task ClaimAndReplay()
@@ -488,6 +519,47 @@ internal static partial class QuestDungeonCompletionTests
         await delayed.Kill();delayed.Adopt(Commit(await delayed.Execute(new LocalQuestCompleteCommand(3146))));
         Check.True(delayed.Account.Selected!.Gameplay.Quests.Active.IsEmpty);Check.Equal(275UL,delayed.Account.Selected.Gameplay.Progression.Experience);
     }
+    private sealed class GoblinObjectDrops:ILocalDungeonObjectDropCatalog
+    {
+        public string Hash=>new('D',64);
+        public bool SupportsObject(LocalDungeonState run,LocalDungeonRoom room,uint objectCode)=>objectCode==13099;
+        public ImmutableArray<LocalDungeonDropReward> RollObject(LocalDungeonState run,LocalDungeonRoom room,uint objectCode)=>[];
+    }
+    private static async Task EarlyGoblinReturn()
+    {
+        foreach(bool sameRun in new[]{true,false})
+        {
+            var f=await Fixture.Chain(sameRun?"early":"cross");
+            var parent=Parent with {Grade="epic"};
+            f.Catalog=new LocalGameplayRulesTests.QuestCatalog(parent,Passive with {Grade="sub"},Terminal with {Grade="sub"}){Award=0};
+            f.Adopt(Commit(await f.Execute(new LocalQuestAcceptCommand(3157))));
+            await f.Death(13099,ushort.MaxValue,objectDrops:new GoblinObjectDrops());
+            string sourceKey=LocalDungeonCombatRules.PassiveKey(f.Run,f.Run.Room!,13099);
+            var source=f.Assets.Receipts[sourceKey];
+            Check.Equal(LocalDungeonCombatRules.PassiveDropVersion,JsonSerializer.Deserialize<LocalDungeonPassiveDeathReceiptInput>(source.Input)!.Version);
+            f.LastRoom(freshRun:!sameRun);await f.Kill();
+            Check.True(f.Run.DungeonCleared&&!f.Account.Selected!.Gameplay.Quests.Active.ContainsKey(3054));
+            var context=f.Context();
+            context=context with {Snapshot=context.Snapshot with {Modules=context.Snapshot.Modules!.Remove(typeof(LocalDungeonSettlementState))}};
+            var returned=await new LocalRevivalExecutor(f.Store,new FoundationExecutor()).ExecuteAsync(new LocalDungeonReturnCommand(),context,default);
+            using(var write=returned.Prepared!)
+            {
+                Check.True(write.Success.Outcome is LocalRevivalOutcome {Result:LocalRevivalStatus.Returned});
+                Check.True(write.Commit() is null);
+            }
+            await f.Reconnect();
+            var missingHash=source with {Result=JsonSerializer.Serialize(JsonSerializer.Deserialize<LocalDungeonPassiveDeathReceiptResult>(source.Result)! with {DropRuleHash=""})};
+            Check.Throws<InvalidDataException>(()=>LocalQuestsRules.RequireCompletedTownPassive(f.Account.Selected!,
+                f.Assets with {Receipts=f.Assets.Receipts.SetItem(sourceKey,missingHash)},Passive,f.Catalog,f.Account));
+            f.Adopt(Commit(await f.Execute(new LocalQuestCompleteCommand(3157))));
+            Check.Equal(sameRun?0u:1u,f.Account.Selected!.Gameplay.Quests.Active[3054].Remaining.Single());
+            if(!sameRun){Rejected(await f.Execute(new LocalQuestCompleteCommand(3146)));continue;}
+            await f.Reconnect();
+            f.Adopt(Commit(await f.Execute(new LocalQuestCompleteCommand(3146))));
+            Check.True(f.Account.Selected!.Gameplay.Quests.Active.IsEmpty);
+            Check.Equal(f.Assets.Receipts["quest:3054"].Revision,f.Assets.Receipts["quest:3146"].Revision);
+        }
+    }
     private static async Task ParentTransaction()
     {
         var f=await CompletedFirst("parent");f.LastRoom();
@@ -742,10 +814,10 @@ internal static partial class QuestDungeonCompletionTests
         public void Adopt(LocalGameplayOutcome outcome){Account=outcome.Account;Assets=outcome.Assets!;}
         public async Task Kill()
             =>await Death(checked((uint)LocalDungeonNavigation.ActorBase(Run)),Account.Selected!.Id);
-        public async Task Death(uint actor,ushort reportedOwner,ushort companionActor=0)
+        public async Task Death(uint actor,ushort reportedOwner,ushort companionActor=0,ILocalDungeonObjectDropCatalog? objectDrops=null)
         {
             byte[] body=DeathBody(actor,reportedOwner,companionActor);
-            var combat=new LocalDungeonCombatExecutor(Store,Catalog,new LocalGameplayRulesTests.ProgressionCatalog(),new Experience(),new FoundationExecutor(),true);
+            var combat=new LocalDungeonCombatExecutor(Store,Catalog,new LocalGameplayRulesTests.ProgressionCatalog(),new Experience(),new FoundationExecutor(),true,objectDrops:objectDrops);
             // Settlement starts after the boss death, never while minting it.
             var context=Context();context=context with {Snapshot=context.Snapshot with {Modules=context.Snapshot.Modules!.Remove(typeof(LocalDungeonSettlementState))}};
             var effect=await combat.ExecuteAsync(new LocalDungeonDeathCommand(actor,reportedOwner,body.ToImmutableArray()),context,default);

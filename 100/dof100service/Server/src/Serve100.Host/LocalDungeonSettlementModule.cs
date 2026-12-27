@@ -137,7 +137,7 @@ public static class LocalDungeonSettlementModule
                     await Reply(71,LocalDungeonSettlementPackets.PaidCardRejected(outcome.Settlement?.EmptyCardRevealed==true));
                     return new("LocalDungeonSettlement"+outcome.Result,outcome.Reason);
                 }
-                if(outcome.Result==LocalDungeonSettlementStatus.Rejected&&outcome.Run.Definition?.Id==LocalWisdomRules.Dungeon
+                if(outcome.Result==LocalDungeonSettlementStatus.Rejected&&LocalWisdomRules.Supported(outcome.Run.Definition?.Id)
                     &&command is LocalDungeonSettlementExitCommand {Option:0})
                 {
                     await Reply(72,LocalDungeonSettlementPackets.ExitRejected(0,22));
@@ -146,6 +146,7 @@ public static class LocalDungeonSettlementModule
                 if(outcome.Result==LocalDungeonSettlementStatus.Rejected
                     &&(LocalWeiyangRules.IsEntrance(outcome.Run.Definition?.Id)
                         ||LocalRubyCurse.Supported(outcome.Run.Definition?.Id??0)
+                        ||LocalDarkDimension.Courtyard(outcome.Run.Definition?.Id??0)
                         ||outcome.Run.Gate==LocalSirocoChallenge.Gate
                         ||packet.Opcode==72&&outcome.Settlement?.ExitGate==LocalSirocoChallenge.Gate
                         ||packet.Opcode==72&&LocalRubyCurse.Supported(outcome.Settlement?.ExitDungeon??0)))
@@ -158,7 +159,7 @@ public static class LocalDungeonSettlementModule
                     if(packet.Opcode is 46 or 69 or 70 or 72)return new("LocalDungeonSettlementRejected",outcome.Reason);
                 }
                 if(packet.Opcode==72&&(outcome.Run.Definition?.Tournament is not null||outcome.Settlement?.TournamentExit==true
-                        ||outcome.Run.Definition?.Id==LocalWisdomRules.Dungeon)
+                        ||LocalWisdomRules.Supported(outcome.Run.Definition?.Id))
                     &&outcome.Result is LocalDungeonSettlementStatus.Rejected or LocalDungeonSettlementStatus.PersistenceFailure)
                 {
                     await Reply(72,[0,4,0,0]);
@@ -173,7 +174,7 @@ public static class LocalDungeonSettlementModule
                 switch(outcome.Result)
                 {
                     case LocalDungeonSettlementStatus.NoResult:
-                        if(outcome.Apply&&outcome.Run.Definition?.Id==LocalWisdomRules.Dungeon)
+                        if(outcome.Apply&&LocalWisdomRules.Supported(outcome.Run.Definition?.Id))
                         {
                             await Notice(34,LocalDungeonSettlementPackets.PlayResult(character.Id,outcome.Run.ClearElapsedMilliseconds,outcome.NoResultRankPoint));
                             await Notice(37,LocalActorProjection.Experience(context,character));
@@ -238,6 +239,8 @@ public static class LocalDungeonSettlementModule
                             awards.Named?.Select(row=>new LocalDungeonNamedExperienceView(row.Code,row.Experience)).ToArray()));
                         if(receipt.PaidCardReward is {Surprise:true}&&outcome.Settlement?.PaidCardRevealed!=true)
                             await Notice(LocalDungeonSettlementPackets.SurpriseCardNotification,LocalDungeonSettlementPackets.SurpriseCard());
+                        if(receipt.CompletionReward is {DungeonId:LocalNormalFiend.Dungeon})
+                            await Notice(13,LocalAssetsModule.BagPacket(outcome.Assets!));
                         await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(character)));break;
                     case LocalDungeonSettlementStatus.Scroll:await Reply(69,LocalDungeonSettlementPackets.Scroll());break;
                     case LocalDungeonSettlementStatus.Layout:await Reply(70,LocalDungeonSettlementPackets.CardLayout(profile.Fatigue));
@@ -287,8 +290,8 @@ public static class LocalDungeonSettlementModule
                         if(option==0)await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(character)));
                         await Reply(72,LocalDungeonSettlementPackets.Exit(1,option));
                         // 智慧的引导“再次挑战”由服务端直接开同难度的新一局；开不了才按回城处理。
-                        if(option==0&&outcome.Result==LocalDungeonSettlementStatus.Exited&&outcome.Settlement?.ExitDungeon==LocalWisdomRules.Dungeon
-                            &&(await context.Session.SubmitAsync(new LocalDungeonEnterCommand(LocalWisdomRules.Dungeon,true,0){Difficulty=difficulty},token)).Outcome
+                        if(option==0&&outcome.Result==LocalDungeonSettlementStatus.Exited&&outcome.Settlement?.ExitDungeon is {} repeat&&LocalWisdomRules.Supported(repeat)
+                            &&(await context.Session.SubmitAsync(new LocalDungeonEnterCommand(repeat,true,0){Difficulty=difficulty},token)).Outcome
                                 is LocalDungeonOutcome {Result:LocalDungeonStatus.EntryStarted} again)
                         {
                             await Notice(27,LocalDungeonPackets.SelectorPreparation47());

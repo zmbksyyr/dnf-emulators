@@ -31,6 +31,12 @@ public sealed record LocalMagicSealModifyCommand(ushort Seq,ushort Slot,byte Ind
 /// <summary>PVF inputs with an explicitly provisional server sampling policy (version 1).</summary>
 public static class LocalMagicSealRules
 {
+    // 背包直接解封不需要房间商人；赛丽亚的词条变换和卷轴不走此入口。
+    public static bool CanUnsealInDungeon(LocalCommerceCommand command,LocalAccountSnapshot account,
+        LocalDungeonState? run,LocalTownRecovery? recovery)
+        =>command is LocalMagicSealCommand {ScrollSlot:ushort.MaxValue}
+            && LocalAssetsRules.CanExchangeInDungeon(account,run,recovery);
+
     public static LocalAssetsSnapshot Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalMagicSealCommand request,
         ILocalMagicSealCatalog catalog,Func<int,int>? random=null)
     {

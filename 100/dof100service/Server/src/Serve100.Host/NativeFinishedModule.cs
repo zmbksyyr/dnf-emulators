@@ -15,7 +15,7 @@ public static class NativeFinishedModule
 {
     private sealed class Flags
     {
-        public bool Bootstrap,RosterSent,MiningSent,TitlesSent;
+        public bool Bootstrap,RosterSent,MiningSent,TitlesSent,FissureSent;
         public int Selections;
         public readonly List<byte[]> Deferred=new();
         public readonly List<Func<CancellationToken,Task>> Actions=new();
@@ -204,7 +204,7 @@ public static class NativeFinishedModule
     // the current character's used/limit; a static full bar makes fatigue items
     // fail the client's local check and no 1/507 request is ever sent.
     public static byte[] PushBody(NativeFinishedTemplates.Push push,LocalAccountSnapshot? account,LocalBattlePassSchedule? schedule=null,
-        LocalAssetsSnapshot? assets=null)
+        LocalAssetsSnapshot? assets=null,LocalChannelState? channel=null)
         =>push.Opcode switch
         {
             36 when account?.Selected is {} selected=>LocalEntryPackets.Fatigue(LocalEntryModule.View(selected)),
@@ -217,10 +217,11 @@ public static class NativeFinishedModule
             LocalEpicWishPackets.ListOpcode=>LocalEpicWishModule.List(account?.Selected),
             1330 when account?.Selected is {Gameplay.Tutorial:{Completed:false}} opening=>LocalRaidPackets.GuideStatus(opening.Id),
             // 角色列表和选角共用此模板。尚无回归资格判定，不把样本中的回归活动推给所有账号。
-            108=>NativeEventListTemplate.WithoutEvent(push.Body,2531,schedule?.Active(DateTimeOffset.UtcNow)==true
-                ?(checked((uint)schedule.StartsAt),checked((uint)schedule.EndsAt)):(0u,0u)),
+            // 公会窗口的红包页签（0xE17950）只在活动 2378 开启时保留，成品服样本里没有这一行。
+            108=>NativeEventListTemplate.WithEvent(NativeEventListTemplate.WithoutEvent(push.Body,2531,schedule?.Active(DateTimeOffset.UtcNow)==true
+                ?(checked((uint)schedule.StartsAt),checked((uint)schedule.EndsAt)):(0u,0u)),2378),
             // 模板 0/342 是成品服样本角色的空已完成表，会把刚发的真实表覆盖掉。
-            342 when account?.Selected is {} cleared=>LocalQuestsModule.NativeCleared(cleared),
+            342 when account?.Selected is {} cleared=>LocalQuestsModule.NativeCleared(cleared,channel),
             1370=>NativeClientViewFlags.StoryDigest(push.Body,account),
             // 保留兼容值。未下发欢迎信时也观察到 0102，不能据此判断回归资格或弹窗状态。
             2078=>Convert.FromHexString("0104000000000000"),
@@ -251,6 +252,8 @@ public static class NativeFinishedModule
                 var recovery=context.Session.Snapshot.Get<LocalTownRecovery>();
                 bool opening=context.Session.Snapshot.Get<LocalAccountSnapshot>() is {} player&&recovery?.AtTutorialReturn(player)==true;
                 await SendPushes(opening?AfterOpening:NativeFinishedTemplates.AfterBootstrap,"before",packet,context,token);
+                if(context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected?.Gameplay.OzmaCompound!=null)
+                    await LocalOzmaCompoundModule.RestoreAsync(context,packet.Sequence,token);
                 var early=await inner.HandleAsync(packet,context,token);
                 await FlushDeferred(context,token);
                 return early;
@@ -262,7 +265,7 @@ public static class NativeFinishedModule
             if(selected)
             {
                 var flags=Sessions.GetOrCreateValue(context.Session);
-                lock(flags){flags.Bootstrap=false;flags.MiningSent=false;flags.TitlesSent=false;flags.Selections++;}
+                lock(flags){flags.Bootstrap=false;flags.MiningSent=false;flags.TitlesSent=false;flags.FissureSent=false;flags.Selections++;}
             }
             if(result.Outcome=="LocalEntryTownLoading"&&OpeningTown(packet,context))
             {
@@ -272,23 +275,26 @@ public static class NativeFinishedModule
             }
             await FlushDeferred(context,token);
             // A same-connection reselect can go from C120 TownReady straight to
-            // C35/C1873, skipping the C143 that normally carries N1981 and the title book.
-            if((mining!=null||titles!=null)&&packet.Opcode==120&&result.Outcome=="LocalEntryTownReady"
+            // C35/C1873, skipping the C143 that normally carries N1981, N538 and the title book.
+            if(packet.Opcode==120&&result.Outcome=="LocalEntryTownReady"
                 &&InTown(context.Session)&&context.ChannelId>0
                 &&context.ChannelId is not (LocalChannelCatalog.FreeDuelId or LocalChannelCatalog.RankedDuelId)
                 &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:not null,Phase:LocalEntryPhase.TownReady} owner
                 &&LocalEntryRules.Owns(owner,context.Session.Id))
             {
                 var flags=Sessions.GetOrCreateValue(context.Session);
-                bool sendTitles,sendMining;
+                bool sendTitles,sendMining,sendFissure;
                 lock(flags)
                 {
                     bool reselected=flags.Selections>1&&!flags.Bootstrap;
                     sendTitles=reselected&&titles!=null&&!flags.TitlesSent;
                     sendMining=reselected&&mining!=null&&!flags.MiningSent;
+                    // 首选和切频道新连接也会只走 C120；此时 Selections 还只有 1。
+                    sendFissure=!flags.Bootstrap&&!flags.FissureSent;
                 }
                 if(sendTitles)await SendPushes(TitleSnapshot,"reselect",packet,context,token);
                 if(sendMining)await SendPushes(MiningSnapshot,"reselect",packet,context,token);
+                if(sendFissure)await SendFissure(context,packet.Sequence,token);
             }
             NativeFinishedTemplates.Push[]? pushes=packet.Opcode switch
             {
@@ -303,6 +309,17 @@ public static class NativeFinishedModule
             if(pushes is null)return result;
             await SendPushes(pushes,"after",packet,context,token);
             return result;
+        }
+        // 短进城和新手回城都可能没有完整的 C143。只补当日账号真实状态，不发静态全零模板。
+        private static async ValueTask SendFissure(RouteContext context,ushort sequence,CancellationToken token)
+        {
+            var flags=Sessions.GetOrCreateValue(context.Session);
+            lock(flags)if(flags.FissureSent)return;
+            var body=await LocalFissureWatcherModule.Bootstrap(context.Session,[],token);
+            if(body.Length==0)return;
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,
+                LocalFissureWatcherPackets.StateOpcode,sequence,body),token);
+            lock(flags)flags.FissureSent=true;
         }
         private async ValueTask SendPushes(NativeFinishedTemplates.Push[] pushes,string when,WirePacket packet,
             RouteContext context,CancellationToken token,bool openingTown=false)
@@ -327,6 +344,10 @@ public static class NativeFinishedModule
                 }
                 catch(NotSupportedException) { attendance=false; }
             }
+            // C143 先发称号簿再确认入城。先按已提交的持有物登记，避免首屏仍显示未完成。
+            if(bootstrap&&titles!=null&&context.Session.Snapshot.Get<LocalAccountSnapshot>() is
+                {Phase:LocalEntryPhase.Selected or LocalEntryPhase.TownLoading,Selected:{Gameplay.Initialized:true} selected})
+                await LocalTitleQuestModule.ReviewAsync(context,selected,true,false,token);
             if(bootstrap)
                 pushes=LocalPeriodConnectionModule.WithBootstrapStatus(pushes,context.Session.Snapshot.Get<LocalAccountSnapshot>());
             if(attendance)
@@ -408,6 +429,7 @@ public static class NativeFinishedModule
                 // 推送模板里没有 N2110，跟在另一个活动状态之后补发。
                 if(push.Opcode==538&&await LocalWeeklyMissionModule.PushAsync(context,packet.Sequence,true,token))sent++;
             }
+            if(ReferenceEquals(pushes,AfterOpening))await SendFissure(context,packet.Sequence,token);
             await context.RecordResultAsync("NativeFinishedPushes",$"{when}=1/{packet.Opcode}; count={sent}");
         }
         // 0/413 商城积分：模板是 0，换成账号钱包里的真实积分。
@@ -426,7 +448,7 @@ public static class NativeFinishedModule
                         characterLimits:context.CharacterCashPurchaseLimits,policies:context.CashPurchasePolicies,
                         characterPolicies:context.CharacterCashPurchasePolicies);
             }
-            return NativeFinishedModule.PushBody(push,account,schedule,snapshot.Get<LocalAssetsSnapshot>());
+            return NativeFinishedModule.PushBody(push,account,schedule,snapshot.Get<LocalAssetsSnapshot>(),snapshot.Get<LocalChannelState>());
         }
         private static bool InTown(GameSession session)=>
             session.Snapshot.Get<LocalDungeonState>()?.Phase is null or LocalDungeonPhase.Idle;

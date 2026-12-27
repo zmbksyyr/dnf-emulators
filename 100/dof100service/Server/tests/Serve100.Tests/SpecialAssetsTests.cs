@@ -4,6 +4,7 @@ using Serve100.Game;
 using Serve100.Host;
 using Serve100.Infrastructure.Resources;
 using Serve100.Protocol;
+using Serve100.Protocol.Native;
 
 namespace Serve100.Tests;
 
@@ -21,6 +22,7 @@ internal static class SpecialAssetsTests
         yield return("Special explicit PVF subtype mapping and bounded ordinary creation",Templates);
         yield return("Actor native Mode1 actual two skill trees and independent pet endpoint",Actor);
         yield return("Avatar native lifetime replaces quality in bag worn and actor without mutating stored identity",AvatarLifetime);
+        yield return("Avatar native appearance omits expired rows only from town and roster summaries",AvatarAppearanceExpiry);
         yield return("Aura skin slot11 normal aura source unlock swap rejection and complete identity preservation",AuraMoves);
     }
     internal static LocalSpecialTemplate Template(LocalSpecialItemKind kind,ushort slot=0,uint id=100)=>new(id,kind,kind==LocalSpecialItemKind.Pet?(ushort)26:kind==LocalSpecialItemKind.PetArtifact?(ushort)27:slot,
@@ -114,7 +116,9 @@ internal static class SpecialAssetsTests
             var view=LocalSpecialAssetsModule.EquipmentView(row with {Location=3},now);
             var actor=LocalEquipmentPackets.ActorRow(view);
             Check.Equal(expected,BinaryPrimitives.ReadInt32LittleEndian(actor.AsSpan(5)));
-            Check.Equal(expected,BinaryPrimitives.ReadInt32LittleEndian(LocalEquipmentPackets.NativeActorRow(view).AsSpan(5)));
+            var native=LocalEquipmentPackets.NativeActorRow(view);
+            Check.Equal(expected,BinaryPrimitives.ReadInt32LittleEndian(native.AsSpan(5)));
+            Check.Equal(expiry??0,(long)BitConverter.ToInt32(native,31+8+view.AvatarSockets.Length+view.AvatarColors.Length));
             Check.Bytes(saved,row.Core153.ToArray());Check.Equal(permanent.InstanceId,row.InstanceId);Check.Equal(permanent.Avatar,row.Avatar);
             Check.Equal(482811653u,row.Attributes.QualitySeed);
             int later=seconds==0?0:seconds>60?seconds-60:-1;
@@ -125,6 +129,36 @@ internal static class SpecialAssetsTests
         var artifact=Asset(LocalSpecialItemKind.PetArtifact);
         Check.Equal(artifact.Attributes.QualitySeed,BinaryPrimitives.ReadUInt32LittleEndian(LocalSpecialAssetsPackets.Core(LocalSpecialAssetsModule.ItemView(artifact,now)).AsSpan(6)));
         return Task.CompletedTask;
+    }
+    private static Task AvatarAppearanceExpiry()
+    {
+        bool previous=NativeGameCodec.Enabled;
+        NativeGameCodec.Enabled=true;
+        try
+        {
+            var now=DateTimeOffset.FromUnixTimeSeconds(1800000000);
+            LocalEquipmentView Avatar(ushort slot,long? expiry)
+            {
+                var item=Asset(LocalSpecialItemKind.Avatar,slot,401500000u+slot);
+                return LocalSpecialAssetsModule.EquipmentView(item with {Location=3,Template=item.Template with {WornSlot=slot},
+                    Attributes=item.Attributes with {ExpiresAt=expiry},Avatar=item.Avatar! with {Option=0}},now);
+            }
+            var permanent=Avatar(0,null);
+            var expired=Avatar(1,now.ToUnixTimeSeconds());
+            var active=Avatar(9,now.ToUnixTimeSeconds()+1);
+            var weapon=new LocalEquipmentView(12,27098,123456,10,new byte[119]);
+            var hero=new LocalCharacterView(1,"TEST",0,100,0,0,new byte[92],true){Worn=[permanent,expired,active,weapon]};
+            var visible=hero with {Worn=[permanent,active,weapon]};
+            var town=LocalEntryPackets.Mode0(hero);
+            var roster=LocalEntryPackets.Roster([hero]);
+            Check.Equal((byte)3,town[160]);
+            Check.Equal((byte)3,roster[32]);
+            Check.Bytes(LocalEntryPackets.Mode0(visible),town);
+            Check.Bytes(LocalEntryPackets.Roster([visible]),roster);
+            Check.True(LocalEntryPackets.Mode1(hero,true).AsSpan().IndexOf(LocalEquipmentPackets.NativeActorRow(expired))>=0);
+            return Task.CompletedTask;
+        }
+        finally{NativeGameCodec.Enabled=previous;}
     }
     private static Task Moves()
     {

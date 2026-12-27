@@ -212,7 +212,7 @@ public static class LocalDungeonDropRules
         string deathKey=passive?LocalDungeonCombatRules.PassiveKey(run,room,actor):LocalDungeonCombatRules.DeathKey(run,room,actor);
         return selected.Select((reward,index)=>
         {
-            if(run.Definition?.Id==LocalWisdomRules.Dungeon&&reward.Template is {TemplateId:490020105,WeeklyDeletionDay:4} template)
+            if(LocalWisdomRules.Supported(run.Definition?.Id)&&reward.Template is {TemplateId:490020105,WeeklyDeletionDay:4} template)
                 reward=reward with {ExpiresAt=reward.ExpiresAt??LocalGiftBoxRules.Grant(template,reward.ItemCount,now??DateTimeOffset.UtcNow).Attributes.ExpiresAt};
             ValidateReward(reward);
             return new LocalDungeonGroundDrop(ObjectKey(actor,index),room.X,room.Y,actor,ownerActorKey,deathKey,reward)

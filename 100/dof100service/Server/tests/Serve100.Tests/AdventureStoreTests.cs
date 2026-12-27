@@ -1,5 +1,7 @@
+using System.Collections.Immutable;
 using Microsoft.Data.Sqlite;
 using Serve100.Game;
+using Serve100.Infrastructure.Resources;
 using Serve100.Infrastructure.Storage;
 
 namespace Serve100.Tests;
@@ -22,7 +24,10 @@ internal static partial class AdventureStoreTests
         yield return("Adventure trait apply, initialize, rollback and relogin persist only adventure_arad Traits",Traits);
         yield return("Adventure native 1795 frames, relogin 1878 restore and initialization order",NativeTraits);
         yield return("Adventure native squad save, party, battle stop and collection rows",NativeSquads);
+        yield return("Adventure native member progression, wallet, capsule retry and relogin",NativeMemberProgress);
+        yield return("Adventure native first hero capsule uses the owned max-level character and its creation",NativeFirstHero);
         yield return("Adventure shop C1406 spends valor and coins, grants items and keeps the expedition document",ShopPurchase);
+        yield return("Adventure Gabriel C1803 buys the open offer once, grants its box and C1804 closes",GabrielPurchase);
         yield return("Adventure legacy mercenary document folds into adventure_arad once and squads survive relogin",FoldLegacy);
         yield return("Adventure login observation counts days, valor and the daily rotation without touching other fields",Observe);
         yield return("Raid squad kinds persist per account with the saving character frame",RaidSquads);
@@ -33,7 +38,9 @@ internal static partial class AdventureStoreTests
         [[11],[22],[33],[44]],1,1000,1,2000,1,10,100,10000,100,150)
     {
         Shop=[new(0,10303908,1,1,7,new(10303908,LocalItemKind.Stackable,65,120,ushort.MaxValue,10,0,1,ushort.MaxValue,new('A',64))),
-            new(3,10316425,1,60,10,new(10316425,LocalItemKind.Stackable,65,120,ushort.MaxValue,10,0,1,ushort.MaxValue,new('B',64)))]
+            new(3,10316425,1,60,10,new(10316425,LocalItemKind.Stackable,65,120,ushort.MaxValue,10,0,1,ushort.MaxValue,new('B',64)))],
+        GabrielItems=ImmutableDictionary<uint,LocalItemTemplate>.Empty.Add(10316619,
+            new(10316619,LocalItemKind.Stackable,65,120,ushort.MaxValue,10,0,1,ushort.MaxValue,new('C',64)))
     };
     private static readonly DateTimeOffset Start=new(2030,4,3,5,59,59,TimeSpan.FromHours(8));
 
@@ -41,7 +48,9 @@ internal static partial class AdventureStoreTests
     {
         public DateTimeOffset Now=Start;
         public LocalGmGameTests.Fixture Fixture=>f;
-        public LocalAdventureExecutor Executor=>new(f.Store,Rules,new FoundationExecutor(),()=>Now);
+        public ILocalProgressionCatalog? Progression;
+        public ILocalSkillCatalog? Skills;
+        public LocalAdventureExecutor Executor=>new(f.Store,Rules,new FoundationExecutor(),()=>Now,Progression,Skills);
         private ushort _sequence;
         public ushort Sequence=>_sequence;
         private LocalAdventureReceipt? _receipt;
@@ -317,6 +326,82 @@ internal static partial class AdventureStoreTests
         var again=await s.Reopen();
         var profile=(await again.Send(1395,again.Fixture.Account.Selected!.Id)).Profile!;
         Check.Equal((3u,40),(profile.Valor,profile.Mercenary.Tokens));
+    }
+
+    private static async Task GabrielPurchase()
+    {
+        using var scope=LocalAccountContext.Use("adventure03");
+        var s=await Create("gabriel");
+        Sql(s,"""
+            INSERT INTO native_account_doc(account_id,domain,payload,updated_utc)
+            SELECT native_id,'adventure_arad',
+              '{"Roles":[],"Parties":[],"Capsules":0,"GoldRecruits":0,"FreeRecruit":false,"Normal":{"Tokens":500,"LoginDay":0},"Gabriel":{"Day":20261224,"DailyOpens":1,"Open":true,"Item":10316619,"Price":70,"Purchased":0}}','x'
+            FROM s9a1_accounts
+            """);
+        Check.Equal(1L,(long)Sql(s,"SELECT json_extract(payload,'$.Gabriel.Open') FROM native_account_doc WHERE domain='adventure_arad'")!);
+        Check.Equal(500L,(long)Sql(s,"SELECT json_extract(payload,'$.Normal.Tokens') FROM native_account_doc WHERE domain='adventure_arad'")!);
+        var again=await s.Reopen();
+        Check.Equal(1L,(long)Sql(again,"SELECT json_extract(payload,'$.Gabriel.Open') FROM native_account_doc WHERE domain='adventure_arad'")!);
+        var before=await again.Read();
+        Check.True(before.Gabriel is {Open:true,Item:10316619u,Price:70,Purchased:0},before.Gabriel?.ToString()??"null");
+        Check.Equal(500,before.Tokens);
+        var body=BitConverter.GetBytes(10316619u);
+        var bought=await again.Send(1803,0,payload:body);
+        Check.Equal(430,bought.Result!.State.Normal.Tokens);
+        Check.True(bought.Result.State.Gabriel is {Purchased:1,Open:true});
+        Check.True(LocalItemRules.All(bought.Assets!).Any(i=>i.Template.TemplateId==10316619&&i.Count==1));
+        await again.Send(1803,0,false,payload:body);
+        await again.Send(1804,0,payload:[]);
+        Check.True((await again.Read()).Gabriel is {Open:false,Item:0u,Price:0,Purchased:0});
+        var reopened=await again.Reopen();
+        var after=await reopened.Read();
+        Check.Equal(430,after.Tokens);
+        Check.True(after.Gabriel is {Open:false,Purchased:0});
+    }
+
+    internal static IEnumerable<(string,Func<Task>)> FullCases()
+    {
+        yield return("Adventure growth capsule C1491 claims units, adds character exp and spends native capsule",GrowthCapsule);
+    }
+
+    private static async Task GrowthCapsule()
+    {
+        using var scope=LocalAccountContext.Use("adventure04");
+        using var pvf=new PvfResourceProvider(Path.Combine(Program.ExternalFixtures,"Script.pvf"),
+            Path.Combine(Program.ExternalFixtures,"Client100Profile.json"));
+        var progression=new LocalProgressionCatalog(pvf);progression.Prepare([0]);
+        var skills=new LocalSkillCatalog(pvf);skills.Prepare([0]);
+        var s=await Create("capsule");
+        const string me="(SELECT native_id FROM s9a1_accounts WHERE local_key='adventure04')";
+        Sql(s,"INSERT INTO native_adventure_growth_capsule(account_id,experience) SELECT native_id,23382990 FROM s9a1_accounts WHERE local_key='adventure04'");
+        s.Progression=progression;s.Skills=skills;
+        var grown=s.Fixture.Account.Selected!;
+        await s.Fixture.Save(grown with {Level=100},s.Fixture.Assets);
+        await s.Send(1491,accepted:false);
+        grown=s.Fixture.Account.Selected! with {Level=1};
+        await s.Fixture.Save(grown,s.Fixture.Assets);
+        var opened=await s.Send(1395,s.Fixture.Account.Selected!.Id);
+        Check.Equal((ulong)23382990,opened.Profile!.CapsuleExperience);
+        long beforeAccountExp=(long)Sql(s,$"SELECT experience FROM native_adventure_account WHERE account_id={me}")!;
+        var claimed=await s.Send(1491);
+        Check.Equal(0UL,claimed.Profile!.CapsuleExperience);
+        Check.True(claimed.Account.Selected!.Gameplay.Progression.Experience-grown.Gameplay.Progression.Experience==2_000_000UL);
+        Check.True(claimed.Account.Selected.Level>1);
+        Check.Equal(0L,(long)Sql(s,$"SELECT experience FROM native_adventure_growth_capsule WHERE account_id={me}")!);
+        Check.True((long)Sql(s,$"SELECT experience FROM native_adventure_account WHERE account_id={me}")!>beforeAccountExp);
+        await s.Send(1491,accepted:false);
+        var again=await s.Reopen();
+        again.Progression=progression;again.Skills=skills;
+        var after=await again.Send(1395,again.Fixture.Account.Selected!.Id);
+        Check.Equal(0UL,after.Profile!.CapsuleExperience);
+        // 一次最多领十份。同序号重试时仍有两份可领，不能把它们也用掉。
+        await again.Fixture.Save(again.Fixture.Account.Selected! with {Level=99},again.Fixture.Assets);
+        Sql(again,$"UPDATE native_adventure_growth_capsule SET experience={12*LocalAdventureGrowthCapsule.Unit} WHERE account_id={me}");
+        var first=await again.Send(1491);
+        Check.Equal(2*LocalAdventureGrowthCapsule.Unit,first.Profile!.CapsuleExperience);
+        Check.Equal("Repeated",(await again.Send(1491,accepted:false,sequence:again.Sequence)).Reason!);
+        Check.Equal((long)(2*LocalAdventureGrowthCapsule.Unit),(long)Sql(again,$"SELECT experience FROM native_adventure_growth_capsule WHERE account_id={me}")!);
+        Check.Equal(0UL,(await again.Send(1491)).Profile!.CapsuleExperience);
     }
 
     private static async Task FoldLegacy()

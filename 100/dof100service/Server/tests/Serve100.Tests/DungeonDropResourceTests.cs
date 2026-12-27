@@ -102,6 +102,7 @@ internal static partial class DungeonDropResourceTests
     private static readonly Guid RunId=Guid.Parse("12345678-1234-5678-90ab-1234567890ab");
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("Storm Lane 12171 drops bind only the loaded combat layer actors",StormLaneStoryDrops);
         yield return ("Synthetic ground resources reject malformed rows special detail and unprepared level expansion",InvalidSources);
         yield return ("Equipment effect scopes do not become instance expiration or character ownership",EquipmentEffectScopes);
         yield return ("Static equipment evolution recipes preserve source acquisition without granting their output",EquipmentEvolutionRecipe);
@@ -207,6 +208,33 @@ internal static partial class DungeonDropResourceTests
                 }
             }
         }
+    }
+    private static Task StormLaneStoryDrops()
+    {
+        var layer=new LocalDungeonRoom(1,0,100000488,[..Enumerable.Repeat(new LocalDungeonMonster(1088,135,0),5)]);
+        var middle=new LocalDungeonRoom(1,0,100000487,[..Enumerable.Repeat(new LocalDungeonMonster(210,135,0),5)])
+            {CinematicLayer=layer};
+        var start=new LocalDungeonRoom(0,0,100000486,[new(210,135,0)]);
+        var definition=new LocalDungeonDefinition(100000196,96,0,2,0,start)
+            {Rooms=[start,middle],ResourceHash=DefinitionHash,BasisLevel=135,QuestConnections=[12171]};
+        string ground=NativeGoldGround.Replace("1 5 10000","1 135 10000",StringComparison.Ordinal)
+            .Replace("5 0 3","135 35 3",StringComparison.Ordinal);
+        var drops=LocalDungeonDropCatalog.Parse("[gold drop ref table]\n135 100 0\n",ground,[Candidate()],[definition]);
+        var run=new LocalDungeonState(Guid.NewGuid(),1,1,LocalDungeonPhase.Ready,182,[definition.Id],definition)
+            {RunId=RunId,Room=middle,InitializedRooms=[(0,0),(1,0)]};
+        ushort basis=LocalDungeonNavigation.ActorBase(run);
+        Check.Equal(100U,drops.Roll(run,basis,middle.Monsters[0]).Single().Gold);
+        var pending=run with {InCinematicLayer=true,ClearedRooms=run.ClearedRooms.Add((1,0))};
+        var loaded=pending with {InitializedLayers=pending.InitializedLayers.Add((1,0))};
+        ushort first=LocalDungeonNavigation.SceneActorBase(loaded);
+        Check.Equal((ushort)(basis+5),first);
+        for(int i=0;i<5;i++)
+            Check.Equal(100U,drops.Roll(loaded,(ushort)(first+i),layer.Monsters[i]).Single().Gold);
+        Check.Throws<InvalidDataException>(()=>drops.Roll(pending,first,layer.Monsters[0]));
+        Check.Throws<InvalidDataException>(()=>drops.Roll(loaded,basis,layer.Monsters[0]));
+        Check.Throws<InvalidDataException>(()=>drops.Roll(loaded,first,middle.Monsters[0]));
+        Check.Throws<InvalidDataException>(()=>drops.Roll(loaded,(ushort)(first+5),layer.Monsters[0]));
+        return Task.CompletedTask;
     }
     private static LocalDungeonDefinition Definition(byte level=5,string hash=DefinitionHash,byte type=0)
     {

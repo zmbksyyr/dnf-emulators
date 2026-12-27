@@ -51,6 +51,14 @@ internal static class GmMarketTests
         Check.Equal("53",mine[1].GetProperty("id").GetString());
         var stall=Page(new(){{"venue","stall"},{"item","102"}}).GetProperty("offers");
         Check.Equal("55",stall.EnumerateArray().Single().GetProperty("id").GetString());
+        var writable=JsonSerializer.SerializeToElement(GmWebService.ReadMarket(db,tx,4,20,new(),true));
+        Check.True(writable.GetProperty("canWrite").GetBoolean());
+        Check.True(writable.GetProperty("offers").EnumerateArray().All(offer=>!offer.GetProperty("editable").GetBoolean()));
+        Check.True(JsonSerializer.SerializeToElement(GmWebService.ReadMarket(db,tx,4,20,new(){{"venue","stall"}},true))
+            .GetProperty("readOnly").GetBoolean());
+        foreach(string venue in new[]{"stall","auction"})
+            Check.Throws<InvalidDataException>(()=>GmWebService.ParseMarket("local",4,JsonSerializer.SerializeToElement(new
+                {venue,requestId=Guid.NewGuid(),revision="1",action="withdraw",listingId="55"})));
         foreach(var (field,value) in new[]{("mine","1"),("venue","other"),("offset","-1"),("item","4294967296"),("item","1,2")})
             Check.Throws<InvalidDataException>(()=>Page(new(){{field,value}}));
         return Task.CompletedTask;

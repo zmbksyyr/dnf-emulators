@@ -14,4 +14,5 @@ public sealed record LocalAncientHeroLuckyBoxDefinition(LocalItemTemplate Source
 public interface ILocalAncientHeroLuckyBoxCatalog
 {
     LocalAncientHeroLuckyBoxDefinition? FindLuckyBox(uint template);
+    LocalAncientHeroLuckyBoxDefinition? FindLuckyBox(uint template, ushort characterId) => FindLuckyBox(template);
 }

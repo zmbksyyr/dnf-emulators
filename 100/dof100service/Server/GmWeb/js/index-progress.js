@@ -1,1 +1,27 @@
-(()=>{const t=document.createElement("aside");t.className="index-progress",t.hidden=!0,t.setAttribute("role","status"),t.setAttribute("aria-live","polite"),t.innerHTML='<strong>正在更新游戏资源</strong><span class="index-stage"></span><progress max="100"></progress><small></small><button type="button" hidden>重试</button>',document.body.append(t);const c=t.querySelector("strong"),n=t.querySelector("span"),r=t.querySelector("progress"),a=t.querySelector("small"),o=t.querySelector("button");let i=!1;o.onclick=async()=>{o.disabled=!0;try{if(!(await fetch("/api/resource-progress/retry",{method:"POST",headers:{"X-GM-Request":"1"}})).ok)throw Error("重试失败，请检查客户端配置");n.textContent="正在重新检查资源…",d.refresh()}catch(s){n.textContent=s.message}finally{o.disabled=!1}};async function u(){const s=new AbortController,f=setTimeout(()=>s.abort(),1e4);try{const l=await fetch("/api/resource-progress",{signal:s.signal});if(!l.ok)throw Error();const e=await l.json();if(e.state==="building"||e.state==="failed"){if(i=!0,t.hidden=!1,c.textContent=e.state==="failed"?"游戏资源更新失败":"正在更新游戏资源",n.textContent=e.stage,o.hidden=e.state!=="failed",e.total>0?(r.value=e.completed/e.total*100,a.textContent=`当前步骤 ${e.completed.toLocaleString()} / ${e.total.toLocaleString()}（${Math.floor(r.value)}%）`):(r.removeAttribute("value"),a.textContent=e.state==="failed"?"修复资源或重新选择客户端后，可点击重试。":"处理中，请稍候…"),r.hidden=e.state==="failed",e.state==="failed")return!1}else if(e.state==="complete")return i&&(c.textContent="游戏资源更新完成",n.textContent="正在刷新列表…",r.value=100,r.hidden=!1,a.textContent="",o.hidden=!0,setTimeout(()=>location.reload(),600)),!1;return e.state==="idle"?5e3:1e3}catch(l){throw i&&(a.textContent="正在等待连接恢复…"),l}finally{clearTimeout(f)}}const d=GmPolling.create(u,{interval:1e3});d.refresh()})();
+"use strict";
+// 只在发起重建的页面显示进度，不重载其他管理员正在编辑的页面。
+(() => {
+    let report;
+    const poll = GmPolling.create(async () => {
+        if (!report) return false;
+        const result = await api("resource-progress");
+        if (!report) return false;
+        if (result.state === "building") {
+            const count = result.total ? " · " + result.completed + " / " + result.total : "";
+            report(result.stage + count);
+        }
+        return 1000;
+    }, {interval:1000});
+    window.GmRefreshServerIcons = async function(onProgress) {
+        report = onProgress;
+        report("正在检查服务端图标索引…");
+        poll.refresh();
+        try {
+            const result = await api("resource-progress/retry", {}, 120000);
+            if (result.state !== "complete") throw Error(result.stage);
+            return result.stage;
+        } finally {
+            report = null;
+        }
+    };
+})();

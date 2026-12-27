@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace Serve100.Game;
 
-public enum LocalEquipmentCraftMethod { Reinforce,Amplify,Forge,Enchant,Ticket,Remodel,Inherit,TextureChange }
+public enum LocalEquipmentCraftMethod { Reinforce,Amplify,Forge,Enchant,Ticket,Remodel,Inherit,TextureChange,BlackCrowRemodel,Fuse,Separate,Residue,BlackCrowSelect,BlackCrowTransfer }
 public enum LocalEquipmentTicketKind { Reinforce,Amplify,Book,Forge,PortableReinforce,PortableAmplify,PortableForge,PortableInherit,PortableTextureChange }
 public sealed record LocalEquipmentTicketDefinition(uint TemplateId,LocalEquipmentTicketKind Kind,byte Level,
     ImmutableArray<(int Value,int Weight)> RandomValues,string ResourceHash)
@@ -98,6 +98,16 @@ public sealed record LocalEquipmentCraftCommand(ushort Sequence,LocalEquipmentCr
     public byte TextureType {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public uint TextureDeviceId {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public uint FusionMaterial {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public LocalChannelKind FusionChannel {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public int BlackCrowSecondDraw {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public int BlackCrowThirdDraw {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public uint BlackCrowOutput {get;init;}
 }
 public sealed record LocalEquipmentBookLevel(int Required,int Actual);
 public sealed record LocalEquipmentCraftInput(LocalEquipmentCraftCommand Command,Guid InstanceId,int Draw,
@@ -115,6 +125,8 @@ public sealed record LocalEquipmentCraftResult(bool Succeeded,byte PreviousLevel
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public LocalEquipmentTicketKind? Consumable {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public uint BlackCrowOption {get;init;}
 }
 public sealed record LocalEquipmentCraftPlan(LocalAssetsSnapshot Assets,LocalEquipmentCraftResult Result);
 
@@ -170,6 +182,11 @@ public static partial class LocalEquipmentCraftRules
         ILocalEquipmentCraftCatalog catalog,ILocalItemTemplates templates,int draw,int rewardSeed=0)
     {
         if(!before.Current(account))throw new LocalEntryLeaseException();RequireTown(account);
+        if(command.Method==LocalEquipmentCraftMethod.BlackCrowRemodel)return PlanBlackCrow(account,before,command,catalog,draw);
+        if(command.Method is LocalEquipmentCraftMethod.BlackCrowSelect or LocalEquipmentCraftMethod.BlackCrowTransfer)
+            return PlanBlackCrowTools(account,before,command,catalog);
+        if(command.Method is LocalEquipmentCraftMethod.Fuse or LocalEquipmentCraftMethod.Separate or LocalEquipmentCraftMethod.Residue)
+            return PlanFusion(account,before,command,catalog,rewardSeed);
         var inventory=LocalItemRules.All(before);
         if(command.Method==LocalEquipmentCraftMethod.TextureChange)
             return PlanTextureChange(account,before,command,catalog,inventory);
@@ -190,6 +207,16 @@ public static partial class LocalEquipmentCraftRules
         if(consumable is null)catalog.RequireAccess(account.Selected!,command);
         var source=inventory.SingleOrDefault(row=>row.Location==command.List && row.Slot==command.Slot)
             ??throw new InvalidDataException("Crafting equipment slot is empty");
+        // 旧迁移档从 native_item_growth 读了附魔属性，却没填核心 14..18。
+        // 仅在重附魔时兼容全空的旧镜像；非零冲突、锁定和其余未知字段仍照常拒绝。
+        if(command.Method==LocalEquipmentCraftMethod.Enchant&&source.Attributes.Enchantment!=0&&source.Raw119.Length==119
+            &&source.Raw119.AsSpan(14,5).IndexOfAnyExcept((byte)0)<0)
+        {
+            var raw=source.Raw119.ToArray();
+            BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(14),source.Attributes.Enchantment);
+            raw[18]=source.Attributes.EnchantUpgradeCount;
+            source=source with {Raw119=raw.ToImmutableArray()};
+        }
         if(!(command.Method==LocalEquipmentCraftMethod.Remodel?Remodelable(source):Craftable(source,true))
             || source.Location==0 && source.Slot>LocalItemRules.BagLastSlot(source,before)
             || command.TemplateId!=0 && command.TemplateId!=source.Template.TemplateId
@@ -251,6 +278,10 @@ public static partial class LocalEquipmentCraftRules
                 long chance=(100000L-quote.FailureWeight)*(100000L+consumable.SuccessBonus)/100000;
                 quote=quote with {Gold=0,MaterialId=consumable.TemplateId,MaterialCount=1,FailureWeight=100000-(int)Math.Min(chance,100000)};
             }
+            // 热更新：GM 覆盖强化/增幅成功率（十万分比）；按目标等级查表，覆盖 PVF 与强化器/便携装置计算后的最终成功率。
+            if((command.Method is LocalEquipmentCraftMethod.Reinforce or LocalEquipmentCraftMethod.Amplify)
+                &&LocalHotUpdateOverrides.UpgradeSuccessWeight(command.Method==LocalEquipmentCraftMethod.Reinforce?"reinforce":"amplify",old+1,account.Selected!.Id) is int successWeight and >=0)
+                quote=quote with {FailureWeight=100000-Math.Clamp(successWeight,0,100000)};
             quote=LocalUpgradePotion.Apply(account.Selected!.Gameplay,command.Method,quote,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
             if(command.Method==LocalEquipmentCraftMethod.Remodel)
             {

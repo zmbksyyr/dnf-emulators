@@ -9,9 +9,12 @@ internal static class LegacyRaidDungeonTests
     {
         yield return ("Luke and Anton fixed entrances preserve unranked actors, boss, tickets and fatigue",Parse);
         yield return ("Siroco challenge daily attempts and weekly account roster",SirocoLimits);
+        yield return ("Normal Fiend clear grants once after rollback, with weekly song limits",LocalDungeonSettlementTests.NormalFiendClear);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
+        yield return ("Aeterna PVF real field battle, settlement and recovery",LocalDungeonSettlementTests.AeternaBattle);
+        yield return ("Dark Dimension PVF gates, 239 mazes, trace and courtyard linked clears",LocalDungeonSettlementTests.DarkDimensionPvF);
         yield return ("Actual Luke and Anton ordinary selectors admit 27 reachable resource mazes and Siroco challenge clears nine stages",Actual);
     }
     private static Task SirocoLimits()
@@ -192,5 +195,6 @@ internal static class LegacyRaidDungeonTests
             }
         }
         await LocalDungeonSettlementTests.SirocoStages(catalog,new LocalTownRoutes(resources));
+        await LocalDungeonSettlementTests.NormalFiendRoute(catalog,new LocalTownRoutes(resources),resources);
     }
 }

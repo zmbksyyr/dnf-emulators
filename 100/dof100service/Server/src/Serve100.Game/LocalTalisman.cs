@@ -48,9 +48,11 @@ public sealed record LocalTalismanState(Guid Owner,long Epoch,int Character,Immu
     public bool Current(LocalAccountSnapshot account)=>account.OwnerGuid==Owner&&account.Epoch==Epoch&&account.Selected?.Id==Character;
 }
 
-public enum LocalTalismanAction { Inventory,Open,Move,Sort,Socket,Unsocket,Compound,AutoCompound,Refine,Retune,Exchange,Upgrade }
+public enum LocalTalismanAction { Inventory,Open,Move,Sort,Socket,Unsocket,Compound,AutoCompound,Refine,Retune,Exchange,Upgrade,Select }
+public sealed record LocalTalismanSelection(LocalGiftBoxDefinition Box,byte Category,byte Subcategory);
 public sealed record LocalTalismanCommand(LocalTalismanAction Action):SessionCommand
 {
+    public LocalTalismanSelection? Selection {get;init;}
     public byte Family {get;init;}
     public byte Mode {get;init;}
     public bool IncludeOwn {get;init;}
@@ -63,6 +65,7 @@ public sealed record LocalTalismanCommand(LocalTalismanAction Action):SessionCom
     // 移动：目标槽 FFFF 表示由服务器找空位。
     public byte SourceList {get;init;}
     public byte DestinationList {get;init;}
+    public bool ReverseUnequip {get;init;}
 }
 public sealed record LocalTalismanAward(LocalTalismanRow Row,bool Upgraded);
 public sealed record LocalTalismanOutcome(string Status,string? Reason=null,LocalTalismanState? State=null,
@@ -79,7 +82,7 @@ public sealed class LocalTalismanException(string message):Exception(message);
 public sealed partial class LocalTalismanRules
 {
     public const uint NightDust=10317419,Cordierite=10312876,RefineShard=490014022,Retuner=10317421,
-        RuneCompounder=10317914,StigmaCompounder=10317913;
+        RuneCompounder=10317914,StigmaCompounder=10317913,StigmaSelectionBox=490019755;
     private readonly ImmutableDictionary<uint,LocalRuneEntry> _entries;
     private readonly Dictionary<(byte,byte),LocalRuneEntry[]> _pools;
     private readonly Dictionary<(byte,byte,byte),LocalRuneCompoundRule> _compound;
@@ -97,6 +100,11 @@ public sealed partial class LocalTalismanRules
     }
     public int Count=>_entries.Count;
     public LocalRuneEntry? Find(uint template)=>_entries.GetValueOrDefault(template);
+    public LocalRuneEntry? SelectionEntry(LocalGiftBoxDefinition box,LocalGiftBoxCategory category,uint target)
+        =>box is {Template.TemplateId:StigmaSelectionBox,SelectionCount:1,RandomUse:false,Usage:null,Materials.IsEmpty:true}
+            &&category is {UnavailableReason:null,RequiredItems.IsEmpty:true}
+            &&category.Rewards.Any(r=>r.TemplateId==target&&r.Count==1)
+            &&Find(target) is {Family:2,Rarity:3} entry?entry:null;
     public LocalRuneCompoundRule? Compound(byte family,byte mode,int rarity)=>_compound.GetValueOrDefault((family,mode,(byte)rarity));
     public LocalRuneDrawRule? Draw(LocalRuneBox box)=>_draws.GetValueOrDefault((box.Family,box.Mode));
 
@@ -246,6 +254,18 @@ public sealed partial class LocalTalismanRules
 
         switch(request.Action)
         {
+            case LocalTalismanAction.Select when request.Slots is [var slot]&&request.Selection is {} selection:
+            {
+                var box=selection.Box;
+                var source=Stack(slot,StigmaSelectionBox,1);
+                LocalGiftBoxRules.ValidateSource(character,before,source,box,now);
+                // 目录坐标按礼盒的职业展示顺序排列，并非角色的内部职业编号。
+                var category=box.Categories.FirstOrDefault(c=>c.Index==selection.Category&&c.SubIndex==selection.Subcategory);
+                if(category is null||SelectionEntry(box,category,request.Target) is not {} entry)
+                    throw new LocalTalismanException("所选护石不在该礼盒分类中。");
+                awards.Add(new(Create(rows,entry,random),false));
+                break;
+            }
             case LocalTalismanAction.Open when request.Slots is [var slot]:
             {
                 var source=before.Items.SingleOrDefault(x=>x.Location==0&&x.Slot==slot)??throw new LocalTalismanException("礼盒不存在。");
@@ -272,6 +292,8 @@ public sealed partial class LocalTalismanRules
                         throw new LocalTalismanException("没有可用的护石位置。");
                     byte list=remove?(byte)46:(byte)3;
                     var other=rows.Any(x=>x.List==list&&x.Slot==to)?Take(list,to):null;
+                    if(request.ReverseUnequip&&other is not null)
+                        throw new LocalTalismanException("护石栏位置已被占用，请重新打开背包。");
                     Replace(source,source with {List=list,Slot=to});
                     if(other is not null)Replace(other,other with {List=source.List,Slot=source.Slot});
                     ushort body=remove?source.Slot:to;

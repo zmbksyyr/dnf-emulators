@@ -9,6 +9,20 @@ public sealed record LocalActiveQuestWire(ushort Id,uint Remaining);
 public sealed record LocalQuestAcceptItemWire(ushort Slot,uint Template,uint Count);
 public static class LocalQuestsPackets
 {
+    // N703: completed story book chapters, not the ordinary quest bit map.
+    public static byte[] StoryBooks(IEnumerable<ushort> completed)
+    {
+        var entries=completed.Where(id=>id is >0 and <30000).Distinct().Order().ToArray();
+        var body=new byte[4+48*entries.Length];
+        BinaryPrimitives.WriteUInt32LittleEndian(body,(uint)entries.Length);
+        for(int i=0;i<entries.Length;i++)
+        {
+            int offset=4+i*48;
+            body[offset]=1;
+            BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(offset+4),entries[i]);
+        }
+        return body;
+    }
     public static ushort ReadId(ReadOnlySpan<byte> body,ushort opcode)
     {
         if(body.Length==2)return BinaryPrimitives.ReadUInt16LittleEndian(body);

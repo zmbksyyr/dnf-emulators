@@ -48,7 +48,7 @@ public static class LocalCashCartRules
         for(int i=0;i<cashOffers.Length;i++)if(cashOffers[i].NameTag is {} tag)
         {
             var offer=cashOffers[i];
-            if(cashLines.Length!=1||ordinaryLines[i].PurchaseModel!=255||offer.TemplateId!=tag.Template.TemplateId||offer.Commodity!=tag.Commodity
+            if(cashLines.Length!=1||offer.TemplateId!=tag.Template.TemplateId||offer.Commodity!=tag.Commodity
                 ||offer.Cera!=tag.Cera||offer.Count!=1||offer.BonusItems.Length!=0||offer.RevivalCoins||offer.PetTemplate is not null
                 ||offer.AccountRestriction!=0||offer.CharacterRestriction!=0)
                 throw new InvalidDataException("Name tag requires its verified single immediate purchase");
@@ -101,6 +101,8 @@ public static class LocalCashCartRules
                     throw new InvalidDataException("Account cash purchase limit is reached");
                 purchases=purchases.SetItem(cashOffer.AccountRestriction,new(window.Start,bought));
             }
+            if(LocalGuildHongbaoRules.IsItem(cashOffer.TemplateId))
+                characterPurchases=LocalGuildHongbaoRules.CountPurchase(characterPurchases,cashOffer.Cera,purchaseTime);
             if(cashOffer.CharacterSlot is not null)
             {premiumState=LocalCharacterSlots.Buy(premiumState,cashOffer);continue;}
             if(cashOffer.BattlePass is not null)
