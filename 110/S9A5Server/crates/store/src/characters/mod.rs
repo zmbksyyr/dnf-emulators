@@ -143,13 +143,13 @@ impl Store {
         })
     }
 
-    pub fn import(&self, rows: &[Role]) -> Result<usize> {
+    pub fn import(&self, rows: &[Role], refresh: impl Fn(&mut Role) -> Result<()>) -> Result<usize> {
         self.write(|tx| {
             crate::migrations::require_current(tx)?;
             crate::accounts::require_account(tx, self.account_id())?;
             let mut count = 0;
             for r in rows {
-                let current = load_role(tx, self.account_id(), r.id)?;
+                let mut current = load_role(tx, self.account_id(), r.id)?;
                 ensure!(
                     !current.created
                         && !r.created
@@ -159,7 +159,15 @@ impl Store {
                         && current.grow == r.grow,
                     "旧技能档与目标角色不符"
                 );
-                count += write::import_skills(tx, self.account_id(), r)?;
+                // 只替换旧页提供的字段。按导入后的觉醒阶段读取同一事务中的交付记录。
+                current.stage = r.stage;
+                current.bonus_sp = r.bonus_sp;
+                current.bonus_tp = r.bonus_tp;
+                current.skills.clone_from(&r.skills);
+                self.skill_claims(tx, &mut current, None, false)?;
+                refresh(&mut current)?;
+                ensure!(current.id == r.id, "角色编号不可变更");
+                count += write::import_skills(tx, self.account_id(), &current)?;
             }
             Ok(count)
         })

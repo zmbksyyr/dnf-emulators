@@ -82,7 +82,7 @@ fn bound_account_rejects_foreign_roles_and_isolates_shared_records() -> Result<(
         assert_eq!(store.role_at_slot(0)?.id, 2);
         assert!(store.get(1).is_err());
         assert!(store.change(1, |_| Ok(())).is_err());
-        assert!(store.import(&[role(1)]).is_err());
+        assert!(store.import(&[role(1)], |_| Ok(())).is_err());
         assert!(store.delete_role(0, "Role1", |_| Ok(())).is_err());
         assert!(store.assets(1).is_err());
         assert!(store.asset_revision(1).is_err());
@@ -152,6 +152,30 @@ fn secondary_startup_seeds_only_empty_stores_and_preserves_both_rosters() -> Res
 }
 
 #[test]
+fn skill_import_rolls_back_prior_roles_if_later_validation_fails() -> Result<()> {
+    let store = Store::open(
+        std::path::Path::new(":memory:"),
+        AccountId(17),
+        &[(role(1), None), (role(2), None)],
+        false,
+    )?;
+    let mut pages = [role(1), role(2)];
+    pages[0].bonus_sp = 20;
+    pages[1].bonus_sp = 30;
+    let result = store.import(&pages, |current| {
+        anyhow::ensure!(current.id != 2, "第二个技能页无效");
+        Ok(())
+    });
+    assert!(result.is_err());
+    assert_eq!(store.get(1)?.bonus_sp, 0);
+    assert_eq!(store.get(2)?.bonus_sp, 0);
+    assert_eq!(store.import(&pages, |_| Ok(()))?, 2);
+    assert_eq!(store.get(1)?.bonus_sp, 20);
+    assert_eq!(store.get(2)?.bonus_sp, 30);
+    Ok(())
+}
+
+#[test]
 fn skill_import_requires_a_current_initialized_save_and_never_migrates_it() -> Result<()> {
     let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
     let file = Scratch(std::env::temp_dir().join(format!("store-import-{nonce}.sqlite")));
@@ -180,13 +204,13 @@ fn skill_import_requires_a_current_initialized_save_and_never_migrates_it() -> R
     assert!(Database::open_for_skill_import(&file.0, AccountId(23), false).is_err());
     let store = target()?.bind(owner)?;
     legacy.bonus_sp = 20;
-    assert_eq!(store.import(std::slice::from_ref(&legacy))?, 1);
-    assert_eq!(store.import(&[legacy])?, 0);
+    assert_eq!(store.import(std::slice::from_ref(&legacy), |_| Ok(()))?, 1);
+    assert_eq!(store.import(&[legacy], |_| Ok(()))?, 0);
     assert_eq!(store.get(5)?.bonus_sp, 20);
     let db = Connection::open(&file.0)?;
     db.execute_batch("DROP TABLE solo_runs;")?;
     assert!(target().is_err());
-    assert!(store.import(&[]).is_err());
+    assert!(store.import(&[], |_| Ok(())).is_err());
     Ok(())
 }
 
