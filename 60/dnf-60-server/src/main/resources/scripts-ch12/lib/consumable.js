@@ -64,7 +64,9 @@ function rule(itemId) {
   r.townEffect = (etcZero && animation) || expertTownPotion;
   r.expertTownPotion = expertTownPotion;
   r.fatigueEtcPotion = fatigueEtcPotion;
-  r.valid = r.valid || r.townEffect || fatigueEtcPotion;
+  // 契约道具（霸王/达人/拍卖行优惠券）：[etc] 0 且无动画，支持右键使用时直接激活账号会员。
+  r.premium = !!require('cashshop').premiumPurchase(itemId, 1);
+  r.valid = r.valid || r.townEffect || fatigueEtcPotion || r.premium;
   if (ruleCache.size > 4096) ruleCache.clear();
   ruleCache.set(itemId, r);
   return r;
@@ -108,6 +110,18 @@ function use(s, slot, wire) {
   if (!row || I.isEquipment(row.itemId) || row.count <= 0) return { ok: false };
   const r = rule(row.itemId);
   if (!r.valid || Number(s.ch.level) < r.minLevel) return { ok: false };
+  // 契约道具（霸王之契约/达人之契约/拍卖行优惠券）：消耗 1 个，立即延长账号会员并下发 0:66。
+  if (r.premium) {
+    const cs = require('cashshop');
+    const itemId = row.itemId;
+    const pp = cs.premiumPurchase(itemId, 1);
+    if (!pp) return { ok: false };
+    I.takeFrom(s, I.SPACE.BAG, slot, 1);
+    cs.grantPremium(s, pp.kind, pp.seconds);
+    cs.sendPremiumUpdate(s, pp.kind);
+    log.info('使用契约道具 item=' + itemId + ' kind=' + pp.kind + ' +' + pp.days + '天');
+    return { ok: true, itemId, effects: null, premium: pp };
+  }
   // 魔界抗疲劳秘药：疲劳值剩余 49 点以下才可使用（PVF 说明），城镇和副本都可用。
   if (r.fatigueEtcPotion) {
     const fp = FATIGUE_ETC_POTIONS[row.itemId];

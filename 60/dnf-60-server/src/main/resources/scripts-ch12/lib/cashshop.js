@@ -219,6 +219,10 @@ const PREMIUM_BINDINGS = Object.freeze({
   46: { term: 26, kind: 27 }, 47: { term: 27, kind: 27 },
   137: { term: 30, kind: 29 }, 193: { term: 30, kind: 29 },
   741: { term: 36, kind: 22 }, 742: { term: 37, kind: 27 },
+  2660012: { days: 30, kind: 22 }, // 霸王之契约 (30天)
+  2660013: { days: 30, kind: 27 }, // 达人之契约 (30天)
+  2660050: { days: 10, kind: 22 }, // 霸王之契约 (10天)
+  2660051: { days: 10, kind: 27 }, // 达人之契约 (10天)
 });
 
 /** etc/premiumlist.etc 各 [type] 的 [term]（天）。 */
@@ -237,13 +241,14 @@ function premiumTermDays() {
   return out;
 }
 
-/** 契约道具 → { kind, seconds }；无法解析（未定义期限）时返回 null。 */
+/** 契约道具 → { kind, days, seconds }；无法解析（未定义期限）时返回 null。 */
 function premiumPurchase(itemId, count) {
   const b = PREMIUM_BINDINGS[itemId];
   if (!b) return null;
-  const days = premiumTermDays()[b.term] || 0;
+  const days = b.days || premiumTermDays()[b.term] || 0;
   if (!days) return null;
-  return { kind: b.kind, seconds: days * 86400 * Math.max(1, Number(count) || 1) };
+  const totalDays = days * Math.max(1, Number(count) || 1);
+  return { kind: b.kind, days: totalDays, seconds: totalDays * 86400 };
 }
 
 /**

@@ -3,7 +3,7 @@
 param(
     [string]$Target = "root@192.168.1.25",
     [string]$PublicHost = "192.168.1.25",
-    [string]$Version = "1.2.7",
+    [string]$Version = "1.2.8",
     [switch]$SkipBuild,
     [switch]$SkipGameFiles,
     [switch]$BuildFull,

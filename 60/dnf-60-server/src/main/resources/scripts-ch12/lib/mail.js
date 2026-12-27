@@ -41,20 +41,24 @@ function claimGmMails(s) {
   const mails = db.query("SELECT * FROM mails WHERE character_id = ? AND claimed = 0 AND deleted = 0 AND sender_name = 'GM' AND (item_id > 0 OR gold > 0) ORDER BY id", s.ch.id);
   const rows = [];
   const done = [];
+  const premiumKinds = new Set();
   let gold = 0;
   for (const m of mails) {
-    const r = applyAttachment(s, m);
+    const r = applyAttachment(s, m, { activatePremium: true });
     if (!r) continue; // 背包满：保留邮件
     for (const x of r.rows) rows.push(x);
+    if (r.premiumKind) premiumKinds.add(r.premiumKind);
     gold += r.gold;
     done.push(Number(m.id));
   }
   if (done.length > 0) {
     s.flush();
     for (const id of done) db.exec('UPDATE mails SET claimed = 1, is_read = 1 WHERE id = ?', id);
-    log.info('领取 GM 邮件', done.length, '封，物品行', rows.length, '金币', gold);
+    const cs = require('cashshop');
+    for (const k of premiumKinds) cs.sendPremiumUpdate(s, k);
+    log.info('领取 GM 邮件', done.length, '封，物品行', rows.length, '金币', gold, premiumKinds.size ? ('契约 ' + Array.from(premiumKinds).join(',')) : '');
   }
-  return { claimed: done.length, rows, gold };
+  return { claimed: done.length, rows, gold, premiumKinds: Array.from(premiumKinds) };
 }
 
 // ============================================================================
@@ -80,22 +84,34 @@ function attachmentItem(m) {
 
 /**
  * 把一封邮件的附件放进背包并加金币（交易式，背包满返回 null 不改存档）。不改邮件行。
- * @returns {{rows:Array, gold:number}|null}
+ * @param {{activatePremium?:boolean}} [opts] activatePremium=true 时契约类 GM 附件直接激活账号会员而不入包
+ * @returns {{rows:Array, gold:number, premiumKind?:number}|null}
  */
-function applyAttachment(s, m) {
+function applyAttachment(s, m, opts) {
   const I = inv();
   const it = attachmentItem(m);
   let rows = [];
+  let premiumKind = 0;
   if (it) {
     if (I.isExpired(it)) it.count = 0; // 时限物品已过期：只领金币
-    else {
+    else if (opts && opts.activatePremium) {
+      const cs = require('cashshop');
+      const pp = cs.premiumPurchase(it.itemId, it.count);
+      if (pp) {
+        cs.grantPremium(s, pp.kind, pp.seconds);
+        premiumKind = pp.kind;
+      } else {
+        rows = I.storeAll(s, [it]);
+        if (!rows) return null;
+      }
+    } else {
       rows = I.storeAll(s, [it]);
       if (!rows) return null;
     }
   }
   const gold = Math.max(0, Number(m.gold || 0));
   if (gold > 0) I.addGold(s, gold);
-  return { rows, gold };
+  return { rows, gold, premiumKind };
 }
 
 function visible(m) {
