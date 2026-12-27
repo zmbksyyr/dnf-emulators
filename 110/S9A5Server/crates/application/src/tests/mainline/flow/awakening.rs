@@ -86,7 +86,7 @@ fn check_stages(job: u8, grow: u8, first: u16, second: [u16; 5], third: [u16; 5]
     let role = app.db.role_at_slot(slot)?;
     assert_eq!((role.job, role.grow, role.stage), (job, grow, 0));
     let cat = &app.resources.quests.native_quests;
-    // 通用 login 校验的是预置账号的 N1370。新角色用自己的 C4、C666 读回。
+    // 直接用当前创建的角色重选，读回 C4 和 C666。
     let rejoin = || -> Result<_> {
         let mut session = Session::new(11, 33102);
         app.dispatch(&mut session, 1, b"\x05\0\0\x0010001", 1)?;
