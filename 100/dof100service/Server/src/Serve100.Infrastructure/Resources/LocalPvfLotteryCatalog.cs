@@ -8,6 +8,8 @@ public sealed class LocalPvfLotteryCatalog:ILocalLotteryCatalog
     private readonly CommerceResourceTexts _resources;
     private readonly object _gate=new();
     private readonly HashSet<uint> _prepared=[];
+    private GiftResourceScript? _noticeParameters;
+    private readonly Dictionary<uint,byte?> _noticeLevels=[];
     private ImmutableDictionary<uint,LocalLotteryDefinition> _definitions=ImmutableDictionary<uint,LocalLotteryDefinition>.Empty;
     private ImmutableDictionary<uint,LocalItemTemplate> _templates=ImmutableDictionary<uint,LocalItemTemplate>.Empty;
     private ImmutableDictionary<uint,string> _unavailable=ImmutableDictionary<uint,string>.Empty;
@@ -93,6 +95,8 @@ public sealed class LocalPvfLotteryCatalog:ILocalLotteryCatalog
                     if(values.Length==0||values.Length%3!=0||values.Length>32768*3)
                         throw new InvalidDataException("Lottery triple table is malformed or exceeds its bound");
                     var entries=ImmutableArray.CreateBuilder<LocalGiftBoxRandomEntry>();ulong total=0;
+                    var noticeLevels=ImmutableDictionary.CreateBuilder<uint,byte>();
+                    _noticeParameters??=new(_resources.OptionalText("etc/(r)serverparameter.etc")??"");
                     for(int at=0;at<values.Length;at+=3)
                     {
                         uint rewardId=values[at],weight=values[at+1],count=values[at+2];
@@ -104,16 +108,19 @@ public sealed class LocalPvfLotteryCatalog:ILocalLotteryCatalog
                             var text=_resources.Text(rewardPath);
                             var tokens=LocalPvfItemTemplates.HasQualificationField(text)?_resources.WeaponRequirementTokens(rewardPath):null;
                             template=LocalPvfGiftItemTemplates.Parse(rewardId,true,text,_resources.Hash(rewardPath),tokens);
+                            _noticeLevels[rewardId]=EquipmentNoticeLevel(_noticeParameters,new(text));
                         }
                         if(template.Kind is not (LocalItemKind.Weapon or LocalItemKind.Equipment))
                             throw new InvalidDataException("Lottery reward requires an unsupported complete instance owner");
                         // Native equipment types0..11 have an additional ACK27 tail. Those
                         // avatar instances do not enter this ordinary equipment parser.
                         templates[rewardId]=template;total=checked(total+weight);
+                        if(_noticeLevels.GetValueOrDefault(rewardId) is {} level)noticeLevels[rewardId]=level;
                         entries.Add(new(weight,new(rewardId,1,template)));
                     }
                     if(total==0)throw new InvalidDataException("Lottery pool has no positive weight");
-                    definitions[id]=new(new(source,-1,[]){RandomUse=true,RandomPools=[new(1,entries.ToImmutable())],Materials=materials},goldCost){ForbidScene8=forbidScene8};
+                    definitions[id]=new(new(source,-1,[]){RandomUse=true,RandomPools=[new(1,entries.ToImmutable())],Materials=materials},goldCost)
+                        {ForbidScene8=forbidScene8,NoticeLevels=noticeLevels.ToImmutable()};
                 }
                 catch(Exception ex) when(ex is InvalidDataException or OverflowException)
                 {unavailable[id]=ex.Message;}
@@ -122,6 +129,15 @@ public sealed class LocalPvfLotteryCatalog:ILocalLotteryCatalog
             _goldPots=goldPots.ToImmutable();_goldUnavailable=goldUnavailable.ToImmutable();
             return _definitions.Count;
         }
+    }
+
+    internal static byte? EquipmentNoticeLevel(GiftResourceScript parameters,GiftResourceScript equipment)
+    {
+        // ImportEquipmentScript sets IsRandomOption from tag presence. Its integer is a separate field.
+        if(equipment.Fields.Any(field=>field.Name=="random option"))return null;
+        if(byte.TryParse(parameters.Section("notice legacy with rarity"),out byte threshold)
+            && byte.TryParse(equipment.Section("rarity"),out byte rarity) && rarity>=threshold)return 0;
+        return byte.TryParse(parameters.Section("notice legacy with upgrade"),out byte level)?level:null;
     }
 
     private LocalGoldPotDefinition ParseGoldPot(uint id,string path,GiftResourceScript script)
@@ -143,7 +159,17 @@ public sealed class LocalPvfLotteryCatalog:ILocalLotteryCatalog
             entries.Add(new(weight,gold));
         }
         if(total==0)throw new InvalidDataException("Gold pot pool has no positive weight");
-        return new(id,_resources.Hash(path),entries.ToImmutable(),total);
+        return new(id,_resources.Hash(path),entries.ToImmutable(),total){NoticeThreshold=GoldNoticeThreshold(script)};
+    }
+
+    internal static int GoldNoticeThreshold(GiftResourceScript script)
+    {
+        // [chat notice gold] 的第二项是本次提取金额的下限。第一项仅由脚本读取，不参与比较。
+        if(!script.Fields.Any(f=>f.Name=="chat notice gold"))return 0;
+        var fields=script.Section("chat notice gold").Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+        if(fields.Length!=2||!int.TryParse(fields[0],out _)||!int.TryParse(fields[1],out int minimum))
+            throw new InvalidDataException("Gold pot chat notice gold requires two signed integers");
+        return minimum;
     }
 
     internal static void RequireDefaultFixedUpgrade(GiftResourceScript script)

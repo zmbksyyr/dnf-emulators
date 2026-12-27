@@ -2,9 +2,18 @@ using System.Collections.Immutable;
 namespace Serve100.Game;
 
 public sealed record LocalLotteryDefinition(LocalGiftBoxDefinition Gift,uint GoldCost=0)
-{public bool ForbidScene8 {get;init;}}
+{
+    public bool ForbidScene8 {get;init;}
+    public ImmutableDictionary<uint,byte> NoticeLevels {get;init;}=ImmutableDictionary<uint,byte>.Empty;
+    public bool Announces(LocalItemAsset reward)=>NoticeLevels.TryGetValue(reward.Template.TemplateId,out var level)
+        && reward.Attributes.Reinforcement>=level;
+}
 public sealed record LocalGoldPotEntry(ulong Weight,uint Gold);
-public sealed record LocalGoldPotDefinition(uint TemplateId,string ResourceHash,ImmutableArray<LocalGoldPotEntry> Entries,ulong TotalWeight);
+public sealed record LocalGoldPotDefinition(uint TemplateId,string ResourceHash,ImmutableArray<LocalGoldPotEntry> Entries,ulong TotalWeight)
+{
+    public int NoticeThreshold {get;init;}
+    public bool Announces(uint gold)=>NoticeThreshold>0&&gold>=NoticeThreshold;
+}
 public interface ILocalLotteryCatalog
 {
     LocalLotteryDefinition? FindLottery(uint template);
@@ -20,6 +29,8 @@ public sealed record LocalLotteryOutcome(LocalLotteryStatus Result,LocalAccountS
 {
     public string Status=>Result.ToString();
     public uint GoldWon {get;init;}
+    public uint GoldNoticeSource {get;init;}
+    public uint EquipmentNoticeSource {get;init;}
     public ImmutableArray<IModuleState> StateChanges=>Result==LocalLotteryStatus.Opened&&Assets is not null&&Replay is not null?[Account,Assets,Replay]:[];
 }
 public static class LocalLotteryRules
@@ -129,7 +140,8 @@ public sealed class LocalLotteryExecutor(ILocalAssetsStore store,ILocalLotteryCa
                     LocalPreparedGameplayProof.Validate(goldWrite,account,assets,account.Selected!,nextAssets);
                     var next=goldWrite.ProposedAccount;var rows=goldWrite.ProposedAssets;
                     var goldSuccess=new CommandEffect("LocalLottery",new LocalLotteryOutcome(LocalLotteryStatus.Opened,next,rows,
-                        Replay:new(next.OwnerGuid,next.Epoch,next.Selected!.Id,request,rows.Revision,rows.AccountRevision)){GoldWon=gold});
+                        Replay:new(next.OwnerGuid,next.Epoch,next.Selected!.Id,request,rows.Revision,rows.AccountRevision))
+                        {GoldWon=gold,GoldNoticeSource=goldPot.Announces(gold)?goldPot.TemplateId:0});
                     return new("LocalLottery",Prepared:new LocalDungeonPreparedEffect(goldWrite,goldSuccess,Reject(LocalLotteryStatus.PersistenceFailure,"Commit rolled back")));
                 }
                 catch{goldWrite.Dispose();throw;}
@@ -151,7 +163,8 @@ public sealed class LocalLotteryExecutor(ILocalAssetsStore store,ILocalLotteryCa
                 var reward=LocalItemRules.All(rows).Single(x=>x.Location==expected.Location&&x.Slot==expected.Slot
                     &&x.Template==expected.Template&&x.Count==expected.Count);
                 var success=new CommandEffect("LocalLottery",new LocalLotteryOutcome(LocalLotteryStatus.Opened,next,rows,reward,
-                    Replay:new(next.OwnerGuid,next.Epoch,next.Selected!.Id,request,rows.Revision,rows.AccountRevision)));
+                    Replay:new(next.OwnerGuid,next.Epoch,next.Selected!.Id,request,rows.Revision,rows.AccountRevision))
+                    {EquipmentNoticeSource=lottery!.Announces(reward)?lottery.Gift.Template.TemplateId:0});
                 return new("LocalLottery",Prepared:new LocalDungeonPreparedEffect(write,success,Reject(LocalLotteryStatus.PersistenceFailure,"Commit rolled back")));
             }
             catch{write.Dispose();throw;}

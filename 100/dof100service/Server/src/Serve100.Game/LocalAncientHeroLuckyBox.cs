@@ -6,7 +6,10 @@ public sealed record LocalAncientHeroLuckyBoxOpenCommand(ushort Sequence,byte Mo
 public sealed record LocalAncientHeroLuckyBoxResult(byte BoxType,byte ResultGrade,uint TemplateId,uint Count,uint LimitedTemplateId,uint LimitedCount);
 public sealed record LocalAncientHeroLuckyBoxPlan(LocalCharacter Character,LocalAssetsSnapshot Assets,LocalAncientHeroLuckyBoxOpenCommand Request,
     LocalAncientHeroLuckyBoxDefinition Definition,ImmutableArray<LocalAncientHeroLuckyBoxResult> Results,ImmutableArray<LocalAssetDebit> Debits,
-    DateTimeOffset Now);
+    DateTimeOffset Now)
+{
+    public ImmutableArray<uint> NoticeItems {get;init;}=[];
+}
 public enum LocalAncientHeroLuckyBoxStatus { Opened,Replay,Rejected,LeaseLost,PersistenceFailure }
 public sealed record LocalAncientHeroLuckyBoxReplay(Guid Owner,long Epoch,int Character,LocalAncientHeroLuckyBoxOpenCommand Request,
     long Revision,long AccountRevision):IModuleState;
@@ -15,6 +18,7 @@ public sealed record LocalAncientHeroLuckyBoxOutcome(LocalAncientHeroLuckyBoxSta
 {
     public LocalAssetsSnapshot? BeforeAssets { get; init; }
     public bool Mailed { get; init; }
+    public ImmutableArray<uint> NoticeItems {get;init;}=[];
     public string Status=>Result.ToString();
     public ImmutableArray<IModuleState> StateChanges=>Result==LocalAncientHeroLuckyBoxStatus.Opened&&Assets is not null&&Replay is not null?[Account,Assets,Replay]:[];
 }
@@ -50,6 +54,7 @@ public static class LocalAncientHeroLuckyBoxRules
             normal[index]=(choice.Type,choice.Grade,Pick(definition.Rewards[choice.Grade],x=>x.Weight,Draw(ProbabilityScale)));
         }
         uint gauge=before.TreasureGauge;var results=ImmutableArray.CreateBuilder<LocalAncientHeroLuckyBoxResult>();
+        var notices=ImmutableArray.CreateBuilder<uint>();
         long limitedTotal=definition.LimitedRewards.Sum(x=>(long)x.Weight);
         for(int i=0;i<count;i++)
         {
@@ -60,11 +65,16 @@ public static class LocalAncientHeroLuckyBoxRules
             if(roll<limitedTotal)limited=Pick(definition.LimitedRewards,x=>x.Weight,roll);
             gauge=limited is not null?0:checked((uint)((ulong)gauge+definition.TreasureGaugeIncrements[value.Grade]));
             uint multiplier=request.Mode==1&&request.SelectedBoxIndex==i?definition.MultiOpenMultiplier:1;
+            // Carry the flags from the exact rows drawn, including a guaranteed limited result.
+            // Repeated templates may have different flags in the same pool.
+            if(value.Reward.Flag==1)notices.Add(value.Reward.Template.TemplateId);
+            if(limited is {Flag:1})notices.Add(limited.Template.TemplateId);
             results.Add(new(value.Type,value.Grade,value.Reward.Template.TemplateId,checked(value.Reward.Count*multiplier),limited?.Template.TemplateId??0,limited?.Count??0));
         }
         var frozen=results.ToImmutable();var debits=ImmutableArray.Create(new LocalAssetDebit(source.InstanceId,(uint)count,source));
         var next=BuildAssets(account,before,request,definition,frozen,debits,now);
-        var plan=new LocalAncientHeroLuckyBoxPlan(next.Character,next.Assets,request,definition,frozen,debits,now);
+        var plan=new LocalAncientHeroLuckyBoxPlan(next.Character,next.Assets,request,definition,frozen,debits,now)
+            {NoticeItems=notices.Distinct().ToImmutableArray()};
         ValidatePlan(account,before,plan,towns);return plan;
     }
 
@@ -237,7 +247,8 @@ public sealed class LocalAncientHeroLuckyBoxExecutor(ILocalAssetsStore store,ILo
                 LocalPreparedGameplayProof.Validate(write,account,assets,plan.Character,plan.Assets);
                 var next=write.ProposedAccount;var rows=write.ProposedAssets;
                 var success=new CommandEffect("LocalAncientHeroLuckyBox",new LocalAncientHeroLuckyBoxOutcome(LocalAncientHeroLuckyBoxStatus.Opened,next,rows,plan.Results,
-                    Replay:new(next.OwnerGuid,next.Epoch,next.Selected!.Id,request,rows.Revision,rows.AccountRevision)){BeforeAssets=assets,Mailed=!ReferenceEquals(plan.Character.Gameplay.Mailbox,account.Selected!.Gameplay.Mailbox)});
+                    Replay:new(next.OwnerGuid,next.Epoch,next.Selected!.Id,request,rows.Revision,rows.AccountRevision))
+                    {BeforeAssets=assets,NoticeItems=plan.NoticeItems,Mailed=!ReferenceEquals(plan.Character.Gameplay.Mailbox,account.Selected!.Gameplay.Mailbox)});
                 return new("LocalAncientHeroLuckyBox",Prepared:new LocalDungeonPreparedEffect(write,success,Reject(LocalAncientHeroLuckyBoxStatus.PersistenceFailure,"Commit rolled back")));
             }
             catch{write.Dispose();throw;}

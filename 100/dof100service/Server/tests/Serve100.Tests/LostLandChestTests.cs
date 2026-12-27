@@ -52,6 +52,8 @@ internal static class LostLandChestTests
         using var pvf=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
         var items=new LocalPvfItemTemplates(pvf);
         items.PrepareLostLand();
+        foreach(uint id in LocalLostLandShop.TemplateIds.Where(LocalLostLandShop.IsDrawing))
+            Check.True(items.DrawingNotice(id) is {UpgradeThreshold:10,BroadcastCompound:false});
         var table=items.LostLandChests;
         Check.Equal(37,table.TemplateIds.Count());
         foreach(uint id in table.TemplateIds)Check.True(items.Get(id) is not null);

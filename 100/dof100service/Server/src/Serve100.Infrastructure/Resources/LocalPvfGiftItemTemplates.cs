@@ -211,7 +211,12 @@ public static class LocalPvfGiftItemTemplates
             // 03B038E0 (material 2/3/4/8/10, expert 1, waste 1/3/4/5, recipe 0/1, etc 1,
             // booster 1) plus same-bag quest items. The subtype only selects a later use
             // owner, authorized at use time. Monster cards keep their own contract.
-            bool ordinaryBag=Regex.IsMatch(type,@"^`\[(?:waste\]`\s+[0-5]|etc\]`\s+[01]|material\]`\s+(?:[0-48]|10)|material expert job\]`\s+[01]|quest\]`\s+[0-2]|recipe\]`\s+[0-2]|booster\]`\s+[01])$")
+            // 安徒恩讨伐战任务的梦幻世界仪只在这里取得完整物品，使用范围与解除状态另行校验。
+            bool antonRemedy=id==10095687&&type=="`[waste]` 10"&&attach=="`[account]`"
+                &&script.Section("usable job")=="`[all]`"&&script.Section("minimum level")=="15"
+                &&script.Section("stack limit")=="1000"&&script.Section("active status recovery")=="`any` 115 `myself`"
+                &&script.Section("action usable dungeon")=="9595 9596 9597 9599 9600 9601 9602 9603 9604 9605 9606 9607";
+            bool ordinaryBag=(antonRemedy||Regex.IsMatch(type,@"^`\[(?:waste\]`\s+[0-5]|etc\]`\s+[01]|material\]`\s+(?:[0-48]|10)|material expert job\]`\s+[01]|quest\]`\s+[0-2]|recipe\]`\s+[0-2]|booster\]`\s+[01])$"))
                 &&!script.Section("item category").Contains("monster card",StringComparison.Ordinal);
             var match=Regex.Match(type,monsterTemplateSource||shopCapsule||ordinaryBag?@"^`\[([^\]]+)\]`\s+(0|1|2|3|4|5|6|8|10)$"
                 :experienceBook?@"^`\[([^\]]+)\]`\s+(0|1|2|3|4|6|8)$":@"^`\[([^\]]+)\]`\s+(0|1|2|3|4|6)$");

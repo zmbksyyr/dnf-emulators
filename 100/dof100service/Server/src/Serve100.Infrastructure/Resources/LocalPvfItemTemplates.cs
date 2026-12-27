@@ -60,8 +60,11 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
             // Retry tickets expire at the weekly reset. Do not reuse the ordinary
             // template cache entry that omitted their deletion calendar.
             bool retry=!equipment&&(LocalBlackCrowCounts.Handles(id)||id is LocalEvildomWarAdmission.Ticket or LocalSemiRaidRetryCommand.ExileTicket);
+            // 任务预热、重登与礼盒注册共用同一份取得模板，保留试制品礼盒的有效期。
+            bool questReward=!equipment&&id is 490018170 or 10302653 or 10302667 or >=10095687 and <=10095690
+                or >=490022958 and <=490022967;
             var key=id.ToString(CultureInfo.InvariantCulture)+"|"+path
-                +(retry?"|semi-raid-retry-v1":eventConsumable?"|event-use-v1":!equipment&&id is 6500 or 6501?"|finish-potion-v1":
+                +(questReward?"|quest-reward-v1":retry?"|semi-raid-retry-v1":eventConsumable?"|event-use-v1":!equipment&&id is 6500 or 6501?"|finish-potion-v1":
                     !equipment&&id is 3243 or 3244?"|upgrade-return-v1":"");
             var parsed=_resources.Cached("ordinary-template",key,()=>
             {
@@ -71,7 +74,7 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
                 var template=!equipment&&definition.Contains("[teleport potion]",StringComparison.Ordinal)
                     &&new GiftResourceScript(definition).Section("stackable type")=="`[teleport potion]` 0"
                     ?ParseGm(id,false,definition,hash,tokens)!
-                    :!equipment&&(retry||eventConsumable||LocalPvfPotionCatalog.IsOculusPotion(id)||LocalExperienceBookResources.IsBook(id)||id==490014289)
+                    :!equipment&&(questReward||retry||eventConsumable||LocalPvfPotionCatalog.IsOculusPotion(id)||LocalExperienceBookResources.IsBook(id)||id==490014289)
                     ?LocalPvfGiftItemTemplates.Parse(id,false,definition,hash,tokens):Parse(id,equipment,definition,hash,tokens);
                 return new PreparedOrdinaryTemplate(template);
                 }
@@ -90,6 +93,15 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
         }
         if(next is not null)_templates=next;
         return _templates.Count;
+    }
+    public bool IsCatalystWeapon(LocalItemTemplate template)
+    {
+        if(template is not {Kind:LocalItemKind.Weapon,MinimumLevel:>=70 and <=85}
+            ||_resources.TryResolve("equipment",template.TemplateId) is not {} path
+            ||_resources.Hash(path)!=template.ResourceHash)return false;
+        var text=_resources.Text(path);
+        return LocalGameplayResourceText.Scalar(text,"rarity",-1)==3
+            &&LocalGameplayResourceText.Tag(LocalGameplayResourceText.Section(text,"attach type")) is "sealing" or "sealing trade";
     }
     public LocalItemTemplate? Get(uint template)=>_templates.GetValueOrDefault(template);
     public LocalInventoryDiscardDefinition? GetDiscard(uint template)=>_discard.GetValueOrDefault(template);

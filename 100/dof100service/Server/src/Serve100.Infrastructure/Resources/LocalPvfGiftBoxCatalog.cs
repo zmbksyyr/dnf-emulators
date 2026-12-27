@@ -13,6 +13,9 @@ public sealed class LocalPvfGiftBoxCatalog
     private const int MaximumRewards=32768;
     private readonly object _prepareGate=new();
     private readonly CommerceResourceTexts _resources;
+    private HashSet<uint>? _broadcastItems;
+    private HashSet<uint> BroadcastItems=>_broadcastItems??=GiftResourceScript.Integers(
+        new GiftResourceScript(_resources.OptionalText("etc/broadcastitem.etc")??"").Section("common items"),true).ToHashSet();
     private readonly HashSet<uint> _prepared=[];
     private int _dependencyCount;
     internal static bool IsUseSource(GiftResourceScript script,string text)
@@ -116,9 +119,13 @@ public sealed class LocalPvfGiftBoxCatalog
                 try
                 {
                     // Earlier parses cached rejections for these tickets and weekly rune boxes.
+                    // 8736 礼盒的三个选项已经在抽罐表中。只登记未开启的罐，实际抽取仍由抽罐表处理。
+                    bool trialJar=!equipment&&id is >=490018171 and <=490018173;
                     string key=id.ToString(CultureInfo.InvariantCulture)+"|"+path
                         +(!equipment&&text.Contains("`[level up ticket]`",StringComparison.Ordinal)?"|level-ticket-v2":"")
                         +(id is 10311013 or 10311014?"|weekly-rune-v2":"")
+                        +(id==10095687?"|anton-remedy-v1":"")
+                        +(trialJar?"|trial-jar-v1":"")
                         +(text.Contains("[usable period]",StringComparison.Ordinal)||text.Contains("[import script]",StringComparison.Ordinal)
                           ||text.Contains("[stack limit]",StringComparison.Ordinal)?"|gift-fields-v3":"");
                     var parsed=_resources.Cached("gift-template",key,()=>
@@ -128,7 +135,7 @@ public sealed class LocalPvfGiftBoxCatalog
                             var (definition,qualificationPath)=equipment&&text.Contains("[import script]",StringComparison.Ordinal)
                                 ? LocalPvfGiftItemTemplates.ResolveWeaponImport(_resources,path,text):(text,path);
                             var tokens=LocalPvfItemTemplates.HasQualificationField(definition)?_resources.WeaponRequirementTokens(qualificationPath):null;
-                            return new PreparedGiftTemplate(LocalPvfGiftItemTemplates.Parse(id,equipment,definition,hash,tokens),null);
+                            return new PreparedGiftTemplate(LocalPvfGiftItemTemplates.Parse(id,equipment,definition,hash,tokens,lotteryCatalogSource:trialJar),null);
                         }
                         catch(InvalidDataException error){return new PreparedGiftTemplate(null,error.Message);}
                     });
@@ -178,7 +185,7 @@ public sealed class LocalPvfGiftBoxCatalog
                     && !LocalPvfRandomGiftPools.IsRandomType(type))return;
                 try
                 {
-                    var parsed=Parse(template,text,(target,count,forcedReason)=>
+                    LocalGiftBoxReward ResolveReward(uint target,uint count,string? forcedReason)
                     {
                         if(forcedReason is not null)return new(target,count,null,forcedReason);
                         if(target==0)return new(target,count,null){Wallet=new(Gold:count)};
@@ -210,7 +217,13 @@ public sealed class LocalPvfGiftBoxCatalog
                             special=special with {FixedAbility=0};
                         }
                         return special;
-                    },ResolveSpecial);
+                    }
+                    LocalGiftBoxReward ResolveBooster(uint target,uint count,string? forcedReason)
+                    {
+                        var reward=ResolveReward(target,count,forcedReason);
+                        return BroadcastItems.Contains(target)?reward with {Broadcast=true}:reward;
+                    }
+                    var parsed=Parse(template,text,type=="`[usable cera package]` 0"?ResolveReward:ResolveBooster,ResolveSpecial);
                     if(parsed.Materials.Length!=0 && active.Count>=64)
                         throw new InvalidDataException("Gift material dependency chain exceeds its preparation depth budget");
                     foreach(var material in parsed.Materials)Visit(material.TemplateId);
@@ -384,6 +397,11 @@ public sealed class LocalPvfGiftBoxCatalog
             if(required.Any(id=>!rewards.Any(r=>r.TemplateId==id)))reason??="Gift default selection is absent from its reward category";
             categories.Add(new(rewards.ToImmutable(),required.ToImmutable()){Index=(byte)coordinates[0],SubIndex=(byte)coordinates[1],UnavailableReason=reason});at=end;
         }
+        // 刃影指引的自选礼盒保留旧活动日期。使用时仍检查实例，沿用全服对旧绝对日期的处理。
+        if(template.TemplateId==490022958&&template.ResourceExpiration==int.MaxValue
+            &&script.Section("expiration date")=="`2021-09-14 06:00:00`"
+            &&top.Where(f=>f.Name=="usable expired item").ToArray() is [{Value:""}])
+            top.RemoveAll(f=>f.Name=="usable expired item");
         var source=ParseSource(top,type,resolve,template.MinimumLevel);
         var epicExchangeFields=top.Where(f=>f.Name=="set epic exchange instance type").ToArray();
         if(epicExchangeFields.Length>1 || epicExchangeFields.Any(f=>f.Value.Length!=0))
@@ -439,9 +457,26 @@ public sealed class LocalPvfGiftBoxCatalog
         if(begin<0 || end<=begin || script.Fields[begin].Value.Length!=0 || script.Fields[end].Value.Length!=0)
             throw new InvalidDataException("Random gift complete booster-info block is absent");
         var top=script.Fields.Take(begin).Concat(script.Fields.Skip(end+1)).ToArray();
+        bool broadcast=top.Where(f=>f.Name=="use broadcast").Select(f=>f.Value).ToArray() switch
+        {
+            [] or ["0"]=>false,["1"]=>true,_=>throw new InvalidDataException("Invalid gift use broadcast")
+        };
+        bool bladeBox=template.TemplateId is >=490022959 and <=490022967&&template.ResourceExpiration==int.MaxValue
+            &&script.Section("expiration date")=="`2021-09-14 06:00:00`"&&script.Section("stackable type")=="`[booster]` 0"
+            &&script.Section("booster result period restrict item")=="1"
+            &&top.Any(f=>f.Name=="set disjoint instance type");
+        if(bladeBox)top=top.Where(f=>f.Name!="booster result period restrict item").ToArray();
         var source=ParseSource(top,script.Section("stackable type"),resolve,template.MinimumLevel);
-        var pools=LocalPvfRandomGiftPools.Parse(script.Fields.Skip(begin+1).Take(end-begin-1).ToArray(),resolve,resolveSpecial);
-        return new(template,-1,[]){RandomUse=true,RandomPools=pools,Materials=source.Materials,UsableFrom=source.UsableFrom,Usage=source.Usage,MaximumLevel=source.MaximumLevel,
+        LocalGiftBoxReward ResolveEquipment(uint id,uint count,string? reason)
+        {
+            var reward=resolve(id,count,reason);
+            if(reward.Template is not {Kind:LocalItemKind.Weapon or LocalItemKind.Equipment} gear||count!=1)
+                throw new InvalidDataException("Blade quest box requires its complete equipment table");
+            // 只有从此子盒抽出的装备继承截止日，其他来源的同款装备不受影响。
+            return reward with {Template=gear with {PvfGiftItem=true,ResourceExpiration=template.ResourceExpiration}};
+        }
+        var pools=LocalPvfRandomGiftPools.Parse(script.Fields.Skip(begin+1).Take(end-begin-1).ToArray(),bladeBox?ResolveEquipment:resolve,resolveSpecial);
+        return new(template,-1,[]){RandomUse=true,BroadcastOnUse=broadcast,RandomPools=pools,Materials=source.Materials,UsableFrom=source.UsableFrom,Usage=source.Usage,MaximumLevel=source.MaximumLevel,
             SetDisjointInstanceType=source.DisjointRestricted,SetBanTransportStone=source.BanTransportStone};
     }
 
@@ -531,6 +566,7 @@ public sealed class LocalPvfGiftBoxCatalog
         // These source deadlines are parsed by LocalPvfGiftItemTemplates and enforced on the saved instance.
         "daily delete item" or "weekly delete item" or "fatiguetime monthly delete"=>true,
         "booster category num" or "booster selection num"=>IsSelectionType(type),
+        "use broadcast"=>LocalPvfRandomGiftPools.IsRandomType(type),
         "set epic exchange instance type"=>IsSelectionType(type),
         "set disjoint instance type" or "set ban transport stone"=>true,
         "package data"=>type=="`[usable cera package]` 0",

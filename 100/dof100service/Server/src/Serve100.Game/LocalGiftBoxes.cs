@@ -66,6 +66,7 @@ public sealed record LocalGiftBoxDefinition(LocalItemTemplate Template,int Selec
     public bool SetDisjointInstanceType { get; init; }
     public bool SetBanTransportStone { get; init; }
     public bool RandomUse { get; init; }
+    public bool BroadcastOnUse { get; init; }
     public ImmutableArray<LocalGiftBoxRandomPool> RandomPools { get; init; }=[];
     public ImmutableArray<LocalGiftBoxMaterial> Materials { get; init; }=[];
     public long? UsableFrom { get; init; }

@@ -18,6 +18,7 @@ internal static partial class LocalDungeonSettlementTests
         yield return("Dungeon cinematic quest3171 visible deaths and hidden dummy settle before late C117",()=>CinematicTcp(true,true));
         yield return("Temple peak3204 delayed movie227 removes final dummy and completes map objective",TemplePeakCinematic);
         yield return("First-awakening actual PVF movie5108 room57791 and movie5112 transit53663 reach53545 without black screen",AwakeningEntryCinematic);
+        yield return("First-awakening 7123 ordinary story branches select their own mazes and preserve growth",OrdinaryAwakeningStory);
         yield return("First-awakening non-transfer movie room exits cinematic layer by ordinary MOVE_MAP to 53545",AwakeningNonTransferLayerExit);
         yield return("Captive believer3198 actual movie202 ACT destruction commits zero credit and opens penultimate room",CaptiveBelieverCinematic);
         yield return("Dungeon cinematic actual PVF mushroom garden156 quest3452 layered room toggles in and back without freeze",MushroomGardenLayer);
@@ -136,6 +137,42 @@ internal static partial class LocalDungeonSettlementTests
         Check.Equal(LocalDungeonSettlementStatus.EntryReplay,(await Execute(f,Confirmation(LocalDungeonNavigation.ActorBase(f.Run),f.Account.Selected!.Id))).Result);
         Check.Equal(LocalDungeonSettlementStatus.Completed,(await Execute(f,Play())).Result);
 
+    }
+    private static Task OrdinaryAwakeningStory()
+    {
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        using var resources=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        var quests=new LocalQuestCatalog(resources);quests.Prepare();
+        var dungeons=new LocalDungeonCatalog(resources,quests);
+        ushort[] ids=[3357,3362,3367,3372,3377,3382,3387,3392,3398,3403,3408,3413,3418,6875];
+        foreach(ushort id in ids)
+        {
+            var story=quests.Get(id)!;
+            Check.True(story is {UnsupportedReason:null,AwakeningAward:null,AdvancementChain:0,Data:[53546]});
+            var target=story.Targets.First(t=>t.Grow>0&&t.Awakening==1);
+            byte grow=(byte)(0x30|target.Grow);
+            var character=TownRouteCatalogTests.Character(100,3356) with {Job=(byte)target.Job};
+            character=character with {Gameplay=character.Gameplay with {Initialized=true,
+                Progression=character.Gameplay.Progression with {GrowType=grow}}};
+            var assets=new LocalAssetsSnapshot(Guid.NewGuid(),1,character.Id,character.Revision,[]);
+            Check.True(!dungeons.AvailableForCharacter(7,character).Contains(7123u));
+            var active=LocalQuestsRules.Accept(character,assets,story,quests);
+            Check.True(dungeons.AvailableForCharacter(7,active).Contains(7123u));
+            var definition=dungeons.GetForCharacter(7,7123,active,id,[id])
+                ??throw new InvalidDataException($"Ordinary story {id} has no 7123 maze");
+            Check.True(definition.QuestConnections.SetEquals([id]));
+            Check.True(definition.Rooms.Any(r=>definition.IsBossRoom(r)&&r.MapId==53546));
+            var wrong=active with {Gameplay=active.Gameplay with
+                {Progression=active.Gameplay.Progression with {GrowType=(byte)target.Grow}}};
+            Check.True(dungeons.GetForCharacter(7,7123,wrong,id,[id]) is null);
+            var cleared=LocalQuestsRules.AdvanceDungeon(active,assets,
+                new($"story-{id}",7123,LocalQuestDungeonEventKind.RoomCleared,MapId:53546),quests);
+            Check.True(cleared.Gameplay.Quests.Active[id].Remaining is [0]);
+            var finished=LocalQuestsRules.MarkCompleted(cleared,story);
+            Check.Equal(grow,finished.Gameplay.Progression.GrowType);
+            Check.True(!dungeons.AvailableForCharacter(7,finished).Contains(7123u));
+        }
+        return Task.CompletedTask;
     }
     private static async Task AwakeningEntryCinematic()
     {

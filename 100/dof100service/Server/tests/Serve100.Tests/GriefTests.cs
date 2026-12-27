@@ -50,7 +50,8 @@ internal static class GriefTests
     private static readonly ImmutableArray<LocalDungeonClearRewardSource.CardSlotRewardTable> Tables=
         LocalDungeonClearRewardSource.ReadCardSlotRewardTables(Cards);
     internal static readonly Lazy<LocalDungeonCatalog> Prepared=new(()=>LocalDungeonCatalog.ParseGriefResources(World,Parameters,
-        id=>Dungeon(id),map=>Map(DungeonForMap(map),map),MapIndex,_=>true,id=>id==470,Tables,Item));
+        id=>Dungeon(id),map=>Map(DungeonForMap(map),map),MapIndex,_=>true,id=>id==470,Tables,Item,
+        id=>id==470?"[minimum info]\n`蓝色银光` 0 2 2 1 110":""));
     internal static LocalDungeonCatalog Catalog()=>Prepared.Value;
     internal static IEnumerable<(string,Func<Task>)> Cases()
     {
@@ -84,6 +85,10 @@ internal static class GriefTests
     {
         var catalog=Catalog();var definitions=catalog.PreparedDefinitions();
         Check.Equal(100,definitions.Length);Check.True(definitions.All(row=>row.GriefFloor>0&&row.TowerOfGrief));
+        Check.True(definitions.All(row=>row.GriefMasterName=="蓝色银光"));
+        var unnamed=LocalDungeonCatalog.BuildGrief(World,Parameters,Dungeon,map=>Map(DungeonForMap(map),map),
+            MapIndex,_=>true,_=>true,Tables,Item,_=>"[minimum info]\n` ` 0");
+        Check.True(unnamed.All(row=>row.GriefMasterName is null));
         Check.Equal((uint)5115,definitions[0].Id);Check.Equal((uint)5214,definitions[99].Id);
         Check.Equal((uint)100247,definitions[0].Start.MapId);Check.Equal((uint)100346,definitions[99].Start.MapId);
         foreach(var definition in definitions)
@@ -115,10 +120,15 @@ internal static class GriefTests
         Check.True(items.Get(10161065) is {Kind:LocalItemKind.Stackable}&&items.Get(4473) is {Kind:LocalItemKind.Stackable});
         var definitions=LocalDungeonCatalog.BuildGrief(p.ReadText(worlds.Entries[100],1048576),p.ReadText("etc/towerofgrief.etc",1048576),
             id=>p.ReadText(dungeons.Entries[id],1048576),id=>p.ReadDungeonMapText(maps.Entries[id],1048576),maps.Entries,id=>true,
-            id=>aics.Entries.ContainsKey(id),items.GriefTables,items.Get);
+            id=>aics.Entries.ContainsKey(id),items.GriefTables,items.Get,id=>p.ReadText(aics.Entries[id],1048576));
         items.PrepareValleyTowers();
         Check.True(items.GriefTables.SelectMany(t=>t.Rewards).All(row=>items.Get(row.Item)!=null));
         Check.Equal(100,definitions.Length);Check.Equal(100,definitions.Sum(row=>row.Rooms.Length));
+        Check.True(definitions.All(row=>!string.IsNullOrWhiteSpace(row.GriefMasterName)));
+        Check.Equal("蓝色银光",definitions[0].GriefMasterName!);
+        Check.Equal("安",definitions[12].GriefMasterName!);
+        Check.Equal("天龙吟",definitions[96].GriefMasterName!);
+        Check.Equal("哼哼哒",definitions[99].GriefMasterName!);
         foreach(var definition in definitions)
         {
             LocalMainlineDungeonCatalog.RequireReachable(definition);

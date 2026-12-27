@@ -68,7 +68,7 @@ public static class LocalCommerceModule
             return result;
         }
     }
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(LocalGmOperatorService? announcements=null)
     {
         ushort[] opcodes=[18,21,22,23,26,64,95,96,134,160,217,305,306,307,308,393,429,510];
         // Native frames are block-padded with trailing zeros. A parser probe
@@ -78,7 +78,7 @@ public static class LocalCommerceModule
         foreach(ushort probeOpcode in opcodes)
             BodyProbes.Register(probeOpcode,new ParseBodyProbe(body=>ValidateBody(probeOpcode,body)));
         foreach(ushort opcode in opcodes)
-            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(opcode));
+            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(opcode,announcements));
     }
     private static void ValidateBody(ushort opcode,ReadOnlySpan<byte> body)
     {
@@ -133,7 +133,7 @@ public static class LocalCommerceModule
         return (ack,delta,LocalAssetsModule.CommonInventoryPacket(assets),LocalFateModule.CollectionPacket(assets));
     }
 
-    private sealed class Handler(ushort opcode) : IFrameHandler
+    private sealed class Handler(ushort opcode,LocalGmOperatorService? announcements) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -357,6 +357,21 @@ public static class LocalCommerceModule
             }
             if(!outcome.Grants.IsDefaultOrEmpty&&outcome.Grants.Any(grant=>grant.TemplateId==LocalWeiyangCompass.FirstFloor))
                 await LocalWeiyangModule.InventoryAsync(context,packet.Sequence,false,token);
+            if(opcode==160 && announcements is not null && outcome.Account.Selected is {} giftActor)
+            {
+                // 本版仅女枪手目标达成礼盒设置 [use broadcast] 1。获得礼盒、等级变更及开盒重放不触发。
+                if(outcome is {Apply:true,Result:LocalCommerceStatus.PackageOpened,BroadcastBoxUse:true,
+                    OpenedBoxTemplate:LocalEventNoticePackets.GunnerBox})
+                    await announcements.BroadcastNativeNoticeAsync(outcome.Account,
+                        LocalEventNoticePackets.FemaleGunnerGift(giftActor.Id),true,token);
+                foreach(var gift in LocalGiftBoxRules.Notices(outcome))
+                {
+                    var message=gift.UpgradedGift
+                        ?LocalGiftNoticePackets.UpgradedGift(giftActor.Id,outcome.OpenedBoxTemplate,gift.TemplateId,gift.Upgrade)
+                        :LocalGiftNoticePackets.Opened(giftActor.Id,outcome.OpenedBoxTemplate,gift.TemplateId,gift.Upgrade);
+                    await announcements.BroadcastNativeNoticeAsync(outcome.Account,message,true,token);
+                }
+            }
             return new("LocalCommerce"+outcome.Result);
             ValueTask Ack(byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,packet.Sequence,body),token);
             ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,packet.Sequence,body),token);

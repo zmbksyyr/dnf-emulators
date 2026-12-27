@@ -64,9 +64,12 @@ public static class LocalDungeonCombatModule
             ||account?.Selected is not {} character||snapshot.Get<LocalAssetsSnapshot>() is null
             ||snapshot.Get<LocalDungeonPendingConfirmationState>()?.Current(account,run)==true
             ||LocalQuestsRules.HasPendingRoomObjective(character,quests,run,room))return false;
-        // 舞台层加载完成时若还有本副本的电影任务在跑，必须等 op33 电影回调；
-        // 没有电影任务的重刷局（任务已清）才允许加载后直接补结算。
-        if(!questCallback&&HasActiveDungeonCinematicQuest(character,quests,definition))return false;
+        // 3599 的首领房全是布景，C37 已经清房，但退层后才播放目标电影 2406。
+        // 等 C33 提交后再用原本的空房结算。3984 等有真实首领的任务仍走下方死亡收据。
+        if(HasPendingStoryMovie(character,quests,definition,room)
+            ||snapshot.Get<LocalDungeonSettlementState>()?.Current(account,run)==true)return false;
+        if(questCallback&&LocalDungeonSettlementRules.ScriptedClearSupported(run))
+            return await TryScriptedSettlementAsync(context,sequence,quests,token);
         ushort? victim=null;int first=LocalDungeonNavigation.ActorBase(run);
         for(int i=0;i<room.Monsters.Length;i++)
         {
@@ -99,11 +102,14 @@ public static class LocalDungeonCombatModule
             return false;
         }
     }
-    private static bool HasActiveDungeonCinematicQuest(LocalCharacter character,ILocalQuestCatalog quests,LocalDungeonDefinition definition)
+    internal static bool HasPendingStoryMovie(LocalCharacter character,ILocalQuestCatalog quests,
+        LocalDungeonDefinition definition,LocalDungeonRoom room)
     {
-        foreach(ushort id in character.Gameplay.Quests.Active.Keys)
-            if(quests.Get(id) is {Kind:LocalQuestKind.Cinematic} quest&&quest.DungeonCinematicTarget is not null
-                &&quest.DestinationDungeons.Contains(checked((int)definition.Id)))return true;
+        if(room.CinematicLayer is null)return false;
+        foreach(var (id,active) in character.Gameplay.Quests.Active)
+            if(active.Remaining is [>0]&&quests.Get(id) is {Kind:LocalQuestKind.Cinematic,DungeonCinematicTarget:{} movie} quest
+                &&quest.DestinationDungeons.Contains(checked((int)definition.Id))
+                &&(movie.Map==room.MapId||movie.Map==room.CinematicLayer.MapId))return true;
         return false;
     }
     private static async ValueTask TryForgottenForestSettlementAsync(RouteContext context,ushort sequence,CancellationToken token)
@@ -150,6 +156,8 @@ public static class LocalDungeonCombatModule
         var account=snapshot.Get<LocalAccountSnapshot>();
         if(run is not {DungeonCleared:true}||room is null||account?.Selected is not {} character
             ||snapshot.Get<LocalDungeonPendingConfirmationState>()?.Current(account,run)==true
+            ||snapshot.Get<LocalDungeonSettlementState>()?.Current(account,run)==true
+            ||run.Definition is {} definition&&HasPendingStoryMovie(character,quests,definition,room)
             ||LocalQuestsRules.HasPendingRoomObjective(character,quests,run,room)
             ||LocalDungeonSettlementRules.ScriptedSettlementActor(run) is not {} target)return false;
         var body=new byte[39];
@@ -358,7 +366,7 @@ public static class LocalDungeonCombatModule
                     return;
                 }
                 if(drainPending&&context.Session.Snapshot.Get<LocalDungeonState>() is {} queued&&queued.RunId==outcome.Run.RunId)
-                    foreach(ushort actor in queued.PendingBossCleanup.Keys.Order().ToArray())
+                    foreach(ushort actor in LocalDungeonCombatRules.PendingCleanupOrder(queued))
                     {
                         var drained=await context.Session.SubmitAsync(new LocalDungeonDrainCleanupCommand(queued.RunId,actor,LocalRaidModule.CurrentOfficers(context)),token);
                         var cleanup=drained.Outcome as LocalDungeonCombatOutcome??throw new ProtocolException("Unexpected deferred cleanup result");

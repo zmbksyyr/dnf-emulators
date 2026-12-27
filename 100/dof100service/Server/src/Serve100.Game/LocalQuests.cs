@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 
 namespace Serve100.Game;
 
-public enum LocalQuestKind { MeetNpc,ClearMap,HuntEnemy,HuntMonster,Seeking,SeekAndMeetNpc,QuestClear,ReachRange,ClearCondition,Unsupported,Cinematic,Question,UseItemAndMeetNpc,DuelTraining,FateDungeon,ExpertPractice,StormLaneNavigation,Dazzlement,RaidClear,StoryBook }
+public enum LocalQuestKind { MeetNpc,ClearMap,HuntEnemy,HuntMonster,Seeking,SeekAndMeetNpc,QuestClear,ReachRange,ClearCondition,Unsupported,Cinematic,Question,UseItemAndMeetNpc,DuelTraining,FateDungeon,ExpertPractice,StormLaneNavigation,Dazzlement,RaidClear,StoryBook,DuelRank,SirocoTrial,EpicProduction }
 public enum LocalQuestDungeonEventKind { MonsterKilled,RoomCleared,DungeonCleared }
 public sealed record LocalQuestDungeonEvent(string Key,int Dungeon,LocalQuestDungeonEventKind Kind,int MonsterCode=0,int MonsterKind=1,uint MapId=0,int Difficulty=0)
 {
@@ -80,7 +80,7 @@ public interface ILocalQuestCatalog
 public sealed record LocalQuestAcceptCommand(ushort Id) : SessionCommand;
 public sealed record LocalQuestAbandonCommand(ushort Id) : SessionCommand;
 public sealed record LocalQuestTriggerCommand(ushort Id,byte Trigger,byte Increment) : SessionCommand
-{ public bool HasExplicitTrigger {get;init;} }
+{ public bool HasExplicitTrigger {get;init;} public ushort? Sequence {get;init;} }
 public sealed record LocalQuestCompleteCommand(ushort Id,ushort Selection=ushort.MaxValue,ushort Multiplier=1,ushort Tail=ushort.MaxValue) : SessionCommand;
 public sealed record LocalQuestCompletionReceipt(ushort QuestId,string ObjectiveHash,uint ExperienceAward,byte Level,ushort Sp,byte GrowType,
     ImmutableArray<LocalAssetGrant> Rewards)
@@ -139,6 +139,7 @@ public static class LocalQuestsRules
         bool finishingSide=active&&(q.Grade=="side"||LocalDungeonEntryQuests.EntryOnly(q));
         if(c.Level<q.MinimumLevel || c.Level>q.MaximumLevel&&!finishingSide&&!LocalDungeonEntryQuests.LateOffer(state,q,dungeonEntry) || q.Job>=0&&q.Job!=c.Job
             || q.Grow>=0&&q.Grow!=(c.Gameplay.Progression.GrowType&15))return "Quest level or character branch does not match";
+        if(LocalBladeStory.AcceptanceIssue(c,q.Id) is {} bladeIssue)return bladeIssue;
         if(LocalQuestAdvancement.AcceptanceIssue(c,q) is {} advancement)return advancement;
         if(LocalExpertJobRules.AcceptanceIssue(c,q.Id) is {} expert)return expert;
         if(!q.Targets.IsEmpty&&!q.Targets.Any(t=>t.Matches(c)) || q.NonTargets.Any(t=>t.Matches(c)))return "Quest target character does not match";
@@ -153,17 +154,22 @@ public static class LocalQuestsRules
         if(q.Parent!=0)
         {
             var parent=catalog.Get(q.Parent);int at=parent?.Children.IndexOf(q.Id)??-1;
-            if(!state.Active.ContainsKey(q.Parent)||at<0||parent!.Children.Take(at).Any(id=>state.Cleared.GetValueOrDefault(id)==0))return "Quest parent or preceding child is not cleared";
+            if(!state.Active.ContainsKey(q.Parent)||at<0||q.Parent!=LocalSirocoTrials.Parent&&parent!.Children.Take(at).Any(id=>state.Cleared.GetValueOrDefault(id)==0))return "Quest parent or preceding child is not cleared";
         }
         return null;
     }
     public static LocalCharacter Accept(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,ILocalQuestCatalog catalog,ILocalTownRoutes? towns=null,bool advanceTownRange=true)
     {
-        if(c.Gameplay.Quests.Active.TryGetValue(q.Id,out var existing)){ValidateActive(q,existing);return c;}
+        if(c.Gameplay.Quests.Active.TryGetValue(q.Id,out var existing))
+        {
+            ValidateActive(q,existing);
+            return q.Id==LocalSirocoTrials.Parent?LocalSirocoTrials.Attach(c,assets,q,catalog):c;
+        }
         if(AcceptanceIssue(c,q,catalog) is {} issue)throw new InvalidDataException(issue);
         if(c.Gameplay.Quests.Active.Count>=20)throw new InvalidDataException("Active quest capacity is full");
         var active=InitialActive(q);
         var accepted=c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Active=c.Gameplay.Quests.Active.Add(q.Id,active)}}};
+        if(q.Id==LocalSirocoTrials.Parent)return LocalSirocoTrials.Attach(accepted,assets,q,catalog);
         return advanceTownRange?LocalQuestTownRange.Advance(c,accepted,[q],towns):accepted;
     }
     public static bool IsCurrentDungeonCandidate(LocalCharacter c,LocalQuestDefinition q,ILocalQuestCatalog catalog)
@@ -200,7 +206,7 @@ public static class LocalQuestsRules
     public static LocalActiveQuest ImportActive(LocalQuestDefinition quest,uint packed)
     {
         var state=InitialActive(quest);
-        if(quest.Kind is LocalQuestKind.DuelTraining or LocalQuestKind.Question or LocalQuestKind.UseItemAndMeetNpc
+        if(quest.Kind is LocalQuestKind.DuelTraining or LocalQuestKind.DuelRank or LocalQuestKind.Question or LocalQuestKind.UseItemAndMeetNpc or LocalQuestKind.EpicProduction
             or LocalQuestKind.SeekAndMeetNpc or LocalQuestKind.Cinematic or LocalQuestKind.StormLaneNavigation)
             throw new InvalidDataException("The quest requires additional progress evidence");
         int count=state.Remaining.Length;
@@ -218,14 +224,14 @@ public static class LocalQuestsRules
     {
         ImmutableArray<uint> remaining=q.Kind==LocalQuestKind.DuelTraining?q.Data.Take(3).Select(n=>checked((uint)n)).ToImmutableArray():q.Kind is LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster
             ?q.Data.Chunk(q.Kind==LocalQuestKind.HuntEnemy?5:4).Select(r=>checked((uint)r[^1])).ToImmutableArray()
-            :[checked((uint)(q.Kind==LocalQuestKind.RaidClear||q.Kind==LocalQuestKind.ClearCondition&&q.Data.Length==3&&q.Data[2]>1?q.Data[2]:1))];
-        var active=new LocalActiveQuest(q.Hash,remaining,q.Kind==LocalQuestKind.DuelTraining?ImmutableHashSet.Create("duel-accept:"+Guid.NewGuid().ToString("N")):ImmutableHashSet<string>.Empty);
+            :[checked((uint)(q.Kind==LocalQuestKind.SirocoTrial?q.Data[0]:q.Kind==LocalQuestKind.RaidClear||q.Kind==LocalQuestKind.ClearCondition&&q.Data.Length==3&&q.Data[2]>1?q.Data[2]:1))];
+        var active=new LocalActiveQuest(q.Hash,remaining,q.Kind is LocalQuestKind.DuelTraining or LocalQuestKind.DuelRank?ImmutableHashSet.Create("duel-accept:"+Guid.NewGuid().ToString("N")):ImmutableHashSet<string>.Empty);
         ValidateActive(q,active);return active;
     }
     public static LocalCharacter Abandon(LocalCharacter c,ushort id,ILocalQuestCatalog catalog)
     {
         if(!c.Gameplay.Quests.Active.ContainsKey(id))throw new InvalidDataException("Quest is not active");
-        if(catalog.Get(id) is not {} q||!q.CanAbandon&&!(q.Grade=="side"&&q.Parent==0&&q.AdvancementChain==0
+        if(catalog.Get(id) is not {} q||q.Parent==LocalSirocoTrials.Parent||!q.CanAbandon&&!(q.Grade=="side"&&q.Parent==0&&q.AdvancementChain==0
             &&q.AwakeningAward is null&&q.AcceptItems.IsEmpty))
             throw new InvalidDataException("PVF quest cannot be abandoned");
         var active=c.Gameplay.Quests.Active;
@@ -286,11 +292,29 @@ public static class LocalQuestsRules
             return LocalQuestTownRange.HasArrival(active,q)?0u:1u;
         return active.Remaining[0];
     }
+    public static bool IsSideConversation(LocalQuestDefinition q)=>q is {Id:4740,Grade:"epic",Kind:LocalQuestKind.MeetNpc,Data:[159]}
+        or {Id:12451,Grade:"epic",Kind:LocalQuestKind.MeetNpc,Data:[100000775]}
+        or {Id:12446,Grade:"episode",Kind:LocalQuestKind.MeetNpc,Data:[100000824]}
+        ||q is {Grade:"side",Kind:LocalQuestKind.MeetNpc}
+        &&q.Id is 6880 or 4391 or 4539 or 2002 or 2900 or 6080 or 5783 or 10104 or 10106 or 10108 or 10110
+            or 6081 or 10112 or 2888 or 6050 or 6924;
+    // 首次会面限定 NPC 所在区域。已记下的谈话在回城或重连后仍可交付。
+    private static bool AtSideConversation(LocalCharacter character,LocalQuestDefinition q)=>
+        (q.Data[0],character.Town,character.Area) is (159,39,0) or (45,89,0) or (469,31,1) or (614 or 609,54,0 or 1)
+            or (562,6,0) or (486,35,0) or (100000775,130,0) or (100000824,132,0);
     // NPC dialogue and the narrowly supported native movie-end callback are
     // explicit local policies; neither authorizes combat or arbitrary increments.
     public static LocalCharacter Trigger(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,byte trigger,byte increment,ILocalQuestCatalog catalog,LocalDungeonState? run=null,LocalAccountSnapshot? account=null,bool hasExplicitTrigger=false,ILocalTownRoutes? towns=null)
     {
         if(increment!=0)throw new InvalidDataException("Client increments cannot create quest progress");
+        if(q.Kind==LocalQuestKind.EpicProduction&&trigger is 0 or 0x10&&run is null)
+        { _=Remaining(c,assets,q,catalog);return c; }
+        if(q.Kind==LocalQuestKind.DuelRank)
+        {
+            if(run is not null||trigger!=0||!IsCurrentDungeonCandidate(c,q,catalog))
+                throw new InvalidDataException("Duel lesson progress is recorded by the admitted Arcade room");
+            return c;
+        }
         if(q.Kind==LocalQuestKind.RaidClear&&trigger==0&&Remaining(c,assets,q,catalog)==0)return c;
         if(q.Kind==LocalQuestKind.Dazzlement&&trigger==0)
         {
@@ -364,6 +388,13 @@ public static class LocalQuestsRules
             if(active.Remaining[0]==0)return c;
             active=active with {Remaining=[0],Receipts=active.Receipts.Add($"cinematic:{q.Data[0]}")};
         }
+        else if(IsSideConversation(q)&&trigger is 0 or 0x10 or 0x20)
+        {
+            if(run is not null||AcceptanceIssue(c,q,catalog) is not null)
+                throw new InvalidDataException("Side conversation requires its active eligible town quest");
+            if(active.NpcMet||!AtSideConversation(c,q))return c;
+            active=active with {Remaining=[0],NpcMet=true};
+        }
         else if(q.Kind==LocalQuestKind.MeetNpc&&(trigger==0||trigger==0x10&&q.Id==LocalOperationHope.Quest
             &&run is null&&c is {Town:54,Area:0 or 1}&&increment==0))
         {
@@ -378,6 +409,10 @@ public static class LocalQuestsRules
                 ||!q.Data.SequenceEqual(new[]{10313702,1,100000338})
                 ||!q.Materials.SequenceEqual(new[]{new LocalQuestItemRequirement(10313702,1)})))
                 throw new InvalidDataException("Roy's scroll hand-in requires the memory episode and the original scroll target");
+            // 3193 在赛丽亚房间也会发相同 C33。异地只回显材料进度，
+            // 到本区域的目标 NPC 再记会面。子任务的 NPC 取 int data 末项。
+            if(q.MinimumLevel<=50&&(q.Grade is "epic" or "sub")&&run is null&&towns is not null
+                &&!towns.HasQuestNpc(c,checked((uint)q.Data[^1])))return c;
             if(Requirements(q.Materials).Any(r=>Held(assets).GetValueOrDefault(r.Key)<r.Value))throw new InvalidDataException("NPC hand-in materials are missing");
             if(active.NpcMet)return c;
             active=active with {NpcMet=true};
@@ -472,6 +507,7 @@ public static class LocalQuestsRules
                     &&definition.QuestConnections.Contains(q.Id)&&definition.Start.Companions.Any(apc=>apc.Code==q.Data[1]))&&q.Data[0]>0
                 &&(q.DestinationDungeons.IsEmpty||q.DestinationDungeons.Any(id=>id==definition.Id))
                 &&LocalWisdomStory.CombatRooms(definition).Any(room=>LocalDungeonCombatRules.QuestRoomMaps(definition,room).Contains((uint)q.Data[0])),
+            LocalQuestKind.HuntMonster when q.Id is >=12443 and <=12445=>q.DestinationDungeons.Contains(checked((int)definition.Id)),
             LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster=>q.Data.Chunk(q.Kind==LocalQuestKind.HuntEnemy?5:4)
                 .Any(row=>row.Length==(q.Kind==LocalQuestKind.HuntEnemy?5:4)&&(row[0]==-1||row[0]==definition.Id)),
             LocalQuestKind.ClearCondition=>MatchesClear(q,definition.Id),
@@ -1078,6 +1114,7 @@ public static class LocalQuestsRules
             &&(siroco.Single?dungeon==100000411:dungeon is >=100000269 and <=100000271))
         {
             Count(siroco.Single?(ushort)8744:(ushort)16001);
+            if(siroco.Single)c=LocalSirocoTrials.FinishRaid(c,raid.LastRun);
             Count(8746);
         }
         else if(LocalRaidAuction.Chaos(raid)>=1&&LocalOzmaRun.IsThrone(dungeon)&&raid.Guide.Cleared.Contains(dungeon))
@@ -1126,7 +1163,7 @@ public static class LocalQuestsRules
             if(q.Kind is LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster && evidence.Kind==LocalQuestDungeonEventKind.MonsterKilled)
             {
                 int stride=q.Kind==LocalQuestKind.HuntEnemy?5:4;
-                if(q.Grade=="auto daily mission"&&!q.DestinationDungeons.Contains(evidence.Dungeon))continue;
+                if((q.Grade=="auto daily mission"||q.Id is >=12443 and <=12445)&&!q.DestinationDungeons.Contains(evidence.Dungeon))continue;
                 for(int i=0;i<next.Length;i++)
                 {
                     var row=q.Data.AsSpan(i*stride,stride);int code=row[2],kind=q.Kind==LocalQuestKind.HuntEnemy?row[3]:1;
@@ -1205,7 +1242,7 @@ public static class LocalQuestsRules
         return c with {Gameplay=c.Gameplay with {Progression=c.Gameplay.Progression with {GrowType=grow},
             Quests=c.Gameplay.Quests with {Active=active,Cleared=cleared}}};
     }
-    private static LocalCharacter Set(LocalCharacter c,ushort id,LocalActiveQuest active)=>c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Active=c.Gameplay.Quests.Active.SetItem(id,active)}}};
+    internal static LocalCharacter Set(LocalCharacter c,ushort id,LocalActiveQuest active)=>c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Active=c.Gameplay.Quests.Active.SetItem(id,active)}}};
     private static ImmutableDictionary<uint,ulong> Held(LocalAssetsSnapshot assets)=>LocalItemRules.All(assets).Where(r=>r.Location==0).GroupBy(r=>r.Template.TemplateId).ToImmutableDictionary(g=>g.Key,g=>g.Aggregate(0UL,(n,r)=>checked(n+r.Count)));
     private static ImmutableDictionary<uint,ulong> Requirements(ImmutableArray<LocalQuestItemRequirement> rows)=>rows.GroupBy(r=>r.Template).ToImmutableDictionary(g=>g.Key,g=>g.Aggregate(0UL,(n,r)=>checked(n+r.Count)));
     private static bool SupportedCinematic(LocalQuestDefinition q)=>q.Subtype==-1&&q.Data.Length==1
@@ -1216,8 +1253,12 @@ public static class LocalQuestsRules
         if(q.UnsupportedReason is not null || active.ObjectiveHash!=q.Hash || active.Remaining.IsDefault || active.Remaining.Length!=count
             || active.Remaining.Any(n=>n>511) || active.Receipts is null)throw new InvalidDataException("Saved quest objective shape differs from its frozen PVF definition");
         if(q.Kind==LocalQuestKind.DuelTraining){LocalQuestDuelTraining.ValidateActive(q,active);return;}
+        if(q.Kind==LocalQuestKind.DuelRank){LocalDuelStory.ValidateActive(q,active);return;}
         if(q.Kind==LocalQuestKind.UseItemAndMeetNpc){LocalCommunicatorRules.ValidateActive(q,active);return;}
         if(q.Kind==LocalQuestKind.Question){LocalQuestQuestions.ValidateActive(q,active);return;}
+        if(q.Kind==LocalQuestKind.EpicProduction&&(active.Remaining[0]>1
+            ||(active.Remaining[0]==0)!=active.Receipts.Contains("epic-production:processed")))
+            throw new InvalidDataException("Epic production objective has no processing record");
         if(q.Kind==LocalQuestKind.StormLaneNavigation&&(active.Remaining[0]>1
             ||(active.Remaining[0]==0)!=active.Receipts.Contains("storm-lane:navigation")))
             throw new InvalidDataException("Storm Lane navigation progress lacks its ship callback");
@@ -1230,10 +1271,13 @@ public static class LocalQuestsRules
 }
 
 public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatalog quests,ILocalProgressionCatalog progression,
-    Func<uint,LocalItemTemplate?> items,ICommandExecutor inner,ILocalTownRoutes? towns=null,ILocalSkillCatalog? skills=null,bool delegatedCombat=false,Func<DateTimeOffset>? clock=null) : ICommandExecutor
+    Func<uint,LocalItemTemplate?> items,ICommandExecutor inner,ILocalTownRoutes? towns=null,ILocalSkillCatalog? skills=null,bool delegatedCombat=false,Func<DateTimeOffset>? clock=null,
+    Func<LocalItemTemplate,bool>? catalystWeapon=null) : ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
+        if(command is LocalEpicProductionCommand production)
+            return await LocalEpicProduction.ExecuteAsync(production,context,store,quests,items,catalystWeapon,clock?.Invoke()??DateTimeOffset.UtcNow,token);
         if(command is LocalPastQuestsCommand past)return await LocalPastQuestsExecutor.ExecuteAsync(past,context,store,quests,token);
         if(command is not (LocalQuestAcceptCommand or LocalQuestAbandonCommand or LocalQuestTriggerCommand or LocalQuestCompleteCommand))return await inner.ExecuteAsync(command,context,token);
         ushort id=command switch {LocalQuestAcceptCommand c=>c.Id,LocalQuestAbandonCommand c=>c.Id,LocalQuestTriggerCommand c=>c.Id,LocalQuestCompleteCommand c=>c.Id,_=>0};
@@ -1248,6 +1292,11 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
             &&account.Selected?.Gameplay.Quests.Active.GetValueOrDefault(id)?.GmReady==true;
         var channel=context.Snapshot.Get<LocalChannelState>();var definition=quests.Get(id);
         var arcade=context.Snapshot.Get<LocalArcadeState>();
+        bool duelRank=delegatedCombat&&definition?.Kind==LocalQuestKind.DuelRank
+            &&account is {Phase:LocalEntryPhase.Selected,Selected:{Level:>=LocalDuelStory.MinimumLevel,Gameplay.Initialized:true}}
+            &&channel is {Kind:LocalChannelKind.RankedDuel,Ready:true,Position:{Town:10,Area:0 or 4}}
+            &&run is not {Phase:not LocalDungeonPhase.Idle}&&recovery?.Current(account)!=true
+            &&(arcade is not {Closed:false}||arcade.BelongsTo(account)&&arcade.Finished);
         bool duelTraining=delegatedCombat&&LocalQuestDuelTraining.Supported(definition)
             &&(command is LocalQuestAcceptCommand
                 ?LocalQuestDuelTraining.ReadyToAccept(account,channel,run,recovery)
@@ -1271,7 +1320,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                 ||recovery?.Current(account)==true)
                 return Result(LocalGameplayStatus.Rejected,"Dungeon quest completion requires a living player in a current loaded room");
         }
-        else if(!LocalAssetsRules.CanMove(account,run,recovery)&&!duelTraining&&!(duelDialogue&&command is not LocalQuestAbandonCommand))
+        else if(!LocalAssetsRules.CanMove(account,run,recovery)&&!duelTraining&&!duelRank&&!(duelDialogue&&command is not LocalQuestAbandonCommand))
             return Result(LocalGameplayStatus.Rejected,"Quest interactions require a ready town or a supported duel dialogue");
         try
         {
@@ -1281,7 +1330,8 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
             // it does not confirm that objective in the current dungeon.
             bool mainlineAcceptance=command is LocalQuestAcceptCommand&&q.Parent==0&&q.Grade=="epic";
             bool nextTowerFloor=inDungeon&&command is LocalQuestAcceptCommand&&LocalQuestsRules.IsSoldorosFollowup(account.Selected!,q,run!);
-            if(inDungeon&&!mainlineAcceptance&&!nextTowerFloor)LocalQuestsRules.RequireDungeonObjective(q,run!,quests);
+            bool trialEvent=q.Kind==LocalQuestKind.SirocoTrial&&command is LocalQuestTriggerCommand;
+            if(inDungeon&&!mainlineAcceptance&&!nextTowerFloor&&!trialEvent)LocalQuestsRules.RequireDungeonObjective(q,run!,quests);
             bool standaloneAcceptance=inDungeon&&command is LocalQuestAcceptCommand
                 &&LocalQuestsRules.IsStandaloneDungeonOffer(q,run!.Definition!);
             var originalSelected=account.Selected!;
@@ -1301,20 +1351,21 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                     LocalQuestsRules.RequireDungeonChildAcceptance(selected,before,q,quests,run!,account);
                 character=LocalQuestsRules.Accept(selected,before,q,quests,towns,advanceTownRange:!inDungeon);
                 if(!ReferenceEquals(character,selected))next=LocalQuestAcceptanceItems.Plan(account,before,character,q,items);
-                if(q.Id==3173)next=LocalQuestAcceptanceItems.RogerMaterials(account,next,character,q,quests,items);
                 // A late explicit accept may now find the child already attached by the previous claim.
                 if(childAcceptance&&q.Kind==LocalQuestKind.ClearMap&&(!ReferenceEquals(character,selected)
                     ||q.Grade=="sub"&&character.Gameplay.Quests.Active[id].Remaining[0]!=0))
                     character=LocalQuestsRules.ApplyClearedRoomToNewChild(account,character,before,q,quests,run!);
                 if(q.Kind==LocalQuestKind.QuestClear)
                     character=LocalQuestsRules.AttachNextStoryChild(character,next,q,quests,towns,advanceTownRange:!inDungeon);
+                next=LocalQuestAcceptanceItems.StoryMaterials(account,next,character,q,quests,items);
                 status=LocalGameplayStatus.Accepted;
             }
             else if(command is LocalQuestAbandonCommand){character=LocalQuestsRules.Abandon(selected,id,quests);status=LocalGameplayStatus.Abandoned;}
             else if(command is LocalQuestTriggerCommand trigger)
             {
-                if(q.Id==3173&&!inDungeon)next=LocalQuestAcceptanceItems.RogerMaterials(account,before,selected,q,quests,items);
-                character=q.Kind==LocalQuestKind.DuelTraining
+                if(!inDungeon)next=LocalQuestAcceptanceItems.StoryMaterials(account,before,selected,q,quests,items);
+                character=trialEvent?LocalSirocoTrials.Report(selected,q,trigger,quests,run,context.Snapshot.Get<LocalRaidState>())
+                    :q.Kind==LocalQuestKind.DuelTraining
                     ?LocalQuestDuelTraining.Trigger(account,before,q,trigger,arcade,delegatedCombat)
                     :LocalQuestsRules.Trigger(selected,next,q,trigger.Trigger,trigger.Increment,quests,inDungeon?run:null,account,trigger.HasExplicitTrigger,towns);
                 if(q.DungeonCinematicTarget is not null&&!ReferenceEquals(character,selected))
@@ -1379,7 +1430,10 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                     LocalQuestQuestions.RequireAnswered(selected,q);
                 }
                 else if(LocalQuestTownHandInParent.Supported(q,quests))
-                    terminal=LocalQuestTownHandInParent.RequireCompleted(selected,before,q,quests);
+                {
+                    next=LocalQuestAcceptanceItems.StoryMaterials(account,before,selected,q,quests,items);
+                    terminal=LocalQuestTownHandInParent.RequireCompleted(selected,next,q,quests);
+                }
                 else if(LocalQuestsRules.IsOrderedDungeonParent(q,quests))
                     (terminal,completionRun)=LocalQuestsRules.RequireCompletedTownTerminal(selected,before,q,quests,account);
                 else if(q.Parent!=0&&quests.Get(q.Parent) is {} mixedParent&&LocalQuestMixedDungeonParents.Supported(mixedParent,quests)
@@ -1396,6 +1450,17 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                     completionRun=LocalQuestsRules.RequireCompletedScriptTerminal(selected,before,q,quests,account);
                 else
                 {
+                    if(q.Kind==LocalQuestKind.DuelRank&&!LocalQuestsRules.IsCurrentDungeonCandidate(character,q,quests))
+                        throw new InvalidDataException("Duel lesson no longer belongs to the eligible quest branch");
+                    if(q.Id==LocalSirocoTrials.Parent&&(!character.Gameplay.Quests.Active.ContainsKey(q.Id)
+                        ||LocalQuestsRules.AcceptanceIssue(character,q,quests) is not null))
+                        throw new InvalidDataException("Siroco trial reward requires its active mission");
+                    if(q.Parent==LocalSirocoTrials.Parent)
+                        throw new InvalidDataException("Siroco trial steps finish with their raid events");
+                    if(LocalQuestsRules.IsSideConversation(q)
+                        &&(!character.Gameplay.Quests.Active.TryGetValue(id,out var conversation)||!conversation.NpcMet
+                            ||LocalQuestsRules.AcceptanceIssue(character,q,quests) is not null))
+                        throw new InvalidDataException("Side conversation has not been recorded for this quest");
                     if(q.Id==8775&&(!LocalAeternaEncounter.Open(selected)||selected.Area!=1
                         ||LocalQuestsRules.AcceptanceIssue(selected,q,quests) is not null))
                         throw new InvalidDataException("Aeterna descent must be handed in at the harbor");
@@ -1405,7 +1470,8 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                     // the hand-in; the item rows are validated by Remaining below.
                     if(q.GoldRequirement>0&&before.Gold<q.GoldRequirement)
                         throw new InvalidDataException("Quest gold requirement is not met");
-                    uint pending=LocalQuestsRules.Remaining(character,before,q,quests);
+                    next=LocalQuestAcceptanceItems.StoryMaterials(account,before,character,q,quests,items);
+                    uint pending=LocalQuestsRules.Remaining(character,next,q,quests);
                     if(q.Kind==LocalQuestKind.QuestClear)pending=(uint)q.Children.Count(child=>character.Gameplay.Quests.Cleared.GetValueOrDefault(child)==0);
                     if(pending!=0)throw new InvalidDataException("Quest objective is not complete");
                 }
@@ -1468,11 +1534,15 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                         new(LocalDailyQuestRules.CompletionKey(character.Gameplay,claim.Quest),claim.Quest.Id==id?input:JsonSerializer.Serialize(new LocalQuestCompleteCommand(claim.Quest.Id)),result),character);
                 }
                 if(q.Parent!=0&&quests.Get(q.Parent) is {} storyParent)
+                {
                     character=LocalQuestsRules.AttachNextStoryChild(character,next,storyParent,quests,towns,advanceTownRange:!inDungeon,completedRun:completionRun);
+                    next=LocalQuestAcceptanceItems.StoryMaterials(account,next,character,storyParent,quests,items);
+                }
                 status=LocalGameplayStatus.Completed;
                 if(terminal is not null)replay=replay.Forget(terminal.Id);
             }
-            uint remaining=status is LocalGameplayStatus.Completed or LocalGameplayStatus.Abandoned?0:LocalQuestsRules.Remaining(character,next,q,quests,inDungeon);
+            uint remaining=status is LocalGameplayStatus.Completed or LocalGameplayStatus.Abandoned
+                ||trialEvent&&character.Gameplay.Quests.Cleared.GetValueOrDefault(id)!=0?0:LocalQuestsRules.Remaining(character,next,q,quests,inDungeon);
             if(ReferenceEquals(character,originalSelected)&&ReferenceEquals(next,before))
             {
                 // This client's already-active op31 replay consumes one ACK,
@@ -1501,7 +1571,8 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
             var write=await store.PrepareGameplayChangeAsync(account,before,character,next,token);
             try{return new("LocalQuests",Prepared:new LocalGameplayPrepared(write,account,before,character,next,
                 (a,b)=>new LocalGameplayOutcome(status,a,b,QuestId:id,Remaining:remaining,ExperienceAward:experience,Apply:true)
-                {ExperienceCommitted=experience>0,QuestReplay=command is LocalQuestTriggerCommand changed
+                {ExperienceCommitted=experience>0,QuestItemsChanged=(command is LocalQuestAcceptCommand or LocalQuestTriggerCommand)
+                    &&next.Items!=before.Items,QuestReplay=command is LocalQuestTriggerCommand changed
                     ?replay.Confirm(a,b,q,changed.Trigger,remaining,inDungeon?run:null).Replay:replay,
                     QuestReply=command is LocalQuestTriggerCommand && q.Kind==LocalQuestKind.ReachRange?LocalQuestReply.AckOnly:LocalQuestReply.FullProjection}));}
             catch{write.Dispose();throw;}

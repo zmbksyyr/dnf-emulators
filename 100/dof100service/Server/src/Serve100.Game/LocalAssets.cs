@@ -159,6 +159,8 @@ public interface ILocalAssetsStore
         =>throw new NotSupportedException("Pet growth requires its same-death atomic proof");
     ValueTask<IPreparedLocalAssetsWrite> PreparePetRenameAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalPetRenamePlan plan,CancellationToken token)
         =>throw new NotSupportedException("This store does not support catalog-revalidated pet rename transactions");
+    ValueTask<IPreparedLocalAssetsWrite> PreparePetChangeAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalPetChangePlan plan,CancellationToken token)
+        =>throw new NotSupportedException("This store does not support atomic pet changes");
     ValueTask<IPreparedLocalAssetsWrite> PreparePetHatchAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalPetHatchPlan plan,CancellationToken token)
         =>throw new NotSupportedException("This store does not support catalog-revalidated pet hatching");
     ValueTask<IPreparedLocalAssetsWrite> PrepareAutomaticRepairAsync(LocalAccountSnapshot expected,

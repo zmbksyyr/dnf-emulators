@@ -100,7 +100,7 @@ public sealed record LocalWeaponView(uint TemplateId,uint QualitySeed,ushort Dur
 /// builders. These methods return bodies; PacketCodec owns headers and CRC.
 /// Unimplemented inventory/quest/skill notices are not fabricated here.
 /// </summary>
-public static class LocalEntryPackets
+public static partial class LocalEntryPackets
 {
     public const byte RequestClass=1, NotificationClass=0;
     public const int StatsBytes=92, MaximumCharacters=100;
@@ -275,7 +275,7 @@ public static class LocalEntryPackets
         // owns strict decoding and the encoded block boundary only.
         return name;
     }
-    private static byte[] NameBytes(string name)
+    internal static byte[] NameBytes(string name)
     {
         ValidateName(name);byte[] bytes;
         try{bytes=CharacterEncoding.GetBytes(name);}
@@ -289,6 +289,9 @@ public static class LocalEntryPackets
             throw new ProtocolException("Invalid character name");
     }
     private static PacketWriter String(PacketWriter writer,string name)=>writer.Block(NameBytes(name));
+    // N86/6、20 仅携带角色名。100 级和二觉文案由客户端模板 0x10DD0、0x11728 提供。
+    public static byte[] MaxLevelNotice(string name)=>String(new PacketWriter().U8(6),name).Bytes();
+    public static byte[] SecondAwakeningNotice(string name)=>String(new PacketWriter().U8(20),name).Bytes();
     private static void Validate(LocalCharacterView character)
     {
         ArgumentNullException.ThrowIfNull(character);

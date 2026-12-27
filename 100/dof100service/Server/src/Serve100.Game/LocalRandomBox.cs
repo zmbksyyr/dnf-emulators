@@ -2,7 +2,21 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
-public sealed record LocalRandomBoxDefinition(LocalItemTemplate Source,LocalItemTemplate Key,LocalItemTemplate Reward,ushort UsableEvent);
+public sealed record LocalRandomBoxDefinition(LocalItemTemplate Source,LocalItemTemplate Key,LocalItemTemplate Reward,ushort UsableEvent)
+{
+    public uint RewardWeight {get;init;}
+    public bool DefaultBroadcast {get;init;}
+    public bool RewardBroadcast {get;init;}
+
+    // The supported pool has one item identity but the weighted and default rows can have different flags.
+    public bool Announce(ushort count,Func<int,int> draw)
+    {
+        if(DefaultBroadcast==RewardBroadcast)return DefaultBroadcast;
+        for(int i=0;i<count;i++)
+            if(draw(1_000_000)<RewardWeight?RewardBroadcast:DefaultBroadcast)return true;
+        return false;
+    }
+}
 public interface ILocalRandomBoxCatalog { LocalRandomBoxDefinition? FindRandomBox(uint template); }
 public sealed record LocalRandomBoxOpenCommand(ushort Sequence,ushort SourceSlot,uint SourceTemplateId,ushort KeySlot,uint KeyTemplateId,ushort Count):SessionCommand;
 public enum LocalRandomBoxStatus { Opened,Replay,Rejected,LeaseLost,PersistenceFailure }
@@ -11,6 +25,7 @@ public sealed record LocalRandomBoxOutcome(LocalRandomBoxStatus Result,LocalAcco
     ImmutableArray<LocalItemAsset> Rewards=default,string? Reason=null,LocalRandomBoxReplay? Replay=null):IModuleOutcome
 {
     public string Status=>Result.ToString();
+    public bool Broadcast {get;init;}
     public ImmutableArray<IModuleState> StateChanges=>Result==LocalRandomBoxStatus.Opened&&Assets is not null&&Replay is not null?[Account,Assets,Replay]:[];
 }
 
@@ -34,7 +49,8 @@ public static class LocalRandomBoxRules
         var debits=ImmutableArray.Create(new LocalAssetDebit(source.InstanceId,request.Count,source),new LocalAssetDebit(key.InstanceId,request.Count,key));
         var next=LocalAssetMutations.PlanChange(account,before,debits,[grant],new());
         return new(LocalTitleItemEvents.Used(account.Selected!,request.SourceTemplateId,request.Count),next,
-            [new(definition.Reward.TemplateId,request.Count,definition.Reward)]){Debits=debits};
+            [new(definition.Reward.TemplateId,request.Count,definition.Reward)
+                {Broadcast=definition.Announce(request.Count,Random.Shared.Next)}]){Debits=debits};
 
         LocalItemAsset Require(ushort slot,LocalItemTemplate template)
         {
@@ -88,7 +104,8 @@ public sealed class LocalRandomBoxExecutor(ILocalAssetsStore store,ILocalRandomB
                     ||rewards.Any(x=>x.Location!=0||x.Template.Kind!=LocalItemKind.Stackable))
                     throw new InvalidDataException("Random-box commit did not preserve the complete fixed reward");
                 var success=new CommandEffect("LocalRandomBox",new LocalRandomBoxOutcome(LocalRandomBoxStatus.Opened,next,rows,rewards,
-                    Replay:new(next.OwnerGuid,next.Epoch,next.Selected!.Id,request,rows.Revision,rows.AccountRevision)));
+                    Replay:new(next.OwnerGuid,next.Epoch,next.Selected!.Id,request,rows.Revision,rows.AccountRevision))
+                    {Broadcast=plan.Rewards.Single().Broadcast});
                 return new("LocalRandomBox",Prepared:new LocalDungeonPreparedEffect(write,success,Reject(LocalRandomBoxStatus.PersistenceFailure,"Commit rolled back")));
             }
             catch{write.Dispose();throw;}

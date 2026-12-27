@@ -12,8 +12,11 @@ internal static class LocalRandomBoxTests
     private static LocalItemTemplate Template(uint id,ushort first=65,ushort last=120)=>new(id,LocalItemKind.Stackable,first,last,ushort.MaxValue,uint.MaxValue,0,1,ushort.MaxValue,new string('C',64))
         {PvfGiftItem=true,WeaponQualification=LocalWeaponQualification.None};
     private static readonly LocalRandomBoxDefinition Definition=new(Template(490708133),Template(490708134,121,176),Template(490708135),2554);
-    private sealed class Catalog:ILocalRandomBoxCatalog
-    {public LocalRandomBoxDefinition? FindRandomBox(uint id)=>id==Definition.Source.TemplateId?Definition:null;}
+    private sealed class Catalog(bool broadcast=false):ILocalRandomBoxCatalog
+    {
+        public LocalRandomBoxDefinition? FindRandomBox(uint id)=>id!=Definition.Source.TemplateId?null:
+            broadcast?Definition with {DefaultBroadcast=true,RewardBroadcast=true}:Definition;
+    }
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Keyed random box inactive event exact instances complete quantity and capacity",Rules);
@@ -23,7 +26,33 @@ internal static class LocalRandomBoxTests
         yield return("Keyed random box complete resource block rejects extra reward and missing key",Resources);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
-    {yield return("Actual100 ancient relic complete fixed reward and preserved activity2554",Actual);}
+    {
+        yield return("Actual100 ancient relic complete fixed reward and preserved activity2554",Actual);
+        yield return("Gift notice PVF vending machine prize requires group and exact quantity",VendingNotices);
+        yield return("N86 female gunner box uses the single PVF use flag and its own item",GunnerBoxNotice);
+    }
+    private static Task GunnerBoxNotice()
+    {
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        using var provider=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        var gifts=new LocalPvfGiftBoxCatalog(provider);
+        gifts.Prepare([2680707,2680708]);
+        Check.True(gifts.Get(2680707) is {BroadcastOnUse:false});
+        Check.True(gifts.Get(LocalEventNoticePackets.GunnerBox) is {BroadcastOnUse:true,RequestOpcode:160,RandomPools.Length:3});
+        return Task.CompletedTask;
+    }
+    private static Task VendingNotices()
+    {
+        using var config=EffectiveConfiguration.Load(Program.Root);using var provider=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        var list=new LocalPvfVendingNotices(provider);
+        Check.True(list.Contains(1,1,2681080,1)&&list.Contains(1,1,7273,1));
+        Check.True(list.Contains(6,1,10015529,1)&&list.Contains(6,1,7456,1));
+        Check.True(!list.Contains(1,1,7273,2)&&!list.Contains(6,1,7273,1)&&!list.Contains(1,2,7273,1));
+        Check.True(!list.Contains(1,1,7463,4));
+        Check.Equal((2u,123u,3u),LocalPvfVendingNotices.Parse(
+            "[item group]\n[group num]\n2\n[bonus output]\n123 55 3 1 321 45 1 0\n[/bonus output]\n[/item group]\n").Single());
+        return Task.CompletedTask;
+    }
     private static async Task<QuestCinematicTests.Fixture> Create(bool nativeLayout=false)
     {
         var f=await QuestCinematicTests.Fixture.Create("random-box");var now=DateTimeOffset.UtcNow;
@@ -105,18 +134,23 @@ internal static class LocalRandomBoxTests
     private static async Task Handler()
     {
         var f=await Create();
-        await using(var owner=new GameSession(8,new Bootstrap(f,new LocalRandomBoxExecutor(f.Store,new Catalog(),new FoundationExecutor()))))
+        await using(var owner=new GameSession(8,new Bootstrap(f,new LocalRandomBoxExecutor(f.Store,new Catalog(true),new FoundationExecutor()))))
         {
             await f.Reconnect(owner.Id);await owner.SubmitAsync(new ObserveFrameCommand("RandomBoxBoot"));
             var frames=new List<WirePacket>();var context=new RouteContext(owner,(raw,_)=>{frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask);
-            var request=Request(f.Assets);var handler=LocalRandomBoxModule.Routes().Single().Value;
+            using var notices=new LocalGmOperatorService(Program.Work,new LocalGmPolicy([]),
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<LocalGmOperatorService>.Instance,route:_=>context);
+            notices.Register(owner);
+            var request=Request(f.Assets);var handler=LocalRandomBoxModule.Routes(notices).Single().Value;
             byte[] body=new PacketWriter().U8(0).U16(request.SourceSlot).U32(request.SourceTemplateId).U16(request.KeySlot).U32(request.KeyTemplateId).U16(request.Count).Bytes();
             WirePacket Packet()=>PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,1122,10,body),TransportKind.Game,PacketDirection.ClientToServer);
             await handler.HandleAsync(Packet(),context,default);
-            Check.True(frames.Select(x=>(x.Class,x.Opcode)).SequenceEqual(new (byte,ushort)[]{(1,1122),(0,13)}));
+            Check.True(frames.Select(x=>(x.Class,x.Opcode)).SequenceEqual(new (byte,ushort)[]{(1,1122),(0,13),(0,86)}));
+            Check.Bytes(new PacketWriter().U8(4).U8(1).U16(f.Account.Selected!.Id).U32(490708135).U32(490708133).U8(0).Bytes(),frames[2].Body);
             Check.Equal((byte)1,frames[0].Body[0]);Check.Equal(2u,BinaryPrimitives.ReadUInt32LittleEndian(frames[0].Body.AsSpan(17)));
             var saved=owner.Snapshot.Get<LocalAssetsSnapshot>()!;Check.Equal(9u,Count(saved,490708135));Check.Equal(3u,Count(saved,490708133));
             frames.Clear();await handler.HandleAsync(Packet(),context,default);Check.Equal((byte)0,frames[0].Body[0]);Check.True(LocalItemRules.SameAssets(saved,await f.Store.ReadAssetsAsync(owner.Snapshot.Get<LocalAccountSnapshot>()!,default)));
+            Check.Equal(2,frames.Count);
         }
         await using var inactive=new GameSession(8,new Bootstrap(f,new LocalRandomBoxExecutor(f.Store,new Catalog(),new FoundationExecutor(),activities:[4171,2520])));
         await f.Reconnect(inactive.Id);await inactive.SubmitAsync(new ObserveFrameCommand("RandomBoxBoot"));
@@ -202,6 +236,13 @@ internal static class LocalRandomBoxTests
     {
         var catalog=Synthetic();Check.True(catalog.Prepare([490708133])==1,catalog.Unavailable.GetValueOrDefault(490708133u,"Complete synthetic source not admitted"));Check.Equal(3,catalog.Templates.Count());
         Check.Equal((ushort)2554,catalog.FindRandomBox(490708133)!.UsableEvent);
+        Check.True(!catalog.FindRandomBox(490708133)!.Announce(10,_=>throw new Exception("Unmarked fixed result must not roll")));
+        var marked=Synthetic(SourceText.Replace("50000 1 0","50000 1 1"));
+        Check.Equal(1,marked.Prepare([490708133]));
+        var item=marked.FindRandomBox(490708133)!;
+        Check.True(item.Announce(1,n=>{Check.Equal(1_000_000,n);return 49_999;}));
+        Check.True(!item.Announce(1,_=>50_000));
+        Check.True((item with {RewardBroadcast=false,DefaultBroadcast=true}).Announce(1,_=>50_000));
         foreach(var text in new[]{SourceText.Replace("50000 1 0","50000 1 0 490708136 1 1 0"),
             SourceText.Replace("2 490708134 1","2 490708134 2"),SourceText.Replace("2554","-1"),SourceText+"\n[unknown future effect]\n1\n"})
         {var bad=Synthetic(text);Check.Equal(0,bad.Prepare([490708133]));Check.True(bad.Unavailable.ContainsKey(490708133));}

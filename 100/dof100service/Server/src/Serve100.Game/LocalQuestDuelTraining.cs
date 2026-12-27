@@ -8,7 +8,13 @@ namespace Serve100.Game;
 public static class LocalQuestDuelTraining
 {
     public const uint Manual=10158452;
-    public static bool IsKnown(ushort id)=>id is 2672 or 2673 or 2674;
+    public static bool IsKnown(ushort id)=>id is 2672 or 2673 or 2674 or >=2676 and <=2679;
+    public static bool HasSkills(ushort id)=>id is 2672 or 2674 or 2676 or 2678;
+    public static bool Matches(ushort id,ImmutableArray<int> data)=>(id,data) switch
+    {
+        (2672 or 2676 or 2678,[1,1,1,0]) or (2674,[1,1,1,1]) or (2673 or 2677 or 2679,[1,0,0,2])=>true,
+        _=>false
+    };
     // 客户端 14236A8E0 要求 2670～2674（另一分支 2675～2678）全部完成，才启用风铃窗口的“开始游戏”。
     // 无双频道内按已完成投影，不写存档；已接其中任务时保持真实进度，训练流程照常。
     public static ImmutableDictionary<ushort,byte> LobbyFlags(LocalCharacter character,LocalChannelState? channel,
@@ -20,7 +26,7 @@ public static class LocalQuestDuelTraining
     }
     public static bool Supported(LocalQuestDefinition? q)=>q is
         {Kind:LocalQuestKind.DuelTraining,Subtype:-1,UnsupportedReason:null,Data.Length:4}
-        &&IsKnown(q.Id)&&q.Data.SequenceEqual(q.Id==2673?new[]{1,0,0,2}:new[]{1,1,1,q.Id==2672?0:1});
+        &&Matches(q.Id,q.Data);
     public static bool Ready(LocalAccountSnapshot account,LocalChannelState? channel,
         LocalDungeonState? dungeon,LocalTownRecovery? recovery)=>LobbyReady(account,channel,dungeon,recovery)
         &&channel!.Position!.Area==4;
@@ -79,7 +85,7 @@ public static class LocalQuestDuelTraining
         if(active.Remaining[stage]==0)return character;
         // Auto-allocation is committed with its own skill transaction. A bare
         // callback cannot claim that the requested training skills were applied.
-        if(stage==0&&q.Id!=2673)throw new InvalidDataException("Training automatic skills are not committed");
+        if(stage==0&&HasSkills(q.Id))throw new InvalidDataException("Training automatic skills are not committed");
         if(room?.QualifiesTraining(account,q.Id,q.Hash,(byte)stage,AcceptanceKey(active))!=true)
             throw new InvalidDataException("Training callback has no matching admitted room completion");
         if(q.Id==2674&&stage==2&&!LocalItemRules.All(assets).Any(i=>i.Location==0&&i.Template.TemplateId==Manual&&i.Count>0))
@@ -98,7 +104,7 @@ public sealed record LocalDuelAutoAllocation(Guid Owner,long Epoch,ushort Charac
     {
         if(account.Selected is not {} character)return Empty;
         var active=character.Gameplay.Quests.Active.Where(row=>LocalQuestDuelTraining.IsKnown(row.Key)).ToArray();
-        if(active.Length!=1||active[0].Key is not (2672 or 2674))return Empty;
+        if(active.Length!=1||!LocalQuestDuelTraining.HasSkills(active[0].Key))return Empty;
         var q=quests.Get(active[0].Key);if(!LocalQuestDuelTraining.Supported(q))return Empty;
         try
         {

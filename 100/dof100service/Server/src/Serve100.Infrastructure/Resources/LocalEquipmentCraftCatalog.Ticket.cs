@@ -30,7 +30,7 @@ public sealed partial class LocalEquipmentCraftCatalog
     }
     private static bool MayBeTicket(string text)=>text.Contains("reinforcement ticket]",StringComparison.Ordinal)
         ||text.Contains("portable ",StringComparison.Ordinal)||text.Contains("[amplification random value]",StringComparison.Ordinal)
-        ||text.Contains("[enchant random]",StringComparison.Ordinal);
+        ||text.Contains("[enchant random]",StringComparison.Ordinal)||text.Contains("protect equipment]",StringComparison.Ordinal);
 
     public static LocalEquipmentTicketDefinition? ParseTicket(uint id,string text,string hash)
     {
@@ -105,11 +105,14 @@ public sealed partial class LocalEquipmentCraftCatalog
                 case "`[portable genuine damage upgrade upgrede]`":kind=LocalEquipmentTicketKind.PortableForge;break;
                 case "`[portable inherit]`":kind=LocalEquipmentTicketKind.PortableInherit;break;
                 case "`[portable texture change]`":kind=LocalEquipmentTicketKind.PortableTextureChange;break;
+                case "`[protect equipment]`":kind=LocalEquipmentTicketKind.ProtectReinforce;break;
+                case "`[amplify protect equipment]`":kind=LocalEquipmentTicketKind.ProtectAmplify;break;
                 default:return null;
             }
-            int expected=kind==LocalEquipmentTicketKind.PortableForge?1:tokens[0].StartsWith("`[new ",StringComparison.Ordinal)?4:3;
-            if(script.Section("stackable type")!="`[town and dungeon]` 0" || tokens.Length!=expected)
-                throw new InvalidDataException("Invalid portable crafting action");
+            bool protection=kind is LocalEquipmentTicketKind.ProtectReinforce or LocalEquipmentTicketKind.ProtectAmplify;
+            int expected=protection || kind==LocalEquipmentTicketKind.PortableForge?1:tokens[0].StartsWith("`[new ",StringComparison.Ordinal)?4:3;
+            if(script.Section("stackable type")!=(protection?"`[material]` 0":"`[town and dungeon]` 0") || tokens.Length!=expected)
+                throw new InvalidDataException("Invalid equipment crafting action");
             if(expected>=3){lower=CraftInt(tokens[1],30);upper=CraftInt(tokens[2],30);}
             if(expected==4)bonus=CraftInt(tokens[3],100000);
         }
@@ -134,7 +137,8 @@ public sealed partial class LocalEquipmentCraftCatalog
         var range=Has("check usable itemlevel")?CraftTokens(script.Section("check usable itemlevel")):["1","100"];
         var place=CraftTokens(script.Section("action usable place"));
         if(lower>upper || minimum>maximum || range.Length!=2 || script.Section("usable job")!="`[all]`"
-            || (Has("action usable place") || action.Name=="action type") && (!place.Contains("`[village]`") || !place.Contains("`[seria room]`"))
+            || (Has("action usable place") || action.Name=="action type" && kind is not (LocalEquipmentTicketKind.ProtectReinforce or LocalEquipmentTicketKind.ProtectAmplify))
+                && (!place.Contains("`[village]`") || !place.Contains("`[seria room]`"))
             || Has("action usable server type") && script.Section("action usable server type")!="`[general server]`"
             || Has("possible equipment part") || Has("unused rarity") || Has("possible job and grow type"))
             throw new InvalidDataException("Unsupported equipment consumable restrictions");

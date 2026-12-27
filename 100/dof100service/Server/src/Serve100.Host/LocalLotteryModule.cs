@@ -5,13 +5,13 @@ namespace Serve100.Host;
 
 public static class LocalLotteryModule
 {
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(LocalGmOperatorService? announcements=null)
     {
         // The native frame ends in zeroes even when the slot fits in one byte.
         // Retain the whole eight-byte form. A four-byte request without native
         // padding is still accepted by Read. The stored template decides the prize.
         BodyProbes.Register(27,new NativeLotteryProbe());
-        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,27),new Handler());
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,27),new Handler(announcements));
     }
 
     private sealed class NativeLotteryProbe:IBodyProbe
@@ -20,7 +20,7 @@ public static class LocalLotteryModule
             &&packet.Body.AsSpan(4).IndexOfAnyExcept((byte)0)<0;
     }
 
-    private sealed class Handler:IFrameHandler
+    private sealed class Handler(LocalGmOperatorService? announcements):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -51,6 +51,13 @@ public static class LocalLotteryModule
             if(outcome.Assets is {} assets)
                 frames.Add(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,13,packet.Sequence,LocalAssetsModule.BagPacket(assets)));
             foreach(var frame in frames)await context.SendAsync(frame,token);
+            if(announcements is not null&&outcome is {Result:LocalLotteryStatus.Opened,GoldNoticeSource:>0,Account.Selected:{} actor})
+                await announcements.BroadcastNativeNoticeAsync(outcome.Account,
+                    LocalLotteryPackets.GoldNotice(actor.Id,outcome.GoldNoticeSource,outcome.GoldWon),true,token);
+            else if(announcements is not null&&outcome is {Result:LocalLotteryStatus.Opened,EquipmentNoticeSource:>0,
+                Account.Selected:{} opener,Reward:{} prize})
+                await announcements.BroadcastNativeNoticeAsync(outcome.Account,
+                    LocalGiftNoticePackets.Opened(opener.Id,outcome.EquipmentNoticeSource,prize.Template.TemplateId,prize.Attributes.Reinforcement),true,token);
             await context.RecordResultAsync("LocalLottery"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
                 {request.SourceSlot,request.DoubleReward,GoldPot=outcome.GoldWon>0,outcome.GoldWon,outcome.Reason,ClientUI="NOT_OBSERVED"}));
             return new("LocalLottery"+outcome.Result,outcome.Reason);

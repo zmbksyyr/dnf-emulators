@@ -34,7 +34,8 @@ public static partial class LocalGiftBoxRules
             long count=group.Sum(reward=>(long)reward.Count);
             if(count>int.MaxValue||group.Any(reward=>reward.Template!=first.Template||reward.AttachType!=first.AttachType))
                 throw new InvalidDataException("Gift batch contains incompatible stack rewards");
-            merged.Add(first with {Count=(uint)count,Wallet=first.Wallet is {} wallet?wallet with {Coin=count}:null});
+            merged.Add(first with {Count=(uint)count,Broadcast=group.Any(reward=>reward.Broadcast),
+                Wallet=first.Wallet is {} wallet?wallet with {Coin=count}:null});
         }
         return merged.ToImmutable();
     }

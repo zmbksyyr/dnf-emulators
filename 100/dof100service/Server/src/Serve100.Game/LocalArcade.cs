@@ -21,6 +21,7 @@ public sealed record LocalArcadeState(Guid Owner,long Epoch,ushort CharacterId,u
     public string TrainingObjectiveHash {get;init;}=string.Empty;
     public string TrainingAcceptanceKey {get;init;}=string.Empty;
     public byte TrainingStage {get;init;}
+    public LocalDuelStory? Lesson {get;init;}
     // For Arcade this requires every admitted round to have a matching win.
     // Practice uses a separately admitted local-client callback qualification.
     public bool TrainingQualified {get;init;}
@@ -32,7 +33,7 @@ public sealed record LocalArcadeState(Guid Owner,long Epoch,ushort CharacterId,u
         BelongsTo(account)&&TrainingQualified&&TrainingQuestId==questId&&questId!=0
         &&TrainingObjectiveHash==objectiveHash&&TrainingStage==stage
         &&acceptanceKey.Length>0&&TrainingAcceptanceKey==acceptanceKey
-        &&(stage==1?Mode==PracticeMode&&(questId==2672&&PracticeIndex==12||questId==2674&&PracticeIndex==13)
+        &&(stage==1?Mode==PracticeMode&&(questId is 2672 or 2676&&PracticeIndex==12||questId is 2674 or 2678&&PracticeIndex==13)
             :Mode==ArcadeMode&&PracticeIndex==0);
 }
 public sealed record LocalArcadeOutcome(LocalArcadeStatus Result,LocalAccountSnapshot Account,LocalArcadeState? Run,
@@ -40,8 +41,10 @@ public sealed record LocalArcadeOutcome(LocalArcadeStatus Result,LocalAccountSna
 {
     public LocalArcadeState? ReplacedRoom { get; init; }
     public LocalTownPoint? ReturnPosition {get;init;}
+    public LocalAssetsSnapshot? SavedAssets {get;init;}
+    public ImmutableArray<(ushort Id,uint Remaining)> ActiveQuests {get;init;}=[];
     string IModuleOutcome.Status=>Result.ToString();
-    public ImmutableArray<IModuleState> StateChanges=>Apply && Run is {} run?[run]:[];
+    public ImmutableArray<IModuleState> StateChanges=>Apply && Run is {} run?SavedAssets is {} assets?[run,Account,assets]:[run]:[];
 }
 
 /// <summary>One transient, reward-free Arcade run under the existing local owner.
@@ -70,6 +73,8 @@ public sealed class LocalArcadeExecutor(ILocalEntryStore store,ILocalArcadeCatal
         if(!delegatedCombat || account.Selected is not {} character || account.Phase!=LocalEntryPhase.Selected
             || !(practiceLobby || arcadeEntrance)
             || character.Level<LocalDuelEntryRules.MinimumLevel
+                &&!(arcadeEntrance&&(LocalDuelStory.HasLesson(character,quests)
+                    ||command is not LocalArcadeCreateCommand&&run is {Lesson:not null}&&run.BelongsTo(account)))
             || context.Snapshot.Get<LocalDungeonState>()?.Phase is not (null or LocalDungeonPhase.Idle))
             return Reject("A local practice or Arcade room requires a ready duel entrance and the current delegated-combat owner");
         if(current.Selected?.Id!=character.Id || current.Selected.Revision!=character.Revision)
@@ -104,16 +109,19 @@ public sealed class LocalArcadeExecutor(ILocalEntryStore store,ILocalArcadeCatal
                         return Reject("The active duel training objective is unavailable");
                     try{LocalQuestDuelTraining.ValidateActive(quest!,candidate.Value);}
                     catch(InvalidDataException error){return Reject(error.Message);}
-                    if(create.Kind==1&&candidate.Key==2673)return Reject("This duel training objective has no combination practice stage");
-                    stage=create.Kind==1?(byte)1:candidate.Key==2673?(byte)0:(byte)2;
+                    bool hasSkills=LocalQuestDuelTraining.HasSkills(candidate.Key);
+                    if(create.Kind==1&&!hasSkills)return Reject("This duel training objective has no combination practice stage");
+                    stage=create.Kind==1?(byte)1:hasSkills?(byte)2:(byte)0;
                     if(candidate.Value.Remaining[stage]==0||candidate.Value.Remaining.Take(stage).Any(value=>value!=0))
                         return Reject("The duel training Arcade stage is not ready");
                     trainingQuest=candidate.Key;objectiveHash=candidate.Value.ObjectiveHash;
                     acceptanceKey=LocalQuestDuelTraining.AcceptanceKey(candidate.Value);
-                    definition=catalog.GetTraining(character,trainingQuest);
-                    byte index=trainingQuest switch{2672=>80,2673=>81,2674=>82,_=>0};
+                    // 两套风云儿使用同一组 80/81/82 对手表。拳之达人使用普通勇士级表 2。
+                    ushort course=trainingQuest is >=2676 and <=2678?(ushort)(trainingQuest-4):trainingQuest;
+                    definition=course==2679?catalog.Get(character,2):catalog.GetTraining(character,course);
+                    byte index=course switch{2672=>80,2673=>81,2674=>82,2679=>2,_=>0};
                     if(definition is null||definition.Index!=index||create.Kind==3&&definition.Difficulty!=create.Difficulty
-                        ||definition.Rounds!=(trainingQuest==2674?4:2)||definition.Opponents.IsEmpty
+                        ||definition.Rounds!=(course==2679?7:course==2674?4:2)||definition.Opponents.IsEmpty
                         ||definition.SourceHash.Length!=64||!definition.SourceHash.All(Uri.IsHexDigit))
                         return Reject("The selected duel training Arcade definition does not match its frozen target");
                 }
@@ -125,13 +133,16 @@ public sealed class LocalArcadeExecutor(ILocalEntryStore store,ILocalArcadeCatal
                     definition=create.Kind==1?LocalArcadeState.Empty.Definition:catalog.Get(character,create.Difficulty);
                 }
                 if(definition is null)return Reject("The selected Arcade definition is unavailable");
+                var lesson=trainingQuest==0&&create.Kind==3?LocalDuelStory.Bind(character,quests,definition):null;
+                if(character.Level<LocalDuelEntryRules.MinimumLevel&&lesson is null)
+                    return Reject("The selected difficulty is not available for this duel lesson");
                 if(ownsRun && run!.RoomId==ushort.MaxValue)return Reject("Reconnect before allocating another Arcade room");
                 ushort roomId=ownsRun?checked((ushort)(run!.RoomId+1)):(ushort)1;
                 // Resource-backed pub map; temporary room/map never replaces saved town.
                 return Result(LocalArcadeStatus.Created,new(context.SessionId,account.Epoch,character.Id,roomId,50036,
-                    definition,create.Body){TrainingQuestId=trainingQuest,TrainingObjectiveHash=objectiveHash,TrainingStage=stage,
+                    definition,create.Body){TrainingQuestId=trainingQuest,TrainingObjectiveHash=objectiveHash,TrainingStage=stage,Lesson=lesson,
                         TrainingAcceptanceKey=acceptanceKey,Mode=create.Kind==1?LocalArcadeState.PracticeMode:LocalArcadeState.ArcadeMode,
-                        PracticeIndex=create.Kind==1&&trainingQuest!=0?(trainingQuest==2672?(byte)12:(byte)13):(byte)0,
+                        PracticeIndex=create.Kind==1&&trainingQuest!=0?(trainingQuest is 2672 or 2676?(byte)12:(byte)13):(byte)0,
                         // N41 installs the native WAIT room; its combination UI
                         // supplies the explicit C33 callback under delegation.
                         // This flag admits that callback, not a fabricated combo win.
@@ -166,6 +177,8 @@ public sealed class LocalArcadeExecutor(ILocalEntryStore store,ILocalArcadeCatal
                         ||active.Remaining[run.TrainingStage]==0||active.Remaining.Take(run.TrainingStage).Any(value=>value!=0))
                         return Reject("The Arcade training stage has changed");
                 }
+                if(run.Lesson is {} bound&&(!arcadeEntrance||bound!=LocalDuelStory.Bind(character,quests,run.Definition)))
+                    return Reject("The active duel lesson has changed");
                 if(run.Definition.FixedOpponents.TryGetValue(report.Round,out uint fixedOpponent)
                     ?report.Opponent!=fixedOpponent:!(run.Definition.RandomOpponents??run.Definition.Opponents).Contains(report.Opponent))
                     return Reject("Arcade opponent does not match the admitted round pool");
@@ -181,6 +194,13 @@ public sealed class LocalArcadeExecutor(ILocalEntryStore store,ILocalArcadeCatal
                 int completed=run.CompletedRounds+(report.Won?1:0);
                 var finished=run with {Start=null,LastCompletion=report,CompletedRounds=completed,
                     TrainingQualified=run.TrainingQuestId!=0&&completed==run.Definition.Rounds};
+                if(completed==run.Definition.Rounds&&(run.Lesson is not null||run.TrainingQuestId is >=2676 and <=2679))
+                {
+                    if(store is not ILocalAssetsStore assets||quests is null)return Reject("No durable duel lesson owner");
+                    try{return await LocalDuelStory.CompleteAsync(assets,account,quests,finished,Reject("Duel lesson commit failed"),token);}
+                    catch(InvalidDataException ex){return Reject(ex.Message);}
+                    catch(LocalEntryPersistenceException ex){return Reject(ex.Phase);}
+                }
                 return Result(completed==run.Definition.Rounds?LocalArcadeStatus.Completed:LocalArcadeStatus.RoundFinished,finished,true);
             default:throw new InvalidOperationException("Unregistered Arcade command");
         }

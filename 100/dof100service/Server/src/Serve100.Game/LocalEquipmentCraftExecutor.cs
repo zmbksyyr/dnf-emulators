@@ -90,6 +90,13 @@ public sealed class LocalEquipmentCraftExecutor(ILocalAssetsStore store,ILocalEq
                 try
                 {
                     if(blackCrowTool)LocalEquipmentCraftRules.PrepareBlackCrowTools(before,craft,catalog);
+                    else if(craft.Method==LocalEquipmentCraftMethod.Purify)
+                    {
+                        if(catalog is not ILocalPurifyCatalog purify || target.Template.TemplateId!=craft.TemplateId
+                            || material is null || material.Template.TemplateId!=craft.BookItemId)
+                            return Reject("Purification target or material differs from the requested slot");
+                        purify.PreparePurify(target.Template.TemplateId,material.Template.TemplateId);
+                    }
                     else if(craft.Method==LocalEquipmentCraftMethod.TextureChange)
                     {
                         if(craft.TextureDeviceId!=uint.MaxValue && !rows.Any(row=>row.Location==0
@@ -107,7 +114,17 @@ public sealed class LocalEquipmentCraftExecutor(ILocalAssetsStore store,ILocalEq
                         catalog.PrepareUse(receiver.Template.TemplateId,craft.InheritDeviceId);
                         catalog.PrepareUse(target.Template.TemplateId,0);
                     }
-                    else catalog.PrepareUse(target.Template.TemplateId,material?.Template.TemplateId??0);
+                    else
+                    {
+                        catalog.PrepareUse(target.Template.TemplateId,material?.Template.TemplateId??0);
+                        if(craft.ProtectionSlot>=0 && rows.SingleOrDefault(row=>row.Location==0 && row.Slot==craft.ProtectionSlot
+                            && row.Template.Kind==LocalItemKind.Stackable) is {} protection)
+                            catalog.PrepareUse(target.Template.TemplateId,protection.Template.TemplateId);
+                        // C80 的 method 0 也能携带锻造炉或锻造券。回放键保留原请求，交易按实际材料结算。
+                        if(craft.Method==LocalEquipmentCraftMethod.Reinforce && material is not null
+                            && catalog.FindEquipmentTicket(material.Template.TemplateId)?.Kind is LocalEquipmentTicketKind.Forge or LocalEquipmentTicketKind.PortableForge)
+                            craft=craft with {Method=LocalEquipmentCraftMethod.Forge};
+                    }
                 }
                 catch(IOException){return Reject("Crafting item resource could not be prepared");}
             }
