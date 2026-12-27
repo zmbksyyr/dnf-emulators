@@ -5,7 +5,7 @@
 //
 // sign 会在输出文件夹里生成和服务器一样的目录：
 //   dnf100-login/bootstrap.json、dnf100-login/releases/<版本>/DNF100Login.exe
-//   dnf100-console/bootstrap.json、dnf100-console/releases/<版本>/DNF100Console.zip
+//   dnf100-console-v4/bootstrap.json、dnf100-console-v4/releases/<版本>/DNF100Console.zip
 // 先传 releases，再传 bootstrap.json，玩家才不会拿到还没传完的版本。
 //
 // 协议从登录器 1.0.0 起冻结：{"payload":"base64(JSON)","sig":"base64(RSA-SHA256 PKCS#1 v1.5)"}。
@@ -44,7 +44,7 @@ static int Sign(string product, string file, string version, string baseUrl, str
     byte[] data = File.ReadAllBytes(file);
     string magic = product == "login" ? "MZ" : "PK";
     if (data.Length < 32 || data[0] != magic[0] || data[1] != magic[1]) throw new Exception(product == "login" ? "登录器要给 exe" : "控制台要给 zip");
-    string folder = "dnf100-" + product, release = $"{folder}/releases/{version}/{(product == "login" ? "DNF100Login.exe" : "DNF100Console.zip")}";
+    string folder = product == "login" ? "dnf100-login" : "dnf100-console-v4", release = $"{folder}/releases/{version}/{(product == "login" ? "DNF100Login.exe" : "DNF100Console.zip")}";
     byte[] payload = JsonSerializer.SerializeToUtf8Bytes(new
     {
         v = 1, issued = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), minVersion = product == "login" ? version : "",

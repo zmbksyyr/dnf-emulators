@@ -27,7 +27,10 @@ namespace Dnf100;
     /// <summary>玩家自己关掉了宽屏。没关过就跟着服主的插件名单走。</summary>
     [DataMember] public bool WideOff { get; set; }
     [DataMember] public string[]? Plugins { get; set; }
-    [IgnoreDataMember] public string[] PluginsOn => (Plugins ?? Dnf100.Plugins.LoginDefault).Where(k => k != Dnf100.Plugins.Wide || !WideOff).ToArray();
+    /// <summary>玩家自己在「游戏设置」里关掉的插件。</summary>
+    [DataMember] public string[]? PluginsOff { get; set; }
+    [IgnoreDataMember] public string[] AvailablePlugins => Plugins ?? Dnf100.Plugins.LoginDefault;
+    [IgnoreDataMember] public string[] PluginsOn => AvailablePlugins.Where(k => !(PluginsOff ?? Array.Empty<string>()).Contains(k) && (k != Dnf100.Plugins.Wide || !WideOff)).ToArray();
     [IgnoreDataMember] public bool Widescreen => PluginsOn.Contains(Dnf100.Plugins.Wide);
     [DataMember] public string? ScreenBefore { get; set; }
     [DataMember] public bool RememberPassword { get; set; }
@@ -46,7 +49,7 @@ namespace Dnf100;
     public LoginSettings ForSave() => string.IsNullOrEmpty(Realm) ? this : new LoginSettings
     {
         Realm = Realm, Account = Account, SavedPassword = SavedPassword, RememberPassword = RememberPassword, Logins = Logins,
-        BootstrapIssued = BootstrapIssued, ClientDir = ClientDir, ClientPicked = ClientPicked, WideOff = WideOff, ScreenBefore = ScreenBefore
+        BootstrapIssued = BootstrapIssued, ClientDir = ClientDir, ClientPicked = ClientPicked, WideOff = WideOff, PluginsOff = PluginsOff, ScreenBefore = ScreenBefore
     };
 
     /// <summary>能直接登录的账号，最近用的排最前。</summary>
@@ -104,7 +107,7 @@ internal sealed class LoginWindow : Stage
     readonly LoginSettings _s;
     readonly List<string> _log = new();
     readonly System.Windows.Forms.Timer _tick = new() { Interval = 100 };
-    enum Page { Login, Starting, Playing, Updating }
+    enum Page { Login, Starting, Updating }
     Page _page;
     string _error = "", _note = "", _configError = "";
     bool _busy, _checking, _updateBlocked, _closing;
@@ -170,7 +173,7 @@ internal sealed class LoginWindow : Stage
     {
         Label("DNF100", 36, 18, 300, 30, 18, bold: true);
         if (_page == Page.Login && !_busy && !_checking) Link("游戏设置", W - 310, 19, GameSettings, right: true);
-        if ((_page == Page.Playing || _page == Page.Login && !_busy) && !_updateBlocked && _s.Server.Length > 0)
+        if (_page == Page.Login && !_busy && !_updateBlocked && _s.Server.Length > 0)
             Link("兑换 CDK", W - 220, 19, OpenCdk, right: true, color: Ink.Gold);
         else Label("兑换 CDK", W - 340, 18, 120, 24, 14, Ink.Dim, align: ContentAlignment.MiddleRight);
         Link("导出诊断包", W - 194, 19, ExportDiagnostics);
@@ -197,18 +200,8 @@ internal sealed class LoginWindow : Stage
                 Progress(() => (_size > 0 ? 100.0 * _got / _size : 0, _size > 0 ? $"{_got >> 20} MB / {_size >> 20} MB" : "正在连接"), "");
                 CardMain("进入游戏", null);
                 break;
-            case Page.Playing:
-                Card("游戏运行中", _s.ServerName);
-                Label("当前账号", InX, CardY + 146, InW, 24, 14, Ink.Mute);
-                Label(string.Join("、", _games.Select(g => g.Account)), InX, CardY + 170, InW, 44, _games.Count > 1 ? 18 : 28, bold: true);
-                Rule(InX, CardY + 232, InW);
-                Para(_error.Length > 0 ? _error : "请勿关闭登录器，否则切换角色或频道时会断线。", InX, CardY + 250, InW, color: _error.Length > 0 ? Ink.Red : Ink.Mute);
-                string close = _games.Count > 1 ? "关闭全部游戏" : "关闭游戏";
-                CardMain(close, async () => { if (await Ask(close + "？", _games.Count > 1 ? "只想关闭一个时，请在对应游戏窗口内退出。" : "游戏将立即关闭。", close)) await Task.Run(GameRun.KillGame); }, Look.Plain);
-                CardSecond("登录其他账号", _busy ? null : () => { _error = ""; Go(Page.Login); });
-                break;
             default:
-                Card(_s.ServerName, _games.Count > 0 ? "运行中 · " + string.Join("、", _games.Select(g => g.Account)) : _s.Subtitle);
+                Card(_s.ServerName, _s.Subtitle);
                 if (_s.Server.Length == 0)
                 {
                     Para(_configError.Length > 0 ? _configError : $"请把服主提供的 {LoginPack.ConfigFile} 和登录器放在同一个文件夹。", InX, CardY + 146, InW, 16, 28, Ink.Text);
@@ -228,8 +221,7 @@ internal sealed class LoginWindow : Stage
                 Link("改密码", InX + InW - w - 16, CardY + 291, () => AccountDialog(false), right: true);
                 if (_error.Length > 0) Para(_error, InX, CardY + 336, InW, color: Ink.Red);
                 CardMain(_checking && _updateBlocked ? "正在检查更新" : _busy ? "正在登录" : "进入游戏", _busy || _checking && _updateBlocked ? null : PlayGame);
-                if (_games.Count > 0) CardSecond("返回", _busy ? null : () => Go(Page.Playing));
-                else Label(_note, InX - 16, CardY + 478, InW + 32, 24, 14, Ink.Mute, align: ContentAlignment.MiddleCenter);
+                Label(_note, InX - 16, CardY + 478, InW + 32, 24, 14, Ink.Mute, align: ContentAlignment.MiddleCenter);
                 break;
         }
     }
@@ -251,9 +243,8 @@ internal sealed class LoginWindow : Stage
             foreach (var g in closed) { Say("游戏已经关闭：" + g.Account); Drop(g); }
             if (closed.Count > 0)
             {
-                if (_games.Count > 0 || _page != Page.Playing) Rebuild();
-                else { _error = ""; Go(Page.Login); }
-                if (_games.Count == 0) _ = CheckUpdate();
+                if (_games.Count == 0 && _page == Page.Login) { _error = ""; _note = "游戏已关闭"; _ = CheckUpdate(); }
+                Rebuild();
             }
         }
         // 更新没查成时每 15 秒再试
@@ -300,13 +291,14 @@ internal sealed class LoginWindow : Stage
             if (_opening != mine) return; // 已取消
             if (!opened || run.WindowPid == 0) { Drop(mine); Fail(run.Explain()); return; }
             _opening = null;
-            Go(Page.Playing);
             _exit = await run.Exit;
-            if (_exit != 0 && _page == Page.Playing && _games.Contains(mine))
-            { _error = "部分补丁未生效，如遇卡顿请重新进入游戏。"; Rebuild(); }
+            if (_page != Page.Starting || !_games.Contains(mine)) return;
+            _error = _exit != 0 ? "部分补丁未生效，如遇卡顿请重新进入游戏。" : "";
+            _note = $"{account} 已进入游戏，请勿关闭登录器";
+            Go(Page.Login);
         }
         catch (Exception e) { Say(e.ToString()); if (mine != null) Drop(mine); Fail("进入游戏失败：" + e.Message); }
-        finally { _busy = false; if (_page is Page.Login or Page.Playing) Rebuild(); }
+        finally { _busy = false; if (_page == Page.Login) Rebuild(); }
     }
 
     async void Cancel()
@@ -356,7 +348,9 @@ internal sealed class LoginWindow : Stage
         void Body()
         {
             bool server = CanSetServer;
-            var at = DialogFrame(640, server ? 510 : 430, "游戏设置");
+            var available = Plugins.All.Where(p => _s.AvailablePlugins.Contains(p.Key)).ToArray();
+            float offset = (server ? 80 : 0) + 152 + 62 + 64 * available.Length;
+            var at = DialogFrame(640, 82 + offset + 86, "游戏设置");
             float x = at.X, y = at.Y, right = x + 568;
             if (server)
             {
@@ -373,10 +367,22 @@ internal sealed class LoginWindow : Stage
             });
             Row("资源索引", "更换图片包或音效包后重建，可加快游戏启动");
             ButtonLeft(_indexing ? "请稍候" : "重建", right, y - 64, 44, _indexing ? null : Reindex);
-            Row("真 16:9 宽屏", "视野更宽，菜单更清晰，下次进入游戏时生效");
-            Check("", right - 18, y - 54, _s.Widescreen, ToggleWide);
-            if (message.Length > 0) Label(message, x, y + 14, 440, 50, 14, Ink.Gold);
-            ButtonLeft("完成", right, y + 14, 50, _indexing ? null : Done, Look.Main, 17, 28);
+            Label("客户端插件", x, y, 440, 26, 16, bold: true);
+            Label("勾选后下次进入游戏时生效。", x, y + 26, 568, 22, 14, Ink.Mute);
+            Rule(x, y + 54, 568);
+            y += 62;
+            foreach (var plugin in available)
+            {
+                float rowY = y;
+                Label(plugin.Name, x, rowY, 440, 26, 15, bold: true);
+                Label(plugin.Text, x, rowY + 25, 500, 22, 13, Ink.Mute);
+                Check("", right - 18, rowY + 6, _s.PluginsOn.Contains(plugin.Key), () => TogglePlugin(plugin.Key));
+                Rule(x, rowY + 58, 568);
+                y += 64;
+            }
+            if (available.Length == 0) Label("当前没有可选的插件。", x, y - 4, 440, 26, 15, Ink.Mute);
+            if (message.Length > 0) Label(message, x, y + 8, 420, 44, 14, Ink.Gold);
+            ButtonLeft("完成", right, y + 8, 50, _indexing ? null : Done, Look.Main, 17, 28);
 
             void Row(string title, string text)
             {
@@ -387,11 +393,24 @@ internal sealed class LoginWindow : Stage
             }
         }
 
-        void ToggleWide()
+        void TogglePlugin(string key)
         {
             if (_indexing) return;
-            if (!(_s.Plugins ?? Plugins.LoginDefault).Contains(Plugins.Wide)) { message = "服主没有开放宽屏。"; Rebuild(); return; }
-            _s.WideOff = !_s.WideOff; Save(); message = "";
+            if (!_s.AvailablePlugins.Contains(key)) { message = "服主没有开放这个插件。"; Rebuild(); return; }
+            var off = new List<string>(_s.PluginsOff ?? Array.Empty<string>());
+            bool on = _s.PluginsOn.Contains(key);
+            if (on)
+            {
+                if (!off.Contains(key)) off.Add(key);
+                if (key == Plugins.Wide) _s.WideOff = true;
+            }
+            else
+            {
+                off.Remove(key);
+                if (key == Plugins.Wide) _s.WideOff = false;
+            }
+            _s.PluginsOff = off.Count > 0 ? off.ToArray() : null;
+            Save(); message = "";
             Rebuild();
         }
 
