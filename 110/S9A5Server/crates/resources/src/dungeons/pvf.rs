@@ -9,6 +9,7 @@ mod objects;
 mod return_movie;
 mod tournament;
 mod maps;
+mod grid;
 #[cfg(test)]
 mod champion;
 #[cfg(test)]
@@ -45,6 +46,7 @@ struct Preparation<'a> {
     maps: maps::MapCache,
     objects: objects::Preparation,
     allies: BTreeSet<i32>,
+    zero_fame: Option<BTreeSet<u32>>,
 }
 
 impl<'a> DungeonLoader<'a> {
@@ -224,7 +226,9 @@ impl SoloDungeon {
             .filter(|_| tutorial.is_none())
             .map(|rules| rules.route(header, maze, entrance.maze_quest.is_some()))
             .transpose()?.flatten();
-        let start = pair(field(maze, "[start map]")).context("迷宫需要一个固定入口")?;
+        let (starts, rest) = field(maze, "[start map]").as_chunks::<2>();
+        ensure!(rest.is_empty(), "迷宫入口坐标不完整");
+        let start = starts.first().and_then(|row| pair(row)).context("迷宫缺少有效入口")?;
         let boss = pair(field(maze, "[boss map]")).context("迷宫需要一个固定首领格")?;
         // 有的迷宫在门网格前重新声明尺寸，后一次覆盖前一次。
         let [width, height] = maze.iter().rev().find(|(tag, _)| *tag == "[size]")
@@ -277,27 +281,26 @@ impl SoloDungeon {
         }
         let mut layered = BTreeMap::<[u8;2], Vec<(String, u32)>>::new();
         let mut rows = specification;
+        let mut has_candidates = false;
         while let [kind, x, y, map, tail @ ..] = rows {
-            rows = tail;
+            let (extra, rest) = tail.split_at(tail.iter().take_while(|v| v.kind == 0).count());
+            rows = rest;
             let cell = coordinates(x, y).context("地图坐标无效")?;
             let [x, y] = cell;
             ensure!(x < width && y < height, "地图坐标超出迷宫");
             if word(kind) == Some("layered") {
                 ensure!(entrance.maze_quest.is_some(), "分层需要剧情入口");
                 let stages = layered.entry(cell).or_default();
-                let count = tail.iter().take_while(|t| t.kind == 0).count();
-                for token in std::iter::once(map).chain(&tail[..count]) {
+                for token in std::iter::once(map).chain(extra) {
                     let id = positive(token).context("剧情分层编号无效")?;
                     let path = maps.get(&i32::try_from(id)?).context("剧情分层未登记")?;
                     stages.push((crate::towns::map_path(path).to_lowercase(), id));
                 }
                 ensure!(stages.len() <= MAX_ROOMS, "剧情层数过多");
-                rows = &tail[count..];
                 continue;
             }
-            // 普通行连续 ID 是候选图，取首个；同格重复声明保留第一行，首领格以最后的 boss 行为准。
+            // map 和 boss 同行的多个编号是同格候选，按声明取首项。重复声明仅沿用剧情规则。
             if entrance.maze_quest.is_some() {
-                rows = &tail[tail.iter().take_while(|v| v.kind == 0).count()..];
                 if let Some(index) = placements.iter().position(|(_, pos, _)| *pos == cell) {
                     if cell == boss && word(kind) == Some("boss") {
                         placements.remove(index);
@@ -305,6 +308,10 @@ impl SoloDungeon {
                         continue;
                     }
                 }
+            } else if !extra.is_empty() {
+                ensure!(extra.iter().all(|id| positive(id).is_some()),
+                    "普通候选地图声明无效");
+                has_candidates = true;
             }
             let map = positive(map).context("地图编号无效")?;
             let path = maps
@@ -319,6 +326,13 @@ impl SoloDungeon {
         }
         ensure!(rows.is_empty() && (1..=MAX_ROOMS).contains(&placements.len()), "迷宫地图表长度无效");
         let cells: BTreeSet<_> = placements.iter().map(|(_, cell, _)| *cell).collect();
+        if has_candidates || starts.len() > 1 {
+            ensure!(tutorial.is_none() && entrance.maze_quest.is_none() && !tournament,
+                "多入口仅用于普通迷宫");
+            grid::require_normal(archive, &mut preparation.zero_fame, config.id, sections)?;
+            ensure!(starts.iter().all(|row| pair(row).is_some_and(|cell| cells.contains(&cell))),
+                "迷宫入口候选不在地图表中");
+        }
         let doors = field(maze, "[greed]");
         let used_height = cells.iter().map(|[_, y]| y + 1).max().unwrap_or(height);
         let grid = if entrance.maze_quest.is_some() && used_height < height
