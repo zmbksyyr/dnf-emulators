@@ -1,6 +1,6 @@
 use crate::Role;
 use anyhow::{Context, Result, ensure};
-use resources::{Catalog, Skill, quests::quest_progress_id};
+use resources::{Career, Catalog, Skill, quests::quest_progress_id};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -83,14 +83,27 @@ impl Role {
         }
         Ok((s.try_into()?, t.try_into()?))
     }
+
+    const MAX_AWAKENING: u8 = 3;
+
+    fn supports_awakening(&self, job: &Career, stage: u8) -> bool {
+        // 外传职业在基础分支直接声明觉醒技能，不需要先转入另一分支。
+        stage <= Self::MAX_AWAKENING
+            && (self.grow != 0
+                || stage == 0
+                || job.grants.iter().any(|&(grow, s, ..)| grow == self.grow && s == stage))
+    }
+
+    pub fn awakening_stages(&self, c: &Catalog) -> Result<Vec<u8>> {
+        let job = self.career(c)?;
+        Ok((0..=Self::MAX_AWAKENING)
+            .filter(|&stage| self.supports_awakening(job, stage))
+            .collect())
+    }
+
     pub fn refresh(&mut self, c: &Catalog, changing: bool) -> Result<()> {
         let job = self.career(c)?;
-        // 外传职业在基础分支直接声明觉醒技能，不需要先转入另一分支。
-        ensure!(
-            self.stage <= 3 && (self.grow != 0 || self.stage == 0
-                || job.grants.iter().any(|&(grow, stage, ..)| grow == self.grow && stage == self.stage)),
-            "觉醒阶段无效"
-        );
+        ensure!(self.supports_awakening(job, self.stage), "觉醒阶段无效");
         let mut grants: Vec<(u16, u8)> = vec![];
         let mut grant = |id: u16, rank: u8| {
             if rank > 0 {

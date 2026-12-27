@@ -137,6 +137,39 @@ fn hunter_discount_exhausted_legacy_balance_allows_only_recovery() -> anyhow::Re
 }
 
 #[test]
+fn management_awakening_matches_grants_and_preserves_stage_on_point_edit() -> anyhow::Result<()> {
+    use crate::management::RoleEdit;
+
+    let mut app = app();
+    let edit = |stage, sp, tp| RoleEdit { id: 1, stage, sp, tp };
+    let rows = app.roles()?;
+    assert_eq!(rows[0].stages, [0]);
+    assert_eq!(rows[1].stages, [0, 1, 2, 3]);
+    assert!(app.edit_role(edit(1, 100, 10)).is_err());
+    assert_eq!(app.db.get(1)?.stage, 0);
+
+    // 基础分支只声明二觉。通用赠予不能把一觉变为可选阶段。
+    let grants = &mut app.resources.catalog.jobs.get_mut(&0).unwrap().grants;
+    let (_, _, skill, rank, level) = grants[0];
+    grants.extend([(255, 1, skill, rank, level), (0, 2, skill, rank, level)]);
+    app.edit_role(edit(2, 100, 10))?;
+    let rows = app.roles()?;
+    let role = &rows[0];
+    assert_eq!(role.stages, [0, 2]);
+    assert_eq!((role.stage, role.max_stage), (2, 2));
+    assert!(app.edit_role(edit(1, 200, 20)).is_err());
+    let before = app.db.get(1)?;
+    assert_eq!(before.stage, 2);
+    assert_eq!(before.points(&app.resources.catalog)?, (100, 10));
+    app.edit_role(edit(role.stage, 150, 15))?;
+    let after = app.db.get(1)?;
+    assert_eq!(after.stage, 2);
+    assert_eq!(after.skills, before.skills);
+    assert_eq!(after.points(&app.resources.catalog)?, (150, 15));
+    Ok(())
+}
+
+#[test]
 fn gm_learning_rollback_and_reopen() {
     let app = app();
     let (mut s, _) = login(&app, 11, 4);
