@@ -254,3 +254,86 @@ fn rune_mount_replay_cold_read_and_return_on_talisman_exchange() {
     std::fs::remove_file(items).unwrap();
     std::fs::remove_file(database).unwrap();
 }
+
+#[test]
+fn stacked_runes_split_return_and_replay_without_losing_the_source() -> anyhow::Result<()> {
+    use game::inventory::Position;
+    use wire::{runes, u16at, u32at};
+
+    let mut app = crate::tests::app();
+    app.resources.items.append_debug_items(br#"[
+          {"template":561,"name":"Talisman","max_stack":1,"equipment_slot":34,"client_equipment":{"template":100400000}},
+          {"template":571,"name":"Stack","max_stack":10,"rune_color":1,"client_material":10355242},
+          {"template":572,"name":"Single","max_stack":1,"rune_color":3,"client_material":10355244}
+        ]"#)?;
+    app.db.edit_assets(2, 0, |assets, _| {
+        for (template, count) in [(561, 1), (571, 12), (572, 238)] {
+            assets.grant(app.resources.items.get(template)?, count, Value::Null)?;
+        }
+        Ok(())
+    })?;
+    let (mut session, _) = crate::tests::login(&app, 11, 1);
+    let mut wear = charm_move(0, 100400000, 3, 36, 0);
+    wear[0] = 46;
+    wear[7] = 1;
+    app.dispatch(&mut session, 19, &wear, 0)?;
+
+    let quantity = |packet: &wire::Packet, slot| {
+        let row = packet.body[3..]
+            .chunks_exact(203)
+            .find(|row| u16at(row, 0).unwrap() == slot)
+            .unwrap();
+        assert_eq!(u32at(row, 2).unwrap(), 10355242);
+        u32at(row, 6).unwrap()
+    };
+    let mut merge = charm_move(80, 10355242, 46, 81, 10355242);
+    merge[0] = 46;
+    merge[7] = 9;
+    let moved = app.dispatch(&mut session, 19, &merge, 0)?;
+    assert_eq!(u32at(&moved[0].body, 4)?, 8);
+    assert_eq!((moved[1].id, moved[1].body[0]), (14, 46));
+    assert_eq!((quantity(&moved[1], 80), quantity(&moved[1], 81)), (2, 10));
+
+    let mut expected = app.db.assets(2)?;
+    let mut mount = [0; 8];
+    mount[..2].copy_from_slice(&326u16.to_le_bytes());
+    mount[2..4].copy_from_slice(&80u16.to_le_bytes());
+    mount[4..].copy_from_slice(&10355242u32.to_le_bytes());
+    let mut recent = crate::replay::RecentRequests::default();
+    let first = recent.dispatch(&app, &mut session, runes::MOUNT, 1, &mount, 0)?;
+    assert_eq!((first[0].id, first[0].body[0]), (13, 46));
+    assert_eq!((quantity(&first[0], 80), quantity(&first[0], 326)), (1, 1));
+    let mounted = app.db.assets(2)?;
+    let socket = Position::mounted_rune(6)?;
+    let split = mounted.items.iter().find(|i| i.position == socket).unwrap();
+    assert_eq!(split.identity(), (2, expected.next_item_id));
+    let remove = &mount[..2];
+    let returned = recent.dispatch(&app, &mut session, runes::REMOVE, 2, remove, 0)?;
+    assert_eq!(quantity(&returned[0], 80), 2);
+    expected.revision += 2;
+    expected.next_item_id += 1;
+    assert_eq!(app.db.assets(2)?, expected);
+    let retry = recent.dispatch(&app, &mut session, runes::MOUNT, 1, &mount, 1)?;
+    assert_eq!(retry[0].body[0], 0);
+    assert_eq!(retry[1..], returned[..returned.len() - 1]);
+    assert_eq!(app.db.assets(2)?, expected);
+
+    // 首孔可归堆，末孔退回时没有空格，整次卸下必须回滚。
+    app.dispatch(&mut session, runes::MOUNT, &mount, 0)?;
+    mount[..2].copy_from_slice(&328u16.to_le_bytes());
+    mount[2..4].copy_from_slice(&82u16.to_le_bytes());
+    mount[4..].copy_from_slice(&10355244u32.to_le_bytes());
+    app.dispatch(&mut session, runes::MOUNT, &mount, 0)?;
+    request(
+        &app,
+        2,
+        app.db.asset_revision(2)?,
+        json!({"action":"grant","template":572,"quantity":1}),
+    )?;
+    let full = app.db.assets(2)?;
+    wear[3..7].fill(0);
+    wear[14..18].copy_from_slice(&100400000u32.to_le_bytes());
+    assert!(app.dispatch(&mut session, 19, &wear, 0).is_err());
+    assert_eq!(app.db.assets(2)?, full);
+    Ok(())
+}

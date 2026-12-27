@@ -62,7 +62,7 @@ impl Cache {
         Self {
             index: entry("paths1", false),
             base: entry("careers2", true),
-            gear: entry("items7", true),
+            gear: entry("items8", true),
         }
     }
 

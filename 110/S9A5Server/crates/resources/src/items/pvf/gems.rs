@@ -124,9 +124,18 @@ fn guardian_gem(id: u32, tokens: &[Token]) -> Option<ItemDefinition> {
 }
 
 fn rune_definition(id: u32, tokens: &[Token], jobs: &Arc<Jobs>) -> Option<ItemDefinition> {
-    let fields: HashMap<_, _> = sections(tokens)
-        .map(|(tag, values)| (tag.to_ascii_lowercase(), values))
-        .collect();
+    let mut fields = HashMap::new();
+    for (tag, values) in sections(tokens) {
+        let tag = tag.to_ascii_lowercase();
+        let unique = matches!(
+            tag.as_str(),
+            "[stack limit]" | "[usable job]" | "[usable first growtype]"
+                | "[minimum level]" | "[stackable type]" | "[rune option]"
+        );
+        if fields.insert(tag, values).is_some() && unique {
+            return None;
+        }
+    }
     let field = |tag| fields.get(tag).copied().unwrap_or_default();
     if text(field("[stackable type]").first(), 6)? != "[rune]"
         || integer(field("[stackable type]").get(1))? != 0
@@ -151,14 +160,23 @@ fn rune_definition(id: u32, tokens: &[Token], jobs: &Arc<Jobs>) -> Option<ItemDe
         "secondpact" => 5,
         _ => return None,
     };
-    let allowed_jobs = field("[usable job]")
-        .iter()
-        .map(|token| {
-            jobs.labels
-                .get(&text(Some(token), 6)?.to_ascii_lowercase())
-                .copied()
-        })
-        .collect::<Option<Vec<_>>>()?;
+    let max_stack = match fields.get("[stack limit]").copied() {
+        None => 1,
+        Some([value]) => u32::try_from(integer(Some(value))?).ok().filter(|&n| n > 0)?,
+        _ => return None,
+    };
+    let declared_jobs = field("[usable job]");
+    let mut allowed_jobs = Vec::new();
+    for token in declared_jobs {
+        let job = text(Some(token), 6)?.to_ascii_lowercase();
+        if job == "[all]" {
+            if declared_jobs.len() != 1 {
+                return None;
+            }
+        } else {
+            allowed_jobs.push(*jobs.labels.get(&job)?);
+        }
+    }
     let grows = field("[usable first growtype]")
         .iter()
         .map(|token| u8::try_from(integer(Some(token))?).ok())
@@ -171,7 +189,7 @@ fn rune_definition(id: u32, tokens: &[Token], jobs: &Arc<Jobs>) -> Option<ItemDe
     Some(ItemDefinition {
         template: id,
         name,
-        max_stack: 1,
+        max_stack,
         epic_period_days: None,
         equipment_slot: None,
         fame: 0,
@@ -230,4 +248,51 @@ fn rune_definition(id: u32, tokens: &[Token], jobs: &Arc<Jobs>) -> Option<ItemDe
             fusion_part: None,
         })),
     })
+}
+
+#[test]
+fn rune_stack_limit_and_jobs_preserve_branch_level_and_color() {
+    let tag = |name: &str| Token { kind: 3, value: 0, text: Some(name.into()) };
+    let word = |name: &str| Token { kind: 6, value: 0, text: Some(name.into()) };
+    let int = |value| Token { kind: 0, value, text: None };
+    let jobs = Arc::new(Jobs {
+        labels: HashMap::from([("[archer]".into(), 16)]),
+        ..Default::default()
+    });
+    let parse = |extra: &[Token]| {
+        let mut tokens = vec![
+            tag("[stackable type]"), word("[rune]"), int(0),
+            tag("[rune option]"), word("Guardians"),
+            tag("[minimum level]"), int(95),
+            tag("[usable first growtype]"), int(3),
+        ];
+        tokens.extend_from_slice(extra);
+        rune_definition(810001, &tokens, &jobs)
+    };
+    let limited = parse(&[tag("[usable job]"), word("[Archer]")]).unwrap();
+    assert_eq!(limited.max_stack, 1);
+    assert!(limited.can_wear(95, 16, 3, |_| false));
+    assert!(!limited.can_wear(95, 1, 3, |_| false));
+    let all = parse(&[
+        tag("[stack limit]"), int(20), tag("[usable job]"), word("[ALL]"),
+    ]).unwrap();
+    assert_eq!((all.max_stack, all.rune_color), (20, Some(3)));
+    assert!(all.can_wear(95, 1, 3, |_| false));
+    assert!(!all.can_wear(94, 1, 3, |_| false));
+    assert!(!all.can_wear(95, 1, 2, |_| false));
+
+    for invalid in [
+        vec![tag("[stack limit]")],
+        vec![tag("[stack limit]"), int(0)],
+        vec![tag("[stack limit]"), int(-1)],
+        vec![tag("[stack limit]"), word("2")],
+        vec![tag("[stack limit]"), int(2), int(3)],
+        vec![tag("[stack limit]"), int(2), tag("[Stack Limit]"), int(3)],
+        vec![tag("[usable job]"), word("[unknown]")],
+        vec![tag("[usable job]"), word("[all]"), word("[archer]")],
+        vec![tag("[usable job]"), word("[archer]"), tag("[Usable Job]"), word("[all]")],
+        vec![tag("[usable first growtype]"), int(1)],
+    ] {
+        assert!(parse(&invalid).is_none(), "{invalid:?}");
+    }
 }
