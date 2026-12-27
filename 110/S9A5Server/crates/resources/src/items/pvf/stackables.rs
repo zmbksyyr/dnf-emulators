@@ -115,10 +115,14 @@ impl ItemCatalog {
                 cards.insert(path.to_owned(), (slots, enchant::base_fame(tokens, fame.get("enchant"))));
             }
             let enhancement = reinforcement.is_some() || amplification.is_some() || forging.is_some();
-            let story_food = matches!(path, "stackable/food_strawberry.stk" | "stackable/plant_lamihwaleaf.stk");
+            let recovery = matches!(
+                path,
+                "stackable/food_strawberry.stk" | "stackable/plant_lamihwaleaf.stk"
+            ) || path.starts_with("stackable/ptn_hp")
+                || path.starts_with("stackable/ptn_mp");
             if !ticket && !enhancement && protection.is_none() && bead.is_none() && socket_material.is_none()
                 && !quest && !legacy_acquisition && !path.starts_with("stackable/material/")
-                && !story_food && !clear_boost
+                && !recovery && !clear_boost
                 && !ids.iter().any(|&id| dimensional.contains_key(&id) || crate::items::shared_material_slot(id).is_some())
             {
                 return Ok(());
@@ -135,7 +139,7 @@ impl ItemCatalog {
                         || bead.is_some()
                         || socket_material.is_some()
                         || legacy_acquisition,
-                    story_food,
+                    recovery,
                     false,
                 ) {
                     item.reinforcement_ticket = reinforcement.clone().map(Box::new);
@@ -293,6 +297,47 @@ fn fixed_enhancement_ticket(
     Some(FixedEnhancementTicket { target_level: level, success_chance, role_maximum, equipment_levels, jobs: allowed })
 }
 
+fn recovery_recipe(fields: &HashMap<&str, &[Token]>) -> Option<UseRecipe> {
+    let [job] = *fields.get("[usable job]")? else {
+        return None;
+    };
+    let [group] = *fields.get("[cooltime group]")? else {
+        return None;
+    };
+    let [delay] = *fields.get("[cool time]")? else {
+        return None;
+    };
+    let cooldown_group = u32::try_from(integer(Some(group))?).ok()?;
+    let millis = u32::try_from(integer(Some(delay))?).ok()?;
+    let effect = match cooldown_group {
+        0 => "[hp recovery]",
+        1 => "[mp recovery]",
+        _ => return None,
+    };
+    let [operation, amount, cadence, target] = *fields.get(effect)? else {
+        return None;
+    };
+    if text(Some(job), 6)? != "[all]"
+        || text(Some(operation), 6)? != "+"
+        || integer(Some(amount))? <= 0
+        || integer(Some(cadence))? != 1000
+        || text(Some(target), 6)? != "myself"
+        || millis == 0
+        || millis % 1000 != 0
+        || fields.contains_key("[action usable place]")
+        || fields.contains_key("[action type]")
+    {
+        return None;
+    }
+    Some(UseRecipe {
+        clear_boost: None,
+        reward: None,
+        cooldown_group,
+        cooldown_seconds: millis / 1000,
+        scene: UseScene::Either,
+    })
+}
+
 fn experience_potion(fields: &HashMap<&str, &[Token]>) -> Option<UseRecipe> {
     let [amount] = *fields.get("[exp bonus rate]")? else { return None };
     let [duration, target] = *fields.get("[stat change duration]")? else { return None };
@@ -333,7 +378,7 @@ fn stackable_definition<'a>(
     warehouse_jobs: Option<&Jobs>,
     enhancement_ticket: bool,
     equipment_consumable: bool,
-    story_food_path: bool,
+    recovery_path: bool,
     epic: bool,
 ) -> Option<ItemDefinition> {
     let fields: HashMap<_, _> = sections(tokens).collect();
@@ -344,7 +389,8 @@ fn stackable_definition<'a>(
         1004 => ("[mp recovery]", 70),
         _ => ("", 0),
     };
-    let story_food = story_food_path && matches!(field(story_food.0), [operation, amount, cadence, target]
+    let story_food = recovery_path
+        && matches!(field(story_food.0), [operation, amount, cadence, target]
         if text(Some(operation), 6) == Some("+") && integer(Some(amount)) == Some(story_food.1)
             && integer(Some(cadence)) == Some(1000) && text(Some(target), 6) == Some("myself"));
     let type_fields = field("[stackable type]");
@@ -364,7 +410,14 @@ fn stackable_definition<'a>(
         (false, "[waste]", 0 | 1) if equipment_consumable => BagPage::Consumables,
         (false, "[unlimited waste]" | "[booster selection]" | "[town and dungeon]" | "[legacy]", 0)
             if equipment_consumable => BagPage::Consumables,
-        (false, "[waste]", 5) if story_food => BagPage::Consumables,
+        (false, "[waste]", 4) if recovery_path => {
+            use_recipe = Some(Box::new(recovery_recipe(&fields)?));
+            BagPage::Consumables
+        }
+        (false, "[waste]", 5) if story_food => {
+            use_recipe = recovery_recipe(&fields).map(Box::new);
+            BagPage::Consumables
+        }
         (false, "[upgradable legacy]", 1) if equipment_consumable => BagPage::Consumables,
         (false, "[avatar emblem]", 0) if equipment_consumable => BagPage::Emblems,
         (false, "[etc]", 1) if enhancement_ticket => BagPage::Consumables,
