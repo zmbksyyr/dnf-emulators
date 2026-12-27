@@ -271,6 +271,7 @@ fn open_tutorial(app: &App, session: &mut Session) {
 fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
     use crate::tests::mainline::{path, play};
     use anyhow::Context;
+    use game::inventory::Container;
 
     let app = App::from_config(&Config {
         database: ":memory:".into(),
@@ -292,38 +293,74 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
     assert!(app.db.get(role.id)?.pending_tutorial.is_none());
 
     let (mut session, _) = select_character(&app, slot);
-    for id in [3145, 4873] {
+    let quests = &app.resources.quests.native_quests;
+    let reject = |session: &mut Session, id: u16| -> anyhow::Result<()> {
+        let key = quests.get(id).unwrap().progress.id;
+        let before = app.db.progress(role.id, key)?;
+        assert!(!before.accepted && !before.claimed);
         let saved = app.db.get(role.id)?;
         let assets = app.db.assets(role.id)?;
+        let mut request = 31u16.to_le_bytes().to_vec();
+        request.extend(id.to_le_bytes());
+        assert!(
+            app.dispatch(session, 31, &request, 10).is_err(),
+            "Q{id} 提前接取"
+        );
+        assert_eq!(app.db.progress(role.id, key)?, before);
+        assert_eq!(app.db.assets(role.id)?, assets);
+        let current = app.db.get(role.id)?;
+        assert_eq!(
+            (current.level, current.experience),
+            (saved.level, saved.experience)
+        );
+        Ok(())
+    };
+    let steps = [3145, 4873, 3146, 3147, 3148, 3149, 3150, 3151, 3154];
+    for (index, &id) in steps.iter().enumerate() {
+        let saved = app.db.get(role.id)?;
+        let mut before = app.db.assets(role.id)?;
         let state = app.character_quests(&saved)?;
-        let quest = app.resources.quests.native_quests.get(id).unwrap();
+        let quest = quests.get(id).unwrap();
+        let story = app.resources.quests.story_room(quest);
+        if matches!(id, 3146..=3151 | 3154) {
+            assert!(story.is_some(), "Q{id} 缺少剧情迷宫");
+        }
+        let minimum = if let Some((dungeon, _)) = story {
+            let entry = app.resources.solo_dungeons[&dungeon]
+                .iter()
+                .filter(|route| route.story_quest() == Some(u32::from(id)))
+                .map(|route| route.minimum_level)
+                .min()
+                .context("缺少剧情入口")?;
+            quest.level.0.max(entry)
+        } else {
+            quest.level.0
+        };
         let mut xp = saved.cumulative_experience(&app.resources.catalog)?;
-        let need = app.resources.catalog.experience[usize::from(quest.level.0 - 1)];
+        let need = app.resources.catalog.experience[usize::from(minimum - 1)];
         let fame = saved.fame(
             &app.resources.catalog,
             &app.resources.items,
-            assets.fame_equipment(),
+            before.fame_equipment(),
         );
         eprintln!(
-            "Q{id} 角色等级 {}，最低 {}，经验 {xp}/{need}，名望 {fame}/{}",
+            "Q{id} 角色等级 {}，任务最低 {}，含入口最低 {minimum}，经验 {xp}/{need}，名望 {fame}/{}",
             saved.level, quest.level.0, quest.minimum_fame
         );
-        let available = app.available_quests(&saved, &state, Some(&assets))?;
-        if id == 3145 {
-            assert!(available.contains(&id));
-        } else {
+        let available = app.available_quests(&saved, &state, Some(&before))?;
+        if id == 4873 {
             assert_eq!((saved.level, quest.level.0), (4, 5));
-            assert!(xp < need && fame >= quest.minimum_fame);
+            assert!(xp < need);
+        }
+        assert!(fame >= quest.minimum_fame);
+        assert!(quest.prerequisites_met(&state.completed), "Q{id} 缺少前置");
+        if saved.level < quest.level.0 {
             assert!(!available.contains(&id));
-            let before = app.db.progress(role.id, quest.progress.id)?;
-            assert!(!before.accepted && !before.claimed);
-            let mut request = 31u16.to_le_bytes().to_vec();
-            request.extend(id.to_le_bytes());
-            assert!(app.dispatch(&mut session, 31, &request, 10).is_err());
-            assert_eq!(app.db.assets(role.id)?, assets);
-            assert_eq!(app.db.progress(role.id, quest.progress.id)?, before);
-            assert_eq!(app.db.get(role.id)?.experience, saved.experience);
-
+            reject(&mut session, id)?;
+        } else {
+            assert!(available.contains(&id), "Q{id} 未开放");
+        }
+        if xp < need {
             // 与 3145 共用副本号，只走当前角色可进入的普通幽暗密林。
             let route = app.resources.solo_dungeons[&3]
                 .iter()
@@ -332,7 +369,7 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
                         && d.story_quest().is_none()
                         && d.allows_entry(saved.level, &state.completed, &state.active)
                 })
-                .context("交付 3145 后没有可进入的普通幽暗密林")?;
+                .with_context(|| format!("Q{id} 前没有可进入的普通幽暗密林"))?;
             let rooms = path(route)?;
             let mut entry = [0; 25];
             entry[..4].copy_from_slice(&route.id.to_le_bytes());
@@ -369,8 +406,9 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
                 assert!(settled.settled && settled.cleared.is_some());
                 let kills = settled.experience.kill_total();
                 let clear = settled.experience.clear_total();
-                app.dispatch(&mut session, 72, &[1, 2, 1], 104)?;
+                let town = app.dispatch(&mut session, 72, &[1, 2, 1], 104)?;
                 assert!(session.solo.is_none() && app.db.solo_run(role.id, route.id)?.is_none());
+                assert!(town.contains(&app.quest_snapshots(role.id)?[2]));
                 let grown = app.db.get(role.id)?;
                 let after = grown.cumulative_experience(&app.resources.catalog)?;
                 clears += 1;
@@ -378,35 +416,96 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
                     "普通幽暗密林迷宫 {} 第 {clears} 次通关，等级 {}，经验 {after}/{need}，击杀 {kills}，通关 {clear}",
                     route.maze, grown.level
                 );
-                assert!(after > xp, "普通路线未获得经验");
+                assert!(after > xp, "Q{id} 前普通路线未获得经验，当前 {xp}/{need}");
                 assert_eq!(after, xp + kills + clear);
                 xp = after;
             }
             let grown = app.db.get(role.id)?;
-            assert!(grown.level >= quest.level.0);
+            assert!(grown.level >= minimum);
             let state = app.character_quests(&grown)?;
-            let assets = app.db.assets(role.id)?;
+            before = app.db.assets(role.id)?;
             assert!(
-                app.available_quests(&grown, &state, Some(&assets))?
+                app.available_quests(&grown, &state, Some(&before))?
                     .contains(&id)
             );
         }
-        assert!(xp >= need && fame >= quest.minimum_fame);
-        play(&app, &mut session, id, 0)?;
-    }
-    let saved = app.db.get(role.id)?;
-    let assets = app.db.assets(role.id)?;
-    let (loaded, _) = select_character(&app, slot);
-    let current = loaded.role.as_ref().unwrap();
-    assert_eq!(
-        (current.level, current.experience),
-        (saved.level, saved.experience)
-    );
-    assert_eq!(current.skills, saved.skills);
-    assert_eq!(app.db.assets(role.id)?, assets);
-    for id in [3145, 4873] {
-        let quest = app.resources.quests.native_quests.get(id).unwrap();
-        assert!(app.db.progress(role.id, quest.progress.id)?.claimed);
+        assert!(xp >= need);
+        if let Some(&next) = steps.get(index + 1) {
+            let successor = quests.get(next).unwrap();
+            if successor.requires_quest(id) && !successor.prerequisites_met(&state.completed) {
+                reject(&mut session, next)?;
+            }
+        }
+        play(&app, &mut session, id, 0).with_context(|| format!("自然成长交付 Q{id}"))?;
+        let saved = app.db.get(role.id)?;
+        let after = saved.cumulative_experience(&app.resources.catalog)?;
+        eprintln!("交付 Q{id}，等级 {}，累计经验 {after}", saved.level);
+        assert!(after >= xp);
+        if let Some((dungeon, _)) = story {
+            assert!(session.solo.is_none() && app.db.solo_run(role.id, dungeon)?.is_none());
+        }
+        let assets = app.db.assets(role.id)?;
+        if matches!(id, 3145 | 3149 | 3154) {
+            let mut expected: Vec<_> = quest
+                .rewards_for_character(role.job, role.grow)
+                .filter(|r| {
+                    !quest
+                        .rewards_for_character(role.job, 0)
+                        .any(|base| base.template == r.template)
+                })
+                .map(|r| (r.template, r.quantity))
+                .collect();
+            assert_eq!(expected.len(), 6, "Q{id} 职业装备");
+            let mut received = Vec::new();
+            for item in &assets.items {
+                if item.position.container == Container::Bag
+                    && expected
+                        .iter()
+                        .any(|&(template, _)| template == item.template)
+                    && !before
+                        .items
+                        .iter()
+                        .any(|old| old.identity() == item.identity())
+                {
+                    assert!(
+                        app.resources
+                            .items
+                            .get(item.template)?
+                            .client_equipment
+                            .is_some()
+                    );
+                    assert!(wire::inventory::client_bag_slot(item).is_some());
+                    received.push((item.template, item.quantity));
+                }
+            }
+            expected.sort_unstable();
+            received.sort_unstable();
+            assert_eq!(received, expected, "Q{id} 职业装备入袋");
+            eprintln!("Q{id} 职业装备入袋 {} 件", received.len());
+        }
+        let (resumed, town) = login(&app, 11, slot);
+        session = resumed;
+        let current = session.role.as_ref().unwrap();
+        assert_eq!((current.id, current.job, current.grow), (role.id, 16, 1));
+        assert_eq!(
+            (current.level, current.experience),
+            (saved.level, saved.experience)
+        );
+        assert_eq!(current.skills, saved.skills);
+        assert_eq!(app.db.assets(role.id)?, assets);
+        let bag = wire::inventory::main_inventory(
+            app.main_bag_template_for(&saved)?,
+            &assets,
+            &app.resources.items,
+        )?;
+        assert!(town.contains(&bag), "Q{id} 重登主背包与存档不一致");
+        for &done in &steps[..=index] {
+            assert!(
+                app.db
+                    .progress(role.id, quests.get(done).unwrap().progress.id)?
+                    .claimed
+            );
+        }
     }
     Ok(())
 }
