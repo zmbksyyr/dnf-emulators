@@ -47,6 +47,7 @@ impl Assets {
             gear.quantity == 1
                 && gear.trade_lock_until.is_none()
                 && definition.equipment_slot == Some(0)
+                && !definition.is_avatar()
                 && !definition.forging_blocked
                 && definition
                     .client_equipment
@@ -293,6 +294,7 @@ impl Assets {
             item.quantity == 1
                 && item.trade_lock_until.is_none()
                 && eligible
+                && !definition.is_avatar()
                 && (item.dimensional_attribute() != 0) == amplify
                 && definition
                     .client_equipment
