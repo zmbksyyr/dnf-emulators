@@ -315,15 +315,39 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
         );
         Ok(())
     };
-    let steps = [
-        3145, 4873, 3146, 3147, 3148, 3149, 3150, 3151, 3154, 3155, 3156, 3160, 3168, 21094, 3169,
-        3170, 3171, 3172, 3173,
-    ];
-    let resources::quests::Objective::Deliver(required) = &quests.get(3173).unwrap().objective
-    else {
-        anyhow::bail!("Q3173 缺少交付材料");
+    // 只用脚本排出本段接续顺序。每一步仍须经实际角色的任务书、接取和交付校验。
+    let mut steps = vec![3145u16];
+    while let Some(&last) = steps.last() {
+        if last == 3193 {
+            break;
+        }
+        let previous: Vec<u32> = steps.iter().copied().map(u32::from).collect();
+        let next = quests
+            .successors(last)
+            .iter()
+            .copied()
+            .filter(|&id| {
+                !steps.contains(&id)
+                    && quests.get(id).is_some_and(|q| {
+                        q.epic
+                            && q.matches_character(role.job, role.grow, role.stage)
+                            && q.prerequisites_met(&previous)
+                    })
+            })
+            .min_by_key(|&id| (quests.get(id).unwrap().level.0, id))
+            .with_context(|| format!("Q{last} 之后缺少本职业主线"))?;
+        steps.push(next);
+    }
+    let delivery = |id| match &quests.get(id).unwrap().objective {
+        resources::quests::Objective::Deliver(items) => items,
+        _ => panic!("Q{id} 缺少交付材料"),
     };
-    assert_eq!(required.len(), 2);
+    assert_eq!(delivery(3173).len(), 2);
+    for id in [
+        4873, 3149, 3154, 3168, 3169, 3171, 3173, 3178, 3181, 3191, 21029, 3193,
+    ] {
+        assert!(steps.contains(&id), "主线未经过 Q{id}");
+    }
     for (index, &id) in steps.iter().enumerate() {
         let saved = app.db.get(role.id)?;
         let mut before = app.db.assets(role.id)?;
@@ -500,15 +524,21 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
             received.sort_unstable();
             assert_eq!(received, expected, "Q{id} 职业装备入袋");
             eprintln!("Q{id} 职业装备入袋 {} 件", received.len());
-        } else if matches!(id, 3168 | 3169 | 3171) {
+        } else if matches!(id, 3168 | 3169 | 3171 | 3178 | 3181) {
             let rewards = &quest.progress.items;
             if id == 3168 {
                 assert_eq!(rewards.len(), 3);
             } else {
+                let consumer = match id {
+                    3178 => 3181,
+                    3181 => 3193,
+                    _ => 3173,
+                };
+                let required = delivery(consumer);
                 let material = rewards
                     .iter()
                     .find(|r| required.iter().any(|m| m.template == r.template))
-                    .context("未找到 Q3173 所需奖励")?;
+                    .with_context(|| format!("Q{id} 未发放 Q{consumer} 所需材料"))?;
                 let item = app.resources.items.get(material.template)?;
                 assert_eq!(
                     game::quests::collection_held(&assets, item),
@@ -535,7 +565,19 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
                     reward.template
                 );
             }
-        } else if id == 3173 {
+        } else if id == 3191 {
+            assert!(
+                assets.items.iter().any(|item| {
+                    item.metadata["force_trade_attach"] == true
+                        && !before
+                            .items
+                            .iter()
+                            .any(|old| old.identity() == item.identity())
+                }),
+                "Q3191 未发放绑定职业装备"
+            );
+        }
+        if let resources::quests::Objective::Deliver(required) = &quest.objective {
             for cost in required {
                 let item = app.resources.items.get(cost.template)?;
                 assert_eq!(
@@ -548,7 +590,8 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
             let mut claim = 34u16.to_le_bytes().to_vec();
             claim.extend(id.to_le_bytes());
             claim.extend([255, 255, 1, 0, 255, 255]);
-            app.dispatch(&mut session, 34, &claim, 105)?;
+            let replay = app.dispatch(&mut session, 34, &claim, 105)?;
+            assert_eq!(replay[0], wire::quests::delivery_claim(id, &[])?);
             assert_eq!(app.db.assets(role.id)?, assets);
             assert_eq!(app.db.get(role.id)?.experience, saved.experience);
         }
