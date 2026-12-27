@@ -30,6 +30,13 @@ public sealed partial class LocalCommerceCatalog
         if(_repairItems.TryGetValue(template,out var repair))return repair;
         return !_preheatedItems.Contains(template)&&_resources.TryResolve("equipment",template)!=null?LateItem(template)?.Repair:null;
     }
+    public int QuickRepairPercent {get;private set;}
+    private void PrepareQuickRepair()
+    {
+        if(_resources.OptionalText("equipment/pricetable.tbl") is {} text
+            &&CommerceResourceTexts.Numbers(CommerceResourceTexts.Block(text,"quick repair cost rate")) is [var rate]
+            &&rate is >0 and <=10000&&rate==(int)rate)QuickRepairPercent=(int)rate;
+    }
     public bool IsRepairTool(LocalItemTemplate template)
     {
         Ready();

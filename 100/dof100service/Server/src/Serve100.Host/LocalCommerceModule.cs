@@ -176,7 +176,7 @@ public static class LocalCommerceModule
                     &&outcome is {Result:LocalCommerceStatus.Rejected,Error:20,Reason:LocalSkillStyles.AlreadyPurchasedReason,
                         Account.Selected.Gameplay.SkillStyles:not null})
                     await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("当前角色已开通技能类型2，请在技能窗口切换，无需重复购买。"));
-                if(command is LocalInventoryDiscardCommand or LocalSellCommand or LocalDisassembleCommand
+                if(command is LocalInventoryDiscardCommand or LocalSellCommand or LocalDisassembleCommand or LocalEquipmentRepairCommand {Quick:1}
                     ||command is LocalNpcBuyCommand&&outcome.Error!=4)
                     await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(InventoryFailure(command,outcome)));
                 return new("LocalCommerce"+outcome.Result,diagnostic);}
@@ -449,7 +449,7 @@ public static class LocalCommerceModule
         {
             string action=command switch
             {
-                LocalSellCommand=>"出售",LocalInventoryDiscardCommand=>"丢弃",LocalDisassembleCommand=>"分解",LocalNpcBuyCommand=>"购买",
+                LocalSellCommand=>"出售",LocalInventoryDiscardCommand=>"丢弃",LocalDisassembleCommand=>"分解",LocalNpcBuyCommand=>"购买",LocalEquipmentRepairCommand=>"紧急修理",
                 _=>throw new InvalidOperationException("Unsupported inventory failure command")
             };
             string reason=outcome.Result==LocalCommerceStatus.PersistenceFailure?"物品保存失败，请稍后重试。":outcome.Reason switch
@@ -474,7 +474,8 @@ public static class LocalCommerceModule
                 "NPC/shop/job/product is unavailable or has unsupported rules"=>"该商店没有可供当前职业购买的此商品。",
                 "NPC purchase limit reached" or "Seria account daily purchase limit reached"=>"该商品已达到限购数量。",
                 "Insufficient unexpired Seria account common coins"=>"可用的账号兑换硬币不足。",
-                "Insufficient NPC purchase gold"=>"金币不足。",
+                "Insufficient NPC purchase gold" or "Insufficient gold" or "Insufficient gold for equipment repair"=>"金币不足。",
+                "Emergency repair requires a ready town or a living character in a loaded dungeon room"=>"当前场景不能修理，请在房间加载完成且角色存活时再试。",
                 {} text when text.StartsWith("Insufficient eligible NPC purchase material",StringComparison.Ordinal)=>"可用兑换材料不足，请检查数量、锁定和使用期限。",
                 _=>"当前物品状态不满足操作条件，请重新确认物品数量及所在位置。"
             };

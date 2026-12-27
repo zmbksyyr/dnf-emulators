@@ -457,8 +457,10 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
             }
             if(command is LocalItemProtectionCommand protection)
             {
-                if(!LocalAssetsRules.CanMove(account,context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>()))
-                    return Result(LocalAssetsStatus.Rejected,"Item protection requires a ready town");
+                var run=context.Snapshot.Get<LocalDungeonState>();
+                var recovery=context.Snapshot.Get<LocalTownRecovery>();
+                if(!LocalAssetsRules.CanMove(account,run,recovery)&&!LocalAssetsRules.CanExchangeInDungeon(account,run,recovery))
+                    return Result(LocalAssetsStatus.Rejected,"Item protection is unavailable in this scene");
                 var target=LocalItemProtectionRules.Plan(before,protection);
                 IPreparedLocalAssetsWrite protectionWrite;
                 try{protectionWrite=await store.PrepareItemProtectionAsync(account,before,target,token);}
