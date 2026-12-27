@@ -138,6 +138,7 @@ impl ClientSession {
                 46 => Some("dungeon_settlement"),
                 70..=72 | 449 | 450 => Some("dungeon_reward"),
                 507 => Some("item_use"),
+                wire::character::CHANGE_GROW_TYPE => Some("character_first_job"),
                 2043..=2046 | 2143 => Some("island_action"),
                 _ => None,
             };

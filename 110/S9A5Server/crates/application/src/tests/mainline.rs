@@ -3,6 +3,7 @@ mod flow;
 mod sweep;
 use crate::{App, Config, PvfConfig};
 use anyhow::{Context, Result, ensure};
+pub(super) use flow::play;
 use game::dungeons::Run;
 use resources::{
     dungeons::SoloDungeon,

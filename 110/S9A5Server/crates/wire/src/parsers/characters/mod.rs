@@ -41,6 +41,11 @@ pub fn create_request(body: &[u8]) -> Result<(String, u8, u8)> {
     Ok((name, job, grow))
 }
 
+pub fn first_job_request(body: &[u8]) -> Result<u8> {
+    // 两个确认窗口都只在最后一个字节写选择值，前 13 字节不作为业务参数。
+    Ok(crate::checked(body, 14)?[13])
+}
+
 pub fn delete_request(body: &[u8]) -> Result<(u16, String)> {
     let slot = u16at(body, 0)?;
     let (name, tail) = request_name(&body[2..])?;

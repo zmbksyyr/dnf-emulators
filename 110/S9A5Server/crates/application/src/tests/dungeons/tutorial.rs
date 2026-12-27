@@ -267,6 +267,68 @@ fn open_tutorial(app: &App, session: &mut Session) {
 }
 
 #[test]
+#[ignore = "需要 S9A5_PVF_INPUT，普通建角选择缪斯，跳过教程后连续交付至 3154"]
+fn v50_archer_creation_branch_reaches_first_epics() -> anyhow::Result<()> {
+    use game::inventory::Container;
+
+    let mut config = Config {
+        database: ":memory:".into(),
+        pvf: Some(crate::PvfConfig {
+            path: std::env::var_os("S9A5_PVF_INPUT").unwrap().into(),
+        }),
+        ..Config::default()
+    };
+    config.features.debug_epic_level_top_up = true;
+    let app = App::fixture_from_config(&config)?;
+    let slot = create_opening(&app, 16, 1);
+    let role = app.db.role_at_slot(slot)?;
+    assert_eq!((role.job, role.grow, role.level), (16, 1, 1));
+    let weapon = app.resources.starter_weapons[&(role.job, role.grow)];
+    assert!(app.db.assets(role.id)?.items.iter().any(|i| {
+        i.position.container == Container::Worn && i.position.slot == 0 && i.template == weapon
+    }));
+    let (mut session, _) = select_character(&app, slot);
+    let tutorial = role.pending_tutorial.unwrap();
+    enter_tutorial(&app, &mut session, tutorial, tutorial);
+    app.dispatch(&mut session, 37, &[], 1)?;
+    app.dispatch(&mut session, 42, &[], 2)?;
+    app.dispatch(&mut session, 143, &FINISH_GUIDE, 3)?;
+
+    // 重选后只走主线命令，不发首次转职，也不清理背包。
+    let (mut session, _) = select_character(&app, slot);
+    let loaded = app.db.get(role.id)?;
+    assert_eq!((loaded.grow, loaded.pending_tutorial), (1, None));
+    assert_eq!(loaded.skills, role.skills);
+    for id in [3145, 4873, 3146, 3147, 3148, 3149, 3150, 3151, 3154] {
+        crate::tests::mainline::play(&app, &mut session, id, 0)?;
+        if matches!(id, 3145 | 3149 | 3154) {
+            let q = app.resources.quests.native_quests.get(id).unwrap();
+            let assets = app.db.assets(role.id)?;
+            let rewards: Vec<_> = q
+                .rewards_for_character(role.job, role.grow)
+                .filter(|r| {
+                    !q.rewards_for_character(role.job, 0)
+                        .any(|b| b.template == r.template)
+                })
+                .collect();
+            assert_eq!(rewards.len(), 6, "Q{id}");
+            for reward in rewards {
+                assert!(
+                    assets.items.iter().any(|item| {
+                        item.position.container == Container::Bag
+                            && item.template == reward.template
+                    }),
+                    "Q{id} 缺少分支奖励 {}",
+                    reward.template
+                );
+            }
+        }
+    }
+    assert_eq!(app.db.get(role.id)?.grow, role.grow);
+    Ok(())
+}
+
+#[test]
 #[ignore = "需要通过 S9A5_PVF_ACCEPTANCE_CONFIG 指定本地 雾神版本原始资源"]
 fn v50_new_archer_skips_opening_after_return() {
     let (app, database, slot) = new_archer();

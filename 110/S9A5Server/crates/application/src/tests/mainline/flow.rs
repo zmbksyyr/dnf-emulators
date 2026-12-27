@@ -104,7 +104,7 @@ fn battle(app: &App, s: &mut Session, id: u16, dungeon: u32) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn play(app: &App, s: &mut Session, id: u16, answer: u8) -> Result<()> {
+pub(in crate::tests) fn play(app: &App, s: &mut Session, id: u16, answer: u8) -> Result<()> {
     let cat = &app.resources.quests.native_quests;
     let q = cat.get(id).context("未登记")?;
     let character = s.selected.context("未选角")?;
@@ -357,5 +357,6 @@ fn v50_archer_continuous_story() -> Result<()> {
 }
 
 mod fame;
+mod first_job;
 mod story_return;
 mod tournament;

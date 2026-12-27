@@ -6,6 +6,7 @@ pub fn rejected(op: u16, request: &[u8]) -> Vec<Packet> {
         15 => vec![a(15, [0, 9, 0])],
         16 => vec![a(16, [0, 9, 0, 0])],
         character::CREATE | character::DELETE => vec![a(op, [0, 2, 0])],
+        character::CHANGE_GROW_TYPE => vec![a(op, [0, 7, 0])],
         character::CONFIRM_NAME => vec![a(op, [0, 0x97, 0])],
         45 => vec![a(45, [0, 18, 0])],
         1633 => vec![a(1633, [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0])],

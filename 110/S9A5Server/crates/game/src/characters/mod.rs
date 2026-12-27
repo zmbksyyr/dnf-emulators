@@ -61,6 +61,21 @@ impl Role {
         Ok(role)
     }
 
+    pub fn choose_first_job(&mut self, catalog: &Catalog, grow: u8) -> Result<()> {
+        ensure!(
+            grow != 0 && self.career(catalog)?.supports_creation(grow),
+            "转职分支无效"
+        );
+        if self.grow == grow {
+            return Ok(());
+        }
+        ensure!(self.grow == 0, "角色已转职");
+        self.grow = grow;
+        self.refresh(catalog, true)?;
+        self.points(catalog)?;
+        Ok(())
+    }
+
     pub fn complete_tutorial(&mut self, dungeon: u32) -> Result<()> {
         ensure!(self.pending_tutorial == Some(dungeon), "当前角色没有此教程");
         self.pending_tutorial = None;
