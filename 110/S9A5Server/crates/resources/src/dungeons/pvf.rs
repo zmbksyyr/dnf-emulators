@@ -12,6 +12,8 @@ mod maps;
 #[cfg(test)]
 mod champion;
 #[cfg(test)]
+mod variants;
+#[cfg(test)]
 mod single_boss;
 #[cfg(test)]
 mod skycastle;
@@ -560,6 +562,8 @@ impl SoloDungeon {
             higher_clear_experience: Some(higher_clear_experience),
             tutorial: tutorial.map(|route| route.destination),
             story_return: entrance.maze_quest.and_then(|quest| super::entrance::story_return(header, quest)),
+            circulation: tutorial.is_none() && entrance.maze_quest.is_none()
+                && super::entrance::ordinary_circulation(sections),
             entrance,
             fatigue: super::FatigueRule::read(sections, config.maze),
             allow_backtracking: false,

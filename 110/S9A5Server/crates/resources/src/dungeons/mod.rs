@@ -69,6 +69,8 @@ pub struct SoloDungeon {
     #[serde(skip)]
     pub fatigue: FatigueRule,
     #[serde(skip)]
+    circulation: bool,
+    #[serde(skip)]
     minimum_before_town: u8,
     #[serde(default)]
     allow_backtracking: bool,
@@ -300,6 +302,11 @@ impl SoloDungeon {
 
     pub fn story_quest(&self) -> Option<u32> {
         self.entrance.maze_quest
+    }
+
+    pub fn shares_circulation(&self, other: &Self) -> bool {
+        self.circulation && other.circulation && self.id == other.id
+            && self.shares_entrance(other) && self.entrance == other.entrance
     }
 
     /// 当前剧情迷宫在 DGN 中指定的通关返城落点。

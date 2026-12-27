@@ -148,10 +148,16 @@ impl App {
             );
             return Ok(route);
         }
-        let route = allowed
+        let mut route = allowed
             .next()
             .context("未达到副本入场条件或任务选图不匹配")?;
-        ensure!(allowed.next().is_none(), "选图请求无法确定唯一迷宫");
+        for other in allowed {
+            ensure!(route.shares_circulation(other), "选图请求无法确定唯一迷宫");
+            // 无难度选择器的循环图按 DGN 原序取首条可执行路线，不能依赖装配顺序。
+            if other.maze < route.maze {
+                route = other;
+            }
+        }
         Ok(route)
     }
 
