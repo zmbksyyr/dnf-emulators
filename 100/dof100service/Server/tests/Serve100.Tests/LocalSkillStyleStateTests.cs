@@ -148,13 +148,13 @@ internal static class LocalSkillStyleStateTests
     }
     private static Task SharedGrowth()
     {
-        var skills=new Skills();var pages=LocalSkillBuilds.InitializeDuel(TwoPages());
+        var skills=new Skills();var pages=LocalGameplayRulesTests.CopyDuel(TwoPages());
         var switched=LocalSkillStyles.Switch(pages,0);
         var learned=LocalSkillsRules.Train(0,22,switched,new(1,0,[new(20,1,false)]),skills);
         var trained=switched with {Skills=learned.Skills,Progression=switched.Progression with {Sp=learned.Sp,Tp=learned.Tp}};
         var grown=LocalSkillBuilds.ApplyProgression(trained,trained.Progression with {Sp=127,Tp=17});
         Check.Equal((ushort)37,grown.SkillStyles!.Other.Sp);Check.Equal((ushort)12,grown.SkillStyles!.Other.Tp);
-        Check.Equal((ushort)37,grown.DuelSkills!.Sp);Check.Equal((ushort)12,grown.DuelSkills!.Tp);
+        Check.Equal((ushort)17,grown.DuelSkills!.Sp);Check.Equal((ushort)12,grown.DuelSkills!.Tp);
         LocalSkillStyles.ValidateTransition(trained,grown);
         var advanced=LocalSkillsRules.Advance(0,22,grown,1,skills);
         Check.True(advanced.Skills.Any(s=>s.Id==40));Check.True(advanced.SkillStyles!.Other.Skills.Any(s=>s.Id==40));
@@ -165,7 +165,7 @@ internal static class LocalSkillStyleStateTests
         Check.True(LocalSkillBuilds.ForDuel(awakened).SkillStyles is null);
         var replacement=LocalClassReplacementSkills.Replace(0,22,advanced,2,skills);
         Check.Equal((ushort)172,replacement.Progression.Sp);Check.Equal((ushort)172,replacement.SkillStyles!.Other.Sp);
-        Check.Equal((ushort)172,replacement.DuelSkills!.Sp);Check.Equal((ushort)17,replacement.Progression.Tp);
+        Check.Equal((ushort)152,replacement.DuelSkills!.Sp);Check.Equal((ushort)17,replacement.Progression.Tp);
         Check.Equal((ushort)17,replacement.SkillStyles!.Other.Tp);Check.Equal((ushort)17,replacement.DuelSkills!.Tp);
         foreach(var page in new[]{LocalSkillStyles.Page(replacement,0),LocalSkillStyles.Page(replacement,1),replacement.DuelSkills!})
         {Check.True(page.Skills.Any(s=>s.Id==41));Check.True(page.Skills.All(s=>s.Id!=40));}
@@ -180,7 +180,7 @@ internal static class LocalSkillStyleStateTests
         // Newly earned discounts refund15 and5 respectively, preserving each
         // handwritten page's independent saved balance.
         before=before with {SkillStyles=new(0,new([new(10,1,0),new(20,1,1)],117,16))};
-        before=LocalSkillBuilds.InitializeDuel(before);
+        before=LocalGameplayRulesTests.CopyDuel(before);
         var after=before with {Quests=Profile().Quests};
         var discounted=LocalSkillsRules.ApplyQuestEffects(0,22,before,after,[new(0,20,true,false)],skills);
         Check.Equal((ushort)32,discounted.Progression.Sp);Check.Equal((ushort)122,discounted.SkillStyles!.Other.Sp);
@@ -198,7 +198,7 @@ internal static class LocalSkillStyleStateTests
     {
         var first=Enumerable.Range(0,512).Select(i=>(byte)(i*13)).ToImmutableArray();
         var second=Enumerable.Range(0,512).Select(i=>(byte)(i*17+1)).ToImmutableArray();
-        var pages=LocalSkillBuilds.InitializeDuel(TwoPages(Profile() with {CommandLocks=first}));
+        var pages=LocalGameplayRulesTests.CopyDuel(TwoPages(Profile() with {CommandLocks=first}));
         Check.True(pages.SkillStyles!.Other.CommandLocks is null);
         var switched=LocalSkillStyles.Switch(pages,0);
         Check.Bytes(first.ToArray(),switched.CommandLocks!.Value.ToArray());

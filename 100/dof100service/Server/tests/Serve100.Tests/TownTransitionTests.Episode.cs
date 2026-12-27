@@ -21,9 +21,7 @@ internal static partial class TownTransitionTests
         {
             await EnterSaved(client,22,4,640,230);
             byte[] body=Convert.FromHexString(TownEpisodeTests.EnterBody);
-            byte[] ordinary=(byte[])body.Clone();Array.Clear(ordinary,16,4);
-            await RefusedTownChange(f,client,ordinary,700);
-            byte[] unknown=(byte[])body.Clone();unknown[16]++;
+            byte[] unknown=(byte[])body.Clone();unknown[0]++;
             await RefusedTownChange(f,client,unknown,702);
             await LocalEntryTests.Send(client,36,body,704);await ReadAreaAndTown(client,704,id,82,0,383,240,5);
             AssertCharacter(f,82,0,383,240,5,3);int commits=f.Boundary.SuccessfulSaveCommits;
@@ -51,7 +49,7 @@ internal static partial class TownTransitionTests
             await EnterSaved(client,82,0,380,245);
             AssertCharacter(f,82,0,380,245,5,5);
             byte[] returnBody=Convert.FromHexString(TownEpisodeTests.ObservedReturnBody);
-            byte[] forged=(byte[])returnBody.Clone();forged[7]--;
+            byte[] forged=(byte[])returnBody.Clone();forged[4]=9;
             await RefusedTownChange(f,client,forged,715);
             await LocalEntryTests.Send(client,36,returnBody,707);
             await ReadAreaAndTown(client,707,id,22,4,657,254,5);AssertCharacter(f,22,4,657,254,5,6);

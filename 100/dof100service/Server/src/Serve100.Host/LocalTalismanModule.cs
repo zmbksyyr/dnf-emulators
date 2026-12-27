@@ -161,9 +161,9 @@ public static class LocalTalismanModule
         private static async ValueTask<RouteResult> Move(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var dto=LocalAssetsPackets.ReadMove(packet.Body);
-            // C19 卸下也可把空背包格放在前端。按实际物品方向规划，回包保留客户端的端点顺序。
-            bool reverse=dto is {SourceList:46,SourceInstance:0,Count:<=1,DestinationList:3 or 17,DestinationStack:<=1,
-                ActorIndex:uint.MaxValue,State0:0,State1:0};
+            // C19 可把空格放在前端、物品放在后端：卸下护石，或在栏内和孔位间拖动。
+            // 按实际物品方向规划，回包保留客户端的端点顺序。
+            bool reverse=dto is {SourceList:46,SourceInstance:0,DestinationInstance:not 0,DestinationList:3 or 17 or 46};
             var command=reverse
                 ?new LocalTalismanCommand(LocalTalismanAction.Move){SourceList=dto.DestinationList,DestinationList=dto.SourceList,
                     Slots=[dto.DestinationSlot,dto.SourceSlot],Template=dto.DestinationInstance,ReverseUnequip=true}
@@ -208,6 +208,9 @@ public static class LocalTalismanModule
             }
             // 专用栏先于 ACK：客户端的合成结果窗口按 ACK 里的槽位读取新物品。
             await Send(context,packet,0,13,Inventory(state),token);
+            // 工具窗口收到 ACK 时检查背包里的工具是否用完，用完才关闭并解除背包锁定，所以背包也要先刷新。
+            bool tool=action is LocalTalismanAction.Refine or LocalTalismanAction.Retune or LocalTalismanAction.Exchange or LocalTalismanAction.Upgrade;
+            if(tool)await Send(context,packet,0,13,LocalAssetsModule.BagPacket(assets),token);
             if(action is LocalTalismanAction.Socket or LocalTalismanAction.Unsocket)
                 await Send(context,packet,0,14,Worn(state,(ushort)(LocalTalismanRow.FirstWorn+(request.Slots[0]-LocalTalismanRow.FirstSocket)/3)),token);
             var first=awards.IsDefaultOrEmpty?null:awards[0].Row;
@@ -221,7 +224,7 @@ public static class LocalTalismanModule
                 LocalTalismanAction.Retune=>LocalTalismanPackets.Retuned(),
                 _=>LocalTalismanPackets.Upgraded(first!.Slot,first.Template)
             },token);
-            if(action is not (LocalTalismanAction.Socket or LocalTalismanAction.Unsocket))
+            if(action is LocalTalismanAction.Compound or LocalTalismanAction.AutoCompound)
                 await Send(context,packet,0,13,LocalAssetsModule.BagPacket(assets),token);
             return await Finish(context,packet,outcome,token);
         }

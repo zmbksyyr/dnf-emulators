@@ -265,6 +265,19 @@ internal static class ItemQuickSlotsTests
         var used=With(opened,1);await Run(64,account,used);
         await Run(64,account,used with {Revision=used.Revision+1,Items=used.Items.Select(r=>r with {Slot=(ushort)(r.Slot+1)}).ToImmutableArray()});
         Check.Equal(2,lines.Count);
+        // 0/14 新建物品或增加数量时客户端自己会提示，减少和原样刷新不会。
+        byte[] Delta(ushort slot,uint template,uint count)
+        {
+            var row=new byte[ItemCore.Width];
+            BinaryPrimitives.WriteUInt16LittleEndian(row,slot);BinaryPrimitives.WriteUInt32LittleEndian(row.AsSpan(2),template);
+            BinaryPrimitives.WriteUInt32LittleEndian(row.AsSpan(6),count);return [0,1,0,..row];
+        }
+        var held=LocalItemRules.All(opened).Single(r=>r.InstanceId==source.InstanceId);
+        var state=new LocalItemGainNoticeModule.Holdings(Guid.NewGuid(),1,1,[held],[],[],null);
+        Check.Equal(0,LocalItemGainNoticeModule.Announced(state,[Delta(held.Slot,held.Template.TemplateId,held.Count)]).Count);
+        Check.Equal(0,LocalItemGainNoticeModule.Announced(state,[Delta(held.Slot,held.Template.TemplateId,held.Count-1)]).Count);
+        Check.True(LocalItemGainNoticeModule.Announced(state,[Delta(held.Slot,held.Template.TemplateId,held.Count+1)]).Contains(held.Template.TemplateId));
+        Check.True(LocalItemGainNoticeModule.Announced(state,[Delta(150,777,1)]).Contains(777));
         var many=LocalItemGainNoticeModule.Lines(Enumerable.Range(1,20).Select(i=>((uint)i,(long)i)).ToArray(),_=>null).ToArray();
         Check.True(many.Length>1&&many.All(line=>line.StartsWith("获得 [物品 ",StringComparison.Ordinal)&&line.Length<=60));
     }

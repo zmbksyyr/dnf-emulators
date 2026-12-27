@@ -57,7 +57,7 @@ internal static class LocalSkillStylePurchaseTests
     {
         var skills=new Skills();var character=Character();
         var locks=Enumerable.Range(0,512).Select(i=>(byte)(i%2)).ToImmutableArray();
-        var original=LocalSkillBuilds.InitializeDuel(character.Gameplay with {CommandLocks=locks});
+        var original=LocalGameplayRulesTests.CopyDuel(character.Gameplay with {CommandLocks=locks});
         character=character with {Gameplay=original};
         var granted=LocalSkillStyles.Grant(character,skills);
         Check.True(granted.Skills.SequenceEqual(original.Skills));Check.Equal(original.Progression,granted.Progression);

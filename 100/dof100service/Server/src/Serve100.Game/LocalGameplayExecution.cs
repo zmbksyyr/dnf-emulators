@@ -11,6 +11,8 @@ public sealed record LocalGameplayOutcome(LocalGameplayStatus Result,LocalAccoun
     public bool QuestItemsChanged {get;init;}
     public LocalEpicProductionReply? Production {get;init;}
     public bool ExperienceCommitted {get;init;}
+    // 奖励里有宠物或装扮，要重发对应的物品栏。
+    public bool SpecialRewards {get;init;}
     public LocalDuelTrainingSkills? TrainingSkills {get;init;}
     public LocalDuelAutoAllocation? AutoAllocation {get;init;}
     public LocalQuestReply QuestReply { get; init; }=LocalQuestReply.FullProjection;
@@ -181,7 +183,7 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
                 var initialized=LocalGameplayInitialization.Initialize(selected.Job,selected.Stats,profile,skills,progression,now);
                 if(!refresh)initialized=LocalAwakeningSkills.Recover(selected with {Gameplay=initialized},account.Premium,skills,now);
                 initialized=LocalGameplayInitialization.RefreshDay(initialized,quests,now);
-                if(duel)initialized=LocalSkillBuilds.InitializeDuel(initialized);
+                if(duel)initialized=LocalSkillBuilds.InitializeDuel(selected.Job,selected.Level,initialized,skills);
                 if(refresh&&ReferenceEquals(initialized,profile))return new("LocalSkills",new LocalGameplayOutcome(LocalGameplayStatus.Unchanged,account,before));
                 if(ReferenceEquals(initialized,profile))return new("LocalSkills",new LocalGameplayOutcome(LocalGameplayStatus.Unchanged,account,before,Apply:true){TrainingSkills=LocalDuelTrainingSkills.Empty,AutoAllocation=LocalDuelAutoAllocation.Empty});
                 profile=initialized;status=LocalGameplayStatus.Initialized;

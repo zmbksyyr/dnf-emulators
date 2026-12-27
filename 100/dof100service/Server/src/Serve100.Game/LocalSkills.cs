@@ -103,7 +103,7 @@ public static class LocalSkillsRules
             }
         }
         var learned=rows.OrderBy(s=>s.Id).ToImmutableArray();Validate(learned);
-        var duel=profile.DuelSkills is null?null:LocalSkillBuilds.Capture(Advance(job,level,LocalSkillBuilds.ForDuel(profile),growType,catalog));
+        var duel=profile.DuelSkills is null?null:LocalSkillBuilds.CaptureDuel(profile.DuelSkills,Advance(job,level,LocalSkillBuilds.ForDuel(profile),growType,catalog));
         var styles=profile.SkillStyles is {} style?style with {Other=LocalSkillStyles.CapturePage(Advance(job,level,LocalSkillStyles.Other(profile),growType,catalog))}:null;
         var advanced=profile with {Skills=learned,Progression=profile.Progression with {GrowType=growType},DuelSkills=duel,SkillStyles=styles};
         return LocalAwakeningSkills.GrantPage(job,level,advanced,catalog);
@@ -147,7 +147,7 @@ public static class LocalSkillsRules
         }
         if(sp>ushort.MaxValue)throw new LocalSkillRuleException("Quest refund exceeds SP wire capacity",18);
         var learned=rows.OrderBy(s=>s.Id).ToImmutableArray();Validate(learned);
-        var duel=after.DuelSkills is null?null:LocalSkillBuilds.Capture(ApplyQuestEffects(job,level,
+        var duel=after.DuelSkills is null?null:LocalSkillBuilds.CaptureDuel(after.DuelSkills,ApplyQuestEffects(job,level,
             LocalSkillBuilds.ForDuel(before),LocalSkillBuilds.ForDuel(after),effects,catalog));
         var styles=after.SkillStyles is {} style?style with {Other=LocalSkillStyles.CapturePage(ApplyQuestEffects(job,level,
             LocalSkillStyles.Other(before),LocalSkillStyles.Other(after),effects,catalog,skillMaster))}:null;

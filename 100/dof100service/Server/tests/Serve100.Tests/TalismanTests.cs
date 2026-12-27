@@ -205,6 +205,12 @@ internal static class TalismanTests
             &&frames[0].Body.SequenceEqual(LocalAssetsPackets.MoveAccepted(46,0,1,3,34)));
         await Run(19,Move(46,0,stones[0].Template,3,34));
         await Run(1651,new PacketWriter().U16(320).U16(80).U32(runes[0].Template).Bytes());
+        // 栏内拖动时客户端把空格放在前端，物品放在后端。
+        var dragged=(await Rows()).First(x=>x is {List:46,Slot:>=80 and <320});
+        rows=await Run(19,Move(46,200,0,46,dragged.Slot,dragged.Template));
+        Check.True(rows.Any(x=>x is {List:46,Slot:200}&&x.Instance==dragged.Instance)&&rows.All(x=>x.List!=46||x.Slot!=dragged.Slot)
+            &&frames[0].Body.SequenceEqual(LocalAssetsPackets.MoveAccepted(46,200,1,46,dragged.Slot)));
+        await Run(19,Move(46,dragged.Slot,0,46,200,dragged.Template));
         rows=await Run(19,Move(3,34,stones[0].Template,46,ushort.MaxValue));
         Check.True(rows.All(x=>!x.Worn&&!x.Socketed)&&rows.Length==7&&frames[2].Body.AsSpan(5,4).SequenceEqual(new byte[]{255,255,255,255}));
 
@@ -226,6 +232,8 @@ internal static class TalismanTests
         rows=await Run(1766,Header().U32(Slot(LocalTalismanRules.RefineShard)).U32(stone).Bytes());
         Check.Equal(398L,Count(LocalTalismanRules.RefineShard));
         rows=await Run(1818,Header().U16(stone).U32(first0).U16(Slot(LocalTalismanRules.Retuner)).Bytes());
+        // 客户端收到 ACK 时按背包里的工具是否用完来解除锁定，两份列表都要先到。
+        Check.True(frames.Select(f=>f.Opcode).SequenceEqual(new ushort[]{13,13,1818}));
         var tuned=rows.Single(x=>x.Slot==stone&&x.List==46);
         Check.True(Count(LocalTalismanRules.Retuner)==399&&tuned.Sockets.AsSpan(2,3).ToArray().Distinct().Count(x=>x is >=1 and <=5)==3);
         // 抽到相同孔位时照常成功并扣材料。

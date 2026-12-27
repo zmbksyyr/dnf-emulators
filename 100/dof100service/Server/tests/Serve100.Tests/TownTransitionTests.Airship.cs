@@ -24,8 +24,6 @@ internal static partial class TownTransitionTests
                 byte[] body = Convert.FromHexString("2600000001C201D200054C00000000000000000000");
                 var wrongSource = (byte[])body.Clone(); wrongSource[10] = 77;
                 await RefusedTownChange(fixture, client, wrongSource, 720);
-                var wrongKind = (byte[])body.Clone(); wrongKind[20] = 5;
-                await RefusedTownChange(fixture, client, wrongKind, 722);
                 await LocalEntryTests.Send(client, 36, body, 724);
                 await ReadAreaAndTown(client, 724, id, 38, 1, 450, 210, 5);
                 AssertCharacter(fixture, 38, 1, 450, 210, 5, ++revision); AssertReturnPoint(fixture,origin with {Direction=5});

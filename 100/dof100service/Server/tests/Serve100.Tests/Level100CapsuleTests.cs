@@ -32,7 +32,7 @@ internal static class Level100CapsuleTests
             var before=Character(level);var after=LocalLevel100CapsuleRules.Use(before,ProgressionCatalog,SkillCatalog);
             Check.Equal((byte)100,after.Level);Check.Equal(TargetExperience,after.Gameplay.Progression.Experience);
             Check.Equal((ushort)(17+(100-level)*2),after.Gameplay.Progression.Sp);
-            Check.Equal((ushort)(57+(100-level)*2),after.Gameplay.DuelSkills!.Sp);
+            Check.Equal((ushort)57,after.Gameplay.DuelSkills!.Sp);
             Check.Equal((ushort)(7+Enumerable.Range(level+1,100-level).Count(n=>n>=50)),after.Gameplay.DuelSkills.Tp);
             Check.Equal(new LocalLearnedSkill(10,1,12),after.Gameplay.DuelSkills.Skills.Single(s=>s.Id==10));
             Check.Equal((byte)1,after.Gameplay.DuelSkills.Skills.Single(s=>s.Id==20).Level);
@@ -168,7 +168,7 @@ internal static class Level100CapsuleTests
             var before=Character(level);var after=LocalLevel100CapsuleRules.Use(before,target,0,ProgressionCatalog,SkillCatalog);
             Check.Equal(target,after.Level);Check.Equal((ulong)(target-1)*(ulong)(target-1)*1_000_000,after.Gameplay.Progression.Experience);
             Check.Equal((ushort)(17+(target-level)*2),after.Gameplay.Progression.Sp);
-            Check.Equal((ushort)(57+(target-level)*2),after.Gameplay.DuelSkills!.Sp);
+            Check.Equal((ushort)57,after.Gameplay.DuelSkills!.Sp);
             Check.Equal((ushort)(3+Enumerable.Range(level+1,target-level).Count(n=>n>=50)),after.Gameplay.Progression.Tp);
             Check.Equal(1000L+target,after.Stats.Get("hp_max"));Check.Equal((byte)0x21,after.Gameplay.Progression.GrowType);
             Check.Equal(before.Gameplay.Quests,after.Gameplay.Quests);Check.Equal(new LocalLearnedSkill(10,3,8),after.Gameplay.Skills.Single(s=>s.Id==10));
@@ -242,7 +242,7 @@ internal static class Level100CapsuleTests
         await f.Apply(LocalLevel100CapsuleStatus.Used);Check.Equal(1u,f.SourceCount);
         var c=f.F.Account.Selected!;Check.Equal((byte)100,c.Level);Check.Equal(TargetExperience,c.Gameplay.Progression.Experience);
         Check.Equal((ushort)173,c.Gameplay.Progression.Sp);Check.Equal((ushort)54,c.Gameplay.Progression.Tp);
-        Check.Equal((ushort)213,c.Gameplay.DuelSkills!.Sp);Check.Equal((ushort)58,c.Gameplay.DuelSkills.Tp);
+        Check.Equal((ushort)57,c.Gameplay.DuelSkills!.Sp);Check.Equal((ushort)58,c.Gameplay.DuelSkills.Tp);
         Check.Equal(new LocalLearnedSkill(10,1,12),c.Gameplay.DuelSkills.Skills.Single(s=>s.Id==10));
         Check.Equal((byte)0x21,c.Gameplay.Progression.GrowType);Check.Equal(original.Gameplay.Quests,c.Gameplay.Quests);
         Check.Equal(new LocalLearnedSkill(10,3,8),c.Gameplay.Skills.Single(s=>s.Id==10));Check.True(c.Gameplay.Skills.Any(s=>s.Id==20));

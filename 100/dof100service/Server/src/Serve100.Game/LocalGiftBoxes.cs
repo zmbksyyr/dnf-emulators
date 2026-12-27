@@ -238,7 +238,7 @@ public static partial class LocalGiftBoxRules
         if(product.Template.Kind!=LocalSpecialItemKind.Avatar)return 0;
         bool Legal(byte id)=>product.Abilities.TryGetValue(id,out ushort jobs)&&(jobs&product.Template.UsableJobs)!=0;
         if((chosen??reward.FixedAbility) is {} ability&&Legal(ability))return ability;
-        return product.Abilities.Keys.Where(Legal).DefaultIfEmpty((byte)0).Min();
+        return LocalGiftSpecialRewards.DefaultAbility(product);
     }
 
     private static byte DrawUpgrade(LocalGiftBoxReward reward,Func<ulong,ulong>? random)
