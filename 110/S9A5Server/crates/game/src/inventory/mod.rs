@@ -20,8 +20,7 @@ pub use trade_locks::{TradeLockAction, TradeLockState};
 pub const BAG_EQUIPMENT_PAGE: u16 = 56;
 // Slots 56..64 were valid in old saves but have no equipment-page client slots.
 pub const BAG_LEGACY_CAPACITY: u16 = 64;
-pub const BAG_CONSUMABLE_SLOTS: std::ops::Range<u16> = 64..120;
-pub const BAG_MATERIAL_SLOTS: std::ops::Range<u16> = 120..176;
+pub use resources::items::{BAG_CONSUMABLE_SLOTS, BAG_MATERIAL_SLOTS};
 pub const BAG_QUEST_SLOTS: std::ops::Range<u16> = 176..232;
 pub const BAG_EMBLEM_SLOTS: std::ops::Range<u16> = 288..360;
 pub const SHORTCUT_SLOTS: u16 = 6;

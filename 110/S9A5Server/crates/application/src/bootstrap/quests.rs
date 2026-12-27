@@ -31,6 +31,29 @@ pub(super) fn has_kill_target(routes: &[SoloDungeon], monster: u32) -> bool {
     routes.iter().flat_map(battle_enemies).any(|enemy| enemy.template == monster)
 }
 
+impl super::Resources {
+    pub(crate) fn has_collection_source(&self, route: &SoloDungeon, quest: u32) -> bool {
+        let Ok(quest) = u16::try_from(quest) else {
+            return false;
+        };
+        let progress = match self.quests.native_quests.get(quest) {
+            Some(entry) if self.quests.story_room(entry).is_none() => entry.progress.id,
+            Some(_) => return false,
+            None => match self.milestones.quest(quest) {
+                Some(entry) => entry.id,
+                None => return false,
+            },
+        };
+        // 来源索引按副本和怪物登记，同编号的另一条迷宫未必有这只怪。
+        battle_enemies(route).any(|enemy| {
+            self.quests
+                .collection_kills
+                .get(&(route.id, enemy.template))
+                .is_some_and(|ids| ids.contains(&progress))
+        })
+    }
+}
+
 fn retain_collection_sources(
     items: &[RewardItem],
     sources: &mut Vec<MonsterReward>,

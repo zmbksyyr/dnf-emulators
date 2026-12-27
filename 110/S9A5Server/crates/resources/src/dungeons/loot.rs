@@ -1,6 +1,6 @@
 use super::Room;
 use crate::{
-    items::{BagPage, CustomOptions, ItemCatalog},
+    items::{BAG_CONSUMABLE_SLOTS, BAG_MATERIAL_SLOTS, BagPage, CustomOptions, ItemCatalog, ItemDefinition},
     pvf::{Archive, Token},
     pvf::tokens::{resource_path, sections},
     quests::milestones::RewardItem,
@@ -53,7 +53,36 @@ pub struct EquipmentDrop {
     pub growth_exp: u64,
 }
 
-type EquipmentPool = Weighted<Option<(EquipmentDrop, Option<CustomOptions>)>>;
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct EquipmentChoice {
+    drop: EquipmentDrop,
+    custom: Option<CustomOptions>,
+}
+
+impl EquipmentChoice {
+    pub(super) fn new(item: &ItemDefinition) -> Option<Self> {
+        let gear = item.client_equipment?;
+        item.ordinary_shop_equipment().then(|| Self {
+            drop: EquipmentDrop {
+                template: item.template,
+                durability: gear.durability,
+                fixed_growth: gear.fixed_growth,
+                growth_exp: gear.initial_growth_exp,
+            },
+            custom: item.custom_options.clone(),
+        })
+    }
+
+    pub(super) fn select(&self, mut draw: impl FnMut(u64) -> u64) -> Result<EquipmentDrop> {
+        let mut drop = self.drop;
+        if let Some(pool) = &self.custom {
+            drop.fixed_growth = Some(pool.select(|limit| Ok(draw(limit)))?);
+        }
+        Ok(drop)
+    }
+}
+
+type EquipmentPool = Weighted<Option<EquipmentChoice>>;
 
 #[derive(PartialEq, Eq)]
 pub struct EquipmentDrops {
@@ -76,16 +105,13 @@ impl EquipmentDrops {
         {
             return None;
         }
-        let (drop, custom) = self
-            .special
+        self.special
             .get(&monster)
             .unwrap_or(&self.normal)
-            .select(&mut draw)?.as_ref()?;
-        let mut drop = *drop;
-        if let Some(pool) = custom {
-            drop.fixed_growth = Some(pool.select(|limit| Ok(draw(limit))).ok()?);
-        }
-        Some(drop)
+            .select(&mut draw)?
+            .as_ref()?
+            .select(draw)
+            .ok()
     }
 }
 
@@ -347,20 +373,7 @@ impl<'a> DropGroups<'a> {
     fn equipment_pool(&self, ids: &[i32], items: &ItemCatalog) -> EquipmentPool {
         Weighted::new(ids.iter().flat_map(|id| {
             self.tables[id].equipment.iter().map(|&(id, weight)| {
-                let drop = items
-                    .get(id)
-                    .ok()
-                    .filter(|item| item.ordinary_shop_equipment())
-                    .and_then(|item| {
-                        let gear = item.client_equipment?;
-                        let drop = EquipmentDrop {
-                            template: id,
-                            durability: gear.durability,
-                            fixed_growth: gear.fixed_growth,
-                            growth_exp: gear.initial_growth_exp,
-                        };
-                        Some((drop, item.custom_options.clone()))
-                    });
+                let drop = items.get(id).ok().and_then(EquipmentChoice::new);
                 (weight, drop)
             })
         }))
@@ -578,6 +591,20 @@ struct MaterialPlan {
     groups: Arc<[MaterialGroup]>,
 }
 
+// 地面一行记录整笔数量。只计算可用于入包的分页和适用的共享槽，实际余量由拾取事务检查。
+pub(super) fn fits_stack(item: &ItemDefinition, quantity: u32) -> bool {
+    let slots = match item.bag_page {
+        Some(BagPage::Materials) => BAG_MATERIAL_SLOTS.len() + usize::from(item.shared_material_slot().is_some()),
+        Some(BagPage::Consumables) => BAG_CONSUMABLE_SLOTS.len(),
+        _ => 1,
+    };
+    item.client_material.is_some()
+        && item.client_equipment.is_none()
+        && item.rune_color.is_none()
+        && !item.guardian_gem
+        && (1..=item.max_stack.saturating_mul(slots as u32)).contains(&quantity)
+}
+
 impl MaterialPlan {
     fn validated(&mut self, items: &ItemCatalog) -> Arc<[MaterialGroup]> {
         // Publish only after all leaf templates are loaded. A shared plan is already checked.
@@ -587,7 +614,7 @@ impl MaterialPlan {
                     if !items.get(reward.template).is_ok_and(|item| {
                         item.client_material == Some(reward.template)
                             && !matches!(item.bag_page, Some(BagPage::Quest))
-                            && (1..=item.max_stack).contains(&reward.quantity)
+                            && fits_stack(item, reward.quantity)
                     }) {
                         // An unsupported reward consumes its draw without boosting another item.
                         reward.template = 0;
@@ -854,8 +881,8 @@ mod tests {
             groups: Arc::from([MaterialGroup {
                 draws: 1,
                 pool: Weighted::new([
-                    (7, RewardItem { template: 11, quantity: 11 }),
-                    (3, RewardItem { template: 11, quantity: 1 }),
+                    (7, RewardItem { template: 11, quantity: 561 }),
+                    (3, RewardItem { template: 11, quantity: 11 }),
                 ]),
             }]),
         };
@@ -866,12 +893,41 @@ mod tests {
             rates: BTreeMap::from([(1, [10_000, 0])]),
             restricted: BTreeSet::from([2]),
         };
-        assert!(drops.select(1, 1, false, |_| 0).is_empty());
+        assert!(drops.select(1, 1, false, |n| if n == 10 { 6 } else { 0 }).is_empty());
         assert_eq!(
-            drops.select(1, 1, false, |n| n - 1),
-            [RewardItem { template: 11, quantity: 1 }]
+            drops.select(1, 1, false, |n| if n == 10 { 7 } else { 0 }),
+            [RewardItem { template: 11, quantity: 11 }]
         );
         assert!(drops.select(2, 1, false, |_| unreachable!()).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn configured_drops_check_visible_slots_and_single_ordinary_equipment() -> Result<()> {
+        let items = ItemCatalog::parse(br#"[
+            {"template":11,"name":"ore","max_stack":10,"client_material":11,"bag_page":"materials"},
+            {"template":12,"name":"food","max_stack":10,"client_material":12,"bag_page":"consumables"},
+            {"template":13,"name":"hat","max_stack":1,"equipment_slot":2,
+             "client_equipment":{"template":13,"durability":30}},
+            {"template":14,"name":"costume","max_stack":1,"equipment_slot":2,
+             "client_equipment":{"template":14,"durability":0,"avatar_ability":1}},
+            {"template":15,"name":"hidden","max_stack":1,"equipment_slot":2},
+            {"template":3033,"name":"crystal","max_stack":10,"client_material":3033,"bag_page":"materials"}
+        ]"#)?;
+        let accepts = |template: u32, quantity: u32| {
+            let json = serde_json::json!({"id":1,"town":39,"area":0,"rooms":[{
+                "cell":[0,0],"map":2,"monsters":[{"ordinal":1,"template":3,"level":1,
+                "boss":true,"drops":[{"template":template,"quantity":quantity}]}]
+            }]});
+            crate::dungeons::SoloDungeon::parse(json.to_string().as_bytes(), &items).is_ok()
+        };
+        for (template, limit) in [(11, 560), (12, 560), (3033, 570), (13, 1)] {
+            assert!(accepts(template, limit));
+            assert!(!accepts(template, 0));
+            assert!(!accepts(template, limit + 1));
+            assert!(!accepts(template, u32::MAX));
+        }
+        assert!(!accepts(14, 1) && !accepts(15, 1));
         Ok(())
     }
 

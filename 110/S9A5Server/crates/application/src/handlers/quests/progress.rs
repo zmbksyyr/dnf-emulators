@@ -260,7 +260,10 @@ impl App {
     ) -> Result<Vec<(u16, u32)>> {
         let mut active = Vec::new();
         for (&id, progress) in states {
-            if progress.accepted && !progress.claimed {
+            if progress.accepted
+                && !progress.claimed
+                && !self.resources.quests.history_only.contains_key(&id)
+            {
                 let entry = self.client_quest_entry(id)?;
                 if let Some(quest) = entry.client_quest {
                     let remaining = if let Some((required, _)) = self.collection_sources(id) {

@@ -524,31 +524,28 @@ impl Run {
                     loot_draw(self.id, key, 0x4551_5549),
                 )
             });
+            // 显式装备只抽实例词条，使用独立序列，不改变原生材料、金币、装备的抽取。
+            let mut draw = loot_draw(self.id, key, 0x434f_4e46);
             let rewards = monster
                 .drops
                 .iter()
                 .chain(&native)
-                .map(|item| (item.template, item.quantity, None, None, None))
-                .chain(gold.map(|amount| (0, amount, None, None, None)))
-                .chain(equipment.map(|gear| {
-                    (
-                        gear.template,
-                        1,
-                        Some(gear.durability),
-                        gear.fixed_growth,
-                        (gear.growth_exp != 0).then_some(gear.growth_exp),
-                    )
-                }));
-            for (index, (template, quantity, durability, fixed_growth, growth_exp)) in
-                rewards.enumerate()
-            {
+                .map(|item| (item.template, item.quantity, None))
+                .chain(gold.map(|amount| (0, amount, None)))
+                .chain(equipment.map(|gear| (gear.template, 1, Some(gear))));
+            for (index, (template, quantity, gear)) in rewards.enumerate() {
+                let gear = if index < monster.drops.len() {
+                    dungeon.configured_equipment(template, &mut draw)?
+                } else {
+                    gear
+                };
                 let drop = Drop {
                     key: (u32::from(key) << 8) | (index as u32 + 1),
                     template,
                     quantity,
-                    durability,
-                    fixed_growth,
-                    growth_exp,
+                    durability: gear.map(|g| g.durability),
+                    fixed_growth: gear.and_then(|g| g.fixed_growth),
+                    growth_exp: gear.map(|g| g.growth_exp).filter(|&exp| exp != 0),
                 };
                 self.ground.insert(drop.key, drop);
                 drops.push(drop);

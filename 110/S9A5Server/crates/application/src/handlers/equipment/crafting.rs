@@ -39,7 +39,7 @@ impl App {
             ensure!(s.scene == Scene::Town, "普通宝珠只能在城镇使用");
             let character = s.selected.context("缺少附魔角色")?;
             let request = wire::enchant::Request::parse(b)?;
-            return self.edit_player_assets(character, |_, assets, role| {
+            return self.edit_equipment(character, |_, assets, role| {
                 assets.expire_trade_locks(now);
                 assets.apply_bead(
                     &self.resources.items,
@@ -73,7 +73,7 @@ impl App {
                 .as_ref()
                 .context("普通装备继承未开放")?;
             let request = wire::inheritance::Request::parse(b)?;
-            return self.edit_player_assets(character, |base, assets, role| {
+            return self.edit_equipment(character, |base, assets, role| {
                 ensure!(
                     self.resources
                         .town_shops
@@ -177,7 +177,7 @@ impl App {
                 });
             }
             let request = wire::sockets::Inlay::parse(op, b)?;
-            return self.edit_player_assets(character, |_, assets, role| {
+            return self.edit_equipment(character, |_, assets, role| {
                 assets.expire_trade_locks(now);
                 if op == wire::sockets::AVATAR_INLAY {
                     assets.inlay_avatar_emblems(
@@ -260,7 +260,7 @@ impl App {
             );
             Some(rules)
         };
-        self.edit_player_assets(character, |base, assets, role| {
+        self.edit_equipment(character, |base, assets, role| {
             assets.expire_trade_locks(now);
             ensure!(assets.revision == current.revision, "强化前资产已变化");
             let result = if let Some(rules) = npc {
@@ -332,7 +332,7 @@ impl App {
             );
             Some(rules)
         };
-        self.edit_player_assets(character, |base, assets, role| {
+        self.edit_equipment(character, |base, assets, role| {
             assets.expire_trade_locks(now);
             let result = assets.forge_weapon(
                 &self.resources.items,

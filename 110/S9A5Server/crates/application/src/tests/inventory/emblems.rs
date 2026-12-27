@@ -203,7 +203,7 @@ fn equipment_emblems_preserve_instances_and_refresh_worn_rows() {
         {"template":501,"name":"Socket tool","max_stack":10,"client_material":811501,"bag_page":"consumables",
          "socket_material":{"mask":0}},
         {"template":502,"name":"Green emblem","max_stack":10,"client_material":811502,"bag_page":"emblems",
-         "socket_material":{"mask":4}}
+         "socket_material":{"mask":4},"fame":46}
     ]"#).unwrap();
     let config = crate::Config {
         database: database.clone(),
@@ -228,7 +228,7 @@ fn equipment_emblems_preserve_instances_and_refresh_worn_rows() {
          UPDATE character_items SET trade_lock_until=1 WHERE template=501;",
     )
     .unwrap();
-    let app = App::fixture_from_config(&config).unwrap();
+    let mut app = App::fixture_from_config(&config).unwrap();
     let saved = app.db.assets(1).unwrap();
     let original = saved
         .items
@@ -252,7 +252,7 @@ fn equipment_emblems_preserve_instances_and_refresh_worn_rows() {
         &app,
         1,
         saved.revision,
-        json!({"action":"grant","template":502,"quantity":1}),
+        json!({"action":"grant","template":502,"quantity":2}),
     )
     .unwrap();
     let (mut session, _) = crate::tests::login(&app, 11, 0);
@@ -270,9 +270,17 @@ fn equipment_emblems_preserve_instances_and_refresh_worn_rows() {
     inlay.extend(289u16.to_le_bytes());
     inlay.extend(811502u32.to_le_bytes());
     inlay.extend([0, 0]);
+    // 第一枚未跨门槛，缺失的任务定义不应影响镶嵌。
+    app.resources
+        .quests
+        .fame_requirements
+        .insert((1, 92, false));
+    app.resources.quests.client_quests.push(u32::MAX);
     let applied = app
         .dispatch(&mut session, sockets::INLAY, &inlay, 2)
         .unwrap();
+    assert!(applied.contains(&wire::character::fame(1, 46)));
+    assert!(!applied.iter().any(|p| p.kind == 0 && p.id == 21));
     let worn = applied
         .iter()
         .find(|packet| packet.id == 14 && packet.body.first() == Some(&3))
@@ -290,10 +298,33 @@ fn equipment_emblems_preserve_instances_and_refresh_worn_rows() {
         (row[45], u32at(row, 46).unwrap(), u32at(row, 50).unwrap()),
         (2, 811502, u32::MAX)
     );
+
+    // 第二枚恰好达到门槛。回包预检失败后，同序重试只应消耗一次。
+    inlay[13] = 1;
+    let before = app.db.assets(1).unwrap();
+    let mut recent = crate::replay::RecentRequests::default();
+    assert!(
+        recent
+            .dispatch(&app, &mut session, sockets::INLAY, 3, &inlay, 3)
+            .is_err()
+    );
+    assert_eq!(app.db.assets(1).unwrap(), before);
+    assert_eq!(app.resources.quests.client_quests.pop(), Some(u32::MAX));
+    let applied = recent
+        .dispatch(&app, &mut session, sockets::INLAY, 3, &inlay, 4)
+        .unwrap();
+    assert!(applied.contains(&wire::character::fame(1, 92)));
+    let committed = app.db.assets(1).unwrap();
+    assert_eq!(committed.revision, before.revision + 1);
+    recent
+        .dispatch(&app, &mut session, sockets::INLAY, 3, &inlay, 5)
+        .unwrap();
+    assert_eq!(app.db.assets(1).unwrap(), committed);
     drop(app);
     drop(sql);
     let app = App::fixture_from_config(&config).unwrap();
     let assets = app.db.assets(1).unwrap();
+    assert_eq!(assets, committed);
     let reloaded = assets
         .items
         .iter()
@@ -302,7 +333,7 @@ fn equipment_emblems_preserve_instances_and_refresh_worn_rows() {
     assert_eq!(reloaded.identity(), original.identity());
     assert_eq!(
         (reloaded.sockets(), reloaded.durability),
-        (vec![811502, -1], Some(27))
+        (vec![811502, 811502], Some(27))
     );
     assert!(!assets.items.iter().any(|item| item.template == 502));
     drop(app);

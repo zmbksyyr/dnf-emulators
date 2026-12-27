@@ -4,18 +4,38 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use game::{Repository, dungeons::Run};
-use resources::{Catalog, dungeons::SoloDungeon};
+use resources::dungeons::SoloDungeon;
 use wire::{Packet, a, solo, solo_result};
 
-impl Session {
+impl App {
     pub(super) fn solo_result(
-        &mut self,
+        &self,
+        next: &mut Session,
         op: u16,
         body: &[u8],
         definition: &SoloDungeon,
-        catalog: &Catalog,
     ) -> Result<Option<Vec<Packet>>> {
-        let run = self.solo.as_mut().context("缺少当前副本")?;
+        let run = next.solo.as_mut().context("缺少当前副本")?;
+        if matches!(op, 46 | 69..=71) {
+            // 武斗大会已在最后一击结算，使用独立的结果与选牌流程。C72 仍可离场。
+            ensure!(
+                definition.tutorial.is_none()
+                    && definition
+                        .rooms
+                        .get(run.room)
+                        .is_some_and(|room| room.tournament.is_none()),
+                "当前副本没有普通结算"
+            );
+            if run.can_confirm_result() {
+                // 首次 C46 由战局写事务复核。重发和空奖单确认不写库，也不能只信旧会话。
+                let character = next.selected.context("缺少结算角色")?;
+                let current = self.db.solo_run(character, run.dungeon_id())?;
+                ensure!(
+                    current.is_some_and(|r| r.id == run.id && r.can_confirm_result()),
+                    "当前角色的已结算战局已变化"
+                );
+            }
+        }
         let packets = match op {
             46 => {
                 let end = run.settle(definition)?;
@@ -32,10 +52,7 @@ impl Session {
                 vec![a(69, [1])]
             }
             70 | 71 => {
-                ensure!(
-                    definition.tutorial.is_none() && run.can_confirm_result(),
-                    "当前没有可确认的结算"
-                );
+                ensure!(run.can_confirm_result(), "当前没有可确认的结算");
                 if op == 70 {
                     wire::checked(body, 0)?;
                 } else {
@@ -53,13 +70,13 @@ impl Session {
                 let mut packets = vec![a(op, [1, action, option])];
                 if action == 1 {
                     let difficulty = run.difficulty;
-                    packets.extend(self.exit_solo(catalog)?);
+                    packets.extend(next.exit_solo(&self.resources.catalog)?);
                     if option == 0
                         && definition.tutorial.is_none()
                         && definition.story_quest().is_none()
                     {
-                        self.solo_retry = Some(SoloRetry {
-                            character: self.selected.context("缺少再次挑战角色")?,
+                        next.solo_retry = Some(SoloRetry {
+                            character: next.selected.context("缺少再次挑战角色")?,
                             dungeon: definition.id,
                             maze: definition.maze,
                             difficulty,
@@ -74,9 +91,7 @@ impl Session {
         };
         Ok(Some(packets))
     }
-}
 
-impl App {
     pub(super) fn award_solo_clear(
         &self,
         next: &mut Session,

@@ -195,11 +195,22 @@ impl App {
                     );
                     packets.extend(self.equipment_actors(session, &assets, fame)?);
                 }
-                packets.extend(crate::projection::containers::restore_after_move(
-                    trade_locks::rows(&assets, 0),
-                    &assets,
-                    now,
+                let stored = trade_locks::rows(&assets, 0);
+                let current = trade_locks::rows(&assets, now);
+                packets.extend(crate::projection::containers::cleared_locks(
+                    &stored, &current,
                 ));
+                // 穿脱可能把空格放在前面。按两端当前状态清除对侧旧标记，到期格已在上面处理。
+                let from = (movement.from_list, movement.from);
+                let to = (movement.to_list, movement.to);
+                if matches!((from.0, to.0), (0 | 1, 3) | (3, 0 | 1)) {
+                    for (slot, other) in [(from, to), (to, from)] {
+                        if current.contains_key(&other) && !stored.contains_key(&slot) {
+                            packets.push(trade_locks::cleared(slot.0, slot.1));
+                        }
+                    }
+                }
+                packets.extend(trade_locks::snapshot(current));
             } else if matches!(op, trade_locks::LOCK..=trade_locks::CANCEL_UNLOCK) {
                 packets.push(trade_locks::Request::parse(op, body)?.refresh(&assets, now));
             } else if matches!(op, runes::MOUNT | runes::REMOVE) {

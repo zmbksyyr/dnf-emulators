@@ -84,8 +84,9 @@ impl App {
         &self,
         session: &Session,
         routes: &[&SoloDungeon],
+        selected_quest: u32,
     ) -> Result<(Vec<u32>, Vec<u32>)> {
-        if routes.iter().any(|route| route.has_entry_quests()) {
+        if selected_quest != 0 || routes.iter().any(|route| route.has_entry_quests()) {
             self.entry_quest_states(session.selected.context("缺少普通副本角色")?)
         } else {
             Ok((Vec::new(), Vec::new()))
@@ -111,11 +112,16 @@ impl App {
             .filter(|route| session.solo_retry.is_none_or(|retry| route.maze == retry.maze))
             .collect();
         let level = session.level().context("缺少普通副本角色等级")?;
-        let (completed, active) = self.route_quest_states(session, &routes)?;
+        let (completed, active) = self.route_quest_states(session, &routes, request.quest)?;
         let mut allowed = routes.into_iter().filter(|route| {
             route.allows_entry(level, &completed, &active)
                 && request.difficulty <= route.maximum_difficulty()
-                && (request.quest == 0 || route.story_quest() == Some(request.quest))
+                && (request.quest == 0
+                    || route.story_quest() == Some(request.quest)
+                    || (route.story_quest().is_none()
+                        && route.tutorial.is_none()
+                        && active.contains(&request.quest)
+                        && self.resources.has_collection_source(route, request.quest)))
         });
         if let Some(saved) = saved {
             ensure!(saved.difficulty == request.difficulty, "续局需选择原难度");
@@ -173,7 +179,7 @@ impl App {
 
     pub(crate) fn solo_permissions(&self, session: &Session) -> Result<Packet> {
         let routes = self.solo_routes_here(session, None);
-        let (completed, active) = self.route_quest_states(session, &routes)?;
+        let (completed, active) = self.route_quest_states(session, &routes, 0)?;
         let rows = Self::permission_rows(session, &routes, &completed, &active)?;
         Ok(Session::standard_solo_permissions(
             &self.resources.catalog,
@@ -228,7 +234,7 @@ impl App {
                 if routes.is_empty() {
                     return Ok(None);
                 }
-                let (completed, active) = self.route_quest_states(next, &routes)?;
+                let (completed, active) = self.route_quest_states(next, &routes, 0)?;
                 let allowed = Self::permission_rows(next, &routes, &completed, &active)?;
                 ensure!(!allowed.is_empty(), "未达到此入口的副本等级或任务条件");
                 allowed

@@ -176,7 +176,8 @@ impl App {
         }
         let character = session.selected.context("缺少死亡返城角色")?;
         let mut next = session.clone();
-        let packets = next.exit_solo(&self.resources.catalog)?;
+        let mut packets = next.exit_solo(&self.resources.catalog)?;
+        self.append_town_updates(session, &mut next, None, false, &mut packets)?;
         self.db
             .checkpoint_solo(character, session.solo.as_ref(), None)?;
         *session = next;
@@ -214,8 +215,20 @@ impl App {
                         inventory::gold_update(assets),
                     ]);
                 }
+                let definition = self.resources.items.get(drop.template)?;
+                // 续局只发落地时已确定的装备。缺少词条时不能让 grant 按新模板补发或重抽。
+                if drop.durability.is_some() || definition.client_equipment.is_some() {
+                    ensure!(
+                        drop.durability.is_some()
+                            && drop.quantity == 1
+                            && definition.ordinary_shop_equipment()
+                            && definition.has_growth_options() == drop.fixed_growth.is_some()
+                            && (drop.growth_exp.is_none() || drop.fixed_growth.is_some()),
+                        "地面装备与当前定义不一致"
+                    );
+                }
                 assets.grant(
-                    self.resources.items.get(drop.template)?,
+                    definition,
                     drop.quantity,
                     drop.fixed_growth
                         .map_or(serde_json::Value::Null, |options| {

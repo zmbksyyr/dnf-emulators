@@ -22,6 +22,10 @@ pub(crate) fn island_location(spawn: resources::TownSpawn) -> Location {
 }
 
 impl Session {
+    fn island_return(&self, op: u16, body: &[u8]) -> bool {
+        self.scene == Scene::Island && (op == 42 || op == 72 && body.first() == Some(&1))
+    }
+
     pub(crate) fn island_request(
         &mut self,
         op: u16,
@@ -35,6 +39,24 @@ impl Session {
         let camp = c.island_entrance.camp;
         let at_recruit = (self.loc.town, self.loc.area) == (recruit.town, recruit.area);
         let at_camp = (self.loc.town, self.loc.area) == (camp.town, camp.area);
+        if !self.island_admitted {
+            // 失去准入后只收尾当前已经恢复的队伍，不触碰选角后尚未恢复的检查点。
+            if self.island.stage == Stage::Recruiting {
+                return Ok(None);
+            }
+            let cleanup = matches!(
+                (self.scene, op),
+                (Scene::Town, 13 | 2044) | (Scene::Island, 2044)
+            );
+            if !cleanup && !self.island_return(op, b) {
+                // 在候战区，已有队伍的零号入口不能落到修炼场的同值入口。
+                ensure!(
+                    !(op == 15 && self.scene == Scene::Town && at_camp && u32at(b, 0)? == 0),
+                    "不满足作战入场资格"
+                );
+                return Ok(None);
+            }
+        }
         let s = &mut self.island;
         let out = match op {
             12 if self.scene == Scene::Town && at_recruit => {
@@ -272,7 +294,8 @@ impl Session {
                 self.loc = island_location(c.island_entrance.camp);
                 let mut v = vec![ack, scene(actor, 0)];
                 v.extend(crate::projection::towns::location(self.loc, actor));
-                v.extend([permission(c, true), book(r, c)?, status(s, c)]);
+                let allowed = self.island_admitted && self.island_fame >= c.island_required_fame(0);
+                v.extend([permission(c, allowed), book(r, c)?, status(s, c)]);
                 if s.stage == Stage::Picking {
                     v.push(card_ack(s, 1, now + u64::from(c.select_seconds)))
                 }
@@ -308,6 +331,7 @@ impl App {
         &self,
         next: &mut Session,
         op: u16,
+        body: &[u8],
         entry: Option<&crate::handlers::characters::TownEntry>,
     ) -> Result<()> {
         if let Some(entry) = entry
@@ -316,7 +340,8 @@ impl App {
             return self.restore_town_position(next, entry);
         }
         if next.channel == 91
-            && matches!(op, 12 | 15 | 42 | 666 | 2043 | 2045 | 2143)
+            && (matches!(op, 12 | 15 | 42 | 666 | 2043 | 2045 | 2143)
+                || next.island_return(op, body))
             && let Some(character) = next.selected
         {
             let mut fresh = None;

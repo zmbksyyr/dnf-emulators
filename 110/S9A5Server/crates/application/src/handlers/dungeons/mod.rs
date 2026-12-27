@@ -143,7 +143,7 @@ impl App {
                     .frozen_solo_route(run)
                     .context("缺少当前普通副本配置")?;
                 if matches!(op, 46 | 69..=72) {
-                    let packets = next.solo_result(op, body, route, &self.resources.catalog)?;
+                    let packets = self.solo_result(next, op, body, route)?;
                     if op == 46 {
                         request.clear_experience = route.clear_reward(run.difficulty);
                     }

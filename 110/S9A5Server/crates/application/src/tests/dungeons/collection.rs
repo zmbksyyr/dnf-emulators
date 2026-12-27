@@ -9,9 +9,9 @@ fn configured_collection_is_granted_and_claimed_atomically() {
 
     let dir = std::env::temp_dir();
     let stem = format!("s9a5-collection-{}", std::process::id());
-    let paths = ["sqlite", "items.json", "quest.json", "dungeon.json"]
+    let paths = ["sqlite", "items.json", "quest.json", "dungeon.json", "other.json"]
         .map(|suffix| dir.join(format!("{stem}.{suffix}")));
-    let [database, items, milestones, dungeon] = &paths;
+    let [database, items, milestones, dungeon, other] = &paths;
     std::fs::write(
         items,
         br#"[{"template":904,"name":"Ceramic seal","max_stack":10,"client_material":904,"bag_page":"quest"}]"#,
@@ -31,11 +31,20 @@ fn configured_collection_is_granted_and_claimed_atomically() {
             "monsters":[{"ordinal":1,"template":995,"level":12,"boss":true}]}]}"#,
     )
     .unwrap();
+    std::fs::write(
+        other,
+        br#"{"id":990,"town":39,"area":0,"maze":1,"rooms":[{"cell":[0,0],"map":992,
+            "monsters":[{"ordinal":1,"template":996,"level":12,"boss":true}]}]}"#,
+    )
+    .unwrap();
     let config = Config {
         database: database.clone(),
         items: Some(items.clone()),
         milestones: Some(milestones.clone()),
-        solo_dungeon: Some(SoloConfig::File(dungeon.clone())),
+        solo_dungeon: Some(SoloConfig::Routes(vec![
+            SoloConfig::File(other.clone()),
+            SoloConfig::File(dungeon.clone()),
+        ])),
         ..Config::default()
     };
     let app = App::fixture_from_config(&config).unwrap();
@@ -48,13 +57,34 @@ fn configured_collection_is_granted_and_claimed_atomically() {
         body
     };
     let claim = body(34, 10);
+    let mut enter = [0; 25];
+    enter[..4].copy_from_slice(&DUNGEON.to_le_bytes());
+    enter[16..20].copy_from_slice(&u32::from(QUEST).to_le_bytes());
+    let mut unaccepted = session.clone();
+    app.dispatch(&mut unaccepted, 15, &[0; 4], 1).unwrap();
+    assert!(app.dispatch(&mut unaccepted, 16, &enter, 1).is_err());
+    assert!(app.db.solo_run(2, DUNGEON).unwrap().is_none());
     let accepted = app.dispatch(&mut session, 31, &body(31, 4), 1).unwrap();
     assert_eq!(u32at(&accepted[0].body, 3).unwrap(), 1);
     assert!(app.dispatch(&mut session, 34, &claim, 1).is_err());
     app.dispatch(&mut session, 15, &[0; 4], 1).unwrap();
-    let mut enter = [0; 25];
-    enter[..4].copy_from_slice(&DUNGEON.to_le_bytes());
+    // 两个普通迷宫都已开放，只有其中一个能产出该任务物品。
+    for wrong in [0, MILESTONE, u32::from(QUEST) + 65536] {
+        let mut invalid = enter;
+        invalid[16..20].copy_from_slice(&wrong.to_le_bytes());
+        assert!(app.dispatch(&mut session, 16, &invalid, 1).is_err());
+        assert_eq!(session.scene, Scene::SoloSelection);
+    }
+    assert!(app.db.solo_run(2, DUNGEON).unwrap().is_none());
     app.dispatch(&mut session, 16, &enter, 1).unwrap();
+    let initial = session.solo.as_ref().unwrap();
+    assert_eq!(initial.maze(), Some(0));
+    let (mut session, _) = login(&app, 11, 1);
+    app.dispatch(&mut session, 15, &[0; 4], 1).unwrap();
+    let mut resume = enter;
+    resume[16..20].fill(0);
+    app.dispatch(&mut session, 16, &resume, 1).unwrap();
+    assert_eq!(session.solo.as_ref().unwrap().id, initial.id);
     app.dispatch(&mut session, 37, &[], 1).unwrap();
     let before = app.db.assets(2).unwrap();
     let run = session.solo.clone().unwrap();
@@ -127,6 +157,10 @@ fn configured_collection_is_granted_and_claimed_atomically() {
     );
     assert_eq!(app.db.assets(2).unwrap(), saved);
     assert!(app.db.progress(2, MILESTONE).unwrap().claimed);
+    app.dispatch(&mut session, 15, &[0; 4], 4).unwrap();
+    assert!(app.dispatch(&mut session, 16, &enter, 4).is_err());
+    assert!(app.db.solo_run(2, DUNGEON).unwrap().is_none());
+    assert_eq!(app.db.assets(2).unwrap(), saved);
     drop(app);
     for path in paths {
         std::fs::remove_file(path).unwrap();

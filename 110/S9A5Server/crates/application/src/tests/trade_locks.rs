@@ -78,7 +78,9 @@ fn trade_lock_follows_equipment_and_persists_unlock_deadline() {
     equip[12] = 12;
     equip[14..18].copy_from_slice(&app.resources.catalog.jobs[&16].weapons[1].to_le_bytes());
     equip[22..26].fill(255);
-    let moved = app.dispatch(&mut session, 19, &equip, start).unwrap();
+    let moved = recent
+        .dispatch(&app, &mut session, 19, 5, &equip, start)
+        .unwrap();
     assert_eq!(
         moved[moved.len() - 2..],
         [n(252, bag), n(251, [1, 0, 3, 12, 0, 1])]
@@ -91,6 +93,12 @@ fn trade_lock_follows_equipment_and_persists_unlock_deadline() {
         .unwrap();
     assert_eq!(equipment.position, Position::worn(0).unwrap());
     assert_eq!(equipment.trade_lock_until, Some(0));
+    let replay = recent
+        .dispatch(&app, &mut session, 19, 5, &equip, start)
+        .unwrap();
+    assert_eq!(replay[0].body[0], 0);
+    assert_eq!(replay[1..], moved[1..]);
+    assert_eq!(app.db.assets(2).unwrap(), stored);
 
     let worn = [3, 12, 0];
     let reply = recent
@@ -122,7 +130,9 @@ fn trade_lock_follows_equipment_and_persists_unlock_deadline() {
     unequip[1] = 10;
     unequip[3..7].fill(0);
     unequip[14..18].copy_from_slice(&810120u32.to_le_bytes());
-    app.dispatch(&mut session, 19, &unequip, start + 3).unwrap();
+    let removed = recent
+        .dispatch(&app, &mut session, 19, 6, &unequip, start + 3)
+        .unwrap();
     sale[10] = 10;
     sale[16] = 22;
     let locked = app.db.assets(2).unwrap();
@@ -132,6 +142,16 @@ fn trade_lock_follows_equipment_and_persists_unlock_deadline() {
         .find(|item| item.template == 120)
         .unwrap();
     assert_eq!(entry.trade_lock_until, Some(start + 2 + 259_200));
+    let replay = recent
+        .dispatch(&app, &mut session, 19, 6, &unequip, start + 4)
+        .unwrap();
+    let last = replay.len() - 1;
+    assert_eq!(replay[1..last], removed[1..removed.len() - 1]);
+    assert_eq!(replay[last - 1], n(252, worn));
+    assert_eq!(replay[last].id, 251);
+    assert_eq!(replay[last].body[..6], [1, 0, 0, 10, 0, 2]);
+    assert_eq!(u32at(&replay[last].body, 6).unwrap(), 259_198);
+    assert_eq!(app.db.assets(2).unwrap(), locked);
     let mut paused = locked.clone();
     paused.account_warehouse.capacity = 8;
     assert!(
@@ -185,6 +205,66 @@ fn waiting_client(app: &App) -> anyhow::Result<ClientSession> {
     client.dispatch(app, REQUEST_UNLOCK, 5, &BAG, START)?;
     assert_eq!(client.deadline(), Some(DEADLINE));
     Ok(client)
+}
+
+#[test]
+fn avatar_exchange_retry_restores_current_locks_on_both_slots() -> anyhow::Result<()> {
+    let mut app = crate::tests::app();
+    app.resources.items.append_debug_items(
+        br#"[{"template":81,"name":"Avatar","max_stack":1,"equipment_slot":3,
+          "client_equipment":{"template":812081,"avatar_ability":24}}]"#,
+    )?;
+    app.db.edit_assets(2, 0, |assets, _| {
+        assets.grant(app.resources.items.get(81)?, 2, Value::Null)
+    })?;
+    let (mut client, _) = connect(&app, START)?;
+    let mut wear = [0; 28];
+    wear[0] = 1;
+    wear[3..7].copy_from_slice(&812081u32.to_le_bytes());
+    wear[7] = 1;
+    wear[11] = 3;
+    wear[12] = 3;
+    wear[22..26].fill(255);
+    let first = client.dispatch(&app, 19, 4, &wear, START)?;
+    let retry = client.dispatch(&app, 19, 4, &wear, START)?;
+    assert_eq!(retry[1..], first[1..]);
+    assert!(retry.iter().all(|p| !matches!(p.id, 251 | 252)));
+
+    // 从穿戴栏反向换上背包里受保护的同模板装扮。
+    let bag = [1, 1, 0];
+    let worn = [3, 3, 0];
+    client.dispatch(&app, LOCK, 5, &bag, START)?;
+    wear[..3].copy_from_slice(&worn);
+    wear[11..14].copy_from_slice(&bag);
+    wear[14..18].copy_from_slice(&812081u32.to_le_bytes());
+    let swapped = client.dispatch(&app, 19, 6, &wear, START)?;
+    let saved = app.db.assets(2)?;
+    let retry = client.dispatch(&app, 19, 6, &wear, START)?;
+    assert_eq!(retry[1..], swapped[1..]);
+    assert_eq!(
+        retry[retry.len() - 2..],
+        [n(252, bag), n(251, [1, 0, 3, 3, 0, 1])]
+    );
+    assert_eq!(app.db.assets(2)?, saved);
+
+    client.dispatch(&app, LOCK, 7, &bag, START)?;
+    let both = app.db.assets(2)?;
+    let retry = client.dispatch(&app, 19, 6, &wear, START)?;
+    assert!(retry.iter().all(|p| p.id != 252));
+    assert!(retry.contains(&n(251, [2, 0, 1, 1, 0, 1, 3, 3, 0, 1])));
+    assert_eq!(app.db.assets(2)?, both);
+
+    client.dispatch(&app, REQUEST_UNLOCK, 8, &worn, START)?;
+    let pending = app.db.assets(2)?;
+    let due = client.dispatch(&app, 19, 6, &wear, DEADLINE)?;
+    assert_eq!(due.iter().filter(|p| p.id == 252).count(), 1);
+    assert_eq!(
+        due[due.len() - 2..],
+        [n(252, worn), n(251, [1, 0, 1, 1, 0, 1])]
+    );
+    assert_eq!(app.db.assets(2)?, pending);
+    assert_eq!(client.expire(&app, DEADLINE)?, Some(vec![n(252, worn)]));
+    Ok(())
 }
 
 #[test]

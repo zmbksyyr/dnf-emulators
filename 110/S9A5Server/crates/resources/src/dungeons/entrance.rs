@@ -335,6 +335,34 @@ fn gate(tokens: &[Token]) -> Result<Option<u32>> {
     )?))
 }
 
+// 迷宫序号是 DGN 中的原始顺序。剧情可以排在普通路线前面。
+// 仅在无任务路线唯一、基础难度明确且没有额外选择器时补认非零号。
+pub(super) fn ordinary_after_story(fields: &[(&str, &[Token])]) -> Option<u8> {
+    let mut mazes = fields.split(|(tag, _)| *tag == "[maze info]");
+    let header = mazes.next()?;
+    let mut ordinary = mazes.enumerate().filter(|(_, maze)| {
+        !maze.iter().any(|(tag, row)| *tag == "[quest connection]" && !row.is_empty())
+    });
+    let (ordinal, maze) = ordinary.next()?;
+    if ordinal == 0 || ordinary.next().is_some() {
+        return None;
+    }
+    for (tag, row) in header.iter().chain(maze) {
+        match *tag {
+            "[dungeon type]" if !matches!(*row, [kind] if is_word(kind, "normal") || is_word(kind, "[normal]")) => return None,
+            "[difficulty level]" if !matches!(*row, [first, rest @ ..] if number(first) == Some(1) && rest.iter().all(|flag| number(flag) == Some(0))) => return None,
+            "[difficulty size]" if !matches!(*row, [size] if number(size) == Some(1)) => return None,
+            "[difficulty maze]" | "[difficulty random maze]" | "[difficulty another dungeon]"
+            | "[designate dungeon difficulty]" | "[quest connection]" | "[tutorial dungeon]"
+            | "[required item]" | "[enter limit anti evil]" | "[maximum required level]"
+            | "[enterable count]" | "[account enterable max count]" | "[tournament dungeon]"
+            | "[hell entrance]" => return None,
+            _ => (),
+        }
+    }
+    u8::try_from(ordinal).ok()
+}
+
 pub(super) fn discover(
     archive: &mut Archive,
     worlds: &mut Option<Worlds>,
@@ -417,10 +445,11 @@ pub(super) fn discover(
                 _ => (),
             }
         }
+        let ordinary = ordinary_after_story(&sections);
         for (maze, rows) in mazes.enumerate() {
             let Ok(maze) = u8::try_from(maze) else { break };
             let connection = rows.iter().find(|(tag, _)| *tag == "[quest connection]").map_or(&[][..], |(_, row)| *row);
-            if (maze != 0 || story_only) && connection.is_empty() {
+            if connection.is_empty() && (story_only || maze != 0 && Some(maze) != ordinary) {
                 continue;
             }
             for (id, town, area, rules) in &by_path[path] {
@@ -548,6 +577,48 @@ mod tests {
         Token {
             kind: 3,
             ..word(text)
+        }
+    }
+
+    #[test]
+    fn ordinary_after_story_keeps_the_original_nonzero_ordinal() {
+        let story = [num(0), num(31), num(-1)];
+        let difficulty = [num(1), num(0), num(0), num(0), num(0)];
+        let kind = [word("normal")];
+        let fields: [(&str, &[Token]); 8] = [
+            ("[dungeon type]", &kind),
+            ("[difficulty level]", &difficulty),
+            ("[maze info]", &[]),
+            ("[quest connection]", &story),
+            ("[maze info]", &[]),
+            ("[quest connection]", &story),
+            ("[maze info]", &[]),
+            ("[map specification]", &[]),
+        ];
+        assert_eq!(ordinary_after_story(&fields), Some(2));
+        assert_eq!(ordinary_after_story(&fields[4..]), Some(1));
+        assert_eq!(ordinary_after_story(&fields[..6]), None);
+        let mut ambiguous = fields.to_vec();
+        ambiguous.push(("[maze info]", &[]));
+        assert_eq!(ordinary_after_story(&ambiguous), None);
+        let disabled = [num(0), num(1)];
+        let special = [word("asrahan library")];
+        for (tag, row) in [
+            ("[difficulty level]", &disabled[..]),
+            ("[difficulty random maze]", &difficulty),
+            ("[difficulty maze]", &difficulty),
+            ("[required item]", &difficulty),
+            ("[enter limit anti evil]", &difficulty),
+            ("[tutorial dungeon]", &difficulty),
+            ("[dungeon type]", &special),
+            ("[quest connection]", &[]),
+        ] {
+            let mut blocked = fields.to_vec();
+            blocked.push((tag, row));
+            assert_eq!(ordinary_after_story(&blocked), None, "{tag}");
+            let mut blocked = fields.to_vec();
+            blocked.insert(0, (tag, row));
+            assert_eq!(ordinary_after_story(&blocked), None, "{tag}");
         }
     }
 
