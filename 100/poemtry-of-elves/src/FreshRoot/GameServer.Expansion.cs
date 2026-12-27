@@ -26,7 +26,7 @@ public sealed partial class GameServer
         else if (kind == ExpansionKind.SkillTree)
         {
             await SendAsync(stream, s, 0, 2, UserInfo637For(s, 2), tag + "-skilltree2");
-            await SendAsync(stream, s, 0, 19, Packets.SkillInfoTrees(CharStore.GetSkillTreeSnapshots(saved)), tag + "-skilltree19");
+            await SendAsync(stream, s, 0, 19, Packets.SkillInfoTrees(CharStore.GetSkillTreeSnapshots(saved, SkillMasterForDisplay(s))), tag + "-skilltree19");
         }
     }
 
@@ -207,7 +207,7 @@ public sealed partial class GameServer
         ApplyTicketRow(s, updated);
         int target = CharStore.GetActiveSkillTree(updated);
         await SendAsync(stream, s, 1, 260, new byte[] { 1, (byte)target }, "skill-tree260-ack");
-        await SendAsync(stream, s, 0, 19, Packets.SkillInfoTrees(CharStore.GetSkillTreeSnapshots(updated)), "skill-tree260-skills19");
+        await SendAsync(stream, s, 0, 19, Packets.SkillInfoTrees(CharStore.GetSkillTreeSnapshots(updated, SkillMasterForDisplay(s))), "skill-tree260-skills19");
         _log.Write($"DIAG skill-tree260-ok char={updated.Id} reported={body[0]} active={target}");
     }
 }

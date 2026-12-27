@@ -22,6 +22,8 @@ s100_*.bin
 s100_*.log
 
 # Local / private
+login-routes.json
+item-icons.bin
 *.user
 .vs/
 

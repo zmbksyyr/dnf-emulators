@@ -14,6 +14,7 @@ public sealed class SettlementCardRound {
  public readonly Dictionary<int,int> FreeOwners=new(),PaidOwners=new();
  public readonly Dictionary<GameSession,HashSet<int>> PublishedFree=new(),PublishedPaid=new();
  public DateTimeOffset Deadline;
+ internal readonly Dictionary<GameSession,DateTimeOffset> OptionsDue=new();
  internal static uint RollGold(int level)=>(uint)Random.Shared.Next(Math.Max(1,level)*170,Math.Max(1,level)*230+1);
  public SettlementCardRound(GameSession[] members){Members=members;PaidRewards=members.Select((p,i)=>(i,Item:DungeonRewards.Card(p.Selected.Level))).ToDictionary(x=>x.i,x=>x.Item);Gold=members.Select((p,i)=>(i,Amount:p.RaidFinalGold>0?p.RaidFinalGold:RollGold(p.Selected.Level))).ToDictionary(x=>x.i,x=>x.Amount);Rewards=members.Select((p,i)=>(i,p.CardEquipment)).ToDictionary(x=>x.i,x=>x.CardEquipment);}
 }
@@ -22,7 +23,13 @@ public sealed partial class GameServer {
   if(s.CardRound!=null)return;
   var members=CardMembers(s);
   foreach(var p in members)if(p.CardEquipment==0&&p.SpecialRunKind is not (6 or 7 or 8 or 9 or 10 or 12)&&!CosmoFiendWarRun.IsNormalSpaceMap(p.DungeonId)&&p.BlackCrowRewards.Length==0)p.CardEquipment=DungeonRewards.Card(p.Selected.Level);
-  var round=new SettlementCardRound(members);foreach(var p in members)p.CardRound=round;
+  var round=new SettlementCardRound(members);
+  if(Packets.IsStorm(s.DungeonId))
+  {
+   var drops=Drops.Read();
+   for(int i=0;i<members.Length;i++)round.Gold[i]=StormMaterials.RollClearGold(drops,members[i].Selected.Level);
+  }
+  foreach(var p in members)p.CardRound=round;
  }
  private async Task ReviveClearedPartyAsync(GameSession s){
   if(!s.SettlementStarted)return;
@@ -70,10 +77,32 @@ public sealed partial class GameServer {
   foreach(var viewer in CardMembers(s).Where(p=>p.CardLayoutReady&&p.Phase=="Dungeon"&&p.CardRound==round)){
    if(!round.PublishedFree.TryGetValue(viewer,out var free))round.PublishedFree[viewer]=free=new();
    if(!round.PublishedPaid.TryGetValue(viewer,out var paid))round.PublishedPaid[viewer]=paid=new();
-   if(viewer!=s&&round.FreeOwners.Keys.All(free.Contains)&&round.PaidOwners.Keys.All(paid.Contains))continue;
+   bool changed=!round.FreeOwners.Keys.All(free.Contains)||!round.PaidOwners.Keys.All(paid.Contains);
+   if(viewer!=s&&!changed)continue;
    await SendToSessionAsync(viewer,1,71,EncodeCardOwners(s,viewer),"settle-party-card71");
    free.UnionWith(round.FreeOwners.Keys);paid.UnionWith(round.PaidOwners.Keys);
+   // Only a new reveal starts the native animation. A repeated C71 must
+   // not keep pushing the refresh back. A late C70 reopens just one panel.
+   if(changed && viewer.SpecialRunKind==5 && round.FreeOwners.Count==round.Members.Length)
+    round.OptionsDue[viewer]=DateTimeOffset.UtcNow.AddSeconds(2);
   }
+ }
+ private async Task RefreshEvildomOptionsAsync(GameSession s,DateTimeOffset now){
+  var round=s.CardRound;
+  if(round==null || round.OptionsDue.Count==0 || !round.OptionsDue.Values.Any(due=>now>=due) ||
+     s.Evildom==null || s.SpecialRunPartyId!=s.PartyId || s.PartyId==0 ||
+     !await _partyGate.WaitAsync(0))return;
+  try{
+   var team=SpecialMembers(s);
+   if(!EvildomPartyCleared(s,team) || team.Any(p=>p.CardRound!=round || !p.SettlementPublished ||
+      !p.FreeCardClaimed || p.SpecialRunPartyId!=s.PartyId))return;
+   foreach(var p in team){
+    if(!p.CardLayoutReady || !round.OptionsDue.TryGetValue(p,out var due) || now<due)continue;
+    await SendToSessionAsync(p,0,261,new byte[]{SettlementOptions(p)},"evildom-postcard-options261");
+    round.OptionsDue.Remove(p);
+   }
+   _log.Write($"DIAG evildom-return-ready party={s.PartyId} dungeon={s.DungeonId} members={team.Length} final={s.Evildom.Completed}");
+  }finally{_partyGate.Release();}
  }
  private async Task SelectSettlementCardAsync(Stream stream,GameSession s,byte[] body){
   if(!s.CardLayoutReady||!s.SettlementPublished||s.Phase!="Dungeon"||s.Selected==null||s.Account!=s.Selected.AccountId)return;
@@ -103,7 +132,7 @@ public sealed partial class GameServer {
   var available=Enumerable.Range(0,4).Where(i=>!round.FreeOwners.ContainsKey(i)).ToArray();
   return available.Length==0?-1:available[Random.Shared.Next(available.Length)];
  }
- private async Task<bool> ClaimFreeCardAsync(Stream stream,GameSession s,string reason,int requested=-1){
+ private async Task<bool> ClaimFreeCardAsync(Stream stream,GameSession s,string reason,int requested=-1,bool unopenedTimeout=false){
 if(s.Hope!=null)return await ClaimHopeFlipAsync(stream,s,requested);
   if(s.FreeCardClaimed){
    // Dedicated rewards can be granted before card selection (Oculus/Wisdom).
@@ -117,7 +146,7 @@ if(s.Hope!=null)return await ClaimHopeFlipAsync(stream,s,requested);
    s.FreeCardIndex=reveal;s.CardRound.FreeOwners[reveal]=CardMemberSlot(s);s.AutoCardDue=default;
    return true;
   }
-  if(!s.Authed||s.Phase!="Dungeon"||!s.SettlementPublished||!s.CardLayoutReady||s.Selected==null||s.Account!=s.Selected.AccountId||(s.CardEquipment==0&&s.ExileRewards.Length==0&&s.BlackCrowRewards.Length==0&&s.SiroccoRewards.Length==0&&s.OzmaRewards.Length==0&&s.PreyRewards.Length==0&&s.CosmoFiendRewards.Length==0))return false;
+  if(!s.Authed||s.Phase!="Dungeon"||!s.SettlementPublished||(!s.CardLayoutReady&&!unopenedTimeout)||s.Selected==null||s.Account!=s.Selected.AccountId||(s.CardEquipment==0&&s.ExileRewards.Length==0&&s.BlackCrowRewards.Length==0&&s.SiroccoRewards.Length==0&&s.OzmaRewards.Length==0&&s.PreyRewards.Length==0&&s.CosmoFiendRewards.Length==0))return false;
   EnsureCardRound(s);var used=s.CardRound!.FreeOwners.Keys.ToHashSet();
   int card=requested<0?PickRandomFreeCard(s.CardRound!):requested;
   if(card<0||card>3||used.Contains(card))return false;
@@ -135,7 +164,11 @@ if(s.Hope!=null)return await ClaimHopeFlipAsync(stream,s,requested);
   // Idle socket ticks must use the same serialization as incoming card requests.
   bool owns=!_testCommandContext.Value;
   if(owns){await _testCommandGate.WaitAsync();_testCommandContext.Value=true;}
-  try{await AutomaticCardsCoreAsync(stream,s,now);}
+  try{
+   await AutomaticCardsCoreAsync(stream,s,now);
+   if(_specialDispatch.Value==null && s.SpecialRunKind==5 && s.Phase=="Dungeon" && s.FreeCardClaimed)
+    await RefreshEvildomOptionsAsync(s,now);
+  }
   finally{if(owns){_testCommandContext.Value=false;_testCommandGate.Release();}}
  }
  private async Task AutomaticCardsCoreAsync(Stream stream,GameSession s,DateTimeOffset now){
@@ -144,13 +177,21 @@ if(s.Phase=="Town" && CurrentPlayer(s) && Activities.Active(2615) &&
         await WeeklyProgressAsync(stream,s,WeeklyEvent.Login);
     if(s.ExpeditionView!=null)await ExpeditionClockAsync(stream,s);
     if(s.Land!=null)await LandClockAsync(stream,s);
-  if(s.RaidDraw is {} draw && draw.Has(s) && now>=draw.Due)await AdvanceDrawAsync(draw,now,true);
+  if(s.RaidDraw is {} draw && draw.Has(s) && !draw.Done)await AdvanceRaidDrawAsync(draw,now);
   var due=s.CardRound?.Deadline??s.AutoCardDue;
   if(due==default||now<due||s.Phase!="Dungeon"||!s.SettlementPublished||!s.CardLayoutReady)return;
   bool changed=false;var round=s.CardRound;
   foreach(var member in CardMembers(s)){
-   if(member.CardRound!=round||member.FreeCardIndex>=0||!member.CardLayoutReady||member.AutoCardDue==default||now<member.AutoCardDue||member.Phase!="Dungeon")continue;
-   if(member.Stream is {} live)changed|=await ClaimFreeCardAsync(live,member,"timeout");
+   if(member.CardRound!=round || member.FreeCardIndex>=0 || member.Phase!="Dungeon" || now<member.AutoCardDue)continue;
+   // One C70 starts the shared deadline. If another client has received
+   // its result but has not opened the panel, roll its free card at that
+   // same deadline. Keep its actual layout flag false until C70 arrives.
+   bool unopened=!member.CardLayoutReady && round!=null && s.SpecialRunKind==5 &&
+    s.Evildom!=null && s.Evildom.Cleared.Contains(s.DungeonId) && member.Evildom==s.Evildom &&
+    member.SpecialRunKind==5 && member.PartyId==s.PartyId && member.DungeonId==s.DungeonId &&
+    member.SettlementPublished && CurrentPlayer(member);
+   if(!unopened && (!member.CardLayoutReady || member.AutoCardDue==default))continue;
+   if(member.Stream is {} live)changed|=await ClaimFreeCardAsync(live,member,"timeout",unopenedTimeout:unopened);
   }
   if(changed)await SendCardOwnersAsync(stream,s);
  }

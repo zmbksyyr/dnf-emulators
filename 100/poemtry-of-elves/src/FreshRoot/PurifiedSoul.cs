@@ -68,7 +68,7 @@ public sealed partial class CharStore
         var values=GetCraftState(row with{StateJson=state});
         var option=plan.Source==GiftCatalog.OzmaChoiceBox ? EpicChoiceCN.OzmaOption(choice.Item,false) : "";
         if (option==null || values.ContainsKey(slot))return null;
-        values[slot]=new CraftState(choice.Item,Myth:option,NoDisassembly:true,PurifiedSoul:true,QuestSource:plan.Source);
+        values[slot]=new CraftState(choice.Item,Quality:DungeonRewards.NewQuality(),Myth:option,NoDisassembly:true,PurifiedSoul:true,QuestSource:plan.Source);
         return WithCraftState(state,values);
     }
 

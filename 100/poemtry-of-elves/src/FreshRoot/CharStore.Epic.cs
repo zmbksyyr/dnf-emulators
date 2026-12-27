@@ -82,7 +82,7 @@ public sealed partial class CharStore
     private CharRow CommitPieces(CharRow row,string state,Dictionary<uint,int> delta,CharRow owner=null,CharRow vendor=null)
     {
         if(state==null || state==row.StateJson || delta.Count==0)return null;
-        var updated=row with {StateJson=state};
+        var updated=row with {StateJson=EnsureMythOptions(state)};
         var pairs=new List<(CharRow Before,CharRow After)>{(row,updated)};
         if(owner!=null)pairs.Add((owner,vendor));
         bool Adjust(Dictionary<uint,int> pieces)

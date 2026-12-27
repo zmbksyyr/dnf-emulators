@@ -88,20 +88,23 @@ public sealed partial class GameServer {
   _log.Write($"DIAG talisman-box-open27 id={s.Selected.Id} slot={sourceSlot} source={result.SourceItemId} reward={result.Reward.Item} rewardSlot={result.Reward.Slot} remaining={result.Remaining}");
  }
  // C2S op1650 (COMPOUND_RUNE, 39 字节): 符文/护石合成.
- // 线格式 (DNF_unpacked.exe 0x01337500): [13] mode, [14] family, [15..18] slotCount, [23..32] 5*U16 slots (0xFFFF=空).
- // ACK 1650 (Serve100 RunePackets.Compound, 8 字节): [1][U16 resultSlot][U32 resultItemId][U8 upgraded].
+ // 线格式 (110CN LocalRuneSynthesisPackets.Read): opaque[13] + group U8[13] + mode U8[14] + inputCount U32[15] + rarity U32[19] + slots[5] U16[23..32] + ticketTemplate U32[33] + ticketSlot U16[37].
+ // ACK 1650: [1][U16 resultSlot][U32 resultItemId][U8 upgraded] (8 字节).
  private async Task HandleCompoundRuneAsync(Stream stream,GameSession s,byte[] body){
-  if(!CurrentPlayer(s)||s.Phase!="Town"||body.Length<33){await SendAsync(stream,s,1,1650,Packets.Fail(20),"rune-compound-invalid1650");return;}
-  byte mode=body[13];
+  if(!CurrentPlayer(s)||s.Phase!="Town"||body.Length!=39){await SendAsync(stream,s,1,1650,Packets.Fail(20),"rune-compound-invalid1650");return;}
+  byte group=body[13];
+  byte mode=body[14];
   uint count=BitConverter.ToUInt32(body,15);
-  var slots=new List<ushort>();
-  int limit=(int)Math.Min(5u,Math.Max(count,3u));
-  for(int i=0;i<limit&&23+i*2+2<=body.Length;i++){
-   ushort sl=BitConverter.ToUInt16(body,23+i*2);
-   if(sl!=ushort.MaxValue)slots.Add(sl);
+  uint rarityRaw=BitConverter.ToUInt32(body,19);
+  var rawSlots=new ushort[5];
+  for(int i=0;i<5;i++)rawSlots[i]=BitConverter.ToUInt16(body,23+i*2);
+  if(group>2||mode>1||count!=3||rarityRaw>3||rawSlots.Take(3).Any(x=>x==ushort.MaxValue)||rawSlots[3]!=ushort.MaxValue||rawSlots[4]!=ushort.MaxValue){
+   _log.Write($"DIAG rune-compound-invalid id={s.Selected?.Id} group={group} mode={mode} count={count} rarity={rarityRaw} body={Convert.ToHexString(body)}");
+   await SendAsync(stream,s,1,1650,Packets.Fail(20),"rune-compound-shape1650");return;
   }
-  if(slots.Count==0){await SendAsync(stream,s,1,1650,Packets.Fail(20),"rune-compound-empty1650");return;}
-  var res=_store.CompoundRuneOrTalisman(s.Selected,mode,slots.ToArray());
+  int rarity=(int)rarityRaw;
+  var slots=rawSlots.Take(3).ToArray();
+  var res=_store.CompoundRuneOrTalisman(s.Selected,group,mode,rarity,slots);
   if(res.Row==null||res.Reward==null){await SendAsync(stream,s,1,1650,Packets.Fail(20),"rune-compound-fail1650");return;}
   ApplyTicketRow(s,res.Row);
   await SendAsync(stream,s,0,13,TalismanInventory(res.Row),"rune-compound-inv46");
@@ -111,17 +114,19 @@ public sealed partial class GameServer {
   Wire.PutU32(ack,res.Reward.Item);
   ack.Add(res.Upgraded?(byte)1:(byte)0);
   await SendAsync(stream,s,1,1650,ack.ToArray(),"rune-compound-ok1650");
-  _log.Write($"DIAG rune-compound-ok id={s.Selected.Id} mode={mode} in=[{string.Join(",",slots)}] out={res.Reward.Slot}:{res.Reward.Item} upgraded={res.Upgraded}");
+  _log.Write($"DIAG rune-compound-ok id={s.Selected.Id} group={group} mode={mode} rarity={rarity} in=[{string.Join(",",slots)}] out={res.Reward.Slot}:{res.Reward.Item} upgraded={res.Upgraded}");
  }
  // C2S op1817 (AUTOMATIC_COMPOUND_RUNE, 20 字节): 自动合成符文/护石.
- // 线格式 (Serve100 RuneCraftShape.Automatic): [13] family(0=符文,1=护石), [14] mode, [15] includeOwnProf, [16..19] I32 rarity.
- // ACK 1817 (Serve100 RunePackets.Compound): [1][U8 count] + count * ([U16 slot][U32 item][U8 upgraded][U8 0]).
+ // 线格式: opaque[13] + group U8[13] (0=符文,1=普通护石,2=圣痕护石), mode U8[14], includeOwnProf U8[15], rarity I32[16..19].
+ // ACK 1817: [1][U8 count] + count * ([U16 slot][U32 item][U8 upgraded][U8 0]).
  private async Task HandleAutomaticCompoundRuneAsync(Stream stream,GameSession s,byte[] body){
-  if(!CurrentPlayer(s)||s.Phase!="Town"||body.Length<20){await SendAsync(stream,s,1,1817,Packets.Fail(20),"rune-auto-invalid1817");return;}
-  byte family=body[13];
+  if(!CurrentPlayer(s)||s.Phase!="Town"||body.Length!=20){await SendAsync(stream,s,1,1817,Packets.Fail(20),"rune-auto-invalid1817");return;}
+  byte group=body[13];
   byte mode=body[14];
+  bool includeOwnProf=body[15]!=0;
   int rarity=BitConverter.ToInt32(body,16);
-  var res=_store.AutomaticCompoundRunes(s.Selected,family,mode,rarity);
+  if(group>2||mode>1||rarity<0||rarity>3){await SendAsync(stream,s,1,1817,Packets.Fail(20),"rune-auto-shape1817");return;}
+  var res=_store.AutomaticCompoundRunes(s.Selected,group,mode,includeOwnProf,rarity);
   if(res.Row==null||res.Awards.Count==0){await SendAsync(stream,s,1,1817,Packets.Fail(20),"rune-auto-fail1817");return;}
   ApplyTicketRow(s,res.Row);
   await SendAsync(stream,s,0,13,TalismanInventory(res.Row),"rune-auto-inv46");
@@ -134,7 +139,7 @@ public sealed partial class GameServer {
    ack.Add(0);
   }
   await SendAsync(stream,s,1,1817,ack.ToArray(),"rune-auto-ok1817");
-  _log.Write($"DIAG rune-auto-ok id={s.Selected.Id} family={family} mode={mode} rarity={rarity} awards={res.Awards.Count}");
+  _log.Write($"DIAG rune-auto-ok id={s.Selected.Id} group={group} mode={mode} includeOwnProf={includeOwnProf} rarity={rarity} awards={res.Awards.Count}");
  }
  // C2S op1651 (EQUIP_RUNE, 8 字节): 镶嵌符文到护石孔位.
  // 客户端字段顺序/目标槽存在版本差异：支持 [bagSlot, 320..328]/[320..328, bagSlot]、

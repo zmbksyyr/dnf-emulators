@@ -139,6 +139,14 @@ public sealed partial class GameServer
             return false;
         }
         if(!CurrentPlayer(s))return true;
+        // A V34 client retries C39 until it sees N38. Acknowledge a known death
+        // even on a repeated sequence, without issuing loot or clear credit twice.
+        if(op==39 && s.Hope is {} retry && s.Phase=="Dungeon" && IsHopeMonsterReport(body) &&
+            retry.Active(s) && s.KilledByMap.TryGetValue(s.MapId,out var confirmed) && confirmed.Contains(id))
+        {
+            await SendAsync(stream,s,0,38,Packets.GroundDeath((ushort)id,0,[]),"hope-death-replay38");
+            return true;
+        }
         if(op is 39 or 45 or 72 && Replay()){await Fail();return true;}
         switch(op)
         {
@@ -409,17 +417,29 @@ public sealed partial class GameServer
         return drops;
     }
 
+    // Hope uses monster placements only. V34 combat reports include extra
+    // attack data. Byte 37 alone is not an object discriminator for those.
+    private static bool IsHopeMonsterReport(byte[] body) =>
+        (body.Length is 74 or 88 || (body.Length>=38 && body[37]==0)) && !ThirdObjects.IsObjectReport(body);
+
     private async Task ThirdKillAsync(Stream stream,GameSession s,byte[] body,uint actor)
     {
         if(s.Phase!="Dungeon" || s.PlayerDead || s.SettlementStarted || actor>ushort.MaxValue || body.Length<38)return;
         bool obj=ThirdObjects.IsObjectReport(body);
-        if(!obj && body[37]!=0)return;
+        if(s.Hope==null && !obj && body[37]!=0)return;
         GameSession[] group=[s];
         var ruby=RubyFloor03.Find(s);
         if(s.Hope is {} hope)
         {
             group=hope.Group;
-            if(obj || !HopeTogether(s,group) || actor<402 || actor-402>=OperationHope.Cells[s.MapId].Monsters.Length)return;
+            if(!IsHopeMonsterReport(body) || !HopeTogether(s,group) || actor<402 ||
+                !OperationHope.Cells.TryGetValue(s.MapId,out var cell) || actor-402>=cell.Monsters.Length)
+            {
+                _log.Write($"DIAG hope-death-ignored map={s.MapId} actor={actor} length={body.Length} flag37={body[37]} object={obj} party={group.Length}");
+                return;
+            }
+            if(s.RoomKills.Count==0)
+                _log.Write($"DIAG hope-first-death map={s.MapId} actor={actor} length={body.Length} flag37={body[37]}");
         }
         else if(s.Land is {} land)
         {

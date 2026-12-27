@@ -31,7 +31,7 @@ public sealed partial class CharStore
         if(row.Level<25 || run.Character!=row.Id || run.Account!=row.AccountId) return null;
         var root=JsonNode.Parse(row.StateJson)!.AsObject();
         var (free,extra)=LandLeft(root,day);
-        if(free+extra<=0 || root[LandKey]?["visit"]?.GetValue<string>()==run.Entry.ToString("N")) return null;
+        if((!UnlimitedEntries && free+extra<=0) || root[LandKey]?["visit"]?.GetValue<string>()==run.Entry.ToString("N")) return null;
         root[LandKey]=new JsonObject {["day"]=day,["used"]=true,["ticket"]=free>0 && extra>0,
             ["visit"]=run.Entry.ToString("N")};
         return CommitCharacterState(row,root.ToJsonString());

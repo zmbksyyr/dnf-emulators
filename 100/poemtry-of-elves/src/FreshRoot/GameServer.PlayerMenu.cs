@@ -16,6 +16,44 @@ public sealed partial class GameServer
             await SendPartyHostAsync(session,members);
         }
     }
+    // Recheck on C8. The target can leave the scene after the C10 menu opens.
+    private bool TryPlayerMenuTarget(GameSession viewer, ushort id, out GameSession target)
+    {
+        if (!_online.TryGetValue(id, out target) || viewer == target || viewer.Phase != "Town" ||
+            !CurrentPlayer(viewer) || !CurrentPlayer(target) || target.Selected?.Id != id) return false;
+        return SharesTown(viewer, target) || SameActiveParty(viewer, target);
+    }
+
+    private async Task HandlePlayerInspectionAsync(Stream stream, GameSession viewer, byte[] body)
+    {
+        // GET_USERINFO on a town portrait is U16 actor + U8 3. A roster N2/2
+        // cannot satisfy the pending inspection window and replays login events.
+        ushort id = body.Length >= 2 ? BitConverter.ToUInt16(body, 0) : (ushort)0;
+        int mode = body.Length >= 3 ? body[2] : -1;
+        if (body.Length != 3 || mode != 3 || !TryPlayerMenuTarget(viewer, id, out var target) ||
+            target.Selected is not { } row || row.Id != id)
+        {
+            await SendAsync(stream, viewer, 1, 8, Packets.Fail(20),
+                $"player-inspect-rejected target={id} mode={mode} length={body.Length}");
+            return;
+        }
+
+        // Use one immutable character snapshot even if the other player changes
+        // gear or returns to character selection during serialization.
+        var snapshot = new GameSession { Selected = row, GamePort = target.GamePort, PremiumDeadlines = target.PremiumDeadlines };
+        byte[] profile = CharacterDetailsFor(snapshot, logTown: false, inspection: true);
+        if (profile.Length == 0)
+        {
+            await SendAsync(stream, viewer, 1, 8, Packets.Fail(20), $"player-inspect-layout target={id}");
+            return;
+        }
+        // N2/3 resolves an existing actor by group, channel and ID. A party
+        // portrait can still be visible after the viewer changes areas.
+        if (!viewer.KnownTownActors.ContainsKey(id))
+            await SendAsync(stream, viewer, 0, 2, UserInfo637For(snapshot, 2, peer: true), $"player-inspect-summary target={id}");
+        await SendAsync(stream, viewer, 0, 2, profile, $"player-inspect viewer={viewer.Selected?.Id} target={id} mode={mode}");
+    }
+
     private async Task HandlePlayerMenuAsync(Stream stream, GameSession session, byte[] body)
     {
         // Native46A19B0: target U16, kind U8=15, ten reserved zero bytes.
@@ -28,11 +66,8 @@ public sealed partial class GameServer
         if(body[2]!=15)return;
         for (int i = 3; i < body.Length; i++) if (body[i] != 0) return;
         ushort targetId = BitConverter.ToUInt16(body, 0);
-        if (!_online.TryGetValue(targetId, out var target) || !CurrentPlayer(session) || !CurrentPlayer(target)) return;
+        if (!TryPlayerMenuTarget(session, targetId, out var target)) return;
         bool partyMember = SameActiveParty(session,target);
-        if (!SharesTown(session,target) && !partyMember) return;
-        // Party portrait queries are independent of world-scene visibility.
-        if (session.Town == 38 && session.Area == 1 && !partyMember) return;
         if (target.PartyId >= ushort.MaxValue) return;
         // N2 appearance refresh can rebuild actors and drop their party pointer.
         // Rebind native membership before opening the existing teammate menu.

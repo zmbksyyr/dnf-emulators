@@ -24,8 +24,18 @@ public sealed partial class GameServer {
   await SendToSessionAsync(member,1,656,Packets.Ack(BitConverter.GetBytes(raid.Id)),
       $"raid-selected656 char={member.Selected.Id} raid={raid.Id}");
  }
+ // 引导/小队模式（希洛克/奥兹玛引导频道 68/78，或创建攻坚队时勾选单人/引导 InviteMode=1）使用独立入场材料。
+ private bool RaidGuideMode(GameSession s)=>
+  LoginChannelType(s) is 68 or 78 || s.SpecialPartyMode is 2 or 5 or 6 || s.Anton?.InviteMode == 1;
+ private long RaidEntryTicket(GameSession s){
+  bool guide=RaidGuideMode(s);
+  if(IsSpecialChannel(s,115))return guide?CosmoFiendWarRun.EntryCostItemGuide:CosmoFiendWarRun.EntryCostItem;
+  if(IsSpecialChannel(s,114))return guide?PreyRun.EntryCostItemGuide:PreyRun.EntryCostItem;
+  if(IsSpecialChannel(s,113))return guide?SiroccoDungeons.EntryCostItemGuide:SiroccoDungeons.EntryCostItem;
+  return guide?OzmaRun.EntryCostItemGuide:OzmaRun.EntryCostItem;
+ }
  private byte[] ModernRaidEntryCosts(GameSession s){
-  long ticket=IsSpecialChannel(s,115)?CosmoFiendWarRun.EntryCostItem:IsSpecialChannel(s,114)?PreyRun.EntryCostItem:IsSpecialChannel(s,113)?SiroccoDungeons.EntryCostItem:OzmaRun.EntryCostItem;
+  long ticket=RaidEntryTicket(s);
   var rows=RaidSessions(s);var b=new List<byte>();
   Wire.PutU32(b,(uint)rows.Length);
   foreach(var member in rows){

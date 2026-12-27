@@ -146,7 +146,9 @@ Check(equip1.Contains("items=217751") && equip1.Contains("wear=82014") && equip1
 Check(npcQuest1 == 637, "cache: first build npc quest count");
 Check(pastQuest1 == 1022, "cache: first build past quest count");
 Check(reward1 == 2929 && QuestRewards.ItemCategoryCount == 2181, "cache: first build quest rewards");
-Check(shop1 == 9321 && NpcShopCatalog.Current.IsAccountCommon(490710872) && NpcShopCatalog.Current.IsShopGood(3175),
+Check(shop1 == 9409 && NpcShopCatalog.Current.IsAccountCommon(490710872) && NpcShopCatalog.Current.IsShopGood(3175)
+    && NpcShopCatalog.Current.Find(100000558, 100000334, 10316917) is { Price: 0, Materials: [10312876, 18] }
+    && NpcShopCatalog.Current.IsOrphanShop(100000334),
     "cache: first build npc shops");
 Check(emblem1 == 2395 && EmblemCatalog.Current.IsEmblem(2050) && EmblemCatalog.Current.InitialSockets(101550507) is { Length: 30 },
     "cache: first build emblem catalog");
@@ -272,7 +274,7 @@ Check(delta.Contains("module=equipment-catalog schema=1 hit=true source=db"), "c
 Check(delta.Contains("module=npc-quests schema=1 hit=true source=db"), "cache: npc quests served from database");
 Check(delta.Contains("module=past-quests schema=1 hit=true source=db"), "cache: past quests served from database");
 Check(delta.Contains("module=quest-rewards schema=1 hit=true source=db"), "cache: quest rewards served from database");
-Check(delta.Contains("module=npc-shops schema=1 hit=true source=db"), "cache: npc shops served from database");
+Check(delta.Contains("module=npc-shops schema=2 hit=true source=db"), "cache: npc shops served from database");
 Check(delta.Contains("module=emblem-catalog schema=1 hit=true source=db"), "cache: emblem catalog served from database");
 Check(delta.Contains("module=enchant-beads schema=1 hit=true source=db"), "cache: enchant beads served from database");
 Check(delta.Contains("module=gift-resources schema=1 hit=true source=db"), "cache: gift resources served from database");

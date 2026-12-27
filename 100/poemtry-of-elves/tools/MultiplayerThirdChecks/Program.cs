@@ -33,7 +33,7 @@ if(Environment.GetEnvironmentVariable("PVF_PATH") is {Length:>0} path){
     Console.WriteLine("V34 skills "+SkillBranches.Warmup());
 }
 var encoding=Encoding.GetEncoding(54936);
-foreach(bool database in new[]{false,true})
+foreach(bool database in args.Contains("--file-only") ? new[]{false} : new[]{false,true})
 {
     Console.WriteLine(database?"PostgreSQL":"file");
     using var pg=database?new TestSupport.TestDatabase("third"):null;
@@ -71,6 +71,7 @@ CharRow Player(int id)
         bag.Add([slot,item,n]);
     }
     if(id==1)Add(10307551);
+    if(id==25)Add(490710472);
     if(id is 9 or 10 or 11 or 12)
     {
         Add(10093452,2);Add(10093343);
@@ -97,7 +98,7 @@ CharRow Player(int id)
     string account=id is >=15 and <=21?"six":id is 13 or 22?"team":"sim"+id;
     return Row(id) with{AccountId=account,Level=level,Slot=id is >=15 and <=21?id-15:id==22?1:0,StateJson=node.ToJsonString()};
 }
-var initial=Enumerable.Range(1,23).Select(Player).ToArray();
+var initial=Enumerable.Range(1,25).Select(Player).ToArray();
 var prior=Enumerable.Range(31,5).Select(i=>new{Character=i,Floor=5,Item=10312271}).ToArray();
 var ledger=JsonSerializer.Serialize(new{Ruby=new{Week=CharStore.DungeonCountsWeek(DateTimeOffset.UtcNow),Earned=prior,Taken=Array.Empty<int>(),Appear=10000}});
 if(database)
@@ -109,7 +110,7 @@ if(database)
     cmd.Parameters.AddWithValue("b",Encoding.UTF8.GetBytes(ledger));
     Check(cmd.ExecuteNonQuery()==1,"PG ledger");
 }
-else File.WriteAllText("state/store.json",JsonSerializer.Serialize(new{Characters=initial,NextCharId=24,AdventureLedgers=new{team=ledger}}));
+else File.WriteAllText("state/store.json",JsonSerializer.Serialize(new{Characters=initial,NextCharId=26,AdventureLedgers=new{team=ledger}}));
 CharStore Open()=>new CharStore(provider,logger,home);
     var db=Open();
     Check(db.PostgresUp==database,"storage mode");
@@ -288,11 +289,37 @@ await Deny(leader,45,Move(0,0));
 await Op(mate,39,Death(1));
 Check(leader.RoomKills.Count==0,"unknown actor");
 var hopeCells=(System.Collections.IDictionary)Internal("OperationHope").GetField("Cells",flags).GetValue(null);
+byte[] CombatDeath(int actor,int size){
+    var data=new byte[size];I(actor).CopyTo(data,0);data[4]=1;data[37]=1;
+    return data;
+}
+var solo=Login(24);var opener=Login(25);
+await Op(solo,16,Enter(8523));await Load(solo);
+Check(solo.MapId==550040,"Hope solo start");
+var objDeath=CombatDeath(402,88);objDeath[4]=objDeath[5]=255;
+await Op(solo,39,objDeath);
+Check(solo.RoomKills.Count==0 && Frames(solo,38).Count==0,"object report cannot kill monster");
+foreach(int actor in new[]{403,404,402,407,405,408,406,410,409,411}){
+    var report=CombatDeath(actor,88);
+    await Op(solo,39,report);
+    Check(ToUInt16(Frames(solo,38).Single())==actor,"V34 death confirmation");
+    var ground=solo.GroundDrops.Count;var kills=solo.RoomKills.Count;
+    await Op(solo,39,report,tick);
+    Check(Frames(solo,38).Single().Length==9 && ground==solo.GroundDrops.Count && kills==solo.RoomKills.Count,"retry confirmation without duplicate rewards");
+}
+await Deny(solo,45,Move(0,0));
+for(int a=412;a<402+Prop<int[]>(hopeCells[solo.MapId],"Monsters").Length;a++)await Op(solo,39,CombatDeath(a,74));
+await Op(solo,45,Move(0,0));Check(Ack(solo,45),"solo second room");await Load(solo);
+await Exit(solo);
+int giftSlot=CharStore.GetInventory(opener.Selected).Single(x=>x.ItemId==490710472).Slot;
+await Op(opener,160,[..U(giftSlot),..I(1),0,0,..I(400990653),0,0]);
+Check(Ack(opener,160) && Qty(opener,490710472)==0 && Frames(opener,13).Any(p=>p.Length==156 && p[0]==7),"peer opens pet box after Hope exit");
+Pass("Hope solo V34 C39, replay, move, exit and other player's pet box");
 (byte X,byte Y)[] route=[(0,0),(1,1),(1,0),(3,1),(3,0),(6,0),(7,0)];
 for(int i=0;i<=route.Length;i++)
 {
     int n=Prop<int[]>(hopeCells[leader.MapId],"Monsters").Length;
-    for(int j=0;j<n;j++)await Op(j%2==0?leader:mate,39,Death(402+j));
+    for(int j=0;j<n;j++)await Op(j%2==0?leader:mate,39,j%2==0?CombatDeath(402+j,88):Death(402+j));
     Check(leader.RoomKills.SetEquals(mate.RoomKills) && leader.RoomKills.Count==n,"mirrored kills "+i);
     if(i==route.Length)break;
     var move=Move(route[i].X,route[i].Y);

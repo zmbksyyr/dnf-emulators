@@ -293,10 +293,14 @@ async Task HandleAsync(HttpListenerContext ctx)
             if (!string.IsNullOrWhiteSpace(kind))
                 query = query.Where(it => string.Equals(it.Kind, kind, StringComparison.OrdinalIgnoreCase));
             bool isId = int.TryParse(q, out int qid);
-            if (!string.IsNullOrWhiteSpace(q))
+            if (isId && ctx.Request.QueryString["exact"] == "1")
+                query = query.Where(it => it.Id == qid).OrderBy(it => it.Kind is "skin" or "creature" ? 1 : 0);
+            else if (!string.IsNullOrWhiteSpace(q))
                 query = query.Where(it => (isId && it.Id == qid) || it.Name.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0);
             var matches = query.OrderBy(it => it.Id).ToList();
-            var pageItems = matches.Skip(offset).Take(limit).Select(it => new { id = it.Id, name = it.Name, kind = it.Kind }).ToArray();
+            var page = matches.Skip(offset).Take(limit).ToArray();
+            var icons = ctx.Request.QueryString["icons"] == "1" ? ItemIcons(page) : null;
+            var pageItems = page.Select((it,i) => new { id = it.Id, name = it.Name, kind = it.Kind, icon = icons?[i] }).ToArray();
             await WriteJsonAsync(ctx, 200, JsonSerializer.Serialize(new { success = true, total = matches.Count, offset, limit, items = pageItems }));
             return;
         }
@@ -1125,6 +1129,54 @@ string NormalizeItemQuery(string raw)
         }
     }
     return t;
+}
+
+// Read only the requested page from the manager's existing AIC1 cache.
+// A missing or stale thumbnail must never prevent manual delivery by ID.
+static string?[] ItemIcons(ItemEntry[] items)
+{
+    var result = new string?[items.Length];
+    if (items.Length == 0) return result;
+    var path = Path.GetFullPath("../../../../ServerManager/WindowsApp/item-icons.bin", AppContext.BaseDirectory);
+    try
+    {
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        using var reader = new BinaryReader(file);
+        const int header = 16, entry = 20;
+        if (reader.ReadInt32() != 0x31434941) return result;
+        int count = reader.ReadInt32();
+        long index = reader.ReadInt64();
+        if (count is <= 0 or > 2000000 || index < header || index != file.Length - (long)count * entry) return result;
+        int remaining = 4 * 1024 * 1024;
+        for (int i = 0; i < items.Length; i++)
+        {
+            long family = items[i].Kind switch { "equipment" => 1, "creature" => 2, "skin" => 3, _ => 0 };
+            long key = (family << 32) | (uint)items[i].Id;
+            int low = 0, high = count - 1;
+            while (low <= high)
+            {
+                int mid = (low + high) / 2;
+                file.Position = index + mid * entry;
+                long found = reader.ReadInt64();
+                if (found < key) { low = mid + 1; continue; }
+                if (found > key) { high = mid - 1; continue; }
+                long offset = reader.ReadInt64();
+                int size = reader.ReadInt32();
+                if (size is < 24 or > 1048576 || size > remaining || offset < header || offset > index - size) break;
+                file.Position = offset;
+                var png = new byte[size];
+                file.ReadExactly(png);
+                remaining -= size;
+                if (BinaryPrimitives.ReadUInt64BigEndian(png) == 0x89504e470d0a1a0aUL &&
+                    BinaryPrimitives.ReadUInt32BigEndian(png.AsSpan(16)) is > 0 and <= 1024 &&
+                    BinaryPrimitives.ReadUInt32BigEndian(png.AsSpan(20)) is > 0 and <= 1024)
+                    result[i] = Convert.ToBase64String(png);
+                break;
+            }
+        }
+    }
+    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    return result;
 }
 
 List<ItemEntry>? LoadItemIndex()

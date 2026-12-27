@@ -13,12 +13,15 @@ public sealed class ActivityControl
     {
         // 无限疲劳活动：开启后所有副本入场/每房/特殊入场不扣除疲劳（仍保留疲劳门槛检查）。
         public bool UnlimitedFatigue { get; init; }
+        // 无限入场次数活动：开启后限次副本不消耗入场/奖励次数，次数上限检查全部放行。
+        public bool UnlimitedEntries { get; init; }
     }
     private readonly object _gate = new();
     private readonly string _path;
     private Snapshot _state;
     // 由 GameServer 挂接，让存储层同步无限疲劳开关状态。
     public Action<bool>? OnUnlimitedFatigueChanged { get; set; }
+    public Action<bool>? OnUnlimitedEntriesChanged { get; set; }
     public ActivityControl(string stateDir)
     {
         _path = Path.Combine(stateDir, "activities.json");
@@ -53,7 +56,7 @@ public sealed class ActivityControl
         }
     }
     public Snapshot Read() { lock(_gate) return _state with {Events=_state.Events.ToArray()}; }
-    public Snapshot Update(long revision, bool masterEnabled, IReadOnlyList<Entry> changes, bool? unlimitedFatigue = null)
+    public Snapshot Update(long revision, bool masterEnabled, IReadOnlyList<Entry> changes, bool? unlimitedFatigue = null, bool? unlimitedEntries = null)
     {
         lock(_gate)
         {
@@ -63,7 +66,8 @@ public sealed class ActivityControl
             foreach(var entry in changed) map[entry.Id]=entry with {Name=entry.Name.Trim()};
             var next=new Snapshot(checked(_state.Revision+1),masterEnabled,map.Values.OrderBy(e=>e.Id).ToArray())
             {
-                UnlimitedFatigue = unlimitedFatigue ?? _state.UnlimitedFatigue
+                UnlimitedFatigue = unlimitedFatigue ?? _state.UnlimitedFatigue,
+                UnlimitedEntries = unlimitedEntries ?? _state.UnlimitedEntries
             };
             Validate(next.Events);
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
@@ -72,6 +76,8 @@ public sealed class ActivityControl
             finally {if(File.Exists(temp)) File.Delete(temp);}
             _state=next;
             OnUnlimitedFatigueChanged?.Invoke(next.UnlimitedFatigue);
+            OnUnlimitedEntriesChanged?.Invoke(next.UnlimitedEntries);
+
             return Read();
         }
     }
@@ -111,9 +117,10 @@ public sealed class ActivityControl
         // 2107 is the PVF control-panel name, retained as the GM/storage key.
         // N1588 (12ACBC0) resolves 368 before updating the character selection UI.
         activeEvents=activeEvents.SelectMany(ClientEvents);
-        // Town 133 checks native event 368. Filter after expanding aliases, never on the roster.
+        // NPC 400001412 requires 368. Participation is sent separately in 1589.
+        // 2535 是云上长安频道开关，与升级活动的角色绑定无关，沿用其自身活动设置。
         if (character != null && !showLevelup)
-            activeEvents=activeEvents.Where(id=>id is not (368 or 851 or 485));
+            activeEvents=activeEvents.Where(id=>id is not (851 or 485));
         // V34 14E0910 / 14E0D30: only the Blade 11/5 route to town 132 needs this native panel.
         if(bladeTownGuide && character is {Job:11,Level:>=17 and <=100} && (CharStore.GetGrowType(character)&15)==5
            && snapshot.MasterEnabled && activeEvents.Contains((ushort)851) && activeEvents.Contains((ushort)368))

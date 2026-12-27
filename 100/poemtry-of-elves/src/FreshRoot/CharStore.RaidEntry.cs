@@ -6,27 +6,35 @@ namespace FreshRoot;
 public sealed partial class CharStore
 {
     // Build every debit against the original snapshot before touching storage.
-    internal CharRow[] StartRaidParty(CharRow[] rows, byte kind, DateTimeOffset now, long[] preyTickets = null)
+    // tickets: optional per-member entry item, used when the raid mode picks a
+    // guide/single ticket instead of the normal one (kinds 8 Ozma / 9 Prey /
+    // 10 Sirocco / 12 Cosmo Fiend War).
+    internal CharRow[] StartRaidParty(CharRow[] rows, byte kind, DateTimeOffset now, long[] tickets = null)
     {
         if (rows.Length == 0 || rows.Any(r => r == null) ||
             rows.Select(r => r.Id).Distinct().Count() != rows.Length ||
             rows.Select(r => r.AccountId).Distinct().Count() != rows.Length ||
-            (kind == 9 && preyTickets?.Length != rows.Length)) return null;
+            (kind == 9 && tickets?.Length != rows.Length) ||
+            (tickets != null && tickets.Length != rows.Length)) return null;
 
         var plans = new string[rows.Length];
         for (int i = 0; i < rows.Length; i++)
         {
             var row = rows[i];
+            long order = tickets?[i] ?? 0;
             (string state, long ticket, int cost) = kind switch
             {
-                8 => (PlanOzmaEntry(row, now), OzmaRun.EntryCostItem, OzmaRun.EntryCostCount),
-                9 when preyTickets[i] is PreyRun.EntryCostItem or PreyRun.EntryCostItemGuide =>
-                    (PlanPreyEntry(row, now), preyTickets[i], PreyRun.EntryCostCount),
-                10 => (PlanSiroccoRaidEntry(row, now), SiroccoDungeons.EntryCostItem, SiroccoDungeons.EntryCostCount),
-                12 => (PlanCosmoFiendEntry(row, now), CosmoFiendWarRun.EntryCostItem, CosmoFiendWarRun.EntryCostCount),
+                8 when order is 0 or OzmaRun.EntryCostItem or OzmaRun.EntryCostItemGuide =>
+                    (PlanOzmaEntry(row, now), order == 0 ? OzmaRun.EntryCostItem : order, OzmaRun.EntryCostCount),
+                9 when order is PreyRun.EntryCostItem or PreyRun.EntryCostItemGuide =>
+                    (PlanPreyEntry(row, now), order, PreyRun.EntryCostCount),
+                10 when order is 0 or SiroccoDungeons.EntryCostItem or SiroccoDungeons.EntryCostItemGuide =>
+                    (PlanSiroccoRaidEntry(row, now), order == 0 ? SiroccoDungeons.EntryCostItem : order, SiroccoDungeons.EntryCostCount),
+                12 when order is 0 or CosmoFiendWarRun.EntryCostItem or CosmoFiendWarRun.EntryCostItemGuide =>
+                    (PlanCosmoFiendEntry(row, now), order == 0 ? CosmoFiendWarRun.EntryCostItem : order, CosmoFiendWarRun.EntryCostCount),
                 _ => ((string)null, 0L, 0)
             };
-            if (state == null) return null;
+            if (state == null || ticket == 0) return null;
             plans[i] = PlanSpendItem(row with { StateJson = state }, ticket, cost);
         }
         return CommitSpecialParty(rows, plans);

@@ -106,3 +106,15 @@ Windows 下双击 `一键编译服务端管理.bat` 或 `一键编译GM.bat`；�
 [客户端日志清理补丁](tools/客户端日志清理补丁.zip) 与 [源文件](tools/LogCleanup/) 一起提供。把压缩包里的 LogCleanup 文件夹放在客户端根目录，与 runtime 同级。双击 1 预览、2 立即清理、3 启用登录时及每 24 小时清理、4 关闭。开启后会在当前用户的启动文件夹创建快捷方式，后台运行 PowerShell。移动或删除工具前先关闭自动清理。
 
 客户端只清理 runtime/Logs 下超过 7 天且未占用的带时间戳及进程号的 client、packets 日志和对应的 .log.previous 文件。删除不可恢复。两端的自动清理均不处理玩家存档和程序备份。
+
+## 服务端更新
+
+部署目录中的 server-update.json 默认开启更新，intervalMinutes 默认为 15 分钟。需要 Git、Python 3.10 以上和 .NET 10 SDK。启用后会从本项目 GitLab 的 main 拉取并编译代码，请只在信任该分支的环境启用。将 enabled 设为 false 可关闭定时检查和下次启动安装。
+
+运行时只检查和预编译，当前玩家不会被强制下线。下一次启动时应用已准备好的版本。安装前会复核本地文件，冲突或编译失败时保留原版。暂存、备份及中断恢复记录在 runtime/server-update 下。同步范围为服务端、GM 网页的指定源文件和频道表，保留本机配置、活动设置及玩家存档。桌面管理器和客户端需单独更新。
+
+在服务端根目录手动检查一次可执行以下命令。
+
+    dotnet src/FreshRoot/bin/Release/net10.0/FreshRoot.dll check-update
+
+可运行 python tools/server_update_checks.py 在临时仓库验证更新、冲突处理及回滚。GM 和拍卖行共用的物品图标生成步骤见 [管理器说明](ServerManager/README.md)。

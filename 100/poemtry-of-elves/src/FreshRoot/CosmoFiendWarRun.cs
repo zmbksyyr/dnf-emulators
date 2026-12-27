@@ -14,7 +14,8 @@ public sealed class CosmoFiendWarRun
 {
     internal readonly RaidLink Link = new();
     public const byte Kind = 12;
-    public const long EntryCostItem = 10306760L; // 微型粒子加速器
+    public const long EntryCostItem = 10306760L; // 微型粒子加速器（普通攻坚）
+    public const long EntryCostItemGuide = 10309054L; // 微型粒子加速器β（引导/单人）
     public const int EntryCostCount = 1;
     public const int DailyEntryCap = 1;
     public const int WeeklyClearCap = 2;

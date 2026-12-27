@@ -49,6 +49,7 @@ public sealed class PreyRun {
  public static bool IsSkyNest(uint id) => id is 5003u or 400000046u;
  public uint Id;
  public byte Phase;
+ public bool GuideMode;
  public bool Finished;
  public bool Failed;
  public DateTimeOffset StartedAt;

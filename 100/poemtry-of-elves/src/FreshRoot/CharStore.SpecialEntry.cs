@@ -18,10 +18,13 @@ public sealed partial class CharStore {
   string state=NormalizeDungeonCountsState(NormalizeFatigueState(expected.StateJson,now),now,out var c);
   var root=JsonNode.Parse(state)!.AsObject();int fatigue=root["fatigue"]?.GetValue<int>()??156;
   int cost=SpecialFatigueCost(kind,mode);
-  if(fatigue<cost||(kind==6?OculusEntryBlocked(c,mode):(c.FiendDaily>=1||c.FiendWeekly>=1)))return null;
-  root["fatigue"]=fatigue-cost;
-  if(kind==6){if(mode!=3){root["oculus_daily"]=c.OculusDaily+1;root["oculus_weekly"]=c.OculusWeekly+1;}}
-  else{root["fiend_daily"]=c.FiendDaily+1;root["fiend_weekly"]=c.FiendWeekly+1;}
+  if(fatigue<cost||(!UnlimitedEntries&&(kind==6?OculusEntryBlocked(c,mode):(c.FiendDaily>=1||c.FiendWeekly>=1))))return null;
+  root["fatigue"]=ApplyFatigueCost(fatigue,cost);
+  if(!UnlimitedEntries){
+   if(kind==6){if(mode!=3){root["oculus_daily"]=c.OculusDaily+1;root["oculus_weekly"]=c.OculusWeekly+1;}}
+   else{root["fiend_daily"]=c.FiendDaily+1;root["fiend_weekly"]=c.FiendWeekly+1;}
+  }
+
   root["special_entry_kind"]=kind;root["special_entry_day"]=DungeonCountsDay(now);root["special_entry_week"]=DungeonCountsWeek(now);root["special_entry_fatigue"]=cost;
   return root.ToJsonString();
  }
@@ -45,11 +48,10 @@ public sealed partial class CharStore {
   string state = NormalizeDungeonCountsState(NormalizeFatigueState(expected.StateJson, now), now, out var c);
   var root = JsonNode.Parse(state)!.AsObject();
   int fatigue = root["fatigue"]?.GetValue<int>() ?? 156;
-  if (fatigue < ExileRun.FatigueCost || c.ExileDaily >= ExileRun.DailyCap || c.ExileWeekly >= ExileRun.WeeklyCap) return null;
+  if (fatigue < ExileRun.FatigueCost || (!UnlimitedEntries && (c.ExileDaily >= ExileRun.DailyCap || c.ExileWeekly >= ExileRun.WeeklyCap))) return null;
   int after = ApplyFatigueCost(fatigue, ExileRun.FatigueCost);
   root["fatigue"] = after;
-  root["exile_daily"] = c.ExileDaily + 1;
-  root["exile_weekly"] = c.ExileWeekly + 1;
+  if (!UnlimitedEntries) { root["exile_daily"] = c.ExileDaily + 1; root["exile_weekly"] = c.ExileWeekly + 1; }
   root["exile_entry_day"] = DungeonCountsDay(now);
   root["exile_entry_week"] = DungeonCountsWeek(now);
   root["exile_entry_fatigue"] = fatigue - after;
@@ -87,11 +89,10 @@ public sealed partial class CharStore {
   string state = NormalizeDungeonCountsState(NormalizeFatigueState(expected.StateJson, now), now, out var c);
   var root = JsonNode.Parse(state)!.AsObject();
   int fatigue = root["fatigue"]?.GetValue<int>() ?? 156;
-  if (fatigue < BlackCrowRun.FatigueCost || c.BlackCrowDaily >= BlackCrowRun.DailyEntryCap || c.BlackCrowWeekly >= BlackCrowRun.WeeklyEntryCap) return null;
+  if (fatigue < BlackCrowRun.FatigueCost || (!UnlimitedEntries && (c.BlackCrowDaily >= BlackCrowRun.DailyEntryCap || c.BlackCrowWeekly >= BlackCrowRun.WeeklyEntryCap))) return null;
   int after = ApplyFatigueCost(fatigue, BlackCrowRun.FatigueCost);
   root["fatigue"] = after;
-  root["blackcrow_daily"] = c.BlackCrowDaily + 1;
-  root["blackcrow_weekly"] = c.BlackCrowWeekly + 1;
+  if (!UnlimitedEntries) { root["blackcrow_daily"] = c.BlackCrowDaily + 1; root["blackcrow_weekly"] = c.BlackCrowWeekly + 1; }
   root["blackcrow_entry_day"] = DungeonCountsDay(now);
   root["blackcrow_entry_week"] = DungeonCountsWeek(now);
   root["blackcrow_entry_fatigue"] = fatigue - after;

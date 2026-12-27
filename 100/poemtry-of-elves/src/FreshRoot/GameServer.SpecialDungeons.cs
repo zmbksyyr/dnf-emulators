@@ -31,7 +31,7 @@ public sealed partial class GameServer {
   if(rows==null){await SendAsync(stream,s,1,op,Packets.Fail(22),"special-start-no-entry");_log.Write($"DIAG special-start-no-entry party={s.PartyId} kind={kind} mode={s.SpecialPartyMode} members={party.Length}");return;}
   var evildom=kind==5?new EvildomRun(s.SpecialPartyMode,DateTimeOffset.UtcNow):null;
   var oculus=kind==6?new OculusRun(s.SpecialPartyMode,DateTimeOffset.UtcNow):null;
-  for(int i=0;i<party.Length;i++){party[i].Evildom=evildom;party[i].Oculus=oculus;party[i].OculusMovieDone=false;party[i].OculusNotifyState=-1;party[i].OculusRewards=Array.Empty<(uint,uint)>();ApplyTicketRow(party[i],rows[i]);party[i].SpecialRunPartyId=s.PartyId;party[i].SpecialRunKind=kind;party[i].SpecialRunMembers=party.Length;party[i].SpecialPartyMode=s.SpecialPartyMode;}
+  for(int i=0;i<party.Length;i++){party[i].ReturnedFromEvildom=false;party[i].Evildom=evildom;party[i].Oculus=oculus;party[i].OculusMovieDone=false;party[i].OculusNotifyState=-1;party[i].OculusRewards=Array.Empty<(uint,uint)>();ApplyTicketRow(party[i],rows[i]);party[i].SpecialRunPartyId=s.PartyId;party[i].SpecialRunKind=kind;party[i].SpecialRunMembers=party.Length;party[i].SpecialPartyMode=s.SpecialPartyMode;}
   int fatigueCost=CharStore.SpecialFatigueCost(kind,s.SpecialPartyMode);
   _log.Write($"DIAG special-start-accepted party={s.PartyId} kind={kind} mode={s.SpecialPartyMode} members={party.Length} fatigue={fatigueCost} coinLimit={oculus?.CoinLimit} expires={(oculus?.ExpiresAt?.ToString("o")??"none")}");
   foreach(var p in party)await BattlePassFactAsync(p.Stream,p,3,fatigueCost);
@@ -53,7 +53,23 @@ public sealed partial class GameServer {
  private async Task<bool> RouteSpecialPartyAsync(Stream stream,GameSession s,string remote,ushort op,byte[] body){
   if(_specialDispatch.Value!=s&&s.SpecialRunKind==6&&s.Oculus?.Completed==true&&op is 42 or 72 or 1735)return await FinishOculusPartyAsync(stream,s,remote,op,body);
 
+  // C42/C72 can arrive from either client after the team was already moved.
+  // The waiting town is not a dungeon exit. C1735 remains the explicit abandon
+  // command. A new entry or character selection resets the per-session marker.
+  if(_specialDispatch.Value!=s && s.ReturnedFromEvildom && s.Phase=="Town" &&
+     s.DungeonId==0 && s.SpecialRunKind is 0 or 5 && op is 42 or 72){
+   if(op==42 && body.Length==0)await SendAsync(stream,s,1,42,new byte[]{1},"evildom-return-replay42");
+   else if(op==72 && body.Length is 2 or 3 && body[1] is 1 or 2)
+    await SendAsync(stream,s,1,72,new byte[]{1,1,body[1]},"evildom-return-replay72");
+   else await SendAsync(stream,s,1,op,Packets.Fail(20),"evildom-return-invalid");
+   return true;
+  }
   if(_specialDispatch.Value!=s&&s.SpecialRunKind==5&&s.SpecialRunPartyId!=0&&s.SpecialRunPartyId==s.PartyId){
+   if(op==1645 && s.Evildom?.Completed==true && s.Evildom.Cleared.Contains(s.DungeonId) && body.Length==1){
+    await SendAsync(stream,s,1,1645,new byte[]{1},"evildom-movie-finished1645");
+    _log.Write($"DIAG evildom-movie char={s.Selected?.Id} result={body[0]}");
+    return true;
+   }
    if(op==15)return await SelectEvildomSectorAsync(stream,s,remote,body);
    if(op==72&&s.Evildom?.Cleared.Contains(s.DungeonId)==true)return await ChooseEvildomClearAsync(stream,s,remote,body);
   }
@@ -178,7 +194,7 @@ public sealed partial class GameServer {
     else {var reset=new byte[10];reset[1]=(byte)p.SpecialPartyMode;await SendAsync(p.Stream,p,0,1659,reset,"special-abandon-reset1659");}
    }
    for(int i=0;i<party.Length;i++){
-    var p=party[i];ApplyTicketRow(p,rows[i]);SetChannelEntryTown(p);
+    var p=party[i];p.ReturnedFromEvildom=false;ApplyTicketRow(p,rows[i]);SetChannelEntryTown(p);
     p.PreDungeonTown=p.Town;p.PreDungeonArea=p.Area;p.PreDungeonX=p.X;p.PreDungeonY=p.Y;p.PreDungeonDir=p.Dir;
     p.SpecialRunPartyId=0;p.SpecialRunKind=0;p.SpecialRunMembers=0;p.Evildom=null;p.Oculus=null;p.Ozma=null;p.Prey=null;p.Sirocco=null;p.CosmoFiend=null;p.Exile=null;p.BlackCrow=null;p.ChannelEntryAreaPending=true;
    }

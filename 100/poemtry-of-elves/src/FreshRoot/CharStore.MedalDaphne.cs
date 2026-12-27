@@ -265,8 +265,7 @@ public sealed partial class CharStore
         var current = states.GetValueOrDefault(slot) ?? new CraftState(item);
         if (entries == null)
         {
-            if (current.Emblems != null || !inv.Any(i => i.Slot == material && i.ItemId == 2749124 && i.Count > 0)) return null;
-            ConsumeFromSlot(inv, material, 2749124, 1);
+            if (current.Emblems != null || slot == material || !TryConsumeSocketDevice(inv, material, out _)) return null;
             current = current with { Emblems = Enumerable.Repeat(uint.MaxValue, types.Length).ToArray() };
         }
         else

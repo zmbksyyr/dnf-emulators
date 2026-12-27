@@ -4,6 +4,9 @@ using System.Text.Json;
 using System.Collections.Concurrent;
 using System.Reflection;
 System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+var pvf=Environment.GetEnvironmentVariable("PVF_PATH") ?? Path.GetFullPath("docker/deploy/pvf/Script.pvf");
+if(!File.Exists(pvf))throw new FileNotFoundException(pvf);
+if(!PvfResources.Load(pvf))throw new Exception("PVF unavailable: "+PvfResources.LastError);
 var channels=Path.GetFullPath("channel_info_s100.etc");
 if(!File.Exists(channels))throw new FileNotFoundException(channels);
 var tmp=Directory.CreateTempSubdirectory("RaidChecks-").FullName;
@@ -40,6 +43,12 @@ foreach(byte c in new byte[]{1,2,3,4}){
 }
 if(permutations!=48)throw new Exception("matrix");
 Console.WriteLine("PASS permutations "+permutations);
+var trial=new SiroccoRun(1,startedAt){TrialMode=true};
+if(!trial.TrialOpen(100000387u)||!trial.MarkCleared(100000387u,startedAt)||trial.TrialFloor!=1||!trial.TrialOpen(100000394u))throw new Exception("trial floor 1");
+if(!trial.MarkCleared(100000394u,startedAt)||trial.TrialFloor!=2||!trial.TrialOpen(100000397u))throw new Exception("trial floor 2");
+if(!trial.MarkCleared(100000397u,startedAt)||trial.TrialFloor!=3||!trial.TrialOpen(100000401u))throw new Exception("trial floor 3");
+if(!trial.MarkCleared(100000401u,startedAt)||trial.Phase!=2||trial.TrialFloor!=4||!trial.TrialOpen(100000403u))throw new Exception("trial phase 2 entrance");
+Console.WriteLine("PASS Sirocco trial phase1 -> phase2 map entrance");
 if(args.Contains("--orders"))return;
 foreach(uint target in new uint[]{100000269,100000270,100000271}){
  var run=new SiroccoRun(1,startedAt);
@@ -116,7 +125,8 @@ try{
  T Field<T>(string name)=>(T)typeof(GameServer).GetField(name,flags).GetValue(game);
  var online=Field<ConcurrentDictionary<int,GameSession>>("_online");
  var lobby=new AntonRaid{Id=1,CharacterId=1};
- var players=chars.Select(c=>new GameSession{Authed=true,Account=c.AccountId,Phase="Town",Selected=db.FindCharacter(c.Id),Stream=new MemoryStream(),GamePort=port,Town=1}).ToArray();
+ // 1/0 is a private Seria room. Use its public exit for in-person raid recruitment.
+ var players=chars.Select(c=>new GameSession{Authed=true,Account=c.AccountId,Phase="Town",Selected=db.FindCharacter(c.Id),Stream=new MemoryStream(),GamePort=port,Town=1,Area=1}).ToArray();
  foreach(var s in players)online[s.Selected.Id]=s;
  Task Call(string m,params object[] a)=>(Task)typeof(GameServer).GetMethod(m,flags).Invoke(game,a);
  Task Op(GameSession s,ushort op,params byte[] body)=>Call("DispatchAsync",s.Stream,s,"fixture",op,body);
@@ -148,6 +158,7 @@ try{
   await Call("CompleteEntryQuestSyncAsync",viewer.Stream,viewer);
   var data=((MemoryStream)viewer.Stream).ToArray();
   var packets=new List<int>();
+  bool emptyActive=false;
   for(int pos=start;pos<data.Length;pos+=BitConverter.ToInt32(data,pos+3)){
    var op=BitConverter.ToUInt16(data,pos+1);
    if(data[pos]==1 && op==34)throw new Exception("replayed quest turn-in at entry");
@@ -156,11 +167,15 @@ try{
     foreach(int id in new[]{8672,8935,12312,12422})if(flags342[4+id]!=1)throw new Exception("lost raid gate");
     packets.Add(op);
    }
-   if(data[pos]!=0 || op is not (1220 or 577 or 579))continue;
+   if(data[pos]==0 && op==561)
+    emptyActive=BitConverter.ToInt32(data,pos+3)==20 && BitConverter.ToInt32(data,pos+16)==0;
+   if(data[pos]!=0 || op is not (561 or 1220 or 577 or 579))continue;
    packets.Add(op);
    if(op==577 && BitConverter.ToInt32(data,pos+16)!=expected)throw new Exception("raid directory count");
   }
-  if(!packets.SequenceEqual(new[]{342,1220,577,579}))throw new Exception("raid entry lists");
+  // V34 clears its unlocks on an empty N561. Verify the immediate N342 restoration too.
+  var order=emptyActive ? new[]{342,561,342,1220,577,579} : new[]{342,561,1220,577,579};
+  if(!packets.SequenceEqual(order))throw new Exception("raid entry lists: "+string.Join(",",packets));
  }
  await CheckLobby(leader,0);
  await CheckLobby(leader,0);
@@ -376,7 +391,7 @@ try{
  var snapshot=db.FindCharacter(last.Selected.Id);
  last.Stream=null;
  await Call("ClearPartyOnDisconnectAsync",last);
- var fresh=new GameSession{Authed=true,Account=last.Account,Selected=snapshot,Phase="Town",Stream=new MemoryStream(),GamePort=port+1,Town=1};
+ var fresh=new GameSession{Authed=true,Account=last.Account,Selected=snapshot,Phase="Town",Stream=new MemoryStream(),GamePort=port+1,Town=1,Area=1};
  online[snapshot.Id]=fresh;
  await Op(fresh,669,BitConverter.GetBytes(instance));
  if(fresh.PartyId!=0)throw new Exception("cross-channel rejoin");
@@ -400,6 +415,10 @@ try{
  players[^1]=fresh;
  Console.WriteLine($"PASS stale entry rollback and fresh session rejoin {raid}");
  var expected=players.ToDictionary(s=>s,s=>new Dictionary<uint,long>());
+ async Task FlipAll(GameSession[] group){
+   foreach(var p in group)await Op(p,651,1);
+   foreach(var p in group)await Op(p,652,1,(byte)((p.Selected.Id-1)%4));
+ }
 
   void CheckMarks(Dictionary<int,uint> expected){
     foreach(var viewer in players){
@@ -576,18 +595,49 @@ try{
    Console.WriteLine($"AUDIT GAP {raid} {d} boss={Packets.IsBossRoom(lead.MapId)} map={lead.MapId} mobs={monsters.Length} settled={natural}");
    throw new Exception("clear failed");
   }
+  if(raid=="Sirocco" && !final && d==(hard?100000550u:100000246u)){
+    foreach(var p in players){
+      if(Qty(p.Selected,10316031)<1 || Qty(p.Selected,10316032)<1)throw new Exception("missing p1 petals");
+      if(Qty(p.Selected,10308807)!=0)throw new Exception("p1 notyeong");
+    }
+    var before=players.ToDictionary(p=>p,p=>CharStore.GetInventory(p.Selected).Select(x=>(x.ItemId,x.Count)).OrderBy(x=>x.ItemId).ToArray());
+    await FlipAll(players);
+    foreach(var p in players)
+      if(!before[p].SequenceEqual(CharStore.GetInventory(p.Selected).Select(x=>(x.ItemId,x.Count)).OrderBy(x=>x.ItemId)))
+        throw new Exception("p1 duplicate payout");
+    Console.WriteLine($"PASS Sirocco phase1 draw players={players.Length}");
+  }
+  if(raid=="Ozma" && !final && d==100000603){
+    var drawField=typeof(GameSession).GetField("RaidDraw",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!;
+    object? draw=null;
+    foreach(var p in players){
+      draw=drawField.GetValue(p);
+      if(draw==null || !(bool)draw.GetType().GetField("Deferred",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(draw)!)throw new Exception("missing deferred ozma p1 draw");
+      var saved=p.Phase; p.Phase="Town";
+      await Call("BeginDeferredRaidDrawAsync",p,DateTimeOffset.UtcNow);
+      p.Phase=saved;
+    }
+    await Call("AdvanceRaidDrawAsync",draw!,DateTimeOffset.UtcNow.AddSeconds(6));
+    foreach(var p in players){
+      if(drawField.GetValue(p)!=null)throw new Exception("ozma p1 draw not completed");
+      if(Qty(p.Selected,490021192)<1 || Qty(p.Selected,490021193)<1)throw new Exception("missing ozma p1 orbs");
+      if(Qty(p.Selected,10308807)!=0)throw new Exception("ozma p1 notyeong");
+      expected[p][490021192]=Qty(p.Selected,490021192);
+      expected[p][490021193]=Qty(p.Selected,490021193);
+    }
+    var before=players.ToDictionary(p=>p,p=>CharStore.GetInventory(p.Selected).Select(x=>(x.ItemId,x.Count)).OrderBy(x=>x.ItemId).ToArray());
+    await FlipAll(players);
+    foreach(var p in players)
+      if(!before[p].SequenceEqual(CharStore.GetInventory(p.Selected).Select(x=>(x.ItemId,x.Count)).OrderBy(x=>x.ItemId)))
+        throw new Exception("ozma p1 duplicate payout");
+    Console.WriteLine($"PASS Ozma phase1 draw players={players.Length}");
+  }
   if(raid=="Sirocco" && final){
     foreach(var p in active)await Op(p,46);
     await Op(active[0],42);
     CheckMarks(new());
     if(players.Any(p=>p.Phase!="Town"))throw new Exception("not in town");
-    if(hard)await Call("AutomaticCardsCoreAsync",leader.Stream,leader,DateTimeOffset.UtcNow.AddSeconds(20));
-    else foreach(var p in players){await Op(p,651,1);await Op(p,651,1);}
-    if(!hard)foreach(var p in players.SkipLast(1))await Op(p,652,1,2);
-    foreach(var p in players)
-      if(!beforeFinal[p].SequenceEqual(CharStore.GetInventory(p.Selected)))throw new Exception("early payout");
-    if(hard)await Call("AutomaticCardsCoreAsync",leader.Stream,leader,DateTimeOffset.UtcNow.AddSeconds(40));
-    else await Op(players.Last(),652,1,3);
+    await Op(players[0],651,0);
     foreach(var p in players){
        var inv=CharStore.GetInventory(p.Selected).ToArray();
        await Op(p,652,1,3);await Op(p,651,1);
@@ -597,23 +647,63 @@ try{
            if(drawBytes[off]!=0)continue;
            switch(BitConverter.ToUInt16(drawBytes,off+1)){
              case 588:results++;break;
-             case 586:skip++;break;
-             case 587:if(drawBytes[off+17]!=players.Length)throw new Exception("wrong team");lists++;break;
+             case 586:
+               if(BitConverter.ToInt32(drawBytes,off+3)!=16)throw new Exception("non-empty skip notice");
+               skip++;break;
+             case 587:if(drawBytes[off+17]==0)throw new Exception("empty reward list");lists++;break;
            }
        }
-       if(results!=1||skip!=1||lists!=3)throw new Exception($"draw {p.Selected.Id} {results}/{skip}/{lists}");
+       if(results!=2||skip!=(p==players[0]?1:0)||lists<2)throw new Exception($"draw {p.Selected.Id} {results}/{skip}/{lists}");
        if(!inv.Any(x=>x.ItemId==10316031))throw new Exception("no petals");
-       if(inv.Count(x=>x.ItemId==10316031)!=1)throw new Exception("duplicate petals");
+       if(Qty(p.Selected,10308807)!=200)throw new Exception($"notyeong {p.Selected.Id} {Qty(p.Selected,10308807)}");
+       var account44=Packets.AccountMaterialInventory44(p.Selected);
+       if(account44.Length<3||account44[0]!=44)throw new Exception("account44 header");
+       int account44Count=BitConverter.ToUInt16(account44,1);
+       bool account44Seen=false;
+       for(int rowIdx=0;rowIdx<account44Count;rowIdx++){
+         int rowPos=3+rowIdx*153;
+         if(rowPos+10>account44.Length)throw new Exception("account44 truncated");
+         int slot=BitConverter.ToUInt16(account44,rowPos);
+         long itemId=BitConverter.ToUInt32(account44,rowPos+2);
+         long itemCount=BitConverter.ToUInt32(account44,rowPos+6);
+         if(itemId==10308807){if(itemCount!=200||slot>=24)throw new Exception($"account44 notyeong {slot}/{itemCount}");account44Seen=true;}
+       }
+       if(!account44Seen)throw new Exception("missing notyeong in list44");
+       var main13=Packets.ItemMain13(0,CharStore.GetInventory(p.Selected));
+       int main13Count=BitConverter.ToUInt16(main13,3);
+       for(int mainIdx=0;mainIdx<main13Count;mainIdx++){
+         int mainPos=5+mainIdx*153;
+         if(BitConverter.ToUInt32(main13,mainPos+2)==10308807)throw new Exception("notyeong duplicated in list0");
+       }
        foreach(var x in inv.Where(x=>x.ItemId!=ticket))expected[p][(uint)x.ItemId]=x.Count;
     }
     Console.WriteLine($"PASS joint draw players={players.Length}");
     continue;
   }
   if(final){
-   foreach(var p in players.Except(active)){
-    if(p.SpecialRunKind!=0||p.SpecialRunPartyId!=0||p.Phase!="Town")throw new Exception("stuck remote squad");
-    if(edge && raid=="Prey" && p.Selected.Id>8){
+   foreach(var s in active)await Op(s,46);
+   if(raid=="Ozma"){
+    var drawField=typeof(GameSession).GetField("RaidDraw",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!;
+    var pending=players.Select(p=>drawField.GetValue(p)).FirstOrDefault(d=>d!=null);
+    if(pending!=null && (bool)pending.GetType().GetField("Deferred",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(pending)!){
+      foreach(var p in players){
+        if(drawField.GetValue(p)==null)continue;
+        var saved=p.Phase; p.Phase="Town";
+        await Call("BeginDeferredRaidDrawAsync",p,DateTimeOffset.UtcNow);
+        p.Phase=saved;
+      }
+      await Call("AdvanceRaidDrawAsync",pending,DateTimeOffset.UtcNow.AddSeconds(6));
+    }
+   }
+   await FlipAll(players);
+   foreach(var p in players){
+    bool nonparticipant=raid=="Prey" && edge && p.Selected.Id>8;
+    if(nonparticipant){
      if(!beforeFinal[p].SequenceEqual(CharStore.GetInventory(p.Selected)))throw new Exception("Prey nonparticipant reward");
+     continue;
+    }
+    if(disconnect && p.Selected.Id==4){
+     if(!p.Selected.StateJson.Contains("raid_pending"))throw new Exception("full active bag");
      continue;
     }
     if(disconnect && p==packed){
@@ -624,46 +714,25 @@ try{
      await Call("SelectBurstAsync",p.Stream,p);
      if(!restored.SequenceEqual(CharStore.GetInventory(p.Selected)))throw new Exception("full bag repeated");
     }
-    var rewards=CharStore.GetInventory(p.Selected).Select(x=>(item:(uint)x.ItemId,qty:x.Count-beforeFinal[p].Where(t=>t.ItemId==x.ItemId).Sum(t=>t.Count))).Where(x=>x.qty>0).ToArray();
-    var required=raid switch{"Sirocco"=>10316031u,"CosmoFiend"=>10306750u,"Prey"=>10308559u,_=>490021192u};
-    if(!rewards.Any(x=>x.item==required && x.qty>0))throw new Exception($"missing remote loot {p.Selected.Id}");
-    foreach(var x in rewards)expected[p][x.item]=expected[p].GetValueOrDefault(x.item)+x.qty;
-    await Op(p,46);await Op(p,71,0);
-    if(p.Selected.StateJson.Contains("raid_pending"))throw new Exception("unclaimed remote");
+    var afterInv=CharStore.GetInventory(p.Selected);
+    var beforeQty=beforeFinal[p].GroupBy(x=>x.ItemId).ToDictionary(g=>g.Key,g=>g.Sum(x=>x.Count));
+    var gained=afterInv.GroupBy(x=>x.ItemId).Select(g=>(item:(uint)g.Key,qty:g.Sum(x=>x.Count)-beforeQty.GetValueOrDefault(g.Key))).Where(x=>x.qty>0).ToArray();
+    var required=raid switch{"CosmoFiend"=>10309041u,"Prey"=>10308559u,_=>490021192u};
+    if(!gained.Any(x=>x.item==required && x.qty>0))throw new Exception($"missing flip loot {p.Selected.Id}");
+    if(!gained.Any(x=>x.item==10308807 && x.qty>0))throw new Exception($"missing notyeong {p.Selected.Id}");
+    foreach(var x in gained)expected[p][x.item]=expected[p].GetValueOrDefault(x.item)+x.qty;
    }
+   foreach(var s in active){await Op(s,69);await Op(s,70);}
+   Console.WriteLine($"PASS unified flip {raid} players={players.Length}");
   }
-  foreach(var s in active)await Op(s,46);
-  foreach(var s in active){await Op(s,69);await Op(s,70);}
   long leaderGold=CharStore.GetGold(leader.Selected);
-  long leaderCard=disconnect?leader.CardRound.Gold[0]:0;
   if(disconnect){
    var missing=active[0];
-   foreach(var t in missing.CosmoFiendRewards)expected[missing][t.Item]=expected[missing].GetValueOrDefault(t.Item)+t.Count;
    missing.Stream=null;
    await Call("ClearPartyOnDisconnectAsync",missing);
    online.TryRemove(missing.Selected.Id,out _);
    active=active.Skip(1).ToArray();
   }
-  int got=0,dup=0,planned=0;string sample="";
-  foreach(var s in active){
-   var plan=raid switch{"Ozma"=>s.OzmaRewards,"Prey"=>s.PreyRewards,"Sirocco"=>s.SiroccoRewards,_=>s.CosmoFiendRewards};
-   if(plan.Length>0)planned++;
-   var before=plan.Select(t=>Qty(s.Selected,t.Item)).ToArray();
-   byte card=(byte)((s.Selected.Id-1)%4);
-   await Op(s,71,card);
-   if(disconnect && s.Selected.Id==4){
-    if(!s.Selected.StateJson.Contains("raid_pending") || s.FreeCardClaimed)throw new Exception("full active bag");
-    got++;
-   }
-   else if(plan.Length>0&&plan.Select((t,i)=>Qty(s.Selected,t.Item)-before[i]==t.Count).All(x=>x))got++;
-   foreach(var t in plan)expected[s][t.Item]=expected[s].GetValueOrDefault(t.Item)+t.Count;
-   var inv=CharStore.GetInventory(s.Selected).ToArray();
-   await Op(s,46);await Op(s,71,card);
-   if(!inv.SequenceEqual(CharStore.GetInventory(s.Selected)))dup++;
-   if(s==active[0])sample=string.Join(",",plan.Select(t=>$"{t.Item}x{t.Count}"));
-  }
-  Console.WriteLine($"AUDIT {raid} {n} dungeon={d} plans={planned} match={got} duplicate={dup} squad={squad} map={active[0].MapId} othersPublished={players.Except(active).Count(s=>s.SettlementPublished)} {sample}");
-  if(got!=planned||dup!=0||final&&planned!=active.Length)throw new Exception("card settlement");
   await Op(active[0],42);
   if(raid=="Sirocco")CheckMarks(new());
   if(active.Any(s=>s.Phase!="Town")){Console.WriteLine("AUDIT return failed "+active[0].Phase);throw new Exception("route incomplete");}
@@ -671,12 +740,17 @@ try{
    var delayed=active.Last();
    delayed.Selected=db.ApplyItemMove(delayed.Account,delayed.Selected.Id,null,CharStore.GetInventory(delayed.Selected).Where(i=>i.ItemId!=3030).ToList(),null,null)!;
    await Call("SelectBurstAsync",delayed.Stream,delayed);
-   var p=new GameSession{Authed=true,Account=leader.Account,Phase="Town",Selected=db.FindCharacter(1),Stream=new MemoryStream(),GamePort=port,Town=1};
+   var delayedQty=beforeFinal[delayed].GroupBy(x=>x.ItemId).ToDictionary(g=>g.Key,g=>g.Sum(x=>x.Count));
+   foreach(var g in CharStore.GetInventory(delayed.Selected).GroupBy(x=>x.ItemId)){
+    var delta=g.Sum(x=>x.Count)-delayedQty.GetValueOrDefault(g.Key);
+    if(delta>0)expected[delayed][(uint)g.Key]=expected[delayed].GetValueOrDefault((uint)g.Key)+delta;
+   }
+   var p=new GameSession{Authed=true,Account=leader.Account,Phase="Town",Selected=db.FindCharacter(1),Stream=new MemoryStream(),GamePort=port,Town=1,Area=1};
    online[1]=p;
    await Call("SelectBurstAsync",p.Stream,p);
    await Call("SelectBurstAsync",p.Stream,p);
-   if(CharStore.GetGold(p.Selected)!=leaderGold+leaderCard)throw new Exception("reconnect gold");
-   if(!CharStore.GetInventory(p.Selected).Any(i=>i.ItemId==10306750))throw new Exception("reconnect missing loot");
+   if(CharStore.GetGold(p.Selected)!=leaderGold)throw new Exception("reconnect gold");
+   if(!CharStore.GetInventory(p.Selected).Any(i=>i.ItemId==10309041))throw new Exception("reconnect missing loot");
   }
   if(final && online.Values.Any(p=>p.SpecialRunKind!=0 || p.SpecialRunMembers!=0 || p.SpecialRunPartyId!=0 || p.Phase!=(disconnect && (p.Selected.Id is 1 or 4||p==packed)?"Selected":"Town")))throw new Exception("stuck after exit");
   if(disconnect)Console.WriteLine("AUDIT PASS full bag, leader disconnect, reconnect twice, survivor cards and exit");
@@ -687,7 +761,7 @@ try{
  Console.WriteLine($"AUDIT {raid} {n} mismatch={mismatch} otherTeamsWithLoot={players.Skip(4).Count(s=>CharStore.GetInventory(reload.FindCharacter(s.Selected.Id)).Any(x=>x.ItemId!=ticket))}");
  foreach(var p in players){
   var row=reload.FindCharacter(p.Selected.Id);
-  if(row.StateJson.Contains("raid_pending")||Qty(row,ticket)!=1)throw new Exception("pending or wrong cost");
+  if(row.StateJson.Contains("raid_pending")||Qty(row,ticket)!=1)throw new Exception($"pending or wrong cost id={p.Selected.Id} pending={row.StateJson.Contains("raid_pending")} ticket={Qty(row,ticket)}");
   var c=CharStore.GetDungeonCounts(row,DateTimeOffset.UtcNow);
   var clears=raid switch{"Ozma"=>c.OzmaWeekly,"Prey"=>c.PreyWeekly,"Sirocco"=>c.SiroccoRaidWeekly,_=>c.CosmoFiendWeekly};
   if(clears!=1)throw new Exception($"quota {p.Selected.Id} {clears}");

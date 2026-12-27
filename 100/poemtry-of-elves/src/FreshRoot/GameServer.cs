@@ -22,10 +22,16 @@ public sealed partial class GameServer
     private ActivityControl? _activities;
     public ActivityControl Activities => System.Threading.LazyInitializer.EnsureInitialized(ref _activities, () => {
         var activities = new ActivityControl(_store.StateDir);
-        _store.UnlimitedFatigue = activities.Read().UnlimitedFatigue;
+        var snapshot = activities.Read();
+        _store.UnlimitedFatigue = snapshot.UnlimitedFatigue;
+        _store.UnlimitedEntries = snapshot.UnlimitedEntries;
         activities.OnUnlimitedFatigueChanged = on => _store.UnlimitedFatigue = on;
+        activities.OnUnlimitedEntriesChanged = on => _store.UnlimitedEntries = on;
         return activities;
     });
+
+    private DropControl? _drops;
+    public DropControl Drops => System.Threading.LazyInitializer.EnsureInitialized(ref _drops, () => new DropControl(_store, _log));
 
 	private readonly CharStore _store;
 
@@ -42,13 +48,33 @@ public sealed partial class GameServer
 	private readonly AuthPending? _pending;
 	private readonly ChannelTable? _table;
 	private readonly ChannelHandoff? _handoff;
-    internal void ResetHandoff(string mac, string remote) => _handoff?.Revoke(mac, remote);
+    internal ChannelHandoff? Handoff => _handoff;
 
 	private readonly SemaphoreSlim _townGate = new SemaphoreSlim(1, 1);
 
 	// Serialize local GM room clearing with client commands and dungeon timers.
 	private readonly SemaphoreSlim _testCommandGate = new(1,1);
 	private readonly AsyncLocal<bool> _testCommandContext = new();
+    private sealed record ActiveCommand(ushort Op, int Character, long Started);
+    private volatile ActiveCommand _activeCommand;
+
+    internal async Task MonitorDispatchAsync(CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(10));
+        long previous = Environment.TickCount64;
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct))
+            {
+                var current = _activeCommand;
+                long now = Environment.TickCount64;
+                long elapsed = current == null ? 0 : now - current.Started;
+                _log.Write($"DIAG server-pulse intervalMs={now-previous} online={_online.Count} dispatchGate={_testCommandGate.CurrentCount} townGate={_townGate.CurrentCount} op={current?.Op} char={current?.Character} elapsedMs={elapsed} workingMB={Environment.WorkingSet>>20} heapMB={GC.GetTotalMemory(false)>>20} queued={ThreadPool.PendingWorkItemCount}");
+                previous = now;
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+    }
 
 	private readonly Dictionary<GameSession, TownView> _townViews = new Dictionary<GameSession, TownView>();
 
@@ -66,7 +92,7 @@ public sealed partial class GameServer
 		return false;
 	}
 
-	private void RegisterOnline(GameSession s)
+	private async Task RegisterOnlineAsync(GameSession s)
 	{
 		if ((object)s.Selected != null)
 		{
@@ -74,9 +100,24 @@ public sealed partial class GameServer
 			{
 				throw new InvalidOperationException("Selected character does not belong to the authenticated account");
 			}
-			if (!_online.TryAdd(s.Selected.Id, s) && (!_online.TryGetValue(s.Selected.Id, out GameSession value) || value != s))
+			int charId = s.Selected.Id;
+			while (true)
 			{
-				throw new InvalidOperationException("Character already has an active session; close the old client before logging in again");
+				if (_online.TryAdd(charId, s))
+				{
+					break;
+				}
+				if (!_online.TryGetValue(charId, out GameSession old) || old == s)
+				{
+					break;
+				}
+				if (!((ICollection<KeyValuePair<int, GameSession>>)_online).Remove(new KeyValuePair<int, GameSession>(charId, old)))
+				{
+					continue;
+				}
+				_log.Write($"DIAG online-takeover char={charId} oldRemote={old.RemoteAddress}:{old.GamePort} newRemote={s.RemoteAddress}:{s.GamePort}");
+				old.CloseForTakeover();
+				await Task.WhenAny(old.HandlerDone.Task, Task.Delay(1500));
 			}
 			s.MineLoginMs=s.ChannelReconnect?0:DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             s.MineClockSeconds=0;
@@ -86,6 +127,8 @@ public sealed partial class GameServer
 
 	private void UnregisterOnline(GameSession s)
 	{
+        if (_relayClients.TryGetValue((uint)s.Peer, out var relay) && relay.Owner == s)
+            relay.Client.Dispose();
 		foreach (KeyValuePair<int, GameSession> item in _online)
 		{
 			if (item.Value == s)
@@ -142,7 +185,8 @@ public sealed partial class GameServer
 				_ = 3;
 				try
 				{
-					int peerId = (session.Peer = Interlocked.Increment(ref _peerCounter));
+					session.Peer = Interlocked.Increment(ref _peerCounter);
+                    int peerId = ReserveRelayLogin(session);
 					session.IsLoopback = IPAddress.IsLoopback(((IPEndPoint)client.Client.RemoteEndPoint).Address);
 					session.Account = null;
 					session.Authed = false;
@@ -176,13 +220,14 @@ public sealed partial class GameServer
                         TracePlayerInteraction(session, op, body);
                         await ReconcileTicketProjectionAsync(stream, session, op);
                         await DispatchAsync(stream, session, remote, op, body);
+                        if (session.TakenOver) break;
                         if(session.Ozma!=null && session.Phase=="Town" && session.DungeonId==0)
                             await SyncOzmaMeterAsync(session,"tick");
                     await SyncTownPresenceAsync(session, op, body);
                     await CompleteInitialTownAppearanceAsync(stream, session, op, body);
 					}
 				}
-				catch (Exception ex) when ((ex is IOException || ex is OperationCanceledException || ex is InvalidDataException) ? true : false)
+				catch (Exception ex) when ((ex is IOException || ex is OperationCanceledException || ex is InvalidDataException || ex is ObjectDisposedException) ? true : false)
 				{
 					_log.Write($"game session closed {remote} account={session.Account ?? "-"} {ex.Message}");
 				}
@@ -193,13 +238,21 @@ public sealed partial class GameServer
 			}
 			finally
 			{
-				await TryIssueDamagedCompassMailAsync(session);
-				session.Stream = null;
-                await BroadcastRaidMarksAsync(session);
-                await LeaveDuelAsync(session, disconnected: true);
-                await ClearPartyOnDisconnectAsync(session);
-				UnregisterOnline(session);
-				await SyncTownPresenceAsync(session, 0, Array.Empty<byte>(), disconnected: true);
+				try
+				{
+					_relayLogins.TryRemove(session.RelayLoginId, out _);
+                    await TryIssueDamagedCompassMailAsync(session);
+					session.Stream = null;
+	                await BroadcastRaidMarksAsync(session);
+	                await LeaveDuelAsync(session, disconnected: true);
+	                await ClearPartyOnDisconnectAsync(session);
+					UnregisterOnline(session);
+					await SyncTownPresenceAsync(session, 0, Array.Empty<byte>(), disconnected: true);
+				}
+				finally
+				{
+					session.HandlerDone.TrySetResult(true);
+				}
 			}
 		}
 	}
@@ -209,18 +262,42 @@ public sealed partial class GameServer
 		// 100 客户端 N2 Mode0 会重建角色基础信息，不含本人职级（actor+98E4）；
 		// 公会成员每次收到 Mode0 后补一条 N127，避免重登/每日票据刷新等 N2 把会长身份冲成 0。
 		bool guildGradeRefresh = cls == 0 && op == 2 && !compressed && body.Length is >= 580 and <= 900 && body[0] == 0;
-		await s.SendLock.WaitAsync(cancellationToken);
+        // V34 收到计数为 0 的 N561 时还会清空特殊频道查询的已完成任务表。
+        // 保留空表以清除最后一个进行中的任务，再用本角色的 N342 恢复完成状态。
+        // 按最终包体判断（已接任务可能全被过滤），不要回放结算或伪造进行中任务。
+        var restoreQuests = cls == 0 && op == 561 && !compressed && body is [0, 0, 0, 0]
+            && s.Selected is { } row ? QuestSnapshot(s, row, s.Town, s.Area) : null;
+        // A stalled client must not hold the shared command or town gate indefinitely.
+        using var deadline = stream is NetworkStream
+            ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken) : null;
+        deadline?.CancelAfter(TimeSpan.FromSeconds(5));
+        var sendToken = deadline?.Token ?? cancellationToken;
+        bool acquired = false;
 		try
 		{
+            await s.SendLock.WaitAsync(sendToken);
+            acquired = true;
 			if(!compressed)body=ProjectCraftPacket(s,cls,op,body);
 			ushort num = (ushort)((!compressed) ? s.Seq++ : 0);
 			byte[] array = Wire.EncodeServer(cls, op, num, body, compressed);
 			_log.LogOp("S2C", "game", op, body.Length, what + (compressed ? " compressed seq=0" : $" seq={num}"));
-			await stream.WriteAsync(array, cancellationToken);
+			await stream.WriteAsync(array, sendToken);
+            if (restoreQuests != null)
+            {
+                // 同一发送锁、同一超时；压缩通知不占用普通包序号。
+                await stream.WriteAsync(Wire.EncodeServer(0, 342, 0, restoreQuests, compressed: true), sendToken);
+                _log.LogOp("S2C", "game", 342, restoreQuests.Length, what + "-restore342 compressed seq=0");
+            }
 		}
+        catch (OperationCanceledException) when (deadline?.IsCancellationRequested == true && !cancellationToken.IsCancellationRequested)
+        {
+            stream.Dispose();
+            _log.Write($"DIAG game-send-timeout char={s.Selected?.Id} op={op} stage={(acquired?"write":"lock")}");
+            throw new IOException("Game connection timed out while sending");
+        }
 		finally
 		{
-			s.SendLock.Release();
+			if(acquired)s.SendLock.Release();
 		}
 		if(guildGradeRefresh && s.Selected != null)
 		{
@@ -410,8 +487,12 @@ public sealed partial class GameServer
 	}
 	private static int AvailableTp(GameSession s) => s.Selected == null ? 0 : IsDuelChannel(s) ? CharStore.AvailableDuelTp(s.Selected) : CharStore.AvailableTp(s.Selected);
 	private static Dictionary<int, (int Level, int Slot)> ActiveSkills(GameSession s) => s.Selected == null ? new() : IsDuelChannel(s) ? CharStore.GetDuelSkills(s.Selected) : CharStore.GetSkills(s.Selected);
+    private static bool SkillMasterForDisplay(GameSession s) =>
+        !IsDuelChannel(s) && s.PremiumDeadlines?.GetValueOrDefault(PremiumContracts.SkillMasterType) > DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
 	private static Dictionary<int, (int Level, int Slot)> SkillsForClient(GameSession s) =>
-		IsDuelChannel(s) && s.Selected != null ? CharStore.GetDuelSkillsForClient(s.Selected) : ActiveSkills(s);
+		s.Selected == null ? new() : IsDuelChannel(s) ? CharStore.GetDuelSkillsForClient(s.Selected) :
+            CharStore.SkillsForDisplay(s.Selected, SkillMasterForDisplay(s));
 
 	private static List<(int Slot, int Skill, int Level)> SkillList(GameSession s)
 	{
@@ -422,7 +503,7 @@ public sealed partial class GameServer
 	private static byte[] SkillInfoFor(GameSession s, bool town, int? sp = null, int? tp = null)
 	{
 		if (s.Selected != null && !IsDuelChannel(s) && CharStore.IsSkillTreeExpanded(s.Selected))
-			return Packets.SkillInfoTrees(CharStore.GetSkillTreeSnapshots(s.Selected));
+			return Packets.SkillInfoTrees(CharStore.GetSkillTreeSnapshots(s.Selected, SkillMasterForDisplay(s)));
 		int spValue = sp ?? AvailableSp(s, s.Selected?.Level ?? 1);
 		int tpValue = tp ?? AvailableTp(s);
 		return town ? Packets.SkillInfoTown(spValue, SkillList(s), tpValue) : Packets.SkillInfo(spValue, SkillList(s), tpValue);
@@ -478,6 +559,16 @@ public sealed partial class GameServer
 		await SendAsync(stream, s, 0, 1767, _store.RosterImages(s.Account), "roster-burst1767");
 	}
 
+	// 退选角/角色列表刷新时客户端会清空任务完成查询表，导致特殊频道选角误判未完成入场任务并跳回普通频道。
+	// 按 N561(活动)→N21(手册)→N342(完成) 顺序补发刚下线角色的任务快照，恢复客户端完成查询表。
+	private async Task SendRosterQuestSnapshotAsync(Stream stream, GameSession s, CharRow row, IReadOnlyList<uint> accepted, uint town, uint area)
+	{
+		var effectiveAccepted = QuestCatalog.EffectiveAccepted(row, accepted);
+		await SendAsync(stream, s, 0, 561, Packets.ActiveQuestList(effectiveAccepted, row), "return-quest561");
+		await SendAsync(stream, s, 0, 21, Packets.QuestList(row.Level, QuestCatalog.Available(row)), "return-questlist21");
+		await SendAsync(stream, s, 0, 342, QuestSnapshot(s, row, town, area), "return-completed342", compressed: true);
+	}
+
 	private static void FillMode0Shoulder(byte[] b, GameSession s)
 	{
 		if ((object)s.Selected != null)
@@ -518,7 +609,11 @@ public sealed partial class GameServer
             BitConverter.GetBytes(avatars.TryGetValue(slot, out uint item) ? item : uint.MaxValue)
                 .CopyTo(packet, rows + slot * 25 + 1);
         foreach(var (slot,visual) in AvatarLooks.Resolve(session.Selected))
-            BitConverter.GetBytes(visual).CopyTo(packet, rows + slot * 25 + 12);
+        {
+            int at = rows + slot * 25;
+            if (dungeon) BitConverter.TryWriteBytes(packet.AsSpan(at + 1, 4), visual);
+            BitConverter.TryWriteBytes(packet.AsSpan(at + 12, 4), visual);
+        }
         // 100CN 140B 角色头 raw+0x78（正文偏移 5+0x78=125）为武器幻化外观编号：
         // 客户端 Mode0 解析到该 dword 变化后会以外观槽 12 刷新武器外观。
         if (packet.Length >= 129)
@@ -691,7 +786,7 @@ public sealed partial class GameServer
 		ulong num = (((object)s.Selected == null) ? 0 : CharStore.GetExp(s.Selected));
 		if(GaleActive(s)) readOnlyList=readOnlyList.Select(e=>(e.Item1,GaleDisplay(e.Item1,e.Item2))).ToArray();
         var craft=CharStore.GetCraftState(s.Selected);
-        byte[] array = Packets.Mode1Dynamic(readOnlyList, list, num, S100LogBytes.DungeonOp2_549, ((object)s.Selected == null) ? null : CharStore.GetWornAvatars(s.Selected), CharStore.GetUnsealed(s.Selected), s.Selected?.Job ?? 0, s.Selected?.Level ?? 1, (object)s.Selected == null ? 0 : CharStore.GetGrowType(s.Selected), CharStore.GetEquipSlotStat(s.Selected),craft,CharStore.GetDurability(s.Selected),CharStore.GetChangeAbility(s.Selected),BuffSkillFor(s),(object)s.Selected == null ? null : CharStore.GetWornAvatarSockets(s.Selected),CharStore.GetInactiveSkillTreeClient(s.Selected));
+        byte[] array = Packets.Mode1Dynamic(readOnlyList, list, num, S100LogBytes.DungeonOp2_549, ((object)s.Selected == null) ? null : CharStore.GetWornAvatars(s.Selected), CharStore.GetUnsealed(s.Selected), s.Selected?.Job ?? 0, s.Selected?.Level ?? 1, (object)s.Selected == null ? 0 : CharStore.GetGrowType(s.Selected), CharStore.GetEquipSlotStat(s.Selected),craft,CharStore.GetDurability(s.Selected),CharStore.GetChangeAbility(s.Selected),BuffSkillFor(s),(object)s.Selected == null ? null : CharStore.GetWornAvatarSockets(s.Selected),CharStore.GetInactiveSkillTreeClient(s.Selected, SkillMasterForDisplay(s)));
         FillUserChannel(array, s);
 		if(s.Selected!=null){array=PetInventory.Actor(array,s.Selected);array=InjectTalismansAndRunesIntoMode1(array,s.Selected);}
         ushort num2 = (ushort)(s.Selected?.Id ?? 0);
@@ -699,6 +794,7 @@ public sealed partial class GameServer
 		array[27] = (byte)(num2 >> 8);
 		_log.Write($"DIAG dungeon-userinfo549 id={num2} name={s.Selected?.Name} equip={readOnlyList.Count} exp={num} skills=[{string.Join(",", list.Select(((int Skill, int Level) x) => $"{x.Skill}:{x.Level}"))}]");
 		_log.Write($"DIAG fix-stat-recalc id={num2} job={s.Selected?.Job ?? 0} level={s.Selected?.Level ?? 1} grow={((object)s.Selected == null ? 0 : CharStore.GetGrowType(s.Selected))} hp={BitConverter.ToUInt32(array, 40)} mp={BitConverter.ToUInt32(array, 44)} physAtk={BitConverter.ToUInt16(array, 48)} physDef={BitConverter.ToUInt16(array, 50)}");
+        if(s.Selected!=null)AvatarLooks.FillActor(array,s.Selected);
 		return s.Selected==null ? array : AvatarTintRows.Actor(array,s.Selected);
 	}
 
@@ -724,12 +820,13 @@ public sealed partial class GameServer
 
 	private byte[] TownUserInfo549For(GameSession s) => CharacterDetailsFor(s, logTown: true);
 
-	private byte[] CharacterDetailsFor(GameSession s, bool logTown)
+	private byte[] CharacterDetailsFor(GameSession s, bool logTown, bool inspection = false)
 	{
 		IReadOnlyList<(int, uint)> readOnlyList = (((object)s.Selected == null) ? CharStore.StarterEquipmentForJob(0) : CharStore.GetEquipment(s.Selected));
 		List<(int, int)> list = Mode1SkillsFor(s);
 		ulong num = (((object)s.Selected == null) ? 0 : CharStore.GetExp(s.Selected));
-		byte[] array = Packets.Mode1Dynamic(readOnlyList, list, num, S100LogBytes.TownUserInfo549, ((object)s.Selected == null) ? null : CharStore.GetWornAvatars(s.Selected), CharStore.GetUnsealed(s.Selected), s.Selected?.Job ?? 0, s.Selected?.Level ?? 1, (object)s.Selected == null ? 0 : CharStore.GetGrowType(s.Selected), CharStore.GetEquipSlotStat(s.Selected),CharStore.GetCraftState(s.Selected),CharStore.GetDurability(s.Selected),CharStore.GetChangeAbility(s.Selected),BuffSkillFor(s),(object)s.Selected == null ? null : CharStore.GetWornAvatarSockets(s.Selected),CharStore.GetInactiveSkillTreeClient(s.Selected));
+		var inactive = CharStore.GetInactiveSkillTreeClient(s.Selected, SkillMasterForDisplay(s));
+		byte[] array = Packets.Mode1Dynamic(readOnlyList, list, num, S100LogBytes.TownUserInfo549, ((object)s.Selected == null) ? null : CharStore.GetWornAvatars(s.Selected), CharStore.GetUnsealed(s.Selected), s.Selected?.Job ?? 0, s.Selected?.Level ?? 1, (object)s.Selected == null ? 0 : CharStore.GetGrowType(s.Selected), CharStore.GetEquipSlotStat(s.Selected),CharStore.GetCraftState(s.Selected),CharStore.GetDurability(s.Selected),CharStore.GetChangeAbility(s.Selected),inspection ? 0 : BuffSkillFor(s),(object)s.Selected == null ? null : CharStore.GetWornAvatarSockets(s.Selected),inactive);
         FillUserChannel(array, s);
 		if(s.Selected!=null){array=PetInventory.Actor(array,s.Selected);array=InjectTalismansAndRunesIntoMode1(array,s.Selected);}
         ushort num2 = (ushort)(s.Selected?.Id ?? 0);
@@ -740,7 +837,8 @@ public sealed partial class GameServer
 			_log.Write($"DIAG town-userinfo549 id={num2} name={s.Selected?.Name} equip={readOnlyList.Count} exp={num} skills=[{string.Join(",", list.Select(((int Skill, int Level) x) => $"{x.Skill}:{x.Level}"))}]");
 			_log.Write($"DIAG fix-stat-recalc id={num2} job={s.Selected?.Job ?? 0} level={s.Selected?.Level ?? 1} grow={((object)s.Selected == null ? 0 : CharStore.GetGrowType(s.Selected))} hp={BitConverter.ToUInt32(array, 40)} mp={BitConverter.ToUInt32(array, 44)} physAtk={BitConverter.ToUInt16(array, 48)} physDef={BitConverter.ToUInt16(array, 50)}");
 		}
-		return s.Selected==null ? array : AvatarTintRows.Actor(array,s.Selected);
+		if (s.Selected != null) array = AvatarTintRows.Actor(array, s.Selected);
+		return inspection ? Packets.PlayerInspection(array, list.Count, inactive?.Count ?? 0) : array;
 	}
 
 	// Mode1 携带的 BuffSkill：客户端在角色包里读到 0 会把已登记的强化选择清空，
@@ -825,7 +923,7 @@ public sealed partial class GameServer
         if(!IsDuelChannel(s)&&s.Selected!=null){var fixedSkillRow=_store.NormalizeSkillQuestDiscount(s.Selected);if(fixedSkillRow!=null){s.Selected=fixedSkillRow;int fixedSkillIndex=s.Roster.FindIndex(c=>c.Id==fixedSkillRow.Id);if(fixedSkillIndex>=0)s.Roster[fixedSkillIndex]=fixedSkillRow;}}
         if(IsDuelChannel(s)&&s.Selected!=null){var duelSkillRow=_store.NormalizeDuelSkillQuestDiscount(s.Selected);if(duelSkillRow!=null){s.Selected=duelSkillRow;int duelSkillIndex=s.Roster.FindIndex(c=>c.Id==duelSkillRow.Id);if(duelSkillIndex>=0)s.Roster[duelSkillIndex]=duelSkillRow;}}
         // 达人契约过期回收超上限技能并退 SP/TP（110 LocalSkillMasterRules.Expire，选角/登录时执行）。
-        if(s.Selected!=null&&s.Account!=null&&!IsDuelChannel(s)){long selectNow=DateTimeOffset.UtcNow.ToUnixTimeSeconds();var exRow=_store.ExpireSkillMaster(s.Selected,selectNow);if(exRow!=null&&!ReferenceEquals(exRow,s.Selected)){ApplyTicketRow(s,exRow);_log.Write($"DIAG skill-master-expired-select char={s.Selected.Id} sp={CharStore.GetSpSpent(s.Selected)}");}var autoRow=_store.RestoreAutomaticAwakening(s.Selected,selectNow);if(autoRow!=null&&!ReferenceEquals(autoRow,s.Selected)){ApplyTicketRow(s,autoRow);_log.Write($"DIAG awakening-auto-level-select char={s.Selected.Id}");}}
+        if(s.Selected!=null&&s.Account!=null&&!IsDuelChannel(s)){var exRow=_store.ExpireSkillMaster(s.Selected,DateTimeOffset.UtcNow.ToUnixTimeSeconds());if(exRow!=null&&!ReferenceEquals(exRow,s.Selected)){ApplyTicketRow(s,exRow);_log.Write($"DIAG skill-master-expired-select char={s.Selected.Id} sp={CharStore.GetSpSpent(s.Selected)}");}}
         await RefreshDailyFatigueAsync(stream,s);
 		// Client clears EventMgr+0x38 (0x0325B78B -> 0x033B3C30) on channel switch and skips op8,
 		// so re-publish Noti 108 on every op4 to keep raid channels (414/462/482/2449) & events active.
@@ -922,6 +1020,8 @@ public sealed partial class GameServer
         session.TownAvatarRefreshPending = false;
         session.NeedTownAvatarResend = false;
         _log.Write($"DIAG town-initial-avatar-ready id={session.Selected.Id} town={session.Town} area={session.Area}");
+        if(session.RaidDraw is {} pendingDraw && pendingDraw.Deferred && pendingDraw.Has(session) && !pendingDraw.Done)
+            await BeginDeferredRaidDrawAsync(session,DateTimeOffset.UtcNow);
     }
 
 	private async Task EnsureBackpackInitAsync(Stream stream, GameSession s)
@@ -1057,9 +1157,19 @@ public sealed partial class GameServer
 			if (expansionItem.ItemId > 0 && ExpansionCatalog.Resolve(expansionItem.ItemId) != null
 				&& await TryHandleExpansionUse507Async(stream, s, slot, action, expansionRow!, expansionItem)) return;
 		}
+		if (action is 65 or 66)
+		{
+			await HandleAvatarConversionAsync(stream, s, slot, zero0, zero1, action, zero2, zero3);
+			return;
+		}
 		if (zero0 != 0 || zero1 != 0 || zero2 != 0 || zero3 != 0)
 		{
 			_log.Write($"DIAG ticket507-badbody slot={slot} action={action} zeros={zero0}/{zero1}/{zero2}/{zero3}");
+			return;
+		}
+		if (action == WatcherBoxCatalog.UseAction && zero0 == 0 && zero1 == 0 && zero2 == 0 && zero3 == 0)
+		{
+			await HandleWatcherBox507Async(stream, s, slot, action);
 			return;
 		}
 		// Match the action to the actual inventory item in HandleGenericUse507Async.
@@ -2022,20 +2132,23 @@ public sealed partial class GameServer
             ApplyTicketRow(s,used);
             await SendAsync(stream,s,1,44,new byte[]{1}.Concat(body.Take(11)).ToArray(),"raid-extra44");
             await SendCraftChangesAsync(stream,s,beforeTicket);
-            await SendAsync(stream,s,0,1947,ExileCounts1947(used,DateTimeOffset.UtcNow),"raid-extra1947");return;
+            await SendAsync(stream,s,0,1947,ExileCounts1947(used,DateTimeOffset.UtcNow,_store.UnlimitedEntries),"raid-extra1947");return;
         }
         if(GiftCatalog.IsJar(item.ItemId)||GiftCatalog.IsFixedUse(item.ItemId)){
             if(body.Length!=15||instance!=0){await SendAsync(stream,s,1,44,Packets.Fail(20),"box-bad-request");return;}
             await UseConsumableBoxAsync(stream,s,44,slot,item.ItemId,itemCode);return;
         }
-        if(GiftCatalog.WatcherGain(item.ItemId)>0)
+        if(GiftCatalog.WatcherGain(item.ItemId)>0 || WatcherBoxCatalog.IsBox(item.ItemId))
+
         {
             if(!CurrentPlayer(s) || s.Phase!="Town" || item.Count<1 || (itemCode!=0 && itemCode!=item.ItemId))
             {await SendAsync(stream,s,1,44,Packets.Fail(20),"watcher-box-rejected");return;}
             var st=_store.GetSeason(s.Account);st.Reset(DateTimeOffset.UtcNow);
             int currentLight=st.WatcherGauge.GetValueOrDefault(s.Selected.Id);
             int addLight=GiftCatalog.WatcherGain(item.ItemId);
+            if(addLight<=0)addLight=WatcherBoxCatalog.Amount(item.ItemId);
             if(CharStore.IsLockedForOpening(s.Selected,slot)){await SendAsync(stream,s,1,44,Packets.Fail(20),"watcher-box-locked");return;}
+
             st.WatcherGauge[s.Selected.Id]=currentLight+addLight;
             if(item.Count==1)inv.RemoveAt(idx);else inv[idx]=(slot,item.ItemId,item.Count-1);
             if(currentLight>300000-addLight || !await CommitSeasonAsync(stream,s,st,inv))
@@ -2486,22 +2599,13 @@ public sealed partial class GameServer
 			inventory.Add((dstSlot, item.Item2, item3));
 			moveValue = moveCount;
 		}
-		if ((object)_store.ApplyItemMove(s.Account, selected.Id, null, inventory, null, null) == null)
-		{
-			return MoveFail("persist failed");
-		}
-		// DIAG fix5-seal / fix5-repair: bag-internal moves carry the
-		// unsealed + durability records with the items. Full move/swap:
-		// swap records. Split that empties the source: move record
-		// src -> dst. Split with a remainder: records stay put.
-		if (moveCount == 0)
-		{
-			_store.SwapBagRecords(s.Account, selected.Id, srcSlot, dstSlot, srcEmptied: false);
-		}
-		else if (item.Item2 > 0 && item.Item3 - (long)moveCount <= 0)
-		{
-			_store.SwapBagRecords(s.Account, selected.Id, srcSlot, dstSlot, srcEmptied: true);
-		}
+        // Commit the slot list and craft records together. An intermediate save
+        // would treat the destination as newly acquired and reroll its options.
+        bool emptied = moveCount != 0 && item.Item2 > 0 && item.Item3 <= (long)moveCount;
+        var saved = moveCount == 0 || emptied
+            ? _store.SwapBagRecords(s.Account, selected.Id, srcSlot, dstSlot, emptied, inventory)
+            : _store.ApplyItemMove(s.Account, selected.Id, null, inventory, null, null);
+        if (saved == null) return MoveFail("persist failed");
 		long itemId = ((item.Item2 > 0) ? item.Item2 : item2.Item2);
 		return new MoveOutcome(Ok: true, "", itemId, moveValue, dstSlot, MainBagChanged: true, WornChanged: false, new List<int>());
 		static bool Allowed(long itemId2, int slot)
@@ -2623,6 +2727,12 @@ public sealed partial class GameServer
 		ushort townExtra = (ushort)(((object)s.Selected != null) ? CharStore.GetExpansionExtraSlots(s.Selected) : 0);
 		await SendAsync(stream, s, 0, 13, Packets.ItemMain13Town(townGold, townInv, townExtra, CharStore.GetUnsealed(s.Selected), CharStore.GetDurability(s.Selected), CharStore.GetItemEnchant(s.Selected), CharStore.GetBagSortLocks(s.Selected)), "town-item13-main");
 		s.BackpackInitSent = true;
+		if(s.Selected!=null)
+		{
+			var account44=Packets.AccountMaterialInventory44(s.Selected);
+			s.LastAccountMaterial44=account44;
+			await SendAsync(stream, s, 0, 13, account44, "town-item13-c44");
+		}
 		await SendQuickbarReconcileAsync(stream, s);
 		_log.Write($"DIAG town-item13-main id={s.Selected?.Id} count={2 + townInv.Count + ((!townInv.Any(((int Slot, long ItemId, long Count) i) => i.ItemId == 8474)) ? 1 : 0)} gold={townGold} extraSlots={townExtra} (no equip rows, equipped stays in op2)");
         await SendAvatarInventoryAsync(stream, s);
@@ -2663,16 +2773,16 @@ public sealed partial class GameServer
 		await SendAsync(stream, s, 0, 537, S100LogBytes.Town537_3.ToArray(), "town-537-3");
 		if (s.Selected != null)
 		{
-			var townNow=DateTimeOffset.UtcNow;var townCounts=CharStore.GetDungeonCounts(s.Selected,townNow);
+			var townNow=DateTimeOffset.UtcNow;var townCounts=_store.DisplayDungeonCounts(s.Selected,townNow);
 			await SendAsync(stream, s, 0, 537, BlackCrowRun.EntryCounts537(townCounts), "town-blackcrow-537");
 			await SendAsync(stream, s, 0, 1734, OculusRules.RewardCountsPacket(townCounts,_store.SpecialRewardCountRows(s.Selected,townNow)), "town-reward-counts1734");
 			await SendRaidEntranceInfoAsync(stream, s);
 		}
-		await SendAsync(stream, s, 0, 1947, s.Selected==null?S100LogBytes.Town1947.ToArray():ExileCounts1947(s.Selected,DateTimeOffset.UtcNow), "town-1947");
+		await SendAsync(stream, s, 0, 1947, s.Selected==null?S100LogBytes.Town1947.ToArray():ExileCounts1947(s.Selected,DateTimeOffset.UtcNow,_store.UnlimitedEntries), "town-1947");
 		if(s.SpecialRunKind==7&&s.Exile!=null)await SendExileProgressAsync(stream,s);
 		await SendAsync(stream, s, 0, 14, Packets.ItemUpdate14A(), "town-item14a");
 		await SendAsync(stream, s, 0, 14, Packets.ItemUpdate14B(), "town-item14b");
-        await SendPremiumContractsAsync(stream,s);
+        await PublishPremiumContractsAsync(stream, s, refreshSkills: false); // town-skill19 follows
 		await SendAsync(stream, s, 0, 1617, S100LogBytes.Town1617.ToArray(), "town-1617");
 		byte[] array2 = S100LogBytes.Town86.ToArray();
 		array2[1] = (byte)s.Selected.Id;
@@ -2720,10 +2830,18 @@ public sealed partial class GameServer
             if (_testCommandContext.Value) { await DispatchTestSerializedAsync(stream,s,remote,op,body); return; }
             await _testCommandGate.WaitAsync();
             _testCommandContext.Value = true;
+            var command = _activeCommand = new ActiveCommand(op,s.Selected?.Id??0,Environment.TickCount64);
             try { await DispatchTestSerializedAsync(stream,s,remote,op,body); }
-            finally { _testCommandContext.Value = false; _testCommandGate.Release(); }
+            finally
+            {
+                _activeCommand = null;
+                _testCommandContext.Value = false;
+                _testCommandGate.Release();
+                long duration = Environment.TickCount64-command.Started;
+                if(duration>=1500)_log.Write($"DIAG slow-command op={op} char={command.Character} elapsedMs={duration}");
+            }
         }
-        catch(Exception ex) when(ex is not IOException && ex is not OperationCanceledException){
+        catch(Exception ex) when(ex is not IOException && ex is not OperationCanceledException && ex is not ObjectDisposedException){
             _log.Write($"DIAG dispatch-error op={op} remote={remote} account={s.Account??"-"} char={s.Selected?.Id} error={ex.GetType().Name}: {ex.Message}");
             try{
                 if(op==16){
@@ -2736,6 +2854,7 @@ public sealed partial class GameServer
         }
     }
     private async Task DispatchTestSerializedAsync(Stream stream,GameSession s,string remote,ushort op,byte[] body){
+        if(s.TakenOver) return;
         if(CurrentPlayer(s) && s.Selected.StateJson.Contains("PrivilegeLease"))
         {
             var clean=_store.ExpirePrivilege(s.Selected,DateTimeOffset.UtcNow.ToUnixTimeSeconds());
@@ -2759,6 +2878,9 @@ public sealed partial class GameServer
                 await SendAsync(stream,s,0,13,Packets.WornSnapshot13(clean),"rental-expired");
             }
         }
+        if (s.SkillMasterRefreshAt > 0 && s.Phase == "Town" && CurrentPlayer(s) &&
+            s.SkillMasterRefreshAt <= DateTimeOffset.UtcNow.ToUnixTimeSeconds())
+            await SendPremiumContractsAsync(stream, s);
         var before=s.Selected;
         bool clearBefore=s.SettlementPublished;
         int walletBefore=op==64 ? _store.GetCera(before) : 0;
@@ -2775,6 +2897,7 @@ public sealed partial class GameServer
         if(op is 36 or 42 && s.Phase=="Town")await TowerPageAsync(stream,s);
         if(op is 36 or 42 && s.Town==AeternaStory.Town)await PublishExpeditionAsync(stream,s);
         await SyncCommonInventoryAsync(stream,s);
+        await SyncAccountMaterialsAsync(stream,s);
         if(first && run==s.StoryParty) await MirrorStoryDeathAsync(s,run!,(ushort)actor,remote,body);
         await MaybeAutomaticCardAsync(stream,s,DateTimeOffset.UtcNow);await MaybePublishOculusAsync(s,DateTimeOffset.UtcNow);await MaybePublishExileAsync(s,DateTimeOffset.UtcNow);
         if(op is 19 or 34 or 507 or 1421 && before!=null && s.Selected?.Id==before.Id && before.StateJson!=s.Selected.StateJson)
@@ -2803,6 +2926,18 @@ public sealed partial class GameServer
         if (s.LastCommonInventory45 != null && body.AsSpan().SequenceEqual(s.LastCommonInventory45)) return;
         s.LastCommonInventory45 = body;
         await SendAsync(stream, s, 0, 13, body, "common45-sync");
+    }
+
+    // 账号材料（[stack in account inventory] 1，例如不渝之咏）变动后同步 op13 list44。
+    // 客户端商店的货币统计读取 list44，不能只靠登录/进图快照。
+    private async Task SyncAccountMaterialsAsync(Stream stream, GameSession s)
+    {
+        if (s.Selected == null) return;
+        byte[] body = Packets.AccountMaterialInventory44(s.Selected);
+        if (s.LastAccountMaterial44 == null && body.Length <= 3) { s.LastAccountMaterial44 = body; return; }
+        if (s.LastAccountMaterial44 != null && body.AsSpan().SequenceEqual(s.LastAccountMaterial44)) return;
+        s.LastAccountMaterial44 = body;
+        await SendAsync(stream, s, 0, 13, body, "account44-sync");
     }
 
     private async Task DispatchCoreAsync(Stream stream, GameSession s, string remote, ushort op, byte[] body)
@@ -3048,23 +3183,13 @@ public sealed partial class GameServer
 			if (body.Length == 31)
 			{
 				// Some current special channels reconnect via C2 then C4 without C585.
-                // A MAC is only a ticket lookup: IP and one-use handoff remain required.
+                // Only an active one-use channel handoff authorizes this reconnect.
                 if(s.Account==null&&PartyUdp.ParseReport(body)!=null&&body.Length==31&&_handoff!=null){
                     string reconnectMac=Encoding.ASCII.GetString(body,19,12);
-                    string c2Payload=Convert.ToHexString(body.AsSpan(19,12));
-                    string reconnectAccount="";
-                    bool handoffOk=false;
-                    if(reconnectMac.All(c=>Uri.IsHexDigit(c))&&_handoff.TryTake(reconnectMac,remote,out reconnectAccount)) handoffOk=true;
-                    else if(_handoff.TryTakeByRemoteIp(remote,out reconnectAccount,out string byIpMac)){
-                        reconnectMac=byIpMac;handoffOk=true;
-                        _log.Write($"DIAG channel-handoff-c2-ip payload={c2Payload} matched={byIpMac}");
-                    }
-                    if(handoffOk){
-                        s.Account=reconnectAccount;s.Mac=reconnectMac;s.ChannelReconnect=true;s.Authed=true;
-                        _store.EnsureAccount(reconnectAccount);s.Roster=_store.ListCharacters(reconnectAccount);
-                        _log.Write($"DIAG session-account mid={reconnectAccount} remote={remote} mac={reconnectMac} from=channel-handoff-C2");
-                    }else{
-                        _log.Write($"DIAG channel-handoff-c2-miss remote={remote} payload={c2Payload}");
+                    if(reconnectMac.All(c=>Uri.IsHexDigit(c))&&_handoff.TryTake(reconnectMac,remote,out string reconnectAccount)){
+                        s.LauncherAccount=s.Account=reconnectAccount;s.Mac=reconnectMac;s.ChannelReconnect=true;s.Authed=true;
+                        _store.EnsureAccount(reconnectAccount);s.Roster=CharStore.OrderRoster(_store.ListCharacters(reconnectAccount));
+                        _log.Write($"DIAG session-account mid={reconnectAccount} remote={remote} from=channel-handoff-C2");
                     }
                 }
                 PartyUdp.UdpEndpoint udpEndpoint = PartyUdp.ParseReport(body);
@@ -3235,7 +3360,7 @@ public sealed partial class GameServer
 			s.Account = loginRequest.MidText;
 			_store.EnsureAccount(s.Account);
 			s.Authed = true;
-			await SendAsync(stream, s, 1, 1, Packets.LoginBody(s.Peer, _cfg.PublicAddress, _cfg.RelayPort, LoginChannelType(s)), "login54-mid");
+			await SendAsync(stream, s, 1, 1, Packets.LoginBody(s.RelayLoginId, _cfg.PublicAddress, _cfg.RelayPort, LoginChannelType(s)), "login54-mid");
 			break;
 		}
         case 1422:
@@ -3258,7 +3383,7 @@ public sealed partial class GameServer
                 var gameProcess = LocalLaunch.Peer(connection.Socket);
                 if (_pending.TryTakeLaunch(gameProcess, out var verifiedAccount, out var verifiedMac))
                 {
-                    s.Account = verifiedAccount;
+                    s.LauncherAccount = s.Account = verifiedAccount;
                     s.Mac = verifiedMac;
                     s.Authed = true;
                     _store.EnsureAccount(verifiedAccount);
@@ -3271,9 +3396,15 @@ public sealed partial class GameServer
 			{
 				await SendAsync(stream, s, 1, 8, Packets.Fail(1), "fail-userinfo-unauth");
 			}
+			else if (s.Selected != null || (body.Length == 3 && body[2] == 3))
+			{
+				await HandlePlayerInspectionAsync(stream, s, body);
+			}
 			else
 			{
 				await SendRosterAsync(stream, s);
+				if (s.Selected == null && s.LastRosterQuestChar != null && s.LastRosterQuestChar.AccountId == s.Account)
+					await SendRosterQuestSnapshotAsync(stream, s, s.LastRosterQuestChar, s.LastRosterAcceptedQuests, s.LastRosterTown, s.LastRosterArea);
 			}
 			break;
 		case 3:
@@ -3284,7 +3415,7 @@ public sealed partial class GameServer
 			// by MAC (the pending login was already consumed at first login).
 			// reason==0 (or empty body) means a normal exit: no ticket.
 			int reason = body.Length >= 1 ? body[0] : 0;
-			if (reason == 1 && s.Account != null && s.Mac != null && _handoff != null)
+			if (reason == 1 && s.Authed && s.Account != null && s.Mac != null && _handoff != null)
 			{
 				UnregisterOnline(s);
 				await SyncTownPresenceAsync(s, 0, Array.Empty<byte>(), disconnected: true);
@@ -3381,13 +3512,6 @@ public sealed partial class GameServer
 			break;
 		case 4:
 		{
-			if (!s.Authed && s.Account == null && body.Length >= 2 && _handoff != null
-				&& _handoff.TryTakeByRemoteIp(remote, out string c4Account, out string c4Mac))
-			{
-				s.Account = c4Account; s.Mac = c4Mac; s.ChannelReconnect = true; s.Authed = true;
-				_store.EnsureAccount(c4Account); s.Roster = _store.ListCharacters(c4Account);
-				_log.Write($"DIAG session-account mid={c4Account} remote={remote} mac={c4Mac} from=channel-handoff-C4");
-			}
 			if (!s.Authed || body.Length < 2)
 			{
 				break;
@@ -3425,6 +3549,7 @@ public sealed partial class GameServer
                 var (convertedRow, convertedChanged, _) = _store.BladeSongConvertIfNeeded(s.Selected, BladeSongEventEnded());
                 if (convertedChanged && convertedRow != null) { s.Selected = convertedRow; s.Roster[num32] = convertedRow; }
                 bool specialChannel = SpecialPartyKind(s) != 0 || IsAntonChannel(s)
+                    || IsSpecialChannel(s,104) || IsSpecialChannel(s,106)
                     || IsSpecialChannel(s,109) || IsSpecialChannel(s,110) || IsSpecialChannel(s,113)
                     || IsSpecialChannel(s,114) || IsSpecialChannel(s,115);
                 if (specialChannel && BladeSongRestricted(s))
@@ -3436,7 +3561,7 @@ public sealed partial class GameServer
                 }
             }
 			UnregisterOnline(s);
-            RegisterOnline(s);
+            await RegisterOnlineAsync(s);
             CommitConfirmedAdventureName(s,"selection");
 			if ((object)s.Selected != null && s.Account != null)
 			{
@@ -3444,6 +3569,7 @@ public sealed partial class GameServer
 				var (charRow, flag2) = _store.EnsureStarterEquipment(s.Account, s.Selected.Id);
 				if ((object)charRow != null)
 				{
+					s.ReturnedFromEvildom=false;
 					s.Selected = charRow;
 				}
 				if (flag2)
@@ -3549,6 +3675,8 @@ public sealed partial class GameServer
                 s.SkillSwitchPushed = false;
                 await TownBurstAsync(stream, s);
                 await SendAsync(stream, s, 0, 1, ChannelOp1For(s), "channel-reconnect-ready");
+                // 重新选角会清空客户端好友界面，而客户端只会在首次打开时发 C1676；进城镇后主动推送完整好友快照。
+                await SendAccountFriendSnapshotAsync(stream, s, true);
                 // Reapply the saved quest snapshot after the client processes entry initialization.
                 s.EntryQuestSyncPending = true;
                 break;
@@ -3557,6 +3685,10 @@ public sealed partial class GameServer
 			break;
 		}
 		case 7:
+            var previousRosterChar = s.Selected;
+            var previousRosterAccepted = s.AcceptedQuests.ToArray();
+            uint previousRosterTown = s.Town;
+            uint previousRosterArea = s.Area;
             s.AuctionSearchRequest = null;
             s.EntryQuestSyncPending = false;
             s.KnownTownActors.Clear();
@@ -3571,6 +3703,14 @@ public sealed partial class GameServer
 			UnregisterOnline(s);
 			await SendAsync(stream, s, 1, 7, Packets.Ack(), "ack-return");
 			await SendRosterAsync(stream, s);
+			if (previousRosterChar != null && previousRosterChar.AccountId == s.Account)
+			{
+				s.LastRosterQuestChar = previousRosterChar;
+				s.LastRosterAcceptedQuests = previousRosterAccepted;
+				s.LastRosterTown = previousRosterTown;
+				s.LastRosterArea = previousRosterArea;
+				await SendRosterQuestSnapshotAsync(stream, s, previousRosterChar, previousRosterAccepted, previousRosterTown, previousRosterArea);
+			}
 			break;
 		case 63:
 		{
@@ -4184,7 +4324,10 @@ public sealed partial class GameServer
                 if(paid==null){s.DungeonId=0;s.DungeonDifficulty=0;await SendAsync(stream,s,1,16,new byte[]{0,4,0,0},"wisdom-ticket-rejected16");break;}
                 ApplyTicketRow(s,paid);
                 guideFatiguePaid = true;
-                wisdomPlan=DungeonRewards.PrepareWisdom(body[4],luckyRing:effect==14,potion:potion);
+var wisdomDrops=Drops.Read();
+                wisdomPlan=DungeonRewards.PrepareWisdom(body[4],luckyRing:effect==14,potion:potion,
+                    epicPerTenThousand:wisdomDrops.Value("wisdom","epicWeight"),mythicPerTenThousand:wisdomDrops.Value("wisdom","mythicWeight"));
+                if(potion)_log.Write($"DIAG wisdom-entry-buff char={paid.Id} solo=true boosted=true remaining={CharStore.WisdomBuffRemaining(paid,DateTimeOffset.UtcNow.ToUnixTimeSeconds())}");
             }
             if(s.Season?.Dungeon.Id != s.DungeonId && s.DungeonId is 100002511u or 100002512u){
                 var watcherBlocked=CharStore.WatcherEntryBlockReason(s.Selected);
@@ -4259,7 +4402,7 @@ public sealed partial class GameServer
             if(s.DungeonId is 100000176u or 100000177u or 100000178u or 100000179u or 100000180u or 100000181u)_log.Write($"DIAG delos-enter id={s.Selected?.Id} dungeon={s.DungeonId} firstRoom={s.MapId} rooms={Packets.DungeonRooms(s.DungeonId).Length}");
 			// fix-card-autoflip-exit: 进新图前补翻（安全网；正常流程已在 op42 补翻过）。
 			await ClaimFreeCardOnExitAsync(stream,s,"exit");
-			s.AutoCardDue=default;s.GroundDrops.Clear();s.GroundDropCounter=0;s.WisdomLootGranted=false;s.WatcherPrionDropped=false;s.WisdomLootPlan=wisdomPlan?.Rewards;s.WisdomRewardPlan=wisdomPlan;s.WisdomPillarInitialized=false;s.CardEquipment=0;s.SpecialRewards=Array.Empty<(uint,uint)>();s.PlayerDead = false; s.Kills = 0;
+			s.AutoCardDue=default;s.GroundDrops.Clear();s.GroundDropCounter=0;s.WisdomLootGranted=false;s.WatcherPrionDropped=false;s.EndGuideLootDropped=false;s.WisdomLootPlan=wisdomPlan?.Rewards;s.WisdomRewardPlan=wisdomPlan;s.WisdomPillarInitialized=false;s.CardEquipment=0;s.SpecialRewards=Array.Empty<(uint,uint)>();s.PlayerDead = false; s.Kills = 0;
 			s.Room = sirocoLayout==null?0:Math.Max(0,Array.FindIndex(sirocoLayout.Rooms,r=>r.Id==sirocoLayout.First));
 			s.Op43Count = 0;
 			s.PickedDrops.Clear();
@@ -4273,7 +4416,7 @@ public sealed partial class GameServer
 			s.StellaEncounter=false;s.StellaOwner=0;
         s.CardScrollReady = s.CardLayoutReady = s.FreeCardClaimed = s.PaidCardRevealed = false;
             ResetRaidCards(s);
-            s.FreeCardIndex=s.PaidCardIndex=-1;s.CardRound=null;
+            s.FreeCardIndex=s.PaidCardIndex=-1;s.CardRound=null;s.ReturnedFromEvildom=false;
 			s.ActiveDoll=0;s.DollExpires=0;
             s.DungeonEnteredAt = DateTimeOffset.UtcNow;
             if(NeoDimensionCN.Dungeon(s.DungeonId) && stageNeo!=0)
@@ -4308,6 +4451,12 @@ public sealed partial class GameServer
 			ushort noti = (ushort)(((object)s.Selected != null) ? CharStore.GetExpansionExtraSlots(s.Selected) : 0);
 			await SendAsync(stream, s, 0, 13, Packets.ItemMain13(sid, dungeonInv, noti, CharStore.GetUnsealed(s.Selected), CharStore.GetDurability(s.Selected), CharStore.GetItemEnchant(s.Selected), CharStore.GetBagSortLocks(s.Selected)), "dungeon-item13-main");
 			s.BackpackInitSent = true;
+			if(s.Selected!=null)
+			{
+				var account44=Packets.AccountMaterialInventory44(s.Selected);
+				s.LastAccountMaterial44=account44;
+				await SendAsync(stream, s, 0, 13, account44, "dungeon-item13-c44");
+			}
 			_log.Write($"DIAG dungeon-item13-main id={s.Selected?.Id} count={2 + dungeonInv.Count} gold={sid} extraSlots={noti} (no equip rows, equipped stays in op2)");
 			await SendAsync(stream, s, 0, 13, Packets.ItemContainer13(7u), "dungeon-item13-c7");
 			await SendAsync(stream, s, 0, 13, Packets.ItemContainer13(31u), "dungeon-item13-c31");
@@ -4319,7 +4468,7 @@ public sealed partial class GameServer
 			await SendAsync(stream, s, 0, 537, S100LogBytes.Town537_1.ToArray(), "dungeon-537-1");
 			await SendAsync(stream, s, 0, 537, S100LogBytes.Town537_2.ToArray(), "dungeon-537-2");
 			await SendAsync(stream, s, 0, 537, S100LogBytes.Town537_3.ToArray(), "dungeon-537-3");
-			await SendAsync(stream, s, 0, 1947, s.Selected==null?S100LogBytes.Town1947.ToArray():ExileCounts1947(s.Selected,DateTimeOffset.UtcNow), "dungeon-1947");
+			await SendAsync(stream, s, 0, 1947, s.Selected==null?S100LogBytes.Town1947.ToArray():ExileCounts1947(s.Selected,DateTimeOffset.UtcNow,_store.UnlimitedEntries), "dungeon-1947");
 			await SendAsync(stream, s, 0, 14, Packets.ItemUpdate14A(), "dungeon-item14a");
 			await SendAsync(stream, s, 0, 14, Packets.ItemUpdate14B(), "dungeon-item14b");
 			await SendAsync(stream, s, 0, 1617, S100LogBytes.Town1617.ToArray(), "dungeon-1617");
@@ -4575,6 +4724,8 @@ public sealed partial class GameServer
              _log.Write($"DIAG blackcrow-empower party={s.PartyId} map={s.MapId} stage={s.BlackCrow.RewardStage}");
             }
             if(await SendWatcherDropsAsync(stream,s,(ushort)sid)){}
+            else if(await SendEndGuideStoneDropsAsync(stream,s,(ushort)sid)){}
+            else if(await SendEndGuideEquipmentDropsAsync(stream,s,(ushort)sid)){}
             else if(await SendEvildomBossDropsAsync(stream,s,(ushort)sid)){}
             else if(await SendExileBossDropsAsync(stream,s,(ushort)sid)){}
             else if(await SendBlackCrowBossDropsAsync(stream,s,(ushort)sid)){}
@@ -4926,6 +5077,7 @@ public sealed partial class GameServer
             }
             OnMiangDungeonCleared(s);
             if(GuildDungeon.Find(s.DungeonId)!=null)await CreditGuildClearAsync(stream,s);
+            await AwardGuildDungeonClearAsync(stream,s);
             await ReviveClearedPartyAsync(s);
             s.SettlementPublished = true;
             await StellaResultAsync(stream,s,Random.Shared.Next(10000));
@@ -4974,13 +5126,15 @@ public sealed partial class GameServer
             else counted=SpecialDungeons.Find(s.DungeonId)!=null?s.Selected:_store.RecordDungeonClear(s.Selected,s.DungeonId,DateTimeOffset.UtcNow);
             if(counted==null)_log.Write($"DIAG dungeon-count-save-failed id={s.Selected.Id} dungeon={s.DungeonId}");
             else if(!ReferenceEquals(counted,s.Selected)){s.Selected=counted;int ri=s.Roster.FindIndex((CharRow c)=>c.Id==s.Selected.Id);if(ri>=0)s.Roster[ri]=s.Selected;_log.Write($"DIAG dungeon-count-clear id={s.Selected.Id} dungeon={s.DungeonId}");}
-            if(SpecialRewardCatalog.TryGet(s.DungeonId,out _)||BlackCrowRun.IsBlackCrowDungeon(s.DungeonId)){var scNow=DateTimeOffset.UtcNow;await SendAsync(stream,s,0,1734,OculusRules.RewardCountsPacket(CharStore.GetDungeonCounts(s.Selected,scNow),_store.SpecialRewardCountRows(s.Selected,scNow)),"settle-special-counts1734");}
+            if(SpecialRewardCatalog.TryGet(s.DungeonId,out _)||BlackCrowRun.IsBlackCrowDungeon(s.DungeonId)){var scNow=DateTimeOffset.UtcNow;await SendAsync(stream,s,0,1734,OculusRules.RewardCountsPacket(_store.DisplayDungeonCounts(s.Selected,scNow),_store.SpecialRewardCountRows(s.Selected,scNow)),"settle-special-counts1734");}
             if(s.Sirocco?.Finished==true && SiroccoRun.IsTeamMap(s.DungeonId)){
                 s.FreeCardClaimed=true;
                 await SendAsync(stream,s,0,31,new byte[]{1},"sirocco-team-return31");
                 break;
             }
             EnsureCardRound(s);
+            // Modern raid stage rewards are granted by the 588/587 flip flow with their own gold.
+            if(s.RaidFinalKey!=null)s.CardRound!.Gold[CardMemberSlot(s)]=0;
             // EnsureCardRound freezes rewards for every member before anyone sees N35.
             if(s.DungeonId is 100000151u or 100002511u or 100002512u)s.FreeCardClaimed=true;
             if(s.CardRound!=null)s.CardRound.Rewards[CardMemberSlot(s)]=s.CardEquipment;
@@ -5200,7 +5354,7 @@ public sealed partial class GameServer
 			await SendAsync(stream, s, 0, 342, QuestSnapshot(s, s.Selected,s.Town,s.Area), "exit-precompleted342", compressed: true);
 			await SendAsync(stream, s, 0, 24, Packets.AreaUsersSelf(exitTown, exitArea, (uint)s.Selected.Id, exitX, exitY, exitDir), "exit-areausers24");
 			await SendAsync(stream, s, 0, 2086, WatcherInfo(s), "exit-2086");
-			await SendAsync(stream, s, 0, 1734, s.Selected!=null?OculusRules.RewardCountsPacket(CharStore.GetDungeonCounts(_store.FindCharacter(s.Selected.Id)??s.Selected,DateTimeOffset.UtcNow),_store.SpecialRewardCountRows(_store.FindCharacter(s.Selected.Id)??s.Selected,DateTimeOffset.UtcNow)):S100LogBytes.ExitOp1734.ToArray(), "exit-1734");
+			await SendAsync(stream, s, 0, 1734, s.Selected!=null?OculusRules.RewardCountsPacket(_store.DisplayDungeonCounts(_store.FindCharacter(s.Selected.Id)??s.Selected,DateTimeOffset.UtcNow),_store.SpecialRewardCountRows(_store.FindCharacter(s.Selected.Id)??s.Selected,DateTimeOffset.UtcNow)):S100LogBytes.ExitOp1734.ToArray(), "exit-1734");
 			await SendAsync(stream, s, 0, 345, S100LogBytes.ExitOp345.ToArray(), "exit-345");
 			_log.Write($"DIAG exit-quest561 id={s.Selected?.Id} active=[{string.Join(",", s.AcceptedQuests)}]");
 			await SendAsync(stream, s, 0, 342, QuestSnapshot(s, s.Selected,s.Town,s.Area), "exit-snapshot342", compressed: true);
@@ -5383,16 +5537,14 @@ public sealed partial class GameServer
 				break;
 			}
 			string text = ((body.Length >= 20) ? Encoding.ASCII.GetString(body, 8, 12) : "");
-			s.Mac = text;
 			_log.Write("DIAG op585 mac=" + text + " remote=" + remote);
 			string handoffAccount = "";
-			string handoffMac = text;
+
 			bool handoffTaken = _handoff != null && _handoff.TryTake(text, remote, out handoffAccount);
-			if (!handoffTaken && _handoff != null) handoffTaken = _handoff.TryTakeByRemoteIp(remote, out handoffAccount, out handoffMac);
 			if (handoffTaken)
 			{
-				s.Account = handoffAccount;
-				s.Mac = handoffMac;
+                s.Mac = text;
+				s.LauncherAccount = s.Account = handoffAccount;
                 s.ChannelReconnect = true;
 				s.Authed = true;
 				_store.EnsureAccount(handoffAccount);
@@ -5400,23 +5552,33 @@ public sealed partial class GameServer
 				// roster must be inherited here (S100: new session inherits
 				// roster only). Without this, op4 select fails with
 				// num32(0) >= Roster.Count(0).
-				s.Roster = _store.ListCharacters(handoffAccount);
+				s.Roster = CharStore.OrderRoster(_store.ListCharacters(handoffAccount));
 				_log.Write($"DIAG roster-inherited-from-handoff account={handoffAccount} chars={s.Roster.Count}");
-				_log.Write($"DIAG session-account mid={handoffAccount} remote={remote} mac={handoffMac} from=channel-handoff");
+				_log.Write($"DIAG session-account mid={handoffAccount} remote={remote} mac={text} from=channel-handoff");
 				break;
 			}
             var loginPeer = s.IsLoopback && stream is NetworkStream loginStream
                 ? LocalLaunch.Peer(loginStream.Socket) : null;
-            if (_pending != null && _pending.TryTake(text, remote, loginPeer, out string account))
+            string account = "";
+            var match = _pending?.Take(text, remote, loginPeer, out account) ?? AuthPending.Match.Missing;
+            if (match is AuthPending.Match.Direct or AuthPending.Match.Roaming)
             {
-				s.Account = account;
+                s.Mac = text;
+				s.LauncherAccount = s.Account = account;
 				s.Authed = true;
 				_store.EnsureAccount(account);
-				_log.Write($"DIAG session-account mid={account} remote={remote} mac={text} from=pending-login-by-mac");
+				string source = match == AuthPending.Match.Roaming ? "launcher-login-roaming" : "pending-login-by-mac";
+				_log.Write($"DIAG session-account mid={account} remote={remote} mac={text} from={source}");
 				break;
 			}
-            _log.Write($"DIAG session-account rejected remote={remote} missing matching authentication; login again");
-            throw new InvalidDataException("missing matching authentication; login again");
+            _log.Write($"DIAG session-account rejected remote={remote} reason={match}");
+            string notice = match switch
+            {
+                AuthPending.Match.Ambiguous => "同一设备有多个登录请求，请分别重新登录。",
+                _ => "登录验证已失效，请退出游戏后从登录器重新登录。"
+            };
+            await SendAsync(stream, s, 0, 488, CrystalNotice488(notice), "login-rejected488");
+            break;
         }
         case 60:
         case 61:
@@ -5428,6 +5590,9 @@ public sealed partial class GameServer
             break;
         case 1676:
             await HandleFriendRefreshAsync(stream,s,body);
+            break;
+        case 798:
+            await HandleRequestUserChannelAsync(stream,s,body);
             break;
         case 1431:
         case 1432:
@@ -5543,7 +5708,7 @@ public sealed partial class GameServer
 			break;
 		case 67: case 68: case 73: case 126: case 140: case 151: case 152: case 153: case 154: case 155: case 156: case 158:
 		case 224: case 247: case 248: case 249: case 261: case 265: case 303: case 339: case 346: case 348: case 349: case 350:
-		case 351: case 352: case 365: case 731: case 732: case 733: case 734: case 735: case 736: case 737: case 753:
+		case 351: case 352: case 365: case 731: case 732: case 733: case 734: case 735: case 736: case 737: case 753: case 824:
 		case 1445: case 1446: case 1447: case 1761: case 1762:
 			await HandleClientGuildAsync(stream, s, op, body);
 			break;
@@ -5626,9 +5791,9 @@ public sealed partial class GameServer
 	public static bool SharesTown(GameSession a, GameSession b)
 	{
         if(a.Town==8&&(a.GuildInstance==0||a.GuildInstance!=b.GuildInstance))return false;
-        // Town38/area1 is each character's private Seria room. Membership
-        // in the same party does not grant shared scene visibility there.
-        if ((a.Town == 38 && a.Area == 1) || (b.Town == 38 && b.Area == 1)) return false;
+        // The same Seria interior has different town/area IDs on special
+        // channels (e.g. Evildom 67/0). Party membership never shares a room.
+        if (SeriaExits.ContainsKey((a.Town, a.Area)) || SeriaExits.ContainsKey((b.Town, b.Area))) return false;
 		if (a != b && a.Selected != null && b.Selected != null && a.Stream != null && b.Stream != null && a.Phase == "Town" && b.Phase == "Town" && a.GamePort == b.GamePort && a.Town == b.Town)
 		{
 			return a.Area == b.Area;

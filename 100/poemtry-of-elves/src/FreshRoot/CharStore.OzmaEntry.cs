@@ -35,11 +35,11 @@ public sealed partial class CharStore {
   granted = true;
   return CommitCharacterState(expected, plan);
  }
- private static string PlanOzmaEntry(CharRow expected, DateTimeOffset now) {
+ private string PlanOzmaEntry(CharRow expected, DateTimeOffset now) {
   string state = NormalizeDungeonCountsState(expected.StateJson, now, out var counts);
-  if (counts.OzmaDaily >= OzmaRun.DailyEntryCap) return null;
+  if (!UnlimitedEntries && counts.OzmaDaily >= OzmaRun.DailyEntryCap) return null;
   var root = JsonNode.Parse(state)!.AsObject();
-  root["ozma_daily"] = counts.OzmaDaily + 1;
+  if (!UnlimitedEntries) root["ozma_daily"] = counts.OzmaDaily + 1;
   return root.ToJsonString();
  }
  // Ozma full-raid clear: weekly clear +1 (cap 2/week, ozma.etc WEEKLY CLEAR
@@ -49,9 +49,9 @@ public sealed partial class CharStore {
   granted = false;
   if (expected == null) return null;
   string state = NormalizeDungeonCountsState(expected.StateJson, now, out var counts);
-  if (counts.OzmaWeekly >= OzmaRun.WeeklyClearCap) return expected;
+  if (!UnlimitedEntries && counts.OzmaWeekly >= OzmaRun.WeeklyClearCap) return expected;
   var root = JsonNode.Parse(state)!.AsObject();
-  root["ozma_weekly"] = counts.OzmaWeekly + 1;
+  if (!UnlimitedEntries) root["ozma_weekly"] = counts.OzmaWeekly + 1;
   granted = true;
   return SaveRaidReservation(expected, root, rewardKey, rewards, gold);
  }

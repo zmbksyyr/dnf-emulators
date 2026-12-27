@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.Concurrent;
 using System.IO;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace FreshRoot;
 
@@ -66,6 +67,8 @@ public sealed class GameSession
     public (string Account, string Name, bool Confirmed)? PendingAdventureName;
 
 	public int Peer;
+    internal int RelayLoginId;
+    internal string LauncherAccount = string.Empty;
 
 	public int GamePort;
     public bool RaidWaiting;
@@ -139,6 +142,7 @@ public sealed class GameSession
     internal uint RaidFinalGold;
     internal (uint Item,uint Count)[] RaidFinalItems = [];
     public SettlementCardRound? CardRound;
+    internal bool ReturnedFromEvildom;
 	public int FreeCardIndex=-1, PaidCardIndex=-1;
 	public bool CardScrollReady;
 
@@ -172,6 +176,7 @@ public sealed class GameSession
     public DateTimeOffset DefenseStart;
     public DateTimeOffset? LastCombatWearRun;
     public Dictionary<byte,long>? PremiumDeadlines;
+    internal long SkillMasterRefreshAt;
     public string? ClientGuildName;
     public string? ClientGuildIntro;
     public string? ClientGuildWitness;
@@ -218,7 +223,7 @@ public sealed class GameSession
     public HashSet<int> ThroneVisibleActors = new();
     // Dungeon actor lifetime spans multiple independently loaded rooms.
     public HashSet<int> ThroneInitializedActors = new();
-	public uint SpecialPeerReadyMap, SpecialPeerPublishedMap; public bool PlayerDead; public Dictionary<uint,DungeonGroundDrop> GroundDrops=new(); public int GroundDropCounter; public uint CardEquipment; public bool WisdomLootGranted; public bool WatcherPrionDropped; public DungeonRewards.WisdomPlan? WisdomRewardPlan; public bool WisdomPillarInitialized; public List<(long Item,long Count)>? WisdomLootPlan; public uint WisdomBossMap; public uint MapId;
+	public uint SpecialPeerReadyMap, SpecialPeerPublishedMap; public bool PlayerDead; public Dictionary<uint,DungeonGroundDrop> GroundDrops=new(); public int GroundDropCounter; public uint CardEquipment; public bool WisdomLootGranted; public bool WatcherPrionDropped; public bool EndGuideLootDropped; public DungeonRewards.WisdomPlan? WisdomRewardPlan; public bool WisdomPillarInitialized; public List<(long Item,long Count)>? WisdomLootPlan; public uint WisdomBossMap; public uint MapId;
 	public int WisdomBuffShown=-1; // 最近一次已同步给客户端的智慧的引导增益剩余次数（-1=未同步）
 	public int PrionBuffShown=-1; // 最近一次已同步给客户端的普利昂追击药水剩余次数（-1=未同步）
 
@@ -259,6 +264,16 @@ public sealed class GameSession
 
 	public Stream? Stream;
 
+	public readonly TaskCompletionSource<bool> HandlerDone = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+	public volatile bool TakenOver;
+
+	public void CloseForTakeover()
+	{
+		TakenOver = true;
+		try { Interlocked.Exchange(ref Stream, null)?.Dispose(); } catch { }
+	}
+
 	public readonly SemaphoreSlim SendLock = new SemaphoreSlim(1, 1);
 
 	public PartyUdp.UdpEndpoint? UdpEndpoint;
@@ -278,6 +293,13 @@ public sealed class GameSession
 
 	// 最近一次发给客户端的大区共享材料列表45内容（op13 list45），用于背包变动后按需补发。
 	public byte[]? LastCommonInventory45;
+	// 最近一次发给客户端的账号材料栏列表44内容（op13 list44），用于背包变动后按需补发。
+	public byte[]? LastAccountMaterial44;
+	// 退选角后客户端会清空完成查询表；保留刚下线的角色，供选角界面重发任务快照。
+	public CharRow? LastRosterQuestChar;
+	public uint[] LastRosterAcceptedQuests = Array.Empty<uint>();
+	public uint LastRosterTown;
+	public uint LastRosterArea;
 }
 
 

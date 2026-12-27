@@ -291,6 +291,7 @@ public sealed partial class CharStore
     private CharRow CommitSeasonState(CharRow expected,SeasonState state,CharRow next,int cost)
     {
         if(cost<0 || expected.AccountId!=state.AccountId)return null;
+        next=next with {StateJson=EnsureMythOptions(next.StateJson)};
         var saved = CopySeason(state);
         saved.Revision = checked(saved.Revision + 1);
         if (PostgresUp)

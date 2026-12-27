@@ -268,7 +268,7 @@ public sealed partial class GameServer
         _log.Write($"DIAG emblem-equipment-ok char={row.Id} target={targetSlot} rows={rows.Count}");
     }
 
-    // 908：装备开孔（2749124 装备镶嵌栏开启装置）。
+    // 908：装备开孔。
     private async Task HandleEquipmentSocketOpenAsync(Stream stream, GameSession s, byte[] body)
     {
         if (!CurrentPlayer(s) || s.Phase != "Town" || body.Length < 8 || !ValidEmblemTail(body, 8))
@@ -276,11 +276,12 @@ public sealed partial class GameServer
         int targetSlot = BitConverter.ToUInt16(body, 0);
         int materialSlot = BitConverter.ToUInt16(body, 6);
         var before = s.Selected;
+        var device = CharStore.GetInventory(before).FirstOrDefault(i => i.Slot == materialSlot);
         var remaining = new List<CharStore.EmblemRemaining>();
         var row = _store.OpenEquipmentSocket(before, targetSlot, materialSlot, remaining, out string why);
         if (row == null)
         {
-            _log.Write($"DIAG emblem-socket-rejected char={before?.Id} target={targetSlot} material={materialSlot} why={why}");
+            _log.Write($"DIAG emblem-socket-rejected char={before?.Id} target={targetSlot} material={materialSlot} device={device.ItemId} count={device.Count} why={why}");
             await SendAsync(stream, s, 1, 908, new byte[] { 0, 19, 0 }, "equipment-socket-rejected908");
             return;
         }
@@ -288,6 +289,6 @@ public sealed partial class GameServer
         await SendItemMain13Async(stream, s);
         await SendAsync(stream, s, 1, 908, EmblemAccepted(remaining), "equipment-socket-ok908");
         await SendItemMain13Async(stream, s);
-        _log.Write($"DIAG emblem-socket-ok char={row.Id} target={targetSlot} material={materialSlot}");
+        _log.Write($"DIAG emblem-socket-ok char={row.Id} target={targetSlot} material={materialSlot} device={device.ItemId} left={remaining[0].Remaining}");
     }
 }

@@ -10,7 +10,7 @@ namespace FreshRoot;
 // 与商品脚本的 [price]/[need material]/[purchase limit] 解析，并经 PvfModuleCache 按指纹缓存。
 public sealed partial class NpcShopCatalog
 {
-    public const int CacheSchemaVersion = 1;
+    public const int CacheSchemaVersion = 2;
 
     public sealed record CachePayload(Dictionary<string, Offer> Offers, long[] CommonItems);
 
@@ -78,7 +78,9 @@ public sealed partial class NpcShopCatalog
         {
             if (!TryReadScript(shopEntry.Value, out string text) && !TryReadShopFallback(shopEntry.Value, out text)) { shopMissing++; continue; }
             var sections = ParseSections(text);
-            if (!uint.TryParse(Section(sections, "NPC").Trim(), out uint npc) || npc == 0) { shopNoNpc++; continue; }
+            // 攻坚商店等 .shp 没有 [NPC] 段（客户端按商店号直接打开），按 npc=0 收录，查询时按商店号回退。
+            uint npc = uint.TryParse(Section(sections, "NPC").Trim(), out uint shopNpc) ? shopNpc : 0;
+            if (npc == 0) shopNoNpc++;
             foreach (long commonId in SectionInts(sections, "show account common inventory item on itemshop"))
                 if (commonId > 0) commonItems.Add(commonId);
             shopCount++;

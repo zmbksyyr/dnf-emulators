@@ -22,6 +22,16 @@ public static class GuildClientPackets
         return Encoding.GetEncoding(54936, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
     }
     public static byte[] Accepted() => new byte[] { 1 };
+    public static byte[] UserChannelFound(byte serverGroup, string charName, byte channelGroup, byte channelNo)
+    {
+        var w = new List<byte> { 1, serverGroup };
+        PutText(w, charName, 50);
+        w.Add(channelGroup);
+        w.Add(channelNo);
+        return w.ToArray();
+    }
+    public static byte[] UserChannelNotFound(ushort error = 1)
+        => new byte[] { 0, (byte)(error & 0xFF), (byte)(error >> 8) };
     public static byte[] Rejected(ushort error = 0)
     {
         var w = new List<byte> { 0 };
@@ -45,7 +55,8 @@ public static class GuildClientPackets
         text = "";
         if (off + 4 > body.Length) return false;
         uint len = BitConverter.ToUInt32(body, off); off += 4;
-        if (len >= (uint)capacity || off + (int)len > body.Length) return false;
+        // 公会名上限为14字节时，实际客户端允许恰好14字节的申请包。
+        if (len > (uint)capacity || off + (int)len > body.Length) return false;
         if (len == 0) { text = ""; return true; }
         try { text = Gbk.GetString(body, off, (int)len); }
         catch (DecoderFallbackException) { return false; }
@@ -106,9 +117,13 @@ public static class GuildClientPackets
         {
             w.Add((byte)id); Wire.PutU32(w, 0); w.Add(0); Wire.PutU32(w, 0);
         }
-        // 100 客户端固定 28B 段
-        Wire.PutU32(w, 0); w.Add(0); Wire.PutU32(w, 0); w.Add(0);
-        Wire.PutU32(w, 0); Wire.PutU32(w, 0); Wire.PutU32(w, 0); Wire.PutU32(w, 0); Wire.PutU16(w, 0);
+        // 100 客户端固定 28B 段：Mileage U32+U8、U32+U8、推荐频道区服 U32、推荐频道号 U32、光环 U32*2、U16
+        Wire.PutU32(w, 0); w.Add(0);
+        Wire.PutU32(w, 0); w.Add(0);
+        // 旧存档只持久化了频道号，普通频道目录固定区服 99，补全区服便于立即显示
+        uint guildRegion = g.RecommendedRegion != 0 ? g.RecommendedRegion : (g.RecommendedChannel != 0 ? 99u : 0u);
+        Wire.PutU32(w, guildRegion); Wire.PutU32(w, g.RecommendedChannel);
+        Wire.PutU32(w, 0); Wire.PutU32(w, 0); Wire.PutU16(w, 0);
         w.Add(0); w.Add(0);
         Wire.PutU32(w, g.Tags);
         w.Add(g.RecruitmentMode);
@@ -118,10 +133,41 @@ public static class GuildClientPackets
         Wire.PutU32(w, CharStore.GuildLevelOf(g));
         w.AddRange(BitConverter.GetBytes(g.Experience));
         Wire.PutU32(w, 0);
+        Wire.PutU32(w, g.WeeklyContribution);
         Wire.PutU32(w, g.PublicFunds);
         Wire.PutU32(w, g.GuildCrystal);
         w.Add(0);
         return w.ToArray();
+    }
+
+    // N1820：单条大厅福利/公共制作进度（12B = U32 福利ID + U16 数量 + U16 0 + U32 截止Unix秒）。
+    public static byte[] BenefitInfo(uint benefitId, short countOrValue, long expireAt)
+    {
+        var w = new List<byte>(12);
+        WriteBenefitSlot(w, benefitId, countOrValue, expireAt);
+        return w.ToArray();
+    }
+
+    // N1821：全量福利快照（1080B = 40 公共槽 + 50 个人槽，每槽 12B）；当前仅接入守护石公共制作。
+    public static byte[] BenefitInfoAll(Guild g, DateTimeOffset now)
+    {
+        var w = new List<byte>(1080);
+        long unix = now.ToUnixTimeSeconds();
+        if (g.CrystalCraftBenefitId != 0 && g.CrystalCraftEndsAt > unix
+            && GuildRewardRules.TryGetCrystalCraft(g.CrystalCraftBenefitId, out _, out _, out ushort craftYield))
+            WriteBenefitSlot(w, g.CrystalCraftBenefitId, (short)craftYield, g.CrystalCraftEndsAt);
+        else
+            WriteBenefitSlot(w, 0, 0, 0);
+        for (int i = 1; i < 40 + 50; i++) WriteBenefitSlot(w, 0, 0, 0);
+        return w.ToArray();
+    }
+
+    private static void WriteBenefitSlot(List<byte> w, uint benefitId, short countOrValue, long expireAt)
+    {
+        Wire.PutU32(w, benefitId);
+        Wire.PutU16(w, unchecked((ushort)countOrValue));
+        Wire.PutU16(w, 0);
+        Wire.PutU32(w, (uint)Math.Clamp(expireAt, 0, uint.MaxValue));
     }
 
     // N1819：固定 128B，8 个设施行（ID/等级/升级截止/契约截止）。
@@ -532,7 +578,11 @@ public sealed partial class GameServer
     {
         await SendAsync(stream, s, 0, 70, GuildClientPackets.Info(g, grade), what + "-70");
         await SendAsync(stream, s, 0, 127, new byte[] { grade }, what + "-127");
-        if (hall) await SendAsync(stream, s, 0, 1819, GuildClientPackets.Hall(g), what + "-1819");
+        if (hall)
+        {
+            await SendAsync(stream, s, 0, 1819, GuildClientPackets.Hall(g), what + "-1819");
+            await SendAsync(stream, s, 0, 1821, GuildClientPackets.BenefitInfoAll(g, DateTimeOffset.UtcNow), what + "-1821");
+        }
     }
 
     private async Task SendGuildInfoToSessionAsync(GameSession target, Guild g, byte grade, string what)
@@ -541,6 +591,7 @@ public sealed partial class GameServer
         await SendToSessionAsync(target, 0, 70, GuildClientPackets.Info(g, grade), what + "-70");
         await SendToSessionAsync(target, 0, 127, new byte[] { grade }, what + "-127");
         await SendToSessionAsync(target, 0, 1819, GuildClientPackets.Hall(g), what + "-1819");
+        await SendToSessionAsync(target, 0, 1821, GuildClientPackets.BenefitInfoAll(g, DateTimeOffset.UtcNow), what + "-1821");
     }
 
     private async Task SendGuildActor2Async(GameSession target, string what)
@@ -564,11 +615,54 @@ public sealed partial class GameServer
     private async Task RestoreGuildInTownAsync(Stream stream, GameSession s)
     {
         if (s.Selected == null || s.Account == null) return;
-        var g = _store.GuildMembership(s.Selected.Id);
-        if (g == null) return;
+        var res = _store.AwardGuildAttendance(s.Selected);
+        if (res == null) return;
+        var g = res.Guild;
         byte grade = g.GradeOf(s.Selected.Id);
-        _log.Write($"DIAG guild-restore id={s.Selected.Id} guild={g.Id} master={g.Master} storedGrade={(g.Members.TryGetValue(s.Selected.Id, out var mem) ? mem.Grade : (byte)255)} grade={grade}");
+        _log.Write($"DIAG guild-restore id={s.Selected.Id} guild={g.Id} master={g.Master} storedGrade={(g.Members.TryGetValue(s.Selected.Id, out var mem) ? mem.Grade : (byte)255)} grade={grade} attendance={res.Granted} funds={g.PublicFunds} exp={g.Experience}");
         await SendGuildInfoAsync(stream, s, g, grade, "town-guild-restore");
+    }
+
+    private async Task AwardGuildDungeonClearAsync(Stream stream, GameSession s)
+    {
+        if (s.Selected == null || s.Account == null || s.DungeonEnteredAt == default) return;
+        try
+        {
+            var r = _store.AwardGuildDungeonClear(s.Selected, s.DungeonId, s.DungeonEnteredAt.UtcTicks);
+            if (r == null || !r.Granted) return;
+            await SendAsync(stream, s, 0, 70, GuildClientPackets.Info(r.Guild, r.Guild.GradeOf(s.Selected.Id)), "guild-clear70");
+            _log.Write($"DIAG guild-clear-award id={s.Selected.Id} guild={r.Guild.Id} dungeon={s.DungeonId} funds=+{r.AddedFunds} totalFunds={r.Guild.PublicFunds} coin=+{r.AddedCoin} exp={r.Guild.Experience} week={r.Guild.WeeklyContribution}");
+        }
+        catch (Exception ex)
+        {
+            _log.Write($"DIAG guild-clear-award-failed id={s.Selected.Id} dungeon={s.DungeonId} error={ex.GetType().Name}:{ex.Message}");
+        }
+    }
+
+    private async Task HandleRequestUserChannelAsync(Stream stream, GameSession s, byte[] body)
+    {
+        int off = 1;
+        if (body.Length < 5 || !GuildClientPackets.TryReadText(body, ref off, 49, out var name) || off != body.Length || name.Length == 0)
+        {
+            _log.Write($"DIAG user-channel-bad len={body.Length}");
+            await SendAsync(stream, s, 1, 798, GuildClientPackets.UserChannelNotFound(1), "user-channel-notfound798");
+            return;
+        }
+        byte serverGroup = body[0];
+        var target = _online.Values.FirstOrDefault(v => v != null && CurrentPlayer(v) && v.Stream != null && v.Selected != null
+            && v.Account == v.Selected.AccountId && string.Equals(v.Selected.Name, name, StringComparison.Ordinal));
+        if (target?.Selected is not { } selected)
+        {
+            _log.Write($"DIAG user-channel-missing from={s.Selected?.Id} name={name}");
+            await SendAsync(stream, s, 1, 798, GuildClientPackets.UserChannelNotFound(1), "user-channel-notfound798");
+            return;
+        }
+        var channel = ChannelOp1For(target);
+        byte channelGroup = channel[7];
+        byte channelNo = channel[9];
+        byte replyServerGroup = serverGroup != 0 ? serverGroup : channelGroup;
+        await SendAsync(stream, s, 1, 798, GuildClientPackets.UserChannelFound(replyServerGroup, selected.Name, channelGroup, channelNo), "user-channel798");
+        _log.Write($"DIAG user-channel from={s.Selected?.Id} target={selected.Id} name={selected.Name} sg={replyServerGroup} cg={channelGroup} ch={channelNo}");
     }
 
     private async Task HandleClientGuildAsync(Stream stream, GameSession s, ushort op, byte[] body)
@@ -676,8 +770,8 @@ public sealed partial class GameServer
                 case 339:
                 case 1761:
                 {
-                    var g = _store.GuildMembership(s.Selected.Id);
-                    if (g != null) await SendGuildInfoAsync(stream, s, g, g.GradeOf(s.Selected.Id), "guild-refresh");
+                    var res = _store.AwardGuildAttendance(s.Selected);
+                    if (res != null) await SendGuildInfoAsync(stream, s, res.Guild, res.Guild.GradeOf(s.Selected.Id), "guild-refresh");
                     break;
                 }
                 case 67:
@@ -1137,6 +1231,31 @@ public sealed partial class GameServer
                     _log.Write($"DIAG guild-memo id={s.Selected.Id} guild={r.Guild.Id}");
                     break;
                 }
+                case 824:
+                {
+                    if (body.Length != 0) { await SendAsync(stream, s, 1, 824, GuildClientPackets.Rejected(0), "guild-channel-bad824"); break; }
+                    uint channelId = 14;
+                    uint region = 99;
+                    if (_table != null && _table.TryGetChannelByPort(s.GamePort, out uint cidGroup, out uint cid) && cid <= 255)
+                    {
+                        channelId = cid;
+                        region = cidGroup;
+                    }
+                    (CharRow Row, Guild Guild) r;
+                    try { r = _store.SetGuildRecommendedChannel(s.Selected, region, channelId); }
+                    catch (GuildOpException ex)
+                    {
+                        _log.Write($"DIAG guild-channel-failed id={s.Selected.Id} error={ex.Message}");
+                        await SendAsync(stream, s, 1, 824, GuildClientPackets.Rejected(ex.Code), "guild-channel-reject824");
+                        if (ex.Announce) await SendAsync(stream, s, 0, 488, CrystalNotice488(ex.Message), "guild-channel-reject488");
+                        break;
+                    }
+                    await SendAsync(stream, s, 1, 824, GuildClientPackets.Accepted(), "guild-channel824");
+                    foreach (var online in OnlineGuildSessions(r.Guild))
+                        await SendToSessionAsync(online, 0, 70, GuildClientPackets.Info(r.Guild, r.Guild.GradeOf(online.Selected!.Id)), "guild-channel70");
+                    _log.Write($"DIAG guild-channel id={s.Selected.Id} guild={r.Guild.Id} channel={channelId}");
+                    break;
+                }
                 case 732:
                 {
                     int off = 0;
@@ -1228,7 +1347,7 @@ public sealed partial class GameServer
                 {
                     if (body.Length != 4) { await SendAsync(stream, s, 1, 346, GuildClientPackets.Rejected(0), "guild-donate-bad346"); break; }
                     int amount = BitConverter.ToInt32(body, 0);
-                    GuildGrowthResult r;
+                    GuildDonationResult r;
                     try { r = _store.DonateGuild(s.Selected, amount); }
                     catch (GuildOpException ex)
                     {
@@ -1241,7 +1360,7 @@ public sealed partial class GameServer
                     await SendAsync(stream, s, 1, 346, GuildClientPackets.Accepted(), "guild-donate346");
                     await SendAsync(stream, s, 0, 70, GuildClientPackets.Info(r.Guild, r.Guild.GradeOf(s.Selected.Id)), "guild-donate70");
                     await SendGuildBagAsync(stream, s, "guild-donate-bag");
-                    await SendAsync(stream, s, 0, 488, CrystalNotice488($"公会金币捐献成功。本服兼容金币基金余额：{r.Guild.Funds}金币。"), "guild-donate488");
+                    await SendAsync(stream, s, 0, 488, CrystalNotice488($"公会金币捐献成功：公会资金 +{r.AddedFunds}、公会经验 +{r.AddedExperience}、个人公会硬币 +{r.AddedCoin}。金币基金余额：{r.Guild.Funds}金币。"), "guild-donate488");
                     _log.Write($"DIAG guild-donated id={s.Selected.Id} guild={r.Guild.Id} amount={amount} fund={r.Guild.Funds}");
                     break;
                 }
@@ -1257,6 +1376,34 @@ public sealed partial class GameServer
                     if (body.Length != 69) { await SendAsync(stream, s, 1, 1762, GuildClientPackets.HallActionResult(0, 14), "guild-hall-bad1762"); break; }
                     uint action = BitConverter.ToUInt32(body, 13);
                     uint npc = BitConverter.ToUInt32(body, 17);
+                    if (action is 4 or 5)
+                    {
+                        uint benefitId = BitConverter.ToUInt32(body, 21);
+                        try
+                        {
+                            GuildCraftResult r = action == 4
+                                ? _store.StartGuildCrystalCraft(s.Selected, npc, benefitId)
+                                : _store.CancelGuildCrystalCraft(s.Selected, benefitId);
+                            await SendAsync(stream, s, 1, 1762, GuildClientPackets.HallActionResult(action, 0), "guild-hall1762");
+                            await SendAsync(stream, s, 0, 70, GuildClientPackets.Info(r.Guild, r.Guild.GradeOf(s.Selected.Id)), "guild-craft70");
+                            await SendAsync(stream, s, 0, 1819, GuildClientPackets.Hall(r.Guild), "guild-craft1819");
+                            await SendAsync(stream, s, 0, 1820,
+                                action == 4 ? GuildClientPackets.BenefitInfo(r.BenefitId, (short)r.Yield, r.EndsAt) : GuildClientPackets.BenefitInfo(benefitId, 0, 0),
+                                action == 4 ? "guild-craft-start1820" : "guild-craft-cancel1820");
+                            await SendAsync(stream, s, 0, 1821, GuildClientPackets.BenefitInfoAll(r.Guild, DateTimeOffset.UtcNow), "guild-craft1821");
+                            if (action == 4)
+                                _log.Write($"DIAG guild-craft-start id={s.Selected.Id} guild={r.Guild.Id} benefit={benefitId} yield={r.Yield} funds={r.Guild.PublicFunds} ends={r.EndsAt}");
+                            else
+                                _log.Write($"DIAG guild-craft-cancel id={s.Selected.Id} guild={r.Guild.Id} benefit={benefitId}");
+                        }
+                        catch (GuildOpException ex)
+                        {
+                            _log.Write($"DIAG guild-hall-failed id={s.Selected.Id} action={action} benefit={benefitId} error={ex.Message}");
+                            await SendAsync(stream, s, 1, 1762, GuildClientPackets.HallActionResult(action, 14), "guild-hall-reject1762");
+                            await SendAsync(stream, s, 0, 488, CrystalNotice488(ex.Message), "guild-hall-reject488");
+                        }
+                        break;
+                    }
                     if (action == 1 && npc == 400001060 && body.AsSpan(21).IndexOfAnyExcept((byte)0) < 0)
                     {
                         GuildGrowthResult r;
@@ -1340,7 +1487,7 @@ public sealed partial class GameServer
                         return;
                     }
                     if (s.Phase != "Town") { await SendAsync(stream, s, 1, 17, GuildClientPackets.Rejected(0), "guild-chat-not-town17"); await SendAsync(stream, s, 0, 488, CrystalNotice488("当前角色尚未就绪，请进入城镇后再进行公会操作。"), "guild-chat-not-town488"); return; }
-                    GuildGrowthResult r;
+                    GuildDonationResult r;
                     try { r = _store.DonateGuild(s.Selected, amount); }
                     catch (GuildOpException ex)
                     {
@@ -1352,7 +1499,7 @@ public sealed partial class GameServer
                     await SendAsync(stream, s, 1, 17, GuildClientPackets.Accepted(), "guild-chat-donate17");
                     await SendAsync(stream, s, 0, 70, GuildClientPackets.Info(r.Guild, r.Guild.GradeOf(s.Selected.Id)), "guild-chat-donate70");
                     await SendGuildBagAsync(stream, s, "guild-chat-donate-bag");
-                    await SendAsync(stream, s, 0, 488, CrystalNotice488($"公会金币捐献成功。本服兼容金币基金余额：{r.Guild.Funds}金币。"), "guild-chat-donate488");
+                    await SendAsync(stream, s, 0, 488, CrystalNotice488($"公会金币捐献成功：公会资金 +{r.AddedFunds}、公会经验 +{r.AddedExperience}、个人公会硬币 +{r.AddedCoin}。金币基金余额：{r.Guild.Funds}金币。"), "guild-chat-donate488");
                     return;
                 }
                 valid = TryGuildCommandAmount(text, "/公会扩容 ", out amount) && amount is 500 or 700 or 1000;

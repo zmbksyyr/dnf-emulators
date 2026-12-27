@@ -111,9 +111,42 @@ foreach(int n in new[]{2,3,4}){
  }
  b.Selected=saved;
  run.Cleared.Add(dungeon);
- foreach(var p in team){p.SettlementPublished=p.FreeCardClaimed=true;}
+ // Opening the card panel is too early to be the only F12 notification.
+ // Simulate the movie, a manual flip and the remaining players timing out.
+ int Frames(GameSession viewer,int kind,int op){
+  var bytes=((MemoryStream)viewer.Stream).ToArray();int result=0;
+  for(int i=0;i<bytes.Length;i+=ToInt32(bytes,i+3))
+   if(bytes[i]==kind && ToUInt16(bytes,i+1)==op)result++;
+  return result;
+ }
+ foreach(var p in team){p.SettlementPublished=true;p.CardEquipment=100250661;}
+ var delayed=mode==1 ? team.Last() : null;
+ foreach(var p in team){
+  await Op(p,69,[]);
+  if(p!=delayed)await Op(p,70,[]);
+  await Op(p,1645,[1]);
+  Check(Frames(p,0,261)==(p==delayed?0:1) && Frames(p,1,1645)==1,"initial options and movie acknowledgement");
+ }
+ await Op(a,71,[0,0]);
+ Check(a.FreeCardClaimed && !b.FreeCardClaimed && Frames(a,0,261)==1,"partial flip");
+ foreach(int seconds in new[]{12,18,90})
+  await Call("MaybeAutomaticCardAsync",a.Stream,a,DateTimeOffset.UtcNow.AddSeconds(seconds));
+ Check(team.All(p=>p.FreeCardClaimed) && Frames(a,0,261)==2,"late panel does not block leader");
+ var rewards=team.Select(p=>db.FindCharacter(p.Selected.Id).StateJson).ToArray();
+ if(delayed!=null){
+  Check(!delayed.CardLayoutReady && Frames(delayed,0,261)==0,"no unsolicited card UI");
+  await Op(delayed,70,[]);
+ }
+ await Op(a,71,[0,0]);
+ await Call("MaybeAutomaticCardAsync",a.Stream,a,DateTimeOffset.UtcNow.AddSeconds(100));
+ Check(team.Select(p=>db.FindCharacter(p.Selected.Id).StateJson).SequenceEqual(rewards),"late layout and duplicate flip preserve rewards");
+ Check(team.All(p=>p.Phase=="Dungeon" && p.FreeCardClaimed && Frames(p,0,261)==2 &&
+      Frames(p,1,72)==0),"refresh options exactly once without automatic exit");
  await Op(b,72,[2,2,1]);Check(team.All(p=>p.Phase=="Dungeon"),"member forced return");
  await Op(a,72,[2,2,1]);
  Check(team.All(p=>p.Phase=="Town" && p.SpecialRunKind==0 && p.MapId==0 && p.Evildom==null),"final return");
+ int scenes=Frames(b,0,23);
+ await Op(b,42,[]);
+ Check(Frames(b,0,23)==scenes && b.Phase=="Town","late exit must not load another town");
  Console.WriteLine($"PASS throne={dungeon} players={n} entry={first.Id} next={next.Id} split reunion paid free");
 }

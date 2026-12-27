@@ -340,6 +340,7 @@ public sealed partial class GameServer
         var notices = new List<CashCartNotice>();
         var staleCoinSlots = new HashSet<int>();
         var couponUpdates = new List<(int Slot, long ItemId, long Remaining)>();
+        var springMilestones = new List<int>();
         if (!CurrentPlayer(s) || s.Account!=s.Selected?.AccountId || s.Selected==null)
         {
             await RejectAsync(20,firstCommodity,"context","context");
@@ -462,8 +463,10 @@ public sealed partial class GameServer
             if(packs.Length>0 && (premiums.Count>0 || kingPacks!=0 || packs.Any(code=>!PackAllowed(code))))
             { await RejectAsync(20,firstCommodity,"festival","festival-unavailable-or-mixed-contract"); return; }
             var bonuses=new List<(int Slot,long Item,long Count)>();
-            var saved=_store.CommitCart(s.Selected,inv,avatars,(int)total,premiums,goldCost,kingPacks==1,lines.Sum(l=>MileageShop.Earn(l.Commodity,l.Offer.Cera)),firstCommodity==102401,packs,bonuses);
+            var cartResult=_store.CommitCart(s.Selected,inv,avatars,(int)total,premiums,goldCost,kingPacks==1,lines.Sum(l=>MileageShop.Earn(l.Commodity,l.Offer.Cera)),firstCommodity==102401,packs,bonuses);
+            var saved=cartResult.Row;
             if(saved==null){await RejectAsync(20,firstCommodity,"changed","cart");return;}
+            springMilestones=cartResult.Spring2022Milestones;
             foreach(var group in bonuses.GroupBy(x=>x.Slot))
             {
                 var last=group.Last();
@@ -513,7 +516,7 @@ public sealed partial class GameServer
             if (skillTreeUnlocked && s.Selected != null)
             {
                 await SendAsync(stream, s, 0, 2, UserInfo637For(s, 2), "buy-cerashop64-skilltree-mode0");
-                await SendAsync(stream, s, 0, 19, Packets.SkillInfoTrees(CharStore.GetSkillTreeSnapshots(s.Selected)), "buy-cerashop64-skilltree-skills19");
+                await SendAsync(stream, s, 0, 19, Packets.SkillInfoTrees(CharStore.GetSkillTreeSnapshots(s.Selected, SkillMasterForDisplay(s))), "buy-cerashop64-skilltree-skills19");
             }
         }
         foreach(int slot in staleCoinSlots)
@@ -550,5 +553,28 @@ public sealed partial class GameServer
         if(total>0)await SendMileageAsync(stream,s);
         if (premiumChanged) await SendPremiumContractsAsync(stream, s);
         await SendAsync(stream, s, 0, 53, Wallet53(s,newCera), "buy-cerashop64-noti53");
+        if (springMilestones.Count > 0 && s.Selected != null)
+            await SendSpring2022MilestoneMailsAsync(s.Selected.Id, s.Selected.AccountId, springMilestones);
+    }
+
+    private async Task SendSpring2022MilestoneMailsAsync(int charId, string accountId, List<int> milestones)
+    {
+        if (milestones.Count == 0) return;
+        var st = await EnsureAuctionStateAsync();
+        var mails = new List<AuctionMail>();
+        await _auctionLock.WaitAsync();
+        try
+        {
+            foreach (int milestone in milestones)
+            {
+                var mail = AppendAuctionMail(st, charId, accountId, "赛丽亚", "2022新春礼包累计奖励",
+                    $"您已累计购买2022新春礼包达到 {milestone} 套，获得2022年新春至尊称号礼盒和2022年新春至尊宠物自选礼盒。",
+                    0, 0, new List<(long, long)> { (490710562L, 1L), (490710565L, 1L) });
+                mails.Add(mail);
+            }
+        }
+        finally { _auctionLock.Release(); }
+        await AlarmMailboxAsync(charId);
+        _log.Write($"DIAG spring2022-milestone-mail char={charId} milestones=[{string.Join(",", milestones)}] mails=[{string.Join(",", mails.Select(m => m.Id))}]");
     }
 }

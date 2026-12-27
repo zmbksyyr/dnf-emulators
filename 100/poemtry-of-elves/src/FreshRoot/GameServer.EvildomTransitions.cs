@@ -10,6 +10,9 @@ public sealed partial class GameServer {
  private async Task<bool> FinishEvildomRewardsAsync(GameSession[] party){
   foreach(var p in party){
    if(!p.SettlementPublished)await SpecialDispatchAsync(p,"evildom-transition",46,Array.Empty<byte>());
+   // Modern raids deliver every phase reward through N588/N587/651/652.
+   // Never auto-claim them on the generic evildom/return path.
+   if(p.SpecialRunKind is 8 or 9 or 10 or 12)continue;
    if(!p.FreeCardClaimed){p.CardLayoutReady=true;if(!await ClaimFreeCardAsync(p.Stream,p,"evildom-transition")){
      // A reserved raid final survives exit and will be retried on character select.
      if(p.RaidFinalKey!=null && p.Selected.StateJson.Contains(p.RaidFinalKey,StringComparison.Ordinal))continue;
@@ -23,6 +26,8 @@ public sealed partial class GameServer {
   foreach(var p in party){
    p.PreDungeonTown=67;p.PreDungeonArea=2;p.PreDungeonX=468;p.PreDungeonY=208;p.PreDungeonDir=5;
    p.KnownTownActors.Clear();await SpecialDispatchAsync(p,remote,42,Array.Empty<byte>());
+   p.ReturnedFromEvildom=true;
+   p.CardRound=null;p.CardScrollReady=p.CardLayoutReady=false;
    p.DungeonId=0;p.MapId=0;p.AutoCardDue=default;p.PlayerDead=false;p.SettlementStarted=p.SettlementPublished=false;
    await SendSpecialRunningAsync(p.Stream,p);
   }
@@ -49,9 +54,8 @@ public sealed partial class GameServer {
    if(!shape||party.Length==0||party[0]!=s||!EvildomPartyCleared(s,party)){
     await SendAsync(stream,s,1,72,new byte[]{0,20,0,body.Length>1?body[1]:(byte)0},"evildom-choice-denied72");return true;
    }
-   // A completed throne has no next sector. Finish the leader's explicit
-   // town choice even when the client sends only 02 02 01 after cards.
-   bool finalTown=s.Evildom.Completed && body[1]==2 && party.All(p=>p.SettlementPublished && p.FreeCardClaimed);
+   // V34 can stop after 02 02 01 on a side room as well as the throne.
+   bool finalTown=body[1]==2 && party.All(p=>p.SettlementPublished && p.FreeCardClaimed);
    _log.Write($"DIAG evildom-choice char={s.Selected.Id} body={Convert.ToHexString(body)} finalTown={finalTown}");
    if(body[0]==2&&!finalTown){await SendAsync(stream,s,1,72,new byte[]{1,2,body[1]},"evildom-choice-preview72");return true;}
    if(!await FinishEvildomRewardsAsync(party)){await SendAsync(stream,s,1,72,new byte[]{0,22,0,body[1]},"evildom-choice-reward-full72");return true;}

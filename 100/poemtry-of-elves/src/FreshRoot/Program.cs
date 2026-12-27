@@ -30,8 +30,8 @@ public static class Program
 				root = Path.GetFullPath(args[num + 1]);
 			}
 			Directory.CreateDirectory(root);
-			FileLog fileLog = new FileLog(root);
 			string text = args.FirstOrDefault() ?? "status";
+			FileLog fileLog = new FileLog(root, backgroundConsole: text == "run");
 			AppConfig appConfig = AppConfig.Load(root, fileLog);
 			int num2 = Array.IndexOf(args, "--game-ip");
 			if (num2 >= 0)
@@ -63,7 +63,10 @@ public static class Program
 			}
 			switch (text)
 			{
+			case "check-update":
+				return await ServerUpdates.Check(root, fileLog);
 			case "run":
+				if (await ServerUpdates.BeforeStart(root, fileLog, args) is int exitCode) return exitCode;
 				fileLog.Write("DIAG blade2021 enabled=" + Blade2021.Enabled);
 				return await RunAsync(root, appConfig, fileLog);
 			case "start":
@@ -102,7 +105,7 @@ public static class Program
 				return 0;
 			}
 			default:
-				Console.WriteLine("Commands: run | start | stop | status | preflight | initialize-db | validate-db | create-account <account> <password>");
+				Console.WriteLine("Commands: run | check-update | start | stop | status | preflight | initialize-db | validate-db | create-account <account> <password>");
 				Console.WriteLine("Options: --root <dir>  --game-ip <ip>  (overrides config.json publicAddress for run)");
 				return 1;
 			}
@@ -131,6 +134,7 @@ public static class Program
 		PvfResources.Initialize(cfg, log, root);
 		CharStore charStore = new CharStore(cfg, log, root);
 		// 点券是账号级的：启动时把同一账号下各角色的余额对齐成该账号最大值（幂等）。
+		charStore.BackfillMythOptions();
 		charStore.AlignAccountCera();
 		// File mode must not retry an unavailable database for each warmup module.
 		if (charStore.PostgresUp)
@@ -152,6 +156,7 @@ public static class Program
 			int emblemCount = EmblemCatalog.Warmup();
 			int enchantCount = EnchantCatalog.Warmup();
 			int giftCount = GiftCatalog.Warmup();
+			int avatarConvertCount = AvatarConversionCatalog.Warmup();
 			int cargoCount = AccountCargoPolicy.Warmup();
 			int growthCount = GrowthBoosterCatalog.Warmup();
 			int battlePassCount = BattlePassCatalog.Warmup();
@@ -161,7 +166,7 @@ public static class Program
 			string specialRewardReport = SpecialRewardCatalog.Warmup()+" "+SpecialRewardCatalog.BuildReport;
 			string bossDropReport = BossDropCatalog.Warmup()+" "+BossDropCatalog.BuildReport;
 			string assetReport = PvfAssetCache.WarmupAll();
-			log.Write($"DIAG pvf-cache warmup autogen=[{autoReport}] noDrop={noDropCount} quests={questCount} skills={skillCount} equip=[{equipReport}] npcQuests={npcQuestCount} pastQuests={pastQuestCount} rewards={rewardCount} shops={shopCount} emblems={emblemCount} enchants={enchantCount} gifts={giftCount} cargoPolicy={cargoCount} growth={growthCount} battlePass={battlePassCount} namedMonsters={namedMonsterCount} talisman=[{talismanPoolReport}] runeBoxes=[{runeBoxReport}] specialRewards=[{specialRewardReport}] bossDrops=[{bossDropReport}] {assetReport} ms={cacheWatch.ElapsedMilliseconds}");
+			log.Write($"DIAG pvf-cache warmup autogen=[{autoReport}] noDrop={noDropCount} quests={questCount} skills={skillCount} equip=[{equipReport}] npcQuests={npcQuestCount} pastQuests={pastQuestCount} rewards={rewardCount} shops={shopCount} emblems={emblemCount} enchants={enchantCount} gifts={giftCount} avatarConversions={avatarConvertCount} cargoPolicy={cargoCount} growth={growthCount} battlePass={battlePassCount} namedMonsters={namedMonsterCount} talisman=[{talismanPoolReport}] runeBoxes=[{runeBoxReport}] specialRewards=[{specialRewardReport}] bossDrops=[{bossDropReport}] {assetReport} ms={cacheWatch.ElapsedMilliseconds}");
 		}
 		catch (Exception ex)
 		{
@@ -209,8 +214,10 @@ public static class Program
 				cts.Cancel();
 			};
 			ChannelServer channelServer = new ChannelServer(cfg, channelTable, log, (ChanDef _) => 0u);
-			AuthPending pending = new AuthPending();
+			AuthPending pending = AuthPending.Load(root, log);
 			GameServer game = new GameServer(cfg, charStore, log, pending, channelTable, new ChannelHandoff(log));
+			_ = game.MonitorDispatchAsync(cts.Token);
+			_ = Task.Run(() => ServerUpdates.Monitor(root, log, cts.Token));
 			game.StartAuctionBot();
 			AuthHttpHost authHost = new AuthHttpHost(charStore, log, pending, game);
 			Task task = authHost.RunAsync(cts.Token);
@@ -249,6 +256,7 @@ public static class Program
 		{
 			if (cts != null)
 			{
+				cts.Cancel();
 				((IDisposable)cts).Dispose();
 			}
 		}

@@ -87,8 +87,6 @@ public static partial class GiftCatalog
     }
     internal static bool RetiredEventItem(long item) => item is 490016725 or 490021624;
     public static bool Contains(long id)=>Definition(id,out _);
-    // 满级邮件发放的礼盒：免费开启，忽略 PVF 的 [need material] 材料要求。
-    private static readonly HashSet<long> IssuedFreeBoxes=new(){CharStore.HighestWeaponBox,CharStore.HighestArmorBoxCloth,CharStore.HighestArmorBoxLeather,CharStore.HighestArmorBoxLight,CharStore.HighestArmorBoxHeavy,CharStore.HighestArmorBoxPlate,CharStore.HighestAccessoryBox,CharStore.HighestSpecialBox};
     public static Plan Build(CharRow row,byte[] body,ushort opcode,long now)
     {
         if(opcode==510||body.Length<6)return BuildOne(row,body,opcode,now);
@@ -134,19 +132,17 @@ public static partial class GiftCatalog
         string minimum=Section(text,"minimum level"),maximum=Section(text,"maximum level");
         if((int.TryParse(minimum,out var min)&&row.Level<min)||(int.TryParse(maximum,out var max)&&row.Level>max))
             throw new InvalidDataException("Character level does not meet this gift's requirement");
-        // [need material] <道具ID> <数量> ...：开盒时会校验并扣除这些材料。
-        // 满级邮件发放的最高天礼盒（CharStore.Level100Mail）是服务端自己发出的，
-        // 其 PVF 材料要求（诺斯匹斯的文书 10313056 ×400）属于官服的兑换途径，
-        // 若照常校验，免费的礼盒会全部被拒，且客户端只会提示“物品栏空间不足”。
-        long[] need=source.ItemId==490022823||Stella21.Items.Any(x=>x.Id==source.ItemId)||SeasonCatalog.Purchased(source.ItemId)||IssuedFreeBoxes.Contains(source.ItemId)||Section(text,"need material").Length==0?Array.Empty<long>():Numbers(Section(text,"need material"));
-        // NPC purchases already consumed this exact item price. Never waive unrelated recipe inputs.
-        if(need.Length>0 && (NpcShopCatalog.Current.MatchesMaterialPrice(source.ItemId,need) ||
-            IsIssuedReward(row,source.ItemId,need))) need=[];
-        // The spring package supplies two boxes and two cubes. Older builds spent both
-        // cubes on the first box. Still require and consume one actual box per selection.
-        if(source.ItemId==490710478 && need is [490710480,2])
-            need=inventory.Any(x=>x.ItemId==490710480 && x.Count>0)?[490710480,1]:[];
-        if(need.Length%2!=0 || need.Any(v=>v<=0))throw new InvalidDataException("Malformed gift material list");
+        // [need material] <道具ID> <数量> ... 是商店/兑换购买价格元数据；
+        // 110 官方 LocalPvfGiftBoxCatalog 同样只校验格式，开启已拥有的礼盒时不再二次收费。
+        // 否则用凭证兑换的礼盒（如梦幻克隆装扮礼盒(武器) 490710492 的 490709628×4）会被重复扣材料。
+        string materialText=Section(text,"need material");
+        long[] declaredNeed=materialText.Length==0?Array.Empty<long>():Numbers(materialText);
+        if(declaredNeed.Length%2!=0 || declaredNeed.Any(v=>v<=0))throw new InvalidDataException("Malformed gift material list");
+        // 遗留例外：新春次元晶块特别礼盒 490710478 开启仍消耗 1 个次元结晶体（PVF 写 2）。
+        long[] need=source.ItemId==490710478 && declaredNeed is [490710480,2]
+            ? (inventory.Any(x=>x.ItemId==490710480 && x.Count>0)?[490710480,1]:[])
+            : Array.Empty<long>();
+
         for(int i=0;i<need.Length;i+=2)
             if(inventory.Where(x=>x.ItemId==need[i]).Sum(x=>x.Count)<need[i+1])
                 throw new MissingMaterial(need[i],need[i+1]);
@@ -345,8 +341,12 @@ public static partial class GiftCatalog
                         }
                         if(free<0)throw new InvalidDataException("Main inventory is full");
                         inventory.Add((free,reward.Item,equipment?1:reward.Count));
-                        if(equipment && (reward.Upgrade>0||reward.Separate>0))
-                            craftAdds[free]=new CharStore.CraftState(reward.Item,Upgrade:reward.Upgrade,Forge:reward.Separate);
+                        // The count stays one. The instance's quality seed must already
+                        // exist when the first inventory delta is projected.
+                        if(equipment && !RestrictedChoiceBox(source.ItemId) &&
+                            !JadeInventory.IsJade(reward.Item) && !JadeInventory.IsCompass(reward.Item))
+                            craftAdds[free]=new CharStore.CraftState(reward.Item,Upgrade:reward.Upgrade,
+                                Quality:DungeonRewards.NewQuality(),Forge:reward.Separate);
                     }
                 }
             }

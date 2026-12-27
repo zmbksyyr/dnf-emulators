@@ -84,7 +84,7 @@ public sealed partial class GameServer
     private async Task RefreshHopeAsync(Stream stream,GameSession s)
     {
         if(s.Selected is not {} row)return;
-        await SendAsync(stream,s,0,537,CharStore.HopeEntryCounts(row,DateTimeOffset.UtcNow),"hope-count537");
+        await SendAsync(stream,s,0,537,CharStore.HopeEntryCounts(row,DateTimeOffset.UtcNow,_store.UnlimitedEntries),"hope-count537");
         await SendAsync(stream,s,0,707,Array.Empty<byte>(),"hope-weekly707");
     }
 

@@ -11186,7 +11186,7 @@ public static partial class Packets
 			(0, 0L, gold),
 			(1, 1L, inventory.Where(i=>i.ItemId==1).Sum(i=>i.Count))
 		};
-		list.AddRange(inventory.Where(i=>i.ItemId!=1).OrderBy(((int Slot, long ItemId, long Count) i) => i.Slot));
+		list.AddRange(inventory.Where(i=>i.ItemId!=1 && !CharStore.IsPvfAccountMaterial(i.ItemId)).OrderBy(((int Slot, long ItemId, long Count) i) => i.Slot));
 		List<byte> list2 = new List<byte> { 0 };
 		Wire.PutU16(list2, extraSlots);
 		Wire.PutU16(list2, (ushort)list.Count);
@@ -11283,6 +11283,8 @@ public static partial class Packets
 	{
 		if (enchant == null || itemId <= 0) return;
 		if (!enchant.TryGetValue(key, out var e) || e.Item!=itemId) return;
+		if (e.Myth is { Length: 10 } && row.Length >= baseOffset + 119)
+			Convert.FromHexString(e.Myth).CopyTo(row, baseOffset + 114);
 		// 强化等级 raw[10]；增幅/异次元属性 raw[19]（128 表示锁定/净化中）与 raw[20..21] 数值。
 		// 与穿戴 115B 行（Mode1 array4[9]/[27]/[28]）及账号金库 153B 行（core[10]/[19]/[20]）同布局。
 		if (e.Upgrade != 0) row[baseOffset + 10] = (byte)e.Upgrade;
@@ -11565,7 +11567,7 @@ public static partial class Packets
 				Wire.PutU16(list, (ushort)secondSkill);
 				list.Add((byte)Math.Clamp(secondLevel, 0, 255));
 			}
-		list.AddRange(new byte[21]);
+		list.AddRange(new byte[Mode1TrailerSize]);
 		byte[] array2 = list.ToArray();
 		BitConverter.GetBytes(ClientExperience(level, totalExp)).CopyTo(array2, 28);
 		byte[] stats = CharacterStats.BuildStatsBlock(job, level, growType);
@@ -11583,6 +11585,34 @@ if (buffSkill > 0)
 	if (buffAt + 2 <= array2.Length) BitConverter.GetBytes((ushort)buffSkill).CopyTo(array2, buffAt);
 }
 		return array2;
+	}
+
+	private const int Mode1TrailerSize = 21;
+
+	// V34 N2/3 (336CE60) shares N2/1's actor, stats, variable equipment and
+	// both skill trees. Find their boundary from the fixed-size skill entries
+	// after all dye, socket, pet, talisman, rune and jade insertions.
+	internal static byte[] PlayerInspection(byte[] actor, int activeCount, int inactiveCount)
+	{
+		const int actorId = 5 + 21, inspectId = 5 + 27;
+		const int buffSize = 3; // U16 skill + U8 empty registration list, only in mode 1
+		int end = actor.Length - Mode1TrailerSize;
+		int skills = end - 2 - 3 * (activeCount + inactiveCount);
+		int buff = skills - (buffSize + 16 + 1); // shared 16 bytes and U8 tree selector
+		if ((uint)activeCount > 255 || (uint)inactiveCount > 255 || buff < 140 ||
+		    actor[0] != 1 || actor[1] != 1 || actor[2] != 0 || actor[buff + 2] != 0 ||
+		    actor[skills] != activeCount || actor[skills + 1 + 3 * activeCount] != inactiveCount)
+			return Array.Empty<byte>();
+
+		// Empty optional sections after the two trees: U8 flag, 3 U32 + 4 U8
+		// and U8 count, U32, U16 + U32 + empty string + 2 U8, then three lists.
+		const int inspectTrailer = 1 + 17 + 4 + 12 + 4 + 1 + 1;
+		byte[] result = new byte[inspectId + (end - actorId) - buffSize + inspectTrailer];
+		actor.AsSpan(0, 5).CopyTo(result);
+		result[0] = 3;
+		actor.AsSpan(actorId, buff - actorId).CopyTo(result.AsSpan(inspectId));
+		actor.AsSpan(buff + buffSize, end - buff - buffSize).CopyTo(result.AsSpan(inspectId + buff - actorId));
+		return result;
 	}
 
 	public static byte[] ItemUpdate14A()

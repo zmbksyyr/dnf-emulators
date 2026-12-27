@@ -38,13 +38,23 @@ public sealed partial class CharStore
         }
     }
 
+    // Phase-one clear rewards are persisted as pending loot too, but they must
+    // not touch the weekly clear counters owned by ReserveRaidCard.
+    internal CharRow ReserveRaidStage(CharRow row,string key,(uint Item,uint Count)[] items,int gold)
+    {
+        if(items is not { Length: >0 })return null;
+        return SaveRaidReservation(row,JsonNode.Parse(row.StateJson)!.AsObject(),key,items,gold);
+    }
+
     internal CharRow RecoverRaidCards(CharRow row,string only=null)
     {
         if(!row.StateJson.Contains("\"raid_pending\"",StringComparison.Ordinal))return row;
         if(JsonNode.Parse(row.StateJson)?["raid_pending"] is not JsonObject pending)return row;
         foreach(var (key,value) in pending)
         {
-            if((only!=null && only!=key) || !key.StartsWith("raid-final:",StringComparison.Ordinal))continue;
+            bool wanted=only!=null ? key==only :
+                key.StartsWith("raid-final:",StringComparison.Ordinal)||key.StartsWith("raid-p1:",StringComparison.Ordinal);
+            if(!wanted)continue;
             var items=value?["items"]?.Deserialize<uint[][]>();
             if(items is not {Length:>0} || items.Any(x=>x.Length!=2 || x[0]==0 || x[1]==0))continue;
             var saved=GrantDungeonLoot(row,key,items.Select(x=>((long)x[0],(long)x[1])).ToList(),value["gold"].GetValue<int>());
@@ -70,113 +80,227 @@ public sealed partial class GameServer
         8=>p.Ozma,9=>p.Prey,10=>p.Sirocco,12=>p.CosmoFiend,_=>null
     };
 
-    private static (uint Item,uint Count)[] RollRaidFinal(GameSession winner,GameSession member)
+    private static RaidRewardMode SiroccoRewardMode(GameSession winner)
+    {
+        var run=winner.Sirocco!;
+        if(run.TrialMode)
+            return run.SquadMode || winner.DungeonId is >=100000447 and <=100000476
+                ? RaidRewardMode.Squad : RaidRewardMode.Guide;
+        return run.FirstGate==SiroccoRun.HardGate || winner.DungeonId is (>=100000343 and <=100000372) or 100000550
+            ? RaidRewardMode.Hard : RaidRewardMode.Normal;
+    }
+
+    private static RaidRewardMode OzmaRewardMode(uint dungeon)=>
+        OzmaRun.IsGuideDungeon(dungeon) ? RaidRewardMode.Guide
+        : OzmaRun.IsSquadDungeon(dungeon) ? RaidRewardMode.Squad
+        : RaidRewardMode.Normal;
+
+    private static RaidRewardMode CosmoRewardMode(uint dungeon)=>
+        CosmoFiendWarRun.IsGuideMap(dungeon)||CosmoFiendWarRun.IsSoloMap(dungeon)
+            ? RaidRewardMode.Guide : RaidRewardMode.Normal;
+
+    private static RaidStageRewards RollRaidStage(GameSession winner,GameSession member,int stage,bool final)
     {
         switch(winner.SpecialRunKind)
         {
-            case 8:return RollOzmaFinal(winner.DungeonId);
+            case 8:
+            {
+                var mode=OzmaRewardMode(winner.DungeonId);
+                return RaidRewardCatalog.RollChannels("ozma",mode,stage);
+            }
             case 9:
+            {
                 // Sky Nest is a raid objective. Personal phase-one credits stay individual.
                 uint id=(uint)member.Selected.Id;
                 winner.Prey.ClearedP2BossByChar.Add(id);
-                if(!winner.Prey.RewardEligible(id))return [];
-                uint stones=Random.Shared.Next(100) switch {<10=>24u,<40=>13u,<70=>12u,_=>11u};
-                return [(10308807,150),(10308559,stones)];
-            case 10:return (SiroccoRun.IsTeamMap(winner.DungeonId) ? winner.Sirocco.FlipEligible(member.Selected.Id) : winner.Sirocco.Cleared.Count>=2) ? RollSiroccoFinal() : [];
+                if(!winner.Prey.RewardEligible(id))return new(Array.Empty<(uint,uint)>(),Array.Empty<(uint,uint)>());
+                var mode=winner.Prey.GuideMode?RaidRewardMode.Guide:RaidRewardMode.Normal;
+                return RaidRewardCatalog.RollChannels("prey",mode,2);
+            }
+            case 10:
+            {
+                var run=winner.Sirocco;
+                bool eligible=!final ||
+                    (SiroccoRun.IsTeamMap(winner.DungeonId)
+                        ? run.FlipEligible(member.Selected.Id)
+                        : run.Cleared.Count>=2);
+                if(!eligible)return new(Array.Empty<(uint,uint)>(),Array.Empty<(uint,uint)>());
+                var mode=SiroccoRewardMode(winner);
+                return RaidRewardCatalog.RollChannels("sirocco",mode,stage);
+            }
             case 12:
-                bool solo=CosmoFiendWarRun.IsGuideMap(winner.DungeonId)||CosmoFiendWarRun.IsSoloMap(winner.DungeonId);
-                uint amount=solo ? (Random.Shared.Next(100)<10?12u:(uint)Random.Shared.Next(6,10))
-                    : (Random.Shared.Next(100)<10?20u:(uint)Random.Shared.Next(11,14));
-                return [(10308807,solo?75u:100u),(10306750,amount)];
-            default:return [];
+            {
+                var mode=CosmoRewardMode(winner.DungeonId);
+                return RaidRewardCatalog.RollChannels("fiendwar",mode,1);
+            }
+            default:return new(Array.Empty<(uint,uint)>(),Array.Empty<(uint,uint)>());
         }
     }
 
-    // Only the first successful MarkCleared for the final boss calls this method.
-    // Native card slots are squad-local. Other squads get their roll directly.
-    private async Task SettleOtherRaidSquadsAsync(GameSession winner)
+    private static DateTimeOffset RaidStageStart(GameSession winner)=>ModernRun(winner) switch
+    {
+        SiroccoRun si=>si.PhaseStartedAt,
+        OzmaRun oz=>oz.PhaseStartedAt,
+        PreyRun pr=>pr.StartedAt,
+        CosmoFiendWarRun cf=>cf.StartedAt,
+        _=>DateTimeOffset.UtcNow
+    };
+
+    private static RaidRewardMode ActiveRewardMode(GameSession winner)=>winner.SpecialRunKind switch
+    {
+        8=>OzmaRewardMode(winner.DungeonId),
+        9=>winner.Prey!.GuideMode?RaidRewardMode.Guide:RaidRewardMode.Normal,
+        10=>SiroccoRewardMode(winner),
+        12=>CosmoRewardMode(winner.DungeonId),
+        _=>RaidRewardMode.Normal
+    };
+
+    private static bool RaidStageEligible(GameSession winner,GameSession p,int stage,bool final)
+    {
+        if(!final)return true;
+        if(winner.SpecialRunKind==9 && winner.Prey is {} prey)
+        {
+            prey.ClearedP2BossByChar.Add((uint)p.Selected.Id);
+            return prey.RewardEligible((uint)p.Selected.Id);
+        }
+        if(winner.SpecialRunKind==10 && winner.Sirocco is {} si)
+            return SiroccoRun.IsTeamMap(winner.DungeonId) ? si.FlipEligible(p.Selected.Id) : si.Cleared.Count>=2;
+        return true;
+    }
+
+    private static bool RaidSplitsRewardChannels(GameSession winner)=>winner.SpecialRunKind switch
+    {
+        10=>SiroccoRewardMode(winner) is RaidRewardMode.Guide or RaidRewardMode.Normal or RaidRewardMode.Hard,
+        8=>OzmaRewardMode(winner.DungeonId) is RaidRewardMode.Guide or RaidRewardMode.Normal,
+        _=>false
+    };
+
+    // Sirocco guide and Ozma guide/normal deliver N588/N587 only after the
+    // client confirms town return and the scene restore has been sent.
+    private static bool RaidSettlesInTown(GameSession winner)=>winner.SpecialRunKind switch
+    {
+        10=>SiroccoRewardMode(winner)==RaidRewardMode.Guide,
+        8=>OzmaRewardMode(winner.DungeonId) is RaidRewardMode.Guide or RaidRewardMode.Normal,
+        _=>false
+    };
+
+    // Called once per cleared phase by the raid MarkCleared transition.
+    // Every participating member receives a PVF-backed roll, persisted before
+    // the native N588/N587 reward presentation; no automatic op71 claim.
+    private async Task SettleRaidStageAsync(GameSession winner,int stage,bool final,int clearSeconds=-1)
     {
         var run=ModernRun(winner);
-        if(run is not (OzmaRun {Finished:true} or PreyRun {Finished:true} or
-            SiroccoRun {Finished:true} or CosmoFiendWarRun {Finished:true}))return;
+        if(run==null)return;
         var members=_online.Values.Where(p=>ReferenceEquals(ModernRun(p),run) &&
             p.GamePort==winner.GamePort && p.PartyId!=0 && p.SpecialRunPartyId==p.PartyId &&
             p.Selected!=null && p.Selected.AccountId==p.Account && CurrentPlayer(p)).ToArray();
+        if(members.Length==0)return;
         var now=DateTimeOffset.UtcNow;
-        string key="raid-final:"+Guid.NewGuid().ToString("N");
+        await FlushOldRaidDrawsAsync(members,now);
+        string key=(final?"raid-final:":"raid-p1:")+Guid.NewGuid().ToString("N");
+        int seconds=clearSeconds>=0?clearSeconds:Math.Max(0,(int)(now-RaidStageStart(winner)).TotalSeconds);
+        byte[] result=AntonPackets.Result(new AntonRaid{Phase=stage,ClearSeconds=seconds});
+        bool deferred=RaidSettlesInTown(winner), split=RaidSplitsRewardChannels(winner);
+        bool ozmaNextPhase=winner.SpecialRunKind==8 && !final && stage==1;
+        var draw=new SiroccoDraw(key,now,result,(byte)stage,deferred,split,ozmaNextPhase);
+        foreach(var p in members)draw.Add(p);
         var grantedMembers=new List<GameSession>();
-        uint final=winner.DungeonId;
-        var draw=run is SiroccoRun si && SiroccoRun.IsTeamMap(winner.DungeonId)
-            ? new SiroccoDraw(key,now,si.PhaseStartedAt) : null;
         foreach(var p in members)
         {
-            if(draw!=null)draw.Add(p);
-            var items=RollRaidFinal(winner,p);
-            if(items.Length==0)continue;
-            int gold=draw!=null || p.PartyId==winner.PartyId ? (int)SettlementCardRound.RollGold(p.Selected.Level) : 0;
-            var row=_store.ReserveRaidCard(p.Selected,p.SpecialRunKind,key,items,gold,now,out bool granted);
-            if(row==null)
+            if(!RaidStageEligible(winner,p,stage,final))
             {
-                var fresh=_store.FindCharacter(p.Selected.Id);
-                if(fresh!=null && fresh.AccountId==p.Account)
-                    row=_store.ReserveRaidCard(fresh,p.SpecialRunKind,key,items,gold,now,out granted);
-            }
-            if(row==null || !granted)
-            {
-                _log.Write($"DIAG raid-reserve rejected char={p.Selected.Id} failed={row==null}");
+                _log.Write($"DIAG raid-reward-ineligible kind={winner.SpecialRunKind} stage={stage} char={p.Selected.Id}");
                 continue;
+            }
+            var rewards=RollRaidStage(winner,p,stage,final);
+            var items=rewards.All;
+            if(items.Length==0)continue;
+            int gold=(int)SettlementCardRound.RollGold(p.Selected.Level);
+            CharRow row;
+            bool granted=true;
+            if(final)
+            {
+                row=_store.ReserveRaidCard(p.Selected,p.SpecialRunKind,key,items,gold,now,out granted);
+                if(row==null)
+                {
+                    var fresh=_store.FindCharacter(p.Selected.Id);
+                    if(fresh!=null && fresh.AccountId==p.Account)
+                        row=_store.ReserveRaidCard(fresh,p.SpecialRunKind,key,items,gold,now,out granted);
+                }
+                if(row==null || !granted)
+                {
+                    _log.Write($"DIAG raid-reserve rejected char={p.Selected.Id} stage={stage} failed={row==null}");
+                    continue;
+                }
+            }
+            else
+            {
+                row=_store.ReserveRaidStage(p.Selected,key,items,gold);
+                if(row==null)
+                {
+                    var fresh=_store.FindCharacter(p.Selected.Id);
+                    if(fresh!=null && fresh.AccountId==p.Account)
+                        row=_store.ReserveRaidStage(fresh,key,items,gold);
+                }
+                if(row==null)
+                {
+                    _log.Write($"DIAG raid-stage-reserve rejected char={p.Selected.Id} stage={stage}");
+                    continue;
+                }
             }
             ApplyTicketRow(p,row);
             grantedMembers.Add(p);
-            if(draw!=null)draw.Items[p.Selected.Id]=items;
-            else if(p.PartyId==winner.PartyId)
+            p.RaidFinalKey=key;
+            p.RaidFinalGold=(uint)gold;
+            p.RaidFinalItems=items;
+            draw.Items[p.Selected.Id]=items;
+            draw.PartyItems[p.Selected.Id]=rewards.Party;
+            draw.SquadItems[p.Selected.Id]=rewards.Squad;
+            _log.Write($"DIAG raid-reward-roll kind={winner.SpecialRunKind} stage={stage} mode={ActiveRewardMode(winner)} char={p.Selected.Id} party=[{string.Join(",",rewards.Party.Select(r=>$"{r.Item}x{r.Count}"))}] squad=[{string.Join(",",rewards.Squad.Select(r=>$"{r.Item}x{r.Count}"))}] items=[{string.Join(",",items.Select(r=>$"{r.Item}x{r.Count}"))}]");
+            if(final)
             {
-                p.RaidFinalKey=key;
-                p.RaidFinalGold=(uint)gold;
-                p.RaidFinalItems=items;
+                try { await SeasonRaidAsync(p); }
+                catch(Exception e) { _log.Write($"season raid notification char={p.Selected?.Id} failed: {e.Message}"); }
             }
-            // Delivery of an event notification must never interrupt the raid draw.
-            try { await SeasonRaidAsync(p); }
-            catch(Exception e) { _log.Write($"season raid notification char={p.Selected?.Id} failed: {e.Message}"); }
         }
-        StartRaidSale(run,final,grantedMembers,now);
-        foreach(var p in grantedMembers)
+        if(final)
         {
-            try{await WeeklyProgressAsync(p.Stream,p,WeeklyEvent.Raid,key);}
-            catch(Exception e){_log.Write("weekly-raid "+e.GetType().Name);}
+            StartRaidSale(run,winner.DungeonId,grantedMembers,now);
+            foreach(var p in grantedMembers)
+            {
+                try{await WeeklyProgressAsync(p.Stream,p,WeeklyEvent.Raid,key);}
+                catch(Exception e){_log.Write("weekly-raid "+e.GetType().Name);}
+            }
         }
-        foreach(var p in members.Where(p=>p.PartyId!=winner.PartyId))
+        foreach(var p in members)
         {
             try
             {
-                if(p.Phase is "Dungeon" or "DungeonSelect")
+                if(final && p.PartyId!=winner.PartyId)
                 {
-                    if(p.SettlementStarted && !p.SettlementPublished)
-                        await SpecialDispatchAsync(p,"raid-finish",46,[]);
-                    await SpecialDispatchAsync(p,"raid-finish",42,[]);
-                }
-                if(draw!=null){
+                    if(p.Phase is "Dungeon" or "DungeonSelect")
+                    {
+                        if(p.SettlementStarted && !p.SettlementPublished)
+                            await SpecialDispatchAsync(p,"raid-finish",46,[]);
+                        await SpecialDispatchAsync(p,"raid-finish",42,[]);
+                    }
                     await SendRaidClockAsync(p,now);
                     await SendDungeonCountsAsync(p.Stream,p);
-                    continue;
                 }
-                var before=CharStore.GetInventory(p.Selected);
-                var row=_store.RecoverRaidCards(p.Selected,key);
-                ApplyTicketRow(p,row);
-                foreach(var item in CharStore.GetInventory(row).Except(before))
-                    await SendAsync(p.Stream,p,0,14,Packets.UpdateItem14(item.Slot,item.ItemId,item.Count,
-                        CharStore.GetUnsealed(row),CharStore.GetDurability(row)),"raid-shared-reward14");
-                if(run is OzmaRun oz)await SendAsync(p.Stream,p,0,588,oz.ResultPacket((long)(now-oz.PhaseStartedAt).TotalSeconds),"raid-final588");
-
-                if(run is CosmoFiendWarRun cf)await SendAsync(p.Stream,p,0,588,cf.ResultPacket(true),"raid-final588");
-                await SendRaidClockAsync(p,now);
-                await SendDungeonCountsAsync(p.Stream,p);
+                else if(!final)
+                {
+                    await SendRaidClockAsync(p,now);
+                    await SendDungeonCountsAsync(p.Stream,p);
+                }
             }
             catch(Exception e) when(e is IOException or ObjectDisposedException or System.Net.Sockets.SocketException)
             {
                 _log.Write($"DIAG raid-finish disconnected char={p.Selected.Id}");
             }
-            finally
+        }
+        if(final)
+        {
+            foreach(var p in members.Where(p=>p.PartyId!=winner.PartyId))
             {
                 p.SpecialRunKind=0;p.SpecialRunPartyId=0;p.SpecialRunMembers=0;
                 p.Ozma=null;p.Prey=null;p.Sirocco=null;p.CosmoFiend=null;
@@ -184,12 +308,17 @@ public sealed partial class GameServer
                 p.SettlementStarted=p.SettlementPublished=false;p.CardRound=null;
                 ResetRaidCards(p);
             }
-        }
-        if(draw!=null){
             await RefreshRaidClocksAsync(winner,now);
-            await draw.Broadcast(this,588,draw.Result,"result");
-        }else if(run is SiroccoRun solo){
-            foreach(var p in members)await SendToSessionAsync(p,0,588,solo.ResultPacket(true),"sirocco-solo588");
+        }
+        if(deferred)
+        {
+            foreach(var p in members.Where(p=>draw.Has(p) && p.Phase=="Town"))
+                await BeginDeferredRaidDrawAsync(p,now);
+            _log.Write($"DIAG raid-draw-deferred-wait key={key} stage={stage} members={draw.Members.Count}");
+        }
+        else
+        {
+            await DeliverImmediateRaidDrawAsync(draw,now);
         }
     }
 }

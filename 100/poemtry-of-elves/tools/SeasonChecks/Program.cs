@@ -93,7 +93,9 @@ void Pass(string message) => Console.WriteLine($"PASS {tests} {message}");
     Check(new ushort[]{368,851,4171}.All(id => ids.Count(x=>x==id)==1)
         && ids.All(id=>id<62000), "V34 native events and deduplication");
     var ordinary=bell.VisibilityPacket(rows[0],false,false);
-    Check(!Enumerable.Range(0,ToUInt16(ordinary,0)).Any(i=>ToUInt16(ordinary,2+i*15) is 368 or 851 or 485),"ordinary town excludes Blade portal events");
+    var ordinaryEvents=Enumerable.Range(0,ToUInt16(ordinary,0)).Select(i=>ToUInt16(ordinary,2+i*15)).ToArray();
+    Check(ordinaryEvents.Count(id=>id==368)==1,"ordinary town retains the NPC event once");
+    Check(!ordinaryEvents.Any(id=>id is 851 or 485),"ordinary town excludes Blade participation and guide");
     ushort[] buttons = [2500,2622,2585,143,4170,2598,374,2603];
     Check(buttons.All(id=>ids.Count(x=>x==id)==1), "All eight V34 bell entries");
     foreach(var entry in entries) Check(bell.Active(entry.Id), $"Gameplay still active {entry.Name}");
@@ -329,6 +331,18 @@ List<SeasonCatalog.Room> Route(SeasonCatalog.Dungeon d)
     }
     throw new Exception("unreachable " + d.Id);
 }
+List<SeasonCatalog.Room> Leg(SeasonCatalog.Dungeon d, SeasonCatalog.Room start, uint target)
+{
+    var seen = new HashSet<uint> { start.Id };
+    var q = new Queue<List<SeasonCatalog.Room>>(); q.Enqueue([start]);
+    while (q.TryDequeue(out var path))
+    {
+        var last = path[^1];
+        if (last.Id == target) return path.Skip(1).ToList();
+        foreach (var r in d.Rooms.Where(r => d.Move(last, r.X, r.Y) != null && seen.Add(r.Id))) q.Enqueue([.. path, r]);
+    }
+    throw new Exception("unreachable " + target + " in " + d.Id);
+}
 async Task Run(uint id, int? watcherCost = null)
 {
     long beforeStones = Count(10312874);
@@ -343,11 +357,57 @@ async Task Run(uint id, int? watcherCost = null)
         var logbook = db.GetBladeSong("elite");
         Check(logbook.Mission(13).Progress == 1 && logbook.Mission(22).Progress == 1, "awakening casts");
     }
-    foreach (var r in Route(run.Dungeon))
+    int endGuideStones = 0;
+    var rooms = Route(run.Dungeon);
+    if (id == 100002512)
+    {
+        // 终末的引导：主线最短路径不经过两个黄标支路房，这里绕行两间确认每只“凝结的终末之气息”独立掉落。
+        var seq = new List<SeasonCatalog.Room>();
+        var cur = run.Dungeon.At(run.Dungeon.First)!;
+        seq.Add(cur);
+        foreach (uint target in run.Dungeon.Rooms.Where(r => r.Enemies.Any(e => e[0] == 109013274)).Select(r => r.Id)
+                     .Append(run.Dungeon.Boss))
+        {
+            foreach (var next in Leg(run.Dungeon, cur, target)) { seq.Add(next); cur = next; }
+        }
+        rooms = seq;
+    }
+    foreach (var r in rooms)
     {
         if (r.Id != run.Dungeon.First) { await Op(45, [r.X, r.Y, .. new byte[62]]); await Op(37, []); }
         Check(s.MapId == r.Id, "move " + id + " " + s.MapId + " expected " + r.Id);
-        await KillAll();
+        if (id == 100002512)
+        {
+            // 终末的引导：黄标房间的“凝结的终末之气息”(109013274) 死亡当帧立即掉 7~11 个时间引导石，重复上报不重复掉。
+            foreach (var m in s.Season?.Monsters ?? Packets.BaseRoomMonsters(s.MapId))
+            {
+                bool alreadyDead = s.KilledByMap.TryGetValue(s.MapId, out var dead) && dead.Contains(m.Item1);
+                var beforeKeys = s.GroundDrops.Values.Where(d => d.Map == s.MapId && !d.Picked).Select(d => d.Key).ToHashSet();
+                await Op(39, Words(m.Item1, 0, 0, 0));
+                if (m.Item2 == 109013274 && !alreadyDead)
+                {
+                    var added = s.GroundDrops.Values.Where(d => d.Map == s.MapId && !d.Picked && !beforeKeys.Contains(d.Key)).ToArray();
+                    Check(added.Length == 1 && added[0].Item == 10312874 && added[0].Count is >= 7 and <= 11, "end guidestone drop");
+                    await Op(39, Words(m.Item1, 0, 0, 0));
+                    Check(s.GroundDrops.Values.Count(d => d.Map == s.MapId && !d.Picked && !beforeKeys.Contains(d.Key)) == 1, "end guidestone replay");
+                    endGuideStones++;
+                }
+            }
+            Check(s.Season.Monsters.Where(m => m.Item2 == 109013274).All(m => s.GroundDrops.Values.Any(d => d.Map == s.MapId && d.Item == 10312874 && !d.Picked && d.Count is >= 7 and <= 11)), "end guidestone per stone");
+        }
+        else await KillAll();
+    }
+    if (id == 100002512)
+    {
+        Check(endGuideStones == 2, "end guidestone rooms");
+        // The boss now drops equipment on the ground. Exercise the actual C43 pickup before leaving.
+        var gear = s.GroundDrops.Values.Where(d=>d.Map==run.Dungeon.Boss && !d.Picked && d.Item!=10312874 && d.Item>0).ToArray();
+        Check(gear.Length is 1 or 2 && gear.All(d=>d.Count==1), "end guide boss ground equipment");
+        foreach (var drop in gear)
+        {
+            await Op(43, GetBytes(drop.Key));
+            Check(s.GroundDrops[drop.Key].Picked, "end guide equipment pickup");
+        }
     }
     int lightBefore = id == 100002511 ? db.GetSeason(s.Account).WatcherGauge.GetValueOrDefault(s.Selected.Id) : 0;
     await Clear();
@@ -970,7 +1030,7 @@ s.Selected = (CharRow)settle.Invoke(db, [s.Selected, state, null]);
 int Gear() => CharStore.GetInventory(s.Selected).Count(i => i.Slot is >= 9 and <= 64);
 int oldGear = Gear();
 await Run(100002512);
-Check(db.GetSeason("full").WatcherGauge[6] == 0 && Gear() == oldGear + 1 && Count(490025679) == 1, "guaranteed epic");
+Check(db.GetSeason("full").WatcherGauge[6] == 0 && Gear() >= oldGear + 1 && Gear() <= oldGear + 2 && Count(490025679) == 1, "guaranteed epic plus optional mythic");
 Pass("watcher, lead, gauge, entry stones, ring discount and pass");
 s = Player(1); s.Town = 135;
 await Enter(400001963);

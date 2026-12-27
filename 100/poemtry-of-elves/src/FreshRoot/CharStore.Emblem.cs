@@ -508,7 +508,18 @@ public sealed partial class CharStore
         return saved;
     }
 
-    // ---------- 908 装备开孔（2749124） ----------
+    // V34 普通及活动版镶嵌栏开启装置，均为 [add equipment socket]。不包括皮肤专用道具。
+    private static bool TryConsumeSocketDevice(List<(int Slot, long ItemId, long Count)> inv, int slot, out long left)
+    {
+        left = 0;
+        var mat = inv.FirstOrDefault(i => i.Slot == slot);
+        return mat.ItemId is (2749124 or 490013850 or 490015868 or 490019044 or 490021847
+            or 490022744 or 490023589 or 490024480 or 490025125 or 490025458 or 490025478
+            or 490026251 or 490707204 or 490708907 or 490708923 or 490709680 or 490709798
+            or 490710928) && TryConsumeInventory(inv, slot, mat.ItemId, 1, out left);
+    }
+
+    // ---------- 908 装备开孔 ----------
     public CharRow? OpenEquipmentSocket(CharRow expected, int targetSlot, int materialSlot,
         List<EmblemRemaining> remaining, out string reason)
     {
@@ -524,14 +535,13 @@ public sealed partial class CharStore
         var state = states.GetValueOrDefault(targetSlot) ?? new CraftState(target.ItemId);
         if (state.Item != target.ItemId) state = new CraftState(target.ItemId);
         if (state.Emblems != null && state.Emblems.Length > 0) { reason = "equipment already has sockets"; return null; }
-        var mat = inv.FirstOrDefault(i => i.Slot == materialSlot);
-        if (mat.ItemId != 2749124 || mat.Count <= 0) { reason = "socket device missing"; return null; }
-        TryConsumeInventory(inv, materialSlot, 2749124, 1, out long left);
-        remaining.Add(new EmblemRemaining(materialSlot, left));
+        if (targetSlot == materialSlot || !TryConsumeSocketDevice(inv, materialSlot, out long left))
+        { reason = "socket device missing or unsupported"; return null; }
         state = state with { Emblems = Enumerable.Repeat(uint.MaxValue, socketCount).ToArray() };
         states[targetSlot] = state;
         var saved = CommitCharacterState(expected, WithCraftState(WithInventory(expected.StateJson, inv), states));
         if (saved == null) reason = "persist failed";
+        else remaining.Add(new EmblemRemaining(materialSlot, left));
         return saved;
     }
 }

@@ -134,8 +134,12 @@ public sealed partial class GameServer
     {
         if (!CurrentPlayer(s) || PrimaryLevelupActivity(s) != LevelupActivity.BladeSong) return;
         var state = _store.GetBladeSong(s.Account);
-        if (!IsBladeSongChar(s.Selected) || state.CharId == 0 || s.Selected.Id != state.CharId) return;
-        if (!BladeSongRestrictions.IsBladeSongChar(s.Selected) && _store.MarkBladeSongChar(s.Selected) is {} marked)
+        if (!IsBladeSongChar(s.Selected) || state.CharId == 0 || s.Selected.Id != state.CharId)
+         {
+             await SendAsync(stream,s,0,1589,BladeInfo1589(false,0,true),"blade-nonparticipant1589");
+             return;
+         }
+         if (!BladeSongRestrictions.IsBladeSongChar(s.Selected) && _store.MarkBladeSongChar(s.Selected) is {} marked)
             ApplyTicketRow(s,marked);
         RefreshBladeSongProgress(state, s.Selected);
         if(Blade2021.Enabled) await JournalChapters(stream,s,state);
@@ -279,6 +283,7 @@ public sealed partial class GameServer
     {
         var f = BladeSongFields(body);
         _log.Write($"DIAG blade-song cmd681 account={s.Account ?? "-"} phase={s.Phase} len={body.Length} fields=[{string.Join(",", f)}] hex={Convert.ToHexString(body)}");
+        if (f.Length > 0 && f[0] == 609) { await HandleEpicChangeRequestAsync(stream, s, body); return; }
         if (f.Length == 0 || (f[0] != 368 && f[0] != 851 && f[0] != BladeSongActivityId)) return;
         uint replyEvent = f[0] == 368 ? 368u : 851u;
         if (!BladeSongOpen() || !s.Authed || string.IsNullOrEmpty(s.Account))
