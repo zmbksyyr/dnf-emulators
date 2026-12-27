@@ -80,16 +80,23 @@ impl App {
             .collect()
     }
 
-    fn route_quest_states(
+    fn route_admission(
         &self,
         session: &Session,
         routes: &[&SoloDungeon],
         selected_quest: u32,
-    ) -> Result<(Vec<u32>, Vec<u32>)> {
+    ) -> Result<(Vec<u32>, Vec<u32>, u32)> {
+        // 选图和实际入场分别读取。城镇显示用的主线名望补足不能代替装备名望。
+        if routes.iter().any(|route| route.minimum_fame != 0) {
+            let entry = self.town_entry(session.selected.context("缺少普通副本角色")?)?;
+            return Ok((entry.quests.completed, entry.quests.active, entry.fame));
+        }
         if selected_quest != 0 || routes.iter().any(|route| route.has_entry_quests()) {
-            self.entry_quest_states(session.selected.context("缺少普通副本角色")?)
+            let (completed, active) =
+                self.entry_quest_states(session.selected.context("缺少普通副本角色")?)?;
+            Ok((completed, active, 0))
         } else {
-            Ok((Vec::new(), Vec::new()))
+            Ok((Vec::new(), Vec::new(), 0))
         }
     }
 
@@ -112,11 +119,11 @@ impl App {
             .filter(|route| session.solo_retry.is_none_or(|retry| route.maze == retry.maze))
             .collect();
         let level = session.level().context("缺少普通副本角色等级")?;
-        let (completed, active) = self.route_quest_states(session, &routes, request.quest)?;
+        let (completed, active, fame) = self.route_admission(session, &routes, request.quest)?;
         let mut allowed = routes.into_iter().filter(|route| {
-            (route.allows_entry(level, &completed, &active)
+            (route.allows_entry_with_fame(level, &completed, &active, fame)
                 || saved.is_some_and(|run| {
-                    run.settled_in_last_room(route)
+                    fame >= route.minimum_fame && run.settled_in_last_room(route)
                         && route.allows_quest_result(level, &completed, &active)
                 }))
                 && request.difficulty <= route.maximum_difficulty()
@@ -133,7 +140,7 @@ impl App {
             let route = matching.next().context("入场请求与已保存的迷宫不匹配")?;
             ensure!(matching.next().is_none(), "旧存档无法唯一确定迷宫");
             // 断线后可在城镇交付。基础完成列表和联动历史不能代替该角色的接取、清场和领取记录。
-            if !route.allows_entry(level, &completed, &active) {
+            if !route.allows_entry_with_fame(level, &completed, &active, fame) {
                 let id = u16::try_from(route.story_quest().context("缺少已交付的迷宫任务")?)?;
                 let quest = self
                     .resources
@@ -188,6 +195,7 @@ impl App {
         routes: &[&SoloDungeon],
         completed: &[u32],
         active: &[u32],
+        fame: u32,
     ) -> Result<Vec<(u32, u8)>> {
         if routes.is_empty() {
             return Ok(Vec::new());
@@ -196,7 +204,7 @@ impl App {
         let mut allowed = BTreeMap::<u32, u8>::new();
         for route in routes
             .iter()
-            .filter(|route| route.allows_entry(level, completed, active))
+            .filter(|route| route.allows_entry_with_fame(level, completed, active, fame))
         {
             let difficulty = route.maximum_difficulty();
             allowed
@@ -209,23 +217,24 @@ impl App {
 
     pub(crate) fn solo_permissions(&self, session: &Session) -> Result<Packet> {
         let routes = self.solo_routes_here(session, None);
-        let (completed, active) = self.route_quest_states(session, &routes, 0)?;
-        let rows = Self::permission_rows(session, &routes, &completed, &active)?;
+        let (completed, active, fame) = self.route_admission(session, &routes, 0)?;
+        let rows = Self::permission_rows(session, &routes, &completed, &active, fame)?;
         Ok(Session::standard_solo_permissions(
             &self.resources.catalog,
             &rows,
         ))
     }
 
-    /// 任务事务内直接使用候选状态，不再进入仓储。
-    pub(crate) fn solo_permissions_with_quests(
+    /// 任务和道具事务内直接使用候选状态，不再进入仓储。
+    pub(crate) fn solo_permissions_with_state(
         &self,
         session: &Session,
         completed: &[u32],
         active: &[u32],
+        fame: u32,
     ) -> Result<Packet> {
         let routes = self.solo_routes_here(session, None);
-        let rows = Self::permission_rows(session, &routes, completed, active)?;
+        let rows = Self::permission_rows(session, &routes, completed, active, fame)?;
         Ok(Session::standard_solo_permissions(
             &self.resources.catalog,
             &rows,
@@ -264,9 +273,12 @@ impl App {
                 if routes.is_empty() {
                     return Ok(None);
                 }
-                let (completed, active) = self.route_quest_states(next, &routes, 0)?;
-                let allowed = Self::permission_rows(next, &routes, &completed, &active)?;
-                ensure!(!allowed.is_empty(), "未达到此入口的副本等级或任务条件");
+                let (completed, active, fame) = self.route_admission(next, &routes, 0)?;
+                let allowed = Self::permission_rows(next, &routes, &completed, &active, fame)?;
+                ensure!(
+                    !allowed.is_empty(),
+                    "未达到此入口的副本等级、任务或名望条件"
+                );
                 allowed
             };
         Ok(Some(next.open_solo(&self.resources.catalog, allowed)?))

@@ -11,7 +11,7 @@ impl App {
         &self,
         previous: &Session,
         next: &mut Session,
-        quests: Option<(&[u32], &[u32])>,
+        admission: Option<(&[u32], &[u32], u32)>,
     ) -> Result<Option<Packet>> {
         if next.scene != Scene::Town {
             return Ok(None);
@@ -25,8 +25,8 @@ impl App {
         if next.channel != 11 || self.resources.solo_dungeons.is_empty() {
             return Ok(None);
         }
-        match quests {
-            Some((completed, active)) => self.solo_permissions_with_quests(next, completed, active),
+        match admission {
+            Some((completed, active, fame)) => self.solo_permissions_with_state(next, completed, active, fame),
             None => self.solo_permissions(next),
         }.map(Some)
     }
@@ -115,10 +115,10 @@ impl App {
         }
         self.project_character_transition(s, &mut next, op, now, entry.as_ref(), &mut packets)?;
         self.commit_island(s, &mut next, op, now, &mut packets)?;
-        let quests = entry.as_ref().map(|entry| {
-            (entry.quests.completed.as_slice(), entry.quests.active.as_slice())
+        let admission = entry.as_ref().map(|entry| {
+            (entry.quests.completed.as_slice(), entry.quests.active.as_slice(), entry.fame)
         });
-        self.append_town_updates(s, &mut next, quests, tutorial_return.is_some(), &mut packets)?;
+        self.append_town_updates(s, &mut next, admission, tutorial_return.is_some(), &mut packets)?;
         self.commit_solo(s, &mut next, solo, tutorial_return, op, now, &mut packets)?;
         self.save_town_location(s, &mut next, op)?;
         if let Some(entry) = entry {
@@ -133,11 +133,11 @@ impl App {
         &self,
         s: &Session,
         next: &mut Session,
-        quests: Option<(&[u32], &[u32])>,
+        admission: Option<(&[u32], &[u32], u32)>,
         tutorial_return: bool,
         packets: &mut Vec<Packet>,
     ) -> Result<()> {
-        let permissions = self.town_move_permissions(s, next, quests)?;
+        let permissions = self.town_move_permissions(s, next, admission)?;
         if s.scene == Scene::Training && next.scene == Scene::Town {
             let role = next.selected.context("练习角色不存在")?;
             packets.extend(self.practice_return(role)?.into_iter().flatten());

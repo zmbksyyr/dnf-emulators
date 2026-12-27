@@ -10,6 +10,7 @@ mod return_movie;
 mod tournament;
 mod maps;
 mod grid;
+mod sudden;
 #[cfg(test)]
 mod ordinary_actors;
 #[cfg(test)]
@@ -48,7 +49,7 @@ struct Preparation<'a> {
     maps: maps::MapCache,
     objects: objects::Preparation,
     allies: BTreeSet<i32>,
-    normal_fame: Option<BTreeMap<u32, bool>>,
+    normal_fame: Option<BTreeMap<u32, Option<u32>>>,
 }
 
 impl<'a> DungeonLoader<'a> {
@@ -343,6 +344,19 @@ impl SoloDungeon {
         } else {
             door_grid(doors, width, height)?
         };
+        let sudden = placements.iter().any(|(path, _, _)| path.contains("/suddendungeonmissionsystem/"));
+        let minimum_fame = if sudden {
+            let mut modes = sections.iter().filter(|(tag, _)| *tag == "[dungeon mode script]");
+            ensure!(tutorial.is_none() && entrance.maze_quest.is_none() && !tournament
+                && !has_candidates && starts.len() == 1
+                && matches!(modes.next(), Some((_, [mode])) if word(mode) == Some("110LvNormalDungeon"))
+                && modes.next().is_none()
+                && sections.iter().any(|(tag, _)| *tag == "[enter limit anti evil]"),
+                "突发任务占位图不属于已确认的普通迷宫");
+            let fame = grid::normal_requirement(archive, &mut preparation.normal_fame, config.id, sections)?;
+            sudden::detach(archive, config.id, &mut placements, width, &grid, start, boss)?;
+            fame
+        } else { 0 };
         ensure!(layered.keys().all(|cell| cells.contains(cell)), "分层缺少基础地图");
         let mut warps = BTreeMap::<_, Vec<_>>::new();
         if entrance.maze_quest.is_some() {
@@ -551,7 +565,7 @@ impl SoloDungeon {
             ordered.push(rooms.remove(&start).unwrap());
         }
         let last = rooms.remove(&finish).context("缺少结算房间")?;
-        if tutorial.is_none() && entrance.maze_quest.is_none()
+        if !sudden && tutorial.is_none() && entrance.maze_quest.is_none()
             && (ordinary_apc || has_candidates || starts.len() > 1
                 || last.enemies().filter(|m| m.boss).nth(1).is_some())
         {
@@ -581,6 +595,7 @@ impl SoloDungeon {
             area: config.area,
             selection: config.selection,
             minimum_level: minimum.max(entrance.minimum_level),
+            minimum_fame,
             minimum_before_town: minimum,
             maze: config.maze,
             rooms: ordered.into_iter().map(Arc::new).collect(),

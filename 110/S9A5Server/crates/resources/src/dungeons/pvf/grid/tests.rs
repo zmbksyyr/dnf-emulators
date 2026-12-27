@@ -26,7 +26,7 @@ fn v50_ordinary_actor_requirements() -> Result<()> {
                 [number(0)]
             );
         } else {
-            assert_eq!((marked, rule), (true, Some(true)), "副本 {id}");
+            assert_eq!((marked, rule), (true, Some(Some(0))), "副本 {id}");
         }
     }
     Ok(())
@@ -120,7 +120,7 @@ fn ordinary_candidates_require_enabled_normal_and_no_special_mode() {
 }
 
 #[test]
-fn ordinary_fame_requires_explicit_consistent_normal_zero() {
+fn ordinary_fame_requires_explicit_consistent_normal_value() {
     let tag = |name: &str| text(3, name);
     let block = |id, fame| {
         vec![
@@ -142,6 +142,7 @@ fn ordinary_fame_requires_explicit_consistent_normal_zero() {
     };
     let mut rows = block(86, 0);
     rows.extend(block(87, 1));
+    rows.extend(block(87, 1));
     for scope in ["[mode]", "[channel kind]"] {
         let mut scoped = block(87, 0);
         scoped.insert(1, tag(scope));
@@ -152,15 +153,15 @@ fn ordinary_fame_requires_explicit_consistent_normal_zero() {
     rows.extend(incomplete);
     assert_eq!(
         read_normal_fame(&rows),
-        BTreeMap::from([(86, true), (87, false), (92, false)])
+        BTreeMap::from([(86, Some(0)), (87, Some(1)), (92, None)])
     );
     rows.extend(block(86, 1));
-    assert!(!read_normal_fame(&rows)[&86]);
+    assert_eq!(read_normal_fame(&rows)[&86], None);
     let mut conflict = block(86, 0);
     conflict.splice(6..6, [text(6, "normal"), number(1)]);
-    assert!(!read_normal_fame(&conflict)[&86]);
+    assert_eq!(read_normal_fame(&conflict)[&86], None);
     conflict[6] = text(6, "all");
-    assert!(!read_normal_fame(&conflict)[&86]);
+    assert_eq!(read_normal_fame(&conflict)[&86], None);
 }
 
 #[test]
@@ -185,9 +186,15 @@ fn v50_ordinary_candidates_reject_special_routes_and_invalid_first_choices() -> 
             require_normal(&mut archive, &mut cache, id, &fields).is_err(),
             marked
         );
-        cache.as_mut().unwrap().insert(id, false);
+        cache.as_mut().unwrap().insert(id, None);
         assert!(require_normal(&mut archive, &mut cache, id, &fields).is_err());
-        cache.as_mut().unwrap().insert(id, true);
+        cache.as_mut().unwrap().insert(id, Some(4176));
+        assert!(require_normal(&mut archive, &mut cache, id, &fields).is_err());
+        assert_eq!(
+            normal_requirement(&mut archive, &mut cache, id, &fields)?,
+            4176
+        );
+        cache.as_mut().unwrap().insert(id, Some(0));
         require_normal(&mut archive, &mut cache, id, &fields)?;
     }
 
