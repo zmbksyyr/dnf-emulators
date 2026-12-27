@@ -6,6 +6,7 @@ pub use error::StoreError;
 use game::{Role, accounts::AccountId};
 use rusqlite::{Connection, Transaction, params};
 use std::{
+    collections::{BTreeMap, BTreeSet},
     path::Path,
     sync::{Arc, Mutex, MutexGuard},
 };
@@ -19,6 +20,7 @@ pub struct Database {
 pub struct Store {
     account: AccountId,
     database: Database,
+    pub(crate) skill_milestones: BTreeMap<(u8, u8), BTreeSet<u32>>,
 }
 
 pub(crate) fn open_read_only(path: &Path) -> Result<Connection> {
@@ -103,6 +105,7 @@ impl Database {
         Ok(Store {
             account,
             database: self.clone(),
+            skill_milestones: BTreeMap::new(),
         })
     }
 
@@ -123,7 +126,15 @@ impl Store {
         shared_materials: bool,
     ) -> Result<Self> {
         let database = Database::open(path, account, initial_roles, shared_materials)?;
-        Ok(Self { account, database })
+        Ok(Self {
+            account,
+            database,
+            skill_milestones: BTreeMap::new(),
+        })
+    }
+
+    pub fn set_skill_milestones(&mut self, ids: BTreeMap<(u8, u8), BTreeSet<u32>>) {
+        self.skill_milestones = ids;
     }
 
     pub fn account_id(&self) -> AccountId {

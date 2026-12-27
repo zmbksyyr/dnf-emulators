@@ -517,8 +517,13 @@ impl App {
             secondary,
             Some(&|assets| assets.relocate_legacy_materials(&items)),
         )?;
-        let primary = database.bind(LOCAL_ACCOUNT)?;
-        let secondary = secondary.map(|id| database.bind(id)).transpose()?;
+        let mut primary = database.bind(LOCAL_ACCOUNT)?;
+        let mut secondary = secondary.map(|id| database.bind(id)).transpose()?;
+        let skill_milestones = game::skills::discount_milestones(&c);
+        if let Some(store) = &mut secondary {
+            store.set_skill_milestones(skill_milestones.clone());
+        }
+        primary.set_skill_milestones(skill_milestones);
         profile.mark("database");
         let equipment_experience = items.definitions().any(|item| item.kill_experience_bp > 0);
         let resources = Arc::new(Resources {
@@ -556,7 +561,7 @@ impl App {
     pub fn summary(&self) -> Result<String> {
         let counts = format!(
             "{} roles, {} skills, {} dungeons, {} cards, {} wearables",
-            self.db.roles()?.len(),
+            self.db.roster()?.len(),
             self.resources
                 .catalog
                 .jobs

@@ -4,6 +4,7 @@ mod write;
 use crate::{Store, StoreError, database};
 use anyhow::{Context, Result, ensure};
 use game::{Repository, Role, equipment::EquippedEnhancement};
+use rusqlite::Connection;
 pub(crate) use read::load_role;
 use read::{roster, roster_assets};
 use std::collections::BTreeMap;
@@ -12,6 +13,37 @@ pub(crate) use write::save_role;
 pub type RosterEntry = (u16, Role, Vec<EquippedEnhancement>);
 
 impl Store {
+    /// 只取本职业分支的折扣进度。入城优先复用任务快照，其余按角色与进度联合主键读取。
+    fn skill_claims(
+        &self,
+        db: &Connection,
+        role: &mut Role,
+        states: Option<&BTreeMap<u32, game::quests::Progress>>,
+        may_change_stage: bool,
+    ) -> Result<()> {
+        if role.stage != 3 && !may_change_stage {
+            return Ok(());
+        }
+        if let Some(ids) = self.skill_milestones.get(&(role.job, role.grow)) {
+            for &id in ids {
+                let claimed = match states.and_then(|states| states.get(&id)) {
+                    Some(progress) => progress.claimed,
+                    None => crate::quests::load(db, self.account_id(), role.id, id)?.claimed,
+                };
+                if claimed {
+                    role.claimed_milestones.push(id);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn skill_role(&self, db: &Connection, id: u16) -> Result<Role> {
+        let mut role = load_role(db, self.account_id(), id)?;
+        self.skill_claims(db, &mut role, None, false)?;
+        Ok(role)
+    }
+
     /// 在同一个只读事务中获取入城及入口资格所用的角色、资产和任务。
     pub fn town_snapshot(
         &self,
@@ -24,9 +56,10 @@ impl Store {
     )> {
         self.snapshot(|tx| {
             let account = self.account_id();
-            let role = load_role(tx, account, character)?;
+            let mut role = load_role(tx, account, character)?;
             let assets = crate::inventory::load(tx, self.asset_scope(), character)?;
             let states = crate::quests::load_all(tx, account, character, ids)?;
+            self.skill_claims(tx, &mut role, Some(&states), false)?;
             Ok((role, assets, states))
         })
     }
@@ -48,6 +81,7 @@ impl Store {
             let before = role.grow;
             let assets = crate::inventory::load(tx, self.asset_scope(), character)?;
             let states = crate::quests::load_all(tx, account, character, ids)?;
+            self.skill_claims(tx, &mut role, Some(&states), false)?;
             let reply = choose(&mut role, &assets, states)?;
             ensure!(role.id == character, "角色编号不可变更");
             if role.grow != before {
@@ -132,7 +166,15 @@ impl Store {
 
 impl Repository for Store {
     fn roles(&self) -> Result<Vec<Role>> {
-        Ok(self.roster()?.into_iter().map(|(_, role)| role).collect())
+        self.snapshot(|db| {
+            roster(db, self.account_id())?
+                .into_iter()
+                .map(|(_, mut role)| {
+                    self.skill_claims(db, &mut role, None, false)?;
+                    Ok(role)
+                })
+                .collect()
+        })
     }
     fn roster(&self) -> Result<Vec<(u16, Role)>> {
         let db = self.conn()?;
@@ -143,12 +185,13 @@ impl Repository for Store {
         read::role_at_slot(&db, self.account_id(), slot)
     }
     fn get(&self, id: u16) -> Result<Role> {
-        let db = self.conn()?;
-        load_role(&db, self.account_id(), id)
+        self.snapshot(|db| self.skill_role(db, id))
     }
     fn change<T>(&self, id: u16, edit: impl FnOnce(&mut Role) -> Result<T>) -> Result<T> {
         self.write(|tx| {
+            // 修改可以同时改变觉醒阶段，不能只按修改前的阶段判断是否读取。
             let mut role = load_role(tx, self.account_id(), id)?;
+            self.skill_claims(tx, &mut role, None, true)?;
             let output = edit(&mut role)?;
             ensure!(role.id == id, "角色编号不可变更");
             save_role(tx, self.account_id(), &role)?;

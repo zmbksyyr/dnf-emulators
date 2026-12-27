@@ -39,6 +39,7 @@ fn rejected_creation_can_drop_an_uncalled_callback_under_lock() -> Result<()> {
         bonus_sp: 0,
         bonus_tp: 0,
         skills: Vec::new(),
+        claimed_milestones: Vec::new(),
         created: true,
         last_town: None,
         pending_tutorial: None,

@@ -74,7 +74,7 @@ impl Store {
     ) -> Result<(game::Role, T)> {
         self.write(|tx| {
             let account = self.account_id();
-            let mut role = crate::characters::load_role(tx, account, character)?;
+            let mut role = self.skill_role(tx, character)?;
             let previous = (role.clear_potion, role.last_town);
             let scope = self.asset_scope();
             let before = read::load_at_revision(tx, scope, character, Some(revision))?;

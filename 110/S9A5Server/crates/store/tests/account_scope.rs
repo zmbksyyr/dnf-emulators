@@ -46,6 +46,7 @@ fn role(id: u16) -> Role {
         bonus_sp: 0,
         bonus_tp: 0,
         skills: Vec::new(),
+        claimed_milestones: Vec::new(),
         created: false,
         last_town: None,
         pending_tutorial: None,

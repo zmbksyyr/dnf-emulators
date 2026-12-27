@@ -29,6 +29,7 @@ impl App {
                         stage: if grow == 0 { 0 } else { 3 },
                         bonus_sp: 0,
                         bonus_tp: 0,
+                        claimed_milestones: Vec::new(),
                         skills: Vec::new(),
                         created: false,
                         last_town: None,
