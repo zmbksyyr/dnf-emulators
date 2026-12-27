@@ -224,6 +224,10 @@ fn ordinary_multiple_bosses_replay_fixed_map_actors_until_clear() -> Result<()> 
 }
 
 fn replay(dungeon: &SoloDungeon, goal: u32) -> Result<()> {
+    replay_from(&mut Run::new(123, 0, dungeon), dungeon, goal)
+}
+
+pub(super) fn replay_from(run: &mut Run, dungeon: &SoloDungeon, goal: u32) -> Result<()> {
     let mut path = vec![dungeon.rooms.len() - 1];
     let mut previous = BTreeMap::new();
     let mut queue = VecDeque::from([0]);
@@ -242,7 +246,6 @@ fn replay(dungeon: &SoloDungeon, goal: u32) -> Result<()> {
     while path.last() != Some(&0) {
         path.push(*previous.get(path.last().unwrap()).context("结算房不可达")?);
     }
-    let mut run = Run::new(123, 0, dungeon);
     let mut clears = 0;
     let mut reached = false;
     for (i, index) in path.into_iter().rev().enumerate() {
@@ -292,8 +295,12 @@ fn replay(dungeon: &SoloDungeon, goal: u32) -> Result<()> {
                     assert_eq!(map, room.final_map());
                 }
             }
-            run = serde_json::from_slice(&serde_json::to_vec(&run)?)?;
+            *run = serde_json::from_slice(&serde_json::to_vec(run)?)?;
             run.validate_route(dungeon)?;
+            if dungeon.harlem().is_some() {
+                run.resume(dungeon, 1)?;
+                assert!(run.confirm_loaded());
+            }
         }
     }
     assert_eq!(clears, 1);
