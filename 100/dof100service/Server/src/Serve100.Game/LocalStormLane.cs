@@ -28,7 +28,7 @@ public static class LocalStormLaneRules
     public static readonly ImmutableArray<uint> AllIds=[..NormalIds,..HiddenIds];
     public static bool Hidden(uint id)=>id is >=100000139 and <=100000150;
     public static bool Supported(uint id)=>id==100000003||id is >=100000008 and <=100000150;
-    // 精灵之诗 55c2dfa：每段第二房的指定怪物，隐藏路线由普利昂替代第二段。
+    // 每段第二房的指定怪物；隐藏路线由普利昂替代第二段。
     private static readonly ImmutableArray<(uint Map,uint Code)> OreSpawns=[
         (100000092,5000),(100000092,50001),(100000097,56134),(100000102,56139),
         (100000107,69035),(100000112,109010180),(100000117,56804),(100000122,253),

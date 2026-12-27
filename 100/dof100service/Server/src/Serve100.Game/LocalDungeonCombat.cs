@@ -184,9 +184,11 @@ public static partial class LocalDungeonCombatRules
             &&room.Monsters.All(m=>!m.BlocksRoom||m.Type!=3||m.Dummy);
     // PVF [boss map] 指定终点，怪物的 [boss] 只表示该生成物的品级。
     // 普通终点可只有普通/精英怪。专用玩法、剧情终端和电影销毁仍走各自的通关条件。
+    // 帝国竞技场每关只有指定对手阻塞房间，终点清房就是击败最后一名对手。
     public static bool MarkerRoomClear(LocalDungeonDefinition definition,LocalDungeonRoom room,Func<int,bool> dead)
         =>definition.IsBossRoom(room)&&definition.Hope is null&&definition.Tournament is null
-            &&definition.SpiritHeaven is null&&definition.WisdomReward is null&&!definition.DedicatedDropsOnly
+            &&definition.SpiritHeaven is null&&definition.WisdomReward is null
+            &&(!definition.DedicatedDropsOnly||LocalEmpireArenaRules.Supported(definition.Id))
             &&definition.LegacyStage is null&&definition.OzmaRewards is null&&definition.SirocoRewards is null
             &&room.ScriptTransfer is null&&room.CinematicDestroys.IsEmpty&&room.StormCleanup is null
             &&!LocalWisdomStory.CombatLayer(definition,room)&&!ForgottenForestRoom(definition,room)

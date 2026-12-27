@@ -69,18 +69,19 @@ internal static partial class CommerceIntegrationTests
             await Expected(socket,1,21,30);await Expected(socket,0,14,30);AssertBag((await Expected(socket,0,13,30)).Body,460,8);
             await Send(socket,22,Convert.FromHexString("0200000002000000010003000100000008000000"),31);
             Check.Bytes(Convert.FromHexString("01CE0100000100000000030001000000"),(await Expected(socket,1,22,31)).Body);
-            AssertBag((await Expected(socket,0,13,31)).Body,462,7);long revision=fixture.Account.Selected!.Revision;
+            AssertBag((await Expected(socket,0,13,31)).Body,462,7);
+            // 出售只核对背包物品，不要求物品在当前商店有售。
             await Send(socket,22,Convert.FromHexString("0200000004000000010003000100000008000000"),32);
-            Check.Bytes([0,4,0],(await Expected(socket,1,22,32)).Body);Check.Equal(revision,fixture.Account.Selected!.Revision);
-            Check.Bytes(Serve100.Protocol.LocalServerNoticePackets.Announcement("出售失败：当前商店不可用，请重新打开可交易的NPC商店。"),(await Expected(socket,0,488,32)).Body);
+            Check.Bytes(Convert.FromHexString("01D00100000100000000030001000000"),(await Expected(socket,1,22,32)).Body);
+            AssertBag((await Expected(socket,0,13,32)).Body,464,6);
             byte[] batch=Convert.FromHexString("0200000002000000020003000100000008000000000400020000000C000000");
             await Send(socket,22,batch,33);var ack=await Expected(socket,1,22,33);
-            Check.Bytes(Convert.FromHexString("01D4010000020000000003000100000000040002000000"),ack.Body);
-            AssertBag((await Expected(socket,0,13,33)).Body,468,4);revision=fixture.Account.Selected!.Revision;
+            Check.Bytes(Convert.FromHexString("01D6010000020000000003000100000000040002000000"),ack.Body);
+            AssertBag((await Expected(socket,0,13,33)).Body,470,3);long revision=fixture.Account.Selected!.Revision;
             await Send(socket,22,batch,33);Check.Bytes(ack.Body,(await Expected(socket,1,22,33)).Body);
-            AssertBag((await Expected(socket,0,13,33)).Body,468,4);Check.Equal(revision,fixture.Account.Selected!.Revision);
+            AssertBag((await Expected(socket,0,13,33)).Body,470,3);Check.Equal(revision,fixture.Account.Selected!.Revision);
         }
         await using(var restarted=await Fixture.Create(folder,commerce:catalog))
-        {using var socket=await restarted.Open();AssertBag((await Enter(socket)).Body,468,4);}
+        {using var socket=await restarted.Open();AssertBag((await Enter(socket)).Body,470,3);}
     }
 }

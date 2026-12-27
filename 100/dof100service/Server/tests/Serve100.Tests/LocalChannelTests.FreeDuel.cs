@@ -13,6 +13,27 @@ namespace Serve100.Tests;
 
 internal static partial class LocalChannelTests
 {
+    // 建一个角色后回到选角，断开连接。
+    private static async Task<ushort> Seed(TcpServer server,string name)
+    {
+        using var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);
+        await socket.ConnectAsync(IPAddress.Loopback,server.GamePort);
+        await ReadExpected(socket,0,1,0);
+        await ReadExpected(socket,1,1,0);
+        await List(socket);
+        ushort id=await Create(socket,name,2);
+        await Send(socket,3,[1],3);
+        await ReadExpected(socket,1,3,3);
+        return id;
+    }
+    private static async Task UpdateSeeds(string path,string assignment,int count)
+    {
+        using var store=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,Pooling=false}.ToString());
+        await store.OpenAsync();
+        using var update=store.CreateCommand();
+        update.CommandText="UPDATE local_entry_characters SET "+assignment;
+        Check.Equal(count,await update.ExecuteNonQueryAsync());
+    }
     private static async Task FreeDuelPeers()
     {
         const int channel=LocalChannelCatalog.FreeDuelId;
@@ -34,29 +55,10 @@ internal static partial class LocalChannelTests
             module,nativePartyNotices:true,nativeChannelInformation:true);
         listener=server;
         await server.StartAsync();
-        async Task<ushort> Seed(string name)
-        {
-            using var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);
-            await socket.ConnectAsync(IPAddress.Loopback,server.GamePort);
-            await ReadExpected(socket,0,1,0);
-            await ReadExpected(socket,1,1,0);
-            await List(socket);
-            ushort id=await Create(socket,name,2);
-            await Send(socket,3,[1],3);
-            await ReadExpected(socket,1,3,3);
-            return id;
-        }
-        ushort one=await Seed("DuelA"),two=await Seed("DuelB");
+        ushort one=await Seed(server,"DuelA"),two=await Seed(server,"DuelB");
         Check.True(one!=two);
         await Check.Eventually(()=>server.ActiveConnections==0);
-        using(var store=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,Pooling=false}.ToString()))
-        {
-            await store.OpenAsync();
-            using var update=store.CreateCommand();
-            update.CommandText="UPDATE local_entry_characters SET level=100 WHERE id IN ($one,$two)";
-            update.Parameters.AddWithValue("$one",one);update.Parameters.AddWithValue("$two",two);
-            Check.Equal(2,await update.ExecuteNonQueryAsync());
-        }
+        await UpdateSeeds(path,"level=100",2);
 
         static async Task Placement(Socket socket,ushort actor,byte area)
         {

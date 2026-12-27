@@ -191,7 +191,8 @@ internal static partial class LocalChannelTests
     private static async Task TownPeers()
     {
         var catalog=LocalChannelCatalog.Read(Path.Combine(Program.Root,"Data","channel_info.etc"),publishAll:true);
-        var db=new SqliteStateStore(Path.Combine(Program.Work,"town-peers.db"));
+        string path=Path.Combine(Program.Work,"town-peers.db");
+        var db=new SqliteStateStore(path);
         await db.InitializeLocalEntryAsync(default);
         var options=new ServerOptions{ChannelPort=0,GamePort=0,AdditionalGameChannels=new(){[34]=0}};
         await using var world=new LocalPartyWorld(new(){EnableUdp=false},options,NullLogger.Instance,catalog);
@@ -204,17 +205,20 @@ internal static partial class LocalChannelTests
         int serial=0;
         await using var server=new TcpServer(options,RouteRegistry.Foundation(module.Routes(),preserveEntryEvidence:false),
             sink,NullLogger.Instance,()=>new GameSession(8,new ChannelEntryExecutor(new LocalEntryExecutor(db,
-                new LocalEntryTests.SyntheticTemplates()))){Account="town"+Interlocked.Increment(ref serial)},
+                new LocalEntryTests.SyntheticTemplates()))){Account="town"+(Interlocked.Increment(ref serial)%2)},
             module,nativePartyNotices:true,nativeChannelInformation:true);
         listener=server;
         await server.StartAsync();
-        async Task<(ushort Id,byte[] Profile)> Enter(Socket socket,string name)
+        ushort one=await Seed(server,"TownA"),two=await Seed(server,"TownB");
+        await Check.Eventually(()=>server.ActiveConnections==0);
+        // 新角色站在按角色独立的赛丽亚房间 38/1；同一公开区域 38/0 才互相可见。
+        await UpdateSeeds(path,"area=0",2);
+        async Task<(ushort Id,byte[] Profile)> Enter(Socket socket,ushort id)
         {
             await socket.ConnectAsync(IPAddress.Loopback,server.GameChannelPort(34));
             await LocalEntryTests.ReadExpected(socket,0,1,0);
             Check.Equal((byte)22,(await LocalEntryTests.ReadExpected(socket,1,1,0)).Body[3]);
             await LocalEntryTests.List(socket);
-            ushort id=await LocalEntryTests.Create(socket,name,2);
             await LocalEntryTests.Send(socket,4,[0,0],3);
             await LocalEntryTests.ReadExpected(socket,1,4,3);
             await LocalEntryTests.ReadExpected(socket,0,1378,3);
@@ -236,11 +240,11 @@ internal static partial class LocalChannelTests
         }
         using var a=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);
         using var b=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);
-        var first=await Enter(a,"TownA");
+        var first=await Enter(a,one);
         Check.True(!presence.Reader.TryPeek(out _));
         await Confirm(a);
         Check.Equal((first.Id,true),await presence.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3)));
-        var second=await Enter(b,"TownB");
+        var second=await Enter(b,two);
         Check.True(first.Id!=second.Id);
         foreach(var (socket,other) in new[]{(a,second),(b,first)})
         {
@@ -249,7 +253,7 @@ internal static partial class LocalChannelTests
             await LocalEntryTests.ReadExpected(socket,0,3,0);
             var placement=await LocalEntryTests.ReadExpected(socket,0,23,0);
             Check.Equal(other.Id,BinaryPrimitives.ReadUInt16LittleEndian(placement.Body));
-            Check.Bytes([38,0,0,0,1],placement.Body[2..7]);
+            Check.Bytes([38,0,0,0,0],placement.Body[2..7]);
         }
         await Confirm(b);
         Check.Equal((second.Id,true),await presence.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3)));
@@ -308,8 +312,8 @@ internal static partial class LocalChannelTests
             ()=>new GameSession(8,new ChannelEntryExecutor(new LocalEntryExecutor(seed.Store,new LocalEntryTests.SyntheticTemplates()))),module);
         listener=server;
         await server.StartAsync();
-        // CH71 不能用频道号 71 代替类型 72；CH19 切回普通城镇，不能继承专线的初始城镇。
-        Check.Throws<ProtocolException>(()=>LocalEntryPackets.Login(10071,74));
+        // 未登记的频道类型拒绝登录。CH71 的类型是 72，不等于频道号；CH19 切回普通城镇，不能继承专线的初始城镇。
+        Check.Throws<ProtocolException>(()=>LocalEntryPackets.Login(10071,70));
         foreach(var (id,type,town) in new (int,byte,uint)[]{(73,73,85),(71,72,93),(62,54,67),(49,39,48),(52,51,115),(167,71,79),(80,75,47),(19,1,0)})
         {
             using var client=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);

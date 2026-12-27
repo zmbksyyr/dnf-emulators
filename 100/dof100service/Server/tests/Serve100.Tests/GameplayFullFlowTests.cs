@@ -337,7 +337,7 @@ internal static partial class GameplayFullFlowTests
         await Settlement(socket,Result(),23,30);
         Check.True(f.Owner.Snapshot.Get<LocalDungeonSettlementState>()!.Current(f.Account,f.Run));
         string settled=CharacterFacts(f.Database);
-        Sql("CREATE TRIGGER synthetic_quest_claim_failure BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'synthetic quest claim failure'); END;");
+        Sql("CREATE TRIGGER synthetic_quest_claim_failure BEFORE INSERT ON local_receipt_entries WHEN NEW.receipt_key='quest:3145' BEGIN SELECT RAISE(ABORT,'synthetic quest claim failure'); END;");
         await LocalEntryTests.Send(socket,34,Complete(),24);
         Check.Bytes([0,7,0],(await LocalEntryTests.ReadExpected(socket,1,34,24)).Body);await Barrier(socket,25);
         Check.Equal(settled,CharacterFacts(f.Database));Check.True(!f.Assets.Receipts.ContainsKey("quest:3145"));

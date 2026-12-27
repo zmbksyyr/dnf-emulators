@@ -235,8 +235,11 @@ internal static partial class GameplayFullFlowTests
             var taken=await LocalEntryTests.ReadExpected(socket,0,39,seq);
             Check.Equal(key,BinaryPrimitives.ReadUInt32LittleEndian(taken.Body));
             var update=await LocalEntryTests.ReadExpected(socket,0,14,seq);
+            // 首次拾取金币只回 N14 钱包；装备另带整页 N13，重放一律重发 N13。
+            byte[]? bag=null;
             if(isBoss)gold+=17;
-            var bag=await LocalEntryTests.ReadExpected(socket,0,13,seq++);AssertBag(bag.Body,gold,10);
+            else{bag=(await LocalEntryTests.ReadExpected(socket,0,13,seq)).Body;AssertBag(bag,gold,10);}
+            seq++;
             pickups.Add(watch.Elapsed.TotalMilliseconds);
             pickupPauses.Add((GC.GetTotalPauseDuration()-pause).TotalMilliseconds);
             Check.True(f.Run.GroundDrops.IsEmpty);
@@ -249,7 +252,8 @@ internal static partial class GameplayFullFlowTests
             await LocalEntryTests.Send(socket,43,pickup,seq);
             Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,43,seq)).Body);
             Check.Bytes(update.Body,(await LocalEntryTests.ReadExpected(socket,0,14,seq)).Body);
-            Check.Bytes(bag.Body,(await LocalEntryTests.ReadExpected(socket,0,13,seq++)).Body);
+            byte[] replayed=(await LocalEntryTests.ReadExpected(socket,0,13,seq++)).Body;
+            if(bag is null)AssertBag(replayed,gold,10);else Check.Bytes(bag,replayed);
             Check.Equal(revision,f.Character.Revision);Check.Equal((long)gold,f.Assets.Gold);
         }
     }
