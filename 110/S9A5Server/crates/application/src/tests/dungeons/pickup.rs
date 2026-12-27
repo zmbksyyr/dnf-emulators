@@ -1,9 +1,10 @@
 use super::*;
 use crate::session::Session;
+use game::Repository;
 use game::inventory::{Assets, BAG_MATERIAL_SLOTS, Item, Position};
 use serde_json::{Value, json};
 
-fn with_drop(template: u32, test: impl FnOnce(App, &Config)) {
+fn with_drop(template: u32, test: impl FnOnce(&mut Config)) {
     let base = std::env::temp_dir().join(format!("pickup-{template}-{}", std::process::id()));
     let items = base.with_extension("items.json");
     let dungeon = base.with_extension("dungeon.json");
@@ -22,14 +23,14 @@ fn with_drop(template: u32, test: impl FnOnce(App, &Config)) {
             "boss":true,"drops":[{"template":template,"quantity":3}]}]}
     ]});
     std::fs::write(&dungeon, route.to_string()).unwrap();
-    let config = Config {
+    let mut config = Config {
         database: base.with_extension("sqlite"),
         items: Some(items.clone()),
         solo_dungeon: Some(SoloConfig::File(dungeon.clone())),
         shared_materials: true,
         ..Config::default()
     };
-    test(App::fixture_from_config(&config).unwrap(), &config);
+    test(&mut config);
     for path in [config.database, items, dungeon] {
         std::fs::remove_file(path).unwrap();
     }
@@ -120,7 +121,8 @@ fn at(assets: &Assets, position: Position) -> &Item {
 
 #[test]
 fn matching_consumable_keeps_the_shortcut_and_only_updates_the_bag_stack() {
-    with_drop(101, |app, _| {
+    with_drop(101, |config| {
+        let app = App::fixture_from_config(config).unwrap();
         app.db
             .edit_assets(2, 0, |assets, _| {
                 assets.grant(app.resources.items.get(101)?, 8, Value::Null)
@@ -147,11 +149,45 @@ fn matching_consumable_keeps_the_shortcut_and_only_updates_the_bag_stack() {
 
 #[test]
 fn shared_overflow_rolls_back_then_retries_once_and_reopens_across_characters() {
-    with_drop(3033, |app, config| {
+    with_drop(3033, |config| {
+        config.directory = 33101;
+        config.ordinary = 33102;
+        config.gm = 33103;
+        config.island = 33104;
+        config.secondary = Some(crate::SecondaryAccount {
+            account_id: 10002,
+            directory: 33201,
+            ordinary: 33202,
+            island: 33204,
+        });
+        // 按原样初始化主账号的回归角色，再从同一实例取得两份绑定。
+        drop(App::fixture_from_config(config).unwrap());
+        let open = || {
+            let (app, other) = App::local_accounts(config, &mut |_| {}).unwrap();
+            (app, other.unwrap())
+        };
+        let (app, second) = open();
         let catalog = &app.resources.items;
         let crystal = catalog.get(3033).unwrap();
         let shared = Position::shared_material(363).unwrap();
         let private = Position::bag(120).unwrap();
+        for slot in 0..2 {
+            let mut role = app.db.role_at_slot(slot).unwrap();
+            role.name = format!("Other{slot}");
+            second
+                .db
+                .create_role(role, 2, None, |_, _, _| Ok(()))
+                .unwrap();
+        }
+        let second_id = second.db.role_at_slot(1).unwrap().id;
+        assert_ne!(second_id, 2);
+        let isolated = second
+            .db
+            .edit_assets(second_id, 0, |assets, _| {
+                assets.grant(crystal, 4, Value::Null)
+            })
+            .unwrap();
+        assert_eq!(at(&isolated, shared).quantity, 4);
         app.db
             .edit_assets(3, 0, |assets, _| assets.grant(crystal, 9, Value::Null))
             .unwrap();
@@ -189,6 +225,7 @@ fn shared_overflow_rolls_back_then_retries_once_and_reopens_across_characters() 
         assert_eq!(session.solo, checkpoint);
         assert_eq!(app.db.solo_run(2, 990).unwrap(), checkpoint);
         assert_eq!(app.db.assets(2).unwrap(), full);
+        assert_eq!(second.db.assets(second_id).unwrap(), isolated);
 
         let free = Position::bag(121).unwrap();
         let before = app
@@ -217,10 +254,12 @@ fn shared_overflow_rolls_back_then_retries_once_and_reopens_across_characters() 
         assert_eq!(at(&saved, free).quantity, 2);
         assert!(app.dispatch(&mut session, 43, &request, 7).is_err());
         assert_eq!(receipts(), 1);
+        assert_eq!(second.db.assets(second_id).unwrap(), isolated);
         drop(db);
-        drop(app);
+        drop((app, second));
 
-        let app = App::fixture_from_config(config).unwrap();
+        let (app, second) = open();
+        assert_eq!(second.db.assets(second_id).unwrap(), isolated);
         let other = app.db.assets(3).unwrap();
         assert_eq!(
             other
@@ -248,5 +287,6 @@ fn shared_overflow_rolls_back_then_retries_once_and_reopens_across_characters() 
         enter(&app, &mut session);
         assert!(app.dispatch(&mut session, 43, &request, 8).is_err());
         assert_eq!(app.db.assets(2).unwrap(), saved);
+        assert_eq!(second.db.assets(second_id).unwrap(), isolated);
     });
 }

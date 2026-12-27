@@ -52,6 +52,7 @@ fn login_uses_only_the_prebound_store_even_for_an_empty_roster() {
 fn local_accounts_isolate_same_slot_roles_and_settings_on_reopen() -> anyhow::Result<()> {
     use crate::{AccountId, ClientSession, Config, SecondaryAccount};
     use game::inventory::AssetRepository;
+    use game::quests::ProgressRepository;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
@@ -110,6 +111,11 @@ fn local_accounts_isolate_same_slot_roles_and_settings_on_reopen() -> anyhow::Re
         assert!(client.dispatch(&apps[1 - i], 8, 7, &[], 7).is_err());
         assert!(app.db.get(ids[1 - i]).is_err());
         assert!(app.db.assets(ids[1 - i]).is_err());
+        assert!(app.db.progress(ids[1 - i], 901).is_err());
+        app.db.record_progress(ids[i], 901, |p| {
+            p.completed = i as u32 + 1;
+            Ok(())
+        })?;
         assert!(!app.db.assets(ids[i])?.items.is_empty());
         client.dispatch(app, 7, 7, &[], 7)?;
         assert_eq!(client.account_id(), Some(AccountId(accounts[i])));
@@ -128,6 +134,7 @@ fn local_accounts_isolate_same_slot_roles_and_settings_on_reopen() -> anyhow::Re
             let selected = client.dispatch(app, 4, 3, &[0, 0], 3)?;
             assert_eq!(client.session.selected, Some(ids[i]));
             assert_eq!(client.session.role.as_ref().unwrap().name, names[i]);
+            assert_eq!(app.db.progress(ids[i], 901)?.completed, i as u32 + 1);
             let settings = selected
                 .iter()
                 .find(|p| p.kind == 0 && p.id == 173)
