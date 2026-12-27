@@ -301,7 +301,10 @@ fn v50_hunter_third_awakening_switches_layer_and_commits_stage() {
     let layer_key = session.solo.as_ref().unwrap().keys()[0];
     assert!(!base_keys.contains(&layer_key));
     let (mut session, _) = login(&app, 11, slot as u16);
-    assert_eq!(open(&mut session)[2], layered[1]);
+    // 重进副本先建基础房，地图和演员仍来自存档所在层。
+    let mut resumed = layered[1].clone();
+    resumed.body[2] = 0;
+    assert_eq!(open(&mut session)[2], resumed);
     app.dispatch(&mut session, 37, &[], 1).unwrap();
     assert!(
         app.dispatch(&mut session, 39, &report(base_keys[0]), 1)

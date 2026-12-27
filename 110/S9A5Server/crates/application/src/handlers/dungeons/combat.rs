@@ -8,7 +8,7 @@ use game::inventory::Assets;
 use resources::dungeons::SoloDungeon;
 use wire::{
     Packet, a, inventory, n, solo as solo_wire,
-    solo::{DeathReport, map_packet, monster_drops},
+    solo::{DeathReport, layer_packet, map_packet, monster_drops},
     town::{book, crystals},
 };
 
@@ -39,6 +39,9 @@ impl App {
             37 => {
                 let mut packets = vec![a(37, [1])];
                 if run.confirm_loaded() {
+                    if run.current_map() == definition.rooms[run.room].map {
+                        next.solo_rebuild_original = false;
+                    }
                     packets.extend([book(role, &self.resources.catalog)?, n(30, [0; 5])]);
                     for (key, drops) in run.defeated() {
                         packets.push(monster_drops(id, key, &drops, items)?);
@@ -64,7 +67,7 @@ impl App {
                 let mut packets = vec![a(op, [1])];
                 if next_layer {
                     if run.switch_layer(definition, cell)? {
-                        packets.push(map_packet(run, definition, items)?);
+                        packets.push(layer_packet(run, definition, items, next.solo_rebuild_original)?);
                     }
                 } else {
                     run.walk(definition, cell)?;
@@ -116,7 +119,7 @@ impl App {
                             ));
                         }
                     } else if run.finish_requested_layer(definition)? {
-                        packets.push(map_packet(run, definition, items)?);
+                        packets.push(layer_packet(run, definition, items, next.solo_rebuild_original)?);
                     }
                 }
                 packets

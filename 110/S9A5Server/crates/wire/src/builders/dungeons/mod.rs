@@ -71,10 +71,31 @@ pub fn add_permission(packet: &mut Packet, dungeon: u32, maximum_difficulty: u8)
     packet.body.push(maximum_difficulty);
 }
 
+pub fn layer_packet(
+    run: &Run,
+    dungeon: &SoloDungeon,
+    items: &ItemCatalog,
+    rebuild_original: bool,
+) -> Result<Packet> {
+    let room = &dungeon.rooms[run.room];
+    let returning = room.return_to_original && run.current_map() == room.map;
+    // 切回原层和复用房间是两个独立字段。子层续局的客户端没有原房。
+    if returning && !rebuild_original {
+        let mut packet = map(room.map, room.cell, run.id as u32, None);
+        packet.body[2] = 2;
+        packet.body.truncate(31);
+        packet.body.extend([0, 0, 0xff]); // CreateRoom、往返组数、移动席位
+        return Ok(packet);
+    }
+    let mut packet = map_packet(run, dungeon, items)?;
+    packet.body[2] = if returning { 2 } else { 1 };
+    Ok(packet)
+}
+
 pub fn map_packet(run: &Run, dungeon: &SoloDungeon, items: &ItemCatalog) -> Result<Packet> {
     let room = &dungeon.rooms[run.room];
+    // 选图入场始终在基础槽创建当前地图，只有同格切层才递增客户端层索引。
     let mut packet = map(run.current_map(), room.cell, run.id as u32, None);
-    packet.body[2] = u8::from(run.current_map() != room.map);
     let mut rows = Vec::with_capacity(22 * run.keys().len());
     for (monster, key) in run.current_monsters(room).iter().zip(run.keys()) {
         if monster.deferred_parent.is_some() && run.defeated_actor(*key) {

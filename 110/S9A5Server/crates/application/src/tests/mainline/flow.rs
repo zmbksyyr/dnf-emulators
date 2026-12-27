@@ -39,7 +39,7 @@ fn battle(app: &App, s: &mut Session, id: u16, dungeon: u32) -> Result<()> {
     let mut entry = [0; 25];
     entry[..4].copy_from_slice(&d.id.to_le_bytes());
     entry[16..20].copy_from_slice(&u32::from(id).to_le_bytes());
-    let packets = app.dispatch(s, 16, &entry, 100).context("C16")?;
+    let mut packets = app.dispatch(s, 16, &entry, 100).context("C16")?;
     ensure!(
         s.solo.as_ref().and_then(Run::maze) == Some(d.maze),
         "未进入目标迷宫"
@@ -55,11 +55,23 @@ fn battle(app: &App, s: &mut Session, id: u16, dungeon: u32) -> Result<()> {
                 let mut movement = [0; 11];
                 movement[..2].copy_from_slice(&room.cell);
                 movement[10] = u8::from(layer != 0);
-                app.dispatch(s, 45, &movement, 101).context("C45")?;
+                packets = app.dispatch(s, 45, &movement, 101).context("C45")?;
             }
             app.dispatch(s, 37, &[], 101).context("C37")?;
             let run = s.solo.as_ref().context("战局中断")?;
             ensure!(run.room == i, "未到目标房间");
+            let restored = layer != 0 && room.return_to_original && run.current_map() == room.map;
+            if restored {
+                let body = &packets
+                    .iter()
+                    .find(|p| p.kind == 0 && p.id == 29)
+                    .context("回访缺少 N29")?
+                    .body;
+                ensure!(
+                    body.len() == 34 && body[2] == 2 && body[31..] == [0, 0, 0xff],
+                    "回访不应重建原房"
+                );
+            }
             if quest.dungeon_movie.is_some()
                 && matches!(quest.objective, Objective::Battle(SoloObjective::ClearMap {map, ..}) if map == run.current_map())
             {

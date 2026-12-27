@@ -37,6 +37,8 @@ pub struct Session {
     pub island: Island,
     pub solo: Option<game::dungeons::Run>,
     pub(crate) solo_choices: Vec<u32>,
+    // 从同格子层直接进图时，新客户端尚未建立原房缓存。
+    pub(crate) solo_rebuild_original: bool,
     pub(crate) solo_death_deadline: Option<u64>,
     pub(crate) tutorial_skip: Option<u32>,
     pub(crate) loc: Location,
@@ -122,6 +124,7 @@ impl Session {
             island: Island::default(),
             solo: None,
             solo_choices: Vec::new(),
+            solo_rebuild_original: false,
             solo_death_deadline: None,
             tutorial_skip: None,
             loc: Location::new(39, 0, 1808, 186),

@@ -250,6 +250,8 @@ impl App {
             packets.push(solo::dungeon_start(definition, run.difficulty));
             packets.push(solo::map_packet(&run, definition, &self.resources.items)?);
         }
+        let room = &definition.rooms[run.room];
+        next.solo_rebuild_original = room.return_to_original && run.current_map() != room.map;
         next.solo = Some(run);
         next.scene = Scene::Solo;
         next.solo_choices.clear();
