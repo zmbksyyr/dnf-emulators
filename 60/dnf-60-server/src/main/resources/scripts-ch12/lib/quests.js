@@ -283,7 +283,7 @@ function huntKill(s, monsterId, dungeonId, difficulty, enemyType) {
  * @param {number} difficulty
  * @returns {number[]} 完成条件的任务编号
  */
-function clearDungeon(s, dungeonId, difficulty) {
+function clearDungeon(s, dungeonId, difficulty, inst) {
   const ch = s.ch;
   const out = [];
   for (const r of activeRows(ch)) {
@@ -291,8 +291,29 @@ function clearDungeon(s, dungeonId, difficulty) {
     const q = pvf.quests.get(r.questId);
     if (!q || q.intData.length < 1) continue;
     const t = String(q.questType || '').toLowerCase();
-    if (t.indexOf('condition under clear') < 0 && t.indexOf('clear map') < 0) continue;
-    if (q.intData[0] !== dungeonId) continue;
+    const isCondClear = t.indexOf('condition under clear') >= 0;
+    const isClearMap = t.indexOf('clear map') >= 0;
+    if (!isCondClear && !isClearMap) continue;
+    let matched = q.intData[0] === dungeonId;
+    // A12 [clear map]（如 4307 G.S.D亲自出马）：intData[0] 可能是目标地图编号（如 1619），而非副本编号（11）
+    if (!matched && isClearMap && inst && inst.rooms) {
+      const targetMap = Number(q.intData[0]);
+      const hasMap = Array.from(inst.rooms).some(rm => rm && Number(rm.mapId) === targetMap);
+      if (hasMap) {
+        let diffOk = true;
+        if (q.path) {
+          const raw = String(pvf.text(q.path) || '').replace(/\/\/[^\r\n]*/g, '');
+          const di = raw.match(/\[dungeon info\]\s+(\d+)\s+(-?\d+)/i);
+          if (di) {
+            const reqDg = parseInt(di[1], 10);
+            const reqDiff = parseInt(di[2], 10);
+            diffOk = reqDg === dungeonId && (reqDiff < 0 || difficulty >= reqDiff);
+          }
+        }
+        matched = diffOk;
+      }
+    }
+    if (!matched) continue;
     r.progress = 0;
     out.push(r.questId);
   }

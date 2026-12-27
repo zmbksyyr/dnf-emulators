@@ -35,6 +35,7 @@ const columns = [
   { key: 'role', title: '身份', width: '100px' },
   { key: 'status', title: '状态', width: '100px' },
   { key: 'cera', title: '点券 / 代币券', width: '120px', align: 'right' },
+  { key: 'rates', title: '掉落 / 稀有倍率', width: '130px', align: 'center' },
   { key: 'character_count', title: '角色', width: '72px', align: 'center' },
   { key: 'last_login_at', title: '最近登录', width: '150px' },
   { key: 'created_at', title: '注册时间', width: '140px' },
@@ -77,12 +78,13 @@ async function refreshDetail() {
 }
 
 // ---------- 编辑 ----------
-const edit = reactive({ open: false, id: 0, username: '', role: 0, banned: false, banReason: '', cera: 0, ceraPoint: 0, maxSlots: 8, email: '', saving: false, orig: null })
-const editErr = reactive({ cera: '', ceraPoint: '', maxSlots: '', email: '', banReason: '' })
+const edit = reactive({ open: false, id: 0, username: '', role: 0, banned: false, banReason: '', cera: 0, ceraPoint: 0, maxSlots: 8, email: '', dropRate: null, rarityRate: null, saving: false, orig: null })
+const editErr = reactive({ cera: '', ceraPoint: '', maxSlots: '', email: '', banReason: '', dropRate: '', rarityRate: '' })
 function openEdit(a) {
   Object.assign(edit, {
     open: true, id: a.id, username: a.username, role: a.role, banned: !!a.status, banReason: a.ban_reason || '', cera: Number(a.cera || 0),
-    ceraPoint: Number(a.cera_point || 0), maxSlots: Number(a.max_slots || 8), email: a.email || '', saving: false, orig: a,
+    ceraPoint: Number(a.cera_point || 0), maxSlots: Number(a.max_slots || 8), email: a.email || '',
+    dropRate: a.dropRate ?? null, rarityRate: a.rarityRate ?? null, saving: false, orig: a,
   })
   Object.keys(editErr).forEach((k) => (editErr[k] = ''))
 }
@@ -93,6 +95,8 @@ async function saveEdit() {
   editErr.maxSlots = !Number.isInteger(edit.maxSlots) || edit.maxSlots < 1 || edit.maxSlots > 32 ? '范围 1~32' : ''
   editErr.email = edit.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(edit.email) ? '邮箱格式不正确' : ''
   editErr.banReason = edit.banned && !edit.banReason.trim() ? '请填写封禁原因' : ''
+  editErr.dropRate = edit.dropRate != null && (!Number.isFinite(edit.dropRate) || edit.dropRate < 0 || edit.dropRate > 1000) ? '范围 0~1000（留空跟随全局）' : ''
+  editErr.rarityRate = edit.rarityRate != null && (!Number.isFinite(edit.rarityRate) || edit.rarityRate < 0.01 || edit.rarityRate > 1000) ? '范围 0.01~1000（留空跟随全局）' : ''
   if (Object.values(editErr).some(Boolean)) return
   const body = {}
   if (Number(!!o.status) !== Number(edit.banned)) body.status = edit.banned ? 1 : 0
@@ -101,6 +105,8 @@ async function saveEdit() {
   if (Number(o.cera_point || 0) !== edit.ceraPoint) body.ceraPoint = edit.ceraPoint
   if (Number(o.max_slots || 8) !== edit.maxSlots) body.maxSlots = edit.maxSlots
   if ((o.email || '') !== edit.email) body.email = edit.email || null
+  if ((o.dropRate ?? null) !== (edit.dropRate ?? null)) body.dropRate = edit.dropRate ?? null
+  if ((o.rarityRate ?? null) !== (edit.rarityRate ?? null)) body.rarityRate = edit.rarityRate ?? null
   if (isSuper.value && o.role !== edit.role) body.role = edit.role
   if (!Object.keys(body).length) { edit.open = false; return toast.info('没有修改') }
   if (body.status === 1 && !(await confirm({ title: '封禁账号', message: `封禁「${edit.username}」后该账号会被立即踢下线并无法登录。`, danger: true, confirmText: '确认封禁' }))) return
@@ -225,6 +231,12 @@ onMounted(load)
         <span v-if="row.status && row.ban_reason" class="cell-sub ellipsis" style="display: block; max-width: 100px">{{ row.ban_reason }}</span>
       </template>
       <template #cell-cera="{ row }"><span class="num">{{ fmtNum(row.cera) }}</span><span class="muted"> / </span><span class="num muted">{{ fmtNum(row.cera_point) }}</span></template>
+      <template #cell-rates="{ row }">
+        <UiTag v-if="row.dropRate != null || row.rarityRate != null" type="info" size="sm">
+          {{ row.dropRate != null ? 'x' + row.dropRate : '全局' }} / {{ row.rarityRate != null ? 'x' + row.rarityRate : '全局' }}
+        </UiTag>
+        <span v-else class="muted small">跟随全局</span>
+      </template>
       <template #cell-character_count="{ row }"><span class="num">{{ row.character_count }}</span><span class="muted small"> / {{ row.max_slots }}</span></template>
       <template #cell-last_login_at="{ row }">
         <span v-if="row.last_login_at" class="cell-stack" :title="fmtTime(row.last_login_at)"><span>{{ fmtAgo(row.last_login_at) }}</span><span class="cell-sub mono">{{ row.last_login_ip }}</span></span>
@@ -263,6 +275,12 @@ onMounted(load)
         <div class="desc-list__item"><span class="desc-list__label">点券</span><span class="desc-list__value num">{{ fmtNum(detail.cera) }}</span></div>
         <div class="desc-list__item"><span class="desc-list__label">代币券</span><span class="desc-list__value num">{{ fmtNum(detail.cera_point) }}</span></div>
         <div class="desc-list__item"><span class="desc-list__label">角色栏位上限</span><span class="desc-list__value">{{ detail.max_slots }}</span></div>
+        <div class="desc-list__item"><span class="desc-list__label">掉落 / 稀有倍率</span><span class="desc-list__value">
+          <UiTag v-if="detail.dropRate != null || detail.rarityRate != null" type="info" size="sm">
+            {{ detail.dropRate != null ? 'x' + detail.dropRate : '全局' }} / {{ detail.rarityRate != null ? 'x' + detail.rarityRate : '全局' }}
+          </UiTag>
+          <span v-else class="muted">跟随全局</span>
+        </span></div>
         <div class="desc-list__item"><span class="desc-list__label">邮箱</span><span class="desc-list__value">{{ detail.email || '—' }}</span></div>
         <div class="desc-list__item"><span class="desc-list__label">注册时间</span><span class="desc-list__value">{{ fmtTime(detail.created_at) }}</span></div>
         <div class="desc-list__item"><span class="desc-list__label">最近登录</span><span class="desc-list__value">{{ fmtTime(detail.last_login_at) }}</span></div>
@@ -304,6 +322,12 @@ onMounted(load)
       </UiFormItem>
       <UiFormItem label="邮箱" :error="editErr.email">
         <UiInput v-model="edit.email" placeholder="可选" :invalid="!!editErr.email" />
+      </UiFormItem>
+      <UiFormItem label="掉落倍率（覆盖全局）" :error="editErr.dropRate" hint="留空跟随全局；优先于全局设置">
+        <UiInput v-model="edit.dropRate" number clearable type="number" min="0" max="1000" step="0.1" placeholder="跟随全局" :invalid="!!editErr.dropRate" />
+      </UiFormItem>
+      <UiFormItem label="稀有度倍率（覆盖全局）" :error="editErr.rarityRate" hint="留空跟随全局；优先于全局设置">
+        <UiInput v-model="edit.rarityRate" number clearable type="number" min="0.01" max="1000" step="0.1" placeholder="跟随全局" :invalid="!!editErr.rarityRate" />
       </UiFormItem>
     </div>
     <UiFormItem label="身份" :hint="isSuper ? (edit.id === auth.id ? '不能修改自己的身份' : '调整后该账号需要重新登录') : '仅超级管理员可调整身份'">

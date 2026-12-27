@@ -38,7 +38,232 @@ let _mobIndCache = {};
 let _towerDropEnabledCache = {};
 let _towerDropCache = {};
 let _dropProbCache = null;
+let _hellDropCache = null;
 let _questEnemyRewardCache = {};
+
+const GLOBAL_RATE_KEY = 'drop.rates';
+const ACCOUNT_RATE_KEY = 'dropRates';
+const HELL_SCALE = 1000000;
+
+function clampRate(v, min, max) {
+  const n = Number(v);
+  if (!isFinite(n)) return null;
+  return Math.max(min, Math.min(max, Math.round(n * 1000) / 1000));
+}
+
+/** 读取全局掉落倍率（server_kv 'drop.rates'，缺省 { dropRate: 1, rarityRate: 1 }）。 */
+function getGlobalRates() {
+  const raw = server.kvGet(GLOBAL_RATE_KEY, null) || {};
+  const dropRate = clampRate(raw.dropRate, 0, 1000);
+  const rarityRate = clampRate(raw.rarityRate, 0.01, 1000);
+  return { dropRate: dropRate == null ? 1 : dropRate, rarityRate: rarityRate == null ? 1 : rarityRate };
+}
+
+/** 设置全局掉落倍率（持久化到 server_kv，立即生效）。 */
+function setGlobalRates(patch) {
+  const cur = getGlobalRates();
+  const next = {
+    dropRate: (patch && patch.dropRate !== undefined && patch.dropRate !== null) ? clampRate(patch.dropRate, 0, 1000) : cur.dropRate,
+    rarityRate: (patch && patch.rarityRate !== undefined && patch.rarityRate !== null) ? clampRate(patch.rarityRate, 0.01, 1000) : cur.rarityRate,
+  };
+  if (next.dropRate == null) next.dropRate = cur.dropRate;
+  if (next.rarityRate == null) next.rarityRate = cur.rarityRate;
+  server.kvSet(GLOBAL_RATE_KEY, next);
+  return next;
+}
+
+/** 读取指定账号的覆盖倍率（account_kv 'dropRates'，未设置返回 {}）。 */
+function getAccountRates(accountId) {
+  const aid = Number(accountId) || 0;
+  if (aid <= 0) return {};
+  try {
+    const row = db.queryOne('SELECT v FROM account_kv WHERE account_id = ? AND k = ?', aid, ACCOUNT_RATE_KEY);
+    if (!row || !row.v) return {};
+    const parsed = JSON.parse(String(row.v));
+    const out = {};
+    const d = clampRate(parsed.dropRate, 0, 1000);
+    const r = clampRate(parsed.rarityRate, 0.01, 1000);
+    if (d != null) out.dropRate = d;
+    if (r != null) out.rarityRate = r;
+    return out;
+  } catch (e) {
+    return {};
+  }
+}
+
+/**
+ * 设置指定账号的覆盖倍率（传 null 表示清除该字段并回退到全局倍率；传入在线会话 s 时同步更新内存 kv）。
+ */
+function setAccountRates(accountId, patch, s) {
+  const aid = Number(accountId) || 0;
+  if (aid <= 0) throw new Error('无效账号 ID: ' + accountId);
+  const cur = getAccountRates(aid);
+  if (patch && Object.prototype.hasOwnProperty.call(patch, 'dropRate')) {
+    if (patch.dropRate === null || patch.dropRate === '') delete cur.dropRate;
+    else {
+      const d = clampRate(patch.dropRate, 0, 1000);
+      if (d != null) cur.dropRate = d;
+    }
+  }
+  if (patch && Object.prototype.hasOwnProperty.call(patch, 'rarityRate')) {
+    if (patch.rarityRate === null || patch.rarityRate === '') delete cur.rarityRate;
+    else {
+      const r = clampRate(patch.rarityRate, 0.01, 1000);
+      if (r != null) cur.rarityRate = r;
+    }
+  }
+  if (Object.keys(cur).length === 0) {
+    db.exec('DELETE FROM account_kv WHERE account_id = ? AND k = ?', aid, ACCOUNT_RATE_KEY);
+    if (s && s.account && s.account.kv && s.accountId === aid) s.account.kv.remove(ACCOUNT_RATE_KEY);
+  } else {
+    db.exec(
+      'INSERT INTO account_kv (account_id, k, v) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v)',
+      aid, ACCOUNT_RATE_KEY, JSON.stringify(cur),
+    );
+    if (s && s.account && s.account.kv && s.accountId === aid) s.account.kv.set(ACCOUNT_RATE_KEY, cur);
+  }
+  return cur;
+}
+
+/** 计算当前会话生效的倍率（账号级覆盖全局；未设置时使用全局；默认均 1）。 */
+function effectiveRates(s) {
+  const g = getGlobalRates();
+  let acc = {};
+  if (s && s.account && s.account.kv) {
+    const raw = s.account.kv.get(ACCOUNT_RATE_KEY, null);
+    if (raw) {
+      const d = clampRate(raw.dropRate, 0, 1000);
+      const r = clampRate(raw.rarityRate, 0.01, 1000);
+      if (d != null) acc.dropRate = d;
+      if (r != null) acc.rarityRate = r;
+    }
+  } else if (s && s.accountId) {
+    acc = getAccountRates(s.accountId);
+  }
+  const hasAccDrop = acc.dropRate !== undefined;
+  const hasAccRarity = acc.rarityRate !== undefined;
+  return {
+    dropRate: hasAccDrop ? acc.dropRate : g.dropRate,
+    rarityRate: hasAccRarity ? acc.rarityRate : g.rarityRate,
+    source: {
+      dropRate: hasAccDrop ? 'account' : 'global',
+      rarityRate: hasAccRarity ? 'account' : 'global',
+    },
+  };
+}
+
+/**
+ * 将累积稀有度阈值按权重拆解，对 rarity >= boostFrom（默认 2=紫/粉/史诗/勇者）的档位乘 rarityRate 后归一化到 scale。
+ * rarityRate=1 时严格等于原表概率。
+ */
+function scaleRarityThresholds(th, scale, rarityRate, boostFrom) {
+  const n = th.length;
+  const from = boostFrom == null ? 2 : boostFrom;
+  const rate = (isFinite(rarityRate) && rarityRate > 0) ? rarityRate : 1;
+  if (rate === 1) return th.map(v => Math.max(0, Math.min(scale, v)));
+  const weights = new Array(n);
+  let prev = 0;
+  let total = 0;
+  for (let i = 0; i < n; i++) {
+    const cur = Math.max(prev, Math.min(scale, th[i]));
+    let w = cur - prev;
+    if (i >= from && w > 0) w *= rate;
+    weights[i] = w;
+    total += w;
+    prev = cur;
+  }
+  if (total <= 0) return th.map(v => Math.max(0, Math.min(scale, v)));
+  const out = new Array(n);
+  let acc = 0;
+  for (let i = 0; i < n; i++) {
+    acc += weights[i];
+    out[i] = i === n - 1 ? scale : Math.min(scale, Math.round(acc * scale / total));
+  }
+  return out;
+}
+
+/** 解析 etc/itemdropinfo_monster_hell.etc（1,000,000 稀有度刻度）。 */
+function hellDropTable() {
+  if (_hellDropCache) return _hellDropCache;
+  const bands = [];
+  const rarity = {};
+  const ranges = {};
+  try {
+    const raw = stripComments(pvf.text('etc/itemdropinfo_monster_hell.etc'));
+    const pm = raw.match(/\[dungeon difficulty drop prob\]([\s\S]*?)(?:\r?\n\[|$)/i);
+    if (pm) {
+      for (const ln of pm[1].split(/\r?\n/)) {
+        const s = ln.trim();
+        if (!s || s[0] === '[') continue;
+        const p = s.split(/\s+/).map(Number);
+        if (p.length >= 6 && p.every(n => isFinite(n))) {
+          bands.push({ first: p[0], last: p[1], chance: p.slice(2, 7) });
+        }
+      }
+    }
+    const rm = raw.match(/\[basis of rarity dicision\][\s\S]*?(?:\r?\n\[|$)/i);
+    if (rm) {
+      let grade = 1;
+      for (const ln of rm[0].split(/\r?\n/).slice(1)) {
+        const s = ln.trim();
+        if (!s || s[0] === '[') continue;
+        const p = s.split(/\s+/).map(Number);
+        if (p.length >= 5 && p.every(n => isFinite(n))) {
+          rarity[grade++] = p.slice(0, 6);
+        }
+      }
+    }
+    const lm = raw.match(/\[item drop ref table\]([\s\S]*?)(?:\r?\n\[|$)/i);
+    if (lm) {
+      for (const ln of lm[1].split(/\r?\n/)) {
+        const s = ln.trim();
+        if (!s || s[0] === '[') continue;
+        const p = s.split(/\s+/).map(Number);
+        if (p.length >= 3 && p.every(n => isFinite(n))) {
+          ranges[p[0]] = { minus: p[1], plus: p[2] };
+        }
+      }
+    }
+  } catch (e) {
+    log.warn('解析 etc/itemdropinfo_monster_hell.etc 失败:', String(e));
+  }
+  _hellDropCache = { bands, rarity, ranges, scale: HELL_SCALE };
+  return _hellDropCache;
+}
+
+/** 按 A12 HellDropTable::Roll 执行深渊波次装备掉落（使用 1,000,000 刻度与全局/账号级倍率）。 */
+function rollHellDrops(s, d, room, m, eff, ground) {
+  const tbl = hellDropTable();
+  const grade = Math.max(1, Math.min(3, (m.hellDifficulty || (room && room.hellDifficulty) || d.hellDifficulty || 2) | 0));
+  const row = tbl.rarity[grade];
+  const basisLv = Math.max(1, Math.min(99, (d.basisLevel || (d.inst && d.inst.basisLevel) || m.level || 1) | 0));
+  const range = tbl.ranges[basisLv] || tbl.ranges[Math.min(70, basisLv)] || { minus: 6, plus: 3 };
+  const diff = Math.max(0, Math.min(4, d.difficulty | 0));
+  const band = tbl.bands.find(b => basisLv >= b.first && basisLv <= b.last);
+  if (!row || !band) return 0;
+  const baseChance = band.chance[diff] || 0;
+  const chance = Math.min(1000, Math.round(baseChance * eff.dropRate));
+  const trials = Math.max(1, Math.min(16, (m.hellDrops || (grade === 1 ? 8 : (grade === 2 ? 6 : 4))) | 0));
+  if (chance <= 0) return 0;
+  const scaled = scaleRarityThresholds(row, tbl.scale, eff.rarityRate, 2);
+  const minLv = Math.max(1, basisLv - range.minus);
+  const maxLv = Math.max(minLv, basisLv + range.plus - 1);
+  let dropped = 0;
+  const summary = [];
+  for (let i = 0; i < trials; i++) {
+    if (util.random(1, 1000) > chance) continue;
+    const rarity = rollRarityFrom(scaled, tbl.scale);
+    const eq = pvf.items.randomEquipment(minLv, maxLv, rarity);
+    if (!eq) continue;
+    ground.push({ itemId: eq.id, count: 1, durability: eq.durability, rarity: eq.rarity });
+    dropped++;
+    summary.push(eq.id + '(r' + eq.rarity + ')');
+  }
+  log.info('A12 深渊波次掉落 dg=' + d.dungeonId + ' lv=' + basisLv + ' diff=' + diff + ' grade=' + grade
+    + ' trials=' + trials + ' chance=' + chance + '/1000 rate=' + eff.dropRate + '/' + eff.rarityRate
+    + ' drops=' + dropped + ' [' + summary.join(',') + ']');
+  return dropped;
+}
 
 function stripComments(text) {
   return String(text || '').replace(/\/\/[^\r\n]*/g, '');
@@ -76,7 +301,7 @@ function worldTable() {
   return table;
 }
 
-function rollWorldDropA12(level) {
+function rollWorldDropA12(level, dropRate) {
   const table = worldTable();
   const lv = Math.max(1, Math.min(85, level | 0));
   let row = null;
@@ -84,8 +309,10 @@ function rollWorldDropA12(level) {
     if (table[probe]) { row = table[probe]; break; }
   }
   if (!row || row.total <= 0) return 0;
+  const rate = (isFinite(dropRate) && dropRate >= 0) ? dropRate : 1;
+  const trigger = Math.min(100000, Math.round(row.total * rate));
   // A12 DropRules::WorldDrop: roll(0, 100000) <= total
-  if (util.random(0, 100000) > row.total) return 0;
+  if (trigger <= 0 || util.random(0, 100000) > trigger) return 0;
   let r = util.random(0, row.total - 1);
   for (const c of row.choices) {
     if (r < c.wt) return c.id;
@@ -399,14 +626,17 @@ function rollTowerDrop(s, m, dungeonId) {
   return { ground, direct };
 }
 
-/** A12 通关翻牌（修正 etc/itemdropinfo_clearreward.etc 的 1,000,000 稀有度表）。 */
-function rollClearCardA12(dungeonLevel, difficulty, isGold) {
+/** A12 通关翻牌（修正 etc/itemdropinfo_clearreward.etc 的 1,000,000 稀有度表，支持全局/账号级稀有度倍率）。 */
+function rollClearCardA12(dungeonLevel, difficulty, isGold, s) {
   const lv = Math.max(1, (dungeonLevel | 0) + (difficulty | 0));
-  const itemChance = isGold ? 10000 : (9000 + Math.min(900, (difficulty | 0) * 300));
+  const eff = s ? effectiveRates(s) : getGlobalRates();
+  const baseChance = isGold ? 10000 : (9000 + Math.min(900, (difficulty | 0) * 300));
+  const itemChance = Math.min(10000, Math.round(baseChance * eff.dropRate));
   if (util.random(0, 9999) < itemChance) {
     const win = Array.from(pvf.monsters.equipLevelWindow(lv));
     const rt = rarityTables();
-    let rarity = rollRarityFrom(rt.clear, rt.clearScale);
+    const scaled = scaleRarityThresholds(rt.clear, rt.clearScale, eff.rarityRate, 2);
+    let rarity = rollRarityFrom(scaled, rt.clearScale);
     if (isGold && rarity === 0 && util.random(0, 99) < 45) rarity = 1;
     if (isGold || util.random(0, 9999) < 9000) {
       const eq = pvf.items.randomEquipment(win[0], win[1], rarity);
@@ -438,6 +668,7 @@ function rollForKill(s, m) {
   const d = dungeon.state(s);
   if (d.tower) return rollTowerDrop(s, m, d.dungeonId);
   const inv = require('inventory');
+  const eff = effectiveRates(s);
   const ground = [], direct = [];
   const lv = Math.max(1, Math.min(85, m.level | 0));
   const role = Math.max(0, Math.min(3, m.role | 0));
@@ -445,6 +676,13 @@ function rollForKill(s, m) {
   const diffMult = [1.0, 1.2, 1.4, 1.6][diff];
   const roleMult = [1.0, 2.0, 3.0, 4.0][role];
   const members = 1 + ((d.followers && d.followers.length) || 0);
+
+  // 0. 深渊波次最后一只怪/APC 击杀：按 etc/itemdropinfo_monster_hell.etc 掉落史诗/粉/紫/蓝装备
+  if ((m.hellWave || 0) > 0) {
+    const room = dungeon.currentRoom(s);
+    const waveAlive = room && room.aliveMonsters ? room.aliveMonsters.some(x => (x.hellWave || 0) === m.hellWave) : false;
+    if (!waveAlive) rollHellDrops(s, d, room, m, eff, ground);
+  }
 
   // 1. 金币沿用 Java goldRef 计算（跳过 Java 的旧 cons/equip，避免双重世界掉落和白装 Bug）
   const javaRolls = Array.from(pvf.monsters.rollDrops(m.monsterId, lv, role, diff));
@@ -457,12 +695,13 @@ function rollForKill(s, m) {
   const candidateItems = [];
   if (mob) {
     for (const e of Array.from(mob.items || [])) {
-      const prob = Math.round(e.prob * diffMult * roleMult);
+      const prob = Math.min(10000, Math.round(e.prob * diffMult * roleMult * eff.dropRate));
       if (prob > 0 && util.random(0, 9999) < prob) candidateItems.push({ itemId: e.itemId, count: 1 });
     }
     if (role === 1 || role === 2) {
       for (const e of Array.from(mob.championItems || [])) {
-        if (e.prob > 0 && util.random(0, 9999) < e.prob) candidateItems.push({ itemId: e.itemId, count: 1 });
+        const prob = Math.min(10000, Math.round(e.prob * eff.dropRate));
+        if (prob > 0 && util.random(0, 9999) < prob) candidateItems.push({ itemId: e.itemId, count: 1 });
       }
     }
   }
@@ -471,14 +710,16 @@ function rollForKill(s, m) {
   rollIndependent(m.monsterId, diff, members, candidateItems);
 
   // 4. 独立 worlddrop.etc（A12 每只怪独立掷 total/100000，含碎布片/破旧皮革/生锈铁片/硬化剂/碎骨等）
-  const wId = rollWorldDropA12(lv);
+  const wId = rollWorldDropA12(lv, eff.dropRate);
   if (wId > 0) candidateItems.push({ itemId: wId, count: 1 });
 
   // 5. 随机装备（使用 A12 1,000,000 稀有度表，正常掉蓝/紫/粉）
-  if (util.random(0, 9999) < equipProbFor(lv, role, diff)) {
+  const eqProb = Math.min(10000, Math.round(equipProbFor(lv, role, diff) * eff.dropRate));
+  if (util.random(0, 9999) < eqProb) {
     const win = Array.from(pvf.monsters.equipLevelWindow(lv));
     const rt = rarityTables();
-    const rarity = rollRarityFrom(rt.equip, rt.equipScale);
+    const scaled = scaleRarityThresholds(rt.equip, rt.equipScale, eff.rarityRate, 2);
+    const rarity = rollRarityFrom(scaled, rt.equipScale);
     const eq = pvf.items.randomEquipment(win[0], win[1], rarity);
     if (eq) ground.push({ itemId: eq.id, count: 1, durability: eq.durability, rarity: eq.rarity });
   }
@@ -636,5 +877,7 @@ function dropItem(s, pkt) {
 
 module.exports = {
   isGoldItem, nextDropObj, writeDrop, rollForKill, rollClearCardA12, rollWorldDropA12,
+  getGlobalRates, setGlobalRates, getAccountRates, setAccountRates, effectiveRates,
+  scaleRarityThresholds, hellDropTable, rollHellDrops,
   questEnemyRewardItems, grantQuestKillItems, pickup, grant, grantPickup, restoreDrop, dropItem,
 };

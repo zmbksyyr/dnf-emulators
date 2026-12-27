@@ -259,6 +259,24 @@ function verifyToken(s, token) {
   return token ? server.sharedGet('gm.token.' + token, null) : null;
 }
 
+function getDropRates(s, accountId) {
+  const drops = require('drops');
+  const global = drops.getGlobalRates();
+  const aid = accountId != null ? Number(accountId) : (s ? s.accountId : 0);
+  const account = aid > 0 ? drops.getAccountRates(aid) : {};
+  return { global, account, effective: drops.effectiveRates(s || { accountId: aid }) };
+}
+
+function setGlobalDropRates(s, patch) {
+  return require('drops').setGlobalRates(patch || {});
+}
+
+function setAccountDropRates(s, accountId, patch) {
+  const aid = Number(accountId) || (s ? s.accountId : 0);
+  return require('drops').setAccountRates(aid, patch || {}, s);
+}
+
 module.exports = {
   giveItem, removeItem, completeQuest, syncCharacter, syncAccount, broadcast, onMail, noticeBody, sendAuth, revokeAuth, verifyToken,
+  getDropRates, setGlobalDropRates, setAccountDropRates,
 };

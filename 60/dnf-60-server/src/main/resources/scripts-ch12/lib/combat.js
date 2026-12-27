@@ -53,7 +53,8 @@ function dieMonster(s, pkt, memberSid) {
   }
   ack();
   if (!killed) {
-    // 已击杀的怪物重复上报：只回 ack，不要当成可破坏物
+    // 友方 APC（如 G.S.D）或已击杀的怪物重复上报：只回 ack，不要当成可破坏物
+    if (room && room.apcs) for (const a of room.apcs) if (a.objId === rawId) return;
     if (room) for (const m of room.killedMonsters) if (m.objId === rawId) return;
     // C#：不是怪物则视为可破坏物（建筑/木桶），记录到房间，回来时重放
     if (room && rawId > 0) {

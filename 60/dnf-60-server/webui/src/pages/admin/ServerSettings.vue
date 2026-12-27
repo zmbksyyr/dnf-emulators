@@ -21,13 +21,19 @@ const loading = ref(false)
 const error = ref('')
 const resolving = ref(false)
 const channels = ref([])
+const rates = ref({ dropRate: 1, rarityRate: 1 })
 
 async function load() {
   loading.value = true
   try {
-    const [st, ch] = await Promise.all([serverApi.settings({ silent: !!s.value }), serverApi.channels({ silent: true }).catch(() => [])])
+    const [st, ch, dr] = await Promise.all([
+      serverApi.settings({ silent: !!s.value }),
+      serverApi.channels({ silent: true }).catch(() => []),
+      serverApi.dropRates({ silent: true }).catch(() => ({ dropRate: 1, rarityRate: 1 })),
+    ])
     s.value = st
     channels.value = ch || []
+    rates.value = dr || { dropRate: 1, rarityRate: 1 }
     error.value = ''
   } catch (e) {
     error.value = e.message
@@ -132,6 +138,29 @@ async function save() {
     f.formError = e.message
   } finally {
     f.saving = false
+  }
+}
+
+// ---------------- 全局掉落倍率 ----------------
+const rf = reactive({ open: false, saving: false, dropRate: 1, rarityRate: 1, formError: '' })
+function openRateEdit() {
+  Object.assign(rf, { open: true, saving: false, dropRate: rates.value?.dropRate ?? 1, rarityRate: rates.value?.rarityRate ?? 1, formError: '' })
+}
+async function saveRates() {
+  rf.formError = ''
+  const d = Number(rf.dropRate)
+  const r = Number(rf.rarityRate)
+  if (!Number.isFinite(d) || d < 0 || d > 1000) { rf.formError = '掉落倍率范围 0 ~ 1000'; return }
+  if (!Number.isFinite(r) || r < 0.01 || r > 1000) { rf.formError = '稀有度倍率范围 0.01 ~ 1000'; return }
+  rf.saving = true
+  try {
+    rates.value = await serverApi.saveDropRates({ dropRate: d, rarityRate: r })
+    rf.open = false
+    toast.success('全局掉落倍率已保存并立即生效')
+  } catch (e) {
+    rf.formError = e.message
+  } finally {
+    rf.saving = false
   }
 }
 </script>
@@ -258,8 +287,40 @@ async function save() {
         </table>
         <div class="muted small mt-12">{{ ro.note || '以上项目在 application.yml 中配置，修改后重启生效' }}。控制台不能修改这些项目。</div>
       </UiCard>
+
+      <UiCard title="全局掉落倍率" icon="sparkles" desc="立即生效 · 账号倍率优先">
+        <template #extra><UiButton size="sm" type="text" icon="edit" @click="openRateEdit">调整</UiButton></template>
+        <table class="kv-table srv-kv">
+          <tbody>
+            <tr><th>全局掉落倍率</th><td><b class="mono">x{{ rates.dropRate }}</b> <span class="muted small">（影响掉落触发几率，封顶 100%）</span></td></tr>
+            <tr><th>全局稀有度倍率</th><td><b class="mono">x{{ rates.rarityRate }}</b> <span class="muted small">（放大紫/粉/史诗权重并重新归一化）</span></td></tr>
+            <tr><th>优先级说明</th><td><span class="muted small">账号管理中单独设置的倍率<b>高于</b>全局倍率；留空则自动跟随全局。作用于深渊派对、普通/Boss 掉落与通关翻牌。</span></td></tr>
+          </tbody>
+        </table>
+        <div class="muted small mt-12">持久化到 <code>server_kv['drop.rates']</code>，脚本中可通过 <code>require('drops').effectiveRates(s)</code> 实时读取。</div>
+      </UiCard>
     </div>
   </template>
+
+  <UiDialog v-model:open="rf.open" title="调整全局掉落倍率" width="460px">
+    <div class="form-grid form-grid--2">
+      <UiFormItem label="掉落倍率" required hint="0 ~ 1000，默认 1">
+        <UiInput v-model="rf.dropRate" number type="number" min="0" max="1000" step="0.1" />
+      </UiFormItem>
+      <UiFormItem label="稀有度倍率" required hint="0.01 ~ 1000，默认 1">
+        <UiInput v-model="rf.rarityRate" number type="number" min="0.01" max="1000" step="0.1" />
+      </UiFormItem>
+    </div>
+    <div class="notice notice--info">
+      <UiIcon name="info" :size="16" />
+      <div>保存后立即对下一次击杀生效，无需重启。若某个账号在「账号管理」里设置了独立倍率，将优先使用该账号的倍率。</div>
+    </div>
+    <div v-if="rf.formError" class="notice notice--danger mt-12"><UiIcon name="alert" :size="16" /><span>{{ rf.formError }}</span></div>
+    <template #footer>
+      <UiButton @click="rf.open = false">取消</UiButton>
+      <UiButton type="primary" :loading="rf.saving" @click="saveRates">保存并生效</UiButton>
+    </template>
+  </UiDialog>
 
   <UiDialog v-model:open="f.open" title="编辑服务器设置" width="640px">
     <UiFormItem label="服务器名称" required :error="err.serverName" hint="在门户、登录器与补丁包 server.ini 中显示">
