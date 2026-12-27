@@ -67,7 +67,7 @@ pub struct PvfConfig {
 }
 
 impl Config {
-    // Validate at application creation, not Config::load: stop only needs the instance paths.
+    // 资源模式依赖实际装配的路线，在创建应用时检查。
     pub(crate) fn resource_mode(&self, debug: bool, isolated_routes: bool) -> Result<&'static str> {
         let custom = self.items.is_some()
             || self.milestones.is_some()

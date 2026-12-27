@@ -146,14 +146,33 @@ pub(crate) fn run(path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn stop(c: &Config) -> Result<()> {
-    let v: serde_json::Value =
-        serde_json::from_slice(&fs::read(c.run_directory.join("ready.json"))?)?;
+pub(crate) fn stop(config: &Path) -> Result<()> {
+    // 运行中的实例由原目录和就绪回执定位，下一次启动的端口等配置可能尚未改完。
+    #[derive(serde::Deserialize)]
+    struct Target {
+        run_directory: String,
+    }
+    let bytes = fs::read(config)?;
+    // serde 也能按字段顺序将数组解为结构体，停服目标只接受具名路径。
+    ensure!(
+        bytes.trim_ascii_start().starts_with(b"{"),
+        "invalid stop config"
+    );
+    let target: Target = serde_json::from_slice(&bytes)?;
+    ensure!(
+        !target.run_directory.trim().is_empty(),
+        "invalid run_directory"
+    );
+    let dir = config
+        .parent()
+        .unwrap_or(Path::new("."))
+        .join(target.run_directory);
+    let v: serde_json::Value = serde_json::from_slice(&fs::read(dir.join("ready.json"))?)?;
     let id = v["instance"].as_str().context("invalid ready receipt")?;
     ensure!(
-        id.chars().all(|c| c.is_ascii_digit() || c == '-'),
+        !id.is_empty() && id.chars().all(|c| c.is_ascii_digit() || c == '-'),
         "invalid instance"
     );
-    fs::write(c.run_directory.join(format!("stop-{id}")), [])?;
+    fs::write(dir.join(format!("stop-{id}")), [])?;
     Ok(())
 }
