@@ -197,6 +197,14 @@ impl App {
                     "当前场景无法丢弃物品"
                 );
                 let id = s.selected.context("缺少丢弃角色")?;
+                if s.scene == Scene::Training && discard.rows().iter().all(|row| row.action == 2) {
+                    crate::diagnostics::route("training_crystals");
+                    let ack = crate::diagnostics::parsed(wire::town::crystals(b))?;
+                    // 只在快照上校验共享晶块的来源与数量，练习不写回资产。
+                    let mut snapshot = self.db.assets(id)?;
+                    operations::discard_items(&discard, &mut snapshot, &self.resources.items)?;
+                    return Ok(vec![ack]);
+                }
                 let quest_items = discard.includes_quest_slots()
                     && !self.resources.quests.client_quests.is_empty();
                 let states = quest_items
