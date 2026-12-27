@@ -267,6 +267,78 @@ fn open_tutorial(app: &App, session: &mut Session) {
 }
 
 #[test]
+#[ignore = "需要 S9A5_PVF_INPUT，关闭主线经验和名望补足，从真实建角检查自然成长"]
+fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
+    let app = App::from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(crate::PvfConfig {
+            path: std::env::var_os("S9A5_PVF_INPUT").unwrap().into(),
+        }),
+        ..Config::default()
+    })?;
+    assert!(!app.debug_epic_level_top_up && !app.debug_epic_fame_top_up);
+    let slot = create_opening(&app, 16, 1);
+    let role = app.db.role_at_slot(slot)?;
+    assert_eq!((role.job, role.grow, role.level), (16, 1, 1));
+    let (mut session, _) = select_character(&app, slot);
+    let tutorial = role.pending_tutorial.unwrap();
+    enter_tutorial(&app, &mut session, tutorial, tutorial);
+    app.dispatch(&mut session, 37, &[], 1)?;
+    clear_tutorial(&app, &mut session, tutorial, role.id);
+    app.dispatch(&mut session, 143, &FINISH_GUIDE, 3)?;
+    assert!(app.db.get(role.id)?.pending_tutorial.is_none());
+
+    let (mut session, _) = select_character(&app, slot);
+    let mut delivered = Vec::new();
+    for id in [3145, 4873, 3146, 3147, 3148, 3149, 3150, 3151, 3154] {
+        let saved = app.db.get(role.id)?;
+        let assets = app.db.assets(role.id)?;
+        let state = app.character_quests(&saved)?;
+        let quest = app.resources.quests.native_quests.get(id).unwrap();
+        let xp = saved.cumulative_experience(&app.resources.catalog)?;
+        let need = app.resources.catalog.experience[usize::from(quest.level.0 - 1)];
+        let fame = saved.fame(
+            &app.resources.catalog,
+            &app.resources.items,
+            assets.fame_equipment(),
+        );
+        eprintln!(
+            "Q{id} 角色等级 {}，最低 {}，经验 {xp}/{need}，名望 {fame}/{}",
+            saved.level, quest.level.0, quest.minimum_fame
+        );
+        let available = app.available_quests(&saved, &state, Some(&assets))?;
+        if !available.contains(&id) {
+            assert!(xp < need || fame < quest.minimum_fame);
+            let before = app.db.progress(role.id, quest.progress.id)?;
+            assert!(!before.accepted && !before.claimed);
+            let mut request = 31u16.to_le_bytes().to_vec();
+            request.extend(id.to_le_bytes());
+            assert!(app.dispatch(&mut session, 31, &request, 10).is_err());
+            assert_eq!(app.db.assets(role.id)?, assets);
+            assert_eq!(app.db.progress(role.id, quest.progress.id)?, before);
+            assert_eq!(app.db.get(role.id)?.experience, saved.experience);
+            break;
+        }
+        assert!(xp >= need && fame >= quest.minimum_fame);
+        crate::tests::mainline::play(&app, &mut session, id, 0)?;
+        delivered.push(id);
+    }
+    assert_eq!(delivered.first(), Some(&3145));
+    let saved = app.db.get(role.id)?;
+    let assets = app.db.assets(role.id)?;
+    let (loaded, _) = select_character(&app, slot);
+    let current = loaded.role.as_ref().unwrap();
+    assert_eq!((current.level, current.experience), (saved.level, saved.experience));
+    assert_eq!(current.skills, saved.skills);
+    assert_eq!(app.db.assets(role.id)?, assets);
+    for id in delivered {
+        let quest = app.resources.quests.native_quests.get(id).unwrap();
+        assert!(app.db.progress(role.id, quest.progress.id)?.claimed);
+    }
+    Ok(())
+}
+
+#[test]
 #[ignore = "需要 S9A5_PVF_INPUT，普通建角选择缪斯，跳过教程后连续交付至 3154"]
 fn v50_archer_creation_branch_reaches_first_epics() -> anyhow::Result<()> {
     use game::inventory::Container;
