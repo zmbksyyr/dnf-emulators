@@ -200,7 +200,7 @@ fn fixed_reward_templates(tokens: &[Token], ids: &mut BTreeSet<u32>) {
     }
 }
 
-/// 主线独立处理职业、剧情和限时道具。其他任务只预读固定物品奖励。
+/// 主线独立处理职业、剧情道具。其他任务只预读固定物品奖励。
 pub(crate) fn item_templates(archive: &mut Archive) -> Result<(BTreeSet<u32>, BTreeSet<u32>)> {
     let paths: Vec<_> = quest_paths(archive)?.into_keys().collect();
     let mut ids = BTreeSet::new();
@@ -494,6 +494,11 @@ impl Quest {
     pub fn requires_quest(&self, id: u16) -> bool {
         self.prerequisites.iter().any(|group| group.contains(&id))
             || self.required_answers.iter().any(|&(parent, _)| parent == id)
+    }
+    pub(crate) fn fixed_rewards(&self) -> impl Iterator<Item = &RewardItem> {
+        self.progress.items.iter().chain(self.character_rewards.iter().filter_map(|(job, grow, item)| {
+            (job.is_none() && grow.is_none()).then_some(item)
+        }))
     }
     pub fn rewards_for_character(&self, job: u8, grow: u8) -> impl Iterator<Item = &RewardItem> {
         self.character_rewards.iter().filter_map(move |(owner, branch, reward)| {
@@ -1120,17 +1125,19 @@ impl Quest {
                 if amount == 0 || !(item.client_material.is_some() || epic && item.ordinary_shop_equipment()) {
                     return None;
                 }
+                if !epic && item.epic_period_days.is_some()
+                    && (force_trade_attach || text(field("[reward type]")) != Some("[item]"))
+                {
+                    return None;
+                }
                 let grant = RewardItem { template, quantity: amount };
-                if epic && item.epic_period_days.is_some() || force_trade_attach && item.ordinary_shop_equipment() {
+                if item.epic_period_days.is_some() || force_trade_attach && item.ordinary_shop_equipment() {
                     // 限时物品和带交易属性的装备都要在交付时写入实例属性。
                     character_rewards.push((None, None, grant));
                 } else {
                     grants.push(grant);
                 }
             }
-        }
-        if reward_notice.is_some_and(|item| grants.iter().all(|reward| reward.template != item)) {
-            return None;
         }
         if force_trade_attach {
             if grants.iter().any(|reward| {
@@ -1139,7 +1146,7 @@ impl Quest {
                 return None;
             }
         }
-        Some(Self {
+        let quest = Self {
             progress: Milestone {
                 id: quest_progress_id(id),
                 name: field("[name]").first()?.text.as_deref()?.to_owned(),
@@ -1204,7 +1211,13 @@ impl Quest {
                 1 => true,
                 _ => return None,
             },
-        })
+        };
+        if let Some(item) = reward_notice {
+            let matches = |reward: &RewardItem| reward.template == item;
+            let found = if epic { quest.progress.items.iter().any(matches) } else { quest.fixed_rewards().any(matches) };
+            if !found { return None; }
+        }
+        Some(quest)
     }
 }
 
@@ -1475,6 +1488,9 @@ mod tests {
             Quest::parse_with_rewards(41, &script(grade, reward), &items, &BTreeMap::new(), &extra)
         };
         let reward = [int(0), int(0), int(51), int(2)];
+        let timed_book = br#"[{"template":61,"name":"book","max_stack":1,
+            "client_material":61,"bag_page":"consumables","epic_period_days":7}]"#;
+        let book = ItemCatalog::parse(timed_book)?;
         let mut ids = BTreeSet::new();
         fixed_reward_templates(&script("[side]", &reward), &mut ids);
         assert_eq!(ids, BTreeSet::from([51]));
@@ -1482,7 +1498,30 @@ mod tests {
             let q = parse(grade, &reward).unwrap();
             assert_eq!(q.progress.gold, 0);
             assert_eq!(q.progress.items, [RewardItem { template: 51, quantity: 2 }]);
+            let timed = script(grade, &[int(61), int(1)]);
+            for (base, candidates) in [(&book, &items), (&items, &book)] {
+                let q = Quest::parse_with_rewards(42, &timed, base, &BTreeMap::new(), candidates).unwrap();
+                assert!(q.progress.items.is_empty());
+                assert_eq!(q.fixed_rewards().count(), 1);
+                for (job, grow) in [(0, 0), (16, 1)] {
+                    assert!(q.rewards_for_character(job, grow).eq([&RewardItem { template: 61, quantity: 1 }]));
+                }
+            }
+            let mut invalid = timed;
+            invalid.extend([field("[reward item trade instance]"), int(1)]);
+            assert!(Quest::parse_with_rewards(42, &invalid, &book, &BTreeMap::new(), &items).is_none());
         }
+        let timed = script("[side]", &[int(61), int(1)]);
+        let mut timed_quests = Catalog::default();
+        let q = Quest::parse_with_rewards(42, &timed, &items, &BTreeMap::new(), &book).unwrap();
+        timed_quests.quests.insert(42, q);
+        let mut registered = ItemCatalog::default();
+        registered.register_quest_rewards(&timed_quests, book)?;
+        assert_eq!(registered.get(61)?.epic_period_days.unwrap().get(), 7);
+        let mut conflict = ItemCatalog::parse(br#"[{"template":61,"name":"plain","max_stack":1,
+            "client_material":61,"bag_page":"consumables"}]"#)?;
+        assert!(conflict.register_quest_rewards(&timed_quests, ItemCatalog::parse(timed_book)?).is_err());
+        assert!(conflict.get(61)?.epic_period_days.is_none());
         assert!(parse("[epic]", &[int(51), int(2)]).is_none());
         assert!(parse("[unknown]", &[int(51), int(2)]).is_none());
         assert!(parse("[side]", &[int(52), int(2)]).is_none());
@@ -1494,7 +1533,7 @@ mod tests {
         catalog.quests.insert(41, parse("[side]", &reward).unwrap());
         catalog.retain(|_, _| false);
         let mut items = items;
-        items.register_quest_rewards(&catalog, extra);
+        items.register_quest_rewards(&catalog, extra)?;
         assert!(items.get(51).is_err());
         Ok(())
     }
@@ -1514,10 +1553,20 @@ mod tests {
         let missing: BTreeSet<_> = candidates.into_iter().filter(|&id| items.get(id).is_err()).collect();
         let (after, extra) = items.load_quests(&mut archive)?;
         assert!(extra.get(10159143).is_ok() && items.get(10159143).is_err());
-        items.register_quest_rewards(&after, extra);
+        items.register_quest_rewards(&after, extra)?;
         assert!(before.definitions().all(|(&id, q)| after.get(id) == Some(q)));
         let added: Vec<_> = after.definitions().filter_map(|(&id, _)| before.get(id).is_none().then_some(id)).collect();
         eprintln!("资源层补载固定奖励后新增任务 {added:?}");
+        let mut books = Vec::new();
+        for (&id, q) in after.definitions().filter(|(_, quest)| !quest.epic) {
+            for reward in q.fixed_rewards() {
+                if let Some(days) = items.get(reward.template)?.epic_period_days {
+                    assert!(!q.progress.items.iter().any(|item| item.template == reward.template));
+                    books.push((id, reward.template, days));
+                }
+            }
+        }
+        eprintln!("非主线固定限时故事书 {books:?}");
         for id in [2903, 2904, 6404, 8711, 9179, 12181, 12991, 12993, 22751] {
             assert!(after.get(id).is_some(), "未解析任务 {id}");
         }
@@ -1535,7 +1584,7 @@ mod tests {
             assert!(item.epic_period_days.is_none() && item.use_recipe.is_none());
         }
         // 只有通过完整校验的任务可以把候选奖励登记到物品目录。
-        let granted: BTreeSet<_> = added.iter().flat_map(|&id| &after.get(id).unwrap().progress.items)
+        let granted: BTreeSet<_> = added.iter().flat_map(|&id| after.get(id).unwrap().fixed_rewards())
             .map(|item| item.template).collect();
         assert!(missing.iter().any(|id| !granted.contains(id)));
         for id in missing {

@@ -3,7 +3,7 @@ mod flow;
 mod sweep;
 use crate::{App, Config, PvfConfig};
 use anyhow::{Context, Result, ensure};
-pub(super) use flow::{play, play_with_rejoin};
+pub(super) use flow::{first_job::sell_for_3259, play, play_with_rejoin};
 use game::dungeons::Run;
 use resources::{
     dungeons::SoloDungeon,
