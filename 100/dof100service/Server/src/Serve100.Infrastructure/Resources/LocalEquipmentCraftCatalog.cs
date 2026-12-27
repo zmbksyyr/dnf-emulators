@@ -6,7 +6,7 @@ using Serve100.Game;
 namespace Serve100.Infrastructure.Resources;
 
 /// <summary>Startup and pre-plan preparation read PVF. Quotes and transaction revalidation use frozen definitions.</summary>
-public sealed partial class LocalEquipmentCraftCatalog : ILocalEquipmentCraftCatalog
+public sealed partial class LocalEquipmentCraftCatalog : ILocalEquipmentCraftCatalog,ILocalGuildCompoundCatalog
 {
     private readonly CommerceResourceTexts _resources;
     private readonly LocalCommerceCatalog? _commerce;

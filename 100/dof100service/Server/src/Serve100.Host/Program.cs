@@ -567,6 +567,7 @@ public static class Program
         routes=routes.Concat(LocalAvatarDrillModule.Routes(services.GetRequiredService<LocalAvatarDrillCatalog>().Prepare));
         routes=routes.Concat(LocalEmblemModule.Routes());
         routes=routes.Concat(LocalEmblemCompoundModule.Routes(services.GetRequiredService<LocalEmblemCompoundCatalog>().Prepare));
+        routes=routes.Concat(LocalGuildCompoundModule.Routes());
         routes=routes.Select(x=>LocalUniqueAvatarModule.WithGauge(x,services.GetRequiredService<ILocalAssetsStore>())).Concat(LocalUniqueAvatarModule.Routes(services.GetRequiredService<LocalUniqueAvatarCatalog>().Prepare));
         routes=LocalPetHatchModule.Routes(routes);
         routes=LocalCharacterRenameModule.Routes(routes);
