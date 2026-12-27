@@ -107,6 +107,8 @@ impl App {
         let routes: Vec<_> = variants
             .iter()
             .filter(|route| route.tutorial.is_some() || region == Some((route.town, route.area)))
+            // 再次挑战已选定原迷宫，同编号的其他路线不参与剧情优先和歧义判断。
+            .filter(|route| session.solo_retry.is_none_or(|retry| route.maze == retry.maze))
             .collect();
         let level = session.level().context("缺少普通副本角色等级")?;
         let (completed, active) = self.route_quest_states(session, &routes)?;
