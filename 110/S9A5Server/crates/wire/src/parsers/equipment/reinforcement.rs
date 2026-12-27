@@ -34,8 +34,10 @@ impl Request {
         let target_slot = u16at(body, 2)?;
         let target = inventory::position(target_list, target_slot)?;
         ensure!(
-            source.container == Container::Bag && source != target,
-            "强化券来源槽无效"
+            source != target
+                && (source.container == Container::Bag
+                    || body[0] == 0 && source.container == Container::SharedMaterial),
+            "强化材料来源槽无效"
         );
         Ok(Self {
             amplify: body[0] == 1,
@@ -47,4 +49,28 @@ impl Request {
             target_slot,
         })
     }
+}
+
+#[test]
+fn shared_reinforcement_source_keeps_the_wire_slot_and_excludes_amplification() -> Result<()> {
+    let mut body = [0; 21];
+    body[2..4].copy_from_slice(&9u16.to_le_bytes());
+    body[4..8].copy_from_slice(&117020001u32.to_le_bytes());
+    body[8..10].copy_from_slice(&367u16.to_le_bytes());
+    body[10..12].fill(255);
+    body[16..20].fill(255);
+    let request = Request::parse(&body)?;
+    assert_eq!(request.source, Position::shared_material(367)?);
+    assert_eq!(request.target, Position::bag(0)?);
+    assert_eq!(request.source_slot, 367);
+    body[0] = 1;
+    assert!(Request::parse(&body).is_err());
+    body[8..10].copy_from_slice(&65u16.to_le_bytes());
+    assert_eq!(Request::parse(&body)?.source, Position::bag(64)?);
+    body[0] = 0;
+    for slot in [2u16, 9, 375] {
+        body[8..10].copy_from_slice(&slot.to_le_bytes());
+        assert!(Request::parse(&body).is_err());
+    }
+    Ok(())
 }
