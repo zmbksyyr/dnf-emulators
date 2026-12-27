@@ -29,6 +29,8 @@ mod native;
 
 mod settlement;
 
+mod potion;
+
 mod cards;
 
 mod recovery;

@@ -20,6 +20,7 @@ impl App {
         &'a self,
         character: u16,
         at: u64,
+        capture_clear_potion: bool,
         epic_fame_floor: &'a mut u32,
         rewards: impl IntoIterator<Item = Reward> + Clone + 'a,
     ) -> (
@@ -35,6 +36,7 @@ impl App {
         let benefits = self
             .dungeon_benefits
             .as_ref()
+            .filter(|_| rewards.clone().into_iter().next().is_some())
             .map(|lookup| lookup(self.db.account_id(), character, at))
             .unwrap_or_default();
         let inspect = rewards.clone().into_iter().any(|reward| match reward {
@@ -42,6 +44,9 @@ impl App {
             Reward::Clear { .. } => benefits.avatar_bp != 0 || benefits.creature_bp != 0,
         });
         (inspect, move |role, ledger, worn, quests| {
+            if capture_clear_potion {
+                ledger.capture_clear_potion(role, at);
+            }
             let old_level = role.level;
             let mut refresh = false;
             // 武斗大会末轮同时结算击杀与通关，只投影一次最终成长。

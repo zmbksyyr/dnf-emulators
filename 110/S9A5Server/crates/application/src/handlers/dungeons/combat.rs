@@ -112,6 +112,8 @@ impl App {
                                 });
                             }
                         } else {
+                            // 末次击杀可以没有经验，通关仍须记下这一刻是否有药效。
+                            progress.capture_clear_potion = definition.clear_reward(run.difficulty) != 0;
                             packets.extend(crate::projection::dungeons::clear_packets(
                                 run,
                                 definition,

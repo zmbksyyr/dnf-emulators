@@ -93,6 +93,7 @@ impl Run {
                 && self.cleared.is_some()
                 && next.can_confirm_result()
                 && self.cleared == next.cleared
+                && self.experience.clear_potion_bp == next.experience.clear_potion_bp
                 && self.id == next.id
                 && self.dungeon == next.dungeon
                 && self.maze == next.maze,

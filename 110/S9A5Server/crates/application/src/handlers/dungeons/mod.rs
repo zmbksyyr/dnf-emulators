@@ -25,6 +25,7 @@ pub struct BattleProgress {
     pub killed: Option<(u16, u32)>,
     pub retired_actor: Option<u32>,
     pub experience: u32,
+    capture_clear_potion: bool,
     immediate_clear: Option<Reward>,
     tournament_rounds: Option<u8>,
     pub cleared: bool,
@@ -234,10 +235,12 @@ impl App {
                 boss: battle_progress.boss,
                 clears_dungeon: battle_progress.cleared,
             });
-            let award = (kill.is_some() || battle_progress.immediate_clear.is_some()).then(|| {
+            let award = (kill.is_some() || battle_progress.immediate_clear.is_some()
+                || battle_progress.capture_clear_potion).then(|| {
                 self.battle_award(
                     character,
                     now,
+                    battle_progress.capture_clear_potion,
                     &mut next.epic_fame_floor,
                     kill.into_iter().chain(battle_progress.immediate_clear),
                 )

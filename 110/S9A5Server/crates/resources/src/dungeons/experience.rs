@@ -6,6 +6,9 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use std::collections::BTreeMap;
 
+#[cfg(test)]
+mod penalty;
+
 const PARAMETERS: &str = "etc/(r)serverparameter.etc";
 const MONSTER_TABLE: &str = "monster/monsterexp.tbl";
 const WEIGHT: &str = "[experience increasing point]";
