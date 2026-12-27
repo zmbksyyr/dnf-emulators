@@ -76,6 +76,9 @@ impl App {
         if op == 43 && s.scene == Scene::Solo {
             return self.pickup_solo(s, b, now);
         }
+        if op == 507 {
+            return self.use_airship_item(s, b, now);
+        }
         if let Some(packets) = self.quest_command(s, op, b)? {
             return Ok(packets);
         }

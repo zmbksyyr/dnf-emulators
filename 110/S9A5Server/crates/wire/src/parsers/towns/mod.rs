@@ -1,6 +1,21 @@
 use crate::{protocol::read_var, town::Location, u16at, u32at};
 use anyhow::{Context, Result, ensure};
 
+// V50 的 [move to airship] 动作类型与早期版本不同。
+pub const MOVE_TO_AIRSHIP: u32 = 233;
+
+pub fn airship_source(body: &[u8]) -> Result<game::inventory::Position> {
+    ensure!(
+        body.len() == 19
+            && body[2] == 0
+            && u32at(body, 3)? == 0
+            && u32at(body, 7)? == MOVE_TO_AIRSHIP
+            && body[11..] == [0; 8],
+        "飞船道具请求无效"
+    );
+    super::inventory::position(body[2], u16at(body, 0)?)
+}
+
 pub(crate) fn destination(op: u16, body: &[u8]) -> Result<Location> {
     if op == 36 {
         ensure!(body.len() >= 13, "城镇坐标不完整");

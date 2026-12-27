@@ -7,6 +7,29 @@ use game::Repository;
 use wire::{Packet, a, builders::accounts::server_time, u16at};
 
 impl App {
+    pub(crate) fn town_move_permissions(
+        &self,
+        previous: &Session,
+        next: &mut Session,
+        quests: Option<(&[u32], &[u32])>,
+    ) -> Result<Option<Packet>> {
+        if next.scene != Scene::Town {
+            return Ok(None);
+        }
+        if previous.scene == Scene::Town {
+            if previous.town_region() == next.town_region() {
+                return Ok(None);
+            }
+        }
+        if next.channel != 11 || self.resources.solo_dungeons.is_empty() {
+            return Ok(None);
+        }
+        match quests {
+            Some((completed, active)) => self.solo_permissions_with_quests(next, completed, active),
+            None => self.solo_permissions(next),
+        }.map(Some)
+    }
+
     pub(crate) fn dispatch_scene(
         &self,
         s: &mut Session,
@@ -91,22 +114,10 @@ impl App {
         }
         self.project_character_transition(s, &mut next, op, now, entry.as_ref(), &mut packets)?;
         self.commit_island(s, &mut next, op, now, &mut packets)?;
-        let permissions = if next.channel == 11
-            && next.scene == Scene::Town
-            && (s.scene != Scene::Town || s.town_region() != next.town_region())
-            && !self.resources.solo_dungeons.is_empty()
-        {
-            Some(match &entry {
-                Some(entry) => self.solo_permissions_with_quests(
-                    &next,
-                    &entry.quests.completed,
-                    &entry.quests.active,
-                )?,
-                None => self.solo_permissions(&next)?,
-            })
-        } else {
-            None
-        };
+        let quests = entry.as_ref().map(|entry| {
+            (entry.quests.completed.as_slice(), entry.quests.active.as_slice())
+        });
+        let permissions = self.town_move_permissions(s, &mut next, quests)?;
         if s.scene == Scene::Training && next.scene == Scene::Town {
             let role = next.selected.context("练习角色不存在")?;
             packets.extend(self.practice_return(role)?.into_iter().flatten());

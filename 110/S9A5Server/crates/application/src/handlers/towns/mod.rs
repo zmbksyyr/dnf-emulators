@@ -1,3 +1,5 @@
+mod airship;
+
 use crate::{
     App,
     session::{Scene, Session},

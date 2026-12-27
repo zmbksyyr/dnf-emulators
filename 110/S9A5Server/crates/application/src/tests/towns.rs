@@ -1,3 +1,5 @@
+mod airship;
+
 use super::*;
 #[test]
 fn five_roles_channels_training_and_town() {

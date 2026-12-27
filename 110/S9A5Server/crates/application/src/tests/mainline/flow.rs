@@ -160,7 +160,21 @@ pub(super) fn play(app: &App, s: &mut Session, id: u16, answer: u8) -> Result<()
                 s.loc = visit(q.complete_npc.context("缺少交付 NPC")?)?;
                 command(app, s, 33, id, &[32, 0, 0, 0, 0, 0])?;
             }
-            Objective::UseItem(_) => command(app, s, 33, id, &[0; 5])?,
+            Objective::UseItem(template) => {
+                ensure!(shops.airship_items.contains_key(template), "缺少道具动作");
+                let assets = app.db.assets(character)?;
+                let slot = assets
+                    .items
+                    .iter()
+                    .filter(|item| item.template == *template)
+                    .find_map(wire::inventory::client_bag_slot)
+                    .context("缺少已领取的飞船通讯器")?;
+                let mut body = [0; 19];
+                body[..2].copy_from_slice(&slot.to_le_bytes());
+                body[7..11].copy_from_slice(&wire::parsers::towns::MOVE_TO_AIRSHIP.to_le_bytes());
+                app.dispatch(s, 507, &body, 100).context("C507")?;
+                command(app, s, 33, id, &[0; 5])?;
+            }
             _ => anyhow::bail!("需要独立的目标输入"),
         }
     }
@@ -170,7 +184,14 @@ pub(super) fn play(app: &App, s: &mut Session, id: u16, answer: u8) -> Result<()
         && !matches!(q.objective, Objective::ReachTown(_))
         && let Some(npc) = q.complete_npc
     {
-        s.loc = visit(npc)?;
+        let target = visit(npc)?;
+        if matches!(q.objective, Objective::UseItem(_)) {
+            ensure!(
+                s.in_town_region(target.town, target.area),
+                "道具未送到交付区域"
+            );
+        }
+        s.loc = target;
     }
     command(app, s, 34, id, &[255, 255, 1, 0, 255, 255]).context("交付")?;
     ensure!(

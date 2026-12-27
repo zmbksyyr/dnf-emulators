@@ -7,7 +7,9 @@ use crate::{
 use anyhow::Result;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod airship;
 mod navigation;
+pub use airship::AirshipItem;
 pub use navigation::{TownMap, town_maps};
 pub use crate::towns::STARTING_ROOM;
 
@@ -23,6 +25,7 @@ const SERIA_ROOM_VARIANTS: [&str; 5] = [
 #[derive(Default)]
 pub struct Catalog {
     areas: BTreeMap<(u32, u32), Area>,
+    pub airship_items: BTreeMap<u32, AirshipItem>,
     pub seria_outdoor: Option<TownSpawn>,
     pub seria_warps: BTreeMap<u32, TownSpawn>,
     shelves: BTreeMap<u32, Shelf>,
@@ -42,6 +45,7 @@ struct Area {
 }
 
 struct Layout {
+    airship: Option<[u16; 2]>,
     shops: BTreeSet<u32>,
     npcs: NpcPositions,
     story_npcs: NpcPositions,
@@ -167,10 +171,14 @@ impl Catalog {
             .map(|entry| (entry.maps[0].as_str(), entry.area))
             .collect();
         let mut placed = BTreeMap::new();
+        let mut airship = BTreeMap::new();
         let mut story_npcs = BTreeMap::new();
         let mut seria_rooms = Vec::new();
         let mut seria_outdoor = None;
         visit(archive, map_paths, |path, tokens| {
+            if let Some(point) = airship::landing(tokens) {
+                airship.insert(path.to_owned(), point);
+            }
             if imports_seria(tokens) {
                 seria_rooms.push(path.to_owned());
             }
@@ -295,6 +303,7 @@ impl Catalog {
         let layout = |map: &str| -> Layout {
             let actors = placed.get(map);
             Layout {
+                airship: airship.get(map).copied(),
                 story_npcs: story_npcs.get(map).cloned().unwrap_or_default(),
                 shops: links
                     .iter()
@@ -325,6 +334,9 @@ impl Catalog {
             } else {
                 for map in &entry.maps[1..] {
                     let variant = layout(map);
+                    if variant.airship != base.airship {
+                        base.airship = None;
+                    }
                     base.shops.retain(|shop| variant.shops.contains(shop));
                     retain_common(&mut base.npcs, &variant.npcs);
                     retain_common(&mut base.story_npcs, &variant.story_npcs);
@@ -341,7 +353,7 @@ impl Catalog {
             );
         }
         let seria_warps = navigation::seria_warps(archive, &areas)?;
-        Ok(Self { areas, seria_outdoor, seria_warps, shelves, reinforcement, amplification, inheritance, forging,
+        Ok(Self { areas, airship_items: BTreeMap::new(), seria_outdoor, seria_warps, shelves, reinforcement, amplification, inheritance, forging,
             gear_growth, gear_upgrade })
     }
 

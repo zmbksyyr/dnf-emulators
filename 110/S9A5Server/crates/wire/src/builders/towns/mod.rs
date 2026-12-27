@@ -43,6 +43,22 @@ pub fn travel(op: u16, body: &[u8]) -> Result<(Location, Packet)> {
     };
     Ok((loc, ack))
 }
+
+fn stackable_action_ack(request: &[u8], mut body: Vec<u8>) -> Packet {
+    body.extend_from_slice(request.get(..3).unwrap_or(&[0; 3]));
+    body.extend_from_slice(request.get(7..11).unwrap_or(&[0; 4]));
+    a(507, body)
+}
+
+pub fn stackable_action_success(request: &[u8]) -> Packet {
+    stackable_action_ack(request, vec![1])
+}
+
+pub fn stackable_action_failure(request: &[u8], error: u16) -> Packet {
+    let [lo, hi] = error.to_le_bytes();
+    stackable_action_ack(request, vec![0, lo, hi])
+}
+
 pub use crate::builders::accounts::{event, server_time};
 
 pub fn permission(c: &Catalog, island: bool) -> Packet {

@@ -172,10 +172,13 @@ impl App {
             profile.resources("equipment", Some(archive));
             profile.begin("quests_shops");
             items.prepare_epic_items(archive).context("读取 PVF 主线道具")?;
+            let quests = resources::quests::Catalog::load(archive, &items).context("读取 PVF 任务目录")?;
+            let mut shops = resources::shops::Catalog::load(archive).context("读取 PVF 城镇商店")?;
+            shops.prepare_airship(archive, &quests).context("读取 PVF 飞船通讯器")?;
             (
                 account_warehouse::Catalog::load(archive).context("读取 PVF 账号金库档位")?,
-                resources::shops::Catalog::load(archive).context("读取 PVF 城镇商店")?,
-                resources::quests::Catalog::load(archive, &items).context("读取 PVF 任务目录")?,
+                shops,
+                quests,
             )
         } else {
             profile.begin("quests_shops");
