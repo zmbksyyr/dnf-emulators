@@ -315,14 +315,22 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
         );
         Ok(())
     };
-    let steps = [3145, 4873, 3146, 3147, 3148, 3149, 3150, 3151, 3154];
+    let steps = [
+        3145, 4873, 3146, 3147, 3148, 3149, 3150, 3151, 3154, 3155, 3156, 3160, 3168, 21094, 3169,
+        3170, 3171, 3172, 3173,
+    ];
+    let resources::quests::Objective::Deliver(required) = &quests.get(3173).unwrap().objective
+    else {
+        anyhow::bail!("Q3173 缺少交付材料");
+    };
+    assert_eq!(required.len(), 2);
     for (index, &id) in steps.iter().enumerate() {
         let saved = app.db.get(role.id)?;
         let mut before = app.db.assets(role.id)?;
         let state = app.character_quests(&saved)?;
         let quest = quests.get(id).unwrap();
         let story = app.resources.quests.story_room(quest);
-        if matches!(id, 3146..=3151 | 3154) {
+        if matches!(id, 3146..=3151 | 3154 | 3168 | 3169) {
             assert!(story.is_some(), "Q{id} 缺少剧情迷宫");
         }
         let minimum = if let Some((dungeon, _)) = story {
@@ -361,15 +369,25 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
             assert!(available.contains(&id), "Q{id} 未开放");
         }
         if xp < need {
-            // 与 3145 共用副本号，只走当前角色可进入的普通幽暗密林。
-            let route = app.resources.solo_dungeons[&3]
+            // 从最近交付的剧情入口找当前可进入的普通迷宫，保留原副本号和迷宫号。
+            let route = steps[..index]
                 .iter()
-                .find(|d| {
-                    d.tutorial.is_none()
-                        && d.story_quest().is_none()
-                        && d.allows_entry(saved.level, &state.completed, &state.active)
+                .rev()
+                .find_map(|&previous| {
+                    let (dungeon, _) = app.resources.quests.story_room(quests.get(previous)?)?;
+                    let routes = app.resources.solo_dungeons.get(&dungeon)?;
+                    let episode = routes
+                        .iter()
+                        .find(|r| r.story_quest() == Some(previous.into()))?;
+                    let mut eligible = routes.iter().filter(|r| {
+                        r.tutorial.is_none()
+                            && r.shares_entrance(episode)
+                            && r.allows_entry(saved.level, &state.completed, &state.active)
+                    });
+                    let route = eligible.next()?;
+                    (route.story_quest().is_none() && eligible.next().is_none()).then_some(route)
                 })
-                .with_context(|| format!("Q{id} 前没有可进入的普通幽暗密林"))?;
+                .with_context(|| format!("Q{id} 前没有符合条件的普通迷宫"))?;
             let rooms = path(route)?;
             let mut entry = [0; 25];
             entry[..4].copy_from_slice(&route.id.to_le_bytes());
@@ -413,8 +431,8 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
                 let after = grown.cumulative_experience(&app.resources.catalog)?;
                 clears += 1;
                 eprintln!(
-                    "普通幽暗密林迷宫 {} 第 {clears} 次通关，等级 {}，经验 {after}/{need}，击杀 {kills}，通关 {clear}",
-                    route.maze, grown.level
+                    "普通副本 {} 迷宫 {} 第 {clears} 次通关，等级 {}，经验 {after}/{need}，击杀 {kills}，通关 {clear}",
+                    route.id, route.maze, grown.level
                 );
                 assert!(after > xp, "Q{id} 前普通路线未获得经验，当前 {xp}/{need}");
                 assert_eq!(after, xp + kills + clear);
@@ -482,6 +500,57 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
             received.sort_unstable();
             assert_eq!(received, expected, "Q{id} 职业装备入袋");
             eprintln!("Q{id} 职业装备入袋 {} 件", received.len());
+        } else if matches!(id, 3168 | 3169 | 3171) {
+            let rewards = &quest.progress.items;
+            if id == 3168 {
+                assert_eq!(rewards.len(), 3);
+            } else {
+                let material = rewards
+                    .iter()
+                    .find(|r| required.iter().any(|m| m.template == r.template))
+                    .context("未找到 Q3173 所需奖励")?;
+                let item = app.resources.items.get(material.template)?;
+                assert_eq!(
+                    game::quests::collection_held(&assets, item),
+                    game::quests::collection_held(&before, item) + material.quantity,
+                    "Q{id} 奖励未进入任务栏"
+                );
+                eprintln!(
+                    "Q{id} 任务道具 {} 禁丢 {}",
+                    item.template, item.discard_blocked
+                );
+            }
+            for reward in rewards {
+                let quantity = |bag| {
+                    wire::inventory::visible_bag_quantity(
+                        bag,
+                        &app.resources.items,
+                        reward.template,
+                    )
+                };
+                assert_eq!(
+                    quantity(&assets),
+                    quantity(&before) + u64::from(reward.quantity),
+                    "Q{id} 背包奖励 {}",
+                    reward.template
+                );
+            }
+        } else if id == 3173 {
+            for cost in required {
+                let item = app.resources.items.get(cost.template)?;
+                assert_eq!(
+                    game::quests::collection_held(&before, item),
+                    game::quests::collection_held(&assets, item) + cost.quantity,
+                    "Q{id} 未按要求扣除 {}",
+                    item.template
+                );
+            }
+            let mut claim = 34u16.to_le_bytes().to_vec();
+            claim.extend(id.to_le_bytes());
+            claim.extend([255, 255, 1, 0, 255, 255]);
+            app.dispatch(&mut session, 34, &claim, 105)?;
+            assert_eq!(app.db.assets(role.id)?, assets);
+            assert_eq!(app.db.get(role.id)?.experience, saved.experience);
         }
         let (resumed, town) = login(&app, 11, slot);
         session = resumed;
@@ -499,7 +568,13 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
             &app.resources.items,
         )?;
         assert!(town.contains(&bag), "Q{id} 重登主背包与存档不一致");
+        let history = town
+            .iter()
+            .find(|p| p.kind == 0 && p.id == 342)
+            .context("重登缺少任务完成列表")?;
+        let completed = wire::quests::known_completed(&history.body)?;
         for &done in &steps[..=index] {
+            assert!(completed.contains(&u32::from(done)), "重登缺少 Q{done}");
             assert!(
                 app.db
                     .progress(role.id, quests.get(done).unwrap().progress.id)?
