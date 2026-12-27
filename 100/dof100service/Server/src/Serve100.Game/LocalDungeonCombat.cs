@@ -252,7 +252,8 @@ public static partial class LocalDungeonCombatRules
         if(room.Monsters.Select((m,i)=>(m,i)).Any(row=>row.m.Type==3&&dead(row.i)))return true;
         if(ForgottenForestRoom(next.Definition,room))return room.Monsters.Select((m,i)=>(m,i)).All(row=>dead(row.i));
         if(cinematic&&room.Monsters.All(m=>m.Type!=3))return true;
-        if(next.Definition is {} markerDefinition&&MarkerRoomClear(markerDefinition,room,dead))return true;
+        // 新手教程由开场剧情和 C42 回城收尾，终点清房不进入普通结算。
+        if(next.Gate!=LocalTutorialRules.Gate&&next.Definition is {} markerDefinition&&MarkerRoomClear(markerDefinition,room,dead))return true;
         // 通关占位怪 Boss 房：阻塞生成物全是 dummy 占位怪（Type0 或 Type3）。
         if(DungeonClearPlaceholderRoom(next.Definition,room))
             return room.Monsters.Select((m,i)=>(m,i)).All(row=>!row.m.BlocksRoom||dead(row.i));

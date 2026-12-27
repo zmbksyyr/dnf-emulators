@@ -223,8 +223,10 @@ internal static partial class OculusPartyTests
         await using var f=await Fixture.Create(network:true);var socket=await f.Open();await f.EnterTcp(socket);
         string baseline=DatabaseImage(f.Database);
         // Independent synthetic vectors mirror the observed mode6 one-slot C12
-        // and its full N9 response. A four-slot mode6 request remains invalid.
-        var wrongSlots=SoloCreate.ToArray();wrongSlots[9]=4;
+        // and its full N9 response. A leftover ordinary capacity of4 resolves to
+        // the same one-member party; a capacity outside1..4 remains invalid.
+        var ordinarySlots=SoloCreate.ToArray();ordinarySlots[9]=4;
+        var wrongSlots=SoloCreate.ToArray();wrongSlots[9]=5;
         await LocalEntryTests.Send(socket,12,wrongSlots,10);
         Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,12,10)).Body);await ReadFailureNotice(socket,10,"当前洞察之眼模式或建队选项不可用。");await Barrier(socket,11);
         Check.True(f.Owner.Snapshot.Get<LocalOculusState>() is null);
@@ -232,7 +234,7 @@ internal static partial class OculusPartyTests
         Guid? id=null;
         foreach(ushort sequence in new ushort[]{12,13})
         {
-            await LocalEntryTests.Send(socket,12,SoloCreate,sequence);
+            await LocalEntryTests.Send(socket,12,sequence==12?ordinarySlots:SoloCreate,sequence);
             Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,12,sequence)).Body);
             Check.Bytes(expected,(await LocalEntryTests.ReadExpected(socket,0,9,sequence)).Body);
             id??=f.Party.PartyId;Check.Equal(id.Value,f.Party.PartyId);
