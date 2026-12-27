@@ -211,7 +211,10 @@ function selectionBody(s, actors) {
  */
 function dungeonInfoBody(d) {
   // 2011 CN A12 0:28 (0x00444660): u16 dg + u8 diff + u8 maze + u8 bx + u8 by + u8 sealX + u8 sealY + u8 flag(0) + u8 count(0)
-  return writer().u16(d.dungeonId).u8(d.difficulty).u8((d.mazeIndex || 0) & 0xFF).u8(d.inst.bossX & 0xFF).u8(d.inst.bossY & 0xFF).u8(0xFF).u8(0xFF).u8(0).u8(0);
+  const sx = (d.inst && d.inst.sealX != null ? d.inst.sealX : 0xFF) & 0xFF;
+  const sy = (d.inst && d.inst.sealY != null ? d.inst.sealY : 0xFF) & 0xFF;
+  return writer().u16(d.dungeonId).u8(d.difficulty).u8((d.mazeIndex || 0) & 0xFF)
+    .u8(d.inst.bossX & 0xFF).u8(d.inst.bossY & 0xFF).u8(sx).u8(sy).u8(0).u8(0);
 }
 
 /**
@@ -230,12 +233,16 @@ function enterRoomBody(room, revisit) {
   const mobs = Array.from(room.aliveMonsters).sort((a, b) => a.spawnIndex - b.spawnIndex);
   const apcs = room.apcs ? Array.from(room.apcs).sort((a, b) => a.spawnIndex - b.spawnIndex) : [];
   const all = mobs.concat(apcs).slice(0, 250);
-  const w = writer().u8(room.x).u8(room.y).u32(12345).u8(0).u8(room.cleared ? 2 : 1).u16(room.mapId).u8(all.length);
+  const hellDiff = (room.hellDifficulty || 0) & 0xFF;
+  const hellFlag = room.hellEnabled ? 1 : 0;
+  const w = writer().u8(room.x).u8(room.y).u32(12345).u8(hellDiff).u8(room.cleared ? 2 : 1).u16(room.mapId).u8(all.length);
   for (const m of all) {
-    w.u16(0).u32(m.spawnIndex >>> 0).u16(m.objId).u16(m.monsterId)
-      .u8(Math.max(1, Math.min(255, m.level))).u8(m.kind !== undefined ? m.kind : m.role).u8(0).u8(0);
+    const hw = m.hellWave || 0;
+    const hid = hw > 0 ? 1 : 0;
+    w.u16(hw).u32(m.spawnIndex >>> 0).u16(m.objId).u16(m.monsterId)
+      .u8(Math.max(1, Math.min(255, m.level))).u8(m.kind !== undefined ? m.kind : m.role).u8(hid).u8(0);
   }
-  w.u8(0).u8(0);
+  w.u8(0).u8(hellFlag);
   return w;
 }
 
@@ -606,6 +613,178 @@ function applyMapMonsterLevels(inst, def) {
 
 const _apcLevelCache = {};
 const _mapStartAreaCache = {};
+let _hellPartyCache = null;
+let _hellWorldCache = null;
+
+/** 解析 etc/hellparty.etc 的 [difficulty] 与 [group]（对齐 A12 data/hell_party.cpp ReadHellGroups）。 */
+function hellPartyData() {
+  if (_hellPartyCache) return _hellPartyCache;
+  const rules = {};
+  const groups = {};
+  try {
+    const raw = String(pvf.text('etc/hellparty.etc') || '').replace(/\/\/[^\r\n]*/g, '');
+    const dm = raw.match(/\[difficulty\]\s*\d+([\s\S]*?)\[\/difficulty\]/i);
+    if (dm) {
+      const re = /`([A-E])`\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)/gi;
+      let m;
+      while ((m = re.exec(dm[1])) !== null) {
+        const grade = m[1].toUpperCase().charCodeAt(0) - 64; // A=1..E=5
+        rules[grade] = {
+          drops: parseInt(m[2], 10),
+          exp: parseInt(m[3], 10),
+          randomWeight: parseInt(m[4], 10),
+          paidWeight: parseInt(m[5], 10),
+        };
+      }
+    }
+    const gre = /\[group index\]\s*(\d+)\s*\[group\]\s*`([A-E])`([\s\S]*?)\[\/group\]/gi;
+    let gm;
+    while ((gm = gre.exec(raw)) !== null) {
+      const gid = parseInt(gm[1], 10);
+      const grade = gm[2].toUpperCase().charCodeAt(0) - 64;
+      const nums = gm[3].trim().split(/\s+/).map(x => parseInt(x, 10)).filter(x => isFinite(x));
+      const members = [];
+      for (let i = 0; i + 1 < nums.length; i += 2) {
+        if (nums[i] > 0) members.push({ id: nums[i], isApc: nums[i + 1] !== 0 });
+      }
+      if (gid > 0 && members.length) groups[gid] = { diff: grade, members };
+    }
+  } catch (e) {
+    log.warn('解析 etc/hellparty.etc 失败:', String(e));
+  }
+  _hellPartyCache = { rules, groups };
+  return _hellPartyCache;
+}
+
+/** 读取 worldmap/*.wdm 的深渊配置（[hell dungeon] / [item condition] 门票）。对齐 A12 ReadHellEntry。 */
+function hellWorldInfo(dungeonId) {
+  if (!_hellWorldCache) {
+    const map = {};
+    try {
+      const lst = pvf.lst('worldmap/worldmap.lst') || {};
+      for (const k of Object.keys(lst)) {
+        const p = String(lst[k]);
+        const path = p.indexOf('/') >= 0 ? p : 'worldmap/' + p;
+        const raw = String(pvf.text(path) || '').replace(/\/\/[^\r\n]*/g, '');
+        if (!/\[hell dungeon\]\s*1\b/i.test(raw)) continue;
+        const dm = raw.match(/\[dungeon\]([\s\S]*?)\[\/dungeon\]/i);
+        const im = raw.match(/\[item condition\]([\s\S]*?)\[\/item condition\]/i);
+        if (!dm || !im) continue;
+        const dNums = dm[1].trim().split(/\s+/).map(x => parseInt(x, 10)).filter(x => isFinite(x));
+        const iNums = im[1].trim().split(/\s+/).map(x => parseInt(x, 10)).filter(x => isFinite(x));
+        const costs = [];
+        for (let i = 0; i + 1 < iNums.length; i += 2) {
+          if (iNums[i] > 0 && iNums[i + 1] > 0) costs.push({ itemId: iNums[i], count: iNums[i + 1] });
+        }
+        if (!costs.length) continue;
+        for (let i = 0; i + 1 < dNums.length; i += 2) {
+          const dg = dNums[i];
+          if (dg > 0 && !map[dg]) map[dg] = { costs };
+        }
+      }
+    } catch (e) {
+      log.warn('解析 worldmap 深渊配置失败:', String(e));
+    }
+    _hellWorldCache = map;
+  }
+  return _hellWorldCache[dungeonId] || null;
+}
+
+/** 从 .dgn 与所选迷宫读取深渊封印房信息：[seal door map index] / [seal door pos]。 */
+function readHellSeal(def, mazeRaw) {
+  if (!def || !def.path) return null;
+  const full = String(pvf.text(def.path) || '').replace(/\/\/[^\r\n]*/g, '');
+  if (!/\[hell dungeon\]\s*1\b/i.test(full)) return null;
+  const src = String(mazeRaw || '').replace(/\/\/[^\r\n]*/g, '');
+  const mm = src.match(/\[seal door map index\]\s*(\d+)/i) || full.match(/\[seal door map index\]\s*(\d+)/i);
+  const pm = src.match(/\[seal door pos\]\s*(\d+)\s+(\d+)/i) || full.match(/\[seal door pos\]\s*(\d+)\s+(\d+)/i);
+  if (!mm || !pm) return null;
+  const sealMap = parseInt(mm[1], 10);
+  const sealX = parseInt(pm[1], 10);
+  const sealY = parseInt(pm[2], 10);
+  if (!(sealMap > 0 && sealX >= 0 && sealY >= 0)) return null;
+  return { sealMap, sealX, sealY };
+}
+
+/** 按 A12 SelectHellDifficulty 选择深渊难度（1=A 40%, 2=B 60%）。 */
+function rollHellDifficulty(paid) {
+  const { rules } = hellPartyData();
+  const entries = Object.keys(rules).map(k => ({ d: Number(k), w: paid ? rules[k].paidWeight : rules[k].randomWeight }))
+    .filter(e => e.w > 0);
+  if (!entries.length) return 2;
+  const total = entries.reduce((a, b) => a + b.w, 0);
+  let r = util.random(1, total);
+  for (const e of entries) {
+    if (r <= e.w) return e.d;
+    r -= e.w;
+  }
+  return entries[0].d;
+}
+
+/** 解析封印房 [special passive object] 的 `[hellparty]` 波次并追加深渊怪/APC（对齐 A12 PrepareHellRoom）。 */
+function appendHellWaves(mapId, basis, alive, nextObjIdRef, hellDiff) {
+  const md = pvf.dungeons.map(mapId);
+  if (!md || !md.path) return 0;
+  const raw = String(pvf.text(md.path) || '').replace(/\/\/[^\r\n]*/g, '');
+  const hm = raw.match(/`\[hellparty\]`([\s\S]*?)`\[\/hellparty\]`/i);
+  if (!hm) return 0;
+  const nums = hm[1].trim().split(/\s+/).map(x => parseInt(x, 10)).filter(x => isFinite(x));
+  const { rules, groups } = hellPartyData();
+  const waves = {};
+  for (let i = 0; i + 2 < nums.length; i += 3) {
+    const gid = nums[i], wt = nums[i + 1], wave = nums[i + 2];
+    const g = groups[gid];
+    if (!g || g.diff !== hellDiff || wt <= 0 || wave < 1 || wave > 9) continue;
+    if (!waves[wave]) waves[wave] = [];
+    waves[wave].push({ gid, wt, members: g.members });
+  }
+  const waveKeys = Object.keys(waves).map(Number).sort((a, b) => a - b);
+  if (!waveKeys.length) {
+    // 若当前难度在该图无匹配组，回退到任意有配置的组，避免空深渊柱
+    for (let i = 0; i + 2 < nums.length; i += 3) {
+      const gid = nums[i], wt = nums[i + 1], wave = nums[i + 2];
+      const g = groups[gid];
+      if (!g || wt <= 0 || wave < 1 || wave > 9) continue;
+      if (!waves[wave]) waves[wave] = [];
+      waves[wave].push({ gid, wt, members: g.members });
+    }
+  }
+  const finalWaves = Object.keys(waves).map(Number).sort((a, b) => a - b);
+  const rule = rules[hellDiff] || { drops: 4, exp: 3 };
+  let placement = alive.length;
+  let added = 0;
+  for (const wave of finalWaves) {
+    const choices = waves[wave];
+    const total = choices.reduce((a, b) => a + b.wt, 0);
+    if (total <= 0) continue;
+    let roll = util.random(1, total);
+    let pick = choices[0];
+    for (const c of choices) {
+      if (roll <= c.wt) { pick = c; break; }
+      roll -= c.wt;
+    }
+    for (const mem of pick.members) {
+      if (alive.length >= 250) break;
+      alive.push({
+        objId: nextObjIdRef.v++,
+        monsterId: mem.id,
+        level: Math.max(1, Math.min(255, basis)),
+        kind: mem.isApc ? 5 : 0,
+        role: 0,
+        camp: 100,
+        hellWave: wave,
+        hellGroup: pick.gid,
+        hellExp: rule.exp,
+        hellDrops: rule.drops,
+        spawnIndex: placement++,
+        isBoss() { return false; },
+      });
+      added++;
+    }
+    log.info('A12 hell group map=' + mapId + ' diff=' + hellDiff + ' wave=' + wave + ' group=' + pick.gid + ' members=' + pick.members.length);
+  }
+  return added;
+}
 
 function apcLevelOf(tplId) {
   if (_apcLevelCache[tplId] != null) return _apcLevelCache[tplId];
@@ -732,8 +911,8 @@ function pickQuestAppearRule(ch, def) {
   return null;
 }
 
-/** 解析单个 [maze info] 块并构建兼容 buildA12TutorialInstance 的副本实例（含 [map specification]、[appear map] 与 [ai character] APC）。 */
-function buildQuestMazeInstance(def, diff, maze, appearRule) {
+/** 解析单个 [maze info] 块并构建兼容 buildA12TutorialInstance 的副本实例（含 [map specification]、[appear map]、深渊封印房与 [ai character] APC）。 */
+function buildQuestMazeInstance(def, diff, maze, appearRule, hellSpec) {
   const raw = maze.raw;
   const sm = raw.match(/\[size\]\s+(\d+)\s+(\d+)/i);
   if (!sm) return null;
@@ -832,7 +1011,11 @@ function buildQuestMazeInstance(def, diff, maze, appearRule) {
       const key = x + ',' + y;
       const specList = isBoss && bossSpecs[key] ? bossSpecs[key] : mapSpecs[key];
       let chosen = null;
-      if (appearCell && x === appearCell.x && y === appearCell.y) {
+      const isSeal = !!(hellSpec && x === hellSpec.sealX && y === hellSpec.sealY);
+      if (isSeal) {
+        chosen = pvf.dungeons.map(hellSpec.sealMap);
+      }
+      if (!chosen && appearCell && x === appearCell.x && y === appearCell.y) {
         chosen = pvf.dungeons.map(appearCell.mapId);
       }
       if (!chosen && specList && specList.length) {
@@ -910,9 +1093,17 @@ function buildQuestMazeInstance(def, diff, maze, appearRule) {
       } catch (e) {
         log.warn('解析任务房间 APC 失败 mapId=' + chosen.id + ':', String(e));
       }
+      let hellAdded = 0;
+      if (isSeal && hellSpec) {
+        const objRef = { v: nextObjId };
+        hellAdded = appendHellWaves(chosen.id, basis, alive, objRef, hellSpec.hellDiff);
+        nextObjId = objRef.v;
+      }
       rooms.push({
         x, y, mapId: chosen.id, gateMask: gate,
         isStartRoom: isStart, isBossRoom: isBoss,
+        hellEnabled: isSeal && hellAdded > 0,
+        hellDifficulty: isSeal && hellAdded > 0 ? hellSpec.hellDiff : 0,
         aliveMonsters: alive, apcs, killedMonsters: [], destroyedObjects: [],
         visited: false, cleared: alive.length === 0 && !isBoss,
         hasGate(dir) { return (this.gateMask & (1 << dir)) !== 0; },
@@ -940,6 +1131,7 @@ function buildQuestMazeInstance(def, diff, maze, appearRule) {
     gridWidth: w, gridHeight: h,
     startX: start.x, startY: start.y,
     bossX: hasBoss ? boss.x : 0xFF, bossY: hasBoss ? boss.y : 0xFF,
+    sealX: hellSpec ? hellSpec.sealX : 0xFF, sealY: hellSpec ? hellSpec.sealY : 0xFF,
     hasBossRoom: hasBoss, mazeIndex: maze.index,
     rooms, cleared: false, startTimeMs: server.now, killCount: 0, totalScore: 0,
     currentX: start.x, currentY: start.y,
@@ -1022,18 +1214,55 @@ function enter(s, dungeonId, difficulty, mode) {
     }
   }
   const tower = isTower ? require('tower') : null;
-  let questMaze = (!tutorial && !isTower && !isAltar) ? selectQuestMaze(ch, def, diff) : null;
-  let appearRule = (!tutorial && !isTower && !isAltar && !questMaze) ? pickQuestAppearRule(ch, def) : null;
-  if (appearRule) {
+  const reqHell = !tutorial && !isTower && !isAltar && ((mode | 0) === 1);
+  let hellInfo = null;
+  let hellSpec = null;
+  let hellTicketRows = [];
+  if (reqHell) {
+    hellInfo = hellWorldInfo(dungeonId);
+    const rawDgnH = String(pvf.text(def.path) || '');
+    const mazesH = splitDungeonMazes(rawDgnH);
+    const m0H = mazesH.length ? mazesH[0] : { index: 0, raw: rawDgnH.replace(/\/\/[^\r\n]*/g, ''), text: rawDgnH };
+    const seal = readHellSeal(def, m0H.raw);
+    if (!hellInfo || !seal) {
+      log.warn('拒绝进入深渊：副本不支持深渊模式 dungeon=' + dungeonId);
+      s.reply(P.C2S.SELECT_DUNGEON, writer().u8(0).u8(0x08));
+      return false;
+    }
+    const inv = require('inventory');
+    for (const c of hellInfo.costs) {
+      if (inv.countOf(s, c.itemId) < c.count) {
+        log.info('深渊门票不足 dungeon=' + dungeonId + ' need=' + c.itemId + 'x' + c.count + ' have=' + inv.countOf(s, c.itemId));
+        // A12 dungeon.cpp:613-615: {0, 27, missingCount, u16 slot...}
+        s.reply(P.C2S.SELECT_DUNGEON, writer().u8(0).u8(27).u8(1).u16(0));
+        return false;
+      }
+    }
+    hellSpec = { sealMap: seal.sealMap, sealX: seal.sealX, sealY: seal.sealY, hellDiff: rollHellDifficulty(true), costs: hellInfo.costs };
+  }
+  let questMaze = (!tutorial && !isTower && !isAltar && !reqHell) ? selectQuestMaze(ch, def, diff) : null;
+  let appearRule = (!tutorial && !isTower && !isAltar && !questMaze && !reqHell) ? pickQuestAppearRule(ch, def) : null;
+  if (appearRule || reqHell) {
     const rawDgn = String(pvf.text(def.path) || '');
     const mazes = splitDungeonMazes(rawDgn);
     const m0 = mazes.length ? mazes[0] : { index: 0, raw: rawDgn.replace(/\/\/[^\r\n]*/g, ''), text: rawDgn };
-    questMaze = { index: m0.index, raw: m0.raw.replace(/\/\/[^\r\n]*/g, ''), text: m0.text, questId: appearRule.questId, appearRule };
+    questMaze = {
+      index: m0.index,
+      raw: m0.raw.replace(/\/\/[^\r\n]*/g, ''),
+      text: m0.text,
+      questId: appearRule ? appearRule.questId : 0,
+      appearRule,
+    };
   }
   let inst = tutorial ? buildA12TutorialInstance(def)
     : (isTower ? tower.buildRunInstance(dungeonId, def)
-      : (questMaze ? buildQuestMazeInstance(def, diff, questMaze, questMaze.appearRule) : pvf.dungeons.buildInstance(dungeonId, diff)));
+      : (questMaze ? buildQuestMazeInstance(def, diff, questMaze, questMaze.appearRule, hellSpec) : pvf.dungeons.buildInstance(dungeonId, diff)));
   if (questMaze && !inst) {
+    if (reqHell) {
+      log.warn('构建深渊副本失败 dungeon=' + dungeonId);
+      s.reply(P.C2S.SELECT_DUNGEON, writer().u8(0).u8(0x08));
+      return false;
+    }
     log.warn('构建任务迷宫失败，回退默认迷宫 dungeon=' + dungeonId + ' quest=' + questMaze.questId);
     questMaze = null;
     appearRule = null;
@@ -1066,6 +1295,16 @@ function enter(s, dungeonId, difficulty, mode) {
     applyDungeonChampions(inst, def, diff);
   }
   const ticketRows = tutorial ? [] : consumeTicket(s, def);
+  if (reqHell && hellSpec && hellSpec.costs) {
+    const inv = require('inventory');
+    for (const c of hellSpec.costs) {
+      const rem = inv.removeCount(s, c.itemId, c.count);
+      if (rem && rem.changed) for (const r of rem.changed) hellTicketRows.push(r);
+    }
+    log.info('A12 扣除深渊门票 dungeon=' + dungeonId + ' costs=' + JSON.stringify(hellSpec.costs)
+      + ' seal=' + hellSpec.sealX + ',' + hellSpec.sealY + ' map=' + hellSpec.sealMap + ' hellDiff=' + hellSpec.hellDiff);
+  }
+  const allTicketRows = ticketRows.concat(hellTicketRows);
 
   s.reply(P.C2S.SELECT_DUNGEON, writer().u8(1));
   stopRewardTimers(s);
@@ -1105,7 +1344,7 @@ function enter(s, dungeonId, difficulty, mode) {
   s.notify(N.HOST_INFO, writer().u8(d.hostSlot));
   if (isTower) {
     // 2011 CN A12 死亡之塔/迷妄之塔入场序列：0:3 → 0:9 → 0:26 → 0:154 (7字节) → 0:155 (第1层，无 0:27/0:28/0:29)
-    if (ticketRows.length) require('inventory').sendDelta(s, ticketRows);
+    if (allTicketRows.length) require('inventory').sendDelta(s, allTicketRows);
     s.notify(tower.N_TOWER_INFO, tower.buildTowerInfoBody(dungeonId, d.towerTotal));
     const floor1 = inst.startRoom();
     const seed = (d.startMs + 7919) >>> 0;
@@ -1118,7 +1357,7 @@ function enter(s, dungeonId, difficulty, mode) {
   s.notify(N.SELECTION_INFO, selectionBody(s, actors));
   const info = isAltar ? require('altar').dungeonInfoBody(d) : dungeonInfoBody(d);
   s.notify(isAltar ? require('altar').N_ALTAR_DUNGEON_INFO : N.DUNGEON_INFO, info);
-  if (ticketRows.length) require('inventory').sendDelta(s, ticketRows);
+  if (allTicketRows.length) require('inventory').sendDelta(s, allTicketRows);
 
   const start = inst.startRoom();
   if (!isAltar) consumeRoomFatigue(s, start);
@@ -1556,7 +1795,7 @@ function afterClear(s, action, cmd) {
 
 module.exports = {
   N, DROP_OBJ_START, tutorialId, state, active, currentRoom, roomKey, runInfo, canUseItem,
-  sendToRun, relayExcept, hostSlot, sendPartyInfo, sendDisbandParty, selectionBody, dungeonInfoBody, enterRoomBody, deathNoDropBody, applyMapMonsterLevels, selectQuestMaze, pickQuestAppearRule, buildQuestMazeInstance,
+  sendToRun, relayExcept, hostSlot, sendPartyInfo, sendDisbandParty, selectionBody, dungeonInfoBody, enterRoomBody, deathNoDropBody, applyMapMonsterLevels, selectQuestMaze, pickQuestAppearRule, hellWorldInfo, readHellSeal, hellPartyData, buildQuestMazeInstance,
   roomClearBody, sendStatsHideWeakness, setNamedTimer, clearNamedTimer, stopRewardTimers,
   worldmapRequirements, questAccess, maxDifficulty, entryCheck, openSelect, saveEntrance, leaveSelect, enter,
   consumeRoomFatigue, followEnter, followMove, forwardToLeader, memberPacket, finishLoading, adjacent, moveRoom,
