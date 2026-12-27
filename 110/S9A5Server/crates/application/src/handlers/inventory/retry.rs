@@ -244,6 +244,27 @@ impl App {
                         &assets,
                         &self.resources.items,
                     )?);
+                    // 原快捷格可能已空或换物，按请求中的客户端模板识别纹章。
+                    let items = &self.resources.items;
+                    let was_charm = |template| {
+                        let matches = |item: &resources::items::ItemDefinition| {
+                            item.client_equipment
+                                .is_some_and(|gear| gear.template == template)
+                        };
+                        if let Ok(item) = items.get(template)
+                            && (matches(item) || item.client_material == Some(template))
+                        {
+                            return item.charm;
+                        }
+                        items.definitions().any(|item| item.charm && matches(item))
+                    };
+                    if session.scene == Scene::Town
+                        && super::discarded_shortcuts(discard).any(was_charm)
+                    {
+                        let fame =
+                            role.fame(&self.resources.catalog, items, assets.fame_equipment());
+                        packets.extend(self.equipment_actors(session, &assets, fame)?);
+                    }
                 }
                 if op == 21
                     && let Some(vendor) = &self.resources.vendor

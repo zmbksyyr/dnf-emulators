@@ -31,6 +31,13 @@ pub(crate) enum AssetRoute {
     Other,
 }
 
+fn discarded_shortcuts(request: &wire::discard::DiscardRequest) -> impl Iterator<Item = u32> {
+    request.rows().iter().filter_map(|row| {
+        let position = inventory::position(0, row.slot).ok()?;
+        (position.container == Container::Shortcut).then_some(row.template)
+    })
+}
+
 impl App {
     pub(crate) fn asset_route(&self, op: u16, body: &[u8]) -> Option<AssetRoute> {
         Some(match op {
@@ -213,13 +220,24 @@ impl App {
                             .quest_progress(id, self.resources.quests.client_quests.iter().copied())
                     })
                     .transpose()?;
-                return self.edit_player_assets(id, |base, assets, _| {
+                return self.edit_player_assets(id, |base, assets, role| {
                     let previous_locks = trade_locks::rows(assets, 0);
                     assets.expire_trade_locks(now);
                     let prior = states
                         .as_ref()
                         .map(|states| self.active_quest_rows(states, Some(assets)))
                         .transpose()?;
+                    let fame = |assets: &Assets| {
+                        role.fame(
+                            &self.resources.catalog,
+                            &self.resources.items,
+                            assets.fame_equipment(),
+                        )
+                        .max(s.epic_fame_floor)
+                    };
+                    let prior_fame = (s.scene == Scene::Town
+                        && discarded_shortcuts(&discard).next().is_some())
+                    .then(|| fame(assets));
                     operations::discard_items(&discard, assets, &self.resources.items)?;
                     let mut packets = vec![
                         discard.ack(),
@@ -230,6 +248,12 @@ impl App {
                         assets,
                         &self.resources.items,
                     )?);
+                    if let Some(previous) = prior_fame {
+                        let current = fame(assets);
+                        if current != previous {
+                            packets.extend(self.equipment_actors(s, assets, current)?);
+                        }
+                    }
                     packets.extend(crate::projection::containers::restore_after_move(
                         previous_locks,
                         assets,

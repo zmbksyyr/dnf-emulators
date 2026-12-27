@@ -1,4 +1,84 @@
 use super::*;
+
+#[test]
+fn charm_discard_replays_current_fame_and_preserves_replacement() -> anyhow::Result<()> {
+    let path = std::env::temp_dir().join(format!("s9a5-discard-charm-{}.json", std::process::id()));
+    std::fs::write(
+        &path,
+        br#"[
+          {"template":101,"name":"Charm","max_stack":1,"charm":true,"fame":325,
+           "client_equipment":{"template":51,"durability":100}},
+          {"template":52,"name":"Protected charm","max_stack":1,"charm":true,"fame":472,
+           "discard_blocked":true,"client_equipment":{"template":52,"durability":50}},
+          {"template":53,"name":"Supply","max_stack":10,"client_material":53,"bag_page":"consumables",
+           "consumable":true,"use_recipe":{"reward":{"template":54,"quantity":1},
+           "cooldown_group":9,"cooldown_seconds":10,"scene":"town"}},
+          {"template":54,"name":"Ore","max_stack":10,"client_material":54,"bag_page":"materials"}
+        ]"#,
+    )?;
+    let app = App::fixture_from_config(&crate::Config {
+        database: ":memory:".into(),
+        items: Some(path.clone()),
+        ..Default::default()
+    })?;
+    std::fs::remove_file(path)?;
+    app.db.edit_assets(1, 0, |assets, _| {
+        for template in [101, 52, 53, 101] {
+            assets.grant(app.resources.items.get(template)?, 1, Value::Null)?;
+        }
+        Ok(())
+    })?;
+    let (mut session, _) = crate::tests::login(&app, 11, 0);
+    let equipped = app.dispatch(&mut session, 19, &charm_move(9, 51, 0, 8, 0), 0)?;
+    assert!(equipped.contains(&wire::character::fame(1, 325)));
+    app.dispatch(&mut session, 19, &charm_move(65, 53, 0, 6, 0), 0)?;
+    let discard = |slot, template| [10, 0, 0, 0, 26, 8, 8, 1, 16, slot, 24, template, 32, 1, 0];
+    let mut recent = crate::replay::RecentRequests::default();
+    for (seq, ordinary) in [(1, discard(6, 53)), (2, discard(11, 51))] {
+        let plain = recent.dispatch(&app, &mut session, 18, seq, &ordinary, 0)?;
+        assert_eq!(plain.iter().map(|p| p.id).collect::<Vec<_>>(), [18, 13]);
+        let replay = recent.dispatch(&app, &mut session, 18, seq, &ordinary, 0)?;
+        assert_eq!(replay[1..], plain[1..]);
+    }
+
+    let mut expected = app.db.assets(1)?;
+    let mut body = discard(8, 51);
+    let first = recent.dispatch(&app, &mut session, 18, 3, &body, 0)?;
+    assert_eq!(
+        first.iter().map(|p| p.id).collect::<Vec<_>>(),
+        [18, 13, 2, 2, 2265]
+    );
+    assert_eq!(first[0], wire::discard::DiscardRequest::parse(&body)?.ack());
+    for (mode, offset) in [(0, 151), (1, 26)] {
+        let actor = first[2..4].iter().find(|p| p.body[0] == mode).unwrap();
+        assert_eq!(wire::u32at(&actor.body, offset)?, 0);
+    }
+    assert_eq!(first[4], wire::character::fame(1, 0));
+    expected.revision += 1;
+    expected.items.retain(|item| item.template != 101);
+    assert_eq!(app.db.assets(1)?, expected);
+    *body.last_mut().unwrap() = 1;
+    let replay = recent.dispatch(&app, &mut session, 18, 3, &body, 1)?;
+    assert_eq!(replay[0].body[0], 0);
+    assert_eq!(replay[1..], first[1..]);
+    assert_eq!(app.db.assets(1)?, expected);
+
+    let replacement = app.dispatch(&mut session, 19, &charm_move(10, 52, 0, 8, 0), 2)?;
+    assert!(replacement.contains(&wire::character::fame(1, 472)));
+    let saved = app.db.assets(1)?;
+    assert!(app.dispatch(&mut session, 18, &discard(8, 52), 3).is_err());
+    assert_eq!(app.db.assets(1)?, saved);
+    let current = recent.dispatch(&app, &mut session, 18, 3, &body, 4)?;
+    let base = app.main_bag_template_for(&app.db.get(1)?)?;
+    assert_eq!(
+        current[1],
+        wire::inventory::main_inventory(base, &saved, &app.resources.items)?
+    );
+    assert_eq!(current[2..], replacement[2..]);
+    assert_eq!(app.db.assets(1)?, saved);
+    Ok(())
+}
+
 #[test]
 fn equipped_fame_is_shared_by_roster_town_and_channel_handoff() {
     use crate::session::Session;
