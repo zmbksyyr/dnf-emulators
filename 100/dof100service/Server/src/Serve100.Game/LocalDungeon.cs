@@ -1438,7 +1438,8 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     // 无阻塞 spawn 的 Boss 房是剧本/脚本清场：进入即视为通关，写入与战斗清场
                     // 相同的 DungeonCleared 事实并推进 DungeonCleared 任务事件，后续由 Host
                     // 合成原生 C117 进结算（3260 黄金矿洞 map70107 只有友方 NPC）。
-                    if(!LocalRaid.IsGate(run.Gate)&&loadedRoom.X==run.Definition!.BossX&&loadedRoom.Y==run.Definition.BossY)
+                    if(!LocalRaid.IsGate(run.Gate)&&loadedRoom.X==run.Definition!.BossX&&loadedRoom.Y==run.Definition.BossY
+                        &&!LocalQuestsRules.HasPendingPassiveHuntInRoom(nextCharacter,quests,ready,loadedRoom))
                     {
                         long clearedAt=System.Diagnostics.Stopwatch.GetTimestamp();
                         uint elapsed=run.StartedAtTimestamp<=0||clearedAt<run.StartedAtTimestamp?0

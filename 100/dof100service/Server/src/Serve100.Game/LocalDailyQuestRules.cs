@@ -6,7 +6,7 @@ namespace Serve100.Game;
 // and uses the existing game-day calculation. Legacy-save migration is separate.
 public static class LocalDailyQuestRules
 {
-    public static bool IsKnown(ushort id)=>id is 2683 or 2901 or 2902 or 4099 or 4100 or 8714 or 10019;
+    public static bool IsKnown(ushort id)=>id is 2683 or 2901 or 2902 or 4099 or 4100 or 4111 or 4112 or 8557 or 8714 or 10019;
     public static bool Supported(LocalQuestDefinition q)=>q.UnsupportedReason is null
         &&(IsKnown(q.Id)&&q.Grade=="daily mission"&&q.Kind==LocalQuestKind.Seeking
             ||q.Grade=="auto daily mission"&&q.Kind==LocalQuestKind.HuntMonster
