@@ -121,9 +121,10 @@ public sealed class LocalPlayerMailPolicy : ILocalPlayerMailPolicy
         long weight=0;
         foreach(var field in script.Fields.Where(field=>field.Name=="weight"))
         {
-            if(!long.TryParse(field.Value,NumberStyles.None,CultureInfo.InvariantCulture,out long value)||value<0||value>int.MaxValue)
+            // 重量可以写成小数（欢乐代币券为 0.1），负重按整数单位计算，不足 1 的部分不计。
+            if(!decimal.TryParse(field.Value,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out decimal value)||value>int.MaxValue)
                 throw new InvalidDataException("Ordinary item weight metadata is invalid");
-            weight=value;
+            weight=(long)value;
         }
         return weight;
     }

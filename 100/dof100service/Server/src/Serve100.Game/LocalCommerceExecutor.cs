@@ -130,7 +130,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                             &&context.Snapshot.Get<LocalRaidState>() is {Key:>0,Options:{Raid:7}})
                             return new("LocalCommerce",new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.Projected,current,[]));
                     }
-                    return new("LocalCommerce",new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.Rejected,current,[]));
+                    if(!LocalRaidShopRules.Shops.Any(row=>row.Npc==query.Npc))
+                        return new("LocalCommerce",new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.Rejected,current,[]));
                 }
                 var counts=LocalNpcPurchaseExecutor.Counts(catalog,current.Selected!,assets,query.Npc,clock?.Invoke()??DateTimeOffset.UtcNow,queryTown?null:queryRun);
                 return new("LocalCommerce",new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.Projected,current,counts){Assets=assets});
@@ -146,7 +147,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
         CommandEffect Failure(LocalCommerceStatus result,string? reason=null,ushort error=4)=>new("LocalCommerce",new LocalCommerceOutcome(result,account,published,Reason:reason,Error:error));
         if(!LocalEntryRules.Owns(account,context.SessionId))return Failure(LocalCommerceStatus.LeaseLost);
         if(commerce is LocalNpcBuyCommand or LocalSellCommand or LocalDisassembleCommand
-            &&context.Snapshot.Get<LocalChannelState>() is {} merchantChannel&&LocalRaid.IsLobby(merchantChannel.Kind))
+            &&context.Snapshot.Get<LocalChannelState>() is {} merchantChannel&&LocalRaid.IsLobby(merchantChannel.Kind)
+            &&!(commerce is LocalNpcBuyCommand raidBuy&&LocalRaidShopRules.Contains(raidBuy.Npc,raidBuy.Shop)))
             return Failure(LocalCommerceStatus.Rejected,"No transaction is available at a raid lobby merchant");
         var run=context.Snapshot.Get<LocalDungeonState>();var recovery=context.Snapshot.Get<LocalTownRecovery>();
         bool oculusScene=LocalOculusCommerceRules.IsDungeon(run)||context.Snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Oculus;

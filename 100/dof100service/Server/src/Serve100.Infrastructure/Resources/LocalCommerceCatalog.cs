@@ -285,6 +285,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     public void RequireSale(LocalCharacter character,uint npc,uint shop)
     {
         Ready();
+        if(LocalRaidShopRules.Contains(npc,shop))return;
         if(_townShops.TryGetValue((npc,shop),out var placements)
             && placements.Any(placed=>_townScenes!.HasNpc(character,placed)&&_visibility!.Allows(character,placed)))
             return;

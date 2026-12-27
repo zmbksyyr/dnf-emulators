@@ -42,6 +42,8 @@ internal static class LocalInventoryActionTests
         Check.True(Read(44,Use(10149044)) is {Action:LocalInventoryAction.StoryBook});
         Check.True(Read(44,Use(10306646)) is {Action:LocalInventoryAction.DaybreakExtra});
         Check.True(Read(44,Use(490706394)) is {Action:LocalInventoryAction.Open});
+        Check.True(Read(44,Use(490707227)) is {Action:LocalInventoryAction.Open});
+        Check.True(Read(44,Use(490708031)) is {Action:LocalInventoryAction.Open});
         Check.True(Read(44,Use(24)) is null);
         Check.True(Read(780,new PacketWriter().U32(450004).Bytes()) is {Action:LocalInventoryAction.CraftEpic,Template:450004});
         Check.Throws<ProtocolException>(()=>Read(780,[1,2,3]));
@@ -198,6 +200,13 @@ internal static class LocalInventoryActionTests
         var transfer=new LocalInventoryActionCommand(LocalInventoryAction.Transport,6,Slot(490022661),Target:gear.Slot);
         Check.Throws<InvalidDataException>(()=>Plan(transfer with {Target=target.Slot}));
         Check.Throws<InvalidDataException>(()=>LocalInventoryActionRules.Plan(f.Account,f.Assets with {AccountCargoCapacity=0},transfer,catalog,time,0));
+        // 防具、首饰规则只收各自部位，神话规则不收普通史诗。
+        Check.True(catalog.Transportable(490707227,gear.Template)&&catalog.Transportable(490017289,gear.Template));
+        Check.True(catalog.Transportable(490707894,gear.Template)!=catalog.Transportable(490707895,gear.Template)
+            ||catalog.Transportable(490019419,gear.Template));
+        Check.True(!catalog.Transportable(490708031,gear.Template)&&!catalog.Transportable(490709688,gear.Template));
+        ordinary.PrepareGm(100050897);var myth=ordinary.GetGm(100050897)!;
+        Check.True(catalog.Transportable(490708031,myth)&&!catalog.Transportable(490022661,myth));
         await Apply(transfer);Check.Equal(1u,Item(490022661).Count);
         var story=q.Get(3104)!;
         Check.True(LocalQuestsRules.AcceptanceIssue(f.Account.Selected!,story,q) is not null);

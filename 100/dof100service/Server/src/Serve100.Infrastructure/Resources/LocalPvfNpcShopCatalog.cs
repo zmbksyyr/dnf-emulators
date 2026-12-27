@@ -85,7 +85,9 @@ internal sealed class LocalPvfNpcShopCatalog(CommerceResourceTexts resources)
         // Closed grammar: hidden exchange, limits and event conditions cannot
         // disappear merely because their item IDs are also plain integers.
         string[] allowed = ["npc", "type", "sell info", "use category", "tab", "category entry", "id", "item list", "message",
-            "show inventory item on itemshop","show account common inventory item on itemshop","hide tab list"];
+            "show inventory item on itemshop","show account common inventory item on itemshop","hide tab list",
+            // 只标出买到后不能交易、不能退货的商品，不改变价格和购买条件。
+            "not trade items","not refundable items"];
         foreach (Match tag in Tags(script))
             if (!allowed.Contains(tag.Groups[1].Value, StringComparer.OrdinalIgnoreCase))
                 throw new InvalidDataException("Shop contains unsupported pricing, currency, limit or activation rules");

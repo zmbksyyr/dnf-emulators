@@ -380,6 +380,7 @@ internal static class PlayerMailTests
         Check.Equal(5000L,LocalPlayerMailPolicy.ParseGold(gold)[5]);Check.Equal(12L,LocalPlayerMailPolicy.ParseWeight("[weight]\n12\n[attach type]\n`[free]`"));
         Check.Throws<InvalidDataException>(()=>LocalPlayerMailPolicy.ParseGold(gold.Replace("5 5000","4 5000",StringComparison.Ordinal)));
         Check.Throws<InvalidDataException>(()=>LocalPlayerMailPolicy.ParseWeight("[weight]\n-1"));
+        Check.Equal(0L,LocalPlayerMailPolicy.ParseWeight("[weight]\n0.1\n"));
         Check.Equal(0L,LocalPlayerMailPolicy.ParseWeight("[weight]\n1\n[weight]\n0\n"));
         Check.Equal(12L,LocalPlayerMailPolicy.ParseWeight("[weight]\n12\n[explain]\n`Text\n[weight]\n0\n`\n"));
         foreach(string invalid in new[]{"-1","2147483648","1 2",""})

@@ -219,7 +219,8 @@ public static partial class LocalEquipmentCraftRules
             raw[18]=source.Attributes.EnchantUpgradeCount;
             source=source with {Raw119=raw.ToImmutableArray()};
         }
-        if(!(command.Method==LocalEquipmentCraftMethod.Remodel?Remodelable(source):Craftable(source,true))
+        var shape=source with {Attributes=source.Attributes with {MagicSeal=null}};
+        if(!(command.Method==LocalEquipmentCraftMethod.Remodel?Remodelable(source):Craftable(shape,true))
             || source.Location==0 && source.Slot>LocalItemRules.BagLastSlot(source,before)
             || command.TemplateId!=0 && command.TemplateId!=source.Template.TemplateId
             || source.Attributes.Durability==0&&source.Template.MaximumDurability>0)

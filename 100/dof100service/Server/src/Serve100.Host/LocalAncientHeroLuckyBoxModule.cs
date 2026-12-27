@@ -68,7 +68,9 @@ public static class LocalAncientHeroLuckyBoxModule
             if(outcome.Assets is {} projected)
                 Add(0,1987,LocalAncientHeroLuckyBoxPackets.TreasureGauge(checked((int)projected.TreasureGauge)));
             if(!opened)Add(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(Failure(outcome.Reason)));
+            if(outcome.Mailed)Add(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("背包空间不足，圣者遗物箱奖励已寄往邮箱。"));
             foreach(var frame in frames)await context.SendAsync(frame,token);
+            if(outcome.Mailed)await LocalCommerceModule.ProjectMailAlarmAsync(context,packet.Sequence,outcome.Account,token);
             await context.RecordResultAsync("LocalAncientHeroLuckyBox"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
             {request.Mode,request.SourceSlot,request.SourceTemplateId,request.SelectedBoxIndex,outcome.Reason,
                 TreasureGauge=outcome.Assets?.TreasureGauge,ClientUI="NOT_OBSERVED"}));

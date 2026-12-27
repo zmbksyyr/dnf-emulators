@@ -11,7 +11,7 @@ public sealed class LocalInventoryActionCatalog(PvfResourceProvider provider,Loc
     private readonly CommerceResourceTexts _resources=new(provider);
     private readonly ConcurrentDictionary<uint,(LocalItemTemplate Template,ushort Story)> _items=new();
     private readonly ConcurrentDictionary<uint,LocalEquipmentEnchantDefinition> _beads=new();
-    private readonly ConcurrentDictionary<uint,(string Hash,bool Creature,bool Gear,bool Title)> _equipment=new();
+    private readonly ConcurrentDictionary<uint,(string Hash,bool Creature,bool Gear,bool Title,string Type,string Rarity)> _equipment=new();
     private readonly Lazy<ImmutableArray<LocalTitleRule>> _titleRules=new(()=>LocalTitleBookCatalog.Load(provider));
     private readonly Lazy<LocalEpicPieceCatalog> _epic=new(()=>new(provider));
     private readonly ConcurrentDictionary<uint,LocalItemTemplate> _outputs=new();
@@ -29,7 +29,7 @@ public sealed class LocalInventoryActionCatalog(PvfResourceProvider provider,Loc
     }
     private readonly Lazy<ImmutableHashSet<ushort>> _eventCells=new(()=>EventCells(provider.ReadText("etc/titlebook.etc",1048576)));
     private readonly Lazy<ImmutableDictionary<uint,uint>> _upgrades=new(()=>BrightTable(provider.ReadText("etc/brightemblem_chn.etc",1048576)));
-    private readonly Lazy<string> _allowed=new(()=>StoneTypes(provider.ReadText("etc/cargotransportstone.etc",1048576)));
+    private readonly Lazy<ImmutableDictionary<int,StoneRule>> _stones=new(()=>StoneRules(provider.ReadText("etc/cargotransportstone.etc",1048576)));
     public ILocalEmblemCatalog Emblems=>emblems;
 
     public LocalEquipmentEnchantDefinition? PetBead(uint template)
@@ -45,17 +45,15 @@ public sealed class LocalInventoryActionCatalog(PvfResourceProvider provider,Loc
         }
         catch(InvalidDataException){return null;}
     }
-    private (string Hash,bool Creature,bool Gear,bool Title) Equipment(uint template)=>_equipment.GetOrAdd(template,id=>
+    private (string Hash,bool Creature,bool Gear,bool Title,string Type,string Rarity) Equipment(uint template)=>_equipment.GetOrAdd(template,id=>
     {
         string path=_resources.Resolve("equipment",id),text=_resources.Text(path);
         string Field(string tag)=>CommerceResourceTexts.Section(text,tag).Trim();
         string type=Field("equipment type").Split('`').ElementAtOrDefault(1)??"";
         bool pet=type=="[creature]"&&Field("sub type")=="0";
-        bool gear=Field("minimum level")=="100"&&Field("rarity")=="4"
-            &&type.Length>0&&_allowed.Value.Contains("`"+type+"`",StringComparison.Ordinal)
-            &&!text.Contains("[growth type]",StringComparison.OrdinalIgnoreCase)
+        bool gear=!text.Contains("[growth type]",StringComparison.OrdinalIgnoreCase)
             &&!text.Contains("[ban transport stone]",StringComparison.OrdinalIgnoreCase);
-        return (_resources.Hash(path),pet,gear,type=="[title name]");
+        return (_resources.Hash(path),pet,gear,type=="[title name]",type,Field("rarity"));
     });
     private static ImmutableHashSet<ushort> EventCells(string text)
     {
@@ -82,17 +80,37 @@ public sealed class LocalInventoryActionCatalog(PvfResourceProvider provider,Loc
     }
     public bool IsPet(LocalSpecialTemplate template)=>template.Kind==LocalSpecialItemKind.Pet
         &&Equipment(template.TemplateId) is {Creature:true} data&&data.Hash==template.ResourceHash;
-    public bool Transportable(LocalItemTemplate template)=>template.Kind is LocalItemKind.Equipment or LocalItemKind.Weapon
-        &&template.MinimumLevel==100&&Equipment(template.TemplateId) is {Gear:true} data&&data.Hash==template.ResourceHash;
-    private static string StoneTypes(string text)
+    public bool Transportable(uint stone,LocalItemTemplate template)
     {
-        var defs=LocalGameplayResourceText.Blocks(text,"stone type").Where(s=>s.StartsWith("4047 ",StringComparison.Ordinal)).ToArray();
-        if(defs.Length!=1)throw new InvalidDataException("Transport stone policy is absent");
-        string Field(string tag)=>LocalGameplayResourceText.Section(defs[0],"cargo transport stone "+tag);
-        if(Field("grade")!="100 100 1"||Field("rarity weight")!="4 1"||Field("except index")!=""||Field("include index")!=""
-            ||Field("except etc")!="`growthType` `periodEquipment`")
-            throw new InvalidDataException("Transport stone policy changed");
-        return Field("enable equip type");
+        if(template.Kind is not (LocalItemKind.Equipment or LocalItemKind.Weapon)||template.TemplateId==0
+            ||!LocalInventoryActionRules.Stones.TryGetValue(stone,out int type)||!_stones.Value.TryGetValue(type,out var rule))return false;
+        var data=Equipment(template.TemplateId);
+        if(data.Hash!=template.ResourceHash)return false;
+        if(rule.Forced.Contains(template.TemplateId))return true;
+        return data.Gear&&rule.Types.Contains(data.Type)&&rule.Rarities.Contains(data.Rarity)
+            &&template.MinimumLevel>=rule.MinimumLevel&&template.MinimumLevel<=rule.MaximumLevel
+            &&(rule.Included.IsEmpty||rule.Included.Contains(template.TemplateId));
+    }
+    private sealed record StoneRule(int MinimumLevel,int MaximumLevel,ImmutableHashSet<string> Rarities,ImmutableHashSet<string> Types,
+        ImmutableHashSet<uint> Included,ImmutableHashSet<uint> Forced);
+    private static ImmutableDictionary<int,StoneRule> StoneRules(string text)
+    {
+        var rules=ImmutableDictionary.CreateBuilder<int,StoneRule>();
+        foreach(int type in LocalInventoryActionRules.Stones.Values.Distinct())
+        {
+            string block=LocalGameplayResourceText.Blocks(text,"stone type").Single(s=>s.StartsWith(type.ToString(CultureInfo.InvariantCulture)+" ",StringComparison.Ordinal));
+            string Field(string tag)=>LocalGameplayResourceText.Section(block,tag);
+            var grade=LocalGameplayResourceText.Integers(Field("cargo transport stone grade"));
+            var rarity=LocalGameplayResourceText.Integers(Field("cargo transport stone rarity weight"));
+            if(grade.Length!=3||rarity.Length!=2||grade[2]!=1||rarity[1]!=1||Field("cargo transport stone except index")!=""
+                ||Field("cargo transport stone except etc") is not ("" or "`growthType` `periodEquipment`"))
+                throw new InvalidDataException("Transport stone policy changed");
+            ImmutableHashSet<uint> Ids(string tag)=>LocalGameplayResourceText.Integers(Field(tag)).Select(x=>checked((uint)x)).ToImmutableHashSet();
+            rules.Add(type,new(grade[0],grade[1],[rarity[0].ToString(CultureInfo.InvariantCulture)],
+                Field("cargo transport stone enable equip type").Split('`',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries).ToImmutableHashSet(),
+                Ids("cargo transport stone include index"),Ids("force cargo transport stone include index")));
+        }
+        return rules.ToImmutable();
     }
     public uint BrightUpgrade(uint emblem)=>_upgrades.Value.GetValueOrDefault(emblem);
     private static ImmutableDictionary<uint,uint> BrightTable(string text)
@@ -129,10 +147,9 @@ public sealed class LocalInventoryActionCatalog(PvfResourceProvider provider,Loc
         {
             10306646=>"`[add crackofdaybreak dungeon enter count]` 1",
             LocalInventoryActionRules.Ticket=>"`[bright emblem upgrade]`",
-            LocalInventoryActionRules.Stone=>"`[cargo transport stone]` 4047",
             LocalInventoryActionRules.Converter=>"`[ozma dedicated converter]`",
             >=490021205 and <=490021207=>"`[add ozma dedicated option]` "+(id-490021205).ToString(CultureInfo.InvariantCulture),
-            _=>null
+            _=>LocalInventoryActionRules.Stones.TryGetValue(id,out int stone)?"`[cargo transport stone]` "+stone.ToString(CultureInfo.InvariantCulture):null
         };
         if(required is not null&&script.Section("action type")!=required)throw new InvalidDataException("Inventory action changed");
         var item=LocalPvfGiftItemTemplates.Parse(id,false,text,_resources.Hash(path));

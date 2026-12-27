@@ -21,7 +21,7 @@ public sealed partial class LocalCommerceCatalog
         Ready();
         var shops=_townShops.Where(row=>row.Key.Npc==npc
             && row.Value.Any(placed=>_townScenes!.HasNpc(character,placed)&&_visibility!.Allows(character,placed)))
-            .Select(row=>row.Key.Shop).ToHashSet();
+            .Select(row=>row.Key.Shop).Concat(LocalRaidShopRules.Shops.Where(row=>row.Npc==npc).Select(row=>row.Shop)).ToHashSet();
         bool trader=TradingAvailable(character,npc);
         if(shops.Count==0&&!trader)throw new InvalidDataException("NPC has no visible qualified shop in the current area/story phase");
         return _npc.Where(row=>row.Key.Npc==npc&&row.Key.Job==character.Job&&shops.Contains(row.Key.Shop))

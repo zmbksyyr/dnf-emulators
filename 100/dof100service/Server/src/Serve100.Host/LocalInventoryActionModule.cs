@@ -51,7 +51,7 @@ public static class LocalInventoryActionModule
             if(use.TemplateId==10306646)return new(LocalInventoryAction.DaybreakExtra,sequence,use.Slot,Template:use.TemplateId);
             if(LocalInventoryActionRules.Volume(use.TemplateId))
                 return new(LocalInventoryAction.StoryBook,sequence,use.Slot,Template:use.TemplateId);
-            return use.TemplateId is LocalInventoryActionRules.Ticket or LocalInventoryActionRules.Converter or LocalInventoryActionRules.Stone
+            return use.TemplateId is LocalInventoryActionRules.Ticket or LocalInventoryActionRules.Converter||LocalInventoryActionRules.Stones.ContainsKey(use.TemplateId)
                 ?new(LocalInventoryAction.Open,sequence,use.Slot,Template:use.TemplateId):null;
         }
         if(opcode==272)

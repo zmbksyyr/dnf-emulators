@@ -411,7 +411,7 @@ public sealed class LocalExpertJobExecutor(ILocalAssetsStore store,ILocalExpertJ
         }
         var definition=crafting.FindEnchant(bead)??throw new LocalExpertException("该卡片没有可用的附魔资料。");
         crafting.PrepareUse(target.Template.TemplateId,bead);
-        if(definition.CardTemplateId!=cardId||!LocalEquipmentCraftRules.Ordinary(target)
+        if(definition.CardTemplateId!=cardId||!LocalEquipmentCraftRules.Ordinary(target with {Attributes=target.Attributes with {MagicSeal=null}})
             ||crafting.FindEquipment(target.Template.TemplateId) is not {} equipment
             ||!definition.EquipmentTypes.Contains(equipment.EquipmentType,StringComparer.OrdinalIgnoreCase)
             ||!definition.TargetTemplateIds.IsEmpty&&!definition.TargetTemplateIds.Contains(equipment.TemplateId)

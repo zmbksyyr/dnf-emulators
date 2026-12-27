@@ -524,7 +524,10 @@ public sealed class LocalPvfGiftBoxCatalog
             or "suitable job" or "action usable place" or "need material" or "usable datetime" or "usable period"
             or "purchase limit" or "daily purchase limit" or "reset daily purchase item" or "reset monthly purchase item"
             or "restrict buy level cashshop" or "npc buy on special weekdays" or "sell restriction servers" or "bidding start price"
-            or "avatar package preview info" or "avatar booster preview" or "trade limit" or "trade limit max"=>true,
+            or "avatar package preview info" or "avatar booster preview" or "trade limit" or "trade limit max"
+            // 开箱动画、大奖提示和攻坚归类只影响客户端展示，奖励仍由 booster info 决定。
+            or "lottery ani type" or "lottery ani info" or "lottery jackpot" or "booster message show item" or "confirm to use item"
+            or "raid booster item"=>true,
         // These source deadlines are parsed by LocalPvfGiftItemTemplates and enforced on the saved instance.
         "daily delete item" or "weekly delete item" or "fatiguetime monthly delete"=>true,
         "booster category num" or "booster selection num"=>IsSelectionType(type),

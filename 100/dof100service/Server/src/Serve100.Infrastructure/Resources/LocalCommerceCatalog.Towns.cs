@@ -71,49 +71,60 @@ public sealed partial class LocalCommerceCatalog
                     try{PrepareSeriaExchange(shopScript,supported);}
                     catch(InvalidDataException ex){_townGaps.Add(new(npc,shop,shopPath,ex.Message));}
                 }
-                string? failure=null;
-                for(byte job=0;job<16;job++)
+                PrepareProducts(npc,owner,shop,shopPath!,shopScript);
+            }
+        }
+        foreach(var (owner,shop) in LocalRaidShopRules.Shops)
+        {
+            if(_resources.TryResolve("itemshop",shop) is not {} shopPath||_resources.OptionalText(shopPath) is not {} shopScript)
+            {_townGaps.Add(new(owner,shop,"","Shop resource is unavailable"));continue;}
+            PrepareProducts(owner,owner,shop,shopPath,shopScript);
+        }
+        _visibility=TownCommerceVisibility.Read(_resources,scripts,_townGaps);
+
+        void PrepareProducts(uint npc,uint owner,uint shop,string shopPath,string shopScript)
+        {
+            string? failure=null;
+            for(byte job=0;job<16;job++)
+            {
+                long[] ids;
+                try{ids=_resources.Cached("shop-products","amounts-v2|"+shopPath+"|"+job.ToString(CultureInfo.InvariantCulture),
+                    ()=>new PreparedShopProducts(shops.ReadShopProducts(shopScript,job).ToArray())).Values;}
+                catch(InvalidDataException ex){failure=ex.Message;break;}
+                foreach(long id in ids)
                 {
-                    long[] ids;
-                    try{ids=_resources.Cached("shop-products","amounts-v2|"+shopPath+"|"+job.ToString(CultureInfo.InvariantCulture),
-                        ()=>new PreparedShopProducts(shops.ReadShopProducts(shopScript,job).ToArray())).Values;}
-                    catch(InvalidDataException ex){failure=ex.Message;break;}
-                    foreach(long id in ids)
+                    uint item=(uint)id;
+                    if(SeriaExchange?.Product.TemplateId==item&&owner==2&&shop==15)continue;
+                    if(!products.TryGetValue(item,out var product))
                     {
-                        uint item=(uint)id;
-                        if(SeriaExchange?.Product.TemplateId==item&&owner==2&&shop==15)continue;
-                        if(!products.TryGetValue(item,out var product))
+                        try
                         {
                             try
                             {
-                                try
-                                {
-                                    var offer=shops.ReadProduct(id);
-                                    product=UpgradeNpcPurchase(new(item,checked((uint)offer.UnitPrice),offer.Equipment),purchaseTemplates);
-                                }
-                                catch(InvalidDataException)
-                                {
-                                    product=ReadNpcPurchase(item,purchaseTemplates);
-                                }
+                                var offer=shops.ReadProduct(id);
+                                product=UpgradeNpcPurchase(new(item,checked((uint)offer.UnitPrice),offer.Equipment),purchaseTemplates);
                             }
-                            catch(InvalidDataException ex){productFailures[item]=ex.Message;}
-                            catch(FileNotFoundException){productFailures[item]="An offered item resource is unavailable";}
-                            products.Add(item,product);
+                            catch(InvalidDataException)
+                            {
+                                product=ReadNpcPurchase(item,purchaseTemplates);
+                            }
                         }
-                        if(product is null)
-                        {
-                            if(reportedProducts.Add((owner,shop,item)))
-                                _npcProductGaps.Add(new(owner,shop,item,shopPath!,productFailures.GetValueOrDefault(item,"Unsupported product")));
-                            continue;
-                        }
-                        _npc[(owner,shop,job,item)]=product;supported.Add(item);
-                        if(product.Purchase is {} purchase)
-                            foreach(var payment in purchase.Payments)supported.Add(payment.Template.TemplateId);
+                        catch(InvalidDataException ex){productFailures[item]=ex.Message;}
+                        catch(FileNotFoundException){productFailures[item]="An offered item resource is unavailable";}
+                        products.Add(item,product);
                     }
+                    if(product is null)
+                    {
+                        if(reportedProducts.Add((owner,shop,item)))
+                            _npcProductGaps.Add(new(owner,shop,item,shopPath,productFailures.GetValueOrDefault(item,"Unsupported product")));
+                        continue;
+                    }
+                    _npc[(owner,shop,job,item)]=product;supported.Add(item);
+                    if(product.Purchase is {} purchase)
+                        foreach(var payment in purchase.Payments)supported.Add(payment.Template.TemplateId);
                 }
-                if(failure is not null)_townGaps.Add(new(npc,shop,shopPath!,failure));
             }
+            if(failure is not null)_townGaps.Add(new(npc,shop,shopPath,failure));
         }
-        _visibility=TownCommerceVisibility.Read(_resources,scripts,_townGaps);
     }
 }

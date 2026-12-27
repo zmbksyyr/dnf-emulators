@@ -26,7 +26,8 @@ internal static class LocalAncientHeroLuckyBoxTests
         yield return("Lucky-box independent limited result and guarantee on the box filling the gauge",Single);
         yield return("Lucky-box ten-open grade floor doubles only selected ordinary result with sequential gauge",Ten);
         yield return("Lucky-box frozen proof rejects changed rewards gauge source quantities and unrelated state",Proof);
-        yield return("Lucky-box source room expiry lock quantity and complete bag failure leave assets unchanged",Rejects);
+        yield return("Lucky-box source room expiry lock quantity failure leave assets unchanged",Rejects);
+        yield return("Lucky-box full bag mails the complete reward and still debits the box",FullBag);
     }
     internal static async Task<QuestCinematicTests.Fixture> Create()
     {
@@ -95,10 +96,25 @@ internal static class LocalAncientHeroLuckyBoxTests
         foreach(var invalid in new[]{Request(before) with {Mode=2},Request(before) with {SelectedBoxIndex=1},Request(before,1) with {SelectedBoxIndex=10}})
             Check.Throws<InvalidDataException>(()=>LocalAncientHeroLuckyBoxRules.Plan(f.Account,before,invalid,new Catalog(),new Towns(),DateTimeOffset.UtcNow,Draw));
         Check.Equal(0,calls);
-        var grants=Enumerable.Range(0,LocalItemRules.BagLastSlot(Definition.Source,before)-65)
-            .Select(i=>LocalGiftBoxRules.Grant(Template((uint)(50000+i)),1,DateTimeOffset.UtcNow)).ToImmutableArray();
-        var filled=LocalAssetMutations.PlanChange(f.Account,before,[],grants,new());
-        Check.Throws<InvalidDataException>(()=>Plan(f,filled,Rolls(0,0,0,99999)));
         Check.Equal(facts,f.Facts());Check.Equal(20u,Count(await f.Store.ReadAssetsAsync(f.Account,default),490708135));
+    }
+    private static async Task FullBag()
+    {
+        var f=await Create();var before=f.Assets;
+        var filled=before;
+        for(uint id=50000;;id++)
+            try{filled=LocalAssetMutations.PlanChange(f.Account,before,[],Enumerable.Range(50000,(int)(id-49999))
+                .Select(i=>LocalGiftBoxRules.Grant(Template((uint)i),1,DateTimeOffset.UtcNow)).ToImmutableArray(),new());}
+            catch(InvalidDataException error) when(error.Message=="Asset destination category is full"){break;}
+        using(var fill=await f.Store.PrepareGameplayChangeAsync(f.Account,before,f.Account.Selected!,filled,default))
+        {fill.Commit();f.Account=fill.ProposedAccount;f.Assets=fill.ProposedAssets;}
+        var plan=Plan(f,f.Assets,Rolls(0,0,0,99999));
+        Check.Equal(19u,Count(plan.Assets,490708135));Check.Equal(0u,Count(plan.Assets,21));
+        Check.Throws<InvalidDataException>(()=>LocalAncientHeroLuckyBoxRules.ValidatePlan(f.Account,f.Assets,plan with {Character=plan.Character with {Level=23}},new Towns()));
+        using(var write=await f.Store.PrepareAncientHeroLuckyBoxAsync(f.Account,f.Assets,plan,new Towns(),default))
+        {write.Commit();f.Account=write.ProposedAccount;}
+        var reward=f.Account.Selected!.Gameplay.Mailbox.Mails.Single().Attachments.Single().Asset;
+        Check.Equal(21u,reward.Template.TemplateId);Check.Equal(2u,reward.Count);
+        Check.Equal(19u,Count(await f.Store.ReadAssetsAsync(f.Account,default),490708135));
     }
 }
