@@ -356,6 +356,7 @@ fn v50_archer_continuous_story() -> Result<()> {
     Ok(())
 }
 
+mod awakening;
 mod fame;
 mod first_job;
 mod story_return;

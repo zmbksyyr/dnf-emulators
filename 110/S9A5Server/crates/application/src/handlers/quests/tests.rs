@@ -173,12 +173,13 @@ fn v50_epic_question_rehydrates_only_the_claimed_branch() -> Result<()> {
         role.skills.clear();
         Ok(role.clone())
     })?);
-    session.loc = wire::town::Location::new(22, 3, 1369, 223);
-    let mut send = |op: u16, tail: &[u8]| {
+    let location = wire::town::Location::new(22, 3, 1369, 223);
+    session.loc = location;
+    let send = |session: &mut Session, op: u16, id: u16, tail: &[u8]| {
         let mut body = op.to_le_bytes().to_vec();
-        body.extend(3868_u16.to_le_bytes());
+        body.extend(id.to_le_bytes());
         body.extend(tail);
-        app.dispatch(&mut session, op, &body, 105)
+        app.dispatch(session, op, &body, 105)
     };
     let available = || -> Result<Vec<u16>> {
         let role = app.db.get(character)?;
@@ -187,22 +188,35 @@ fn v50_epic_question_rehydrates_only_the_claimed_branch() -> Result<()> {
         let available = app.available_quests(&role, &state, Some(&assets))?;
         Ok(available.into_iter().filter(|id| (3870..=3874).contains(id)).collect())
     };
-    send(31, &[])?;
-    assert!(send(33, &[0, 0, 0, 0, 3]).is_err());
-    send(33, &[0; 5])?;
+    send(&mut session, 31, 3868, &[])?;
+    assert!(send(&mut session, 33, 3868, &[0, 0, 0, 0, 3]).is_err());
+    send(&mut session, 33, 3868, &[0; 5])?;
     assert!(available()?.is_empty());
-    send(32, &[])?;
-    send(31, &[])?;
-    send(33, &[0, 0, 0, 0, 2])?;
-    send(33, &[0, 0, 0, 0, 2])?;
+    send(&mut session, 32, 3868, &[])?;
+    send(&mut session, 31, 3868, &[])?;
+    send(&mut session, 33, 3868, &[0, 0, 0, 0, 2])?;
+    let (mut resumed, town) = login(&app, 11, 0);
+    assert!(town.contains(&quests::active_progress(&[(3868, 0)])?));
+    resumed.loc = location;
+    assert!(send(&mut resumed, 33, 3868, &[0; 5]).is_err());
+    send(&mut resumed, 33, 3868, &[0, 0, 0, 0, 2])?;
     assert!(available()?.is_empty());
     let claim = [255, 255, 1, 0, 255, 255];
-    assert!(send(34, &claim)?.contains(&quests::question_claim(3868)));
+    assert!(send(&mut resumed, 34, 3868, &claim)?.contains(&quests::question_claim(3868)));
     let experience = app.db.get(character)?.experience;
     assert_eq!(available()?, [3873]);
-    send(34, &claim)?;
+    let (mut rejoined, town) = login(&app, 11, 0);
+    assert!(town.contains(&quests::completed(&[3779, 3867, 3868])?));
+    assert!(town.contains(&quests::active_progress(&[])?));
+    assert!(town.contains(&app.quest_snapshots(character)?[2]));
+    rejoined.loc = location;
+    send(&mut rejoined, 34, 3868, &claim)?;
     assert_eq!(app.db.get(character)?.experience, experience);
     assert_eq!(available()?, [3873]);
+    assert!(send(&mut rejoined, 31, 3870, &[]).is_err());
+    send(&mut rejoined, 31, 3873, &[])?;
+    let (_, town) = login(&app, 11, 0);
+    assert!(town.contains(&quests::active_progress(&[(3873, 1)])?));
     Ok(())
 }
 
