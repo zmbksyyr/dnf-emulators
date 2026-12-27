@@ -192,7 +192,7 @@ impl Session {
                     return Ok(out);
                 }
                 // 已知命令的状态拒绝仍按原协议静默。只有分派链终点能判定未匹配。
-                if matches!(op,1|4|12|13|15|16|18..=23|31..=34|37..=43|45|46|69..=72|117|166|439|2043..=2046|2143)
+                if matches!(op,1|4|12|13|15|16|18..=23|31..=34|37..=43|45|46|69..=72|117|166|439|449|450|2043..=2046|2143)
                     || crate::diagnostics::already_rejected()
                 {
                     crate::diagnostics::reject("validate", "wrong_scene");

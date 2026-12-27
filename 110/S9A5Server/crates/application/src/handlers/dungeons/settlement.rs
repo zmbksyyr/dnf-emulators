@@ -88,7 +88,7 @@ impl App {
                 elapsed_ms: at.saturating_sub(after.started).saturating_mul(1000),
                 members: 1,
             };
-            let (inspect, award) = self.battle_award(character, at, reward);
+            let (inspect, award) = self.battle_award(character, at, [reward]);
             let (role, updates) =
                 self.db
                     .settle_solo(character, before, after, inspect, |role, ledger, worn, quests| {

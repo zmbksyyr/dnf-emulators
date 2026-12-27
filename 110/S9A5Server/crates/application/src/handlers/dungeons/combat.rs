@@ -94,11 +94,27 @@ impl App {
                     progress.cleared = defeat.cleared;
                     progress.cleared_map = defeat.cleared_map;
                     if defeat.cleared {
-                        packets.extend(crate::projection::dungeons::clear_packets(
-                            run,
-                            definition,
-                            Some(key),
-                        ));
+                        // 武斗大会在原图打完全部对手后直接结算，客户端不走普通 C46。
+                        if definition.rooms[run.room].tournament.is_some() {
+                            let end = run.settle(definition)?;
+                            progress.tournament_rounds = Some(run.keys().len() as u8);
+                            let base = definition.clear_reward(run.difficulty);
+                            if base != 0 {
+                                progress.immediate_clear = Some(super::Reward::Clear {
+                                    base,
+                                    dungeon: run.dungeon_id(),
+                                    difficulty: run.difficulty,
+                                    elapsed_ms: end.saturating_sub(run.started).saturating_mul(1000),
+                                    members: 1,
+                                });
+                            }
+                        } else {
+                            packets.extend(crate::projection::dungeons::clear_packets(
+                                run,
+                                definition,
+                                Some(key),
+                            ));
+                        }
                     } else if run.finish_requested_layer(definition)? {
                         packets.push(map_packet(run, definition, items)?);
                     }
@@ -125,6 +141,19 @@ impl App {
                 next.solo_death_deadline = None;
                 let [lo, hi] = id.to_le_bytes();
                 vec![a(41, [1, lo, hi]), n(32, [lo, hi, 1, 0])]
+            }
+            449 | 450 if definition.rooms[run.room].tournament.is_some()
+                && run.can_confirm_result() =>
+            {
+                if op == 449 {
+                    crate::diagnostics::parsed(wire::checked(body, 0))?;
+                    vec![solo_wire::tournament_cards(true)]
+                } else {
+                    // 两组牌均为空，无论选哪一组、哪一张都不产生奖励。
+                    crate::diagnostics::parsed(wire::checked(body, 2))?;
+                    crate::diagnostics::reject("validate", "tournament_cards_empty");
+                    vec![a(450, [0, 0, 0])]
+                }
             }
             _ => return Ok(None),
         };

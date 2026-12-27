@@ -40,14 +40,14 @@ fn battle(app: &App, s: &mut Session, id: u16, dungeon: u32) -> Result<()> {
     entry[..4].copy_from_slice(&d.id.to_le_bytes());
     entry[16..20].copy_from_slice(&u32::from(id).to_le_bytes());
     let packets = app.dispatch(s, 16, &entry, 100).context("C16")?;
-    if d.rooms[0].tournament.is_some() {
-        ensure!(packets.iter().any(|p| p.id == 372 && p.body.len() == 260));
-        ensure!(packets.iter().any(|p| p.id == 373 && p.body.len() == 15));
-    }
     ensure!(
         s.solo.as_ref().and_then(Run::maze) == Some(d.maze),
         "未进入目标迷宫"
     );
+    if d.rooms[0].tournament.is_some() {
+        tournament::rounds(app, s, id, d, &packets)?;
+        return command(app, s, 33, id, &[0; 5]);
+    }
     for i in path(d)? {
         let room = &d.rooms[i];
         for layer in 0..=room.battle_layers().len() + usize::from(room.return_to_original) {
@@ -82,17 +82,8 @@ fn battle(app: &App, s: &mut Session, id: u16, dungeon: u32) -> Result<()> {
                 } else {
                     body.extend(character.to_le_bytes());
                 }
-                let packets = app
-                    .dispatch(s, 39, &body, 102)
+                app.dispatch(s, 39, &body, 102)
                     .with_context(|| format!("C39 地图 {} 对象 {}", room.map, actor.template))?;
-                if room.tournament.is_some() && s.solo.as_ref().is_some_and(|r| r.cleared.is_some())
-                {
-                    ensure!(
-                        packets
-                            .iter()
-                            .any(|p| p.id == 374 && p.body.first() == Some(&4))
-                    );
-                }
             }
         }
     }
@@ -343,3 +334,5 @@ fn v50_archer_continuous_story() -> Result<()> {
     }
     Ok(())
 }
+
+mod tournament;

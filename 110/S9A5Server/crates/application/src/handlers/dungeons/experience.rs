@@ -16,11 +16,11 @@ impl App {
     }
 
     // 权益只取一次，读档、实际入账和回包预检由击杀与结算共用。
-    pub(super) fn battle_award(
-        &self,
+    pub(super) fn battle_award<'a>(
+        &'a self,
         character: u16,
         at: u64,
-        reward: Reward,
+        rewards: impl IntoIterator<Item = Reward> + Clone + 'a,
     ) -> (
         bool,
         impl FnOnce(
@@ -29,26 +29,31 @@ impl App {
             &[(u8, u32)],
             store::BattleQuests<'_>,
         ) -> Result<Vec<Packet>>
-        + '_,
+        + 'a,
     ) {
         let benefits = self
             .dungeon_benefits
             .as_ref()
             .map(|lookup| lookup(self.db.account_id(), character, at))
             .unwrap_or_default();
-        let inspect = match reward {
+        let inspect = rewards.clone().into_iter().any(|reward| match reward {
             Reward::Kill { .. } => self.resources.equipment_experience,
             Reward::Clear { .. } => benefits.avatar_bp != 0 || benefits.creature_bp != 0,
-        };
+        });
         (inspect, move |role, ledger, worn, quests| {
-            let rules = Rules {
-                catalog: &self.resources.catalog,
-                items: &self.resources.items,
-                tables: &self.resources.experience,
-            };
             let old_level = role.level;
-            let amount = ledger.credit(role, rules, reward, benefits, worn, at)?;
-            if amount == 0 && matches!(reward, Reward::Kill { .. }) {
+            let mut refresh = false;
+            // 武斗大会末轮同时结算击杀与通关，只投影一次最终成长。
+            for reward in rewards {
+                let rules = Rules {
+                    catalog: &self.resources.catalog,
+                    items: &self.resources.items,
+                    tables: &self.resources.experience,
+                };
+                let amount = ledger.credit(role, rules, reward, benefits, worn, at)?;
+                refresh |= amount != 0 || matches!(reward, Reward::Clear { .. });
+            }
+            if !refresh {
                 return Ok(Vec::new());
             }
             let mut packets = crate::projection::experience::experience(

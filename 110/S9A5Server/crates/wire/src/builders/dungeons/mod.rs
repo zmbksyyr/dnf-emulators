@@ -50,9 +50,19 @@ pub fn tournament_start(run: &Run, d: &SoloDungeon, bracket: &[u32; 15]) -> Resu
     Ok([n(372, body), n(373, map)])
 }
 
-pub fn tournament_result(rounds: u8) -> Packet {
-    // 主线沿用空牌组，击杀及结算经验由战局账本统一发放。
-    n(374, [rounds, 0, 0, 0, 0, 0, 0, 0])
+pub fn tournament_result(rounds: u8, earned: u64) -> Packet {
+    // 实收通关经验后依次为额外行、两组奖励牌的数量，主线暂不发牌。
+    let mut body = [0; 8];
+    body[0] = rounds;
+    body[1..5].copy_from_slice(&u32::try_from(earned).unwrap_or(u32::MAX).to_le_bytes());
+    n(374, body)
+}
+
+pub fn tournament_cards(success: bool) -> Packet {
+    // 客户端在状态（失败时另有错误 WORD）之后始终读取两组四人选择状态。
+    let mut body = if success { vec![1] } else { vec![0, 19, 0] };
+    body.extend([0; 8]);
+    crate::a(449, body)
 }
 
 pub fn add_permission(packet: &mut Packet, dungeon: u32, maximum_difficulty: u8) {

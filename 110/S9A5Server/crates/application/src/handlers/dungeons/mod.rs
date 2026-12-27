@@ -25,6 +25,8 @@ pub struct BattleProgress {
     pub killed: Option<(u16, u32)>,
     pub retired_actor: Option<u32>,
     pub experience: u32,
+    immediate_clear: Option<Reward>,
+    tournament_rounds: Option<u8>,
     pub cleared: bool,
     pub cleared_map: Option<u32>,
 }
@@ -201,23 +203,23 @@ impl App {
                         .get(&(run.dungeon_id(), monster))
                 })
                 .map_or(&[][..], Vec::as_slice);
-            let experience = battle_progress.experience;
-            if advances.is_empty() && collections.is_empty() && experience == 0 {
+            let kill = (battle_progress.experience != 0).then_some(Reward::Kill {
+                base: battle_progress.experience,
+                boss: battle_progress.boss,
+                clears_dungeon: battle_progress.cleared,
+            });
+            let award = (kill.is_some() || battle_progress.immediate_clear.is_some()).then(|| {
+                self.battle_award(
+                    character,
+                    now,
+                    kill.into_iter().chain(battle_progress.immediate_clear),
+                )
+            });
+            if advances.is_empty() && collections.is_empty() && award.is_none() {
                 self.db
                     .checkpoint_solo(character, previous_solo, next.solo.as_ref())?;
             } else {
                 let run = next.solo.as_mut().context("缺少击杀后的副本存档")?;
-                let award = (experience != 0).then(|| {
-                    self.battle_award(
-                        character,
-                        now,
-                        Reward::Kill {
-                            base: experience,
-                            boss: battle_progress.boss,
-                            clears_dungeon: battle_progress.cleared,
-                        },
-                    )
-                });
                 let (growth, update) = self.db.checkpoint_solo_with_progress(
                     character,
                     previous_solo.context("缺少击杀前的副本存档")?,
@@ -260,6 +262,11 @@ impl App {
                     packets.extend(updates);
                 }
                 packets.extend(update.into_iter().flatten());
+            }
+            if let Some(rounds) = battle_progress.tournament_rounds
+                && let Some(run) = next.solo.as_ref()
+            {
+                packets.push(wire::solo::tournament_result(rounds, run.experience.clear_total()));
             }
         }
         Ok(())

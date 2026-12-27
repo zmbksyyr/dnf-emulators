@@ -136,7 +136,7 @@ impl ClientSession {
                 34 => Some("quest_claim"),
                 43 => Some("loot_pickup"),
                 46 => Some("dungeon_settlement"),
-                70..=72 => Some("dungeon_reward"),
+                70..=72 | 449 | 450 => Some("dungeon_reward"),
                 2043..=2046 | 2143 => Some("island_action"),
                 _ => None,
             };

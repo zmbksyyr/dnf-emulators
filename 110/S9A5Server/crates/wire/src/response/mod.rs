@@ -31,6 +31,7 @@ pub fn rejected(op: u16, request: &[u8]) -> Vec<Packet> {
             vec![a(39, [0, 18, 0, lo, hi])]
         }
         70 | 71 => vec![super::solo_result::card_ack(op, false)],
+        449 => vec![super::solo::tournament_cards(false)],
         super::reinforcement::USE_TICKET | super::forging::FORGE | super::sockets::AVATAR_OPEN => {
             vec![a(op, [0, 0, 0])]
         }
