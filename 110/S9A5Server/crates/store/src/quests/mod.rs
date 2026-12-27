@@ -221,6 +221,15 @@ impl QuestTransaction<'_> {
         inventory::load(self.tx, self.scope, self.character)
     }
 
+    /// 资产变动影响任务资格时，在同一事务中读回变动结果并预检任务书。
+    pub fn edit_assets(
+        &self,
+        revision: i64,
+        edit: impl FnOnce(&mut Assets) -> Result<()>,
+    ) -> Result<Assets> {
+        inventory::edit_at_revision(self.tx, self.scope, self.character, revision, edit)
+    }
+
     pub fn quest_progress(
         &self,
         ids: impl IntoIterator<Item = u32>,
@@ -264,10 +273,7 @@ impl QuestTransaction<'_> {
         if progress.claimed {
             return Ok((progress, self.assets()?, None));
         }
-        let saved_assets =
-            inventory::edit_at_revision(self.tx, self.scope, self.character, revision, |assets| {
-                edit(&mut progress, assets)
-            })?;
+        let saved_assets = self.edit_assets(revision, |assets| edit(&mut progress, assets))?;
         let saved_progress = save(self.tx, self.scope.account, self.character, id, progress)?;
         let updated = if let Some(edit_role) = edit_role {
             ensure!(saved_progress.claimed, "更新角色需要已交付任务");

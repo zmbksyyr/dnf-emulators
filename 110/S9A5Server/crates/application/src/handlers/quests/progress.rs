@@ -30,8 +30,9 @@ impl App {
     pub(crate) fn quest_fame_needed(&self, role: &game::Role) -> bool {
         self.resources
             .quests
-            .fame_from_level
-            .is_some_and(|level| role.level >= level)
+            .fame_requirements
+            .first()
+            .is_some_and(|&(level, _, _)| role.level >= level)
     }
 
     pub(super) fn quest_assets_needed(
@@ -96,6 +97,55 @@ impl App {
         } else {
             0
         };
+        self.available_at_fame(role, quests, fame)
+    }
+
+    pub(crate) fn equipment_quest_update(
+        &self,
+        role: &game::Role,
+        before: u32,
+        after: u32,
+        read: impl FnOnce() -> Result<BTreeMap<u32, Progress>>,
+    ) -> Result<Option<Packet>> {
+        let (low, high) = (before.min(after), before.max(after));
+        let thresholds = &self.resources.quests.fame_requirements;
+        if before == after
+            || !thresholds.iter().any(|&(level, required, epic)| {
+                role.level >= level
+                    && low < required
+                    && required <= high
+                    && !(epic && self.debug_epic_fame_top_up)
+            })
+        {
+            return Ok(None);
+        }
+        let state = self.quest_state(role, read()?)?;
+        // 可接集合随名望单调增加。只算一次较高名望的列表，降档时剔除刚失去资格的任务。
+        let mut offers = self.available_at_fame(role, &state, high)?;
+        let mut changed = false;
+        offers.retain(|&id| {
+            let crossed = self
+                .resources
+                .quests
+                .native_quests
+                .get(id)
+                .is_some_and(|quest| {
+                    low.max(self.epic_fame_requirement(quest)) < quest.minimum_fame
+                });
+            changed |= crossed;
+            !crossed || after > before
+        });
+        changed
+            .then(|| quests::available(role.level, &offers))
+            .transpose()
+    }
+
+    fn available_at_fame(
+        &self,
+        role: &game::Role,
+        quests: &QuestState,
+        fame: u32,
+    ) -> Result<Vec<u16>> {
         let QuestState {
             states,
             completed,

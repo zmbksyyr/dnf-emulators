@@ -4,7 +4,7 @@ use resources::{
     quests::milestones::{MilestoneCatalog, MonsterReward, RewardItem, SoloObjective},
     quests::{Objective, Quest},
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use wire::{Templates, quests::known_completed};
 
 pub(crate) struct QuestIndex {
@@ -14,7 +14,8 @@ pub(crate) struct QuestIndex {
     pub(crate) practice_milestones: Vec<(u32, u32, bool)>,
     pub(crate) client_quests: Vec<u32>,
     pub(crate) history_only: BTreeMap<u32, u16>,
-    pub(crate) fame_from_level: Option<u8>,
+    /// 最低等级、名望门槛和主线标记，按等级排序并合并相同条件。
+    pub(crate) fame_requirements: BTreeSet<(u8, u32, bool)>,
     pub(crate) collection_kills: BTreeMap<(u32, u32), Vec<u32>>,
 }
 
@@ -247,15 +248,15 @@ impl QuestIndex {
                 history_only.insert(key, id);
             }
         }
-        let fame_from_level = native_quests
+        let fame_requirements = native_quests
             .definitions()
             .filter(|(_, quest)| quest.minimum_fame > 0)
-            .map(|(_, quest)| quest.level.0)
-            .min();
+            .map(|(_, quest)| (quest.level.0, quest.minimum_fame, quest.epic))
+            .collect();
         Ok(Self {
             native_quests,
             history_only,
-            fame_from_level,
+            fame_requirements,
             story_rooms: native_story_rooms,
             solo_targets,
             practice_milestones,

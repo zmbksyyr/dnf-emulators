@@ -281,26 +281,35 @@ impl App {
                 f.item = Some(movement.source);
                 f.quantity = Some(movement.quantity)
             });
-            return self.edit_player_assets(id, |base, assets, role| {
-                let previous_locks = trade_locks::rows(assets, 0);
-                let prior_fame = role.fame(
-                    &self.resources.catalog,
-                    &self.resources.items,
-                    assets.fame_equipment(),
-                );
-                assets.expire_trade_locks(now);
-                if movement.uses_account_warehouse() {
-                    self.check_account_warehouse_stage(assets)?;
-                }
-                let quantity =
-                    operations::move_bag(&movement, assets, &self.resources.items, role)?;
-                assets.items.sort_by_key(|item| item.position);
+            let revision = self.db.asset_revision(id)?;
+            return self.db.with_quest(id, |tx| {
+                let role = tx.role()?;
+                let base = self.main_bag_template_for(&role)?;
+                let mut moved = None;
+                let assets = tx.edit_assets(revision, |assets| {
+                    let locks = trade_locks::rows(assets, 0);
+                    let fame = role.fame(
+                        &self.resources.catalog,
+                        &self.resources.items,
+                        assets.fame_equipment(),
+                    );
+                    assets.expire_trade_locks(now);
+                    if movement.uses_account_warehouse() {
+                        self.check_account_warehouse_stage(assets)?;
+                    }
+                    let quantity =
+                        operations::move_bag(&movement, assets, &self.resources.items, &role)?;
+                    assets.items.sort_by_key(|item| item.position);
+                    moved = Some((locks, fame, quantity));
+                    Ok(())
+                })?;
+                let (previous_locks, prior_fame, quantity) = moved.context("缺少物品移动结果")?;
                 let mut packets = vec![movement.ack(quantity)];
                 packets.extend(crate::projection::containers::movement(
                     &movement,
                     base,
                     id,
-                    assets,
+                    &assets,
                     &self.resources.items,
                 )?);
                 let fame = role.fame(
@@ -309,11 +318,14 @@ impl App {
                     assets.fame_equipment(),
                 );
                 if movement.changes_equipment() || fame != prior_fame {
-                    packets.extend(self.equipment_actors(s, assets, fame)?);
+                    packets.extend(self.equipment_actors(s, &assets, fame)?);
+                    packets.extend(self.equipment_quest_update(&role, prior_fame, fame, || {
+                        tx.quest_progress(self.quest_progress_ids())
+                    })?);
                 }
                 packets.extend(crate::projection::containers::restore_after_move(
                     previous_locks,
-                    assets,
+                    &assets,
                     now,
                 ));
                 Ok(packets)
