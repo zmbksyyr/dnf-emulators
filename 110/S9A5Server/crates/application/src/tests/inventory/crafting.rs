@@ -167,6 +167,80 @@ fn fixed_reinforcement_ticket_updates_the_same_gear_and_is_atomic() {
 }
 
 #[test]
+fn worn_reinforcement_rolls_back_ticket_when_quest_preview_fails() -> anyhow::Result<()> {
+    use game::inventory::Position;
+    use wire::reinforcement::USE_TICKET;
+
+    let mut app = App::fixture(Path::new(":memory:"), None)?;
+    let items = &mut app.resources.items;
+    items.append_debug_items(
+        br#"[
+        {"template":400,"name":"Coat","max_stack":1,"equipment_slot":2,"enhancement_fame_rarity":4,
+         "client_equipment":{"template":811400,"durability":48}},
+        {"template":401,"name":"Ticket","max_stack":5,"client_material":811401,
+         "bag_page":"consumables","reinforcement_ticket":{"target_level":11}}
+    ]"#,
+    )?;
+    app.db.edit_assets(1, 0, |assets, _| {
+        assets.grant(items.get(400)?, 2, Value::Null)?;
+        assets.grant(items.get(401)?, 3, Value::Null)
+    })?;
+    let (mut session, _) = crate::tests::login(&app, 11, 0);
+    let mut wear = charm_move(9, 811400, 3, 14, 0);
+    wear[7] = 1;
+    let worn = app.dispatch(&mut session, 19, &wear, 1)?;
+    assert!(worn.contains(&wire::character::fame(1, 0)));
+
+    app.resources.quests.fame_requirements.insert((1, 1, false));
+    app.resources.quests.client_quests.push(u32::MAX);
+    let mut body = [0; 21];
+    body[2] = 10;
+    body[4..8].copy_from_slice(&811400u32.to_le_bytes());
+    body[8] = 65;
+    body[10..12].fill(255);
+    body[16..20].fill(255);
+    // 同款背包装备强化不改变角色名望，缺失任务定义不应阻止扣券。
+    let bag = app.dispatch(&mut session, USE_TICKET, &body, 2)?;
+    assert_eq!(wire::u32at(&bag[0].body, 4)?, 2);
+    assert!(!bag.iter().any(|p| p.kind == 0 && p.id == 21));
+
+    body[1] = 3;
+    body[2] = 14;
+    let mut recent = crate::replay::RecentRequests::default();
+    let mut expected = app.db.assets(1)?;
+    let error = recent
+        .dispatch(&app, &mut session, USE_TICKET, 3, &body, 3)
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("未知进度"));
+    assert_eq!(app.db.assets(1)?, expected);
+    assert_eq!(app.resources.quests.client_quests.pop(), Some(u32::MAX));
+
+    let paid = recent.dispatch(&app, &mut session, USE_TICKET, 3, &body, 4)?;
+    assert!(paid.contains(&wire::character::fame(1, 1)));
+    assert_eq!(wire::u32at(&paid[0].body, 4)?, 1);
+    expected.revision += 1;
+    let worn = Position::worn(2)?;
+    let coat = expected
+        .items
+        .iter_mut()
+        .find(|i| i.position == worn)
+        .unwrap();
+    coat.metadata["reinforcement"] = 11.into();
+    let ticket = expected
+        .items
+        .iter_mut()
+        .find(|i| i.template == 401)
+        .unwrap();
+    ticket.quantity -= 1;
+    assert_eq!(app.db.assets(1)?, expected);
+    let replay = recent.dispatch(&app, &mut session, USE_TICKET, 3, &body, 5)?;
+    assert_eq!(replay[0], wire::a(USE_TICKET, [0, 0, 0]));
+    assert!(replay.contains(&wire::character::fame(1, 1)));
+    assert_eq!(app.db.assets(1)?, expected);
+    Ok(())
+}
+
+#[test]
 fn fixed_forging_ticket_preserves_weapon_and_consumes_once() {
     use crate::{Config, replay::RecentRequests, tests::login};
     use wire::{forging::FORGE, u32at};

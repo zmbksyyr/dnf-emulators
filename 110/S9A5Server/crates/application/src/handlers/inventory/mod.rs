@@ -220,7 +220,9 @@ impl App {
                             .quest_progress(id, self.resources.quests.client_quests.iter().copied())
                     })
                     .transpose()?;
-                return self.edit_player_assets(id, |base, assets, role| {
+                let shortcut =
+                    s.scene == Scene::Town && discarded_shortcuts(&discard).next().is_some();
+                let apply = |base: &[u8], assets: &mut Assets, role: &Role| {
                     let previous_locks = trade_locks::rows(assets, 0);
                     assets.expire_trade_locks(now);
                     let prior = states
@@ -235,9 +237,7 @@ impl App {
                         )
                         .max(s.epic_fame_floor)
                     };
-                    let prior_fame = (s.scene == Scene::Town
-                        && discarded_shortcuts(&discard).next().is_some())
-                    .then(|| fame(assets));
+                    let prior_fame = shortcut.then(|| fame(assets));
                     operations::discard_items(&discard, assets, &self.resources.items)?;
                     let mut packets = vec![
                         discard.ack(),
@@ -266,7 +266,12 @@ impl App {
                         }
                     }
                     Ok(packets)
-                });
+                };
+                return if shortcut {
+                    self.edit_equipment(id, apply)
+                } else {
+                    self.edit_player_assets(id, apply)
+                };
             }
         }
         if op == 19

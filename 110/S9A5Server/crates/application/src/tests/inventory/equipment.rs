@@ -16,7 +16,7 @@ fn charm_discard_replays_current_fame_and_preserves_replacement() -> anyhow::Res
           {"template":54,"name":"Ore","max_stack":10,"client_material":54,"bag_page":"materials"}
         ]"#,
     )?;
-    let app = App::fixture_from_config(&crate::Config {
+    let mut app = App::fixture_from_config(&crate::Config {
         database: ":memory:".into(),
         items: Some(path.clone()),
         ..Default::default()
@@ -43,6 +43,18 @@ fn charm_discard_replays_current_fame_and_preserves_replacement() -> anyhow::Res
 
     let mut expected = app.db.assets(1)?;
     let mut body = discard(8, 51);
+    // 移除生效中的纹章会跌破名望门槛，任务列表无法生成时实物仍在。
+    app.resources
+        .quests
+        .fame_requirements
+        .insert((1, 325, false));
+    app.resources.quests.client_quests.push(u32::MAX);
+    let error = recent
+        .dispatch(&app, &mut session, 18, 3, &body, 0)
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("未知进度"));
+    assert_eq!(app.db.assets(1)?, expected);
+    assert_eq!(app.resources.quests.client_quests.pop(), Some(u32::MAX));
     let first = recent.dispatch(&app, &mut session, 18, 3, &body, 0)?;
     assert_eq!(
         first.iter().map(|p| p.id).collect::<Vec<_>>(),
