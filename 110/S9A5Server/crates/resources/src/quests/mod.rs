@@ -44,7 +44,7 @@ pub struct Quest {
     pub meeting_guide: Option<(u32, u32, u32)>,
     pub delivery_dungeon: Option<u32>,
     pub delivery_maps: Vec<u32>,
-    pub accept_collision: Option<u16>,
+    pub accept_collisions: Vec<u16>,
     collisions: Vec<u16>,
     pub related: Vec<u16>,
     cascades: Vec<(Option<(u8, u8)>, u16)>,
@@ -518,7 +518,7 @@ impl Quest {
     }
 
     pub fn conflicts_with_active(&self, active: &[u32]) -> bool {
-        self.collisions.iter().chain(self.accept_collision.iter())
+        self.collisions.iter().chain(&self.accept_collisions)
             .any(|&id| active.contains(&u32::from(id)))
     }
 
@@ -557,7 +557,7 @@ impl Quest {
         let mut required_answers = Vec::new();
         let mut cascades = Vec::new();
         let mut related = Vec::new();
-        let mut accept_collision = None;
+        let mut accept_collisions = Vec::new();
         let mut collisions = Vec::new();
         let mut reveal_on_accept = Vec::new();
         let mut visibility: Option<(Option<Vec<u32>>, Option<&str>, Option<&str>)> = None;
@@ -713,12 +713,16 @@ impl Quest {
                     continue;
                 }
                 "[/casecade clear]" | "[/target casecade clear]" if values.is_empty() => continue,
-                "[collision accept quest]" if accept_collision.is_none() => {
-                    let [value] = values else { return None };
-                    accept_collision = Some(quest_reference(value, id)?);
+                "[collision accept quest]" if !values.is_empty() => {
+                    for value in values {
+                        let other = quest_reference(value, id)?;
+                        if !accept_collisions.contains(&other) {
+                            accept_collisions.push(other);
+                        }
+                    }
                     continue;
                 }
-                "[/collision accept quest]" if accept_collision.is_some() && values.is_empty() => continue,
+                "[/collision accept quest]" if !accept_collisions.is_empty() && values.is_empty() => continue,
                 "[collision quest]" => {
                     for value in values {
                         // 个别脚本把自身列为互斥项，已接取/完成状态本身就排除再次接取。
@@ -1169,7 +1173,7 @@ impl Quest {
             meeting_guide,
             delivery_dungeon,
             delivery_maps: Vec::new(),
-            accept_collision,
+            accept_collisions,
             collisions,
             related,
             epic,
@@ -1719,6 +1723,38 @@ mod tests {
         data[kind] = int(3);
         assert!(Quest::parse(42, &data, &items, &jobs).is_none());
         assert_eq!(QuestScript::read("hunt.qst", &data).objective, [15, -1, 210, 3, 7]);
+    }
+
+    #[test]
+    fn accept_collisions_match_all_script_references_only_while_running() {
+        let field = |name: &str| Token { kind: 3, value: 0, text: Some(name.into()) };
+        let word = |name: &str| Token { kind: 6, value: 0, text: Some(name.into()) };
+        let int = |value| Token { kind: 0, value, text: None };
+        let mut data = vec![
+            field("[name]"), word("meeting"), field("[grade]"), word("[side]"),
+            field("[level]"), int(1), int(110), field("[npc index]"), int(11),
+            field("[type]"), word("[meet npc]"), field("[int data]"), int(12),
+            field("[pre required quest]"), int(41), field("[collision quest]"), int(46),
+            field("[collision accept quest]"), int(47), int(48), field("[/collision accept quest]"),
+            field("[collision accept quest]"), int(48), int(49),
+        ];
+        let parse = |tokens: &[Token]| Quest::parse(42, tokens, &ItemCatalog::default(), &BTreeMap::new());
+        let quest = parse(&data).unwrap();
+        assert_eq!(quest.accept_collisions, [47, 48, 49]);
+        let script = QuestScript::read("meeting.qst", &data);
+        for other in script.accept_collisions {
+            assert!(quest.conflicts_with_active(&[other as u32]));
+        }
+        assert!(quest.conflicts_with_active(&[46]));
+        assert!(!quest.conflicts_with_active(&[50]));
+        assert!(quest.prerequisites_met(&[41, 47, 48, 49]));
+        assert!(!quest.prerequisites_met(&[41, 46]));
+        for invalid in [int(42), int(0), int(-1), int(40000), word("[other]")] {
+            *data.last_mut().unwrap() = invalid;
+            assert!(parse(&data).is_none());
+        }
+        data.truncate(data.len() - 2);
+        assert!(parse(&data).is_none());
     }
 
     #[test]

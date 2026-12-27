@@ -318,7 +318,9 @@ fn v50_range_story_claims_at_scripted_guard_locations() {
         .expect("原始任务 3156 未载入");
     assert!(!to_hendon.prerequisites_met(&[]));
     assert!(to_hendon.prerequisites_met(&[3155]));
-    assert_eq!(to_hendon.accept_collision, Some(12497));
+    assert_eq!(to_hendon.accept_collisions, [12497]);
+    assert!(to_hendon.conflicts_with_active(&[12497]));
+    assert!(to_hendon.prerequisites_met(&[3155, 12497]));
     let to_west_coast = app
         .resources
         .quests
