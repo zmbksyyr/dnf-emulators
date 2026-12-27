@@ -33,18 +33,15 @@ impl Catalog {
         if !self.experience.is_empty() {
             experience::validate(&self.experience)?;
         }
+        ensure!(!self.jobs.is_empty(), "职业目录为空");
+        for (&job, career) in &self.jobs {
+            career.validate_creation().with_context(|| format!("职业 {job} 建角资源无效"))?;
+        }
         ensure!(
-            self.jobs.contains_key(&0)
-                && self.jobs.contains_key(&16)
-                && self.dungeons.len() == 3
-                && self.sp.len() > 110
-                && self.tp.len() > 110,
+            self.dungeons.len() == 3 && self.sp.len() > 110 && self.tp.len() > 110,
             "资源目录不完整"
         );
-        ensure!(
-            self.jobs[&16].weapons.len() > 4 && self.select_seconds > 0 && self.fame > 0,
-            "missing archer weapons or operation parameters"
-        );
+        ensure!(self.select_seconds > 0 && self.fame > 0, "缺少选择时间或名望参数");
         self.validate_island()
     }
 }

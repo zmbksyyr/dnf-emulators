@@ -288,6 +288,100 @@ fn fixed_forging_ticket_preserves_weapon_and_consumes_once() {
 }
 
 #[test]
+fn fixed_tickets_reject_worn_avatar_and_apply_to_weapon_once() {
+    use crate::{Config, replay::RecentRequests, tests::login};
+    use wire::{forging::FORGE, reinforcement::USE_TICKET};
+
+    let path = std::env::temp_dir().join(format!("s9a5-ticket-target-{}.json", std::process::id()));
+    std::fs::write(
+        &path,
+        br#"[
+        {"template":400,"name":"Blade","max_stack":1,"equipment_slot":0,
+         "client_equipment":{"template":811400,"durability":48}},
+        {"template":401,"name":"Hat","max_stack":1,"equipment_slot":0,
+         "client_equipment":{"template":811401,"avatar_ability":0}},
+        {"template":402,"name":"Reinforcement ticket","max_stack":5,"client_material":811402,
+         "bag_page":"consumables","reinforcement_ticket":{"target_level":11}},
+        {"template":403,"name":"Forging ticket","max_stack":5,"client_material":811403,
+         "bag_page":"consumables","forging_ticket":{"target_level":8}}
+    ]"#,
+    )
+    .unwrap();
+    let app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        items: Some(path.clone()),
+        ..Config::default()
+    })
+    .unwrap();
+    std::fs::remove_file(path).unwrap();
+    app.db
+        .edit_assets(1, 0, |assets, _| {
+            for template in 400..=403 {
+                assets.grant(app.resources.items.get(template)?, 1, Value::Null)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let (mut session, _) = login(&app, 11, 0);
+    for (list, from, template, slot) in [(1, 0, 811401, 0), (0, 9, 811400, 12)] {
+        let mut equip = charm_move(from, template, 3, slot, 0);
+        equip[0] = list;
+        equip[7] = 1;
+        app.dispatch(&mut session, 19, &equip, 0).unwrap();
+    }
+
+    let mut reinforce = [0; 21];
+    reinforce[8..10].copy_from_slice(&65u16.to_le_bytes());
+    reinforce[10..12].fill(255);
+    reinforce[16..20].fill(255);
+    let mut forge = [0; 14];
+    forge[7..9].copy_from_slice(&66u16.to_le_bytes());
+    forge[13] = 1;
+    let mut recent = RecentRequests::default();
+    let mut expected = app.db.assets(1).unwrap();
+    for (op, seq, offset, body) in [
+        (USE_TICKET, 10, 1, &mut reinforce[..]),
+        (FORGE, 11, 0, &mut forge[..]),
+    ] {
+        // 帽子和武器的资源部位都是 0，穿戴列表分别使用槽 0 和 12。
+        body[offset] = 3;
+        body[offset + 3..offset + 7].copy_from_slice(&811401u32.to_le_bytes());
+        assert!(
+            recent
+                .dispatch(&app, &mut session, op, seq, body, 1)
+                .is_err()
+        );
+        assert_eq!(app.db.assets(1).unwrap(), expected);
+
+        body[offset + 1] = 12;
+        body[offset + 3..offset + 7].copy_from_slice(&811400u32.to_le_bytes());
+        let applied = recent
+            .dispatch(&app, &mut session, op, seq, body, 2)
+            .unwrap();
+        assert_eq!(applied[0].body[0], 1);
+        let (ticket, field, level) = if op == USE_TICKET {
+            (402, "reinforcement", 11)
+        } else {
+            (403, "forging", 8)
+        };
+        expected.revision += 1;
+        expected.items.retain(|item| item.template != ticket);
+        let blade = expected
+            .items
+            .iter_mut()
+            .find(|item| item.template == 400)
+            .unwrap();
+        blade.metadata[field] = level.into();
+        assert_eq!(app.db.assets(1).unwrap(), expected);
+        let retry = recent
+            .dispatch(&app, &mut session, op, seq, body, 3)
+            .unwrap();
+        assert_eq!(retry[0], wire::a(op, [0, 0, 0]));
+        assert_eq!(app.db.assets(1).unwrap(), expected);
+    }
+}
+
+#[test]
 fn dimensional_book_invests_into_the_owned_gear_once() {
     use crate::{Config, replay::RecentRequests, tests::login};
     use game::inventory::Position;

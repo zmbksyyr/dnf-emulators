@@ -67,6 +67,70 @@ pub(crate) fn enter_dusky_island_on_highest_tier(app: &App, session: &mut Sessio
 }
 
 #[test]
+fn island_recruitment_survives_start_abandon_and_relogin() {
+    let app = app();
+    let (mut s, _) = login(&app, 91, 3);
+    let mut recent = crate::replay::RecentRequests::default();
+    let request = recruit_request();
+    let mut invalid = request.clone();
+    invalid[2] = 64;
+    assert!(app.dispatch(&mut s, 12, &invalid, 1).is_err());
+    assert!(app.db.resume(4).unwrap().is_none());
+
+    let created = recent.dispatch(&app, &mut s, 12, 1, &request, 2).unwrap();
+    assert_eq!(recent.dispatch(&app, &mut s, 12, 1, &request, 3).unwrap(), &created[..1]);
+    let saved = s.island.recruitment.as_ref().unwrap();
+    assert_eq!(saved.name.as_slice(), b"Dusk");
+    assert_eq!(saved.extra, 7u64.to_le_bytes());
+    assert_eq!(format!("{saved:?}"), "Recruitment { .. }");
+    dispatch(&app, &mut s, 2043, &fields(&[103]));
+    let (mut s, packets) = login(&app, 91, 3);
+    assert_eq!(packets.iter().find(|p| p.id == 9), Some(&created[1]));
+    assert_eq!(s.island.stage, Stage::Picking);
+    dispatch(&app, &mut s, 2044, &fields(&[0]));
+    let (s, packets) = login(&app, 91, 3);
+    assert_eq!(s.island.stage, Stage::Waiting);
+    assert_eq!(packets.iter().find(|p| p.id == 9), Some(&created[1]));
+}
+
+#[test]
+fn island_recruitment_disband_replaces_settings_and_keeps_legacy_display() {
+    let app = app();
+    let (mut s, _) = login(&app, 91, 3);
+    let mut recent = crate::replay::RecentRequests::default();
+    let first = recruit_request();
+    recent.dispatch(&app, &mut s, 12, 1, &first, 1).unwrap();
+    recent.dispatch(&app, &mut s, 13, 2, &[], 2).unwrap();
+    assert!(s.island.recruitment.is_none());
+    assert!(app.db.resume(4).unwrap().is_none());
+
+    // 无自定义名字的表单。13 字节尾部也只回显前 8 字节。
+    let mut next = vec![1, 1, 4, 0, 0, 0, 0, 0, 0, 0, 0, 16, 1, 0];
+    next.extend(1..=13);
+    let created = recent.dispatch(&app, &mut s, 12, 3, &next, 3).unwrap();
+    recent.dispatch(&app, &mut s, 13, 2, &[], 4).unwrap();
+    recent.dispatch(&app, &mut s, 12, 1, &first, 5).unwrap();
+    let (s, packets) = login(&app, 91, 3);
+    let saved = s.island.recruitment.as_ref().unwrap();
+    assert!(saved.name.is_empty());
+    assert_eq!(saved.settings[0], 4);
+    assert_eq!(saved.extra, [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert_eq!(packets.iter().find(|p| p.id == 9), Some(&created[1]));
+    let mut invalid = saved.clone();
+    invalid.settings[9] = 0;
+    assert!(wire::island::party(4, Some(&invalid)).is_err());
+
+    let mut legacy = serde_json::to_value(&s.island).unwrap();
+    legacy.as_object_mut().unwrap().remove("recruitment");
+    app.db.checkpoint(4, &serde_json::from_value(legacy).unwrap()).unwrap();
+    let (s, packets) = login(&app, 91, 3);
+    assert_eq!(s.island.stage, Stage::Waiting);
+    let display = packets.iter().find(|p| p.id == 9).unwrap();
+    assert_eq!(&display.body[12..27], &[1, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 16, 1, 0]);
+    assert_eq!(&display.body[41..49], &[0; 8]);
+}
+
+#[test]
 fn four_tiers_and_mixed_three_bosses() {
     let app = app();
     let before = serde_json::to_vec(&app.db.get(4).unwrap()).unwrap();
@@ -241,6 +305,32 @@ fn island_fame_is_checked_against_the_current_equipment() {
 }
 
 #[test]
+fn island_start_keeps_stage_order_on_repeat_and_reconnect() {
+    let mut app = app();
+    let (mut session, _) = login(&app, 91, 3);
+    create(&app, &mut session);
+    let saved = app.db.resume(4).unwrap().unwrap();
+    assert_eq!(saved, session.island);
+    dispatch(&app, &mut session, 2043, &fields(&[103]));
+    assert_eq!(session.island, saved);
+
+    // 首场和卡池不变，只调换后两场。重发和重选都不得替原战局改绑。
+    app.resources.catalog.dungeons.swap(1, 2);
+    app.resources.catalog.validate().unwrap();
+    assert!(app.dispatch(&mut session, 2043, &fields(&[103]), 2).is_err());
+    assert_eq!(session.island, saved);
+    dispatch(&app, &mut session, 7, &[]);
+    assert!(app.dispatch(&mut session, 4, &3u16.to_le_bytes(), 3).is_err());
+    assert_eq!(session.selected, None);
+    assert_eq!(app.db.resume(4).unwrap().as_ref(), Some(&saved));
+
+    app.resources.catalog.dungeons.swap(1, 2);
+    dispatch(&app, &mut session, 4, &3u16.to_le_bytes());
+    dispatch(&app, &mut session, 666, &[]);
+    assert_eq!(session.island, saved);
+}
+
+#[test]
 fn island_uses_catalog_dungeons_cards_and_gate_on_reconnect() {
     let mut app = app();
     let stages = [700023, 700007, 700091];
@@ -286,6 +376,8 @@ fn island_uses_catalog_dungeons_cards_and_gate_on_reconnect() {
             (session, _) = login(&app, 91, 3);
             assert_eq!(session.island.stage, Stage::Ready);
             assert_eq!(session.island.selected[phase].unwrap().id, card);
+            let restored = serde_json::to_value(app.db.resume(4).unwrap().unwrap()).unwrap();
+            assert_eq!(restored["stage_ids"], serde_json::json!(stages));
             dispatch(&app, &mut session, 2045, &fields(&[103, phase as u32]));
         }
         dispatch(&app, &mut session, 37, &[]);
@@ -301,6 +393,14 @@ fn island_uses_catalog_dungeons_cards_and_gate_on_reconnect() {
         dispatch(&app, &mut session, 72, &[1, 2, 1]);
     }
     assert_eq!(session.island.stage, Stage::Finished);
+    let previous = session.island.run;
+    app.resources.catalog.dungeons.swap(1, 2);
+    dispatch(&app, &mut session, 2043, &fields(&[103]));
+    assert_ne!(session.island.run, previous);
+    assert_eq!((session.island.stage, session.island.phase), (Stage::Picking, 0));
+    let restarted = serde_json::to_value(app.db.resume(4).unwrap().unwrap()).unwrap();
+    assert_eq!(restarted["stage_ids"], serde_json::json!([stages[0], stages[2], stages[1]]));
+    assert_eq!(login(&app, 91, 3).0.island, session.island);
 }
 #[test]
 fn cold_actor_drags_and_midrun_resume() {

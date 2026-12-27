@@ -33,8 +33,20 @@ impl App {
                 crate::diagnostics::route("training_crystals");
                 return Ok(vec![ack]);
             }
-            let assets = self.db.assets(id)?;
-            let role = self.db.get(id)?;
+            let discard = (op == 18)
+                .then(|| wire::discard::DiscardRequest::parse(body))
+                .transpose()?;
+            let quests = &self.resources.quests.client_quests;
+            let (assets, role, progress) = if !quests.is_empty()
+                && discard.as_ref().is_some_and(|r| r.includes_quest_slots())
+            {
+                // 重传没有丢弃前的进度，按同一快照恢复当前背包和任务。
+                let (role, assets, states) = self.db.town_snapshot(id, quests.iter().copied())?;
+                let rows = self.active_quest_rows(&states, Some(&assets))?;
+                (assets, role, Some(wire::quests::active_progress(&rows)?))
+            } else {
+                (self.db.assets(id)?, self.db.get(id)?, None)
+            };
             let base = self.main_bag_template_for(&role)?;
             if op == wire::consumables::USE {
                 let request = wire::consumables::UseItem::parse(body)?;
@@ -148,6 +160,8 @@ impl App {
                     packets.extend(self.equipment_actors(session, &assets, fame)?);
                 }
             } else if op == 19 {
+                use game::inventory::Container;
+
                 let movement = BagMove::parse(body)?;
                 packets.extend(crate::projection::containers::movement(
                     &movement,
@@ -156,7 +170,12 @@ impl App {
                     &assets,
                     &self.resources.items,
                 )?);
-                if movement.changes_equipment() || movement.moves_shortcut() {
+                let warehouse_shortcut = movement.uses_account_warehouse()
+                    && (inventory::position(movement.from_list, movement.from)?.container
+                        == Container::Shortcut
+                        || inventory::position(movement.to_list, movement.to)?.container
+                            == Container::Shortcut);
+                if movement.changes_equipment() || movement.moves_shortcut() || warehouse_shortcut {
                     let fame = role.fame(
                         &self.resources.catalog,
                         &self.resources.items,
@@ -219,9 +238,9 @@ impl App {
                     &assets,
                     &self.resources.items,
                 )?);
-                if op == 18 {
+                if let Some(discard) = &discard {
                     packets.extend(crate::projection::containers::shared_updates(
-                        &wire::discard::DiscardRequest::parse(body)?,
+                        discard,
                         &assets,
                         &self.resources.items,
                     )?);
@@ -239,6 +258,7 @@ impl App {
                     &assets,
                     now,
                 ));
+                packets.extend(progress);
             }
         }
         Ok(packets)

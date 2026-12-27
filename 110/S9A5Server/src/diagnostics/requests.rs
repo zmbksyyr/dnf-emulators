@@ -48,19 +48,123 @@ pub(crate) struct Timing {
     pub send_error: Option<i32>,
 }
 
+// 未接入的命令也可能带有私人内容。按命令分类整包省略，不尝试解读字段。
+fn sensitive_request(op: u16) -> bool {
+    use wire::CmdPacketType as C;
+    let Some(command) = C::from_id(op) else {
+        return false;
+    };
+    matches!(
+        command,
+        C::LOGIN
+            | C::EXIT
+            | C::CREATE_CHARACTER
+            | C::DELETE_CHARACTER
+            | C::SAVE_GAME_OPTION_1
+            | C::SAVE_GAME_OPTION_QUICKCHATTING
+            | C::SAVE_CHARACTER_OPTION
+            | C::CHECK_DOUBLE_CHARACTER_NAME
+            | C::CHECK_PVP_PRIVATE_CHARACTER
+            | C::CHANGE_CHARAC_NAME
+            | C::USE_RENAME_CARD
+            | C::FIND_CHAR_NAME_USE_CHARAC_NO
+            | C::UPDATE_REPRESENT_ACCOUNT_NAME
+            | C::REPRESENT_ACCOUNT_NAME_DUPLICATE_CHECK
+            | C::CHANGE_REPRESENT_ACCOUNT_NAME
+            // 聊天、物品链接、群组和留言。
+            | C::SEND_MESSAGE
+            | C::CREATURE_SEND_MESSAGE
+            | C::CREATURE_SCRIPT_MESSAGE
+            | C::NOTIFY_MESSAGE_TO_GUILD
+            | C::SERVER_MESSAGE_SEND
+            | C::SERVER_MESSAGE_CHECK
+            | C::WRITE_GUILD_MEMBER_MEMO
+            | C::ONE_TO_ONE_CHAT_STATE
+            | C::WRITE_ON_THE_GUILDBOARD
+            | C::INVITE_MEMBER_FOR_GROUP
+            | C::LEAVE_FROM_GROUP
+            | C::CHANGE_GROUP_CHAT_USER_STATE
+            | C::ITEM_HYPERLINK_MESSAGE
+            | C::SAVE_GAME_OPTION_CHATTING_EMOTICON
+            | C::UPGRADE_ROOM_MASTER_MESSAGE
+            | C::RAID_MESSAGE
+            | C::CHECK_GUILD_CREATE_PROMOTE_MSG
+            | C::MODIFY_GUILD_PROMOTE_MSG
+            | C::HOUSING_SEND_MESSAGE
+            | C::UPDATE_GUEST_COMMENT
+            | C::DELETE_GUEST_COMMENT
+            | C::LOAD_GUEST_COMMENT
+            | C::VOICE_CHAT_ISSUE_TOKEN
+            | C::VOICE_CHAT_CREATE_ROOM
+            | C::VOICE_CHAT_ROOM_LIST
+            | C::BROADCAST_VOICE_CHAT_STATUS
+            | C::VOICE_CHAT_AUTH
+            | C::GRANT_VOICE_CHAT
+            | C::VOICE_CHAT_REQ_TOKEN
+            | C::MOONLIGHT_TAVERN_MESSAGE
+            | C::SEND_EMOTICON
+            | C::SMALL_GROUP
+            | C::SMALL_GROUP_MASTER
+            | C::PUBLISH_PROMOTE_CHAT
+            | C::LAST_PROMOTE_CHAT_CHECK
+            | C::EVENT_HANG_TANABATA_WISH_MESSAGE
+            // 角色及账号关系、黑名单和备注。
+            | C::ADD_FRIEND
+            | C::REMOVE_FRIEND
+            | C::REGISITER_TO_BLACKLIST
+            | C::DELETE_TO_BLACKLIST
+            | C::REQUEST_BLACKLIST
+            | C::UPDATE_BLACK_USER_MEMO_INFO
+            | C::REQUEST_ADD_PVP_BUDDY
+            | C::RESPONSE_ADD_PVP_BUDDY
+            | C::REMOVE_PVP_BUDDY
+            | C::PVP_BUDDY_CONN_LIST
+            | C::ADD_UNITED_SERVER_FRIEND
+            | C::DELETE_UNITED_SERVER_FRIEND
+            | C::RECENT_FRIEND_LIST
+            | C::GET_PCROOM_WITH_FRIEND_ITEM
+            | C::RAID_RECENT_FRIEND_LIST
+            | C::HOUSING_INVITE_FRIEND
+            | C::DNF_WITH_FRIENDS_RECOMMEND
+            | C::DNF_WITH_FRIENDS_INFO
+            | C::DNF_WITH_FRIENDS_BUY
+            | C::DNF_WITH_FRIENDS_CHARAC_INFO
+            | C::NEW_ACCOUNT_RECOMMAND_FRIEND
+            | C::FRIEND_RECOMMEND_SET_REWARD_CHARAC
+            | C::ACCOUNT_FRIEND_ADD_REQUEST
+            | C::ACCOUNT_FRIEND_ACCEPT
+            | C::ACCOUNT_FRIEND_DELETE
+            | C::ACCOUNT_FRIEND_REFUSE_CANCEL
+            | C::UPDATE_ACCOUNT_FRIEND_INFO
+            | C::NEWFRIEND_HIGHFIVE_RECOMMEND
+            | C::NEWFRIEND_HIGHFIVE_REQUEST_RECOMMEND
+            | C::NEWFRIEND_HIGHFIVE_REQUEST_SPEC_INFO
+            | C::NEWFRIEND_HIGHFIVE_REQUEST_SPEC_REWARD
+            | C::UPDATE_ACCOUNT_FRIEND_GROUP_INFO
+            | C::ACCOUNT_FRIEND_REFRESH
+            | C::BATTLE_PASS_GIFT_ACCOUNT_FRIEND
+            | C::QQ_FRIENDSHIP_NETWORK
+            // 收件人、信件与附件。
+            | C::MAILBOX_SEND
+            | C::MAILBOX_EXTRACT_ITEM
+            | C::MAILBOX_OPEN
+            | C::CHANGE_LETTER_STAT
+            | C::MULTI_MAILBOX_SEND
+            | C::QUERY_CHARAC_INFO_MAILBOX
+            | C::CHAIN_LETTERS_REWARD
+            | C::SEND_GLASS_BOTTLE_LETTER
+            | C::WEDDING_SEND_LETTER
+            | C::PHOENIX_WEAPON_EVENT_REWARD_MAIL_CHECK_CHARAC
+            | C::PHOENIX_WEAPON_EVENT_REWARD_MAIL
+            | C::SECURITY_CARD_EMAIL_REQ_UNIV
+            | C::CHANGE_FEDEX_STATUS
+            | C::NON_EQUIVALENCE_SYSTEM_ATTACH_MAIL
+    )
+}
+
 // 仅终态未匹配的游戏请求可以携带样本。目录、管理及非法帧不进入此入口。
 fn sample(op: u16, body: &[u8], limit: usize) -> Result<&[u8], &'static str> {
-    if matches!(
-        op,
-        1 | 3
-            | 5
-            | 6
-            | 197
-            | 368
-            | 439
-            | wire::character::CHECK_NAME
-            | wire::character::CONFIRM_NAME
-    ) {
+    if sensitive_request(op) {
         Err("sensitive")
     } else if limit == 0 {
         Err("disabled")
@@ -363,5 +467,61 @@ mod tests {
         assert_eq!(sample(1, b"secret", 256), Err("sensitive"));
         assert_eq!(sample(368, b"chat", 256), Err("sensitive"));
         assert_eq!(sample(1234, b"", 0), Err("disabled"));
+    }
+
+    #[test]
+    fn private_message_samples_are_omitted_regardless_of_size_or_log_limit() {
+        for op in [
+            1, 3, 5, 6, 17, 60, 61, 94, 95, 96, 118, 119, 120, 134, 135, 154, 197, 218, 219,
+            224, 290, 291, 315, 324, 329, 330, 368, 413, 416, 439, 464, 655, 666, 684, 816, 864,
+            1431, 1432, 1433, 1434, 1435, 1530, 1676, 1677, 1812, 2087, 2233,
+        ] {
+            for limit in [0, 16, 256] {
+                assert_eq!(sample(op, b"test", limit), Err("sensitive"), "C{op}");
+            }
+        }
+        assert_eq!(sample(1234, b"test", 16), Err("size_limit"));
+        assert_eq!(sample(60000, b"test", 256), Ok(b"test".as_slice()));
+    }
+
+    #[test]
+    fn private_message_samples_do_not_reach_unhandled_packet_logs() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!(
+            "message-sampling-{}-{}",
+            std::process::id(),
+            crate::runtime::now()
+        ));
+        std::fs::create_dir(&dir)?;
+        let log = Log::open(&dir, "12-35", Default::default());
+        let mut requests = Requests::new(&log, 1);
+        let client = application::ClientSession::new(11, 0);
+        let commands = [17, 60, 94, 119, 224, 416, 1435, 1530, 60000];
+        for op in commands {
+            let facts = application::diagnostics::Facts {
+                stage: Some("dispatch"),
+                reason: Some("unhandled_packet"),
+                ..Default::default()
+            };
+            let state = client.request_log(client.log_context(), op, facts, true);
+            requests.finish(1, op, 1, &[0xAB, 0xCD], state, Timing::default());
+        }
+        drop(requests);
+        drop(log);
+        let text = std::fs::read_to_string(dir.join("12-35.jsonl"))?;
+        std::fs::remove_dir_all(dir)?;
+        let rows = text.lines().map(serde_json::from_str::<serde_json::Value>)
+            .collect::<Result<Vec<_>, _>>()?;
+        for op in commands {
+            let row = rows.iter().find(|row| row["command"] == op).unwrap();
+            assert_eq!(row["event"], "unhandled_packet");
+            assert_eq!(row["body_length"], 2);
+            if op == 60000 {
+                assert_eq!(row["body"], "AB CD");
+            } else {
+                assert_eq!(row["body_omitted"], "sensitive");
+                assert!(row.get("body").is_none());
+            }
+        }
+        Ok(())
     }
 }

@@ -269,3 +269,86 @@ fn charm_shortcut_move_is_atomic_and_reads_back_through_main_inventory() {
     std::fs::remove_file(database).unwrap();
     std::fs::remove_file(items).unwrap();
 }
+
+#[test]
+fn charm_warehouse_replay_restores_current_shortcut_fame_and_both_bags() -> anyhow::Result<()> {
+    use game::inventory::Position;
+
+    let items =
+        std::env::temp_dir().join(format!("s9a5-charm-warehouse-{}.json", std::process::id()));
+    std::fs::write(
+        &items,
+        br#"[{"template":101,"name":"Charm","max_stack":1,"charm":true,"fame":325,
+            "account_warehouse_allowed":true,"client_equipment":{"template":400360003,"durability":50}}]"#,
+    )?;
+    let mut app = App::fixture_from_config(&crate::Config {
+        database: ":memory:".into(),
+        items: Some(items.clone()),
+        ..Default::default()
+    })?;
+    std::fs::remove_file(items)?;
+    app.resources.account_warehouse_rules =
+        Some(resources::items::account_warehouse::Catalog::parse(
+            "[required level]\n1\n[upgrade info]\n8 10000 -1 0 100 -1",
+            "[gold limit from level]\n1 10000",
+        )?);
+    app.db.edit_assets(1, 0, |assets, _| {
+        assets.credit(100)?;
+        assets.grant(app.resources.items.get(101)?, 1, Value::Null)
+    })?;
+    let (mut session, _) = crate::tests::login(&app, 11, 0);
+    app.dispatch(&mut session, 305, &[], 0)?;
+    let mut recent = crate::replay::RecentRequests::default();
+
+    // 金库的 3 号格与快捷格同号，普通装备页存入时不应刷新角色。
+    let store = charm_move(9, 400360003, 12, 3, 0);
+    let stored = recent.dispatch(&app, &mut session, 19, 1, &store, 1)?;
+    assert_eq!(stored.len(), 3);
+    let saved = app.db.assets(1)?;
+    assert_eq!(saved.items.len(), 1);
+    assert_eq!(saved.items[0].position, Position::account_warehouse(3)?);
+    let repeated = recent.dispatch(&app, &mut session, 19, 1, &store, 2)?;
+    assert_eq!(repeated[1..], stored[1..]);
+    assert_eq!(app.db.assets(1)?, saved);
+
+    let mut withdraw = charm_move(3, 400360003, 0, 8, 0);
+    withdraw[0] = 12;
+    let deposit = charm_move(8, 400360003, 12, 3, 0);
+    let check_fame = |packets: &[wire::Packet], fame| {
+        assert_eq!(packets.len(), 6);
+        for (actor, offset) in [(&packets[3], 151), (&packets[4], 26)] {
+            assert_eq!(actor.id, 2);
+            assert_eq!(wire::u32at(&actor.body, offset).unwrap(), fame);
+        }
+        assert_eq!(packets[5], wire::character::fame(1, fame));
+    };
+    let mut expected = saved;
+    for (seq, body, position, fame) in [
+        (2, &withdraw, Position::shortcut(5)?, 325),
+        (3, &deposit, Position::account_warehouse(3)?, 0),
+    ] {
+        let now = u64::from(seq) * 2;
+        let first = recent.dispatch(&app, &mut session, 19, seq, body, now)?;
+        assert_eq!(first[0].body[0], 1);
+        assert_eq!((first[1].id, first[1].body[0]), (13, body[0]));
+        assert_eq!((first[2].id, first[2].body[0]), (13, body[11]));
+        check_fame(&first, fame);
+        expected.items[0].position = position;
+        expected.revision += 1;
+        expected.account_warehouse.revision += 1;
+        assert_eq!(app.db.assets(1)?, expected);
+
+        let replay = recent.dispatch(&app, &mut session, 19, seq, body, now + 1)?;
+        assert_eq!(replay[0], wire::inventory::move_rejected(body));
+        assert_eq!(replay[1..], first[1..]);
+        assert_eq!(app.db.assets(1)?, expected);
+    }
+
+    // 取出请求在重新存入后迟到，按原请求端点顺序恢复当前资产和名望。
+    let late = recent.dispatch(&app, &mut session, 19, 2, &withdraw, 8)?;
+    assert_eq!(late[1], stored[2]);
+    assert_eq!(late[2], stored[1]);
+    check_fame(&late, 0);
+    assert_eq!(app.db.assets(1)?, expected);
+    Ok(())
+}

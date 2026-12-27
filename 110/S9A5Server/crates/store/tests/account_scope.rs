@@ -61,7 +61,11 @@ fn bound_account_rejects_foreign_roles_and_isolates_shared_records() -> Result<(
     let first = AccountId(10_001);
     let second = AccountId(23);
     let open = |account| Store::open(&file.0, account, &[(role(1), None)], false);
-    drop(open(first)?);
+    {
+        let store = open(first)?;
+        assert_eq!(store.quick_chat(1)?[0], None);
+        store.save_quick_chat(Some(1), 0, &[1; 300])?;
+    }
     assert!(open(second).is_err());
     file.add_account(second)?;
 
@@ -108,7 +112,7 @@ fn bound_account_rejects_foreign_roles_and_isolates_shared_records() -> Result<(
         let store = open(first)?;
         assert_eq!(store.role_at_slot(0)?.id, 1);
         assert_eq!(store.account_options()?, None);
-        assert_eq!(store.quick_chat(1)?[0], None);
+        assert_eq!(store.quick_chat(1)?[0], Some([1; 300]));
         assert_eq!(store.assets(1)?.purchase_count(71, rule, 0), 0);
     }
     let store = open(second)?;

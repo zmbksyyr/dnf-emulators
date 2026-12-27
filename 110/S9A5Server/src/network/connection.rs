@@ -39,6 +39,20 @@ pub(super) fn serve(
     let mut timeout = None;
     let mut retry_after = 0;
     let mut requests = Requests::new(&rt.log, id);
+    let mut published = None;
+    let mut publish = |s: &ClientSession| {
+        if rt.secondary.is_some() {
+            let next = s.town_presence(app);
+            if next != published {
+                if let Some(account) = s.account_id() {
+                    rt.connections.publish_town(id, account, next);
+                }
+                published = next;
+            }
+        }
+    };
+    let mut visible = None;
+    let mut next_view = 0;
     let initial = session.bootstrap(app)?;
     wire::send(&mut io, &initial).inspect_err(|_| {
         rt.log.emit(
@@ -54,9 +68,13 @@ pub(super) fn serve(
             .is_some_and(|due| at >= due.max(retry_after))
         {
             let before = session.log_context();
-            let (result, facts) = rt
-                .connections
-                .in_order(id, &mut session, |s| observe(|| s.expire(app, at)))?;
+            let (result, facts) = rt.connections.in_order(id, &mut session, |s| {
+                let result = observe(|| s.expire(app, at));
+                if result.0.is_ok() {
+                    publish(s);
+                }
+                result
+            })?;
             match result {
                 Ok(Some(packets)) => {
                     let state = session.request_log(before, 0, facts, false);
@@ -85,6 +103,15 @@ pub(super) fn serve(
                     });
                     retry_after = at + 1;
                 }
+            }
+        }
+        if rt.secondary.is_some() && at >= next_view && rt.log.enabled(Level::Debug) {
+            next_view = at + 1;
+            if rt.connections.refresh_town(id, &mut visible) {
+                let nearby = visible.map(|(_, actor)| actor.character);
+                rt.log.emit(Level::Debug, "town_visibility", move || {
+                    json!({"connection":id,"channel":channel,"nearby_character":nearby})
+                });
             }
         }
         // Winsock may leave a pending read blocked after shutdown. Even an idle
@@ -139,6 +166,9 @@ pub(super) fn serve(
             |s| {
                 let began = Instant::now();
                 let result = observe(|| s.dispatch(app, op, seq, &body, now()));
+                if result.0.is_ok() {
+                    publish(s);
+                }
                 timing.handler = began.elapsed();
                 result
             },

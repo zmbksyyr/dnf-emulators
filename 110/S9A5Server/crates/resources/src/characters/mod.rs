@@ -18,18 +18,36 @@ pub struct Career {
 }
 
 impl Career {
+    fn creation_branches(&self) -> impl Iterator<Item = u8> + '_ {
+        // 旧目录缺少分支表时才从授予记录推导，255 是通用授予。
+        let legacy = if self.branches.is_empty() { self.grants.as_slice() } else { &[] };
+        std::iter::once(0)
+            .chain(self.branches.iter().copied())
+            .chain(legacy.iter().map(|row| row.0).filter(|&branch| branch != 255))
+    }
+
     pub fn supports_creation(&self, grow: u8) -> bool {
-        if grow == 0 {
-            // The standard creation window starts in the base career.
-            true
-        } else if self.branches.is_empty() {
-            // Legacy catalogs only have grants. Branch 255 grants skills to every branch.
-            self.grants
-                .iter()
-                .any(|&(branch, _, _, _, _)| branch != 255 && branch == grow)
-        } else {
-            self.branches.contains(&grow)
+        self.creation_branches().any(|branch| branch == grow)
+    }
+
+    pub(crate) fn validate_creation(&self) -> Result<()> {
+        ensure!(!self.skills.is_empty(), "职业技能清单为空");
+        for grow in self.creation_branches() {
+            let weapon = self.weapons.get(usize::from(grow)).copied().unwrap_or_default();
+            ensure!(
+                weapon <= i32::MAX as u32 && (grow == 0 || weapon > 1),
+                "分支 {grow} 缺少有效的初始武器"
+            );
         }
+        for &(grow, stage, id, _, level) in &self.grants {
+            if stage == 0 && level <= 1 && (grow == 255 || self.supports_creation(grow)) {
+                ensure!(
+                    self.skills.get(&id).is_some_and(|skill| skill.id == id),
+                    "缺少建角授予技能 {id}"
+                );
+            }
+        }
+        Ok(())
     }
 }
 

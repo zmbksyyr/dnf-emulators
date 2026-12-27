@@ -147,14 +147,16 @@ pub(crate) fn execute_purchase(
                 let Some(slot) = inventory::client_bag_slot(item) else {
                     continue;
                 };
-                if item.template != definition.template || !item.metadata.is_null() {
+                if item.template != definition.template
+                    || (!item.metadata.is_null() && !definition.has_growth_options())
+                {
                     continue;
                 }
                 let old = before
                     .iter()
                     .find(|prev| prev.identity() == item.identity())
                     .map_or(0, |prev| prev.quantity);
-                if item.quantity > old {
+                if item.quantity > old && inventory::client_id(catalog, item) == Some(template) {
                     let diff = item.quantity - old;
                     delivered += u64::from(diff);
                     principal.get_or_insert((slot, diff, item));
@@ -189,13 +191,7 @@ pub(crate) fn execute_purchase(
                             && definition.ordinary_shop_equipment(),
                     "此物品不属于玩家商店"
                 );
-                assets.trade(
-                    catalog,
-                    Trade::Sell {
-                        from: position.slot.try_into()?,
-                        quantity,
-                    },
-                )?;
+                assets.sell_bag_item(catalog, position.slot, quantity)?;
             }
             wire::shop::sold(assets.gold, rows)
         }

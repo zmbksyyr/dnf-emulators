@@ -15,6 +15,7 @@ pub use bootstrap::prepare;
 pub use config::{Config, Features, PvfConfig, SecondaryAccount, SoloConfig};
 pub use game::accounts::AccountId;
 pub use game::dungeons::experience::Benefits as DungeonBenefits;
+pub use projection::towns::TownPresence;
 pub use session::ClientSession;
 
 pub struct App {

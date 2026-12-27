@@ -96,7 +96,9 @@ impl Role {
             .experience
             .get(level.checked_sub(1).context("角色等级不能为零")?)
             .context("角色等级超出经验表")?;
-        Ok(self.experience.unwrap_or(minimum).max(minimum))
+        // 旧档可能高于当前曲线封顶。回包与结算前后都按同一范围取值。
+        let cap = *c.experience.last().context("缺少累计经验表")?;
+        Ok(self.experience.unwrap_or(minimum).max(minimum).min(cap))
     }
 
     pub fn gain_experience(&mut self, c: &Catalog, award: u64) -> Result<()> {

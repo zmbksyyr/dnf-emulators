@@ -13,6 +13,7 @@ pub struct RoleView {
     pub sp: u16,
     pub tp: u16,
     pub max_stage: u8,
+    pub stages: Vec<u8>,
 }
 
 #[derive(Deserialize)]
@@ -30,6 +31,7 @@ impl App {
             .into_iter()
             .map(|role| {
                 let (sp, tp) = role.points(&self.resources.catalog)?;
+                let stages = role.awakening_stages(&self.resources.catalog)?;
                 Ok(RoleView {
                     id: role.id,
                     name: role.name,
@@ -37,7 +39,8 @@ impl App {
                     stage: role.stage,
                     sp,
                     tp,
-                    max_stage: if role.grow == 0 { 0 } else { 3 },
+                    max_stage: stages.last().copied().unwrap_or(0),
+                    stages,
                 })
             })
             .collect()

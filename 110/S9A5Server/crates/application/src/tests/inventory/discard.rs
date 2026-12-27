@@ -128,6 +128,7 @@ fn ordinary_discard_commits_the_requested_quantity_and_deduplicates_replay() {
     let repeated = recent
         .dispatch(&app, &mut session, 18, 23, &replay, 0)
         .unwrap();
+    assert_eq!(repeated.len(), 2);
     assert_eq!(repeated[0].body[0], 0);
     assert_eq!(repeated[1], replies[1]);
     assert_eq!(app.db.assets(2).unwrap(), saved);
@@ -154,4 +155,127 @@ fn ordinary_discard_commits_the_requested_quantity_and_deduplicates_replay() {
     drop(app);
     std::fs::remove_file(database).unwrap();
     std::fs::remove_file(items).unwrap();
+}
+
+#[test]
+fn mixed_discard_rolls_back_locked_gear_and_replays_current_quest_progress() -> anyhow::Result<()> {
+    const QUEST: u16 = 35019;
+    let dir = std::env::temp_dir();
+    let stem = format!("s9a5-discard-quest-{}", std::process::id());
+    let paths = ["items.json", "quest.json", "dungeon.json"]
+        .map(|suffix| dir.join(format!("{stem}.{suffix}")));
+    let [items, milestones, dungeon] = &paths;
+    std::fs::write(
+        items,
+        br#"[
+          {"template":91,"name":"Seal","max_stack":10,"client_material":91,"bag_page":"quest"},
+          {"template":92,"name":"Ore","max_stack":20,"client_material":92,"bag_page":"materials"},
+          {"template":93,"name":"Blade","max_stack":1,"equipment_slot":0,
+           "client_equipment":{"template":93,"durability":20}}
+        ]"#,
+    )?;
+    std::fs::write(
+        milestones,
+        br#"[{"id":19,"name":"Recover the seal","target":1,"client_quest":35019,"gold":45,
+            "collection":{"required":[{"template":91,"quantity":1}],"sources":[
+                {"dungeon":990,"monster":995,"template":91,"quantity":1,"percent":100}
+            ]}}]"#,
+    )?;
+    std::fs::write(
+        dungeon,
+        br#"{"id":990,"town":39,"area":0,"rooms":[{"cell":[0,0],"map":991,
+            "monsters":[{"ordinal":1,"template":995,"level":12,"boss":true}]}]}"#,
+    )?;
+    let app = App::fixture_from_config(&crate::Config {
+        database: ":memory:".into(),
+        items: Some(items.clone()),
+        milestones: Some(milestones.clone()),
+        solo_dungeon: Some(crate::SoloConfig::File(dungeon.clone())),
+        ..Default::default()
+    })?;
+    for path in paths {
+        std::fs::remove_file(path)?;
+    }
+
+    let (mut session, _) = crate::tests::login(&app, 11, 1);
+    let start = 1_800_000_000;
+    let [lo, hi] = QUEST.to_le_bytes();
+    app.dispatch(&mut session, 31, &[31, 0, lo, hi], start)?;
+    let progress = app.db.progress(2, 19)?;
+    app.db
+        .edit_assets(2, app.db.asset_revision(2)?, |assets, _| {
+            assets.credit(100)?;
+            assets.grant(app.resources.items.get(91)?, 1, Value::Null)?;
+            assets.grant(app.resources.items.get(92)?, 4, Value::Null)?;
+            assets.grant(app.resources.items.get(93)?, 1, Value::Null)
+        })?;
+    let blade = [0, 9, 0];
+    app.dispatch(&mut session, wire::trade_locks::LOCK, &blade, start)?;
+    app.dispatch(
+        &mut session,
+        wire::trade_locks::REQUEST_UNLOCK,
+        &blade,
+        start,
+    )?;
+    let deadline = start + 72 * 3600;
+    let before = app.db.assets(2)?;
+
+    let payload = [
+        26, 8, 8, 1, 16, 121, 24, 92, 32, 1, // 材料
+        26, 9, 8, 1, 16, 177, 1, 24, 91, 32, 1, // 任务道具
+        26, 8, 8, 1, 16, 9, 24, 93, 32, 1, // 最后一项仍在等待解锁
+    ];
+    let mut body = (payload.len() as u32).to_le_bytes().to_vec();
+    body.extend(payload);
+    body.push(0);
+    let mut recent = crate::replay::RecentRequests::default();
+    let error = recent
+        .dispatch(&app, &mut session, 18, 23, &body, deadline - 1)
+        .unwrap_err();
+    assert!(error.to_string().contains("交易保护"));
+    assert_eq!(app.db.assets(2)?, before);
+    assert_eq!(app.db.progress(2, 19)?, progress);
+
+    let first = recent.dispatch(&app, &mut session, 18, 23, &body, deadline)?;
+    let missing = wire::quests::active_progress(&[(QUEST, 1)])?;
+    assert_eq!(first[0], wire::discard::DiscardRequest::parse(&body)?.ack());
+    assert_eq!(first[1].id, 13);
+    assert_eq!(first[2..], [wire::n(252, blade), missing.clone()]);
+    let mut saved = before;
+    saved.revision += 1;
+    saved.items.retain(|item| !matches!(item.template, 91 | 93));
+    saved
+        .items
+        .iter_mut()
+        .find(|i| i.template == 92)
+        .unwrap()
+        .quantity = 3;
+    assert_eq!(app.db.assets(2)?, saved);
+
+    *body.last_mut().unwrap() = 1;
+    let replay = recent.dispatch(&app, &mut session, 18, 23, &body, deadline + 1)?;
+    assert_eq!(replay[0].body[0], 0);
+    assert_eq!(replay[1..], [first[1].clone(), missing]);
+    assert_eq!(app.db.assets(2)?, saved);
+    assert_eq!(app.db.progress(2, 19)?, progress);
+
+    let restored = app.db.edit_assets(2, saved.revision, |assets, _| {
+        assets.grant(app.resources.items.get(91)?, 1, Value::Null)
+    })?;
+    let current = recent.dispatch(&app, &mut session, 18, 23, &body, deadline + 2)?;
+    assert_ne!(current[1], first[1]);
+    assert_eq!(
+        current[2..],
+        [wire::quests::active_progress(&[(QUEST, 0)])?]
+    );
+    assert_eq!(app.db.assets(2)?, restored);
+    app.dispatch(&mut session, 32, &[32, 0, lo, hi], deadline + 3)?;
+    let abandoned = recent.dispatch(&app, &mut session, 18, 23, &body, deadline + 4)?;
+    assert_eq!(
+        abandoned[1..],
+        [current[1].clone(), wire::quests::active_progress(&[])?]
+    );
+    assert_eq!(app.db.assets(2)?, restored);
+    assert!(!app.db.progress(2, 19)?.accepted);
+    Ok(())
 }

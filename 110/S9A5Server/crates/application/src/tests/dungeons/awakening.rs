@@ -37,7 +37,6 @@ fn v50_hunter_awakening_retires_scripted_actors_and_commits_stage() {
             "原始任务 {id} 未载入"
         );
     }
-    let original = app.db.get(role_id).unwrap();
     let (mut session, _) = login(&app, 11, slot as u16);
     let visit = |session: &mut crate::session::Session, town: u32, area: u32| {
         let mut body = town.to_le_bytes().to_vec();
@@ -136,14 +135,23 @@ fn v50_hunter_awakening_retires_scripted_actors_and_commits_stage() {
     }
     let sql = rusqlite::Connection::open(&database).unwrap();
     let before = app.db.assets(role_id).unwrap();
-    let progress_id = app
-        .resources
-        .quests
-        .native_quests
-        .get(FINAL)
-        .unwrap()
-        .progress
-        .id;
+    let quests = &app.resources.quests.native_quests;
+    let final_quest = quests.get(FINAL).unwrap();
+    let progress_id = final_quest.progress.id;
+    // 模拟曲线变更后的旧档。交付有经验奖励，但现有累计值已经超过新上限。
+    let cap = *app.resources.catalog.experience.last().unwrap();
+    let level = final_quest.level.0;
+    assert!(quests.experience(final_quest, level).unwrap() > 0);
+    let original = app.db.change(role_id, |role| {
+        role.level = level;
+        role.experience = Some(cap + 1);
+        role.skills.clear();
+        role.edit(&app.resources.catalog, 1, 1000, 20)?;
+        Ok(role.clone())
+    }).unwrap();
+    session.refresh_role(original.clone());
+    let notice = wire::character::experience(&original, &app.resources.catalog).unwrap();
+    assert_eq!(&notice.body[1..9], &cap.to_le_bytes());
     sql.execute_batch(
         "CREATE TRIGGER reject_awakening AFTER UPDATE ON characters
         WHEN NEW.id=4 BEGIN SELECT RAISE(ABORT,'awakening rollback'); END;",
@@ -155,6 +163,7 @@ fn v50_hunter_awakening_retires_scripted_actors_and_commits_stage() {
         "{error:#}"
     );
     assert_eq!(app.db.get(role_id).unwrap().stage, 1);
+    assert_eq!(app.db.get(role_id).unwrap().experience, Some(cap + 1));
     assert_eq!(app.db.assets(role_id).unwrap(), before);
     assert!(!app.db.progress(role_id, progress_id).unwrap().claimed);
     sql.execute_batch("DROP TRIGGER reject_awakening").unwrap();
@@ -164,9 +173,17 @@ fn v50_hunter_awakening_retires_scripted_actors_and_commits_stage() {
         .find(|packet| packet.kind == 1 && packet.id == 34)
         .unwrap();
     assert_eq!(&ack.body[8..11], &[0, 2, 2]);
+    assert_eq!(u32at(&ack.body, 4).unwrap(), 0);
+    let notice = outcome.iter().find(|packet| packet.id == 37).unwrap();
+    assert_eq!(&notice.body[1..9], &cap.to_le_bytes());
     assert!(outcome.iter().any(|packet| packet.id == 19));
     let awakened = app.db.get(role_id).unwrap();
     assert_eq!(awakened.stage, 2);
+    assert_eq!(awakened.experience, Some(cap));
+    assert_eq!(
+        usize::from(awakened.level),
+        app.resources.catalog.experience.len()
+    );
     assert_eq!(
         (awakened.bonus_sp, awakened.bonus_tp),
         (original.bonus_sp, original.bonus_tp)
@@ -184,7 +201,9 @@ fn v50_hunter_awakening_retires_scripted_actors_and_commits_stage() {
     assert!(
         entered.contains(&wire::character::skill_book(&awakened, &app.resources.catalog).unwrap())
     );
-    assert!(quest(&mut session, 34, FINAL).is_ok());
+    let repeated = quest(&mut session, 34, FINAL).unwrap();
+    assert!(!repeated.iter().any(|packet| packet.id == 37));
+    assert_eq!(app.db.get(role_id).unwrap().experience, Some(cap));
     assert_eq!(app.db.assets(role_id).unwrap(), after);
     drop(sql);
     drop(app);
