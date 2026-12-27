@@ -25,6 +25,7 @@ const SERIA_ROOM_VARIANTS: [&str; 5] = [
 #[derive(Default)]
 pub struct Catalog {
     areas: BTreeMap<(u32, u32), Area>,
+    public_regions: BTreeSet<(u32, u32)>,
     pub airship_items: BTreeMap<u32, AirshipItem>,
     pub seria_outdoor: Option<TownSpawn>,
     pub seria_warps: BTreeMap<u32, TownSpawn>,
@@ -44,7 +45,9 @@ struct Area {
     phases: Vec<(Vec<u32>, Layout)>,
 }
 
+#[derive(Default)]
 struct Layout {
+    phase: usize,
     airship: Option<[u16; 2]>,
     shops: BTreeSet<u32>,
     npcs: NpcPositions,
@@ -125,6 +128,7 @@ impl Shelf {
 struct AreaResource {
     town: u32,
     area: u32,
+    street: bool,
     level: u8,
     quests: QuestAdmission,
     maps: Vec<String>,
@@ -136,6 +140,7 @@ impl Catalog {
     pub fn fixture() -> Self {
         let west_coast = TownSpawn { town: 40, area: 0, x: 470, y: 180 };
         Self {
+            public_regions: BTreeSet::from([(38, 0), (west_coast.town, west_coast.area)]),
             seria_outdoor: Some(TownSpawn { town: 38, area: 0, x: 622, y: 196 }),
             seria_warps: BTreeMap::from([(west_coast.town, west_coast)]),
             ..Self::default()
@@ -175,12 +180,17 @@ impl Catalog {
         let mut story_npcs = BTreeMap::new();
         let mut seria_rooms = Vec::new();
         let mut seria_outdoor = None;
+        let mut streets = BTreeMap::new();
         visit(archive, map_paths, |path, tokens| {
             if let Some(point) = airship::landing(tokens) {
                 airship.insert(path.to_owned(), point);
             }
             if imports_seria(tokens) {
                 seria_rooms.push(path.to_owned());
+            } else if !airship.contains_key(path)
+                && let Some(exits) = navigation::street_exits(tokens)
+            {
+                streets.insert(path.to_owned(), exits);
             }
             if let Some(&area) = outdoors.get(path)
                 && let Some(exit) = navigation::room_arrival(tokens, area)
@@ -303,6 +313,7 @@ impl Catalog {
         let layout = |map: &str| -> Layout {
             let actors = placed.get(map);
             Layout {
+                phase: 0,
                 airship: airship.get(map).copied(),
                 story_npcs: story_npcs.get(map).cloned().unwrap_or_default(),
                 shops: links
@@ -322,13 +333,27 @@ impl Catalog {
             }
         };
         let mut areas = BTreeMap::new();
+        let mut links = BTreeMap::new();
         for entry in resources {
+            if entry.street
+                && (entry.phases.is_some() || entry.maps.len() == 1)
+                && let Some(mut exits) = streets.get(&entry.maps[0]).cloned()
+                && entry.maps[1..].iter().all(|map| streets.contains_key(map))
+            {
+                for map in &entry.maps[1..] {
+                    exits.retain(|target| streets[map].contains(target));
+                }
+                links.insert((entry.town, entry.area), exits);
+            }
             let mut base = layout(&entry.maps[0]);
             let mut phases = Vec::new();
             if let Some(rules) = entry.phases {
                 for (index, quests) in rules {
                     if let Some(map) = entry.maps.get(index + 1) {
-                        phases.push((quests, layout(map)));
+                        let mut variant = layout(map);
+                        // 多个阶段可能沿用同一张地图，按实际地图区分同场。
+                        variant.phase = entry.maps.iter().position(|path| path == map).unwrap();
+                        phases.push((quests, variant));
                     }
                 }
             } else {
@@ -353,7 +378,10 @@ impl Catalog {
             );
         }
         let seria_warps = navigation::seria_warps(archive, &areas)?;
-        Ok(Self { areas, airship_items: BTreeMap::new(), seria_outdoor, seria_warps, shelves, reinforcement, amplification, inheritance, forging,
+        let public_regions = navigation::public_streets(
+            &links, seria_outdoor.iter().chain(seria_warps.values()),
+        );
+        Ok(Self { areas, public_regions, airship_items: BTreeMap::new(), seria_outdoor, seria_warps, shelves, reinforcement, amplification, inheritance, forging,
             gear_growth, gear_upgrade })
     }
 
@@ -412,6 +440,19 @@ impl Catalog {
 
     pub fn has_region(&self, location: (u32, u32)) -> bool {
         self.areas.contains_key(&location)
+    }
+
+    pub fn public_town_phase(
+        &self, location: (u32, u32), level: u8, completed: &[u32], active: &[u32],
+    ) -> Option<usize> {
+        if !self.public_regions.contains(&location) {
+            return None;
+        }
+        // 离线样本的两扇门无 TWN 表。正式资源的公开区域必有对应准入条件。
+        if self.areas.is_empty() {
+            return Some(0);
+        }
+        Some(self.areas.get(&location)?.layout(level, completed, active)?.phase)
     }
 
     pub fn allows_region(&self, location: (u32, u32), level: u8, completed: &[u32], active: &[u32]) -> bool {
@@ -541,6 +582,7 @@ fn town_areas(town: u32, tokens: &[Token]) -> Vec<AreaResource> {
             Some(AreaResource {
                 town,
                 area,
+                street: navigation::street_type(block),
                 level,
                 quests,
                 maps,
@@ -707,6 +749,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn public_town_phase_requires_a_shared_map_and_current_admission() {
+        let word = |text: &str| Token { kind: 6, value: 0, text: Some(text.into()) };
+        let tag = |text: &str| Token { kind: 3, value: 0, text: Some(text.into()) };
+        let number = |value| Token { kind: 0, value, text: None };
+        assert!(navigation::street_type(&[word("[normal]")]));
+        assert!(navigation::street_type(&[word("[dungeon gate]"), number(2)]));
+        assert!(!navigation::street_type(&[word("[gate]"), number(561), number(234)]));
+        assert!(!navigation::street_type(&[word("[unknown]")]));
+        let map = |to, max| {
+            navigation::street_exits(&[
+                tag("[type]"), word("[normal]"), tag("[player number]"), number(2), number(max),
+                tag("[town movable area]"), number(10), number(196), number(90), number(142),
+                number(38), number(to), tag("[/town movable area]"),
+            ])
+        };
+        assert!(map(0, 1).is_none());
+        let links = BTreeMap::from([
+            ((38, 0), map(2, 8).unwrap()),
+            ((38, 2), map(0, 8).unwrap()),
+            ((38, 3), map(0, 8).unwrap()),
+        ]);
+        let mut catalog = Catalog::fixture();
+        catalog.public_regions = navigation::public_streets(&links, catalog.seria_outdoor.iter());
+        assert_eq!(catalog.public_regions, BTreeSet::from([(38, 0), (38, 2)]));
+        // 以双向连接的副本入口验证合成的等级、任务开闭和地图切换。
+        catalog.areas.insert((38, 2), Area {
+            level: 10,
+            quests: QuestAdmission { active: vec![1], closed: vec![3], ..Default::default() },
+            base: Layout::default(),
+            phases: vec![(vec![2], Layout { phase: 1, ..Default::default() })],
+        });
+        let phase = |level, completed: &[u32], active: &[u32]| {
+            catalog.public_town_phase((38, 2), level, completed, active)
+        };
+        assert_eq!(phase(9, &[], &[1]), None);
+        assert_eq!(phase(10, &[], &[]), None);
+        assert_eq!(phase(10, &[], &[1]), Some(0));
+        assert_eq!(phase(10, &[2], &[1]), Some(1));
+        assert_eq!(phase(10, &[2, 3], &[1]), None);
+    }
+
+    #[test]
     #[ignore = "需要 S9A5_PVF_INPUT 指向本地 雾神版本原始 PVF"]
     fn v50_seria_room_import_places_quest_npc() {
         let source = std::path::PathBuf::from(std::env::var_os("S9A5_PVF_INPUT").unwrap());
@@ -723,6 +807,9 @@ mod tests {
         let gate = starting.iter().find(|map| map.area == 2).unwrap();
         assert_eq!(gate.dungeon_exits, [[1, 193, 80, 160]]);
         assert_eq!(gate.exits, [[1040, 157, 90, 185, 38, 0]]);
+        assert_eq!(catalog.public_town_phase((38, 2), 1, &[], &[]), Some(0));
+        assert_eq!(catalog.public_town_phase((38, 1), 1, &[], &[]), None);
+        assert_eq!(catalog.public_town_phase((38, 3), 1, &[], &[]), None);
         assert_eq!(catalog.seria_outdoor, Some(TownSpawn { town: 38, area: 0, x: 622, y: 196 }));
         assert!(!catalog.seria_warps.contains_key(&38));
         assert_eq!(catalog.seria_warps[&60], TownSpawn { town: 60, area: 1, x: 1275, y: 168 });

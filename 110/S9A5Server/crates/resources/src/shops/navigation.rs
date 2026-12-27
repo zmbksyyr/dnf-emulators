@@ -2,6 +2,57 @@
 //! rules as the shop catalog. No changes to the character or the archive.
 use super::*;
 
+type Region = (u32, u32);
+
+// TWN 的区域类别是独立字符串，不能把 [gate] 私人入口和 [dungeon gate] 混用。
+pub(super) fn street_type(area: &[Token]) -> bool {
+    let mut public = false;
+    for token in area {
+        if !matches!(token.kind, 3 | 6) {
+            continue;
+        }
+        match token.text.as_deref() {
+            Some("[gate]") => return false,
+            Some("[normal]" | "[dungeon gate]") => public = true,
+            _ => {}
+        }
+    }
+    public
+}
+
+pub(super) fn street_exits(tokens: &[Token]) -> Option<BTreeSet<Region>> {
+    if field(tokens, "[type]").first().and_then(word) != Some("[normal]")
+        || !matches!(field(tokens, "[player number]"), [_, max] if number(max)? > 1)
+    {
+        return None;
+    }
+    Some(doors(tokens, &[], &[]).0.into_iter()
+        .map(|[_, _, _, _, town, area]| (town as u32, area as u32))
+        .collect())
+}
+
+// 从本版室外公共落点沿同城双向步行出口扩展。单有 [normal] 的公会、婚礼等
+// 独立场景没有公共街道的连通证据，不随城镇编号一起开放。
+pub(super) fn public_streets<'a>(
+    links: &BTreeMap<Region, BTreeSet<Region>>,
+    outdoors: impl Iterator<Item = &'a TownSpawn>,
+) -> BTreeSet<Region> {
+    let mut pending: Vec<_> = outdoors.map(|point| (point.town, point.area)).collect();
+    let mut public = BTreeSet::new();
+    while let Some(region) = pending.pop() {
+        let Some(exits) = links.get(&region) else { continue };
+        if region == STARTING_ROOM || !public.insert(region) {
+            continue;
+        }
+        for &other in exits {
+            if other.0 == region.0 && links.get(&other).is_some_and(|back| back.contains(&region)) {
+                pending.push(other);
+            }
+        }
+    }
+    public
+}
+
 pub struct TownMap {
     pub area: u32,
     pub npcs: BTreeSet<u32>,

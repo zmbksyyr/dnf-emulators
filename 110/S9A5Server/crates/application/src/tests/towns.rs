@@ -1,6 +1,78 @@
 mod airship;
 
 use super::*;
+
+#[test]
+fn town_presence_tracks_committed_outdoors_only() -> anyhow::Result<()> {
+    use crate::session::Scene;
+    let app = app();
+    let mut client = crate::ClientSession::new(11, 33102);
+    client.dispatch(&app, 1, 1, b"\x05\0\0\x0010001", 1)?;
+    client.dispatch(&app, 4, 2, &[1, 0], 2)?;
+    assert_eq!(client.town_presence(&app), None);
+    client.dispatch(&app, 666, 3, &[], 3)?;
+    let room = [38, 0, 0, 0, 1, 0, 0, 0, 32, 2, 55, 1, 0];
+    client.dispatch(&app, 36, 4, &room, 4)?;
+    assert_eq!(client.town_presence(&app), None);
+    client.dispatch(&app, 1418, 5, &[], 5)?;
+    let outside = client.town_presence(&app).unwrap();
+    assert_eq!((outside.channel, outside.character), (11, 2));
+    assert_eq!((outside.location.town, outside.location.area), (38, 0));
+    client.dispatch(&app, 35, 6, &[51, 2, 193, 0, 3], 6)?;
+    let moved = client.town_presence(&app).unwrap();
+    assert!(outside.same_area(moved));
+    assert_eq!(
+        (moved.location.x, moved.location.y, moved.location.movement),
+        (563, 193, 3)
+    );
+    assert!(client.dispatch(&app, 36, 7, &[1], 7).is_err());
+    assert_eq!(client.town_presence(&app), Some(moved));
+    client.dispatch(&app, 623, 8, &[51, 2, 193, 0, 0], 8)?;
+    assert_eq!(client.town_presence(&app).unwrap().location.movement, 0);
+    let mut destination = [0; 13];
+    for town in [76, 255] {
+        destination[0] = town;
+        client.dispatch(&app, 36, 9, &destination, 9)?;
+        assert_eq!(client.town_presence(&app), None);
+    }
+    destination[0] = 40;
+    client.dispatch(&app, 36, 10, &destination, 10)?;
+    assert!(!outside.same_area(client.town_presence(&app).unwrap()));
+    // 切场可能保留城镇落点。副本、练习场和特殊频道不能靠旧坐标加入同场。
+    for scene in [Scene::SoloSelection, Scene::Solo, Scene::Training, Scene::Island] {
+        client.session.scene = scene;
+        assert_eq!(client.town_presence(&app), None);
+    }
+    client.session.scene = Scene::Town;
+    client.session.channel = 91;
+    assert_eq!(client.town_presence(&app), None);
+    client.session.channel = 11;
+    client.dispatch(&app, 7, 11, &[], 11)?;
+    assert_eq!(client.town_presence(&app), None);
+    Ok(())
+}
+
+#[test]
+fn town_presence_admitted_recruitment_is_public_but_camp_is_private() -> anyhow::Result<()> {
+    let app = app();
+    let mut client = crate::ClientSession::new(91, 33104);
+    client.dispatch(&app, 1, 1, b"\x05\0\0\x0010001", 1)?;
+    client.dispatch(&app, 4, 2, &[1, 0], 2)?;
+    client.dispatch(&app, 666, 3, &[], 3)?;
+    let entrance = &app.resources.catalog.island_entrance;
+    assert!(client.session.island_admitted);
+    let visible = client.town_presence(&app).unwrap();
+    assert_eq!(visible.channel, 91);
+    assert_eq!(visible.location.town, entrance.recruit.town);
+    assert_eq!(visible.location.area, entrance.recruit.area);
+    let mut camp = [0; 13];
+    camp[..4].copy_from_slice(&entrance.camp.town.to_le_bytes());
+    camp[4..8].copy_from_slice(&entrance.camp.area.to_le_bytes());
+    client.dispatch(&app, 36, 4, &camp, 4)?;
+    assert_eq!(client.town_presence(&app), None);
+    Ok(())
+}
+
 #[test]
 fn five_roles_channels_training_and_town() {
     let app = app();

@@ -140,6 +140,9 @@ impl App {
         }
         self.commit_solo(s, &mut next, solo, tutorial_return, op, now, &mut packets)?;
         self.save_town_location(s, &mut next, op)?;
+        if let Some(entry) = entry {
+            next.town_quests = Some((entry.quests.completed, entry.quests.active).into());
+        }
         *s = next;
         Ok(packets)
     }

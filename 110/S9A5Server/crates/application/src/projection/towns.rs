@@ -6,6 +6,64 @@ use wire::{
     town::{self, Location, actor, book, permission},
 };
 
+/// 仅供同场目录使用。连接归属由宿主复核，角色号不能代替连接号。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TownPresence {
+    pub channel: u8,
+    pub character: u16,
+    pub phase: usize,
+    pub location: Location,
+}
+
+impl TownPresence {
+    pub fn same_area(self, other: Self) -> bool {
+        self.channel == other.channel
+            && self.phase == other.phase
+            && self.location.town == other.location.town
+            && self.location.area == other.location.area
+    }
+}
+
+impl crate::ClientSession {
+    pub fn town_presence(&self, app: &crate::App) -> Option<TownPresence> {
+        let s = &self.session;
+        let region = s.town_region()?;
+        let character = s.selected?;
+        let role = s.role.as_ref()?;
+        if s.account != Some(app.db.account_id())
+            || role.id != character
+            || role.pending_tutorial.is_some()
+            || s.tutorial_skip.is_some()
+            || s.solo.is_some()
+            || region == resources::shops::STARTING_ROOM
+        {
+            return None;
+        }
+        let (completed, active) = s.town_quests.as_deref()?;
+        let phase = match s.channel {
+            11 => app.resources.town_shops.public_town_phase(region, role.level, completed, active)?,
+            91 => {
+                let entrance = &app.resources.catalog.island_entrance;
+                let recruit = entrance.recruit;
+                if region != (recruit.town, recruit.area)
+                    || s.island.stage != game::legions::Stage::Recruiting
+                    || !entrance.allows(role.level, completed, active)
+                {
+                    return None;
+                }
+                0
+            }
+            _ => return None,
+        };
+        Some(TownPresence {
+            channel: s.channel,
+            character,
+            phase,
+            location: s.loc,
+        })
+    }
+}
+
 pub(crate) fn loading() -> [Packet; 2] {
     [town::begin_loading(), town::end_loading()]
 }

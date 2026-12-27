@@ -306,6 +306,9 @@ impl App {
                     &quests.active,
                 )?);
             }
+            if matches!(op, 31 | 32 | 34) {
+                next.town_quests = Some((quests.completed, quests.active).into());
+            }
             Ok(packets)
         })?;
         *session = next;
