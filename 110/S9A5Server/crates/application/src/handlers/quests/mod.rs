@@ -21,7 +21,7 @@ use game::{
 };
 use resources::{
     quests::milestones::{Milestone, MonsterReward, RewardItem, SoloObjective},
-    quests::{Objective, Quest, quest_progress_id},
+    quests::{Objective, Quest},
 };
 use std::collections::BTreeMap;
 use wire::{Packet, equipment, inventory, quests};
@@ -34,14 +34,13 @@ impl App {
         run.loaded
             && !run.dead
             && run.cleared.is_some()
-            && (run.dungeon_id(), run.current_map()) == (dungeon, map)
+            && run.dungeon_id() == dungeon
             && self.resources.solo_dungeons[&dungeon].iter().any(|route| {
                 Some(route.maze) == run.maze()
                     && route.story_quest() == quest.progress.client_quest.map(u32::from)
-                    && route
-                        .rooms
-                        .last()
-                        .is_some_and(|room| room.can_clear_map(map))
+                    && route.rooms.last().is_some_and(|room| {
+                        room.can_clear_map(map) && run.current_map() == room.final_map()
+                    })
             })
     }
 
@@ -102,9 +101,17 @@ impl App {
         let run = session.solo.as_ref().context("缺少清图任务的战局")?;
         ensure!(
             run.loaded
-                && run.cleared.is_some()
+                && !run.dead
                 && run.dungeon_id() == *dungeon
-                && run.current_map() == *map,
+                && ((run.cleared.is_some() && run.current_map() == *map)
+                    || self.cleared_story_room(run, quest)
+                    || self.frozen_solo_route(run).is_some_and(|route| {
+                        route.story_quest() == Some(u32::from(id))
+                            && run.current_map() == *map
+                            && route.rooms.last().is_some_and(|room| {
+                                room.layers.iter().any(|stage| stage.map == *map)
+                            })
+                    })),
             "当前战局尚未通关任务指定地图"
         );
         let character = session.selected.context("缺少清图任务的角色")?;

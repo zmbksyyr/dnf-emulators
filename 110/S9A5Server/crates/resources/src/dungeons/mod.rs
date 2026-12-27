@@ -78,9 +78,11 @@ pub struct Room {
     #[serde(default)]
     pub monsters: Vec<Monster>,
     #[serde(skip)]
-    pub layer: Option<Box<Layer>>,
+    pub layers: Vec<Layer>,
     #[serde(skip)]
     pub boss_retirements: Vec<u32>,
+    #[serde(skip)]
+    pub boss_retirement_threshold: usize,
     #[serde(skip)]
     pub object_rewards: Vec<ObjectReward>,
 }
@@ -108,6 +110,7 @@ impl ObjectReward {
 pub struct Layer {
     pub map: u32,
     pub monsters: Vec<Monster>,
+    pub key_offset: usize,
 }
 
 impl Room {
@@ -117,7 +120,11 @@ impl Room {
 
     pub fn can_clear_map(&self, map: u32) -> bool {
         self.map == map && self.enemies().next().is_some()
-            || self.layer.as_ref().is_some_and(|layer| layer.map == map && layer.monsters.iter().any(|monster| !monster.nonblocking))
+            || self.layers.iter().any(|layer| layer.map == map && layer.monsters.iter().any(|monster| !monster.nonblocking))
+    }
+
+    pub fn final_map(&self) -> u32 {
+        self.layers.last().map_or(self.map, |layer| layer.map)
     }
 }
 
@@ -274,8 +281,8 @@ impl SoloDungeon {
             }
         }
         let last = value.rooms.last().unwrap();
-        let layer = last.layer.as_ref();
-        ensure!(value.rooms[..value.rooms.len() - 1].iter().all(|room| room.layer.is_none()),
+        let layer = last.layers.last();
+        ensure!(value.rooms[..value.rooms.len() - 1].iter().all(|room| room.layers.is_empty()),
             "当前只支持任务末房的过场切层");
         ensure!(value.rooms[..value.rooms.len() - 1].iter().all(|room| room.boss_retirements.is_empty())
             && (last.boss_retirements.is_empty() || (self.entrance.maze_quest.is_some() && layer.is_none()
@@ -284,12 +291,15 @@ impl SoloDungeon {
                     last.enemies().any(|actor| actor.ordinal == *ordinal && !actor.boss
                         && !actor.cinematic_retirement && actor.deferred_parent.is_none())
                 }))), "首领触发的撤场名单只能属于对应任务末房");
-        if let Some(layer) = layer {
-            ensure!(self.entrance.maze_quest.is_some() && layer.map != last.map
-                && (1..MAX_ROOM_MONSTERS).contains(&last.monsters.len())
-                && last.enemies().all(|actor| actor.cinematic_retirement && !actor.boss)
-                && matches!(layer.monsters.as_slice(), [boss] if boss.boss && boss.cinematic_retirement && !boss.nonblocking),
+        let mut offset = MAX_ROOM_MONSTERS;
+        let mut maps = BTreeSet::from([last.map]);
+        for stage in &last.layers {
+            ensure!(self.entrance.maze_quest.is_some() && maps.insert(stage.map)
+                && stage.key_offset >= last.monsters.len()
+                && stage.key_offset + stage.monsters.len() == offset
+                && stage.monsters.iter().all(|m| m.level > 0 && m.template > 0 && m.deferred_parent.is_none()),
                 "任务末房分层对象配置无效");
+            offset = stage.key_offset;
         }
         let mut leaders = layer.map_or(&last.monsters, |layer| &layer.monsters).iter()
             .filter(|monster| monster.boss && !monster.nonblocking);
@@ -299,7 +309,7 @@ impl SoloDungeon {
         } else {
             leaders.next().is_some_and(|first| {
                 leaders.all(|other| self.entrance.maze_quest.is_some()
-                    && other.template == first.template && !first.cinematic_retirement && !other.cinematic_retirement)
+                    && first.cinematic_retirement == other.cinematic_retirement)
             })
         };
         ensure!(

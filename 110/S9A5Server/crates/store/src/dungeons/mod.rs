@@ -7,14 +7,32 @@ use game::{Role, accounts::AccountId, dungeons::Run, inventory::Assets, quests::
 use persistence::replace_run;
 use std::collections::BTreeMap;
 
+/// 仅升级时使用当前战局事务内的任务进度，避免重入仓储或读取旧快照。
+pub struct BattleQuests<'a> {
+    db: &'a rusqlite::Connection,
+    scope: inventory::AssetScope,
+    character: u16,
+}
+
+impl BattleQuests<'_> {
+    pub fn progress(&self, ids: impl IntoIterator<Item = u32>) -> Result<BTreeMap<u32, Progress>> {
+        quests::load_all(self.db, self.scope.account, self.character, ids)
+    }
+
+    pub fn assets(&self) -> Result<Assets> {
+        inventory::load(self.db, self.scope, self.character)
+    }
+}
+
 fn award_experience<T>(
     tx: &rusqlite::Transaction<'_>,
-    account: AccountId,
+    scope: inventory::AssetScope,
     character: u16,
     ledger: &mut Experience,
     read_equipment: bool,
-    award: impl FnOnce(&mut Role, &mut Experience, &[(u8, u32)]) -> Result<T>,
+    award: impl FnOnce(&mut Role, &mut Experience, &[(u8, u32)], BattleQuests<'_>) -> Result<T>,
 ) -> Result<(Role, T)> {
+    let account = scope.account;
     let mut role = characters::load_role(tx, account, character)?;
     let mut worn = Vec::new();
     if read_equipment {
@@ -26,7 +44,16 @@ fn award_experience<T>(
         }
     }
     let previous = role.experience;
-    let output = award(&mut role, ledger, &worn)?;
+    let output = award(
+        &mut role,
+        ledger,
+        &worn,
+        BattleQuests {
+            db: tx,
+            scope,
+            character,
+        },
+    )?;
     ensure!(role.id == character, "角色编号不可变更");
     if role.experience != previous {
         characters::save_role(tx, account, &role)?;
@@ -98,13 +125,13 @@ impl Store {
         before: &Run,
         next: &mut Run,
         read_equipment: bool,
-        award: impl FnOnce(&mut Role, &mut Experience, &[(u8, u32)]) -> Result<T>,
+        award: impl FnOnce(&mut Role, &mut Experience, &[(u8, u32)], BattleQuests<'_>) -> Result<T>,
     ) -> Result<(Role, T)> {
         before.require_new_settlement(next)?;
         self.write(|tx| {
             let result = award_experience(
                 tx,
-                self.account_id(),
+                self.asset_scope(),
                 character,
                 &mut next.experience,
                 read_equipment,
@@ -124,7 +151,9 @@ impl Store {
         visible_quests: &[u32],
         has_collection_rewards: bool,
         read_equipment: bool,
-        award: Option<impl FnOnce(&mut Role, &mut Experience, &[(u8, u32)]) -> Result<T>>,
+        award: Option<
+            impl FnOnce(&mut Role, &mut Experience, &[(u8, u32)], BattleQuests<'_>) -> Result<T>,
+        >,
         is_collection: impl Fn(u32) -> bool,
         grant: impl FnOnce(&Run, &BTreeMap<u32, Progress>, &mut Assets) -> Result<()>,
         project: impl FnOnce(&BTreeMap<u32, Progress>, Option<(&Assets, &Assets)>) -> Result<T>,
@@ -168,7 +197,7 @@ impl Store {
                 .map(|f| {
                     award_experience(
                         tx,
-                        self.account_id(),
+                        self.asset_scope(),
                         character,
                         &mut next.experience,
                         read_equipment,

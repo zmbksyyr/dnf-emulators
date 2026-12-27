@@ -1,4 +1,6 @@
 pub mod milestones;
+mod script;
+pub use script::QuestScript;
 
 use crate::{
     items::{BagPage, ItemCatalog},
@@ -17,6 +19,8 @@ pub const fn quest_progress_id(id: u16) -> u32 {
 
 #[derive(Default, PartialEq)]
 pub struct Catalog {
+    scripts: BTreeMap<u16, QuestScript>,
+    successors: BTreeMap<u16, Vec<u16>>,
     quests: BTreeMap<u16, Quest>,
     rewards: Option<RewardTable>,
 }
@@ -28,8 +32,11 @@ pub struct Quest {
     pub complete_npc: Option<u32>,
     pub objective: Objective,
     pub level: (u8, u32),
+    pub minimum_fame: u32,
+    pub force_trade_attach: bool,
     prerequisites: Vec<Vec<u16>>,
     pub accept_collision: Option<u16>,
+    collisions: Vec<u16>,
     pub related: Vec<u16>,
     pub epic: bool,
     pub awakening: Option<u8>,
@@ -47,8 +54,10 @@ pub struct Quest {
 #[derive(PartialEq)]
 pub enum Objective {
     Meet(u32),
+    Cinematic { movie: u32, town: u32, area: u32, npc: u32 },
     ReachTown(TownRange),
     Battle(SoloObjective),
+    Deliver(Vec<RewardItem>),
     Collect {
         items: Vec<RewardItem>,
         sources: Vec<MonsterReward>,
@@ -121,8 +130,10 @@ impl Catalog {
             }
         }
         let mut quests = BTreeMap::new();
+        let mut scripts = BTreeMap::new();
         archive.visit_tokens(&present, |path, tokens| {
             for &id in &by_path[path] {
+                scripts.insert(id, QuestScript::read(path, tokens));
                 if let Some(quest) = Quest::parse(id, tokens, items, &jobs)
                     && (quest.progress.gold > 0 || rewards.is_some())
                 {
@@ -131,7 +142,46 @@ impl Catalog {
             }
             Ok(())
         })?;
-        Ok(Self { quests, rewards })
+        // 城镇过场只在电影表登记且 CMT 自身声明城镇地图时开放。
+        let movies = if quests.values().any(|q| matches!(q.objective, Objective::Cinematic { .. }))
+            && archive.contains("list/cinematic.lst")? {
+            Some(archive.shared_list("list/cinematic.lst")?)
+        } else { None };
+        let mut town_movies = BTreeSet::new();
+        for quest in quests.values() {
+            let Objective::Cinematic { movie, .. } = quest.objective else { continue };
+            let Some(listed) = movies.as_ref().and_then(|m| m.get(&(movie as i32))) else { continue };
+            let path = listed.replace('\\', "/").to_ascii_lowercase();
+            let path = if archive.contains(&path)? { path } else { resource_path("cinematic", &path) };
+            if archive.contains(&path)? && sections(&archive.read_tokens(&path)?)
+                .any(|(tag, values)| tag == "[MAP]" && matches!(values, [v] if number(v) == Some(-1))) {
+                town_movies.insert(movie);
+            }
+        }
+        quests.retain(|_, q| !matches!(q.objective, Objective::Cinematic { movie, .. } if !town_movies.contains(&movie)));
+        // 反向索引只表示候选关系。接取仍须逐组验证前置、职业、等级和互斥。
+        let mut successors = BTreeMap::<_, Vec<_>>::new();
+        for (&id, script) in &scripts {
+            for &parent in script.prerequisites.iter().flatten() {
+                if let Ok(parent) = u16::try_from(parent)
+                    && parent != id && scripts.contains_key(&parent)
+                {
+                    let next = successors.entry(parent).or_default();
+                    if next.last() != Some(&id) {
+                        next.push(id);
+                    }
+                }
+            }
+        }
+        Ok(Self { scripts, successors, quests, rewards })
+    }
+
+    pub fn scripts(&self) -> &BTreeMap<u16, QuestScript> {
+        &self.scripts
+    }
+
+    pub fn successors(&self, id: u16) -> &[u16] {
+        self.successors.get(&id).map_or(&[], Vec::as_slice)
     }
 
     pub fn get(&self, id: u16) -> Option<&Quest> {
@@ -213,7 +263,13 @@ impl Quest {
     }
 
     pub fn prerequisites_met(&self, completed: &[u32]) -> bool {
-        self.prerequisites.is_empty() || self.completed_prerequisite_groups(completed).next().is_some()
+        (self.prerequisites.is_empty() || self.completed_prerequisite_groups(completed).next().is_some())
+            && !self.collisions.iter().any(|&id| completed.contains(&u32::from(id)))
+    }
+
+    pub fn conflicts_with_active(&self, active: &[u32]) -> bool {
+        self.collisions.iter().chain(self.accept_collision.iter())
+            .any(|&id| active.contains(&u32::from(id)))
     }
 
     pub fn matches_character(&self, job: u8, grow: u8, stage: u8) -> bool {
@@ -240,6 +296,7 @@ impl Quest {
         let mut alternatives = Vec::new();
         let mut prerequisites = Vec::new();
         let mut accept_collision = None;
+        let mut collisions = Vec::new();
         let mut reveal_on_accept = Vec::new();
         let mut visibility: Option<(Option<u32>, Option<&str>, Option<&str>)> = None;
         let mut text_variant: Option<bool> = None;
@@ -354,6 +411,15 @@ impl Quest {
                     continue;
                 }
                 "[/collision accept quest]" if accept_collision.is_some() && values.is_empty() => continue,
+                "[collision quest]" => {
+                    for value in values {
+                        collisions.push(quest_reference(value, id)?);
+                    }
+                    continue;
+                }
+                "[/collision quest]" if values.is_empty() => continue,
+                "[go guide]" => (),
+                "[/go guide]" => continue,
                 "[alternative npc index]" => {
                     let [source, replacement, condition, required] = values else {
                         return None;
@@ -387,6 +453,7 @@ impl Quest {
                 | "[change name]"
                 | "[name change town index]"
                 | "[level]"
+                | "[fame value]"
                 | "[imagine level]"
                 | "[starting epic quest to new job]"
                 | "[type]"
@@ -409,7 +476,8 @@ impl Quest {
                 return None;
             }
         }
-        if visibility.is_some() || text_variant.is_some() || dialog_end.is_some() {
+        // 部分原始脚本以完整普通对话行结束，省略尾部闭标签。职业对话仍需显式闭合。
+        if visibility.is_some() || text_variant.is_some() || dialog_end == Some("[/dialog depend on job]") {
             return None;
         }
         let field = |tag| fields.get(tag).copied().unwrap_or_default();
@@ -431,18 +499,18 @@ impl Quest {
             _ => return None,
         };
         let mut character_targets = Vec::new();
+        let selector = |value: i32, maximum: u8| match value {
+            -1 => Some(None),
+            value => Some(Some(u8::try_from(value).ok().filter(|&value| value <= maximum)?)),
+        };
         if fields.contains_key("[target character]") {
             let (targets, tail) = field("[target character]").as_chunks::<3>();
             if targets.is_empty() || !tail.is_empty() {
                 return None;
             }
-            let selector = |value: &Token, maximum: u8| match number(value)? {
-                -1 => Some(None),
-                value => Some(Some(u8::try_from(value).ok().filter(|&value| value <= maximum)?)),
-            };
             for [job, grow, stage] in targets {
                 let label = text(std::slice::from_ref(job))?.to_ascii_lowercase();
-                let row = (*jobs.get(&label)?, selector(grow, 15)?, selector(stage, 3)?);
+                let row = (*jobs.get(&label)?, selector(number(grow)?, 15)?, selector(number(stage)?, 3)?);
                 if character_targets.contains(&row) {
                     return None;
                 }
@@ -472,18 +540,25 @@ impl Quest {
             {
                 return None;
             }
-        } else if advancement != 0 || !epic && !character_targets.is_empty() || ["[episode town use]", "[not use fatigue quest]",
+        } else if advancement != 0 || ["[episode town use]", "[not use fatigue quest]",
             "[change town name on quest clear]", "[change name]", "[name change town index]"]
             .iter().any(|tag| fields.contains_key(tag))
         {
             return None;
         }
-        if !matches!(grade, "[side]" | "[mission]" | "[epic]")
-            || fields
-                .get("[job]")
-                .is_some_and(|v| text(v) != Some("[all]"))
-            || scalar(field("[grow type]"), -1)? != -1
-            || (!awakening_route && scalar(field("[grow number]"), -1)? != -1)
+        let job = match fields.get("[job]") {
+            Some(values) => text(values)?,
+            None => "[all]",
+        };
+        let grow = selector(scalar(field("[grow type]"), -1)?, 15)?;
+        let stage = if awakening_route { None } else { selector(scalar(field("[grow number]"), -1)?, 3)? };
+        if job != "[all]" && character_targets.is_empty() {
+            character_targets.push((*jobs.get(&job.to_ascii_lowercase())?, grow, stage));
+        } else if job != "[all]" || grow.is_some() || stage.is_some() {
+            // 两套限定同时出现且语义未确定时，不能把它们当作任选其一。
+            return None;
+        }
+        if !matches!(grade, "[side]" | "[mission]" | "[epic]" | "[episode]" | "[guide]")
             || !field("[reward selection int data]").is_empty()
             || !field("[reward select int data]").is_empty()
         {
@@ -505,7 +580,18 @@ impl Quest {
             [id, difficulty] if matches!(number(difficulty)?, -1 | 0) => positive(id),
             _ => None,
         };
+        let mut target_count = 1;
         let objective = match (text(field("[type]"))?, subtype, field("[int data]")) {
+            ("[look cinematic]", -1, [movie]) if field("[dungeon info]").is_empty()
+                && field("[monster reward item]").is_empty() =>
+            {
+                let [town, area, npc, mode, direction] = field("[go guide]") else { return None };
+                if number(mode)? != -1 || !character_label(direction) { return None; }
+                Objective::Cinematic {
+                    movie: positive(movie)?, town: u32::try_from(number(town)?).ok()?,
+                    area: u32::try_from(number(area)?).ok()?, npc: positive(npc)?,
+                }
+            }
             ("[meet npc]", -1 | 1, [target])
                 if !fields.contains_key("[monster reward item]")
                     && !fields.contains_key("[dungeon info]") =>
@@ -528,6 +614,24 @@ impl Quest {
                 field("[monster reward item]"),
                 items,
             )?,
+            ("[seek n meet npc]", -1, [target @ .., npc])
+                if field("[monster reward item]").is_empty()
+                    && field("[dungeon info]").is_empty()
+                    && positive(npc)? == u32::try_from(scalar(field("[complete npc index]"), -1)?).ok()? =>
+            {
+                Objective::Deliver(collection_items(target, items)?)
+            }
+            ("[hunt monster]", -1, [id, difficulty, monster, count])
+            | ("[hunt enemy]", -1, [id, difficulty, monster, Token { kind: 0, value: 1, .. }, count])
+                if number(difficulty)? == -1 && field("[monster reward item]").is_empty() =>
+            {
+                let dungeon = positive(id)?;
+                if battle_dungeon() != Some(dungeon) {
+                    return None;
+                }
+                target_count = positive(count).filter(|&count| count <= 0x1ff)?;
+                Objective::Battle(SoloObjective::Kill { dungeon, monster: positive(monster)? })
+            }
             ("[clear map]", -1, [map]) if field("[monster reward item]").is_empty() => {
                 Objective::Battle(SoloObjective::ClearMap {
                     dungeon: battle_dungeon()?,
@@ -612,10 +716,9 @@ impl Quest {
         if reward_notice.is_some_and(|item| grants.iter().all(|reward| reward.template != item)) {
             return None;
         }
-        if scalar(field("[reward item trade instance]"), 0)? == 1 {
-            // The quest bag can preserve the native quest-item semantics. Other item
-            // instances need trade attributes before their reward shapes can be used.
-            if !character_rewards.is_empty() || grants.iter().any(|reward| {
+        let force_trade_attach = scalar(field("[reward item trade instance]"), 0)? == 1;
+        if force_trade_attach {
+            if grants.iter().any(|reward| {
                 !items.get(reward.template).is_ok_and(|item| matches!(item.bag_page, Some(BagPage::Quest)))
             }) {
                 return None;
@@ -626,7 +729,7 @@ impl Quest {
                 id: quest_progress_id(id),
                 name: field("[name]").first()?.text.as_deref()?.to_owned(),
                 target: match &objective {
-                    Objective::Meet(_) | Objective::ReachTown(_) | Objective::Battle(_) => 1,
+                    Objective::Meet(_) | Objective::Cinematic { .. } | Objective::ReachTown(_) | Objective::Battle(_) | Objective::Deliver(_) => target_count,
                     Objective::Collect { items, .. } => items.len() as u32,
                 },
                 track_practice: false,
@@ -648,8 +751,11 @@ impl Quest {
             reveal_on_accept,
             character_rewards,
             level: (min, max),
+            minimum_fame: u32::try_from(scalar(field("[fame value]"), 0)?).ok()?,
+            force_trade_attach,
             prerequisites,
             accept_collision,
+            collisions,
             related: field("[relation quest]").iter()
                 .map(|token| quest_reference(token, id)).collect::<Option<_>>()?,
             epic,
@@ -678,18 +784,13 @@ impl Quest {
     }
 }
 
-fn collection(
-    target: &[Token],
-    dungeons: &[Token],
-    sources: &[Token],
-    catalog: &ItemCatalog,
-) -> Option<Objective> {
+fn collection_items(target: &[Token], catalog: &ItemCatalog) -> Option<Vec<RewardItem>> {
     let (targets, tail) = target.as_chunks::<2>();
     if !tail.is_empty() || !(1..=32).contains(&targets.len()) {
         return None;
     }
     let mut templates = BTreeSet::new();
-    let items = targets
+    targets
         .iter()
         .map(|[template, quantity]| {
             let template = positive(template)?;
@@ -700,7 +801,16 @@ fn collection(
                 && item.client_material == Some(template))
             .then_some(RewardItem { template, quantity })
         })
-        .collect::<Option<Vec<_>>>()?;
+        .collect()
+}
+
+fn collection(
+    target: &[Token],
+    dungeons: &[Token],
+    sources: &[Token],
+    catalog: &ItemCatalog,
+) -> Option<Objective> {
+    let items = collection_items(target, catalog)?;
     let (dungeons, tail) = dungeons.as_chunks::<2>();
     if !tail.is_empty() || dungeons.is_empty() {
         return None;
@@ -742,7 +852,7 @@ fn collection(
                 };
                 (matches!(number(difficulty)?, -1 | 0)
                     && dungeons.contains(&dungeon)
-                    && templates.contains(&template)
+                    && items.iter().any(|item| item.template == template)
                     && seen.insert((dungeon, monster, template)))
                 .then_some(MonsterReward {
                     dungeon,
@@ -971,6 +1081,37 @@ mod tests {
         let difficulty = invalid.iter().position(|token| token.text.as_deref() == Some("[dungeon info]")).unwrap() + 2;
         invalid[difficulty] = int(3);
         assert!(Quest::parse(501, &invalid, &items, &BTreeMap::new()).is_none());
+    }
+
+    #[test]
+    fn quest_hunt_uses_monster_count_role_and_collisions() {
+        let field = |name: &str| Token { kind: 3, value: 0, text: Some(name.into()) };
+        let word = |name: &str| Token { kind: 6, value: 0, text: Some(name.into()) };
+        let int = |value| Token { kind: 0, value, text: None };
+        let mut data = vec![
+            field("[name]"), word("hunt"), field("[grade]"), word("[epic]"),
+            field("[level]"), int(20), int(110), field("[npc index]"), int(13),
+            field("[job]"), word("[thief]"), field("[grow type]"), int(2),
+            field("[grow number]"), int(0), field("[fame value]"), int(837),
+            field("[pre required quest]"), int(41), field("[collision quest]"), int(46), int(47),
+            field("[dungeon info]"), int(15), int(-1), field("[type]"), word("[hunt enemy]"),
+            field("[int data]"), int(15), int(-1), int(210), int(1), int(7),
+        ];
+        let items = ItemCatalog::default();
+        let jobs = BTreeMap::from([("[thief]".into(), 6)]);
+        let quest = Quest::parse(42, &data, &items, &jobs).unwrap();
+        assert!(quest.matches_character(6, 2, 0));
+        assert!(!quest.matches_character(6, 2, 1) && !quest.matches_character(6, 1, 0));
+        assert_eq!(quest.minimum_fame, 837);
+        assert!(quest.prerequisites_met(&[41]));
+        assert!(!quest.prerequisites_met(&[41, 47]));
+        assert!(quest.conflicts_with_active(&[46]));
+        assert_eq!(quest.progress.target, 7);
+        assert!(matches!(quest.progress.solo, Some(SoloObjective::Kill { dungeon: 15, monster: 210 })));
+        let kind = data.len() - 2;
+        data[kind] = int(3);
+        assert!(Quest::parse(42, &data, &items, &jobs).is_none());
+        assert_eq!(QuestScript::read("hunt.qst", &data).objective, [15, -1, 210, 3, 7]);
     }
 
     #[test]

@@ -1,0 +1,449 @@
+use super::*;
+use crate::{Config, tests::login};
+use game::{Repository, inventory::AssetRepository, quests::ProgressRepository};
+use resources::quests::{Objective, quest_progress_id};
+use wire::quests;
+
+#[test]
+#[ignore = "需要 S9A5_PVF_ACCEPTANCE_CONFIG 指定本地原始 PVF"]
+fn v50_quest_chain_on_growth_and_delivery() -> Result<()> {
+    let path = std::env::var_os("S9A5_PVF_ACCEPTANCE_CONFIG").unwrap();
+    let mut config = Config::load(std::path::Path::new(&path))?;
+    config.database = ":memory:".into();
+    config.solo_dungeon = None;
+    let mut app = App::fixture_from_config(&config)?;
+    let catalog = &app.resources.quests.native_quests;
+    eprintln!(
+        "任务目录 {}，可执行 {}，其中主线 {}",
+        catalog.scripts().len(),
+        catalog.definitions().len(),
+        catalog.definitions().filter(|(_, q)| q.epic).count()
+    );
+    assert!(
+        catalog
+            .scripts()
+            .values()
+            .all(|q| !q.grade.is_empty() && !q.condition.is_empty() && q.level.is_some())
+    );
+    assert_eq!(catalog.scripts()[&21029].condition, "[look cinematic]");
+    assert!(matches!(
+        catalog.get(21029).unwrap().objective,
+        Objective::Cinematic {
+            movie: 122,
+            town: 39,
+            area: 1,
+            npc: 148
+        }
+    ));
+    for (&id, script) in catalog.scripts() {
+        if script.grade == "[epic]" && script.level.is_some_and(|(min, _)| min < 19) {
+            assert!(catalog.get(id).is_some(), "未载入早期主线 {id}");
+        }
+    }
+    assert!(catalog.definitions().any(|(_, q)| q.minimum_fame > 0));
+    assert!(
+        catalog
+            .get(3178)
+            .unwrap()
+            .progress
+            .items
+            .iter()
+            .any(|item| item.template == 10165043)
+    );
+    assert!(
+        matches!(&catalog.get(3181).unwrap().objective, Objective::Deliver(items)
+        if items.iter().any(|item| item.template == 10165043))
+    );
+    let ending = app.resources.solo_dungeons[&14]
+        .iter()
+        .find(|route| route.story_quest() == Some(3179))
+        .unwrap()
+        .rooms
+        .last()
+        .unwrap();
+    assert!(ending.can_clear_map(57951));
+    assert_eq!(
+        ending.boss_retirements.len(),
+        ending.enemies().filter(|enemy| !enemy.boss).count()
+    );
+    assert!(catalog.successors(21094).contains(&3169));
+    assert!(catalog.successors(3172).contains(&3173));
+    let gate = catalog.get(3169).unwrap().level.0;
+    let route = &app.resources.solo_dungeons[&11][0];
+    let past = [3156, 3160, 3168, 21094, 3169, 3170, 3171, 3172];
+    for slot in [1, 2, 3] {
+        let history = app.wire.characters[slot]
+            .town
+            .iter_mut()
+            .find(|p| p.id == 342)
+            .unwrap();
+        *history = quests::completed(if slot == 3 { &past } else { &[21094] })?;
+    }
+    let command = |session: &mut Session, op: u16, id: u16, tail: &[u8]| {
+        let mut body = op.to_le_bytes().to_vec();
+        body.extend(id.to_le_bytes());
+        body.extend(tail);
+        app.dispatch(session, op, &body, 105)
+    };
+    for (slot, op) in [(1, 39), (2, 46)] {
+        let (mut before, _) = login(&app, 11, slot);
+        let character = before.selected.unwrap();
+        before.refresh_role(app.db.change(character, |role| {
+            role.level = gate - 1;
+            role.experience = Some(app.resources.catalog.experience[usize::from(gate - 1)] - 1);
+            role.skills.clear();
+            Ok(role.clone())
+        })?);
+        assert!(command(&mut before, 31, 3169, &[]).is_err());
+        let mut run = Run::new(7, 100, route);
+        run.loaded = true;
+        if op == 46 {
+            run.cleared = Some(102);
+        }
+        app.db.checkpoint_solo(character, None, Some(&run))?;
+        before.scene = Scene::Solo;
+        before.solo = Some(run);
+        let mut next = before.clone();
+        let mut request = SoloRequest::default();
+        let after = next.solo.as_mut().unwrap();
+        if op == 46 {
+            after.settle(route)?;
+            request.clear_experience = 1;
+        } else {
+            after.mark_checkpoint(102);
+            request.progress.experience = 1;
+        }
+        let mut packets = Vec::new();
+        app.commit_solo(&before, &mut next, request, None, op, 102, &mut packets)?;
+        assert_eq!(next.level(), Some(gate));
+        let role = app.db.get(character)?;
+        let state = app.character_quests(&role)?;
+        let available = app.available_quests(&role, &state, None)?;
+        assert!(available.contains(&3169) && !available.contains(&3170));
+        assert_eq!(
+            packets
+                .iter()
+                .filter(|p| p.kind == 0 && p.id == 21)
+                .collect::<Vec<_>>(),
+            [&quests::available(gate, &available)?]
+        );
+        next.exit_solo(&app.resources.catalog)?;
+        command(&mut next, 31, 3169, &[])?;
+        assert!(
+            app.db
+                .progress(character, quest_progress_id(3169))?
+                .accepted
+        );
+    }
+
+    let (mut session, _) = login(&app, 11, 3);
+    let character = session.selected.unwrap();
+    let delivery = catalog.get(3173).unwrap();
+    let Objective::Deliver(items) = &delivery.objective else {
+        panic!("应为携带道具会面")
+    };
+    let npc = delivery.complete_npc.unwrap();
+    let level = delivery.level.0;
+    session.refresh_role(app.db.change(character, |role| {
+        role.level = level;
+        role.experience = None;
+        role.skills.clear();
+        Ok(role.clone())
+    })?);
+    let location = (2, 5);
+    assert!(
+        app.resources
+            .town_shops
+            .has_quest_npc(location, level, &past, &[3173], npc)
+    );
+    session.loc = Location::new(location.0, location.1, 1, 1);
+    let claim = [255, 255, 1, 0, 255, 255];
+    let meet = [32, 0, 0, 0, 0, 0];
+    let accepted = command(&mut session, 31, 3173, &[])?;
+    assert_eq!(accepted[0], quests::acknowledgment(31, 3173, 514));
+    assert!(command(&mut session, 33, 3173, &meet).is_err());
+    app.db
+        .edit_assets(character, app.db.asset_revision(character)?, |assets, _| {
+            for id in [3169, 3171] {
+                for item in &catalog.get(id).unwrap().progress.items {
+                    assets.grant(
+                        app.resources.items.get(item.template)?,
+                        item.quantity,
+                        serde_json::Value::Null,
+                    )?;
+                }
+            }
+            Ok(())
+        })?;
+    assert_eq!(
+        command(&mut session, 33, 3173, &[16, 0, 0, 0, 0, 0])?[0],
+        quests::acknowledgment(33, 3173, 512)
+    );
+    assert!(command(&mut session, 34, 3173, &claim).is_err());
+    assert_eq!(
+        command(&mut session, 33, 3173, &meet)?[0],
+        quests::acknowledgment(33, 3173, 0)
+    );
+    let response = command(&mut session, 34, 3173, &claim)?;
+    assert_eq!((response[0].body[3], response[0].body[8]), (25, 2));
+    let saved = app.db.assets(character)?;
+    assert_eq!(
+        game::quests::collection_remaining(&saved, &app.resources.items, items)?,
+        3
+    );
+    assert!(app.completed_quests(character)?.contains(&3173));
+    let role = app.db.get(character)?;
+    let state = app.character_quests(&role)?;
+    let available = app.available_quests(&role, &state, Some(&saved))?;
+    assert!(available.contains(&3175) && !available.contains(&3173));
+    assert!(response.contains(&quests::available(role.level, &available)?));
+    let repeated = command(&mut session, 34, 3173, &claim)?;
+    assert_eq!(repeated[0], quests::delivery_claim(3173, &[])?);
+    assert_eq!(app.db.assets(character)?, saved);
+    command(&mut session, 31, 3175, &[])?;
+    let (_, packets) = login(&app, 11, 3);
+    assert!(packets.contains(&quests::active_progress(&[(3175, 1)])?));
+    assert!(app.completed_quests(character)?.contains(&3173));
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_ACCEPTANCE_CONFIG 指定本地原始 PVF"]
+fn v50_story_layers_helpers_and_town_movie() -> Result<()> {
+    let path = std::env::var_os("S9A5_PVF_ACCEPTANCE_CONFIG").unwrap();
+    let mut config = Config::load(std::path::Path::new(&path))?;
+    config.database = ":memory:".into();
+    config.solo_dungeon = None;
+    let mut app = App::fixture_from_config(&config)?;
+    let catalog = &app.resources.quests.native_quests;
+    for pair in [
+        3185, 3189, 3190, 3191, 3192, 21029, 3193, 3194, 3195, 3196, 3197, 3199, 3201,
+    ]
+    .windows(2)
+    {
+        assert!(
+            catalog.get(pair[1]).is_some() && catalog.successors(pair[0]).contains(&pair[1]),
+            "任务接续 {pair:?}"
+        );
+    }
+    for (slot, previous) in [3192, 3184, 3185, 3189, 3190].into_iter().enumerate() {
+        let history = app.wire.characters[slot]
+            .town
+            .iter_mut()
+            .find(|p| p.id == 342)
+            .unwrap();
+        *history = quests::completed(&[3156, 3160, previous])?;
+    }
+    let quest = |s: &mut Session, op: u16, id: u16| {
+        let mut body = op.to_le_bytes().to_vec();
+        body.extend(id.to_le_bytes());
+        match op {
+            33 => body.extend([0; 5]),
+            34 => body.extend([255, 255, 1, 0, 255, 255]),
+            _ => {}
+        }
+        app.dispatch(s, op, &body, 105)
+    };
+    let prepare = |slot, id| -> Result<Session> {
+        let (mut s, _) = login(&app, 11, slot);
+        s.refresh_role(app.db.change(s.selected.unwrap(), |role| {
+            role.level = catalog.get(id).unwrap().level.0;
+            role.experience = None;
+            role.skills.clear();
+            Ok(role.clone())
+        })?);
+        quest(&mut s, 31, id).with_context(|| format!("接取 {id}"))?;
+        Ok(s)
+    };
+    for (slot, id, path, stages) in [
+        (
+            1,
+            3185,
+            &[57955, 57954, 57957, 57958, 100008324][..],
+            &[57962, 100008595][..],
+        ),
+        (2, 3189, &[57964, 57965, 57966, 57968, 57969, 57970], &[]),
+        (3, 3190, &[57972, 57975, 57976, 57977, 57978, 57979], &[]),
+        (
+            4,
+            3191,
+            &[57981],
+            &[100008695, 100008694, 100008684, 100008683],
+        ),
+    ] {
+        let mut s = prepare(slot, id)?;
+        let character = s.selected.unwrap();
+        let (dungeon, objective) = app
+            .resources
+            .quests
+            .story_room(catalog.get(id).unwrap())
+            .with_context(|| format!("缺少任务 {id} 清图路线"))?;
+        let d = app.resources.solo_dungeons[&dungeon]
+            .iter()
+            .find(|r| r.story_quest() == Some(u32::from(id)))
+            .unwrap();
+        let mut run = Run::new(u64::from(id), 100, d);
+        if id == 3189 {
+            assert_eq!(
+                d.rooms[0]
+                    .monsters
+                    .iter()
+                    .filter(|m| m.ai_character && m.nonblocking)
+                    .map(|m| m.template)
+                    .collect::<Vec<_>>(),
+                [2013, 2014]
+            );
+        }
+        for map in path {
+            run.loaded = true;
+            for (key, m) in run
+                .keys()
+                .to_vec()
+                .into_iter()
+                .zip(run.current_monsters(&d.rooms[run.room]))
+            {
+                if !m.nonblocking {
+                    run.kill(d, key, 102, !m.cinematic_retirement, m.cinematic_retirement)?;
+                }
+            }
+            run.walk(d, d.rooms.iter().find(|r| r.map == *map).unwrap().cell)?;
+        }
+        let room = &d.rooms[run.room];
+        assert!(room.layers.iter().map(|l| l.map).eq(stages.iter().copied()));
+        app.db.checkpoint_solo(character, None, Some(&run))?;
+        s.solo = Some(run);
+        s.scene = Scene::Solo;
+        let mut used = std::collections::BTreeSet::new();
+        for index in 0..=stages.len() {
+            if index != 0 {
+                let [x, y] = room.cell;
+                let change = [x, y, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+                assert!(
+                    app.dispatch(&mut s, 45, &change, 103)?
+                        .iter()
+                        .any(|p| p.id == 29)
+                );
+                assert!(
+                    !app.dispatch(&mut s, 45, &change, 103)?
+                        .iter()
+                        .any(|p| p.id == 29)
+                );
+            }
+            app.dispatch(&mut s, 37, &[], 103)?;
+            let run = s.solo.as_ref().unwrap();
+            run.validate_route(d)?;
+            let map = run.current_map();
+            let actors = run.current_monsters(room);
+            for (key, m) in run.keys().to_vec().into_iter().zip(actors) {
+                assert!(used.insert(key));
+                if m.nonblocking {
+                    continue;
+                }
+                let mut body = u32::from(key).to_le_bytes().to_vec();
+                if m.cinematic_retirement {
+                    body.extend([255, 255]);
+                    body.resize(70, 0);
+                    body[68] = 7;
+                } else {
+                    body.extend(character.to_le_bytes());
+                }
+                app.dispatch(&mut s, 39, &body, 104)
+                    .with_context(|| format!("任务 {id} 地图 {map} 对象 {key}"))?;
+            }
+            let saved = app.db.solo_run(character, dungeon)?.unwrap();
+            saved.validate_route(d)?;
+            assert_eq!(saved.cleared.is_some(), index == stages.len(), "地图 {map}");
+            if map == objective {
+                assert_eq!(
+                    app.db.progress(character, quest_progress_id(id))?.completed,
+                    1
+                );
+                quest(&mut s, 33, id)?;
+                if index < stages.len() {
+                    assert!(quest(&mut s, 34, id).is_err());
+                }
+            }
+        }
+        app.dispatch(&mut s, 46, &[], 105)?;
+        quest(&mut s, 34, id).with_context(|| format!("领奖 {id}"))?;
+        assert!(app.completed_quests(character)?.contains(&u32::from(id)));
+        if id == 3191 {
+            assert!(
+                app.db
+                    .assets(character)?
+                    .items
+                    .iter()
+                    .any(|item| item.metadata["force_trade_attach"] == true)
+            );
+        }
+    }
+    let mut s = prepare(0, 21029)?;
+    s.loc = Location::new(39, 1, 1, 1);
+    quest(&mut s, 33, 21029)?;
+    assert_eq!(quest(&mut s, 34, 21029)?[0], quests::cinematic_claim(21029));
+    quest(&mut s, 31, 3193)?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_ACCEPTANCE_CONFIG 指定本地原始 PVF"]
+fn v50_behemoth_story_retirements() -> Result<()> {
+    let path = std::env::var_os("S9A5_PVF_ACCEPTANCE_CONFIG").unwrap();
+    let mut config = Config::load(std::path::Path::new(&path))?;
+    config.database = ":memory:".into();
+    config.solo_dungeon = None;
+    let app = App::fixture_from_config(&config)?;
+    for (id, maps) in [
+        (3197, [53358, 53359, 53361, 53362, 53363, 53364]),
+        (3199, [53365, 53366, 53367, 53368, 53370, 53371]),
+        (
+            3201,
+            [
+                100008777, 100008778, 100008779, 100008780, 100008781, 100008782,
+            ],
+        ),
+    ] {
+        let q = app.resources.quests.native_quests.get(id).unwrap();
+        let (dungeon, target) = app.resources.quests.story_room(q).unwrap();
+        let d = app.resources.solo_dungeons[&dungeon]
+            .iter()
+            .find(|r| r.story_quest() == Some(u32::from(id)))
+            .unwrap();
+        let mut run = Run::new(u64::from(id), 100, d);
+        for map in maps {
+            let room = d.rooms.iter().find(|r| r.map == map).unwrap();
+            if map != run.current_map() {
+                run.walk(d, room.cell)?;
+            }
+            run.loaded = true;
+            if map == target && id == 3201 {
+                assert_eq!(room.boss_retirement_threshold, 1);
+                let mut first = run.clone();
+                let key = run.keys()[room
+                    .monsters
+                    .iter()
+                    .position(|m| m.boss && !m.nonblocking)
+                    .unwrap()];
+                first.kill(d, key, 101, true, false)?;
+                for actor in &room.boss_retirements {
+                    assert!(first.defeated_actor(run.keys()[*actor as usize]));
+                }
+            }
+            for (key, m) in run.keys().to_vec().into_iter().zip(&room.monsters) {
+                if m.nonblocking && !m.cinematic_retirement {
+                    continue;
+                }
+                let death =
+                    run.kill(d, key, 102, !m.cinematic_retirement, m.cinematic_retirement)?;
+                if m.cinematic_retirement
+                    && let Some(death) = death
+                {
+                    assert!(death.drops.is_empty() && death.experience == 0);
+                }
+            }
+            run.validate_route(d)?;
+            assert_eq!(run.cleared.is_some(), map == target, "任务 {id} 地图 {map}");
+        }
+    }
+    Ok(())
+}

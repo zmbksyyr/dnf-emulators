@@ -235,23 +235,47 @@ impl SoloDungeon {
                 = maze.get(i..i + 6)? else { return None };
             (a == d && b == c && warps.next().is_none()).then_some((pair(a)?, pair(b)?))
         });
+        let clear = maze.iter().position(|(tag, _)| *tag == "[clear condition]")
+            .map(|i| match maze.get(i..i+3) {
+                Some([("[clear condition]", []), (kind @ ("[hunt boss]" | "[clear map]"), [id, count]),
+                      ("[/clear condition]", [])]) if positive(count) == Some(1)
+                          && entrance.maze_quest.is_some() => Ok((*kind, positive(id).context("清场目标无效")?)),
+                _ => bail!("未支持的剧情清场条件"),
+            }).transpose()?;
         ensure!(
-            !maze.iter().any(|(tag, values)| match *tag {
+            maze.iter().filter(|(tag, _)| *tag == "[clear condition]").count() <= 1
+            && !maze.iter().any(|(tag, values)| match *tag {
                 "[move map even enemy]" => !values.is_empty(),
                 "[warp map condition]" => !inactive_warp && tutorial_warp.is_none(),
-                "[clear condition]" | "[hell entrance]" => true,
+                "[hell entrance]" => true,
                 _ => false,
             }),
             "PVF 迷宫需要传送、特殊清图或带怪移动"
         );
         let grid = door_grid(field(maze, "[greed]"), width, height)?;
-        let (rows, rest) = field(maze, "[map specification]").as_chunks::<4>();
+        let specification = field(maze, "[map specification]");
+        let split = specification.iter().position(|value| word(value) == Some("layered")).unwrap_or(specification.len());
+        let (base_maps, layer_row) = specification.split_at(split);
+        let (rows, rest) = base_maps.as_chunks::<4>();
         ensure!(
             rest.is_empty() && (1..=MAX_ROOMS).contains(&rows.len()),
             "迷宫地图表长度无效"
         );
         let mut placements = Vec::with_capacity(rows.len());
-        let mut last_layer = None;
+        // layered 行的前三列是类型和格坐标，其后每个地图编号都是同格的下一层。
+        let mut stages = Vec::new();
+        if let [_, x, y, ids @ ..] = layer_row {
+            ensure!(coordinates(x, y) == Some(boss) && entrance.maze_quest.is_some()
+                && (1..=MAX_ROOMS).contains(&ids.len()) && (ids.len() == 1 || clear.is_some()),
+                "剧情分层声明缺少末房或清场条件");
+            for token in ids {
+                let id = positive(token).context("剧情分层编号无效")?;
+                let path = maps.get(&i32::try_from(id)?).context("剧情分层未登记")?;
+                stages.push((crate::towns::map_path(path).to_lowercase(), id));
+            }
+        } else {
+            ensure!(layer_row.is_empty() && clear.is_none(), "缺少剧情清场分层");
+        }
         for [kind, x, y, map] in rows {
             let cell = coordinates(x, y).context("地图坐标无效")?;
             let [x, y] = cell;
@@ -262,11 +286,6 @@ impl SoloDungeon {
                 .context("PVF 地图编号不存在")?;
             let path = crate::towns::map_path(path);
             let path = if path.is_ascii() { path } else { path.to_lowercase() };
-            if word(kind) == Some("layered") {
-                ensure!(cell == boss && entrance.maze_quest.is_some() && last_layer.is_none(), "只支持任务末房的单一过场层");
-                last_layer = Some((path, map));
-                continue;
-            }
             ensure!(word(kind) == Some(if cell == boss { "boss" } else { "map" })
                 || tutorial.is_some() && word(kind) == Some("map"), "迷宫存在未支持的地图声明");
             placements.push((path, cell, map));
@@ -278,7 +297,7 @@ impl SoloDungeon {
             placements.push((crate::towns::map_path(path), start, map));
         }
         let paths = placements.iter().map(|(path, _, _)| path)
-            .chain(last_layer.iter().map(|(path, _)| path));
+            .chain(stages.iter().map(|(path, _)| path));
         let scripts = preparation.maps.load(archive, paths)?;
         let mut rooms = BTreeMap::new();
         let mut off_map_door = false;
@@ -287,7 +306,7 @@ impl SoloDungeon {
             let tokens = &scripts[path.as_str()];
             // A registered story maze can explicitly borrow an intermediate map from another dungeon.
             let owner = (cell == boss || entrance.maze_quest.is_none()).then_some(config.id);
-            if tutorial.is_none() {
+            if tutorial.is_none() && entrance.maze_quest.is_none() {
                 actions::validate_allies(archive, tokens, &mut preparation.allies)
                     .with_context(|| format!("PVF 地图 {map} 的协助角色"))?;
             }
@@ -297,31 +316,54 @@ impl SoloDungeon {
                 monster_experience.as_ref(), &mut actors, &mut preparation.objects, tutorial.is_some())
                 .with_context(|| format!("PVF 地图 {map} 的场景对象"))?;
             let mut scene = maps::SceneScripts { archive, cache: &mut preparation.maps };
-            let layer = if cell == boss && let Some((layer_path, layer_map)) = &last_layer {
-                cinematic::validate_layer_entry(&mut scene, &path, map, tokens, &mut actors)?;
-                let layer_tokens = &scripts[layer_path.as_str()];
-                actions::validate_allies(scene.archive, layer_tokens, &mut preparation.allies)?;
-                ensure!(!crate::pvf::tokens::sections(layer_tokens).any(|(tag, rows)| tag == "[special passive object]" && !rows.is_empty()),
-                    "分层地图的场景对象尚未支持");
-                let monsters = read_monsters(layer_tokens, Some(config.id), basis, &monsters, monster_experience.as_ref(), false)?;
-                cinematic::validate(&mut scene, layer_path, *layer_map, layer_tokens, &monsters)?;
-                Some(Box::new(Layer { map: *layer_map, monsters }))
-            } else {
-                None
-            };
-            let boss_retirements = if tutorial.is_some() {
+            let mut layers = Vec::new();
+            if cell == boss && !stages.is_empty() {
+                if clear.is_some() {
+                    cinematic::story_stage(&mut scene, &path, map, tokens, &mut actors, false)?;
+                } else {
+                    cinematic::validate_layer_entry(&mut scene, &path, map, tokens, &mut actors)?;
+                }
+                // 从末尾向前分配，旧版单对象分层的键保持不变。
+                let mut offset = super::MAX_ROOM_MONSTERS;
+                for (i, (layer_path, layer_map)) in stages.iter().enumerate() {
+                    let layer_tokens = &scripts[layer_path.as_str()];
+                    ensure!(!crate::pvf::tokens::sections(layer_tokens).any(|(tag, rows)| tag == "[special passive object]" && !rows.is_empty()),
+                        "分层地图的场景对象尚未支持");
+                    let mut group = read_monsters(layer_tokens, Some(config.id), basis, &monsters, monster_experience.as_ref(), false)?;
+                    let last = i + 1 == stages.len();
+                    if let Some((kind, target)) = clear {
+                        cinematic::story_stage(&mut scene, layer_path, *layer_map, layer_tokens, &mut group, last)
+                            .with_context(|| format!("剧情分层 {layer_map}"))?;
+                        if last {
+                            ensure!(if kind == "[hunt boss]" {
+                                group.iter().any(|m| m.template == target && m.boss && !m.nonblocking)
+                            } else { *layer_map == target }, "剧情清场条件与末层不符");
+                        }
+                    } else {
+                        cinematic::validate(&mut scene, layer_path, *layer_map, layer_tokens, &group)?;
+                    }
+                    actions::characters(&mut scene, layer_tokens, &mut group, false)?;
+                    offset = offset.checked_sub(group.len()).context("剧情分层对象过多")?;
+                    layers.push(Layer {map:*layer_map, monsters:group, key_offset:offset});
+                }
+            }
+            let (boss_retirements, boss_retirement_threshold) = if tutorial.is_some() {
                 cinematic::classify_tutorial_objects(&mut scene, &path, tokens, &monsters, &mut actors)
                     .with_context(|| format!("PVF 地图 {map} 的教程对象"))?;
                 cinematic::validate_tutorial_retirements(&mut scene, &path, map, tokens, &mut actors, false)?;
-                actions::tutorial_characters(&mut scene, tokens, &mut actors)
+                actions::characters(&mut scene, tokens, &mut actors, true)
                     .with_context(|| format!("PVF 地图 {map} 的教程角色"))?;
-                Vec::new()
-            } else if layer.is_none() {
+                (Vec::new(), 0)
+            } else if layers.is_empty() {
                 actions::interpret(&mut scene, &path, map, tokens, &mut actors, cell == boss)
                     .with_context(|| format!("PVF 地图 {map} 的动作"))?
             } else {
-                Vec::new()
+                (Vec::new(), 0)
             };
+            if tutorial.is_none() && entrance.maze_quest.is_some() {
+                actions::characters(&mut scene, tokens, &mut actors, false)
+                    .with_context(|| format!("剧情地图 {map} 的协助角色"))?;
+            }
             let offset = usize::from(y) * usize::from(width) + usize::from(x);
             let mut exits = grid[offset];
             if !off_map_door && y > 0 && exits & 2 != 0 && grid[offset - usize::from(width)] == 8
@@ -346,8 +388,9 @@ impl SoloDungeon {
                 map,
                 exits: Some(exits),
                 monsters: actors,
-                layer,
+                layers,
                 boss_retirements,
+                boss_retirement_threshold,
                 object_rewards: room_object_rewards,
             };
             ensure!(rooms.insert(cell, room).is_none(), "同一迷宫格重复声明地图");

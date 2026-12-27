@@ -13,6 +13,8 @@ pub(crate) struct QuestIndex {
     pub(crate) solo_targets: BTreeMap<SoloObjective, Vec<(u32, u32, bool)>>,
     pub(crate) practice_milestones: Vec<(u32, u32, bool)>,
     pub(crate) client_quests: Vec<u32>,
+    pub(crate) history_only: BTreeMap<u32, u16>,
+    pub(crate) fame_from_level: Option<u8>,
     pub(crate) collection_kills: BTreeMap<(u32, u32), Vec<u32>>,
 }
 
@@ -25,7 +27,6 @@ fn story_dungeon(
     };
     let id = u32::from(quest.progress.client_quest?);
     (quest.epic
-        && quest.complete_npc.is_some()
         && dungeons.get(&dungeon)?.iter().any(|route| {
             route.story_quest() == Some(id)
                 && route
@@ -76,25 +77,32 @@ impl QuestIndex {
             .collect();
         let battle_speakers: std::collections::BTreeSet<_> = native_story_rooms
             .keys()
-            .filter_map(|&id| native_quests.get(id))
-            .flat_map(|previous| {
-                previous.related.iter().filter_map(|&id| {
-                    let next = native_quests.get(id)?;
-                    (native_story_rooms.contains_key(&id)
-                        && previous.complete_npc == Some(next.accept_npc)
-                        && previous
-                            .progress
-                            .client_quest
-                            .is_some_and(|id| next.requires_quest(id)))
-                    .then_some(id)
-                })
+            .flat_map(|&parent| {
+                native_quests
+                    .successors(parent)
+                    .iter()
+                    .map(move |&next| (parent, next))
+            })
+            .filter_map(|(parent, id)| {
+                let previous = native_quests.get(parent)?;
+                let next = native_quests.get(id)?;
+                (native_story_rooms.contains_key(&id)
+                    && previous.complete_npc == Some(next.accept_npc)
+                    && next.requires_quest(parent))
+                .then_some(id)
             })
             .collect();
         native_quests.retain(|id, quest| {
             let range = matches!(quest.objective, resources::quests::Objective::ReachTown(_));
-            (battle_speakers.contains(id) || town_shops.places_npc(quest.accept_npc))
+            let room_speaker =
+                native_story_rooms.contains_key(id) && quest.complete_npc == Some(quest.accept_npc);
+            (room_speaker
+                || battle_speakers.contains(id)
+                || town_shops.places_npc(quest.accept_npc))
                 && match quest.objective {
                     resources::quests::Objective::Meet(target) => town_shops.places_npc(target),
+                    Objective::Cinematic { town, area, npc, .. } => town_shops.places_npc_in((town, area), npc),
+                    Objective::Deliver(_) => quest.complete_npc.is_some(),
                     resources::quests::Objective::ReachTown(ref range) => {
                         town_shops.has_region((range.town, range.area))
                     }
@@ -106,7 +114,10 @@ impl QuestIndex {
                                 .flat_map(|dungeon| &dungeon.rooms)
                                 .any(|room| room.can_clear_map(map)),
                             SoloObjective::Clear { .. } => true,
-                            _ => false,
+                            SoloObjective::Kill { monster, .. } => variants
+                                .iter()
+                                .flat_map(|dungeon| &dungeon.rooms)
+                                .any(|room| room.enemies().any(|enemy| enemy.template == monster)),
                         }),
                     resources::quests::Objective::Collect { ref sources, .. } => {
                         sources.iter().any(|source| {
@@ -188,8 +199,39 @@ impl QuestIndex {
                     .map(|(_, quest)| quest.progress.id),
             )
             .collect();
+        // 本次未载入前置任务的副本时，原先交付过的记录仍可作为后续任务的凭据。
+        let mut history_only = BTreeMap::new();
+        for (&id, _) in native_quests.definitions() {
+            let script = &native_quests.scripts()[&id];
+            for &previous in script
+                .prerequisites
+                .iter()
+                .flatten()
+                .chain(&script.collisions)
+            {
+                if let Ok(previous) = u16::try_from(previous)
+                    && native_quests.scripts().contains_key(&previous)
+                    && native_quests.get(previous).is_none()
+                {
+                    history_only.insert(resources::quests::quest_progress_id(previous), previous);
+                }
+            }
+        }
+        for (id, _) in wire::equipment::SLOT_UNLOCK_QUESTS {
+            let key = resources::quests::quest_progress_id(id);
+            if !client_quests.contains(&key) {
+                history_only.insert(key, id);
+            }
+        }
+        let fame_from_level = native_quests
+            .definitions()
+            .filter(|(_, quest)| quest.minimum_fame > 0)
+            .map(|(_, quest)| quest.level.0)
+            .min();
         Ok(Self {
             native_quests,
+            history_only,
+            fame_from_level,
             story_rooms: native_story_rooms,
             solo_targets,
             practice_milestones,

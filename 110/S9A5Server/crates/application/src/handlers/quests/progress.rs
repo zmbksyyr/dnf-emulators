@@ -1,11 +1,5 @@
 use super::*;
 
-fn slot_unlock_progress_ids() -> impl Iterator<Item = u32> {
-    equipment::SLOT_UNLOCK_QUESTS
-        .iter()
-        .map(|&(quest, _)| quest_progress_id(quest))
-}
-
 pub(crate) struct QuestState {
     pub(crate) completed: Vec<u32>,
     pub(crate) active: Vec<u32>,
@@ -19,7 +13,7 @@ impl App {
             .client_quests
             .iter()
             .copied()
-            .chain(slot_unlock_progress_ids())
+            .chain(self.resources.quests.history_only.keys().copied())
     }
 
     pub(crate) fn character_quests(&self, role: &game::Role) -> Result<QuestState> {
@@ -27,17 +21,29 @@ impl App {
         self.quest_state(role, states)
     }
 
-    pub(super) fn quest_assets_needed(&self, states: &BTreeMap<u32, Progress>) -> bool {
-        states.iter().any(|(&id, progress)| {
-            progress.accepted && !progress.claimed && self.is_collection_quest(id)
-        })
+    pub(crate) fn quest_fame_needed(&self, role: &game::Role) -> bool {
+        self.resources
+            .quests
+            .fame_from_level
+            .is_some_and(|level| role.level >= level)
+    }
+
+    pub(super) fn quest_assets_needed(
+        &self,
+        role: &game::Role,
+        states: &BTreeMap<u32, Progress>,
+    ) -> bool {
+        self.quest_fame_needed(role)
+            || states.iter().any(|(&id, progress)| {
+                progress.accepted && !progress.claimed && self.is_collection_quest(id)
+            })
     }
 
     pub(crate) fn quest_snapshots(&self, character: u16) -> Result<[Packet; 3]> {
         let role = self.db.get(character)?;
         let quests = self.character_quests(&role)?;
         let assets = self
-            .quest_assets_needed(&quests.states)
+            .quest_assets_needed(&role, &quests.states)
             .then(|| self.db.assets(character))
             .transpose()?;
         self.project_quest_snapshots(&role, &quests, assets.as_ref())
@@ -53,8 +59,8 @@ impl App {
             character,
             &self.resources.quests.practice_milestones,
             &self.resources.quests.client_quests,
-            slot_unlock_progress_ids(),
-            |id| self.is_collection_quest(id),
+            self.resources.quests.history_only.keys().copied(),
+            |role, states| self.quest_assets_needed(role, states),
             |role, states, assets| {
                 let quests = self.quest_state(role, states)?;
                 self.project_quest_snapshots(role, &quests, assets)
@@ -68,10 +74,27 @@ impl App {
         quests: &QuestState,
         assets: Option<&Assets>,
     ) -> Result<[Packet; 3]> {
+        let active = self.active_quest_rows(&quests.states, assets)?;
+        let available = self.available_quests(role, quests, assets)?;
+        crate::projection::quests::snapshots(role.level, &quests.completed, &active, &available)
+    }
+
+    pub(crate) fn available_quests(
+        &self,
+        role: &game::Role,
+        quests: &QuestState,
+        assets: Option<&Assets>,
+    ) -> Result<Vec<u16>> {
+        let fame = if self.quest_fame_needed(role) {
+            self.quest_fame(role, assets.context("缺少任务名望所需的装备快照")?)
+        } else {
+            0
+        };
         let QuestState {
-            states, completed, ..
+            states,
+            completed,
+            active,
         } = quests;
-        let active = self.active_quest_rows(states, assets)?;
         let mut available = Vec::new();
         for (&id, progress) in states {
             let entry = self.client_quest_entry(id)?;
@@ -83,10 +106,9 @@ impl App {
             }
             let eligible = match self.resources.quests.native_quests.get(quest) {
                 Some(quest) => {
-                    self.native_quest_available(quest, role, completed)
-                        && quest
-                            .accept_collision
-                            .is_none_or(|other| active.iter().all(|&(id, _)| id != other))
+                    fame >= quest.minimum_fame
+                        && self.native_quest_available(quest, role, completed)
+                        && !quest.conflicts_with_active(active)
                 }
                 None => entry
                     .requires
@@ -96,7 +118,7 @@ impl App {
                 available.push(quest);
             }
         }
-        crate::projection::quests::snapshots(role.level, completed, &active, &available)
+        Ok(available)
     }
 
     fn client_quest_entry(&self, id: u32) -> Result<&Milestone> {
@@ -121,11 +143,8 @@ impl App {
         mut states: BTreeMap<u32, Progress>,
     ) -> Result<QuestState> {
         let (completed, active) = self.quest_lists(role, &states)?;
-        // Imported unlock receipts may be absent from the current objective catalogue.
-        for id in slot_unlock_progress_ids() {
-            if !self.resources.quests.client_quests.contains(&id) {
-                states.remove(&id);
-            }
+        for id in self.resources.quests.history_only.keys() {
+            states.remove(id);
         }
         Ok(QuestState {
             completed,
@@ -156,9 +175,10 @@ impl App {
             if !progress.claimed && !progress.accepted {
                 continue;
             }
-            if slot_unlock_progress_ids().any(|key| key == id)
-                && !self.resources.quests.client_quests.contains(&id)
-            {
+            if let Some(&quest) = self.resources.quests.history_only.get(&id) {
+                if progress.claimed && !completed.contains(&u32::from(quest)) {
+                    completed.push(quest.into());
+                }
                 continue;
             }
             if let Some(quest) = self.client_quest_entry(id)?.client_quest {
@@ -167,16 +187,6 @@ impl App {
                 } else {
                     active.push(quest.into());
                 }
-            }
-        }
-        // The slot completion flags also survive imports when the objective catalog lacks these quests.
-        for (quest, _) in equipment::SLOT_UNLOCK_QUESTS {
-            if !completed.contains(&u32::from(quest))
-                && states
-                    .get(&quest_progress_id(quest))
-                    .is_some_and(|progress| progress.claimed)
-            {
-                completed.push(quest.into());
             }
         }
         active.retain(|quest| !completed.contains(quest));
@@ -194,9 +204,10 @@ impl App {
                 let entry = self.client_quest_entry(id)?;
                 if let Some(quest) = entry.client_quest {
                     let remaining = if let Some((required, _)) = self.collection_sources(id) {
-                        game::quests::collection_remaining(
+                        self.item_quest_remaining(
+                            id,
+                            progress,
                             assets.context("缺少任务道具背包快照")?,
-                            &self.resources.items,
                             required,
                         )?
                     } else {

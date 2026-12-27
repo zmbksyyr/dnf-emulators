@@ -24,6 +24,7 @@ impl App {
             let awakening = native.and_then(|quest| quest.awakening);
             let mut awakened_reply = None;
             let mut character_rewards = Vec::new();
+            let mut inventory_state = None;
             if let Some(definition) = native.filter(|_| op != 32) {
                 if self
                     .validate_quest_request(session, &role, op, body, quest, definition, &states)?
@@ -31,6 +32,14 @@ impl App {
                     awakened_reply = Some(quests::awakened(quest, &role, 0)?);
                 }
                 let level = role.level;
+                if op == 31 && definition.minimum_fame > 0 {
+                    let assets = tx.assets()?;
+                    ensure!(
+                        self.quest_fame(&role, &assets) >= definition.minimum_fame,
+                        "角色名望未达到任务要求"
+                    );
+                    inventory_state = Some(assets);
+                }
                 if op == 34 {
                     character_rewards.extend(definition.rewards_for_character(role.job, role.grow));
                     gold = self
@@ -54,21 +63,48 @@ impl App {
             let collection = self
                 .collection_sources(entry.id)
                 .map(|(required, _)| required);
-            let mut inventory_state = None;
+            let delivery = native.is_some_and(|q| matches!(q.objective, Objective::Deliver(_)));
+            let item_claim = if delivery {
+                quests::delivery_claim
+            } else {
+                quests::collection_claim
+            };
             let mut reward = None;
             let mut growth = Vec::new();
             let mut collection_reply = collection
                 .filter(|_| op == 34)
-                .map(|_| quests::collection_claim(quest, &[]))
+                .map(|_| item_claim(quest, &[]))
                 .transpose()?;
             let saved = match op {
                 31 => tx.accept_quest(entry.id, entry.requires)?,
                 32 => tx.record_progress(entry.id, Progress::abandon)?,
+                33 if delivery => {
+                    let trigger = quests::delivery_trigger(body)?;
+                    let assets = tx.assets()?;
+                    let enough = game::quests::collection_remaining(
+                        &assets,
+                        &self.resources.items,
+                        collection.context("缺少交付材料")?,
+                    )? == 0;
+                    inventory_state = Some(assets);
+                    tx.record_progress(entry.id, |progress| {
+                        ensure!(progress.accepted && !progress.claimed, "任务未进行");
+                        match trigger {
+                            quests::DeliveryTrigger::Meet => {
+                                ensure!(enough, "会面所需道具不足");
+                                progress.completed = 1;
+                            }
+                            quests::DeliveryTrigger::Inventory if enough => (),
+                            _ => progress.completed = 0,
+                        }
+                        Ok(())
+                    })?
+                }
                 33 => {
                     if native.is_some_and(|quest| {
                         matches!(
                             quest.objective,
-                            Objective::Meet(_) | Objective::ReachTown(_)
+                            Objective::Meet(_) | Objective::ReachTown(_) | Objective::Cinematic { .. }
                         )
                     }) {
                         tx.record_progress(entry.id, |progress| {
@@ -90,13 +126,16 @@ impl App {
                         |progress, assets| {
                             ensure!(progress.accepted, "任务尚未接取");
                             if let Some(required) = collection {
+                                ensure!(
+                                    !delivery || progress.completed == entry.target,
+                                    "尚未与交付 NPC 会面"
+                                );
                                 let consumed = game::quests::consume_collection(
                                     assets,
                                     &self.resources.items,
                                     required,
                                 )?;
-                                collection_reply =
-                                    Some(quests::collection_claim(quest, &consumed)?);
+                                collection_reply = Some(item_claim(quest, &consumed)?);
                                 progress.completed = entry.target;
                             }
                             self.grant_quest_reward(
@@ -105,6 +144,7 @@ impl App {
                                 assets,
                                 gold,
                                 &character_rewards,
+                                native.is_some_and(|q| q.force_trade_attach),
                             )
                         },
                         (experience != 0 || awakening.is_some()).then_some(
@@ -132,7 +172,7 @@ impl App {
                 _ => anyhow::bail!("无效任务命令"),
             };
             states.insert(entry.id, saved);
-            if inventory_state.is_none() && self.quest_assets_needed(&states) {
+            if inventory_state.is_none() && self.quest_assets_needed(&role, &states) {
                 inventory_state = Some(tx.assets()?);
             }
             let assets = inventory_state.as_ref();
@@ -140,9 +180,10 @@ impl App {
                 if saved.claimed || !saved.accepted {
                     0
                 } else {
-                    game::quests::collection_remaining(
+                    self.item_quest_remaining(
+                        entry.id,
+                        &saved,
                         assets.context("缺少任务道具背包快照")?,
-                        &self.resources.items,
                         required,
                     )?
                 }
@@ -150,13 +191,14 @@ impl App {
                 entry.target.saturating_sub(saved.completed)
             };
             let response = awakened_reply.or(collection_reply).unwrap_or_else(|| {
-                if op == 34
-                    && native
-                        .is_some_and(|quest| matches!(quest.objective, Objective::ReachTown(_)))
-                {
-                    quests::range_claim(quest)
-                } else {
-                    quests::acknowledgment(op, quest, remaining)
+                match (op, native.map(|definition| &definition.objective)) {
+                    (34, Some(Objective::ReachTown(_))) => quests::range_claim(quest),
+                    (34, Some(Objective::Cinematic { .. })) => quests::cinematic_claim(quest),
+                    (34, Some(Objective::Battle(SoloObjective::Kill { .. }))) => {
+                        let script = &self.resources.quests.native_quests.scripts()[&quest];
+                        quests::hunt_claim(quest, script.condition == "[hunt enemy]")
+                    }
+                    _ => quests::acknowledgment(op, quest, remaining),
                 }
             });
             let mut packets = if awakening.is_some() && op == 34 {

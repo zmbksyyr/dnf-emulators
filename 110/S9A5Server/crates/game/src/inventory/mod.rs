@@ -261,7 +261,7 @@ impl Item {
             || self.metadata.as_object().is_some_and(|fields| {
                 !fields.is_empty()
                     && fields.iter().all(|(key, value)| match key.as_str() {
-                        "bound" => value.as_bool() == Some(true),
+                        "bound" | "force_trade_attach" => value.as_bool() == Some(true),
                         "reinforcement" => value.as_u64().is_some_and(|level| level <= 31),
                         "forging" => self.forging() > 0,
                         "dimensional" => self.dimensional_attribute() > 0,

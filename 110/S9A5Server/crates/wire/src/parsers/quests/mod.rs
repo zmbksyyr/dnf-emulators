@@ -34,6 +34,23 @@ pub fn is_range_confirmation(body: &[u8]) -> bool {
     body.get(4..) == Some(&[0; 5])
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum DeliveryTrigger {
+    Inventory,
+    Meet,
+    Reset,
+}
+
+pub fn delivery_trigger(body: &[u8]) -> Result<DeliveryTrigger> {
+    request_id(33, body)?;
+    match &body[4..] {
+        [16, 0, 0, 0, 0 | 1, 0] => Ok(DeliveryTrigger::Inventory),
+        [32, 0, 0, 0, 0, 0] => Ok(DeliveryTrigger::Meet),
+        [32, 0, 0, 0, 1, 0] => Ok(DeliveryTrigger::Reset),
+        _ => anyhow::bail!("无效的携带道具会面确认"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

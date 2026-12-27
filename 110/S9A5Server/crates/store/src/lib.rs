@@ -12,6 +12,7 @@ mod settings;
 mod shops;
 
 pub use characters::RosterEntry;
+pub use dungeons::BattleQuests;
 pub use database::{
     Database, Store, StoreError,
     diagnostics::{database_failure, observe_writes},

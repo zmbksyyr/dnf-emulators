@@ -5,7 +5,8 @@ impl App {
         if let Some(quest) = self.resources.quests.native_quests.by_progress_id(id) {
             return match &quest.objective {
                 Objective::Collect { items, sources } => Some((items, sources)),
-                Objective::Meet(_) | Objective::ReachTown(_) | Objective::Battle(_) => None,
+                Objective::Deliver(items) => Some((items, &[])),
+                Objective::Meet(_) | Objective::Cinematic { .. } | Objective::ReachTown(_) | Objective::Battle(_) => None,
             };
         }
         let objective = self
@@ -20,6 +21,31 @@ impl App {
 
     pub(crate) fn is_collection_quest(&self, id: u32) -> bool {
         self.collection_sources(id).is_some()
+    }
+
+    pub(super) fn item_quest_remaining(
+        &self,
+        id: u32,
+        progress: &Progress,
+        assets: &Assets,
+        required: &[RewardItem],
+    ) -> Result<u32> {
+        if self
+            .resources
+            .quests
+            .native_quests
+            .by_progress_id(id)
+            .is_some_and(|q| matches!(q.objective, Objective::Deliver(_)))
+        {
+            let mut missing = 0u32;
+            for item in required {
+                let definition = self.resources.items.get(item.template)?;
+                let held = game::quests::collection_held(assets, definition);
+                missing = missing.saturating_add(item.quantity.saturating_sub(held));
+            }
+            return Ok(quests::delivery_remaining(missing, progress.completed != 0));
+        }
+        game::quests::collection_remaining(assets, &self.resources.items, required)
     }
 
     pub(crate) fn grant_collection_items(

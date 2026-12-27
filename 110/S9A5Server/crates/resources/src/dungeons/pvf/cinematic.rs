@@ -8,16 +8,16 @@ pub(super) fn validate(
     scene: &mut SceneScripts<'_>, map_path: &str, map_id: u32, map: &[Token], actors: &[Monster],
 ) -> Result<()> {
     let movie = startup_movie(scene, map_path, map)?;
-    validate_movie(&movie, map_id, actors, false).map(drop)
+    validate_movie(&movie, map_id, actors, false, false).map(drop)
 }
 
 pub(super) fn validate_layer_entry(
     scene: &mut SceneScripts<'_>, map_path: &str, map_id: u32, map: &[Token], actors: &mut [Monster],
 ) -> Result<()> {
     let movie = startup_movie(scene, map_path, map)?;
-    let retired = validate_movie(&movie, map_id, actors, true)?;
+    let retired = validate_movie(&movie, map_id, actors, true, false)?;
     let fields = sections(&movie).collect::<Vec<_>>();
-    for actor in actors.iter_mut().filter(|actor| actor.cinematic_retirement && !retired.contains(&actor.ordinal)) {
+    for actor in actors.iter_mut().filter(|actor| actor.cinematic_retirement && !retired.contains_key(&actor.ordinal)) {
         let controls_actor = fields.windows(4).any(|fields| match fields {
             [("[ACTOR]", []), ("[TYPE]", []), ("[MONSTER]", []), ("[INDEX]", [id])] => integer(id) == i32::try_from(actor.ordinal).ok(),
             _ => false,
@@ -160,7 +160,8 @@ pub(super) fn validate_tutorial_retirements(
                 if required.contains(&index) {
                     ensure!(without_reward, "过场撤场应无战斗奖励");
                     retired.insert(index);
-                } else if classify_neutral_display && without_reward
+                } else if classify_neutral_display && integer(reward) == Some(0)
+                    && matches!(integer(visible), Some(0 | 1))
                     && let Some(actor) = actors.get_mut(index as usize)
                         .filter(|actor| actor.ordinal == index && actor.nonblocking)
                 {
@@ -239,7 +240,43 @@ pub(super) fn read_movie(scene: &mut SceneScripts<'_>, movie: &Token) -> Result<
     scene.read(&path)
 }
 
-fn validate_movie(movie: &[Token], map_id: u32, actors: &[Monster], layer: bool) -> Result<BTreeSet<u32>> {
+/// 同格剧情允许起始演出直接切层，或在真实首领死亡后由 ACT 触发切层。
+pub(super) fn story_stage(
+    scene: &mut SceneScripts<'_>, path: &str, map: u32, tokens: &[Token], actors: &mut [Monster], last: bool,
+) -> Result<()> {
+    let action = map_action(scene, path, tokens)?;
+    let fields = sections(&action).collect::<Vec<_>>();
+    let blocks = fields.split_inclusive(|(tag, _)| matches!(*tag, "[/TRIGGER]" | "[/BEHAVIOR]"))
+        .collect::<Vec<_>>();
+    if let [start, intro, trigger, finish] = blocks.as_slice() {
+        let boss = actors.iter().find(|m| m.boss && !m.nonblocking && !m.cinematic_retirement)
+            .context("切层缺少战斗首领")?;
+        let copies = actors.iter().filter(|m| m.nonblocking && m.template == boss.template).count();
+        ensure!(!last && super::actions::startup(start)
+            && super::actions::defeated(trigger, 1, copies) == Some(boss.template), "切层首领触发条件不符");
+        for (behavior, change) in [(intro, false), (finish, true)] {
+            let id = super::actions::movie(behavior).context("切层过场未登记")?;
+            let movie = read_movie(scene, id)?;
+            ensure!(validate_movie(&movie, map, actors, change, true)?.is_empty(), "战斗切层不能额外撤场");
+        }
+        return Ok(());
+    }
+    ensure!(actors.iter().all(|a| a.nonblocking || a.cinematic_retirement), "演出层不能跳过普通敌人");
+    let movie = startup_movie(scene, path, tokens)?;
+    let destroyed = validate_movie(&movie, map, actors, !last, true)?;
+    for actor in actors {
+        let reward = destroyed.get(&actor.ordinal);
+        actor.nonblocking = reward.is_none();
+        actor.cinematic_retirement = reward != Some(&true);
+        if actor.cinematic_retirement {
+            actor.experience = 0;
+        }
+    }
+    ensure!(!last || !destroyed.is_empty(), "剧情末层缺少清场对象");
+    Ok(())
+}
+
+pub(super) fn validate_movie(movie: &[Token], map_id: u32, actors: &[Monster], layer: bool, story: bool) -> Result<BTreeMap<u32, bool>> {
     let fields = sections(&movie).collect::<Vec<_>>();
     let maps: Vec<_> = fields.iter().filter_map(|(tag, values)| (*tag == "[MAP]").then_some(*values)).collect();
     ensure!(matches!(maps.as_slice(), [[id]] if integer(id) == i32::try_from(map_id).ok())
@@ -252,13 +289,14 @@ fn validate_movie(movie: &[Token], map_id: u32, actors: &[Monster], layer: bool)
         let [("[CHANGE MAP]", []), ("[X MIN]", [x1]), ("[X MAX]", [x2]), ("[Y MIN]", [y1]),
             ("[Y MAX]", [y2]), ("[Z MIN]", [z1]), ("[Z MAX]", [z2]), ("[CHARACTER VIEW]", [visible]),
             ("[/CHANGE MAP]", [])] = change else { anyhow::bail!("过场切层参数无效") };
-        ensure!([x1, x2, y1, y2, z1, z2].into_iter().all(|value| integer(value) == Some(0))
+        ensure!([(x1, x2), (y1, y2), (z1, z2)].into_iter().all(|(lo, hi)|
+            integer(lo).is_some_and(|v| (story || v == 0) && integer(hi) == Some(v)))
             && integer(visible) == Some(1)
             && !fields[*index..].iter().any(|(tag, _)| *tag == "[DESTROY]"), "过场切层顺序或位置无效");
     } else {
         ensure!(moves.is_empty(), "非分层过场不能切换地图");
     }
-    let mut retired = BTreeSet::new();
+    let mut retired = BTreeMap::new();
     for behavior in fields.split(|(tag, _)| *tag == "[BEHAVIOR]").skip(1) {
         let end = behavior.iter().position(|(tag, _)| *tag == "[/BEHAVIOR]").context("过场动作缺少结束标签")?;
         let behavior = &behavior[..end];
@@ -271,7 +309,8 @@ fn validate_movie(movie: &[Token], map_id: u32, actors: &[Monster], layer: bool)
         ])) = behavior.split_last_chunk::<4>() else {
             anyhow::bail!("不支持此过场对象撤场动作");
         };
-        ensure!(integer(visible) == Some(0) && integer(reward) == Some(0), "过场撤场必须无战斗奖励");
+        let rewarded = story && integer(visible) == Some(1) && integer(reward) == Some(1);
+        ensure!(rewarded || integer(visible) == Some(0) && integer(reward) == Some(0), "过场撤场奖励标记无效");
         let targets = if let Some(group) = actor_group(target) {
             group
         } else {
@@ -290,14 +329,15 @@ fn validate_movie(movie: &[Token], map_id: u32, actors: &[Monster], layer: bool)
             let actor = matching.next().context("过场撤场对象未在房间登记")?;
             ensure!(matching.next().is_none() && (actor.nonblocking || actor.cinematic_retirement),
                 "过场撤场不得跳过战斗对象");
-            if layer || actor.cinematic_retirement {
-                retired.insert(actor.ordinal);
+            if story || layer || actor.cinematic_retirement {
+                ensure!(!rewarded || !actor.boss, "不支持演出击杀奖励首领");
+                retired.insert(actor.ordinal, rewarded);
             }
         }
     }
-    if layer {
+    if !story && layer {
         ensure!(!retired.is_empty(), "切层前需要原始过场撤场记录");
-    } else {
+    } else if !story {
         ensure!(retired.len() == actors.iter().filter(|actor| actor.cinematic_retirement).count(),
             "过场必须覆盖所有需要撤场的对象");
     }

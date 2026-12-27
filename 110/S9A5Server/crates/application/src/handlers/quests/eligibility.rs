@@ -1,6 +1,14 @@
 use super::*;
 
 impl App {
+    pub(super) fn quest_fame(&self, role: &game::Role, assets: &Assets) -> u32 {
+        role.fame(
+            &self.resources.catalog,
+            &self.resources.items,
+            assets.fame_equipment(),
+        )
+    }
+
     pub(super) fn native_quest_available(
         &self,
         quest: &Quest,
@@ -50,8 +58,7 @@ impl App {
                 .filter_map(|route| route.story_quest().and_then(|id| u16::try_from(id).ok()))
                 .filter_map(|id| self.resources.quests.native_quests.get(id))
                 .find(|previous| {
-                    previous.related.contains(&quest)
-                        && previous.complete_npc == Some(definition.accept_npc)
+                    previous.complete_npc == Some(definition.accept_npc)
                         && previous
                             .progress
                             .client_quest
@@ -84,6 +91,20 @@ impl App {
             31 => None,
             33 => match definition.objective {
                 Objective::Meet(target) => Some(target),
+                Objective::Cinematic {
+                    town, area, npc, ..
+                } => {
+                    ensure!(
+                        quests::is_range_confirmation(body)
+                            && session.town_region() == Some((town, area)),
+                        "城镇过场确认不在指定区域或格式错误"
+                    );
+                    Some(npc)
+                }
+                Objective::Deliver(_) => (quests::delivery_trigger(body)?
+                    == quests::DeliveryTrigger::Meet)
+                    .then_some(definition.complete_npc)
+                    .flatten(),
                 Objective::Battle(_) | Objective::Collect { .. } => definition.complete_npc,
                 Objective::ReachTown(ref range) => {
                     ensure!(
@@ -131,9 +152,7 @@ impl App {
         }
         if op == 31 {
             ensure!(
-                definition
-                    .accept_collision
-                    .is_none_or(|other| !active.contains(&u32::from(other))),
+                !definition.conflicts_with_active(&active),
                 "互斥任务正在进行"
             );
         }

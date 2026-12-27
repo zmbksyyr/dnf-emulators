@@ -23,7 +23,13 @@ impl App {
         reward: Reward,
     ) -> (
         bool,
-        impl FnOnce(&mut Role, &mut Experience, &[(u8, u32)]) -> Result<Vec<Packet>> + '_,
+        impl FnOnce(
+            &mut Role,
+            &mut Experience,
+            &[(u8, u32)],
+            store::BattleQuests<'_>,
+        ) -> Result<Vec<Packet>>
+        + '_,
     ) {
         let benefits = self
             .dungeon_benefits
@@ -34,7 +40,7 @@ impl App {
             Reward::Kill { .. } => self.resources.equipment_experience,
             Reward::Clear { .. } => benefits.avatar_bp != 0 || benefits.creature_bp != 0,
         };
-        (inspect, move |role, ledger, worn| {
+        (inspect, move |role, ledger, worn, quests| {
             let rules = Rules {
                 catalog: &self.resources.catalog,
                 items: &self.resources.items,
@@ -45,11 +51,22 @@ impl App {
             if amount == 0 && matches!(reward, Reward::Kill { .. }) {
                 return Ok(Vec::new());
             }
-            crate::projection::experience::experience(
+            let mut packets = crate::projection::experience::experience(
                 role,
                 &self.resources.catalog,
                 old_level != role.level,
-            )
+            )?;
+            if old_level != role.level && !self.resources.quests.client_quests.is_empty() {
+                let states = quests.progress(self.quest_progress_ids())?;
+                let state = self.quest_state(role, states)?;
+                let assets = self
+                    .quest_fame_needed(role)
+                    .then(|| quests.assets())
+                    .transpose()?;
+                let available = self.available_quests(role, &state, assets.as_ref())?;
+                packets.push(wire::quests::available(role.level, &available)?);
+            }
+            Ok(packets)
         })
     }
 }

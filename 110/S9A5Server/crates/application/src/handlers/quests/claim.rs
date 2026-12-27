@@ -8,6 +8,7 @@ impl App {
         assets: &mut Assets,
         gold: i64,
         character_rewards: &[&RewardItem],
+        force_trade_attach: bool,
     ) -> Result<()> {
         let mut amounts = BTreeMap::<u32, u64>::new();
         for item in entry.items.iter().chain(character_rewards.iter().copied()) {
@@ -22,7 +23,12 @@ impl App {
                 definition.client_material.is_some() || definition.ordinary_shop_equipment(),
                 "职业任务奖励无法投影到主背包"
             );
-            assets.grant(definition, item.quantity, serde_json::Value::Null)?;
+            let metadata = if force_trade_attach && definition.ordinary_shop_equipment() {
+                serde_json::json!({"force_trade_attach":true})
+            } else {
+                serde_json::Value::Null
+            };
+            assets.grant(definition, item.quantity, metadata)?;
         }
         for (template, expected) in amounts {
             ensure!(

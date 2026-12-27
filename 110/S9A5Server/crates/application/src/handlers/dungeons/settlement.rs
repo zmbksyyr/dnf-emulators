@@ -91,8 +91,8 @@ impl App {
             let (inspect, award) = self.battle_award(character, at, reward);
             let (role, updates) =
                 self.db
-                    .settle_solo(character, before, after, inspect, |role, ledger, worn| {
-                        let growth = award(role, ledger, worn)?;
+                    .settle_solo(character, before, after, inspect, |role, ledger, worn, quests| {
+                        let growth = award(role, ledger, worn, quests)?;
                         let mut result =
                             Vec::from(crate::projection::dungeons::settlement(started, at, ledger));
                         result.extend(growth);

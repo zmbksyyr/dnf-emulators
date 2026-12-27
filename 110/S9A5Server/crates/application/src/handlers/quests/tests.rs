@@ -166,15 +166,8 @@ fn v50_solo_quest_claim_is_scoped_and_replay_safe() {
             .complete_npc,
         Some(1250)
     );
-    assert_eq!(
-        app.resources
-            .quests
-            .native_quests
-            .get(3170)
-            .unwrap()
-            .accept_npc,
-        1250
-    );
+    let followup = app.resources.quests.native_quests.get(3170).unwrap();
+    assert_eq!(followup.accept_npc, 1250);
     for (slot, previous_id, id, dungeon_id, maze, map) in [
         (0, 3146, 3147, 6, 1, 76146),
         (1, 3151, 3154, 1000, 2, 76196),
@@ -188,7 +181,11 @@ fn v50_solo_quest_claim_is_scoped_and_replay_safe() {
         let role = app
             .db
             .change(character, |role| {
-                role.level = quest.level.0;
+                role.level = if id == 3169 {
+                    quest.level.0.max(followup.level.0)
+                } else {
+                    quest.level.0
+                };
                 role.experience =
                     Some(app.resources.catalog.experience[usize::from(role.level - 1)]);
                 role.skills.clear();
@@ -247,6 +244,24 @@ fn v50_solo_quest_claim_is_scoped_and_replay_safe() {
         unavailable.solo.as_mut().unwrap().loaded = true;
         unavailable.solo.as_mut().unwrap().dead = true;
         assert!(app.dispatch(&mut unavailable, 34, &body, 104).is_err());
+        let can_follow = |session: &Session| {
+            let role = app.db.get(character).unwrap();
+            let states = app.character_quests(&role).unwrap().states;
+            app.validate_quest_request(
+                session,
+                &role,
+                31,
+                &[31, 0, 0x62, 0x0c],
+                3170,
+                followup,
+                &states,
+            )
+        };
+        if id == 3169 {
+            let mut settled = session.clone();
+            settled.solo.as_mut().unwrap().settled = true;
+            assert!(can_follow(&settled).is_err());
+        }
         let before = app.db.assets(character).unwrap();
         let response = app.dispatch(&mut session, 34, &body, 105).unwrap();
         assert_eq!(response[0], quests::acknowledgment(34, id, 0));
@@ -278,6 +293,37 @@ fn v50_solo_quest_claim_is_scoped_and_replay_safe() {
                     .sum::<u32>()
             };
             assert_eq!(heart_quantity(&assets), heart_quantity(&before) + 1);
+            let packet = |id| {
+                &response
+                    .iter()
+                    .find(|p| p.kind == 0 && p.id == id)
+                    .unwrap()
+                    .body
+            };
+            assert!(
+                quests::known_completed(packet(342))
+                    .unwrap()
+                    .contains(&3169)
+            );
+            // N21 的可接列表采用变长整数编码，3170 编码为 E2 18。
+            assert!(
+                packet(21)[4..]
+                    .split_inclusive(|b| b & 0x80 == 0)
+                    .any(|v| v == [0xe2, 0x18])
+            );
+            let active = packet(291);
+            assert!(
+                active[2..active.len() - 8]
+                    .chunks_exact(6)
+                    .all(|row| row[..2] != 3170u16.to_le_bytes())
+            );
+            assert!(can_follow(&session).is_err());
+            session.solo.as_mut().unwrap().settled = true;
+            can_follow(&session).unwrap();
+            assert_eq!(
+                app.db.progress(character, followup.progress.id).unwrap(),
+                Progress::default()
+            );
         }
         let role = app.db.get(character).unwrap();
         let response = app.dispatch(&mut session, 34, &body, 106).unwrap();

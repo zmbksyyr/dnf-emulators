@@ -140,8 +140,8 @@ impl Store {
         character: u16,
         milestones: &[(u32, u32, bool)],
         visible: &[u32],
-        unlocks: impl IntoIterator<Item = u32>,
-        is_collection: impl Fn(u32) -> bool,
+        history: impl IntoIterator<Item = u32>,
+        needs_assets: impl FnOnce(&game::Role, &BTreeMap<u32, Progress>) -> bool,
         project: impl FnOnce(&game::Role, BTreeMap<u32, Progress>, Option<&Assets>) -> Result<T>,
     ) -> Result<Option<T>> {
         if milestones.is_empty() {
@@ -157,11 +157,9 @@ impl Store {
                     tx,
                     self.account_id(),
                     character,
-                    visible.iter().copied().chain(unlocks),
+                    visible.iter().copied().chain(history),
                 )?;
-                let assets = states
-                    .iter()
-                    .any(|(&id, state)| state.accepted && !state.claimed && is_collection(id))
+                let assets = needs_assets(&role, &states)
                     .then(|| inventory::load(tx, self.asset_scope(), character))
                     .transpose()?;
                 Some(project(&role, states, assets.as_ref())?)
