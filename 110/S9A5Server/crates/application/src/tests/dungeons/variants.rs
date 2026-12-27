@@ -45,7 +45,7 @@ fn finish(app: &App, s: &mut Session) -> Result<()> {
 #[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本原始 PVF"]
 fn v50_ordinary_variants_keep_the_selected_maze_on_resume_and_retry() -> Result<()> {
     const DUNGEON: u32 = 7153;
-    let app = App::fixture_from_config(&Config {
+    let mut app = App::fixture_from_config(&Config {
         database: ":memory:".into(),
         pvf: Some(crate::PvfConfig {
             path: std::env::var_os("S9A5_PVF_INPUT").unwrap().into(),
@@ -57,6 +57,15 @@ fn v50_ordinary_variants_keep_the_selected_maze_on_resume_and_retry() -> Result<
         ]))?),
         ..Config::default()
     })?;
+    // 能源中心城镇门还要求已经完成 3697。
+    let history = app.wire.characters[1]
+        .town
+        .iter_mut()
+        .find(|p| p.id == 342)
+        .unwrap();
+    let count = u32at(&history.body, 0)? + 1;
+    history.body[..4].copy_from_slice(&count.to_le_bytes());
+    history.body.extend(3697u32.to_le_bytes());
     let routes = &app.resources.solo_dungeons[&DUNGEON];
     let target = routes
         .iter()

@@ -80,11 +80,14 @@ fn v50_circulation_discovers_each_ordinary_maze_and_preserves_its_gate() -> Resu
         let gated = &routes[&(7151, maze)];
         assert!(gated.matches_selection(15));
         assert!(!gated.allows_entry(110, &[], &[]));
-        assert!(gated.allows_entry(110, &[3587], &[]));
+        assert!(!gated.allows_entry(110, &[3587], &[]));
+        assert!(!gated.allows_entry(110, &[3554], &[]));
+        assert!(gated.allows_entry(110, &[3554, 3587], &[]));
         let plain = &routes[&(7153, maze)];
         assert!(plain.matches_selection(19));
-        assert!(!plain.allows_entry(74, &[], &[]));
-        assert!(plain.allows_entry(75, &[], &[]));
+        assert!(!plain.allows_entry(110, &[], &[]));
+        assert!(!plain.allows_entry(74, &[3697], &[]));
+        assert!(plain.allows_entry(75, &[3697], &[]));
         assert_eq!(plain.maximum_difficulty(), 0);
         assert_eq!(plain.story_quest(), None);
         assert_eq!((plain.rooms.len(), plain.rooms[0].map), (9, 311260));
