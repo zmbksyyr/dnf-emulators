@@ -3,6 +3,127 @@ use crate::{App, Config, PvfConfig};
 use resources::dungeons::Layer;
 use std::sync::Arc;
 
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对替代 NPC 直接引用的任务进度"]
+fn native_alternative_npc_history() -> Result<()> {
+    use crate::{session::Session, tests::login};
+    use game::{Repository, inventory::AssetRepository, quests::ProgressRepository};
+    use resources::quests::quest_progress_id;
+    use wire::{quests, town::Location};
+
+    let path = std::env::var_os("S9A5_PVF_INPUT")
+        .context("缺少 PVF")?
+        .into();
+    let mut app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(PvfConfig { path }),
+        ..Config::default()
+    })?;
+    // 只保留会面任务，条件任务仍有脚本和旧档进度，本次没有可接定义。
+    let mut native = std::mem::take(&mut app.resources.quests.native_quests);
+    native.retain(|&id, _| id == 8672);
+    app.resources.quests = QuestIndex::build(
+        native,
+        &app.resources.milestones,
+        &app.resources.solo_dungeons,
+        &app.resources.town_shops,
+        &app.wire,
+    )?;
+    let index = &app.resources.quests;
+    let quest = index.native_quests.get(8672).context("缺少会面任务")?;
+    assert!(!quest.requires_quest(13434));
+    let gate = quest_progress_id(13434);
+    assert_eq!(index.history_only.get(&gate), Some(&13434));
+    assert!(!index.client_quests.contains(&gate));
+    // 8672 切换接取人，实际会面和交付人仍是 618。
+    let origin = quest.accept_npc;
+    let replacement = quest.npc(origin, &[13434]);
+    assert_ne!(origin, replacement);
+    assert!(matches!(quest.objective, Objective::Meet(618)));
+    assert_eq!(quest.complete_npc, Some(618));
+    assert_eq!(quest.npc(618, &[13434]), 618);
+    eprintln!("8672 接取人 {origin} → {replacement}, 会面 618, 引导 {:?}", quest.meeting_guide);
+    let history = app.wire.characters[1]
+        .town
+        .iter_mut()
+        .find(|p| p.id == 342)
+        .unwrap();
+    *history = quests::completed(&[3514, 3616, 12122, 13433])?;
+    let role = app.db.role_at_slot(1)?;
+    let claim = |id| {
+        app.db.record_progress(id, gate, |p| {
+            p.claimed = true;
+            Ok(())
+        })
+    };
+    claim(app.db.role_at_slot(2)?.id)?;
+    app.db.accept_quest(role.id, gate, None)?;
+    let (mut s, _) = login(&app, 11, 1);
+    let send = |s: &mut Session, op: u16, id: u16, tail: &[u8]| {
+        let mut body = op.to_le_bytes().to_vec();
+        body.extend(id.to_le_bytes());
+        body.extend(tail);
+        app.dispatch(s, op, &body, 105)
+    };
+    let prior = app.db.progress(role.id, gate)?;
+    assert!(send(&mut s, 31, 13434, &[])?.is_empty());
+    assert_eq!(app.db.progress(role.id, gate)?, prior);
+    send(&mut s, 31, 8672, &[]).context("会面任务应可独立接取")?;
+    let state = app.character_quests(&role)?;
+    assert!(!state.completed.contains(&13434));
+    assert_eq!(state.active, [8672]);
+    assert_eq!(quest.npc(origin, &state.completed), origin);
+
+    claim(role.id)?;
+    let (mut s, packets) = login(&app, 11, 1);
+    let state = app.character_quests(&role)?;
+    assert_eq!(quest.npc(origin, &state.completed), replacement);
+    assert!(packets.contains(&quests::active_progress(&[(8672, 1)])?));
+    assert!(packets.contains(&quests::completed(&state.completed)?));
+    let shops = &app.resources.town_shops;
+    let (town, area, npc) = if let Some(guide) = quest.meeting_guide {
+        guide
+    } else {
+        let (town, area) = shops
+            .quest_npc_regions(618, role.level, &state.completed, &state.active)
+            .next()
+            .context("会面 NPC 618 缺少开放地点")?;
+        (town, area, 618)
+    };
+    let [x, y] = shops
+        .quest_npc_positions((town, area), npc, role.level, &state.completed, &state.active)
+        .next()
+        .context("缺少会面 NPC 位置")?;
+    let wrong = s.loc;
+    assert_ne!(s.town_region(), Some((town, area)));
+    let target = Location::new(town, area, x.try_into()?, y.try_into()?);
+    let receipt = [255, 255, 1, 0, 255, 255];
+    assert!(send(&mut s, 33, 8672, &[0; 5]).is_err());
+    s.loc = target;
+    send(&mut s, 33, 8672, &[0; 5])?;
+    s.loc = wrong;
+    assert!(send(&mut s, 34, 8672, &receipt).is_err());
+    assert!(!app.db.progress(role.id, quest.progress.id)?.claimed);
+    s.loc = target;
+    send(&mut s, 34, 8672, &receipt)?;
+    assert!(app.db.progress(role.id, quest.progress.id)?.claimed);
+    let saved = app.db.assets(role.id)?;
+    send(&mut s, 34, 8672, &receipt)?;
+    assert_eq!(app.db.assets(role.id)?, saved);
+    // 同键调试进度不能成为替代 NPC 的历史凭据。
+    let debug = serde_json::json!([{"id":gate,"name":"独立进度","target":1,"gold":1}]);
+    let milestones = MilestoneCatalog::parse(&serde_json::to_vec(&debug)?, &app.resources.items)?;
+    let mixed = QuestIndex::build(
+        std::mem::take(&mut app.resources.quests.native_quests),
+        &milestones,
+        &app.resources.solo_dungeons,
+        &app.resources.town_shops,
+        &app.wire,
+    )?;
+    assert!(!mixed.history_only.contains_key(&gate));
+    Ok(())
+}
+
 fn source(monster: u32, template: u32, max_held: Option<u32>) -> MonsterReward {
     MonsterReward {
         dungeon: 7,
