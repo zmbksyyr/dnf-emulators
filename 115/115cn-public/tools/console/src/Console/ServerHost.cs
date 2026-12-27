@@ -51,7 +51,7 @@ internal static class ServerHost
             WorkingDirectory = p.ServerRoot, UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
             StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
         };
-        info.Environment["DNF115CN_TUTORIAL_SKIP"] = "1"; // 和旧管理器一致，见 Cn115TutorialSkip
+        info.Environment.Remove("DNF115CN_TUTORIAL_SKIP"); // 使用自修版原生序章
         using var server = new Process { StartInfo = info };
         server.OutputDataReceived += (_, e) => Write(e.Data);
         server.ErrorDataReceived += (_, e) => Write(e.Data);

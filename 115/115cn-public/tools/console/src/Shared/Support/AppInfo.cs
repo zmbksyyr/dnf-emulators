@@ -6,6 +6,13 @@ namespace Dnf115;
 internal static class AppInfo
 {
     public static string CurrentText { get; } = (typeof(AppInfo).Assembly.GetName().Version ?? new Version(0, 0, 0)).ToString(3);
+    // Windows 文件版本及旧版签名清单只接受三段数字。UI 使用日期和当日序号。
+    public static string DisplayVersion(string value)
+    {
+        if (!Version.TryParse(value, out var v) || v.Major < 2000 || v.Major > 9999 ||
+            v.Minor < 101 || v.Minor > 1231 || v.Build < 1 || v.Revision >= 0) return value;
+        return FormattableString.Invariant($"{v.Major:D4}{v.Minor:D4}_{v.Build:D2}");
+    }
     public static string ExecutablePath => Process.GetCurrentProcess().MainModule?.FileName ?? throw new InvalidOperationException("找不到程序自己的路径。");
 
     public static bool TryDelete(string path)

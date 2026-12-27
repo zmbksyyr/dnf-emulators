@@ -95,7 +95,7 @@ internal sealed class LoginWindow : Stage
         SetBackground("bg", () => _pack?.Background is { } image ? Image.FromStream(new MemoryStream(image))
             : DefaultBackground());
         _tick.Tick += (_, _) => Tick();
-        Shown += (_, _) => { Say($"登录器 {AppInfo.CurrentText} 打开"); FocusInput(_s.Account.Length == 0 ? "account" : "password"); };
+        Shown += (_, _) => { Say($"登录器 {AppInfo.DisplayVersion(AppInfo.CurrentText)} 打开"); FocusInput(_s.Account.Length == 0 ? "account" : "password"); };
         Rebuild();
         _tick.Start();
     }
@@ -306,7 +306,7 @@ internal sealed class LoginWindow : Stage
             };
             string runtime; lock (_log) runtime = string.Join("\r\n", _log);
             string path = Path.Combine(_home, $"DOF115台改登录器诊断包_{DateTime.Now:yyyyMMdd_HHmm}.zip");
-            DiagnosticsPack.Create(path, "DOF 115 台改登录器", AppInfo.CurrentText, runtime, info,
+            DiagnosticsPack.Create(path, "DOF 115 台改登录器", AppInfo.DisplayVersion(AppInfo.CurrentText), runtime, info,
                 Tail.Read(new[] { CrashLog.FilePath(_home) }), new[] { Value("password"), _s.SavedPassword, account }.Concat(_games.Select(g => g.Account)).ToArray());
             Process.Start("explorer.exe", $"/select,\"{path}\"");
             _note = "诊断包已导出，请发给服主"; Rebuild();

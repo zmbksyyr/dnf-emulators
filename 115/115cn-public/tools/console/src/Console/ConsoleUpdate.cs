@@ -9,14 +9,14 @@ using System.Text.Json;
 namespace Dnf115;
 
 // 清单不接受下载地址、目标文件名或命令。
-internal sealed record UpdateRelease(string Version, long Size, string Sha256, byte[] Signature)
+internal sealed record UpdateRelease(string Version, long Size, string Sha256, byte[] Signature, int Format = 1)
 {
     internal byte[] SigningData() => Encoding.UTF8.GetBytes(FormattableString.Invariant(
-        $"DNF115-console-update-v1\n{Version}\n{Size}\n{Sha256}\n"));
+        $"DNF115-console-update-v{Format}\n{Version}\n{Size}\n{Sha256}\n"));
 
     public System.Version Verify(byte[] key)
     {
-        if (!System.Version.TryParse(Version, out var v) || v.Build < 0 || v.ToString(3) != Version ||
+        if (Format is not (1 or 2) || !System.Version.TryParse(Version, out var v) || v.Build < 0 || v.ToString(3) != Version ||
             Size is <= 0 or > 128 * 1024 * 1024 || Sha256?.Length != 64 || !Sha256.All(char.IsAsciiHexDigitUpper) ||
             Signature?.Length != 64) throw new InvalidDataException();
         using var verifier = ECDsa.Create();
@@ -27,10 +27,10 @@ internal sealed record UpdateRelease(string Version, long Size, string Sha256, b
     }
 }
 
-internal sealed class ConsoleUpdate(Uri root, byte[] verifyKey, HttpClient http, Version current)
+internal sealed class ConsoleUpdate(Uri root, byte[] verifyKey, HttpClient http, Version current, int format = 1)
 {
     static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
-    // 只有这三个随版本替换的文件。控制台最后切换，不写存档、配置、客户端或已生成的登录器。
+    // 旧版过渡包固定三项，保留给离线兼容测试。1.0.8 起只检查 v2。
     internal static readonly string[] Files =
         ["Server/DNF115CN.Game.dll", "Console/登录器模板/DNF115登录器.exe", "DNF115控制台.exe"];
 
@@ -42,11 +42,11 @@ internal sealed class ConsoleUpdate(Uri root, byte[] verifyKey, HttpClient http,
         using var reader = new StreamReader(address);
         if (!Uri.TryCreate(reader.ReadToEnd().Trim(), UriKind.Absolute, out var cdn) ||
             cdn.Scheme is not ("http" or "https") || cdn.HostNameType != UriHostNameType.Dns || cdn.IsLoopback ||
-            cdn.AbsolutePath != "/dnf115/updates/" || cdn.UserInfo.Length != 0 ||
+            cdn.AbsolutePath is not ("/dnf115/updates/" or "/dnf115/updates/v2/") || cdn.UserInfo.Length != 0 ||
             cdn.Query.Length != 0 || cdn.Fragment.Length != 0) return null;
         using var bytes = new MemoryStream();
         key.CopyTo(bytes);
-        return new(cdn, bytes.ToArray(), Client, new Version(AppInfo.CurrentText));
+        return new(new Uri(cdn, "/dnf115/updates/v2/"), bytes.ToArray(), Client, new Version(ZipUpdate.CurrentText), 2);
     }
 
     public async Task<UpdateRelease> CheckAsync(CancellationToken token)
@@ -62,6 +62,7 @@ internal sealed class ConsoleUpdate(Uri root, byte[] verifyKey, HttpClient http,
         await response.Content.LoadIntoBufferAsync(4096, ct).ConfigureAwait(false);
         var data = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
         var release = JsonSerializer.Deserialize<UpdateRelease>(data) ?? throw new InvalidDataException();
+        if (release.Format != format) throw new InvalidDataException();
         release.Verify(verifyKey);
         return release;
     }
@@ -71,7 +72,7 @@ internal sealed class ConsoleUpdate(Uri root, byte[] verifyKey, HttpClient http,
     public async Task InstallAsync(UpdateRelease release, AppPaths paths, Action ensureStopped,
         IProgress<int> progress, CancellationToken token)
     {
-        if (release.Verify(verifyKey) <= current) throw new InvalidDataException();
+        if (release.Format != format || release.Verify(verifyKey) <= current) throw new InvalidDataException();
         string stage = Path.Combine(paths.Root, ".dnf115-update-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(stage);
         try
@@ -97,6 +98,11 @@ internal sealed class ConsoleUpdate(Uri root, byte[] verifyKey, HttpClient http,
             if (Convert.ToHexString(await SHA256.HashDataAsync(zip, token).ConfigureAwait(false)) != release.Sha256)
                 throw new InvalidDataException();
             zip.Position = 0;
+            if (format == 2)
+            {
+                ZipUpdate.Install(paths, zip, release, stage, ensureStopped, token);
+                return;
+            }
             Extract(zip, stage, release.Version);
             token.ThrowIfCancellationRequested();
             ensureStopped();

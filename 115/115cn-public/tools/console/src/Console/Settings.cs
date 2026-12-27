@@ -9,6 +9,8 @@ namespace Dnf115;
 /// <summary>控制台设置，存在成品的 Console\console.json。</summary>
 internal sealed class Settings
 {
+    // 旧控制台的额外选项不随本次设置保存而丢失。
+    [JsonExtensionData] public Dictionary<string, JsonElement>? OtherSettings { get; set; }
     /// <summary>游戏文件夹（DNF.exe 可以在它的子目录里，控制台自己找）。</summary>
     public string ClientFolder { get; set; } = "";
     public bool CheckUpdatesOnStart { get; set; } = true;

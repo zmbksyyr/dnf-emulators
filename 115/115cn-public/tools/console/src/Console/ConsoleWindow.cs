@@ -39,7 +39,7 @@ internal sealed partial class ConsoleWindow : Stage
         Shown += async (_, _) =>
         {
             if (!ShowInTaskbar) return; // --shots 不启动服务或修改用户设置
-            _core.Emit($"控制台 {AppInfo.CurrentText}（{Program.Build}）打开");
+            _core.Emit($"控制台 {AppInfo.DisplayVersion(ZipUpdate.CurrentText)}（{Program.Build}）打开");
             // Do this before the first-run shortcut can decide to create a new account.
             if (_core.Expanded && !File.Exists(_core.P.Database))
             {
@@ -48,8 +48,9 @@ internal sealed partial class ConsoleWindow : Stage
                     return;
                 if (imported)
                 {
+                    if (!await Work(() => Task.Run(() => ServerUpdate.Apply(_core.P)))) return;
                     RefreshSingle();
-                    _note = "已复制旧存档，需要升级时会先自动备份";
+                    _note = "旧存档已复制并通过检查";
                     _core.Emit(_note, LogKind.Ok);
                     Rebuild();
                 }
@@ -93,7 +94,7 @@ internal sealed partial class ConsoleWindow : Stage
     void Side()
     {
         Add(R(0, 0, 216, H), (p, _) => p.Glass(R(0, 0, 216, H), Color.FromArgb(0xB3, 0x12, 0x16, 0x1D), 0));
-        Label(_core.Expanded ? "DOF 115 台改 R3" : "DOF 115 台改", 28, 26, 180, 28, 19, bold: true);
+        Label("DOF 115 台改", 28, 26, 180, 28, 19, bold: true);
         var (text, color) = _job != null && !_status.Ready || _status.Starting ? ("正在启动", Ink.Gold) : _trouble != null && !_status.Ready ? ("服务器异常", Ink.Bad)
             : _status.Ready ? ("服务器运行中", Ink.Green) : _status.ServerPid != null ? ("服务器无响应", Ink.Gold) : ("服务器未启动", Color.FromArgb(0xAE, 0xB5, 0xC0));
         Add(R(28, 60, 180, 24), (p, _) => { p.Fill(R(28, 68, 8, 8), color, 2); p.Text(text, R(44, 60, 160, 24), 14, Ink.Mute, false); });
@@ -805,9 +806,10 @@ internal sealed partial class ConsoleWindow : Stage
                 string folder = picker.SelectedPath;
                 if (await Work(() => Task.Run(() => LegacyImport.Copy(_core.P, folder))))
                 {
+                    if (!await Work(() => Task.Run(() => ServerUpdate.Apply(_core.P)))) return;
                     RefreshSingle();
                     Go(Page.Settings);
-                    Tell("旧存档已复制", "原目录保留。下次开服如需升级存档，会先自动备份。");
+                    Tell("旧存档已复制", "原目录保留，旧存档已通过检查。");
                 }
             });
         else ButtonLeft("备份", right, SetRow("备份存档", "服务器运行时也可以备份"), 44, async () =>
@@ -817,7 +819,7 @@ internal sealed partial class ConsoleWindow : Stage
         });
         Link("更多设置", PageX + 36, _setY + 26, () => Go(Page.More));
         var x = _feed == null ? right : UpdateButton(right, _setY + 16);
-        Label("版本 " + AppInfo.CurrentText, x - 200, _setY + 26, 180, 24, 14, Ink.Mute, align: ContentAlignment.MiddleRight);
+        Label("版本 " + AppInfo.DisplayVersion(ZipUpdate.CurrentText), x - 200, _setY + 26, 180, 24, 14, Ink.Mute, align: ContentAlignment.MiddleRight);
     }
 
     void MorePage()
@@ -984,7 +986,7 @@ internal sealed partial class ConsoleWindow : Stage
         {
             var files = Tail.Read([_core.P.ServerOut], 4 << 20);
             files.AddRange(Tail.Read([CrashLog.FilePath(_core.P.ConsoleDir)]));
-            DiagnosticsPack.Create(path, "DOF 115 台改控制台", AppInfo.CurrentText, log, info, files, secrets);
+            DiagnosticsPack.Create(path, "DOF 115 台改控制台", AppInfo.DisplayVersion(ZipUpdate.CurrentText), log, info, files, secrets);
         }))) return;
         Reveal(path);
         ShowDialogBody(() =>

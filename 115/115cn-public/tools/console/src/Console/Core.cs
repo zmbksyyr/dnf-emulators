@@ -41,7 +41,14 @@ internal sealed partial class Core(AppPaths paths, Settings settings)
     public AppPaths P { get; } = paths;
     public Settings S { get; } = settings;
     public bool Expanded { get; } = LegacyImport.ExpandedRoot(paths.Root);
-    public AccountStore Accounts => new(P.Database);
+    public AccountStore Accounts => new(CheckedDatabase());
+
+    string CheckedDatabase()
+    {
+        // 账号页和备份在停服时也能使用，不允许它们访问和开服配置不同的档。
+        if (File.Exists(P.ServerConfig) || File.Exists(P.HostExe)) ReadServerConfig();
+        return P.Database;
+    }
     /// <summary>弹窗问用户，界面实现：标题、内容、确定按钮的字。</summary>
     public Func<string, string, string, Task<bool>> Ask { get; set; } = null!;
 
@@ -104,6 +111,7 @@ internal sealed partial class Core(AppPaths paths, Settings settings)
     // 所有模式开服都传 --client-directory，但这里是服务端独立数据，和登录的游戏位置无关。
     internal string ServerDataDir()
     {
+        CheckedDatabase();
         string dir = P.ServerClient;
         foreach (string name in new[] { "Script.pvf", "DNF.exe", "sk.dat" })
             if (new FileInfo(Path.Combine(dir, name)) is not { Exists: true, Length: > 0 })
@@ -185,6 +193,8 @@ internal sealed partial class Core(AppPaths paths, Settings settings)
                 Emit("已复制旧存档，原目录保留。服务端升级前还会自动备份。", LogKind.Ok);
             cancel.ThrowIfCancellationRequested();
         }
+        // 也检查控制台打开后才导入的旧档，先通过检查再启动服务端。
+        if (P.TestData == null) await Task.Run(() => ServerUpdate.Apply(P), cancel);
         string config = WriteConfig(mode, address);
         if (mode == Mode.Public && Ports.Extra(P.DerivedServers) is { Length: > 0 } extra &&
             !await Ask("部分频道端口已更换", $"默认端口被这台电脑的系统保留或占用。请在云服务器安全组或路由器端口转发中额外放行：\nTCP {extra}", "继续启动"))
@@ -226,11 +236,37 @@ internal sealed partial class Core(AppPaths paths, Settings settings)
         throw new Trouble("启动超时", "服务器 10 分钟内没有启动完成，已停止。请导出诊断包反馈。", "重试");
     }
 
-    /// <summary>从 server.json 派生这次用的配置，原文件不动。改的几项和 scripts/public_address.py 一致。</summary>
+    JsonObject ReadServerConfig()
+    {
+        var options = new JsonNodeOptions { PropertyNameCaseInsensitive = true };
+        var json = JsonNode.Parse(File.ReadAllText(P.ServerConfig), options,
+            new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true })!.AsObject();
+        // 服务端相对 config 目录解释路径；调试临时档在检查发行目录之后单独派生。
+        try
+        {
+            string dir = (string?)json["dataDirectory"] ?? "../data";
+            string file = (string?)json["databaseFile"] ?? Path.GetFileName(P.Database);
+            string actual = Path.TrimEndingDirectorySeparator(Path.GetFullPath(dir, Path.GetDirectoryName(P.ServerConfig)!));
+            if (actual.Equals(Path.GetFullPath(Path.Combine(P.ServerRoot, "data")), StringComparison.OrdinalIgnoreCase)
+                && file.Equals(Path.GetFileName(P.Database), StringComparison.OrdinalIgnoreCase))
+            {
+                json["dataDirectory"] ??= dir;
+                json["databaseFile"] ??= file;
+                return json;
+            }
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or NotSupportedException or PathTooLongException) { }
+        throw new Trouble("存档位置不一致", @"控制台只管理 Server\data\dnf115cn.db。请先备份原档，核对 server.json 中的 dataDirectory 和 databaseFile；未自动迁移或改档。");
+    }
+
+    /// <summary>从 server.json 派生这次用的配置，原文件不动。</summary>
     string WriteConfig(Mode mode, string address)
     {
-        var json = JsonNode.Parse(File.ReadAllText(P.ServerConfig), new JsonNodeOptions { PropertyNameCaseInsensitive = true },
-            new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true })!;
+        var json = ReadServerConfig();
+        using var defaults = typeof(Core).Assembly.GetManifestResourceStream("selfrepair.defaults")
+            ?? throw new Trouble("控制台版本不匹配", "缺少自修版默认配置，请使用配套的完整控制台。");
+        var template = JsonNode.Parse(defaults)!.AsObject();
+        CompleteSelfRepairGame((json["game"] ??= new JsonObject()).AsObject(), template);
         bool open = mode != Mode.Single;
         string bind = open ? "0.0.0.0" : Local, game = open ? "0.0.0.0" : TestAddress ?? "127.0.0.2", advertise = open ? address : game;
         json["bindAddress"] = bind; json["gameBindAddress"] = game; json["advertiseAddress"] = advertise;
@@ -239,22 +275,15 @@ internal sealed partial class Core(AppPaths paths, Settings settings)
         if (Expanded)
         {
             json["localEnhancedGm"] = S.LocalEnhancedGm;
-            // Account management, backups and schema migration must target the same save.
-            // Never follow a path left in server.json from another installation.
-            json["dataDirectory"] = P.DataDir;
-            json["databaseFile"] = Path.GetFileName(P.Database);
         }
         if (json["login"] is not JsonObject login) json["login"] = login = new JsonObject();
         login["autoRegister"] = false; // 输错账号时不要悄悄建一个新号
         var bootstrap = json["game"]!["bootstrap"]!;
-        if (Expanded)
-        {
-            // A program-only upgrade keeps the original server.json. Supply the missing
-            // game defaults to the derived config, never replace operator overrides.
-            CompleteExpandedDefaults(bootstrap.AsObject());
-        }
-        bootstrap["relayAddress"] = open ? address : bind; bootstrap["relayPort"] = RelayPort;
-        bootstrap["avatarEndpoint"] = $"http://{(open ? address : bind)}:{LoginPort}/";
+        string host = open ? address : bind;
+        // 单机时头像和中继同用 HTTP 地址，频道仍公布独立的游戏地址。
+        bootstrap["relayAddress"] = host;
+        bootstrap["relayPort"] = RelayPort;
+        bootstrap["avatarEndpoint"] = $"http://{host}:{LoginPort}/";
         PlanPorts(json, IPAddress.Parse(bind), IPAddress.Parse(game));
         if (P.TestData != null) { json["dataDirectory"] = P.TestData; json["pvfCacheDirectory"] = P.PvfCache; }
         string path = P.DerivedConfig;
@@ -262,26 +291,24 @@ internal sealed partial class Core(AppPaths paths, Settings settings)
         return path;
     }
 
-    internal static void CompleteExpandedDefaults(JsonObject bootstrap)
+    internal static void CompleteSelfRepairGame(JsonObject game, JsonObject defaults)
     {
-        using var input = typeof(Core).Assembly.GetManifestResourceStream("expanded.bootstrap")
-            ?? throw new Trouble("控制台版本不匹配", "请使用与玩法服配套的三合一控制台。");
-        var defaults = JsonNode.Parse(input)!.AsObject();
-        bool upgrading = !bootstrap.ContainsKey("endkeeperReentryStateHex");
-        if (upgrading && bootstrap["activityEventIds"] is JsonArray events)
-        {
-            var enabled = events.Select(v => v!.GetValue<int>()).ToHashSet();
-            foreach (var id in defaults["activityEventIds"]!.AsArray().Select(v => v!.GetValue<int>()))
-                if (enabled.Add(id)) events.Add(id);
-        }
-        Fill(bootstrap, defaults);
+        var template = defaults["game"]!.AsObject();
+        if (!game.ContainsKey("frameGapMs")) game["frameGapMs"] = template["frameGapMs"]!.DeepClone();
+        var bootstrap = (game["bootstrap"] ??= new JsonObject()).AsObject();
+        var source = template["bootstrap"]!.AsObject();
+        // 只扩充与旧版发行清单完全一致的活动；空列表和运营者手工调整的列表都保留。
+        if (bootstrap["activityEventIds"] is JsonArray { Count: > 0 } events
+            && defaults["legacyActivityEventIds"] is JsonArray old && old.Any(v => JsonNode.DeepEquals(v, events))
+            && source["activityEventIds"] is JsonArray current)
+            foreach (var id in current)
+                if (!events.Any(v => JsonNode.DeepEquals(v, id))) events.Add(id?.DeepClone());
+        Fill(bootstrap, source);
         static void Fill(JsonObject target, JsonObject source)
         {
             foreach (var (key, value) in source)
-                if (!target.TryGetPropertyValue(key, out var existing))
-                    target[key] = value?.DeepClone();
-                else if (existing is JsonObject nested && value is JsonObject template)
-                    Fill(nested, template);
+                if (!target.TryGetPropertyValue(key, out var existing)) target[key] = value?.DeepClone();
+                else if (existing is JsonObject nested && value is JsonObject child) Fill(nested, child);
         }
     }
 
@@ -423,11 +450,12 @@ internal sealed partial class Core(AppPaths paths, Settings settings)
     /// <summary>复制一份存档。服务器开着也能备份：数据库用 SQLite 自己的备份接口，保证是完整的一份。</summary>
     public string Backup()
     {
-        if (!File.Exists(P.Database)) throw new Trouble("还没有存档", "启动过一次服务器后才有存档。");
+        string file = CheckedDatabase();
+        if (!File.Exists(file)) throw new Trouble("还没有存档", "启动过一次服务器后才有存档。");
         string target = Path.Combine(P.BackupDir, DateTime.Now.ToString("yyyyMMdd_HHmmss_fffffff") + "_" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(target);
         {
-            string file = P.Database, to = Path.Combine(target, Path.GetFileName(P.Database));
+            string to = Path.Combine(target, Path.GetFileName(file));
             using var from = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = file, Mode = SqliteOpenMode.ReadOnly, Pooling = false, DefaultTimeout = 10 }.ToString());
             using var copy = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = to, Pooling = false }.ToString());
             from.Open(); copy.Open(); from.BackupDatabase(copy);

@@ -8,7 +8,7 @@ internal sealed partial class ConsoleWindow
     bool _checking, _updatePrompted;
 
     float UpdateButton(float right, float y) => ButtonLeft(
-        _checking ? "检查中…" : _available == null ? "检查更新" : "更新到 " + _available.Version, right, y, 44,
+        _checking ? "检查中…" : _available == null ? "检查更新" : "更新到 " + AppInfo.DisplayVersion(_available.Version), right, y, 44,
         _checking ? null : () => CheckUpdates(automatic: false), _available == null ? Look.Plain : Look.Main);
 
     // 启动最多询问一次，不打断开服或登录。手动更新时重新查清单，避免安装已撤下的版本。
@@ -31,8 +31,8 @@ internal sealed partial class ConsoleWindow
             var release = await feed.CheckAsync(CancellationToken.None);
             if (IsDisposed || _closing) return;
             _available = feed.IsNew(release) ? release : null;
-            _updateNote = _available == null ? $"当前已是最新版本 {AppInfo.CurrentText}" :
-                $"发现新版本 {release.Version}，确认后下载并安装";
+            _updateNote = _available == null ? $"当前已是最新版本 {AppInfo.DisplayVersion(ZipUpdate.CurrentText)}" :
+                $"发现新版本 {AppInfo.DisplayVersion(release.Version)}，确认后下载并安装";
             if (DialogOpen || _job != null || _busy) return;
             if (_available == null)
             {
@@ -44,9 +44,9 @@ internal sealed partial class ConsoleWindow
                 return;
             EnsureStopped();
             _updatePrompted = true;
-            if (!await Ask($"更新到 {release.Version}？",
-                $"当前版本 {AppInfo.CurrentText}，下载约 {release.Size / 1048576.0:F1} MB。\n" +
-                "将更新控制台、登录器模板和整套服务端，保留存档和设置。安装后自动重启控制台。\n" +
+            if (!await Ask($"更新到 {AppInfo.DisplayVersion(release.Version)}？",
+                $"当前版本 {AppInfo.DisplayVersion(ZipUpdate.CurrentText)}，下载约 {release.Size / 1048576.0:F1} MiB。\n" +
+                "自动安装签名包中的程序文件，保留存档和设置。安装后自动重启控制台。\n" +
                 "首次开服如需升级旧存档，会先自动备份。已发出的登录器不变。", "下载并更新")) return;
             accepted = true;
             EnsureStopped();
@@ -92,7 +92,7 @@ internal sealed partial class ConsoleWindow
         ShowDialogBody(() =>
         {
             var at = DialogFrame(560, 238, "自动更新");
-            Label(percent < 100 ? $"正在下载 {release.Version}　{percent}%" : "正在校验更新包…", at.X, at.Y, 480, 28, 16);
+            Label(percent < 100 ? $"正在下载 {AppInfo.DisplayVersion(release.Version)}　{percent}%" : "正在校验更新包…", at.X, at.Y, 480, 28, 16);
             Actions(at.X + 488, at.Y + 44, ("取消", stop.Cancel));
         });
         var progress = new Progress<int>(n =>

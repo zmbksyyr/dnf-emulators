@@ -23,16 +23,17 @@
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <InformationalVersion Condition="'$(InformationalVersion)'==''">$(Version)</InformationalVersion>
   </PropertyGroup>
-  <ItemGroup Condition="Exists('$(MSBuildProjectDirectory)\bootstrap.json')">
-    <EmbeddedResource Include="bootstrap.json" LogicalName="expanded.bootstrap" />
+  <ItemGroup>
+    <EmbeddedResource Include="../../../../deploy/config/server.example.json" LogicalName="selfrepair.defaults" />
   </ItemGroup>
   <!-- 自行发布时显式指定更新源和验签公钥；常规公开版不连接任何更新源。 -->
   <ItemGroup Condition="'$(UpdateSourceFile)' != '' And '$(UpdateVerifyKey)' != ''">
     <EmbeddedResource Include="$(UpdateSourceFile)" LogicalName="update.cdn" />
     <EmbeddedResource Include="$(UpdateVerifyKey)" LogicalName="update.verify" />
   </ItemGroup>
-  <ItemGroup Condition="'$(ServerUpdateBundle)' != ''">
-    <EmbeddedResource Include="$(ServerUpdateBundle)" LogicalName="expanded.server.zip" />
+  <ItemGroup Condition="'$(SelfRepairBundle)' != ''">
+    <EmbeddedResource Include="$(SelfRepairBundle)" LogicalName="selfrepair.runtime" />
+    <EmbeddedResource Condition="'$(PreviousFileHashes)' != ''" Include="$(PreviousFileHashes)" LogicalName="selfrepair.previous" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.9" />

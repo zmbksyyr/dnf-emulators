@@ -1,22 +1,12 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
+using System.Text.Json;
 
 namespace Dnf115;
 
-// The 1.0.3–5 installer accepts exactly three files. Its signed console contains
-// the matching server release. Never read a payload from the installation folder.
 internal static class ServerUpdate
 {
-    static readonly string[] Required =
-    [
-        "Server/DNF115CN.Server.exe", "Server/DNF115CN.Game.dll",
-        "Server/DNF115CN.Protocol.dll", "Server/DNF115CN.Persistence.dll",
-        "Server/DNF115CN.Server.dll", "Server/DNF115CN.Pvf.dll",
-        "Server/config/mist-dungeon-kinds.json", "Server/config/shop-extra.json",
-        "Server/wwwroot/gm-v18/index.html"
-    ];
-
-    static string Target(string root, string name)
+    internal static string Target(string root, string name)
     {
         if (name.Split('/').Any(part => part.Length == 0 || part.EndsWith('.') || part.EndsWith(' ') ||
                 part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0))
@@ -33,95 +23,159 @@ internal static class ServerUpdate
         return file.FullName;
     }
 
-    static byte[] Digest(string path)
+    static string Digest(string file)
     {
-        using var stream = File.OpenRead(path);
-        return SHA256.HashData(stream);
+        using var input = File.OpenRead(file);
+        return Convert.ToHexString(SHA256.HashData(input));
     }
+    static Stream? Resource(string name) => typeof(ServerUpdate).Assembly.GetManifestResourceStream(name);
 
-    internal static bool Apply(AppPaths paths)
+    // v2 的五个 DLL 始终由签名回执管理；内嵌包只负责其余运行库、工具、网页与缺少的配置。
+    public static bool Apply(AppPaths p)
     {
-        using var payload = typeof(ServerUpdate).Assembly.GetManifestResourceStream("expanded.server.zip");
-        if (payload == null) return false;
-        var stamp = Target(paths.Root, "Console/server-update-" + AppInfo.CurrentText + ".done");
-        var id = Convert.ToHexString(SHA256.HashData(payload));
-        if (File.Exists(stamp) && File.ReadAllText(stamp) == id && Required.All(n => File.Exists(Target(paths.Root, n))))
-            return true;
-        if (!File.Exists(paths.ServerConfig) || !File.Exists(paths.HostExe) || !File.Exists(paths.LoginTemplate))
-            throw new Trouble("安装不完整", "请在原三合一目录内更新，保留 Server 和 Console 目录后重新打开控制台。");
-        void Stopped()
+        bool updated = ZipUpdate.Resume(p);
+        using var payload = Resource("selfrepair.runtime");
+        // 普通源码构建不携带运行包，不依赖发行目录也可以打开设置。
+        if (payload == null && !updated && !File.Exists(p.HostExe) && !File.Exists(p.ServerConfig)) return false;
+        var current = AppInfo.DisplayVersion(ZipUpdate.CurrentText);
+        string stamp = Target(p.Root, $"Console/updates-v2/selfrepair-{current}.done");
+        if (payload == null) stamp += ".standalone";
+        bool applied = File.Exists(stamp);
+        bool bundled = payload != null || updated;
+        using var running = new Core(p, new Settings()).ServerProcess();
+        if (running != null)
         {
-            using var process = new Core(paths, new Settings()).ServerProcess();
-            if (process != null)
-                throw new Trouble("请先停服", "本目录的服务端还在运行。请正常停服，再打开控制台完成更新。");
+            if (!applied) throw new IOException("请先停服，再打开控制台。");
+            return bundled;
         }
-        Stopped();
-        payload.Position = 0;
-        using var zip = new ZipArchive(payload, ZipArchiveMode.Read);
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var stage = Directory.CreateDirectory(Path.Combine(paths.Root, ".dnf115-server-" + Guid.NewGuid().ToString("N"))).FullName;
-        var backup = Path.Combine(paths.Root, "服务端更新备份-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..6]);
-        var plan = new List<(string Source, string Destination, string Old)>();
-        var done = new Stack<(string Destination, string? Old)>();
+        if (applied && !SelfRepairSave.NeedUpgrade(p)) return bundled;
+        string id = current + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..8];
+        string backup = Path.GetDirectoryName(Target(p.Root, $"自修升级备份/{id}/files.json"))!;
+        string stage = Path.Combine(p.Root, ".selfrepair-" + Guid.NewGuid().ToString("N"));
+        var changed = new Stack<(string Name, string? Original)>();
         try
         {
-            long remaining = 96L * 1024 * 1024;
-            foreach (var entry in zip.Entries)
+            if (!File.Exists(p.ServerConfig) || !File.Exists(p.HostExe) || (bundled && !File.Exists(p.LoginTemplate)))
+                throw new InvalidDataException("请从完整安装目录运行。");
+            // Before moving any additional files, reject ambiguous or damaged saves.
+            bool migrate = SelfRepairSave.NeedUpgrade(p);
+            Directory.CreateDirectory(stage);
+            using var zip = payload == null ? null : new ZipArchive(payload, ZipArchiveMode.Read);
+            var plan = new List<string>();
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            long budget = 256L << 20;
+            foreach (var entry in zip?.Entries.AsEnumerable() ?? [])
             {
                 string name = entry.FullName;
-                if (!names.Add(name) || entry.Length > remaining ||
-                    !Required.Contains(name) && !name.StartsWith("Server/wwwroot/gm-v18/", StringComparison.Ordinal))
+                if (!names.Add(name) || !name.StartsWith("Server/", StringComparison.Ordinal) ||
+                    name.Equals("Server/config/server.json", StringComparison.OrdinalIgnoreCase) ||
+                    name.StartsWith("Server/data/", StringComparison.OrdinalIgnoreCase) ||
+                    name.StartsWith("Server/ClientData/", StringComparison.OrdinalIgnoreCase) ||
+                    ZipUpdate.ServerFiles.Contains(name, StringComparer.OrdinalIgnoreCase) ||
+                    name.EndsWith(".db", StringComparison.OrdinalIgnoreCase) || (budget -= entry.Length) < 0)
                     throw new InvalidDataException();
-                remaining -= entry.Length;
-                string target = Target(paths.Root, name);
-                // Configuration is seeded only once. Never replace local operator edits.
-                if (name.StartsWith("Server/config/", StringComparison.Ordinal) && File.Exists(target)) continue;
-                string source = Path.Combine(stage, name);
-                Directory.CreateDirectory(Path.GetDirectoryName(source)!);
-                entry.ExtractToFile(source);
-                if (new FileInfo(source).Length != entry.Length) throw new InvalidDataException();
-                if (File.Exists(target) && Digest(source).SequenceEqual(Digest(target))) continue;
-                plan.Add((source, target, Path.Combine(backup, name)));
+                string dest = Target(p.Root, name);
+                if (File.Exists(dest))
+                {
+                    if (name.StartsWith("Server/config/", StringComparison.Ordinal)) continue;
+                    using var input = entry.Open();
+                    if (new FileInfo(dest).Length == entry.Length &&
+                        Convert.ToHexString(SHA256.HashData(input)) == Digest(dest)) continue;
+                }
+                string temp = Path.Combine(stage, name);
+                Directory.CreateDirectory(Path.GetDirectoryName(temp)!);
+                entry.ExtractToFile(temp);
+                if (new FileInfo(temp).Length != entry.Length) throw new InvalidDataException();
+                plan.Add(name);
             }
-            if (!Required.All(names.Contains)) throw new InvalidDataException();
-            Stopped();
-            foreach (var (source, target, old) in plan)
+            if (zip != null && (!names.Contains("Server/DnfSaveUpgrade.exe") || !names.Contains("Server/Schema/BootstrapSchema.sql") ||
+                !names.Contains("Server/DNF115CN.Server.exe"))) throw new InvalidDataException();
+            if (migrate && zip == null && !File.Exists(Path.Combine(p.ServerRoot, "DnfSaveUpgrade.exe")))
+                throw new InvalidDataException("旧档升级需要配套 DnfSaveUpgrade 工具，请先部署完整服务端。");
+            using var server = new Core(p, new Settings()).ServerProcess();
+            if (server != null) throw new IOException("请先停服。");
+            if (plan.Count > 0 || migrate || updated)
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                if (File.Exists(target))
+                Directory.CreateDirectory(backup);
+                File.WriteAllBytes(Path.Combine(backup, "files.json"), JsonSerializer.SerializeToUtf8Bytes(plan));
+                if (File.Exists(p.SettingsPath)) File.Copy(p.SettingsPath, Path.Combine(backup, "console.json"));
+                File.Copy(p.ServerConfig, Path.Combine(backup, "server.json"));
+                foreach (var name in plan)
                 {
-                    Directory.CreateDirectory(Path.GetDirectoryName(old)!);
-                    File.Replace(source, target, old);
-                    done.Push((target, old));
+                    string dest = Target(p.Root, name), temp = Path.Combine(stage, name);
+                    Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+                    string? old = null;
+                    if (File.Exists(dest))
+                    {
+                        old = Path.Combine(backup, name);
+                        Directory.CreateDirectory(Path.GetDirectoryName(old)!);
+                        File.Replace(temp, dest, old);
+                    }
+                    else File.Move(temp, dest);
+                    changed.Push((name, old));
                 }
-                else
-                {
-                    File.Move(source, target);
-                    done.Push((target, null));
-                }
+                SelfRepairSave.Prepare(p, backup);
             }
-            string pending = Path.Combine(stage, "complete");
-            File.WriteAllText(pending, id);
-            File.Move(pending, stamp, overwrite: true);
-            return true;
+            Directory.CreateDirectory(Path.GetDirectoryName(stamp)!);
+            File.WriteAllText(Path.Combine(stage, "complete"), current);
+            File.Move(Path.Combine(stage, "complete"), stamp, true);
+            return bundled || migrate;
         }
         catch
         {
-            bool restored = true;
-            foreach (var (target, old) in done)
-                try
-                {
-                    if (old == null) File.Delete(target);
-                    else File.Move(old, target, overwrite: true);
-                }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { restored = false; }
-            if (!restored) throw new Trouble("未完成更新", $"请停止本目录的服务并重新打开控制台。原文件保存在「{Path.GetFileName(backup)}」。");
+            SelfRepairSave.Restore(p, backup);
+            foreach (var change in changed)
+            {
+                string dest = Target(p.Root, change.Name);
+                if (change.Original == null) File.Delete(dest);
+                else File.Move(change.Original, dest, true);
+            }
+            if (updated && !applied && ZipUpdate.CurrentText == AppInfo.CurrentText)
+                RestorePrevious(p, stage);
             throw;
         }
         finally
         {
-            try { Directory.Delete(stage, recursive: true); }
+            try { if (Directory.Exists(stage)) Directory.Delete(stage, recursive: true); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    // 只恢复与发布者指定的上一版文件摘要完全匹配的备份。
+    static void RestorePrevious(AppPaths p, string stage)
+    {
+        using var stream = Resource("selfrepair.previous");
+        if (stream == null) return; // 不根据目录名猜测回退版本。
+        var expected = JsonSerializer.Deserialize<Dictionary<string, string>>(stream)!;
+        var files = ZipUpdate.AllFiles;
+        string receipt = Target(p.Root, "Console/updates-v2/installed.json");
+        foreach (var dir in Directory.EnumerateDirectories(p.Root, "更新备份-*").OrderDescending())
+        {
+            if (File.Exists(Path.Combine(dir, "Console/updates-v2/installed.json"))) continue;
+            if (!files.All(n => expected.TryGetValue(n, out var hash) && File.Exists(Target(dir, n)) && Digest(Target(dir, n)) == hash)) continue;
+            var moved = new Stack<(string Target, string Old)>();
+            Directory.CreateDirectory(stage);
+            try
+            {
+                foreach (string n in files)
+                {
+                    var src = Target(dir, n);
+                    string candidate = Path.Combine(stage, Guid.NewGuid().ToString("N"));
+                    File.Copy(src, candidate);
+                    if (Digest(candidate) != expected[n]) throw new InvalidDataException();
+                    string live = Target(p.Root, n), old = candidate + ".prev";
+                    File.Move(live, old);
+                    moved.Push((live, old));
+                    File.Move(candidate, live);
+                }
+                File.Move(receipt, Path.Combine(stage, "rejected.json"));
+                return;
+            }
+            catch
+            {
+                foreach (var pair in moved) File.Move(pair.Old, pair.Target, true);
+                throw;
+            }
         }
     }
 }

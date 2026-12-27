@@ -75,6 +75,7 @@ internal sealed partial class Core
     void PlanPorts(JsonNode json, IPAddress bind, IPAddress game)
     {
         CheckFixedPort(bind, ChannelPort); CheckFixedPort(bind, LoginPort); CheckFixedPort(game, RelayPort);
+        if (!bind.Equals(game)) CheckFixedPort(bind, RelayPort);
         File.Delete(P.DerivedServers);
         string? file = (string?)json["serversFile"];
         var servers = (string.IsNullOrWhiteSpace(file) ? json["servers"]

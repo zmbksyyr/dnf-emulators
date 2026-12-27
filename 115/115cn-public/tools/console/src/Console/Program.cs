@@ -47,8 +47,8 @@ internal static class Program
         catch (Exception e)
         {
             if (!updateOnly)
-                MessageBox.Show(e is Trouble t ? t.Message :
-                    "服务端更新未完成，不会启动混合版本。请先停止本目录服务、检查空间及写入权限，再重新打开控制台。",
+                MessageBox.Show(e is Trouble t ? t.Message : e is InvalidDataException ? e.Message :
+                    "服务端更新或存档检查未通过，未启动服务。请先停止本目录服务、检查空间及写入权限，再重新打开控制台。",
                     "DOF 115 台改更新未完成", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 4;
         }
