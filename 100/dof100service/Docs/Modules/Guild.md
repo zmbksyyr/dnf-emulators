@@ -18,7 +18,7 @@
 ### 守护珠镶嵌 C823
 
 - 11 字节请求（允许一个零填充字节）：勋章模板 U32、材料列表38槽 U16、守护珠模板 U32、目标孔 U8。要求对应角色当前穿戴槽32的勋章与请求一致；材料槽在 56..111，模板与槽内实例一致，数量至少 1，目标孔 0..3。已锁或整理锁定的勋章、来源拒绝。
-- 每个非目标孔最多一个属性族（模板 / 10）。允许覆盖同一孔，但与其他孔同属性族的另一品级仍拒绝；失败不扣珠、不改勋章。失败回 `class1/C823` 的 `00 01 00`；成功依次回 N13/38 完整勋章库、N14/31 槽32佩戴增量、N2 角色属性刷新和 `class1/C823` 的 `01`。发出来源剩余数量由完整 N13 复验，回滚不改资产。实现：`LocalMedalPackets.ReadGem`、`LocalEquipmentCraftModule.MedalGemHandler`、`LocalGuildCompound.cs:PlanMedalGem`。
+- 每个非目标孔最多一个属性族（模板 / 10）。允许覆盖同一孔，但与其他孔同属性族的另一品级仍拒绝；失败不扣珠、不改勋章。失败回 `class1/C823` 的 `00 01 00`；成功依次回 N13/38 完整勋章库、N14 槽32佩戴增量、N2 角色属性刷新和 `class1/C823` 的 `01`。发出来源剩余数量由完整 N13 复验，回滚不改资产。实现：`LocalMedalPackets.ReadGem`、`LocalEquipmentCraftModule.MedalGemHandler`、`LocalGuildCompound.cs:PlanMedalGem`。
 
 ### 勋章与守护珠合成 C829/C858
 
