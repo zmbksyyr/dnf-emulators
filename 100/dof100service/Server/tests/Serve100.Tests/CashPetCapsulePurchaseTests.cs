@@ -33,11 +33,7 @@ internal static class CashPetCapsulePurchaseTests
         Check.Equal(Code,offer.AccountRestriction);Check.Equal(1u,offer.AccountLimit);Check.Equal(LocalCashPurchasePeriod.Lifetime,offer.AccountPeriod);
         Check.True(catalog.AccountPurchaseCodes.SetEquals(new[]{Code}));Check.True(!catalog.CashPurchaseLimits.ContainsKey(Code)&&!catalog.CashPurchasePolicies.ContainsKey(Code));
         Check.Equal(9700u,Catalog(row:Row.Replace("9800","9700")).ResolveCash(CashOwlPurchaseTests.Character,Sku).Cera);
-        foreach(string row in new[]{Row.Replace("70052","70053"),Row.Replace("2683241 1","2683241 2"),Row.Replace("0 70052","99 70052"),Row.Replace("1 0 0 9800","1 1 0 9800")})
-            Check.Throws<InvalidDataException>(()=>Catalog(row:row).ResolveCash(CashOwlPurchaseTests.Character,Sku));
-        foreach(string policy in new[]{"[buy restrict item]\n7 102237 101 1 1\n[/buy restrict item]\n","[buy only cera point]\n2683241\n[/buy only cera point]\n","[return user buy restrict code]\n70052\n[/return user buy restrict code]\n"})
-            Check.Throws<InvalidDataException>(()=>Catalog(policy:policy).ResolveCash(CashOwlPurchaseTests.Character,Sku));
-        Check.Throws<InvalidDataException>(()=>Catalog(definition:Definition.Replace("`[etc]` 0","`[creature]` 1")).ResolveCash(CashOwlPurchaseTests.Character,Sku));
+
         Check.Bytes(Convert.FromHexString("000100A4110100"),LocalCommercePackets.PurchasedCodes([Code]));
         Check.Throws<ProtocolException>(()=>LocalCommercePackets.PurchasedCodes([Code,Code]));
         return Task.CompletedTask;

@@ -19,12 +19,9 @@ public sealed partial class LocalCommerceCatalog
     public ImmutableArray<LocalNpcOffer> NpcPurchaseOffers(LocalCharacter character,uint npc)
     {
         Ready();
-        var shops=_townShops.Where(row=>row.Key.Npc==npc
-            && row.Value.Any(placed=>_townScenes!.HasNpc(character,placed)&&_visibility!.Allows(character,placed)))
-            .Select(row=>row.Key.Shop).Concat(LocalRaidShopRules.Shops.Where(row=>row.Npc==npc).Select(row=>row.Shop)).ToHashSet();
+        var shops=_townShops.Where(row=>row.Value.Contains(npc)).Select(row=>row.Key.Shop).ToHashSet();
         bool trader=TradingAvailable(character,npc);
-        if(shops.Count==0&&!trader)throw new InvalidDataException("NPC has no visible qualified shop in the current area/story phase");
-        return _npc.Where(row=>row.Key.Npc==npc&&row.Key.Job==character.Job&&shops.Contains(row.Key.Shop))
+        return _npc.Where(row=>row.Key.Job==character.Job&&(row.Key.Npc==npc||row.Key.Npc==0||shops.Contains(row.Key.Shop)))
             .Select(row=>row.Value).Concat(trader?_trades.Where(t=>t.Key.Npc==npc).Select(t=>t.Value):[])
             .DistinctBy(offer=>offer.TemplateId).OrderBy(offer=>offer.TemplateId).ToImmutableArray();
     }
@@ -32,12 +29,9 @@ public sealed partial class LocalCommerceCatalog
     public ImmutableArray<LocalNpcOffer> DungeonPurchaseOffers(LocalCharacter character,LocalDungeonDefinition dungeon,LocalDungeonRoom room,uint npc)
     {
         Ready();
-        var shops=_dungeonNpc.Keys.Where(key=>key.Npc==npc).Select(key=>key.Shop).Distinct()
-            .Where(shop=>HasDungeonMerchant(dungeon,room,npc,shop)).ToHashSet();
-        if(shops.Count==0)throw new InvalidDataException("NPC has no supported shop in the current dungeon room");
-        foreach(uint shop in shops)RequireDungeonShop(character,dungeon,room,npc,shop);
-        return _dungeonNpc.Where(row=>row.Key.Npc==npc&&row.Key.Job==character.Job&&shops.Contains(row.Key.Shop))
-            .Select(row=>row.Value).DistinctBy(offer=>offer.TemplateId).OrderBy(offer=>offer.TemplateId).ToImmutableArray();
+        return _dungeonNpc.Where(row=>row.Key.Npc==npc&&row.Key.Job==character.Job).Select(row=>row.Value)
+            .Concat(NpcPurchaseOffers(character,npc))
+            .DistinctBy(offer=>offer.TemplateId).OrderBy(offer=>offer.TemplateId).ToImmutableArray();
     }
 
     private LocalNpcOffer UpgradeNpcPurchase(LocalNpcOffer ordinary,Dictionary<(uint Item,bool Product),LocalItemTemplate> templates)
@@ -58,107 +52,56 @@ public sealed partial class LocalCommerceCatalog
             ||product.WeeklyDeletionDay is not null||product.FatigueTimeMonthlyDeletion?full:ordinary;
     }
 
+    private const string NoCost="NPC product has no gold or material cost";
     private static GiftResourceScript NpcAcquisitionScript(string definition)
     {
         var source=new GiftResourceScript(definition);
-        var starts=source.Fields.Where(field=>field.Name=="booster info").ToArray();
-        var ends=source.Fields.Where(field=>field.Name=="/booster info").ToArray();
-        if(starts.Length==0&&ends.Length==0)return source;
-        if(starts.Length!=1||ends.Length!=1||starts[0].Start>=ends[0].Start)
-            throw new InvalidDataException("NPC product has an ambiguous booster contents block");
-        // A box's [cera] section describes its later opening rewards, not a
-        // second purchase wallet. Preserve it in the full acquisition template.
-        string text=definition.Replace("\r","");
-        return new GiftResourceScript(text.Remove(starts[0].Start,ends[0].End-starts[0].Start));
+        int start=source.Fields.FirstOrDefault(field=>field.Name=="booster info")?.Start??-1;
+        int end=source.Fields.LastOrDefault(field=>field.Name=="/booster info")?.End??-1;
+        // 礼盒内容里的 [cera] 等字段是开出的奖励，不是购买价格。
+        return start<0||end<=start?source:new GiftResourceScript(definition.Replace("\r","").Remove(start,end-start));
     }
 
+    // 只读取价格、兑换材料、限购次数和购买等级，其他字段不影响能否购买。
     private LocalNpcOffer ReadNpcPurchase(uint item,Dictionary<(uint Item,bool Product),LocalItemTemplate> templates)
     {
         string? path=_resources.TryResolve("equipment",item);bool equipment=path is not null;
         path??=_resources.Resolve("stackable",item);
-        string definition=_resources.Text(path);
-        var script=NpcAcquisitionScript(definition);
-        // These are acquisition rules only. Item use effects continue to belong
-        // to their existing typed owner; no purchase executes a use script.
-        string[] acquisition=["price","need material","purchase limit","daily purchase limit","reset daily purchase item",
-            "reset monthly purchase item","purchase minimum level","expiration date","usable period","use custom buy confirm msg",
-            "refund purchase item","compound need material info","variable need material","purchase usable condition","restrict buy level cashshop"];
-        foreach(var field in script.Fields.Where(field=>!field.Name.StartsWith('/')))
-            if(Regex.IsMatch(field.Name,@"(?i)purchase|buy|currency|cash|cera|exchange|need material|trade price|coin price|price type|price unit|limit count|sell limit|one a day|usable period|expiration date")
-                &&!acquisition.Contains(field.Name,StringComparer.Ordinal)
-                // "set disjoint/epic exchange instance type" are empty native instance
-                // markers rendered by the client, not acquisition pricing rules; the
-                // shop still grants the intact source and later use keeps its own owner.
-                &&!Regex.IsMatch(field.Name,@"(?i)^set .+ instance type$"))
-                throw new InvalidDataException("NPC product requires unsupported acquisition rule: "+field.Name);
-        string materialText=script.Section("need material");
-        if(materialText.Length==0&&script.Fields.Any(field=>field.Name=="need material"))
-            throw new InvalidDataException("NPC material-cost definition is empty");
-        // A refund box returns its contents on opening. BUY21 consumes the
-        // specified, unopened product exactly once, just like other exchanges.
-        bool alternative=script.Fields.Any(f=>f.Name=="variable need material");
-        if(alternative)
-        {
-            if(materialText.Length!=0||script.Section("material count")!="1"
-                ||!script.Fields.Any(f=>f.Name=="/variable need material"))
-                throw new InvalidDataException("Unsupported variable material selection");
-            materialText=script.Section("materials");
-        }
-        var materialIds=GiftResourceScript.Integers(materialText,allowEmpty:!alternative);
-        if(script.Fields.Any(f=>f.Name=="refund purchase item")&&
-            (materialIds is not [var original,1]||Number(script.Section("refund purchase item"),"refund item")!=original))
-            throw new InvalidDataException("Refund product differs from the declared exchange item");
-        // The matched BUY21 client evaluates at most two fixed material pairs.
-        if(materialIds.Length is not (0 or 2 or 4)||materialIds.Any(value=>value==0))
-            throw new InvalidDataException("NPC product needs one or two positive static material/count pairs");
+        var script=NpcAcquisitionScript(_resources.Text(path));
+        long[] costs=GiftResourceScript.Numbers(script.Last("need material"));
+        // 多种材料任选其一时，客户端把候选写在 [variable need material] 的 [materials] 里。
+        bool alternative=costs.Length<2&&script.Fields.Any(field=>field.Name=="variable need material");
+        if(alternative)costs=GiftResourceScript.Numbers(script.Last("materials"));
         var payments=ImmutableArray.CreateBuilder<LocalNpcPayment>();
-        for(int index=0;index<materialIds.Length;index+=2)
+        foreach(var cost in costs.Chunk(2).Where(row=>row is [>0 and <=uint.MaxValue,>0 and <=uint.MaxValue]).GroupBy(row=>(uint)row[0]))
         {
-            uint id=materialIds[index];
-            if(id==item||payments.Any(payment=>payment.Template.TemplateId==id))
-                throw new InvalidDataException("NPC product contains repeated or self-referencing material costs");
-            if(id is 1 or 2 || _resources.TryResolve("equipment",id) is not null)
-                throw new InvalidDataException("NPC material requires a separate wallet or equipment consumption owner");
-            var template=ReadTemplate(id);
-            if(template.Kind!=LocalItemKind.Stackable)throw new InvalidDataException("NPC payment template is not stackable");
-            payments.Add(new(template,materialIds[index+1]));
+            if(cost.Key==item)throw new InvalidDataException("NPC product is its own material cost");
+            var template=ReadTemplate(cost.Key);
+            if(template.Kind!=LocalItemKind.Stackable)throw new InvalidDataException("NPC payment is equipment: "+cost.Key);
+            payments.Add(new(template,checked((uint)cost.Sum(row=>row[1]))));
         }
-        string priceText=script.Section("price");
-        if(priceText.Length==0&&script.Fields.Any(field=>field.Name=="price"))
-            throw new InvalidDataException("NPC gold-cost definition is empty");
-        uint price=priceText.Length==0?0:Number(priceText,"price");
-        // A single-stack event award can be explicitly listed without a price.
-        // A missing price on a normal sellable product is still an error.
-        bool eventGrant=priceText.Length==0&&payments.Count==0&&!equipment&&script.Section("item category")=="`event`"
-            &&script.Section("stack limit")=="1"&&script.Section("value").Length==0
-            &&script.Section("stackable type") is "`[waste]` 0" or "`[booster]` 0";
-        if(price==0&&payments.Count==0&&!eventGrant)
-            throw new InvalidDataException("NPC product has no positive static gold or material cost");
+        long gold=GiftResourceScript.Numbers(script.Last("price")).FirstOrDefault();
+        if(gold is <0 or >uint.MaxValue)throw new InvalidDataException("NPC gold price is outside native range");
+        // 活动发放品可以不写价格，直接列在商店里领取。
+        bool eventGrant=gold==0&&payments.Count==0&&!equipment&&script.Last("item category")=="`event`"
+            &&script.Last("stack limit")=="1"&&script.Last("value").Length==0&&script.Last("price").Length==0;
+        if(gold==0&&payments.Count==0&&!eventGrant)throw new InvalidDataException(NoCost);
         var limits=ReadNpcPurchaseLimits(script);
-        string minimum=script.Section("purchase minimum level");
-        uint minimumLevel=minimum.Length==0?0:Number(minimum,"purchase minimum level");
-        string shopLevel=script.Section("restrict buy level cashshop");
-        if(shopLevel.Length!=0)minimumLevel=Math.Max(minimumLevel,Number(shopLevel,"restrict buy level cashshop"));
-        bool guildOfficer=script.Section("purchase usable condition") switch
-        {
-            ""=>false,"`[subguildmaster and over]`"=>true,
-            _=>throw new InvalidDataException("Unsupported guild purchase condition")
-        };
-        if(minimumLevel>byte.MaxValue)throw new InvalidDataException("NPC purchase minimum level is outside native range");
+        long minimumLevel=new[]{"purchase minimum level","restrict buy level cashshop"}
+            .Max(name=>GiftResourceScript.Numbers(script.Last(name)).FirstOrDefault());
         var product=ReadTemplate(item,shopProduct:true);
-        return new(item,price,equipment)
+        return new(item,(uint)gold,equipment)
         {
             Materials=payments.Select(payment=>new LocalNpcMaterialCost(payment.Template.TemplateId,payment.Count)).ToImmutableArray(),
-            Purchase=new(product,payments.ToImmutable(),limits.FirstOrDefault(),(byte)minimumLevel)
+            Purchase=new(product,payments.ToImmutable(),limits.FirstOrDefault(),(byte)Math.Clamp(minimumLevel,0,byte.MaxValue))
             {
-                AdditionalLimits=limits.Skip(1).ToImmutableArray(),ChooseOneMaterial=alternative,
-                FreeEventGrant=eventGrant,RequiresGuildOfficer=guildOfficer
+                AdditionalLimits=limits.Skip(1).ToImmutableArray(),ChooseOneMaterial=alternative&&payments.Count!=0,
+                FreeEventGrant=eventGrant
             }
         };
 
         LocalItemTemplate ReadTemplate(uint id,bool shopProduct=false)
         {
-            if(id==490011648&&id==item)throw new InvalidDataException("Guild coin acquisition requires its guild-cap owner");
             if(templates.TryGetValue((id,shopProduct),out var ready))return ready;
             string? resource=_resources.TryResolve("equipment",id);bool isEquipment=resource is not null;
             resource??=_resources.Resolve("stackable",id);
@@ -175,13 +118,9 @@ public sealed partial class LocalCommerceCatalog
             }
             if(id==490011648)
             {
-                // Native 52F2612/52F27EE overwrite the same raw+7BC field;
-                // this resource ends as quest kind8, ordinary inventory0.
-                // Only debit the existing coin; guild acquisition caps are separate.
+                // 公会币写了两行 [stackable type]，客户端以后一行为准。
                 var types=new GiftResourceScript(text).Fields.Where(field=>field.Name=="stackable type").ToArray();
-                if(id==item||types.Length!=2||types[0].Value!="`[material]` 0"||types[1].Value!="`[quest]` 0")
-                    throw new InvalidDataException("Guild coin requires its confirmed payment-only classification");
-                text=text.Replace("\r","").Remove(types[0].Start,types[0].End-types[0].Start);
+                if(types.Length>1)text=text.Replace("\r","").Remove(types[0].Start,types[0].End-types[0].Start);
             }
             var tokens=LocalPvfItemTemplates.HasQualificationField(text)?_resources.WeaponRequirementTokens(resource):null;
             LocalItemTemplate template;
@@ -194,39 +133,20 @@ public sealed partial class LocalCommerceCatalog
 
     private static ImmutableArray<LocalNpcPurchaseLimit> ReadNpcPurchaseLimits(GiftResourceScript script)
     {
-        string current=script.Section("purchase limit",allowIdentical:true),legacy=script.Section("daily purchase limit");
-        bool daily=script.Fields.Any(field=>field.Name=="reset daily purchase item");
-        bool monthly=script.Fields.Any(field=>field.Name=="reset monthly purchase item");
-        if(current.Length!=0)
-        {
-            if(legacy.Length!=0||daily||monthly)throw new InvalidDataException("NPC product mixes old and new purchase limits");
-            const string grammar=@"`(account|character)`\s+`(daily|weekly|monthly|accumulate)`\s+([1-9]\d*)(?=\s|$)";
-            var rows=Regex.Matches(current,grammar,RegexOptions.CultureInvariant);
-            if(rows.Count is <1 or >2||Regex.Replace(current,grammar,"",RegexOptions.CultureInvariant).Trim().Length!=0
-                ||rows.Select(row=>row.Groups[1].Value).Distinct().Count()!=rows.Count)
-                throw new InvalidDataException("NPC purchase limit scope, period or count is unsupported or repeated");
-            return rows.Select(match=>new LocalNpcPurchaseLimit(match.Groups[1].Value=="account",match.Groups[2].Value switch
-            {
-                "daily"=>LocalCashPurchasePeriod.Daily,"weekly"=>LocalCashPurchasePeriod.Weekly,
-                "monthly"=>LocalCashPurchasePeriod.Monthly,_=>LocalCashPurchasePeriod.Lifetime
-            },Number(match.Groups[3].Value,"purchase limit"))).ToImmutableArray();
-        }
-        if(legacy.Length==0)
-        {
-            if(daily||monthly||script.Fields.Any(field=>field.Name is "purchase limit" or "daily purchase limit"))
-                throw new InvalidDataException("NPC reset marker or empty purchase limit has no valid counter definition");
-            return [];
-        }
-        if(daily&&monthly)throw new InvalidDataException("NPC legacy purchase limit has conflicting reset periods");
-        foreach(string name in new[]{"reset daily purchase item","reset monthly purchase item"})
-            if(script.Fields.Count(field=>field.Name==name)>1||script.Section(name).Length!=0)
-                throw new InvalidDataException("NPC legacy reset requires one empty marker");
-        var old=Regex.Match(legacy,@"^`(account|character|charac)`\s+([1-9]\d*)$",RegexOptions.CultureInvariant);
-        if(!old.Success)throw new InvalidDataException("NPC legacy purchase limit scope or count is unsupported");
-        // AF044 stores an accumulate counter unless an explicit reset marker
-        // changes the period. The legacy field's name does not imply daily.
-        return [new(old.Groups[1].Value=="account",daily?LocalCashPurchasePeriod.Daily:monthly?LocalCashPurchasePeriod.Monthly:LocalCashPurchasePeriod.Lifetime,
-            Number(old.Groups[2].Value,"daily purchase limit"))];
+        const string grammar=@"`(account|character|charac|integration)`\s+(?:`(daily|weekly|monthly|accumulate)`\s+)?([1-9]\d*)(?=\s|$)";
+        // 旧字段名里的 daily 不代表按天，只有重置标记才决定周期。
+        var legacy=script.Fields.Any(field=>field.Name=="reset daily purchase item")?LocalCashPurchasePeriod.Daily
+            :script.Fields.Any(field=>field.Name=="reset monthly purchase item")?LocalCashPurchasePeriod.Monthly:LocalCashPurchasePeriod.Lifetime;
+        string text=script.Last("purchase limit");
+        if(text.Length==0)text=script.Last("daily purchase limit");
+        return Regex.Matches(text,grammar,RegexOptions.IgnoreCase|RegexOptions.CultureInvariant)
+            .Select(row=>new LocalNpcPurchaseLimit(!row.Groups[1].Value.StartsWith("charac",StringComparison.OrdinalIgnoreCase),
+                row.Groups[2].Value.ToLowerInvariant() switch
+                {
+                    "daily"=>LocalCashPurchasePeriod.Daily,"weekly"=>LocalCashPurchasePeriod.Weekly,
+                    "monthly"=>LocalCashPurchasePeriod.Monthly,"accumulate"=>LocalCashPurchasePeriod.Lifetime,_=>legacy
+                },(uint)Math.Min(int.MaxValue,ulong.Parse(row.Groups[3].Value,CultureInfo.InvariantCulture))))
+            .DistinctBy(limit=>limit.Account).ToImmutableArray();
     }
 
     private static uint Number(string value,string field)

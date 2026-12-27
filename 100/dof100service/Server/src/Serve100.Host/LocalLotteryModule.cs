@@ -48,6 +48,9 @@ public static class LocalLotteryModule
             // Replay returns failure plus authoritative inventory; a second
             // success would decrement the source a second time in the client.
             var frames=new List<byte[]>{PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,27,packet.Sequence,reply)};
+            if(outcome.Result is LocalLotteryStatus.Rejected or LocalLotteryStatus.PersistenceFailure)
+                frames.Add(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,packet.Sequence,
+                    LocalServerNoticePackets.Announcement(LocalUseItemRules.Notice(outcome.Reason))));
             if(outcome.Assets is {} assets)
                 frames.Add(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,13,packet.Sequence,LocalAssetsModule.BagPacket(assets)));
             foreach(var frame in frames)await context.SendAsync(frame,token);

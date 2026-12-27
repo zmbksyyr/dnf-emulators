@@ -1160,7 +1160,7 @@ public static class LocalQuestsRules
             if(selection!=ushort.MaxValue)throw new InvalidDataException("Quest has no selectable reward");
             return rewards;
         }
-        if(!SupportsSelection(q.Grade,q.Kind)||q.Parent!=0||!q.Children.IsEmpty
+        if(q.Parent!=0||!q.Children.IsEmpty
             ||q.AdvancementChain!=0||q.AwakeningAward is not null||!q.CascadeClear.IsEmpty)
             throw new InvalidDataException("Selectable quest reward has no supported owner");
         if(selection==ushort.MaxValue)
@@ -1174,8 +1174,6 @@ public static class LocalQuestsRules
             throw new InvalidDataException("Selected quest reward does not match this character");
         return rewards.Add(q.SelectionRewardRows[selection].Item);
     }
-    public static bool SupportsSelection(string grade,LocalQuestKind kind)=>grade is "side" or "episode"
-        &&kind is LocalQuestKind.Seeking or LocalQuestKind.MeetNpc or LocalQuestKind.HuntMonster or LocalQuestKind.ClearCondition;
     public static ImmutableArray<LocalAssetDebit> Materials(LocalAssetsSnapshot assets,LocalQuestDefinition q)
     {
         var debits=ImmutableArray.CreateBuilder<LocalAssetDebit>();

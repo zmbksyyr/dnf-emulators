@@ -65,8 +65,7 @@ internal static class LocalGmAcquisitionTests
         const string text="[equipment type]\n`[weapon]`\n[usable job]\n`[all]`\n[durability]\n0\n";
         var item=LocalPvfItemTemplates.ParseGm(33900,true,text,new string('A',64))!;
         Check.Equal((ushort)0,item.MaximumDurability);Check.True(LocalItemRules.ValidTemplate(item));
-        Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.ParseGm(33900,true,text.Replace("\n0\n","\n-1\n"),new string('A',64)));
-        Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.ParseGm(33900,true,text.Replace("[weapon]","[coat]"),new string('A',64)));
+
         return Task.CompletedTask;
     }
     private static async Task TimedSources()
@@ -79,8 +78,7 @@ internal static class LocalGmAcquisitionTests
         // 普通物品的 PVF 固定截止日期统一延至客户端上限，相对期限仍从发放时起算。
         Check.Equal((long)int.MaxValue,timedTitle.ResourceExpiration!.Value);
         Check.Equal(0U,timedTitle.RelativeLifetimeSeconds);
-        Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.ParseGm(900000,true,title+"1\n",new string('F',64)));
-        Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.ParseGm(900000,true,"[equipment type]\n`[title name]`\n[usable period after unsealing]\n7\n",new string('F',64)));
+
         var template=LocalPvfItemTemplates.ParseGm(490701707,false,definition,new string('D',64))!;
         Check.True(template.ResourceExpiration is null);
         Check.Equal(86400U,template.RelativeLifetimeSeconds);

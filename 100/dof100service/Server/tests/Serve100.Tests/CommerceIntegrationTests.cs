@@ -309,7 +309,7 @@ internal static partial class CommerceIntegrationTests
         byte[] frame=new byte[length];prefix.CopyTo(frame,0);await Exact(frame.AsMemory(16));return PacketCodec.Decode(frame,TransportKind.Game,PacketDirection.ServerToClient);
     }
     private static async Task<WirePacket> Expected(Socket socket,byte cls,ushort op,ushort sequence)
-    {var p=await Read(socket);Check.Equal(cls,p.Class);Check.Equal(op,p.Opcode);Check.Equal(sequence,p.Sequence);return p;}
+    {var p=await Read(socket);while(p.Class==0&&p.Opcode==LocalServerNoticePackets.Opcode&&op!=LocalServerNoticePackets.Opcode)p=await Read(socket);Check.Equal(cls,p.Class);Check.Equal(op,p.Opcode);Check.Equal(sequence,p.Sequence);return p;}
     private static async Task<WirePacket> Until(Socket socket,byte cls,ushort op)
     {for(int i=0;i<40;i++){var p=await Read(socket);if(p.Class==cls && p.Opcode==op)return p;}throw new IOException("Commerce expected projection is absent");}
     private static async Task<WirePacket> Enter(Socket socket,bool quests=false,byte index=0,bool townMail=false,bool cashLimits=false,bool commonInventory=false)

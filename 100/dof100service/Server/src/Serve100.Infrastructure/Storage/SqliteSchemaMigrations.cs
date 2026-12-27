@@ -209,9 +209,11 @@ internal static partial class SqliteSchemaMigrations
                 """),
              new(40,"开放勋章栏后半区并归位旧守护珠",UpgradeFlagGemInventoryAsync),
              new(41,"按角色和业务键独立存储永久回执",UpgradeReceiptEntriesAsync),
-             new(42,"分离永久回执的校验索引和历史正文",SqliteReceiptIndex.UpgradeAsync)])
+             new(42,"分离永久回执的校验索引和历史正文",SqliteReceiptIndex.UpgradeAsync),
+             Sql(43,"保存账号欢乐代币",EventCeraColumn("local_entry_accounts"))])
     ];
 
+    internal static string EventCeraColumn(string table)=>$"ALTER TABLE {table} ADD COLUMN event_cera INTEGER NOT NULL DEFAULT 0 CHECK(typeof(event_cera)='integer' AND event_cera BETWEEN 0 AND 2147483647);";
     private static SqliteSchemaMigration Sql(int version, string name, string sql) =>
         new(version, name, (db, transaction, token) => ExecuteAsync(db, transaction, sql, token));
 

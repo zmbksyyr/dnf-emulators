@@ -53,7 +53,7 @@ internal static class LocalAncientHeroLuckyBoxProtocolTests
             Check.Bytes(new byte[8],multi.AsSpan(offset+10,8).ToArray());
         }
         Check.Bytes([0,210,0],LocalAncientHeroLuckyBoxPackets.Rejected(210));
-        Check.Bytes([0,0,0],LocalAncientHeroLuckyBoxPackets.Rejected());
+        Check.Bytes([0,210,0],LocalAncientHeroLuckyBoxPackets.Rejected());
         Check.Bytes([1],LocalAncientHeroLuckyBoxPackets.Finished());
         Check.Bytes([0xE8,3,0,0],LocalAncientHeroLuckyBoxPackets.TreasureGauge(1000));
         Check.Throws<ProtocolException>(()=>LocalAncientHeroLuckyBoxPackets.Opened(1,9,0,[row]));

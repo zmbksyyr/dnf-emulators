@@ -68,14 +68,17 @@ public sealed class LocalExpertJobCatalog:ILocalExpertJobCatalog
             ToolExperience=Whole("extract exp",3).ToImmutableDictionary(x=>(uint)x[0],x=>(x[1],x[2])),
             ProductExperience=Whole("product exp",3).ToImmutableDictionary(x=>(uint)x[0],x=>(x[1],x[2])),
             CompoundRates=Whole("compound rate",4).ToImmutableDictionary(x=>x[0],x=>(x[1],x[2],x[3])),
-            // 提取器：道具 品级 分类 产物 系数 附加组 大成功组 …；分解机首列为机器等级-1。分类 0 是普通装备。
-            Extraction=Table("extraction result",8).Where(x=>x[2]==0).ToImmutableDictionary(x=>((uint)x[0],(int)x[1]),x=>new LocalExpertExtract((uint)x[3],x[4],(int)x[5],(int)x[6])),
-            Disassembly=Table("disjoint result",8).Where(x=>x[2]==0).ToImmutableDictionary(x=>((int)x[0],(int)x[1]),x=>new LocalExpertExtract((uint)x[3],x[4],(int)x[5],(int)x[6])),
+            // 提取器：道具 品级 分类 产物 系数 附加组 大成功组 大成功率；分解机首列为机器等级-1。分类 0 是普通装备。
+            Extraction=Table("extraction result",8).Where(x=>x[2]==0).ToImmutableDictionary(x=>((uint)x[0],(int)x[1]),x=>new LocalExpertExtract((uint)x[3],x[4],(int)x[5],(int)x[6],x[7])),
+            Disassembly=Table("disjoint result",8).Where(x=>x[2]==0).ToImmutableDictionary(x=>((int)x[0],(int)x[1]),x=>new LocalExpertExtract((uint)x[3],x[4],(int)x[5],(int)x[6],x[7])),
+            GiveUpItems=Ints(Block("giveup delete item")).Select(x=>(uint)x).ToImmutableArray(),
+            StallCharge=(uint)CommerceResourceTexts.Number(text,"limit store charge",10000),
             Bonuses=Bonus("additional result"),BigWins=Bonus("big win result"),
             CardRates=Whole("monstercard exp",10).ToImmutableDictionary(x=>x[0],x=>(x[1..8].ToImmutableArray(),x[8],x[9]))
         };
         if(Ints(CommerceResourceTexts.Section(text,"gain exp")) is [var low,var high])table=table with {DisassemblyExperience=(low,high)};
-        if(Ints(CommerceResourceTexts.Section(text,"disjoint self service")) is [var level,var item,var count])table=table with {RepairKit=(level,(uint)item,(uint)count)};
+        if(CommerceResourceTexts.Numbers(CommerceResourceTexts.Section(text,"disjoint self service")) is [var rate,var item,var count])
+            table=table with {SelfServicePart=(rate,(uint)item,(uint)count)};
         if(job!=1)return table;
         // 每段：品级、卷轴、所需等级、卡片与宝珠对照；段落顺序即成功率列顺序。
         var cards=ImmutableArray.CreateBuilder<(uint,int,int)>();
@@ -140,7 +143,8 @@ public sealed class LocalExpertJobCatalog:ILocalExpertJobCatalog
         LocalDisassemblyRecipe.RequireDisassemblable(text);
         double value=CommerceResourceTexts.ItemValue(text);
         if(value<=0)throw new InvalidDataException("Expert disassembly item has no value");
-        return new((int)CommerceResourceTexts.Number(text,"rarity",0),Math.Max(1,(int)CommerceResourceTexts.Number(text,"minimum level",1)),
-            CommerceResourceTexts.EquipmentSalePrice(value,prices)){Souls=LocalDisassemblyRecipe.Souls(id,text,disjoint)};
+        int level=Math.Max(1,(int)CommerceResourceTexts.Number(text,"minimum level",1)),grade=(int)CommerceResourceTexts.Number(text,"grade",0);
+        return new((int)CommerceResourceTexts.Number(text,"rarity",0),level,CommerceResourceTexts.EquipmentSalePrice(value,prices))
+            {Grade=grade>0?grade:level,Souls=LocalDisassemblyRecipe.Souls(id,text,disjoint)};
     });
 }

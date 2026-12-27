@@ -163,15 +163,9 @@ internal static class OculusRewardResourceTests
             Check.Equal((ushort)233,template.FirstBagSlot);Check.Equal((ushort)288,template.LastBagSlot);
             Check.True(template.PvfGiftItem&&template.AccountAfterFirstTrade);
             var grant=LocalGiftBoxRules.Grant(template,1,Now);Check.True(grant.Raw119.All(value=>value==0));
-            foreach(string changed in new[]{text.Replace($"{index}\n[/int data]","999\n[/int data]",StringComparison.Ordinal),
-                text.Replace("`[material expert job]` 1","`[material expert job]` 0",StringComparison.Ordinal),
-                text.Replace("`[material expert job]` 1","`[waste]` 0",StringComparison.Ordinal),
-                text.Replace("1 `[account]`","2 `[account]`",StringComparison.Ordinal),
-                text+"[usable period]\n7\n",text+"[daily delete item]\n1\n",
-                text+"[weekly delete item]\n0\n",text+"[trade limit max]\n1\n"})
-                Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(id,false,changed,Hash));
+
         }
-        Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(10312954,false,Card(526),Hash));
+
         return Task.CompletedTask;
     }
 

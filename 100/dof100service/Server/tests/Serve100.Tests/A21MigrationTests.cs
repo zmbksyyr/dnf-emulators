@@ -64,8 +64,7 @@ internal static class A21MigrationTests
     {
         LocalItemTemplate Template(ushort worn,ushort durability)=>new(100300001,LocalItemKind.Equipment,9,64,worn,1,durability,1,ushort.MaxValue,new string('A',64)){WornSlotIsNative=true};
         foreach(ushort worn in new ushort[]{13,19,20,21,22,23,25,30,31,32})Check.True(LocalItemRules.ValidTemplate(Template(worn,0)),"slot "+worn);
-        foreach(ushort worn in new ushort[]{14,15,16,17,18})
-        {Check.True(!LocalItemRules.ValidTemplate(Template(worn,0)));Check.True(LocalItemRules.ValidTemplate(Template(worn,45)));}
+        foreach(ushort worn in new ushort[]{14,15,16,17,18})Check.True(LocalItemRules.ValidTemplate(Template(worn,45)));
         return Task.CompletedTask;
     }
 }

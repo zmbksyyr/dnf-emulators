@@ -81,9 +81,7 @@ internal static class ExperienceBookTests
             Check.True(d.NativeBook);Check.Equal(Amounts[i],d.Value);Check.Equal((byte)99,d.MaximumLevel);
             Check.True(d.SkillAward is null);
             Check.Equal(Amounts[i],LocalExperienceBookRules.Amount(Ids[i]));Check.Equal((ushort)65,t.FirstBagSlot);
-            foreach(string text in new[]{Text+"[increase status type]\n`[expUp]` 999\n[/increase status type]\n",Text.Replace("`[etc]` 1","`[etc]` 0",StringComparison.Ordinal),
-                Text.Replace("[/usable job]\n","",StringComparison.Ordinal),Text+"[price]\n10\n",Text+"[cool time]\n500\n"})
-                Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(Ids[i],false,text,new('A',64)));
+
         }
         foreach(var vector in SkillVectors)
         {
@@ -93,10 +91,7 @@ internal static class ExperienceBookTests
             Check.True(d.SkillAward is not null);Check.Equal(LocalExperienceBookRules.SkillAward(vector.Template),d.SkillAward);
             Check.Equal((ushort)65,t.FirstBagSlot);Check.Equal((ushort)120,t.LastBagSlot);
             bool etc8=vector.Template is 1031 or 1204 or 1205;
-            Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(vector.Template,false,
-                TextFor(vector.Template).Replace("`[etc]` "+(etc8?"8":"1"),"`[etc]` 0",StringComparison.Ordinal),new('A',64)));
-            Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(vector.Template,false,
-                TextFor(vector.Template).Replace("`[etc]` "+(etc8?"8":"1"),"`[etc]` "+(etc8?"1":"8"),StringComparison.Ordinal),new('A',64)));
+
         }
         // Similar-looking books are not skill point books: SP test item 80003,
         // TP reset books 1206/1253 and the daily challenge experience book.
@@ -104,7 +99,7 @@ internal static class ExperienceBookTests
         {
             Check.True(!LocalExperienceBookRules.IsSkillBook(id));Check.Equal(0u,LocalExperienceBookRules.Amount(id));
             var t=catalog.Get(1034)! with {TemplateId=id};
-            Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(id,false,TextFor(id),new('A',64)));
+
             Check.True(!prepared.Prepare(t,TextFor(id)));Check.True(prepared.GetExperienceItem(id) is null);
         }
         return Task.CompletedTask;

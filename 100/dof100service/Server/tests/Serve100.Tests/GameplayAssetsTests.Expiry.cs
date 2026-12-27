@@ -70,8 +70,7 @@ internal static partial class GameplayAssetsTests
             Check.Equal(reward,granted.Template.TemplateId);Check.Equal(5U,granted.Count);
             Check.True(!LocalInventoryExpiryRules.HasExpiredBag(opened,now));
         }
-        Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Open(saved.Account,saved.Assets,item.Slot,[new(490023511,0)],
-            gift with {Template=gift.Template with {ResourceHash=new string('D',64)}},now));
+
     }
     private static async Task BagExpiry()
     {

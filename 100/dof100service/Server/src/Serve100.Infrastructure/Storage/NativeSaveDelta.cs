@@ -8,7 +8,7 @@ public static partial class NativeSaveExport
 {
     private const string CharacterColumns="id,storage_slot,name,job,level,gold,personal_capacity_100,town,area,x,y,direction,"
         +"return_town,return_area,return_x,return_y,gameplay_json,created";
-    private const string AccountColumns="account,cera,mileage,cargo_capacity,cargo_gold";
+    private const string AccountColumns="account,cera,mileage,cargo_capacity,cargo_gold,event_cera";
     private const string ItemColumns="character_id,location,slot,attributes_json,template_json,count,template_id,quality_seed,durability,raw119,detail_size,uid";
     private static readonly string[] AssetTables=["local_item_assets","local_weapon_assets","local_shared_material_assets"];
 
@@ -185,7 +185,7 @@ public static partial class NativeSaveExport
     }
 
     private static Account ReadAccount(SqliteDataReader r)
-        =>new(r.GetString(0),r.GetInt64(1),r.GetInt64(2),r.GetInt32(3),r.GetInt64(4));
+        =>new(r.GetString(0),r.GetInt64(1),r.GetInt64(2),r.GetInt32(3),r.GetInt64(4),r.GetInt64(5));
 
     private static void Rename(Database db,long id,string oldName,string name)
     {
@@ -204,11 +204,12 @@ public static partial class NativeSaveExport
                 INSERT INTO native_cash_wallet(account_id,cash) VALUES(@p0,@p1)
                 ON CONFLICT(account_id) DO UPDATE SET cash=excluded.cash WHERE cash<>excluded.cash
                 """,owner,account.Cera);
-        if(seed||prior!=null&&account.Mileage!=prior.Mileage)
+        if(seed||prior!=null&&(account.Mileage!=prior.Mileage||account.EventCera!=prior.EventCera))
             db.Execute("""
-                INSERT INTO native_cash_points(account_id,points) VALUES(@p0,@p1)
-                ON CONFLICT(account_id) DO UPDATE SET points=excluded.points WHERE points<>excluded.points
-                """,owner,account.Mileage);
+                INSERT INTO native_cash_points(account_id,points,event_points) VALUES(@p0,@p1,@p2)
+                ON CONFLICT(account_id) DO UPDATE SET points=excluded.points,event_points=excluded.event_points
+                WHERE points<>excluded.points OR event_points<>excluded.event_points
+                """,owner,account.Mileage,account.EventCera);
         if(!seed&&!vaultChanged&&(prior==null||account.Capacity==prior.Capacity&&account.Money==prior.Money))return;
         if(account.Capacity==0&&account.Money==0&&!vaultChanged&&prior is null)return;
         if(account.Capacity is <1 or >240)throw new InvalidDataException("成品金库仅支持 1 到 240 格。");

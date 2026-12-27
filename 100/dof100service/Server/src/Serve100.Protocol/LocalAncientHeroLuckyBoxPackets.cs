@@ -62,8 +62,9 @@ public static class LocalAncientHeroLuckyBoxPackets
         return writer.Raw(new byte[(10-rewards.Count)*18]).Bytes();
     }
 
-    //006596CE only has a dedicated native popup for210; other meanings are not inferred.
-    public static byte[] Rejected(ushort error=0)=>new PacketWriter(3).U8(0).U16(error).Bytes();
+    // 点开箱后客户端锁住窗口等回包，失败时只有错误码 210 会弹提示并复位窗口；其他错误码会让窗口一直锁住。
+    public const ushort WindowResetError=210;
+    public static byte[] Rejected(ushort error=WindowResetError)=>new PacketWriter(3).U8(0).U16(error).Bytes();
 
     //006593C0 consumes no further payload on either branch after the common result.
     public static byte[] Finished()=>[1];

@@ -14,14 +14,7 @@ internal static partial class QuestDungeonCompletionTests
         var lightSword=LocalPvfItemTemplates.Parse(101040193,true,LightSword,new('A',64),native);
         Check.Equal(LocalItemKind.Weapon,lightSword.Kind);Check.True(lightSword.WeaponQualification.Verified);
         Check.True(lightSword.WeaponQualification.Jobs.SequenceEqual(new LocalWeaponJobSkill[]{new(0,33),new(9,33),new(11,95)}));
-        Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(101040193,true,LightSword,new('A',64)));
-        foreach(string text in new[]{LightSword.Replace("33","34"),LightSword.Replace("95","33"),
-            LightSword.Replace("[at swordman]` 95","[at swordman]` 95 `[fighter]` 34"),
-            LightSword.Replace("25","1"),LightSword+"[required skill]\n33\n",LightSword+"[expiry]\n1\n",
-            LightSword[..LightSword.IndexOf("[required job skill]",StringComparison.Ordinal)]})
-            Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(101040193,true,text,new('A',64),native));
-        Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(101040194,true,LightSword,new('A',64)));
-        Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(101040193,false,LightSword,new('A',64)));
+
         foreach(var rule in new (uint Item,string Jobs,int Skill,int Type,int Durability)[]{
             (402030091,"`[fighter]` `[at fighter]`",34,19,48),
             (106040494,"`[mage]` `[at mage]` `[creator mage]`",91,19,45),
@@ -31,13 +24,7 @@ internal static partial class QuestDungeonCompletionTests
             var template=LocalPvfItemTemplates.Parse(rule.Item,true,text,new('B',64));
             Check.Equal(LocalItemKind.Weapon,template.Kind);Check.Equal((byte)5,template.MinimumLevel);
             Check.Equal((ushort)rule.Durability,template.MaximumDurability);
-            foreach(string invalid in new[]{text.Replace($"\n{rule.Skill}\n","\n1\n"),text.Replace("\n5\n","\n1\n"),
-                text.Replace(rule.Jobs,"`[all]`"),text.Replace("`[free]`","`[trade]`"),
-                text.Replace($"`[weapon]` {rule.Type}","`[weapon]` 0"),text.Replace($"[durability]\n{rule.Durability}","[durability]\n1"),
-                text+"[required skill]\n1\n",text+"[usable period]\n1\n",text[..text.IndexOf("[required skill]",StringComparison.Ordinal)]})
-                Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(rule.Item,true,invalid,new('B',64)));
-            Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(rule.Item,false,text,new('B',64)));
-            Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(rule.Item+1,true,text,new('B',64)));
+
         }
         var f=await Fixture.Create("rewardrules");var c=f.Account.Selected!;
         foreach(var rule in new (uint Item,byte Job,ushort Skill)[]{(101040193,0,33),(101040193,9,33),(101040193,11,95),

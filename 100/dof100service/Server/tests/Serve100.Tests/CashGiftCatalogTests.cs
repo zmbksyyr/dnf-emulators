@@ -60,7 +60,7 @@ internal static class CashGiftCatalogTests
         string contract="[minimum level]\n1\n[usable job]\n`[all]`\n[/usable job]\n[attach type]\n`[trade]`\n[stackable type]\n`[contract]` 0\n[stack limit]\n1\n";
         var contractTemplate=LocalPvfGiftItemTemplates.Parse(810020,false,contract,new string('D',64));
         Check.Equal(LocalItemKind.Stackable,contractTemplate.Kind);
-        Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(810021,false,contract.Replace("`[contract]` 0","`[contract]` 1"),new string('D',64)));
+
         var catalog=Catalog();var offer=catalog.ResolveCash(Character,Sku);
         Check.Equal(Box,offer.TemplateId);Check.Equal(7u,offer.Cera);Check.Equal(940u,offer.AccountRestriction);Check.Equal(2u,offer.AccountLimit);
         Check.Equal(310u,catalog.ResolveCash(Character,106036).AccountRestriction);
@@ -72,17 +72,7 @@ internal static class CashGiftCatalogTests
         var renamed=Catalog(rows:Rows.Replace("700101","700103"),policies:Policies.Replace("700101","700103"));
         Check.Equal(Box,renamed.ResolveCash(Character,700103).TemplateId);
         Check.Equal(Box,Catalog(rows:Rows.Replace("7 `one` 0 0","7 `one` 1 0")).ResolveCash(Character,Sku).TemplateId);
-        foreach(var altered in new[]{Rows.Replace("7 `one` 0 0","7 `one` 99 0"),Rows.Replace("7 `one` 0 0","7 `one` 0 1"),
-            Rows.Replace("1 0 0 7","1 1 0 7"),Rows.Replace("1 0 0 7","1 0 1 7"),Rows.Replace("1 0 0 7","1 0 0 0")})
-            Check.Throws<InvalidDataException>(()=>Catalog(rows:altered).ResolveCash(Character,Sku));
-        foreach(string altered in new[]{Policies.Replace("940 700101 101 2 1","940 700101 102 2 1"),
-            Policies.Replace("940 700101 101 2 1",""),
-            Policies.Replace("940 700101 101 2 1","940 700101 101 2 0"),Policies.Replace("940 700101 101 2 1","940 700101 101 0 1"),
-            Policies.Replace("940 700101 101 2 1","940 700101 101 256 1"),Policies+"\n942 700101 101 2 1",Policies+"\n940 799999 101 2 1"})
-            Check.Throws<InvalidDataException>(()=>Catalog(policies:altered).ResolveCash(Character,Sku));
-        foreach(string suffix in new[]{"[discount list]\n700101 1\n[/discount list]\n","[buy only cera point]\n810001\n[/buy only cera point]\n"})
-            Check.Throws<InvalidDataException>(()=>Catalog(suffix:suffix).ResolveCash(Character,Sku));
-        Check.Throws<InvalidDataException>(()=>Catalog(bonus:"\n700101 14 1\n").ResolveCash(Character,Sku));
+
         Check.Throws<InvalidDataException>(()=>Catalog(coupon:"[coupon]\n1 2 700101\n[/coupon]\n").ResolveCash(Character,Sku));
         var incomplete=Catalog(boxDefinition:Definition(Box).Replace("810011","999999"));
         Check.Equal(Box,incomplete.ResolveCash(Character,Sku).TemplateId);

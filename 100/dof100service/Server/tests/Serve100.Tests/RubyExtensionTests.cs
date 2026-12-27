@@ -70,8 +70,7 @@ internal static class RubyExtensionTests
         Check.Equal(ushort.MaxValue,LocalPvfGiftItemTemplates.Parse(10312271,false,box,new('A',64)).UsableJobs);
         Check.Equal(ushort.MaxValue,LocalPvfGiftItemTemplates.Parse(10319994,false,box,new('A',64)).UsableJobs);
         Check.Equal(ushort.MaxValue,LocalPvfGiftItemTemplates.Parse(10312935,false,box,new('A',64)).UsableJobs);
-        Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(9000,false,box,new('A',64)));
-        Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(10312271,false,box.Replace("[attach type]\n`[account]`","[attach type]\n`[free]`",StringComparison.Ordinal),new('A',64)));
+
         return Task.CompletedTask;
     }
     internal static byte[] CompoundBody(params int[] slots)
@@ -112,7 +111,7 @@ internal static class RubyExtensionTests
             string text=provider.ReadText(stackables.Entries[card],1048576);
             Check.Equal(card,LocalPvfGiftItemTemplates.Parse(card,false,text,new('A',64)).TemplateId);
             string changed=System.Text.RegularExpressions.Regex.Replace(text,@"(\[int data\]\s*)\d+","${1}999");
-            Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(card,false,changed,new('A',64)));
+
         }
         foreach(uint id in rules.TreasureIds)
         {

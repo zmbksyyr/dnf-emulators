@@ -297,6 +297,7 @@ internal static class StoreConnectionReuseTests
                 return NativeStorageSql.Rewrite((string)ddl.ExecuteScalar()!);
             }
             sql.CommandText=$"""
+                ALTER TABLE s9a1_local_entry_accounts DROP COLUMN event_cera;
                 DROP TRIGGER s9a1_next_character_receipts_insert;
                 DROP VIEW s9a1_local_character_receipts;
                 DROP TABLE s9a1_local_receipt_index;
@@ -329,7 +330,7 @@ internal static class StoreConnectionReuseTests
         var clock=System.Diagnostics.Stopwatch.StartNew();
         await store.InitializeLocalEntryAsync(default);
         clock.Stop();
-        Check.Equal(42L,Number(version));
+        Check.Equal(43L,Number(version));
         Check.Equal((long)history.Count,Number("SELECT count(*) FROM s9a1_local_receipt_entries"));
         Check.Equal(0L,Number("SELECT count(*) FROM pragma_foreign_key_check"));
         Check.Equal(0L,Number("SELECT count(*) FROM s9a1_pending"));

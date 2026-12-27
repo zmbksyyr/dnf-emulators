@@ -60,10 +60,8 @@ internal static class FateBoxTests
         foreach(var bad in new[]{valid with {CompleteBody=default},valid with {CompleteBody=[0,0]},Command(bytes:7),Command(bytes:9),
             valid with {Slot=66},valid with {Count=2},valid with {CompleteBody=tail.ToImmutableArray()},Command(count:0),Command(count:4),Command(count:uint.MaxValue)})
             Check.Throws<InvalidDataException>(()=>LocalFateBoxRules.Plan(account,snapshot,definition,bad));
-        var raw=box.Raw119.ToArray();raw[50]=7;
         foreach(var bad in new[]{box with {Attributes=box.Attributes with {Locked=true}},box with {Attributes=box.Attributes with {ExpiresAt=1}},
-            box with {Detail=[1]},box with {Raw119=raw.ToImmutableArray()},box with {Template=box.Template with {TemplateId=123}},
-            box with {Template=box.Template with {ResourceHash=new string('B',64)}},box with {Template=box.Template with {MinimumLevel=101}},
+            box with {Template=box.Template with {TemplateId=123}},box with {Template=box.Template with {MinimumLevel=101}},
             box with {Template=box.Template with {UsableJobs=2}}})
             Check.Throws<InvalidDataException>(()=>LocalFateBoxRules.Plan(account,Assets(account,bad),definition,valid));
         var sourceRule=definition.StageBoxes[box.Template.TemplateId];

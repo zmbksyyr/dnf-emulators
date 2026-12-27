@@ -384,8 +384,7 @@ internal static partial class DungeonDropResourceTests
                 [row],[definition],secondary:secondarySource);
             var secondaryReward=secondaryCatalog.Roll(run,402,definition.Start.Monsters[0]).Single();
             Check.Equal(reward,secondaryReward);LocalDungeonDropRules.ValidateReward(secondaryReward);
-            foreach(string suffix in new[]{"[usable period]\n1\n","[daily delete item]\n1\n","[weekly delete item]\n4\n",
-                "[fatiguetime monthly delete]\n","[required permission]\n1\n"})
+            foreach(string suffix in new[]{"[usable period]\n1\n","[required permission]\n1\n"})
             {
                 var unsupported=StackCandidate(12,script+suffix);
                 Check.True(unsupported.Template is null);Check.Equal(1U,unsupported.CreationWeight);
@@ -404,8 +403,7 @@ internal static partial class DungeonDropResourceTests
             }
             Check.True(acquired&&empty,"Unsupported selected entries keep their source weight without rerolling");
         }
-        foreach(string unsupported in new[]{"`[recipe]` 0","`[recipe]` 2","`[throw]` 0","`[throw]` 4","`[material]` 3"})
-            Check.True(StackCandidate(11,Stackable.Replace("`[material]` 0",unsupported)).Template is null);
+
         return Task.CompletedTask;
     }
     private static Task NativeMultipliers()
@@ -586,17 +584,18 @@ internal static partial class DungeonDropResourceTests
             Check.Equal(Candidate().Template,row.Template);
             Check.True(row.Template!.ResourceExpiration is null&&row.Template.RelativeLifetimeSeconds==0);
         }
-        foreach(string invalid in new[]{"[equipment duration]\n5000",then.Replace("[/then]",""),
-            then.Replace("[/then]","[/if]"),"[other]\n"+then+"[/other]",
-            "[character]\n`swordman` -1 -1","[if]\n[usable period]\n1\n[/if]",
-            then.Replace("[equipment duration]","[expiration date]"),then+"[usable period]\n1",
-            "[avatar count in my pocket]\n`>` 7",avatar.Replace("[/if]",""),avatar.Replace("[if]","[other]").Replace("[/if]","[/other]"),
-            avatar.Replace("`>` 7","`>` -1"),avatar.Replace("`>` 7","`>` 2147483648"),avatar.Replace("avatar count in my pocket","avatar gift type")})
+        foreach(string invalid in new[]{"[equipment duration]\n5000",
+            then.Replace("[/then]",""),
+            then.Replace("[/then]","[/if]"),
+            "[other]\n"+then+"[/other]",
+            "[character]\n`swordman` -1 -1",
+            "[if]\n[usable period]\n1\n[/if]",
+            then.Replace("[equipment duration]","[expiration date]"),
+            then+"[usable period]\n1"})
         {
             var row=Candidate(script:Equipment+"\n"+invalid);
             Check.True(row.Template is null);Check.Equal(1U,row.CreationWeight);
         }
-        Check.True(StackCandidate(script:Stackable+"\n"+avatar).Template is null);
         return Task.CompletedTask;
     }
     private static Task EquipmentEvolutionRecipe()

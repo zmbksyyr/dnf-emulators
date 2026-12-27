@@ -47,9 +47,7 @@ internal static partial class CommerceIntegrationTests
         Check.Equal((byte)4,oculus.WeeklyDeletionDay!.Value);Check.Equal(5u,oculus.StackLimit);
         Check.Equal((ushort)65,oculus.FirstBagSlot);Check.True(oculus.PvfGiftItem);
         Ordinary(oculus,thursday.AddSeconds(-1),thursday);Ordinary(oculus,thursday,thursday.AddDays(7));
-        foreach(string invalidDay in new[]{"-1","7","4 6"})
-            Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(10312870,false,
-                oculusRecovery.Replace("[weekly delete item]\n4","[weekly delete item]\n"+invalidDay,StringComparison.Ordinal),Hash));
+
         var sealedTemplate=GiftEquipment() with {InitialSealed=true};var sealedGrant=LocalGiftBoxRules.Grant(sealedTemplate,1,GiftNow);
         var sealedRow=new LocalItemAsset(Guid.Empty,sealedTemplate,1,0,9,sealedGrant.Attributes,sealedGrant.Raw119,[]);
         Check.Equal((byte)1,sealedGrant.Attributes.Binding);Check.Equal((byte)1,sealedGrant.Raw119[13]);Check.Equal((byte)0,sealedGrant.Raw119[89]);

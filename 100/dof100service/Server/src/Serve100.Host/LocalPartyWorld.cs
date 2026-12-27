@@ -77,6 +77,8 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         public byte[]? LastPartySearch {get;set;}
         public long LastPartySearchAt {get;set;}
         public DuelRoom? Duel {get;set;}
+        public ExpertStall? Stall {get;set;}
+        public ExpertStall? VisitedStall {get;set;}
         public string DirectoryKeyword {get;set;}="";
         // 队伍可以保留跨区身份，但只有已发送 N23 的角色才在城镇落地。
         public Dictionary<Guid,(ushort Actor,bool Placed)> Known {get;}=[];
@@ -339,6 +341,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
             if(!_peers.TryGetValue(session.Id,out var peer)||peer.Closed)return;
             await CancelTradeForAsync(peer,"EnterTown",token);
             bool actorChanged=peer.Actor!=view.Id;
+            if(actorChanged||peer.Town!=view.Town||peer.Area!=view.Area)await LeaveStallsAsync(peer,token);
             if(actorChanged&&peer.Actor!=0)
             {
                 RetirePendingFor(peer);
@@ -416,7 +419,11 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         {
             if(!_peers.TryGetValue(session.Id,out var peer)||peer.Closed||peer.Profile is null)return;
             if(peer.Actor!=view.Id)return;
-            if(peer.Town!=view.Town||peer.Area!=view.Area)await CancelTradeForAsync(peer,"AreaChanged",token);
+            if(peer.Town!=view.Town||peer.Area!=view.Area)
+            {
+                await CancelTradeForAsync(peer,"AreaChanged",token);
+                await LeaveStallsAsync(peer,token);
+            }
             peer.View=view;peer.Town=view.Town;peer.Area=view.Area;peer.X=view.X;peer.Y=view.Y;
             peer.Direction=view.Direction;peer.State=view.AreaState;peer.Located=true;peer.Ready=true;
             var party=PartyOfCore(peer);
@@ -459,6 +466,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
             if(inDungeon)
             {
                 await CancelTradeForAsync(peer,"EnterDungeon",token);
+                await LeaveStallsAsync(peer,token);
                 RetirePendingFor(peer);
                 if(!peer.Ready&&!peer.Located)return;
                 // 同队队友保留彼此的角色对象：组队副本里客户端经中继按 actor 同步队友。
@@ -1071,6 +1079,8 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         if(placed)frames.Add((0,LocalPartyWorldPackets.AreaNoticeOpcode,Placement(source)));
         if(GuildLabelOf?.Invoke(source.Actor) is {} guild)
             frames.Add((0,LocalGuildPackets.ActorGuildNoticeOpcode,guild));
+        if(placed&&StallView(source) is {} stall)
+            frames.Add((0,LocalExpertJobPackets.StallNoticeOpcode,LocalExpertJobPackets.StallShown(stall)));
         return [..frames];
     }
     private static byte[] ActorBody(ushort actor)=>new PacketWriter(2).U16(actor).Bytes();
@@ -1140,6 +1150,8 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
     private async ValueTask RemoveFromSceneCoreAsync(Peer peer,CancellationToken token)
     {
         await LeaveDuel(peer,false,token);
+        // 角色对象移除时客户端会一并撤掉摊位。
+        peer.Stall=peer.VisitedStall=null;
         foreach(var other in _peers.Values.Where(p=>p!=peer&&!p.Closed).ToArray())
         {
             if(other.Known.Remove(peer.Id,out var known))

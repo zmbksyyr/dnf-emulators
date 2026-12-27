@@ -366,11 +366,11 @@ public static class LocalEntryPackets
         return String(writer,character.Name).U8(character.Job).U8(character.Level).U32(0).U8(character.GrowType)
             .U16(0).Raw(new byte[2]).U16(0).Raw(new byte[5]).Bytes();
     }
-    // Native reader03423D60 consumes status plus three I32 balances. Fixed fae
-    // obtains the first from actual account Cera, clamps its wire range and
-    // leaves the other two balance categories at zero (names remain PENDING).
-    public static byte[] AccountWallet(long cera)=>new PacketWriter(13).U8(1)
-        .I32((int)Math.Clamp(cera,0,int.MaxValue)).I32(0).I32(0).Bytes();
+    // Native reader03423D60 consumes status plus three I32 balances: the account
+    // cera, an unidentified balance kept at zero, and the event tokens (欢乐代币).
+    public static byte[] AccountWallet(long cera,long eventCera)=>new PacketWriter(13).U8(1)
+        .I32((int)Math.Clamp(cera,0,int.MaxValue)).I32(0)
+        .I32((int)Math.Clamp(eventCera,0,int.MaxValue)).Bytes();
     public static byte[] Stats(LocalStatsView stats)
     {
         ArgumentNullException.ThrowIfNull(stats);
@@ -519,6 +519,8 @@ public static class LocalEntryPackets
         var tag=town?character.NameTag:null;
         // Mode0/Mode2 摘要没有剩余时间字段；过期装扮只保留在 Mode1 和物品明细中。
         var worn=Equipment(character).Where(row=>row.Slot==12||row.Slot<12&&row.AvatarLifetimeSeconds>=0).ToArray();
+        // 城镇显示顺序是武器幻化、武器装扮（10 号槽）、原武器。选角客户端先画 10 号槽，有幻化时不能下发武器装扮。
+        if(!town&&character.WeaponSkin!=0&&worn.Any(row=>row.Slot==12))worn=worn.Where(row=>row.Slot!=10).ToArray();
         writer.U8(checked((byte)(worn.Length+(tag is null?0:1))));
         foreach(var row in worn)
         {

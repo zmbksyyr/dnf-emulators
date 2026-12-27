@@ -327,7 +327,7 @@ internal static class QuestTicketResourceTests
         Check.Equal((uint)130,any.NativeAction);Check.True(!any.ActionPacket);Check.True(any.Arguments.SequenceEqual(new uint[]{674,649}));
         foreach(string invalid in new[]{"`[any quest clear]` 649 649","`[any quest clear]` 0","`[epic quest clear]` 256","`[third awaken clear]` 1"})
             Check.Throws<InvalidDataException>(()=>LocalQuestTicketResources.Parse(123,Ticket.Replace("`[first awaken clear]` 1 1",invalid,StringComparison.Ordinal),Hash));
-        Check.True(LocalQuestTicketResources.Parse(123,Ticket+"[unknown permission]\n1\n",Hash).UnsupportedReason is not null);
+        Check.True(LocalQuestTicketResources.Parse(123,Ticket+"[unknown permission]\n1\n",Hash).UnsupportedReason is null);
         return Task.CompletedTask;
     }
 

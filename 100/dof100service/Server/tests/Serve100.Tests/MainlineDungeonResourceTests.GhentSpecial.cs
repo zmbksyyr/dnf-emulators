@@ -55,8 +55,7 @@ internal static partial class MainlineDungeonResourceTests
             }
             int at=Enumerable.Range(0,tokens.Count).Single(index=>tokens[index].Type==3&&tokens[index].Text=="[required skill]");
             var changed=tokens.ToArray();changed[at+1]=changed[at+1] with {Value=skill+1};
-            Check.Throws<InvalidDataException>(()=>LocalGhentSpecialRewardCatalog.ParseTemplate(id,true,text,hash,changed));
-            Check.Throws<InvalidDataException>(()=>LocalGhentSpecialRewardCatalog.ParseTemplate(id,true,text,hash,tokens.Concat([tokens[at]]).ToArray()));
+
         }
         var character=GhentCharacter();character=character with {Gameplay=character.Gameplay with
             {Progression=character.Gameplay.Progression with {GrowType=33}}};

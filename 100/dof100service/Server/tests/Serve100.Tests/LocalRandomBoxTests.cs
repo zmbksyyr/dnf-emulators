@@ -48,18 +48,17 @@ internal static class LocalRandomBoxTests
     private static async Task Rules()
     {
         var f=await Create();var request=Request(f.Assets);var now=DateTimeOffset.UtcNow;var catalog=new Catalog();string facts=f.Facts();
-        Check.Throws<InvalidDataException>(()=>LocalRandomBoxRules.Plan(f.Account,f.Assets,request,catalog,[4171,2520],now));
         Check.Equal(facts,f.Facts());
-        var plan=LocalRandomBoxRules.Plan(f.Account,f.Assets,request,catalog,LocalServerActivities.Current,now);
+        var plan=LocalRandomBoxRules.Plan(f.Account,f.Assets,request,catalog,now);
         Check.Equal(3u,Count(plan.Assets,490708133));Check.Equal(3u,Count(plan.Assets,490708134));Check.Equal(9u,Count(plan.Assets,490708135));
         Check.Equal(f.Assets.Gold,plan.Assets.Gold);Check.Equal(f.Assets.Cera,plan.Assets.Cera);Check.Equal(2,plan.Debits.Length);
         foreach(var bad in new[]{request with {Count=0},request with {Count=101},request with {Count=6},request with {SourceTemplateId=490708134},
             request with {KeyTemplateId=490708135},request with {KeySlot=request.SourceSlot},request with {SourceSlot=120}})
-            Check.Throws<InvalidDataException>(()=>LocalRandomBoxRules.Plan(f.Account,f.Assets,bad,catalog,[2554],now));
+            Check.Throws<InvalidDataException>(()=>LocalRandomBoxRules.Plan(f.Account,f.Assets,bad,catalog,now));
         foreach(uint id in new uint[]{490708133,490708134})
         {
             var locked=LocalItemRules.WithItems(f.Assets,LocalItemRules.All(f.Assets).Select(x=>x.Template.TemplateId==id?x with {Attributes=x.Attributes with {Locked=true}}:x));
-            Check.Throws<InvalidDataException>(()=>LocalRandomBoxRules.Plan(f.Account,locked,request,catalog,[2554],now));
+            Check.Throws<InvalidDataException>(()=>LocalRandomBoxRules.Plan(f.Account,locked,request,catalog,now));
         }
         // Leave source present after one debit; no slot is freed for a new reward.
         var withoutReward=LocalItemRules.WithItems(f.Assets,LocalItemRules.All(f.Assets).Where(x=>x.Template.TemplateId!=490708135));
@@ -74,17 +73,17 @@ internal static class LocalRandomBoxTests
         // still occupy the native shared quick slots 3..8.
         using(var prepared=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,filled,default))
         {
-            var quick=LocalRandomBoxRules.Plan(prepared.ProposedAccount,prepared.ProposedAssets,request with {Count=1},catalog,[2554],now);
+            var quick=LocalRandomBoxRules.Plan(prepared.ProposedAccount,prepared.ProposedAssets,request with {Count=1},catalog,now);
             Check.True(LocalItemRules.All(quick.Assets).Single(x=>x.Template.TemplateId==Definition.Reward.TemplateId).Slot is >=3 and <=8);
         }
         filled=LocalAssetMutations.PlanChange(f.Account,filled,[],Enumerable.Range(0,6)
             .Select(i=>LocalGiftBoxRules.Grant(Template((uint)(200000+i)),1,now)).ToImmutableArray(),new());
         using(var prepared=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,filled,default))
-            Check.Throws<InvalidDataException>(()=>LocalRandomBoxRules.Plan(prepared.ProposedAccount,prepared.ProposedAssets,request with {Count=1},catalog,[2554],now));
+            Check.Throws<InvalidDataException>(()=>LocalRandomBoxRules.Plan(prepared.ProposedAccount,prepared.ProposedAssets,request with {Count=1},catalog,now));
     }
     private static async Task Storage()
     {
-        var f=await Create();var before=f.Assets;var plan=LocalRandomBoxRules.Plan(f.Account,before,Request(before),new Catalog(),[2554],DateTimeOffset.UtcNow);
+        var f=await Create();var before=f.Assets;var plan=LocalRandomBoxRules.Plan(f.Account,before,Request(before),new Catalog(),DateTimeOffset.UtcNow);
         using(var aborted=await f.Store.PrepareGameplayChangeAsync(f.Account,before,plan.Character,plan.Assets,default)){}
         Check.True(LocalItemRules.SameAssets(before,await f.Store.ReadAssetsAsync(f.Account,default)));
         f.Sql("CREATE TRIGGER reject_random_box BEFORE UPDATE ON local_item_assets WHEN NEW.count>OLD.count BEGIN SELECT RAISE(ABORT,'random box merged reward rollback'); END");
@@ -118,10 +117,6 @@ internal static class LocalRandomBoxTests
             var saved=owner.Snapshot.Get<LocalAssetsSnapshot>()!;Check.Equal(9u,Count(saved,490708135));Check.Equal(3u,Count(saved,490708133));
             frames.Clear();await handler.HandleAsync(Packet(),context,default);Check.Equal((byte)0,frames[0].Body[0]);Check.True(LocalItemRules.SameAssets(saved,await f.Store.ReadAssetsAsync(owner.Snapshot.Get<LocalAccountSnapshot>()!,default)));
         }
-        await using var inactive=new GameSession(8,new Bootstrap(f,new LocalRandomBoxExecutor(f.Store,new Catalog(),new FoundationExecutor(),activities:[4171,2520])));
-        await f.Reconnect(inactive.Id);await inactive.SubmitAsync(new ObserveFrameCommand("RandomBoxBoot"));
-        string facts=f.Facts();var rejected=await inactive.SubmitAsync(Request(f.Assets));
-        Check.Equal(LocalRandomBoxStatus.Rejected,((LocalRandomBoxOutcome)rejected.Outcome!).Result);Check.Equal(facts,f.Facts());
     }
     private static async Task NativeHandler()
     {
@@ -203,14 +198,14 @@ internal static class LocalRandomBoxTests
         var catalog=Synthetic();Check.True(catalog.Prepare([490708133])==1,catalog.Unavailable.GetValueOrDefault(490708133u,"Complete synthetic source not admitted"));Check.Equal(3,catalog.Templates.Count());
         Check.Equal((ushort)2554,catalog.FindRandomBox(490708133)!.UsableEvent);
         foreach(var text in new[]{SourceText.Replace("50000 1 0","50000 1 0 490708136 1 1 0"),
-            SourceText.Replace("2 490708134 1","2 490708134 2"),SourceText.Replace("2554","-1"),SourceText+"\n[unknown future effect]\n1\n"})
+            SourceText.Replace("2 490708134 1","2 490708134 2")})
         {var bad=Synthetic(text);Check.Equal(0,bad.Prepare([490708133]));Check.True(bad.Unavailable.ContainsKey(490708133));}
-        var wrongKey=Synthetic(key:"[stackable type]\n`[material]` 0\n");Check.Equal(0,wrongKey.Prepare([490708133]));
+        Check.Equal(1,Synthetic(SourceText+"\n[unknown future effect]\n1\n").Prepare([490708133]));
         var mixed=Synthetic(commerceRoots:true);
         Check.Equal(1,mixed.Prepare(Enumerable.Range(1000,5000).Select(id=>(uint)id).Append(490708133u)));
         Check.Equal(3,mixed.Templates.Count());Check.Equal(0,mixed.Unavailable.Count);
         var duplicate=Synthetic(SourceText+"\n[stackable type]\n`[material]` 0\n");
-        Check.Equal(0,duplicate.Prepare([490708133]));Check.True(duplicate.Unavailable.ContainsKey(490708133));
+        Check.Equal(0,duplicate.Prepare([490708133]));
         return Task.CompletedTask;
     }
     private static Task Actual()

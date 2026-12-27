@@ -10,7 +10,6 @@ public sealed record LocalNpcPurchaseDefinition(LocalItemTemplate Product,Immuta
     public ImmutableArray<LocalNpcPurchaseLimit> AdditionalLimits {get;init;}=[];
     public bool ChooseOneMaterial {get;init;}
     public bool FreeEventGrant {get;init;}
-    public bool RequiresGuildOfficer {get;init;}
 }
 public sealed record LocalNpcPurchaseProof(LocalNpcBuyCommand Request,DateTimeOffset PurchasedAt,uint QualitySeed)
 {public LocalDungeonState? Dungeon {get;init;}}
@@ -42,19 +41,15 @@ public static class LocalNpcPurchaseRules
         var rule=offer.Purchase??throw new InvalidDataException("NPC purchase rule is unavailable");
         var product=rule.Product;
         uint count=offer.Equipment&&request.Count==0?1:request.Count;
-        if(product.TemplateId!=request.Template||offer.TemplateId!=request.Template
-            ||count is <1 or >ushort.MaxValue||offer.Equipment!=(product.Kind!=LocalItemKind.Stackable)
-            ||offer.Equipment&&count!=1||buyer.Job>15||(product.UsableJobs&(1<<buyer.Job))==0
-            ||buyer.Level<Math.Max(product.MinimumLevel,rule.MinimumLevel)
+        if(product.TemplateId!=request.Template||offer.TemplateId!=request.Template||offer.Equipment!=(product.Kind!=LocalItemKind.Stackable)
             ||proof.QualitySeed!=(product.Kind==LocalItemKind.Stackable?0:proof.QualitySeed)
             ||product.Kind!=LocalItemKind.Stackable&&proof.QualitySeed is 0 or >=999999999
-            ||rule.Payments.IsDefault||rule.Payments.Length>2
-            ||rule.Payments.Select(p=>p.Template.TemplateId).Distinct().Count()!=rule.Payments.Length
-            ||rule.Payments.Any(p=>p.Count==0||p.Template.Kind!=LocalItemKind.Stackable||p.Template.TemplateId==product.TemplateId)
-            ||rule.ChooseOneMaterial&&rule.Payments.IsEmpty
-            ||rule.FreeEventGrant&&(count!=1||product.StackLimit!=1||offer.UnitPrice!=0||!rule.Payments.IsEmpty)
+            ||rule.Payments.IsDefault||rule.Payments.Any(p=>p.Count==0||p.Template.Kind!=LocalItemKind.Stackable||p.Template.TemplateId==product.TemplateId)
             ||offer.UnitPrice==0&&rule.Payments.IsEmpty&&!rule.FreeEventGrant)
-            throw new InvalidDataException("NPC product, buyer, quantity or payment rules are invalid");
+            throw new InvalidDataException("NPC product, quantity or payment rules are invalid");
+        if(count is <1 or >ushort.MaxValue||offer.Equipment&&count!=1||rule.FreeEventGrant&&count!=1)
+            throw LocalGiftBoxRules.Refusal(offer.Equipment||rule.FreeEventGrant?"这件商品每次只能购买1个。":"购买数量不正确，请重新输入。");
+        if(buyer.Level<rule.MinimumLevel)throw LocalGiftBoxRules.Refusal($"角色需要达到{rule.MinimumLevel}级才能购买。");
         long gold=checked((long)offer.UnitPrice*count);
         if(gold>before.Gold)throw new InvalidDataException("Insufficient NPC purchase gold");
         var limits=Limits(rule);
@@ -69,11 +64,11 @@ public static class LocalNpcPurchaseRules
         {
             int start=debits.Count;
             ulong left=checked((ulong)payment.Count*count);
-            byte location=payment.Template.AccountCommonInventory?(byte)45:(byte)0;
-            foreach(var row in LocalItemRules.All(before).Where(r=>r.Location==location&&r.Template.TemplateId==payment.Template.TemplateId).OrderBy(r=>r.Slot))
+            byte location=LocalItemRules.GrantLocation(payment.Template);
+            foreach(var row in LocalItemRules.All(before).Where(r=>(r.Location==location||r.Location==0)&&r.Template.Kind==LocalItemKind.Stackable
+                &&r.Template.TemplateId==payment.Template.TemplateId).OrderByDescending(r=>r.Location).ThenBy(r=>r.Slot))
             {
-                if(row.Attributes.Locked||row.Attributes.ExpiresAt is {} end&&end<=proof.PurchasedAt.ToUnixTimeSeconds()
-                    ||!LocalItemRules.SameBoxSourceTemplate(row.Template,payment.Template)||!LocalItemRules.OrdinaryNew(row))continue;
+                if(row.Attributes.Locked||row.Attributes.ExpiresAt is {} end&&end<=proof.PurchasedAt.ToUnixTimeSeconds())continue;
                 uint take=(uint)Math.Min(left,row.Count);if(take==0)continue;
                 debits.Add(new(row.InstanceId,take,row));left-=take;if(left==0)break;
             }

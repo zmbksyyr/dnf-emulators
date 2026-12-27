@@ -28,6 +28,7 @@ internal static class LocalAncientHeroLuckyBoxTests
         yield return("Lucky-box frozen proof rejects changed rewards gauge source quantities and unrelated state",Proof);
         yield return("Lucky-box source room expiry lock quantity failure leave assets unchanged",Rejects);
         yield return("Lucky-box full bag mails the complete reward and still debits the box",FullBag);
+        yield return("Lucky-box mailed common-storage rewards split by stack limit and claim into common storage",FullBagCommon);
     }
     internal static async Task<QuestCinematicTests.Fixture> Create()
     {
@@ -98,7 +99,7 @@ internal static class LocalAncientHeroLuckyBoxTests
         Check.Equal(0,calls);
         Check.Equal(facts,f.Facts());Check.Equal(20u,Count(await f.Store.ReadAssetsAsync(f.Account,default),490708135));
     }
-    private static async Task FullBag()
+    internal static async Task<QuestCinematicTests.Fixture> CreateFull()
     {
         var f=await Create();var before=f.Assets;
         var filled=before;
@@ -108,6 +109,37 @@ internal static class LocalAncientHeroLuckyBoxTests
             catch(InvalidDataException error) when(error.Message=="Asset destination category is full"){break;}
         using(var fill=await f.Store.PrepareGameplayChangeAsync(f.Account,before,f.Account.Selected!,filled,default))
         {fill.Commit();f.Account=fill.ProposedAccount;f.Assets=fill.ProposedAssets;}
+        return f;
+    }
+    internal sealed class CommonCatalog:ILocalAncientHeroLuckyBoxCatalog
+    {
+        private static readonly LocalAncientHeroLuckyBoxDefinition Common=Definition with {Rewards=Definition.Rewards.SetItem(1,
+            [new(Template(21) with {AccountCommonInventory=true,StackLimit=3},2,100000,0)])};
+        public LocalAncientHeroLuckyBoxDefinition? FindLuckyBox(uint id)=>id==Common.Source.TemplateId?Common:null;
+    }
+    private static async Task FullBagCommon()
+    {
+        var f=await CreateFull();
+        var plan=LocalAncientHeroLuckyBoxRules.Plan(f.Account,f.Assets,Request(f.Assets,1,9),new CommonCatalog(),new Towns(),DateTimeOffset.UtcNow,
+            Rolls(Enumerable.Repeat(0L,33).Concat(Enumerable.Repeat(99999L,10)).ToArray()));
+        uint ordinary=plan.Results.Where(x=>x.TemplateId==21).Aggregate(0u,(sum,x)=>sum+x.Count);
+        Check.True(plan.Results.Any(x=>x.TemplateId==21&&x.Count>3));
+        using(var write=await f.Store.PrepareAncientHeroLuckyBoxAsync(f.Account,f.Assets,plan,new Towns(),default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        Check.Equal(10u,Count(f.Assets,490708135));Check.Equal(0u,Count(f.Assets,21));
+        var mailed=f.Account.Selected!.Gameplay.Mailbox.Mails.Single().Attachments.Where(x=>x.Asset.Template.TemplateId==21).ToArray();
+        Check.Equal(ordinary,mailed.Aggregate(0u,(sum,x)=>sum+x.Asset.Count));
+        Check.True(mailed.All(x=>x.Asset.Count<=3&&x.Asset.Location==LocalItemRules.CommonInventoryLocation));
+        var claimed=LocalMailboxRules.ClaimIntoInventory(f.Account,f.Assets,mailed.Select(x=>x.ClaimId).ToImmutableArray());
+        var character=f.Account.Selected! with {Gameplay=f.Account.Selected.Gameplay with {Mailbox=claimed.Claim.Mailbox}};
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,character,claimed.Assets,default))
+        {write.Commit();f.Account=write.ProposedAccount;}
+        var saved=await f.Store.ReadAssetsAsync(f.Account,default);Check.Equal(ordinary,Count(saved,21));
+        Check.True(LocalItemRules.All(saved).Where(x=>x.Template.TemplateId==21).All(x=>x.Location==LocalItemRules.CommonInventoryLocation&&x.Count<=3));
+    }
+    private static async Task FullBag()
+    {
+        var f=await CreateFull();
         var plan=Plan(f,f.Assets,Rolls(0,0,0,99999));
         Check.Equal(19u,Count(plan.Assets,490708135));Check.Equal(0u,Count(plan.Assets,21));
         Check.Throws<InvalidDataException>(()=>LocalAncientHeroLuckyBoxRules.ValidatePlan(f.Account,f.Assets,plan with {Character=plan.Character with {Level=23}},new Towns()));

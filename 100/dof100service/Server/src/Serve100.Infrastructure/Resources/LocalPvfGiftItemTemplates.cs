@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Serve100.Game;
@@ -7,45 +8,48 @@ namespace Serve100.Infrastructure.Resources;
 /// <summary>Acquisition of intact ordinary gift items; resource use effects are not executed here.</summary>
 public static class LocalPvfGiftItemTemplates
 {
-    // Timed copies reference a named .equ. Read only missing inventory fields from
-    // the indexed weapon. Binding, expiry, hash and item identity belong to the copy.
-    internal static (string Definition,string QualificationPath) ResolveWeaponImport(CommerceResourceTexts resources,string path,string text)
+    // 限时复制品只写了 [import script]，装备类型、等级、职业和耐久取自它引用的原装备。
+    internal static (string Definition,string QualificationPath) ResolveImport(CommerceResourceTexts resources,string path,string text)
     {
-        var child=new GiftResourceScript(text);
-        if(child.Fields.Any(f=>f.Name=="equipment type")||!child.Fields.Any(f=>f.Name is "usable period" or "expiration date"))
-            return (text,path);
-        var import=Regex.Match(child.Section("import script"),@"^`([^`]+/([0-9]+)\.equ)`$",RegexOptions.CultureInvariant);
-        if(!import.Success||!uint.TryParse(import.Groups[2].Value,NumberStyles.None,CultureInfo.InvariantCulture,out uint parentId)
-            ||resources.TryResolve("equipment",parentId) is not string indexed
-            ||!indexed.Equals("equipment/"+import.Groups[1].Value,StringComparison.OrdinalIgnoreCase)
-            ||indexed.Equals(path,StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Gift weapon import does not identify its indexed base equipment");
-        string source=resources.Text(indexed).Replace("\r","");
-        var parent=new GiftResourceScript(source);
-        if(!parent.Section("equipment type").StartsWith("`[weapon]`",StringComparison.Ordinal)
-            ||parent.Fields.Any(f=>f.Name=="import script"))
-            throw new InvalidDataException("Gift weapon requires a direct weapon definition");
-        bool ownRequirements=LocalPvfItemTemplates.HasQualificationField(text);
-        var inherited=parent.Fields.Where(f=>f.Name switch
+        for(int depth=0;depth<4;depth++)
         {
-            "equipment type" or "minimum level" or "durability" or "usable job" or "/usable job" =>
-                !child.Fields.Any(c=>c.Name==f.Name.TrimStart('/')),
-            "required job skill" or "/required job skill" or "required skill" or "/required skill" => !ownRequirements,
-            _=>false
-        });
-        return (text+"\n"+string.Join("\n",inherited.Select(f=>source[f.Start..f.End])),ownRequirements?path:indexed);
+            var child=new GiftResourceScript(text);
+            var import=Regex.Match(child.Last("import script"),@"`(?:[^`]*/)?([0-9]+)\.equ`",RegexOptions.CultureInvariant|RegexOptions.IgnoreCase);
+            if(child.Fields.Any(f=>f.Name=="equipment type")||!import.Success
+                ||!uint.TryParse(import.Groups[1].Value,NumberStyles.None,CultureInfo.InvariantCulture,out uint parentId)
+                ||resources.TryResolve("equipment",parentId) is not string indexed||indexed.Equals(path,StringComparison.OrdinalIgnoreCase))break;
+            string source=resources.Text(indexed).Replace("\r","");
+            bool ownRequirements=LocalPvfItemTemplates.HasQualificationField(text);
+            var inherited=new GiftResourceScript(source).Fields.Where(f=>f.Name switch
+            {
+                "equipment type" or "minimum level" or "durability" or "usable job" or "/usable job" or "import script" =>
+                    f.Name=="import script"||!child.Fields.Any(c=>c.Name==f.Name.TrimStart('/')),
+                "required job skill" or "/required job skill" or "required skill" or "/required skill" => !ownRequirements,
+                _=>false
+            });
+            text+="\n"+string.Join("\n",inherited.Select(f=>source[f.Start..f.End]));
+            if(!ownRequirements)path=indexed;
+        }
+        return (text,path);
     }
 
     public static LocalItemTemplate Parse(uint id,bool equipment,string definition,string hash,IReadOnlyList<LocalItemRequirementToken>? tokens=null,
         bool battlePassSource=false,bool monsterTemplateSource=false,bool shopProductSource=false,bool lotteryCatalogSource=false,
         bool shopPaymentSource=false)
     {
+        try{return ParseExact(id,equipment,definition,hash,tokens,battlePassSource,monsterTemplateSource,shopProductSource,lotteryCatalogSource,shopPaymentSource);}
+        catch(InvalidDataException){return LocalPvfItemTemplates.Tolerant(id,equipment,definition,hash,tokens);}
+    }
+
+    private static LocalItemTemplate ParseExact(uint id,bool equipment,string definition,string hash,IReadOnlyList<LocalItemRequirementToken>? tokens,
+        bool battlePassSource,bool monsterTemplateSource,bool shopProductSource,bool lotteryCatalogSource,bool shopPaymentSource)
+    {
         if(!equipment && id is 0 or 1 or 2)
             throw new InvalidDataException("Gift virtual balance requires its wallet owner, not an ordinary inventory instance");
         // A known card's exact classification/first-trade contract must not be
         // weakened by the generic intact-gift fallback after a parse refusal.
         if(!equipment&&(LocalPvfItemTemplates.IsOculusMonsterCard(id)||LocalPvfItemTemplates.IsRubyMonsterCard(id)))
-            return LocalPvfItemTemplates.Parse(id,false,definition,hash,tokens);
+            return LocalPvfItemTemplates.ParseExact(id,false,definition,hash,tokens);
         var script=new GiftResourceScript(definition);
         bool experienceBook=!equipment&&LocalExperienceBookResources.RequireMetadata(id,script);
         bool questRuneSource=!equipment&&LocalQuestRewardItems.RuneBoxSource(id,script);
@@ -79,7 +83,7 @@ public static class LocalPvfGiftItemTemplates
         // New gift metadata must not reinterpret already persisted ordinary templates.
         try
         {
-            var existing=LocalPvfItemTemplates.Parse(id,equipment,definition,hash,tokens);
+            var existing=LocalPvfItemTemplates.ParseExact(id,equipment,definition,hash,tokens);
             if(!calendar&&!script.Fields.Any(f=>f.Name=="stack in account common item inventory"))
             {
                 if(!equipment&&LocalPvfPotionCatalog.IsOculusStat(id))
@@ -161,7 +165,7 @@ public static class LocalPvfGiftItemTemplates
         // declarations remain invalid, including on imported equipment.
         bool booster=!equipment&&stackableType=="`[booster]` 0";
         bool weapon=equipment&&script.Section("equipment type").StartsWith("`[weapon]`",StringComparison.Ordinal);
-        uint lifetime=RelativeLifetime(script.Section("usable period",allowIdentical:booster||weapon));
+        uint lifetime=RelativeLifetime(script.Section("usable period"));
         if(lifetime==0 && script.Fields.Any(f=>f.Name=="usable period" && f.Value.Length==0))
             throw new InvalidDataException("Gift relative lifetime is empty");
         bool daily=false;byte? weekly=null;
@@ -183,7 +187,7 @@ public static class LocalPvfGiftItemTemplates
             string plain=definition.Replace("\r","");
             foreach(var field in script.Fields.Where(f=>f.Name is "usable period" or "expiration date").OrderByDescending(f=>f.Start))
                 plain=plain.Remove(field.Start,field.End-field.Start);
-            result=LocalPvfItemTemplates.Parse(id,true,plain,hash,tokens);
+            result=LocalPvfItemTemplates.ParseExact(id,true,plain,hash,tokens);
         }
         else
         {
@@ -297,11 +301,11 @@ public static class LocalPvfGiftItemTemplates
                 &&stackableType=="`[booster]` 0"&&minimum=="1")usableJobs="`[all]`";
             // Two three-day group-99 potions declare 1000 then override it with 1.
             string limit=stackableType=="`[waste]` 0"&&script.Section("exp bonus rate").Length!=0&&script.Fields.Where(f=>f.Name=="stack limit")
-                .Select(f=>f.Value).SequenceEqual(["1000","1"])?"1":script.Section("stack limit",allowIdentical:booster);
+                .Select(f=>f.Value).SequenceEqual(["1000","1"])?"1":script.Section("stack limit");
             string plain="[minimum level]\n"+minimum
                 +"\n[usable job]\n"+usableJobs+"\n[/usable job]\n[stackable type]\n`["
                 +storageType+"]` 0\n[stack limit]\n"+Default(limit,uint.MaxValue.ToString(CultureInfo.InvariantCulture))+"\n";
-            result=LocalPvfItemTemplates.Parse(id,false,plain,hash);
+            result=LocalPvfItemTemplates.ParseExact(id,false,plain,hash);
         }
         if(emblem)result=result with {FirstBagSlot=289,LastBagSlot=360};
         if(feed||creatureConsumable)result=result with {PetConsumable=true,FirstBagSlot=216,LastBagSlot=271};
@@ -391,18 +395,33 @@ internal sealed class GiftResourceScript
         }
         Fields=fields;
     }
-    internal string Section(string name,bool allowIdentical=false)
+    /// <summary>同名字段以最后一个为准，与客户端一致。</summary>
+    internal string Section(string name)=>Fields.LastOrDefault(f=>f.Name==name)?.Value??"";
+    internal string Last(string name)=>Section(name);
+    internal bool Has(string name)=>Fields.Any(f=>f.Name==name);
+    /// <summary>读取数值字段；没写或读不懂时用默认值，超过上限按上限算。</summary>
+    internal uint Scalar(string name,uint fallback,uint maximum=uint.MaxValue)
+        =>Numbers(Section(name)) is [>=0 and var value,..]?(uint)Math.Min(value,maximum):fallback;
+    /// <summary>读取反引号里的标签，去掉方括号。</summary>
+    internal string[] Tags(string name)=>Regex.Matches(Section(name),"`([^`]*)`").Select(m=>m.Groups[1].Value.Trim('[',']')).Distinct().ToArray();
+    /// <summary>可使用场所，只保留服务端能区分的城镇、赛丽亚房间和副本。</summary>
+    internal ImmutableArray<string> Places()=>[..Tags("action usable place").Where(p=>p is "village" or "seria room" or "dungeon")];
+    private static readonly string[] JobNames=["swordman","fighter","gunner","mage","priest","at gunner","thief","at fighter",
+        "at mage","demonic swordman","creator mage","at swordman","knight","demonic lancer","at priest","gun blader"];
+    internal ushort JobMask(string name)
     {
-        string? value=null;
-        foreach(var field in Fields)
+        ushort mask=0;
+        foreach(string tag in Tags(name))
         {
-            if(field.Name!=name)continue;
-            if(value is null){value=field.Value;continue;}
-            if(field.Value!=value||name!="attach type"&&!allowIdentical)
-                throw new InvalidDataException("Ambiguous gift resource field: "+name);
+            if(tag=="all")return ushort.MaxValue;
+            int job=Array.IndexOf(JobNames,tag);if(job>=0)mask|=(ushort)(1<<job);
         }
-        return value??"";
+        return mask;
     }
+    /// <summary>取出字段里的全部整数，跳过反引号里的文字。</summary>
+    internal static long[] Numbers(string value)
+        =>Regex.Matches(value,@"`[^`]*`|(-?\d+)").Where(m=>m.Groups[1].Success&&long.TryParse(m.Value,NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out _))
+            .Select(m=>long.Parse(m.Value,CultureInfo.InvariantCulture)).ToArray();
     internal static uint[] Integers(string value,bool allowEmpty=false)
     {
         if(value.Length==0)return allowEmpty?[]:throw new InvalidDataException("Gift integer list is empty");

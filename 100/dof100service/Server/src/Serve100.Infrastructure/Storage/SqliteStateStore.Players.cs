@@ -124,6 +124,15 @@ public sealed partial class SqliteStateStore
                 await SqliteReceiptIndex.UpgradeAsync(db,tx,token);
                 sql.Execute("UPDATE s9a1_next_schema_modules SET version=42 WHERE module='local-entry' AND version=41");
             }
+            if(sql.Value("SELECT version FROM s9a1_next_schema_modules WHERE module='local-entry'") is 42L)
+            {
+                sql.Execute(SqliteSchemaMigrations.EventCeraColumn("s9a1_local_entry_accounts"));
+                sql.Execute("""
+                    UPDATE s9a1_local_entry_accounts SET event_cera=coalesce((SELECT max(0,min(p.event_points,2147483647)) FROM native_cash_points p
+                        JOIN s9a1_accounts m ON m.native_id=p.account_id WHERE m.local_key=s9a1_local_entry_accounts.account),0)
+                    """);
+                sql.Execute("UPDATE s9a1_next_schema_modules SET version=43 WHERE module='local-entry' AND version=42");
+            }
             ValidateExtensions(sql);
             UpgradeChangeLog(sql);
             // Performance only: ordinary indexes are outside the versioned schema, and older builds still open the file.

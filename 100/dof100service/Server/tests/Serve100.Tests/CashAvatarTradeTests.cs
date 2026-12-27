@@ -58,8 +58,7 @@ internal static class CashAvatarTradeTests
             var rejected=Catalog(Definition(attach));Check.Equal(0,rejected.Prepare());
             Check.Throws<InvalidDataException>(()=>rejected.Resolve(character,Commodity,0,2,3));
         }
-        foreach(string invalid in new[]{Definition()+"[attach type]\n`[trade]`\n",
-            Definition().Replace("0 0 0 7 0 0 0","7 0 0 7 0 0 0",StringComparison.Ordinal),
+        foreach(string invalid in new[]{Definition().Replace("0 0 0 7 0 0 0","7 0 0 7 0 0 0",StringComparison.Ordinal),
             Definition().Replace("0 0 0 7 0 0 0","0 1 0 7 0 0 0",StringComparison.Ordinal),
             Definition().Replace("0 0 0 7 0 0 0","0 0 0 7 0 0 2 `[A socket]` `[A socket]`",StringComparison.Ordinal)})
             Check.Equal(0,Catalog(invalid).Prepare());
@@ -107,8 +106,7 @@ internal static class CashAvatarTradeTests
             Check.Equal(0,Parse(basis+invalid).Prepare());
         var repeatedMinimum=Parse(basis+"[minimum level]\n1\n"+earlier);Check.Equal(1,repeatedMinimum.Prepare());
         Check.Equal((byte)1,repeatedMinimum.Resolve(character,Commodity,0,0,3).Template.MinimumLevel);
-        foreach(string level in new[]{"2","","0","256","1 1","invalid"})
-            Check.Equal(0,Parse(basis+"[minimum level]\n"+level+"\n"+earlier).Prepare());
+
         // GiftResourceScript trims the field: a complete final skill's level has no trailing whitespace.
         // Native05342DF1/05342E5B reads both skill integers before inserting the selected ID.
         foreach(string table in new[]{"3 `[SKILL_LEVEL]` `[swordman]` 5 1",

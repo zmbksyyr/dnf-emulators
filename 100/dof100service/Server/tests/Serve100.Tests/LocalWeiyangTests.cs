@@ -203,7 +203,7 @@ internal static partial class LocalWeiyangTests
             Check.True(result.Outcome==expected,result.Outcome+" "+result.Detail);
             if(expected is "LocalCommercePersistenceFailure" or "LocalCommerceRejected")
             {
-                Check.True(frames is [{Class:1,Opcode:160,Body:[0,..]}]);
+                Check.True(frames[0] is {Class:1,Opcode:160,Body:[0,..]}&&frames.Skip(1).All(f=>f.Opcode==LocalServerNoticePackets.Opcode));
                 return;
             }
             // 233256 #1144..1146: only new list-48 rows, ACK160 with zero flags, ordinary bag.

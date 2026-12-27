@@ -76,10 +76,15 @@ public static class LocalRaid
                 ||quests.Active.ContainsKey(12301)||flags.GetValueOrDefault((ushort)12301)!=0
                 ||flags.GetValueOrDefault((ushort)12311)!=0||flags.GetValueOrDefault((ushort)12323)!=0);
             if(!storyWindow&&!quests.Active.ContainsKey(12312)&&!flags.ContainsKey(12312))flags=flags.Add(12312,1);
-            if(!quests.Active.ContainsKey(12422)&&!flags.ContainsKey(12422))flags=flags.Add(12422,1);
+            // 客户端按 12422 的完成标志隐藏夏特利等地的剧情 NPC（100000601 等），
+            // 流放者山脉至奥兹玛主线进行中不能投影虚拟完成，否则任务无法交付。
+            bool exileStory=forQuestBook&&(quests.Active.Keys.Any(IsExileStory)||quests.Cleared.Keys.Any(IsExileStory));
+            if(!exileStory&&!quests.Active.ContainsKey(12422)&&!flags.ContainsKey(12422))flags=flags.Add(12422,1);
         }
         return flags;
     }
+    // 12350～12428 的主线及分支；12403～12408 是无主线前置的独立剧情，12422 为终点。
+    private static bool IsExileStory(ushort id)=>id is >=12350 and <=12401 or >=12411 and <=12421 or >=12423 and <=12428;
     public static bool IsClassicGate(int gate)=>gate is LocalClassicRaidRun.FiendGate or LocalClassicRaidRun.PreyGate;
     public static bool IsGate(int gate)=>IsClassicGate(gate)||gate is LocalSirocoRun.Gate or LocalOzmaGuide.Gate;
     public static string ClearKey(LocalDungeonState run)=>IsClassicGate(run.Gate)?LocalClassicRewards.Key(run.RunId):run.Gate==LocalSirocoRun.Gate

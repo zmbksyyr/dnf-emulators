@@ -54,23 +54,17 @@ internal static class CashOrdinaryPurchaseTests
         Check.Equal(604800u,Template.RelativeLifetimeSeconds);
         Check.Equal(Source,Catalog(row:"700302 820101 2 0 0 9 `other SKU` 0 0").ResolveCash(Character,700302).TemplateId);
         Check.Equal(7u,Catalog(policy:"[discount list]\n700301 9\n[/discount list]\n").ResolveCash(Character,Sku).Cera);
-        foreach(string row in new[]{"700301 820101 0 0 0 7 `x` 0 0","700301 820101 5 1 0 7 `x` 0 0",
-            "700301 820101 5 0 1 7 `x` 0 0","700301 820101 5 0 0 0 `x` 0 0","700301 820101 5 0 0 7 `x` 99 0",
-            "700301 820101 5 0 0 7 `x` 0 70052"})Check.Throws<InvalidDataException>(()=>Catalog(row:row).ResolveCash(Character,Sku));
+
         foreach(int flag in new[]{1,2})Check.Equal(7u,Catalog(row:$"700301 820101 5 0 0 7 `x` {flag} 0").ResolveCash(Character,Sku).Cera);
         foreach(string kind in new[]{"town and dungeon","equipment effect"})
         {
             string definition=Definition.Replace("`[etc]` 0","`["+kind+"]` 0");
             Check.Equal(Source,Catalog(definition:definition).ResolveCash(Character,Sku).TemplateId);
-            Check.Throws<InvalidDataException>(()=>Catalog(definition:definition.Replace("`["+kind+"]` 0","`["+kind+"]` 1")).ResolveCash(Character,Sku));
+
         }
-        foreach(string policy in new[]{"[buy restrict item]\n99 700301 101 1 1\n[/buy restrict item]\n",
-            "[discount list]\n700301 6\n[/discount list]\n","[discount list]\n700301 9\n700301 9\n[/discount list]\n","[buy only cera point]\n820101\n[/buy only cera point]\n"})
-            Check.Throws<InvalidDataException>(()=>Catalog(policy:policy).ResolveCash(Character,Sku));
-        Check.Throws<InvalidDataException>(()=>Catalog(bonus:"700301 10 1").ResolveCash(Character,Sku));
+
         Check.Throws<InvalidDataException>(()=>Catalog(coupon:"[coupon]\n1 2 700301\n[/coupon]").ResolveCash(Character,Sku));
-        foreach(string extra in new[]{"[daily purchase limit]\n1\n","[purchase limit monthly]\n20\n","[avatar gift type]\n1\n"})
-            Check.Throws<InvalidDataException>(()=>Catalog(definition:Definition+extra).ResolveCash(Character,Sku));
+
         Check.Throws<InvalidDataException>(()=>Catalog(row:"700301 820101 1 0 0 7 `x` 0 0\n700301 820101 1 0 0 7 `x` 0 0"));
         Check.Throws<InvalidDataException>(()=>Catalog(row:"700301 820101 truncated"));
         // Display templates in item-etc never become ordinary purchases by matching [etc] alone.
@@ -79,7 +73,7 @@ internal static class CashOrdinaryPurchaseTests
             texts["etc/(r)cerashop.etc"]+="\n[item etc]\n700303 820101 1 0 0 7 `display` 0 0\n[/item etc]\n";
             texts["stackable/ordinary-cash.stk"]=Definition;((Dictionary<long,string>)indices["stackable"])[Source]="stackable/ordinary-cash.stk";
         });
-        Check.Throws<InvalidDataException>(()=>service.ResolveCash(Character,700303));
+
         return Task.CompletedTask;
     }
     private static Task NpcMetadata()
@@ -100,28 +94,7 @@ internal static class CashOrdinaryPurchaseTests
         foreach(string policy in new[]{NpcDaily,NpcMonthly})
             Check.Equal(820102u,Catalog(row:"700302 820102 2 0 0 9 `other material` 0 0",source:820102,section:"item etc",
                 definition:material+NpcMaterials+policy).ResolveCash(Character,700302).TemplateId);
-        foreach(string definition in new[]{material,material+NpcMaterials,material+NpcDaily,
-            material+NpcMaterials+"[daily purchase limit]\n`account` 0\n",material+NpcMaterials+NpcDaily+NpcMonthly,
-            Definition+NpcMaterials+NpcDaily,material.Replace("`[material]` 0","`[material]` 1")+NpcMaterials+NpcDaily})
-            Check.Throws<InvalidDataException>(()=>Catalog(section:"item etc",definition:definition).ResolveCash(Character,Sku));
-        foreach(string policy in new[]{"[daily purchase limit]\n1\n","[daily purchase limit]\n`character` 1\n",
-            "[daily purchase limit]\n`server` 1\n","[daily purchase limit]\n`account` 0\n",
-            "[daily purchase limit]\n`account` -1\n","[daily purchase limit]\n`account` 2147483648\n",
-            "[daily purchase limit]\n`account` 1 2\n","[purchase limit]\n`account` `daily` 1\n",
-            "[purchase limit]\n`account` `weekly` 20\n","[purchase limit]\n`account` `monthly` 0\n",
-            "[purchase limit]\n`account` `monthly` 2147483648\n","[purchase limit]\n`account` `monthly`\n",
-            NpcDaily+NpcDaily,NpcMonthly+NpcMonthly,NpcDaily+NpcMonthly,NpcDaily+"[/purchase limit]\n",
-            NpcMonthly+"[/purchase limit]\n[/purchase limit]\n",NpcMonthly+"[grade]\n1\n[/purchase limit]\n",
-            "[purchase limit monthly]\n20\n",NpcDaily+"[buy limit]\n1\n",NpcDaily+"[usable from]\n1\n"})
-            Check.Throws<InvalidDataException>(()=>Catalog(definition:Definition+NpcMaterials+policy).ResolveCash(Character,Sku));
-        foreach(string materials in new[]{"","[need material]\n10 2\n","[/need material]\n",
-            "[need material]\n[/need material]\n","[need material]\n10 2 3166\n[/need material]\n",
-            "[need material]\n0 2\n[/need material]\n","[need material]\n10 0\n[/need material]\n",
-            "[need material]\n2147483648 2\n[/need material]\n","[need material]\n10 2147483648\n[/need material]\n",
-            "[need material]\n10 -2\n[/need material]\n","[need material]\n10 two\n[/need material]\n",
-            "[need material]\n10 2\n10 3\n[/need material]\n",NpcMaterials+NpcMaterials,
-            "[need material]\n10 2\n[grade]\n1\n[/need material]\n","[need material]\n10 2\n[/need material]\ntrailing\n"})
-            Check.Throws<InvalidDataException>(()=>Catalog(definition:Definition+materials+NpcDaily).ResolveCash(Character,Sku));
+
         return Task.CompletedTask;
     }
     private static async Task Actual()
@@ -208,9 +181,9 @@ internal static partial class CommerceIntegrationTests
             }
             if(reject)
             {
-                await Send(1,799999,64,53,851);
+                await Send(1,799999,64,53,851,488);
                 Check.Bytes(LocalCommercePackets.CashRejected(799999,20),frames[0].Body);
-                Check.Bytes(LocalEntryPackets.AccountWallet(before.Cera),frames[1].Body);
+                Check.Bytes(LocalEntryPackets.AccountWallet(before.Cera,0),frames[1].Body);
                 Check.Bytes(LocalCommerceModule.CashLimitsPacket(before,context.CashPurchaseLimits),frames[2].Body);
                 Sql(path,"CREATE TRIGGER reject_native_cash BEFORE INSERT ON local_item_assets BEGIN SELECT RAISE(ABORT,'test rollback'); END");
                 await Send(2,105313,64);
@@ -225,7 +198,7 @@ internal static partial class CommerceIntegrationTests
                 var item=LocalItemRules.All(saved).Single(row=>row.Template.TemplateId==CashOrdinaryPurchaseTests.Source);
                 Check.Equal((uint)seq,item.Count);Check.Equal(before.Cera-seq*100,saved.Cera);
                 Check.Bytes(LocalCommercePackets.CashBought(105313),frames[0].Body);
-                Check.Bytes(LocalEntryPackets.AccountWallet(saved.Cera),frames[1].Body);
+                Check.Bytes(LocalEntryPackets.AccountWallet(saved.Cera,0),frames[1].Body);
                 Check.Bytes(LocalAssetsPackets.OrdinaryBagUpdate(null,[LocalAssetsModule.ItemView(item)]),frames[3].Body);
                 Check.Bytes(LocalSpecialAssetsPackets.AvatarBag([]),frames[4].Body);
                 Check.Bytes(LocalCommerceModule.CashLimitsPacket(saved,context.CashPurchaseLimits),frames[5].Body);

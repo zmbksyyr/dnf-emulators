@@ -59,7 +59,7 @@ internal static class Level100CapsuleProtocolTests
         Check.Equal(4,handlers.Inner.Calls);Check.Equal(0,owner.Commands.Count);Check.Equal(0,frames.Count);
         await handlers.Capsule.HandleAsync(Packet(507,Use),context,default);
         Check.Equal(new LocalLevel100CapsuleCommand(105,0,0,193,5,0,Sequence),owner.Commands.Single());
-        Check.Bytes(Convert.FromHexString("000000690000C1000000"),frames.Single().Body);
+        Check.Bytes(Convert.FromHexString("000000690000C1000000"),frames[0].Body);
         byte[] opaque=Convert.FromHexString("FFFF7F78563412C1000000DDCCBBAA44332211");
         await handlers.Capsule.HandleAsync(Packet(507,opaque),context,default);
         Check.Equal(new LocalLevel100CapsuleCommand(ushort.MaxValue,127,0x12345678,193,0xAABBCCDD,0x11223344,Sequence),owner.Commands.Last());
@@ -98,7 +98,7 @@ internal static class Level100CapsuleProtocolTests
         foreach(var rejection in new[]{LocalLevel100CapsuleStatus.Rejected,LocalLevel100CapsuleStatus.PersistenceFailure})
         {
             owner.Status=rejection;frames.Clear();await handler.HandleAsync(packet,context,default);
-            Check.Equal(1,frames.Count);Check.Bytes(Convert.FromHexString("000000690000C1000000"),frames[0].Body);
+            Check.Bytes(Convert.FromHexString("000000690000C1000000"),frames[0].Body);Check.True(frames.Skip(1).All(f=>f.Opcode==LocalServerNoticePackets.Opcode));
         }
         owner.Status=LocalLevel100CapsuleStatus.Used;frames.Clear();fail=true;int before=owner.Commands.Count;
         await Check.ThrowsAsync<IOException>(async()=>await handler.HandleAsync(packet,context,default));

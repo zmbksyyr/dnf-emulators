@@ -57,7 +57,7 @@ public static partial class LocalGiftBoxRules
                 ulong maximumGold=0,maximumCoin=0,maximumWeight=0,maximumSpecial=0;
                 foreach(var reward in rewards)
                 {
-                    if(reward.Count==0)throw new InvalidDataException("Gift random complete reward count is invalid");
+                    if(reward.Dedicated is not null || reward.Contract || !reward.Available)continue;
                     if(reward.Wallet is {} wallet)
                     {
                         if(!ValidWalletReward(reward,wallet))throw new InvalidDataException("Gift random wallet reward is invalid");
@@ -66,15 +66,12 @@ public static partial class LocalGiftBoxRules
                     else if(reward.SpecialProduct is {} product)
                     {
                         if(product.Template.TemplateId!=reward.TemplateId)throw new InvalidDataException("Gift random special identity is invalid");
-                        byte ability=product.Template.Kind!=LocalSpecialItemKind.Avatar?(byte)0:
-                            reward.FixedAbility??(product.Abilities.Count==1?product.Abilities.Keys.Single():(byte)255);
-                        _=LocalGiftSpecialRewards.Create(product,ability,now,1);
                         specials[product.Template.Kind]=Math.Max(specials.GetValueOrDefault(product.Template.Kind),reward.Count);
                         maximumSpecial=Math.Max(maximumSpecial,reward.Count);
                     }
-                    else if(reward.Template is {} template && template.TemplateId==reward.TemplateId)
+                    else if(reward.Template is {} rewardTemplate && rewardTemplate.TemplateId==reward.TemplateId)
                     {
-                        var grant=Grant(template,reward.Count,now,1);
+                        var grant=Grant(rewardTemplate,reward.Count,now,1);var template=grant.Template;
                         var sample=new LocalItemAsset(Guid.Empty,template,1,LocalItemRules.BagLocation(template),LocalItemRules.BagFirstSlot(template),grant.Attributes,grant.Raw119,[]);
                         if(!LocalItemRules.OrdinaryNew(sample))throw new InvalidDataException("Gift random ordinary creation policy is invalid");
                         var key=new GiftCapacityKey(template,grant.Attributes);
@@ -124,7 +121,7 @@ public static partial class LocalGiftBoxRules
             {
                 var bag=LocalSpecialAssetsRules.Bag(pair.Key,state.AvatarExpansion);
                 int occupied=state.Items.Count(row=>row.Location==bag.List && row.Slot>=bag.First && row.Slot<=bag.Last);
-                if(pair.Value>(ulong)(bag.Last-bag.First+1-occupied))throw CapacityError("Gift random special destination category is full");
+                if(pair.Value>(ulong)(bag.Last-bag.First+1-occupied))throw LocalAssetMutations.Full("Gift random special destination category is full",bag.List,bag.First);
             }
 
             var distinctSlots=new Dictionary<GiftCapacityRange,ulong>();var sharedSeen=new HashSet<ushort>();
@@ -138,7 +135,7 @@ public static partial class LocalGiftBoxRules
                     var current=remaining.SingleOrDefault(row=>row.Location==0 && row.Slot==sharedSlot);
                     if(current is not null && !LocalItemRules.Stack(current,sample)
                         || item.Count>template.StackLimit-(ulong)(current?.Count??0))
-                        throw CapacityError("Gift random shared material destination is full");
+                        throw Refusal("共享材料数量已达到上限，不能打开。");
                     continue;
                 }
                 ulong needed=item.Count;
@@ -162,7 +159,7 @@ public static partial class LocalGiftBoxRules
                         if(occupiedSlots.Add((0,slot)))needed--;
                 for(int slot=pair.Key.First;slot<=pair.Key.Last && needed>0;slot++)
                     if(occupiedSlots.Add((pair.Key.Location,slot)))needed--;
-                if(needed!=0)throw CapacityError("Gift random ordinary destination category is full");
+                if(needed!=0)throw LocalAssetMutations.Full("Gift random ordinary destination category is full",pair.Key.Location,pair.Key.First);
             }
         }
         catch(OverflowException ex){throw new InvalidDataException("Gift random capacity bound exceeds the supported range",ex);}

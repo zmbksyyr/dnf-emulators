@@ -220,7 +220,7 @@ public static class LocalAuctionModule
             if(outcome.Assets is {} assets)
             {
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,13,packet.Sequence,LocalAssetsModule.BagPacket(assets)),token);
-                if(mode==1)await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,53,packet.Sequence,LocalEntryPackets.AccountWallet(assets.Cera)),token);
+                if(mode==1)await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,53,packet.Sequence,LocalEntryPackets.AccountWallet(assets.Cera,assets.EventCera)),token);
             }
             if(op is 185 or 334&&_searches.TryGetValue(session,out var last)&&last.Character==actor.Id&&last.Mode==mode)await SearchPage(last);
             return new(action.GetType().Name,outcome.Status);

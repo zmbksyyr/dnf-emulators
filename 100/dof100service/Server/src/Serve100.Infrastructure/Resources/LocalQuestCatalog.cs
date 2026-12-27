@@ -54,7 +54,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         // The full directory depends only on this provider's immutable resources.
         // Explicit subsets still read just their own rows and title rewards.
         var prepared=selected is null
-            ?resources.Cached("quest-catalog","town-quest-guides-v12",()=>new CachedRows(PrepareRows(index,null))).Value
+            ?resources.Cached("quest-catalog","town-quest-guides-v13",()=>new CachedRows(PrepareRows(index,null))).Value
             :PrepareRows(index,selected);
         _quests=prepared.Quests;_experience=prepared.Experience;PastQuests=prepared.Past;TicketQuests=prepared.Tickets;
         All=_quests.Values.OrderBy(q=>q.Id).ToImmutableArray();
@@ -181,7 +181,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         // Daily collection IDs use a character day cycle; event/account quests
         // and other recurring objective owners are not opened by this parser.
         string grade=Tag("grade");
-        bool dailyCollection=grade=="daily mission"&&LocalDailyQuestRules.IsKnown(id)&&Tag("type")=="seeking"
+        bool dailyCollection=grade=="daily mission"&&Tag("type") is ("seeking" or "hunt enemy" or "hunt monster")
             &&Data("main quest").IsEmpty&&Scalar("job change quest",0)==0&&Data("casecade clear").IsEmpty;
         // Episode is a narrative grade, not the event/account ownership flag.
         // Restore ordinary episode objectives without relaxing the guards above
@@ -229,32 +229,8 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
             case LocalQuestKind.UseItemAndMeetNpc:LocalCommunicatorResources.Parse(id,grade,subtype,data,text);break;
             case LocalQuestKind.Question:questionChoices=LocalQuestQuestionResources.Parse(id,grade,subtype,data,text);break;
             case LocalQuestKind.MeetNpc:
-                // This native scroll hand-in uses subtype1, but retains the same
-                // explicit NPC callback and permanent reward/skill-effect owner.
-                bool scroll=id==12313&&subtype==1&&grade=="achievement"&&Scalar("job change quest",0)==4
-                    &&data.SequenceEqual(new[]{100000263})&&Scalar("npc index",0)==100000263
-                    &&Data("pre required quest").SequenceEqual(new[]{12301})
-                    &&Data("casecade clear").SequenceEqual(new[]{6413})
-                    &&Data("level").SequenceEqual(new[]{100,10000})
-                    &&Tag("reward type")=="item"&&Data("reward int data").SequenceEqual(new[]{10313702,1});
-                bool oculusIntroduction=id==6225&&subtype==1&&grade=="episode"
-                    &&data.SequenceEqual(new[]{100000320})&&Scalar("npc index",0)==100000327
-                    &&Scalar("complete npc index",0)==100000320&&Data("pre required quest").SequenceEqual(new[]{12167})
-                    &&Data("level").SequenceEqual(new[]{100,10000})&&Tag("reward type")=="item"
-                    &&Data("reward int data").SequenceEqual(new[]{0,0});
-                // [代号 : 希望] 追击佧修派：替代 NPC 只改变剧情中的人物，交付目标仍为 611。
-                bool hopeIntroduction=id==6170&&subtype==1&&grade=="side"
-                    &&data.SequenceEqual(new[]{611})&&Scalar("npc index",0)==607&&Scalar("complete npc index",0)==611
-                    &&Data("pre required quest").SequenceEqual(new[]{6045})&&Data("level").SequenceEqual(new[]{95,10000})
-                    &&Tag("reward type")=="item"&&Data("reward int data").SequenceEqual(new[]{0,0});
-                // 奔赴前线：从 28 接取，交给假面骑士；与普通超时空之战任务无关。
-                bool fiendWarIntroduction=id==8672&&subtype==1&&grade=="side"&&data is [618]
-                    &&Scalar("npc index",0)==28&&Scalar("complete npc index",0)==618
-                    &&Data("pre required quest").IsEmpty&&Data("level") is [95,10000]
-                    &&Tag("reward type")=="item"&&Data("reward int data") is [0,0];
-                bool dialogue=subtype==1&&grade is "episode" or "side"&&data is [>0]&&Scalar("complete npc index",0)==data[0]
-                    &&Scalar("npc index",0)>0&&Scalar("job change quest",0)==0&&Tag("reward type")=="item";
-                if(subtype!=-1&&!scroll&&!oculusIntroduction&&!hopeIntroduction&&!fiendWarIntroduction&&!dialogue||data.Length!=1||data[0]<=0)throw new InvalidDataException("Invalid meet-NPC objective");
+                // 目标就是数据里的那一个 NPC；subtype 只区分对话方式。
+                if(subtype is not (-1 or 1)||data.Length!=1||data[0]<=0)throw new InvalidDataException("Invalid meet-NPC objective");
                 break;
             case LocalQuestKind.ClearMap:
                 // 朋友与敌人：第二项为首房同行的 APC，并非第二个通关目标。
@@ -473,6 +449,8 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
                     ||Tag("attribute") is not ("slot expansion" or "magic stone"))
                     throw new InvalidDataException("Unsupported slot expansion reward shape");
             }
+            else if(reward is "hell challenge" or "inferno challenge" or "hell legend" or "cosmo challenge")
+            { /* 奖励是开放对应副本，任务完成记录本身就是凭据，没有物品。 */ }
             else if(reward.Length>0||rewardText.Length>0)throw new InvalidDataException("Unknown quest reward type is unsupported");
         }
         var selectionRows=ImmutableArray<LocalQuestRewardRow>.Empty;
@@ -481,7 +459,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         if(selectionBlocks.Length==1&&selectionBlocks[0].Length>0)
         {
             if(Regex.Matches(text,@"(?im)^\[/reward selection int data\]\s*$").Count!=1
-                ||!LocalQuestsRules.SupportsSelection(grade,kind)||reward!="item"
+                ||reward!="item"
                 ||parent!=0||!children.IsEmpty||chain!=0||award is not null||!Data("casecade clear").IsEmpty)
                 throw new InvalidDataException("Selectable quest reward owner is unsupported");
             (_,selectionRows)=ItemRewards(selectionBlocks[0],selection:true);

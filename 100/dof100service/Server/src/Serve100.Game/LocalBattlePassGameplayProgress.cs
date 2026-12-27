@@ -11,6 +11,7 @@ public sealed record LocalBattlePassGameplayProgress(LocalBattlePassDefinition D
 {
     public LocalReceiptAdditions? ReceiptAdditions {get;init;}
     public int RecommendedClears {get;init;}
+    public int ExpertDisassembled {get;init;}
 
     // Storage must prove each combat transition even outside an active season.
     // Feed that same validation's facts to mission progression in this phase.
@@ -43,6 +44,7 @@ public sealed record LocalBattlePassGameplayProgress(LocalBattlePassDefinition D
         // compound counts once, regardless of the number of products or emblems.
         // Single-piece upgrades, conversions, equipment sales and extraction have no such plan.
         LocalBattlePassMissionEvent? workshop=Disassembly is not null?new(17,Disassembly.Request.Slots.Length)
+            :ExpertDisassembled>0?new(17,ExpertDisassembled)
             :Compound is not null||AbsoluteCompound is not null?new(41)
             :AvatarDisassembly is not null?new(42)
             :EmblemCompound is not null?new(19):null;

@@ -222,8 +222,7 @@ public static class Program
                 builder.Services.AddSingleton<ILocalArcadeCatalog>(sp=>sp.GetRequiredService<LocalArcadeCatalog>());
                 builder.Services.AddSingleton(sp=>new LocalCommerceCatalog(sp.GetRequiredService<PvfResourceProvider>())
                 {
-                    BattlePassSchedule=gameplay.BattlePassSchedule(),
-                    GuildOfficer=character=>sp.GetService<LocalGuildService>()?.IsOfficer(character)==true
+                    BattlePassSchedule=gameplay.BattlePassSchedule()
                 });
                 builder.Services.AddSingleton(sp=>new LocalDisguiseCatalog(sp.GetRequiredService<PvfResourceProvider>()));
                 builder.Services.AddSingleton(sp=>new LocalUniqueAvatarActionCatalog(sp.GetRequiredService<PvfResourceProvider>()));
@@ -348,7 +347,8 @@ public static class Program
                 {
                     // 玩家交易：跨账号单事务互换，复用玩家邮件已预热的 PVF 交易限制/重量策略。
                     TradeStore=gameplay.LocalAccountEnabled?sp.GetRequiredService<SqliteStateStore>():null,
-                    TradePolicy=gameplay.LocalAccountEnabled?sp.GetService<ILocalPlayerMailPolicy>():null
+                    TradePolicy=gameplay.LocalAccountEnabled?sp.GetService<ILocalPlayerMailPolicy>():null,
+                    ExpertServices=gameplay.LocalAccountEnabled&&gameplay.ClientDelegatedCombatEnabled?ExpertServices(sp):null
                 });
             if(gameplay.LocalAccountEnabled)
                 builder.Services.AddSingleton(sp=>new LocalGuildService(new Serve100.Infrastructure.Storage.LocalGuildFileStore(root),
@@ -407,7 +407,6 @@ public static class Program
                  altarPrizes:gameplay.ClientDelegatedCombatEnabled ? sp.GetRequiredService<LocalAltarPrizeCatalog>() : null,
                  disguises:gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalDisguiseCatalog>() : null,
                  characterRenames:gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPvfCharacterRenameCatalog>() : null,
-                 containerCoupons:gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPvfContainerCouponCatalog>() : null,
                  cargoStageGifts:gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPvfCargoStageGiftCatalog>() : null,
                  wisdomEquipment:gameplay.ClientDelegatedCombatEnabled?sp.GetRequiredService<LocalWisdomEquipmentCatalog>():null,
                  tutorials:gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalTutorialCatalog>():null));
@@ -519,6 +518,13 @@ public static class Program
         }
         await shutdown;
     }
+    private static LocalExpertServices ExpertServices(IServiceProvider services)
+    {
+        var templates=services.GetRequiredService<LocalPvfItemTemplates>();var commerce=services.GetRequiredService<LocalCommerceCatalog>();
+        return new(new(templates.ExpertJobs,services.GetRequiredService<LocalEquipmentCraftCatalog>(),
+            id=>{templates.PrepareGm(id);return templates.GetGm(id);},commerce.RequireDisassembly,pieces:commerce.DisassemblyPieces),
+            services.GetRequiredService<SqliteStateStore>());
+    }
     private static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> GameplayRoutes(IServiceProvider services,bool delegatedCombat)
     {
         services.GetRequiredService<SqliteStateStore>().BindGuildContribution(services.GetRequiredService<LocalGuildService>().DailyContribution);
@@ -587,7 +593,7 @@ public static class Program
             var talismans=services.GetRequiredService<LocalPvfItemTemplates>().Talismans;
             routes=LocalTalismanModule.Routes(routes,id=>talismans.Box(id) is not null,services.GetRequiredService<LocalCommerceCatalog>().EnsureGiftBox);
             routes=LocalCollectBoxModule.Routes(routes);
-            routes=LocalExpertJobModule.Routes(routes,services.GetRequiredService<LocalPvfItemTemplates>().ExpertJobs,quests);
+            routes=LocalExpertJobModule.Routes(routes,services.GetRequiredService<LocalPvfItemTemplates>().ExpertJobs,quests,services.GetService<LocalPartyWorld>());
         }
         if(delegatedCombat)routes=LocalAbaddonModule.Routes(routes);
         if(delegatedCombat)routes=LocalLostLandModule.Routes(routes,quests,services.GetService<LocalPartyWorld>());
@@ -641,11 +647,13 @@ public static class Program
             services.GetRequiredService<ILocalInventoryActionCatalog>());
         routes=titles.Observe(routes);
         LocalMileageLedger.Store=services.GetService<SqliteStateStore>();
-        return LocalNativeGapModule.Routes(LocalPartyDungeonModule.Routes(NativeFinishedModule.Routes(LocalTutorialModule.Routes(LocalInventoryAcquisitionModule.Routes(LocalPetCareModule.Routes(LocalCommerceModule.WithCatalog(LocalFateBoxModule.Routes(LocalFateModule.Routes(routes,services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<LocalCommerceCatalog>().BattlePassSchedule,mining:true),
+        routes=LocalNativeGapModule.Routes(LocalPartyDungeonModule.Routes(NativeFinishedModule.Routes(LocalTutorialModule.Routes(LocalInventoryAcquisitionModule.Routes(LocalPetCareModule.Routes(LocalCommerceModule.WithCatalog(LocalFateBoxModule.Routes(LocalFateModule.Routes(routes,services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<LocalCommerceCatalog>().BattlePassSchedule,mining:true),
             services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<ILocalFateRewardBoxCatalog>()),services.GetRequiredService<ILocalCommerceCatalog>()),services.GetRequiredService<LocalCommerceCatalog>().PetCare))),
             ()=>services.GetRequiredService<LocalCommerceCatalog>().BattlePass,services.GetRequiredService<LocalCommerceCatalog>().BattlePassSchedule,services.GetRequiredService<SqliteStateStore>(),titles,
             supportStore:services.GetRequiredService<SqliteStateStore>()),services.GetService<LocalPartyWorld>()),
             services.GetService<SqliteStateStore>(),titles);
+        var itemNames=new System.Collections.Concurrent.ConcurrentDictionary<uint,string?>();
+        return LocalItemGainNoticeModule.Routes(routes,id=>itemNames.GetOrAdd(id,services.GetRequiredService<LocalPvfItemTemplates>().GmItemName));
     }
     private static LocalGmExecutor GmExecutor(IServiceProvider services,ICommandExecutor inner,bool delegatedCombat)
         =>new(services.GetRequiredService<ILocalAssetsStore>(),services.GetRequiredService<ILocalQuestCatalog>(),
@@ -682,7 +690,8 @@ public static class Program
                 new(()=>LocalCollectBoxCatalog.Load(services.GetRequiredService<PvfResourceProvider>())),executor);
             var expertTemplates=services.GetRequiredService<LocalPvfItemTemplates>();
             executor=new LocalExpertJobExecutor(assets,expertTemplates.ExpertJobs,services.GetRequiredService<LocalEquipmentCraftCatalog>(),
-                id=>{expertTemplates.PrepareGm(id);return expertTemplates.GetGm(id);},services.GetRequiredService<LocalCommerceCatalog>().RequireDisassembly,executor);
+                id=>{expertTemplates.PrepareGm(id);return expertTemplates.GetGm(id);},services.GetRequiredService<LocalCommerceCatalog>().RequireDisassembly,executor,
+                pieces:services.GetRequiredService<LocalCommerceCatalog>().DisassemblyPieces);
             executor=new LocalEvildomWarExecutor(services.GetRequiredService<Lazy<LocalEvildomWarRules?>>().Value,executor,
                 store:assets,templates:services.GetRequiredService<ILocalItemTemplates>());
             executor=new LocalExileTicketExecutor(services.GetRequiredService<Lazy<LocalExileRules?>>().Value,assets,executor);
@@ -857,7 +866,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
     LocalOculusCatalog? oculus=null,LocalOculusRewardCatalog? oculusRewards=null,bool localGmCommands=false,
     LocalPvfRandomBoxCatalog? randomBoxes=null,LocalPvfAncientHeroLuckyBoxCatalog? ancientHeroLuckyBoxes=null,
     LocalAltarPrizeCatalog? altarPrizes=null,LocalDisguiseCatalog? disguises=null,LocalPvfCharacterRenameCatalog? characterRenames=null,
-    LocalPvfContainerCouponCatalog? containerCoupons=null,LocalPvfCargoStageGiftCatalog? cargoStageGifts=null,
+    LocalPvfCargoStageGiftCatalog? cargoStageGifts=null,
     LocalWisdomEquipmentCatalog? wisdomEquipment=null,LocalTutorialCatalog? tutorials=null) : IHostedService
 {
     private readonly CancellationTokenSource _watchStop=new();
@@ -1010,7 +1019,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                 timer.Restart();
                 // These catalogs own their data; item registration stays on the
                 // original serial path after all resource jobs have joined.
-                OptionalRun("CharacterRenames",()=>characterRenames?.Prepare());OptionalRun("Disguises",()=>disguises?.Prepare());OptionalRun("ContainerCoupons",()=>containerCoupons?.Prepare());OptionalRun("CargoStageGifts",()=>cargoStageGifts?.Prepare());OptionalRun("CashAvatars",()=>cashAvatars?.Prepare());
+                OptionalRun("CharacterRenames",()=>characterRenames?.Prepare());OptionalRun("Disguises",()=>disguises?.Prepare());OptionalRun("CargoStageGifts",()=>cargoStageGifts?.Prepare());OptionalRun("CashAvatars",()=>cashAvatars?.Prepare());
                 log.LogInformation("StartupTask Phase={Phase} Milliseconds={Milliseconds} ParallelGroup=WorldAndCommerce",
                     "SpecialItemsAndCashAvatars",Math.Round(timer.Elapsed.TotalMilliseconds,2));
                 return prepared;
@@ -1029,7 +1038,6 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             Phase("Commerce");
             if(characterRenames is not null)items!.RegisterGiftTemplates(characterRenames.Templates);
             items!.RegisterGiftTemplates(commerce.BattlePassRewardTemplates);
-            if(containerCoupons is not null)items.RegisterGiftTemplates(containerCoupons.Templates);
             if(cargoStageGifts?.Source is {} cargoStageSource)items.RegisterGiftTemplates([cargoStageSource]);
             uint[] existingIds=localStore is SqliteStateStore sqlite?(await sqlite.ReadOwnedItemTemplateIdsAsync(cancellationToken)).ToArray():[];
             if(randomBoxes is not null)
@@ -1039,7 +1047,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             }
             if(ancientHeroLuckyBoxes is not null)
             {
-                int luckyBoxCount=ancientHeroLuckyBoxes.Prepare(new uint[]{490708135}.Concat(commerce.TemplateIds).Concat(existingIds));
+                int luckyBoxCount=ancientHeroLuckyBoxes.Prepare(new uint[]{490708135,490018197}.Concat(commerce.TemplateIds).Concat(existingIds));
                 items!.RegisterGiftTemplates(ancientHeroLuckyBoxes.Templates);
                 foreach(var unavailable in ancientHeroLuckyBoxes.Unavailable)
                     log.LogWarning("LocalAncientHeroLuckyBoxUnavailable Template={Template} Reason={Reason}",unavailable.Key,unavailable.Value);

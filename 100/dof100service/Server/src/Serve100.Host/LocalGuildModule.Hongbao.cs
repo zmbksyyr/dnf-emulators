@@ -63,7 +63,7 @@ public sealed partial class LocalGuildService
                 uint amount=Rules.Take(hongbao,self.Account,self.Name,Now);
                 Commit();
                 var paid=(LocalGuildFeeOutcome)(await context.Session.SubmitAsync(new LocalGuildFeeCommand(0,0){Cera=amount},token)).Outcome!;
-                await Notice(context,53,LocalEntryPackets.AccountWallet(paid.Assets.Cera),token);
+                await Notice(context,53,LocalEntryPackets.AccountWallet(paid.Assets.Cera,paid.Assets.EventCera),token);
                 await Ack(context,packet,P.HongbaoTaken(0,amount),token);
                 return $"hongbao taken guild={guild!.Id} id={hongbao.Id} cera={amount}";
             }

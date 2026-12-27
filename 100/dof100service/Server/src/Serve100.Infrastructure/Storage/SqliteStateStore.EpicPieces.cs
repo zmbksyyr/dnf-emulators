@@ -26,8 +26,11 @@ public sealed partial class SqliteStateStore
     // The native wallet and the material debits / equipment grant use the very same write transaction.
     private static void UpdateEpicPieces(SqliteConnection db,SqliteTransaction tx,LocalAccountSnapshot account,
         LocalEquipmentDisassemblyPlan? breakdown,LocalEpicPieceRecipe? recipe)
+        =>UpdateEpicPieces(db,tx,account,breakdown?.EpicPieces,recipe);
+    private static void UpdateEpicPieces(SqliteConnection db,SqliteTransaction tx,LocalAccountSnapshot account,
+        IReadOnlyDictionary<uint,uint>? gained,LocalEpicPieceRecipe? recipe)
     {
-        if(recipe is null&&breakdown?.EpicPieces is not {Count:>0})return;
+        if(recipe is null&&gained is not {Count:>0})return;
         if(db is not NativeStorageSql.PlayersConnection)throw new InvalidDataException("Epic fragments require native account storage");
         var sql=new Db(db,tx);
         long uid=AdventureUid(sql,account.Account);
@@ -45,6 +48,6 @@ public sealed partial class SqliteStateStore
             if(((long?)sql.Value(lookup,uid,(long)id)??0)!=next)throw new InvalidDataException("Epic fragment balance did not persist");
         }
         if(recipe is not null)Apply(recipe.Piece,-(long)recipe.Count);
-        if(breakdown is not null)foreach(var (piece,count) in breakdown.EpicPieces)Apply(piece,count);
+        if(gained is not null)foreach(var (piece,count) in gained)Apply(piece,count);
     }
 }

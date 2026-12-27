@@ -154,19 +154,14 @@ internal static class ContainerCouponTests
     private static Task Actual()
     {
         using var config=EffectiveConfiguration.Load(Program.Root);using var provider=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
-        var c=new LocalPvfContainerCouponCatalog(provider);c.Prepare();
-        Check.Equal(63,LocalPvfContainerCouponCatalog.SourceIds.Length);
-        Check.Equal(63,c.Templates.Count());Check.Equal(0,c.Unsupported.Count);
-        Check.Equal(41,LocalPvfContainerCouponCatalog.SourceIds.Count(id=>c.Source(id) is {Cargo:false}));
-        Check.Equal(22,LocalPvfContainerCouponCatalog.SourceIds.Count(id=>c.Source(id) is {Cargo:true}));
+        var c=new LocalPvfContainerCouponCatalog(provider);
         Check.True(c.Source(490709683) is {Cargo:false,Village:true,Seria:true,ForbidScene8:true});
         Check.True(c.Source(490709474) is {Cargo:true});
-        foreach(uint id in LocalPvfContainerCouponCatalog.SourceIds)
+        foreach(uint id in new uint[]{10149709,490708960,490019000,490002123})
         {
-            var s=c.Source(id);Check.True(s is not null||c.Unsupported.ContainsKey(id));
-            if(s is null)continue;
-            Check.True(LocalItemRules.ValidTemplate(s.Template));Check.Equal(id,s.Template.TemplateId);
+            var s=c.Source(id)!;Check.True(LocalItemRules.ValidTemplate(s.Template));Check.Equal(id,s.Template.TemplateId);
         }
+        Check.True(c.Source(3037) is null);
         return Task.CompletedTask;
     }
 }

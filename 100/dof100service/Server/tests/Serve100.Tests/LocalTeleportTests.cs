@@ -115,9 +115,12 @@ internal static class LocalTeleportTests
         Check.Equal(2500U,catalog.Get(source.TemplateId)!.CooldownMilliseconds);
         Check.Equal(2500U,LocalTeleportCatalog.Parse(source,changed+"[price]\n1\n",[Arrival],new string('B',64)).CooldownMilliseconds);
         foreach(string bad in new[]{text.Replace("[teleport potion]","[waste]",StringComparison.Ordinal),
-            text.Replace("10000","-1",StringComparison.Ordinal),text.Replace("10000","2147483648",StringComparison.Ordinal),
-            text.Replace("[all]","[unknown job]",StringComparison.Ordinal),text+"[action type]\n`[level up ticket]`\n",
-            text+"[cool time]\n1\n",text+"[price]\n-1\n",text+"[price]\ninvalid\n"})
+            text.Replace("10000","-1",StringComparison.Ordinal),
+            text.Replace("10000","2147483648",StringComparison.Ordinal),
+            text+"[action type]\n`[level up ticket]`\n",
+            text+"[cool time]\n1\n",
+            text+"[price]\n-1\n",
+            text+"[price]\ninvalid\n"})
         {
             var rejected=new LocalTeleportCatalog("[warp town]\n39 0 582 177\n",new string('B',64));
             rejected.Prepare(catalog.Get(490701707)!.Item,bad);Check.True(rejected.Get(490701707) is null);

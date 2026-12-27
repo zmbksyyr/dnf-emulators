@@ -40,6 +40,9 @@ public static class LocalPotionModule
                 else bodies.Add((0,13,LocalAssetsModule.BagPacket(assets)));
                 if(LocalCargoOwl.Matches(use.TemplateId))bodies.Add((0,13,LocalAssetsModule.CargoPacket(assets,2)));
             }
+            // 冷却中的药水会被连续按下，客户端自己有冷却显示，不重复弹字。
+            if(outcome.Result==LocalPotionStatus.PersistenceFailure||outcome.Result==LocalPotionStatus.Rejected&&outcome.Reason?.Contains("冷却",StringComparison.Ordinal)!=true)
+                bodies.Add((0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(LocalUseItemRules.Notice(outcome.Reason))));
             var frames=bodies.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,p.Class,p.Opcode,packet.Sequence,p.Body)).ToArray();
             foreach(var frame in frames)await context.SendAsync(frame,token);
             await context.RecordResultAsync("LocalPotion"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new

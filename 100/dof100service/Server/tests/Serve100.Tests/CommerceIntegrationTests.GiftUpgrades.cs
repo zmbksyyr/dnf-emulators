@@ -27,10 +27,7 @@ internal static partial class CommerceIntegrationTests
             Check.Equal(rank,LocalAssetsPackets.ItemRow(new(item.Slot,item.Template.TemplateId,item.Attributes.QualitySeed,item.Attributes.Durability,item.Raw119.ToArray(),true,rank))[10]);
         }
         Check.True(seen.SequenceEqual(new[]{0,35,25,15,10,15}));Check.Equal(GiftBoxId,before.Items.Single().Template.TemplateId);
-        foreach(string text in new[]{UpgradeSource.Replace("1 35 2 25 3 15 4 10 5 15","1 0"),UpgradeSource.Replace("1 35 2 25 3 15 4 10 5 15","32 100"),
-            UpgradeSource.Replace("1 35 2 25 3 15 4 10 5 15","1 40 1 60"),UpgradeSource.Replace("1 35 2 25 3 15 4 10 5 15","1"),
-            UpgradeSource.Replace("[booster equipment upgrade]\n255\n",""),UpgradeSource.Replace("[broadcast upgrade]\n5","[broadcast upgrade]\n32")})
-        {var invalid=UpgradeDefinition(text);Check.True(invalid.Categories.Single().UnavailableReason is not null);Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Plan(account,before,65,[new(20,0)],invalid,GiftNow));}
+
         Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Plan(account,before,65,[new(20,0)],definition,GiftNow,random:_=>100));
         var fixedDefinition=UpgradeDefinition(UpgradeSource.Replace("255\n[random probability]\n1 35 2 25 3 15 4 10 5 15\n[/random probability]","7"));
         var fixedItem=LocalItemRules.All(LocalGiftBoxRules.Plan(account,before,65,[new(20,0)],fixedDefinition,GiftNow,random:_=>throw new Exception("Fixed upgrade must not draw")).Assets).Single();

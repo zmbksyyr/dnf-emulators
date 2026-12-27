@@ -8,13 +8,6 @@ internal sealed class LocalWisdomPotionCatalog
 {
     private readonly Dictionary<uint,LocalWisdomPotion> _effects=[];
     private LocalWisdomPotionCatalog(){}
-    private static readonly HashSet<string> Allowed=new(StringComparer.Ordinal)
-    {
-        "name","explain","flavor text","grade","rarity","usable job","/usable job","attach type","minimum level",
-        "cool time","cooltime maintenance","icon","icon mark","stackable type","move wav","stack limit",
-        "expiration date","fatiguetime monthly delete","usable event","action usable place","/action usable place",
-        "impossible contents","/impossible contents","purchase limit","/purchase limit","need material","/need material"
-    };
     private static bool IsCandidate(GiftResourceScript script)=>
         script.Section("stackable type")=="`[expert town potion]` 0"&&script.Section("minimum level")=="96";
     public static bool IsCandidate(string definition)
@@ -63,12 +56,8 @@ internal sealed class LocalWisdomPotionCatalog
         try
         {
             var script=new GiftResourceScript(definition);
-            if(!IsCandidate(script)||script.Fields.Any(f=>!Allowed.Contains(f.Name))
-                ||script.Section("usable event") is not ("" or "2284")||script.Section("usable job")!="`[all]`"
-                ||script.Section("action usable place") is not ("`[village]` `[seria room]`" or "`[seria room]` `[village]` `[dont use assult]`")
-                ||script.Section("cool time")!="60000"||script.Section("cooltime maintenance")!="1 1 1"
-                ||script.Section("impossible contents")!="`ban redeemitem`")return null;
-            return new(template.TemplateId,template.ResourceHash,96,255,ushort.MaxValue,null,null,60000,null)
+            return new(template.TemplateId,template.ResourceHash,96,255,template.UsableJobs,null,null,script.Scalar("cool time",60000,int.MaxValue),
+                script.Has("cooltime group")?script.Scalar("cooltime group",0):null)
                 {AcquisitionTemplate=template,Wisdom=effect};
         }
         catch(InvalidDataException){return null;}

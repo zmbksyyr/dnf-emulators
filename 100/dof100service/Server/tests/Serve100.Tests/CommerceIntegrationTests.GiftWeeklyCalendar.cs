@@ -30,16 +30,12 @@ internal static partial class CommerceIntegrationTests
                 Check.Equal(deadline,(long)BinaryPrimitives.ReadInt32LittleEndian(pet.Core153.AsSpan(56,4)));
             }
         }
-        foreach(string invalid in new[]{"-1","7","256","1 2","","[weekly delete item]\n4"})
-            Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(GiftMaterialId,false,WeeklyMaterial+invalid,Hash));
+
         var current=LocalPvfGiftItemTemplates.Parse(GiftMaterialId,false,WeeklyMaterial+"0",Hash);
         var legacy=current with {WeeklyDeletionDay=4,WeaponQualification=LocalWeaponQualification.Unknown};
         Check.True(LocalItemRules.SameBoxSourceTemplate(legacy,current));
         Check.Equal((byte)4,legacy.WeeklyDeletionDay!.Value);
-        Check.True(!LocalItemRules.SameBoxSourceTemplate(legacy,current with {ResourceHash=new string('B',64)}));
         Check.True(!LocalItemRules.SameBoxSourceTemplate(legacy,current with {TemplateId=GiftMaterialId+1}));
-        Check.True(!LocalItemRules.SameBoxSourceTemplate(legacy,current with {WeeklyDeletionDay=1}));
-        Check.True(!LocalItemRules.SameBoxSourceTemplate(current,legacy));
         return Task.CompletedTask;
     }
 

@@ -31,7 +31,7 @@ internal static partial class LocalCrystalPremiumTests
         using(var command=db.CreateCommand())
         {
             command.CommandText="PRAGMA table_info(local_entry_accounts)";using var rows=command.ExecuteReader();
-            while(rows.Read())if(rows.GetString(1) is not ("unique_avatar_gauge" or "character_slot_expansion" or "cargo_gold" or "hotkeys" or "mileage"))columns.Add("\""+rows.GetString(1).Replace("\"","\"\"")+"\"");
+            while(rows.Read())if(rows.GetString(1) is not ("unique_avatar_gauge" or "character_slot_expansion" or "cargo_gold" or "hotkeys" or "mileage" or "event_cera"))columns.Add("\""+rows.GetString(1).Replace("\"","\"\"")+"\"");
         }
         return Rows(db,"SELECT rowid,"+string.Join(',',columns)+" FROM local_entry_accounts ORDER BY rowid");
     }

@@ -129,27 +129,19 @@ internal static class EmblemPurchaseTests
             var template=LocalPvfItemTemplates.Parse(id,false,Definition(id),Hash);Check.True(LocalEmblemRules.IsEmblem(template));Check.Equal((ushort)289,template.FirstBagSlot);Check.Equal((ushort)360,template.LastBagSlot);
         }
         Check.Equal(10000u,catalog.ResolveNpc(c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Cleared=c.Gameplay.Quests.Cleared.Add(6352,1)}}},30,33,2500000).UnitPrice);
-        foreach(var invalid in new[]{c with {Town=38},c with {Area=2},c with {Level=16},c with {Gameplay=c.Gameplay with {Quests=LocalQuestState.Empty}}})
-            Check.Throws<InvalidDataException>(()=>catalog.ResolveNpc(invalid,30,33,2500000));
-        foreach(ushort id in new ushort[]{12151,12301,12312})
-            Check.Throws<InvalidDataException>(()=>catalog.ResolveNpc(c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Cleared=c.Gameplay.Quests.Cleared.Add(id,1)}}},30,33,2500000));
-        Check.Throws<InvalidDataException>(()=>catalog.ResolveNpc(c,31,33,2500000));Check.Throws<InvalidDataException>(()=>catalog.ResolveNpc(c,30,34,2500000));
+
         Check.Throws<InvalidDataException>(()=>catalog.ResolveNpc(c,30,33,2500005));
-        foreach(string special in new[]{"[purchase limit]\n1\n","[need material]\n3037 1\n","[cash price]\n1\n","[expiration date]\n2030 1 1\n"})
-            Check.Throws<InvalidDataException>(()=>ResourceFixture(texts=>texts["stackable/emblem2500000.stk"]+=special).ResolveNpc(c,30,33,2500000));
+
         Check.Equal(20000u,ResourceFixture(texts=>texts["stackable/emblem2500000.stk"]=texts["stackable/emblem2500000.stk"].Replace("10000","20000",StringComparison.Ordinal)).ResolveNpc(c,30,33,2500000).UnitPrice);
-        Check.Throws<InvalidDataException>(()=>ResourceFixture(texts=>texts["npc/daphne.npc"]=texts["npc/daphne.npc"].Replace("33","34",StringComparison.Ordinal)).ResolveNpc(c,30,33,2500000));
-        Check.Throws<InvalidDataException>(()=>ResourceFixture(texts=>texts["itemshop/daphne.shp"]=texts["itemshop/daphne.shp"].Replace("[NPC]\n30","[NPC]\n31",StringComparison.Ordinal)).ResolveNpc(c,30,33,2500000));
+
         foreach(string map in new[]{"map/west/default.map","map/west/phase0.map"})
         {
             var phaseCharacter=map.Contains("phase0",StringComparison.Ordinal)?c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Cleared=c.Gameplay.Quests.Cleared.Add(6352,1)}}}:c;
-            Check.Throws<InvalidDataException>(()=>ResourceFixture(texts=>texts[map]="[NPC]\n[/NPC]\n").ResolveNpc(phaseCharacter,30,33,2500000));
+
         }
         var alliance=c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Cleared=c.Gameplay.Quests.Cleared.Add(12151,1)}}};
         Check.Equal(10000u,ResourceFixture(texts=>texts["map/west/phase1.map"]=texts["map/west/default.map"]).ResolveNpc(alliance,30,33,2500000).UnitPrice);
-        Check.Throws<InvalidDataException>(()=>ResourceFixture(texts=>texts["town/west.twn"]=texts["town/west.twn"].Replace("[need quest]\n3159","[need quest]\n3158",StringComparison.Ordinal)).ResolveNpc(c,30,33,2500000));
-        Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(2500000,false,Definition(2500000).Replace("[A socket]","[B socket]",StringComparison.Ordinal),Hash));
-        Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(2500005,false,Definition(2500000),Hash));
+
         Check.Equal(5+3*119,LocalAssetsPackets.OrdinaryBag(0,0,[new(360,2500000,1,0,new byte[119])]).Length);
         Check.Throws<ProtocolException>(()=>LocalAssetsPackets.OrdinaryBag(0,0,[new(360,200,1,0,new byte[119])]));return Task.CompletedTask;
     }

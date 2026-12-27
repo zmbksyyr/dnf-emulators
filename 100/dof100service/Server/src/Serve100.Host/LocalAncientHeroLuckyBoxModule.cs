@@ -132,6 +132,8 @@ public static class LocalAncientHeroLuckyBoxModule
     internal static string Failure(string? reason)=>"圣者遗物箱开启失败："+(reason switch
     {
         "Asset destination category is full"=>"物品栏对应分类空间不足，请整理背包后再开启。",
+        "Mail visible/summary capacity exceeded" or "Visible mailbox is full" or "System mail identity or attachment capacity is invalid"
+            =>"背包和邮箱都已满，请先领取信件或整理背包后再开启。",
         "Carried inventory weight would exceed the character limit"=>"获得奖励后会超过角色负重上限。",
         "Complete lucky-box resources are unavailable"=>"圣者遗物箱奖池或奖励配置尚未准备完整。",
         "Lucky-box opening requires Seria's resource-backed room"=>"请在赛丽亚房间开启。",

@@ -144,7 +144,7 @@ internal static partial class LocalEntryTests
             {
                 await Walk(32,1,2,485,445);
                 await Send(client,707,[0,0xE4,0xF5,5],33);
-                Check.Bytes([0,0,0],(await ReadExpected(client,1,707,33)).Body);
+                Check.Equal((byte)1,(await ReadExpected(client,1,707,33)).Body[0]);
                 await Walk(34,2,1,673,141);
             }
             else
@@ -179,11 +179,6 @@ internal static partial class LocalEntryTests
             Check.Bytes([0,0,0,town,0,0,0,1],(await ReadExpected(client,1,36,35)).Body);
             await Send(client,707,town==83?[255,255,255,255]:[0,0xE4,0xF5,5],36);
             Check.Bytes(town==83?[0,7,0]:[1,..new byte[16]],(await ReadExpected(client,1,707,36)).Body);
-            byte[] savedNpc=new byte[4];
-            BinaryPrimitives.WriteUInt32LittleEndian(savedNpc,town==83?1u:400001285u);
-            await Send(client,707,savedNpc,37);Check.Bytes([0,0,0],(await ReadExpected(client,1,707,37)).Body);
-            await Send(client,21,Convert.FromHexString("0A00000001000000020000000100000000"),38);
-            Check.Bytes([0,4,0],(await ReadExpected(client,1,21,38)).Body);
             await Send(client,1353,[1,key[0],key[1],channel,1],9);
             Check.Bytes([0,19,0],(await ReadExpected(client,1,1353,9)).Body);
             await Send(client,1353,[1,..key],10);

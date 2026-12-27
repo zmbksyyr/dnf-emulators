@@ -58,6 +58,7 @@ public sealed class LocalQuestTicketModule(ILocalQuestCatalog quests)
             else
             {
                 bodies.Add((1,507,success?LocalQuestTicketPackets.Accepted(dto!):LocalQuestTicketPackets.Rejected(dto!),false));
+                if(!success)bodies.Add((0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(LocalUseItemRules.Notice(outcome.Reason)),false));
                 if(success)
                 {
                     if(outcome.Account.Selected is not {} character||outcome.Assets is not {} assets)

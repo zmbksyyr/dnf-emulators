@@ -168,11 +168,23 @@ public static class LocalAncientHeroLuckyBoxRules
             // 背包放不下时整份奖励寄到本角色邮箱，箱子照常扣除，不拆成一半进包一半进信。
             var mail=LocalMailboxRules.DeliverValley(character.Id,character.Gameplay.Mailbox,
                 $"lucky-box:{before.Revision}:{before.AccountRevision}:{request.SourceTemplateId}",
-                new("冒险家公会","圣者遗物箱","背包空间不足，本次开启获得的奖励已随信寄出。",0,rewards),now);
+                new("冒险家公会","圣者遗物箱","背包空间不足，本次开启获得的奖励已随信寄出。",0,MailStacks(rewards)),now);
             if(!mail.Created)throw new InvalidDataException("Lucky-box reward mail already exists");
             var next=character with {Gameplay=character.Gameplay with {Mailbox=mail.Next}};
             return (next,LocalAssetMutations.PlanChange(account,before,debits,[],new(),nextCharacter:next) with {TreasureGauge=gauge});
         }
+    }
+    /// <summary>信件附件不能超过单格上限：同一种奖励先合并，再按上限拆成多件，也少占邮箱附件名额。</summary>
+    private static ImmutableArray<LocalAssetGrant> MailStacks(ImmutableArray<LocalAssetGrant> rewards)
+    {
+        var stacks=ImmutableArray.CreateBuilder<LocalAssetGrant>();
+        foreach(var group in rewards.GroupBy(x=>x.Template.TemplateId))
+        {
+            var first=group.First();uint limit=LocalItemRules.StackCapacity(first.Template);
+            for(ulong left=group.Aggregate(0UL,(sum,x)=>sum+x.Count);left>0;)
+            {uint take=(uint)Math.Min(left,limit);stacks.Add(first with {Count=take});left-=take;}
+        }
+        return stacks.ToImmutable();
     }
     /// <summary>把 PVF 的「箱子类型随机 × 类型内结果等级随机」换算为 B/A/S/SS 四档奖池的整体概率权重（合计 100000）。</summary>
     public static ImmutableArray<uint> OverallGradeWeights(LocalAncientHeroLuckyBoxDefinition definition)
@@ -234,10 +246,14 @@ public sealed class LocalAncientHeroLuckyBoxExecutor(ILocalAssetsStore store,ILo
             var write=await store.PrepareAncientHeroLuckyBoxAsync(account,assets,plan,towns,token);
             try
             {
-                LocalPreparedGameplayProof.Validate(write,account,assets,plan.Character,plan.Assets);
+                bool mailed=!ReferenceEquals(plan.Character.Gameplay.Mailbox,account.Selected!.Gameplay.Mailbox);
+                // 邮件附件的实例编号由存储层生成，开箱规划里没有。
+                if(mailed)LocalCommerceExecutor.ValidatePrepared(account,assets,plan.Character,
+                    LocalBattlePassGameplayProgress.Normalize(write,account,assets,plan.Character,plan.Assets),write.ProposedAccount,write.ProposedAssets);
+                else LocalPreparedGameplayProof.Validate(write,account,assets,plan.Character,plan.Assets);
                 var next=write.ProposedAccount;var rows=write.ProposedAssets;
                 var success=new CommandEffect("LocalAncientHeroLuckyBox",new LocalAncientHeroLuckyBoxOutcome(LocalAncientHeroLuckyBoxStatus.Opened,next,rows,plan.Results,
-                    Replay:new(next.OwnerGuid,next.Epoch,next.Selected!.Id,request,rows.Revision,rows.AccountRevision)){BeforeAssets=assets,Mailed=!ReferenceEquals(plan.Character.Gameplay.Mailbox,account.Selected!.Gameplay.Mailbox)});
+                    Replay:new(next.OwnerGuid,next.Epoch,next.Selected!.Id,request,rows.Revision,rows.AccountRevision)){BeforeAssets=assets,Mailed=mailed});
                 return new("LocalAncientHeroLuckyBox",Prepared:new LocalDungeonPreparedEffect(write,success,Reject(LocalAncientHeroLuckyBoxStatus.PersistenceFailure,"Commit rolled back")));
             }
             catch{write.Dispose();throw;}

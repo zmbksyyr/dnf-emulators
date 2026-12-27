@@ -197,7 +197,7 @@ public static class LocalSpecialAssetsRules
         var rows=before.SpecialAssets.Items.ToList();foreach(var grant in grants)
         {
             var bag=Bag(grant.Template.Kind,before.SpecialAssets.AvatarExpansion);int slot=Enumerable.Range(bag.First,bag.Last-bag.First+1).FirstOrDefault(n=>rows.All(x=>x.Location!=bag.List || x.Slot!=n),-1);
-            if(slot<0)throw new InvalidDataException("Special destination category is full");
+            if(slot<0)throw LocalAssetMutations.Full("Special destination category is full",bag.List,bag.First);
             var created=new LocalSpecialAsset(Guid.Empty,grant.Template,bag.List,(ushort)slot,grant.Attributes,grant.Core153,grant.Avatar,grant.Pet,grant.Artifact);
             rows.Add(LocalBindingOnWearRules.Unseal(created));
         }

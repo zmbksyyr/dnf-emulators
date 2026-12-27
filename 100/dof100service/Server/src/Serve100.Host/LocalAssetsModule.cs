@@ -200,7 +200,7 @@ public static class LocalAssetsModule
         LocalCharacter? character=null,IReadOnlyDictionary<uint,uint>? characterLimits=null,IReadOnlyDictionary<uint,LocalCashPurchasePolicy>? cashPolicies=null,
         IReadOnlyDictionary<uint,LocalCashPurchasePolicy>? characterPolicies=null)
     {
-        var packets=new List<(ushort,byte[])>{(13,BagPacket(assets)),(14,WornPacket(assets)),(53,LocalEntryPackets.AccountWallet(assets.Cera))};
+        var packets=new List<(ushort,byte[])>{(13,BagPacket(assets)),(14,WornPacket(assets)),(53,LocalEntryPackets.AccountWallet(assets.Cera,assets.EventCera))};
         if(character is not null&&assets.Items.Any(row=>row.Location==7))
             packets.Add((13,LocalSpecialAssetsModule.PetBagPacket(character,assets)));
         if(assets.CashPurchases.Keys.Any(id=>!LocalNpcPurchaseRules.IsCounter(id)) || characterLimits?.Count>0 || cashPolicies?.Count>0)

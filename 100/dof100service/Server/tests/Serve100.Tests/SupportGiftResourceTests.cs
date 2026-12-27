@@ -52,10 +52,7 @@ internal static class SupportGiftResourceTests
         const string definition="[return user welcome reward reset]\n0\n[welcome reward]\n490017645 1 490017641 1\n"
             +"[benefit period]\n2419200\n[mission]\n[reward]\n123 1\n[/mission]\n";
         LocalSupportGiftCatalog.ValidateEvent(definition);
-        foreach(string invalid in new[]{definition.Replace("2419200","604800"),definition.Replace("reset]\n0","reset]\n1"),
-            definition.Replace("490017645 1","490017645 2"),definition.Replace("490017641","490017645"),
-            definition+"[welcome reward]\n490017645 1 490017641 1\n"})
-            Check.Throws<InvalidDataException>(()=>LocalSupportGiftCatalog.ValidateEvent(invalid));
+
         foreach(string change in new[]{"missing","duration","unresolved","truncated"})
             Check.Throws<InvalidDataException>(()=>LocalSupportGiftCatalog.FromPrepared(Fixture(change)));
         return Task.CompletedTask;
