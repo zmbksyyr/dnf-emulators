@@ -417,6 +417,7 @@ impl SoloDungeon {
                         actions::interpret(&mut scene, layer_path, *layer_map, layer_tokens, &mut group, cell == finish, true)?;
                     }
                     actions::characters(&mut scene, layer_tokens, &mut group, false)?;
+                    cinematic::opening_retirements(&mut scene, layer_path, *layer_map, layer_tokens, &mut group)?;
                     layers.push(Layer {map:*layer_map, monsters:group, key_offset:0, object_rewards});
                 }
                 post_clear_scenes = original_goal && !return_to_original
@@ -441,9 +442,12 @@ impl SoloDungeon {
             } else {
                 (Vec::new(), 0)
             };
-            if tutorial.is_none() && entrance.maze_quest.is_some() && !actors.iter().any(|m| m.ai_character) {
-                actions::characters(&mut scene, tokens, &mut actors, false)
-                    .with_context(|| format!("剧情地图 {map} 的协助角色"))?;
+            if tutorial.is_none() && entrance.maze_quest.is_some() {
+                if !actors.iter().any(|m| m.ai_character) {
+                    actions::characters(&mut scene, tokens, &mut actors, false)
+                        .with_context(|| format!("剧情地图 {map} 的协助角色"))?;
+                }
+                cinematic::opening_retirements(&mut scene, &path, map, tokens, &mut actors)?;
             }
             // 从末尾向前分配，旧版单对象分层的键保持不变。
             let mut remaining = super::room_key_capacity(&actors, &layers)?;

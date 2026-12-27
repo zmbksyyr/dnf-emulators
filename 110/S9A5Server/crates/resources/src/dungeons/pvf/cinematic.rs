@@ -338,6 +338,71 @@ pub(super) fn story_stage(
     Ok(())
 }
 
+// 开场演出可一起撤走 APC 和中立怪物。条件触发的演出仍需战斗，奖励以实际回执为准。
+pub(super) fn opening_retirements(
+    scene: &mut SceneScripts<'_>, path: &str, map: u32, tokens: &[Token], actors: &mut [Monster],
+) -> Result<()> {
+    if !actors.iter().any(|a| a.ai_character || a.nonblocking) || !sections(tokens).any(|(tag, _)| tag == "[basic action]") {
+        return Ok(());
+    }
+    let path = action_path(path, tokens)?;
+    if !scene.archive.contains(&path)? {
+        return Ok(());
+    }
+    let action = scene.read(&path)?;
+    let fields = sections(&action).collect::<Vec<_>>();
+    let mut blocks = fields.split_inclusive(|(tag, _)| matches!(*tag, "[/TRIGGER]" | "[/BEHAVIOR]"));
+    let (Some(trigger), Some(behavior)) = (blocks.next(), blocks.next()) else { return Ok(()) };
+    let on_character = matches!(trigger, [
+        ("[TRIGGER]", []), ("[ON START MAP]", []), ("[LIMIT]", [limit]),
+        ("[WHICH]", []), ("[CHARACTER]", []), ("[/WHICH]", []),
+        ("[DO BEHAVIOR]", [owner, index]), ("[/TRIGGER]", []),
+    ] if integer(limit) == Some(1) && word(owner) == Some("ME") && integer(index) == Some(0));
+    if !on_character && !super::actions::startup(trigger) {
+        return Ok(());
+    }
+    let Some(id) = super::actions::movie(behavior) else { return Ok(()) };
+    if !scene.archive.shared_list("list/cinematic.lst")?.contains_key(&id.value) {
+        return Ok(());
+    }
+    let movie = read_movie(scene, id)?;
+    let fields = sections(&movie).collect::<Vec<_>>();
+    if !fields.iter().any(|f| matches!(f, ("[MAP]", [id]) if integer(id) == Some(map as i32))) {
+        return Ok(());
+    }
+    for behavior in fields.split(|(tag, _)| *tag == "[BEHAVIOR]").skip(1) {
+        let Some(end) = behavior.iter().position(|(tag, _)| *tag == "[/BEHAVIOR]") else { continue };
+        if behavior[..end].iter().any(|(tag, _)| *tag == "[CHANGE MAP]") {
+            break;
+        }
+        let Some((target, [
+            ("[DESTROY]", []), ("[IS SHOW DIE]", [_]), ("[IS REWARD]", [reward]), ("[/DESTROY]", []),
+        ])) = behavior[..end].split_last_chunk::<4>() else { continue };
+        if integer(reward) != Some(0) {
+            continue;
+        }
+        let Some(targets) = actor_targets(target) else { continue };
+        for target in targets {
+            let [("[ACTOR]", []), ("[TYPE]", []), (kind, []),
+                ("[INDEX]", [index]), ("[POS]", [_, _]), ("[/ACTOR]", [])] = target else { continue };
+            let Some(index) = integer(index).and_then(|n| u32::try_from(n).ok()) else { continue };
+            for actor in actors.iter_mut() {
+                let matches = match *kind {
+                    "[APC]" => actor.ai_character && actor.ordinal == index,
+                    "[APC INDEX]" => actor.ai_character && actor.template == index,
+                    "[MONSTER]" => !actor.ai_character && actor.nonblocking && actor.ordinal == index,
+                    "[MONSTER INDEX]" => !actor.ai_character && actor.nonblocking && actor.template == index,
+                    _ => false,
+                };
+                if matches {
+                    actor.cinematic_retirement = true;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn validate_movie(movie: &[Token], map_id: u32, actors: &[Monster], layer: bool, story: bool) -> Result<BTreeMap<u32, bool>> {
     let fields = sections(&movie).collect::<Vec<_>>();
     let maps: Vec<_> = fields.iter().filter_map(|(tag, values)| (*tag == "[MAP]").then_some(*values)).collect();
@@ -376,11 +441,7 @@ pub(super) fn validate_movie(movie: &[Token], map_id: u32, actors: &[Monster], l
         };
         let rewarded = story && integer(visible) == Some(1) && integer(reward) == Some(1);
         ensure!(rewarded || matches!(integer(visible), Some(0 | 1)) && integer(reward) == Some(0), "过场撤场奖励标记无效");
-        let targets = if let Some(group) = actor_group(target) {
-            group
-        } else {
-            std::slice::from_ref(<&[_; 6]>::try_from(target).context("不支持此过场撤场对象")?)
-        };
+        let targets = actor_targets(target).context("不支持此过场撤场对象")?;
         for target in targets {
             // 被动对象和 APC 有各自的序号空间，不可用它们的序号撤销同号怪物。
             if matches!(target, [_, _, ("[PASSIVE OBJECT]" | "[PASSIVE OBJECT INDEX]" | "[APC]" | "[APC INDEX]", []), ..]) {
@@ -411,6 +472,13 @@ pub(super) fn validate_movie(movie: &[Token], map_id: u32, actors: &[Monster], l
             "过场必须覆盖所有需要撤场的对象");
     }
     Ok(retired)
+}
+
+fn actor_targets<'a, 'b>(target: &'a [(&'b str, &'b [Token])]) -> Option<&'a [[(&'b str, &'b [Token]); 6]]> {
+    if let Ok(single) = <&[_; 6]>::try_from(target) {
+        return Some(std::slice::from_ref(single));
+    }
+    actor_group(target)
 }
 
 fn actor_group<'a, 'b>(target: &'a [(&'b str, &'b [Token])]) -> Option<&'a [[(&'b str, &'b [Token]); 6]]> {

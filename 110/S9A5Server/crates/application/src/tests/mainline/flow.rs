@@ -79,12 +79,30 @@ fn battle(app: &App, s: &mut Session, id: u16, dungeon: u32) -> Result<()> {
             }
             let run = s.solo.as_ref().context("战局中断")?;
             let actors = run.current_monsters(room);
+            let map_id = run.current_map();
             for (key, actor) in run.keys().to_vec().into_iter().zip(actors) {
                 if actor.nonblocking
                     || s.solo.as_ref().is_some_and(|r| r.defeated_actor(key))
                     || layer == 0 && !room.awaits_before_return(actor)
                 {
                     continue;
+                }
+                // 敌对 APC 也占用战斗对象键。用实际下发的 N29 核对阵营和首领标记。
+                if !restored && actor.ai_character && !actor.cinematic_retirement {
+                    let map = &packets
+                        .iter()
+                        .find(|p| p.kind == 0 && p.id == 29)
+                        .context("敌对 APC 缺少地图包")?
+                        .body;
+                    ensure!(wire::u32at(map, 32)? == map_id);
+                    let row = map[37..]
+                        .chunks_exact(22)
+                        .take(usize::from(map[36]))
+                        .find(|row| wire::u16at(row, 6).ok() == Some(key))
+                        .context("敌对 APC 未分配对象键")?;
+                    ensure!(wire::u32at(row, 2)? == actor.ordinal);
+                    ensure!(wire::u32at(row, 8)? == actor.template && row[21] == 0);
+                    ensure!(row[13] == if actor.boss { 8 } else { 5 });
                 }
                 let mut body = u32::from(key).to_le_bytes().to_vec();
                 if actor.cinematic_retirement {
@@ -364,6 +382,43 @@ fn v50_archer_continuous_story() -> Result<()> {
             )
         })?;
         previous = Some(id);
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对敌对 APC 开场撤场、同号对象和条件触发演出"]
+fn v50_story_opening_apcs_wait_for_their_own_receipts() -> Result<()> {
+    let app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(PvfConfig {
+            path: std::env::var_os("S9A5_PVF_INPUT")
+                .context("缺少 PVF")?
+                .into(),
+        }),
+        ..Config::default()
+    })?;
+    for (quest, dungeon, map, retired, fighting) in [
+        (3214, 26, 53536, &[][..], &[55424][..]),
+        (3538, 89, 92334, &[10409], &[]),
+        (13554, 5107, 35940, &[], &[25505, 25505, 25504]),
+        (22078, 100003726, 100010841, &[33108, 33109, 33110], &[]),
+        (22094, 100003730, 100010848, &[35012], &[]),
+    ] {
+        let room = app.resources.solo_dungeons[&dungeon]
+            .iter()
+            .find(|d| d.story_quest() == Some(quest))
+            .and_then(|d| d.rooms.iter().find(|r| r.map == map))
+            .with_context(|| format!("缺少 Q{quest} 地图 {map}"))?;
+        let templates = |cinematic| {
+            room.monsters
+                .iter()
+                .filter(|a| a.ai_character && !a.nonblocking && a.cinematic_retirement == cinematic)
+                .map(|a| a.template)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(templates(true), retired, "Q{quest} 开场撤场");
+        assert_eq!(templates(false), fighting, "Q{quest} 可战斗 APC");
     }
     Ok(())
 }
