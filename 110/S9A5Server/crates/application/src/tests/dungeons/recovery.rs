@@ -1,6 +1,105 @@
 use super::*;
 
 #[test]
+fn solo_walk_replays_only_an_unconfirmed_move_on_this_connection() -> anyhow::Result<()> {
+    let path = std::env::temp_dir().join(format!("solo-walk-{}.json", std::process::id()));
+    std::fs::write(
+        &path,
+        br#"{"id":990,"town":39,"area":0,"allow_backtracking":true,"rooms":[
+            {"cell":[0,0],"map":991,"monsters":[{"ordinal":1,"template":993,"level":1}]},
+            {"cell":[1,0],"map":991,"monsters":[{"ordinal":1,"template":993,"level":1}]},
+            {"cell":[2,0],"map":991,"monsters":[{"ordinal":1,"template":993,"level":1,"boss":true}]}]}"#,
+    )?;
+    let app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        solo_dungeon: Some(SoloConfig::File(path.clone())),
+        ..Config::default()
+    })?;
+    std::fs::remove_file(path)?;
+    let enter = |now| -> anyhow::Result<crate::ClientSession> {
+        let mut client = crate::ClientSession::new(11, 33102);
+        client.dispatch(&app, 1, 1, b"\x05\0\0\x0010001", now)?;
+        client.dispatch(&app, 4, 2, &[1, 0], now)?;
+        client.dispatch(&app, 666, 3, &[], now)?;
+        client.dispatch(&app, 15, 4, &[0; 4], now)?;
+        let mut entry = [0; 25];
+        entry[..4].copy_from_slice(&990u32.to_le_bytes());
+        client.dispatch(&app, 16, 5, &entry, now)?;
+        Ok(client)
+    };
+    let death = |client: &crate::ClientSession| {
+        let key = client.session.solo.as_ref().unwrap().keys()[0];
+        let mut body = u32::from(key).to_le_bytes().to_vec();
+        body.extend(2u16.to_le_bytes());
+        body
+    };
+    let left = [0; 11];
+    let mut middle = left;
+    middle[0] = 1;
+    let mut end = left;
+    end[0] = 2;
+    let mut client = enter(10)?;
+    assert!(client.dispatch(&app, 45, 6, &left, 10).is_err());
+    client.dispatch(&app, 37, 7, &[], 10)?;
+    let first = death(&client);
+    client.dispatch(&app, 39, 8, &first, 11)?;
+    let moved = client.dispatch(&app, 45, 9, &middle, 12)?;
+    assert_eq!(moved.len(), 2);
+    let pending = client.session.solo.clone();
+    for seq in [9, 10] {
+        assert_eq!(client.dispatch(&app, 45, seq, &middle, 13)?, [a(45, [1])]);
+    }
+    let mut changed = middle;
+    changed[2] = 1;
+    assert!(client.dispatch(&app, 45, 11, &changed, 13).is_err());
+    changed = middle;
+    changed[10] = 1;
+    assert!(client.dispatch(&app, 45, 11, &changed, 13).is_err());
+    assert!(client.dispatch(&app, 45, 11, &end, 13).is_err());
+    assert_eq!(client.session.solo, pending);
+    assert_eq!(app.db.solo_run(2, 990)?, pending);
+    client.dispatch(&app, 37, 12, &[], 14)?;
+    assert_eq!(
+        client.dispatch(&app, 45, 9, &middle, 14)?,
+        wire::rejected(45, &middle)
+    );
+    assert!(client.dispatch(&app, 45, 13, &middle, 14).is_err());
+    let second = death(&client);
+    assert_ne!(first, second);
+    assert!(client.dispatch(&app, 39, 14, &first, 15).is_err());
+    client.dispatch(&app, 39, 15, &second, 15)?;
+
+    // 回到同一地图、同一格时，前一次经过该门的序号已经失效。
+    client.dispatch(&app, 45, 16, &left, 16)?;
+    client.dispatch(&app, 37, 17, &[], 16)?;
+    assert_eq!(client.dispatch(&app, 45, 18, &middle, 17)?, moved);
+    assert_eq!(
+        client.dispatch(&app, 45, 9, &middle, 17)?,
+        wire::rejected(45, &middle)
+    );
+    assert_eq!(client.dispatch(&app, 45, 19, &middle, 17)?, [a(45, [1])]);
+    client.dispatch(&app, 37, 20, &[], 18)?;
+    client.dispatch(&app, 45, 21, &end, 19)?;
+    let last = death(&client);
+    drop(client);
+
+    // 重登从检查点恢复第三格，但新连接没有旧移动的成功回执。
+    let mut client = enter(30)?;
+    assert_eq!(client.session.solo.as_ref().unwrap().room, 2);
+    assert_eq!(death(&client), last);
+    assert!(client.dispatch(&app, 45, 21, &end, 30).is_err());
+    assert!(client.dispatch(&app, 39, 22, &last, 30).is_err());
+    client.dispatch(&app, 37, 23, &[], 31)?;
+    assert!(client.dispatch(&app, 39, 24, &second, 31).is_err());
+    let cleared = client.dispatch(&app, 39, 25, &last, 32)?;
+    assert!(cleared.contains(&n(31, [0])));
+    let repeated = client.dispatch(&app, 39, 26, &last, 33)?;
+    assert!(!repeated.contains(&n(31, [0])));
+    assert_eq!(client.session.solo.as_ref().unwrap().cleared, Some(32));
+    Ok(())
+}
+
+#[test]
 fn solo_resume_checks_monster_drop_ownership_and_keeps_gaps() -> anyhow::Result<()> {
     use crate::tests::dispatch;
     use game::dungeons::{Drop, Run};
@@ -578,6 +677,14 @@ fn solo_resumes_two_rooms_and_keeps_pickup_and_checkpoint_atomic() {
     );
     assert!(returned.iter().all(|packet| packet.kind == 0));
     assert_eq!(session.scene, Scene::Town);
+    let mut updates = app.quest_snapshots(2).unwrap().to_vec();
+    updates.push(app.solo_permissions(&session).unwrap());
+    assert!(returned.ends_with(&updates));
+    assert!(
+        app.expire_solo_death(&mut session, deadline + 2)
+            .unwrap()
+            .is_none()
+    );
     assert!(app.db.solo_run(2, 990).unwrap().is_none());
     assert_eq!(app.db.assets(2).unwrap().revival_coins, 1);
     drop(db);

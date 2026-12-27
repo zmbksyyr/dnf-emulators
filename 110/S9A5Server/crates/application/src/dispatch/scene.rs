@@ -118,14 +118,33 @@ impl App {
         let quests = entry.as_ref().map(|entry| {
             (entry.quests.completed.as_slice(), entry.quests.active.as_slice())
         });
-        let permissions = self.town_move_permissions(s, &mut next, quests)?;
+        self.append_town_updates(s, &mut next, quests, tutorial_return.is_some(), &mut packets)?;
+        self.commit_solo(s, &mut next, solo, tutorial_return, op, now, &mut packets)?;
+        self.save_town_location(s, &mut next, op)?;
+        if let Some(entry) = entry {
+            next.town_quests = Some((entry.quests.completed, entry.quests.active).into());
+        }
+        *s = next;
+        Ok(packets)
+    }
+
+    /// 主动退图和死亡超时共用返城投影。先准备显示结果，再提交战局变化。
+    pub(crate) fn append_town_updates(
+        &self,
+        s: &Session,
+        next: &mut Session,
+        quests: Option<(&[u32], &[u32])>,
+        tutorial_return: bool,
+        packets: &mut Vec<Packet>,
+    ) -> Result<()> {
+        let permissions = self.town_move_permissions(s, next, quests)?;
         if s.scene == Scene::Training && next.scene == Scene::Town {
             let role = next.selected.context("练习角色不存在")?;
             packets.extend(self.practice_return(role)?.into_iter().flatten());
         }
         if s.scene == Scene::Solo
             && next.scene == Scene::Town
-            && tutorial_return.is_none()
+            && !tutorial_return
             && !self.resources.quests.client_quests.is_empty()
         {
             let role = next.selected.context("副本返城角色不存在")?;
@@ -138,13 +157,7 @@ impl App {
                 packets.push(allowed);
             }
         }
-        self.commit_solo(s, &mut next, solo, tutorial_return, op, now, &mut packets)?;
-        self.save_town_location(s, &mut next, op)?;
-        if let Some(entry) = entry {
-            next.town_quests = Some((entry.quests.completed, entry.quests.active).into());
-        }
-        *s = next;
-        Ok(packets)
+        Ok(())
     }
 }
 

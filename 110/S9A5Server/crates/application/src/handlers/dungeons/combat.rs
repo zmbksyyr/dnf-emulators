@@ -176,7 +176,8 @@ impl App {
         }
         let character = session.selected.context("缺少死亡返城角色")?;
         let mut next = session.clone();
-        let packets = next.exit_solo(&self.resources.catalog)?;
+        let mut packets = next.exit_solo(&self.resources.catalog)?;
+        self.append_town_updates(session, &mut next, None, false, &mut packets)?;
         self.db
             .checkpoint_solo(character, session.solo.as_ref(), None)?;
         *session = next;
