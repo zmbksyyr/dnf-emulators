@@ -46,7 +46,7 @@ struct Preparation<'a> {
     maps: maps::MapCache,
     objects: objects::Preparation,
     allies: BTreeSet<i32>,
-    zero_fame: Option<BTreeSet<u32>>,
+    normal_fame: Option<BTreeMap<u32, bool>>,
 }
 
 impl<'a> DungeonLoader<'a> {
@@ -329,7 +329,6 @@ impl SoloDungeon {
         if has_candidates || starts.len() > 1 {
             ensure!(tutorial.is_none() && entrance.maze_quest.is_none() && !tournament,
                 "多入口仅用于普通迷宫");
-            grid::require_normal(archive, &mut preparation.zero_fame, config.id, sections)?;
             ensure!(starts.iter().all(|row| pair(row).is_some_and(|cell| cells.contains(&cell))),
                 "迷宫入口候选不在地图表中");
         }
@@ -545,6 +544,11 @@ impl SoloDungeon {
             ordered.push(rooms.remove(&start).unwrap());
         }
         let last = rooms.remove(&finish).context("缺少结算房间")?;
+        if tutorial.is_none() && entrance.maze_quest.is_none()
+            && (has_candidates || starts.len() > 1 || last.enemies().filter(|m| m.boss).nth(1).is_some())
+        {
+            grid::require_normal(archive, &mut preparation.normal_fame, config.id, sections)?;
+        }
         ordered.extend(rooms.into_values());
         ordered.push(last);
         let [clear_experience, higher_clear_experience @ ..] = config.clear_experience.map(|value| [value; 5]).unwrap_or_else(|| {

@@ -406,7 +406,13 @@ impl SoloDungeon {
             actors.iter().any(|actor| !actor.nonblocking && actor.deferred_parent.is_none()
                 && (actor.ai_character || Some(actor.ordinal) != last.return_gate))
         } else {
-            actors.iter().filter(|a| a.boss && !a.nonblocking).count() == 1
+            // 多首领普通末房沿用全清判定。单首领的专属撤场动作仍由 MAP 脚本核对。
+            let mut leaders = actors.iter().filter(|a| a.boss && !a.nonblocking);
+            match leaders.clone().count() {
+                0 => false,
+                1 => true,
+                _ => leaders.all(|a| !a.cinematic_retirement && !a.ai_character && a.deferred_parent.is_none()),
+            }
         };
         ensure!(
             valid_leaders

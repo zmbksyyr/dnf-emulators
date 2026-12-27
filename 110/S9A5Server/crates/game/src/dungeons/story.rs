@@ -181,6 +181,48 @@ fn ordinary_candidate_rooms_replay_the_selected_map_until_clear() -> Result<()> 
     Ok(())
 }
 
+#[test]
+#[ignore = "需要 V50 S9A5_PVF_INPUT"]
+fn ordinary_multiple_bosses_replay_fixed_map_actors_until_clear() -> Result<()> {
+    use resources::dungeons::{DungeonLoader, PvfDungeon};
+    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    let mut items = ItemCatalog::default();
+    let mut loader = DungeonLoader::new(&mut archive, None, None);
+    for (id, town, area, level, goal, leaders) in [
+        (17, 40, 7, 19, 58638, &[(751u32, 19u8), (752, 19)][..]),
+        (21, 40, 4, 22, 58656, &[(265, 24), (266, 24)]),
+        (34, 123, 3, 34, 58838, &[(762, 34), (761, 34), (760, 34)]),
+        (40, 43, 1, 49, 5611, &[(1017, 50), (1014, 53)]),
+        (83, 6, 1, 58, 21339, &[(61458, 59), (61804, 59)]),
+    ] {
+        let source = PvfDungeon {
+            id,
+            town,
+            area,
+            maze: 0,
+            selection: 0,
+            drops: Default::default(),
+            clear_experience: None,
+        };
+        let dungeon = loader
+            .configured(&source, &mut items)
+            .with_context(|| format!("副本 {id} 普通迷宫装配"))?;
+        assert_eq!(dungeon.story_quest(), None);
+        assert_eq!(dungeon.maximum_difficulty(), 0);
+        assert!(!dungeon.allows_entry(level - 1, &[], &[]));
+        let last = dungeon.rooms.last().unwrap();
+        assert_eq!(last.map, goal);
+        assert!(last.boss_retirements.is_empty());
+        let bosses = last.enemies().filter(|m| m.boss).map(|m| {
+            assert!(!m.cinematic_retirement && !m.ai_character);
+            (m.template, m.level)
+        });
+        assert_eq!(bosses.collect::<Vec<_>>(), leaders);
+        replay(&dungeon, goal).with_context(|| format!("副本 {id} 多首领"))?;
+    }
+    Ok(())
+}
+
 fn replay(dungeon: &SoloDungeon, goal: u32) -> Result<()> {
     let mut path = vec![dungeon.rooms.len() - 1];
     let mut previous = BTreeMap::new();
