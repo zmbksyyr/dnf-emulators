@@ -17,6 +17,8 @@ mod story;
 
 mod routes;
 
+mod pickup;
+
 mod collection;
 
 mod native;
