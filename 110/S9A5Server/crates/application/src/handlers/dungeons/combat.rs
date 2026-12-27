@@ -85,7 +85,7 @@ impl App {
                 let mut packets = vec![a(39, [1]), monster_drops(id, key, drops, items)?];
                 if let Some(defeat) = defeat {
                     progress.killed = grants_drops.then_some((key, defeat.template));
-                    if reporter == id {
+                    if grants_drops {
                         progress.experience = defeat.experience;
                         progress.boss = defeat.boss;
                     }
@@ -97,6 +97,8 @@ impl App {
                             definition,
                             Some(key),
                         ));
+                    } else if run.finish_requested_layer(definition)? {
+                        packets.push(map_packet(run, definition, items)?);
                     }
                 }
                 packets

@@ -268,9 +268,6 @@ pub(super) fn story_stage(
         let reward = destroyed.get(&actor.ordinal);
         actor.nonblocking = reward.is_none();
         actor.cinematic_retirement = reward != Some(&true);
-        if actor.cinematic_retirement {
-            actor.experience = 0;
-        }
     }
     ensure!(!last || !destroyed.is_empty(), "剧情末层缺少清场对象");
     Ok(())

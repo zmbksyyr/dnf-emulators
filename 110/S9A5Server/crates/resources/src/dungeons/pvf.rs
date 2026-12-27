@@ -377,7 +377,8 @@ impl SoloDungeon {
                 exits &= !2;
                 off_map_door = true;
             }
-            for actor in actors.iter_mut().filter(|actor| !actor.nonblocking && !actor.cinematic_retirement) {
+            for actor in actors.iter_mut().chain(layers.iter_mut().flat_map(|l| &mut l.monsters))
+                .filter(|actor| !actor.nonblocking && !actor.ai_character) {
                 if let Some(items) = drops.get(&actor.template) {
                     actor.drops = (*items).into();
                 }
@@ -548,7 +549,7 @@ fn read_monsters(
             ai_character: false,
             nonblocking,
             cinematic_retirement,
-            experience: if nonblocking || cinematic_retirement { 0 }
+            experience: if nonblocking { 0 }
                 else { experience.map(|rules| rules.amount(level, rank)).transpose()?.unwrap_or(0) },
             deferred_parent: None,
             drops: Box::default(),

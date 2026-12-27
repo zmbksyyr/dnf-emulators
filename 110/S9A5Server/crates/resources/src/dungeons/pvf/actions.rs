@@ -235,7 +235,6 @@ pub(super) fn interpret(
         for actor in actors.iter_mut().filter(|m| retired.contains_key(&m.ordinal)) {
             actor.nonblocking = false;
             actor.cinematic_retirement = true;
-            actor.experience = 0;
         }
     } else if let [start, body] = blocks.as_slice()
         && startup(start)

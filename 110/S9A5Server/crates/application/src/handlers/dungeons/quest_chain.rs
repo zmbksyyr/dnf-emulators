@@ -315,7 +315,7 @@ fn v50_story_layers_helpers_and_town_movie() -> Result<()> {
         s.scene = Scene::Solo;
         let mut used = std::collections::BTreeSet::new();
         for index in 0..=stages.len() {
-            if index != 0 {
+            if index != 0 && s.solo.as_ref().unwrap().current_map() != stages[index - 1] {
                 let [x, y] = room.cell;
                 let change = [x, y, 0, 0, 0, 0, 0, 0, 0, 0, 1];
                 assert!(
@@ -334,21 +334,61 @@ fn v50_story_layers_helpers_and_town_movie() -> Result<()> {
             run.validate_route(d)?;
             let map = run.current_map();
             let actors = run.current_monsters(room);
-            for (key, m) in run.keys().to_vec().into_iter().zip(actors) {
+            let mut reports: Vec<_> = run.keys().to_vec().into_iter().zip(actors).collect();
+            if map == 100008324 {
+                reports.sort_by_key(|(_, m)| !m.cinematic_retirement);
+            }
+            for (key, m) in reports {
                 assert!(used.insert(key));
                 if m.nonblocking {
                     continue;
                 }
                 let mut body = u32::from(key).to_le_bytes().to_vec();
-                if m.cinematic_retirement {
+                if map == 100008324 && m.ordinal == 3 {
+                    body.extend([255, 255]);
+                    body.resize(88, 0);
+                    body[30] = 1;
+                } else if m.cinematic_retirement {
                     body.extend([255, 255]);
                     body.resize(70, 0);
                     body[68] = 7;
                 } else {
                     body.extend(character.to_le_bytes());
                 }
-                app.dispatch(&mut s, 39, &body, 104)
+                if map == 100008324 && !m.cinematic_retirement {
+                    let [x, y] = room.cell;
+                    let change = [x, y, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+                    for _ in 0..2 {
+                        assert!(
+                            !app.dispatch(&mut s, 45, &change, 103)?
+                                .iter()
+                                .any(|p| p.id == 29)
+                        );
+                    }
+                    assert_eq!(
+                        app.db.solo_run(character, dungeon)?.unwrap().current_map(),
+                        map
+                    );
+                }
+                let before = s.solo.as_ref().unwrap().experience.kill;
+                let replies = app
+                    .dispatch(&mut s, 39, &body, 104)
                     .with_context(|| format!("任务 {id} 地图 {map} 对象 {key}"))?;
+                if map == 100008324 && m.cinematic_retirement {
+                    let expected = if m.ordinal == 3 {
+                        assert!(m.experience > 0);
+                        before + u64::from(m.experience)
+                    } else {
+                        before
+                    };
+                    assert_eq!(s.solo.as_ref().unwrap().experience.kill, expected);
+                    app.dispatch(&mut s, 39, &body, 104)?;
+                    assert_eq!(s.solo.as_ref().unwrap().experience.kill, expected);
+                }
+                if map == 100008324 && !m.cinematic_retirement {
+                    assert_eq!(replies.iter().filter(|p| p.id == 29).count(), 1);
+                    assert_eq!(s.solo.as_ref().unwrap().current_map(), 57962);
+                }
             }
             let saved = app.db.solo_run(character, dungeon)?.unwrap();
             saved.validate_route(d)?;
@@ -367,6 +407,25 @@ fn v50_story_layers_helpers_and_town_movie() -> Result<()> {
         app.dispatch(&mut s, 46, &[], 105)?;
         quest(&mut s, 34, id).with_context(|| format!("领奖 {id}"))?;
         assert!(app.completed_quests(character)?.contains(&u32::from(id)));
+        if let Some(next) = match id {
+            3185 => Some(3189),
+            3189 => Some(3190),
+            3190 => Some(3191),
+            3191 => Some(3192),
+            _ => None,
+        } {
+            s.refresh_role(app.db.change(character, |role| {
+                role.level = catalog.get(next).unwrap().level.0;
+                role.experience = None;
+                Ok(role.clone())
+            })?);
+            quest(&mut s, 31, next).with_context(|| format!("副本内接续 {id} → {next}"))?;
+            assert!(
+                app.db
+                    .progress(character, quest_progress_id(next))?
+                    .accepted
+            );
+        }
         if id == 3191 {
             assert!(
                 app.db

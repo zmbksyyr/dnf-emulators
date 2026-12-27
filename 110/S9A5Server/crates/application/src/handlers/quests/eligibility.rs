@@ -58,11 +58,10 @@ impl App {
                 .filter_map(|route| route.story_quest().and_then(|id| u16::try_from(id).ok()))
                 .filter_map(|id| self.resources.quests.native_quests.get(id))
                 .find(|previous| {
-                    previous.complete_npc == Some(definition.accept_npc)
-                        && previous
-                            .progress
-                            .client_quest
-                            .is_some_and(|id| definition.requires_quest(id))
+                    previous
+                        .progress
+                        .client_quest
+                        .is_some_and(|id| definition.requires_quest(id))
                         && self.cleared_story_room(run, previous)
                 })
                 .context("当前战局没有接续该任务")?;

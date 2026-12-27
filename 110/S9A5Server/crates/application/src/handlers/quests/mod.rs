@@ -62,13 +62,16 @@ impl App {
             && let Ok(quest) = quests::peek_id(b)
             && (s.scene == Scene::Town
                 || (s.scene == Scene::Solo
-                    && matches!(op, 31 | 34)
-                    && self
-                        .resources
-                        .quests
-                        .native_quests
-                        .get(quest)
-                        .is_some_and(|quest| self.resources.quests.story_room(quest).is_some())))
+                    // A direct successor may be a town quest. Eligibility checks
+                    // the cleared and claimed predecessor in the current run.
+                    && (op == 31
+                        || (op == 34
+                            && self
+                                .resources
+                                .quests
+                                .native_quests
+                                .get(quest)
+                                .is_some_and(|q| self.resources.quests.story_room(q).is_some())))))
         {
             let native = self.resources.quests.native_quests.get(quest);
             if let Some(entry) = native.map(|quest| &quest.progress).or_else(|| {

@@ -55,10 +55,13 @@ fn solo_kill_awards_experience_and_quest_progress_in_one_checkpoint() {
         body.extend(owner.to_le_bytes());
         body
     };
-    let anonymous = report(0, u16::MAX);
-    let attributed = report(1, 1);
+    // 只有明确标为 7 的撤场回执不发奖励，普通匿名死亡仍计入击杀。
+    let mut retirement = report(0, u16::MAX);
+    retirement.resize(70, 0);
+    retirement[68] = 7;
+    let kill = report(1, u16::MAX);
     let before = app.db.get(1).unwrap();
-    let packets = app.dispatch(&mut session, 39, &anonymous, 102).unwrap();
+    let packets = app.dispatch(&mut session, 39, &retirement, 102).unwrap();
     assert!(
         !packets
             .iter()
@@ -74,7 +77,7 @@ fn solo_kill_awards_experience_and_quest_progress_in_one_checkpoint() {
     .unwrap();
     let checkpoint = session.solo.clone();
     let error = app
-        .dispatch(&mut session, 39, &attributed, 103)
+        .dispatch(&mut session, 39, &kill, 103)
         .unwrap_err();
     assert!(format!("{error:#}").contains("experience rollback"));
     assert_eq!(session.solo, checkpoint);
@@ -83,7 +86,7 @@ fn solo_kill_awards_experience_and_quest_progress_in_one_checkpoint() {
     assert_eq!(app.db.progress(1, 15).unwrap().completed, 0);
     sql.execute_batch("DROP TRIGGER fail_growth").unwrap();
 
-    let packets = app.dispatch(&mut session, 39, &attributed, 104).unwrap();
+    let packets = app.dispatch(&mut session, 39, &kill, 104).unwrap();
     let notice = &packets
         .iter()
         .find(|packet| packet.kind == 0 && packet.id == 37)
@@ -93,7 +96,7 @@ fn solo_kill_awards_experience_and_quest_progress_in_one_checkpoint() {
     assert_eq!(notice[1..9], 250u64.to_le_bytes());
     assert_eq!(session.level(), Some(3));
     assert_eq!(app.db.progress(1, 15).unwrap().completed, 1);
-    let packets = app.dispatch(&mut session, 39, &attributed, 105).unwrap();
+    let packets = app.dispatch(&mut session, 39, &kill, 105).unwrap();
     assert!(
         !packets
             .iter()

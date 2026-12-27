@@ -51,6 +51,8 @@ pub struct Run {
     pub experience: experience::Experience,
     pub room: usize,
     pub loaded: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    layer_requested: bool,
     pub dead: bool,
     pub started: u64,
     pub cleared: Option<u64>,
@@ -90,6 +92,7 @@ impl Run {
             experience: Default::default(),
             room: 0,
             loaded: false,
+            layer_requested: false,
             dead: false,
             started: now,
             cleared: None,
@@ -139,6 +142,7 @@ impl Run {
 
     fn set_map(&mut self, map: u32, monsters: &[Monster], offset: usize) {
         self.map = map;
+        self.layer_requested = false;
         self.loaded = false;
         self.keys = Self::room_keys(self.id, self.room, monsters.len(), offset).collect();
         self.monsters = room_monsters(monsters).collect();
@@ -230,6 +234,7 @@ impl Run {
                 .saturating_add(now.saturating_sub(self.checkpoint_at));
         }
         self.loaded = false;
+        self.layer_requested = false;
         self.mark_checkpoint(now);
         Ok(())
     }
@@ -341,14 +346,24 @@ impl Run {
             return Ok(false);
         }
         ensure!(
-            self.loaded
-                && !self.dead
-                && self.cleared.is_none()
-                && self.room_cleared(self.current_monsters(room)),
-            "过场未结束，不能切层"
+            self.loaded && !self.dead && self.cleared.is_none(),
+            "当前不可切层"
         );
+        let actors = self.current_monsters(room);
+        if !self.room_cleared(actors) {
+            // 同格 C45 可能早于最后一条 C39，先保存请求，清场后再执行。
+            self.layer_requested = true;
+            return Ok(false);
+        }
         self.set_map(layer.map, &layer.monsters, layer.key_offset);
         Ok(true)
+    }
+
+    pub fn finish_requested_layer(&mut self, dungeon: &SoloDungeon) -> Result<bool> {
+        if !self.layer_requested {
+            return Ok(false);
+        }
+        self.switch_layer(dungeon, dungeon.rooms[self.room].cell)
     }
 
     fn room_cleared(&self, actors: &[Monster]) -> bool {
@@ -381,10 +396,7 @@ impl Run {
             );
             return Ok(None);
         }
-        ensure!(
-            !monster.cinematic_retirement || cinematic && !grants_drops,
-            "当前演出对象需要过场撤场回执"
-        );
+        // 预定撤场的怪物也能先被击杀。奖励由本次死亡报告决定。
         if self.settled && monster.deferred_parent.is_some() {
             return Ok(None);
         }
