@@ -409,11 +409,12 @@ impl Catalog {
         location: (u32, u32),
         level: u8,
         completed: &[u32],
+        active: &[u32],
         npc: u32,
         shop: u32,
     ) -> Option<&Shelf> {
         let area = self.areas.get(&location)?;
-        let visible = area.layout(level, completed, &[])?;
+        let visible = area.layout(level, completed, active)?;
         let shelf = self.shelves.get(&shop)?;
         (shelf.npc == npc && visible.shops.contains(&shop)).then_some(shelf)
     }
@@ -827,6 +828,52 @@ mod tests {
         assert!(streets.reinforcement.is_empty());
         assert!(streets.shelves.is_empty());
         Ok(())
+    }
+
+    #[test]
+    fn shelf_follows_active_area_quests_and_visible_phase() {
+        let layout = |shop| Layout {
+            phase: 0,
+            airship: None,
+            shops: [shop].into(),
+            npcs: NpcPositions::new(),
+            story_npcs: NpcPositions::new(),
+        };
+        let area = |active| Area {
+            level: 10,
+            quests: QuestAdmission {
+                completed: vec![1],
+                active,
+                closed: vec![4],
+                ..Default::default()
+            },
+            base: layout(11),
+            phases: vec![(vec![5], layout(12))],
+        };
+        let mut catalog = Catalog::default();
+        catalog.areas.insert((7, 1), area(vec![2, 3]));
+        catalog.areas.insert((7, 2), area(vec![]));
+        catalog.shelves.insert(
+            11,
+            Shelf {
+                npc: 20,
+                products: [(None, 30), (Some(6), 31)].into(),
+            },
+        );
+
+        let region = (7, 1);
+        let shelf = catalog.shelf(region, 10, &[1], &[3], 20, 11).unwrap();
+        assert!(shelf.sells(7, 30));
+        assert!(shelf.sells(6, 31));
+        assert!(!shelf.sells(7, 31));
+        assert!(catalog.shelf((7, 2), 10, &[1], &[], 20, 11).is_some());
+        assert!(catalog.shelf(region, 10, &[1], &[], 20, 11).is_none());
+        assert!(catalog.shelf(region, 10, &[1], &[8], 20, 11).is_none());
+        assert!(catalog.shelf(region, 10, &[], &[2], 20, 11).is_none());
+        assert!(catalog.shelf(region, 10, &[1, 4], &[2], 20, 11).is_none());
+        assert!(catalog.shelf(region, 10, &[1, 5], &[2], 20, 11).is_none());
+        assert!(catalog.shelf(region, 9, &[1], &[2], 20, 11).is_none());
+        assert!(catalog.shelf(region, 10, &[1], &[2], 21, 11).is_none());
     }
 
     #[test]

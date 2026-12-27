@@ -1479,14 +1479,14 @@ fn v50_pvf_loads_role_resources_and_drives_native_wear() {
     assert!(
         app.resources
             .town_shops
-            .shelf((40, 1), 110, &[3156], 11, 4)
+            .shelf((40, 1), 110, &[3156], &[], 11, 4)
             .unwrap()
             .sells(16, 3164)
     );
     assert!(
         app.resources
             .town_shops
-            .shelf((40, 1), 110, &[], 11, 4)
+            .shelf((40, 1), 110, &[], &[], 11, 4)
             .is_none()
     );
     let revision = app.db.assets(4).unwrap().revision;
@@ -1517,7 +1517,7 @@ fn v50_pvf_loads_role_resources_and_drives_native_wear() {
     let shelf = app
         .resources
         .town_shops
-        .shelf((40, 1), hunter.level, &[3156], 11, 4)
+        .shelf((40, 1), hunter.level, &[3156], &[], 11, 4)
         .unwrap();
     let weapon = app
         .resources
