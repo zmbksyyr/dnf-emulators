@@ -194,6 +194,7 @@ fn v50_hunter_awakening_retires_scripted_actors_and_commits_stage() {
 #[test]
 #[ignore = "需要通过 S9A5_PVF_ACCEPTANCE_CONFIG 指定本地 雾神版本原始资源"]
 fn v50_hunter_third_awakening_switches_layer_and_commits_stage() {
+    use crate::tests::dispatch;
     use game::Repository;
     const TRIAL: u32 = 100003949;
     const FINAL: u16 = 22619;
@@ -317,11 +318,51 @@ fn v50_hunter_third_awakening_switches_layer_and_commits_stage() {
     app.dispatch(&mut session, 46, &[], 1).unwrap();
     app.dispatch(&mut session, 72, &[1, 0, 1], 1).unwrap();
     quest(&mut session, 34, 22618);
-    for op in [31, 33, 34] {
-        quest(&mut session, op, FINAL);
-    }
+    quest(&mut session, 31, FINAL);
+    quest(&mut session, 33, FINAL);
+    // 已完成目标但尚未交付。两项被动和两级主动仍需 45 + 80 + 200 + 100 SP。
+    let buy = [0, 3, 94, 0, 0, 1, 98, 0, 0, 1, 101, 0, 0, 2, 0];
+    let learned = dispatch(&app, &mut session, 29, &buy);
+    let ack = &learned[0].body;
+    assert_eq!(u16at(ack, 2).unwrap(), 575);
+    let before = app.db.get(role).unwrap();
+    let sql = rusqlite::Connection::open(&database).unwrap();
+    sql.execute_batch(
+        "CREATE TRIGGER reject_skill_grant AFTER UPDATE ON characters
+         WHEN NEW.id=4 BEGIN SELECT RAISE(ABORT,'skill grant rollback'); END;",
+    )
+    .unwrap();
+    let mut claim = [0; 10];
+    claim[..2].copy_from_slice(&34u16.to_le_bytes());
+    claim[2..4].copy_from_slice(&FINAL.to_le_bytes());
+    let error = app.dispatch(&mut session, 34, &claim, 1).unwrap_err();
+    assert!(format!("{error:#}").contains("skill grant rollback"));
+    let rolled_back = app.db.get(role).unwrap();
+    assert_eq!(rolled_back.skills, before.skills);
+    assert_eq!(rolled_back.points(&app.resources.catalog).unwrap(), (575, 20));
+    assert_eq!(session.role.as_ref().unwrap().stage, 2);
+    let progress = resources::quests::quest_progress_id(FINAL);
+    assert!(!app.db.progress(role, progress).unwrap().claimed);
+    sql.execute_batch("DROP TRIGGER reject_skill_grant").unwrap();
+    drop(sql);
+    let claimed = quest(&mut session, 34, FINAL);
     let awakened = app.db.get(role).unwrap();
     assert_eq!(awakened.stage, 3);
+    let catalog = &app.resources.catalog;
+    assert_eq!(awakened.points(catalog).unwrap(), (925, 20));
+    for (id, floor, level, slot) in [
+        (94, 1, 2, ack[7]),
+        (98, 1, 2, ack[12]),
+        (101, 6, 6, ack[17]),
+    ] {
+        let row = awakened.skills.iter().find(|r| r.id == id).unwrap();
+        assert_eq!(
+            (row.floor, row.level, row.slot),
+            (floor, level, u16::from(slot))
+        );
+    }
+    let book = wire::character::skill_book(&awakened, catalog).unwrap();
+    assert!(claimed.contains(&book));
     let resources_after = app.db.assets(role).unwrap();
     assert!(
         quest(&mut session, 34, FINAL)
@@ -329,10 +370,12 @@ fn v50_hunter_third_awakening_switches_layer_and_commits_stage() {
             .any(|packet| packet.kind == 1 && packet.id == 34 && packet.body[0] == 1)
     );
     assert_eq!(app.db.assets(role).unwrap(), resources_after);
-    let (_, packets) = login(&app, 11, slot as u16);
-    assert!(
-        packets.contains(&wire::character::skill_book(&awakened, &app.resources.catalog).unwrap())
-    );
+    assert_eq!(app.db.get(role).unwrap().skills, awakened.skills);
+    let (mut rejoined, packets) = login(&app, 11, slot as u16);
+    assert!(packets.contains(&book));
+    let refund = [0, 2, 94, 0, 1, 1, 98, 0, 1, 1, 0];
+    let refunded = dispatch(&app, &mut rejoined, 29, &refund);
+    assert_eq!(u16at(&refunded[0].body, 2).unwrap(), 1000);
     drop(app);
     std::fs::remove_file(database).unwrap();
 }

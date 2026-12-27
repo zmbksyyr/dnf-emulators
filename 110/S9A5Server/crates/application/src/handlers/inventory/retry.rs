@@ -26,6 +26,13 @@ impl App {
             || op == 18 && self.shared_materials && session.scene == Scene::Training)
             && let Some(id) = session.selected
         {
+            if op == 18
+                && session.scene == Scene::Training
+                && let Ok(ack) = wire::town::crystals(body)
+            {
+                crate::diagnostics::route("training_crystals");
+                return Ok(vec![ack]);
+            }
             let assets = self.db.assets(id)?;
             let role = self.db.get(id)?;
             let base = self.main_bag_template_for(&role)?;

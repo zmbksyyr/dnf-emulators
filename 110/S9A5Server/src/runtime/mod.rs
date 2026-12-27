@@ -16,6 +16,7 @@ pub(crate) fn now() -> u64 {
 
 pub(crate) struct Runtime {
     pub app: App,
+    pub secondary: Option<App>,
     pub connections: Connections,
     #[cfg(debug_assertions)]
     pub lab: Option<crate::diagnostics::lab::Lab>,

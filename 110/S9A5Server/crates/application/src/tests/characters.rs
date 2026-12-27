@@ -371,7 +371,7 @@ fn pvf_career_growth_and_skill_purchase_refund_are_consistent() {
                         .iter()
                         .find(|row| row.id == skill.id)
                         .map_or(0, |r| r.level);
-                    let price = skill.price(rank.checked_add(1)?, 0).ok()?;
+                    let price = skill.price(rank.checked_add(1)?, false).ok()?;
                     if price <= 0 || skill.tp || skill.fixed {
                         return None;
                     }
@@ -390,7 +390,8 @@ fn pvf_career_growth_and_skill_purchase_refund_are_consistent() {
             verified += 1;
         }
     }
-    assert_eq!(verified, 67);
+    // 与协议建角用例一致，包含未转职及外传职业的基础分支。
+    assert_eq!(verified, 82);
 }
 
 #[test]

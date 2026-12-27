@@ -3,6 +3,29 @@ use anyhow::{Context, Result};
 use store::StoreError::{self, *};
 
 #[test]
+fn compatibility_never_hides_a_commit_scene_change_or_replay() {
+    let mut s = crate::ClientSession::new(91, 33104);
+    let before = s.log_context();
+    let mut facts = super::Facts {
+        operation: Some("echo_reply"),
+        ..Default::default()
+    };
+    assert_eq!(s.request_log(before, 2046, facts, false).outcome, "compatibility");
+    facts.replayed = true;
+    assert_eq!(s.request_log(before, 2046, facts, false).outcome, "replayed");
+    facts.replayed = false;
+    facts.commits = 1;
+    let log = s.request_log(before, 2046, facts, false);
+    assert_eq!(log.outcome, "handled");
+    assert_eq!(log.facts.operation, Some("island_action"));
+    facts.commits = 0;
+    s.session.scene = crate::session::Scene::Town;
+    let log = s.request_log(before, 143, facts, false);
+    assert_eq!(log.outcome, "handled");
+    assert_eq!(log.facts.operation, Some("town_enter"));
+}
+
+#[test]
 fn store_errors_retain_messages_and_diagnostic_codes_with_context() {
     let conflict = ("validate", "revision_conflict");
     let invariant = ("database", "storage_invariant");

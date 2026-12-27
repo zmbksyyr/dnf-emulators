@@ -165,11 +165,15 @@ mod tests {
         let (first, second) = (AccountId(7), AccountId(9));
         assert_eq!(connections.take_over(Some(first), 1)?, None);
         assert_eq!(connections.take_over(Some(second), 2)?, None);
+        assert!(connections.begin(second, 1).is_err());
+        assert!(connections.begin(first, 2).is_err());
         assert_eq!(connections.take_over(None, 3)?, None);
         assert!(connections.begin(first, 3).is_err());
         assert_eq!(connections.take_over(Some(first), 3)?, Some(1));
         connections.disconnect(1);
         assert!(connections.begin(first, 1).is_err());
+        assert!(connections.begin(second, 3).is_err());
+        drop(connections.begin(second, 2)?);
         connections.begin(first, 3)?.logout = true;
         assert!(connections.begin(first, 3).is_err());
         assert_eq!(connections.take_over(Some(first), 4)?, None);

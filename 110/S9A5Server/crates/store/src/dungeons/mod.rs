@@ -26,14 +26,15 @@ impl BattleQuests<'_> {
 
 fn award_experience<T>(
     tx: &rusqlite::Transaction<'_>,
-    scope: inventory::AssetScope,
+    store: &Store,
     character: u16,
     ledger: &mut Experience,
     read_equipment: bool,
     award: impl FnOnce(&mut Role, &mut Experience, &[(u8, u32)], BattleQuests<'_>) -> Result<T>,
 ) -> Result<(Role, T)> {
+    let scope = store.asset_scope();
     let account = scope.account;
-    let mut role = characters::load_role(tx, account, character)?;
+    let mut role = store.skill_role(tx, character)?;
     let mut worn = Vec::new();
     if read_equipment {
         let mut query = tx.prepare_cached(
@@ -123,7 +124,7 @@ impl Store {
         complete: impl FnOnce(&mut Role) -> Result<T>,
     ) -> Result<T> {
         self.write(|tx| {
-            let mut role = characters::load_role(tx, self.account_id(), character)?;
+            let mut role = self.skill_role(tx, character)?;
             replace_run(tx, self.account_id(), character, Some(before), None)?;
             let result = complete(&mut role)?;
             ensure!(role.id == character, "角色编号不可变更");
@@ -144,7 +145,7 @@ impl Store {
         self.write(|tx| {
             let result = award_experience(
                 tx,
-                self.asset_scope(),
+                self,
                 character,
                 &mut next.experience,
                 read_equipment,
@@ -211,7 +212,7 @@ impl Store {
                 .map(|f| {
                     award_experience(
                         tx,
-                        self.asset_scope(),
+                        self,
                         character,
                         &mut next.experience,
                         read_equipment,

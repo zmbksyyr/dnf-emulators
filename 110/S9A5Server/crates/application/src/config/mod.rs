@@ -17,6 +17,7 @@ pub struct Config {
     pub ordinary: u16,
     pub island: u16,
     pub gm: u16,
+    pub secondary: Option<SecondaryAccount>,
     pub database: PathBuf,
     pub run_directory: PathBuf,
     #[serde(default)]
@@ -33,6 +34,16 @@ pub struct Config {
     pub shared_materials: bool,
     #[serde(default)]
     pub features: Features,
+}
+
+/// 仅供本机第二组频道使用。账号由服务端预置，登录请求只能核对身份。
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecondaryAccount {
+    pub account_id: u16,
+    pub directory: u16,
+    pub ordinary: u16,
+    pub island: u16,
 }
 
 #[derive(Default, Deserialize)]
@@ -140,13 +151,22 @@ impl Config {
                 }
             }
         }
-        let mut ports = [c.directory, c.ordinary, c.island, c.gm];
+        c.validate_local_accounts()?;
+        Ok(c)
+    }
+
+    pub(crate) fn validate_local_accounts(&self) -> Result<()> {
+        let mut ports = vec![self.directory, self.ordinary, self.island, self.gm];
+        if let Some(second) = self.secondary {
+            crate::handlers::accounts::validate_secondary(second.account_id)?;
+            ports.extend([second.directory, second.ordinary, second.island]);
+        }
         ports.sort_unstable();
         ensure!(
             ports[0] != 0 && ports.windows(2).all(|v| v[0] != v[1]),
             "端口冲突"
         );
-        Ok(c)
+        Ok(())
     }
 }
 
@@ -155,12 +175,41 @@ mod tests {
     use super::Config;
 
     #[test]
+    fn local_accounts_require_distinct_identities_and_ports() {
+        let mut json: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../server.example.json")).unwrap();
+        let config = |value| serde_json::from_value::<Config>(value).unwrap();
+        let primary = config(json.clone());
+        assert!(primary.secondary.is_none());
+        primary.validate_local_accounts().unwrap();
+        json["secondary"] = serde_json::json!({
+            "account_id": 10002, "directory": 33201, "ordinary": 33202, "island": 33204
+        });
+        config(json.clone()).validate_local_accounts().unwrap();
+        for (field, value) in [
+            ("account_id", 0),
+            ("account_id", 10001),
+            ("directory", primary.gm),
+            ("ordinary", primary.island),
+            ("island", 33202),
+            ("ordinary", 0),
+        ] {
+            let mut invalid = json.clone();
+            invalid["secondary"][field] = value.into();
+            assert!(config(invalid).validate_local_accounts().is_err());
+        }
+    }
+
+    #[test]
     fn debug_epic_top_ups_require_independent_opt_in() {
         let mut json: serde_json::Value =
             serde_json::from_str(include_str!("../../../../server.example.json")).unwrap();
         let enabled = |value| {
             let features = serde_json::from_value::<Config>(value).unwrap().features;
-            (features.debug_epic_level_top_up, features.debug_epic_fame_top_up)
+            (
+                features.debug_epic_level_top_up,
+                features.debug_epic_fame_top_up,
+            )
         };
         assert_eq!(enabled(json.clone()), (false, false));
         json["features"]["debug_epic_level_top_up"] = true.into();

@@ -101,6 +101,10 @@ impl App {
                     .is_some_and(|quest| quest.matches_character(role.job, role.grow, role.stage)),
                 "觉醒前的职业或阶段已更新"
             );
+            // 此回调只在首次交付写入成功后执行，此时角色仍处于上一觉醒阶段。
+            if stage == 3 {
+                role.claimed_milestones.push(resources::quests::quest_progress_id(quest));
+            }
             role.set_awakening(&self.resources.catalog, stage)?;
             role.points(&self.resources.catalog)?;
         }

@@ -45,13 +45,17 @@ pub(crate) fn changed_shared_materials(
         .collect()
 }
 
-pub(crate) fn restore_after_move(previous: LockRows, assets: &Assets, now: u64) -> Vec<Packet> {
-    let current = rows(assets, now);
-    let mut packets: Vec<_> = previous
+pub(crate) fn cleared_locks(previous: &LockRows, current: &LockRows) -> Vec<Packet> {
+    previous
         .keys()
         .filter(|key| !current.contains_key(key))
         .map(|&(list, slot)| cleared(list, slot))
-        .collect();
+        .collect()
+}
+
+pub(crate) fn restore_after_move(previous: LockRows, assets: &Assets, now: u64) -> Vec<Packet> {
+    let current = rows(assets, now);
+    let mut packets = cleared_locks(&previous, &current);
     packets.extend(snapshot(current));
     packets
 }

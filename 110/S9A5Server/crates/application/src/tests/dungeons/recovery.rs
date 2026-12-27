@@ -371,13 +371,17 @@ fn solo_resumes_two_rooms_and_keeps_pickup_and_checkpoint_atomic() {
         app.dispatch(&mut session, 70, &[], 226).unwrap(),
         [a(70, selection)]
     );
-    assert!(app.dispatch(&mut session, 71, &[1, 0], 226).is_err());
+    let (invalid, facts) =
+        crate::diagnostics::observe(|| app.dispatch(&mut session, 71, &[1, 0], 226));
+    assert!(invalid.is_err());
+    assert_ne!(facts.operation, Some("fixed_reply"));
     let mut cards = vec![1];
     cards.extend([255, 255, 0, 0].repeat(8));
-    assert_eq!(
-        app.dispatch(&mut session, 71, &[0, 0], 226).unwrap(),
-        [a(71, cards.clone())]
-    );
+    let (confirmed, facts) =
+        crate::diagnostics::observe(|| app.dispatch(&mut session, 71, &[0, 0], 226));
+    assert_eq!(confirmed.unwrap(), [a(71, cards.clone())]);
+    assert_eq!(facts.operation, Some("fixed_reply"));
+    assert_eq!(facts.commits, 0);
     assert_eq!(
         wire::rejected(71, &[1, 0]),
         [a(71, [[0, 19, 0].as_slice(), &cards[1..]].concat())]

@@ -8,7 +8,7 @@ use game::{
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::collections::BTreeMap;
 
-fn load(db: &Connection, account: AccountId, character: u16, id: u32) -> Result<Progress> {
+pub(super) fn load(db: &Connection, account: AccountId, character: u16, id: u32) -> Result<Progress> {
     db.query_row(
         "SELECT p.completed,p.claimed,p.accepted FROM characters c
          LEFT JOIN character_progress p ON p.character_id=c.id AND p.milestone_id=?
@@ -125,6 +125,7 @@ impl Store {
         self.write(|tx| {
             action(&QuestTransaction {
                 tx,
+                store: self,
                 scope: self.asset_scope(),
                 character,
             })
@@ -202,6 +203,7 @@ impl Store {
 
 pub struct QuestTransaction<'a> {
     tx: &'a Transaction<'a>,
+    store: &'a Store,
     scope: inventory::AssetScope,
     character: u16,
 }
@@ -269,7 +271,7 @@ impl QuestTransaction<'_> {
         let saved_progress = save(self.tx, self.scope.account, self.character, id, progress)?;
         let updated = if let Some(edit_role) = edit_role {
             ensure!(saved_progress.claimed, "更新角色需要已交付任务");
-            let mut role = self.role()?;
+            let mut role = self.store.skill_role(self.tx, self.character)?;
             let output = edit_role(&mut role, &saved_assets)?;
             ensure!(role.id == self.character, "角色编号不可变更");
             characters::save_role(self.tx, self.scope.account, &role)?;

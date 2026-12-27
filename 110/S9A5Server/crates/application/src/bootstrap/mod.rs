@@ -16,8 +16,26 @@ use resources::{
 };
 use wire::Templates;
 
-use std::{collections::BTreeMap, fs, path::Path};
-use store::Store;
+use std::{collections::BTreeMap, fs, path::Path, sync::Arc};
+use store::Database;
+
+/// 账号视图共享启动时的只读数据。单实例测试可独占修改自己的样本。
+pub(crate) struct Shared<T>(Arc<T>);
+
+impl<T> std::ops::Deref for Shared<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+#[cfg(test)]
+impl<T> std::ops::DerefMut for Shared<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        Arc::get_mut(&mut self.0).expect("已有其他账号共享测试资源")
+    }
+}
 
 pub(crate) struct Resources {
     pub(crate) experience: resources::dungeons::ExperienceTables,
@@ -76,14 +94,22 @@ impl App {
         ) -> Result<Vec<(Role, Option<u32>)>>,
         isolated_routes: bool,
     ) -> Result<Self> {
-        Self::load_observed(config, initial_roles, isolated_routes, None)
+        Ok(Self::load_observed(config, initial_roles, isolated_routes, None, None)?.0)
     }
 
     pub fn from_config_observed(
         config: &Config,
         report: &mut dyn FnMut(crate::diagnostics::Startup),
     ) -> Result<Self> {
-        Self::load_observed(config, |_, _| Ok(Vec::new()), false, Some(report))
+        Ok(Self::local_accounts(config, report)?.0)
+    }
+
+    /// 仅在启动时按本机配置装配。各入口固定使用自己的账号仓储。
+    pub fn local_accounts(
+        config: &Config,
+        report: &mut dyn FnMut(crate::diagnostics::Startup),
+    ) -> Result<(Self, Option<Self>)> {
+        Self::load_observed(config, |_, _| Ok(Vec::new()), false, Some(report), None)
     }
 
     fn load_observed(
@@ -94,7 +120,11 @@ impl App {
         ) -> Result<Vec<(Role, Option<u32>)>>,
         isolated_routes: bool,
         report: Option<&mut dyn FnMut(crate::diagnostics::Startup)>,
-    ) -> Result<Self> {
+        import_database: Option<Database>,
+    ) -> Result<(Self, Option<Self>)> {
+        if config.secondary.is_some() {
+            config.validate_local_accounts()?;
+        }
         let mode = config.resource_mode(cfg!(any(debug_assertions, test)), isolated_routes)?;
         if report.is_none() {
             eprintln!("resource mode={mode}");
@@ -466,10 +496,11 @@ impl App {
                 }
             }
         }
-        if let Some(dir) = config
-            .database
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
+        if import_database.is_none()
+            && let Some(dir) = config
+                .database
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
         {
             fs::create_dir_all(dir)?
         }
@@ -478,49 +509,63 @@ impl App {
         }
         profile.mark("validation");
         profile.begin("database");
-        let roles = initial_roles(&c, &starter_weapons)?;
-        let db = Store::open(
-            &config.database,
-            LOCAL_ACCOUNT,
-            &roles,
-            config.shared_materials,
-        )?;
-        db.update_legacy_bags(|assets| assets.relocate_legacy_materials(&items))?;
+        let secondary = config.secondary.map(|entry| crate::AccountId(entry.account_id));
+        let database = match import_database {
+            Some(database) => database,
+            None => Database::open_with_secondary(
+                &config.database,
+                LOCAL_ACCOUNT,
+                &initial_roles(&c, &starter_weapons)?,
+                config.shared_materials,
+                secondary,
+                Some(&|assets| assets.relocate_legacy_materials(&items)),
+            )?,
+        };
+        let mut primary = database.bind(LOCAL_ACCOUNT)?;
+        let mut secondary = secondary.map(|id| database.bind(id)).transpose()?;
+        let skill_milestones = game::skills::discount_milestones(&c);
+        if let Some(store) = &mut secondary {
+            store.set_skill_milestones(skill_milestones.clone());
+        }
+        primary.set_skill_milestones(skill_milestones);
         profile.mark("database");
         let equipment_experience = items.definitions().any(|item| item.kill_experience_bp > 0);
-        Ok(Self {
+        let resources = Arc::new(Resources {
+            experience,
+            equipment_experience,
+            catalog: c,
+            items,
+            milestones,
+            quests,
+            account_warehouse_rules,
+            vendor: config.vendor.clone(),
+            town_shops,
+            equipment,
+            solo_dungeons,
+            routes_by_region,
+            tutorials,
+            #[cfg(debug_assertions)]
+            light,
+            starter_weapons,
+        });
+        let wire = Arc::new(wire);
+        let view = |db| Self {
             shared_materials: config.shared_materials,
             debug_epic_level_top_up: cfg!(any(debug_assertions, test))
                 && config.features.debug_epic_level_top_up,
             debug_epic_fame_top_up: cfg!(any(debug_assertions, test))
                 && config.features.debug_epic_fame_top_up,
-            resources: Resources {
-                experience,
-                equipment_experience,
-                catalog: c,
-                items,
-                milestones,
-                quests,
-                account_warehouse_rules,
-                vendor: config.vendor.clone(),
-                town_shops,
-                equipment,
-                solo_dungeons,
-                routes_by_region,
-                tutorials,
-                #[cfg(debug_assertions)]
-                light,
-                starter_weapons,
-            },
+            resources: Shared(Arc::clone(&resources)),
             db,
-            wire,
+            wire: Shared(Arc::clone(&wire)),
             dungeon_benefits: None,
-        })
+        };
+        Ok((view(primary), secondary.map(view)))
     }
     pub fn summary(&self) -> Result<String> {
         let counts = format!(
             "{} roles, {} skills, {} dungeons, {} cards, {} wearables",
-            self.db.roles()?.len(),
+            self.db.roster()?.len(),
             self.resources
                 .catalog
                 .jobs

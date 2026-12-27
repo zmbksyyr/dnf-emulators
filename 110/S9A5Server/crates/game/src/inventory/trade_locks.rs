@@ -32,6 +32,14 @@ impl Item {
 }
 
 impl Assets {
+    pub fn next_trade_unlock(&self, now: u64) -> Option<u64> {
+        self.items
+            .iter()
+            .filter_map(|item| item.trade_lock_until)
+            .filter(|&at| at > now)
+            .min()
+    }
+
     pub fn expire_trade_locks(&mut self, now: u64) {
         for item in &mut self.items {
             if matches!(item.trade_lock_until, Some(at) if at > 0 && at <= now) {

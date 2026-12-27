@@ -22,6 +22,7 @@ struct Key {
 #[derive(Default)]
 struct Counts {
     normal: u64,
+    compatibility: u64,
     replayed: u64,
     silent: u64,
     overflow: u64,
@@ -95,11 +96,19 @@ impl<'a> Requests<'a> {
         if closing || now.duration_since(self.last) >= WINDOW {
             self.last = now;
             let c = std::mem::take(&mut self.counts);
-            if c.normal + c.replayed + c.silent + c.overflow > 0 {
-                log.emit(if c.overflow>0{Level::Warn}else{Level::Info},"request_summary",move||json!({
-                    "connection":id,"count":c.normal+c.silent+c.replayed,"normal":c.normal,
-                    "silent":c.silent,"replayed":c.replayed,"suppression_overflow":c.overflow
-                }));
+            let count = c.normal + c.compatibility + c.replayed + c.silent;
+            if count > 0 || c.overflow > 0 {
+                let level = if c.overflow > 0 {
+                    Level::Warn
+                } else {
+                    Level::Info
+                };
+                log.emit(level, "request_summary", move || {
+                    json!({
+                        "connection":id,"count":count,"normal":c.normal,"compatibility":c.compatibility,
+                        "silent":c.silent,"replayed":c.replayed,"suppression_overflow":c.overflow
+                    })
+                });
             }
         }
         self.next = None;
@@ -155,6 +164,7 @@ impl<'a> Requests<'a> {
             "invalid" => (Level::Warn, "invalid_packet"),
             "rejected" => (Level::Warn, "request_rejected"),
             "replayed" => (Level::Debug, "request_replayed"),
+            "compatibility" => (Level::Debug, "request"),
             _ if session.facts.operation.is_some() => (Level::Info, "request"),
             _ => (Level::Debug, "request"),
         };
@@ -180,6 +190,7 @@ impl<'a> Requests<'a> {
             if level == Level::Debug && self.log.enabled(Level::Info) {
                 match session.outcome {
                     "replayed" => self.counts.replayed += 1,
+                    "compatibility" => self.counts.compatibility += 1,
                     "silent" => self.counts.silent += 1,
                     _ => self.counts.normal += 1,
                 }
@@ -269,6 +280,24 @@ mod tests {
         drop(requests);
         let mut requests = Requests::new(&log, 2);
         let s = application::ClientSession::new(11, 0);
+        for (op, operation, replies) in [
+            (1959, None, 1),
+            (217, None, 0),
+            (1554, Some("fixed_reply"), 1),
+            (2046, Some("echo_reply"), 3),
+        ] {
+            let facts = application::diagnostics::Facts {
+                operation,
+                ..Default::default()
+            };
+            let state = s.request_log(s.log_context(), op, facts, replies == 0);
+            let timing = Timing {
+                planned: replies,
+                sent: replies,
+                ..Default::default()
+            };
+            requests.finish(1, op, op, &[], state, timing);
+        }
         let state = s.request_log(
             s.log_context(),
             5,
@@ -298,6 +327,14 @@ mod tests {
             .lines()
             .map(|v| serde_json::from_str(v).unwrap())
             .collect();
+        let summary = rows
+            .iter()
+            .find(|r| r["event"] == "request_summary" && r["connection"] == 2)
+            .unwrap();
+        assert_eq!(summary["normal"], 1);
+        assert_eq!(summary["silent"], 1);
+        assert_eq!(summary["compatibility"], 2);
+        assert_eq!(summary["count"], 4);
         assert!(rows.iter().any(|r| r["event"] == "slow_request"));
         let failed = rows.iter().find(|r| r["event"] == "send_failed").unwrap();
         assert_eq!(failed["commits"], 1);

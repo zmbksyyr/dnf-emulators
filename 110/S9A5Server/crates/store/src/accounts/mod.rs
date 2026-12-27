@@ -3,12 +3,14 @@ use game::accounts::AccountId;
 use rusqlite::Connection;
 
 pub(crate) fn require_account(db: &Connection, account: AccountId) -> Result<()> {
-    let exists: bool = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM accounts WHERE id=?)",
+    let (exists, warehouse): (bool, bool) = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM accounts WHERE id=?1),
+                EXISTS(SELECT 1 FROM account_warehouse WHERE account_id=?1)",
         [account.0],
-        |row| row.get(0),
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     ensure!(exists, "账号不存在");
+    ensure!(warehouse, "存档缺少账号金库");
     Ok(())
 }
 

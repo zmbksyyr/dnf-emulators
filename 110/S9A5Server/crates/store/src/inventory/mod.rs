@@ -74,7 +74,7 @@ impl Store {
     ) -> Result<(game::Role, T)> {
         self.write(|tx| {
             let account = self.account_id();
-            let mut role = crate::characters::load_role(tx, account, character)?;
+            let mut role = self.skill_role(tx, character)?;
             let previous = (role.clear_potion, role.last_town);
             let scope = self.asset_scope();
             let before = read::load_at_revision(tx, scope, character, Some(revision))?;
@@ -90,28 +90,33 @@ impl Store {
     }
 
     pub fn update_legacy_bags(&self, update: impl Fn(&mut Assets)) -> Result<()> {
-        self.write(|tx| {
-            let characters = tx
-                .prepare(
-                    "SELECT DISTINCT i.character_id FROM character_items i
-                      JOIN characters c ON c.id=i.character_id
-                      WHERE c.account=? AND i.container=0 AND i.slot < ?",
-                )?
-                .query_map(
-                    params![self.account_id().0, game::inventory::BAG_LEGACY_CAPACITY],
-                    |row| row.get(0),
-                )?
-                .collect::<rusqlite::Result<Vec<u16>>>()?;
-            for character in characters {
-                let scope = self.asset_scope();
-                let before = load(tx, scope, character)?;
-                let mut after = before.clone();
-                update(&mut after);
-                save(tx, scope, character, before, after)?;
-            }
-            Ok(())
-        })
+        self.write(|tx| update_legacy_bags(tx, self.asset_scope(), &update))
     }
+}
+
+pub(crate) fn update_legacy_bags(
+    tx: &Transaction<'_>,
+    scope: AssetScope,
+    update: &dyn Fn(&mut Assets),
+) -> Result<()> {
+    let characters = tx
+        .prepare(
+            "SELECT DISTINCT i.character_id FROM character_items i
+              JOIN characters c ON c.id=i.character_id
+              WHERE c.account=? AND i.container=0 AND i.slot < ?",
+        )?
+        .query_map(
+            params![scope.account.0, game::inventory::BAG_LEGACY_CAPACITY],
+            |row| row.get(0),
+        )?
+        .collect::<rusqlite::Result<Vec<u16>>>()?;
+    for character in characters {
+        let before = load(tx, scope, character)?;
+        let mut after = before.clone();
+        update(&mut after);
+        save(tx, scope, character, before, after)?;
+    }
+    Ok(())
 }
 
 impl AssetRepository for Store {

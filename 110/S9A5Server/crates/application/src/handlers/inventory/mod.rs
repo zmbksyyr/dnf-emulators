@@ -197,6 +197,14 @@ impl App {
                     "当前场景无法丢弃物品"
                 );
                 let id = s.selected.context("缺少丢弃角色")?;
+                if s.scene == Scene::Training && discard.rows().iter().all(|row| row.action == 2) {
+                    crate::diagnostics::route("training_crystals");
+                    let ack = crate::diagnostics::parsed(wire::town::crystals(b))?;
+                    // 只在快照上校验共享晶块的来源与数量，练习不写回资产。
+                    let mut snapshot = self.db.assets(id)?;
+                    operations::discard_items(&discard, &mut snapshot, &self.resources.items)?;
+                    return Ok(vec![ack]);
+                }
                 let quest_items = discard.includes_quest_slots()
                     && !self.resources.quests.client_quests.is_empty();
                 let states = quest_items
@@ -332,7 +340,8 @@ impl App {
             );
             let id = s.selected.context("缺少交易保护角色")?;
             let request = trade_locks::Request::parse(op, b)?;
-            return self.edit_player_assets(id, |_, assets, _| {
+            let mut deadline = None;
+            let packets = self.edit_player_assets(id, |_, assets, _| {
                 let previous_locks = trade_locks::rows(assets, 0);
                 assets.expire_trade_locks(now);
                 let state = assets.change_trade_lock(
@@ -342,13 +351,16 @@ impl App {
                     now,
                 )?;
                 let mut packets = vec![request.accepted(state)];
+                deadline = assets.next_trade_unlock(now);
                 packets.extend(crate::projection::containers::restore_after_move(
                     previous_locks,
                     assets,
                     now,
                 ));
                 Ok(packets)
-            });
+            })?;
+            s.trade_unlock_deadline = deadline;
+            return Ok(packets);
         }
         if matches!(op, runes::MOUNT | runes::REMOVE)
             && s.scene == Scene::Town
@@ -384,6 +396,31 @@ impl App {
             crate::diagnostics::reject("validate", "wrong_scene");
         }
         self.dispatch_scene(s, op, b, now)
+    }
+
+    pub(crate) fn expire_trade_unlocks(
+        &self,
+        s: &mut Session,
+        now: u64,
+    ) -> Result<Option<Vec<Packet>>> {
+        if s.trade_unlock_deadline.is_none_or(|at| at > now) {
+            return Ok(None);
+        }
+        crate::diagnostics::route("trade_unlock_timeout");
+        let id = s.selected.context("缺少交易保护角色")?;
+        let mut next = None;
+        let packets = self.edit_player_assets(id, |_, assets, _| {
+            // 到期前可能已穿戴或转入金库。仅以本次事务读到的位置生成解除通知。
+            let previous = trade_locks::rows(assets, 0);
+            assets.expire_trade_locks(now);
+            next = assets.next_trade_unlock(now);
+            Ok(crate::projection::containers::cleared_locks(
+                &previous,
+                &trade_locks::rows(assets, now),
+            ))
+        })?;
+        s.trade_unlock_deadline = next;
+        Ok((!packets.is_empty()).then_some(packets))
     }
 
     pub(crate) fn edit_player_assets(

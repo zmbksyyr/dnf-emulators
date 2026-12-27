@@ -173,6 +173,7 @@ impl Session {
                             || u32at(b, 17)? as usize == s.cleared),
                     "无效场次"
                 );
+                crate::diagnostics::route("echo_reply");
                 let mut ack = vec![1, 0, 0, 0, 0];
                 ack.extend(&b[13..22]);
                 vec![a(op, ack), n(2262, [0; 140]), status(s, c)]
@@ -240,6 +241,7 @@ impl Session {
                 vec![a(op, [1]), status(s, c)]
             }
             69 | 70 if self.scene == Scene::Island && s.stage == Stage::Cleared => {
+                crate::diagnostics::route("fixed_reply");
                 let mut ack = vec![1];
                 if op == 70 {
                     ack.extend([255; 16]);
@@ -258,6 +260,7 @@ impl Session {
                     a(op, [1, b[0], b[1]])
                 };
                 if op == 72 && b[0] == 2 {
+                    crate::diagnostics::route("echo_reply");
                     return Ok(Some(vec![ack]));
                 }
                 s.camp(c)?;
