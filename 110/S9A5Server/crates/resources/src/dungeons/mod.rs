@@ -1,4 +1,6 @@
 mod entrance;
+mod admission;
+pub use admission::FatigueRule;
 mod bonuses;
 mod experience;
 pub use bonuses::ExperienceTables;
@@ -64,6 +66,8 @@ pub struct SoloDungeon {
     story_return: Option<crate::TownSpawn>,
     #[serde(skip)]
     entrance: entrance::Rules,
+    #[serde(skip)]
+    pub fatigue: FatigueRule,
     #[serde(skip)]
     minimum_before_town: u8,
     #[serde(default)]

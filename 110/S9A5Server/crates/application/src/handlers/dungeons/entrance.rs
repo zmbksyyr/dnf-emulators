@@ -140,6 +140,8 @@ impl App {
                 story.all(|other| {
                     let mut normalized = other.clone();
                     normalized.maze = route.maze;
+                    // 疲劳声明仅供离线核对，尚不参与运行期选图。
+                    normalized.fatigue = route.fatigue;
                     &normalized == route
                 }),
                 "当前任务对应多个迷宫，请在客户端选择具体任务"

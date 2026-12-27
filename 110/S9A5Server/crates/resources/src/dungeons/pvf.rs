@@ -559,6 +559,7 @@ impl SoloDungeon {
             tutorial: tutorial.map(|route| route.destination),
             story_return: entrance.maze_quest.and_then(|quest| super::entrance::story_return(header, quest)),
             entrance,
+            fatigue: super::FatigueRule::read(sections, config.maze),
             allow_backtracking: false,
             difficulty_level_bonus: Vec::new(),
             material_drops: material_drops.map(Arc::new),
