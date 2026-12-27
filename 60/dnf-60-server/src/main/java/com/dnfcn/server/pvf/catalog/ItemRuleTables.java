@@ -89,9 +89,12 @@ final class ItemRuleTables {
                 if (line.isEmpty()) continue;
                 if (line.startsWith("[")) break;
                 String[] p = PvfText.split(line);
-                if (p.length < 10) continue;
-                Long f = PvfText.toLong(p[5]), pen = PvfText.toLong(p[6]), dg = PvfText.toLong(p[7]),
-                        mat = PvfText.toLong(p[8]), cnt = PvfText.toLong(p[9]);
+                // 国服 60 版 PVF 每行 17 列（新增 특수장비 绝对/相对列），第 6..10 列为 失败率/惩罚/降级/材料/材料数；
+                // 兼容 15 列版本（第 5..9 列）。
+                int off = p.length >= 17 ? 6 : 5;
+                if (p.length < off + 5) continue;
+                Long f = PvfText.toLong(p[off]), pen = PvfText.toLong(p[off + 1]), dg = PvfText.toLong(p[off + 2]),
+                        mat = PvfText.toLong(p[off + 3]), cnt = PvfText.toLong(p[off + 4]);
                 if (f == null || pen == null || dg == null || mat == null || cnt == null) continue;
                 u.steps.add(new long[]{f, pen, dg, mat, cnt});
             }

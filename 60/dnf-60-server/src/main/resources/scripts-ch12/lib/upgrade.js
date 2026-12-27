@@ -30,6 +30,43 @@ function takeGuarantee(s) {
   return true;
 }
 
+let _upgradeTableCache = null;
+
+/**
+ * 兼容旧版 jar（ItemRuleTables 曾把 17 列 etc/upgrade.etc 错读为第 5..9 列，导致 material=0、materialCount=3171）：
+ * 直接解析 [table] 第 6..10 列（15 列则取第 5..9 列）：失败率/惩罚/降级/材料/材料数。
+ */
+function upgradeStepOf(level) {
+  if (!_upgradeTableCache) {
+    const steps = [];
+    try {
+      const raw = String(pvf.text('etc/upgrade.etc') || '');
+      const m = raw.match(/\[table\]([\s\S]*?)(?:\r?\n\[|$)/i);
+      if (m) {
+        for (const ln of m[1].split(/\r?\n/)) {
+          const s = ln.replace(/\/\/.*$/, '').trim();
+          if (!s) continue;
+          if (s[0] === '[') break;
+          const p = s.split(/\s+/);
+          const off = p.length >= 17 ? 6 : 5;
+          if (p.length < off + 5) continue;
+          steps.push({
+            failure: Number(p[off]) || 0,
+            penalty: Number(p[off + 1]) || 1,
+            downgrade: Number(p[off + 2]) || 0,
+            material: Number(p[off + 3]) || 0,
+            materialCount: Number(p[off + 4]) || 0,
+          });
+        }
+      }
+    } catch (e) {
+      log.warn('解析 etc/upgrade.etc 失败:', String(e));
+    }
+    _upgradeTableCache = steps;
+  }
+  return _upgradeTableCache[level] || null;
+}
+
 /**
  * 强化一次。
  * @param {Session} s
@@ -52,15 +89,28 @@ function upgrade(s, req) {
   const before = Number(equip.upgrade || 0);
   const q = before >= 31 ? null : def.upgradeRule(before);
   if (!q || q.atMax()) return { ok: false, error: 13 };
-  if (mat.itemId !== q.material || Number(mat.count) < q.materialCount) return { ok: false, error: 22 };
+  const step = upgradeStepOf(before);
+  const matId = step && step.material > 0 ? step.material : q.material;
+  const matCnt = step && step.materialCount > 0 ? step.materialCount : q.materialCount;
+  const failProb = step ? step.failure : q.failureProbability;
+  const failResult = step
+    ? ((q.destroyLevel >= 0 && before >= q.destroyLevel) ? 3 : step.penalty)
+    : q.failureResult;
+  const failAfter = failResult === 3 ? 0
+    : (failResult === 2 ? Math.max(0, before - (step ? step.downgrade : q.downgrade)) : before);
+  if (mat.itemId !== matId || Number(mat.count) < matCnt) {
+    log.warn('强化材料不符：slot=' + req.slot + ' equip=' + equip.itemId + ' +' + before
+      + ' need=' + matId + 'x' + matCnt + ' got=' + mat.itemId + 'x' + mat.count);
+    return { ok: false, error: 22 };
+  }
   if (I.gold(s) < q.gold) return { ok: false, error: 10 };
   const guaranteed = takeGuarantee(s);
-  const success = guaranteed || q.roll();
-  const result = success ? 0 : q.failureResult;
-  const after = success ? before + 1 : q.levelAfterFailure;
+  const success = guaranteed || (util.random(0, 99999) >= failProb);
+  const result = success ? 0 : failResult;
+  const after = success ? before + 1 : failAfter;
   const snap = I.snapshot(s);
-  const matLeft = Number(mat.count) - q.materialCount;
-  I.takeFrom(s, I.SPACE.BAG, req.matSlot, q.materialCount);
+  const matLeft = Number(mat.count) - matCnt;
+  I.takeFrom(s, I.SPACE.BAG, req.matSlot, matCnt);
   I.addGold(s, -q.gold);
   let yields = [];
   if (result === 3) {
@@ -248,4 +298,4 @@ function beadEnchant(s, beadSlot, equipSlot) {
   return { ok: true, rows: [beadRow, equip] };
 }
 
-module.exports = { grantGuarantee, upgrade, upgradeReply, notice, amplifyRules, amplify, resealCost, modAttr, beadEnchant };
+module.exports = { grantGuarantee, upgrade, upgradeReply, upgradeStepOf, notice, amplifyRules, amplify, resealCost, modAttr, beadEnchant };
