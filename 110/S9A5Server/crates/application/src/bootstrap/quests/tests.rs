@@ -186,3 +186,65 @@ fn native_collection_catalog_preserves_loaded_sources() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本原始 PVF"]
+fn town_reentry_uses_claimed_history_without_loading_the_quest() -> Result<()> {
+    use crate::tests::login;
+    use game::{Repository, quests::ProgressRepository};
+    use resources::quests::quest_progress_id;
+
+    let path = std::env::var_os("S9A5_PVF_INPUT").unwrap().into();
+    let mut app = App::from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(PvfConfig { path }),
+        ..Config::default()
+    })?;
+    // 仅保留起始任务，区域开放条件不再是已登记任务的前置。
+    let mut native = std::mem::take(&mut app.resources.quests.native_quests);
+    native.retain(|&id, _| id == 3145);
+    let occupied = quest_progress_id(3156);
+    let gate = quest_progress_id(13488);
+    assert!(native.scripts().contains_key(&3156) && native.scripts().contains_key(&13488));
+    assert!(app.resources.town_shops.town_history_quests().any(|id| id == 3156));
+    assert!(app.resources.town_shops.town_history_quests().any(|id| id == 13488));
+    let debug = serde_json::json!([{"id": occupied, "name": "独立进度", "target": 1, "gold": 1}]);
+    app.resources.milestones = MilestoneCatalog::parse(&serde_json::to_vec(&debug)?, &app.resources.items)?;
+    app.resources.quests = QuestIndex::build(
+        native,
+        &app.resources.milestones,
+        &app.resources.solo_dungeons,
+        &app.resources.town_shops,
+        &app.wire,
+    )?;
+    let index = &app.resources.quests;
+    assert_eq!(index.history_only.get(&gate), Some(&13488));
+    assert!(!index.history_only.contains_key(&occupied));
+    assert!(!index.client_quests.contains(&gate));
+
+    let catalog = &app.resources.catalog;
+    let saved = resources::TownSpawn { town: 162, area: 1, x: 1, y: 1 };
+    let mut role = game::Role::new_character(catalog, "返程".into(), 16, 1)?;
+    role.level = 110;
+    role.set_awakening(catalog, 2)?;
+    role.last_town = Some(saved);
+    let (slot, id) = app.db.create_role(role, 1, None, |slot, role, _| Ok((slot, role.id)))?;
+    let claim = |key| app.db.record_progress(id, key, |p| {
+        p.claimed = true;
+        Ok(())
+    });
+    claim(occupied)?;
+    app.db.accept_quest(id, gate, None)?;
+    let (blocked, packets) = login(&app, 11, slot);
+    assert_eq!(blocked.town_position(), catalog.starting_town);
+    assert!(packets.contains(&wire::quests::completed(&[])?));
+    assert!(packets.contains(&wire::quests::active_progress(&[])?));
+    assert_eq!(app.db.get(id)?.last_town, Some(saved));
+
+    claim(gate)?;
+    let (resumed, packets) = login(&app, 11, slot);
+    assert_eq!(resumed.town_position(), Some(saved));
+    assert!(packets.contains(&wire::quests::completed(&[13488])?));
+    assert!(packets.contains(&wire::quests::active_progress(&[])?));
+    Ok(())
+}

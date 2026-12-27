@@ -268,6 +268,15 @@ impl QuestIndex {
                 history_only.insert(key, id);
             }
         }
+        for id in town_shops.town_history_quests() {
+            let key = resources::quests::quest_progress_id(id);
+            if native_quests.scripts().contains_key(&id)
+                && native_quests.get(id).is_none()
+                && !milestones.definitions().any(|m| m.id == key || m.client_quest == Some(id))
+            {
+                history_only.insert(key, id);
+            }
+        }
         let fame_requirements = native_quests
             .definitions()
             .filter(|(_, quest)| quest.minimum_fame > 0)
