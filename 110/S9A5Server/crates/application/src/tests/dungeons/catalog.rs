@@ -16,6 +16,7 @@ fn v50_discovers_original_routes_without_selector_configuration() {
         (5, 0, 38, 2),
         (5, 1, 38, 2),
         (6, 1, 38, 2),
+        (9, 0, 38, 2),
         (9, 1, 38, 2),
         (7, 1, 38, 2),
         (8, 1, 38, 2),

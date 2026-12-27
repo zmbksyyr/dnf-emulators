@@ -107,7 +107,7 @@ pub fn map_packet(run: &Run, dungeon: &SoloDungeon, items: &ItemCatalog) -> Resu
         row[8..12].copy_from_slice(&monster.template.to_le_bytes());
         row[12] = dungeon.monster_level(monster.level, run.difficulty);
         row[13] = match (monster.ai_character, monster.boss) {
-            (false, false) => 0,
+            (false, false) => u8::from(monster.champion),
             (false, true) => 3,
             (true, false) => 5,
             (true, true) => 8,

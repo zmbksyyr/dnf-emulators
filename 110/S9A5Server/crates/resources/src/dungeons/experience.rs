@@ -19,12 +19,13 @@ pub struct MonsterExperience {
 pub(super) enum MonsterRank {
     Normal,
     Named,
+    Champion,
     Boss,
 }
 
 pub(super) struct MonsterExperienceRoute<'a> {
     rules: &'a MonsterExperience,
-    rank_rates: [f64; 3],
+    rank_rates: [f64; 4],
 }
 
 impl MonsterExperience {
@@ -63,7 +64,7 @@ impl MonsterExperience {
         if no_experience {
             return Ok(None);
         }
-        let mut rank_rates = [1.0; 3];
+        let mut rank_rates = [1.0; 4];
         let mut story_rate = 1.0;
         let mut in_story_mode = false;
         let mut in_monster_rate = false;
@@ -74,9 +75,11 @@ impl MonsterExperience {
                 "[increase exp rate]" if story && in_story_mode => story_rate = percent(values)?,
                 "[monster exp rate]" => in_monster_rate = true,
                 "[/monster exp rate]" => in_monster_rate = false,
-                "[NORMAL]" | "[NAMED]" | "[BOSS]" if in_monster_rate && (story || !in_story_mode) => {
+                "[NORMAL]" | "[NAMED]" | "[CHAMPION]" | "[BOSS]"
+                    if in_monster_rate && (story || !in_story_mode) => {
                     let rank = match tag {
                         "[NAMED]" => MonsterRank::Named,
+                        "[CHAMPION]" => MonsterRank::Champion,
                         "[BOSS]" => MonsterRank::Boss,
                         _ => MonsterRank::Normal,
                     };
@@ -107,6 +110,27 @@ fn percent(values: &[Token]) -> Result<f64> {
     }),
         "副本怪物经验百分比配置超出已核实格式");
     Ok(f64::from(normal[0].value) / 100.0)
+}
+
+#[test]
+fn champion_experience_uses_its_own_rate_and_default() -> Result<()> {
+    let table = MonsterExperience { base: BTreeMap::from([(8, 100)]), normal_rate: 1.0 };
+    let percent = |value| [value, 0].map(|value| Token { kind: 0, value, text: None });
+    let fields: [(&str, &[Token]); 5] = [
+        ("[monster exp rate]", &[]),
+        ("[NORMAL]", &percent(75)),
+        ("[NAMED]", &percent(125)),
+        ("[BOSS]", &percent(200)),
+        ("[CHAMPION]", &percent(150)),
+    ];
+    let route = table.route(&fields[..4], &[], false)?.unwrap();
+    assert_eq!(route.amount(8, MonsterRank::Champion)?, 100);
+    let route = table.route(&fields, &[], false)?.unwrap();
+    assert_eq!(route.amount(8, MonsterRank::Normal)?, 75);
+    assert_eq!(route.amount(8, MonsterRank::Named)?, 125);
+    assert_eq!(route.amount(8, MonsterRank::Champion)?, 150);
+    assert_eq!(route.amount(8, MonsterRank::Boss)?, 200);
+    Ok(())
 }
 
 pub struct ClearExperience {

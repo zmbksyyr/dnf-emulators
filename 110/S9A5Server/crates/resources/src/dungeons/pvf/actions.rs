@@ -77,6 +77,7 @@ pub(super) fn characters(
                 template: u32::try_from(id.value)?,
                 level,
                 boss,
+                champion: false,
                 ai_character: true,
                 nonblocking,
                 cinematic_retirement: cinematic && nonblocking,

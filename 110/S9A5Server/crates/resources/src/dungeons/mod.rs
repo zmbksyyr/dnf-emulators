@@ -204,6 +204,9 @@ pub struct Monster {
     pub level: u8,
     #[serde(default)]
     pub boss: bool,
+    /// 地图固定放置且没有附加效果的冠军怪。剧情具名怪保持原有投影。
+    #[serde(skip)]
+    pub champion: bool,
     #[serde(skip)]
     pub ai_character: bool,
     #[serde(default)]
