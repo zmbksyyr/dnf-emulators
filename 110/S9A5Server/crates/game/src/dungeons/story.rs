@@ -3,6 +3,48 @@ use resources::{items::ItemCatalog, pvf::Archive};
 use std::collections::VecDeque;
 
 #[test]
+fn mirror_resume_uses_actor_keys_for_sparse_ordinals_and_optional_gates() -> Result<()> {
+    let mut dungeon = SoloDungeon::parse(
+        br#"{"id":17,"maze":3,"town":1,"area":0,"rooms":[
+            {"cell":[0,0],"map":100,"monsters":[
+                {"ordinal":3,"template":1001,"level":1,"nonblocking":true},
+                {"ordinal":19,"template":1002,"level":1},
+                {"ordinal":42,"template":1003,"level":1,"boss":true}]}]}"#,
+        &ItemCatalog::default(),
+    )?;
+    for gate in [Some(19), None] {
+        let room = std::sync::Arc::make_mut(&mut dungeon.rooms[0]);
+        room.return_to_original = true;
+        room.return_gate = gate;
+        room.layers = vec![resources::dungeons::Layer {
+            map: 101,
+            monsters: Vec::new(),
+            key_offset: MAX_ROOM_MONSTERS,
+            object_rewards: Vec::new(),
+        }];
+        let mut run = Run::new(513, 1, &dungeon);
+        let keys = run.keys().to_vec();
+        run.confirm_loaded();
+        if gate.is_some() {
+            assert!(!run.switch_layer(&dungeon, [0, 0])?);
+            run.kill(&dungeon, keys[1], 2, true, false)?;
+        }
+        assert!(run.switch_layer(&dungeon, [0, 0])?);
+        run.maze = None;
+        let mut resumed: Run = serde_json::from_slice(&serde_json::to_vec(&run)?)?;
+        resumed.resume(&dungeon, 3)?;
+        assert_eq!(resumed.maze(), Some(3));
+        resumed.confirm_loaded();
+        assert!(resumed.switch_layer(&dungeon, [0, 0])?);
+        resumed.resume(&dungeon, 4)?;
+        assert_eq!(resumed.keys(), keys);
+        assert_eq!(resumed.defeated_actor(keys[1]), gate.is_some());
+        assert!(!resumed.defeated_actor(keys[2]));
+    }
+    Ok(())
+}
+
+#[test]
 #[ignore = "需要 V50 S9A5_PVF_INPUT"]
 fn story_layers_return_to_the_right_map_and_clear_once() -> Result<()> {
     let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
