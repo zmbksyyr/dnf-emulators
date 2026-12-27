@@ -38,9 +38,7 @@ pub(super) fn bead(tokens: &[Token], jobs: &Jobs) -> Option<EnchantBead> {
         return None;
     }
     let places = field("[action usable place]");
-    if !places.is_empty() && (!places.iter().all(|place| {
-        matches!(text(Some(place), 6), Some("[village]" | "[seria room]" | "[dont use assult]"))
-    }) || !places.iter().any(|place| text(Some(place), 6) == Some("[village]"))) {
+    if !places.is_empty() && !super::allows_town_use(places) {
         return None;
     }
     let equipment_levels = match field("[check usable itemlevel]") {
@@ -81,6 +79,30 @@ pub(super) fn bead(tokens: &[Token], jobs: &Jobs) -> Option<EnchantBead> {
         group => Some(u16::try_from(group).ok()?),
     };
     Some(EnchantBead { card, slots: Vec::new(), maximum, jobs, equipment_levels, targets, cooldown_seconds, cooldown_group })
+}
+
+#[test]
+fn bead_accepts_known_places_that_include_town() {
+    let tag = |name: &str| Token { kind: 3, value: 0, text: Some(name.into()) };
+    let word = |name: &str| Token { kind: 6, value: 0, text: Some(name.into()) };
+    let int = |value| Token { kind: 0, value, text: None };
+    let jobs = Jobs::default();
+    let base = [
+        tag("[stackable type]"), word("[enchant waste]"), int(0),
+        tag("[monster card id]"), int(3600),
+    ];
+    assert!(bead(&base, &jobs).is_some());
+    let accepts = |places: &[&str]| {
+        let mut tokens = base.to_vec();
+        tokens.push(tag("[action usable place]"));
+        tokens.extend(places.iter().copied().map(word));
+        bead(&tokens, &jobs).is_some()
+    };
+    assert!(accepts(&[]));
+    assert!(accepts(&["[village]", "[dungeon]"]));
+    assert!(accepts(&["[all]"]));
+    assert!(!accepts(&["[dungeon]"]));
+    assert!(!accepts(&["[village]", "[unknown]"]));
 }
 
 pub(super) fn card_slots(tokens: &[Token]) -> Option<Vec<u8>> {

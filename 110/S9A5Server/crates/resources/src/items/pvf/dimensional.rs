@@ -180,9 +180,7 @@ pub(super) fn protection(tokens: &[Token], jobs: &Jobs) -> Option<AmplificationP
         return None;
     }
     let places = field("[action usable place]");
-    if !places.is_empty() && (!places.iter().all(|place| {
-        matches!(text(Some(place), 6), Some("[all]" | "[village]" | "[seria room]" | "[dungeon]" | "[dont use assult]"))
-    }) || !places.iter().any(|place| matches!(text(Some(place), 6), Some("[all]" | "[village]")))) {
+    if !places.is_empty() && !super::allows_town_use(places) {
         return None;
     }
     let min = match field("[minimum level]") {
