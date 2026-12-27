@@ -10,6 +10,9 @@ internal static partial class LocalEntryTests
 {
     public static IEnumerable<(string Name,Func<Task> Run)> SirocoCases()
     {
+        yield return("Revelation night CH72 TCP type74 admits town and keeps PVF gate qualifications",RevelationChannelTcp);
+        foreach(byte channel in new byte[]{45,50})
+            yield return($"Classic raid TCP CH{channel} creates, starts and loads the first guide dungeon",()=>ClassicGuideTcp(channel));
         foreach(byte channel in new byte[]{67,68})
             yield return($"Siroco CH{channel} TCP guide enters the real Gate of Destruction and returns after 20 seconds dead",()=>SirocoGuideTcp(channel));
     }

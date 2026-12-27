@@ -1,4 +1,5 @@
 using Serve100.Game;
+using Serve100.Host;
 using Serve100.Infrastructure.Resources;
 using Serve100.Infrastructure.Storage;
 using System.Collections.Immutable;
@@ -34,6 +35,21 @@ internal static class EmpireArenaTests
         var rewards=Enumerable.Range(1,7).Select(i=>ticket.Reward((byte)i)).ToArray();
         Check.Equal(27,rewards.Sum(r=>(int)r.A));Check.Equal(30,rewards.Sum(r=>(int)r.B));
         Check.Throws<InvalidDataException>(()=>ticket.Reward(8));
+        var thursday=new DateTimeOffset(2026,12,31,6,0,0,TimeSpan.FromHours(8));
+        var before=thursday.AddSeconds(-1);
+        var hard=ticket with {Day=LocalEmpireArenaRules.Day(before),PaidStages=7};
+        var other=partner with {Job=5};
+        Check.True(hard.Record(owner,other,29999,before).Best is null);
+        Check.True((hard with {Mode=1}).Record(owner,other,40000,before).Best is null);
+        Check.True((hard with {PaidStages=6}).Record(owner,other,40000,before).Best is null);
+        var score=hard.Record(owner,other,45000,before).Record(owner,other,50000,before);
+        Check.Equal(45000u,score.CurrentBest(before)!.Milliseconds);
+        var faster=score.Record(other,owner,30000,before);
+        var body=LocalEmpireArenaModule.BestTime(faster.CurrentBest(before));
+        Check.Equal(30000u,BinaryPrimitives.ReadUInt32LittleEndian(body));
+        Check.Equal((byte)5,body[4]);Check.Equal(owner.Job,body[5]);
+        Check.Equal(240000u,BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(8)));
+        Check.Equal((byte)0,body[12]);Check.True(faster.CurrentBest(thursday) is null);
     }
     private static async Task Maps()
     {
@@ -155,7 +171,8 @@ internal static partial class AdventureStoreTests
     {
         var session=await Create("empire-ticket",200000);
         var f=session.Fixture;
-        var day=new LocalEmpireTicket(LocalEmpireArenaRules.Day(DateTimeOffset.UtcNow),1,0,6);
+        var day=new LocalEmpireTicket(LocalEmpireArenaRules.Day(DateTimeOffset.UtcNow),1,0,6)
+            {Best=new(LocalOculusEntryRules.Periods(DateTimeOffset.UtcNow).Week,48123,3,7,1,2)};
         var next=LocalAssetMutations.PlanChange(f.Account,f.Assets,[],[],new(-LocalEmpireArenaRules.Fee));
         using(var noCommit=await f.Store.SaveEmpireAsync(f.Account,f.Assets,next,null,day,default)){}
         Check.True(await f.Store.ReadEmpireAsync(f.Account,default)==null);

@@ -102,7 +102,8 @@ public static class LocalBlackCrowCatalog
         var rows=LocalGameplayResourceText.Section(resources.ReadText("etc/dungeonspecialreward.etc",budget),"dungeon special reward add");
         var row=LocalGameplayResourceText.Blocks(rows,"dungeon").Single(b=>Regex.IsMatch(b,@"^\s*"+dungeon+@"\s"));
         int[] values=LocalGameplayResourceText.Integers(row).ToArray();
-        if(values is not [_,0,LocalBlackCrowCounts.RewardLimit,1,..])throw new InvalidDataException("Black Purgatory reward limits changed");
+        // The source row is 0/1/1. Apply the server weekly allowance only to the prepared decks.
+        if(values is not [_,0,1,1,..])throw new InvalidDataException("Black Purgatory reward limits changed");
         // 0 基础牌每行 8 列，1 网吧/队伍牌多一列，4 活动牌另算。黑鸦按进度抽一张，再各抽一次盒内的独立 [etc] 池。
         var decks=Enumerable.Range(0,5).Select(_=>ImmutableArray.CreateBuilder<LocalExileCard>()).ToArray();
         for(int at=4;at<values.Length;)

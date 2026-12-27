@@ -23,7 +23,8 @@ internal static partial class DungeonDropIntegrationTests
     private static LocalDungeonDefinition SealDungeon(params LocalDungeonMonster[] monsters)=>new(3,1,0,1,0,new(0,0,100,monsters.ToImmutableArray()))
         {Rooms=[new(1,0,101,[new(103,5,3)])],ResourceHash=Hash,UsesOrdinaryRewards=false};
 
-    private static async Task<ushort> SeedSealInventory(Fixture f,params LocalAssetGrant[] grants)
+    private static Task<ushort> SeedSealInventory(Fixture f,params LocalAssetGrant[] grants)=>SeedInventory(f,true,grants);
+    private static async Task<ushort> SeedInventory(Fixture f,bool preferQuickSlots,params LocalAssetGrant[] grants)
     {
         using var created=await f.Open();await LocalEntryTests.List(created);
         ushort id=await LocalEntryTests.Create(created,"SEALTCP",2);
@@ -33,7 +34,7 @@ internal static partial class DungeonDropIntegrationTests
         using(var select=await f.Store.PrepareSaveAsync(seed,seed with {Phase=LocalEntryPhase.TownReady,Selected=seed.Characters.Single()},false,f.Token))
         {select.Commit();seed=select.Proposed;}
         var initial=await f.Store.ReadAssetsAsync(seed,f.Token);
-        var next=LocalAssetMutations.PlanGrant(seed,initial,grants);
+        var next=LocalAssetMutations.PlanChange(seed,initial,[],[..grants],new(),preferQuickSlots:preferQuickSlots);
         using(var write=await f.Store.PrepareGameplayChangeAsync(seed,initial,seed.Selected!,next,f.Token))
         {write.Commit();seed=write.ProposedAccount;}
         await f.Store.ReleaseOwnerAsync(seed.OwnerGuid,f.Token);return id;
@@ -163,7 +164,7 @@ internal static partial class DungeonDropIntegrationTests
         var receipt=f.Assets.Receipts[LocalDungeonDropRules.PickupKey(f.Run,f.Run.Room!,drop.ObjectKey)];
         Check.Equal(uid,receipt.Grants.Single().InstanceId);Check.Equal(1U,receipt.Grants.Single().Granted);
         var input=JsonSerializer.Deserialize<LocalDungeonPickupReceiptInput>(receipt.Input)!;
-        Check.Equal(frozen.DropRuleHash,input.DropRuleHash);Check.Equal(f.Assets.Receipts[drop.DeathKey].Result,input.DeathResult);
+        Check.Equal(frozen.DropRuleHash,input.DropRuleHash);AssertPickupSource(input,f.Assets.Receipts[drop.DeathKey]);
         revision=f.Character.Revision;
         var replay=await PickupSeal(socket,ItemPickup,30,id,121,3051,6,replay:true);
         Check.Bytes(picked.Update,replay.Update);Check.Bytes(picked.Bag,replay.Bag);Check.Equal(revision,f.Character.Revision);Check.Equal(2,seals.Calls);
@@ -238,7 +239,7 @@ internal static partial class DungeonDropIntegrationTests
     }
 
     private static void SealFailure(Fixture f,bool enabled)=>Sql(f.Database,enabled?
-        "CREATE TRIGGER seal_transaction_failure BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'seal rollback'); END;":
+        "CREATE TRIGGER seal_transaction_failure BEFORE INSERT ON local_receipt_entries BEGIN SELECT RAISE(ABORT,'seal rollback'); END;":
         "DROP TRIGGER seal_transaction_failure");
     private static void AssertSealGround(byte[] body,ushort actor,ushort owner,uint key,ushort slot,uint template,int expiry=0,uint quantity=1)
     {

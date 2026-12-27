@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Text.Json;
@@ -12,6 +13,7 @@ namespace Serve100.Infrastructure.Diagnostics;
 public sealed class JsonLinesDiagnosticSink : IDiagnosticSink, IAsyncDisposable
 {
     private static readonly JsonSerializerOptions JsonOptions=new(){MaxDepth=1024};
+    private static readonly byte[] NewLine = Encoding.UTF8.GetBytes(Environment.NewLine);
     private readonly Channel<FrameTrace> _queue;
     private readonly Task _writer;
     public Task Completion => _writer;
@@ -79,6 +81,10 @@ public sealed class JsonLinesDiagnosticSink : IDiagnosticSink, IAsyncDisposable
                 stream = openOutput!();
                 output = new StreamWriter(stream, new UTF8Encoding(false, true), 8192, leaveOpen: true);
             }
+            // The single file writer owns this buffer until the synchronous append returns.
+            // Reuse ordinary inventory frames without retaining an exceptional multi-MiB record.
+            var buffer = new ArrayBufferWriter<byte>(8192);
+            using var json = new Utf8JsonWriter(buffer, new JsonWriterOptions { MaxDepth = JsonOptions.MaxDepth });
             while (true)
             {
                 // Check before taking another record so a continuously busy queue cannot starve flush.
@@ -109,7 +115,7 @@ public sealed class JsonLinesDiagnosticSink : IDiagnosticSink, IAsyncDisposable
                     flushCancellation = new CancellationTokenSource();
                     flushDelay = Task.Delay(flushInterval, timeProvider, flushCancellation.Token);
                 }
-                string line = JsonSerializer.Serialize(new
+                var row = new
                 {
                     trace.Time, trace.Connection, trace.Transport, trace.Direction, trace.Class, trace.Opcode,
                     RawHex = Convert.ToHexString(trace.Raw), Length = trace.Raw.Length, trace.Outcome, trace.Detail,
@@ -122,9 +128,18 @@ public sealed class JsonLinesDiagnosticSink : IDiagnosticSink, IAsyncDisposable
                     DecodeStatus = trace.Payload?.DecodeStatus ?? (trace.Raw.Length==0 ? "NotApplicable" : "NotDecoded"),
                     DecodeError = trace.Payload?.DecodeError, ParseError = trace.Payload?.ParseError,
                     trace.Context, trace.Exception
-                },JsonOptions);
-                if (bounded is not null) bounded.AppendRecord(Encoding.UTF8.GetBytes(line + Environment.NewLine));
-                else await output!.WriteLineAsync(line);
+                };
+                if (bounded is not null)
+                {
+                    JsonSerializer.Serialize(json, row, JsonOptions);
+                    json.Flush();
+                    buffer.Write(NewLine);
+                    bounded.AppendCompleteRecord(buffer.WrittenSpan);
+                    if (buffer.Capacity > 256 * 1024) buffer = new(8192);
+                    else buffer.ResetWrittenCount();
+                    json.Reset(buffer);
+                }
+                else await output!.WriteLineAsync(JsonSerializer.Serialize(row, JsonOptions));
             }
         }
         catch (Exception ex) { failure = ex; _queue.Writer.TryComplete(ex); }

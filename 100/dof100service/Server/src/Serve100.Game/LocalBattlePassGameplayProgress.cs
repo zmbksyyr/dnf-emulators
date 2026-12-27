@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+
 namespace Serve100.Game;
 
 // Replayed against the original, validated gameplay plan before publishing COMMIT.
@@ -7,8 +9,21 @@ public sealed record LocalBattlePassGameplayProgress(LocalBattlePassDefinition D
     LocalEquipmentDisassemblyPlan? Disassembly=null,LocalAvatarCompoundPlan? Compound=null,
     LocalAbsoluteAvatarPlan? AbsoluteCompound=null,LocalAvatarDisassemblyPlan? AvatarDisassembly=null,LocalEmblemCompoundPlan? EmblemCompound=null)
 {
+    public LocalReceiptAdditions? ReceiptAdditions {get;init;}
+    public int RecommendedClears {get;init;}
+
+    // Storage must prove each combat transition even outside an active season.
+    // Feed that same validation's facts to mission progression in this phase.
+    public LocalAssetsSnapshot ValidateAndApply(LocalAccountSnapshot account,LocalAssetsSnapshot before,
+        LocalCharacter character,LocalAssetsSnapshot planned)
+        =>Apply(account,before,character,planned,Combat?.Events(account,before,planned));
+
     public LocalAssetsSnapshot Apply(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         LocalCharacter character,LocalAssetsSnapshot planned)
+        =>Apply(account,before,character,planned,null);
+
+    private LocalAssetsSnapshot Apply(LocalAccountSnapshot account,LocalAssetsSnapshot before,
+        LocalCharacter character,LocalAssetsSnapshot planned,ImmutableArray<LocalBattlePassMissionEvent>? combatEvents)
     {
         if(Definition.Missions.IsEmpty||!Definition.Schedule.Active(At))return planned;
         var state=planned.Premium.BattlePass;
@@ -16,9 +31,11 @@ public sealed record LocalBattlePassGameplayProgress(LocalBattlePassDefinition D
         // reject an otherwise valid gameplay operation or reroll tasks in storage.
         if(state.Season!=Definition.ResourceHash||state.MissionState.DailyPeriod!=LocalBattlePassMissionRules.DailyPeriod(At)
             ||state.MissionState.WeeklyPeriod!=LocalBattlePassMissionRules.WeeklyPeriod(At))return planned;
-        foreach(var fact in LocalBattlePassGameplayEvents.Events(account,before,character,planned,Adventure))
+        if(RecommendedClears>0)
+            state=LocalBattlePassMissionRules.Apply(state,Definition,new(0,RecommendedClears),At);
+        foreach(var fact in LocalBattlePassGameplayEvents.Events(account,before,character,planned,Adventure,ReceiptAdditions))
             state=LocalBattlePassMissionRules.Apply(state,Definition,fact,At);
-        if(Combat is not null)foreach(var fact in Combat.Events(account,before,planned))
+        if(Combat is not null)foreach(var fact in combatEvents??Combat.Events(account,before,planned))
             state=LocalBattlePassMissionRules.Apply(state,Definition,fact,At);
         if(SkillMaterial is not null)foreach(var fact in SkillMaterial.Events(account,before,planned))
             state=LocalBattlePassMissionRules.Apply(state,Definition,fact,At);

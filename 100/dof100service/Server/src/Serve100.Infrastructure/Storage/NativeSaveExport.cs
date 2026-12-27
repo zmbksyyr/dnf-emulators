@@ -325,12 +325,16 @@ public static partial class NativeSaveExport
             ||!JsonEqual(previous.SkillCommands,profile.SkillCommands);
         if(!growth&&!skillChange&&previous!=null&&previous.Progression==progress
             &&JsonEqual(previous.DuelSkills,profile.DuelSkills)&&JsonEqual(previous.QuestTicketCooldowns,profile.QuestTicketCooldowns))return;
-        string skills=skillChange?WriteSkills(db,id,profile,warnings,live,resetSkillPages):
-            (string?)db.Value("SELECT state_json FROM native_skills WHERE character_id=@p0",id)
-                ??throw new InvalidDataException("成品存档缺少技能状态。");
+        string? written=skillChange?WriteSkills(db,id,profile,warnings,live,resetSkillPages):null;
         // 成品服的额外加成不是可用余额。回读须同时核对成长、技能快照和加成原文。
-        var bonus=db.Value("SELECT payload FROM native_character_doc WHERE character_id=@p0 AND domain='skill_point_bonus'",id);
-        string creation=(string)db.Value("SELECT creation_id FROM character WHERE id=@p0",id)!;
+        // A kill normally changes XP alone. Read the three durable inputs together.
+        var (creation,skills,bonus)=db.Read("""
+            SELECT c.creation_id,s.state_json,d.payload FROM character c
+            LEFT JOIN native_skills s ON s.character_id=c.id
+            LEFT JOIN native_character_doc d ON d.character_id=c.id AND d.domain='skill_point_bonus'
+            WHERE c.id=@p0
+            """,row=>(row.GetString(0),written??(row.IsDBNull(1)
+                ?throw new InvalidDataException("成品存档缺少技能状态。"):row.GetString(1)),row.GetValue(2)),id).Single();
         var extras=new LocalSaveExtras(creation,hero.Job,profile.DuelSkills,profile.QuestTicketCooldowns,
             progress.Hp,progress.Mp,progress.LuckPoints,progress.LuckPlayMinutes);
         db.Execute("""
@@ -526,7 +530,7 @@ public static partial class NativeSaveExport
 
     private static Item ReadItem(SqliteDataReader r)
     {
-        var attributes=JsonSerializer.Deserialize<LocalItemAttributes>(r.GetString(3));
+        var attributes=SavedItemJson.Attributes(r.GetString(3));
         uint template,data;
         bool stackable=false;
         if(!r.IsDBNull(4))

@@ -2,6 +2,8 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
+public sealed record LocalAdventureChallenge(ushort Id,ushort Category,byte Tab,int Target);
+public sealed record LocalAdventureChallengeProgress(ushort Id,int Progress,bool Completed,long Order);
 public sealed record LocalAdventureProfile(string Name,uint Created,long Experience,ulong CapsuleExperience,
     LocalMercenaryState Mercenary,string? Version=null)
 {
@@ -14,6 +16,8 @@ public sealed record LocalAdventureProfile(string Name,uint Created,long Experie
         39529093096,42400838682,45444889003,48671582343,52091877284,61707959337,79311467278,106899257579,146468186712,198018254677
     ];
 
+    public ImmutableArray<LocalAdventureChallengeProgress> Challenges {get;init;}=[];
+    public ushort FeaturedChallenge {get;init;}
     public uint Honor {get;init;}
     public uint Valor {get;init;}
     /// <summary>不足 1 个骁勇结晶的冒险团经验余数；Valor 已经折算到当前 Experience。</summary>
@@ -45,6 +49,8 @@ public interface ILocalAdventureStore
     /// <summary>名单阶段读取，不要求已选角色；没有原生存档时返回 null。</summary>
     Task<LocalAdventureProfile?> ReadAdventureRosterAsync(LocalAccountSnapshot account,CancellationToken token)=>Task.FromResult<LocalAdventureProfile?>(null);
     /// <summary>登记冒险团名称；preview 只检查。已命名的账号只接受原名。</summary>
+    Task<bool> FeatureChallengeAsync(LocalAccountSnapshot account,ushort category,ImmutableArray<LocalAdventureChallenge> challenges,
+        CancellationToken token)=>Task.FromResult(false);
     Task<bool> NameAdventureAsync(LocalAccountSnapshot account,string name,bool preview,DateTimeOffset now,CancellationToken token)=>Task.FromResult(false);
     Task<LocalAdventureProgress?> ReadAdventureProgressAsync(LocalAccountSnapshot account,CancellationToken token);
     Task<(LocalAdventureProfile Profile,LocalAssetsSnapshot? Assets)> ReadAdventureAsync(LocalAccountSnapshot account,
@@ -53,7 +59,7 @@ public interface ILocalAdventureStore
         LocalAdventurePlan plan,CancellationToken token);
 }
 
-public readonly record struct LocalAdventureProgress(long Experience,ulong CapsuleExperience);
+public readonly record struct LocalAdventureProgress(long Experience,ulong CapsuleExperience,string Name="");
 /// <summary>冒险团成长胶囊：1..99 级可领，一次最多 10 个；进度预览与实际消耗使用同一份数。</summary>
 public static class LocalAdventureGrowthCapsule
 {
@@ -73,6 +79,7 @@ public sealed record LocalAdventureOutcome(bool Accepted,LocalAccountSnapshot Ac
     LocalAssetsSnapshot? Assets=null,LocalMercenaryResult? Result=null,LocalAdventureReceipt? Receipt=null,
     string? Reason=null):IModuleOutcome
 {
+    public ImmutableArray<LocalAdventureChallenge> Challenges {get;init;}=[];
     public LocalAdventureProgress? Progress {get;init;}
     /// <summary>C1406 失败时给客户端的提示码；其他请求不用。</summary>
     public ushort ErrorCode {get;init;}=1;
@@ -154,25 +161,28 @@ public sealed class LocalAdventurePlan
         }
         var state=profile.Mercenary;
         var owned=profile.Characters;
-        // N1880 也会列出尚未使用过胶囊的满级角色。第一次喂养时随扣料一起落库。
+        // N1880 也会列出尚未使用过胶囊的满级角色。第一次喂养或普通战斗胜利时一起落库。
+        bool RegisterHero(uint id,bool allowCreate)
+        {
+            var hero=account.Characters.FirstOrDefault(c=>owned.GetValueOrDefault(c.Id)==id);
+            if(hero is not {Level:LocalProgressionRules.MaximumLevel}||!profile.Creations.TryGetValue(id,out var creation))return false;
+            if(profile.Hero(id)!=null)return true;
+            if(!allowCreate||state.Roles.Any(r=>r.Character==id)||id>int.MaxValue-LocalSquadParty.CharacterBase)return false;
+            int branch=hero.Gameplay.Progression.GrowType&15;
+            var template=rules.Pool.FirstOrDefault(t=>t.Job==hero.Job&&t.Branch==branch);
+            if(template==null)return false;
+            var role=new LocalMercenaryRole((int)(LocalSquadParty.CharacterBase+id),template.CharacterId,hero.Job,template.Branch,4)
+                {Character=id,Creation=creation};
+            state=state with {Roles=state.Roles.Add(role)};
+            return true;
+        }
+        if(command.Opcode==1794&&command.Argument==1&&state.Normal.Run is {} active)
+            foreach(long member in active.Members.Where(m=>m>LocalSquadParty.CharacterBase))
+                if(!RegisterHero(checked((uint)(member-LocalSquadParty.CharacterBase)),true))return null;
         if(command.Opcode is 1802 or 1836 && command.Payload.Length>=9)
         {
             uint id=System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(command.Payload.AsSpan(1));
-            if(id is not (0 or uint.MaxValue))
-            {
-                var hero=account.Characters.FirstOrDefault(c=>owned.GetValueOrDefault(c.Id)==id);
-                if(hero is not {Level:LocalProgressionRules.MaximumLevel}||!profile.Creations.TryGetValue(id,out var creation))return null;
-                if(profile.Hero(id)==null)
-                {
-                    if(command.Opcode!=1802||state.Roles.Any(r=>r.Character==id)||id>int.MaxValue-LocalSquadParty.CharacterBase)return null;
-                    int branch=hero.Gameplay.Progression.GrowType&15;
-                    var template=rules.Pool.FirstOrDefault(t=>t.Job==hero.Job&&t.Branch==branch);
-                    if(template==null)return null;
-                    var role=new LocalMercenaryRole((int)(LocalSquadParty.CharacterBase+id),template.CharacterId,hero.Job,template.Branch,4)
-                        {Character=id,Creation=creation};
-                    state=state with {Roles=state.Roles.Add(role)};
-                }
-            }
+            if(id is not (0 or uint.MaxValue)&&!RegisterHero(id,command.Opcode==1802))return null;
         }
         var squad=new LocalSquadContext(account.OwnerGuid.ToString("N"),owned.GetValueOrDefault(account.Selected!.Id,account.Selected.Id),
             account.Characters.Select(c=>owned.GetValueOrDefault(c.Id,(uint)c.Id)).ToImmutableHashSet());
@@ -223,6 +233,13 @@ public sealed class LocalAdventureExecutor(ILocalAdventureStore store,LocalMerce
                 return new("LocalAdventure",new LocalAdventureOutcome(true,account){Progress=progress});
             }
             var request=(LocalAdventureCommand)command;
+            if(request.Opcode==1723)
+            {
+                if(account.Phase!=LocalEntryPhase.TownReady||rules is null||request.Argument is <=0 or >short.MaxValue
+                    ||context.Snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle}
+                    ||!await store.FeatureChallengeAsync(account,(ushort)request.Argument,rules.Challenges,token))return Reject("Challenge");
+                return new("LocalAdventure",new LocalAdventureOutcome(true,account));
+            }
             bool overview=request.Opcode is 1331 or 1395 or 1468;
             bool traits=request.Opcode==LocalAdventureAradRules.Opcode;
             if(request.Opcode==1395&&request.Argument!=character.Id)return Reject("Actor");
@@ -237,12 +254,12 @@ public sealed class LocalAdventureExecutor(ILocalAdventureStore store,LocalMerce
             var (profile,assets)=await store.ReadAdventureAsync(account,!overview,token);
             token.ThrowIfCancellationRequested();
             if(overview)return new("LocalAdventure",new LocalAdventureOutcome(true,account,
-                profile with {Mercenary=LocalMercenary.Current(profile.Mercenary,now)}));
+                profile with {Mercenary=LocalMercenary.Current(profile.Mercenary,now)}){Challenges=rules?.Challenges??[]});
             if(assets is null||profile.Version is null)return Reject("Unavailable");
             var history=context.Snapshot.Get<LocalAdventureReceipt>();
             ImmutableArray<LocalAdventureCommand> recent=history?.Character==character.Id&&history.Selection==selection?history.Recent:[];
             // A delayed retry may follow other successful spends. Sequences wrap and are local to the selection.
-            if(request.Opcode is 1406 or 1491 or 1801 or 1802)
+            if(request.Opcode is 1406 or 1491 or 1801 or 1802 or 1793 or 1794)
             {
                 // Payload 是字节数组，按内容比较；否则带包体的商店购买永远判不出重复。
                 if(recent.Any(r=>r.Opcode==request.Opcode&&r.Argument==request.Argument&&r.Sequence==request.Sequence

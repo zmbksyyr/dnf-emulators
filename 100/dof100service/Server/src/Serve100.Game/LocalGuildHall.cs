@@ -68,6 +68,9 @@ public static class LocalGuildHallRules
     /// <summary>守护石生产纯粹的结晶体。生产中记为一行公共福利：产量、完成时间。</summary>
     public static bool IsCrystalCraft(uint benefitId)=>benefitId is 1004 or 1009 or 1014 or 1019 or 1024;
     public const uint MaxCrystal=5000;
+    // etc/guildreform.etc [npc benefit info] 1001、1006、1011、1016、1021。
+    public static uint FundsLimit(byte guardian)=>guardian switch
+    {1=>1_000_000,2=>1_200_000,3=>1_500_000,4=>2_000_000,5=>3_000_000,_=>0};
     /// <summary>守护者的精炼时空石、炼金术师的药水：个人制作，做好后发邮件。</summary>
     public static bool IsPersonalCraft(uint benefitId)=>IsTeranium(benefitId)||benefitId is >=7001 and <=7005;
     public static bool IsTeranium(uint benefitId)=>benefitId is 2001 or 2003 or 2005 or 2007 or 2009;

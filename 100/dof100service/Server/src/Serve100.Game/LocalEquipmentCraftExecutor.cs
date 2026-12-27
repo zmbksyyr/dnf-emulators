@@ -26,7 +26,7 @@ public sealed record LocalEquipmentCraftOutcome(LocalAccountSnapshot Account,Loc
     public ImmutableArray<IModuleState> StateChanges=>!Apply || Assets is null?[]:Replay is null?[Account,Assets]:[Account,Assets,Replay];
 }
 public sealed class LocalEquipmentCraftExecutor(ILocalAssetsStore store,ILocalEquipmentCraftCatalog catalog,ILocalItemTemplates templates,
-    ICommandExecutor inner,Func<int>? draw=null) : ICommandExecutor
+    ICommandExecutor inner,Func<int>? draw=null,Func<ushort,CancellationToken,ValueTask<LocalGuildCraftBuffs>>? buffs=null) : ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
@@ -111,7 +111,9 @@ public sealed class LocalEquipmentCraftExecutor(ILocalAssetsStore store,ILocalEq
                 }
                 catch(IOException){return Reject("Crafting item resource could not be prepared");}
             }
-            var plan=LocalEquipmentCraftRules.Plan(account,before,craft,catalog,templates,draw?.Invoke()??RandomNumberGenerator.GetInt32(100000),RandomNumberGenerator.GetInt32(int.MaxValue));
+            var guild=buffs is not null&&craft.Method is LocalEquipmentCraftMethod.Reinforce or LocalEquipmentCraftMethod.Amplify or LocalEquipmentCraftMethod.Forge
+                ?await buffs(account.Selected!.Id,token):default;
+            var plan=LocalEquipmentCraftRules.Plan(account,before,craft,catalog,templates,draw?.Invoke()??RandomNumberGenerator.GetInt32(100000),RandomNumberGenerator.GetInt32(int.MaxValue),guild);
             var write=await store.PrepareEquipmentCraftAsync(account,before,plan.Assets,catalog,templates,token);
             try{return new("LocalEquipmentCraft",Prepared:new Prepared(write,account,before,plan,request,scene,catalog));}
             catch{write.Dispose();throw;}

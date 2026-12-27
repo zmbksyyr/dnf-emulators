@@ -14,7 +14,7 @@ internal static partial class CommerceIntegrationTests
         public uint SalePrice(uint id)=>id switch {3262=>80,3037=>20,_=>throw new InvalidDataException()};
         public IReadOnlyDictionary<uint,uint> DisassemblyRewards(uint id,Random? random=null)=>throw new InvalidDataException();
         public void RequireNpc(LocalCharacter c,uint npc){if(npc!=2)throw new InvalidDataException();}
-        public void RequireSale(LocalCharacter c,uint npc,uint shop){RequireNpc(c,npc);if(shop!=15)throw new InvalidDataException();}
+        public void RequirePurchaseShop(LocalCharacter c,uint npc,uint shop){RequireNpc(c,npc);if(shop!=15)throw new InvalidDataException();}
     }
     private static async Task SharedCubeSaleTcp()
     {

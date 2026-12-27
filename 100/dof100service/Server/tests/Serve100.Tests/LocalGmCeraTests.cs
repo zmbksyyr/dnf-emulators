@@ -54,7 +54,7 @@ internal static partial class LocalGmCeraTests
         await f.ColdUnchanged(before);
         var plan=await f.Executor().ExecuteAsync(intent,f.Context,default);Check.True(plan.Prepared is not null);plan.Prepared!.Dispose();await f.ColdUnchanged(before);
         using(var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=f.Path,Pooling=false}.ToString()))
-        {db.Open();using var sql=db.CreateCommand();sql.CommandText="CREATE TRIGGER cera_fail BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'CERA rollback'); END;";sql.ExecuteNonQuery();}
+        {db.Open();using var sql=db.CreateCommand();sql.CommandText="CREATE TRIGGER cera_fail BEFORE INSERT ON local_receipt_entries BEGIN SELECT RAISE(ABORT,'CERA rollback'); END;";sql.ExecuteNonQuery();}
         Check.Equal(LocalGmStatus.PersistenceFailure,(await Grant(f,intent)).Result);await f.ColdUnchanged(before);
         using(var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=f.Path,Pooling=false}.ToString()))
         {db.Open();using var sql=db.CreateCommand();sql.CommandText="DROP TRIGGER cera_fail";sql.ExecuteNonQuery();}
@@ -85,7 +85,7 @@ internal static partial class LocalGmCeraTests
             Check.Equal(LocalGmStatus.Rejected,(await Run(bad)).Result);
         var plan=await f.Executor().ExecuteAsync(intent,f.Context,default);Check.True(plan.Prepared is not null);plan.Prepared!.Dispose();await f.ColdUnchanged(before);
         using(var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=f.Path,Pooling=false}.ToString()))
-        {db.Open();using var sql=db.CreateCommand();sql.CommandText="CREATE TRIGGER wallet_fail BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'wallet rollback'); END;";sql.ExecuteNonQuery();}
+        {db.Open();using var sql=db.CreateCommand();sql.CommandText="CREATE TRIGGER wallet_fail BEFORE INSERT ON local_receipt_entries BEGIN SELECT RAISE(ABORT,'wallet rollback'); END;";sql.ExecuteNonQuery();}
         Check.Equal(LocalGmStatus.PersistenceFailure,(await Run(intent)).Result);await f.ColdUnchanged(before);
         using(var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=f.Path,Pooling=false}.ToString()))
         {db.Open();using var sql=db.CreateCommand();sql.CommandText="DROP TRIGGER wallet_fail";sql.ExecuteNonQuery();}

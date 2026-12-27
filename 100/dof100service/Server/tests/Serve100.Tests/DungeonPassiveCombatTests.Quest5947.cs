@@ -67,14 +67,12 @@ internal static partial class DungeonPassiveCombatTests
         string key=LocalDungeonCombatRules.PassiveKey(f.Run,room,Wide5947Code);
         Check.Equal(2,f.Assets.Receipts.Keys.Count(saved=>saved.StartsWith(key+":",StringComparison.Ordinal)));
         Check.True(LocalDungeonCombatRules.ReadCommittedPassiveDeath(f.Account,f.Assets,f.Run,room,Wide5947Code) is not null);
-    }    private static async Task Quest5947WideSlaves()
+    }
+    private static async Task Quest5947WideSlaves()
     {
-        // 同一副本的多张地图都放同一只宽被动；别的副本或截断低 16 位不得命中。
-        Check.Equal(Quest5947,LocalDungeonCombatRules.WidePassiveQuest(Wide5947Code,291100293,292105333));
-        Check.Equal(Quest5947,LocalDungeonCombatRules.WidePassiveQuest(Wide5947Code,291100293,292105339));
-        Check.Equal((ushort)0,LocalDungeonCombatRules.WidePassiveQuest(Wide5947Code,291100294,292105333));
-        Check.Equal((ushort)0,LocalDungeonCombatRules.WidePassiveQuest(Wide5947Code&0xFFFF,291100293,292105333));
         var f=await Create5947();
+        Check.True(!LocalDungeonCombatRules.SupportedWidePassive(f.Run,f.Run.Room!,Wide5947Code&0xFFFF));
+        Rejected(await f.Executor().ExecuteAsync(Report(Body(Wide5947Code)),f.Context(run:f.Run with {Definition=f.Run.Definition! with {Id=291100294}}),default));
         Check.True(LocalDungeonCombatRules.SupportedWidePassive(f.Run,f.Run.Room!,Wide5947Code));
         Check.True(LocalDungeonCombatRules.PassiveBodyMatches(Report(Body(Wide5947Code))));
         Check.Equal(10U,f.Account.Selected!.Gameplay.Quests.Active[Quest5947].Remaining[0]);

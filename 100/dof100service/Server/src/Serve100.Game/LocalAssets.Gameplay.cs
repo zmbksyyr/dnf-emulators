@@ -7,7 +7,7 @@ public sealed partial record LocalGameplayProfile
     public LocalGameplayProfile MaterializePendingAssets(Func<Guid> allocate)
     {var next=this;MaterializeReservedAssets(allocate,ref next);return next;}
     public ImmutableArray<LocalItemAsset> ReservedAssets()
-    {var rows=new List<LocalItemAsset>();AppendReservedAssets(rows);return rows.ToImmutableArray();}
+    {var rows=new List<LocalItemAsset>();AppendReservedAssets(rows);rows.AddRange(StoredTitles.Values);return rows.ToImmutableArray();}
     public LocalGameplayProfile MapReservedAssets(Func<LocalItemAsset,LocalItemAsset> map)
     {var next=this;MapReservedAssets(map,ref next);return next;}
     partial void MapReservedAssets(Func<LocalItemAsset,LocalItemAsset> map,ref LocalGameplayProfile next);

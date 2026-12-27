@@ -75,6 +75,15 @@ window.GmItemManager = (() => {
             edit("count","每格数量（1～"+max+"）",1,max);
         }
         if (all(row=>row.kind==="Weapon" || row.kind==="Equipment")) {
+            if (rows.length>1) {
+                const label=node("label","批量强化、锻造及增幅值仅提高");
+                const protect=node("input");
+                protect.type="checkbox";
+                protect.checked=true;
+                protect.dataset.raiseOnly="1";
+                label.prepend(protect);
+                fields.append(label);
+            }
             edit("upgradeLevel","强化等级（0～31）",0,31);
             if (all(row=>row.kind==="Weapon")) edit("forgingLevel","锻造等级（0～8）",0,8);
             edit("amplificationType","增幅类型",0,4,["无增幅","体力","精神","力量","智力"]);
@@ -118,6 +127,9 @@ window.GmItemManager = (() => {
             if (!input.value || (action==="update" && input.value===input.dataset.original)) continue;
             payload[input.name]=input.type==="text"?input.value.trim():Number(input.value);
         }
+        if (fields.querySelector("[data-raise-only]")?.checked
+            && (payload.upgradeLevel!=null || payload.forgingLevel!=null || payload.amplificationValue!=null))
+            payload.raiseOnly=1;
         return payload;
     }
     function error() {

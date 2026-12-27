@@ -148,7 +148,7 @@ public static class LocalDungeonCombatModule
         var run=snapshot.Get<LocalDungeonState>();
         var room=run?.Room??run?.Definition?.Start;
         var account=snapshot.Get<LocalAccountSnapshot>();
-        if(run is null||room is null||account?.Selected is not {} character
+        if(run is not {DungeonCleared:true}||room is null||account?.Selected is not {} character
             ||snapshot.Get<LocalDungeonPendingConfirmationState>()?.Current(account,run)==true
             ||LocalQuestsRules.HasPendingRoomObjective(character,quests,run,room)
             ||LocalDungeonSettlementRules.ScriptedSettlementActor(run) is not {} target)return false;
@@ -237,6 +237,21 @@ public static class LocalDungeonCombatModule
     public static async ValueTask ProjectDeathAsync(LocalDungeonCombatOutcome outcome,ILocalQuestCatalog quests,RouteContext context,ushort sequence,CancellationToken token,bool drainPending=true)
     {
                 if(outcome.Result is not (LocalDungeonCombatStatus.Accepted or LocalDungeonCombatStatus.Replay))return;
+                // C39 reports a U32 object template. Even a numerically small code
+                // does not identify a U16 monster for NOTI38.
+                if(outcome.MaterialDelivery is {} material)
+                {
+                    if(outcome.Result==LocalDungeonCombatStatus.Replay)return;
+                    if(material==LocalMaterialDelivery.Bag)
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,13,sequence,
+                            LocalAssetsModule.BagPacket(outcome.Assets!)),token);
+                    else if(material==LocalMaterialDelivery.Mail)
+                        await LocalCommerceModule.ProjectMailAlarmAsync(context,sequence,outcome.Account,token);
+                    else if(material==LocalMaterialDelivery.Full)
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,
+                            sequence,LocalServerNoticePackets.Announcement("材料栏和邮箱已满，未能获得本次地下城材料。")),token);
+                    return;
+                }
                 // Quest3205/3210/3258 scripts already emitted C39 followed by C33.
                 // Their U32 templates are not U16 instance keys;
                 // never truncate it into NOTI38 and delete an unrelated actor.
@@ -247,9 +262,15 @@ public static class LocalDungeonCombatModule
                 // 活的 native actor key，硬发会协议异常并断线（同宽被动处理）。
                 bool widePassive=outcome.Actor==0||LocalDungeonCombatRules.IsWidePassiveWire(outcome);
                 var bodies=new List<(ushort Opcode,byte[] Body)>();
-                if(!widePassive)bodies.Add((38,LocalDungeonDropPackets.DeathNotice(outcome.Actor,
-                    outcome.Result==LocalDungeonCombatStatus.Accepted?outcome.Drops.Select(LocalDungeonDropsModule.Wire).ToArray():[],
-                    outcome.Account.Selected!.Id)));
+                if(!widePassive)
+                {
+                    // The session has committed the death. Its notice needs only
+                    // those frozen drops, not a second read of adventure progress.
+                    var notice=LocalDungeonDropPackets.DeathNotice(outcome.Actor,
+                        outcome.Result==LocalDungeonCombatStatus.Accepted?outcome.Drops.Select(LocalDungeonDropsModule.Wire).ToArray():[],
+                        outcome.Account.Selected!.Id);
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,38,sequence,notice),token);
+                }
                 else if(outcome.Result==LocalDungeonCombatStatus.Replay)
                     bodies.AddRange(LocalQuestsModule.ProjectionPackets(outcome.Account.Selected!,outcome.Assets!,quests,inDungeon:true));
                 if(LocalOculusModule.NamedDeathRooms(outcome,context.Session.Snapshot.Get<LocalOculusState>()) is {} namedRooms)
@@ -257,6 +278,11 @@ public static class LocalDungeonCombatModule
                 if(outcome.Result==LocalDungeonCombatStatus.Accepted)
                 {
                     var character=outcome.Account.Selected!;
+                    if(outcome.Run is {Gate:37,DungeonCleared:true}&&context.Guilds is {} guilds)
+                    {
+                        await guilds.DungeonClearedAsync(character.Id,outcome.Run,token);
+                        bodies.Add((731,guilds.DungeonProgress(character.Id)));
+                    }
                     if(outcome.ExperienceAward>0||outcome.LeveledUp)
                     {
                         bodies.Add((37,LocalActorProjection.Experience(context,character)));
@@ -289,9 +315,8 @@ public static class LocalDungeonCombatModule
                 }
                 if(outcome.Result==LocalDungeonCombatStatus.Accepted&&outcome.PetGrowth is {} petGrowth)
                     bodies.Add((102,LocalPetGrowthPackets.Experience(petGrowth.Level,petGrowth.Mode,petGrowth.Experience)));
-                // Build every body before writing; replay never recalculates EXP.
-                var frames=bodies.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,p.Opcode,sequence,p.Body,compressed:p.Opcode==356)).ToArray();
-                foreach(var frame in frames)await context.SendAsync(frame,token);
+                foreach(var p in bodies)
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,p.Opcode,sequence,p.Body,compressed:p.Opcode==356),token);
                 if(outcome.DungeonClearCommitted&&outcome.DarkBoard is {} dark)
                 {
                     await LocalSemiRaidLobbyModule.SendDarkBoard(context,sequence,dark,token);
@@ -312,14 +337,14 @@ public static class LocalDungeonCombatModule
                     if(outcome.OzmaMailId!=0)
                     {
                         await LocalCommerceModule.ProjectMailAlarmAsync(context,sequence,outcome.Account,token);
-                        var message=raid.ValidSiroco
+                        var message=raid.Classic is {} classic?LocalClassicRewards.Name(classic)+"攻坚成功，奖励已发至邮箱。":raid.ValidSiroco
                             ?raid.Finished?"希洛克攻坚成功，二阶段奖励已发至邮箱。":"追击希洛克成功，一阶段奖励已发至邮箱。讨伐阶段已开放。"
                             :raid.Finished?"奥兹玛攻坚成功，二阶段奖励已发至邮箱。":"一阶段攻坚成功，奖励已发至邮箱。混沌王座已开放。";
                         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,
                             sequence,LocalServerNoticePackets.Announcement(message)),token);
-                        await LocalRaidCardsModule.StageAsync(context,sequence,outcome.OzmaMailId,token);
+                        if(raid.Classic==null)await LocalRaidCardsModule.StageAsync(context,sequence,outcome.OzmaMailId,token);
                     }
-                    if(outcome.Run is {Gate:LocalSirocoRun.Gate,DungeonCleared:true})
+                    if(outcome.Run is {Gate:LocalSirocoRun.Gate or LocalClassicRaidRun.FiendGate or LocalClassicRaidRun.PreyGate,DungeonCleared:true})
                     {
                         // 成品服希洛克：S39 后立即 N115(01 01 0001) 与 N31，客户端随后发 C117/C46 结算，
                         // C46 之后服务端才推结算与回图。此处不能提前刷新地图或回营。

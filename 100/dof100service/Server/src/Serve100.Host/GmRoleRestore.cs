@@ -107,7 +107,7 @@ internal sealed partial class GmRoleArchive
                     receipts=receipts.Add(receipt.Key,receipt);
                     revision=Math.Max(revision,receipt.Revision+1);
                 }
-                LocalReceiptEditor.Write(db,tx,snapshot with {Receipts=receipts,Revision=revision});
+                LocalReceiptEditor.Write(db,tx,snapshot,snapshot with {Receipts=receipts,Revision=revision});
             }
             result.Add(target);
         }

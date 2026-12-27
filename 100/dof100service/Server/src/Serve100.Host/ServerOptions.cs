@@ -11,6 +11,11 @@ public sealed class ServerOptions
     public bool RemoteAccess { get; set; }
     // 下发给客户端的游戏服地址（频道列表/切频道）。外网开服填公网 IP。
     public string AdvertisedAddress { get; set; } = "127.0.0.1";
+    // 原生选角在确认转普通线后，会从已缓存的目录随机挑选可用频道，
+    // 但排除 127.0.0.1。仅使用 TcpServer 已镜像到相同端口的本机地址。
+    public string GameChannelAddress => NativeGameCodec && !RemoteAccess && Address=="127.0.0.1"
+        && AdvertisedAddress=="127.0.0.1" && AliasAddresses.Contains("127.0.0.2")
+        ? "127.0.0.2" : AdvertisedAddress;
     // 外网登录 HTTP 端口（/api/register、/api/login）。0 = 关闭，单机走固定令牌的 local 账号；>0 = 多账号，游戏登录必须带 HTTP 发的令牌。
     public int HttpPort { get; set; }
     // 登录时账号不存在就自动注册。

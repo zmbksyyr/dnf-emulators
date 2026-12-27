@@ -55,6 +55,8 @@ public sealed partial class LocalCommerceCatalog
                         if(LocalPvfPotionCatalog.IsOculusStat(item))
                             _=LocalPvfGiftItemTemplates.Parse(item,false,definition,_resources.Hash(itemPath));
                         var offer=LocalPvfNpcShopCatalog.DungeonOffer(item,definition,false);
+                        // 洞察之眼的商品只收金币，带材料价格的商品不开放。
+                        if(offer.Materials.Length!=0)continue;
                         for(byte job=0;job<16;job++)
                             if(products[job].Contains(item))
                             {_dungeonNpc[(npc,shop,job,item)]=offer;supported.Add(item);}

@@ -43,7 +43,7 @@ public static class LocalMileageRules
     public static bool IsProductKey(uint key)=>key is >=1_000_000 and <=int.MaxValue;
     /// <summary>限购计数变化是否由本次新增的积分购买回执带来。</summary>
     public static bool Purchased(LocalAssetsSnapshot before,LocalAssetsSnapshot next)
-        =>next.Receipts.Any(pair=>pair.Key.StartsWith(ReceiptPrefix,StringComparison.Ordinal)&&!before.Receipts.ContainsKey(pair.Key));
+        =>LocalReceiptAdditions.Enumerate(before,next,prefix:ReceiptPrefix).Any();
     public static ImmutableDictionary<uint,LocalCashPurchaseCount> Count(ImmutableDictionary<uint,LocalCashPurchaseCount> purchases,
         LocalMileageOffer offer,DateTimeOffset now)
     {
@@ -64,7 +64,7 @@ public static class LocalMileageRules
         if(next.Mileage==before.Mileage)return;
         if(next.Mileage is <0 or >int.MaxValue)throw new InvalidDataException("Mileage is outside its native range");
         long delta=next.Mileage-before.Mileage;
-        var audits=next.Receipts.Where(pair=>pair.Key.StartsWith(ReceiptPrefix,StringComparison.Ordinal)&&!before.Receipts.ContainsKey(pair.Key)).ToArray();
+        var audits=LocalReceiptAdditions.Enumerate(before,next,prefix:ReceiptPrefix).ToArray();
         if(audits.Length==0)
         {
             if(delta>0&&next.Cera<before.Cera&&delta==Earn(before.Cera-next.Cera))return;

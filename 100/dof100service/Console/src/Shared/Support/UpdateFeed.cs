@@ -36,12 +36,13 @@ namespace Dnf100;
 /// 协议从登录器 1.0.0 起冻结：&lt;更新地址&gt;/dnf100-login/bootstrap.json
 /// 内容 {"payload":"base64(UTF-8 JSON)","sig":"base64(RSA-SHA256 PKCS#1 v1.5)"}，
 /// payload 是 {"v":1,"issued":unix秒,"minVersion","latest":{"version","url","sha256","size","notes"}}。
-/// 控制台用同一格式，路径是 dnf100-console/bootstrap.json，下载的是 zip。
+/// 三合一控制台用同一格式，路径是 dnf100-console-v4/bootstrap.json，下载的是 zip。
+/// 旧版「服务端控制台」仍在用 dnf100-console（latest 是可执行文件），不能和三合一共用。
 /// 大小或 SHA-256 与签名内容不一致时，一个字节都不替换。
 /// </summary>
 internal static class UpdateFeed
 {
-    public const string LoginProduct = "dnf100-login", ConsoleProduct = "dnf100-console";
+    public const string LoginProduct = "dnf100-login", ConsoleProduct = "dnf100-console-v4";
     static readonly HttpClient Http = new() { Timeout = Timeout.InfiniteTimeSpan };
 
     static string Meta(string key) =>

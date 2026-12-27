@@ -97,7 +97,7 @@ internal static partial class SqliteSchemaMigrations
                     operations INTEGER NOT NULL,last_value INTEGER NOT NULL,last_revision INTEGER NOT NULL);
                 """)]),
         new(NextSchemaModule.LocalEntry, "local-entry", ["local_entry_accounts", "local_entry_characters", "local_equipped_weapons", "local_weapon_assets", "local_item_assets", "local_asset_sequences", "local_shared_material_assets", "local_cash_purchases", "local_fate_exchange_purchases", "local_account_premium", "local_name_reservations", "local_account_character_services", "local_account_battle_pass", "local_character_social",
-            "native_play_policy","native_event_center_config","native_skin_dynamic_template"],
+            "native_play_policy","native_event_center_config","native_skin_dynamic_template","local_receipt_heads","local_receipt_entries","local_receipt_index"],
             [Sql(1, "创建本地账号和角色", LocalBaseSql),
              Sql(2, "增加完整房间返回点", string.Join('\n', ReturnFields.Select(field =>
                  $"ALTER TABLE local_entry_characters ADD COLUMN {field} INTEGER NULL CHECK({field} BETWEEN 0 AND {(field == "return_direction" ? 7 : 65535)});"))),
@@ -207,7 +207,9 @@ internal static partial class SqliteSchemaMigrations
                 CREATE TABLE native_skin_dynamic_template(
                     template INTEGER PRIMARY KEY CHECK(template BETWEEN 1 AND 4294967294));
                 """),
-             new(40,"开放勋章栏后半区并归位旧守护珠",UpgradeFlagGemInventoryAsync)])
+             new(40,"开放勋章栏后半区并归位旧守护珠",UpgradeFlagGemInventoryAsync),
+             new(41,"按角色和业务键独立存储永久回执",UpgradeReceiptEntriesAsync),
+             new(42,"分离永久回执的校验索引和历史正文",SqliteReceiptIndex.UpgradeAsync)])
     ];
 
     private static SqliteSchemaMigration Sql(int version, string name, string sql) =>

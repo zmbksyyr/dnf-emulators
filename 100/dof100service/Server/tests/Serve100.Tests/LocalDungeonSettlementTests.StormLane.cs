@@ -22,9 +22,9 @@ internal static partial class LocalDungeonSettlementTests
         public LocalTownPoint? RoomExit(ushort t,ushort a,byte l)=>null;
         public int? DungeonGate(ushort t,ushort a)=>182;
     }
-    private static async Task<Fixture> StormFixture(string name,Guid? owner=null)
+    private static async Task<Fixture> StormFixture(string name,Guid? owner=null,ILocalAssetCarryPolicy? carryPolicy=null)
     {
-        var f=await Seed(name,owner:owner);
+        var f=await Seed(name,owner:owner,carryPolicy:carryPolicy);
         var character=f.Account.Selected! with {Level=100,Gameplay=f.Account.Selected!.Gameplay with
             {Quests=LocalQuestState.Empty with {Cleared=ImmutableDictionary<ushort,byte>.Empty.Add(12172,1)},
                 Progression=f.Account.Selected.Gameplay.Progression with {Fatigue=156,FatigueDay=LocalProgressionRules.DayKey(DateTimeOffset.UtcNow)}}};
@@ -111,14 +111,20 @@ internal static partial class LocalDungeonSettlementTests
         }
         var recentAssets=coldAssets with {Receipts=history,Revision=coldAssets.Revision+8};
         var recent=LocalStormLaneRules.Recent(recentAssets);Check.Equal(7,recent.Length);Check.True(!recent.Contains(LocalStormLaneRules.NormalIds[0]));
-        for(uint seed=0;seed<132;seed++)Check.True(!recent.Contains(LocalStormLaneRules.Choose(LocalStormLaneRules.NormalIds,recentAssets,seed)));
-        int hidden=0;
-        for(uint seed=0;seed<100;seed++)
+        byte rate=catalog.GetForCharacter(182,100000003,character,0,[],4)!.StormHiddenRate;
+        for(uint seed=0;seed<132;seed++)Check.True(!recent.Contains(LocalStormLaneRules.Choose(LocalStormLaneRules.NormalIds,recentAssets,seed,rate)));
+        foreach(int expected in new[]{0,10,37,100})
         {
-            uint route=LocalStormLaneRules.Choose(LocalStormLaneRules.AllIds,recentAssets,seed);
-            Check.True(!recent.Contains(route));if(LocalStormLaneRules.Hidden(route))hidden++;
+            var changed=StormLaneTests.Catalog(StormLaneTests.Routes.Replace("\n10\n",$"\n{expected}\n",StringComparison.Ordinal));
+            byte changedRate=changed.GetForCharacter(182,100000003,character,0,[],4)!.StormHiddenRate;
+            int hidden=0;
+            for(uint seed=0;seed<100;seed++)
+            {
+                uint route=LocalStormLaneRules.Choose(LocalStormLaneRules.AllIds,recentAssets,seed,changedRate);
+                Check.True(!recent.Contains(route));if(LocalStormLaneRules.Hidden(route))hidden++;
+            }
+            Check.Equal(expected,hidden);
         }
-        Check.Equal(10,hidden);
     }
     private static LocalDungeonDeathCommand StormAttributedDeath(uint actor,ushort player)
     {
@@ -139,6 +145,35 @@ internal static partial class LocalDungeonSettlementTests
         BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(43),1);
         StormAttributedDeath(actor,player).CompleteBody.AsSpan(31,14).CopyTo(body.AsSpan(45));
         return new(actor,player,body.ToImmutableArray());
+    }
+    internal static async Task StormLaneAssistedOre()
+    {
+        var f=await StormFixture("storm-assisted-ore");
+        // 用真实矿怪与地图编号替换合成首房，保留选路、入场和击杀回执。
+        var catalog=LocalDungeonCatalog.ParseStormLaneResources(StormLaneTests.World,StormLaneTests.Routes,
+            id=>StormLaneTests.ReadDungeon(id).Replace("`map` 0 0 1 ","`map` 0 0 100000092 ",StringComparison.Ordinal),
+            id=>id==100000092?StormLaneTests.Map(1).Replace("1 1 -1","50001 1 -1",StringComparison.Ordinal):StormLaneTests.ReadMap(id),
+            _=>true,_=>StormLaneTests.Cleanup,StormLaneTests.StormText);
+        var entry=new LocalDungeonExecutor(f.Store,new StormTowns(),catalog,new FoundationExecutor(),f.Store,f.Quests,true);
+        f.Apply(await entry.ExecuteAsync(new LocalDungeonEnterCommand(100000003,true,0){Difficulty=4},f.Context,default));
+        f.Apply(await entry.ExecuteAsync(new LocalDungeonLoadedCommand(),f.Context,default));
+        var room=f.Run.Room!;Check.Equal(100000092U,room.MapId);
+        var drops=new ConfirmationDrops();
+        var combat=new LocalDungeonCombatExecutor(f.Store,f.Quests,new LocalGameplayRulesTests.ProgressionCatalog(),new Exp(),
+            new FoundationExecutor(),true,drops,questItems:id=>id==LocalAmalgamation.Iolite
+                ?new LocalItemTemplate(id,LocalItemKind.Stackable,121,176,ushort.MaxValue,uint.MaxValue,0,1,ushort.MaxValue,new('B',64)):null);
+        var hit=Report(402,ushort.MaxValue,0,(0x0111,f.Account.Selected!.Id,180,24,0));
+        Check.True(LocalDungeonCombatRules.PlayerAssistedKill(hit,room.Monsters[0],f.Run.CharacterId));
+        var accepted=(LocalDungeonCombatOutcome)f.Apply(await combat.ExecuteAsync(hit,f.Context,default)).Outcome!;
+        Check.Equal(LocalDungeonCombatStatus.Accepted,accepted.Result);
+        var rewards=LocalDungeonCombatRules.ReadCommittedDeath(f.Account,f.Assets,f.Run,room,402).Drops;
+        Check.Equal(2,rewards.Length);Check.Equal(37U,rewards[0].Reward.Gold);
+        Check.Equal(LocalAmalgamation.Iolite,rewards[1].Reward.Template!.TemplateId);Check.Equal(1U,rewards[1].Reward.StackCount);
+        var revision=f.Assets.Revision;
+        var replay=(LocalDungeonCombatOutcome)f.Apply(await combat.ExecuteAsync(hit,f.Context,default)).Outcome!;
+        Check.Equal(LocalDungeonCombatStatus.Replay,replay.Result);Check.Equal(revision,f.Assets.Revision);
+        Check.True(rewards.Select(r=>r.ObjectKey).SequenceEqual(replay.Drops.Select(r=>r.ObjectKey)));
+        Check.Equal(1,drops.Actors.Count);
     }
     internal static async Task StormLaneAttributedCleanup()
     {

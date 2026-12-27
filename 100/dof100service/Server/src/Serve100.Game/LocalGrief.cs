@@ -6,6 +6,8 @@ namespace Serve100.Game;
 /// <summary>Native per-floor required-item row of etc/towerofgrief.etc's floor dungeon.
 /// Mode 1 rows are the paid re-entry invitations after the daily free entries.</summary>
 public sealed record LocalGriefTicket(uint Item,uint Count,byte Mode);
+public readonly record struct LocalGriefChoice(uint Item,uint Weight,uint Quantity);
+public sealed record LocalGriefSlot(string Slot,ImmutableArray<LocalGriefChoice> Choices);
 /// <summary>Permanent admission of one Grief tower run. The client's selected tower
 /// dungeon is retained separately from the floor dungeon actually started.</summary>
 public sealed record LocalGriefEntry(string Policy,ushort Character,Guid Run,uint RequestedDungeon,int Floor,uint Dungeon,long Day,uint Seed,string Hash,uint Ticket);
@@ -170,6 +172,6 @@ public static class LocalGriefRules
         string key=ClearKey(run.RunId);
         if(assets.Receipts.ContainsKey(key))throw new InvalidDataException("Grief floor clear receipt already exists");
         var clear=new LocalGriefClear(run.RunId,run.CharacterId,definition.GriefFloor,definition.Id,EntryKey(run.RunId),death);
-        return assets with {Receipts=assets.Receipts.Add(key,new(key,JsonSerializer.Serialize(clear),"floor-cleared"))};
+        return LocalReceiptAdditions.Append(assets,new(key,JsonSerializer.Serialize(clear),"floor-cleared"));
     }
 }

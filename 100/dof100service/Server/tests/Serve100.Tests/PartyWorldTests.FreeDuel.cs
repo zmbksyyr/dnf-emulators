@@ -27,7 +27,7 @@ internal static partial class PartyWorldTests
         Check.True(!LocalFreeDuelPackets.Valid(50,create[..^1]));
         Check.True(!LocalFreeDuelPackets.Valid(51,join[..^1]));
         Check.True(!LocalFreeDuelPackets.Valid(51,Hex("3412 01 00000000")));
-        foreach(var (opcode,length) in new (ushort,int)[]{(52,2),(53,1),(54,1),(55,12),(56,32),(57,0),(58,78),(59,2)})
+        foreach(var (opcode,length) in new (ushort,int)[]{(52,2),(53,1),(54,1),(55,2),(55,5),(55,12),(56,32),(57,0),(58,70),(58,78),(59,2)})
         {
             Check.True(LocalFreeDuelPackets.Valid(opcode,new byte[length]));
             Check.True(!LocalFreeDuelPackets.Valid(opcode,new byte[length+1]));
@@ -115,6 +115,13 @@ internal static partial class PartyWorldTests
         Check.Equal((int)toGuest,fromGuest.RemoteEndPoint.Port);Check.Equal((int)toHost,fromHost.RemoteEndPoint.Port);
         Check.True(directory.Mates(firstKey,secondKey)&&directory.Mates(secondKey,firstKey));
         Clear();
+        await Send(host,52,[0,3]);Check.True(!Has(host,43));
+        await Send(guest,52,[1,3]);Check.Equal((byte)3,Notice(host,43)[5]);
+        Clear();await Send(host,54,[1]);Check.Equal((byte)4,Notice(host,43)[9]);
+        Clear();await Send(guest,53,[1]);await Send(host,53,[1]);Check.True(!Has(host,44)&&!Has(host,45));
+        Clear();await Send(host,54,[2]);Check.Equal((byte)3,Notice(host,43)[9]);
+        Clear();await Send(guest,52,[1,2]);Check.Equal((byte)2,Notice(host,43)[5]);
+        Clear();
         await Send(host,53,[1]);
         Check.True(!Has(host,45)&&!Has(guest,45));
         Clear();
@@ -153,6 +160,16 @@ internal static partial class PartyWorldTests
         foreach(var p in new[]{host,guest})Check.Equal((byte)1,Notice(p,42)[2]);
 
         Clear();
+        foreach(int length in new[]{2,5})
+        {
+            await Send(guest,53,[1]);await Send(host,53,[1]);Clear();
+            var shortDeath=new byte[length];BinaryPrimitives.WriteUInt16LittleEndian(shortDeath,guest.Actor);
+            await Send(host,55,shortDeath);Check.True(!Has(host,46));
+            await Send(guest,55,shortDeath);Check.Bytes([1,0],Notice(host,46));
+            await Send(host,58,new byte[70]);await Send(guest,58,new byte[78]);
+            Check.Equal((byte)2,Notice(host,47)[10]);
+            await Send(host,57,[]);await Send(guest,57,[]);Clear();
+        }
         await Send(guest,52,[1,0xFE]);
         Check.True(Has(host,43));
         Check.True(!directory.Mates(firstKey,secondKey)&&!directory.Mates(secondKey,firstKey));

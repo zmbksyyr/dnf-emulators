@@ -14,6 +14,11 @@ public sealed class LocalOzmaGuide(ILocalDungeonCatalog catalog,LocalGmPolicy po
     internal ILocalRaidAuctionCatalog? AuctionCatalog=>catalog as ILocalRaidAuctionCatalog;
     public bool FreeSiroco(LocalAccountSnapshot account,LocalRaidState raid)
         =>raid is {ValidSiroco:true,Siroco.Single:true}&&account.Account==LocalAccountSnapshot.LocalAccount&&policy.CanUse(account.Account);
+    public bool ClassicReady(LocalAccountSnapshot account,LocalChannelState channel,LocalRaidState raid)
+        =>raid is {ValidClassic:true,Classic:{} run}&&LocalClassicRewards.InLobby(channel,run)
+        &&account.Selected is {Gameplay.Initialized:true} actor&&LocalRaid.Eligible(channel.Kind,actor)
+        &&catalog.ClassicPrize(run.Prey,run.Single)!=null
+        &&(raid.Timer!=null||run.Available(0).Any(id=>catalog.ClassicRaidDungeon(id)!=null));
     public bool SirocoReady(LocalAccountSnapshot account,LocalChannelState channel,LocalRaidState raid)
         =>raid is {ValidSiroco:true,Siroco:{} run}&&(raid.Key&0xffff) is >0 and <65535
         &&account is {Phase:LocalEntryPhase.TownReady,Selected:{Level:>=100,Gameplay.Initialized:true} character}
@@ -48,10 +53,10 @@ public sealed record LocalRaidTimer(long Origin,uint StartedAt,int Reported)
     public bool Running=>Reported>=0;
     public static LocalRaidTimer Begin(TimeProvider time)=>new(time.GetTimestamp(),0,-1);
     public int Elapsed(TimeProvider time)=>(int)Math.Clamp(time.GetElapsedTime(Origin).TotalSeconds,0,Duration);
-    public bool Due(TimeProvider time)=>Running?Reported<Duration&&Elapsed(time)>=Reported+5:Elapsed(time)>=3;
-    public LocalRaidTimer? Advance(TimeProvider time)
+    public bool Due(TimeProvider time,int preparation=3)=>Running?Reported<Duration&&Elapsed(time)>=Reported+5:Elapsed(time)>=preparation;
+    public LocalRaidTimer? Advance(TimeProvider time,int preparation=3)
     {
-        if(!Due(time))return null;
+        if(!Due(time,preparation))return null;
         if(!Running)return new(time.GetTimestamp(),checked((uint)time.GetUtcNow().ToUnixTimeSeconds()),0);
         return this with {Reported=Elapsed(time)/5*5};
     }

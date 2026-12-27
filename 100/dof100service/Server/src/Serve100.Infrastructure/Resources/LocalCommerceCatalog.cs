@@ -12,6 +12,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     private readonly Dictionary<(uint Npc,uint Shop,byte Job,uint Item),LocalNpcOffer> _npc=[];
     private readonly HashSet<(uint Npc,uint Shop)> _dungeonShops=[];
     private readonly Dictionary<(uint Npc,uint Shop,byte Job,uint Item),LocalNpcOffer> _dungeonNpc=[];
+    private readonly Dictionary<uint,LocalNpcOffer> _emergencyCubes=[];
     private readonly Dictionary<uint,LocalCashOffer> _cash=[];
     private readonly Dictionary<uint,uint> _sale=[];
     private readonly Dictionary<uint,LocalDisassemblyRecipe> _disassembly=[];
@@ -50,13 +51,19 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     public IReadOnlyDictionary<uint,LocalCashPurchasePolicy> CashPurchasePolicies {get;private set;}=ImmutableDictionary<uint,LocalCashPurchasePolicy>.Empty;
     public IReadOnlyDictionary<uint,uint> CharacterCashPurchaseLimits {get;private set;}=ImmutableDictionary<uint,uint>.Empty;
     public IReadOnlyDictionary<uint,LocalCashPurchasePolicy> CharacterCashPurchasePolicies {get;private set;}=ImmutableDictionary<uint,LocalCashPurchasePolicy>.Empty;
-    public ImmutableArray<uint> TemplateIds=>_npc.Values.Concat(_dungeonNpc.Values).SelectMany(o=>o.Materials.Select(m=>m.TemplateId).Append(o.TemplateId)).Concat(_cash.Values.Where(o=>o.TargetBagExpansion==0 && o.TargetPersonalCargoCapacity==0 && o.TargetAccountCargoCapacity==0 && o.TargetAvatarExpansion==0 && o.NameTag is null && !o.RevivalCoins && o.PetTemplate is null && o.Premium is null && o.BattlePass is null && o.SkillStyle is null).Select(o=>o.TemplateId))
+    public ImmutableArray<uint> TemplateIds=>_npc.Values.Concat(_dungeonNpc.Values).Concat(_emergencyCubes.Values).SelectMany(o=>o.Materials.Select(m=>m.TemplateId).Append(o.TemplateId)).Concat(_cash.Values.Where(o=>o.TargetBagExpansion==0 && o.TargetPersonalCargoCapacity==0 && o.TargetAccountCargoCapacity==0 && o.TargetAvatarExpansion==0 && o.NameTag is null && !o.RevivalCoins && o.PetTemplate is null && o.Premium is null && o.BattlePass is null && o.SkillStyle is null).Select(o=>o.TemplateId))
         .Concat(_packages.Values.SelectMany(package=>package.Contents.Select(r=>r.Template.TemplateId)))
         .Concat(SeriaExchange is {} seria?new[]{seria.Product.TemplateId,seria.Material.TemplateId}:Array.Empty<uint>())
         .Concat(GiftTemplateIds)
         .Concat(_cash.Values.SelectMany(offer=>offer.BonusItems.Select(bonus=>bonus.TemplateId)))
         .Concat(_disassembly.Values.SelectMany(r=>r.Additional.Append(r.Cube).Append(r.Expanded).Where(id=>id!=0))).Distinct().ToImmutableArray();
-    public LocalCommerceCatalog(PvfResourceProvider resources)=>_resources=new(resources);
+    private readonly Lazy<LocalEpicPieceCatalog>? _epicPieces;
+    public LocalCommerceCatalog(PvfResourceProvider resources)
+    {
+        _resources=new(resources);
+        _epicPieces=new(()=>new(resources));
+    }
+    public (uint Piece,uint Count)? DisassemblyPieces(uint template,Random random)=>_epicPieces?.Value.Roll(template,random);
     public static LocalCommerceCatalog Parse(IReadOnlyDictionary<string,string> texts,IReadOnlyDictionary<string,IReadOnlyDictionary<long,string>> indices)
         =>new(new CommerceResourceTexts(texts,indices));
     private LocalCommerceCatalog(CommerceResourceTexts resources)=>_resources=resources;
@@ -66,59 +73,63 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         var supported=new HashSet<uint>();
         PrepareTownMerchants(supported);
         PrepareOculusMerchants(supported);
-        // Only the matched native clear-visible Delilah role is admitted.
-        // Placement remains a fact of the current parsed dungeon room.
-        if(_resources.TryResolve("npc",1000) is {} delilahPath)
+        PrepareEmergencyCubes(supported);
+        PrepareQuickRepair();
+        // [visible on dungeon clear] 是通关后动态出现的商店，不要求地图再放一份 NPC。
+        foreach(var (idKey,npcPath) in _resources.OptionalIndex("npc").OrderBy(pair=>pair.Key))
         {
-            string npcScript=_resources.Text(delilahPath);
-            var roles=Regex.Matches(CommerceResourceTexts.Block(npcScript,"role"),@"`\[simple shop\]`\s+(\d+)",RegexOptions.IgnoreCase);
-            if(CommerceResourceTexts.Section(npcScript,"visible on dungeon clear").Trim()=="1")
-                foreach(Match role in roles)
-                {
-                    uint shop=uint.Parse(role.Groups[1].Value,System.Globalization.CultureInfo.InvariantCulture);
-                    if(shop!=1000)continue;
-                    string script=_resources.Text(_resources.Resolve("itemshop",shop));
-                    if(CommerceResourceTexts.Section(script,"NPC").Trim()!="1000")continue;
-                    // Validate the closed shop grammar even when no product is supported.
-                    try{LocalPvfNpcShopCatalog.ParseProducts(script,0);}catch(InvalidDataException){continue;}
-                    _dungeonShops.Add((1000,shop));
-                    var purchases=new Dictionary<uint,LocalNpcOffer?>();
-                    var purchaseTemplates=new Dictionary<(uint Item,bool Product),LocalItemTemplate>();
-                    for(byte job=0;job<16;job++)
-                        foreach(long id in LocalPvfNpcShopCatalog.ParseProducts(script,job))
+            if(idKey is <=0 or >uint.MaxValue || _resources.OptionalText(npcPath) is not {} npcScript
+                || !npcScript.Contains("[visible on dungeon clear]",StringComparison.OrdinalIgnoreCase)
+                || CommerceResourceTexts.Section(npcScript,"visible on dungeon clear").Trim()!="1")continue;
+            uint npc=(uint)idKey;
+            var roles=Regex.Matches(CommerceResourceTexts.Block(npcScript,"role"),@"`\[simple shop\]`\s+(\d+)(?=\s|$)",RegexOptions.IgnoreCase);
+            foreach(Match role in roles)
+            {
+                if(!uint.TryParse(role.Groups[1].Value,out uint shop)||shop==0
+                    ||_resources.TryResolve("itemshop",shop) is not {} path || _resources.OptionalText(path) is not {} script
+                    ||CommerceResourceTexts.Section(script,"NPC").Trim()!=npc.ToString(CultureInfo.InvariantCulture)
+                    ||!_dungeonShops.Add((npc,shop)))continue;
+                // 出售和修理不读取货架，货架上未支持的购买条件只影响买入。
+                HashSet<long>[] stock;
+                try{stock=Enumerable.Range(0,16).Select(job=>LocalPvfNpcShopCatalog.ParseProducts(script,job)).ToArray();}
+                catch(InvalidDataException ex){_townGaps.Add(new(npc,shop,path,ex.Message));continue;}
+                var purchases=new Dictionary<uint,LocalNpcOffer?>();
+                var purchaseTemplates=new Dictionary<(uint Item,bool Product),LocalItemTemplate>();
+                for(byte job=0;job<16;job++)
+                    foreach(long id in stock[job])
+                    {
+                        try
                         {
-                            try
+                            uint item=(uint)id;
+                            if(!purchases.TryGetValue(item,out var offer))
                             {
-                                uint item=(uint)id;
-                                if(!purchases.TryGetValue(item,out var offer))
+                                try
                                 {
-                                    try
-                                    {
-                                        bool equipment=_resources.TryResolve("equipment",id) is {};
-                                        string definition=_resources.Text(_resources.Resolve(equipment?"equipment":"stackable",id));
-                                        offer=LocalPvfNpcShopCatalog.DungeonOffer(item,definition,equipment);
-                                        if(offer.Materials.Length==0)offer=UpgradeNpcPurchase(offer,purchaseTemplates);
-                                    }
-                                    catch(InvalidDataException){offer=ReadNpcPurchase(item,purchaseTemplates);}
-                                    purchases.Add(item,offer);
+                                    bool equipment=_resources.TryResolve("equipment",id) is {};
+                                    string definition=_resources.Text(_resources.Resolve(equipment?"equipment":"stackable",id));
+                                    offer=LocalPvfNpcShopCatalog.DungeonOffer(item,definition,equipment);
+                                    if(offer.Materials.Length==0)offer=UpgradeNpcPurchase(offer,purchaseTemplates);
                                 }
-                                if(offer is null)continue;
-                                foreach(var material in offer.Materials)
-                                    if(_resources.TryResolve("equipment",material.TemplateId) is not null || _resources.TryResolve("stackable",material.TemplateId) is null)
-                                        throw new InvalidDataException("Dungeon shop purchase material is not stackable");
-                                _dungeonNpc[(1000,shop,job,(uint)id)]=offer;supported.Add((uint)id);
-                                foreach(var material in offer.Materials)supported.Add(material.TemplateId);
+                                catch(InvalidDataException){offer=ReadNpcPurchase(item,purchaseTemplates);}
+                                purchases.Add(item,offer);
                             }
-                            catch(InvalidDataException ex)
+                            if(offer is null)continue;
+                            foreach(var material in offer.Materials)
+                                if(_resources.TryResolve("equipment",material.TemplateId) is not null || _resources.TryResolve("stackable",material.TemplateId) is null)
+                                    throw new InvalidDataException("Dungeon shop purchase material is not stackable");
+                            _dungeonNpc[(npc,shop,job,item)]=offer;supported.Add(item);
+                            foreach(var material in offer.Materials)supported.Add(material.TemplateId);
+                        }
+                        catch(InvalidDataException ex)
+                        {
+                            if(!purchases.ContainsKey((uint)id))
                             {
-                                if(!purchases.ContainsKey((uint)id))
-                                {
-                                    purchases.Add((uint)id,null);
-                                    _npcProductGaps.Add(new(1000,shop,(uint)id,_resources.Resolve("itemshop",shop),ex.Message));
-                                }
+                                purchases.Add((uint)id,null);
+                                _npcProductGaps.Add(new(npc,shop,(uint)id,path,ex.Message));
                             }
                         }
-                }
+                    }
+            }
         }
         var cashCatalog=new LocalPvfCashShopCatalog(_resources);
         foreach(uint commodity in cashCatalog.Commodities)
@@ -171,6 +182,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
             _cash.Add(offer.Commodity,offer);supported.Add(offer.TemplateId);
             foreach(var coupon in offer.RequiredCouponTemplates)supported.Add(coupon.TemplateId);
         }
+        LocalPvfCashPackageCatalog.BindAutumnGifts(_resources,_giftBoxes,_cash);
         var limits=ImmutableDictionary.CreateBuilder<uint,uint>();
         foreach(var offer in LocalPvfCashOwlCatalog.Prepare(_resources,_giftBoxes,_cash.Keys.ToHashSet()))
         {_cash.Add(offer.Commodity,offer);supported.Add(offer.TemplateId);}
@@ -223,6 +235,19 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
             PreheatItem(3340);
         _prepared=true;return _npc.Count+_dungeonNpc.Count+_cash.Count;
     }
+    // 商品取自商店 280，单价取自客户端显示价格所用的同一张表；两处都有的才出售。
+    private void PrepareEmergencyCubes(HashSet<uint> supported)
+    {
+        if(_resources.TryResolve("itemshop",LocalEmergencyCubeRules.Shop) is not {} path
+            ||_resources.OptionalText("etc/serverparameter_chn.etc") is not {} parameters)return;
+        var prices=CommerceResourceTexts.Numbers(CommerceResourceTexts.Block(parameters,"emergency consumable shop")).Chunk(2)
+            .ToDictionary(row=>checked((uint)row[0]),row=>checked((uint)row[1]));
+        foreach(double id in CommerceResourceTexts.Numbers(CommerceResourceTexts.Block(_resources.Text(path),"item list")))
+            if(prices.TryGetValue(checked((uint)id),out uint price)&&price>0)
+            {_emergencyCubes.Add((uint)id,new((uint)id,price,false));supported.Add((uint)id);}
+    }
+    public LocalNpcOffer ResolveEmergencyCube(uint template)
+    {Ready();return _emergencyCubes.GetValueOrDefault(template)??throw new InvalidDataException("Emergency cube shop does not sell this product");}
     // Explicit startup preload also covers already saved ordinary instances and reward inputs.
     public void PreheatItem(uint id)
     {
@@ -275,29 +300,22 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         if(_townScenes is null || !_townScenes.HasNpc(character,npc) || !_merchantNpcs.Contains(npc) || !_visibility!.Allows(character,npc))
             throw new InvalidDataException("NPC is absent, hidden or current area/story phase is not eligible");
     }
-    public void RequireSale(LocalCharacter character,uint npc,uint shop)
+    public void RequirePurchaseShop(LocalCharacter character,uint npc,uint shop)
     {
         Ready();
-        if(_townShops.TryGetValue((npc,shop),out var placements)
-            && placements.Any(placed=>_townScenes!.HasNpc(character,placed)&&_visibility!.Allows(character,placed)))
-            return;
-        // The native shop window can carry an event/dynamic shop identity that
-        // has no PVF itemshop resource (the Fate merchant sends 400001221 while
-        // its role binds 400000197). Do not use this fallback for a known
-        // shop owned by a different NPC or an actor with no shop role.
-        if(shop is <400000000 or >=500000000 || _resources.OptionalIndex("itemshop").ContainsKey(shop)
-            || _townScenes is null || !_townScenes.HasNpc(character,npc) || !_repairNpcs.Contains(npc)
-            || !_visibility!.Allows(character,npc))
+        if(LocalRaidShopRules.Contains(npc,shop))return;
+        if(!_townShops.TryGetValue((npc,shop),out var placements)
+            || !placements.Any(placed=>_townScenes!.HasNpc(character,placed)&&_visibility!.Allows(character,placed)))
             throw new InvalidDataException("Shop wire NPC has no visible qualified placement in the current area/story phase");
     }
     public void RequireDisassembly(LocalCharacter character,uint npc)
     {
-        RequireNpc(character,npc);
+        Ready();
         if(!_disassemblers.Contains(npc))throw new InvalidDataException("NPC has no ordinary disassembly role");
     }
     public LocalNpcOffer ResolveNpc(LocalCharacter character,uint npc,uint shop,uint template)
     {
-        RequireSale(character,npc,shop);
+        RequirePurchaseShop(character,npc,shop);
         return QualifiedPurchase(character,_npc.GetValueOrDefault((npc,shop,character.Job,template))
             ??throw new InvalidDataException("NPC/shop/job/product is unavailable or has unsupported rules"));
     }
@@ -322,14 +340,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         // A static NPC row must never bypass this exact actual-dungeon binding.
         if(npc is 100000277 or 400001123)
             return _oculusDungeonShops.Contains((dungeon.Id,npc,shop));
-        if(!_dungeonShops.Contains((npc,shop)))return false;
-        if(room.NpcTemplates.Contains(npc))return true;
-        // The matched client exposes Delilah after quest3170 clears map57918,
-        // although that map has no static NPC row. Keep this observed exception
-        // scoped to its exact quest maze and boss room; run/clear gates stay in Game.
-        return npc==1000 && dungeon.Id==13 && dungeon.MazeIndex==2
-            && dungeon.QuestConnections.SetEquals(new ushort[]{3170})
-            && room.MapId==57918 && room.X==dungeon.BossX && room.Y==dungeon.BossY;
+        return _dungeonShops.Contains((npc,shop)) && (dungeon.IsBossRoom(room)||room.NpcTemplates.Contains(npc));
     }
     public LocalNpcOffer ResolveDungeonNpc(LocalCharacter character,LocalDungeonDefinition dungeon,LocalDungeonRoom room,uint npc,uint shop,uint template)
     {

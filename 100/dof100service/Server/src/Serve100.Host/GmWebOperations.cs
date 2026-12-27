@@ -73,8 +73,8 @@ public sealed partial class GmWebService
         return Error("操作没有完成："+error.Message,503);
     }
 
-    private static IEnumerable<(LocalDungeonRoom Room,LocalDungeonMonster Monster)> Hostile(LocalDungeonDefinition definition)
-        =>LocalDungeonNavigation.OrderedRooms(definition).SelectMany(room=>room.Monsters.Select(monster=>(room,monster)))
+    private static IEnumerable<(LocalDungeonRoom Room,LocalDungeonMonster Monster,int Index)> Hostile(LocalDungeonDefinition definition)
+        =>LocalDungeonNavigation.OrderedRooms(definition).SelectMany(room=>room.Monsters.Select((monster,index)=>(room,monster,index)))
             .Where(row=>row.monster.BlocksRoom&&!row.monster.Dummy);
     private DungeonRow[] DungeonRows()
     {
@@ -128,11 +128,11 @@ public sealed partial class GmWebService
         else
         {
             // 通关首领掉落只在首领房生效，同一怪物优先取首领房那一只。
-            var source=definitions.SelectMany(value=>Hostile(value).Select(spawn=>(Definition:value,spawn.Room,spawn.Monster)))
+            var source=definitions.SelectMany(value=>Hostile(value).Select(spawn=>(Definition:value,spawn.Room,spawn.Monster,spawn.Index)))
                 .Where(value=>value.Monster.Code==code&&value.Monster.Level==level&&Math.Min(value.Monster.Type,(byte)3)==type)
                 .OrderByDescending(value=>value.Room.X==value.Definition.BossX&&value.Room.Y==value.Definition.BossY).FirstOrDefault();
             if(source.Definition is null)throw new InvalidDataException("这个难度下没有该怪物，请刷新列表。");
-            preview=Drops.Preview(source.Definition,source.Room,source.Monster);
+            preview=Drops.Preview(source.Definition,source.Room,source.Monster,source.Index);
             if(WorldDrops is not null)preview=preview with {Items=preview.Items.AddRange(WorldDrops.Preview(source.Definition,source.Monster))};
             lastPreview=(key,preview);
         }

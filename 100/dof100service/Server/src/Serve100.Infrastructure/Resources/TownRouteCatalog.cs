@@ -31,7 +31,8 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
         {
             if (Blocked || level < Level) return false;
             if (character is null) return Unconditional;
-            bool Cleared(ushort id) => character.Gameplay.Quests.Cleared.GetValueOrDefault(id) != 0;
+            bool Cleared(ushort id) => character.Gameplay.Quests.Cleared.GetValueOrDefault(id) != 0
+                || id==LocalOperationHope.Quest && LocalOperationHope.StoryEntrance(character);
             return All.All(Cleared) && (Any.IsEmpty || Any.Any(Cleared)) && !Except.Any(Cleared)
                 && (Started.IsEmpty||Started.Any(id=>Cleared(id) || character.Gameplay.Quests.Active.ContainsKey(id)));
         }
@@ -490,6 +491,28 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
     public bool AllowsPosition(ushort town, ushort area, byte level, ushort x, ushort y) => Position(Current(), new(town, area), level, x, y, null);
     public bool AllowsPosition(LocalCharacter character, LocalTownPoint point) =>
         Position(Current(), new(point.Town, point.Area), character.Level, point.X, point.Y, character);
+    // 同一 NPC 可能同时在主线和团本城镇。按任务可进入等级和前置任务区分基础地图。
+    internal (ushort Town,ushort Area) QuestNpcArea(uint npc,LocalQuestDefinition parent)
+    {
+        var snapshot=Current();
+        var matches=snapshot.Areas.Values.Where(area=>!area.Permission.Blocked
+            &&snapshot.Maps.TryGetValue(area.Path,out var map)&&map.Npcs.Any(p=>p.Id==npc)).ToArray();
+        if(matches.Length>1)
+        {
+            var required=parent.Required.SelectMany(group=>group).ToHashSet();
+            var linked=matches.Where(area=>area.Permission.All.Any(required.Contains)||area.Permission.Any.Any(required.Contains)).ToArray();
+            if(linked.Length!=0)matches=linked;
+            else
+            {
+                var story=matches.Where(area=>area.Permission.Level<=parent.MinimumLevel
+                    &&(!area.Permission.All.IsEmpty||!area.Permission.Any.IsEmpty)).ToArray();
+                matches=story.Length!=0?story:matches.Where(area=>area.Permission.Level<=parent.MinimumLevel).ToArray();
+            }
+        }
+        if(matches.Length!=1)throw new InvalidDataException($"NPC range requires a unique story placement for NPC {npc}");
+        return (matches[0].Key.Town,matches[0].Key.Area);
+    }
+
     public bool HasNpc(LocalCharacter character, LocalQuestNpcRangeTarget target)
     {
         var snapshot = Current();

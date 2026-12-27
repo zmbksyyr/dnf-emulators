@@ -17,6 +17,7 @@ internal static class WeeklyMissionTests
     {
         yield return("WeeklyMission EV2615 goals, points cap, Thursday reset and three-character limit",Rules);
         yield return("WeeklyMission EV2615 clear facts carry one dungeon per run",Facts);
+        yield return("Return dungeon real settlement ten clears separate from attendance welcome and tier claim",ReturnDungeon);
         yield return("WeeklyMission EV2615 C1917 length selection leaves fate C1919 untouched",Lengths);
         yield return("WeeklyMission EV2615 N2110 fixed layout",Layout);
         yield return("WeeklyMission EV2615 progress, mailed reward, duplicate claim and next week",Flow);
@@ -89,6 +90,82 @@ internal static class WeeklyMissionTests
         Check.True(Collect(("dungeon-death:a",new{Dungeon=100002669u},new{DungeonCleared=true})).Length==0);
         Check.True(Collect(("dungeon-settlement:v1:a:result",new{Dungeon=100002669u},new{})).SequenceEqual([new(Clear,1,100002669)]));
         Check.True(Collect((LocalDungeonSpecialRewardRules.Key(20261222,2,100000180),new{},new{})).SequenceEqual([new(7,1,100000179)]));
+        foreach(uint dungeon in new uint[]{5356,5003,291100339,291100364,291100397})
+        {
+            var run=new LocalClassicRaidRun(dungeon>10000,true);
+            var input=new{Dungeon=dungeon};
+            var key=LocalClassicRewards.Key(Guid.NewGuid());
+            foreach(bool finished in new[]{false,true})
+            {
+                var result=new{Finished=finished};
+                var after=With(f.Assets,(key,input,result),(LocalClassicRewards.Daily(run,At(22)),input,result),
+                    (LocalClassicRewards.Weekly(run,At(22),1),input,result));
+                var facts=LocalActivityFacts.Collect(f.Account,f.Assets,f.Account.Selected!,after,null,null);
+                Check.Equal(finished?1:0,facts.Count(x=>x.Type==20));
+                Check.Equal(finished?1:0,P(LocalWeeklyMissionRules.Apply(new(),facts),3));
+                Check.True(LocalActivityFacts.Collect(f.Account,after,f.Account.Selected!,after,null,null).IsEmpty);
+            }
+        }
+    }
+    private sealed class RecommendedCatalog:ILocalActivityCatalog
+    {
+        public bool Recommended(uint dungeon,byte level)=>dungeon==100000151;
+        public int? Rarity(uint template)=>null;
+    }
+    private static async Task ReturnDungeon()
+    {
+        var rewards=Enumerable.Range(490023294,14).Select(n=>(uint)n).ToImmutableArray();
+        await using var f=await ActivityFixture.New("return-dungeon",(store,inner,clock)=>
+            new LocalSupportExecutor(store,store,new ActivityFixture.Templates(_=>false),inner,clock.GetUtcNow,
+                attendance:[490023280],dungeonRewards:rewards));
+        f.Store.BindActivityCatalog(new RecommendedCatalog());
+        int contribution=80;
+        f.Store.BindGuildContribution((_,_)=>contribution);
+        var now=f.Time.Now;
+        using(var db=new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={f.Path};Pooling=False"))
+        {
+            db.Open();
+            using var seed=db.CreateCommand();
+            seed.CommandText="INSERT OR REPLACE INTO native_account_doc(account_id,domain,payload,updated_utc) SELECT native_id,'return_system',@doc,'now' FROM s9a1_accounts";
+            seed.Parameters.AddWithValue("@doc",JsonSerializer.Serialize(new{UserType=1,StartedAtUtc=now.AddDays(-1).ToUnixTimeSeconds(),
+                ExpiresAtUtc=now.AddDays(1).ToUnixTimeSeconds(),Extra=new{EventDungeonPlayClears=9,EventAttendanceDays=1,EventAttendanceDayKey=20261222}}));
+            seed.ExecuteNonQuery();
+        }
+        async Task Click(byte action,bool success)
+        {
+            byte[] body=new byte[32];body[13]=action;
+            f.Frames.Clear();
+            await LocalSupportGiftModule.ClaimAttendance(new(TransportKind.Game,PacketDirection.ClientToServer,1,1759,42,false,body,[]),f.Context,default);
+            Check.Equal(success?(byte)1:(byte)0,f.Frames[0].Body[0]);
+        }
+        await Click(4,false);
+        await Play(f,("dungeon-settlement:v1:unrelated:result",new{Dungeon=10u},new{}));
+        await Click(4,false);
+        await Play(f,("dungeon-settlement:v1:recommended:result",new{Dungeon=100000151u},new{}));
+        var counters=await f.Store.ReadMileageProgressAsync(f.Account,default);
+        Check.Equal(80,counters[7]);
+        Check.Equal(1,counters[2]);
+        var mileage=LocalNativeGapModule.Routes([],f.Store).Single(p=>p.Key.Opcode==1911).Value;
+        var query=new byte[21];query[13]=3;
+        f.Frames.Clear();
+        await mileage.HandleAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,1911,1,false,query,[]),f.Context,default);
+        Check.True(f.Frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{1911,413,2091}));
+        Check.Equal(1,BinaryPrimitives.ReadInt32LittleEndian(f.Frames[2].Body.AsSpan(36)));
+        Check.True((await f.Store.ReadMileageProgressAsync(f.Account,default)).SequenceEqual(counters));
+        contribution=175;await Play(f,("dungeon-settlement:v1:guild:result",new{Dungeon=10u},new{}));
+        Check.Equal(175,(await f.Store.ReadMileageProgressAsync(f.Account,default))[7]);
+        contribution=600;Check.Equal(500,(await f.Store.ReadMileageProgressAsync(f.Account,default))[7]);
+        await Click(4,true);
+        await Click(4,false);
+        await Click(3,false);
+        var snapshot=(await f.Store.ReadSupportAsync(f.Account,now,default))!;
+        Check.True(snapshot.Attendance is {DungeonClears:10,DungeonClaimed:1,ClaimedMask:0,WelcomeClaimed:false});
+        await Click(1,true);await Click(1,false);await Click(2,true);
+        Check.True((await f.Store.ReadSupportAsync(f.Account,now,default))!.Attendance is {DungeonClaimed:1,ClaimedMask:1,WelcomeClaimed:true});
+        Check.True(new uint[]{490023252,490023280,490023294}.All(id=>f.Assets.Items.Count(r=>r.Template.TemplateId==id)==1));
+        f.Time.Now=now.AddDays(2);
+        await Play(f,("dungeon-settlement:v1:expired:result",new{Dungeon=100000151u},new{}));
+        Check.Equal(10,(await f.Store.ReadSupportAsync(f.Account,f.Time.Now,default))!.Attendance!.DungeonClears);
     }
     private static LocalAssetsSnapshot With(LocalAssetsSnapshot assets,params (string Key,object Input,object Result)[] rows)
         =>assets with {Receipts=assets.Receipts.AddRange(rows.Select(row=>KeyValuePair.Create(row.Key,
@@ -256,8 +333,12 @@ internal static class WeeklyMissionTests
         {
             Check.Equal((mission.Id,mission.Goal,mission.Points),((int)Numbers(Block(source,"mission index"))[0],
                 (int)Numbers(Block(source,"condition target"))[0],(int)Numbers(Block(source,"reward point"))[0]));
-            if(mission.Id==3)continue; // 团本类型，不是副本号。
             var dungeons=Numbers(Block(source,"include condition list"));
+            if(mission.Id==3)
+            {
+                Check.True(dungeons.SequenceEqual(new uint[]{2,3,6,7})); // 团本类型
+                continue;
+            }
             if(mission.Accepts is {} accepts&&dungeons.Length!=0)
                 Check.True(dungeons.All(accepts)&&Enumerable.Range(9700,60).Concat(Enumerable.Range(100000620,40)).Count(id=>accepts((uint)id))==dungeons.Length);
             else Check.True(mission.Dungeons.SetEquals(dungeons),mission.Id.ToString());

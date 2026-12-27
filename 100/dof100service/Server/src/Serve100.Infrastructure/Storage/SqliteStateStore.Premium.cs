@@ -20,7 +20,7 @@ public sealed partial class SqliteStateStore
     public async ValueTask<IPreparedLocalAssetsWrite> PreparePremiumAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
         LocalAssetsSnapshot next,LocalPremiumPurchase purchase,ILocalCommerceCatalog catalog,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,expected.Selected!,next,null,token,premium:purchase,premiumCatalog:catalog);
-    private static async Task<LocalAccountPremium> ReadPremium(SqliteConnection db,SqliteTransaction transaction,CancellationToken token)
+    private static async Task<LocalAccountPremium> ReadPremium(SqliteConnection db,SqliteTransaction transaction,byte slotExpansion,CancellationToken token)
     {
         using var query=db.StoreCommand();query.Transaction=transaction;
         query.CommandText="SELECT premium_type,expires_at FROM local_account_premium WHERE account=$account";
@@ -35,13 +35,7 @@ public sealed partial class SqliteStateStore
             _=>throw new InvalidDataException("Unimplemented saved account premium type")
         };
         await rows.DisposeAsync();
-        using(var slots=db.StoreCommand())
-        {
-            slots.Transaction=transaction;slots.CommandText="SELECT character_slot_expansion FROM local_entry_accounts WHERE account=$account";
-            BindAccount(slots);
-            state=state with {CharacterSlotExpansion=checked((byte)Convert.ToInt32(await slots.ExecuteScalarAsync(token),System.Globalization.CultureInfo.InvariantCulture))};
-        }
-        state=state with {Services=await ReadCharacterServices(db,transaction,token)};
+        state=state with {CharacterSlotExpansion=slotExpansion,Services=await ReadCharacterServices(db,transaction,token)};
         using(var pass=db.StoreCommand())
         {
             pass.Transaction=transaction;pass.CommandText="SELECT state_json FROM local_account_battle_pass WHERE account=$account";

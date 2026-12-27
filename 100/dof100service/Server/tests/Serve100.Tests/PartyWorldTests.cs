@@ -5,6 +5,7 @@ using System.Net.Sockets;
 using Microsoft.Extensions.Logging.Abstractions;
 using Serve100.Game;
 using Serve100.Host;
+using Serve100.Infrastructure.Storage;
 using Serve100.Protocol;
 using Serve100.Protocol.Native;
 
@@ -17,8 +18,11 @@ internal static partial class PartyWorldTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Oculus world CH63 compatibility roster cancels and clears once per account",()=>OculusWorld(63));
+        yield return("Oculus world CH65 native roster cancels and clears once per account",()=>OculusWorld(65));
         yield return("Party world protocol vectors and N9 single/multi layout",ProtocolVectors);
         yield return("Party world town presence movement area change and disconnect",TownPresence);
+        yield return("Party world CH35 area change rebinds teammates once without moving them or changing leader",PartyAreaChange);
         yield return("Party world private Seria rooms hide peers even in party and restore outdoor actors",SeriaPrivate);
         yield return("Party world CH34 town presence and movement stay isolated from CH19",CatalogTownPresence);
         yield return("Party world peer projection forwards own mode1 between mode0 and 0/3",PeerBinding);
@@ -31,8 +35,11 @@ internal static partial class PartyWorldTests
         yield return("Megaphone C17 ordinary server and channel horns validate mode, spend once and respect scope",OrdinaryMegaphones);
         yield return("Megaphone C416 validates linked items, preserves padded links and sends N358 N14 A416 once",LinkedMegaphones);
         yield return("Party C10 C11 and C166 preserve request identity and exclude reselected peers",SelectionGuards);
+        yield return("Party dungeon story 3145 exchanges both combat profiles between N28 and N29",StoryMapActors);
         yield return("Party dungeon forwards only newly committed C46 and C117 events after both loads",()=>SettlementForwarding(true));
+        yield return("Party dungeon C45 C117 C46 reach the teammate once before the sender finishes projection",EarlyTransitions);
         yield return("Party dungeon member C42 removes its actor before C35 and leaves the leader in the map",()=>SettlementForwarding(false));
+        yield return("Party dungeon C42 while teammate C37 is waiting reassigns host before release",()=>SettlementForwarding(true,true));
         yield return("Party world UDP relay endpoint table probe and forwarding",RelayAndProbe);
         yield return("Free duel room selectors and round commands use the native body lengths",FreeDuelVectors);
         yield return("CH251 free duel creates a room, runs a round, waits for both results and releases peers",FreeDuelRound);
@@ -176,6 +183,21 @@ internal static partial class PartyWorldTests
             {
                 var next=follow.Leader with {Owner=context.SessionId,CharacterId=current.Selected!.Id,RunId=Guid.NewGuid()};
                 return ValueTask.FromResult(new CommandEffect("Follow",new LocalDungeonOutcome(LocalDungeonStatus.EntryStarted,current,next,true)));
+            }
+            if(command is LocalDungeonMoveCommand)
+            {
+                var room=new LocalDungeonRoom(1,0,2,[]);
+                var moved=context.Snapshot.Get<LocalDungeonState>()! with {Room=room,Definition=new(1,1,0,1,0,room),Seed=123};
+                return ValueTask.FromResult(new CommandEffect("Move",new LocalDungeonOutcome(LocalDungeonStatus.RoomStarted,current,moved,true)));
+            }
+            if(command is LocalDungeonBossConfirmationCommand or LocalDungeonPlayResultCommand)
+            {
+                var run=context.Snapshot.Get<LocalDungeonState>()!;
+                bool result=command is LocalDungeonPlayResultCommand;
+                var state=new LocalDungeonSettlementState(run.Owner,run.Epoch,run.CharacterId,run.RunId,402,ResultSent:result);
+                return ValueTask.FromResult(new CommandEffect("Settlement",new LocalDungeonSettlementOutcome(
+                    result?LocalDungeonSettlementStatus.Completed:LocalDungeonSettlementStatus.Entered,current,run,state,
+                    Receipt:new(100,0,[0,0,0,0]),Apply:true)));
             }
             var create=(LocalOrdinaryPartyCreateCommand)command;
             var party=new LocalOrdinaryPartyState(context.SessionId,1,current.Selected!.Id,0,create.KindRaw,create.TitleStyle,
@@ -373,16 +395,22 @@ internal static partial class PartyWorldTests
 
     private sealed class SettlementProbe:IFrameHandler
     {
+        public Func<Task>? BeforeTown {get;init;}
         public readonly List<(ushort Op,byte Event)> Replayed=[];
         public readonly TaskCompletionSource Completed=new(TaskCreationOptions.RunContinuationsAsynchronously);
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
-            if(packet.Opcode==42)return new("LocalRevivalReturned");
+            if(packet.Opcode==42)
+            {
+                await context.ForwardPartyTransitionAsync!();
+                if(BeforeTown is not null)await BeforeTown();
+                return new("LocalRevivalReturned");
+            }
             byte step=packet.Body[0];
             if(LocalPartyWorld.Forwarding)
             {
                 Replayed.Add((packet.Opcode,step));
-                if(step==9)Completed.TrySetResult();
+                if(step==9||step==37&&BeforeTown is not null)Completed.TrySetResult();
                 return new("Replayed");
             }
             if(step==4)
@@ -402,7 +430,53 @@ internal static partial class PartyWorldTests
             });
         }
     }
-    private static async Task SettlementForwarding(bool leaderLeaves)
+    private static async Task EarlyTransitions()
+    {
+        await using var world=new LocalPartyWorld(Options(),Server(),NullLogger.Instance);
+        var a=new Peer(1,"Tom",38,1,executor:new PartyExecutor());var b=new Peer(2,"Eva",38,1,executor:new PartyExecutor());
+        await using var owner=a.Session;await using var guest=b.Session;
+        await owner.SubmitAsync(new Select(1,LocalDungeonPhase.Loading));await guest.SubmitAsync(new Select(2));
+        await Register(world,a,1,"first");
+        var notices=System.Threading.Channels.Channel.CreateUnbounded<ushort>();
+        var target=new RouteContext(guest,async(raw,ct)=>
+        {
+            var frame=PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient);
+            if(frame is {Sequence:77,Class:0,Opcode:29 or 115 or 34})await notices.Writer.WriteAsync(frame.Opcode,ct);
+            await b.Send(raw,ct);
+        },(_,_)=>ValueTask.CompletedTask){NativePartyNotices=true};
+        await world.RegisterAsync(guest,b.Send,new IPEndPoint(IPAddress.Loopback,40002),19,"second",2,default,target);
+        await Enter(world,a);await Enter(world,b);
+        await world.InviteAsync(owner,new(2,0,0,0,0),1,default);
+        await world.AnswerAsync(guest,new(1,0,false),2,default);
+        var run=owner.Snapshot.Get<LocalDungeonState>()! with {Definition=new(1,1,0,0,0,new(0,0,1,[])),Seed=123};
+        await world.StartPartyDungeonAsync(owner,run,default);
+        using var entry=new LocalEntryModule(new SqliteStateStore(Path.Combine(Program.Work,"party-transition-unused.sqlite")),[],()=>0);
+        var routes=LocalDungeonSettlementModule.Routes(entry.Routes()).Where(p=>p.Key.Opcode is 45 or 117 or 46)
+            .Append(new(new(TransportKind.Game,PacketDirection.ClientToServer,1,37),new SettlementProbe()));
+        var handlers=LocalPartyDungeonModule.Routes(routes,world).ToDictionary(p=>p.Key.Opcode,p=>p.Value);
+        await Dispatch(handlers[37],a,37,[37]);await Dispatch(handlers[37],b,37,[37]);
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        async Task CheckTransition(ushort opcode,byte[] body,ushort notice)
+        {
+            // Block the first sender frame until the real teammate handler has projected the event.
+            bool first=true;
+            var source=new RouteContext(owner,async(raw,ct)=>
+            {
+                if(first){first=false;Check.Equal(notice,await notices.Reader.ReadAsync(ct));}
+                await a.Send(raw,ct);
+            },(_,_)=>ValueTask.CompletedTask);
+            await handlers[opcode].HandleAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode,77,false,body,[]),source,deadline.Token);
+            Check.True(!first);
+        }
+        var move=new byte[64];move[0]=1;
+        var boss=new byte[NativeGameCodec.Enabled?40:39];boss[0]=1;BinaryPrimitives.WriteUInt16LittleEndian(boss.AsSpan(2),402);
+        await CheckTransition(45,move,29);await CheckTransition(117,boss,115);await CheckTransition(46,new byte[42],34);
+        // A marker in the same FIFO catches any second forwarding after the last projection.
+        await world.PostAsync(guest,(_,ct)=>notices.Writer.WriteAsync(0,ct),deadline.Token);
+        Check.Equal((ushort)0,await notices.Reader.ReadAsync(deadline.Token));
+        Check.Equal(1,b.Frames().Count(f=>f.Opcode==35));
+    }
+    private static async Task SettlementForwarding(bool leaderLeaves,bool duringLoad=false)
     {
         await using var world=new LocalPartyWorld(Options(),Server(),NullLogger.Instance);
         var a=new Peer(1,"Tom",38,1,executor:new PartyExecutor());var b=new Peer(2,"Eva",38,1,executor:new PartyExecutor());
@@ -414,12 +488,32 @@ internal static partial class PartyWorldTests
         await Enter(world,a);await Enter(world,b);
         await world.InviteAsync(owner,new(2,0,0,0,0),1,default);
         await world.AnswerAsync(guest,new(1,0,false),2,default);
-        var probe=new SettlementProbe();
+        var probe=new SettlementProbe{BeforeTown=duringLoad?async()=>
+        {
+            Check.True(await world.LoadedRunAsync(guest,default) is not null);
+            Check.True(b.Frames().Any(f=>f.Class==0&&f.Opcode==26));
+            Check.True(b.Frames().Any(f=>f.Class==0&&f.Opcode==6));
+        }:null};
         var handlers=LocalPartyDungeonModule.Routes(new ushort[]{37,42,46,117}.Select(op=>
             new KeyValuePair<RouteKey,IFrameHandler>(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),probe)),world)
             .ToDictionary(x=>x.Key.Opcode,x=>x.Value);
         var run=owner.Snapshot.Get<LocalDungeonState>()! with {Definition=new(1,1,0,0,0,new(0,0,1,[])),Seed=123};
         await world.StartPartyDungeonAsync(owner,run,default);
+        if(duringLoad)
+        {
+            using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var joined=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            await world.PostAsync(guest,(_,_)=>{joined.SetResult();return ValueTask.CompletedTask;},deadline.Token);
+            await joined.Task.WaitAsync(deadline.Token);
+            a.Clear();b.Clear();
+            await Dispatch(handlers[37],b,37,[37]);
+            Check.True(await world.LoadedRunAsync(guest,default) is null);
+            await owner.SubmitAsync(new Select(a.Actor));
+            await Dispatch(handlers[42],a,42,[]);
+            await probe.Completed.Task.WaitAsync(deadline.Token);
+            Check.True(probe.Replayed.SequenceEqual(new (ushort,byte)[]{(37,37)}));
+            return;
+        }
         await Dispatch(handlers[37],a,37,[37]);
         await Dispatch(handlers[37],b,37,[37]);
         for(byte step=0;step<=9;step++)
@@ -458,6 +552,61 @@ internal static partial class PartyWorldTests
         Check.Bytes([0,0,1,0],directory.Body);
         frames.RemoveAt(frames.Count-1);
         return frames;
+    }
+
+    private static async Task PartyAreaChange()
+    {
+        var catalog=LocalChannelCatalog.Read(Path.Combine(Program.Root,"Data","channel_info.etc"),publishAll:true);
+        await using var world=new LocalPartyWorld(Options(),Server(),NullLogger.Instance,catalog);
+        var a=new Peer(3,"ALPHA",38,0);var b=new Peer(10,"BETA",38,0);var c=new Peer(11,"GAMMA",38,0);
+        var peers=new[]{a,b,c};
+        foreach(var p in peers)
+        {
+            await world.RegisterAsync(p.Session,p.Send,new IPEndPoint(IPAddress.Loopback,40000+p.Actor),35,"acc"+p.Actor,(uint)(10+p.Actor),default);
+            var profile=p.Profile();var binding=Binding(p.Actor);profile[4]=binding[4]=35;
+            await world.EnterTownAsync(p.Session,p.View() with {Channel=35},profile,default,binding);
+        }
+        foreach(var p in new[]{b,c})
+        {
+            await world.InviteAsync(a.Session,new(p.Actor,0,0,0,0),1,default);
+            await world.AnswerAsync(p.Session,new(a.Actor,0,false),2,default);
+        }
+        foreach(var p in peers)p.Clear();
+        await world.LeaderAsync(a.Session,1,3,default);
+        var roster=BeforeEmptyDirectory(a).Single(f=>f.Opcode==9).Body;
+        Check.Equal((byte)1,roster[86]);
+        foreach(var p in peers)p.Clear();
+
+        async Task MoveTo(Peer p,byte area)=>await world.UpdateTownAsync(p.Session,p.View() with {Channel=35,Area=area},default);
+        await MoveTo(b,2);
+        foreach(var p in peers)
+        {
+            var frames=p.Frames();
+            var expected=p==b?new ushort[]{6,2,2,3,6,2,2,3,9,153}:new ushort[]{6,2,2,3,9,153};
+            Check.True(frames.Select(f=>f.Opcode).SequenceEqual(expected));
+            Check.Bytes(roster,frames.Single(f=>f.Opcode==9).Body);
+            for(int i=0;i<frames.Count-2;i+=4)
+            {
+                var id=BinaryPrimitives.ReadUInt16LittleEndian(frames[i].Body);
+                Check.Equal(id,BinaryPrimitives.ReadUInt16LittleEndian(frames[i+1].Body.AsSpan(145)));
+                Check.Equal(id,BinaryPrimitives.ReadUInt16LittleEndian(frames[i+2].Body.AsSpan(26)));
+            }
+            p.Clear();
+        }
+        // 重复 C36 不能重建队伍，异区移动也不能把队长重新放到旧场景。
+        await MoveTo(b,2);
+        await world.MoveAsync(b.Session,[0xCC,1,0xEA,0,5,0x68,0],7,default);
+        foreach(var p in peers)Check.Equal(0,p.Frames().Count);
+        await MoveTo(b,0);
+        foreach(var p in peers)
+        {
+            var frames=p.Frames();
+            Check.Equal(p==b?2:1,frames.Count(f=>f.Opcode==23));
+            Check.True(!frames.Any(f=>f.Opcode is 6 or 9));
+            p.Clear();
+        }
+        await world.MoveAsync(b.Session,[0xCC,1,0xEA,0,5,0x68,0],8,default);
+        foreach(var p in new[]{a,c})Check.Equal((ushort)22,p.Frames().Single().Opcode);
     }
 
     private static async Task SeriaPrivate()
@@ -738,7 +887,7 @@ internal static partial class PartyWorldTests
         await using var world=new LocalPartyWorld(options,Server(),NullLogger.Instance);
         Check.True(world.UdpEnabled);
         Check.Equal(probe1,world.ProbeFirstPort);Check.Equal(probe2,world.ProbeSecondPort);
-        var a=new Peer(1,"ALPHA",38,1);var b=new Peer(2,"BETA",38,1);
+        var a=new Peer(1,"ALPHA",38,0);var b=new Peer(2,"BETA",38,0);
         await Register(world,a,0x11111111,"ua");await Register(world,b,0x22222222,"ub");
         await Enter(world,a);await Enter(world,b);
         a.Clear();b.Clear();
@@ -753,6 +902,15 @@ internal static partial class PartyWorldTests
         Check.Equal((ushort)2,BinaryPrimitives.ReadUInt16LittleEndian(n11a.Body.AsSpan(1)));
         Check.Equal(0x22222222U,BinaryPrimitives.ReadUInt32LittleEndian(n11a.Body.AsSpan(13)));
         Check.Equal(0x11111111U,BinaryPrimitives.ReadUInt32LittleEndian(n11b.Body.AsSpan(13)));
+        // N6 后双方须按原端口重发 N11，随后恢复名册、主机和血蓝条，不重分配中继。
+        a.Clear();b.Clear();
+        await world.UpdateTownAsync(a.Session,a.View() with {Area=2},default);
+        foreach(var (p,expected) in new[]{(a,n11a.Body),(b,n11b.Body)})
+        {
+            var frames=p.Frames();
+            Check.True(frames.Select(f=>f.Opcode).SequenceEqual(new ushort[]{6,2,3,11,9,26,153}));
+            Check.Bytes(expected,frames[3].Body);Check.Bytes([0],frames[5].Body);
+        }
         // Probe port replies with the caller's real IPv4/port in native byte order.
         using var probe=new UdpClient(new IPEndPoint(IPAddress.Loopback,0));
         await probe.SendAsync(new byte[]{1},new IPEndPoint(IPAddress.Loopback,probe1));

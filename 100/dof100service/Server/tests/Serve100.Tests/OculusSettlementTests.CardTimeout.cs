@@ -21,7 +21,7 @@ internal static partial class OculusSettlementTests
     private static async Task AutomaticExitProjection()
     {
         var clock=new CardClock();
-        await using var f=await OculusPartyTests.Fixture.Create(admission:true,delegatedCombat:true,settlementRooms:true,monotonicClock:clock);
+        await using var f=await OculusPartyTests.Fixture.Create(admission:true,delegatedCombat:true,settlementRooms:true,fatigue:90,monotonicClock:clock);
         Configure(f);await f.EnterOwner();await Clear(f);var plan=await FreezeResult(f);await Layout(f);
         var frames=new List<WirePacket>();
         var exit=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -52,7 +52,7 @@ internal static partial class OculusSettlementTests
         foreach(ushort mode in new ushort[]{0,2,6})
         {
             var clock=new CardClock();
-            await using var f=await OculusPartyTests.Fixture.Create(admission:true,delegatedCombat:true,settlementRooms:true,monotonicClock:clock);
+            await using var f=await OculusPartyTests.Fixture.Create(admission:true,delegatedCombat:true,settlementRooms:true,fatigue:90,monotonicClock:clock);
             Configure(f);await f.EnterOwner();await Clear(f,mode);
             await Send(f,Boss(f));var run=Run(f);clock.Tick=80000;
             Check.Equal(LocalDungeonSettlementStatus.CardTimeoutSkipped,(await Send(f,new LocalDungeonCardTimeoutCommand(run.RunId,0))).Result);
@@ -70,6 +70,7 @@ internal static partial class OculusSettlementTests
             Check.True(assets.Receipts.ContainsKey(LocalDungeonSettlementRules.FreeCardKey(run)));
             Check.Equal(LocalDungeonSettlementStatus.CardTimeoutSkipped,(await Send(f,timeout)).Result);
             await Send(f,Free());Check.Equal(revision,(await Cold(f)).Assets.Revision);
+            await SecondWeeklyClaim(f);using var extra=new ExtraEntry();
             await Reconnect(f);f.Clock=f.Clock.AddDays(1);await Clear(f,mode);var empty=await FreezeResult(f);
             Check.Equal((byte)0,empty.Ordinal);layout=await Send(f,new LocalDungeonCardLayoutCommand());
             Check.True(layout.Result==LocalDungeonSettlementStatus.Layout,layout.Reason??layout.Result.ToString());run=Run(f);

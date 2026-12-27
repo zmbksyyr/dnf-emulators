@@ -10,6 +10,7 @@ internal static class StoreWriteQueueTests
     {
         yield return("Concurrent player writes queue without busy failures or lost updates",Concurrent);
         yield return("Player write queue releases after rollback, cancellation and undisposed commit",Release);
+        yield return("Queued player logins leave pooled connections available to readers",QueuedLogins);
         yield return("Player store adds account indexes to existing saves without a schema version change",Indexes);
     }
     private static async Task<SqliteStateStore> Open(string name)
@@ -68,20 +69,73 @@ internal static class StoreWriteQueueTests
         }
         Check.True(watch.Elapsed<TimeSpan.FromSeconds(2),"A canceled waiter must not keep or duplicate the writer turn");
     }
+    private static async Task QueuedLogins()
+    {
+        string folder=Path.Combine(Program.Work,"queued-logins-"+Guid.NewGuid().ToString("N"));
+        var store=SqliteStateStore.OpenPlayers(Path.Combine(folder,"players.sqlite3"),folder,reuseConnections:true);
+        await store.InitializeLocalEntryAsync(default);
+        try
+        {
+            Guid owner=Guid.NewGuid();
+            long epoch;
+            using(var login=await store.PrepareLoginAsync(owner,default)){login.Commit();epoch=login.Proposed.Epoch;}
+            using(var held=store.NewStoreConnection())
+            {
+                held.Open();
+                using var tx=await held.BeginWriteAsync(default);
+                // The only idle connection has a connection-local marker. A queued login must not take it.
+                using(var spare=store.NewStoreConnection())
+                {
+                    spare.Open();using var sql=spare.CreateCommand();
+                    sql.CommandText="CREATE TEMP TABLE login_pool_probe(n INTEGER)";sql.ExecuteNonQuery();
+                }
+                using var cancel=new CancellationTokenSource();
+                var logins=Enumerable.Range(0,8).Select(_=>store.PrepareLoginAsync(Guid.NewGuid(),cancel.Token).AsTask()).ToArray();
+                try
+                {
+                    Check.True(logins.All(t=>!t.IsCompleted));
+                    using var reader=store.NewStoreConnection();reader.Open();using var probe=reader.CreateCommand();
+                    probe.CommandText="SELECT COUNT(*) FROM sqlite_temp_schema WHERE name='login_pool_probe'";
+                    long available=(long)probe.ExecuteScalar()!;
+                    Console.WriteLine($"LOGIN_POOL queued={logins.Length} spareAvailable={available}");
+                    Check.Equal(1L,available);
+                    Check.Equal(owner,(await store.ReadLocalEntryAsync(owner,epoch,default)).OwnerGuid);
+                }
+                finally
+                {
+                    cancel.Cancel();
+                    try{await Task.WhenAll(logins);}catch(OperationCanceledException){}
+                    Check.True(logins.All(t=>t.IsCanceled));
+                }
+                tx.RollbackWrite();
+            }
+            using var next=await store.PrepareLoginAsync(Guid.NewGuid(),default);
+            next.Commit();Check.Equal(epoch+1,next.Proposed.Epoch);
+        }
+        finally{await store.CheckpointPlayersAsync(default);}
+    }
     private static async Task Indexes()
     {
         string folder=Path.Combine(Program.Work,"players-index-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
         string path=Path.Combine(folder,"players.sqlite3");
         var first=SqliteStateStore.OpenPlayers(path,folder);await first.InitializeLocalEntryAsync(default);
-        string[] names=["s9a1_perf_item_account","s9a1_perf_weapon_account"];
+        string[] kinds=["item","weapon"];
         using(var db=first.NewStoreConnection())
         {
             await db.OpenAsync();using var sql=db.CreateCommand();
-            foreach(string name in names){sql.CommandText="DROP INDEX "+name;sql.ExecuteNonQuery();}
+            foreach(string kind in kinds)
+            {
+                sql.CommandText=$"DROP INDEX s9a1_perf_{kind}_inventory; CREATE INDEX s9a1_perf_{kind}_account ON s9a1_local_{kind}_assets(account)";
+                sql.ExecuteNonQuery();
+            }
         }
         var again=SqliteStateStore.OpenPlayers(path,folder);await again.InitializeLocalEntryAsync(default);
         using var check=again.NewStoreConnection();await check.OpenAsync();using var plan=check.CreateCommand();
-        plan.CommandText="EXPLAIN QUERY PLAN SELECT instance_id FROM s9a1_local_item_assets WHERE account='local' AND (character_id=1 OR location IN (12,44,45))";
-        using var rows=plan.ExecuteReader();Check.True(rows.Read());Check.True(rows.GetString(3).Contains(names[0],StringComparison.Ordinal),rows.GetString(3));
+        foreach(string kind in kinds)
+        {
+            plan.CommandText=$"EXPLAIN QUERY PLAN SELECT instance_id FROM s9a1_local_{kind}_assets WHERE account='local' AND (character_id=1 OR location IN (12,44,45))";
+            using var rows=plan.ExecuteReader();Check.True(rows.Read());
+            Check.True(rows.GetString(3).Contains($"COVERING INDEX s9a1_perf_{kind}_inventory",StringComparison.Ordinal),rows.GetString(3));
+        }
     }
 }

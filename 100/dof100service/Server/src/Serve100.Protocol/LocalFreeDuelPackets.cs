@@ -50,10 +50,10 @@ public static class LocalFreeDuelPackets
                 51=>Join(body).Id!=0,
                 52 or 59=>body.Length==2,
                 53 or 54=>body.Length==1,
-                55=>body.Length is 12 or 26,
+                55=>body.Length is 2 or 5 or 12 or 26,
                 56=>body.Length==32,
                 57=>body.IsEmpty,
-                58=>body.Length==78,
+                58=>body.Length is 70 or 78,
                 _=>false
             };
         }

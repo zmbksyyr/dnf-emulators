@@ -125,7 +125,7 @@ public static class LocalRubyCurse
             {Advance=run.Definition.RubyResources is null?null:LocalRubyRoutes.Plan(assets,run)};
         string key=ClearKey(entry);
         if(assets.Receipts.ContainsKey(key))throw new InvalidDataException("Ruby floor was already committed");
-        return assets with {Receipts=assets.Receipts.Add(key,new(key,JsonSerializer.Serialize(input),"cleared;special-rewards-disabled"))};
+        return LocalReceiptAdditions.Append(assets,new(key,JsonSerializer.Serialize(input),"cleared;special-rewards-disabled"));
     }
     public static ushort RequireClear(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run)
     {

@@ -48,7 +48,9 @@ public static class LocalPartyLeave
         if(!identity||party!.Phase==LocalOculusPhase.None)
             return new("LocalPartyLeave",new LocalPartyLeaveOutcome(true,account,identity&&party!.PartyIndex!=0?party.PartyIndex:null));
         if(!party.Current(account,channel)||party.Phase is LocalOculusPhase.Starting or LocalOculusPhase.Running
-            ||party.Members.Length!=1||party.Members[0]!=character.Id)
+            ||!(party.Members is [var self]&&self==character.Id
+                ||party is {Mode:0,Phase:LocalOculusPhase.Failed or LocalOculusPhase.Cleared,Members.Length:4}
+                    &&party.Members.Distinct().Count()==4&&party.Members.Contains(character.Id)))
             return Reject("End the active Oculus challenge before leaving its party");
         var point=LocalOculusLobbyRules.RecruitPoint(catalog);
         if(point is null)return Reject("Oculus recruiting area is unavailable");

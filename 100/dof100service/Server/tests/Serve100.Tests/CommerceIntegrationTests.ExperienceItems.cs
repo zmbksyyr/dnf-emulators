@@ -47,7 +47,7 @@ internal static partial class CommerceIntegrationTests
             // to the original44 handler and must not send actor/EXP projections.
             byte[] potion=Convert.FromHexString("040000050302010B00000000000000");
             await Send(socket,44,potion,804);Check.Bytes(Convert.FromHexString("01040000050302010B00000000000000"),(await Expected(socket,1,44,804)).Body);
-            await Expected(socket,0,13,804);await CashCartBarrier(socket,805);
+            AssertPotionDelta((await Expected(socket,0,14,804)).Body,4,11,2);await CashCartBarrier(socket,805);
             Check.Equal(2000u,fixture.Account.Selected.Gameplay.Progression.Mp);Check.Equal(600UL,fixture.Account.Selected.Gameplay.Progression.Experience);
             Check.Equal(2u,LocalItemRules.All(await fixture.Store.ReadAssetsAsync(fixture.Account,default)).Single(i=>i.Template.TemplateId==11).Count);
         }

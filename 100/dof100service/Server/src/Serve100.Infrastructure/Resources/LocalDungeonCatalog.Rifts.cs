@@ -81,7 +81,7 @@ public sealed partial class LocalDungeonCatalog
                 LocalMainlineDungeonCatalog.RequireReachable(d);
                 if(!d.QuestConnections.IsEmpty||d.MinimumLevel is 0 or >100||!d.Rooms.Any(room=>room.X==d.BossX&&room.Y==d.BossY
                         &&room.Monsters.Any(m=>m.Type==3&&m.BlocksRoom&&!m.Dummy))
-                    ||d.Rooms.SelectMany(room=>room.Monsters).Any(m=>m.Level<3||m.Level>100&&!(tayberrs&&m.Level==130)))
+                    ||d.Rooms.SelectMany(room=>room.Monsters).Any(m=>m.Level==0))
                     throw new InvalidDataException("Invalid rift level, quest branch or boss");
                 int weight=time?DiscoveredInteger(mazes[index],"maze chance rate")??0:chance;
                 if(weight is <=0 or >100000)throw new InvalidDataException("Invalid rift maze probability");

@@ -106,14 +106,14 @@ public sealed record LocalSirocoRun(bool Single)
         string input=JsonSerializer.Serialize(new{run.Owner,run.Epoch,run.CharacterId,run.RunId,Dungeon=map.Id,map.ResourceHash,
             Raid=raid.Key,current.Single,Previous=current.LastRun,Death=death,RewardHash=map.SirocoRewards?.ResourceHash});
         string result=JsonSerializer.Serialize(new{next.Phase,next.Finished,Elapsed=elapsed,MailId=mail});
-        var receipts=assets.Receipts.Add(key,new(key,input,result));
-        if(mail!=0)receipts=receipts.Add(slot,new(slot,input,result));
+        assets=LocalReceiptAdditions.Append(assets,new(key,input,result));
+        if(mail!=0)assets=LocalReceiptAdditions.Append(assets,new(slot,input,result));
         if(next.Finished)
         {
             string day=DailyKey(now);
-            receipts=receipts.Add(day,new(day,input,result));
+            assets=LocalReceiptAdditions.Append(assets,new(day,input,result));
         }
         if(first)timer=new(time.GetTimestamp(),checked((uint)now.ToUnixTimeSeconds()),0);
-        return (raid with {Siroco=next,Timer=timer},character,assets with {Receipts=receipts},mail);
+        return (raid with {Siroco=next,Timer=timer},character,assets,mail);
     }
 }

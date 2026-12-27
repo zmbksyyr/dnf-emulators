@@ -16,16 +16,61 @@ namespace Serve100.Host;
 public sealed partial class LocalGuildService
 {
     private readonly ILocalGuildStore _store;
+    public ILocalGuildCargoStore? CargoStore {get;init;}
+    public bool CargoTransfersEnabled {get;init;}
     private LocalGuildRegistry _registry;
     private readonly LocalPartyWorld? _world;
     private readonly ILogger _log;
     private readonly SemaphoreSlim _gate=new(1,1);
     // 同一份已保存会籍供聊天和场景投影使用，持有世界锁时无需再进公会锁。
-    private sealed record Membership(uint Id,string Name,ImmutableHashSet<ushort> Members,ImmutableDictionary<ushort,uint> Groups);
+    private sealed record Membership(uint Id,string Name,ImmutableHashSet<ushort> Members,ImmutableDictionary<ushort,uint> Groups,
+        ImmutableDictionary<uint,int> DungeonWins,ImmutableHashSet<uint> OpenDungeons,long ContributionDay=0,uint DailyContribution=0);
     private volatile ImmutableDictionary<ushort,Membership> _membersOf=ImmutableDictionary<ushort,Membership>.Empty;
     private volatile ImmutableHashSet<ushort> _officers=ImmutableHashSet<ushort>.Empty;
     public bool IsOfficer(ushort character)=>_officers.Contains(character);
+    public async ValueTask<LocalGuildCraftBuffs> CraftBuffs(ushort actor,CancellationToken token)
+    {
+        if(!IsMember(actor))return default;
+        await _gate.WaitAsync(token);
+        try{return LocalGuildCraftBuffs.Resolve(_registry.Of(actor),actor,_clock.GetUtcNow().ToUnixTimeSeconds());}
+        finally{_gate.Release();}
+    }
     public bool IsMember(ushort character)=>_membersOf.ContainsKey(character);
+    // 只从成功保存后发布的会籍读取，不在角色事务中反向申请公会锁。
+    internal int DailyContribution(LocalAccountSnapshot account,long day)
+    {
+        var members=_membersOf;
+        long total=0;
+        foreach(var character in account.Characters)
+            if(members.TryGetValue(character.Id,out var member)&&member.ContributionDay==day)
+                total+=member.DailyContribution;
+        return (int)Math.Min(int.MaxValue,total);
+    }
+    internal uint GuildOf(ushort actor)=>_membersOf.GetValueOrDefault(actor)?.Id??0;
+    internal bool DungeonOpen(ushort actor,uint id)=>_membersOf.GetValueOrDefault(actor)?.OpenDungeons.Contains(id)==true;
+    internal byte[] DungeonProgress(ushort actor)
+    {
+        var membership=_membersOf.GetValueOrDefault(actor);
+        var packet=new PacketWriter(65).U8(membership is null?(byte)0:(byte)1).Raw(new byte[12]).U32((uint)LocalGuildDungeon.Gates.Length);
+        foreach(var gate in LocalGuildDungeon.Gates)
+            packet.U32(gate.Id).U32((uint)(membership?.DungeonWins.GetValueOrDefault(gate.Id)??0));
+        return packet.Bytes();
+    }
+    internal async Task DungeonClearedAsync(ushort actor,LocalDungeonState run,CancellationToken token)
+    {
+        if(run is not {Gate:37,DungeonCleared:true,Definition:{GuildOwner:>0} dungeon}||!LocalCountedDungeon.Guild(dungeon.Id))return;
+        await _gate.WaitAsync(token);
+        try
+        {
+            if(_registry.Of(actor) is not {} guild||guild.Id!=dungeon.GuildOwner||guild.Member(actor) is not {} member
+                ||!guild.Dungeon.Open(dungeon.Id))return;
+            var now=_clock.GetUtcNow();
+            LocalGuildRankingRules.Settle(_registry.Guilds.ToArray(),now);
+            member.Contribute(guild.Dungeon.Clear(dungeon.Id,now),now);
+            Commit();
+        }
+        finally{_gate.Release();}
+    }
     internal byte[]? GuildLabelOf(ushort actor)=>_membersOf.TryGetValue(actor,out var guild)?P.ActorGuild(actor,guild.Id,guild.Name):null;
     internal LocalCharacterView WithMembership(LocalCharacterView view)=>_membersOf.TryGetValue(view.Id,out var guild)
         ?view with {GuildId=guild.Id,SmallGroupId=guild.Groups.GetValueOrDefault(view.Id)}
@@ -92,8 +137,10 @@ public sealed partial class LocalGuildService
             var ids=guild.Members.Select(m=>m.Id).ToImmutableHashSet();
             var groups=guild.SmallGroups.SelectMany(g=>g.Members.Select(id=>(Actor:id,Group:g.Id)))
                 .ToImmutableDictionary(x=>x.Actor,x=>x.Group);
-            var membership=new Membership(guild.Id,guild.Name,ids,groups);
-            foreach(var id in ids)builder[id]=membership;
+            var membership=new Membership(guild.Id,guild.Name,ids,groups,guild.Dungeon.Wins.ToImmutableDictionary(),
+                LocalGuildDungeon.Gates.Where(g=>guild.Dungeon.Open(g.Id)).Select(g=>g.Id).ToImmutableHashSet());
+            foreach(var member in guild.Members)
+                builder[member.Id]=membership with {ContributionDay=member.ContributionDay,DailyContribution=member.DailyContribution};
         }
         _membersOf=builder.ToImmutable();
         _smallGroupOf=_registry.Guilds.SelectMany(g=>g.SmallGroups).Select(g=>g.Members.ToImmutableHashSet())
@@ -199,8 +246,44 @@ public sealed partial class LocalGuildService
         AdvanceGuilds();
         if(Current(context.Session,self.Id) is not {} selection)
         {await Ack(context,packet,P.Fail(P.ErrorState),token);return "selection changed";}
+        LocalGuildStorage? persisted=null;
+        if(r.Opcode is P.CargoOpcode or P.CargoMoveOpcode or P.CargoPushOpcode or P.CargoPopOpcode or P.DisbandOpcode or P.LeaveOpcode
+            &&CargoStore is {} storage&&_registry.Of(self.Id) is {} current)
+        {
+            persisted=await storage.ReadGuildStorageAsync(current.Id,current.CreatedAt,token);
+            if(persisted is not null)
+            {
+                if(current.CargoRevision==0&&current.Cargo.Count!=0)
+                {await Ack(context,packet,P.Fail(P.ErrorState),token);return "cargo: conflicting legacy storage";}
+                current.Cargo=[..persisted.Items];current.CargoRevision=persisted.Revision;
+            }
+            else if(current.CargoRevision!=0)
+            {await Ack(context,packet,P.Fail(P.ErrorState),token);return "cargo: storage changed";}
+        }
         switch(r.Opcode)
         {
+            case P.CargoPushOpcode:
+            case P.CargoPopOpcode:
+            {
+                var guild=_registry.Of(self.Id);
+                if(!CargoTransfersEnabled||CargoStore is null||guild is null||selection.OpenCargo!=guild.Id
+                    ||!guild.Can(self.Id,LocalGuildRules.Cargo)||r.Byte0!=0||persisted is null&&guild.Cargo.Count!=0)
+                {await Ack(context,packet,P.Fail((ushort)LocalGuildError.Forbidden),token);return "cargo transfer: denied";}
+                bool deposit=r.Opcode==P.CargoPushOpcode;
+                var command=new LocalGuildCargoCommand(packet.Sequence,self.Id,persisted??new(guild.Id,guild.CreatedAt,0,[]),
+                    guild.CargoCapacity,new(deposit,r.BagSlot,r.Cell,r.Value,r.Count));
+                if((await context.Session.SubmitAsync(command,token)).Outcome is not LocalGuildCargoOutcome {Status:"Stored",Assets:{} bag,Plan:{} plan})
+                {await Ack(context,packet,P.Fail(P.ErrorState),token);return "cargo transfer: rejected";}
+                guild.Cargo=[..plan.Storage.Items];guild.CargoRevision=plan.Storage.Revision;
+                var ack=new PacketWriter(10).U8(1);
+                if(deposit)ack.U8(0).U16(plan.BagSlot).U32(r.Count).U16(r.Cell);
+                else ack.U16(r.Cell).U8(0).U16(plan.BagSlot).U32(r.Count);
+                await Ack(context,packet,ack.Bytes(),token);
+                await Notice(context,13,LocalAssetsModule.BagPacket(bag),token);
+                await Notice(context,P.CargoNoticeOpcode,CargoSnapshot(guild),token);
+                after.Add(()=>PublishCargoAsync(guild.Id,self.Id,token));
+                return $"cargo transfer guild={guild.Id} deposit={deposit} cell={r.Cell} count={r.Count}";
+            }
             case P.CargoOpcode:
             {
                 var guild=_registry.Of(self.Id);
@@ -216,7 +299,22 @@ public sealed partial class LocalGuildService
                 var error=_registry.MoveCargo(self.Id,move.From,move.SourceId,move.To,move.DestinationId,out var guild);
                 if(error!=LocalGuildError.None||guild is null)
                 {await Ack(context,packet,P.Fail((ushort)error),token);return $"cargo move denied {error}";}
-                Commit();
+                if(persisted is null)Commit();
+                else
+                {
+                    try
+                    {
+                        var moved=persisted with {Revision=checked(persisted.Revision+1),Items=[..guild.Cargo]};
+                        await CargoStore!.MoveGuildStorageAsync(moved,token);
+                        guild.CargoRevision=moved.Revision;
+                    }
+                    catch(Exception e)
+                    {
+                        guild.Cargo=[..persisted.Items];
+                        if(e is OperationCanceledException)throw;
+                        throw new GuildSaveException(e);
+                    }
+                }
                 await Ack(context,packet,P.CargoMoved(move),token);
                 await Notice(context,P.CargoNoticeOpcode,CargoSnapshot(guild),token);
                 after.Add(()=>PublishCargoAsync(guild.Id,self.Id,token));
@@ -1133,11 +1231,15 @@ public static class LocalGuildModule
     {
         if(service is null){foreach(var route in inner)yield return route;yield break;}
         var owned=new HashSet<ushort>(LocalGuildPackets.RequestOpcodes);
+        if(!service.CargoTransfersEnabled)
+        {
+            owned.Remove(LocalGuildPackets.CargoPushOpcode);owned.Remove(LocalGuildPackets.CargoPopOpcode);
+        }
         // 公会宣传栏 1445/1446/365 原由 LocalSocialModule 回空表，现由公会模块接管。
         foreach(var route in inner)
             if(!(route.Key.Direction==PacketDirection.ClientToServer&&route.Key.Class==1&&owned.Contains(route.Key.Opcode)))yield return route;
         var handler=new Handler(service);
-        foreach(ushort opcode in LocalGuildPackets.RequestOpcodes)
+        foreach(ushort opcode in owned)
         {
             BodyProbes.Register(opcode,handler);
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),handler);

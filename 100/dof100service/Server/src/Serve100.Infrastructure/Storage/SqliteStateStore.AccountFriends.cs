@@ -45,6 +45,13 @@ public sealed partial class SqliteStateStore
                     SELECT a.native_id,a.local_key,n.name FROM s9a1_accounts a
                     JOIN native_adventure_account n ON n.account_id=a.native_id WHERE n.name=@p0 COLLATE NOCASE
                     """,r=>(Id:r.GetInt64(0),Account:r.GetString(1),Name:r.GetString(2)),edit.Name);
+                // C1431 也可以从角色菜单按角色名发起；团名优先，申请和回执仍使用实际团名。
+                if(edit.Opcode==1431&&matches.Count==0)
+                    matches=sql.Read("""
+                        SELECT a.native_id,a.local_key,n.name FROM local_entry_characters c
+                        JOIN s9a1_accounts a ON a.local_key=c.account
+                        JOIN native_adventure_account n ON n.account_id=a.native_id WHERE c.name_key=@p0
+                        """,r=>(Id:r.GetInt64(0),Account:r.GetString(1),Name:r.GetString(2)),LocalEntryRules.NameKey(edit.Name));
                 if(matches.Count!=1||matches[0].Id==myId||!LocalAdventureName.Named(matches[0].Name))return new(3);
                 var peer=matches[0];
                 // 申请与接受都用原生“对方不可用”的错误 3。悄悄话的屏蔽码 0x4D 在这两个窗口没有提示。

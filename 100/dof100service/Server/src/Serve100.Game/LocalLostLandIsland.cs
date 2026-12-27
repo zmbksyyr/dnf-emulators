@@ -88,7 +88,7 @@ public static class LocalLostLandItems
     private static bool Recovery(uint item)=>item is >=10093469 and <=10093472 or >=10092913 and <=10092942;
     public static bool Supply(uint item)=>Destination(item)!=0||Recovery(item)||item is
         10092741 or 10092764 or >=10092955 and <=10092958 or 10093341 or 10093473;
-    public static IEnumerable<uint> TemplateIds=>LocalLostLandShop.TemplateIds.Concat(LocalLostLandChest.TemplateIds)
+    public static IEnumerable<uint> TemplateIds=>LocalLostLandShop.TemplateIds
         .Concat(new uint[]{10093452,10147358,10092741,10092764,10093341,10093473,10001558,10093078,10093079,10093080})
         .Concat(Enumerable.Range(10092844,12).Select(id=>(uint)id))
         .Concat(Enumerable.Range(10092741,732).Select(id=>(uint)id).Where(Supply)).Distinct();

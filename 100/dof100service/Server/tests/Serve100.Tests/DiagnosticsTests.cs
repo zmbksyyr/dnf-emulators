@@ -12,6 +12,7 @@ internal static class DiagnosticsTests
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
         yield return ("Diagnostics default periodic flush exposes appended complete records before shutdown", PeriodicFile);
+        yield return ("Diagnostics file frames match stream bytes across inventory and oversized records", FileFrameBytes);
         yield return ("Diagnostics buffered deadline and idle timer ownership", BufferedDeadline);
         yield return ("Diagnostics shutdown drains complete snapshots and rejects unaccepted records", ShutdownDrain);
         yield return ("Diagnostics cancellation releases queue backpressure without canceling accepted records", CanceledBackpressure);
@@ -23,6 +24,24 @@ internal static class DiagnosticsTests
     private static FrameTrace Trace(string name, byte[]? raw = null, FramePayload? payload = null) =>
         new(new DateTimeOffset(2026, 10, 11, 0, 0, 0, TimeSpan.Zero), name, "Game", "ClientToServer", 1, 4,
             raw ?? [1, 2, 3], "Observed", "diagnostic fixture", payload);
+
+    private static async Task FileFrameBytes()
+    {
+        string path = Path.Combine(Program.Work, "frame-bytes-" + Guid.NewGuid().ToString("N") + ".jsonl");
+        var reference = new ProbeStream();
+        await using (var stream = new JsonLinesDiagnosticSink(() => reference, TimeProvider.System, TimeSpan.FromSeconds(1)))
+        await using (var file = new JsonLinesDiagnosticSink(path))
+        {
+            foreach (int size in new[] { 11802, 17, 11802, 80000, 0, 378 })
+            {
+                byte[] raw = Enumerable.Range(0, size).Select(i => (byte)i).ToArray();
+                var frame = Trace($"拾取\n{size}", raw, new("Decoded", 201, false, raw, raw, "wire"));
+                await stream.RecordAsync(frame, default);
+                await file.RecordAsync(frame, default);
+            }
+        }
+        Check.Bytes(reference.Snapshot(), File.ReadAllBytes(path));
+    }
 
     private static async Task PeriodicFile()
     {

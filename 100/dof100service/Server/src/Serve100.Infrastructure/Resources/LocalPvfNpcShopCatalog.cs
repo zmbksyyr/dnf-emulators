@@ -54,13 +54,11 @@ internal sealed class LocalPvfNpcShopCatalog(CommerceResourceTexts resources)
         var materials=tokens.Chunk(2).Select(pair=>new LocalNpcMaterialCost(uint.Parse(pair[0],CultureInfo.InvariantCulture),uint.Parse(pair[1],CultureInfo.InvariantCulture))).ToImmutableArray();
         if(materials.Select(m=>m.TemplateId).Distinct().Count()!=materials.Length || materials.Any(m=>m.TemplateId==item))
             throw new InvalidDataException("Dungeon shop material cost identities are unsupported");
-        // This is the matched Delilah product, outside the native event-cost
-        // modifier list. Other material products need their own price evidence.
-        if(item!=2600655 || materials.Length!=1 || materials[0]!=new LocalNpcMaterialCost(3037,20))
-            throw new InvalidDataException("Dungeon material product has no matched native cost evidence");
+        if(materials.Any(m=>m.TemplateId is 1 or 2))
+            throw new InvalidDataException("Dungeon shop wallet costs require a wallet payment");
         string priceText=CommerceResourceTexts.Section(definition,"price").Trim();
         long price=priceText.Length==0?0:OneInteger(priceText);
-        if(price>uint.MaxValue)throw new InvalidDataException("Dungeon shop gold price is outside native range");
+        if(price is <0 or >uint.MaxValue)throw new InvalidDataException("Dungeon shop gold price is outside native range");
         return new(item,(uint)price,false){Materials=materials};
     }
     private static void ValidatePurchaseRules(string definition,bool materials,bool seriaDpl=false)
@@ -85,7 +83,9 @@ internal sealed class LocalPvfNpcShopCatalog(CommerceResourceTexts resources)
         // Closed grammar: hidden exchange, limits and event conditions cannot
         // disappear merely because their item IDs are also plain integers.
         string[] allowed = ["npc", "type", "sell info", "use category", "tab", "category entry", "id", "item list", "message",
-            "show inventory item on itemshop","show account common inventory item on itemshop","hide tab list"];
+            "show inventory item on itemshop","show account common inventory item on itemshop","hide tab list",
+            // 只标出买到后不能交易、不能退货的商品，不改变价格和购买条件。
+            "not trade items","not refundable items"];
         foreach (Match tag in Tags(script))
             if (!allowed.Contains(tag.Groups[1].Value, StringComparer.OrdinalIgnoreCase))
                 throw new InvalidDataException("Shop contains unsupported pricing, currency, limit or activation rules");

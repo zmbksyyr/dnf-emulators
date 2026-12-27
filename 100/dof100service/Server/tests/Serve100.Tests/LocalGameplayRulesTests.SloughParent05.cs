@@ -50,7 +50,7 @@ internal static partial class LocalGameplayRulesTests
         Check.Equal(0U,LocalQuestsRules.Remaining(account.Selected!,assets,parent,catalog));
         Check.True(!LocalQuestTownHandInParent.Supported(parent,new QuestCatalog(parent,first,last with {Data=[3033,200,79]})));
         Check.True(!LocalQuestTownHandInParent.Supported(parent,new QuestCatalog(parent,first,last with {Kind=LocalQuestKind.MeetNpc})));
-        Check.True(!LocalQuestTownHandInParent.Supported(parent,new QuestCatalog(parent,first with {Data=[76]},last)));
+        Check.True(LocalQuestTownHandInParent.Supported(parent,new QuestCatalog(parent,first with {Data=[76]},last)));
         await Apply(new LocalQuestCompleteCommand(3729));
         Check.True(account.Selected!.Gameplay.Quests.Active.IsEmpty);
         foreach(ushort id in new ushort[]{3729,3762,3763})Check.Equal((byte)1,account.Selected.Gameplay.Quests.Cleared[id]);

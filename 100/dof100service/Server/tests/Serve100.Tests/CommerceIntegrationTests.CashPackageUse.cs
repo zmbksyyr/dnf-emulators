@@ -1,5 +1,8 @@
 using System.Buffers.Binary;
 using System.Collections.Immutable;
+using Microsoft.Extensions.Configuration;
+using Serve100.Host;
+using Serve100.Infrastructure.Resources;
 using Serve100.Game;
 using Serve100.Infrastructure.Storage;
 using Serve100.Protocol;
@@ -10,12 +13,56 @@ internal static partial class CommerceIntegrationTests
 {
     private static IEnumerable<(string,Func<Task>)> CashPackageUseCases()
     {
+        yield return("Autumn package PVF C64 gift tiers coupons capacity replay and SQLite",AutumnPackage);
         yield return("Cash package open native510 vectors and exact expiry reward contract",()=>{PackageUseVectors();return Task.CompletedTask;});
         yield return("Cash package open SQLite debit rewards rollback capacity replay and reconnect",()=>PackageUseStorage());
         yield return("Cash package open real TCP ACK before replacement slot full bag and reconnect",()=>PackageUseTcp());
         yield return("Saint package open SQLite complete ten rewards mixed bags rollback replay and reconnect",()=>PackageUseStorage(true));
         yield return("Saint package open real TCP ACK before ten intact rewards and reconnect",()=>PackageUseTcp(true));
         yield return("Cash disguise purchase complete bonuses rollback capacity replay and TCP",DisguisePurchase);
+    }
+    private static async Task AutumnPackage()
+    {
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        using var pvf=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        var catalog=new LocalCommerceCatalog(pvf);bool strict=ResourcePins.Strict;
+        try{ResourcePins.Strict=config.Settings.GetValue("Resources:StrictContentPins",true);catalog.Prepare();}
+        finally{ResourcePins.Strict=strict;}
+        var items=new LocalPvfItemTemplates(pvf);items.Prepare([490709585]);
+        string path=Path.Combine(Program.Work,"autumn-package-"+Guid.NewGuid().ToString("N")+".db");
+        await Seed(path);Sql(path,"UPDATE local_entry_accounts SET cera=371800,asset_revision=asset_revision+1");
+        var store=new SqliteStateStore(path);
+        await using var owner=new GameSession(8,new LocalCommerceExecutor(store,catalog,items,new LocalEntryExecutor(store,new Characters())));
+        await Enter(owner);
+        var first=await Run(owner,new LocalCashBuyCommand(301,106034));
+        Check.True(first.Result==LocalCommerceStatus.CashBought,first.Reason??first.Status);
+        Check.Equal(LocalCommerceStatus.Replayed,(await Run(owner,new LocalCashBuyCommand(301,106034))).Result);
+        Check.Equal(LocalCommerceStatus.Rejected,(await Run(owner,new LocalCashBuyCommand(302,108750))).Result);
+        var account=Account(owner);var before=await store.ReadAssetsAsync(account,default);
+        Check.Equal(1u,before.CashPurchases[106034].Count);
+        var now=DateTimeOffset.UtcNow;
+        foreach(uint sku in new uint[]{108749,108750})
+        {
+            var offer=catalog.ResolveCash(account.Selected!,sku);
+            var coupon=offer.RequiredCouponTemplates.First();
+            var row=CashCouponPurchaseTests.Asset(coupon,1,65,now);
+            var input=before with {Items=before.Items.Add(row)};
+            var cart=LocalCashCartRules.Plan(account,input,[CashCouponPurchaseTests.Line(sku,coupon.TemplateId,row.Slot)],now,catalog,items,null);
+            Check.Equal(2u,cart.Assets.CashPurchases[106034].Count);
+            Check.True(cart.Assets.Items.Any(i=>i.Template.TemplateId==490709643));
+        }
+        var used=before.Items.Select(i=>i.Slot).ToHashSet();
+        var full=before with {Items=before.Items.AddRange(Enumerable.Range(3,6).Concat(Enumerable.Range(65,32)).Where(s=>!used.Contains((ushort)s))
+            .Select(s=>new LocalItemAsset(Guid.NewGuid(),new Items().Get(10)!,5,0,(ushort)s,new(0,0),new byte[119].ToImmutableArray(),[])))};
+        Check.Throws<InvalidDataException>(()=>LocalCashCartRules.Plan(account,full,[new(106034,0,255,0)],now,catalog,items,null));
+        var more=await Run(owner,new LocalCashBuyCommand(303,Enumerable.Repeat(106034u,10).ToImmutableArray()));
+        Check.True(more.Result==LocalCommerceStatus.CashBought,more.Reason??more.Status);
+        Check.Equal(LocalCommerceStatus.Rejected,(await Run(owner,new LocalCashBuyCommand(304,106034))).Result);
+        var saved=await store.ReadAssetsAsync(Account(owner),default);
+        Check.Equal(11u,saved.CashPurchases[106034].Count);
+        Check.True(saved.Cera==0);
+        for(uint i=490709642;i<=490709651;i++)Check.Equal(1u,saved.Items.Single(r=>r.Template.TemplateId==i).Count);
+        Check.Equal(100u,saved.Items.Single(r=>r.Template.TemplateId==490709629).Count);
     }
     private static void PackageUseVectors()
     {

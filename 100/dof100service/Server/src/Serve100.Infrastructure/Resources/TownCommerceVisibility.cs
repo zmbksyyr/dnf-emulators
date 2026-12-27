@@ -38,13 +38,18 @@ internal sealed class TownCommerceVisibility
         void Block(uint npc,string path,string reason)
         {if(result._blocked.Add(npc))gaps.Add(new(npc,0,path,reason));}
         var sequenceQuests=new HashSet<int>();
+        bool hopeReplacement=false;
         if(resources.OptionalText("etc/hiddenNpc.etc") is {} hidden)
         {
             foreach(int id in LocalGameplayResourceText.Integers(CommerceResourceTexts.Block(hidden,"hidden npc")))
                 if(id<=0)throw new InvalidDataException("Hidden NPC identity is invalid");else result._hidden.Add((uint)id);
             var sequence=LocalGameplayResourceText.Integers(CommerceResourceTexts.Block(hidden,"npc visibility quest sequence"));
             if(sequence.Length%3!=0)throw new InvalidDataException("NPC visibility sequence is malformed");
-            foreach(var row in sequence.Chunk(3)){sequenceQuests.Add(row[0]);sequenceQuests.Add(row[1]);}
+            foreach(var row in sequence.Chunk(3))
+            {
+                sequenceQuests.Add(row[0]);sequenceQuests.Add(row[1]);
+                if(row is [6356,5962,1])hopeReplacement=true;
+            }
         }
         foreach(var (npc,script) in npcs)
             if(Regex.IsMatch(script,@"(?im)^\s*\[(?:upgrade|set invisible on proc|default npc visible|visible trigger quest|hide trigger quest)\]"))
@@ -68,7 +73,12 @@ internal sealed class TownCommerceVisibility
                 if(targets.Length==0)continue;
                 string condition=LocalGameplayResourceText.Section(body,"condition");
                 string visibility=LocalGameplayResourceText.Section(body,"visibility");
-                bool supported=plainTargets && id is >0 and <=ushort.MaxValue && !sequenceQuests.Contains((int)id)
+                // 黑市同一摊位的两个 NPC。5962 显示赛贝琳，6356 完成后将其隐藏并显示乔斯拉。
+                // 6356 的 hide 优先于 5962 的 show；其余有序任务仍须单独确认。
+                bool replacement=hopeReplacement&&targets.Length==1&&(id,targets[0],condition,visibility) is
+                    (5962,611,"`[accept]`" or "`[clear]`","`[show]`") or (6356,611,"`[clear]`","`[hide]`")
+                    or (6356,100000175,"`[clear]`","`[show]`");
+                bool supported=plainTargets && id is >0 and <=ushort.MaxValue && (!sequenceQuests.Contains((int)id)||replacement)
                     && condition is "`[accept]`" or "`[clear]`" && visibility is "`[show]`" or "`[hide]`" or "`[delete]`"
                     && Regex.Matches(body,@"(?im)^\s*\[([^/\]\r\n]+)\]").All(m=>m.Groups[1].Value is "npc" or "condition" or "visibility");
                 foreach(uint npc in targets)

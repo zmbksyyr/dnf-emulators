@@ -40,7 +40,15 @@ public static class LocalEquipmentRepairRules
 {
     private const string Prefix="equipment-repair:";
     public const uint RepairTool=10162253,LostLandTool=10093456,LostLandDungeon=4000;
-    public static uint Cost(LocalEquipmentRepairDefinition definition,ushort current)
+    /// <summary>紧急修理：没有 NPC，城镇和副本房间都能用，按 [quick repair cost rate] 加价。</summary>
+    public static bool IsEmergency(LocalCommerceCommand command)=>command is LocalEquipmentRepairCommand {Quick:1,Npc:ushort.MaxValue};
+    // 客户端的紧急修理窗口只统计身上装备和快捷栏 3～8 格，费用也只算这些。
+    private static bool InScope(LocalEquipmentRepairCommand request,LocalItemAsset row)=>row.Template.Kind!=LocalItemKind.Stackable
+        && row.Location is 0 or 3 && (request.Slot!=ushort.MaxValue?row.Location==request.List && row.Slot==request.Slot
+            :request.Quick==0 || row.Location==3 || row.Slot<9);
+    private static int QuickPercent(LocalEquipmentRepairCommand request,ILocalCommerceCatalog catalog)=>request.Quick==0?0
+        :catalog.QuickRepairPercent is >0 and var percent?percent:throw new InvalidDataException("Emergency repair rate is unavailable");
+    public static uint Cost(LocalEquipmentRepairDefinition definition,ushort current,int quickPercent=0)
     {
         if(definition.TemplateId is 0 or uint.MaxValue || definition.ResourceHash is not {Length:64} || !definition.ResourceHash.All(Uri.IsHexDigit)
             || definition.Grade is <0 or >255 || definition.RepairPrice<0 || definition.MaximumDurability==0
@@ -53,13 +61,14 @@ public static class LocalEquipmentRepairRules
         float cost=value*definition.CostRate;
         cost/=definition.MaximumDurability;
         cost*=definition.MaximumDurability-current;
+        if(quickPercent>0)cost=cost*quickPercent*0.01f;
         cost+=0.5f;
         if(!float.IsFinite(cost) || cost>=int.MaxValue)throw new InvalidDataException("Equipment repair cost exceeds native range");
         return checked((uint)cost);
     }
     public static void RequireRequest(LocalEquipmentRepairCommand request)
     {
-        if(request.List is not (0 or 3) || request.Mode!=0 || request.Quick!=0
+        if(request.List is not (0 or 3) || request.Mode!=0 || request.Quick>1 || request.Quick==1 && request.Npc!=ushort.MaxValue
             || request.Slot==ushort.MaxValue && (request.List!=0 || request.Npc!=ushort.MaxValue)
             || request.Npc!=ushort.MaxValue && (request.Npc<3 || request.List==0 && request.Slot==request.Npc))
             throw new InvalidDataException("Invalid equipment repair target or source slot");
@@ -71,7 +80,8 @@ public static class LocalEquipmentRepairRules
         if(catalog is LocalRepairToolCatalog scope)
             return scope.Consume(account,before,request,out tool);
         if(request.Npc!=ushort.MaxValue)throw new InvalidDataException("Repair tool requires its own scene and inventory proof");
-        catalog.RequireRepair(account.Selected!,request.Npc);
+        // 紧急修理的场景由执行器核对，不需要商店 NPC。
+        if(request.Quick==0)catalog.RequireRepair(account.Selected!,request.Npc);
         tool=null;
         return before;
     }
@@ -94,8 +104,8 @@ public static class LocalEquipmentRepairRules
         if(!before.Current(account))throw new LocalEntryLeaseException();
         RequireCharacter(account);
         var paid=Payment(account,before,request,catalog,out var tool);
-        var candidates=LocalItemRules.All(before).Where(row=>row.Template.Kind!=LocalItemKind.Stackable
-            && row.Location is 0 or 3 && (request.Slot==ushort.MaxValue || row.Location==request.List && row.Slot==request.Slot)).ToArray();
+        int quickPercent=QuickPercent(request,catalog);
+        var candidates=LocalItemRules.All(before).Where(row=>InScope(request,row)).ToArray();
         if(request.Slot!=ushort.MaxValue && candidates.Length!=1)throw new InvalidDataException("Equipment repair slot is empty");
         var lines=ImmutableArray.CreateBuilder<LocalEquipmentRepairLine>();long total=0;
         foreach(var row in candidates.Where(row=>row.Attributes.Durability<row.Template.MaximumDurability))
@@ -109,7 +119,7 @@ public static class LocalEquipmentRepairRules
             if(definition.TemplateId!=row.Template.TemplateId || definition.ResourceHash!=row.Template.ResourceHash
                 || definition.MaximumDurability!=row.Template.MaximumDurability)
                 throw new InvalidDataException("Equipment repair resource differs from the saved instance");
-            if(tool is null)total=checked(total+Cost(definition.At(account.Selected!.Level),row.Attributes.Durability));
+            if(tool is null)total=checked(total+Cost(definition.At(account.Selected!.Level),row.Attributes.Durability,quickPercent));
             lines.Add(new(row.InstanceId,row.Attributes.Durability,definition));
         }
         if(total>before.Gold)throw new InvalidDataException("Insufficient gold for equipment repair");
@@ -122,9 +132,9 @@ public static class LocalEquipmentRepairRules
         var next=LocalItemRules.WithItems(paid,LocalItemRules.All(paid).Select(row=>ids.Contains(row.InstanceId)
             ?row with {Attributes=row.Attributes with {Durability=row.Template.MaximumDurability}}:row)) with {Gold=before.Gold-total};
         string key=Key(before);
-        next=next with {Receipts=next.Receipts.Add(key,new(key,JsonSerializer.Serialize(new LocalEquipmentRepairInput(request,lines.ToImmutable())
+        next=LocalReceiptAdditions.Append(next,new(key,JsonSerializer.Serialize(new LocalEquipmentRepairInput(request,lines.ToImmutable())
             {DungeonSource=catalog.DungeonRepairSource,Tool=tool}),
-            JsonSerializer.Serialize(new LocalEquipmentRepairResult(total))))};
+            JsonSerializer.Serialize(new LocalEquipmentRepairResult(total))));
         _=ValidateTransition(account,before,account.Selected!,next,catalog);return next;
     }
     private static string Key(LocalAssetsSnapshot before)=>$"{Prefix}{before.CharacterId}:{checked(before.Revision+1)}";
@@ -139,7 +149,7 @@ public static class LocalEquipmentRepairRules
     public static ImmutableHashSet<Guid> ValidateTransition(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         LocalCharacter character,LocalAssetsSnapshot next,ILocalCommerceCatalog? catalog=null)
     {
-        var additions=next.Receipts.Where(pair=>pair.Key.StartsWith(Prefix,StringComparison.Ordinal) && !before.Receipts.ContainsKey(pair.Key)).ToArray();
+        var additions=LocalReceiptAdditions.Enumerate(before,next,prefix:Prefix).ToArray();
         if(additions.Length==0)return [];
         RequireCharacter(account);
         if(catalog is null)throw new InvalidDataException("Equipment repair requires the dedicated catalog-revalidated write entry");
@@ -163,8 +173,8 @@ public static class LocalEquipmentRepairRules
             || input.Items.Select(line=>line.InstanceId).Distinct().Count()!=input.Items.Length)
             throw new InvalidDataException("Equipment repair receipt targets are invalid");
         var previous=LocalItemRules.All(before).ToDictionary(row=>row.InstanceId);var actual=LocalItemRules.All(next).ToDictionary(row=>row.InstanceId);
-        if(input.Request.Slot==ushort.MaxValue && !previous.Values.Where(row=>row.Location is 0 or 3
-                && row.Template.Kind!=LocalItemKind.Stackable && row.Attributes.Durability<row.Template.MaximumDurability
+        int quickPercent=QuickPercent(input.Request,catalog);
+        if(input.Request.Slot==ushort.MaxValue && !previous.Values.Where(row=>InScope(input.Request,row) && row.Attributes.Durability<row.Template.MaximumDurability
                 && catalog.FindRepair(row.Template.TemplateId) is not null)
                 .Select(row=>row.InstanceId).ToHashSet().SetEquals(input.Items.Select(line=>line.InstanceId)))
             throw new InvalidDataException("Full equipment repair must cover the entire damaged inventory and worn set");
@@ -185,7 +195,7 @@ public static class LocalEquipmentRepairRules
                 || !LocalItemRules.Same(old,row with {Attributes=row.Attributes with {Durability=old.Attributes.Durability}})
                 || row.Attributes.Durability!=old.Template.MaximumDurability)
                 throw new InvalidDataException("Equipment repair changed an unrelated instance field");
-            if(tool is null)total=checked(total+Cost(line.Definition.At(account.Selected!.Level),line.PreviousDurability));
+            if(tool is null)total=checked(total+Cost(line.Definition.At(account.Selected!.Level),line.PreviousDurability,quickPercent));
         }
         var restored=LocalItemRules.WithItems(next,actual.Values.Select(row=>previous.TryGetValue(row.InstanceId,out var old)
             ?row with {Attributes=row.Attributes with {Durability=old.Attributes.Durability}}:row)) with

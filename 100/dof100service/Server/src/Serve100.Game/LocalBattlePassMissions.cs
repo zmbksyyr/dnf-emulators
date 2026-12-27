@@ -11,7 +11,10 @@ public sealed record LocalBattlePassMissionEvent(int EventType,int Count=1,int P
 public enum LocalBattlePassMissionOperation { Refresh=0,Claim=1,ShopVisit=2 }
 public sealed record LocalBattlePassMissionPlan(LocalAssetsSnapshot Assets,LocalBattlePassDefinition Definition,DateTimeOffset At,
     LocalBattlePassMissionOperation Operation,bool CountLogin=false,LocalBattlePassMissionGroup Group=LocalBattlePassMissionGroup.Daily,
-    int MissionId=0,LocalBattlePassState? FrozenSelection=null);
+    int MissionId=0,LocalBattlePassState? FrozenSelection=null)
+{
+    internal int GuildContribution {get;init;}
+}
 public sealed record LocalBattlePassMissionState
 {
     public long DailyPeriod {get;init;}
@@ -43,14 +46,48 @@ public sealed record LocalBattlePassMissionState
 public static class LocalBattlePassMissionRules
 {
     public static LocalBattlePassMissionPlan PlanRefresh(LocalAccountSnapshot account,LocalAssetsSnapshot before,
-        LocalBattlePassDefinition definition,DateTimeOffset now,bool countLogin=false,Random? random=null)
+        LocalBattlePassDefinition definition,DateTimeOffset now,bool countLogin=false,Random? random=null,
+        Func<LocalAccountSnapshot,long,int>? guildContribution=null)
     {
         LocalAssetsRules.Validate(before,account);
         RequireRefreshPhase(account,countLogin);
         var selected=Refresh(before.Premium.BattlePass,definition,now,random);
         var next=countLogin?Apply(selected,definition,new(30),now):selected;
+        int contribution=guildContribution?.Invoke(account,DailyPeriod(now))??0;
+        next=ApplyGuild(account,next,definition,contribution);
         return new(before with {Premium=before.Premium with {BattlePass=next}},definition,now,LocalBattlePassMissionOperation.Refresh,
-            CountLogin:countLogin,FrozenSelection:selected);
+            CountLogin:countLogin,FrozenSelection:selected){GuildContribution=contribution};
+    }
+    // 这两种条件仅在日任务中出现。用当日已入账总额取较大值，刷新和换角不会再次累加。
+    public static bool GuildPending(LocalAccountSnapshot account,LocalBattlePassDefinition definition,
+        Func<LocalAccountSnapshot,long,int>? guildContribution)
+    {
+        var state=account.Premium.BattlePass.MissionState;
+        foreach(var row in state.Daily)
+        {
+            if(row.Claimed||!definition.Missions.TryGetValue(row.Id,out var m)||row.Progress>=m.Target)continue;
+            if(m is {EventType:10,Parameter:8}&&InGuildHall(account)&&row.Progress<1)return true;
+            if(m is {EventType:9,Parameter:-1}&&guildContribution?.Invoke(account,state.DailyPeriod)>row.Progress)return true;
+        }
+        return false;
+    }
+    private static bool InGuildHall(LocalAccountSnapshot account)=>account is {Phase:LocalEntryPhase.TownReady,Selected:{Town:8,Area:0}};
+    private static LocalBattlePassState ApplyGuild(LocalAccountSnapshot account,LocalBattlePassState state,
+        LocalBattlePassDefinition definition,int amount)
+    {
+        var daily=state.MissionState.Daily;
+        for(int i=0;i<daily.Length;i++)
+        {
+            var row=daily[i];var m=definition.Missions[row.Id];
+            int progress=m switch
+            {
+                {EventType:9,Parameter:-1}=>Math.Min(m.Target,amount),
+                {EventType:10,Parameter:8} when InGuildHall(account)=>1,
+                _=>0
+            };
+            if(!row.Claimed&&progress>row.Progress)daily=daily.SetItem(i,row with {Progress=progress});
+        }
+        return state with {MissionState=state.MissionState with {Daily=daily}};
     }
     public static LocalBattlePassMissionPlan PlanClaim(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         LocalBattlePassDefinition definition,LocalBattlePassMissionGroup group,int id,DateTimeOffset now)
@@ -76,6 +113,7 @@ public static class LocalBattlePassMissionRules
                 throw new InvalidDataException("Battle Pass mission refresh proof is incomplete");
             ValidateRefresh(before.Premium.BattlePass,plan.FrozenSelection,plan.Definition,plan.At);
             expected=plan.CountLogin?Apply(plan.FrozenSelection,plan.Definition,new(30),plan.At):plan.FrozenSelection;
+            expected=ApplyGuild(account,expected,plan.Definition,plan.GuildContribution);
         }
         else if(plan.Operation==LocalBattlePassMissionOperation.Claim)
         {

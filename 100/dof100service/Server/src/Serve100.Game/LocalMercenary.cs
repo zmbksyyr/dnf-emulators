@@ -21,6 +21,9 @@ public sealed record LocalAdventureNormal
     public int Tokens {get;init;}
     // C1793 开战后的进行中记录，C1794 结束时清空。
     public LocalSquadRun? Run {get;init;}
+    // 普通和困难各八区，键分别为 1..8 和 10001..10008。
+    [JsonPropertyName("S9A1Floors")] public ImmutableDictionary<int,int> Floors {get;init;}=ImmutableDictionary<int,int>.Empty;
+    [JsonPropertyName("S9A1LastClear")] public int LastClear {get;init;}
     [JsonExtensionData] public Dictionary<string,JsonElement>? Extra {get;init;}
 }
 
@@ -53,16 +56,9 @@ public sealed record LocalGabrielState(int Day,int DailyOpens,bool Open,uint Ite
     [JsonExtensionData] public Dictionary<string,JsonElement>? Extra {get;init;}
 }
 
-/// <summary>加百利商店：摊位与商品来自典藏 AradGabriel 的普通概率池（本版未取到样本）。</summary>
+/// <summary>已生成的摊位。商品、价格、出现概率均来自本版 aradadvinfo.evt。</summary>
 public static class LocalGabrielRules
 {
-    public static readonly (uint Item,int Price,int Weight)[] Pool =
-    [
-        (10316619,70,1550),(10316620,130,1100),(10316621,180,840),(10316622,220,650),
-        (10316623,250,450),(10316624,270,225),(10316625,280,100),(10316626,320,50),
-        (10316627,360,25),(10316628,400,10),(10319284,50,3500),(10319285,100,1000),(10319286,200,500)
-    ];
-
     public static LocalGabrielState? Buy(LocalGabrielState state,uint item)
         =>state.Open&&state.Purchased==0&&state.Item==item?state with {Purchased=1}:null;
 
@@ -89,7 +85,10 @@ public sealed record LocalSquadContext(string Lease,uint Claimant,ImmutableHashS
 
 public sealed record LocalMercenaryTemplate(int CharacterId,byte Job,byte Branch);
 public sealed record LocalMercenaryDraw(int Id,int Grade,byte Job,byte Branch,bool Duplicate);
-public sealed record LocalMercenaryResult(LocalMercenaryState State,uint Gold,int AddedTokens,ImmutableArray<LocalMercenaryDraw> Draws);
+public sealed record LocalMercenaryResult(LocalMercenaryState State,uint Gold,int AddedTokens,ImmutableArray<LocalMercenaryDraw> Draws)
+{
+    public LocalSquadSettlement? Settlement {get;init;}
+}
 
 /// <summary>商店一行：PVF 五元组“模板、冒险团等级、价格、每月限购、类型”中的前四项。</summary>
 public sealed record LocalAdventureShopItem(byte Shop,uint Template,int Level,int Price,int Limit,LocalItemTemplate Item);
@@ -99,6 +98,8 @@ public sealed record LocalMercenaryRules(ImmutableArray<LocalMercenaryTemplate> 
     int LevelPower,int CapsuleLimit,int WeeklyGoldLimit,int GoldPrice,int SinglePrice,int MultiPrice,
     int ConnectTokens,int TokenLimit,int RubyPrice,int RubyLimit)
 {
+    public LocalSquadCatalog? Squad {get;init;}
+    public ImmutableArray<LocalAdventureChallenge> Challenges {get;init;}=[];
     public LocalItemTemplate? Ruby {get;init;}
     /// <summary>冒险团商店（PVF adventurersystem2018 的 0 骁勇结晶、1 荣耀结晶、3 冒险硬币），不含佣兵红宝石。</summary>
     public ImmutableArray<LocalAdventureShopItem> Shop {get;init;}=[];
@@ -342,19 +343,29 @@ public static class LocalMercenary
                 }
                 else if(isCharacter!=0||character!=0||mercenary!=0)return null;
             }
-            if(members.Count==0)return null;
+            if(members.Count==0||members.Distinct().Count()!=members.Count)return null;
+            if(state.Roles.Any(role=>role.ReadyAt>now.ToUnixTimeSeconds()&&members.Contains(
+                role.Character>0?LocalSquadParty.CharacterBase+role.Character:role.Id)))return null;
             int region=ReadI32(payload,0);
             if(region is <1 or >LocalAdventureRotation.Regions)return null;
+            if(rules.Squad is {} catalog&&!catalog.CanStart(state.Normal,region,ReadI32(payload,4),ReadI32(payload,8),ReadI32(payload,12)))
+                return null;
             var run=new LocalSquadRun(region,ReadI32(payload,4),ReadI32(payload,8),ReadI32(payload,12),
                 now.ToUnixTimeSeconds(),squad?.Lease,squad?.Claimant??0,members.ToImmutable(),
                 LocalAdventureRotation.Normal(LocalAdventureRotation.Day(now))[region-1]);
-            return new(state with {Normal=state.Normal with {Run=run}},gold,0,[]);
+            return new(state with {Normal=state.Normal with {Run=run,LastClear=0}},gold,0,[]);
         }
         if(op==1794)
         {
-            // 结束小队战斗只清掉进行中的记录，不入账奖励。AddedTokens 带回本次用时（秒）供回包使用。
-            if(state.Normal.Run is not {} active)return null;
+            // C1794 只允许本次角色与连接结算；失败或主动终止只清理战斗。旧字段 AddedTokens 在这个操作保留用时秒数。
+            if(state.Normal.Run is not {} active||squad is not null&&(active.Lease!=squad.Lease||active.Claimant!=squad.Claimant))return null;
+            if(argument is <0 or >2||now.ToUnixTimeSeconds()<active.Started)return null;
             int elapsed=(int)Math.Clamp(now.ToUnixTimeSeconds()-active.Started,0,int.MaxValue);
+            if(argument==1)
+            {
+                if(squad is null||elapsed==0||rules.Squad is not {} catalog)return null;
+                return catalog.Clear(rules,state,active,now,gold,elapsed,random??RandomNumberGenerator.GetInt32);
+            }
             return new(state with {Normal=state.Normal with {Run=null}},gold,elapsed,[]);
         }
         if(op==1805 && argument==0)

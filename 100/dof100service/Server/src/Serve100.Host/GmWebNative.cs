@@ -154,7 +154,7 @@ public sealed partial class GmWebService
             using(var db=Open())using(var tx=db.BeginTransaction(deferred:true))
                 owner=local>0?Identify(db,tx,local).Account:account>0
                     ?Scalar(db,tx,"SELECT local_key FROM s9a1_accounts WHERE native_id=@p0",account) as string:null;
-            LocalAssetsSnapshot? receipts=null;bool quotas=route=="dungeon-quotas/reset";
+            LocalAssetsSnapshot? priorReceipts=null,receipts=null;bool quotas=route=="dungeon-quotas/reset";
             var (result,_,shown)=await EditSaveAsync(owner,(db,tx)=>
             {
                 var identity=local>0?Identify(db,tx,local):null;
@@ -186,7 +186,7 @@ public sealed partial class GmWebService
                 {
                     if(Text(input,"revision")!=i.Revision.ToString(CultureInfo.InvariantCulture))
                         throw new InvalidDataException("gm_revision_changed");
-                    if(quotas)(receipts,change)=PlanQuotaReset(db,tx,local,input);
+                    if(quotas)(priorReceipts,receipts,change)=PlanQuotaReset(db,tx,local,input);
                     else change=route=="grow"?ChangeAdvancement(db,tx,i,local,input)
                         :GmNativeCharacter.Handle(db,tx,i.Cid,i.Uid,route,input)
                         ??GmNativeItems.Handle(db,tx,i.Cid,i.Uid,route,input,items)
@@ -209,7 +209,7 @@ public sealed partial class GmWebService
                     insert.ExecuteNonQuery();
                 }
                 return answer;
-            },quotas?(db,tx)=>{if(receipts is not null)LocalReceiptEditor.Write(db,tx,receipts);}:null,LiveTopics(route),token,quotas?LocalEntryQuotas.Busy:null);
+            },quotas?(db,tx)=>{if(receipts is not null)LocalReceiptEditor.Write(db,tx,priorReceipts!,receipts);}:null,LiveTopics(route),token,quotas?LocalEntryQuotas.Busy:null);
             if(route=="drop-rates")
             {
                 LocalPlayPolicy.Current=LocalPlayPolicyStore.Load(database);

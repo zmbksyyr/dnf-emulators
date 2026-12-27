@@ -36,15 +36,15 @@ public static class LocalDungeonSettlementPackets
     }
     public static void ReadEmpty(ReadOnlySpan<byte> body)
     {if(!body.IsEmpty)throw new ProtocolException("Settlement card view request must be empty");}
-    public static LocalDungeonCardSelection ReadCard(ReadOnlySpan<byte> body)
+    public static LocalDungeonCardSelection ReadCard(ReadOnlySpan<byte> body,byte localMember=0)
     {
-        // 18B176F free sender writes selector0, local party index0;
-        // 3383EA0 automatic path writes just local party index0.
-        if(!(body.Length==1&&body[0]==0 || body.Length==2&&body[0]<=1&&body[1]==0))
+        // 18B176F writes selector then local member. 3383EA0 writes just the member.
+        if(localMember>3||!(body.Length==1&&body[0]==localMember
+            ||body.Length==2&&body[0]<=1&&body[1]==localMember))
             throw new ProtocolException("Card selection requires the local member and native free/paid selector");
         // The second byte is the local member, not the visual card position.
         // The native client retains the clicked position and remaps the reply.
-        return new(0,body.Length==1,body.ToArray().ToImmutableArray()){Paid=body.Length==2&&body[0]==1};
+        return new(localMember,body.Length==1,body.ToArray().ToImmutableArray()){Paid=body.Length==2&&body[0]==1};
     }
     public static LocalDungeonSettlementExit ReadExit(ReadOnlySpan<byte> body,bool native100=false)
     {
@@ -68,15 +68,16 @@ public static class LocalDungeonSettlementPackets
         =>LocalDungeonPackets.Loaded(level,experience,sp,tp);
     public static byte[] ClearReward(uint normal,uint champion,uint superChampion,uint boss,uint freeGold=0,uint paidCost=0,
         IReadOnlyList<LocalDungeonCardRewardView>? freeItems=null,uint clearExperience=0,uint rankExperience=0,
-        IReadOnlyList<LocalDungeonNamedExperienceView>? namedExperience=null)
-        =>ClearReward(true,normal,champion,superChampion,boss,freeGold,paidCost,freeItems,clearExperience,rankExperience,namedExperience);
+        IReadOnlyList<LocalDungeonNamedExperienceView>? namedExperience=null,byte localMember=0)
+        =>ClearReward(true,normal,champion,superChampion,boss,freeGold,paidCost,freeItems,clearExperience,rankExperience,namedExperience,localMember);
     // Native result progression still consumes N35 when the dungeon disables
     // reward cards. Empty member groups advance directly to the exit choices.
     public static byte[] ClearResultWithoutCards()=>ClearReward(false,0,0,0,0);
     private static byte[] ClearReward(bool includeFreeCard,uint normal,uint champion,uint superChampion,uint boss,uint freeGold=0,uint paidCost=0,
         IReadOnlyList<LocalDungeonCardRewardView>? freeItems=null,uint clearExperience=0,uint rankExperience=0,
-        IReadOnlyList<LocalDungeonNamedExperienceView>? namedExperience=null)
+        IReadOnlyList<LocalDungeonNamedExperienceView>? namedExperience=null,byte localMember=0)
     {
+        if(localMember>3)throw new ProtocolException("Invalid settlement member");
         freeItems??=[];
         namedExperience??=[];
         if(namedExperience.Count>256||namedExperience.Any(r=>r is null||r.Code==0||r.Experience==0)
@@ -107,8 +108,8 @@ public static class LocalDungeonSettlementPackets
         // A real group is needed for the client to enter its card-choice stage.
         for(int i=0;i<8;i++)
         {
-            w.U8(i==0?(byte)ownCount:(byte)0);
-            if(i==0&&includeFreeCard)
+            w.U8(i==localMember?(byte)ownCount:(byte)0);
+            if(i==localMember&&includeFreeCard)
             {
                 if(goldRow)w.U32(0).U32(freeGold);
                 foreach(var item in freeItems)w.U32(item.TemplateId).U32(item.Quantity);
@@ -122,22 +123,24 @@ public static class LocalDungeonSettlementPackets
         return w.Bytes();
     }
     public static byte[] Scroll()=>[1];
-    public static byte[] CardLayout(ushort remainingFatigue)
+    public static byte[] CardLayout(ushort remainingFatigue,byte localMember=0)
     {
-        var w=new PacketWriter(17).U8(1).U16(remainingFatigue);
-        for(int i=1;i<8;i++)w.U16(ushort.MaxValue);
+        if(localMember>3)throw new ProtocolException("Invalid settlement member");
+        var w=new PacketWriter(17).U8(1);
+        for(int i=0;i<8;i++)w.U16(i==localMember?remainingFatigue:ushort.MaxValue);
         return w.Bytes();
     }
-    public static byte[] FreeCard(bool paidRevealed=false)=>CardOwners(true,paidRevealed);
+    public static byte[] FreeCard(bool paidRevealed=false,byte localMember=0)=>CardOwners(true,paidRevealed,localMember);
     public const ushort SurpriseCardNotification=301;
     public static byte[] SurpriseCard()=>[];
     public static byte[] EmptyPaidCard(bool freeRevealed=false)=>CardOwners(freeRevealed,true);
-    public static byte[] PaidCardRejected(bool freeRevealed=false)
+    public static byte[] PaidCardRejected(bool freeRevealed=false,byte localMember=0)
     {
         // Native status0/error0 still takes the failure path. ACK71 nevertheless
         // reads every group; FF paid owners never acknowledge an unpaid reward.
         var w=new PacketWriter(35).U8(0).U16(0);
-        for(int i=0;i<8;i++)w.U8(i==0&&freeRevealed?(byte)0:(byte)255)
+        if(localMember>3)throw new ProtocolException("Invalid settlement member");
+        for(int i=0;i<8;i++)w.U8(i==localMember&&freeRevealed?localMember:(byte)255)
             .U8(255).U8(0).U8(0);
         return w.Bytes();
     }
@@ -161,11 +164,12 @@ public static class LocalDungeonSettlementPackets
         for(int i=1;i<8;i++)w.U8(255).U8(255).U8(0).U8(0);
         return w.Bytes();
     }
-    private static byte[] CardOwners(bool freeRevealed,bool paidRevealed)
+    private static byte[] CardOwners(bool freeRevealed,bool paidRevealed,byte localMember=0)
     {
         // Native337D380..337D4E3 consumes eight complete member groups.
+        if(localMember>3||localMember!=0&&paidRevealed)throw new ProtocolException("Invalid settlement card owners");
         var w=new PacketWriter(33).U8(1);
-        for(int i=0;i<8;i++)w.U8(i==0&&freeRevealed?(byte)0:(byte)255)
+        for(int i=0;i<8;i++)w.U8(i==localMember&&freeRevealed?localMember:(byte)255)
             .U8(i==0&&paidRevealed?(byte)0:(byte)255).U8(0).U8(0);
         return w.Bytes();
     }

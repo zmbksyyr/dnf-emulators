@@ -147,6 +147,33 @@ internal static class NpcPurchaseTests
         Check.Equal(gold-83320,f.Assets.Gold);
         Check.Equal(1u,f.Assets.Items.Single(i=>i.Template.TemplateId==10158964).Count);
         Check.True(!f.Assets.Items.Any(i=>i.Template.TemplateId==10158700));
+        foreach(var (shopNpc,shop,box,currency,cost) in new (uint,uint,uint,uint,uint)[]{(619,274,10306761,10158964,3),
+            (20478,400000052,490014488,10312876,30),(100000558,100000334,490018324,10312876,30),(100000767,100000372,490021189,10312876,30)})
+        {
+            var payment=catalog.ResolveNpc(buyer,shopNpc,shop,box).Purchase!.Payments.Single();
+            Check.Equal(currency,payment.Template.TemplateId);Check.Equal(cost,payment.Count);
+        }
+        CommandContext Lobby()
+        {
+            var context=f.Context();
+            return new(f.Account.OwnerGuid,context.Snapshot with {Modules=context.Snapshot.Modules!.SetItem(typeof(LocalChannelState),
+                new LocalChannelState(LocalChannelKind.Siroco,true))});
+        }
+        var ticket=new LocalNpcBuyCommand(2300,10309055,1,619,274);
+        Check.True((await executor.ExecuteAsync(ticket,Lobby(),default)).Outcome is LocalCommerceOutcome {Result:LocalCommerceStatus.Rejected});
+        await Buy(f,executor,request with {Sequence=2300,Count=10});
+        await Buy(f,executor,request with {Sequence=2301,Kind=0,Template=10158964});
+        gold=f.Assets.Gold;
+        using(var pending=(await executor.ExecuteAsync(ticket with {Sequence=2302},Lobby(),default)).Prepared)
+        {
+            Check.True(pending is not null&&pending.Commit() is null);
+            var entered=(LocalCommerceOutcome)pending!.Success.Outcome!;f.Account=entered.Account;f.Assets=entered.Assets!;
+        }
+        Check.Equal(gold-10000,f.Assets.Gold);
+        Check.Equal(1u,f.Assets.Items.Single(i=>i.Template.TemplateId==10309055).Count);
+        Check.True(!f.Assets.Items.Any(i=>i.Template.TemplateId==10158964));
+        Check.True((await executor.ExecuteAsync(request with {Sequence=2303},Lobby(),default)).Outcome
+            is LocalCommerceOutcome {Result:LocalCommerceStatus.Rejected});
     }
     private static async Task SpecialPurchases()
     {

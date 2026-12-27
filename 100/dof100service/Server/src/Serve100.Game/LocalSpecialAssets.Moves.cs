@@ -66,7 +66,10 @@ public static class LocalSpecialMoveRules
         long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         void Check(LocalSpecialAsset row,byte list,ushort slot)
         {
-            if(row.Attributes.Locked || row.Attributes.ExpiresAt is {} expiry && expiry<=now)
+            // A timed avatar can expire while equipped. Allow it back into the
+            // avatar bag without renewing it, including the outgoing half of a swap.
+            bool removingAvatar=row.Location==3&&list==1&&row.Template.Kind==LocalSpecialItemKind.Avatar;
+            if(row.Attributes.Locked || !removingAvatar&&row.Attributes.ExpiresAt is {} expiry && expiry<=now)
                 throw new InvalidDataException("Special source is locked or expired");
             if(list==3&&slot==11&&row.Template.Kind==LocalSpecialItemKind.Avatar&&!profile.AuraSkinUnlocked)throw new InvalidDataException("Aura skin slot is not unlocked");
             if(list==3&&slot==33&&!profile.PetSkinUnlocked)throw new InvalidDataException("Pet skin slot is not unlocked");

@@ -34,7 +34,6 @@ public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLeve
 public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDungeonObjectDropCatalog,ILocalDungeonCompletionRewardCatalog,ILocalDungeonApcDropCatalog,ILocalDungeonItemDropRestrictionCatalog
 {
     public const string Policy="PVFMonsterDrops/v33;solo-market-uninitialized-neutral-reference;floating-market-thresholds;solo-gold-bonuses-on-chance-reference;zero-gold-control-preserves-artifacts;native-mon-named-classification;character-difficulty-first-hunt;monster-resource-item-and-gold-restrictions;initial-durability-extra-and-independent-callers-reference;initial-equipment-durability-reference;object-equipment-generation-reference;pvf-generated-equipment-upgrade;creature-channel-and-special-pickup-reference;extra-selection-suppresses-main-items-reference;extra-has-no-gold;dungeon-basis-probability-reference;recipe-channel-pool-reference;solo-boss-gold-tier-reference;ordinary-actor-extra-source;hell-capability-not-run-mode;gold-type-on-chance;gold-percent-variance-reference;combined-rate-before-clamp;zero-gold-suppressed;native-recipe-throw-acquisition;secondary-complete-source-windows;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;generic-independent-production;legacy-farming-parse-only;aic-independent-owner;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-exclusive-maximum200-reference;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
-    public const byte MinimumPoolLevel=3,MaximumPoolLevel=100;
     // The native PVF pool contains both equipment and ordinary stackable
     // entries.  Keeping the old 16K bound silently rejected a complete
     // itemdropinfo_monseter.etc preparation once stackables were included.
@@ -44,7 +43,6 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
     private readonly ILocalWisdomEquipmentCatalog? _wisdom;
     private readonly object _gate=new();
     private Snapshot? _snapshot;
-    private sealed record GoldRow(uint Amount,int Variance);
     private sealed record Window(int Down,int Up);
     private sealed record NativeDropProbability(byte MinimumLevel,byte MaximumLevel,ImmutableArray<uint> Per10000);
     private sealed record NativeDropRules(ImmutableArray<NativeDropProbability> Probabilities,
@@ -93,7 +91,7 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
         internal bool IsPresent=>!FirstBossNamedMobHunting.IsEmpty||!ConditionRate.IsEmpty
             ||!GoldQuantity.IsEmpty||!GoldVolume.IsEmpty||!RarityControl.IsEmpty;
     }
-    private sealed record Snapshot(string Hash,ImmutableDictionary<byte,GoldRow> Gold,
+    private sealed record Snapshot(string Hash,LocalDungeonGoldTable Gold,
         ImmutableDictionary<(byte Level,int Rarity,int Channel),ImmutableArray<LocalDungeonDropCandidate>> Pools,
         ImmutableArray<uint> Rarity,ImmutableArray<LocalDungeonDefinition> Definitions,
         ImmutableArray<byte> Levels,int Candidates,int Unsupported,NativeDropRules? Native)
@@ -179,7 +177,6 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
             var frozen=Definitions(sourceDefinitions.Where(definition=>definition.AllowsOrdinaryMonsterDrops));
             if(frozen.Any(d=>LocalStormLaneRules.Supported(d.Id)))
                 _items.Prepare([LocalAmalgamation.Iolite,LocalDungeonCompletionRewardRules.TimeGuideStone]);
-            var levels=Levels(frozen); // Reject unsupported expansion before resource I/O.
             string common=_resources.ReadText("etc/itemdropinfo_common.etc",Budget);
             string ground=_resources.ReadText("etc/itemdropinfo_monseter.etc",Budget); // Resource spelling is intentional.
             var candidates=_resources.Cached("drop-pool","all",()=>
@@ -654,15 +651,7 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
     {
         if(common.Length>Budget || ground.Length>Budget)throw new InvalidDataException("Drop table text exceeds preparation budget");
         var levels=Levels(definitions);
-        var gold=ImmutableDictionary.CreateBuilder<byte,GoldRow>();
-        var goldTokens=Integers(common,"gold drop ref table");
-        if(goldTokens.Length is 0 or >768 || goldTokens.Length%3!=0)throw new InvalidDataException("Gold table requires complete level/amount/variance rows");
-        for(int at=0;at<goldTokens.Length;at+=3)
-        {
-            int level=goldTokens[at],amount=goldTokens[at+1],variance=goldTokens[at+2];
-            if(level is <1 or >255 || amount<=0 || variance is <0 or >99 || !gold.TryAdd((byte)level,new((uint)amount,variance)))
-                throw new InvalidDataException("Gold drop table has invalid or repeated rows");
-        }
+        var goldTable=new LocalDungeonGoldTable(common);
         var windows=ImmutableDictionary.CreateBuilder<byte,Window>();
         var ranges=Integers(ground,"item drop ref table");
         if(ranges.Length is 0 or >768 || ranges.Length%3!=0)throw new InvalidDataException("Equipment table requires complete level/down/up rows");
@@ -707,16 +696,13 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
         var pools=ImmutableDictionary.CreateBuilder<(byte,int,int),ImmutableArray<LocalDungeonDropCandidate>>();
         foreach(byte level in levels)
         {
-            if(!gold.ContainsKey(level) || !windows.TryGetValue(level,out var window))
-                throw new InvalidDataException("Supported monster level is missing its drop table rows");
+            // A missing equipment window never changes the gold lookup.
+            if(!windows.TryGetValue(level,out var window))continue;
             int minimumGrade=Math.Max(1,level-window.Down),maximumGrade=Math.Min(201,level+window.Up);
             for(int r=0;r<8;r++)
                 for(int channel=1;channel<=4;channel++)
                     pools[(level,r,channel)]=byRarityAndChannel[r,channel]?.Where(row=>row.Grade>=minimumGrade && row.Grade<maximumGrade
-                        && (nativeMode||row.MinimumLevel<=level+2)
-                        && (nativeMode||level>=21 || !Level21EquipmentIds.Contains(row.Id))
-                        && (nativeMode||level>=22 || !Level22EquipmentIds.Contains(row.Id))
-                        && (nativeMode||level>=23 || !ExtendedEquipmentIds.Contains(row.Id)))
+                        && (nativeMode||row.MinimumLevel<=level+2))
                         .ToImmutableArray()??[];
         }
         var eligible=pools.Values.SelectMany(pool=>pool).DistinctBy(row=>row.Id).ToArray();
@@ -745,7 +731,7 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
         // second large immutable dictionary during host startup. Drop rolls are
         // sparse and this avoids a native-PVF process memory spike while
         // preserving the same identity and variant checks below.
-        return new(Convert.ToHexString(hash.GetHashAndReset()),gold.ToImmutable(),pools.ToImmutable(),rarity,
+        return new(Convert.ToHexString(hash.GetHashAndReset()),goldTable,pools.ToImmutable(),rarity,
             definitions,levels,eligible.Length,eligible.Count(row=>row.Template is null&&row.Artifact is null),null)
             {LegacyCompatibility=!nativeMode,AllCandidates=rows};
     }
@@ -756,15 +742,15 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
         var values=Integers(text,"drop prob");
         int count=Scalar(text,"drop prob count");
         if(count<=0||values.Length!=count*7)throw new InvalidDataException("PVF monster drop probability rows are incomplete");
-        var rows=ImmutableArray.CreateBuilder<NativeDropProbability>(count);byte expected=1;
+        var rows=ImmutableArray.CreateBuilder<NativeDropProbability>(count);int expected=1;
         for(int at=0;at<values.Length;at+=7)
         {
             int minimum=values[at],maximum=values[at+1];
-            if(minimum<=0||maximum<minimum||maximum>byte.MaxValue||minimum<=expected-1
+            if(minimum<expected||maximum<minimum||maximum>byte.MaxValue
                 ||values.Skip(at+2).Take(5).Any(value=>value<0||value>10000))
                 throw new InvalidDataException("PVF monster drop probability range is invalid");
             rows.Add(new((byte)minimum,(byte)maximum,values.Skip(at+2).Take(5).Select(value=>(uint)value).ToImmutableArray()));
-            expected=checked((byte)(maximum+1));
+            expected=maximum+1;
         }
         var difficulty=Decimals(text,"dungeon difficulty drop bonusrate",25);
         var party=Decimals(text,"party member drop bonusrate",20);
@@ -1001,11 +987,10 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
         // channel and retain their existing probability/amount calculation.
         if(objectMode)
         {
-            if(!snapshot.Gold.TryGetValue(monster.Level,out var gold))return [];
             decimal goldDifficulty=Bonus(source.DifficultyBonus,5,0);
             if(IsHit(row.Values[0],goldDifficulty*partyBonus*monsterBonus))
             {
-                uint value=RollGoldAmount(gold,run.PartyMemberCount==1?1:goldDifficulty*partyBonus,draw);
+                uint value=RollGoldAmount(snapshot.Gold.At(monster.Level),run.PartyMemberCount==1?1:goldDifficulty*partyBonus,draw);
                 if(value>0)rewards.Add(new(value));
             }
         }
@@ -1093,7 +1078,7 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
             ?generation.Roll(selected.Rarity,gap,generatedRandom!.Next):(byte)0;
         return new(0,template,quality,durability){Reinforcement=upgrade};
     }
-    private static uint RollGoldAmount(GoldRow gold,decimal multiplier,StableDraw random)
+    private static uint RollGoldAmount(LocalDungeonGoldRow gold,decimal multiplier,StableDraw random)
     {
         if(multiplier<=0)return 0;
         // Maximum-likelihood reconstruction from the older server reference:
@@ -1164,6 +1149,17 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
     private static byte MonsterProbabilityLevel(LocalDungeonDefinition definition,LocalDungeonMonster monster)
         =>definition.BasisLevel!=0?definition.BasisLevel:monster.Level;
 
+    // 航路怪物 134/135 级，金币表按本图 [gold control basis level] 查找。
+    // 只改金币金额，装备窗口、掉落概率和怪物等级保持原值。
+    private static byte MonsterGoldLevel(LocalDungeonDefinition definition,LocalDungeonMonster monster)
+        =>definition.StormGoldBasisLevel!=0?definition.StormGoldBasisLevel:monster.Level;
+
+    // Clamp the shared level only. A distinct dungeon probability level must
+    // never borrow a monster's rate when the dungeon has no matching segment.
+    private static NativeDropProbability? GoldRate(NativeDropRules native,LocalDungeonGoldTable gold,
+        NativeDropProbability? rate,byte probabilityLevel,byte amountLevel)
+        =>rate??(probabilityLevel==amountLevel?native.ForLevel(gold.Bound(amountLevel)):null);
+
     private ImmutableArray<LocalDungeonDropReward> RollOrdinary(LocalDungeonState run,ushort actor,LocalDungeonMonster monster,LuckDraw? luck,uint firstMultiplier)
     {
         var snapshot=Current;
@@ -1174,7 +1170,7 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
             throw new InvalidDataException("Dungeon drop source is not a prepared run definition");
         var room=run.Room??definition.Start;
         int offset=actor-LocalDungeonNavigation.ActorBase(run);
-        if(offset<0 || offset>=room.Monsters.Length || room.Monsters[offset]!=monster || !snapshot.Gold.TryGetValue(monster.Level,out var gold))
+        if(offset<0 || offset>=room.Monsters.Length || room.Monsters[offset]!=monster)
             throw new InvalidDataException("Dungeon drop monster does not match the current generated actor");
         // Native Client100NormalRewardDefinition only prepares random rewards
         // for hostile combat actors.  Local generated actors encode the same
@@ -1191,22 +1187,26 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
             // main gold precedes that guard, but its item channels do not.
             bool extraSelected=false;
             var extra=noItems?ImmutableArray<LocalDungeonDropReward>.Empty:RollSecondaryMonster(run,actor,monster,out extraSelected,luck);
-            var row=native.ForLevel(MonsterProbabilityLevel(definition,monster));
-            if(row is null)return extra;
+            byte level=MonsterProbabilityLevel(definition,monster);
+            var row=native.ForLevel(level);
+            byte goldLevel=MonsterGoldLevel(definition,monster);
+            var goldRate=GoldRate(native,snapshot.Gold,row,level,goldLevel);
             int difficulty=Math.Clamp((int)definition.Difficulty,0,4);
             int party=Math.Clamp((int)run.PartyMemberCount,1,4)-1;
             int monsterKind=Math.Clamp((int)monster.Type,0,3);
             var rewards=ImmutableArray.CreateBuilder<LocalDungeonDropReward>(4);
             rewards.AddRange(extra);
-            if(!noGold&&random.Next(10_000)<native.GoldChance(row.Per10000[0],native.DifficultyBonus[difficulty],native.MonsterBonus[monsterKind],
+            if(!noGold&&goldRate is not null
+                &&random.Next(10_000)<native.GoldChance(goldRate.Per10000[0],native.DifficultyBonus[difficulty],native.MonsterBonus[monsterKind],
                 run.PartyMemberCount==1?native.PartyBonus[party]:1))
             {
                 // Reconstructed CMonsterDrop uses these bonuses on chance only.
                 // Multiplayer distribution remains on its previous local policy.
+                var gold=snapshot.Gold.At(goldLevel);
                 uint amount=RollGoldAmount(gold,run.PartyMemberCount==1?1:native.DifficultyBonus[difficulty]*native.PartyBonus[party],random);
                 AppendOrdinaryGold(rewards,amount,monster,run.PartyMemberCount,native.Auxiliary,random);
             }
-            if(extraSelected||noItems)return ApplyControls(rewards.ToImmutable(),monster.Level,run.PartyMemberCount);
+            if(row is null||extraSelected||noItems)return ApplyControls(rewards.ToImmutable(),monster.Level,run.PartyMemberCount);
             for(int channel=1;channel<=4;channel++)
             {
                 ulong chance=native.Scale(row.Per10000[channel],native.DifficultyBonus[channel*5+difficulty],
@@ -1255,6 +1255,7 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
             if(trigger<35)
             {
                 if(noGold)return [];
+                var gold=snapshot.Gold.At(MonsterGoldLevel(definition,monster));
                 long percent=100+checked((int)random.Next(checked((ulong)(gold.Variance*2+1))))-gold.Variance;
                 uint amount=checked((uint)Math.Max(1,(long)gold.Amount*percent/100));
                 return [new(amount)];
@@ -1315,32 +1316,10 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
             if(!HashValid(row.ResourceHash))throw new InvalidDataException("Drop definition resource identity is absent");
         return rows;
     }
+    // The dungeon catalog owns admission. Only index the levels its rooms supply.
     private static ImmutableArray<byte> Levels(ImmutableArray<LocalDungeonDefinition> definitions)
-    {
-        var levels=definitions.SelectMany(d=>LocalDungeonNavigation.OrderedRooms(d)).SelectMany(room=>room.Monsters)
+        =>definitions.SelectMany(d=>LocalDungeonNavigation.OrderedRooms(d)).SelectMany(room=>room.Monsters)
             .Select(monster=>monster.Level).Distinct().Order().ToImmutableArray();
-        // Prepared farming dungeons place level135 actors. The resource window is35 down /
-        // 3 up and therefore includes grade100 equipment; do not clamp actors
-        // to the player's cap or invent a different equipment pool.
-        if(levels.IsEmpty || levels.Any(level=>level<MinimumPoolLevel||level>MaximumPoolLevel&&level is not (115 or 120 or 130 or 134 or 135)))
-            throw new InvalidDataException("The finite compatibility pool requires explicit expansion for this monster level");
-        if(definitions.Any(d=>LocalDungeonNavigation.OrderedRooms(d).Any(r=>r.Monsters.Any(m=>m.Level==130))
-            &&(!d.DiscoveredOrdinary||d.BasisLevel!=130||d.Id is not (291100320 or 291100322 or 5349))))
-            throw new InvalidDataException("Level130 ground rewards require a matching Tayberrs dungeon");
-        if(definitions.Any(d=>LocalDungeonNavigation.OrderedRooms(d).Any(r=>r.Monsters.Any(m=>m.Level is 115 or 120
-            &&(m.Level!=d.BasisLevel||!d.DiscoveredOrdinary
-                &&m.Level!=(LocalDungeonCatalog.LegacyRaidGate(d.Id) switch {28=>115,41 or 42=>120,_=>0}))))))
-            throw new InvalidDataException("Level115/120 ground rewards require a matching prepared dungeon");
-        if(definitions.Any(d=>d.BasisLevel<134&&!LocalFarmingDungeonRules.Supported(d.Id)
-            &&!(d.Id==LocalWisdomRules.Dungeon&&d.EntryTicketCount>0&&d.HellDungeon&&d.DisableClearReward)
-            &&!LocalRubyCurse.Supported(d.Id)
-            &&LocalDungeonNavigation.OrderedRooms(d).Any(r=>r.Monsters.Any(m=>m.Level==135))))
-            throw new InvalidDataException("Level135 ground rewards require a prepared farming dungeon");
-        if(definitions.Any(d=>d.BasisLevel<134&&!LocalStormLaneRules.Supported(d.Id)&&!LocalRubyCurse.Supported(d.Id)
-            &&LocalDungeonNavigation.OrderedRooms(d).Any(r=>r.Monsters.Any(m=>m.Level==134))))
-            throw new InvalidDataException("Level134 ground rewards require a prepared Storm Lane dungeon");
-        return levels;
-    }
     private static bool HashValid(string hash)=>hash is {Length:64} && hash.All(Uri.IsHexDigit);
     private static int[] Integers(string text,string tag)
     {
@@ -1353,139 +1332,4 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
         int[] values=Integers(text,tag);
         return values.Length==1?values[0]:throw new InvalidDataException("Drop scalar has extra values: "+tag);
     }
-
-    // Level 22 uses grade15..<25, minimum<=24. These 90 grade24 candidates
-    // complete that window and retain unsupported-instance weights. Earlier
-    // levels keep their existing candidates; all IDs are revalidated at startup.
-    private static readonly ImmutableHashSet<uint> Level22EquipmentIds=
-    [
-        10061,12060,14060,16052,18053,20064,22062,24064,
-        27052,27510,27651,27951,28228,29054,29651,29952,
-        30227,31053,31351,31650,31951,32250,33027,33327,
-        33627,33928,34255,37038,37336,37636,39353,100050626,
-        100060505,100070472,100080442,100090316,100100538,100110492,100120465,100130434,
-        100140311,100300544,100312238,100322107,101000599,101010756,101020568,101030637,
-        101040425,102000454,102010518,102020424,102030428,102040489,104000490,104010476,
-        104020474,104030478,104040494,106000381,106010410,106020472,106030505,106040385,
-        108000407,108010377,108020359,108030411,108040365,109000414,109010381,109030273,
-        109040094,109040252,114000061,114000077,114010047,114010063,114020051,114020081,
-        114030049,114030081,116000061,116000086,116010051,116010081,116020051,116020081,
-        116030080,116030110,
-    ];
-    // Level 21 uses the complete ground window grade14..<24, minimum<=23.
-    // These 65 additional source IDs retain their original unsupported-instance weights.
-    // They enter only level21 and higher: the inherited level3..20
-    // compatibility pool keeps its original candidates and probability distribution.
-    // Matching list/equipment.lst SHA256: 2FABE43CCE9DB87902C877F1502051D6B5178847E25033BC64F6A3D6BF723BA6.
-    private static readonly ImmutableHashSet<uint> Level21EquipmentIds=
-    [
-        100050231,100060158,100070184,100080167,100090100,100100162,100110147,100120178,
-        100130160,100140096,100150151,100160111,100170168,100180148,100190081,100200130,
-        100210133,100220161,100230149,100240084,100250136,100260139,100270160,100280134,
-        100290091,100310582,100310841,100320650,101000245,101010374,101020304,101030260,
-        101040192,102000212,102010267,102020199,102030224,102040174,104000205,104010185,
-        104020188,104030190,104040202,106000139,106010173,106020136,106030175,106040147,
-        108000149,108010136,108020132,108030130,108040151,109000152,109010142,109030044,
-        109040034,114000043,114010028,114020033,114030033,116000045,116010035,116020035,
-        116030064,
-    ];
-    // Explicit local finite compatibility pool, selected from matching source
-    // metadata and revalidated against every current candidate definition.
-    // C54B5AE9...8348 resource export: grade1..<21, minimum<=20, rarity0..3,
-    // creation>0. Only IDs are retained. Every current script is revalidated.
-    // This legacy level3..20 policy remains unchanged when higher levels prepare.
-    private static readonly uint[] CompatibilityEquipmentIds=
-    [
-        10058,10059,10400,10401,10402,10403,10405,10407,10411,10412,
-        10444,10449,10450,10843,10848,10849,11243,11248,11249,11600,
-        11602,12057,12058,12400,12401,12402,12403,12405,12407,12411,
-        12412,12444,12449,12450,12843,12848,12849,13243,13248,13249,
-        13600,13602,14056,14057,14400,14401,14402,14403,14405,14407,
-        14411,14412,14444,14449,14450,14843,14848,14849,15243,15248,
-        15249,15600,15602,16044,16049,16050,16400,16401,16402,16403,
-        16405,16407,16411,16412,16444,16449,16450,16843,16848,16849,
-        17244,17248,17249,17600,17603,18050,18051,18400,18401,18402,
-        18403,18405,18407,18411,18412,18444,18450,18451,18843,18849,
-        18850,19244,19249,19250,19600,19603,20001,20002,20007,20008,
-        20054,20058,20059,20061,20062,22001,22002,22004,22006,22051,
-        22056,22057,22059,22060,24001,24002,24006,24007,24051,24053,
-        24058,24059,24061,24062,27046,27049,27050,27301,27302,27307,
-        27308,27344,27500,27504,27505,27601,27602,27607,27608,27610,
-        27611,27648,27649,27800,27945,27948,27949,28200,28226,29047,
-        29051,29052,29346,29644,29648,29649,29901,29902,29904,29907,
-        29908,29910,29911,29944,29949,29950,30200,30225,31002,31050,
-        31051,31302,31303,31307,31308,31310,31311,31344,31348,31349,
-        31644,31647,31648,31948,31949,32247,32248,33010,33011,33024,
-        33310,33311,33324,33601,33602,33603,33604,33605,33608,33609,
-        33610,33611,33624,33911,33912,33925,34200,34201,35002,35003,
-        35004,35005,35006,35007,35008,35009,35010,35308,35309,35608,
-        35609,35908,35909,36208,36209,37003,37004,37005,37007,37008,
-        37010,37011,37013,37014,37037,37311,37312,37335,37611,37612,
-        37635,39350,39351,100050243,100050624,100050625,100060156,100060157,100060503,100060504,
-        100070196,100070470,100070471,100080179,100080440,100080441,100090112,100100174,100100536,100100537,
-        100110145,100110146,100110490,100110491,100120190,100120463,100120464,100130172,100130432,100130433,
-        100140108,100150163,100160109,100160110,100170180,100180160,100190093,100200142,100210131,100210132,
-        100220173,100230161,100240096,100250148,100260137,100260138,100270172,100280146,100290103,100300542,
-        100300543,100310580,100310581,100310839,100310840,100312236,100312237,100320648,100320649,100322105,
-        100322106,101000264,101000538,101000597,101000598,101010372,101010373,101010698,101010754,101010755,
-        101020323,101020502,101020566,101020567,101030286,101030476,101030479,101030635,101030636,101040160,
-        101040161,101040191,101040376,102000231,102000372,102000452,102000453,102010286,102010438,102010516,
-        102010517,102020218,102020341,102020422,102020423,102030192,102030193,102030223,102030373,102040172,
-        102040173,102040409,102040487,102040488,104000224,104000391,104000488,104000489,104010183,104010184,
-        104010373,104010474,104010475,104020207,104020375,104020472,104020473,104030209,104030377,104030476,
-        104030477,104040221,104040391,104040492,104040493,106000158,106000329,106000379,106000380,106010192,
-        106010357,106010408,106010409,106020134,106020135,106020421,106020470,106020471,106030194,106030454,
-        106030504,106040039,106040107,106040108,106040109,106040110,106040111,106040112,106040145,106040146,
-        106040337,106040338,108000147,108000148,108000356,108000358,108000405,108000406,108010162,108010326,
-        108010375,108010376,108020151,108020306,108020357,108020358,108030156,108030361,108030409,108030410,
-        108040170,108040318,108040363,108040364,109000150,109000151,109000305,109000412,109000413,109010168,
-        109010292,109010379,109010380,109030063,109030191,109030271,109030272,109040005,109040006,109040019,
-        109040020,109040033,109040199,114000002,114000003,114000004,114000005,114000006,114000020,114000023,
-        114000025,114000026,114000041,114000042,114000059,114000060,114000075,114000076,114010000,114010014,
-        114010045,114010046,114010061,114010062,114010074,114010093,114010094,114020000,114020001,114020016,
-        114020017,114020032,114020050,114020080,114030000,114030001,114030016,114030017,114030032,114030048,
-        114030080,116000001,116000002,116000003,116000004,116000006,116000008,116000009,116000010,116000012,
-        116000013,116000028,116000029,116000044,116000060,116000084,116010002,116010003,116010018,116010019,
-        116010034,116010050,116010080,116020002,116020003,116020018,116020019,116020034,116020050,116020080,
-        116030000,116030032,116030033,116030048,116030063,116030079,116030109,400050187,400050188,400050189,
-        400050190,400050191,400050192,400050193,400050194,400070174,400070175,400070176,400070177,400070178,
-        400070179,400070180,400070181,400080184,400080185,400080186,400080187,400080188,400080189,400080190,
-        400080191,400090160,400090161,400090162,400090163,400090164,400090165,400090166,400090167,400100179,
-        400100180,400100181,400100182,400100183,400100184,400100185,400100186,400120169,400120170,400120171,
-        400120172,400120173,400120174,400120175,400120176,400130181,400130182,400130183,400130184,400130185,
-        400130186,400130187,400130188,400140158,400140159,400140160,400140161,400140162,400140163,400140164,
-        400140165,400150176,400150177,400150178,400150179,400150180,400150181,400150182,400150183,400170168,
-        400170169,400170170,400170171,400170172,400170173,400170174,400170175,400180181,400180182,400180183,
-        400180184,400180185,400180186,400180187,400180188,400190158,400190159,400190160,400190161,400190162,
-        400190163,400190164,400190165,400200176,400200177,400200178,400200179,400200180,400200181,400200182,
-        400200183,400220168,400220169,400220170,400220171,400220172,400220173,400220174,400220175,400230179,
-        400230180,400230181,400230182,400230183,400230184,400230185,400230186,400240158,400240159,400240160,
-        400240161,400240162,400240163,400240164,400240165,400250182,400250183,400250184,400250185,400250186,
-        400250187,400250188,400250189,400270172,400270173,400270174,400270175,400270176,400270177,400270178,
-        400270179,400280186,400280187,400280188,400280189,400280190,400280191,400280192,400280193,400290164,
-        400290165,400290166,400290167,400290168,400290169,400290170,400290171,401000103,401000104,401000105,
-        401000107,401000108,401000110,401000111,401020094,401020095,401020096,401020098,401020099,401020101,
-        401020102,401030104,401030105,401040092,401040093,401040094,401040096,401040097,402000090,402000091,
-        402000092,402000094,402000095,402000097,402000098,402010091,402010092,402010093,402010095,402010096,
-        402010098,402010099,402020091,402020092,402020093,402020095,402020096,402020098,402020099,402030088,
-        402030089,402030090,402030092,402030093,404000090,404000091,404000093,404000094,404000096,404000097,
-        404010090,404020086,404020087,404020088,404020090,404020091,404020093,404020094,404030090,404030091,
-        404030092,404030094,404030095,404030097,404030098,404040088,404040089,404040090,404040092,404040093,
-        404040095,404040096,406000083,406000084,406000085,406000087,406000088,406000090,406000091,406010081,
-        406010082,406010083,406010085,406010086,406010088,406010089,406030092,406030093,406030094,406030096,
-        406030097,406030099,406030100,408010086,408010087,408010088,408010090,408010091,408010093,408010094,
-        408020082,408020083,408020084,408020086,408020087,408020089,408020090,408030086,408030087,408030088,
-        408030090,408030091,408030093,408030094,408040087,408040088,408040089,408040091,408040092,408040094,
-        408040095,409010086,409010087,409010088,409010090,409010091,409010093,409010094,409030060,409030061,
-        409030062,409030064,409030065,409030067,409030068,409040103,409040104,409040105,409040107,409040108,
-        414010091,414010092,414010093,414010095,414010096,414020075,414020076,414020077,414020079,414020080,
-        414030065,414030066,414030067,414030069,414030070,416010054,416010055,416010056,416010058,416010059,
-        416020054,416020055,416020056,416020058,416020059,416030054,416030055,416030056,416030058,416030059,
-    ];
-    // The matching full export covers grade1..102/minimum<=102 and all source
-    // rarity/creation weights, sufficient for ground levels23..100. Keep the
-    // original level3..22 pool membership even where newly exported IDs would
-    // otherwise fit a lower-level window. No runtime full-index scan is needed.
-    private static readonly ImmutableHashSet<uint> ExtendedEquipmentIds=LocalDungeonPaidCardEquipmentIds.Values
-        .Except(CompatibilityEquipmentIds).Except(Level21EquipmentIds).Except(Level22EquipmentIds).ToImmutableHashSet();
 }

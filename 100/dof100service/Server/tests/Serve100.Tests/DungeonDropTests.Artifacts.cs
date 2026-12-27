@@ -42,6 +42,40 @@ internal static partial class DungeonDropTests
         Check.Throws<InvalidDataException>(()=>LocalDungeonDropRules.ValidateReward(ArtifactReward with {StackCount=2}));
         Check.Throws<InvalidDataException>(()=>LocalDungeonDropRules.ValidateReward(ArtifactReward with {Artifact=ArtifactReward.Artifact! with {DailyDeletion=true}}));
     }
+    private static async Task ArtifactReceiptIdentity()
+    {
+        var f=await Fixture.Create("artifact-receipt",[ArtifactReward]);
+        var command=Pickup(f.Run.GroundDrops.Keys.Single());
+        string acquired=LocalDungeonDropRules.PickupKey(f.Run,f.Run.Room!,command.ObjectKey);
+        string historical=f.Assets.Receipts.Keys.Single();
+        foreach(string key in new[]{acquired,historical})
+        {
+            var store=new PreparedPickupStore(f.Store,write=>new ChangedReceiptWrite(write,key));
+            var result=await new LocalDungeonPickupExecutor(store,new FoundationExecutor(),f.Clock).ExecuteAsync(command,f.Context(),default);
+            Rejected(result);
+            Check.Equal(key==acquired?"Prepared receipt differs from its actual special inventory identities"
+                :"Prepared gameplay changes its frozen asset plan",((LocalDungeonPickupOutcome)result.Outcome!).Reason);
+            Check.True(LocalItemRules.SameAssets(f.Assets,await f.Store.ReadAssetsAsync(f.Account,default)));
+        }
+        await f.Commit(command);
+        Check.Equal(2,f.Assets.Receipts.Count);
+        Check.True(LocalSpecialAssetsRules.Same(f.Account.Selected!.Gameplay.SpecialAssets.Items.Single(),
+            f.Assets.Receipts[acquired].SpecialGrants.Single()));
+    }
+    private sealed class ChangedReceiptWrite(IPreparedLocalAssetsWrite actual,string key) : IPreparedLocalAssetsWrite
+    {
+        public LocalAccountSnapshot ProposedAccount=>actual.ProposedAccount;
+        public LocalAssetsSnapshot ProposedAssets {get;}=Replace(actual.ProposedAssets,key);
+        private static LocalAssetsSnapshot Replace(LocalAssetsSnapshot assets,string key)
+        {
+            var row=assets.Receipts[key];
+            var changed=row.SpecialGrants.IsDefault?row with {Result=row.Result+" "}
+                :row with {SpecialGrants=[row.SpecialGrants.Single() with {InstanceId=Guid.NewGuid()}]};
+            return assets with {Receipts=assets.Receipts.SetItem(key,changed)};
+        }
+        public void Commit()=>throw new InvalidOperationException("A substituted receipt cannot commit");
+        public void Dispose()=>actual.Dispose();
+    }
     private static Task ArtifactReceiptSeals()
     {
         foreach(bool sealedItem in new[]{false,true})
@@ -65,7 +99,7 @@ internal static partial class DungeonDropTests
     private static async Task ArtifactUnknownCommit()
     {
         string path=PathFor("artifact-unknown");var store=new SqliteStateStore(path);var fault=new IOException("Synthetic lost artifact commit response");
-        var bootstrap=new Bootstrap();await using var owner=new GameSession(4,new LocalDungeonPickupExecutor(new CommitLostStore(store,fault),bootstrap));
+        var bootstrap=new Bootstrap();await using var owner=new GameSession(4,new LocalDungeonPickupExecutor(new PreparedPickupStore(store,write=>new CommitLostWrite(write,fault)),bootstrap));
         var f=await Fixture.Create("artifact-unknown",[ArtifactReward],owner.Id,store,path);bootstrap.Fixture=f;
         await owner.SubmitAsync(new ObserveFrameCommand("SyntheticDungeonDropBootstrap"));
         Exception? caught=null;try{await owner.SubmitAsync(Pickup(f.Run.GroundDrops.Keys.Single()));}catch(Exception e){caught=e;}

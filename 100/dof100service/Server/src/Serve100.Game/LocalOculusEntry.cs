@@ -94,9 +94,9 @@ public static partial class LocalOculusEntryRules
         {DailyTicket=NextTicket(ledger.DayTickets,counts.Day),WeeklyTicket=NextTicket(ledger.WeekTickets,counts.Week)};
         string input=JsonSerializer.Serialize(receipt);
         var next=LocalAssetMutations.PlanChange(account,assets,[],[],new(),new(RunKey(run.RunId),input,Result));
-        next=next with {OculusGuideBindings=LocalOculusGuideBindingRules.Plan(assets,receipt),
-            Receipts=next.Receipts.Add(DayKey(receipt.Day,receipt.DailyTicket),new(DayKey(receipt.Day,receipt.DailyTicket),input,Result))
-            .Add(WeekKey(receipt.Week,receipt.WeeklyTicket),new(WeekKey(receipt.Week,receipt.WeeklyTicket),input,Result))};
+        next=next with {OculusGuideBindings=LocalOculusGuideBindingRules.Plan(assets,receipt)};
+        next=LocalReceiptAdditions.Append(next,new(DayKey(receipt.Day,receipt.DailyTicket),input,Result));
+        next=LocalReceiptAdditions.Append(next,new(WeekKey(receipt.Week,receipt.WeeklyTicket),input,Result));
         return new(nextCharacter,next,receipt,new(counts.Day,counts.Week,receipt.DailyOrdinal,receipt.WeeklyOrdinal));
     }
 

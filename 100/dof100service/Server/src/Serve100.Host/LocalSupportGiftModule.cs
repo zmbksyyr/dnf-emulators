@@ -26,11 +26,11 @@ internal static class LocalSupportGiftModule
     {
         var body=new byte[136];
         void Put(int index,int value)=>System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(index*4),value);
-        if(state is not {Attendance:{} a}||!state.Active(now))return body;
+        if(state is not {Attendance:{} a}||!state.ReturnEvent(now))return body;
         Put(0,1);
         Put(1,a.WelcomeClaimed?2:0);
         for(int day=1;day<=LocalReturnAttendance.MaxDays;day++)Put(1+day,a.IsClaimed(day)?2:day<=a.Days?1:0);
-        for(int tier=1;tier<=LocalReturnAttendance.MaxDays;tier++)Put(15+tier,tier<=a.DungeonClaimed?2:a.DungeonClears>=tier*10?1:0);
+        for(int tier=1;tier<=LocalReturnAttendance.MaxDays;tier++)Put(15+tier,tier<=a.DungeonClaimed?2:a.DungeonClears>=tier*LocalReturnAttendance.ClearsPerTier?1:0);
         Put(30,a.Claimable);
         Put(31,a.CoinsEarned);
         Put(32,a.DungeonClears);
@@ -50,7 +50,13 @@ internal static class LocalSupportGiftModule
     /// <summary>C1759 领取签到（成品服 #174..#184）：S1759 01 + N14 新道具 + N13 共享背包 + N1811。包体两次相同，按最早一天未领发放。</summary>
     internal static async ValueTask<RouteResult> ClaimAttendance(WirePacket packet,RouteContext context,CancellationToken token)
     {
-        var result=await context.Session.SubmitAsync(new LocalSupportCommand(true,Attendance:true),token);
+        // CN100 C1759 共 32 字节。第 13 字节区分欢迎礼、签到、推荐图，档次由已保存进度决定。
+        if(packet.Body.Length!=32||packet.Body[13] is not (1 or 2 or 4))
+        {
+            await Send(1,packet.Opcode,LocalNativeGapModule.Failure(7));
+            return new("LocalReturnAttendanceRejected","Action");
+        }
+        var result=await context.Session.SubmitAsync(new LocalSupportCommand(true,Event:(LocalReturnClaim)packet.Body[13]),token);
         var outcome=result.Outcome as LocalSupportOutcome;
         long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         if(outcome is not {Status:"Claimed",Assets:{} assets,State:{} state})

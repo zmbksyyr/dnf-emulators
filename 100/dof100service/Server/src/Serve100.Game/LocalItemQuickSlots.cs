@@ -11,11 +11,14 @@ public static class LocalItemQuickSlots
         &&template.Kind is LocalItemKind.Weapon or LocalItemKind.Equipment or LocalItemKind.Stackable;
     public static bool PreferOnGrant(LocalItemTemplate template)=>Eligible(template)&&template.Kind==LocalItemKind.Stackable
         &&template.FirstBagSlot==65&&template.LastBagSlot==120;
-    public static IEnumerable<int> AcquisitionSlots(LocalItemTemplate template,LocalAssetsSnapshot assets)
+    public static IEnumerable<int> AcquisitionSlots(LocalItemTemplate template,LocalAssetsSnapshot assets,bool groundPickup=false)
     {
-        if(PreferOnGrant(template))
+        if(!groundPickup&&PreferOnGrant(template))
             for(int slot=3;slot<=8;slot++)yield return slot;
         for(int slot=template.FirstBagSlot;slot<=LocalItemRules.BagLastSlot(template,assets);slot++)yield return slot;
+        // Only consumables can use a free quick position when their page is full.
+        if(groundPickup&&PreferOnGrant(template))
+            for(int slot=3;slot<=8;slot++)yield return slot;
     }
     public static bool InventorySlot(LocalItemTemplate template,ushort slot)
         =>slot>=template.FirstBagSlot&&slot<=template.LastBagSlot || Slot(slot)&&Eligible(template);

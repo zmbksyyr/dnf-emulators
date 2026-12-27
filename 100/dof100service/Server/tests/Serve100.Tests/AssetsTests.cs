@@ -23,6 +23,7 @@ internal static partial class AssetsTests
         foreach(var test in ItemProtectionCases())yield return test;
         foreach(var test in SealingOnWearCases())yield return test;
         yield return("Inventory sort slot compaction preserves locks shortcuts full identities and unrelated categories",InventorySortRules);
+        yield return("Dungeon inventory sort and owl cargo C44 C19 C20 preserve items and enforce room access and capacity",DungeonOwlCargo);
         yield return("Inventory native protection reads existing locks without changing cargo or local attributes",NativeProtection);
         yield return("Native weapon login sends learned skills before the equipped actor and inventory",NativeWeaponLogin);
         yield return("Inventory sort orders grade level part type expiry emblem color preserve complete instances",InventorySortOrders);

@@ -9,7 +9,8 @@ public sealed partial class LocalGuildService
 {
     internal const uint GmMaxExperience=LocalGuildExperienceRules.Maximum,GmMaxCrystal=LocalGuildHallRules.MaxCrystal;
     internal sealed record GmHallEdit(uint GuildId,uint Experience,uint PublicFunds,uint GuildCrystal,uint GuildPoints,
-        uint ExpectedExperience,uint ExpectedPublicFunds,uint ExpectedGuildCrystal,uint ExpectedGuildPoints);
+        uint ExpectedExperience,uint ExpectedPublicFunds,uint ExpectedGuildCrystal,uint ExpectedGuildPoints,
+        uint? AttendanceFunds=null,uint? ExpectedAttendanceFunds=null);
 
     internal async Task<object> GmHallAsync(uint? guildId,ushort? character,CancellationToken token)
     {
@@ -30,8 +31,14 @@ public sealed partial class LocalGuildService
     {
         // 玩家可能同时在升级设施、购买福利或通关，旧页面不能覆盖刚变过的数值。
         if(guild.Experience!=edit.ExpectedExperience||guild.PublicFunds!=edit.ExpectedPublicFunds||guild.GuildCrystal!=edit.ExpectedGuildCrystal
-            ||guild.GuildPoints!=edit.ExpectedGuildPoints)
+            ||guild.GuildPoints!=edit.ExpectedGuildPoints
+            ||edit.AttendanceFunds.HasValue&&guild.AttendanceFunds!=edit.ExpectedAttendanceFunds)
             throw new InvalidDataException("gm_guild_hall_changed");
+        if(edit.AttendanceFunds is {} amount)
+        {
+            if(amount>LocalGuildHallRules.FundsLimit(5))throw new InvalidDataException("签到资金超过守护石的最高资金上限。");
+            guild.AttendanceFunds=amount;
+        }
         guild.Experience=edit.Experience;guild.PublicFunds=edit.PublicFunds;
         guild.GuildCrystal=edit.GuildCrystal;guild.GuildPoints=edit.GuildPoints;
         return 0;
@@ -75,6 +82,7 @@ public sealed partial class LocalGuildService
     private object GmDetails(LocalGuild g)=>new
     {
         guildId=g.Id,name=g.Name,grade=g.GuildClass,level=g.Level,experience=g.Experience,maximumExperience=GmMaxExperience,
+        attendanceFunds=g.AttendanceFunds,fundsLimit=LocalGuildHallRules.FundsLimit(g.GuardianLevel),
         todayExperience=g.TodayExperience,publicFunds=g.PublicFunds,guildCrystal=g.GuildCrystal,maximumCrystal=GmMaxCrystal,
         guildPoints=g.GuildPoints,storageCapacity=g.CargoCapacity,memberCount=g.Members.Count,
         runningUpgrades=g.Tasks().Count(),

@@ -8,8 +8,8 @@ public sealed partial class SqliteStateStore : ILocalRaidAuctionStore
 {
     public Task<LocalRaidAdmission[]> AdmitRaidAsync(LocalRaidState team,IReadOnlyList<LocalRaidAdmission> inputs,CancellationToken token)
     {
-        if(team.Channel is not (67 or 76)||team.Timer!=null||!team.ValidOzma&&!team.ValidSiroco
-            ||inputs.Count<2||inputs.Count>(team.ValidSiroco?16:12)
+        if(team.Channel is not (45 or 50 or 67 or 76)||team.Timer!=null||!team.ValidOzma&&!team.ValidSiroco&&!(team.ValidClassic&&team.Classic!.Single==false)
+            ||inputs.Count<2||inputs.Count>(team.Channel switch {45=>8,67=>16,_=>12})
             ||inputs.Select(i=>i.Account.Account).Distinct(StringComparer.Ordinal).Count()!=inputs.Count)
             throw new InvalidDataException("Invalid raid membership");
         return WriteRaidAsync(inputs,team,null,token);
@@ -26,9 +26,10 @@ public sealed partial class SqliteStateStore : ILocalRaidAuctionStore
     {
         try
         {
-            using var db=await OpenAssetsDatabase(token);using var transaction=await db.BeginWriteAsync(token);BeginPlayersWrite(db,transaction);
+            using var db=await OpenLocal(token);using var transaction=await db.BeginWriteAsync(token);BeginPlayersWrite(db,transaction);
             var now=DateTimeOffset.UtcNow;
             var results=new LocalRaidAdmission[inputs.Count];
+            var heads=new ReceiptHead[inputs.Count];
             for(int i=0;i<inputs.Count;i++)
             {
                 var side=inputs[i];var before=side.Assets;var expected=side.Account;
@@ -36,7 +37,8 @@ public sealed partial class SqliteStateStore : ILocalRaidAuctionStore
                 var current=await ReadLocalSnapshot(db,transaction,token);FenceAssets(current,side.Account);
                 if(!LocalAssetsRules.SameAccountFacts(current with {EmptyRosterProbe=side.Account.EmptyRosterProbe,LastSceneTransition=side.Account.LastSceneTransition},side.Account))
                     throw new LocalEntryLeaseException();
-                var (actual,receipts)=await ReadAssetsAndReceipts(db,transaction,current,token);
+                var (actual,head)=await ReadAssetsAndReceipts(db,transaction,current,token);
+                heads[i]=head;
                 if(!LocalItemRules.SameAssets(actual,side.Assets))throw new LocalEntryLeaseException();
                 LocalAssetsSnapshot next;
                 LocalCharacter actor=expected.Selected!;
@@ -49,7 +51,7 @@ public sealed partial class SqliteStateStore : ILocalRaidAuctionStore
                 {
                     (actor,next)=sale.Plan(side,inputs.Count,now);
                     actor=actor with {Gameplay=actor.Gameplay.MaterializePendingAssets(Guid.NewGuid)};
-                    SaveReceiptJson(db,transaction,actor.Id,next.Receipts,receipts,token);
+                    AppendReceipts(db,transaction,actor.Id,next.Receipts,[sale.Key],token);
                 }
                 long revision=checked(before.Revision+1);
                 var materialized=next with {Revision=revision,LastMove=null};
@@ -78,7 +80,12 @@ public sealed partial class SqliteStateStore : ILocalRaidAuctionStore
             for(int i=0;i<inputs.Count;i++)
             {
                 using var scope=LocalAccountContext.Use(inputs[i].Account.Account);
-                var saved=await ReadLocalSnapshot(db,transaction,token);var savedAssets=await ReadAssets(db,transaction,saved,token);
+                var saved=await ReadLocalSnapshot(db,transaction,token);
+                // The winning bid and shares are part of this transaction.
+                // A separate reader cannot see these receipts before commit.
+                var (savedAssets,head)=await ReadAssetsAndReceipts(db,transaction,saved,token,
+                    new(heads[i],sale is null?0:1,results[i].Assets.Receipts));
+                heads[i]=head;
                 LocalAssetsRules.Validate(savedAssets,saved);
                 var facts=saved with {EmptyRosterProbe=results[i].Account.EmptyRosterProbe,LastSceneTransition=results[i].Account.LastSceneTransition};
                 if(!LocalAssetsRules.SameAccountFacts(facts,results[i].Account) || !LocalItemRules.SameAssets(savedAssets,results[i].Assets))
@@ -87,6 +94,9 @@ public sealed partial class SqliteStateStore : ILocalRaidAuctionStore
             token.ThrowIfCancellationRequested();
             FlushPlayers(db,transaction,token);try{transaction.CommitWrite();}
             catch(SqliteException ex) when(ex.SqliteErrorCode is 5 or 6 or 19){throw new LocalEntryPersistenceException("RaidCommit",ex);}
+            if(sale is not null)
+                for(int i=0;i<results.Length;i++)
+                    _receiptSnapshots[results[i].Assets.CharacterId]=new(heads[i],new(results[i].Assets.Receipts));
             return results;
         }
         catch(SqliteException ex){throw new LocalEntryPersistenceException("RaidPrepare",ex);}

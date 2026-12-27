@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Collections.Immutable;
 using Serve100.Game;
+using Serve100.Infrastructure.Resources;
 using Serve100.Protocol;
 using Fixture=Serve100.Tests.QuestCinematicTests.Fixture;
 
@@ -10,9 +11,55 @@ internal static class LostLandChestTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Lost Land chest PVF weights select exact boundaries and preserve empty tails",Pools);
         yield return("Lost Land chest C39 checks stamp capacity guardian and permanent bag grants across retries",Chests);
         yield return("Lost Land chest full bag sends the entire roll to mail and claims it once",()=>Mail(false));
         yield return("Lost Land chest full mailbox preserves rewards until space is available after reconnect",()=>Mail(true));
+    }
+    private const string Dungeon="""
+        [special passive object item]
+        0 -1 2 10092844 125 10093343 250
+        1 -1 1 10092845 10000
+        2 -1 1 10092846 2000
+        3 -1 1 10092847 10000
+        4 -1 1 100321908 10000
+        5 -1 1 10092849 10000
+        6 -1 1 10092850 10000
+        7 -1 1 10092851 2000
+        8 -1 1 10092852 5500
+        [/special passive object item]
+        """;
+    internal static readonly LocalLostLandChest Table=LocalPvfItemTemplates.ParseLostLandChests(Dungeon);
+    private sealed class Roll(int value):Random
+    {
+        public override int Next(int maxValue){Check.Equal(10000,maxValue);return value;}
+    }
+    private static Task Pools()
+    {
+        Check.True(Table.Draw(37224,new Roll(124)).SequenceEqual([10092844U,10092845U,10092846U]));
+        Check.True(Table.Draw(37271,new Roll(125)).SequenceEqual([10093343U,10092845U,10092846U]));
+        Check.True(Table.Draw(37224,new Roll(375)).SequenceEqual([10092845U,10092846U]));
+        Check.True(Table.Draw(37279,new Roll(5500)).SequenceEqual([10092847U,100321908U,10092849U,10092850U]));
+        var changed=LocalPvfItemTemplates.ParseLostLandChests(Dungeon.Replace("10092844 125","90000001 126"));
+        Check.True(changed.TemplateIds.Contains(90000001U)&&!changed.TemplateIds.Contains(10092844U));
+        Check.Equal(90000001U,changed.Draw(37224,new Roll(125))[0]);
+        Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.ParseLostLandChests(Dungeon.Replace("8 -1 1 10092852 5500","")));
+        Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.ParseLostLandChests(Dungeon.Replace("10092844 125","10092844 10000")));
+        return Task.CompletedTask;
+    }
+    public static Task ActualPvf()
+    {
+        using var pvf=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        var items=new LocalPvfItemTemplates(pvf);
+        items.PrepareLostLand();
+        var table=items.LostLandChests;
+        Check.Equal(37,table.TemplateIds.Count());
+        foreach(uint id in table.TemplateIds)Check.True(items.Get(id) is not null);
+        Check.True(table.Draw(37224,new Roll(0)).SequenceEqual([10092844U,10092844U,10093342U]));
+        Check.True(table.Draw(37224,new Roll(9999)).SequenceEqual([10093456U]));
+        Check.True(table.Draw(37279,new Roll(0)).SequenceEqual([10092850U,100321908U,10093470U,10093456U,10093456U,10093473U]));
+        Check.True(table.Draw(37279,new Roll(9999)).SequenceEqual([10093456U,10092856U,10092856U,10093341U]));
+        return Task.CompletedTask;
     }
     private static readonly DateTimeOffset Now=new(2026,12,22,12,0,0,TimeSpan.FromHours(8));
     private static LocalItemTemplate Template(uint id)=>id is 100321908 or 100321909 or 100300143
@@ -65,16 +112,15 @@ internal static class LostLandChestTests
     {
         var (f,run)=await Enter();
         LocalLostLandChestPlan Open(LocalDungeonDeathCommand command)
-            =>LocalLostLandChest.Plan(f.Account,f.Assets,run,command,Template,Now);
+            =>Table.Plan(f.Account,f.Assets,run,command,Template,Now);
         var small=Chest(37224);
-        Check.Equal(37,LocalLostLandChest.TemplateIds.Count());
         Check.Throws<InvalidDataException>(()=>Open(small));
         run=Go(f,run,11214);
         Check.Throws<InvalidDataException>(()=>Open(small with {ReportedOwnerKey=1}));
         Check.Throws<InvalidDataException>(()=>Open(small with {CompleteBody=small.CompleteBody.SetItem(37,0)}));
         Check.Throws<InvalidDataException>(()=>Open(small with {CompleteBody=small.CompleteBody.SetItem(18,1)}));
         Check.Throws<InvalidDataException>(()=>Open(small with {ActorKey=37279}));
-        Check.Throws<InvalidDataException>(()=>LocalLostLandChest.Plan(f.Account,f.Assets,run,small,_=>null,Now));
+        Check.Throws<InvalidDataException>(()=>Table.Plan(f.Account,f.Assets,run,small,_=>null,Now));
         var plan=Open(small);Check.True(!plan.Replay&&plan.MailId==0);
         await Write(f,plan.Character,plan.Assets,discard:true);
         Check.True(LocalItemRules.SameAssets(f.Assets,await f.Store.ReadAssetsAsync(f.Account,default)));
@@ -109,7 +155,7 @@ internal static class LostLandChestTests
     }
     private static async Task ApplyMail(Fixture f,LocalLostLandRun? run)
     {
-        var executor=new LocalLostLandExecutor(f.Store,f.Catalog,Template,new FoundationExecutor(),new ChestClock());
+        var executor=new LocalLostLandExecutor(f.Store,f.Catalog,Template,Table,new FoundationExecutor(),new ChestClock());
         var modules=ImmutableDictionary<Type,IModuleState>.Empty.Add(typeof(LocalAccountSnapshot),f.Account)
             .Add(typeof(LocalAssetsSnapshot),f.Assets).Add(typeof(LocalChannelState),new LocalChannelState(LocalChannelKind.Town));
         if(run is not null)
@@ -139,13 +185,13 @@ internal static class LostLandChestTests
                 box=LocalMailboxRules.Deliver(c.Id,box,"fixture-"+i,new("test","title","text",0,[]),1).Next;
             await Write(f,c with {Gameplay=c.Gameplay with {Mailbox=box}},f.Assets);
         }
-        var plan=LocalLostLandChest.Plan(f.Account,f.Assets,run,Chest(37224),Template,Now);
+        var plan=Table.Plan(f.Account,f.Assets,run,Chest(37224),Template,Now);
         Check.Equal(full,plan.Queued);Check.Equal(!full,plan.MailId>0);
         Check.True(plan.Assets.Items.All(i=>i.Template.TemplateId==90771));
         await Write(f,plan.Character,plan.Assets,discard:true);
         Check.Equal(full?100:0,(await f.Store.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default)).Selected!.Gameplay.Mailbox.Mails.Length);
         await ApplyMail(f,run);
-        Check.True(LocalLostLandChest.Plan(f.Account,f.Assets,run,Chest(37224),Template,Now).Replay);
+        Check.True(Table.Plan(f.Account,f.Assets,run,Chest(37224),Template,Now).Replay);
         Check.True(f.Assets.Receipts.Values.Single(r=>r.Revision==f.Assets.Revision).Grants.IsEmpty);
         await f.Reconnect(Guid.NewGuid());
         if(full)

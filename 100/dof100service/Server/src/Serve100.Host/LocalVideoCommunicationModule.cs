@@ -9,10 +9,7 @@ namespace Serve100.Host;
 /// （表现为“点通话/确认没反应”）。原生表现应由服务端创建蓝色区域的投影 NPC，
 /// 点击投影再完成见面任务；目前协议细节未破解，这里先按“远程见面任务”直接
 /// 走普通见面回调+任务完成事务，保证主线可以继续（投影表现后续再补）。
-/// 远端 NPC 的见面任务形如 [meet npc] 2000/2001（梅尔文/皇女艾丽婕），由 [go guide]
-/// 指向 14/1 的米娅通信器。但“MeetNpc + 单个 2xxx + 无材料”这个形状本身过宽，其它
-/// 远程见面任务也可能撞上，因此只放行经过核对的任务连接（前置）、目标 NPC 与资源形状
-/// 三元白名单：3734→梅尔文(2000)/前置 3733，3741→皇女艾丽婕(2001)/前置 3740。
+/// 任务目录从 [go guide] 指向 14/1 米娅通信器且交付 NPC 与见面目标一致的资源读取远程 NPC。
 /// </summary>
 public sealed class LocalVideoCommunicationModule(ILocalQuestCatalog quests)
 {
@@ -25,28 +22,21 @@ public sealed class LocalVideoCommunicationModule(ILocalQuestCatalog quests)
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,Opcode),new Handler(quests));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,MenuOpcode),new Handler(quests));
     }
-    /// <summary>
-    /// 视频通信器只处理“斯曼工业基地 14/1 米娅·里克特视频通信装置”的原生远程见面主线，
-    /// 且任务连接（前置 3733/3740）、目标 NPC（2000 梅尔文 / 2001 皇女艾丽婕）与资源形状
-    /// （epic 主线、单行目标、无材料/奖励/子任务/觉醒奖励/目的地）三项必须同时精确匹配。
-    /// 其它 MeetNpc 任务一律不认，避免通信器变成通用任务完成入口（PR #154 评审意见）。
-    /// </summary>
     public static bool IsVideoCallQuest(LocalQuestDefinition? quest)
     {
-        if(quest is not {UnsupportedReason:null,Kind:LocalQuestKind.MeetNpc,Subtype:-1,Grade:"epic",Parent:0}
-            ||!quest.Materials.IsEmpty||!quest.Rewards.IsEmpty||!quest.Children.IsEmpty
-            ||quest.AwakeningAward is not null||!quest.DestinationDungeons.IsEmpty
-            ||quest.Data.Length!=1||quest.Required.Length!=1||quest.Required[0].Length!=1)return false;
-        var (npc,previous)=quest.Id switch{3734=>(2000,3733),3741=>(2001,3740),_=>(-1,-1)};
-        return npc>=0&&quest.Data[0]==npc&&quest.Required[0][0]==previous;
+        return quest is {UnsupportedReason:null,Kind:LocalQuestKind.MeetNpc,Subtype:-1,Grade:"epic",Parent:0,
+                VideoCallNpc:>0,AwakeningAward:null,GoldAward:0,GoldRequirement:0,TpAward:0,LevelExperiencePercent:0}
+            &&quest.Data is [var npc]&&npc==quest.VideoCallNpc
+            &&quest.Required is [[>0 and var previous]]&&previous!=quest.Id
+            &&quest.Materials.IsEmpty&&quest.Rewards.IsEmpty&&quest.RewardRows.IsEmpty&&quest.SelectionRewardRows.IsEmpty
+            &&quest.Children.IsEmpty&&quest.DestinationDungeons.IsEmpty&&quest.SkillEffects.IsEmpty&&quest.CascadeClear.IsEmpty;
     }
-    // 远程视频通话的见面任务：只认任务连接/目标 NPC/资源形状白名单内的进行中任务。
     private static LocalQuestDefinition? FindCall(LocalCharacter character,ILocalQuestCatalog catalog)
     {
         foreach(var (id,active) in character.Gameplay.Quests.Active)
         {
             var q=catalog.Get(id);
-            if(q?.Id!=id||!IsVideoCallQuest(q))continue;
+            if(q?.Id!=id||!IsVideoCallQuest(q)||LocalQuestsRules.AcceptanceIssue(character,q,catalog) is not null)continue;
             if(active.ObjectiveHash!=q.Hash||active.Remaining.IsDefaultOrEmpty||active.Remaining.Length!=1
                 ||active.Remaining[0]==0&&!active.NpcMet)continue;
             return q;

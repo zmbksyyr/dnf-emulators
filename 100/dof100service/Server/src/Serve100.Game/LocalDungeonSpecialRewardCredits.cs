@@ -14,6 +14,9 @@ public static class LocalDungeonSpecialRewardCredits
     public static string Key(long day,byte slot)=>$"dungeon-special-credit:{LocalDungeonSpecialRewardRules.Ghent}:{day}:{slot}";
 
     public static byte Limit(LocalAssetsSnapshot assets,long day,byte baseLimit,uint dungeon=LocalDungeonSpecialRewardRules.Ghent)
+        =>Read(assets,day,baseLimit,dungeon).Limit;
+
+    public static LocalDungeonSpecialRewardCountRow Read(LocalAssetsSnapshot assets,long day,byte baseLimit,uint dungeon=LocalDungeonSpecialRewardRules.Ghent)
     {
         if(day<20000101||baseLimit is 0 or >32)throw new InvalidDataException("Invalid special-credit day or base limit");
         byte used=LocalDungeonSpecialRewardRules.Used(assets,day,dungeon);
@@ -21,7 +24,7 @@ public static class LocalDungeonSpecialRewardCredits
         if(dungeon!=LocalDungeonSpecialRewardRules.Ghent)
         {
             if(used>baseLimit)throw new InvalidDataException("Special claims exceed their resource allowance");
-            return baseLimit;
+            return new(dungeon,used,baseLimit);
         }
         int limit=baseLimit;bool gap=false;long previousRevision=0;var operations=new HashSet<Guid>();
         for(byte slot=1;slot<=32;slot++)
@@ -53,12 +56,12 @@ public static class LocalDungeonSpecialRewardCredits
             previousRevision=receipt.Revision;limit+=input.Added;
         }
         if(used>limit)throw new InvalidDataException("Special claims exceed their original and explicit additional allowances");
-        return (byte)limit;
+        return new(dungeon,used,(byte)limit);
     }
 
     public static LocalRewardReceipt Prepare(LocalAssetsSnapshot assets,long day,byte baseLimit,byte added,Guid operationId,string reason)
     {
-        byte limit=Limit(assets,day,baseLimit),used=LocalDungeonSpecialRewardRules.Used(assets,day);
+        var (_,used,limit)=Read(assets,day,baseLimit);
         if(added==0||limit+added>32||operationId==Guid.Empty||string.IsNullOrWhiteSpace(reason)||reason.Length>256)
             throw new InvalidDataException("Invalid explicit special-credit operation");
         byte slot=1;

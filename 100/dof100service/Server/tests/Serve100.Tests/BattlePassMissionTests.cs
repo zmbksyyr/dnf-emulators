@@ -21,9 +21,38 @@ internal static class BattlePassMissionTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Battle Pass mission persisted selection refresh reset and value equality",Refresh);
+        yield return("Battle Pass guild contribution and committed hall daily refresh cap repeat reset",Guild);
         yield return("Battle Pass mission authoritative claims multiplier weekly cap and cumulative claims",Claims);
         yield return("Battle Pass mission login dedup current period and maximum-level overflow",Events);
         yield return("Battle Pass PVF mission tuple and complete row selection reject ambiguity",Catalog);
+    }
+    private static Task Guild()
+    {
+        var definition=Definition();
+        definition=definition with {Missions=definition.Missions.SetItem(1,new(1,150,200,9,"guild",-1)).SetItem(2,new(2,1,200,10,"hall",8))};
+        var member=new LocalGuildMember{Id=1};member.Contribute(50,Now);
+        int Amount(LocalAccountSnapshot _,long day)=>member.ContributionDay==day?(int)member.DailyContribution:0;
+        var owner=Guid.NewGuid();
+        var c=new LocalCharacter(1,0,"guild",0,20,0,7,new(ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,"")
+            {Gameplay=LocalGameplayProfile.Empty with {Initialized=true}};
+        var assets=new LocalAssetsSnapshot(owner,1,c.Id,c.Revision,[]);
+        var account=new LocalAccountSnapshot("local",owner,1,LocalEntryPhase.TownReady,[c],c);
+        void Run(DateTimeOffset time,int points,int hall)
+        {
+            var plan=LocalBattlePassMissionRules.PlanRefresh(account,assets,definition,time,guildContribution:Amount);
+            LocalBattlePassMissionRules.ValidatePlan(account,assets,plan);
+            assets=plan.Assets;account=account with {Premium=assets.Premium};
+            var rows=account.Premium.BattlePass.MissionState.Daily;
+            Check.Equal((points,hall),(rows[0].Progress,rows[1].Progress));
+            Check.True(!LocalBattlePassMissionRules.GuildPending(account,definition,Amount));
+        }
+        Run(Now,50,0);Run(Now,50,0);
+        c=c with {Town=8,Area=0};account=account with {Characters=[c],Selected=c};
+        Check.True(LocalBattlePassMissionRules.GuildPending(account,definition,Amount));Run(Now,50,1);
+        member.Contribute(120,Now);Run(Now,150,1);
+        c=c with {Town=38};account=account with {Characters=[c],Selected=c};
+        Run(Now.AddDays(1),0,0);member.Contribute(7,Now.AddDays(1));Run(Now.AddDays(1),7,0);
+        return Task.CompletedTask;
     }
     private static Task Refresh()
     {

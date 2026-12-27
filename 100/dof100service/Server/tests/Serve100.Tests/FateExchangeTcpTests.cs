@@ -60,6 +60,7 @@ internal static class FateExchangeTcpTests
             Check.Bytes([0,0,0],(await Expected(socket,1,707,22,deadline.Token)).Body);
             await Send(socket,21,Buy(490023507,400001285,400000199),23,deadline.Token);
             Check.Bytes([0,0,0],(await Expected(socket,1,21,23,deadline.Token)).Body);
+            await ExpectPurchaseFailureNotice(socket,23,deadline.Token);
             await Send(socket,707,U32(400001285),24,deadline.Token);
             Check.Bytes(Counts(490023506,490023509,490023510),(await Expected(socket,1,707,24,deadline.Token)).Body);
             Check.Equal(committed,Durable(seed.Path));Check.Equal(1,fixture.Server.ActiveConnections);
@@ -103,6 +104,7 @@ internal static class FateExchangeTcpTests
             // the new owner has only the permanently committed account fact.
             await Send(reconnected,21,request,30,deadline.Token);
             Check.Bytes([0,0,0],(await Expected(reconnected,1,21,30,deadline.Token)).Body);
+            await ExpectPurchaseFailureNotice(reconnected,30,deadline.Token);
             await Send(reconnected,707,U32(400001286),32,deadline.Token);
             Check.Bytes(Counts(490023504),(await Expected(reconnected,1,707,32,deadline.Token)).Body);
             Check.Equal(committed,Durable(seed.Path));Check.Equal(1,fixture.Server.ActiveConnections);
@@ -153,6 +155,11 @@ internal static class FateExchangeTcpTests
         byte[] raw=new byte[length];header.CopyTo(raw,0);await Exact(raw.AsMemory(16));
         var packet=PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient);
         Check.Equal(cls,packet.Class);Check.Equal(opcode,packet.Opcode);Check.Equal(sequence,packet.Sequence);Check.True(!packet.Compressed);return packet;
+    }
+    private static async Task ExpectPurchaseFailureNotice(Socket socket,ushort sequence,CancellationToken token)
+    {
+        var notice=await Expected(socket,0,LocalServerNoticePackets.Opcode,sequence,token);
+        Check.Bytes(LocalServerNoticePackets.Announcement("购买失败：当前物品状态不满足操作条件，请重新确认物品数量及所在位置。"),notice.Body);
     }
     private static async Task<WirePacket[]> Purchase(Socket socket,ushort sequence,CancellationToken token)
         =>[await Expected(socket,1,21,sequence,token),await Expected(socket,1,707,sequence,token),

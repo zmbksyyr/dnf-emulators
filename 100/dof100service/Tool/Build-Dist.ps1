@@ -172,7 +172,9 @@ $cacheFile=Join-Path $srvRoot 'runtime\cache\pvf-prepared-v1.bin'
 $pvfNow=Join-Path $srvRoot 'Data\Pvf\Script.pvf'
 # 缓存只跟 PVF、配套文件、区域设置和“缓存格式版本”有关。普通代码修复不再让整份 300MB PVF
 # 重读重解析；只有 PVF/配套文件变化，或开发者显式提升 PvfResourceProvider.PreparationFormat 才重建。
-$cacheFormat='pvf-prepared-20261220-1'
+$providerSource=[IO.File]::ReadAllText((Join-Path $Root 'Server\src\Serve100.Infrastructure\Resources\PvfResourceProvider.cs'))
+$cacheFormat=[regex]::Match($providerSource,'PreparationFormat="([^"]+)"').Groups[1].Value
+if(!$cacheFormat){ Fail '读不到 PvfResourceProvider.PreparationFormat。' }
 $stampFile=Join-Path $srvRoot 'runtime\cache\warm-stamp.txt'
 $stamp=''
 if(Test-Path -LiteralPath $pvfNow){

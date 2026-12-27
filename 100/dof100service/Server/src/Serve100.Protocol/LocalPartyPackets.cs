@@ -43,7 +43,8 @@ public static class LocalPartyPackets
     {
         if(members.Count is <1 or >4)throw new ProtocolException("Party roster requires one to four native members");
         if(settings.TitleStyle>7||settings.Capacity is <1 or >4||settings.Difficulty>5||settings.DetailRaw8>1||(settings.OptionsRaw&~7)!=0
-            ||settings.SemiRaidType is not (0 or 5 or 7 or 8)||settings.SemiRaidType==0&&settings.SemiRaidMode!=0)
+            ||settings.SemiRaidType is not (0 or 5 or 6 or 7 or 8)||settings.SemiRaidType is 0 or 6&&settings.SemiRaidMode!=0
+            ||settings.SemiRaidType==6&&settings.Capacity!=4)
             throw new ProtocolException("Party roster settings are outside the supported native range");
         if(members.Any(m=>m.Slot>=16||m.Actor is 0 or ushort.MaxValue)
             ||members.Select(m=>m.Slot).Distinct().Count()!=members.Count

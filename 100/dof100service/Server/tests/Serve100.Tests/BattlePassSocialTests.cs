@@ -23,6 +23,21 @@ internal static class BattlePassSocialTests
         foreach(var bad in new[]{Body(0,1),Body(1,3),Body(2,1),Body(3),Body(2)[..14],Body(2).Append((byte)0).ToArray()})
             Check.Throws<ProtocolException>(()=>LocalBattlePassPackets.ReadSocial(bad));
         Check.Bytes(new byte[8],LocalBattlePassPackets.EmptySocial());
+        Check.Bytes([1,20,0,0,0,1,0,1],LocalBattlePassPackets.Social(true,20,5));
+        var social=new LocalBattlePassSocial("test",1);
+        Check.Equal(50,social.Action(0,0).Experience);
+        social=social.Action(0,0).Next;
+        Check.Equal(0,social.Action(0,0).Experience);
+        for(byte tier=0;tier<=2;tier++)
+        {
+            social=social with {Received=(5<<tier)-1};
+            Check.Equal(0,social.Action(1,tier).Experience);
+            social=social with {Received=5<<tier};
+            Check.Equal(100+50*tier,social.Action(1,tier).Experience);
+            social=social.Action(1,tier).Next;
+            Check.Equal(0,social.Action(1,tier).Experience);
+        }
+        Check.Equal(new LocalBattlePassSocial("test",2),social.Current("test",2));
         return Task.CompletedTask;
     }
     private sealed class Items:ILocalItemTemplates {public LocalItemTemplate? Get(uint id)=>null;}

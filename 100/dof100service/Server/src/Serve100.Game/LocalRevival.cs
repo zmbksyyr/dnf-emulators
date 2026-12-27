@@ -49,6 +49,7 @@ public sealed record LocalRevivalOutcome(LocalRevivalStatus Result,LocalAccountS
     public bool CancelledSelector { get; init; }
     public LocalOculusState? Oculus { get; init; }
     public LocalRaidState? Raid { get; init; }
+    public LocalChannelState? RaidChannel {get;init;}
     public LocalBlackCrowState? BlackCrow { get; init; }
     // A failed-run death return publishes the client's weakened condition after
     // the town actor has been rebuilt; 100 would clear it instead of applying
@@ -64,6 +65,7 @@ public sealed record LocalRevivalOutcome(LocalRevivalStatus Result,LocalAccountS
             ImmutableArray<IModuleState> changes=Recovery is null?[Account,Assets,Run]:[Account,Assets,Run,Recovery];
             if(CancelledSelector)changes=changes.Add(LocalDungeonSettlementState.Empty);
             if(Raid is {} raid)changes=changes.Add(raid);
+            if(RaidChannel!=null)changes=changes.Add(RaidChannel);
             if(BlackCrow is {} crow)changes=changes.Add(crow);
             return Oculus is {} party?changes.Add(party):changes;
         }
@@ -325,16 +327,22 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
                 pending=pending! with {OzmaRetreatDungeon=run.Definition!.Id};
                 camp=raid with {Guide=raid.Guide with {RetryAfter=DateTimeOffset.UtcNow.AddSeconds(20)},Sanity=Math.Min(100u,raid.Sanity+10u)};
             }
+            // An island return leaves the wing. Staying on it would board the next eligible stop automatically.
+            LocalChannelState? returning=null;
+            if(status==LocalRevivalStatus.Returned&&run.Gate==LocalClassicRaidRun.PreyGate
+                &&context.Snapshot.Get<LocalRaidState>() is {ValidClassic:true,Classic.Prey:true} flight
+                &&context.Snapshot.Get<LocalChannelState>() is {Kind:LocalChannelKind.Prey} channel)
+                returning=channel with {Position=flight.Finished?LocalRaid.Waiting(channel.Kind):new(59,3,1164,176,5),LastTransition=null};
             return new("LocalRevival",Prepared:new Prepared(write,nextRun,status,pending,account,assets,run,false,
-                failedRun&&deathReturn?LocalRevivalRules.DeathWeaknessCondition:null,deathReturn,camp));}
+                failedRun&&deathReturn?LocalRevivalRules.DeathWeaknessCondition:null,deathReturn,camp,returning));}
         catch{write.Dispose();throw;}
     }
     private sealed class Prepared(IPreparedLocalAssetsWrite write,LocalDungeonState run,LocalRevivalStatus status,LocalTownRecovery? recovery,
         LocalAccountSnapshot before,LocalAssetsSnapshot assets,LocalDungeonState oldRun,bool cancelledSelector=false,
-        byte? weaknessCondition=null,bool deathReviveNotice=false,LocalRaidState? raid=null) : IPreparedCommandEffect
+        byte? weaknessCondition=null,bool deathReviveNotice=false,LocalRaidState? raid=null,LocalChannelState? returning=null) : IPreparedCommandEffect
     {
         public CommandEffect Success { get; }=new("LocalRevival",new LocalRevivalOutcome(status,write.ProposedAccount,write.ProposedAssets,run,true)
-            {Recovery=recovery,CancelledSelector=cancelledSelector,WeaknessCondition=weaknessCondition,DeathReviveNotice=deathReviveNotice,Raid=raid});
+            {Recovery=recovery,CancelledSelector=cancelledSelector,WeaknessCondition=weaknessCondition,DeathReviveNotice=deathReviveNotice,Raid=raid,RaidChannel=returning});
         public CommandEffect? Commit(){try{write.Commit();return null;}catch(LocalEntryPersistenceException){write.Dispose();return new("LocalRevival",
             new LocalRevivalOutcome(LocalRevivalStatus.Rejected,before,assets,oldRun,Reason:"Commit rolled back"));}}
         public void Dispose()=>write.Dispose();

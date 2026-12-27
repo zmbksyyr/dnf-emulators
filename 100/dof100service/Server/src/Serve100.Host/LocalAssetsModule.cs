@@ -66,6 +66,17 @@ public static class LocalAssetsModule
             ValueTask Reply(byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,20,packet.Sequence,body),token);
         }
     }
+    // Only send a replacement bag after the character's expiry transaction commits.
+    internal static async ValueTask ExpireBagAsync(RouteContext context,LocalAssetsSnapshot bag,CancellationToken token)
+    {
+        var snapshot=context.Session.Snapshot;
+        if(snapshot.Get<LocalAccountSnapshot>() is not {} account || !bag.Current(account)
+            || !LocalDungeonCommerceRules.CanManageBag(account,snapshot.Get<LocalDungeonState>(),snapshot.Get<LocalTownRecovery>()))return;
+        var effect=await context.Session.SubmitAsync(new LocalInventoryExpiryCommand(),token);
+        if(effect.Outcome is not LocalAssetsOutcome {Result:LocalAssetsStatus.Projected,ApplyAccount:true,Assets:{} after})return;
+        await Notice(context,0,13,BagPacket(after),token);
+        await LocalItemProtectionModule.ReplayLocksAsync(context,0,after,token);
+    }
     private sealed class ProjectionHandler(IFrameHandler entry) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
@@ -84,10 +95,10 @@ public static class LocalAssetsModule
             // TownLoading, so compare the run's owner identity explicitly.
             if(run is not null && run.Owner==account.OwnerGuid && run.Epoch==account.Epoch && run.CharacterId==selected.Id
                 && run.Phase is LocalDungeonPhase.Loading or LocalDungeonPhase.Ready)return result;
-            var projection=await context.Session.SubmitAsync(new LocalSharedMaterialImportCommand(),token);
-            if(projection.Outcome is not LocalAssetsOutcome {Result:LocalAssetsStatus.Projected})
-                throw new ProtocolException("Asset import could not prove the current character lease");
-            projection=await context.Session.SubmitAsync(new LocalInventoryExpiryCommand(),token);
+            var projection=await context.Session.SubmitAsync(new LocalTownInventoryCommand(),token);
+            // A committed import changes both the character revision and the shared inventory.
+            if(projection.Outcome is LocalAssetsOutcome {Result:LocalAssetsStatus.SharedMaterialsImported})
+                projection=await context.Session.SubmitAsync(new LocalInventoryExpiryCommand(),token);
             if(projection.Outcome is not LocalAssetsOutcome {Result:LocalAssetsStatus.Projected,Assets:{} assets} outcome)
                 throw new ProtocolException("Asset projection could not prove the current character lease");
             await ProjectGameplayAsync(context,packet.Sequence,outcome.Account,assets,token);

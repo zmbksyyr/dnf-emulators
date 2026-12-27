@@ -1,8 +1,6 @@
 using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Globalization;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 
 namespace Serve100.Game;
@@ -38,8 +36,6 @@ public static class LocalDungeonFirstHuntRules
     private static string DeathKey(LocalDungeonDeathReceiptInput input)
         =>$"dungeon-death:{input.RunId:N}:{input.MazeIndex}:{input.RoomX}:{input.RoomY}:{input.Actor}";
     private static bool Hash(string value)=>value is {Length:64}&&value.All(Uri.IsHexDigit);
-    private static string Digest(LocalRewardReceipt receipt)=>Convert.ToHexString(SHA256.HashData(
-        Encoding.UTF8.GetBytes(receipt.Key+"\n"+receipt.Input+"\n"+receipt.Result)));
 
     public static LocalDungeonFirstHuntProof? Plan(LocalAccountSnapshot account,LocalAssetsSnapshot assets,
         LocalDungeonState run,LocalDungeonRoom room,ushort actor,LocalDungeonMonster monster,bool credited,
@@ -63,12 +59,14 @@ public static class LocalDungeonFirstHuntRules
         if(assets.Receipts.TryGetValue(indexKey,out var index))
         {
             var prior=ReadIndex(assets,account.Account,assets.CharacterId,index,kind,monster.Code,definition.Difficulty);
-            return proof with {History=LocalDungeonHuntHistory.Seen,PreviousKey=prior.Receipt.Key,PreviousDigest=Digest(prior.Receipt)};
+            return proof with {History=LocalDungeonHuntHistory.Seen,PreviousKey=prior.Receipt.Key,PreviousDigest=LocalDungeonDropRules.DeathDigest(prior.Receipt)};
         }
         Fact? seen=null,unknown=null;
         foreach(var receipt in assets.Receipts.Values)
         {
-            if(!receipt.Key.StartsWith("dungeon-death:",StringComparison.Ordinal))continue;
+            // Only a verified, successfully decoded input can rule out another
+            // monster. Legacy and malformed inputs still go through ReadInput.
+            if(!receipt.Key.StartsWith("dungeon-death:",StringComparison.Ordinal)||!receipt.MayMatchMonster(monster.Code))continue;
             var input=ReadInput(receipt);
             if(input.Code!=monster.Code)continue;
             var fact=ReadFact(assets,account.Account,assets.CharacterId,receipt,input);
@@ -88,9 +86,9 @@ public static class LocalDungeonFirstHuntRules
             else Pick(ref unknown,fact);
         }
         if(seen is not null)return proof with {History=LocalDungeonHuntHistory.Seen,
-            PreviousKey=seen.Receipt.Key,PreviousDigest=Digest(seen.Receipt)};
+            PreviousKey=seen.Receipt.Key,PreviousDigest=LocalDungeonDropRules.DeathDigest(seen.Receipt)};
         if(unknown is not null)return proof with {History=LocalDungeonHuntHistory.Unknown,
-            PreviousKey=unknown.Receipt.Key,PreviousDigest=Digest(unknown.Receipt)};
+            PreviousKey=unknown.Receipt.Key,PreviousDigest=LocalDungeonDropRules.DeathDigest(unknown.Receipt)};
         return proof with {History=LocalDungeonHuntHistory.First,
             Multiplier=kind==LocalDungeonHuntKind.Boss?policy.BossMultiplier:policy.NamedMultiplier};
     }
@@ -147,8 +145,8 @@ public static class LocalDungeonFirstHuntRules
             ??throw new InvalidDataException("First-hunt index cannot attach to an absent death result");
         if(result.FirstHunt!=proof)throw new InvalidDataException("First-hunt index differs from its death observation");
         ValidateShape(input,result);
-        var reference=new IndexInput(IndexVersion,input.Account,input.Character,proof.Code,proof.Kind,proof.Difficulty,deathKey,Digest(death));
-        return assets with {Receipts=assets.Receipts.Add(key,new(key,JsonSerializer.Serialize(reference),"observed"))};
+        var reference=new IndexInput(IndexVersion,input.Account,input.Character,proof.Code,proof.Kind,proof.Difficulty,deathKey,LocalDungeonDropRules.DeathDigest(death));
+        return LocalReceiptAdditions.Append(assets,new(key,JsonSerializer.Serialize(reference),"observed"));
     }
     public static void ValidateCommitted(LocalAssetsSnapshot assets,LocalDungeonDeathReceiptInput input,
         LocalDungeonDeathReceiptResult result,LocalRewardReceipt receipt)
@@ -169,7 +167,7 @@ public static class LocalDungeonFirstHuntRules
     {
         var proof=result.FirstHunt!;
         if(proof.PreviousKey is null)return;
-        if(!assets.Receipts.TryGetValue(proof.PreviousKey,out var previous)||Digest(previous)!=proof.PreviousDigest
+        if(!assets.Receipts.TryGetValue(proof.PreviousKey,out var previous)||LocalDungeonDropRules.DeathDigest(previous)!=proof.PreviousDigest
             ||previous.Revision<=0||previous.Revision>=receipt.Revision)
             throw new InvalidDataException("First-hunt historical dependency is absent or changed");
         var fact=ReadFact(assets,input.Account,input.Character,previous,ReadInput(previous));
@@ -191,7 +189,7 @@ public static class LocalDungeonFirstHuntRules
             ||index.Kind!=kind||index.Difficulty!=difficulty||JsonSerializer.Serialize(index)!=receipt.Input
             ||string.IsNullOrWhiteSpace(index.DeathKey)||index.DeathKey.Length>256||!Hash(index.Digest??"")
             ||!assets.Receipts.TryGetValue(index.DeathKey,out var death)||death.Key!=index.DeathKey
-            ||death.Revision!=receipt.Revision||Digest(death)!=index.Digest)
+            ||death.Revision!=receipt.Revision||LocalDungeonDropRules.DeathDigest(death)!=index.Digest)
             throw new InvalidDataException("First-hunt index does not reference its committed death");
         var fact=ReadFact(assets,account,character,death,ReadInput(death));
         if(!Credited(fact.Input)||fact.Result.FirstHunt is not {} proof||proof.Code!=code||proof.Kind!=kind||proof.Difficulty!=difficulty)

@@ -25,7 +25,7 @@ public static class LocalEntryQuotas
     public const uint Rift=316;
     private const string Cycle="日 06:00 / 周四 06:00";
     private static readonly (string Id,string Name,string Prefix)[] Raids=
-        [("siroco","希洛克攻坚战","siroco:"),("ozma","奥兹玛攻坚战","ozma-normal:")];
+        [("fiendwar","超时空漩涡","fiendwar:"),("prey","普雷·伊希斯","prey:"),("siroco","希洛克攻坚战","siroco:"),("ozma","奥兹玛攻坚战","ozma-normal:")];
     private static readonly (uint Dungeon,string Name)[] Specials=
     [
         (LocalDungeonSpecialRewardRules.Ghent,"根特皇宫"),(LocalDungeonSpecialRewardRules.MineOfAbyss,"无底坑道"),
@@ -51,10 +51,10 @@ public static class LocalEntryQuotas
             LocalBlackCrowCounts.WeeklyLimit,crow.Card,LocalBlackCrowCounts.RewardLimit,"周奖励为通关翻牌，一起重置。"));
         var exile=LocalExileCounts.Read(assets,now);
         rows.Add(new("weekly:exile","weekly","流放者山脉",Cycle,exile.DailyUsed,1,exile.WeeklyUsed,2,
-            Math.Max(exile.BossUsed,LocalExileRewardRules.CardUsed(assets,now)),1,"周奖励为首领掉落和通关翻牌，一起重置。"));
-        var oculus=LocalOculusEntryRules.Read(assets,now);
+            Math.Max(exile.BossUsed,LocalExileRewardRules.CardUsed(assets,now)),LocalExileRewardRules.WeeklyRewards,"周奖励为首领掉落和通关翻牌，一起重置。"));
+        byte specialUsed=LocalOculusRewardEntitlements.Used(assets,now,out var oculus);
         rows.Add(new("weekly:oculus","weekly","洞察之眼",Cycle,oculus.DailyUsed,1,oculus.WeeklyUsed,2,
-            ProtectedNote:$"只重置入场；本周特奖 {LocalOculusRewardEntitlements.Used(assets,now)}/1 不重置。"));
+            ProtectedNote:$"只重置入场；本周特奖 {specialUsed}/{LocalOculusRewardEntitlements.WeeklyLimit} 不重置。"));
         rows.Add(new("weekly:rift","weekly","魔界裂缝","日 06:00",Count($"rift-entry:v1:{Rift}:{day}:"),null,null,null));
         foreach(var row in Specials)
             rows.Add(new("daily:"+row.Dungeon,"daily_special",row.Name,"日 06:00",LocalDungeonSpecialRewardRules.Used(assets,day,row.Dungeon),

@@ -73,7 +73,7 @@ public static class NativeFinishedModule
         [new(13,"0218000000000000"),..NativeFinishedTemplates.AfterSelect];
 
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes,
-        Func<LocalBattlePassDefinition?>? battlePass=null,LocalBattlePassSchedule? schedule=null,ILocalMiningStore? mining=null,LocalTitleQuestModule? titles=null)
+        Func<LocalBattlePassDefinition?>? battlePass=null,LocalBattlePassSchedule? schedule=null,ILocalMiningStore? mining=null,LocalTitleQuestModule? titles=null,ILocalSupportStore? supportStore=null)
     {
         if(!NativeGameCodec.Enabled){foreach(var route in routes)yield return route;yield break;}
         var registered=new HashSet<RouteKey>();
@@ -83,7 +83,7 @@ public static class NativeFinishedModule
             if(route.Key is not {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1})
             {yield return route;continue;}
             IFrameHandler handler=route.Key.Opcode is 4 or 8 or 36 or 63 or 120 or 143
-                ?new PushAfter(route.Value,battlePass,schedule,mining,titles):route.Value;
+                ?new PushAfter(route.Value,battlePass,schedule,mining,titles,supportStore):route.Value;
             if(RosterReplies.ContainsKey(route.Key.Opcode))handler=new BeforeSelection(handler);
             yield return new(route.Key,handler);
         }
@@ -204,7 +204,7 @@ public static class NativeFinishedModule
     // the current character's used/limit; a static full bar makes fatigue items
     // fail the client's local check and no 1/507 request is ever sent.
     public static byte[] PushBody(NativeFinishedTemplates.Push push,LocalAccountSnapshot? account,LocalBattlePassSchedule? schedule=null,
-        LocalAssetsSnapshot? assets=null,LocalChannelState? channel=null)
+        LocalAssetsSnapshot? assets=null,LocalChannelState? channel=null,bool returnEvent=false)
         =>push.Opcode switch
         {
             36 when account?.Selected is {} selected=>LocalEntryPackets.Fatigue(LocalEntryModule.View(selected)),
@@ -218,7 +218,7 @@ public static class NativeFinishedModule
             1330 when account?.Selected is {Gameplay.Tutorial:{Completed:false}} opening=>LocalRaidPackets.GuideStatus(opening.Id),
             // 角色列表和选角共用此模板。尚无回归资格判定，不把样本中的回归活动推给所有账号。
             // 公会窗口的红包页签（0xE17950）只在活动 2378 开启时保留，成品服样本里没有这一行。
-            108=>NativeEventListTemplate.WithEvent(NativeEventListTemplate.WithoutEvent(push.Body,2531,schedule?.Active(DateTimeOffset.UtcNow)==true
+            108=>NativeEventListTemplate.WithEvent(NativeEventListTemplate.WithoutEvent(push.Body,returnEvent?(ushort)0:(ushort)2531,schedule?.Active(DateTimeOffset.UtcNow)==true
                 ?(checked((uint)schedule.StartsAt),checked((uint)schedule.EndsAt)):(0u,0u)),2378),
             // 模板 0/342 是成品服样本角色的空已完成表，会把刚发的真实表覆盖掉。
             342 when account?.Selected is {} cleared=>LocalQuestsModule.NativeCleared(cleared,channel),
@@ -231,6 +231,12 @@ public static class NativeFinishedModule
         };
     // 与 108 中隐藏的活动 2531 保持一致，避免套用样本账号的回归奖励可领状态和欢迎信。
     // N1141 已由 LocalClassChangeModule 在加载角色时发送。补发零表会抹掉次数和资格。
+    internal static async ValueTask<bool> ActiveReturnEvent(ILocalSupportStore store,LocalAccountSnapshot owner,CancellationToken token)
+    {
+        var now=DateTimeOffset.UtcNow;
+        try{return (await store.ReadSupportAsync(owner,now,token))?.ReturnEvent(now.ToUnixTimeSeconds())==true;}
+        catch(Exception ex) when(ex is LocalEntryPersistenceException or InvalidDataException){return false;}
+    }
     public static bool Sent(NativeFinishedTemplates.Push push)=>push.Opcode is not (1141 or 1811 or 1935);
     // Opening exit has its own short town sequence. The full first-login list is
     // for regular town entry and must not start another guide during this transition.
@@ -241,7 +247,7 @@ public static class NativeFinishedModule
         NativeFinishedTemplates.AfterBootstrap.Where(p=>p.Opcode is LocalTitleQuestPackets.Category or LocalTitleQuestPackets.List).ToArray();
     private static readonly NativeFinishedTemplates.Push[] MiningSnapshot=
         [NativeFinishedTemplates.AfterBootstrap.Single(p=>p.Opcode==1981)];
-    private sealed class PushAfter(IFrameHandler inner,Func<LocalBattlePassDefinition?>? battlePass,LocalBattlePassSchedule? schedule,ILocalMiningStore? mining,LocalTitleQuestModule? titles) : IFrameHandler
+    private sealed class PushAfter(IFrameHandler inner,Func<LocalBattlePassDefinition?>? battlePass,LocalBattlePassSchedule? schedule,ILocalMiningStore? mining,LocalTitleQuestModule? titles,ILocalSupportStore? supportStore) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -327,7 +333,7 @@ public static class NativeFinishedModule
             int sent=0;
             uint now=checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
             var season=pushes.Any(p=>p.Opcode is 1850 or 1851 or 1852)?battlePass?.Invoke():null;
-            (byte[] Profile,byte[] Counters)? adventure=null;
+            (byte[] Profile,byte[] Counters,byte[]? Challenges)? adventure=null;
             bool bootstrap=ReferenceEquals(pushes,NativeFinishedTemplates.AfterBootstrap);
             bool attendance=bootstrap;
             // A fresh login has not necessarily materialized its character assets
@@ -368,8 +374,15 @@ public static class NativeFinishedModule
                     continue;
                 }
                 if(!Sent(push))continue;
-                if(push.Opcode is LocalAdventurePackets.ProfileOpcode or 1883)
-                    adventure??=await LocalAdventureModule.Bootstrap(context,token);
+                // N24 and the room's own N1367 are projected together by LocalEntryModule.
+                // The captured FFFFFFFF would erase the selected character's destination.
+                if(push.Opcode==LocalEntryPackets.SeriaSignOpcode
+                    &&context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is {Town:38,Area:1}
+                    &&context.Session.Snapshot.Get<LocalChannelState>() is {Kind:LocalChannelKind.Town,WulingChannel:false}
+                    &&LocalSemiRaidLobbyModule.Recruiting(context.ChannelId) is null
+                    &&context.ChannelId!=LocalChannelCatalog.WeiyangId)continue;
+                if(push.Opcode is LocalAdventurePackets.ProfileOpcode or 1763 or 1883)
+                    adventure??=await LocalAdventureModule.BootstrapAll(context,token);
                 // Older tests and hosts without the period-connection executor
                 // have no persisted online-session projection. Keep their
                 // bootstrap sequence unchanged instead of retiring the owner.
@@ -385,13 +398,19 @@ public static class NativeFinishedModule
                         =>titles.Project(context.Session,hero,System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(push.Body.AsSpan(3))),
                     LocalTitleQuestPackets.List when titles!=null&&context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is {} ownerTitle
                         =>titles.Project(context.Session,ownerTitle),
-                    1850 or 1851 or 1852 or 1863=>LocalBattlePassModule.NativeBody(push,context.Session.Snapshot.Get<LocalAccountSnapshot>(),season),
+                    1863=>await LocalBattlePassModule.SocialBootstrap(context.Session,season,token),
+                    1850 or 1851 or 1852=>LocalBattlePassModule.NativeBody(push,context.Session.Snapshot.Get<LocalAccountSnapshot>(),season),
                     LocalSupportGuidePackets.WelcomeNotice=>await LocalSupportGiftModule.Bootstrap(context.Session,push.Body,token),
                     LocalAdventurePackets.ProfileOpcode=>adventure!.Value.Profile,
+                    1763=>adventure!.Value.Challenges??push.Body,
                     1883=>adventure!.Value.Counters,
                     1981 when mining!=null=>NativeEventClock.Project(push.Opcode,push.Body,now),
                     1981=>LocalFateModule.ProjectEvent4170(context.Session,NativeEventClock.Project(push.Opcode,push.Body,now)),
+                    108 when supportStore!=null&&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:not null} returnOwner
+                        &&await ActiveReturnEvent(supportStore,returnOwner,token)
+                        =>NativeFinishedModule.PushBody(push,returnOwner,schedule,returnEvent:true),
                     2035=>await LocalWiseDnfLifeModule.Bootstrap(context.Session,push.Body,now,token),
+                    2091=>await LocalMileageLedger.ObjectivesAsync(context,push.Body,token),
                     538=>await LocalFissureWatcherModule.Bootstrap(context.Session,push.Body,token),
                     1761=>periodState!,
                     _=>PushBody(context,push)

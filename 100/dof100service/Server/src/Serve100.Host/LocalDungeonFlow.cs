@@ -9,14 +9,15 @@ internal static class LocalDungeonFlow
     {
         int escort=LocalWisdomStory.StormEscortIndex(dungeon,room);
         return room.Monsters.Select((m,i)=>new LocalDungeonWireMonster(m.Code,m.Level,m.Type)
-            {AiScriptIndex=m.AiScriptIndex,NativeSpawnIndex=m.NativeSpawnIndex,HellPhase=m.HellPhase,FriendlyFollower=i==escort}).ToArray();
+            {AiScriptIndex=m.AiScriptIndex,NativeSpawnIndex=m.NativeSpawnIndex,HellPhase=m.HellPhase,
+                FriendlyFollower=i==escort,RidableTeam=m.RidableTeam}).ToArray();
     }
     private static byte WisdomDropType(LocalDungeonDefinition definition)=>definition.WisdomReward?.Pool switch
     {3=>6,2=>3,0 or 1=>0,_=>throw new ProtocolException("Wisdom presentation has no frozen reward")};
-    public static async ValueTask<RouteResult> SendAsync(WirePacket packet,LocalDungeonOutcome outcome,RouteContext context,CancellationToken token)
+    public static async ValueTask<RouteResult> SendAsync(WirePacket packet,LocalDungeonOutcome outcome,RouteContext context,CancellationToken token,
+        Func<ValueTask>? beforeMap=null)
     {
         var selected=outcome.Account.Selected ?? throw new ProtocolException("Dungeon result has no character");
-        var actor=LocalEntryModule.View(selected);
         if(outcome.Run.Gate==LocalRubyCurse.Gate&&outcome.Assets is {} rubyAssets
             &&outcome.Result is LocalDungeonStatus.SelectorOpened or LocalDungeonStatus.EntryStarted)
             foreach(var projection in LocalRubyProjection.Packets(rubyAssets,outcome.Run))
@@ -49,33 +50,45 @@ internal static class LocalDungeonFlow
                     await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("本周的入场次数已用完。"));
             }
             else if(packet.Opcode==15)await Reply(15,LocalEntryPackets.Failure(4));
+            else if(packet.Opcode==LocalDungeonPackets.OperationHopeSelectOpcode)await Reply(packet.Opcode,LocalDungeonPackets.OperationHopeSelection(false));
             else if(packet.Opcode==45)await Reply(45,[0,4,0]);
             else if(packet.Opcode!=191)throw new ProtocolException("Loading completion rejected: "+outcome.Reason);
             return new("LocalDungeonRejected",outcome.Reason);
         }
         switch(outcome.Result)
         {
+            case LocalDungeonStatus.OperationHopeSelected:
+                var remaining=LocalHopeAdmission.Remaining(outcome.Assets!,DateTimeOffset.UtcNow);
+                await Notice(537,LocalEvildomWarPackets.Remaining(LocalOperationHope.Dungeon,remaining.Daily,remaining.Weekly));
+                await Reply(LocalDungeonPackets.OperationHopeSelectOpcode,LocalDungeonPackets.OperationHopeSelection(true));break;
             case LocalDungeonStatus.SceneControl:
-                await Notice(170,LocalDungeonPackets.SceneControl(actor.Id,outcome.SceneControlState,outcome.SceneControlKind));break;
+                await Notice(170,LocalDungeonPackets.SceneControl(selected.Id,outcome.SceneControlState,outcome.SceneControlKind));break;
             case LocalDungeonStatus.SelectorAcknowledged:
                 await Reply(15,LocalEntryPackets.Ack());
                 // 原生客户端自己选教程副本时，1/15 确认后要发 0/36、0/5、0/27。
                 if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&outcome.Run.Gate==LocalTutorialRules.Gate
                     &&outcome.Run.Phase==LocalDungeonPhase.Selecting)
                 {
-                    await Notice(36,LocalEntryPackets.Fatigue(actor));
+                    await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(selected)));
                     await Notice(5,LocalDungeonPackets.Permissions(outcome.Run.Permissions));
                     await Notice(27,LocalDungeonPackets.SelectorPreparation47());
                 }
                 if(outcome.RequiredEntryTickets>0)await MissingWisdomTickets();break;
             case LocalDungeonStatus.SelectorOpened:
                 await Reply(15,LocalEntryPackets.Ack());
+                if(outcome.Run.Gate==37&&context.Guilds is {} guilds)await Notice(731,guilds.DungeonProgress(selected.Id));
+                if(outcome.Run.Gate==49&&outcome.Assets is {} harlem&&selected.Level>=95)
+                {
+                    var daily=LocalHarlemDaily.Read(harlem,DateTimeOffset.UtcNow);
+                    await Notice(1524,[(byte)Math.Min(3,daily.Assault),(byte)Math.Min(1,daily.Hidden),(byte)daily.Weekday,0,0]);
+                    await Notice(1533,LocalHarlemModule.Dawn(daily));
+                }
                 // The native solo manager keeps self in slot0 with leader0
                 // (03F98595..03F985B1). Entry does not require a synthetic N9 party.
                 if(outcome.Run.Gate==LocalAbaddonRules.Gate)await AbaddonAsync(context,packet.Sequence,token);
                 ushort towerFloor=outcome.Run.Gate==LocalValleyTowerRules.Gate
                     ?await LocalValleyTowerModule.ProjectViewAsync(context,packet.Sequence,token,true):(ushort)0;
-                if(!LocalRaid.IsGate(outcome.Run.Gate))await Notice(36,LocalEntryPackets.Fatigue(actor));
+                if(!LocalRaid.IsGate(outcome.Run.Gate))await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(selected)));
                 // Keep the PVF challenge row native-selectable. The client
                 // must receive the ordinary permission bit so its native
                 // anti-evil/fame check can run when the row is clicked.
@@ -89,7 +102,7 @@ internal static class LocalDungeonFlow
                 // 团本传送门和半团本节点可直接发 C16。没有本次 C15 的 N27 时，
                 // 先让本机进入加载场景；跟随队员另走 SendFollowEntryAsync。
                 if(outcome.PrepareSelector)await Notice(27,LocalDungeonPackets.SelectorPreparation47());
-                await SendEntryAsync(outcome,context,packet.Sequence,true,token);
+                await SendEntryAsync(outcome,context,packet.Sequence,true,token,beforeMap);
                 if(outcome.Run.Definition?.WisdomReward is {Buff.Consumed:true})
                     await LocalWiseDnfLifeModule.ProjectAsync(context,packet.Sequence,token);
                 break;
@@ -111,22 +124,22 @@ internal static class LocalDungeonFlow
                 await Notice(37,LocalActorProjection.Experience(context,selected));
                 await Notice(30,new byte[5]);
                 await Notice(120,LocalEntryPackets.TownScene());
-                if(outcome.Run.Gate!=LocalSirocoRun.Gate)await Notice(36,LocalEntryPackets.Fatigue(actor));
-                await Notice(3,LocalDungeonPackets.State(actor.Id));
+                if(outcome.Run.Gate!=LocalSirocoRun.Gate)await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(selected)));
+                await Notice(3,LocalDungeonPackets.State(selected.Id));
                 if(outcome.Run.Definition?.SpiritHeaven is not null)
                 {
                     if(outcome.Run.SpiritTimedOut)await Notice(1477,LocalSpiritHeavenPackets.Timeout());
                     else await Notice(1474,LocalSpiritHeavenPackets.Timer(outcome.Run.SpiritRemainingSeconds));
                 }
                 if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&outcome.Run.Gate==LocalTutorialRules.Gate)
-                    await Notice(1330,LocalRaidPackets.GuideStatus(actor.Id));
+                    await Notice(1330,LocalRaidPackets.GuideStatus(selected.Id));
                 if(LocalRaid.IsGate(outcome.Run.Gate))
                 {
                     if(!guideMove)await Notice(1584,new byte[16]);
                     await LocalRaidModule.BoardAsync(context,packet.Sequence,token,status:true);
                 }
                 break;
-            case LocalDungeonStatus.EntryReplay:await Reply(16,LocalDungeonPackets.EntryAccepted(actor.Id));break;
+            case LocalDungeonStatus.EntryReplay:await Reply(16,LocalDungeonPackets.EntryAccepted(selected.Id));break;
             case LocalDungeonStatus.LoadReplay:await Reply(37,LocalEntryPackets.Ack());break;
             case LocalDungeonStatus.Sync:
                 await Reply(packet.Opcode,packet.Opcode==143?LocalEntryPackets.BootstrapAccepted():LocalEntryPackets.SyncAccepted());break;
@@ -189,7 +202,8 @@ internal static class LocalDungeonFlow
     }
 
     /// <summary>组队副本队员跟随进图：队员未发 C16，不回 ACK16；与 Oculus 自动进图相同先发 N27 激活加载场景。</summary>
-    internal static async ValueTask SendFollowEntryAsync(LocalDungeonOutcome outcome,RouteContext context,CancellationToken token)
+    internal static async ValueTask SendFollowEntryAsync(LocalDungeonOutcome outcome,RouteContext context,CancellationToken token,
+        Func<ValueTask>? beforeMap=null)
     {
         if(outcome is not {Result:LocalDungeonStatus.EntryStarted or LocalDungeonStatus.EntryResumed,Apply:true}
             ||outcome.Run.Phase!=LocalDungeonPhase.Loading||outcome.Run.Definition is null)
@@ -197,7 +211,7 @@ internal static class LocalDungeonFlow
         await context.RecordResultAsync("LocalPartyDungeonFollowEntry",System.Text.Json.JsonSerializer.Serialize(new
             {outcome.Run.RunId,Dungeon=outcome.Run.Definition.Id,outcome.Run.Seed,outcome.Run.ActorFirst,outcome.Run.PartyMemberCount,UI="NOT_OBSERVED"}));
         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,27,0,LocalDungeonPackets.SelectorPreparation47()),token);
-        await SendEntryAsync(outcome,context,0,false,token);
+        await SendEntryAsync(outcome,context,0,false,token,beforeMap);
     }
 
     internal static async ValueTask SendTutorialEntryAsync(LocalDungeonOutcome outcome,RouteContext context,ushort sequence,CancellationToken token)
@@ -212,7 +226,7 @@ internal static class LocalDungeonFlow
     }
 
     internal static async ValueTask SendEntryAsync(LocalDungeonOutcome outcome,RouteContext context,ushort sequence,
-        bool acknowledgeEntry,CancellationToken token)
+        bool acknowledgeEntry,CancellationToken token,Func<ValueTask>? beforeMap=null)
     {
         var selected=outcome.Account.Selected??throw new ProtocolException("Dungeon entry has no committed character");
         var actor=LocalEntryModule.CombatView(selected);var definition=outcome.Run.Definition!;
@@ -253,7 +267,11 @@ internal static class LocalDungeonFlow
             // 祭坛的客户端场景只认自己的地图头；发普通 0/29 会得到一个没有怪物的空房间。
             if(LocalValleyTowerRules.Altar(definition.Id))
                 await Notice(LocalValleyTowerPackets.AltarRoom,LocalValleyTowerPackets.Room(room.X,room.MapId,outcome.Run.Seed));
-            else await Notice(29,LocalDungeonPackets.Start(run));
+            else
+            {
+                if(beforeMap is not null)await beforeMap();
+                await Notice(29,LocalDungeonPackets.Start(run));
+            }
         }
         if(outcome.Run.Gate!=LocalSirocoRun.Gate)await Notice(36,LocalEntryPackets.Fatigue(actor));
         if(outcome.Result==LocalDungeonStatus.EntryStarted&&definition.Hope is not null&&outcome.Assets is {} hopeAssets)

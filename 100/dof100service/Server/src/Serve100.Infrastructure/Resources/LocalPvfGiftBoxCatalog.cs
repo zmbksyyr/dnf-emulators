@@ -118,13 +118,17 @@ public sealed class LocalPvfGiftBoxCatalog
                     // Earlier parses cached rejections for these tickets and weekly rune boxes.
                     string key=id.ToString(CultureInfo.InvariantCulture)+"|"+path
                         +(!equipment&&text.Contains("`[level up ticket]`",StringComparison.Ordinal)?"|level-ticket-v2":"")
-                        +(id is 10311013 or 10311014?"|weekly-rune-v2":"");
+                        +(id is 10311013 or 10311014?"|weekly-rune-v2":"")
+                        +(text.Contains("[usable period]",StringComparison.Ordinal)||text.Contains("[import script]",StringComparison.Ordinal)
+                          ||text.Contains("[stack limit]",StringComparison.Ordinal)?"|gift-fields-v3":"");
                     var parsed=_resources.Cached("gift-template",key,()=>
                     {
                         try
                         {
-                            var tokens=LocalPvfItemTemplates.HasQualificationField(text)?_resources.WeaponRequirementTokens(path):null;
-                            return new PreparedGiftTemplate(LocalPvfGiftItemTemplates.Parse(id,equipment,text,hash,tokens),null);
+                            var (definition,qualificationPath)=equipment&&text.Contains("[import script]",StringComparison.Ordinal)
+                                ? LocalPvfGiftItemTemplates.ResolveWeaponImport(_resources,path,text):(text,path);
+                            var tokens=LocalPvfItemTemplates.HasQualificationField(definition)?_resources.WeaponRequirementTokens(qualificationPath):null;
+                            return new PreparedGiftTemplate(LocalPvfGiftItemTemplates.Parse(id,equipment,definition,hash,tokens),null);
                         }
                         catch(InvalidDataException error){return new PreparedGiftTemplate(null,error.Message);}
                     });
@@ -293,6 +297,7 @@ public sealed class LocalPvfGiftBoxCatalog
                 || !coordinatesSeen.Add((coordinates[0],coordinates[1])))
                 throw new InvalidDataException("Gift selection category coordinates are unsupported or duplicated");
             var upgradeFields=new Dictionary<string,string>();
+            bool equipmentOnly=true;
             var rewards=ImmutableArray.CreateBuilder<LocalGiftBoxReward>();var required=ImmutableArray.CreateBuilder<uint>();string? reason=null;
             for(int inner=at+1;inner<end;inner++)
             {
@@ -315,7 +320,8 @@ public sealed class LocalPvfGiftBoxCatalog
                     catch(InvalidDataException ex){reason??=ex.Message;}
                     continue;
                 }
-                if(child.Name is "booster equipment upgrade" or "random probability" or "broadcast upgrade")
+                if(child.Name is "booster equipment upgrade" or "booster equipment grade" or "booster equipment separate"
+                    or "random probability" or "broadcast upgrade")
                 {
                     if(!upgradeFields.TryAdd(child.Name,child.Value))reason??="Repeated gift equipment upgrade field";
                     if(child.Name=="random probability" && (inner+1>=end || script.Fields[inner+1].Name!="/random probability"))
@@ -325,6 +331,7 @@ public sealed class LocalPvfGiftBoxCatalog
                 bool pairs=child.Name is "etc" or "equipment" or "stackable" or "creature";
                 bool avatars=child.Name=="avatar";
                 if(!pairs && !avatars){reason??="Gift category field is unsupported: "+child.Name;continue;}
+                if(child.Name!="equipment")equipmentOnly=false;
                 if(inner+1>=end || script.Fields[inner+1].Name!="/"+child.Name)
                 {reason??="Gift category reward field is not closed: "+child.Name;continue;}
                 uint[] values;
@@ -346,14 +353,26 @@ public sealed class LocalPvfGiftBoxCatalog
             {
                 try
                 {
-                    var upgrades=ParseUpgrades(upgradeFields);
-                    byte? broadcast=upgradeFields.TryGetValue("broadcast upgrade",out var broadcastText)?checked((byte)GiftResourceScript.Integers(broadcastText).Single()):null;
-                    if(broadcast>31)throw new InvalidDataException("Gift upgrade broadcast threshold is outside the native range");
+                    if(!equipmentOnly)throw new InvalidDataException("Equipment modifiers require an equipment category");
+                    byte? FieldByte(string name)=>upgradeFields.TryGetValue(name,out var text)
+                        ?checked((byte)GiftResourceScript.Integers(text).Single()):null;
+                    var upgrades=upgradeFields.ContainsKey("booster equipment upgrade") || upgradeFields.ContainsKey("random probability")
+                        ?ParseUpgrades(upgradeFields):ImmutableArray<LocalGiftUpgrade>.Empty;
+                    byte? grade=FieldByte("booster equipment grade"),forge=FieldByte("booster equipment separate"),
+                        broadcast=FieldByte("broadcast upgrade");
                     for(int i=0;i<rewards.Count;i++)
                     {
-                        if(rewards[i].Template is not {PvfGiftItem:true,Kind:not LocalItemKind.Stackable})
-                            throw new InvalidDataException("Gift upgrade requires a complete ordinary equipment reward");
-                        rewards[i]=rewards[i] with {Upgrades=upgrades,BroadcastUpgrade=broadcast};
+                        rewards[i]=rewards[i] with {EquipmentGrade=grade,Forge=forge,Upgrades=upgrades,BroadcastUpgrade=broadcast};
+                        rewards[i].ValidateEquipmentModifiers();
+                    }
+                    // C160 selects by template inside one category. Identical weapon choices
+                    // (e.g. 10314743, 0/0) represent a single option, never an extra grant.
+                    if(reason is null && required.Count==0 && script.Section("booster selection num")=="1"
+                        && rewards.All(row=>row.Template?.Kind==LocalItemKind.Weapon && row.Count==1))
+                    {
+                        var seen=new HashSet<LocalGiftBoxReward>();
+                        for(int i=0;i<rewards.Count;i++)
+                            if(!seen.Add(rewards[i]))rewards.RemoveAt(i--);
                     }
                 }
                 catch(Exception ex) when(ex is InvalidDataException or InvalidOperationException or OverflowException)
@@ -505,7 +524,10 @@ public sealed class LocalPvfGiftBoxCatalog
             or "suitable job" or "action usable place" or "need material" or "usable datetime" or "usable period"
             or "purchase limit" or "daily purchase limit" or "reset daily purchase item" or "reset monthly purchase item"
             or "restrict buy level cashshop" or "npc buy on special weekdays" or "sell restriction servers" or "bidding start price"
-            or "avatar package preview info" or "avatar booster preview" or "trade limit" or "trade limit max"=>true,
+            or "avatar package preview info" or "avatar booster preview" or "trade limit" or "trade limit max"
+            // 开箱动画、大奖提示和攻坚归类只影响客户端展示，奖励仍由 booster info 决定。
+            or "lottery ani type" or "lottery ani info" or "lottery jackpot" or "booster message show item" or "confirm to use item"
+            or "raid booster item"=>true,
         // These source deadlines are parsed by LocalPvfGiftItemTemplates and enforced on the saved instance.
         "daily delete item" or "weekly delete item" or "fatiguetime monthly delete"=>true,
         "booster category num" or "booster selection num"=>IsSelectionType(type),

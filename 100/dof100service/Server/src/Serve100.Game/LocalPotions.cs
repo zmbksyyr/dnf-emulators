@@ -241,6 +241,7 @@ public static class LocalPotionRules
         var profile=character.Gameplay with {Progression=progression with {Hp=hp,Mp=mp},PotionCooldowns=cooldowns};
         if(definition.Wisdom is {} wisdom)profile=LocalWisdomPotionRules.Activate(profile,wisdom,now);
         if(definition.Upgrade is {} upgrade)profile=upgrade.Activate(profile,definition,now,guildMember);
+        if(LocalCargoOwl.Matches(use.TemplateId))return new(character with {Gameplay=profile},before);
         var next=LocalTitleItemEvents.Used(character with {Gameplay=profile},source.Template.TemplateId);
         // This is an inventory decrement, not a one-time reward. Quantity and
         // cooldown are the durable facts; do not grow a permanent reward ledger
@@ -303,9 +304,12 @@ public sealed class LocalPotionExecutor(ILocalAssetsStore store,ILocalPotionCata
             if(context.Snapshot.Get<LocalPotionReplay>() is {} replay&&replay.Scene==scene&&replay.Request==use
                 &&replay.Revision==assets.Revision&&replay.AccountRevision==assets.AccountRevision)
                 return Reject(LocalPotionStatus.Replay,"Already applied; do not execute the native potion callback twice");
-            var definition=catalog.GetPotion(use.TemplateId)??throw new InvalidDataException("Potion resource is unavailable or requires unsupported effects");
+            bool owl=LocalCargoOwl.Matches(use.TemplateId);
+            LocalDungeonState? summonRun=null;
+            var definition=owl?LocalCargoOwl.Definition(account,assets,run,context.Snapshot.Get<LocalTownRecovery>(),use,out summonRun)
+                :catalog.GetPotion(use.TemplateId)??throw new InvalidDataException("Potion resource is unavailable or requires unsupported effects");
             LocalDungeonPotionUses? dungeonUses=null;
-            if(run?.Definition is {} dungeon&&LocalRevivalRules.Active(account,run))
+            if(!owl&&run?.Definition is {} dungeon&&LocalRevivalRules.Active(account,run))
             {
                 uint maximum=catalog.DungeonLimit(use.TemplateId,dungeon.Id);
                 if(maximum>0)
@@ -326,7 +330,6 @@ public sealed class LocalPotionExecutor(ILocalAssetsStore store,ILocalPotionCata
             long now=(clock??(()=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))();
             var plan=LocalPotionRules.Plan(account,assets,use,definition,now,run,
                 definition.Upgrade is {RequiresGuild:true}&&guildMember?.Invoke(account.Selected!.Id)==true);
-            LocalDungeonState? summonRun=null;
             if(definition.NativeApcSummon is not null)
                 (plan,summonRun)=LocalDungeonSummonRules.Authorize(account,assets,plan,run!,use,definition,now);
             var write=await store.PrepareGameplayChangeAsync(account,assets,plan.Character,plan.Assets,token);

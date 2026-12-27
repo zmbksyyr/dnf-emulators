@@ -145,6 +145,16 @@ public static class LocalCashCartRules
                 if(expiry<=purchaseTime.ToUnixTimeSeconds())throw new InvalidDataException("Cash package has expired");
                 var raw=new byte[119];System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(56),checked((int)expiry));
                 cashGrants.Add(new(cashTemplate,cashOffer.Count,new(0,0,ExpiresAt:expiry),raw.ToImmutableArray()));
+                if(cashOffer.AutumnGifts is {} gifts)
+                {
+                    var previous=purchases.GetValueOrDefault(LocalAutumnPurchaseGifts.Counter);
+                    uint ordinal=checked((previous?.Count??0)+1);
+                    if(ordinal<=gifts.Boxes.Length)
+                        cashGrants.Add(LocalGiftBoxRules.Grant(gifts.Boxes[(int)ordinal-1],1,purchaseTime));
+                    else if(ordinal<=gifts.LastPurchase)
+                        cashGrants.Add(LocalGiftBoxRules.Grant(gifts.Token,gifts.TokenCount,purchaseTime));
+                    purchases=purchases.SetItem(LocalAutumnPurchaseGifts.Counter,new(0,ordinal));
+                }
             }
             else if(cashTemplate.PvfGiftItem)cashGrants.Add(LocalGiftBoxRules.Grant(cashTemplate,cashOffer.Count,purchaseTime));
             else cashGrants.Add(Grant(cashOffer.TemplateId,cashOffer.Count));

@@ -45,13 +45,13 @@ internal static partial class LocalGameplayRulesTests
             assets with {Receipts=assets.Receipts.Remove("quest:3613")},parent,catalog));
         Check.Throws<InvalidDataException>(()=>LocalQuestTownHandInParent.RequireCompleted(account.Selected!,assets,parent,
             new QuestCatalog(parent,first with {Hash=new('B',64)},last)));
-        foreach(var invalid in new[]{last with {Data=[41]},last with {Parent=3249},last with {Kind=LocalQuestKind.Seeking}})
+        foreach(var invalid in new[]{last with {Data=[0]},last with {Parent=3249},last with {Kind=LocalQuestKind.Seeking}})
             Check.True(!LocalQuestTownHandInParent.Supported(parent,new QuestCatalog(parent,first,invalid)));
         if(separateLast)await Apply(new LocalQuestCompleteCommand(3614));
         var before=assets;
         void Sql(string sql)
         {using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=seeded.File,Pooling=false}.ToString());db.Open();using var c=db.CreateCommand();c.CommandText=sql;c.ExecuteNonQuery();}
-        Sql("CREATE TRIGGER snow_failure BEFORE UPDATE OF receipts_json ON local_character_receipts BEGIN SELECT RAISE(ABORT,'snow rollback'); END;");
+        Sql("CREATE TRIGGER snow_failure BEFORE INSERT ON local_receipt_entries BEGIN SELECT RAISE(ABORT,'snow rollback'); END;");
         try{Reject(await Execute(new LocalQuestCompleteCommand(3286)),LocalGameplayStatus.PersistenceFailure);}
         finally{Sql("DROP TRIGGER snow_failure");}
         Check.True(LocalItemRules.SameAssets(before,await store.ReadAssetsAsync(account,default)));

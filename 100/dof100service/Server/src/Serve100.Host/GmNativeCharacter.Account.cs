@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Serve100.Game;
 using Serve100.Infrastructure.Storage;
 
 namespace Serve100.Host;
@@ -55,7 +56,7 @@ internal static partial class GmNativeCharacter
     private sealed record Contract(int Type,string? Name,int Term,int Tickets,int? TargetItem,int? DailyLimit,
         Dictionary<string,int[]> Effects);
 
-    // 只取目录中的类型、道具与效果参数。到期时间一律由目标账号的 native_premium 读取。
+    // 普通契约保存在 native_premium。礼遇 131 与商城、签到共用账号文档。
     private static readonly Contract[] Contracts=
     [
         new(1,null,30,1,9,null,new(){["[items]"]=[8,150,10,50],["[fatigue]"]=[25],["[coin]"]=[3]}),
@@ -84,7 +85,7 @@ internal static partial class GmNativeCharacter
         new(128,"QQ PC S",0,0,null,null,new(){["[exp]"]=[20]}),
         new(129,"QQ PC A",0,0,null,null,new(){["[exp]"]=[20]}),
         new(130,"QQ PC B",0,0,null,null,new(){["[exp]"]=[10]}),
-        new(131,null,0,1,null,null,new(){}),
+        new(131,"优享礼遇",0,1,null,null,new(){}),
         new(249,"魔王之契约：双倍袖珍罐服务",7,0,null,8,new(){["[lottery_onemore]"]=[8]}),
         new(250,"魔王之契约：任务助手",7,0,null,1,new(){["[quest_helper]"]=[1]}),
         new(251,"魔王之契约：7 种 Buff 效果",7,0,null,10,new(){["[buff_service]"]=[10]}),
@@ -99,6 +100,7 @@ internal static partial class GmNativeCharacter
         long now=s.Now.ToUnixTimeSeconds();
         var deadlines=s.Rows("SELECT type,until_utc FROM native_premium WHERE account_id=$a",
             r=>(type:r.GetInt32(0),until:r.GetInt64(1))).ToDictionary(x=>x.type,x=>(long?)x.until);
+        deadlines[LocalPrivilegeRules.PurchaseType]=Privilege(s).ExpiresAt;
         var types=Contracts.Select(c=>
         {
             long? until=deadlines.GetValueOrDefault(c.Type);
@@ -112,10 +114,47 @@ internal static partial class GmNativeCharacter
         return new {s.AccountId,s.CharacterId,now,types,s.Revision,editable=true};
     }
 
+    private const string PrivilegeDomain="s9a1_privilege_service";
+    private static LocalPrivilegeState Privilege(Store s)
+    {
+        try
+        {
+            var state=s.Document(PrivilegeDomain,true).Deserialize<LocalPrivilegeState>()
+                ??throw new InvalidDataException("优享礼遇账号数据缺失。");
+            LocalPrivilegeRules.Validate(state);
+            return state;
+        }
+        catch(JsonException ex){throw new InvalidDataException("优享礼遇账号数据无法解析。",ex);}
+    }
+
+    private static object GrantPrivilege(Store s,JsonElement body)
+    {
+        long now=s.Now.ToUnixTimeSeconds();
+        var before=Privilege(s);
+        bool absolute=body.TryGetProperty("until",out _);
+        if(absolute==body.TryGetProperty("days",out _))throw new InvalidDataException("请选择一种优享礼遇续期方式。");
+        long until=absolute?Integer(body,"until",0,uint.MaxValue)
+            :Math.Max(now,before.ExpiresAt)+Integer(body,"days",1,3650)*86400;
+        if(until>uint.MaxValue||until!=0&&until<=now)
+            throw new InvalidDataException("优享礼遇到期时间必须在未来，且不能超过客户端上限。");
+        // 调整期限不能重置已领标记。取消后再开通也不重复发当日或累计奖励。
+        var next=before with {StartedAt=until==0?0:before.Active(s.Now)?before.StartedAt:now,ExpiresAt=until};
+        LocalPrivilegeRules.Validate(next);
+        TouchInventory(s);
+        s.Execute("""
+            INSERT INTO native_account_doc(account_id,domain,payload,updated_utc) VALUES($a,$p0,$p1,$p2)
+            ON CONFLICT(account_id,domain) DO UPDATE SET payload=excluded.payload,updated_utc=excluded.updated_utc
+            """,PrivilegeDomain,JsonSerializer.Serialize(next),s.Stamp);
+        return new {message=until==0?"优享礼遇已取消。":"优享礼遇到期时间已保存。",
+            detail=new {before=new {active=before.Active(s.Now),until=before.ExpiresAt},after=new {active=next.Active(s.Now),until}}};
+    }
+
     private static object Grant(Store s,JsonElement body,bool diamond)
     {
-        long days=Integer(body,diamond?"value":"days",1,3650);
         int type=diamond?0:(int)Integer(body,"type",1,255);
+        if(type==LocalPrivilegeRules.PurchaseType)return GrantPrivilege(s,body);
+        if(body.TryGetProperty("until",out _))throw new InvalidDataException("只有优享礼遇支持指定到期时间。");
+        long days=Integer(body,diamond?"value":"days",1,3650);
         if(!diamond&&!Contracts.Any(c=>c.Type==type))throw new InvalidDataException("本版契约目录没有此类型。");
         long? old=(long?)(diamond?s.Scalar("SELECT until_utc FROM native_black_diamond WHERE account_id=$a")
             :s.Scalar("SELECT until_utc FROM native_premium WHERE account_id=$a AND type=$p0",type));

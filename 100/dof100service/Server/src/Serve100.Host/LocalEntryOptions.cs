@@ -4,6 +4,7 @@ namespace Serve100.Host;
 public sealed class LocalEntryOptions
 {
     public bool LocalAccountEnabled { get; set; }
+    public bool GuildCargoTransfersEnabled {get;set;}
     public bool ClientDelegatedCombatEnabled { get; set; }
     public int ExperienceMultiplier { get; set; } = 1;
     public string ChannelScript { get; set; } = "";

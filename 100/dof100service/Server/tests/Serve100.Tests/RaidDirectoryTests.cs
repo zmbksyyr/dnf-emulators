@@ -21,6 +21,8 @@ internal static class RaidDirectoryTests
     public static IEnumerable<(string Name,Func<Task> Run)> Cases()
     {
         yield return ("Raid directory per-character daily clear and Saturday weekly reset across ordinary and guide",ClearPeriods);
+        yield return ("Classic raid CH45 two accounts admission and reconnect",()=>Recruit(45));
+        yield return ("Classic raid CH50 two accounts admission and reconnect",()=>Recruit(50));
         yield return ("Raid directory Siroco two accounts, application, admission and reconnect",()=>Recruit(67));
         yield return ("Raid directory Ozma two accounts, application, admission and reconnect",()=>Recruit(76));
     }
@@ -83,7 +85,8 @@ internal static class RaidDirectoryTests
     }
     private static async Task Recruit(byte channel)
     {
-        byte type=channel==67?(byte)6:(byte)7;
+        byte type=channel switch {45=>2,50=>3,67=>6,_=>(byte)7};
+        var kind=channel switch {45=>LocalChannelKind.Fiendwar,50=>LocalChannelKind.Prey,67=>LocalChannelKind.Siroco,_=>LocalChannelKind.Ozma};
         using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),
             Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
         var clock=new RaidClock();
@@ -93,7 +96,7 @@ internal static class RaidDirectoryTests
         using var entry=new LocalEntryModule(store,[],()=>10019);
         var baseRoutes=LocalRaidModule.Routes().Concat(entry.Routes().Where(r=>r.Key.Opcode==13));
         var routes=LocalRaidModule.Multiplayer(baseRoutes,store,clock).ToDictionary(r=>r.Key.Opcode,r=>r.Value);
-        uint ticket=channel==67?LocalSirocoRun.NormalTicket:LocalOzmaGuide.Ticket;
+        uint ticket=channel switch {45=>10306760u,50=>10308560u,67=>LocalSirocoRun.NormalTicket,_=>LocalOzmaGuide.Ticket};
         var templates=new LocalEntryTests.SyntheticTemplates();
         async Task Seed(string name,uint ticketId)
         {
@@ -106,6 +109,8 @@ internal static class RaidDirectoryTests
             var source=templates.Get(0)!;
             var template=source with {Stats=new(source.Stats.Values.SetItem("inventory_limit",100000)),
                 Gameplay=new([new(12,1,0)],new(0,13,0,0,144,156,LocalProgressionRules.DayKey(DateTimeOffset.UtcNow),100,80),LocalQuestState.Empty,true)};
+            if(channel is 45 or 50)template=template with {Gameplay=template.Gameplay with
+                {Quests=LocalQuestState.Empty with {Cleared=LocalQuestState.Empty.Cleared.Add(channel==45?(ushort)8672:(ushort)8935,1)}}};
             using(var w=await store.PrepareCreateAsync(a,name,template,1,default)){w.Commit();a=w.Proposed;}
             using(var w=await store.PrepareSaveAsync(a,a with {Phase=LocalEntryPhase.TownReady,Selected=a.Characters[0]},false,default)){w.Commit();a=w.Proposed;}
             var before=await store.ReadAssetsAsync(a,default);
@@ -118,7 +123,7 @@ internal static class RaidDirectoryTests
         {
             var client=new Client(new GameSession(8,new LocalAssetsExecutor(store,
                 new LocalEntryExecutor(store,templates,guide:guide))){Account=name},destination??channel);
-            await client.Session.SubmitAsync(new LocalLoginCommand(channel==67?LocalChannelKind.Siroco:LocalChannelKind.Ozma));
+            await client.Session.SubmitAsync(new LocalLoginCommand(kind));
             await client.Session.SubmitAsync(new LocalSelectCommand(0));
             await client.Session.SubmitAsync(new LocalTownSyncCommand());
             await client.Session.SubmitAsync(new LocalAssetsReadCommand());
@@ -250,8 +255,8 @@ internal static class RaidDirectoryTests
         Check.True(LocalItemRules.SameAssets(second.Assets,(await Read(b)).Assets));
         b.Frames.Clear();await Send(a,658,[]);Check.Equal((byte)1,a.Ack(658)[0]);
         Check.True(a.Raid.Timer!=null&&a.Raid.Timer==b.Raid.Timer);
-        Check.True(b.Frames.Any(f=>f.Opcode==581)&&b.Frames.Any(f=>f.Opcode==574));
-        clock.Seconds=3;
+        Check.True(b.Frames.Any(f=>f.Opcode==581)&&b.Frames.Any(f=>f.Opcode==(channel==45?1511:574)));
+        clock.Seconds=channel==50?15:3;
         await LocalRaidModule.PulseAsync(a.Context,a.Raid,default);
         await LocalRaidModule.PulseAsync(b.Context,b.Raid,default);
         Check.True(a.Raid.Timer is {Running:true}&&b.Raid.Timer is {Running:true});

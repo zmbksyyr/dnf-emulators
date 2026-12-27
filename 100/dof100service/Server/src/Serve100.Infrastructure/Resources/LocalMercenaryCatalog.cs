@@ -93,9 +93,10 @@ public static class LocalMercenaryCatalog
         if(inventory.Get(10316361) is not {Kind:LocalItemKind.Stackable,AccountCommonInventory:false,FateCollection:false} template
             || Scalar(Read(resources.ReadCommerceIndex("stackable").Entries[10316361]),"stack in account inventory",0)!=1)
             throw new InvalidDataException("Invalid account adventure ruby template");
-        // 加百利商店的礼盒模板：典藏普通池 13 个模板号。取不到的忽略，购买时按缺失拒绝。
+        var squad=SquadCatalog(resources,data,thresholds);
+        // 加百利商品与价格以本版 [gabriel] 为准。
         var gabriel=ImmutableDictionary.CreateBuilder<uint,LocalItemTemplate>();
-        foreach(uint id in LocalGabrielRules.Pool.Select(p=>p.Item))
+        foreach(uint id in squad.Offers.Select(p=>p.Item))
         {
             try{granted.PrepareGm(id);}catch(InvalidDataException){}
             if(granted.GetGm(id) is {} box&&LocalItemRules.ValidTemplate(box))gabriel[id]=box;
@@ -104,6 +105,55 @@ public static class LocalMercenaryCatalog
             levelPower,Positive(Section(data,"grow capsule"),"max stackable"),Positive(mercenary,"weekly gold pick count"),
             Price("gold_10",11),Price("ruby_1",1),Price("ruby_10",11),
             Positive(Section(data,"adventure token reward"),"connect"),Positive(matches[0],"max shop point"),ruby[0][2],ruby[0][3])
-            {Ruby=template,Shop=shelf.ToImmutable(),GabrielItems=gabriel.ToImmutable()};
+            {Ruby=template,Shop=shelf.ToImmutable(),GabrielItems=gabriel.ToImmutable(),Squad=squad,
+                Challenges=ReadChallenges(Read("etc/adventurersystem/adventurechallenge.etc"))};
+    }
+    private static LocalSquadCatalog SquadCatalog(PvfResourceProvider resources,string data,string thresholds)
+    {
+        var award=Section(data,"adventure token reward");
+        static decimal[] Values(string text)=>text.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries)
+            .Select(s=>decimal.Parse(s,CultureInfo.InvariantCulture)).ToArray();
+        var weights=Values(Section(award,"region weight")).Chunk(3).ToDictionary(row=>(int)row[0]);
+        var step=Values(Section(award,"stage weight")).Single();
+        var bonus=Integers(Section(award,"stage bonus reward")).Chunk(2).ToDictionary(row=>row[0],row=>row[1]);
+        var exp=Integers(Section(thresholds,"dungeon table")).Chunk(2).ToDictionary(row=>row[0],row=>row[1]);
+        var stages=ImmutableDictionary.CreateBuilder<int,LocalSquadStage>();
+        const string path="aradadventure/region";
+        foreach(var (id,file) in LocalGameplayResourceText.List(resources.ReadText(path+"/region.lst",1024*1024),path))
+        {
+            if(!weights.TryGetValue(id,out var weight))continue;
+            string row=resources.ReadText(file,1024*1024);
+            int previous=Scalar(row,"need region",-1);
+            for(int mode=0;mode<2;mode++)
+            {
+                var span=Integers(Section(Section(row,"dungeon"),mode==0?"normal":"hard"));
+                if(span.Length!=2||span[1]-span[0]!=49)throw new InvalidDataException("Invalid adventure region span");
+                for(int i=span[0];i<=span[1];i++)
+                {
+                    int floor=i-span[0]+1,coins=(int)(weight[mode+1]+floor*step)+bonus.GetValueOrDefault(floor);
+                    stages.Add(i,new(id,previous,mode,floor,exp[i],coins));
+                }
+            }
+        }
+        var shop=Section(data,"gabriel");
+        var offers=Integers(Section(shop,"reward list")).Chunk(3).Select(row=>((uint)row[0],row[1],row[2])).ToImmutableArray();
+        if(stages.Count!=800||Scalar(shop,"reward count",0)!=1||offers.Any(o=>o.Item2<1||o.Item3<1))
+            throw new InvalidDataException("Invalid adventure stage or merchant table");
+        return new(stages.ToImmutable(),offers,Scalar(shop,"open rate",0),Scalar(shop,"daily open count",0));
+    }
+    internal static ImmutableArray<LocalAdventureChallenge> ReadChallenges(string source)
+    {
+        string rows=Section(source,"challenge list");
+        // 说明可跨行并包含数字。跳过两列引号文本后得到 id、类别、页签、目标以及三列图标/状态信息。
+        var data=Integers(System.Text.RegularExpressions.Regex.Replace(rows,@"[`][^`]*[`]"," "));
+        if(data.Length%7!=0)return [];
+        var result=ImmutableArray.CreateBuilder<LocalAdventureChallenge>();
+        var seen=new HashSet<int>();
+        foreach(var item in data.Chunk(7))
+        {
+            if(item[0] is <1 or >short.MaxValue||!seen.Add(item[0])||item[1] is <1 or >short.MaxValue||item[2] is <1 or >4)return [];
+            result.Add(new((ushort)item[0],(ushort)item[1],(byte)item[2],item[3]));
+        }
+        return result.ToImmutable();
     }
 }

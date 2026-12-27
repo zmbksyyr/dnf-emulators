@@ -23,7 +23,8 @@ internal static partial class LocalDungeonSettlementTests
         yield return("Card timeout native four-second selection arms once after layout in all five farming dungeons",CardTimeoutFarming);
         yield return("Card timeout fences old runs owners manual races and SQL rollback without paid grants",CardTimeoutFences);
         yield return("Card timeout carrying refusal preserves reward and permits manual retry without repeated automatic claims",CardTimeoutCapacity);
-        yield return("Card timeout full equipment bag keeps the session and leaves the reward for manual retry",CardTimeoutFullBag);
+        yield return("Card timeout full equipment bag mails the frozen equipment and credits gold once",CardTimeoutFullBag);
+        yield return("Card timeout gold limit retries every five seconds and grants the frozen card once",CardTimeoutRetryWallet);
         yield return("Card timeout real TCP gold limit after manual refusal keeps heartbeat and town return alive",()=>FreeGoldTcp(true,blocked:true));
         yield return("Card timeout real TCP empty gold card preserves native participant and grants zero gold",()=>FreeGoldTcp(true,0));
         yield return("Card timeout real TCP automatically reveals free card without a client71 and releases its connection clock",()=>FreeGoldTcp(true));
@@ -100,27 +101,93 @@ internal static partial class LocalDungeonSettlementTests
         Check.Equal(37L,f.Assets.Gold);Check.Equal(revision,f.Assets.Revision);
         Check.Equal(1,f.Assets.Receipts.Keys.Count(key=>key.StartsWith("dungeon-free-card:",StringComparison.Ordinal)));
     }
-    private static async Task CardTimeoutFullBag()
+    private static CardRewards EquipmentCardRewards()=>new(frozen:new("PVFFreeCard/v2",new string('C',64),37,[PaidItem()]));
+    private static async Task FillCardEquipmentBag(Fixture f)
     {
-        var clock=new CardClock();
-        var f=await CardTimeoutFixture("card-timer-full-bag",clock,
-            rewards:new CardRewards(frozen:new("PVFFreeCard/v2",new string('C',64),37,[PaidItem()])));
         var gear=new LocalItemTemplate(116030220,LocalItemKind.Equipment,9,64,21,1,45,1,1,new string('A',64))
             {WornSlotIsNative=true,WeaponQualification=LocalWeaponQualification.None};
         int first=LocalItemRules.BagFirstSlot(gear),last=LocalItemRules.BagLastSlot(gear,f.Assets);
         int free=last-first+1-LocalItemRules.All(f.Assets).Count(x=>x.Location==0&&x.Slot>=first&&x.Slot<=last);
         await SaveAssets(f,LocalAssetsRules.PlanGrant(f.Account,f.Assets,
             [..Enumerable.Range(1,free).Select(seed=>new LocalAssetGrant(gear,1,new((uint)seed,45)))]));
-        long revision=f.Assets.Revision;clock.Tick=4000;
+    }
+    private static void CheckCardMail(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run)
+    {
+        var gear=PaidItem();
+        var mailbox=account.Selected!.Gameplay.Mailbox;
+        var receipt=assets.Receipts[LocalDungeonSettlementRules.FreeCardKey(run)];
+        var claim=JsonSerializer.Deserialize<LocalDungeonFreeCardReceiptResult>(receipt.Result)!;
+        Check.True(receipt.Grants.IsEmpty);Check.Equal(37U,claim.Gold);
+        Check.Equal(mailbox.DeliveryReceipts[receipt.Key],claim.Mail);
+        var mail=mailbox.Mails.Single(m=>m.Attachments.Any(a=>a.Asset.Template.TemplateId==gear.Template.TemplateId));
+        Check.Equal(claim.Mail!.MailId,mail.MailId);Check.Equal(0U,mail.Gold);
+        var attachment=mail.Attachments.Single();
+        Check.True(!attachment.Claimed&&!mail.Deleted);
+        Check.Equal(gear.Attributes.QualitySeed,attachment.Asset.Attributes.QualitySeed);
+        Check.Equal(gear.Attributes.Durability,attachment.Asset.Attributes.Durability);
+        Check.True(gear.Raw119.SequenceEqual(attachment.Asset.Raw119));
+        Check.True(!LocalItemRules.All(assets).Any(x=>x.Template.TemplateId==gear.Template.TemplateId));
+    }
+    private static async Task CardTimeoutFullBag()
+    {
+        var clock=new CardClock();
+        var f=await CardTimeoutFixture("card-timer-full-bag",clock,rewards:EquipmentCardRewards());
+        await FillCardEquipmentBag(f);clock.Tick=4000;
         var command=new LocalDungeonCardTimeoutCommand(f.Run.RunId,0);
-        Check.Equal(LocalDungeonSettlementStatus.CardTimeoutBlocked,(await Execute(f,command,timeProvider:clock)).Result);
-        Check.True(f.Settlement!.FreeCardTimeoutBlocked);Check.True(!f.Settlement.EmptyCardRevealed);
-        Check.Equal(revision,f.Assets.Revision);Check.Equal(0L,f.Assets.Gold);
+        Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Execute(f,command,timeProvider:clock)).Result);
+        Check.True(f.Settlement!.EmptyCardRevealed&&!f.Settlement.FreeCardTimeoutBlocked);
+        CheckCardMail(f.Account,f.Assets,f.Run);
+        long revision=f.Assets.Revision;clock.Tick=9000;
         Check.Equal(LocalDungeonSettlementStatus.CardTimeoutSkipped,(await Execute(f,command,timeProvider:clock)).Result);
-        var drop=LocalItemRules.All(f.Assets).First(x=>x.Location==0&&x.Slot==last);
-        await SaveAssets(f,LocalAssetMutations.PlanChange(f.Account,f.Assets,[new(drop.InstanceId,1)],[],new()));
         Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Execute(f,Free(),timeProvider:clock)).Result);
-        Check.Equal(37L,f.Assets.Gold);
+        Check.Equal(revision,f.Assets.Revision);Check.Equal(37L,f.Assets.Gold);
+        Check.True(f.Assets.Receipts.ContainsKey(LocalDungeonSettlementRules.FreeCardKey(f.Run)));
+        CheckCardMail(f.Account,f.Assets,f.Run);
+    }
+    private static async Task CardTimeoutRetryWallet()
+    {
+        var clock=new CardClock();var cards=EquipmentCardRewards();
+        var f=await CardTimeoutFixture("card-retry-full-wallet",clock,carryPolicy:new PaidCarryPolicy(100),rewards:cards);
+        await CheckFullWalletRetries(f,clock,cards);
+    }
+    private static async Task CheckFullWalletRetries(Fixture f,CardClock clock,CardRewards cards)
+    {
+        await SaveAssets(f,LocalAssetMutations.PlanChange(f.Account,f.Assets,[],[],new(Gold:100)));
+        long revision=f.Assets.Revision;
+        var frozen=f.Assets.Receipts[LocalDungeonSettlementRules.ResultKey(f.Run)];
+        string key=LocalDungeonSettlementRules.FreeCardKey(f.Run);
+        var command=new LocalDungeonCardTimeoutCommand(f.Run.RunId,0);
+        foreach(long tick in new long[]{4000,9000})
+        {
+            clock.Tick=tick-1;
+            Check.True(!LocalDungeonSettlementRules.CardTimeoutDue(f.Settlement,f.Run,clock));
+            Check.Equal(LocalDungeonSettlementStatus.CardTimeoutSkipped,(await Execute(f,command,timeProvider:clock)).Result);
+            clock.Tick=tick;
+            Check.True(LocalDungeonSettlementRules.CardTimeoutDue(f.Settlement,f.Run,clock));
+            Check.Equal(LocalDungeonSettlementStatus.CardTimeoutBlocked,(await Execute(f,command,timeProvider:clock)).Result);
+            Check.True(f.Settlement!.FreeCardTimeoutBlocked&&!f.Settlement.EmptyCardRevealed);
+            Check.Equal(tick,f.Settlement.FreeCardOpenedAt!.Value);
+            Check.Equal(revision,f.Assets.Revision);Check.Equal(100L,f.Assets.Gold);
+            Check.True(!f.Assets.Receipts.ContainsKey(key));
+            Check.Equal(LocalDungeonSettlementStatus.CardTimeoutSkipped,(await Execute(f,command,timeProvider:clock)).Result);
+            clock.Tick=tick+1000;
+            await Execute(f,new LocalDungeonCardLayoutCommand(),timeProvider:clock);
+            Check.Equal(tick,f.Settlement!.FreeCardOpenedAt!.Value);
+            command=command with {OpenedAt=tick};
+        }
+        await SaveAssets(f,LocalAssetMutations.PlanChange(f.Account,f.Assets,[],[],new(Gold:-100)));
+        clock.Tick=13999;
+        Check.Equal(LocalDungeonSettlementStatus.CardTimeoutSkipped,(await Execute(f,command,timeProvider:clock)).Result);
+        clock.Tick=14000;
+        Check.Equal(LocalDungeonSettlementStatus.CardTimeoutSkipped,(await Execute(f,command with {OpenedAt=4000},timeProvider:clock)).Result);
+        Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Execute(f,command,timeProvider:clock)).Result);
+        Check.True(f.Settlement!.EmptyCardRevealed);revision=f.Assets.Revision;
+        clock.Tick=19000;
+        Check.Equal(LocalDungeonSettlementStatus.CardTimeoutSkipped,(await Execute(f,command,timeProvider:clock)).Result);
+        Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Execute(f,Free(),timeProvider:clock)).Result);
+        Check.Equal(revision,f.Assets.Revision);Check.Equal(37L,f.Assets.Gold);
+        Check.Equal(1,cards.Calls.Count);Check.Equal(frozen.Result,f.Assets.Receipts[frozen.Key].Result);
+        Check.Equal(1,f.Assets.Receipts[key].Grants.Length);
         Check.Equal(1,LocalItemRules.All(f.Assets).Count(x=>x.Template.TemplateId==PaidItem().Template.TemplateId));
     }
 }

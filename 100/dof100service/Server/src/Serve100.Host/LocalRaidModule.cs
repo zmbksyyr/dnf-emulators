@@ -8,6 +8,8 @@ public static partial class LocalRaidModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
     {
+        BodyProbes.Register(FiendBossOpcode,new ParseBodyProbe(body=>ReadFiendBoss(body)));
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,FiendBossOpcode),new FiendBossHandler());
         var handler=new Handler();
         foreach(ushort op in new ushort[]{CreateOpcode,QueryOpcode,LeaveOpcode,InspectOpcode,StartOpcode,SearchOpcode,SanityReportOpcode})
         {
@@ -98,7 +100,7 @@ public static partial class LocalRaidModule
                 case "Left":
                     await Ack(Left());
                     await Notice(RosterOpcode,Removed(outcome.Key));
-                    await Notice(StateOpcode,ClearedState());
+                    if(command.Channel==45)await Notice(FiendStateOpcode,FiendState(0));else await Notice(StateOpcode,ClearedState());
                     await Area();break;
                 case "Resumed":
                     await Ack(StartAccepted());
@@ -108,7 +110,8 @@ public static partial class LocalRaidModule
                 case "Starting":
                     await Ack(StartAccepted());
                     await Notice(581,StartNotice());
-                    await Notice(StateOpcode,StartingState());break;
+                    if(command.Channel==45)await Notice(FiendStateOpcode,FiendState(1));else await Notice(StateOpcode,StartingState());
+                    break;
                 case "AdmissionUnavailable":await Ack(StartRejected());await Explain();break;
                 default:if(packet.Opcode is not (SearchOpcode or SanityReportOpcode))await Ack(Rejected());await Explain();break;
             }

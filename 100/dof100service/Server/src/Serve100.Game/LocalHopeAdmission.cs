@@ -8,25 +8,30 @@ public static class LocalHopeAdmission
     private static string EntryInput(LocalDungeonState run)=>$"{run.CharacterId}:{run.Definition!.MazeIndex}:{run.Definition.ResourceHash}";
     private static string AreaKey(LocalDungeonState run,byte area)=>$"hope-area:v1:{run.RunId:N}:{area}";
 
+    internal static (LocalReceiptCount Daily,LocalReceiptCount Weekly) Counters(LocalOculusPeriods period)
+    {
+        string week=WeekPrefix(period.Week);
+        return (new($"{week}{period.Day}:"),new(week));
+    }
+
     public static (int Daily,int Weekly) Used(LocalAssetsSnapshot assets,LocalOculusPeriods period)
     {
-        string week=WeekPrefix(period.Week),day=$"{week}{period.Day}:";
-        int daily=0,weekly=0;
+        var (daily,weekly)=Counters(period);
         foreach(var key in assets.Receipts.Keys)
         {
-            if(!key.StartsWith(week,StringComparison.Ordinal))continue;
-            weekly++;
-            if(key.StartsWith(day,StringComparison.Ordinal))daily++;
+            daily.Observe(key);weekly.Observe(key);
         }
-        return (daily,weekly);
+        return (daily.Used,weekly.Used);
     }
 
     public static (byte Daily,byte Weekly) Remaining(LocalAssetsSnapshot assets,DateTimeOffset now)
     {
         var used=Used(assets,LocalOculusEntryRules.Periods(now));
-        return LocalPlayPolicy.Current.UnlimitedEntries?(LocalOperationHope.DailyLimit,LocalOperationHope.WeeklyLimit)
-            :((byte)Math.Max(0,LocalOperationHope.DailyLimit-used.Daily),(byte)Math.Max(0,LocalOperationHope.WeeklyLimit-used.Weekly));
+        return Remaining(used.Daily,used.Weekly);
     }
+    internal static (byte Daily,byte Weekly) Remaining(int daily,int weekly)
+        =>LocalPlayPolicy.Current.UnlimitedEntries?(LocalOperationHope.DailyLimit,LocalOperationHope.WeeklyLimit)
+            :((byte)Math.Max(0,LocalOperationHope.DailyLimit-daily),(byte)Math.Max(0,LocalOperationHope.WeeklyLimit-weekly));
 
     public static LocalDungeonRejection Enter(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalCharacter character,
         DateTimeOffset now,ref LocalDungeonState run,out LocalAssetsSnapshot result)

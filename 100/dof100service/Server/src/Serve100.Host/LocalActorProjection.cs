@@ -28,6 +28,7 @@ public static class LocalActorProjection
             character=character with {Pet=pet with {Name=""}};
         if(context.Session.Snapshot.Get<LocalAccountSnapshot>() is {} owner&&owner.Selected?.Id==character.Id)
             character=character with {AdventureLevel=LocalAdventureModule.Level(context.Session),
+                AdventureName=LocalAdventureModule.SceneName(context.Session),
                 DisplayFlags=LocalGameOptionPackets.DisplayFlags(owner.GameOptions.AsSpan()),
                 Privilege=context.Session.Snapshot.Get<LocalAccountSnapshot>()!.Premium.Privilege.Active(DateTimeOffset.UtcNow)};
         return LocalEntryPackets.Mode0(Bind(context,LocalUniqueAvatarActionModule.Decorate(context,LocalDisguiseModule.Decorate(context,character))),context.NativeTownProfile140);

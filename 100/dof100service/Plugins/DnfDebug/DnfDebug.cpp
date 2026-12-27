@@ -1471,8 +1471,8 @@ static DWORD start_internal(const Dnf100PluginHost* host) {
     // Everything (ini, flags, logs) lives next to this DLL.
     GetModuleFileNameW(g_module, g_dir, (DWORD)(sizeof(g_dir) / sizeof(g_dir[0])));
     wchar_t* slash = wcsrchr(g_dir, L'\\'); if (slash) *slash = 0;
-    wchar_t logPath[MAX_PATH * 2]; swprintf_s(logPath, L"%ls\\" APP_FILE L"-%lu.log", g_dir, (unsigned long)GetCurrentProcessId()); // 控制台按这个文件名判断是否加载成功，多开也靠它区分
-    g_log = CreateFileW(logPath, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    wchar_t logPath[MAX_PATH * 2]; swprintf_s(logPath, L"%ls\\" APP_FILE L".log", g_dir); // 单文件日志，每次启动覆盖；控制台读日志里的 pid= 确认本进程已加载
+    g_log = CreateFileW(logPath, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     swprintf_s(g_kill_flag, L"%ls\\dnfdebug-toggle.flag", g_dir);
     swprintf_s(g_knife_flag, L"%ls\\dnfdebug-knife.flag", g_dir);
     swprintf_s(g_dmg_flag, L"%ls\\dnfdebug-dmg.flag", g_dir);

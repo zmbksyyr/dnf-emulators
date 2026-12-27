@@ -103,7 +103,11 @@ internal static partial class DungeonDropResourceTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return ("Storm Lane 12171 drops bind only the loaded combat layer actors",StormLaneStoryDrops);
-        yield return ("Synthetic ground resources reject malformed rows special detail and unprepared level expansion",InvalidSources);
+        yield return ("Storm Lane PVF gold basis selects ground preview and free-card amounts separately from monster level",StormLaneGoldBasis);
+        yield return ("Synthetic ground resources reject malformed rows special detail and invalid identity",InvalidSources);
+        yield return ("Ordinary monster drops prepare resource levels independently of dungeon identifiers",ResourceDropLevels);
+        yield return ("Ordinary monster drops use ordered gold rows independently of missing windows and rates",MissingDropRows);
+        yield return ("Ordinary monster drops clamp gold at table boundaries without widening equipment eligibility",GoldTableEdges);
         yield return ("Equipment effect scopes do not become instance expiration or character ownership",EquipmentEffectScopes);
         yield return ("Static equipment evolution recipes preserve source acquisition without granting their output",EquipmentEvolutionRecipe);
         yield return ("Native named markers preserve default last-value and legacy-range precedence",NativeNamedClassification);
@@ -143,9 +147,9 @@ internal static partial class DungeonDropResourceTests
         yield return ("Ordinary deaths retain extra drops when the dungeon supports hell and never double-roll special phases",HellCapabilityRouting);
         yield return ("LocalInherited ground SHA samples preserve gold equipment empty outcomes and exact replay",StableSamples);
         yield return ("Finite ground pool retains unsupported weights and excludes grade minimum and rarity without fallback",NoReroll);
-        yield return ("Puppet level21 ground expansion retains unsupported weights and leaves legacy level20 pool unchanged",Level21Expansion);
-        yield return ("Golem level22 ground expansion retains existing pools and unsupported source weights without reroll",Level22Expansion);
-        yield return ("Mainline ground levels23 through100 retain unsupported weights legacy pools and exact upper windows",MainlineLevels);
+        yield return ("Mainline ground levels20 and 21 use grades independent of supplemental item IDs",Level21Expansion);
+        yield return ("Mainline ground levels20 and 22 retain unsupported source weights without reroll",Level22Expansion);
+        yield return ("Mainline ground levels3 through100 retain unsupported weights and exact upper windows",MainlineLevels);
         yield return ("Mainline ground preparation accepts hundreds of distinct mazes with bounded duplicate and expansion rejection",MainlineDefinitions);
         yield return ("Ground rule identity binds complete tables current candidate definitions and supported qualifications",Provenance);
     }
@@ -208,6 +212,31 @@ internal static partial class DungeonDropResourceTests
                 }
             }
         }
+    }
+    private static Task StormLaneGoldBasis()
+    {
+        const string common="[gold drop ref table]\n98 1599 0 134 2529 0 135 2554 0\n";
+        const string clear="[dungeon difficulty gold drop bonusrate]\n1 1 1 1 1\n";
+        string ground=NativeGoldGround.Replace("1 5 10000","1 135 10000",StringComparison.Ordinal)
+            .Replace("5 0 3","134 34 3 135 35 3",StringComparison.Ordinal);
+        var storm=LocalDungeonCatalog.BuildStormLane(StormLaneTests.World,StormLaneTests.Routes,id=>StormLaneTests.ReadDungeon(id),
+            StormLaneTests.ReadMap,_=>true,_=>StormLaneTests.Cleanup,StormLaneTests.StormText).First();
+        var drops=LocalDungeonDropCatalog.Parse(common,ground,[Candidate()],[storm]);
+        var cards=LocalDungeonCardRewardCatalog.Parse(common,clear,DefinitionHash,DefinitionHash);
+        var run=new LocalDungeonState(Guid.NewGuid(),1,1,LocalDungeonPhase.Ready,182,[storm.Id],storm)
+            {RunId=RunId,Room=storm.Start,RewardLevel=100,DungeonCleared=true};
+        Check.Equal((byte)98,storm.StormGoldBasisLevel);Check.Equal((byte)135,storm.BasisLevel);
+        foreach(var room in storm.Rooms)
+        {
+            var current=run with {Room=room};
+            var monster=room.Monsters[0];
+            Check.Equal(1599U,drops.Roll(current,LocalDungeonNavigation.ActorBase(current),monster).Single().Gold);
+            Check.Equal(1599U,drops.Preview(storm,room,monster).GoldMinimum);
+        }
+        // 零浮动、倍率 1、权重 4，结果为 floor(1599 * 0.175)。
+        Check.Equal(279U,cards.Plan(run,4).Gold);
+        Check.Equal(446U,cards.Plan(run with {Definition=storm with {Id=100000196,StormGoldBasisLevel=0}},4).Gold);
+        return Task.CompletedTask;
     }
     private static Task StormLaneStoryDrops()
     {
@@ -535,8 +564,8 @@ internal static partial class DungeonDropResourceTests
             Check.Throws<InvalidDataException>(()=>LocalDungeonDropCatalog.Parse(Common,ground,[row],[definition]));
         Check.Throws<InvalidDataException>(()=>LocalDungeonDropCatalog.Parse(Common,Ground,[row,row],[definition]));
         Check.Throws<InvalidDataException>(()=>LocalDungeonDropCatalog.Parse(Common,Ground,[],[definition]));
-        Check.Throws<InvalidDataException>(()=>LocalDungeonDropCatalog.Parse(Common,Ground,[row],[Definition(101)]));
-        Check.Throws<InvalidDataException>(()=>LocalDungeonDropCatalog.Parse(Common,Ground,[row],[Definition(2)]));
+        Check.Throws<InvalidDataException>(()=>LocalDungeonDropCatalog.Parse(Common.Replace("5 44 13","0 44 13"),Ground,[row],[definition]));
+        Check.Throws<InvalidDataException>(()=>LocalDungeonDropCatalog.Parse(Common,Ground.Replace("5 3 3","0 3 3"),[row],[definition]));
         Check.Throws<InvalidDataException>(()=>LocalDungeonDropCatalog.Parse(Common,Ground,[row],[Definition(hash:"")]));
         Check.Throws<InvalidDataException>(()=>LocalDungeonDropCatalog.ParseEquipment(10,Equipment.Replace("[creation rate]\n1","[creation rate]\n-1"),DefinitionHash));
         Check.Throws<InvalidDataException>(()=>LocalDungeonDropCatalog.ParseEquipment(10,Equipment+"\n[grade]\n5",DefinitionHash));
@@ -666,13 +695,13 @@ internal static partial class DungeonDropResourceTests
         const string common="[gold drop ref table]\n20 100 0 21 100 0 22 100 0 23 100 0";
         const string ground="[item drop ref table]\n20 7 3 21 7 3 22 7 3 23 7 3\n[basis of rarity dicision]\n1000000 1000000 1000000 1000000 1000001 1000002 1000003 1000004";
         var known=Candidate() with {Grade=20};
-        // Actual supplemental IDs enter at levels21 and22 respectively. Synthetic
-        // weights make retaining both unsupported outcomes independently observable.
+        // A grade-22 candidate is already inside the level-20 window [13,23).
+        // The grade-24 candidate enters at level 22, independent of its ID.
         var unsupported=Candidate(101000245,Equipment+"\n[usable period]\n1") with {Grade=22,CreationWeight=3};
         var golemUnsupported=Candidate(10061,Equipment+"\n[usable period]\n1") with {Grade=24,CreationWeight=5};
         var oldDefinition=Definition(20);
         var legacy=LocalDungeonDropCatalog.Parse(common,ground,[known,unsupported,golemUnsupported],[oldDefinition]);
-        Check.Equal(1,legacy.PoolCount);Check.Equal(0,legacy.UnsupportedCount);
+        Check.Equal(2,legacy.PoolCount);Check.Equal(1,legacy.UnsupportedCount);
         var definition=Definition(level);
         var expanded=LocalDungeonDropCatalog.Parse(common,ground,[known,unsupported,golemUnsupported],[definition]);
         Check.Equal(level==21?2:3,expanded.PoolCount);Check.Equal(level==21?1:2,expanded.UnsupportedCount);
@@ -684,7 +713,11 @@ internal static partial class DungeonDropResourceTests
         {
             var oldRun=Run(oldDefinition,seed);
             if(ReferenceDraw(oldRun,legacy.Hash,0,100) is >=35 and <43)
-                Check.Equal(10U,legacy.Roll(oldRun,402,oldRun.Definition!.Start.Monsters[0]).Single().Template!.TemplateId);
+            {
+                var oldRewards=legacy.Roll(oldRun,402,oldRun.Definition!.Start.Monsters[0]);
+                if(ReferenceDraw(oldRun,legacy.Hash,2,4UL)==0)Check.Equal(10U,oldRewards.Single().Template!.TemplateId);
+                else Check.True(oldRewards.IsEmpty);
+            }
             var run=Run(definition,seed);
             if(ReferenceDraw(run,expanded.Hash,0,100) is <35 or >=43)continue;
             var rewards=expanded.Roll(run,402,definition.Start.Monsters[0]);
@@ -698,8 +731,7 @@ internal static partial class DungeonDropResourceTests
     }
     private static Task MainlineLevels()
     {
-        // The new IDs belong to the complete export, outside all three legacy
-        // subsets. Synthetic grades test preservation independently of the PVF.
+        // The same item follows its synthetic grade through every level window.
         var known=Candidate();
         var unsupported=Candidate(100050884,Equipment+"\n[usable period]\n1") with {CreationWeight=3};
         for(byte level=3;level<=100;level++)
@@ -710,8 +742,8 @@ internal static partial class DungeonDropResourceTests
             var allowed=known with {Grade=level};
             var retained=unsupported with {Grade=level};
             var catalog=LocalDungeonDropCatalog.Parse(common,ground,[allowed,retained],[definition]);
-            Check.Equal(level<=22?1:2,catalog.PoolCount);
-            Check.Equal(level<=22?0:1,catalog.UnsupportedCount);
+            Check.Equal(2,catalog.PoolCount);
+            Check.Equal(1,catalog.UnsupportedCount);
             if(level is not (23 or 100))continue;
             int supported=0,empty=0,gold=0;
             for(uint seed=0;seed<512;seed++)
@@ -736,11 +768,8 @@ internal static partial class DungeonDropResourceTests
             foreach(var excluded in new[]{lower with {Grade=level-8},upper with {Grade=level+3},
                 upper with {MinimumLevel=level+3,Template=upper.Template! with {MinimumLevel=(byte)(level+3)}}})
                 Check.Equal(0,LocalDungeonDropCatalog.Parse(common,ground,[excluded],[definition]).PoolCount);
-            Check.Throws<InvalidDataException>(()=>LocalDungeonDropCatalog.Parse(common,ground.Replace($"{level} 7 3",$"{level-1} 7 3"),[allowed],[definition]));
+            Check.Equal(0,LocalDungeonDropCatalog.Parse(common,ground.Replace($"{level} 7 3",$"{level-1} 7 3"),[allowed],[definition]).PoolCount);
         }
-        const string limitCommon="[gold drop ref table]\n101 100 0";
-        const string limitGround="[item drop ref table]\n101 7 3\n[basis of rarity dicision]\n1000000 1000000 1000000 1000000 1000001 1000002 1000003 1000004";
-        Check.Throws<InvalidDataException>(()=>LocalDungeonDropCatalog.Parse(limitCommon,limitGround,[known],[Definition(101)]));
         return Task.CompletedTask;
     }
     private static Task MainlineDefinitions()

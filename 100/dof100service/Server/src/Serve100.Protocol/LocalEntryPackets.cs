@@ -77,6 +77,7 @@ public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte L
     public LocalUniqueAvatarActionView? UniqueAvatarAction {get;init;}
     public LocalProficiencyView Proficiency {get;init;}
     public uint AdventureLevel {get;init;}
+    public string AdventureName {get;init;}="";
     public IReadOnlyList<LocalTalismanView> Talismans {get;init;}=[];
     // 九个符文孔依次对应护石槽 34..36，每枚护石三个；0 表示空孔。
     public IReadOnlyList<uint> SocketedRunes {get;init;}=[];
@@ -106,7 +107,7 @@ public static class LocalEntryPackets
     public const ushort LoginOpcode=1, RosterOpcode=2, ExitOpcode=3, SelectOpcode=4,
         CreateOpcode=5, ReturnOpcode=7, ListOpcode=8, PositionOpcode=22, AreaOpcode=23,
         TownOpcode=24, FatigueOpcode=36, TownChangeOpcode=36, MotionOpcode=623,
-        RoomReturnOpcode=1418, SyncOpcode=120, BootstrapOpcode=143,
+        RoomReturnOpcode=1418, SeriaSignOpcode=1367, SyncOpcode=120, BootstrapOpcode=143,
         SceneIndexInitializeOpcode=376, SceneCompleteOpcode=124, ActorDisplayOpcode=9, QuestAcceptOpcode=31,
         EmptyRosterProbeOpcode=679, NameOpcode=692, LevelOpcode=1378, PingOpcode=1715;
     public const byte NameUnavailable=20, CreateNameUnavailable=18, SlotsFull=4;
@@ -323,6 +324,9 @@ public static class LocalEntryPackets
     // Fixed fae case1418 and independent retry packets726/728. FFFFFFFF
     // preserves the native no-match return selector, followed by actual23/24.
     public static byte[] RoomReturnAccepted()=>[1,255,255,255,255];
+    // N1367 is a sign, not a teleport. The client skips the room's own town
+    // (38), so its same-name sign uses 153 without changing the real exit.
+    public static byte[] SeriaSign(ushort returnTown)=>new PacketWriter(4).U32(returnTown==38?153U:returnTown).Bytes();
     // Verified legacy U8 failure grammar: use only routes with known native
     // failure envelopes. Sync120 and Bootstrap143 have no proven failure form.
     public static byte[] Failure(byte code)=>[0,code];
@@ -390,8 +394,8 @@ public static class LocalEntryPackets
         if(routingKey==0)throw new ProtocolException("Native login routing key must be nonzero");
         // fae ScenePackets.Login: native local login state and loopback endpoint;
         // no user-supplied account/password request exists in this profile.
-        // CH71 流放者山脉的类型是 72，CH73 黑鸦之境的类型是 73；与 Host 准入保持一致。
-        if(channelType is not (1 or 8 or 13 or 22 or 39 or 45 or 50 or 51 or 54 or 56 or 63 or 67 or 68 or 69 or 71 or 72 or 73 or 75 or 76 or 78))throw new ProtocolException("Unsupported local channel type");
+        // CH71 流放者山脉、CH72 启示之夜、CH73 黑鸦之境的类型依次为 72、74、73。
+        if(channelType is not (1 or 8 or 13 or 22 or 39 or 45 or 50 or 51 or 54 or 56 or 63 or 67 or 68 or 69 or 71 or 72 or 73 or 74 or 75 or 76 or 78))throw new ProtocolException("Unsupported local channel type");
         // Native ACK1 third payload byte after result is game+1148's channel type.
         return new PacketWriter(64).Raw([1,1,1,channelType,1]).U32(routingKey)
             .Block(Encoding.ASCII.GetBytes(ChannelDirectoryPackets.AdvertisedAddress)).U32(gamePort).U32(0).Raw(new byte[2]).Raw([1,1]).Raw(new byte[20]).Bytes();
@@ -534,6 +538,8 @@ public static class LocalEntryPackets
     private static byte[] NativeMode0(LocalCharacterView character)
     {
         var profile=new byte[140];
+        // Mode0 角色块 +0x32：16 字节 GB18030 团名和结尾零，+0x43 已是下一字段。
+        CharacterEncoding.GetBytes(character.AdventureName.AsSpan(),profile.AsSpan(0x32,16));
         // 100CN N2 Mode0 reads 140 bytes at 0376BFE8, then the weapon appearance
         // from profile + 0x78 at 0376D3CF. The equipped weapon row remains intact.
         System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(profile.AsSpan(120,4),character.WeaponSkin);
@@ -578,28 +584,28 @@ public static class LocalEntryPackets
             // when the opening finishes. Keep actor ID at +26 and XP at +28.
             .Raw(new byte[5]).U8(character.TutorialDone?(byte)1:(byte)0).U8(0)
             .U16(character.Id).U64(character.ActorExperience).U32(89).Raw(character.Stats.AsSpan(0,89).ToArray()).U8(character.EquipmentSlotMask);
-        NativeActorDetail(writer,character,3);
+        NativeActorDetail(writer,character,includeBuff:true);
         return writer.U8(character.Pet?.Level??0).Raw(NativeMode1Tail.AsSpan(1,9))
             // 冒险团等级：客户端按它给本体加四维，写成 1 就没有加成。
             .U32(Math.Max(1,character.AdventureLevel)).Raw(NativeMode1Tail.AsSpan(14)).Bytes();
     }
-    // 原生 N2 Mode3（查看信息），读取函数 0336CE60：hdr5 + 27B + id + 经验 + 属性 + 掩码，
-    // 装备到技能页与 Mode1 相同，只是装备行后没有 Mode1 专有的 3 字节（03368130）。
+    // 37.9.13 的 N2/3：03764BB0 读完 5 字节头后，0376ED10 只复制 13 字节便按 U16 找角色。
+    // 不能套用另一版的 27 字节前缀，否则偏移 18 读出 actor=0，在 0376F025 崩溃。
     private static byte[] NativeMode3(LocalCharacterView character)
     {
         var writer=new PacketWriter(8192).U8(3).U16(1).U8(character.ServerGroup).U8(character.Channel)
-            // 27B：+0 冒险团等级，+11 与 Mode1 的 +19 同义。
-            .U32(Math.Max(1,character.AdventureLevel)).Raw(new byte[7]).U8(character.TutorialDone?(byte)1:(byte)0).Raw(new byte[15])
-            // 查看信息使用完整属性块：+42 长度，+138 装备掩码，+139 行数。不要套进城短属性块。
+            .U32(Math.Max(1,character.AdventureLevel)).Raw(new byte[7]).U8(character.TutorialDone?(byte)1:(byte)0).U8(0)
+            // +18 角色、+20 经验、+28 属性长度，属性后是装备掩码和行数。
             .U16(character.Id).U64(character.ActorExperience).U32(StatsBytes).Raw(character.Stats).U8(character.EquipmentSlotMask);
-        NativeActorDetail(writer,character,0);
+        NativeActorDetail(writer,character,includeBuff:false);
         return writer.U8(character.Pet?.Level??0)
-            // 033649A0：三个 U32、四个 U8、U8 数量；之后 U32。
+            // 037661E0：三个 U32、四个 U8、U8 数量；之后 U32。
             .Raw(new byte[17]).U32(0)
-            // 033669B0：U16、U32、U8、U8；之后 U32 数量，03365060 与 03365480 各一个 U8 数量。
-            .Raw(new byte[8]).U32(0).U8(0).U8(0).Bytes();
+            // 037681E0 调用 04FD2A50：即使字符串为空也必须有 U32 长度。之后是三个空列表。
+            .U16(0).U32(0).U32(0).U8(0).U8(0)
+            .U32(0).U8(0).U8(0).Bytes();
     }
-    private static void NativeActorDetail(PacketWriter writer,LocalCharacterView character,int afterRows)
+    private static void NativeActorDetail(PacketWriter writer,LocalCharacterView character,bool includeBuff)
     {
         var worn=Equipment(character);
         writer.U8(checked((byte)(worn.Count+(character.Pet is null?0:1)+(character.PetSkin is null?0:1)+(character.NameTag is null?0:1)+character.Talismans.Count)));
@@ -615,9 +621,12 @@ public static class LocalEntryPackets
         while(runes>0&&character.SocketedRunes[runes-1]==0)runes--;
         writer.U32(0).U8(checked((byte)runes));
         for(int i=0;i<runes;i++)writer.U32(character.SocketedRunes[i]);
+        writer.U8(0); // 0340B21F：符文之后的附加行数。
+        // 0376AA50 → 03769BE0 仅在 Mode1 读取技能和登记行数。部位由 N1360/1361 按当前实例位置恢复。
+        if(includeBuff)writer.U16(character.BuffSkill).U8(0);
         if(character.NameTag is {} status)
-            writer.Raw(new byte[1+afterRows]).Raw(LocalEquipmentPackets.NameTagStatus(status)).Raw(new byte[8]);
-        else writer.Raw(new byte[17+afterRows]);
+            writer.Raw(LocalEquipmentPackets.NameTagStatus(status)).Raw(new byte[8]);
+        else writer.Raw(new byte[16]);
         writer.U8(character.SkillStyle==255?(byte)0:character.SkillStyle);
         for(int tree=0;tree<2;tree++)
         {var skills=tree==0?character.Skills:character.SecondSkills??character.Skills;

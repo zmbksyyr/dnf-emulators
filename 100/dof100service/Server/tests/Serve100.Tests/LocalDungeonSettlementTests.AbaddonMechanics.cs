@@ -70,7 +70,7 @@ internal static partial class LocalDungeonSettlementTests
             if(x<5)await Kill(f,LocalDungeonNavigation.ActorBase(f.Run));
         }
         ushort actor=LocalDungeonNavigation.ActorBase(f.Run);long revision=f.Assets.Revision;
-        Sql(f.Path,"CREATE TRIGGER abort_abaddon_floor BEFORE UPDATE ON local_character_receipts WHEN NEW.receipts_json LIKE '%abaddon-floor-mail:%' BEGIN SELECT RAISE(ABORT,'floor rollback'); END");
+        Sql(f.Path,"CREATE TRIGGER abort_abaddon_floor BEFORE INSERT ON local_receipt_entries WHEN NEW.receipt_key GLOB 'abaddon-floor-mail:*' BEGIN SELECT RAISE(ABORT,'floor rollback'); END");
         Check.Equal(LocalDungeonCombatStatus.Rejected,(await AbaddonKill(f,actor)).Result);Check.Equal(revision,f.Assets.Revision);
         Check.True(f.Account.Selected!.Gameplay.Mailbox.Mails.IsEmpty&&!f.Run.DeadActors.Contains(actor));
         Sql(f.Path,"DROP TRIGGER abort_abaddon_floor");

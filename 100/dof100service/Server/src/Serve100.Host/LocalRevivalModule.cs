@@ -54,7 +54,7 @@ public static class LocalRevivalModule
                 return result;
             }
             var actor=LocalEntryModule.View(outcome.Account.Selected!);
-            if(context.Session.Snapshot.Get<LocalChannelState>() is {Kind:LocalChannelKind.Oculus or LocalChannelKind.Ozma or LocalChannelKind.Siroco,Position:{} point})
+            if(context.Session.Snapshot.Get<LocalChannelState>() is {Kind:LocalChannelKind.Oculus or LocalChannelKind.Ozma or LocalChannelKind.Siroco or LocalChannelKind.Fiendwar or LocalChannelKind.Prey,Position:{} point})
                 actor=actor with {Town=checked((byte)point.Town),Area=checked((byte)point.Area),X=point.X,Y=point.Y,
                     Direction=point.Direction,AreaState=0};
             // Real C2S35 is the native teardown barrier. Construct every body
@@ -86,6 +86,11 @@ public static class LocalRevivalModule
             else
             {
                 LocalEntryPackets.ReadEmptyRequest(packet.Body);
+                if(packet.Opcode==42&&!await LocalDungeonSettlementModule.ClaimStormExitAsync(context,packet.Sequence,token,returningToTown:true))
+                {
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,42,packet.Sequence,LocalRevivalPackets.Rejected()),token);
+                    return new("LocalStormLaneExitCardPending");
+                }
                 command=packet.Opcode==132?new LocalDungeonSelectionReturnCommand():new LocalDungeonReturnCommand();
             }
             var result=await context.Session.SubmitAsync(command,token);
@@ -97,6 +102,8 @@ public static class LocalRevivalModule
                 return new("LocalOculus"+returned.Result,returned.Reason);
             }
             var outcome=result.Outcome as LocalRevivalOutcome??throw new ProtocolException("Revival owner returned an unexpected result");
+            if(packet.Opcode==42&&outcome.Result==LocalRevivalStatus.Returned&&context.ForwardPartyTransitionAsync is {} detach)
+                await detach();
             if(packet.Opcode==42&&Serve100.Protocol.Native.NativeGameCodec.Enabled&&outcome.Result==LocalRevivalStatus.Returned
                 &&context.Session.Snapshot.Get<LocalTownRecovery>() is {TutorialReturn:true,SelectorOnly:false} recovery
                 &&recovery.Current(outcome.Account))
@@ -138,7 +145,7 @@ public static class LocalRevivalModule
             // Start native teardown; actor/bag/skills restoration belongs to
             // the client's subsequent real town-position confirmation.
             var actor=LocalEntryModule.View(character);
-            if(context.Session.Snapshot.Get<LocalChannelState>() is {Kind:LocalChannelKind.Oculus or LocalChannelKind.Ozma or LocalChannelKind.Siroco,Position:{} point})
+            if(context.Session.Snapshot.Get<LocalChannelState>() is {Kind:LocalChannelKind.Oculus or LocalChannelKind.Ozma or LocalChannelKind.Siroco or LocalChannelKind.Fiendwar or LocalChannelKind.Prey,Position:{} point})
                 actor=actor with {Town=checked((byte)point.Town),Area=checked((byte)point.Area),X=point.X,Y=point.Y,
                     Direction=point.Direction,AreaState=0};
             if(opcode==42&&context.Session.Snapshot.Get<LocalTownRecovery>() is {OzmaRetreatDungeon:>0} retreat)
@@ -173,7 +180,7 @@ public static class LocalRevivalModule
             // condition byte, so publishing a death penalty only after the
             // revive notice keeps the weakened state instead of clearing it.
             if(outcome.WeaknessCondition is byte condition)await Notice(33,LocalRevivalPackets.Weakness(condition));
-            if(outcome.DeathReviveNotice&&context.Session.Snapshot.Get<LocalRaidState>() is {Timer.Running:true,Options.Raid:6 or 7})
+            if(outcome.DeathReviveNotice&&context.Session.Snapshot.Get<LocalRaidState>() is {Timer.Running:true,Options.Raid:2 or 3 or 6 or 7})
                 await LocalRaidModule.BoardAsync(context,sequence,token);
         }
         ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,sequence,body),token);

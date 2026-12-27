@@ -24,8 +24,19 @@ public static class LocalEmpireArenaRules
     }
 }
 
+public sealed record LocalEmpireBest(long Week,uint Milliseconds,byte Job,byte PartnerJob,byte Grow,byte PartnerGrow);
 public sealed record LocalEmpireTicket(int Day,byte Mode,byte PaidStages,byte Draw)
 {
+    public LocalEmpireBest? Best {get;init;}
+    public LocalEmpireBest? CurrentBest(DateTimeOffset now)=>Best?.Week==LocalOculusEntryRules.Periods(now).Week?Best:null;
+    public LocalEmpireTicket Record(LocalCharacter captain,LocalCharacter partner,uint elapsed,DateTimeOffset now)
+    {
+        // etc/tagtournament/tagtournament.etc [tag tournament hard mode min clear time]
+        if(Mode!=2||PaidStages!=7||Day!=LocalEmpireArenaRules.Day(now)||elapsed<30000||captain.Id==partner.Id
+            ||captain.Job>=16||partner.Job>=16||CurrentBest(now) is {} best&&best.Milliseconds<=elapsed)return this;
+        return this with {Best=new(LocalOculusEntryRules.Periods(now).Week,elapsed,captain.Job,partner.Job,
+            captain.Gameplay.Progression.GrowType,partner.Gameplay.Progression.GrowType)};
+    }
     public uint Dungeon=>Mode==1?320u:336u;
     public (uint A,uint B) Reward(byte stage)
     {
@@ -53,6 +64,8 @@ public sealed record LocalEmpireCommand(LocalEmpireAction Action,byte Value=0,by
 public sealed record LocalEmpireOutcome(bool Accepted,LocalEmpireTicket? Ticket=null,LocalEmpireTeam? Team=null,
     LocalAccountSnapshot? Account=null,LocalAssetsSnapshot? Assets=null):IModuleOutcome
 {
+    public LocalEmpireBest? Best {get;init;}
+    public bool ScoreOnly {get;init;}
     public string Status=>Accepted?"Accepted":"Rejected";
     public ImmutableArray<IModuleState> StateChanges=>Team is not null?[Team]:Assets is not null?[Account!,Assets]:[];
 }
@@ -87,11 +100,13 @@ public sealed class LocalEmpireArenaExecutor(ILocalAssetsStore assets,ICommandEx
             if(captain.Id==partner.Id||!LocalEmpireArenaRules.Allowed(captain)||!LocalEmpireArenaRules.Allowed(partner))return No();
             return new("LocalEmpire",new LocalEmpireOutcome(true,Team:new(captain.Id,partner.Id,pair.Realm)));
         }
-        int day=LocalEmpireArenaRules.Day(DateTimeOffset.UtcNow);
+        var instant=DateTimeOffset.UtcNow;
+        int day=LocalEmpireArenaRules.Day(instant);
         var old=await store.ReadEmpireAsync(account,token);
         var today=old?.Day==day?old:null;
-        if(command is LocalEmpireCommand {Action:LocalEmpireAction.View})return new("LocalEmpire",new LocalEmpireOutcome(true,today));
-        if(team is null||team.Resolve(account) is null)return No();
+        if(command is LocalEmpireCommand {Action:LocalEmpireAction.View})
+            return new("LocalEmpire",new LocalEmpireOutcome(true,today){Best=old?.CurrentBest(instant)});
+        if(team is null||team.Resolve(account) is not {} teammate)return No();
         if(enter||select)
         {
             uint id=command is LocalDungeonSelectCommand s?s.Target:((LocalDungeonEnterCommand)command).Dungeon;
@@ -122,18 +137,28 @@ public sealed class LocalEmpireArenaExecutor(ILocalAssetsStore assets,ICommandEx
                 if(run.Phase!=LocalDungeonPhase.Idle||request.Value is not (1 or 2))return No();
                 if(today is not null)return request.Value==today.Mode?new("LocalEmpire",new LocalEmpireOutcome(true,today,null,account,before)):No();
                 if(before.Gold<LocalEmpireArenaRules.Fee)return No();
-                next=new(day,request.Value,0,(byte)Random.Shared.Next(16));
+                next=new(day,request.Value,0,(byte)Random.Shared.Next(16)){Best=old?.CurrentBest(instant)};
                 after=LocalAssetMutations.PlanChange(account,before,[],[],new(-LocalEmpireArenaRules.Fee));
             }
             else
             {
                 if(request.Action!=LocalEmpireAction.Reward||!run.Current(account)||!LocalEmpireArenaRules.Defeated(run)
-                    ||today is null||today.Dungeon!=run.Definition!.Id||run.Room!.X!=today.PaidStages+1)return No();
+                    ||today is null||today.Dungeon!=run.Definition!.Id)return No();
+                if(today is {Mode:2,PaidStages:7}&&run is {DungeonCleared:true,TitleGmKill:false,Room.X:7})
+                {
+                    var improved=today.Record(actor,teammate,run.ClearElapsedMilliseconds,instant);
+                    if(improved==today)return No();
+                    var score=await store.SaveEmpireAsync(account,before,before,today,improved,token);
+                    return new("LocalEmpire",Prepared:new Prepared(score,improved,true));
+                }
+                if(run.Room!.X!=today.PaidStages+1)return No();
                 var stage=run.Room.X;
                 var (a,b)=today.Reward(stage);
                 if(templates.Get(10304532) is not {} first||templates.Get(10304533) is not {} second)return No();
                 after=LocalAssetMutations.PlanGrant(account,before,new(first,a,new(0,0)),new(second,b,new(0,0)));
                 next=today with {PaidStages=stage};
+                if(run.DungeonCleared&&!run.TitleGmKill)
+                    next=next.Record(actor,teammate,run.ClearElapsedMilliseconds,instant);
             }
             var write=await store.SaveEmpireAsync(account,before,after,old,next,token);
             return new("LocalEmpire",Prepared:new Prepared(write,next));
@@ -141,9 +166,9 @@ public sealed class LocalEmpireArenaExecutor(ILocalAssetsStore assets,ICommandEx
         catch(InvalidDataException){return No();}
         catch(LocalEntryPersistenceException){return No();}
     }
-    private sealed class Prepared(IPreparedLocalAssetsWrite write,LocalEmpireTicket ticket):IPreparedCommandEffect
+    private sealed class Prepared(IPreparedLocalAssetsWrite write,LocalEmpireTicket ticket,bool scoreOnly=false):IPreparedCommandEffect
     {
-        public CommandEffect Success {get;}=new("LocalEmpire",new LocalEmpireOutcome(true,ticket,null,write.ProposedAccount,write.ProposedAssets));
+        public CommandEffect Success {get;}=new("LocalEmpire",new LocalEmpireOutcome(true,ticket,null,write.ProposedAccount,write.ProposedAssets){ScoreOnly=scoreOnly});
         public CommandEffect? Commit()
         {
             try{write.Commit();return null;}

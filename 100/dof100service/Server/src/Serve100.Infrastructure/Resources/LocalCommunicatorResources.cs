@@ -57,7 +57,7 @@ internal static class LocalCommunicatorResources
         Freeze(map,alternate?AlternateMapHash:MapHash);Freeze(npc,npcHash);
         // Hidden-NPC defaults are independently checked; no blanket visibility bypass.
         string hidden=resources.ReadText(TownNpcPlacements.HiddenNpcPath,1024*1024);
-        TownNpcPlacements.ValidateVisibility(hidden,resources.ReadText(npc,1024*1024),npcHash,100000198,npcHash);
+        TownNpcPlacements.ValidateVisibility(hidden,resources.ReadText(npc,1024*1024),100000198);
         // Both verified sets share the same arrival, NPC and objective. Keep the saved quest key stable.
         string scene=Hash(TownHash+"\n"+MapHash+"\n"+NpcHash+"\n"+resources.Probe(TownNpcPlacements.HiddenNpcPath).Sha256);
         var result=q with {CommunicatorTarget=new(itemHash,scene,new(76,0,1783,300,5)),

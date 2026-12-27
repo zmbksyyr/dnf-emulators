@@ -31,7 +31,7 @@ public sealed partial record LocalLostLandRun
     }
 }
 
-public static class LocalLostLandChest
+public sealed class LocalLostLandChest(ImmutableArray<ImmutableArray<(uint Id,int Weight)>> pools)
 {
     private const string Prefix="lost-land-chest:v1:";
     private sealed record Source(ushort Character,Guid Run,uint Map,uint Code,int Ordinal,ushort Stamp)
@@ -50,39 +50,18 @@ public static class LocalLostLandChest
         (11219 or 11232 or 38000 or 38020 or 38045 or 38047 or 38062,37279)=>1,
         _=>0
     };
-    // One draw in [0,10000) per pool. Some pools intentionally have empty tails.
-    private static readonly (uint Id,int Weight)[][] Pools=
-    [
-        [(10092844,770),(10092845,770),(10092846,770),(10092847,770),(10092848,770),(10092849,1150),
-         (10093469,500),(10093471,500),(10092850,223),(10092851,223),(10092852,167),(10092853,167),
-         (10092854,110),(10092855,110),(10093456,1000)],
-        [(10092844,230),(10092845,230),(10092846,230),(10092847,230),(10092848,230),(10092849,350),
-         (10093469,2500),(10093471,2500),(10093342,400),(10093343,400),(10093344,400),(10093345,400),
-         (10093346,400),(10093456,1500)],
-        [(10093342,100),(10093343,100),(10093344,100),(10093345,100),(10093346,100),(10093456,1000),(10093341,500)],
-        [(10092850,667),(10092851,667),(10092852,500),(10092853,500),(10092854,333),(10092855,333),
-         (10093342,200),(10093343,200),(10093344,200),(10093345,200),(10093346,200),(10092856,3000),
-         (10093341,1000),(10093456,2000)],
-        [(100321908,25),(100321909,25),(100300143,25),(10092904,100),(10092906,100),(10092905,100),
-         (10092907,100),(10092909,100),(10092908,100),(10092910,100),(10092912,100),(10092911,100),
-         (10092855,5025),(10092856,4000)],
-        [(10093470,3000),(10093472,3000),(10093342,400),(10093343,400),(10093344,400),(10093345,400),
-         (10093346,400),(10092856,2000)],
-        [(10093456,5000),(10093341,5000)],
-        [(10093456,2000)],
-        [(10093473,500),(10093456,5000)]
-    ];
-    public static IEnumerable<uint> TemplateIds=>Pools.SelectMany(pool=>pool).Select(row=>row.Id).Distinct();
+    public IEnumerable<uint> TemplateIds=>pools.SelectMany(pool=>pool).Select(row=>row.Id).Distinct();
     public static bool Handles(uint actor)=>actor is 37224 or 37271 or 37279;
 
-    private static ImmutableArray<uint> Draw(uint code,Random random)
+    // One draw in [0,10000) per PVF pool. Some pools intentionally have empty tails.
+    public ImmutableArray<uint> Draw(uint code,Random random)
     {
         var items=ImmutableArray.CreateBuilder<uint>();
         var (first,end)=code==37279?(3,9):(0,3);
         for(int i=first;i<end;i++)
         {
             int value=random.Next(10000);
-            foreach(var row in Pools[i])
+            foreach(var row in pools[i])
             {
                 if(value<row.Weight){items.Add(row.Id);break;}
                 value-=row.Weight;
@@ -98,10 +77,10 @@ public static class LocalLostLandChest
         foreach(var group in items.GroupBy(id=>id))
         {
             var row=template(group.Key);
-            bool gear=group.Key is 100321908 or 100321909 or 100300143;
-            if(row is null||row.TemplateId!=group.Key||row.Kind!=(gear?LocalItemKind.Equipment:LocalItemKind.Stackable)
+            if(row is null||row.TemplateId!=group.Key||row.Kind is not (LocalItemKind.Equipment or LocalItemKind.Weapon or LocalItemKind.Stackable)
                 ||!LocalItemRules.ValidTemplate(row))
                 throw new InvalidDataException("Lost Land chest requires a prepared reward template");
+            bool gear=row.Kind!=LocalItemKind.Stackable;
             for(uint left=(uint)group.Count();left>0;)
             {
                 uint quantity=Math.Min(row.StackLimit,left);
@@ -118,7 +97,7 @@ public static class LocalLostLandChest
         catch(JsonException ex){throw new InvalidDataException("Lost Land chest receipt malformed",ex);}
     }
 
-    public static LocalLostLandChestPlan Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalLostLandRun run,
+    public LocalLostLandChestPlan Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalLostLandRun run,
         LocalDungeonDeathCommand command,Func<uint,LocalItemTemplate?> template,DateTimeOffset now)
     {
         LocalAssetsRules.Validate(before,account);
@@ -203,8 +182,8 @@ public static class LocalLostLandChest
                 ||admission.Revision<=0||admission.Revision>=receipt.Revision
                 ||result.MailId!=LocalMailboxRules.StableId($"mail:{character.Id}:{pair.Key}")
                 ||result.Pending.IsDefaultOrEmpty||result.Pending.Length>6||result.Items.IsDefaultOrEmpty||result.Items.Length>6
-                ||result.Items.Any(id=>!TemplateIds.Contains(id))
-                ||result.Pending.Any(row=>row is null||row.Template is null||row.Count is 0 or >6)
+                // Pending mail carries the original templates even after the dungeon table changes.
+                ||result.Pending.Any(row=>row is null||row.Template is null||!LocalItemRules.ValidTemplate(row.Template)||row.Count is 0 or >6)
                 ||!result.Pending.SelectMany(row=>Enumerable.Repeat(row.Template.TemplateId,(int)row.Count)).Order()
                     .SequenceEqual(result.Items.Order()))
                 throw new InvalidDataException("Lost Land pending chest lacks its frozen contents");

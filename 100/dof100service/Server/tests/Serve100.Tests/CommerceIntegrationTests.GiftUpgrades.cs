@@ -45,10 +45,10 @@ internal static partial class CommerceIntegrationTests
         public LocalItemTemplate? Get(uint id)=>id==20?UpgradeEquipment:new GiftTemplates().Get(id);
     }
     private static Task GiftUpgradeTcp()=>GiftUpgradeTcp(false);
-    private static async Task GiftUpgradeTcp(bool epicExchange)
+    private static async Task GiftUpgradeTcp(bool epicExchange,bool modifiers=false)
     {
-        string folder=Path.Combine(Program.Work,epicExchange?"gift-epic-exchange-tcp":"gift-upgrade-tcp");Directory.CreateDirectory(folder);string path=Path.Combine(folder,"commerce.db");await Seed(path);
-        var definition=UpgradeDefinition(UpgradeSource+(epicExchange?EpicExchangeFlag+"[need material]\n10 300\n[/need material]\n":""));
+        string folder=Path.Combine(Program.Work,modifiers?"gift-modifiers-tcp":epicExchange?"gift-epic-exchange-tcp":"gift-upgrade-tcp");Directory.CreateDirectory(folder);string path=Path.Combine(folder,"commerce.db");await Seed(path);
+        var definition=UpgradeDefinition((modifiers?ModifierSource:UpgradeSource)+(epicExchange?EpicExchangeFlag+"[need material]\n10 300\n[/need material]\n":""));
         await using var fixture=await Fixture.Create(folder,commerce:new GiftCatalog(definition),items:new UpgradeTemplates());
         LocalItemAsset awarded;
         using(var socket=await fixture.Open())
@@ -64,6 +64,9 @@ internal static partial class CommerceIntegrationTests
             byte[] bag=(await Expected(socket,0,13,933)).Body;await CashCartBarrier(socket,934);
             awarded=LocalItemRules.All(await fixture.Store.ReadAssetsAsync(fixture.Account,default)).Single();
             Check.Equal(epicExchange,awarded.Attributes.EpicExchangeInstance);
+            Check.Equal(modifiers?(byte)3:(byte)0,awarded.Attributes.Forge);
+            Check.Equal(awarded.Attributes.Forge,awarded.Raw119[0x57]);
+            if(modifiers)Check.Equal(LocalQualityBoxRules.TopSeed,awarded.Attributes.QualitySeed);
             Check.True(awarded.Attributes.Reinforcement is >=1 and <=5);Check.Equal(awarded.Attributes.Reinforcement,awarded.Raw119[10]);
             AssertUpgradeBag(bag,awarded);
             string committed=CashCartFacts(path);
@@ -78,13 +81,19 @@ internal static partial class CommerceIntegrationTests
         int count=BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(3));
         var slots=Enumerable.Range(0,count).Select(i=>5+i*119).Where(i=>BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(i+2))==20).ToArray();
         Check.Equal(1,slots.Length);Check.Equal(awarded.Attributes.Reinforcement,body[slots[0]+10]);
+        Check.Equal(awarded.Attributes.Forge,body[slots[0]+0x57]);
+        Check.Equal(awarded.Attributes.QualitySeed,BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(slots[0]+6)));
     }
     internal static void ActualUpgradeGift(PvfResourceProvider resources)
     {
         var catalog=new LocalPvfGiftBoxCatalog(resources);catalog.Prepare([490018414]);
         var definition=catalog.Get(490018414)!;Check.True(definition is not null);
         Check.True(definition!.Categories.Single().UnavailableReason is null);
-        Check.Equal(101040708u,definition.Categories.Single().Rewards.Single().TemplateId);
+        var choice=definition.Categories.Single().Rewards.Single();
+        Check.Equal(101040708u,choice.TemplateId);
+        Check.True(choice.Template is {Kind:LocalItemKind.Weapon,InitialSealed:true});
+        var pending=LocalGiftBoxRules.Grant(choice.Template!,1,GiftNow);
+        Check.Equal((byte)1,pending.Attributes.Binding);Check.Equal((byte)1,pending.Raw119[13]);
         var (account,before)=GiftState(definition.Template);
         account=account with {Selected=account.Selected! with {Level=100}};
         // Reproduce pre-qualification saved stackables against the actual current PVF.
@@ -95,7 +104,9 @@ internal static partial class CommerceIntegrationTests
         {
             var plan=LocalGiftBoxRules.Plan(account,before,65,[new(101040708,0)],definition,GiftNow,random:_=>draw);
             var reward=LocalItemRules.All(plan.Assets).Single();Check.Equal(rank,reward.Attributes.Reinforcement);Check.Equal(rank,reward.Raw119[10]);
-            Check.Equal((ushort)48,reward.Attributes.Durability);Check.Equal((byte)1,reward.Attributes.Binding);
+            // Acquisition unseals ordinary weapons. The title slot is the only exception.
+            Check.True(reward.Template.InitialSealed);Check.Equal((ushort)48,reward.Attributes.Durability);
+            Check.Equal((byte)0,reward.Attributes.Binding);Check.Equal((byte)0,reward.Raw119[13]);
             LocalAssetsRules.ValidateGameplayPlan(account,before,plan.Character,plan.Assets);
         }
     }

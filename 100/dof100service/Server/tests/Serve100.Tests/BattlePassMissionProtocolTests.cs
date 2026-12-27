@@ -163,7 +163,8 @@ internal static class BattlePassMissionProtocolTests
             Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{1772,1850,1851,1852,1863}));
             Check.Bytes(new byte[]{1},frames[0].Body);
             for(int i=0;i<4;i++)Check.Bytes(templates[i].Body,frames[i+1].Body);
-            Check.Equal(2,executor.SocialReads);Check.Equal(1,executor.Visits);
+            // Every mode reads the saved social state; only the unbound season answers without it.
+            Check.Equal(4,executor.SocialReads);Check.Equal(1,executor.Visits);
             Check.Equal(0,executor.Refreshes.Count);Check.Equal(0,executor.Claims.Count);
             Check.Equal(account,session.Snapshot.Get<LocalAccountSnapshot>()!);
             Check.Equal(assets,session.Snapshot.Get<LocalAssetsSnapshot>()!);

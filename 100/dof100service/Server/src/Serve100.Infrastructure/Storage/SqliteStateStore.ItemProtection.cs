@@ -53,6 +53,7 @@ public sealed partial class SqliteStateStore
     private static void RemoveInactiveNativeProtection(SqliteConnection db,SqliteTransaction tx,LocalAssetsSnapshot after)
     {
         if(db is not NativeStorageSql.PlayersConnection)return;
+        if(after.Items.IsEmpty&&after.Weapons.IsEmpty)return;
         var sql=new NativeSaveExport.Database(db,tx);
         if(sql.Value("SELECT native_id FROM s9a1_roster WHERE local_id=@p0",after.CharacterId) is not long native)return;
         var rows=sql.Read("""

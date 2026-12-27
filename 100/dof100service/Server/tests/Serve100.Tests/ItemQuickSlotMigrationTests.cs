@@ -34,7 +34,9 @@ internal static class ItemQuickSlotMigrationTests
             while(rows.Read())tables.Add(rows.GetString(0));
         }
         return Rows(db,"PRAGMA user_version")+Rows(db,"SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name")+
-            string.Join('\n',tables.Select(table=>Rows(db,"SELECT rowid,* FROM \""+table.Replace("\"","\"\"")+"\" ORDER BY rowid")));
+            string.Join('\n',tables.Select(table=>Rows(db,table=="local_receipt_index"
+                ?"SELECT * FROM local_receipt_index ORDER BY character_id,receipt_key"
+                :"SELECT rowid,* FROM \""+table.Replace("\"","\"\"")+"\" ORDER BY rowid")));
     }
     private static void Receipt(SqliteConnection db,long rowid,int product,int period,string key,int slot,long revision)
     {

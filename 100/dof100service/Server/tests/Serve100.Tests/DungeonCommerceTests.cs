@@ -18,18 +18,23 @@ internal static class DungeonCommerceTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Dungeon commerce synthetic map NPC rows are explicit and unsupported placement stays closed",MapNpc);
-        yield return("Dungeon commerce actual Infrastructure catalog requires clear-visible simple role shop binding and room placement",CatalogResources);
+        yield return("Dungeon commerce PVF clear shops use dynamic placement and declared material costs",CatalogResources);
+        yield return("Dungeon commerce dynamic sale repair and inventory actions without a placed merchant",DynamicCommerce);
         yield return("Dungeon commerce cleared living owner gates and exact NPC shop scope reject without mutation",Gates);
         yield return("Dungeon commerce actual SQLite buy sale immediate replay preserve run and settlement through return",Storage);
         yield return("Dungeon commerce actual SQL purchase and sale rollback preserve full assets and scene facts",Rollback);
         yield return("Dungeon commerce actual SQLite material purchase multistack debit rollback insufficiency and exact replay",MaterialPayments);
         yield return("Dungeon commerce synthetic cleared Oculus NPC placement cannot bypass formal admission and rescue",RecoveryPurchases);
+        yield return("Dungeon commerce emergency cube shop reads its price table and product list",EmergencyCubeResources);
+        yield return("Dungeon commerce emergency cube shop sells mid-combat without a merchant and charges gold once",EmergencyCubes);
     }
     public static void ActualResources(PvfResourceProvider provider,LocalDungeonCatalog dungeons)
     {
         // Full owns this already opened provider; commerce does not load a
         // second archive or start any game session for resource verification.
         var catalog=new LocalCommerceCatalog(provider);catalog.Prepare();
+        foreach(uint cube in new uint[]{3033,3034,3035,3036,3037})
+            Check.Equal(cube==3037?1000U:2000U,catalog.ResolveEmergencyCube(cube).UnitPrice);
         var dungeon=dungeons.PreparedDefinitions().Single(d=>d.Id==6 && d.QuestConnections.Contains(3147));
         Check.Equal((byte)1,dungeon.MazeIndex);
         var room=LocalDungeonNavigation.OrderedRooms(dungeon).Single(r=>r.MapId==76146);
@@ -95,13 +100,14 @@ internal static class DungeonCommerceTests
         foreach(string resourceHash in new[]{"", " "})
             Check.Throws<InvalidDataException>(()=>catalog.RequireDungeonShop(character,dungeon with {ResourceHash=resourceHash},room,1000,1000));
         var absent=room with {NpcTemplates=ImmutableHashSet<uint>.Empty};
-        Check.Throws<InvalidDataException>(()=>catalog.RequireDungeonShop(character,dungeon with {Start=absent,Rooms=[absent]},absent,1000,1000));
+        catalog.RequireDungeonShop(character,dungeon with {Start=absent,Rooms=[absent]},absent,1000,1000);
         Check.Throws<InvalidDataException>(()=>catalog.RequireDungeonShop(character,dungeon,room with {MapId=76147},1000,1000));
         foreach(var invalid in new[]{Prepare(role:"`[item shop]` 1000"),Prepare(role:"`[simple shop]` 1001"),
             Prepare(clearFlag:"0"),Prepare(clearFlag:""),Prepare(clearFlag:"1 0"),Prepare(boundNpc:"1001"),
-            Prepare(boundNpc:"1000 1000"),Prepare(shopSuffix:"[purchase limit]\n1\n"),
-            Prepare(shopSuffix:"[phase]\n1\n"),Prepare(productList:"20 `material` 1"),Prepare(includeNpc:false)})
+            Prepare(boundNpc:"1000 1000"),Prepare(includeNpc:false)})
             Check.Throws<InvalidDataException>(()=>invalid.RequireDungeonShop(character,dungeon,room,1000,1000));
+        foreach(var invalid in new[]{Prepare(shopSuffix:"[purchase limit]\n1\n"),Prepare(shopSuffix:"[phase]\n1\n"),Prepare(productList:"20 `material` 1")})
+            Check.Throws<InvalidDataException>(()=>invalid.ResolveDungeonNpc(character,dungeon,room,1000,1000,20));
         // These matching IDs are synthetic text vectors, separate from ActualResources.
         var material=Prepare(productList:"2600655",materialCost:"3037 20");
         var offer=material.ResolveDungeonNpc(character,dungeon,room,1000,1000,2600655);
@@ -112,24 +118,27 @@ internal static class DungeonCommerceTests
         var golem=new LocalDungeonDefinition(13,20,2,2,0,golemRoom)
             {Rooms=[golemRoom],ResourceHash=Hash,QuestConnections=ImmutableHashSet.Create((ushort)3170)};
         Check.Equal(offer,material.ResolveDungeonNpc(character,golem,golemRoom,1000,1000,2600655));
-        foreach(var invalid in new[]{golem with {Id=12},golem with {MazeIndex=0},golem with {BossX=1},
-            golem with {BossY=1},golem with {QuestConnections=ImmutableHashSet<ushort>.Empty},
-            golem with {QuestConnections=ImmutableHashSet.Create((ushort)3171)},golem with {ResourceHash=""}})
+        foreach(var other in new[]{golem with {Id=12},golem with {MazeIndex=0},golem with {QuestConnections=[]},
+            golem with {QuestConnections=ImmutableHashSet.Create((ushort)3171)}})
+            material.RequireDungeonShop(character,other,golemRoom,1000,1000);
+        foreach(var invalid in new[]{golem with {BossX=1},golem with {BossY=1},golem with {ResourceHash=""}})
             Check.Throws<InvalidDataException>(()=>material.RequireDungeonShop(character,invalid,golemRoom,1000,1000));
         var otherRoom=golemRoom with {MapId=57917};
-        Check.Throws<InvalidDataException>(()=>material.RequireDungeonShop(character,golem with {Rooms=[otherRoom]},otherRoom,1000,1000));
+        material.RequireDungeonShop(character,golem with {Start=otherRoom,Rooms=[otherRoom]},otherRoom,1000,1000);
         Check.Throws<InvalidDataException>(()=>material.RequireDungeonShop(character,golem,golemRoom with {X=1},1000,1000));
         Check.Throws<InvalidDataException>(()=>material.RequireDungeonShop(character,golem,golemRoom,1001,1000));
         Check.Throws<InvalidDataException>(()=>material.RequireDungeonShop(character,golem,golemRoom,1000,1001));
         Check.Throws<InvalidDataException>(()=>Prepare(includeNpc:false).RequireDungeonShop(character,golem,golemRoom,1000,1000));
-        foreach(string unsupported in new[]{"3038 20", "3037 19", "3037 0", "3037", "3037 20 3038 1", "3037 20 3037 20"})
+        foreach(string unsupported in new[]{"3037 0", "3037", "3037 20 3037 20"})
         {
             var unavailable=Prepare(productList:"2600655",materialCost:unsupported);
             unavailable.RequireDungeonShop(character,dungeon,room,1000,1000);
             Check.Throws<InvalidDataException>(()=>unavailable.ResolveDungeonNpc(character,dungeon,room,1000,1000,2600655));
         }
-        var unknownProduct=Prepare(productList:"2600656",materialCost:"3037 20");
-        Check.Throws<InvalidDataException>(()=>unknownProduct.ResolveDungeonNpc(character,dungeon,room,1000,1000,2600656));
+        var otherProduct=Prepare(productList:"2600656",materialCost:"3037 19 3038 1");
+        Check.True(otherProduct.ResolveDungeonNpc(character,dungeon,room,1000,1000,2600656).Materials
+            .SequenceEqual(new LocalNpcMaterialCost[]{new(3037,19),new(3038,1)}));
+        Check.Throws<InvalidDataException>(()=>otherProduct.ResolveDungeonNpc(character,dungeon,room,1000,1000,2600655));
         var limited=Prepare(productList:"2600655",materialCost:"3037 20",materialSuffix:"[purchase limit]\n1\n");
         Check.Throws<InvalidDataException>(()=>limited.ResolveDungeonNpc(character,dungeon,room,1000,1000,2600655));
         return Task.CompletedTask;
@@ -170,8 +179,75 @@ internal static class DungeonCommerceTests
             prepared.Prepare();return prepared;
         }
     }
+    private static Task EmergencyCubeResources()
+    {
+        LocalCommerceCatalog Prepare(string prices)
+        {
+            var texts=new Dictionary<string,string>
+            {
+                ["itemshop/cube.shp"]="[type]\n`[etc shop]`\n[pricing]\n`[auction median]`\n[pricing penalty]\n1.5\n[sell info]\n[item list]\n3033 3037\n[/item list]\n[/sell info]\n",
+                ["etc/serverparameter_chn.etc"]="[emergency consumable shop]\n"+prices+"\n[/emergency consumable shop]\n",
+                ["stackable/cube.stk"]="[value]\n40\n[stackable type]\n`[material]` 2\n",
+                ["equipment/pricetable.tbl"]="[rate]\n200\n",["etc/chn_coupon.etc"]="",["etc/disjoint.etc"]="",
+                ["etc/(r)cerashop.etc"]="[recoveryitem]\n99 3037 3 0 0 7 `ordinary` 0 0\n[/recoveryitem]\n",["etc/chn_cerashop_multibonus.etc"]=""
+            };
+            var catalog=LocalCommerceCatalog.Parse(texts,new Dictionary<string,IReadOnlyDictionary<long,string>>
+            {
+                ["town"]=new Dictionary<long,string>(),["npc"]=new Dictionary<long,string>(),["equipment"]=new Dictionary<long,string>(),
+                ["itemshop"]=new Dictionary<long,string>{{280,"itemshop/cube.shp"}},
+                ["stackable"]=new Dictionary<long,string>{{3033,"stackable/cube.stk"},{3037,"stackable/cube.stk"},{3262,"stackable/cube.stk"}}
+            });
+            catalog.Prepare();return catalog;
+        }
+        var both=Prepare("3033 2000 3037 1000 3262 1000");
+        Check.Equal(2000U,both.ResolveEmergencyCube(3033).UnitPrice);Check.Equal(1000U,both.ResolveEmergencyCube(3037).UnitPrice);
+        Check.True(both.TemplateIds.Contains(3033U)&&both.TemplateIds.Contains(3037U));
+        Check.Throws<InvalidDataException>(()=>both.ResolveEmergencyCube(3262));
+        Check.Throws<InvalidDataException>(()=>Prepare("3037 1000").ResolveEmergencyCube(3033));
+        return Task.CompletedTask;
+    }
+    private sealed class CubeItems:ILocalItemTemplates
+    {
+        public LocalItemTemplate? Get(uint id)=>id==3037?new(3037,LocalItemKind.Stackable,121,176,ushort.MaxValue,1000,0,1,ushort.MaxValue,Hash)
+            :new Items().Get(id);
+    }
+    private static async Task EmergencyCubes()
+    {
+        var f=await Create(settle:false);
+        var funded=LocalAssetMutations.PlanChange(f.Account,f.Assets,[],[],new(Gold:150000));
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,funded,default))
+        {write.Commit();f.Modules=f.Modules.SetItem(typeof(LocalAccountSnapshot),write.ProposedAccount).SetItem(typeof(LocalAssetsSnapshot),write.ProposedAssets);}
+        f.Commerce=new(f.Store,new Catalog(),new CubeItems(),new FoundationExecutor());
+        var room=f.Run.Room! with {NpcTemplates=ImmutableHashSet<uint>.Empty};
+        var run=f.Run with {DungeonCleared=false,ClearedRooms=ImmutableHashSet<(byte,byte)>.Empty,DeadActors=ImmutableHashSet<ushort>.Empty,
+            Room=room,Definition=f.Run.Definition! with {Start=room,Rooms=[room]}};
+        f.Modules=f.Modules.SetItem(typeof(LocalDungeonState),run);
+        var buy=new LocalNpcBuyCommand(900,3037,100,0,280);string saved=Facts(f.Database);
+        var dead=f.Account.Selected! with {Gameplay=f.Account.Selected!.Gameplay with {Progression=f.Account.Selected!.Gameplay.Progression with {Hp=0}}};
+        foreach(var (command,context) in new[]{(buy,f.Context(run:LocalDungeonState.Empty)),(buy,f.Context(run:run with {Phase=LocalDungeonPhase.Loading})),
+            (buy,f.Context(run:run with {InitializedRooms=ImmutableHashSet<(byte,byte)>.Empty})),
+            (buy,f.Context(account:f.Account with {Selected=dead,Characters=[dead]})),
+            (buy with {Template=10},f.Context()),(buy with {Npc=1000},f.Context()),(buy with {Shop=281},f.Context())})
+        {
+            var refused=await f.Commerce.ExecuteAsync(command,context,default);
+            Check.True(refused.Outcome is LocalCommerceOutcome {Result:LocalCommerceStatus.Rejected});Check.True(refused.Prepared is null);
+            Check.Equal(saved,Facts(f.Database));
+        }
+        long gold=f.Assets.Gold;
+        Check.Equal(LocalCommerceStatus.Bought,(await f.Execute(buy)).Result);
+        Check.Equal(gold-100000,f.Assets.Gold);Check.Equal(100L,LocalItemRules.All(f.Assets).Where(r=>r.Template.TemplateId==3037).Sum(r=>(long)r.Count));
+        Check.Equal(LocalCommerceStatus.Replayed,(await f.Execute(buy)).Result);Check.Equal(gold-100000,f.Assets.Gold);
+        var poor=await f.Execute(buy with {Seq=901});
+        Check.Equal(LocalCommerceStatus.Rejected,poor.Result);Check.Equal((ushort)0,poor.Error);Check.Equal(gold-100000,f.Assets.Gold);
+        Check.True(ReferenceEquals(run,f.Run));
+        Check.True(LocalItemRules.SameAssets(f.Assets,await f.Store.ReadAssetsAsync(f.Account,default)));
+    }
     private sealed class Catalog(bool materials=false) : ILocalCommerceCatalog
     {
+        public LocalNpcOffer ResolveEmergencyCube(uint template)=>template==3037?new(3037,1000,false):throw new InvalidDataException("Synthetic cube is absent");
+        public void RequireRepair(LocalCharacter character,uint sourceContext)
+        {if(sourceContext!=ushort.MaxValue)throw new InvalidDataException();}
+        public LocalEquipmentRepairDefinition? FindRepair(uint id)=>new EquipmentRepairTests.Catalog().FindRepair(id);
         public void RequireNpc(LocalCharacter character,uint npc)=>throw new InvalidDataException("Synthetic town NPC is absent");
         public LocalNpcOffer ResolveNpc(LocalCharacter character,uint npc,uint shop,uint template)=>throw new InvalidDataException("Synthetic town shop is absent");
         public LocalCashOffer ResolveCash(LocalCharacter character,uint commodity)=>new(commodity,10,1,7);
@@ -190,8 +266,9 @@ internal static class DungeonCommerceTests
             return template==10?new(10,5,false):throw new InvalidDataException("Synthetic dungeon product is absent");
         }
     }
-    private sealed class Items : ILocalItemTemplates
+    private sealed class Items : ILocalInventoryDiscardCatalog
     {
+        public LocalInventoryDiscardDefinition? GetDiscard(uint template)=>new(template,Hash);
         public LocalItemTemplate? Get(uint id)=>id==30?new(30,LocalItemKind.Stackable,65,120,ushort.MaxValue,10,0,1,ushort.MaxValue,Hash)
             :new CommerceIntegrationTests.Items().Get(id);
     }
@@ -266,7 +343,7 @@ internal static class DungeonCommerceTests
         public async Task<LocalCommerceOutcome> Execute(LocalCommerceCommand command)
             =>(LocalCommerceOutcome)Apply(await Commerce.ExecuteAsync(command,Context(),default)).Outcome!;
     }
-    private static async Task<Fixture> Create(bool settle=true,bool materials=false)
+    private static async Task<Fixture> Create(bool settle=true,bool materials=false,bool damaged=false)
     {
         string path=Path.Combine(Program.Work,"dungeon-commerce-"+Guid.NewGuid().ToString("N")+".sqlite");
         var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);LocalAccountSnapshot account;
@@ -282,7 +359,7 @@ internal static class DungeonCommerceTests
         var character=account.Selected! with {Town=38,Area=2,X=80,Y=211,State=0,RoomReturnPoint=new(38,0,699,284,5),Revision=account.Selected!.Revision+1};
         using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=character,Characters=[character]},false,default)){write.Commit();account=write.Proposed;}
         var assets=await store.ReadAssetsAsync(account,default);var items=new Items();var item=items.Get(20)!;
-        ImmutableArray<LocalAssetGrant> grants=[new(item,1,new(1234567,45)),new(item,1,new(2345678,45))];
+        ImmutableArray<LocalAssetGrant> grants=[new(item,1,new(1234567,damaged?(ushort)10:(ushort)45)),new(item,1,new(2345678,45))];
         if(materials)grants=grants.Add(new(items.Get(10)!,13,new(0,0)));
         var planned=LocalAssetMutations.PlanChange(account,assets,[],grants,new(Gold:500,Cera:50));
         using(var write=await store.PrepareGameplayChangeAsync(account,assets,account.Selected!,planned,default)){write.Commit();account=write.ProposedAccount;assets=write.ProposedAssets;}
@@ -332,7 +409,7 @@ internal static class DungeonCommerceTests
         await Reject(buy,f.Context(recovery:new(f.Account.OwnerGuid,f.Account.Epoch,f.Account.Selected!.Id,run.RunId)));
         await Reject(buy with {Npc=1001},f.Context());await Reject(buy with {Shop=1001},f.Context());
         await Reject(buy with {Template=999},f.Context());
-        foreach(var command in new LocalCommerceCommand[]{new LocalSellCommand(31,1000,1001,[new(0,10,1)]),
+        foreach(var command in new LocalCommerceCommand[]{new LocalSellCommand(31,1000,1001,[new(0,10,2)]),
             new LocalCashBuyCommand(32,99),new LocalMailReadCommand(),new LocalMailClaimCommand(33,[1]),
             new LocalDisassembleCommand(34,0,ushort.MaxValue,1000,[9])})await Reject(command,f.Context());
         var old=await f.Commerce.ExecuteAsync(buy,f.Context(session:Guid.NewGuid()),default);
@@ -356,6 +433,28 @@ internal static class DungeonCommerceTests
             Check.True(result.Outcome is LocalCommerceOutcome {Result:LocalCommerceStatus.Rejected},$"Expected refusal: {command.GetType().Name}, got {result.Outcome?.Status}");
             Check.True(result.Prepared is null);Check.True(result.Outcome!.StateChanges.IsEmpty);Check.Equal(saved,Facts(f.Database));
         }
+    }
+    private static async Task DynamicCommerce()
+    {
+        var f=await Create(materials:true,damaged:true);
+        var room=f.Run.Room! with {NpcTemplates=[]};
+        var run=f.Run with {Room=room,Definition=f.Run.Definition! with {Start=room,Rooms=[room]}};
+        f.Modules=f.Modules.SetItem(typeof(LocalDungeonState),run);
+        var repair=new LocalEquipmentRepairCommand(1,0,ushort.MaxValue,ushort.MaxValue,0,0);
+        var result=await f.Execute(repair);
+        Check.True(result.Result==LocalCommerceStatus.EquipmentRepaired,result.Reason??result.Status);
+        Check.Equal(412L,f.Assets.Gold);
+        Check.True(LocalItemRules.All(f.Assets).Where(r=>r.Template.TemplateId==20).All(r=>r.Attributes.Durability==45));
+        Check.Equal(LocalCommerceStatus.Replayed,(await f.Execute(repair)).Result);
+        var sale=new LocalSellCommand(2,1000,1000,[new(0,10,1)]);
+        Check.Equal(LocalCommerceStatus.Sold,(await f.Execute(sale)).Result);
+        Check.Equal(LocalCommerceStatus.Replayed,(await f.Execute(sale)).Result);
+        Check.Equal(432L,f.Assets.Gold);
+        var stack=f.Assets.Items.First(i=>i.Template.TemplateId==10);
+        var discard=new LocalInventoryDiscardCommand(3,0,0,0,[new(1,stack.Slot,10,1)]);
+        Check.Equal(LocalCommerceStatus.InventoryDiscarded,(await f.Execute(discard)).Result);
+        Check.Equal(12L,f.Assets.Items.Where(i=>i.Template.TemplateId==10).Sum(i=>(long)i.Count));
+        Check.True(LocalItemRules.SameAssets(f.Assets,await f.Store.ReadAssetsAsync(f.Account,default)));
     }
     private static async Task Storage()
     {

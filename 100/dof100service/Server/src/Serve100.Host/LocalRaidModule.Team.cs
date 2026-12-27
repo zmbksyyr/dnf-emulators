@@ -71,7 +71,7 @@ public static partial class LocalRaidModule
             foreach(var p in members)
             {
                 await Notify(p,581,StartNotice());
-                await Notify(p,StateOpcode,StartingState());
+                if(p.Channel==45)await Notify(p,FiendStateOpcode,FiendState(1));else await Notify(p,StateOpcode,StartingState());
             }
             return new("LocalRaidStarting");
         }
@@ -134,7 +134,7 @@ public static partial class LocalRaidModule
                 if(raid.LastRun==team.State.LastRun)
                 {
                     if(raid.Timer is {} timer&&timer.Reported>(team.State.Timer?.Reported??-1))
-                        team.State=team.State with {Timer=timer};
+                        team.State=team.State with {Timer=timer,Classic=raid.Classic};
                     return;
                 }
                 if(run is not {DungeonCleared:true,Definition:{} map}||run.RunId!=raid.LastRun
@@ -150,11 +150,14 @@ public static partial class LocalRaidModule
                 var screens=new List<(Peer Member,long Mail)>();
                 foreach(var seat in team.Seats.Where(s=>s.Online!=winner))
                 {
-                    seat.Pending.Add(new(raid,map.Id,winner.Id,seat.Actor.Actor,grant,time.GetUtcNow(),elapsed));
+                    seat.Pending.Add(new(raid,map.Id,winner.Id,seat.Actor.Actor,grant,time.GetUtcNow(),elapsed,map.ClassicReward));
                     if(seat.Online is {Live:true} p&&await ApplyPending(seat) is >0 and var mail)screens.Add((p,mail));
                 }
                 await Publish(team);
-                foreach(var (p,mail) in screens)await LocalRaidCardsModule.StageAsync(p.Context,0,mail,CancellationToken.None);
+                foreach(var (p,mail) in screens)
+                    if(raid.Classic!=null&&p.Context.Session.Snapshot.Get<LocalAccountSnapshot>() is {} recipient)
+                        await LocalCommerceModule.ProjectMailAlarmAsync(p.Context,0,recipient,CancellationToken.None);
+                    else await LocalRaidCardsModule.StageAsync(p.Context,0,mail,CancellationToken.None);
             }
             finally{gate.Release();}
         }

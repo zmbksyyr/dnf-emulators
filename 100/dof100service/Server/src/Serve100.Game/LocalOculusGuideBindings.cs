@@ -56,14 +56,21 @@ public static class LocalOculusGuideBindingRules
     // validating the before snapshot and account CAS. Other asset writes cannot
     // add, remove or change a binding, even if their gameplay plan is well formed.
     public static void ValidateTransition(LocalAssetsSnapshot before,LocalAssetsSnapshot next)
+        =>ValidateTransition(before,next,default);
+
+    public static void ValidateTransition(LocalAssetsSnapshot before,LocalAssetsSnapshot next,LocalReceiptAdditions? additions)
     {
-        var entries=next.Receipts.Where(pair=>pair.Key.StartsWith("oculus-entry:run:",StringComparison.Ordinal)
-            &&!before.Receipts.ContainsKey(pair.Key)).ToArray();
-        var expected=before.OculusGuideBindings;
-        if(entries.Length>1)throw new InvalidDataException("Oculus admission cannot bind multiple new runs");
-        if(entries.Length==1)
+        KeyValuePair<string,LocalRewardReceipt>? admission=null;
+        foreach(var pair in LocalReceiptAdditions.Enumerate(before,next,additions))
         {
-            var source=entries[0];var entry=Parse(source.Value.Input);
+            if(!pair.Key.StartsWith("oculus-entry:run:",StringComparison.Ordinal))continue;
+            if(admission is not null)throw new InvalidDataException("Oculus admission cannot bind multiple new runs");
+            admission=pair;
+        }
+        var expected=before.OculusGuideBindings;
+        if(admission is {} source)
+        {
+            var entry=Parse(source.Value.Input);
             if(source.Key!=LocalOculusEntryRules.RunKey(entry.RunId)||source.Value.Result!="admitted"
                 ||entry.CharacterId!=before.CharacterId||entry.Owner!=before.Owner||entry.Epoch!=before.Epoch)
                 throw new InvalidDataException("Oculus guide binding lacks the current committed admission plan");

@@ -61,11 +61,15 @@ internal static class MainlineNpcRangeTests
             Check.True(LocalQuestsRules.AcceptanceIssue(c,q,catalog) is null);
             Check.True(LocalQuestsRules.AcceptanceIssue(c with { Level = (byte)(row.Level-1) },q,catalog) is not null);
             Check.True(LocalQuestsRules.AcceptanceIssue(c with { Gameplay = c.Gameplay with { Quests = LocalQuestState.Empty } },q,catalog) is not null);
-            Check.Throws<InvalidDataException>(() => LocalQuestCatalog.Parse(row.Id,Text(row.Npc,row.Radius+1,row.Level,row.Prior)));
+            Check.Equal(row.Radius+1,LocalQuestCatalog.Parse(row.Id,Text(row.Npc,row.Radius+1,row.Level,row.Prior)).Data[1]);
             Check.Throws<InvalidDataException>(() => LocalQuestCatalog.Parse(row.Id,text.Replace("epic","normal",StringComparison.Ordinal)));
         }
-        foreach (ushort id in new ushort[] { 6301,12313,3163 })
-            Check.Throws<InvalidDataException>(() => LocalQuestCatalog.Parse(id,Text(100000374,2000,100,12301)));
+        var other=LocalQuestCatalog.Parse(21010,Text(831,333,50,21009)) with {NpcRangeTarget=new(831,45,1,901,212,"SCENE")};
+        Check.True(LocalQuestTownRange.SupportedNpcObjective(other));
+        Check.True(!LocalQuestTownRange.SupportedNpcObjective(other with {Data=[832,333,333]}));
+        Check.True(!LocalQuestTownRange.SupportedNpcObjective(other with {Data=[831,0,333]}));
+        var hidden=LocalQuestCatalog.Parse(21011,Text(100000374,2000,100,12301)) with {NpcRangeTarget=new(100000374,40,3,515,102,"SCENE")};
+        Check.True(!LocalQuestTownRange.SupportedNpcObjective(hidden));
         return Task.CompletedTask;
     }
 
@@ -73,14 +77,12 @@ internal static class MainlineNpcRangeTests
     {
         foreach (var row in Rows)
         {
-            string expectedHash = row.Npc == 15 ? MainlineNpcRangeResources.BoardHash : MainlineNpcRangeResources.MintaiHash;
-            void Visibility(string hidden = Hidden, string npc = "[name]\n`npc`", string? hash = null) =>
-                TownNpcPlacements.ValidateVisibility(hidden,npc,hash ?? expectedHash,(uint)row.Npc,expectedHash);
+            void Visibility(string hidden = Hidden, string npc = "[name]\n`npc`") =>
+                TownNpcPlacements.ValidateVisibility(hidden,npc,(uint)row.Npc);
             Visibility();
             Check.Throws<InvalidDataException>(() => Visibility(Hidden.Replace("2 100000091",$"2 {row.Npc} 100000091",StringComparison.Ordinal)));
-            Check.Throws<InvalidDataException>(() => Visibility(Hidden.Replace("6356 5962 1",$"6356 {row.Npc} 1",StringComparison.Ordinal)));
+            Visibility(Hidden.Replace("6356 5962 1",$"6356 {row.Npc} 1",StringComparison.Ordinal));
             Check.Throws<InvalidDataException>(() => Visibility(npc:"[upgrade]\n77\n[/upgrade]"));
-            Check.Throws<InvalidDataException>(() => Visibility(hash:new string('0',64)));
             string area=Area(row.Level,row.Prior), map=Map(row.Npc,row.X,row.Y);
             LocalQuestNpcRangeTarget Freeze(string mapText,string townHash="TOWN",string mapHash="MAP") =>
                 TownNpcPlacements.FreezeTarget(area,townHash,_=>(mapText,mapHash),(uint)row.Npc,row.Town,0);
@@ -152,7 +154,7 @@ internal static class MainlineNpcRangeTests
     private static LocalQuestDefinition HiddenQuest(ushort id)
     {
         bool ron=id==6301;
-        var q=LocalQuestCatalog.Parse(id,Text(ron?100000091:100000374,ron?100:2000,ron?(byte)95:(byte)100,ron?(ushort)6300:(ushort)12301));
+        var q=LocalQuestCatalog.Parse(id,Text(ron?100000091:100000374,ron?100:2000,ron?(byte)95:(byte)100,ron?(ushort)6300:id==12312?(ushort)12311:(ushort)12301));
         return q with {NpcRangeTarget=new(ron?100000091u:100000374u,ron?(ushort)54:(ushort)40,3,
             ron?(ushort)573:(ushort)515,ron?(ushort)88:(ushort)102,"SCENE") {Visibility=new(id,new string('A',64))}};
     }

@@ -1,4 +1,5 @@
 using Serve100.Game;
+using Serve100.Host;
 using Serve100.Infrastructure.Resources;
 
 namespace Serve100.Tests;
@@ -25,6 +26,11 @@ internal static partial class TownRouteCatalogTests
         Check.Equal(origin,LocalTownRules.RoomOrigin(outside,routes));
         Check.Equal(origin,routes.LoginRoomReturnPoint(outside));
         Check.Equal(origin,routes.LoginRoomReturnPoint(outside with {Area=1}));
+        var home=outside with {Area=1};
+        Check.Bytes([76,0,0,0],LocalEntryModule.SeriaSign(home,22)!);
+        Check.Bytes([153,0,0,0],LocalEntryModule.SeriaSign(home with {RoomReturnPoint=null},22)!);
+        Check.Bytes([153,0,0,0],LocalEntryModule.SeriaSign(home with {RoomReturnPoint=LocalTownRules.Point(outside)},22)!);
+        Check.True(LocalEntryModule.SeriaSign(home,51) is null&&LocalEntryModule.SeriaSign(outside,22) is null);
         Check.Equal(LocalTownRules.Point(outside),LocalTownRules.RoomOrigin(outside with {Level=94},routes));
         Check.Equal(routes.RoomEntryPoint,routes.RoomEntry(actor with { Town = 76, Area = 0 }));
         Check.True(!routes.AllowsTransition(actor with { Level = 94 }, origin, target));

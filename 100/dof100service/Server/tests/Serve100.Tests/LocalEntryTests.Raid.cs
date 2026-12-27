@@ -119,7 +119,7 @@ internal static partial class LocalEntryTests
             (67,83,100,LocalChannelKind.Siroco,243,"06060000005351554144210000000700"),
             (68,83,100,LocalChannelKind.Siroco,243,"06060000005351554144210100000700"),
             (76,98,100,LocalChannelKind.Ozma,376,"07060000005351554144210000000700"),
-            (78,98,100,LocalChannelKind.Ozma,376,"07060000005351554144210100030700")
+            (78,98,100,LocalChannelKind.Ozma,376,"07060000005351554144210100000700")
         })
         {
             if(channel==78)Sql(f.Database,"UPDATE local_entry_characters SET area=1 WHERE id=735");
@@ -160,6 +160,15 @@ internal static partial class LocalEntryTests
             byte[] wrongMode=(byte[])request.Clone();wrongMode[^5]=channel==67?(byte)2:(byte)(wrongMode[^5]^1);
             await Send(client,656,wrongMode,39);Check.Bytes([0,19,0],(await ReadExpected(client,1,656,39)).Body);
             await ReadExpected(client,0,LocalServerNoticePackets.Opcode,39);
+            if(channel is 68 or 78)
+            {
+                var unsupported=(byte[])request.Clone();unsupported[^3]=3;
+                await Send(client,656,unsupported,40);
+                Check.Bytes([0,19,0],(await ReadExpected(client,1,656,40)).Body);
+                await ReadExpected(client,0,LocalServerNoticePackets.Opcode,40);
+                Check.True(owner.Snapshot.Get<LocalRaidState>() is null or {Key:0});
+                Check.Equal(ready,DatabaseRows(f.Database));
+            }
             await Send(client,35,Position(442,260),6);
             byte[] key=await CreateRaid(7);
             Check.Bytes(key,await CreateRaid(8));

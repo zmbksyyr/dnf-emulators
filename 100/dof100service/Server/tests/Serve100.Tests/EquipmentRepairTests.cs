@@ -20,6 +20,7 @@ internal static class EquipmentRepairTests
         {if(character.Town!=town || character.Area!=0 || npc!=1)throw new InvalidDataException("Synthetic NPC absent");}
         public void RequireRepair(LocalCharacter character,uint sourceContext)
         {if(sourceContext!=ushort.MaxValue)throw new InvalidDataException("Synthetic repair-item source unsupported");RequireNpc(character,1);}
+        public int QuickRepairPercent {get;init;}=150;
         public bool IsRepairTool(LocalItemTemplate template)=>template.TemplateId is (10162253 or 10093456)&&template.ResourceHash==Hash;
         public LocalEquipmentRepairDefinition? FindRepair(uint id)
         {
@@ -35,10 +36,11 @@ internal static class EquipmentRepairTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Equipment repair independent native23 fields and scalar-float cost rounding",WireAndCost);
-        yield return("Equipment repair accepts regional dynamic shops without granting trade or accepting other areas",RegionalShop);
+        yield return("Equipment repair uses default gold source independent of static shop placement",RegionalShop);
         yield return("Equipment repair exact batch payment UID guards rollback poison plan and reconnect",Storage);
         yield return("Equipment repair real TCP23 and 217 single all replay rejection and SQL rollback",CommerceIntegrationTests.EquipmentRepairTcp);
         yield return("Equipment repair tool TCP23 pays one coupon per damaged item and replays absolute rows",CommerceIntegrationTests.EquipmentRepairToolTcp);
+        yield return("Equipment repair emergency mode repairs worn and quick slots in a dungeon at the quick rate",Emergency);
         yield return("Equipment repair Lost Land tool checks the loaded scene and commits worn durability with the voucher",LostLandTool);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
@@ -55,9 +57,9 @@ internal static class EquipmentRepairTests
         });
         var c=TownRouteCatalogTests.Character(100,10,11,12) with {Town=40,Area=4};
         catalog.RequireRepair(c,ushort.MaxValue);
-        Check.Throws<InvalidDataException>(()=>catalog.RequireSale(c,1,2));
+        Check.Throws<InvalidDataException>(()=>catalog.RequirePurchaseShop(c,1,2));
         Check.Throws<InvalidDataException>(()=>catalog.RequireRepair(c,1));
-        Check.Throws<InvalidDataException>(()=>catalog.RequireRepair(c with {Area=3},ushort.MaxValue));
+        catalog.RequireRepair(c with {Area=3},ushort.MaxValue);
         return Task.CompletedTask;
     }
     private static Task WireAndCost()
@@ -124,7 +126,7 @@ internal static class EquipmentRepairTests
         Check.True(LocalItemRules.All(before).Select(row=>row.InstanceId).Order().SequenceEqual(LocalItemRules.All(plan).Select(row=>row.InstanceId).Order()));
         using(var aborted=await f.Store.PrepareEquipmentRepairAsync(f.Account,before,plan,catalog,default)){}
         Check.True(LocalItemRules.SameAssets(before,await f.Store.ReadAssetsAsync(f.Account,default)));
-        foreach(var invalid in new[]{command with {Mode=1},command with {Quick=1},command with {Npc=0},command with {Npc=1},command with {Npc=2},command with {List=3},command with {Slot=64}})
+        foreach(var invalid in new[]{command with {Mode=1},command with {Quick=2},command with {Quick=1,Npc=65},command with {Npc=0},command with {Npc=1},command with {Npc=2},command with {List=3},command with {Slot=64}})
             Check.Throws<InvalidDataException>(()=>LocalEquipmentRepairRules.Plan(f.Account,before,invalid,catalog));
         Check.Throws<InvalidDataException>(()=>LocalEquipmentRepairRules.Plan(f.Account,before with {Gold=154},command,catalog));
         foreach(var mutate in new Func<LocalItemAsset,LocalItemAsset>[]
@@ -191,6 +193,55 @@ internal static class EquipmentRepairTests
         await f.Reconnect(Guid.NewGuid());
         Check.True(LocalItemRules.All(f.Assets).Single(row=>row.Location==3).Attributes is {Durability:50,Enchantment:930003});
     }
+    private static async Task Emergency()
+    {
+        Check.Equal(new LocalEquipmentRepairRequest(0,65535,65535,0,1),LocalEquipmentRepairPackets.Read(Convert.FromHexString("00FFFFFFFF000001")));
+        var catalog=new Catalog(town:1);
+        Check.Equal(4u,LocalEquipmentRepairRules.Cost(catalog.FindRepair(20)!,44,150)); // 2.51×1.5；先取整再乘会得 5
+        var f=await QuestCinematicTests.Fixture.Create("emergency-repair");
+        var seed=LocalAssetMutations.PlanChange(f.Account,f.Assets,[],
+            [new(Template(30),1,new(123,10)),new(Template(20),1,new(124,10)),new(Template(20),1,new(125,20))],new(Gold:1000));
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,seed,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        // 一件穿在身上、一把放快捷栏 3 格，另一把留在背包。
+        var placed=LocalItemRules.WithItems(f.Assets,LocalItemRules.All(f.Assets).Select(row=>row.Attributes.QualitySeed switch
+            {123=>row with {Location=3,Slot=14},124=>row with {Slot=3},_=>row}));
+        using(var write=await f.Store.PrepareAssetsAsync(f.Account,f.Assets,placed,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        var before=f.Assets;
+        uint cost=LocalEquipmentRepairRules.Cost(catalog.FindRepair(30)!,10,150)+LocalEquipmentRepairRules.Cost(catalog.FindRepair(20)!,10,150);
+        var room=new LocalDungeonRoom(0,0,1,[]);
+        var run=new LocalDungeonState(f.Account.OwnerGuid,f.Account.Epoch,f.Account.Selected!.Id,LocalDungeonPhase.Ready,1,[],
+            new(4001,1,0,0,0,room){ResourceHash=Hash})
+            {RunId=Guid.NewGuid(),Room=room,InitializedRooms=ImmutableHashSet.Create(((byte)0,(byte)0))};
+        var request=new LocalEquipmentRepairCommand(1,0,65535,65535,0,1);
+        async Task<LocalCommerceOutcome> Use(LocalDungeonState state,LocalEquipmentRepairCommand command,ILocalCommerceCatalog resources)
+        {
+            var executor=new LocalCommerceExecutor(f.Store,resources,new CommerceIntegrationTests.Items(),new FoundationExecutor());
+            var ctx=f.Context();
+            var snapshot=ctx.Snapshot with {Modules=ctx.Snapshot.Modules!.SetItem(typeof(LocalDungeonState),state)};
+            var effect=await executor.ExecuteAsync(command,ctx with {Snapshot=snapshot},default);
+            using var prepared=effect.Prepared;
+            return (LocalCommerceOutcome)(prepared?.Commit()??prepared?.Success??effect).Outcome!;
+        }
+        // 普通修理在副本里仍然拒绝；紧急修理要求房间已加载、资源里有费率。
+        Check.Equal(LocalCommerceStatus.Rejected,(await Use(run,request with {Quick=0},catalog)).Result);
+        foreach(var state in new[]{run with {Phase=LocalDungeonPhase.Loading},run with {InitializedRooms=[]},run with {RunId=Guid.Empty}})
+            Check.Equal(LocalCommerceStatus.Rejected,(await Use(state,request,catalog)).Result);
+        Check.Equal(LocalCommerceStatus.Rejected,(await Use(run,request,new Catalog(town:1){QuickRepairPercent=0})).Result);
+        Check.Throws<InvalidDataException>(()=>LocalEquipmentRepairRules.Plan(f.Account,before with {Gold=cost-1},request,catalog));
+        Check.True(LocalItemRules.SameAssets(before,await f.Store.ReadAssetsAsync(f.Account,default)));
+        var town=LocalEquipmentRepairRules.Plan(f.Account,before,request,catalog);
+        Check.Equal(before.Gold-cost,town.Gold);
+        var cheap=LocalEquipmentRepairRules.Plan(f.Account,before,request,new Catalog(town:1){QuickRepairPercent=100});
+        await Check.ThrowsAsync<InvalidDataException>(async()=>{using var write=await f.Store.PrepareEquipmentRepairAsync(f.Account,before,cheap,catalog,default);});
+        var repaired=await Use(run,request,catalog);
+        Check.Equal(LocalCommerceStatus.EquipmentRepaired,repaired.Result);
+        await f.Reconnect(Guid.NewGuid());
+        Check.Equal(before.Gold-cost,f.Assets.Gold);
+        ushort Left(uint seed)=>LocalItemRules.All(f.Assets).Single(row=>row.Attributes.QualitySeed==seed).Attributes.Durability;
+        Check.Equal((ushort)50,Left(123));Check.Equal((ushort)45,Left(124));Check.Equal((ushort)20,Left(125));
+    }
     private static async Task LostLandTool()
     {
         var f=await QuestCinematicTests.Fixture.Create("repair-tool");
@@ -249,12 +300,13 @@ internal static class EquipmentRepairTests
         }
         finally{ResourcePins.Strict=strict;}
         Check.Equal(950000u,catalog.SalePrice(3340));
+        Check.Equal(150,catalog.QuickRepairPercent);
         catalog.PreheatItem(27601);
         var definition=catalog.FindRepair(27601)!;Check.True(definition is not null);
         var character=new LocalCharacter(1,0,"catalog",0,100,0,0,new(ImmutableDictionary<string,long>.Empty),38,2,0,0,0,0,"");
         catalog.RequireRepair(character,ushort.MaxValue);
         catalog.RequireRepair(character with {Town=80,Area=0},ushort.MaxValue); // 切斯特小镇，净化之圣杯
-        Check.Throws<InvalidDataException>(()=>catalog.RequireRepair(character with {Area=ushort.MaxValue},ushort.MaxValue));
+        Check.Throws<InvalidDataException>(()=>catalog.RequireRepair(character,12));
         Check.Equal(1680,definition!.RepairPrice);Check.Equal(3,definition.Grade);Check.Equal((ushort)45,definition.MaximumDurability);
         Check.Equal(0.08415f,definition.CostRate);Check.Equal(113u,LocalEquipmentRepairRules.Cost(definition,0));
         // 传承成长装备的修理价随等级变化。

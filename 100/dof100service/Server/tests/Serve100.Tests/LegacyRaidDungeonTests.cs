@@ -1,4 +1,5 @@
 using Serve100.Game;
+using Serve100.Host;
 using Serve100.Infrastructure.Resources;
 
 namespace Serve100.Tests;
@@ -7,15 +8,84 @@ internal static class LegacyRaidDungeonTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("Classic raids Prey landing uses the arrived stop, wing and boarding deadline",PreyLanding);
         yield return ("Luke and Anton fixed entrances preserve unranked actors, boss, tickets and fatigue",Parse);
         yield return ("Siroco challenge daily attempts and weekly account roster",SirocoLimits);
         yield return ("Normal Fiend clear grants once after rollback, with weekly song limits",LocalDungeonSettlementTests.NormalFiendClear);
+    }
+    private static Task PreyLanding()
+    {
+        var guide=new LocalClassicRaidRun(true,true);
+        Check.Equal(0u,LocalRaidModule.PreyGuideTarget(guide,4,0,4));
+        Check.Equal(291100391u,LocalRaidModule.PreyGuideTarget(guide,4,1,5));
+        Check.Equal(291100390u,LocalRaidModule.PreyGuideTarget(guide with {Branch=1},4,1,5));
+        Check.Equal(0u,LocalRaidModule.PreyGuideTarget(guide,4,5,5));
+        Check.Equal(0u,LocalRaidModule.PreyGuideTarget(guide,5,1,5));
+        Check.Equal(291100382u,LocalRaidModule.PreyGuideTarget(guide,5,9,10));
+        Check.Equal(0u,LocalRaidModule.PreyGuideTarget(guide,4,1,10));
+        Check.Equal(0u,LocalRaidModule.PreyGuideTarget(guide,4,1,20));
+        var sky=guide with {Cleared=[291100391,291100393],PhaseStarted=40};
+        Check.Equal(0u,LocalRaidModule.PreyGuideTarget(sky,4,40,70));
+        Check.Equal(291100396u,LocalRaidModule.PreyGuideTarget(sky,4,79,80));
+        Check.Equal(0u,LocalRaidModule.PreyGuideTarget(sky,5,80,90));
+        Check.Equal(291100394u,LocalRaidModule.PreyGuideTarget(sky,4,95,100));
+        var nest=sky with {Cleared=[..sky.Cleared,291100394]};
+        Check.Equal(291100397u,LocalRaidModule.PreyGuideTarget(nest,5,105,110));
+        Check.Equal(0u,LocalRaidModule.PreyGuideTarget(nest,4,105,110));
+        return Task.CompletedTask;
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
         yield return ("Aeterna PVF real field battle, settlement and recovery",LocalDungeonSettlementTests.AeternaBattle);
         yield return ("Dark Dimension PVF gates, 239 mazes, trace and courtyard linked clears",LocalDungeonSettlementTests.DarkDimensionPvF);
         yield return ("Actual Luke and Anton ordinary selectors admit 27 reachable resource mazes and Siroco challenge clears nine stages",Actual);
+        yield return ("Classic raids PVF all Fiendwar and Prey mazes reach their native bosses",ClassicRaids);
+    }
+    private static Task ClassicRaids()
+    {
+        using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),
+            Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        ILocalDungeonCatalog catalog=new LocalDungeonCatalog(resources);
+        int count=0,rooms=0,bosses=0,warps=0;
+        var ids=Enumerable.Range(5350,9).Concat(Enumerable.Range(291100339,26))
+            .Concat(Enumerable.Range(4988,16)).Concat(Enumerable.Range(291100382,16))
+            .Select(id=>(uint)id).Where(LocalClassicRaidRun.IsMap).ToArray();
+        Check.Equal(65,ids.Length);
+        foreach(uint id in ids)
+        {
+            bool guide=id is >=5350 and <=5358 or >=291100382;
+            for(uint seed=0;seed<=6;seed++)
+            {
+                var maze=catalog.ClassicRaidDungeon(id,seed)??throw new InvalidDataException($"Missing raid maze {id}/{seed}");
+                if(seed!=0&&maze.MazeIndex==0)break;
+                Check.True(maze.Id==id&&maze.MazeIndex==seed&&maze.PartyLimit==(guide?1:4));
+                Check.True(maze is {MinimumLevel:95,EntryFatigueCost:0,RoomFatigueCost:0,DisableExperience:true,
+                    DisableDrops:true,DisableClearReward:true,UsesOrdinaryRewards:false,ResourceHash.Length:64});
+                Check.True(maze.SelectEnterDifficulty(0,0)!=null&&maze.SelectEnterDifficulty(0,2)!=null
+                    &&maze.SelectEnterDifficulty(0,1)==null);
+                var state=LocalDungeonState.Empty with {Definition=maze,Room=maze.Start};
+                foreach(var next in LocalDungeonNavigation.OrderedRooms(maze).Skip(1))
+                {
+                    var current=state.Room!;
+                    if(current.Monsters.Any(m=>m.BlocksRoom))
+                        Check.Throws<InvalidDataException>(()=>LocalDungeonNavigation.Destination(state,next.X,next.Y));
+                    state=state with {ClearedRooms=state.ClearedRooms.Add((current.X,current.Y))};
+                    var destination=LocalDungeonNavigation.Destination(state,next.X,next.Y);
+                    Check.True(destination==next&&destination.MapId!=0);
+                    state=state with {Room=destination};
+                }
+                Check.True(maze.IsBossRoom(state.Room!));
+                int targets=state.Room!.Monsters.Count(m=>m is {Type:3,Dummy:false,BlocksRoom:true,Code:>0});
+                Check.True(targets>0);
+                count++;rooms+=maze.Rooms.Length;bosses+=targets;warps+=maze.Warps.Length;
+            }
+        }
+        Check.Equal((166,485,169,12),(count,rooms,bosses,warps));
+        Check.True(catalog.ClassicRaidDungeon(5350,0)?.Start.MapId==292105625
+            &&catalog.ClassicRaidDungeon(5350,1)?.Start.MapId==59945);
+        foreach(uint other in new uint[]{5000,5346,291100383,400000016,400000032})
+            Check.True(catalog.ClassicRaidDungeon(other) is null);
+        return Task.CompletedTask;
     }
     private static Task SirocoLimits()
     {
@@ -116,7 +186,7 @@ internal static class LegacyRaidDungeonTests
         Check.True(catalog.GetForCharacter(201,400000016,player,0,[],2) is {EntryMaterialId:490007844,EntryMaterialCount:1,EntryFatigueCost:30});
         Check.True(catalog.GetForCharacter(49,530,player,0,[],3) is null);
         Check.True(catalog.GetForCharacter(49,530,unlocked,0,[],3) is {EntryMaterialId:10161610,EntryMaterialCount:20});
-        Check.True(catalog.GetForCharacter(49,530,unlocked,0,[],3)?.EntryOptions is {} dawn
+        Check.True(catalog.GetForCharacter(49,530,unlocked,0,[],3)?.EntryOptions is {DailyLimit:2} dawn
             &&dawn.Passes.Select(p=>p.Item).SequenceEqual(new uint[]{10306648,490703078,490704555,490013703,490013878}));
         var assault=all.Where(d=>d.Id is >=7320 and <=7336).ToArray();
         Check.True(assault.Length==11&&assault.All(d=>d.EntryOptions is {} opts
@@ -156,7 +226,10 @@ internal static class LegacyRaidDungeonTests
         using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),
             Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
         var quests=new LocalQuestCatalog(resources);quests.Prepare();
-        var catalog=new LocalDungeonCatalog(resources,quests);
+        var guild=new LocalGuildDungeon();
+        bool member=true;
+        var catalog=new LocalDungeonCatalog(resources,quests){Event2514Enabled=true,GuildOf=_=>member?1u:0u,
+            GuildDungeonUnlocked=(_,id)=>member&&guild.Open(id)};
         var boxes=new LocalPvfGiftBoxCatalog(resources);boxes.Prepare([10306645,10309333,490013691]);
         foreach(var (box,ticket,count) in new (uint,uint,uint)[]{(10306645,10306643,1),(10309333,10309332,3),(490013691,490013702,3)})
             Check.True(boxes.Get(box) is {RandomUse:true} definition&&definition.RandomPools.Any(p=>p.DrawCount==1
@@ -164,6 +237,114 @@ internal static class LegacyRaidDungeonTests
                 &&r.Template?.TemplateId==ticket&&r.Count==count&&r.UnavailableReason is null));
         var player=TownRouteCatalogTests.Character(100) with {Gameplay=LocalGameplayProfile.Empty with {Initialized=true}};
         CheckDiscovery(catalog,player);
+        var granted=player with {Gameplay=player.Gameplay with {Quests=player.Gameplay.Quests with
+            {Cleared=player.Gameplay.Quests.Cleared.SetItem(6146,1).SetItem(12380,1).SetItem(8709,1)}}};
+        var now=new DateTimeOffset(2026,12,17,6,0,0,TimeSpan.FromHours(8));
+        Check.True(!catalog.AvailableForCharacter(49,player).Contains(5340u));
+        Check.True(!catalog.AvailableForCharacter(49,granted).Contains(5341u));
+        Check.True(!catalog.AvailableForCharacter(193,player).Contains(LocalCountedDungeon.Revelation));
+        Check.True(!LocalCountedDungeon.Eligible(114,400000096,granted,false));
+        var disaster=Enumerable.Range(0,10).Select(i=>catalog.GetForCharacter(49,5340,granted,0,[],2,(uint)i)!).ToArray();
+        Check.Equal(10,disaster.Select(d=>(d.Id,d.MazeIndex)).Distinct().Count());
+        Check.True(disaster.All(d=>d is {Id:>=5341 and <=5345,Difficulty:2,Rooms.Length:12}));
+        Check.True(catalog.PreparedDefinitions().Count(d=>d.Id is >=5341 and <=5345&&d.AllowsOrdinaryMonsterDrops)==10);
+        Check.True(catalog.GetForCharacter(49,5340,granted,0,[],3) is null);
+        Check.Equal(33,Enumerable.Range(0,9).SelectMany(i=>catalog.GetForCharacter(114,400000096,granted,0,[],1,(uint)i)!.Rooms)
+            .Select(room=>room.MapId).Distinct().Count());
+        var night=catalog.GetForCharacter(193,100000548,granted,0,[],1)!;
+        Check.True(night is {PartyLimit:1,EntryFatigueCost:0,RoomFatigueCost:0,Rooms.Length:12,Warps.Length:4,RevelationRewards.Length:11});
+        var at=night.Rooms.Single(room=>room.X==5&&room.Y==3);
+        var portal=LocalDungeonState.Empty with {Definition=night,Room=at,ClearedRooms=[(5,3)]};
+        Check.Equal(100002021u,LocalDungeonNavigation.Destination(portal,1,2).MapId);
+        var fresh=new LocalAssetsSnapshot(Guid.NewGuid(),1,granted.Id,1,[]);
+        var sunday=LocalHarlemDaily.Read(fresh,now.AddDays(3));
+        Check.Equal(0,sunday.Weekday);
+        Check.Equal(0u,sunday.Choose(7327,0));
+        Check.Equal(7336u,sunday.Choose(7300,4));
+        Check.Equal(7326u,(sunday with {Assault=3}).Choose(7327,0));
+        Check.Equal(7320u,(sunday with {Assault=3,Weekday=1}).Choose(7327,0));
+        Check.Equal(0u,(sunday with {Assault=3,Hidden=1}).Choose(7327,0));
+        Check.Equal(0x10c,LocalHarlemModule.Dawn(sunday).Length);
+        var history=new LocalAbaddonHistory(granted.Id,"actor",fresh.Receipts);
+        foreach(var (id,cap) in new[]{(5341u,10),(100000548u,6),(400000096u,3),(8500u,6)})
+        {
+            var assets=fresh;
+            for(int i=0;i<cap;i++)
+            {
+                var stamp=now.AddDays(i/2);
+                var run=Guid.NewGuid();
+                Check.Equal(LocalDungeonRejection.None,LocalCountedDungeon.Check(id,assets,[history],stamp,run,out var entry));
+                assets=assets with {Receipts=assets.Receipts.Add(entry.Key,entry)};
+                if(i==1&&id==100000548)
+                {
+                    Check.Equal(LocalDungeonRejection.DailyEntriesExhausted,LocalCountedDungeon.Check(id,assets,[history],stamp,Guid.NewGuid(),out _));
+                    var clear=LocalCountedDungeon.CompleteRevelation(granted,assets,portal with {RunId=run,DungeonCleared=true,
+                        CharacterId=granted.Id},[history],stamp);
+                    Check.True(clear.Item3>0&&clear.Item2.Receipts.Count==assets.Receipts.Count+1);
+                }
+            }
+            var peer=history with {Character=(ushort)(granted.Id+1),Receipts=assets.Receipts};
+            Check.Equal(LocalDungeonRejection.WeeklyEntriesExhausted,LocalCountedDungeon.Check(id==5341?5345u:id,id==8500?assets:fresh,
+                [history,peer],now.AddDays(5),Guid.NewGuid(),out _));
+            Check.Equal(LocalDungeonRejection.None,LocalCountedDungeon.Check(id,assets,[history],now.AddDays(7),Guid.NewGuid(),out _));
+        }
+        Check.True(!catalog.AvailableForCharacter(37,player).Contains(8508u));
+        foreach(var gate in LocalGuildDungeon.Gates)
+        {
+            var map=catalog.GetForCharacter(37,gate.Id,player,0,[],2)!;
+            Check.True(map is {EntryFatigueCost:0,RoomFatigueCost:0,GuildOwner:1});
+            for(int count=0;count*gate.Increment<gate.Required*100;count++)guild.Clear(gate.Id,now);
+            if(gate.Id!=8508)continue;
+            var boss=map.Rooms.Single(map.IsBossRoom);
+            var run=LocalDungeonState.Empty with {Definition=map,Gate=37,Room=map.Rooms.Single(r=>r.MapId==33985)};
+            foreach(uint ward in new uint[]{33982,33984})
+            {
+                Check.Throws<InvalidDataException>(()=>LocalDungeonNavigation.Destination(run,boss.X,boss.Y));
+                var room=map.Rooms.Single(r=>r.MapId==ward);
+                Check.True(LocalDungeonCombatRules.UniquePassive(run,room,74090));
+                run=run with {ClearedRooms=run.ClearedRooms.Add((room.X,room.Y))};
+            }
+            Check.Equal(boss,LocalDungeonNavigation.Destination(run,boss.X,boss.Y));
+        }
+        member=false;
+        Check.True(!catalog.AvailableForCharacter(37,player).Contains(8500u));
+        var prey=player with {Town=118,Area=0,Gameplay=player.Gameplay with {Quests=player.Gameplay.Quests with
+            {Cleared=player.Gameplay.Quests.Cleared.SetItem(6211,1)}}};
+        Check.True(!catalog.AvailableForCharacter(203,player with {Town=118,Area=0}).Contains(400000032u));
+        Check.True(!catalog.AvailableForCharacter(203,prey with {Level=94}).Contains(400000032u));
+        foreach(uint id in Enumerable.Range(400000032,15).Select(n=>(uint)n))
+            Check.True(catalog.GetForCharacter(203,id,prey,0,[],2) is {EntryMaterialId:0,EntryFatigueCost:10,MinimumLevel:95});
+        foreach(var (gate,branches,length,pool) in new[]{(28,4,6,11),(42,2,7,8),(203,6,5,0)})
+        {
+            var plan=catalog.OrdinaryRoute(gate)!;
+            Check.Equal((branches,pool),(plan.Routes.Length,plan.Rewards.Length));
+            var seen=new HashSet<int>();
+            for(int day=0;day<branches;day++)
+            {
+                var instant=new DateTimeOffset(2026,12,17,6,0,0,TimeSpan.FromHours(8)).AddDays(day);
+                var assets=new LocalAssetsSnapshot(Guid.NewGuid(),1,prey.Id,1,[]);
+                var actor=prey;
+                for(int i=0;i<length;i++)
+                {
+                    var stage=plan.Next(assets,instant)!;
+                    seen.Add(stage.Branch);
+                    Check.Equal((i,plan.Routes[stage.Branch][i]),(stage.Index,stage.Dungeon));
+                    var map=catalog.GetForCharacter(gate,stage.Dungeon,actor,0,[],2)!;
+                    var run=LocalDungeonState.Empty with {CharacterId=actor.Id,RunId=Guid.NewGuid(),Gate=gate,Definition=map,DungeonCleared=true};
+                    string death="boss:"+run.RunId.ToString("N");
+                    Check.Throws<InvalidDataException>(()=>stage.Complete(actor,assets,run,death,instant));
+                    assets=assets with {Receipts=assets.Receipts.Add(death,new(death,"boss","clear"))};
+                    var clear=stage.Complete(actor,assets,run,death,instant);
+                    Check.Equal(stage.Last&&pool!=0,clear.Mail!=0);
+                    Check.Throws<InvalidDataException>(()=>stage.Complete(actor,clear.Assets,run,death,instant));
+                    assets=clear.Assets;
+                    actor=clear.Actor;
+                    Check.Equal(stage.NextDungeon,plan.Next(assets,instant)?.Dungeon??0);
+                }
+                Check.True(plan.Next(assets,instant) is null&&plan.Next(assets,instant.AddDays(1))?.Index==0);
+            }
+            Check.Equal(branches,seen.Count);
+        }
         var ids=new Dictionary<int,uint[]>
         {
             [28]=[9595,9596,9597,9599,9600,9601,9602,9603,9604,9605,9606,9607],

@@ -29,7 +29,14 @@ internal static class GiftOrdinaryAcquisitionTests
         void Reject(uint id,string text)=>Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(id,false,text,Hash));
         Reject(490014072,box+"[usable period]\n8\n");
         Reject(490014073,box+"[stack limit]\n2\n");
-        Reject(900101,box+"[usable period]\n7\n");
+        var repeated=LocalPvfGiftItemTemplates.Parse(900101,false,box+"[usable period]\n7\n[stack limit]\n1\n",Hash);
+        Check.Equal(7u*86400,repeated.RelativeLifetimeSeconds);Check.Equal(1u,repeated.StackLimit);
+        Reject(900101,box+"[usable period]\n9\n");
+        Reject(900101,box+"[stack limit]\n2\n");
+        const string weapon=header+"[equipment type]\n`[weapon]` 24\n[durability]\n40\n[usable period]\n2\n";
+        var copy=LocalPvfGiftItemTemplates.Parse(900102,true,weapon+"[usable period]\n2\n",Hash);
+        Check.Equal(2u*86400,copy.RelativeLifetimeSeconds);Check.Equal((ushort)40,copy.MaximumDurability);
+        Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(900102,true,weapon+"[usable period]\n3\n",Hash));
         Reject(490017646,header.Replace("level]\n1","level]\n0")+"[stackable type]\n`[waste]` 0\n");
         Reject(900101,header+"[stackable type]\n`[upgradable legacy]` 1\n[fix upgrade]\n0\n[int data]\n123 1000 1\n");
         const string ticket="[stackable type]\n`[etc]` 1\n[usable period]\n30\n[stack limit]\n1\n"

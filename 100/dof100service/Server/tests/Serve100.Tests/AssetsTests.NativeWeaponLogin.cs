@@ -9,8 +9,17 @@ namespace Serve100.Tests;
 
 internal static partial class AssetsTests
 {
-    private sealed class WeaponLoginOwner(LocalCharacter actor,LocalAssetsSnapshot inventory):ICommandExecutor
+    private sealed class WeaponLoginOwner(LocalCharacter actor,LocalAssetsSnapshot inventory):ICommandExecutor,ILocalAssetsStore
     {
+        public int Reads {get;private set;}
+        public Task<LocalAssetsSnapshot> ReadAssetsAsync(LocalAccountSnapshot expected,CancellationToken token)
+        {
+            Reads++;
+            return Task.FromResult(inventory with {Owner=expected.OwnerGuid});
+        }
+        public ValueTask<IPreparedLocalAssetsWrite> PrepareAssetsAsync(LocalAccountSnapshot expected,
+            LocalAssetsSnapshot before,LocalAssetsSnapshot next,CancellationToken token)=>throw new InvalidOperationException("Login changed a stable inventory");
+
         public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
         {
             var selected=new LocalAccountSnapshot("local",context.SessionId,1,LocalEntryPhase.Selected,[actor],actor);
@@ -20,8 +29,6 @@ internal static partial class AssetsTests
                 ObserveFrameCommand=>new LocalEntryOutcome(LocalEntryStatus.Selected,selected,true),
                 LocalGameplayInitializeCommand=>new LocalGameplayOutcome(LocalGameplayStatus.Unchanged,selected,null),
                 LocalTownSyncCommand=>new LocalEntryOutcome(LocalEntryStatus.TownLoading,loading,true),
-                LocalSharedMaterialImportCommand or LocalInventoryExpiryCommand=>new LocalAssetsOutcome(LocalAssetsStatus.Projected,
-                    loading,inventory with {Owner=context.SessionId},Apply:true),
                 LocalAdventureProgressCommand=>throw new NotSupportedException(), // This host has no adventure ledger.
                 _=>throw new InvalidOperationException(command.GetType().Name)
             };
@@ -44,7 +51,8 @@ internal static partial class AssetsTests
                     Stats=new LocalEntryTests.SyntheticTemplates().Get(0)!.Stats,
                     Gameplay=new([new(95,1,0)],new(0,13,0,0,144,156,20261014,100,80),LocalQuestState.Empty,true)
                 };
-                await using var owner=new GameSession(8,new WeaponLoginOwner(actor,inventory));
+                var login=new WeaponLoginOwner(actor,inventory);
+                await using var owner=new GameSession(8,new LocalAssetsExecutor(login,login));
                 await owner.SubmitAsync(new ObserveFrameCommand("Select"));
                 using var entry=new LocalEntryModule(new SqliteStateStore(Path.Combine(Program.Work,"weapon-login-unused.sqlite")),[],()=>0);
                 var routes=new RouteRegistry(LocalSkillsModule.Routes(LocalAssetsModule.Routes(entry.Routes())));
@@ -57,6 +65,7 @@ internal static partial class AssetsTests
                 },(_,_)=>ValueTask.CompletedTask);
                 Check.True(routes.TryGet(packet.Key,out var route));
                 await route.HandleAsync(packet,context,default);
+                Check.Equal(1,login.Reads);
                 int appearance=frames.FindIndex(p=>p.Opcode==2&&p.Body[0]==0);
                 int binding=frames.FindIndex(p=>p.Opcode==2&&p.Body[0]==1);
                 int skills=frames.FindIndex(p=>p.Opcode==19);
