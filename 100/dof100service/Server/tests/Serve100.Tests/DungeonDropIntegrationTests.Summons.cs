@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using System.Text.Json;
 using Serve100.Game;
 using Serve100.Infrastructure.Resources;
+using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
@@ -49,8 +50,8 @@ internal static partial class DungeonDropIntegrationTests
             Check.Bytes([0,0x92,1],(await LocalEntryTests.ReadExpected(reconnect,1,39,50)).Body);
             await Barrier(reconnect,51);Check.True(f.Run.DeadActors.IsEmpty);return;
         }
-        Check.Bytes(Convert.FromHexString("01410000796C0000481F0000"),(await LocalEntryTests.ReadExpected(socket,1,44,21)).Body);
-        await LocalEntryTests.ReadExpected(socket,0,13,21);
+        Check.Bytes(Convert.FromHexString("01410000796C0000481F000000000000"),(await LocalEntryTests.ReadExpected(socket,1,44,21)).Body);
+        Check.Bytes(LocalAssetsPackets.OrdinaryBagDelta(null,[],[65]),(await LocalEntryTests.ReadExpected(socket,0,14,21)).Body);
         Check.True(f.Run.NativeSummon is {Actor:0});Check.True(f.Assets.Items.IsEmpty);Check.Equal(1,f.Assets.Receipts.Count);
         byte[] notice=await Kill(socket,report,22,10);AssertGroundNotice(notice,402,id,0x01920001,1,ItemReward);
         Check.Equal((ushort)24,f.Run.NativeSummon!.Actor);Check.Equal(2,f.Assets.Receipts.Count);

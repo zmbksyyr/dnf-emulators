@@ -391,6 +391,25 @@ public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandE
     ILocalTalismanCatalog? talismans=null,Func<uint,bool>? isWhite=null) : ICommandExecutor
 {
     private readonly TimeProvider _time=time??TimeProvider.System;
+    // A held pickup key can target the same live drop on every request. Only
+    // reject a proven lack of room; never grant from this check. Any potential
+    // stack (including a shortcut) still goes through the complete planner.
+    private static bool ConsumablesFull(LocalAssetsSnapshot assets,LocalDungeonDropReward reward)
+    {
+        if(reward.Template is not {} item || !LocalItemQuickSlots.PreferOnGrant(item)
+            ||item.TemplateId==LocalExileRunePickup.Box||LocalSharedMaterialRules.TrySlot(item.TemplateId,out _)
+            ||LocalMedalInventory.Dedicated(item))return false;
+        int last=LocalItemRules.BagLastSlot(item,assets),free=last-item.FirstBagSlot+1;
+        if(assets.Items.Length<free)return false;
+        foreach(var row in assets.Items)
+        {
+            if(row.Location!=0)continue;
+            if(row.Template.TemplateId==item.TemplateId&&row.Count<item.StackLimit)return false;
+            if(row.Slot>=item.FirstBagSlot&&row.Slot<=last)free--;
+        }
+        return free==0;
+    }
+
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
         if(command is not LocalDungeonPickupCommand pickup)return await inner.ExecuteAsync(command,context,token);
@@ -421,8 +440,10 @@ public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandE
                 (inventory,assets)=await inventoryStore.ReadWeiyangRowsAsync(account,true,token);
                 if(assets is null)return Reject("Missing native Weiyang inventory");
             }
-            else if(assets is null||!assets.Current(account)||!run.GroundDrops.ContainsKey(pickup.ObjectKey)||assets.Receipts.ContainsKey(key))
+            else if(assets is null||!assets.Current(account)||published is null||assets.Receipts.ContainsKey(key))
                 assets=await store.ReadAssetsAsync(account,token);
+            else if(ConsumablesFull(assets,published.Reward))
+                return Reject(LocalAssetMutations.DestinationFullReason);
             token.ThrowIfCancellationRequested();
             LocalAssetsRules.Validate(assets,account);
             ushort actor=checked((ushort)(pickup.ObjectKey>>16));

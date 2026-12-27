@@ -17,7 +17,7 @@ C 表示客户端请求，N 表示服务端通知。状态按 S9A1 实际处理�
 | 奥兹玛竞拍 | 部分 | C1901、N2067/2068/2069 | 普通混沌 1 至 3 级，按 PVF 抽拍品。采用 3060 示例的 10% 费率。当前收盘统一扣款、发货及分红，与出价时托管有差异。结算时有参拍成员离线则该拍品无法成交。 | [竞拍](../../Server/src/Serve100.Host/LocalRaidAuctionModule.cs)、[拍品](../../Server/src/Serve100.Infrastructure/Resources/LocalDungeonCatalog.RaidAuction.cs) |
 | 普雷·伊希斯 | 部分 | C35/36、C15/16、N570/572/574/583/584 | 频道 50、团本类型 3。准备期登船、引导上翼到站进图、普通航线分配、圣地转二阶段、飞船血量和巢穴通关。普通模式按已开放地图选图。跨队巢穴贡献和原生翻牌待补。 | [引导入场](../../Server/src/Serve100.Host/LocalRaidModule.ClassicMotion.cs)、[战况](../../Server/src/Serve100.Protocol/LocalRaidPackets.Classic.cs) |
 | 超时空漩涡 | 部分 | C35/36、C15/16、C1546、N1511–1518、N584 | 频道 45、团本类型 2。引导分两条路线，普通有三路推进、基地失守、兵营恢复及黑白双界。按单队先后攻下两界处理，跨队同步、原生随机翻牌待补。 | [战场](../../Server/src/Serve100.Game/LocalClassicRaidRun.cs)、[行星](../../Server/src/Serve100.Game/LocalFiendPlanet.cs) |
-| 四团本专用药剂 | 部分 | C44、N13 | 已按道具和地下城编号限制使用、扣除库存。普雷和漩涡分别按各自的地图名单检查。 | [LocalRaidPotions](../../Server/src/Serve100.Game/LocalRaidPotions.cs)、[LocalPotionModule](../../Server/src/Serve100.Host/LocalPotionModule.cs) |
+| 四团本专用药剂 | 部分 | C44、N14（重放 N13） | 已按道具和地下城编号限制使用、扣除库存。普雷和漩涡分别按各自的地图名单检查。 | [LocalRaidPotions](../../Server/src/Serve100.Game/LocalRaidPotions.cs)、[LocalPotionModule](../../Server/src/Serve100.Host/LocalPotionModule.cs) |
 
 ## 验证范围
 

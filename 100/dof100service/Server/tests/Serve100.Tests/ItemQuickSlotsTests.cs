@@ -21,6 +21,7 @@ internal static class ItemQuickSlotsTests
         yield return("Item quick slots all six positions swaps split merge closed capacity and dedicated containers",Rules);
         yield return("Item quick slots ordinary weapon armor material quest and profession preserve identity across bag wear and cargo",AllTypesRules);
         yield return("Item quick slots acquisitions merge first then quick slots then bag with complete capacity and equipment policy",Acquisition);
+        yield return("Item quick slots full consumable pages merge reuse debits and relocate pickups without overlapping grants",FullConsumables);
         yield return("Inventory acquisition native delta replaces consumed slot preserves wallet and excludes movement replay and owner changes",Projection);
         yield return("Inventory acquisition mail real TCP delta rollback merge UID reopen and no false replay hint",CommerceIntegrationTests.AcquisitionMailTcp);
         yield return("Inventory acquisition equipment real TCP keeps native new-instance delta and replay full projection",CommerceIntegrationTests.AcquisitionEquipmentTcp);
@@ -60,7 +61,10 @@ internal static class ItemQuickSlotsTests
         }
         foreach(ushort slot in new ushort[]{0,1,2,9,64,97})Check.Throws<InvalidDataException>(()=>LocalAssetsRules.Plan(account,before,Move(slot)));
         var locked=LocalItemRules.WithItems(before,LocalItemRules.All(before).Select(r=>r.InstanceId==source.InstanceId?r with {Attributes=r.Attributes with {Locked=true}}:r));
-        Check.Throws<InvalidDataException>(()=>LocalAssetsRules.Plan(account,locked,Move(3)));
+        var movedLocked=LocalAssetsRules.Plan(account,locked,Move(3)).Next;
+        Check.True(LocalItemRules.Same(locked.Items.Single(r=>r.InstanceId==source.InstanceId) with {Slot=3},
+            movedLocked.Items.Single(r=>r.InstanceId==source.InstanceId)));
+        Check.Throws<InvalidDataException>(()=>LocalAssetMutations.Consume(account,locked,new LocalAssetDebit(source.InstanceId,1)));
         var material=source with {InstanceId=Guid.NewGuid(),Slot=121,Template=source.Template with {TemplateId=500,FirstBagSlot=121,LastBagSlot=176}};
         var materialBag=LocalItemRules.WithItems(before,LocalItemRules.All(before).Append(material));
         var materialMoved=LocalAssetsRules.Plan(account,materialBag,Move(3,121,500)).Next;
@@ -135,6 +139,36 @@ internal static class ItemQuickSlotsTests
         {
             var next=LocalAssetsRules.PlanGrant(account,empty,new LocalAssetGrant(special,1,new(0,0)));
             Check.Equal((ushort)3,LocalItemRules.All(next).Single().Slot);
+        }
+    }
+    private static async Task FullConsumables()
+    {
+        var f=await PotionTests.Fixture.Create();var account=f.F.Account;var before=f.F.Assets;
+        var source=LocalItemRules.All(before).Single(r=>r.Template.TemplateId==10);
+        var quick=source with {Slot=3,Count=98};
+        var grant=new LocalAssetGrant(source.Template,1,new(0,0));
+        var other=new LocalAssetGrant(PotionTests.Template(11),1,new(0,0));
+        foreach(ushort expansion in new ushort[]{0,8,16,24})
+        {
+            ushort last=(ushort)(96+expansion);
+            var rows=Enumerable.Range(65,32+expansion).Concat(Enumerable.Range(4,5))
+                .Select(i=>source with {InstanceId=Guid.NewGuid(),Slot=(ushort)i,Count=99}).Append(quick).ToArray();
+            var full=LocalItemRules.WithItems(before with {BagExpansion=expansion},rows);
+            var merged=LocalAssetsRules.PlanChange(account,full,[],[grant],new(),preferQuickSlots:false);
+            var retained=merged.Items.Single(r=>r.InstanceId==quick.InstanceId);
+            Check.Equal((ushort)3,retained.Slot);Check.Equal(99u,retained.Count);
+            Check.Throws<InvalidDataException>(()=>LocalAssetsRules.PlanGrant(account,full,grant,other));
+            Check.Equal(98u,full.Items.Single(r=>r.InstanceId==quick.InstanceId).Count);
+
+            var debit=rows.Single(r=>r.Slot==last);
+            var replacement=LocalAssetsRules.PlanChange(account,full,[new(debit.InstanceId,debit.Count)],[other],new());
+            Check.Equal(11u,replacement.Items.Single(r=>r.Slot==last).Template.TemplateId);
+            var free=LocalItemRules.WithItems(full,rows.Where(r=>r.Slot!=last && r.Slot!=65));
+            var pickup=LocalAssetsRules.PlanChange(account,free,[],[grant,other],new(),preferQuickSlots:false);
+            Check.True(!pickup.Items.Any(r=>r.Slot==3));
+            Check.True(LocalItemRules.Same(quick with {Slot=65,Count=99},pickup.Items.Single(r=>r.Slot==65)));
+            Check.Equal(11u,pickup.Items.Single(r=>r.Slot==last).Template.TemplateId);
+            Check.Throws<InvalidDataException>(()=>LocalAssetsRules.PlanChange(account,free,[],[grant,other with {Count=100}],new(),preferQuickSlots:false));
         }
     }
     private static async Task Projection()

@@ -147,7 +147,8 @@ internal static partial class CommerceIntegrationTests
             await Send(socket,19,move,821);await Expected(socket,1,19,821);await Expected(socket,0,13,821);await Expected(socket,0,14,821);await Expected(socket,0,2,821);
             Check.True(LocalItemRules.SameAssets(moved,await fixture.Store.ReadAssetsAsync(fixture.Account,default)));
             byte[] use=Convert.FromHexString("080000040302010A00000000000000");
-            await Send(socket,44,use,822);Check.Bytes(Convert.FromHexString("01080000040302010A000000"),(await Expected(socket,1,44,822)).Body);await Expected(socket,0,13,822);
+            await Send(socket,44,use,822);Check.Bytes(Convert.FromHexString("01080000040302010A00000000000000"),(await Expected(socket,1,44,822)).Body);
+            AssertPotionDelta((await Expected(socket,0,14,822)).Body,8,10,2);
             Check.Equal(2u,LocalItemRules.All(await fixture.Store.ReadAssetsAsync(fixture.Account,default)).Single(r=>r.InstanceId==original.InstanceId).Count);
             await Send(socket,44,use,822);Check.Equal((byte)0,(await Expected(socket,1,44,822)).Body[0]);await Expected(socket,0,13,822);
             // The final two units are discarded to prove clearing a quick position.
@@ -169,7 +170,8 @@ internal static partial class CommerceIntegrationTests
         foreach(ushort sequence in new ushort[]{828,829,830})
         {
             await Send(reconnect,44,Convert.FromHexString("040000040302010D00000000000000"),sequence);
-            Check.Equal((byte)1,(await Expected(reconnect,1,44,sequence)).Body[0]);await Expected(reconnect,0,13,sequence);
+            Check.Equal((byte)1,(await Expected(reconnect,1,44,sequence)).Body[0]);
+            AssertPotionDelta((await Expected(reconnect,0,14,sequence)).Body,4,sequence==830?uint.MaxValue:13u,(uint)(830-sequence));
             var rows=LocalItemRules.All(await fixture.Store.ReadAssetsAsync(fixture.Account,default));
             if(sequence==830)Check.True(rows.All(r=>r.InstanceId!=lastUid));
             else Check.Equal((uint)(830-sequence),rows.Single(r=>r.InstanceId==lastUid).Count);
