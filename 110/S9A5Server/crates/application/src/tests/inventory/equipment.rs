@@ -226,6 +226,69 @@ fn equipped_fame_is_shared_by_roster_town_and_channel_handoff() {
 }
 
 #[test]
+fn equipment_and_avatar_emblem_fame_follow_client_templates() -> anyhow::Result<()> {
+    use wire::sockets::{AVATAR_INLAY, INLAY};
+
+    let mut app = App::fixture(Path::new(":memory:"), None)?;
+    let items = &mut app.resources.items;
+    items.append_debug_items(
+        br#"[
+        {"template":500,"name":"Coat","max_stack":1,"equipment_slot":2,"socket_colors":[4,1],
+         "client_equipment":{"template":811500,"durability":48}},
+        {"template":506,"name":"Avatar","max_stack":1,"equipment_slot":3,"socket_colors":[4,1],
+         "client_equipment":{"template":811506,"avatar_ability":9}},
+        {"template":502,"name":"Green emblem","max_stack":1,"client_material":811502,
+         "bag_page":"emblems","socket_material":{"mask":4},"fame":46},
+        {"template":811502,"name":"Other green emblem","max_stack":1,"client_material":811504,
+         "bag_page":"emblems","socket_material":{"mask":4},"fame":99},
+        {"template":503,"name":"Small green emblem","max_stack":1,"client_material":811503,
+         "bag_page":"emblems","socket_material":{"mask":4},"fame":12}
+    ]"#,
+    )?;
+    app.db.edit_assets(1, 0, |assets, _| {
+        assets.grant(items.get(500)?, 1, json!({"sockets":[-1,-1]}))?;
+        for id in [506, 502, 503] {
+            assets.grant(items.get(id)?, 1, Value::Null)?;
+        }
+        Ok(())
+    })?;
+    let (mut session, _) = crate::tests::login(&app, 11, 0);
+    let mut coat = charm_move(9, 811500, 3, 14, 0);
+    let mut avatar = charm_move(0, 811506, 3, 3, 0);
+    avatar[0] = 1;
+    for movement in [&mut coat, &mut avatar] {
+        movement[7] = 1;
+        let worn = app.dispatch(&mut session, 19, movement, 1)?;
+        assert!(worn.contains(&wire::character::fame(1, 0)));
+    }
+    for (op, slot, gear, source, emblem, fame) in [
+        (INLAY, 14u16, 811500u32, 289u16, 811502u32, 46),
+        (AVATAR_INLAY, 3, 811506, 290, 811503, 58),
+    ] {
+        let mut inlay = Vec::new();
+        if op == AVATAR_INLAY {
+            inlay.push(3);
+        }
+        inlay.extend(slot.to_le_bytes());
+        inlay.extend(gear.to_le_bytes());
+        inlay.push(1);
+        inlay.extend(source.to_le_bytes());
+        inlay.extend(emblem.to_le_bytes());
+        let socket = inlay.len();
+        inlay.extend([1, 0]);
+        let before = app.db.assets(1)?;
+        assert!(app.dispatch(&mut session, op, &inlay, 2).is_err());
+        assert_eq!(app.db.assets(1)?, before);
+        inlay[socket] = 0;
+        let applied = app.dispatch(&mut session, op, &inlay, 2)?;
+        assert!(applied.contains(&wire::character::fame(1, fame)));
+    }
+    let (_, entered) = crate::tests::login(&app, 11, 0);
+    assert!(entered.contains(&wire::character::fame(1, 58)));
+    Ok(())
+}
+
+#[test]
 fn charm_shortcut_move_is_atomic_and_reads_back_through_main_inventory() {
     use game::inventory::Position;
 
