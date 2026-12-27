@@ -1,4 +1,93 @@
 use super::*;
+
+#[test]
+fn growth_reward_keeps_force_trade_attach_through_wear_and_repair() -> anyhow::Result<()> {
+    use crate::session::Scene;
+
+    let mut app = crate::tests::app();
+    app.resources.items.append_debug_items(br#"[
+        {"template":121,"name":"Coat","max_stack":1,"equipment_slot":2,"bind_on_equip":true,
+         "client_equipment":{"template":811121,"durability":3,"fixed_growth":[1,2,3,4],"initial_growth_exp":100},
+         "repair":{"grade":1,"price":60,"rate":0.5}}
+    ]"#)?;
+    let coat = app.resources.items.get(121)?;
+    let before = app.db.assets(2)?;
+    for invalid in [
+        json!({"force_trade_attach":false}),
+        json!({"force_trade_attach":1,"fixed_growth":[1,2,3,4]}),
+        json!({"force_trade_attach":true,"unknown":1}),
+        json!({"force_trade_attach":true,"fixed_growth":[1,0,3,4]}),
+    ] {
+        assert!(
+            app.db
+                .edit_assets(2, before.revision, |assets, _| {
+                    assets.grant(coat, 1, invalid)
+                })
+                .is_err()
+        );
+        assert_eq!(app.db.assets(2)?, before);
+    }
+
+    let flag = json!({"force_trade_attach":true});
+    let mut expected = app.db.edit_assets(2, before.revision, |assets, _| {
+        assets.gold = 6;
+        assets.grant(coat, 1, flag.clone())
+    })?;
+    let item = expected
+        .items
+        .iter_mut()
+        .find(|item| item.template == 121)
+        .unwrap();
+    assert_eq!(item.fixed_growth(), Some([1, 2, 3, 4]));
+    assert_eq!(item.growth_exp(), 100);
+    assert_eq!(item.metadata["force_trade_attach"], true);
+    assert!(!item.bound());
+    item.metadata["bound"] = true.into();
+
+    let (mut session, _) = crate::tests::login(&app, 91, 1);
+    app.dispatch(&mut session, 19, &charm_move(9, 811121, 3, 14, 0), 0)?;
+    session.scene = Scene::Island;
+    session.island.stage = game::legions::Stage::Fighting;
+    let wear = app.dispatch(&mut session, 48, &[14], 0)?;
+    let check = |row: &[u8]| {
+        assert_eq!((row[0x59], row[0x5e]), (1, 1));
+        assert_eq!(&row[0x9a..0xa2], &[1, 0, 2, 0, 3, 0, 4, 0]);
+        assert_eq!(&row[0xa7..0xaf], &100u64.to_le_bytes());
+    };
+    assert_eq!(wire::u16at(&wear[0].body, 14)?, 2);
+    check(&wear[0].body[3..]);
+    session.scene = Scene::Town;
+    app.dispatch(&mut session, 23, &[3, 14, 0, 255, 255, 0, 0, 0], 0)?;
+    let removed = app.dispatch(&mut session, 19, &charm_move(9, 0, 3, 14, 811121), 0)?;
+    let row = removed[1].body[5..]
+        .chunks_exact(203)
+        .find(|row| row[..2] == [9, 0])
+        .unwrap();
+    check(row);
+    assert_eq!(wire::u16at(row, 11)?, 3);
+    let saved = app.db.assets(2)?;
+    assert_eq!(saved.gold, 0);
+    assert_eq!(saved.items, expected.items);
+
+    // 自定义候选池不通过调试物品配置加载，直接在独立资产快照验证抽样。
+    let mut custom = coat.clone();
+    custom.client_equipment.as_mut().unwrap().fixed_growth = None;
+    custom.custom_options = Some(serde_json::from_value(json!([
+        {"Fixed":11}, {"Random":[[12,1]]}, {"Fixed":13}, {"Random":[[14,1]]}
+    ]))?);
+    let mut preview = before;
+    preview.grant(&custom, 1, flag)?;
+    let item = preview
+        .items
+        .iter()
+        .find(|item| item.template == 121)
+        .unwrap();
+    assert_eq!(item.fixed_growth(), Some([11, 12, 13, 14]));
+    assert_eq!(item.growth_exp(), 100);
+    assert_eq!(item.metadata["force_trade_attach"], true);
+    Ok(())
+}
+
 #[test]
 fn combat_wear_and_town_repair_preserve_equipment_and_gold() {
     use crate::session::Scene;

@@ -316,7 +316,7 @@ fn fixed_growth(metadata: &Value) -> Option<[u16; 4]> {
         fields.iter().all(|(key, value)| match key.as_str() {
             "fixed_growth" => true,
             "growth_exp" => value.is_u64(),
-            "bound" => value.as_bool() == Some(true),
+            "bound" | "force_trade_attach" => value.as_bool() == Some(true),
             "reinforcement" => value.as_u64().is_some_and(|level| level <= 31),
             "forging" => value.as_u64().is_some_and(|level| (1..=8).contains(&level)),
             "dimensional" => value.as_u64().is_some_and(|kind| (1..=4).contains(&kind)),
@@ -688,9 +688,19 @@ impl Assets {
         let fixed = definition
             .client_equipment
             .and_then(|gear| gear.fixed_growth);
-        let custom = definition.custom_options.as_ref();
-        let metadata = match (metadata.is_null(), fixed) {
-            (true, Some(options)) => Self::growth_metadata(options, initial),
+        let force_attach = metadata.as_object().is_some_and(|fields| {
+            fields.len() == 1 && fields.get("force_trade_attach") == Some(&Value::Bool(true))
+        });
+        let initialize = metadata.is_null() || force_attach;
+        let growth = |options| {
+            let mut state = Self::growth_metadata(options, initial);
+            if force_attach {
+                state["force_trade_attach"] = true.into();
+            }
+            state
+        };
+        let metadata = match (initialize, fixed) {
+            (true, Some(options)) => growth(options),
             (false, _) if definition.has_growth_options() => {
                 ensure!(
                     fixed_growth(&metadata)
@@ -701,6 +711,10 @@ impl Assets {
             }
             _ => metadata,
         };
+        let custom = definition
+            .custom_options
+            .as_ref()
+            .filter(|_| initialize && fixed.is_none());
         let mut remaining = quantity;
         let (container, slots) = storage(definition);
         if self.shared_materials
@@ -746,13 +760,13 @@ impl Assets {
             let position = Position { container, slot };
             if self.index(position).is_none() {
                 let quantity = definition.max_stack.min(remaining);
-                let item_metadata = if let Some(pool) = custom.filter(|_| metadata.is_null()) {
+                let item_metadata = if let Some(pool) = custom {
                     let options = pool.select(|limit| {
                         let random = getrandom::u64()
                             .map_err(|error| anyhow::anyhow!("无法获得词条随机值 {error}"))?;
                         Ok(((u128::from(random) * u128::from(limit)) >> 64) as u64)
                     })?;
-                    Self::growth_metadata(options, initial)
+                    growth(options)
                 } else {
                     metadata.clone()
                 };
