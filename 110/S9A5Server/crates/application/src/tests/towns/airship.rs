@@ -34,11 +34,11 @@ fn v50_airship_reward_boards_and_delivers_quest() -> Result<()> {
     let towns = &app.resources.town_shops;
     assert!(towns.airship_arrival(94, &[13594], &[]).is_none());
     assert!(towns.airship_arrival(93, &[13595], &[]).is_none());
-    let quest = |s: &mut Session, op: u16, q: u16, tail: &[u8]| -> Result<()> {
+    let quest = |s: &mut Session, op: u16, q: u16, tail: &[u8], now| -> Result<()> {
         let mut body = op.to_le_bytes().to_vec();
         body.extend(q.to_le_bytes());
         body.extend(tail);
-        let packets = app.dispatch(s, op, &body, 100)?;
+        let packets = app.dispatch(s, op, &body, now)?;
         assert!(
             packets
                 .iter()
@@ -56,12 +56,15 @@ fn v50_airship_reward_boards_and_delivers_quest() -> Result<()> {
         Ok(())
     };
     let claim = [255, 255, 1, 0, 255, 255];
-    quest(&mut s, 31, 13595, &[])?;
+    quest(&mut s, 31, 13595, &[], 100)?;
     visit(&mut s, 20, 2, 531, 243)?;
-    quest(&mut s, 33, 13595, &[0; 5])?;
+    quest(&mut s, 33, 13595, &[0; 5], 100)?;
     visit(&mut s, 6, 0, 1328, 191)?;
-    quest(&mut s, 34, 13595, &claim)?;
-    quest(&mut s, 31, 12122, &[])?;
+    quest(&mut s, 34, 13595, &claim, 100)?;
+    quest(&mut s, 31, 12122, &[], 100)?;
+    let key = quest_progress_id(12122);
+    let pending = app.db.progress(id, key)?;
+    assert!(pending.accepted && !pending.claimed && pending.completed == 0);
     let assets = app.db.assets(id)?;
     let item = assets
         .items
@@ -69,10 +72,14 @@ fn v50_airship_reward_boards_and_delivers_quest() -> Result<()> {
         .find(|item| item.template == 10312154)
         .context("未获得飞船通讯器")?;
     let slot = wire::inventory::client_bag_slot(item).context("通讯器没有客户端槽")?;
+    assert!(quest(&mut s, 33, 12122, &[0; 5], 100).is_err());
+    assert_eq!(app.db.progress(id, key)?, pending);
     let mut body = [0; 19];
     body[..2].copy_from_slice(&slot.to_le_bytes());
     body[7..11].copy_from_slice(&236u32.to_le_bytes());
     assert!(app.dispatch(&mut s, 507, &body, 101).is_err());
+    assert!(quest(&mut s, 33, 12122, &[0; 5], 101).is_err());
+    assert_eq!(app.db.progress(id, key)?, pending);
     assert_eq!(app.db.assets(id)?, assets);
     assert_eq!(s.town_region(), Some((6, 0)));
     body[7..11].copy_from_slice(&233u32.to_le_bytes());
@@ -93,7 +100,7 @@ fn v50_airship_reward_boards_and_delivers_quest() -> Result<()> {
     assert_eq!(packets[1], s.loc.area_update(id));
     assert_eq!(packets[2], s.loc.users(id));
     assert_eq!(packets[3].id, 5);
-    assert_eq!(app.db.progress(id, quest_progress_id(12122))?.completed, 0);
+    assert_eq!(app.db.progress(id, key)?, pending);
     let boarded = app.db.assets(id)?;
     assert_eq!(assets.items, boarded.items);
     assert_eq!(boarded.cooldowns[&10312154], 104);
@@ -104,13 +111,35 @@ fn v50_airship_reward_boards_and_delivers_quest() -> Result<()> {
         [wire::a(507, [0, 19, 0, lo, hi, 0, 233, 0, 0, 0])]
     );
     assert_eq!(app.db.assets(id)?, boarded);
-    quest(&mut s, 33, 12122, &[0; 5])?;
-    quest(&mut s, 34, 12122, &claim)?;
-    assert!(app.db.progress(id, quest_progress_id(12122))?.claimed);
+
+    // 登船与任务确认之间重登，冷却结束后在船上走动仍可确认。
+    let (mut s, _) = login(&app, 11, 1);
+    assert_eq!(s.town_position(), Some(destination));
+    assert_eq!(app.db.progress(id, key)?, pending);
+    let moved = resources::TownSpawn { x: destination.x - 1, ..destination };
+    let mut movement = moved.x.to_le_bytes().to_vec();
+    movement.extend(moved.y.to_le_bytes());
+    movement.push(3);
+    app.dispatch(&mut s, 35, &movement, 105)?;
+    assert_eq!(s.town_position(), Some(moved));
+    quest(&mut s, 33, 12122, &[0; 5], 105)?;
+    let confirmed = app.db.progress(id, key)?;
+    assert_eq!(confirmed.completed, 1);
+    assert!(!confirmed.claimed);
+    quest(&mut s, 34, 12122, &claim, 105)?;
+    let claimed = app.db.progress(id, key)?;
+    assert!(claimed.claimed);
+    let rewarded = app.db.assets(id)?;
+    let grown = app.db.get(id)?;
     let mut resumed = Session::new(11, 33102);
     dispatch(&app, &mut resumed, 1, b"\x05\0\0\x0010001");
     dispatch(&app, &mut resumed, 4, &1u16.to_le_bytes());
     dispatch(&app, &mut resumed, 666, &[]);
     assert_eq!(resumed.town_position(), Some(destination));
+    quest(&mut resumed, 34, 12122, &claim, 106)?;
+    assert_eq!(app.db.progress(id, key)?, claimed);
+    assert_eq!(app.db.assets(id)?, rewarded);
+    let after = app.db.get(id)?;
+    assert_eq!((after.level, after.experience), (grown.level, grown.experience));
     Ok(())
 }

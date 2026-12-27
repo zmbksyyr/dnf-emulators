@@ -191,7 +191,21 @@ impl App {
                     == quests::DeliveryTrigger::Meet)
                     .then_some(definition.complete_npc)
                     .flatten(),
-                Objective::UseItem(_) => None,
+                Objective::UseItem(template) => {
+                    // 只核对首次确认。已登船的角色可能重登或在船内移动，冷却和精确坐标都不是进度凭据。
+                    let towns = &self.resources.town_shops;
+                    if progress.completed < entry.target
+                        && let Some(item) = towns.airship_items.get(&template)
+                    {
+                        ensure!(
+                            session.channel == 11 && level >= item.minimum_level
+                                && towns.airship_arrival(level, &completed, &active)
+                                    .is_some_and(|place| session.in_town_region(place.town, place.area)),
+                            "尚未到达任务飞船区域"
+                        );
+                    }
+                    None
+                }
                 Objective::Battle(_) | Objective::Collect { .. } => definition.complete_npc,
                 Objective::ReachTown(ref range) => {
                     ensure!(
