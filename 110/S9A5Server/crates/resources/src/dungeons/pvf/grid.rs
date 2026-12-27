@@ -3,10 +3,23 @@ use super::*;
 // 同格多图、多入口与普通末房多首领共用。难度及专属玩法的字段也可出现在末个迷宫之后。
 pub(super) fn require_normal(
     archive: &mut Archive,
-    normal_fame: &mut Option<BTreeMap<u32, bool>>,
+    normal_fame: &mut Option<BTreeMap<u32, Option<u32>>>,
     dungeon: u32,
     fields: &[(&str, &[Token])],
 ) -> Result<()> {
+    ensure!(
+        normal_requirement(archive, normal_fame, dungeon, fields)? == 0,
+        "普通档名望条件非零"
+    );
+    Ok(())
+}
+
+pub(super) fn normal_requirement(
+    archive: &mut Archive,
+    normal_fame: &mut Option<BTreeMap<u32, Option<u32>>>,
+    dungeon: u32,
+    fields: &[(&str, &[Token])],
+) -> Result<u32> {
     ensure!(ordinary(fields), "普通档未开放或需要专用副本规则");
     let allowed = match normal_fame {
         Some(ids) => ids,
@@ -15,13 +28,16 @@ pub(super) fn require_normal(
             normal_fame.insert(read_normal_fame(&tokens))
         }
     };
-    ensure!(
-        allowed.get(&dungeon).copied().unwrap_or_else(|| !fields
+    match allowed.get(&dungeon) {
+        Some(Some(required)) => Ok(*required),
+        None if !fields
             .iter()
-            .any(|(tag, _)| *tag == "[enter limit anti evil]")),
-        "普通档名望条件未确认或非零"
-    );
-    Ok(())
+            .any(|(tag, _)| *tag == "[enter limit anti evil]") =>
+        {
+            Ok(0)
+        }
+        _ => bail!("普通档名望条件未确认"),
+    }
 }
 
 fn ordinary(fields: &[(&str, &[Token])]) -> bool {
@@ -83,7 +99,7 @@ fn ordinary(fields: &[(&str, &[Token])]) -> bool {
 }
 
 // 记录每个有普通声明的副本。缺项和已声明但不能准入必须分开，剧情、频道和特定模式不能替代普通档。
-fn read_normal_fame(tokens: &[Token]) -> BTreeMap<u32, bool> {
+fn read_normal_fame(tokens: &[Token]) -> BTreeMap<u32, Option<u32>> {
     let fields = sections(tokens).collect::<Vec<_>>();
     let mut result = BTreeMap::new();
     for block in fields.split(|(tag, _)| *tag == "[specific info]").skip(1) {
@@ -95,7 +111,7 @@ fn read_normal_fame(tokens: &[Token]) -> BTreeMap<u32, bool> {
         }
         let ids = field(block, "[dungeon index]");
         let (pairs, rest) = field(block, "[difficult]").as_chunks::<2>();
-        let mut seen = BTreeSet::new();
+        let mut seen = BTreeMap::new();
         let valid = end.is_some()
             && rest.is_empty()
             && count("[difficult]") == 1
@@ -107,19 +123,19 @@ fn read_normal_fame(tokens: &[Token]) -> BTreeMap<u32, bool> {
                 else {
                     return false;
                 };
-                seen.insert(kind)
-                    && fame.kind == 0
-                    && fame.value >= 0
-                    && (kind != "normal" || fame.value == 0)
-            })
-            && seen.contains("normal");
+                fame.kind == 0 && fame.value >= 0 && seen.insert(kind, fame.value as u32).is_none()
+            });
+        let normal = seen.get("normal").copied().filter(|_| valid);
         for id in block
             .iter()
             .filter(|(tag, _)| *tag == "[dungeon index]")
             .flat_map(|(_, ids)| ids.iter().filter_map(positive))
         {
             // 冲突声明不降为零门槛。
-            *result.entry(id).or_insert(true) &= valid;
+            let entry = result.entry(id).or_insert(normal);
+            if *entry != normal {
+                *entry = None;
+            }
         }
     }
     result

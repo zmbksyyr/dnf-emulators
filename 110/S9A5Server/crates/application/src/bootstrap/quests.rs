@@ -17,6 +17,8 @@ pub(crate) struct QuestIndex {
     /// 最低等级、名望门槛和主线标记，按等级排序并合并相同条件。
     pub(crate) fame_requirements: BTreeSet<(u8, u32, bool)>,
     pub(crate) collection_kills: BTreeMap<(u32, u32), Vec<u32>>,
+    /// 任务道具模板对应唯一发奖任务、携物交付任务和最低保留量。
+    pub(crate) story_delivery_materials: BTreeMap<u32, (u16, u16, u32)>,
 }
 
 fn battle_enemies(route: &SoloDungeon) -> impl Iterator<Item = &resources::dungeons::Monster> {
@@ -189,6 +191,15 @@ impl QuestIndex {
                         .complete_npc
                         .is_none_or(|npc| town_shops.places_npc(npc)))
         });
+        let mut story_delivery_materials = native_quests.story_delivery_materials();
+        // 本次装配额外指定了掉落或进度奖励时，该模板已有其他来源。
+        if !story_delivery_materials.is_empty() {
+            for actor in solo_dungeons.values().flatten().flat_map(battle_enemies) {
+                for item in &actor.drops {
+                    story_delivery_materials.remove(&item.template);
+                }
+            }
+        }
         let mut collection_kills = BTreeMap::<_, Vec<_>>::new();
         let mut register = |id, sources: &[MonsterReward]| {
             for source in sources {
@@ -201,8 +212,12 @@ impl QuestIndex {
             }
         };
         for entry in milestones.definitions() {
+            for reward in &entry.items {
+                story_delivery_materials.remove(&reward.template);
+            }
             if let Some(collection) = &entry.collection {
                 for source in &collection.sources {
+                    story_delivery_materials.remove(&source.template);
                     ensure!(
                         solo_dungeons.get(&source.dungeon).is_some_and(|routes| has_kill_target(routes, source.monster)),
                         "进度 {} 的收集来源不在副本路线内",
@@ -296,6 +311,7 @@ impl QuestIndex {
             practice_milestones,
             client_quests,
             collection_kills,
+            story_delivery_materials,
         })
     }
 }

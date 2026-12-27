@@ -61,10 +61,15 @@ impl App {
             };
             let mut packets = vec![wire::town::stackable_action_success(body)];
             packets.extend(crate::projection::towns::location(next.loc, id));
+            let fame = role.fame(
+                &self.resources.catalog,
+                &self.resources.items,
+                assets.fame_equipment(),
+            );
             packets.extend(self.town_move_permissions(
                 s,
                 &mut next,
-                Some((&completed, &active)),
+                Some((&completed, &active, fame)),
             )?);
             Ok(packets)
         })?;

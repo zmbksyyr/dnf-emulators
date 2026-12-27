@@ -48,6 +48,9 @@ pub struct Experience {
     pub score: Option<u8>,
     pub rating: u64,
     pub potion: u64,
+    /// 普通清场当时的药剂增幅。零表示明确无药效，缺项保留旧档和即时结算语义。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clear_potion_bp: Option<u32>,
     pub adventure: u64,
     pub pc_room: u64,
     pub black_diamond: u64,
@@ -83,6 +86,17 @@ pub struct Rules<'a> {
 }
 
 impl Experience {
+    fn potion_at(role: &Role, at: u64) -> u32 {
+        role.clear_potion
+            .filter(|p| at < p.expires_at)
+            .map_or(0, |p| p.basis_points)
+    }
+
+    pub fn capture_clear_potion(&mut self, role: &Role, at: u64) {
+        self.clear_potion_bp
+            .get_or_insert_with(|| Self::potion_at(role, at));
+    }
+
     pub fn empty(&self) -> bool {
         self == &Self::default()
     }
@@ -201,9 +215,8 @@ impl Experience {
                 ..
             } => {
                 credit(&mut self.clear, 10_000);
-                if let Some(potion) = role.clear_potion.filter(|p| at < p.expires_at) {
-                    credit(&mut self.potion, potion.basis_points);
-                }
+                let potion_bp = self.clear_potion_bp.unwrap_or_else(|| Self::potion_at(role, at));
+                credit(&mut self.potion, potion_bp);
                 credit(
                     &mut self.adventure,
                     lookup(&table.adventure, benefits.adventure_level),

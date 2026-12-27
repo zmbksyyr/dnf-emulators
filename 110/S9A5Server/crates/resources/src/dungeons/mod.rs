@@ -53,6 +53,9 @@ pub struct SoloDungeon {
     pub selection: u32,
     #[serde(default)]
     pub minimum_level: u8,
+    /// 由原生普通档名望表确认。选图许可和实际入场均需复核。
+    #[serde(skip)]
+    pub minimum_fame: u32,
     #[serde(default)]
     pub maze: u8,
     pub rooms: Vec<Arc<Room>>,
@@ -287,8 +290,13 @@ impl SoloDungeon {
             || !self.entrance.active_quests.is_empty()
     }
 
+    /// 未提供角色装备快照时，只能确认零名望门槛的路线。
     pub fn allows_entry(&self, level: u8, completed: &[u32], active: &[u32]) -> bool {
-        level >= self.minimum_level && self.entrance.allows(completed, active)
+        self.allows_entry_with_fame(level, completed, active, 0)
+    }
+
+    pub fn allows_entry_with_fame(&self, level: u8, completed: &[u32], active: &[u32], fame: u32) -> bool {
+        level >= self.minimum_level && fame >= self.minimum_fame && self.entrance.allows(completed, active)
     }
 
     /// 只供原结算现场恢复。交付后仍要按真实任务状态检查城镇门和选图前置。

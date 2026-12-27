@@ -244,7 +244,11 @@ impl App {
                             .map(|states| self.active_quest_rows(states, Some(assets)))
                             .transpose()?;
                         before = Some((locks, prior, shortcut.then(|| fame(assets))));
-                        operations::discard_items(&discard, assets, &self.resources.items)
+                        operations::discard_items(&discard, assets, &self.resources.items)?;
+                        if let Some(states) = &states {
+                            self.check_story_material_discard(&role, states, assets, &discard)?;
+                        }
+                        Ok(())
                     })?;
                     let (previous_locks, prior, prior_fame) =
                         before.context("缺少丢弃前的角色状态")?;

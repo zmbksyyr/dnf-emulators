@@ -230,7 +230,13 @@ impl App {
                 _ => anyhow::bail!("无效任务命令"),
             };
             states.insert(entry.id, saved);
-            if inventory_state.is_none() && self.quest_assets_needed(&role, &states) {
+            let refresh_permissions = matches!(op, 31 | 32 | 34)
+                && session.scene == Scene::Town
+                && session.channel == 11
+                && !self.resources.solo_dungeons.is_empty();
+            let gate_fame = refresh_permissions
+                && self.solo_routes_here(&next, None).iter().any(|route| route.minimum_fame != 0);
+            if inventory_state.is_none() && (gate_fame || self.quest_assets_needed(&role, &states)) {
                 inventory_state = Some(tx.assets()?);
             }
             let assets = inventory_state.as_ref();
@@ -295,15 +301,17 @@ impl App {
                     packets.extend(self.equipment_actors(&next, assets, fame)?);
                 }
             }
-            if matches!(op, 31 | 32 | 34)
-                && session.scene == Scene::Town
-                && session.channel == 11
-                && !self.resources.solo_dungeons.is_empty()
-            {
-                packets.push(self.solo_permissions_with_quests(
+            if refresh_permissions {
+                let fame = if gate_fame {
+                    self.quest_fame(&role, assets.context("缺少副本名望装备快照")?)
+                } else {
+                    0
+                };
+                packets.push(self.solo_permissions_with_state(
                     &next,
                     &quests.completed,
                     &quests.active,
+                    fame,
                 )?);
             }
             if matches!(op, 31 | 32 | 34) {

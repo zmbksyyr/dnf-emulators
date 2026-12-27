@@ -18,6 +18,7 @@ fn settlement_detail_rows_reconcile_with_the_client_totals() {
         score: Some(88),
         rating: 10,
         potion: 11,
+        clear_potion_bp: Some(5000),
         adventure: 12,
         pc_room: 13,
         black_diamond: 14,
