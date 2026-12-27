@@ -261,6 +261,14 @@ impl App {
             .map(resources::dungeons::ExperienceTables::load)
             .transpose()?
             .unwrap_or_default();
+        let benefits = if config.dungeon_benefits.is_empty() {
+            None
+        } else {
+            Some(Arc::new(game::dungeons::benefits::Schedule::new(
+                &config.dungeon_benefits,
+                &experience,
+            )?))
+        };
         let mut solo_dungeons = BTreeMap::<u32, Vec<SoloDungeon>>::new();
         let mut loader = archive.as_mut().map(|archive| {
             resources::dungeons::DungeonLoader::new(
@@ -548,16 +556,24 @@ impl App {
             starter_weapons,
         });
         let wire = Arc::new(wire);
-        let view = |db| Self {
-            shared_materials: config.shared_materials,
-            debug_epic_level_top_up: cfg!(any(debug_assertions, test))
-                && config.features.debug_epic_level_top_up,
-            debug_epic_fame_top_up: cfg!(any(debug_assertions, test))
-                && config.features.debug_epic_fame_top_up,
-            resources: Shared(Arc::clone(&resources)),
-            db,
-            wire: Shared(Arc::clone(&wire)),
-            dungeon_benefits: None,
+        let view = |db| {
+            let mut app = Self {
+                shared_materials: config.shared_materials,
+                debug_epic_level_top_up: cfg!(any(debug_assertions, test))
+                    && config.features.debug_epic_level_top_up,
+                debug_epic_fame_top_up: cfg!(any(debug_assertions, test))
+                    && config.features.debug_epic_fame_top_up,
+                resources: Shared(Arc::clone(&resources)),
+                db,
+                wire: Shared(Arc::clone(&wire)),
+                dungeon_benefits: None,
+            };
+            if let Some(schedule) = benefits.clone() {
+                app.set_dungeon_benefits(move |account, character, at| {
+                    schedule.at(account, character, at)
+                });
+            }
+            app
         };
         Ok((view(primary), secondary.map(view)))
     }

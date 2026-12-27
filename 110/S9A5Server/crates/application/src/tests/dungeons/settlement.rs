@@ -1,4 +1,92 @@
 use super::*;
+
+#[test]
+fn dungeon_benefit_windows_use_event_time_and_roll_back_failed_settlement() -> anyhow::Result<()> {
+    use game::{
+        Repository,
+        dungeons::benefits::{Grant, Schedule},
+    };
+
+    let dungeon =
+        std::env::temp_dir().join(format!("s9a5-benefit-window-{}.json", std::process::id()));
+    let database = dungeon.with_extension("sqlite");
+    std::fs::write(
+        &dungeon,
+        br#"{"id":997,"town":39,"area":0,"rooms":[{"cell":[0,0],"map":1101,"monsters":[
+            {"ordinal":1,"template":7301,"level":1},
+            {"ordinal":2,"template":7302,"level":1,"boss":true}]}]}"#,
+    )?;
+    let mut app = App::fixture_from_config(&Config {
+        database: database.clone(),
+        solo_dungeon: Some(SoloConfig::File(dungeon.clone())),
+        ..Default::default()
+    })?;
+    std::fs::remove_file(dungeon)?;
+    app.resources.catalog.experience = (0..110).map(|level| level * 1000).collect();
+    let route = &mut app.resources.solo_dungeons.get_mut(&997).unwrap()[0];
+    route.clear_experience = 500;
+    let monsters = &mut std::sync::Arc::make_mut(&mut route.rooms[0]).monsters;
+    monsters[0].experience = 100;
+    monsters[1].experience = 200;
+    app.resources.experience.growth.insert(84, 2000);
+    app.resources
+        .experience
+        .premium
+        .extend([(7, 1750), (56, 500)]);
+    let account = app.db.account_id().0;
+    let grants: Vec<Grant> = serde_json::from_value(serde_json::json!([
+        {"account_id":account,"kind":"growth_contract","tier":84,"starts_at":101,"expires_at":102},
+        {"account_id":account,"character_id":2,"kind":"growth_contract","tier":84,"starts_at":102,"expires_at":103},
+        {"account_id":account+1,"kind":"growth_contract","tier":84,"starts_at":102,"expires_at":103},
+        {"account_id":account,"character_id":1,"kind":"pc_room","tier":7,"starts_at":101,"expires_at":103},
+        {"account_id":account,"kind":"black_diamond","tier":56,"starts_at":102,"expires_at":103}
+    ]))?;
+    let schedule = Schedule::new(&grants, &app.resources.experience)?;
+    app.set_dungeon_benefits(move |account, character, at| schedule.at(account, character, at));
+
+    let (mut session, _) = login(&app, 11, 0);
+    let mut entry = [0; 25];
+    entry[..4].copy_from_slice(&997u32.to_le_bytes());
+    app.dispatch(&mut session, 15, &[0; 4], 100)?;
+    app.dispatch(&mut session, 16, &entry, 100)?;
+    app.dispatch(&mut session, 37, &[], 100)?;
+    for (index, at) in [(0, 101), (1, 102)] {
+        let key = session.solo.as_ref().unwrap().keys()[index];
+        let mut death = u32::from(key).to_le_bytes().to_vec();
+        death.extend(1u16.to_le_bytes());
+        app.dispatch(&mut session, 39, &death, at)?;
+        app.dispatch(&mut session, 39, &death, at)?;
+    }
+    // 成长契约只覆盖首击，网吧奖励只取清场一击。
+    let checkpoint = session.solo.clone();
+    assert_eq!(app.db.get(1)?.experience, Some(355));
+    let sql = rusqlite::Connection::open(&database)?;
+    sql.execute_batch(
+        "CREATE TRIGGER fail_benefit AFTER UPDATE OF state ON solo_runs
+         BEGIN SELECT RAISE(ABORT,'benefit rollback'); END;",
+    )?;
+    let error = app.dispatch(&mut session, 46, &[], 103).unwrap_err();
+    assert!(format!("{error:#}").contains("benefit rollback"));
+    assert_eq!(session.solo, checkpoint);
+    assert_eq!(app.db.solo_run(1, 997)?, checkpoint);
+    assert_eq!(app.db.get(1)?.experience, Some(355));
+    sql.execute_batch("DROP TRIGGER fail_benefit")?;
+    let paid = app.dispatch(&mut session, 46, &[], 104)?;
+    let result = &paid.iter().find(|packet| packet.id == 35).unwrap().body;
+    assert_eq!(
+        (u32at(result, 85)?, u32at(result, 29)?, u32at(result, 25)?),
+        (20, 35, 25)
+    );
+    assert_eq!(app.db.get(1)?.experience, Some(880));
+    app.set_dungeon_benefits(|_, _, _| panic!("结算重发不能重取权益"));
+    assert_eq!(app.dispatch(&mut session, 46, &[], 105)?, paid);
+    assert_eq!(app.db.get(1)?.experience, Some(880));
+    drop(sql);
+    drop(app);
+    std::fs::remove_file(database)?;
+    Ok(())
+}
+
 #[test]
 fn solo_kill_awards_experience_and_quest_progress_in_one_checkpoint() {
     use game::Repository;
