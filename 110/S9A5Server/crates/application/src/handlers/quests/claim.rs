@@ -60,8 +60,9 @@ impl App {
         let mut parents = vec![quest];
         if let Some(definition) = quests.get(quest) {
             for linked in definition.cascade_for(role.grow, role.stage) {
+                // 旧档可能先有联动完成记录。该分支仍参与后继等级计算，不重复登记完成。
+                parents.push(linked);
                 if !completed.contains(&u32::from(linked)) {
-                    parents.push(linked);
                     completed.push(linked.into());
                     active.retain(|&id| id != u32::from(linked));
                 }
