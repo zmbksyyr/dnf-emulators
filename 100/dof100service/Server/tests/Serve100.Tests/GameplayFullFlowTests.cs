@@ -32,7 +32,8 @@ internal static partial class GameplayFullFlowTests
         yield return("Gameplay synthetic real TCP create quest room clears settlement town reward reconnect coin replay and idle return",FullFlow);
         yield return("Gameplay headless OpenPlayers TCP 35 MB two dungeon runs pickup settlement return and cold reconnect",HeadlessRuns);
         yield return("Gameplay headless concurrent OpenPlayers TCP two accounts 35 MB each rollback pickup and reconnect",()=>HeadlessBatch(true));
-        yield return("Gameplay TCP party invite follow load doors settlement and reentry",PartyRuns);
+        yield return("Gameplay TCP party invite follow load doors settlement and reentry",()=>PartyRuns());
+        yield return("Gameplay TCP party special object material rewards persist once per member and stamp",()=>PartyRuns(true));
         yield return("Gameplay native N9 solo identity survives ordinary entry return and reconnect without disband notices",()=>FullFlow(true));
         yield return("Gameplay synthetic real TCP settlement retry and select-other without town35 consume previous run",ExitTransitions);
         yield return("Gameplay synthetic real TCP in-room level-up sends only native EXP delta before upper door and restores saved level skills",RoomLevelTransition);
@@ -818,10 +819,12 @@ internal static partial class GameplayFullFlowTests
         using var command=db.CreateCommand();command.CommandText=sql;using var reader=command.ExecuteReader();var rows=new List<object[]>();
         while(reader.Read()){var row=new object[reader.FieldCount];reader.GetValues(row);rows.Add(row);}return JsonSerializer.Serialize(rows);
     }
-    private sealed class DungeonCatalog(bool upperExit=false) : ILocalDungeonCatalog
+    private sealed class DungeonCatalog(bool upperExit=false,bool specialMaterials=false) : ILocalDungeonCatalog
     {
         private static readonly LocalDungeonDefinition Ordinary=new(3,1,0,2,1,new(0,1,58548,[new(101,5,0),new(102,5,0,false)]))
         {Rooms=[new(1,1,58549,[]),new(2,1,58550,[new(103,5,3)])],ResourceHash=Hash};
+        private static readonly LocalDungeonDefinition MaterialRun=Ordinary with
+        {Start=Ordinary.Start with {SpecialMaterials=[new(68001,0,10099829,10000),new(68001,1,10099829,10000)]}};
         private static readonly LocalDungeonDefinition QuestMaze=Ordinary with {MazeIndex=1,
             Rooms=[new(1,1,58549,[]),new(2,1,76126,[new(103,5,3)])],QuestConnections=ImmutableHashSet.Create(FirstQuest)};
         // A second strictly synthetic dungeon distinguishes select-other from a
@@ -831,7 +834,7 @@ internal static partial class GameplayFullFlowTests
         private static readonly LocalDungeonDefinition UpperExit=Ordinary with {BossX=2,BossY=0,
             Start=new(2,1,58548,Ordinary.Start.Monsters,2),Rooms=[new(2,0,60004,[new(103,5,3)],8)]};
         public ImmutableArray<uint> Available(int gate,byte level)=>gate==2&&level>=1?[3U,4U]:[];
-        public LocalDungeonDefinition? Get(int gate,uint id,byte level)=>!Available(gate,level).Contains(id)?null:id==3?(upperExit?UpperExit:Ordinary):Other;
+        public LocalDungeonDefinition? Get(int gate,uint id,byte level)=>!Available(gate,level).Contains(id)?null:id==3?(upperExit?UpperExit:specialMaterials?MaterialRun:Ordinary):Other;
         public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests)
             =>Get(gate,id,character.Level) is not {} definition?null:id==3&&eligibleQuests.Contains(FirstQuest)?QuestMaze:definition;
     }
@@ -875,7 +878,7 @@ internal static partial class GameplayFullFlowTests
         public CancellationToken Token=>Deadline.Token;
         public static async Task<Fixture> Create(ulong initialExperience=0,ushort initialTp=0,bool upperExit=false,ILocalSkillCatalog? skillCatalog=null,ILocalProgressionCatalog? progressionCatalog=null,ILocalQuestCatalog? questCatalog=null,bool tournament=false,bool unboundSkills=false,bool duelChannels=false,bool nativePartyNotices=false,bool buffRegistration=false,Func<DateTimeOffset>? dayClock=null,
             ILocalDungeonDropCatalog? drops=null,bool nativePlayers=false,string[]? testAccounts=null,LocalPartyWorld? world=null,
-            Func<ILocalAssetsStore,ILocalAssetsStore>? dungeonStore=null)
+            Func<ILocalAssetsStore,ILocalAssetsStore>? dungeonStore=null,bool specialMaterials=false)
         {
             string folder=Path.Combine(Program.Work,"gameplay-full-flow-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
             string path=Path.Combine(folder,nativePlayers?"players.sqlite3":"state.sqlite");
@@ -909,8 +912,9 @@ internal static partial class GameplayFullFlowTests
                 ()=>
                 {
                     ICommandExecutor executor=new LocalEntryExecutor(store,templates,towns);
-                    executor=new LocalDungeonExecutor(store,towns,tournament?new TournamentCatalog():new DungeonCatalog(upperExit),executor,dungeonStore?.Invoke(store)??store,quests,clientDelegatedCombat:true);
-                    executor=new LocalDungeonCombatExecutor(store,quests,progress,new Experience(),executor,true,drops);
+                    executor=new LocalDungeonExecutor(store,towns,tournament?new TournamentCatalog():new DungeonCatalog(upperExit,specialMaterials),executor,dungeonStore?.Invoke(store)??store,quests,clientDelegatedCombat:true);
+                    executor=new LocalDungeonCombatExecutor(store,quests,progress,new Experience(),executor,true,drops,
+                        questItems:specialMaterials?id=>id==10099829?new LocalItemTemplate(id,LocalItemKind.Stackable,121,176,ushort.MaxValue,9999,0,1,ushort.MaxValue,Hash):null:null);
                     if(drops is not null)executor=new LocalDungeonPickupExecutor(store,executor);
                     executor=new LocalAssetsExecutor(store,executor);executor=new LocalSpecialAssetsExecutor(store,executor);
                     executor=new LocalSkillsExecutor(store,skills,progress,executor,dayClock,dayClock is null?null:quests);

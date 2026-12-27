@@ -237,6 +237,21 @@ public static class LocalDungeonCombatModule
     public static async ValueTask ProjectDeathAsync(LocalDungeonCombatOutcome outcome,ILocalQuestCatalog quests,RouteContext context,ushort sequence,CancellationToken token,bool drainPending=true)
     {
                 if(outcome.Result is not (LocalDungeonCombatStatus.Accepted or LocalDungeonCombatStatus.Replay))return;
+                // C39 reports a U32 object template. Even a numerically small code
+                // does not identify a U16 monster for NOTI38.
+                if(outcome.MaterialDelivery is {} material)
+                {
+                    if(outcome.Result==LocalDungeonCombatStatus.Replay)return;
+                    if(material==LocalMaterialDelivery.Bag)
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,13,sequence,
+                            LocalAssetsModule.BagPacket(outcome.Assets!)),token);
+                    else if(material==LocalMaterialDelivery.Mail)
+                        await LocalCommerceModule.ProjectMailAlarmAsync(context,sequence,outcome.Account,token);
+                    else if(material==LocalMaterialDelivery.Full)
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,
+                            sequence,LocalServerNoticePackets.Announcement("材料栏和邮箱已满，未能获得本次地下城材料。")),token);
+                    return;
+                }
                 // Quest3205/3210/3258 scripts already emitted C39 followed by C33.
                 // Their U32 templates are not U16 instance keys;
                 // never truncate it into NOTI38 and delete an unrelated actor.
@@ -263,6 +278,11 @@ public static class LocalDungeonCombatModule
                 if(outcome.Result==LocalDungeonCombatStatus.Accepted)
                 {
                     var character=outcome.Account.Selected!;
+                    if(outcome.Run is {Gate:37,DungeonCleared:true}&&context.Guilds is {} guilds)
+                    {
+                        await guilds.DungeonClearedAsync(character.Id,outcome.Run,token);
+                        bodies.Add((731,guilds.DungeonProgress(character.Id)));
+                    }
                     if(outcome.ExperienceAward>0||outcome.LeveledUp)
                     {
                         bodies.Add((37,LocalActorProjection.Experience(context,character)));

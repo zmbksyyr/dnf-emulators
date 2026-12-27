@@ -71,6 +71,9 @@ public static class LocalBattlePassPackets
     }
     // D10270 reads eight bytes: gave U8, received U32, three claimed U8.
     public static byte[] EmptySocial()=>new byte[8];
+    public static byte[] Social(bool gave,int received,byte claimed)
+        =>new PacketWriter(8).U8((byte)(gave?1:0)).I32(received).U8((byte)(claimed&1))
+            .U8((byte)((claimed>>1)&1)).U8((byte)((claimed>>2)&1)).Bytes();
     public static (byte Action,byte Tier,int Level) ReadClaim(ReadOnlySpan<byte> body)
     {
         if(body.Length!=19||body[13]>2||body[14]>1)throw new ProtocolException("Invalid Battle Pass claim body");

@@ -80,6 +80,7 @@ public sealed record LocalDungeonCombatOutcome(LocalDungeonCombatStatus Result,L
 {
     public string Status=>Result.ToString();
     public bool QuestItemsChanged {get;init;}
+    public LocalMaterialDelivery? MaterialDelivery {get;init;}
     public LocalPetGrowthNotification? PetGrowth {get;init;}
     public bool DungeonClearCommitted {get;init;}
     public uint? PassiveObjectCode {get;init;}
@@ -163,7 +164,8 @@ public static partial class LocalDungeonCombatRules
     public static bool RoomCleared(LocalDungeonState run,LocalDungeonRoom room)
     {
         ushort first=LocalDungeonNavigation.ActorBase(run with {Room=room});
-        return room.Monsters.Select((m,i)=>(m,i)).All(row=>!row.m.BlocksRoom||run.DeadActors.Contains(checked((ushort)(first+row.i))));
+        return room.Monsters.Select((m,i)=>(m,i)).All(row=>!row.m.BlocksRoom||run.DeadActors.Contains(checked((ushort)(first+row.i)))
+            ||run.Gate==37&&LocalGuildDungeon.Removed(run,room,row.m.Code));
     }
     // 通关用假 Boss：客户端不把它当 Boss、也不发 C117，其普通击杀收据就是通关事实
     // （如任务3352 疑惑之村53/maze2 map76387 的 75100）。
@@ -229,6 +231,7 @@ public static partial class LocalDungeonCombatRules
     }
     public static bool DungeonClearEvidence(LocalDungeonState next,LocalDungeonRoom room,bool cinematic)
     {
+        if(next.Definition?.Id==8508&&!LocalGuildDungeon.BothWards(next))return false;
         if(LocalRaid.IsClassicGate(next.Gate))return next.Definition!.IsBossRoom(room)&&room.Monsters.Any(m=>m.BlocksRoom)&&RoomCleared(next,room);
         if(next.Gate==LocalSirocoRun.Gate)return LocalSirocoRun.DeadBoss(next,room);
         if(next.Gate==LocalOzmaGuide.Gate)return LocalOzmaRun.DeadBoss(next,room);
@@ -883,6 +886,8 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         // 不阻塞房间、不参与掉落，直接接受为空操作。
         if(LocalDungeonCombatRules.IsStoryCompanionRemoval(run,room,report))
             return Result(LocalDungeonCombatStatus.Accepted,0);
+        if(!run.InCinematicLayer&&!room.SpecialMaterials.IsEmpty&&room.SpecialMaterials.Any(s=>s.Code==report.ActorKey))
+            return await LocalDungeonMaterials.CollectAsync(store,questItems,report,account,assets,run,room,_time.GetUtcNow(),token);
         if(!run.InCinematicLayer&&room.PassiveObjectCodes.Contains(report.ActorKey))
             return await LocalDungeonPassiveCombat.ExecuteAsync(store,quests,report,account,assets,run,room,token,questItems,
                 nativeDropOnly?false:enableServerQuestDropRolls,objectDrops);
@@ -1224,14 +1229,16 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         if(!nativeDropOnly&&!noDrops&&!itemsRestricted&&!report.GmAuthorized&&companion==0
             &&(report.ReportedOwnerKey==character.Id||assisted)&&LocalStormLaneRules.Supported(run.Definition.Id)&&questItems is not null)
         {
-            // 单独掷点，不改变普通掉落序列；同一局同一只怪在回滚重试时仍得到同一个结果。
-            int roll=new Random(unchecked((int)run.Seed^actor)).Next(LocalStormLaneRules.MaterialDenominator);
-            uint item=LocalStormLaneRules.Material(run.Definition,room,monster,roll);
-            if(item!=0&&!rewards.Any(r=>r.Template?.TemplateId==item)&&questItems(item) is {} template)
+            // 普利昂可同时出矿和时间引导石。固定矿石不消耗领主概率抽取，也不改普通掉落序列。
+            int beforeStorm=rewards.Length;
+            foreach(var (item,chance) in LocalStormLaneRules.MaterialSources(run.Definition,room,index))
             {
+                if(chance<LocalStormLaneRules.MaterialDenominator
+                    &&new Random(unchecked((int)run.Seed^actor)).Next(LocalStormLaneRules.MaterialDenominator)>=chance)continue;
+                if(rewards.Any(r=>r.Template?.TemplateId==item)||questItems(item) is not {} template)continue;
                 rewards=rewards.Add(new(0,template){StackCount=1,PvfDungeonReward=template.PvfGiftItem});
-                dropHash=LocalAwakeningMaterialDropRules.CombineHash(dropHash,LocalStormLaneRules.MaterialHash);
             }
+            if(rewards.Length!=beforeStorm)dropHash=LocalAwakeningMaterialDropRules.CombineHash(dropHash,LocalStormLaneRules.MaterialHash);
         }
         // 两个半团本互斥。终图的专项掉落并进普通前缀，后面的材料段证明按合并后的哈希冻结。
         var exileDrop=removal||companion!=0?null:LocalExileRewardRules.PlanDrop(exile,context.Snapshot.Get<LocalExileState>(),account,
@@ -1365,6 +1372,11 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             }
             if(dungeonClear&&run.Gate==LocalSirocoChallenge.Gate)
                 (nextCharacter,nextAssets,ozmaMailId)=LocalSirocoChallenge.Complete(nextCharacter,nextAssets,nextRun,key,_time.GetUtcNow());
+            if(dungeonClear&&run.Definition.LegacyStage is {} ordinaryStage)
+                (nextCharacter,nextAssets,ozmaMailId)=ordinaryStage.Complete(nextCharacter,nextAssets,nextRun,key,_time.GetUtcNow());
+            if(dungeonClear&&run.Definition.Id==LocalCountedDungeon.Revelation)
+                (nextCharacter,nextAssets,ozmaMailId)=LocalCountedDungeon.CompleteRevelation(nextCharacter,nextAssets,nextRun,
+                    await store.ReadAbaddonHistoryAsync(account,token),_time.GetUtcNow());
             if(dungeonClear&&run.Definition.Aeterna is {} expedition)nextAssets=expedition.Complete(nextAssets,nextRun,key);
             if(dungeonClear&&run.Definition.GriefFloor>0)nextAssets=LocalGriefRules.AttachClear(nextAssets,nextRun,key);
             if(dungeonClear&&run.Definition.GraveFloor>0)nextAssets=LocalGraveRules.AttachClear(nextAssets,nextRun,key);
@@ -1391,6 +1403,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
                 // 同一局的名册及 GM 标志随攻坚结算转发，其他小队和重连补记都沿用这一份。
                 ozma=ozma with {TitleOfficers=report.TitleOfficers,TitleGmClear=ozma.TitleGmClear||nextRun.TitleGmKill};
                 nextCharacter=LocalTitleDungeon.RaidCleared(nextCharacter,ozma,run.Definition.Id);
+                nextCharacter=LocalQuestsRules.AdvanceRaid(nextCharacter,ozma,run.Definition.Id);
             }
         }
         catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}

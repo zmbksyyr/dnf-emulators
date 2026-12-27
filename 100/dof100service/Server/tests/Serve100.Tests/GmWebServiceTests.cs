@@ -18,6 +18,7 @@ internal static class GmWebServiceTests
         yield return("GM web equipment types use canonical frontend codes",EquipmentTypes);
         yield return("GM web icon refresh replaces missing, memory and disk entries after a pack update",IconRefresh);
         yield return("GM web inventory categories follow native templates and dedicated containers",InventoryCategories);
+        yield return("GM web privilege uses the account document for renewal, permanent and cancellation",Privilege);
         yield return("GM web catalog ranks exact and continuous matches before ordered Chinese names",CatalogSearch);
         yield return("GM web catalog keeps duplicate equipment names and distinguishes their jobs and origins",CatalogEquipment);
         yield return("GM web quest chain closures follow prerequisites dependencies and children",QuestClosures);
@@ -191,6 +192,46 @@ internal static class GmWebServiceTests
         return Task.CompletedTask;
     }
 
+    private static Task Privilege()
+    {
+        using var db=new SqliteConnection("Data Source=:memory:");db.Open();
+        using var tx=db.BeginTransaction();using var cmd=db.CreateCommand();cmd.Transaction=tx;
+        cmd.CommandText="""
+            CREATE TABLE character(id INTEGER PRIMARY KEY,account_id INTEGER);
+            INSERT INTO character VALUES(2,5);
+            CREATE TABLE native_inventory(character_id INTEGER PRIMARY KEY,revision INTEGER,updated_utc TEXT);
+            INSERT INTO native_inventory VALUES(2,1,'');
+            CREATE TABLE native_account_doc(account_id INTEGER,domain TEXT,payload TEXT,updated_utc TEXT,PRIMARY KEY(account_id,domain));
+            CREATE TABLE native_premium(account_id INTEGER,type INTEGER,until_utc INTEGER);
+            INSERT INTO native_premium VALUES(5,131,123);
+            """;
+        cmd.ExecuteNonQuery();
+        long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        int day=LocalPrivilegeRules.Day(DateTimeOffset.UtcNow);
+        var prior=new LocalPrivilegeState(now-100,now+86400,day,15,day,3);
+        cmd.CommandText="INSERT INTO native_account_doc VALUES(5,'s9a1_privilege_service',$doc,'')";
+        cmd.Parameters.AddWithValue("$doc",JsonSerializer.Serialize(prior));cmd.ExecuteNonQuery();
+        cmd.CommandText="SELECT payload FROM native_account_doc WHERE account_id=5 AND domain='s9a1_privilege_service'";
+        LocalPrivilegeState Apply(object data)
+        {
+            GmNativeCharacter.Handle(db,tx,2,5,"premium",JsonSerializer.SerializeToElement(data));
+            return JsonSerializer.Deserialize<LocalPrivilegeState>((string)cmd.ExecuteScalar()!)!;
+        }
+        Check.Equal(prior with {ExpiresAt=now+259200},Apply(new {type=131,days=2}));
+        Check.Equal(prior with {ExpiresAt=now+500},Apply(new {type=131,until=now+500}));
+        Check.Equal(prior with {ExpiresAt=uint.MaxValue},Apply(new {type=131,until=uint.MaxValue}));
+        var rows=JsonSerializer.SerializeToElement(GmNativeCharacter.Handle(db,tx,2,5,"premiums",null)).GetProperty("types");
+        Check.Equal(uint.MaxValue,rows.EnumerateArray().Single(r=>r.GetProperty("Type").GetInt32()==131).GetProperty("until").GetUInt32());
+        foreach(object data in new object[]{new {type=131,days=1},new {type=131,until=now-1},new {type=131,until=0,days=1}})
+        {
+            try{Apply(data);throw new Exception("Invalid privilege update accepted");}
+            catch(InvalidDataException){}
+        }
+        Check.Equal(prior with {StartedAt=0,ExpiresAt=0},Apply(new {type=131,until=0}));
+        Check.Equal(prior.Claimed,Apply(new {type=131,days=1}).Claimed);
+        return Task.CompletedTask;
+    }
+
     private static Task CatalogSearch()
     {
         const string query="神兽装扮礼盒";
@@ -205,6 +246,9 @@ internal static class GmWebServiceTests
         uint[] Find(string? term)=>GmWebService.SearchCatalog(rows,term).Select(item=>item.Id).ToArray();
         Check.True(Find(" "+query+" ").SequenceEqual(new uint[]{123,10203,45,490709636}));
         Check.True(Find("123").SequenceEqual(new uint[]{123,11234}));
+        Check.True(Find("ssZBlh").SequenceEqual(new uint[]{10203,123,45}));
+        Check.True(Find("zbbw").Length==0);
+        Check.True(Find("sszb1").Length==0);
         Check.True(Find("CASH/TEST2.STK").SequenceEqual(new uint[]{123}));
         Check.True(Find("神兽神").SequenceEqual(new uint[]{490709636}));
         Check.True(Find("神神兽").Length==0&&Find("兽神礼装").Length==0);

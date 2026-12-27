@@ -123,6 +123,33 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
     private static string Version(long uid,string? payload)=>uid+"-"+(payload==null?"absent":
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload))));
 
+    private const string FeaturedDomain="s9a1_adventure_feature";
+    private static ImmutableArray<LocalAdventureChallengeProgress> Challenges(Db sql,long uid)
+        =>sql.Read("""
+            SELECT challenge_id,progress,completed,completed_order FROM native_adventure_challenge
+            WHERE account_id=@p0 ORDER BY challenge_id
+            """,r=>new LocalAdventureChallengeProgress((ushort)r.GetInt64(0),(int)Math.Min(int.MaxValue,r.GetInt64(1)),r.GetInt64(2)==1,r.GetInt64(3)),uid).ToImmutableArray();
+    private static ushort Featured(Db sql,long uid)=>ushort.TryParse(AdventureDoc(sql,uid,FeaturedDomain),out var id)?id:(ushort)0;
+    public async Task<bool> FeatureChallengeAsync(LocalAccountSnapshot account,ushort category,ImmutableArray<LocalAdventureChallenge> challenges,
+        CancellationToken token)
+    {
+        var required=challenges.Where(c=>c.Category==category).Select(c=>c.Id).ToArray();
+        if(required.Length==0)return false;
+        try
+        {
+            using var db=await OpenLocal(token);
+            if(db is not NativeStorageSql.PlayersConnection)return false;
+            using var tx=db.BeginTransaction(deferred:false);
+            var current=await ReadLocalSnapshot(db,tx,token);FenceAssets(current,account);
+            var sql=new Db(db,tx);long uid=AdventureUid(sql,account.Account);
+            var complete=Challenges(sql,uid).Where(c=>c.Completed).Select(c=>c.Id).ToHashSet();
+            if(Featured(sql,uid)==category||!required.All(complete.Contains))return false;
+            WriteAdventureDoc(sql,uid,FeaturedDomain,JsonSerializer.Serialize(category));
+            tx.CommitWrite();return true;
+        }
+        catch(SqliteException ex){throw new LocalEntryPersistenceException("AdventureFeature",ex);}
+    }
+
     private static LocalAdventureProfile ReadAdventure(Db sql,LocalAccountSnapshot account,LocalAdventureProfile fallback)
     {
         long uid=AdventureUid(sql,account.Account);
@@ -168,6 +195,7 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
         var (valor,remainder)=LocalAdventureShop.Accrue(expedition.Valor,expedition.ValorRemainder,expedition.CountedExperience,experience);
         return fallback with
         {
+            Challenges=Challenges(sql,uid),FeaturedChallenge=Featured(sql,uid),
             Name=string.IsNullOrWhiteSpace(row?.Name)?fallback.Name:row.Name,
             Created=row?.Created is >0 and <=uint.MaxValue?(uint)row.Created:fallback.Created,
             Experience=experience,CapsuleExperience=(ulong)Math.Max(0,capsule),Mercenary=state,

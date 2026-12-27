@@ -35,6 +35,25 @@ public class LocalRaidRewards
         if(runId==Guid.Empty)throw new InvalidDataException("raid rewards require the committed run identity");
         if(Dungeon==LocalSirocoChallenge.Last&&clearedAt is null)
             throw new InvalidDataException("Siroco challenge mail needs its clear timestamp");
+        string owner=Dungeon==LocalSirocoChallenge.Last?"SirocoChallenge":LocalSirocoRun.RewardMap(Dungeon)?"Siroco":"OzmaGuide";
+        var attachments=Draw(Boxes,owner,runId,Dungeon,ResourceHash,clearedAt??DateTimeOffset.UnixEpoch);
+        if(Dungeon==LocalSirocoChallenge.Last)
+            return new("希洛克征战模式","希洛克征战通关奖励","已通关阴影之棺，请领取征战奖励。",0,attachments);
+        if(LocalSirocoRun.RewardMap(Dungeon))
+        {
+            string phase=Dungeon is 100000245 or 100000246 or 100000401?"第一阶段":"第二阶段";
+            string label=Dungeon is 100000401 or 100000411?"希洛克引导":"希洛克";
+            string subject=label+phase+"奖励";
+            return new("希洛克攻坚战",subject,subject,0,attachments);
+        }
+        string title=Dungeon switch {400001552=>"奥兹玛引导第一阶段奖励",400001555=>"奥兹玛引导第二阶段奖励",
+            100000601=>"奥兹玛第一阶段奖励",_=>"奥兹玛第二阶段奖励"};
+        return new("奥兹玛攻坚战",title,title,0,attachments);
+    }
+
+    internal static ImmutableArray<LocalAssetGrant> Draw(ImmutableArray<Booster> boxes,string owner,Guid runId,
+        uint dungeon,string resourceHash,DateTimeOffset clearedAt)
+    {
         // A retried delivery must reproduce both its weighted choices and equipment quality.
         int draw=0;
         int Next(int upper)
@@ -43,8 +62,7 @@ public class LocalRaidRewards
             ulong value;
             do
             {
-                string owner=Dungeon==LocalSirocoChallenge.Last?"SirocoChallenge":LocalSirocoRun.RewardMap(Dungeon)?"Siroco":"OzmaGuide";
-                string seed=FormattableString.Invariant($"{owner}/v1/{runId:N}/{Dungeon}/{ResourceHash}/{draw++}");
+                string seed=FormattableString.Invariant($"{owner}/v1/{runId:N}/{dungeon}/{resourceHash}/{draw++}");
                 value=BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(Encoding.UTF8.GetBytes(seed)));
             }while(value>=limit);
             return (int)(value%bound);
@@ -56,29 +74,18 @@ public class LocalRaidRewards
             throw new InvalidDataException("raid reward pool is empty");
         }
 
-        var box=Pick(Boxes,row=>row.Weight);
+        var box=Pick(boxes,row=>row.Weight);
         var attachments=ImmutableArray.CreateBuilder<LocalAssetGrant>(box.Groups.Length);
         foreach(var group in box.Groups)
         {
             var item=Pick(group,row=>row.Weight);
             bool gear=item.Template.Kind!=LocalItemKind.Stackable;
             uint quality=gear?1u+(uint)Next(999999998):0u;
-            var grant=LocalGiftBoxRules.Grant(item.Template,item.Count,clearedAt??DateTimeOffset.UnixEpoch,quality);
+            var grant=LocalGiftBoxRules.Grant(item.Template,item.Count,clearedAt,quality);
             if(gear&&box.EpicExchange)grant=grant with {Attributes=grant.Attributes with {EpicExchangeInstance=true}};
             attachments.Add(grant);
         }
-        if(Dungeon==LocalSirocoChallenge.Last)
-            return new("希洛克征战模式","希洛克征战通关奖励","已通关阴影之棺，请领取征战奖励。",0,attachments.MoveToImmutable());
-        if(LocalSirocoRun.RewardMap(Dungeon))
-        {
-            string phase=Dungeon is 100000245 or 100000246 or 100000401?"第一阶段":"第二阶段";
-            string label=Dungeon is 100000401 or 100000411?"希洛克引导":"希洛克";
-            string subject=label+phase+"奖励";
-            return new("希洛克攻坚战",subject,subject,0,attachments.MoveToImmutable());
-        }
-        string title=Dungeon switch {400001552=>"奥兹玛引导第一阶段奖励",400001555=>"奥兹玛引导第二阶段奖励",
-            100000601=>"奥兹玛第一阶段奖励",_=>"奥兹玛第二阶段奖励"};
-        return new("奥兹玛攻坚战",title,title,0,attachments.MoveToImmutable());
+        return attachments.MoveToImmutable();
     }
 }
 

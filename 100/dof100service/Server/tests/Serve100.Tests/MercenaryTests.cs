@@ -272,6 +272,9 @@ internal static class MercenaryTests
         Check.True(LocalMercenary.Apply(state,1793,9,0,now,rules,payload:battle,squad:first)==null);
         battle[0]=1;battle[24]=99;
         Check.True(LocalMercenary.Apply(state,1793,1,0,now,rules,payload:battle,squad:first)==null);
+        Check.True(LocalMercenary.Apply(run,1794,2,0,now.AddSeconds(5),rules,squad:second)==null);
+        var duplicate=battle.ToArray();duplicate[24]=42;duplicate[32]=1;duplicate[36]=42;
+        Check.True(LocalMercenary.Apply(state,1793,1,0,now,rules,payload:duplicate,squad:first)==null);
         var ended=LocalMercenary.Apply(run,1794,2,0,now.AddSeconds(61),rules,squad:first)!;
         Check.Equal(61,ended.AddedTokens);
         Check.True(ended.State.Normal.Run is null&&ended.State.Tokens==run.Tokens);
@@ -364,6 +367,13 @@ internal static class MercenaryTests
             Path.Combine(Program.ExternalFixtures,"Client100Profile.json"));
         var rules=LocalMercenaryCatalog.Load(p);
         Check.Equal(62,rules.Pool.Length);
+        Check.Equal(800,rules.Squad!.Stages.Count);
+        Check.Equal(1156,rules.Squad.Stages[1].Experience);
+        Check.Equal(1157,rules.Squad.Stages[2].Experience);
+        Check.Equal((1,2,3),(rules.Squad.Stages[1].Coins,rules.Squad.Stages[10001].Coins,rules.Squad.Stages[10].Coins));
+        Check.Equal((5,5,13),(rules.Squad.OpenRate,rules.Squad.DailyLimit,rules.Squad.Offers.Length));
+        Check.Equal(178,rules.Challenges.Length);
+        Check.Equal(new LocalAdventureChallenge(5,1002,1,5),rules.Challenges.Single(r=>r.Id==5));
         Check.True(rules.Ruby is {TemplateId:10316361,Kind:LocalItemKind.Stackable,AccountCommonInventory:false});
         Check.Equal(new LocalMercenaryTemplate(36,4,2),rules.Pool.Single(x=>x.CharacterId==36));
         Check.Equal((1,5368),rules.Project(new(37,36,4,2,0)));

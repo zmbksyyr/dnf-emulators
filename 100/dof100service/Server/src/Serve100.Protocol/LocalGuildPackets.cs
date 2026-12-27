@@ -16,7 +16,7 @@ public static class LocalGuildPackets
     public const ushort MemberListOpcode=67, CreateCommitOpcode=68, GradeOpcode=126, MemberListNextOpcode=139,
         MemberListAllOpcode=140, MemberListAllNextOpcode=141, InviteOpcode=151, InviteReplyOpcode=152,
         LeaveOpcode=153, NoticeOpcode=154, DelegateOpcode=155, NameCheckOpcode=156, MemoOpcode=224,
-        CargoMoveOpcode=249, CargoOpcode=261, DisbandOpcode=303,
+        CargoPushOpcode=247, CargoPopOpcode=248, CargoMoveOpcode=249, CargoOpcode=261, DisbandOpcode=303,
         RefreshOpcode=339, JoinCheckOpcode=347, ApplyOpcode=348, CancelApplyOpcode=349, ApproveOpcode=350, DenyOpcode=351,
         ApplyListOpcode=352, JoinInfoOpcode=365, PromotionCheckOpcode=731, RecruitmentOpcode=732, CreatePermitOpcode=733,
         CreatePermitReplyOpcode=734, CreateCancelOpcode=735, MyCharactersOpcode=736, DetailOpcode=737,
@@ -39,7 +39,7 @@ public static class LocalGuildPackets
 
     public static readonly ushort[] RequestOpcodes=[MemberListOpcode,CreateCommitOpcode,GradeOpcode,MemberListNextOpcode,
         MemberListAllOpcode,MemberListAllNextOpcode,InviteOpcode,InviteReplyOpcode,LeaveOpcode,NoticeOpcode,DelegateOpcode,
-        NameCheckOpcode,MemoOpcode,CargoMoveOpcode,CargoOpcode,DisbandOpcode,JoinCheckOpcode,ApplyOpcode,CancelApplyOpcode,ApproveOpcode,DenyOpcode,ApplyListOpcode,
+        NameCheckOpcode,MemoOpcode,CargoPushOpcode,CargoPopOpcode,CargoMoveOpcode,CargoOpcode,DisbandOpcode,JoinCheckOpcode,ApplyOpcode,CancelApplyOpcode,ApproveOpcode,DenyOpcode,ApplyListOpcode,
         JoinInfoOpcode,PromotionCheckOpcode,RecruitmentOpcode,CreatePermitOpcode,CreatePermitReplyOpcode,CreateCancelOpcode,MyCharactersOpcode,
         DetailOpcode,AttendanceOpcode,PermissionsOpcode,GradeNameOpcode,BoardOpcode,AccountIndexOpcode,MemberGradesOpcode,RefreshOpcode,
         HallRefreshOpcode,HallActionOpcode,HongbaoListOpcode,GuildRankingOpcode,GuildRankingSearchOpcode,SmallGroupOpcode,SmallGroupInfoOpcode,
@@ -66,7 +66,8 @@ public static class LocalGuildPackets
     // ---------- C2S 解析（尾部 0 填充一律容忍；字段不齐时抛出，供长度探测选正确长度） ----------
     public sealed record CargoMove(ushort From,uint SourceId,ushort To,uint DestinationId);
     public sealed record Request(ushort Opcode,byte Byte0,uint Value,string Text,string Text2,byte Byte1,uint Tags=0,CargoMove? Move=null,
-        uint NpcId=0,uint Arg0=0,uint[]? Args=null,SmallGroupRequest? Group=null);
+        uint NpcId=0,uint Arg0=0,uint[]? Args=null,SmallGroupRequest? Group=null,
+        ushort BagSlot=0,ushort Cell=0,uint Count=0);
     public sealed record SmallGroupRequest(uint Id,bool Private,string Name,string Text,string Password,ushort Target,uint Action);
 
     public static Request Read(ushort opcode,ReadOnlySpan<byte> body)
@@ -79,6 +80,18 @@ public static class LocalGuildPackets
             case RefreshOpcode: case HallRefreshOpcode: case MemberGradesOpcode: case DisbandOpcode: case AttendanceOpcode: case CargoOpcode: case HongbaoListOpcode:
                 RequireZeroTail(body,0);
                 return new(opcode,0,0,"","",0);
+            case CargoPushOpcode:
+            {
+                RequireZeroTail(body,13);
+                byte space=r.U8();ushort slot=r.U16();uint item=r.U32(),count=r.U32();ushort cell=r.U16();
+                return new(opcode,space,item,"","",0,BagSlot:slot,Cell:cell,Count:count);
+            }
+            case CargoPopOpcode:
+            {
+                RequireZeroTail(body,11);
+                ushort cell=r.U16();uint item=r.U32(),count=r.U32();byte space=r.U8();
+                return new(opcode,space,item,"","",0,Cell:cell,Count:count);
+            }
             case CargoMoveOpcode: // 0x3B48A4E
                 RequireZeroTail(body,12);
                 return new(opcode,0,0,"","",0,Move:new(r.U16(),r.U32(),r.U16(),r.U32()));

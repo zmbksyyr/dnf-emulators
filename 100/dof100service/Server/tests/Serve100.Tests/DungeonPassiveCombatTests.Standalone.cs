@@ -38,9 +38,14 @@ internal static partial class DungeonPassiveCombatTests
             Rejected(await f.Execute(report));f.Settlement=LocalDungeonSettlementState.Empty;
             Rejected(await f.Executor().ExecuteAsync(report,f.Context(run:f.Run with {DungeonCleared=true}),default));
         }
-        foreach(uint invalid in new uint[]{0,code&65535,65535,code-1,code+1,id==3210?80458U:80456U,uint.MaxValue})Rejected(await f.Execute(Report(Body(invalid))));
-        foreach(var run in new[]{f.Run with {Phase=LocalDungeonPhase.Loading},f.Run with {Owner=Guid.NewGuid()},
-            f.Run with {Definition=f.Run.Definition! with {QuestConnections=[]}},f.Run with {Room=f.Run.Room! with {MapId=f.Run.Room.MapId+1}},
+        // The existing C39 script-removal and inactive-run ACKs must never
+        // prepare an award, mark a placement used, or advance the quest.
+        PassiveScriptAck(await f.Execute(Report(Body(0))),f.Run);
+        Rejected(await f.Execute(Report(Body(0,owner:f.Account.Selected!.Id))));
+        foreach(uint invalid in new uint[]{code&65535,65535,code-1,code+1,id==3210?80458U:80456U,uint.MaxValue})Rejected(await f.Execute(Report(Body(invalid))));
+        foreach(var run in new[]{f.Run with {Phase=LocalDungeonPhase.Loading},f.Run with {Owner=Guid.NewGuid()}})
+            PassiveScriptAck(await f.Executor().ExecuteAsync(report,f.Context(run:run),default),run);
+        foreach(var run in new[]{f.Run with {Definition=f.Run.Definition! with {QuestConnections=[]}},f.Run with {Room=f.Run.Room! with {MapId=f.Run.Room.MapId+1}},
             f.Run with {Definition=f.Run.Definition! with {Id=id==3210?25U:27U}},
             f.Run with {Room=f.Run.Room! with {PassiveObjectCodes=[code,code]}}})
             Rejected(await f.Executor().ExecuteAsync(report,f.Context(run:run),default));

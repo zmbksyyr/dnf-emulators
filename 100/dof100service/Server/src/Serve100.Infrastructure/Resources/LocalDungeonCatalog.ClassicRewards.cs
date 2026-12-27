@@ -1,18 +1,34 @@
 using Serve100.Game;
+using PvfText=Serve100.Infrastructure.Resources.LocalGameplayResourceText;
 
 namespace Serve100.Infrastructure.Resources;
 
 public sealed partial class LocalDungeonCatalog
 {
-    private readonly Dictionary<uint,LocalItemTemplate> _classicRewards=[];
-    public LocalItemTemplate? ClassicRewardItem(uint id)
+    private readonly Dictionary<(bool Prey,bool Single),LocalClassicPrize> _classicRewards=[];
+    public LocalClassicPrize? ClassicPrize(bool prey,bool single)
     {
-        if(id is not (10306750 or 10308559 or LocalNormalFiend.Song))return null;
         lock(_classicRewards)
         {
-            if(_classicRewards.TryGetValue(id,out var value))return value;
-            if(!resources.ReadCommerceIndex("stackable").Entries.TryGetValue(id,out var path))return null;
-            return _classicRewards[id]=LocalPvfGiftItemTemplates.Parse(id,false,resources.ReadText(path,Budget),resources.Probe(path).Sha256);
+            if(_classicRewards.TryGetValue((prey,single),out var value))return value;
+            var raid=resources.ReadText(prey?"etc/raid/prey/prey.etc":"etc/raid/fiendwar_kr/fiendwar.etc",Budget);
+            // 普雷前一阶段没有终局奖励。只取对应模式的 squad_item，不混入队伍牌或网吧牌。
+            var table=PvfText.Blocks(raid,single?"SINGLE RAID PHASE":"PHASE")
+                .SelectMany(phase=>PvfText.Blocks(phase,"CLEAR REWARD ITEM")).Single();
+            const string key="`squad_item`";
+            var rows=new List<(int Box,int Weight)>();
+            foreach(var row in PvfText.Blocks(table,"STATE REWARD").Where(r=>r.StartsWith(key,StringComparison.Ordinal)))
+            {
+                var fields=PvfText.Integers(row[key.Length..]);
+                if(fields.Length!=(prey?5:4)||fields is not [-1,>0,>0,..])
+                    throw new InvalidDataException("Invalid classic raid reward row");
+                rows.Add((fields[2],fields[1]));
+            }
+            if(rows.Sum(r=>r.Weight)!=10000)throw new InvalidDataException("Incomplete classic raid reward weights");
+            var pool=ReadRaidBoosters(table,rows,classic:true);
+            var path=resources.ReadCommerceIndex("stackable").Entries[LocalNormalFiend.Song];
+            var song=LocalPvfGiftItemTemplates.Parse(LocalNormalFiend.Song,false,resources.ReadText(path,Budget),resources.Probe(path).Sha256);
+            return _classicRewards[(prey,single)]=new(prey,single,pool.Hash,pool.Boxes,song);
         }
     }
 }

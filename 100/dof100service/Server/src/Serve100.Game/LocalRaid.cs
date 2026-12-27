@@ -107,7 +107,7 @@ public static class LocalRaid
     private static bool Supported(byte channel,LocalRaidOptions options)=>options is
         {Filter:>=1 and <=7,Option1:0,Title.Length:>0 and <=255}&&(options.Option0==0||options.Filter==7)&&!string.IsNullOrWhiteSpace(options.Title)
         &&!options.Title.Any(char.IsControl)&&(channel,options.Raid,options.Option0,options.Option2) is
-            (45,2,0 or 1,0) or (50,3,0 or 1,0) or (67,6,0 or 1,0) or (68,6,1,0 or 3) or (76,7,0,0) or (78,7,1,0 or 3);
+            (45,2,0 or 1,0) or (50,3,0 or 1,0) or (67,6,0 or 1,0) or (68,6,1,0) or (76,7,0,0) or (78,7,1,0);
 
     public static async ValueTask<CommandEffect> ExecuteAsync(ILocalEntryStore store,LocalRaidCommand command,
         CommandContext context,CancellationToken token,LocalOzmaGuide? guide=null)

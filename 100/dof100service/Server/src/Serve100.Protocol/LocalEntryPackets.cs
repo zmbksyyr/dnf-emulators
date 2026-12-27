@@ -584,7 +584,7 @@ public static class LocalEntryPackets
             // when the opening finishes. Keep actor ID at +26 and XP at +28.
             .Raw(new byte[5]).U8(character.TutorialDone?(byte)1:(byte)0).U8(0)
             .U16(character.Id).U64(character.ActorExperience).U32(89).Raw(character.Stats.AsSpan(0,89).ToArray()).U8(character.EquipmentSlotMask);
-        NativeActorDetail(writer,character,3);
+        NativeActorDetail(writer,character,includeBuff:true);
         return writer.U8(character.Pet?.Level??0).Raw(NativeMode1Tail.AsSpan(1,9))
             // 冒险团等级：客户端按它给本体加四维，写成 1 就没有加成。
             .U32(Math.Max(1,character.AdventureLevel)).Raw(NativeMode1Tail.AsSpan(14)).Bytes();
@@ -597,7 +597,7 @@ public static class LocalEntryPackets
             .U32(Math.Max(1,character.AdventureLevel)).Raw(new byte[7]).U8(character.TutorialDone?(byte)1:(byte)0).U8(0)
             // +18 角色、+20 经验、+28 属性长度，属性后是装备掩码和行数。
             .U16(character.Id).U64(character.ActorExperience).U32(StatsBytes).Raw(character.Stats).U8(character.EquipmentSlotMask);
-        NativeActorDetail(writer,character,0);
+        NativeActorDetail(writer,character,includeBuff:false);
         return writer.U8(character.Pet?.Level??0)
             // 037661E0：三个 U32、四个 U8、U8 数量；之后 U32。
             .Raw(new byte[17]).U32(0)
@@ -605,7 +605,7 @@ public static class LocalEntryPackets
             .U16(0).U32(0).U32(0).U8(0).U8(0)
             .U32(0).U8(0).U8(0).Bytes();
     }
-    private static void NativeActorDetail(PacketWriter writer,LocalCharacterView character,int afterRows)
+    private static void NativeActorDetail(PacketWriter writer,LocalCharacterView character,bool includeBuff)
     {
         var worn=Equipment(character);
         writer.U8(checked((byte)(worn.Count+(character.Pet is null?0:1)+(character.PetSkin is null?0:1)+(character.NameTag is null?0:1)+character.Talismans.Count)));
@@ -621,9 +621,12 @@ public static class LocalEntryPackets
         while(runes>0&&character.SocketedRunes[runes-1]==0)runes--;
         writer.U32(0).U8(checked((byte)runes));
         for(int i=0;i<runes;i++)writer.U32(character.SocketedRunes[i]);
+        writer.U8(0); // 0340B21F：符文之后的附加行数。
+        // 0376AA50 → 03769BE0 仅在 Mode1 读取技能和登记行数。部位由 N1360/1361 按当前实例位置恢复。
+        if(includeBuff)writer.U16(character.BuffSkill).U8(0);
         if(character.NameTag is {} status)
-            writer.Raw(new byte[1+afterRows]).Raw(LocalEquipmentPackets.NameTagStatus(status)).Raw(new byte[8]);
-        else writer.Raw(new byte[17+afterRows]);
+            writer.Raw(LocalEquipmentPackets.NameTagStatus(status)).Raw(new byte[8]);
+        else writer.Raw(new byte[16]);
         writer.U8(character.SkillStyle==255?(byte)0:character.SkillStyle);
         for(int tree=0;tree<2;tree++)
         {var skills=tree==0?character.Skills:character.SecondSkills??character.Skills;

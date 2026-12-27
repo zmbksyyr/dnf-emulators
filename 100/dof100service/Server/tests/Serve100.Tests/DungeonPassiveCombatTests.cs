@@ -84,6 +84,14 @@ internal static partial class DungeonPassiveCombatTests
         return Task.CompletedTask;
     }
     private static LocalDungeonCombatOutcome Outcome(CommandEffect effect)=>(LocalDungeonCombatOutcome)effect.Outcome!;
+    private static void PassiveScriptAck(CommandEffect effect,LocalDungeonState original)
+    {
+        var outcome=Outcome(effect);
+        Check.Equal(LocalDungeonCombatStatus.Accepted,outcome.Result);
+        Check.True(effect.Prepared is null&&!outcome.Apply&&outcome.StateChanges.IsEmpty);
+        Check.True(ReferenceEquals(original,outcome.Run)&&outcome.PassiveObjectCode is null&&outcome.MaterialDelivery is null);
+        Check.True(outcome.Drops.IsEmpty&&outcome.ExperienceAward==0&&!outcome.QuestChanged&&!outcome.QuestItemsChanged);
+    }
     private static void Rejected(CommandEffect effect)
     {
         Check.True(effect.Prepared is null);Check.Equal(LocalDungeonCombatStatus.Rejected,Outcome(effect).Result);

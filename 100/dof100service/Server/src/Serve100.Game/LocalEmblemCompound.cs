@@ -10,10 +10,11 @@ public interface ILocalEmblemCompoundCatalog
 {
     LocalEmblemCompoundSource? Source(uint id);
     LocalEmblemCompoundDefinition? Recipe(int grade,int count);
+    LocalEmblemCompoundDefinition? GuildRecipe(int tier,int grade,int count)=>null;
 }
 public sealed record LocalEmblemCompoundCommand(ushort Sequence,ImmutableArray<LocalEmblemCompoundInput> Rows):SessionCommand;
 public sealed record LocalEmblemCompoundPlan(LocalEmblemCompoundCommand Request,long Time,int Seed,LocalCharacter Character,
-    LocalAssetsSnapshot Assets,ILocalEmblemCompoundCatalog Catalog,ImmutableArray<LocalEmblemCompoundReward> Rewards);
+    LocalAssetsSnapshot Assets,ILocalEmblemCompoundCatalog Catalog,ImmutableArray<LocalEmblemCompoundReward> Rewards,int GuildTier=0);
 public sealed record LocalEmblemCompoundReplay(Guid Owner,long Epoch,int Character,LocalEmblemCompoundCommand Request,long Revision,long AccountRevision):IModuleState
 {
     public bool Matches(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalEmblemCompoundCommand request)
@@ -30,7 +31,7 @@ public static class LocalEmblemCompoundRules
 {
     public static bool SameRequest(LocalEmblemCompoundCommand a,LocalEmblemCompoundCommand b)=>a.Sequence==b.Sequence&&a.Rows.SequenceEqual(b.Rows);
     public static LocalEmblemCompoundPlan Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalEmblemCompoundCommand request,
-        ILocalEmblemCompoundCatalog catalog,long time,int seed)
+        ILocalEmblemCompoundCatalog catalog,long time,int seed,int guildTier=0)
     {
         LocalAssetsRules.Validate(before,account);var c=LocalEmblemRules.RequireTownCharacter(account,before,time,"Emblem compound");
         if(request.Rows.IsDefault||request.Rows.Length is <2 or >5)throw new InvalidDataException("Emblem compound requires two to five inputs");
@@ -48,7 +49,9 @@ public static class LocalEmblemCompoundRules
             grade??=definition.Grade;if(grade!=definition.Grade)throw new InvalidDataException("Mixed-grade emblem recipes have not been verified");
             debits.Add(new(source.InstanceId,(uint)group.Count(),source));
         }
-        var recipe=catalog.Recipe(grade!.Value,request.Rows.Length)??throw new InvalidDataException("This emblem grade/count has no supported PVF recipe");
+        if(guildTier is <0 or >4)throw new InvalidDataException("Invalid guild emblem tier");
+        var recipe=(guildTier==0 ? catalog.Recipe(grade!.Value,request.Rows.Length)
+            :catalog.GuildRecipe(guildTier,grade!.Value,request.Rows.Length))??throw new InvalidDataException("This emblem grade/count has no supported PVF recipe");
         var random=new Random(seed);var rewards=new Dictionary<uint,uint>();int steps=0;
         void Draw(uint id,int depth)
         {
@@ -67,17 +70,17 @@ public static class LocalEmblemCompoundRules
         Draw(recipe.Root,0);if(rewards.Count is <1 or >32)throw new InvalidDataException("Invalid emblem reward count");
         var grants=rewards.OrderBy(x=>x.Key).Select(x=>LocalGiftBoxRules.Grant(recipe.Nodes[x.Key].Leaf!,x.Value,DateTimeOffset.FromUnixTimeSeconds(time))).ToImmutableArray();
         var next=LocalAssetMutations.PlanChange(account,before,debits.ToImmutable(),grants,new());
-        return new(request,time,seed,c,next,catalog,rewards.OrderBy(x=>x.Key).Select(x=>new LocalEmblemCompoundReward(x.Key,x.Value)).ToImmutableArray());
+        return new(request,time,seed,c,next,catalog,rewards.OrderBy(x=>x.Key).Select(x=>new LocalEmblemCompoundReward(x.Key,x.Value)).ToImmutableArray(),guildTier);
     }
     public static void ValidatePlan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalEmblemCompoundPlan plan)
     {
-        var expected=Plan(account,before,plan.Request,plan.Catalog,plan.Time,plan.Seed);
+        var expected=Plan(account,before,plan.Request,plan.Catalog,plan.Time,plan.Seed,plan.GuildTier);
         if(!expected.Rewards.SequenceEqual(plan.Rewards)||!LocalItemRules.SameAssets(expected.Assets,plan.Assets)||!LocalAssetsRules.SameAccountFacts(account with {Selected=expected.Character},account with {Selected=plan.Character}))
             throw new InvalidDataException("Emblem compound changes its frozen inputs or rewards");
     }
 }
 
-public sealed class LocalEmblemCompoundExecutor(ILocalAssetsStore store,ILocalEmblemCompoundCatalog catalog,ICommandExecutor inner):ICommandExecutor
+public sealed class LocalEmblemCompoundExecutor(ILocalAssetsStore store,ILocalEmblemCompoundCatalog catalog,ICommandExecutor inner,Func<ushort,CancellationToken,ValueTask<LocalGuildCraftBuffs>>? buffs=null):ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
@@ -91,7 +94,8 @@ public sealed class LocalEmblemCompoundExecutor(ILocalAssetsStore store,ILocalEm
             assets=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(assets,account);
             if(context.Snapshot.Get<LocalEmblemCompoundReplay>()?.Matches(account,assets,request)==true)
                 return Reject(LocalAvatarCompoundStatus.Replay);
-            var plan=LocalEmblemCompoundRules.Plan(account,assets,request,catalog,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),RandomNumberGenerator.GetInt32(int.MaxValue));
+            var guild=buffs is not null?await buffs(account.Selected!.Id,token):default;
+            var plan=LocalEmblemCompoundRules.Plan(account,assets,request,catalog,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),RandomNumberGenerator.GetInt32(int.MaxValue),guild.EmblemTier);
             var write=await store.PrepareEmblemCompoundAsync(account,assets,plan,token);
             try
             {

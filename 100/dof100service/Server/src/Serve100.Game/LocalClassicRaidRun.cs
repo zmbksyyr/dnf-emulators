@@ -8,10 +8,10 @@ public sealed record LocalClassicRaidRun(bool Prey,bool Single)
     public int Gate=>Prey?PreyGate:FiendGate;
     public int Limit=>Single&&!Prey?1800:3600;
     public uint Ticket=>Prey?(Single?10309342u:10308560u):(Single?10309054u:10306760u);
-    // Base material row of the final card. The weekly song allowance is a separate ledger.
-    public uint RewardItem=>Prey?10308559u:10306750u;
-    public uint RewardCount=>Single?5u:Prey?8u:9u;
     public int Branch {get;init;}
+    // 同一场漩涡的两条线路分别保留上轮破防结束时确认的血量。
+    public uint BlackHp {get;init;}=100;
+    public uint WhiteHp {get;init;}=100;
     public uint[] Cleared {get;init;}=[];
     public Guid LastRun {get;init;}
     public int PhaseStarted {get;init;}

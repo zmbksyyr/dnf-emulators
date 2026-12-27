@@ -117,7 +117,7 @@ public sealed class LocalValleyTowerExecutor(ILocalAssetsStore store,ILocalQuest
             LocalCharacter Advance(LocalCharacter character,string key,LocalQuestDungeonEventKind kind,uint code=0,int monsterKind=1)
             {
                 var definition=dungeon.Definition!;
-                return LocalQuestsRules.AdvanceDungeon(character,before!,new(key,checked((int)(grief?definition.Id:dungeon.RequestedDungeon)),kind,checked((int)code),
+                return LocalQuestsRules.AdvanceDungeon(character,before!,new(key,checked((int)(grief||run?.Kind==LocalValleyTowerKind.Dazzlement?definition.Id:dungeon.RequestedDungeon)),kind,checked((int)code),
                     monsterKind,(dungeon.Room??definition.Start).MapId,definition.Difficulty),quests);
             }
             // 通关标记同时决定回城时不带虚弱、不计入中途放弃。
@@ -267,7 +267,8 @@ public sealed class LocalValleyTowerExecutor(ILocalAssetsStore store,ILocalQuest
                     var (record,rewards)=LocalDazzlementRules.Take(box,week,c.Id,claim.Slots);
                     var paid=LocalValleyRewards.Pay(a,before!,c,rewards,new(LocalDazzlementRules.ClaimKey(box.Week,box.Claims),
                         JsonSerializer.Serialize(record),"claimed"),"眩惑之塔",templates,now);
-                    return await Save(new("Claimed",a){MailId=paid.MailId},paid.Character,paid.Assets);
+                    var claimed=LocalQuestsRules.DazzlementObjective(paid.Character,quests,6403,LocalDazzlementRules.ClaimKey(box.Week,box.Claims));
+                    return await Save(new("Claimed",a){MailId=paid.MailId},claimed,paid.Assets);
                 }
                 default:return Reject("Invalid valley operation");
             }
@@ -329,6 +330,8 @@ public sealed class LocalValleyTowerExecutor(ILocalAssetsStore store,ILocalQuest
                     var (count,items)=LocalDazzlementRules.Draw(LocalDazzlementRules.Floor(run.Dungeon),random);
                     var prizes=items.Insert(0,new(LocalDazzlementRules.FixedItem,count));
                     if(LocalDazzlementRules.OpensSlot(run.Depth))prizes=prizes.Add(new(LocalDazzlementRules.KeyItem,1));
+                    if(LocalDazzlementRules.OpensSlot(run.Depth))
+                        character=LocalQuestsRules.DazzlementObjective(character,quests,6402,LocalDazzlementRules.ClearKey(run.Week,run.Depth));
                     hit=Won(elapsed,actor);
                     character=ClearCredit(character,hit);
                     return await Save(new("DazzlementWon",a,run with {Finished=true,FinishedAt=clock.GetTimestamp(),ElapsedMs=elapsed,Prizes=prizes},hit),
@@ -345,7 +348,7 @@ public sealed class LocalValleyTowerExecutor(ILocalAssetsStore store,ILocalQuest
                 uint spent=dungeon.StartedAtTimestamp>0?(uint)Math.Clamp(System.Diagnostics.Stopwatch.GetElapsedTime(dungeon.StartedAtTimestamp).TotalMilliseconds,1,uint.MaxValue):1;
                 hit=Won(spent,actor) with {ClearedRooms=dungeon.ClearedRooms.Add((room.X,room.Y))};
                 character=ClearCredit(LocalDungeonCombatRules.AdvanceRoom(character,before!,hit,room,quests),hit);
-                var won=LocalValleyRewards.GriefPrizes(admitted.Floor,random);
+                var won=LocalValleyRewards.GriefPrizes(dungeon.Definition!,random);
                 var paid=LocalValleyRewards.Pay(a,before!,character,won,LocalGriefRules.Rewarded(admitted),"悲叹之塔",templates,now);
                 return await Save(new("GriefWon",a,new(LocalValleyTowerKind.Grief,admitted.Dungeon,a.OwnerGuid,a.Epoch,c.Id,dungeon.RunId)
                     {Loaded=true,Finished=true,FinishedAt=clock.GetTimestamp(),Floor=admitted.Floor,ElapsedMs=spent,Prizes=won},hit){MailId=paid.MailId},

@@ -97,6 +97,21 @@ internal static partial class EquipmentCraftTests
             var input=method==LocalEquipmentCraftMethod.Amplify?Replace(before,Weapon,row=>LocalEquipmentCraftRules.WithAttributes(row,row.Attributes with
                 {AmplificationType=1,AmplificationValue=12})):before;
             var plan=LocalEquipmentCraftRules.Plan(f.Account,input,Command(input,method),catalog,templates,99999);
+            var guild=new LocalGuild{Members=[new(){Id=1,Benefits=[new(){BenefitId=3006,ExpireAt=101},new(){BenefitId=4004,ExpireAt=110}]}],
+                CommonBenefits=[new(){BenefitId=3001,ExpireAt=109},new(){BenefitId=8007,ExpireAt=109},new(){BenefitId=6003,ExpireAt=102}]};
+            var buffs=LocalGuildCraftBuffs.Resolve(guild,1,100);
+            Check.Equal(new LocalGuildCraftBuffs(3,5,2,2),buffs);
+            Check.Equal(new LocalGuildCraftBuffs(1,5,2,0),LocalGuildCraftBuffs.Resolve(guild,1,102));
+            Check.Equal(default(LocalGuildCraftBuffs),LocalGuildCraftBuffs.Resolve(guild,1,110));
+            Check.Equal(default(LocalGuildCraftBuffs),LocalGuildCraftBuffs.Resolve(guild,2,100));
+            int threshold=method==LocalEquipmentCraftMethod.Reinforce?47000:method==LocalEquipmentCraftMethod.Amplify?45000:48000;
+            byte limit=method==LocalEquipmentCraftMethod.Reinforce?(byte)10:method==LocalEquipmentCraftMethod.Amplify?(byte)7:(byte)5;
+            Check.Equal(threshold,buffs.Apply(catalog.Cost,method,limit).FailureWeight);
+            Check.Equal(catalog.Cost,buffs.Apply(catalog.Cost,method,(byte)(limit+1)));
+            Check.True(!LocalEquipmentCraftRules.Plan(f.Account,input,Command(input,method),catalog,templates,threshold).Result.Succeeded);
+            Check.True(!LocalEquipmentCraftRules.Plan(f.Account,input,Command(input,method),catalog,templates,threshold-1,guildBuffs:buffs).Result.Succeeded);
+            var guildPlan=LocalEquipmentCraftRules.Plan(f.Account,input,Command(input,method),catalog,templates,threshold,guildBuffs:buffs);
+            Check.True(guildPlan.Result.Succeeded);
             Check.True(plan.Result.Succeeded);Check.Equal(9900L,plan.Assets.Gold);Check.Equal(18U,Item(plan.Assets,Material).Count);
             var target=Item(plan.Assets,Weapon);await AssertTarget(original,target);Check.True(LocalItemRules.Same(armor,Item(plan.Assets,Armor)));
             Check.Equal((byte)1,method==LocalEquipmentCraftMethod.Forge?target.Attributes.Forge:target.Attributes.Reinforcement);

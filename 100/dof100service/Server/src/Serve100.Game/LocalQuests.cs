@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 
 namespace Serve100.Game;
 
-public enum LocalQuestKind { MeetNpc,ClearMap,HuntEnemy,HuntMonster,Seeking,SeekAndMeetNpc,QuestClear,ReachRange,ClearCondition,Unsupported,Cinematic,Question,UseItemAndMeetNpc,DuelTraining,FateDungeon,ExpertPractice,StormLaneNavigation }
+public enum LocalQuestKind { MeetNpc,ClearMap,HuntEnemy,HuntMonster,Seeking,SeekAndMeetNpc,QuestClear,ReachRange,ClearCondition,Unsupported,Cinematic,Question,UseItemAndMeetNpc,DuelTraining,FateDungeon,ExpertPractice,StormLaneNavigation,Dazzlement,RaidClear,StoryBook }
 public enum LocalQuestDungeonEventKind { MonsterKilled,RoomCleared,DungeonCleared }
 public sealed record LocalQuestDungeonEvent(string Key,int Dungeon,LocalQuestDungeonEventKind Kind,int MonsterCode=0,int MonsterKind=1,uint MapId=0,int Difficulty=0)
 {
@@ -121,6 +121,8 @@ public static class LocalQuestsRules
         if(!c.Gameplay.Initialized)return "Gameplay is not initialized";
         if(q.UnsupportedReason is {} unsupported)return unsupported;
         if(q.Id is 0 or >=30000 || q.Kind==LocalQuestKind.Unsupported)return "Quest has no supported objective owner";
+        if((q.Kind==LocalQuestKind.StoryBook||catalog.StoryBookIds.Contains(q.Id))
+            &&!c.Gameplay.StoryVolumes.Contains(q.Id)&&!state.Active.ContainsKey(q.Id))return "Story volume has not been read";
         if(q.FateIntroduction && (c.Town!=38 || c.Area!=1))return "Activity introduction is accepted at its Seria source NPC";
         if(q.FateDungeon && (c.Town!=135 || c.Area!=0))return "Activity dungeon quest is accepted at its camp NPC";
         if(q.Kind==LocalQuestKind.ReachRange&&q.Subtype==0&&!LocalQuestTownRange.SupportedNpcObjective(q))
@@ -214,7 +216,7 @@ public static class LocalQuestsRules
     {
         ImmutableArray<uint> remaining=q.Kind==LocalQuestKind.DuelTraining?q.Data.Take(3).Select(n=>checked((uint)n)).ToImmutableArray():q.Kind is LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster
             ?q.Data.Chunk(q.Kind==LocalQuestKind.HuntEnemy?5:4).Select(r=>checked((uint)r[^1])).ToImmutableArray()
-            :[checked((uint)(q.Kind==LocalQuestKind.ClearCondition&&q.Data.Length==3&&q.Data[2]>1?q.Data[2]:1))];
+            :[checked((uint)(q.Kind==LocalQuestKind.RaidClear||q.Kind==LocalQuestKind.ClearCondition&&q.Data.Length==3&&q.Data[2]>1?q.Data[2]:1))];
         var active=new LocalActiveQuest(q.Hash,remaining,q.Kind==LocalQuestKind.DuelTraining?ImmutableHashSet.Create("duel-accept:"+Guid.NewGuid().ToString("N")):ImmutableHashSet<string>.Empty);
         ValidateActive(q,active);return active;
     }
@@ -240,7 +242,7 @@ public static class LocalQuestsRules
     public static uint Remaining(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,ILocalQuestCatalog catalog,bool inDungeon=false)
     {
         if(!c.Gameplay.Quests.Active.TryGetValue(q.Id,out var active))throw new InvalidDataException("Quest is not active");ValidateActive(q,active);
-        if(active.GmReady)return 0;
+        if(active.GmReady||q.Kind==LocalQuestKind.StoryBook)return 0;
         if(q.Kind is LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster or LocalQuestKind.DuelTraining)
         {uint packed=0;for(int i=0;i<active.Remaining.Length;i++)packed|=active.Remaining[i]<<(9*i);return packed;}
         if(q.Kind==LocalQuestKind.UseItemAndMeetNpc)return active.Remaining[0]|(active.NpcMet?0u:1u<<9);
@@ -287,6 +289,15 @@ public static class LocalQuestsRules
     public static LocalCharacter Trigger(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,byte trigger,byte increment,ILocalQuestCatalog catalog,LocalDungeonState? run=null,LocalAccountSnapshot? account=null,bool hasExplicitTrigger=false,ILocalTownRoutes? towns=null)
     {
         if(increment!=0)throw new InvalidDataException("Client increments cannot create quest progress");
+        if(q.Kind==LocalQuestKind.RaidClear&&trigger==0&&Remaining(c,assets,q,catalog)==0)return c;
+        if(q.Kind==LocalQuestKind.Dazzlement&&trigger==0)
+        {
+            // 查询次数或初始化下发贮藏箱不会完成任务。使用交互回调，并要求本角色已有实际爬塔记录。
+            if(q.Id==6401&&run is null&&LocalDazzlementRules.Clears(new(c.Id,c.Name,assets.Receipts)).Any())
+                return DazzlementObjective(c,catalog,q.Id,"dazzle-box:view");
+            if(Remaining(c,assets,q,catalog)==0)return c;
+            throw new InvalidDataException("Dazzlement objective is incomplete");
+        }
         // 比拉谢尔上的航线选择只推进当前角色已接的导航目标；交付、经验与后续任务仍走通用流程。
         if(q.Kind==LocalQuestKind.StormLaneNavigation)
         {
@@ -417,7 +428,7 @@ public static class LocalQuestsRules
                         &&roomMaps.Contains(checked((uint)quest.Data[0])))return true;
                     break;
                 case LocalQuestKind.ClearCondition:
-                    if(active.Remaining.Length>0&&active.Remaining[0]!=0&&quest.Data.Length>0&&quest.Data[0]==definition.Id)return true;
+                    if(active.Remaining.Length>0&&active.Remaining[0]!=0&&MatchesClear(quest,definition.Id))return true;
                     break;
             }
         }
@@ -461,7 +472,7 @@ public static class LocalQuestsRules
                 &&LocalWisdomStory.CombatRooms(definition).Any(room=>LocalDungeonCombatRules.QuestRoomMaps(definition,room).Contains((uint)q.Data[0])),
             LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster=>q.Data.Chunk(q.Kind==LocalQuestKind.HuntEnemy?5:4)
                 .Any(row=>row.Length==(q.Kind==LocalQuestKind.HuntEnemy?5:4)&&(row[0]==-1||row[0]==definition.Id)),
-            LocalQuestKind.ClearCondition=>!q.Data.IsEmpty&&q.Data[0]==definition.Id,
+            LocalQuestKind.ClearCondition=>MatchesClear(q,definition.Id),
             LocalQuestKind.QuestClear=>catalog is not null&&q.DestinationDungeons.Contains(checked((int)definition.Id))
                 &&(LocalQuestMixedDungeonParents.Connected(q,definition,catalog)&&IsOrderedDungeonParent(q,catalog)
                     ||IsDungeonNpcHandInParent(q,catalog)
@@ -1073,6 +1084,40 @@ public static class LocalQuestsRules
         if(!clear)throw new InvalidDataException("Map objective has no committed blocking-spawn room clear");
         return true;
     }
+    // 同一终局可由击杀者或攻坚队结算推进。阶段图、重复投递和不匹配的模式都不算。
+    public static LocalCharacter AdvanceRaid(LocalCharacter c,LocalRaidState raid,uint dungeon)
+    {
+        if(!raid.Finished||raid.LastRun==Guid.Empty||raid.TitleGmClear)return c;
+        if(raid.ValidSiroco&&raid.Siroco is {} siroco&&siroco.Cleared.Contains(dungeon)
+            &&(siroco.Single?dungeon==100000411:dungeon is >=100000269 and <=100000271))
+        {
+            Count(siroco.Single?(ushort)8744:(ushort)16001);
+            Count(8746);
+        }
+        else if(LocalRaidAuction.Chaos(raid)>=1&&LocalOzmaRun.IsThrone(dungeon)&&raid.Guide.Cleared.Contains(dungeon))
+            Count(12435);
+        return c;
+        void Count(ushort id)
+        {
+            string key=$"quest-raid:{raid.LastRun:N}";
+            if(!c.Gameplay.Quests.Active.TryGetValue(id,out var active)||active.Remaining is not [>0]
+                ||active.Receipts.Contains(key))return;
+            c=Set(c,id,active with {Remaining=[active.Remaining[0]-1],Receipts=active.Receipts.Add(key)});
+        }
+    }
+    private static bool MatchesClear(LocalQuestDefinition quest,uint dungeon)
+    {
+        if(quest.Data.IsEmpty)return false;
+        if(quest.Id is not (2929 or 6400))return quest.Data[0]==dungeon;
+        for(int i=0;i<quest.Data.Length;i+=2)if(quest.Data[i]==dungeon)return true;
+        return false;
+    }
+    internal static LocalCharacter DazzlementObjective(LocalCharacter c,ILocalQuestCatalog catalog,ushort id,string key)
+    {
+        if(!c.Gameplay.Quests.Active.TryGetValue(id,out var active)||catalog.Get(id) is not {Kind:LocalQuestKind.Dazzlement} q)return c;
+        ValidateActive(q,active);
+        return active.Remaining[0]==0?c:Set(c,id,active with {Remaining=[0],Receipts=active.Receipts.Add(key)});
+    }
     public static LocalCharacter AdvanceDungeon(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDungeonEvent evidence,ILocalQuestCatalog catalog)
     {
         if(string.IsNullOrWhiteSpace(evidence.Key)||evidence.Key.Length>256 || evidence.Dungeon<=0 || evidence.Difficulty is <0 or >4 || !Enum.IsDefined(evidence.Kind))throw new InvalidDataException("Dungeon quest evidence has no stable identity");
@@ -1111,7 +1156,7 @@ public static class LocalQuestsRules
             // name a dungeon. Only a server-confirmed cleared room owns it.
             else if(q.Kind==LocalQuestKind.ClearMap&&evidence.Kind==LocalQuestDungeonEventKind.RoomCleared&&q.Data[0]==evidence.MapId
                 &&(q.DestinationDungeons.IsEmpty||q.DestinationDungeons.Contains(evidence.Dungeon))&&next[0]>0){next[0]=0;changed=true;}
-            else if(q.Kind==LocalQuestKind.ClearCondition&&q.Data[0]==evidence.Dungeon&&(q.Data[1]==-1||q.Data[1]<=evidence.Difficulty)&&next[0]>0
+            else if(q.Kind==LocalQuestKind.ClearCondition&&MatchesClear(q,(uint)evidence.Dungeon)&&(q.Data[1]==-1||q.Data[1]<=evidence.Difficulty)&&next[0]>0
                 &&(q.Subtype==11&&q.Data[2]>1?evidence.Kind==LocalQuestDungeonEventKind.RoomCleared:evidence.Kind==LocalQuestDungeonEventKind.DungeonCleared))
             {next[0]--;changed=true;}
             if(changed)c=Set(c,q.Id,active with {Remaining=next.ToImmutableArray(),Receipts=active.Receipts.Add(evidence.Key)});

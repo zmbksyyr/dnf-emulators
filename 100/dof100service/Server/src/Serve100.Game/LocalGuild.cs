@@ -23,6 +23,8 @@ public sealed class LocalGuildMember
     public uint AdventureLevel { get; set; }
     /// <summary>通关得到的贡献度：累计、本周、本月。周和月记下所在周期的起点，换周期后从 0 算。</summary>
     public uint Contribution { get; set; }
+    public uint DailyContribution { get; set; }
+    public long ContributionDay { get; set; }
     public uint WeeklyContribution { get; set; }
     public long ContributionWeek { get; set; }
     public uint MonthlyContribution { get; set; }
@@ -31,6 +33,9 @@ public sealed class LocalGuildMember
     {
         long week=LocalCashPurchaseLimits.WeekStart(now),month=LocalCashPurchaseLimits.MonthStart(now);
         Contribution+=amount;
+        long day=LocalBattlePassMissionRules.DailyPeriod(now);
+        DailyContribution=(uint)Math.Min(uint.MaxValue,(ContributionDay==day?(ulong)DailyContribution:0)+amount);
+        ContributionDay=day;
         WeeklyContribution=(ContributionWeek==week?WeeklyContribution:0)+amount;ContributionWeek=week;
         MonthlyContribution=(ContributionMonth==month?MonthlyContribution:0)+amount;ContributionMonth=month;
     }
@@ -62,8 +67,11 @@ public sealed class LocalGuild
     public long TodayExperienceDay { get; set; }
     public uint GuildPoints { get; set; }
     public uint PublicFunds { get; set; }
+    // 仅由本服公会管理配置，默认关闭。PVF 未说明 [guild public funds percentage] 的基数。
+    public uint AttendanceFunds { get; set; }
     public uint GuildCrystal { get; set; }
     public LocalGuildRanking Ranking { get; set; } = new();
+    public LocalGuildDungeon Dungeon { get; set; } = new();
     public List<LocalGuildBenefitEntry> CommonBenefits { get; set; } = [];
     public void CompleteUpgrade(LocalGuildFacility facility)
     {
@@ -113,9 +121,14 @@ public sealed class LocalGuild
     public void Attend(LocalGuildMember member,DateTimeOffset now)
     {
         long day=LocalCashPurchaseLimits.DayStart(now);
-        if(member.AttendedDay==day)return;
+        if(member.AttendedDay>=day)return;
         member.AttendedDay=day;
         AddExperience(LocalGuildExperienceRules.Attendance,now);
+        if(AttendanceFunds>0)
+        {
+            uint cap=LocalGuildHallRules.FundsLimit(GuardianLevel);
+            if(PublicFunds<cap)PublicFunds+=Math.Min(AttendanceFunds,cap-PublicFunds);
+        }
     }
     private List<LocalGuildFacility>? _facilities;
     public List<LocalGuildFacility> Facilities
@@ -141,7 +154,14 @@ public sealed class LocalGuild
             ??throw new InvalidDataException($"Unknown guild facility {npcId}");
     }
     public ushort CargoCapacity { get; set; } = 8;
-    public List<LocalItemAsset> Cargo { get; set; } = [];
+    [JsonIgnore] public long CargoRevision {get;set;}
+    [JsonIgnore] public List<LocalItemAsset> Cargo { get; set; } = [];
+    // 旧 JSON 内已有物品时继续保留原版 C249，不在两个存储之间隐式迁移。
+    [JsonPropertyName("Cargo")] public List<LocalItemAsset> LegacyCargo
+    {
+        get=>CargoRevision==0?Cargo:[];
+        set=>Cargo=value;
+    }
     public long CreatedAt { get; set; }
     public Dictionary<int,string> GradeNames { get; set; } = LocalGuildRules.DefaultGradeNames();
     public Dictionary<int,uint> GradePermissions { get; set; } = [];

@@ -26,7 +26,7 @@ public sealed record LocalLostLandOutcome(string Status,LocalAccountSnapshot Acc
 // The ordinary run is a scene mirror for death/revival, repair and town return.
 // Only this owner advances the island; it never calls ordinary boss settlement.
 public sealed class LocalLostLandExecutor(ILocalAssetsStore store,ILocalQuestCatalog quests,
-    Func<uint,LocalItemTemplate?> templates,ICommandExecutor inner,TimeProvider? time=null,Random? rng=null) : ICommandExecutor
+    Func<uint,LocalItemTemplate?> templates,LocalLostLandChest chests,ICommandExecutor inner,TimeProvider? time=null,Random? rng=null) : ICommandExecutor
 {
     private readonly TimeProvider clock=time??TimeProvider.System;
     private readonly Random random=rng??Random.Shared;
@@ -206,7 +206,7 @@ public sealed class LocalLostLandExecutor(ILocalAssetsStore store,ILocalQuestCat
                     var run=island.Run;
                     if(LocalLostLandChest.Handles(actor))
                     {
-                        var chest=LocalLostLandChest.Plan(a,before,run,death,templates,now);
+                        var chest=chests.Plan(a,before,run,death,templates,now);
                         if(chest.Replay)return Publish(new("ChestReplay",a));
                         return await Save(new("Chest",a){MailId=chest.MailId,Notice=chest.Queued?"背包和邮箱已满，宝箱奖励已保存，回城后将再次尝试寄送。":
                             chest.MailId>0?"背包已满，遗忘之地宝箱奖励已寄往邮箱。":"遗忘之地宝箱奖励已放入背包。"},chest.Character,chest.Assets);

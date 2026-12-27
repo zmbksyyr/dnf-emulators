@@ -79,6 +79,7 @@ public sealed partial class SqliteStateStore:ILocalWiseDnfLifeStore,ILocalFissur
         if(facts.IsEmpty||db is not NativeStorageSql.PlayersConnection)return;
         var sql=new Db(db,tx);
         long uid=AdventureUid(sql,current.Account);
+        if(_activityCatalog!=null)IgnoreDamaged(()=>UpdateMileageObjectives(sql,uid,current,facts));
         IgnoreDamaged(()=>
         {
             var state=ReadWise(sql,uid,current);
@@ -88,11 +89,22 @@ public sealed partial class SqliteStateStore:ILocalWiseDnfLifeStore,ILocalFissur
             IgnoreDamaged(()=>WriteFissure(sql,uid,LocalFissureWatcherRules.Apply(ReadFissure(sql,uid),facts)));
         if(facts.Any(LocalWeeklyMissionRules.Counts))
             IgnoreDamaged(()=>WriteWeekly(sql,uid,LocalWeeklyMissionRules.Apply(ReadWeekly(sql,uid),facts)));
+        int recommended=facts.Count(f=>f.Type==5);
+        if(recommended>0)IgnoreDamaged(()=>
+        {
+            var now=OnlineClock.GetUtcNow();
+            var (state,doc)=SupportDocument(sql,uid,now);
+            if(!state.ReturnEvent(now.ToUnixTimeSeconds())||state.Attendance is not {} a)return;
+            FillSupportPeriod(doc,state);
+            doc["Extra"]!["EventDungeonPlayClears"]=(int)Math.Min(int.MaxValue,(long)a.DungeonClears+recommended);
+            WriteActivityDocument(sql,uid,"return_system",doc);
+        });
     }
     private void ChangeActivitySession(SqliteConnection db,SqliteTransaction tx,LocalAccountSnapshot account,bool start)
     {
         var sql=new Db(db,tx);
         long uid=AdventureUid(sql,account.Account);
+        if(_activityCatalog!=null)IgnoreDamaged(()=>UpdateMileageObjectives(sql,uid,account,[],start));
         IgnoreDamaged(()=>
         {
             var state=ReadWise(sql,uid,account);

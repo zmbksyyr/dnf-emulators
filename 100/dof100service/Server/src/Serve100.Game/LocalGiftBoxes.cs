@@ -14,10 +14,34 @@ public sealed record LocalGiftBoxReward(uint TemplateId,uint Count,LocalItemTemp
     public byte AttachType { get; init; }
     public LocalGiftSpecialProduct? SpecialProduct { get; init; }
     public byte? FixedAbility { get; init; }
+    public byte? EquipmentGrade { get; init; }
+    public byte? Forge { get; init; }
     public ImmutableArray<LocalGiftUpgrade> Upgrades { get; init; }=[];
     public byte? BroadcastUpgrade { get; init; }
     public bool Broadcast { get; init; }
     public LocalWalletChange? Wallet { get; init; }
+
+    public void ValidateEquipmentModifiers()
+    {
+        if(Upgrades.IsDefault)throw new InvalidDataException("Gift upgrade table is uninitialized");
+        if(EquipmentGrade is null && Forge is null && Upgrades.IsEmpty && BroadcastUpgrade is null)return;
+        if(Template is null || Template.TemplateId!=TemplateId || !LocalItemRules.ValidTemplate(Template)
+            || UnavailableReason is not null || SpecialProduct is not null || Wallet is not null)
+            throw new InvalidDataException("Gift equipment modifiers require a complete item template");
+        // Some selection tables list stackable orbs under [equipment]. Their grade is a
+        // category label. They have no equipment core to hold upgrades or a quality seed.
+        if(Template.Kind==LocalItemKind.Stackable)
+        {
+            if(EquipmentGrade is 3 or 4 && Forge is null && Upgrades.IsEmpty && BroadcastUpgrade is null)return;
+            throw new InvalidDataException("Gift stackable has incompatible equipment modifiers");
+        }
+        if(EquipmentGrade is <4 or >6 || Forge is >8 || Forge is >0 && Template.Kind!=LocalItemKind.Weapon
+            || BroadcastUpgrade is >31 || BroadcastUpgrade is not null && Upgrades.IsEmpty)
+            throw new InvalidDataException("Gift equipment grade, forge or broadcast threshold is invalid");
+        if((!Upgrades.IsEmpty || Forge is >0) && !Template.PvfGiftItem
+            && Template.Kind!=LocalItemKind.Weapon && !Template.WornSlotIsNative)
+            throw new InvalidDataException("Gift upgrade requires equipment with a supported native core");
+    }
 }
 public sealed record LocalGiftBoxCategory(ImmutableArray<LocalGiftBoxReward> Rewards,ImmutableArray<uint> RequiredItems)
 {
@@ -173,6 +197,7 @@ public static partial class LocalGiftBoxRules
         var wallet=new LocalWalletChange();
         foreach(var reward in rewards)
         {
+            reward.ValidateEquipmentModifiers();
             if(reward.Wallet is {} balance)
             {
                 if(!ValidWalletReward(reward,balance))
@@ -197,14 +222,19 @@ public static partial class LocalGiftBoxRules
                     if(reward.Count is 0 or >56)throw new InvalidDataException("Gift equipment quantity exceeds the bag capacity");
                     for(uint n=0;n<reward.Count;n++)
                     {
-                        var grant=Grant(template,1,now);
+                        // Grades 5 and 6 request high quality. Keep the 100-client seed format.
+                        var grant=Grant(template,1,now,reward.EquipmentGrade is 5 or 6?LocalQualityBoxRules.TopSeed:null);
                         if(definition.SetEpicExchangeInstanceType)
                             grant=grant with {Attributes=grant.Attributes with {EpicExchangeInstance=true}};
                         if(definition.SetDisjointInstanceType || definition.SetBanTransportStone)
                             grant=grant with {Attributes=grant.Attributes with {DisjointRestricted=definition.SetDisjointInstanceType,
                                 BanTransportStone=definition.SetBanTransportStone}};
-                        byte upgrade=DrawUpgrade(reward,random);
-                        if(upgrade!=0)grant=grant with {Attributes=grant.Attributes with {Reinforcement=upgrade},Raw119=grant.Raw119.SetItem(10,upgrade)};
+                        byte upgrade=DrawUpgrade(reward,random),forge=reward.Forge??0;
+                        if(upgrade!=0 || forge!=0)grant=grant with
+                        {
+                            Attributes=grant.Attributes with {Reinforcement=upgrade,Forge=forge},
+                            Raw119=grant.Raw119.SetItem(10,upgrade).SetItem(0x57,forge)
+                        };
                         grants.Add(grant);
                     }
                 }
@@ -229,10 +259,8 @@ public static partial class LocalGiftBoxRules
 
     private static byte DrawUpgrade(LocalGiftBoxReward reward,Func<ulong,ulong>? random)
     {
-        if(reward.Upgrades.IsDefault)throw new InvalidDataException("Gift upgrade table is uninitialized");
         if(reward.Upgrades.IsEmpty)return 0;
-        if(reward.Template is not {PvfGiftItem:true,Kind:not LocalItemKind.Stackable}
-            || reward.Upgrades.Length>32 || reward.Upgrades.Any(p=>p.Level>31)
+        if(reward.Upgrades.Length>32 || reward.Upgrades.Any(p=>p.Level>31)
             || reward.Upgrades.Select(p=>p.Level).Distinct().Count()!=reward.Upgrades.Length)
             throw new InvalidDataException("Gift upgrade table or equipment is invalid");
         ulong total=0;foreach(var row in reward.Upgrades)total=checked(total+row.Weight);

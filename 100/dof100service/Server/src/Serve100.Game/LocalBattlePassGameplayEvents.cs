@@ -9,6 +9,8 @@ namespace Serve100.Game;
 /// </summary>
 public static class LocalBattlePassGameplayEvents
 {
+    private sealed record RaidClear(bool Finished,int Songs=0);
+    private sealed record WeeklyClaim(long Week,int Grade,uint TemplateId);
     public static ImmutableArray<LocalBattlePassMissionEvent> Events(LocalAccountSnapshot account,
         LocalAssetsSnapshot before,LocalCharacter nextCharacter,LocalAssetsSnapshot nextAssets,LocalAdventurePlan? adventure=null)
         =>Events(account,before,nextCharacter,nextAssets,adventure,null);
@@ -49,6 +51,40 @@ public static class LocalBattlePassGameplayEvents
                 // same enchantment is applied again to the target equipment.
                 else if(input.Command.Method==LocalEquipmentCraftMethod.Enchant&&result.Succeeded)events.Add(new(27));
             }
+            else if(pair.Key.StartsWith("dungeon-settlement:v1:",StringComparison.Ordinal)&&pair.Key.EndsWith(":result",StringComparison.Ordinal))
+            {
+                if(Read<LocalDungeonSettlementReceiptInput>(receipt.Input) is not {} settled)continue;
+                // 只认 C46 首次结算中已随评分经验冻结的档位表。SSS、SS、S 对应前三档。
+                if(Read<LocalDungeonSettlementReceiptResult>(receipt.Result) is {RankPoint:<=100,ClearExperience.Rank.Grades:{IsDefault:false,Length:8}} scored
+                    &&scored.RankPoint>=scored.ClearExperience.Rank.Grades[2])events.Add(new(6));
+                if(LocalAbaddonRules.Supported(settled.Dungeon))events.Add(new(46));
+                if(settled.Dungeon==LocalNormalFiend.Dungeon&&!receipt.Grants.IsDefaultOrEmpty)
+                {
+                    int songs=receipt.Grants.Where(g=>g.TemplateId==LocalNormalFiend.Song).Sum(g=>checked((int)g.Granted));
+                    if(songs>0)events.Add(new(43,songs));
+                }
+            }
+            else if(pair.Key.StartsWith("dungeon-death:",StringComparison.Ordinal)
+                &&Read<LocalDungeonDeathReceiptResult>(receipt.Result) is {DungeonCleared:true}
+                &&Read<LocalDungeonDeathReceiptInput>(receipt.Input) is {} terminal)
+            {
+                if(LocalWeiyangTicket.IsDungeon(terminal.Dungeon))events.Add(new(59));
+                else if(terminal.Dungeon is 100000381 or 100000386 or 100002668)events.Add(new(63));
+                if(terminal.Dungeon==LocalWisdomRules.Watcher&&WatchCleanup(terminal,before,previous))events.Add(new(8,Parameter:95));
+            }
+            else if(pair.Key.StartsWith("crow-card:",StringComparison.Ordinal))
+                events.Add(new(57,Parameter:109)); // 领取特殊翻牌才写入此收据，入场及普通通关不计。
+            else if(pair.Key.StartsWith("siroco:clear:v1:",StringComparison.Ordinal)&&Read<RaidClear>(receipt.Result) is {Finished:true})
+                events.Add(new(66,Parameter:0));
+            else if(pair.Key.StartsWith("ozma-guide:clear:v1:",StringComparison.Ordinal)&&Read<RaidClear>(receipt.Result) is {Finished:true})
+                events.Add(new(67,Parameter:0));
+            else if(pair.Key.StartsWith(LocalClassicRewards.ClearPrefix,StringComparison.Ordinal)
+                &&Read<RaidClear>(receipt.Result) is {Finished:true,Songs:>0} credit)
+                events.Add(new(43,credit.Songs));
+            else if(pair.Key.StartsWith("weekly-mission:",StringComparison.Ordinal)&&receipt.Result=="mailed"
+                &&Read<WeeklyClaim>(receipt.Input) is {} claimGrade&&claimGrade.Grade==LocalWeeklyMissionRules.Rewards.Length-1
+                &&claimGrade.TemplateId==LocalWeeklyMissionRules.Rewards[^1].Item&&pair.Key==LocalWeeklyMissionRules.Key(claimGrade.Week,claimGrade.Grade))
+                events.Add(new(68));
             else if(pair.Key.StartsWith("quest:",StringComparison.Ordinal))
             {
                 var result=Read<LocalQuestCompletionReceipt>(receipt.Result);
@@ -57,16 +93,6 @@ public static class LocalBattlePassGameplayEvents
                     &&nextCharacter.Gameplay.Quests.Cleared.GetValueOrDefault(result.QuestId)!=0)
                     events.Add(new(13));
             }
-            // 真领主先死、剩余小怪由脚本清理时，最后一条不是玩家击杀，不能重复发击杀事件。
-            else if(pair.Key.StartsWith("dungeon-death:",StringComparison.Ordinal)
-                &&Read<LocalDungeonDeathReceiptInput>(receipt.Input) is {Dungeon:LocalWisdomRules.Watcher,
-                    Version:LocalDungeonCombatRules.BossCleanupVersion,CleanupBossActor:>0} cleanup
-                &&Read<LocalDungeonDeathReceiptResult>(receipt.Result) is {DungeonCleared:true}
-                &&before.Receipts.TryGetValue($"dungeon-death:{cleanup.RunId:N}:{cleanup.MazeIndex}:{cleanup.RoomX}:{cleanup.RoomY}:{cleanup.CleanupBossActor}",out var boss)
-                &&Read<LocalDungeonDeathReceiptInput>(boss.Input) is {Source:LocalDungeonCombatRules.Source,
-                    Version:LocalDungeonCombatRules.Version,Dungeon:LocalWisdomRules.Watcher,Code:109013263 or 109013264} kill
-                &&System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(Convert.FromBase64String(kill.Body).AsSpan(4))==previous.Id)
-                events.Add(new(8,Parameter:95));
             else if(pair.Key.StartsWith("dungeon-empty-paid-card:v1:",StringComparison.Ordinal)
                 &&PaidCard(before,nextAssets,receipt))
                 events.Add(new(22,1,1));
@@ -78,6 +104,14 @@ public static class LocalBattlePassGameplayEvents
         if(adventure is not null)foreach(var fact in Adventure(adventure.Command,adventure.Result))events.Add(fact);
         return events.ToImmutable();
     }
+
+    // 真领主先死、剩余小怪由脚本清理时，只补一次通关，不重复击杀事件。
+    private static bool WatchCleanup(LocalDungeonDeathReceiptInput cleanup,LocalAssetsSnapshot before,LocalCharacter previous)
+        =>cleanup is {Version:LocalDungeonCombatRules.BossCleanupVersion,CleanupBossActor:>0}
+            &&before.Receipts.TryGetValue($"dungeon-death:{cleanup.RunId:N}:{cleanup.MazeIndex}:{cleanup.RoomX}:{cleanup.RoomY}:{cleanup.CleanupBossActor}",out var boss)
+            &&Read<LocalDungeonDeathReceiptInput>(boss.Input) is {Source:LocalDungeonCombatRules.Source,
+                Version:LocalDungeonCombatRules.Version,Dungeon:LocalWisdomRules.Watcher,Code:109013263 or 109013264} kill
+            &&System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(Convert.FromBase64String(kill.Body).AsSpan(4))==previous.Id;
 
     internal static int FatigueSpent(LocalCharacter previous,LocalCharacter next)
     {

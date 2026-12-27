@@ -102,16 +102,19 @@ public static partial class LocalMailboxRules
         var mail=new LocalMail(mailId,key,fingerprint,"拍卖行",title,body,0,created,[attachment]);
         var next=before with {Mails=before.Mails.Add(mail),DeliveryReceipts=before.DeliveryReceipts.Add(key,new(fingerprint,mailId))};Validate(next);return(next,mailId,true);
     }
+    private static LocalSystemMailDraft FreezeDraft(LocalSystemMailDraft draft)=>draft with
+        {Attachments=draft.Attachments.Select(g=>g with
+            {Raw119=g.Raw119.IsDefault?ImmutableArray.CreateRange(new byte[119]):g.Raw119,Detail=g.Detail.IsDefault?[]:g.Detail}).ToImmutableArray()};
+    private static LocalMailDeliveryReceipt DeliveryProof(ushort recipient,string key,LocalSystemMailDraft frozenDraft)
+        =>new(Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(frozenDraft))),StableId($"mail:{recipient}:{key}"));
     private static (LocalMailboxState Next,long MailId,bool Created) DeliverCore(ushort recipient,LocalMailboxState before,string key,LocalSystemMailDraft draft,uint created,
         bool allowUpgrades,bool timedGift)
     {
         if(string.IsNullOrWhiteSpace(key) || key.Length>200 || key!=key.Trim() || key.Any(char.IsControl)
             || draft.Attachments.IsDefault || draft.Attachments.Length>100)throw new InvalidDataException("System mail identity or attachment capacity is invalid");
         Text(draft.Sender,30);Text(draft.Title,512);Text(draft.Body,512);
-        var frozenDraft=draft with {Attachments=draft.Attachments.Select(g=>g with
-            {Raw119=g.Raw119.IsDefault?ImmutableArray.CreateRange(new byte[119]):g.Raw119,Detail=g.Detail.IsDefault?[]:g.Detail}).ToImmutableArray()};
-        string fingerprint=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(frozenDraft)));
-        long mailId=StableId($"mail:{recipient}:{key}");
+        var frozenDraft=FreezeDraft(draft);
+        var (fingerprint,mailId)=DeliveryProof(recipient,key,frozenDraft);
         if(before.DeliveryReceipts.TryGetValue(key,out var receipt))
         {if(receipt.Fingerprint!=fingerprint || receipt.MailId!=mailId)throw new InvalidDataException("Delivery key already identifies a different payload");return(before,mailId,false);}
         if(before.Mails.Any(m=>m.MailId==mailId || m.DeliveryKey==key) || before.DeliveryReceipts.Any(p=>p.Value.MailId==mailId))

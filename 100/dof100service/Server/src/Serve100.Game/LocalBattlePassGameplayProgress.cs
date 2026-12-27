@@ -10,6 +10,7 @@ public sealed record LocalBattlePassGameplayProgress(LocalBattlePassDefinition D
     LocalAbsoluteAvatarPlan? AbsoluteCompound=null,LocalAvatarDisassemblyPlan? AvatarDisassembly=null,LocalEmblemCompoundPlan? EmblemCompound=null)
 {
     public LocalReceiptAdditions? ReceiptAdditions {get;init;}
+    public int RecommendedClears {get;init;}
 
     // Storage must prove each combat transition even outside an active season.
     // Feed that same validation's facts to mission progression in this phase.
@@ -30,6 +31,8 @@ public sealed record LocalBattlePassGameplayProgress(LocalBattlePassDefinition D
         // reject an otherwise valid gameplay operation or reroll tasks in storage.
         if(state.Season!=Definition.ResourceHash||state.MissionState.DailyPeriod!=LocalBattlePassMissionRules.DailyPeriod(At)
             ||state.MissionState.WeeklyPeriod!=LocalBattlePassMissionRules.WeeklyPeriod(At))return planned;
+        if(RecommendedClears>0)
+            state=LocalBattlePassMissionRules.Apply(state,Definition,new(0,RecommendedClears),At);
         foreach(var fact in LocalBattlePassGameplayEvents.Events(account,before,character,planned,Adventure,ReceiptAdditions))
             state=LocalBattlePassMissionRules.Apply(state,Definition,fact,At);
         if(Combat is not null)foreach(var fact in combatEvents??Combat.Events(account,before,planned))

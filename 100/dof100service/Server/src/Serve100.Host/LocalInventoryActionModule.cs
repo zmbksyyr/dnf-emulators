@@ -1,0 +1,186 @@
+using Serve100.Game;
+using Serve100.Infrastructure.Storage;
+using Serve100.Protocol;
+
+namespace Serve100.Host;
+
+public static class LocalInventoryActionModule
+{
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(
+        IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes,ILocalQuestCatalog quests,LocalTitleQuestModule titles,SqliteStateStore store)
+    {
+        foreach(var route in routes)
+            yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:44 or 272}
+                ?new(route.Key,new Handler(quests,titles,store,route.Value))
+                :route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:26 or 120 or 143}
+                ?new(route.Key,new EpicProjection(store,route.Value)):route;
+        foreach(ushort opcode in new ushort[]{404,405,549,780,1788,1902})
+        {
+            BodyProbes.Register(opcode,new ParseBodyProbe(body=>Parse(opcode,0,body)));
+            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(quests,titles,store,null));
+        }
+    }
+    public static byte[] EpicList(IReadOnlyDictionary<uint,uint> pieces)
+    {
+        var writer=new PacketWriter().U8(0).U32((uint)pieces.Count);
+        foreach(var (id,amount) in pieces.OrderBy(p=>p.Key))writer.U32(id).U32(amount);
+        return writer.Bytes();
+    }
+    private static async ValueTask Pieces(SqliteStateStore store,RouteContext context,ushort sequence,CancellationToken token)
+    {
+        if(context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:not null} account
+            &&await store.ReadEpicPiecesAsync(account,token) is {} pieces)
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,1140,sequence,EpicList(pieces)),token);
+    }
+    private sealed class EpicProjection(SqliteStateStore store,IFrameHandler inner):IFrameHandler,IBodyProbe
+    {
+        public bool Accepts(WirePacket packet)=>inner is not IBodyProbe probe||probe.Accepts(packet);
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var result=await inner.HandleAsync(packet,context,token);
+            if(result.Outcome is "LocalEntryTownReady" or "LocalCommerceDisassembled")await Pieces(store,context,packet.Sequence,token);
+            return result;
+        }
+    }
+    public static LocalInventoryActionCommand? Parse(ushort opcode,ushort sequence,ReadOnlySpan<byte> body)
+    {
+        if(opcode==44)
+        {
+            var use=LocalPotionPackets.Read(body);
+            if(use.List!=0)return null;
+            if(use.TemplateId==10306646)return new(LocalInventoryAction.DaybreakExtra,sequence,use.Slot,Template:use.TemplateId);
+            if(LocalInventoryActionRules.Volume(use.TemplateId))
+                return new(LocalInventoryAction.StoryBook,sequence,use.Slot,Template:use.TemplateId);
+            return use.TemplateId is LocalInventoryActionRules.Ticket or LocalInventoryActionRules.Converter or LocalInventoryActionRules.Stone
+                ?new(LocalInventoryAction.Open,sequence,use.Slot,Template:use.TemplateId):null;
+        }
+        if(opcode==272)
+        {
+            var bead=LocalEquipmentCraftPackets.ReadBead(body);
+            if(bead.TargetList!=7&&!(bead.TargetList==3&&bead.TargetSlot==26))return null;
+            if(bead.SourceList!=0||bead.Selection!=0)throw new ProtocolException("Invalid creature enchantment source or choice");
+            return new(LocalInventoryAction.PetBead,sequence,bead.SourceSlot,bead.TargetList,bead.TargetSlot);
+        }
+        if(opcode==780&&body.Length==4)
+            return new(LocalInventoryAction.CraftEpic,sequence,0,Template:new PacketReader(body).U32());
+        if(opcode is 404 or 405&&body.Length==20)
+        {
+            var r=new PacketReader(body);
+            int list=r.I32(),slot=r.I32();uint item=r.U32();int category=r.I32(),cell=r.I32();
+            if(list is not (0 or 3)||slot is <-1 or >=ushort.MaxValue||slot==-1&&(list!=0||opcode!=405)
+                ||category is <0 or >4||cell is <0 or >=256||item is 0 or uint.MaxValue)
+                throw new ProtocolException("Invalid title coordinates");
+            return new(opcode==404?LocalInventoryAction.DepositTitle:LocalInventoryAction.WithdrawTitle,
+                sequence,slot==-1?ushort.MaxValue:(ushort)slot,(byte)list,(ushort)category,(ushort)cell,Template:item);
+        }
+        if(opcode==1788&&body.Length==29)
+        {
+            var r=new PacketReader(body[13..]);
+            uint gear=r.U32(),socket=r.U32(),emblem=r.U32(),ticket=r.U32();
+            if(gear>ushort.MaxValue||socket>1||emblem>ushort.MaxValue||ticket>ushort.MaxValue)
+                throw new ProtocolException("Invalid bright emblem selection");
+            return new(LocalInventoryAction.BrightUpgrade,sequence,(ushort)ticket,Target:(ushort)gear,Material:(ushort)emblem,Extra:(ushort)socket);
+        }
+        if(opcode==1902&&body.Length is 12 or 25)
+        {
+            var r=new PacketReader(body[^12..]);
+            ushort a=r.U16(),b=r.U16(),c=r.U16();
+            if(r.U32()!=0)throw new ProtocolException("Invalid pattern converter reserved bits");
+            return new(LocalInventoryAction.Pattern,sequence,r.U16(),Target:a,Material:b,Extra:c);
+        }
+        if(opcode==549&&body.Length==9)
+        {
+            var r=new PacketReader(body);
+            ushort source=r.U16(),gear=r.U16();
+            if(r.U8()!=0||r.U32()!=0)throw new ProtocolException("Unsupported vault target");
+            return new(LocalInventoryAction.Transport,sequence,source,Target:gear);
+        }
+        throw new ProtocolException("Invalid inventory use body");
+    }
+
+    private sealed class Handler(ILocalQuestCatalog quests,LocalTitleQuestModule titles,SqliteStateStore store,IFrameHandler? inner):IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var opcode=packet.Opcode;
+            ValueTask Send(byte cls,ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(
+                PacketDirection.ServerToClient,cls,op,packet.Sequence,body),token);
+            LocalInventoryActionCommand? use=null;
+            async ValueTask<RouteResult> Failure(string? reason)
+            {
+                await Send(1,opcode,opcode is 404 or 405?new PacketWriter().U8(0).U16(20).U32(use?.List??0).U32(use?.Target??0).Bytes()
+                    :opcode==44?LocalPotionPackets.Rejected(LocalPotionPackets.Read(packet.Body))
+                    :LocalEquipmentCraftPackets.Rejected(opcode switch {1788=>1,780=>3,_=>20}));
+                return new("LocalInventoryActionRejected",reason);
+            }
+            try{use=Parse(opcode,packet.Sequence,packet.Body);}
+            catch(ProtocolException ex)
+            {
+                if(opcode==44)return await inner!.HandleAsync(packet,context,token);
+                return await Failure(ex.Message);
+            }
+            if(use is null)return await inner!.HandleAsync(packet,context,token);
+            if(opcode is 404 or 405&&context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is {} owner
+                &&titles.ImportedCell(context.Session,owner,use.Target,use.Material))
+                return await Failure("Imported title entry has no verified inventory identity");
+            var effect=await context.Session.SubmitAsync(use,token);
+            var result=effect.Outcome as LocalInventoryActionResult??throw new ProtocolException("Item action omitted its result");
+            if(result.Status=="LeaseLost")throw new ProtocolException("Inventory owner retired");
+            if(result.Status is not ("Used" or "Opened")||result.Assets is not {} assets)return await Failure(result.Reason??result.Status);
+            var actor=result.Account.Selected!;
+            if(opcode is 404 or 405)
+            {
+                var row=LocalItemRules.All(assets).SingleOrDefault(x=>x.Location==use.List&&x.Slot==result.Slot);
+                var view=row is null?null:LocalAssetsModule.ItemView(row);
+                await Send(1,opcode,new PacketWriter().U8(1).U32(use.List).U32(result.Slot).U32(use.Target).U32(use.Material).Bytes());
+                if(use.List==0)
+                    await Send(0,14,view is null?LocalAssetsPackets.OrdinaryBagDelta(null,[],[result.Slot])
+                        :LocalAssetsPackets.OrdinaryBagUpdate(null,[view]));
+                else
+                {
+                    await Send(0,14,LocalAssetsPackets.OrdinaryWornUpdate(result.Slot,view));
+                    await LocalQuestsModule.ProjectEquipmentSlotsAsync(context,packet.Sequence,actor,token);
+                    await Send(0,2,LocalActorProjection.Mode0(context,LocalEntryModule.View(actor)));
+                }
+                await Send(0,LocalTitleQuestPackets.Category,titles.Project(context.Session,actor,use.Target));
+                return new("LocalPhysicalTitleMoved");
+            }
+            if(opcode==44)
+            {
+                await Send(1,44,LocalPotionPackets.Accepted(LocalPotionPackets.Read(packet.Body)));
+                if(result.Status=="Opened")return new("LocalInventoryActionOpened");
+            }
+            if(opcode==549)
+            {
+                uint left=assets.Items.SingleOrDefault(x=>x.Location==0&&x.Slot==use.Source)?.Count??0;
+                await Send(1,549,new PacketWriter().U8(1).U16(use.Source).U16(use.Target).U16(checked((ushort)left)).U16(result.Slot).U8(0).Bytes());
+            }
+            await Send(0,13,LocalAssetsModule.BagPacket(assets));
+            switch(opcode)
+            {
+                case 44:
+                    await Send(0,21,LocalQuestsModule.ProjectionPackets(actor,assets,quests).Single(p=>p.Opcode==21).Body);
+                    break;
+                case 272:
+                    await Send(0,13,LocalSpecialAssetsModule.PetBagPacket(actor,assets));
+                    if(use.List==3)
+                    {
+                        LocalSpecialItemView? Worn(ushort slot)=>actor.Gameplay.SpecialAssets.Items
+                            .SingleOrDefault(r=>r.Location==3&&r.Slot==slot&&r.Pet is not null) is {} pet?LocalSpecialAssetsModule.ItemView(pet):null;
+                        await Send(0,14,LocalSpecialAssetsPackets.PetWorn(Worn(26),Worn(33),actor.Gameplay.PetSkinUnlocked));
+                        await LocalQuestsModule.ProjectEquipmentSlotsAsync(context,packet.Sequence,actor,token);
+                    }
+                    await Send(1,272,LocalEquipmentCraftPackets.BeadSucceeded(use.List,use.Target));
+                    break;
+                case 549:await Send(0,13,LocalAssetsModule.CargoPacket(assets,12));break;
+                case 780:
+                    await Pieces(store,context,packet.Sequence,token);
+                    await Send(1,780,[1]);
+                    break;
+                case 1788:await Send(1,1788,new PacketWriter().U8(1).U32(0).U32(use.Target).Bytes());break;
+                case 1902:await Send(1,1902,new PacketWriter().U8(1).U16(result.Slot).U32(result.Item).U8(3).Bytes());break;
+            }
+            return new("LocalInventoryActionUsed");
+        }
+    }
+}

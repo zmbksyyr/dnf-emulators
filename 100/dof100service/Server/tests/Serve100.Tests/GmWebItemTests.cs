@@ -210,6 +210,9 @@ internal static class GmWebItemTests
         await Execute(Edit("update") with {Upgrade=13,Forge=6,QualitySeed=2222,Durability=12,
             AmplificationType=1,AmplificationValue=90,Enchantment=12},Vault());
         Check.True(Vault().Attributes is {Reinforcement:13,Forge:6,QualitySeed:2222,Durability:12,AmplificationValue:90,Enchantment:12});
+        await Execute(Edit("update") with {Upgrade=12,Forge=7,AmplificationType=2,AmplificationValue=80,RaiseOnly=true},Vault(),sword);
+        Check.True(Vault().Attributes is {Reinforcement:13,Forge:7,AmplificationType:1,AmplificationValue:90});
+        Check.True(LocalItemRules.All(a).Single(x=>x.InstanceId==sword.InstanceId).Attributes is {Reinforcement:12,Forge:7,AmplificationType:2,AmplificationValue:80});
         await Execute(Edit("replace") with {ItemIds=[110],Templates=add.Edit.Templates,Count=3},Vault());
         Check.True(Vault() is {Count:3,Slot:0,Template.TemplateId:110});
         var old=a;

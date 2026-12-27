@@ -19,7 +19,7 @@ public sealed record LocalStormLaneEntryInput(string Policy,ushort Character,Gui
 
 public static class LocalStormLaneRules
 {
-    public const int Gate=182,RecentCount=7,HiddenRouteRate=10;
+    public const int Gate=182,RecentCount=7;
     public const string Policy="LocalStormLaneRoutes/v2",LegacyPolicy="LocalStormLaneNormalRoutes/v1",
         CleanupVersion="TrustedLocalClientStormLaneCleanup/v1",ArrivalVersion="TrustedLocalClientStormLaneArrival/v1",
         AttributedCleanupVersion="TrustedLocalClientStormLaneAttributedCleanup/v1";
@@ -28,25 +28,37 @@ public static class LocalStormLaneRules
     public static readonly ImmutableArray<uint> AllIds=[..NormalIds,..HiddenIds];
     public static bool Hidden(uint id)=>id is >=100000139 and <=100000150;
     public static bool Supported(uint id)=>id==100000003||id is >=100000008 and <=100000150;
-    // CN100 典藏版 StormMaterials：PVF 列出可掉物品，怪物来源和概率由服端指定。
-    public static readonly string MaterialHash=Convert.ToHexString(SHA256.HashData(
-        "StormMaterials/v1;100000092:5000,50001;100000097:56134;10312876x1;boss:10312874x1:8000/10000"u8));
+    // 精灵之诗 55c2dfa：每段第二房的指定怪物，隐藏路线由普利昂替代第二段。
+    private static readonly ImmutableArray<(uint Map,uint Code)> OreSpawns=[
+        (100000092,5000),(100000092,50001),(100000097,56134),(100000102,56139),
+        (100000107,69035),(100000112,109010180),(100000117,56804),(100000122,253),
+        (100000127,50072),(100000132,56113),(100000137,109010271),(100000142,109010270),(100000147,61347)];
     public const int MaterialDenominator=10000;
-    public static (uint Item,int Chance) MaterialSource(LocalDungeonDefinition dungeon,LocalDungeonRoom room,LocalDungeonMonster monster)
+    private const int GuideStoneChance=8000;
+    public static readonly string MaterialHash=Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+        "StormMaterials/v2;first-spawn-per-code;"+string.Join(';',OreSpawns.Select(s=>$"{s.Map}:{s.Code}"))
+        +$";hidden:100000218:109010261;{LocalAmalgamation.Iolite}x1;boss:{LocalDungeonCompletionRewardRules.TimeGuideStone}x1:{GuideStoneChance}/{MaterialDenominator}")));
+
+    public static ImmutableArray<(uint Item,int Chance)> MaterialSources(LocalDungeonDefinition dungeon,LocalDungeonRoom room,int index)
     {
-        if(!Supported(dungeon.Id)||dungeon.DisableDrops||dungeon.Difficulty!=4||monster.Dummy||!monster.BlocksRoom)return default;
-        (uint item,int chance)=(room.MapId,monster.Code) switch
+        if(!Supported(dungeon.Id)||dungeon.DisableDrops||dungeon.Difficulty!=4||dungeon.DifficultyDropItems.Length!=5)return [];
+        var monster=room.Monsters[index];
+        if(monster.Dummy||!monster.BlocksRoom||monster.AiScriptIndex is not null)return [];
+        var permitted=dungeon.DifficultyDropItems[4];
+        bool boss=monster.Type==3&&dungeon.IsBossRoom(room);
+        bool ore=OreSpawns.Contains((room.MapId,monster.Code));
+        if(ore)
         {
-            (100000092,5000 or 50001) or (100000097,56134)=>(LocalAmalgamation.Iolite,MaterialDenominator),
-            _ when monster.Type==3&&dungeon.IsBossRoom(room)=>(LocalDungeonCompletionRewardRules.TimeGuideStone,8000),
-            _=>default
-        };
-        return item!=0&&dungeon.DifficultyDropItems.Length==5&&dungeon.DifficultyDropItems[4].Contains(item)?(item,chance):default;
-    }
-    public static uint Material(LocalDungeonDefinition dungeon,LocalDungeonRoom room,LocalDungeonMonster monster,int roll)
-    {
-        var source=MaterialSource(dungeon,room,monster);
-        return roll<source.Chance?source.Item:0;
+            // 107、122 各有两只同编号怪。按地图放置顺序判定，不依赖击杀顺序。
+            for(int i=0;i<index;i++)
+                if(room.Monsters[i].Code==monster.Code){ore=false;break;}
+        }
+        else if(boss&&Hidden(dungeon.Id)&&room.MapId==100000218&&monster.Code==109010261)ore=true;
+        bool guide=boss&&permitted.Contains(LocalDungeonCompletionRewardRules.TimeGuideStone);
+        if(ore&&permitted.Contains(LocalAmalgamation.Iolite))
+            return guide?[(LocalAmalgamation.Iolite,MaterialDenominator),(LocalDungeonCompletionRewardRules.TimeGuideStone,GuideStoneChance)]
+                :[(LocalAmalgamation.Iolite,MaterialDenominator)];
+        return guide?[(LocalDungeonCompletionRewardRules.TimeGuideStone,GuideStoneChance)]:[];
     }
     public static bool Allowed(LocalCharacter character)=>character.Gameplay.Initialized&&character.Level>=96
         &&character.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)12172)!=0;
@@ -72,7 +84,7 @@ public static class LocalStormLaneRules
                     throw new InvalidDataException("Storm Lane entry history differs from its admission receipt");
                 return input.Dungeon;
             }).ToImmutableArray();
-    public static uint Choose(ImmutableArray<uint> permitted,LocalAssetsSnapshot assets,uint seed)
+    public static uint Choose(ImmutableArray<uint> permitted,LocalAssetsSnapshot assets,uint seed,byte hiddenRouteRate)
     {
         var recent=Recent(assets);
         uint[] candidates=permitted.Where(Supported).Where(id=>!recent.Contains(id)).Distinct().Order().ToArray();
@@ -80,7 +92,7 @@ public static class LocalStormLaneRules
         uint[] ordinary=candidates.Where(id=>!Hidden(id)).ToArray(),hidden=candidates.Where(Hidden).ToArray();
         if(hidden.Length==0)return ordinary[seed%(uint)ordinary.Length];
         if(ordinary.Length==0)return hidden[seed%(uint)hidden.Length];
-        var family=seed%100<HiddenRouteRate?hidden:ordinary;
+        var family=seed%100<hiddenRouteRate?hidden:ordinary;
         return family[(seed/100)%(uint)family.Length];
     }
     public static bool Matches(LocalDungeonDeathCommand report)=>!report.GmAuthorized&&LocalDungeonCombatRules.BodyMatches(report)

@@ -12,6 +12,23 @@ namespace Serve100.Host;
 public static class LocalMileageLedger
 {
     public static SqliteStateStore? Store {get;set;}
+    public static async ValueTask<byte[]> ObjectivesAsync(RouteContext context,byte[] template,CancellationToken token)
+    {
+        int[] progress=new int[10];
+        if(Store is {} store&&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:not null} account)
+        {
+            try{progress=await store.ReadMileageProgressAsync(account,token);}
+            catch(Exception error) when(error is LocalEntryPersistenceException or InvalidDataException or LocalEntryLeaseException){}
+        }
+        return Objectives(template,progress);
+    }
+    public static byte[] Objectives(byte[] template,int[] progress)
+    {
+        // N2091 的 10 行是编号、已完成次数、领取状态，模板中的登录次数属于样本账号。
+        var body=template.ToArray();
+        for(int i=0;i<10;i++)System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(12+12*i),progress[i]);
+        return body;
+    }
 
     public static int Day(DateTimeOffset now)
     {

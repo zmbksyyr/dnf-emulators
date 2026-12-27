@@ -110,6 +110,7 @@ public static class LocalRaidTeam
         }
         var next=before with {Receipts=receipts};
         actor=LocalTitleDungeon.RaidCleared(actor,credit.Team,credit.Dungeon);
+        actor=LocalQuestsRules.AdvanceRaid(actor,credit.Team,credit.Dungeon);
         var write=await inventory.PrepareGameplayChangeAsync(account,before,actor,next,token);
         try
         {

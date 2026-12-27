@@ -7,7 +7,7 @@ public sealed partial class LocalDungeonCardRewardCatalog
     // 祭坛每局只抽一次并随通关收据入账，不需要可重算的抽样；公式与普通免费翻牌相同，难度和评分加成为 1。
     internal uint AltarGold(byte level,uint weightedKills,Random random)
     {
-        if(!Current.Levels.TryGetValue(level,out var row))throw new InvalidDataException("Altar level has no card gold row");
+        var row=Current.Levels.At(level);
         ulong piece=(ulong)row.Amount*175/1000*weightedKills/2/2;
         return (uint)Math.Clamp(piece*(ulong)(100+random.Next(-row.Variance,row.Variance+1))/100,1UL,uint.MaxValue);
     }

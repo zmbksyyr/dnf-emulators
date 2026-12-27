@@ -23,6 +23,9 @@ internal static class DuelTrainingArcadeTests
     {
         byte[] body=[0,2,0,0,0,65,73,0,0,0,1,0];
         var request=LocalArcadePackets.ReadCreate(body);Check.True(request.Supported);
+        var legacy=LocalArcadePackets.ReadCreate(Convert.FromHexString("000C000000BEF6B6B7B3A1C1B7CFB0D6D00000000300"));
+        Check.True(legacy.Supported&&legacy.Kind==1&&legacy.Difficulty==0);
+        Check.True(!LocalArcadePackets.ReadCreate([0,2,0,0,0,65,73,0,0,0,3,0]).Supported);
         Check.Equal((byte)1,request.Kind);Check.Equal((byte)0,request.Difficulty);Check.Bytes([65,73],request.Title);
         foreach(int offset in new[]{0,7,9,10,11})
         {

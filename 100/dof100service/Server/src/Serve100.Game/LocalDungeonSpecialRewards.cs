@@ -126,7 +126,9 @@ public static class LocalDungeonSpecialRewardRules
             // This is the complete jointly committed free-card receipt. Its
             // ordinary equipment/stackables and artifacts must be validated
             // alongside the special/completion rows, never discarded as extras.
-            LocalDungeonSettlementRules.ValidateFreeGrants(input.Reward,plan,input.CompletionReward,counter.Grants);
+            var delivery=JsonSerializer.Deserialize<LocalDungeonFreeCardReceiptResult>(free.Result)
+                ??throw new InvalidDataException("Special-card delivery result is absent");
+            LocalDungeonSettlementRules.ValidateFreeDelivery(input.CharacterId,free,delivery.Mail,input.Reward,plan,input.CompletionReward);
             LocalDungeonCardArtifactRules.ValidateReceipt(input.Reward,counter.SpecialGrants);used++;
         }
         return checked((byte)used);

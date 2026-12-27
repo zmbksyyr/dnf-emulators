@@ -366,7 +366,7 @@ internal static class ValleyTowerRouteTests
         await play.Die(actor);await play.Until(0,31);
         Check.Bytes([52,1],await play.Until(0,1291));
         Check.True(play.Dungeon.DungeonCleared);
-        Check.Equal(8u,play.Has(LocalValleyRewards.GriefPiece));
+        Check.Equal(8u,play.Has(GriefTests.Piece));
         long revision=play.Assets.Revision;
         await play.Die(actor);Check.Equal(revision,play.Assets.Revision);
         // 通关后才到的角色死亡报告不能把玩家留在死亡界面。
@@ -376,7 +376,7 @@ internal static class ValleyTowerRouteTests
         var page=await play.Until(0,1255);
         Check.True(!play.Skipped.Any(op=>op is 34 or 35 or 261 or 32));
         Check.Equal((ushort)1,BinaryPrimitives.ReadUInt16LittleEndian(page.AsSpan(4)));Check.Equal((byte)1,page[6]);
-        Check.Equal(LocalValleyRewards.GriefPiece,BinaryPrimitives.ReadUInt32LittleEndian(page.AsSpan(7)));Check.Equal(8u,BinaryPrimitives.ReadUInt32LittleEndian(page.AsSpan(11)));
+        Check.Equal(GriefTests.Piece,BinaryPrimitives.ReadUInt32LittleEndian(page.AsSpan(7)));Check.Equal(8u,BinaryPrimitives.ReadUInt32LittleEndian(page.AsSpan(11)));
         Check.Equal(id,play.Dungeon.RunId);
         await play.Returned(TimeSpan.FromSeconds(10));
         // 当天次数用完，选图也要显示下一层。
@@ -392,7 +392,7 @@ internal static class ValleyTowerRouteTests
         play.Time.Add(TimeSpan.FromSeconds(5));
         Check.Equal((ushort)2,BinaryPrimitives.ReadUInt16LittleEndian((await play.Until(0,1255)).AsSpan(4)));
         await play.Returned(TimeSpan.FromSeconds(10));
-        Check.Equal(16u,play.Has(LocalValleyRewards.GriefPiece));
+        Check.Equal(16u,play.Has(GriefTests.Piece));
     }
 
     private static async Task Climb(Play play,int floor)

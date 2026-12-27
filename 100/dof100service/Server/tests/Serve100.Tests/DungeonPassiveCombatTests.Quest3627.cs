@@ -58,7 +58,9 @@ internal static partial class DungeonPassiveCombatTests
         Check.True(LocalDungeonCombatRules.SupportedWidePassive(f.Run,f.Run.Room!,Wide3627Code));
         Check.True(LocalDungeonCombatRules.PassiveBodyMatches(Report(Body(Wide3627Code))));
         long revision=f.Account.Selected!.Revision;
-        foreach(uint invalid in new uint[]{0,Wide3627Code&0xFFFF,65535,Wide3627Code-1,Wide3627Code+1,80458,uint.MaxValue})
+        PassiveScriptAck(await f.Execute(Report(Body(0))),f.Run);
+        Rejected(await f.Execute(Report(Body(0,owner:f.Account.Selected!.Id))));
+        foreach(uint invalid in new uint[]{Wide3627Code&0xFFFF,65535,Wide3627Code-1,Wide3627Code+1,80458,uint.MaxValue})
             Rejected(await f.Execute(Report(Body(invalid))));
         Rejected(await f.Execute(Report(Body(Wide3627Code,owner:f.Account.Selected!.Id))));
         Rejected(await f.Execute(Report(Body(Wide3627Code,count:1))));

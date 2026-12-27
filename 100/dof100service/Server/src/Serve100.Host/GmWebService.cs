@@ -864,7 +864,8 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         bool numeric=term.Length<=10&&term.All(char.IsAsciiDigit);
         // Only Chinese names support gaps. IDs, paths and mixed queries keep their literal meaning.
         bool allowGaps=term.Length>=2&&term.All(c=>c is >= '\u3400' and <= '\u4DBF' or >= '\u4E00' and <= '\u9FFF');
-        List<GmCatalogItem> exact=[],continuous=[],ordered=[];
+        string? initials=term.Length is >=2 and <=60&&term.All(char.IsAsciiLetter)?term.ToUpperInvariant():null;
+        List<GmCatalogItem> exact=[],continuous=[],ordered=[],abbreviated=[];
         foreach(var item in catalog)
         {
             string? id=numeric?item.Id.ToString(CultureInfo.InvariantCulture):null;
@@ -874,9 +875,10 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
                 ||item.Path.Contains(term,StringComparison.OrdinalIgnoreCase))
                 continuous.Add(item);
             else if(allowGaps&&InOrder(item.Name,term))ordered.Add(item);
+            else if(initials is not null&&GmCatalogInitials.Matches(item.Name,initials))abbreviated.Add(item);
         }
         // Keep the original catalog order within each tier, including duplicate names across pages.
-        return exact.Concat(continuous).Concat(ordered);
+        return exact.Concat(continuous).Concat(ordered).Concat(abbreviated);
 
         static bool InOrder(string name,string term)
         {

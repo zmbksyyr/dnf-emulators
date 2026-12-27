@@ -38,6 +38,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
     {
         foreach(ushort op in new ushort[]{8,679,692,5,6,4,120,143,63,1715,35,7,3,13,LocalEntryPackets.QuestAcceptOpcode,
             LocalEntryPackets.TownChangeOpcode,LocalEntryPackets.RoomReturnOpcode,LocalEntryPackets.MotionOpcode,15,16,37,45,191,
+            LocalDungeonPackets.OperationHopeSelectOpcode,
             LocalDuelEntryPackets.ChannelInfoOpcode,LocalGameOptionPackets.SaveOpcode,LocalHotkeyPackets.SaveOpcode})
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),new Handler(this));
         // 原生 codec（未打补丁的客户端）：1554 密钥确认 + 1/1 登录请求，见 Serve100.Protocol.Native.NativeGameCodec。
@@ -48,7 +49,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
         var probe=new Handler(this);
         foreach(ushort op in new ushort[]{8,679,692,NativeNameOpcode,5,6,4,143,120,63,7,LocalDuelEntryPackets.ChannelInfoOpcode,1715,35,3,
             LocalEntryPackets.TownChangeOpcode,LocalEntryPackets.RoomReturnOpcode,LocalEntryPackets.MotionOpcode,LocalEntryPackets.QuestAcceptOpcode,
-            LocalHotkeyPackets.SaveOpcode,LocalGameOptionPackets.SaveOpcode,13,15,16,37,191,45})
+            LocalHotkeyPackets.SaveOpcode,LocalGameOptionPackets.SaveOpcode,13,15,16,37,191,45,LocalDungeonPackets.OperationHopeSelectOpcode})
             BodyProbes.Register(op,probe);
         foreach(ushort op in new ushort[]{11,9,17})
             yield return new(new(TransportKind.Channel,PacketDirection.ClientToServer,0,op),new Handler(this));
@@ -319,7 +320,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     case 6: LocalEntryPackets.ReadDeleteRequest(body);break;
                     case 4: LocalEntryPackets.ReadSelectRequest(body);break;
                     case 143: LocalEntryPackets.ReadBootstrapRequest(body);break;
-                    case 120 or 63 or 7 or LocalDuelEntryPackets.ChannelInfoOpcode: LocalEntryPackets.ReadEmptyRequest(body);break;
+                    case 120 or 63 or 7 or LocalDuelEntryPackets.ChannelInfoOpcode or LocalDungeonPackets.OperationHopeSelectOpcode:
+                        LocalEntryPackets.ReadEmptyRequest(body);break;
                     case 1715: LocalEntryPackets.ReadPingRequest(body);break;
                     case 35: LocalEntryPackets.ReadPositionRequest(body);break;
                     case 3: LocalEntryPackets.ReadExitRequest(body);break;
@@ -388,7 +390,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             LocalPartyView? worldParty=null;
             if(packet.Opcode==13&&module._world!=null&&!LocalPartyWorld.RaidChannel(context.ChannelId))
                 worldParty=await module._world.PartyOfAsync(context.Session,token);
-            if(packet.Opcode is 15 or 16&&module._world!=null&&!LocalPartyWorld.Forwarding)
+            if(packet.Opcode is 15 or 16 or LocalDungeonPackets.OperationHopeSelectOpcode&&module._world!=null&&!LocalPartyWorld.Forwarding)
             {
                 // 多人队伍：只有队长选图/进图，队员由组队副本跟随进入；特殊副本暂不支持组队。
                 var (role,count)=await module._world.DungeonRoleAsync(context.Session,token);
@@ -401,7 +403,12 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     refusal="洞察之眼的队伍已变化，请重新组队。";
                 if(refusal is not null)
                 {
-                    await Reply(packet.Opcode,packet.Opcode==15?LocalEntryPackets.Failure(4):LocalDungeonPackets.EntryRejected());
+                    await Reply(packet.Opcode,packet.Opcode switch
+                    {
+                        15=>LocalEntryPackets.Failure(4),
+                        LocalDungeonPackets.OperationHopeSelectOpcode=>LocalDungeonPackets.OperationHopeSelection(false),
+                        _=>LocalDungeonPackets.EntryRejected()
+                    });
                     await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(refusal));
                     await context.RecordResultAsync("LocalPartyDungeonGuard",$"role={role}");
                     return new("LocalPartyDungeonGuard",$"role={role}");
@@ -412,6 +419,13 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             {
                 case 13: command=new LocalPartyLeaveCommand(LocalPartyPackets.ReadLeave(packet.Body));break;
                 case 15: command=new LocalDungeonSelectCommand(LocalDungeonPackets.ReadSelector(packet.Body));break;
+                case LocalDungeonPackets.OperationHopeSelectOpcode:
+                    if(packet.Body.Length!=0)
+                    {
+                        await Reply(packet.Opcode,LocalDungeonPackets.OperationHopeSelection(false));
+                        return new("LocalDungeonRejected","Operation Hope selection requires an empty request");
+                    }
+                    command=new LocalOperationHopeSelectCommand();break;
                 case 16:
                     var dungeon=RequestParser.Enter(packet.Body);
                     command=new LocalDungeonEnterCommand(dungeon.Dungeon,LocalDungeonPackets.SupportedOptions(dungeon),dungeon.QuestHint,

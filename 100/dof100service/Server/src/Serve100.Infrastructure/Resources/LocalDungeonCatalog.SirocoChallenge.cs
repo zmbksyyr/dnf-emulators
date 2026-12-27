@@ -28,7 +28,7 @@ public sealed partial class LocalDungeonCatalog
         if(rows.Length!=5||rows.Any(row=>row is not [>0,>=10319568 and <=10319572,0 or 1])
             ||rows.Select(row=>row[1]).Distinct().Count()!=5||rows.Sum(row=>row[0])!=10000)
             throw new InvalidDataException("Incomplete Siroco challenge rewards");
-        var pool=ReadSirocoBoosters(table,rows.Select(row=>((int)row[1],(int)row[0])),true);
+        var pool=ReadRaidBoosters(table,rows.Select(row=>((int)row[1],(int)row[0])),challenge:true);
         var reward=new LocalRaidRewards(LocalSirocoChallenge.Last,pool.Hash,pool.Boxes);
         var result=ImmutableArray.CreateBuilder<LocalDungeonDefinition>(ids.Length);
         foreach(uint id in ids)

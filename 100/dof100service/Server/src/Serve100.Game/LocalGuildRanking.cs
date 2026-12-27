@@ -23,13 +23,14 @@ public static class LocalGuildRankingRules
     public const int Count=6;
     public static readonly uint[] Maximum=[100,90,1000,120,9450,7000];
 
-    /// <summary>有数据来源的四项按成员算；公会地下城、决斗等级还没有对应玩法，为 0。</summary>
+    /// <summary>公会地下城按当月通关计，其余已接入的项目按成员数据计。</summary>
     public static uint Actual(LocalGuild guild,LocalGuildScore score,DateTimeOffset now)
     {
         long week=LocalCashPurchaseLimits.WeekStart(now);
         long value=score switch
         {
             LocalGuildScore.Members=>guild.Members.Count,
+            LocalGuildScore.Dungeon=>guild.Dungeon.Month==guild.Ranking.Month?guild.Dungeon.MonthlyClears:0,
             LocalGuildScore.WeeklyActive=>guild.Members.Count(m=>m.LastSeen>=week),
             // 月结时统计的是刚结束的那个月。
             LocalGuildScore.Contribution=>guild.Members.Where(m=>m.ContributionMonth==guild.Ranking.Month).Sum(m=>(long)m.MonthlyContribution),

@@ -8,6 +8,7 @@ public sealed record LocalDungeonWireMonster(uint Code,byte Level,byte Type)
     public uint? NativeSpawnIndex {get;init;}
     public ushort HellPhase {get;init;}
     public bool FriendlyFollower {get;init;}
+    public byte? RidableTeam {get;init;}
 }
 public sealed record LocalDungeonWireCompanion(uint Code,byte Level,byte Type,byte ScriptIndex);
 public sealed record LocalDungeonWireRun(uint Dungeon,byte Maze,byte BossX,byte BossY,byte X,byte Y,uint Map,uint Seed,
@@ -30,6 +31,10 @@ public sealed record LocalDungeonDeathReport(uint ActorKey,ushort ReportedOwnerK
 /// Protocol owns no business or PVF state.</summary>
 public static class LocalDungeonPackets
 {
+    public const ushort OperationHopeSelectOpcode=1590;
+    // S1590 成功回调再读一个 U32，然后用客户端保存的图号和难度继续 C15/C16。
+    public static byte[] OperationHopeSelection(bool accepted)=>accepted?[1,0,0,0,0]:[0,20,0];
+
     public static uint ReadSelector(ReadOnlySpan<byte> body)
     {
         // Retain the established four-byte dispatch form. Native Oculus
@@ -182,7 +187,7 @@ public static class LocalDungeonPackets
             // AbsentFlag255 stub supplies255 without consuming wire bytes.
             w.U16(m.HellPhase).U32(m.AiScriptIndex is {} script?(uint)script:m.NativeSpawnIndex??(uint)i).U16(checked((ushort)(run.ActorBase+i))).U32(m.Code).U8(m.Level)
                 .U8(m.HellPhase!=0?(byte)0:m.AiScriptIndex is null?m.Type:m.Type==3?(byte)8:(byte)5).U8(0).U8(m.HellPhase!=0?(byte)1:(byte)0);
-            if(native)w.U8(255).U32(m.FriendlyFollower?0U:100U).U8(m.FriendlyFollower?(byte)1:(byte)0);
+            if(native)w.U8(255).U32(m.FriendlyFollower?0U:m.RidableTeam??100U).U8(m.FriendlyFollower?(byte)1:(byte)0);
             else w.U32(m.HellPhase!=0?100U:0U).U8(0);
         }
         for(int i=0;run.CreateRoom&&i<run.Companions.Count;i++)

@@ -36,8 +36,19 @@ public static class LocalTitleQuestPackets
     public static byte[] Book(int category,SortedDictionary<ushort,byte[]> rows)
     {
         var writer=new PacketWriter(11+30*rows.Count).U8(0).U16(0).I32(category).I32(rows.Count);
-        foreach(var row in rows.Values)writer.Raw(row).I32(0).I32(-1);
+        foreach(var row in rows.Values)
+        {
+            if(row.Length==34)writer.Raw(row);
+            else if(row.Length==22)writer.Raw(row).I32(0).I32(-1);
+            else throw new ProtocolException("Invalid title entry size");
+        }
         return writer.Bytes();
+    }
+    public static byte[] Physical(ushort cell,LocalBagItemView title,long? expiry)
+    {
+        var core=LocalAssetsPackets.ItemRow(title with {Slot=cell});
+        return new PacketWriter(34).Raw(core.AsSpan(0,22)).U32(4).Raw(core.AsSpan(97,4))
+            .I32(checked((int)(expiry??-1))).Bytes();
     }
     public static byte[] Entry(ushort slot,uint item)=>new PacketWriter(22).U16(slot).U32(item).U32(50000).Raw(new byte[12]).Bytes();
 }

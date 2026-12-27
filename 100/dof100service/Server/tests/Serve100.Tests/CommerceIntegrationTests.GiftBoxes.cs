@@ -39,6 +39,8 @@ internal static partial class CommerceIntegrationTests
         yield return("Gift box complete-category SQLite exact set rollback replay and reconnect facts",()=>GiftBoxStorage(0));
         yield return("Gift upgrade PVF weighted ranks complete cores and invalid metadata refuse",GiftUpgradeRules);
         yield return("Gift upgrade TCP rollback persisted core and reconnect",GiftUpgradeTcp);
+        yield return("Gift modifiers reject incompatible fields and ambiguous quantities",GiftModifierRefusals);
+        yield return("Gift modifiers TCP grade upgrade forge rollback and reconnect",()=>GiftUpgradeTcp(false,true));
         yield return("Gift epic exchange selection flag materials and invalid metadata",GiftEpicExchangeRules);
         yield return("Gift epic exchange TCP rollback persisted acquisition flag and reconnect",()=>GiftUpgradeTcp(true));
         yield return("Gift legacy stackable source qualification compatibility remains narrow",LegacyGiftSourceRules);

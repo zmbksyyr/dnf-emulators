@@ -42,6 +42,8 @@ internal static partial class DungeonDropIntegrationTests
         yield return("Independent flag5 base and challenge record pools TCP preserve flag1 rollback pickup and cold replay",IndependentRecordPoolsTcp);
         yield return("Independent zero-weight pools TCP freeze empty deaths and retain subsequent positive card pickup and reconnect",ZeroWeightPoolsTcp);
         yield return("Passive object ground equipment and gold TCP preserve source pickup rollback replay and reconnect",PassiveGroundPickupTcp);
+        yield return("Special material TCP distinct placements miss duplicate rollback and reconnect",SpecialMaterialTcp);
+        yield return("Special material TCP full bag delivers mail once",SpecialMaterialMail);
         yield return("Generated reinforced equipment TCP preserves native core frozen death pickup rollback replay and reconnect",ReinforcedEquipmentDrops);
         yield return("Initial amplification complete acquisition rejects hidden-state loss and preserves visible sentinel without enabling rolls",AmplificationAcquisitionRules);
         yield return("Amplified weapon and equipment TCP preserve hidden result death pickup rollback replay and reconnect",AmplificationDropsTcp);
@@ -496,7 +498,8 @@ internal static partial class DungeonDropIntegrationTests
         public CancellationToken Token=>_deadline.Token;
         public static async Task<Fixture> Create(int monsters=2,ILocalAwakeningMaterialDropCatalog? materials=null,
             LocalDungeonDefinition? definition=null,bool ordinaryDrops=true,ILocalPotionCatalog? potions=null,
-            ILocalDungeonDropCatalog? dropCatalog=null,Action? reviewInventory=null,bool nativePlayers=false)
+            ILocalDungeonDropCatalog? dropCatalog=null,Action? reviewInventory=null,bool nativePlayers=false,
+            Func<uint,LocalItemTemplate?>? materialItems=null)
         {
             string folder=Path.Combine(Program.Work,"dungeon-drop-tcp-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
             string path=Path.Combine(folder,nativePlayers?"players.sqlite3":"state.sqlite");
@@ -520,10 +523,11 @@ internal static partial class DungeonDropIntegrationTests
                 {
                     ICommandExecutor executor=new LocalEntryExecutor(store,templates,towns);
                     executor=new LocalDungeonExecutor(store,towns,new DungeonCatalog(monsters,definition),executor,store,quests,clientDelegatedCombat:true);
-                    executor=new LocalDungeonCombatExecutor(faults,quests,progress,new Experience(),executor,true,dropCatalog??drops,materialDrops:materials,objectDrops:dropCatalog as ILocalDungeonObjectDropCatalog);
+                    executor=new LocalDungeonCombatExecutor(faults,quests,progress,new Experience(),executor,true,dropCatalog??drops,materialDrops:materials,objectDrops:dropCatalog as ILocalDungeonObjectDropCatalog,questItems:materialItems);
                     executor=new LocalAssetsExecutor(store,executor);executor=new LocalSkillsExecutor(store,skills,progress,executor);
                     executor=new LocalQuestsExecutor(store,quests,progress,_=>null,executor);executor=new LocalDungeonPickupExecutor(faults,executor);
                     executor=new LocalRevivalExecutor(store,executor);
+                    if(materialItems is not null)executor=new LocalMailboxPresentationExecutor(executor);
                     if(reviewInventory is not null)executor=new LocalTitleQuestExecutor(store,executor,()=>[],
                         (character,_,_,_)=>{reviewInventory();return character;});
                     if(potions is not null)executor=new LocalPotionExecutor(faults,potions,executor,clientDelegatedCombatEnabled:true);

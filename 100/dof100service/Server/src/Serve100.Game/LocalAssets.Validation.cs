@@ -77,7 +77,7 @@ public static partial class LocalAssetsRules
         ILocalCommerceCatalog? repairCatalog=null,ILocalEquipmentCraftCatalog? craftCatalog=null,ILocalItemTemplates? craftTemplates=null,
         LocalCashFreePurchaseProof? freePurchase=null,ILocalCommerceCatalog? freeCatalog=null,ILocalItemTemplates? freeTemplates=null,LocalSeriaExchangeProof? seriaPurchase=null,ILocalCommerceCatalog? seriaCatalog=null,LocalNpcPurchaseProof? npcPurchase=null,ILocalCommerceCatalog? npcCatalog=null,
         ImmutableHashSet<Guid>? socketedAvatars=null,ImmutableHashSet<Guid>? socketedItems=null,LocalContractGrantProof? contractGrant=null,
-        Guid expertEnchanted=default,IReadOnlyList<LocalMail>? inbox=null)
+        Guid expertEnchanted=default,IReadOnlyList<LocalMail>? inbox=null,LocalInventoryActionPlan? inventoryAction=null)
     {
         LocalNpcPurchaseRules.RequireUnchanged(account,before,character,next,npcPurchase,seriaPurchase);
         if(npcPurchase is not null)LocalNpcPurchaseRules.Validate(account,before,character,next,npcPurchase,
@@ -92,6 +92,14 @@ public static partial class LocalAssetsRules
         if(next.AccountCargoGold!=before.AccountCargoGold)throw new InvalidDataException("Account cargo gold requires its dedicated transfer proof");
         if(next.UniqueAvatarGauge!=before.UniqueAvatarGauge)throw new InvalidDataException("Unique avatar gauge requires its dedicated proof");
         var previous=account.Selected!;
+        if(!previous.Gameplay.StoryVolumes.SetEquals(character.Gameplay.StoryVolumes))
+            throw new InvalidDataException("Story volumes need a verified unlock");
+        if(previous.Gameplay.StoredTitles!=character.Gameplay.StoredTitles
+            &&(previous.Gameplay.StoredTitles.Count!=character.Gameplay.StoredTitles.Count
+                ||previous.Gameplay.StoredTitles.Any(p=>!character.Gameplay.StoredTitles.TryGetValue(p.Key,out var row)||!LocalItemRules.Same(p.Value,row)))
+            &&(inventoryAction?.Request.Action is not (LocalInventoryAction.DepositTitle or LocalInventoryAction.WithdrawTitle)
+                ||inventoryAction.Character.Gameplay.StoredTitles!=character.Gameplay.StoredTitles))
+            throw new InvalidDataException("Stored titles require a verified move");
         LocalCrystalContractRules.RequireUnchanged(previous.Gameplay,character.Gameplay);
         LocalCharacterServiceRules.Validate(account.Premium.Services,character.Gameplay.CharacterServices);
         if(character.Gameplay.CharacterServices!=previous.Gameplay.CharacterServices)

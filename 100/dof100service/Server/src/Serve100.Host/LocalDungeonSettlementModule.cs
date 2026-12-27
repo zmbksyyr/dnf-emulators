@@ -85,6 +85,7 @@ public static class LocalDungeonSettlementModule
             var freeUpdates=LocalItemRules.All(freeAssets).Where(row=>row.Location==0&&freeIds.Contains(row.InstanceId))
                 .Select(LocalAssetsModule.ItemView).ToArray();
             await Notice(14,LocalAssetsPackets.OrdinaryBagUpdate(checked((uint)freeAssets.Gold),freeUpdates));
+            if(outcome.FreeCardMailed)await LocalCommerceModule.ProjectMailAlarmAsync(context,sequence,outcome.Account,token);
             if(outcome.Receipt.FreeCardReward?.Artifact is not null)
                 await Notice(13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,freeAssets));
             if(outcome.Receipt.SpecialReward is not null||outcome.Receipt.CompletionReward is not null||outcome.Receipt.OculusReward is not null)
@@ -106,9 +107,8 @@ public static class LocalDungeonSettlementModule
                 .Concat(reward.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count)))
                 .Concat(reward.Artifact is {} paidArtifact?[new LocalDungeonCardRewardView(paidArtifact.Template.TemplateId,1)]:[]).ToArray();
     }
-    // 玩家可在自动计时器到期甚至 C70 前确认回城。先领取本场已冻结的免费牌，
-    // 再交还场景；任何失败都保留结果，不能清掉未领的金币和物品。
-    internal static async ValueTask<bool> ClaimStormExitAsync(RouteContext context,ushort sequence,CancellationToken token)
+    // 回城在 C70 前也尝试补领。钱包或邮箱也满时允许回城，再战和选图仍须先完成发奖。
+    internal static async ValueTask<bool> ClaimStormExitAsync(RouteContext context,ushort sequence,CancellationToken token,bool returningToTown)
     {
         var snapshot=context.Session.Snapshot;
         if(snapshot.Get<LocalDungeonState>() is not {Gate:LocalStormLaneRules.Gate,DungeonCleared:true,Definition:{} dungeon} run
@@ -118,7 +118,7 @@ public static class LocalDungeonSettlementModule
         var result=await context.Session.SubmitAsync(new LocalDungeonFreeCardCommand(0,true,[0]){StormExitRun=run.RunId},token);
         var outcome=result.Outcome as LocalDungeonSettlementOutcome??throw new ProtocolException("Missing Storm Lane card result");
         await context.RecordResultAsync("LocalStormLaneExitCard"+outcome.Result,$"run={run.RunId}; reason={outcome.Reason}");
-        if(outcome.Result!=LocalDungeonSettlementStatus.FreeCard)return false;
+        if(outcome.Result!=LocalDungeonSettlementStatus.FreeCard)return returningToTown&&outcome.CardCapacityBlocked;
         await ProjectFreeCardAsync(outcome,context,sequence,token);
         return true;
     }
@@ -174,8 +174,9 @@ public static class LocalDungeonSettlementModule
                     default:throw new ProtocolException("Unexpected settlement request");
                 }
                 byte difficulty=context.Session.Snapshot.Get<LocalDungeonState>()?.Definition?.Difficulty??0;
-                if(command is LocalDungeonSettlementExitCommand {Action:1} leaving
-                    &&!await ClaimStormExitAsync(context,packet.Sequence,token))
+                if(command is LocalDungeonSettlementExitCommand leaving
+                    &&(leaving.Action==1||leaving.Option<=1&&context.Session.Snapshot.Get<LocalDungeonSettlementState>()?.LayoutSent==true)
+                    &&!await ClaimStormExitAsync(context,packet.Sequence,token,returningToTown:leaving.Option>=2))
                 {
                     await Reply(72,LocalDungeonSettlementPackets.ExitRejected(leaving.Option,22));
                     return new("LocalStormLaneExitCardPending");
@@ -367,6 +368,17 @@ public static class LocalDungeonSettlementModule
                         var option=((LocalDungeonSettlementExitCommand)command).Option;
                         if(option==0)await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(character)));
                         await Reply(72,LocalDungeonSettlementPackets.Exit(1,option));
+                        if(option==0&&outcome.Result==LocalDungeonSettlementStatus.Exited
+                            &&outcome.Settlement is {NextOrdinaryDungeon:>0} progression
+                            &&(await context.Session.SubmitAsync(new LocalDungeonSelectCommand(progression.NextOrdinaryDungeon),token)).Outcome
+                                is LocalDungeonOutcome {Result:LocalDungeonStatus.SelectorOpened}
+                            &&(await context.Session.SubmitAsync(new LocalDungeonEnterCommand(progression.NextOrdinaryDungeon,true,0){Difficulty=2},token)).Outcome
+                                is LocalDungeonOutcome {Result:LocalDungeonStatus.EntryStarted} advanced)
+                        {
+                            await Notice(27,LocalDungeonPackets.SelectorPreparation47());
+                            await LocalDungeonFlow.SendAsync(new WirePacket(packet.Transport,packet.Direction,1,16,packet.Sequence,false,[],packet.Raw),advanced,context,token);
+                            break;
+                        }
                         // 智慧的引导“再次挑战”由服务端直接开同难度的新一局；开不了才按回城处理。
                         if(option==0&&outcome.Result==LocalDungeonSettlementStatus.Exited&&outcome.Settlement?.ExitDungeon is {} repeat&&LocalWisdomRules.Supported(repeat)
                             &&(await context.Session.SubmitAsync(new LocalDungeonEnterCommand(repeat,true,0){Difficulty=difficulty},token)).Outcome

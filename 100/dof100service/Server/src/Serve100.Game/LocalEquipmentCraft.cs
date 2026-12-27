@@ -114,6 +114,8 @@ public sealed record LocalEquipmentCraftInput(LocalEquipmentCraftCommand Command
     LocalEquipmentCraftQuote Quote,string SourceHash,string EnchantHash)
 {
     public int RewardSeed {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public LocalGuildCraftBuffs GuildBuffs {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public LocalEquipmentInheritanceInput? Inheritance {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -179,7 +181,7 @@ public static partial class LocalEquipmentCraftRules
         return item with {Attributes=attributes,Raw119=raw.ToImmutableArray()};
     }
     public static LocalEquipmentCraftPlan Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalEquipmentCraftCommand command,
-        ILocalEquipmentCraftCatalog catalog,ILocalItemTemplates templates,int draw,int rewardSeed=0)
+        ILocalEquipmentCraftCatalog catalog,ILocalItemTemplates templates,int draw,int rewardSeed=0,LocalGuildCraftBuffs guildBuffs=default)
     {
         if(!before.Current(account))throw new LocalEntryLeaseException();RequireTown(account);
         if(command.Method==LocalEquipmentCraftMethod.BlackCrowRemodel)return PlanBlackCrow(account,before,command,catalog,draw);
@@ -278,6 +280,7 @@ public static partial class LocalEquipmentCraftRules
                 long chance=(100000L-quote.FailureWeight)*(100000L+consumable.SuccessBonus)/100000;
                 quote=quote with {Gold=0,MaterialId=consumable.TemplateId,MaterialCount=1,FailureWeight=100000-(int)Math.Min(chance,100000)};
             }
+            quote=guildBuffs.Apply(quote,command.Method,old);
             // 热更新：GM 覆盖强化/增幅成功率（十万分比）；按目标等级查表，覆盖 PVF 与强化器/便携装置计算后的最终成功率。
             if((command.Method is LocalEquipmentCraftMethod.Reinforce or LocalEquipmentCraftMethod.Amplify)
                 &&LocalHotUpdateOverrides.UpgradeSuccessWeight(command.Method==LocalEquipmentCraftMethod.Reinforce?"reinforce":"amplify",old+1,account.Selected!.Id) is int successWeight and >=0)
@@ -404,7 +407,7 @@ public static partial class LocalEquipmentCraftRules
         var result=new LocalEquipmentCraftResult(success,old,command.Method==LocalEquipmentCraftMethod.Enchant?old:level,
             command.Method==LocalEquipmentCraftMethod.Enchant?(success?(byte)0:(byte)1):code,materialSlot,remaining,quote.MaterialId,
             enchant?.CardTemplateId??0,bead?.Raw119[18]??0){Consumable=consumable?.Kind};
-        string key=Key(before);var input=new LocalEquipmentCraftInput(command,source.InstanceId,draw,quote,source.Template.ResourceHash,enchant?.CardResourceHash??""){RewardSeed=rewardSeed};
+        string key=Key(before);var input=new LocalEquipmentCraftInput(command,source.InstanceId,draw,quote,source.Template.ResourceHash,enchant?.CardResourceHash??""){RewardSeed=rewardSeed,GuildBuffs=guildBuffs};
         next=next with {Receipts=next.Receipts.Add(key,new(key,JsonSerializer.Serialize(input),JsonSerializer.Serialize(result)))};
         return new(next,result);
     }
@@ -594,7 +597,7 @@ public static partial class LocalEquipmentCraftRules
         try{input=JsonSerializer.Deserialize<LocalEquipmentCraftInput>(added[0].Value.Input)??throw new JsonException();}
         catch(JsonException ex){throw new InvalidDataException("Crafting receipt is invalid",ex);}
         if(input.Command is null || input.Quote is null)throw new InvalidDataException("Crafting receipt omitted its frozen operation");
-        var plan=Plan(account,before,input.Command,catalog,templates,input.Draw,input.RewardSeed);
+        var plan=Plan(account,before,input.Command,catalog,templates,input.Draw,input.RewardSeed,input.GuildBuffs);
         if(!LocalItemRules.SameAssets(plan.Assets,next))throw new InvalidDataException("Crafting result differs from the exact frozen cost, outcome or resources");
         return input.Inheritance is {} transfer
             ?ImmutableHashSet.Create(input.InstanceId,transfer.Target):ImmutableHashSet.Create(input.InstanceId);

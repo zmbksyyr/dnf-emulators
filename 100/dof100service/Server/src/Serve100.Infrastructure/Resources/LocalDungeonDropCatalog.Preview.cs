@@ -31,7 +31,7 @@ public sealed partial class LocalDungeonDropCatalog
         return Math.Clamp(1-miss,0,1);
     }
 
-    public LocalDropPreview Preview(LocalDungeonDefinition definition,LocalDungeonRoom room,LocalDungeonMonster monster)
+    public LocalDropPreview Preview(LocalDungeonDefinition definition,LocalDungeonRoom room,LocalDungeonMonster monster,int index=-1)
     {
         var snapshot=Current;
         var items=new List<LocalDropPreviewItem>();var channels=new List<LocalDropPreviewChannel>();
@@ -39,7 +39,7 @@ public sealed partial class LocalDungeonDropCatalog
         bool noItems=RestrictsItems(monster),noGold=RestrictsGold(monster);
         bool combat=definition.AllowsOrdinaryMonsterDrops&&monster.BlocksRoom&&!monster.Dummy&&monster.AiScriptIndex is null;
         int difficulty=Math.Clamp((int)definition.Difficulty,0,4),kind=Math.Clamp((int)monster.Type,0,3);
-        if(combat&&monster.HellPhase==0&&snapshot.Native is {} native&&snapshot.Gold.TryGetValue(MonsterGoldLevel(definition,monster),out var gold))
+        if(combat&&monster.HellPhase==0&&snapshot.Native is {} native)
         {
             byte level=MonsterProbabilityLevel(definition,monster);
             double nothingExtra=1;
@@ -73,20 +73,23 @@ public sealed partial class LocalDungeonDropCatalog
                         Channel("额外掉落",channel,(double)Math.Clamp(decimal.Floor(value),0,10_000)/10_000,extra.RarityThresholds,
                             rarity=>SecondaryPool(snapshot,extra,monster.Level,rarity,channel));
                 }
-            if(native.ForLevel(level) is {} row)
+            var row=native.ForLevel(level);
+            byte goldLevel=MonsterGoldLevel(definition,monster);
+            if(!noGold&&GoldRate(native,snapshot.Gold,row,level,goldLevel) is {} goldRate)
             {
-                if(!noGold)
+                var gold=snapshot.Gold.At(goldLevel);
+                goldChance=native.GoldChance(goldRate.Per10000[0],native.DifficultyBonus[difficulty],native.MonsterBonus[kind],native.PartyBonus[0])/10_000d;
+                goldMinimum=(uint)Math.Max(1,gold.Amount-(long)gold.Amount*gold.Variance/100);
+                goldMaximum=(uint)Math.Max(1,gold.Amount+(long)gold.Amount*gold.Variance/100);
+                if(kind==3&&!native.Auxiliary.ConditionRate.IsEmpty)
                 {
-                    goldChance=native.GoldChance(row.Per10000[0],native.DifficultyBonus[difficulty],native.MonsterBonus[kind],native.PartyBonus[0])/10_000d;
-                    goldMinimum=(uint)Math.Max(1,gold.Amount-(long)gold.Amount*gold.Variance/100);
-                    goldMaximum=(uint)Math.Max(1,gold.Amount+(long)gold.Amount*gold.Variance/100);
-                    if(kind==3&&!native.Auxiliary.ConditionRate.IsEmpty)
-                    {
-                        var (volume,quantity)=(native.Auxiliary.GoldVolume,native.Auxiliary.GoldQuantity);
-                        goldMinimum=Enumerable.Range(0,2).Min(tier=>(uint)Math.Max(1,(ulong)goldMinimum*(uint)volume[tier]/100)*(uint)quantity[tier*2]);
-                        goldMaximum=Enumerable.Range(0,2).Max(tier=>(uint)Math.Max(1,(ulong)goldMaximum*(uint)volume[tier]/100)*(uint)quantity[tier*2+1]);
-                    }
+                    var (volume,quantity)=(native.Auxiliary.GoldVolume,native.Auxiliary.GoldQuantity);
+                    goldMinimum=Enumerable.Range(0,2).Min(tier=>(uint)Math.Max(1,(ulong)goldMinimum*(uint)volume[tier]/100)*(uint)quantity[tier*2]);
+                    goldMaximum=Enumerable.Range(0,2).Max(tier=>(uint)Math.Max(1,(ulong)goldMaximum*(uint)volume[tier]/100)*(uint)quantity[tier*2+1]);
                 }
+            }
+            if(row is not null)
+            {
                 // 额外掉落抽中物品后，本次不再走普通物品掉落。
                 if(!noItems)for(int channel=1;channel<=4;channel++)
                 {
@@ -100,8 +103,15 @@ public sealed partial class LocalDungeonDropCatalog
         }
         if(!noItems)
         {
-            if(combat&&LocalStormLaneRules.MaterialSource(definition,room,monster) is {Item:>0} storm)
-                items.Add(new(storm.Item,"风暴航路专属材料",(double)storm.Chance/LocalStormLaneRules.MaterialDenominator,1));
+            if(combat&&LocalStormLaneRules.Supported(definition.Id))
+            {
+                if(index<0)
+                    for(int i=0;i<room.Monsters.Length;i++)
+                        if(ReferenceEquals(room.Monsters[i],monster)){index=i;break;}
+                if(index>=0)
+                    foreach(var storm in LocalStormLaneRules.MaterialSources(definition,room,index))
+                        items.Add(new(storm.Item,"风暴航路专属材料",(double)storm.Chance/LocalStormLaneRules.MaterialDenominator,1));
+            }
             if(combat)items.AddRange(snapshot.MonsterTemplates?.Preview(monster)??[]);
             if(monster.AiScriptIndex is null)items.AddRange(snapshot.IndependentCards?.Preview(definition,monster)??[]);
             items.AddRange(snapshot.IndependentDrops?.Preview(definition,monster)??[]);

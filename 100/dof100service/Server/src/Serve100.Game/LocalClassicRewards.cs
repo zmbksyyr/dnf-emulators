@@ -3,7 +3,20 @@ using System.Text.Json;
 
 namespace Serve100.Game;
 
-public sealed record LocalClassicPrize(LocalItemTemplate Material,LocalItemTemplate Song);
+public sealed record LocalClassicPrize(bool Prey,bool Single,string Hash,
+    ImmutableArray<LocalRaidRewards.Booster> Boxes,LocalItemTemplate Song)
+{
+    // 同队共用通关号，按收件人独立抽取。重放同一笔结算时仍是同一份奖励。
+    public ImmutableArray<LocalAssetGrant> Draw(Guid run,uint dungeon,ushort recipient,DateTimeOffset now)
+        =>LocalRaidRewards.Draw(Boxes,FormattableString.Invariant($"Classic/{recipient}"),run,dungeon,Hash,now);
+}
+
+public static partial class LocalMailboxRules
+{
+    public static (LocalMailboxState Next,long MailId,bool Created) DeliverClassic(LocalCharacter actor,string key,
+        LocalSystemMailDraft draft,DateTimeOffset now)
+        =>DeliverCore(actor.Id,actor.Gameplay.Mailbox,key,draft,checked((uint)now.ToUnixTimeSeconds()),false,true);
+}
 
 public static class LocalClassicRewards
 {
@@ -13,7 +26,8 @@ public static class LocalClassicRewards
     public static bool InLobby(LocalChannelState? channel,LocalClassicRaidRun run)=>run.Prey
         ?channel is {Ready:true,Kind:LocalChannelKind.Prey,Position:{Town:59,Area:>=2 and <=5}}
         :channel is {Ready:true,Kind:LocalChannelKind.Fiendwar,Position:{Town:57} point}&&(run.Single?point.Area is >=33 and <=43:point.Area is >=2 and <=31);
-    public static string Key(Guid id)=>$"classic-raid:clear:v1:{id:N}";
+    internal const string ClearPrefix="classic-raid:clear:v1:";
+    public static string Key(Guid id)=>$"{ClearPrefix}{id:N}";
     private static string Prefix(LocalClassicRaidRun run)=>run.Prey?"prey":"fiendwar";
     public static string Daily(LocalClassicRaidRun run,DateTimeOffset now)
         =>FormattableString.Invariant($"{Prefix(run)}:day:{LocalOculusEntryRules.Periods(now).Day}");
@@ -51,15 +65,14 @@ public static class LocalClassicRewards
         var key=Key(next.LastRun);
         if(next.Finished)
         {
-            if(reward?.Material.TemplateId!=next.RewardItem||reward.Song.TemplateId!=LocalNormalFiend.Song)
+            if(reward is null||reward.Prey!=next.Prey||reward.Single!=next.Single||reward.Song.TemplateId!=LocalNormalFiend.Song)
                 throw new InvalidDataException("Missing classic raid reward");
             uint target=next.Prey?(next.Single?120u:200u):(next.Single?90u:150u);
             songs=LocalNormalFiend.SongAllowance(assets,history,week,target);
-            var material=LocalGiftBoxRules.Grant(reward.Material,next.RewardCount,now);
+            var prizes=reward.Draw(next.LastRun,dungeon,actor.Id,now);
+            if(songs!=0)prizes=prizes.Add(LocalGiftBoxRules.Grant(reward.Song,songs,now));
             string title=Name(next)+(next.Single?"引导":"")+"攻坚成功";
-            var delivery=LocalMailboxRules.Deliver(actor.Id,actor.Gameplay.Mailbox,key,
-                new(Name(next),title,"攻坚奖励已发放，请查收。",0,songs==0?[material]:[material,LocalGiftBoxRules.Grant(reward.Song,songs,now)]),
-                checked((uint)now.ToUnixTimeSeconds()));
+            var delivery=LocalMailboxRules.DeliverClassic(actor,key,new(Name(next),title,"攻坚奖励已发放，请查收。",0,prizes),now);
             if(!delivery.Created)throw new InvalidDataException("Duplicate classic raid reward");
             actor=actor with {Gameplay=actor.Gameplay with {Mailbox=delivery.Next}};
             mail=delivery.MailId;

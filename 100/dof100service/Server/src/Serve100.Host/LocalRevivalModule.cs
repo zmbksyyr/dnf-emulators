@@ -86,7 +86,7 @@ public static class LocalRevivalModule
             else
             {
                 LocalEntryPackets.ReadEmptyRequest(packet.Body);
-                if(packet.Opcode==42&&!await LocalDungeonSettlementModule.ClaimStormExitAsync(context,packet.Sequence,token))
+                if(packet.Opcode==42&&!await LocalDungeonSettlementModule.ClaimStormExitAsync(context,packet.Sequence,token,returningToTown:true))
                 {
                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,42,packet.Sequence,LocalRevivalPackets.Rejected()),token);
                     return new("LocalStormLaneExitCardPending");

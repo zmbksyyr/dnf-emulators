@@ -69,6 +69,8 @@ public interface IPreparedLocalAssetsWrite : IDisposable
 }
 public interface ILocalAssetsStore
 {
+    ValueTask<IPreparedLocalAssetsWrite> PrepareInventoryActionAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalInventoryActionPlan plan,CancellationToken token)
+        =>throw new NotSupportedException("Inventory actions are not supported by this store");
     ValueTask<IPreparedLocalAssetsWrite> PrepareEquipmentDisassemblyAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
         LocalEquipmentDisassemblyPlan plan,CancellationToken token)
         =>throw new NotSupportedException("Equipment disassembly requires catalog-revalidated storage");

@@ -111,6 +111,11 @@ internal static class OculusResourceTests
         using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),
             Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
         var catalog=new LocalOculusCatalog(resources);Check.Equal(3,catalog.Prepare());
+        var abyss=catalog.Abyss!;
+        Check.True(abyss is {Dungeon.Id:100000213,Recruit.Area:3,Wait.Area:4,TimeLimit:900,Placements.Length:48});
+        Check.True(abyss.Placements.All(row=>row.Count==7&&row.Values.Distinct().Count()==7));
+        Check.True(abyss.Eligible([1,2,3,4],8)&&!abyss.Eligible([1,2,3],8)
+            &&!abyss.Eligible([1,2,3,3],8)&&!abyss.Eligible([1,2,3,4],7));
         var seals=new LocalAwakeningMaterialDropCatalog(resources,new LocalPvfItemTemplates(resources));
         seals.Prepare(catalog.Modes.Select(mode=>mode.Dungeon),catalog.Modes);
         Check.Equal(64,seals.Hash.Length);

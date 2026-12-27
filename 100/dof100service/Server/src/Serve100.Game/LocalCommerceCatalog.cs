@@ -71,6 +71,7 @@ public interface ILocalCommerceCatalog
     uint SalePrice(uint template);
     uint SalePrice(uint template, ushort characterId) => SalePrice(template);
     IReadOnlyDictionary<uint,uint> DisassemblyRewards(uint template,Random? random=null);
+    (uint Piece,uint Count)? DisassemblyPieces(uint template,Random random)=>null;
     void RequireNpc(LocalCharacter character,uint npc);
     void RequireSale(LocalCharacter character,uint npc,uint shop)=>RequireNpc(character,npc);
     void RequireDisassembly(LocalCharacter character,uint npc)=>RequireNpc(character,npc);

@@ -9,7 +9,8 @@ internal static class LocalDungeonFlow
     {
         int escort=LocalWisdomStory.StormEscortIndex(dungeon,room);
         return room.Monsters.Select((m,i)=>new LocalDungeonWireMonster(m.Code,m.Level,m.Type)
-            {AiScriptIndex=m.AiScriptIndex,NativeSpawnIndex=m.NativeSpawnIndex,HellPhase=m.HellPhase,FriendlyFollower=i==escort}).ToArray();
+            {AiScriptIndex=m.AiScriptIndex,NativeSpawnIndex=m.NativeSpawnIndex,HellPhase=m.HellPhase,
+                FriendlyFollower=i==escort,RidableTeam=m.RidableTeam}).ToArray();
     }
     private static byte WisdomDropType(LocalDungeonDefinition definition)=>definition.WisdomReward?.Pool switch
     {3=>6,2=>3,0 or 1=>0,_=>throw new ProtocolException("Wisdom presentation has no frozen reward")};
@@ -49,12 +50,17 @@ internal static class LocalDungeonFlow
                     await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("本周的入场次数已用完。"));
             }
             else if(packet.Opcode==15)await Reply(15,LocalEntryPackets.Failure(4));
+            else if(packet.Opcode==LocalDungeonPackets.OperationHopeSelectOpcode)await Reply(packet.Opcode,LocalDungeonPackets.OperationHopeSelection(false));
             else if(packet.Opcode==45)await Reply(45,[0,4,0]);
             else if(packet.Opcode!=191)throw new ProtocolException("Loading completion rejected: "+outcome.Reason);
             return new("LocalDungeonRejected",outcome.Reason);
         }
         switch(outcome.Result)
         {
+            case LocalDungeonStatus.OperationHopeSelected:
+                var remaining=LocalHopeAdmission.Remaining(outcome.Assets!,DateTimeOffset.UtcNow);
+                await Notice(537,LocalEvildomWarPackets.Remaining(LocalOperationHope.Dungeon,remaining.Daily,remaining.Weekly));
+                await Reply(LocalDungeonPackets.OperationHopeSelectOpcode,LocalDungeonPackets.OperationHopeSelection(true));break;
             case LocalDungeonStatus.SceneControl:
                 await Notice(170,LocalDungeonPackets.SceneControl(selected.Id,outcome.SceneControlState,outcome.SceneControlKind));break;
             case LocalDungeonStatus.SelectorAcknowledged:
@@ -70,6 +76,13 @@ internal static class LocalDungeonFlow
                 if(outcome.RequiredEntryTickets>0)await MissingWisdomTickets();break;
             case LocalDungeonStatus.SelectorOpened:
                 await Reply(15,LocalEntryPackets.Ack());
+                if(outcome.Run.Gate==37&&context.Guilds is {} guilds)await Notice(731,guilds.DungeonProgress(selected.Id));
+                if(outcome.Run.Gate==49&&outcome.Assets is {} harlem&&selected.Level>=95)
+                {
+                    var daily=LocalHarlemDaily.Read(harlem,DateTimeOffset.UtcNow);
+                    await Notice(1524,[(byte)Math.Min(3,daily.Assault),(byte)Math.Min(1,daily.Hidden),(byte)daily.Weekday,0,0]);
+                    await Notice(1533,LocalHarlemModule.Dawn(daily));
+                }
                 // The native solo manager keeps self in slot0 with leader0
                 // (03F98595..03F985B1). Entry does not require a synthetic N9 party.
                 if(outcome.Run.Gate==LocalAbaddonRules.Gate)await AbaddonAsync(context,packet.Sequence,token);

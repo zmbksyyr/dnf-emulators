@@ -23,12 +23,64 @@ internal static class QuestTicketResourceTests
 
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
+        yield return("Actual quest dialogue gold legacy awakening towers and raid mode gates",RestoredObjectives);
         yield return("Quest ticket actual675 empty prerequisite exception is bound to the original decoded source",MagicStonePrerequisite);
         yield return("Equipment slot actual PVF manual projection enables all three native130 tickets and removes cleared targets",EquipmentSlotProjection);
         yield return("Equipment slot GM tickets prepared after startup commit via 507 and refresh the current character",GrantedSlotTickets);
         yield return("Quest ticket actual DPL village-only resources commit second awakening and all equipment slots inside Seria room",RoomTicketTransactions);
     }
 
+    private static Task RestoredObjectives()
+    {
+        using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
+        var quests=new LocalQuestCatalog(resources);
+        ushort[] gold=[8702,8703,8704,8705,8706,8709,8710,8734],awakening=[943,958,975,982,5154];
+        ushort[] ids=[..gold,..awakening,2929,6400,6401,6402,6403,12476,8744,8746,16001,12435];
+        quests.Prepare(ids);
+        var dungeonRewards=LocalSupportGiftCatalog.LoadAttendance(resources,new LocalPvfItemTemplates(resources),dungeon:true);
+        Check.True(dungeonRewards.Select(i=>i.TemplateId).SequenceEqual(Enumerable.Range(490023294,14).Select(i=>(uint)i)));
+        foreach(var id in ids)Check.True(quests.Get(id) is {UnsupportedReason:null},id+" "+quests.Get(id)?.UnsupportedReason);
+        foreach(var id in gold)Check.True(quests.Get(id) is {Kind:LocalQuestKind.MeetNpc,GoldAward:100,Rewards.IsEmpty:true});
+        foreach(var id in awakening)Check.True(quests.Get(id) is {Kind:LocalQuestKind.HuntMonster,AwakeningAward:null,AdvancementChain:2,Data:[53,2,62110,1]});
+        Check.True(LocalDailyQuestRules.Supported(quests.Get(8746)!));
+        Check.True(quests.Get(6400) is {GoldAward:100});
+        var c=new LocalCharacter(1,0,"quest",0,100,0,7,new(ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,"")
+            {Gameplay=LocalGameplayProfile.Empty with {Initialized=true}};
+        var assets=new LocalAssetsSnapshot(Guid.NewGuid(),1,c.Id,c.Revision,[]);
+        foreach(ushort id in new ushort[]{943,2929,6400,6401,6402,6403,12476,8744,8746,16001,12435})
+        {
+            var q=quests.Get(id)!;
+            uint count=q.Kind==LocalQuestKind.RaidClear?(uint)q.Data[2]:1;
+            c=c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with
+                {Active=c.Gameplay.Quests.Active.Add(id,LocalQuestsRules.ImportActive(q,count))}}};
+        }
+        uint Left(ushort id)=>LocalQuestsRules.Remaining(c,assets,quests.Get(id)!,quests);
+        void Advance(LocalQuestDungeonEvent e)=>c=LocalQuestsRules.AdvanceDungeon(c,assets,e,quests);
+        Advance(new("wrong",53,LocalQuestDungeonEventKind.MonsterKilled,62110,Difficulty:1));
+        Check.Equal(1u,Left(943));
+        Advance(new("right",53,LocalQuestDungeonEventKind.MonsterKilled,62110,Difficulty:2));
+        Check.Equal(0u,Left(943));
+        Advance(new("unrelated",5215,LocalQuestDungeonEventKind.DungeonCleared));
+        Check.Equal(1u,Left(2929));
+        Advance(new("grief",5214,LocalQuestDungeonEventKind.DungeonCleared));
+        Advance(new("dazzle",7703,LocalQuestDungeonEventKind.DungeonCleared));
+        Advance(new("grave",100002473,LocalQuestDungeonEventKind.MonsterKilled,109079575,3));
+        foreach(ushort id in new ushort[]{2929,6400,12476})Check.Equal(0u,Left(id));
+        Check.Throws<InvalidDataException>(()=>LocalQuestsRules.Trigger(c,assets,quests.Get(6401)!,0,0,quests));
+        var single=new LocalRaidState(68u<<16,new(6,"single",1,0,0,7)){Siroco=new(true){Cleared=[100000411],LastRun=Guid.NewGuid()}};
+        void End(LocalRaidState team,uint dungeon)=>c=LocalQuestsRules.AdvanceRaid(c,team,dungeon);
+        End(single,100000401);Check.Equal(1u,Left(8744));
+        End(single,100000411);End(single,100000411);
+        Check.Equal(0u,Left(8744));Check.Equal(1u,Left(8746));Check.Equal(5u,Left(16001));
+        End(new(67u<<16,new(6,"normal",0,0,0,1)){Siroco=new(false){Cleared=[100000270],LastRun=Guid.NewGuid()}},100000270);
+        Check.Equal(0u,Left(8746));Check.Equal(4u,Left(16001));
+        var ozma=new LocalRaidState(76u<<16,new(7,"ozma",0,0,0,1))
+            {Guide=new(){Normal=true,Cleared=[100000610],LastRun=Guid.NewGuid()}};
+        End(ozma,100000610);Check.Equal(5u,Left(12435));
+        End(ozma with {Guide=ozma.Guide with {Cleared=[100000610,100000595]}},100000610);
+        Check.Equal(4u,Left(12435));
+        return Task.CompletedTask;
+    }
     private sealed class TicketItems(LocalItemTemplate template):ILocalItemTemplates
     {public LocalItemTemplate? Get(uint id)=>id==template.TemplateId?template:null;}
     private sealed class TicketTown:ILocalTownRoutes
@@ -237,7 +289,11 @@ internal static class QuestTicketResourceTests
         Check.Equal((byte)65,quest.MinimumLevel);Check.Equal("佩戴魔法石的资格 (1/2)",quest.Name);
         Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.ParseTicket(676,text));
         Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.ParseTicket(675,text+"\n"));
-        Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(675,text));
+        // 普通任务已能解析 675 的原生空前置。仍须保留勇士难度和全部三个击杀条件。
+        var ordinary=LocalQuestCatalog.Parse(675,text);
+        Check.True(ordinary.Required.IsEmpty&&ordinary.Kind==LocalQuestKind.HuntMonster);
+        Check.True(ordinary.Data.SequenceEqual(new[]{82,2,61710,1,82,2,56503,1,82,2,56502,1}));
+        Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(675,text.Replace("[/pre required quest]","30000\n[/pre required quest]")));
         return Task.CompletedTask;
     }
 

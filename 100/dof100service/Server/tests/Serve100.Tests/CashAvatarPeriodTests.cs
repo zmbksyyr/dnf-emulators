@@ -76,6 +76,24 @@ internal static class CashAvatarPeriodTests
         var profile=LocalGameplayProfile.Empty with {SpecialAssets=new([row])};
         var account=new LocalAccountSnapshot("local",Guid.NewGuid(),1,LocalEntryPhase.TownReady,[Character],Character);
         Check.Throws<InvalidDataException>(()=>LocalSpecialMoveRules.Plan(account,profile,new(1,1,0,TemplateId,0,3,0,0,0,uint.MaxValue,0,0)));
+        var worn=row with {Location=3,Slot=row.Template.WornSlot};
+        var remove=new LocalAssetMove(2,3,worn.Slot,TemplateId,1,1,ushort.MaxValue,0,0,uint.MaxValue,0,0);
+        var wearing=profile with {SpecialAssets=new([worn])};
+        var removed=LocalSpecialMoveRules.Plan(account,wearing,remove).Next;
+        Check.True(LocalSpecialAssetsRules.Same(row,removed.SpecialAssets.Items.Single()));
+        Check.Throws<InvalidDataException>(()=>LocalSpecialMoveRules.Plan(account,removed,new(3,1,0,TemplateId,1,3,worn.Slot,0,0,uint.MaxValue,0,0)));
+        var fresh=LocalCashAvatarRules.Grant(offers[2],DateTimeOffset.UtcNow,1234567);
+        LocalSpecialAsset Fresh(ushort slot)=>new(Guid.NewGuid(),fresh.Template,1,slot,fresh.Attributes,fresh.Core153,
+            fresh.Avatar! with {DetailId=Guid.NewGuid()});
+        var replacement=Fresh(1);
+        var pair=profile with {SpecialAssets=new([worn,replacement])};
+        var swapped=LocalSpecialMoveRules.Plan(account,pair,new(4,1,1,TemplateId,1,3,worn.Slot,TemplateId,0,uint.MaxValue,0,0)).Next;
+        Check.True(LocalSpecialAssetsRules.Same(row with {Slot=1},swapped.SpecialAssets.Items.Single(x=>x.Location==1)));
+        Check.Equal(replacement.InstanceId,swapped.SpecialAssets.Items.Single(x=>x.Location==3).InstanceId);
+        Check.Throws<InvalidDataException>(()=>LocalSpecialMoveRules.Plan(account,profile with
+            {SpecialAssets=new([worn with {Attributes=worn.Attributes with {Locked=true}}])},remove));
+        Check.Throws<InvalidDataException>(()=>LocalSpecialMoveRules.Plan(account,profile with
+            {SpecialAssets=new([worn,..Enumerable.Range(0,120).Select(n=>Fresh((ushort)n))])},remove));
         return Task.CompletedTask;
     }
     private static Task Actual()

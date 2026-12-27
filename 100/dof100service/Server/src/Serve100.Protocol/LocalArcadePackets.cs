@@ -22,6 +22,9 @@ public static class LocalArcadePackets
     {
         var reader=new PacketReader(body);byte flags=reader.U8();byte[] title=reader.Block(128).ToArray();
         ushort reservedWord=reader.U16();byte reserved=reader.U8(),kind=reader.U8(),difficulty=reader.U8();reader.End();
+        // 旧版练习按钮也会发 00 03 00。仅接受特定 GBK 标题，仍走单人 WAIT，不把普通街机难度 0 放开。
+        if(flags==0&&reservedWord==0&&reserved==0&&kind==3&&difficulty==0
+            &&title.AsSpan().SequenceEqual(Convert.FromHexString("BEF6B6B7B3A1C1B7CFB0D6D0")))kind=1;
         return new(flags,title,reservedWord,reserved,kind,difficulty);
     }
     public static (byte Seat,byte State) ReadSeat(ReadOnlySpan<byte> body)

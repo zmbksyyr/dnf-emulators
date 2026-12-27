@@ -25,13 +25,14 @@ internal static class OperationHopeRouteTests
         Check.True(!LocalOperationHope.Allowed(actor with {Gameplay=actor.Gameplay with {Quests=flags}}));
         Check.True(!LocalOperationHope.Allowed(unlocked with {Level=94}));
         Check.True(LocalOperationHope.Allowed(unlocked));
-        var choices=Enumerable.Range(0,400).Select(seed=>LocalOperationHope.MazeIndex((uint)seed)).ToArray();
+        var maze=new LocalOperationHopeMaze(ImmutableDictionary<uint,LocalOperationHopeCell>.Empty,26,100);
+        var choices=Enumerable.Range(0,400).Select(seed=>maze.MazeIndex((uint)seed)).ToArray();
         Check.Equal(296,choices.Count(index=>index==0));
         for(int i=1;i<=4;i++)Check.Equal(26,choices.Count(index=>index==i));
         return Task.CompletedTask;
     }
 
-    internal static ImmutableArray<LocalDungeonDefinition> LoadLayouts()
+    internal static ImmutableArray<LocalDungeonDefinition> LoadLayouts(Func<string,string>? changeInfo=null)
     {
         using var pvf=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
         const int budget=1024*1024;
@@ -39,8 +40,9 @@ internal static class OperationHopeRouteTests
         string Key(string name,int id)=>Read(pvf.ReadIndex(name,budget).Entries[id]);
         var maps=pvf.ReadIndex("map",budget).Entries;
         var enemies=pvf.ReadIndex("monster",budget).Entries;
+        string info=Read("etc/dungeonetc/operationhopedungeoninfo.etc");
         return LocalDungeonCatalog.BuildOperationHope(Key("worldmap",77),Key("dungeon",8523),
-            Read("etc/dungeonetc/operationhopedungeoninfo.etc"),Read("etc/dungeonetc/dungeonincountinfo.etc"),
+            changeInfo is null?info:changeInfo(info),Read("etc/dungeonetc/dungeonincountinfo.etc"),
             id=>pvf.ReadDungeonMapText(maps[id],budget),id=>enemies.ContainsKey(id));
     }
 
@@ -48,6 +50,11 @@ internal static class OperationHopeRouteTests
     {
         var layouts=LoadLayouts();
         Check.Equal(5,layouts.Length);
+        Check.True(layouts.All(d=>d.Hope is {HiddenRate:26,HiddenTotal:100}));
+        var alternate=LoadLayouts(info=>info.Replace("[hidden boss appear rate]\n26 100","[hidden boss appear rate]\n2 5",StringComparison.Ordinal))[0].Hope!;
+        var draws=Enumerable.Range(0,20).Select(seed=>alternate.MazeIndex((uint)seed)).ToArray();
+        Check.Equal(12,draws.Count(index=>index==0));
+        for(int i=1;i<=4;i++)Check.Equal(2,draws.Count(index=>index==i));
         foreach(var d in layouts)
         {
             Check.Equal(550040U,d.Start.MapId);Check.Equal(21,d.Start.Monsters.Length);

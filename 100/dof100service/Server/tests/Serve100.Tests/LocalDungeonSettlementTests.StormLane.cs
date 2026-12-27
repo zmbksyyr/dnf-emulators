@@ -22,9 +22,9 @@ internal static partial class LocalDungeonSettlementTests
         public LocalTownPoint? RoomExit(ushort t,ushort a,byte l)=>null;
         public int? DungeonGate(ushort t,ushort a)=>182;
     }
-    private static async Task<Fixture> StormFixture(string name,Guid? owner=null)
+    private static async Task<Fixture> StormFixture(string name,Guid? owner=null,ILocalAssetCarryPolicy? carryPolicy=null)
     {
-        var f=await Seed(name,owner:owner);
+        var f=await Seed(name,owner:owner,carryPolicy:carryPolicy);
         var character=f.Account.Selected! with {Level=100,Gameplay=f.Account.Selected!.Gameplay with
             {Quests=LocalQuestState.Empty with {Cleared=ImmutableDictionary<ushort,byte>.Empty.Add(12172,1)},
                 Progression=f.Account.Selected.Gameplay.Progression with {Fatigue=156,FatigueDay=LocalProgressionRules.DayKey(DateTimeOffset.UtcNow)}}};
@@ -111,14 +111,20 @@ internal static partial class LocalDungeonSettlementTests
         }
         var recentAssets=coldAssets with {Receipts=history,Revision=coldAssets.Revision+8};
         var recent=LocalStormLaneRules.Recent(recentAssets);Check.Equal(7,recent.Length);Check.True(!recent.Contains(LocalStormLaneRules.NormalIds[0]));
-        for(uint seed=0;seed<132;seed++)Check.True(!recent.Contains(LocalStormLaneRules.Choose(LocalStormLaneRules.NormalIds,recentAssets,seed)));
-        int hidden=0;
-        for(uint seed=0;seed<100;seed++)
+        byte rate=catalog.GetForCharacter(182,100000003,character,0,[],4)!.StormHiddenRate;
+        for(uint seed=0;seed<132;seed++)Check.True(!recent.Contains(LocalStormLaneRules.Choose(LocalStormLaneRules.NormalIds,recentAssets,seed,rate)));
+        foreach(int expected in new[]{0,10,37,100})
         {
-            uint route=LocalStormLaneRules.Choose(LocalStormLaneRules.AllIds,recentAssets,seed);
-            Check.True(!recent.Contains(route));if(LocalStormLaneRules.Hidden(route))hidden++;
+            var changed=StormLaneTests.Catalog(StormLaneTests.Routes.Replace("\n10\n",$"\n{expected}\n",StringComparison.Ordinal));
+            byte changedRate=changed.GetForCharacter(182,100000003,character,0,[],4)!.StormHiddenRate;
+            int hidden=0;
+            for(uint seed=0;seed<100;seed++)
+            {
+                uint route=LocalStormLaneRules.Choose(LocalStormLaneRules.AllIds,recentAssets,seed,changedRate);
+                Check.True(!recent.Contains(route));if(LocalStormLaneRules.Hidden(route))hidden++;
+            }
+            Check.Equal(expected,hidden);
         }
-        Check.Equal(10,hidden);
     }
     private static LocalDungeonDeathCommand StormAttributedDeath(uint actor,ushort player)
     {

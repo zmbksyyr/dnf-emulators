@@ -37,13 +37,13 @@ internal static partial class GameplayFullFlowTests
 
     // Two independent TCP clients. Only the leader sends C15/C16, kills,
     // door changes and result commands. Both have to load and return to town.
-    private static async Task PartyRuns()
+    private static async Task PartyRuns(bool specialMaterials=false)
     {
         await using var world=new LocalPartyWorld(new(){Enabled=true,EnableUdp=false},new(),NullLogger.Instance);
         string[] accounts=["party_a","party_b"];
         bool full=false;
         await using var f=await Fixture.Create(nativePlayers:true,testAccounts:accounts,world:world,
-            progressionCatalog:new PartyProgress(),dungeonStore:store=>new PartyWrites(store,()=>full));
+            progressionCatalog:new PartyProgress(),dungeonStore:store=>new PartyWrites(store,()=>full),specialMaterials:specialMaterials);
         var clients=new List<Farmer>();
         foreach(var name in accounts)
         {
@@ -51,7 +51,7 @@ internal static partial class GameplayFullFlowTests
             var socket=await f.Open();
             await LocalEntryTests.List(socket);
             ushort id=await LocalEntryTests.Create(socket,clients.Count==0?"PARTYA":"PARTYB",2);
-            var history=SeedHistory(f,id,true);
+            var history=specialMaterials?default:SeedHistory(f,id,true);
             clients.Add(new(name,id,socket,history.Count,history.Bytes));
             await Request(socket,4,[0,0],3,0,1378);
             await Request(socket,120,[],4,0,1141);
@@ -99,6 +99,31 @@ internal static partial class GameplayFullFlowTests
                 Check.Equal((byte)2,f.Run.PartyMemberCount);
                 return Task.CompletedTask;
             });
+            if(specialMaterials)
+            {
+                var body=new byte[74];
+                Check.Equal(2,f.Run.Definition!.Start.SpecialMaterials.Length);
+                BinaryPrimitives.WriteUInt32LittleEndian(body,68001);
+                BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4),ushort.MaxValue);
+                body[37]=1;
+                for(ushort stamp=1;stamp<=2;stamp++)
+                {
+                    // Replay the first report under a new sequence before collecting the second placement.
+                    if(stamp==2)await LocalEntryTests.Send(a,39,body,seq++);
+                    BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(39),stamp);
+                    await LocalEntryTests.Send(a,39,body,seq);
+                    await Both(async p=>{
+                        var packet=await Receive(p.Socket,0,13,seq,true);
+                        Check.True(packet.Body.Length>119);
+                        var saved=await f.Store.ReadAssetsAsync(f.Account,f.Token);
+                        Check.Equal((uint)stamp,LocalItemRules.All(saved).Single(i=>i.Template.TemplateId==10099829).Count);
+                        Check.Equal((int)stamp,saved.Receipts.Keys.Count(k=>k.StartsWith("special-material:",StringComparison.Ordinal)));
+                        Check.Equal(LocalDungeonPhase.Ready,f.Run.Phase);
+                    });
+                    seq++;
+                }
+                return;
+            }
             await Fight();
             for(byte x=1;x<=2;x++)
             {
@@ -200,12 +225,13 @@ internal static partial class GameplayFullFlowTests
             return await Receive(s,cls,last,seq);
         }
         // Town visibility and party roster pushes may interleave with replies.
-        static async Task<WirePacket> Receive(Socket s,byte cls,ushort op,ushort seq)
+        static async Task<WirePacket> Receive(Socket s,byte cls,ushort op,ushort seq,bool material=false)
         {
             for(int i=0;i<100;i++)
             {
                 var packet=await LocalEntryTests.Read(s);
                 if(packet.Class==cls&&packet.Opcode==op&&packet.Sequence==seq)return packet;
+                if(material)Check.True(packet.Class!=0||packet.Opcode is not (13 or 38),$"Unexpected material packet N{packet.Opcode} seq={packet.Sequence}");
                 Check.True(packet.Class==0||packet.Opcode==120||packet.Body[0]==1,$"Rejected {packet.Opcode} waiting for {cls}/{op} seq={seq}");
             }
             throw new InvalidDataException($"Missing {cls}/{op} seq={seq}");

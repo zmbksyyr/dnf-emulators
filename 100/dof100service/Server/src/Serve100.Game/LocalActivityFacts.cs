@@ -24,6 +24,7 @@ public static class LocalActivityFacts
     public const byte DungeonClear=200;
     /// <summary>带着会扣次数的畅玩探索增益进了一次智慧的引导，Amount 是增益编号。</summary>
     public const byte ExplorationBuffUsed=201;
+    public const byte MileageStones=202,MileageExp=203,MileageBags=204,MileageBoxes=205;
     // 智慧的引导、裂缝注视者、终末的引导、暗黑神殿、痛苦地下室、黑鸦之境普通地下城。
     private static readonly ImmutableHashSet<uint> EpicDungeons=[100000151,100002511,100002512,100000178,100000179,100000180,100000181,
         100000522,100000523,100000524,100000525];
@@ -58,7 +59,9 @@ public static class LocalActivityFacts
             {
                 if(Read<LocalDungeonDeathReceiptInput>(receipt.Input) is not {Dummy:false} death)continue;
                 if(Recommended(death.Dungeon))facts.Add(new(8));
-                if(Read<LocalDungeonDeathReceiptResult>(receipt.Result) is not {DungeonCleared:true})continue;
+                if(Read<LocalDungeonDeathReceiptResult>(receipt.Result) is not {} killed)continue;
+                Experience(killed.ExperienceAward);
+                if(!killed.DungeonCleared)continue;
                 // 注视者无翻牌结算收据，快车道的通关进度取首次清房提交。
                 if(death.Dungeon==LocalWisdomRules.Watcher)facts.Add(new(18,1,death.Dungeon));
                 if(WeeklyFinals.Contains(death.Dungeon))facts.Add(new(24));
@@ -71,6 +74,8 @@ public static class LocalActivityFacts
                 uint dungeon=LocalStormLaneRules.Supported(settled.Dungeon)?100000003:settled.Dungeon;
                 facts.Add(new(18,1,dungeon));
                 if(Recommended(settled.Dungeon))facts.Add(new(5));
+                if(Read<LocalDungeonSettlementReceiptResult>(receipt.Result) is {} awards)
+                    Experience((long)awards.ClearExperienceAward+awards.RankExperienceAward);
                 if(!LocalOculusRewardRules.Supported(settled.Dungeon))continue;
                 facts.Add(new(24));
                 facts.Add(new(DungeonClear,1,settled.Dungeon));
@@ -78,14 +83,31 @@ public static class LocalActivityFacts
             else if(key.StartsWith("evildom-war:",StringComparison.Ordinal)
                 ||key.StartsWith("siroco-clear:",StringComparison.Ordinal)&&key.EndsWith(":"+LocalSirocoChallenge.Last,StringComparison.Ordinal))
                 facts.Add(new(24));
+            // 漩涡和普雷完成时同写主回执和日、周次数。只从终局主回执推进一次。
+            else if(key.StartsWith(LocalClassicRewards.ClearPrefix,StringComparison.Ordinal))
+            {
+                if(Read<RaidResult>(receipt.Result) is {Finished:true}&&Read<RaidInput>(receipt.Input) is {} classic
+                    &&LocalClassicRewards.IsFinalMap(classic.Dungeon))facts.Add(new(20));
+            }
             else if(key.StartsWith("siroco:clear:v1:",StringComparison.Ordinal))Raid(receipt,15,100000411);
             else if(key.StartsWith("ozma-guide:clear:v1:",StringComparison.Ordinal))Raid(receipt,20,LocalOzmaRun.Throne);
             else if(key.StartsWith("dungeon-special:",StringComparison.Ordinal))
                 facts.Add(new(7,1,uint.TryParse(key.Split(':')[1],out uint special)?special:0));
+            else if(key.StartsWith(LocalMileageRules.ReceiptPrefix,StringComparison.Ordinal)
+                &&Read<LocalMileageAudit>(receipt.Input) is {Kind:"buy",Skus.IsDefaultOrEmpty:false} buy)
+            {
+                int bags=buy.Skus.Count(id=>id==1000263);
+                if(bags>0)facts.Add(new(MileageBags,bags));
+            }
+            else if(key.StartsWith("quest:",StringComparison.Ordinal)||key.StartsWith("quest-daily:",StringComparison.Ordinal))
+            {
+                if(Read<LocalQuestCompletionReceipt>(receipt.Result) is {GmReady:false} quest)Experience(quest.ExperienceAward);
+            }
             else if(key.StartsWith("dungeon-pickup:",StringComparison.Ordinal))
             {
-                if(Read<LocalDungeonPickupReceiptInput>(receipt.Input) is not {Drop.Reward:{Template:{} item} reward} pickup
-                    ||item.Kind is not (LocalItemKind.Weapon or LocalItemKind.Equipment))continue;
+                if(Read<LocalDungeonPickupReceiptInput>(receipt.Input) is not {Drop.Reward:{Template:{} item} reward} pickup)continue;
+                if(item.TemplateId==490020105)facts.Add(new(MileageStones,(int)Math.Min(300u,reward.ItemCount)));
+                if(item.Kind is not (LocalItemKind.Weapon or LocalItemKind.Equipment))continue;
                 facts.Add(new(6));
                 if(!EpicDungeons.Contains(pickup.Dungeon))continue;
                 if(reward.Mythology is not null)facts.Add(new(27,50));
@@ -93,6 +115,11 @@ public static class LocalActivityFacts
             }
         }
         return facts.ToImmutable();
+
+        void Experience(long amount)
+        {
+            if(amount>0)facts.Add(new(MileageExp,(int)Math.Min(5_000_000,amount)));
+        }
 
         // 攻坚战每张图都写收据，只有终图算一次通关。引导/单人 +2，普通 +5。
         void Raid(LocalRewardReceipt receipt,int points,uint guideFinal)

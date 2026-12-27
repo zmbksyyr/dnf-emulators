@@ -12,6 +12,7 @@ namespace Serve100.Tests;
 
 internal static partial class AdventureStoreTests
 {
+    private sealed class PassItems:ILocalItemTemplates {public LocalItemTemplate? Get(uint id)=>null;}
     private static async Task AccountFriends()
     {
         var setup=await Create("friends");var store=setup.Fixture.Store;
@@ -27,7 +28,10 @@ internal static partial class AdventureStoreTests
         };
         var notices=new ConcurrentQueue<(string Account,WirePacket Frame)>();
         var templates=new LocalEntryTests.SyntheticTemplates();
-        await using var a=new GameSession(8,new LocalEntryExecutor(store,templates)){Account="social01"};
+        var pass=new LocalBattlePassDefinition(new string('B',64),1,2,3,
+            System.Collections.Immutable.ImmutableDictionary<int,System.Collections.Immutable.ImmutableArray<LocalBattlePassReward>>.Empty,
+            [..Enumerable.Repeat(1000,100)]){Schedule=new(1,int.MaxValue)};
+        await using var a=new GameSession(8,new LocalBattlePassExecutor(store,pass,new PassItems(),new LocalEntryExecutor(store,templates))){Account="social01"};
         await using var b=new GameSession(8,new LocalAdventureExecutor(store,null,new LocalEntryExecutor(store,templates))){Account="social02"};
         async Task<LocalCharacter> Enter(GameSession session,string name,string group,byte channel)
         {
@@ -108,7 +112,18 @@ internal static partial class AdventureStoreTests
         byte[] groups=new byte[61];groups[13]=2;Text("好友").CopyTo(groups,17);
         var changed=await Send(a,1675,groups);
         Check.Bytes([2,..Block("好友"),..new byte[15]],changed[1].Body);
+        var aid=(LocalBattlePassOutcome)(await a.SubmitAsync(new LocalBattlePassSocialReadCommand(0))).Outcome!;
+        Check.Equal("SocialApplied",aid.Status);
+        Check.Equal(50,aid.Account.Premium.BattlePass.Experience);
+        Check.Bytes([1,0,0,0,0,0,0,0],await LocalBattlePassModule.SocialBootstrap(a,pass,default));
+        var repeat=(LocalBattlePassOutcome)(await a.SubmitAsync(new LocalBattlePassSocialReadCommand(0))).Outcome!;
+        Check.Equal("SocialRead",repeat.Status);
         var cold=SqliteStateStore.OpenPlayers(setup.Fixture.Path,Path.GetDirectoryName(setup.Fixture.Path)!);
+        using(LocalAccountContext.Use(b.Account))
+        {
+            var received=await cold.ReadBattlePassSocialAsync(b.Snapshot.Get<LocalAccountSnapshot>()!,pass.ResourceHash,aid.Social!.Day,default);
+            Check.Equal(1,received.Received);
+        }
         await cold.InitializeLocalEntryAsync(default);
         var view=(await cold.ReadAccountFriendsAsync(alice.Id,false,default))!;
         Check.Equal("好友",view.Groups[0].Name);Check.Equal("备注",view.Rows.Single().Contact.Memo);

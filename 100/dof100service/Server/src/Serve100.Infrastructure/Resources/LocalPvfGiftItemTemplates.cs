@@ -7,6 +7,35 @@ namespace Serve100.Infrastructure.Resources;
 /// <summary>Acquisition of intact ordinary gift items; resource use effects are not executed here.</summary>
 public static class LocalPvfGiftItemTemplates
 {
+    // Timed copies reference a named .equ. Read only missing inventory fields from
+    // the indexed weapon. Binding, expiry, hash and item identity belong to the copy.
+    internal static (string Definition,string QualificationPath) ResolveWeaponImport(CommerceResourceTexts resources,string path,string text)
+    {
+        var child=new GiftResourceScript(text);
+        if(child.Fields.Any(f=>f.Name=="equipment type")||!child.Fields.Any(f=>f.Name is "usable period" or "expiration date"))
+            return (text,path);
+        var import=Regex.Match(child.Section("import script"),@"^`([^`]+/([0-9]+)\.equ)`$",RegexOptions.CultureInvariant);
+        if(!import.Success||!uint.TryParse(import.Groups[2].Value,NumberStyles.None,CultureInfo.InvariantCulture,out uint parentId)
+            ||resources.TryResolve("equipment",parentId) is not string indexed
+            ||!indexed.Equals("equipment/"+import.Groups[1].Value,StringComparison.OrdinalIgnoreCase)
+            ||indexed.Equals(path,StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Gift weapon import does not identify its indexed base equipment");
+        string source=resources.Text(indexed).Replace("\r","");
+        var parent=new GiftResourceScript(source);
+        if(!parent.Section("equipment type").StartsWith("`[weapon]`",StringComparison.Ordinal)
+            ||parent.Fields.Any(f=>f.Name=="import script"))
+            throw new InvalidDataException("Gift weapon requires a direct weapon definition");
+        bool ownRequirements=LocalPvfItemTemplates.HasQualificationField(text);
+        var inherited=parent.Fields.Where(f=>f.Name switch
+        {
+            "equipment type" or "minimum level" or "durability" or "usable job" or "/usable job" =>
+                !child.Fields.Any(c=>c.Name==f.Name.TrimStart('/')),
+            "required job skill" or "/required job skill" or "required skill" or "/required skill" => !ownRequirements,
+            _=>false
+        });
+        return (text+"\n"+string.Join("\n",inherited.Select(f=>source[f.Start..f.End])),ownRequirements?path:indexed);
+    }
+
     public static LocalItemTemplate Parse(uint id,bool equipment,string definition,string hash,IReadOnlyList<LocalItemRequirementToken>? tokens=null,
         bool battlePassSource=false,bool monsterTemplateSource=false,bool shopProductSource=false,bool lotteryCatalogSource=false,
         bool shopPaymentSource=false)
@@ -128,9 +157,11 @@ public static class LocalPvfGiftItemTemplates
             && !(!equipment && attach is "`[trade limit]`" or "`[trade limit account]`"))
             throw new InvalidDataException("Gift acquisition requires unsupported attachment or sealing state: "+attach);
         long? expiration=Expiration(script.Section("expiration date"));
-        // Both Lv95 sub-boxes repeat their own lifetime and stack size verbatim.
-        bool conquestBox=!equipment&&(id is 490014072 or 490014073)&&stackableType=="`[booster]` 0";
-        uint lifetime=RelativeLifetime(script.Section("usable period",allowIdentical:conquestBox));
+        // A repeated scalar with the same value declares one limit. Conflicting
+        // declarations remain invalid, including on imported equipment.
+        bool booster=!equipment&&stackableType=="`[booster]` 0";
+        bool weapon=equipment&&script.Section("equipment type").StartsWith("`[weapon]`",StringComparison.Ordinal);
+        uint lifetime=RelativeLifetime(script.Section("usable period",allowIdentical:booster||weapon));
         if(lifetime==0 && script.Fields.Any(f=>f.Name=="usable period" && f.Value.Length==0))
             throw new InvalidDataException("Gift relative lifetime is empty");
         bool daily=false;byte? weekly=null;
@@ -266,7 +297,7 @@ public static class LocalPvfGiftItemTemplates
                 &&stackableType=="`[booster]` 0"&&minimum=="1")usableJobs="`[all]`";
             // Two three-day group-99 potions declare 1000 then override it with 1.
             string limit=stackableType=="`[waste]` 0"&&script.Section("exp bonus rate").Length!=0&&script.Fields.Where(f=>f.Name=="stack limit")
-                .Select(f=>f.Value).SequenceEqual(["1000","1"])?"1":script.Section("stack limit",allowIdentical:conquestBox);
+                .Select(f=>f.Value).SequenceEqual(["1000","1"])?"1":script.Section("stack limit",allowIdentical:booster);
             string plain="[minimum level]\n"+minimum
                 +"\n[usable job]\n"+usableJobs+"\n[/usable job]\n[stackable type]\n`["
                 +storageType+"]` 0\n[stack limit]\n"+Default(limit,uint.MaxValue.ToString(CultureInfo.InvariantCulture))+"\n";

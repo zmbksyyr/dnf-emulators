@@ -3,10 +3,10 @@ using System.Collections.Immutable;
 namespace Serve100.Game;
 
 public sealed record LocalFiendPlanetCommand(uint Kind,uint Value):SessionCommand;
-public sealed record LocalFiendPlanetOutcome(LocalDungeonState? Next):IModuleOutcome
+public sealed record LocalFiendPlanetOutcome(LocalDungeonState? Next,LocalRaidState? Raid=null):IModuleOutcome
 {
     public string Status=>Next is null?"Rejected":"Accepted";
-    public ImmutableArray<IModuleState> StateChanges=>Next is null?[]:[Next];
+    public ImmutableArray<IModuleState> StateChanges=>Next is null?[]:Raid is null?[Next]:[Next,Raid];
 }
 
 // One party tackles the two worlds in sequence. The other world's committed
@@ -16,9 +16,9 @@ public sealed record LocalFiendPlanet(uint Dungeon,uint Mode,uint Hp)
     public bool Black=>Dungeon==291100364;
     public bool Defeated=>Mode==9&&Hp==0;
     public static bool InRoom(uint dungeon,uint map)=>(dungeon,map) is (291100364,292105963) or (291100339,292105960);
-    public static LocalFiendPlanet Start(uint dungeon)=>dungeon switch
+    public static LocalFiendPlanet Start(uint dungeon,LocalClassicRaidRun? raid=null)=>dungeon switch
     {
-        291100364=>new(dungeon,5,100),291100339=>new(dungeon,7,100),
+        291100364=>new(dungeon,5,raid?.BlackHp??100),291100339=>new(dungeon,7,raid?.WhiteHp??100),
         _=>throw new InvalidDataException("Not a Fiend War final world")
     };
 
@@ -45,6 +45,10 @@ public sealed record LocalFiendPlanet(uint Dungeon,uint Mode,uint Hp)
             ||!InRoom(map.Id,room.MapId)||planet.Dungeon!=map.Id||!raid.Available(timer.Elapsed(time)).Contains(map.Id)
             ||planet.Report(command.Kind,command.Value) is not {} next)
             return new("FiendPlanet",new LocalFiendPlanetOutcome(null));
-        return new("FiendPlanet",new LocalFiendPlanetOutcome(run with {FiendPlanet=next}));
+        LocalRaidState? saved=null;
+        // 零血仍需本房击杀和通关确认。未提交击杀就离场不能下次直接跳过领主。
+        if(command.Kind==2&&next.Hp>0)
+            saved=snapshot.Get<LocalRaidState>()! with {Classic=next.Black?raid with {BlackHp=next.Hp}:raid with {WhiteHp=next.Hp}};
+        return new("FiendPlanet",new LocalFiendPlanetOutcome(run with {FiendPlanet=next},saved));
     }
 }

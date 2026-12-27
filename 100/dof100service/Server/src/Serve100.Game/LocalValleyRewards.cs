@@ -32,10 +32,6 @@ public sealed record LocalValleyView(int EndlessLeft,int UltimateLeft,bool Grief
 
 public static class LocalValleyRewards
 {
-    public const uint GriefPiece=10160931,GriefRare=10303266,GriefFixed=10160930;
-    public static IEnumerable<uint> TemplateIds=>new[]{GriefPiece,GriefRare,GriefFixed}
-        .Concat(LocalDazzlementRules.TemplateIds).Concat(LocalGraveRunRules.TemplateIds).Distinct();
-
     private static string AltarPrefix(uint dungeon,DateTimeOffset now)
         =>$"valley-altar-entry:{LocalOculusEntryRules.Periods(now).Day}:{dungeon}:";
     private static int AltarEntries(ImmutableDictionary<string,LocalRewardReceipt> receipts,uint dungeon,DateTimeOffset now)
@@ -64,22 +60,21 @@ public static class LocalValleyRewards
         return own.Receipts.Values.Where(r=>r.Key.StartsWith("grief-clear:",StringComparison.Ordinal))
             .Any(r=>LocalGriefRules.ReadEntry(own,LocalGriefRules.ReadClear(own,r).Run).Day==day);
     }
-    /// <summary>itemdropinfo_togclearreward.etc：每个格子独立抽取，第 50 和 100 层最后一格固定。</summary>
-    public static ImmutableArray<LocalValleyPrize> GriefPrizes(int floor,Random random)
+    /// <summary>同一牌位的各行共用一次万分位抽取，未覆盖的尾段为空牌。</summary>
+    public static ImmutableArray<LocalValleyPrize> GriefPrizes(LocalDungeonDefinition floor,Random random)
     {
-        bool special=floor is 50 or 100;
-        int last=special?9:10;
-        uint pieces=0;
-        var prizes=ImmutableArray.CreateBuilder<LocalValleyPrize>();
-        for(int card=3;card<=last;card++)
+        var totals=new Dictionary<uint,uint>();
+        foreach(var slot in floor.GriefRewardSlots)
         {
-            int draw=random.Next(10000),rate=card==10?2800:2850;
-            if(draw<rate)pieces++;
-            else if(card==last&&draw<rate+500)prizes.Add(new(GriefRare,1));
+            uint draw=(uint)random.Next(10000);
+            foreach(var row in slot.Choices)
+            {
+                if(draw>=row.Weight){draw-=row.Weight;continue;}
+                totals[row.Item]=checked(totals.GetValueOrDefault(row.Item)+row.Quantity);
+                break;
+            }
         }
-        if(pieces>0)prizes.Add(new(GriefPiece,pieces));
-        if(special)prizes.Add(new(GriefFixed,1));
-        return prizes.ToImmutable();
+        return [..totals.Select(row=>new LocalValleyPrize(row.Key,row.Value))];
     }
 
     private static ImmutableArray<LocalAssetGrant> Grants(IEnumerable<LocalValleyPrize> prizes,Func<uint,LocalItemTemplate?> templates,

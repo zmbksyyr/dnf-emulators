@@ -24,7 +24,7 @@ public sealed partial class SqliteStateStore
             // Each branch is a bounded primary-key range. Do not inflate unrelated
             // claims, equipment or pickup histories of every character on this account.
             string[] prefixes=valleyView?["valley-","grief-"]:["abaddon-","dungeon-death:","grief-",LocalDarkDimension.Prefix,
-                "grave-","valley-","siroco-attempt:","dungeon-settlement:"];
+                "grave-","valley-","siroco-attempt:","dungeon-settlement:",LocalCountedDungeon.Prefix];
             query.CommandText=string.Join(" UNION ALL ",prefixes.Select((_,i)=>
                 $"SELECT receipt_key,CAST(receipt_json AS BLOB) FROM local_receipt_entries WHERE character_id=$id AND receipt_key GLOB $p{i}"));
             for(int i=0;i<prefixes.Length;i++)query.Parameters.AddWithValue("$p"+i,prefixes[i]+"*");

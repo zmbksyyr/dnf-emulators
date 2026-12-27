@@ -98,7 +98,11 @@ public sealed partial class LocalDungeonCatalog
                         if(gate==49&&id==530)
                         {
                             // The daily retry ticket is filed under group 70, the ordinary Dawn passes under 72.
-                            var dawn=tickets.ForGate(49,70,72);
+                            var daybreak=resources.ReadText("etc/crackofdaybreak.etc",Budget);
+                            if(Numbers(Block(daybreak,"dungeon list")) is not [530])
+                                throw new InvalidDataException("Unexpected Daybreak counter owner");
+                            var dawn=tickets.ForGate(49,70,72) with {DailyLimit=Width(Scalar(daybreak,"daily enter count",0))};
+                            if(dawn.DailyLimit==0)throw new InvalidDataException("Invalid Daybreak daily entry limit");
                             variants=variants.Select(row=>(row.Dungeon with {EntryOptions=dawn},row.Weight)).ToImmutableArray();
                         }
                         if(id==316)

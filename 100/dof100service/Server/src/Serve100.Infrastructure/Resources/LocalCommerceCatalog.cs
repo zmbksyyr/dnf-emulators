@@ -56,7 +56,13 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         .Concat(GiftTemplateIds)
         .Concat(_cash.Values.SelectMany(offer=>offer.BonusItems.Select(bonus=>bonus.TemplateId)))
         .Concat(_disassembly.Values.SelectMany(r=>r.Additional.Append(r.Cube).Append(r.Expanded).Where(id=>id!=0))).Distinct().ToImmutableArray();
-    public LocalCommerceCatalog(PvfResourceProvider resources)=>_resources=new(resources);
+    private readonly Lazy<LocalEpicPieceCatalog>? _epicPieces;
+    public LocalCommerceCatalog(PvfResourceProvider resources)
+    {
+        _resources=new(resources);
+        _epicPieces=new(()=>new(resources));
+    }
+    public (uint Piece,uint Count)? DisassemblyPieces(uint template,Random random)=>_epicPieces?.Value.Roll(template,random);
     public static LocalCommerceCatalog Parse(IReadOnlyDictionary<string,string> texts,IReadOnlyDictionary<string,IReadOnlyDictionary<long,string>> indices)
         =>new(new CommerceResourceTexts(texts,indices));
     private LocalCommerceCatalog(CommerceResourceTexts resources)=>_resources=resources;

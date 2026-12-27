@@ -34,7 +34,9 @@ DPL购买仅在当前生效商店表包含商品时开放；地区表存在时�
 
 自选类别内支持 `[booster equipment upgrade]` 固定0～31级，或255配合 `[random probability]` 的等级/非负权重对。等级不得重复，至少一个正权重；未知、缺失、未闭合和冲突声明拒绝。仅对已完成普通实例解析的PVF装备奖励生效，不将属性套在消耗品、装扮或宠物上。逐件在共享事务规划前抽取并冻结等级，写入 typed `Reinforcement` 与119核心第10字节的低五位；这里沿用既有升级字段名称，客户端按装备资源解释强化或改造。持久化、移动和重连沿用同一实例身份，不在回复或重连时重抽。固定等级不调用随机源；255不会写入装备核心。`broadcast upgrade` 阈值保留在定义中，本服尚未实现对应全服广播。
 
-实际PVF礼盒490018414发放101040708（飘零之花光剑），改造1～5阶权重为35/25/15/10/15，原封装状态及48点耐久保留。失败日志中的 `Gift category field is unsupported: booster equipment upgrade` 曾被通用拒绝码4显示为“物品栏空间不足”；这不是该次真实容量结论。本次接入该奖励路径，未把所有业务拒绝码重新映射。其他装备品质、锻造等类别字段继续按各自已实现范围处理，不能忽略未知字段发出不完整装备。
+实际 PVF 礼盒 490018414 发放 101040708（飘零之花光剑），改造 1～5 阶权重为 35/25/15/10/15，保留 48 点耐久。模板的 `[sealing]` 使发放前的 Binding 与 Raw119[13] 同为 1。新武器入包按 [Acquire](../../Server/src/Serve100.Game/LocalBindingOnWear.cs#L27) 统一解封，两处均变为 0，模板的 InitialSealed 保持为真。曾有升级字段拒绝被通用错误码 4 显示为“物品栏空间不足”，排查时需要结合服务端拒绝原因判断。
+
+自选分类的 `[booster equipment grade]` 和 `[booster equipment separate]` 按实际模板生效。标在 equipment 下的宝珠仍是堆叠品，允许品级标签 3、4，不接受强化或锻造。装备的 4 沿用默认品级，5、6 使用本端最高品级种子。锻造 0～8 同步保存到 Forge 与 Raw119[0x57]，正锻造仅限武器。单选、整组和重复选项的代表资源见[真实礼盒测试](../../Server/tests/Serve100.Tests/CommerceIntegrationTests.GiftModifiers.cs)。
 
 [升级礼盒回归](../../Server/tests/Serve100.Tests/CommerceIntegrationTests.GiftUpgrades.cs)覆盖全部权重边界、固定等级、非法表、typed/core一致性、真实TCP、SQLite回滚及重连；实际PVF回归只读验证490018414的五种结果。客户端弹窗、装备提示及改造战斗效果未做游戏内验收，不能据发放成功宣称伤害公式已完整接入。
 

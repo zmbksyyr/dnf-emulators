@@ -143,7 +143,7 @@ internal sealed class LocalMainlineDungeonCatalog
         // Explicit quest subsets and legacy exclusions change the prepared gates
         // and maze graph even when the archive itself is the same.
         string key=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
-            new {Quests=questRows,Legacy=legacy.Order().ToArray(),WeiyangStory=1,RubyEpisode=1,SoldorosEpisode=1,GhentStory=1,AbaddonStory=1,DarkDimensionStory=1,OrdinaryVariants=1,StormLaneStory=1,WatcherStory=1,StandaloneMazes=2},SnapshotJson)));
+            new {Quests=questRows,Legacy=legacy.Order().ToArray(),WeiyangStory=1,RubyEpisode=1,SoldorosEpisode=1,GhentStory=1,AbaddonStory=1,DarkDimensionStory=1,OrdinaryVariants=1,StormLaneStory=1,WatcherStory=1,StandaloneMazes=2,RidableTeam=1,MonsterLevels=1},SnapshotJson)));
         return resources.Cached("mainline-dungeon-catalog",key,()=>new CachedMainline(PrepareCore(resources,quests,legacy,questRows)))
             .Value.Bind(quests);
     }
@@ -497,8 +497,8 @@ internal sealed class LocalMainlineDungeonCatalog
                             throw new InvalidDataException("Storm Lane introduction requires quest12171, its combat layer and Prion boss");
                         definition=definition with {SelectableDifficulties=[]};
                     }
-                    else if(definition.Rooms.SelectMany(r=>r.Monsters).Any(m=>m.Level is <3 or >100))
-                        throw new InvalidDataException("Mainline monster level is outside prepared rewards");
+                    else if(definition.Rooms.SelectMany(r=>r.Monsters).Any(m=>m.Level==0))
+                        throw new InvalidDataException("Mainline monster level must be positive");
                     if(definitions.Count>=4096)throw new InvalidDataException("Mainline prepared maze capacity is exceeded");
                     definitions.Add(definition);if(values.Length==0)ordinary=true;
                 }

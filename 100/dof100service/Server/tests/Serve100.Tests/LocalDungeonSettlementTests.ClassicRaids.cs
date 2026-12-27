@@ -26,6 +26,31 @@ internal static partial class LocalDungeonSettlementTests
         {
             var mode=new LocalClassicRaidRun(prey,single);
             var f=await StormFixture($"classic-{prey}-{single}-{branch}-{route.Length}");
+            var pool=catalog.ClassicPrize(prey,single)!;
+            Check.Equal(prey?9:8,pool.Boxes.Length);
+            Check.Equal(10000,pool.Boxes.Sum(b=>b.Weight));
+            Check.Equal(prey?(single?10309344u:10308706u):(single?10309086u:10306753u),pool.Boxes[0].Id);
+            if(route.Length!=0&&branch==0)
+            {
+                var now=DateTimeOffset.UtcNow;
+                var recipient=f.Account.Selected!;
+                var drawId=Guid.NewGuid();
+                foreach(var box in pool.Boxes)
+                {
+                    var forced=pool with {Boxes=[box]};
+                    var grants=forced.Draw(drawId,route[^1],recipient.Id,now);
+                    Check.Equal(box.Groups.Length,grants.Length);
+                    for(int i=0;i<grants.Length;i++)
+                        Check.True(box.Groups[i].Any(c=>c.Template.TemplateId==grants[i].Template.TemplateId&&c.Count==grants[i].Count));
+                    var draft=new LocalSystemMailDraft("攻坚战","通关奖励","通关奖励",0,grants);
+                    var key=$"test-classic:{box.Id}";
+                    var delivery=LocalMailboxRules.DeliverClassic(recipient,key,draft,now);
+                    Check.True(delivery.Created);
+                    var replay=LocalMailboxRules.DeliverClassic(recipient with {Gameplay=recipient.Gameplay with {Mailbox=delivery.Next}},
+                        key,draft with {Attachments=forced.Draw(drawId,route[^1],recipient.Id,now)},now);
+                    Check.True(!replay.Created&&replay.MailId==delivery.MailId);
+                }
+            }
             f.Run=LocalDungeonState.Empty;
             var kind=prey?LocalChannelKind.Prey:LocalChannelKind.Fiendwar;
             var channel=new LocalChannelState(kind,true,LocalRaid.Spawn(kind));
@@ -137,6 +162,8 @@ internal static partial class LocalDungeonSettlementTests
                         await Report(0,0,false);
                         await Report(2,40,true);
                         Check.True(f.Run.FiendPlanet is {Hp:40} again&&again.Mode==initial);
+                        Check.Equal(40u,LocalFiendPlanet.Start(id,raid.Classic).Hp);
+                        Check.Equal(100u,LocalFiendPlanet.Start(id,new(false,false)).Hp);
                         await Report(1,initial,true);
                         await Report(1,initial+1,true);
                         await Report(2,0,true);
@@ -173,18 +200,23 @@ internal static partial class LocalDungeonSettlementTests
             var bag=await cold.ReadAssetsAsync(durable,default);
             Check.Equal(1,mails.Count);
             var items=durable.Selected!.Gameplay.Mailbox.Mails.Single(m=>mails.Contains(m.MailId)).Attachments;
-            var material=items.Single(i=>i.Asset.Template.TemplateId==mode.RewardItem).Asset;
+            var expected=pool.Draw(raid.LastRun,route[^1],durable.Selected.Id,DateTimeOffset.UtcNow);
             uint songs=prey?(single?120u:200u):(single?90u:150u);
             Check.Equal(songs,items.Single(i=>i.Asset.Template.TemplateId==LocalNormalFiend.Song).Asset.Count);
-            Check.Equal(mode.RewardItem,material.Template.TemplateId);
-            Check.Equal(mode.RewardCount,material.Count);
+            Check.Equal(expected.Length+1,items.Length);
+            for(int i=0;i<expected.Length;i++)
+            {
+                Check.Equal(expected[i].Template.TemplateId,items[i].Asset.Template.TemplateId);
+                Check.Equal(expected[i].Count,items[i].Asset.Count);
+                Check.Equal(expected[i].Attributes.QualitySeed,items[i].Asset.Attributes.QualitySeed);
+            }
             Check.Equal(1u,LocalItemRules.All(bag).Single().Count);
             Check.Equal(route.Length,bag.Receipts.Keys.Count(k=>k.StartsWith("classic-raid:clear:v1:",StringComparison.Ordinal)));
             Check.True(bag.Receipts.ContainsKey(LocalClassicRewards.Weekly(mode,DateTimeOffset.UtcNow,1+branch)));
             Check.True(bag.Receipts.ContainsKey(LocalClassicRewards.Daily(mode,DateTimeOffset.UtcNow)));
             Check.Equal("Left",(await Team(new(LocalRaidAction.Leave,1,ch,f.Account.Selected!.Id))).Status);
             Check.Equal("Rejected",(await Team(create)).Status);
-            Console.WriteLine($"CH{ch} single={single} branch={branch} songs={songs} cleared={string.Join(',',route)} reward={mode.RewardItem}x{material.Count}");
+            Console.WriteLine($"CH{ch} single={single} branch={branch} songs={songs} cleared={string.Join(',',route)} reward={string.Join(',',expected.Select(x=>$"{x.Template.TemplateId}x{x.Count}"))}");
         }
     }
 }

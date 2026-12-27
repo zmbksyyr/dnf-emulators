@@ -10,6 +10,7 @@ public static class LocalDailyQuestRules
     public static bool Supported(LocalQuestDefinition q)=>q.UnsupportedReason is null
         &&(IsKnown(q.Id)&&q.Grade=="daily mission"&&q.Kind==LocalQuestKind.Seeking
             ||q.Grade=="auto daily mission"&&q.Kind==LocalQuestKind.HuntMonster
+            ||q.Grade=="daily mission"&&q.Id==8746&&q.Kind==LocalQuestKind.RaidClear
             ||q.Grade=="daily mission"&&q.Id is 6117 or 8926&&q.Kind is LocalQuestKind.HuntMonster or LocalQuestKind.ClearCondition
             ||q.Grade=="side"&&q.Id is >=6051 and <=6060)
         &&q.Parent==0&&q.Children.IsEmpty

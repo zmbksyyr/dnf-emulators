@@ -17,7 +17,7 @@ public sealed class LocalOzmaGuide(ILocalDungeonCatalog catalog,LocalGmPolicy po
     public bool ClassicReady(LocalAccountSnapshot account,LocalChannelState channel,LocalRaidState raid)
         =>raid is {ValidClassic:true,Classic:{} run}&&LocalClassicRewards.InLobby(channel,run)
         &&account.Selected is {Gameplay.Initialized:true} actor&&LocalRaid.Eligible(channel.Kind,actor)
-        &&catalog.ClassicRewardItem(run.RewardItem)!=null&&catalog.ClassicRewardItem(LocalNormalFiend.Song)!=null
+        &&catalog.ClassicPrize(run.Prey,run.Single)!=null
         &&(raid.Timer!=null||run.Available(0).Any(id=>catalog.ClassicRaidDungeon(id)!=null));
     public bool SirocoReady(LocalAccountSnapshot account,LocalChannelState channel,LocalRaidState raid)
         =>raid is {ValidSiroco:true,Siroco:{} run}&&(raid.Key&0xffff) is >0 and <65535
