@@ -1,6 +1,5 @@
-// DnfWide — 37.9.13 自研宽屏（v0.0.2：核心宽度 + 相机 + 新增 UI/动画钩子）
-// 不依赖成品 ClientEnhancement 的 WIDE 代码；参考 38.9.12 的 us100 源码算法，
-// 37.9.13 的锚点来自脱壳 IDB 与运行态模块 slot 表（见 笔记/交接记录）。
+// DnfWide：37.9.13 客户端的宽屏实验插件，处理画面宽度、相机、弹窗和过场动画。
+// 不参与自动构建，控制台也不会加载；正式宽屏由 ClientEnhancement 模块提供。
 #include <windows.h>
 #include <cstdint>
 #include <cstdio>
@@ -297,7 +296,7 @@ static void __fastcall HookBE50(void* camera) {
     }
 }
 
-// ---- new in v0.0.2: BCB0 / C040 / CD20 / D5F0 -------------------------------------
+// ---- BCB0 / C040 / CD20 / D5F0 ----------------------------------------------------
 static volatile LONG g_bcb0Calls, g_bcb0Temps, g_c040Calls, g_c040Adjusted;
 static volatile LONG g_cd20Calls, g_cd20Clamped, g_d5f0Calls, g_d5f0Applied;
 
@@ -391,8 +390,8 @@ static void Start() {
     GetModuleFileNameW(g_self, g_dir, MAX_PATH);
     if (wchar_t* s = wcsrchr(g_dir, L'\\')) *s = 0;
     wchar_t logPath[MAX_PATH + 64];
-    swprintf_s(logPath, L"%s\\dnfwide-%lu.log", g_dir, (unsigned long)GetCurrentProcessId());
-    g_log = CreateFileW(logPath, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    swprintf_s(logPath, L"%s\\dnfwide.log", g_dir);
+    g_log = CreateFileW(logPath, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     Log("DnfWide v0.0.2 pid=%lu base=%p", (unsigned long)GetCurrentProcessId(), g_base);
     if (g_base != (uint8_t*)0x140000000ULL) { Log("unexpected DNF base %p; abort", g_base); return; }
 

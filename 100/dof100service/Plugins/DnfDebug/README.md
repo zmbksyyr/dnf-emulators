@@ -83,7 +83,7 @@ Element=0    ; 四种属性强化
 
 四维偏移是在本客户端上用属性导出（`dnfdebug-attrdump.flag`）实测对出来的：角色对象 `0x3290/0x32A0/0x32B0/0x32C0` 是面板上显示的最终力量、体力、智力、精神；`0x2330…` 和 `0x2AE0…` 两组是基础值副本，客户端会用它们重算最终值。所以每项要写三处：最终值直接设成目标值，两份基础值按“目标值 − 原来的装备/buff 加成”写入，客户端重算后也正好等于目标值，面板不会来回跳。开启时记录原值，关闭时全部恢复；只有字段按校验和解密成功才会写入。（`2021年10月14日最新十进制基址.txt` 的全局地址与本客户端一致，但表里的属性偏移不能直接换算成对象偏移。）
 
-日志：`DnfDebug\dnfdebug-<PID>.log`。标志文件（放进 `DnfDebug` 文件夹，读取后自动删除）：`dnfdebug-toggle.flag`（全怪秒杀）、`dnfdebug-knife.flag`、`dnfdebug-dmg.flag`、`dnfdebug-ghost.flag`、`dnfdebug-speed.flag`、`dnfdebug-nocd.flag`、`dnfdebug-stats.flag`、`dnfdebug-attrdump.flag`、`dnfdebug-reload.flag`。
+日志：`DnfDebug\dnfdebug.log`（单文件，每次启动覆盖）。标志文件（放进 `DnfDebug` 文件夹，读取后自动删除）：`dnfdebug-toggle.flag`（全怪秒杀）、`dnfdebug-knife.flag`、`dnfdebug-dmg.flag`、`dnfdebug-ghost.flag`、`dnfdebug-speed.flag`、`dnfdebug-nocd.flag`、`dnfdebug-stats.flag`、`dnfdebug-attrdump.flag`、`dnfdebug-reload.flag`。
 
 ## 按键连发
 
@@ -99,7 +99,7 @@ Element=0    ; 四种属性强化
   - 按 Enter 打开聊天（再按 Enter 或 Esc 恢复）；
   - 打开已知输入界面（商店/数量框 325、拍卖行 722、拍卖/搜索临时弹窗 1377/1787/1864 等）；城镇和副本的常驻 HUD 窗口不影响连发。
 - Esc：内辅面板打开时按 Esc 关闭面板，同时吞掉这次 Esc，不会顺带弹出游戏系统菜单。
-- 日志：`DnfDebug\dnfassist-<PID>.log`，多开时每个客户端一份。
+- 日志：`DnfDebug\dnfassist.log`（单文件，每次启动覆盖；多开时各客户端写同一个文件）。
 
 ## v13 相对 v12 的改动（解决卡顿）
 
