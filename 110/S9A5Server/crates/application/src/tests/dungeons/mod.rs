@@ -25,4 +25,6 @@ mod native;
 
 mod settlement;
 
+mod cards;
+
 mod recovery;
