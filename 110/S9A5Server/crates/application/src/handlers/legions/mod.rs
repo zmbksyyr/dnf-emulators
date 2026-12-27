@@ -12,6 +12,7 @@ use wire::{
     Packet, a, checked,
     island::{card_ack, party, party_header, room, status, vitals},
     n,
+    parsers::legions::party_fields,
     town::{Location, book, dungeon, permission, scene},
     u16at, u32at,
 };
@@ -41,8 +42,10 @@ impl Session {
                     self.island_fame >= c.island_required_fame(0),
                     "名望不足以创建作战队伍"
                 );
-                let p = party(actor, b)?;
+                let fields = party_fields(b)?;
                 s.recruit()?;
+                s.recruitment = Some(fields);
+                let p = party(actor, s.recruitment.as_ref())?;
                 self.loc = island_location(c.island_entrance.camp);
                 let mut v = vec![a(12, [1]), p, n(11, [0]), n(26, [0]), vitals(actor)];
                 v.extend(crate::projection::towns::location(self.loc, actor));
@@ -285,9 +288,8 @@ impl Session {
         if self.island.stage == Stage::Recruiting {
             return Ok(vec![]);
         }
-        let form = [1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 16, 1, 0, 0];
         let mut v = vec![
-            party(id, &form)?,
+            party(id, self.island.recruitment.as_ref())?,
             n(11, [0]),
             n(26, [0]),
             vitals(id),

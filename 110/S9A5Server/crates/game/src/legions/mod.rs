@@ -12,9 +12,27 @@ pub enum Stage {
     Cleared,
     Finished,
 }
+
+/// 随队伍保留的招募显示，不包含成员身份、战局或未回显的请求尾部。
+#[derive(serde::Serialize, serde::Deserialize, PartialEq, Clone)]
+pub struct Recruitment {
+    pub flags: [u8; 2],
+    pub name: Vec<u8>,
+    pub settings: [u8; 12],
+    pub extra: [u8; 8],
+}
+
+impl std::fmt::Debug for Recruitment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Recruitment").finish_non_exhaustive()
+    }
+}
+
 #[derive(serde::Serialize, serde::Deserialize, PartialEq, Clone, Debug)]
 pub struct Island {
     pub stage: Stage,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recruitment: Option<Recruitment>,
     pub phase: usize,
     pub choices: [Card; 4],
     pub selected: [Option<Card>; 3],
@@ -37,6 +55,7 @@ impl Default for Island {
     fn default() -> Self {
         Self {
             stage: Stage::Recruiting,
+            recruitment: None,
             phase: 0,
             choices: Default::default(),
             selected: Default::default(),
@@ -119,6 +138,7 @@ impl Island {
             started: now,
             rng: run,
             object: self.object,
+            recruitment: self.recruitment.take(),
             ..Self::default()
         };
         self.roll(c)
@@ -231,6 +251,7 @@ impl Island {
         *self = Self {
             stage: Stage::Waiting,
             object: self.object,
+            recruitment: self.recruitment.take(),
             ..Self::default()
         };
         Ok(())
