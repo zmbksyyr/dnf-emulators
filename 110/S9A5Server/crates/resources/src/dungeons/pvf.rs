@@ -10,6 +10,8 @@ mod return_movie;
 mod tournament;
 mod maps;
 #[cfg(test)]
+mod single_boss;
+#[cfg(test)]
 mod skycastle;
 use crate::{
     items::ItemCatalog,
@@ -233,8 +235,16 @@ impl SoloDungeon {
         let clear = maze.iter().position(|(tag, _)| *tag == "[clear condition]")
             .map(|i| match maze.get(i..i+3) {
                 Some([("[clear condition]", []), (kind @ ("[hunt boss]" | "[clear map]" | "[destroy object]"), [id, count]),
-                      ("[/clear condition]", [])]) if positive(count) == Some(1)
-                          && entrance.maze_quest.is_some() => Ok((*kind, positive(id).context("清场目标无效")?)),
+                      ("[/clear condition]", [])]) if positive(count) == Some(1) => {
+                    let target = positive(id).context("清场目标无效")?;
+                    if entrance.maze_quest.is_none() {
+                        let dungeon_type = field(maze, "[dungeon type]").first()
+                            .or_else(|| field(header, "[dungeon type]").first())
+                            .and_then(|t| t.text.as_deref()).unwrap_or("未声明");
+                        bail!("非剧情迷宫未支持清场条件，类型 {dungeon_type}，目标 {kind} {target}");
+                    }
+                    Ok((*kind, target))
+                }
                 _ => bail!("未支持的剧情清场条件"),
             }).transpose()?;
         ensure!(
