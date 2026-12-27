@@ -356,7 +356,6 @@ fn solo_resumes_two_rooms_and_keeps_pickup_and_checkpoint_atomic() {
     let clear_progress = progress_packet([(35015, 0), (35016, 0), (35017, 1)]);
     assert_eq!(clear.last(), Some(&clear_progress));
     pickup[..4].copy_from_slice(&u32at(&clear[1].body, 4).unwrap().to_le_bytes());
-    app.dispatch(&mut session, 43, &pickup, 226).unwrap();
     assert!(app.dispatch(&mut session, 70, &[], 226).is_err());
     let result = app.dispatch(&mut session, 46, &[], 226).unwrap();
     let mut clear_info = [0; 9];
@@ -387,6 +386,10 @@ fn solo_resumes_two_rooms_and_keeps_pickup_and_checkpoint_atomic() {
         app.dispatch(&mut session, 71, &[0, 0], 226).unwrap(),
         [a(71, cards)]
     );
+    // 空奖单确认后仍能回收掉落，重连不得再次领取。
+    let collected = app.dispatch(&mut session, 43, &pickup, 227).unwrap();
+    assert_eq!(collected[0], a(43, [1]));
+    assert_eq!(u32at(&collected[1].body, 0).unwrap(), u32at(&pickup, 0).unwrap());
 
     let (mut session, town) = login(&app, 11, 1);
     assert!(town.contains(&clear_progress));
