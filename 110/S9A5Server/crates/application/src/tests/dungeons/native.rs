@@ -1,4 +1,68 @@
 use super::*;
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本原始 PVF"]
+fn v50_solo_collection_selection_uses_active_source() -> anyhow::Result<()> {
+    const QUEST: u16 = 12485;
+    const DUNGEON: u32 = 100003221;
+    let mut app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(crate::PvfConfig {
+            path: std::env::var_os("S9A5_PVF_INPUT").unwrap().into(),
+        }),
+        solo_dungeon: Some(SoloConfig::Pvf(resources::dungeons::PvfDungeon {
+            id: DUNGEON,
+            town: 162,
+            area: 1,
+            selection: 0,
+            maze: 0,
+            drops: Default::default(),
+            clear_experience: None,
+        })),
+        ..Config::default()
+    })?;
+    let history = app.wire.characters[1]
+        .town
+        .iter_mut()
+        .find(|p| p.id == 342)
+        .unwrap();
+    let previous = [3514u32, 12122, 13488, 13595, 12482, 12608];
+    let count = u32at(&history.body, 0)? + previous.len() as u32;
+    history.body[..4].copy_from_slice(&count.to_le_bytes());
+    history.body.extend(previous.into_iter().flat_map(u32::to_le_bytes));
+    let mut gate = 162u32.to_le_bytes().to_vec();
+    gate.extend(1u32.to_le_bytes());
+    gate.extend([1, 0, 1, 0, 0]);
+    let (mut session, _) = login(&app, 11, 1);
+    app.dispatch(&mut session, 36, &gate, 0)?;
+    let mut enter = [0; 25];
+    enter[..4].copy_from_slice(&DUNGEON.to_le_bytes());
+    enter[16..20].copy_from_slice(&u32::from(QUEST).to_le_bytes());
+    let mut unaccepted = session.clone();
+    app.dispatch(&mut unaccepted, 15, &340u32.to_le_bytes(), 1)?;
+    assert!(app.dispatch(&mut unaccepted, 16, &enter, 1).is_err());
+    assert!(app.db.solo_run(2, DUNGEON)?.is_none());
+    let mut accept = 31u16.to_le_bytes().to_vec();
+    accept.extend(QUEST.to_le_bytes());
+    app.dispatch(&mut session, 31, &accept, 2)?;
+    app.dispatch(&mut session, 15, &340u32.to_le_bytes(), 2)?;
+    let before = app.db.assets(2)?;
+    let mut invalid = enter;
+    invalid[4] = 1;
+    assert!(app.dispatch(&mut session, 16, &invalid, 2).is_err());
+    let entered = app.dispatch(&mut session, 16, &enter, 2)?;
+    assert_eq!(u32at(&entered[2].body, 32)?, 100007920);
+    assert_eq!(app.db.assets(2)?, before);
+    let saved = app.db.solo_run(2, DUNGEON)?.unwrap();
+    let (mut resumed, _) = login(&app, 11, 1);
+    app.dispatch(&mut resumed, 36, &gate, 3)?;
+    app.dispatch(&mut resumed, 15, &[0; 4], 3)?;
+    app.dispatch(&mut resumed, 16, &enter, 3)?;
+    assert_eq!(resumed.solo.as_ref().unwrap().id, saved.id);
+    assert_eq!(app.db.assets(2)?, before);
+    Ok(())
+}
+
 pub(crate) fn native_route_from_v50_pvf(app: &mut App, database: &std::path::Path) {
     let mut gate = 162u32.to_le_bytes().to_vec();
     gate.extend(1u32.to_le_bytes());
