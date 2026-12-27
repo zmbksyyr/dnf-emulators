@@ -386,7 +386,11 @@ pub(super) fn read(
                         }
                     }
                     Some("[trap]") => {
-                        ensure!((b == -1 || b > 0) && c > 0 && d >= 0, "被动陷阱参数无效");
+                        // 陷阱可将后两个参数同时留空。仍核对登记模板和上方的末列条件。
+                        ensure!(
+                            (b == -1 || b > 0) && ((c > 0 && d >= 0) || (c, d) == (-1, -1)),
+                            "被动陷阱参数无效"
+                        );
                         read_passive(archive, &passives, a, &mut prep.passives)?;
                     }
                     Some("[monster]") => {

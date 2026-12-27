@@ -13,6 +13,8 @@ mod maps;
 mod single_boss;
 #[cfg(test)]
 mod skycastle;
+#[cfg(test)]
+mod ordinary;
 use crate::{
     items::ItemCatalog,
     pvf::tokens::{resource_path, sections},
