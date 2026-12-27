@@ -631,13 +631,39 @@ fn v50_story_layers_helpers_and_town_movie() -> Result<()> {
                         .any(|p| p.id == 29)
                 );
             }
+            if id == 3185 && index == stages.len() {
+                // 目标层已清，下一层尚未确认加载。
+                assert!(quest(&mut s, 33, id).is_err());
+            }
             app.dispatch(&mut s, 37, &[], 103)?;
             let run = s.solo.as_ref().unwrap();
             run.validate_route(d)?;
             let map = run.current_map();
             let actors = run.current_monsters(room);
             let mut reports: Vec<_> = run.keys().to_vec().into_iter().zip(actors).collect();
+            if id == 3185 && map == 100008595 {
+                assert_eq!(objective, 57962);
+                let saved = s.solo.clone();
+                let before = app.db.progress(character, quest_progress_id(id))?;
+                assert!(before.accepted && !before.claimed && before.completed == 1);
+                assert!(saved.as_ref().unwrap().cleared.is_none());
+                for _ in 0..2 {
+                    assert_eq!(quest(&mut s, 33, id)?, [quests::acknowledgment(33, id, 0)]);
+                }
+                assert!(quest(&mut s, 34, id).is_err());
+                assert!(quest(&mut s, 33, 3191).is_err());
+                let mut invalid = s.clone();
+                invalid.solo.as_mut().unwrap().dead = true;
+                assert!(quest(&mut invalid, 33, id).is_err());
+                let mut stale = s.clone();
+                stale.solo.as_mut().unwrap().id += 1;
+                assert!(quest(&mut stale, 33, id).is_err());
+                assert_eq!(s.solo, saved);
+                assert_eq!(app.db.solo_run(character, dungeon)?, saved);
+                assert_eq!(app.db.progress(character, quest_progress_id(id))?, before);
+            }
             if map == 100008324 {
+                assert!(quest(&mut s, 33, id).is_err());
                 reports.sort_by_key(|(_, m)| !m.cinematic_retirement);
             }
             for (key, m) in reports {
@@ -709,6 +735,9 @@ fn v50_story_layers_helpers_and_town_movie() -> Result<()> {
         app.dispatch(&mut s, 46, &[], 105)?;
         quest(&mut s, 34, id).with_context(|| format!("领奖 {id}"))?;
         assert!(app.completed_quests(character)?.contains(&u32::from(id)));
+        if id == 3185 {
+            assert!(quest(&mut s, 33, id).is_err());
+        }
         if let Some(next) = match id {
             3185 => Some(3189),
             3189 => Some(3190),
