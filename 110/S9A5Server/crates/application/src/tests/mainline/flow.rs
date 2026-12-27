@@ -335,4 +335,5 @@ fn v50_archer_continuous_story() -> Result<()> {
     Ok(())
 }
 
+mod fame;
 mod tournament;

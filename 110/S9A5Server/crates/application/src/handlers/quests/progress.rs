@@ -112,7 +112,7 @@ impl App {
             };
             let eligible = match self.resources.quests.native_quests.get(quest) {
                 Some(quest) => {
-                    fame >= quest.minimum_fame
+                    fame.max(self.epic_fame_requirement(quest)) >= quest.minimum_fame
                         && self.native_quest_available(quest, role, completed, states)
                         && !quest.conflicts_with_active(active)
                 }

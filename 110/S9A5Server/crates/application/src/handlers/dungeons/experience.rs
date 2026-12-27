@@ -20,6 +20,7 @@ impl App {
         &'a self,
         character: u16,
         at: u64,
+        epic_fame_floor: &'a mut u32,
         rewards: impl IntoIterator<Item = Reward> + Clone + 'a,
     ) -> (
         bool,
@@ -69,6 +70,7 @@ impl App {
                     .then(|| quests.assets())
                     .transpose()?;
                 let available = self.available_quests(role, &state, assets.as_ref())?;
+                self.refresh_epic_fame(epic_fame_floor, role, &state, assets.as_ref(), &mut packets)?;
                 packets.push(wire::quests::available(role.level, &available)?);
             }
             Ok(packets)

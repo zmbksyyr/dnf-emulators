@@ -24,4 +24,5 @@ pub struct App {
     wire: wire::Templates,
     shared_materials: bool,
     debug_epic_level_top_up: bool,
+    debug_epic_fame_top_up: bool,
 }

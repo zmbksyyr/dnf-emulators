@@ -9,6 +9,53 @@ impl App {
         )
     }
 
+    pub(super) fn epic_fame_requirement(&self, quest: &Quest) -> u32 {
+        if self.debug_epic_fame_top_up && quest.epic {
+            quest.minimum_fame
+        } else {
+            0
+        }
+    }
+
+    // 只计进行中的主线和当前可以接取的主线，不把未来章节的要求提前发给玩家。
+    pub(crate) fn epic_fame_floor(&self, role: &game::Role, quests: &QuestState) -> u32 {
+        if !self.debug_epic_fame_top_up || !self.quest_fame_needed(role) {
+            return 0;
+        }
+        self.resources.quests.native_quests.definitions().filter_map(|(_, quest)| {
+            let required = self.epic_fame_requirement(quest);
+            if required == 0 {
+                return None;
+            }
+            let state = quests.states.get(&quest.progress.id)?;
+            if state.claimed {
+                return None;
+            }
+            (state.accepted || (!quest.conflicts_with_active(&quests.active)
+                && self.native_quest_available(quest, role, &quests.completed, &quests.states)))
+                .then_some(required)
+        }).max().unwrap_or_default()
+    }
+
+    pub(crate) fn refresh_epic_fame(
+        &self,
+        floor: &mut u32,
+        role: &game::Role,
+        quests: &QuestState,
+        assets: Option<&Assets>,
+        packets: &mut Vec<Packet>,
+    ) -> Result<()> {
+        let required = self.epic_fame_floor(role, quests);
+        if required != *floor {
+            let real = self.quest_fame(role, assets.context("缺少主线名望装备快照")?);
+            if real.max(*floor) != real.max(required) {
+                packets.push(wire::character::fame(role.id, real.max(required)));
+            }
+            *floor = required;
+        }
+        Ok(())
+    }
+
     pub(super) fn native_quest_available(
         &self,
         quest: &Quest,

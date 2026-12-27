@@ -212,6 +212,7 @@ impl App {
                 self.battle_award(
                     character,
                     now,
+                    &mut next.epic_fame_floor,
                     kill.into_iter().chain(battle_progress.immediate_clear),
                 )
             });

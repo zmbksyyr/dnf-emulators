@@ -39,6 +39,7 @@ pub struct Config {
 #[serde(default)]
 pub struct Features {
     pub debug_epic_level_top_up: bool,
+    pub debug_epic_fame_top_up: bool,
 }
 
 #[derive(Deserialize)]
@@ -154,19 +155,19 @@ mod tests {
     use super::Config;
 
     #[test]
-    fn debug_epic_level_top_up_requires_opt_in() {
+    fn debug_epic_top_ups_require_independent_opt_in() {
         let mut json: serde_json::Value =
             serde_json::from_str(include_str!("../../../../server.example.json")).unwrap();
         let enabled = |value| {
-            serde_json::from_value::<Config>(value)
-                .unwrap()
-                .features
-                .debug_epic_level_top_up
+            let features = serde_json::from_value::<Config>(value).unwrap().features;
+            (features.debug_epic_level_top_up, features.debug_epic_fame_top_up)
         };
-        assert!(!enabled(json.clone()));
+        assert_eq!(enabled(json.clone()), (false, false));
         json["features"]["debug_epic_level_top_up"] = true.into();
-        assert!(enabled(json.clone()));
+        assert_eq!(enabled(json.clone()), (true, false));
+        json["features"] = serde_json::json!({"debug_epic_fame_top_up": true});
+        assert_eq!(enabled(json.clone()), (false, true));
         json.as_object_mut().unwrap().remove("features");
-        assert!(!enabled(json));
+        assert_eq!(enabled(json), (false, false));
     }
 }

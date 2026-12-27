@@ -4,7 +4,7 @@ use crate::{handlers::accounts::LOCAL_ACCOUNT, session::Session};
 use game::{Repository, inventory::AssetRepository};
 use wire::quests;
 
-fn prior(cat: &Catalog, id: u16, job: u8, grow: u8) -> Vec<u16> {
+pub(super) fn prior(cat: &Catalog, id: u16, job: u8, grow: u8) -> Vec<u16> {
     let mut history = BTreeSet::new();
     let mut pending = vec![id];
     while let Some(key) = pending.pop() {

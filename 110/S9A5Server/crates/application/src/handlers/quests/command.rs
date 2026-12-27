@@ -35,7 +35,8 @@ impl App {
                 if op == 31 && definition.minimum_fame > 0 {
                     let assets = tx.assets()?;
                     ensure!(
-                        self.quest_fame(&role, &assets) >= definition.minimum_fame,
+                        self.quest_fame(&role, &assets).max(self.epic_fame_requirement(definition))
+                            >= definition.minimum_fame,
                         "角色名望未达到任务要求"
                     );
                     inventory_state = Some(assets);
@@ -275,6 +276,7 @@ impl App {
                 return Ok(packets);
             }
             let quests = self.quest_state(&role, states)?;
+            self.refresh_epic_fame(&mut next.epic_fame_floor, &role, &quests, assets, &mut packets)?;
             packets.extend(self.project_quest_snapshots(&role, &quests, assets)?);
             if op == 34
                 && equipment::SLOT_UNLOCK_QUESTS

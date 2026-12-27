@@ -30,6 +30,8 @@ pub struct Session {
     pub selected: Option<u16>,
     pub scene: Scene,
     pub equipment_slot_unlocks: u8,
+    // 仅供当前主线的角色显示使用，不进入角色存档或其他玩法的准入计算。
+    pub(crate) epic_fame_floor: u32,
     pub island_fame: u32,
     pub island_admitted: bool,
     pub island: Island,
@@ -114,6 +116,7 @@ impl Session {
             selected: None,
             scene: Scene::Selection,
             equipment_slot_unlocks: 0,
+            epic_fame_floor: 0,
             island_fame: 0,
             island_admitted: false,
             island: Island::default(),
