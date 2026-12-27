@@ -124,7 +124,10 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
             if(quest is not {Parent:not 0})continue;
             bool delivery=quest.Kind is LocalQuestKind.Seeking or LocalQuestKind.ClearMap;
             bool npcHandIn=quest.Kind==LocalQuestKind.SeekAndMeetNpc;
-            if(!delivery&&!npcHandIn)continue;
+            // 3458→3472、3640→3687、3748→3767 的猎杀计数在副本内已提交，回城时
+            // 客户端不会补交这个隐藏子任务；余量 0 时由服务端走原完成事务补交。
+            bool huntResume=LocalQuestsRules.IsResumableHuntChild(quest);
+            if(!delivery&&!npcHandIn&&!huntResume)continue;
             if(character.Gameplay.Quests.Active.GetValueOrDefault(quest.Id) is not {GmReady:false}
                 ||character.Gameplay.Quests.Active.GetValueOrDefault(quest.Parent)?.GmReady==true
                 ||module._quests.Get(quest.Parent) is not {Kind:LocalQuestKind.QuestClear,Subtype:2} parent)continue;

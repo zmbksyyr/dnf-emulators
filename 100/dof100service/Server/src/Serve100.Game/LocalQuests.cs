@@ -579,6 +579,15 @@ public static class LocalQuestsRules
         }
         return c;
     }
+    // 3458→3472、3640→3687、3748→3767 三个隐藏猎杀子任务没有单独交付 NPC。
+    // 击杀数已经落库、Remaining 归零后客户端不发 C34，由回城自动补交子任务。
+    public static bool IsResumableHuntChild(LocalQuestDefinition q)=>q.Parent switch
+    {
+        3458=>q.Id==3472&&q.Kind==LocalQuestKind.HuntMonster,
+        3640=>q.Id==3687&&q.Kind==LocalQuestKind.HuntMonster,
+        3748=>q.Id==3767&&q.Kind==LocalQuestKind.HuntEnemy,
+        _=>false
+    };
     public static bool IsOrderedDungeonParent(LocalQuestDefinition q,ILocalQuestCatalog catalog)=>q.Kind==LocalQuestKind.QuestClear
         &&q.Subtype==2&&q.Materials.IsEmpty&&q.AwakeningAward is null&&!q.Children.IsEmpty&&q.Data.SequenceEqual(q.Children.Select(id=>(int)id))
         &&q.Children.Distinct().Count()==q.Children.Length
@@ -610,6 +619,31 @@ public static class LocalQuestsRules
                 if(active.Remaining[row]>0&&quest.Data[row*4]==definition.Id
                     &&(quest.Data[row*4+1]==-1||quest.Data[row*4+1]==definition.Difficulty)
                     &&quest.Data[row*4+2] is var target and >0&&room.Monsters.Any(m=>m.Code==(uint)target))return true;
+        }
+        return false;
+    }
+    // 3205/3210/3446 的终点房没有阻塞生成物，宽被动对象本身就是通关条件。
+    // 进图时的空房清场不能代它写 DungeonCleared，否则稍后客户端发来的物件死亡
+    // 报告会按"已经通关"被拒，任务和结算都卡住。
+    public static bool HasPendingPassiveHuntInRoom(LocalCharacter c,ILocalQuestCatalog quests,LocalDungeonState run,LocalDungeonRoom room)
+    {
+        if(run.Definition is not {} definition||room.PassiveObjectCodes.IsDefaultOrEmpty)return false;
+        foreach(var (id,active) in c.Gameplay.Quests.Active)
+        {
+            if(quests.Get(id) is not {} quest||quest.Kind!=LocalQuestKind.HuntEnemy||active.Remaining.IsDefault
+                ||!definition.QuestConnections.Contains(id)
+                ||!quest.DestinationDungeons.Contains(checked((int)definition.Id)))continue;
+            for(int row=0;row<quest.Data.Length/5&&row<active.Remaining.Length;row++)
+                if(active.Remaining[row]>0&&quest.Data[row*5+3]==3
+                    &&(quest.Data[row*5]==-1||quest.Data[row*5]==definition.Id)
+                    &&(quest.Data[row*5+1]==-1||quest.Data[row*5+1]==definition.Difficulty)
+                    &&quest.Data[row*5+2] is var value and >0)
+                {
+                    uint target=(uint)value;
+                    // 69268 祭坛允许先结算再物件死亡；其它宽被动按本helper阻止提前通关。
+                    if(room.PassiveObjectCodes.Contains(target)
+                        &&!LocalDungeonCombatRules.IsSettlementAltar(run,room,target))return true;
+                }
         }
         return false;
     }
@@ -1180,7 +1214,7 @@ public static class LocalQuestsRules
         foreach(var requirement in Requirements(q.Materials))
         {
             ulong left=requirement.Value;
-            foreach(var row in LocalItemRules.All(assets).Where(r=>r.Location==0&&r.Template.TemplateId==requirement.Key).OrderBy(r=>r.Slot))
+            foreach(var row in LocalItemRules.All(assets).Where(r=>r.Location==0&&!r.Attributes.Locked&&r.Template.TemplateId==requirement.Key).OrderBy(r=>r.Slot))
             {uint take=(uint)Math.Min(left,row.Count);if(take>0)debits.Add(new(row.InstanceId,take,row));left-=take;if(left==0)break;}
             if(left!=0)throw new InvalidDataException("Quest materials are missing");
         }
@@ -1204,7 +1238,7 @@ public static class LocalQuestsRules
             Quests=c.Gameplay.Quests with {Active=active,Cleared=cleared}}};
     }
     private static LocalCharacter Set(LocalCharacter c,ushort id,LocalActiveQuest active)=>c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Active=c.Gameplay.Quests.Active.SetItem(id,active)}}};
-    private static ImmutableDictionary<uint,ulong> Held(LocalAssetsSnapshot assets)=>LocalItemRules.All(assets).Where(r=>r.Location==0).GroupBy(r=>r.Template.TemplateId).ToImmutableDictionary(g=>g.Key,g=>g.Aggregate(0UL,(n,r)=>checked(n+r.Count)));
+    private static ImmutableDictionary<uint,ulong> Held(LocalAssetsSnapshot assets)=>LocalItemRules.All(assets).Where(r=>r.Location==0&&!r.Attributes.Locked).GroupBy(r=>r.Template.TemplateId).ToImmutableDictionary(g=>g.Key,g=>g.Aggregate(0UL,(n,r)=>checked(n+r.Count)));
     private static ImmutableDictionary<uint,ulong> Requirements(ImmutableArray<LocalQuestItemRequirement> rows)=>rows.GroupBy(r=>r.Template).ToImmutableDictionary(g=>g.Key,g=>g.Aggregate(0UL,(n,r)=>checked(n+r.Count)));
     private static bool SupportedCinematic(LocalQuestDefinition q)=>q.Subtype==-1&&q.Data.Length==1
         &&q.TownCinematicTarget is {} target&&q.Data[0]>0&&target.Movie==q.Data[0]&&q.DestinationDungeons.IsEmpty;

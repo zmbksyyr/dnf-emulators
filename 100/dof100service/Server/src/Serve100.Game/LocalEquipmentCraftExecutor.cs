@@ -84,7 +84,8 @@ public sealed class LocalEquipmentCraftExecutor(ILocalAssetsStore store,ILocalEq
             // Resolve only actual inventory IDs, before planning and outside the SQLite writer.
             var rows=LocalItemRules.All(before);
             var target=rows.SingleOrDefault(row=>row.Location==craft.List && row.Slot==craft.Slot);
-            if(craft.List is 0 or 3 && target is not null && target.Template.Kind!=LocalItemKind.Stackable)
+            if((craft.List is 0 or 3 || craft.Method==LocalEquipmentCraftMethod.MedalUpgrade)
+                && target is not null && target.Template.Kind!=LocalItemKind.Stackable)
             {
                 var material=rows.SingleOrDefault(row=>row.Location==0 && row.Slot==craft.MaterialSlot && row.Template.Kind==LocalItemKind.Stackable);
                 try

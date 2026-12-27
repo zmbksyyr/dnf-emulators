@@ -6,6 +6,46 @@ namespace Serve100.Host;
 /// <summary>LocalRevivalModule wraps these routes in its shared projection gate.</summary>
 public static class LocalDungeonCombatModule
 {
+    private sealed record EarlyPassiveReport(Guid RunId,LocalDungeonDeathCommand Report);
+    // An early passive C39 is held only for the live session until its C37
+    // load confirmation. It is never a claim of progress or a synthesized kill.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid,System.Collections.Immutable.ImmutableArray<EarlyPassiveReport>> EarlyPassives=new();
+    internal static bool IsEarlyPassiveReport(LocalDungeonState? run,LocalDungeonDeathCommand report)
+    {
+        if(run is not {Phase:LocalDungeonPhase.Loading,InCinematicLayer:false,Definition:{} definition}||run.RunId==Guid.Empty)return false;
+        var room=run.Room??definition.Start;
+        return room is not null&&report.ReportedOwnerKey==ushort.MaxValue&&report.ActorKey>0
+            &&room.PassiveObjectCodes.Contains(report.ActorKey)
+            &&LocalDungeonCombatRules.PassiveBodyMatches(report);
+    }
+    internal static void HoldEarlyPassive(GameSession session,LocalDungeonState run,LocalDungeonDeathCommand report)
+    {
+        EarlyPassives.AddOrUpdate(session.Id,System.Collections.Immutable.ImmutableArray.Create(new EarlyPassiveReport(run.RunId,report)),
+            (_,held)=>held.Any(row=>row.RunId==run.RunId&&row.Report.ActorKey==report.ActorKey
+                    &&row.Report.CompleteBody.SequenceEqual(report.CompleteBody))
+                ?held:held.Add(new(run.RunId,report)));
+    }
+    internal static async ValueTask<bool> ReplayEarlyPassiveAsync(RouteContext context,ILocalQuestCatalog quests,ushort sequence,CancellationToken token)
+    {
+        var run=context.Session.Snapshot.Get<LocalDungeonState>();
+        if(run is not {Phase:LocalDungeonPhase.Ready}||run.RunId==Guid.Empty
+            ||!EarlyPassives.TryRemove(context.Session.Id,out var held))return false;
+        bool replayed=false;
+        foreach(var item in held)
+        {
+            if(item.RunId!=run.RunId)continue;
+            var effect=await context.Session.SubmitAsync(item.Report,token);
+            var outcome=effect.Outcome as LocalDungeonCombatOutcome;
+            await context.RecordResultAsync("LocalDungeonEarlyPassive"+(outcome?.Result.ToString()??"Missing"),
+                $"run={run.RunId}; actor={item.Report.ActorKey}; reason={outcome?.Reason}; UI=NOT_OBSERVED");
+            if(outcome is {Result:LocalDungeonCombatStatus.Accepted or LocalDungeonCombatStatus.Replay})
+            {
+                await ProjectDeathAsync(outcome,quests,context,sequence,token);
+                replayed|=outcome.Result==LocalDungeonCombatStatus.Accepted;
+            }
+        }
+        return replayed;
+    }
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,ILocalQuestCatalog quests)
     {
         BodyProbes.Register(LocalRaidPackets.SirocoDamageOpcode,new ParseBodyProbe(body=>LocalRaidPackets.ReadSirocoDamage(body)));
@@ -26,6 +66,8 @@ public static class LocalDungeonCombatModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var result=await inner.HandleAsync(packet,context,token);
+            if(result.Outcome is "LocalDungeonLoaded" or "LocalDungeonLoadReplay")
+                await ReplayEarlyPassiveAsync(context,quests,packet.Sequence,token);
             var run=context.Session.Snapshot.Get<LocalDungeonState>();var room=run?.Room??run?.Definition?.Start;
             if(result.Outcome is "LocalDungeonLoaded" or "LocalDungeonLoadReplay"&&run?.Phase==LocalDungeonPhase.Ready
                 &&room is not null&&room.Monsters.All(m=>!m.BlocksRoom)&&run.ClearedRooms.Contains((room.X,room.Y))
@@ -209,8 +251,11 @@ public static class LocalDungeonCombatModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var report=LocalDungeonPackets.ReadDeathReport(packet.Body);
-            var result=await context.Session.SubmitAsync(new LocalDungeonDeathCommand(report.ActorKey,report.ReportedOwnerKey,report.CompleteBody)
-                {TitleOfficers=LocalRaidModule.CurrentOfficers(context)},token);
+            var command=new LocalDungeonDeathCommand(report.ActorKey,report.ReportedOwnerKey,report.CompleteBody)
+                {TitleOfficers=LocalRaidModule.CurrentOfficers(context)};
+            var before=context.Session.Snapshot.Get<LocalDungeonState>();
+            if(IsEarlyPassiveReport(before,command))HoldEarlyPassive(context.Session,before!,command);
+            var result=await context.Session.SubmitAsync(command,token);
             var outcome=result.Outcome as LocalDungeonCombatOutcome??throw new ProtocolException("Unexpected delegated combat owner result");
             await context.RecordResultAsync("LocalDungeonCombat"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
                 {Source=LocalDungeonCombatRules.Source,Version=outcome.ProvenanceVersion,outcome.Run.RunId,outcome.Actor,outcome.PassiveObjectCode,

@@ -9,6 +9,8 @@ namespace Serve100.Game;
 public sealed record LocalBattlePassCombatProof(LocalDungeonState BeforeRun,LocalDungeonState NextRun,
     LocalDungeonRoom Room,ushort Actor)
 {
+    // 3455 等 Boss 房还有活动被动 hunt 目标时，提交与证明都必须暂缓通关。
+    public bool PendingPassiveHunt {get;init;}
     public ImmutableArray<LocalBattlePassMissionEvent> Events(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         LocalAssetsSnapshot next)
     {
@@ -73,7 +75,8 @@ public sealed record LocalBattlePassCombatProof(LocalDungeonState BeforeRun,Loca
             &&(definition.Tournament is not null?LocalTournamentRules.Completed(NextRun)
                 // 必须与战斗提交用同一套通关依据，否则假 Boss 75100 这类场景
                 // 两边算出不同的 DungeonCleared，校验抛异常会直接打断连接。
-                :LocalDungeonCombatRules.DungeonClearEvidence(NextRun,Room,cinematic:false));
+                :LocalDungeonCombatRules.DungeonClearEvidence(NextRun,Room,cinematic:false))
+            &&!PendingPassiveHunt;
         if(result.RoomCleared!=roomClear||result.DungeonCleared!=dungeonClear||NextRun.DungeonCleared!=(BeforeRun.DungeonCleared||dungeonClear)
             ||!NextRun.ClearedRooms.SetEquals(roomClear?BeforeRun.ClearedRooms.Add((Room.X,Room.Y)):BeforeRun.ClearedRooms))
             throw new InvalidDataException("Battle Pass combat clear fact differs from the accepted run transition");

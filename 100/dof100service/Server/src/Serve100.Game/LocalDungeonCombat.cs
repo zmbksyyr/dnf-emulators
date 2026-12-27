@@ -1318,9 +1318,11 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             &&(LocalWisdomStory.Loaded(run)?!run.DungeonCleared:!run.ClearedRooms.Contains((room.X,room.Y)))
             &&(!pendingKill||questTargetRemoval||!removal&&LocalQuestsRules.CompletesPendingMonsterKillInRoom(character,quests,run,room,monster.Code));
         if(clear)nextRun=nextRun with {ClearedRooms=nextRun.ClearedRooms.Add((room.X,room.Y))};
+        bool pendingPassiveClear=LocalQuestsRules.HasPendingPassiveHuntInRoom(character,quests,nextRun,room);
         bool dungeonClear=!run.DungeonCleared&&clear&&run.Definition.IsBossRoom(room)
             &&(run.Definition.Tournament is not null?LocalTournamentRules.Completed(nextRun)
-                :LocalDungeonCombatRules.DungeonClearEvidence(nextRun,room,cinematic));
+                :LocalDungeonCombatRules.DungeonClearEvidence(nextRun,room,cinematic))
+            &&!pendingPassiveClear;
         if(dungeonClear&&run.Definition.Hope is not null&&!LocalHopeAdmission.CanClear(assets,nextRun))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Operation Hope requires four paid areas and eight cleared rooms");
         if(dungeonClear)nextRun=nextRun with {DungeonCleared=true,ClearElapsedMilliseconds=Elapsed(run.StartedAtTimestamp)};
@@ -1421,7 +1423,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         // 但不计入本人战令（证明校验要求 owner==本人，否则提交抛异常并终止会话导致掉线）。
         bool playerKill=!removal&&!assisted&&!report.GmAuthorized&&companion==0&&summoned is null&&!monster.Dummy&&monster.AiScriptIndex is null;
         var battlePassCombat=playerKill&&report.ReportedOwnerKey==character.Id
-            ?new LocalBattlePassCombatProof(run,nextRun,room,actor):null;
+            ?new LocalBattlePassCombatProof(run,nextRun,room,actor){PendingPassiveHunt=pendingPassiveClear}:null;
         try{write=battlePassCombat is not null
             ?await store.PrepareBattlePassCombatAsync(account,assets,nextCharacter,nextAssets,battlePassCombat,growth,token)
             :playerKill&&teammate&&growth is null&&!dungeonClear&&!run.InCinematicLayer

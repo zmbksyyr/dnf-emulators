@@ -15,8 +15,10 @@ public static class LocalEquipmentCraftModule
         BodyProbes.Register(LocalEquipmentCraftPackets.RemodelOpcode,new ParseBodyProbe(body=>LocalEquipmentCraftPackets.ReadRemodel(body)));
         BodyProbes.Register(LocalEquipmentCraftPackets.InheritOpcode,new ParseBodyProbe(body=>LocalEquipmentCraftPackets.ReadInherit(body)));
         BodyProbes.Register(LocalEquipmentCraftPackets.TextureOpcode,new ParseBodyProbe(body=>LocalEquipmentCraftPackets.ReadTexture(body)));
+        BodyProbes.Register(823,new ParseBodyProbe(body=>LocalMedalPackets.ReadGem(body)));
         foreach(ushort opcode in new ushort[]{80,430,272,205,1734,LocalEquipmentCraftPackets.InheritOpcode,LocalEquipmentCraftPackets.TextureOpcode})
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(opcode));
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,823),new MedalGemHandler());
     }
     private sealed class Handler(ushort opcode) : IFrameHandler
     {
@@ -90,10 +92,13 @@ public static class LocalEquipmentCraftModule
                 // ACK80/1734 changes the existing native item. NOTI13 would destroy
                 // that object and invalidate the still-open upgrade window.
                 await Send(1,opcode,ack);await Send(0,14,delta);
+                if(command.Method==LocalEquipmentCraftMethod.MedalUpgrade)
+                    await Send(0,13,LocalAssetsModule.MedalPacket(assets));
                 if(wornDelta is not null)await Send(0,14,wornDelta);
                 if(actorDelta is not null)await Send(0,2,actorDelta);
                 if(appearanceDelta is not null)await Send(0,2,appearanceDelta);
-                if(opcode==LocalEquipmentCraftPackets.UpgradeOpcode && !outcome.Replayed && result.Succeeded && result.NewLevel>result.PreviousLevel)
+                if(opcode==LocalEquipmentCraftPackets.UpgradeOpcode && command.Method is LocalEquipmentCraftMethod.Reinforce or LocalEquipmentCraftMethod.Amplify
+                    && !outcome.Replayed && result.Succeeded && result.NewLevel>result.PreviousLevel)
                 {
                     string method=command.Method==LocalEquipmentCraftMethod.Amplify?"增幅":"强化";
                     await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine($"装备{method}成功：+{result.PreviousLevel} → +{result.NewLevel}。"));
@@ -136,6 +141,7 @@ public static class LocalEquipmentCraftModule
                 var r=LocalEquipmentCraftPackets.ReadUpgrade(packet.Body);
                 var method=r.Method switch{0=>LocalEquipmentCraftMethod.Reinforce,1=>LocalEquipmentCraftMethod.Amplify,
                     _=>throw new ProtocolException("Unsupported equipment upgrade method")};
+                if(r.Method==0 && r.List==LocalMedalInventory.Location)method=LocalEquipmentCraftMethod.MedalUpgrade;
                 return new(packet.Sequence,method,r.List,r.Slot,r.TemplateId,r.MaterialSlot,r.ProtectionSlot,r.Npc,r.NpcMaterialSlot,
                     DisplayName:r.DisplayName){RawMethod=r.Method};
             }
@@ -159,5 +165,44 @@ public static class LocalEquipmentCraftModule
             return new(packet.Sequence,LocalEquipmentCraftMethod.Enchant,bead.TargetList,bead.TargetSlot,0,
                 SourceList:bead.SourceList,SourceSlot:bead.SourceSlot,Selection:bead.Selection);
         }
+    }
+    private sealed class MedalGemHandler:IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            LocalMedalGemRequest request;
+            try{request=LocalMedalPackets.ReadGem(packet.Body);}
+            catch(ProtocolException ex)
+            {
+                await SendAsync(context,packet,LocalMedalPackets.GemRejected(),token);
+                await context.RecordResultAsync("LocalMedalGemRejected",ex.Message);
+                return new("LocalMedalGemRejected",ex.Message);
+            }
+            var command=new LocalEquipmentCraftCommand(packet.Sequence,LocalEquipmentCraftMethod.MedalGem,
+                LocalMedalInventory.Location,request.Socket,request.Medal,checked((short)request.GemSlot))
+                {GemTemplate=request.Gem};
+            var effect=await context.Session.SubmitAsync(command,token);
+            var outcome=effect.Outcome as LocalEquipmentCraftOutcome??throw new ProtocolException("Medal gem owner omitted its result");
+            if(outcome.LeaseLost)throw new ProtocolException("Medal gem account owner is retired");
+            if(outcome.Result is not {} result || outcome.Assets is not {} assets || outcome.Account.Selected is not {} character)
+            {
+                await SendAsync(context,packet,LocalMedalPackets.GemRejected(),token);
+                await context.RecordResultAsync("LocalMedalGemRejected",outcome.Reason);
+                return new("LocalMedalGemRejected",outcome.Reason);
+            }
+            LocalAssetsRules.Validate(assets,outcome.Account);
+            var worn=LocalItemRules.All(assets).SingleOrDefault(row=>row.Location==3&&row.Slot==32);
+            await SendAsync(context,packet,0,13,LocalAssetsModule.MedalPacket(assets),token);
+            await SendAsync(context,packet,0,14,LocalAssetsPackets.OrdinaryWornUpdate(32,worn is null?null:LocalAssetsModule.ItemView(worn)),token);
+            await SendAsync(context,packet,0,2,LocalActorProjection.Mode1(context,LocalEntryModule.View(character),true),token);
+            await SendAsync(context,packet,1,823,LocalMedalPackets.GemAccepted(),token);
+            await context.RecordResultAsync("LocalMedalGemUsed",System.Text.Json.JsonSerializer.Serialize(new
+                {request.Medal,request.GemSlot,request.Gem,request.Socket,result.MaterialRemaining,assets.Revision,outcome.Replayed,ClientUI="NOT_OBSERVED"}));
+            return new("LocalMedalGemUsed",null);
+        }
+        private static ValueTask SendAsync(RouteContext context,WirePacket packet,byte[] body,CancellationToken token)
+            =>SendAsync(context,packet,1,packet.Opcode,body,token);
+        private static ValueTask SendAsync(RouteContext context,WirePacket packet,byte @class,ushort opcode,byte[] body,CancellationToken token)
+            =>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,@class,opcode,packet.Sequence,body),token);
     }
 }

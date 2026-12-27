@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace Serve100.Game;
 
-public enum LocalEquipmentCraftMethod { Reinforce,Amplify,Forge,Enchant,Ticket,Remodel,Inherit,TextureChange,BlackCrowRemodel,Fuse,Separate,Residue,BlackCrowSelect,BlackCrowTransfer }
+public enum LocalEquipmentCraftMethod { Reinforce,Amplify,Forge,Enchant,Ticket,Remodel,Inherit,TextureChange,BlackCrowRemodel,Fuse,Separate,Residue,BlackCrowSelect,BlackCrowTransfer,MedalGem,MedalUpgrade,GuildCompoundGem,GuildCompoundMedal }
 public enum LocalEquipmentTicketKind { Reinforce,Amplify,Book,Forge,PortableReinforce,PortableAmplify,PortableForge,PortableInherit,PortableTextureChange }
 public sealed record LocalEquipmentTicketDefinition(uint TemplateId,LocalEquipmentTicketKind Kind,byte Level,
     ImmutableArray<(int Value,int Weight)> RandomValues,string ResourceHash)
@@ -108,6 +108,11 @@ public sealed record LocalEquipmentCraftCommand(ushort Sequence,LocalEquipmentCr
     public int BlackCrowThirdDraw {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public uint BlackCrowOutput {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public uint GemTemplate {get;init;}
+    public ImmutableArray<ushort> CompoundSlots {get;init;}=[];
+    public byte CompoundGrade {get;init;}
+    public byte CompoundCount {get;init;}
 }
 public sealed record LocalEquipmentBookLevel(int Required,int Actual);
 public sealed record LocalEquipmentCraftInput(LocalEquipmentCraftCommand Command,Guid InstanceId,int Draw,
@@ -129,6 +134,8 @@ public sealed record LocalEquipmentCraftResult(bool Succeeded,byte PreviousLevel
     public LocalEquipmentTicketKind? Consumable {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public uint BlackCrowOption {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public uint ProducedTemplate {get;init;}
 }
 public sealed record LocalEquipmentCraftPlan(LocalAssetsSnapshot Assets,LocalEquipmentCraftResult Result);
 
@@ -184,6 +191,9 @@ public static partial class LocalEquipmentCraftRules
         ILocalEquipmentCraftCatalog catalog,ILocalItemTemplates templates,int draw,int rewardSeed=0,LocalGuildCraftBuffs guildBuffs=default)
     {
         if(!before.Current(account))throw new LocalEntryLeaseException();RequireTown(account);
+        if(command.Method is LocalEquipmentCraftMethod.MedalGem or LocalEquipmentCraftMethod.MedalUpgrade
+            or LocalEquipmentCraftMethod.GuildCompoundGem or LocalEquipmentCraftMethod.GuildCompoundMedal)
+            return PlanMedalFeature(account,before,command,catalog,draw,rewardSeed);
         if(command.Method==LocalEquipmentCraftMethod.BlackCrowRemodel)return PlanBlackCrow(account,before,command,catalog,draw);
         if(command.Method is LocalEquipmentCraftMethod.BlackCrowSelect or LocalEquipmentCraftMethod.BlackCrowTransfer)
             return PlanBlackCrowTools(account,before,command,catalog);

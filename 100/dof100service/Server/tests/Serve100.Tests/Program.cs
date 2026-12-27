@@ -304,6 +304,7 @@ internal static class Program
                 .Concat(Group(nameof(IndependentDropTests),IndependentDropTests.Cases()))
                 .Concat(Group(nameof(IndependentCardDropTests),IndependentCardDropTests.Cases()))
                 .Concat(Group(nameof(MedalDropTests),MedalDropTests.Cases()))
+                .Concat(Group(nameof(MedalCraftTests),MedalCraftTests.Cases()))
                 .Concat(Group(nameof(NativeClearRewardResourceTests),NativeClearRewardResourceTests.Cases()))
                 .Concat(Group(nameof(NativeDungeonSpecialRewardResourceTests),NativeDungeonSpecialRewardResourceTests.Cases()))
                 .Concat(Group(nameof(NativeSecondaryDropSourceTests),NativeSecondaryDropSourceTests.Cases()))
