@@ -108,12 +108,13 @@ impl Island {
             ),
             "无法开始追踪"
         );
-        self.stage_ids = Some(stage_ids(c)?);
         if self.stage == Stage::Picking {
-            return Ok(());
+            // 重复开始仍是原局，不能用新目录覆盖已绑定的阶段。
+            return self.validate_checkpoint(c);
         }
         *self = Self {
             stage: Stage::Picking,
+            stage_ids: Some(stage_ids(c)?),
             run,
             started: now,
             rng: run,
