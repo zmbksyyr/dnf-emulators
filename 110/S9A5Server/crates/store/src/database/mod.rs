@@ -1,7 +1,7 @@
 pub(crate) mod diagnostics;
 mod error;
 use crate::migrations;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 pub use error::StoreError;
 use game::{Role, accounts::AccountId};
 use rusqlite::{Connection, Transaction, params};
@@ -46,14 +46,49 @@ impl Database {
         initial_roles: &[(Role, Option<u32>)],
         shared_materials: bool,
     ) -> Result<Self> {
+        Self::open_with_secondary(path, account, initial_roles, shared_materials, None, None)
+    }
+
+    /// 仅启动装配可提供第二个预设账号。已有库不补号、不补金库，旧背包转换随开库事务提交。
+    pub fn open_with_secondary(
+        path: &Path,
+        account: AccountId,
+        initial_roles: &[(Role, Option<u32>)],
+        shared_materials: bool,
+        secondary: Option<AccountId>,
+        update_bag: Option<&dyn Fn(&mut game::inventory::Assets)>,
+    ) -> Result<Self> {
+        if let Some(other) = secondary {
+            ensure!(account.0 != 0 && other.0 != 0 && account != other, "双账号配置无效");
+        }
         let mut db = Connection::open(path)?;
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         db.execute_batch("PRAGMA foreign_keys=ON;")?;
         write_on(&mut db, |tx| {
             if migrations::apply(tx)? {
                 seed(tx, account, initial_roles)?;
+                if let Some(other) = secondary {
+                    seed(tx, other, &[])?;
+                }
             }
-            crate::accounts::require_account(tx, account)
+            let accounts = std::iter::once(account).chain(secondary);
+            for id in accounts.clone() {
+                crate::accounts::require_account(tx, id)?;
+                if secondary.is_some() {
+                    let exists: bool = tx.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM account_warehouse WHERE account_id=?)",
+                        [id.0],
+                        |row| row.get(0),
+                    )?;
+                    ensure!(exists, "双账号存档缺少账号金库");
+                }
+            }
+            if let Some(update) = update_bag {
+                for id in accounts {
+                    crate::inventory::update_legacy_bags(tx, asset_scope(id, shared_materials), update)?;
+                }
+            }
+            Ok(())
         })?;
         Ok(Self {
             connection: Arc::new(Mutex::new(db)),
@@ -96,14 +131,7 @@ impl Store {
     }
 
     pub(crate) fn asset_scope(&self) -> crate::inventory::AssetScope {
-        crate::inventory::AssetScope {
-            account: self.account,
-            shared_materials: self.database.shared_materials,
-            now_secs: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("系统时钟早于 Unix 纪元")
-                .as_secs(),
-        }
+        asset_scope(self.account, self.database.shared_materials)
     }
 
     pub(crate) fn conn(&self) -> Result<MutexGuard<'_, Connection>> {
@@ -124,6 +152,17 @@ impl Store {
         let result = action(&tx)?;
         tx.commit()?;
         Ok(result)
+    }
+}
+
+fn asset_scope(account: AccountId, shared_materials: bool) -> crate::inventory::AssetScope {
+    crate::inventory::AssetScope {
+        account,
+        shared_materials,
+        now_secs: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("系统时钟早于 Unix 纪元")
+            .as_secs(),
     }
 }
 

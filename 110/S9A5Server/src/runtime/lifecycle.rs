@@ -70,7 +70,8 @@ pub(crate) fn run(path: &Path) -> Result<()> {
             schema: None,
         };
         progress(completed);
-        let app = App::from_config_observed(&c, &mut progress)?;
+        let (app, secondary) = App::local_accounts(&c, &mut progress)?;
+        ensure!(secondary.is_some() == c.secondary.is_some(), "账号入口未正确绑定");
         progress(Startup::Begin("listen"));
         let listeners = network::bind(&c)?;
         progress(completed);
@@ -79,6 +80,7 @@ pub(crate) fn run(path: &Path) -> Result<()> {
         let stop = c.run_directory.join(format!("stop-{stamp}"));
         let rt = Arc::new(Runtime {
             app,
+            secondary,
             connections: Default::default(),
             #[cfg(debug_assertions)]
             lab: crate::diagnostics::lab::Lab::configured(&stamp, &c),
@@ -87,10 +89,15 @@ pub(crate) fn run(path: &Path) -> Result<()> {
         let running = Arc::new(AtomicBool::new(true));
         let flag = running.clone();
         ctrlc::set_handler(move || flag.store(false, Ordering::Release))?;
-        let receipt = serde_json::json!({
+        let mut receipt = serde_json::json!({
             "instance":stamp,"pid":std::process::id(),"ordinary":c.ordinary,
             "island":c.island,"gm":c.gm,"directory":c.directory
         });
+        if let Some(ports) = c.secondary {
+            receipt["secondary"] = json!({
+                "directory": ports.directory, "ordinary": ports.ordinary, "island": ports.island,
+            });
+        }
         let pending = c.run_directory.join(format!("ready-{stamp}.json"));
         fs::write(&pending, serde_json::to_vec(&receipt)?)?;
         fs::rename(pending, &ready)?;

@@ -118,6 +118,95 @@ fn bound_account_rejects_foreign_roles_and_isolates_shared_records() -> Result<(
 }
 
 #[test]
+fn secondary_startup_seeds_only_empty_stores_and_preserves_both_rosters() -> Result<()> {
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let file = Scratch(std::env::temp_dir().join(format!("store-dual-{nonce}.sqlite")));
+    let (first, second) = (AccountId(17), AccountId(23));
+    let open = |other| Database::open_with_secondary(&file.0, first, &[], true, Some(other), None);
+    assert!(open(first).is_err());
+    assert!(open(AccountId(0)).is_err());
+    assert!(!file.0.exists());
+    {
+        let db = open(second)?;
+        for (account, expected) in [(first, 1), (second, 2)] {
+            let store = db.bind(account)?;
+            assert!(store.roster()?.is_empty());
+            let created = store.create_role(role(expected), 1, None, |slot, r, _| Ok((slot, r.id)))?;
+            assert_eq!(created, (0, expected));
+            let assets = store.assets(expected)?;
+            assert!(assets.shared_materials);
+            assert_eq!(assets.account_warehouse.gold, 0);
+        }
+    }
+    assert!(open(AccountId(24)).is_err());
+    let db = open(second)?;
+    assert!(db.bind(AccountId(24)).is_err());
+    assert_eq!(db.bind(first)?.role_at_slot(0)?.id, 1);
+    assert_eq!(db.bind(second)?.role_at_slot(0)?.id, 2);
+    Ok(())
+}
+
+#[test]
+fn secondary_startup_rolls_back_migration_if_account_or_warehouse_is_missing() -> Result<()> {
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let file = Scratch(std::env::temp_dir().join(format!("store-dual-v1-{nonce}.sqlite")));
+    let db = Connection::open(&file.0)?;
+    db.execute_batch(include_str!("../migrations/001_initial.sql"))?;
+    file.add_account(AccountId(17))?;
+    let open = |first, second| {
+        Database::open_with_secondary(&file.0, AccountId(first), &[], false, Some(AccountId(second)), None)
+    };
+    let check_rejected = || -> Result<()> {
+        for (first, second) in [(17, 23), (23, 17)] {
+            assert!(open(first, second).is_err());
+            assert_eq!(db.query_row("PRAGMA user_version", [], |row| row.get::<_, i32>(0))?, 1);
+        }
+        Ok(())
+    };
+    check_rejected()?;
+    db.execute("INSERT INTO accounts VALUES(23)", [])?;
+    check_rejected()?;
+    db.execute("INSERT INTO account_warehouse(account_id) VALUES(23)", [])?;
+    drop(open(17, 23)?);
+    assert_eq!(db.query_row("PRAGMA user_version", [], |row| row.get::<_, i32>(0))?, Store::SCHEMA_VERSION);
+    Ok(())
+}
+
+#[test]
+fn secondary_startup_converts_legacy_bags_in_one_transaction() -> Result<()> {
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let file = Scratch(std::env::temp_dir().join(format!("store-dual-bags-{nonce}.sqlite")));
+    let (first, second) = (AccountId(17), AccountId(23));
+    {
+        let db = Database::open_with_secondary(&file.0, first, &[], false, Some(second), None)?;
+        for account in [first, second] {
+            db.bind(account)?.create_role(role(0), 1, None, |_, _, _| Ok(()))?;
+        }
+    }
+    let db = Connection::open(&file.0)?;
+    db.execute_batch(
+        "INSERT INTO character_items(character_id,origin_character,id,template,quantity,container,slot,metadata)
+             VALUES(1,1,1,42,1,0,0,'null'),(2,2,1,42,1,0,0,'null');
+         UPDATE character_assets SET next_item_id=2;",
+    )?;
+    let convert = |fail_second| {
+        Database::open_with_secondary(&file.0, first, &[], false, Some(second), Some(&|assets| {
+            assets.items[0].position.slot = if fail_second && assets.character == 2 { 999 } else { 120 };
+        }))
+    };
+    assert!(convert(true).is_err());
+    let untouched: i32 = db.query_row(
+        "SELECT count(*) FROM character_items WHERE slot=0", [], |row| row.get(0),
+    )?;
+    assert_eq!(untouched, 2);
+    let migrated = convert(false)?;
+    for (account, character) in [(first, 1), (second, 2)] {
+        assert_eq!(migrated.bind(account)?.assets(character)?.items[0].position.slot, 120);
+    }
+    Ok(())
+}
+
+#[test]
 fn shared_connection_keeps_bindings_and_asset_commits_isolated() -> Result<()> {
     let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
     let file = Scratch(std::env::temp_dir().join(format!("store-bound-{nonce}.sqlite")));
