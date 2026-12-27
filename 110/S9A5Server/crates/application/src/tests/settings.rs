@@ -105,46 +105,88 @@ fn account_options_use_v50_length_and_are_shared_before_and_after_select() {
     std::fs::remove_file(path).unwrap();
 }
 
+fn chat_request(group: u8, fill: u8, account: bool) -> Vec<u8> {
+    let mut body = vec![group];
+    body.extend(300u32.to_le_bytes());
+    body.extend([fill; 300]);
+    body.push(u8::from(account));
+    body
+}
+
+#[test]
+fn chat_scope_skips_only_unchanged_content_and_scope() {
+    let app = app();
+    let (mut session, _) = login(&app, 11, 1);
+    let save = |session: &mut Session, fill, account, commits| {
+        let request = chat_request(0, fill, account);
+        let (reply, writes) = store::observe_writes(|| dispatch(&app, session, 368, &request));
+        assert!(reply.is_empty());
+        assert_eq!(
+            (writes.commits, writes.rollbacks, writes.failures),
+            (commits, 0, 0)
+        );
+    };
+    save(&mut session, 20, true, 1);
+    save(&mut session, 20, true, 0);
+    // 内容与账号相同，首次写入仍需建立角色覆盖。
+    save(&mut session, 20, false, 1);
+    save(&mut session, 20, false, 0);
+    save(&mut session, 40, false, 1);
+    dispatch(&app, &mut session, 7, &[]);
+    dispatch(&app, &mut session, 4, &[2, 0]);
+    // 当前角色已显示账号值，但同账号的另一角色仍有覆盖。
+    assert_eq!(app.db.quick_chat(3).unwrap()[0], Some([20; 300]));
+    assert_eq!(app.db.quick_chat(2).unwrap()[0], Some([40; 300]));
+    save(&mut session, 20, true, 1);
+    assert_eq!(app.db.quick_chat(2).unwrap()[0], Some([20; 300]));
+    save(&mut session, 20, true, 0);
+}
+
 #[test]
 fn chat_scope_replaces_only_its_group_after_sql_commit() {
     let path = std::env::temp_dir().join(format!("s9a5-fast-chat-{}.sqlite", std::process::id()));
     let app = App::fixture(&path, None).unwrap();
     let mut session = Session::new(11, 33102);
-    let save = |group, fill, account| {
-        let mut body = vec![group];
-        body.extend(300u32.to_le_bytes());
-        body.extend([fill; 300]);
-        body.push(account);
-        body
-    };
     dispatch(&app, &mut session, 1, b"\x05\0\0\x0010001");
-    assert!(app.dispatch(&mut session, 368, &save(0, 12, 0), 0).is_err());
-    dispatch(&app, &mut session, 368, &save(0, 20, 1));
-    dispatch(&app, &mut session, 368, &save(1, 30, 1));
-    dispatch(&app, &mut session, 4, &[1, 0]);
-    dispatch(&app, &mut session, 368, &save(0, 40, 0));
-    dispatch(&app, &mut session, 368, &save(1, 50, 0));
-    let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute_batch(
-        "CREATE TRIGGER fail_override_clear BEFORE DELETE ON character_quick_chat
-       BEGIN SELECT RAISE(ABORT, 'test'); END;",
-    )
-    .unwrap();
-    let replace_first_group = save(0, 60, 1);
     assert!(
-        app.dispatch(&mut session, 368, &replace_first_group, 0)
+        app.dispatch(&mut session, 368, &chat_request(0, 12, false), 0)
             .is_err()
     );
-    assert_eq!(
-        app.db.quick_chat(2).unwrap(),
-        [Some([40; 300]), Some([50; 300])]
-    );
-    assert_eq!(
-        app.db.quick_chat(3).unwrap(),
-        [Some([20; 300]), Some([30; 300])]
-    );
-    db.execute_batch("DROP TRIGGER fail_override_clear;")
-        .unwrap();
+    dispatch(&app, &mut session, 368, &chat_request(0, 20, true));
+    dispatch(&app, &mut session, 368, &chat_request(1, 30, true));
+    dispatch(&app, &mut session, 4, &[1, 0]);
+    dispatch(&app, &mut session, 368, &chat_request(0, 40, false));
+    dispatch(&app, &mut session, 368, &chat_request(1, 50, false));
+    let db = rusqlite::Connection::open(&path).unwrap();
+    let replace_first_group = chat_request(0, 60, true);
+    let same_as_account = chat_request(0, 20, false);
+    for (request, trigger) in [
+        (&replace_first_group, "CREATE TRIGGER fail_chat BEFORE DELETE ON character_quick_chat
+         BEGIN SELECT RAISE(ABORT, 'test'); END;"),
+        (&replace_first_group, "CREATE TRIGGER fail_chat BEFORE UPDATE ON account_quick_chat
+         BEGIN SELECT RAISE(IGNORE); END;"),
+        (&replace_first_group, "CREATE TRIGGER fail_chat BEFORE DELETE ON character_quick_chat
+         BEGIN SELECT RAISE(IGNORE); END;"),
+        (&same_as_account, "CREATE TRIGGER fail_chat AFTER UPDATE ON character_quick_chat
+         BEGIN DELETE FROM character_quick_chat WHERE character_id=NEW.character_id AND slot=NEW.slot; END;"),
+    ] {
+        db.execute_batch(trigger).unwrap();
+        let (reply, writes) = store::observe_writes(|| app.dispatch(&mut session, 368, request, 0));
+        assert!(reply.is_err());
+        assert_eq!(
+            (writes.commits, writes.rollbacks, writes.failures),
+            (0, 1, 0)
+        );
+        assert_eq!(
+            app.db.quick_chat(2).unwrap(),
+            [Some([40; 300]), Some([50; 300])]
+        );
+        assert_eq!(
+            app.db.quick_chat(3).unwrap(),
+            [Some([20; 300]), Some([30; 300])]
+        );
+        db.execute_batch("DROP TRIGGER fail_chat;").unwrap();
+    }
     drop(db);
     dispatch(&app, &mut session, 368, &replace_first_group);
     drop(app);
