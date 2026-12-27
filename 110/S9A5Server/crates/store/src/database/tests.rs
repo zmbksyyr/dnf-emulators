@@ -127,6 +127,7 @@ fn write_commits_once_and_snapshot_does_not_count_as_a_write() -> Result<()> {
         store.write(|tx| {
             calls += 1;
             tx.execute("INSERT INTO accounts VALUES(2)", [])?;
+            tx.execute("INSERT INTO account_warehouse(account_id) VALUES(2)", [])?;
             accounts(tx)
         })
     });

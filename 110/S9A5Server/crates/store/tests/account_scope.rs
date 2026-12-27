@@ -174,6 +174,26 @@ fn secondary_startup_rolls_back_migration_if_account_or_warehouse_is_missing() -
 }
 
 #[test]
+fn missing_warehouse_prevents_upgrade_and_later_account_binding() -> Result<()> {
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let file = Scratch(std::env::temp_dir().join(format!("store-no-bank-{nonce}.sqlite")));
+    let db = Connection::open(&file.0)?;
+    db.execute_batch(include_str!("../migrations/001_initial.sql"))?;
+    db.execute("INSERT INTO accounts VALUES(17),(23)", [])?;
+    let open = || Database::open(&file.0, AccountId(17), &[], false);
+    let error = open().err().expect("缺少账号金库时不能启动");
+    assert!(error.to_string().contains("缺少账号金库"));
+    assert_eq!(db.query_row("PRAGMA user_version", [], |row| row.get::<_, i32>(0))?, 1);
+    db.execute("INSERT INTO account_warehouse(account_id) VALUES(17)", [])?;
+    let database = open()?;
+    database.bind(AccountId(17))?;
+    assert!(database.bind(AccountId(23)).is_err());
+    db.execute("INSERT INTO account_warehouse(account_id) VALUES(23)", [])?;
+    database.bind(AccountId(23))?;
+    Ok(())
+}
+
+#[test]
 fn secondary_startup_converts_legacy_bags_in_one_transaction() -> Result<()> {
     let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
     let file = Scratch(std::env::temp_dir().join(format!("store-dual-bags-{nonce}.sqlite")));

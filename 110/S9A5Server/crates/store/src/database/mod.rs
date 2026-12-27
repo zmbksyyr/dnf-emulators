@@ -76,14 +76,6 @@ impl Database {
             let accounts = std::iter::once(account).chain(secondary);
             for id in accounts.clone() {
                 crate::accounts::require_account(tx, id)?;
-                if secondary.is_some() {
-                    let exists: bool = tx.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM account_warehouse WHERE account_id=?)",
-                        [id.0],
-                        |row| row.get(0),
-                    )?;
-                    ensure!(exists, "双账号存档缺少账号金库");
-                }
             }
             if let Some(update) = update_bag {
                 for id in accounts {
