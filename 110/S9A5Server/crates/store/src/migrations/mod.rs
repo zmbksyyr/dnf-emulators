@@ -3,7 +3,10 @@ use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, Transaction};
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"S9A5");
-const MIGRATIONS: &[&str] = &[include_str!("../../migrations/001_initial.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../../migrations/001_initial.sql"),
+    include_str!("../../migrations/002_shortcut_stacks.sql"),
+];
 pub(crate) const VERSION: i32 = MIGRATIONS.len() as i32;
 
 fn version(db: &Connection) -> Result<i32> {
