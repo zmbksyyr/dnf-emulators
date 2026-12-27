@@ -405,13 +405,17 @@ fn v50_quest_chain_on_growth_and_delivery() -> Result<()> {
     let gate = catalog.get(3169).unwrap().level.0;
     let route = &app.resources.solo_dungeons[&11][0];
     let past = [3156, 3160, 3168, 21094, 3169, 3170, 3171, 3172];
-    for slot in [1, 2, 3] {
+    for slot in [0, 1, 2, 3] {
         let history = app.wire.characters[slot]
             .town
             .iter_mut()
             .find(|p| p.id == 342)
             .unwrap();
-        *history = quests::completed(if slot == 3 { &past } else { &[21094] })?;
+        *history = quests::completed(match slot {
+            0 => &[3156, 3160, 3181, 3191],
+            3 => &past,
+            _ => &[21094],
+        })?;
     }
     let command = |session: &mut Session, op: u16, id: u16, tail: &[u8]| {
         let mut body = op.to_le_bytes().to_vec();
@@ -470,104 +474,177 @@ fn v50_quest_chain_on_growth_and_delivery() -> Result<()> {
         );
     }
 
-    let (mut session, _) = login(&app, 11, 3);
-    let character = session.selected.unwrap();
-    let delivery = catalog.get(3173).unwrap();
-    let Objective::Deliver(items) = &delivery.objective else {
-        panic!("应为携带道具会面")
-    };
-    let npc = delivery.complete_npc.unwrap();
-    let level = delivery.level.0;
-    session.refresh_role(app.db.change(character, |role| {
-        role.level = level;
-        role.experience = None;
-        role.skills.clear();
-        Ok(role.clone())
-    })?);
-    let location = (2, 5);
-    assert!(
-        app.resources
-            .town_shops
-            .has_quest_npc(location, level, &past, &[3173], npc)
-    );
-    session.loc = Location::new(location.0, location.1, 1, 1);
     let claim = [255, 255, 1, 0, 255, 255];
     let meet = [32, 0, 0, 0, 0, 0];
-    let accepted = command(&mut session, 31, 3173, &[])?;
-    assert_eq!(accepted[0], quests::acknowledgment(31, 3173, 514));
-    assert!(command(&mut session, 33, 3173, &meet).is_err());
-    app.db
-        .edit_assets(character, app.db.asset_revision(character)?, |assets, _| {
-            for id in [3169, 3171] {
-                for item in &catalog.get(id).unwrap().progress.items {
-                    assets.grant(
-                        app.resources.items.get(item.template)?,
-                        item.quantity,
-                        serde_json::Value::Null,
-                    )?;
-                }
+    for (slot, id, next, location, sources) in [
+        (3, 3173, 3175, (2, 5), &[3169, 3171][..]),
+        (0, 3193, 3194, (40, 2), &[3181][..]),
+    ] {
+        let (mut session, _) = login(&app, 11, slot);
+        let character = session.selected.unwrap();
+        let delivery = catalog.get(id).unwrap();
+        let Objective::Deliver(items) = &delivery.objective else {
+            panic!("任务 {id} 应为携带道具会面")
+        };
+        let level = if id == 3193 {
+            catalog.get(3197).unwrap().level.0
+        } else {
+            delivery.level.0
+        };
+        session.refresh_role(app.db.change(character, |role| {
+            role.level = level;
+            role.experience = None;
+            role.skills.clear();
+            Ok(role.clone())
+        })?);
+        if id == 3193 {
+            // 前置历史只到 3191，实际接交会面和城镇过场。
+            for (prior, area) in [(3192, 0), (21029, 1)] {
+                assert!(command(&mut session, 31, id, &[]).is_err());
+                command(&mut session, 31, prior, &[])?;
+                session.loc = Location::new(39, area, 1, 1);
+                command(&mut session, 33, prior, &[0; 5])?;
+                command(&mut session, 34, prior, &claim)?;
             }
+        }
+        let npc = delivery.complete_npc.unwrap();
+        assert!(app.resources.town_shops.has_quest_npc(
+            location,
+            session.level().unwrap(),
+            &app.completed_quests(character)?,
+            &[u32::from(id)],
+            npc
+        ));
+        let target = Location::new(location.0, location.1, 1, 1);
+        session.loc = target;
+        let accepted = command(&mut session, 31, id, &[])?;
+        let total = items.iter().map(|item| item.quantity).sum();
+        assert_eq!(
+            accepted[0],
+            quests::acknowledgment(31, id, quests::delivery_remaining(total, false))
+        );
+        assert!(command(&mut session, 33, id, &meet).is_err());
+        // 只按前置任务的奖励定义预置材料，不写本次接取、会面及领取进度。
+        app.db
+            .edit_assets(character, app.db.asset_revision(character)?, |assets, _| {
+                for &source in sources {
+                    for item in &catalog.get(source).unwrap().progress.items {
+                        assets.grant(
+                            app.resources.items.get(item.template)?,
+                            item.quantity,
+                            serde_json::Value::Null,
+                        )?;
+                    }
+                }
+                Ok(())
+            })?;
+        assert_eq!(
+            command(&mut session, 33, id, &[16, 0, 0, 0, 0, 0])?[0],
+            quests::acknowledgment(33, id, 512)
+        );
+        assert!(command(&mut session, 34, id, &claim).is_err());
+        assert_eq!(
+            command(&mut session, 33, id, &meet)?[0],
+            quests::acknowledgment(33, id, 0)
+        );
+        let met = app.db.progress(character, delivery.progress.id)?;
+        assert!(met.accepted && !met.claimed && met.completed == delivery.progress.target);
+
+        // 会面后移走末项。3173 还留有第一项，3193 只需一种材料。
+        assert_eq!(items.len(), if id == 3173 { 2 } else { 1 });
+        let missing = items.last().unwrap();
+        let partial =
+            app.db
+                .edit_assets(character, app.db.asset_revision(character)?, |assets, _| {
+                    let index = assets
+                        .items
+                        .iter()
+                        .position(|item| item.template == missing.template)
+                        .context("缺少待移走的交付材料")?;
+                    assets.take(index, missing.quantity)
+                })?;
+        assert_eq!(
+            game::quests::collection_remaining(&partial, &app.resources.items, items)?,
+            1u32 << (items.len() - 1)
+        );
+        let before = app.db.get(character)?;
+        let reject = |s: &mut Session| -> Result<()> {
+            let error = command(s, 34, id, &claim).unwrap_err();
+            assert!(format!("{error:#}").contains("任务道具数量不足"));
+            assert!(command(s, 31, next, &[]).is_err());
+            assert!(
+                !app.db
+                    .progress(character, quest_progress_id(next))?
+                    .accepted
+            );
+            assert_eq!(app.db.assets(character)?, partial);
+            assert_eq!(app.db.progress(character, delivery.progress.id)?, met);
+            let unchanged = app.db.get(character)?;
+            assert_eq!(
+                serde_json::to_value(&unchanged)?,
+                serde_json::to_value(&before)?
+            );
+            let state = app.character_quests(&unchanged)?;
+            assert!(
+                !app.available_quests(&unchanged, &state, Some(&partial))?
+                    .contains(&next)
+            );
             Ok(())
-        })?;
-    assert_eq!(
-        command(&mut session, 33, 3173, &[16, 0, 0, 0, 0, 0])?[0],
-        quests::acknowledgment(33, 3173, 512)
-    );
-    assert!(command(&mut session, 34, 3173, &claim).is_err());
-    assert_eq!(
-        command(&mut session, 33, 3173, &meet)?[0],
-        quests::acknowledgment(33, 3173, 0)
-    );
-    // 会面后移走第二项，交付时须复核实物，不能扣掉第一项或发放奖励。
-    let met = app.db.progress(character, delivery.progress.id)?;
-    assert!(met.accepted && !met.claimed && met.completed == delivery.progress.target);
-    let missing = &items[1];
-    let partial = app.db.edit_assets(
-        character,
-        app.db.asset_revision(character)?,
-        |assets, _| {
-            let index = assets.items.iter().position(|item| item.template == missing.template)
-                .context("缺少第二项交付材料")?;
-            assets.take(index, missing.quantity)
-        },
-    )?;
-    assert_eq!(game::quests::collection_remaining(&partial, &app.resources.items, items)?, 2);
-    let before = app.db.get(character)?;
-    let error = command(&mut session, 34, 3173, &claim).unwrap_err();
-    assert!(format!("{error:#}").contains("任务道具数量不足"));
-    assert_eq!(app.db.assets(character)?, partial);
-    assert_eq!(app.db.progress(character, delivery.progress.id)?, met);
-    let unchanged = app.db.get(character)?;
-    assert_eq!(serde_json::to_value(&unchanged)?, serde_json::to_value(before)?);
-    let state = app.character_quests(&unchanged)?;
-    assert!(!app.available_quests(&unchanged, &state, Some(&partial))?.contains(&3175));
-    app.db.edit_assets(character, partial.revision, |assets, _| {
-        assets.grant(
-            app.resources.items.get(missing.template)?,
-            missing.quantity,
-            serde_json::Value::Null,
-        )
-    })?;
-    let response = command(&mut session, 34, 3173, &claim)?;
-    assert_eq!((response[0].body[3], response[0].body[8]), (25, 2));
-    let saved = app.db.assets(character)?;
-    assert_eq!(
-        game::quests::collection_remaining(&saved, &app.resources.items, items)?,
-        3
-    );
-    assert!(app.completed_quests(character)?.contains(&3173));
-    let role = app.db.get(character)?;
-    let state = app.character_quests(&role)?;
-    let available = app.available_quests(&role, &state, Some(&saved))?;
-    assert!(available.contains(&3175) && !available.contains(&3173));
-    assert!(response.contains(&quests::available(role.level, &available)?));
-    let repeated = command(&mut session, 34, 3173, &claim)?;
-    assert_eq!(repeated[0], quests::delivery_claim(3173, &[])?);
-    assert_eq!(app.db.assets(character)?, saved);
-    command(&mut session, 31, 3175, &[])?;
-    let (_, packets) = login(&app, 11, 3);
-    assert!(packets.contains(&quests::active_progress(&[(3175, 1)])?));
-    assert!(app.completed_quests(character)?.contains(&3173));
+        };
+        reject(&mut session)?;
+        let (mut resumed, packets) = login(&app, 11, slot);
+        assert_eq!(resumed.selected, Some(character));
+        let remaining = quests::delivery_remaining(missing.quantity, true);
+        assert!(packets.contains(&quests::active_progress(&[(id, remaining)])?));
+        resumed.loc = target;
+        reject(&mut resumed)?;
+
+        // 只补回刚移走的材料，不再发会面请求。
+        let restored = app
+            .db
+            .edit_assets(character, partial.revision, |assets, _| {
+                assets.grant(
+                    app.resources.items.get(missing.template)?,
+                    missing.quantity,
+                    serde_json::Value::Null,
+                )
+            })?;
+        let mut consumed: Vec<_> = restored
+            .items
+            .iter()
+            .filter_map(|stack| {
+                let item = items.iter().find(|item| item.template == stack.template)?;
+                Some((stack.position.slot, item.quantity))
+            })
+            .collect();
+        consumed.sort_unstable();
+        assert_eq!(consumed.len(), items.len());
+        let response = command(&mut resumed, 34, id, &claim)?;
+        assert_eq!(response[0], quests::delivery_claim(id, &consumed)?);
+        let saved = app.db.assets(character)?;
+        assert_eq!(
+            game::quests::collection_remaining(&saved, &app.resources.items, items)?,
+            (1u32 << items.len()) - 1
+        );
+        let role = app.db.get(character)?;
+        let state = app.character_quests(&role)?;
+        assert!(state.completed.contains(&u32::from(id)));
+        let available = app.available_quests(&role, &state, Some(&saved))?;
+        assert!(available.contains(&next) && !available.contains(&id));
+        assert!(response.contains(&quests::available(role.level, &available)?));
+        let repeated = command(&mut resumed, 34, id, &claim)?;
+        assert_eq!(repeated[0], quests::delivery_claim(id, &[])?);
+        assert_eq!(app.db.assets(character)?, saved);
+        assert_eq!(
+            serde_json::to_value(app.db.get(character)?)?,
+            serde_json::to_value(&role)?
+        );
+        command(&mut resumed, 31, next, &[])?;
+        let (_, packets) = login(&app, 11, slot);
+        assert!(packets.contains(&quests::active_progress(&[(next, 1)])?));
+        assert!(app.completed_quests(character)?.contains(&u32::from(id)));
+        assert_eq!(app.db.assets(character)?, saved);
+    }
     Ok(())
 }
 
