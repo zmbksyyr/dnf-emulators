@@ -187,7 +187,7 @@ impl App {
         profile.cache_result("careers", cache.status("careers"));
         profile.resources("careers", archive.as_mut());
         let mut items = ItemCatalog::default();
-        let (account_warehouse_rules, town_shops, native_quests) = if let Some(archive) =
+        let (account_warehouse_rules, town_shops, native_quests, quest_rewards) = if let Some(archive) =
             &mut archive
         {
             profile.begin("equipment");
@@ -201,14 +201,14 @@ impl App {
             profile.cache_result("equipment", cache.status("equipment"));
             profile.resources("equipment", Some(archive));
             profile.begin("quests_shops");
-            items.prepare_epic_items(archive).context("读取 PVF 主线道具")?;
-            let quests = resources::quests::Catalog::load(archive, &items).context("读取 PVF 任务目录")?;
+            let (quests, rewards) = items.load_quests(archive).context("读取 PVF 任务目录与奖励道具")?;
             let mut shops = resources::shops::Catalog::load(archive).context("读取 PVF 城镇商店")?;
             shops.prepare_airship(archive, &quests).context("读取 PVF 飞船通讯器")?;
             (
                 account_warehouse::Catalog::load(archive).context("读取 PVF 账号金库档位")?,
                 shops,
                 quests,
+                rewards,
             )
         } else {
             profile.begin("quests_shops");
@@ -216,6 +216,7 @@ impl App {
                 None,
                 resources::shops::Catalog::fixture(),
                 resources::quests::Catalog::default(),
+                ItemCatalog::default(),
             )
         };
         profile.count(native_quests.definitions().len());
@@ -486,6 +487,7 @@ impl App {
             &town_shops,
             &wire,
         )?;
+        items.register_quest_rewards(&quests.native_quests, quest_rewards);
         let mut starter_weapons = BTreeMap::new();
         for (&job, career) in &c.jobs {
             for (grow, &weapon) in career.weapons.iter().enumerate() {

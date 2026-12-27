@@ -3,9 +3,26 @@ use crate::items::{UseRecipe, UseScene};
 
 impl ItemCatalog {
     // 任务只需要模板、页签和堆叠规则。登记奖励不会隐式授予开箱或使用能力。
-    pub fn prepare_epic_items(&mut self, archive: &mut Archive) -> Result<()> {
-        let ids = crate::quests::epic_item_templates(archive)?;
-        self.prepare_reward_items(archive, ids, &mut None, true)
+    pub fn load_quests(&mut self, archive: &mut Archive) -> Result<(crate::quests::Catalog, Self)> {
+        let (epic, mut rewards) = crate::quests::item_templates(archive)?;
+        let mut names = None;
+        self.prepare_reward_items(archive, epic, &mut names, true)?;
+        // 支线奖励先独立解析，等实际路线与 NPC 校验完成后再登记。
+        rewards.retain(|id| !self.0.contains_key(id));
+        let mut extra = Self::default();
+        extra.prepare_reward_items(archive, rewards, &mut names, false)?;
+        let quests = crate::quests::Catalog::load_with_rewards(archive, self, &extra)?;
+        Ok((quests, extra))
+    }
+
+    pub fn register_quest_rewards(&mut self, quests: &crate::quests::Catalog, mut extra: Self) {
+        for (_, quest) in quests.definitions().filter(|(_, quest)| !quest.epic) {
+            for item in &quest.progress.items {
+                if let Some(definition) = extra.0.remove(&item.template) {
+                    self.0.entry(item.template).or_insert(definition);
+                }
+            }
+        }
     }
 
     pub(crate) fn prepare_reward_items(

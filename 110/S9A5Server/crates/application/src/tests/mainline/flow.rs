@@ -426,5 +426,6 @@ fn v50_story_opening_apcs_wait_for_their_own_receipts() -> Result<()> {
 mod awakening;
 mod fame;
 mod first_job;
+mod side_quests;
 mod story_return;
 mod tournament;
