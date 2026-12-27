@@ -2,8 +2,8 @@ use anyhow::{Context, Result, ensure};
 use game::{
     Role,
     inventory::{
-        Assets, BAG_CONSUMABLE_SLOTS, BAG_MATERIAL_SLOTS, BAG_QUEST_SLOTS, Container, Item,
-        Position,
+        Assets, BAG_CONSUMABLE_SLOTS, BAG_EMBLEM_SLOTS, BAG_MATERIAL_SLOTS, BAG_QUEST_SLOTS,
+        Container, Item, Position,
     },
 };
 use resources::items::{ItemCatalog, shared_material_template};
@@ -236,11 +236,19 @@ pub(super) fn sort_inventory(
                 inventory::position(request.list, dest.try_into().context("整理位置超出容量")?)?;
         }
     }
-    match (request.list, request.first) {
-        (0, 65) => assets.consolidate_bag_page(items, BAG_CONSUMABLE_SLOTS)?,
-        (0, 121) => assets.consolidate_bag_page(items, BAG_MATERIAL_SLOTS)?,
-        (0, 177) => assets.consolidate_bag_page(items, BAG_QUEST_SLOTS)?,
-        _ => {}
+    if request.list == 0
+        && let Some(page) = [
+            BAG_CONSUMABLE_SLOTS,
+            BAG_MATERIAL_SLOTS,
+            BAG_QUEST_SLOTS,
+            BAG_EMBLEM_SLOTS,
+        ]
+        .into_iter()
+        .find(|page| {
+            request.first == usize::from(page.start + 1) && request.end == usize::from(page.end + 1)
+        })
+    {
+        assets.consolidate_bag_page(items, page)?;
     }
     Ok(())
 }

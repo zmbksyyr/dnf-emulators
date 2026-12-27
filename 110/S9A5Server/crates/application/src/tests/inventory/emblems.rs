@@ -123,9 +123,11 @@ fn equipment_emblems_sort_only_the_emblem_page() {
     app.db
         .edit_assets(1, 0, |assets, _| {
             assets.grant(app.resources.items.get(501)?, 2, Value::Null)?;
-            assets.grant(app.resources.items.get(502)?, 3, Value::Null)?;
+            assets.grant(app.resources.items.get(502)?, 15, Value::Null)?;
             assets.grant(app.resources.items.get(503)?, 4, Value::Null)?;
-            assets.set_sort_lock(Position::bag(289)?, true)
+            let locked = Position::bag(291)?;
+            assets.transfer(&app.resources.items, Position::bag(288)?, locked, 3)?;
+            assets.set_sort_lock(locked, true)
         })
         .unwrap();
     let before = app.db.assets(1).unwrap();
@@ -141,31 +143,45 @@ fn equipment_emblems_sort_only_the_emblem_page() {
     exchange(&mut cross, 288, 289);
     assert!(app.dispatch(&mut session, 20, &cross, 0).is_err());
     let mut locked = table.clone();
-    exchange(&mut locked, 290, 360);
+    exchange(&mut locked, 292, 360);
     assert!(app.dispatch(&mut session, 20, &locked, 0).is_err());
     assert_eq!(app.db.assets(1).unwrap(), before);
     exchange(&mut table, 289, 360);
+    exchange(&mut table, 290, 291);
     let mut recent = crate::replay::RecentRequests::default();
     let result = recent
         .dispatch(&app, &mut session, 20, 9, &table, 0)
         .unwrap();
     assert_eq!(result[0], wire::sorting::acknowledgment(0, true));
     assert_eq!(result[1].id, 13);
-    let saved = app.db.assets(1).unwrap();
-    for item in &before.items {
-        let mut expected = item.clone();
-        if expected.template == 502 {
-            expected.position = Position::bag(359).unwrap();
+    let mut expected = before;
+    expected.revision += 1;
+    for item in &mut expected.items {
+        if item.position == Position::bag(288).unwrap() {
+            assert_eq!(item.quantity, 7);
+            item.position = Position::bag(359).unwrap();
+            item.quantity = 2;
+        } else if item.position == Position::bag(289).unwrap() {
+            assert_eq!(item.quantity, 5);
+            item.position = Position::bag(290).unwrap();
+            item.quantity = 10;
+        } else if item.position == Position::bag(290).unwrap() {
+            item.position = Position::bag(289).unwrap();
         }
-        assert!(saved.items.contains(&expected));
     }
-    recent
+    expected.items.sort_by_key(|item| item.position);
+    assert_eq!(app.db.assets(1).unwrap(), expected);
+    let replay = recent
         .dispatch(&app, &mut session, 20, 9, &table, 0)
         .unwrap();
-    assert_eq!(app.db.assets(1).unwrap(), saved);
+    assert_eq!(replay[0], wire::sorting::acknowledgment(0, false));
+    assert_eq!(replay[1..], result[1..]);
+    assert_eq!(app.db.assets(1).unwrap(), expected);
     drop(app);
     let app = App::fixture_from_config(&config).unwrap();
-    assert_eq!(app.db.assets(1).unwrap(), saved);
+    assert_eq!(app.db.assets(1).unwrap(), expected);
+    let (_, entered) = crate::tests::login(&app, 11, 0);
+    assert!(entered.contains(&result[1]));
     drop(app);
     std::fs::remove_file(database).unwrap();
     std::fs::remove_file(path).unwrap();
