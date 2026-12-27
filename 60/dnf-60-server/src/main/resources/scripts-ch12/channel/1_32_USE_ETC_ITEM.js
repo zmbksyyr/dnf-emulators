@@ -20,8 +20,11 @@
  *  16 = TP 特性技能书（客户端本地 +amount TP）
  *  18 = 决斗经验书（0x12）
  *  19 = TP 初始化书（0x13）
+ *  22 = 魔界抗疲劳秘药（416；DNF.exe 0x620468 硬编码实例化为 CNIncreaseStatusStackable，走 1:32 而非 1:47；sub_42A640 对未知 type 走 default 安全消耗物品，随后下发 0:36 更新疲劳）
  */
 const EFFECTS = {
+  // 魔界抗疲劳秘药（疲劳剩余 ≤49 可用，恢复 50）
+  416: [22, 50],
   // SP 技能书
   1031: [0, 5], 80003: [0, 5], 1038: [0, 20],
   // 经验书（100 ~ 10,000,000）
@@ -110,6 +113,7 @@ function handle(s, pkt) {
   const row = inv.liveRow(s, inv.SPACE.BAG, slot);
   const eff = row && row.count > 0 ? EFFECTS[row.itemId] : null;
   if (!eff) {
+    log.info('USE_ETC_ITEM fail slot=' + slot + ' itemId=' + (row ? row.itemId : 0));
     s.reply(P.C2S.USE_ETC_ITEM, writer().u8(0).u8(19));
     return;
   }
@@ -121,6 +125,20 @@ function handle(s, pkt) {
     return;
   }
   const [type, amount] = eff;
+  // 魔界抗疲劳秘药（416）：剩余疲劳 ≤49 才可使用
+  let fatigueRecovered = 0;
+  if (type === 22) {
+    const fatigue = require('fatigue');
+    const max = fatigue.maxOf(ch);
+    const used = Math.min(max, Math.max(0, Number(ch.fatigueUsed) || 0));
+    const remain = Math.max(0, max - used);
+    if (remain > 49) {
+      log.info('USE_ETC_ITEM 416 拒绝：剩余疲劳 ' + remain + ' > 49');
+      s.reply(P.C2S.USE_ETC_ITEM, writer().u8(0).u8(19));
+      return;
+    }
+    fatigueRecovered = Math.min(used, amount);
+  }
   const unlimited = !!(def && def.stackableType === '[unlimited etc]');
   if (!unlimited) {
     if (row.count > 1) row.count = row.count - 1;
@@ -168,6 +186,10 @@ function handle(s, pkt) {
     ch.kv.set('tp', Number(ch.kv.get('tp', 0)) + amount);
   } else if (type === 18) {
     ch.kv.set('pvpExp', Number(ch.kv.get('pvpExp', 0)) + amount);
+  } else if (type === 22) {
+    ch.fatigueUsed = Math.max(0, (Number(ch.fatigueUsed) || 0) - amount);
+    wireAmount = fatigueRecovered;
+    log.info('USE_ETC_ITEM 416 魔界抗疲劳秘药 恢复 ' + fatigueRecovered + ' 疲劳，已用 ' + ch.fatigueUsed);
   }
 
   // 必须先回 1:32（客户端 sub_42A640 会在本地经验/SP 上累加 wireAmount 与 bonusSp），再发 0:37 权威同步等级与升级动画
@@ -188,5 +210,7 @@ function handle(s, pkt) {
     require('skills').sendSkillList(s);
   } else if (coinRow) {
     inv.sendDelta(s, [coinRow]);
+  } else if (type === 22) {
+    require('fatigue').sendFatigue(s);
   }
 }
