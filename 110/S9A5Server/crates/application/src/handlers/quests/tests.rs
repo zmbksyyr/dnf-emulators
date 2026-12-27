@@ -69,16 +69,35 @@ fn v50_epic_cascade_claim_records_skip_without_changing_awakening() -> Result<()
         ..Config::default()
     })?;
     app.debug_epic_level_top_up = true;
-    for (slot, parent, prior, skip, next, town, area, stage) in [
-        (0, 3678_u16, 3677, 22212_u16, 3697, 40, 2, 0),
-        (1, 12422, 12421, 22473, 12876, 89, 0, 1),
+    // 预置两种联动旧档。正常领取也可能留下 accepted，已交行须完整保留。
+    let pending = Progress {
+        completed: 1,
+        accepted: true,
+        claimed: false,
+    };
+    let claimed = Progress { claimed: true, ..pending };
+    for (slot, parent, prior, skip, next, town, area, stage, old) in [
+        (0, 3678_u16, 3677, 22212_u16, 3697, 40, 2, 0, Progress::default()),
+        (1, 12422, 12421, 22473, 12876, 89, 0, 1, Progress::default()),
+        (2, 3678, 3677, 22212, 3697, 40, 2, 0, pending),
+        (3, 12422, 12421, 22473, 12876, 89, 0, 1, claimed),
     ] {
         let catalog = &app.resources.quests.native_quests;
-        let level = catalog.get(parent).unwrap().level.0;
+        let definition = catalog.get(parent).unwrap();
+        let level = definition.level.0;
         let history = app.wire.characters[slot].town.iter_mut().find(|p| p.id == 342).unwrap();
         *history = quests::completed(&[3156, prior])?;
-        let (mut session, _) = login(&app, 11, slot as u16);
-        let character = session.selected.unwrap();
+        let character = app.db.role_at_slot(slot as u16)?.id;
+        let linked = resources::quests::quest_progress_id(skip);
+        if old != Progress::default() {
+            app.db.record_progress(character, linked, |progress| {
+                *progress = old;
+                Ok(())
+            })?;
+        }
+        let (mut session, initial) = login(&app, 11, slot as u16);
+        assert!(initial.contains(&quests::active_progress(&[])?));
+        assert_eq!(app.completed_quests(character)?.contains(&u32::from(skip)), old.claimed);
         session.refresh_role(app.db.change(character, |role| {
             role.level = level;
             role.stage = stage;
@@ -87,31 +106,60 @@ fn v50_epic_cascade_claim_records_skip_without_changing_awakening() -> Result<()
             role.skills.clear();
             Ok(role.clone())
         })?);
-        session.loc = wire::town::Location::new(town, area, 1, 1);
-        let mut send = |op: u16, tail: &[u8]| {
+        let location = wire::town::Location::new(town, area, 1, 1);
+        session.loc = location;
+        let send = |session: &mut Session, op: u16, tail: &[u8]| {
             let mut body = op.to_le_bytes().to_vec();
             body.extend(parent.to_le_bytes());
             body.extend(tail);
-            app.dispatch(&mut session, op, &body, 105)
+            app.dispatch(session, op, &body, 105)
         };
-        let linked = resources::quests::quest_progress_id(skip);
         let claim = [255, 255, 1, 0, 255, 255];
-        send(31, &[])?;
-        assert!(send(34, &claim).is_err());
-        send(33, &[0; 5])?;
-        assert!(!app.db.progress(character, linked)?.claimed);
-        send(34, &claim)?;
+        send(&mut session, 31, &[])?;
+        let before = app.db.assets(character)?;
+        let accepted = app.db.progress(character, definition.progress.id)?;
+        assert!(send(&mut session, 34, &claim).is_err());
+        assert_eq!(app.db.progress(character, definition.progress.id)?, accepted);
+        assert_eq!(app.db.progress(character, linked)?, old);
+        assert_eq!(app.db.assets(character)?, before);
+        send(&mut session, 33, &[0; 5])?;
+        assert_eq!(app.db.progress(character, linked)?, old);
+        let first = send(&mut session, 34, &claim)?;
         let role = app.db.get(character)?;
-        assert_eq!(role.stage, stage);
-        assert!(role.level >= catalog.get(next).unwrap().level.0);
-        let quests = app.character_quests(&role)?;
-        assert!(quests.completed.contains(&u32::from(skip)));
-        assert!(!quests.active.contains(&u32::from(skip)));
-        assert!(app.available_quests(&role, &quests, Some(&app.db.assets(character)?))?.contains(&next));
-        let saved = app.db.progress(character, linked)?;
-        assert!(saved.claimed && !saved.accepted);
-        send(34, &claim)?;
-        assert_eq!(app.db.progress(character, linked)?, saved);
+        let assets = app.db.assets(character)?;
+        assert_eq!(assets.gold - before.gold, catalog.gold(definition, level).unwrap());
+        assert_eq!((role.grow, role.stage), (1, stage));
+        let threshold = catalog.get(next).unwrap().level.0;
+        assert!(role.level >= threshold, "槽位 {slot} 交付 {parent} 后等级 {}，后继 {next} 需要 {threshold}", role.level);
+        let state = app.character_quests(&role)?;
+        let available = app.available_quests(&role, &state, Some(&assets))?;
+        assert!(available.contains(&next) && !available.contains(&skip));
+        let completed = quests::completed(&[3156, prior, parent.into(), skip.into()])?;
+        let saved = app.db.progress(character, definition.progress.id)?;
+        assert!(saved.claimed);
+        let expected = if old.claimed {
+            old
+        } else {
+            Progress { claimed: true, accepted: false, ..old }
+        };
+        let verify = |packets: &[Packet]| -> Result<()> {
+            assert!(packets.contains(&completed));
+            assert!(packets.contains(&quests::active_progress(&[])?));
+            assert_eq!(app.db.progress(character, definition.progress.id)?, saved);
+            assert_eq!(app.db.progress(character, linked)?, expected);
+            assert_eq!(app.db.assets(character)?, assets);
+            let loaded = app.db.get(character)?;
+            assert_eq!((loaded.grow, loaded.stage), (1, stage));
+            assert_eq!((loaded.level, loaded.experience), (role.level, role.experience));
+            assert_eq!(loaded.skills, role.skills);
+            Ok(())
+        };
+        verify(&first)?;
+        verify(&send(&mut session, 34, &claim)?)?;
+        let (mut resumed, packets) = login(&app, 11, slot as u16);
+        verify(&packets)?;
+        resumed.loc = location;
+        verify(&send(&mut resumed, 34, &claim)?)?;
     }
     Ok(())
 }

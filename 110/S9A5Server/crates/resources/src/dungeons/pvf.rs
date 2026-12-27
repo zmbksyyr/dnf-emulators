@@ -10,6 +10,10 @@ mod return_movie;
 mod tournament;
 mod maps;
 #[cfg(test)]
+mod champion;
+#[cfg(test)]
+mod variants;
+#[cfg(test)]
 mod single_boss;
 #[cfg(test)]
 mod skycastle;
@@ -558,7 +562,10 @@ impl SoloDungeon {
             higher_clear_experience: Some(higher_clear_experience),
             tutorial: tutorial.map(|route| route.destination),
             story_return: entrance.maze_quest.and_then(|quest| super::entrance::story_return(header, quest)),
+            circulation: tutorial.is_none() && entrance.maze_quest.is_none()
+                && super::entrance::ordinary_circulation(sections),
             entrance,
+            fatigue: super::FatigueRule::read(sections, config.maze),
             allow_backtracking: false,
             difficulty_level_bonus: Vec::new(),
             material_drops: material_drops.map(Arc::new),
@@ -657,6 +664,13 @@ fn read_monsters(
             .position(|token| token.kind != 6)
             .unwrap_or(options.len());
         let (rank, cinematic, display, scripted) = placement(&options[..labels])?;
+        let mut next = &options[labels..];
+        if rank == MonsterRank::Champion {
+            // 固定冠军怪的效果数量紧随品质，不能作为下一行的怪物模板读取。
+            let (count, rest) = next.split_first().context("冠军怪缺少效果数量")?;
+            ensure!(count.kind == 0 && count.value == 0, "冠军怪需要专用效果处理");
+            next = rest;
+        }
         let value = match row[1].value {
             0 => row[2].value,
             1 => i32::from(basis)
@@ -685,6 +699,7 @@ fn read_monsters(
             template,
             level,
             boss: rank == MonsterRank::Boss,
+            champion: rank == MonsterRank::Champion,
             ai_character: false,
             nonblocking,
             cinematic_retirement,
@@ -696,7 +711,7 @@ fn read_monsters(
         if cinematic && !nonblocking {
             cinematic_rows.push(monsters.len() - 1);
         }
-        entries = &options[labels..];
+        entries = next;
     }
     ensure!(teams.is_empty() || teams.len() == monsters.len(), "怪物阵营数与摆放表不一致");
     if monsters.iter().any(|actor| actor.boss && !actor.nonblocking && !actor.cinematic_retirement) {
@@ -747,6 +762,7 @@ fn placement(mut tail: &[Token]) -> Result<(MonsterRank, bool, bool, bool)> {
         [rank] => match word(rank) {
             Some("[normal]") if !display && !scripted => MonsterRank::Normal,
             Some("[named]") if !display && !scripted => MonsterRank::Named,
+            Some("[champion]") if !cinematic && !display => MonsterRank::Champion,
             Some("[boss]") => MonsterRank::Boss,
             _ => bail!("怪物品质需要专用处理"),
         },

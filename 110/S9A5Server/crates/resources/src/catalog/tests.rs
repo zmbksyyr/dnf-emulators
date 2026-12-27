@@ -1,13 +1,16 @@
 use super::*;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 struct Export(PathBuf);
 
 impl Export {
     fn new() -> Result<Self> {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
         let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-        let path = std::env::temp_dir().join(format!("s9-export-{nonce}-{}", std::process::id()));
+        let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("s9-export-{nonce}-{}-{seq}", std::process::id()));
         fs::create_dir(&path)?;
         Ok(Self(path))
     }

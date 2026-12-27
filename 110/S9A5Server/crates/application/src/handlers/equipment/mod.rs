@@ -138,7 +138,8 @@ impl App {
                 "当前区域没有神装备升级 NPC"
             );
             assets.expire_trade_locks(now);
-            let template = assets.upgrade_gear(&self.resources.items, rules, request.target)?;
+            let template =
+                assets.upgrade_gear(&self.resources.items, rules, role, request.target)?;
             let mut packets = self.gear_update(
                 session,
                 base,

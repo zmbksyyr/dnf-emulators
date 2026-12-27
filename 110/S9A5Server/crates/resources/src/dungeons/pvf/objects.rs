@@ -358,8 +358,10 @@ pub(super) fn read(
                 let [a, b, c, d, e] = [a, b, c, d, e].map(integer);
                 let (a, b, c, d, e) = (a?, b?, c?, d?, e?);
                 rows = tail;
-                ensure!(e == -1, "未支持的场景对象条件");
-                match word(kind) {
+                let kind = word(kind);
+                // 延迟怪物的负值尾参数不参与父子序号和等级计算。物品和陷阱仍要求原占位。
+                ensure!(e == -1 || kind == Some("[monster]") && e < 0, "未支持的场景对象条件");
+                match kind {
                     Some("[item]") => {
                         ensure!(
                             d == -1 && (b > 0 && c == -1 || b == -1 && c > 0),
@@ -404,6 +406,7 @@ pub(super) fn read(
                             template: u32::try_from(a)?,
                             level,
                             boss: false,
+                            champion: false,
                             ai_character: false,
                             nonblocking: false,
                             cinematic_retirement: false,

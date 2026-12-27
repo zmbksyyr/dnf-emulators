@@ -446,10 +446,11 @@ pub(super) fn discover(
             }
         }
         let ordinary = ordinary_after_story(&sections);
+        let circulation = ordinary_circulation(&sections);
         for (maze, rows) in mazes.enumerate() {
             let Ok(maze) = u8::try_from(maze) else { break };
             let connection = rows.iter().find(|(tag, _)| *tag == "[quest connection]").map_or(&[][..], |(_, row)| *row);
-            if connection.is_empty() && (story_only || maze != 0 && Some(maze) != ordinary) {
+            if connection.is_empty() && (story_only || maze != 0 && Some(maze) != ordinary && !circulation) {
                 continue;
             }
             for (id, town, area, rules) in &by_path[path] {
@@ -519,6 +520,29 @@ fn tag(token: &Token, name: &str) -> bool {
 
 fn is_word(token: &Token, name: &str) -> bool {
     token.kind == 6 && token.text.as_deref() == Some(name)
+}
+
+// 公共字段也能出现在最后一段迷宫之后。只识别普通档、无任务与专属选择器的循环图。
+pub(super) fn ordinary_circulation(fields: &[(&str, &[Token])]) -> bool {
+    let declared = |key: &str, expected: i32| {
+        let mut rows = fields.iter().filter(|(tag, _)| *tag == key);
+        matches!(rows.next(), Some((_, [v])) if number(v) == Some(expected))
+            && rows.next().is_none()
+    };
+    declared("[circulation dungeon]", 1)
+        && declared("[designate dungeon difficulty]", 0)
+        && fields.iter().all(|&(tag, row)| match tag {
+            "[difficulty]" => matches!(row, [v] if number(v) == Some(0)),
+            "[difficulty level]" => matches!(row, [first, rest @ ..] if number(first) == Some(1)
+                && rest.len() == 4 && rest.iter().all(|v| matches!(number(v), Some(0 | 1)))),
+            "[dungeon type]" => matches!(row, [kind] if is_word(kind, "normal") || is_word(kind, "[normal]")),
+            "[difficulty maze]" | "[difficulty random maze]" | "[difficulty another dungeon]"
+            | "[difficulty another dungeon parent]" | "[mode script]" | "[tutorial dungeon]"
+            | "[quest connection]" | "[tournament dungeon]" | "[enter limit anti evil]"
+            | "[required item]" | "[maximum required level]" | "[enterable count]"
+            | "[account enterable max count]" | "[hell entrance]" => false,
+            _ => true,
+        })
 }
 
 fn condition(token: &Token, name: &str) -> bool {

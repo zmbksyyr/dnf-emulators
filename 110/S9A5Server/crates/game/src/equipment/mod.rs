@@ -21,6 +21,20 @@ pub use inheritance::Inheritance;
 pub use reinforcement::EnhancementResult;
 pub use sockets::Emblem;
 
+impl crate::Role {
+    pub(crate) fn can_equip_in_slot(
+        &self,
+        item: &resources::items::ItemDefinition,
+        slot: u8,
+    ) -> bool {
+        item.can_wear_in_slot(slot, self.level, self.job, self.grow, |skill| {
+            self.skills
+                .iter()
+                .any(|row| row.id == skill && row.level > 0)
+        })
+    }
+}
+
 impl Assets {
     fn can_spend_gear_material(&self, item: &Item) -> bool {
         item.trade_lock_until.is_none()

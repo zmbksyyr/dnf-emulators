@@ -17,6 +17,8 @@ mod story;
 
 mod routes;
 
+mod variants;
+
 mod pickup;
 
 mod collection;

@@ -33,6 +33,7 @@ pub(super) fn opponents(
             template: bracket[(2 << round) - 2],
             level,
             boss: false,
+            champion: false,
             ai_character: false,
             nonblocking: false,
             cinematic_retirement: false,

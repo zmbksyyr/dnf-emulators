@@ -951,17 +951,7 @@ impl Assets {
                 && from.container == storage
                 && slots.contains(&from.slot)
                 && item.quantity == 1
-                && definition.can_wear_in_slot(
-                    target.slot.try_into()?,
-                    role.level,
-                    role.job,
-                    role.grow,
-                    |skill| {
-                        role.skills
-                            .iter()
-                            .any(|row| row.id == skill && row.level > 0)
-                    }
-                ),
+                && role.can_equip_in_slot(definition, target.slot.try_into()?),
             "不满足装备条件"
         );
         self.check_pet_requirement(definition)?;

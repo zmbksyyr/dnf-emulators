@@ -1,4 +1,6 @@
 mod entrance;
+mod admission;
+pub use admission::FatigueRule;
 mod bonuses;
 mod experience;
 pub use bonuses::ExperienceTables;
@@ -64,6 +66,10 @@ pub struct SoloDungeon {
     story_return: Option<crate::TownSpawn>,
     #[serde(skip)]
     entrance: entrance::Rules,
+    #[serde(skip)]
+    pub fatigue: FatigueRule,
+    #[serde(skip)]
+    circulation: bool,
     #[serde(skip)]
     minimum_before_town: u8,
     #[serde(default)]
@@ -200,6 +206,9 @@ pub struct Monster {
     pub level: u8,
     #[serde(default)]
     pub boss: bool,
+    /// 地图固定放置且没有附加效果的冠军怪。剧情具名怪保持原有投影。
+    #[serde(skip)]
+    pub champion: bool,
     #[serde(skip)]
     pub ai_character: bool,
     #[serde(default)]
@@ -293,6 +302,11 @@ impl SoloDungeon {
 
     pub fn story_quest(&self) -> Option<u32> {
         self.entrance.maze_quest
+    }
+
+    pub fn shares_circulation(&self, other: &Self) -> bool {
+        self.circulation && other.circulation && self.id == other.id
+            && self.shares_entrance(other) && self.entrance == other.entrance
     }
 
     /// 当前剧情迷宫在 DGN 中指定的通关返城落点。

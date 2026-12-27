@@ -458,6 +458,17 @@ impl Catalog {
         self.areas.contains_key(&location)
     }
 
+    /// 城镇开放、关闭及地图阶段依赖的交付记录。进行中条件只查当前任务书。
+    pub fn town_history_quests(&self) -> impl Iterator<Item = u16> + '_ {
+        self.areas.values().flat_map(|area| {
+            area.quests.completed.iter()
+                .chain(&area.quests.completed_any)
+                .chain(&area.quests.closed)
+                .chain(area.phases.iter().flat_map(|(ids, _)| ids))
+                .filter_map(|&id| u16::try_from(id).ok())
+        })
+    }
+
     pub fn public_town_phase(
         &self, location: (u32, u32), level: u8, completed: &[u32], active: &[u32],
     ) -> Option<usize> {
@@ -763,6 +774,23 @@ fn positive(token: &Token) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn town_history_covers_admission_and_phases_but_not_active_conditions() {
+        let mut catalog = Catalog::default();
+        catalog.areas.insert((7, 1), Area {
+            level: 1,
+            quests: QuestAdmission {
+                completed: vec![10],
+                completed_any: vec![11, 12],
+                active: vec![13],
+                closed: vec![14],
+            },
+            base: Layout::default(),
+            phases: vec![(vec![15, 16], Layout::default())],
+        });
+        assert_eq!(catalog.town_history_quests().collect::<BTreeSet<_>>(), BTreeSet::from([10, 11, 12, 14, 15, 16]));
+    }
 
     #[test]
     fn public_town_phase_requires_a_shared_map_and_current_admission() {

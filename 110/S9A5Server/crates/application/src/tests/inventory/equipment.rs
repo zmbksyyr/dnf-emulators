@@ -1,6 +1,111 @@
 use super::*;
 
 #[test]
+fn single_guardian_gem_stays_with_the_medal_across_exchange_and_replay() -> anyhow::Result<()> {
+    use game::inventory::Position;
+    use wire::inventory::MOUNT_GUARDIAN_GEM;
+
+    const MEDAL: u32 = 100380000;
+    const GEM: u32 = 90000;
+    let mut app = crate::tests::app();
+    app.resources.items.append_debug_items(
+        br#"[
+          {"template":680,"name":"Medal","max_stack":1,"equipment_slot":32,
+           "client_equipment":{"template":100380000}},
+          {"template":681,"name":"Gem","max_stack":1,"client_material":90000,"guardian_gem":true}
+        ]"#,
+    )?;
+    app.db.edit_assets(1, 0, |assets, _| {
+        for template in [680, 681] {
+            assets.grant(app.resources.items.get(template)?, 2, Value::Null)?;
+        }
+        Ok(())
+    })?;
+    let (mut session, _) = crate::tests::login(&app, 11, 0);
+    let mut recent = crate::replay::RecentRequests::default();
+    let movement = |from, source, list, slot, target| {
+        let mut body = charm_move(from, source, list, slot, target);
+        body[0] = 38;
+        body[7] = 1;
+        body
+    };
+    let wear = movement(0, MEDAL, 3, 32, 0);
+    recent.dispatch(&app, &mut session, 19, 1, &wear, 0)?;
+    let mount = |slot: u16, gem: u32, socket| {
+        let mut body = MEDAL.to_le_bytes().to_vec();
+        body.extend(slot.to_le_bytes());
+        body.extend(gem.to_le_bytes());
+        body.push(socket);
+        body
+    };
+    let mut expected = app.db.assets(1)?;
+    for invalid in [mount(55, GEM, 3), mount(56, GEM + 1, 3), mount(56, GEM, 4)] {
+        assert!(
+            app.dispatch(&mut session, MOUNT_GUARDIAN_GEM, &invalid, 0)
+                .is_err()
+        );
+        assert_eq!(app.db.assets(1)?, expected);
+    }
+    let body = mount(56, GEM, 3);
+    let mounted = recent.dispatch(&app, &mut session, MOUNT_GUARDIAN_GEM, 2, &body, 0)?;
+    assert_eq!(mounted[2], wire::a(MOUNT_GUARDIAN_GEM, [1]));
+    assert_eq!(wire::u16at(&mounted[0].body, 206)?, 57);
+    let key = 3 + 0x65 + 3 * 2;
+    assert_eq!(wire::u16at(&mounted[1].body, key)?, 1);
+    let source = Position::medal(56)?;
+    let worn = Position::worn(resources::items::MEDAL_WORN_SLOT.into())?;
+    expected.items.retain(|item| item.position != source);
+    let original = expected
+        .items
+        .iter_mut()
+        .find(|item| item.position == worn)
+        .unwrap();
+    original.metadata = json!({"guardian_gems":[0,0,0,GEM]});
+    let identity = original.identity();
+    expected.revision += 1;
+    assert_eq!(app.db.assets(1)?, expected);
+    assert!(
+        app.dispatch(&mut session, MOUNT_GUARDIAN_GEM, &mount(57, GEM, 0), 0)
+            .is_err()
+    );
+    assert_eq!(app.db.assets(1)?, expected);
+
+    // 同模板勋章和单件珠子都换成新实例后，旧请求只能刷新当前两侧。
+    let swap = movement(1, MEDAL, 3, 32, MEDAL);
+    let swapped = recent.dispatch(&app, &mut session, 19, 3, &swap, 0)?;
+    assert_eq!(wire::u16at(&swapped[1].body, key)?, 1);
+    assert_eq!(wire::u16at(&swapped[2].body, key)?, 0);
+    let refill = movement(57, GEM, 38, 56, 0);
+    recent.dispatch(&app, &mut session, 19, 4, &refill, 0)?;
+    let before_retry = app.db.assets(1)?;
+    let replay = recent.dispatch(&app, &mut session, MOUNT_GUARDIAN_GEM, 2, &body, 1)?;
+    assert_eq!(wire::u16at(&replay[0].body, 206)?, 56);
+    assert_eq!(replay[1], swapped[2]);
+    assert_eq!(replay[2], mounted[2]);
+    assert_eq!(app.db.assets(1)?, before_retry);
+
+    let remove = movement(0, 0, 3, 32, MEDAL);
+    recent.dispatch(&app, &mut session, 19, 5, &remove, 1)?;
+    let wear_again = movement(1, MEDAL, 3, 32, 0);
+    let restored = recent.dispatch(&app, &mut session, 19, 6, &wear_again, 1)?;
+    assert_eq!(restored[2], mounted[1]);
+    let (_, entered) = crate::tests::login(&app, 11, 0);
+    let actor = mounted
+        .iter()
+        .find(|p| p.id == 2 && p.body[0] == 1)
+        .unwrap();
+    assert!(entered.contains(actor));
+    let saved = app.db.assets(1)?;
+    assert!(
+        saved
+            .items
+            .iter()
+            .any(|item| item.position == worn && item.identity() == identity)
+    );
+    Ok(())
+}
+
+#[test]
 fn charm_discard_replays_current_fame_and_preserves_replacement() -> anyhow::Result<()> {
     let path = std::env::temp_dir().join(format!("s9a5-discard-charm-{}.json", std::process::id()));
     std::fs::write(

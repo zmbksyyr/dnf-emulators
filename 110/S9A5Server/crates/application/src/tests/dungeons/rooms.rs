@@ -346,3 +346,64 @@ fn pvf_story_rooms_keep_display_objects_out_of_combat() {
         }
     }
 }
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本 PVF"]
+fn v50_ordinary_champion_belongs_to_the_room_until_defeated() -> anyhow::Result<()> {
+    use resources::{
+        dungeons::{MonsterExperience, PvfDungeon, SoloDungeon},
+        items::ItemCatalog,
+        pvf::Archive,
+    };
+    let path = std::path::PathBuf::from(std::env::var_os("S9A5_PVF_INPUT").unwrap());
+    let mut archive = Archive::open(&path)?;
+    let mut items = ItemCatalog::parse(b"[]")?;
+    let experience = MonsterExperience::load(&mut archive)?.unwrap();
+    let dungeon = SoloDungeon::from_pvf(
+        &mut archive,
+        &PvfDungeon {
+            id: 9,
+            town: 38,
+            area: 2,
+            selection: 0,
+            maze: 0,
+            drops: Default::default(),
+            clear_experience: None,
+        },
+        &mut items,
+        None,
+        Some(&experience),
+    )?;
+    assert!(dungeon.story_quest().is_none());
+    assert!(!dungeon.allows_entry(7, &[], &[]));
+    assert!(dungeon.allows_entry(8, &[], &[]));
+    let mut run = game::dungeons::Run::new(81, 1, &dungeon);
+    assert!(run.confirm_loaded());
+    for key in run.keys().to_vec() {
+        run.kill(&dungeon, key, 2, true, false)?;
+    }
+    let room = dungeon.rooms.iter().find(|r| r.map == 58570).unwrap();
+    run.walk(&dungeon, room.cell)?;
+    assert!(run.confirm_loaded());
+    let packet = wire::solo::map_packet(&run, &dungeon, &items)?;
+    assert_eq!(packet.body[36], 15);
+    let rows = &packet.body[37..37 + 15 * 22];
+    let champion = &rows[2 * 22..3 * 22];
+    let key = run.keys()[2];
+    assert_eq!(wire::u16at(champion, 6)?, key);
+    assert_eq!(wire::u32at(champion, 8)?, 3);
+    assert_eq!(champion[13], 1);
+    assert_eq!(rows[13], 0);
+    assert_eq!(rows[8 * 22 + 15..8 * 22 + 17], [1, 0]);
+
+    let defeat = run.kill(&dungeon, key, 3, true, false)?.unwrap();
+    assert!(!defeat.boss && !defeat.cleared);
+    assert!(defeat.experience > 0);
+    assert_eq!(defeat.experience, room.monsters[2].experience);
+    run = serde_json::from_slice(&serde_json::to_vec(&run)?)?;
+    run.resume(&dungeon, 4)?;
+    run.confirm_loaded();
+    assert!(run.defeated_actor(key));
+    assert!(run.kill(&dungeon, key, 5, true, false)?.is_none());
+    Ok(())
+}
