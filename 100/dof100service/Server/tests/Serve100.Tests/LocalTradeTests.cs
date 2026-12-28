@@ -8,12 +8,14 @@ using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
-internal static class LocalTradeTests
+internal static partial class LocalTradeTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Guild cargo two accounts share atomic storage, reject stale revisions and reload",GuildCargo);
         yield return("Two account trade refuses, cancels, splits a stack, transfers gold and survives relogin",Exchange);
+        yield return("Upgrade room C572 debits spectator gold and shared cubes once and clears unused gifts on close",()=>UpgradeRoomGift(false));
+        yield return("Upgrade room C80 consumes room gifts before personal assets and replays without a second debit",()=>UpgradeRoomGift(true));
     }
 
     private sealed class Policy : ILocalPlayerMailPolicy
@@ -23,7 +25,7 @@ internal static class LocalTradeTests
         public LocalPlayerMailAttachmentPolicy? Attachment(uint id)=>id==110?new(id,new string('A',64),LocalMailAttachmentRule.Free,false):null;
     }
 
-    internal static async Task Seed(SqliteStateStore store,string name,bool seller)
+    internal static async Task Seed(SqliteStateStore store,string name,bool seller,uint stackId=110,LocalItemTemplate? upgradeWeapon=null)
     {
         using var scope=LocalAccountContext.Use(name);
         LocalAccountSnapshot account;
@@ -35,10 +37,20 @@ internal static class LocalTradeTests
         {w.Commit();account=w.Proposed;}
         using(var w=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=account.Characters.Single()},false,default))
         {w.Commit();account=w.Proposed;}
-        var stack=new LocalItemTemplate(110,LocalItemKind.Stackable,121,176,ushort.MaxValue,10,0,1,ushort.MaxValue,new string('A',64));
+        var stack=new LocalItemTemplate(stackId,LocalItemKind.Stackable,121,176,ushort.MaxValue,10,0,1,ushort.MaxValue,new string('A',64));
+        var character=account.Selected!;
+        ImmutableArray<LocalAssetGrant> grants=seller?[new(stack,10,new(0,0))]:[];
+        if(upgradeWeapon!=null)
+        {
+            character=character with {Area=0,Revision=character.Revision+1};
+            using var move=await store.PrepareSaveAsync(account,account with {Selected=character,Characters=[character]},false,default);
+            move.Commit();account=move.Proposed;
+            character=account.Selected! with {Gameplay=character.Gameplay with {Initialized=true,Progression=character.Gameplay.Progression with {Hp=100,Mp=80}}};
+            grants=grants.Add(new(upgradeWeapon,1,new(123456,45)));
+        }
         var before=await store.ReadAssetsAsync(account,default);
-        var next=LocalAssetsRules.PlanChange(account,before,[],seller?[new(stack,10,new(0,0))]:[],new(Gold:1000));
-        using(var w=await store.PrepareGameplayChangeAsync(account,before,account.Selected!,next,default))w.Commit();
+        var next=LocalAssetsRules.PlanChange(account,before,[],grants,new(Gold:1000));
+        using(var w=await store.PrepareGameplayChangeAsync(account,before,character,next,default))w.Commit();
         await store.ReleaseOwnerAsync(account.OwnerGuid,default);
     }
 

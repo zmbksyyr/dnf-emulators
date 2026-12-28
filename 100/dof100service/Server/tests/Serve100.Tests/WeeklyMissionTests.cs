@@ -173,7 +173,7 @@ internal static class WeeklyMissionTests
         {
             db.Open();
             using var seed=db.CreateCommand();
-            seed.CommandText="UPDATE native_account_doc SET payload=json_set(payload,'$.S9Progress',json('[0,0,0,10800,0,0,0,500,0,2]')) WHERE domain='mileage_mission'";
+            seed.CommandText="UPDATE native_account_doc SET payload=json_set(payload,'$.S9Progress',json('[0,0,0,10800,0,0,5000000,500,0,2]')) WHERE domain='mileage_mission'";
             Check.Equal(1,seed.ExecuteNonQuery());
         }
         long points=f.Assets.Mileage;
@@ -188,6 +188,10 @@ internal static class WeeklyMissionTests
         Check.True(view.AsSpan(4,4).SequenceEqual(new byte[]{1,0,0,0}));
         Check.Equal(1,(int)view[16+12*3]);Check.Equal(1,(int)view[16+12*9]);Check.Equal(0,(int)view[16+12*7]);
         await Claim(1,0,1);await Claim(1,1,1);await Claim(1,4,1);
+        // 第七项获得 500 万经验，增加 100 任务点。重复点击不得重复加点或改动 M 钱包。
+        await Claim(0,7,0);await Claim(0,7,1);
+        Check.Equal(300,BinaryPrimitives.ReadInt32LittleEndian(f.Frames[^1].Body));
+        Check.Equal(1,BinaryPrimitives.ReadInt32LittleEndian(f.Frames[^1].Body.AsSpan(16+12*6)));
         await Claim(0,8,0);await Claim(2,1,1);
         Check.Equal(points+50,f.Assets.Mileage);
         await Click(4,true);

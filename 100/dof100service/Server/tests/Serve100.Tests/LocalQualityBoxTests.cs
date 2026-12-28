@@ -3,6 +3,7 @@ using System.Collections.Immutable;
 using Serve100.Game;
 using Serve100.Host;
 using Serve100.Infrastructure.Resources;
+using Serve100.Infrastructure.Storage;
 using Serve100.Protocol;
 namespace Serve100.Tests;
 internal static class LocalQualityBoxTests
@@ -74,6 +75,7 @@ internal static class LocalQualityBoxTests
         yield return("Quality81 three event sources reject non-zero mode without asset changes",EventModeGuard);
         yield return("Quality81 mythology source accepts non-zero attribute ordinal and rejects out of range",MythologyMode);
         yield return("Mythology1733 and1826 host frame order ACK and failed-send replay",MythologyHost);
+        yield return("Quality81 1733 1826 preserve native position lock and reject equipment lock without debit",PositionLock);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {yield return("Actual100 quality and mythology sources full resource and target qualifiers",Actual);}
@@ -382,6 +384,54 @@ internal static class LocalQualityBoxTests
         Check.Equal(2,frames.Count);Check.Equal((ushort)81,frames[0].Opcode);Check.Bytes(LocalQualityBoxPackets.Rejected(),frames[0].Body);
         var rejected=owner.Snapshot.Get<LocalAssetsSnapshot>()!;
         Check.Equal(1u,Item(rejected,490017880).Count);Check.Equal(new LocalMythologyState(Hash,3,1,8,3),Item(rejected,1001).Attributes.Mythology);
+    }
+    private static async Task PositionLock()
+    {
+        var (seed,c)=await MythicFixture("quality-position",3);
+        string path=Path.Combine(Program.Work,"quality-position-"+Guid.NewGuid().ToString("N"),"players.sqlite3");
+        await SqliteStateStore.CreatePlayersAsync(path,seed.File,null,default);
+        var store=SqliteStateStore.OpenPlayers(path,Program.Root);
+        await store.InitializeLocalEntryAsync(default);
+        var f=new QuestCinematicTests.Fixture{File=path,Store=store,Account=seed.Account,Assets=seed.Assets};
+        await using var owner=new GameSession(8,new Bootstrap(f,new LocalQualityBoxExecutor(store,c,
+            new LocalAssetsExecutor(store,new FoundationExecutor()),draw:_=>9)));
+        using(var login=await store.PrepareLoginAsync(owner.Id,default)){login.Commit();f.Account=login.Proposed;}
+        using(var select=await store.PrepareSaveAsync(f.Account,f.Account with {Phase=LocalEntryPhase.TownReady,Selected=f.Account.Characters.Single()},false,default))
+        {select.Commit();f.Account=select.Proposed;}
+        f.Assets=await store.ReadAssetsAsync(f.Account,default);
+        await owner.SubmitAsync(new ObserveFrameCommand("QualityBoxBoot"));
+        LocalAssetsSnapshot Assets()=>owner.Snapshot.Get<LocalAssetsSnapshot>()!;
+        var target=Target(Assets());var single=Item(Assets(),490017880);var grade=Item(Assets(),15);
+        await owner.SubmitAsync(new LocalItemProtectionCommand(0,target.Slot,LocalItemProtectionKind.PositionLock));
+        Check.True(Target(Assets()).Attributes.NativeSortLocked);
+        var frames=new List<WirePacket>();
+        var context=new RouteContext(owner,(raw,_)=>{frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask);
+        ushort sequence=10;
+        async Task Use(ushort opcode,byte[] body,bool success)
+        {
+            frames.Clear();
+            var handler=LocalQualityBoxModule.Routes([]).Single(x=>x.Key.Opcode==opcode).Value;
+            var result=await handler.HandleAsync(Client(opcode,sequence++,body),context,default);
+            Check.True(result.Outcome==(success?"LocalQualityBoxUsed":"LocalQualityBoxRejected"),result.Detail??result.Outcome);
+            Check.Equal(success?(byte)1:(byte)0,frames.Single(x=>x.Opcode==opcode).Body[0]);
+            var saved=await store.ReadAssetsAsync(owner.Snapshot.Get<LocalAccountSnapshot>()!,default);
+            Check.True(LocalItemRules.SameAssets(Assets(),saved));
+            Check.True(Target(saved).Attributes.NativeSortLocked);
+            Check.Equal(target.InstanceId,Target(saved).InstanceId);Check.Equal(target.Slot,Target(saved).Slot);
+        }
+        await Use(1826,Body1826(target.Slot,single.Slot,0),true);
+        Check.Equal(new LocalMythologyState(Hash,3,7,2,3),Target(Assets()).Attributes.Mythology);
+        await Use(1733,Body1733(target.Slot,grade.Slot),true);
+        await Use(81,Body81(target.Slot,1001,grade.Slot,0),true);
+        Check.Equal(new LocalMythologyState(Hash,3,7,8,9),Target(Assets()).Attributes.Mythology);
+        Check.Equal(10u,Target(Assets()).Attributes.QualitySeed);
+        Check.Equal(2u,Item(Assets(),490017880).Count);Check.Equal(1u,Item(Assets(),15).Count);
+        await owner.SubmitAsync(new LocalItemProtectionCommand(0,target.Slot,LocalItemProtectionKind.EquipmentLock));
+        var locked=Assets();Check.True(Target(locked).Attributes.Locked);
+        await Use(1826,Body1826(target.Slot,single.Slot,0),false);
+        await Use(1733,Body1733(target.Slot,grade.Slot),false);
+        await Use(81,Body81(target.Slot,1001,grade.Slot,0),false);
+        Check.True(LocalItemRules.SameAssets(locked,Assets()));
     }
     private static async Task MythologyHost()
     {

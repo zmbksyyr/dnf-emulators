@@ -66,8 +66,9 @@ public static class LocalAdventureModule
         var box=Levels.GetOrCreateValue(context.Session);
         int ready=LocalAdventureGrowthCapsule.Units(experience)==LocalAdventureGrowthCapsule.MaxCount?1:0;
         if(Interlocked.Exchange(ref box.FullNotified,ready)!=0||ready==0)return ValueTask.CompletedTask;
+        string message=$"冒险团成长胶囊已攒满{LocalAdventureGrowthCapsule.MaxCount}个，请使用{LocalAdventureGrowthCapsule.MinimumLevel}~{LocalAdventureGrowthCapsule.MaximumLevel}级角色在城镇领取。";
         return context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,sequence,
-            LocalServerNoticePackets.Announcement("冒险团成长胶囊已有10份可领取，请使用1~99级角色在城镇领取。")),token);
+            LocalServerNoticePackets.Announcement(message)),token);
     }
 
     internal static async ValueTask<byte[]?> AfterRewardAsync(RouteContext context,LocalCharacter character,CancellationToken token)
@@ -80,6 +81,9 @@ public static class LocalAdventureModule
 
     // 经验入账后再通过原会话读取账号累计，避免重算触发器的取整、历史最高值和胶囊上限。
     internal static async ValueTask<byte[]?> ProgressAsync(GameSession session,CancellationToken token,RouteContext? notify=null)
+        =>(await ReadProgressAsync(session,token,notify))?.Body;
+
+    private static async ValueTask<(LocalAdventureProgress Data,byte[] Body)?> ReadProgressAsync(GameSession session,CancellationToken token,RouteContext? notify=null)
     {
         var snapshot=session.Snapshot;
         if(snapshot.Get<LocalAccountSnapshot>() is not {Selected:{Id:>0} actor} owner)return null;
@@ -95,7 +99,7 @@ public static class LocalAdventureModule
         Volatile.Write(ref box.Name,LocalAdventureName.Named(profile.Name)?profile.Name:"");
         Volatile.Write(ref box.Value,level);
         if(notify is not null)await NotifyCapsulesAsync(notify,0,profile.CapsuleExperience,token);
-        return Progress(actor.Id,level,experience,profile.CapsuleExperience,capsuleProgress);
+        return (profile,Progress(actor.Id,level,experience,profile.CapsuleExperience,capsuleProgress));
     }
 
     internal static LocalAdventureView View(LocalAccountSnapshot account,LocalAdventureProfile profile,ILocalProficiencyCatalog? proficiency)
@@ -275,7 +279,13 @@ public static class LocalAdventureModule
                 case 1491:
                     var recipient=outcome.Account.Selected!;
                     await Notice(37,LocalActorProjection.Experience(context,recipient));
-                    await Notice(ProfileOpcode,Profile(View(outcome.Account,profile,context.Proficiency)));
+                    // 领取经验还会触发冒险团升级。概览和胶囊面板都使用提交后的同一份累计值。
+                    if(await ReadProgressAsync(context.Session,token) is {} updated)
+                    {
+                        profile=profile with {Experience=updated.Data.Experience,CapsuleExperience=updated.Data.CapsuleExperience};
+                        await Notice(ProfileOpcode,Profile(View(outcome.Account,profile,context.Proficiency)));
+                        await Notice(ProgressOpcode,updated.Body);
+                    }
                     await Ack(LocalMercenaryPackets.Reply(op,true));
                     await NotifyCapsulesAsync(context,packet.Sequence,profile.CapsuleExperience,token);
                     break;

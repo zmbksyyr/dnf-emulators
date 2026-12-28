@@ -119,6 +119,9 @@ public static partial class LocalEquipmentCraftRules
             || source.Count==0 || source.Attributes.PinnedForSort)
             throw new InvalidDataException("Guardian gem source is not the requested dedicated gem stack");
         var raw=target.Raw119.ToArray();
+        ushort encoded=checked((ushort)(source.Template.TemplateId-MedalGemBase));
+        if(BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(101+socket*2,2))==encoded)
+            throw new InvalidDataException("This guardian gem is already in the selected socket");
         uint family=source.Template.TemplateId/10;
         for(int i=0;i<4;i++)
         {
@@ -127,8 +130,7 @@ public static partial class LocalEquipmentCraftRules
             if(old>0 && (old+MedalGemBase)/10==family)
                 throw new InvalidDataException("Guardian gem shares the same attribute as another socket");
         }
-        BinaryPrimitives.WriteUInt16LittleEndian(raw.AsSpan(101+socket*2,2),
-            checked((ushort)(source.Template.TemplateId-MedalGemBase)));
+        BinaryPrimitives.WriteUInt16LittleEndian(raw.AsSpan(101+socket*2,2),encoded);
         inventory[inventory.IndexOf(target)]=target with {Raw119=raw.ToImmutableArray()};
         var debits=ImmutableArray.Create(new LocalAssetDebit(source.InstanceId,1,source));
         var next=LocalAssetMutations.PlanChange(account,LocalItemRules.WithItems(before,inventory),debits,[],new());

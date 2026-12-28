@@ -6,7 +6,7 @@ using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
-internal static class MedalCraftTests
+internal static partial class MedalCraftTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
@@ -14,6 +14,7 @@ internal static class MedalCraftTests
         yield return("Medal upgrade, guardian gem embed and both guild compound families plan and revalidate",Flow);
         yield return("Medal upgrade and compound commit through SQLite and survive a fresh read",Storage);
         yield return("Guild compound request with empty trailing slots reaches the craft owner",Request);
+        yield return("C823 worn guardian gems survive a native character update and SQLite reload",GemStorage);
     }
 
     private sealed class Capture:ICommandExecutor
@@ -126,6 +127,7 @@ internal static class MedalCraftTests
         var medal=LocalItemRules.All(after).Single(row=>row.Location==3&&row.Slot==32);
         Check.Equal((ushort)34,System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(medal.Raw119.AsSpan()[101..]));
         Check.Equal(1u,LocalItemRules.All(after).Single(row=>row.Slot==56&&row.Location==38).Count);
+        Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftRules.Plan(f.Account,after,Gem(0,90033,56),f.Catalog,f.Templates,0,78));
         Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftRules.Plan(f.Account,after,Gem(1,90032,57),f.Catalog,f.Templates,0,78));
         var firePlan=LocalEquipmentCraftRules.Plan(f.Account,after,Gem(2,90043,61),f.Catalog,f.Templates,0,79);
         var both=f.After(after,firePlan);
@@ -211,6 +213,18 @@ internal static class MedalCraftTests
         var socketWire=LocalMedalPackets.Inventory([LocalAssetsModule.ItemView(medal with {Location=38,Slot=0})]);
         Check.Equal((ushort)34,System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(socketWire.AsSpan(3+101)));
         Check.Equal((ushort)44,System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(socketWire.AsSpan(3+105)));
+        // C823 后 N14 成功显示的两颗珠子，不能被紧随其后的 N2 重建成空孔。
+        var equipment=LocalAssetsModule.EquipmentView(medal);
+        var native=LocalEquipmentPackets.NativeActorRow(equipment);
+        Check.Equal(LocalEquipmentPackets.NativeActorRowWidth+8,native.Length);
+        Check.Bytes(Convert.FromHexString("0000000008000000220000002C0000000005000000"),native[49..70]);
+        var empty=LocalEquipmentPackets.NativeActorRow(LocalAssetsModule.EquipmentView(worn));
+        Check.Bytes(new byte[8],empty[57..65]);
+        Check.Bytes(native[65..],empty[65..]);
+        var withEarlierBlock=(byte[])equipment.Raw119.Clone();
+        withEarlierBlock[60]=1;
+        var shifted=LocalEquipmentPackets.NativeActorRow(equipment with {Raw119=withEarlierBlock});
+        Check.Bytes(native[49..],shifted[53..]);
         return Task.CompletedTask;
     }
 

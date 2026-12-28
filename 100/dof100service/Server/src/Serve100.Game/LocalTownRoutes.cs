@@ -27,6 +27,7 @@ public interface ILocalTownRoutes
     bool RecordsRoomReturnFrom(ushort town, ushort area) => true;
     bool HasNpc(LocalCharacter character, LocalQuestNpcRangeTarget target) => false;
     bool HasQuestNpc(LocalCharacter character,uint npc) => false;
+    bool NearQuestNpc(LocalCharacter character,uint npc) => false;
     LocalTownPoint? RoomExit(ushort town, ushort area, byte level);
     LocalTownPoint? RoomEntry(ushort town, byte level) => null;
     LocalTownPoint? RoomEntry(ushort town, ushort area, byte level) => RoomEntry(town, level);
@@ -53,7 +54,8 @@ public static class LocalTownRules
     // Elvenguard doubles as the default exterior of Seria's room. Passing
     // through it must not displace an already qualified airship return.
     public static LocalTownPoint RoomOrigin(LocalCharacter character,ILocalTownRoutes routes)
-        =>character is {Town:38,Area:0,RoomReturnPoint:{Town:76,Area:0} saved}
+        =>character is {Town:92,Area:0}&&routes.LoginRoomReturnPoint(character) is {Town:92,Area:0} chantri
+            ?chantri:character is {Town:38,Area:0,RoomReturnPoint:{Town:76,Area:0} saved}
             &&routes.AllowsPosition(character,saved)?saved:Point(character);
     public static LocalTownPoint Point(LocalCharacter character) =>
         new(character.Town, character.Area, character.X, character.Y, character.Direction);

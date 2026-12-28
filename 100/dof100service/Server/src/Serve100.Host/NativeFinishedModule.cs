@@ -273,6 +273,9 @@ public static class NativeFinishedModule
             {
                 var flags=Sessions.GetOrCreateValue(context.Session);
                 lock(flags){flags.Bootstrap=false;flags.MiningSent=false;flags.TitlesSent=false;flags.FissureSent=false;flags.Selections++;}
+                if(context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is {} hero)
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2086,packet.Sequence,
+                        LocalFissureWatcherPackets.Balance(hero.Gameplay.Progression.WatcherGauge)),token);
             }
             if(result.Outcome=="LocalEntryTownLoading"&&OpeningTown(packet,context))
             {

@@ -210,7 +210,7 @@ public static class LocalExileModule
                 context.NativeChannelInformation?LocalActorProjection.Channel(context):(byte)0,0,character.Id,0,7,0,7,state.Mode,
                 new(0,0,0),new(0,0,create.Capacity,0,0,0,0,0,0,0,0,0,0,0,0),new(0,0,0,0,0,0,0),new(0,0,0,0,0,0,0,0,0));
             if(!await LocalSemiRaidParty.CreatedAsync(world,context,create,character.Id,token))
-                await Notice(context,packet,9,LocalPartyPackets.Self(view),token);
+                await LocalPartyWorldModule.SendSoloRosterAsync(context,packet.Sequence,character,LocalPartyPackets.Self(view),token);
             await Notify(context,packet,state,token);
             // 建队时先给出真实剩余次数；成品服在进城时下发，这里的时机是本服选择。
             await Counts(context,packet,state,token);

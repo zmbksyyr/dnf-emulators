@@ -35,6 +35,13 @@ public sealed partial class SqliteStateStore
             _=>throw new InvalidDataException("Unimplemented saved account premium type")
         };
         await rows.DisposeAsync();
+        if(db is NativeStorageSql.PlayersConnection)
+        {
+            using var diamond=db.StoreCommand();diamond.Transaction=transaction;
+            diamond.CommandText="SELECT until_utc FROM native_black_diamond WHERE account_id=(SELECT native_id FROM s9a1_accounts WHERE local_key=$account)";
+            BindAccount(diamond);
+            if(await diamond.ExecuteScalarAsync(token) is long until)state=state with {BlackDiamondExpiresAt=until};
+        }
         state=state with {CharacterSlotExpansion=slotExpansion,Services=await ReadCharacterServices(db,transaction,token)};
         using(var pass=db.StoreCommand())
         {
@@ -46,6 +53,24 @@ public sealed partial class SqliteStateStore
         }
         state=state with {Privilege=await ReadPrivilege(db,transaction,token)};
         LocalPremiumRules.Validate(state);return state;
+    }
+    // Older web GM builds wrote these grants only to native_premium. Reconcile by
+    // absolute deadline so a later shop renewal wins and restarts never add days.
+    private static void ImportGmPremiums(NativeSaveExport.Database sql)
+    {
+        sql.Execute("""
+            INSERT INTO s9a1_local_account_premium(account,premium_type,expires_at)
+            SELECT m.local_key,p.type,p.until_utc FROM native_premium p JOIN s9a1_accounts m ON m.native_id=p.account_id
+            WHERE p.type IN (22,27,84,97) AND p.until_utc BETWEEN 1 AND 253402300799
+            ON CONFLICT(account,premium_type) DO UPDATE SET expires_at=excluded.expires_at WHERE expires_at<excluded.expires_at;
+            INSERT INTO s9a1_local_account_character_services(account,slot,expires_at)
+            SELECT m.local_key,p.type-248,p.until_utc FROM native_premium p JOIN s9a1_accounts m ON m.native_id=p.account_id
+            WHERE p.type BETWEEN 249 AND 255 AND p.until_utc BETWEEN 1 AND 4294967295
+            ON CONFLICT(account,slot) DO UPDATE SET expires_at=excluded.expires_at WHERE expires_at<excluded.expires_at;
+            INSERT INTO native_black_diamond(account_id,until_utc)
+            SELECT account_id,until_utc FROM native_premium WHERE type=56 AND until_utc BETWEEN 1 AND 253402300799
+            ON CONFLICT(account_id) DO UPDATE SET until_utc=excluded.until_utc WHERE until_utc<excluded.until_utc;
+            """);
     }
     private static async Task SavePremium(SqliteConnection db,SqliteTransaction transaction,LocalAssetsSnapshot before,
         LocalAssetsSnapshot next,CancellationToken token)

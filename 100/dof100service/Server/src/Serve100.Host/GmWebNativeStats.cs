@@ -39,6 +39,9 @@ public sealed partial class GmWebService
                 UPDATE native_dungeon_fatigue SET used=0 WHERE character_id=@p0 AND replace(day,'-','')=@p1
                 """,i.Cid,progress["FatigueDay"]?.ToString()??"");
             int n=reset.ExecuteNonQuery();
+            using var extra=Command(db,tx,"DELETE FROM native_black_diamond_fatigue WHERE character_id=@p0 AND replace(day,'-','')=@p1",
+                i.Cid,progress["FatigueDay"]?.ToString()??"");
+            extra.ExecuteNonQuery();
             if(n==0&&(int?)progress["Fatigue"]<(int?)progress["FatigueLimit"])
                 throw new InvalidDataException("疲劳记录与角色当前周期不一致，未重置疲劳。");
             return new {message=n==0?"当前没有可重置的疲劳。":"当前周期已用疲劳已重置。"};

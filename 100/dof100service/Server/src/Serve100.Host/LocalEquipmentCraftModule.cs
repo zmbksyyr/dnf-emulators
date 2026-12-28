@@ -5,7 +5,7 @@ namespace Serve100.Host;
 
 public static class LocalEquipmentCraftModule
 {
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(LocalGmOperatorService? announcements=null)
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(LocalGmOperatorService? announcements=null,LocalPartyWorld? world=null)
     {
         // 原生打造请求体按加密块补齐，末尾槽位、模式与选项常为 0；按各解析器判定应用层长度。
         BodyProbes.Register(LocalEquipmentCraftPackets.UpgradeOpcode,new ParseBodyProbe(body=>LocalEquipmentCraftPackets.ReadUpgrade(body)));
@@ -18,17 +18,19 @@ public static class LocalEquipmentCraftModule
         BodyProbes.Register(LocalEquipmentCraftPackets.TextureOpcode,new ParseBodyProbe(body=>LocalEquipmentCraftPackets.ReadTexture(body)));
         BodyProbes.Register(823,new ParseBodyProbe(body=>LocalMedalPackets.ReadGem(body)));
         foreach(ushort opcode in new ushort[]{80,430,272,LocalEquipmentPurifyPackets.Opcode,205,1734,LocalEquipmentCraftPackets.InheritOpcode,LocalEquipmentCraftPackets.TextureOpcode})
-            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(opcode,announcements));
+            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(opcode,announcements,world));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,823),new MedalGemHandler());
     }
-    private sealed class Handler(ushort opcode,LocalGmOperatorService? announcements) : IFrameHandler
+    private sealed class Handler(ushort opcode,LocalGmOperatorService? announcements,LocalPartyWorld? world) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             LocalEquipmentCraftCommand command;
             try{command=Parse(packet);}catch(ProtocolException ex)
             {await Send(1,opcode,LocalEquipmentCraftPackets.Rejected(Error()));return new("LocalEquipmentCraftRejected",ex.Message);}
-            var effect=await context.Session.SubmitAsync(command,token);
+            var effect=opcode==80&&world!=null&&command.Method==LocalEquipmentCraftMethod.Reinforce
+                ?await world.SubmitUpgradeAsync(context.Session,command,token)
+                :await context.Session.SubmitAsync(command,token);
             var outcome=effect.Outcome as LocalEquipmentCraftOutcome??throw new ProtocolException("Crafting owner omitted its result");
             if(opcode==80 && outcome.Result?.Consumable is LocalEquipmentTicketKind.Forge or LocalEquipmentTicketKind.PortableForge)
                 command=command with {Method=LocalEquipmentCraftMethod.Forge};
@@ -42,6 +44,8 @@ public static class LocalEquipmentCraftModule
             if(outcome.Result is not {} result || outcome.Assets is not {} assets)
             {
                 await Send(1,opcode,LocalEquipmentCraftPackets.Rejected(Error()));
+                if(opcode==80&&world!=null&&!outcome.Replayed)
+                    await world.FinishUpgradeRoomAsync(context.Session,command,null,token);
                 if(opcode==LocalEquipmentCraftPackets.InheritOpcode)
                     await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
                         "继承失败，请检查两件装备的部位、等级、打造和锁定状态，以及背包中的继承装置。"));
@@ -62,7 +66,11 @@ public static class LocalEquipmentCraftModule
                 byte kind=result.Consumable is LocalEquipmentTicketKind.Reinforce or LocalEquipmentTicketKind.Amplify?(byte)1:(byte)0;
                 ack=LocalEquipmentCraftPackets.Upgraded(new(method,
                     command.List,command.Slot,result.MaterialSlot,result.MaterialRemaining,result.ConsumedProtectionSlot??-1,kind,result.PreviousLevel,result.ResultCode,result.NewLevel)
-                {Rewards=result.ResultCode==3?receipt.Grants.Select(grant=>new LocalEquipmentUpgradeReward(checked((short)grant.Slot),grant.TemplateId,grant.Granted)).ToArray():[]});
+                {
+                    ProtectionRemaining=result.ConsumedProtectionSlot is {} slot
+                        ?assets.Items.SingleOrDefault(row=>row.Location==0&&row.Slot==slot)?.Count??0u:0u,
+                    Rewards=result.ResultCode==3?receipt.Grants.Select(grant=>new LocalEquipmentUpgradeReward(checked((short)grant.Slot),grant.TemplateId,grant.Granted)).ToArray():[]
+                });
             }
             else if(opcode==LocalEquipmentPurifyPackets.Opcode)
             {
@@ -106,6 +114,8 @@ public static class LocalEquipmentCraftModule
                 if(wornDelta is not null)await Send(0,14,wornDelta);
                 if(actorDelta is not null)await Send(0,2,actorDelta);
                 if(appearanceDelta is not null)await Send(0,2,appearanceDelta);
+                if(opcode==80&&world!=null&&!outcome.Replayed)
+                    await world.FinishUpgradeRoomAsync(context.Session,command,result,token);
                 if(opcode is 80 or 430 or 1734 && command.Method!=LocalEquipmentCraftMethod.MedalUpgrade && announcements is not null && !outcome.Replayed)
                     await announcements.BroadcastEquipmentUpgradeAsync(command,outcome,token);
                 return new("LocalEquipmentCrafted");

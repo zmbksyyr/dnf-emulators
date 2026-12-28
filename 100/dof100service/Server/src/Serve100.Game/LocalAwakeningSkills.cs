@@ -88,7 +88,7 @@ public static class LocalAwakeningSkills
         var expected=Recover(original with {Gameplay=initialized},account.Premium,catalog,recovery.CheckedAt);
         // Replay the rest of the same initialization command, including a
         // possible day rollover. A generic update cannot copy an inactive page.
-        expected=LocalGameplayInitialization.RefreshDay(expected,recovery.Quests,recovery.CheckedAt);
+        expected=LocalGameplayInitialization.RefreshDay(expected,recovery.Quests,recovery.CheckedAt,account.Premium);
         if(recovery.InitializeDuel)expected=LocalSkillBuilds.InitializeDuel(original.Job,original.Level,expected,catalog);
         if(ReferenceEquals(expected.SkillStyles,old)||!LocalAssetsRules.SameAccountFacts(
             account with {Selected=original with {Gameplay=expected}},account with {Selected=next}))

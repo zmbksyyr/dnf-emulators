@@ -12,6 +12,7 @@ internal static class EquipmentCraftResourceTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Weapon reinforcement correction uses independent PVF rates, ordinary and portable attempts and tickets",EquipmentCraftTests.ReinforcementCorrection);
         yield return("Equipment craft native100 upgrade rows select weapon and100lv prices with staged float rounding",()=>Run(UpgradeQuotes));
         yield return("Equipment craft strict24 operand grammar rejects obsolete19 rows and ambiguous resource fields",()=>Run(UpgradeMalformed));
         yield return("Equipment craft forging probabilities floor materials and enforce weapon and maximum level",()=>Run(ForgeQuotes));
@@ -136,9 +137,13 @@ internal static class EquipmentCraftResourceTests
         var normal=catalog.QuoteUpgrade(equipment,10,LocalEquipmentCraftMethod.Reinforce);
         Check.Equal(1063800L,normal.Gold);Check.Equal(120u,normal.MaterialCount);
         Check.Equal(75000,normal.FailureWeight);Check.Equal(2,normal.PenaltyType);Check.Equal(3,normal.PenaltyLoss);
+        Check.Equal(1000,normal.CompensationStep);
+        Check.Equal(1000,catalog.QuoteUpgrade(equipment,11,LocalEquipmentCraftMethod.Reinforce).CompensationStep);
+        Check.Equal(0,catalog.QuoteUpgrade(equipment with {TargetEquipmentSlot=14},10,LocalEquipmentCraftMethod.Reinforce).CompensationStep);
         var destroyed=catalog.QuoteUpgrade(equipment,12,LocalEquipmentCraftMethod.Reinforce);
         Check.Equal(3,destroyed.PenaltyType);Check.Equal(11u,destroyed.DestroyRewards[3243]);
         var amplify=catalog.QuoteUpgrade(equipment,10,LocalEquipmentCraftMethod.Amplify);
+        Check.Equal(0,amplify.CompensationStep);
         Check.Equal(739200L,amplify.Gold);Check.Equal(3242u,amplify.MaterialId);Check.Equal(11u,amplify.MaterialCount);
         Check.Equal(60000,amplify.FailureWeight);Check.Equal(3,amplify.PenaltyType);
         Check.Equal(1u,amplify.DestroyRewards[3243]);Check.Equal(1u,amplify.DestroyRewards[3244]);
@@ -177,6 +182,13 @@ internal static class EquipmentCraftResourceTests
     private static void UpgradeQuotes()
     {
         var rules=LocalEquipmentCraftCatalog.ParseUpgradeRules(UpgradeText(),"normal","synthetic-normal");
+        Check.Equal(0,rules.Quote(Equipment(),10).CompensationStep);
+        var adjusted=LocalEquipmentCraftCatalog.ParseUpgradeRules(UpgradeText()+"\n[compensate value]\n11 1000 0 12 1000 0\n[/compensate value]\n","normal","test");
+        Check.Equal(0,adjusted.Quote(Equipment(),9).CompensationStep);
+        Check.Equal(1000,adjusted.Quote(Equipment(),10).CompensationStep);
+        Check.Equal(1000,adjusted.Quote(Equipment(),11).CompensationStep);
+        Check.Equal(0,adjusted.Quote(Equipment(),12).CompensationStep);
+        Check.Equal(0,adjusted.Quote(Equipment(14),10).CompensationStep);
         var weapon=rules.Quote(Equipment(),10);
         Check.Equal(11000,weapon.FailureWeight);Check.Equal(2,weapon.PenaltyType);Check.Equal(3,weapon.PenaltyLoss);
         Check.Equal(3037u,weapon.MaterialId);Check.Equal(110u,weapon.MaterialCount);

@@ -18,6 +18,20 @@ internal static class LocalDungeonFlow
         Func<ValueTask>? beforeMap=null)
     {
         var selected=outcome.Account.Selected ?? throw new ProtocolException("Dungeon result has no character");
+        if(context.ChannelId==LocalChannelCatalog.NormalFiendwarId||outcome.Run.Definition?.Id==LocalNormalFiend.Dungeon)
+        {
+            var run=outcome.Run;
+            var room=run.Room;
+            string blockers="";
+            if(packet.Opcode==45&&outcome.Result==LocalDungeonStatus.Rejected&&room!=null)
+            {
+                ushort first=LocalDungeonNavigation.ActorBase(run);
+                blockers=string.Join(',',room.Monsters.Select((m,i)=>(m,actor:checked((ushort)(first+i))))
+                    .Where(x=>x.m.BlocksRoom&&!run.DeadActors.Contains(x.actor)).Select(x=>$"{x.actor}/{x.m.Code}"));
+            }
+            await context.RecordResultAsync("NormalFiendRoute",
+                $"C{packet.Opcode}; channel={context.ChannelId}; town={selected.Town}/{selected.Area}; gate={run.Gate}; run={run.RunId}; dungeon={run.Definition?.Id}; map={room?.MapId}; phase={run.Phase}; result={outcome.Result}; reason={outcome.Reason}; blocking={blockers}");
+        }
         if(outcome.Run.Gate==LocalRubyCurse.Gate&&outcome.Assets is {} rubyAssets
             &&outcome.Result is LocalDungeonStatus.SelectorOpened or LocalDungeonStatus.EntryStarted)
             foreach(var projection in LocalRubyProjection.Packets(rubyAssets,outcome.Run))
@@ -126,6 +140,8 @@ internal static class LocalDungeonFlow
                 await Notice(120,LocalEntryPackets.TownScene());
                 if(outcome.Run.Gate!=LocalSirocoRun.Gate)await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(selected)));
                 await Notice(3,LocalDungeonPackets.State(selected.Id));
+                if(outcome.Run.Definition?.Id==LocalWisdomRules.Watcher)
+                    await Notice(2087,LocalFissureWatcherPackets.MemberBalance(selected.Id,selected.Gameplay.Progression.WatcherGauge));
                 if(outcome.Run.Definition?.SpiritHeaven is not null)
                 {
                     if(outcome.Run.SpiritTimedOut)await Notice(1477,LocalSpiritHeavenPackets.Timeout());
@@ -203,14 +219,14 @@ internal static class LocalDungeonFlow
 
     /// <summary>组队副本队员跟随进图：队员未发 C16，不回 ACK16；与 Oculus 自动进图相同先发 N27 激活加载场景。</summary>
     internal static async ValueTask SendFollowEntryAsync(LocalDungeonOutcome outcome,RouteContext context,CancellationToken token,
-        Func<ValueTask>? beforeMap=null)
+        Func<ValueTask>? beforeMap=null,bool selectorOpen=false)
     {
         if(outcome is not {Result:LocalDungeonStatus.EntryStarted or LocalDungeonStatus.EntryResumed,Apply:true}
             ||outcome.Run.Phase!=LocalDungeonPhase.Loading||outcome.Run.Definition is null)
             throw new ProtocolException("Party follower entry requires its committed loading run");
         await context.RecordResultAsync("LocalPartyDungeonFollowEntry",System.Text.Json.JsonSerializer.Serialize(new
             {outcome.Run.RunId,Dungeon=outcome.Run.Definition.Id,outcome.Run.Seed,outcome.Run.ActorFirst,outcome.Run.PartyMemberCount,UI="NOT_OBSERVED"}));
-        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,27,0,LocalDungeonPackets.SelectorPreparation47()),token);
+        if(!selectorOpen)await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,27,0,LocalDungeonPackets.SelectorPreparation47()),token);
         await SendEntryAsync(outcome,context,0,false,token,beforeMap);
     }
 

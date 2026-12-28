@@ -267,6 +267,7 @@ public static class LocalDungeonCombatModule
             var outcome=result.Outcome as LocalDungeonCombatOutcome??throw new ProtocolException("Unexpected delegated combat owner result");
             await context.RecordResultAsync("LocalDungeonCombat"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
                 {Source=LocalDungeonCombatRules.Source,Version=outcome.ProvenanceVersion,outcome.Run.RunId,outcome.Actor,outcome.PassiveObjectCode,
+                    Dungeon=outcome.Run.Definition?.Id,Map=outcome.Run.Scene?.MapId,ReportedActor=report.ActorKey,
                     report.ReportedOwnerKey,outcome.ExperienceAward,outcome.QuestChanged,outcome.Run.DungeonCleared,outcome.Reason,
                     DropRuleHash=outcome.DropRuleHash,Drops=outcome.Drops.Select(d=>new
                     {d.ObjectKey,d.SceneSlot,Template=d.Reward.Template?.TemplateId??d.Reward.Artifact?.TemplateId,Count=d.Reward.ItemCount,d.Reward.Gold,d.Reward.QualitySeed,d.Reward.Durability}),
@@ -331,6 +332,8 @@ public static class LocalDungeonCombatModule
                 if(outcome.Result==LocalDungeonCombatStatus.Accepted)
                 {
                     var character=outcome.Account.Selected!;
+                    if(outcome.WatcherGaugeChanged)
+                        bodies.Add((2087,LocalFissureWatcherPackets.MemberBalance(character.Id,character.Gameplay.Progression.WatcherGauge)));
                     if(outcome.Run is {Gate:37,DungeonCleared:true}&&context.Guilds is {} guilds)
                     {
                         await guilds.DungeonClearedAsync(character.Id,outcome.Run,token);

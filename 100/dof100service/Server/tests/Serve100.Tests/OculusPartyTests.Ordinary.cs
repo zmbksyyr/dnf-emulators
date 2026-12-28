@@ -20,6 +20,7 @@ internal static partial class OculusPartyTests
             await LocalEntryTests.Send(socket,12,create,sequence);
             Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,12,sequence)).Body);
             Check.Bytes(expected,(await LocalEntryTests.ReadExpected(socket,0,9,sequence)).Body);
+            Check.Bytes([1,1,0,100,0,0,0],(await LocalEntryTests.ReadExpected(socket,0,153,sequence)).Body);
             Check.True(f.Owner.Snapshot.Get<LocalOrdinaryPartyState>()!.Current(f.Account,f.Owner.Snapshot.Get<LocalChannelState>()));
             Check.Equal(facts,DatabaseImage(f.Database));
         }
@@ -43,6 +44,7 @@ internal static partial class OculusPartyTests
         await LocalEntryTests.Send(socket,12,changed,30);
         Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,12,30)).Body);
         await LocalEntryTests.ReadExpected(socket,0,9,30);
+        Check.Bytes([1,1,0,100,0,0,0],(await LocalEntryTests.ReadExpected(socket,0,153,30)).Body);
         string beforeLeave=DatabaseImage(f.Database);
         await LocalEntryTests.Send(socket,13,new byte[4],31);
         Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,13,31)).Body);

@@ -57,11 +57,21 @@ C205 的动作 0、1、2 均接受 14 字节前缀及可选名称。对齐尾须
 
 C80 的 method 0 为强化、1 为增幅、2 为锻造。method 0 的材料槽若为便携锻造炉或锻造券，按锻造结算，ACK80 回显原 method。C430 的 mode 0 接受 NPC 锻造、便携炉和固定锻造券，mode 1 仅接受便携炉。锻造不发强化成功提示。
 
-C80 的 `npcMaterial` 须为 `FFFF`。`protection` 为 `FFFF` 表示未选，使用保护券时填独立保护槽。仅 NPC 或便携器逐级强化、增幅且失败会破碎时可用匹配的保护券。三类固定等级券只允许提升对应等级，均不能搭配保护券。打造不要求满耐久，解封词条和原到期时间随装备保留。C80 非空请求被拒绝时共用错误码 19，客户端的等级提示无法单独证明等级不符，具体原因看 `LocalEquipmentCraftRejected` 的 `Reason`。
+普通强化直播由 C568 创建，C570 进入，C571 离开，C569 关闭。C572 为 `count U8, [template U32, amount U32] × count`，房间由观众会话确定。每项只允许出现一次，金币 0 单次 1–5,000,000，无色小晶块 3037 单次 1–1,000，见 `event/upgraderoom/upgraderoom.info`。提交后回 S572 `01` 和观众 N14。房内每项发 N501 `room U16, name Block, template U32, amount U32`，再发 N502 `room U16, 02, 0 U32, gold U32, 3037 U32, cubes U32`。初始和余额清零时仍须写两行。错误 3 用于未参与该房间的角色。
+
+C580 展示、C581 开始后，普通 C80 在同一装备实例上优先消耗房间余额，主播承担差额。材料全由房间支付时 ACK80 的材料槽为 FFFF。已结算的概率失败也扣费用，结算拒绝、取消或即时重放不重复扣。N498 同步结果，N502 刷新余额。观众离开不撤销捐赠，散房后剩余金额与材料消失。
+
+普通房间按 `[max spectator]` 允许 100 名观众，头像栏只显示前 23 名。C580 模板 0 或 FFFFFFFF 表示撤下，清除展示装备绑定。N506 取消时状态归 0 并保留装备。N498 结算后状态为 2，损坏则清空装备。中途进房时仅对正在强化的装备补发 N505，已结算的动作不会重播。
+
+观众装备预览需要两个通知。N504 在 0x143516110 更新房间的模板和强化等级。另发 N14 的 `list=30, count=1, slot=0`，0x1434345E0 按当前物品协议读取一行，交给 0x1420D6200 创建强化窗口的装备对象。该包没有房间号，只能发给当前房间的观众。中途加入按 N497、N502、N504、N14 的顺序补齐，正在强化时再发 N505。主播撤下时发 N504 并给观众发 N498 结果 3 清屏，列表 30 的空行不能清屏。捐赠扣款仍使用观众自己的 N14 普通背包列表 0。
+
+C80 的 `npcMaterial` 须为 `FFFF`。请求中 `protection` 为 `FFFF` 时，服务端按失败惩罚、保护券类型和使用条件自动选券。指定有效保护槽时优先使用指定券。固定等级券和锻造不能搭配保护券。打造不要求满耐久，解封词条和原到期时间随装备保留。C80 非空请求被拒绝时共用错误码 19，客户端的等级提示无法单独证明等级不符，具体原因看 `LocalEquipmentCraftRejected` 的 `Reason`。
 
 272本轮接确定单颗宝珠，selection=-1/0；593原生13B是附魔师店铺的owner U16/recipe U32/count U8/equipmentList U8/equipmentSlot U16/cardList U8/cardSlot U16，不等于普通卡片直接使用，本轮不挂该店铺路由。1734是智慧产物装备改造：space 0背包/3穿戴，material为材料所在普通背包槽，包体在9字节应用字段后按加密块补0，故9/12字节两种形式都接受，非零尾拒绝；不带NPC字段。改造阶段复用物品核心raw119[10]（与强化等级同址），客户端按装备资源显示为改造阶段。1734成功回包与80完全相同（method0、consumableKind0），损坏result3同样追加返还清单，因此可复用80的ACK编码与差异投影，但必须发送在class1/1734上。
 
-80成功ACK为`01,method U8,materialSlot I16,materialRemaining I32,protectionSlot I16,consumableKind U8,old U8,result U8,new U8,list U8,slot U16,extraSlot I16,[destroyRewards],npcMaterialSlot I16,npcMaterialRemaining I32,extra0 U8,extra1 U8`。固定27B；仅result3追加`count U8`及每条`slot I16,itemId U32,count I32`10B，因此损坏形式28+10×N。其他result没有这个count。未使用的extraSlot/npcMaterialSlot默认FFFF，末两字节保留0；不将未知字段命名成已证实业务。`consumableKind` 位于偏移 10，强化券和增幅券为 1，NPC、逐级便携器和锻造为 0。保护生效时 `result=2`、`new=0`，`protectionSlot` 填实扣的保护券槽位，N14 同步剩余数量或清槽。成功时不扣保护券，所有未消费保护券的结果均填 `FFFF`。材料余额取已提交的来源槽。
+ACK80 成功体为 `01,method U8,materialSlot I16,materialRemaining I32,additionalConsumableSlot I16,consumableKind U8,old U8,result U8,new U8,list U8,slot U16,extraSlot I16,[destroyRewards],protectionSlot I16,protectionRemaining I32,extra0 U8,extra1 U8`。固定 27 字节。仅 result 3 追加 `count U8` 及每条 `slot I16,itemId U32,count I32`，共 28 + 10 × N 字节。未用的 extraSlot 填 FFFF，末两字节保留 0。`consumableKind` 位于偏移 10，强化券和增幅券为 1，NPC、逐级便携器和锻造为 0。
+
+本版客户端在 0x1433E3057 读取偏移 8 的附加消耗品槽，0x1433E3CF7 会因该槽非空弹出 `dnf_35068`。本服将此槽固定为 FFFF。保护生效时，0x1433E3D33 读取尾段的保护券槽和扣除后的绝对余量。未破碎时这两个字段位于偏移 19、21。最后一张写实际槽和 0，未耗券写 FFFF 和 0。随后 N14 同步已提交的背包变化。材料余额同样取已提交的来源槽。
 
 430成功ACK共13B：`01,materialSlot I16,remaining I32,old U8,result U8,new U8,list U8,slot U16`，result0成功、1保留等级的概率失败。272成功ACK共4B：`01,targetList U8,targetSlot U16`。三条失败均使用公共`00,error U16`，没有成功尾。本服普通拒绝默认error19，详细原因写诊断；未逐项宣称原生提示文本匹配。80/430消费者读旧材料和旧目标，故先ACK；80随后只发已提交前后快照中变化的普通槽NOTI14及绝对金币，穿戴目标额外发该穿戴单槽14和Actor2，武器保留Mode0外观刷新。不得为80重发全量背包13或无关穿戴槽：原生03402231→03B24980→03B34E50会析构、清除并重建普通物品对象，使仍打开的强化窗口持有失效目标；同版实际反馈为下一次请求切到另一件装备。NOTI14普通清槽为119B行：slot U16@0、FFFFFFFF U32@2，其余零，消费者03418CE6..03418CF9只删除该槽。材料多栈耗尽逐槽清除，损坏返还复用原槽时发送该槽当前新行；即时重放复用同一快照差异，不再次扣费。430的普通NPC锻造沿用原背包13、穿戴14和Actor2投影。便携锻造炉和固定锻造券在ACK后沿用80的差量投影，只有固定券成功时允许新锻造等级跨级提升。272先绝对更新再ACK。
 

@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Serve100.Game;
+using Serve100.Protocol;
 
 namespace Serve100.Host;
 
@@ -38,6 +39,52 @@ public sealed partial class LocalPartyWorld
                 .Select(p=>new OnlinePeer(p.Actor,p.Name,p.Account,p.Channel,p.Session)).ToArray();
         }
         finally{_gate.Release();}
+    }
+
+    private bool GuildRosterPeer(Peer viewer,Peer subject)=>viewer.GuildRoster.Contains(subject.Id)
+        &&viewer.ChannelId==subject.ChannelId&&Usable(viewer)&&Usable(subject);
+
+    // C67/C140 的同频道右键菜单依赖本地角色表。先登记资料，只有实际同场景时才允许 N23 落地。
+    internal async ValueTask RegisterGuildRosterAsync(GameSession session,ushort actor,
+        IReadOnlyList<LocalGuildPackets.MemberRow> rows,CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            if(FindActor(actor) is not {} viewer||viewer.Session!=session||!Online(viewer)
+                ||GuildMembersOf?.Invoke(actor) is not {} members)return;
+            foreach(var row in rows)
+            {
+                if(!row.Online||row.Id==actor||row.Channel!=viewer.Channel||!members.Contains(row.Id)
+                    ||FindActor(row.Id) is not {} subject||!Online(subject)||subject.ChannelId!=viewer.ChannelId)continue;
+                viewer.GuildRoster.Add(subject.Id);
+                if(GuildRosterPeer(viewer,subject))await RegisterRemoteActorAsync(viewer,subject,token);
+            }
+        }
+        finally{_gate.Release();}
+    }
+
+    internal async ValueTask LeaveGuildRosterAsync(ushort actor,CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            if(FindActor(actor) is not {} member)return;
+            foreach(var other in _peers.Values)
+            {
+                if(other==member||other.Closed)continue;
+                await Forget(member,other);
+                await Forget(other,member);
+            }
+        }
+        finally{_gate.Release();}
+
+        async ValueTask Forget(Peer viewer,Peer subject)
+        {
+            if(!viewer.GuildRoster.Remove(subject.Id)||SameParty(viewer,subject)||SameScene(viewer,subject))return;
+            if(viewer.Known.Remove(subject.Id,out var known))
+                await SendFramesAsync(viewer,0,[(0,LocalPartyWorldPackets.ActorRemoveOpcode,ActorBody(known.Actor))],token);
+        }
     }
 
     /// <summary>向指定在线角色发送一帧；不在线返回 false。</summary>

@@ -143,7 +143,7 @@ internal sealed class LocalMainlineDungeonCatalog
         // Explicit quest subsets and legacy exclusions change the prepared gates
         // and maze graph even when the archive itself is the same.
         string key=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
-            new {Quests=questRows,Legacy=legacy.Order().ToArray(),WeiyangStory=1,RubyEpisode=1,SoldorosEpisode=1,GhentStory=1,AbaddonStory=1,DarkDimensionStory=1,OrdinaryVariants=1,StormLaneStory=1,WatcherStory=1,StandaloneMazes=2,RidableTeam=1,MonsterLevels=1,StoryLayers=1},SnapshotJson)));
+            new {Quests=questRows,Legacy=legacy.Order().ToArray(),WeiyangStory=1,RubyEpisode=1,SoldorosEpisode=1,GhentStory=1,AbaddonStory=1,DarkDimensionStory=1,OrdinaryVariants=1,StormLaneStory=1,WatcherStory=1,StandaloneMazes=2,RidableTeam=1,MonsterLevels=1,StoryLayers=2},SnapshotJson)));
         return resources.Cached("mainline-dungeon-catalog",key,()=>new CachedMainline(PrepareCore(resources,quests,legacy,questRows)))
             .Value.Bind(quests);
     }

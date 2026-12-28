@@ -87,7 +87,7 @@ public sealed partial class LocalEquipmentCraftCatalog
     };
 
     internal sealed record UpgradeRow(int WeaponFailure,int OtherFailure,int WeaponPenalty,int WeaponLoss,
-        int OtherPenalty,int OtherLoss,uint MaterialId,uint MaterialCount);
+        int OtherPenalty,int OtherLoss,uint MaterialId,uint MaterialCount,int WeaponCompensation=0);
 
     internal sealed record UpgradeRules(ImmutableArray<UpgradeRow> Rows,ImmutableArray<float> Type,
         ImmutableArray<float> Rarity,ImmutableArray<float> Rarity100,ImmutableArray<float> Cost,ImmutableArray<float> Cost100,
@@ -113,7 +113,8 @@ public sealed partial class LocalEquipmentCraftCatalog
             gold=CraftRound(gold*(level100?Rarity100:Rarity)[equipment.Rarity]);
             if(LevelCost.TryGetValue(Math.Min(currentLevel,18),out var weight))gold=CraftRound(gold*(weapon?weight.Weapon:weight.Other));
             return new(gold,row.MaterialId,row.MaterialCount,weapon?row.WeaponFailure:row.OtherFailure,
-                penalty,weapon?row.WeaponLoss:row.OtherLoss,DestroyRewards(equipment,currentLevel+1)){ResourceHash=ResourceHash};
+                penalty,weapon?row.WeaponLoss:row.OtherLoss,DestroyRewards(equipment,currentLevel+1))
+                {ResourceHash=ResourceHash,CompensationStep=weapon?row.WeaponCompensation:0};
         }
 
         internal ImmutableDictionary<uint,uint> DestroyRewards(LocalEquipmentCraftEquipmentDefinition equipment,int attemptedLevel)
@@ -167,6 +168,20 @@ public sealed partial class LocalEquipmentCraftCatalog
             uint material=(uint)CraftInt(values[at+14],int.MaxValue),count=(uint)CraftInt(values[at+15],int.MaxValue);
             if(material==0)throw new InvalidDataException("Equipment upgrade material is absent");
             rows.Add(new(failure,otherFailure,penalty,loss,otherPenalty,otherLoss,material,count));
+        }
+        // [compensate value] 按目标等级索引，后两列分别是武器、其他装备的补正权重。
+        if(tableName=="normal")
+        {
+            var compensation=CraftTokens(CraftField(script,"compensate value",true));
+            if(compensation.Length%3!=0)throw new InvalidDataException("Invalid reinforcement compensation table");
+            for(int at=0;at<compensation.Length;at+=3)
+            {
+                int target=CraftInt(compensation[at],rows.Count);
+                int step=CraftInt(compensation[at+1],100000);
+                if(target is not (11 or 12)||rows[target-1].WeaponCompensation!=0||CraftInt(compensation[at+2],100000)!=0)
+                    throw new InvalidDataException("Unsupported reinforcement compensation stage");
+                rows[target-1]=rows[target-1] with {WeaponCompensation=step};
+            }
         }
         var levelCost=ImmutableDictionary.CreateBuilder<int,(float Weapon,float Other)>();
         var costs=CraftTokens(CraftField(script,"cost weight by upgrade level",levelCostOptional));

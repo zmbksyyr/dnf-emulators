@@ -87,7 +87,7 @@
         });
         query.onkeydown = event => { if (event.key === "Enter") event.preventDefault(); if (event.key === "Escape") found.hidden = true; };
         const picker = el("div", "gm-gift-picker");
-        picker.append(query, found);
+        picker.append(query, found, el("small", "", "拆堆后最多 30 格，每 10 格分一封，金币只发一次。"));
         // 与批量发放里的内置预设是同一份清单，已有的物品改回预设数量。
         const preset = button("填入新人礼包", () => {
             for (const row of window.GmPresets.newcomer) {

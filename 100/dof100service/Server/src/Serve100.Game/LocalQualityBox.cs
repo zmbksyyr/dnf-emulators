@@ -81,10 +81,10 @@ public static class LocalQualityBoxRules
             ||character.Level<source.Template.MinimumLevel||character.Job>15||(source.Template.UsableJobs&(1<<character.Job))==0)
             throw LocalUseItemRules.Refuse("调整箱数量不足，或当前角色不能使用。");
         LocalMagicSealRules.ValidateState(target);
-        bool supported=LocalEquipmentCraftRules.Available(target)&&LocalEquipmentCraftRules.UpgradeShape(target);
+        // 调整只改原槽内的属性。UpgradeShape 检查装备锁，位置锁只影响整理，期限按下方的使用时间校验。
         if(target.Template.TemplateId!=targetTemplate||!SameTargetTemplate(target.Template,definition)
             ||target.Template.WornSlot is <12 or >25||target.Count!=1||target.InstanceId==Guid.Empty
-            ||!supported||!LocalItemRules.Position(target,before)
+            ||!LocalEquipmentCraftRules.UpgradeShape(target)||!LocalItemRules.Position(target,before)
             ||target.Slot>LocalItemRules.BagLastSlot(target,before))
             throw new InvalidDataException("Quality box requires complete equipment and validated option detail");
         if((mythologyBox||request.Opcode==1733)&&target.Attributes.Mythology is null)

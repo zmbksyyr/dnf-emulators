@@ -127,7 +127,7 @@ public sealed class LocalSemiRaidReconnect(ILocalAssetsStore store,Func<DateTime
             if(world is not null)await world.UpdateTownAsync(session,actor,token);
             var self=new LocalOculusPartySelfView(9999,c.Id,0,context.NativeChannelInformation?LocalActorProjection.Channel(context):(byte)0,
                 0,c.Id,0,type==7?(byte)7:(byte)5,0,type,hold.Mode,new(0,0,0),new(0,0,1,0,0,0,0,0,0,0,0,0,0,0,0),new(0,0,0,0,0,0,0),new(0,0,0,0,0,0,0,0,0));
-            await Send(9,LocalPartyPackets.Self(self));
+            await LocalPartyWorldModule.SendSoloRosterAsync(context,packet.Sequence,arrived,LocalPartyPackets.Self(self),token);
             switch(state)
             {
                 case LocalExileState x:

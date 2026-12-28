@@ -4,8 +4,10 @@ using Serve100.Protocol;
 namespace Serve100.Host;
 
 public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
-    Func<RouteContext,ushort,LocalAccountSnapshot,LocalAssetsSnapshot,CancellationToken,ValueTask> assetsProjection)
+    Func<RouteContext,ushort,LocalAccountSnapshot,LocalAssetsSnapshot,CancellationToken,ValueTask> assetsProjection,
+    ILocalTownRoutes? towns=null)
 {
+    private readonly ILocalTownRoutes? _towns=towns;
     private readonly ILocalQuestCatalog _quests=quests;
     private readonly Func<RouteContext,ushort,LocalAccountSnapshot,LocalAssetsSnapshot,CancellationToken,ValueTask> _assetsProjection=assetsProjection;
     public IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> entryRoutes)
@@ -120,9 +122,38 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
             }
             // 城镇移动/回房时再补一次：隐藏子任务的完成按钮常常要等一次位置变更才恢复。
             if(after.Phase==LocalEntryPhase.TownReady&&context.Session.Snapshot.Get<LocalDungeonState>() is null or {Phase:LocalDungeonPhase.Idle})
+            {
+                if(module._towns is {} routes&&context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} assets
+                    &&assets.Owner==after.OwnerGuid&&assets.Epoch==after.Epoch&&assets.CharacterId==current.Id
+                    &&NearbyHandIn(current,assets,module._quests,routes) is {} meeting)
+                {
+                    var progress=await context.Session.SubmitAsync(meeting,token);
+                    if(progress.Outcome is LocalGameplayOutcome {Result:LocalGameplayStatus.Progressed,Remaining:0,
+                            Account.Selected:{} updated,Assets:{} bag})
+                    {
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,33,packet.Sequence,
+                            LocalQuestsPackets.Triggered(meeting.Id,0)),token);
+                        await module.ProjectAsync(context,packet.Sequence,updated,bag,token);
+                        await context.RecordResultAsync("LocalQuestTownHandInMet",$"quest={meeting.Id}; town={current.Town}/{current.Area}");
+                    }
+                }
                 await AutoCompleteSatisfiedDeliveryChildren(module,context,packet.Sequence,token);
+            }
             return result;
         }
+    }
+    // 多件剧情材料已齐时，部分客户端没有交付菜单，也就没有 C33。靠近当前场景的目标
+    // 只提交会面，扣物、对话和领奖仍需玩家提交 C34。
+    internal static LocalQuestTriggerCommand? NearbyHandIn(LocalCharacter character,LocalAssetsSnapshot assets,
+        ILocalQuestCatalog quests,ILocalTownRoutes towns)
+    {
+        foreach(var (id,active) in character.Gameplay.Quests.Active)
+            if(!active.NpcMet&&!active.GmReady&&quests.Get(id) is {Kind:LocalQuestKind.SeekAndMeetNpc,Grade:"epic",
+                MinimumLevel:<=50,Parent:0,Materials.Length:>1,DestinationDungeons.IsEmpty:true,UnsupportedReason:null} quest
+                &&active.ObjectiveHash==quest.Hash&&towns.NearQuestNpc(character,checked((uint)quest.Data[^1]))
+                &&LocalQuestsRules.Remaining(character,assets,quest,quests)==512)
+                return new(id,0x10,0){HasExplicitTrigger=true};
+        return null;
     }
     // Delivery/clear-map children of a joint [quest clear] parent can finish their
     // server-owned objective without the client ever sending the hidden child's

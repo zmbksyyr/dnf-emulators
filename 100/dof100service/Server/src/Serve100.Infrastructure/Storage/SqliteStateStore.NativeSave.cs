@@ -41,6 +41,7 @@ public sealed partial class SqliteStateStore
         long cash=Wallet("SELECT cash FROM native_cash_wallet WHERE account_id=@p0");
         long points=Wallet("SELECT points FROM native_cash_points WHERE account_id=@p0");
         long eventPoints=Wallet("SELECT event_points FROM native_cash_points WHERE account_id=@p0");
+        bool diamond=Wallet("SELECT until_utc FROM native_black_diamond WHERE account_id=@p0")>DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         to.Execute("""
             UPDATE local_entry_accounts SET cera=@p0,event_cera=@p6,mileage=@p1,cargo_capacity=@p2,cargo_gold=@p3,
                 character_slot_expansion=MAX(character_slot_expansion,@p4) WHERE account=@p5
@@ -87,13 +88,14 @@ public sealed partial class SqliteStateStore
             var info=from.Read("""
                 SELECT p.level,p.experience,i.gold,s.capacity,x.town_id,x.area_id,x.x,x.y,x.direction,
                     coalesce(a.branch,1),coalesce(a.awakening,0),coalesce(a.change_count,0),
-                    coalesce(f.used,0),coalesce(replace(f.day,'-',''),'0'),k.state_json
+                    coalesce(f.used,0)+coalesce(b.used,0),coalesce(replace(f.day,'-',''),'0'),k.state_json
                 FROM native_progress p JOIN native_inventory i USING(character_id)
                 JOIN native_storage s USING(character_id) JOIN native_position x USING(character_id)
                 JOIN native_skills k USING(character_id)
                 LEFT JOIN native_advancement a USING(character_id)
                 LEFT JOIN native_dungeon_fatigue f ON f.character_id=p.character_id AND f.day=(
                     SELECT max(day) FROM native_dungeon_fatigue WHERE character_id=p.character_id)
+                LEFT JOIN native_black_diamond_fatigue b ON b.character_id=p.character_id AND b.day=f.day
                 WHERE p.character_id=@p0
                 """,r=>new {Level=checked((byte)r.GetInt32(0)),Exp=r.GetInt64(1),Gold=r.GetInt64(2),Capacity=r.GetInt32(3),
                     Town=r.GetInt32(4),Area=r.GetInt32(5),X=r.GetInt32(6),Y=r.GetInt32(7),Direction=r.GetInt32(8),
@@ -124,9 +126,10 @@ public sealed partial class SqliteStateStore
             }
             if(Doc("subjob") is {} subjob)profile=profile with {ExpertJob=NativeSaveExport.ReadExpertJob(subjob)};
             var state=states.GetValueOrDefault(sourceId)??throw new InvalidDataException("角色缺少任务记录。");
+            ushort fatigueLimit=diamond?(ushort)177:profile.Progression.FatigueLimit;
             var progress=profile.Progression with {Experience=(ulong)info.Exp,GrowType=grow,
                 Hp=checked((uint)stats.Get("hp_max")),Mp=checked((uint)stats.Get("mp_max")),
-                Fatigue=checked((ushort)Math.Max(0,profile.Progression.FatigueLimit-info.Used)),FatigueDay=info.Day};
+                FatigueLimit=fatigueLimit,Fatigue=checked((ushort)Math.Max(0,fatigueLimit-info.Used)),FatigueDay=info.Day};
             profile=profile with {Progression=progress,Quests=RestoreQuests(quests,state,id,warnings),ClassReplacementCount=(byte)info.Changes};
             var pointsRow=hasSidecar?from.Read("""
                 SELECT sp,tp,other_sp,other_tp FROM s9a1_skill_points_v1 s
@@ -149,7 +152,7 @@ public sealed partial class SqliteStateStore
                         warnings.Add($"角色 {id} 回转时 HP 或 MP 超过当前资源上限，已按上限恢复。");
                     profile=profile with {DuelSkills=extra.DuelSkills,QuestTicketCooldowns=extra.QuestTicketCooldowns,
                         Progression=progress with {Hp=Math.Min(extra.Hp,progress.Hp),Mp=Math.Min(extra.Mp,progress.Mp),
-                            LuckPoints=extra.LuckPoints,LuckPlayMinutes=extra.LuckPlayMinutes}};
+                            LuckPoints=extra.LuckPoints,LuckPlayMinutes=extra.LuckPlayMinutes,WatcherGauge=extra.WatcherGauge}};
                 }
             }
             profile=RestoreSkills(profile,info.Skills,unlocked,pointsRow,growth,skillCatalog,row.Job,info.Level,id,warnings,Doc("skill_point_bonus"));

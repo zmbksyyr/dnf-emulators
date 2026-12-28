@@ -143,6 +143,7 @@ public sealed partial class SqliteStateStore
                 DROP INDEX IF EXISTS s9a1_perf_weapon_account;
                 """);
             await RefreshPlayersAsync(db,tx,first,token);
+            ImportGmPremiums(sql);
             // Reconcile outside edits first, then move by UID through the normal two-way
             // save path so native_item, locks, expiry and the local projection stay together.
             BeginPlayersWrite(db,tx);

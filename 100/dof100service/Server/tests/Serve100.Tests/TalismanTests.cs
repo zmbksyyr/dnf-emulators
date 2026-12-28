@@ -6,6 +6,7 @@ using Serve100.Host;
 using Serve100.Infrastructure.Resources;
 using Serve100.Infrastructure.Storage;
 using Serve100.Protocol;
+using Serve100.Protocol.Native;
 
 namespace Serve100.Tests;
 
@@ -28,6 +29,8 @@ internal static class TalismanTests
         Check.True(LocalTalismanPackets.Read(1652,[0x41,1]).Slots[0]==321);
         Check.True(LocalTalismanPackets.Read(1652,[0x41,1,0,0,0,0]).Slots[0]==321);
         Check.Throws<ProtocolException>(()=>LocalTalismanPackets.Read(1652,[0x41,1,0,9]));
+        var retune=LocalTalismanPackets.Read(1818,Convert.FromHexString("2E718E40010000000055DE98001E009CFBFB050400"));
+        Check.True(retune is {Op:LocalTalismanOp.Retune,Slots:[30],Template:100400028,ToolSlot:4});
         var body=new byte[48];body[15]=3;body[19]=2;body[23]=80;body[25]=81;body[27]=82;
         var compound=LocalTalismanPackets.Read(1650,body);
         Check.True(compound is {Rarity:2,Family:0,Mode:0,Tool:0,ToolSlot:null}&&compound.Slots.SequenceEqual(new ushort[]{80,81,82}));
@@ -67,6 +70,17 @@ internal static class TalismanTests
 
     private static async Task Flow()
     {
+        bool previous=NativeGameCodec.Enabled;
+        try
+        {
+            NativeGameCodec.Enabled=true;
+            await NativeFlow();
+        }
+        finally{NativeGameCodec.Enabled=previous;}
+    }
+
+    private static async Task NativeFlow()
+    {
         const uint box=490014161,selectBox=490019755;
         using var resources=Pvf();
         var gifts=new LocalPvfGiftBoxCatalog(resources);
@@ -82,8 +96,8 @@ internal static class TalismanTests
         await SqliteStateStore.CreatePlayersAsync(path,old.Path,null,default);
         var store=SqliteStateStore.OpenPlayers(path,Path.GetDirectoryName(path)!);
         await store.InitializeLocalEntryAsync(default);
-        bool pinned=false;
-        var bootstrap=new Bootstrap(new LocalTalismanExecutor(store,catalog,new FoundationExecutor(),random:n=>pinned?0:Random.Shared.Next(n)));
+        int? draw=null;
+        var bootstrap=new Bootstrap(new LocalTalismanExecutor(store,catalog,new FoundationExecutor(),random:n=>draw??Random.Shared.Next(n)));
         await using var session=new GameSession(4,bootstrap);
         LocalAccountSnapshot account;
         using(var login=await store.PrepareLoginAsync(session.Id,default)){login.Commit();account=login.Proposed;}
@@ -92,7 +106,10 @@ internal static class TalismanTests
         {select.Commit();account=select.Proposed;}
         var before=await store.ReadAssetsAsync(account,default);
         var next=LocalAssetMutations.PlanChange(account,before,[],
-            materials.Select(id=>new LocalAssetGrant(Template(id),id==selectBox?1u:id==box?3u:id==LocalTalismanRules.RuneCompounder?2u:400u,new(0,0))).ToImmutableArray(),new(Gold:1_000_000));
+            materials.Select(id=>new LocalAssetGrant(Template(id),id switch
+            {
+                selectBox=>1u,LocalTalismanRules.RuneCompounder=>2u,LocalTalismanRules.Retuner=>3u,box=>4u,_=>400u
+            },new(0,0))).ToImmutableArray(),new(Gold:1_000_000));
         var selected=account.Selected!;
         using(var save=await store.PrepareGameplayChangeAsync(account,before,selected with {Level=100,
             Gameplay=selected.Gameplay with {Progression=selected.Gameplay.Progression with {GrowType=1}}},next,default))
@@ -156,6 +173,7 @@ internal static class TalismanTests
             var failed=await Send(op,body);
             Sql("DROP TRIGGER abort_stone;DROP TRIGGER abort_stone2;DROP TRIGGER abort_stone3");
             Check.True(failed.Outcome=="LocalTalismanPersistence"&&frames.Single(f=>f.Class==1).Body[0]==0,$"Rollback C{op}: {failed.Outcome} {failed.Detail}");
+            if(op==1818)Check.True(frames.All(f=>f.Opcode is not (13 or 14)));
             var rolled=await store.ReadTalismanRowsAsync(Owner(),true,default);
             Check.True(initial.Rows.Length==rolled.Rows.Length&&initial.Rows.All(x=>rolled.Rows.Any(x.Same))
                 &&LocalItemRules.SameAssets(initial.Assets!,rolled.Assets!));
@@ -221,28 +239,49 @@ internal static class TalismanTests
         rows=await Run(1650,Header().U8(0).U8(0).U32(3).U32(2).U16(80).U16(81).U16(82).Raw(new byte[4]).U32(0).U16(0).Bytes());
         Check.True(rows.Length==5&&Assets().Gold==gold-18000&&rows.Any(x=>x.Slot==80&&catalog.Rules.Find(x.Template) is {Family:0,Rarity:2 or 3}));
         rows=await Run(27,new PacketWriter().U16(0).U16(Slot(box)).U32(0).Bytes());
-        Check.True(rows.Length==6&&Count(box)==2&&frames.Select(f=>f.Opcode).SequenceEqual(new ushort[]{27,13,13})&&frames[0].Body.Length==160);
+        Check.True(rows.Length==6&&Count(box)==3&&frames.Select(f=>f.Opcode).SequenceEqual(new ushort[]{27,13,13})&&frames[0].Body.Length==160);
         ushort boxSlot=Slot(box);
         rows=await Run(44,new PacketWriter().U16(boxSlot).U8(0).U32(1).U32(box).U32(0).Bytes());
-        Check.True(rows.Length==7&&Count(box)==1);
+        Check.True(rows.Length==7&&Count(box)==2);
 
         // 重锻、调律只换孔位；兑换和升阶保留原实例与孔位。
         ushort stone=rows.First(x=>x.Slot<80&&x.Instance is "46-0").Slot;
         uint first0=stones[0].Template;
         rows=await Run(1766,Header().U32(Slot(LocalTalismanRules.RefineShard)).U32(stone).Bytes());
         Check.Equal(398L,Count(LocalTalismanRules.RefineShard));
-        rows=await Run(1818,Header().U16(stone).U32(first0).U16(Slot(LocalTalismanRules.Retuner)).Bytes());
-        // 客户端收到 ACK 时按背包里的工具是否用完来解除锁定，两份列表都要先到。
-        Check.True(frames.Select(f=>f.Opcode).SequenceEqual(new ushort[]{13,13,1818}));
-        var tuned=rows.Single(x=>x.Slot==stone&&x.List==46);
-        Check.True(Count(LocalTalismanRules.Retuner)==399&&tuned.Sockets.AsSpan(2,3).ToArray().Distinct().Count(x=>x is >=1 and <=5)==3);
-        // 抽到相同孔位时照常成功并扣材料。
-        pinned=true;
-        for(int i=0;i<2;i++)rows=await Run(1818,Header().U16(stone).U32(first0).U16(Slot(LocalTalismanRules.Retuner)).Bytes());
+        ushort tool=Slot(LocalTalismanRules.Retuner);
+        var retune=Header().U16(stone).U32(first0).U16(tool).Bytes();
+        // 连续重调、抽到相同孔位、最后一件清槽。结果窗读的必须是已提交的那一格。
+        for(int left=2;left>=0;left--)
+        {
+            draw=left==2?1:0;
+            rows=await Run(1818,retune);
+            var saved=rows.Single(x=>x.Slot==stone&&x.List==46);
+            Check.True(saved.Instance=="46-0"&&saved.Template==first0&&Count(LocalTalismanRules.Retuner)==left);
+            Check.True(saved.Sockets.AsSpan(2,3).SequenceEqual(left==2?new byte[]{2,3,4}:new byte[]{1,2,3}));
+            Check.True(frames is [{Class:0,Opcode:14},{Class:0,Opcode:14},{Class:1,Opcode:1818,Body:[1]}]);
+            var debit=frames[0].Body;
+            Check.True(debit is [0,1,0,..]&&debit.Length==156&&BinaryPrimitives.ReadUInt16LittleEndian(debit.AsSpan(3))==tool
+                &&BinaryPrimitives.ReadUInt32LittleEndian(debit.AsSpan(5))==(left==0?uint.MaxValue:LocalTalismanRules.Retuner)
+                &&BinaryPrimitives.ReadUInt32LittleEndian(debit.AsSpan(9))==left,$"C1818 tool slot {tool}, remaining {left}, bytes {debit.Length}");
+            var delta=frames[1].Body;
+            Check.True(delta is [46,1,0,..]&&delta.Length==156&&BinaryPrimitives.ReadUInt16LittleEndian(delta.AsSpan(3))==stone
+                &&BinaryPrimitives.ReadUInt32LittleEndian(delta.AsSpan(5))==first0&&delta.AsSpan(3+112,8).SequenceEqual(saved.Sockets.AsSpan()));
+            draw=null;
+            if(left==2)
+            {
+                // 工具有余量时，在同一会话立即打开其他道具。
+                await Run(27,new PacketWriter().U16(0).U16(Slot(box)).U32(0).Bytes());
+                Check.Equal(1L,Count(box));
+            }
+        }
+        Check.Equal("LocalTalismanRejected",(await Send(1818,retune)).Outcome);
+        Check.True(frames.Single(f=>f.Class==1).Body is [0,20,0]&&frames.All(f=>f.Opcode is not (13 or 14)));
+        draw=0;
         rows=await Run(1766,Header().U32(Slot(LocalTalismanRules.RefineShard)).U32(stone).Bytes());
-        pinned=false;
-        tuned=rows.Single(x=>x.Slot==stone&&x.List==46);
-        Check.True(Count(LocalTalismanRules.Retuner)==397&&tuned.Sockets.AsSpan(2,3).SequenceEqual(new byte[]{1,2,3}));
+        draw=null;
+        var tuned=rows.Single(x=>x.Slot==stone&&x.List==46);
+        Check.True(tuned.Sockets.AsSpan(2,3).SequenceEqual(new byte[]{1,2,3}));
         rows=await Run(1819,Header().U16(stone).U32(first0).Bytes());
         var stigma=rows.Single(x=>x.Slot==stone&&x.List==46);
         Check.True(catalog.Rules.Find(stigma.Template) is {Family:2,Rarity:3} exile&&exile.Skill==stones[0].Skill&&stigma.Instance==tuned.Instance

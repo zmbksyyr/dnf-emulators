@@ -83,6 +83,7 @@ public sealed record LocalDungeonCombatOutcome(LocalDungeonCombatStatus Result,L
     public LocalMaterialDelivery? MaterialDelivery {get;init;}
     public LocalPetGrowthNotification? PetGrowth {get;init;}
     public bool DungeonClearCommitted {get;init;}
+    public bool WatcherGaugeChanged {get;init;}
     public uint? PassiveObjectCode {get;init;}
     public ImmutableArray<LocalDungeonGroundDrop> Drops { get; init; }=[];
     public string DropRuleHash { get; init; }="";
@@ -1185,17 +1186,19 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
         }
         uint basis=removal||run.Definition.DisableExperience||monster.AiScriptIndex is not null||monster.HellPhase==8?0:experience.Reward(run.Definition,monster,run.RewardLevel);
-        uint award=LocalPremiumRules.GrowthExperience(account.Premium,basis,_time.GetUtcNow());
+        uint award=LocalPremiumRules.DungeonExperience(account.Premium,basis,_time.GetUtcNow());
         string input=LocalDungeonCombatRules.Input(account,run,room,actor,monster,report,experience.Hash,award,cleanupBoss,scriptProof,unattributed,summoned,stormProof);
         if(assets.Receipts.TryGetValue(key,out var prior))
         {
             if(!run.DeadActors.Contains(actor))
                 return Result(LocalDungeonCombatStatus.Rejected,actor,deathConflict);
-            // A duplicate C39 can cross a contract deadline. Recheck the same immutable death
-            // with the other possible award, then use only its previously committed result.
-            if(prior.Input!=input&&basis!=LocalPremiumRules.GrowthExperience(basis))
-                input=LocalDungeonCombatRules.Input(account,run,room,actor,monster,report,experience.Hash,
-                    award==basis?LocalPremiumRules.GrowthExperience(basis):basis,cleanupBoss,scriptProof,unattributed,summoned,stormProof);
+            // A duplicate C39 can cross either contract deadline. Only the original receipt pays.
+            for(int mask=0;prior.Input!=input&&basis!=0&&mask<4;mask++)
+            {
+                uint previous=LocalPremiumRules.DungeonExperience(basis,(mask&1)!=0,(mask&2)!=0);
+                if(previous!=award)input=LocalDungeonCombatRules.Input(account,run,room,actor,monster,report,experience.Hash,
+                    previous,cleanupBoss,scriptProof,unattributed,summoned,stormProof);
+            }
             if(prior.Input!=input)
             {
                 // NOTI38 may make the native client report its own complete C39
@@ -1347,6 +1350,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         // 智慧剧情层(PR#166)复用同一房间的多段层内收尾，按 DungeonCleared 判断一次性清房；
         // 其它房间仍按 ClearedRooms 去重。
         bool clear=LocalDungeonCombatRules.RoomCleared(nextRun,room)
+            &&!LocalDungeonNavigation.ThroneFinale(run.Definition!,room)
             &&(LocalWisdomStory.Loaded(run)?!run.DungeonCleared:!run.ClearedRooms.Contains((room.X,room.Y)))
             &&(!pendingKill||questTargetRemoval||!removal&&LocalQuestsRules.CompletesPendingMonsterKillInRoom(character,quests,run,room,monster.Code));
         if(clear)nextRun=nextRun with {ClearedRooms=nextRun.ClearedRooms.Add((room.X,room.Y))};
@@ -1363,6 +1367,10 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             :LocalProgressionRules.AddExperience(character.Job,character.Level,character.Stats,character.Gameplay.Progression,award,progression);
         uint actual=checked((uint)(change.Progression.Experience-character.Gameplay.Progression.Experience));
         if(dropPlan.Luck is {} luck)change=change with {Progression=change.Progression with {LuckPoints=luck.After}};
+        // 与死亡收据同事务。重放已在上面返回，脚本清场不按击杀发放。
+        if(!removal&&run.Definition.Id==LocalWisdomRules.Watcher&&run.Definition.WatcherPoints.TryGetValue(monster.Code,out int points))
+            change=change with {Progression=change.Progression with
+                {WatcherGauge=(int)Math.Min(run.Definition.WatcherCap,(long)change.Progression.WatcherGauge+points)}};
         var totals=nextRun.MonsterExperienceTotals.ToArray();
         int kind=Math.Min(monster.Type,(byte)3);totals[kind]=(uint)Math.Min(uint.MaxValue,(ulong)totals[kind]+actual);
         nextRun=nextRun with {MonsterExperienceTotals=totals.ToImmutableArray()};
@@ -1472,6 +1480,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             var accepted=new CommandEffect("LocalDungeonCombat",new LocalDungeonCombatOutcome(LocalDungeonCombatStatus.Accepted,
                 write.ProposedAccount,write.ProposedAssets,nextRun,actor,actual,questChanged,change.Level!=character.Level,true)
                 {Drops=ground,DropRuleHash=dropHash,QuestItemsChanged=!questDrop.Grants.IsEmpty,DungeonClearCommitted=dungeonClear,
+                    WatcherGaugeChanged=change.Progression.WatcherGauge!=character.Gameplay.Progression.WatcherGauge,
                     PetGrowth=growth?.Notification,Ozma=ozma,OzmaMailId=ozmaMailId,DarkBoard=darkBoard,DarkMailId=darkMailId,
                     ProvenanceVersion=stormCleanup?LocalStormLaneRules.SourceVersion(stormProof!):summoned is not null?LocalDungeonSummonRules.Version:unattributed?LocalDungeonCombatRules.UnattributedVersion:terminal?LocalDungeonScriptTerminal.SourceVersion(scriptProof!):report.GmAuthorized?LocalDungeonCombatRules.GmVersion:cleanup?LocalDungeonCombatRules.BossCleanupVersion:companion!=0?LocalDungeonCombatRules.CompanionVersion:LocalDungeonCombatRules.Version});
             return new("LocalDungeonCombat",Prepared:new LocalDungeonPreparedEffect(write,accepted,

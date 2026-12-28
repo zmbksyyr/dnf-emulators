@@ -87,6 +87,7 @@ internal static partial class LocalDungeonSettlementTests
         yield return("Wisdom story early layer TCP waits for committed death and preserves sequence",WisdomStoryDeferredTcp);
         yield return("Weiyang story 8720 boss kill settles over TCP without waiting for C117",()=>WeiyangSettlementTcp(false));
         yield return("Weiyang story 8720 early C117 settles once and later reports only replay",()=>WeiyangSettlementTcp(true));
+        yield return("Weiyang story 8720 cinematic DESTROY settles without C117",()=>WeiyangSettlementTcp(false,true));
     }
     private static Task Wire()
     {

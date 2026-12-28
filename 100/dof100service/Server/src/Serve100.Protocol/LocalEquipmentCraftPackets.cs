@@ -19,8 +19,7 @@ public sealed record LocalEquipmentUpgradeView(byte Method,byte List,ushort Slot
 {
     public short ExtraSlot { get; init; }=-1;
     public IReadOnlyList<LocalEquipmentUpgradeReward> Rewards { get; init; }=[];
-    public short NpcMaterialSlot { get; init; }=-1;
-    public uint NpcMaterialRemaining { get; init; }
+    public uint ProtectionRemaining { get; init; }
     public byte Extra0 { get; init; }
     public byte Extra1 { get; init; }
 }
@@ -128,11 +127,12 @@ public static class LocalEquipmentCraftPackets
     public static byte[] Upgraded(LocalEquipmentUpgradeView view)
     {
         if(view.PreviousLevel>31 || view.NewLevel>31 || view.ResultCode>3 || view.ConsumableKind>1
-            || view.MaterialRemaining>int.MaxValue || view.NpcMaterialRemaining>int.MaxValue
+            || view.MaterialRemaining>int.MaxValue || view.ProtectionRemaining>int.MaxValue
             || view.Rewards.Count>byte.MaxValue || (view.ResultCode!=3 && view.Rewards.Count!=0))
             throw new ProtocolException("Invalid equipment upgrade response");
+        // +8 是附加消耗品槽，填入具体槽会触发 dnf_35068。保护券槽和扣除后的数量在奖励列表之后。
         var w=new PacketWriter().U8(1).U8(view.Method).U16(unchecked((ushort)view.MaterialSlot)).U32(view.MaterialRemaining)
-            .U16(unchecked((ushort)view.ConsumedProtectionSlot)).U8(view.ConsumableKind).U8(view.PreviousLevel).U8(view.ResultCode)
+            .U16(ushort.MaxValue).U8(view.ConsumableKind).U8(view.PreviousLevel).U8(view.ResultCode)
             .U8(view.NewLevel).U8(view.List).U16(view.Slot).U16(unchecked((ushort)view.ExtraSlot));
         if(view.ResultCode==3)
         {
@@ -144,7 +144,7 @@ public static class LocalEquipmentCraftPackets
                 w.U16((ushort)reward.Slot).U32(reward.TemplateId).U32(reward.Count);
             }
         }
-        return w.U16(unchecked((ushort)view.NpcMaterialSlot)).U32(view.NpcMaterialRemaining).U8(view.Extra0).U8(view.Extra1).Bytes();
+        return w.U16(unchecked((ushort)view.ConsumedProtectionSlot)).U32(view.ProtectionRemaining).U8(view.Extra0).U8(view.Extra1).Bytes();
     }
     // Native0003248C/00032496 registers430 to03955DB0. Reads03955E76..03955ED0
     // match the reference raw IL. The consumer mutates the old material/target: ACK precedes refresh.
