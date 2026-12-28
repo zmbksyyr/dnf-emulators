@@ -28,7 +28,13 @@ public sealed partial class CharStore {
   if(gold<0 || goldCost<0 || GetGold(expected)<goldCost || (long)GetGold(expected)+gold-goldCost>int.MaxValue)return null;
   var craft=GetCraftState(expected);bool rolled=false;
   var inv=GetInventory(expected);var durability=GetDurability(expected);var special=GetTalismanItems(expected);
+  List<PetItem>? pets=null;
   foreach(var reward in rewards){if(reward.Count<=0)return null;
+   if(IsPetGrant(reward.Item)){
+    pets??=PetInventory.Read(expected);
+    if(!TryPlacePet(pets,reward.Item,reward.Count,out _))return null;
+    continue;
+   }
    if(IsTalisman(reward.Item))return null; // Talisman sockets require the dedicated generator.
    if(IsRune(reward.Item)){
     const int start=80,end=319;
@@ -38,13 +44,16 @@ public sealed partial class CharStore {
    bool gear=DungeonRewards.IsDropGear(reward.Item);int limit=DungeonRewards.StoryStackLimit(reward.Item);
    if(limit!=int.MaxValue && reward.Count>limit)return null;
    int existing=gear?-1:inv.FindIndex(i=>i.ItemId==reward.Item && (limit==int.MaxValue || i.Count<=limit-reward.Count));if(existing>=0){var old=inv[existing];inv[existing]=(old.Slot,old.ItemId,checked(old.Count+reward.Count));continue;}
-   var range=gear?(Start:9,End:64):CategoryRange(reward.Item);int slot=FirstFreeSlot(inv.Select(i=>i.Slot).ToHashSet(),range.Start,range.End);if(slot<0)return null;inv.Add((slot,reward.Item,reward.Count));if(gear){
+   if(gear && reward.Count!=1)return null;
+   var range=gear?(Start:9,End:32+GetExpansionExtraSlots(expected)):CategoryRange(reward.Item);int slot=FirstFreeSlot(inv.Select(i=>i.Slot).ToHashSet(),range.Start,range.End);if(slot<0)return null;inv.Add((slot,reward.Item,reward.Count));if(gear){
     durability[slot]=RepairCatalog.MaxDurability((int)reward.Item);
     craft[slot]=new CraftState(reward.Item,Quality:groundQuality!=0 && rewards.Count==1 ? groundQuality : DungeonRewards.NewQuality());
     rolled=true;
   }
   }
-  var json=WithInventory(expected.StateJson,inv);if(rolled)json=WithCraftState(json,craft);foreach(var item in durability)json=WithDurability(json,item.Key,item.Value);state=JsonNode.Parse(json)!.AsObject();if(gold>0||goldCost>0)state["gold"]=GetGold(expected)+gold-goldCost;state["talisman_inventory"]=JsonSerializer.SerializeToNode(special);if(key.StartsWith("raid-final:",StringComparison.Ordinal)||key.StartsWith("raid-p1:",StringComparison.Ordinal)){
+  var json=WithInventory(expected.StateJson,inv);
+  if(pets!=null)json=PetInventory.Write(json,PetInventory.NormalizeSeeds(pets));
+  if(rolled)json=WithCraftState(json,craft);foreach(var item in durability)json=WithDurability(json,item.Key,item.Value);state=JsonNode.Parse(json)!.AsObject();if(gold>0||goldCost>0)state["gold"]=GetGold(expected)+gold-goldCost;state["talisman_inventory"]=JsonSerializer.SerializeToNode(special);if(key.StartsWith("raid-final:",StringComparison.Ordinal)||key.StartsWith("raid-p1:",StringComparison.Ordinal)){
    if(state["raid_pending"] is not JsonObject pending || !pending.Remove(key))return null;
    if(pending.Count==0)state.Remove("raid_pending");
   }

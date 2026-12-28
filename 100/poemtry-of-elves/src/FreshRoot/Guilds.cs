@@ -74,6 +74,33 @@ public sealed class Guild
     public Dictionary<int,long> LastClearReward {get;set;}=new();
     public Dictionary<int,int> Clears {get;set;}=new();
     public Dictionary<int,Member> Members {get;set;}=new();
+    public List<Circle> Circles {get;set;}=new();
+    public int ScoreMonth {get;set;}
+    public int ScoreClears {get;set;}
+    public int PreviousRank {get;set;}
+    public int OlderRank {get;set;}
+    public int[] PreviousScores {get;set;}=new int[6];
+    public int NextCircle {get;set;}=1;
+    public sealed class Circle
+    {
+        public int Id {get;set;}
+        public int Leader {get;set;}
+        public string Name {get;set;}="";
+        public string Description {get;set;}="";
+        public string Access {get;set;}="";
+        public HashSet<int> Users {get;set;}=new();
+    }
+    public void LeaveCircle(int id)
+    {
+        foreach(var c in Circles)c.Users.Remove(id);
+        Circles.RemoveAll(c=>c.Leader==id || c.Users.Count==0);
+    }
+    public List<Envelope> Envelopes {get;set;}=new();
+    public sealed record Claim(string Account,string Name,int Amount,long When);
+    public sealed record Envelope(int Id,int Item,string Sender,int Shares,int Total,long Until,List<Claim> Claims)
+    {
+        public bool Available(string account,long at) => at<Until && Claims.Count<Shares && !Claims.Any(x=>x.Account==account);
+    }
     public HashSet<int> Applications {get;set;}=new();
     public Dictionary<int,string> ApplicationMessages {get;set;}=new();
     public Dictionary<int,long> ApplicationTimes {get;set;}=new();
@@ -123,6 +150,7 @@ public sealed partial class CharStore
     public sealed class GuildBook
     {
         public int Next {get;set;}=1;
+        public int NextEnvelope {get;set;}=1;
         public List<Guild> Guilds {get;set;}=new();
     }
     // 旧版本把 Member.Grade 写在 record 正文，JSON 往返后可能丢成 0；
@@ -200,9 +228,9 @@ public sealed partial class CharStore
                 case "decline":Need(g.Invitations.Remove(id));break;
                 case "approve":Need(staff&&peer!=null&&g.Applications.Contains(target));Join(g,peer!);break;
                 case "deny":Need(staff&&g.Applications.Remove(target));g.ApplicationMessages.Remove(target);g.ApplicationTimes.Remove(target);break;
-                case "leave":Need(!master&&g.Members.Remove(id));break;
+                case "leave":Need(!master&&g.Members.Remove(id));g.LeaveCircle(id);break;
                 case "kick":Need(staff&&target!=id&&target!=g.Master&&g.Members.ContainsKey(target)
-                    &&(master||!g.Members[target].Officer));g.Members.Remove(target);break;
+                    &&(master||!g.Members[target].Officer));g.Members.Remove(target);g.LeaveCircle(target);break;
                 case "promote":case "demote":case "transfer":
                     Need(master&&target!=id&&g.Members.ContainsKey(target));
                     g.Members[target]=g.Members[target] with{Officer=action=="promote",Grade=action=="promote"?(byte)2:(byte)4};

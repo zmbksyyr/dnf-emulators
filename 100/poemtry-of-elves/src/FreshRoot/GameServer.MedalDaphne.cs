@@ -63,7 +63,14 @@ public sealed partial class GameServer {
  }
  private async Task HandleDaphneBuyAsync(Stream stream,GameSession s,byte[] body,ushort responseOp=21){
   var before=s.Selected;CharStore.NpcBuyResult? result=null;
-  if(CurrentPlayer(s)&&(s.Phase=="Town"||s.Phase=="Dungeon"&&s.SettlementPublished&&s.StellaEncounter&&body.Length==17&&BitConverter.ToUInt32(body,12)==1601)&&body.Length==17&&body[16]==0){
+  if(responseOp==21 && body.Length==17 && BitConverter.ToUInt32(body,8)==280){
+   if(CurrentPlayer(s) && s.Phase=="Dungeon" && s.DungeonId!=0 && s.MapId!=0 && !s.PlayerDead &&
+      !s.SettlementStarted && body[16]==0 && BitConverter.ToUInt32(body,12)==0 && !EpicReplay(s,21,s.EpicSequence)){
+    result=_store.BuyRoomCube(before,BitConverter.ToUInt32(body),BitConverter.ToUInt32(body,4));
+    if(result!=null)RememberEpic(s,21,s.EpicSequence);
+   }
+  }
+  else if(CurrentPlayer(s)&&(s.Phase=="Town"||s.Phase=="Dungeon"&&s.SettlementPublished&&s.StellaEncounter&&body.Length==17&&BitConverter.ToUInt32(body,12)==1601)&&body.Length==17&&body[16]==0){
    uint item=BitConverter.ToUInt32(body,0),qty=BitConverter.ToUInt32(body,4),shop=BitConverter.ToUInt32(body,8),npc=BitConverter.ToUInt32(body,12);
    if(npc is 1601 or 100000827 or 100000828 or 100000830 || shop is >=100000387 and <=100000390){
        bool encounter=npc==1601&&shop==100000387&&StellaShopAvailable(s);
@@ -127,6 +134,10 @@ public sealed partial class GameServer {
   ack.AddRange(Packets.UpdateItem14(result.Slot,result.Item,rowCount).AsSpan(3).ToArray());ack.Add(0);
   await SendAsync(stream,s,1,responseOp,ack.ToArray(),"daphne-buy21");
   await SendCraftChangesAsync(stream,s,before);
+  if(CharStore.IsPetGrant(result.Item)){
+   await SendPetsAsync(stream,s);
+   await SendGuildBagAsync(stream,s,"npc-pet");
+  }
   if(result.Item==SummerNative.Goods){
       await SendAsync(stream,s,0,1720,[0,1,0,1],"stella-bought1720");
       await SendAsync(stream,s,0,1721,BitConverter.GetBytes(-1),"stella-reset1721");

@@ -193,7 +193,13 @@ public sealed partial class CharStore
         long grant = NpcShopGrantItem(item);
         int slot;
         string next;
-        if (MedalDaphne.Dedicated(grant))
+        if (IsPetGrant(grant))
+        {
+            var pets = PetInventory.Read(row);
+            if (!TryPlacePet(pets,grant,qty,out slot)) return null;
+            next = WithGold(WithInventory(PetInventory.Write(row.StateJson,PetInventory.NormalizeSeeds(pets)),inv), GetGold(row)-(int)goldCost);
+        }
+        else if (MedalDaphne.Dedicated(grant))
         {
             // 110: 公会勋章与守护珠进入专属背包 list38，不占主背包格。
             var bag = GetMedals(row);

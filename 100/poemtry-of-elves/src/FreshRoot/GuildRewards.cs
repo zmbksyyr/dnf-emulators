@@ -157,6 +157,7 @@ public sealed partial class CharStore
 
             own.Experience = unchecked(own.Experience + expGain);
             uint weeklyCap = GuildRewardRules.WeeklyContributionCap(level);
+            if(own.ScoreClears<int.MaxValue)own.ScoreClears++;
             own.WeeklyContribution = GuildRewardRules.AddCapped(own.WeeklyContribution, (uint)expGain, weeklyCap);
 
             uint beforeFunds = own.PublicFunds;
