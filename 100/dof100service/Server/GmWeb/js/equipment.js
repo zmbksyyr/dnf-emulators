@@ -384,11 +384,11 @@ $("#mail-form").onsubmit = async event => {
         try {
             if (!requests.has(broadcastKey)) requests.set(broadcastKey, {requestId:crypto.randomUUID(), ...broadcast});
             const reply = await api("mail-broadcast", requests.get(broadcastKey), 120000);
-            requests.delete(broadcastKey);
+            if (!reply.failed) requests.delete(broadcastKey);
             closeEquipment(true);
             window.GmSendScope.report(reply, label, count);
         } catch (error) {
-            if (error.notImplemented || error.confirmed && error.httpStatus < 500 && error.httpStatus !== 408) requests.delete(broadcastKey);
+            // 只有整批确认成功才释放请求号，避免重试时重复发奖。
             failure = error.message;
             $("#mail-state").textContent = failure;
             message(failure, error.notImplemented ? "warning" : "error", "邮件未发送");

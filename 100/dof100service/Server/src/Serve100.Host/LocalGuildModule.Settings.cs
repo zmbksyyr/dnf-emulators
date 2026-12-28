@@ -91,7 +91,7 @@ public sealed partial class LocalGuildService
         {
             if(requested)
                 messages.Add($"已开启自动入会：目标公会「{targetName}」"+(created?"（存档原本没有公会，已自动创建）":"")
-                    +(joined.Count>0?$"，本次新加入 {joined.Count} 个角色。":"，所有角色均已在公会中。"));
+                    +(joined.Count>0?$"，本次新加入 {joined.Count} 个角色。":"，本次没有新加入的角色。"));
             else messages.Add("已关闭自动入会。");
         }
         if(blockLeave is {} leave)

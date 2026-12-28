@@ -157,18 +157,20 @@ window.GmSend = (() => {
             text += " " + bad.slice(0, 3).map(row => row.name + "（" + (row.message || row.status) + "）").join("；") +
                 (bad.length > 3 ? " 等 " + bad.length + " 个" : "") + "。";
         }
+        if (reply?.failed) text += " 在本页以相同范围、物品和参数重试会复用请求号。请勿刷新后直接重发。";
         const tone = reply?.failed ? "warning" : "success";
         const title = reply?.failed ? (reply.delivered || reply.queued ? "部分发放失败" : "发放失败")
             : reply?.queued ? "等待投递" : "群发完成";
         message(text, tone, title);
     }
     async function sendBroadcast(item, count) {
-        const targets = scopeCounts()[scope] || 0;
+        const requestedScope = scope;
+        const targets = scopeCounts()[requestedScope] || 0;
         if (!targets) {
             message(scope === "online" ? "当前没有在线角色。" : "当前没有可发送的角色。", "warning", "没有目标");
             return false;
         }
-        const who = selected, target = identity(who), key = JSON.stringify(["broadcast", scope, item.id, count]);
+        const who = selected, target = identity(who), key = JSON.stringify(["broadcast", requestedScope, item.id, count]);
         if (preflights.has(key)) return false;
         preflights.add(key);
         let info;
@@ -177,8 +179,8 @@ window.GmSend = (() => {
         } catch (e) {
             if (!e.notImplemented) { message(e.message, "error", "不能发放"); return false; }
         } finally { preflights.delete(key); }
-        if (identity(selected) !== target || busy || !onlineMailReady || window.GmOperationActivity.pending()) {
-            message("收件角色或服务状态已改变，本次未发送。", "warning");
+        if (scope !== requestedScope || identity(selected) !== target || busy || !onlineMailReady || window.GmOperationActivity.pending()) {
+            message("发送范围、收件角色或服务状态已改变，本次未发送。", "warning");
             return false;
         }
         if (info?.grantable === false || (info?.kind === "equipment")) {
@@ -199,13 +201,12 @@ window.GmSend = (() => {
         busy = true;
         lock();
         try {
-            const reply = await api("mail-broadcast", {requestId, itemId:item.id, count, scope}, 120000);
-            broadcastRequests.delete(key);
+            const reply = await api("mail-broadcast", {requestId, itemId:item.id, count, scope:requestedScope}, 120000);
+            if (!reply.failed) broadcastRequests.delete(key);
             announceBroadcast(reply, item.name, count);
             return true;
         } catch (error) {
-            if (error.notImplemented || (error.confirmed && error.httpStatus < 500 && error.httpStatus !== 408))
-                broadcastRequests.delete(key);
+            // 本次请求被拒绝时，上次群发仍可能有部分角色已收到邮件。
             message(error.message, error.notImplemented ? "warning" : "error", error.notImplemented ? "未实现" : undefined);
             if (["gm_revision_changed","gm_account_online"].includes(error.reason)) await refresh();
             return false;
@@ -235,7 +236,7 @@ window.GmSend = (() => {
         } catch (e) {
             if (!e.notImplemented) { message(e.message, "error", "不能发放"); return false; }
         } finally { preflights.delete(key); }
-        if (identity(selected) !== target || busy || !onlineMailReady || GmOperationActivity.pending()) {
+        if (scope !== "current" || identity(selected) !== target || busy || !onlineMailReady || GmOperationActivity.pending()) {
             message("收件角色或服务状态已改变，本次未发送。","warning");
             return false;
         }

@@ -79,7 +79,6 @@ public sealed partial class GmWebService
         command.CommandText=$"""
             SELECT c.id,c.account,c.name,{slot} FROM {prefix}local_entry_characters c
             WHERE c.id BETWEEN 1 AND 65535 AND c.account<>@p0
-            ORDER BY {slot},c.id
             """;
         command.Parameters.AddWithValue("@p0",SqliteStateStore.AuctionBotAccount);
         using var reader=command.ExecuteReader();
