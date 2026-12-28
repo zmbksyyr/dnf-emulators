@@ -73,6 +73,8 @@ jobs:
           git config --global http.postBuffer 524288000
           git config --global http.lowSpeedLimit 1000
           git config --global http.lowSpeedTime 120
+          # 允许推送仅含 LFS 指针的提交（上游 LFS 对象缺失时不阻断镜像）
+          git config lfs.allowincompletepush true
 
           # 每条：LEVEL|DIR|UPSTREAM_URL
           # LEVEL = 一级目录，纯等级/版本号（60/70/85/86/90/95/100/110/115）
