@@ -30,7 +30,7 @@ const mailDeletable=row=>mailSelectable(row)&&(window.GmCopy?.active||row.deleta
 function filteredMail(){
     const query=mailEl("mail-query").value.trim().toLowerCase();
     return mailView.rows.filter(row=>(mailView.filter==="all"?!row.deleted:mailState(row)===mailView.filter)
-        &&[row.id,row.itemId,mailName(row)].join(" ").toLowerCase().includes(query));
+        &&[row.id,row.itemId,mailName(row),row.sender,row.senderCharacterId,row.senderCid,row.recipientName,row.recipientCharacterId,row.recipientCid].join(" ").toLowerCase().includes(query));
 }
 function mailBlocked(){
     return busy||!onlineAdminReady||mailView.loading||!!mailView.error||mailView.owner!==selected?.id||!mailDeleteOpen();
@@ -74,6 +74,14 @@ document.addEventListener("DOMContentLoaded",()=>{
     });
     renderMail();
 });
+// 邮件编号不展示；发件人与收件人分列显示，角色只显示 CID；GM 邮件发件人只显示 GM。
+function mailSenderText(row){
+    const name=row.sender==="S7 GM"?"GM":row.sender||"未知";
+    return row.senderSystem?name:name+" · CID "+(row.senderCid??"—");
+}
+function mailRecipientText(row){
+    return (row.recipientName||selected?.name||"未知")+" · CID "+(row.recipientCid??"—");
+}
 function renderMail(){
     const list=mailEl("mail-records"),matches=filteredMail();
     mailView.matched=matches.length;
@@ -91,7 +99,7 @@ function renderMail(){
     for(const key of ["pending","claimed"])mailEl("mail-"+key+"-count").textContent=mailView.rows.filter(row=>mailState(row)===key).length;
     if(mailView.loading||mailView.error||!rows.length){
         const tr=mailNode("tr"),td=mailNode("td",undefined,"mail-empty");
-        td.colSpan=7;
+        td.colSpan=8;
         td.append(mailNode("strong",mailView.loading?"正在读取邮件…":mailView.error?"邮件读取失败":mailView.rows.length?"没有匹配的邮件":"暂无邮件"),
             mailNode("p",mailView.error||(mailView.loading?"请稍候":mailView.rows.length?"试试其他状态或清空搜索条件。":"从发放物品或暖暖搭配房发送后，可在这里查看。")));
         tr.append(td);list.append(tr);
@@ -126,7 +134,9 @@ function renderMail(){
             button.type="button";button.dataset.mailDelete=row.id;button.onclick=()=>confirmMailDelete([row.id]);
             action.append(button);
         }
-        tr.append(mailNode("td",offset+index+1,"mail-ordinal"),pick,attachment,mailNode("td","#"+row.id,"mail-id"),mailNode("td",Number.isNaN(date.getTime())?"—":date.toLocaleString("zh-CN",{hour12:false}),"mail-date"),state,action);
+        const sender=mailNode("td",mailSenderText(row),row.senderSystem?"mail-party-sender mail-party-system":"mail-party-sender"),recipient=mailNode("td",mailRecipientText(row));
+        sender.title=sender.textContent;recipient.title=recipient.textContent;
+        tr.append(mailNode("td",offset+index+1,"mail-ordinal"),pick,attachment,sender,recipient,mailNode("td",Number.isNaN(date.getTime())?"—":date.toLocaleString("zh-CN",{hour12:false}),"mail-date"),state,action);
         list.append(tr);
     }
     window.updateMailControls();

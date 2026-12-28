@@ -151,9 +151,13 @@ $id = '31570003-' + ([guid]::NewGuid().ToString().Substring(9))
 
 `GmOperationsStore` 在玩家库中用 `CREATE TABLE IF NOT EXISTS` 维护赠送活动、领取记录、通关记录和名单，不改动存档版本。`LocalGmOperatorService.Events` 每 2 秒检查城镇中的在线角色，先占用领取名额，再把 `LocalGiftMailCommand` 提交到该角色的会话队列。邮件编号由活动和领取范围固定生成，中断后重试不会重发。
 
+「创号与上线赠送」页的「每日创建角色数量」是全服统一设置，存 `s9a1_gm_gift_settings`（0 表示不限制，最大 100），接口 `GET/POST /api/gifts/settings`。建角时 `SqliteStateStore.PrepareCreateAsync` 在同一事务里读取上限，并用 `s9a1_character_creation_daily` 按账号和北京时间 06:00 换日的日期累计创建次数；达到上限后 C5 返回 `LocalEntryDailyLimitReached`，由 `LocalEntryModule` 回建角专用失败体 `00 5F`（客户端原生公告“每天最多可创建2个新角色”），删除角色不回退次数。
+
 `GameSession.Published` 在通关状态首次提交，或打死过怪但未通关就离开该局时通知队列，由后台写记录并用 N118 模式 11（世界喇叭）播报，不占用游戏会话。通关用时取 `ClearElapsedMilliseconds`，放弃用时从 `StartedAtTimestamp` 算到离开。可续局的黑鸦之境和次元回廊保留进度时不算放弃；教学、命运和遗忘之地没有普通通关标记，也不算。直接断线不会触发。同队同一局由 `LocalPartyRunLog` 合成一条，名单取第一次有人离开或通关时的完整队伍。喇叭发送人用角色不会占用的编号，避免客户端扣除接收者自己的喇叭。
 
-接口：`/api/gifts`、`/api/gifts/{id}/delete`、`/api/gifts/{id}/claims`、`/api/clears`、`/api/clears/settings`、`/api/clears/delete`、`/api/drops/dungeons`、`/api/drops/dungeons/{id}/monsters`、`/api/drops/dungeons/{id}/items`、`/api/resources?ids=`。写请求沿用同源和 `X-GM-Request` 检查。
+接口：`/api/gifts`、`/api/gifts/settings`、`/api/gifts/{id}/delete`、`/api/gifts/{id}/claims`、`/api/clears`、`/api/clears/settings`、`/api/clears/delete`、`/api/drops/dungeons`、`/api/drops/dungeons/{id}/monsters`、`/api/drops/dungeons/{id}/items`、`/api/resources?ids=`。写请求沿用同源和 `X-GM-Request` 检查。
+
+网页 GM「物品发送」页除当前角色外，还可选择发送对象：**在线角色**、**全部角色**或**按账号首个角色位**（每个账号取角色位 `storage_slot` 最小的角色）。三者共用 `POST /api/mail-broadcast`（正文 `requestId`、`itemId`、`count`、`scope=online|all|accounts`，装备可带 `equipment`；`GmWebMailBroadcast.cs`）。服务端按范围读取 `local_entry_characters`（排除拍卖行机器人账号），逐角色复用 `GrantWebMailAsync` 投递并返回每个目标的 `Granted/Replay/Queued/Failed`。离线角色进入排队（`gm-mail-outbox`），回城后自动送达；在线可达的角色直接进邮箱。每个目标的操作号由 `requestId` 与角色号派生，同一请求重试只重放、不重复投递。非当前角色范围仅支持邮件发放：宠物/护石等直接入包物品、整套发放和批量发送仍只对当前角色开放。
 
 ### 倍率与次数
 

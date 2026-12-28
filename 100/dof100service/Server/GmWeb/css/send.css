@@ -53,3 +53,11 @@
     #content #stack-search button { font-size:13px; padding-inline:7px; }
     #content #stack-results .item-card-name { font-size:13px; }
 }
+
+/* 发送对象：当前角色 / 在线角色 / 全部角色 / 按账号首个角色位。 */
+#content #stack-search .send-recipient-bar { flex:1 0 100%; display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; min-height:30px; }
+#content #stack-search .send-recipient-bar label { display:inline-flex; align-items:center; gap:6px; font-size:13px; color:var(--text-muted); margin:0; white-space:nowrap; }
+#content #stack-search .send-recipient-bar select { width:auto; max-width:100%; min-height:29px; height:29px; font-size:13px; background-color:var(--canvas); }
+#content #stack-search .send-recipient-bar[data-scope]:not([data-scope=current]) select { border-color:var(--accent-border); color:var(--accent); }
+#content #stack-search .send-recipient-bar #send-recipient-hint { flex:1 1 240px; min-width:0; font-size:13px; color:var(--text-muted); overflow-wrap:anywhere; }
+#content #stack-search .send-recipient-bar[data-scope]:not([data-scope=current]) #send-recipient-hint { color:var(--accent); }

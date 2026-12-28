@@ -11,6 +11,7 @@ internal static class GmWebMailDeleteTests
     {
         yield return("GM web mail deletion preserves 63-bit IDs and requires complete claim flags",Input);
         yield return("GM web mail deletion uses the town owner, discards unclaimed attachments in one batch, rejects saved mail and commits only once",Online);
+        yield return("GM web mail records resolve player senders to character ID and CID and keep system senders unlabelled",Parties);
     }
 
     private static Task Input()
@@ -29,6 +30,24 @@ internal static class GmWebMailDeleteTests
             new {Gold=0,GoldClaimed=true,Deleted=false,Attachments=Array.Empty<int>()})));
         Check.True(!GmWebService.KnownMailState(JsonSerializer.SerializeToElement(
             new {Gold=0,GoldClaimed=true,Deleted=false,Saved=false,Attachments=new[]{new {Asset=new {}}}})));
+        return Task.CompletedTask;
+    }
+
+    private static Task Parties()
+    {
+        GmWebService.MailCharacterRef[] characters=[new(2,"1111","牛逼","2"),new(3,"2222","TestChar","7")];
+        var byName=characters.ToLookup(item=>LocalEntryRules.NameKey(item.Name),StringComparer.Ordinal);
+        var player=GmWebService.ResolveMailSender("牛逼","player:abc",byName);
+        Check.True(!player.System);Check.Equal(2L,player.CharacterId);Check.Equal("2",player.Cid);
+        var mixedCase=GmWebService.ResolveMailSender("testchar","player:xyz",byName);
+        Check.True(!mixedCase.System);Check.Equal(3L,mixedCase.CharacterId);Check.Equal("7",mixedCase.Cid);
+        var renamed=GmWebService.ResolveMailSender("已改名","player:def",byName);
+        Check.True(!renamed.System);Check.True(renamed.CharacterId is null);Check.True(renamed.Cid is null);
+        foreach(var (sender,key) in new[]{("S7 GM","gm-mail:abc"),("拍卖行","auction:1"),("素喃大会","tournament:2")})
+        {
+            var system=GmWebService.ResolveMailSender(sender,key,byName);
+            Check.True(system.System);Check.True(system.CharacterId is null);Check.True(system.Cid is null);
+        }
         return Task.CompletedTask;
     }
 

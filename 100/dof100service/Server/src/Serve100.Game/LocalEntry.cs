@@ -11,7 +11,7 @@ public enum LocalEntryStatus
     PendingQuestRejected, MotionSaved, TownAreaChanged, RoomReturned, TownAreaReplay, RoomReturnReplay, TownRouteUnavailable, DungeonMotionObserved,
     DuelChannelInfo, DuelChannelInfoUnavailable, DuelLoading, DuelReady, OptionsSaved, DuelMovementObserved, DuelArcadeEntrance, DuelAreaChanged,
     OculusSelectionUnavailable, OculusLoading, OculusReady, OculusMovementObserved, OculusAreaChanged, TutorialReturnEcho, RaidSelectionUnavailable, RaidMovementObserved, RaidAreaChanged,
-    Deleted, DeleteRejected
+    Deleted, DeleteRejected, DailyCreateLimitReached
 }
 public enum LocalChannelKind { Town, FreeDuel, RankedDuel, Oculus, Siroco, Ozma, Fiendwar, Prey }
 public sealed record LocalChannelState(LocalChannelKind Kind,bool Ready=false,LocalTownPoint? Position=null,
@@ -156,6 +156,7 @@ public interface ILocalEntryStore
 public sealed class LocalEntryLeaseException : Exception;
 public sealed class LocalEntryNameTakenException : Exception;
 public sealed class LocalEntryCapacityException : Exception;
+public sealed class LocalEntryDailyLimitException : Exception;
 public sealed class LocalEntryPersistenceException(string phase,Exception inner) : Exception("Local entry storage failed during "+phase,inner)
 { public string Phase { get; }=phase; }
 
@@ -610,6 +611,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
         catch(LocalEntryLeaseException){return Result(LocalEntryStatus.LeaseLost);}
         catch(LocalEntryNameTakenException){return Result(LocalEntryStatus.NameTaken);}
         catch(LocalEntryCapacityException){return Result(LocalEntryStatus.CapacityReached);}
+        catch(LocalEntryDailyLimitException){return Result(LocalEntryStatus.DailyCreateLimitReached);}
         catch(LocalEntryPersistenceException ex){return Result(LocalEntryStatus.PersistenceFailure,ex.Phase);}
     }
     private static CommandEffect Prepared(IPreparedLocalEntryWrite write,LocalAccountSnapshot before,LocalEntryStatus status,

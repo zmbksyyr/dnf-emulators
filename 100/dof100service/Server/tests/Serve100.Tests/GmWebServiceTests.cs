@@ -29,6 +29,62 @@ internal static class GmWebServiceTests
         yield return("GM web readiness follows database availability",WebReadiness);
         yield return("GM web skill reset checks the selected town owner and skill revision before refunding once",ResetSkills);
         yield return("GM web keeps exact native UID and CID separate from local operations and ignores stale mappings",NativeIdentity);
+        yield return("GM web mail broadcast selects online all or first slot per account",MailBroadcastTargets);
+        yield return("GM web mail broadcast derives stable per-character operations and parses grant bodies",MailBroadcastRequests);
+    }
+
+    private static Task MailBroadcastTargets()
+    {
+        GmWebService.BroadcastTarget[] targets=
+        [
+            new(9,"acct-a","甲二",2,false),
+            new(3,"acct-b","乙一",1,true),
+            new(4,"acct-b","乙零",0,false),
+            new(1,"acct-a","甲零",0,true),
+            new(7,"acct-c","丙零",0,false),
+        ];
+        Check.Equal("1,3",string.Join(",",GmWebService.SelectBroadcastTargets(targets,"online").Select(t=>t.Id)));
+        Check.Equal("1,4,7,3,9",string.Join(",",GmWebService.SelectBroadcastTargets(targets,"all").Select(t=>t.Id)));
+        // 按账号发送取每个账号角色位最小的角色，而不是角色号最小的。
+        Check.Equal("1,4,7",string.Join(",",GmWebService.SelectBroadcastTargets(targets,"accounts").Select(t=>t.Id)));
+        Check.Equal(0,GmWebService.SelectBroadcastTargets(targets,"current").Length);
+        Check.Equal(0,GmWebService.SelectBroadcastTargets(targets,"unknown").Length);
+        return Task.CompletedTask;
+    }
+
+    private static Task MailBroadcastRequests()
+    {
+        var request=Guid.NewGuid();
+        var first=GmWebService.BroadcastOperation(request,17);
+        Check.True(first!=Guid.Empty);
+        Check.Equal(first,GmWebService.BroadcastOperation(request,17));
+        Check.True(first!=GmWebService.BroadcastOperation(request,18));
+        Check.True(first!=GmWebService.BroadcastOperation(Guid.NewGuid(),17));
+        var stack=JsonSerializer.SerializeToElement(new {itemId=110,count=3});
+        Check.True(GmWebService.ParseMailGrant(stack,out var parsed) is null);
+        Check.Equal(110L,parsed.ItemId);Check.Equal(3L,parsed.Count);
+        Check.True(parsed is {Reinforcement:0,Forging:0,Amplification:0});
+        Check.Equal(1L,ParseMailGrantResult(JsonSerializer.SerializeToElement(new {itemId=110})).Count);
+        var gear=JsonSerializer.SerializeToElement(new {itemId=120,count=1,equipment=new {upgradeLevel=5,forgingLevel=2,amplifyType=3}});
+        Check.True(GmWebService.ParseMailGrant(gear,out var upgraded) is null);
+        Check.True(upgraded is {ItemId:120,Count:1,Reinforcement:5,Forging:2,Amplification:3});
+        foreach(var invalid in new object[]
+        {
+            new {itemId=0,count=1},new {itemId=110,count=0},new {itemId=110,count=1_000_001},
+            new {itemId=4294967296L,count=1},new {itemId=110,count=1,equipment=new {upgradeLevel=32}},
+            new {itemId=110,count=1,equipment=new {forgingLevel=9}},new {itemId=110,count=1,equipment=new {amplifyType=5}}
+        })
+        {
+            var body=JsonSerializer.SerializeToElement(invalid);
+            Check.True(GmWebService.ParseMailGrant(body,out _) is not null,invalid.ToString()??"");
+        }
+        return Task.CompletedTask;
+    }
+
+    private static GmWebService.MailGrantRequest ParseMailGrantResult(JsonElement body)
+    {
+        Check.True(GmWebService.ParseMailGrant(body,out var parsed) is null);
+        return parsed;
     }
 
     private static Task InventoryCategories()

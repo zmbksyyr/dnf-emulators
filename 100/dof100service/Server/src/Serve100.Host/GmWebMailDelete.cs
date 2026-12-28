@@ -44,6 +44,41 @@ public sealed partial class LocalGmOperatorService
 public sealed partial class GmWebService
 {
     private sealed record MailEntry(long Id,string? Issue,object Row);
+    internal sealed record MailCharacterRef(long Id,string Account,string Name,string? Cid);
+    internal sealed record MailSenderInfo(bool System,long? CharacterId,string? Cid);
+
+    // 玩家邮件的发件人是角色名，可反查角色 ID 与 CID；系统/活动/拍卖邮件发件人是机构标签。
+    internal static MailSenderInfo ResolveMailSender(string sender,string deliveryKey,ILookup<string,MailCharacterRef> charactersByName)
+    {
+        bool system=!deliveryKey.StartsWith("player:",StringComparison.Ordinal);
+        var match=system||string.IsNullOrWhiteSpace(sender)?null:charactersByName[LocalEntryRules.NameKey(sender)].FirstOrDefault();
+        return new(system,match?.Id,match?.Cid);
+    }
+
+    // 与 ReadCharacters 相同的本地角色 → 原生 CID 映射；玩家邮件的 Sender 是发件角色名，用它反查角色 ID 与 CID。
+    private (Dictionary<long,MailCharacterRef> ById,ILookup<string,MailCharacterRef> ByName) ReadMailCharacterRefs()
+    {
+        using var connection=Open();
+        string prefix=LocalTablePrefix(connection);
+        var source=AccountSource(connection,prefix);
+        string cid=source.HasRoster?"CAST(n.id AS TEXT)":"NULL";
+        string roster=source.HasRoster? """
+            LEFT JOIN s9a1_roster r ON r.local_id=c.id
+            LEFT JOIN character n ON n.id=r.native_id AND n.creation_id=r.creation_id AND n.account_id=a.uid
+            """ :"";
+        using var command=connection.CreateCommand();
+        command.CommandText=$"""
+            SELECT c.id,c.account,c.name,{cid}
+            FROM {prefix}local_entry_characters c JOIN ({source.Sql}) a ON a.account=c.account
+            {roster}
+            ORDER BY c.id
+            """;
+        using var reader=command.ExecuteReader();
+        var rows=new List<MailCharacterRef>();
+        while(reader.Read())
+            rows.Add(new(reader.GetInt64(0),reader.GetString(1),reader.GetString(2),reader.IsDBNull(3)?null:reader.GetString(3)));
+        return(rows.ToDictionary(item=>item.Id),rows.ToLookup(item=>LocalEntryRules.NameKey(item.Name),StringComparer.Ordinal));
+    }
 
     // A missing flag in legacy JSON cannot be interpreted as permission to delete.
     internal static bool KnownMailState(JsonElement mail)
@@ -60,6 +95,8 @@ public sealed partial class GmWebService
     private List<MailEntry> MailEntries(CharacterRow row)
     {
         List<MailEntry> entries=[];
+        var (charactersById,charactersByName)=ReadMailCharacterRefs();
+        string? recipientCid=charactersById.GetValueOrDefault(row.Id)?.Cid;
         using var document=JsonDocument.Parse(row.Gameplay);
         if(!TryGet(document.RootElement,"Mailbox",out var box)||!TryGet(box,"Mails",out var mails)
             ||mails.ValueKind!=JsonValueKind.Array)return entries;
@@ -95,11 +132,15 @@ public sealed partial class GmWebService
             string? issue=known?LocalGmDeleteMailRules.Refusal(state!.Mails[index],page!):"邮件状态不完整";
             bool selectable=issue==null;
             if(!ready)issue??="请用目标角色回到普通城镇，再刷新邮箱";
+            string sender=Text(mail,"Sender")??"";
+            var senderInfo=ResolveMailSender(sender,Text(mail,"DeliveryKey")??"",charactersByName);
             entries.Add(new(id,issue,new
             {
                 id=id.ToString(CultureInfo.InvariantCulture),revision=row.Revision.ToString(CultureInfo.InvariantCulture),
                 createdAt=Number(mail,"Created"),claimed,cancelled=false,itemId,listType=1,count,itemName="",gold,
-                sender=Text(mail,"Sender")??"",read=Flag("Read"),deleted=Flag("Deleted"),saved=Flag("Saved"),
+                sender,senderSystem=senderInfo.System,senderCharacterId=senderInfo.CharacterId,senderCid=senderInfo.Cid,
+                recipientName=row.Name,recipientCharacterId=row.Id,recipientCid,
+                read=Flag("Read"),deleted=Flag("Deleted"),saved=Flag("Saved"),
                 expired=false,expiresAt=(long?)null,growth=(object?)null,known,selectable,deletable=issue==null,refusal=issue
             }));
             index++;
