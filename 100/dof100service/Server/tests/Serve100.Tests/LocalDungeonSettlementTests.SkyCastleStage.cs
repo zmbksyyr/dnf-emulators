@@ -11,7 +11,8 @@ internal static partial class LocalDungeonSettlementTests
         // 第 6、7 个演员和已清过的另一房间同时分给 419、420，C46 回读错图。
         var stage=new LocalDungeonRoom(2,0,100001178,[
             new(109011615,99,0,false),new(109011617,99,0,false),new(109011616,99,0,false),new(109011000,99,0,false),
-            new(109011172,99,0),new(109011304,99,0),new(109011306,99,0),new(109011170,99,0),new(109011607,99,3)]);
+            new(109011172,99,0),new(109011304,99,0),new(109011306,99,0),new(109011170,99,0),new(109011607,99,3)])
+            {IndependentStage=true};
         var source=new LocalDungeonRoom(2,0,100001177,[
             new(109011616,99,0,false),new(109011615,99,0,false),new(109011617,99,0,false),new(109011000,99,0,false),
             new(1,99,0)]){CinematicLayer=stage};
@@ -21,6 +22,10 @@ internal static partial class LocalDungeonSettlementTests
         var f=await Seed("sky-castle-stage",source,quests:new LocalGameplayRulesTests.QuestCatalog(quest),dungeonId:100000326);
         var definition=f.Run.Definition! with {MazeIndex=5,BossX=2,BossY=0,Rooms=[source,later],
             QuestConnections=ImmutableHashSet.Create((ushort)12308),DisableDrops=true,DisableClearReward=true,UsesOrdinaryRewards=false};
+        // 地图编号本身不能把未标记的电影层变成战斗层。
+        var unmarked=source with {CinematicLayer=stage with {IndependentStage=false}};
+        Check.Throws<InvalidDataException>(()=>LocalDungeonNavigation.OrderedRooms(
+            definition with {Start=unmarked,Rooms=[unmarked,later]}));
         f.Run=f.Run with {Definition=definition,ActorFirst=414,Room=later,
             Visited=[(2,0),(2,1)],InitializedRooms=[(2,0),(2,1)]};
         Check.Equal((ushort)428,LocalDungeonNavigation.ActorBase(f.Run));

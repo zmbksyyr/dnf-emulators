@@ -65,7 +65,7 @@ async function test(page) {
     assert.equal(writes[0].body.days,12);
     assert.equal(writes[0].body.expectedUntil,0);
     assert.equal(writes[0].header,"1");
-    assert.match(await row(56).innerText(),/待重登/);
+    assert.doesNotMatch(await row(56).innerText(),/待重登/);
     await click(56,"renew");await get('[data-term="7"]').click();await confirm();
     assert.equal(writes[1].body.expectedUntil,now+12*day);
     assert.equal(writes[1].body.revision,"13");
@@ -86,8 +86,10 @@ async function test(page) {
     assert.match(await row(254).innerText(),/未开通/);
     assert.equal(new Set(writes.map(w=>w.body.requestId)).size,6);
     await get("#premium-account").selectOption("3");await row(56).waitFor();
-    assert.equal(await get("#premium-table button:enabled").count(),0);
-    assert.match(await get("#premium-notice").innerText(),/选角/);
+    assert.ok(await get("#premium-table button:enabled").count()>0);
+    assert.doesNotMatch(await get("#premium-notice").innerText(),/选角/);
+    await click(56,"open"); await confirm();
+    assert.equal(writes.at(-1).key,"characters/3/premium");
     assert.deepEqual(errors,[]);
 }
 (async()=>{

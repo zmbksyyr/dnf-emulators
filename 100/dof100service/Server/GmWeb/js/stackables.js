@@ -38,7 +38,7 @@ window.GmSend = (() => {
     function scopeSummary() {
         const counts = scopeCounts();
         if (scope === "online") return counts.online ? "向当前在线的 " + counts.online + " 个角色各发送一份。" : "当前没有在线角色。";
-        if (scope === "all") return counts.all ? "向本服全部 " + counts.all + " 个角色各发送一份，离线角色登录进城后送达。" : "当前没有可发送的角色。";
+        if (scope === "all") return counts.all ? "向本服全部 " + counts.all + " 个角色各发送一份，离线角色也直接入箱。" : "当前没有可发送的角色。";
         if (scope === "accounts") return counts.accounts ? "向 " + counts.accounts + " 个账号各发送一份，寄给每个账号的第一个角色位。" : "当前没有可发送的账号。";
         return "只发送给当前选中的角色。";
     }
@@ -251,24 +251,27 @@ window.GmSend = (() => {
         const special = ["creature","talisman"].includes(info?.grant);
         const slot = info?.grant === "talisman" ? "护石栏" : "宠物栏";
         if (special) {
-            if (!onlineAdminReady || selected.accountOnline) {
-                message("直接放入" + slot + "需要管理员权限，且账号须返回选角或退出游戏。","warning");
+            if (!onlineAdminReady || GmTarget.issue(selected)) {
+                message(GmTarget.issue(selected) || "直接放入" + slot + "需要管理员权限。","warning");
                 return false;
             }
             if (!confirm("把 " + item.name + " × " + count + " 直接放进「" + who.name + "」的" + slot + "？")) return false;
         }
-        const requestId = stackRequests.get(key) || crypto.randomUUID();
-        stackRequests.set(key,requestId);
         busy = true;
         lock();
         try {
             const base = "characters/" + who.id + "/";
-            const reply = special
-                ? await api(base + info.grant, {requestId,itemIds:[item.id],value:count,revision:selected.revision})
-                : await api(base + "stackable-mail", {requestId,itemId:item.id,count});
+            const route = !window.GmCopy?.active && info?.grant === "creature" ? "manage-items" : special ? info.grant : "stackable-mail";
+            if (!stackRequests.has(key)) {
+                const payload = route === "manage-items"
+                    ? await GmTarget.inventoryGrant(base, {action:"add", itemId:item.id, count, destination:0})
+                    : special ? {itemIds:[item.id], value:count, revision:selected.revision} : {itemId:item.id, count};
+                stackRequests.set(key, {...payload, requestId:crypto.randomUUID()});
+            }
+            const reply = await api(base + route, stackRequests.get(key));
             stackRequests.delete(key);
             if (special) {
-                message(reply.message || gmSaveText("已放进" + slot + "，重新进入角色后可见。","物品已写入存档，请在游戏中核对。"));
+                message(reply.message || gmSaveText("已放进" + slot + "。","物品已写入存档，请在游戏中核对。"));
                 await refresh();
             } else await afterMailDelivery(who, item.name, count, reply);
             return true;

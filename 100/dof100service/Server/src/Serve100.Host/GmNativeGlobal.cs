@@ -8,7 +8,7 @@ using Serve100.Infrastructure.Resources;
 
 namespace Serve100.Host;
 
-// The caller owns the offline database, the transaction and publication of the edited copy.
+// EditSaveAsync owns the transaction and publication of account changes.
 internal static partial class GmNativeGlobal
 {
     private const string Stored="仅更新原生存档，本服尚未接入对应玩法，未向游戏内推送。";
@@ -16,7 +16,7 @@ internal static partial class GmNativeGlobal
     private static readonly TimeSpan China=TimeSpan.FromHours(8);
 
     public static object? Handle(SqliteConnection db,SqliteTransaction tx,long uid,string route,
-        JsonElement? body,NameValueCollection query,LocalWisdomEquipmentCatalog? equipment)
+        JsonElement? body,NameValueCollection query,LocalWisdomEquipmentCatalog? equipment,Action<JsonObject>? rebaseOnlineTime=null)
     {
         var store=new Store(db,tx);
         try
@@ -26,12 +26,12 @@ internal static partial class GmNativeGlobal
                 "drop-rates"=>DropRates(store,body,equipment),
                 "event-center" when body==null=>Events(store,query,null,route),
                 "event-center/activities" or "event-center/activities/reset" or "event-center/pc-room"
-                    or "event-center/pc-room/reset" when body!=null=>Events(store,query,body,route),
+                    or "event-center/pc-room/reset" when body!=null=>Events(store,query,body,route,rebaseOnlineTime),
                 "guild-hall"=>Guild(store,query,body,false),
                 "guild-hall/finish-upgrade" when body!=null=>Guild(store,query,body,true),
                 "accounts/adventure" when body==null=>Adventure(store,uid),
-                "accounts/weekly-bindings"=>Weekly(store,uid,body,false),
-                "accounts/weekly-recommendations" when body==null=>Weekly(store,uid,null,true),
+                "accounts/weekly-bindings"=>Weekly(db,tx,store,uid,body,false),
+                "accounts/weekly-recommendations" when body==null=>Weekly(db,tx,store,uid,null,true),
                 _=>null
             };
         }

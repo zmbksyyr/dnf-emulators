@@ -20,7 +20,7 @@ public static class LocalRevivalModule
         foreach(ushort opcode in new ushort[]{40,41,42,132})
         {
             var key=new RouteKey(TransportKind.Game,PacketDirection.ClientToServer,1,opcode);
-            if(registered.Add(key))yield return new(key,new SerializedHandler(new Handler(oculus)));
+            if(registered.Add(key))yield return new(key,new SerializedHandler(new Handler(oculus,quests)));
         }
         // Preserve the full frame in diagnostics. The reference's length check
         // never made these reports an authoritative production reward source.
@@ -77,7 +77,7 @@ public static class LocalRevivalModule
             return result;
         }
     }
-    private sealed class Handler(ILocalOculusCatalog? oculus) : IFrameHandler
+    private sealed class Handler(ILocalOculusCatalog? oculus,ILocalQuestCatalog? quests) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -109,11 +109,12 @@ public static class LocalRevivalModule
                 &&context.Session.Snapshot.Get<LocalTownRecovery>() is {TutorialReturn:true,SelectorOnly:false} recovery
                 &&recovery.Current(outcome.Account))
                 return await LocalTutorialModule.ReturnAsync(outcome,recovery,context,packet.Sequence,token);
-            await SendAsync(outcome,context,packet.Sequence,packet.Opcode,token);
+            await SendAsync(outcome,context,packet.Sequence,packet.Opcode,token,quests);
             return new("LocalRevival"+outcome.Result,outcome.Reason);
         }
     }
-    public static async ValueTask SendAsync(LocalRevivalOutcome outcome,RouteContext context,ushort sequence,ushort opcode,CancellationToken token)
+    public static async ValueTask SendAsync(LocalRevivalOutcome outcome,RouteContext context,ushort sequence,ushort opcode,CancellationToken token,
+        ILocalQuestCatalog? quests=null)
     {
         await context.RecordResultAsync("LocalRevival"+outcome.Result,$"run={outcome.Run.RunId}; cycle={outcome.Run.DeathCycle}; reason={outcome.Reason}; UI=NOT_OBSERVED");
         if(outcome.Result==LocalRevivalStatus.Rejected)
@@ -146,7 +147,8 @@ public static class LocalRevivalModule
             // Start native teardown; actor/bag/skills restoration belongs to
             // the client's subsequent real town-position confirmation.
             var actor=LocalEntryModule.View(character);
-            if(context.Session.Snapshot.Get<LocalChannelState>() is {Kind:LocalChannelKind.Oculus or LocalChannelKind.Ozma or LocalChannelKind.Siroco or LocalChannelKind.Fiendwar or LocalChannelKind.Prey,Position:{} point})
+            var channel=context.Session.Snapshot.Get<LocalChannelState>();
+            if(channel is {Kind:LocalChannelKind.Oculus or LocalChannelKind.Ozma or LocalChannelKind.Siroco or LocalChannelKind.Fiendwar or LocalChannelKind.Prey,Position:{} point})
                 actor=actor with {Town=checked((byte)point.Town),Area=checked((byte)point.Area),X=point.X,Y=point.Y,
                     Direction=point.Direction,AreaState=0};
             if(opcode==42&&context.Session.Snapshot.Get<LocalTownRecovery>() is {OzmaRetreatDungeon:>0} retreat)
@@ -177,7 +179,11 @@ public static class LocalRevivalModule
                 await Notice(1330,LocalRaidPackets.GuideStatus(actor.Id));
                 return;
             }
-            await Notice(23,LocalEntryPackets.Area(actor));await Notice(24,LocalEntryPackets.Town(actor));
+            await Notice(23,LocalEntryPackets.Area(actor));
+            // N24 按任务完成表建场景，等 C35 恢复任务手册时 NPC 已经生成。
+            foreach(var p in LocalQuestsModule.ScenePackets(null,character,context.Session.Snapshot.Get<LocalAssetsSnapshot>(),channel,quests))
+                await Notice(p.Opcode,p.Body);
+            await Notice(24,LocalEntryPackets.Town(actor));
             if(character.Gameplay.Progression.WatcherGauge>0)
                 await Notice(2086,LocalFissureWatcherPackets.Balance(character.Gameplay.Progression.WatcherGauge));
             if(outcome.DeathReviveNotice)await Notice(32,LocalRevivalPackets.State(character.Id,true));

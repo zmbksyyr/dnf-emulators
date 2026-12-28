@@ -17,11 +17,33 @@ internal static partial class LocalWeiyangTests
     {
         yield return ("Weiyang 1782 compass selection and entry vectors from 042118",Wire);
         yield return ("Weiyang ordinary compass transfers once, preserves identity and rolls back both lists",Import);
+        yield return ("GM web Weiyang advertises only issuable compasses without PVF",GmCompass);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
         yield return ("Actual Weiyang C160 account compass boxes commit directly to list 48 and replay safely",Gift);
         yield return ("Actual Weiyang 1782 consumes one owned compass and enters floor one after durable commit",Entry);
+    }
+    private static Task GmCompass()
+    {
+        VerifyGmCompasses(null,4);
+        return Task.CompletedTask;
+    }
+    private static void VerifyGmCompasses(LocalWeiyangData? data,int expected)
+    {
+        var grants=new GmCompassCatalog(data);
+        var catalog=grants.Catalog;
+        Check.True(catalog.GetProperty("directOnly").GetBoolean());
+        Check.Equal(0,catalog.GetProperty("odds").GetArrayLength());
+        var ids=catalog.GetProperty("compasses").EnumerateArray().Select(row=>row.GetProperty("item").GetUInt32()).ToArray();
+        Check.Equal(expected,ids.Distinct().Count());
+        foreach(uint id in ids)
+        {
+            var ticket=grants.Create(id,99);
+            Check.True(ticket.Template==id&&ticket.Usable&&ticket.Slot==99);
+        }
+        Check.Throws<InvalidDataException>(()=>grants.Create(1,0));
+        if(data==null)Check.Throws<InvalidDataException>(()=>grants.Create(LocalWeiyangTicket.FirstTrial,0));
     }
     private static byte[] Ticket()
     {
@@ -149,6 +171,7 @@ internal static partial class LocalWeiyangTests
         }
         // 礼盒奖池含 6~9 阶以及不同权重的司南时，同样直接进专用栏。
         var data=LocalWeiyangCatalog.Load(resources)!.Data;
+        VerifyGmCompasses(data,656);
         foreach(var (id,lowest,highest) in new[]{(490017308u,490015177u,490015272u),(490022647u,490015277u,490015392u)})
         {
             var high=catalog.EnsureGiftBox(id)??throw new InvalidDataException($"Missing {id}: {catalog.GiftBoxUnavailableReasons.GetValueOrDefault(id)}");
@@ -339,7 +362,7 @@ internal static partial class LocalWeiyangTests
         var log=NullLogger<LocalGmOperatorService>.Instance;
         using var gm=new LocalGmOperatorService(Program.Work,new([]),log,route:_=>context);
         gm.Register(session);
-        Check.Equal("Rejected",(await gm.WeiyangLobbyAsync(c.Id,default)).Status);
+        Check.Equal("Rejected",(await gm.WeiyangLobbyAsync(account.Account,c.Id,default)).Status);
         Check.True(session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Town!=126);
         await Send(1782,new byte[32],"LocalWeiyangRejected",1782);
         context=context with {ChannelId=LocalChannelCatalog.WeiyangId,NativeChannelInformation=true};
@@ -349,13 +372,14 @@ internal static partial class LocalWeiyangTests
         var stale=new LocalGmSelection(session.Id,account.Account,c.Id,account.Epoch-1,null);
         Check.True((await session.SubmitAsync(new LocalWeiyangLobbyCommand(stale))).Outcome is LocalWeiyangOutcome {Status:"Lobby"});
         Check.True(frames.Count==0);
-        Check.Equal("Moved",(await gm.WeiyangLobbyAsync(c.Id,default)).Status);
+        Check.Equal("Rejected",(await gm.WeiyangLobbyAsync("other",c.Id,default)).Status);
+        Check.Equal("Moved",(await gm.WeiyangLobbyAsync(account.Account,c.Id,default)).Status);
         Check.True(frames.Select(f=>f.Opcode).SequenceEqual(new ushort[]{23,24}));
         account=session.Snapshot.Get<LocalAccountSnapshot>()!;
         Check.True(account.Selected is {Town:126,Area:2,X:356,Y:335,Direction:5});
         var saved=await store.ReadLocalEntryAsync(session.Id,account.Epoch,default);
         Check.True(saved.Selected is {Town:126,Area:2,X:356,Y:335,Direction:5});
-        Check.Equal("Moved",(await gm.WeiyangLobbyAsync(c.Id,default)).Status);
+        Check.Equal("Moved",(await gm.WeiyangLobbyAsync(account.Account,c.Id,default)).Status);
         Check.Equal(saved.Selected!.Revision,session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Revision);
         await Send(1782,Confirm(),"LocalWeiyangRejected",1782);
         await Send(1782,new byte[32],"LocalWeiyangSelected",1927,1926,1782);
@@ -386,7 +410,7 @@ internal static partial class LocalWeiyangTests
         Check.Equal(dungeon,BinaryPrimitives.ReadUInt32LittleEndian(frames[6].Body));
         Check.Equal(start,BinaryPrimitives.ReadUInt32LittleEndian(frames[7].Body.AsSpan(14)));
         var run=session.Snapshot.Get<LocalDungeonState>()!;
-        Check.Equal("Rejected",(await gm.WeiyangLobbyAsync(c.Id,default)).Status);
+        Check.Equal("Rejected",(await gm.WeiyangLobbyAsync(account.Account,c.Id,default)).Status);
         Check.True(run.Phase==LocalDungeonPhase.Loading&&run.Definition!.Rooms.Sum(r=>r.Monsters.Count(m=>m.NativeSpawnIndex!=null))==(second?25:21));
         Check.True(Sql("SELECT (SELECT count(*) FROM native_weiyang_instance WHERE list=48)+(SELECT count(*) FROM native_weiyang_compass)") is 0L);
         var current=session.Snapshot.Get<LocalAccountSnapshot>()!;

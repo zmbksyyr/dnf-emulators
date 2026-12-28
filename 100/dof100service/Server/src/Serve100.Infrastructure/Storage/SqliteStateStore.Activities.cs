@@ -226,6 +226,14 @@ public sealed partial class SqliteStateStore:ILocalWiseDnfLifeStore,ILocalFissur
     }
 
     private LocalWeeklyMissionState ReadWeekly(Db sql,long uid)
+        =>LocalWeeklyMissionRules.Visit(StoredWeekly(sql,uid),OnlineClock.GetUtcNow());
+
+    public static LocalWeeklyMissionState WeeklyForEdit(SqliteConnection db,SqliteTransaction tx,long uid,DateTimeOffset now)
+        =>LocalWeeklyMissionRules.CurrentWeek(StoredWeekly(new Db(db,tx),uid),now);
+    public static void SetWeeklyBindings(SqliteConnection db,SqliteTransaction tx,long uid,LocalWeeklyMissionState state)
+        =>WriteWeekly(new Db(db,tx),uid,state);
+
+    private static LocalWeeklyMissionState StoredWeekly(Db sql,long uid)
     {
         string? raw=AdventureDoc(sql,uid,WeeklyDomain);
         var doc=ActivityDocument(raw);
@@ -241,7 +249,7 @@ public sealed partial class SqliteStateStore:ILocalWiseDnfLifeStore,ILocalFissur
             LocalWeeklyMissionRules.Validate(result);
             return result;
         },WeeklyDomain);
-        return LocalWeeklyMissionRules.Visit(state,OnlineClock.GetUtcNow());
+        return state;
     }
     private static void SaveWeekly(SqliteConnection db,SqliteTransaction tx,LocalAccountSnapshot current,LocalWeeklyMissionPlan plan)
     {

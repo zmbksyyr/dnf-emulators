@@ -303,6 +303,7 @@ public sealed partial class GmWebService
                 if(AdventureHidden(domain,path))throw new InvalidDataException("该项不能单独修改，请重新读取页面。");
                 if(domain is AradDoc or ExpeditionDoc&&change.Value.ValueKind==JsonValueKind.Number)Whole(change,0,AdventureMaximum(domain,path));
                 SetLeaf(domain,doc,path,change.Value);
+                if(domain=="period_connection"&&path=="/OnlineSeconds")store!.RebaseOnlineTime(doc);
             }
             if(domain=="s9a1_aiolite_mining")CheckMining(doc);
             WriteDoc(db,tx,who.Uid,domain,doc,now);
@@ -386,11 +387,15 @@ public sealed partial class GmWebService
     /// <summary>执行一次改库：目标账号在线就在线改并推送，否则离线写。返回提示和是否已推送。</summary>
     private async Task<(T Result,bool Live,bool Shown)> EditSaveAsync<T>(string? account,Func<SqliteConnection,SqliteTransaction,T> apply,
         Action<SqliteConnection,SqliteTransaction>? local,IReadOnlySet<string> topics,CancellationToken token,
-        Func<SessionSnapshot,string?>? busy=null) where T:class
+        Func<SessionSnapshot,string?>? busy=null,long target=0) where T:class
     {
-        if(account!=null&&await operators.EditLiveAsync(account,store!,(db,tx)=>apply(db,tx),local,token,busy) is {} live)
-            return ((T)live.Result!,true,await operators.ProjectLiveEditAsync(live,topics,quests,fates,store!,AdventureRules));
-        return (await store!.EditOfflinePlayersAsync(apply,token,account,local),false,false);
+        var premiumSkills=topics.Contains("premium")?skillCatalog:null;
+        if(account!=null&&await operators.EditLiveAsync(account,store!,(db,tx)=>apply(db,tx),local,token,busy,premiumSkills,topics) is {} live)
+        {
+            bool active=live.Account.Selected is {} selected&&(target==0||selected.Id==target);
+            return ((T)live.Result!,active,active&&await operators.ProjectLiveEditAsync(live,topics,quests,fates,store!,AdventureRules));
+        }
+        return (await store!.EditOfflinePlayersAsync(apply,token,account,local,premiumSkills),false,false);
     }
 
     private async Task<IResult> SaveValues(long id,HttpContext context,CancellationToken token)=>await SaveGuard(id,async who=>
@@ -411,11 +416,12 @@ public sealed partial class GmWebService
             });
         bool local=changes.Any(c=>c.Key.Split(':')[0] is "wallet" or "character" or "fate");
         var (_,live,shown)=await EditSaveAsync(who.Account,(db,tx)=>{ApplySaveChanges(db,tx,who,changes);return "ok";},
-            local?(db,tx)=>ApplyLocalChanges(db,tx,who,id,changes):null,topics,token);
+            local?(db,tx)=>ApplyLocalChanges(db,tx,who,id,changes):null,topics,token,
+            target:changes.All(c=>c.Key.Split(':')[0] is "character" or "fate")?id:0);
         return JsonResult(new{success=true,live,message=SavedText(changes.Length,live,shown)});
     });
-    private static string SavedText(int count,bool live,bool shown)=>$"已保存 {count} 项。"+(!live?"账号不在线，下次进入游戏时生效。"
-        :shown?"已在线生效，无需下线；已打开的活动面板请重新打开。":"存档已更新，游戏画面未确认刷新，请切换一次场景。");
+    private static string SavedText(int count,bool live,bool shown)=>$"已保存 {count} 项。"+(!live?"进入角色时将读取最新存档。"
+        :shown?"在线状态已同步。":"存档已更新，游戏画面未确认刷新，请先核对当前状态。");
 
     private async Task<IResult> SaveGuard(long id,Func<Identity,Task<IResult>> action)
     {
@@ -519,6 +525,9 @@ public sealed partial class GmWebService
             if(changed!=1)throw new InvalidDataException("该行已不存在，请重新读取。");
             return "ok";
         },null,name.StartsWith("native_adventure",StringComparison.Ordinal)?new HashSet<string>{"adventure"}
+            :name=="native_black_diamond"?new HashSet<string>{"premium"}
+            :name=="native_talisman_instance"?new HashSet<string>{"talisman"}
+            :name is "native_weiyang_instance" or "native_weiyang_compass"?new HashSet<string>{"weiyang"}
             :name=="native_account_doc"?SaveDocs.Select(row=>row.Topic).ToHashSet():new HashSet<string>(),token);
         return JsonResult(new{success=true,live,message=SavedText(1,live,shown)});
     });

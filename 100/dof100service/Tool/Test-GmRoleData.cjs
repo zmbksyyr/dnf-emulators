@@ -34,10 +34,22 @@ async function check(browser) {
     const select=id=>page.evaluate(id=>DNF100GMContext.selectCharacter(id),id);
     await page.goto("http://gm.test/#inventory");
     assert.equal(new URL(page.url()).hash,"#overview");
-    await page.locator(".sim-equipped").getByText("佩剑7").waitFor();
+    await page.locator('.bag-window [data-inventory-key="3:12"][title*="佩剑7"]').waitFor();
+    await page.locator(".vault-preview").waitFor();
+    const picker=await page.locator("#gm-targets").elementHandle();
+    const roleStyle=()=>picker.evaluate(root=>{
+        const row=root.querySelector(".gm-target-role.active"), mark=row.querySelector(".gm-target-no");
+        return [root===document.getElementById("gm-targets"),getComputedStyle(row).display,
+            getComputedStyle(mark).backgroundImage,mark.offsetWidth,row.offsetHeight];
+    });
+    const overviewStyle=await roleStyle();
+    assert.equal(overviewStyle[1],"grid");
+    assert.match(overviewStyle[2],/class-portraits\.png/);
+    assert.equal(overviewStyle[3],38);
+    assert.ok(await page.locator(".arad-sidebar .tool-navigation").isVisible());
     await page.waitForFunction(()=>document.querySelector('.arad-metric[data-progress-action=set-sp] strong').textContent==="7");
     assert.deepEqual(reads.sort(),["7/inventory","7/progress"]);
-    assert.equal(await page.locator('.arad-metric[data-tone=exp]').isDisabled(),true);
+    assert.equal(await page.locator('.arad-metric[data-tone=exp]').isEnabled(),true);
     assert.equal(await page.locator('.arad-metric[data-tone=gold]').isEnabled(),true);
     assert.equal(await page.locator("#inventory-grid .inventory-tile").count(),1);
     await page.click("[data-inventory-view=grid]");
@@ -45,6 +57,7 @@ async function check(browser) {
     assert.equal(reads.length,2);
     await go("mail");
     await page.locator("#mail-records").getByText("信件7").waitFor();
+    assert.deepEqual(await roleStyle(),overviewStyle);
     await select(8);
     await page.locator("#mail-records").getByText("信件8").waitFor();
     assert.deepEqual(reads.slice(2),["7/mail","8/mail"]);
@@ -53,21 +66,13 @@ async function check(browser) {
     await page.click("[data-inventory-view=list]");
     await page.locator("#inventory-grid.is-list").getByText("佩剑8").waitFor();
     await page.click("[data-inventory-view=simulation]");
-    await page.locator(".sim-equipped").getByText("佩剑8").waitFor();
+    await page.locator('.bag-window [data-inventory-key="3:12"][title*="佩剑8"]').waitFor();
     await page.waitForFunction(()=>document.querySelector('.arad-metric[data-progress-action=set-sp] strong').textContent==="8");
     assert.deepEqual(reads.slice(4).sort(),["8/inventory","8/progress"]);
     const reset=page.locator('.progression-actions [data-progress-action="reset-skills"]');
     await reset.click();
-    await page.locator("#progression-status").filter({hasText:"未开放离线洗点"}).waitFor();
-    assert.equal(await page.locator("#progression-submit").isDisabled(),true);
-    await page.keyboard.press("Escape");
-    data.status.offlineProgression=true;
-    await page.evaluate(()=>refresh());
-    assert.equal(await page.locator('.arad-metric[data-tone=exp]').isEnabled(),true);
-    await reset.click();
     await page.locator("#progression-submit:enabled").waitFor();
     await page.keyboard.press("Escape");
-    delete data.status.offlineProgression;
     roster.characters[1].online=true;
     await page.evaluate(()=>refresh());
     assert.equal(await page.locator('.arad-metric[data-tone=exp]').isEnabled(),true);

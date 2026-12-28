@@ -2,11 +2,17 @@ using System.Text.Json;
 
 namespace Serve100.Game;
 
-public sealed record LocalGmLevelGrantCommand(string Account,ushort Character,byte Level,Guid OperationId,string Reason) : SessionCommand;
-public sealed record LocalGmExperienceGrantCommand(string Account,ushort Character,ulong Experience,Guid OperationId,string Reason) : SessionCommand;
-public sealed record LocalGmSetSpCommand(string Account,ushort Character,ushort Sp,Guid OperationId,string Reason) : SessionCommand;
-public sealed record LocalGmSetTpCommand(string Account,ushort Character,ushort Tp,Guid OperationId,string Reason) : SessionCommand;
-public sealed record LocalGmResetFatigueCommand(string Account,ushort Character,Guid OperationId,string Reason) : SessionCommand;
+public abstract record LocalGmProgressionCommand(string Account,ushort Character,Guid OperationId,string Reason) : SessionCommand,ILocalGmTarget;
+public sealed record LocalGmLevelGrantCommand(string Account,ushort Character,byte Level,Guid OperationId,string Reason)
+    : LocalGmProgressionCommand(Account,Character,OperationId,Reason);
+public sealed record LocalGmExperienceGrantCommand(string Account,ushort Character,ulong Experience,Guid OperationId,string Reason)
+    : LocalGmProgressionCommand(Account,Character,OperationId,Reason);
+public sealed record LocalGmSetSpCommand(string Account,ushort Character,ushort Sp,Guid OperationId,string Reason)
+    : LocalGmProgressionCommand(Account,Character,OperationId,Reason);
+public sealed record LocalGmSetTpCommand(string Account,ushort Character,ushort Tp,Guid OperationId,string Reason)
+    : LocalGmProgressionCommand(Account,Character,OperationId,Reason);
+public sealed record LocalGmResetFatigueCommand(string Account,ushort Character,Guid OperationId,string Reason)
+    : LocalGmProgressionCommand(Account,Character,OperationId,Reason);
 public sealed record LocalGmProgressionAuditInput(string Source,string Version,string Kind,string Account,ushort Character,
     Guid OperationId,byte Level,ulong Experience,string Reason);
 public sealed record LocalGmSpAuditInput(string Source,string Version,string Account,ushort Character,Guid OperationId,
@@ -18,10 +24,50 @@ public sealed record LocalGmFatigueAuditInput(string Source,string Version,strin
 public sealed record LocalGmFatigueAuditResult(ushort Fatigue,ushort FatigueLimit);
 public sealed record LocalGmProgressionAuditResult(byte Level,ulong Experience,ushort Sp,ushort Tp);
 
-/// <summary>Operator-only progression changes use the selected town owner and the shared gameplay write path.</summary>
+/// <summary>Online and offline GM progression use the same gameplay transaction and receipts.</summary>
 internal static class LocalGmProgressionExecution
 {
     private const string Source="GameMaster",Version="AuthorizedLocalGmProgression/v1";
+
+    private static LocalCharacter ChangeExperience(LocalCharacter character,byte? targetLevel,ulong? targetExperience,
+        ILocalProgressionCatalog progression,ILocalSkillCatalog skills)
+    {
+        ulong Minimum(byte level)
+        {
+            long threshold=level==1?0:progression.ThresholdForNext(checked((byte)(level-1)));
+            return threshold<0?throw new InvalidDataException("Invalid experience threshold"):(ulong)threshold;
+        }
+        byte level=character.Level;
+        var stats=character.Stats;
+        var state=character.Gameplay.Progression;
+        ulong destination=targetLevel is {} requested?Minimum(requested)
+            :targetExperience??throw new InvalidDataException("GM experience target is absent");
+        if(targetLevel is {} lower&&lower<level)
+        {
+            level=lower;
+            stats=progression.Growth(character.Job,level,state.GrowType,stats);
+            state=state with {Experience=destination};
+        }
+        else if(destination<=state.Experience)
+        {
+            if(targetLevel!=null)throw new InvalidDataException("Saved experience does not match the requested level boundary");
+            if(destination<Minimum(level))throw new InvalidDataException("Experience target is below the current level minimum");
+            state=state with {Experience=destination};
+        }
+        else
+        {
+            while(state.Experience<destination)
+            {
+                uint chunk=(uint)Math.Min(destination-state.Experience,(ulong)uint.MaxValue);
+                var change=LocalProgressionRules.AddExperience(character.Job,level,stats,state,chunk,progression);
+                level=change.Level;stats=change.Stats;state=change.Progression;
+                if(level==LocalProgressionRules.MaximumLevel)state=state with {Experience=destination};
+            }
+        }
+        var profile=LocalSkillBuilds.ApplyProgression(character.Gameplay,state);
+        if(level>character.Level)profile=LocalSkillsRules.Advance(character.Job,level,profile,state.GrowType,skills);
+        return character with {Level=level,Stats=stats,Gameplay=profile};
+    }
 
     public static async ValueTask<CommandEffect> ExecuteAsync(ILocalAssetsStore store,LocalGmPolicy policy,
         ILocalProgressionCatalog? progression,ILocalSkillCatalog? skills,SessionCommand command,CommandContext context,CancellationToken token)
@@ -39,34 +85,15 @@ internal static class LocalGmProgressionExecution
         CommandEffect Result(LocalGmStatus status,string? reason=null)=>new("LocalGm",
             new LocalGmOutcome(status,account,assets,operation,Reason:reason));
 
-        string accountName;ushort characterId;Guid operationId;string reason;byte? targetLevel=null;ulong? targetExperience=null;
-        ushort? targetSp=null;ushort? targetTp=null;bool resetFatigue=false;
-        if(command is LocalGmLevelGrantCommand levelCommand)
-        {
-            accountName=levelCommand.Account;characterId=levelCommand.Character;operationId=levelCommand.OperationId;
-            reason=levelCommand.Reason;targetLevel=levelCommand.Level;
-        }
-        else if(command is LocalGmExperienceGrantCommand experienceCommand)
-        {
-            accountName=experienceCommand.Account;characterId=experienceCommand.Character;operationId=experienceCommand.OperationId;
-            reason=experienceCommand.Reason;targetExperience=experienceCommand.Experience;
-        }
-        else if(command is LocalGmSetSpCommand spCommand)
-        {
-            accountName=spCommand.Account;characterId=spCommand.Character;operationId=spCommand.OperationId;
-            reason=spCommand.Reason;targetSp=spCommand.Sp;
-        }
-        else if(command is LocalGmSetTpCommand tpCommand)
-        {
-            accountName=tpCommand.Account;characterId=tpCommand.Character;operationId=tpCommand.OperationId;
-            reason=tpCommand.Reason;targetTp=tpCommand.Tp;
-        }
-        else if(command is LocalGmResetFatigueCommand fatigueCommand)
-        {
-            accountName=fatigueCommand.Account;characterId=fatigueCommand.Character;operationId=fatigueCommand.OperationId;
-            reason=fatigueCommand.Reason;resetFatigue=true;
-        }
-        else throw new InvalidDataException("Unexpected GM progression command");
+        if(command is not LocalGmProgressionCommand changeIntent)throw new InvalidDataException("Unexpected GM progression command");
+        string accountName=changeIntent.Account,reason=changeIntent.Reason;
+        ushort characterId=changeIntent.Character;
+        Guid operationId=changeIntent.OperationId;
+        byte? targetLevel=(command as LocalGmLevelGrantCommand)?.Level;
+        ulong? targetExperience=(command as LocalGmExperienceGrantCommand)?.Experience;
+        ushort? targetSp=(command as LocalGmSetSpCommand)?.Sp;
+        ushort? targetTp=(command as LocalGmSetTpCommand)?.Tp;
+        bool resetFatigue=command is LocalGmResetFatigueCommand;
 
         if(progression is null||skills is null)return Result(LocalGmStatus.Rejected,"Progression catalogs are unavailable");
         if(!LocalEntryRules.Owns(account,context.SessionId))return Result(LocalGmStatus.LeaseLost);
@@ -76,9 +103,8 @@ internal static class LocalGmProgressionExecution
             return Result(LocalGmStatus.Rejected,"Operator target is not the currently selected local account and character");
         if(operationId==Guid.Empty||string.IsNullOrWhiteSpace(reason)||reason.Length>256||reason.Any(char.IsControl))
             return Result(LocalGmStatus.Rejected,"Invalid bounded GM progression intent");
-        if(account.Phase!=LocalEntryPhase.TownReady
-            ||!LocalAssetsRules.CanMove(account,context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>()))
-            return Result(LocalGmStatus.Rejected,"GM progression changes require a ready town owner");
+        if(!LocalGmLiveAccess.Ready(context.Snapshot,account))
+            return Result(LocalGmStatus.Rejected,"角色尚未完成初始化，请稍后刷新。");
         if(targetLevel is {} requestedLevel)
         {
             if(requestedLevel is <1 or >LocalProgressionRules.MaximumLevel)
@@ -115,93 +141,23 @@ internal static class LocalGmProgressionExecution
                 nextCharacter=character with {Gameplay=character.Gameplay with {Progression=nextState}};
                 result=JsonSerializer.Serialize(new LocalGmFatigueAuditResult(nextState.Fatigue,nextState.FatigueLimit));
             }
-            else if(targetSp is {} spTarget)
-            {
-                if(spTarget==state.Sp)return Result(LocalGmStatus.Unchanged);
-                LocalSkillsRules.Validate(character.Gameplay.Skills);
-                LocalSkillBuilds.Validate(character.Gameplay);
-                nextCharacter=character with {Gameplay=character.Gameplay with {Progression=state with {Sp=spTarget}}};
-                result=JsonSerializer.Serialize(new LocalGmProgressionAuditResult(character.Level,state.Experience,spTarget,state.Tp));
-            }
-            else if(targetTp is {} tpTarget)
-            {
-                if(tpTarget==state.Tp)return Result(LocalGmStatus.Unchanged);
-                LocalSkillsRules.Validate(character.Gameplay.Skills);
-                LocalSkillBuilds.Validate(character.Gameplay);
-                nextCharacter=character with {Gameplay=character.Gameplay with {Progression=state with {Tp=tpTarget}}};
-                result=JsonSerializer.Serialize(new LocalGmProgressionAuditResult(character.Level,state.Experience,state.Sp,tpTarget));
-            }
             else
             {
                 LocalSkillsRules.Validate(character.Gameplay.Skills);
                 LocalSkillBuilds.Validate(character.Gameplay);
-                if(targetLevel is {} levelTarget)
+                if(targetSp.HasValue||targetTp.HasValue)
                 {
-                    if(levelTarget==character.Level)return Result(LocalGmStatus.Unchanged);
-                    long required=levelTarget==1?0:progression.ThresholdForNext(checked((byte)(levelTarget-1)));
-                    if(required<0)throw new InvalidDataException("Invalid experience threshold");
-                    if(levelTarget<character.Level)
-                    {
-                        var stats=progression.Growth(character.Job,levelTarget,state.GrowType,character.Stats);
-                        var reduced=state with {Experience=(ulong)required};
-                        var profile=LocalSkillBuilds.ApplyProgression(character.Gameplay,reduced);
-                        nextCharacter=character with {Level=levelTarget,Stats=stats,Gameplay=profile};
-                        result=JsonSerializer.Serialize(new LocalGmProgressionAuditResult(levelTarget,reduced.Experience,reduced.Sp,reduced.Tp));
-                    }
-                    else
-                    {
-                        if((ulong)required<=state.Experience)
-                            throw new InvalidDataException("Saved experience does not match the requested level boundary");
-                        ulong delta=checked((ulong)required-state.Experience);
-                        byte level=character.Level;
-                        var stats=character.Stats;
-                        do
-                        {
-                            uint chunk=(uint)Math.Min(delta,(ulong)uint.MaxValue);
-                            var change=LocalProgressionRules.AddExperience(character.Job,level,stats,state,chunk,progression);
-                            level=change.Level;stats=change.Stats;state=change.Progression;delta-=chunk;
-                        }
-                        while(delta!=0);
-                        var profile=LocalSkillBuilds.ApplyProgression(character.Gameplay,state);
-                        if(level!=character.Level)
-                            profile=LocalSkillsRules.Advance(character.Job,level,profile,state.GrowType,skills);
-                        nextCharacter=character with {Level=level,Stats=stats,Gameplay=profile};
-                        result=JsonSerializer.Serialize(new LocalGmProgressionAuditResult(level,state.Experience,state.Sp,state.Tp));
-                    }
+                    var points=state with {Sp=targetSp??state.Sp,Tp=targetTp??state.Tp};
+                    if(points==state)return Result(LocalGmStatus.Unchanged);
+                    nextCharacter=character with {Gameplay=character.Gameplay with {Progression=points}};
                 }
                 else
                 {
-                    ulong experienceTarget=targetExperience??throw new InvalidDataException("GM experience target is absent");
-                    if(experienceTarget==state.Experience)return Result(LocalGmStatus.Unchanged);
-                    if(experienceTarget<state.Experience)
-                    {
-                        long minimum=character.Level==1?0:progression.ThresholdForNext(checked((byte)(character.Level-1)));
-                        if(minimum<0||experienceTarget<(ulong)minimum)
-                            throw new InvalidDataException("Experience target is below the current level minimum");
-                        var reduced=state with {Experience=experienceTarget};
-                        var profile=LocalSkillBuilds.ApplyProgression(character.Gameplay,reduced);
-                        nextCharacter=character with {Gameplay=profile};
-                        result=JsonSerializer.Serialize(new LocalGmProgressionAuditResult(character.Level,experienceTarget,reduced.Sp,reduced.Tp));
-                    }
-                    else
-                    {
-                        ulong delta=experienceTarget-state.Experience;
-                        byte level=character.Level;
-                        var stats=character.Stats;
-                        do
-                        {
-                            uint chunk=(uint)Math.Min(delta,(ulong)uint.MaxValue);
-                            var change=LocalProgressionRules.AddExperience(character.Job,level,stats,state,chunk,progression);
-                            level=change.Level;stats=change.Stats;state=change.Progression;delta-=chunk;
-                        }
-                        while(delta!=0);
-                        var profile=LocalSkillBuilds.ApplyProgression(character.Gameplay,state);
-                        if(level!=character.Level)
-                            profile=LocalSkillsRules.Advance(character.Job,level,profile,state.GrowType,skills);
-                        nextCharacter=character with {Level=level,Stats=stats,Gameplay=profile};
-                        result=JsonSerializer.Serialize(new LocalGmProgressionAuditResult(level,state.Experience,state.Sp,state.Tp));
-                    }
+                    if(targetLevel==character.Level||targetExperience==state.Experience)return Result(LocalGmStatus.Unchanged);
+                    nextCharacter=ChangeExperience(character,targetLevel,targetExperience,progression,skills);
                 }
+                var next=nextCharacter.Gameplay.Progression;
+                result=JsonSerializer.Serialize(new LocalGmProgressionAuditResult(nextCharacter.Level,next.Experience,next.Sp,next.Tp));
             }
             var planned=LocalAssetMutations.PlanChange(account,assets,[],[],new(),new(key,input,result),nextCharacter);
             var write=await store.PrepareGameplayChangeAsync(account,assets,nextCharacter,planned,token);

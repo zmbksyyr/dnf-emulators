@@ -530,12 +530,40 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
     }
 
     // 对话允许同一区域的剧情阶段切图。到达指定坐标的任务仍走 HasNpc。
-    public bool HasQuestNpc(LocalCharacter character,uint npc)
+    public bool HasQuestNpc(LocalCharacter character,uint npc)=>HasPlacement(character.Town,character.Area,npc);
+    internal bool HasPlacement(ushort town,ushort area,uint npc)
     {
         var snapshot=Current();
-        return snapshot.Areas.TryGetValue(new(character.Town,character.Area),out var area)
-            &&area.Phases.Prepend(area.Path).Any(path=>snapshot.Maps.TryGetValue(path,out var map)
+        return snapshot.Areas.TryGetValue(new(town,area),out var location)
+            &&location.Phases.Prepend(location.Path).Any(path=>snapshot.Maps.TryGetValue(path,out var map)
                 &&map.Npcs.Any(placement=>placement.Id==npc));
+    }
+
+    // 码头的卡坤随西海岸阶段在港口和地城入口之间移位。排除天帷巨兽和过场用的同名 NPC。
+    internal ImmutableArray<LocalQuestNpcPhase> WestCoastDockPhases(Action<string> bindMap)
+    {
+        var snapshot=Current();
+        var result=ImmutableArray.CreateBuilder<LocalQuestNpcPhase>();
+        void Bind(ushort quest,int index)
+        {
+            int start=result.Count;
+            foreach(ushort area in new ushort[]{1,4})
+            {
+                if(!snapshot.Areas.TryGetValue(new(40,area),out var location)||index>=location.Phases.Length)
+                    throw new InvalidDataException("Missing West Coast dock area or phase");
+                string path=index<0?location.Path:location.Phases[index];
+                if(!snapshot.Maps.TryGetValue(path,out var map))throw new InvalidDataException("Missing West Coast dock map");
+                bindMap(path);
+                foreach(var npc in map.Npcs.Where(npc=>npc.Id==11))result.Add(new(quest,area,npc.X,npc.Y));
+            }
+            if(result.Count!=start+1)throw new InvalidDataException("West Coast dock requires one Kagon placement per phase");
+        }
+        Bind(0,-1);
+        foreach(var rule in snapshot.Phases[40])
+            if(rule.Kind=="completed quest"&&rule.Id is >0 and <30000&&rule.Index>=0)Bind((ushort)rule.Id,rule.Index);
+            else if(rule.Kind!="depend townarea event"||rule.Id is <1 or >3)
+                throw new InvalidDataException("Unsupported West Coast dock phase");
+        return result.ToImmutable();
     }
 
     public bool NearQuestNpc(LocalCharacter character,uint npc)
@@ -553,9 +581,10 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
         var snapshot = Current();
         var key = new AreaKey(character.Town, character.Area);
         // This host sends no NOTI589 activation. Native mode4 therefore has an
-        // empty townarea-event tree for the matched 40/3 NPC13 objective. Do
+        // empty townarea-event tree for the 40/3 NPC13 and dock objectives. Do
         // not generalize that fact to mode3/by-event (where missing value0 can match).
-        bool emptyTownareaEvents = key == new AreaKey(40, 3) && target.NpcId == 13
+        bool emptyTownareaEvents = (key == new AreaKey(40, 3) && target.NpcId == 13
+                || key is {Town:40,Area:1 or 4} && target is {NpcId:11,Visibility.Phases.IsEmpty:false})
             && snapshot.Phases.TryGetValue(40, out var phaseRules)
             && phaseRules.All(rule => rule.Kind == "completed quest"
                 || rule.Kind == "depend townarea event" && rule.Id is >= 1 and <= 3);

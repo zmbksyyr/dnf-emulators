@@ -99,7 +99,7 @@
             const dot = node("span", "iq-dot" + (row.online ? " online" : ""));
             dot.title = row.online ? "在线" : "离线";
             nameTd.append(dot, document.createTextNode(row.name || ""));
-            tr.append(nameTd, node("td", "num", String(row.characterId)), node("td", "iq-muted", row.accountName || ""),
+            tr.append(nameTd, node("td", "num", String(row.cid ?? "—")), node("td", "iq-muted", row.accountName || ""),
                 node("td", "num", row.uid || row.accountId || ""), node("td", "num", row.level ? String(row.level) : "—"),
                 countTd(row.bag, row.bagSlots), countTd(row.storage, row.storageSlots), countTd(row.equipped, row.equippedSlots),
                 node("td", "num", fmt(row.total)));
@@ -123,7 +123,7 @@
         for (const row of mails) {
             const tr = node("tr");
             tr.append(node("td", "num", String(row.mailId)), node("td", "iq-name", row.accountName || ""),
-                node("td", null, row.characterName || "—"), node("td", "num", row.characterId == null ? "—" : String(row.characterId)),
+                node("td", null, row.characterName || "—"), node("td", "num", String(row.cid ?? "—")),
                 node("td", "num", fmt(row.count)), node("td", "iq-muted", row.expiresAt || ""));
             mailsBody.append(tr);
         }
@@ -159,7 +159,7 @@
         if (!characters.length) emptyRow(goldCharacters, 4, "暂无角色金币数据。");
         for (const row of characters) {
             const tr = node("tr");
-            tr.append(node("td", "iq-name", row.name || ""), node("td", "num", String(row.characterId)),
+            tr.append(node("td", "iq-name", row.name || ""), node("td", "num", String(row.cid ?? "—")),
                 node("td", "iq-muted", row.accountName || ""), node("td", "num", fmt(row.gold)));
             goldCharacters.append(tr);
         }

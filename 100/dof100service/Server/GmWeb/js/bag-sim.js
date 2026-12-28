@@ -15,7 +15,7 @@
     }catch{}
     modes.addEventListener("click",event=>{
         const choice=event.target.closest("[data-inventory-view]");
-        if(choice)try{localStorage.setItem(preference,choice.dataset.inventoryView)}catch{}
+        if(choice&&!inventoryView.storage)try{localStorage.setItem(preference,choice.dataset.inventoryView)}catch{}
     });
     const labels=["帽子","头发","脸部","上衣","下装","鞋子","胸部","腰部","皮肤","光环","武饰","外观",
         "武器","称号","上衣","头肩","下装","鞋子","腰带","项链","手镯","戒指","辅助","魔法","副手","耳环",
@@ -99,8 +99,9 @@
         const extra=tab===3&&special?.version===inventoryView.sequence&&special.id===inventoryView.owner?special:null;
         if(extra)for(const row of extra.rows)rows.set(inventoryKey(row),row);
         const sideKeys=tab===0&&part===2?GmBagAux.materialKeys():[];
-        plan={book,slots,worn,quick,rows,wallet,title,extra,sideKeys};
-        return new Set([...slots,...worn,...quick,...sideKeys]);
+        const stored=items.filter(item=>item.listType===inventoryView.vault);
+        plan={book,slots,worn,quick,rows,wallet,title,extra,sideKeys,stored};
+        return new Set([...slots,...worn,...quick,...sideKeys,...stored.map(inventoryKey)]);
     }
     function tabs(choices,current,go){
         const nav=inventoryNode("div",undefined,"sim-sections");
@@ -143,7 +144,7 @@
                     tile.append(inventoryNode("b","+"+item.upgradeLevel,"sim-upgrade"));
                 }
                 if(item.locked)tile.append(inventoryNode("span","锁","sim-locked"));
-            }else if(item&&extra){
+            }else if(item&&extra&&item.listType===46){
                 tile=button("",()=>panel.querySelector(".talisman-open")?.click());
                 tile.className="sim-slot";
                 tile.append(createItemIcon(item.itemId,item.listType));
@@ -184,7 +185,10 @@
         const capacity=inventoryNode("span",extra?.message||"格数","bag-cap");
         status.title=extra?.message||title+" · 已用 "+occupied+" / "+slots.length+" 格";
         status.append(capacity,meter,
-            iconButton("search","搜索背包物品",()=>document.getElementById("inventory-query").focus()),
+            iconButton("search","搜索物品与批量操作",()=>{
+                panel.classList.toggle("show-bag-tools");
+                document.getElementById("inventory-query").focus();
+            }),
             iconButton("settings","切换显示比例：100% / 125% / 150%",()=>{scale=scale===1.5?1:scale+.25;resize()}),
             iconButton("list","切换至列表",showList));
         frame.append(space,status);
@@ -204,6 +208,7 @@
         if(sideKeys.length)GmBagAux.materials({frame,slot,rows,sideKeys,refresh:()=>navigate(0,2)});
         if(tab===4&&part===1)space.append(inventoryNode("p","当前版本未提供守护珠明细","bag-unavailable"));
         grid.replaceChildren(frame);
+        if(!window.GmCopy?.active)vaultPreview(grid,plan.stored,slot);
         if(tab===0)window.GmBagWeiyang?.attach(frame,selected,inventoryView.rows);
         space.scrollTop=scroll;
         space.onscroll=()=>{if(space.isConnected)scroll=space.scrollTop};
@@ -213,28 +218,29 @@
         document.getElementById("inventory-summary").textContent=book.name+" · 穿戴 "+n+" 件 · "+title+" "+occupied+" 件"+(hidden?" · 已筛去 "+hidden+" 件":"")
             +(sideKeys.length?" · "+GmBagAux.sideTitle()+" "+sideKeys.filter(k=>rows.has(k)).length+"/6（账号共享）":"");
     }
-    function summary(detail){
-        if(!plan||inventoryView.mode!=="simulation"||inventoryView.loading||inventoryView.error||!selected)return;
-        const {worn,rows,book}=plan;
-        detail.replaceChildren(inventoryNode("strong",book.name+" · 穿戴明细"));
-        const list=inventoryNode("div",undefined,"sim-equipped");
-        for(const key of worn){
-            const item=rows.get(key);
-            if(!item)continue;
-            const tile=panel.querySelector('[data-inventory-key="'+key+'"]');
-            if(!tile)continue;
-            const line=button("",()=>tile.click());
-            line.append(inventoryNode("small",labels[item.slot]),inventoryNode("span",inventoryName(item),"rarity-"+inventoryRarity(item)),
-                inventoryNode("b",item.upgradeLevel?"+"+item.upgradeLevel:""));
-            list.append(line);
-        }
-        if(list.childElementCount)detail.append(list);
-        detail.append(inventoryNode("p","选择格子查看属性，双击物品可编辑。","hint"));
+    // inventory 只提供已用槽位。空格补齐到整行，不把展示行数当作实际容量。
+    let vaultScroll=0;
+    function vaultPreview(grid,items,slot){
+        const space=inventoryView.vault;
+        const {frame,count,select}=GmCargoSim.vaultWindow(next=>{
+            if(next===space)return;
+            inventoryView.vault=next;
+            vaultScroll=0;
+            hideItemTooltip();
+            renderInventory();
+        });
+        frame.classList.add("cargo-manager","vault-sim","vault-preview");
+        select(space);
+        count.textContent="已用 "+items.length+" 格";
+        const cells=inventoryNode("div",undefined,"sim-grid");
+        const lines=Math.max(16,...items.map(item=>Math.floor(item.slot/8)+1));
+        for(let i=0;i<lines*8;i++)cells.append(slot(space+":"+i));
+        frame.append(cells);
+        grid.append(frame);
+        cells.scrollTop=vaultScroll;
+        cells.onscroll=()=>{if(cells.isConnected)vaultScroll=cells.scrollTop;};
     }
-    document.addEventListener("dnf100:inventory-rendered",()=>{
-        if(!inventoryView.chosen&&!panel.hidden)summary(document.getElementById("inventory-detail"));
-    });
-    document.addEventListener("dnf100:character-selected",()=>{scroll=0;});
+    document.addEventListener("dnf100:character-selected",()=>{scroll=vaultScroll=0;});
     window.GmBagSimulation={prepare,paint};
     if(inventoryView.owner!=null&&!inventoryView.loading)renderInventory();
 })();

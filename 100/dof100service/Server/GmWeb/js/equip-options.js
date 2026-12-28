@@ -1,22 +1,17 @@
 "use strict";(()=>{const P=document.querySelector('[data-panel="equip-options"]');if(!P)return;const m=e=>document.getElementById(e),U=m("eo-reload"),V=m("eo-search"),W=m("eo-category"),$=m("eo-status"),A=m("eo-empty"),L=m("eo-empty-text"),M=m("eo-body"),X=m("eo-list-count"),N=m("eo-list"),K=m("eo-detail-icon"),B=m("eo-detail-title"),Q=m("eo-detail-meta"),D=m("eo-detail-badge"),R=m("eo-lock-warning"),Y=m("eo-form"),C=m("eo-sections"),Z=m("eo-save"),H=m("eo-reset"),I=m("eo-write-hint");let f=null,j=null,y=null,l=null,v=!1,w=null;const O=e=>`${e.list}:${e.slot}:${e.itemId}`,T=()=>window.DNF100GMContext?.getCharacter?.()??null,ee=()=>typeof crypto?.randomUUID=="function"?crypto.randomUUID():"xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,e=>{const n=Math.random()*16|0;return(e==="x"?n:n&3|8).toString(16)});function c(e,n,t){const a=document.createElement(e);return n&&(a.className=n),t!==void 0&&(a.textContent=t),a}function k(e){return`${e.grade?`[${e.grade}] `:""}${e.label}`}function z(){if(!f?.items?.length)return null;if(y){const e=f.items.find(n=>O(n)===y);if(e)return e}return f.items[0]}function F(e){if(!e){l=null;return}l={remodelStage:e.remodel?e.remodel.currentStage:null,changeAbilityOptions:e.changeAbility?e.changeAbility.slots.map(n=>n.currentOption):null,mythologyGrades:e.mythology?e.mythology.map(n=>n.currentGrade>0?n.currentGrade:n.projectedGrade):null,residualMaterial:e.residualScent?e.residualScent.currentMaterial:null,residualOptions:e.residualScent?_(e.residualScent,e.residualScent.currentMaterial).map(n=>n.currentIndex>0?n.currentIndex:n.choices[0]?.id??0):null,ozmaGrades:e.ozmaRandom?e.ozmaRandom.slots.map(n=>n.currentGrade>0?n.currentGrade:n.projectedGrade):null}}function te(e,n){if(!e||!n)return 0;const t=(e.availableMaterials||[]).find(a=>a.template===n);return t?t.group:0}function _(e,n){const t=te(e,n);return t===3?e.synergySlots||[]:t===1?e.normalSlots||[]:[]}
 function S(){
     const target=T(), status=window.DNF100GMContext?.getStatus?.(), item=z();
-    const active=f?.online;
-    const native=window.GmLastStatus?.nativeEditing===true;
-    const onlineAllowed=native&&target?.online===true&&f?.online===true&&f?.editable===true;
     let issue="";
     if(!target||!item||!f||target.id!==j)issue="请重新读取当前角色的装备。";
     else if(!status?.adminReady)issue="请检查本机 GM 权限和服务状态。";
     else if(f.refusal||item.refusal||item.savedOptions)issue=f.refusal||item.refusal||"当前装备仅供查看。";
-    else if(f.editable===false||(active&&!onlineAllowed))
-        issue=native?"请回到城镇后刷新（不需要下线）。":"请先返回选角或退出游戏后再保存。";
+    else if(GmTarget.issue(target,f))issue=GmTarget.issue(target,f);
     else if(item.locked)issue="装备已锁定或存在待确认的属性，请先在游戏中处理。";
     U.disabled=!!(v||w);
     Z.disabled=!!(issue||v||w||status?.busy);
     Z.title=issue;
     H.disabled=!!(v||w||!item||item.savedOptions||f?.catalogMissing);
-    I.textContent=issue||(onlineAllowed?"词条会写入角色存档，重新选择角色后显示。":
-        gmSaveText("重新进入角色后生效。","仅写入已核对的装备存档字段，游戏内效果需另行核对。"));
+    I.textContent=issue||"保存后同步当前装备词条。";
 }
 function ne(){const e=f?.items||[],n=(V.value||"").trim().toLowerCase(),t=W.value;return e.filter(a=>!(t&&!(a.categories||[]).includes(t)||n&&!`${a.name} ${a.locationLabel} ${a.itemId} ${(a.categories||[]).join(" ")}`.toLowerCase().includes(n)))}function q(){N.replaceChildren();const e=ne(),n=f?.items?.length||0;if(X.textContent=e.length===n?`共 ${n} 件`:`显示 ${e.length} / ${n} 件`,!e.length){N.append(c("p","hint","当前筛选条件下没有可自定义的词条装备。"));return}for(const [index,t] of e.entries()){const a=O(t),o=c("button","secondary");if(o.type="button",o.style.cssText="display:flex;align-items:center;gap:8px;text-align:left;padding:8px 10px;width:100%;justify-content:flex-start;"+(a===y?"outline:2px solid var(--accent,#d4a84f);background:rgba(212,168,79,0.14);":""),typeof createItemIcon=="function"){const p=createItemIcon(t.itemId,t.list);p.tabIndex=-1,o.append(p)}const i=c("div");i.style.cssText="min-width:0;flex:1";const s=c("div",`rarity-${t.rarity??0}`,(index+1)+". "+t.name);s.style.cssText="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis";const r=[t.locationLabel];t.remodel?r.push(`改造+${t.remodel.currentStage}`):t.upgrade>0&&r.push(`${t.amplifyType>0?"增幅":"强化"}+${t.upgrade}`),t.savedOptions?r.push("只读"):t.locked&&r.push("已锁定");const d=c("div","hint",`${r.join(" · ")} · ${(t.categories||[]).join(" / ")}`);d.style.cssText="font-size:12px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis",i.append(s,d),o.append(i),o.onclick=()=>{y=a,F(t),q(),b()},N.append(o)}}function E(e,n,t,a){const o=c("fieldset");o.style.cssText="border:1px solid var(--border,rgba(255,255,255,.12));border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:10px;margin:0";const i=c("div");i.style.cssText="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap";const s=c("div"),r=c("h4","",e);if(r.style.margin="0",s.append(r),n){const d=c("p","hint",n);d.style.margin="2px 0 0",s.append(d)}if(i.append(s),t&&a){const d=c("button","secondary",t);d.type="button",d.onclick=a,i.append(d)}return o.append(i),o}function b(){const e=z();if(C.replaceChildren(),K.replaceChildren(),!e||!l){B.textContent="请选择一件装备",Q.textContent="",D.hidden=!0,R.hidden=!0,S();return}if(y=O(e),typeof createItemIcon=="function"){const n=createItemIcon(e.itemId,e.list);n.tabIndex=-1,K.append(n)}
 if(e.source){
@@ -64,7 +59,7 @@ async function G(){
         f=data;j=target.id;
         const intro=P.querySelector(":scope > p.hint");
         if(intro)intro.textContent=data.catalogMissing?data.refusal:
-            "依照本版词条表修改圣者遴选及残香；其他装备只读。在线角色请先回到城镇。";
+            "依照本版词条表修改圣者遴选及残香；其他装备只读。保存后同步在线角色。";
         if(!data.items?.length){
             y=null;l=null;M.hidden=true;A.hidden=false;
             L.textContent=data.refusal||"当前角色的已穿戴装备和背包中没有可修改词条的装备。";

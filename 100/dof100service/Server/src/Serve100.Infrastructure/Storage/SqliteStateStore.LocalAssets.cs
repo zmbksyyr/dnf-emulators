@@ -478,7 +478,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         if(accountCargoGold is not null)verifiedAssets=verifiedAssets with {AccountCargoGold=before.AccountCargoGold};
         if(accountCargoOpen is not null)verifiedAssets=verifiedAssets with {AccountCargoCapacity=before.AccountCargoCapacity};
         // The exact attribute delta was checked by the item plan. Generic writes still cannot edit gear.
-        if(webItems?.Action is LocalGmItemAction.Upgrade or LocalGmItemAction.Manage)
+        if(webItems?.Action is LocalGmItemAction.Upgrade or LocalGmItemAction.Options or LocalGmItemAction.Manage)
             verifiedAssets=before with {Receipts=next.Receipts};
         if(webItems?.Action==LocalGmItemAction.Manage)
             verifiedCharacter=verifiedCharacter with {Gameplay=verifiedCharacter.Gameplay with

@@ -70,7 +70,7 @@ async function test(browser, nativeEditing) {
     await page.goto('http://127.0.0.1/');
     await page.waitForFunction(() => window.GmCapabilities?.loaded && window.DNF100GMContext?.getCharacter()?.id === 7);
     const native = nativeEditing === true;
-    assert.equal((await page.locator('[data-panel=event-center] > .hint').textContent()).includes('热推送'), !native);
+    assert.equal((await page.locator('[data-panel=event-center] > .hint').textContent()).includes('只保存配置'), true);
     assert.equal((await page.locator('.drop-form > .hint').textContent()).includes('所有角色生效'), true);
     assert.equal(await page.locator('.drop-toolbar [type=submit]').textContent(), '保存并生效');
     const idle = () => page.waitForFunction(() => !DNF100GMContext.getStatus().busy && !GmOperationActivity.pending());
@@ -140,7 +140,7 @@ async function test(browser, nativeEditing) {
     stamp('cera', nativeEditing === false ? {amount: 135} : {value: 135});
     if (nativeEditing === true) assert.deepEqual(writes.at(-1), writes.at(-2), 'retry the same unconfirmed request');
     if (nativeEditing === false) {
-        assert.equal(await page.locator('[data-tone=gold].arad-metric').isDisabled(), true);
+        assert.equal(await page.locator('[data-tone=gold].arad-metric').isEnabled(), true);
         assert.equal(await page.locator('[data-tone=level].arad-metric').isEnabled(), true);
     } else {
         await page.locator('.arad-metric[data-progress-action=set-tp]').click();

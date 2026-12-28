@@ -38,7 +38,7 @@ internal static partial class GmNativeCharacter
             ceremonyType=pair?.type??0,ringLevel=pair?.ring??-1,lovePoints=member?.love??0,maxLovePoints=LoveLimit,
             capsuleGage=member?.gage??0,capsuleMaxGage=10,capsuleOwned=member?.owned??0,capsuleTaken=member?.taken??0,
             healingUntilUnix=(long?)s.Scalar("SELECT until_unix FROM native_wedding_healing WHERE character_id=$c")??0,
-            s.Revision,editable=true,online=false
+            s.Revision,editable=true
         };
     }
 
@@ -50,7 +50,7 @@ internal static partial class GmNativeCharacter
             INSERT INTO native_wedding_member(character_id,love_points) VALUES($c,$p0)
             ON CONFLICT(character_id) DO UPDATE SET love_points=excluded.love_points
             """,lovePoints);
-        return new {message="心意点已保存。",lovePoints};
+        return new {message="心意点已保存到婚姻档案，本服暂未接入婚姻玩法。",gameplayApplied=false,lovePoints};
     }
 
     private sealed record Contract(int Type,string? Name,int Term,int Tickets,int? TargetItem,int? DailyLimit,
@@ -102,9 +102,9 @@ internal static partial class GmNativeCharacter
         =>s.Rows("""
             SELECT 56,until_utc FROM native_black_diamond WHERE account_id=$a
             UNION ALL SELECT premium_type,expires_at FROM s9a1_local_account_premium
-                WHERE account=(SELECT local_key FROM s9a1_accounts WHERE native_id=$a)
+                WHERE account=$owner
             UNION ALL SELECT slot+248,expires_at FROM s9a1_local_account_character_services
-                WHERE account=(SELECT local_key FROM s9a1_accounts WHERE native_id=$a) AND slot BETWEEN 1 AND 7
+                WHERE account=$owner AND slot BETWEEN 1 AND 7
             """,r=>(type:r.GetInt32(0),until:r.GetInt64(1))).ToDictionary(x=>x.type,x=>x.until);
 
     private static object Premiums(Store s)
@@ -175,11 +175,11 @@ internal static partial class GmNativeCharacter
             if(type==56)s.Execute("DELETE FROM native_black_diamond WHERE account_id=$a");
             else if(type>=249)s.Execute("""
                 DELETE FROM s9a1_local_account_character_services
-                WHERE account=(SELECT local_key FROM s9a1_accounts WHERE native_id=$a) AND slot=$p0
+                WHERE account=$owner AND slot=$p0
                 """,type-248);
             else s.Execute("""
                 DELETE FROM s9a1_local_account_premium
-                WHERE account=(SELECT local_key FROM s9a1_accounts WHERE native_id=$a) AND premium_type=$p0
+                WHERE account=$owner AND premium_type=$p0
                 """,type);
         }
         else if(type==56)
@@ -190,16 +190,16 @@ internal static partial class GmNativeCharacter
         else if(type>=249)
             s.Execute("""
                 INSERT INTO s9a1_local_account_character_services(account,slot,expires_at)
-                VALUES((SELECT local_key FROM s9a1_accounts WHERE native_id=$a),$p0,$p1)
+                VALUES($owner,$p0,$p1)
                 ON CONFLICT(account,slot) DO UPDATE SET expires_at=excluded.expires_at
                 """,type-248,until);
         else
             s.Execute("""
                 INSERT INTO s9a1_local_account_premium(account,premium_type,expires_at)
-                VALUES((SELECT local_key FROM s9a1_accounts WHERE native_id=$a),$p0,$p1)
+                VALUES($owner,$p0,$p1)
                 ON CONFLICT(account,premium_type) DO UPDATE SET expires_at=excluded.expires_at
                 """,type,until);
-        if(s.Execute("UPDATE s9a1_local_entry_accounts SET asset_revision=asset_revision+1 WHERE account=(SELECT local_key FROM s9a1_accounts WHERE native_id=$a)")!=1)
+        if(s.Execute("UPDATE s9a1_local_entry_accounts SET asset_revision=asset_revision+1 WHERE account=$owner")!=1)
             throw new InvalidDataException("契约所属账号不存在。");
         long saved=privilege!=null?Privilege(s).ExpiresAt:Deadlines(s).GetValueOrDefault(type);
         if(saved!=until)throw new InvalidDataException("契约期限回读不一致，已取消修改。");
@@ -216,7 +216,7 @@ internal static partial class GmNativeCharacter
             freeRecruit=!((bool?)doc["FreeRecruit"]??false),selectedRegion=(int?)doc["SelectedRegion"]??0,week=(int?)doc["Week"]??0,
             rubyBalance=(int?)doc["S9A1RubyBalance"]??0,rubyPurchases=(int?)doc["S9A1RubyPurchases"]??0,
             roles=Members("Roles"),runs=Members("Runs"),parties=Members("Parties"),
-            entrances=doc["Entrances"]??new JsonObject(),clears=doc["Clears"]??new JsonObject(),online=false
+            entrances=doc["Entrances"]??new JsonObject(),clears=doc["Clears"]??new JsonObject()
         };
         JsonObject[] Members(string key)
         {

@@ -67,7 +67,7 @@ document.addEventListener("DOMContentLoaded",()=>{
     header.append(label);
     panel.querySelector(".mail-footnote").textContent=window.GmCopy?.active
         ?"全选包含筛选后的其他页。删除未领取的邮件会同时丢弃附件和金币。单次最多删除 100 封。"
-        :"全选包含筛选后的其他页，跳过收藏及受保护邮件。支持离线删除；游戏中请回普通城镇。单次最多删除 100 封。";
+        :"全选包含筛选后的其他页，跳过收藏及受保护邮件。支持在线和离线删除。单次最多删除 100 封。";
     renderMailPager=window.GmCatalogLayout.pager("mail",offset=>{
         mailView.offset=offset;
         renderMail();

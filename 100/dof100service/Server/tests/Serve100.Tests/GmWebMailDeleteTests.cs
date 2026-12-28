@@ -1,4 +1,6 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using Serve100.Game;
 using Serve100.Host;
@@ -12,6 +14,64 @@ internal static class GmWebMailDeleteTests
         yield return("GM web mail deletion preserves 63-bit IDs and requires complete claim flags",Input);
         yield return("GM web mail deletion uses the town owner, discards unclaimed attachments in one batch, rejects saved mail and commits only once",Online);
         yield return("GM web mail records resolve player senders to character ID and CID and keep system senders unlabelled",Parties);
+        yield return("GM web mail item and gold queries preserve native IDs and live mailbox balances",QueryBalances);
+    }
+
+    private static Task QueryBalances()
+    {
+        using var db=new SqliteConnection("Data Source=:memory:");db.Open();
+        using var setup=db.CreateCommand();
+        setup.CommandText="""
+            CREATE TABLE account(id INTEGER,name TEXT);
+            CREATE TABLE character(id INTEGER,account_id INTEGER,name TEXT,creation_id TEXT,job INTEGER);
+            CREATE TABLE s9a1_accounts(local_key TEXT,native_id INTEGER);
+            CREATE TABLE s9a1_local_entry_accounts(account TEXT);
+            CREATE TABLE s9a1_roster(local_id INTEGER,native_id INTEGER,creation_id TEXT);
+            CREATE TABLE s9a1_local_entry_characters(id INTEGER,account TEXT,name TEXT,level INTEGER,job INTEGER,gameplay_json TEXT,gold INTEGER);
+            CREATE TABLE native_mail(id INTEGER,character_id INTEGER,account_id INTEGER,template INTEGER,data INTEGER,gold INTEGER,
+                expires_utc TEXT,claimed_utc TEXT,deleted_utc TEXT);
+            CREATE TABLE native_item(character_id INTEGER,template INTEGER,list INTEGER,slot INTEGER,data INTEGER);
+            CREATE TABLE native_account_common_item(account_id INTEGER,template INTEGER,slot INTEGER,amount INTEGER);
+            CREATE TABLE native_account_vault_item(account_id INTEGER,template INTEGER,slot INTEGER,data INTEGER);
+            CREATE TABLE native_account_vault(account_id INTEGER,money INTEGER);
+            CREATE TABLE native_inventory(character_id INTEGER,gold INTEGER);
+            INSERT INTO account VALUES(9007199254740993,'Player');
+            INSERT INTO s9a1_accounts VALUES('player',9007199254740993);
+            INSERT INTO s9a1_local_entry_accounts VALUES('player');
+            INSERT INTO character VALUES(9007199254740995,9007199254740993,'Alice','new',1),(7,9007199254740993,'Bob','other',1);
+            INSERT INTO s9a1_roster VALUES(7,9007199254740995,'new'),(8,7,'old');
+            INSERT INTO s9a1_local_entry_characters VALUES(7,'player','Alice',100,1,
+                '{"Mailbox":{"Mails":[{"MailId":9223372036854775807,"Gold":12,"GoldClaimed":false,"Deleted":false,"Attachments":[
+                    {"Claimed":false,"Asset":{"Count":5,"Template":{"TemplateId":110}}},
+                    {"Claimed":false,"Asset":{"Count":2,"Template":{"TemplateId":110}}},
+                    {"Claimed":true,"Asset":{"Count":6,"Template":{"TemplateId":110}}},
+                    {"Claimed":false,"Asset":{"Count":9,"Template":{"TemplateId":110},"Attributes":{"ExpiresAt":1}}}]},
+                    {"Gold":20,"GoldClaimed":true,"Deleted":false},{"Gold":30,"GoldClaimed":false,"Deleted":true}]}}',100),
+                (8,'player','Stale',1,1,'{}',888);
+            INSERT INTO native_item VALUES(9007199254740995,110,0,121,3),(7,110,2,0,4);
+            INSERT INTO native_account_vault VALUES(9007199254740993,10);
+            INSERT INTO native_inventory VALUES(7,5);
+            """;
+        setup.ExecuteNonQuery();
+        static bool Online(string account,ushort id)=>account=="player"&&id==7;
+        static JsonElement Data(IResult result)=>JsonSerializer.SerializeToElement(((IValueHttpResult)result).Value);
+        var items=Data(GmWebService.QueryItemHolders(db,Online,"110",new(110,"stackable","material","","Item"),[]));
+        var mail=items.GetProperty("mails").EnumerateArray().Single();
+        Check.Equal("9223372036854775807",mail.GetProperty("mailId").GetString());
+        Check.Equal(7,mail.GetProperty("count").GetInt32());
+        Check.Equal(14,items.GetProperty("summary").GetProperty("total").GetInt32());
+        var gold=Data(GmWebService.QueryGoldHolders(db,Online));
+        Check.Equal(127,gold.GetProperty("totals").GetProperty("total").GetInt32());
+        foreach(var data in new[]{items,gold})
+        {
+            var rows=data.GetProperty("characters").EnumerateArray().ToArray();
+            var current=rows.Single(r=>r.GetProperty("online").GetBoolean());
+            Check.Equal(7,current.GetProperty("characterId").GetInt32());
+            Check.Equal("9007199254740995",current.GetProperty("cid").GetString());
+            Check.Equal("9007199254740993",current.GetProperty("uid").GetString());
+            Check.Equal(JsonValueKind.Null,rows.Single(r=>r.GetProperty("cid").GetString()=="7").GetProperty("characterId").ValueKind);
+        }
+        return Task.CompletedTask;
     }
 
     private static Task Input()
@@ -59,8 +119,9 @@ internal static class GmWebMailDeleteTests
         {
             if(command is not Seed seed)return inner!.ExecuteAsync(command,context,token);
             var f=seed.Fixture;
-            inner=new LocalMailboxPresentationExecutor(new LocalCommerceExecutor(f.Store,CommerceTests.FixtureCatalog(),
-                new CommerceIntegrationTests.Items(),new FoundationExecutor()));
+            inner=new LocalMailboxPresentationExecutor(new LocalGmExecutor(f.Store,new LocalGameplayRulesTests.QuestCatalog(),
+                _=>null,new([]),new LocalCommerceExecutor(f.Store,CommerceTests.FixtureCatalog(),
+                    new CommerceIntegrationTests.Items(),new FoundationExecutor())));
             return ValueTask.FromResult(new CommandEffect("Seed",new LocalGmOutcome(LocalGmStatus.Granted,f.Account,f.Assets,Apply:true)));
         }
     }

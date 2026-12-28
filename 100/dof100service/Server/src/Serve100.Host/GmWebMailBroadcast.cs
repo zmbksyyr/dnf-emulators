@@ -81,12 +81,13 @@ public sealed partial class GmWebService
             WHERE c.id BETWEEN 1 AND 65535 AND c.account<>@p0
             """;
         command.Parameters.AddWithValue("@p0",SqliteStateStore.AuctionBotAccount);
+        Func<string,ushort,bool> online=operators.OnlineRoster().Online;
         using var reader=command.ExecuteReader();
         var result=new List<BroadcastTarget>();
         while(reader.Read())
         {
             long id=reader.GetInt64(0);string account=reader.GetString(1);
-            result.Add(new(id,account,reader.GetString(2),reader.GetInt32(3),operators.IsCharacterOnline(account,checked((ushort)id))));
+            result.Add(new(id,account,reader.GetString(2),reader.GetInt32(3),online(account,checked((ushort)id))));
         }
         return result;
     }
@@ -118,7 +119,7 @@ public sealed partial class GmWebService
                     results.Add(new
                     {
                         id=target.Id,name=target.Name,account=target.Account,online=target.Online,slot=target.Slot,
-                        status=reply.Status,queued=false,mailId=mail.MailId,
+                        status=reply.Status,queued=false,mailId=mail.MailId.ToString(System.Globalization.CultureInfo.InvariantCulture),
                         message=reply.Status=="Replay"?"该请求已投递过，未重复发放。":"邮件已送达，请在游戏邮箱中领取。"
                     });
                 }
@@ -128,8 +129,8 @@ public sealed partial class GmWebService
                     results.Add(new
                     {
                         id=target.Id,name=target.Name,account=target.Account,online=target.Online,slot=target.Slot,
-                        status="Queued",queued=true,mailId=(long?)null,
-                        message=reply.Reason??"邮件已排队，角色回城后自动送达。"
+                        status="Queued",queued=true,mailId=(string?)null,
+                        message=reply.Reason??"投递请求已保存，服务端将自动重试。"
                     });
                 }
                 else
@@ -138,7 +139,7 @@ public sealed partial class GmWebService
                     results.Add(new
                     {
                         id=target.Id,name=target.Name,account=target.Account,online=target.Online,slot=target.Slot,
-                        status="Failed",queued=false,mailId=(long?)null,
+                        status="Failed",queued=false,mailId=(string?)null,
                         message=reply.Status is "Granted" or "Replay"
                             ? "邮件已提交，暂未确认回执。请刷新邮箱核对，重试将复用原请求。"
                             : reply.Reason??"邮件发放失败。"
@@ -152,7 +153,7 @@ public sealed partial class GmWebService
                 results.Add(new
                 {
                     id=target.Id,name=target.Name,account=target.Account,online=target.Online,slot=target.Slot,
-                    status="Failed",queued=false,mailId=(long?)null,message="邮件发放失败："+error.Message
+                    status="Failed",queued=false,mailId=(string?)null,message="邮件发放失败："+error.Message
                 });
             }
         }

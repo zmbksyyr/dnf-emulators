@@ -11,41 +11,12 @@ public sealed partial class GmWebService
 {
     private static object? ChangeStatistics(SqliteConnection db,SqliteTransaction tx,Identity i,long local,string route,JsonElement input)
     {
-        if(route is not ("gold" or "cera" or "set-sp" or "set-tp" or "reset-fatigue"))return null;
+        if(route is not ("set-sp" or "set-tp"))return null;
         long value=Number(input,"value",-1);
-        if(route!="reset-fatigue"&&value is <0 or >int.MaxValue)throw new InvalidDataException("目标值超出范围。");
+        if(value is <0 or >ushort.MaxValue)throw new InvalidDataException("技能点数超出范围。");
         string now=DateTimeOffset.UtcNow.ToString("O",CultureInfo.InvariantCulture);
-        if(route=="gold")
-        {
-            using var edit=Command(db,tx,"UPDATE native_inventory SET gold=@p1,revision=revision+1,updated_utc=@p2 WHERE character_id=@p0",i.Cid,value,now);
-            if(edit.ExecuteNonQuery()!=1)throw new InvalidDataException("角色没有背包记录。");
-            return new {message=$"金币已设置为 {value}。"};
-        }
-        if(route=="cera")
-        {
-            using var edit=Command(db,tx,"""
-                INSERT INTO native_cash_wallet(account_id,cash) VALUES(@p0,@p1)
-                ON CONFLICT(account_id) DO UPDATE SET cash=excluded.cash WHERE cash<=excluded.cash
-                """,i.Uid,value);
-            if(edit.ExecuteNonQuery()!=1)throw new InvalidDataException("点券余额不允许下调。");
-            return new {message=$"账号点券余额已设置为 {value}。"};
-        }
         using var read=Command(db,tx,"SELECT gameplay_json FROM s9a1_local_entry_characters WHERE id=@p0",local);
         var progress=JsonNode.Parse((string)read.ExecuteScalar()!)!["Progression"]!.AsObject();
-        if(route=="reset-fatigue")
-        {
-            // A GM reset must not destroy history from previous reset periods.
-            using var reset=Command(db,tx,"""
-                UPDATE native_dungeon_fatigue SET used=0 WHERE character_id=@p0 AND replace(day,'-','')=@p1
-                """,i.Cid,progress["FatigueDay"]?.ToString()??"");
-            int n=reset.ExecuteNonQuery();
-            using var extra=Command(db,tx,"DELETE FROM native_black_diamond_fatigue WHERE character_id=@p0 AND replace(day,'-','')=@p1",
-                i.Cid,progress["FatigueDay"]?.ToString()??"");
-            extra.ExecuteNonQuery();
-            if(n==0&&(int?)progress["Fatigue"]<(int?)progress["FatigueLimit"])
-                throw new InvalidDataException("疲劳记录与角色当前周期不一致，未重置疲劳。");
-            return new {message=n==0?"当前没有可重置的疲劳。":"当前周期已用疲劳已重置。"};
-        }
         var bonus=PlayerDoc(db,tx,i.Cid,"skill_point_bonus");
         bool tp=route=="set-tp";string key=tp?"Tp":"Sp";
         long old=bonus[key]?.GetValue<long>()??0;
@@ -116,9 +87,8 @@ public sealed partial class GmWebService
         int sp=(int?)view["sp"]??0,tp=(int?)view["tp"]??0;
         int spBonus=(int?)bonus["Sp"]??0,tpBonus=(int?)bonus["Tp"]??0;
         int grow=(int?)view["growType"]??0;
-        view["characterId"]=row.Id;view["accountId"]=i.Uid.ToString(CultureInfo.InvariantCulture);
-        view["accountName"]=row.Account;view["name"]=row.Name;view["classId"]=row.Job;
-        view["online"]=operators.IsCharacterOnline(row.Account,(ushort)row.Id);
+        DescribeTarget(view,row.Id,i);
+        view["name"]=row.Name;view["classId"]=row.Job;
         view["editable"]=true;view["maximumLevel"]=100;
         view["branch"]=grow&15;view["awakening"]=grow>>4;
         view["growType"]=grow&15;view["subGrowType"]=grow>>4;

@@ -99,6 +99,13 @@ public sealed record LocalBattlePassCombatProof(LocalDungeonState BeforeRun,Loca
                     ||!quests.TryGetValue(12171,out var storm)||storm.Remaining is not [1])
                     throw new InvalidDataException("Battle Pass combat proof is not the active Storm Lane story layer");
             }
+            else if(LocalChaosStory.IsRoom(BeforeRun.Definition,stage))
+            {
+                if(NextRun.DungeonCleared||NextRun.ClearedRooms.Contains((Room.X,Room.Y))
+                    ||!quests.TryGetValue(LocalChaosStory.Quest,out var chaos)||chaos.Remaining is not [1]
+                    ||!BeforeRun.DeadActors.Contains(LocalDungeonNavigation.ActorBase(BeforeRun)))
+                    throw new InvalidDataException("Battle Pass combat proof requires the second Aventus battle");
+            }
             else if(!LocalWeiyangStory.Layer(BeforeRun.Definition,stage)||!NextRun.DungeonCleared
                 ||!NextRun.ClearedRooms.Contains((Room.X,Room.Y))
                 ||!quests.TryGetValue(LocalWeiyangStory.Quest,out var active)

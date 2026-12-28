@@ -22,6 +22,7 @@
         <div id="characters">
             <section aria-label="账号">
                 <div class="gm-target-bar"><button type="button" class="gm-section-toggle" aria-expanded="true" aria-controls="gm-accounts">账号</button><span id="gm-account-count"></span></div>
+                <div class="gm-target-head"><span>状态</span><span>账号名</span><span>UID</span><span>角色数</span></div>
                 <ul id="gm-accounts"></ul>
             </section>
             <div id="gm-target-divider" role="separator" tabindex="0" aria-orientation="horizontal"
@@ -30,6 +31,7 @@
                 <div class="gm-target-bar"><button type="button" class="gm-section-toggle" aria-expanded="true" aria-controls="gm-target-roles">角色</button><span id="gm-character-count"></span>
                     <button type="button" class="secondary" id="gm-target-all" hidden>显示全部账号</button></div>
                 <div id="gm-target-adventure" hidden></div>
+                <div class="gm-target-head"><span>头像</span><span>角色名</span><span>CID</span><span>等级</span><span id="gm-target-caption">账号</span></div>
                 <ul id="gm-target-roles" class="account-characters" aria-label="查到的角色"></ul>
             </section>
         </div>
@@ -142,7 +144,7 @@
     }
     function groups() {
         const wanted = terms(), only = onlineOnly.getAttribute("aria-pressed") === "true";
-        const hit = item => !wanted.length || wanted.some(term => gmCharacterMatches(item, term));
+        const hit = item => !wanted.length || wanted.some(term => GmTarget.matches(item, term));
         const map = new Map();
         function ensure(item) {
             const id = item.accountId;
@@ -172,14 +174,18 @@
                 li = document.createElement("li");
                 li.dataset.key = key;
                 li.innerHTML = '<button type="button" class="gm-target-' + type + '" aria-haspopup="menu">' +
-                    '<small class="gm-target-no"></small><i class="gm-target-state" role="img"></i>' +
-                    '<span class="gm-target-name"><span class="gm-target-name-text"></span><small class="gm-target-id"></small></span>' +
-                    '<small class="gm-target-meta"></small></button>';
+                    '<small class="gm-target-no"></small><i class="gm-target-state am-state" role="img"></i>' +
+                    '<span class="gm-target-name"><span class="gm-target-name-text"></span><small class="gm-target-caption"></small></span>' +
+                    '<small class="gm-target-id"></small><small class="gm-target-meta"></small></button>';
             }
             old.delete(key);
             const button = li.firstElementChild;
-            const [number, state, nameWrap, meta] = button.children;
-            const name = nameWrap.firstElementChild, idBadge = nameWrap.lastElementChild;
+            const [number, state, nameWrap, idBadge, meta] = button.children;
+            if (model.role) {
+                number.style.backgroundPosition = portraitPosition(model.role);
+                nameWrap.lastElementChild.textContent = model.caption;
+            }
+            const name = nameWrap.firstElementChild;
             if (number.textContent !== String(index + 1)) number.textContent = index + 1;
             if (name.textContent !== String(model.name)) name.textContent = model.name;
             if (idBadge.textContent !== String(model.idText || "")) idBadge.textContent = model.idText || "";
@@ -219,18 +225,36 @@
         }
         adventure.append(link);
     }
+    // character_icon.img 按转职排列。未转职时用同职业首帧，刃影单独追加在末尾。
+    const fighters=["气功师","散打","街霸","柔道家"];
+    const gunners=["漫游枪手","枪炮师","机械师","弹药专家"];
+    const portraits=[
+        [0,"剑魂","鬼泣","狂战士","阿修罗","剑影"], [13,...fighters], [17,...gunners],
+        [30,"元素师","召唤师","战斗法师","魔道学者","小魔女"], [35,"圣骑士","蓝拳圣使","驱魔师","复仇者"],
+        [21,...gunners], [43,"刺客","死灵术士","忍者","影舞者"], [9,...fighters],
+        [25,"元素爆破师","冰结师","血法师","逐风者","次元行者"], [60,"黑暗武士"], [59,"缔造者"],
+        [5,"驭剑士","暗殿骑士","契魔者","流浪武士"], [47,"精灵骑士","混沌魔灵","帕拉丁","龙骑士"],
+        [51,"征战者","决战者","狩猎者","暗枪士"], [39,"圣骑士","异端审判者","巫女","诱魔者"],
+        [55,"暗刃","特工","战线佣兵","源能专家"]
+    ];
+    function portraitPosition({classId,professionName}) {
+        const group=portraits[classId];
+        const frame=professionName==="刃影" ? 61 : group[0]+Math.max(0,group.indexOf(professionName)-1);
+        return (frame%8)*100/7+"% "+Math.floor(frame/8)*100/7+"%";
+    }
     function renderRoles(list) {
         const shown = previewId == null ? list : list.filter(group => group.id === previewId);
         const visible = shown.flatMap(group => group.visible);
         $("#gm-character-count").textContent = visible.length + " 个";
         showAll.hidden = previewId == null;
+        $("#gm-target-caption").textContent = shown.length > 1 ? "账号" : "职业";
         renderAdventure(shown.length === 1 ? shown[0] : null);
         const locked = busy || !!window.GmOperationActivity?.pending();
         renderEntries(characters, "role", visible.map(role => ({
             id:role.id, name:role.name, online:role.online === true,
-            idText:"CID " + (role.cid == null || role.cid === "" ? "未映射" : role.cid),
-            meta:"Lv." + role.level + (shown.length > 1 ? " · " + (role.accountName || role.accountId) : " " + characterJob(role)),
-            title:["Lv." + role.level + " " + characterJob(role), role.accountName, gmIdentityText(role)],
+            idText:role.cid == null || role.cid === "" ? "未映射" : role.cid,
+            meta:"Lv."+role.level, caption:shown.length > 1 ? role.accountName || role.accountId : characterJob(role),
+            title:["Lv." + role.level + " " + characterJob(role), role.accountName, GmTarget.display(role)],
             active:role.id === selected?.id, disabled:locked, click:() => select(role), role,
             account:accountInfo.get(role.accountId) || role
         })), shown.length ? "此账号暂无角色" : "没有匹配的角色");
@@ -266,8 +290,8 @@
             const user = group.account;
             const uid = user.uid ?? group.all[0]?.uid;
             return {id:group.id, name:user.accountName || group.id, online:group.online, account:user,
-                idText:uid == null ? "" : "UID " + uid,
-                meta:group.all.length + " 个角色", title:[uid == null ? "本地账号" : "UID " + uid],
+                idText:uid ?? "—",
+                meta:String(group.all.length), title:[uid == null ? "本地账号" : "UID " + uid,group.all.length + " 个角色"],
                 active:group.id === previewId, click:() => {
                 previewId = previewId === group.id ? null : group.id;
                 fold(roleBlock, false);

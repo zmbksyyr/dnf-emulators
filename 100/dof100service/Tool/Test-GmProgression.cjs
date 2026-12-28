@@ -84,8 +84,8 @@ async function test(page) {
     const submit = page.locator('#progression-submit');
     const idle = () => page.waitForFunction(() => !DNF100GMContext.getStatus().busy);
     await select(2);
-    for (const action of actions) assert.equal(await control(action).isDisabled(), true);
-    assert.equal(await page.locator('.arad-metric[data-progress-action=set-tp]').isDisabled(), true);
+    for (const action of actions) assert.equal(await control(action).isEnabled(), true);
+    assert.equal(await page.locator('.arad-metric[data-progress-action=set-tp]').isEnabled(), true);
     await select(1);
     await page.evaluate(() => applyStatus({...GmLastStatus, onlineAdminReady: false}));
     for (const action of actions) assert.equal(await control(action).isDisabled(), true);

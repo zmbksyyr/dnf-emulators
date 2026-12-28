@@ -2,7 +2,7 @@ const feedback=document.createElement("aside");feedback.className="gm-feedback",
 async function afterMailDelivery(recipient,itemName,count,reply){
     const target=`「${recipient.name}」的 ${itemName} × ${count}`;
     if(reply?.queued===true||reply?.status==="Queued"){
-        message(`${target} 已排队。${reply.message||"角色进入城镇后投递，请勿重复发送。"}`,"warning","等待投递");
+        message(`${target} 已排队。${reply.message||"等待投递，请勿重复发送。"}`,"warning","等待投递");
         return;
     }
     const title=reply?.status==="Replay"?"已确认之前的发放":"邮件已发送";

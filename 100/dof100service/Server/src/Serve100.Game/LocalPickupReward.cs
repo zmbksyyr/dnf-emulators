@@ -5,7 +5,7 @@ namespace Serve100.Game;
 
 /// <summary>拾取奖励：在副本拾取成功后发放点券和/或系统邮件道具，不要求角色回到城镇。</summary>
 public sealed record LocalPickupRewardCommand(string Account, ushort Character, string Key, long Cera,
-    ImmutableArray<LocalGiftMailItem> Items, string Title, string Body) : SessionCommand;
+    ImmutableArray<LocalGiftMailItem> Items, string Title, string Body) : SessionCommand,ILocalGmTarget;
 
 public sealed record LocalPickupRewardAudit(long Cera, bool Mailed);
 

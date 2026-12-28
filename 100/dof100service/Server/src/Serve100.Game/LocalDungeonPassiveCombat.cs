@@ -200,27 +200,14 @@ internal static class LocalDungeonPassiveCombat
             ?objectDrops!.RollObject(run,room,report.ActorKey):[];
         bool questQualifying=LocalQuestDrops.HasSource(character,quests,run.Definition.Id,report.ActorKey,3,run.Definition.Difficulty);
         bool qualifying=guild||nativeObject||report.ActorKey<ushort.MaxValue&&questQualifying;
-        foreach(ushort id in character.Gameplay.Quests.Active.Keys)
+        foreach(var (code,_,quest) in LocalQuestsRules.PendingPassiveRows(character,quests,run.Definition))
         {
-            var quest=quests.Get(id);
-            if(quest is not {Kind:LocalQuestKind.HuntEnemy}||quest.UnsupportedReason is not null
-                ||!quest.DestinationDungeons.Contains(checked((int)run.Definition.Id)))continue;
-            bool standalone=(LocalQuestsRules.IsStandalonePassiveObjective(quest)||LocalQuestsRules.IsDungeonStandaloneHuntPassive(quest))
-                &&run.Definition.QuestConnections.Contains(quest.Id);
-            var parent=quest.Parent==0?null:quests.Get(quest.Parent);
-            if(!standalone&&(parent is not {Kind:LocalQuestKind.QuestClear,Subtype:2}
-                ||!(run.Definition.QuestConnections.Contains(quest.Parent)||run.Definition.QuestConnections.Contains(quest.Id))
-                ||!parent.Children.Contains(id)
-                ||!character.Gameplay.Quests.Active.ContainsKey(parent.Id)))continue;
+            if(code!=report.ActorKey)continue;
             try
             {
-                if(!standalone)LocalQuestsRules.Remaining(character,assets,parent!,quests);
+                if(quest.Parent!=0)LocalQuestsRules.Remaining(character,assets,quests.Get(quest.Parent)!,quests);
                 LocalQuestsRules.Remaining(character,assets,quest,quests);
-                var active=character.Gameplay.Quests.Active[id];
-                for(int i=0;i<quest.Data.Length/5;i++)
-                    if(quest.Data[5*i]==run.Definition.Id&&(quest.Data[5*i+1]==-1||quest.Data[5*i+1]==run.Definition.Difficulty)
-                        &&quest.Data[5*i+2]==report.ActorKey&&quest.Data[5*i+3]==3&&active.Remaining[i]>0)
-                        questQualifying=qualifying=true;
+                questQualifying=qualifying=true;
             }
             catch(InvalidDataException){return Reject("Active passive task differs from its frozen resource objective");}
         }

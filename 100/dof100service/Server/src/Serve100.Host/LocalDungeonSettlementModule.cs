@@ -486,7 +486,7 @@ public static class LocalDungeonSettlementModule
                         // consumer that sends the following real C15/C16.
                         // Its recovery barrier remains cleared by Game so that
                         // this branch does not wait for a town-position C35.
-                        await LocalRevivalModule.SendAsync(outcome.Return??throw new ProtocolException("Settlement exit has no town return result"),context,packet.Sequence,72,token);
+                        await LocalRevivalModule.SendAsync(outcome.Return??throw new ProtocolException("Settlement exit has no town return result"),context,packet.Sequence,72,token,quests);
                         break;
                 }
                 return new("LocalDungeonSettlement"+outcome.Result);

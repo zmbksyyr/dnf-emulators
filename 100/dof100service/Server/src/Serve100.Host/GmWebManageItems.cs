@@ -6,7 +6,6 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Serve100.Game;
 using Serve100.Infrastructure.Resources;
-using Serve100.Protocol;
 
 namespace Serve100.Host;
 
@@ -132,7 +131,7 @@ public sealed partial class GmWebService
                 ||edit.Templates.Values.Any(x=>x.AccountCommonInventory||LocalSharedMaterialRules.TrySlot(x.TemplateId,out _));
             op=op with {Edit=edit,SavePrevious=edit.Action is "add" or "copy"?null:
                 (db,tx)=>backup=SaveItemRestorePoint((SqliteConnection)db,(SqliteTransaction)tx,id,shared)};
-            var (first,read)=await operators.RunWebItemsAsync(op,token);
+            var (first,read)=await operators.RunWebValueAsync(op,token);
             if(first.Result==LocalGmStatus.Unchanged)return JsonResult(new {success=true,message="物品属性未变化。"});
             if(first.Result==LocalGmStatus.PersistenceFailure)return Error("未能确认存档写入，请刷新核对。",503);
             if(first.Result is not (LocalGmStatus.Granted or LocalGmStatus.Replay))
@@ -157,19 +156,8 @@ public sealed partial class GmWebService
             };
             if(backup!=null)message+=" 恢复点：runtime/gm-restore/"+backup;
             if(read?.Assets==null)message+=" 回读未确认，请刷新核对。";
-            if(!replay)
-            {
-                bool projected=first.Apply&&first.Assets is {} current&&first.Account.Selected is {} character
-                    ?await operators.NotifyCommittedAsync(first.Account,async (ctx,ct)=>
-                    {
-                        await LocalAssetsModule.ProjectGameplayAsync(ctx,0,first.Account,current,ct);
-                        if(!edit.Products.IsEmpty||op.Items.Any(x=>x.List is 1 or 7 or 3))
-                            foreach(var packet in LocalSpecialAssetsModule.BuildProjection(character,current,ctx.PetNames))
-                                await ctx.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,packet.Opcode,0,packet.Body),ct);
-                    },token)
-                    :!shared||await operators.RefreshLiveAsync(row.Account,null);
-                if(!projected)message+=" 游戏内刷新未确认，请重新选择角色核对。";
-            }
+            if(!replay&&!await operators.ProjectItemsAsync(op,shared))
+                message+="物品已保存，游戏界面刷新未确认。";
             return JsonResult(new {success=true,message,backup,replay,readBack=read?.Assets!=null});
         }
         catch(InvalidDataException ex){return Error(ex.Message,409);}

@@ -26,10 +26,8 @@ public static class LocalStoryDungeonRules
             if(quest.Kind==LocalQuestKind.ClearMap&&quest.Data is [>0,..]&&active.Remaining is [>0])
             {
                 uint map=(uint)quest.Data[0];
-                bool Contains(LocalDungeonRoom r)=>r.MapId==map||r.MapAliases.Contains(map)
-                    ||r.CinematicLayer is {} layer&&(layer.MapId==map||layer.MapAliases.Contains(map));
                 // 目标位于早先的房间时仍能折返。终点自己的过场层必须允许进入。
-                if(!Contains(destination)&&LocalDungeonNavigation.OrderedRooms(d).Any(Contains))return false;
+                if(!LocalQuestRoute.ContainsMap(destination,map)&&LocalDungeonNavigation.OrderedRooms(d).Any(r=>LocalQuestRoute.ContainsMap(r,map)))return false;
             }
             if(quest is not {Kind:LocalQuestKind.ClearCondition,Subtype:11,Data:[var dungeon,var difficulty,var count]}
                 ||dungeon!=d.Id||difficulty>d.Difficulty)continue;
@@ -60,10 +58,20 @@ public static class LocalStoryDungeonRules
                 MapId:room.MapId,Difficulty:run.Definition.Difficulty),quests):character;
     }
 
+    public static bool StageReady(LocalDungeonState run,LocalDungeonRoom room)
+    {
+        if(room.TransitionDeaths.IsEmpty)return true;
+        int first=LocalDungeonNavigation.ActorBase(run with {Room=room});
+        return room.TransitionDeaths.All(index=>run.DeadActors.Contains(checked((ushort)(first+index))));
+    }
+    internal static bool AwaitingStage(LocalDungeonDefinition definition,LocalDungeonRoom room)
+        =>room.CinematicLayer is {IndependentStage:true}||LocalDungeonNavigation.ThroneFinale(definition,room)
+            ||LocalWeiyangStory.Layer(definition,room);
+
     internal static bool CanFinish(LocalDungeonState run,LocalDungeonRoom room,bool pendingObjective)
         =>!run.DungeonCleared&&!pendingObjective&&run.Definition!.IsBossRoom(room)
-            &&!LocalDungeonNavigation.ThroneFinale(run.Definition,room)
-            &&!LocalWeiyangStory.Layer(run.Definition,room)
+            &&!LocalChaosStory.IsInner(run.Definition,room)
+            &&(!AwaitingStage(run.Definition,room)||LocalChaosStory.Returned(run))
             &&(!LocalDungeonStoryScene.IsEnding(run)||run.EndingActorRemoved);
 
     // 只选取已死亡的当前战斗层首领。空房、假首领及专属副本沿用各自的证据规则。

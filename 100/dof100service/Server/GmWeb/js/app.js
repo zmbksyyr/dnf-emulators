@@ -10,7 +10,7 @@ if(!u.ok||d?.notImplemented===true||d?.success===false||d?.ok===false||d?.error)
 if(n&&(!d||typeof d!=="object"||!Object.keys(d).length))throw Error("服务端未返回操作结果。");
 if(n&&e.endsWith("/stackable-mail")&&d.queued!==true&&!["Granted","Replay","Queued"].includes(d.status))
     throw Error("物品邮件回执不完整。");
-return a&&window.GmOperationActivity.finish(a,d.queued===true||d.status==="Queued"?"queued":"success",d.message||"服务端已确认操作完成。"),d}catch(r){const u=n&&!r.notImplemented&&(!r.confirmed||r.httpStatus>=500||r.httpStatus===408);throw u?r.message="未能确认操作结果，请先刷新核对，再重试相同操作；不要重复创建新操作。"+(r.confirmed?r.message:""):r.name==="AbortError"?r.message="读取超时，请稍后刷新重试。":r.confirmed||(r.message="连接暂时中断，请检查本地服务后重试。"),a&&window.GmOperationActivity.finish(a,u?"unknown":"error",r.message),r}finally{clearTimeout(i),a&&lock()}}function message(e,t="success",o,n){t===!0&&(t="error"),typeof e=="string"&&e.startsWith("未能确认操作结果")&&(t="warning",o="结果未确认"),$("#message").textContent=e,notifyMessage(e,t,o,n)}function lock(){const e=busy||!!window.GmOperationActivity?.pending();document.querySelectorAll(".write").forEach(t=>t.disabled=!onlineAdminReady||e||!selected),document.querySelectorAll(".account-characters button").forEach(t=>t.disabled=e),window.updateEquipmentControls?.(),window.updateMailControls?.(),window.updateInventoryControls?.(),e&&document.querySelectorAll(".write").forEach(t=>t.disabled=!0),document.querySelectorAll("[data-admin-write]:not(#eo-save)").forEach(t=>{const issue=t.form?.closest(".arad-value-dialog")?gmValueIssue(t.form,selected):selected?.accountOnline?"此账号有角色在游戏中，请先返回选角或退出游戏。":"";
+return a&&window.GmOperationActivity.finish(a,d.queued===true||d.status==="Queued"?"queued":"success",d.message||"服务端已确认操作完成。"),d}catch(r){const u=n&&!r.notImplemented&&(!r.confirmed||r.httpStatus>=500||r.httpStatus===408);throw u?r.message="未能确认操作结果，请先刷新核对，再重试相同操作；不要重复创建新操作。"+(r.confirmed?r.message:""):r.name==="AbortError"?r.message="读取超时，请稍后刷新重试。":r.confirmed||(r.message="连接暂时中断，请检查本地服务后重试。"),a&&window.GmOperationActivity.finish(a,u?"unknown":"error",r.message),r}finally{clearTimeout(i),a&&lock()}}function message(e,t="success",o,n){t===!0&&(t="error"),typeof e=="string"&&e.startsWith("未能确认操作结果")&&(t="warning",o="结果未确认"),$("#message").textContent=e,notifyMessage(e,t,o,n)}function lock(){const e=busy||!!window.GmOperationActivity?.pending();document.querySelectorAll(".write").forEach(t=>t.disabled=!onlineAdminReady||e||!selected),document.querySelectorAll(".account-characters button").forEach(t=>t.disabled=e),window.updateEquipmentControls?.(),window.updateMailControls?.(),window.updateInventoryControls?.(),e&&document.querySelectorAll(".write").forEach(t=>t.disabled=!0),document.querySelectorAll("[data-admin-write]:not(#eo-save)").forEach(t=>{const issue=GmTarget.issue(selected);
 if(issue){t.disabled=true;t.title=issue}else t.removeAttribute("title")}),document.dispatchEvent(new Event("dnf100:state-changed"))}
 // 新服务一次读取角色与账号；旧版本回退两条接口，不再为每个角色分别加载完整任务进度。
 let legacyRoster = !!window.GmCopy?.active;
@@ -18,7 +18,8 @@ async function readRoster() {
     if (!legacyRoster) {
         try {
             const reply = await api("roster", undefined, 12000);
-            if (Array.isArray(reply?.characters) && Array.isArray(reply?.accounts)) return reply;
+            if (Array.isArray(reply?.characters) && Array.isArray(reply?.accounts))
+                return {...reply, characters:GmTarget.roster(reply.characters)};
         } catch (error) {
             if (error.httpStatus !== 404 && !error.notImplemented) throw error;
         }
@@ -28,19 +29,9 @@ async function readRoster() {
         api("characters", undefined, 12000), api("accounts", undefined, 12000).catch(() => [...accountInfo.values()])
     ]);
     if (!Array.isArray(characters)) throw Error("读取角色列表失败。");
-    return {characters, accounts: Array.isArray(accounts) ? accounts : []};
+    return {characters:GmTarget.roster(characters), accounts: Array.isArray(accounts) ? accounts : []};
 }
-function gmIdentityText(character) {
-    if (character?.uid == null) return "";
-    return "UID " + character.uid + " · CID " + (character.cid ?? "未映射");
-}
-function gmCharacterMatches(character, query) {
-    // Preserve every digit of the decimal strings returned by the server.
-    const filter = /^(uid|cid)\s*(?:[:：=]\s*|\s+)([0-9]+)$/i.exec(query);
-    if (filter) return character[filter[1].toLowerCase()] === filter[2];
-    return [character.name, character.classId == null ? "" : characterJob(character), character.accountName, character.accountId,
-        character.uid, character.cid].join(" ").toLowerCase().includes(query);
-}
+
 function list() {
     window.GmTargets?.render();
     document.dispatchEvent(new Event("dnf100:characters-updated"));
@@ -85,7 +76,7 @@ window.GmRoleData = (() => {
     }
     return {open, invalidate, refreshAssets, requiresSelection:()=>selectionRequired};
 })();
-function accountOnline(e){return!!e&&rows.some(t=>t.accountId===e.accountId&&t.online===!0)}async function select(e,t=!1){if(!t&&e.id!==selected?.id&&(busy||window.GmOperationActivity?.pending())){message("当前操作正在处理，请等待结果后切换角色。","warning"),document.dispatchEvent(new Event("dnf100:character-selected"));return}
+async function select(e,t=!1){if(!t&&e.id!==selected?.id&&(busy||window.GmOperationActivity?.pending())){message("当前操作正在处理，请等待结果后切换角色。","warning"),document.dispatchEvent(new Event("dnf100:character-selected"));return}
     selected=e;
     selectionRequired=false;
     window.GmRoleData.invalidate();
@@ -101,8 +92,6 @@ function updateSelectedSummary(role) {
     $("#content").hidden = !role;
     $("#selected").textContent = role ? role.name+" · Lv."+role.level : "请选择角色";
     if(!role) return;
-    role.accountPlaying = accountOnline(role);
-    role.accountOnline = window.GmCopy?.active ? role.accountPlaying : false;
     $("#level").value=role.level;
     $("#gold").value=role.gold;
     configureEditors(role);
@@ -117,7 +106,7 @@ function clearSelectedCharacter(){
     lock();
     document.dispatchEvent(new Event("dnf100:character-selected"));
 }
-let refreshSequence=0,statusSequence=0,statusRequest=null,statusApplied=!1;function applyStatus(e){const t=[running,onlineMailReady,onlineAdminReady];running=e.serverRunning===!0&&e.databaseAvailable===!0,onlineMailReady=running&&e.onlineMailReady===!0,onlineAdminReady=running&&e.onlineAdminReady===!0;const o=$("#status");window.GmLastStatus=e,gmUpdateSaveNotes(),o.textContent=e.configured?e.gmApi==="notimplemented"?"GM 接口未实现":e.gmApi==="mismatch"?"服务已变化":running?onlineMailReady&&onlineAdminReady?"已连接":"部分功能未开放":"等待连接":"请选择游戏客户端",o.title=e.message||"",o.dataset.state=e.gmApi==="notimplemented"?"limited":running?onlineMailReady&&onlineAdminReady?"ready":"limited":"offline",(!statusApplied||t[0]!==running||t[1]!==onlineMailReady||t[2]!==onlineAdminReady)&&lock(),statusApplied=!0}function readStatus(){if(statusRequest)return statusRequest;const e=++statusSequence;return statusRequest=(async()=>{try{const t=await api("status",void 0,15e3);return e===statusSequence&&applyStatus(t),{status:t,current:e===statusSequence}}catch(t){throw e===statusSequence&&applyStatus({configured:!0}),t}finally{statusRequest=null}})(),statusRequest}async function refresh(preferredId){
+let refreshSequence=0,statusSequence=0,statusRequest=null,statusApplied=!1;function applyStatus(e){const t=[running,onlineMailReady,onlineAdminReady];running=e.serverRunning===!0&&e.databaseAvailable===!0,onlineMailReady=running&&e.onlineMailReady===!0,onlineAdminReady=running&&e.onlineAdminReady===!0;const o=$("#status");window.GmLastStatus=e,o.textContent=e.configured?e.gmApi==="notimplemented"?"GM 接口未实现":e.gmApi==="mismatch"?"服务已变化":running?onlineMailReady&&onlineAdminReady?"已连接":"部分功能未开放":"等待连接":"请选择游戏客户端",o.title=e.message||"",o.dataset.state=e.gmApi==="notimplemented"?"limited":running?onlineMailReady&&onlineAdminReady?"ready":"limited":"offline",(!statusApplied||t[0]!==running||t[1]!==onlineMailReady||t[2]!==onlineAdminReady)&&lock(),statusApplied=!0}function readStatus(){if(statusRequest)return statusRequest;const e=++statusSequence;return statusRequest=(async()=>{try{const t=await api("status",void 0,15e3);return e===statusSequence&&applyStatus(t),{status:t,current:e===statusSequence}}catch(t){throw e===statusSequence&&applyStatus({configured:!0}),t}finally{statusRequest=null}})(),statusRequest}async function refresh(preferredId){
     const e=++refreshSequence;
     $("#refresh").disabled=true;
     try {
@@ -144,46 +133,25 @@ let refreshSequence=0,statusSequence=0,statusRequest=null,statusApplied=!1;funct
 function gmSaveText(original,stored){
     return window.GmLastStatus?.nativeEditing===true?stored:original;
 }
-function gmUpdateSaveNotes(){
-    const notes=[
-        ['[data-panel=event-center] > .hint','活动和网吧特权设置写入存档。在线角色不会收到实时推送，游戏内效果需另行验证。'],
-        ['[data-panel=equip-options] > .hint','支持已核对装备的圣者遴选与残香词条。在线角色请回到城镇，再点刷新读取当前装备。'],
-    ];
-    for(const [selector,text] of notes){
-        const el=document.querySelector(selector);
-        if(!el)continue;
-        el.dataset.originalNote??=el.textContent;
-        const value=gmSaveText(el.dataset.originalNote,text);
-        if(el.textContent!==value)el.textContent=value;
-    }
-}
 function gmLegacyMode(){return window.GmLastStatus?.nativeEditing===false}
-function gmValueIssue(form,character){
-    if(!character)return "请先选择角色。";
-    if(form.id==="exp-form"&&!window.GmCopy?.active&&!character.online&&window.GmLastStatus?.offlineProgression!==true)
-        return "当前服务端未开放离线经验调整，请用该角色进入城镇，刷新后再操作。";
-    if(!gmLegacyMode())return "";
-    if(form.id==="level-form"||form.id==="cera-form"||character.online)return "";
-    return "请用该角色进入城镇，刷新角色状态后再操作。";
-}
 function configureEditors(character){
     const legacy=gmLegacyMode(),cera=$("#cera"),balance=character.cera??0;
     const max=window.GmCapabilities?.limits.maximumCera??2147483647;
     cera.value=legacy?"":balance;
-    cera.min=String(legacy?1:balance);
+    cera.min=legacy?"1":"0";
     cera.max=String(legacy?Math.max(0,max-balance):max);
     $("#cargo-gold-amount").max=legacy?"2147483647":"4294967295";
     if(!legacy)return;
     cera.closest("label").firstChild.textContent="本次充值数量";
     $("#cera-form .hint").textContent="同一账号共享。填写本次增加的点券数量，当前余额 "+balance+"。";
     $("#level-form .hint").textContent="同步调整累计经验和成长属性，降级保留已学技能与当前 SP、TP。";
-    for(const kind of ["exp","gold"])$("#"+kind+"-form .hint").textContent="请用该角色进入城镇，刷新角色状态后再操作。";
+
 }
 for(const kind of ["level","cera","gold","exp"]){
     const form=$("#"+kind+"-form"),input=$("#"+kind);
     form.onsubmit=event=>{
         event.preventDefault();
-        if(!onlineAdminReady||busy||window.GmOperationActivity?.pending()||gmValueIssue(form,selected))return;
+        if(!onlineAdminReady||busy||window.GmOperationActivity?.pending()||GmTarget.issue(selected))return;
         if(!form.reportValidity()||!Number.isSafeInteger(input.valueAsNumber))return;
         return manage(kind,kind==="cera"&&gmLegacyMode()?{amount:input.valueAsNumber}:{value:input.valueAsNumber});
     };

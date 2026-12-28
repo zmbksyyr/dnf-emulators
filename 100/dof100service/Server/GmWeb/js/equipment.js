@@ -4,9 +4,10 @@ let item = null, trigger = null, failure = "", detail = null, ticketField, ticke
 const requests = new Map();
 const rarities = ["普通","高级","稀有","神器","史诗","勇者","传说","神话"];
 const method = () => detail?.grant || "mail";
-const directSlots = {avatar:"时装栏",creature:"宠物栏",talisman:"护石栏","skin-card":"背包"};
-const isDirect = () => Object.hasOwn(directSlots, method());
-const inventoryGrant = () => isDirect() && method() !== "talisman";
+const directSlots = {grant:"时装栏",avatar:"时装栏",creature:"宠物栏",talisman:"护石栏","skin-card":"背包"};
+const copyMode = () => !!window.GmCopy?.active;
+const isDirect = () => Object.hasOwn(directSlots, method()) && !(copyMode() && item?.skin);
+const inventoryGrant = () => !copyMode() && isDirect() && method() !== "talisman";
 const maxCount = () => isDirect() ? detail.maximumCount : Math.min(9,detail?.maximumCount ?? 9);
 const isPet = type => type === "creature" || type?.startsWith("artifact ");
 const hasSet = row => row?.setId > 0 && !isAvatar(row.type) && !isPet(row.type);
@@ -117,6 +118,7 @@ function equipmentRefusal() {
     const route = method();
     if (item.skin) return ticketPicker.value ? "" : "请选择外观卡模板。";
     if (multiScope()) return route === "mail" ? "" : "多目标发送仅支持邮件，该物品只能直接发放给当前角色。";
+    if (copyMode() && isDirect()) return GmTarget.issue(selected);
     if (inventoryGrant() && window.GmCapabilities?.implemented("give." + route) === true) return "";
     return route === "mail" || route === "talisman" ? "" : "不支持该发放方式。";
 }
@@ -150,7 +152,7 @@ window.updateEquipmentControls = () => {
     const excess = limits.find(([field,max]) => max != null && Number(field.value) > max);
     const refusal = equipmentRefusal() || (!direct && !onlineMailReady ? "本地服务暂不能发放物品。" :
         direct && !onlineAdminReady ? "本地服务暂不能直接写入角色栏位。" :
-        method() === "talisman" && selected.accountOnline ? "直发护石需要先返回选角或退出游戏。" :
+        direct && GmTarget.issue(selected) ? GmTarget.issue(selected) :
         excess ? "超过游戏内上限，最多 " + excess[1] + "。" : "");
     updateUpgradeControls();
     updateSetControls();
@@ -165,7 +167,7 @@ window.updateEquipmentControls = () => {
     const lifetime = detail?.lifetimeSeconds ? "，有效期 " + detail.lifetimeSeconds / 86400 + " 天" : "";
     const multi = multiScope();
     state.textContent = failure || refusal || (direct ?
-        "直接放进" + directSlots[method()] + lifetime + (method() === "talisman" ? "，账号须离线。" : "。") :
+        "直接放进" + directSlots[method()] + lifetime + "。" :
         multi ? "将向「" + window.GmSendScope.title() + "」的 " + window.GmSendScope.count() + " 个角色各发送一份，通过游戏邮件发放。" :
         "邮件发放不限角色等级和职业，穿戴时仍需满足装备要求。");
     $("#mail-form .mail-dialog-heading .hint").textContent = direct ? "自动入包，不发送邮件" : multi ? "向多个目标群发邮件" : "通过游戏邮件发放物品";
@@ -253,7 +255,7 @@ async function sendSet() {
         }
         const waiting = [...progress.values()].some(Boolean);
         message("「" + target.name + "」套装 #" + info.id + "，" + settings + "。" + receipt()
-            + (waiting ? "角色进入城镇后投递，请勿重复发送。" : ""),
+            + (waiting ? "投递请求已保存，请勿重复发送。" : ""),
             waiting ? "warning" : "success", waiting ? "等待投递" : "整套已发放");
         closeEquipment(true);
         await refresh();
@@ -359,7 +361,7 @@ $("#mail-form").onsubmit = async event => {
     const count = Number($("#equipment-count").value);
     if (!Number.isInteger(count) || count < 1 || count > maxCount()) return;
     const direct = isDirect(), card = item.skin;
-    if (direct ? !onlineAdminReady || method() === "talisman" && selected.accountOnline : !onlineMailReady) return;
+    if (direct ? !onlineAdminReady || GmTarget.issue(selected) : !onlineMailReady) return;
     if (multiScope()) {
         if (direct) {
             const why = "多目标发送仅支持邮件，该物品只能直接发放给当前角色。";
@@ -402,10 +404,12 @@ $("#mail-form").onsubmit = async event => {
     const recipient = {id:selected.id, name:selected.name};
     const name = item.name + (card ? "外观卡" : "");
     const slot = directSlots[method()];
-    const route = inventoryGrant() ? "manage-items" : direct ? method() : "equipment-mail";
-    const payload = inventoryGrant() ? {action:"add", itemId:card ? Number(ticketPicker.value) : item.id, count, destination:0} :
+    const route = inventoryGrant() ? "manage-items" : direct || card ? method() : "equipment-mail";
+    const payload = route === "manage-items" ? {action:"add", itemId:card ? Number(ticketPicker.value) : item.id, count, destination:0} :
+        card ? {ticket:Number(ticketPicker.value),weapon:item.id} :
+        route === "grant" ? {itemIds:Array(count).fill(item.id), value:1, revision:selected.revision} :
         direct ? {itemIds:[item.id], value:count, revision:selected.revision} : {itemId:item.id, count, equipment:mailEquipment()};
-    if (card) payload.skinWeapon = item.id;
+    if (card && route === "manage-items") payload.skinWeapon = item.id;
     if (method() === "avatar" && detail.abilities.length > 1) payload.avatarAbility = Number(abilityPicker.value);
     const key = JSON.stringify([route,recipient.id,payload]);
     failure = "";
@@ -414,14 +418,9 @@ $("#mail-form").onsubmit = async event => {
     try {
         const base = "characters/" + recipient.id + "/";
         if (!requests.has(key)) {
-            if (route === "manage-items") {
-                const [wallet] = await api(base + "inventory");
-                if (wallet.refusal) throw Error(wallet.refusal);
-                payload.revision = wallet.revision;
-                payload.accountRevision = wallet.accountRevision;
-            }
+            const grant = route === "manage-items" ? await GmTarget.inventoryGrant(base, payload) : payload;
             // 超时后重试同一请求，要连同首次读取的存档版本一起重用。
-            requests.set(key, {...payload, requestId:crypto.randomUUID()});
+            requests.set(key, {...grant, requestId:crypto.randomUUID()});
         }
         const response = await api(base + route, requests.get(key));
         requests.delete(key);

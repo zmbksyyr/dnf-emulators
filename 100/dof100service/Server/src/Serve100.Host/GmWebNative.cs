@@ -46,26 +46,6 @@ public sealed partial class GmWebService
         return map.Select(pair=>(object)new{key=pair.Key,implemented=pair.Value,note=pair.Value?"":UnsupportedOperation}).ToArray();
     }
 
-    private sealed record Identity(long Cid,long Uid,long Revision,string Creation,bool Active,string Account);
-    private static SqliteCommand Command(SqliteConnection db,SqliteTransaction tx,string sql,params object[] args)
-    {
-        var cmd=db.CreateCommand();cmd.Transaction=tx;cmd.CommandText=sql;
-        for(int i=0;i<args.Length;i++)cmd.Parameters.AddWithValue("@p"+i,args[i]);
-        return cmd;
-    }
-    private static Identity Identify(SqliteConnection db,SqliteTransaction tx,long local)
-    {
-        using var cmd=Command(db,tx,"""
-            SELECT n.id,n.account_id,l.revision,n.creation_id,a.owner IS NOT NULL,l.account
-            FROM s9a1_local_entry_characters l JOIN s9a1_local_entry_accounts a USING(account)
-            JOIN s9a1_accounts m ON m.local_key=l.account JOIN s9a1_roster r ON r.local_id=l.id
-            JOIN character n ON n.id=r.native_id AND n.creation_id=r.creation_id AND m.native_id=n.account_id
-            WHERE l.id=@p0
-            """,local);
-        using var reader=cmd.ExecuteReader();
-        if(!reader.Read())throw new InvalidDataException("角色或账号映射已过期，请刷新角色列表。");
-        return new(reader.GetInt64(0),reader.GetInt64(1),reader.GetInt64(2),reader.GetString(3),reader.GetBoolean(4),reader.GetString(5));
-    }
     private static JsonObject ObjectOf(object value)=>JsonSerializer.SerializeToNode(value,Json)!.AsObject();
     private static JsonObject PlayerDoc(SqliteConnection db,SqliteTransaction tx,long cid,string domain)
     {
@@ -80,10 +60,20 @@ public sealed partial class GmWebService
     }
 
     // 改完后除角色本身外还要刷新哪些面板。
-    private static IReadOnlySet<string> LiveTopics(string route)
-        =>route=="dungeon-quotas/reset"?new HashSet<string>{"quotas"}:route.Contains("event-center",StringComparison.Ordinal)?SaveDocs.Select(row=>row.Topic).ToHashSet()
-            :route.Contains("mercenary",StringComparison.Ordinal)||route.Contains("adventure",StringComparison.Ordinal)?new HashSet<string>{"adventure"}
-            :new HashSet<string>();
+    private static HashSet<string> LiveTopics(string route,JsonElement input=default)=>route switch
+    {
+        "dungeon-quotas/reset"=>["quotas"],
+        "premium" or "black-diamond"=>["premium"],
+        "set-sp" or "set-tp" or "grow"=>["skills"],
+        "expertjob"=>["expertjob"],
+        "talisman"=>["talisman"],
+        "weiyang"=>["weiyang"],
+        "delete-item" when Number(input,"listType")==LocalMedalInventory.Location=>["medal"],
+        "accounts/weekly-bindings"=>["weekly_mission"],
+        "event-center/activities/reset" when Number(input,"eventId")==387=>["period_connection"],
+        "mercenary" or "adventure-exp"=>["adventure"],
+        _=>[]
+    };
 
     private async Task<IResult> DispatchNative(HttpContext context,CancellationToken token,JsonElement? parsed=null)
     {
@@ -132,9 +122,7 @@ public sealed partial class GmWebService
                     if(value!=null)
                     {
                         var body=ObjectOf(value);
-                        body["revision"]=identity.Revision.ToString(CultureInfo.InvariantCulture);
-                        body["characterId"]=local;
-                        body["accountId"]=identity.Uid.ToString(CultureInfo.InvariantCulture);
+                        DescribeTarget(body,local,identity);
                         if(route=="equipment-options")AttachEquipmentInstances(db,tx,local,identity,body);
                         value=body;
                     }
@@ -142,7 +130,19 @@ public sealed partial class GmWebService
                 else if(route=="drop-catalog")value=ReadDropCatalog(db,tx);
                 else if(route=="drop-preview"&&int.TryParse(query["dungeonId"],out var dungeon)&&int.TryParse(query["difficulty"],out var difficulty))
                     value=GmDropPreview.Read(db,tx,dungeon,difficulty);
-                else value=GmNativeGlobal.Handle(db,tx,account,route,null,query,WisdomEquipment);
+                else
+                {
+                    value=GmNativeGlobal.Handle(db,tx,account,route,null,query,WisdomEquipment);
+                    if(value!=null&&route is "event-center" or "accounts/adventure" or "accounts/weekly-bindings")
+                    {
+                        var info=ObjectOf(value);
+                        var uid=info["accountId"]?.GetValue<long>()??account;
+                        bool connected=AccountKey(db,tx,uid) is string key
+                            &&operators.FindWebOwner(key)!=null;
+                        info[route=="event-center"?"accountOnline":"online"]=connected;
+                        value=info;
+                    }
+                }
                 return value==null?Error(UnsupportedOperation,501,true):JsonResult(value);
             }
             var request=parsed??await ReadJsonAsync(context,token);
@@ -152,16 +152,20 @@ public sealed partial class GmWebService
             if(local>0&&(route is "upgrade-item" or "clear-inventory" or "equipment-options"
                 ||route=="delete-item"&&Number(input,"listType",-1)==0))
                 return await EditWebItems(local,route,input,token);
+            if(route is "event-center/activities/reset" or "event-center/pc-room/reset")
+                account=GmNativeGlobal.ResetAccount(input);
             string? owner=null;
             using(var db=Open())using(var tx=db.BeginTransaction(deferred:true))
                 owner=local>0?Identify(db,tx,local).Account:account>0
-                    ?Scalar(db,tx,"SELECT local_key FROM s9a1_accounts WHERE native_id=@p0",account) as string:null;
-            LocalAssetsSnapshot? priorReceipts=null,receipts=null;bool quotas=route=="dungeon-quotas/reset";
-            var (result,_,shown)=await EditSaveAsync(owner,(db,tx)=>
+                    ?AccountKey(db,tx,account):null;
+            LocalAssetsSnapshot? priorReceipts=null,receipts=null;
+            var quotas=route=="dungeon-quotas/reset"?QuotaSelection.Read(input):null;
+            var topics=LiveTopics(route,input);
+            var (result,online,shown)=await EditSaveAsync(owner,(db,tx)=>
             {
                 var identity=local>0?Identify(db,tx,local):null;
                 string? requestId=Text(input,"requestId");
-                if(identity!=null||requestId!=null)
+                if(identity!=null||requestId!=null||route=="accounts/weekly-bindings")
                 {
                     if(!Guid.TryParse(requestId,out var id)||id==Guid.Empty)throw new InvalidDataException("操作缺少有效请求编号。");
                     requestId=id.ToString("N");
@@ -188,18 +192,18 @@ public sealed partial class GmWebService
                 {
                     if(Text(input,"revision")!=i.Revision.ToString(CultureInfo.InvariantCulture))
                         throw new InvalidDataException("gm_revision_changed");
-                    if(quotas)(priorReceipts,receipts,change)=PlanQuotaReset(db,tx,local,input);
+                    if(quotas!=null)(priorReceipts,receipts,change)=PlanQuotaReset(db,tx,local,quotas);
                     else change=route=="grow"?ChangeAdvancement(db,tx,i,local,input)
                         :GmNativeCharacter.Handle(db,tx,i.Cid,i.Uid,route,input)
                         ??GmNativeItems.Handle(db,tx,i.Cid,i.Uid,route,input,items)
                         ??ChangeStatistics(db,tx,i,local,route,input);
-                    if(change!=null&&!quotas)
+                    if(change!=null&&quotas==null)
                     {
                         using var bump=Command(db,tx,"UPDATE s9a1_local_entry_characters SET revision=revision+1 WHERE id=@p0",local);
                         bump.ExecuteNonQuery();
                     }
                 }
-                else change=GmNativeGlobal.Handle(db,tx,account,route,input,query,WisdomEquipment);
+                else change=GmNativeGlobal.Handle(db,tx,account,route,input,query,WisdomEquipment,store!.RebaseOnlineTime);
                 if(change==null)throw new NotSupportedException(UnsupportedOperation);
                 var answer=ObjectOf(change);
                 answer["success"]=true;
@@ -211,13 +215,17 @@ public sealed partial class GmWebService
                     insert.ExecuteNonQuery();
                 }
                 return answer;
-            },quotas?(db,tx)=>{if(receipts is not null)LocalReceiptEditor.Write(db,tx,priorReceipts!,receipts);}:null,LiveTopics(route),token,quotas?LocalEntryQuotas.Busy:null);
+            },quotas!=null?(db,tx)=>{if(receipts is not null)LocalReceiptEditor.Write(db,tx,priorReceipts!,receipts);}:null,
+                topics,token,quotas!=null?s=>s.Get<LocalAccountSnapshot>()?.Selected?.Id==local?LocalEntryQuotas.Busy(s,quotas.Contains):null:null,
+                target:topics.Contains("premium")||topics.Contains("adventure")?0:local);
             if(route=="drop-rates")
             {
                 LocalPlayPolicy.Current=LocalPlayPolicyStore.Load(database);
                 lastPreview=null;
             }
-            result["live"]=shown;
+            result["online"]=online;
+            result["live"]=shown&&result["gameplayApplied"]?.GetValue<bool>()!=false;
+            if(online&&!shown)result["message"]=result["message"]?.ToString()+"存档已提交，画面刷新未确认，请先核对当前状态。";
             return JsonResult(result);
         }
         catch(NotSupportedException){return Error(UnsupportedOperation,501,true);}

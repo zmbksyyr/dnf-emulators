@@ -40,7 +40,7 @@
     document.body.append(dialog);
     const el = id => document.getElementById("premium-" + id);
     const table = el("table"), picker = el("account"), submit = el("submit");
-    const requests = new Map(), pending = new Map();
+    const requests = new Map();
     let owner, data, loadedAt, draft, seq = 0, saving = false;
     const now = () => data.now + Math.floor((performance.now() - loadedAt) / 1000);
     const time = n => new Date((n + 28800)*1000).toISOString().slice(0,16).replace("T"," ");
@@ -60,9 +60,7 @@
         if (caps?.loaded && !caps.implemented("account.premium")) return "本服未开放会员契约。";
         if (!gm.getStatus().adminReady) return "服务未就绪，暂时无法修改。";
         if (!current()) return "角色已切换，请刷新。";
-        if (!data.editable || owner.accountOnline || owner.accountPlaying || owner.online)
-            return "账号有角色在游戏中，请返回选角或退出游戏后点「刷新」。";
-        return "";
+        return GmTarget.issue(owner, data);
     }
     function controls() {
         const locked = saving || gm.getStatus().busy;
@@ -70,8 +68,7 @@
         el("reload").disabled = locked || !gm.getCharacter();
         if (!data) return;
         const issue = reason();
-        el("notice").textContent = issue || (pending.get(owner.accountId)?.size ?
-            "修改已保存，请重新进入角色核对。" : "修改后，请重新进入角色查看效果。");
+        el("notice").textContent = issue || "同一账号的角色共享契约。保存后同步在线角色，离线时写入存档。";
         for (const b of table.querySelectorAll("button")) b.disabled = locked || !!issue;
         if (draft) preview();
     }
@@ -103,7 +100,6 @@
                 if (on) enabled++;
                 const state = make("td");
                 state.append(make("span",on ? "已开通" : t.until ? "已到期" : "未开通",on ? "pc-green" : ""));
-                if (pending.get(owner.accountId)?.has(t.type)) state.append(make("small","待重登"));
                 row.append(make("td",t.type),make("td",nameOf(t),"pc-text"),make("td",effectOf(t),"pc-text"),state,
                     make("td",expiry(t)),make("td",left(t),"pc-left"));
                 function action(key,text) {
@@ -149,7 +145,6 @@
         controls();
         el("notice").textContent = owner ? "正在读取会员契约…" : "请先选择角色。";
         if (!owner) return;
-        if (owner.accountPlaying || owner.online) pending.delete(owner.accountId);
         try {
             const reply = await api("characters/" + owner.id + "/premiums");
             if (ticket !== seq || !current()) return;
@@ -184,7 +179,7 @@
         el("to").textContent = close ? "关闭后" : verb + "后到期";
         el("after").textContent = issue ? "—" : close ? "未开通" : unlimited ? "永久" : time(until);
         el("status").textContent = draft.error || issue || (close ? "仅关闭这一项，其他契约不受影响。" :
-            verb === "续期" ? "从原到期时间顺延，重新进入角色后生效。" : "按北京时间计算，重新进入角色后生效。");
+            verb === "续期" ? "从原到期时间顺延。" : "按北京时间计算。");
         submit.textContent = saving ? "保存中…" : "确认" + verb + (close || absolute || unlimited || issue ? "" : " " + days + " 天");
         submit.classList.toggle("pc-green",action === "open");
         submit.disabled = !!issue || saving || gm.getStatus().busy;
@@ -233,9 +228,9 @@
         try {
             const answer = await api("characters/" + owner.id + "/premium",requests.get(key));
             requests.delete(key);
-            if (!pending.has(owner.accountId)) pending.set(owner.accountId,new Set());
-            pending.get(owner.accountId).add(item.type);
-            message(answer.replay ? "该操作已处理，未重复执行。" : "已保存「" + nameOf(item) + "」" + verb + "设置，请重新进入角色核对。");
+            message(answer.replay ? "该操作已处理，未重复执行。" :
+                answer.message || ("已保存「" + nameOf(item) + "」" + verb + "设置。"),
+                answer.online && !answer.live ? "warning" : "success");
             reload = true;
         } catch (e) {
             if (e.confirmed && e.httpStatus < 500 && e.httpStatus !== 408) requests.delete(key);

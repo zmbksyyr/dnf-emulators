@@ -1,0 +1,57 @@
+/* 账号管理、左侧名单、各页及弹窗的表格共用。列宽、换行及定位归各自页面。 */
+.arad-app {
+    --table-selected:#e0c28e12;
+    --table-online:#62d287;
+    --table-offline:#6c7894;
+    --table-online-text:#8fe0a4;
+}
+[data-theme=light] .arad-app {
+    --table-selected:var(--surface-selected);
+    --table-online:var(--success);
+    --table-online-text:var(--success);
+}
+.arad-app table, .arad-app .gm-paged-rows, #gm-targets #characters ul {
+    background:var(--surface);
+    color:var(--text);
+    font-size:13px;
+    font-variant-numeric:tabular-nums;
+}
+.arad-app table { border-collapse:collapse; border-spacing:0; }
+.arad-app :is(#content,dialog) table :is(th,td) {
+    border:0;
+    border-bottom:1px solid var(--border);
+    padding:7px 8px;
+    vertical-align:middle;
+    font-size:13px;
+    background:transparent;
+}
+.arad-app :is(#content,dialog) table thead th, #gm-targets #characters .gm-target-head {
+    color:var(--text-muted);
+    background:var(--surface-raised);
+    font-size:12px;
+    font-weight:600;
+    text-align:left;
+    border-bottom:1px solid var(--border);
+}
+.arad-app :is(#content,dialog) table tbody:last-child tr:last-child > * { border-bottom:0; }
+.arad-app :is(#content,dialog) table tbody tr:is(:hover,:focus-within),
+#gm-targets #characters ul button:enabled:hover, .arad-app .gm-paged-rows > :not(.gm-paged-empty):hover,
+#gm-log-rows li:hover { background:var(--surface-hover); }
+.arad-app :is(#content,dialog) table tbody tr:is(.is-selected,.gm-row-active,.mail-row-selected,[aria-selected=true]),
+#gm-targets #characters ul li button.active, .arad-app .gm-column .gm-row.active {
+    background:var(--table-selected);
+}
+.arad-app :is(#content,dialog) table :is(td,th) button:not(.gm-item-star,.gm-add-item) {
+    font-size:12px;
+    padding:3px 9px;
+    min-height:32px;
+}
+/* 发送和邮件列表按可用高度计算分页，行高由各自的布局提供。 */
+#content table:is(.gm-list-table,.mail-table) :is(th,td) { padding-block:0; }
+#content table.mail-table :is(th,td) { padding-inline:5px; }
+#content table.gm-list-table td button:not(.gm-item-star,.gm-add-item) { min-height:28px; padding:2px 7px; }
+#content table :is(th,td).num { font-variant-numeric:tabular-nums; }
+.arad-app .am-state { display:inline-flex; align-items:center; gap:5px; font-style:normal; font-size:12px; line-height:1.5; color:var(--text-muted); }
+.arad-app .am-state.online { color:var(--table-online-text); }
+.arad-app .am-state::before { content:""; flex:none; width:7px; height:7px; border-radius:50%; background:var(--table-offline); }
+.arad-app .am-state.online::before { background:var(--table-online); }

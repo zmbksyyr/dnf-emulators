@@ -205,7 +205,7 @@ internal static partial class QuestDungeonCompletionTests
         var character=LocalQuestsRules.Accept(f.Account.Selected!,f.Assets,q,f.Catalog);
         using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,character,f.Assets,default))
         {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
-        var stage=new LocalDungeonRoom(2,0,100001178,[new(1,1,3)]);
+        var stage=new LocalDungeonRoom(2,0,100001178,[new(1,1,3)]){IndependentStage=true};
         var parent=new LocalDungeonRoom(2,0,100001177,[]){CinematicLayer=stage};
         var dungeon=f.Run.Definition! with {Id=100000326,MazeIndex=5,Start=parent,Rooms=[parent],BossX=2,BossY=0,
             QuestConnections=ImmutableHashSet.Create(q.Id)};

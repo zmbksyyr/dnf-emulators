@@ -6,12 +6,12 @@ Z.append(I.querySelector(".inventory-manager"),ee);
 I.append(Z);
 if(C){ee.append(C);C.querySelector("h3").textContent="角色操作";const e=C.querySelector(".progression-actions"),t={grow:"fame","complete-quests":"quests","unlock-special-slots":"unlock","set-sp":"sp","set-tp":"custom",expertjob:"magical","reset-skills":"strength","reset-fatigue":"fatigue","pvp-exp":"strength","pvp-rank":"fame"};for(const r of e.querySelectorAll("button")){const d=r.textContent;const premium=r.id==="premium-open";r.replaceChildren(w(premium?"cubes":t[r.dataset.progressAction]),a("span","",d));if(!premium)r.setAttribute("aria-haspopup","dialog")}const n=I.querySelector(".character-danger"),o=n?.querySelector("button");if(o){o.replaceChildren(w("delete"),a("span","","删除角色")),o.setAttribute("aria-haspopup","dialog"),o.title="删除角色前需输入完整角色名确认",e.append(o);const r=n.querySelector(".hint");r&&document.querySelector(".character-delete-dialog .hint").before(r),n.remove()}}const ue=".drop-access input[type=checkbox],#quick-room-enabled,#wardrobe-xbrz,#wardrobe-job-filter,#wardrobe-permanent-filter";for(const e of document.querySelectorAll(ue)){const t=a("span","arad-switch"),n=a("span","arad-switch-track");n.setAttribute("aria-hidden","true"),e.before(t),t.append(e,n),e.setAttribute("role","switch");const o=e.closest("label");o&&o.classList.add("arad-switch-label")}
 let ae=0;function D(){const e=i.getCharacter(),t=i.getStatus();G.hidden=!!e,L.disabled=t.busy;
-const identity=gmIdentityText(e);
+const identity=GmTarget.display(e);
 selectedIdentity.hidden=!identity;
 selectedIdentity.textContent=identity?e.name+" · "+identity:"";
 L.title=selectedIdentity.textContent;
 for(const n of M){
-    const issue=gmValueIssue(n.input.form,e);
+    const issue=GmTarget.issue(e);
     n.card.disabled=!e||!t.adminReady||t.busy||!!issue;
     n.card.title=issue;
     n.card.querySelector("strong").textContent=e?Number(e[n.key]).toLocaleString("zh-CN"):"—";
@@ -21,7 +21,17 @@ const tp=B.find(item=>item.card.dataset.progressAction==="set-tp");
 tp.key=gmLegacyMode()?"remainingTp":"bonusTp";
 tp.card.querySelector(".arad-metric-label").textContent=gmLegacyMode()?"可用 TP":"TP 加成";
 window.GmCapabilities?.updateProgressControls?.();
-}async function ne(){const e=++ae,t=i.getCharacter()?.id;if(B.forEach(n=>n.card.querySelector("strong").textContent="—"),t!==void 0)try{const n=await i.api(`/api/characters/${t}/progress`);if(e!==ae||i.getCharacter()?.id!==t)return;B.forEach(o=>o.card.querySelector("strong").textContent=n[o.key]==null?"—":Number(n[o.key]).toLocaleString("zh-CN"))}catch{}}
+}async function ne(){
+    const e=++ae,t=i.getCharacter()?.id;
+    B.forEach(n=>n.card.querySelector("strong").textContent="—");
+    window.GmOverviewActions?.setProgress(null);
+    if(t!==void 0)try{
+        const n=await i.api(`/api/characters/${t}/progress`);
+        if(e!==ae||i.getCharacter()?.id!==t)return;
+        window.GmOverviewActions?.setProgress(n);
+        B.forEach(o=>o.card.querySelector("strong").textContent=n[o.key]==null?"—":Number(n[o.key]).toLocaleString("zh-CN"));
+    }catch{}
+}
 function O(){
     const e=se.value;
     le.textContent=Y[e]?.[0]||"管理控制台";

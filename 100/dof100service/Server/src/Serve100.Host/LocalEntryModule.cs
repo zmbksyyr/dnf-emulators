@@ -10,10 +10,11 @@ namespace Serve100.Host;
 public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScript, Func<int> gamePort,
     LocalChannelCatalog? channels=null,Func<int,int>? channelPort=null,RemoteAccounts? remoteAccounts=null,
     LocalPartyWorld? world=null,ServerOptions? serverOptions=null,LocalPartyOptions? partyOptions=null,
-    LocalDuelLobby? duelLobby=null,LocalGuildService? guilds=null) : IConnectionLifecycle, IDisposable
+    LocalDuelLobby? duelLobby=null,LocalGuildService? guilds=null,ILocalQuestCatalog? questCatalog=null) : IConnectionLifecycle, IDisposable
 {
     private readonly SemaphoreSlim _admission=new(1,1);
     private readonly LocalGuildService? _guilds=guilds;
+    private readonly ILocalQuestCatalog? _questCatalog=questCatalog;
     internal LocalGuildService? Guilds=>_guilds;
     private ValueTask<byte[]?> SavedSquadsAsync(RouteContext context,CancellationToken token)=>LocalNativeGapModule.SavedSquads(store,context,token);
     private ValueTask EnterRaidAsync(RouteContext context)=>LocalRaidModule.EnterDirectoryAsync(store,context);
@@ -882,6 +883,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 case LocalEntryStatus.TownAreaReplay:
                     var town=View(state.Selected!);
                     await Notice(LocalEntryPackets.AreaOpcode,LocalEntryPackets.Area(town));
+                    await RefreshConversation();
                     await Notice(LocalEntryPackets.TownOpcode,LocalEntryPackets.Town(town));
                     if(RoomSign() is {} movedSign)await Notice(LocalEntryPackets.SeriaSignOpcode,movedSign);
                     if(module._world!=null&&module._world.PartyChannel(context.ChannelId))
@@ -892,12 +894,19 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     var returned=View(state.Selected!);
                     await Reply(LocalEntryPackets.RoomReturnOpcode,LocalEntryPackets.RoomReturnAccepted());
                     await Notice(LocalEntryPackets.AreaOpcode,LocalEntryPackets.Area(returned));
+                    await RefreshConversation();
                     await Notice(LocalEntryPackets.TownOpcode,LocalEntryPackets.Town(returned));
                     if(module._world!=null&&module._world.PartyChannel(context.ChannelId))
                         await module._world.UpdateTownAsync(context.Session,returned,token);
                     break;
             }
             return new("LocalEntry"+outcome.Status);
+            async ValueTask RefreshConversation()
+            {
+                var snapshot=context.Session.Snapshot;
+                foreach(var p in LocalQuestsModule.ScenePackets(before?.Selected,state.Selected!,snapshot.Get<LocalAssetsSnapshot>(),
+                    snapshot.Get<LocalChannelState>(),module._questCatalog))await Notice(p.Opcode,p.Body);
+            }
             byte[]? RoomSign()=>Serve100.Protocol.Native.NativeGameCodec.Enabled
                 ?SeriaSign(state.Selected,context.ChannelId==LocalChannelCatalog.TownId?(byte)22:
                     module._channels?.Entries.FirstOrDefault(row=>row.Id==context.ChannelId)?.Type??0):null;

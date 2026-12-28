@@ -57,7 +57,7 @@ internal static class GmWebItemTests
     private static async Task<LocalAssetsSnapshot> Confirm(LocalGmOperatorService service,LocalGmItemCommand command,
         CancellationToken token,LocalGmStatus status=LocalGmStatus.Granted)
     {
-        var (first,read)=await service.RunWebItemsAsync(command,token);
+        var (first,read)=await service.RunWebValueAsync(command,token);
         Check.True(first.Result==status,$"Expected {status}, received {first.Status} {first.Reason}");
         Check.True(read is {Result:LocalGmStatus.Replay,Assets:not null});
         var actual=read!.Assets!;
@@ -91,7 +91,7 @@ internal static class GmWebItemTests
         }
         async Task Reject(LocalGmItemCommand command,LocalGmStatus status=LocalGmStatus.Rejected)
         {
-            var (first,read)=await service.RunWebItemsAsync(command,token);
+            var (first,read)=await service.RunWebValueAsync(command,token);
             Check.True(first.Result==status,$"Expected {status}, received {first.Status} {first.Reason}");
             Check.True(read is null);
         }
@@ -141,7 +141,7 @@ internal static class GmWebItemTests
         using var service=new LocalGmOperatorService(Program.Work,new(["local"]),
             NullLogger<LocalGmOperatorService>.Instance,webExecutor:()=>f.Executor());
         var edit=Upgrade(f.Assets);
-        var blocked=await service.RunWebItemsAsync(edit,token);
+        var blocked=await service.RunWebValueAsync(edit,token);
         Check.True(blocked.First.Result is LocalGmStatus.LeaseLost or LocalGmStatus.Rejected);
         Check.True(blocked.Read is null);
         await f.ColdUnchanged(f.Assets);
@@ -171,7 +171,7 @@ internal static class GmWebItemTests
         await f.Store.ReleaseOwnerAsync(f.Account.OwnerGuid,default);
         using var service=new LocalGmOperatorService(Program.Work,new(["local"]),
             NullLogger<LocalGmOperatorService>.Instance,webExecutor:()=>f.Executor());
-        var open=await service.RunWebCargoAsync(new("local",f.Assets.CharacterId,Guid.NewGuid(),LocalGmCargoAction.Capacity,
+        var open=await service.RunWebValueAsync(new LocalGmCargoCommand("local",f.Assets.CharacterId,Guid.NewGuid(),LocalGmCargoAction.Capacity,
             f.Assets.AccountRevision,Capacity:8){Definition=new CashAccountCargoTests.Catalog().AccountCargo},default);
         Check.Equal(LocalGmStatus.Granted,open.First.Result);
         var a=open.Read!.Assets!;
@@ -184,7 +184,7 @@ internal static class GmWebItemTests
             =>a=await Confirm(service,Cmd(edit,items),default);
         async Task Reject(LocalGmItemCommand op)
         {
-            var result=await service.RunWebItemsAsync(op,default);
+            var result=await service.RunWebValueAsync(op,default);
             Check.Equal(LocalGmStatus.Rejected,result.First.Result);
             Check.True(result.Read==null);
         }
@@ -350,9 +350,11 @@ internal static class GmWebItemTests
             var sword=after.EnumerateArray().Skip(1).Single(x=>x.GetProperty("kind").GetString()=="Weapon");
             var source=new LocalGmItemTarget(0,sword.GetProperty("slot").GetUInt16(),120,
                 Guid.Parse(sword.GetProperty("instanceId").GetString()!));
-            var options=await operators.RunWebItemsAsync(new("local",1,Guid.NewGuid(),long.Parse(sword.GetProperty("revision").GetString()!),
+            var options=await operators.RunWebValueAsync(new LocalGmItemCommand("local",1,Guid.NewGuid(),long.Parse(sword.GetProperty("revision").GetString()!),
                 LocalGmItemAction.Options,[source],Options:new(7,0,0,[])),timeout.Token);
-            Check.Equal(LocalGmStatus.Granted,options.First.Result);
+            Check.True(options.First.Result==LocalGmStatus.Granted,$"GM options {options.First.Status}: {options.First.Reason}");
+            Check.Equal(7u,LocalItemRules.FromWeapon(options.Read!.Assets!.Weapons.Single()).Attributes.ChangeAbility);
+            Check.Equal(7u,LocalAssetsModule.ItemView(LocalItemRules.FromWeapon(options.First.Assets!.Weapons.Single())).ChangeAbility);
             var view=await http.GetFromJsonAsync<JsonElement>("api/characters/1/equipment-options",timeout.Token);
             Check.True(view.GetProperty("catalogMissing").GetBoolean()&&!view.GetProperty("editable").GetBoolean());
             Check.True(view.GetProperty("refusal").GetString()!.Contains("没有符合本版词条表的装备",StringComparison.Ordinal));

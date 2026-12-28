@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace Serve100.Game;
 
 // No game-wire parser constructs this command. The controlled Host operator endpoint supplies its stable identity.
-public sealed record LocalGmCeraGrantCommand(string Account,ushort Character,long Amount,Guid OperationId,string Reason) : SessionCommand;
+public sealed record LocalGmCeraGrantCommand(string Account,ushort Character,long Amount,Guid OperationId,string Reason) : SessionCommand,ILocalGmTarget;
 public sealed record LocalGmCeraAuditInput(string Source,string Version,string Account,ushort Character,
     Guid OperationId,long Amount,string Reason);
 public sealed record LocalGmCeraAuditResult(long Before,long After,long Amount,Guid Owner,long Epoch,
@@ -27,9 +27,8 @@ internal static class LocalGmCeraExecution
             ||command.Character!=character.Id)return Result(LocalGmStatus.Rejected,"Operator target is not the currently selected account and character");
         if(command.OperationId==Guid.Empty||command.Amount is <=0 or >int.MaxValue||string.IsNullOrWhiteSpace(command.Reason)
             ||command.Reason.Length>256||command.Reason.Any(char.IsControl))return Result(LocalGmStatus.Rejected,"Invalid bounded CERA grant intent");
-        var run=context.Snapshot.Get<LocalDungeonState>();
-        if(account.Phase!=LocalEntryPhase.TownReady||!LocalAssetsRules.CanMove(account,run,context.Snapshot.Get<LocalTownRecovery>()))
-            return Result(LocalGmStatus.Rejected,"Operator CERA grants require a ready town owner");
+        if(!LocalGmLiveAccess.Ready(context.Snapshot,account))
+            return Result(LocalGmStatus.Rejected,"角色尚未完成初始化，请稍后刷新。");
         try
         {
             assets=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(assets,account);

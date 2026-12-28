@@ -7,14 +7,11 @@ namespace Serve100.Game;
 
 /// <summary>GM delivery through the character mailbox. The attachment is never placed in a bag slot.</summary>
 public sealed record LocalGmMailGrantCommand(string Account, ushort Character, uint TemplateId, uint Count,
-    Guid OperationId, string Reason, byte Reinforcement = 0, byte Forge = 0, byte AmplificationType = 0) : SessionCommand
+    Guid OperationId, string Reason, byte Reinforcement = 0, byte Forge = 0, byte AmplificationType = 0) : SessionCommand,ILocalGmTarget
 {
     // Resolved from the current PVF before submission, never supplied by the caller or outbox.
     [System.Text.Json.Serialization.JsonIgnore] public ushort AmplificationValue {get;init;}
 }
-// The named pipe accepts only the plain command. Web grants are authorized by the local
-// operator and still run on the recipient's own selected game session.
-public sealed record LocalGmWebMailCommand(LocalGmMailGrantCommand Intent) : SessionCommand;
 public sealed record LocalGmMailAuditResult(long MailId, uint TemplateId, uint Count, string ResourceHash);
 
 internal static class LocalGmMailExecution
@@ -23,14 +20,14 @@ internal static class LocalGmMailExecution
     private const string Version = "AuthorizedLocalGmMail/v1";
     public static async ValueTask<CommandEffect> ExecuteAsync(
         ILocalAssetsStore store, LocalGmPolicy policy, Func<uint, LocalItemTemplate?> items,
-        LocalGmMailGrantCommand command, CommandContext context, CancellationToken token, bool webOperator = false)
+        LocalGmMailGrantCommand command, CommandContext context, CancellationToken token)
     {
         var account = context.Snapshot.Get<LocalAccountSnapshot>() ?? LocalAccountSnapshot.Empty(context.SessionId);
         var assets = context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Result(LocalGmStatus status, string? reason = null) => new("LocalGm",
             new LocalGmOutcome(status, account, assets, LocalGmOperation.Item, command.TemplateId, command.Count, reason));
         if (!LocalEntryRules.Owns(account, context.SessionId)) return Result(LocalGmStatus.LeaseLost);
-        if (!webOperator && !policy.CanUse(account.Account))
+        if (!policy.CanUse(account.Account))
             return Result(LocalGmStatus.Forbidden, "Account is not authorized for GM mail grants");
         if (command.Account != account.Account
             || account.Selected is not { Gameplay.Initialized: true } character || command.Character != character.Id)
@@ -41,9 +38,8 @@ internal static class LocalGmMailExecution
             || command.Reinforcement > 31 || command.Forge > 8 || command.AmplificationType > 4
             || !LocalItemAmplificationRules.Complete(command.AmplificationType,command.AmplificationValue))
             return Result(LocalGmStatus.Rejected, "Invalid bounded GM mail intent");
-        if (account.Phase != LocalEntryPhase.TownReady
-            || !LocalAssetsRules.CanMove(account, context.Snapshot.Get<LocalDungeonState>(), context.Snapshot.Get<LocalTownRecovery>()))
-            return Result(LocalGmStatus.Rejected, "GM mail grants require a ready town owner");
+        if (!LocalGmLiveAccess.Ready(context.Snapshot,account))
+            return Result(LocalGmStatus.LeaseLost, "收件角色会话已变化。");
         try
         {
             assets = await store.ReadAssetsAsync(account, token);

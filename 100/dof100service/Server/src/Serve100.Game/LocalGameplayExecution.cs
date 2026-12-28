@@ -23,7 +23,10 @@ public sealed record LocalGameplayOutcome(LocalGameplayStatus Result,LocalAccoun
 public sealed record LocalGameplayInitializeCommand : SessionCommand;
 public sealed record LocalGameplayDayCommand(long Epoch,ushort Character,long Selection) : SessionCommand;
 public sealed record LocalSkillTrainCommand(LocalSkillTrainingRequest Request) : SessionCommand;
-public sealed record LocalSkillResetCommand(byte Tree,byte Action) : SessionCommand;
+public sealed record LocalSkillResetCommand(byte Tree,byte Action) : SessionCommand
+{
+    internal bool FromGm {get;init;}
+}
 public sealed record LocalSkillStyleSwitchCommand(byte Current) : SessionCommand;
 public sealed record LocalSkillSlotCommand(byte Tree,byte Source,byte Destination,int ContextIndex=-1,byte Mode=0) : SessionCommand;
 public sealed record LocalSkillCommandLockCommand(ImmutableArray<byte> Configuration) : SessionCommand;
@@ -154,14 +157,15 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
             return Reject(LocalGameplayStatus.Rejected,"Daily refresh no longer belongs to this selection");
         bool commandLocks=command is LocalSkillCommandLockCommand;
         bool commandSave=command is LocalSkillCommandSaveCommand or LocalComboChainSaveCommand;
-        bool duel=LocalSkillBuilds.IsDuel(context.Snapshot.Get<LocalChannelState>());
+        bool gmReset=command is LocalSkillResetCommand {FromGm:true};
+        bool duel=!gmReset&&LocalSkillBuilds.IsDuel(context.Snapshot.Get<LocalChannelState>());
         var dungeon=context.Snapshot.Get<LocalDungeonState>();var recovery=context.Snapshot.Get<LocalTownRecovery>();
         // Duel lobbies deliberately retain Selected, so the general town asset
         // gate cannot authorize skills here. Keep this exception local to skills.
         bool duelLobby=LocalAssetsRules.InDuelLobby(account,context.Snapshot);
         // Rearranging learned shortcuts does not train/reset skills or move assets.
         // Keep the dungeon exception local to C28 and the current loaded run.
-        bool canEdit=command is LocalSkillSlotCommand && !duel && dungeon is {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready}
+        bool canEdit=gmReset?LocalGmLiveAccess.Ready(context.Snapshot,account):command is LocalSkillSlotCommand && !duel && dungeon is {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready}
             ? CanMoveSlotsInDungeon(account,dungeon,recovery)
             : duelLobby||LocalAssetsRules.CanMove(account,dungeon,recovery);
         if(initialize ? account.Phase is not (LocalEntryPhase.Selected or LocalEntryPhase.TownLoading or LocalEntryPhase.TownReady)

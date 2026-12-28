@@ -20,6 +20,8 @@ public sealed record LocalDungeonMonster(uint Code, byte Level, byte Type,bool B
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public bool Dummy {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public bool StoryFriend {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public ushort HellPhase {get;init;}
 }
 public sealed record LocalDungeonCompanion(uint Code,byte Level,byte Type,byte ScriptIndex)
@@ -32,6 +34,15 @@ public sealed record LocalDungeonRoom(byte X, byte Y, uint MapId, ImmutableArray
     public LocalStormLaneCleanupRule? StormCleanup {get;init;}
     public LocalStormLaneArrivalRule? StormArrival {get;init;}
     public ImmutableArray<LocalDungeonCinematicDestroyRule> CinematicDestroys {get;init;}=[];
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public byte? MovieTerminal {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IndependentStage {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SharedDestination {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public bool PresentationOnly {get;init;}
+    public ImmutableArray<byte> TransitionDeaths {get;init;}=[];
     // A separately cached, noncombat cinematic scene at the same grid cell.
     public LocalDungeonRoom? CinematicLayer { get; init; }
     // 部分首领死亡演出在同一格连续经过两层。第一层只播放过场，末层才有首领。
@@ -509,9 +520,8 @@ public static class LocalDungeonNavigation
     internal static bool ThroneFinale(LocalDungeonDefinition definition,LocalDungeonRoom room)
         =>definition.Id==100002482&&room is {MapId:100003309,CinematicLayer.MapId:100003347}
             &&definition.QuestConnections.Contains(12421);
-    private static bool StoryCast(LocalDungeonDefinition definition,LocalDungeonRoom room)
-        =>room.CinematicLayer is {} layer
-            &&(definition.Id,room.MapId,layer.MapId) is (148,53654,53662) or (96,76114,76113) or (100002482,100003309,100003347)
+    private static bool StoryCast(LocalDungeonRoom room)
+        =>room.CinematicLayer is {PresentationOnly:true} layer
             &&layer.Monsters.All(m=>!m.BlocksRoom&&m.Type==0&&m.AiScriptIndex is null);
     // 这三个 [clear map] 是沿途目标。只限制其后往首领的几间房，允许原路折返。
     // 3560 在本服也可以由父任务 3525 交付，不能要求先收到独立子任务的 C34。
@@ -540,8 +550,9 @@ public static class LocalDungeonNavigation
         // room's actors onto a previously allocated network key.
         var scenes=Scenes(rooms).ToArray();
         if(rooms.Any(r=>r.CinematicLayer is {} layer&&(layer.CinematicLayer is not null||layer.X!=r.X||layer.Y!=r.Y
-                ||layer.MapId==r.MapId||!layer.Monsters.IsEmpty&&definition.Id!=100000326&&!LocalDungeonScriptTerminal.SharedAwakeningLayer(definition,r)&&!LocalNoireCinematic.SharedLayer(definition,r)
-                    &&!LocalStoryBossLayer.SharedLayer(definition,r)&&!StoryCast(definition,r)&&!LocalWisdomStory.CombatLayer(definition,r)
+                ||layer.MapId==r.MapId||!layer.Monsters.IsEmpty&&!LocalDungeonScriptTerminal.SharedAwakeningLayer(definition,r)&&!LocalNoireCinematic.SharedLayer(definition,r)
+                    &&!LocalStoryBossLayer.SharedLayer(definition,r)&&!StoryCast(r)&&!LocalWisdomStory.CombatLayer(definition,r)
+                    &&!(layer.SharedDestination&&rooms.Any(b=>b.MapId==layer.MapId&&definition.IsBossRoom(b)&&b.Monsters.SequenceEqual(layer.Monsters)))
                 ||layer.Companions.Any(c=>c.CreditsPlayerKills))))
             throw new InvalidDataException("Cinematic layer must be a distinct noncombat scene in the same room");
         if(rooms.Length>256 || scenes.Any(r=>r.Monsters.Length+r.Companions.Length>byte.MaxValue
@@ -561,6 +572,8 @@ public static class LocalDungeonNavigation
     {
         var room=run.Room??run.Definition?.Start??throw new InvalidDataException("Current room is missing");
         if(room.X==x&&room.Y==y)return room;
+        if(room.CinematicLayer is {IndependentStage:true}&&!run.Definition!.IsBossRoom(room))
+            throw new InvalidDataException("The story battle at the current coordinates is still pending");
         // A room with blockers needs a clear fact published with the permanent
         // death receipts. Native movement/report fields cannot mint that fact.
         if(LocalOzmaRun.ChariotTransfer(run,x,y))
@@ -577,6 +590,8 @@ public static class LocalDungeonNavigation
         (int exit,int entry)=(x-room.X,y-room.Y) switch {(1,0)=>(1,4),(0,-1)=>(2,8),(-1,0)=>(4,1),(0,1)=>(8,2),_=>(0,0)};
         var target=OrderedRooms(run.Definition!).SingleOrDefault(r=>r.X==x&&r.Y==y);
         if(target is null||exit==0||(room.Gates&exit)==0||(target.Gates&entry)==0)throw new InvalidDataException("No connected ordinary room");
+        if(target.CinematicLayer is {IndependentStage:true} battle&&!run.Definition.IsBossRoom(target)
+            &&run.InitializedLayers.Contains((x,y)))return battle;
         return target;
     }
     public static ushort ActorBase(LocalDungeonState run)
@@ -588,7 +603,7 @@ public static class LocalDungeonNavigation
             throw new InvalidDataException("Dungeon run actor range is invalid");
         foreach(var item in rooms)
         {
-            int layerMonsters=LocalWisdomStory.CombatLayer(run.Definition,item)||StoryCast(run.Definition!,item)
+            int layerMonsters=LocalWisdomStory.CombatLayer(run.Definition,item)||StoryCast(item)
                 ?item.CinematicLayer!.Monsters.Length:0;
             if(item.X==room.X&&item.Y==room.Y)return checked((ushort)(offset+
                 (layerMonsters>0&&room.MapId==item.CinematicLayer!.MapId?item.Monsters.Length+item.Companions.Length:0)));
@@ -601,6 +616,8 @@ public static class LocalDungeonNavigation
     public static ushort SceneActorBase(LocalDungeonState run)
     {
         var room=run.Room??run.Definition!.Start;
+        if(run.InCinematicLayer&&room.CinematicLayer is {SharedDestination:true} sharedStage)
+            return ActorBase(run with {Room=run.Definition!.Rooms.Single(r=>r.MapId==sharedStage.MapId)});
         if(run.InCinematicLayer&&!run.InCinematicPrelude&&LocalStoryBossLayer.Binding(run.Definition,room) is {} shared)
             return checked((ushort)(ActorBase(run)+shared.Slot));
         return checked((ushort)(ActorBase(run)
@@ -708,8 +725,17 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
         if(command is LocalDungeonDrainWisdomLayerCommand drain)
         {
             if(!current||run.RunId!=drain.RunId||run.PendingWisdomLayer is not {} pending||pending.Sequence!=drain.Sequence
-                ||run.Phase!=LocalDungeonPhase.Ready||run.InCinematicLayer||run.Room is not {} source
-                ||!LocalWisdomStory.Layer(run.Definition,source)||!run.ClearedRooms.Contains((source.X,source.Y)))
+                ||run.Phase!=LocalDungeonPhase.Ready||run.Room is not {} source)
+                return Result(LocalDungeonStatus.LayerSkipped,run);
+            if(LocalChaosStory.IsRoom(run.Definition,source))
+            {
+                // 两程都由当前场景第 0 行触发。下方 C45 再统一核对持久化收据。
+                if(!run.DeadActors.Contains(LocalDungeonNavigation.SceneActorBase(run)))
+                    return Result(LocalDungeonStatus.LayerSkipped,run);
+            }
+            else if(run.InCinematicLayer||(source.TransitionDeaths.IsEmpty
+                    ?!LocalWisdomStory.Layer(run.Definition,source)||!run.ClearedRooms.Contains((source.X,source.Y))
+                    :!LocalStoryDungeonRules.StageReady(run,source)))
                 return Result(LocalDungeonStatus.LayerSkipped,run);
             command=pending;
         }
@@ -1388,6 +1414,21 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     if(!run.InCinematicLayer&&LocalDungeonScriptTerminal.SharedAwakeningLayer(run.Definition,room)
                         &&!LocalDungeonScriptTerminal.AwakeningBattleEnded(run,room))
                         return Result(LocalDungeonStatus.Rejected,run,reason:"Awakening layer requires the three preceding APC deaths");
+                    if(LocalChaosStory.IsRoom(run.Definition,room))
+                    {
+                        if(assetsStore is null||LocalChaosStory.Returned(run))
+                            return Result(LocalDungeonStatus.Rejected,run,reason:"No remaining Aventus battle transition");
+                        try
+                        {
+                            if(!LocalChaosStory.MayTransfer(account,await assetsStore.ReadAssetsAsync(account,token),run))
+                                return Result(LocalDungeonStatus.LayerDeferred,run with {PendingWisdomLayer=run.PendingWisdomLayer??move},
+                                    run.PendingWisdomLayer is null,reason:"Waiting for the current Aventus battle death");
+                        }
+                        catch(InvalidDataException error){return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
+                    }
+                    else if(!run.InCinematicLayer&&!LocalStoryDungeonRules.StageReady(run,room))
+                        return Result(LocalDungeonStatus.LayerDeferred,run with {PendingWisdomLayer=run.PendingWisdomLayer??move},
+                            run.PendingWisdomLayer is null,reason:"Waiting for the actor that triggers the next story scene");
                     if(!run.InCinematicLayer&&LocalWisdomStory.Layer(run.Definition,room))
                     {
                         if(assetsStore is null)return Result(LocalDungeonStatus.Rejected,run,reason:"Wisdom story layer requires its durable battle owner");
@@ -1473,12 +1514,19 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     run=run with {AwaitingEndingLoad=false};
                     if(run.InCinematicPrelude)
                         return Result(LocalDungeonStatus.Loaded,run with {Phase=LocalDungeonPhase.Ready},true);
-                    if(LocalWisdomStory.SkyCastleStage(run.Definition,loadedRoom)&&loadedRoom.CinematicLayer is {} combatLayer)
+                    if(loadedRoom.CinematicLayer is {SharedDestination:true} sharedStage)
+                    {
+                        var source=run.Definition!.Rooms.Single(r=>r.MapId==sharedStage.MapId);
+                        return Result(LocalDungeonStatus.Loaded,run with {Phase=LocalDungeonPhase.Ready,Room=source,InCinematicLayer=false,
+                            TransitionMode=0,InitializedLayers=run.InitializedLayers.Add((loadedRoom.X,loadedRoom.Y)),
+                            Visited=run.Visited.Add((source.X,source.Y)),InitializedRooms=run.InitializedRooms.Add((source.X,source.Y))},true);
+                    }
+                    if(loadedRoom.CinematicLayer is {IndependentStage:true} combatLayer&&!LocalChaosStory.IsRoom(run.Definition,loadedRoom))
                     {
                         // 颠倒的世界等剧情战斗舞台层：Loaded 后把 Room 换成舞台层，按普通房间战斗；
                         // 舞台层地图 100001178 同时是任务12308 的 [clear map] 目标。
                         var swapped=run with {Phase=LocalDungeonPhase.Ready,Room=combatLayer,
-                            InCinematicLayer=false,TransitionMode=0,
+                            InCinematicLayer=false,TransitionMode=0,InitializedLayers=run.InitializedLayers.Add((combatLayer.X,combatLayer.Y)),
                             // 同坐标的开场清房不代表战斗已结束。保留所有已提交击杀及其独立编号。
                             ClearedRooms=run.ClearedRooms.Remove((combatLayer.X,combatLayer.Y)),
                             InitializedRooms=run.InitializedRooms.Add((combatLayer.X,combatLayer.Y))};
@@ -1507,8 +1555,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 }
                 var loadedStatus=run.Phase==LocalDungeonPhase.Ready?LocalDungeonStatus.LoadReplay:LocalDungeonStatus.Loaded;
                 if(clientDelegatedCombat&&assetsStore is not null&&quests is not null&&loadedRoom.Monsters.All(m=>!m.BlocksRoom)
-                    &&!LocalWeiyangStory.Layer(run.Definition,loadedRoom)
-                    &&!LocalDungeonNavigation.ThroneFinale(run.Definition!,loadedRoom)
+                    &&!LocalStoryDungeonRules.AwaitingStage(run.Definition!,loadedRoom)
                     &&(!LocalDungeonStoryScene.IsEnding(ready)||ready.EndingActorRemoved)
                     &&!run.ClearedRooms.Contains((loadedRoom.X,loadedRoom.Y))
                     &&!LocalQuestsRules.HasPendingMonsterKillInRoom(character,quests,ready,loadedRoom))

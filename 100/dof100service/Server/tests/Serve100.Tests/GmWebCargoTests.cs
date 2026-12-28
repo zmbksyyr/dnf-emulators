@@ -136,7 +136,7 @@ internal static class GmWebCargoTests
     private static async Task<LocalAssetsSnapshot> Confirm(LocalGmOperatorService web,LocalGmCargoCommand command,
         LocalGmStatus expected=LocalGmStatus.Granted)
     {
-        var (first,read)=await web.RunWebCargoAsync(command,default);
+        var (first,read)=await web.RunWebValueAsync(command,default);
         Check.True(first.Result==expected,$"Expected {expected}, received {first.Status} {first.Reason}");
         Check.True(read is {Result:LocalGmStatus.Replay,Assets:not null});
         return read!.Assets!;
@@ -160,7 +160,7 @@ internal static class GmWebCargoTests
         using var web=Service(f);
         async Task Reject(LocalGmCargoCommand command)
         {
-            var result=await web.RunWebCargoAsync(command,default);
+            var result=await web.RunWebValueAsync(command,default);
             Check.Equal(LocalGmStatus.Rejected,result.First.Result);
             Check.True(result.Read is null);
         }
@@ -203,7 +203,7 @@ internal static class GmWebCargoTests
         LocalGmCargoCommand Move(LocalItemAsset row,byte to,ushort slot=ushort.MaxValue,uint count=0)
             =>Intent(assets,LocalGmCargoAction.Move) with {Move=new(0,row.Location,row.Slot,row.Template.TemplateId,
                 count,to,slot,0,0,uint.MaxValue,0,0)};
-        Check.Equal(LocalGmStatus.Rejected,(await web.RunWebCargoAsync(Move(original,2),default)).First.Result);
+        Check.Equal(LocalGmStatus.Rejected,(await web.RunWebValueAsync(Move(original,2),default)).First.Result);
         assets=await Confirm(web,Move(original,12));
         var stored=assets.Items.Single();
         Check.Equal(original.InstanceId,stored.InstanceId);Check.Equal((byte)12,stored.Location);
@@ -214,7 +214,7 @@ internal static class GmWebCargoTests
         var sorted=Intent(assets,LocalGmCargoAction.Sort);
         assets=await Confirm(web,sorted);
         Check.True(assets.Items.Select(x=>x.Slot).Order().SequenceEqual(new ushort[]{0,1}));
-        var noop=await web.RunWebCargoAsync(Intent(assets,LocalGmCargoAction.Sort),default);
+        var noop=await web.RunWebValueAsync(Intent(assets,LocalGmCargoAction.Sort),default);
         Check.Equal(LocalGmStatus.Unchanged,noop.First.Result);Check.True(noop.Read is null);
         assets=await Confirm(web,Move(assets.Items.Single(x=>x.Slot==1),2));
         assets=await Confirm(web,Move(assets.Items.Single(x=>x.Location==2),12));

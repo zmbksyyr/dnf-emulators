@@ -62,7 +62,7 @@ internal sealed class LocalMainlineDungeonCatalog
     internal bool IsMapDestination(int gate,uint id,LocalQuestDefinition quest)=>
         // 12483 只在 [int data] 写入剧情本号，C16 仍须与本服选图行、迷宫连接同时吻合。
         quest.DestinationDungeons.IsEmpty
-        &&(quest is {Grade:"side",Kind:LocalQuestKind.ClearMap}
+        &&(LocalQuestRoute.MapOnly(quest)
             ||id==WatcherStory&&quest is {Id:WatcherQuest,Grade:"episode",Kind:LocalQuestKind.ClearCondition,
                 Subtype:6,Data:[(int)WatcherStory,-1]})
         &&_questHashes.GetValueOrDefault(quest.Id)==quest.Hash
@@ -143,7 +143,8 @@ internal sealed class LocalMainlineDungeonCatalog
         // Explicit quest subsets and legacy exclusions change the prepared gates
         // and maze graph even when the archive itself is the same.
         string key=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
-            new {Quests=questRows,Legacy=legacy.Order().ToArray(),WeiyangStory=1,RubyEpisode=1,SoldorosEpisode=1,GhentStory=1,AbaddonStory=1,DarkDimensionStory=1,OrdinaryVariants=1,StormLaneStory=1,WatcherStory=1,StandaloneMazes=2,RidableTeam=1,MonsterLevels=1,StoryLayers=2},SnapshotJson)));
+            new {Quests=questRows,Legacy=legacy.Order().ToArray(),WeiyangStory=1,RubyEpisode=1,SoldorosEpisode=1,GhentStory=1,AbaddonStory=1,DarkDimensionStory=1,OrdinaryVariants=1,StormLaneStory=1,WatcherStory=1,StandaloneMazes=2,RidableTeam=1,MonsterLevels=1,
+                StoryLayers=5,StoryRoutes=StoryRouteTable.Fingerprint},SnapshotJson)));
         return resources.Cached("mainline-dungeon-catalog",key,()=>new CachedMainline(PrepareCore(resources,quests,legacy,questRows)))
             .Value.Bind(quests);
     }
@@ -359,7 +360,7 @@ internal sealed class LocalMainlineDungeonCatalog
     {
         if(quest is not {UnsupportedReason:null,Parent:0,Children.IsEmpty:true,AdvancementChain:0,AwakeningAward:null,Subtype:-1})
             return false;
-        if(quest is {Grade:"side",Kind:LocalQuestKind.ClearMap,DestinationDungeons.IsEmpty:true})return true;
+        if(LocalQuestRoute.MapOnly(quest))return true;
         if(quest.DestinationDungeons is not [var destination]||destination!=dungeon)return false;
         return quest is {Grade:"episode" or "mission",Kind:LocalQuestKind.ClearMap}
             or {Grade:"mission",Kind:LocalQuestKind.HuntMonster,Data:[_,-1,-1,>0]}
@@ -430,8 +431,7 @@ internal sealed class LocalMainlineDungeonCatalog
                         // 部分任务清的是领主房的 layered 地图，而非首个基础地图。
                         if(!definition.QuestConnections.SetEquals([standalone.Id])
                             ||standalone.Kind==LocalQuestKind.ClearMap&&!definition.Rooms.Any(room=>definition.IsBossRoom(room)
-                                &&(LocalDungeonCombatRules.RoomMaps(room).Contains((uint)standalone.Data[0])
-                                    ||room.CinematicLayer?.MapId==standalone.Data[0])))
+                                &&LocalQuestRoute.ContainsMap(room,(uint)standalone.Data[0])))
                             throw new InvalidDataException("Standalone quest maze does not contain its declared target");
                         definition=definition with {SelectableDifficulties=[]};
                     }

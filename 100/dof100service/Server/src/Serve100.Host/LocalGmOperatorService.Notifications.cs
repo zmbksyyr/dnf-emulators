@@ -6,20 +6,55 @@ namespace Serve100.Host;
 
 public sealed partial class LocalGmOperatorService
 {
-    private async ValueTask NotifySkillChangeAsync(LocalAccountSnapshot account,bool levelChanged=false)
+    private async ValueTask NotifyValueChangeAsync(LocalAccountSnapshot account,SessionCommand? intent)
     {
         if(account.Selected is not {Gameplay.Initialized:true} character)return;
         await NotifyCommittedAsync(account,async (context,ct)=>
         {
-            // A level change can add free skills. Point edits and resets only need the two saved pages.
-            if(levelChanged)
+            ValueTask Send(ushort op,byte[] body)
+                =>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,0,body),ct);
+            if(intent is LocalGmResetFatigueCommand or LocalGmWisdomSupplyCommand)
             {
-                var actor=LocalEntryModule.View(character);
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2,0,LocalActorProjection.Mode0(context,actor)),ct);
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2,0,LocalActorProjection.Mode1(context,actor,true)),ct);
+                await Send(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(character)));
+                if(intent is LocalGmWisdomSupplyCommand&&context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} bag)
+                {
+                    await Send(13,LocalAssetsModule.BagPacket(bag));
+                    await LocalItemProtectionModule.ReplayLocksAsync(context,0,bag,ct);
+                }
+                return;
+            }
+            if(intent is LocalGmLevelGrantCommand or LocalGmExperienceGrantCommand)
+            {
+                await Send(37,LocalActorProjection.Experience(context,character));
+                if(!InDungeon(context))
+                {
+                    var actor=LocalEntryModule.View(character);
+                    await Send(2,LocalActorProjection.Mode0(context,actor));
+                    await Send(2,LocalActorProjection.Mode1(context,actor,true));
+                }
             }
             await LocalSkillsModule.ProjectAsync(context,0,character,ct);
-        },CancellationToken.None,LocalGmItemRules.Ready);
+        },CancellationToken.None,LocalGmLiveAccess.Ready);
+    }
+
+    private async ValueTask NotifyWalletChangeAsync(string account,ushort character,bool cera,bool gold)
+    {
+        // 点券全账号共享。即便修改的是另一个角色，也只向正在游戏中的角色推送它自己的余额。
+        foreach(var (session,live) in WebOwners())
+        {
+            if(live.Account!=account||live.Selected is not {} playing)continue;
+            if(!cera&&playing.Id!=character)continue;
+            if(session.Snapshot.Get<LocalAssetsSnapshot>() is not {} assets||!assets.Current(live))continue;
+            await NotifyCommittedAsync(live,async (context,ct)=>
+            {
+                if(gold&&playing.Id==character)
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,14,0,
+                        LocalAssetsPackets.OrdinaryBagUpdate(checked((uint)assets.Gold),[])),ct);
+                if(cera)
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,53,0,
+                        LocalEntryPackets.AccountWallet(assets.Cera,assets.EventCera)),ct);
+            },CancellationToken.None,LocalGmLiveAccess.Ready);
+        }
     }
 
     // A failed projection never turns a durable grant into a failed operation.

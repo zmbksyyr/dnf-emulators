@@ -1,9 +1,11 @@
 /* 屏幕分工：功能、当前账号与角色、编辑区；批量操作在独立编辑器内完成。 */
 :root {
-    --canvas:#121924; --surface:#192333; --surface-raised:#222f42; --surface-hover:#29394e;
-    --surface-selected:#383631; --text:#e8eef8; --text-muted:#adbed3; --text-faint:#859ab4;
-    --border:#314054; --accent:#ecc78a; --accent-border:#ae925c80; --success:#6fdbb6;
-    --gm-link:#a4ceff; --gm-sidebar:178px; --gm-catalog-row-height:40px; --gm-mail-row-height:54px;
+    --canvas:#0d1117; --surface:#181e27; --surface-raised:#202833;
+    --surface-hover:#293340; --surface-selected:#362f25;
+    --text:#f0f3f7; --text-muted:#abb5c5; --text-faint:#8190a4;
+    --border:#323d4c; --accent:#ffc76c; --accent-border:#957344;
+    --success:#68dfa5; --gm-link:#c0daf9;
+    --gm-sidebar:178px; --gm-catalog-row-height:40px; --gm-mail-row-height:54px;
 }
 :root[data-theme=light] {
     --canvas:#f1f4f8; --surface:#fff; --surface-raised:#edf2f8; --surface-hover:#e5edf6;
@@ -15,8 +17,8 @@
 .arad-app button:focus-visible, .arad-app :is(input,select,textarea):focus-visible { outline:2px solid var(--gm-link); outline-offset:1px; }
 .arad-app button:is(.primary,.write,[type=submit]):not(:disabled):hover { background:#f4d7a4; color:#261f16; }
 [data-theme=light] .arad-app button:is(.primary,.write,[type=submit]):not(:disabled) { color:white; background:#80520b; }
-.arad-app .arad-sidebar { background:#192333; border-color:#314054; padding:14px 10px 6px; }
-.arad-sidebar .arad-brand { display:grid; grid-template-columns:24px 1fr; gap:5px; align-items:center; color:#fff; margin:0 6px 14px; }
+.arad-app .arad-sidebar { background:var(--surface); border-color:var(--border); padding:14px 10px 6px; }
+.arad-sidebar .arad-brand { display:grid; grid-template-columns:24px 1fr; gap:5px; align-items:center; color:var(--text); margin:0 6px 14px; }
 .arad-brand .ui-icon { color:#ecc78a; }
 .arad-brand strong { font-size:16px; font-weight:600; }
 .arad-brand span { grid-column:1/-1; font-size:11px; letter-spacing:1.7px; color:#9eb3cc; }
@@ -53,9 +55,6 @@
 #gm-targets .gm-target-tools { gap:4px; }
 #gm-targets .gm-target-tools strong { margin-right:auto; font-size:14px; }
 #gm-targets .gm-target-tools button { min-height:28px; font-size:13px; padding:2px 6px; }
-#gm-targets #characters ul button { min-height:36px; gap:6px; padding:4px; }
-#gm-targets #characters ul .gm-target-name { font-size:14px; }
-#gm-targets #characters ul .gm-target-meta { font-size:12px; max-width:48%; }
 #gm-role-width { position:absolute; right:-4px; top:0; bottom:0; width:8px; z-index:3; cursor:col-resize; touch-action:none; }
 #gm-role-width:hover, #gm-role-width:focus-visible { background:var(--accent-border); }
 dialog #gm-role-width { display:none; }
@@ -106,8 +105,6 @@ dialog #gm-role-width { display:none; }
 #content .gm-stack-table th:nth-child(3) { width:108px; }
 #content .gm-stack-table th:nth-child(4) { width:96px; }
 #content .gm-stack-table th:nth-child(5) { width:158px; }
-#content .gm-list-table tbody tr:nth-child(even) { background:color-mix(in srgb,var(--text) 2.5%,transparent); }
-#content .gm-list-table tbody tr:hover { background:var(--surface-hover); }
 #content .gm-catalog-footer { padding-top:8px; gap:4px 9px; }
 #content .gm-catalog-pager { gap:4px; }
 #content .gm-catalog-pager button { padding:2px 8px; min-height:30px; font-size:13px; }

@@ -374,16 +374,29 @@ window.GmItemManager = (() => {
         });
         panel.addEventListener("contextmenu",event=>{
             const tile=event.target.closest(".inventory-tile");
-            if (!tile) return;
+            const vault=event.target.closest(".vault-preview");
+            if (!tile && !event.target.closest(".vault-preview .is-empty,.sim-scroll .is-empty")) return;
             event.preventDefault();
             hideItemTooltip();
-            if (!picks.has(keyOf(tile))) tile.click();
-            menu.replaceChildren(...actions.filter(action=>!action.hidden).map(action=>{
-                const b=button(action.textContent,()=>{menu.hidePopover(); action.click();},action.className);
+            if (tile && !picks.has(keyOf(tile))) tile.click();
+            menu.replaceChildren(...actions.filter(action=>!action.hidden && (tile || action.dataset.itemAction==="add")).map(action=>{
+                const b=button(action.textContent,()=>{
+                    menu.hidePopover();
+                    if (vault && action.dataset.itemAction==="add") start("add",inventoryView.vault);
+                    else action.click();
+                },action.className);
                 b.disabled=action.disabled;
                 return b;
             }));
-            menu.append(button("复制物品 ID",async()=>{
+            if (tile && !isCargo && picks.size === 1 && document.body.classList.contains("gm-overview")) {
+                const deposit = document.querySelector("#inventory-detail [data-admin-write]");
+                if (deposit && keyOf(tile) === inventoryView.chosen) {
+                    const entry = button(deposit.textContent, () => { menu.hidePopover(); deposit.click(); });
+                    entry.disabled = deposit.disabled;
+                    menu.append(entry);
+                }
+            }
+            if (tile) menu.append(button("复制物品 ID",async()=>{
                 menu.hidePopover();
                 const content=[...picks].map(key=>rows.get(key).itemId).join(" ");
                 try { await navigator.clipboard.writeText(content); message("已复制物品 ID。"); }
@@ -393,7 +406,7 @@ window.GmItemManager = (() => {
             menu.style.left=Math.max(0,Math.min(event.clientX,innerWidth-menu.offsetWidth-8))+"px";
             menu.style.top=Math.max(0,Math.min(event.clientY,innerHeight-menu.offsetHeight-8))+"px";
         });
-        async function start(action) {
+        async function start(action,addSpace) {
             if (reading() || owner!==selected?.id || !snapshot) return;
             const entries=action==="add"?[]:[...picks].map(key=>rows.get(key));
             if (action!=="add" && !entries.length) return;
@@ -430,7 +443,7 @@ window.GmItemManager = (() => {
             if (!wallet().wornManagement && items.some(row=>row.listType===3) && !["update","copy"].includes(action))
                 return warn("当前服务端仍是旧版，请更新后再操作穿戴物品。");
             if (action==="move" && items.some(isSpecial)) return warn("时装和宠物不能转移至普通仓库。");
-            const origin=items[0]?.listType ?? (isCargo?2:({cargo:2,vault:12}[inventoryView.group]||0));
+            const origin=items[0]?.listType ?? addSpace ?? (isCargo?2:({cargo:2,vault:12}[inventoryView.group]||0));
             const target=action==="move"?(origin===0?2:0):([2,12].includes(origin)?origin:0);
             open(action,items,target);
         }

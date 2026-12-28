@@ -23,9 +23,14 @@ internal static partial class LocalDungeonSettlementTests
         yield return ("Story combat settlement ordinary Type3 still requires C117",()=>CombatBossTcp(null,null));
         yield return ("Story reports 3173 Roger: skipped quest material, real hand-in and replay",RogerHandIn);
         yield return ("Story reports 3193 Sharan: native C33 NPC hand-in and replay",StoryNpcCallbacks);
+        yield return ("Story reports town material NPCs: PVF area, ordered children and nearby callbacks",StoryTownMaterialNpcs);
         yield return ("Story production 10023 to 10026 and Anton 12829 with real PVF and SQLite",ProductionAndAnton);
         yield return ("Story reports early quests: PVF story items, NPC areas and delivery",EarlyStoryMaterials);
         yield return ("Story reports 12430 12376 12483: accept then C15 C16 C37 without quest hint",ReportedStoryGates);
+        yield return ("Story cinematic terminals 12137 12386 12394 12398 12109 7964 wait for all movie blockers",StoryCinematicTerminals);
+        yield return ("Story target layers",StoryTargetLayers);
+        yield return ("Story town NPC visibility",StoryTownNpcVisibility);
+        yield return ("Story special layers 12424 return",ChaosReturn);
         foreach(var test in ClearExperienceCases())yield return test;
         foreach(var test in FarmingCountCases())yield return ("Los Chest "+test.Item1,test.Item2);
         yield return ("Dungeon room reward counters verify receipt stamps and lease on repeated loads",GhentSpecialCountReadOnly);

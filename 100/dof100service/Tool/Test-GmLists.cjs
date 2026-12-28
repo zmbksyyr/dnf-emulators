@@ -10,7 +10,7 @@ async function check(browser){
     const errors=[],reads=[],writes=[];
     page.on("pageerror",error=>errors.push(error.message));
     const account={accountId:1,uid:"9007199254740993",accountName:"player01"},solo={accountId:2,uid:"2",accountName:"local"};
-    const role={id:7,...account,name:"甲",classId:9,level:100,revision:"12",gold:0,cera:0,online:true};
+    const role={id:7,...account,name:"甲",classId:9,level:100,revision:"12",gold:0,cera:0,online:false};
     const mail=(id,extra={})=>({id:String(id),revision:"12",itemId:1000+id,itemName:"物品"+id,count:1,gold:0,createdAt:1700000000,
         claimed:false,cancelled:false,read:false,deleted:false,saved:false,expired:false,known:true,deletable:true,refusal:null,...extra});
     let mails=[...Array.from({length:30},(_,i)=>mail(i+1)),mail(31,{claimed:true}),mail(32,{saved:true,deletable:false,refusal:"已收藏"})];
@@ -49,30 +49,42 @@ async function check(browser){
     await page.goto("http://127.0.0.1/");
     await page.waitForFunction(()=>window.DNF100GMContext?.getCharacter()?.id===7);
 
-    // 离线可选中，但仅在线可提交；同一角色刷新只保留原来选择中仍然有效的 ID。
+    // 离线角色也能批量删除。身份来自本次角色列表，邮件版本由邮箱接口返回。
     const onlineMails=mails;
-    mails=Array.from({length:70},(_,i)=>mail(i+1,{deleted:i>=12,deletable:false,refusal:"请返回普通城镇"}));
-    role.online=false;
+    mails=Array.from({length:70},(_,i)=>mail(i+101,{revision:"11",deleted:i>=12,deletable:i<12}));
+    assert.equal(await page.evaluate(()=>DNF100GMContext.getCharacter().online),false);
     await click('.tool-navigation [data-tab="mail"]');
     await page.waitForFunction(()=>document.querySelector("#mail-total-count").textContent==="12");
     await click(".mail-select-label");
     assert.match(await loc("#mail-selection").textContent(),/已选 12 封/);
-    assert.equal(await loc("#mail-delete-selected").isDisabled(),true);
+    assert.equal(await loc("#mail-delete-selected").isEnabled(),true);
     await click('[data-mail-filter="deleted"]');
     assert.match(await loc("#mail-selection").textContent(),/共 58 封/);
     assert.equal(await loc("#mail-select-all").isDisabled(),true);
     await click('[data-mail-filter="all"]');
-    mails=Array.from({length:70},(_,i)=>mail(i+1,{deletable:false,refusal:"请返回普通城镇"}));
+    await click("#mail-select-all");
+    await click("#mail-delete-selected");
+    await click("#mail-delete-confirm");
+    await page.waitForFunction(()=>document.querySelector("#mail-total-count").textContent==="0"&&!DNF100GMContext.getStatus().busy);
+    assert.equal(writes.length,1);
+    assert.equal(writes[0].key,"characters/7/delete-mail");
+    assert.equal(writes[0].body.revision,"11");
+    assert.deepEqual(writes[0].body.mailIds,Array.from({length:12},(_,i)=>String(i+101)));
+    // 一封正在变化的邮件足以阻止整批提交。刷新保留仍可选择的 ID。
+    mails=Array.from({length:70},(_,i)=>mail(i+1,i===69?{deletable:false,refusal:"邮件状态已变化"}:{}));
     await click("#mail-refresh");
     await page.waitForFunction(()=>document.querySelector("#mail-total-count").textContent==="70");
     await click("#mail-select-all");
     await click("#mail-next");
     assert.match(await loc("#mail-selection").textContent(),/已选 70 封/);
     assert.equal(await loc("#mail-records input:not(:checked)").count(),0);
-    assert.equal(writes.length,0);
+    assert.equal(await loc("#mail-delete-selected").isDisabled(),true);
+    assert.match(await loc("#mail-selection").textContent(),/邮件状态已变化/);
+    assert.equal(writes.length,1);
     role.online=true;
     mails=onlineMails;
-    await click("#mail-refresh");
+    await click("#refresh");
+    await page.waitForFunction(()=>DNF100GMContext.getCharacter()?.online===true);
     await page.waitForFunction(()=>document.querySelector("#mail-total-count").textContent==="32");
     assert.match(await loc("#mail-selection").textContent(),/已选 31 封/);
     assert.equal(await loc("#mail-delete-selected").isEnabled(),true);
@@ -80,7 +92,7 @@ async function check(browser){
     await page.waitForFunction(()=>!document.querySelector("#mail-select-all").disabled);
     await click('[data-mail-filter="pending"]');
     assert.equal(await loc("#mail-records input:enabled").count()>0,true);
-    await click("#mail-records tr:nth-child(2) .mail-id");
+    await click("#mail-records tr:nth-child(2) .mail-ordinal");
     await click("#mail-records tr:nth-child(3) input");
     assert.match(await loc("#mail-selection").textContent(),/已选 2 封/);
     assert.equal(await loc("#mail-records .mail-row-selected").count(),2);
@@ -97,7 +109,9 @@ async function check(browser){
     await shot("mail-confirm");
     await click("#mail-delete-confirm");
     await page.waitForFunction(()=>/共 1 封/.test(document.querySelector("#mail-selection").textContent)); // 只剩已收藏的那封
-    const removal=writes.find(row=>row.key==="characters/7/delete-mail").body;
+    assert.equal(writes.length,2);
+    assert.equal(writes[1].key,"characters/7/delete-mail");
+    const removal=writes[1].body;
     assert.equal(removal.mailIds.length,30);assert.equal(removal.revision,"12");
     assert.equal(new Set(removal.mailIds).size,30);
 
@@ -112,11 +126,14 @@ async function check(browser){
     await settled();
     assert(reads.slice(before).some(key=>key.startsWith("equipment?") && new URLSearchParams(key.split("?")[1]).get("job")==="9"),"切换职业要自动搜索");
     assert(!reads.slice(before).some(key=>key.startsWith("stackables?")),"只筛装备时不查道具目录");
-    assert.notEqual(await color("#stack-results tr:nth-child(1)"),await color("#stack-results tr:nth-child(2)"));
+    await page.mouse.move(2,2);
+    assert.equal(await color("#stack-results tr:nth-child(1)"),await color("#stack-results tr:nth-child(2)"));
+    assert.equal(await color(".gm-stack-table thead th:first-child"),await color("#gm-targets section:first-child .gm-target-head"));
     await click("#stack-results tr:nth-child(3) td:nth-child(2)");
     await click("#stack-results tr:nth-child(4) td:nth-child(2)");
     assert.equal(await loc("#stack-results .gm-row-active").count(),1);
     await page.mouse.move(2,2);
+    assert.notEqual(await color("#stack-results .gm-row-active"),await color("#stack-results tr:nth-child(1)"));
     await shot("equipment");
     await loc("#stack-query").fill("深渊之灵");
     await loc("#stack-query").press("Enter");
@@ -144,7 +161,7 @@ async function check(browser){
     assert.deepEqual(writes.at(-1),{key:"transfer/rename",body:{...writes.at(-1).body,account:"player01",target:"player02"}});
     await loc(".gm-target-account").getByText("player02",{exact:true}).waitFor();
     assert.deepEqual(errors,[]);
-    console.log("GM lists: mail multi-select, batch discard, job filter, zebra rows, active row, account rename passed.");
+    console.log("GM lists: mail multi-select, batch discard, job filter, shared table style, active row, account rename passed.");
 }
 (async()=>{
     const browser=await chromium.launch({channel:process.env.GM_TEST_BROWSER_CHANNEL||undefined});

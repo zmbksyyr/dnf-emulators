@@ -44,7 +44,7 @@ internal static class LocalGmMailAttributeTests
             new string('A',64)){PvfGiftItem=true,RelativeLifetimeSeconds=3600};
         var executor=new LocalGmExecutor(f.Store,new LocalGameplayRulesTests.QuestCatalog(),id=>id==template.TemplateId?template:null,
             new(["local"]),new FoundationExecutor());
-        var command=new LocalGmWebMailCommand(new("local",f.Account.Selected!.Id,template.TemplateId,3,Guid.NewGuid(),"Timed gift"));
+        var command=new LocalGmWebCommand(new LocalGmMailGrantCommand("local",f.Account.Selected!.Id,template.TemplateId,3,Guid.NewGuid(),"Timed gift"));
         async Task<LocalGmOutcome> Send()=>(LocalGmOutcome)f.Apply(await executor.ExecuteAsync(command,f.Context,default)).Outcome!;
         Check.Equal(LocalGmStatus.Granted,(await Send()).Result);
         Check.Equal(LocalGmStatus.Replay,(await Send()).Result);

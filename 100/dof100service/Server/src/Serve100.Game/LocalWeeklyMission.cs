@@ -13,7 +13,7 @@ public sealed record LocalWeeklyMissionOutcome(LocalWeeklyMissionStatus Result,L
     public string Status=>Result.ToString();
     public ImmutableArray<IModuleState> StateChanges=>Assets is {} assets?[Account,assets]:[];
 }
-/// <summary>一个已经领过奖励的角色。Grades 按档位取位，Name 是领取时的名字，角色已删除时仍要占名额。</summary>
+/// <summary>本周绑定的角色。Grades 按档位取位，零表示已绑定未领取。删除角色仍保留名额。</summary>
 public sealed record LocalWeeklyMissionClaimer(ushort Character,string Name,byte Grades);
 public sealed record LocalWeeklyMissionState
 {
@@ -82,11 +82,16 @@ public static class LocalWeeklyMissionRules
         Missions.Where(row=>state.Progress.GetValueOrDefault(row.Id)>=row.Goal).Sum(row=>row.Points));
 
     // 每周四 06:00（UTC+8）清空进度和领取角色；每个 06:00 起的一天内只计一次登录。时钟倒退不重置。
-    public static LocalWeeklyMissionState Visit(LocalWeeklyMissionState state,DateTimeOffset now)
+    public static LocalWeeklyMissionState CurrentWeek(LocalWeeklyMissionState state,DateTimeOffset now)
     {
         var period=LocalOculusEntryRules.Periods(now);
-        if(period.Week>state.Week)state=new(){Week=period.Week,LoginDay=state.LoginDay,Version=state.Version};
-        return period.Day>state.LoginDay?Add(state,Missions[^1],1) with {LoginDay=period.Day}:state;
+        return period.Week>state.Week?new(){Week=period.Week,LoginDay=state.LoginDay,Version=state.Version}:state;
+    }
+    public static LocalWeeklyMissionState Visit(LocalWeeklyMissionState state,DateTimeOffset now)
+    {
+        state=CurrentWeek(state,now);
+        long day=LocalOculusEntryRules.Periods(now).Day;
+        return day>state.LoginDay?Add(state,Missions[^1],1) with {LoginDay=day}:state;
     }
     private static bool Matches(LocalWeeklyMissionDefinition mission,LocalActivityFact fact)
         =>mission.Fact!=0&&mission.Fact==fact.Type
@@ -105,7 +110,7 @@ public static class LocalWeeklyMissionRules
     public static void Validate(LocalWeeklyMissionState state)
     {
         if(state.Progress.Any(row=>row.Key<1||row.Key>Missions.Length||row.Value<0)||state.Claimers.Length>Characters
-            ||state.Claimers.Any(row=>row.Character==0||string.IsNullOrEmpty(row.Name)||row.Grades is 0 or >=1<<5)
+            ||state.Claimers.Any(row=>row.Character==0||string.IsNullOrEmpty(row.Name)||row.Grades>=1<<5)
             ||state.Claimers.Select(row=>row.Character).Distinct().Count()!=state.Claimers.Length)
             throw new InvalidDataException("weekly_mission fields are out of range");
     }

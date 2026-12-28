@@ -73,7 +73,7 @@ public static class NativeFinishedModule
         [new(13,"0218000000000000"),..NativeFinishedTemplates.AfterSelect];
 
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes,
-        Func<LocalBattlePassDefinition?>? battlePass=null,LocalBattlePassSchedule? schedule=null,ILocalMiningStore? mining=null,LocalTitleQuestModule? titles=null,ILocalSupportStore? supportStore=null)
+        Func<LocalBattlePassDefinition?>? battlePass=null,LocalBattlePassSchedule? schedule=null,ILocalMiningStore? mining=null,LocalTitleQuestModule? titles=null,ILocalSupportStore? supportStore=null,ILocalQuestCatalog? quests=null)
     {
         if(!NativeGameCodec.Enabled){foreach(var route in routes)yield return route;yield break;}
         var registered=new HashSet<RouteKey>();
@@ -83,7 +83,7 @@ public static class NativeFinishedModule
             if(route.Key is not {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1})
             {yield return route;continue;}
             IFrameHandler handler=route.Key.Opcode is 4 or 8 or 36 or 63 or 120 or 143
-                ?new PushAfter(route.Value,battlePass,schedule,mining,titles,supportStore):route.Value;
+                ?new PushAfter(route.Value,battlePass,schedule,mining,titles,supportStore,quests):route.Value;
             if(RosterReplies.ContainsKey(route.Key.Opcode))handler=new BeforeSelection(handler);
             yield return new(route.Key,handler);
         }
@@ -204,7 +204,7 @@ public static class NativeFinishedModule
     // the current character's used/limit; a static full bar makes fatigue items
     // fail the client's local check and no 1/507 request is ever sent.
     public static byte[] PushBody(NativeFinishedTemplates.Push push,LocalAccountSnapshot? account,LocalBattlePassSchedule? schedule=null,
-        LocalAssetsSnapshot? assets=null,LocalChannelState? channel=null,bool returnEvent=false)
+        LocalAssetsSnapshot? assets=null,LocalChannelState? channel=null,bool returnEvent=false,ILocalQuestCatalog? quests=null)
         =>push.Opcode switch
         {
             36 when account?.Selected is {} selected=>LocalEntryPackets.Fatigue(LocalEntryModule.View(selected)),
@@ -221,7 +221,7 @@ public static class NativeFinishedModule
             108=>NativeEventListTemplate.WithEvent(NativeEventListTemplate.WithoutEvent(push.Body,returnEvent?(ushort)0:(ushort)2531,schedule?.Active(DateTimeOffset.UtcNow)==true
                 ?(checked((uint)schedule.StartsAt),checked((uint)schedule.EndsAt)):(0u,0u)),2378),
             // 模板 0/342 是成品服样本角色的空已完成表，会把刚发的真实表覆盖掉。
-            342 when account?.Selected is {} cleared=>LocalQuestsModule.NativeCleared(cleared,channel),
+            342 when account?.Selected is {} cleared=>LocalQuestsModule.NativeCleared(cleared,channel,quests),
             1370=>NativeClientViewFlags.StoryDigest(push.Body,account),
             // 保留兼容值。未下发欢迎信时也观察到 0102，不能据此判断回归资格或弹窗状态。
             2078=>Convert.FromHexString("0104000000000000"),
@@ -247,7 +247,7 @@ public static class NativeFinishedModule
         NativeFinishedTemplates.AfterBootstrap.Where(p=>p.Opcode is LocalTitleQuestPackets.Category or LocalTitleQuestPackets.List).ToArray();
     private static readonly NativeFinishedTemplates.Push[] MiningSnapshot=
         [NativeFinishedTemplates.AfterBootstrap.Single(p=>p.Opcode==1981)];
-    private sealed class PushAfter(IFrameHandler inner,Func<LocalBattlePassDefinition?>? battlePass,LocalBattlePassSchedule? schedule,ILocalMiningStore? mining,LocalTitleQuestModule? titles,ILocalSupportStore? supportStore) : IFrameHandler
+    private sealed class PushAfter(IFrameHandler inner,Func<LocalBattlePassDefinition?>? battlePass,LocalBattlePassSchedule? schedule,ILocalMiningStore? mining,LocalTitleQuestModule? titles,ILocalSupportStore? supportStore,ILocalQuestCatalog? quests) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -474,7 +474,7 @@ public static class NativeFinishedModule
                         characterLimits:context.CharacterCashPurchaseLimits,policies:context.CashPurchasePolicies,
                         characterPolicies:context.CharacterCashPurchasePolicies);
             }
-            return NativeFinishedModule.PushBody(push,account,schedule,snapshot.Get<LocalAssetsSnapshot>(),snapshot.Get<LocalChannelState>());
+            return NativeFinishedModule.PushBody(push,account,schedule,snapshot.Get<LocalAssetsSnapshot>(),snapshot.Get<LocalChannelState>(),quests:quests);
         }
         private static bool InTown(GameSession session)=>
             session.Snapshot.Get<LocalDungeonState>()?.Phase is null or LocalDungeonPhase.Idle;

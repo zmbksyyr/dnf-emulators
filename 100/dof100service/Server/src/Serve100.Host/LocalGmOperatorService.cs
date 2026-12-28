@@ -42,182 +42,26 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
     }
     private static Task<SessionResult> SubmitWebAsync(GameSession session,SessionCommand command,CancellationToken token)
         =>session.SubmitAsync(new LocalGmWebCommand(command),token);
-    public bool IsCharacterOnline(string account,ushort character)
-        =>_sessions.Values.Any(session=>session.Snapshot.Active
-            &&session.Snapshot.Get<LocalAccountSnapshot>() is { } current
-            &&LocalEntryRules.Owns(current,session.Id,account)
-            &&current.Account==account&&current.Selected?.Id==character);
-    internal bool CanEditQuests(string account,ushort character)=>webExecutor!=null||IsCharacterOnline(account,character);
-    internal async Task<(int Success,string? Error,bool Notified)> EditOfflineQuestsAsync(string account,ushort character,
-        LocalGmWebQuestAction action,ushort[] ids,Guid request,CancellationToken token)
+    internal async Task<LocalGmProgressionReply> ChangeProgressionAsync(LocalGmProgressionCommand intent,CancellationToken token)
     {
-        var command=new LocalGmOfflineQuestCommand(account,character,action,[..ids],request);
-        var (result,_)=await RunWebValueAsync(account,character,command,token);
-        // 非当前角色无需向客户端推送；同账号已登录时，角色列表已随提交更新。
-        return result.Result is LocalGmStatus.Granted or LocalGmStatus.Replay or LocalGmStatus.Unchanged
-            ?(checked((int)result.Count),result.Reason,true):(0,result.Reason??result.Status,false);
-    }
-    internal async Task<(int Success,string? Error,bool Notified)> EditWebQuestsAsync(string account,ushort character,
-        LocalGmWebQuestAction action,IEnumerable<(ushort QuestId,Guid OperationId)> requests,ILocalQuestCatalog quests,CancellationToken token)
-    {
-        var candidates=_sessions.Values.Select(owner=>(Owner:owner,Snapshot:owner.Snapshot))
-            .Where(pair=>pair.Snapshot.Active&&pair.Snapshot.Get<LocalAccountSnapshot>() is {} current
-                &&LocalEntryRules.Owns(current,pair.Owner.Id,account)&&current.Selected?.Id==character).ToArray();
-        if(candidates.Length!=1)return (0,"请先使用目标角色进入游戏。",false);
-        var (owner,initial)=candidates[0];
-        var target=new LocalGmSelection(owner.Id,account,character,initial.Get<LocalAccountSnapshot>()!.Epoch,
-            initial.Get<LocalChannelState>()?.SelectionGeneration);
-        int success=0;
-        string? firstError=null;
-        bool notified=false;
-        bool refreshSlots=false;
-        try
-        {
-            foreach(var (id,operation) in requests)
-            {
-                var result=await SubmitWebAsync(owner,new LocalGmWebQuestCommand(target,action,id,operation),token);
-                switch(result.Outcome)
-                {
-                    case LocalGmOutcome {Result:LocalGmStatus.QuestAccepted or LocalGmStatus.QuestCleared
-                        or LocalGmStatus.Granted or LocalGmStatus.Replay or LocalGmStatus.Unchanged}:
-                    case LocalGameplayOutcome {Result:LocalGameplayStatus.Abandoned}:
-                    case LocalGameplayOutcome {Result:LocalGameplayStatus.Rejected,Account.Selected:{} selected}
-                        when action==LocalGmWebQuestAction.Abandon&&!selected.Gameplay.Quests.Active.ContainsKey(id)
-                            &&!selected.Gameplay.Quests.Cleared.ContainsKey(id):
-                        success++;
-                        if(action is LocalGmWebQuestAction.Complete or LocalGmWebQuestAction.Uncomplete
-                            &&LocalEquipmentSlotRules.IsTerminal(id))refreshSlots=true;
-                        break;
-                    case LocalGmOutcome gm:firstError??=gm.Reason??gm.Status;break;
-                    case LocalGameplayOutcome gameplay:firstError??=gameplay.Reason??gameplay.Status;break;
-                    default:firstError??="未收到任务处理结果。";break;
-                }
-                if(!target.Matches(owner.Id,owner.Snapshot))
-                {
-                    firstError??="目标角色会话已变化，请刷新角色列表。";
-                    break;
-                }
-            }
-        }
-        finally
-        {
-            // Even a cancelled web batch may already have committed some operations.
-            if(success>0)notified=await NotifyQuestsAsync(owner,target,quests,refreshSlots);
-        }
-        return (success,firstError,notified);
-    }
-    private ValueTask<bool> NotifyQuestsAsync(GameSession owner,LocalGmSelection target,ILocalQuestCatalog quests,bool refreshSlots)
-    {
-        var snapshot=owner.Snapshot;
-        if(!target.Matches(owner.Id,snapshot)||snapshot.Get<LocalAccountSnapshot>() is not {Selected:{} character} account
-            ||snapshot.Get<LocalAssetsSnapshot>() is not {} assets||!assets.Current(account))return ValueTask.FromResult(false);
-        bool inDungeon=snapshot.Get<LocalDungeonState>() is {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready};
-        return NotifyCommittedAsync(account,async (context,ct)=>
-        {
-            foreach(var packet in LocalQuestsModule.ProjectionPackets(character,assets,quests,inDungeon))
-            {
-                if(!target.Matches(owner.Id,owner.Snapshot))throw new LocalEntryLeaseException();
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,packet.Opcode,0,packet.Body,
-                    compressed:packet.Opcode==356),ct);
-            }
-            if(refreshSlots)
-            {
-                if(!target.Matches(owner.Id,owner.Snapshot))throw new LocalEntryLeaseException();
-                await LocalQuestsModule.ProjectEquipmentSlotsAsync(context,0,character,ct);
-            }
-        },CancellationToken.None);
-    }
-    public async Task<LocalGmOperatorReply> ResetSkillsAsync(string account,ushort character,long revision,CancellationToken token)
-    {
-        var candidates=_sessions.Values.Where(session=>session.Snapshot.Active
-            &&session.Snapshot.Get<LocalAccountSnapshot>() is { } current&&LocalEntryRules.Owns(current,session.Id,account)
-            &&current.Account==account&&current.Selected?.Id==character).ToArray();
-        if(candidates.Length!=1)
-            return new("Rejected",Guid.Empty,"Exactly one selected online owner is required for the target");
-        var effect=await SubmitWebAsync(candidates[0],new LocalGmResetSkillsCommand(account,character,revision),token);
-        if(effect.Outcome is LocalGameplayOutcome {Result:LocalGameplayStatus.SkillsReset} reset)
-            await NotifySkillChangeAsync(reset.Account);
-        return effect.Outcome switch
-        {
-            LocalGmOutcome rejected=>new(rejected.Status,Guid.Empty,rejected.Reason),
-            LocalGameplayOutcome result=>new(result.Status,Guid.Empty,result.Reason),
-            _=>throw new InvalidDataException("网页 GM 未收到技能重置结果。")
-        };
-    }
-    public Task<LocalGmProgressionReply> GrantLevelAsync(string account,ushort character,byte level,Guid operationId,string reason,
-        CancellationToken token)
-        =>RunProgressionAsync(account,character,operationId,
-            new LocalGmLevelGrantCommand(account,character,level,operationId,reason),token);
-    public Task<LocalGmProgressionReply> GrantExperienceAsync(string account,ushort character,ulong experience,Guid operationId,
-        string reason,CancellationToken token)
-        =>RunProgressionAsync(account,character,operationId,
-            new LocalGmExperienceGrantCommand(account,character,experience,operationId,reason),token);
-    public Task<LocalGmProgressionReply> GrantSpAsync(string account,ushort character,ushort sp,Guid operationId,string reason,
-        CancellationToken token)
-        =>RunProgressionAsync(account,character,operationId,
-            new LocalGmSetSpCommand(account,character,sp,operationId,reason),token);
-    public Task<LocalGmProgressionReply> GrantTpAsync(string account,ushort character,ushort tp,Guid operationId,string reason,
-        CancellationToken token)
-        =>RunProgressionAsync(account,character,operationId,
-            new LocalGmSetTpCommand(account,character,tp,operationId,reason),token);
-    public Task<LocalGmProgressionReply> ResetFatigueAsync(string account,ushort character,Guid operationId,string reason,
-        CancellationToken token)
-        =>RunProgressionAsync(account,character,operationId,
-            new LocalGmResetFatigueCommand(account,character,operationId,reason),token);
-    private async Task<LocalGmProgressionReply> RunProgressionAsync(string account,ushort character,Guid operationId,
-        SessionCommand command,CancellationToken token)
-    {
-        var candidates=_sessions.Values.Where(session=>session.Snapshot.Active
-            &&session.Snapshot.Get<LocalAccountSnapshot>() is { } current&&LocalEntryRules.Owns(current,session.Id,account)
-            &&current.Account==account&&current.Selected?.Id==character).ToArray();
-        if(candidates.Length!=1)
-            return new("Rejected",operationId,"Exactly one selected online owner is required for the target");
-        var session=candidates[0];
-        var before=session.Snapshot.Get<LocalAccountSnapshot>()?.Selected;
-        var first=(await SubmitWebAsync(session,command,token)).Outcome as LocalGmOutcome
-            ??throw new InvalidDataException("Unexpected GM progression owner result");
+        var (first,read)=await RunWebValueAsync(intent,token);
         if(first.Result is not (LocalGmStatus.Granted or LocalGmStatus.Replay or LocalGmStatus.Unchanged))
-            return new(first.Status,operationId,first.Reason);
-        if(first.Result==LocalGmStatus.Unchanged)return ProgressionReply(first,operationId,false);
-        var read=(await SubmitWebAsync(session,command,token)).Outcome as LocalGmOutcome
-            ??throw new InvalidDataException("Unexpected GM progression readback result");
-        if(read.Result is not (LocalGmStatus.Replay or LocalGmStatus.Unchanged))
-            return new(first.Status,operationId,"GM progression completed but cold readback was not confirmed");
-        if(first.Result==LocalGmStatus.Granted&&before?.Id==character)
-        {
-            bool levelChanged=command is (LocalGmLevelGrantCommand or LocalGmExperienceGrantCommand)
-                &&first.Account.Selected?.Level!=before.Level;
-            if(levelChanged||command is LocalGmSetSpCommand or LocalGmSetTpCommand)
-                await NotifySkillChangeAsync(first.Account,levelChanged);
-        }
-        return ProgressionReply(read,operationId,true);
-    }
-    private static LocalGmProgressionReply ProgressionReply(LocalGmOutcome outcome,Guid operationId,bool readBack)
-    {
-        var character=outcome.Account.Selected??throw new InvalidDataException("Selected character is absent from GM progression readback");
+            return new(first.Status,intent.OperationId,first.Reason);
+        var confirmed=read??first;
+        var character=confirmed.Account.Selected??throw new InvalidDataException("成长调整未返回目标角色。");
+        if(first is {Result:LocalGmStatus.Granted,Apply:true})
+            await NotifyValueChangeAsync(confirmed.Account,intent);
         var state=character.Gameplay.Progression;
-        return new(outcome.Result.ToString(),operationId,outcome.Reason,character.Level,state.Experience,state.Sp,state.Tp,
-            character.Revision,readBack,state.Fatigue);
+        return new(first.Status,intent.OperationId,first.Reason,character.Level,state.Experience,state.Sp,state.Tp,
+            character.Revision,read!=null,state.Fatigue);
     }
     public async Task<LocalGmOperatorReply> GrantAsync(LocalGmCeraGrantCommand intent,CancellationToken token)
     {
         if(!policy.CanUse(intent.Account))return new("Forbidden",intent.OperationId,"Account is not authorized for operator CERA grants");
-        var candidates=_sessions.Values.Select(session=>(Session:session,Snapshot:session.Snapshot))
-            .Where(row=>row.Snapshot.Active&&row.Snapshot.Get<LocalAccountSnapshot>() is {} account
-                &&LocalEntryRules.Owns(account,row.Session.Id,intent.Account)&&account.Account==intent.Account&&account.Selected?.Id==intent.Character)
-            .OrderByDescending(row=>row.Snapshot.Get<LocalAccountSnapshot>()!.Epoch).ToArray();
-        if(candidates.Length==0)return new("Rejected",intent.OperationId,"No current selected online owner for the requested account and character");
-        if(candidates.Length>1&&candidates[0].Snapshot.Get<LocalAccountSnapshot>()!.Epoch==candidates[1].Snapshot.Get<LocalAccountSnapshot>()!.Epoch)
-            return new("Rejected",intent.OperationId,"Selected operator owner is ambiguous");
-        var session=candidates[0].Session;
-        var first=(await session.SubmitAsync(intent,token)).Outcome as LocalGmOutcome
-            ??throw new InvalidDataException("Operator command has an unexpected owner result");
+        var (first,read)=await RunWebValueAsync(intent,token,webOperator:false);
         if(first.Result is not (LocalGmStatus.Granted or LocalGmStatus.Replay))return new(first.Status,intent.OperationId,first.Reason);
-        // A second execution of the SAME stable operation is a cold SQL read and verified receipt replay, never a second grant.
-        var read=(await session.SubmitAsync(intent,token)).Outcome as LocalGmOutcome
-            ??throw new InvalidDataException("Operator readback has an unexpected owner result");
-        if(read.Result!=LocalGmStatus.Replay||read.Assets is not {} assets)
-            return new(first.Status,intent.OperationId,"Grant completed; readback was not confirmed: "+read.Status,ReadBack:false);
+        if(first.Result==LocalGmStatus.Granted)await NotifyWalletChangeAsync(intent.Account,intent.Character,true,false);
+        if(read?.Assets is not {} assets)return new(first.Status,intent.OperationId,"未能确认点券余额，请刷新核对。");
         string key=$"gm-cera:{intent.OperationId:N}";
         if(!assets.Receipts.TryGetValue(key,out var receipt))throw new InvalidDataException("Committed CERA receipt is absent from cold readback");
         var result=JsonSerializer.Deserialize<LocalGmCeraAuditResult>(receipt.Result)
@@ -329,50 +173,21 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
         return (result.Status is "Granted" or "Replay")&&result.ReadBack?0:1;
     }
     public Task<LocalGmOperatorReply> GrantWalletAsync(LocalGmWalletGrantCommand intent,CancellationToken token)
-        =>policy.CanUse(intent.Account)?GrantWalletCoreAsync(intent,intent,token)
+        =>policy.CanUse(intent.Account)?ChangeWalletAsync(intent,token,webOperator:false)
             :Task.FromResult(new LocalGmOperatorReply("Forbidden",intent.OperationId,"Account is not authorized for operator wallet grants"));
-    internal Task<LocalGmOperatorReply> GrantWebWalletAsync(LocalGmWalletGrantCommand intent,CancellationToken token)
-        =>GrantWalletCoreAsync(intent,new LocalGmWebCommand(intent),token);
-    private async Task<LocalGmOperatorReply> GrantWalletCoreAsync(LocalGmWalletGrantCommand intent,SessionCommand command,CancellationToken token)
+
+    internal async Task<LocalGmOperatorReply> ChangeWalletAsync(LocalGmWalletCommand intent,CancellationToken token,bool webOperator=true)
     {
-        var candidates=_sessions.Values.Where(session=>session.Snapshot.Active
-            &&session.Snapshot.Get<LocalAccountSnapshot>() is {} account&&LocalEntryRules.Owns(account,session.Id,intent.Account)
-            &&account.Account==intent.Account&&account.Selected?.Id==intent.Character).ToArray();
-        if(candidates.Length!=1)return new("Rejected",intent.OperationId,"Exactly one selected online owner is required for the target");
-        var session=candidates[0];
-        var first=(await session.SubmitAsync(command,token)).Outcome as LocalGmOutcome??throw new InvalidDataException("Unexpected wallet owner result");
+        var (first,read)=await RunWebValueAsync(intent,token,webOperator);
         if(first.Result is not (LocalGmStatus.Granted or LocalGmStatus.Replay))return new(first.Status,intent.OperationId,first.Reason);
-        var read=(await session.SubmitAsync(command,token)).Outcome as LocalGmOutcome??throw new InvalidDataException("Unexpected wallet readback result");
-        if(read.Result!=LocalGmStatus.Replay||read.Assets is not {} assets)
-            return new(first.Status,intent.OperationId,"Wallet grant completed but cold readback was not confirmed");
-        return ConfirmedWallet(intent,first.Status,assets);
-    }
-    private LocalGmOperatorReply ConfirmedWallet(LocalGmWalletGrantCommand intent,string status,LocalAssetsSnapshot assets)
-    {
-        var receipt=assets.Receipts[$"gm-wallet:{intent.OperationId:N}"];
+        if(first.Result==LocalGmStatus.Granted)
+            await NotifyWalletChangeAsync(intent.Account,intent.Character,intent.CeraAmount!=0,intent.GoldAmount!=0);
+        if(read?.Assets is not {} assets)return new(first.Status,intent.OperationId,"未能确认钱包余额，请刷新核对。");
+        var key=intent is LocalGmWalletDecreaseCommand?"gm-wallet-decrease":"gm-wallet";
+        var receipt=assets.Receipts[$"{key}:{intent.OperationId:N}"];
         var result=JsonSerializer.Deserialize<LocalGmWalletAuditResult>(receipt.Result)??throw new InvalidDataException("Committed wallet result is absent");
-        log.LogInformation("OperatorWalletResult {OperationId} {Account} {Character} {CeraAmount} {GoldAmount} {Status} {Cera} {Gold}",
-            intent.OperationId,intent.Account,intent.Character,intent.CeraAmount,intent.GoldAmount,status,assets.Cera,assets.Gold);
-        return new(status,intent.OperationId,CurrentCera:assets.Cera,CharacterRevision:assets.Revision,
-            AccountRevision:assets.AccountRevision,ReadBack:true,CurrentGold:assets.Gold,WalletGrant:result);
-    }
-    public async Task<LocalGmOperatorReply> DecreaseWalletAsync(LocalGmWalletDecreaseCommand intent,CancellationToken token)
-    {
-        var command=new LocalGmWebCommand(intent);
-        var candidates=_sessions.Values.Where(session=>session.Snapshot.Active
-            &&session.Snapshot.Get<LocalAccountSnapshot>() is {} account&&LocalEntryRules.Owns(account,session.Id,intent.Account)
-            &&account.Account==intent.Account&&account.Selected?.Id==intent.Character).ToArray();
-        if(candidates.Length!=1)return new("Rejected",intent.OperationId,"Exactly one selected online owner is required for the target");
-        var session=candidates[0];
-        var first=(await session.SubmitAsync(command,token)).Outcome as LocalGmOutcome??throw new InvalidDataException("Unexpected wallet owner result");
-        if(first.Result is not (LocalGmStatus.Granted or LocalGmStatus.Replay))return new(first.Status,intent.OperationId,first.Reason);
-        var read=(await session.SubmitAsync(command,token)).Outcome as LocalGmOutcome??throw new InvalidDataException("Unexpected wallet readback result");
-        if(read.Result!=LocalGmStatus.Replay||read.Assets is not {} assets)
-            return new(first.Status,intent.OperationId,"Wallet decrease completed but cold readback was not confirmed");
-        var receipt=assets.Receipts[$"gm-wallet-decrease:{intent.OperationId:N}"];
-        var result=JsonSerializer.Deserialize<LocalGmWalletAuditResult>(receipt.Result)??throw new InvalidDataException("Committed wallet decrease result is absent");
-        log.LogInformation("OperatorWalletDecreaseResult {OperationId} {Account} {Character} {CeraAmount} {GoldAmount} {Status} {Cera} {Gold}",
-            intent.OperationId,intent.Account,intent.Character,intent.CeraAmount,intent.GoldAmount,first.Status,assets.Cera,assets.Gold);
+        log.LogInformation("OperatorWalletResult {OperationId} {Account} {Character} {Status} {Cera} {Gold}",
+            intent.OperationId,intent.Account,intent.Character,first.Status,assets.Cera,assets.Gold);
         return new(first.Status,intent.OperationId,CurrentCera:assets.Cera,CharacterRevision:assets.Revision,
             AccountRevision:assets.AccountRevision,ReadBack:true,CurrentGold:assets.Gold,WalletGrant:result);
     }

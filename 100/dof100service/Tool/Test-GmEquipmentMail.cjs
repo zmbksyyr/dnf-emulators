@@ -62,6 +62,7 @@ const send = $('#equipment-send');
 
 async function main() {
     const script = path.resolve(__dirname, '../Server/GmWeb/js/equipment.js');
+    vm.runInNewContext(fs.readFileSync(path.join(path.dirname(script), 'gm-target.js'), 'utf8'), env);
     vm.runInNewContext(fs.readFileSync(script, 'utf8'), env, {filename: script});
     assert.equal(env.GmSendEquipment.typeLabel('hat avatar'), '时装·帽子');
     assert.equal(env.GmSendEquipment.typeLabel('aurora avatar'), '时装·光环装扮');
@@ -156,7 +157,8 @@ async function main() {
         await flush();
     };
     const expected = writes.length;
-    env.selected.accountOnline = true;
+    env.selected.online = true;
+    env.selected.accountPlaying = true;
     env.onlineMailReady = false;
     await open({skin:true,jobs:'1'},1);
     const picker = $('#mail-form .mail-dialog-body').children.at(-1).children[0];
@@ -200,8 +202,7 @@ async function main() {
     }
     template = {...detail,grant:'talisman',maximumCount:80};
     await open({type:'talisman'},12);
-    assert.equal(send.disabled,true,'原护石专用入口仍要求账号离线');
-    env.selected.accountOnline=false;
+    assert.equal(send.disabled,false,'在线角色可以直接发护石');
     env.updateEquipmentControls();
     await submit();
     assert.equal(writes.at(-1).route,'characters/2/talisman');

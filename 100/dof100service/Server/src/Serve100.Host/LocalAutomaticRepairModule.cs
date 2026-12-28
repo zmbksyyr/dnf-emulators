@@ -48,14 +48,27 @@ public static class LocalCharacterServiceModule
     }
     // One sent snapshot per session, released with its owner. No background writer.
     private sealed class Projection {public Guid Owner;public long Epoch;public ushort Character;public byte[]? Body;}
+    private static readonly ConditionalWeakTable<GameSession,Projection> Sent=new();
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,Func<DateTimeOffset>? clock=null)
     {
-        var sent=new ConditionalWeakTable<GameSession,Projection>();
         foreach(var route in inner)
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1}
-                ?new(route.Key,new Handler(route.Value,sent,clock??(()=>DateTimeOffset.UtcNow))):route;
+                ?new(route.Key,new Handler(route.Value,clock??(()=>DateTimeOffset.UtcNow))):route;
     }
-    private sealed class Handler(IFrameHandler inner,ConditionalWeakTable<GameSession,Projection> sent,Func<DateTimeOffset> clock):IFrameHandler
+    internal static async ValueTask ProjectAsync(RouteContext context,LocalAccountSnapshot account,DateTimeOffset now,
+        ushort sequence,CancellationToken token,bool acknowledged=false,bool force=false)
+    {
+        var character=account.Selected!;
+        var body=Packet(account.Premium.Services,character.Gameplay.CharacterServices,now,
+            LocalHpMpRecoveryReceipt.Used(account,context.Session.Snapshot.Get<LocalDungeonState>(),context.Session.Snapshot.Get<LocalHpMpRecoveryReceipt>()));
+        var last=Sent.GetOrCreateValue(context.Session);
+        if(last.Owner==account.OwnerGuid&&last.Epoch==account.Epoch&&last.Character==character.Id&&last.Body is {} old&&old.AsSpan().SequenceEqual(body))return;
+        // C897 已回完整快照。GM 关闭最后一项服务也要明确推送全零状态。
+        if(!acknowledged&&(force||last.Body is not null||account.Premium.Services!=LocalServiceDeadlines.Empty))
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,897,sequence,body),token);
+        last.Owner=account.OwnerGuid;last.Epoch=account.Epoch;last.Character=character.Id;last.Body=body;
+    }
+    private sealed class Handler(IFrameHandler inner,Func<DateTimeOffset> clock):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -65,16 +78,8 @@ public static class LocalCharacterServiceModule
             if(packet.Opcode==897&&(result.Outcome=="LocalCharacterServiceUnsupported"
                 ||result.Outcome is "LocalHpMpRecoveryRejected" or "LocalHpMpRecoveryPersistenceFailure"))return result;
             var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
-            if(account?.Selected is not {} character||account.Phase!=LocalEntryPhase.TownReady||!LocalEntryRules.Owns(account,context.Session.Id))return result;
-            var body=Packet(account.Premium.Services,character.Gameplay.CharacterServices,clock(),
-                LocalHpMpRecoveryReceipt.Used(account,context.Session.Snapshot.Get<LocalDungeonState>(),context.Session.Snapshot.Get<LocalHpMpRecoveryReceipt>()));
-            var last=sent.GetOrCreateValue(context.Session);
-            if(last.Owner==account.OwnerGuid&&last.Epoch==account.Epoch&&last.Character==character.Id&&last.Body is {} old&&old.AsSpan().SequenceEqual(body))return result;
-            // The C897 usage handler already replies with this complete state.
-            // Update the sent stamp here without emitting the same ACK twice.
-            if(packet.Opcode!=897&&(last.Body is not null||account.Premium.Services!=LocalServiceDeadlines.Empty))
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,897,packet.Sequence,body),token);
-            last.Owner=account.OwnerGuid;last.Epoch=account.Epoch;last.Character=character.Id;last.Body=body;
+            if(account?.Selected is null||account.Phase!=LocalEntryPhase.TownReady||!LocalEntryRules.Owns(account,context.Session.Id))return result;
+            await ProjectAsync(context,account,clock(),packet.Sequence,token,acknowledged:packet.Opcode==897);
             return result;
         }
     }

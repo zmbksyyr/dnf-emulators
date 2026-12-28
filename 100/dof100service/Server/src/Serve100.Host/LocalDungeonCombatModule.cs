@@ -84,14 +84,7 @@ public static class LocalDungeonCombatModule
     }
     internal static bool HasPendingStoryMovie(LocalCharacter character,ILocalQuestCatalog quests,
         LocalDungeonDefinition definition,LocalDungeonRoom room)
-    {
-        foreach(var (id,active) in character.Gameplay.Quests.Active)
-            if(active.Remaining is [>0]&&quests.Get(id) is {Kind:LocalQuestKind.Cinematic,UnsupportedReason:null,DungeonCinematicTarget:{} movie} quest
-                &&(definition.QuestConnections.Contains(id)||quest.Parent!=0&&definition.QuestConnections.Contains(quest.Parent))
-                &&quest.DestinationDungeons.Contains(checked((int)definition.Id))
-                &&(movie.Map==room.MapId||movie.Map==room.CinematicLayer?.MapId))return true;
-        return false;
-    }
+        =>LocalQuestRoute.HasPendingMovie(character,quests,definition,room);
     internal static bool WaitingForStoryObjective(LocalCharacter character,ILocalQuestCatalog quests,LocalDungeonState run)
         =>run.AwaitingEndingLoad||run.InCinematicPrelude||run.Definition is not {} definition||run.Room is not {} room
             ||HasPendingStoryMovie(character,quests,definition,room)

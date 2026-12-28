@@ -19,8 +19,10 @@ internal static partial class LocalGmHostTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("GM offline mail CLI persists intent and later online owner delivers exactly once",OfflineMail);
+        yield return("GM offline mail retries advance beyond a full batch of unavailable recipients",MailOutboxRotation);
         yield return("GM launcher mail pipe selected target cold readback replay and conflict",LauncherMail);
         yield return("GM web mail to ordinary online player commits once and sends mailbox and unread notices over TCP",OnlineWebMail);
+        yield return("GM web mail immediate offline delivery, CDK, dungeon alarm and batch deletion",ImmediateWebMail);
         yield return("GM gift campaigns deliver once and dungeon clears are recorded and announced over TCP",()=>GiftsAndClears());
         yield return("N86 progression broadcasts level 100 and second awakening only on committed transitions over TCP",ProgressNotices);
         yield return("CDK HTTP launcher login, owned roles and single mail redemption",()=>GiftsAndClears(cdkHttp:true));
@@ -29,7 +31,8 @@ internal static partial class LocalGmHostTests
         yield return("GM real TCP quest clear projects complete flags without reward or unrelated task changes",QuestClear);
         yield return("GM web quest batch sends a single committed projection over TCP",WebQuestBatch);
         yield return("GM web quest offline batch, ready, replay and another selected character",WebQuestOffline);
-        yield return("GM web skill changes refresh only the current town owner after commit",WebSkills);
+        yield return("GM web skill changes refresh only the current owner after commit",WebSkills);
+        yield return("GM web dungeon changes persist wallet, fatigue, experience and equipment without leaving the run",DungeonWebValues);
         yield return("GM native web quest edits reject stale owners and preserve commits on send failure",WebQuestNative);
         yield return("GM launch readiness exposes explicit local account permission and disables nonlocal entry",LaunchReadiness);
         yield return("GM special direct grants TCP project avatar pet artifact containers and real creature serial",SpecialItems);

@@ -24,7 +24,7 @@ internal static partial class LocalGmHostTests
         async Task<LocalItemAsset> Receive(uint id,uint count)
         {
             items.PrepareGm(id);
-            var mail=new LocalGmWebMailCommand(new("local",f.Account.Selected!.Id,id,count,Guid.NewGuid(),"PVF gift"));
+            var mail=new LocalGmWebCommand(new LocalGmMailGrantCommand("local",f.Account.Selected!.Id,id,count,Guid.NewGuid(),"PVF gift"));
             var result=(LocalGmOutcome)await Run(mail);
             Check.True(result.Result==LocalGmStatus.Granted,$"Gift mail {id}: {result.Reason}");
             Check.Equal(LocalGmStatus.Replay,((LocalGmOutcome)await Run(mail)).Result);
@@ -58,7 +58,7 @@ internal static partial class LocalGmHostTests
             var template=items.GetGm(id)!;
             Check.Equal(1u,template.StackLimit);
             Check.Equal(id==114010043,template.InitialSealed);
-            var command=new LocalGmWebMailCommand(new("local",f.Account.Selected!.Id,id,count,Guid.NewGuid(),"GM mail"));
+            var command=new LocalGmWebCommand(new LocalGmMailGrantCommand("local",f.Account.Selected!.Id,id,count,Guid.NewGuid(),"GM mail"));
             var result=(LocalGmOutcome)await Run(command);
             Check.True(result.Result==LocalGmStatus.Granted,$"GM send {id}: {result.Reason}");
             Check.Equal(LocalGmStatus.Replay,((LocalGmOutcome)await Run(command)).Result);

@@ -173,8 +173,8 @@
         const starts = input("datetime-local", local(item.starts), {required:true}), ends = input("datetime-local", local(item.ends));
         const top = el("div", "gm-gift-top");
         top.append(field("活动名称", name, "wide"), field("领取方式", scope), field("开始时间", starts), field("结束时间（可不填）", ends), enabled.box);
-        const fresh = mailEditor("新角色收到的邮件", "开始时间之后创建的角色，第一次进城镇时收到。", item.newMail);
-        const old = mailEditor("老角色收到的邮件", "开始时间之前就有的角色，上线进城镇时收到。", item.oldMail);
+        const fresh = mailEditor("新角色收到的邮件", "开始时间之后创建的角色，首次进入角色后收到。", item.newMail);
+        const old = mailEditor("老角色收到的邮件", "开始时间之前就有的角色，上线后收到。", item.oldMail);
         const mails = el("div", "gm-gift-mails");
         mails.append(fresh.box, old.box);
         const actions = el("div", "gm-gift-actions"), save = el("button", "primary", item.id ? "保存修改" : "创建活动");

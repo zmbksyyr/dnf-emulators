@@ -6,15 +6,15 @@ namespace Serve100.Host;
 
 public static class LocalCrystalContractModule
 {
+    private static readonly ConditionalWeakTable<GameSession,Projection> Sent=new();
     // Place this outside LocalPremiumModule and the complete inventory entry
     // projection: native N889 needs the actor, materials and N66 premium97 first.
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(
         IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes,Func<DateTimeOffset>? clock=null)
     {
-        var sent=new ConditionalWeakTable<GameSession,Projection>();
         foreach(var route in routes)
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1}
-                ?new(route.Key,new ProjectionHandler(route.Value,sent,clock??(()=>DateTimeOffset.UtcNow))):route;
+                ?new(route.Key,new ProjectionHandler(route.Value,clock??(()=>DateTimeOffset.UtcNow))):route;
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,527),new SelectionHandler());
     }
 
@@ -51,24 +51,37 @@ public static class LocalCrystalContractModule
     private sealed record Stamp(Guid Owner,long Epoch,ushort Character,bool Active,bool InTown);
     // Sent-projection metadata only, bounded to one stamp per live session.
     // It never owns the preference; disconnect drops the weak session key.
-    private sealed class Projection {public Stamp? Last {get;set;}}
-    private sealed class ProjectionHandler(IFrameHandler inner,ConditionalWeakTable<GameSession,Projection> sent,
-        Func<DateTimeOffset> clock):IFrameHandler
+    private sealed class Projection
+    {
+        public Stamp? Last {get;set;}
+        public readonly SemaphoreSlim Gate=new(1,1);
+    }
+    private sealed class ProjectionHandler(IFrameHandler inner,Func<DateTimeOffset> clock):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var result=await inner.HandleAsync(packet,context,token);
+            await ProjectAsync(context,packet.Sequence,clock(),token);
+            return result;
+        }
+    }
+
+    internal static async ValueTask ProjectAsync(RouteContext context,ushort sequence,DateTimeOffset now,CancellationToken token)
+    {
+        var projection=Sent.GetOrCreateValue(context.Session);
+        await projection.Gate.WaitAsync(token);
+        try
+        {
             var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
             if(account?.Selected is not {} character||!LocalEntryRules.Owns(account,context.Session.Id))
-            {sent.Remove(context.Session);return result;}
-            var projection=sent.GetOrCreateValue(context.Session);
-            bool active=LocalPremiumRules.Remaining(account.Premium,LocalPremiumRules.Crystal,clock())!=0;
+            {projection.Last=null;return;}
+            bool active=LocalPremiumRules.Remaining(account.Premium,LocalPremiumRules.Crystal,now)!=0;
             var stamp=new Stamp(account.OwnerGuid,account.Epoch,character.Id,active,false);
             var run=context.Session.Snapshot.Get<LocalDungeonState>();
             bool dungeon=run is not null&&run.Owner==account.OwnerGuid&&run.Epoch==account.Epoch
                 &&run.CharacterId==character.Id&&run.Phase is LocalDungeonPhase.Loading or LocalDungeonPhase.Ready;
             if(account.Phase is not (LocalEntryPhase.TownLoading or LocalEntryPhase.TownReady)||dungeon)
-            {projection.Last=stamp;return result;}
+            {projection.Last=stamp;return;}
             var assets=context.Session.Snapshot.Get<LocalAssetsSnapshot>();
             if(!character.Gameplay.Initialized||assets?.Current(account)!=true)
             {
@@ -78,7 +91,7 @@ public static class LocalCrystalContractModule
                 if(!active&&projection.Last is {} previous&&previous.Owner==stamp.Owner
                     &&previous.Epoch==stamp.Epoch&&previous.Character==stamp.Character)
                     projection.Last=previous with {Active=false};
-                return result;
+                return;
             }
             var last=projection.Last;
             bool restore=last is null||last.Owner!=stamp.Owner||last.Epoch!=stamp.Epoch||last.Character!=stamp.Character
@@ -91,17 +104,17 @@ public static class LocalCrystalContractModule
                 // Restore that exact inventory before N889 can query materials;
                 // this changes packet ordering, not unverified PvP effect rules.
                 if(LocalSkillBuilds.IsDuel(context.Session.Snapshot.Get<LocalChannelState>()))
-                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,13,packet.Sequence,
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,13,sequence,
                         LocalAssetsModule.BagPacket(assets!)),token);
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,889,packet.Sequence,
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,889,sequence,
                     LocalCrystalContractPackets.Selection(character.Gameplay.CrystalContractSelection)),token);
             }
             // Exclude selection and deadline from the stamp: ordinary choices and
             // active renewals do not cause another native restore notification.
             // Advance a restore stamp only after its complete send succeeds.
             projection.Last=stamp with {InTown=true};
-            return result;
         }
+        finally{projection.Gate.Release();}
     }
 
     private static string Failure(LocalCrystalSelectionOutcome outcome)=>outcome.Result==LocalCrystalSelectionStatus.PersistenceFailure

@@ -54,7 +54,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         // The full directory depends only on this provider's immutable resources.
         // Explicit subsets still read just their own rows and title rewards.
         var prepared=selected is null
-            ?resources.Cached("quest-catalog","town-quest-guides-v16",()=>new CachedRows(PrepareRows(index,null))).Value
+            ?resources.Cached("quest-catalog","town-quest-guides-v18",()=>new CachedRows(PrepareRows(index,null))).Value
             :PrepareRows(index,selected);
         _quests=prepared.Quests;_experience=prepared.Experience;PastQuests=prepared.Past;TicketQuests=prepared.Tickets;
         All=_quests.Values.OrderBy(q=>q.Id).ToImmutableArray();
@@ -68,7 +68,8 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         var past=ImmutableArray.CreateBuilder<LocalPastQuestDefinition>();
         var tickets=ImmutableArray.CreateBuilder<LocalQuestTicketQuestDefinition>();
         var townRoutes=new TownRouteCatalog(resources);
-        var childRanges=new LocalQuestChildRangeResources(resources,townRoutes);
+        var visibility=new LocalQuestNpcVisibilityResources(resources);
+        var childRanges=new LocalQuestChildRangeResources(resources,townRoutes,visibility);
         foreach(var entry in index.Entries)
         {
             if(entry.Key is <=0 or >=30000 || selected is not null&&!selected.Contains((ushort)entry.Key))continue;
@@ -81,6 +82,9 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
             try
             {
                 var quest=StoryBookIds.Contains(id)?ParseStoryBook(id,text):Parse(id,text);
+                if(quest.Kind==LocalQuestKind.MeetNpc&&visibility.ClearIllustrations.Contains(id)
+                    &&quest.DestinationDungeons.IsEmpty&&quest.Data is [>0])
+                    quest=quest with {IllustratedMeeting=true};
                 npcRange=quest is {Kind:LocalQuestKind.ReachRange,Subtype:0};
                 if(npcRange)quest=quest.Grade=="sub"?childRanges.Prepare(quest):MainlineNpcRangeResources.Prepare(resources,townRoutes,quest);
                 if(quest.Kind==LocalQuestKind.UseItemAndMeetNpc)quest=LocalCommunicatorResources.Prepare(resources,quest);
@@ -108,6 +112,8 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
                         quest=quest with {DungeonCinematicTarget=new((uint)quest.Data[0],(uint)movieMap,movieHash),Hash=Hash(quest.Hash+"\n"+movieHash)};
                     }
                 }
+                if(quest.Kind is LocalQuestKind.MeetNpc or LocalQuestKind.Question)
+                    quest=visibility.BindConversation(quest,townRoutes);
                 rows.Add(id,quest);
                 // 副职业任务没有 [difficulty]，原表不给经验。
                 var policy=ExperiencePolicy(text);
@@ -302,7 +308,8 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
                 if(subtype==0)
                 {
                     if(!(grade is "epic" or "episode" && Data("main quest").IsEmpty && data is [>0,>0,>0])
-                        &&!LocalQuestChildRangeResources.Supports(grade,subtype,data,text))
+                        &&!LocalQuestChildRangeResources.Supports(grade,subtype,data,text)
+                        &&!MainlineNpcRangeResources.IsWestCoastDock(id,grade,data,text))
                         throw new InvalidDataException("NPC range target or visibility is not confirmed for this quest");
                 }
                 else if(subtype!=1||data.Length!=6||data[0]<=0||data.Skip(1).Any(n=>n<0)||data[4]==0||data[5]==0)

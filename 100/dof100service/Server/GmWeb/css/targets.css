@@ -90,60 +90,63 @@
 #gm-targets .gm-section-toggle[aria-expanded=false]::before { content: "▸"; }
 #gm-targets .gm-target-bar button.gm-section-toggle:hover { color: var(--accent); }
 #gm-target-online[aria-pressed=true] { color: var(--accent); background: var(--surface-selected); border-color: var(--accent-border); }
-#gm-targets #characters ul {
-    display: block;
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    min-height: 0;
-    overflow: auto;
-    overscroll-behavior: contain;
-    scrollbar-width: thin;
-    scrollbar-color: var(--accent-border) transparent;
+/* 共用账号管理表头、行状态和在线标记，保留整行点击与右键菜单。 */
+#gm-targets #characters { container:targets / inline-size; }
+#gm-targets #characters section { --cols:52px minmax(0,1fr) clamp(45px,18cqi,78px) 54px; }
+#gm-targets #characters :is(.gm-target-head,ul) {
+    margin:0; padding:0; overflow-y:auto; scrollbar-gutter:stable;
+    scrollbar-width:thin; scrollbar-color:var(--border) transparent;
 }
-#gm-targets #characters .account-empty {
-    text-align: center;
-    padding: 16px 0;
-    color: var(--text-muted);
-}
+#gm-targets #characters .gm-target-head,
 #gm-targets #characters ul button {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    width: 100%;
-    min-height: 34px;
-    margin: 0;
-    padding: 3px 7px;
-    text-align: left;
-    border: 1px solid transparent;
-    background: none;
-    color: var(--text);
-    transform: none;
-    box-shadow: none;
-    outline: none;
+    display:grid; grid-template-columns:var(--cols); align-items:center; gap:0;
+    width:100%; margin:0; padding:0; text-align:left;
 }
-#gm-targets #characters ul button:hover:not(:disabled) { background: var(--surface-hover); }
-#gm-targets #characters ul button.active {
-    background: var(--surface-selected);
-    border-color: var(--accent-border);
-    box-shadow: inset 3px 0 var(--accent);
+#gm-targets #characters .gm-target-head { flex:none; line-height:32px; }
+#gm-targets #characters ul { display:block; min-height:0; list-style:none; overscroll-behavior:contain; }
+#gm-targets #characters .account-empty { text-align:center; padding:16px 0; color:var(--text-muted); }
+#gm-targets #characters ul button {
+    position:relative; height:35px; min-height:0; font-size:13px;
+    border:0; border-radius:0; color:var(--text); background:none;
+    transform:none; box-shadow:none; outline:none;
 }
-#gm-targets #characters ul button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-#gm-targets #characters ul .gm-target-name, #gm-targets #characters ul .gm-target-meta {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+#gm-targets #characters ul li + li { border-top:1px solid var(--border); }
+#gm-targets #characters ul button:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+#gm-targets #characters .gm-target-head > span,
+#gm-targets #characters ul button > :is(.gm-target-name,.gm-target-id,.gm-target-meta) {
+    min-width:0; max-width:none; margin:0; padding-inline:5px; font-size:inherit;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-align:left;
 }
-#gm-targets .gm-target-name { flex: 1 1 auto; min-width: 0; display: flex; align-items: baseline; gap: 5px; overflow: hidden; font-size: 15px; font-weight: 500; }
-#gm-targets #characters ul .gm-target-name-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: inherit; }
-#gm-targets #characters ul .gm-target-id { flex: none; font-size: 11px; font-weight: 400; color: var(--text-muted); white-space: nowrap; }
-#gm-targets #characters ul .gm-target-id:empty { display: none; }
-#gm-targets #characters .gm-target-no { flex: none; min-width: 2ch; text-align: right; color: var(--text-muted); font-size: 12px; margin: 0; }
-#gm-targets #characters ul button.active .gm-target-no { color: var(--accent); }
-#gm-targets #characters ul .gm-target-meta { flex: 0 1 auto; max-width: 58%; margin: 0; font-size: 13px; color: var(--text-muted); }
-.gm-target-state { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--text-faint); opacity: .55; }
-.gm-target-state.online { background: var(--success); opacity: 1; box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 22%, transparent); }
+#gm-targets #characters ul .gm-target-name-text, #gm-targets #characters ul .gm-target-caption {
+    display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+    font-size:13px; line-height:19px; font-weight:600;
+}
+#gm-targets #characters ul .gm-target-caption { text-align:left; color:var(--text-muted); font-size:12px; font-weight:400; line-height:16px; }
+#gm-targets #characters .gm-target-caption:empty, #gm-target-caption, #gm-accounts .gm-target-no { display:none; }
+#gm-targets #gm-accounts .am-state { padding-left:5px; }
+#gm-targets #gm-accounts .am-state::after { content:attr(aria-label); }
+#gm-targets #characters #gm-target-roles button { height:46px; }
+#gm-targets #gm-target-roles .gm-target-no {
+    justify-self:center; width:38px; height:38px; margin:0; font-size:0;
+    border:1px solid var(--border); border-radius:4px;
+    background:#100f10 url("../assets/class-portraits.png") no-repeat; background-size:800% 800%;
+}
+#gm-targets #gm-target-roles .active .gm-target-no { border-color:var(--accent-border); }
+#gm-targets #gm-target-roles .am-state {
+    position:absolute; left:37px; bottom:4px; border-radius:50%; box-shadow:0 0 0 2px var(--surface);
+}
+@container targets (min-width:345px) {
+    #gm-targets #characters section:last-child { --cols:52px minmax(0,1fr) 45px 55px 22%; }
+    #gm-targets #gm-target-caption { display:block; }
+    #gm-targets #characters #gm-target-roles .gm-target-name { display:contents; }
+    #gm-targets #gm-target-roles .gm-target-name > * { padding-inline:5px; }
+    #gm-targets #gm-target-roles .gm-target-caption { grid-column:5; grid-row:1; font-size:13px; color:var(--text); }
+}
+@container targets (max-width:255px) {
+    #gm-targets #characters section { --cols:46px minmax(0,1fr) 38px 46px; }
+    #gm-targets #characters .gm-target-head > span, #gm-targets #characters ul button > :is(.gm-target-name,.gm-target-id,.gm-target-meta) { padding-inline:2px; }
+    #gm-targets #gm-target-roles .am-state { left:34px; }
+}
 #gm-targets #gm-target-adventure .account-adventure {
     display: block;
     width: 100%;
@@ -181,3 +184,13 @@
 }
 #gm-target-menu button:hover, #gm-target-menu button:focus-visible { background: var(--surface-hover); }
 #gm-target-menu hr { border: 0; border-top: 1px solid var(--border); margin: 4px; }
+
+/* 玩家列表继续使用同一个可拖动的账号区与角色区，不改变收件人。 */
+body.arad-app #workspace > #gm-targets { border-right:1px solid var(--border); }
+body.arad-app #gm-targets .side-card { padding:12px; gap:10px; }
+body.arad-app #gm-targets .gm-target-tools strong { font-size:17px; }
+body.arad-app #gm-targets #search { height:38px; background:var(--canvas); }
+body.arad-app #gm-targets #characters section:first-child:not(.is-folded) {
+    height:var(--account-height,34%); max-height:calc(100% - 140px);
+}
+body.arad-app #gm-targets #characters .gm-target-bar { padding-block:5px 8px; }

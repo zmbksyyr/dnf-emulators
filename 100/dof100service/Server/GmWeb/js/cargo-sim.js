@@ -36,26 +36,37 @@
         return el;
     });
     panel.querySelector(".mail-manager-heading").prepend(controls);
-    const frame=node("section","vault-window");
-    const title=node("div","vault-title"), caption=node("strong",""), tabs=node("div","vault-tabs");
-    const count=node("span","vault-count"), readout=node("div","vault-status");
-    title.append(caption,button("×","vault-close",()=>mode(false),"关闭模拟，返回仓库管理"));
     const types=[[2,"个人金库"],[12,"账号金库"]];
-    const switches=types.map(([n,label])=>{
-        const tab=button(label,"vault-tab",()=>{
-            if(space===n)return;
-            space=n;
-            detail.hidden=true;
-            closeTools();
-            GmCargo.renderSimulation();
+    // 总览和仓库页共用窗框、页签。仓库管理的表单和转移操作只在本页装配。
+    function vaultWindow(change){
+        const frame=node("section","vault-window"), title=node("div","vault-title");
+        const caption=node("strong",""), tabs=node("div","vault-tabs"), count=node("span","vault-count");
+        title.append(caption);
+        const switches=types.map(([id,label])=>{
+            const tab=button(label,"vault-tab",()=>change(id));
+            tab.dataset.vault=id;
+            tabs.append(tab);
+            return tab;
         });
-        tab.dataset.vault=n;
-        tabs.append(tab);
-        return tab;
+        tabs.append(count);
+        frame.append(title,tabs);
+        function select(id){
+            for(const tab of switches)tab.setAttribute("aria-pressed",String(Number(tab.dataset.vault)===id));
+            caption.textContent=types.find(([n])=>n===id)[1];
+        }
+        return {frame,title,caption,count,select};
+    }
+    const {frame,title,caption,count,select}=vaultWindow(n=>{
+        if(space===n)return;
+        space=n;
+        detail.hidden=true;
+        closeTools();
+        GmCargo.renderSimulation();
     });
-    tabs.append(count);
+    const readout=node("div","vault-status");
+    title.append(button("×","vault-close",()=>mode(false),"关闭模拟，返回仓库管理"));
     columns.before(frame);
-    frame.append(title,tabs,columns);
+    frame.append(columns);
     const sections=[...panel.querySelectorAll("[data-cargo-grid]")].map(grid=>({
         grid,host:grid.closest(".cargo-space"),id:Number(grid.dataset.cargoGrid)
     }));
@@ -233,10 +244,9 @@
         panel.classList.toggle("gm-sim",simulation);
         frame.classList.toggle("vault-sim",simulation);
         modes.forEach((b,i)=>b.setAttribute("aria-pressed",String(!!i===simulation)));
-        switches.forEach(b=>b.setAttribute("aria-pressed",String(Number(b.dataset.vault)===space)));
+        select(space);
         gold.hidden=space!==12||!info?.created;
         count.textContent=readout.textContent="";
-        caption.textContent=space===2?"个人金库":"账号金库";
         if(simulation)detail.hidden=true;
         sections.forEach(draw);
         if(info&&(simulation||restore))window.GmItemManager?.cargo(simulation?{...info,items:(info.items||[]).filter(i=>i.space===space)}:info,id);
@@ -247,6 +257,6 @@
         if(simulation)readout.textContent=e.target.closest(".sim-slot")?.getAttribute("aria-label")||"";
     });
     columns.addEventListener("pointerleave",()=>readout.textContent="");
-    window.GmCargoSim={render};
+    window.GmCargoSim={render,vaultWindow};
     GmCargo.renderSimulation();
 })();

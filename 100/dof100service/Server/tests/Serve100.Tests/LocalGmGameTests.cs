@@ -142,8 +142,8 @@ internal static class LocalGmGameTests
         var player=new LocalQuestsExecutor(f.Store,catalog,new LocalGameplayRulesTests.ProgressionCatalog(),
             id=>id==110?Stack:null,new FoundationExecutor());
         async Task<LocalGmStatus> Ready(Guid op)=>
-            ((LocalGmOutcome)f.Apply(await gm.ExecuteAsync(new LocalGmWebCommand(new LocalGmWebQuestCommand(target,
-                LocalGmWebQuestAction.Ready,q.Id,op)),f.Context,default)).Outcome!).Result;
+            ((LocalGmOutcome)f.Apply(await gm.ExecuteAsync(new LocalGmWebCommand(new LocalGmQuestBatchCommand(target.Account,target.Character,
+                LocalGmWebQuestAction.Ready,[q.Id],op)),f.Context,default)).Outcome!).Result;
         async Task<LocalGameplayOutcome> Play(SessionCommand command)=>
             (LocalGameplayOutcome)f.Apply(await player.ExecuteAsync(command,f.Context,default)).Outcome!;
         Check.Equal(LocalGmStatus.Rejected,await Ready(Guid.NewGuid()));

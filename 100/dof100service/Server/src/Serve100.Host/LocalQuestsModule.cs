@@ -94,6 +94,7 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
                 foreach(var projected in ProjectionPackets(character,assets,module._quests).OrderBy(p=>p.Opcode==356?0:1))
                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,projected.Opcode,packet.Sequence,
                         projected.Body,compressed:projected.Opcode==356),token);
+                if(outcome.QuestItemsChanged)await module._assetsProjection(context,packet.Sequence,outcome.Account,assets,token);
             }
             return new("LocalPastQuests"+outcome.Result,outcome.Reason);
         }
@@ -148,9 +149,9 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
         ILocalQuestCatalog quests,ILocalTownRoutes towns)
     {
         foreach(var (id,active) in character.Gameplay.Quests.Active)
-            if(!active.NpcMet&&!active.GmReady&&quests.Get(id) is {Kind:LocalQuestKind.SeekAndMeetNpc,Grade:"epic",
-                MinimumLevel:<=50,Parent:0,Materials.Length:>1,DestinationDungeons.IsEmpty:true,UnsupportedReason:null} quest
-                &&active.ObjectiveHash==quest.Hash&&towns.NearQuestNpc(character,checked((uint)quest.Data[^1]))
+            if(!active.NpcMet&&!active.GmReady&&quests.Get(id) is {Materials.Length:>1} quest
+                &&LocalQuestsRules.TownMaterialNpc(quest) is {} npc&&active.ObjectiveHash==quest.Hash
+                &&LocalQuestsRules.AcceptanceIssue(character,quest,quests) is null&&towns.NearQuestNpc(character,npc)
                 &&LocalQuestsRules.Remaining(character,assets,quest,quests)==512)
                 return new(id,0x10,0){HasExplicitTrigger=true};
         return null;
@@ -357,7 +358,8 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
     public async ValueTask ProjectAsync(RouteContext context,ushort sequence,LocalCharacter character,LocalAssetsSnapshot assets,CancellationToken token)
     {
         bool inDungeon=context.Session.Snapshot.Get<LocalDungeonState>() is {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready};
-        foreach(var packet in ProjectionPackets(character,assets,_quests,inDungeon,context.Session.Snapshot.Get<LocalChannelState>()))
+        var channel=context.Session.Snapshot.Get<LocalChannelState>();
+        foreach(var packet in ProjectWithNpcRefresh(character,assets,_quests,inDungeon,channel))
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,packet.Opcode,sequence,packet.Body,compressed:packet.Opcode==356),token);
         if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {} account)
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,703,sequence,
@@ -367,8 +369,36 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
     internal static byte[] StoryBooks(LocalAccountSnapshot account,LocalCharacter selected,IEnumerable<ushort> storyIds)
         =>LocalQuestsPackets.StoryBooks(storyIds.Where(id=>selected.Gameplay.Quests.Cleared.GetValueOrDefault(id)!=0
             ||account.Characters.Any(c=>c.Id!=selected.Id&&c.Gameplay.Quests.Cleared.GetValueOrDefault(id)!=0)));
-    public static byte[] NativeCleared(LocalCharacter character,LocalChannelState? channel=null)
-        =>LocalQuestsPackets.ClearedNative(LocalQuestDuelTraining.LobbyFlags(character,channel,LocalRaid.EntryFlags(character,forQuestBook:true)));
+    public static byte[] NativeCleared(LocalCharacter character,LocalChannelState? channel=null,ILocalQuestCatalog? quests=null)
+    {
+        var flags=LocalQuestDuelTraining.LobbyFlags(character,channel,LocalRaid.EntryFlags(character,forQuestBook:true));
+        if(channel is null or {Kind:LocalChannelKind.Town}&&LocalQuestConversationScene.HiddenFlag(character,quests) is {} hidden)
+            flags=flags.Remove(hidden);
+        return LocalQuestsPackets.ClearedNative(flags);
+    }
+
+    private static (ushort Opcode,byte[] Body)[] ProjectWithNpcRefresh(LocalCharacter current,LocalAssetsSnapshot assets,
+        ILocalQuestCatalog quests,bool inDungeon,LocalChannelState? channel)
+    {
+        var packets=ProjectionPackets(current,assets,quests,inDungeon,channel);
+        // 清掉客户端缓存的旧 NPC 列表后，立即重发本角色的真实进行中任务。
+        if(!inDungeon&&Serve100.Protocol.Native.NativeGameCodec.Enabled&&channel is null or {Kind:LocalChannelKind.Town}
+            &&LocalQuestConversationScene.HiddenFlag(current,quests) is not null)
+            return [(561,LocalQuestsPackets.Active([])),..packets];
+        return packets;
+    }
+    // N24 按到场时的任务表生成 NPC。离开临时场景只需恢复 100 版完成位图。
+    internal static (ushort Opcode,byte[] Body)[] ScenePackets(LocalCharacter? before,LocalCharacter current,
+        LocalAssetsSnapshot? assets,LocalChannelState? channel,ILocalQuestCatalog? quests)
+    {
+        if(!Serve100.Protocol.Native.NativeGameCodec.Enabled||channel is {Kind:not LocalChannelKind.Town}||quests is null)return [];
+        var previous=LocalQuestConversationScene.HiddenFlag(before,quests);
+        var next=LocalQuestConversationScene.HiddenFlag(current,quests);
+        if(previous==next)return [];
+        if(next is not null&&assets?.CharacterId==current.Id)
+            return ProjectWithNpcRefresh(current,assets,quests,false,channel);
+        return [(342,NativeCleared(current,channel,quests))];
+    }
     public static (ushort Opcode,byte[] Body)[] ProjectionPackets(LocalCharacter character,LocalAssetsSnapshot assets,ILocalQuestCatalog quests,bool inDungeon=false,
         LocalChannelState? channel=null)
     {
@@ -380,7 +410,7 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
         ushort[] available=ordinary.Concat(equipment).Concat(dpl).Distinct().Order().ToArray();
         return [(561,LocalQuestsPackets.Active(active)),(21,LocalQuestsPackets.Available(character.Level,available)),
             Serve100.Protocol.Native.NativeGameCodec.Enabled
-                ?((ushort)342,NativeCleared(character,channel))
+                ?((ushort)342,NativeCleared(character,channel,quests))
                 :((ushort)356,LocalQuestsPackets.Cleared(character.Gameplay.Quests.Cleared))];
     }
 }

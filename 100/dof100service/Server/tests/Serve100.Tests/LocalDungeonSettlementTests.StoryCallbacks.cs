@@ -8,6 +8,58 @@ namespace Serve100.Tests;
 
 internal static partial class LocalDungeonSettlementTests
 {
+    private static async Task StoryTownMaterialNpcs()
+    {
+        using var pvf=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),
+            Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        var quests=new LocalQuestCatalog(pvf);quests.Prepare();
+        var towns=new LocalTownRoutes(pvf);
+        var f=await StoryActor(40,1,100,3156,3616,3697,3710,3762);
+        var actor=f.Account.Selected!;
+        // 以 QST 的会面目标核对本机城镇表，涵盖普通、子任务、分支和跨阶段 NPC。
+        foreach(var (id,town,area) in new (ushort,ushort,ushort)[]{
+            (3173,40,3),(3193,40,2),(3269,40,1),(3345,40,1),(3451,46,2),(3509,39,2),
+            (3515,40,1),(3541,6,0),(3610,42,2),(3620,11,0),(3622,11,0),(3652,38,0),
+            (3663,40,2),(3674,11,0),(3680,40,1),(3681,11,1),(3684,39,0),(3730,14,1),
+            (3763,14,0),(3764,14,0),(4852,22,1),(4853,22,3),(4854,22,4),(5943,54,1)})
+        {
+            var q=quests.Get(id)!;
+            Check.True(LocalQuestsRules.TownMaterialNpc(q) is {} npc
+                &&towns.HasQuestNpc(actor with {Town=town,Area=area},npc)
+                &&!towns.HasQuestNpc(actor with {Town=38,Area=1},npc),$"Town NPC for quest {id}");
+        }
+        foreach(ushort id in new ushort[]{3634,3688,6420})
+            Check.True(LocalQuestsRules.TownMaterialNpc(quests.Get(id)!) is null);
+
+        var items=new LocalPvfItemTemplates(pvf);items.Prepare([3150,3020,3033,3034,3035,3036]);
+        foreach(var (id,town,area,x,y) in new (ushort,ushort,ushort,ushort,ushort)[]{
+            (3680,40,1,1557,149),(3763,14,0,1185,155)})
+        {
+            var q=quests.Get(id)!;
+            var parent=LocalQuestsRules.Accept(actor,f.Assets,quests.Get(q.Parent)!,quests);
+            var active=LocalQuestsRules.Accept(parent,f.Assets,q,quests) with {Town=town,Area=area,X=x,Y=y};
+            var grants=q.Materials.Select(row=>LocalGiftBoxRules.Grant(items.Get(row.Template)!,row.Count,DateTimeOffset.UtcNow)).ToArray();
+            var shortBag=LocalAssetsRules.PlanGrant(f.Account,f.Assets,grants[..^1]);
+            Check.True(LocalQuestsModule.NearbyHandIn(active,shortBag,quests,towns) is null);
+            var bag=LocalAssetsRules.PlanGrant(f.Account,f.Assets,grants);
+            Check.True(LocalQuestsModule.NearbyHandIn(active with {X=50},bag,quests,towns) is null);
+            var away=active with {Town=38,Area=1};
+            foreach(byte trigger in new byte[]{0,0x10,0x20})
+            {
+                var echo=LocalQuestsRules.Trigger(away,bag,q,trigger,0,quests,hasExplicitTrigger:trigger!=0,towns:towns);
+                Check.True(!echo.Gameplay.Quests.Active[id].NpcMet);
+                Check.Equal(512u,LocalQuestsRules.Remaining(echo,bag,q,quests));
+            }
+            var meeting=LocalQuestsModule.NearbyHandIn(active,bag,quests,towns);
+            Check.True(meeting is {Trigger:0x10,HasExplicitTrigger:true}&&meeting.Id==id,$"Missing nearby callback for {id}");
+            var met=LocalQuestsRules.Trigger(active,bag,q,meeting!.Trigger,0,quests,hasExplicitTrigger:true,towns:towns);
+            Check.Equal(0u,LocalQuestsRules.Remaining(met,bag,q,quests));
+            Check.True(LocalQuestsModule.NearbyHandIn(met,bag,quests,towns) is null);
+            Check.True(!met.Gameplay.Quests.Cleared.ContainsKey(id)&&!met.Gameplay.Quests.Cleared.ContainsKey(q.Parent));
+            Check.Equal(q.Materials.Length,LocalQuestsRules.Materials(bag,q).Length);
+        }
+    }
+
     private static async Task EarlyStoryMaterials()
     {
         using var pvf=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),

@@ -137,6 +137,43 @@ async function check(browser) {
     assert.equal(await get(".sim-scroll .sim-slot").count(),56);
     assert.equal(await get(".sim-scroll .sim-slot").first().getAttribute("data-inventory-key"),"0:9");
     assert.equal(await get(".sim-belt [data-inventory-key]").count(),2);
+    assert.equal(await get(".arad-sidebar .tool-navigation").isVisible(),true);
+    assert.deepEqual(await get(".bag-window").evaluate(frame=>[frame.offsetWidth,frame.offsetHeight]),[256,558]);
+    assert.equal(await get(".bag-pin").isVisible(),true);
+    const space=scope=>get('.overview-spaces [data-scope="'+scope+'"]').click();
+    const readsBefore=gets.filter(path=>/\/(inventory|cargo)$/.test(path)).length;
+    const preview=get(".vault-preview");
+    const bagBox=await get(".bag-window").boundingBox(), vaultBox=await preview.boundingBox();
+    assert.equal(bagBox.y,vaultBox.y);
+    assert.ok(bagBox.x+bagBox.width<=vaultBox.x);
+    assert.equal(await get("#inventory-detail").isVisible(),false);
+    assert.equal(await get(".inventory-toolbar").isVisible(),false);
+    assert.equal(await preview.locator(".vault-footer,.vault-meter,.vault-coins").count(),0);
+    assert.equal(await tile("2:1").getAttribute("data-sim-key"),"2:1");
+    await preview.locator('[data-vault="12"]').click();
+    assert.equal(await tile("2:1").count(),0);
+    await tile("12:1").dblclick();
+    assert.equal(await field("count").inputValue(),"4");
+    await page.keyboard.press("Escape");
+    await preview.locator('[data-sim-key="12:0"]').click({button:"right"});
+    await get(".item-context-menu button").filter({hasText:"添加物品"}).click();
+    assert.equal(await field("destination").inputValue(),"12");
+    await page.keyboard.press("Escape");
+    await preview.locator('[data-vault="2"]').click();
+    await space("cargo");
+    assert.deepEqual(await get("#inventory-grid [data-inventory-key]").evaluateAll(
+        entries=>entries.map(entry=>entry.dataset.inventoryKey)),["2:1"]);
+    await get("#inventory-query").fill("无匹配");
+    await space("vault");
+    assert.equal(await get("#inventory-query").inputValue(),"");
+    assert.deepEqual(await get("#inventory-grid [data-inventory-key]").evaluateAll(
+        entries=>entries.map(entry=>entry.dataset.inventoryKey)),["12:1"]);
+    await space("bag");
+    assert.equal(await get("#tool-page").inputValue(),"overview");
+    assert.equal(await get(".sim-scroll .sim-slot").count(),56);
+    assert.equal(gets.filter(path=>/\/(inventory|cargo)$/.test(path)).length,readsBefore);
+    assert.equal(writes.length,before);
+    await get(".bag-search").click();
     const selectAll=get(".item-manager-actions:visible input[type=checkbox]");
     await selectAll.check();
     assert.deepEqual(await get('.bag-window [data-inventory-key][aria-pressed="true"]').evaluateAll(

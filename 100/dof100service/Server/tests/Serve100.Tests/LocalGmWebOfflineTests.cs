@@ -51,7 +51,7 @@ internal static class LocalGmWebOfflineTests
         }
         await using(var session=new GameSession(8,f.Executor()))
         {
-            Check.Equal(LocalGmStatus.Rejected,(await Offline(session,credit with {GoldAmount=1})).Result);
+            Check.Equal(LocalGmStatus.Rejected,(await Offline(session,credit with {GoldAmount=-1})).Result);
             var paid=await Offline(session,credit);
             Check.Equal(LocalGmStatus.Granted,paid.Result);
             Check.Equal(before.Cera+credit.CeraAmount,paid.Assets!.Cera);
@@ -65,14 +65,25 @@ internal static class LocalGmWebOfflineTests
         using(var web=new LocalGmOperatorService(Program.Work,new(["local"]),
             NullLogger<LocalGmOperatorService>.Instance,webExecutor:()=>f.Executor()))
         {
-            var walletReply=await web.GrantWebCeraAsync(credit,default);
+            var walletReply=await web.ChangeWalletAsync(credit,default);
             Check.Equal("Replay",walletReply.Status);
             Check.True(walletReply.ReadBack);
             Check.Equal(before.Cera+credit.CeraAmount,walletReply.CurrentCera);
-            var levelReply=await web.GrantWebLevelAsync(level,default);
+            var levelReply=await web.ChangeProgressionAsync(level,default);
             Check.Equal("Replay",levelReply.Status);
             Check.True(levelReply.ReadBack);
             Check.Equal(level.Level,levelReply.Level);
+            var gold=Credit() with {CeraAmount=0,GoldAmount=300,ExpectedBalance=before.Gold};
+            Check.Equal(before.Gold+300,(await web.ChangeWalletAsync(gold,default)).CurrentGold);
+            Check.Equal("Replay",(await web.ChangeWalletAsync(gold,default)).Status);
+            Check.Equal("Rejected",(await web.ChangeWalletAsync(gold with {OperationId=Credit().OperationId},default)).Status);
+            var debit=new LocalGmWalletDecreaseCommand("local",1,0,125,Credit().OperationId,"Offline debit");
+            Check.Equal(before.Gold+175,(await web.ChangeWalletAsync(debit,default)).CurrentGold);
+            Check.Equal("Replay",(await web.ChangeWalletAsync(debit,default)).Status);
+            Check.True((await web.ChangeProgressionAsync(new LocalGmSetSpCommand("local",1,70,Guid.NewGuid(),"SP"),default)).ReadBack);
+            Check.True((await web.ChangeProgressionAsync(new LocalGmSetTpCommand("local",1,12,Guid.NewGuid(),"TP"),default)).ReadBack);
+            var fatigue=await web.ChangeProgressionAsync(new LocalGmResetFatigueCommand("local",1,Guid.NewGuid(),"fatigue"),default);
+            Check.Equal((ushort)156,fatigue.CurrentFatigue);
         }
 
         using(var login=await f.Store.PrepareLoginAsync(Guid.NewGuid(),default)){login.Commit();f.Account=login.Proposed;}
@@ -80,14 +91,16 @@ internal static class LocalGmWebOfflineTests
         var character=f.Account.Characters.Single();
         Check.Equal(level.Level,character.Level);
         Check.Equal(400UL,character.Gameplay.Progression.Experience);
-        Check.Equal((ushort)41,character.Gameplay.Progression.Sp);
+        Check.Equal((ushort)70,character.Gameplay.Progression.Sp);
+        Check.Equal((ushort)12,character.Gameplay.Progression.Tp);
+        Check.Equal((ushort)156,character.Gameplay.Progression.Fatigue);
         Check.Equal(1005L,character.Stats.Values["hp_max"]);
         using(var select=await f.Store.PrepareSaveAsync(f.Account,f.Account with {Phase=LocalEntryPhase.TownReady,Selected=character},false,default))
         {select.Commit();f.Account=select.Proposed;}
         f.Assets=await f.Store.ReadAssetsAsync(f.Account,default);
         Check.Equal(before.Cera+credit.CeraAmount,f.Assets.Cera);
-        Check.Equal(before.Gold,f.Assets.Gold);
-        Check.Equal(before.Receipts.Count+2,f.Assets.Receipts.Count);
+        Check.Equal(before.Gold+175,f.Assets.Gold);
+        Check.Equal(before.Receipts.Count+7,f.Assets.Receipts.Count);
         // The regular selected-owner paths must see the same permanent receipts.
         foreach(SessionCommand intent in new SessionCommand[]{credit,level})
         {
@@ -113,21 +126,21 @@ internal static class LocalGmWebOfflineTests
         var reset=new LocalGmResetSkillsCommand("local",trained.Id,trained.Revision);
         var exp=new LocalGmExperienceGrantCommand("local",trained.Id,450,Guid.NewGuid(),"Offline experience");
         // The database still belongs to a live session absent from this operator's registry.
-        Check.Equal("LeaseLost",(await web.ResetOfflineSkillsAsync(reset,default)).Status);
-        Check.Equal("LeaseLost",(await web.GrantOfflineExperienceAsync(exp,default)).Status);
+        Check.Equal("LeaseLost",(await web.ResetSkillsAsync(reset.Account,reset.Character,reset.Revision,default)).Status);
+        Check.Equal("LeaseLost",(await web.ChangeProgressionAsync(exp,default)).Status);
         await f.Store.ReleaseOwnerAsync(f.Account.OwnerGuid,default);
-        Check.Equal("Rejected",(await web.ResetOfflineSkillsAsync(reset with {Revision=initial.Revision},default)).Status);
-        Check.Equal("SkillsReset",(await web.ResetOfflineSkillsAsync(reset,default)).Status);
-        Check.Equal("Rejected",(await web.ResetOfflineSkillsAsync(reset,default)).Status);
-        var result=await web.GrantOfflineExperienceAsync(exp,default);
+        Check.Equal("Rejected",(await web.ResetSkillsAsync(reset.Account,reset.Character,initial.Revision,default)).Status);
+        Check.Equal("SkillsReset",(await web.ResetSkillsAsync(reset.Account,reset.Character,reset.Revision,default)).Status);
+        Check.Equal("Rejected",(await web.ResetSkillsAsync(reset.Account,reset.Character,reset.Revision,default)).Status);
+        var result=await web.ChangeProgressionAsync(exp,default);
         Check.True(result.ReadBack);
         Check.Equal("Granted",result.Status);
         Check.Equal((byte)5,result.Level);
         Check.Equal((ushort)41,result.Sp);
-        Check.Equal("Replay",(await web.GrantOfflineExperienceAsync(exp,default)).Status);
-        Check.Equal("Rejected",(await web.GrantOfflineExperienceAsync(exp with {Experience=455},default)).Status);
-        Check.Equal("Rejected",(await web.GrantOfflineExperienceAsync(exp with {Experience=399,OperationId=Guid.NewGuid()},default)).Status);
-        Check.Equal("Unchanged",(await web.ResetOfflineSkillsAsync(reset with {Revision=result.CharacterRevision},default)).Status);
+        Check.Equal("Replay",(await web.ChangeProgressionAsync(exp,default)).Status);
+        Check.Equal("Rejected",(await web.ChangeProgressionAsync(exp with {Experience=455},default)).Status);
+        Check.Equal("Rejected",(await web.ChangeProgressionAsync(exp with {Experience=399,OperationId=Guid.NewGuid()},default)).Status);
+        Check.Equal("Unchanged",(await web.ResetSkillsAsync(reset.Account,reset.Character,result.CharacterRevision,default)).Status);
         using var login=await f.Store.PrepareLoginAsync(Guid.NewGuid(),default);
         login.Commit();
         var saved=login.Proposed.Characters.Single();

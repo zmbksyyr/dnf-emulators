@@ -62,6 +62,7 @@ public sealed record LocalRaidOutcome(string Status,LocalCharacter? Leader=null,
 // 攻坚准备区只随本次选角存在，不能覆盖角色的城镇返回点。
 public static class LocalRaid
 {
+    public const ushort OzmaFinalQuest=12422;
     // Mirror the native selector without completing a quest or changing any reward prerequisites.
     public static ImmutableDictionary<ushort,byte> EntryFlags(LocalCharacter character,bool forQuestBook=false)
     {
@@ -79,7 +80,7 @@ public static class LocalRaid
             // 客户端按 12422 的完成标志隐藏夏特利等地的剧情 NPC（100000601 等），
             // 流放者山脉至奥兹玛主线进行中不能投影虚拟完成，否则任务无法交付。
             bool exileStory=forQuestBook&&(quests.Active.Keys.Any(IsExileStory)||quests.Cleared.Keys.Any(IsExileStory));
-            if(!exileStory&&!quests.Active.ContainsKey(12422)&&!flags.ContainsKey(12422))flags=flags.Add(12422,1);
+            if(!exileStory&&!quests.Active.ContainsKey(OzmaFinalQuest)&&!flags.ContainsKey(OzmaFinalQuest))flags=flags.Add(OzmaFinalQuest,1);
         }
         return flags;
     }
