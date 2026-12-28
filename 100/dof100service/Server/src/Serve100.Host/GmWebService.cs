@@ -257,6 +257,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         MapHotUpdate(web);
         MapAuctionBot(web);
         MapPickupAnnounce(web);
+        MapGuildSettings(web);
         MapItemQuery(web);
         web.MapMethods("/api/{**rest}",["GET","POST"],(HttpContext context,CancellationToken token)=>DispatchNative(context,token));
     }
