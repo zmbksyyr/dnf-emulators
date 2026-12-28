@@ -49,7 +49,7 @@ internal static class ZipUpdate
             if (!file.Exists) return null;
             if (file.Length > 4096) throw new InvalidDataException();
             var r = JsonSerializer.Deserialize<UpdateRelease>(File.ReadAllBytes(file.FullName));
-            if (r == null || r.Format != 2) throw new InvalidDataException();
+            if (r == null || r.Format is not (2 or 3)) throw new InvalidDataException();
             r.Verify(key);
             return r;
         }

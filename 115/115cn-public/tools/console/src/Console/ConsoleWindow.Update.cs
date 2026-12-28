@@ -46,7 +46,7 @@ internal sealed partial class ConsoleWindow
             _updatePrompted = true;
             if (!await Ask($"更新到 {AppInfo.DisplayVersion(release.Version)}？",
                 $"当前版本 {AppInfo.DisplayVersion(ZipUpdate.CurrentText)}，下载约 {release.Size / 1048576.0:F1} MiB。\n" +
-                "自动安装签名包中的程序文件，保留存档和设置。安装后自动重启控制台。\n" +
+                "自动安装更新包中的程序文件，保留存档和设置。安装后自动重启控制台。\n" +
                 "首次开服如需升级旧存档，会先自动备份。已发出的登录器不变。", "下载并更新")) return;
             accepted = true;
             EnsureStopped();

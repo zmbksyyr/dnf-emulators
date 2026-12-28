@@ -68,8 +68,9 @@ dotnet build ./tools/console/src/Login -c Release -o "$dist/login"
 
 默认构建不联网检查更新。维护者需自行提供 `UpdateSourceFile`（仅含清单源地址的文本文件，路径可用 `/dnf115/updates/`）和 `UpdateVerifyKey`（与签名方匹配的 SPKI 公钥文件），不要将本地配置或签名私钥放入仓库。
 
-- 编译控制台时加 `-p:GiteeUpdates=true`，从同一清单源的 `/dnf115/updates/parts/latest.json` 检查版本。更新包固定从本项目的发行版读取，清单不能指定其他下载地址。
-- 用 `./tools/split-gitee-update.ps1 -Feed <已签名的v2目录> -Output <新目录> -VerifyKey <公钥文件>` 对不超过 128 MiB 的 ZIP 验签并按 64 MiB 切分。发行版标签为三段版本号（例如 `2026.1228.3`），附件使用输出目录 `gitee/` 下的原文件名。先检查所有附件均可免登录下载，合并校验通过后再发布对应清单。不要把 ZIP 或分卷提交到 Git。
+- 编译控制台时加 `-p:GiteeUpdates=true`。2026.1229.1 起的控制台优先读取同一清单源的 `/dnf115/updates/unsigned/latest.json`（格式 3，无签名），没有该清单时才回退旧的签名 `/dnf115/updates/parts/latest.json`。更新包固定从本项目的发行版读取，清单不能指定其他下载地址。
+- 新版本可直接用 `./tools/pack-unsigned-update.ps1 -Source <含七件程序的目录> -Output <新目录> -ZipVersion <三段版本>` 生成七件 ZIP 和格式 3 清单，不需要 CNG 签名键。再用 `./tools/split-gitee-update.ps1 -Feed <目录> -Output <分卷目录>` 按 64 MiB 切分（格式 3 不需要 `-VerifyKey`）。发行版标签为三段版本号（例如 `2026.1229.2`），附件使用输出目录 `gitee/` 下的原文件名。先检查所有附件均可免登录下载，合并校验通过后再执行 `./tools/publish-unsigned-manifest.py <分卷目录> --config <qiniu.json> --sdk <qiniu-sdk目录>` 发布七牛 `unsigned/latest.json`；`--check` 只核对不上传。不要把 ZIP 或分卷提交到 Git。
+- 格式 3 只校验版本、大小和 SHA-256，不验证发布者签名；能修改更新清单和发行版附件的维护者就能推送所有新版程序，务必只把发布账号交给可信协作者。旧的签名通道保留一次过渡用：已发出的 1.0.3／1.0.10／旧日期版仍按签名 `/parts/latest.json` 升级到最后一个过渡版，之后不再需要签名。可用 `./tools/split-gitee-update.ps1 -Feed <已签名的v2目录> -Output <新目录> -VerifyKey <公钥文件>` 处理格式 2 旧清单。
 - 1.0.3 的首次更新仍要求原名程序和旧入口的签名三文件包。过渡控制台另加 `-p:UpdateBridge=true -p:Version=1.0.10 -p:InformationalVersion=1.0.10` 构建，仅接力更新，不启动服务。用户在设置中确认一次后，由过渡程序自动获取新版。接力目标必须为包含控制台和登录器模板的七文件包；旧整包通道需保留兼容入口。
 
 ### 组队中继

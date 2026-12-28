@@ -1,5 +1,6 @@
 #Requires -Version 7.2
-# 只接受已签名的 v2 自动更新包。离线分卷，不上传、不重签、不改原包。
+# 接受已签名的 v2（格式 2）和协作者免签名的（格式 3）自动更新包。
+# 离线分卷，不上传、不重签、不改原包。格式 3 只校验大小和 SHA-256，用不到签名键。
 using namespace System.IO
 using namespace System.Security.Cryptography
 using namespace System.Text
@@ -8,7 +9,7 @@ using namespace System.Text
 param(
     [Parameter(Mandatory)][string]$Feed,
     [Parameter(Mandatory)][string]$Output,
-    [Parameter(Mandatory)][string]$VerifyKey
+    [string]$VerifyKey
 )
 $ErrorActionPreference = 'Stop'
 $dir = (Resolve-Path -LiteralPath $Feed).ProviderPath
@@ -19,15 +20,18 @@ if ($manifest.Length -gt 4096) { throw '清单过大。' }
 $json = [File]::ReadAllBytes($manifest.FullName)
 $r = [Encoding]::UTF8.GetString($json) | ConvertFrom-Json
 $v = $r.Version
-if ($r.Format -ne 2 -or $v -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or ([version]$v).ToString(3) -cne $v -or
+if ($r.Format -notin 2,3 -or $v -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or ([version]$v).ToString(3) -cne $v -or
     $r.Size -le 0 -or $r.Size -gt 128MB -or $r.Sha256 -cnotmatch '^[0-9A-F]{64}$') { throw '无效的 v2 更新清单。' }
-$data = [Encoding]::UTF8.GetBytes("DNF115-console-update-v2`n$v`n$($r.Size)`n$($r.Sha256)`n")
-$key = [ECDsa]::Create()
-try {
-    $key.ImportSubjectPublicKeyInfo([File]::ReadAllBytes((Resolve-Path -LiteralPath $VerifyKey).ProviderPath), [ref]$null)
-    if (!$key.VerifyData($data, [Convert]::FromBase64String($r.Signature), [HashAlgorithmName]::SHA256,
-            [DSASignatureFormat]::IeeeP1363FixedFieldConcatenation)) { throw '清单验签失败。' }
-} finally { $key.Dispose() }
+if ($r.Format -eq 2) {
+    if (!$VerifyKey) { throw '格式 2 清单需要 -VerifyKey。' }
+    $data = [Encoding]::UTF8.GetBytes("DNF115-console-update-v2`n$v`n$($r.Size)`n$($r.Sha256)`n")
+    $key = [ECDsa]::Create()
+    try {
+        $key.ImportSubjectPublicKeyInfo([File]::ReadAllBytes((Resolve-Path -LiteralPath $VerifyKey).ProviderPath), [ref]$null)
+        if (!$key.VerifyData($data, [Convert]::FromBase64String($r.Signature), [HashAlgorithmName]::SHA256,
+                [DSASignatureFormat]::IeeeP1363FixedFieldConcatenation)) { throw '清单验签失败。' }
+    } finally { $key.Dispose() }
+}
 
 $name = "DNF115-$v.zip"
 $source = [File]::OpenRead((Join-Path $dir $name))
@@ -62,7 +66,8 @@ try {
     }
     if ([Convert]::ToHexString($joined.GetHashAndReset()) -cne $r.Sha256) { throw '分卷回读校验失败。' }
     [File]::WriteAllBytes((Join-Path $dest 'latest.json'), $json)
-    Write-Output "v2 $v : verified signature, $index part(s), $($r.Size) bytes, SHA256 OK"
+    $label = if ($r.Format -eq 2) { 'verified signature' } else { 'unsigned format 3' }
+    Write-Output "v$($r.Format) $v : $label, $index part(s), $($r.Size) bytes, SHA256 OK"
 } finally {
     $source.Dispose()
     $joined.Dispose()

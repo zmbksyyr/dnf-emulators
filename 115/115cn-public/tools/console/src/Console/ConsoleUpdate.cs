@@ -9,16 +9,20 @@ using System.Text.Json;
 namespace Dnf115;
 
 // 清单不接受下载地址、目标文件名或命令。
-internal sealed record UpdateRelease(string Version, long Size, string Sha256, byte[] Signature, int Format = 1)
+internal sealed record UpdateRelease(string Version, long Size, string Sha256, byte[]? Signature, int Format = 1)
 {
     internal byte[] SigningData() => Encoding.UTF8.GetBytes(FormattableString.Invariant(
         $"DNF115-console-update-v{Format}\n{Version}\n{Size}\n{Sha256}\n"));
 
-    public System.Version Verify(byte[] key)
+    // Format 3 is the unsigned parts feed. It keeps the same fixed package layout and
+    // SHA-256 integrity check, but only the upload account controls which release is served.
+    public System.Version Verify(byte[]? key)
     {
-        if (Format is not (1 or 2) || !System.Version.TryParse(Version, out var v) || v.Build < 0 || v.ToString(3) != Version ||
-            Size is <= 0 or > 128 * 1024 * 1024 || Sha256?.Length != 64 || !Sha256.All(char.IsAsciiHexDigitUpper) ||
-            Signature?.Length != 64) throw new InvalidDataException();
+        if (Format is not (1 or 2 or 3) || !System.Version.TryParse(Version, out var v) || v.Build < 0 || v.ToString(3) != Version ||
+            Size is <= 0 or > 128 * 1024 * 1024 || Sha256?.Length != 64 || !Sha256.All(char.IsAsciiHexDigitUpper))
+            throw new InvalidDataException();
+        if (Format == 3) return v;
+        if (key == null || Signature?.Length != 64) throw new InvalidDataException();
         using var verifier = ECDsa.Create();
         verifier.ImportSubjectPublicKeyInfo(key, out _);
         if (!verifier.VerifyData(SigningData(), Signature, HashAlgorithmName.SHA256,
@@ -34,6 +38,9 @@ internal sealed class ConsoleUpdate(Uri root, byte[] verifyKey, HttpClient http,
     internal static readonly Uri Gitee = new("https://gitee.com/its_so_red_that_it_turns_grey/115cn-public/releases/download/");
     internal int PartSize { get; init; } = 64 * 1024 * 1024;
     internal Uri? PartsRoot { get; init; }
+    // New consoles prefer this unsigned manifest. The old signed feed stays as a fallback
+    // so clients that have not yet taken the one-time transition can still reach this version.
+    internal Uri? UnsignedRoot { get; init; }
     // 旧版过渡包固定三项，保留给离线兼容测试。
     internal const string ConsoleFile = "DNF115控制台.exe";
     internal static readonly string[] Files =
@@ -53,7 +60,7 @@ internal sealed class ConsoleUpdate(Uri root, byte[] verifyKey, HttpClient http,
         key.CopyTo(bytes);
 #if GITEE_UPDATES
         return new(new Uri(cdn, "/dnf115/updates/parts/"), bytes.ToArray(), Client, new Version(ZipUpdate.CurrentText), 2)
-            { PartsRoot = Gitee };
+            { PartsRoot = Gitee, UnsignedRoot = new Uri(cdn, "/dnf115/updates/unsigned/") };
 #else
         return new(new Uri(cdn, "/dnf115/updates/v2/"), bytes.ToArray(), Client, new Version(ZipUpdate.CurrentText), 2);
 #endif
@@ -64,15 +71,26 @@ internal sealed class ConsoleUpdate(Uri root, byte[] verifyKey, HttpClient http,
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(6));
         var ct = timeout.Token;
-        var uri = new Uri(root, "latest.json?v=" + DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 60);
+        if (UnsignedRoot != null && await ReadAsync(UnsignedRoot, 3, true, ct).ConfigureAwait(false) is { } unsigned)
+            return unsigned;
+        return (await ReadAsync(root, format, false, ct).ConfigureAwait(false))!;
+    }
+
+    async Task<UpdateRelease?> ReadAsync(Uri feed, int expectedFormat, bool optional, CancellationToken ct)
+    {
+        var uri = new Uri(feed, "latest.json?v=" + DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 60);
         using var response = await http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-        if (response.StatusCode == HttpStatusCode.NotFound) throw new Trouble("尚未发布更新", "更新源还没有版本清单。");
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            if (optional) return null;
+            throw new Trouble("尚未发布更新", "更新源还没有版本清单。");
+        }
         if (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.ContentLength > 4096)
             throw new InvalidDataException();
         await response.Content.LoadIntoBufferAsync(4096, ct).ConfigureAwait(false);
         var data = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
         var release = JsonSerializer.Deserialize<UpdateRelease>(data) ?? throw new InvalidDataException();
-        if (release.Format != format) throw new InvalidDataException();
+        if (release.Format != expectedFormat) throw new InvalidDataException();
         release.Verify(verifyKey);
         return release;
     }
@@ -82,7 +100,9 @@ internal sealed class ConsoleUpdate(Uri root, byte[] verifyKey, HttpClient http,
     public async Task InstallAsync(UpdateRelease release, AppPaths paths, Action ensureStopped,
         IProgress<int> progress, CancellationToken token)
     {
-        if (release.Format != format || release.Verify(verifyKey) <= current) throw new InvalidDataException();
+        bool allowed = release.Format == format ||
+            release.Format == 3 && format == 2 && UnsignedRoot != null;
+        if (!allowed || release.Verify(verifyKey) <= current) throw new InvalidDataException();
         string stage = Path.Combine(paths.Root, ".dnf115-update-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(stage);
         try
@@ -115,7 +135,7 @@ internal sealed class ConsoleUpdate(Uri root, byte[] verifyKey, HttpClient http,
             if (Convert.ToHexString(await SHA256.HashDataAsync(zip, token).ConfigureAwait(false)) != release.Sha256)
                 throw new InvalidDataException();
             zip.Position = 0;
-            if (format == 2)
+            if (release.Format is 2 or 3)
             {
                 ZipUpdate.Install(paths, zip, release, stage, ensureStopped, token);
                 return;
