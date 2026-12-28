@@ -17,6 +17,7 @@ pub struct Config {
     pub ordinary: u16,
     pub island: u16,
     pub gm: u16,
+    pub secondary: Option<SecondaryAccount>,
     pub database: PathBuf,
     pub run_directory: PathBuf,
     #[serde(default)]
@@ -26,11 +27,32 @@ pub struct Config {
     pub items: Option<PathBuf>,
     pub milestones: Option<PathBuf>,
     pub vendor: Option<Vendor>,
+    #[serde(default)]
+    pub dungeon_benefits: Vec<game::dungeons::benefits::Grant>,
     pub solo_dungeon: Option<SoloConfig>,
     #[serde(default)]
     pub debug_mixed: bool,
     #[serde(default)]
     pub shared_materials: bool,
+    #[serde(default)]
+    pub features: Features,
+}
+
+/// 仅供本机第二组频道使用。账号由服务端预置，登录请求只能核对身份。
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecondaryAccount {
+    pub account_id: u16,
+    pub directory: u16,
+    pub ordinary: u16,
+    pub island: u16,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct Features {
+    pub debug_epic_level_top_up: bool,
+    pub debug_epic_fame_top_up: bool,
 }
 
 #[derive(Deserialize)]
@@ -47,7 +69,7 @@ pub struct PvfConfig {
 }
 
 impl Config {
-    // Validate at application creation, not Config::load: stop only needs the instance paths.
+    // 资源模式依赖实际装配的路线，在创建应用时检查。
     pub(crate) fn resource_mode(&self, debug: bool, isolated_routes: bool) -> Result<&'static str> {
         let custom = self.items.is_some()
             || self.milestones.is_some()
@@ -131,12 +153,126 @@ impl Config {
                 }
             }
         }
-        let mut ports = [c.directory, c.ordinary, c.island, c.gm];
+        c.validate_local_accounts()?;
+        Ok(c)
+    }
+
+    pub(crate) fn validate_local_accounts(&self) -> Result<()> {
+        let mut ports = vec![self.directory, self.ordinary, self.island, self.gm];
+        if let Some(second) = self.secondary {
+            crate::handlers::accounts::validate_secondary(second.account_id)?;
+            ports.extend([second.directory, second.ordinary, second.island]);
+        }
         ports.sort_unstable();
         ensure!(
             ports[0] != 0 && ports.windows(2).all(|v| v[0] != v[1]),
             "端口冲突"
         );
-        Ok(c)
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Config;
+
+    #[test]
+    fn dungeon_benefit_windows_check_resources_scope_and_time() -> anyhow::Result<()> {
+        use crate::AccountId;
+        use game::dungeons::benefits::Schedule;
+        use resources::dungeons::ExperienceTables;
+        use serde_json::json;
+
+        let mut settings: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../server.example.json"))?;
+        settings["database"] = json!(":memory:");
+        settings["pvf"] = json!(null);
+        let default: Config = serde_json::from_value(settings.clone())?;
+        assert!(default.dungeon_benefits.is_empty());
+        let first = json!({
+            "account_id": 8801, "starts_at": 10, "expires_at": 20,
+            "kind": "black_diamond", "tier": 3
+        });
+        let mut next = first.clone();
+        next["starts_at"] = json!(20);
+        next["expires_at"] = json!(40);
+        next["character_id"] = json!(9);
+        next["tier"] = json!(5);
+        settings["dungeon_benefits"] = json!([first, next, first]);
+        let config: Config = serde_json::from_value(settings.clone())?;
+        let failed = crate::App::from_config(&config).err().unwrap();
+        assert!(failed.to_string().contains("经验档位"));
+        let mut tables = ExperienceTables::default();
+        tables.premium.extend([(3, 500), (5, 1000)]);
+        let schedule = Schedule::new(&config.dungeon_benefits, &tables)?;
+        let tier = |account, role, at| schedule.at(AccountId(account), role, at).black_diamond;
+        assert_eq!(tier(8801, 8, 9), None);
+        assert_eq!(tier(8801, 8, 10), Some(3));
+        assert_eq!(tier(8801, 9, 19), Some(3));
+        assert_eq!(tier(8801, 8, 20), None);
+        assert_eq!(tier(8801, 9, 20), Some(5));
+        assert_eq!(tier(8802, 9, 20), None);
+        assert_eq!(tier(8801, 9, 40), None);
+        for (key, value) in [
+            ("account_id", json!(0)),
+            ("character_id", json!(0)),
+            ("starts_at", json!(19)),
+            ("expires_at", json!(20)),
+            ("kind", json!("growth_contract")),
+        ] {
+            let mut invalid = settings.clone();
+            invalid["dungeon_benefits"][1][key] = value;
+            let invalid: Config = serde_json::from_value(invalid)?;
+            assert!(Schedule::new(&invalid.dungeon_benefits, &tables).is_err());
+        }
+        settings["dungeon_benefits"][0]["multiplier"] = json!(100);
+        assert!(serde_json::from_value::<Config>(settings).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn local_accounts_require_distinct_identities_and_ports() {
+        let mut json: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../server.example.json")).unwrap();
+        let config = |value| serde_json::from_value::<Config>(value).unwrap();
+        let primary = config(json.clone());
+        assert!(primary.secondary.is_none());
+        primary.validate_local_accounts().unwrap();
+        json["secondary"] = serde_json::json!({
+            "account_id": 10002, "directory": 33201, "ordinary": 33202, "island": 33204
+        });
+        config(json.clone()).validate_local_accounts().unwrap();
+        for (field, value) in [
+            ("account_id", 0),
+            ("account_id", 10001),
+            ("directory", primary.gm),
+            ("ordinary", primary.island),
+            ("island", 33202),
+            ("ordinary", 0),
+        ] {
+            let mut invalid = json.clone();
+            invalid["secondary"][field] = value.into();
+            assert!(config(invalid).validate_local_accounts().is_err());
+        }
+    }
+
+    #[test]
+    fn debug_epic_top_ups_require_independent_opt_in() {
+        let mut json: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../server.example.json")).unwrap();
+        let enabled = |value| {
+            let features = serde_json::from_value::<Config>(value).unwrap().features;
+            (
+                features.debug_epic_level_top_up,
+                features.debug_epic_fame_top_up,
+            )
+        };
+        assert_eq!(enabled(json.clone()), (false, false));
+        json["features"]["debug_epic_level_top_up"] = true.into();
+        assert_eq!(enabled(json.clone()), (true, false));
+        json["features"] = serde_json::json!({"debug_epic_fame_top_up": true});
+        assert_eq!(enabled(json.clone()), (false, true));
+        json.as_object_mut().unwrap().remove("features");
+        assert_eq!(enabled(json), (false, false));
     }
 }

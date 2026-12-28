@@ -52,6 +52,13 @@ pub(super) fn load_at_revision(
     let mut items = Vec::new();
     while let Some(row) = records.next()? {
         let container = super::containers::restore(row.get(3)?)?;
+        let metadata: serde_json::Value = serde_json::from_str(&row.get::<_, String>(5)?)?;
+        if metadata.as_object().is_some_and(|fields| {
+            fields.len() == 1 && fields.get("quest_expires_at").and_then(|v| v.as_u64())
+                .is_some_and(|end| end <= scope.now_secs)
+        }) {
+            continue;
+        }
         items.push(Item {
             id: row.get(0)?,
             origin_character: row.get(7)?,
@@ -61,7 +68,7 @@ pub(super) fn load_at_revision(
                 container,
                 slot: row.get(4)?,
             },
-            metadata: serde_json::from_str(&row.get::<_, String>(5)?)?,
+            metadata,
             durability: row.get(6)?,
             sort_locked: row.get(8)?,
             trade_lock_until: row.get(9)?,

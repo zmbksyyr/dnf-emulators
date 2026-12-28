@@ -8,7 +8,7 @@ fn player_title_move_projects_actors_and_restores_retry() {
             {"template":12,"name":"First title","max_stack":1,"equipment_slot":1,
              "minimum_level":110,"client_equipment":{"template":812000,"durability":25}},
             {"template":13,"name":"Second title","max_stack":1,"equipment_slot":1,
-             "client_equipment":{"template":813000,"durability":35}}
+             "client_equipment":{"template":813000}}
         ]"#,
     )
     .unwrap();
@@ -25,9 +25,7 @@ fn player_title_move_projects_actors_and_restores_retry() {
         milestones: None,
         vendor: None,
         solo_dungeon: None,
-        debug_mixed: false,
-        shared_materials: false,
-        logging: Default::default(),
+        ..Default::default()
     })
     .unwrap();
     std::fs::remove_file(items).unwrap();
@@ -74,6 +72,16 @@ fn player_title_move_projects_actors_and_restores_retry() {
     assert_eq!(wire::u16at(row, 0).unwrap(), 9);
     assert_eq!(wire::u32at(row, 2).unwrap(), 812000);
     assert_eq!(wire::u16at(row, 11).unwrap(), 25);
+    let check_title_in_bag = |packet: &wire::Packet, slot| {
+        assert_eq!((packet.id, packet.body[0]), (13, 0));
+        let row = packet.body[5..]
+            .chunks_exact(203)
+            .find(|row| wire::u16at(row, 0).unwrap() == slot)
+            .unwrap();
+        assert_eq!(wire::u32at(row, 2).unwrap(), 813000);
+        assert_eq!(wire::u16at(row, 11).unwrap(), 0);
+    };
+    check_title_in_bag(main, 10);
 
     let mut requests = crate::replay::RecentRequests::default();
     let worn = requests
@@ -115,24 +123,37 @@ fn player_title_move_projects_actors_and_restores_retry() {
     let swapped = requests
         .dispatch(&app, &mut session, 19, 3, &exchange, 0)
         .unwrap();
-    assert_eq!(wire::u32at(&swapped[3].body, 479).unwrap(), 813000);
+    assert_eq!(wire::u32at(&swapped[2].body, title + 1).unwrap(), 813000);
+    expected[1..5].copy_from_slice(&813000u32.to_le_bytes());
+    expected[10..12].fill(0);
+    assert_eq!(&swapped[3].body[478..609], expected);
+    let before_repair = app.db.assets(2).unwrap();
+    assert!(
+        app.dispatch(&mut session, 23, &[3, 13, 0, 255, 255, 0, 0, 0], 0)
+            .is_err()
+    );
+    assert_eq!(app.db.assets(2).unwrap(), before_repair);
     exchange[3..7].copy_from_slice(&813000u32.to_le_bytes());
     exchange[12] = 9;
     exchange[14..18].fill(0);
     let removed = requests
         .dispatch(&app, &mut session, 19, 4, &exchange, 0)
         .unwrap();
+    check_title_in_bag(&removed[1], 9);
     assert_eq!(&removed[2], appearance);
     assert_eq!(&removed[3], statistics);
-    let after = app.db.assets(2).unwrap();
-    assert_eq!(saved.next_item_id, after.next_item_id);
-    assert!(
-        after
+    let mut expected_assets = saved;
+    expected_assets.revision += 2;
+    for (template, slot) in [(12, 1), (13, 0)] {
+        expected_assets
             .items
-            .iter()
-            .filter(|item| matches!(item.template, 12 | 13))
-            .all(|item| item.position.container == game::inventory::Container::Bag)
-    );
+            .iter_mut()
+            .find(|item| item.template == template)
+            .unwrap()
+            .position = game::inventory::Position::bag(slot).unwrap();
+    }
+    expected_assets.items.sort_by_key(|item| item.position);
+    assert_eq!(app.db.assets(2).unwrap(), expected_assets);
 }
 
 #[test]
@@ -163,9 +184,7 @@ fn player_replaces_and_removes_native_weapon_across_reopen() {
         milestones: None,
         vendor: None,
         solo_dungeon: None,
-        debug_mixed: false,
-        shared_materials: false,
-        logging: Default::default(),
+        ..Default::default()
     };
     let app = App::fixture_from_config(&config).unwrap();
     for character in [2, 3] {

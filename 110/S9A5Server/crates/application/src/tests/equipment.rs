@@ -6,6 +6,115 @@ use std::path::Path;
 use wire::{fusion, gear_growth, gear_upgrade};
 
 #[test]
+fn gear_upgrade_checks_result_requirements_only_when_worn() -> anyhow::Result<()> {
+    use game::Repository;
+    use resources::{equipment::gear_upgrade::Rules, pvf::Token};
+    use serde_json::json;
+
+    let tag = |name: &str| Token {
+        kind: 3,
+        value: 0,
+        text: Some(name.into()),
+    };
+    let number = |value| Token {
+        kind: 0,
+        value,
+        text: None,
+    };
+    let rules = Rules::parse(&[
+        tag("[equipment upgrade group]"),
+        number(110),
+        tag("[upgrade list]"),
+        number(810105),
+        number(810110),
+        tag("[/upgrade list]"),
+        tag("[required option exp]"),
+        number(1000),
+        tag("[required item]"),
+        number(0),
+        number(50),
+        number(810120),
+        number(2),
+        tag("[/required item]"),
+        tag("[/equipment upgrade group]"),
+    ])?;
+
+    // 角色 2 的职业为 16，转职分支为 1。原上衣均可穿戴，只改变升级后的资格。
+    for (level, job, grow, allowed) in [
+        (109, 16, 1, false),
+        (110, 0, 1, false),
+        (110, 16, 2, false),
+        (110, 16, 1, true),
+    ] {
+        let mut app = App::fixture(Path::new(":memory:"), None)?;
+        app.resources.items.append_debug_items(&serde_json::to_vec(&json!([
+            {"template":810105,"name":"Coat","max_stack":1,"equipment_slot":2,"minimum_level":105,
+             "client_equipment":{"template":810105,"durability":40,"fixed_growth":[1,2,3,4],"initial_growth_exp":1000}},
+            {"template":810110,"name":"New coat","max_stack":1,"equipment_slot":2,"minimum_level":110,
+             "wear_job":job,"wear_grow":grow,
+             "client_equipment":{"template":810110,"durability":40,"fixed_growth":[1,2,3,4]}},
+            {"template":810120,"name":"Stone","max_stack":20,"bag_page":"materials","client_material":810120}
+        ]))?)?;
+        let items = &app.resources.items;
+        if level < 110 {
+            app.db.change(2, |role| {
+                role.level = level;
+                role.skills.clear();
+                role.refresh(&app.resources.catalog, false)
+            })?;
+        }
+        app.db.edit_assets(2, 0, |assets, _| {
+            assets.gold = 100;
+            assets.grant(items.get(810105)?, 1, Value::Null)?;
+            assets.grant(items.get(810120)?, 2, Value::Null)
+        })?;
+        let (mut session, _) = crate::tests::login(&app, 11, 1);
+        let mut wear = [0; 28];
+        wear[1] = 9;
+        wear[3..7].copy_from_slice(&810105u32.to_le_bytes());
+        wear[11] = 3;
+        wear[12] = 14;
+        wear[22..26].fill(255);
+        app.dispatch(&mut session, 19, &wear, 1)?;
+        let upgrade = |revision, target| {
+            app.db.edit_assets(2, revision, |assets, role| {
+                assert_eq!(assets.upgrade_gear(items, &rules, role, target)?, 810110);
+                Ok(())
+            })
+        };
+        let mut expected = app.db.assets(2)?;
+        let mut target = Position::worn(2)?;
+        if !allowed {
+            assert!(upgrade(expected.revision, target).is_err());
+            assert_eq!(app.db.assets(2)?, expected);
+            if level == 110 {
+                continue;
+            }
+            // 同一件上衣卸回背包后允许升级，不能随升级自动穿上。
+            wear[0] = 3;
+            wear[1] = 14;
+            wear[11] = 0;
+            wear[12] = 9;
+            app.dispatch(&mut session, 19, &wear, 2)?;
+            expected = app.db.assets(2)?;
+            target = Position::bag(0)?;
+        }
+        upgrade(expected.revision, target)?;
+        expected.revision += 1;
+        expected.gold -= 50;
+        expected.items.retain(|item| item.template != 810120);
+        expected
+            .items
+            .iter_mut()
+            .find(|item| item.position == target)
+            .unwrap()
+            .template = 810110;
+        assert_eq!(app.db.assets(2)?, expected);
+    }
+    Ok(())
+}
+
+#[test]
 #[ignore = "需要 S9A5_PVF_ACCEPTANCE_CONFIG 指定 雾神版本原始资源"]
 fn v50_gear_progression_preserves_instances_and_receipts() {
     let path = std::env::var_os("S9A5_PVF_ACCEPTANCE_CONFIG").expect("PVF 配置");
@@ -131,7 +240,7 @@ fn v50_gear_progression_preserves_instances_and_receipts() {
     enter_town(&app, &mut session, |loc, completed| {
         app.resources
             .town_shops
-            .offers_gear_upgrade(loc, 110, completed)
+            .offers_gear_upgrade(loc, 110, completed, &[])
     });
     let mut upgrade = [0u8; 16];
     upgrade[..13].fill(0xC3);

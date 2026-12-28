@@ -3,7 +3,7 @@ use crate::{
     session::{Scene, Session},
 };
 use anyhow::{Context, Result, ensure};
-use game::{Repository, dungeons::Run};
+use game::{Repository, dungeons::Run, quests::ProgressRepository};
 use resources::{Catalog, dungeons::SoloDungeon};
 use std::collections::BTreeMap;
 use wire::{
@@ -80,15 +80,23 @@ impl App {
             .collect()
     }
 
-    fn route_quest_states(
+    fn route_admission(
         &self,
         session: &Session,
         routes: &[&SoloDungeon],
-    ) -> Result<(Vec<u32>, Vec<u32>)> {
-        if routes.iter().any(|route| route.has_entry_quests()) {
-            self.entry_quest_states(session.selected.context("缺少普通副本角色")?)
+        selected_quest: u32,
+    ) -> Result<(Vec<u32>, Vec<u32>, u32)> {
+        // 选图和实际入场分别读取。城镇显示用的主线名望补足不能代替装备名望。
+        if routes.iter().any(|route| route.minimum_fame != 0) {
+            let entry = self.town_entry(session.selected.context("缺少普通副本角色")?)?;
+            return Ok((entry.quests.completed, entry.quests.active, entry.fame));
+        }
+        if selected_quest != 0 || routes.iter().any(|route| route.has_entry_quests()) {
+            let (completed, active) =
+                self.entry_quest_states(session.selected.context("缺少普通副本角色")?)?;
+            Ok((completed, active, 0))
         } else {
-            Ok((Vec::new(), Vec::new()))
+            Ok((Vec::new(), Vec::new(), 0))
         }
     }
 
@@ -107,35 +115,78 @@ impl App {
         let routes: Vec<_> = variants
             .iter()
             .filter(|route| route.tutorial.is_some() || region == Some((route.town, route.area)))
+            // 再次挑战已选定原迷宫，同编号的其他路线不参与剧情优先和歧义判断。
+            .filter(|route| session.solo_retry.is_none_or(|retry| route.maze == retry.maze))
             .collect();
         let level = session.level().context("缺少普通副本角色等级")?;
-        let (completed, active) = self.route_quest_states(session, &routes)?;
+        let (completed, active, fame) = self.route_admission(session, &routes, request.quest)?;
         let mut allowed = routes.into_iter().filter(|route| {
-            route.allows_entry(level, &completed, &active)
+            (route.allows_entry_with_fame(level, &completed, &active, fame)
+                || saved.is_some_and(|run| {
+                    fame >= route.minimum_fame && run.settled_in_last_room(route)
+                        && route.allows_quest_result(level, &completed, &active)
+                }))
                 && request.difficulty <= route.maximum_difficulty()
-                && (request.quest == 0 || route.story_quest() == Some(request.quest))
+                && (request.quest == 0
+                    || route.story_quest() == Some(request.quest)
+                    || (route.story_quest().is_none()
+                        && route.tutorial.is_none()
+                        && active.contains(&request.quest)
+                        && self.resources.has_collection_source(route, request.quest)))
         });
         if let Some(saved) = saved {
             ensure!(saved.difficulty == request.difficulty, "续局需选择原难度");
             let mut matching = allowed.filter(|route| saved.validate_route(route).is_ok());
             let route = matching.next().context("入场请求与已保存的迷宫不匹配")?;
             ensure!(matching.next().is_none(), "旧存档无法唯一确定迷宫");
+            // 断线后可在城镇交付。基础完成列表和联动历史不能代替该角色的接取、清场和领取记录。
+            if !route.allows_entry_with_fame(level, &completed, &active, fame) {
+                let id = u16::try_from(route.story_quest().context("缺少已交付的迷宫任务")?)?;
+                let quest = self
+                    .resources
+                    .quests
+                    .native_quests
+                    .get(id)
+                    .context("缺少原迷宫任务")?;
+                let state = self.db.progress(
+                    session.selected.context("缺少原结算角色")?,
+                    quest.progress.id,
+                )?;
+                ensure!(
+                    state.accepted && state.claimed && state.completed >= quest.progress.target,
+                    "原战局任务尚未交付"
+                );
+            }
             return Ok(route);
         }
         let mut story = allowed
             .clone()
             .filter(|route| route.story_quest().is_some());
         if let Some(route) = story.next() {
+            // PVF 可能把同一任务、同一入口的同一条路线重复登记到不同迷宫号。
+            // 新局选第一条。续局已在上方按原迷宫号匹配，不合并存档。
             ensure!(
-                story.next().is_none(),
+                story.all(|other| {
+                    let mut normalized = other.clone();
+                    normalized.maze = route.maze;
+                    // 疲劳声明仅供离线核对，尚不参与运行期选图。
+                    normalized.fatigue = route.fatigue;
+                    &normalized == route
+                }),
                 "当前任务对应多个迷宫，请在客户端选择具体任务"
             );
             return Ok(route);
         }
-        let route = allowed
+        let mut route = allowed
             .next()
             .context("未达到副本入场条件或任务选图不匹配")?;
-        ensure!(allowed.next().is_none(), "选图请求无法确定唯一迷宫");
+        for other in allowed {
+            ensure!(route.shares_circulation(other), "选图请求无法确定唯一迷宫");
+            // 无难度选择器的循环图按 DGN 原序取首条可执行路线，不能依赖装配顺序。
+            if other.maze < route.maze {
+                route = other;
+            }
+        }
         Ok(route)
     }
 
@@ -144,6 +195,7 @@ impl App {
         routes: &[&SoloDungeon],
         completed: &[u32],
         active: &[u32],
+        fame: u32,
     ) -> Result<Vec<(u32, u8)>> {
         if routes.is_empty() {
             return Ok(Vec::new());
@@ -152,7 +204,7 @@ impl App {
         let mut allowed = BTreeMap::<u32, u8>::new();
         for route in routes
             .iter()
-            .filter(|route| route.allows_entry(level, completed, active))
+            .filter(|route| route.allows_entry_with_fame(level, completed, active, fame))
         {
             let difficulty = route.maximum_difficulty();
             allowed
@@ -165,23 +217,24 @@ impl App {
 
     pub(crate) fn solo_permissions(&self, session: &Session) -> Result<Packet> {
         let routes = self.solo_routes_here(session, None);
-        let (completed, active) = self.route_quest_states(session, &routes)?;
-        let rows = Self::permission_rows(session, &routes, &completed, &active)?;
+        let (completed, active, fame) = self.route_admission(session, &routes, 0)?;
+        let rows = Self::permission_rows(session, &routes, &completed, &active, fame)?;
         Ok(Session::standard_solo_permissions(
             &self.resources.catalog,
             &rows,
         ))
     }
 
-    /// 任务事务内直接使用候选状态，不再进入仓储。
-    pub(crate) fn solo_permissions_with_quests(
+    /// 任务和道具事务内直接使用候选状态，不再进入仓储。
+    pub(crate) fn solo_permissions_with_state(
         &self,
         session: &Session,
         completed: &[u32],
         active: &[u32],
+        fame: u32,
     ) -> Result<Packet> {
         let routes = self.solo_routes_here(session, None);
-        let rows = Self::permission_rows(session, &routes, completed, active)?;
+        let rows = Self::permission_rows(session, &routes, completed, active, fame)?;
         Ok(Session::standard_solo_permissions(
             &self.resources.catalog,
             &rows,
@@ -193,6 +246,10 @@ impl App {
         next: &mut Session,
         requested: u32,
     ) -> Result<Option<Vec<Packet>>> {
+        // 确认再次挑战后，客户端用上一局的副本号代替选图键。
+        next.solo_retry = next
+            .solo_retry
+            .filter(|retry| next.selected == Some(retry.character) && retry.dungeon == requested);
         let allowed =
             if requested == resources::tutorial::GATE || self.solo_tutorial(requested).is_some() {
                 let character = next.selected.context("缺少职业教程角色")?;
@@ -205,13 +262,23 @@ impl App {
                 let tutorial = self.solo_tutorial(id).context("缺少当前职业教程副本")?;
                 vec![(id, tutorial.maximum_difficulty())]
             } else {
-                let routes = self.solo_routes_here(next, Some(requested));
+                let routes = if let Some(retry) = next.solo_retry {
+                    let mut routes = self.solo_routes_here(next, None);
+                    routes.retain(|r| r.id == retry.dungeon && r.maze == retry.maze);
+                    ensure!(!routes.is_empty(), "原副本不在当前区域");
+                    routes
+                } else {
+                    self.solo_routes_here(next, Some(requested))
+                };
                 if routes.is_empty() {
                     return Ok(None);
                 }
-                let (completed, active) = self.route_quest_states(next, &routes)?;
-                let allowed = Self::permission_rows(next, &routes, &completed, &active)?;
-                ensure!(!allowed.is_empty(), "未达到此入口的副本等级或任务条件");
+                let (completed, active, fame) = self.route_admission(next, &routes, 0)?;
+                let allowed = Self::permission_rows(next, &routes, &completed, &active, fame)?;
+                ensure!(
+                    !allowed.is_empty(),
+                    "未达到此入口的副本等级、任务或名望条件"
+                );
                 allowed
             };
         Ok(Some(next.open_solo(&self.resources.catalog, allowed)?))
@@ -225,6 +292,16 @@ impl App {
         now: u64,
     ) -> Result<Vec<Packet>> {
         let definition = self.select_solo_maze(next, &request, saved)?;
+        if let Some(retry) = next.solo_retry.take() {
+            ensure!(
+                saved.is_none()
+                    && next.selected == Some(retry.character)
+                    && definition.id == retry.dungeon
+                    && definition.maze == retry.maze
+                    && request.difficulty == retry.difficulty,
+                "再次挑战需要原角色、原迷宫、原难度且无其他存档"
+            );
+        }
         if saved.is_some() {
             crate::diagnostics::route("dungeon_resume");
         } else if definition.tutorial.is_some() {
@@ -237,11 +314,15 @@ impl App {
         } else {
             Run::start(Session::serial(), now, definition, request.difficulty)?
         };
-        let packets = vec![
-            a(16, [1]),
-            solo::dungeon_start(definition, run.difficulty),
-            solo::map_packet(&run, definition, &self.resources.items)?,
-        ];
+        let mut packets = vec![a(16, [1])];
+        if let Some(bracket) = &definition.rooms[run.room].tournament {
+            packets.extend(solo::tournament_start(&run, definition, bracket)?);
+        } else {
+            packets.push(solo::dungeon_start(definition, run.difficulty));
+            packets.push(solo::map_packet(&run, definition, &self.resources.items)?);
+        }
+        let room = &definition.rooms[run.room];
+        next.solo_rebuild_original = room.return_to_original && run.current_map() != room.map;
         next.solo = Some(run);
         next.scene = Scene::Solo;
         next.solo_choices.clear();

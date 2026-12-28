@@ -39,10 +39,10 @@ impl App {
             let configured = self.resources.vendor.as_ref().filter(|vendor| {
                 (vendor.town, vendor.area, vendor.npc, vendor.shop) == (town, area, npc, shop)
             });
-            let completed = if configured.is_some() {
-                Vec::new()
+            let (completed, active) = if configured.is_some() {
+                Default::default()
             } else {
-                self.completed_quests(id)?
+                self.entry_quest_states(id)?
             };
             let purchase = crate::diagnostics::parsed(Purchase::parse(op, b, npc, shop))?;
             if let Purchase::Buy { template, quantity } = purchase {
@@ -59,7 +59,7 @@ impl App {
                     let shelf = self
                         .resources
                         .town_shops
-                        .shelf((town, area), role.level, &completed, npc, shop)
+                        .shelf((town, area), role.level, &completed, &active, npc, shop)
                         .context("本区域没有可交易的对应商人")?;
                     if let Purchase::Buy { template, .. } = purchase {
                         ensure!(
@@ -126,8 +126,8 @@ pub(crate) fn execute_purchase(
         Purchase::Buy { template, quantity } => {
             let definition = game::shops::product(catalog, template)?;
             ensure!(
-                !definition.ordinary_shop_equipment() || quantity == 1,
-                "普通装备每次购买一件"
+                !definition.npc_purchase_equipment() || quantity == 1,
+                "装备商品每次购买一件"
             );
             let before = assets.items.clone();
             if let Some(price) = material_price {
@@ -147,14 +147,16 @@ pub(crate) fn execute_purchase(
                 let Some(slot) = inventory::client_bag_slot(item) else {
                     continue;
                 };
-                if item.template != definition.template || !item.metadata.is_null() {
+                if item.template != definition.template
+                    || (!item.metadata.is_null() && !definition.has_growth_options())
+                {
                     continue;
                 }
                 let old = before
                     .iter()
                     .find(|prev| prev.identity() == item.identity())
                     .map_or(0, |prev| prev.quantity);
-                if item.quantity > old {
+                if item.quantity > old && inventory::client_id(catalog, item) == Some(template) {
                     let diff = item.quantity - old;
                     delivered += u64::from(diff);
                     principal.get_or_insert((slot, diff, item));
@@ -186,16 +188,10 @@ pub(crate) fn execute_purchase(
                     inventory::client_material(catalog, item).is_some()
                         || client_equipment(catalog, item).is_some()
                             && quantity == 1
-                            && definition.ordinary_shop_equipment(),
+                            && definition.npc_sale_equipment(),
                     "此物品不属于玩家商店"
                 );
-                assets.trade(
-                    catalog,
-                    Trade::Sell {
-                        from: position.slot.try_into()?,
-                        quantity,
-                    },
-                )?;
+                assets.sell_bag_item(catalog, position.slot, quantity)?;
             }
             wire::shop::sold(assets.gold, rows)
         }

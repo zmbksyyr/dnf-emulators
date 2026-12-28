@@ -32,23 +32,49 @@ pub(super) fn page(rows: &[RoleView], saved: bool) -> String {
             .replace('&', "&amp;")
             .replace('<', "&lt;")
             .replace('>', "&gt;");
-        out.push_str(&format!("<form method='post' action='/settings'><h2>{name} · Lv.{}</h2><input type='hidden' name='id' value='{}'><label>觉醒阶段<select name='stage'>",r.level,r.id));
-        for (i, name) in ["未觉醒", "一觉", "二觉", "三觉"]
-            .iter()
-            .enumerate()
-            .take(usize::from(r.max_stage) + 1)
+        out.push_str(&format!("<form method='post' action='/settings'><h2>{name} · Lv.{}</h2><input type='hidden' name='id' value='{}'><label>觉醒阶段<select name='stage' required>",r.level,r.id));
+        if !r.stages.contains(&r.stage) {
+            out.push_str("<option value='' selected disabled>当前阶段不可用，请选择</option>");
+        }
+        for (i, name) in (0u8..)
+            .zip(["未觉醒", "一觉", "二觉", "三觉"])
+            .filter(|(i, _)| r.stages.contains(i))
         {
             out.push_str(&format!(
                 "<option value='{i}' {}>{name}</option>",
-                if i == usize::from(r.stage) {
-                    "selected"
-                } else {
-                    ""
-                }
+                if i == r.stage { "selected" } else { "" }
             ))
         }
         out.push_str(&format!("</select></label><label>剩余 SP<input name='sp' type='number' required min='0' max='65535' value='{}'></label><label>剩余 TP<input name='tp' type='number' required min='0' max='65535' value='{}'></label><button>保存</button><a style='color:#96deca' href='/manage/{}'>角色资产</a></form>",r.sp,r.tp,r.id));
     }
     out.push_str("</main></html>");
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn management_awakening_form_selects_only_available_stages() {
+        let mut row = RoleView {
+            id: 1,
+            name: "Test".into(),
+            level: 100,
+            stage: 2,
+            sp: 100,
+            tp: 10,
+            max_stage: 2,
+            stages: vec![0, 2],
+        };
+        let html = page(std::slice::from_ref(&row), false);
+        assert_eq!(html.matches("<option ").count(), 2);
+        assert!(html.contains("<option value='0'"));
+        assert!(html.contains("<option value='2' selected>二觉</option>"));
+
+        row.stage = 1;
+        let html = page(&[row], false);
+        assert!(html.contains("<select name='stage' required>"));
+        assert!(html.contains("<option value='' selected disabled>"));
+    }
 }

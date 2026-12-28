@@ -23,9 +23,7 @@ fn player_avatar_uses_separate_bag_and_variable_worn_row() {
         milestones: None,
         vendor: None,
         solo_dungeon: None,
-        debug_mixed: false,
-        shared_materials: false,
-        logging: Default::default(),
+        ..Default::default()
     })
     .unwrap();
     std::fs::remove_file(path).unwrap();
@@ -221,4 +219,60 @@ fn custom_avatar_appearance_retains_instance_across_equip_and_reopen() {
     drop(app);
     std::fs::remove_file(items).unwrap();
     std::fs::remove_file(database).unwrap();
+}
+
+#[test]
+fn empty_first_slot_moves_avatar_within_its_bag() -> anyhow::Result<()> {
+    use wire::{n, trade_locks::LOCK};
+
+    let mut app = crate::tests::app();
+    app.resources.items.append_debug_items(
+        br#"[{"template":81,"name":"Coat","max_stack":1,"equipment_slot":3,
+              "client_equipment":{"template":812081,"avatar_ability":24}}]"#,
+    )?;
+    app.db.edit_assets(2, 0, |assets, _| {
+        assets.grant(app.resources.items.get(81)?, 1, Value::Null)
+    })?;
+    let (mut session, entered) = crate::tests::login(&app, 11, 1);
+    let locked = app.dispatch(&mut session, LOCK, &[1, 0, 0], 0)?;
+    assert!(locked.contains(&n(251, [1, 0, 1, 0, 0, 1])));
+    let mut expected = app.db.assets(2)?;
+    let mut movement = charm_move(1, 0, 1, 0, 812081);
+    movement[0] = 1;
+    movement[7] = 1;
+    let mut wrong_template = movement;
+    wrong_template[14..18].copy_from_slice(&81u32.to_le_bytes());
+    let mut excess = movement;
+    excess[7] = 2;
+    for invalid in [wrong_template, excess] {
+        assert!(app.dispatch(&mut session, 19, &invalid, 0).is_err());
+        assert_eq!(app.db.assets(2)?, expected);
+    }
+    let mut recent = crate::replay::RecentRequests::default();
+    let moved = recent.dispatch(&app, &mut session, 19, 1, &movement, 0)?;
+    assert_eq!(&moved[0].body[..11], &[1, 1, 1, 0, 1, 0, 0, 0, 1, 0, 0]);
+    let mut bag = entered
+        .into_iter()
+        .find(|p| p.id == 13 && p.body[0] == 1)
+        .unwrap();
+    bag.body[5] = 1;
+    assert_eq!(moved[1], bag);
+    let snapshot = n(251, [1, 0, 1, 1, 0, 1]);
+    assert_eq!(moved[2..], [n(252, [1, 0, 0]), snapshot.clone()]);
+    let coat = expected
+        .items
+        .iter_mut()
+        .find(|i| i.template == 81)
+        .unwrap();
+    assert_eq!(coat.trade_lock_until, Some(0));
+    coat.position = game::inventory::Position::avatar(1)?;
+    expected.revision += 1;
+    assert_eq!(app.db.assets(2)?, expected);
+    let retry = recent.dispatch(&app, &mut session, 19, 1, &movement, 1)?;
+    assert_eq!(retry[0].body[0], 0);
+    assert_eq!(retry[1..], moved[1..]);
+    let (_, entered) = crate::tests::login(&app, 11, 1);
+    assert!(entered.contains(&bag) && entered.contains(&snapshot));
+    assert_eq!(app.db.assets(2)?, expected);
+    Ok(())
 }

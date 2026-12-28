@@ -53,6 +53,22 @@ pub(crate) fn save(
         || after.vendor_purchases != before.vendor_purchases
         || after.character_purchase_counts != before.character_purchase_counts;
     account_changed |= after.account_purchase_counts != before.account_purchase_counts;
+    // 读取过滤与释放槽位使用同一事务时刻，避免跨秒时清掉本次仍可见的道具。
+    // 主线限时物品均为单件，元数据只有交付事务写入的 UTC 截止秒数。
+    role_changed |= tx.execute(
+        "DELETE FROM character_items WHERE character_id=?1
+         AND metadata LIKE '{\"quest_expires_at\":%'
+         AND metadata=json_object('quest_expires_at',json_extract(metadata,'$.quest_expires_at'))
+         AND json_extract(metadata,'$.quest_expires_at') BETWEEN 0 AND ?2",
+        params![character, scope.now_secs],
+    )? != 0;
+    account_changed |= tx.execute(
+        "DELETE FROM account_warehouse_items WHERE account_id=?1
+         AND metadata LIKE '{\"quest_expires_at\":%'
+         AND metadata=json_object('quest_expires_at',json_extract(metadata,'$.quest_expires_at'))
+         AND json_extract(metadata,'$.quest_expires_at') BETWEEN 0 AND ?2",
+        params![account.0, scope.now_secs],
+    )? != 0;
     shops::save_purchases(tx, account, character, &before, &after)?;
     // Release both slots before inserting any replacements so a swap is atomic.
     for (&(origin, id), item) in &previous {

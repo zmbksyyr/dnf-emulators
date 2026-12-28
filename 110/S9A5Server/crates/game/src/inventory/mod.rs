@@ -20,8 +20,7 @@ pub use trade_locks::{TradeLockAction, TradeLockState};
 pub const BAG_EQUIPMENT_PAGE: u16 = 56;
 // Slots 56..64 were valid in old saves but have no equipment-page client slots.
 pub const BAG_LEGACY_CAPACITY: u16 = 64;
-pub const BAG_CONSUMABLE_SLOTS: std::ops::Range<u16> = 64..120;
-pub const BAG_MATERIAL_SLOTS: std::ops::Range<u16> = 120..176;
+pub use resources::items::{BAG_CONSUMABLE_SLOTS, BAG_MATERIAL_SLOTS};
 pub const BAG_QUEST_SLOTS: std::ops::Range<u16> = 176..232;
 pub const BAG_EMBLEM_SLOTS: std::ops::Range<u16> = 288..360;
 pub const SHORTCUT_SLOTS: u16 = 6;
@@ -261,7 +260,7 @@ impl Item {
             || self.metadata.as_object().is_some_and(|fields| {
                 !fields.is_empty()
                     && fields.iter().all(|(key, value)| match key.as_str() {
-                        "bound" => value.as_bool() == Some(true),
+                        "bound" | "force_trade_attach" => value.as_bool() == Some(true),
                         "reinforcement" => value.as_u64().is_some_and(|level| level <= 31),
                         "forging" => self.forging() > 0,
                         "dimensional" => self.dimensional_attribute() > 0,
@@ -282,15 +281,74 @@ impl Item {
                     .is_some_and(|options| definition.allows_growth_options(options)))
     }
 
+    fn ordinary_inventory_metadata(&self, definition: &ItemDefinition) -> bool {
+        // 资产读取已按事务时间排除过期故事书。
+        self.plain_or_fixed_growth(definition)
+            || (definition.epic_period_days.is_some()
+                && definition.client_material.is_some()
+                && matches!(definition.bag_page, Some(BagPage::Consumables))
+                && definition.max_stack == 1
+                && self.quantity == 1
+                && self.trade_lock_until.is_none()
+                && self.metadata.as_object().is_some_and(|fields| {
+                    fields.len() == 1
+                        && fields
+                            .get("quest_expires_at")
+                            .and_then(Value::as_u64)
+                            .is_some_and(|end| end > 0)
+                }))
+    }
+
     pub fn medal_metadata(&self) -> bool {
         self.plain_equipment_metadata()
             || self.metadata.as_object().is_some_and(|fields| {
-                fields.len() == 1
-                    && fields
-                        .get("guardian_gems")
-                        .and_then(medals::saved_guardian_gems)
-                        .is_some()
+                fields.contains_key("guardian_gems")
+                    && fields.iter().all(|(key, value)| match key.as_str() {
+                        "guardian_gems" => medals::saved_guardian_gems(value).is_some(),
+                        "bound" | "force_trade_attach" => value.as_bool() == Some(true),
+                        _ => false,
+                    })
             })
+    }
+}
+
+#[test]
+fn medal_gems_accept_only_valid_binding_flags() {
+    use serde_json::json;
+
+    let valid = |metadata| {
+        Item {
+            id: 1,
+            origin_character: 1,
+            template: 100380000,
+            quantity: 1,
+            position: Position::worn(MEDAL_WORN_SLOT.into()).unwrap(),
+            durability: None,
+            metadata,
+            sort_locked: false,
+            trade_lock_until: None,
+        }
+        .medal_metadata()
+    };
+    let gems = [90000, 0, 90010, 0];
+    for metadata in [
+        json!({"reinforcement":1}),
+        json!({"guardian_gems":gems}),
+        json!({"guardian_gems":gems,"bound":true}),
+        json!({"guardian_gems":gems,"force_trade_attach":true}),
+        json!({"guardian_gems":gems,"bound":true,"force_trade_attach":true}),
+    ] {
+        assert!(valid(metadata));
+    }
+    for invalid in [
+        json!({"guardian_gems":gems,"bound":false}),
+        json!({"guardian_gems":gems,"force_trade_attach":1}),
+        json!({"guardian_gems":gems,"unknown":true}),
+        json!({"guardian_gems":gems,"reinforcement":1}),
+        json!({"guardian_gems":[90000,0,0]}),
+        json!({"guardian_gems":[89999,0,0,0]}),
+    ] {
+        assert!(!valid(invalid));
     }
 }
 
@@ -299,7 +357,7 @@ fn fixed_growth(metadata: &Value) -> Option<[u16; 4]> {
         fields.iter().all(|(key, value)| match key.as_str() {
             "fixed_growth" => true,
             "growth_exp" => value.is_u64(),
-            "bound" => value.as_bool() == Some(true),
+            "bound" | "force_trade_attach" => value.as_bool() == Some(true),
             "reinforcement" => value.as_u64().is_some_and(|level| level <= 31),
             "forging" => value.as_u64().is_some_and(|level| (1..=8).contains(&level)),
             "dimensional" => value.as_u64().is_some_and(|kind| (1..=4).contains(&kind)),
@@ -447,6 +505,17 @@ impl Assets {
         to: Position,
         quantity: u32,
     ) -> Result<()> {
+        self.transfer_for_role(catalog, None, from, to, quantity)
+    }
+
+    pub fn transfer_for_role(
+        &mut self,
+        catalog: &ItemCatalog,
+        role: Option<&crate::Role>,
+        from: Position,
+        to: Position,
+        quantity: u32,
+    ) -> Result<()> {
         if [from, to]
             .iter()
             .any(|position| position.container == Container::SharedMaterial)
@@ -505,6 +574,20 @@ impl Assets {
         };
         let validate_destination = |item: &Item, target: Position| -> Result<()> {
             let definition = catalog.get(item.template).ok();
+            if target.container == Container::Shortcut
+                && item.position.container != Container::Shortcut
+                && let Some(charm) = definition.filter(|item| item.charm)
+            {
+                let role = role.context("佩戴纹章需要角色")?;
+                ensure!(
+                    charm.can_wear(role.level, role.job, role.grow, |skill| {
+                        role.skills
+                            .iter()
+                            .any(|row| row.id == skill && row.level > 0)
+                    }),
+                    "不满足纹章穿戴条件"
+                );
+            }
             let consumable = definition.is_some_and(|item| item.use_recipe.is_some());
             ensure!(
                 if definition.is_some_and(|item| item.charm) {
@@ -561,7 +644,7 @@ impl Assets {
                             && !item.bound()
                             && !matches!(item.trade_lock_until, Some(at) if at > 0)
                             && !matches!(definition.bag_page, Some(BagPage::Quest))
-                            && item.plain_or_fixed_growth(definition),
+                            && item.ordinary_inventory_metadata(definition),
                         "该实例无法存入账号金库"
                     );
                 }
@@ -671,9 +754,19 @@ impl Assets {
         let fixed = definition
             .client_equipment
             .and_then(|gear| gear.fixed_growth);
-        let custom = definition.custom_options.as_ref();
-        let metadata = match (metadata.is_null(), fixed) {
-            (true, Some(options)) => Self::growth_metadata(options, initial),
+        let force_attach = metadata.as_object().is_some_and(|fields| {
+            fields.len() == 1 && fields.get("force_trade_attach") == Some(&Value::Bool(true))
+        });
+        let initialize = metadata.is_null() || force_attach;
+        let growth = |options| {
+            let mut state = Self::growth_metadata(options, initial);
+            if force_attach {
+                state["force_trade_attach"] = true.into();
+            }
+            state
+        };
+        let metadata = match (initialize, fixed) {
+            (true, Some(options)) => growth(options),
             (false, _) if definition.has_growth_options() => {
                 ensure!(
                     fixed_growth(&metadata)
@@ -684,6 +777,10 @@ impl Assets {
             }
             _ => metadata,
         };
+        let custom = definition
+            .custom_options
+            .as_ref()
+            .filter(|_| initialize && fixed.is_none());
         let mut remaining = quantity;
         let (container, slots) = storage(definition);
         if self.shared_materials
@@ -729,13 +826,13 @@ impl Assets {
             let position = Position { container, slot };
             if self.index(position).is_none() {
                 let quantity = definition.max_stack.min(remaining);
-                let item_metadata = if let Some(pool) = custom.filter(|_| metadata.is_null()) {
+                let item_metadata = if let Some(pool) = custom {
                     let options = pool.select(|limit| {
                         let random = getrandom::u64()
                             .map_err(|error| anyhow::anyhow!("无法获得词条随机值 {error}"))?;
                         Ok(((u128::from(random) * u128::from(limit)) >> 64) as u64)
                     })?;
-                    Self::growth_metadata(options, initial)
+                    growth(options)
                 } else {
                     metadata.clone()
                 };
@@ -837,7 +934,7 @@ impl Assets {
                 item.position.container,
                 Container::Bag | Container::Shortcut | Container::SharedMaterial
             ) && !definition.discard_blocked
-                && item.plain_or_fixed_growth(definition),
+                && item.ordinary_inventory_metadata(definition),
             "该物品无法丢弃"
         );
         self.take(index, quantity)
@@ -934,17 +1031,7 @@ impl Assets {
                 && from.container == storage
                 && slots.contains(&from.slot)
                 && item.quantity == 1
-                && definition.can_wear_in_slot(
-                    target.slot.try_into()?,
-                    role.level,
-                    role.job,
-                    role.grow,
-                    |skill| {
-                        role.skills
-                            .iter()
-                            .any(|row| row.id == skill && row.level > 0)
-                    }
-                ),
+                && role.can_equip_in_slot(definition, target.slot.try_into()?),
             "不满足装备条件"
         );
         self.check_pet_requirement(definition)?;

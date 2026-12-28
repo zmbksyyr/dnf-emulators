@@ -100,40 +100,61 @@ impl Store {
         content: &QuickChat,
     ) -> Result<()> {
         validate_quick_chat_slot(slot)?;
-        self.write(|tx| {
+        let account = self.account_id().0;
+        // 角色值可能恰好与账号值相同，检查实际保存范围，不能只比较生效内容。
+        let saved = |db: &Connection| -> rusqlite::Result<bool> {
+            match character {
+                Some(id) => db.query_row(
+                    "SELECT EXISTS(
+                       SELECT 1 FROM character_quick_chat q JOIN characters c ON c.id=q.character_id
+                       WHERE c.account=?1 AND q.slot=?2 AND q.content=?3 AND c.id=?4)",
+                    params![account, slot, content.as_slice(), id],
+                    |row| row.get(0),
+                ),
+                None => db.query_row(
+                    "SELECT EXISTS(
+                       SELECT 1 FROM account_quick_chat WHERE account_id=?1 AND slot=?2 AND content=?3)
+                     AND NOT EXISTS(
+                       SELECT 1 FROM character_quick_chat q JOIN characters c ON c.id=q.character_id
+                       WHERE c.account=?1 AND q.slot=?2)",
+                    params![account, slot, content.as_slice()],
+                    |row| row.get(0),
+                ),
+            }
+        };
+        let mut db = self.conn()?;
+        if saved(&db)? {
+            return Ok(());
+        }
+        crate::database::write_on(&mut db, |tx| {
+            if saved(tx)? {
+                return Ok(());
+            }
             match character {
                 Some(character) => {
-                    let count = tx.execute(
+                    tx.execute(
                         "INSERT INTO character_quick_chat SELECT id,?1,?2 FROM characters
                      WHERE id=?3 AND account=?4
                      ON CONFLICT(character_id,slot) DO UPDATE SET content=excluded.content
                      WHERE content<>excluded.content",
-                        params![slot, content.as_slice(), character, self.account_id().0],
+                        params![slot, content.as_slice(), character, account],
                     )?;
-                    if count == 0 {
-                        let saved = tx.query_row(
-                            "SELECT q.content FROM character_quick_chat q JOIN characters c
-                         ON q.character_id=c.id WHERE q.character_id=? AND q.slot=? AND c.account=?",
-                            params![character, slot, self.account_id().0],
-                            |row| row.get::<_, QuickChat>(0),
-                        ).optional()?;
-                        ensure!(saved.as_ref() == Some(content), "角色快聊设置未保存");
-                    }
                 }
                 None => {
                     tx.execute(
                         "INSERT INTO account_quick_chat VALUES(?,?,?)
                      ON CONFLICT(account_id,slot) DO UPDATE SET content=excluded.content
                      WHERE content<>excluded.content",
-                        params![self.account_id().0, slot, content.as_slice()],
+                        params![account, slot, content.as_slice()],
                     )?;
                     tx.execute(
                         "DELETE FROM character_quick_chat WHERE slot=? AND character_id IN
                      (SELECT id FROM characters WHERE account=?)",
-                        params![slot, self.account_id().0],
+                        params![slot, account],
                     )?;
                 }
             }
+            ensure!(saved(tx)?, "快捷聊天写入结果不一致");
             Ok(())
         })
     }

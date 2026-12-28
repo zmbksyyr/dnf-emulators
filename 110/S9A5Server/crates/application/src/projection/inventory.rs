@@ -11,6 +11,7 @@ impl App {
         fame: u32,
     ) -> Result<Vec<Packet>> {
         let character = session.selected.context("缺少装备角色")?;
+        let fame = fame.max(session.epic_fame_floor);
         let mut actors = session.town_actors(&self.resources.catalog, &self.wire)?;
         for actor in &mut actors {
             equipment::project_actor(actor, character, assets, &self.resources.items)?;

@@ -1,6 +1,6 @@
-use crate::{Packet, a, n, parsers::legions::party_fields, town::map};
+use crate::{Packet, a, n, parsers::legions::validate_party, town::map};
 use anyhow::{Context, Result};
-use game::legions::{Island, Stage};
+use game::legions::{Island, Recruitment, Stage};
 use resources::{Card, Catalog};
 
 fn write_card(b: &mut [u8], offset: usize, c: Card) {
@@ -71,24 +71,32 @@ pub fn party_header(actor: u16, kind: u8) -> Vec<u8> {
         0,
     ]
 }
-pub fn party(actor: u16, b: &[u8]) -> Result<Packet> {
-    let (header, base, tail) = party_fields(b)?;
+pub fn party(actor: u16, saved: Option<&Recruitment>) -> Result<Packet> {
+    // 只有未保存招募信息的旧队伍沿用原先的默认显示。
+    static LEGACY: Recruitment = Recruitment {
+        flags: [1, 1],
+        name: Vec::new(),
+        settings: [1, 0, 0, 0, 0, 0, 0, 0, 0, 16, 1, 0],
+        extra: [0; 8],
+    };
+    let fields = saved.unwrap_or(&LEGACY);
+    validate_party(fields)?;
     let mut out = party_header(actor, 0);
-    out.extend(header);
-    out.push(0);
-    out.extend(base);
-    out.extend([0; 14]);
-    if matches!(tail.len(), 12 | 13) {
-        out.extend(&tail[..8])
-    } else {
-        out.extend([0; 8])
+    out.extend(fields.flags);
+    if fields.flags[1] == 0 {
+        out.extend((fields.name.len() as u32).to_le_bytes());
+        out.extend(&fields.name);
     }
+    out.push(0);
+    out.extend(fields.settings);
+    out.extend([0; 14]);
+    out.extend(fields.extra);
     out.extend([0; 9]);
     out.extend([1, 0]);
     out.extend(actor.to_le_bytes());
     out.extend([0; 12]);
     out.extend([0; 6]);
-    out.push(base[9]);
+    out.push(fields.settings[9]);
     out.extend([0; 8]);
     Ok(n(9, out))
 }

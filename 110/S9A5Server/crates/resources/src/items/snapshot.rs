@@ -20,6 +20,7 @@ type Header = (
     growth::Curves,
     Vec<pvf::WearRequirements>,
     Option<Arc<jade::JadePools>>,
+    Vec<EquipmentCreation>,
 );
 type Row = (
     ItemDefinition,
@@ -58,6 +59,7 @@ impl ItemCatalog {
             &self.2,
             rules,
             jade_pool,
+            &self.4,
         );
         rmp_serde::encode::write_named(&mut out, &header)?;
         for item in self.0.values() {
@@ -89,7 +91,7 @@ impl ItemCatalog {
 
     pub fn read_snapshot(archive: &mut Archive, input: impl Read) -> Result<Self> {
         let mut decoder = rmp_serde::Deserializer::new(input);
-        let (count, stackables, curves, mut rules, pools) = Header::deserialize(&mut decoder)?;
+        let (count, stackables, curves, mut rules, pools, creations) = Header::deserialize(&mut decoder)?;
         pvf::restore_jobs(archive, &mut rules)?;
         let rules: Vec<_> = rules.into_iter().map(Arc::new).collect();
         let mut items = BTreeMap::new();
@@ -131,6 +133,6 @@ impl ItemCatalog {
             );
             items.insert(item.template, item);
         }
-        Ok(Self(items, stackables, curves, BTreeMap::new()))
+        Ok(Self(items, stackables, curves, BTreeMap::new(), creations))
     }
 }

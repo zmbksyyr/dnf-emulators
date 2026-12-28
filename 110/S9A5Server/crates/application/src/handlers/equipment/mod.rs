@@ -9,6 +9,47 @@ use game::{
 use wire::{Packet, fusion, gear_growth, gear_upgrade, inventory};
 
 impl App {
+    // 在穿戴栏直接打造也会跨过任务名望门槛，须和换装一样在提交前预检任务书。
+    pub(crate) fn edit_equipment(
+        &self,
+        character: u16,
+        edit: impl FnOnce(&[u8], &mut Assets, &Role) -> Result<Vec<Packet>>,
+    ) -> Result<Vec<Packet>> {
+        let revision = self.db.asset_revision(character)?;
+        let mut gold_delta = None;
+        let packets = self.db.with_quest(character, |tx| {
+            let role = tx.role()?;
+            let fame = |assets: &Assets| {
+                role.fame(
+                    &self.resources.catalog,
+                    &self.resources.items,
+                    assets.fame_equipment(),
+                )
+            };
+            let mut packets = Vec::new();
+            tx.edit_assets(revision, |assets| {
+                let gold = assets.gold;
+                let before = self.quest_fame_needed(&role).then(|| fame(assets));
+                packets = edit(self.main_bag_template_for(&role)?, assets, &role)?;
+                if let Some(before) = before {
+                    packets.extend(self.equipment_quest_update(
+                        &role,
+                        before,
+                        fame(assets),
+                        || tx.quest_progress(self.quest_progress_ids()),
+                    )?);
+                }
+                if gold != assets.gold {
+                    gold_delta = assets.gold.checked_sub(gold);
+                }
+                Ok(())
+            })?;
+            Ok(packets)
+        })?;
+        crate::diagnostics::record(|f| f.gold_delta = gold_delta);
+        Ok(packets)
+    }
+
     pub(crate) fn gear_request(
         &self,
         session: &Session,
@@ -49,7 +90,7 @@ impl App {
         let (completed, active) = self.entry_quest_states(character)?;
         let request = crate::diagnostics::parsed(gear_growth::Request::parse(body))?;
         crate::diagnostics::record(|f| f.item = Some(request.template));
-        self.edit_player_assets(character, |base, assets, role| {
+        self.edit_equipment(character, |base, assets, role| {
             ensure!(
                 self.resources
                     .town_shops
@@ -87,17 +128,18 @@ impl App {
             .gear_upgrade
             .as_ref()
             .context("神装备升级未开放")?;
-        let completed = self.completed_quests(character)?;
+        let (completed, active) = self.entry_quest_states(character)?;
         let request = crate::diagnostics::parsed(gear_upgrade::Request::parse(body))?;
-        self.edit_player_assets(character, |base, assets, role| {
+        self.edit_equipment(character, |base, assets, role| {
             ensure!(
                 self.resources
                     .town_shops
-                    .offers_gear_upgrade(location, role.level, &completed),
+                    .offers_gear_upgrade(location, role.level, &completed, &active),
                 "当前区域没有神装备升级 NPC"
             );
             assets.expire_trade_locks(now);
-            let template = assets.upgrade_gear(&self.resources.items, rules, request.target)?;
+            let template =
+                assets.upgrade_gear(&self.resources.items, rules, role, request.target)?;
             let mut packets = self.gear_update(
                 session,
                 base,
@@ -121,7 +163,7 @@ impl App {
             .as_ref()
             .context("装备融合未开放")?;
         let (completed, active) = self.entry_quest_states(character)?;
-        self.edit_player_assets(character, |base, assets, role| {
+        self.edit_equipment(character, |base, assets, role| {
             ensure!(
                 self.resources
                     .town_shops

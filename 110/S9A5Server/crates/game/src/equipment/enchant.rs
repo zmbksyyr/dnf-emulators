@@ -32,6 +32,9 @@ impl Assets {
         let item = &self.items[target_index];
         let definition = items.get(material.template)?;
         let equipment = items.get(item.template)?;
+        let worn = (target.container == Container::Worn)
+            .then(|| u8::try_from(target.slot))
+            .transpose()?;
         let bead = definition
             .enchant_bead
             .as_ref()
@@ -48,16 +51,24 @@ impl Assets {
                 && item.trade_lock_until.is_none()
                 && !equipment.enchant_blocked
                 && item.enchant_card() != bead.card
-                && equipment.client_equipment.is_some()
-                && equipment
-                    .equipment_slot
-                    .is_some_and(|slot| bead.slots.contains(&slot)
-                        && (target.container == Container::Bag || target.slot == u16::from(slot)))
+                && bead.allows_slot(equipment, worn, |slot| {
+                    role.can_equip_in_slot(equipment, slot)
+                })
                 && item.plain_or_fixed_growth(equipment)
                 && bead
                     .equipment_levels
                     .is_none_or(|[min, max]| (min..=max).contains(&equipment.minimum_level))
-                && (bead.targets.is_empty() || bead.targets.contains(&item.template)),
+                && equipment.client_equipment.is_some_and(|gear| {
+                    // 客户端编号与其他内部模板重号时，保留内部模板的原有指向。
+                    bead.targets.is_empty()
+                        || bead.targets.contains(&item.template)
+                        || (bead.targets.contains(&gear.template)
+                            && items.get(gear.template).map_or(true, |owner| {
+                                owner
+                                    .client_equipment
+                                    .is_some_and(|mapped| mapped.template == gear.template)
+                            }))
+                }),
             "目标不满足普通宝珠附魔条件"
         );
         let cooldown = bead

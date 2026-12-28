@@ -1,6 +1,6 @@
 use crate::inventory::{Assets, BAG_MATERIAL_SLOTS, Container, Item, Position};
 use anyhow::{Context, Result, ensure};
-use resources::equipment::reinforcement::{Penalty, Rules};
+use resources::equipment::reinforcement::{Penalty, Quote, Rules};
 use resources::items::ItemCatalog;
 
 pub struct EnhancementResult {
@@ -18,6 +18,23 @@ impl Item {
 
     pub fn forging(&self) -> u8 {
         super::enhancement_value(&self.metadata, "forging", 8) as u8
+    }
+
+    fn covers_npc_material(&self, items: &ItemCatalog, quote: &Quote, allow_shared: bool) -> bool {
+        self.template == quote.material
+            && self.quantity >= quote.count
+            && self.trade_lock_until.is_none()
+            && self.metadata.is_null()
+            && match self.position.container {
+                Container::Bag => true,
+                Container::SharedMaterial if allow_shared => {
+                    items.get(self.template).is_ok_and(|definition| {
+                        definition.client_material == Some(quote.material)
+                            && definition.shared_material_slot() == Some(self.position.slot)
+                    })
+                }
+                _ => false,
+            }
     }
 }
 
@@ -47,6 +64,7 @@ impl Assets {
             gear.quantity == 1
                 && gear.trade_lock_until.is_none()
                 && definition.equipment_slot == Some(0)
+                && !definition.is_avatar()
                 && !definition.forging_blocked
                 && definition
                     .client_equipment
@@ -57,10 +75,7 @@ impl Assets {
         let previous = gear.forging();
         let (count, success, target_level) = if let Some(rules) = npc {
             let quote = rules.quote(definition, previous)?;
-            ensure!(
-                material.template == quote.material && material.metadata.is_null(),
-                "普通锻造材料不可使用"
-            );
+            ensure!(material.template == quote.material, "普通锻造材料不可使用");
             (quote.count, quote.success, previous + 1)
         } else {
             let source_definition = items.get(material.template)?;
@@ -85,7 +100,9 @@ impl Assets {
             )
         };
         ensure!(
-            material.quantity >= count && material.trade_lock_until.is_none(),
+            material.quantity >= count
+                && material.trade_lock_until.is_none()
+                && material.metadata.is_null(),
             "锻造材料不足或不可使用"
         );
         let roll = if matches!(success, 0 | 10_000) {
@@ -122,9 +139,7 @@ impl Assets {
         draw: impl FnOnce() -> Result<u32>,
     ) -> Result<EnhancementResult> {
         ensure!(
-            source != target
-                && source.container == Container::Bag
-                && matches!(target.container, Container::Bag | Container::Worn),
+            source != target && matches!(target.container, Container::Bag | Container::Worn),
             "强化物品位置无效"
         );
         let material_index = self.index(source).context("缺少普通强化材料")?;
@@ -157,6 +172,7 @@ impl Assets {
                 slot,
             })
             .and_then(|index| items.get(self.items[index].template).ok())
+            .filter(|item| item.worn_slot().map(u16::from) == Some(slot))
             .and_then(|item| {
                 if amplification.is_some() {
                     item.amplification_discount
@@ -167,17 +183,18 @@ impl Assets {
             .unwrap_or_default()
         };
         let previous = gear.reinforcement();
-        let discounts = [discount(1), discount(26)];
+        let discounts = [discount(1), discount(crate::pets::PET_WORN_SLOT)];
         let quote = if amplification.is_some() {
             rules.quote_enhancement(definition, previous, discounts)?
         } else {
             rules.quote(definition, previous, discounts)?
         };
         ensure!(
-            material.template == quote.material
-                && material.quantity >= quote.count
-                && material.trade_lock_until.is_none()
-                && material.metadata.is_null(),
+            material.covers_npc_material(
+                items,
+                &quote,
+                self.shared_materials && amplification.is_none()
+            ),
             "普通强化材料不足或不可使用"
         );
         ensure!(self.gold >= i64::from(quote.gold), "强化金币不足");
@@ -284,7 +301,6 @@ impl Assets {
                 && definition
                     .equipment_slot
                     .is_some_and(|slot| matches!(slot, 0 | 2..=11 | 13))
-                && self.items[source].metadata.is_null()
         } else {
             !definition.reinforcement_blocked
                 && definition.equipment_slot.is_some_and(|slot| slot < 14)
@@ -293,6 +309,7 @@ impl Assets {
             item.quantity == 1
                 && item.trade_lock_until.is_none()
                 && eligible
+                && !definition.is_avatar()
                 && (item.dimensional_attribute() != 0) == amplify
                 && definition
                     .client_equipment
@@ -307,8 +324,8 @@ impl Assets {
             .checked_sub(1)
             .context("强化券已用完")?;
         ensure!(
-            self.items[source].trade_lock_until.is_none(),
-            "交易保护中的强化券不可使用"
+            self.items[source].trade_lock_until.is_none() && self.items[source].metadata.is_null(),
+            "强化券带有附加属性或处于交易保护中"
         );
         let roll = if ticket.success_chance == 100 {
             0
@@ -331,4 +348,45 @@ impl Assets {
             protection: None,
         })
     }
+}
+
+#[test]
+fn shared_reinforcement_requires_the_quoted_unlocked_stack_in_its_fixed_slot() -> Result<()> {
+    let items = ItemCatalog::parse(
+        br#"[{"template":3037,"name":"Crystal","client_material":3037,"max_stack":1000,"bag_page":"materials"}]"#,
+    )?;
+    let quote = Quote {
+        material: 3037,
+        count: 10,
+        gold: 18,
+        success: 100_000,
+        penalty: Penalty::Keep,
+    };
+    let mut stack = Item {
+        id: 1,
+        origin_character: 2,
+        template: 3037,
+        quantity: 10,
+        position: Position::shared_material(367)?,
+        durability: None,
+        metadata: serde_json::Value::Null,
+        sort_locked: false,
+        trade_lock_until: None,
+    };
+    assert!(stack.covers_npc_material(&items, &quote, true));
+    assert!(!stack.covers_npc_material(&items, &quote, false));
+    stack.position = Position::shared_material(366)?;
+    assert!(!stack.covers_npc_material(&items, &quote, true));
+    stack.position = Position::shared_material(367)?;
+    stack.quantity = 9;
+    assert!(!stack.covers_npc_material(&items, &quote, true));
+    stack.quantity = 10;
+    stack.trade_lock_until = Some(0);
+    assert!(!stack.covers_npc_material(&items, &quote, true));
+    stack.trade_lock_until = None;
+    stack.position = Position::bag(BAG_MATERIAL_SLOTS.start)?;
+    assert!(stack.covers_npc_material(&items, &quote, false));
+    stack.template = 3036;
+    assert!(!stack.covers_npc_material(&items, &quote, true));
+    Ok(())
 }

@@ -1,11 +1,12 @@
 pub(crate) mod diagnostics;
 mod error;
 use crate::migrations;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 pub use error::StoreError;
 use game::{Role, accounts::AccountId};
 use rusqlite::{Connection, Transaction, params};
 use std::{
+    collections::{BTreeMap, BTreeSet},
     path::Path,
     sync::{Arc, Mutex, MutexGuard},
 };
@@ -19,6 +20,7 @@ pub struct Database {
 pub struct Store {
     account: AccountId,
     database: Database,
+    pub(crate) skill_milestones: BTreeMap<(u8, u8), BTreeSet<u32>>,
 }
 
 pub(crate) fn open_read_only(path: &Path) -> Result<Connection> {
@@ -39,6 +41,26 @@ pub(crate) fn next_character_id(tx: &Transaction<'_>) -> Result<u16> {
 }
 
 impl Database {
+    /// 导入预检只读，实际连接也禁止创建。写入前在事务内再次核实目标。
+    pub fn open_for_skill_import(
+        path: &Path,
+        account: AccountId,
+        shared_materials: bool,
+    ) -> Result<Self> {
+        {
+            let db = open_read_only(path)?;
+            migrations::require_current(&db)?;
+            crate::accounts::require_account(&db, account)?;
+        }
+        let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        db.busy_timeout(std::time::Duration::from_secs(5))?;
+        db.execute_batch("PRAGMA foreign_keys=ON;")?;
+        Ok(Self {
+            connection: Arc::new(Mutex::new(db)),
+            shared_materials,
+        })
+    }
+
     /// 初始化实例时指定首个账号。已有库必须包含该账号，不能借此创建账号。
     pub fn open(
         path: &Path,
@@ -46,14 +68,41 @@ impl Database {
         initial_roles: &[(Role, Option<u32>)],
         shared_materials: bool,
     ) -> Result<Self> {
+        Self::open_with_secondary(path, account, initial_roles, shared_materials, None, None)
+    }
+
+    /// 仅启动装配可提供第二个预设账号。已有库不补号、不补金库，旧背包转换随开库事务提交。
+    pub fn open_with_secondary(
+        path: &Path,
+        account: AccountId,
+        initial_roles: &[(Role, Option<u32>)],
+        shared_materials: bool,
+        secondary: Option<AccountId>,
+        update_bag: Option<&dyn Fn(&mut game::inventory::Assets)>,
+    ) -> Result<Self> {
+        if let Some(other) = secondary {
+            ensure!(account.0 != 0 && other.0 != 0 && account != other, "双账号配置无效");
+        }
         let mut db = Connection::open(path)?;
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         db.execute_batch("PRAGMA foreign_keys=ON;")?;
         write_on(&mut db, |tx| {
             if migrations::apply(tx)? {
                 seed(tx, account, initial_roles)?;
+                if let Some(other) = secondary {
+                    seed(tx, other, &[])?;
+                }
             }
-            crate::accounts::require_account(tx, account)
+            let accounts = std::iter::once(account).chain(secondary);
+            for id in accounts.clone() {
+                crate::accounts::require_account(tx, id)?;
+            }
+            if let Some(update) = update_bag {
+                for id in accounts {
+                    crate::inventory::update_legacy_bags(tx, asset_scope(id, shared_materials), update)?;
+                }
+            }
+            Ok(())
         })?;
         Ok(Self {
             connection: Arc::new(Mutex::new(db)),
@@ -68,6 +117,7 @@ impl Database {
         Ok(Store {
             account,
             database: self.clone(),
+            skill_milestones: BTreeMap::new(),
         })
     }
 
@@ -88,7 +138,15 @@ impl Store {
         shared_materials: bool,
     ) -> Result<Self> {
         let database = Database::open(path, account, initial_roles, shared_materials)?;
-        Ok(Self { account, database })
+        Ok(Self {
+            account,
+            database,
+            skill_milestones: BTreeMap::new(),
+        })
+    }
+
+    pub fn set_skill_milestones(&mut self, ids: BTreeMap<(u8, u8), BTreeSet<u32>>) {
+        self.skill_milestones = ids;
     }
 
     pub fn account_id(&self) -> AccountId {
@@ -96,10 +154,7 @@ impl Store {
     }
 
     pub(crate) fn asset_scope(&self) -> crate::inventory::AssetScope {
-        crate::inventory::AssetScope {
-            account: self.account,
-            shared_materials: self.database.shared_materials,
-        }
+        asset_scope(self.account, self.database.shared_materials)
     }
 
     pub(crate) fn conn(&self) -> Result<MutexGuard<'_, Connection>> {
@@ -120,6 +175,17 @@ impl Store {
         let result = action(&tx)?;
         tx.commit()?;
         Ok(result)
+    }
+}
+
+fn asset_scope(account: AccountId, shared_materials: bool) -> crate::inventory::AssetScope {
+    crate::inventory::AssetScope {
+        account,
+        shared_materials,
+        now_secs: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("系统时钟早于 Unix 纪元")
+            .as_secs(),
     }
 }
 

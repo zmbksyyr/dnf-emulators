@@ -2,7 +2,7 @@ use crate::{
     diagnostics::{Requests, Timing},
     runtime::{Runtime, now},
 };
-use anyhow::Result;
+use anyhow::{Context, Result};
 use application::ClientSession;
 use application::diagnostics::{Level, observe};
 use serde_json::json;
@@ -25,13 +25,35 @@ pub(super) fn serve(
     id: u64,
     channel: u8,
     port: u16,
+    secondary: bool,
 ) -> Result<()> {
+    let app = if secondary {
+        rt.secondary.as_ref().context("第二账号入口未绑定")?
+    } else {
+        &rt.app
+    };
+    #[cfg(debug_assertions)]
+    let lab = rt.lab.as_ref().filter(|_| !secondary);
     let mut session = ClientSession::new(channel, port);
     let mut reader = RequestReader::default();
     let mut timeout = None;
     let mut retry_after = 0;
     let mut requests = Requests::new(&rt.log, id);
-    let initial = session.bootstrap(&rt.app)?;
+    let mut published = None;
+    let mut publish = |s: &ClientSession| {
+        if rt.secondary.is_some() {
+            let next = s.town_presence(app);
+            if next != published {
+                if let Some(account) = s.account_id() {
+                    rt.connections.publish_town(id, account, next);
+                }
+                published = next;
+            }
+        }
+    };
+    let mut visible = None;
+    let mut next_view = 0;
+    let initial = session.bootstrap(app)?;
     wire::send(&mut io, &initial).inspect_err(|_| {
         rt.log.emit(
             Level::Error,
@@ -46,16 +68,21 @@ pub(super) fn serve(
             .is_some_and(|due| at >= due.max(retry_after))
         {
             let before = session.log_context();
-            let (result, facts) = rt
-                .connections
-                .in_order(id, &mut session, |s| observe(|| s.expire(&rt.app, at)))?;
+            let (result, facts) = rt.connections.in_order(id, &mut session, |s| {
+                let result = observe(|| s.expire(app, at));
+                if result.0.is_ok() {
+                    publish(s);
+                }
+                result
+            })?;
             match result {
                 Ok(Some(packets)) => {
                     let state = session.request_log(before, 0, facts, false);
                     let mut timing = Timing::default();
                     let sent = send(io, packets, &mut timing);
                     let count = timing.sent;
-                    rt.log.emit(Level::Info, "solo_death_timeout", move || {
+                    let event = facts.operation.unwrap_or("solo_death_timeout");
+                    rt.log.emit(Level::Info, event, move || {
                         let mut row = json!(state);
                         row["connection"] = json!(id);
                         row["sent_replies"] = json!(count);
@@ -66,6 +93,7 @@ pub(super) fn serve(
                             json!({"stage":"expiry","connection":id,"sent_replies":count,"reason":"socket_write"})
                         });
                     })?;
+                    continue;
                 }
                 Ok(None) => {}
                 Err(_) => {
@@ -77,15 +105,24 @@ pub(super) fn serve(
                 }
             }
         }
+        if rt.secondary.is_some() && at >= next_view && rt.log.enabled(Level::Debug) {
+            next_view = at + 1;
+            if rt.connections.refresh_town(id, &mut visible) {
+                let nearby = visible.map(|(_, actor)| actor.character);
+                rt.log.emit(Level::Debug, "town_visibility", move || {
+                    json!({"connection":id,"channel":channel,"nearby_character":nearby})
+                });
+            }
+        }
         // Winsock may leave a pending read blocked after shutdown. Even an idle
         // socket must periodically notice that the runtime retired its binding.
-        let wake = if session.deadline().is_some() {
+        let wake = if session.deadline().is_some_and(|due| due <= at.saturating_add(1)) {
             Duration::from_millis(100)
         } else {
             Duration::from_secs(1)
         };
         #[cfg(debug_assertions)]
-        let wake = if let Some(lab) = &rt.lab {
+        let wake = if let Some(lab) = lab {
             if session.account_id().is_some()
                 && let Some((key, packets)) = rt
                     .connections
@@ -128,7 +165,10 @@ pub(super) fn serve(
             &mut session,
             |s| {
                 let began = Instant::now();
-                let result = observe(|| s.dispatch(&rt.app, op, seq, &body, now()));
+                let result = observe(|| s.dispatch(app, op, seq, &body, now()));
+                if result.0.is_ok() {
+                    publish(s);
+                }
                 timing.handler = began.elapsed();
                 result
             },
@@ -142,7 +182,7 @@ pub(super) fn serve(
         )?;
         // 登录必须先取得账号绑定，再让实验接口看到新连接。
         #[cfg(debug_assertions)]
-        let (result, experiment) = match (&rt.lab, result) {
+        let (result, experiment) = match (lab, result) {
             (Some(lab), Ok(packets)) if session.account_id().is_some() => {
                 let (packets, key) = rt
                     .connections
@@ -177,7 +217,7 @@ pub(super) fn serve(
         requests.finish(reader.packet_type(), op, seq, &body, state, timing);
         sent?;
         #[cfg(debug_assertions)]
-        if let (Some(lab), Some(key)) = (&rt.lab, experiment) {
+        if let (Some(lab), Some(key)) = (lab, experiment) {
             lab.sent(&key);
         }
     }

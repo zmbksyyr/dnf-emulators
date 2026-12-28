@@ -50,22 +50,40 @@ impl ItemCatalog {
 
 }
 
+fn gem_fields(tokens: &[Token]) -> Option<HashMap<String, &[Token]>> {
+    let mut fields = HashMap::new();
+    for (tag, values) in sections(tokens) {
+        let tag = tag.to_ascii_lowercase();
+        let unique = match tag.as_str() {
+            "[expiration date]" => return None,
+            "[usable period]" | "[daily delete item]" | "[weekly delete item]"
+            | "[monthly delete]" | "[fatiguetime monthly delete]" => {
+                if !permanent_period(Some(values)) {
+                    return None;
+                }
+                true
+            }
+            "[stack limit]" | "[usable job]" | "[usable first growtype]"
+            | "[minimum level]" | "[stackable type]" | "[rune option]" => true,
+            _ => false,
+        };
+        if fields.insert(tag, values).is_some() && unique {
+            return None;
+        }
+    }
+    Some(fields)
+}
+
 fn guardian_gem(id: u32, tokens: &[Token]) -> Option<ItemDefinition> {
-    let fields: HashMap<_, _> = sections(tokens).collect();
+    let fields = gem_fields(tokens)?;
     let field = |key| fields.get(key).copied().unwrap_or_default();
     if text(field("[stackable type]").first(), 6)? != "[flag gem]"
         || integer(field("[stackable type]").get(1))? != 0
-        || [
-            "[expiration date]",
-            "[usable period]",
-            "[daily delete item]",
-        ]
-        .into_iter()
-        .any(|tag| !field(tag).is_empty())
     {
         return None;
     }
-    let max_stack = u32::try_from(integer(field("[stack limit]").first())?).ok()?;
+    let [limit] = field("[stack limit]") else { return None };
+    let max_stack = u32::try_from(integer(Some(limit))?).ok()?;
     if max_stack == 0 {
         return None;
     }
@@ -73,11 +91,13 @@ fn guardian_gem(id: u32, tokens: &[Token]) -> Option<ItemDefinition> {
         template: id,
         name: format!("守护珠 {id}"),
         max_stack,
+        epic_period_days: None,
         equipment_slot: None,
         fame: 0,
         enhancement_fame_rarity: None,
         enhancement_grade: None,
         reinforcement_discount: None,
+        kill_experience_bp: 0,
         amplification_discount: None,
         reinforcement_blocked: false,
         forging_blocked: false,
@@ -122,19 +142,10 @@ fn guardian_gem(id: u32, tokens: &[Token]) -> Option<ItemDefinition> {
 }
 
 fn rune_definition(id: u32, tokens: &[Token], jobs: &Arc<Jobs>) -> Option<ItemDefinition> {
-    let fields: HashMap<_, _> = sections(tokens)
-        .map(|(tag, values)| (tag.to_ascii_lowercase(), values))
-        .collect();
+    let fields = gem_fields(tokens)?;
     let field = |tag| fields.get(tag).copied().unwrap_or_default();
     if text(field("[stackable type]").first(), 6)? != "[rune]"
         || integer(field("[stackable type]").get(1))? != 0
-        || [
-            "[expiration date]",
-            "[usable period]",
-            "[daily delete item]",
-        ]
-        .into_iter()
-        .any(|tag| !field(tag).is_empty())
     {
         return None;
     }
@@ -149,14 +160,23 @@ fn rune_definition(id: u32, tokens: &[Token], jobs: &Arc<Jobs>) -> Option<ItemDe
         "secondpact" => 5,
         _ => return None,
     };
-    let allowed_jobs = field("[usable job]")
-        .iter()
-        .map(|token| {
-            jobs.labels
-                .get(&text(Some(token), 6)?.to_ascii_lowercase())
-                .copied()
-        })
-        .collect::<Option<Vec<_>>>()?;
+    let max_stack = match fields.get("[stack limit]").copied() {
+        None => 1,
+        Some([value]) => u32::try_from(integer(Some(value))?).ok().filter(|&n| n > 0)?,
+        _ => return None,
+    };
+    let declared_jobs = field("[usable job]");
+    let mut allowed_jobs = Vec::new();
+    for token in declared_jobs {
+        let job = text(Some(token), 6)?.to_ascii_lowercase();
+        if job == "[all]" {
+            if declared_jobs.len() != 1 {
+                return None;
+            }
+        } else {
+            allowed_jobs.push(*jobs.labels.get(&job)?);
+        }
+    }
     let grows = field("[usable first growtype]")
         .iter()
         .map(|token| u8::try_from(integer(Some(token))?).ok())
@@ -169,12 +189,14 @@ fn rune_definition(id: u32, tokens: &[Token], jobs: &Arc<Jobs>) -> Option<ItemDe
     Some(ItemDefinition {
         template: id,
         name,
-        max_stack: 1,
+        max_stack,
+        epic_period_days: None,
         equipment_slot: None,
         fame: 0,
         enhancement_fame_rarity: None,
         enhancement_grade: None,
         reinforcement_discount: None,
+        kill_experience_bp: 0,
         amplification_discount: None,
         reinforcement_blocked: false,
         forging_blocked: false,
@@ -226,4 +248,79 @@ fn rune_definition(id: u32, tokens: &[Token], jobs: &Arc<Jobs>) -> Option<ItemDe
             fusion_part: None,
         })),
     })
+}
+
+#[test]
+fn permanent_runes_and_guardian_gems_reject_expiration_rules() {
+    let tag = |name: &str| Token { kind: 3, value: 0, text: Some(name.into()) };
+    let word = |name: &str| Token { kind: 6, value: 0, text: Some(name.into()) };
+    let int = |value| Token { kind: 0, value, text: None };
+    let jobs = Arc::new(Jobs::default());
+    let gem = [tag("[stackable type]"), word("[flag gem]"), int(0)];
+    let rune = [
+        tag("[stackable type]"), word("[rune]"), int(0),
+        tag("[rune option]"), word("Terracotta"),
+    ];
+    let common = [tag("[minimum level]"), int(1), tag("[stack limit]"), int(1)];
+    let check = |extra: &[Token], expected| {
+        let script = |base: &[Token]| [base, common.as_slice(), extra].concat();
+        assert_eq!(guardian_gem(90001, &script(&gem)).is_some(), expected, "{extra:?}");
+        assert_eq!(rune_definition(91002, &script(&rune), &jobs).is_some(), expected, "{extra:?}");
+    };
+    check(&[], true);
+    check(&[tag("[expiration date]"), int(0)], false);
+    for field in ["[usable period]", "[daily delete item]", "[weekly delete item]",
+        "[monthly delete]", "[fatiguetime monthly delete]"] {
+        check(&[tag(field), int(0)], true);
+        check(&[tag(field), int(1)], false);
+        check(&[tag(field), word("0")], false);
+        check(&[tag(field), int(1), tag(field), int(0)], false);
+    }
+}
+
+#[test]
+fn rune_stack_limit_and_jobs_preserve_branch_level_and_color() {
+    let tag = |name: &str| Token { kind: 3, value: 0, text: Some(name.into()) };
+    let word = |name: &str| Token { kind: 6, value: 0, text: Some(name.into()) };
+    let int = |value| Token { kind: 0, value, text: None };
+    let jobs = Arc::new(Jobs {
+        labels: HashMap::from([("[archer]".into(), 16)]),
+        ..Default::default()
+    });
+    let parse = |extra: &[Token]| {
+        let mut tokens = vec![
+            tag("[stackable type]"), word("[rune]"), int(0),
+            tag("[rune option]"), word("Guardians"),
+            tag("[minimum level]"), int(95),
+            tag("[usable first growtype]"), int(3),
+        ];
+        tokens.extend_from_slice(extra);
+        rune_definition(810001, &tokens, &jobs)
+    };
+    let limited = parse(&[tag("[usable job]"), word("[Archer]")]).unwrap();
+    assert_eq!(limited.max_stack, 1);
+    assert!(limited.can_wear(95, 16, 3, |_| false));
+    assert!(!limited.can_wear(95, 1, 3, |_| false));
+    let all = parse(&[
+        tag("[stack limit]"), int(20), tag("[usable job]"), word("[ALL]"),
+    ]).unwrap();
+    assert_eq!((all.max_stack, all.rune_color), (20, Some(3)));
+    assert!(all.can_wear(95, 1, 3, |_| false));
+    assert!(!all.can_wear(94, 1, 3, |_| false));
+    assert!(!all.can_wear(95, 1, 2, |_| false));
+
+    for invalid in [
+        vec![tag("[stack limit]")],
+        vec![tag("[stack limit]"), int(0)],
+        vec![tag("[stack limit]"), int(-1)],
+        vec![tag("[stack limit]"), word("2")],
+        vec![tag("[stack limit]"), int(2), int(3)],
+        vec![tag("[stack limit]"), int(2), tag("[Stack Limit]"), int(3)],
+        vec![tag("[usable job]"), word("[unknown]")],
+        vec![tag("[usable job]"), word("[all]"), word("[archer]")],
+        vec![tag("[usable job]"), word("[archer]"), tag("[Usable Job]"), word("[all]")],
+        vec![tag("[usable first growtype]"), int(1)],
+    ] {
+        assert!(parse(&invalid).is_none(), "{invalid:?}");
+    }
 }

@@ -8,7 +8,7 @@ const DEATH_RETURN_SECONDS: u64 = 11;
 
 impl Run {
     pub fn start(id: u64, now: u64, dungeon: &SoloDungeon, difficulty: u8) -> Result<Self> {
-        ensure!(difficulty <= dungeon.maximum_difficulty(), "副本难度不可用");
+        ensure!(dungeon.allows_difficulty(difficulty), "副本难度不可用");
         let mut run = Self::new(id, now, dungeon);
         run.difficulty = difficulty;
         Ok(run)
@@ -71,6 +71,21 @@ impl Run {
         self.loaded && self.settled && self.cleared.is_some()
     }
 
+    /// 重登后可能在 C37 前再次断开，加载确认只属于本次连接。
+    pub fn settled_in_last_room(&self, dungeon: &SoloDungeon) -> bool {
+        self.settled
+            && self.cleared.is_some()
+            && !self.dead
+            && self.dungeon == dungeon.id
+            && self.maze == Some(dungeon.maze)
+            && dungeon.rooms.len().checked_sub(1) == Some(self.room)
+            && dungeon.rooms.last().is_some_and(|room| {
+                self.map == room.final_map()
+                    && (!room.return_to_original || self.restored)
+                    && self.room_cleared(self.current_monsters(room))
+            })
+    }
+
     pub fn require_new_settlement(&self, next: &Self) -> Result<()> {
         ensure!(
             self.loaded
@@ -78,6 +93,7 @@ impl Run {
                 && self.cleared.is_some()
                 && next.can_confirm_result()
                 && self.cleared == next.cleared
+                && self.experience.clear_potion_bp == next.experience.clear_potion_bp
                 && self.id == next.id
                 && self.dungeon == next.dungeon
                 && self.maze == next.maze,
@@ -115,7 +131,17 @@ fn solo_revival_deadline_and_repeat_settlement_follow_run_state() -> Result<()> 
     let key = run.keys()[0];
     run.kill(&dungeon, key, 15, true, false)?;
     let cleared = run.clone();
+    assert!(!run.settled_in_last_room(&dungeon));
     assert_eq!(run.settle(&dungeon)?, 15);
+    assert!(run.settled_in_last_room(&dungeon));
+    let mut resumed = run.clone();
+    resumed.resume(&dungeon, 17)?;
+    assert!(!resumed.loaded && resumed.settled_in_last_room(&dungeon));
+    resumed.dead = true;
+    assert!(!resumed.settled_in_last_room(&dungeon));
+    resumed.dead = false;
+    resumed.killed.clear();
+    assert!(!resumed.settled_in_last_room(&dungeon));
     cleared.require_new_settlement(&run)?;
     assert_eq!(run.settle(&dungeon)?, 15);
     assert!(run.require_new_settlement(&run).is_err());

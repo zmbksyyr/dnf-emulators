@@ -180,7 +180,12 @@ fn line(instance: &str, at: u64, level: Level, event: &str, mut row: Value) -> V
     if let Some(fields) = row.as_object_mut() {
         fields.retain(|_, v| !v.is_null());
     }
-    if level >= Level::Info && (row["outcome"] == "handled" || row["outcome"] == "silent") {
+    if level >= Level::Info
+        && matches!(
+            row["outcome"].as_str(),
+            Some("handled" | "silent" | "compatibility")
+        )
+    {
         if let Some(fields) = row.as_object_mut() {
             fields.remove("source");
             fields.remove("line");

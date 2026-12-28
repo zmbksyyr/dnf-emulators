@@ -1,4 +1,29 @@
 use super::*;
+
+#[test]
+fn compatibility_only_for_successful_fixed_replies_without_changes() {
+    let app = app();
+    let mut s = crate::ClientSession::new(11, 33102);
+    for (op, body, expected) in [
+        (637, &[][..], "rejected"),
+        (1554, &[], "compatibility"),
+        (1, b"\x05\0\0\x0010001", "handled"),
+        (637, &[], "compatibility"),
+        (143, &[], "compatibility"),
+        (1959, &[], "handled"),
+        (217, &[], "silent"),
+    ] {
+        let before = s.log_context();
+        let (result, facts) = crate::diagnostics::observe(|| s.dispatch(&app, op, op, body, 0));
+        let log = s.request_log(before, op, facts, result.unwrap().is_empty());
+        assert_eq!(log.outcome, expected, "C{op}");
+        assert_eq!(
+            log.facts.operation == Some("fixed_reply"),
+            expected == "compatibility"
+        );
+    }
+}
+
 #[test]
 fn native_handshake_probes_do_not_emit_unsolicited_errors() {
     let app = app();

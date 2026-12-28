@@ -5,6 +5,7 @@ mod dungeons;
 mod equipment;
 mod inventory;
 mod legions;
+mod mainline;
 mod settings;
 mod shared_materials;
 mod skills;
@@ -39,7 +40,7 @@ pub(crate) fn login(app: &App, ch: u8, slot: u16) -> (Session, Vec<Packet>) {
     let selected = dispatch(app, &mut s, 4, &slot.to_le_bytes());
     assert_eq!(
         selected.iter().find(|p| p.id == 1370).unwrap().body,
-        110u32.to_le_bytes()
+        if s.role.as_ref().unwrap().created { 0u32 } else { 110u32 }.to_le_bytes()
     );
     let v = dispatch(app, &mut s, 666, &[]);
     (s, v)

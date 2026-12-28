@@ -12,6 +12,7 @@ use wire::{
     Packet, a, checked,
     island::{card_ack, party, party_header, room, status, vitals},
     n,
+    parsers::legions::party_fields,
     town::{Location, book, dungeon, permission, scene},
     u16at, u32at,
 };
@@ -21,6 +22,10 @@ pub(crate) fn island_location(spawn: resources::TownSpawn) -> Location {
 }
 
 impl Session {
+    fn island_return(&self, op: u16, body: &[u8]) -> bool {
+        self.scene == Scene::Island && (op == 42 || op == 72 && body.first() == Some(&1))
+    }
+
     pub(crate) fn island_request(
         &mut self,
         op: u16,
@@ -34,15 +39,36 @@ impl Session {
         let camp = c.island_entrance.camp;
         let at_recruit = (self.loc.town, self.loc.area) == (recruit.town, recruit.area);
         let at_camp = (self.loc.town, self.loc.area) == (camp.town, camp.area);
+        if !self.island_admitted {
+            // 失去准入后只收尾当前已经恢复的队伍，不触碰选角后尚未恢复的检查点。
+            if self.island.stage == Stage::Recruiting {
+                return Ok(None);
+            }
+            let cleanup = matches!(
+                (self.scene, op),
+                (Scene::Town, 13 | 2044) | (Scene::Island, 2044)
+            );
+            if !cleanup && !self.island_return(op, b) {
+                // 在候战区，已有队伍的零号入口不能落到修炼场的同值入口。
+                ensure!(
+                    !(op == 15 && self.scene == Scene::Town && at_camp && u32at(b, 0)? == 0),
+                    "不满足作战入场资格"
+                );
+                return Ok(None);
+            }
+        }
         let s = &mut self.island;
         let out = match op {
             12 if self.scene == Scene::Town && at_recruit => {
+                ensure!(self.pending_island.is_none(), "请重选角色恢复已有作战队伍");
                 ensure!(
                     self.island_fame >= c.island_required_fame(0),
                     "名望不足以创建作战队伍"
                 );
-                let p = party(actor, b)?;
+                let fields = party_fields(b)?;
                 s.recruit()?;
+                s.recruitment = Some(fields);
+                let p = party(actor, s.recruitment.as_ref())?;
                 self.loc = island_location(c.island_entrance.camp);
                 let mut v = vec![a(12, [1]), p, n(11, [0]), n(26, [0]), vitals(actor)];
                 v.extend(crate::projection::towns::location(self.loc, actor));
@@ -173,6 +199,7 @@ impl Session {
                             || u32at(b, 17)? as usize == s.cleared),
                     "无效场次"
                 );
+                crate::diagnostics::route("echo_reply");
                 let mut ack = vec![1, 0, 0, 0, 0];
                 ack.extend(&b[13..22]);
                 vec![a(op, ack), n(2262, [0; 140]), status(s, c)]
@@ -240,6 +267,7 @@ impl Session {
                 vec![a(op, [1]), status(s, c)]
             }
             69 | 70 if self.scene == Scene::Island && s.stage == Stage::Cleared => {
+                crate::diagnostics::route("fixed_reply");
                 let mut ack = vec![1];
                 if op == 70 {
                     ack.extend([255; 16]);
@@ -258,6 +286,7 @@ impl Session {
                     a(op, [1, b[0], b[1]])
                 };
                 if op == 72 && b[0] == 2 {
+                    crate::diagnostics::route("echo_reply");
                     return Ok(Some(vec![ack]));
                 }
                 s.camp(c)?;
@@ -265,7 +294,8 @@ impl Session {
                 self.loc = island_location(c.island_entrance.camp);
                 let mut v = vec![ack, scene(actor, 0)];
                 v.extend(crate::projection::towns::location(self.loc, actor));
-                v.extend([permission(c, true), book(r, c)?, status(s, c)]);
+                let allowed = self.island_admitted && self.island_fame >= c.island_required_fame(0);
+                v.extend([permission(c, allowed), book(r, c)?, status(s, c)]);
                 if s.stage == Stage::Picking {
                     v.push(card_ack(s, 1, now + u64::from(c.select_seconds)))
                 }
@@ -282,9 +312,8 @@ impl Session {
         if self.island.stage == Stage::Recruiting {
             return Ok(vec![]);
         }
-        let form = [1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 16, 1, 0, 0];
         let mut v = vec![
-            party(id, &form)?,
+            party(id, self.island.recruitment.as_ref())?,
             n(11, [0]),
             n(26, [0]),
             vitals(id),
@@ -297,39 +326,28 @@ impl Session {
     }
 }
 
-impl Session {
-    pub fn recover(&mut self, mut run: Island, c: &Catalog) -> Result<()> {
-        run.validate_checkpoint(c)?;
-        if run.stage == Stage::Recruiting {
-            return Ok(());
-        }
-        self.loc = island_location(c.island_entrance.camp);
-        if matches!(run.stage, Stage::Loading | Stage::Fighting) {
-            run.retreat()?;
-        }
-        self.island = run;
-        Ok(())
-    }
-}
-
 impl App {
     pub(crate) fn prepare_island(
         &self,
         next: &mut Session,
         op: u16,
+        body: &[u8],
         entry: Option<&crate::handlers::characters::TownEntry>,
     ) -> Result<()> {
+        if let Some(entry) = entry
+            && next.saves_town_position()
+        {
+            return self.restore_town_position(next, entry);
+        }
         if next.channel == 91
-            && matches!(op, 12 | 15 | 42 | 666 | 2043 | 2045 | 2143)
+            && (matches!(op, 12 | 15 | 42 | 666 | 2043 | 2045 | 2143)
+                || next.island_return(op, body))
             && let Some(character) = next.selected
         {
-            let fresh;
+            let mut fresh = None;
             let entry = match entry {
                 Some(entry) => entry,
-                None => {
-                    fresh = self.town_entry(character)?;
-                    &fresh
-                }
+                None => fresh.insert(self.town_entry(character)?),
             };
             next.island_admitted = self.resources.catalog.island_entrance.allows(
                 entry.role.level,
@@ -337,6 +355,23 @@ impl App {
                 &entry.quests.active,
             );
             next.island_fame = entry.fame;
+            // 重查准入时让候选同场状态沿用同一次读取的等级和任务，失败随候选丢弃。
+            if let Some(entry) = fresh {
+                next.role = Some(entry.role);
+                next.town_quests = Some((entry.quests.completed, entry.quests.active).into());
+            } else if next.island_admitted
+                && let Some(run) = next.pending_island.take()
+            {
+                let c = &self.resources.catalog;
+                next.island = std::sync::Arc::unwrap_or_clone(run);
+                if matches!(
+                    next.island.stage,
+                    Stage::Loading | Stage::Fighting | Stage::Cleared
+                ) {
+                    next.island.camp(c)?;
+                }
+                next.loc = island_location(c.island_entrance.camp);
+            }
         }
         Ok(())
     }
@@ -352,11 +387,11 @@ impl App {
         if next.channel == 91 {
             if op == 4
                 && s.selected.is_none()
-                && let Some(run) = self.db.resume(next.selected.context("missing actor")?)?
+                && let Some(mut run) = self.db.resume(next.selected.context("missing actor")?)?
             {
-                next.recover(run, &self.resources.catalog)?;
-                if next.island.stage == game::legions::Stage::Cleared {
-                    next.island.camp(&self.resources.catalog)?
+                run.validate_checkpoint(&self.resources.catalog)?;
+                if run.stage != Stage::Recruiting {
+                    next.pending_island = Some(run.into());
                 }
             }
             if op == 666 && s.scene == Scene::Selection && next.scene == Scene::Town {

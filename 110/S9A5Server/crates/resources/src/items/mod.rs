@@ -12,6 +12,8 @@ pub const MEDAL_WORN_SLOT: u8 = 35;
 pub const INITIAL_WAREHOUSE_CAPACITY: u16 = 8;
 pub const MAX_WAREHOUSE_CAPACITY: u16 = 264;
 pub const WAREHOUSE_CAPACITY_STEP: u16 = 16;
+pub const BAG_CONSUMABLE_SLOTS: std::ops::Range<u16> = 64..120;
+pub const BAG_MATERIAL_SLOTS: std::ops::Range<u16> = 120..176;
 
 mod jade;
 mod snapshot;
@@ -26,10 +28,14 @@ pub struct ItemDefinition {
     pub template: u32,
     pub name: String,
     pub max_stack: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epic_period_days: Option<std::num::NonZeroU16>,
     #[serde(default)]
     pub equipment_slot: Option<u8>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub fame: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub kill_experience_bp: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enhancement_fame_rarity: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -202,6 +208,18 @@ pub struct EnchantBead {
     pub cooldown_group: Option<u16>,
 }
 
+impl EnchantBead {
+    pub fn allows_slot(
+        &self, equipment: &ItemDefinition, worn: Option<u8>, can_equip: impl FnOnce(u8) -> bool,
+    ) -> bool {
+        let Some(slot) = equipment.equipment_slot else { return false };
+        !equipment.is_avatar() && !equipment.is_creature() && self.slots.contains(&slot)
+            && worn.is_none_or(|actual| {
+                actual == slot || (slot == 0 && actual == OFFHAND_WORN_SLOT && can_equip(actual))
+            })
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SocketMaterial {
@@ -255,10 +273,21 @@ pub fn shared_material_template(slot: u16) -> Option<u32> {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct UseRecipe {
-    pub reward: crate::quests::milestones::RewardItem,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maximum_level: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clear_boost: Option<ClearBoost>,
+    // 原生恢复品没有背包产物，调试配方仍须指定产物。
+    pub reward: Option<crate::quests::milestones::RewardItem>,
     pub cooldown_group: u32,
     pub cooldown_seconds: u32,
     pub scene: UseScene,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+pub struct ClearBoost {
+    pub basis_points: u32,
+    pub seconds: u32,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -357,6 +386,20 @@ impl ItemDefinition {
             && !self.is_creature()
     }
 
+    pub fn is_fusion_stone(&self) -> bool {
+        self.client_equipment.is_some()
+            && self.max_stack == 1
+            && self.pvf_wear.as_ref().is_some_and(|wear| wear.fusion_part.is_some())
+    }
+
+    pub fn npc_purchase_equipment(&self) -> bool {
+        self.ordinary_shop_equipment() || self.buy_price.is_some() && self.is_fusion_stone()
+    }
+
+    pub fn npc_sale_equipment(&self) -> bool {
+        self.ordinary_shop_equipment() || self.equipment_sale.is_some() && self.is_fusion_stone()
+    }
+
     pub fn is_medal(&self) -> bool {
         self.equipment_slot == Some(32) && self.client_equipment.is_some()
     }
@@ -427,10 +470,29 @@ impl ItemDefinition {
     }
 }
 
+#[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
+pub(crate) struct EquipmentCreation {
+    pub template: u32,
+    pub grade: u32,
+    pub rarity: u8,
+    pub weight: u32,
+    pub plain: bool,
+}
+
 #[derive(Default)]
-pub struct ItemCatalog(BTreeMap<u32, ItemDefinition>, BTreeMap<u32, u32>, growth::Curves, BTreeMap<u32, u32>);
+pub struct ItemCatalog(
+    BTreeMap<u32, ItemDefinition>,
+    BTreeMap<u32, u32>,
+    growth::Curves,
+    BTreeMap<u32, u32>,
+    Vec<EquipmentCreation>,
+);
 
 impl ItemCatalog {
+    pub(crate) fn equipment_creations(&self) -> &[EquipmentCreation] {
+        &self.4
+    }
+
     pub fn get(&self, id: u32) -> Result<&ItemDefinition> {
         self.0.get(&id).with_context(|| format!("未知物品 {id}"))
     }
@@ -475,11 +537,13 @@ impl ItemCatalog {
                 template,
                 name,
                 max_stack: 1,
+                epic_period_days: None,
                 equipment_slot: Some(0),
                 fame: source.map_or(0, |item| item.fame),
                 enhancement_fame_rarity: source.and_then(|item| item.enhancement_fame_rarity),
                 enhancement_grade: source.and_then(|item| item.enhancement_grade),
                 reinforcement_discount: None,
+                kill_experience_bp: 0,
                 amplification_discount: None,
                 reinforcement_blocked: source.is_some_and(|item| item.reinforcement_blocked),
                 forging_blocked: source.is_some_and(|item| item.forging_blocked),

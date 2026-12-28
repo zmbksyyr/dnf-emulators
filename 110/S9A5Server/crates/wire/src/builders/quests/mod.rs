@@ -18,10 +18,23 @@ pub fn acknowledgment(op: u16, quest: u16, remaining: u32) -> Packet {
 }
 
 pub fn collection_claim(quest: u16, consumed: &[(u16, u32)]) -> Result<Packet> {
+    item_claim(quest, 0, consumed)
+}
+
+pub fn delivery_claim(quest: u16, consumed: &[(u16, u32)]) -> Result<Packet> {
+    item_claim(quest, 25, consumed)
+}
+
+pub fn delivery_remaining(missing: u32, met: bool) -> u32 {
+    missing.min(0x1ff) | (u32::from(!met || missing != 0) << 9)
+}
+
+fn item_claim(quest: u16, condition: u8, consumed: &[(u16, u32)]) -> Result<Packet> {
     let mut body = vec![1];
     body.extend(quest.to_le_bytes());
-    // A34 type 0 reads EXP, then a list of 7-byte consumption rows.
-    body.extend([0; 5]);
+    // A34 的 0 和 25 都读取 EXP、数量及每条 7 字节的消耗记录。
+    body.push(condition);
+    body.extend([0; 4]);
     body.push(u8::try_from(consumed.len())?);
     for &(slot, quantity) in consumed {
         ensure!(
@@ -39,6 +52,27 @@ pub fn collection_claim(quest: u16, consumed: &[(u16, u32)]) -> Result<Packet> {
 pub fn range_claim(quest: u16) -> Packet {
     let [lo, hi] = quest.to_le_bytes();
     a(34, [1, lo, hi, 64, 0, 0, 0, 0, 0, 0])
+}
+
+pub fn cinematic_claim(quest: u16) -> Packet {
+    let [lo, hi] = quest.to_le_bytes();
+    a(34, [1, lo, hi, 65, 0, 0, 0, 0, 0, 0])
+}
+
+pub fn use_item_claim(quest: u16) -> Packet {
+    let [lo, hi] = quest.to_le_bytes();
+    a(34, [1, lo, hi, 5, 0, 0, 0, 0, 0, 0])
+}
+
+pub fn question_claim(quest: u16) -> Packet {
+    let [lo, hi] = quest.to_le_bytes();
+    a(34, [1, lo, hi, 42, 0, 0, 0, 0, 0, 0])
+}
+
+pub fn hunt_claim(quest: u16, enemy: bool) -> Packet {
+    let [lo, hi] = quest.to_le_bytes();
+    let condition = if enemy { 6 } else { 2 };
+    a(34, [1, lo, hi, condition, 0, 0, 0, 0, 0, 0])
 }
 
 pub fn awakened(quest: u16, role: &game::Role, experience: u32) -> Result<Packet> {

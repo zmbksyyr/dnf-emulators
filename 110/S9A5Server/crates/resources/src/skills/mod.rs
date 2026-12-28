@@ -19,6 +19,8 @@ pub struct Skill {
     pub fitness: Vec<i32>,
     pub second: Vec<i32>,
     pub prices: Vec<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discount_quest: Option<u16>,
     pub discounts: Vec<i32>,
     pub needs: Vec<(u16, u8)>,
 }
@@ -43,7 +45,7 @@ impl Skill {
         };
         base.max(extra).min(self.max)
     }
-    pub fn price(&self, rank: u8, stage: u8) -> Result<i32> {
+    pub fn price(&self, rank: u8, eligible: bool) -> Result<i32> {
         ensure!(rank > 0, "invalid rank");
         let i = usize::from(rank - 1);
         let price = *self
@@ -51,7 +53,7 @@ impl Skill {
             .get(i)
             .or(self.prices.last())
             .context("missing skill price")?;
-        let discount = if !self.tp && stage == 3 {
+        let discount = if !self.tp && eligible {
             self.discounts
                 .get(i)
                 .or(self.discounts.last())
@@ -60,7 +62,8 @@ impl Skill {
         } else {
             0
         };
-        Ok((price - discount).max(0))
+        ensure!(discount >= 0, "技能 SP 减免不能为负");
+        Ok(price.saturating_sub(discount).max(0))
     }
 }
 
@@ -129,11 +132,34 @@ pub(crate) fn skill_paths(list: &str) -> Result<Vec<(u16, String)>> {
         .collect()
 }
 
+fn sp_discount(rows: &[(String, String)]) -> Result<(Option<u16>, Vec<i32>)> {
+    let mut definitions = rows.iter().filter(|(key, _)| key == "[sp discount quest]");
+    let Some((_, value)) = definitions.next() else {
+        return Ok((None, vec![]));
+    };
+    // 部分技能重复声明同一项，既不叠加减免，也不把冲突条件当作等价。
+    ensure!(
+        definitions.all(|(_, other)| other.split_whitespace().eq(value.split_whitespace())),
+        "SP 折扣任务定义冲突"
+    );
+    // 首项是任务编号，不能跳过无效字段后将减免额当作编号。
+    let mut fields = value.split_whitespace();
+    let quest = fields
+        .next()
+        .context("缺少 SP 折扣任务编号")?
+        .parse::<u16>()?;
+    ensure!((1..40000).contains(&quest), "SP 折扣任务编号越界");
+    let amounts = fields.map(str::parse).collect::<Result<Vec<i32>, _>>()?;
+    ensure!(
+        !amounts.is_empty() && amounts.iter().all(|&n| n >= 0),
+        "无效的 SP 减免额"
+    );
+    Ok((Some(quest), amounts))
+}
 
 pub(crate) fn load(source: &mut impl ScriptSource, skill_list: &str) -> Result<BTreeMap<u16, Skill>> {
     let mut skills = BTreeMap::new();
-    let list = source.text(skill_list)?;
-    for (id, path) in skill_paths(&list)? {
+    for (id, path) in source.skill_paths(skill_list)? {
         let rows = sections(&source.text(&path)?);
         let mut closed = String::new();
         let ordinary: Vec<_> = rows
@@ -159,10 +185,8 @@ pub(crate) fn load(source: &mut impl ScriptSource, skill_list: &str) -> Result<B
         let rows = ordinary.as_slice();
         let ints = |key| vals(tag(rows, key));
         let tp = number(rows, "[feature skill type]", 0) != 0;
-        let mut discounts = ints("[sp discount quest]");
-        if !discounts.is_empty() {
-            discounts.remove(0);
-        }
+        let (discount_quest, discounts) = sp_discount(rows)
+            .with_context(|| format!("技能 {id} 的 SP 折扣定义无效，来源 {path}"))?;
         let skill = Skill {
             command: if number(rows, "[command customizing]", 1) == 1
                 && !tag(rows, "[type]").eq_ignore_ascii_case("`[passive]`")
@@ -187,6 +211,7 @@ pub(crate) fn load(source: &mut impl ScriptSource, skill_list: &str) -> Result<B
             } else {
                 "[purchase cost]"
             }),
+            discount_quest,
             discounts,
             needs: ints("[pre required skill]")
                 .as_chunks::<2>()
@@ -199,3 +224,6 @@ pub(crate) fn load(source: &mut impl ScriptSource, skill_list: &str) -> Result<B
     }
     Ok(skills)
 }
+
+#[cfg(test)]
+mod tests;

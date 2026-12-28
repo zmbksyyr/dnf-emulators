@@ -26,17 +26,48 @@ impl App {
             || op == 18 && self.shared_materials && session.scene == Scene::Training)
             && let Some(id) = session.selected
         {
-            let assets = self.db.assets(id)?;
-            let role = self.db.get(id)?;
+            if op == 18
+                && session.scene == Scene::Training
+                && let Ok(ack) = wire::town::crystals(body)
+            {
+                crate::diagnostics::route("training_crystals");
+                return Ok(vec![ack]);
+            }
+            let discard = (op == 18)
+                .then(|| wire::discard::DiscardRequest::parse(body))
+                .transpose()?;
+            let quests = &self.resources.quests.client_quests;
+            let (assets, role, progress) = if !quests.is_empty()
+                && discard.as_ref().is_some_and(|r| r.includes_quest_slots())
+            {
+                // 重传没有丢弃前的进度，按同一快照恢复当前背包和任务。
+                let (role, assets, states) = self.db.town_snapshot(id, quests.iter().copied())?;
+                let rows = self.active_quest_rows(&states, Some(&assets))?;
+                (assets, role, Some(wire::quests::active_progress(&rows)?))
+            } else {
+                (self.db.assets(id)?, self.db.get(id)?, None)
+            };
             let base = self.main_bag_template_for(&role)?;
             if op == wire::consumables::USE {
                 let request = wire::consumables::UseItem::parse(body)?;
+                let items = &self.resources.items;
                 packets.push(inventory::bag_slot_update(
                     request.slot,
                     request.source,
                     &assets,
-                    &self.resources.items,
+                    items,
                 )?);
+                // 来源可能已经耗尽或换槽，按请求中的客户端编号恢复配方产物。
+                let recipe = items
+                    .get(request.template)
+                    .ok()
+                    .into_iter()
+                    .chain(items.definitions())
+                    .find(|item| item.client_material == Some(request.template))
+                    .and_then(|item| item.use_recipe.as_ref());
+                if recipe.is_some_and(|recipe| recipe.reward.is_some()) {
+                    packets.push(inventory::main_inventory(base, &assets, items)?);
+                }
             } else if op == reinforcement::USE_TICKET {
                 packets.push(inventory::main_inventory(
                     base,
@@ -141,6 +172,8 @@ impl App {
                     packets.extend(self.equipment_actors(session, &assets, fame)?);
                 }
             } else if op == 19 {
+                use game::inventory::{BAG_EQUIPMENT_PAGE, Container};
+
                 let movement = BagMove::parse(body)?;
                 packets.extend(crate::projection::containers::movement(
                     &movement,
@@ -149,7 +182,15 @@ impl App {
                     &assets,
                     &self.resources.items,
                 )?);
-                if movement.changes_equipment() || movement.moves_shortcut() {
+                let from = (movement.from_list, movement.from);
+                let to = (movement.to_list, movement.to);
+                let ends = [
+                    inventory::position(from.0, from.1)?,
+                    inventory::position(to.0, to.1)?,
+                ];
+                let warehouse_shortcut = movement.uses_account_warehouse()
+                    && ends.iter().any(|p| p.container == Container::Shortcut);
+                if movement.changes_equipment() || movement.moves_shortcut() || warehouse_shortcut {
                     let fame = role.fame(
                         &self.resources.catalog,
                         &self.resources.items,
@@ -157,11 +198,27 @@ impl App {
                     );
                     packets.extend(self.equipment_actors(session, &assets, fame)?);
                 }
-                packets.extend(crate::projection::containers::restore_after_move(
-                    trade_locks::rows(&assets, 0),
-                    &assets,
-                    now,
+                let stored = trade_locks::rows(&assets, 0);
+                let current = trade_locks::rows(&assets, now);
+                packets.extend(crate::projection::containers::cleared_locks(
+                    &stored, &current,
                 ));
+                // 接收空格可能在前。按两端当前状态清除对侧旧标记，到期格已在上面处理。
+                if ends.iter().all(|p| match p.container {
+                    Container::Bag => p.slot < BAG_EQUIPMENT_PAGE,
+                    Container::Avatar
+                    | Container::Worn
+                    | Container::Warehouse
+                    | Container::AccountWarehouse => true,
+                    _ => false,
+                }) {
+                    for (slot, other) in [(from, to), (to, from)] {
+                        if stored.contains_key(&other) && !stored.contains_key(&slot) {
+                            packets.push(trade_locks::cleared(slot.0, slot.1));
+                        }
+                    }
+                }
+                packets.extend(trade_locks::snapshot(current));
             } else if matches!(op, trade_locks::LOCK..=trade_locks::CANCEL_UNLOCK) {
                 packets.push(trade_locks::Request::parse(op, body)?.refresh(&assets, now));
             } else if matches!(op, runes::MOUNT | runes::REMOVE) {
@@ -212,12 +269,33 @@ impl App {
                     &assets,
                     &self.resources.items,
                 )?);
-                if op == 18 {
+                if let Some(discard) = &discard {
                     packets.extend(crate::projection::containers::shared_updates(
-                        &wire::discard::DiscardRequest::parse(body)?,
+                        discard,
                         &assets,
                         &self.resources.items,
                     )?);
+                    // 原快捷格可能已空或换物，按请求中的客户端模板识别纹章。
+                    let items = &self.resources.items;
+                    let was_charm = |template| {
+                        let matches = |item: &resources::items::ItemDefinition| {
+                            item.client_equipment
+                                .is_some_and(|gear| gear.template == template)
+                        };
+                        if let Ok(item) = items.get(template)
+                            && (matches(item) || item.client_material == Some(template))
+                        {
+                            return item.charm;
+                        }
+                        items.definitions().any(|item| item.charm && matches(item))
+                    };
+                    if session.scene == Scene::Town
+                        && super::discarded_shortcuts(discard).any(was_charm)
+                    {
+                        let fame =
+                            role.fame(&self.resources.catalog, items, assets.fame_equipment());
+                        packets.extend(self.equipment_actors(session, &assets, fame)?);
+                    }
                 }
                 if op == 21
                     && let Some(vendor) = &self.resources.vendor
@@ -232,6 +310,7 @@ impl App {
                     &assets,
                     now,
                 ));
+                packets.extend(progress);
             }
         }
         Ok(packets)

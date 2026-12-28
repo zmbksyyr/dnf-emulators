@@ -42,6 +42,7 @@ pub(super) struct Fields<'a> {
     special_shop_cost: bool,
     repair: Vec<(&'static str, i32)>,
     fame: Option<i32>,
+    kill_experience_bp: Option<u32>,
     fame_addition: Option<i32>,
     fame_table: Option<(String, i32)>,
     fame_excluded: bool,
@@ -55,6 +56,8 @@ pub(super) struct Fields<'a> {
     enchant_blocked: bool,
     inheritance_blocked: bool,
     pub(super) growth_parent: Option<String>,
+    creation_rate: Option<u32>,
+    special_creation: bool,
 }
 
 fn lowercase(value: &str) -> Cow<'_, str> {
@@ -66,6 +69,21 @@ fn lowercase(value: &str) -> Cow<'_, str> {
 }
 
 impl<'a> Fields<'a> {
+    pub(super) fn creation(&self, template: u32) -> Option<EquipmentCreation> {
+        let weight = self.creation_rate.filter(|&weight| weight > 0)?;
+        let field = |key: Field| self.values[key as usize].as_deref().unwrap_or_default();
+        let kind = lowercase(text(field(EquipmentType).first(), 6)?);
+        if slot(&kind)?.0 != Category::Ordinary {
+            return None;
+        }
+        let ([grade], [rarity]) = (field(Grade), field(Rarity)) else { return None };
+        let grade = u32::try_from(integer(Some(grade))?).ok()?;
+        let rarity = u8::try_from(integer(Some(rarity))?).ok()?;
+        let plain = !self.unsupported && !self.special_creation
+            && matches!(field(AttachType), [mode] if text(Some(mode), 6) == Some("[free]"));
+        (grade > 0).then_some(EquipmentCreation { template, grade, rarity, weight, plain })
+    }
+
     pub(super) fn parse(tokens: &'a [Token]) -> Self {
         Self::parse_with(tokens, Cow::Borrowed)
     }
@@ -123,7 +141,18 @@ impl<'a> Fields<'a> {
             } else {
                 if blocks.is_empty() {
                     match (key, values) {
+                        ("[creation rate]", [value]) if fields.creation_rate.is_none() => {
+                            fields.creation_rate = Some(integer(Some(value)).unwrap_or_default().max(0) as u32);
+                        }
+                        ("[creation rate]", _) => fields.creation_rate = Some(0),
+                        ("[generation type]", _) => fields.special_creation = true,
+                        ("[random option]" | "[rental type]", values) => {
+                            fields.special_creation |= !matches!(values, [v] if integer(Some(v)) == Some(0));
+                        }
                         ("[fame value]", [value]) => fields.fame = integer(Some(value)),
+                        ("[exp advantage]", [value]) => {
+                            fields.kill_experience_bp = crate::dungeons::basis_points(value, 100);
+                        }
                         ("[add fame value]", [value]) => fields.fame_addition = integer(Some(value)),
                         ("[fame table]", [name, index]) => {
                             fields.fame_table = text(Some(name), 6)
@@ -244,6 +273,27 @@ impl<'a> Fields<'a> {
 }
 
 #[test]
+fn ordinary_creation_requires_one_explicit_rate_and_preserves_special_weight() {
+    let tag = |key: &str| Token { kind: 3, value: 0, text: Some(key.into()) };
+    let word = |key: &str| Token { kind: 6, value: 0, text: Some(key.into()) };
+    let int = |value| Token { kind: 0, value, text: None };
+    let mut script = vec![
+        tag("[equipment type]"), word("[weapon]"), int(0),
+        tag("[attach type]"), word("[free]"),
+        tag("[grade]"), int(5), tag("[rarity]"), int(1),
+    ];
+    assert!(Fields::parse(&script).creation(77).is_none());
+    script.extend([tag("[creation rate]"), int(375)]);
+    let entry = Fields::parse(&script).creation(77).unwrap();
+    assert_eq!((entry.grade, entry.rarity, entry.weight, entry.plain), (5, 1, 375, true));
+    script.extend([tag("[random option]"), int(1)]);
+    let entry = Fields::parse(&script).creation(77).unwrap();
+    assert_eq!((entry.weight, entry.plain), (375, false));
+    script.extend([tag("[creation rate]"), int(375)]);
+    assert!(Fields::parse(&script).creation(77).is_none());
+}
+
+#[test]
 fn equipment_fields_preserve_overrides_and_inheritance() {
     let tag = |key: &str| Token { kind: 3, value: 0, text: Some(key.into()) };
     let int = |value| Token { kind: 0, value, text: None };
@@ -265,6 +315,53 @@ fn equipment_fields_preserve_overrides_and_inheritance() {
     let chain = layers(&root, &sources).unwrap();
     assert_eq!(growth_field(&chain, &sources, Grade).unwrap(), [int(2)]);
     assert_eq!(growth_field(&chain, &sources, FixedOptionLevel).unwrap(), [int(4)]);
+}
+
+#[test]
+fn fusion_stone_npc_trade_requires_a_quote_for_each_direction() {
+    let tag = |key: &str| Token { kind: 3, value: 0, text: Some(key.into()) };
+    let word = |key: &str| Token { kind: 6, value: 0, text: Some(key.into()) };
+    let int = |value| Token { kind: 0, value, text: None };
+    let parse = |kind: &str, part: &str, price, value, special, rate| {
+        let mut tokens = vec![
+            tag("[equipment type]"), word(kind),
+            tag("[amalgamation part]"), word(part),
+            tag("[price]"), int(price), tag("[value]"), int(value),
+            tag("[durability]"), int(48),
+        ];
+        if special {
+            tokens.extend([tag("[coin price]"), int(1)]);
+        }
+        let root = Fields::parse(&tokens);
+        let sources = HashMap::new();
+        let chain = layers(&root, &sources)?;
+        definition(
+            810005, &chain, &sources, &Arc::new(Jobs::default()), &mut HashSet::new(),
+            None, &HashMap::new(), None, rate, &FameTables::new(), &Default::default(),
+        ).map(|(_, item)| item)
+    };
+    let stone = "[amalgamation stone]";
+    let both = parse(stone, "[coat]", 100, 80, false, Some(1000)).unwrap();
+    assert!(both.npc_purchase_equipment() && both.npc_sale_equipment());
+    assert_eq!(both.buy_price, Some(100));
+    assert_eq!(both.equipment_sale.unwrap().value, 80);
+    assert_eq!(both.client_equipment.unwrap().template, both.template);
+    assert_eq!(both.worn_slot(), None);
+    assert!(!both.ordinary_shop_equipment() && !both.can_wear(110, 0, 0, |_| true));
+
+    for (price, value, special, rate, buy, sell) in [
+        (100, 0, false, Some(1000), true, false),
+        (100, 80, false, None, true, false),
+        (0, 80, false, Some(1000), false, true),
+        (100, 80, true, Some(1000), false, true),
+        (0, 0, false, Some(1000), false, false),
+    ] {
+        let item = parse(stone, "[weapon]", price, value, special, rate).unwrap();
+        assert_eq!((item.npc_purchase_equipment(), item.npc_sale_equipment()), (buy, sell));
+    }
+    assert!(parse(stone, "[charm]", 100, 80, false, Some(1000)).is_none());
+    let charm = parse("[charm]", "[coat]", 100, 80, false, Some(1000)).unwrap();
+    assert!(!charm.is_fusion_stone() && !charm.npc_purchase_equipment() && !charm.npc_sale_equipment());
 }
 
 fn item_fame(chain: &[&Fields], tables: &FameTables) -> u32 {
@@ -431,8 +528,13 @@ pub(super) fn definition(
         values if category == Category::Ordinary && values.len() == 12 => {
             let level = match growth_values(FixedOptionLevel) {
                 [] => 1,
-                [level] => u8::try_from(integer(Some(level))?).ok().filter(|&level| level > 0)?,
-                levels if levels.len() == 4 && levels.iter().all(|level| integer(Some(level)) == Some(1)) => 1,
+                [first, rest @ ..] if matches!(rest.len(), 0 | 3) => {
+                    let level = integer(Some(first))?;
+                    if level <= 0 || rest.iter().any(|value| integer(Some(value)) != Some(level)) {
+                        return None;
+                    }
+                    u8::try_from(level).ok()?
+                }
                 _ => return None,
             };
             if level > 1 {
@@ -616,8 +718,10 @@ pub(super) fn definition(
             template: id,
             name,
             max_stack: 1,
+            epic_period_days: None,
             equipment_slot: (!matches!(category, Category::Jade | Category::Charm | Category::FusionStone)).then_some(slot),
             fame: item_fame(chain, fame),
+            kill_experience_bp: chain.iter().find_map(|layer| layer.kill_experience_bp).unwrap_or_default(),
             enhancement_fame_rarity,
             enhancement_grade,
             reinforcement_blocked: category == Category::FusionStone || chain.iter().any(|layer| layer.reinforcement_blocked),
@@ -684,4 +788,88 @@ pub(super) fn definition(
             pvf_wear: Some(wear),
         },
     ))
+}
+
+#[test]
+fn fixed_option_levels_use_one_growth_curve() -> Result<()> {
+    let growth = serde_json::from_value(serde_json::json!({
+        "levels": {"110": [0, 20, 90]}, "fame": {}, "pools": {}
+    }))?;
+    let parse = |minimum, levels: &[i32]| {
+        let tag = |key: &str| Token { kind: 3, value: 0, text: Some(key.into()) };
+        let int = |value| Token { kind: 0, value, text: None };
+        let mut tokens = vec![
+            tag("[equipment type]"), Token { kind: 6, value: 0, text: Some("[coat]".into()) },
+            tag("[minimum level]"), int(minimum), tag("[create random option]"),
+        ];
+        for index in 1..=4 {
+            tokens.extend([int(index), int(-1), int(10 + index)]);
+        }
+        tokens.push(tag("[fixed option level]"));
+        tokens.extend(levels.iter().copied().map(int));
+        let (_, item) = definition(
+            1, &[&Fields::parse(&tokens)], &HashMap::new(), &Arc::default(),
+            &mut HashSet::new(), None, &HashMap::new(), None, None, &FameTables::new(), &growth,
+        )?;
+        item.client_equipment
+    };
+    for levels in [&[2][..], &[2; 4]] {
+        let gear = parse(110, levels).unwrap();
+        assert_eq!(gear.initial_growth_exp, 90);
+        assert_eq!(gear.fixed_growth, Some([11, 12, 13, 14]));
+    }
+    for levels in [&[][..], &[1; 4]] {
+        assert_eq!(parse(110, levels).unwrap().initial_growth_exp, 20);
+    }
+    assert!(parse(105, &[2; 4]).is_none());
+    for levels in [&[0; 4][..], &[2, 1, 2, 2], &[2; 2], &[2; 3], &[2; 5], &[3; 4], &[258; 4]] {
+        assert!(parse(110, levels).is_none(), "{levels:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn offhand_weapon_keeps_main_slot_and_checks_job_branch_and_skill() {
+    use crate::items::{EnchantBead, OFFHAND_WORN_SLOT};
+
+    let jobs = Arc::new(Jobs {
+        labels: HashMap::from([("[gunner]".into(), 1)]),
+        offhand_weapons: BTreeMap::from([
+            ((1, 2), BTreeSet::from([3])),
+            ((2, 2), BTreeSet::from([3])),
+        ]),
+        weapon_skills: BTreeMap::from([((1, 2, 3), Some(17))]),
+        ..Default::default()
+    });
+    let parse = |kind: &str| {
+        let tag = |key: &str| Token { kind: 3, value: 0, text: Some(key.into()) };
+        let word = |key: &str| Token { kind: 6, value: 0, text: Some(key.into()) };
+        let int = |value| Token { kind: 0, value, text: None };
+        let tokens = [
+            tag("[equipment type]"), word(kind), int(0),
+            tag("[sub type]"), int(3), tag("[usable job]"), word("[gunner]"),
+        ];
+        definition(
+            1, &[&Fields::parse(&tokens)], &HashMap::new(), &jobs, &mut HashSet::new(),
+            None, &HashMap::new(), None, None, &FameTables::new(), &Default::default(),
+        ).unwrap().1
+    };
+    let weapon = parse("[weapon]");
+    let bead: EnchantBead = serde_json::from_str(r#"{"card":3600,"slots":[0]}"#).unwrap();
+    let accepts = |item: &ItemDefinition, job, grow, learned: bool| {
+        bead.allows_slot(item, Some(OFFHAND_WORN_SLOT), |slot| {
+            item.can_wear_in_slot(slot, 110, job, grow, |skill| learned && skill == 17)
+        })
+    };
+    assert_eq!(weapon.equipment_slot, Some(0));
+    assert!(weapon.fits_worn_slot(OFFHAND_WORN_SLOT));
+    assert!(accepts(&weapon, 1, 2, true));
+    assert!(!accepts(&weapon, 2, 2, true));
+    assert!(!accepts(&weapon, 1, 1, true));
+    assert!(!accepts(&weapon, 1, 2, false));
+    assert!(!bead.allows_slot(&weapon, Some(2), |_| true));
+    for avatar in [parse("[hat avatar]"), parse("[weapon avatar]")] {
+        assert!(!avatar.fits_worn_slot(OFFHAND_WORN_SLOT));
+        assert!(!accepts(&avatar, 1, 2, true));
+    }
 }

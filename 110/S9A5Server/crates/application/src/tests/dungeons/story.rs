@@ -19,6 +19,24 @@ fn v50_clear_experience_uses_pvf_and_settles_once() {
         .unwrap(),
     );
     let mut app = App::fixture_from_config(&config).unwrap();
+    let tables = &app.resources.experience;
+    assert_eq!(tables.rating(ROUTE, 1, 0, 1000), Some((100, 2000)));
+    assert_eq!(tables.rating(ROUTE, 1, 0, 0), None);
+    assert_eq!(tables.growth.get(&84), Some(&2000));
+    let contract_bp = u64::from(tables.growth[&84]);
+    assert_eq!(tables.premium.get(&56), Some(&500));
+    assert_eq!(tables.adventure.get(&2), Some(&1000));
+    assert_eq!(tables.fatigue.get(&1), Some(&10000));
+    app.set_dungeon_benefits(|_, id, _| {
+        assert_eq!(id, 4);
+        crate::DungeonBenefits {
+            growth_contract: Some(84),
+            black_diamond: Some(56),
+            adventure_level: Some(2),
+            lucky_party_bp: 10000,
+            ..Default::default()
+        }
+    });
     assert_eq!(
         app.resources.solo_dungeons[&ROUTE][0].clear_experience,
         AMOUNT as u32
@@ -57,6 +75,43 @@ fn v50_clear_experience_uses_pvf_and_settles_once() {
         .cumulative_experience(&app.resources.catalog)
         .unwrap();
     let cap = *app.resources.catalog.experience.last().unwrap();
+    let items = &app.resources.items;
+    let potion = items.get(7377).unwrap();
+    let boost = potion.use_recipe.as_ref().unwrap().clear_boost.unwrap();
+    assert_eq!((boost.basis_points, boost.seconds), (10000, 7200));
+    let saved = app
+        .db
+        .edit_assets(4, app.db.asset_revision(4).unwrap(), |assets, role| {
+            assets.grant(potion, 1, serde_json::Value::Null)?;
+            let gear = items
+                .definitions()
+                .find(|i| {
+                    i.kill_experience_bp > 0
+                        && i.worn_slot().is_some_and(|s| {
+                            i.can_wear_in_slot(s, role.level, role.job, role.grow, |_| false)
+                        })
+                })
+                .unwrap();
+            assets.grant(gear, 1, serde_json::Value::Null)?;
+            let source = assets
+                .items
+                .iter()
+                .find(|item| item.template == gear.template)
+                .unwrap()
+                .position;
+            let target = game::inventory::Position::worn(u16::from(gear.worn_slot().unwrap()))?;
+            assets.equip(items, role, source, target)
+        })
+        .unwrap();
+    let mut use_potion = [0; 15];
+    let slot = saved
+        .items
+        .iter()
+        .find(|i| i.template == potion.template)
+        .and_then(wire::inventory::client_bag_slot)
+        .unwrap();
+    use_potion[..2].copy_from_slice(&slot.to_le_bytes());
+    use_potion[7..11].copy_from_slice(&potion.template.to_le_bytes());
     let (mut session, _) = login(&app, 11, 3);
     let visit = |session: &mut crate::session::Session, town: u32, area: u32| {
         let mut body = town.to_le_bytes().to_vec();
@@ -77,6 +132,7 @@ fn v50_clear_experience_uses_pvf_and_settles_once() {
     app.dispatch(&mut session, 16, &entry, 1).unwrap();
     let definition = &app.resources.solo_dungeons[&ROUTE][0];
     let mut previous = None;
+    let (mut kills, mut contract) = (0u64, 0u64);
     for (index, room) in definition.rooms.iter().enumerate() {
         if let Some(previous) = previous {
             assert_eq!(definition.destination(previous, room.cell), Some(index));
@@ -85,6 +141,32 @@ fn v50_clear_experience_uses_pvf_and_settles_once() {
             app.dispatch(&mut session, 45, &movement, 2).unwrap();
         }
         app.dispatch(&mut session, 37, &[], 2).unwrap();
+        if index == 0 {
+            let sql = rusqlite::Connection::open(&database).unwrap();
+            sql.execute_batch(
+                "CREATE TRIGGER reject_potion AFTER UPDATE ON characters
+                BEGIN SELECT RAISE(ABORT,'potion rollback'); END;",
+            )
+            .unwrap();
+            let err = app.dispatch(&mut session, 44, &use_potion, 2).unwrap_err();
+            assert!(format!("{err:#}").contains("potion rollback"), "{err:#}");
+            assert!(app.db.get(4).unwrap().clear_potion.is_none());
+            assert_eq!(app.db.assets(4).unwrap(), saved);
+            sql.execute_batch("DROP TRIGGER reject_potion").unwrap();
+            app.dispatch(&mut session, 44, &use_potion, 2).unwrap();
+            assert_eq!(
+                app.db.get(4).unwrap().clear_potion.unwrap().expires_at,
+                7202
+            );
+            assert!(
+                !app.db
+                    .assets(4)
+                    .unwrap()
+                    .items
+                    .iter()
+                    .any(|i| i.template == potion.template)
+            );
+        }
         let keys = session.solo.as_ref().unwrap().keys().to_vec();
         for (actor, key) in room
             .monsters
@@ -96,6 +178,10 @@ fn v50_clear_experience_uses_pvf_and_settles_once() {
             assert!(!actor.cinematic_retirement);
             death.extend(4u16.to_le_bytes());
             app.dispatch(&mut session, 39, &death, 2).unwrap();
+            // 分别按每只实际击杀对象取整，检查服务端入账没有额外按角色等级乘减。
+            let base = u64::from(actor.experience);
+            kills += base;
+            contract += base * contract_bp / 10_000;
         }
         previous = Some(index);
     }
@@ -106,16 +192,54 @@ fn v50_clear_experience_uses_pvf_and_settles_once() {
         .cumulative_experience(&app.resources.catalog)
         .unwrap();
     assert!(after_kills > before);
-    let expected = (after_kills + AMOUNT).min(cap);
+    let ledger = &session.solo.as_ref().unwrap().experience;
+    assert_eq!(ledger.kill_total(), after_kills - before);
+    assert_eq!((ledger.kill, ledger.growth_contract), (kills, contract));
+    assert!(ledger.equipment > 0 && ledger.growth_contract > 0 && ledger.boss > 0);
+    let expected = (after_kills + AMOUNT * 2 + AMOUNT / 10 + AMOUNT / 5 + AMOUNT / 20).min(cap);
     assert!(expected > after_kills);
-    let after = app.dispatch(&mut session, 46, &[], 3).unwrap();
+    let after = app.dispatch(&mut session, 46, &[], 7203).unwrap();
     assert!(
         after
             .iter()
             .any(|packet| packet.kind == 0 && packet.id == 37 && packet.body.len() == 91)
     );
     assert_eq!(app.db.get(4).unwrap().experience, Some(expected));
-    app.dispatch(&mut session, 46, &[], 4).unwrap();
+    let ledger = app.db.solo_run(4, ROUTE).unwrap().unwrap().experience;
+    assert_eq!(ledger.clear_total(), expected - after_kills);
+    assert_eq!(
+        (ledger.clear, ledger.potion, ledger.lucky_party),
+        (AMOUNT, AMOUNT, 0)
+    );
+    assert_eq!(ledger.rating, AMOUNT / 5);
+    assert_eq!((after[0].id, after[1].id, after[2].id), (46, 34, 35));
+    assert_eq!(after[1].body[6], 100);
+    let line = |at: usize| {
+        u64::from(u32::from_le_bytes(
+            after[2].body[at..at + 4].try_into().unwrap(),
+        ))
+    };
+    assert_eq!(after[2].body.len(), 257);
+    assert_eq!(
+        (line(0), line(4), line(21)),
+        (AMOUNT, ledger.rating, ledger.potion)
+    );
+    assert_eq!(
+        (line(25), line(189)),
+        (ledger.black_diamond, ledger.adventure)
+    );
+    assert_eq!(
+        (line(85), line(93), line(131)),
+        (ledger.growth_contract, ledger.equipment, ledger.boss)
+    );
+    assert_eq!(line(177), ledger.kill_total());
+    assert_eq!(
+        line(177) + line(0) + line(4) + line(21) + line(25) + line(189),
+        expected - before
+    );
+    app.set_dungeon_benefits(|_, _, _| panic!("结算重发不能重取权益"));
+    let replay = app.dispatch(&mut session, 46, &[], 7204).unwrap();
+    assert_eq!(replay[..3], after[..3]);
     assert_eq!(app.db.get(4).unwrap().experience, Some(expected));
     drop(app);
     let reopened = store::Store::open(
@@ -126,6 +250,10 @@ fn v50_clear_experience_uses_pvf_and_settles_once() {
     )
     .unwrap();
     assert_eq!(reopened.get(4).unwrap().experience, Some(expected));
+    assert_eq!(
+        reopened.solo_run(4, ROUTE).unwrap().unwrap().experience,
+        ledger
+    );
     drop(reopened);
     std::fs::remove_file(database).unwrap();
 }
@@ -133,6 +261,8 @@ fn v50_clear_experience_uses_pvf_and_settles_once() {
 #[test]
 #[ignore = "需要 S9A5_PVF_INPUT 指向本地 雾神版本原始 PVF"]
 fn v50_range_story_claims_at_scripted_guard_locations() {
+    use game::Repository;
+
     let source = std::path::PathBuf::from(std::env::var_os("S9A5_PVF_INPUT").unwrap());
     let mut app = App::fixture_from_config(&Config {
         database: ":memory:".into(),
@@ -150,7 +280,7 @@ fn v50_range_story_claims_at_scripted_guard_locations() {
     })
     .unwrap();
     assert!(app.resources.quests.native_quests.get(3169).is_none());
-    for slot in [1, 2] {
+    for slot in [1, 2, 3] {
         let history = app.wire.characters[slot]
             .town
             .iter_mut()
@@ -158,7 +288,7 @@ fn v50_range_story_claims_at_scripted_guard_locations() {
             .unwrap();
         let mut completed = wire::quests::known_completed(&history.body).unwrap();
         assert!(completed.contains(&3156));
-        if slot == 1 {
+        if slot != 2 {
             completed.retain(|&id| id != 3156);
         }
         if !completed.contains(&3155) {
@@ -197,7 +327,9 @@ fn v50_range_story_claims_at_scripted_guard_locations() {
         .expect("原始任务 3156 未载入");
     assert!(!to_hendon.prerequisites_met(&[]));
     assert!(to_hendon.prerequisites_met(&[3155]));
-    assert_eq!(to_hendon.accept_collision, Some(12497));
+    assert_eq!(to_hendon.accept_collisions, [12497]);
+    assert!(to_hendon.conflicts_with_active(&[12497]));
+    assert!(to_hendon.prerequisites_met(&[3155, 12497]));
     let to_west_coast = app
         .resources
         .quests
@@ -211,11 +343,8 @@ fn v50_range_story_claims_at_scripted_guard_locations() {
         .iter()
         .find(|packet| packet.kind == 0 && packet.id == 342)
         .unwrap();
-    assert!(
-        wire::quests::known_completed(&history.body)
-            .unwrap()
-            .contains(&3156)
-    );
+    let legacy_completed = wire::quests::known_completed(&history.body).unwrap();
+    assert_eq!(legacy_completed.iter().filter(|&&id| id == 3156).count(), 1);
     let legacy_character = legacy.selected.unwrap();
     let legacy_assets = app.db.assets(legacy_character).unwrap();
     visit(&mut legacy, 38, 1, 561, 234);
@@ -321,6 +450,49 @@ fn v50_range_story_claims_at_scripted_guard_locations() {
         let assets = app.db.assets(character).unwrap();
         assert_eq!(quest(&mut session, 34, id).unwrap()[0], claimed[0]);
         assert_eq!(app.db.assets(character).unwrap(), assets);
+    }
+
+    // 同一份旧模板分别覆盖已交和刚接取的 3156。切换模板只影响任务书，不改存档。
+    let (mut pending, _) = login(&app, 11, 3);
+    let active = wire::quests::active_progress(&[(3156, 1)]).unwrap();
+    assert!(quest(&mut pending, 31, 3156).unwrap().contains(&active));
+    for (slot, role, claimed) in [
+        (1u16, character, true),
+        (3, pending.selected.unwrap(), false),
+    ] {
+        let progress = app.db.progress(role, to_hendon.progress.id).unwrap();
+        assert_eq!(progress.claimed, claimed);
+        assert!(claimed || progress.accepted);
+        let assets = app.db.assets(role).unwrap();
+        let experience = app.db.get(role).unwrap().experience;
+        let index = app.wire.characters[usize::from(slot)]
+            .town
+            .iter()
+            .position(|p| (p.kind, p.id) == (0, 342))
+            .unwrap();
+        let original = std::mem::replace(
+            &mut app.wire.characters[usize::from(slot)].town[index],
+            history.clone(),
+        );
+        let (_, town) = login(&app, 11, slot);
+        let mut expected = legacy_completed.clone();
+        if claimed {
+            expected.extend([3160, 3168, 21094]);
+        }
+        assert!(town.contains(&wire::quests::completed(&expected).unwrap()));
+        assert!(town.contains(&wire::quests::active_progress(&[]).unwrap()));
+        assert_eq!(
+            app.db.progress(role, to_hendon.progress.id).unwrap(),
+            progress
+        );
+        assert_eq!(app.db.assets(role).unwrap(), assets);
+        assert_eq!(app.db.get(role).unwrap().experience, experience);
+
+        app.wire.characters[usize::from(slot)].town[index] = original;
+        if !claimed {
+            let (_, restored) = login(&app, 11, slot);
+            assert!(restored.contains(&active));
+        }
     }
 }
 
@@ -528,7 +700,14 @@ fn v50_original_story_unlocks_airship_after_real_quest_completion() {
                 if actor.cinematic_retirement {
                     let mut death = u32::from(key).to_le_bytes().to_vec();
                     death.extend(2u16.to_le_bytes());
-                    assert!(app.dispatch(&mut session, 39, &death, 2).is_err());
+                    if actor.nonblocking {
+                        assert!(app.dispatch(&mut session, 39, &death, 2).is_err());
+                    } else {
+                        // 敌对目标也能先被击杀。用战局副本核对，不改变后续撤场路线。
+                        let mut probe = session.solo.clone().unwrap();
+                        let killed = probe.kill(definition, key, 2, true, false).unwrap();
+                        assert!(killed.is_some() || session.solo.as_ref().unwrap().defeated_actor(key));
+                    }
                     death[4..6].fill(255);
                     death.resize(70, 0);
                     death[68] = 7;
@@ -613,13 +792,9 @@ fn v50_original_story_unlocks_airship_after_real_quest_completion() {
     );
     let gate = visit(&mut session, 162, 1);
     let available = gate.iter().find(|p| p.id == 5).unwrap();
-    assert_eq!(
-        (
-            u32at(&available.body, 7).unwrap(),
-            u32at(&available.body, 12).unwrap()
-        ),
-        (100003220, 100003221)
-    );
+    let routes: Vec<_> = available.body[7..].chunks_exact(5)
+        .map(|row| u32at(row, 0).unwrap()).collect();
+    assert!(routes.contains(&100003220) && routes.contains(&100003221));
     app.dispatch(&mut session, 15, &[0; 4], 1).unwrap();
     super::native::native_collection_from_v50_pvf(&app, &database);
     drop(app);

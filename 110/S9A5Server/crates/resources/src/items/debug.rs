@@ -162,6 +162,7 @@ impl ItemCatalog {
                         && client <= i32::MAX as u32
                         && (item.max_stack > 1
                             || item.rune_color.is_some()
+                            || item.guardian_gem
                             || item.bag_page.is_some())
                         && item.max_stack <= i32::MAX as u32
                         && item.equipment_slot.is_none()
@@ -215,7 +216,8 @@ impl ItemCatalog {
                 } else if equipment.avatar_ability.is_some() {
                     matches!(item.equipment_slot, Some(0..=11)) && equipment.durability == 0
                 } else {
-                    matches!(item.equipment_slot, Some(0..=13)) && equipment.durability > 0
+                    matches!(item.equipment_slot, Some(0..=13))
+                        && (item.equipment_slot == Some(1) || equipment.durability > 0)
                 };
                 ensure!(
                     equipment.template > 1
@@ -257,18 +259,24 @@ impl ItemCatalog {
             let id = item.template;
             ensure!(items.insert(id, item).is_none(), "物品定义重复，编号 {id}");
         }
-        let catalog = Self(items, BTreeMap::new(), growth::Curves::default(), BTreeMap::new());
+        let catalog = Self(items, BTreeMap::new(), growth::Curves::default(), BTreeMap::new(), Vec::new());
         for item in catalog.definitions() {
             if let Some(recipe) = &item.use_recipe {
-                let reward = catalog.0.get(&recipe.reward.template)
-                    .or_else(|| base?.0.get(&recipe.reward.template))
-                    .with_context(|| format!("未知物品 {}", recipe.reward.template))?;
+                let grant = recipe.reward.as_ref().context("调试道具使用配方缺少产物")?;
+                ensure!(recipe.clear_boost.is_none(), "调试配方不能混用原生通关药剂效果");
+                let reward = catalog
+                    .0
+                    .get(&grant.template)
+                    .or_else(|| base?.0.get(&grant.template))
+                    .with_context(|| format!("未知物品 {}", grant.template))?;
                 ensure!(
                     item.consumable
                         && matches!(item.bag_page, Some(BagPage::Consumables))
+                        && recipe.maximum_level.is_none_or(|max| max >= item.minimum_level && max > 0)
                         && reward.template != item.template
-                        && matches!(reward.bag_page, Some(BagPage::Materials))
-                        && recipe.reward.quantity > 0
+                        && (matches!(reward.bag_page, Some(BagPage::Materials))
+                            || reward.ordinary_shop_equipment())
+                        && grant.quantity > 0
                         && recipe.cooldown_group > 0
                         && recipe.cooldown_seconds > 0,
                     "道具使用配方无效，编号 {}",
@@ -279,4 +287,57 @@ impl ItemCatalog {
         Ok(catalog)
     }
 
+}
+
+#[test]
+fn zero_durability_title_keeps_slot_and_repair_checks() -> Result<()> {
+    use serde_json::json;
+
+    let mut title = json!({"template":701,"name":"Title","max_stack":1,"equipment_slot":1,
+                           "client_equipment":{"template":812701,"durability":0}});
+    let parse = |item| ItemCatalog::parse(&serde_json::to_vec(&[item])?);
+    let catalog = parse(title.clone())?;
+    let item = catalog.get(701)?;
+    assert_eq!(item.worn_slot(), Some(1));
+    assert_eq!(item.client_equipment.unwrap().durability, 0);
+    for (slot, durability) in [(0, 0), (2, 0), (14, 1)] {
+        let mut invalid = title.clone();
+        invalid["equipment_slot"] = json!(slot);
+        invalid["client_equipment"]["durability"] = json!(durability);
+        assert!(parse(invalid).is_err(), "{slot}");
+    }
+    title["repair"] = json!({"grade":1,"price":60,"rate":0.5});
+    assert!(parse(title).is_err());
+    Ok(())
+}
+
+#[test]
+fn single_guardian_gem_keeps_dedicated_mapping_checks() -> Result<()> {
+    use serde_json::json;
+
+    let gem = json!({"template":681,"name":"Gem","max_stack":1,
+                     "client_material":90000,"guardian_gem":true});
+    let parse = |item| ItemCatalog::parse(&serde_json::to_vec(&[item])?);
+    let mut catalog = parse(gem.clone())?;
+    assert!(catalog.get(681)?.guardian_gem);
+    for (key, value) in [
+        ("guardian_gem", json!(false)),
+        ("max_stack", json!(0)),
+        ("max_stack", json!(2_147_483_648u32)),
+        ("client_material", json!(null)),
+        ("client_material", json!(1)),
+        ("rune_color", json!(1)),
+        ("bag_page", json!("materials")),
+        ("consumable", json!(true)),
+    ] {
+        let mut invalid = gem.clone();
+        invalid[key] = value;
+        assert!(parse(invalid).is_err(), "{key}");
+    }
+    let mut duplicate = gem;
+    duplicate["template"] = json!(682);
+    let extra = serde_json::to_vec(&[duplicate])?;
+    assert!(catalog.append_debug_items(&extra).is_err());
+    assert!(catalog.get(682).is_err());
+    Ok(())
 }

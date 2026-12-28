@@ -2,11 +2,14 @@ use crate::{
     Card, Career, Dungeon, IslandEntrance, TownSpawn,
     characters::{career, experience, load_fame_profiles},
     equipment::forging, legions::{ISLAND, entrance}, skills::skill_paths, towns,
-    pvf::{self, script::{ScriptSource, sections, tag, vals}, tokens::resource_path},
+    pvf::{self, script::{ScriptSource, exported_list, sections, tag, vals}, tokens::resource_path},
 };
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, path::Path};
+use std::{collections::BTreeMap, fs, path::Path};
+
+#[cfg(test)]
+mod tests;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Catalog {
@@ -33,32 +36,51 @@ impl Catalog {
         if !self.experience.is_empty() {
             experience::validate(&self.experience)?;
         }
+        ensure!(!self.jobs.is_empty(), "职业目录为空");
+        for (&job, career) in &self.jobs {
+            career.validate_creation().with_context(|| format!("职业 {job} 建角资源无效"))?;
+        }
         ensure!(
-            self.jobs.contains_key(&0)
-                && self.jobs.contains_key(&16)
-                && self.dungeons.len() == 3
-                && self.sp.len() > 110
-                && self.tp.len() > 110,
+            self.dungeons.len() == 3 && self.sp.len() > 110 && self.tp.len() > 110,
             "资源目录不完整"
         );
-        ensure!(
-            self.jobs[&16].weapons.len() > 4 && self.select_seconds > 0 && self.fame > 0,
-            "missing archer weapons or operation parameters"
-        );
+        ensure!(self.select_seconds > 0 && self.fame > 0, "缺少选择时间或名望参数");
         self.validate_island()
     }
 }
 
-pub fn prepare(mut root: &Path) -> Result<Catalog> {
-    let jobs = ["swordman", "archer"]
-        .into_iter()
-        .zip([0, 16])
-        .map(|(name, job)| {
-            let chr = format!("character/{name}/{name}.chr");
-            let list = format!("skill/{name}skill.lst");
-            Ok((job, career(&mut root, &chr, &list)?))
-        })
-        .collect::<Result<_>>()?;
+fn exported_careers(mut root: &Path) -> Result<BTreeMap<u8, Career>> {
+    const CHARACTERS: &str = "list/character.lst";
+    const SKILLS: &str = "skill/skilllist.lst";
+    let present = |name: &str| match fs::symlink_metadata(root.join(format!("{name}.txt"))) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    };
+    let (characters, skills) = match (present(CHARACTERS)?, present(SKILLS)?) {
+        (false, false) => (
+            BTreeMap::from([(0, "character/swordman/swordman.chr".into()), (16, "character/archer/archer.chr".into())]),
+            BTreeMap::from([(0, "skill/swordmanskill.lst".into()), (16, "skill/archerskill.lst".into())]),
+        ),
+        (true, true) => (
+            exported_list(&root.text(CHARACTERS)?, "character", "chr").context(CHARACTERS)?,
+            exported_list(&root.text(SKILLS)?, "skill", "lst").context(SKILLS)?,
+        ),
+        _ => anyhow::bail!("文本导出必须同时提供 {CHARACTERS}.txt 和 {SKILLS}.txt"),
+    };
+    characters.into_iter().map(|(id, chr)| {
+        let job = u8::try_from(id).with_context(|| format!("职业编号 {id} 超出范围"))?;
+        let list = skills.get(&id).with_context(|| format!("职业 {job} 缺少技能清单"))?;
+        let definition = career(&mut root, &chr, list)
+            .with_context(|| format!("加载职业 {job} 的文本资源"))?;
+        Ok((job, definition))
+    }).collect()
+}
+
+pub fn prepare(root: &Path) -> Result<Catalog> {
+    let directory = root.canonicalize().context("无法定位文本导出目录")?;
+    let mut root = directory.as_path();
+    let jobs = exported_careers(root)?;
     let mut catalog = prepare_catalog(&mut root, jobs)?;
     catalog.install_island(&mut root, entrance::text_export_stages(), IslandEntrance::default())?;
     Ok(catalog)

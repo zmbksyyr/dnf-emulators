@@ -1,6 +1,6 @@
 use super::Room;
 use crate::{
-    items::{BagPage, CustomOptions, ItemCatalog},
+    items::{BAG_CONSUMABLE_SLOTS, BAG_MATERIAL_SLOTS, BagPage, CustomOptions, ItemCatalog, ItemDefinition},
     pvf::{Archive, Token},
     pvf::tokens::{resource_path, sections},
     quests::milestones::RewardItem,
@@ -8,6 +8,8 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use std::sync::Arc;
+
+mod ordinary;
 
 // One discovery pass owns these intermediate results. Only the selected pools
 // and route-specific rules survive when the catalog is published.
@@ -20,6 +22,7 @@ pub(super) struct Preparation {
     restrictions: BTreeMap<u32, (bool, bool)>,
     materials: Materials,
     equipment: BTreeMap<(bool, Vec<i32>), Arc<EquipmentPool>>,
+    ordinary: BTreeMap<u8, Option<Arc<ordinary::Pool>>>,
 }
 
 fn prepared<T>(slot: &mut Option<T>, load: impl FnOnce() -> Result<T>) -> Result<&T> {
@@ -53,12 +56,42 @@ pub struct EquipmentDrop {
     pub growth_exp: u64,
 }
 
-type EquipmentPool = Weighted<Option<(EquipmentDrop, Option<CustomOptions>)>>;
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct EquipmentChoice {
+    drop: EquipmentDrop,
+    custom: Option<CustomOptions>,
+}
+
+impl EquipmentChoice {
+    pub(super) fn new(item: &ItemDefinition) -> Option<Self> {
+        let gear = item.client_equipment?;
+        item.ordinary_shop_equipment().then(|| Self {
+            drop: EquipmentDrop {
+                template: item.template,
+                durability: gear.durability,
+                fixed_growth: gear.fixed_growth,
+                growth_exp: gear.initial_growth_exp,
+            },
+            custom: item.custom_options.clone(),
+        })
+    }
+
+    pub(super) fn select(&self, mut draw: impl FnMut(u64) -> u64) -> Result<EquipmentDrop> {
+        let mut drop = self.drop;
+        if let Some(pool) = &self.custom {
+            drop.fixed_growth = Some(pool.select(|limit| Ok(draw(limit)))?);
+        }
+        Ok(drop)
+    }
+}
+
+type EquipmentPool = Weighted<Option<EquipmentChoice>>;
 
 #[derive(PartialEq, Eq)]
 pub struct EquipmentDrops {
     normal: Arc<EquipmentPool>,
     special: BTreeMap<u32, Arc<EquipmentPool>>,
+    ordinary: BTreeMap<u8, Arc<ordinary::Pool>>,
     rates: BTreeMap<u8, [u32; 2]>,
     restricted: BTreeSet<u32>,
 }
@@ -76,16 +109,11 @@ impl EquipmentDrops {
         {
             return None;
         }
-        let (drop, custom) = self
-            .special
-            .get(&monster)
-            .unwrap_or(&self.normal)
-            .select(&mut draw)?.as_ref()?;
-        let mut drop = *drop;
-        if let Some(pool) = custom {
-            drop.fixed_growth = Some(pool.select(|limit| Ok(draw(limit))).ok()?);
-        }
-        Some(drop)
+        let pool = match self.ordinary.get(&level) {
+            Some(rarities) => rarities.select(&mut draw)?,
+            None => self.special.get(&monster).unwrap_or(&self.normal),
+        };
+        pool.select(&mut draw)?.as_ref()?.select(draw).ok()
     }
 }
 
@@ -96,15 +124,13 @@ pub(super) fn load(
     monsters: &BTreeMap<i32, String>,
     items: &mut ItemCatalog,
     basis: u8,
+    ordinary_route: bool,
     prep: &mut Preparation,
 ) -> Result<(Option<MaterialDrops>, GoldDrops, Option<EquipmentDrops>)> {
     let rates = prepared(&mut prep.rates, || DropRates::load(archive))?;
+    let (levels, templates) = drop_sources(rooms);
     let (restrict_items, restrict_gold) =
-        restricted_monsters(archive, rooms, monsters, &mut prep.restrictions)?;
-    let levels: BTreeSet<_> = rooms
-        .iter()
-        .flat_map(|room| room.enemies().map(|monster| monster.level))
-        .collect();
+        restricted_monsters(archive, templates, monsters, &mut prep.restrictions)?;
     let groups = DropGroups::load(archive, dungeon, &mut prep.tables, &mut prep.proxies)?;
     let materials = groups
         .as_ref()
@@ -145,16 +171,34 @@ pub(super) fn load(
                     (monster, pool(ids))
                 })
                 .collect();
+            let mut ordinary = BTreeMap::new();
             if normal.total == 0 && special.values().all(|pool| pool.total == 0) {
-                return Ok(None);
+                if !ordinary_route || !groups.allows_creation(dungeon) {
+                    return Ok(None);
+                }
+                let Some(rules) = &rates.ordinary else { return Ok(None) };
+                for &level in &levels {
+                    let pool = prep.ordinary.entry(level)
+                        .or_insert_with(|| rules.pool(level, items).map(Arc::new));
+                    if let Some(pool) = pool {
+                        ordinary.insert(level, Arc::clone(pool));
+                    }
+                }
+                if ordinary.is_empty() {
+                    return Ok(None);
+                }
             }
             Ok(Some(EquipmentDrops {
                 normal,
                 special,
                 rates: levels
                     .iter()
-                    .map(|&level| Ok((level, rates.at(level, 2)?)))
+                    .map(|&level| {
+                        let probability_level = if ordinary.is_empty() { level } else { basis };
+                        Ok((level, rates.at(probability_level, 2)?))
+                    })
                     .collect::<Result<_>>()?,
+                ordinary,
                 restricted: restrict_items,
             }))
         })
@@ -271,6 +315,7 @@ struct Table {
     order: usize,
     ordinary: Result<DropRows>,
     smart: Result<DropRows>,
+    declares_equipment: bool,
 }
 
 struct DropTables(BTreeMap<i32, Vec<Table>>);
@@ -286,6 +331,9 @@ impl DropTables {
                 order,
                 ordinary: pairs(field(table, "[drop item]")),
                 smart: pairs(field(table, "[smart drop item]")),
+                declares_equipment: table.iter().any(|(tag, _)| {
+                    matches!(*tag, "[smart drop item]" | "[creation rate]" | "[armor creation rate]")
+                }),
             });
         }
         Self(tables)
@@ -320,6 +368,7 @@ impl DropTables {
             tables.insert(id, DropTable {
                 materials,
                 equipment: equipment.as_deref().map_err(|e| anyhow::anyhow!("{e}"))?,
+                declares_equipment: row.declares_equipment,
             });
         }
         for id in selected.keys() {
@@ -332,6 +381,7 @@ impl DropTables {
 struct DropTable<'a> {
     materials: &'a [(u32, u32)],
     equipment: &'a [(u32, u32)],
+    declares_equipment: bool,
 }
 
 struct DropGroups<'a> {
@@ -347,20 +397,7 @@ impl<'a> DropGroups<'a> {
     fn equipment_pool(&self, ids: &[i32], items: &ItemCatalog) -> EquipmentPool {
         Weighted::new(ids.iter().flat_map(|id| {
             self.tables[id].equipment.iter().map(|&(id, weight)| {
-                let drop = items
-                    .get(id)
-                    .ok()
-                    .filter(|item| item.ordinary_shop_equipment())
-                    .and_then(|item| {
-                        let gear = item.client_equipment?;
-                        let drop = EquipmentDrop {
-                            template: id,
-                            durability: gear.durability,
-                            fixed_growth: gear.fixed_growth,
-                            growth_exp: gear.initial_growth_exp,
-                        };
-                        Some((drop, item.custom_options.clone()))
-                    });
+                let drop = items.get(id).ok().and_then(EquipmentChoice::new);
                 (weight, drop)
             })
         }))
@@ -578,6 +615,20 @@ struct MaterialPlan {
     groups: Arc<[MaterialGroup]>,
 }
 
+// 地面一行记录整笔数量。只计算可用于入包的分页和适用的共享槽，实际余量由拾取事务检查。
+pub(super) fn fits_stack(item: &ItemDefinition, quantity: u32) -> bool {
+    let slots = match item.bag_page {
+        Some(BagPage::Materials) => BAG_MATERIAL_SLOTS.len() + usize::from(item.shared_material_slot().is_some()),
+        Some(BagPage::Consumables) => BAG_CONSUMABLE_SLOTS.len(),
+        _ => 1,
+    };
+    item.client_material.is_some()
+        && item.client_equipment.is_none()
+        && item.rune_color.is_none()
+        && !item.guardian_gem
+        && (1..=item.max_stack.saturating_mul(slots as u32)).contains(&quantity)
+}
+
 impl MaterialPlan {
     fn validated(&mut self, items: &ItemCatalog) -> Arc<[MaterialGroup]> {
         // Publish only after all leaf templates are loaded. A shared plan is already checked.
@@ -587,7 +638,7 @@ impl MaterialPlan {
                     if !items.get(reward.template).is_ok_and(|item| {
                         item.client_material == Some(reward.template)
                             && !matches!(item.bag_page, Some(BagPage::Quest))
-                            && (1..=item.max_stack).contains(&reward.quantity)
+                            && fits_stack(item, reward.quantity)
                     }) {
                         // An unsupported reward consumes its draw without boosting another item.
                         reward.template = 0;
@@ -679,6 +730,7 @@ fn preparation(
 struct DropRates {
     rows: Vec<[i32; 7]>,
     scales: [[f64; 2]; 3],
+    ordinary: Option<ordinary::Rules>,
 }
 
 impl DropRates {
@@ -710,6 +762,7 @@ impl DropRates {
         Ok(Self {
             rows: rows.to_vec(),
             scales,
+            ordinary: ordinary::Rules::read(&fields),
         })
     }
 
@@ -726,16 +779,28 @@ impl DropRates {
     }
 }
 
+fn drop_sources(rooms: &[Room]) -> (BTreeSet<u8>, BTreeSet<u32>) {
+    let mut levels = BTreeSet::new();
+    let mut templates = BTreeSet::new();
+    for room in rooms {
+        // C39 也能结算战斗分层，通关后的演出不再引入掉落规则。
+        let layers = room.battle_layers().iter().flat_map(|layer| &layer.monsters);
+        for actor in room.enemies().chain(layers.filter(|m| !m.nonblocking)) {
+            levels.insert(actor.level);
+            if !actor.ai_character {
+                templates.insert(actor.template);
+            }
+        }
+    }
+    (levels, templates)
+}
+
 fn restricted_monsters(
     archive: &mut Archive,
-    rooms: &[Room],
+    ids: BTreeSet<u32>,
     monsters: &BTreeMap<i32, String>,
     restrictions: &mut BTreeMap<u32, (bool, bool)>,
 ) -> Result<(BTreeSet<u32>, BTreeSet<u32>)> {
-    let ids: BTreeSet<_> = rooms
-        .iter()
-        .flat_map(|room| room.enemies().map(|monster| monster.template))
-        .collect();
     let mut paths = BTreeMap::<_, Vec<_>>::new();
     for &id in &ids {
         if restrictions.contains_key(&id) {
@@ -845,6 +910,135 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本 PVF"]
+    fn v50_native_pool_routes() -> Result<()> {
+        use crate::dungeons::{DungeonLoader, PvfDungeon};
+
+        let path = std::path::PathBuf::from(std::env::var_os("S9A5_PVF_INPUT").unwrap());
+        let mut archive = Archive::open(&path)?;
+        let mut items = ItemCatalog::parse(b"[]")?;
+        items.merge_from_pvf(&mut archive)?;
+        let source = archive.read_tokens("stackable/10333001/10333156.stk")?;
+        let fields: Vec<_> = sections(&source).collect();
+        let info = block(&fields, "[booster info]", "[/booster info]").unwrap();
+        assert_eq!(numbers(field(info, "[etc]"))?, [1, 10334061, 10000, 1]);
+        for index in ["list/equipment.lst", "list/stackable.lst"] {
+            let registered = archive.shared_list(index)?;
+            assert!(!registered.contains_key(&10333156) && !registered.contains_key(&10334061));
+        }
+        let mut loader = DungeonLoader::new(&mut archive, None, None);
+        for (id, town, area, mazes) in [
+            (3, 38, 2, &[0, 1][..]),
+            (5, 38, 2, &[0, 1][..]),
+            (11, 40, 7, &[0, 3][..]),
+            (12, 40, 7, &[0, 4][..]),
+            (100003221, 162, 1, &[0][..]),
+        ] {
+            for &maze in mazes {
+                let source = PvfDungeon {
+                    id,
+                    town,
+                    area,
+                    selection: 0,
+                    maze,
+                    drops: Default::default(),
+                    clear_experience: None,
+                };
+                let route = loader.configured(&source, &mut items)?;
+                if matches!(id, 3 | 5) {
+                    assert!(items.get(10333156).is_err() && items.get(10334061).is_err());
+                    assert!(route.material_drops.is_none());
+                    if route.story_quest().is_some() {
+                        assert!(route.equipment_drops.is_none());
+                        continue;
+                    }
+                    let pool = route.equipment_drops.as_ref().context("缺少普通生成池")?;
+                    let level = id as u8;
+                    assert_eq!(pool.normal.total, 0);
+                    assert_eq!(pool.rates[&level], [50, 4200]);
+                    let tiers = &pool.ordinary[&level];
+                    assert_eq!(tiers.total, 1_000_000);
+                    assert!(tiers.rows[0].1.rows.iter().any(|(_, gear)| {
+                        gear.as_ref().is_some_and(|choice| choice.drop.template == 117020008)
+                    }));
+                    // 三级窗口包含一项未支持的候选，五级窗口中所有候选均可生成。
+                    let common = &tiers.rows[0].1;
+                    let unsupported = common.rows.iter().filter(|(_, gear)| gear.is_none());
+                    let counts = (common.total, common.rows.len(), unsupported.clone().count());
+                    if id == 3 {
+                        assert_eq!(counts, (78005, 157, 1));
+                        let roll = unsupported.last().unwrap().0 - 1;
+                        assert!(matches!(common.select(&mut |_| roll), Some(None)));
+                    } else {
+                        assert_eq!(counts, (62375, 131, 0));
+                    }
+                    assert_eq!(tiers.rows[1].1.total, 32875);
+                    assert!(tiers.rows[2..].iter().all(|(_, tier)| tier.total == 0));
+                    continue;
+                }
+                let pool = route.equipment_drops.as_ref().context("缺少原生装备池")?;
+                assert!(pool.ordinary.is_empty());
+                let (count, level, rates) = if id == 100003221 {
+                    assert!(route.material_drops.is_some());
+                    (151, 140, [27, 2268])
+                } else {
+                    (191, 15, [50, 4200])
+                };
+                assert_eq!(pool.normal.rows.len(), count);
+                assert!(pool.normal.rows.iter().all(|(_, gear)| gear.is_some()));
+                assert_eq!(pool.rates[&level], rates);
+                let role_level = if id == 100003221 { 110 } else { 15 };
+                assert!(pool.normal.rows.iter().any(|(_, gear)| {
+                    let item = items.get(gear.as_ref().unwrap().drop.template).unwrap();
+                    item.worn_slot().is_some_and(|slot| {
+                        item.can_wear_in_slot(slot, role_level, 0, 0, |_| false)
+                    })
+                }), "副本 {id} 迷宫 {maze} 缺少本角色能穿戴的装备");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ordinary_equipment_keeps_empty_tiers_and_monster_restrictions() {
+        let mut metadata = vec![tag("[basis of rarity dicision]")];
+        metadata.extend([0, 1_000_000, 500_000, 1_000_000, 0, 1_000_000, 0, 1_000_000].map(int));
+        metadata.push(tag("[item drop ref table]"));
+        metadata.extend([5, 3, 3, 110, 10, -4].map(int));
+        let read = |tokens: &[Token]| ordinary::Rules::read(&sections(tokens).collect::<Vec<_>>());
+        assert!(read(&metadata).is_some());
+        metadata[4] = int(300_000);
+        assert!(read(&metadata).is_none());
+
+        let item = EquipmentDrop {
+            template: 42, durability: 20, fixed_growth: None, growth_exp: 0,
+        };
+        let choice = EquipmentChoice { drop: item, custom: None };
+        let ordinary = Weighted::new([
+            (500_000, Weighted::new([(3, None), (7, Some(choice))])),
+            (500_000, Weighted::new([])),
+        ]);
+        let drops = EquipmentDrops {
+            normal: Arc::new(Weighted::new([])),
+            special: BTreeMap::new(),
+            ordinary: BTreeMap::from([(5, Arc::new(ordinary))]),
+            rates: BTreeMap::from([(5, [50, 4200])]),
+            restricted: BTreeSet::from([9]),
+        };
+        let roll = |values: &[u64]| {
+            let mut draws = values.iter();
+            let result = drops.select(1, 5, false, |_| *draws.next().unwrap());
+            assert!(draws.next().is_none());
+            result.map(|gear| gear.template)
+        };
+        assert_eq!(roll(&[49, 499_999, 3]), Some(42));
+        assert_eq!(roll(&[50]), None);
+        assert_eq!(roll(&[49, 500_000]), None);
+        assert_eq!(roll(&[49, 0, 2]), None);
+        assert!(drops.select(9, 5, true, |_| unreachable!()).is_none());
+    }
+
+    #[test]
     fn shared_material_keeps_unsupported_weights_and_restrictions() -> Result<()> {
         let items = ItemCatalog::parse(
             br#"[{"template":11,"name":"ore","max_stack":10,"client_material":11,"bag_page":"materials"}]"#,
@@ -854,8 +1048,8 @@ mod tests {
             groups: Arc::from([MaterialGroup {
                 draws: 1,
                 pool: Weighted::new([
-                    (7, RewardItem { template: 11, quantity: 11 }),
-                    (3, RewardItem { template: 11, quantity: 1 }),
+                    (7, RewardItem { template: 11, quantity: 561 }),
+                    (3, RewardItem { template: 11, quantity: 11 }),
                 ]),
             }]),
         };
@@ -866,12 +1060,41 @@ mod tests {
             rates: BTreeMap::from([(1, [10_000, 0])]),
             restricted: BTreeSet::from([2]),
         };
-        assert!(drops.select(1, 1, false, |_| 0).is_empty());
+        assert!(drops.select(1, 1, false, |n| if n == 10 { 6 } else { 0 }).is_empty());
         assert_eq!(
-            drops.select(1, 1, false, |n| n - 1),
-            [RewardItem { template: 11, quantity: 1 }]
+            drops.select(1, 1, false, |n| if n == 10 { 7 } else { 0 }),
+            [RewardItem { template: 11, quantity: 11 }]
         );
         assert!(drops.select(2, 1, false, |_| unreachable!()).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn configured_drops_check_visible_slots_and_single_ordinary_equipment() -> Result<()> {
+        let items = ItemCatalog::parse(br#"[
+            {"template":11,"name":"ore","max_stack":10,"client_material":11,"bag_page":"materials"},
+            {"template":12,"name":"food","max_stack":10,"client_material":12,"bag_page":"consumables"},
+            {"template":13,"name":"hat","max_stack":1,"equipment_slot":2,
+             "client_equipment":{"template":13,"durability":30}},
+            {"template":14,"name":"costume","max_stack":1,"equipment_slot":2,
+             "client_equipment":{"template":14,"durability":0,"avatar_ability":1}},
+            {"template":15,"name":"hidden","max_stack":1,"equipment_slot":2},
+            {"template":3033,"name":"crystal","max_stack":10,"client_material":3033,"bag_page":"materials"}
+        ]"#)?;
+        let accepts = |template: u32, quantity: u32| {
+            let json = serde_json::json!({"id":1,"town":39,"area":0,"rooms":[{
+                "cell":[0,0],"map":2,"monsters":[{"ordinal":1,"template":3,"level":1,
+                "boss":true,"drops":[{"template":template,"quantity":quantity}]}]
+            }]});
+            crate::dungeons::SoloDungeon::parse(json.to_string().as_bytes(), &items).is_ok()
+        };
+        for (template, limit) in [(11, 560), (12, 560), (3033, 570), (13, 1)] {
+            assert!(accepts(template, limit));
+            assert!(!accepts(template, 0));
+            assert!(!accepts(template, limit + 1));
+            assert!(!accepts(template, u32::MAX));
+        }
+        assert!(!accepts(14, 1) && !accepts(15, 1));
         Ok(())
     }
 
@@ -917,6 +1140,33 @@ mod tests {
     }
 
     #[test]
+    fn ordinary_gear_never_replaces_a_declared_pool_or_drop_ban() -> Result<()> {
+        let mut tokens = vec![tag("[table]"), tag("[group]"), int(1), tag("[drop item]"), int(20), int(1)];
+        let allowed = |tokens: &[Token], fields: &Fields<'_>| -> Result<bool> {
+            let tables = DropTables::read(tokens);
+            let groups = DropGroups {
+                stackables: Arc::default(),
+                tables: tables.select(&BTreeMap::from([(1, [true, false])]), false)?,
+                ordinary_equipment_rows: false,
+                materials: vec![1],
+                equipment: vec![1],
+                special: BTreeMap::new(),
+            };
+            Ok(groups.allows_creation(fields))
+        };
+        assert!(allowed(&tokens, &[])?);
+        assert!(!allowed(&tokens, &[("[disable drop item]", &[])])?);
+        tokens[5] = int(0);
+        assert!(!allowed(&tokens, &[])?);
+        tokens[5] = int(1);
+        tokens.push(tag("[smart drop item]"));
+        assert!(!allowed(&tokens, &[])?);
+        tokens.extend([int(99), int(0)]);
+        assert!(!allowed(&tokens, &[])?);
+        Ok(())
+    }
+
+    #[test]
     fn shared_tables_validate_only_selected_rows_and_keep_source_order() -> Result<()> {
         let tables = DropTables::read(&[
             tag("[table]"), tag("[group]"), int(1),
@@ -937,6 +1187,34 @@ mod tests {
         assert!(castle[&2].materials.is_empty());
         assert_eq!(castle[&2].equipment, [(16, 0), (17, 3)]);
         assert!(tables.select(&selected(3, false), false).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn battle_layer_adds_its_level_and_restriction_source_only_until_clear() -> Result<()> {
+        use crate::dungeons::{Layer, Monster};
+
+        let mut room: Room = serde_json::from_str(r#"{"map":1,"cell":[0,0],"monsters":[
+            {"ordinal":0,"template":101,"level":5}
+        ]}"#)?;
+        let mut monsters: Vec<Monster> = serde_json::from_str(r#"[
+            {"ordinal":0,"template":102,"level":7},
+            {"ordinal":1,"template":103,"level":8,"nonblocking":true},
+            {"ordinal":2,"template":104,"level":7}
+        ]"#)?;
+        monsters[2].ai_character = true;
+        room.layers.push(Layer {
+            map: 2,
+            monsters,
+            key_offset: 1,
+            object_rewards: vec![],
+        });
+        assert_eq!(
+            drop_sources(std::slice::from_ref(&room)),
+            (BTreeSet::from([5, 7]), BTreeSet::from([101, 102]))
+        );
+        room.post_clear_scenes = true;
+        assert_eq!(drop_sources(&[room]), (BTreeSet::from([5]), BTreeSet::from([101])));
         Ok(())
     }
 

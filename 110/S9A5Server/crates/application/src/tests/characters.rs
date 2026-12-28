@@ -83,6 +83,88 @@ fn empty_roster_creates_first_character_and_protects_it_from_legacy_import() {
 }
 
 #[test]
+fn career_catalog_creates_from_declared_jobs_and_short_weapon_tables() {
+    let mut catalog = super::app().resources.catalog.clone();
+    let mut short = catalog.jobs.remove(&16).unwrap();
+    catalog.jobs.clear();
+    short.branches = vec![0, 1];
+    short.weapons.truncate(2);
+    let mut base = short.clone();
+    base.branches = vec![0];
+    base.weapons.clear();
+    catalog.jobs.insert(9, base.clone());
+    catalog.jobs.insert(10, base);
+    let path = std::env::temp_dir().join(format!("career-catalog-{}.json", std::process::id()));
+    let open = |catalog: &resources::Catalog| {
+        std::fs::write(&path, serde_json::to_vec(catalog).unwrap()).unwrap();
+        let app = App::open(std::path::Path::new(":memory:"), Some(&path)).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let mut session = Session::new(11, 33102);
+        super::dispatch(&app, &mut session, 1, b"\x05\0\0\x0010001");
+        (app, session)
+    };
+    let request = |job, grow, name: &[u8; 5]| {
+        let mut body = vec![job, 5, 0, 0, 0];
+        body.extend(name);
+        body.extend([0, 0, 1, 0, 255, 1, grow, 0, 0, 0, 0]);
+        body
+    };
+    let (app, mut session) = open(&catalog);
+    for (job, grow) in [(16, 1), (9, 2)] {
+        let body = request(job, grow, b"Cloud");
+        assert!(app.dispatch(&mut session, CREATE, &body, 1_800_000_000).is_err());
+    }
+    assert!(app.db.roster().unwrap().is_empty());
+    let slot = game::inventory::Position::worn(0).unwrap();
+    for (job, choice, name) in [(9, 0, b"Amber"), (10, 1, b"River")] {
+        let packets = super::dispatch(&app, &mut session, CREATE, &request(job, choice, name));
+        let index = u16at(&packets[0].body, 1).unwrap();
+        let role = app.db.role_at_slot(index).unwrap();
+        assert_eq!((role.job, role.grow), (job, 0));
+        let assets = app.db.assets(role.id).unwrap();
+        assert!(assets.items.iter().all(|item| item.position != slot));
+    }
+    catalog.jobs.clear();
+    let expected = short.weapons[1];
+    catalog.jobs.insert(16, short);
+    let (app, mut session) = open(&catalog);
+    super::dispatch(&app, &mut session, CREATE, &request(16, 1, b"Cloud"));
+    let role = app.db.role_at_slot(0).unwrap();
+    assert_eq!((role.job, role.grow), (16, 1));
+    let assets = app.db.assets(role.id).unwrap();
+    let starter = assets.items.iter().find(|item| item.position == slot).unwrap();
+    let weapon = app.resources.items.get(starter.template).unwrap();
+    assert_eq!(weapon.client_equipment.unwrap().template, expected);
+}
+
+#[test]
+fn career_catalog_rejects_missing_creation_resources() {
+    let mut catalog = super::app().resources.catalog.clone();
+    let mut career = catalog.jobs.remove(&16).unwrap();
+    catalog.jobs.clear();
+    assert!(catalog.validate().is_err());
+    career.weapons.truncate(2);
+    catalog.jobs.insert(16, career.clone());
+    assert!(catalog.validate().is_err()); // 旧目录仍由授予记录推导其他分支。
+    career.branches = vec![0, 1];
+    career.grants.push((2, 0, u16::MAX, 1, 1));
+    catalog.jobs.insert(16, career.clone());
+    catalog.validate().unwrap();
+    for weapons in [vec![0], vec![0, 0], vec![0, 1], vec![0, u32::MAX]] {
+        catalog.jobs.get_mut(&16).unwrap().weapons = weapons;
+        assert!(catalog.validate().is_err());
+    }
+    catalog.jobs.insert(16, career.clone());
+    catalog.jobs.get_mut(&16).unwrap().skills.clear();
+    assert!(catalog.validate().is_err());
+    for branch in [1, 255] {
+        catalog.jobs.insert(16, career.clone());
+        catalog.jobs.get_mut(&16).unwrap().grants.push((branch, 0, u16::MAX, 1, 1));
+        assert!(catalog.validate().is_err());
+    }
+}
+
+#[test]
 fn partial_roster_reopens_without_adding_fixtures() {
     let fixture = App::fixture(std::path::Path::new(":memory:"), None).unwrap();
     let mut hunter = fixture.db.get(4).unwrap();
@@ -309,7 +391,7 @@ fn pvf_careers_create_and_enter_through_the_protocol() {
                 item.position.container == game::inventory::Container::Worn
                     && item.position.slot == 0
             });
-            let expected = career.weapons[usize::from(grow)];
+            let expected = career.weapons.get(usize::from(grow)).copied().unwrap_or_default();
             if expected > 1 {
                 let weapon = app.resources.items.get(starter.unwrap().template).unwrap();
                 assert_eq!(weapon.client_equipment.unwrap().template, expected);
@@ -371,7 +453,7 @@ fn pvf_career_growth_and_skill_purchase_refund_are_consistent() {
                         .iter()
                         .find(|row| row.id == skill.id)
                         .map_or(0, |r| r.level);
-                    let price = skill.price(rank.checked_add(1)?, 0).ok()?;
+                    let price = skill.price(rank.checked_add(1)?, false).ok()?;
                     if price <= 0 || skill.tp || skill.fixed {
                         return None;
                     }
@@ -390,7 +472,8 @@ fn pvf_career_growth_and_skill_purchase_refund_are_consistent() {
             verified += 1;
         }
     }
-    assert_eq!(verified, 67);
+    // 与协议建角用例一致，包含未转职及外传职业的基础分支。
+    assert_eq!(verified, 82);
 }
 
 #[test]

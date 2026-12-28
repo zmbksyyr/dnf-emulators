@@ -8,7 +8,7 @@ impl Assets {
     pub fn use_item(
         &mut self,
         catalog: &ItemCatalog,
-        role: &Role,
+        role: &mut Role,
         source: Position,
         expected_template: u32,
         in_combat: bool,
@@ -27,6 +27,7 @@ impl Assets {
         ensure!(
             definition.client_material == Some(expected_template)
                 && item.metadata.is_null()
+                && recipe.maximum_level.is_none_or(|max| role.level <= max)
                 && definition.can_wear(role.level, role.job, role.grow, |skill| {
                     role.skills
                         .iter()
@@ -50,10 +51,23 @@ impl Assets {
         let until = now
             .checked_add(u64::from(recipe.cooldown_seconds))
             .context("道具冷却超出范围")?;
-        let reward = catalog.get(recipe.reward.template)?;
         let mut candidate = self.clone();
         candidate.take(index, 1)?;
-        candidate.grant(reward, recipe.reward.quantity, Value::Null)?;
+        if let Some(reward) = &recipe.reward {
+            candidate.grant(catalog.get(reward.template)?, reward.quantity, Value::Null)?;
+        }
+        if let Some(boost) = recipe.clear_boost {
+            ensure!(
+                role.clear_potion.is_none_or(|p| p.expires_at <= now),
+                "已有生效的通关经验药剂"
+            );
+            role.clear_potion = Some(crate::dungeons::experience::ClearPotion {
+                basis_points: boost.basis_points,
+                expires_at: now
+                    .checked_add(u64::from(boost.seconds))
+                    .context("经验药剂到期时间超出范围")?,
+            });
+        }
         candidate.cooldowns.retain(|_, deadline| *deadline > now);
         candidate.cooldowns.insert(recipe.cooldown_group, until);
         *self = candidate;

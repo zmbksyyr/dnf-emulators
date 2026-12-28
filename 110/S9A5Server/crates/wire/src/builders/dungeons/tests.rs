@@ -2,6 +2,83 @@ use super::*;
 use crate::{u16at, u32at};
 
 #[test]
+fn settlement_detail_rows_reconcile_with_the_client_totals() {
+    use game::dungeons::experience::Experience;
+    let earned = Experience {
+        kill: 109,
+        boss: 31,
+        growth_contract: 2,
+        fatigue_burn: 3,
+        fatigue_buff: 4,
+        equipment: 5,
+        guild_kill: 6,
+        lucky_kill: 7,
+        event_kill: 8,
+        clear: 113,
+        score: Some(88),
+        rating: 10,
+        potion: 11,
+        clear_potion_bp: Some(5000),
+        adventure: 12,
+        pc_room: 13,
+        black_diamond: 14,
+        avatar: 15,
+        creature: 16,
+        guild: 17,
+        returning: 18,
+        lucky_clear: 19,
+        lucky_party: 20,
+        event_clear: 21,
+    };
+    let info = result::elapsed(20, 23, earned.score);
+    assert_eq!(info.body, [0, 184, 11, 0, 0, 0, 88, 0, 0]);
+    let body = result::rewards(&earned).body;
+    assert_eq!(body.len(), 265);
+    let read = |at| u32at(&body, at).unwrap();
+    // 从列表计数前进，独立核对每组奖单和末段位置。
+    assert_eq!((body[105], read(106), read(110), body[114]), (1, 196, 8, 0));
+    let monsters = 115 + 12;
+    assert_eq!(
+        (read(monsters), read(monsters + 12), read(monsters + 16)),
+        (78, 31, 0)
+    );
+    let tail = monsters + 20 + 8 + 4 + 8 + 8;
+    assert!(body[monsters + 20..tail + 10].iter().all(|&v| v == 0));
+    let total = read(tail + 10);
+    assert_eq!(total, 109 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 18 + 20);
+    assert_eq!(read(tail + 22), 12);
+    assert!(body[tail + 26..].iter().all(|&v| v == 0));
+    assert_eq!(
+        [4, 12, 21, 25, 29, 37, 41, 61].map(read),
+        [10, 15, 11, 14, 13, 16, 12, 17]
+    );
+    assert_eq!(
+        [69, 73, 77, 81, 85, 93, 97].map(read),
+        [20, 18, 3, 4, 2, 5, 6]
+    );
+    let clear = [0, 4, 12, 21, 25, 29, 37, 61, tail + 22]
+        .map(read)
+        .iter()
+        .sum::<u32>();
+    assert_eq!(
+        u64::from(clear + total),
+        earned.kill_total() + earned.clear_total()
+    );
+    assert_eq!(result::rewards(&Experience::default()).body, [0; 257]);
+    let capped = result::rewards(&Experience {
+        kill: i32::MAX as u64 - 3,
+        clear: 20,
+        rating: 5,
+        ..Default::default()
+    })
+    .body;
+    assert_eq!(
+        (u32at(&capped, 0).unwrap(), u32at(&capped, 4).unwrap()),
+        (3, 0)
+    );
+}
+
+#[test]
 fn deferred_actor_uses_parent_row_and_only_replays_live_descriptors() {
     let items = ItemCatalog::parse(b"[]").unwrap();
     let mut dungeon = SoloDungeon::parse(

@@ -3,7 +3,10 @@ use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, Transaction};
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"S9A5");
-const MIGRATIONS: &[&str] = &[include_str!("../../migrations/001_initial.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../../migrations/001_initial.sql"),
+    include_str!("../../migrations/002_shortcut_stacks.sql"),
+];
 pub(crate) const VERSION: i32 = MIGRATIONS.len() as i32;
 
 fn version(db: &Connection) -> Result<i32> {
@@ -49,6 +52,20 @@ pub(crate) fn apply(tx: &Transaction<'_>) -> Result<bool> {
     Ok(current == 0)
 }
 
+/// 技能导入只接受正式启动已升级完毕的存档，不能隐式创建或升级数据库。
+pub(crate) fn require_current(db: &Connection) -> Result<()> {
+    ensure!(
+        application_id(db)? == APPLICATION_ID,
+        "导入目标不是已初始化的正式存档"
+    );
+    let current = version(db)?;
+    ensure!(
+        current == VERSION,
+        "导入需要第 {VERSION} 版存档，当前为第 {current} 版，请先按正常流程核对或升级存档"
+    );
+    validate(db)
+}
+
 // 重新打开同版本存档时也检查必需列，不修改残缺结构。
 fn validate(db: &Connection) -> Result<()> {
     for sql in [
@@ -70,7 +87,10 @@ fn validate(db: &Connection) -> Result<()> {
         "SELECT character_id,run_id,ground_key FROM solo_drop_receipts",
         "SELECT character_id,state FROM island_runs",
     ] {
-        db.prepare(sql).context("存档缺少必要的表或列")?;
+        // SQLite 在执行语句时才会核对另一连接提交的结构变更。只校验表和列，不读业务行。
+        db.prepare(&format!("{sql} LIMIT 0"))
+            .and_then(|mut statement| statement.exists([]))
+            .context("存档缺少必要的表或列")?;
     }
     let valid: bool = db.query_row(
         "SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name='characters'),0)

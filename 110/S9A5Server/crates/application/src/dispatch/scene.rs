@@ -4,10 +4,33 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use game::Repository;
-use resources::Catalog;
-use wire::{Packet, Templates, a, builders::accounts::server_time, u16at};
+use wire::{Packet, a, builders::accounts::server_time, u16at};
 
 impl App {
+    pub(crate) fn town_move_permissions(
+        &self,
+        previous: &Session,
+        next: &mut Session,
+        admission: Option<(&[u32], &[u32], u32)>,
+    ) -> Result<Option<Packet>> {
+        if next.scene != Scene::Town {
+            return Ok(None);
+        }
+        if previous.scene == Scene::Town {
+            if previous.town_region() == next.town_region() {
+                return Ok(None);
+            }
+            next.solo_retry = None;
+        }
+        if next.channel != 11 || self.resources.solo_dungeons.is_empty() {
+            return Ok(None);
+        }
+        match admission {
+            Some((completed, active, fame)) => self.solo_permissions_with_state(next, completed, active, fame),
+            None => self.solo_permissions(next),
+        }.map(Some)
+    }
+
     pub(crate) fn dispatch_scene(
         &self,
         s: &mut Session,
@@ -56,19 +79,12 @@ impl App {
         } else {
             None
         };
-        self.prepare_island(&mut next, op, entry.as_ref())?;
+        self.prepare_island(&mut next, op, b, entry.as_ref())?;
         let mut solo = self.prepare_solo(s, &mut next, op, b, now, guide_complete)?;
         let mut packets = match solo.packets.take() {
             Some(packets) => packets,
             None if op == 1 && next.account.is_none() => self.login(&mut next, b, now)?,
-            None => next.character_and_town_request(
-                op,
-                b,
-                &self.db,
-                &self.resources.catalog,
-                &self.wire,
-                now,
-            )?,
+            None => next.character_and_town_request(op, b, self, now)?,
         };
         let tutorial_exit = s.solo.as_ref().and_then(|run| {
             if !(op == 42 || guide_complete) || !run.loaded {
@@ -99,29 +115,36 @@ impl App {
         }
         self.project_character_transition(s, &mut next, op, now, entry.as_ref(), &mut packets)?;
         self.commit_island(s, &mut next, op, now, &mut packets)?;
-        let permissions = if next.channel == 11
-            && next.scene == Scene::Town
-            && (s.scene != Scene::Town || s.town_region() != next.town_region())
-            && !self.resources.solo_dungeons.is_empty()
-        {
-            Some(match &entry {
-                Some(entry) => self.solo_permissions_with_quests(
-                    &next,
-                    &entry.quests.completed,
-                    &entry.quests.active,
-                )?,
-                None => self.solo_permissions(&next)?,
-            })
-        } else {
-            None
-        };
+        let admission = entry.as_ref().map(|entry| {
+            (entry.quests.completed.as_slice(), entry.quests.active.as_slice(), entry.fame)
+        });
+        self.append_town_updates(s, &mut next, admission, tutorial_return.is_some(), &mut packets)?;
+        self.commit_solo(s, &mut next, solo, tutorial_return, op, now, &mut packets)?;
+        self.save_town_location(s, &mut next, op)?;
+        if let Some(entry) = entry {
+            next.town_quests = Some((entry.quests.completed, entry.quests.active).into());
+        }
+        *s = next;
+        Ok(packets)
+    }
+
+    /// 主动退图和死亡超时共用返城投影。先准备显示结果，再提交战局变化。
+    pub(crate) fn append_town_updates(
+        &self,
+        s: &Session,
+        next: &mut Session,
+        admission: Option<(&[u32], &[u32], u32)>,
+        tutorial_return: bool,
+        packets: &mut Vec<Packet>,
+    ) -> Result<()> {
+        let permissions = self.town_move_permissions(s, next, admission)?;
         if s.scene == Scene::Training && next.scene == Scene::Town {
             let role = next.selected.context("练习角色不存在")?;
             packets.extend(self.practice_return(role)?.into_iter().flatten());
         }
         if s.scene == Scene::Solo
             && next.scene == Scene::Town
-            && tutorial_return.is_none()
+            && !tutorial_return
             && !self.resources.quests.client_quests.is_empty()
         {
             let role = next.selected.context("副本返城角色不存在")?;
@@ -134,10 +157,7 @@ impl App {
                 packets.push(allowed);
             }
         }
-        self.commit_solo(s, &mut next, solo, tutorial_return, op, now, &mut packets)?;
-        self.save_town_location(s, &mut next, op)?;
-        *s = next;
-        Ok(packets)
+        Ok(())
     }
 }
 
@@ -146,12 +166,14 @@ impl Session {
         &mut self,
         op: u16,
         b: &[u8],
-        db: &impl Repository,
-        c: &Catalog,
-        t: &Templates,
+        app: &App,
         now: u64,
     ) -> Result<Vec<Packet>> {
+        let db = &app.db;
+        let c = &app.resources.catalog;
+        let t = &app.wire;
         if op == 1554 {
+            crate::diagnostics::route("fixed_reply");
             return Ok(vec![a(op, [1, 0, 0])]);
         }
         if self.account.is_none() {
@@ -168,7 +190,10 @@ impl Session {
                 self.role = Some(role.into());
                 return Ok(packets);
             }
-            637 | 143 => return Ok(vec![a(op, [1, 0])]),
+            637 | 143 => {
+                crate::diagnostics::route("fixed_reply");
+                return Ok(vec![a(op, [1, 0])]);
+            }
             1959 => return Ok(vec![server_time(now, 1)]),
             217 => return Ok(vec![]),
             _ => {}
@@ -186,20 +211,19 @@ impl Session {
         }
         let role = self.role.clone().context("尚未绑定角色")?;
         if self.channel == 91
-            && self.island_admitted
             && let Some(v) = self.island_request(op, b, &role, c, now)?
         {
             return Ok(v);
         }
         match op {
             28 | 29 => self.skill_request(id, op, b, db, c),
-            35 | 623 | 36 | 237 | 1633 | 1418 => self.town_request(id, op, b),
+            35 | 623 | 36 | 237 | 1633 | 1418 => self.town_request(id, op, b, app),
             _ => {
                 if let Some(out) = self.training_request(id, op, b, c)? {
                     return Ok(out);
                 }
                 // 已知命令的状态拒绝仍按原协议静默。只有分派链终点能判定未匹配。
-                if matches!(op,1|4|12|13|15|16|18..=23|31..=34|37..=43|45|46|69..=72|117|166|439|2043..=2046|2143)
+                if matches!(op,1|4|12|13|15|16|18..=23|31..=34|37..=43|45|46|69..=72|117|166|439|449|450|2043..=2046|2143)
                     || crate::diagnostics::already_rejected()
                 {
                     crate::diagnostics::reject("validate", "wrong_scene");

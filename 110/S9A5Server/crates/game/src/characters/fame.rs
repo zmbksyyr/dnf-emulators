@@ -12,14 +12,27 @@ impl Role {
         let equipment_fame = equipment
             .into_iter()
             .filter_map(|gear| items.get(gear.template).ok().map(|item| (item, gear)))
+            // 穿戴快照也包含快捷栏，配方消耗品不提供装备名望。
+            .filter(|(item, _)| item.use_recipe.is_none())
             .map(|(item, gear)| {
                 let emblem_fame = gear
                     .emblems
                     .into_iter()
                     .zip(&item.socket_colors)
-                    .filter(|_| !item.avatar_drill_required || gear.avatar_drilled)
+                    .filter(|(id, _)| {
+                        *id != 0 && (!item.avatar_drill_required || gear.avatar_drilled)
+                    })
                     .filter_map(|(id, color)| {
-                        let emblem = items.get(id).ok()?;
+                        // 镶嵌记录保存客户端编号，内部同号的物品可能另有映射。
+                        let emblem = items
+                            .get(id)
+                            .ok()
+                            .filter(|entry| entry.client_material == Some(id))
+                            .or_else(|| {
+                                items
+                                    .definitions()
+                                    .find(|entry| entry.client_material == Some(id))
+                            })?;
                         (emblem.socket_material.as_ref()?.mask & color != 0).then_some(emblem.fame)
                     })
                     .fold(0u32, u32::saturating_add);

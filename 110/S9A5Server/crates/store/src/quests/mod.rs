@@ -8,7 +8,7 @@ use game::{
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::collections::BTreeMap;
 
-fn load(db: &Connection, account: AccountId, character: u16, id: u32) -> Result<Progress> {
+pub(super) fn load(db: &Connection, account: AccountId, character: u16, id: u32) -> Result<Progress> {
     db.query_row(
         "SELECT p.completed,p.claimed,p.accepted FROM characters c
          LEFT JOIN character_progress p ON p.character_id=c.id AND p.milestone_id=?
@@ -125,6 +125,7 @@ impl Store {
         self.write(|tx| {
             action(&QuestTransaction {
                 tx,
+                store: self,
                 scope: self.asset_scope(),
                 character,
             })
@@ -140,8 +141,8 @@ impl Store {
         character: u16,
         milestones: &[(u32, u32, bool)],
         visible: &[u32],
-        unlocks: impl IntoIterator<Item = u32>,
-        is_collection: impl Fn(u32) -> bool,
+        history: impl IntoIterator<Item = u32>,
+        needs_assets: impl FnOnce(&game::Role, &BTreeMap<u32, Progress>) -> bool,
         project: impl FnOnce(&game::Role, BTreeMap<u32, Progress>, Option<&Assets>) -> Result<T>,
     ) -> Result<Option<T>> {
         if milestones.is_empty() {
@@ -157,11 +158,9 @@ impl Store {
                     tx,
                     self.account_id(),
                     character,
-                    visible.iter().copied().chain(unlocks),
+                    visible.iter().copied().chain(history),
                 )?;
-                let assets = states
-                    .iter()
-                    .any(|(&id, state)| state.accepted && !state.claimed && is_collection(id))
+                let assets = needs_assets(&role, &states)
                     .then(|| inventory::load(tx, self.asset_scope(), character))
                     .transpose()?;
                 Some(project(&role, states, assets.as_ref())?)
@@ -204,17 +203,31 @@ impl Store {
 
 pub struct QuestTransaction<'a> {
     tx: &'a Transaction<'a>,
+    store: &'a Store,
     scope: inventory::AssetScope,
     character: u16,
 }
 
 impl QuestTransaction<'_> {
+    pub fn now_secs(&self) -> u64 {
+        self.scope.now_secs
+    }
+
     pub fn role(&self) -> Result<game::Role> {
         characters::load_role(self.tx, self.scope.account, self.character)
     }
 
     pub fn assets(&self) -> Result<Assets> {
         inventory::load(self.tx, self.scope, self.character)
+    }
+
+    /// 资产变动影响任务资格时，在同一事务中读回变动结果并预检任务书。
+    pub fn edit_assets(
+        &self,
+        revision: i64,
+        edit: impl FnOnce(&mut Assets) -> Result<()>,
+    ) -> Result<Assets> {
+        inventory::edit_at_revision(self.tx, self.scope, self.character, revision, edit)
     }
 
     pub fn quest_progress(
@@ -260,14 +273,11 @@ impl QuestTransaction<'_> {
         if progress.claimed {
             return Ok((progress, self.assets()?, None));
         }
-        let saved_assets =
-            inventory::edit_at_revision(self.tx, self.scope, self.character, revision, |assets| {
-                edit(&mut progress, assets)
-            })?;
+        let saved_assets = self.edit_assets(revision, |assets| edit(&mut progress, assets))?;
         let saved_progress = save(self.tx, self.scope.account, self.character, id, progress)?;
         let updated = if let Some(edit_role) = edit_role {
             ensure!(saved_progress.claimed, "更新角色需要已交付任务");
-            let mut role = self.role()?;
+            let mut role = self.store.skill_role(self.tx, self.character)?;
             let output = edit_role(&mut role, &saved_assets)?;
             ensure!(role.id == self.character, "角色编号不可变更");
             characters::save_role(self.tx, self.scope.account, &role)?;

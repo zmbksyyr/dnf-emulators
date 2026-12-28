@@ -158,12 +158,51 @@ fn account_warehouse_moves_sorts_and_preserves_both_roles_item_identities() {
         .dispatch(&app, &mut second, 19, 40, &whole, 0)
         .unwrap();
     assert_eq!(repeated[0].body[0], 0);
-    app.dispatch(&mut second, wire::sorting::LOCK, &[12, 2, 0], 0)
-        .unwrap();
+    // 另一角色看得见共享实物，档位不可用时仍不能更改两种锁。
+    for (seq, op) in (43..).zip([
+        wire::sorting::LOCK,
+        wire::sorting::UNLOCK,
+        wire::trade_locks::LOCK,
+        wire::trade_locks::REQUEST_UNLOCK,
+        wire::trade_locks::CANCEL_UNLOCK,
+        wire::sorting::LOCK,
+    ]) {
+        let before = app.db.assets(3).unwrap();
+        let rules = app.resources.account_warehouse_rules.take();
+        let error = recent
+            .dispatch(&app, &mut second, op, seq, &[12, 2, 0], 0)
+            .unwrap_err();
+        assert!(error.to_string().contains("账号金库未开通或档位不可用"));
+        assert_eq!(app.db.assets(3).unwrap(), before);
+        app.resources.account_warehouse_rules = rules;
+        recent
+            .dispatch(&app, &mut second, op, seq, &[12, 2, 0], 0)
+            .unwrap();
+        let after = app.db.assets(3).unwrap();
+        assert_eq!(after.revision, before.revision);
+        assert_eq!(
+            after.account_warehouse.revision,
+            before.account_warehouse.revision + 1
+        );
+        assert_eq!(
+            app.db.assets(2).unwrap().account_warehouse,
+            after.account_warehouse
+        );
+    }
     let mut withdrawn = charm_move(2, 810013, 0, 10, 0);
     withdrawn[0] = 12;
-    app.dispatch(&mut second, 19, &withdrawn, 0).unwrap();
+    let moved = recent
+        .dispatch(&app, &mut second, 19, 49, &withdrawn, 0)
+        .unwrap();
+    assert!(moved.contains(&wire::n(252, [12, 2, 0])));
+    assert!(moved.contains(&wire::n(251, [1, 0, 0, 10, 0, 1])));
     let saved = app.db.assets(3).unwrap();
+    let replay = recent
+        .dispatch(&app, &mut second, 19, 49, &withdrawn, 1)
+        .unwrap();
+    assert_eq!(replay[0].body[0], 0);
+    assert_eq!(replay[1..], moved[1..]);
+    assert_eq!(app.db.assets(3).unwrap(), saved);
     assert!(saved.items.contains(&second_sword));
     let entry = saved
         .items
@@ -173,6 +212,7 @@ fn account_warehouse_moves_sorts_and_preserves_both_roles_item_identities() {
     assert_eq!(entry.position, Position::bag(1).unwrap());
     assert_eq!(entry.durability, sword.durability);
     assert!(entry.sort_locked);
+    assert_eq!(entry.trade_lock_until, Some(0));
     assert_eq!(
         saved
             .items
@@ -188,6 +228,110 @@ fn account_warehouse_moves_sorts_and_preserves_both_roles_item_identities() {
     drop(sql);
     std::fs::remove_file(database).unwrap();
     std::fs::remove_file(items).unwrap();
+}
+
+#[test]
+fn account_warehouse_preserves_timed_story_book_across_roles() -> anyhow::Result<()> {
+    use game::inventory::Position;
+
+    let database =
+        std::env::temp_dir().join(format!("s9a5-timed-book-{}.sqlite", std::process::id()));
+    let items = database.with_extension("json");
+    std::fs::write(
+        &items,
+        br#"[
+        {"template":11,"name":"Story book","max_stack":1,"client_material":810011,
+         "bag_page":"consumables","epic_period_days":14,"account_warehouse_allowed":true},
+        {"template":12,"name":"Restricted book","max_stack":1,"client_material":810012,
+         "bag_page":"consumables","epic_period_days":14,"account_warehouse_allowed":false}
+    ]"#,
+    )?;
+    let mut app = App::fixture_from_config(&crate::Config {
+        database: database.clone(),
+        items: Some(items.clone()),
+        ..Default::default()
+    })?;
+    std::fs::remove_file(items)?;
+    app.resources.account_warehouse_rules =
+        Some(resources::items::account_warehouse::Catalog::parse(
+            "[required level]\n60\n[upgrade info]\n8 10000 -1 0 100 -1",
+            "[gold limit from level]\n110 10000",
+        )?);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs();
+    let expiry = json!({"quest_expires_at": now + 14 * 86_400});
+    app.db.edit_assets(2, 0, |assets, _| {
+        assets.credit(100)?;
+        for template in [11, 12] {
+            assets.grant(app.resources.items.get(template)?, 1, expiry.clone())?;
+        }
+        Ok(())
+    })?;
+    let (mut first, _) = crate::tests::login(&app, 11, 1);
+    app.dispatch(&mut first, 305, &[], now)?;
+    app.dispatch(&mut first, wire::sorting::LOCK, &[0, 65, 0], now)?;
+    let before = app.db.assets(2)?;
+    let mut book = before
+        .items
+        .iter()
+        .find(|item| item.template == 11)
+        .unwrap()
+        .clone();
+    assert!(book.sort_locked);
+    assert_eq!(book.metadata, expiry);
+    let blocked = charm_move(66, 810012, 12, 0, 0);
+    let denied = app.dispatch(&mut first, 19, &blocked, now).unwrap_err();
+    assert!(denied.to_string().contains("该实例无法存入账号金库"));
+    assert_eq!(app.db.assets(2)?, before);
+
+    let deposit = charm_move(65, 810011, 12, 0, 0);
+    let moved = app.dispatch(&mut first, 19, &deposit, now)?;
+    assert_eq!(wire::u32at(&moved[2].body, 11)?, 810011);
+    let (mut second, entered) = crate::tests::login(&app, 11, 2);
+    assert!(entered.contains(&moved[2]));
+    book.position = Position::account_warehouse(0)?;
+    assert!(app.db.assets(3)?.items.contains(&book));
+    let mut withdraw = charm_move(0, 810011, 0, 65, 0);
+    withdraw[0] = 12;
+    app.dispatch(&mut second, 19, &withdraw, now + 1)?;
+    book.position = Position::bag(64)?;
+    assert!(app.db.assets(3)?.items.contains(&book));
+    assert!(
+        !app.db
+            .assets(2)?
+            .items
+            .iter()
+            .any(|item| item.identity() == book.identity())
+    );
+
+    // 仓储按事务的真实 UTC 秒过滤已到期实物。
+    app.dispatch(&mut second, 19, &deposit, now + 2)?;
+    let sql = rusqlite::Connection::open(&database)?;
+    let changed = sql.execute(
+        "UPDATE account_warehouse_items SET metadata=? WHERE account_id=? AND slot=0",
+        rusqlite::params![
+            json!({"quest_expires_at": now - 1}).to_string(),
+            app.db.account_id().0
+        ],
+    )?;
+    assert_eq!(changed, 1);
+    let expired = app.db.assets(2)?;
+    assert!(
+        !expired
+            .items
+            .iter()
+            .any(|item| item.identity() == book.identity())
+    );
+    let denied = app
+        .dispatch(&mut first, 19, &withdraw, now + 3)
+        .unwrap_err();
+    assert!(denied.to_string().contains("源槽为空"));
+    assert_eq!(app.db.assets(2)?, expired);
+    drop(sql);
+    drop(app);
+    std::fs::remove_file(database)?;
+    Ok(())
 }
 
 #[test]
@@ -325,6 +469,83 @@ fn account_warehouse_open_upgrade_and_gold_are_atomic_across_roles() {
 }
 
 #[test]
+fn personal_warehouse_restriction_applies_to_shared_and_private_materials() {
+    let database =
+        std::env::temp_dir().join(format!("warehouse-material-{}.sqlite", std::process::id()));
+    let items = database.with_extension("json");
+    let open = |blocked: bool| {
+        let material = json!([{
+            "template":3033, "name":"Crystal", "client_material":3033, "max_stack":10,
+            "bag_page":"materials", "personal_warehouse_blocked":blocked
+        }]);
+        std::fs::write(&items, material.to_string()).unwrap();
+        App::fixture_from_config(&crate::Config {
+            database: database.clone(),
+            items: Some(items.clone()),
+            shared_materials: true,
+            ..Default::default()
+        })
+        .unwrap()
+    };
+    let app = open(false);
+    let initial = app
+        .db
+        .edit_assets(2, 0, |assets, _| {
+            assets.grant(app.resources.items.get(3033)?, 12, Value::Null)
+        })
+        .unwrap();
+    let (mut session, _) = crate::tests::login(&app, 11, 1);
+    let mut deposit = charm_move(0, 3033, 2, 0, 0);
+    deposit[1..3].copy_from_slice(&363u16.to_le_bytes());
+    deposit[7] = 3;
+    let mut recent = crate::replay::RecentRequests::default();
+    let reply = recent
+        .dispatch(&app, &mut session, 19, 1, &deposit, 1)
+        .unwrap();
+    assert_eq!(wire::u32at(&reply[2].body, 11).unwrap(), 3);
+    let stored = app.db.assets(2).unwrap();
+    assert_eq!(stored.revision, initial.revision + 1);
+    assert_eq!(
+        stored.account_warehouse.revision,
+        initial.account_warehouse.revision + 1
+    );
+    let retry = recent
+        .dispatch(&app, &mut session, 19, 1, &deposit, 2)
+        .unwrap();
+    assert_eq!(retry[0].body[0], 0);
+    assert_eq!(app.db.assets(2).unwrap(), stored);
+    drop(app);
+
+    // 禁存规则生效后，普通栏和共享槽都不能新存入，已有库存仍可取回。
+    let app = open(true);
+    let (mut session, _) = crate::tests::login(&app, 11, 1);
+    let other = app.db.assets(3).unwrap();
+    for (source, slot, target) in [(121u16, 1, 0), (363, 1, 0), (363, 0, 3033)] {
+        let mut blocked = charm_move(0, 3033, 2, slot, target);
+        blocked[1..3].copy_from_slice(&source.to_le_bytes());
+        blocked[7] = 1;
+        let error = app.dispatch(&mut session, 19, &blocked, 3).unwrap_err();
+        assert!(error.to_string().contains("该物品无法存入个人仓库"));
+        assert_eq!(app.db.assets(2).unwrap(), stored);
+        assert_eq!(app.db.assets(3).unwrap(), other);
+    }
+    let mut withdraw = charm_move(0, 3033, 0, 0, 3033);
+    withdraw[0] = 2;
+    withdraw[12..14].copy_from_slice(&363u16.to_le_bytes());
+    app.dispatch(&mut session, 19, &withdraw, 4).unwrap();
+    let restored = app.db.assets(2).unwrap();
+    assert_eq!(restored.items, initial.items);
+    assert_eq!(restored.revision, stored.revision + 1);
+    assert_eq!(
+        restored.account_warehouse.revision,
+        stored.account_warehouse.revision + 1
+    );
+    drop(app);
+    std::fs::remove_file(database).unwrap();
+    std::fs::remove_file(items).unwrap();
+}
+
+#[test]
 fn personal_warehouse_ticket_commits_and_reopens_high_slots() {
     let database =
         std::env::temp_dir().join(format!("s9a5-warehouse-{}.sqlite", std::process::id()));
@@ -448,4 +669,92 @@ fn personal_warehouse_ticket_commits_and_reopens_high_slots() {
     drop(sql);
     std::fs::remove_file(database).unwrap();
     std::fs::remove_file(items).unwrap();
+}
+
+#[test]
+fn full_personal_warehouse_keeps_locked_stack_and_rejects_closed_slots() -> anyhow::Result<()> {
+    use game::inventory::Position;
+
+    let database =
+        std::env::temp_dir().join(format!("warehouse-full-{}.sqlite", std::process::id()));
+    let items = database.with_extension("json");
+    std::fs::write(
+        &items,
+        br#"[{"template":11,"name":"Ore","max_stack":10,"client_material":810011,"bag_page":"materials"}]"#,
+    )?;
+    let config = crate::Config {
+        database: database.clone(),
+        items: Some(items.clone()),
+        ..Default::default()
+    };
+    let app = App::fixture_from_config(&config)?;
+    request(
+        &app,
+        2,
+        0,
+        json!({"action":"grant","template":11,"quantity":87}),
+    )?;
+    let (mut session, _) = crate::tests::login(&app, 11, 1);
+    for slot in 0..8 {
+        let deposit = charm_move(121 + slot, 810011, 2, slot, 0);
+        app.dispatch(&mut session, 19, &deposit, 0)?;
+    }
+    app.dispatch(&mut session, wire::sorting::LOCK, &[2, 7, 0], 0)?;
+    let before = app.db.assets(2)?;
+    for (slot, target) in [(6, 810011), (7, 810011), (8, 0)] {
+        let mut split = charm_move(129, 810011, 2, slot, target);
+        split[7] = 1;
+        assert!(app.dispatch(&mut session, 19, &split, 0).is_err());
+        assert_eq!(app.db.assets(2)?, before);
+    }
+
+    let swap = |left, right| {
+        let mut slots: Vec<_> = (0..resources::items::MAX_WAREHOUSE_CAPACITY).collect();
+        slots.swap(left, right);
+        let mut body = vec![2, 22];
+        body.extend(resources::items::MAX_WAREHOUSE_CAPACITY.to_le_bytes());
+        body.extend(slots.into_iter().flat_map(u16::to_le_bytes));
+        body
+    };
+    let mut recent = crate::replay::RecentRequests::default();
+    for rejected in [swap(6, 7), swap(6, 8)] {
+        assert!(
+            recent
+                .dispatch(&app, &mut session, 20, 1, &rejected, 0)
+                .is_err()
+        );
+        assert_eq!(app.db.assets(2)?, before);
+    }
+    let valid = swap(0, 1);
+    let sorted = recent.dispatch(&app, &mut session, 20, 1, &valid, 0)?;
+    let mut expected = before;
+    expected.revision += 1;
+    for item in &mut expected.items {
+        if item.position == Position::warehouse(0)? {
+            item.position = Position::warehouse(1)?;
+        } else if item.position == Position::warehouse(1)? {
+            item.position = Position::warehouse(0)?;
+        }
+    }
+    expected.items.sort_by_key(|item| item.position);
+    let retry = recent.dispatch(&app, &mut session, 20, 1, &valid, 0)?;
+    assert_eq!(retry[0].body[0], 0);
+    assert_eq!(retry[1], sorted[1]);
+    assert_eq!(app.db.assets(2)?, expected);
+    drop(app);
+
+    let app = App::fixture_from_config(&config)?;
+    assert_eq!(app.db.assets(2)?, expected);
+    let (_, entered) = crate::tests::login(&app, 11, 1);
+    assert!(entered.contains(&sorted[1]));
+    let warehouse = &sorted[1].body;
+    assert_eq!(&warehouse[..5], &[2, 8, 0, 8, 0]);
+    let last = 5 + 7 * 203;
+    assert_eq!(wire::u16at(warehouse, last)?, 7);
+    assert_eq!(wire::u32at(warehouse, last + 6)?, 10);
+    assert_eq!(warehouse[last + 0x60], 1);
+    drop(app);
+    std::fs::remove_file(database)?;
+    std::fs::remove_file(items)?;
+    Ok(())
 }

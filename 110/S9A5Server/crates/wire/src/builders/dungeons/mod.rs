@@ -21,16 +21,81 @@ pub fn dungeon_start(definition: &SoloDungeon, difficulty: u8) -> Packet {
     packet
 }
 
+pub fn tournament_start(run: &Run, d: &SoloDungeon, bracket: &[u32; 15]) -> Result<[Packet; 2]> {
+    let room = &d.rooms[run.room];
+    anyhow::ensure!(room.monsters.len() == 4 && run.keys().len() == 4, "武斗大会轮数不符");
+    let mut body = d.id.to_le_bytes().to_vec();
+    body.extend([run.difficulty, 1]);
+    for round in 0..4 {
+        let count = 16 >> round;
+        body.extend([0, count as u8]);
+        for i in 0..count {
+            let template = if i == 0 { 0 } else { bracket[((i + 1) << round) - 2] };
+            body.push(0);
+            body.extend(template.to_le_bytes());
+            body.extend([0, 0]);
+        }
+    }
+    for (actor, key) in room.monsters.iter().zip(run.keys()) {
+        body.push(0);
+        body.extend(key.to_le_bytes());
+        body.extend(actor.template.to_le_bytes());
+        body.extend([d.monster_level(actor.level, run.difficulty), 0]);
+    }
+    let mut map = vec![0, 0];
+    map.extend((run.id as u32).to_le_bytes());
+    map.extend([0, 1]);
+    map.extend(room.map.to_le_bytes());
+    map.extend([0; 3]);
+    Ok([n(372, body), n(373, map)])
+}
+
+pub fn tournament_result(rounds: u8, earned: u64) -> Packet {
+    // 实收通关经验后依次为额外行、两组奖励牌的数量，主线暂不发牌。
+    let mut body = [0; 8];
+    body[0] = rounds;
+    body[1..5].copy_from_slice(&u32::try_from(earned).unwrap_or(u32::MAX).to_le_bytes());
+    n(374, body)
+}
+
+pub fn tournament_cards(success: bool) -> Packet {
+    // 客户端在状态（失败时另有错误 WORD）之后始终读取两组四人选择状态。
+    let mut body = if success { vec![1] } else { vec![0, 19, 0] };
+    body.extend([0; 8]);
+    crate::a(449, body)
+}
+
 pub fn add_permission(packet: &mut Packet, dungeon: u32, maximum_difficulty: u8) {
     packet.body[0] += 1;
     packet.body.extend(dungeon.to_le_bytes());
     packet.body.push(maximum_difficulty);
 }
 
+pub fn layer_packet(
+    run: &Run,
+    dungeon: &SoloDungeon,
+    items: &ItemCatalog,
+    rebuild_original: bool,
+) -> Result<Packet> {
+    let room = &dungeon.rooms[run.room];
+    let returning = room.return_to_original && run.current_map() == room.map;
+    // 切回原层和复用房间是两个独立字段。子层续局的客户端没有原房。
+    if returning && !rebuild_original {
+        let mut packet = map(room.map, room.cell, run.id as u32, None);
+        packet.body[2] = 2;
+        packet.body.truncate(31);
+        packet.body.extend([0, 0, 0xff]); // CreateRoom、往返组数、移动席位
+        return Ok(packet);
+    }
+    let mut packet = map_packet(run, dungeon, items)?;
+    packet.body[2] = if returning { 2 } else { 1 };
+    Ok(packet)
+}
+
 pub fn map_packet(run: &Run, dungeon: &SoloDungeon, items: &ItemCatalog) -> Result<Packet> {
     let room = &dungeon.rooms[run.room];
+    // 选图入场始终在基础槽创建当前地图，只有同格切层才递增客户端层索引。
     let mut packet = map(run.current_map(), room.cell, run.id as u32, None);
-    packet.body[2] = u8::from(run.current_map() != room.map);
     let mut rows = Vec::with_capacity(22 * run.keys().len());
     for (monster, key) in run.current_monsters(room).iter().zip(run.keys()) {
         if monster.deferred_parent.is_some() && run.defeated_actor(*key) {
@@ -42,7 +107,7 @@ pub fn map_packet(run: &Run, dungeon: &SoloDungeon, items: &ItemCatalog) -> Resu
         row[8..12].copy_from_slice(&monster.template.to_le_bytes());
         row[12] = dungeon.monster_level(monster.level, run.difficulty);
         row[13] = match (monster.ai_character, monster.boss) {
-            (false, false) => 0,
+            (false, false) => u8::from(monster.champion),
             (false, true) => 3,
             (true, false) => 5,
             (true, true) => 8,
@@ -121,14 +186,19 @@ pub fn monster_drops(
 pub fn boss_defeated(run: &Run, definition: &SoloDungeon, last_kill: Option<u16>) -> Packet {
     // 教程清场时使用实际触发通关的对象。重登回放时无首领的末房取最后一个清场目标。
     let key = definition.tutorial.and(last_kill).unwrap_or_else(|| {
-        let actors = run.current_monsters(&definition.rooms[run.room]);
+        let room = &definition.rooms[run.room];
+        let actors = run.current_monsters(room);
         let index = actors
             .iter()
-            .position(|monster| monster.boss && !monster.nonblocking)
+            .position(|monster| {
+                monster.boss && !monster.nonblocking
+                    && (monster.ai_character || Some(monster.ordinal) != room.return_gate)
+            })
             .or_else(|| {
                 actors
                     .iter()
-                    .rposition(|actor| !actor.nonblocking && actor.deferred_parent.is_none())
+                    .rposition(|actor| !actor.nonblocking && actor.deferred_parent.is_none()
+                        && (actor.ai_character || Some(actor.ordinal) != room.return_gate))
             })
             .expect("末房必须有清场目标");
         run.keys()[index]

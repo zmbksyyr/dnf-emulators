@@ -1,6 +1,6 @@
 use crate::handlers::quests::QuestState;
-use crate::{App, session::Session};
-use anyhow::{Result, ensure};
+use crate::{App, session::{Scene, Session}};
+use anyhow::{Context, Result, ensure};
 use game::{Repository, Role, inventory::Assets};
 use wire::{Packet, character};
 
@@ -30,12 +30,38 @@ impl App {
         })
     }
 
+    fn choose_first_job(&self, s: &mut Session, body: &[u8]) -> Result<Vec<Packet>> {
+        ensure!(s.scene == Scene::Town, "请在城镇选择转职");
+        let id = s.selected.context("缺少转职角色")?;
+        let grow = crate::diagnostics::parsed(character::first_job_request(body))?;
+        crate::diagnostics::record(|f| f.grow = Some(grow));
+        let mut next = s.clone();
+        let packets = self.db.choose_first_job(id, self.quest_progress_ids(), |role, assets, states| {
+            role.choose_first_job(&self.resources.catalog, grow)?;
+            let quests = self.quest_state(role, states)?;
+            next.refresh_role(role.clone());
+            next.epic_fame_floor = self.epic_fame_floor(role, &quests);
+            let fame = role.fame(&self.resources.catalog, &self.resources.items, assets.fame_equipment());
+            let mut packets = self.equipment_actors(&next, assets, fame)?;
+            packets.retain(|p| p.id != 2 || p.body.first() == Some(&0));
+            packets.push(character::skill_book(role, &self.resources.catalog)?);
+            packets.extend(self.project_quest_snapshots(role, &quests, Some(assets))?);
+            packets.push(wire::a(character::CHANGE_GROW_TYPE, [1]));
+            Ok(packets)
+        })?;
+        *s = next;
+        Ok(packets)
+    }
+
     pub(crate) fn character_request(
         &self,
         s: &mut Session,
         op: u16,
         b: &[u8],
     ) -> Result<Option<Vec<Packet>>> {
+        if op == character::CHANGE_GROW_TYPE {
+            return self.choose_first_job(s, b).map(Some);
+        }
         if op == 8 && s.account.is_some() {
             return Ok(Some(vec![self.roster_packet(&self.db.roster_assets()?)?]));
         }

@@ -39,7 +39,7 @@ impl App {
             ensure!(s.scene == Scene::Town, "普通宝珠只能在城镇使用");
             let character = s.selected.context("缺少附魔角色")?;
             let request = wire::enchant::Request::parse(b)?;
-            return self.edit_player_assets(character, |_, assets, role| {
+            return self.edit_equipment(character, |_, assets, role| {
                 assets.expire_trade_locks(now);
                 assets.apply_bead(
                     &self.resources.items,
@@ -65,7 +65,7 @@ impl App {
         if op == wire::inheritance::INHERIT {
             let character = s.selected.context("缺少继承角色")?;
             let location = s.town_region().context("装备继承只能在城镇使用")?;
-            let completed = self.completed_quests(character)?;
+            let (completed, active) = self.entry_quest_states(character)?;
             let rules = self
                 .resources
                 .equipment
@@ -73,11 +73,11 @@ impl App {
                 .as_ref()
                 .context("普通装备继承未开放")?;
             let request = wire::inheritance::Request::parse(b)?;
-            return self.edit_player_assets(character, |base, assets, role| {
+            return self.edit_equipment(character, |base, assets, role| {
                 ensure!(
                     self.resources
                         .town_shops
-                        .offers_inheritance(location, role.level, &completed),
+                        .offers_inheritance(location, role.level, &completed, &active),
                     "当前区域没有装备继承 NPC"
                 );
                 assets.expire_trade_locks(now);
@@ -177,7 +177,7 @@ impl App {
                 });
             }
             let request = wire::sockets::Inlay::parse(op, b)?;
-            return self.edit_player_assets(character, |_, assets, role| {
+            return self.edit_equipment(character, |_, assets, role| {
                 assets.expire_trade_locks(now);
                 if op == wire::sockets::AVATAR_INLAY {
                     assets.inlay_avatar_emblems(
@@ -246,20 +246,21 @@ impl App {
             .as_ref()
             .context("该 NPC 打造类型未开放")?;
             let location = session.town_region().context("当前区域没有打造 NPC")?;
-            let completed = self.completed_quests(character)?;
+            let (completed, active) = self.entry_quest_states(character)?;
             let level = session.level().context("缺少强化角色等级")?;
             ensure!(
                 self.resources.town_shops.offers_enhancement(
                     location,
                     level,
                     &completed,
+                    &active,
                     request.amplify
                 ),
                 "当前区域没有对应打造 NPC"
             );
             Some(rules)
         };
-        self.edit_player_assets(character, |base, assets, role| {
+        self.edit_equipment(character, |base, assets, role| {
             assets.expire_trade_locks(now);
             ensure!(assets.revision == current.revision, "强化前资产已变化");
             let result = if let Some(rules) = npc {
@@ -321,17 +322,17 @@ impl App {
                 .npc_forging
                 .as_ref()
                 .context("普通 NPC 锻造未开放")?;
-            let completed = self.completed_quests(character)?;
+            let (completed, active) = self.entry_quest_states(character)?;
             let level = session.level().context("缺少锻造角色等级")?;
             ensure!(
                 self.resources
                     .town_shops
-                    .offers_forging(location, level, &completed),
+                    .offers_forging(location, level, &completed, &active),
                 "当前区域没有锻造 NPC"
             );
             Some(rules)
         };
-        self.edit_player_assets(character, |base, assets, role| {
+        self.edit_equipment(character, |base, assets, role| {
             assets.expire_trade_locks(now);
             let result = assets.forge_weapon(
                 &self.resources.items,

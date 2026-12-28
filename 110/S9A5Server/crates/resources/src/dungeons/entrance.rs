@@ -16,6 +16,7 @@ pub(super) struct Rules {
     pub dungeon_quests: Vec<u32>,
     pub active_quests: Vec<u32>,
     pub maze_quest: Option<u32>,
+    pub harlem: Option<Box<super::harlem::Requirements>>,
 }
 
 impl Rules {
@@ -71,7 +72,37 @@ impl Rules {
             .context("副本未登记到该入口的选图列表")
     }
 
-    pub fn restrict_maze(&mut self, connection: &[Token], story_quests: &[Token]) -> Result<()> {
+    pub fn bind_maze(
+        &mut self,
+        archive: &mut Archive,
+        dungeon: u32,
+        connection: &[Token],
+        story_quests: &[Token],
+    ) -> Result<()> {
+        // 部分 DGN 的汇总任务表缺项。仅当选图无额外条件，并且迷宫与主线 QST 双向指向时补认。
+        if self.active_quests.is_empty()
+            && self.dungeon_quests.is_empty()
+            && let [kind, id, end] = connection
+            && number(kind) == Some(0)
+            && number(end) == Some(-1)
+            && let Some(quest) = number(id).filter(|&q| q > 0)
+            && !story_quests.iter().any(|v| number(v) == Some(quest))
+            && let Some(path) = archive.shared_list("list/quest.lst")?.get(&quest)
+        {
+            let tokens = archive.read_tokens(&resource_path("quest", path))?;
+            let epic = sections(&tokens).any(|(tag, row)| {
+                tag == "[grade]" && matches!(row, [grade] if is_word(grade, "[epic]"))
+            });
+            if epic && sections(&tokens).any(|(tag, row)| {
+                tag == "[dungeon info]" && matches!(row, [target, _] if number(target) == Some(dungeon as i32))
+            }) {
+                return self.restrict_maze(connection, std::slice::from_ref(id));
+            }
+        }
+        self.restrict_maze(connection, story_quests)
+    }
+
+    fn restrict_maze(&mut self, connection: &[Token], story_quests: &[Token]) -> Result<()> {
         if connection.is_empty() {
             return Ok(());
         }
@@ -102,16 +133,11 @@ impl Rules {
     }
 
     pub fn allows(&self, completed: &[u32], active: &[u32]) -> bool {
+        if let Some(quest) = self.maze_quest {
+            return active.contains(&quest) && self.allows_bound_maze(completed, active);
+        }
         if !self.town_quests.allows(completed, active) {
             return false;
-        }
-        if let Some(quest) = self.maze_quest {
-            return active.contains(&quest)
-                && (self.dungeon_quests.is_empty()
-                    || self
-                        .dungeon_quests
-                        .iter()
-                        .any(|quest| completed.contains(quest)));
         }
         (self.dungeon_quests.is_empty() && self.active_quests.is_empty())
             || self
@@ -122,6 +148,12 @@ impl Rules {
                 .active_quests
                 .iter()
                 .any(|quest| active.contains(quest))
+    }
+
+    pub(super) fn allows_bound_maze(&self, completed: &[u32], active: &[u32]) -> bool {
+        self.town_quests.allows(completed, active)
+            && (self.dungeon_quests.is_empty()
+                || self.dungeon_quests.iter().any(|quest| completed.contains(quest)))
     }
 }
 
@@ -305,6 +337,34 @@ fn gate(tokens: &[Token]) -> Result<Option<u32>> {
     )?))
 }
 
+// 迷宫序号是 DGN 中的原始顺序。剧情可以排在普通路线前面。
+// 仅在无任务路线唯一、基础难度明确且没有额外选择器时补认非零号。
+pub(super) fn ordinary_after_story(fields: &[(&str, &[Token])]) -> Option<u8> {
+    let mut mazes = fields.split(|(tag, _)| *tag == "[maze info]");
+    let header = mazes.next()?;
+    let mut ordinary = mazes.enumerate().filter(|(_, maze)| {
+        !maze.iter().any(|(tag, row)| *tag == "[quest connection]" && !row.is_empty())
+    });
+    let (ordinal, maze) = ordinary.next()?;
+    if ordinal == 0 || ordinary.next().is_some() {
+        return None;
+    }
+    for (tag, row) in header.iter().chain(maze) {
+        match *tag {
+            "[dungeon type]" if !matches!(*row, [kind] if is_word(kind, "normal") || is_word(kind, "[normal]")) => return None,
+            "[difficulty level]" if !matches!(*row, [first, rest @ ..] if number(first) == Some(1) && rest.iter().all(|flag| number(flag) == Some(0))) => return None,
+            "[difficulty size]" if !matches!(*row, [size] if number(size) == Some(1)) => return None,
+            "[difficulty maze]" | "[difficulty random maze]" | "[difficulty another dungeon]"
+            | "[designate dungeon difficulty]" | "[quest connection]" | "[tutorial dungeon]"
+            | "[required item]" | "[enter limit anti evil]" | "[maximum required level]"
+            | "[enterable count]" | "[account enterable max count]" | "[tournament dungeon]"
+            | "[hell entrance]" => return None,
+            _ => (),
+        }
+    }
+    u8::try_from(ordinal).ok()
+}
+
 pub(super) fn discover(
     archive: &mut Archive,
     worlds: &mut Option<Worlds>,
@@ -375,16 +435,24 @@ pub(super) fn discover(
         let mut mazes = sections.split(|(tag, _)| *tag == "[maze info]");
         let header = mazes.next().unwrap_or_default();
         let quest_list = header.iter().find(|(tag, _)| *tag == "[quest list]").map_or(&[][..], |(_, row)| *row);
-        if header.iter().any(|(tag, row)| *tag == "[tutorial dungeon]"
-            || *tag == "[dungeon type]"
-                && !matches!(*row, [kind] if matches!(kind.text.as_deref(), Some("normal" | "[normal]" | "outrage of storm"))))
-        {
-            return Ok(());
+        let mut story_only = false;
+        for (tag, row) in header {
+            match *tag {
+                "[tutorial dungeon]" => return Ok(()),
+                "[dungeon type]" => match *row {
+                    [kind] if matches!(kind.text.as_deref(), Some("normal" | "[normal]" | "outrage of storm")) => (),
+                    [kind] if matches!(kind.text.as_deref(), Some("dungeon" | "Mt range of exile quest")) => story_only = true,
+                    _ => return Ok(()),
+                },
+                _ => (),
+            }
         }
+        let ordinary = ordinary_after_story(&sections);
+        let circulation = ordinary_circulation(&sections);
         for (maze, rows) in mazes.enumerate() {
             let Ok(maze) = u8::try_from(maze) else { break };
             let connection = rows.iter().find(|(tag, _)| *tag == "[quest connection]").map_or(&[][..], |(_, row)| *row);
-            if maze != 0 && connection.is_empty() {
+            if connection.is_empty() && (story_only || maze != 0 && Some(maze) != ordinary && !circulation) {
                 continue;
             }
             for (id, town, area, rules) in &by_path[path] {
@@ -394,7 +462,7 @@ pub(super) fn discover(
                     continue;
                 }
                 let mut rules = rules.clone();
-                match rules.restrict_maze(connection, quest_list) {
+                match rules.bind_maze(archive, *id, connection, quest_list) {
                     Ok(()) => visit(archive, PvfDungeon {
                         id: *id, town: *town, area: *area, selection: 0, maze,
                         drops: BTreeMap::new(), clear_experience: None,
@@ -456,12 +524,59 @@ fn is_word(token: &Token, name: &str) -> bool {
     token.kind == 6 && token.text.as_deref() == Some(name)
 }
 
+// 公共字段也能出现在最后一段迷宫之后。只识别普通档、无任务与专属选择器的循环图。
+pub(super) fn ordinary_circulation(fields: &[(&str, &[Token])]) -> bool {
+    let declared = |key: &str, expected: i32| {
+        let mut rows = fields.iter().filter(|(tag, _)| *tag == key);
+        matches!(rows.next(), Some((_, [v])) if number(v) == Some(expected))
+            && rows.next().is_none()
+    };
+    declared("[circulation dungeon]", 1)
+        && declared("[designate dungeon difficulty]", 0)
+        && fields.iter().all(|&(tag, row)| match tag {
+            "[difficulty]" => matches!(row, [v] if number(v) == Some(0)),
+            "[difficulty level]" => matches!(row, [first, rest @ ..] if number(first) == Some(1)
+                && rest.len() == 4 && rest.iter().all(|v| matches!(number(v), Some(0 | 1)))),
+            "[dungeon type]" => matches!(row, [kind] if is_word(kind, "normal") || is_word(kind, "[normal]")),
+            "[difficulty maze]" | "[difficulty random maze]" | "[difficulty another dungeon]"
+            | "[difficulty another dungeon parent]" | "[mode script]" | "[tutorial dungeon]"
+            | "[quest connection]" | "[tournament dungeon]" | "[enter limit anti evil]"
+            | "[required item]" | "[maximum required level]" | "[enterable count]"
+            | "[account enterable max count]" | "[hell entrance]" => false,
+            _ => true,
+        })
+}
+
 fn condition(token: &Token, name: &str) -> bool {
     tag(token, name) || is_word(token, name)
 }
 
 fn number(token: &Token) -> Option<i32> {
     (token.kind == 0).then_some(token.value)
+}
+
+pub(super) fn story_return(header: &[(&str, &[Token])], quest: u32) -> Option<crate::TownSpawn> {
+    for block in header.split(|(tag, _)| *tag == "[story mode]").skip(1) {
+        let end = block.iter().position(|(tag, _)| *tag == "[/story mode]")?;
+        let story = &block[..end];
+        // 任务表可在落点之后；空表由已核验的迷宫任务连接确定归属。
+        if let Some((_, quests)) = story.iter().find(|(tag, _)| *tag == "[quest list]")
+            && !quests.is_empty()
+            && !quests.iter().any(|id| number(id).and_then(|n| u32::try_from(n).ok()) == Some(quest))
+        {
+            continue;
+        }
+        let Some((_, [town, area, x, y])) = story.iter().find(|(tag, _)| *tag == "[move town]") else {
+            continue;
+        };
+        return Some(crate::TownSpawn {
+            town: number(town)?.try_into().ok()?,
+            area: number(area)?.try_into().ok()?,
+            x: number(x)?.try_into().ok()?,
+            y: number(y)?.try_into().ok()?,
+        });
+    }
+    None
 }
 
 #[cfg(test)]
@@ -489,6 +604,92 @@ mod tests {
             kind: 3,
             ..word(text)
         }
+    }
+
+    #[test]
+    fn ordinary_after_story_keeps_the_original_nonzero_ordinal() {
+        let story = [num(0), num(31), num(-1)];
+        let difficulty = [num(1), num(0), num(0), num(0), num(0)];
+        let kind = [word("normal")];
+        let fields: [(&str, &[Token]); 8] = [
+            ("[dungeon type]", &kind),
+            ("[difficulty level]", &difficulty),
+            ("[maze info]", &[]),
+            ("[quest connection]", &story),
+            ("[maze info]", &[]),
+            ("[quest connection]", &story),
+            ("[maze info]", &[]),
+            ("[map specification]", &[]),
+        ];
+        assert_eq!(ordinary_after_story(&fields), Some(2));
+        assert_eq!(ordinary_after_story(&fields[4..]), Some(1));
+        assert_eq!(ordinary_after_story(&fields[..6]), None);
+        let mut ambiguous = fields.to_vec();
+        ambiguous.push(("[maze info]", &[]));
+        assert_eq!(ordinary_after_story(&ambiguous), None);
+        let disabled = [num(0), num(1)];
+        let special = [word("asrahan library")];
+        for (tag, row) in [
+            ("[difficulty level]", &disabled[..]),
+            ("[difficulty random maze]", &difficulty),
+            ("[difficulty maze]", &difficulty),
+            ("[required item]", &difficulty),
+            ("[enter limit anti evil]", &difficulty),
+            ("[tutorial dungeon]", &difficulty),
+            ("[dungeon type]", &special),
+            ("[quest connection]", &[]),
+        ] {
+            let mut blocked = fields.to_vec();
+            blocked.push((tag, row));
+            assert_eq!(ordinary_after_story(&blocked), None, "{tag}");
+            let mut blocked = fields.to_vec();
+            blocked.insert(0, (tag, row));
+            assert_eq!(ordinary_after_story(&blocked), None, "{tag}");
+        }
+    }
+
+    #[test]
+    fn story_return_is_bound_to_its_story_block_and_maze() {
+        let spawn = crate::TownSpawn { town: 175, area: 0, x: 1320, y: 252 };
+        let coords = [num(175), num(0), num(1320), num(252)];
+        let quests = [num(21185)];
+        let mut header: [(&str, &[Token]); 5] = [
+            ("[story mode]", &[]), ("[move town]", &coords), ("[/move town]", &[]),
+            ("[quest list]", &quests), ("[/story mode]", &[]),
+        ];
+        assert_eq!(story_return(&header, 21185), Some(spawn));
+        assert_eq!(story_return(&header, 21166), None);
+        assert_eq!(story_return(&header[1..], 21185), None);
+        header[3].1 = &[];
+        assert_eq!(story_return(&header, 21166), Some(spawn));
+    }
+
+    #[test]
+    fn ordinary_gate_honors_quest_and_level_with_acceleration_metadata() {
+        let rules = Rules::from_town(&[
+            tag_token("[permission]"),
+            tag_token("[need level]"), num(100),
+            tag_token("[need quest or]"), num(20), num(21),
+            tag_token("[/need quest or]"),
+            tag_token("[level acc enter force level]"), num(105), num(110),
+            tag_token("[/permission]"),
+        ], 1).unwrap();
+        assert_eq!(rules.minimum_level, 100);
+        assert!(rules.allows(&[21], &[]));
+        assert!(!rules.allows(&[], &[21]));
+    }
+
+    #[test]
+    #[ignore = "需要 S9A5_PVF_INPUT"]
+    fn v50_missing_dgn_summary_needs_matching_epic_dungeon() {
+        let source = std::path::PathBuf::from(std::env::var_os("S9A5_PVF_INPUT").unwrap());
+        let mut archive = Archive::open(&source).unwrap();
+        let connection = [num(0), num(3244), num(-1)];
+        let mut rules = Rules::default();
+        assert!(rules.bind_maze(&mut archive, 36, &connection, &[]).is_err());
+        rules.bind_maze(&mut archive, 35, &connection, &[]).unwrap();
+        assert!(rules.allows(&[], &[3244]));
+        assert!(!rules.allows(&[3244], &[]));
     }
 
     #[test]

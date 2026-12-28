@@ -1,29 +1,63 @@
-use crate::{App, session::Session};
+use crate::{
+    App,
+    session::{Session, SoloRetry},
+};
 use anyhow::{Context, Result, ensure};
 use game::{Repository, dungeons::Run};
-use resources::{Catalog, dungeons::SoloDungeon};
+use resources::dungeons::SoloDungeon;
 use wire::{Packet, a, solo, solo_result};
 
-impl Session {
+impl App {
+    pub(super) fn check_solo_result(&self, character: Option<u16>, run: &Run) -> Result<()> {
+        let character = character.context("缺少结算角色")?;
+        let current = self.db.solo_run(character, run.dungeon_id())?;
+        ensure!(
+            current.is_some_and(|r| r.id == run.id && r.can_confirm_result()),
+            "当前角色的已结算战局已变化"
+        );
+        Ok(())
+    }
+
     pub(super) fn solo_result(
-        &mut self,
+        &self,
+        next: &mut Session,
         op: u16,
         body: &[u8],
         definition: &SoloDungeon,
-        catalog: &Catalog,
     ) -> Result<Option<Vec<Packet>>> {
-        let run = self.solo.as_mut().context("缺少当前副本")?;
+        let run = next.solo.as_mut().context("缺少当前副本")?;
+        if matches!(op, 46 | 69..=71) {
+            // 武斗大会已在最后一击结算，使用独立的结果与选牌流程。C72 仍可离场。
+            ensure!(
+                definition.tutorial.is_none()
+                    && definition
+                        .rooms
+                        .get(run.room)
+                        .is_some_and(|room| room.tournament.is_none()),
+                "当前副本没有普通结算"
+            );
+            if run.can_confirm_result() {
+                // 首次 C46 由战局写事务复核。重发和空奖单确认不写库，也不能只信旧会话。
+                self.check_solo_result(next.selected, run)?;
+            }
+        }
         let packets = match op {
             46 => {
                 let end = run.settle(definition)?;
-                crate::projection::dungeons::settlement(run.started, end).into()
+                // 有通关收益时，等候选分项入账再生成结果，不能用清场前的账本。
+                if definition.clear_reward(run.difficulty) == 0 {
+                    crate::projection::dungeons::settlement(run.started, end, &run.experience)
+                        .into()
+                } else {
+                    Vec::new()
+                }
             }
-            69 if run.can_confirm_result() => vec![a(69, [1])],
+            69 if run.can_confirm_result() => {
+                crate::diagnostics::route("fixed_reply");
+                vec![a(69, [1])]
+            }
             70 | 71 => {
-                ensure!(
-                    definition.tutorial.is_none() && run.can_confirm_result(),
-                    "当前没有可确认的结算"
-                );
+                ensure!(run.can_confirm_result(), "当前没有可确认的结算");
                 if op == 70 {
                     wire::checked(body, 0)?;
                 } else {
@@ -32,14 +66,31 @@ impl Session {
                         "只能确认本地角色的免费牌"
                     );
                 }
+                crate::diagnostics::route("fixed_reply");
                 vec![solo_result::card_ack(op, true)]
             }
             72 => {
                 ensure!(run.can_confirm_result(), "结果请求无效");
-                let [action, card] = solo::result_choice(body)?;
-                let mut packets = vec![a(op, [1, action, card])];
+                let [action, option] = solo::result_choice(body)?;
+                let mut packets = vec![a(op, [1, action, option])];
                 if action == 1 {
-                    packets.extend(self.exit_solo(catalog)?);
+                    let difficulty = run.difficulty;
+                    packets.extend(next.exit_solo(&self.resources.catalog)?);
+                    if option == 0
+                        && definition.tutorial.is_none()
+                        && definition.story_quest().is_none()
+                    {
+                        next.solo_retry = Some(SoloRetry {
+                            character: next.selected.context("缺少再次挑战角色")?,
+                            dungeon: definition.id,
+                            maze: definition.maze,
+                            difficulty,
+                        });
+                    }
+                } else {
+                    // 离场由删除存档的事务复核。预览没有写事务，须检查是否仍是本局。
+                    self.check_solo_result(next.selected, run)?;
+                    crate::diagnostics::route("echo_reply");
                 }
                 packets
             }
@@ -47,9 +98,7 @@ impl Session {
         };
         Ok(Some(packets))
     }
-}
 
-impl App {
     pub(super) fn award_solo_clear(
         &self,
         next: &mut Session,
@@ -58,9 +107,16 @@ impl App {
         packets: &mut Vec<Packet>,
     ) -> Result<()> {
         let character = next.selected.context("缺少结算角色")?;
-        let after = next.solo.as_ref().context("缺少结算战局")?;
+        let after = next.solo.as_mut().context("缺少结算战局")?;
+        let at = after.cleared.context("缺少清场时间")?;
+        let started = after.started;
         if before.settled {
             let role = self.db.get(character)?;
+            packets.extend(crate::projection::dungeons::settlement(
+                started,
+                at,
+                &after.experience,
+            ));
             packets.extend(crate::projection::experience::experience(
                 &role,
                 &self.resources.catalog,
@@ -68,15 +124,23 @@ impl App {
             )?);
             next.refresh_role(role);
         } else {
-            let (role, updates) = self.db.settle_solo(character, before, after, |role| {
-                let old_level = role.level;
-                role.gain_experience(&self.resources.catalog, u64::from(experience))?;
-                crate::projection::experience::experience(
-                    role,
-                    &self.resources.catalog,
-                    old_level != role.level,
-                )
-            })?;
+            let reward = game::dungeons::experience::Reward::Clear {
+                base: experience,
+                dungeon: after.dungeon_id(),
+                difficulty: after.difficulty,
+                elapsed_ms: at.saturating_sub(after.started).saturating_mul(1000),
+                members: 1,
+            };
+            let (inspect, award) = self.battle_award(character, at, false, &mut next.epic_fame_floor, [reward]);
+            let (role, updates) =
+                self.db
+                    .settle_solo(character, before, after, inspect, |role, ledger, worn, quests| {
+                        let growth = award(role, ledger, worn, quests)?;
+                        let mut result =
+                            Vec::from(crate::projection::dungeons::settlement(started, at, ledger));
+                        result.extend(growth);
+                        Ok(result)
+                    })?;
             next.refresh_role(role);
             packets.extend(updates);
         }

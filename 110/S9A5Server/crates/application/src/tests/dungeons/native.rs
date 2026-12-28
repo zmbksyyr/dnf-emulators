@@ -1,14 +1,6 @@
 use super::*;
-pub(crate) fn native_route_from_v50_pvf(app: &mut App, database: &std::path::Path) {
-    let mut gate = 162u32.to_le_bytes().to_vec();
-    gate.extend(1u32.to_le_bytes());
-    gate.extend([1, 0, 1, 0, 0]);
-    let (mut locked, _) = login(app, 11, 1);
-    app.dispatch(&mut locked, 36, &gate, 0).unwrap();
-    assert!(app.dispatch(&mut locked, 15, &[0; 4], 0).is_err());
-    assert_eq!(locked.scene, Scene::Town);
 
-    // Seed the existing 110 story completion in the selected character's fixture.
+fn unlock_airship(app: &mut App) {
     let completed = app.wire.characters[1]
         .town
         .iter_mut()
@@ -19,6 +11,223 @@ pub(crate) fn native_route_from_v50_pvf(app: &mut App, database: &std::path::Pat
     for id in [3514u32, 12122, 13488, 13595] {
         completed.body.extend(id.to_le_bytes());
     }
+}
+
+fn wear_gear(slot: u16, gear: u32, worn: u8) -> [u8; 28] {
+    let mut wear = [0; 28];
+    wear[1..3].copy_from_slice(&slot.to_le_bytes());
+    wear[3..7].copy_from_slice(&gear.to_le_bytes());
+    wear[7] = 1;
+    wear[11] = 3;
+    wear[12] = 12 + worn;
+    wear[22..26].fill(255);
+    wear
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本原始 PVF"]
+fn v50_discovered_native_earring_survives_pickup_and_wear() -> anyhow::Result<()> {
+    const DUNGEON: u32 = 100003221;
+    const GEAR: u32 = 100390990;
+    let mut app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(crate::PvfConfig {
+            path: std::env::var_os("S9A5_PVF_INPUT").unwrap().into(),
+        }),
+        ..Config::default()
+    })?;
+    // 只设置已完成的入场前置任务。使用自动发现的普通路线，不接取收集任务。
+    unlock_airship(&mut app);
+    let mut gate = 162u32.to_le_bytes().to_vec();
+    gate.extend(1u32.to_le_bytes());
+    gate.extend([1, 0, 1, 0, 0]);
+    let (mut session, _) = login(&app, 11, 1);
+    app.dispatch(&mut session, 36, &gate, 0)?;
+    app.dispatch(&mut session, 15, &340u32.to_le_bytes(), 0)?;
+    assert!(session.solo_choices().contains(&DUNGEON));
+    let route = app.resources.solo_dungeons[&DUNGEON]
+        .iter()
+        .find(|r| (r.town, r.area, r.maze) == (162, 1, 0))
+        .unwrap();
+    assert!(
+        route.rooms.iter().flat_map(|r| r.enemies()).all(|m| m.drops.is_empty())
+    );
+    // 只固定空白首房的战局编号，击杀走原生概率、权重和装备实例生成。
+    let checkpoint = game::dungeons::Run::new(985549, 0, route);
+    app.db.checkpoint_solo(2, None, Some(&checkpoint))?;
+    let mut enter = [0; 25];
+    enter[..4].copy_from_slice(&DUNGEON.to_le_bytes());
+    app.dispatch(&mut session, 16, &enter, 0)?;
+    app.dispatch(&mut session, 37, &[], 0)?;
+    let mut next = [0; 11];
+    next[1] = 1;
+    let entered = app.dispatch(&mut session, 45, &next, 1)?;
+    assert_eq!(u32at(&entered[1].body, 45)?, 109015161);
+    app.dispatch(&mut session, 37, &[], 1)?;
+    let mut death = [0; 6];
+    death[..2].copy_from_slice(&entered[1].body[43..45]);
+    death[4..].copy_from_slice(&2u16.to_le_bytes());
+    let killed = app.dispatch(&mut session, 39, &death, 2)?;
+    let ground = killed.iter().find(|p| p.id == 38).unwrap();
+    assert_native_wear(&app, &mut session, ground, GEAR, 13, Some([3040, 3041, 3042, 3043]))
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本原始 PVF"]
+fn v50_discovered_native_low_level_equipment() -> anyhow::Result<()> {
+    use game::Repository;
+    const GEAR: u32 = 400070176;
+    let app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(crate::PvfConfig {
+            path: std::env::var_os("S9A5_PVF_INPUT").unwrap().into(),
+        }),
+        ..Config::default()
+    })?;
+    app.db.change(2, |role| {
+        role.level = 5;
+        Ok(())
+    })?;
+    let route = app.resources.solo_dungeons[&5]
+        .iter()
+        .find(|r| (r.town, r.area, r.maze) == (38, 2, 1))
+        .unwrap();
+    assert!(route.story_quest().is_none());
+    assert_eq!(route.rooms[0].map, 58554);
+    assert!(route.rooms[0].monsters[0].drops.is_empty());
+    let (mut session, _) = login(&app, 11, 1);
+    let mut gate = [0; 13];
+    gate[..4].copy_from_slice(&38u32.to_le_bytes());
+    gate[4..8].copy_from_slice(&2u32.to_le_bytes());
+    app.dispatch(&mut session, 36, &gate, 0)?;
+    app.dispatch(&mut session, 15, &2u32.to_le_bytes(), 0)?;
+    assert!(session.solo_choices().contains(&5));
+    // 固定原局编号，不指定怪物掉落，也不替换资源权重。
+    let checkpoint = game::dungeons::Run::new(110, 0, route);
+    app.db.checkpoint_solo(2, None, Some(&checkpoint))?;
+    let mut entry = [0; 25];
+    entry[..4].copy_from_slice(&5u32.to_le_bytes());
+    let entered = app.dispatch(&mut session, 16, &entry, 0)?;
+    assert_eq!(u32at(&entered[2].body, 32)?, 58554);
+    app.dispatch(&mut session, 37, &[], 1)?;
+    let mut death = [0; 6];
+    let key = session.solo.as_ref().unwrap().keys()[0];
+    death[..2].copy_from_slice(&key.to_le_bytes());
+    death[4..].copy_from_slice(&2u16.to_le_bytes());
+    let killed = app.dispatch(&mut session, 39, &death, 2)?;
+    let ground = killed.iter().find(|p| p.id == 38).unwrap();
+    assert_native_wear(&app, &mut session, ground, GEAR, 2, None)
+}
+
+fn assert_native_wear(
+    app: &App,
+    session: &mut crate::session::Session,
+    ground: &Packet,
+    template: u32,
+    worn: u8,
+    growth: Option<[u16; 4]>,
+) -> anyhow::Result<()> {
+    let gear = ground.body[4..]
+        .chunks_exact(215)
+        .find(|row| u32at(row, 6).ok() == Some(template))
+        .unwrap();
+    let mut collect = [0; 20];
+    collect[..4].copy_from_slice(&gear[..4]);
+    let identity = (2, app.db.assets(2)?.next_item_id);
+    let picked = app.dispatch(session, 43, &collect, 3)?;
+    assert_eq!(picked[0], a(43, [1]));
+    let slot = u16at(&picked[1].body, 16)?;
+    assert_eq!(&picked[2].body[5..], &gear[6..207]);
+    let saved = app.db.assets(2)?;
+    let mut item = saved.items.iter().find(|i| i.identity() == identity).unwrap().clone();
+    assert_eq!(item.template, template);
+    assert_eq!(item.durability, Some(u16at(gear, 15)?));
+    assert_eq!(item.fixed_growth(), growth);
+    assert!(app.dispatch(session, 43, &collect, 4).is_err());
+    assert_eq!(app.db.assets(2)?, saved);
+    app.dispatch(session, 42, &[], 5)?;
+    let equipped = app.dispatch(session, 19, &wear_gear(slot, template, worn), 6)?;
+    assert_eq!(equipped[0].body[0], 1);
+    item.position = game::inventory::Position::worn(u16::from(worn))?;
+    let _ = login(app, 11, 1);
+    assert!(app.db.assets(2)?.items.contains(&item));
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本原始 PVF"]
+fn v50_solo_collection_selection_uses_active_source() -> anyhow::Result<()> {
+    const QUEST: u16 = 12485;
+    const DUNGEON: u32 = 100003221;
+    let mut app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(crate::PvfConfig {
+            path: std::env::var_os("S9A5_PVF_INPUT").unwrap().into(),
+        }),
+        solo_dungeon: Some(SoloConfig::Pvf(resources::dungeons::PvfDungeon {
+            id: DUNGEON,
+            town: 162,
+            area: 1,
+            selection: 0,
+            maze: 0,
+            drops: Default::default(),
+            clear_experience: None,
+        })),
+        ..Config::default()
+    })?;
+    let history = app.wire.characters[1]
+        .town
+        .iter_mut()
+        .find(|p| p.id == 342)
+        .unwrap();
+    let previous = [3514u32, 12122, 13488, 13595, 12482, 12608];
+    let count = u32at(&history.body, 0)? + previous.len() as u32;
+    history.body[..4].copy_from_slice(&count.to_le_bytes());
+    history.body.extend(previous.into_iter().flat_map(u32::to_le_bytes));
+    let mut gate = 162u32.to_le_bytes().to_vec();
+    gate.extend(1u32.to_le_bytes());
+    gate.extend([1, 0, 1, 0, 0]);
+    let (mut session, _) = login(&app, 11, 1);
+    app.dispatch(&mut session, 36, &gate, 0)?;
+    let mut enter = [0; 25];
+    enter[..4].copy_from_slice(&DUNGEON.to_le_bytes());
+    enter[16..20].copy_from_slice(&u32::from(QUEST).to_le_bytes());
+    let mut unaccepted = session.clone();
+    app.dispatch(&mut unaccepted, 15, &340u32.to_le_bytes(), 1)?;
+    assert!(app.dispatch(&mut unaccepted, 16, &enter, 1).is_err());
+    assert!(app.db.solo_run(2, DUNGEON)?.is_none());
+    let mut accept = 31u16.to_le_bytes().to_vec();
+    accept.extend(QUEST.to_le_bytes());
+    app.dispatch(&mut session, 31, &accept, 2)?;
+    app.dispatch(&mut session, 15, &340u32.to_le_bytes(), 2)?;
+    let before = app.db.assets(2)?;
+    let mut invalid = enter;
+    invalid[4] = 1;
+    assert!(app.dispatch(&mut session, 16, &invalid, 2).is_err());
+    let entered = app.dispatch(&mut session, 16, &enter, 2)?;
+    assert_eq!(u32at(&entered[2].body, 32)?, 100007920);
+    assert_eq!(app.db.assets(2)?, before);
+    let saved = app.db.solo_run(2, DUNGEON)?.unwrap();
+    let (mut resumed, _) = login(&app, 11, 1);
+    app.dispatch(&mut resumed, 36, &gate, 3)?;
+    app.dispatch(&mut resumed, 15, &[0; 4], 3)?;
+    app.dispatch(&mut resumed, 16, &enter, 3)?;
+    assert_eq!(resumed.solo.as_ref().unwrap().id, saved.id);
+    assert_eq!(app.db.assets(2)?, before);
+    Ok(())
+}
+
+pub(crate) fn native_route_from_v50_pvf(app: &mut App, database: &std::path::Path) {
+    let mut gate = 162u32.to_le_bytes().to_vec();
+    gate.extend(1u32.to_le_bytes());
+    gate.extend([1, 0, 1, 0, 0]);
+    let (mut locked, _) = login(app, 11, 1);
+    app.dispatch(&mut locked, 36, &gate, 0).unwrap();
+    assert!(app.dispatch(&mut locked, 15, &[0; 4], 0).is_err());
+    assert_eq!(locked.scene, Scene::Town);
+
+    // Seed the existing 110 story completion in the selected character's fixture.
+    unlock_airship(app);
     native_collection_from_v50_pvf(app, database);
 }
 
@@ -116,11 +325,10 @@ pub(super) fn native_collection_from_v50_pvf(app: &App, database: &std::path::Pa
         assert_eq!(usize::from(u16at(body, 0).unwrap()), expected.len() + 1);
         assert_eq!(u32at(body, 2).unwrap(), 5000);
         assert_eq!(body.len(), 7 + expected.len() * 5);
+        assert!(expected.contains_key(&OTHER) && expected.contains_key(&DUNGEON));
         for (row, (id, difficulty)) in body[7..].chunks_exact(5).zip(expected) {
             assert_eq!((u32at(row, 0).unwrap(), row[4]), (id, difficulty));
         }
-        assert_eq!(u32at(&selected[1].body, 7).unwrap(), OTHER);
-        assert_eq!(u32at(&selected[1].body, 12).unwrap(), DUNGEON);
     };
     let load = |session: &mut crate::session::Session, dungeon: u32| {
         let mut enter = [0; 25];
@@ -483,13 +691,7 @@ pub(super) fn native_collection_from_v50_pvf(app: &App, database: &std::path::Pa
         (slot, durability)
     );
     assert_eq!(&row[0x9a..0xaf], growth_block);
-    let mut wear = [0; 28];
-    wear[1..3].copy_from_slice(&slot.to_le_bytes());
-    wear[3..7].copy_from_slice(&gear.to_le_bytes());
-    wear[7] = 1;
-    wear[11] = 3;
-    wear[12] = 25;
-    wear[22..26].fill(255);
+    let wear = wear_gear(slot, gear, 13);
     let equipped = app.dispatch(&mut session, 19, &wear, 3).unwrap();
     assert_eq!(equipped[0].body[0], 1);
     let actor = equipped

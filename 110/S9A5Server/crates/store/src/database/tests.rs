@@ -39,9 +39,11 @@ fn rejected_creation_can_drop_an_uncalled_callback_under_lock() -> Result<()> {
         bonus_sp: 0,
         bonus_tp: 0,
         skills: Vec::new(),
+        claimed_milestones: Vec::new(),
         created: true,
         last_town: None,
         pending_tutorial: None,
+        clear_potion: None,
     };
     let observed = Cell::new(None);
     let probe = || Probe {
@@ -125,6 +127,7 @@ fn write_commits_once_and_snapshot_does_not_count_as_a_write() -> Result<()> {
         store.write(|tx| {
             calls += 1;
             tx.execute("INSERT INTO accounts VALUES(2)", [])?;
+            tx.execute("INSERT INTO account_warehouse(account_id) VALUES(2)", [])?;
             accounts(tx)
         })
     });

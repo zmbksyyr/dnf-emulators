@@ -21,6 +21,15 @@ pub enum Scene {
     SoloSelection,
     Solo,
 }
+
+#[derive(Clone, Copy)]
+pub(crate) struct SoloRetry {
+    pub character: u16,
+    pub dungeon: u32,
+    pub maze: u8,
+    pub difficulty: u8,
+}
+
 #[derive(Clone)]
 pub struct Session {
     pub(crate) role: Option<std::sync::Arc<Role>>,
@@ -30,15 +39,25 @@ pub struct Session {
     pub selected: Option<u16>,
     pub scene: Scene,
     pub equipment_slot_unlocks: u8,
+    // 仅供当前主线的角色显示使用，不进入角色存档或其他玩法的准入计算。
+    pub(crate) epic_fame_floor: u32,
     pub island_fame: u32,
     pub island_admitted: bool,
+    // C4 仅校验旧局，C666 用入城快照核对准入后才恢复。
+    pub(crate) pending_island: Option<std::sync::Arc<Island>>,
     pub island: Island,
     pub solo: Option<game::dungeons::Run>,
     pub(crate) solo_choices: Vec<u32>,
+    pub(crate) solo_retry: Option<SoloRetry>,
+    // 从同格子层直接进图时，新客户端尚未建立原房缓存。
+    pub(crate) solo_rebuild_original: bool,
     pub(crate) solo_death_deadline: Option<u64>,
+    pub(crate) trade_unlock_deadline: Option<u64>,
     pub(crate) tutorial_skip: Option<u32>,
     pub(crate) loc: Location,
-    pub(super) seria_exit_to_west_coast: bool,
+    // 已提交的入城、任务接取和交付结果。会话候选共享列表，走路不查库。
+    pub(crate) town_quests: Option<std::sync::Arc<(Vec<u32>, Vec<u32>)>>,
+    pub(super) seria_return_town: Option<u32>,
 }
 impl Session {
     pub fn town_region(&self) -> Option<(u32, u32)> {
@@ -114,15 +133,21 @@ impl Session {
             selected: None,
             scene: Scene::Selection,
             equipment_slot_unlocks: 0,
+            epic_fame_floor: 0,
             island_fame: 0,
             island_admitted: false,
+            pending_island: None,
             island: Island::default(),
             solo: None,
             solo_choices: Vec::new(),
+            solo_retry: None,
+            solo_rebuild_original: false,
             solo_death_deadline: None,
+            trade_unlock_deadline: None,
             tutorial_skip: None,
             loc: Location::new(39, 0, 1808, 186),
-            seria_exit_to_west_coast: false,
+            town_quests: None,
+            seria_return_town: None,
         }
     }
     pub(crate) fn serial() -> u64 {
@@ -177,11 +202,19 @@ impl ClientSession {
     }
 
     pub fn deadline(&self) -> Option<u64> {
-        self.session.solo_death_deadline()
+        self.session
+            .solo_death_deadline()
+            .into_iter()
+            .chain(self.session.trade_unlock_deadline)
+            .min()
     }
 
     pub fn expire(&mut self, app: &crate::App, now: u64) -> Result<Option<Vec<Packet>>> {
         app.check_account(&self.session)?;
-        app.expire_solo_death(&mut self.session, now)
+        // 每次只交付一笔已提交的结果，同刻到期的下一项由连接立即继续处理。
+        if let Some(packets) = app.expire_solo_death(&mut self.session, now)? {
+            return Ok(Some(packets));
+        }
+        app.expire_trade_unlocks(&mut self.session, now)
     }
 }

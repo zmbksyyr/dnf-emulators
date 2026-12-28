@@ -1,4 +1,78 @@
+mod airship;
+
 use super::*;
+
+#[test]
+fn town_presence_tracks_committed_outdoors_only() -> anyhow::Result<()> {
+    use crate::session::Scene;
+    let app = app();
+    let mut client = crate::ClientSession::new(11, 33102);
+    client.dispatch(&app, 1, 1, b"\x05\0\0\x0010001", 1)?;
+    client.dispatch(&app, 4, 2, &[1, 0], 2)?;
+    assert_eq!(client.town_presence(&app), None);
+    client.dispatch(&app, 666, 3, &[], 3)?;
+    let room = [38, 0, 0, 0, 1, 0, 0, 0, 32, 2, 55, 1, 0];
+    client.dispatch(&app, 36, 4, &room, 4)?;
+    assert_eq!(client.town_presence(&app), None);
+    client.dispatch(&app, 1418, 5, &[], 5)?;
+    let outside = client.town_presence(&app).unwrap();
+    assert_eq!((outside.channel, outside.character), (11, 2));
+    assert_eq!((outside.location.town, outside.location.area), (38, 0));
+    client.dispatch(&app, 35, 6, &[51, 2, 193, 0, 3], 6)?;
+    let moved = client.town_presence(&app).unwrap();
+    assert!(outside.same_area(moved));
+    assert_eq!(
+        (moved.location.x, moved.location.y, moved.location.movement),
+        (563, 193, 3)
+    );
+    assert!(client.dispatch(&app, 36, 7, &[1], 7).is_err());
+    assert_eq!(client.town_presence(&app), Some(moved));
+    client.dispatch(&app, 623, 8, &[51, 2, 193, 0, 0], 8)?;
+    assert_eq!(client.town_presence(&app).unwrap().location.movement, 0);
+    let mut destination = [0; 13];
+    for town in [76, 255] {
+        destination[0] = town;
+        client.dispatch(&app, 36, 9, &destination, 9)?;
+        assert_eq!(client.town_presence(&app), None);
+    }
+    destination[0] = 40;
+    client.dispatch(&app, 36, 10, &destination, 10)?;
+    assert!(!outside.same_area(client.town_presence(&app).unwrap()));
+    // 切场可能保留城镇落点。副本、练习场和特殊频道不能靠旧坐标加入同场。
+    for scene in [Scene::SoloSelection, Scene::Solo, Scene::Training, Scene::Island] {
+        client.session.scene = scene;
+        assert_eq!(client.town_presence(&app), None);
+    }
+    client.session.scene = Scene::Town;
+    client.session.channel = 91;
+    assert_eq!(client.town_presence(&app), None);
+    client.session.channel = 11;
+    client.dispatch(&app, 7, 11, &[], 11)?;
+    assert_eq!(client.town_presence(&app), None);
+    Ok(())
+}
+
+#[test]
+fn town_presence_admitted_recruitment_is_public_but_camp_is_private() -> anyhow::Result<()> {
+    let app = app();
+    let mut client = crate::ClientSession::new(91, 33104);
+    client.dispatch(&app, 1, 1, b"\x05\0\0\x0010001", 1)?;
+    client.dispatch(&app, 4, 2, &[1, 0], 2)?;
+    client.dispatch(&app, 666, 3, &[], 3)?;
+    let entrance = &app.resources.catalog.island_entrance;
+    assert!(client.session.island_admitted);
+    let visible = client.town_presence(&app).unwrap();
+    assert_eq!(visible.channel, 91);
+    assert_eq!(visible.location.town, entrance.recruit.town);
+    assert_eq!(visible.location.area, entrance.recruit.area);
+    let mut camp = [0; 13];
+    camp[..4].copy_from_slice(&entrance.camp.town.to_le_bytes());
+    camp[4..8].copy_from_slice(&entrance.camp.area.to_le_bytes());
+    client.dispatch(&app, 36, 4, &camp, 4)?;
+    assert_eq!(client.town_presence(&app), None);
+    Ok(())
+}
+
 #[test]
 fn five_roles_channels_training_and_town() {
     let app = app();
@@ -238,4 +312,125 @@ fn v50_west_coast_seria_door_waits_for_client_return_movement() {
     assert_eq!(session.town_position(), Some(room));
     assert_eq!(dispatch(&app, &mut session, 1418, &[])[0], ack_elvengard);
     assert_eq!(session.town_region(), Some((38, 0)));
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT"]
+fn v50_seria_room_returns_to_admitted_pvf_town() -> anyhow::Result<()> {
+    let path = std::env::var_os("S9A5_PVF_INPUT").unwrap().into();
+    let mut app = App::fixture_from_config(&crate::Config {
+        database: ":memory:".into(),
+        pvf: Some(crate::PvfConfig { path }),
+        ..Default::default()
+    })?;
+    let room = app.resources.catalog.starting_town.unwrap();
+    let outside = app.resources.town_shops.seria_outdoor.unwrap();
+    let mut enter = [0; 25];
+    enter[..4].copy_from_slice(&room.town.to_le_bytes());
+    enter[4..8].copy_from_slice(&room.area.to_le_bytes());
+    enter[8..10].copy_from_slice(&room.x.to_le_bytes());
+    enter[10..12].copy_from_slice(&room.y.to_le_bytes());
+    for (slot, town, history, admitted) in [
+        (1, 39, &[3156][..], true),
+        (2, 60, &[6212][..], true),
+        (3, 60, &[][..], false),
+    ] {
+        *app.wire.characters[slot]
+            .town
+            .iter_mut()
+            .find(|p| p.id == 342)
+            .unwrap() = wire::quests::completed(history)?;
+        let (mut s, _) = login(&app, 11, slot as u16);
+        let origin = app.resources.town_shops.seria_warps[&town];
+        s.loc = wire::town::Location::new(town, origin.area, origin.x, origin.y);
+        enter[13..17].copy_from_slice(&town.to_le_bytes());
+        enter[17..19].copy_from_slice(&(origin.area as u16).to_le_bytes());
+        dispatch(&app, &mut s, 36, &enter);
+        let packets = dispatch(&app, &mut s, 1418, &[]);
+        if admitted {
+            assert_eq!(packets, [wire::a(1418, [1, town as u8, 0, 0, 0])]);
+            assert_eq!(s.town_position(), Some(room));
+        } else {
+            assert_eq!(packets[0], wire::a(1418, [1, 38, 0, 0, 0]));
+            assert_eq!(s.town_position(), Some(outside));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT"]
+fn rejoin_skips_closed_awakening_area() -> anyhow::Result<()> {
+    use game::quests::{Progress, ProgressRepository};
+    use resources::quests::quest_progress_id;
+
+    let path = std::env::var_os("S9A5_PVF_INPUT").unwrap().into();
+    let mut app = App::from_config(&crate::Config {
+        database: ":memory:".into(),
+        pvf: Some(crate::PvfConfig { path }),
+        ..Default::default()
+    })?;
+    let catalog = &app.resources.catalog;
+    let room = catalog.starting_town.unwrap();
+    let outdoor = app.resources.town_shops.seria_outdoor.unwrap();
+    let [x, y] = app.resources.town_shops
+        .quest_npc_positions((194, 51), 100002241, 75, &[22156, 22158], &[22159])
+        .next().unwrap();
+    let saved = resources::TownSpawn { town: 194, area: 51, x: x.try_into()?, y: y.try_into()? };
+    let quest = app.resources.quests.native_quests.get(22159).unwrap();
+    let (job, grow) = catalog.jobs.iter().find_map(|(&job, career)| {
+        career.branches.iter().copied()
+            .find(|&grow| quest.matches_character(job, grow, 1))
+            .map(|grow| (job, grow))
+    }).unwrap();
+    let mut role = game::Role::new_character(catalog, "回城".into(), job, grow)?;
+    role.level = 75;
+    role.set_awakening(catalog, 1)?;
+    role.last_town = Some(saved);
+    let (slot, id) = app.db.create_role(role, 1, None, |slot, role, _| Ok((slot, role.id)))?;
+    let claim = |quest| app.db.record_progress(id, quest_progress_id(quest), |p| {
+        p.claimed = true;
+        Ok(())
+    });
+    claim(22156)?;
+    claim(22158)?;
+    let finish = quest_progress_id(22159);
+    app.db.accept_quest(id, finish, None)?;
+
+    let select = |app: &App, channel| {
+        let mut s = Session::new(channel, if channel == 91 { 33104 } else { 33102 });
+        dispatch(app, &mut s, 1, b"\x05\0\0\x0010001");
+        dispatch(app, &mut s, 4, &slot.to_le_bytes());
+        s
+    };
+    let rejoin = |app: &App, expected: resources::TownSpawn| -> anyhow::Result<()> {
+        let mut s = select(app, 11);
+        let packets = dispatch(app, &mut s, 666, &[]);
+        assert_eq!(s.town_position(), Some(expected));
+        assert!(packets.contains(&s.loc.area_update(id)));
+        assert!(packets.contains(&s.loc.users(id)));
+        let spawn = &packets.iter().find(|p| p.id == 22).unwrap().body;
+        assert_eq!((wire::u16at(spawn, 2)?, wire::u16at(spawn, 4)?), (expected.x, expected.y));
+        assert_eq!(app.db.get(id)?.last_town, Some(saved));
+        Ok(())
+    };
+    rejoin(&app, saved)?;
+    app.db.record_progress(id, finish, Progress::abandon)?;
+    rejoin(&app, room)?;
+    app.db.accept_quest(id, finish, None)?;
+    rejoin(&app, saved)?;
+    claim(22159)?;
+    rejoin(&app, room)?;
+    app.resources.catalog.starting_town = None;
+    rejoin(&app, outdoor)?;
+    app.resources.catalog.starting_town = Some(saved);
+    app.resources.town_shops.seria_outdoor = None;
+    let mut s = select(&app, 11);
+    assert!(app.dispatch(&mut s, 666, &[], 1).is_err());
+    assert_eq!(s.scene, crate::session::Scene::Selection);
+    let mut island = select(&app, 91);
+    dispatch(&app, &mut island, 666, &[]);
+    assert_eq!(island.town_position(), Some(app.resources.catalog.island_entrance.recruit));
+    assert_eq!(app.db.get(id)?.last_town, Some(saved));
+    Ok(())
 }

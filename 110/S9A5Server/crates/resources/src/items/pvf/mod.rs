@@ -1,5 +1,5 @@
 use super::{
-    BagPage, ClientEquipment, DimensionalBook, EquipmentSale, INITIAL_WAREHOUSE_CAPACITY, ItemCatalog,
+    BagPage, ClientEquipment, DimensionalBook, EquipmentCreation, EquipmentSale, INITIAL_WAREHOUSE_CAPACITY, ItemCatalog,
     FixedEnhancementTicket, ItemDefinition, RepairPrice, WarehouseTicket, jade::JadePools,
 };
 use crate::pvf::{Archive, Token, tokens::{resource_path, sections, integer, text}};
@@ -354,6 +354,9 @@ impl ItemCatalog {
         let mut wear_rules = HashSet::<Arc<WearRequirements>>::new();
         archive.visit_paths(ids.keys(), |archive, path, tokens| {
             let root = equipment::Fields::parse(&tokens);
+            // 普通生成权重属于被登记的 EQU 本身。无法构造实例的候选仍占用原来的抽取区间。
+            self.4.extend(ids[path].iter().filter_map(|&id| root.creation(id))
+                .filter(|row| !flags.contains(&row.template)));
             equipment::load_imports(archive, &root, &mut sources)?;
             let Some(chain) = equipment::layers(&root, &sources) else {
                 return Ok(());
@@ -390,6 +393,15 @@ impl ItemCatalog {
             }
             Ok(())
         })?;
+        // 只认本次原生装配完成的装备，后追加的调试模板不能补成可抽取实例。
+        for row in &mut self.4 {
+            row.plain &= self.0.get(&row.template).is_some_and(|item| {
+                item.ordinary_shop_equipment()
+                    && item.client_equipment.is_some_and(|gear| gear.template == row.template)
+            });
+        }
+        self.4.sort_unstable_by_key(|row| (row.rarity, row.grade, row.template));
+        self.4.dedup_by_key(|row| (row.rarity, row.grade, row.template));
         drop(ids);
         drop(sources);
         drop(wear_rules);
@@ -418,6 +430,22 @@ fn member_id(path: &str, extension: &str) -> Option<u32> {
         .parse()
         .ok()?;
     (1 < id && id <= i32::MAX as u32).then_some(id)
+}
+
+fn permanent_period(period: Option<&[Token]>) -> bool {
+    matches!(period, None | Some([Token { kind: 0, value: 0, .. }]))
+}
+
+fn allows_town_use(places: &[Token]) -> bool {
+    let mut town = false;
+    for place in places {
+        match text(Some(place), 6) {
+            Some("[all]" | "[village]") => town = true,
+            Some("[seria room]" | "[dungeon]" | "[dont use assult]") => (),
+            _ => return false,
+        }
+    }
+    town
 }
 
 fn blocks_discard(tag: &str, values: &[Token]) -> bool {

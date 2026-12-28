@@ -112,9 +112,7 @@ fn player_quest_accept_abandon_claim_and_reopen() {
         milestones: Some(milestones.clone()),
         vendor: None,
         solo_dungeon: None,
-        debug_mixed: false,
-        shared_materials: false,
-        logging: Default::default(),
+        ..Default::default()
     };
     let quest_body = |op: u16, quest: u16, size| {
         let mut body = vec![0; size];

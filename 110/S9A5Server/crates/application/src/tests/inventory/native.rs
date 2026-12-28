@@ -133,7 +133,7 @@ fn v50_pvf_loads_role_resources_and_drives_native_wear() {
     assert!(
         app.resources
             .town_shops
-            .offers_enhancement((2, 2), 110, &[], false)
+            .offers_enhancement((2, 2), 110, &[], &[], false)
     );
     let (mut smith, _) = crate::tests::login(&app, 11, 2);
     let before = app.db.assets(3).unwrap();
@@ -158,11 +158,7 @@ fn v50_pvf_loads_role_resources_and_drives_native_wear() {
     let mut paid = [0; 21];
     paid[2..4].copy_from_slice(&(blade.position.slot + 9).to_le_bytes());
     paid[4..8].copy_from_slice(&cbow.template.to_le_bytes());
-    let material_slot = if material.position.slot < game::inventory::BAG_EQUIPMENT_PAGE {
-        material.position.slot + 9
-    } else {
-        material.position.slot + 1
-    };
+    let material_slot = wire::inventory::client_bag_slot(material).unwrap();
     paid[8..10].copy_from_slice(&material_slot.to_le_bytes());
     paid[10..12].fill(255);
     paid[16..20].fill(255);
@@ -289,7 +285,11 @@ fn v50_pvf_loads_role_resources_and_drives_native_wear() {
             .success,
         5_000
     );
-    assert!(app.resources.town_shops.offers_forging((2, 2), 110, &[]));
+    assert!(
+        app.resources
+            .town_shops
+            .offers_forging((2, 2), 110, &[], &[])
+    );
     app.db
         .edit_assets(3, after_failure.revision, |assets, _| {
             assets.grant(
@@ -524,7 +524,7 @@ fn v50_pvf_loads_role_resources_and_drives_native_wear() {
     assert!(
         app.resources
             .town_shops
-            .offers_enhancement((2, 6), 110, &[], true)
+            .offers_enhancement((2, 6), 110, &[], &[], true)
     );
     sql.execute_batch(
         "CREATE TRIGGER reject_npc_amplify AFTER UPDATE ON character_assets
@@ -1479,14 +1479,14 @@ fn v50_pvf_loads_role_resources_and_drives_native_wear() {
     assert!(
         app.resources
             .town_shops
-            .shelf((40, 1), 110, &[3156], 11, 4)
+            .shelf((40, 1), 110, &[3156], &[], 11, 4)
             .unwrap()
             .sells(16, 3164)
     );
     assert!(
         app.resources
             .town_shops
-            .shelf((40, 1), 110, &[], 11, 4)
+            .shelf((40, 1), 110, &[], &[], 11, 4)
             .is_none()
     );
     let revision = app.db.assets(4).unwrap().revision;
@@ -1517,7 +1517,7 @@ fn v50_pvf_loads_role_resources_and_drives_native_wear() {
     let shelf = app
         .resources
         .town_shops
-        .shelf((40, 1), hunter.level, &[3156], 11, 4)
+        .shelf((40, 1), hunter.level, &[3156], &[], 11, 4)
         .unwrap();
     let weapon = app
         .resources
@@ -1664,7 +1664,18 @@ fn v50_pvf_loads_role_resources_and_drives_native_wear() {
     baseline
         .jobs
         .retain(|job, _| legacy.resources.catalog.jobs.contains_key(job));
-    for career in baseline.jobs.values_mut() {
+    for (&job, career) in &mut baseline.jobs {
+        // 旧目录保留了各阶减免额，但未保存任务号。先核对任务与金额的对应关系，再仅去除新字段。
+        for (&id, skill) in &mut career.skills {
+            let old = &legacy.resources.catalog.jobs[&job].skills[&id];
+            assert_eq!(skill.discounts, old.discounts, "职业 {job} 技能 {id} 的 SP 减免额变化");
+            assert_eq!(
+                skill.discount_quest.is_some(), !skill.discounts.is_empty(),
+                "职业 {job} 技能 {id} 的 SP 条件不完整"
+            );
+            assert!(old.discount_quest.is_none(), "旧目录已包含 SP 任务号，请直接对比");
+            skill.discount_quest = None;
+        }
         career.branches.clear();
         career.fame_profiles.clear();
     }
@@ -2149,6 +2160,117 @@ fn v50_pvf_loads_role_resources_and_drives_native_wear() {
     crate::tests::dungeons::native_route_from_v50_pvf(&mut app, &database);
     drop(app);
     std::fs::remove_file(database).unwrap();
+}
+
+#[test]
+#[ignore = "需要通过 S9A5_PVF_ACCEPTANCE_CONFIG 指定本地 雾神版本原始资源"]
+fn shared_reinforcement_charges_one_stack_and_commits_both_revisions() -> anyhow::Result<()> {
+    use game::inventory::{BAG_MATERIAL_SLOTS, Position};
+    use wire::{
+        reinforcement::USE_TICKET,
+        trade_locks::{LOCK, REQUEST_UNLOCK},
+        u16at, u32at,
+    };
+
+    let path = std::env::var_os("S9A5_PVF_ACCEPTANCE_CONFIG").expect("PVF 配置");
+    let mut config = crate::Config::load(Path::new(&path))?;
+    let database = std::env::temp_dir().join(format!(
+        "s9a5-shared-reinforce-{}.sqlite",
+        std::process::id()
+    ));
+    config.database = database.clone();
+    config.solo_dungeon = Some(crate::SoloConfig::Routes(Vec::new()));
+    config.shared_materials = true;
+    let app = App::fixture_from_config(&config)?;
+    let items = &app.resources.items;
+    let crystal = items.get(3037)?;
+    let shared = Position::shared_material(367)?;
+    let private = Position::bag(BAG_MATERIAL_SLOTS.start)?;
+    let weapon = Position::bag(0)?;
+    app.db
+        .edit_assets(2, 0, |assets, _| assets.grant(crystal, 19, Value::Null))?;
+    let short = app.db.edit_assets(3, 0, |assets, _| {
+        assets.grant(items.get(117020001)?, 1, Value::Null)?;
+        assets.transfer(items, shared, private, 10)?;
+        assets.credit(18)
+    })?;
+    let (mut smith, _) = crate::tests::login(&app, 11, 2);
+    let mut location = [0; 13];
+    location[0] = 2;
+    location[4] = 2;
+    app.dispatch(&mut smith, 36, &location, 1)?;
+    let mut paid = [0; 21];
+    paid[2..4].copy_from_slice(&9u16.to_le_bytes());
+    paid[4..8].copy_from_slice(&117020001u32.to_le_bytes());
+    paid[8..10].copy_from_slice(&shared.slot.to_le_bytes());
+    paid[10..12].fill(255);
+    paid[16..20].fill(255);
+    // 指定堆只有九个，即使私人背包另有十个也不能补扣。
+    assert!(app.dispatch(&mut smith, USE_TICKET, &paid, 1).is_err());
+    assert_eq!(app.db.assets(3)?, short);
+    app.db.edit_assets(3, short.revision, |assets, _| {
+        assets.grant(crystal, 51, Value::Null)
+    })?;
+    app.dispatch(&mut smith, LOCK, &[0, 9, 0], 1)?;
+    let unlock = app.dispatch(&mut smith, REQUEST_UNLOCK, &[0, 9, 0], 2)?;
+    let deadline = 2 + u64::from(u32at(&unlock[0].body, 4)?);
+    let mut expected = app.db.assets(3)?;
+    assert!(
+        app.dispatch(&mut smith, USE_TICKET, &paid, deadline - 1)
+            .is_err()
+    );
+    assert_eq!(app.db.assets(3)?, expected);
+    let sql = rusqlite::Connection::open(&database)?;
+    sql.execute_batch(
+        "CREATE TRIGGER reject_shared_cost AFTER UPDATE ON account_warehouse
+         BEGIN SELECT RAISE(ABORT,'shared cost rollback'); END;",
+    )?;
+    let mut recent = crate::replay::RecentRequests::default();
+    let error = recent
+        .dispatch(&app, &mut smith, USE_TICKET, 1, &paid, deadline)
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("shared cost rollback"),
+        "{error:#}"
+    );
+    assert_eq!(app.db.assets(3)?, expected);
+    sql.execute_batch("DROP TRIGGER reject_shared_cost")?;
+    let applied = recent.dispatch(&app, &mut smith, USE_TICKET, 1, &paid, deadline)?;
+    assert_eq!(
+        (u16at(&applied[0].body, 2)?, u32at(&applied[0].body, 4)?),
+        (367, 50)
+    );
+    assert_eq!(&applied[0].body[10..15], &[0, 0, 0, 1, 0]);
+    expected.gold -= 18;
+    expected.revision += 1;
+    expected.account_warehouse.revision += 1;
+    for item in &mut expected.items {
+        if item.position == shared {
+            item.quantity -= 10;
+        } else if item.position == weapon {
+            item.trade_lock_until = None;
+            item.metadata["reinforcement"] = 1.into();
+        }
+    }
+    assert_eq!(app.db.assets(3)?, expected);
+    let retry = recent.dispatch(&app, &mut smith, USE_TICKET, 1, &paid, deadline + 1)?;
+    assert_eq!(retry[0], wire::a(USE_TICKET, [0, 0, 0]));
+    assert_eq!(retry[1..], applied[1..]);
+    assert_eq!(app.db.assets(3)?, expected);
+    let (_, entered) = crate::tests::login(&app, 11, 1);
+    let bag = entered
+        .iter()
+        .find(|packet| packet.id == 13 && packet.body[0] == 0)
+        .unwrap();
+    let row = bag.body[5..]
+        .chunks_exact(203)
+        .find(|row| u16at(row, 0).unwrap() == 367)
+        .unwrap();
+    assert_eq!((u32at(row, 2)?, u32at(row, 6)?), (3037, 50));
+    drop(sql);
+    drop(app);
+    std::fs::remove_file(database)?;
+    Ok(())
 }
 
 fn verify_custom_equipment_options(app: &App) {

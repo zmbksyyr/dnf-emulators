@@ -59,7 +59,8 @@ impl App {
             let role = entry.role.as_ref();
             let id = role.id;
             let assets = &entry.assets;
-            let fame = entry.fame;
+            next.epic_fame_floor = self.epic_fame_floor(role, &entry.quests);
+            let fame = entry.fame.max(next.epic_fame_floor);
             next.equipment_slot_unlocks = equipment::slot_unlocks(&entry.quests.completed);
             if role.experience.is_some() && !self.resources.catalog.experience.is_empty() {
                 packets.extend(crate::projection::experience::experience(
@@ -169,6 +170,7 @@ impl App {
             if let Some(packet) = packets.iter_mut().find(|p| p.kind == 0 && p.id == 2265) {
                 *packet = character::fame(id, fame);
             }
+            next.trade_unlock_deadline = assets.next_trade_unlock(now);
             packets.extend(trade_locks::snapshot(trade_locks::rows(assets, now)));
             if !self.resources.quests.client_quests.is_empty()
                 || next.equipment_slot_unlocks != 0

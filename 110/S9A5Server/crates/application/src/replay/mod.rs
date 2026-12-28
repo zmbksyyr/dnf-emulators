@@ -1,4 +1,8 @@
-use super::{App, handlers::inventory::AssetRoute, session::Session};
+use super::{
+    App,
+    handlers::inventory::AssetRoute,
+    session::{Scene, Session},
+};
 use anyhow::Result;
 use std::collections::VecDeque;
 use wire::rejected;
@@ -6,7 +10,34 @@ use wire::rejected;
 // TCP request numbers wrap. Keep only recent committed mutations and replay
 // their acknowledgements without publishing obsolete town or dungeon changes.
 #[derive(Default)]
-pub(crate) struct RecentRequests(VecDeque<(u16, u16, Vec<u8>, Vec<wire::Packet>)>);
+pub(crate) struct RecentRequests {
+    receipts: VecDeque<(u16, u16, Vec<u8>, Vec<wire::Packet>)>,
+    pending_walk: Option<LoadingRoom>,
+}
+
+#[derive(PartialEq)]
+struct LoadingRoom {
+    character: u16,
+    run: u64,
+    room: usize,
+    map: u32,
+}
+
+impl LoadingRoom {
+    fn current(s: &Session) -> Option<Self> {
+        let run = s.solo.as_ref()?;
+        if s.scene != Scene::Solo || run.loaded || run.dead || run.cleared.is_some() {
+            return None;
+        }
+        Some(Self {
+            character: s.selected?,
+            run: run.id,
+            room: run.room,
+            map: run.current_map(),
+        })
+    }
+}
+
 impl RecentRequests {
     pub(crate) fn dispatch(
         &mut self,
@@ -36,14 +67,38 @@ impl RecentRequests {
             )
         ) || matches!(op, 21 | 22 | wire::character::CREATE | wire::character::DELETE
                 | 12 | 13 | 15 | 16 | 28 | 29 | 39..=42 | 45 | 72 | 2043..=2046 | 2143);
-        if track
-            && let Some((_, _, _, ack)) = self
-                .0
+        // 只重放本连接实际换房后、尚未确认加载的最后一条普通移动。
+        // 同一地图可能连续用于不同格，换序号时仍要逐字核对原请求。
+        let walk = op == 45
+            && session.channel == 11
+            && wire::solo::room_destination(body).is_ok_and(|(_, layer)| !layer);
+        let pending = if walk
+            && self.pending_walk.is_some()
+            && self.pending_walk == LoadingRoom::current(session)
+        {
+            self.receipts
+                .iter()
+                .rev()
+                .find(|(_, id, _, _)| *id == 45)
+                .filter(|(_, _, request, _)| request == body)
+        } else {
+            None
+        };
+        // 普通副本和大会的下一局可以复用 C72 的序号和内容。局内重查当前结算，
+        // 离场后同一请求仍可重发确认包。
+        let solo_result = op == 72 && session.solo.is_some();
+        if track && !solo_result
+            && let Some((number, _, _, ack)) = self
+                .receipts
                 .iter()
                 .rev()
                 .find(|(n, id, b, _)| *n == seq && *id == op && b == receipt_body)
+                .or(pending)
         {
             crate::diagnostics::record(|f| f.replayed = true);
+            if walk && pending.is_none_or(|(n, _, _, _)| n != number) {
+                return Ok(rejected(op, body));
+            }
             match asset {
                 Some(AssetRoute::Gear) => return app.restore_gear_retry(session, op, body),
                 Some(
@@ -67,10 +122,34 @@ impl RecentRequests {
             return Ok(ack.clone());
         }
         let consumes_revival_coin = op == 41 && session.solo_death_deadline().is_some();
+        let from = session
+            .solo
+            .as_ref()
+            .filter(|run| walk && run.loaded)
+            .map(|run| (run.id, run.room));
         let packets = app.dispatch_routed(session, op, body, at, asset)?;
+        if op == 45 {
+            self.pending_walk = LoadingRoom::current(session)
+                .filter(|next| from.is_some_and(|(id, room)| next.run == id && next.room != room));
+        } else if self.pending_walk.is_some() && self.pending_walk != LoadingRoom::current(session)
+        {
+            self.pending_walk = None;
+        }
+        // 选角等场景可能静默忽略购买，未成交的请求不能占用入城后的订单序号。
+        if op == 21
+            && !packets
+                .iter()
+                .any(|p| p.kind == 1 && p.id == op && p.body.first() == Some(&1))
+        {
+            return Ok(packets);
+        }
+        // 预览未离场，不产生可在城镇重放的收据。
+        if solo_result && session.solo.is_some() {
+            return Ok(packets);
+        }
         if track {
-            if self.0.len() == 64 {
-                self.0.pop_front();
+            if self.receipts.len() == 64 {
+                self.receipts.pop_front();
             }
             let ack = if consumes_revival_coin {
                 // The client's success handler debits a coin before the balance update.
@@ -82,9 +161,10 @@ impl RecentRequests {
                     .cloned()
                     .collect()
             };
-            self.0.push_back((seq, op, receipt_body.to_vec(), ack));
+            self.receipts
+                .push_back((seq, op, receipt_body.to_vec(), ack));
         } else if op == 7 {
-            self.0.retain(|(_, id, body, _)| match *id {
+            self.receipts.retain(|(_, id, body, _)| match *id {
                 19 => {
                     body.first() == Some(&12)
                         || body.get(11) == Some(&12)
@@ -95,10 +175,11 @@ impl RecentRequests {
                 wire::sorting::LOCK | wire::sorting::UNLOCK => body.first() == Some(&12),
                 wire::trade_locks::LOCK..=wire::trade_locks::CANCEL_UNLOCK => true,
                 wire::character::CREATE | wire::character::DELETE => true,
-                _ => matches!(*id, 18 | 305..=308 | 400 | wire::consumables::USE),
+                // 同一连接重选后，旧购买请求不能再次扣料、发货或占用新周期额度。
+                _ => matches!(*id, 18 | 21 | 305..=308 | 400 | wire::consumables::USE),
             });
         } else if matches!(op, 1 | 3) {
-            self.0.clear();
+            self.receipts.clear();
         }
         Ok(packets)
     }

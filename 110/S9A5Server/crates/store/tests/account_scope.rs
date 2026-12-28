@@ -46,9 +46,11 @@ fn role(id: u16) -> Role {
         bonus_sp: 0,
         bonus_tp: 0,
         skills: Vec::new(),
+        claimed_milestones: Vec::new(),
         created: false,
         last_town: None,
         pending_tutorial: None,
+        clear_potion: None,
     }
 }
 
@@ -59,7 +61,11 @@ fn bound_account_rejects_foreign_roles_and_isolates_shared_records() -> Result<(
     let first = AccountId(10_001);
     let second = AccountId(23);
     let open = |account| Store::open(&file.0, account, &[(role(1), None)], false);
-    drop(open(first)?);
+    {
+        let store = open(first)?;
+        assert_eq!(store.quick_chat(1)?[0], None);
+        store.save_quick_chat(Some(1), 0, &[1; 300])?;
+    }
     assert!(open(second).is_err());
     file.add_account(second)?;
 
@@ -76,7 +82,7 @@ fn bound_account_rejects_foreign_roles_and_isolates_shared_records() -> Result<(
         assert_eq!(store.role_at_slot(0)?.id, 2);
         assert!(store.get(1).is_err());
         assert!(store.change(1, |_| Ok(())).is_err());
-        assert!(store.import(&[role(1)]).is_err());
+        assert!(store.import(&[role(1)], |_| Ok(())).is_err());
         assert!(store.delete_role(0, "Role1", |_| Ok(())).is_err());
         assert!(store.assets(1).is_err());
         assert!(store.asset_revision(1).is_err());
@@ -106,13 +112,185 @@ fn bound_account_rejects_foreign_roles_and_isolates_shared_records() -> Result<(
         let store = open(first)?;
         assert_eq!(store.role_at_slot(0)?.id, 1);
         assert_eq!(store.account_options()?, None);
-        assert_eq!(store.quick_chat(1)?[0], None);
+        assert_eq!(store.quick_chat(1)?[0], Some([1; 300]));
         assert_eq!(store.assets(1)?.purchase_count(71, rule, 0), 0);
     }
     let store = open(second)?;
     assert_eq!(store.account_options()?, Some([7; 510]));
     assert_eq!(store.quick_chat(2)?[0], Some([8; 300]));
     assert_eq!(store.assets(2)?.purchase_count(71, rule, 0), 2);
+    Ok(())
+}
+
+#[test]
+fn secondary_startup_seeds_only_empty_stores_and_preserves_both_rosters() -> Result<()> {
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let file = Scratch(std::env::temp_dir().join(format!("store-dual-{nonce}.sqlite")));
+    let (first, second) = (AccountId(17), AccountId(23));
+    let open = |other| Database::open_with_secondary(&file.0, first, &[], true, Some(other), None);
+    assert!(open(first).is_err());
+    assert!(open(AccountId(0)).is_err());
+    assert!(!file.0.exists());
+    {
+        let db = open(second)?;
+        for (account, expected) in [(first, 1), (second, 2)] {
+            let store = db.bind(account)?;
+            assert!(store.roster()?.is_empty());
+            let created = store.create_role(role(expected), 1, None, |slot, r, _| Ok((slot, r.id)))?;
+            assert_eq!(created, (0, expected));
+            let assets = store.assets(expected)?;
+            assert!(assets.shared_materials);
+            assert_eq!(assets.account_warehouse.gold, 0);
+        }
+    }
+    assert!(open(AccountId(24)).is_err());
+    let db = open(second)?;
+    assert!(db.bind(AccountId(24)).is_err());
+    assert_eq!(db.bind(first)?.role_at_slot(0)?.id, 1);
+    assert_eq!(db.bind(second)?.role_at_slot(0)?.id, 2);
+    Ok(())
+}
+
+#[test]
+fn skill_import_rolls_back_prior_roles_if_later_validation_fails() -> Result<()> {
+    let store = Store::open(
+        std::path::Path::new(":memory:"),
+        AccountId(17),
+        &[(role(1), None), (role(2), None)],
+        false,
+    )?;
+    let mut pages = [role(1), role(2)];
+    pages[0].bonus_sp = 20;
+    pages[1].bonus_sp = 30;
+    let result = store.import(&pages, |current| {
+        anyhow::ensure!(current.id != 2, "第二个技能页无效");
+        Ok(())
+    });
+    assert!(result.is_err());
+    assert_eq!(store.get(1)?.bonus_sp, 0);
+    assert_eq!(store.get(2)?.bonus_sp, 0);
+    assert_eq!(store.import(&pages, |_| Ok(()))?, 2);
+    assert_eq!(store.get(1)?.bonus_sp, 20);
+    assert_eq!(store.get(2)?.bonus_sp, 30);
+    Ok(())
+}
+
+#[test]
+fn skill_import_requires_a_current_initialized_save_and_never_migrates_it() -> Result<()> {
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let file = Scratch(std::env::temp_dir().join(format!("store-import-{nonce}.sqlite")));
+    let owner = AccountId(17);
+    let target = || Database::open_for_skill_import(&file.0, owner, false);
+    assert!(target().is_err());
+    assert!(!file.0.exists());
+    let db = Connection::open(&file.0)?;
+    db.execute_batch("CREATE TABLE scratch(value); DROP TABLE scratch;")?;
+    assert!(target().is_err());
+    db.execute_batch(include_str!("../migrations/001_initial.sql"))?;
+    file.add_account(owner)?;
+    let mut legacy = role(5);
+    db.execute(
+        "INSERT INTO characters(id,account,slot,state) VALUES(5,17,0,?)",
+        [serde_json::to_string(&legacy)?],
+    )?;
+    db.execute("INSERT INTO character_assets(character_id) VALUES(5)", [])?;
+    let before = std::fs::read(&file.0)?;
+    assert!(target().is_err());
+    assert_eq!(std::fs::read(&file.0)?, before);
+    drop(db);
+
+    // 正常开库负责迁移。升级后才允许导入，仍按原角色修订号防止覆盖。
+    drop(Store::open(&file.0, owner, &[], false)?);
+    assert!(Database::open_for_skill_import(&file.0, AccountId(23), false).is_err());
+    let store = target()?.bind(owner)?;
+    legacy.bonus_sp = 20;
+    assert_eq!(store.import(std::slice::from_ref(&legacy), |_| Ok(()))?, 1);
+    assert_eq!(store.import(&[legacy], |_| Ok(()))?, 0);
+    assert_eq!(store.get(5)?.bonus_sp, 20);
+    let db = Connection::open(&file.0)?;
+    db.execute_batch("DROP TABLE solo_runs;")?;
+    assert!(target().is_err());
+    assert!(store.import(&[], |_| Ok(())).is_err());
+    Ok(())
+}
+
+#[test]
+fn secondary_startup_rolls_back_migration_if_account_or_warehouse_is_missing() -> Result<()> {
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let file = Scratch(std::env::temp_dir().join(format!("store-dual-v1-{nonce}.sqlite")));
+    let db = Connection::open(&file.0)?;
+    db.execute_batch(include_str!("../migrations/001_initial.sql"))?;
+    file.add_account(AccountId(17))?;
+    let open = |first, second| {
+        Database::open_with_secondary(&file.0, AccountId(first), &[], false, Some(AccountId(second)), None)
+    };
+    let check_rejected = || -> Result<()> {
+        for (first, second) in [(17, 23), (23, 17)] {
+            assert!(open(first, second).is_err());
+            assert_eq!(db.query_row("PRAGMA user_version", [], |row| row.get::<_, i32>(0))?, 1);
+        }
+        Ok(())
+    };
+    check_rejected()?;
+    db.execute("INSERT INTO accounts VALUES(23)", [])?;
+    check_rejected()?;
+    db.execute("INSERT INTO account_warehouse(account_id) VALUES(23)", [])?;
+    drop(open(17, 23)?);
+    assert_eq!(db.query_row("PRAGMA user_version", [], |row| row.get::<_, i32>(0))?, Store::SCHEMA_VERSION);
+    Ok(())
+}
+
+#[test]
+fn missing_warehouse_prevents_upgrade_and_later_account_binding() -> Result<()> {
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let file = Scratch(std::env::temp_dir().join(format!("store-no-bank-{nonce}.sqlite")));
+    let db = Connection::open(&file.0)?;
+    db.execute_batch(include_str!("../migrations/001_initial.sql"))?;
+    db.execute("INSERT INTO accounts VALUES(17),(23)", [])?;
+    let open = || Database::open(&file.0, AccountId(17), &[], false);
+    let error = open().err().expect("缺少账号金库时不能启动");
+    assert!(error.to_string().contains("缺少账号金库"));
+    assert_eq!(db.query_row("PRAGMA user_version", [], |row| row.get::<_, i32>(0))?, 1);
+    db.execute("INSERT INTO account_warehouse(account_id) VALUES(17)", [])?;
+    let database = open()?;
+    database.bind(AccountId(17))?;
+    assert!(database.bind(AccountId(23)).is_err());
+    db.execute("INSERT INTO account_warehouse(account_id) VALUES(23)", [])?;
+    database.bind(AccountId(23))?;
+    Ok(())
+}
+
+#[test]
+fn secondary_startup_converts_legacy_bags_in_one_transaction() -> Result<()> {
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let file = Scratch(std::env::temp_dir().join(format!("store-dual-bags-{nonce}.sqlite")));
+    let (first, second) = (AccountId(17), AccountId(23));
+    {
+        let db = Database::open_with_secondary(&file.0, first, &[], false, Some(second), None)?;
+        for account in [first, second] {
+            db.bind(account)?.create_role(role(0), 1, None, |_, _, _| Ok(()))?;
+        }
+    }
+    let db = Connection::open(&file.0)?;
+    db.execute_batch(
+        "INSERT INTO character_items(character_id,origin_character,id,template,quantity,container,slot,metadata)
+             VALUES(1,1,1,42,1,0,0,'null'),(2,2,1,42,1,0,0,'null');
+         UPDATE character_assets SET next_item_id=2;",
+    )?;
+    let convert = |fail_second| {
+        Database::open_with_secondary(&file.0, first, &[], false, Some(second), Some(&|assets| {
+            assets.items[0].position.slot = if fail_second && assets.character == 2 { 999 } else { 120 };
+        }))
+    };
+    assert!(convert(true).is_err());
+    let untouched: i32 = db.query_row(
+        "SELECT count(*) FROM character_items WHERE slot=0", [], |row| row.get(0),
+    )?;
+    assert_eq!(untouched, 2);
+    let migrated = convert(false)?;
+    for (account, character) in [(first, 1), (second, 2)] {
+        assert_eq!(migrated.bind(account)?.assets(character)?.items[0].position.slot, 120);
+    }
     Ok(())
 }
 

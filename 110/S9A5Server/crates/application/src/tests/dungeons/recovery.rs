@@ -1,4 +1,206 @@
 use super::*;
+
+#[test]
+fn solo_walk_replays_only_an_unconfirmed_move_on_this_connection() -> anyhow::Result<()> {
+    let path = std::env::temp_dir().join(format!("solo-walk-{}.json", std::process::id()));
+    std::fs::write(
+        &path,
+        br#"{"id":990,"town":39,"area":0,"allow_backtracking":true,"rooms":[
+            {"cell":[0,0],"map":991,"monsters":[{"ordinal":1,"template":993,"level":1}]},
+            {"cell":[1,0],"map":991,"monsters":[{"ordinal":1,"template":993,"level":1}]},
+            {"cell":[2,0],"map":991,"monsters":[{"ordinal":1,"template":993,"level":1,"boss":true}]}]}"#,
+    )?;
+    let app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        solo_dungeon: Some(SoloConfig::File(path.clone())),
+        ..Config::default()
+    })?;
+    std::fs::remove_file(path)?;
+    let enter = |now| -> anyhow::Result<crate::ClientSession> {
+        let mut client = crate::ClientSession::new(11, 33102);
+        client.dispatch(&app, 1, 1, b"\x05\0\0\x0010001", now)?;
+        client.dispatch(&app, 4, 2, &[1, 0], now)?;
+        client.dispatch(&app, 666, 3, &[], now)?;
+        client.dispatch(&app, 15, 4, &[0; 4], now)?;
+        let mut entry = [0; 25];
+        entry[..4].copy_from_slice(&990u32.to_le_bytes());
+        client.dispatch(&app, 16, 5, &entry, now)?;
+        Ok(client)
+    };
+    let death = |client: &crate::ClientSession| {
+        let key = client.session.solo.as_ref().unwrap().keys()[0];
+        let mut body = u32::from(key).to_le_bytes().to_vec();
+        body.extend(2u16.to_le_bytes());
+        body
+    };
+    let left = [0; 11];
+    let mut middle = left;
+    middle[0] = 1;
+    let mut end = left;
+    end[0] = 2;
+    let mut client = enter(10)?;
+    assert!(client.dispatch(&app, 45, 6, &left, 10).is_err());
+    client.dispatch(&app, 37, 7, &[], 10)?;
+    let first = death(&client);
+    client.dispatch(&app, 39, 8, &first, 11)?;
+    let moved = client.dispatch(&app, 45, 9, &middle, 12)?;
+    assert_eq!(moved.len(), 2);
+    let pending = client.session.solo.clone();
+    for seq in [9, 10] {
+        assert_eq!(client.dispatch(&app, 45, seq, &middle, 13)?, [a(45, [1])]);
+    }
+    let mut changed = middle;
+    changed[2] = 1;
+    assert!(client.dispatch(&app, 45, 11, &changed, 13).is_err());
+    changed = middle;
+    changed[10] = 1;
+    assert!(client.dispatch(&app, 45, 11, &changed, 13).is_err());
+    assert!(client.dispatch(&app, 45, 11, &end, 13).is_err());
+    assert_eq!(client.session.solo, pending);
+    assert_eq!(app.db.solo_run(2, 990)?, pending);
+    client.dispatch(&app, 37, 12, &[], 14)?;
+    assert_eq!(
+        client.dispatch(&app, 45, 9, &middle, 14)?,
+        wire::rejected(45, &middle)
+    );
+    assert!(client.dispatch(&app, 45, 13, &middle, 14).is_err());
+    let second = death(&client);
+    assert_ne!(first, second);
+    assert!(client.dispatch(&app, 39, 14, &first, 15).is_err());
+    client.dispatch(&app, 39, 15, &second, 15)?;
+
+    // 回到同一地图、同一格时，前一次经过该门的序号已经失效。
+    client.dispatch(&app, 45, 16, &left, 16)?;
+    client.dispatch(&app, 37, 17, &[], 16)?;
+    assert_eq!(client.dispatch(&app, 45, 18, &middle, 17)?, moved);
+    assert_eq!(
+        client.dispatch(&app, 45, 9, &middle, 17)?,
+        wire::rejected(45, &middle)
+    );
+    assert_eq!(client.dispatch(&app, 45, 19, &middle, 17)?, [a(45, [1])]);
+    client.dispatch(&app, 37, 20, &[], 18)?;
+    client.dispatch(&app, 45, 21, &end, 19)?;
+    let last = death(&client);
+    drop(client);
+
+    // 重登从检查点恢复第三格，但新连接没有旧移动的成功回执。
+    let mut client = enter(30)?;
+    assert_eq!(client.session.solo.as_ref().unwrap().room, 2);
+    assert_eq!(death(&client), last);
+    assert!(client.dispatch(&app, 45, 21, &end, 30).is_err());
+    assert!(client.dispatch(&app, 39, 22, &last, 30).is_err());
+    client.dispatch(&app, 37, 23, &[], 31)?;
+    assert!(client.dispatch(&app, 39, 24, &second, 31).is_err());
+    let cleared = client.dispatch(&app, 39, 25, &last, 32)?;
+    assert!(cleared.contains(&n(31, [0])));
+    let repeated = client.dispatch(&app, 39, 26, &last, 33)?;
+    assert!(!repeated.contains(&n(31, [0])));
+    assert_eq!(client.session.solo.as_ref().unwrap().cleared, Some(32));
+    Ok(())
+}
+
+#[test]
+fn solo_resume_checks_monster_drop_ownership_and_keeps_gaps() -> anyhow::Result<()> {
+    use crate::tests::dispatch;
+    use game::dungeons::{Drop, Run};
+
+    const ID: u32 = 997;
+    let path = std::env::temp_dir().join(format!("s9a5-drop-keys-{}.json", std::process::id()));
+    let items = path.with_extension("items.json");
+    std::fs::write(
+        &items,
+        br#"[{"template":14,"name":"Clay","max_stack":20,"client_material":810014,"bag_page":"materials"}]"#,
+    )?;
+    std::fs::write(
+        &path,
+        br#"{"id":997,"town":39,"area":0,"rooms":[
+            {"cell":[0,0],"map":991,"monsters":[
+                {"ordinal":1,"template":993,"level":1,"drops":[{"template":14,"quantity":4}]}]},
+            {"cell":[1,0],"map":992,"monsters":[
+                {"ordinal":1,"template":993,"level":1,"drops":[
+                    {"template":14,"quantity":1},{"template":14,"quantity":2},{"template":14,"quantity":3}]},
+                {"ordinal":2,"template":994,"level":1,"boss":true}]}]}"#,
+    )?;
+    let mut app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        items: Some(items.clone()),
+        solo_dungeon: Some(SoloConfig::File(path.clone())),
+        ..Config::default()
+    })?;
+    std::fs::remove_file(path)?;
+    std::fs::remove_file(items)?;
+
+    let mut entry = [0; 25];
+    entry[..4].copy_from_slice(&ID.to_le_bytes());
+    let (mut s, _) = login(&app, 11, 1);
+    dispatch(&app, &mut s, 15, &[0; 4]);
+    dispatch(&app, &mut s, 16, &entry);
+    let defeat_first = |s: &mut crate::session::Session| {
+        dispatch(&app, s, 37, &[]);
+        let key = s.solo.as_ref().unwrap().keys()[0];
+        let mut death = u32::from(key).to_le_bytes().to_vec();
+        death.extend(2u16.to_le_bytes());
+        dispatch(&app, s, 39, &death);
+    };
+    defeat_first(&mut s);
+    let mut walk = [0; 11];
+    walk[0] = 1;
+    dispatch(&app, &mut s, 45, &walk);
+    defeat_first(&mut s);
+    let (_, drops) = s.solo.as_ref().unwrap().defeated().next().unwrap();
+    assert_eq!(drops.iter().map(|d| d.key as u8).collect::<Vec<_>>(), [1, 2, 3]);
+    let mut pickup = [0; 20];
+    pickup[..4].copy_from_slice(&drops[1].key.to_le_bytes());
+    dispatch(&app, &mut s, 43, &pickup);
+    let saved = app.db.solo_run(2, ID)?.unwrap();
+    let assets = app.db.assets(2)?;
+
+    // 调整掉落配置后，续局仍使用已落地的实物。
+    for room in &mut app.resources.solo_dungeons.get_mut(&ID).unwrap()[0].rooms {
+        std::sync::Arc::make_mut(room).monsters[0].drops = Box::default();
+    }
+    let (mut cold, _) = login(&app, 11, 1);
+    dispatch(&app, &mut cold, 15, &[0; 4]);
+    let mut reject = |data| -> anyhow::Result<()> {
+        let damaged: Run = serde_json::from_value(data)?;
+        app.db.checkpoint_solo(2, Some(&saved), Some(&damaged))?;
+        assert!(app.dispatch(&mut cold, 16, &entry, 2).is_err());
+        assert_eq!(cold.scene, Scene::SoloSelection);
+        assert!(cold.solo.is_none());
+        assert_eq!(app.db.solo_run(2, ID)?.as_ref(), Some(&damaged));
+        assert_eq!(app.db.assets(2)?, assets);
+        app.db.checkpoint_solo(2, Some(&damaged), Some(&saved))
+    };
+    let snapshot = serde_json::to_value(&saved)?;
+    let mut damaged = snapshot.clone();
+    damaged["ground"] = snapshot["visited"]["0"]["ground"].clone();
+    reject(damaged)?;
+    let mut damaged = snapshot.clone();
+    damaged["visited"]["0"]["ground"] = snapshot["ground"].clone();
+    reject(damaged)?;
+    let mut damaged = snapshot.clone();
+    damaged["ground"][drops[0].key.to_string()]["key"] = drops[2].key.into();
+    reject(damaged)?;
+    for key in [drops[0].key & !255, (u32::from(saved.keys()[1]) << 8) | 1] {
+        let mut damaged = snapshot.clone();
+        damaged["ground"][key.to_string()] = serde_json::to_value(Drop { key, ..drops[0] })?;
+        reject(damaged)?;
+    }
+
+    dispatch(&app, &mut cold, 16, &entry);
+    let loaded = dispatch(&app, &mut cold, 37, &[]);
+    let replay = loaded.iter().find(|p| p.id == 38).unwrap();
+    assert_eq!(u16at(&replay.body, 2)?, 2);
+    let run = cold.solo.as_ref().unwrap();
+    assert_eq!(run.defeated().next().unwrap().1, [drops[0], drops[2]]);
+    assert!(app.dispatch(&mut cold, 43, &pickup, 3).is_err());
+    pickup[..4].copy_from_slice(&drops[2].key.to_le_bytes());
+    dispatch(&app, &mut cold, 43, &pickup);
+    assert_eq!(wire::inventory::visible_bag_quantity(&app.db.assets(2)?, &app.resources.items, 14), 5);
+    assert_eq!(app.db.solo_run(2, ID)?, cold.solo);
+    Ok(())
+}
+
 #[test]
 fn same_dungeon_legacy_maze_resumes_frozen_route() {
     use game::Repository;
@@ -159,9 +361,7 @@ fn solo_resumes_two_rooms_and_keeps_pickup_and_checkpoint_atomic() {
         milestones: Some(milestones.clone()),
         vendor: None,
         solo_dungeon: Some(SoloConfig::File(dungeon.clone())),
-        debug_mixed: false,
-        shared_materials: false,
-        logging: Default::default(),
+        ..Default::default()
     };
     drop(App::fixture_from_config(&config).unwrap());
     let db = rusqlite::Connection::open(&database).unwrap();
@@ -358,7 +558,6 @@ fn solo_resumes_two_rooms_and_keeps_pickup_and_checkpoint_atomic() {
     let clear_progress = progress_packet([(35015, 0), (35016, 0), (35017, 1)]);
     assert_eq!(clear.last(), Some(&clear_progress));
     pickup[..4].copy_from_slice(&u32at(&clear[1].body, 4).unwrap().to_le_bytes());
-    app.dispatch(&mut session, 43, &pickup, 226).unwrap();
     assert!(app.dispatch(&mut session, 70, &[], 226).is_err());
     let result = app.dispatch(&mut session, 46, &[], 226).unwrap();
     let mut clear_info = [0; 9];
@@ -374,13 +573,17 @@ fn solo_resumes_two_rooms_and_keeps_pickup_and_checkpoint_atomic() {
         app.dispatch(&mut session, 70, &[], 226).unwrap(),
         [a(70, selection)]
     );
-    assert!(app.dispatch(&mut session, 71, &[1, 0], 226).is_err());
+    let (invalid, facts) =
+        crate::diagnostics::observe(|| app.dispatch(&mut session, 71, &[1, 0], 226));
+    assert!(invalid.is_err());
+    assert_ne!(facts.operation, Some("fixed_reply"));
     let mut cards = vec![1];
     cards.extend([255, 255, 0, 0].repeat(8));
-    assert_eq!(
-        app.dispatch(&mut session, 71, &[0, 0], 226).unwrap(),
-        [a(71, cards.clone())]
-    );
+    let (confirmed, facts) =
+        crate::diagnostics::observe(|| app.dispatch(&mut session, 71, &[0, 0], 226));
+    assert_eq!(confirmed.unwrap(), [a(71, cards.clone())]);
+    assert_eq!(facts.operation, Some("fixed_reply"));
+    assert_eq!(facts.commits, 0);
     assert_eq!(
         wire::rejected(71, &[1, 0]),
         [a(71, [[0, 19, 0].as_slice(), &cards[1..]].concat())]
@@ -389,6 +592,10 @@ fn solo_resumes_two_rooms_and_keeps_pickup_and_checkpoint_atomic() {
         app.dispatch(&mut session, 71, &[0, 0], 226).unwrap(),
         [a(71, cards)]
     );
+    // 空奖单确认后仍能回收掉落，重连不得再次领取。
+    let collected = app.dispatch(&mut session, 43, &pickup, 227).unwrap();
+    assert_eq!(collected[0], a(43, [1]));
+    assert_eq!(u32at(&collected[1].body, 0).unwrap(), u32at(&pickup, 0).unwrap());
 
     let (mut session, town) = login(&app, 11, 1);
     assert!(town.contains(&clear_progress));
@@ -470,6 +677,14 @@ fn solo_resumes_two_rooms_and_keeps_pickup_and_checkpoint_atomic() {
     );
     assert!(returned.iter().all(|packet| packet.kind == 0));
     assert_eq!(session.scene, Scene::Town);
+    let mut updates = app.quest_snapshots(2).unwrap().to_vec();
+    updates.push(app.solo_permissions(&session).unwrap());
+    assert!(returned.ends_with(&updates));
+    assert!(
+        app.expire_solo_death(&mut session, deadline + 2)
+            .unwrap()
+            .is_none()
+    );
     assert!(app.db.solo_run(2, 990).unwrap().is_none());
     assert_eq!(app.db.assets(2).unwrap().revival_coins, 1);
     drop(db);

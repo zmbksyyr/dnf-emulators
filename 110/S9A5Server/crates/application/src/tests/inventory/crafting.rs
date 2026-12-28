@@ -167,6 +167,80 @@ fn fixed_reinforcement_ticket_updates_the_same_gear_and_is_atomic() {
 }
 
 #[test]
+fn worn_reinforcement_rolls_back_ticket_when_quest_preview_fails() -> anyhow::Result<()> {
+    use game::inventory::Position;
+    use wire::reinforcement::USE_TICKET;
+
+    let mut app = App::fixture(Path::new(":memory:"), None)?;
+    let items = &mut app.resources.items;
+    items.append_debug_items(
+        br#"[
+        {"template":400,"name":"Coat","max_stack":1,"equipment_slot":2,"enhancement_fame_rarity":4,
+         "client_equipment":{"template":811400,"durability":48}},
+        {"template":401,"name":"Ticket","max_stack":5,"client_material":811401,
+         "bag_page":"consumables","reinforcement_ticket":{"target_level":11}}
+    ]"#,
+    )?;
+    app.db.edit_assets(1, 0, |assets, _| {
+        assets.grant(items.get(400)?, 2, Value::Null)?;
+        assets.grant(items.get(401)?, 3, Value::Null)
+    })?;
+    let (mut session, _) = crate::tests::login(&app, 11, 0);
+    let mut wear = charm_move(9, 811400, 3, 14, 0);
+    wear[7] = 1;
+    let worn = app.dispatch(&mut session, 19, &wear, 1)?;
+    assert!(worn.contains(&wire::character::fame(1, 0)));
+
+    app.resources.quests.fame_requirements.insert((1, 1, false));
+    app.resources.quests.client_quests.push(u32::MAX);
+    let mut body = [0; 21];
+    body[2] = 10;
+    body[4..8].copy_from_slice(&811400u32.to_le_bytes());
+    body[8] = 65;
+    body[10..12].fill(255);
+    body[16..20].fill(255);
+    // 同款背包装备强化不改变角色名望，缺失任务定义不应阻止扣券。
+    let bag = app.dispatch(&mut session, USE_TICKET, &body, 2)?;
+    assert_eq!(wire::u32at(&bag[0].body, 4)?, 2);
+    assert!(!bag.iter().any(|p| p.kind == 0 && p.id == 21));
+
+    body[1] = 3;
+    body[2] = 14;
+    let mut recent = crate::replay::RecentRequests::default();
+    let mut expected = app.db.assets(1)?;
+    let error = recent
+        .dispatch(&app, &mut session, USE_TICKET, 3, &body, 3)
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("未知进度"));
+    assert_eq!(app.db.assets(1)?, expected);
+    assert_eq!(app.resources.quests.client_quests.pop(), Some(u32::MAX));
+
+    let paid = recent.dispatch(&app, &mut session, USE_TICKET, 3, &body, 4)?;
+    assert!(paid.contains(&wire::character::fame(1, 1)));
+    assert_eq!(wire::u32at(&paid[0].body, 4)?, 1);
+    expected.revision += 1;
+    let worn = Position::worn(2)?;
+    let coat = expected
+        .items
+        .iter_mut()
+        .find(|i| i.position == worn)
+        .unwrap();
+    coat.metadata["reinforcement"] = 11.into();
+    let ticket = expected
+        .items
+        .iter_mut()
+        .find(|i| i.template == 401)
+        .unwrap();
+    ticket.quantity -= 1;
+    assert_eq!(app.db.assets(1)?, expected);
+    let replay = recent.dispatch(&app, &mut session, USE_TICKET, 3, &body, 5)?;
+    assert_eq!(replay[0], wire::a(USE_TICKET, [0, 0, 0]));
+    assert!(replay.contains(&wire::character::fame(1, 1)));
+    assert_eq!(app.db.assets(1)?, expected);
+    Ok(())
+}
+
+#[test]
 fn fixed_forging_ticket_preserves_weapon_and_consumes_once() {
     use crate::{Config, replay::RecentRequests, tests::login};
     use wire::{forging::FORGE, u32at};
@@ -285,6 +359,126 @@ fn fixed_forging_ticket_preserves_weapon_and_consumes_once() {
     drop(app);
     std::fs::remove_file(database).unwrap();
     std::fs::remove_file(items).unwrap();
+}
+
+#[test]
+fn fixed_tickets_reject_worn_avatar_and_apply_to_weapon_once() {
+    use crate::{Config, replay::RecentRequests, tests::login};
+    use game::inventory::Position;
+    use wire::{forging::FORGE, reinforcement::USE_TICKET};
+
+    let path = std::env::temp_dir().join(format!("s9a5-ticket-target-{}.json", std::process::id()));
+    std::fs::write(
+        &path,
+        br#"[
+        {"template":400,"name":"Blade","max_stack":1,"equipment_slot":0,
+         "client_equipment":{"template":811400,"durability":48}},
+        {"template":401,"name":"Hat","max_stack":1,"equipment_slot":0,
+         "client_equipment":{"template":811401,"avatar_ability":0}},
+        {"template":402,"name":"Reinforcement ticket","max_stack":5,"client_material":811402,
+         "bag_page":"consumables","reinforcement_ticket":{"target_level":11}},
+        {"template":403,"name":"Forging ticket","max_stack":5,"client_material":811403,
+         "bag_page":"consumables","forging_ticket":{"target_level":8}}
+    ]"#,
+    )
+    .unwrap();
+    let app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        items: Some(path.clone()),
+        ..Config::default()
+    })
+    .unwrap();
+    std::fs::remove_file(path).unwrap();
+    app.db
+        .edit_assets(1, 0, |assets, _| {
+            for template in 400..=403 {
+                assets.grant(app.resources.items.get(template)?, 1, Value::Null)?;
+            }
+            for template in 402..=403 {
+                assets.grant(
+                    app.resources.items.get(template)?,
+                    2,
+                    json!({"reserved":true}),
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let (mut session, _) = login(&app, 11, 0);
+    for (list, from, template, slot) in [(1, 0, 811401, 0), (0, 9, 811400, 12)] {
+        let mut equip = charm_move(from, template, 3, slot, 0);
+        equip[0] = list;
+        equip[7] = 1;
+        app.dispatch(&mut session, 19, &equip, 0).unwrap();
+    }
+
+    let mut reinforce = [0; 21];
+    reinforce[8..10].copy_from_slice(&65u16.to_le_bytes());
+    reinforce[10..12].fill(255);
+    reinforce[16..20].fill(255);
+    let mut forge = [0; 14];
+    forge[7..9].copy_from_slice(&66u16.to_le_bytes());
+    forge[13] = 1;
+    let mut recent = RecentRequests::default();
+    let mut expected = app.db.assets(1).unwrap();
+    for (op, seq, offset, body) in [
+        (USE_TICKET, 10, 1, &mut reinforce[..]),
+        (FORGE, 11, 0, &mut forge[..]),
+    ] {
+        // 帽子和武器的资源部位都是 0，穿戴列表分别使用槽 0 和 12。
+        body[offset] = 3;
+        body[offset + 3..offset + 7].copy_from_slice(&811401u32.to_le_bytes());
+        assert!(
+            recent
+                .dispatch(&app, &mut session, op, seq, body, 1)
+                .is_err()
+        );
+        assert_eq!(app.db.assets(1).unwrap(), expected);
+
+        body[offset + 1] = 12;
+        body[offset + 3..offset + 7].copy_from_slice(&811400u32.to_le_bytes());
+        let (slot, field, level) = if op == USE_TICKET {
+            (64, "reinforcement", 11)
+        } else {
+            (65, "forging", 8)
+        };
+        // 同款预约券换入请求槽，不能扣预约券，也不能改扣已移到其他槽的普通券。
+        let source = Position::bag(slot).unwrap();
+        let swap = |revision| {
+            app.db
+                .edit_assets(1, revision, |assets, _| {
+                    assets.transfer(&app.resources.items, source, Position::bag(slot + 2)?, 0)
+                })
+                .unwrap()
+        };
+        let reserved = swap(expected.revision);
+        assert!(
+            recent
+                .dispatch(&app, &mut session, op, seq, body, 2)
+                .is_err()
+        );
+        assert_eq!(app.db.assets(1).unwrap(), reserved);
+        expected = swap(reserved.revision);
+        let applied = recent
+            .dispatch(&app, &mut session, op, seq, body, 2)
+            .unwrap();
+        assert_eq!(applied[0].body[0], 1);
+        assert_eq!(wire::u32at(&applied[0].body, 3 + offset).unwrap(), 0);
+        expected.revision += 1;
+        expected.items.retain(|item| item.position != source);
+        let blade = expected
+            .items
+            .iter_mut()
+            .find(|item| item.template == 400)
+            .unwrap();
+        blade.metadata[field] = level.into();
+        assert_eq!(app.db.assets(1).unwrap(), expected);
+        let retry = recent
+            .dispatch(&app, &mut session, op, seq, body, 3)
+            .unwrap();
+        assert_eq!(retry[0], wire::a(op, [0, 0, 0]));
+        assert_eq!(app.db.assets(1).unwrap(), expected);
+    }
 }
 
 #[test]
@@ -525,4 +719,212 @@ fn dimensional_book_invests_into_the_owned_gear_once() {
     drop(app);
     std::fs::remove_file(database).unwrap();
     std::fs::remove_file(items).unwrap();
+}
+
+#[test]
+fn enchant_bead_checks_slot_level_and_lock_before_charging_once() {
+    use crate::{Config, replay::RecentRequests, tests::login};
+    use wire::{
+        enchant::APPLY_BEAD,
+        trade_locks::{LOCK, REQUEST_UNLOCK},
+        u32at,
+    };
+
+    let path = std::env::temp_dir().join(format!("s9a5-enchant-{}.json", std::process::id()));
+    std::fs::write(&path, br#"[
+        {"template":400,"name":"Blade","max_stack":1,"equipment_slot":0,"minimum_level":10,
+         "client_equipment":{"template":811400,"durability":48}},
+        {"template":401,"name":"Low level coat","max_stack":1,"equipment_slot":2,"minimum_level":9,
+         "client_equipment":{"template":811401,"durability":48}},
+        {"template":402,"name":"Coat","max_stack":1,"equipment_slot":2,"minimum_level":10,
+         "client_equipment":{"template":811402,"durability":48}},
+        {"template":403,"name":"Coat bead","max_stack":5,"client_material":811403,"bag_page":"consumables",
+         "enchant_bead":{"card":3600,"slots":[2],"equipment_levels":[10,20],"cooldown_seconds":5}}
+    ]"#).unwrap();
+    let app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        items: Some(path.clone()),
+        ..Config::default()
+    })
+    .unwrap();
+    std::fs::remove_file(path).unwrap();
+    let items = &app.resources.items;
+    app.db
+        .edit_assets(2, 0, |assets, _| {
+            assets.grant(items.get(400)?, 1, Value::Null)?;
+            assets.grant(items.get(401)?, 1, Value::Null)?;
+            assets.grant(
+                items.get(402)?,
+                1,
+                json!({"reinforcement":3,"enchant_card":3754}),
+            )?;
+            assets.grant(items.get(403)?, 2, Value::Null)
+        })
+        .unwrap();
+    let (mut session, _) = login(&app, 11, 1);
+    let mut equip = charm_move(11, 811402, 3, 14, 0);
+    equip[7] = 1;
+    app.dispatch(&mut session, 19, &equip, 0).unwrap();
+    let mut recent = RecentRequests::default();
+    let bead = |list, slot| [0, 65, 0, list, slot, 0, 0, 0, 0, 0];
+    let worn = bead(3, 14);
+    app.dispatch(&mut session, LOCK, &worn[3..6], 1).unwrap();
+    let locked = app.db.assets(2).unwrap();
+    for target in [bead(0, 9), bead(0, 10), worn] {
+        assert!(
+            recent
+                .dispatch(&app, &mut session, APPLY_BEAD, 10, &target, 2)
+                .is_err()
+        );
+        assert_eq!(app.db.assets(2).unwrap(), locked);
+    }
+
+    let unlock = app
+        .dispatch(&mut session, REQUEST_UNLOCK, &worn[3..6], 3)
+        .unwrap();
+    let deadline = 3 + u64::from(u32at(&unlock[0].body, 4).unwrap());
+    let mut expected = app.db.assets(2).unwrap();
+    assert!(
+        recent
+            .dispatch(&app, &mut session, APPLY_BEAD, 10, &worn, deadline - 1)
+            .is_err()
+    );
+    assert_eq!(app.db.assets(2).unwrap(), expected);
+    let applied = recent
+        .dispatch(&app, &mut session, APPLY_BEAD, 10, &worn, deadline)
+        .unwrap();
+    assert_eq!((applied[0].id, applied[1].id), (14, 14));
+    assert_eq!(&applied[0].body[..5], &[3, 1, 0, 14, 0]);
+    assert_eq!(u32at(&applied[0].body, 3 + 14).unwrap(), 3600);
+    assert_eq!(&applied[1].body[..5], &[0, 1, 0, 65, 0]);
+    assert_eq!(u32at(&applied[1].body, 3 + 6).unwrap(), 1);
+    assert_eq!(applied[2], wire::a(APPLY_BEAD, [1, 3, 14, 0]));
+    let state = applied
+        .iter()
+        .find(|packet| packet.id == 2 && packet.body[0] == 1)
+        .unwrap();
+    let coat = 347 + 131;
+    assert_eq!(state.body[coat], 14);
+    assert_eq!(u32at(&state.body, coat + 32).unwrap(), 3600);
+    expected.revision += 1;
+    expected.cooldowns.insert(403, deadline + 5);
+    for item in &mut expected.items {
+        match item.template {
+            402 => {
+                item.trade_lock_until = None;
+                item.metadata["enchant_card"] = 3600.into();
+            }
+            403 => item.quantity -= 1,
+            _ => (),
+        }
+    }
+    assert_eq!(app.db.assets(2).unwrap(), expected);
+    let retry = recent
+        .dispatch(&app, &mut session, APPLY_BEAD, 10, &worn, deadline + 1)
+        .unwrap();
+    assert_eq!(retry[0], wire::a(APPLY_BEAD, [0, 19, 0]));
+    assert_eq!(retry[1..3], applied[..2]);
+    assert_eq!(app.db.assets(2).unwrap(), expected);
+}
+
+#[test]
+fn enchant_bead_accepts_mapped_and_internal_starter_templates() {
+    use wire::enchant::APPLY_BEAD;
+
+    let mut app = App::fixture(Path::new(":memory:"), None).unwrap();
+    let starters = &app.resources.starter_weapons;
+    let alias = starters[&(16, 1)];
+    let [client, other] = [alias, starters[&(16, 2)]].map(|id| {
+        let weapon = app.resources.items.get(id).unwrap();
+        assert_eq!((weapon.equipment_slot, weapon.minimum_level), (Some(0), 1));
+        weapon.client_equipment.unwrap().template
+    });
+    assert_ne!(alias, client);
+    assert_ne!(client, other);
+    let bead = |template: u32, card: u32, target: u32| {
+        json!({"template":template,"name":"Weapon bead","max_stack":5,
+               "client_material":811000 + template,"bag_page":"consumables",
+               "enchant_bead":{"card":card,"slots":[0],"equipment_levels":[1,1],"targets":[target]}})
+    };
+    let beads = [bead(410, 3600, client), bead(411, 3754, alias)];
+    let items = &mut app.resources.items;
+    items
+        .append_debug_items(&serde_json::to_vec(&beads).unwrap())
+        .unwrap();
+    for character in [3, 2] {
+        let mut expected = app
+            .db
+            .edit_assets(character, 0, |assets, _| {
+                assets.grant(app.resources.items.get(410)?, 1, Value::Null)?;
+                assets.grant(app.resources.items.get(411)?, 1, Value::Null)
+            })
+            .unwrap();
+        let (mut session, _) = crate::tests::login(&app, 11, character - 1);
+        for (source, template, card) in [(65, 410, 3600), (66, 411, 3754)] {
+            let request = [0, source, 0, 3, 12, 0, 0, 0, 0, 0];
+            let result = app.dispatch(&mut session, APPLY_BEAD, &request, 1);
+            if character == 3 {
+                assert!(result.is_err());
+            } else {
+                let applied = result.unwrap();
+                assert_eq!(applied[2], wire::a(APPLY_BEAD, [1, 3, 12, 0]));
+                assert_eq!(wire::u32at(&applied[0].body, 3 + 14).unwrap(), card);
+                expected.revision += 1;
+                expected.items.retain(|item| item.template != template);
+                let weapon = expected
+                    .items
+                    .iter_mut()
+                    .find(|item| item.template == alias)
+                    .unwrap();
+                weapon.metadata["enchant_card"] = card.into();
+            }
+            assert_eq!(app.db.assets(character).unwrap(), expected);
+        }
+    }
+}
+
+#[test]
+fn enchant_bead_prefers_internal_target_on_client_id_collision() {
+    use wire::enchant::APPLY_BEAD;
+
+    let mut app = App::fixture(Path::new(":memory:"), None).unwrap();
+    let items = &mut app.resources.items;
+    items.append_debug_items(br#"[
+        {"template":400,"name":"Coat","max_stack":1,"equipment_slot":2,"minimum_level":10,
+         "client_equipment":{"template":811400,"durability":48}},
+        {"template":401,"name":"Other coat","max_stack":1,"equipment_slot":2,"minimum_level":10,
+         "client_equipment":{"template":400,"durability":48}},
+        {"template":402,"name":"Coat bead","max_stack":5,"client_material":811402,"bag_page":"consumables",
+         "enchant_bead":{"card":3600,"slots":[2],"equipment_levels":[10,10],"targets":[400]}}
+    ]"#).unwrap();
+    let mut expected = app
+        .db
+        .edit_assets(2, 0, |assets, _| {
+            for id in [400, 401, 402] {
+                assets.grant(items.get(id)?, 1, Value::Null)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let (mut session, _) = crate::tests::login(&app, 11, 1);
+    let request = |slot| [0, 65, 0, 0, slot, 0, 0, 0, 0, 0];
+    assert!(
+        app.dispatch(&mut session, APPLY_BEAD, &request(10), 1)
+            .is_err()
+    );
+    assert_eq!(app.db.assets(2).unwrap(), expected);
+
+    let applied = app
+        .dispatch(&mut session, APPLY_BEAD, &request(9), 2)
+        .unwrap();
+    assert_eq!(applied[2], wire::a(APPLY_BEAD, [1, 0, 9, 0]));
+    expected.revision += 1;
+    expected.items.retain(|item| item.template != 402);
+    let coat = expected
+        .items
+        .iter_mut()
+        .find(|item| item.template == 400)
+        .unwrap();
+    coat.metadata["enchant_card"] = 3600.into();
+    assert_eq!(app.db.assets(2).unwrap(), expected);
 }

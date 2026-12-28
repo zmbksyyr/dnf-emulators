@@ -1,8 +1,11 @@
 use crate::Role;
 use anyhow::{Context, Result, ensure};
-use resources::Catalog;
+use resources::{Career, Catalog, Skill, quests::quest_progress_id};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+#[cfg(test)]
+mod tests;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Row {
@@ -16,8 +19,38 @@ pub struct Row {
     pub slot: u16,
 }
 
+/// 每个分支只登记可学技能引用的进度，多个技能共享同一任务。
+pub fn discount_milestones(catalog: &Catalog) -> BTreeMap<(u8, u8), BTreeSet<u32>> {
+    let mut by_branch = BTreeMap::new();
+    for (&job, career) in &catalog.jobs {
+        for skill in career.skills.values().filter(|s| !s.tp) {
+            let Some(quest) = skill.discount_quest else {
+                continue;
+            };
+            for grow in 0..6 {
+                if skill.limit(grow, 3) > 0 {
+                    by_branch
+                        .entry((job, grow))
+                        .or_insert_with(BTreeSet::new)
+                        .insert(quest_progress_id(quest));
+                }
+            }
+        }
+    }
+    by_branch
+}
+
 impl Role {
-    fn budget(&self, c: &Catalog) -> Result<(i32, i32)> {
+    fn skill_discount(&self, skill: &Skill) -> bool {
+        // 原生减免任务同时授予三觉，旧调试目录只有金额时沿用阶段条件。
+        self.stage == 3
+            && !skill.discounts.is_empty()
+            && skill
+                .discount_quest
+                .is_none_or(|quest| self.claimed_milestones.contains(&quest_progress_id(quest)))
+    }
+
+    fn budget(&self, c: &Catalog, legacy_prices: bool) -> Result<(i32, i32)> {
         let job = self.career(c)?;
         let mut sp = c.sp[self.level as usize]
             .checked_add(self.bonus_sp)
@@ -27,25 +60,50 @@ impl Role {
             .context("TP overflow")?;
         for row in &self.skills {
             let d = job.skills.get(&row.id).context("unknown skill")?;
+            let discounted = self.skill_discount(d) || (legacy_prices && self.stage == 3);
             for rank in i32::from(row.floor) + 1..=i32::from(row.level) {
                 let target = if d.tp { &mut tp } else { &mut sp };
                 *target = target
-                    .checked_sub(d.price(rank as u8, self.stage)?)
+                    .checked_sub(d.price(rank as u8, discounted)?)
                     .context("point overflow")?;
             }
         }
         Ok((sp, tp))
     }
     pub fn points(&self, c: &Catalog) -> Result<(u16, u16)> {
-        let (s, t) = self.budget(c)?;
+        self.available_points(c, true)
+    }
+
+    fn available_points(&self, c: &Catalog, allow_recovery: bool) -> Result<(u16, u16)> {
+        let (mut s, t) = self.budget(c, false)?;
+        // 缺少交付历史的三觉旧档可能已花完折扣后的 SP。只允许展示和退还，
+        // 每次仍从原始总额扣除实际费用，不补点，也不让新增学习造成透支。
+        if s < 0 && allow_recovery && self.stage == 3 && self.budget(c, true)?.0 >= 0 {
+            s = 0;
+        }
         Ok((s.try_into()?, t.try_into()?))
     }
-    pub fn refresh(&mut self, c: &Catalog, changing: bool) -> Result<()> {
-        ensure!(
-            self.stage <= 3 && (self.grow != 0 || self.stage == 0),
-            "觉醒阶段无效"
-        );
+
+    const MAX_AWAKENING: u8 = 3;
+
+    fn supports_awakening(&self, job: &Career, stage: u8) -> bool {
+        // 外传职业在基础分支直接声明觉醒技能，不需要先转入另一分支。
+        stage <= Self::MAX_AWAKENING
+            && (self.grow != 0
+                || stage == 0
+                || job.grants.iter().any(|&(grow, s, ..)| grow == self.grow && s == stage))
+    }
+
+    pub fn awakening_stages(&self, c: &Catalog) -> Result<Vec<u8>> {
         let job = self.career(c)?;
+        Ok((0..=Self::MAX_AWAKENING)
+            .filter(|&stage| self.supports_awakening(job, stage))
+            .collect())
+    }
+
+    pub fn refresh(&mut self, c: &Catalog, changing: bool) -> Result<()> {
+        let job = self.career(c)?;
+        ensure!(self.supports_awakening(job, self.stage), "觉醒阶段无效");
         let mut grants: Vec<(u16, u8)> = vec![];
         let mut grant = |id: u16, rank: u8| {
             if rank > 0 {
@@ -71,12 +129,30 @@ impl Role {
                     && !d.discounts.is_empty()
                     && i32::from(self.level) >= d.required
             }) {
-                let cap = d
+                let mut cap = d
                     .limit(self.grow, self.stage)
-                    .min(1 + (i32::from(self.level) - d.required) / d.step.max(1));
+                    .min(1 + (i32::from(self.level) - d.required) / d.step.max(1))
+                    .min(i32::from(u8::MAX));
+                if !self.skill_discount(d) {
+                    if changing {
+                        continue;
+                    }
+                    // 旧档缺交付记录时只保留此前已赠的免费等级，升级也不补发。
+                    let Some(row) = self.skills.iter().find(|row| row.id == d.id) else {
+                        continue;
+                    };
+                    cap = cap.min(i32::from(row.floor));
+                }
                 let mut rank = 0;
-                while i32::from(rank) < cap && d.price(rank + 1, self.stage)? == 0 {
+                while i32::from(rank) < cap && d.price(rank + 1, true)? == 0 {
                     rank += 1
+                }
+                if changing
+                    && rank > 0
+                    && let Some(row) = self.skills.iter_mut().find(|row| row.id == d.id)
+                {
+                    // 觉醒后只延续超出免费范围的已购等级，避免将重合部分再加一次。
+                    row.floor = row.floor.max(rank);
                 }
                 grant(d.id, rank)
             }
@@ -164,14 +240,15 @@ impl Role {
         Ok(())
     }
     pub fn set_awakening(&mut self, c: &Catalog, stage: u8) -> Result<()> {
+        let changing = self.stage != stage;
         self.stage = stage;
-        self.refresh(c, true)
+        self.refresh(c, changing)
     }
     pub fn edit(&mut self, c: &Catalog, stage: u8, sp: u16, tp: u16) -> Result<()> {
         self.set_awakening(c, stage)?;
         self.bonus_sp = 0;
         self.bonus_tp = 0;
-        let (s, t) = self.budget(c)?;
+        let (s, t) = self.budget(c, false)?;
         self.bonus_sp = i32::from(sp) - s;
         self.bonus_tp = i32::from(tp) - t;
         Ok(())
@@ -193,7 +270,7 @@ impl Role {
             ensure!(r.level >= r.floor, "低于赠予等级")
         }
         self.refresh(c, false)?;
-        self.points(c)?;
+        self.available_points(c, changes.iter().all(|&(_, delta)| delta < 0))?;
         Ok(())
     }
     pub fn bind(&mut self, c: &Catalog, a: u8, b: u8) -> Result<()> {

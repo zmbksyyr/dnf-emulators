@@ -34,6 +34,29 @@ pub fn is_range_confirmation(body: &[u8]) -> bool {
     body.get(4..) == Some(&[0; 5])
 }
 
+pub fn question_answer(body: &[u8]) -> Result<u8> {
+    request_id(33, body)?;
+    ensure!(body.len() == 9 && u32at(body, 4)? == 0, "无效的问答选择");
+    Ok(body[8])
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum DeliveryTrigger {
+    Inventory,
+    Meet,
+    Reset,
+}
+
+pub fn delivery_trigger(body: &[u8]) -> Result<DeliveryTrigger> {
+    request_id(33, body)?;
+    match &body[4..] {
+        [16, 0, 0, 0, 0 | 1, 0] => Ok(DeliveryTrigger::Inventory),
+        [32, 0, 0, 0, 0, 0] => Ok(DeliveryTrigger::Meet),
+        [32, 0, 0, 0, 1, 0] => Ok(DeliveryTrigger::Reset),
+        _ => anyhow::bail!("无效的携带道具会面确认"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -42,11 +65,14 @@ mod tests {
     fn range_and_clear_confirmations_have_different_last_byte_rules() {
         let mut body = [33, 0, 5, 0, 0, 0, 0, 0, 0];
         assert!(is_range_confirmation(&body));
+        assert_eq!(question_answer(&body).unwrap(), 0);
         assert!(clear_confirmation(&body).is_ok());
         body[8] = 1;
+        assert_eq!(question_answer(&body).unwrap(), 1);
         assert!(!is_range_confirmation(&body));
         assert!(clear_confirmation(&body).is_ok());
         body[4] = 1;
+        assert!(question_answer(&body).is_err());
         assert!(clear_confirmation(&body).is_err());
         assert!(clear_confirmation(&body[..4]).is_err());
         assert!(!is_range_confirmation(&body[..4]));

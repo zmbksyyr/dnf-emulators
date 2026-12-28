@@ -5,6 +5,10 @@
   "gm": 33103,
   "database": "data/server.sqlite3",
   "run_directory": "data/run",
+  "features": {
+    "debug_epic_level_top_up": false,
+    "debug_epic_fame_top_up": false
+  },
   "logging": {
     "level": "info",
     "unhandled_packet_max_bytes": 256,

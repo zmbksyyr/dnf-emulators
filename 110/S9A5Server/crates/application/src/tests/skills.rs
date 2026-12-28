@@ -1,4 +1,264 @@
 use super::*;
+
+fn set_hunter_discount_quest(app: &mut App) {
+    let skills = &mut app.resources.catalog.jobs.get_mut(&16).unwrap().skills;
+    for id in [94, 98, 101] {
+        skills.get_mut(&id).unwrap().discount_quest = Some(22619);
+    }
+    app.db
+        .set_skill_milestones(game::skills::discount_milestones(&app.resources.catalog));
+}
+
+#[test]
+fn hunter_discount_import_uses_target_stage_and_committed_claims() -> anyhow::Result<()> {
+    use game::quests::ProgressRepository;
+    use resources::quests::quest_progress_id;
+    use std::fs;
+
+    let root = std::env::temp_dir().join(format!("s9-skill-import-{}", std::process::id()));
+    fs::create_dir(&root)?;
+    let catalog = root.join("catalog.json");
+    let page = root.join("character-4-skills.json");
+    let mut fixture = app();
+    set_hunter_discount_quest(&mut fixture);
+    fs::write(&catalog, serde_json::to_vec(&fixture.resources.catalog)?)?;
+    let mut hunter = fixture.db.get(4)?;
+    hunter.skills.clear();
+    hunter.edit(&fixture.resources.catalog, 2, 1000, 20)?;
+    let quest = quest_progress_id(22619);
+    for claimed in [true, false] {
+        let database = root.join(format!("{claimed}.sqlite"));
+        let config = || crate::Config {
+            database: database.clone(),
+            catalog: Some(catalog.clone()),
+            ..Default::default()
+        };
+        let initial = App::load(&config(), |_, _| Ok(vec![(hunter.clone(), None)]), false)?;
+        initial.db.accept_quest(4, quest, None)?;
+        initial.db.record_progress(4, quest, |progress| {
+            progress.completed = 1;
+            progress.claimed = claimed;
+            Ok(())
+        })?;
+        let before = initial.db.get(4)?;
+        assert_eq!(before.stage, 2);
+        assert!(before.claimed_milestones.is_empty());
+        drop(initial);
+
+        let mut legacy = serde_json::json!({
+            "Stage":3, "BonusSP":hunter.bonus_sp, "BonusTP":hunter.bonus_tp,
+            "Pages":[{"Context":0, "Skills":[{"ID":98,"Level":2,"GrantedLevel":1,"Slot":11}]}]
+        });
+        let import = || App::import_legacy(config(), &root);
+        if claimed {
+            let original = fs::read(&database)?;
+            legacy["BonusSP"] = i32::MIN.into();
+            fs::write(&page, serde_json::to_vec(&legacy)?)?;
+            assert!(import().is_err());
+            assert_eq!(fs::read(&database)?, original);
+            legacy["BonusSP"] = hunter.bonus_sp.into();
+        }
+        fs::write(&page, serde_json::to_vec(&legacy)?)?;
+        assert_eq!(import()?, 1);
+        assert_eq!(import()?, 0);
+        let reopened = App::from_config(&config())?;
+        let c = &reopened.resources.catalog;
+        let role = reopened.db.get(4)?;
+        assert_eq!(role.stage, 3);
+        assert_eq!(role.claimed_milestones.contains(&quest), claimed);
+        // 二觉时已赠送一级。旧页第二级才是按任务交付情况结算的已购等级。
+        let learned = role.skills.iter().find(|r| r.id == 98).unwrap();
+        assert_eq!((learned.slot, learned.floor, learned.level), (11, 1, 2));
+        let free = role.skills.iter().find(|r| r.id == 101);
+        assert_eq!(free.map(|r| (r.floor, r.level)), claimed.then_some((6, 6)));
+        let remaining = if claimed { 955 } else { 920 };
+        assert_eq!(role.points(c)?, (remaining, 20));
+        let (mut session, town) = login(&reopened, 11, 0);
+        assert!(town.contains(&wire::town::book(&role, c)?));
+        let mut change = |body: &[u8]| -> anyhow::Result<_> {
+            let reply = reopened.dispatch(&mut session, 29, body, 100)?;
+            Ok((wire::u16at(&reply[0].body, 2)?, wire::u16at(&reply[0].body, 4)?))
+        };
+        assert_eq!(change(&[0, 1, 98, 0, 1, 1, 0])?, (1000, 20));
+        assert_eq!(change(&[0, 1, 98, 0, 0, 1, 0])?, (remaining, 20));
+        if !claimed {
+            reopened.db.record_progress(4, quest, |progress| {
+                progress.claimed = true;
+                Ok(())
+            })?;
+            assert_eq!(change(&[0, 1, 94, 0, 0, 1, 0])?, (925, 20));
+            let updated = reopened.db.get(4)?;
+            assert!(updated.skills.iter().any(|r| r.id == 101 && r.floor == 6));
+        }
+        drop(reopened);
+        fs::remove_file(database)?;
+    }
+    fs::remove_file(page)?;
+    fs::remove_file(catalog)?;
+    fs::remove_dir(root)?;
+    Ok(())
+}
+
+#[test]
+fn hunter_discount_requires_third_awakening_and_matching_claim() -> anyhow::Result<()> {
+    use game::quests::ProgressRepository;
+    use resources::quests::quest_progress_id;
+
+    let mut app = app();
+    set_hunter_discount_quest(&mut app);
+    let catalog = &app.resources.catalog;
+    let quest = quest_progress_id(22619);
+    for (character, id) in [(3, quest), (4, quest_progress_id(22618))] {
+        app.db.record_progress(character, id, |p| {
+            p.claimed = true;
+            Ok(())
+        })?;
+    }
+    app.db.accept_quest(4, quest, None)?;
+    app.db.record_progress(4, quest, |p| {
+        p.completed = 1;
+        Ok(())
+    })?;
+
+    let select = |stage| -> anyhow::Result<Session> {
+        app.db.change(4, |r| {
+            r.skills.clear();
+            r.edit(catalog, stage, 1000, 20)
+        })?;
+        Ok(login(&app, 11, 3).0)
+    };
+    let change = |s: &mut Session, body: &[u8]| -> anyhow::Result<_> {
+        let reply = dispatch(&app, s, 29, body);
+        let ack = &reply[0].body;
+        Ok((wire::u16at(ack, 2)?, wire::u16at(ack, 4)?))
+    };
+    let buy = [0, 2, 94, 0, 0, 1, 98, 0, 0, 1, 0];
+    let refund = [0, 2, 94, 0, 1, 1, 98, 0, 1, 1, 0];
+    let mut first = select(1)?;
+    assert!(app.dispatch(&mut first, 29, &buy, 0).is_err());
+    assert_eq!(app.db.get(4)?.points(catalog)?, (1000, 20));
+    for stage in [2, 3] {
+        let mut s = select(stage)?;
+        assert_eq!(change(&mut s, &buy)?, (875, 20));
+        assert!(!app.db.get(4)?.skills.iter().any(|r| r.id == 101));
+        assert_eq!(change(&mut s, &refund)?, (1000, 20));
+    }
+
+    // 登录后才写入交付记录，验证学习事务读取当前角色的已交任务。
+    let mut s = select(3)?;
+    app.db.record_progress(4, quest, |p| {
+        p.claimed = true;
+        Ok(())
+    })?;
+    assert_eq!(change(&mut s, &buy)?, (925, 20));
+    let paid = app.db.get(4)?;
+    assert_eq!(paid.claimed_milestones, [quest]);
+    let free = paid.skills.iter().find(|r| r.id == 101).unwrap();
+    assert_eq!((free.floor, free.level), (6, 6));
+    let (mut fresh, town) = login(&app, 11, 3);
+    assert!(town.contains(&wire::town::book(&paid, catalog)?));
+    let invalid = [0, 2, 94, 0, 1, 1, 101, 0, 1, 1, 0];
+    assert!(app.dispatch(&mut fresh, 29, &invalid, 0).is_err());
+    assert_eq!(app.db.get(4)?.skills, paid.skills);
+    assert_eq!(change(&mut fresh, &refund)?, (1000, 20));
+    assert_eq!(app.db.get(4)?.points(catalog)?, (1000, 20));
+
+    app.db.change(4, |r| r.set_awakening(catalog, 2))?;
+    let (mut lowered, _) = login(&app, 11, 3);
+    assert_eq!(change(&mut lowered, &buy)?, (875, 20));
+    assert!(!app.db.get(4)?.skills.iter().any(|r| r.id == 101));
+    app.db.change(4, |r| r.edit(catalog, 3, 500, 20))?;
+    let restored = app.db.get(4)?;
+    assert_eq!(restored.points(catalog)?, (500, 20));
+    assert!(restored.skills.iter().any(|r| r.id == 101 && r.floor == 6));
+    Ok(())
+}
+
+#[test]
+fn hunter_discount_preserves_grants_from_legacy_catalog() -> anyhow::Result<()> {
+    let path = std::env::temp_dir().join(format!("hunter-discount-{}.sqlite", std::process::id()));
+    let app = App::fixture(&path, None)?;
+    let (mut s, _) = login(&app, 11, 3);
+    let before = app.db.get(4)?;
+    let points = before.points(&app.resources.catalog)?;
+    let buy = dispatch(&app, &mut s, 29, &[0, 1, 98, 0, 0, 1, 0]);
+    assert_eq!(wire::u16at(&buy[0].body, 2)?, points.0 - 45);
+    drop(app);
+
+    // 旧目录没有折扣任务号。换入带任务号的目录后，原赠予等级和槽位仍保留。
+    let mut app = App::fixture(&path, None)?;
+    set_hunter_discount_quest(&mut app);
+    let catalog = &app.resources.catalog;
+    let (mut fresh, town) = login(&app, 11, 3);
+    let loaded = app.db.get(4)?;
+    assert_eq!(loaded.points(catalog)?, (points.0 - 80, points.1));
+    assert!(town.contains(&wire::town::book(&loaded, catalog)?));
+    let refund = dispatch(&app, &mut fresh, 29, &[0, 1, 98, 0, 1, 1, 0]);
+    assert_eq!(wire::u16at(&refund[0].body, 2)?, points.0);
+    assert_eq!(app.db.get(4)?.skills, before.skills);
+    drop(app);
+    std::fs::remove_file(path)?;
+    Ok(())
+}
+
+#[test]
+fn hunter_discount_exhausted_legacy_balance_allows_only_recovery() -> anyhow::Result<()> {
+    let mut app = app();
+    app.db.change(4, |role| role.edit(&app.resources.catalog, 3, 135, 20))?;
+    let (mut s, _) = login(&app, 11, 3);
+    let buy = [0, 1, 98, 0, 0, 3, 0];
+    assert_eq!(wire::u16at(&dispatch(&app, &mut s, 29, &buy)[0].body, 2)?, 0);
+    let saved = app.db.get(4)?;
+
+    set_hunter_discount_quest(&mut app);
+    let (mut fresh, _) = login(&app, 11, 3);
+    assert_eq!(app.db.get(4)?.points(&app.resources.catalog)?, (0, 20));
+    assert!(app.dispatch(&mut fresh, 29, &buy, 0).is_err());
+    assert_eq!(app.db.get(4)?.skills, saved.skills);
+    for remaining in [0, 55, 135] {
+        let refund = dispatch(&app, &mut fresh, 29, &[0, 1, 98, 0, 1, 1, 0]);
+        assert_eq!(wire::u16at(&refund[0].body, 2)?, remaining);
+    }
+    assert_eq!(app.db.get(4)?.bonus_sp, saved.bonus_sp);
+    // 没有任务资格，三次原价购买不能用历史兼容规则放行。
+    assert!(app.dispatch(&mut fresh, 29, &buy, 0).is_err());
+    assert_eq!(app.db.get(4)?.points(&app.resources.catalog)?, (135, 20));
+    Ok(())
+}
+
+#[test]
+fn management_awakening_matches_grants_and_preserves_stage_on_point_edit() -> anyhow::Result<()> {
+    use crate::management::RoleEdit;
+
+    let mut app = app();
+    let edit = |stage, sp, tp| RoleEdit { id: 1, stage, sp, tp };
+    let rows = app.roles()?;
+    assert_eq!(rows[0].stages, [0]);
+    assert_eq!(rows[1].stages, [0, 1, 2, 3]);
+    assert!(app.edit_role(edit(1, 100, 10)).is_err());
+    assert_eq!(app.db.get(1)?.stage, 0);
+
+    // 基础分支只声明二觉。通用赠予不能把一觉变为可选阶段。
+    let grants = &mut app.resources.catalog.jobs.get_mut(&0).unwrap().grants;
+    let (_, _, skill, rank, level) = grants[0];
+    grants.extend([(255, 1, skill, rank, level), (0, 2, skill, rank, level)]);
+    app.edit_role(edit(2, 100, 10))?;
+    let rows = app.roles()?;
+    let role = &rows[0];
+    assert_eq!(role.stages, [0, 2]);
+    assert_eq!((role.stage, role.max_stage), (2, 2));
+    assert!(app.edit_role(edit(1, 200, 20)).is_err());
+    let before = app.db.get(1)?;
+    assert_eq!(before.stage, 2);
+    assert_eq!(before.points(&app.resources.catalog)?, (100, 10));
+    app.edit_role(edit(role.stage, 150, 15))?;
+    let after = app.db.get(1)?;
+    assert_eq!(after.stage, 2);
+    assert_eq!(after.skills, before.skills);
+    assert_eq!(after.points(&app.resources.catalog)?, (150, 15));
+    Ok(())
+}
+
 #[test]
 fn gm_learning_rollback_and_reopen() {
     let app = app();
@@ -55,10 +315,24 @@ fn hunter_learning_requests() {
         let ack = &result[0].body;
         assert_eq!((ack[0], ack[6]), (1, count));
         assert_eq!(wire::u16at(ack, 2).unwrap(), before - spent);
-        if count == 1 {
+        let target = if count == 1 {
             assert_eq!(wire::u16at(ack, 8).unwrap(), 82);
+            let from = ack[7];
+            let to = if from == 0 { 1 } else { 0 };
+            let moved = dispatch(&a, &mut s, 28, &[0, from, to, 255, 255, 255, 255]);
+            assert_eq!(moved, [wire::a(28, [1, 0, from, to])]);
+            Some(to)
+        } else {
+            None
+        };
+        dispatch(&a, &mut s, 7, &[]);
+        let (mut fresh, town) = login(&a, 11, 3);
+        if let Some(to) = target {
+            let role = a.db.get(4).unwrap();
+            let skill = role.skills.iter().find(|row| row.id == 82).unwrap();
+            assert_eq!((skill.level, skill.slot), (ack[10], u16::from(to)));
+            assert!(town.contains(&wire::town::book(&role, &a.resources.catalog).unwrap()));
         }
-        let (mut fresh, _) = login(&a, 11, 3);
         assert_eq!(
             a.db.get(4).unwrap().points(&a.resources.catalog).unwrap().0,
             before - spent

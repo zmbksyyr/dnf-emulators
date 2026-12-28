@@ -14,10 +14,15 @@ pub struct Role {
     pub level: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub experience: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clear_potion: Option<crate::dungeons::experience::ClearPotion>,
     pub stage: u8,
     pub bonus_sp: i32,
     pub bonus_tp: i32,
     pub skills: Vec<Row>,
+    /// 本分支技能引用的已交任务，随结算快照读取，不另存任务历史。
+    #[serde(skip)]
+    pub claimed_milestones: Vec<u32>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub created: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -45,10 +50,12 @@ impl Role {
             grow,
             level: 1,
             experience: None,
+            clear_potion: None,
             stage: 0,
             bonus_sp: 0,
             bonus_tp: 0,
             skills: Vec::new(),
+            claimed_milestones: Vec::new(),
             created: true,
             last_town: None,
             pending_tutorial: None,
@@ -56,6 +63,21 @@ impl Role {
         role.refresh(catalog, false)?;
         role.points(catalog)?;
         Ok(role)
+    }
+
+    pub fn choose_first_job(&mut self, catalog: &Catalog, grow: u8) -> Result<()> {
+        ensure!(
+            grow != 0 && self.career(catalog)?.supports_creation(grow),
+            "转职分支无效"
+        );
+        if self.grow == grow {
+            return Ok(());
+        }
+        ensure!(self.grow == 0, "角色已转职");
+        self.grow = grow;
+        self.refresh(catalog, true)?;
+        self.points(catalog)?;
+        Ok(())
     }
 
     pub fn complete_tutorial(&mut self, dungeon: u32) -> Result<()> {
@@ -74,7 +96,9 @@ impl Role {
             .experience
             .get(level.checked_sub(1).context("角色等级不能为零")?)
             .context("角色等级超出经验表")?;
-        Ok(self.experience.unwrap_or(minimum).max(minimum))
+        // 旧档可能高于当前曲线封顶。回包与结算前后都按同一范围取值。
+        let cap = *c.experience.last().context("缺少累计经验表")?;
+        Ok(self.experience.unwrap_or(minimum).max(minimum).min(cap))
     }
 
     pub fn gain_experience(&mut self, c: &Catalog, award: u64) -> Result<()> {

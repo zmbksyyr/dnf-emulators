@@ -1,0 +1,347 @@
+use super::*;
+use resources::{items::ItemCatalog, pvf::Archive};
+use std::collections::VecDeque;
+
+#[test]
+fn monster_drops_stay_with_their_original_layer_on_resume() -> Result<()> {
+    let items = ItemCatalog::parse(
+        br#"[{"template":3,"name":"Clay","max_stack":20,"client_material":811003,"bag_page":"materials"}]"#,
+    )?;
+    let mut dungeon = SoloDungeon::parse(
+        br#"{"id":17,"town":1,"area":0,"rooms":[
+            {"cell":[0,0],"map":100,"monsters":[
+                {"ordinal":19,"template":1002,"level":1,"drops":[{"template":3,"quantity":2}]},
+                {"ordinal":42,"template":1003,"level":1,"boss":true}]}]}"#,
+        &items,
+    )?;
+    let room = std::sync::Arc::make_mut(&mut dungeon.rooms[0]);
+    room.return_to_original = true;
+    room.return_gate = Some(19);
+    room.object_rewards.push(resources::dungeons::ObjectReward {
+        association: 2,
+        attempts: 1,
+        pool: vec![(3, OBJECT_REWARD_SCALE)],
+    });
+    room.layers.push(resources::dungeons::Layer {
+        map: 101,
+        monsters: vec![room.monsters[0].clone()],
+        key_offset: MAX_ROOM_MONSTERS - 1,
+        object_rewards: Vec::new(),
+    });
+    let mut run = Run::new(513, 1, &dungeon);
+    run.confirm_loaded();
+    let original = run.kill(&dungeon, run.keys()[0], 2, true, false)?.unwrap().drops[0];
+    assert!(run.switch_layer(&dungeon, [0, 0])?);
+    run.confirm_loaded();
+    let child = run.kill(&dungeon, run.keys()[0], 3, true, false)?.unwrap().drops[0];
+    assert_ne!(original.key, child.key);
+
+    // 两层的怪物模板和序号相同，各自只接受本层的掉落。
+    for stray in [original, Drop { key: OBJECT_DROP_END | child.key, ..child }] {
+        let mut damaged = run.clone();
+        damaged.ground.insert(stray.key, stray);
+        assert!(damaged.resume(&dungeon, 4).is_err());
+    }
+    let mut damaged = run.clone();
+    damaged.suspended.as_mut().unwrap().ground.insert(child.key, child);
+    assert!(damaged.resume(&dungeon, 4).is_err());
+
+    run.resume(&dungeon, 4)?;
+    run.confirm_loaded();
+    assert_eq!(run.pickup(child.key)?, child);
+    assert!(run.switch_layer(&dungeon, [0, 0])?);
+    run.resume(&dungeon, 5)?;
+    run.confirm_loaded();
+    assert_eq!(run.pickup(original.key)?, original);
+    assert!(run.pickup(child.key).is_err());
+    assert_eq!(run.object_drops().next().unwrap().1.key as u8, 0);
+    Ok(())
+}
+
+#[test]
+fn mirror_resume_uses_actor_keys_for_sparse_ordinals_and_optional_gates() -> Result<()> {
+    let mut dungeon = SoloDungeon::parse(
+        br#"{"id":17,"maze":3,"town":1,"area":0,"rooms":[
+            {"cell":[0,0],"map":100,"monsters":[
+                {"ordinal":3,"template":1001,"level":1,"nonblocking":true},
+                {"ordinal":19,"template":1002,"level":1},
+                {"ordinal":42,"template":1003,"level":1,"boss":true}]}]}"#,
+        &ItemCatalog::default(),
+    )?;
+    for gate in [Some(19), None] {
+        let room = std::sync::Arc::make_mut(&mut dungeon.rooms[0]);
+        room.return_to_original = true;
+        room.return_gate = gate;
+        room.layers = vec![resources::dungeons::Layer {
+            map: 101,
+            monsters: Vec::new(),
+            key_offset: MAX_ROOM_MONSTERS,
+            object_rewards: Vec::new(),
+        }];
+        let mut run = Run::new(513, 1, &dungeon);
+        let keys = run.keys().to_vec();
+        run.confirm_loaded();
+        if gate.is_some() {
+            assert!(!run.switch_layer(&dungeon, [0, 0])?);
+            run.kill(&dungeon, keys[1], 2, true, false)?;
+        }
+        assert!(run.switch_layer(&dungeon, [0, 0])?);
+        run.maze = None;
+        let mut resumed: Run = serde_json::from_slice(&serde_json::to_vec(&run)?)?;
+        resumed.resume(&dungeon, 3)?;
+        assert_eq!(resumed.maze(), Some(3));
+        resumed.confirm_loaded();
+        assert!(resumed.switch_layer(&dungeon, [0, 0])?);
+        resumed.resume(&dungeon, 4)?;
+        assert_eq!(resumed.keys(), keys);
+        assert_eq!(resumed.defeated_actor(keys[1]), gate.is_some());
+        assert!(!resumed.defeated_actor(keys[2]));
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 V50 S9A5_PVF_INPUT"]
+fn story_layers_return_to_the_right_map_and_clear_once() -> Result<()> {
+    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    let mut items = ItemCatalog::default();
+    items.merge_from_pvf(&mut archive)?;
+    let routes = SoloDungeon::discover(&mut archive, &mut items, None, None)?;
+    for (quest, goal) in [
+        (3185, 57962),
+        (3204, 53493),
+        (3211, 53515),
+        (3214, 53544),
+        (3215, 53543),
+        (3232, 91337),
+        (3244, 91437),
+        (3350, 76377),
+        (3362, 100008696),
+        (6348, 500194),
+        (12165, 292106929),
+        (12900, 100004385),
+        (21096, 100008696),
+        (22607, 100008696),
+    ] {
+        let dungeon = routes
+            .iter()
+            .find(|d| d.story_quest() == Some(quest))
+            .with_context(|| format!("任务 {quest} 迷宫未登记"))?;
+        let last = dungeon.rooms.last().unwrap();
+        match quest {
+            6348 => assert_eq!(last.scripted_clear_delay_ms, Some(5100)),
+            12165 => assert!(last.return_to_original && last.return_gate.is_none()),
+            12900 => assert!(!last.layers.is_empty() && last.battle_layers().is_empty()),
+            _ => (),
+        }
+        replay(dungeon, goal).with_context(|| format!("任务 {quest}"))?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 V50 S9A5_PVF_INPUT"]
+fn ordinary_candidate_rooms_replay_the_selected_map_until_clear() -> Result<()> {
+    use resources::dungeons::PvfDungeon;
+    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    let mut items = ItemCatalog::default();
+    let mut loader = resources::dungeons::DungeonLoader::new(&mut archive, None, None);
+    for (id, town, area, maze, gate, level, count, start, boss) in [
+        (86, 9, 1, 0, 15, 61, 9, 20307, 20314),
+        (86, 9, 1, 1, 15, 61, 9, 20303, 20310),
+        (87, 9, 1, 0, 15, 62, 9, 20321, 20329),
+        (92, 9, 1, 0, 15, 63, 14, 95149, 95164),
+        (92, 9, 1, 1, 15, 63, 14, 95149, 95162),
+        (154, 123, 2, 0, 5, 38, 14, 58864, 58877),
+    ] {
+        let source = PvfDungeon {
+            id,
+            town,
+            area,
+            maze,
+            selection: 0,
+            drops: Default::default(),
+            clear_experience: None,
+        };
+        let dungeon = loader
+            .configured(&source, &mut items)
+            .with_context(|| format!("副本 {id} 迷宫 {maze} 装配"))?;
+        assert_eq!(dungeon.story_quest(), None);
+        assert_eq!(dungeon.maximum_difficulty(), 0);
+        assert!(dungeon.matches_selection(gate));
+        assert!(!dungeon.allows_entry(level - 1, &[], &[]));
+        if id == 87 {
+            assert!(dungeon.rooms.iter().any(|room| room.map == 20322));
+            assert!(!dungeon.rooms.iter().any(|room| room.map == 20323));
+        }
+        assert_eq!((dungeon.rooms.len(), dungeon.rooms[0].map), (count, start));
+        assert_eq!(dungeon.rooms.last().unwrap().map, boss);
+        replay(&dungeon, boss).with_context(|| format!("副本 {id} 迷宫 {maze}"))?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 V50 S9A5_PVF_INPUT"]
+fn ordinary_multiple_bosses_replay_fixed_map_actors_until_clear() -> Result<()> {
+    use resources::dungeons::{DungeonLoader, PvfDungeon};
+    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    let mut items = ItemCatalog::default();
+    let mut loader = DungeonLoader::new(&mut archive, None, None);
+    for (id, town, area, level, goal, leaders) in [
+        (17, 40, 7, 19, 58638, &[(751u32, 19u8), (752, 19)][..]),
+        (21, 40, 4, 22, 58656, &[(265, 24), (266, 24)]),
+        (34, 123, 3, 34, 58838, &[(762, 34), (761, 34), (760, 34)]),
+        (40, 43, 1, 49, 5611, &[(1017, 50), (1014, 53)]),
+        (83, 6, 1, 58, 21339, &[(61458, 59), (61804, 59)]),
+    ] {
+        let source = PvfDungeon {
+            id,
+            town,
+            area,
+            maze: 0,
+            selection: 0,
+            drops: Default::default(),
+            clear_experience: None,
+        };
+        let dungeon = loader
+            .configured(&source, &mut items)
+            .with_context(|| format!("副本 {id} 普通迷宫装配"))?;
+        assert_eq!(dungeon.story_quest(), None);
+        assert_eq!(dungeon.maximum_difficulty(), 0);
+        assert!(!dungeon.allows_entry(level - 1, &[], &[]));
+        let last = dungeon.rooms.last().unwrap();
+        assert_eq!(last.map, goal);
+        assert!(last.boss_retirements.is_empty());
+        let bosses = last.enemies().filter(|m| m.boss).map(|m| {
+            assert!(!m.cinematic_retirement && !m.ai_character);
+            (m.template, m.level)
+        });
+        assert_eq!(bosses.collect::<Vec<_>>(), leaders);
+        replay(&dungeon, goal).with_context(|| format!("副本 {id} 多首领"))?;
+    }
+    Ok(())
+}
+
+fn replay(dungeon: &SoloDungeon, goal: u32) -> Result<()> {
+    replay_from(&mut Run::new(123, 0, dungeon), dungeon, goal)
+}
+
+pub(super) fn replay_from(run: &mut Run, dungeon: &SoloDungeon, goal: u32) -> Result<()> {
+    let mut path = vec![dungeon.rooms.len() - 1];
+    let mut previous = BTreeMap::new();
+    let mut queue = VecDeque::from([0]);
+    while let Some(room) = queue.pop_front() {
+        for next in dungeon
+            .rooms
+            .iter()
+            .filter_map(|r| dungeon.destination(room, r.cell))
+        {
+            if next != 0 && !previous.contains_key(&next) {
+                previous.insert(next, room);
+                queue.push_back(next);
+            }
+        }
+    }
+    while path.last() != Some(&0) {
+        path.push(*previous.get(path.last().unwrap()).context("结算房不可达")?);
+    }
+    let mut clears = 0;
+    let mut reached = false;
+    for (i, index) in path.into_iter().rev().enumerate() {
+        let room = &dungeon.rooms[index];
+        if i > 0 {
+            run.walk(dungeon, room.cell)?;
+        }
+        let mut maps = vec![room.map];
+        maps.extend(room.battle_layers().iter().map(|layer| layer.map));
+        if room.return_to_original {
+            maps.push(room.map);
+        }
+        for (layer, map) in maps.into_iter().enumerate() {
+            if layer > 0 {
+                assert!(run.switch_layer(dungeon, room.cell)?);
+            }
+            assert!(run.confirm_loaded());
+            assert_eq!(run.current_map(), map);
+            assert_eq!(run.initialized_rooms(), i + 1);
+            run.validate_route(dungeon)?;
+            let gate = room.return_gate.filter(|_| layer == 0);
+            if gate.is_some() {
+                assert!(!run.switch_layer(dungeon, room.cell)?);
+            }
+            for (key, actor) in run
+                .keys()
+                .to_vec()
+                .into_iter()
+                .zip(run.current_monsters(room))
+            {
+                if actor.nonblocking
+                    || actor.deferred_parent.is_some()
+                    || layer == 0 && !room.awaits_before_return(actor)
+                {
+                    continue;
+                }
+                let cinematic = actor.cinematic_retirement;
+                let hit = run.kill(dungeon, key, 1, !cinematic, cinematic)?;
+                if run.restored && Some(actor.ordinal) == room.return_gate && !actor.ai_character {
+                    assert!(hit.is_none());
+                }
+                reached |= hit
+                    .as_ref()
+                    .is_some_and(|hit| hit.cleared_map == Some(goal));
+                if hit.is_some_and(|hit| hit.cleared) {
+                    clears += 1;
+                    assert_eq!(map, room.final_map());
+                }
+            }
+            *run = serde_json::from_slice(&serde_json::to_vec(run)?)?;
+            run.validate_route(dungeon)?;
+            if dungeon.harlem().is_some() {
+                run.resume(dungeon, 1)?;
+                assert!(run.confirm_loaded());
+            }
+        }
+    }
+    assert_eq!(clears, 1);
+    assert!(reached);
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本原始 PVF"]
+fn ordinary_actor_rooms_clear_with_hostiles_and_leave_friends_alive() -> Result<()> {
+    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    let mut items = ItemCatalog::default();
+    let mut loader = resources::dungeons::DungeonLoader::new(&mut archive, None, None);
+    for (id, town, area, map, expected) in [
+        (24, 40, 4, 58682, 1),
+        (42, 43, 1, 9008, 1),
+        (43, 43, 1, 58895, 1),
+        (141, 43, 1, 16018, 1),
+        (80, 6, 1, 95142, 3),
+        (81, 6, 1, 95135, 5),
+        (82, 6, 1, 95122, 3),
+        (89, 6, 1, 21314, 1),
+        (85, 6, 1, 21415, 1),
+        (102, 14, 2, 42154, 1),
+    ] {
+        let source = resources::dungeons::PvfDungeon {
+            id, town, area, maze: 0, selection: 0, drops: Default::default(), clear_experience: None,
+        };
+        let dungeon = loader.configured(&source, &mut items).with_context(|| format!("副本 {id} 装配"))?;
+        let room = dungeon.rooms.iter().find(|r| r.map == map).unwrap();
+        let npcs: Vec<_> = room.monsters.iter().filter(|m| m.ai_character).collect();
+        if id == 80 {
+            let terminal = dungeon.rooms.last().unwrap();
+            assert_eq!(terminal.map, 95148);
+            let child = terminal.monsters.iter().find(|m| m.deferred_parent == Some(0)).unwrap();
+            assert_eq!((child.template, child.level, child.ordinal), (56713, 58, 0));
+        }
+        assert_eq!(npcs.len(), expected, "副本 {id}");
+        assert!(npcs.iter().all(|m| m.nonblocking == matches!(id, 85 | 102)));
+        assert!(npcs.iter().all(|m| m.boss == (id == 89)));
+        replay(&dungeon, dungeon.rooms.last().unwrap().map).with_context(|| format!("副本 {id} 清场"))?;
+    }
+    Ok(())
+}

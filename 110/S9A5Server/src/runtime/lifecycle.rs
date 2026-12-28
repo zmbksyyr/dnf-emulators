@@ -70,7 +70,8 @@ pub(crate) fn run(path: &Path) -> Result<()> {
             schema: None,
         };
         progress(completed);
-        let app = App::from_config_observed(&c, &mut progress)?;
+        let (app, secondary) = App::local_accounts(&c, &mut progress)?;
+        ensure!(secondary.is_some() == c.secondary.is_some(), "账号入口未正确绑定");
         progress(Startup::Begin("listen"));
         let listeners = network::bind(&c)?;
         progress(completed);
@@ -79,6 +80,7 @@ pub(crate) fn run(path: &Path) -> Result<()> {
         let stop = c.run_directory.join(format!("stop-{stamp}"));
         let rt = Arc::new(Runtime {
             app,
+            secondary,
             connections: Default::default(),
             #[cfg(debug_assertions)]
             lab: crate::diagnostics::lab::Lab::configured(&stamp, &c),
@@ -87,10 +89,15 @@ pub(crate) fn run(path: &Path) -> Result<()> {
         let running = Arc::new(AtomicBool::new(true));
         let flag = running.clone();
         ctrlc::set_handler(move || flag.store(false, Ordering::Release))?;
-        let receipt = serde_json::json!({
+        let mut receipt = serde_json::json!({
             "instance":stamp,"pid":std::process::id(),"ordinary":c.ordinary,
             "island":c.island,"gm":c.gm,"directory":c.directory
         });
+        if let Some(ports) = c.secondary {
+            receipt["secondary"] = json!({
+                "directory": ports.directory, "ordinary": ports.ordinary, "island": ports.island,
+            });
+        }
         let pending = c.run_directory.join(format!("ready-{stamp}.json"));
         fs::write(&pending, serde_json::to_vec(&receipt)?)?;
         fs::rename(pending, &ready)?;
@@ -139,14 +146,33 @@ pub(crate) fn run(path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn stop(c: &Config) -> Result<()> {
-    let v: serde_json::Value =
-        serde_json::from_slice(&fs::read(c.run_directory.join("ready.json"))?)?;
+pub(crate) fn stop(config: &Path) -> Result<()> {
+    // 运行中的实例由原目录和就绪回执定位，下一次启动的端口等配置可能尚未改完。
+    #[derive(serde::Deserialize)]
+    struct Target {
+        run_directory: String,
+    }
+    let bytes = fs::read(config)?;
+    // serde 也能按字段顺序将数组解为结构体，停服目标只接受具名路径。
+    ensure!(
+        bytes.trim_ascii_start().starts_with(b"{"),
+        "invalid stop config"
+    );
+    let target: Target = serde_json::from_slice(&bytes)?;
+    ensure!(
+        !target.run_directory.trim().is_empty(),
+        "invalid run_directory"
+    );
+    let dir = config
+        .parent()
+        .unwrap_or(Path::new("."))
+        .join(target.run_directory);
+    let v: serde_json::Value = serde_json::from_slice(&fs::read(dir.join("ready.json"))?)?;
     let id = v["instance"].as_str().context("invalid ready receipt")?;
     ensure!(
-        id.chars().all(|c| c.is_ascii_digit() || c == '-'),
+        !id.is_empty() && id.chars().all(|c| c.is_ascii_digit() || c == '-'),
         "invalid instance"
     );
-    fs::write(c.run_directory.join(format!("stop-{id}")), [])?;
+    fs::write(dir.join(format!("stop-{id}")), [])?;
     Ok(())
 }

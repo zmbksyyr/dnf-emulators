@@ -5,6 +5,23 @@ use resources::dungeons::{PvfDungeon, SoloDungeon};
 use wire::a;
 
 #[test]
+fn pending_answer_only_applies_to_its_own_claim_preview() {
+    let id = 3868;
+    let key = resources::quests::quest_progress_id(id);
+    let pending = Progress {
+        accepted: true,
+        completed: 2,
+        claimed: false,
+    };
+    let mut states = BTreeMap::from([(key, pending)]);
+    assert_eq!(progress::question_answer(&states, id, None), None);
+    assert_eq!(progress::question_answer(&states, id, Some(3871)), None);
+    assert_eq!(progress::question_answer(&states, id, Some(id)), Some(1));
+    states.get_mut(&key).unwrap().claimed = true;
+    assert_eq!(progress::question_answer(&states, id, None), Some(1));
+}
+
+#[test]
 fn quest_progress_batch_filters_rows_and_preserves_defaults() -> Result<()> {
     let app = App::fixture(std::path::Path::new(":memory:"), None)?;
     let saved = app.db.accept_quest(1, 17, None)?;
@@ -57,6 +74,293 @@ fn practice_return_rolls_back_when_quest_projection_fails() {
     assert_eq!(session.scene, Scene::Town);
     app.dispatch(&mut session, 42, &[], 2).unwrap();
     assert_eq!(app.db.progress(2, 1).unwrap().completed, 1);
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本原始 PVF"]
+fn v50_epic_cascade_claim_records_skip_without_changing_awakening() -> Result<()> {
+    let path = std::env::var_os("S9A5_PVF_INPUT").unwrap().into();
+    let mut app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(PvfConfig { path }),
+        ..Config::default()
+    })?;
+    app.debug_epic_level_top_up = true;
+    // 预置两种联动旧档。正常领取也可能留下 accepted，已交行须完整保留。
+    let pending = Progress {
+        completed: 1,
+        accepted: true,
+        claimed: false,
+    };
+    let claimed = Progress { claimed: true, ..pending };
+    for (slot, parent, prior, skip, next, town, area, stage, old) in [
+        (0, 3678_u16, 3677, 22212_u16, 3697, 40, 2, 0, Progress::default()),
+        (1, 12422, 12421, 22473, 12876, 89, 0, 1, Progress::default()),
+        (2, 3678, 3677, 22212, 3697, 40, 2, 0, pending),
+        (3, 12422, 12421, 22473, 12876, 89, 0, 1, claimed),
+    ] {
+        let catalog = &app.resources.quests.native_quests;
+        let definition = catalog.get(parent).unwrap();
+        let level = definition.level.0;
+        let history = app.wire.characters[slot].town.iter_mut().find(|p| p.id == 342).unwrap();
+        *history = quests::completed(&[3156, prior])?;
+        let character = app.db.role_at_slot(slot as u16)?.id;
+        let linked = resources::quests::quest_progress_id(skip);
+        if old != Progress::default() {
+            app.db.record_progress(character, linked, |progress| {
+                *progress = old;
+                Ok(())
+            })?;
+        }
+        let (mut session, initial) = login(&app, 11, slot as u16);
+        assert!(initial.contains(&quests::active_progress(&[])?));
+        assert_eq!(app.completed_quests(character)?.contains(&u32::from(skip)), old.claimed);
+        session.refresh_role(app.db.change(character, |role| {
+            role.level = level;
+            role.stage = stage;
+            role.grow = 1;
+            role.experience = Some(app.resources.catalog.experience[usize::from(level - 1)]);
+            role.skills.clear();
+            Ok(role.clone())
+        })?);
+        let location = wire::town::Location::new(town, area, 1, 1);
+        session.loc = location;
+        let send = |session: &mut Session, op: u16, tail: &[u8]| {
+            let mut body = op.to_le_bytes().to_vec();
+            body.extend(parent.to_le_bytes());
+            body.extend(tail);
+            app.dispatch(session, op, &body, 105)
+        };
+        let claim = [255, 255, 1, 0, 255, 255];
+        send(&mut session, 31, &[])?;
+        let before = app.db.assets(character)?;
+        let accepted = app.db.progress(character, definition.progress.id)?;
+        assert!(send(&mut session, 34, &claim).is_err());
+        assert_eq!(app.db.progress(character, definition.progress.id)?, accepted);
+        assert_eq!(app.db.progress(character, linked)?, old);
+        assert_eq!(app.db.assets(character)?, before);
+        send(&mut session, 33, &[0; 5])?;
+        assert_eq!(app.db.progress(character, linked)?, old);
+        let first = send(&mut session, 34, &claim)?;
+        let role = app.db.get(character)?;
+        let assets = app.db.assets(character)?;
+        assert_eq!(assets.gold - before.gold, catalog.gold(definition, level).unwrap());
+        assert_eq!((role.grow, role.stage), (1, stage));
+        let threshold = catalog.get(next).unwrap().level.0;
+        assert!(role.level >= threshold, "槽位 {slot} 交付 {parent} 后等级 {}，后继 {next} 需要 {threshold}", role.level);
+        let state = app.character_quests(&role)?;
+        let available = app.available_quests(&role, &state, Some(&assets))?;
+        assert!(available.contains(&next) && !available.contains(&skip));
+        let completed = quests::completed(&[3156, prior, parent.into(), skip.into()])?;
+        let saved = app.db.progress(character, definition.progress.id)?;
+        assert!(saved.claimed);
+        let expected = if old.claimed {
+            old
+        } else {
+            Progress { claimed: true, accepted: false, ..old }
+        };
+        let verify = |packets: &[Packet]| -> Result<()> {
+            assert!(packets.contains(&completed));
+            assert!(packets.contains(&quests::active_progress(&[])?));
+            assert_eq!(app.db.progress(character, definition.progress.id)?, saved);
+            assert_eq!(app.db.progress(character, linked)?, expected);
+            assert_eq!(app.db.assets(character)?, assets);
+            let loaded = app.db.get(character)?;
+            assert_eq!((loaded.grow, loaded.stage), (1, stage));
+            assert_eq!((loaded.level, loaded.experience), (role.level, role.experience));
+            assert_eq!(loaded.skills, role.skills);
+            Ok(())
+        };
+        verify(&first)?;
+        verify(&send(&mut session, 34, &claim)?)?;
+        let (mut resumed, packets) = login(&app, 11, slot as u16);
+        verify(&packets)?;
+        resumed.loc = location;
+        verify(&send(&mut resumed, 34, &claim)?)?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本原始 PVF"]
+fn v50_epic_timed_story_book_uses_pvf_period_and_survives_replay() -> Result<()> {
+    let path = std::env::var_os("S9A5_PVF_INPUT").unwrap().into();
+    let app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(PvfConfig { path }),
+        ..Config::default()
+    })?;
+    let quest = app.resources.quests.native_quests.get(13559).unwrap();
+    let entry = &quest.progress;
+    let rewards = quest.rewards_for_character(16, 1).collect::<Vec<_>>();
+    let item = rewards.iter().find(|r| r.template == 10160467).unwrap();
+    let days = app.resources.items.get(item.template)?.epic_period_days.unwrap().get();
+    let character = 1;
+    app.db.accept_quest(character, entry.id, None)?;
+    app.db.record_progress(character, entry.id, |progress| {
+        progress.completed = entry.target;
+        Ok(())
+    })?;
+    let claim = |revision| app.db.with_quest(character, |tx| {
+        let now = tx.now_secs();
+        let (_, assets, _) = tx.claim_progress(
+            entry.id, revision,
+            |progress, assets| app.grant_quest_reward(entry, progress, assets, 0, &rewards, false, now),
+            None::<fn(&mut game::Role, &Assets) -> Result<()>>,
+        )?;
+        Ok((now, assets))
+    });
+    let (now, first) = claim(app.db.asset_revision(character)?)?;
+    let book = first.items.iter().find(|row| row.template == item.template).unwrap();
+    assert_eq!(inventory::client_material(&app.resources.items, book), Some(item.template));
+    assert_eq!(book.metadata["quest_expires_at"], now + u64::from(days) * 86_400);
+    assert_eq!(claim(first.revision)?.1, first);
+    assert_eq!(app.db.assets(character)?, first);
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本原始 PVF"]
+fn v50_epic_question_rehydrates_only_the_claimed_branch() -> Result<()> {
+    let path = std::env::var_os("S9A5_PVF_INPUT").unwrap().into();
+    let mut app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(PvfConfig { path }),
+        ..Config::default()
+    })?;
+    let history = app.wire.characters[0].town.iter_mut().find(|p| p.id == 342).unwrap();
+    *history = quests::completed(&[3779, 3867])?;
+    let (mut session, _) = login(&app, 11, 0);
+    let character = session.selected.unwrap();
+    session.refresh_role(app.db.change(character, |role| {
+        role.level = 79;
+        role.experience = None;
+        role.skills.clear();
+        Ok(role.clone())
+    })?);
+    let location = wire::town::Location::new(22, 3, 1369, 223);
+    session.loc = location;
+    let send = |session: &mut Session, op: u16, id: u16, tail: &[u8]| {
+        let mut body = op.to_le_bytes().to_vec();
+        body.extend(id.to_le_bytes());
+        body.extend(tail);
+        app.dispatch(session, op, &body, 105)
+    };
+    let available = || -> Result<Vec<u16>> {
+        let role = app.db.get(character)?;
+        let state = app.character_quests(&role)?;
+        let assets = app.db.assets(character)?;
+        let available = app.available_quests(&role, &state, Some(&assets))?;
+        Ok(available.into_iter().filter(|id| (3870..=3874).contains(id)).collect())
+    };
+    send(&mut session, 31, 3868, &[])?;
+    assert!(send(&mut session, 33, 3868, &[0, 0, 0, 0, 3]).is_err());
+    send(&mut session, 33, 3868, &[0; 5])?;
+    assert!(available()?.is_empty());
+    send(&mut session, 32, 3868, &[])?;
+    send(&mut session, 31, 3868, &[])?;
+    send(&mut session, 33, 3868, &[0, 0, 0, 0, 2])?;
+    let (mut resumed, town) = login(&app, 11, 0);
+    assert!(town.contains(&quests::active_progress(&[(3868, 0)])?));
+    resumed.loc = location;
+    assert!(send(&mut resumed, 33, 3868, &[0; 5]).is_err());
+    send(&mut resumed, 33, 3868, &[0, 0, 0, 0, 2])?;
+    assert!(available()?.is_empty());
+    let claim = [255, 255, 1, 0, 255, 255];
+    assert!(send(&mut resumed, 34, 3868, &claim)?.contains(&quests::question_claim(3868)));
+    let experience = app.db.get(character)?.experience;
+    assert_eq!(available()?, [3873]);
+    let (mut rejoined, town) = login(&app, 11, 0);
+    assert!(town.contains(&quests::completed(&[3779, 3867, 3868])?));
+    assert!(town.contains(&quests::active_progress(&[])?));
+    assert!(town.contains(&app.quest_snapshots(character)?[2]));
+    rejoined.loc = location;
+    send(&mut rejoined, 34, 3868, &claim)?;
+    assert_eq!(app.db.get(character)?.experience, experience);
+    assert_eq!(available()?, [3873]);
+    assert!(send(&mut rejoined, 31, 3870, &[]).is_err());
+    send(&mut rejoined, 31, 3873, &[])?;
+    let (_, town) = login(&app, 11, 0);
+    assert!(town.contains(&quests::active_progress(&[(3873, 1)])?));
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本原始 PVF"]
+fn v50_debug_epic_level_top_up_on_claim() -> Result<()> {
+    let path = std::env::var_os("S9A5_PVF_INPUT").unwrap().into();
+    let mut config = Config {
+        database: ":memory:".into(),
+        pvf: Some(PvfConfig { path }),
+        ..Config::default()
+    };
+    config.features.debug_epic_level_top_up = true;
+    let mut app = App::fixture_from_config(&config)?;
+    assert!(app.debug_epic_level_top_up);
+    let catalog = &app.resources.quests.native_quests;
+    for (parent, successor) in [(3145, 4873), (3156, 3160), (3201, 3204)] {
+        let level = catalog.scripts()[&successor].level.unwrap().0;
+        assert_eq!(
+            catalog.next_epic_level(parent, 16, 0, 0, &[parent.into()], &[]),
+            Some(u8::try_from(level)?)
+        );
+    }
+    let current = catalog.get(3196).unwrap();
+    let level = current.level.0;
+    let next = catalog.get(3197).unwrap().level.0;
+    let thresholds = &app.resources.catalog.experience;
+    let start = thresholds[usize::from(level - 1)];
+    let target = thresholds[usize::from(next - 1)];
+    let reward = u64::from(catalog.experience(current, level).unwrap());
+    assert!(start + reward < target && reward > 1);
+    for (slot, enabled, before, expected) in [
+        (0, false, start, start + reward),
+        (1, true, start, target),
+        (2, true, target - 1, target - 1 + reward),
+    ] {
+        app.debug_epic_level_top_up = enabled;
+        let history = app.wire.characters[slot]
+            .town
+            .iter_mut()
+            .find(|p| p.id == 342)
+            .unwrap();
+        *history = quests::completed(&[3156, 3160, 3195])?;
+        let (mut s, _) = login(&app, 11, slot as u16);
+        let character = s.selected.unwrap();
+        s.refresh_role(app.db.change(character, |role| {
+            role.level = level;
+            role.experience = Some(before);
+            role.skills.clear();
+            Ok(role.clone())
+        })?);
+        s.loc = wire::town::Location::new(40, 1, 1, 1);
+        let mut send = |op: u16, id: u16, tail: &[u8]| {
+            let mut body = op.to_le_bytes().to_vec();
+            body.extend(id.to_le_bytes());
+            body.extend(tail);
+            app.dispatch(&mut s, op, &body, 105)
+        };
+        send(31, 3196, &[])?;
+        send(33, 3196, &[0; 5])?;
+        assert_eq!(app.db.get(character)?.experience, Some(before));
+        let claim = [255, 255, 1, 0, 255, 255];
+        let reply = send(34, 3196, &claim)?;
+        let role = app.db.get(character)?;
+        assert_eq!(role.experience, Some(expected));
+        assert_eq!(role.level, if enabled { next } else { level });
+        assert!(reply.contains(&wire::character::experience(&role, &app.resources.catalog)?));
+        assert_eq!(
+            reply.contains(&wire::character::skill_book(&role, &app.resources.catalog)?),
+            enabled
+        );
+        let available = app.available_quests(&role, &app.character_quests(&role)?, None)?;
+        assert_eq!(available.contains(&3197), enabled);
+        assert!(reply.contains(&quests::available(role.level, &available)?));
+        send(34, 3196, &claim)?;
+        assert_eq!(app.db.get(character)?.experience, Some(expected));
+        assert_eq!(send(31, 3197, &[]).is_ok(), enabled);
+    }
+    Ok(())
 }
 
 #[test]
@@ -166,15 +470,8 @@ fn v50_solo_quest_claim_is_scoped_and_replay_safe() {
             .complete_npc,
         Some(1250)
     );
-    assert_eq!(
-        app.resources
-            .quests
-            .native_quests
-            .get(3170)
-            .unwrap()
-            .accept_npc,
-        1250
-    );
+    let followup = app.resources.quests.native_quests.get(3170).unwrap();
+    assert_eq!(followup.accept_npc, 1250);
     for (slot, previous_id, id, dungeon_id, maze, map) in [
         (0, 3146, 3147, 6, 1, 76146),
         (1, 3151, 3154, 1000, 2, 76196),
@@ -188,7 +485,11 @@ fn v50_solo_quest_claim_is_scoped_and_replay_safe() {
         let role = app
             .db
             .change(character, |role| {
-                role.level = quest.level.0;
+                role.level = if id == 3169 {
+                    quest.level.0.max(followup.level.0)
+                } else {
+                    quest.level.0
+                };
                 role.experience =
                     Some(app.resources.catalog.experience[usize::from(role.level - 1)]);
                 role.skills.clear();
@@ -247,6 +548,24 @@ fn v50_solo_quest_claim_is_scoped_and_replay_safe() {
         unavailable.solo.as_mut().unwrap().loaded = true;
         unavailable.solo.as_mut().unwrap().dead = true;
         assert!(app.dispatch(&mut unavailable, 34, &body, 104).is_err());
+        let can_follow = |session: &Session| {
+            let role = app.db.get(character).unwrap();
+            let states = app.character_quests(&role).unwrap().states;
+            app.validate_quest_request(
+                session,
+                &role,
+                31,
+                &[31, 0, 0x62, 0x0c],
+                3170,
+                followup,
+                &states,
+            )
+        };
+        if id == 3169 {
+            let mut settled = session.clone();
+            settled.solo.as_mut().unwrap().settled = true;
+            assert!(can_follow(&settled).is_err());
+        }
         let before = app.db.assets(character).unwrap();
         let response = app.dispatch(&mut session, 34, &body, 105).unwrap();
         assert_eq!(response[0], quests::acknowledgment(34, id, 0));
@@ -278,6 +597,37 @@ fn v50_solo_quest_claim_is_scoped_and_replay_safe() {
                     .sum::<u32>()
             };
             assert_eq!(heart_quantity(&assets), heart_quantity(&before) + 1);
+            let packet = |id| {
+                &response
+                    .iter()
+                    .find(|p| p.kind == 0 && p.id == id)
+                    .unwrap()
+                    .body
+            };
+            assert!(
+                quests::known_completed(packet(342))
+                    .unwrap()
+                    .contains(&3169)
+            );
+            // N21 的可接列表采用变长整数编码，3170 编码为 E2 18。
+            assert!(
+                packet(21)[4..]
+                    .split_inclusive(|b| b & 0x80 == 0)
+                    .any(|v| v == [0xe2, 0x18])
+            );
+            let active = packet(291);
+            assert!(
+                active[2..active.len() - 8]
+                    .chunks_exact(6)
+                    .all(|row| row[..2] != 3170u16.to_le_bytes())
+            );
+            assert!(can_follow(&session).is_err());
+            session.solo.as_mut().unwrap().settled = true;
+            can_follow(&session).unwrap();
+            assert_eq!(
+                app.db.progress(character, followup.progress.id).unwrap(),
+                Progress::default()
+            );
         }
         let role = app.db.get(character).unwrap();
         let response = app.dispatch(&mut session, 34, &body, 106).unwrap();

@@ -30,11 +30,13 @@ pub fn client_id(catalog: &ItemCatalog, item: &Item) -> Option<u32> {
 }
 
 pub fn client_material(catalog: &ItemCatalog, item: &Item) -> Option<u32> {
-    catalog
-        .get(item.template)
-        .ok()?
-        .client_material
-        .filter(|_| item.metadata.is_null())
+    let definition = catalog.get(item.template).ok()?;
+    definition.client_material.filter(|_| {
+        item.metadata.is_null()
+            || definition.epic_period_days.is_some() && item.metadata.as_object().is_some_and(|fields| {
+                fields.len() == 1 && fields.get("quest_expires_at").is_some_and(|v| v.is_u64())
+            })
+    })
 }
 
 pub fn main_inventory(template: &[u8], assets: &Assets, catalog: &ItemCatalog) -> Result<Packet> {
@@ -124,6 +126,7 @@ pub(crate) fn append_stack_or_gear(
             equipment.initial_growth_exp,
         );
         body[start + TRADE_STATE_OFFSET] = u8::from(item.bound());
+        body[start + 0x5e] = u8::from(item.metadata.get("force_trade_attach").and_then(|v| v.as_bool()) == Some(true));
         body[start + 10] = item.reinforcement();
         body[start + 14..start + 18].copy_from_slice(&item.enchant_card().to_le_bytes());
         body[start + 19] = item.dimensional_attribute();

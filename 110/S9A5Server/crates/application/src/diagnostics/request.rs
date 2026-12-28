@@ -74,7 +74,7 @@ impl ClientSession {
         silent: bool,
     ) -> SessionLog {
         let mut after = self.log_context();
-        let outcome = if facts.failed() {
+        let mut outcome = if facts.failed() {
             "failed"
         } else if facts.replayed {
             "replayed"
@@ -118,6 +118,14 @@ impl ClientSession {
             } else {
                 None
             };
+            // 确认包若同时触发场景变化或写入存档，仍以实际业务为准。
+            if matches!(facts.operation, Some("fixed_reply" | "echo_reply")) {
+                if changed.is_none() && facts.commits == 0 && outcome == "handled" {
+                    outcome = "compatibility";
+                } else {
+                    facts.operation = None;
+                }
+            }
             facts.operation = facts.operation.or(changed);
         }
         if facts.operation.is_none() {
@@ -136,7 +144,9 @@ impl ClientSession {
                 34 => Some("quest_claim"),
                 43 => Some("loot_pickup"),
                 46 => Some("dungeon_settlement"),
-                70..=72 => Some("dungeon_reward"),
+                70..=72 | 449 | 450 => Some("dungeon_reward"),
+                507 => Some("item_use"),
+                wire::character::CHANGE_GROW_TYPE => Some("character_first_job"),
                 2043..=2046 | 2143 => Some("island_action"),
                 _ => None,
             };

@@ -130,6 +130,7 @@ pub fn light(c: &crate::Config) -> anyhow::Result<bool> {
         Ok("full") | Err(_) => return Ok(false),
         _ => anyhow::bail!("Unknown resource profile"),
     }
+    anyhow::ensure!(c.secondary.is_none(), "双账号实例需要 full 资源配置");
     anyhow::ensure!(
         c.database == c.run_directory.join("fixture.sqlite3") && c.database.is_file(),
         "Light profile requires an existing isolated fixture"

@@ -45,8 +45,26 @@ impl CustomOptions {
         if !custom {
             return Some((fixed, None));
         }
-        if slots.iter().any(|slot| matches!(slot, Slot::Random(pool) if pool.len() < slots.len())) {
-            return None;
+        // 固定词条先占位。其余候选若能逐一匹配到不同的前序随机槽，就可能被抽空。
+        fn can_exhaust(pool: &[(u16, u32)], fixed: &[u16; 4], earlier: &[Slot], used: u8) -> bool {
+            let Some((&(id, _), rest)) = pool.split_first() else { return true };
+            if fixed.contains(&id) {
+                return can_exhaust(rest, fixed, earlier, used);
+            }
+            earlier.iter().enumerate().any(|(index, slot)| {
+                let bit = 1 << index;
+                used & bit == 0
+                    && matches!(slot, Slot::Random(options) if options.iter().any(|&(option, _)| option == id))
+                    && can_exhaust(rest, fixed, earlier, used | bit)
+            })
+        }
+        for (index, slot) in slots.iter().enumerate() {
+            if let Slot::Random(pool) = slot
+                && pool.len() < slots.len()
+                && can_exhaust(pool, &fixed, &slots[..index], 0)
+            {
+                return None;
+            }
         }
         Some((fixed, Some(Self(Arc::new(slots)))))
     }
@@ -192,4 +210,38 @@ impl Curves {
 
 fn group(minimum_level: u8) -> i32 {
     if minimum_level >= 110 { 110 } else { 0 }
+}
+
+#[test]
+fn custom_options_allow_small_pools_only_when_every_draw_can_finish() -> Result<()> {
+    let mut curves = Curves::default();
+    for id in 1..=4 {
+        curves.pools.insert(id, Arc::from([(id as u16, 1)]));
+    }
+    curves.pools.insert(5, Arc::from([(1, 1), (2, 3)]));
+    curves.pools.insert(6, Arc::from([(1, 1), (3, 1)]));
+    let parse = |rows: [(i32, i32); 4]| {
+        let tokens = rows.into_iter().enumerate()
+            .flat_map(|(index, (group, option))| [index as i32 + 1, group, option])
+            .map(|value| Token { kind: 0, value, text: None })
+            .collect::<Vec<_>>();
+        CustomOptions::parse(&tokens, &curves)?.1
+    };
+
+    let disjoint = parse([(1, -1), (2, -1), (3, -1), (4, -1)]).unwrap();
+    assert_eq!(disjoint.select(|_| Ok(0))?, [1, 2, 3, 4]);
+    assert!(disjoint.allows([1, 2, 3, 4]));
+    let mixed = parse([(5, -1), (-1, 1), (-1, 3), (-1, 4)]).unwrap();
+    assert_eq!(mixed.select(|_| Ok(0))?, [2, 1, 3, 4]);
+    assert!(!mixed.allows([1, 1, 3, 4]));
+    let shared = parse([(5, -1), (3, -1), (5, -1), (-1, 4)]).unwrap();
+    assert_eq!(shared.select(|_| Ok(0))?, [1, 3, 2, 4]);
+    assert_eq!(shared.select(|limit| Ok(limit - 1))?, [2, 3, 1, 4]);
+    assert!(shared.allows([2, 3, 1, 4]));
+
+    assert!(parse([(1, -1), (-1, 1), (-1, 3), (-1, 4)]).is_none());
+    assert!(parse([(5, -1), (1, -1), (3, -1), (4, -1)]).is_none());
+    // 前两槽分别抽到 2 和 1 时，第三槽无候选。
+    assert!(parse([(5, -1), (6, -1), (5, -1), (-1, 4)]).is_none());
+    Ok(())
 }

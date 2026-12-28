@@ -1,6 +1,65 @@
 use super::*;
+use crate::items::{UseRecipe, UseScene};
 
 impl ItemCatalog {
+    // 任务只需要模板、页签和堆叠规则。登记奖励不会隐式授予开箱或使用能力。
+    pub fn load_quests(&mut self, archive: &mut Archive) -> Result<(crate::quests::Catalog, Self)> {
+        let (epic, mut rewards) = crate::quests::item_templates(archive)?;
+        let mut names = None;
+        self.prepare_reward_items(archive, epic, &mut names, true)?;
+        // 支线奖励先独立解析，等实际路线与 NPC 校验完成后再登记。
+        rewards.retain(|id| !self.0.contains_key(id));
+        let mut extra = Self::default();
+        extra.prepare_reward_items(archive, rewards, &mut names, true)?;
+        let quests = crate::quests::Catalog::load_with_rewards(archive, self, &extra)?;
+        Ok((quests, extra))
+    }
+
+    pub fn register_quest_rewards(&mut self, quests: &crate::quests::Catalog, mut extra: Self) -> Result<()> {
+        for (_, quest) in quests.definitions().filter(|(_, quest)| !quest.epic) {
+            for item in quest.fixed_rewards() {
+                if let Some(definition) = extra.0.remove(&item.template) {
+                    let period = definition.epic_period_days;
+                    let registered = self.0.entry(item.template).or_insert(definition);
+                    ensure!(registered.epic_period_days == period,
+                        "任务奖励 {} 与已有物品的有效期冲突", item.template);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn prepare_reward_items(
+        &mut self,
+        archive: &mut Archive,
+        ids: BTreeSet<u32>,
+        names: &mut Option<HashMap<String, String>>,
+        quest_reward: bool,
+    ) -> Result<()> {
+        if ids.iter().all(|id| self.0.contains_key(id)) {
+            return Ok(());
+        }
+        let entries = archive.shared_list("list/stackable.lst")?;
+        let names = names.get_or_insert_with(|| {
+            archive.read_text("string/stackable.chn.str").unwrap_or_default().lines()
+                .filter_map(|line| line.split_once('>'))
+                .map(|(key, name)| (key.to_owned(), name.to_owned())).collect()
+        });
+        let names = &*names;
+        for id in ids {
+            if self.0.contains_key(&id) { continue; }
+            let Some(path) = entries.get(&(id as i32)) else { continue };
+            let path = resource_path("stackable", path);
+            if !archive.contains(&path)? { continue; }
+            let tokens = archive.read_tokens(&path)?;
+            let label = |key: &str| names.get(key).map(String::as_str);
+            if let Some(item) = stackable_definition(id, &tokens, label, None, false, true, None, quest_reward) {
+                self.0.insert(id, item);
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn merge_stackables(
         &mut self,
         archive: &mut Archive,
@@ -31,6 +90,8 @@ impl ItemCatalog {
             let ids = &entries[path];
             let mut ticket = false;
             let mut quest = false;
+            let mut recovery = false;
+            let mut clear_boost = false;
             let mut legacy_acquisition = false;
             let mut enchant_table = false;
             let mut device = None;
@@ -43,9 +104,11 @@ impl ItemCatalog {
             for (i, token) in tokens.iter().enumerate() {
                 let Some(tag) = token.text.as_deref() else { continue };
                 match (token.kind, tag) {
+                    (3, "[exp bonus rate]") => clear_boost = true,
                     (3, "[stackable type]") => {
                         let fields = &tokens[i + 1..];
                         quest |= text(fields.first(), 6) == Some("[quest]");
+                        recovery = recovery_candidate(path, fields);
                         legacy_acquisition |= matches!(fields, [kind, mode, rest @ ..]
                             if text(Some(kind), 6) == Some("[upgradable legacy]")
                                 && integer(Some(mode)) == Some(1)
@@ -75,20 +138,28 @@ impl ItemCatalog {
                 cards.insert(path.to_owned(), (slots, enchant::base_fame(tokens, fame.get("enchant"))));
             }
             let enhancement = reinforcement.is_some() || amplification.is_some() || forging.is_some();
-            let story_food = matches!(path, "stackable/food_strawberry.stk" | "stackable/plant_lamihwaleaf.stk");
             if !ticket && !enhancement && protection.is_none() && bead.is_none() && socket_material.is_none()
                 && !quest && !legacy_acquisition && !path.starts_with("stackable/material/")
-                && !story_food
+                && !recovery && !clear_boost
                 && !ids.iter().any(|&id| dimensional.contains_key(&id) || crate::items::shared_material_slot(id).is_some())
             {
                 return Ok(());
             }
             for &id in ids {
                 let book = dimensional.get(&id).and_then(|entry| dimensional::book(tokens, jobs, *entry));
-                if let Some(mut item) = stackable_definition(id, tokens, &names, ticket.then_some(jobs), enhancement,
-                    book.is_some() || bead.is_some() || socket_material.is_some() || legacy_acquisition,
-                    story_food)
-                {
+                if let Some(mut item) = stackable_definition(
+                    id,
+                    tokens,
+                    |key| names.get(key).copied(),
+                    ticket.then_some(jobs),
+                    enhancement,
+                    book.is_some()
+                        || bead.is_some()
+                        || socket_material.is_some()
+                        || legacy_acquisition,
+                    recovery.then_some(path),
+                    false,
+                ) {
                     item.reinforcement_ticket = reinforcement.clone().map(Box::new);
                     item.amplification_ticket = amplification.clone().map(Box::new);
                     item.forging_ticket = forging.clone().map(Box::new);
@@ -158,14 +229,14 @@ impl ItemCatalog {
         if source.is_none() {
             *source = archive.read_text("string/stackable.chn.str").ok();
         }
-        let names = source.as_deref().unwrap_or_default()
+        let names: HashMap<_, _> = source.as_deref().unwrap_or_default()
             .lines()
             .filter_map(|line| line.split_once('>'))
             .collect();
         for (&id, path) in paths {
             if !self.0.contains_key(&id) {
                 let tokens = archive.read_tokens(path)?;
-                if let Some(item) = stackable_definition(id, &tokens, &names, None, false, false, false) {
+                if let Some(item) = stackable_definition(id, &tokens, |key| names.get(key).copied(), None, false, false, None, false) {
                     self.0.insert(id, item);
                 }
             }
@@ -244,14 +315,141 @@ fn fixed_enhancement_ticket(
     Some(FixedEnhancementTicket { target_level: level, success_chance, role_maximum, equipment_levels, jobs: allowed })
 }
 
-fn stackable_definition(
+fn recovery_candidate(path: &str, fields: &[Token]) -> bool {
+    let [kind, mode, rest @ ..] = fields else { return false };
+    if text(Some(kind), 6) != Some("[waste]") || rest.first().is_some_and(|next| next.kind != 3) {
+        return false;
+    }
+    match integer(Some(mode)) {
+        Some(4) => true,
+        Some(5) => matches!(path, "stackable/food_strawberry.stk" | "stackable/plant_lamihwaleaf.stk"),
+        _ => false,
+    }
+}
+
+// 标准药剂保留原有表现和交易字段。其他目录仅接受已识别的普通恢复品字段。
+fn plain_recovery(path: &str, tokens: &[Token]) -> bool {
+    let standard = path.starts_with("stackable/ptn_hp") || path.starts_with("stackable/ptn_mp");
+    let mut seen = HashSet::new();
+    for (tag, values) in sections(tokens) {
+        match tag {
+            "[name]" | "[name2]" | "[explain]" | "[explain detail]" | "[flavor text]"
+            | "[grade]" | "[rarity]" | "[icon]" | "[icon marks]" | "[/icon marks]"
+            | "[field image]" | "[move wav]" | "[use wav]" | "[weight]" | "[item group name]"
+            | "[item category]" | "[/item category]" | "[/usable job]" => continue,
+            "[stackable type]" | "[usable job]" | "[cool time]" | "[cooltime group]"
+            | "[hp recovery]" | "[mp recovery]" | "[minimum level]" | "[maximum level]"
+            | "[attach type]" | "[price]" | "[value]" => (),
+            "[stack limit]" if matches!(values, [v] if integer(Some(v)).is_some_and(|n| n > 0)) => (),
+            "[usable period]" if matches!(values, [v] if integer(Some(v)) == Some(0)) => (),
+            "[stack limit]" | "[usable period]" | "[exp bonus rate]" | "[stat change duration]"
+            | "[etc action]" | "[check usable itemlevel]" | "[usable growtype]" | "[useable growtype]"
+            | "[disable special channel]" | "[equipment reinforcement ticket]"
+            | "[equipment amplify reinforcement ticket]" | "[equipment separate reinforcement ticket]" => return false,
+            _ if standard => continue,
+            _ => return false,
+        }
+        if !seen.insert(tag) { return false; }
+    }
+    true
+}
+
+fn recovery_recipe(fields: &HashMap<&str, &[Token]>) -> Option<UseRecipe> {
+    let [job] = *fields.get("[usable job]")? else {
+        return None;
+    };
+    let [group] = *fields.get("[cooltime group]")? else {
+        return None;
+    };
+    let [delay] = *fields.get("[cool time]")? else {
+        return None;
+    };
+    let cooldown_group = u32::try_from(integer(Some(group))?).ok()?;
+    let millis = u32::try_from(integer(Some(delay))?).ok()?;
+    let effect = match cooldown_group {
+        0 if !fields.contains_key("[mp recovery]") => "[hp recovery]",
+        1 if !fields.contains_key("[hp recovery]") => "[mp recovery]",
+        _ => return None,
+    };
+    let [operation, amount, cadence, target] = *fields.get(effect)? else {
+        return None;
+    };
+    if text(Some(job), 6)? != "[all]"
+        || text(Some(operation), 6)? != "+"
+        || integer(Some(amount))? <= 0
+        || integer(Some(cadence))? != 1000
+        || text(Some(target), 6)? != "myself"
+        || millis == 0
+        || millis % 1000 != 0
+        || fields.contains_key("[action usable place]")
+        || fields.contains_key("[action type]")
+        || fields.contains_key("[total usable count]")
+    {
+        return None;
+    }
+    let minimum = match fields.get("[minimum level]").copied() {
+        None => 0,
+        Some([level]) => u8::try_from(integer(Some(level))?).ok()?,
+        _ => return None,
+    };
+    let maximum_level = match fields.get("[maximum level]").copied() {
+        None => None,
+        Some([level]) => Some(u8::try_from(integer(Some(level))?).ok()?),
+        _ => return None,
+    };
+    if maximum_level.is_some_and(|max| max == 0 || max < minimum) { return None; }
+    Some(UseRecipe {
+        clear_boost: None,
+        maximum_level,
+        reward: None,
+        cooldown_group,
+        cooldown_seconds: millis / 1000,
+        scene: UseScene::Either,
+    })
+}
+
+fn experience_potion(fields: &HashMap<&str, &[Token]>) -> Option<UseRecipe> {
+    let [amount] = *fields.get("[exp bonus rate]")? else { return None };
+    let [duration, target] = *fields.get("[stat change duration]")? else { return None };
+    let [job] = *fields.get("[usable job]")? else { return None };
+    let [cooldown] = *fields.get("[cool time]")? else { return None };
+    let [group] = *fields.get("[cooltime group]")? else { return None };
+    if text(Some(target), 6)? != "myself" || text(Some(job), 6)? != "[all]"
+        || fields.contains_key("[action type]") || fields.contains_key("[action usable place]")
+        || fields.contains_key("[total usable count]") {
+        return None;
+    }
+    let seconds = |value: &Token| {
+        let ms = u32::try_from(integer(Some(value))?).ok()?;
+        (ms > 0 && ms % 1000 == 0).then_some(ms / 1000)
+    };
+    let maximum_level = match fields.get("[maximum level]").copied() {
+        None => None,
+        Some([level]) => Some(u8::try_from(integer(Some(level))?).ok()?),
+        _ => return None,
+    };
+    Some(UseRecipe {
+        clear_boost: Some(crate::items::ClearBoost {
+            basis_points: crate::dungeons::basis_points(amount, 10000).filter(|v| *v > 0)?,
+            seconds: seconds(duration)?,
+        }),
+        maximum_level,
+        reward: None,
+        cooldown_group: u32::try_from(integer(Some(group))?).ok()?,
+        cooldown_seconds: seconds(cooldown)?,
+        scene: UseScene::Combat,
+    })
+}
+
+fn stackable_definition<'a>(
     id: u32,
     tokens: &[Token],
-    names: &HashMap<&str, &str>,
+    label: impl FnOnce(&str) -> Option<&'a str>,
     warehouse_jobs: Option<&Jobs>,
     enhancement_ticket: bool,
     equipment_consumable: bool,
-    story_food_path: bool,
+    recovery_path: Option<&str>,
+    quest_reward: bool,
 ) -> Option<ItemDefinition> {
     let fields: HashMap<_, _> = sections(tokens).collect();
     let field = |key| fields.get(key).copied().unwrap_or_default();
@@ -261,10 +459,13 @@ fn stackable_definition(
         1004 => ("[mp recovery]", 70),
         _ => ("", 0),
     };
-    let story_food = story_food_path && matches!(field(story_food.0), [operation, amount, cadence, target]
+    let story_food = recovery_path.is_some()
+        && integer(field("[stackable type]").get(1)) == Some(5)
+        && matches!(field(story_food.0), [operation, amount, cadence, target]
         if text(Some(operation), 6) == Some("+") && integer(Some(amount)) == Some(story_food.1)
             && integer(Some(cadence)) == Some(1000) && text(Some(target), 6) == Some("myself"));
     let type_fields = field("[stackable type]");
+    let mut use_recipe = None;
     let page = match (
         ticket,
         text(type_fields.first(), 6)?,
@@ -273,8 +474,22 @@ fn stackable_definition(
         (true, "[etc]", 0) => BagPage::Consumables,
         (false, "[etc]", 0 | 1) if equipment_consumable => BagPage::Consumables,
         (false, "[enchant waste]", 0) if equipment_consumable => BagPage::Consumables,
-        (false, "[waste]", 0) if equipment_consumable => BagPage::Consumables,
-        (false, "[waste]", 5) if story_food => BagPage::Consumables,
+        (false, "[waste]", 0) if fields.contains_key("[exp bonus rate]") => {
+            use_recipe = Some(Box::new(experience_potion(&fields)?));
+            BagPage::Consumables
+        }
+        (false, "[waste]", 0 | 1) if equipment_consumable => BagPage::Consumables,
+        (false, "[unlimited waste]" | "[booster selection]" | "[town and dungeon]" | "[legacy]", 0)
+            if equipment_consumable => BagPage::Consumables,
+        (false, "[waste]", 4) if type_fields.len() == 2
+            && recovery_path.is_some_and(|path| plain_recovery(path, tokens)) => {
+            use_recipe = Some(Box::new(recovery_recipe(&fields)?));
+            BagPage::Consumables
+        }
+        (false, "[waste]", 5) if story_food => {
+            use_recipe = recovery_recipe(&fields).map(Box::new);
+            BagPage::Consumables
+        }
         (false, "[upgradable legacy]", 1) if equipment_consumable => BagPage::Consumables,
         (false, "[avatar emblem]", 0) if equipment_consumable => BagPage::Emblems,
         (false, "[etc]", 1) if enhancement_ticket => BagPage::Consumables,
@@ -284,6 +499,23 @@ fn stackable_definition(
         _ => return None,
     };
     let quest = matches!(page, BagPage::Quest);
+    // 仅任务发放的单件故事书支持相对有效期，开箱、消耗和其他定时规则保持原状。
+    if quest_reward && fields.contains_key("[usable period]")
+        && sections(tokens).any(|(tag, values)| tag == "[usable period]" && values != field(tag))
+    {
+        return None;
+    }
+    let epic_period_days = match field("[usable period]") {
+        [] if !quest_reward || !fields.contains_key("[usable period]") => None,
+        [days] if integer(Some(days)) == Some(0) => None,
+        [days] if quest_reward && matches!(page, BagPage::Consumables)
+            && matches!(field("[stack limit]"), [limit] if integer(Some(limit)) == Some(1))
+            && text(field("[action type]").first(), 6) == Some("[story book]") =>
+        {
+            Some(std::num::NonZeroU16::new(u16::try_from(integer(Some(days))?).ok()?)?)
+        }
+        _ => return None,
+    };
     if [
         "[expiration date]",
         "[stack in account inventory]",
@@ -292,7 +524,6 @@ fn stackable_definition(
     .into_iter()
     .any(|tag| !field(tag).is_empty())
         || [
-            "[usable period]",
             "[daily delete item]",
             "[weekly delete item]",
             "[monthly delete]",
@@ -380,8 +611,7 @@ fn stackable_definition(
         .and_then(|token| token.text.as_deref())
         .and_then(|name| {
             if name.starts_with('<') {
-                names
-                    .get(name.strip_prefix("<13::")?.strip_suffix('>')?)
+                label(name.strip_prefix("<13::")?.strip_suffix('>')?)
                     .map(|value| value.trim())
                     .filter(|value| !value.is_empty())
             } else {
@@ -400,6 +630,7 @@ fn stackable_definition(
         _ => None,
     };
     let ordinary_gold = !ticket && !enhancement_ticket && !equipment_consumable && !quest && !story_food
+        && !fields.contains_key("[exp bonus rate]")
         && !fields.keys().any(|tag| special_shop_cost(tag));
     Some(ItemDefinition {
         template: id,
@@ -409,11 +640,13 @@ fn stackable_definition(
             name.to_owned()
         },
         max_stack,
+        epic_period_days,
         equipment_slot: None,
         fame: 0,
         enhancement_fame_rarity: None,
         enhancement_grade: None,
         reinforcement_discount: None,
+        kill_experience_bp: 0,
         amplification_discount: None,
         reinforcement_blocked: false,
         forging_blocked: false,
@@ -431,8 +664,8 @@ fn stackable_definition(
         dimensional_blocked: false,
         dimensional_role_levels: None,
         minimum_level,
-        consumable: false,
-        use_recipe: None,
+        consumable: use_recipe.is_some(),
+        use_recipe,
         buy_price: price.filter(|_| ordinary_gold).map(i64::from),
         sell_price: sale_value
             .map(|value| i64::from(value / 5))
@@ -463,4 +696,124 @@ fn stackable_definition(
         wear_grow: None,
         pvf_wear: None,
     })
+}
+
+#[test]
+fn quest_story_book_period_requires_a_single_nonstacking_book() {
+    let tag = |name: &str| Token { kind: 3, value: 0, text: Some(name.into()) };
+    let word = |name: &str| Token { kind: 6, value: 0, text: Some(name.into()) };
+    let int = |value| Token { kind: 0, value, text: None };
+    let parse = |quest, action, limit, days| {
+        let tokens = [
+            tag("[stackable type]"), word("[waste]"), int(0),
+            tag("[stack limit]"), int(limit), tag("[action type]"), word(action),
+            tag("[usable period]"), int(days),
+        ];
+        stackable_definition(61, &tokens, |_| None, None, false, true, None, quest)
+    };
+    for days in [7, 14] {
+        let book = parse(true, "[story book]", 1, days).unwrap();
+        assert_eq!(i32::from(book.epic_period_days.unwrap().get()), days);
+        assert!(parse(false, "[story book]", 1, days).is_none());
+        assert!(parse(true, "[story book]", 2, days).is_none());
+        assert!(parse(true, "[selection]", 1, days).is_none());
+    }
+    assert!(parse(true, "[story book]", 1, 0).unwrap().epic_period_days.is_none());
+    assert!(parse(true, "[story book]", 1, 65_536).is_none());
+    let mut tokens = vec![
+        tag("[stackable type]"), word("[waste]"), int(0),
+        tag("[stack limit]"), int(1), tag("[action type]"), word("[story book]"),
+        tag("[usable period]"),
+    ];
+    let read = |tokens: &[Token]| stackable_definition(61, tokens, |_| None, None, false, true, None, true);
+    assert!(read(&tokens).is_none());
+    tokens.extend([int(7), tag("[usable period]"), int(7)]);
+    assert_eq!(read(&tokens).unwrap().epic_period_days.unwrap().get(), 7);
+    *tokens.last_mut().unwrap() = int(0);
+    assert!(read(&tokens).is_none());
+}
+
+#[test]
+fn recovery_items_use_script_effects_and_keep_story_food_separate() {
+    let tag = |name: &str| Token { kind: 3, value: 0, text: Some(name.into()) };
+    let text = |word: &str| Token { kind: 6, value: 0, text: Some(word.into()) };
+    let int = |value| Token { kind: 0, value, text: None };
+    let script = |mode, group, effect: &str, amount| vec![
+        tag("[stackable type]"), text("[waste]"), int(mode),
+        tag("[usable job]"), text("[all]"), tag("[/usable job]"),
+        tag("[cooltime group]"), int(group), tag("[cool time]"), int(7000),
+        tag(effect), text("+"), int(amount), int(1000), text("myself"),
+        tag("[price]"), int(80), tag("[move wav]"), text("move"),
+    ];
+    let parse = |path: &str, id, tokens: &[Token]| {
+        let source = recovery_candidate(path, &tokens[1..]).then_some(path);
+        stackable_definition(id, tokens, |_| None, None, false, false, source, false)
+    };
+    let alias = "contents/items/medicine.stk";
+    let standard = "stackable/ptn_hp01.stk";
+    for (group, effect, path) in [(0, "[hp recovery]", standard), (1, "[mp recovery]", "stackable/ptn_mp01.stk")] {
+        let mut potion = script(4, group, effect, 75);
+        let original = parse(path, 900, &potion).unwrap();
+        assert_eq!(original.use_recipe.unwrap().maximum_level, None);
+        potion.extend([tag("[minimum level]"), int(12), tag("[maximum level]"), int(45)]);
+        let item = parse(alias, 900, &potion).unwrap();
+        assert!(matches!(item.bag_page, Some(BagPage::Consumables)));
+        assert_eq!((item.minimum_level, item.buy_price), (12, Some(80)));
+        let recipe = item.use_recipe.unwrap();
+        assert_eq!((recipe.cooldown_group, recipe.cooldown_seconds, recipe.maximum_level), (group as u32, 7, Some(45)));
+        assert!(matches!(recipe.scene, UseScene::Either) && recipe.reward.is_none() && recipe.clear_boost.is_none());
+        for reward in [false, true] {
+            assert!(stackable_definition(900, &potion, |_| None, None, false, reward, None, reward).is_none());
+        }
+    }
+
+    let hp = script(4, 0, "[hp recovery]", 75);
+    for extra in [
+        vec![tag("[mp recovery]"), text("+"), int(20), int(1000), text("myself")],
+        vec![tag("[cool time]"), int(7000)],
+        vec![tag("[usable job]"), text("[all]")],
+        vec![tag("[minimum level]"), int(-1)],
+        vec![tag("[minimum level]"), text("12")],
+        vec![tag("[maximum level]"), int(0)],
+        vec![tag("[maximum level]"), int(256)],
+        vec![tag("[minimum level]"), int(12), tag("[maximum level]"), int(11)],
+        vec![tag("[action usable place]"), text("[village]")],
+        vec![tag("[action type]"), text("[story book]")],
+        vec![tag("[usable growtype]"), int(1)],
+        vec![tag("[total usable count]"), int(3)],
+        vec![tag("[usable period]"), int(7)],
+        vec![tag("[exp bonus rate]"), int(10)],
+        vec![tag("[stat change duration]"), int(1000), text("myself")],
+    ] {
+        let mut invalid = hp.clone();
+        invalid.extend(extra);
+        for path in [alias, standard] {
+            assert!(parse(path, 900, &invalid).is_none());
+        }
+    }
+    for (field, replacement) in [
+        (text("[all]"), text("[fighter]")), (text("myself"), text("party")),
+        (int(0), int(1)), (int(7000), int(1500)), (int(75), int(0)),
+    ] {
+        let mut invalid = hp.clone();
+        *invalid.iter_mut().find(|v| **v == field).unwrap() = replacement;
+        assert!(parse(alias, 900, &invalid).is_none());
+    }
+    let mut restricted = hp;
+    restricted.push(tag("[dungeon and life]"));
+    assert!(parse(alias, 900, &restricted).is_none());
+    let original = parse(standard, 900, &restricted).unwrap();
+    assert!(original.buy_price.is_none() && original.personal_warehouse_blocked && !original.account_warehouse_allowed);
+
+    for (id, path, group, effect, amount) in [
+        (1000, "stackable/food_strawberry.stk", 0, "[hp recovery]", 60),
+        (1004, "stackable/plant_lamihwaleaf.stk", 1, "[mp recovery]", 70),
+    ] {
+        let food = script(5, group, effect, amount);
+        let item = parse(path, id, &food).unwrap();
+        assert!(item.use_recipe.is_some() && item.buy_price.is_none());
+        assert!(parse(alias, id, &food).is_none());
+        assert!(parse(path, 900, &food).is_none());
+        assert!(parse(path, id, &script(5, group, effect, amount + 1)).is_none());
+    }
 }

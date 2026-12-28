@@ -14,7 +14,9 @@ fn v50_discovers_original_routes_without_selector_configuration() {
         (3, 0, 38, 2),
         (3, 1, 38, 2),
         (5, 0, 38, 2),
+        (5, 1, 38, 2),
         (6, 1, 38, 2),
+        (9, 0, 38, 2),
         (9, 1, 38, 2),
         (7, 1, 38, 2),
         (8, 1, 38, 2),
@@ -108,6 +110,76 @@ fn v50_discovers_original_routes_without_selector_configuration() {
             .unwrap()
             .contains(&a(37, [1]))
     );
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本 PVF"]
+fn v50_ordinary_after_story_uses_original_maze_on_resume_and_exit() -> anyhow::Result<()> {
+    use resources::dungeons::PvfDungeon;
+    let route = |maze| {
+        SoloConfig::Pvf(PvfDungeon {
+            id: 5,
+            town: 38,
+            area: 2,
+            selection: 0,
+            maze,
+            drops: Default::default(),
+            clear_experience: None,
+        })
+    };
+    let app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(crate::PvfConfig {
+            path: std::env::var_os("S9A5_PVF_INPUT").unwrap().into(),
+        }),
+        solo_dungeon: Some(SoloConfig::Routes(vec![route(0), route(1)])),
+        ..Config::default()
+    })?;
+    let variants = &app.resources.solo_dungeons[&5];
+    let quest = variants[0].story_quest().unwrap();
+    assert_eq!(variants[1].story_quest(), None);
+    let mut entry = [0; 25];
+    entry[..4].copy_from_slice(&5u32.to_le_bytes());
+    let select = || -> anyhow::Result<_> {
+        let (mut s, _) = login(&app, 11, 3);
+        let mut travel = [0; 13];
+        travel[..4].copy_from_slice(&38u32.to_le_bytes());
+        travel[4..8].copy_from_slice(&2u32.to_le_bytes());
+        app.dispatch(&mut s, 36, &travel, 100)?;
+        app.dispatch(&mut s, 15, &2u32.to_le_bytes(), 101)?;
+        assert_eq!(s.solo_choices(), [5]);
+        Ok(s)
+    };
+    let mut s = select()?;
+    let character = s.selected.unwrap();
+    let mut invalid = entry;
+    invalid[4] = 1;
+    assert!(app.dispatch(&mut s, 16, &invalid, 102).is_err());
+    invalid = entry;
+    invalid[16..20].copy_from_slice(&quest.to_le_bytes());
+    assert!(app.dispatch(&mut s, 16, &invalid, 102).is_err());
+    assert!(app.db.solo_run(character, 5)?.is_none());
+    let packets = app.dispatch(&mut s, 16, &entry, 102)?;
+    assert_eq!(packets[1].body[7], 1);
+    assert_eq!(u32at(&packets[2].body, 32)?, variants[1].rooms[0].map);
+    app.dispatch(&mut s, 37, &[], 103)?;
+    let first = s.solo.take().unwrap();
+    assert_eq!(first.maze(), Some(1));
+    assert!(first.loaded);
+    drop(s);
+    let mut s = select()?;
+    let resumed = app.dispatch(&mut s, 16, &entry, 104)?;
+    assert_eq!(resumed[1].body[7], 1);
+    let run = s.solo.as_ref().unwrap();
+    assert_eq!(
+        (run.id, run.maze(), run.current_map(), run.keys()),
+        (first.id, first.maze(), first.current_map(), first.keys())
+    );
+    app.dispatch(&mut s, 37, &[], 105)?;
+    app.dispatch(&mut s, 42, &[], 106)?;
+    assert_eq!(s.scene, Scene::Town);
+    assert!(s.solo.is_none() && app.db.solo_run(character, 5)?.is_none());
+    Ok(())
 }
 
 #[test]

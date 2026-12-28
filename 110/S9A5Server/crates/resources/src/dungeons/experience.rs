@@ -6,9 +6,40 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use std::collections::BTreeMap;
 
+#[cfg(test)]
+mod penalty;
+
 const PARAMETERS: &str = "etc/(r)serverparameter.etc";
 const MONSTER_TABLE: &str = "monster/monsterexp.tbl";
 const WEIGHT: &str = "[experience increasing point]";
+
+// 仅在倍率能由整数基点原样还原时转整数，不能把更细的资源倍率近似到相邻基点。
+fn rate_product(left: f64, right: f64) -> Option<u64> {
+    let points = |rate: f64| {
+        let bp = (rate * 10_000.0).round() as u32;
+        (f64::from(bp) / 10_000.0 == rate).then_some(u64::from(bp))
+    };
+    points(left)?.checked_mul(points(right)?)
+}
+
+fn combine_rates(left: f64, right: f64) -> f64 {
+    if let Some(product) = rate_product(left, right)
+        && product.is_multiple_of(10_000)
+        && let Ok(bp) = u32::try_from(product / 10_000)
+    {
+        return f64::from(bp) / 10_000.0;
+    }
+    left * right
+}
+
+fn scaled_experience(base: u32, rate: f64, weight: f64) -> Option<u32> {
+    if let Some(product) = rate_product(rate, weight) {
+        let total = u128::from(base).checked_mul(u128::from(product))?;
+        return u32::try_from(total / 100_000_000).ok();
+    }
+    let value = (f64::from(base) * rate * weight).floor();
+    (value >= 0.0 && value <= f64::from(u32::MAX)).then_some(value as u32)
+}
 
 pub struct MonsterExperience {
     base: BTreeMap<i32, u32>,
@@ -19,12 +50,13 @@ pub struct MonsterExperience {
 pub(super) enum MonsterRank {
     Normal,
     Named,
+    Champion,
     Boss,
 }
 
 pub(super) struct MonsterExperienceRoute<'a> {
     rules: &'a MonsterExperience,
-    rank_rates: [f64; 3],
+    rank_rates: [f64; 4],
 }
 
 impl MonsterExperience {
@@ -40,9 +72,10 @@ impl MonsterExperience {
         ) else {
             return Ok(None);
         };
-        let normal_rate = factor(difficulty).filter(|rate| *rate >= 0.0)
-            .context("怪物经验的普通难度倍率无效")?
-            * factor(monster).filter(|rate| *rate >= 0.0).context("全局怪物经验倍率无效")?;
+        let normal_rate = combine_rates(
+            factor(difficulty).filter(|rate| *rate >= 0.0).context("怪物经验的普通难度倍率无效")?,
+            factor(monster).filter(|rate| *rate >= 0.0).context("全局怪物经验倍率无效")?,
+        );
         let table = archive.read_tokens(MONSTER_TABLE)?;
         let (rows, rest) = table.as_chunks::<2>();
         ensure!(!rows.is_empty() && rest.is_empty(), "怪物经验表行不完整");
@@ -63,7 +96,7 @@ impl MonsterExperience {
         if no_experience {
             return Ok(None);
         }
-        let mut rank_rates = [1.0; 3];
+        let mut rank_rates = [1.0; 4];
         let mut story_rate = 1.0;
         let mut in_story_mode = false;
         let mut in_monster_rate = false;
@@ -74,9 +107,11 @@ impl MonsterExperience {
                 "[increase exp rate]" if story && in_story_mode => story_rate = percent(values)?,
                 "[monster exp rate]" => in_monster_rate = true,
                 "[/monster exp rate]" => in_monster_rate = false,
-                "[NORMAL]" | "[NAMED]" | "[BOSS]" if in_monster_rate && (story || !in_story_mode) => {
+                "[NORMAL]" | "[NAMED]" | "[CHAMPION]" | "[BOSS]"
+                    if in_monster_rate && (story || !in_story_mode) => {
                     let rank = match tag {
                         "[NAMED]" => MonsterRank::Named,
+                        "[CHAMPION]" => MonsterRank::Champion,
                         "[BOSS]" => MonsterRank::Boss,
                         _ => MonsterRank::Normal,
                     };
@@ -85,7 +120,7 @@ impl MonsterExperience {
                 _ => (),
             }
         }
-        Ok(Some(MonsterExperienceRoute { rules: self, rank_rates: rank_rates.map(|rate| rate * story_rate) }))
+        Ok(Some(MonsterExperienceRoute { rules: self, rank_rates: rank_rates.map(|rate| combine_rates(rate, story_rate)) }))
     }
 }
 
@@ -93,9 +128,8 @@ impl MonsterExperienceRoute<'_> {
     pub(super) fn amount(&self, level: u8, rank: MonsterRank) -> Result<u32> {
         let base = *self.rules.base.get(&i32::from(level)).with_context(|| format!("缺少 {level} 级怪物经验"))?;
         // Match the declared PVF rates. Level-gap and party calculations still need verification.
-        let amount = (f64::from(base) * self.rules.normal_rate * self.rank_rates[rank as usize]).floor();
-        ensure!(amount <= f64::from(u32::MAX), "怪物经验超出奖励范围");
-        Ok(amount as u32)
+        scaled_experience(base, self.rules.normal_rate, self.rank_rates[rank as usize])
+            .context("怪物经验超出奖励范围")
     }
 }
 
@@ -109,9 +143,30 @@ fn percent(values: &[Token]) -> Result<f64> {
     Ok(f64::from(normal[0].value) / 100.0)
 }
 
+#[test]
+fn champion_experience_uses_its_own_rate_and_default() -> Result<()> {
+    let table = MonsterExperience { base: BTreeMap::from([(8, 100)]), normal_rate: 1.0 };
+    let percent = |value| [value, 0].map(|value| Token { kind: 0, value, text: None });
+    let fields: [(&str, &[Token]); 5] = [
+        ("[monster exp rate]", &[]),
+        ("[NORMAL]", &percent(75)),
+        ("[NAMED]", &percent(125)),
+        ("[BOSS]", &percent(200)),
+        ("[CHAMPION]", &percent(150)),
+    ];
+    let route = table.route(&fields[..4], &[], false)?.unwrap();
+    assert_eq!(route.amount(8, MonsterRank::Champion)?, 100);
+    let route = table.route(&fields, &[], false)?.unwrap();
+    assert_eq!(route.amount(8, MonsterRank::Normal)?, 75);
+    assert_eq!(route.amount(8, MonsterRank::Named)?, 125);
+    assert_eq!(route.amount(8, MonsterRank::Champion)?, 150);
+    assert_eq!(route.amount(8, MonsterRank::Boss)?, 200);
+    Ok(())
+}
+
 pub struct ClearExperience {
     base: BTreeMap<u8, u32>,
-    normal_rate: f64,
+    rates: Vec<f64>,
     weights: BTreeMap<u32, f64>,
 }
 
@@ -128,18 +183,17 @@ impl ClearExperience {
         ) else {
             return Ok(None);
         };
-        let [normal, ..] = *difficulties else {
-            anyhow::bail!("副本经验缺少普通难度倍率")
-        };
+        ensure!(!difficulties.is_empty(), "副本经验缺少普通难度倍率");
         let [clear] = *clear else {
             anyhow::bail!("副本经验缺少通关倍率")
         };
-        let normal_rate = factor(normal)
+        let clear_rate = factor(clear)
             .filter(|rate| *rate >= 0.0)
-            .context("副本难度经验倍率无效")?
-            * factor(clear)
-                .filter(|rate| *rate >= 0.0)
-                .context("副本通关经验倍率无效")?;
+            .context("副本通关经验倍率无效")?;
+        let rates = difficulties.iter().map(|token| {
+            factor(token).filter(|rate| *rate >= 0.0).map(|v| combine_rates(v, clear_rate))
+                .context("副本难度经验倍率无效")
+        }).collect::<Result<_>>()?;
         let (rows, rest) = fields
             .get(WEIGHT)
             .copied()
@@ -164,12 +218,12 @@ impl ClearExperience {
             .collect();
         Ok(Some(Self {
             base,
-            normal_rate,
+            rates,
             weights,
         }))
     }
 
-    pub(super) fn amount(&self, dungeon: u32, basis: u8, header: &[(&str, &[Token])]) -> u32 {
+    pub(super) fn amounts(&self, dungeon: u32, basis: u8, header: &[(&str, &[Token])]) -> [u32; 5] {
         let mut declarations = header
             .iter()
             .filter_map(|(tag, values)| (*tag == WEIGHT).then_some(*values));
@@ -177,27 +231,22 @@ impl ClearExperience {
             None => None,
             Some([value]) if declarations.next().is_none() => match factor(value) {
                 Some(value) => Some(value).filter(|value| *value >= 0.0),
-                None => return 0,
+                None => return [0; 5],
             },
-            _ => return 0,
+            _ => return [0; 5],
         };
         let weight = explicit
             .or_else(|| self.weights.get(&dungeon).copied())
             .unwrap_or(1.0);
-        let amount = self
-            .base
-            .get(&basis)
-            .map_or(0.0, |&base| f64::from(base) * self.normal_rate * weight)
-            .floor();
-        if amount <= f64::from(u32::MAX) {
-            amount as u32
-        } else {
-            0
-        }
+        let base = self.base.get(&basis).copied().unwrap_or_default();
+        std::array::from_fn(|i| {
+            scaled_experience(base, self.rates.get(i).copied().unwrap_or_default(), weight)
+                .unwrap_or_default()
+        })
     }
 }
 
-fn factor(token: &Token) -> Option<f64> {
+pub(super) fn factor(token: &Token) -> Option<f64> {
     let value = match token.kind {
         0 => f64::from(token.value),
         2 => f32::from_bits(token.value as u32)
@@ -207,4 +256,47 @@ fn factor(token: &Token) -> Option<f64> {
         _ => return None,
     };
     value.is_finite().then_some(value)
+}
+
+#[test]
+fn solo_experience_floors_once_for_monsters_and_clear_weights() -> Result<()> {
+    let number = |value| Token { kind: 0, value, text: None };
+    let decimal = |value: f32| Token { kind: 2, value: value.to_bits() as i32, text: None };
+    let normal_rate = factor(&decimal(1.3)).unwrap();
+    let kills = MonsterExperience {
+        base: BTreeMap::from([(1, 500), (2, 499), (3, u32::MAX)]),
+        normal_rate,
+    };
+    let header: &[(&str, &[Token])] = &[
+        ("[monster exp rate]", &[]),
+        ("[NORMAL]", &[number(70), number(0)]),
+        ("[/monster exp rate]", &[]),
+        ("[story mode]", &[]),
+        ("[increase exp rate]", &[number(80), number(0)]),
+        ("[/story mode]", &[]),
+    ];
+    let route = kills.route(header, &[], false)?.unwrap();
+    // 500 × 1.3 × 70% = 455，直接浮点连乘会得到 454.99999999999994。
+    assert_eq!(route.amount(1, MonsterRank::Normal)?, 455);
+    assert_eq!(route.amount(2, MonsterRank::Normal)?, 454);
+    assert!(route.amount(3, MonsterRank::Boss).is_err());
+    let story = kills.route(header, &[], true)?.unwrap();
+    assert_eq!(story.amount(1, MonsterRank::Normal)?, 364);
+    assert!(kills.route(header, &[("[disable exp]", &[])], true)?.is_none());
+
+    let clear = ClearExperience {
+        base: BTreeMap::from([(1, 500), (2, u32::MAX)]),
+        rates: vec![normal_rate, 2.0],
+        weights: BTreeMap::from([(9, factor(&decimal(0.7)).unwrap())]),
+    };
+    assert_eq!(clear.amounts(9, 1, &[]), [455, 700, 0, 0, 0]);
+    assert_eq!(clear.amounts(9, 1, &[(WEIGHT, &[number(-1)])])[0], 455);
+    assert_eq!(clear.amounts(9, 1, &[(WEIGHT, &[number(0)])]), [0; 5]);
+    assert_eq!(clear.amounts(9, 1, &[(WEIGHT, &[decimal(0.69999)])])[0], 454);
+    assert_eq!(clear.amounts(8, 2, &[]), [0; 5]);
+    assert_eq!(scaled_experience(100_000, combine_rates(0.0001, 0.5), 1.0), Some(5));
+    assert_eq!(scaled_experience(u32::MAX, 1.0, 1.0), Some(u32::MAX));
+    assert_eq!(scaled_experience(10_000, 429_496.7296, 1.0), None);
+    assert_eq!(scaled_experience(u32::MAX, 100_000.0, 100_000.0), None);
+    Ok(())
 }

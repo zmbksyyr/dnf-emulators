@@ -8,7 +8,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use game::{
     Role,
-    inventory::{AssetRepository, Assets},
+    inventory::{AssetRepository, Assets, Container},
 };
 use wire::{
     Packet,
@@ -29,6 +29,13 @@ pub(crate) enum AssetRoute {
     Durability,
     Repair,
     Other,
+}
+
+fn discarded_shortcuts(request: &wire::discard::DiscardRequest) -> impl Iterator<Item = u32> {
+    request.rows().iter().filter_map(|row| {
+        let position = inventory::position(0, row.slot).ok()?;
+        (position.container == Container::Shortcut).then_some(row.template)
+    })
 }
 
 impl App {
@@ -91,7 +98,8 @@ impl App {
             let id = s.selected.context("缺少道具使用角色")?;
             let request = crate::diagnostics::parsed(wire::consumables::UseItem::parse(b))?;
             crate::diagnostics::record(|f| f.item = Some(request.template));
-            return self.edit_player_assets(id, |_, assets, role| {
+            let revision = self.db.asset_revision(id)?;
+            let (role, packets) = self.db.use_consumable(id, revision, |assets, role| {
                 let before = assets.clone();
                 assets.use_item(
                     &self.resources.items,
@@ -117,7 +125,9 @@ impl App {
                     &self.resources.items,
                 )?);
                 Ok(packets)
-            });
+            })?;
+            s.refresh_role(role);
+            return Ok(packets);
         }
         if op == 400 {
             ensure!(
@@ -194,41 +204,90 @@ impl App {
                     "当前场景无法丢弃物品"
                 );
                 let id = s.selected.context("缺少丢弃角色")?;
+                if s.scene == Scene::Training && discard.rows().iter().all(|row| row.action == 2) {
+                    crate::diagnostics::route("training_crystals");
+                    let ack = crate::diagnostics::parsed(wire::town::crystals(b))?;
+                    // 只在快照上校验共享晶块的来源与数量，练习不写回资产。
+                    let mut snapshot = self.db.assets(id)?;
+                    operations::discard_items(&discard, &mut snapshot, &self.resources.items)?;
+                    return Ok(vec![ack]);
+                }
                 let quest_items = discard.includes_quest_slots()
                     && !self.resources.quests.client_quests.is_empty();
-                let states = quest_items
-                    .then(|| {
-                        self.db
-                            .quest_progress(id, self.resources.quests.client_quests.iter().copied())
-                    })
-                    .transpose()?;
-                return self.edit_player_assets(id, |base, assets, _| {
-                    let previous_locks = trade_locks::rows(assets, 0);
-                    assets.expire_trade_locks(now);
-                    let prior = states
-                        .as_ref()
-                        .map(|states| self.active_quest_rows(states, Some(assets)))
-                        .transpose()?;
-                    operations::discard_items(&discard, assets, &self.resources.items)?;
+                let shortcut =
+                    s.scene == Scene::Town && discarded_shortcuts(&discard).next().is_some();
+                let revision = self.db.asset_revision(id)?;
+                return self.db.with_quest(id, |tx| {
+                    let role = tx.role()?;
+                    let base = self.main_bag_template_for(&role)?;
+                    // 混合丢弃只读一次任务进度。仅移除快捷格时等名望跨过门槛再读。
+                    let states = match (quest_items, shortcut) {
+                        (false, _) => None,
+                        (true, true) => Some(tx.quest_progress(self.quest_progress_ids())?),
+                        (true, false) => Some(
+                            tx.quest_progress(self.resources.quests.client_quests.iter().copied())?,
+                        ),
+                    };
+                    let fame = |assets: &Assets| {
+                        role.fame(
+                            &self.resources.catalog,
+                            &self.resources.items,
+                            assets.fame_equipment(),
+                        )
+                    };
+                    let mut before = None;
+                    let assets = tx.edit_assets(revision, |assets| {
+                        let locks = trade_locks::rows(assets, 0);
+                        assets.expire_trade_locks(now);
+                        let prior = states
+                            .as_ref()
+                            .map(|states| self.active_quest_rows(states, Some(assets)))
+                            .transpose()?;
+                        before = Some((locks, prior, shortcut.then(|| fame(assets))));
+                        operations::discard_items(&discard, assets, &self.resources.items)?;
+                        if let Some(states) = &states {
+                            self.check_story_material_discard(&role, states, assets, &discard)?;
+                        }
+                        Ok(())
+                    })?;
+                    let (previous_locks, prior, prior_fame) =
+                        before.context("缺少丢弃前的角色状态")?;
                     let mut packets = vec![
                         discard.ack(),
-                        inventory::main_inventory(base, assets, &self.resources.items)?,
+                        inventory::main_inventory(base, &assets, &self.resources.items)?,
                     ];
                     packets.extend(crate::projection::containers::shared_updates(
                         &discard,
-                        assets,
+                        &assets,
                         &self.resources.items,
                     )?);
+                    let change = prior_fame.map(|previous| (previous, fame(&assets)));
+                    if let Some((previous, current)) = change {
+                        if current.max(s.epic_fame_floor) != previous.max(s.epic_fame_floor) {
+                            packets.extend(self.equipment_actors(s, &assets, current)?);
+                        }
+                    }
                     packets.extend(crate::projection::containers::restore_after_move(
                         previous_locks,
-                        assets,
+                        &assets,
                         now,
                     ));
                     if let Some(states) = &states {
-                        let current = self.active_quest_rows(states, Some(assets))?;
+                        let current = self.active_quest_rows(states, Some(&assets))?;
                         if prior.as_ref() != Some(&current) {
                             packets.push(wire::quests::active_progress(&current)?);
                         }
+                    }
+                    if let Some((previous, current)) = change {
+                        packets.extend(self.equipment_quest_update(
+                            &role,
+                            previous,
+                            current,
+                            || match states {
+                                Some(states) => Ok(states),
+                                None => tx.quest_progress(self.quest_progress_ids()),
+                            },
+                        )?);
                     }
                     Ok(packets)
                 });
@@ -246,26 +305,35 @@ impl App {
                 f.item = Some(movement.source);
                 f.quantity = Some(movement.quantity)
             });
-            return self.edit_player_assets(id, |base, assets, role| {
-                let previous_locks = trade_locks::rows(assets, 0);
-                let prior_fame = role.fame(
-                    &self.resources.catalog,
-                    &self.resources.items,
-                    assets.fame_equipment(),
-                );
-                assets.expire_trade_locks(now);
-                if movement.uses_account_warehouse() {
-                    self.check_account_warehouse_stage(assets)?;
-                }
-                let quantity =
-                    operations::move_bag(&movement, assets, &self.resources.items, role)?;
-                assets.items.sort_by_key(|item| item.position);
+            let revision = self.db.asset_revision(id)?;
+            return self.db.with_quest(id, |tx| {
+                let role = tx.role()?;
+                let base = self.main_bag_template_for(&role)?;
+                let mut moved = None;
+                let assets = tx.edit_assets(revision, |assets| {
+                    let locks = trade_locks::rows(assets, 0);
+                    let fame = role.fame(
+                        &self.resources.catalog,
+                        &self.resources.items,
+                        assets.fame_equipment(),
+                    );
+                    assets.expire_trade_locks(now);
+                    if movement.uses_account_warehouse() {
+                        self.check_account_warehouse_stage(assets)?;
+                    }
+                    let quantity =
+                        operations::move_bag(&movement, assets, &self.resources.items, &role)?;
+                    assets.items.sort_by_key(|item| item.position);
+                    moved = Some((locks, fame, quantity));
+                    Ok(())
+                })?;
+                let (previous_locks, prior_fame, quantity) = moved.context("缺少物品移动结果")?;
                 let mut packets = vec![movement.ack(quantity)];
                 packets.extend(crate::projection::containers::movement(
                     &movement,
                     base,
                     id,
-                    assets,
+                    &assets,
                     &self.resources.items,
                 )?);
                 let fame = role.fame(
@@ -274,11 +342,14 @@ impl App {
                     assets.fame_equipment(),
                 );
                 if movement.changes_equipment() || fame != prior_fame {
-                    packets.extend(self.equipment_actors(s, assets, fame)?);
+                    packets.extend(self.equipment_actors(s, &assets, fame)?);
+                    packets.extend(self.equipment_quest_update(&role, prior_fame, fame, || {
+                        tx.quest_progress(self.quest_progress_ids())
+                    })?);
                 }
                 packets.extend(crate::projection::containers::restore_after_move(
                     previous_locks,
-                    assets,
+                    &assets,
                     now,
                 ));
                 Ok(packets)
@@ -318,6 +389,9 @@ impl App {
             let request = SortLock::parse(b)?;
             let locked = op == sorting::LOCK;
             return self.edit_player_assets(character, |_, assets, _| {
+                if request.position.container == Container::AccountWarehouse {
+                    self.check_account_warehouse_stage(assets)?;
+                }
                 operations::set_sort_lock(&request, assets, &self.resources.items, locked)?;
                 Ok(vec![request.acknowledgment(locked)])
             });
@@ -329,7 +403,11 @@ impl App {
             );
             let id = s.selected.context("缺少交易保护角色")?;
             let request = trade_locks::Request::parse(op, b)?;
-            return self.edit_player_assets(id, |_, assets, _| {
+            let mut deadline = None;
+            let packets = self.edit_player_assets(id, |_, assets, _| {
+                if request.position.container == Container::AccountWarehouse {
+                    self.check_account_warehouse_stage(assets)?;
+                }
                 let previous_locks = trade_locks::rows(assets, 0);
                 assets.expire_trade_locks(now);
                 let state = assets.change_trade_lock(
@@ -339,13 +417,16 @@ impl App {
                     now,
                 )?;
                 let mut packets = vec![request.accepted(state)];
+                deadline = assets.next_trade_unlock(now);
                 packets.extend(crate::projection::containers::restore_after_move(
                     previous_locks,
                     assets,
                     now,
                 ));
                 Ok(packets)
-            });
+            })?;
+            s.trade_unlock_deadline = deadline;
+            return Ok(packets);
         }
         if matches!(op, runes::MOUNT | runes::REMOVE)
             && s.scene == Scene::Town
@@ -381,6 +462,31 @@ impl App {
             crate::diagnostics::reject("validate", "wrong_scene");
         }
         self.dispatch_scene(s, op, b, now)
+    }
+
+    pub(crate) fn expire_trade_unlocks(
+        &self,
+        s: &mut Session,
+        now: u64,
+    ) -> Result<Option<Vec<Packet>>> {
+        if s.trade_unlock_deadline.is_none_or(|at| at > now) {
+            return Ok(None);
+        }
+        crate::diagnostics::route("trade_unlock_timeout");
+        let id = s.selected.context("缺少交易保护角色")?;
+        let mut next = None;
+        let packets = self.edit_player_assets(id, |_, assets, _| {
+            // 到期前可能已穿戴或转入金库。仅以本次事务读到的位置生成解除通知。
+            let previous = trade_locks::rows(assets, 0);
+            assets.expire_trade_locks(now);
+            next = assets.next_trade_unlock(now);
+            Ok(crate::projection::containers::cleared_locks(
+                &previous,
+                &trade_locks::rows(assets, now),
+            ))
+        })?;
+        s.trade_unlock_deadline = next;
+        Ok((!packets.is_empty()).then_some(packets))
     }
 
     pub(crate) fn edit_player_assets(

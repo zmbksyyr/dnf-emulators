@@ -75,7 +75,8 @@ impl Rules {
         Ok(Some(rules))
     }
 
-    fn parse(tokens: &[Token], table: &str) -> Result<Self> {
+    pub fn parse(tokens: &[Token], table: &str) -> Result<Self> {
+        ensure!(matches!(table, "normal" | "amplify"), "未知强化费用表");
         let fields: Vec<_> = sections(tokens).collect();
         let optional = |tag| -> Result<Option<&[Token]>> {
             let mut entries = fields.iter().filter(|(name, _)| *name == tag);

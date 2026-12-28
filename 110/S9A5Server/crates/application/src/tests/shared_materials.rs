@@ -42,6 +42,38 @@ fn legacy_private_crystals_reopen_in_material_page_with_original_identity() {
         .unwrap();
     drop(app);
 
+    // 旧技能导入不承担启动时的背包整理。坏页不能先落库，正常导入也保留原槽。
+    let source = base.with_extension("legacy");
+    std::fs::create_dir(&source).unwrap();
+    let page = source.join("character-4-skills.json");
+    let import = || {
+        App::import_legacy(
+            Config {
+                database: database.clone(),
+                items: Some(items.clone()),
+                ..Config::default()
+            },
+            &source,
+        )
+    };
+    let original = std::fs::read(&database).unwrap();
+    std::fs::write(&page, b"{").unwrap();
+    assert!(import().is_err());
+    assert_eq!(std::fs::read(&database).unwrap(), original);
+    std::fs::write(
+        &page,
+        br#"{"Stage":3,"BonusSP":0,"BonusTP":0,"Pages":[{"Context":0,"Skills":[]}]}"#,
+    )
+    .unwrap();
+    assert_eq!(import().unwrap(), 1);
+    assert_eq!(import().unwrap(), 0);
+    let db = store::Store::open(&database, crate::handlers::accounts::LOCAL_ACCOUNT, &[], false)
+        .unwrap();
+    assert_eq!(db.assets(2).unwrap(), seeded);
+    drop(db);
+    std::fs::remove_file(page).unwrap();
+    std::fs::remove_dir(source).unwrap();
+
     let app = App::fixture_from_config(&config).unwrap();
     let moved = app.db.assets(2).unwrap();
     assert_eq!(moved.revision, seeded.revision + 1);
@@ -79,6 +111,127 @@ fn legacy_private_crystals_reopen_in_material_page_with_original_identity() {
     drop(reopened);
     std::fs::remove_file(database).unwrap();
     std::fs::remove_file(items).unwrap();
+}
+
+#[test]
+fn training_crystals_preserve_assets_and_solo_deducts_once() {
+    let items = std::env::temp_dir().join(format!("training-crystals-{}.json", std::process::id()));
+    let dungeon = items.with_extension("dungeon.json");
+    std::fs::write(&items, br#"[{"template":3033,"name":"Crystal","client_material":3033,"max_stack":10,"bag_page":"materials"}]"#).unwrap();
+    std::fs::write(
+        &dungeon,
+        br#"{"id":990,"town":39,"area":0,"rooms":[{"cell":[0,0],"map":991,
+        "monsters":[{"ordinal":1,"template":993,"level":12,"boss":true}]}]}"#,
+    )
+    .unwrap();
+    let apps = [false, true].map(|shared_materials| {
+        App::fixture_from_config(&Config {
+            database: ":memory:".into(),
+            items: Some(items.clone()),
+            solo_dungeon: Some(crate::SoloConfig::File(dungeon.clone())),
+            shared_materials,
+            ..Config::default()
+        })
+        .unwrap()
+    });
+    std::fs::remove_file(items).unwrap();
+    std::fs::remove_file(dungeon).unwrap();
+    // 槽 363，晶块 3033，每次请求消耗 2 件。
+    let request = |action| {
+        [
+            12, 0, 0, 0, 26, 10, 8, action, 16, 235, 2, 24, 217, 23, 32, 2,
+        ]
+    };
+    let ack = |action, spent| {
+        wire::a(
+            18,
+            [
+                1, 13, 0, 0, 0, 8, 0, 18, 7, 8, 235, 2, 16, spent, 24, action, 24, 0,
+            ],
+        )
+    };
+    for app in apps {
+        let before = app
+            .db
+            .edit_assets(2, 0, |assets, _| {
+                assets.grant(app.resources.items.get(3033)?, 8, Value::Null)
+            })
+            .unwrap();
+        let (mut session, _) = login(&app, 11, 1);
+        let enter = |session: &mut _, gate: u32, id: u32, now| {
+            let mut entry = [0; 25];
+            entry[..4].copy_from_slice(&id.to_le_bytes());
+            for (op, body) in [(15, &gate.to_le_bytes()[..]), (16, &entry[..]), (37, &[])] {
+                app.dispatch(session, op, body, now).unwrap();
+            }
+        };
+        enter(&mut session, 5000, 5000, 1);
+        let mut recent = RecentRequests::default();
+        for action in [2, 5] {
+            for now in [2, 3] {
+                let (reply, facts) = crate::diagnostics::observe(|| {
+                    recent.dispatch(&app, &mut session, 18, action.into(), &request(action), now)
+                });
+                assert_eq!(reply.unwrap(), [ack(action, 0)]);
+                assert_eq!((facts.commits, facts.rollbacks), (0, 0));
+                if app.shared_materials && action == 2 {
+                    assert_eq!(facts.operation, Some("training_crystals"));
+                    assert_eq!(facts.replayed, now == 3);
+                }
+                assert_eq!(app.db.assets(2).unwrap(), before);
+            }
+        }
+        let mut mismatched = request(2);
+        mismatched[9] = 236; // 槽 364 与晶块 3033 不匹配。
+        assert!(app.dispatch(&mut session, 18, &mismatched, 4).is_err());
+        assert_eq!(app.db.assets(2).unwrap(), before);
+        if !app.shared_materials {
+            continue;
+        }
+        let mut insufficient = request(2);
+        insufficient[15] = 9;
+        assert!(app.dispatch(&mut session, 18, &insufficient, 4).is_err());
+        assert_eq!(app.db.assets(2).unwrap(), before);
+        app.dispatch(&mut session, 42, &[], 5).unwrap();
+        enter(&mut session, 0, 990, 6);
+        let spend = request(2);
+        // 练习期间的旧请求不能在切换场景后变成正式扣料。
+        let replay = recent
+            .dispatch(&app, &mut session, 18, 2, &spend, 7)
+            .unwrap();
+        assert_eq!(replay[0].body[0], 0);
+        assert_eq!(app.db.assets(2).unwrap(), before);
+        let paid = recent
+            .dispatch(&app, &mut session, 18, 6, &spend, 8)
+            .unwrap();
+        assert_eq!(paid[0], ack(2, 2));
+        assert_eq!((paid[2].id, u32at(&paid[2].body, 9).unwrap()), (14, 6));
+        let saved = app.db.assets(2).unwrap();
+        assert_eq!(saved.revision, before.revision);
+        assert_eq!(
+            saved.account_warehouse.revision,
+            before.account_warehouse.revision + 1
+        );
+        assert_eq!(
+            saved
+                .items
+                .iter()
+                .find(|item| item.template == 3033)
+                .unwrap()
+                .quantity,
+            6
+        );
+        recent
+            .dispatch(&app, &mut session, 18, 6, &spend, 9)
+            .unwrap();
+        assert_eq!(app.db.assets(2).unwrap(), saved);
+        app.dispatch(&mut session, 42, &[], 10).unwrap();
+        enter(&mut session, 5000, 5000, 11);
+        recent
+            .dispatch(&app, &mut session, 18, 6, &spend, 12)
+            .unwrap();
+        assert_eq!(app.db.assets(2).unwrap(), saved);
+    }
 }
 
 #[test]

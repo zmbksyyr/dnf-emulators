@@ -35,7 +35,7 @@ impl Rules {
         Ok(Some(rules))
     }
 
-    fn parse(tokens: &[Token]) -> Result<Self> {
+    pub fn parse(tokens: &[Token]) -> Result<Self> {
         let fields: Vec<_> = sections(tokens).collect();
         let [
             ("[equipment upgrade group]", [group]),

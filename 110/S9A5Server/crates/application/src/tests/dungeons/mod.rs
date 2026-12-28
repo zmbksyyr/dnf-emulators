@@ -7,6 +7,8 @@ pub(crate) use native::native_route_from_v50_pvf;
 
 mod catalog;
 
+mod objectives;
+
 mod tutorial;
 
 mod rooms;
@@ -17,10 +19,18 @@ mod story;
 
 mod routes;
 
+mod variants;
+
+mod pickup;
+
 mod collection;
 
 mod native;
 
 mod settlement;
+
+mod potion;
+
+mod cards;
 
 mod recovery;

@@ -2,8 +2,16 @@ use crate::{AccountId, App, session::Session};
 use anyhow::{Context, Result, ensure};
 use wire::{Packet, builders::accounts, parsers::accounts::login_account};
 
-// 单账号适配。既有存档与登录校验共用这一身份，禁止按来包自动建号。
+// 既有存档使用的本地主账号。禁止按来包建号或选择其他仓储。
 pub(crate) const LOCAL_ACCOUNT: AccountId = AccountId(10_001);
+
+pub(crate) fn validate_secondary(id: u16) -> Result<()> {
+    ensure!(
+        id != 0 && id != LOCAL_ACCOUNT.0,
+        "第二个本地账号必须非零且不同于主账号"
+    );
+    Ok(())
+}
 
 impl App {
     pub(crate) fn login(&self, session: &mut Session, b: &[u8], now: u64) -> Result<Vec<Packet>> {

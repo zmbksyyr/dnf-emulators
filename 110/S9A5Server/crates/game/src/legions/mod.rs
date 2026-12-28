@@ -12,9 +12,27 @@ pub enum Stage {
     Cleared,
     Finished,
 }
+
+/// 随队伍保留的招募显示，不包含成员身份、战局或未回显的请求尾部。
+#[derive(serde::Serialize, serde::Deserialize, PartialEq, Clone)]
+pub struct Recruitment {
+    pub flags: [u8; 2],
+    pub name: Vec<u8>,
+    pub settings: [u8; 12],
+    pub extra: [u8; 8],
+}
+
+impl std::fmt::Debug for Recruitment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Recruitment").finish_non_exhaustive()
+    }
+}
+
 #[derive(serde::Serialize, serde::Deserialize, PartialEq, Clone, Debug)]
 pub struct Island {
     pub stage: Stage,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recruitment: Option<Recruitment>,
     pub phase: usize,
     pub choices: [Card; 4],
     pub selected: [Option<Card>; 3],
@@ -37,6 +55,7 @@ impl Default for Island {
     fn default() -> Self {
         Self {
             stage: Stage::Recruiting,
+            recruitment: None,
             phase: 0,
             choices: Default::default(),
             selected: Default::default(),
@@ -108,16 +127,18 @@ impl Island {
             ),
             "无法开始追踪"
         );
-        self.stage_ids = Some(stage_ids(c)?);
         if self.stage == Stage::Picking {
-            return Ok(());
+            // 重复开始仍是原局，不能用新目录覆盖已绑定的阶段。
+            return self.validate_checkpoint(c);
         }
         *self = Self {
             stage: Stage::Picking,
+            stage_ids: Some(stage_ids(c)?),
             run,
             started: now,
             rng: run,
             object: self.object,
+            recruitment: self.recruitment.take(),
             ..Self::default()
         };
         self.roll(c)
@@ -133,16 +154,24 @@ impl Island {
         self.roll(c)
     }
     pub fn pick(&mut self, c: &Catalog, id: u16, fame: u32) -> Result<()> {
-        if self.stage == Stage::Ready && self.selected[self.phase].is_some_and(|v| v.id == id) {
-            return Ok(());
-        }
-        ensure!(self.stage == Stage::Picking, "当前无法选牌");
+        ensure!(
+            matches!(self.stage, Stage::Picking | Stage::Ready),
+            "当前无法选牌"
+        );
+        // 首选和重发都先按牌号解释，未命中才按本轮候选槽位解释。
         let card = *self
             .choices
             .iter()
             .find(|v| v.id == id)
             .or_else(|| self.choices.get(usize::from(id)))
             .context("未提供的作战牌")?;
+        if self.stage == Stage::Ready {
+            ensure!(
+                self.selected[self.phase].is_some_and(|selected| selected.id == card.id),
+                "当前场次已选定其他作战牌"
+            );
+            return Ok(());
+        }
         ensure!(
             fame >= c.island_required_fame(card.tier),
             "名望不足以选择该作战档位"
@@ -230,6 +259,7 @@ impl Island {
         *self = Self {
             stage: Stage::Waiting,
             object: self.object,
+            recruitment: self.recruitment.take(),
             ..Self::default()
         };
         Ok(())
@@ -258,13 +288,13 @@ impl Island {
         );
         let known_card = |card: &Card| {
             c.cards.iter().any(|known| {
-                (
-                    known.id,
-                    known.tier,
-                    known.step,
-                    known.maximum,
-                    known.weight,
-                ) == (card.id, card.tier, card.step, card.maximum, card.weight)
+                // 权重只影响下一次抽牌，不能用新权重否定已经抽出的牌。
+                known.id == card.id
+                    && known.tier == card.tier
+                    && known.weight > 0
+                    && card.weight > 0
+                    && known.step == card.step
+                    && known.maximum == card.maximum
                     && (known.value..=known.maximum.max(known.value)).contains(&card.value)
             })
         };

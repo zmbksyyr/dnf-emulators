@@ -21,7 +21,7 @@ use game::{
 };
 use resources::{
     quests::milestones::{Milestone, MonsterReward, RewardItem, SoloObjective},
-    quests::{Objective, Quest, quest_progress_id},
+    quests::{Objective, Quest},
 };
 use std::collections::BTreeMap;
 use wire::{Packet, equipment, inventory, quests};
@@ -34,14 +34,13 @@ impl App {
         run.loaded
             && !run.dead
             && run.cleared.is_some()
-            && (run.dungeon_id(), run.current_map()) == (dungeon, map)
+            && run.dungeon_id() == dungeon
             && self.resources.solo_dungeons[&dungeon].iter().any(|route| {
                 Some(route.maze) == run.maze()
                     && route.story_quest() == quest.progress.client_quest.map(u32::from)
-                    && route
-                        .rooms
-                        .last()
-                        .is_some_and(|room| room.can_clear_map(map))
+                    && route.rooms.last().is_some_and(|room| {
+                        room.can_clear_map(map) && run.current_map() == room.final_map()
+                    })
             })
     }
 
@@ -63,13 +62,18 @@ impl App {
             && let Ok(quest) = quests::peek_id(b)
             && (s.scene == Scene::Town
                 || (s.scene == Scene::Solo
-                    && matches!(op, 31 | 34)
-                    && self
-                        .resources
-                        .quests
-                        .native_quests
-                        .get(quest)
-                        .is_some_and(|quest| self.resources.quests.story_room(quest).is_some())))
+                    // A direct successor may be a town quest. Eligibility checks
+                    // the cleared and claimed predecessor in the current run.
+                    && (op == 31
+                        || (matches!(op, 33 | 34) && self.resources.quests.native_quests
+                            .get(quest).is_some_and(|q| q.delivery_dungeon.is_some()))
+                        || (op == 34
+                            && self
+                                .resources
+                                .quests
+                                .native_quests
+                                .get(quest)
+                                .is_some_and(|q| self.resources.quests.story_room(q).is_some())))))
         {
             let native = self.resources.quests.native_quests.get(quest);
             if let Some(entry) = native.map(|quest| &quest.progress).or_else(|| {
@@ -95,19 +99,76 @@ impl App {
         let Some(quest) = self.resources.quests.native_quests.get(id) else {
             return Ok(None);
         };
+        if let Objective::Battle(SoloObjective::Kill { dungeon, .. }) = quest.objective {
+            let run = session.solo.as_ref().context("缺少击杀任务的战局")?;
+            ensure!(
+                run.dungeon_id() == dungeon && (quests::is_range_confirmation(body)
+                    || quests::delivery_trigger(body)? == quests::DeliveryTrigger::Inventory),
+                "击杀任务不在目标战局或确认格式错误"
+            );
+            let character = session.selected.context("缺少击杀任务的角色")?;
+            let progress = self.db.progress(character, quest.progress.id)?;
+            ensure!(progress.accepted && !progress.claimed, "击杀任务未进行");
+            // 确认只回显战局死亡事务实际登记的进度。
+            return Ok(Some(quests::acknowledgment(
+                33, id, quest.progress.target.saturating_sub(progress.completed),
+            )));
+        }
         let Objective::Battle(SoloObjective::ClearMap { dungeon, map }) = &quest.objective else {
             return Ok(None);
         };
         quests::clear_confirmation(body)?;
         let run = session.solo.as_ref().context("缺少清图任务的战局")?;
+        if quest.dungeon_movie.is_some() {
+            ensure!(
+                run.loaded && !run.dead && run.dungeon_id() == *dungeon && run.current_map() == *map,
+                "不在任务指定的副本过场地图"
+            );
+            let character = session.selected.context("缺少过场任务的角色")?;
+            self.db.record_progress(character, quest.progress.id, |progress| {
+                ensure!(progress.accepted && !progress.claimed, "过场任务未进行");
+                progress.completed = quest.progress.target;
+                Ok(())
+            })?;
+            return Ok(Some(quests::acknowledgment(33, id, 0)));
+        }
         ensure!(
             run.loaded
-                && run.cleared.is_some()
+                && !run.dead
                 && run.dungeon_id() == *dungeon
-                && run.current_map() == *map,
+                && ((run.cleared.is_some() && run.current_map() == *map)
+                    || self.cleared_story_room(run, quest)
+                    || self.frozen_solo_route(run).is_some_and(|route| {
+                        if run.cleared.is_some()
+                            || route.story_quest() != Some(u32::from(id))
+                            || route.rooms.len().checked_sub(1) != Some(run.room)
+                        {
+                            return false;
+                        }
+                        // 同格切层后仍可确认已经清完的目标层，不能提前确认后续层。
+                        let room = &route.rooms[run.room];
+                        let layers = room.battle_layers();
+                        room.can_clear_map(*map)
+                            && layers
+                                .iter()
+                                .position(|layer| layer.map == run.current_map())
+                                .is_some_and(|at| {
+                                    layers[..=at].iter().any(|layer| layer.map == *map)
+                                })
+                    })),
             "当前战局尚未通关任务指定地图"
         );
         let character = session.selected.context("缺少清图任务的角色")?;
+        if run.cleared.is_none() && run.current_map() != *map {
+            ensure!(
+                session
+                    .role
+                    .as_ref()
+                    .is_some_and(|role| role.id == character)
+                    && self.db.solo_run(character, *dungeon)?.as_ref() == Some(run),
+                "清图任务的剧情战局已变更"
+            );
+        }
         let progress = self.db.progress(character, quest.progress.id)?;
         ensure!(
             progress.accepted && !progress.claimed && progress.completed >= quest.progress.target,
@@ -118,12 +179,14 @@ impl App {
 
     pub(crate) fn solo_quest_advances(
         &self,
-        dungeon: u32,
+        run: &Run,
         battle: &BattleProgress,
     ) -> Vec<(u32, u32, bool)> {
-        if battle.killed.is_none() && battle.cleared_map.is_none() {
+        if battle.killed.is_none() && battle.retired_actor.is_none()
+            && battle.cleared_map.is_none() && !battle.cleared {
             return Vec::new();
         }
+        let dungeon = run.dungeon_id();
         let objectives = [
             battle
                 .killed
@@ -134,9 +197,24 @@ impl App {
             battle.cleared.then_some(SoloObjective::Clear { dungeon }),
         ];
         let mut advances = Vec::new();
+        // 剧情撤场只确认本迷宫 QST 明确指定的击杀目标，不走普通击杀、采集或奖励。
+        if let Some(monster) = battle.retired_actor
+            && let Some(id) = self.frozen_solo_route(run).and_then(|route| route.story_quest())
+            && let Ok(id) = u16::try_from(id)
+            && let Some(quest) = self.resources.quests.native_quests.get(id)
+            && quest.progress.solo == Some(SoloObjective::Kill { dungeon, monster })
+        {
+            advances.push((quest.progress.id, quest.progress.target, true));
+        }
         for objective in objectives.into_iter().flatten() {
             if let Some(matches) = self.resources.quests.solo_targets.get(&objective) {
-                advances.extend_from_slice(matches);
+                advances.extend(matches.iter().copied().filter(|&(id, _, _)| {
+                    // [condition under clear] 11 不计初始房和缓存回访。
+                    self.resources.quests.native_quests.by_progress_id(id).is_none_or(|quest| {
+                        quest.minimum_room_transitions == 0
+                            || run.initialized_rooms() > quest.minimum_room_transitions
+                    })
+                }));
             }
         }
         advances
