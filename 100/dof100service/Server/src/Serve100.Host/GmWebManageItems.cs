@@ -73,6 +73,20 @@ public sealed partial class GmWebService
                 ||edit.QualitySeed!=null||edit.Binding!=null)
             ||edit.Destination is not (0 or 2 or 12))
             throw new InvalidDataException("请重新选择操作、物品和目标栏。");
+        if(TryGet(body,"autoBag",out var autoBag))
+            edit=edit with {AutoBag=autoBag.ValueKind switch
+            {
+                JsonValueKind.True=>true,JsonValueKind.False=>false,
+                _=>throw new InvalidDataException("自动入包参数无效。")
+            }};
+        if(TryGet(body,"equipment",out var gear))
+        {
+            if(gear.ValueKind!=JsonValueKind.Object||action!="add"||ids.Length!=1||edit.AutoBag||edit.Destination!=0||edit.Slot!=null
+                ||edit.SkinWeapon!=null||edit.AvatarAbility!=null||edit.Count>1)
+                throw new InvalidDataException("请向背包发放单件普通装备。");
+            if(ParseMailGrant(body,out var grant) is {} error)throw new InvalidDataException(error);
+            edit=edit with {Upgrade=grant.Reinforcement,Forge=grant.Forging,AmplificationType=grant.Amplification};
+        }
         return new(account,local,request,revision,LocalGmItemAction.Manage,rows.ToImmutable()){Edit=edit};
     }
 
@@ -112,6 +126,19 @@ public sealed partial class GmWebService
                     throw new InvalidDataException($"找不到物品 #{id} 的完整模板，整批未发放。",e);
                 }
             }
+            if(edit.Gear)
+            {
+                var t=edit.Templates.GetValueOrDefault(edit.ItemIds[0]);
+                if(t is null||t.Kind==LocalItemKind.Stackable
+                    ||(t.PvfGiftItem||t.CashPackage||t.CashPackageReward)&&(edit.Upgrade>0||edit.Forge>0))
+                    throw new InvalidDataException("仅普通装备支持打造属性。");
+                if(edit.AmplificationType is >0)
+                {
+                    if(operators.AmplificationRefusal(t,edit.AmplificationType.Value,out var value) is {} reason)
+                        throw new InvalidDataException(reason);
+                    edit=edit with {AmplificationValue=value};
+                }
+            }
             return edit;
         }
         finally{prepareGate.Release();}
@@ -137,6 +164,10 @@ public sealed partial class GmWebService
             if(first.Result is not (LocalGmStatus.Granted or LocalGmStatus.Replay))
             {
                 string? reason=first.Result==LocalGmStatus.LeaseLost?"gm_revision_changed":first.Reason;
+                if(reason=="Asset destination category is full")
+                    return JsonResult(new {error="对应栏位空间不足，整笔未发放。",reason="cargo_full"},409);
+                if(edit.Action=="add"&&reason=="Carried inventory weight would exceed the character limit")
+                    return JsonResult(new {error="超过角色负重上限，整笔未发放。",reason="weight_limit"},409);
                 if(reason is "gm_revision_changed" or "Carried inventory weight would exceed the character limit"
                     or "Destination container is full")return CargoError(reason);
                 string error=reason is {Length:>0}&&reason[0]>127?reason:"未通过物品规则校验，请核对类别、目标格、数量及属性。";

@@ -56,7 +56,7 @@ internal static class NativeInventorySocialProbeTests
     });
     private static Task Avatar()=>Native(()=>
     {
-        _=LocalAvatarCompoundModule.Routes((_,_)=>{}).ToArray();
+        _=LocalAvatarCompoundModule.Routes((_,_,_)=>{}).ToArray();
         _=LocalAvatarDisassemblyModule.Routes((_,_,_)=>{}).ToArray();
         _=LocalAvatarDyeModule.Routes([]).ToArray();
         _=LocalAvatarAbilityChangeModule.Routes([]).ToArray();

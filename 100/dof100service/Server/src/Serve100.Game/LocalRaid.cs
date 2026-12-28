@@ -17,6 +17,7 @@ public sealed record LocalRaidState(uint Key,LocalRaidOptions? Options) : IModul
     public uint Sanity {get;init;}=100;
     public ushort GuideDeaths {get;init;}
     public LocalAssetGrant? PaidGuideTicket {get;init;}
+    public uint PaidEntry {get;init;}
     public long PaidClassicWeek {get;init;}
     public bool ResumedGuide {get;init;}
     public bool GuideFailed=>ValidOzma&&!Guide.Normal&&!Finished&&Timer?.Reported==LocalRaidTimer.Duration;
@@ -285,7 +286,8 @@ public static class LocalRaid
             try
             {
                 LocalPreparedGameplayProof.Validate(write,account,bag,character,paid);
-                return new("LocalRaid",Prepared:new PreparedRaidWrite(write,team,channel,team.Timer!.Running?"Opened":"Starting"));
+                return new("LocalRaid",Prepared:new PreparedRaidWrite(write,team with {PaidEntry=ticket.Template.TemplateId},
+                    channel,team.Timer!.Running?"Opened":"Starting"));
             }
             catch{write.Dispose();throw;}
         }
@@ -307,7 +309,7 @@ public static class LocalRaid
     private static LocalAssetGrant PaidTicket(LocalItemAsset ticket)
         =>new(ticket.Template,1,ticket.Attributes,ticket.Raw119,ticket.Detail);
 
-    private static uint Ticket(LocalRaidState raid)
+    public static uint Ticket(LocalRaidState raid)
         =>raid.Classic?.Ticket??raid.Siroco?.Ticket??(raid.Guide.Normal?LocalOzmaGuide.Ticket:LocalOzmaGuide.GuideTicket);
     private static string TicketName(uint ticket)=>ticket switch
     {

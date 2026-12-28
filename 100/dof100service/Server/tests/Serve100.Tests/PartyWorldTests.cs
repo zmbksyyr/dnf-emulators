@@ -49,6 +49,7 @@ internal static partial class PartyWorldTests
         yield return("Party dungeon member C42 removes its actor before C35 and leaves the leader in the map",()=>SettlementForwarding(false));
         yield return("Party dungeon C42 while teammate C37 is waiting reassigns host before release",()=>SettlementForwarding(true,true));
         yield return("Party world UDP relay endpoint table probe and forwarding",RelayAndProbe);
+        yield return("CH251 free duel C10 C11 type2 invitations, seat races, stale rooms, expiry and relay",FreeDuelInvitations);
         yield return("Free duel room selectors and round commands use the native body lengths",FreeDuelVectors);
         yield return("CH251 free duel creates a room, runs a round, waits for both results and releases peers",FreeDuelRound);
     }

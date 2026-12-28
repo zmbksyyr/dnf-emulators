@@ -455,6 +455,7 @@ public static class NativeFinishedModule
                 // 推送模板里没有 N2110，跟在另一个活动状态之后补发。
                 if(push.Opcode==538&&await LocalWeeklyMissionModule.PushAsync(context,packet.Sequence,true,token))sent++;
             }
+            if(bootstrap)sent+=await LocalRaidTrophyModule.RefreshAsync(context,packet.Sequence,token);
             if(ReferenceEquals(pushes,AfterOpening))await SendFissure(context,packet.Sequence,token);
             await context.RecordResultAsync("NativeFinishedPushes",$"{when}=1/{packet.Opcode}; count={sent}");
         }

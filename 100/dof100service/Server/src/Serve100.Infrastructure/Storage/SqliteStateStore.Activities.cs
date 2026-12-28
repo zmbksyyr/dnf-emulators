@@ -90,6 +90,22 @@ public sealed partial class SqliteStateStore:ILocalWiseDnfLifeStore,ILocalFissur
         if(facts.Any(LocalWeeklyMissionRules.Counts))
             IgnoreDamaged(()=>WriteWeekly(sql,uid,LocalWeeklyMissionRules.Apply(ReadWeekly(sql,uid),facts)));
         int recommended=facts.Count(f=>f.Type==5);
+        // Type 5 只在新增推荐地下城的结算收据时出现。同时结清在线整秒，跨周只带入本周时长。
+        if(recommended>0)IgnoreDamaged(()=>
+        {
+            string? raw=AdventureDoc(sql,uid,"period_connection");
+            var period=IncludeOnlineTime(current,ParsePeriodConnection(uid,raw),raw);
+            // 和 115 RecordWeekClearAsync 一样，达标后不再为加时重写存档。
+            if(period.SignedCount>=LocalPeriodConnectionRules.MaximumSigned||period.LastSignedWeek>=period.WeekStart
+                ||period.OnlineSeconds>=LocalPeriodConnectionRules.SignSeconds)return;
+            var doc=raw==null?new JsonObject():JsonNode.Parse(raw)!.AsObject();
+            doc["S9WeekStart"]=period.WeekStart;
+            if(period.OnlineThrough is {} through&&doc["S9Online"] is JsonObject anchor)anchor["From"]=through;
+            long updated=Math.Min(LocalPeriodConnectionRules.SignSeconds,period.OnlineSeconds+recommended*LocalPeriodConnectionRules.ProperDungeonSeconds);
+            doc["OnlineSeconds"]=updated;
+            doc["ReachedMask"]=LocalPeriodConnectionRules.Reached(period with {OnlineSeconds=updated}).ReachedMask;
+            WritePeriodDocument(sql,uid,doc);
+        });
         if(recommended>0)IgnoreDamaged(()=>
         {
             var now=OnlineClock.GetUtcNow();
@@ -118,7 +134,7 @@ public sealed partial class SqliteStateStore:ILocalWiseDnfLifeStore,ILocalFissur
         });
         if(!start)return;
         IgnoreDamaged(()=>WriteFissure(sql,uid,ReadFissure(sql,uid)));
-        IgnoreDamaged(()=>WriteWeekly(sql,uid,ReadWeekly(sql,uid)));
+        IgnoreDamaged(()=>WriteWeekly(sql,uid,LocalWeeklyMissionRules.Visit(StoredWeekly(sql,uid),OnlineClock.GetUtcNow())));
     }
     private static void IgnoreDamaged(Action action)
     {
@@ -226,7 +242,7 @@ public sealed partial class SqliteStateStore:ILocalWiseDnfLifeStore,ILocalFissur
     }
 
     private LocalWeeklyMissionState ReadWeekly(Db sql,long uid)
-        =>LocalWeeklyMissionRules.Visit(StoredWeekly(sql,uid),OnlineClock.GetUtcNow());
+        =>LocalWeeklyMissionRules.CurrentWeek(StoredWeekly(sql,uid),OnlineClock.GetUtcNow());
 
     public static LocalWeeklyMissionState WeeklyForEdit(SqliteConnection db,SqliteTransaction tx,long uid,DateTimeOffset now)
         =>LocalWeeklyMissionRules.CurrentWeek(StoredWeekly(new Db(db,tx),uid),now);
@@ -251,11 +267,12 @@ public sealed partial class SqliteStateStore:ILocalWiseDnfLifeStore,ILocalFissur
         },WeeklyDomain);
         return state;
     }
-    private static void SaveWeekly(SqliteConnection db,SqliteTransaction tx,LocalAccountSnapshot current,LocalWeeklyMissionPlan plan)
+    private void SaveWeekly(SqliteConnection db,SqliteTransaction tx,LocalAccountSnapshot current,LocalWeeklyMissionPlan plan)
     {
         var sql=new Db(db,tx);
         long uid=AdventureUid(sql,current.Account);
-        if(Version(uid,AdventureDoc(sql,uid,WeeklyDomain))!=plan.Before.Version)throw new LocalEntryLeaseException();
+        if(LocalOculusEntryRules.Periods(OnlineClock.GetUtcNow()).Week!=plan.Before.Week
+            ||Version(uid,AdventureDoc(sql,uid,WeeklyDomain))!=plan.Before.Version)throw new LocalEntryLeaseException();
         WriteWeekly(sql,uid,plan.After);
     }
     private static void WriteWeekly(Db sql,long uid,LocalWeeklyMissionState state)

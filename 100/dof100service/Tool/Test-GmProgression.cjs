@@ -59,10 +59,13 @@ async function test(page) {
     });
     await page.goto('http://127.0.0.1/');
     await page.waitForFunction(() => window.GmCapabilities?.loaded && window.DNF100GMContext?.getCharacter()?.id === 1);
-    const identity = page.locator('.gm-selected-identity');
-    assert.equal(await identity.textContent(), 'Town · UID ' + uid + ' · CID ' + cid);
+    const identity = page.locator('.wb-profile');
+    await identity.getByText('UID ' + uid + ' · CID ' + cid, {exact: true}).waitFor();
+    await identity.getByText('Town', {exact: true}).waitFor();
+    await page.keyboard.press('Alt+k');
+    await page.locator('#gm-target-pin').click();
     const search = page.locator('#search');
-    const names = page.locator('#characters .account-characters button');
+    const names = page.locator('#characters .account-characters .gm-target-role');
     await search.fill('UID:' + uid);
     assert.equal(await names.count(), 2);
     assert.ok((await page.locator('#characters .gm-target-account').getAttribute('title')).includes('UID ' + uid));
@@ -83,6 +86,9 @@ async function test(page) {
     const select = id => page.evaluate(n => DNF100GMContext.selectCharacter(n), id);
     const submit = page.locator('#progression-submit');
     const idle = () => page.waitForFunction(() => !DNF100GMContext.getStatus().busy);
+    assert.equal(await page.locator('.wb .oa-more').count(), 0, '成长功能不再收进更多操作');
+    for (const action of actions.filter(name => !name.startsWith('set-')))
+        assert.equal(await control(action).isVisible(), true);
     await select(2);
     for (const action of actions) assert.equal(await control(action).isEnabled(), true);
     assert.equal(await page.locator('.arad-metric[data-progress-action=set-tp]').isEnabled(), true);
@@ -155,10 +161,13 @@ async function test(page) {
     assert.equal(await submit.isDisabled(), true);
     await page.keyboard.press('Escape');
     await select(1);
-    await page.locator('[data-tab=cargo]').click();
+    const nav = page.locator('.vb-navigation');
+    await nav.getByRole('searchbox', {name:'查找功能'}).fill('仓库');
+    await nav.getByRole('menuitem', {name:'仓库', exact:true}).click();
+    await page.locator('[data-panel=cargo]').waitFor();
     await page.waitForFunction(() => document.querySelector('#cargo-gold-meta').textContent.includes('43'));
     assert.equal(await page.locator('#cargo-gold-amount').isDisabled(), true);
-    await page.locator('[data-tab=stackables]').click();
+    await nav.getByRole('menuitem', {name:'物品发送', exact:true}).click();
     await page.locator('.package-open').click();
     await page.waitForSelector('#package-groups h4');
     assert.match(await page.locator('#package-groups h4').innerText(), /挑 2 件/);

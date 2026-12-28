@@ -7,7 +7,13 @@
     const card = aside.querySelector(".side-card");
     const search = $("#search");
     const open = $(".arad-character-open");
-    const showDialog = open.onclick;
+    dialog.id = "gm-role-picker";
+    open.setAttribute("aria-controls", dialog.id);
+    open.setAttribute("aria-haspopup", "dialog");
+    open.setAttribute("aria-keyshortcuts", "Alt+K");
+    const closePicker = dialog.querySelector(".arad-dialog-head button");
+    closePicker.textContent = "×";
+    closePicker.title = "关闭角色选择";
     const panel = document.createElement("div");
     panel.id = "gm-targets";
     panel.append(aside);
@@ -31,14 +37,18 @@
                 <div class="gm-target-bar"><button type="button" class="gm-section-toggle" aria-expanded="true" aria-controls="gm-target-roles">角色</button><span id="gm-character-count"></span>
                     <button type="button" class="secondary" id="gm-target-all" hidden>显示全部账号</button></div>
                 <div id="gm-target-adventure" hidden></div>
-                <div class="gm-target-head"><span>头像</span><span>角色名</span><span>CID</span><span>等级</span><span id="gm-target-caption">账号</span></div>
+                <div class="gm-target-head"><span>头像</span><span>角色名</span><span>CID</span><span>等级</span><span id="gm-target-caption">职业</span></div>
                 <ul id="gm-target-roles" class="account-characters" aria-label="查到的角色"></ul>
             </section>
         </div>
         <div class="gm-target-notice" hidden>
             <span role="status"></span><button type="button">定位</button>
         </div>`;
-    $("#characters").before(search);
+    const searchBox = document.createElement("div");
+    searchBox.className = "gm-target-search";
+    searchBox.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/></svg>';
+    searchBox.append(search);
+    $("#characters").before(searchBox);
     search.type = "search";
     search.placeholder = "账号 / 角色 / UID / CID  ·  Alt+K";
     search.title = "Alt+K 查找玩家。多人用空格、逗号或换行隔开，例如 小明 小红 UID:12";
@@ -61,6 +71,7 @@
     const collapse = $("#gm-target-collapse");
     const split = $("#characters"), divider = $("#gm-target-divider");
     const accountBlock = accounts.parentElement, roleBlock = characters.parentElement;
+    const touch = matchMedia("(pointer: coarse)");
     let share = 0;
     try { share = Number(localStorage.getItem("gm-layout-account-share")); } catch {}
     function applyShare(value) {
@@ -108,6 +119,7 @@
     function sync(next) {
         if (pinned === next) return;
         pinned = next;
+        dismiss();
         if (pinned) {
             if (dialog.open) dialog.close();
             $("#workspace").prepend(panel);
@@ -115,20 +127,35 @@
         } else {
             dialog.append(panel);
         }
+        render();
     }
-    open.onclick = () => {
-        if (!pinned && !dialog.open) showDialog();
-        if (!pinned && !dialog.open) return;
-        if (dialog.open) revealSelection();
+    function focusPicker(keyboard) {
+        if (open.disabled) return;
+        if (!pinned && !dialog.open) dialog.showModal();
+        revealSelection();
+        // 触屏先让用户看到名单，点搜索框后再唤起键盘。
+        if (!pinned && touch.matches && !keyboard) return;
         search.focus();
         search.select();
+    }
+    open.onclick = () => focusPicker(false);
+    const outside = event => {
+        const rect = dialog.getBoundingClientRect();
+        return event.target === dialog && (event.clientX < rect.left || event.clientX >= rect.right ||
+            event.clientY < rect.top || event.clientY >= rect.bottom);
     };
+    let backdropPress = false;
+    dialog.addEventListener("pointerdown", event => { backdropPress = outside(event); });
+    dialog.addEventListener("click", event => {
+        if (backdropPress && outside(event)) dialog.close();
+        backdropPress = false;
+    });
     document.addEventListener("keydown", event => {
         if (event.defaultPrevented || event.isComposing || !event.altKey || event.ctrlKey ||
             event.metaKey || event.shiftKey || event.code !== "KeyK" || open.disabled ||
             document.querySelector("dialog[open]:not(.arad-character-dialog), #mail-overlay:not(.hidden)")) return;
         event.preventDefault();
-        if (!event.repeat) open.click();
+        if (!event.repeat) focusPicker(true);
     });
     collapse.onclick = () => window.GmLayout.collapseTargets();
 
@@ -148,14 +175,14 @@
         const map = new Map();
         function ensure(item) {
             const id = item.accountId;
-            if (!map.has(id)) map.set(id, {id, account: item, all: [], visible: [], online: false});
+            if (!map.has(id)) map.set(id, {id, account: item, all: [], visible: [], online: item.accountOnline === true});
             return map.get(id);
         }
         for (const account of accountInfo.values()) ensure(account);
         for (const role of rows) {
             const group = ensure(role);
             group.all.push(role);
-            group.online ||= role.online === true;
+            group.online ||= role.online === true || role.accountOnline === true;
             if ((!only || role.online === true) && hit(role)) group.visible.push(role);
         }
         const visible = [...map.values()].filter(group => group.all.length ? group.visible.length > 0 : !only && hit(group.account));
@@ -204,6 +231,19 @@
             if (button.disabled !== !!model.disabled) button.disabled = !!model.disabled;
             button.onclick = model.click;
             button.oncontextmenu = event => contextMenu(event, model.account, model.role);
+            // 窄屏不依赖长按。打开“更多”不会触发选角或切换发放对象。
+            let more = button.nextElementSibling;
+            if (!pinned || touch.matches) {
+                if (!more) {
+                    more = node("button", "•••", "gm-target-more");
+                    more.type = "button";
+                    more.setAttribute("aria-haspopup", "menu");
+                    button.after(more);
+                }
+                more.setAttribute("aria-label", model.name + " 更多操作");
+                more.disabled = button.disabled;
+                more.onclick = button.oncontextmenu;
+            } else more?.remove();
             if (li !== cursor) list.insertBefore(li, cursor);
             cursor = li.nextElementSibling;
         }
@@ -217,7 +257,7 @@
         adventure.hidden = !group?.all.length || (!info?.name && !supported);
         if (adventure.hidden) return;
         const label = info?.name ? "冒险团 " + info.name + " · Lv." + (info.level ?? "—") : "冒险团";
-        const link = node(supported ? "button" : "span", label + (supported ? " ↗" : ""), "account-adventure");
+        const link = node(supported ? "button" : "span", label, "account-adventure");
         link.title = label;
         if (supported) {
             link.type = "button";
@@ -247,13 +287,12 @@
         const visible = shown.flatMap(group => group.visible);
         $("#gm-character-count").textContent = visible.length + " 个";
         showAll.hidden = previewId == null;
-        $("#gm-target-caption").textContent = shown.length > 1 ? "账号" : "职业";
         renderAdventure(shown.length === 1 ? shown[0] : null);
         const locked = busy || !!window.GmOperationActivity?.pending();
         renderEntries(characters, "role", visible.map(role => ({
             id:role.id, name:role.name, online:role.online === true,
             idText:role.cid == null || role.cid === "" ? "未映射" : role.cid,
-            meta:"Lv."+role.level, caption:shown.length > 1 ? role.accountName || role.accountId : characterJob(role),
+            meta:"Lv."+role.level, caption:characterJob(role),
             title:["Lv." + role.level + " " + characterJob(role), role.accountName, GmTarget.display(role)],
             active:role.id === selected?.id, disabled:locked, click:() => select(role), role,
             account:accountInfo.get(role.accountId) || role
@@ -357,7 +396,16 @@
         event.preventDefault();
         const trigger = event.currentTarget;
         const label = account.accountName || String(account.accountId);
-        menu.replaceChildren(node("strong", role ? role.name + " · " + label : label));
+        menu.classList.toggle("role-menu", !!role);
+        menu.replaceChildren(node("strong", role ? role.name + " · Lv." + role.level + " " + characterJob(role) : label));
+        if (!pinned || touch.matches) {
+            const close = node("button", "×", "gm-target-menu-close");
+            close.type = "button";
+            close.setAttribute("aria-label", "关闭管理菜单");
+            close.onclick = () => { dismiss(); trigger.focus({preventScroll:true}); };
+            menu.append(close);
+        }
+        if (role) menu.append(node("small", [label, GmTarget.display(role)].filter(Boolean).join(" · ")));
         menu.setAttribute("aria-label", role ? "角色管理" : "账号管理");
         const locked = busy || !!window.GmOperationActivity?.pending();
         function option(text, run, disabled = false) {
@@ -372,19 +420,51 @@
             };
             menu.append(item);
         }
-        function target(run) {
+        function target(run, recipient = role) {
             return () => {
                 if (busy || window.GmOperationActivity?.pending()) return message("请等待当前操作完成。", "warning");
                 if (dialog.open) dialog.close();
-                if (role && role.id !== selected?.id) select(role);
+                if (recipient && recipient.id !== selected?.id) select(recipient);
                 return run();
             };
+        }
+        function route(text, tab, recipient = role) {
+            const link = $('.tool-navigation [data-tab="' + tab + '"]');
+            option(text, target(() => link.click(), recipient), locked || !link || link.disabled);
+        }
+        function editor(text, selector, recipient = role) {
+            const control = $('.arad-overview-side ' + selector);
+            if (!control) return;
+            option(text, target(() => {
+                if (control.disabled) return message(control.title || "当前角色无法使用此功能。", "warning");
+                control.click();
+            }, recipient), locked);
         }
         function transfer(text, action) {
             if (window.GmCopy?.active) return;
             option(text, target(() => window.GmTransfer.open(action, account, role)), locked || !window.GmTransfer?.open);
         }
         if (role) {
+            if (!window.GmCopy?.active) {
+                option("快速入包", target(() => window.GmSend.quick()), locked || !window.GmSend?.quick);
+                option("物品发送", target(() => window.GmSend.current()), locked || !window.GmSend?.current);
+            }
+            route("邮件管理", "mail");
+            route("角色总览", "overview");
+            route("任务管理", "quests");
+            route("会员契约", "premiums");
+            route("词条自定义", "equip-options");
+            route("仓库与金库", "cargo");
+            route("婚姻与心意点", "wedding");
+            route("活动与存档", "save-values");
+            menu.append(node("hr", ""));
+            for (const [tone,name] of [["gold","修改金币"],["level","修改等级"],["sp","修改 SP"],["custom","修改 TP"]])
+                editor(name, '[data-tone="' + tone + '"]');
+            for (const [action,name] of [["grow","转职 / 觉醒"],["reset-fatigue","重置今日疲劳"],
+                ["unlock-special-slots","开启特殊装备槽"],["expertjob","副职业"],["creature-effect","宠物特效"],
+                ["reset-skills","洗点"],["pvp-exp","设置决斗经验"],["pvp-rank","设置段位积分"]])
+                editor(name, '.progression-actions [data-progress-action="' + action + '"]');
+            menu.append(node("hr", ""));
             option("复制角色名", () => copy(role.name, "角色名"));
             option("复制角色 ID", () => copy(role.id, "角色 ID"));
             if (role.cid != null) option("复制 CID", () => copy(role.cid, "CID"));
@@ -393,36 +473,43 @@
         option(account.uid == null ? "复制本地账号 ID" : "复制账号 UID", () => copy(account.uid ?? account.accountId, "账号编号"));
         menu.append(node("hr", ""));
         if (!role) {
+            // 账号数值共用原编辑器。优先沿用该账号当前选中的角色。
+            const member = selected?.accountId === account.accountId ? selected :
+                rows.find(row => row.accountId === account.accountId && row.online) || rows.find(row => row.accountId === account.accountId);
+            if (member) {
+                editor("修改点券", '[data-tone="cera"]', member);
+                route("会员契约", "premiums", member);
+                menu.append(node("hr", ""));
+            }
             transfer("修改账号", "rename");
             transfer("修改密码", "password");
             transfer("克隆账号", "clone");
         }
         transfer(role ? "导出角色" : "导出全部角色", "export");
         transfer(role ? "导入 / 覆盖该角色" : "导入为新角色", "import");
-        if (role) {
-            menu.append(node("hr", ""));
-            for (const [tab, text] of [["overview","角色总览"],["cargo","仓库与金库"],["mail","邮件记录"]])
-                option(text, target(() => $('.tool-navigation [data-tab="' + tab + '"]').click()), locked);
-        } else option("刷新账号列表", () => people.refresh(), locked);
+        if (!role) option("刷新账号列表", () => people.refresh(), locked);
         menu.onkeydown = e => {
             if (e.key === "Escape") {
                 e.preventDefault(); dismiss(); trigger.focus({preventScroll:true});
             }
-            if (["ArrowUp","ArrowDown"].includes(e.key)) {
+            if (["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].includes(e.key)) {
                 e.preventDefault();
                 const choices = [...menu.querySelectorAll("button:enabled")];
-                choices[(choices.indexOf(document.activeElement) + choices.length + (e.key === "ArrowUp" ? -1 : 1)) % choices.length].focus();
+                const step = role && ["ArrowUp","ArrowDown"].includes(e.key) ? 2 : 1;
+                const delta = ["ArrowUp","ArrowLeft"].includes(e.key) ? -step : step;
+                choices[(choices.indexOf(document.activeElement) + choices.length + delta) % choices.length].focus();
             }
         };
         menu.onfocusout = e => { if (e.relatedTarget && !menu.contains(e.relatedTarget)) dismiss(); };
         (dialog.open ? dialog : document.body).append(menu);
         menu.style.left = Math.max(4, Math.min(event.clientX, innerWidth - menu.offsetWidth - 6)) + "px";
         menu.style.top = Math.max(4, Math.min(event.clientY, innerHeight - menu.offsetHeight - 6)) + "px";
-        menu.querySelector("button").focus({preventScroll:true});
+        menu.scrollTop = 0;
+        menu.querySelector('[role="menuitem"]:enabled')?.focus({preventScroll:true});
     }
 
     // 只比较列表用到的值和存档版本。无变化时不重画 DOM、不取背包、邮件、职业或任务。
-    const roleFields = ["id","name","level","classId","professionName","online","uid","cid","accountId",
+    const roleFields = ["id","name","level","classId","professionName","online","accountOnline","uid","cid","accountId",
         "accountName","revision","gold","coin","experience","cera"];
     const accountFields = ["accountId","accountName","uid","assetRevision","cera"];
     const differs = (previous, next, fields) => !previous || fields.some(k => previous[k] !== next[k]);
@@ -489,6 +576,6 @@
         await refresh(id);
         if (id != null) revealSelection();
     }
-    window.GmTargets = {sync, render, copy, reload, refresh: people.refresh};
+    window.GmTargets = {sync, render, copy, reload, refresh: people.refresh, portraitPosition};
     render();
 })();

@@ -1272,6 +1272,20 @@ public static class LocalQuestsRules
             throw new InvalidDataException("Selected quest reward does not match this character");
         return rewards.Add(q.SelectionRewardRows[selection].Item);
     }
+    // 与 C34 的扣除范围一致。锁定堆叠只用于解释差额，不算入可交付数量。
+    public static IEnumerable<(uint Template,ulong Missing,ulong Locked)> DailyShortages(LocalAssetsSnapshot assets,LocalQuestDefinition q)
+    {
+        if(q.Kind!=LocalQuestKind.Seeking||!LocalDailyQuestRules.Supported(q))yield break;
+        var held=Held(assets);
+        foreach(var requirement in Requirements(q.Materials))
+        {
+            ulong usable=held.GetValueOrDefault(requirement.Key);
+            if(usable>=requirement.Value)continue;
+            ulong locked=LocalItemRules.All(assets).Where(r=>r.Location==0&&r.Attributes.Locked&&r.Template.TemplateId==requirement.Key)
+                .Aggregate(0UL,(total,row)=>total+row.Count);
+            yield return(requirement.Key,requirement.Value-usable,locked);
+        }
+    }
     public static ImmutableArray<LocalAssetDebit> Materials(LocalAssetsSnapshot assets,LocalQuestDefinition q)
     {
         var debits=ImmutableArray.CreateBuilder<LocalAssetDebit>();
@@ -1397,6 +1411,11 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
             var refreshed=LocalDailyQuestRules.Refresh(originalSelected.Gameplay,quests,(clock??(()=>DateTimeOffset.UtcNow))(),LocalDailyQuestRules.Supported(q));
             var selected=ReferenceEquals(refreshed,originalSelected.Gameplay)?originalSelected:originalSelected with {Gameplay=refreshed};
             var character=selected;var next=before;uint experience=0;LocalGameplayStatus status;
+            bool storyBook=quests.StoryBookIds.Contains(id);
+            var chapter=storyBook?LocalStoryBooks.Find(account,selected,id):null;
+            if(chapter is {Completed:true}&&selected.Gameplay.Quests.Cleared.GetValueOrDefault(id)==0
+                &&command is not LocalQuestAbandonCommand)
+                throw new InvalidDataException("Story chapter was completed by another character");
             var replay=LocalQuestAcceptReplay.For(account,context.Snapshot.Get<LocalQuestAcceptReplay>());
             if(gmTownHandIn&&command is LocalQuestTriggerCommand {Increment:0})
             {
@@ -1408,7 +1427,16 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                 bool childAcceptance=inDungeon&&!mainlineAcceptance&&!standaloneAcceptance;
                 if(childAcceptance&&(q.DungeonCinematicTarget is null||q.Parent!=0)&&!(q.Kind==LocalQuestKind.QuestClear&&selected.Gameplay.Quests.Active.ContainsKey(id)))
                     LocalQuestsRules.RequireDungeonChildAcceptance(selected,before,q,quests,run!,account);
-                character=LocalQuestsRules.Accept(selected,before,q,quests,towns,advanceTownRange:!inDungeon);
+                var offer=selected;
+                if(storyBook&&!selected.Gameplay.Quests.Active.ContainsKey(id))
+                {
+                    if(chapter is not {Completed:false,ActiveElsewhere:false} available)
+                        throw new InvalidDataException("Story chapter is unavailable or already in progress");
+                    offer=LocalStoryBooks.ForOffers(selected,[available]);
+                }
+                character=LocalQuestsRules.Accept(offer,before,q,quests,towns,advanceTownRange:!inDungeon);
+                if(!ReferenceEquals(offer,selected))
+                    character=character with {Gameplay=character.Gameplay with {StoryVolumes=selected.Gameplay.StoryVolumes}};
                 if(!ReferenceEquals(character,selected))next=LocalQuestAcceptanceItems.Plan(account,before,character,q,items);
                 // A late explicit accept may now find the child already attached by the previous claim.
                 if(childAcceptance&&q.Kind==LocalQuestKind.ClearMap&&(!ReferenceEquals(character,selected)

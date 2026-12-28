@@ -1,14 +1,14 @@
 /* 账号管理、左侧名单、各页及弹窗的表格共用。列宽、换行及定位归各自页面。 */
 .arad-app {
-    --table-selected:#e0c28e12;
-    --table-online:#62d287;
-    --table-offline:#6c7894;
-    --table-online-text:#8fe0a4;
+    --table-selected:var(--surface-selected);
+    --table-online:var(--online);
+    --table-offline:var(--text-faint);
+    --table-online-text:var(--online);
 }
 [data-theme=light] .arad-app {
     --table-selected:var(--surface-selected);
-    --table-online:var(--success);
-    --table-online-text:var(--success);
+    --table-online:var(--online);
+    --table-online-text:var(--online);
 }
 .arad-app table, .arad-app .gm-paged-rows, #gm-targets #characters ul {
     background:var(--surface);

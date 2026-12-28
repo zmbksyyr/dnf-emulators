@@ -159,6 +159,19 @@ internal static partial class LocalDungeonSettlementTests
             Check.True(quest!.UnsupportedReason is null,$"daily collection {id}: {quest.UnsupportedReason}");
             Check.True(quest.Kind==LocalQuestKind.Seeking&&LocalDailyQuestRules.Supported(quest));
         }
+        var daily=catalog.Get(4111)!;
+        var material=daily.Materials.Single();
+        var template=new LocalItemTemplate(material.Template,LocalItemKind.Stackable,104,135,ushort.MaxValue,999,0,1,ushort.MaxValue,new('A',64));
+        LocalItemAsset Stack(ushort slot,uint count,bool locked=false,byte location=0)
+            =>new(Guid.NewGuid(),template,count,location,slot,new(0,0,Locked:locked),[],[]);
+        var bag=new LocalAssetsSnapshot(Guid.NewGuid(),1,1,1,[])
+            {Items=[Stack(104,3),Stack(105,2),Stack(106,6,true),Stack(0,50,location:2)]};
+        Check.Equal((material.Template,5UL,6UL),LocalQuestsRules.DailyShortages(bag,daily).Single());
+        Check.Throws<InvalidDataException>(()=>LocalQuestsRules.Materials(bag,daily));
+        Check.True(!LocalQuestsRules.DailyShortages(bag,daily with {Grade="epic"}).Any());
+        bag=bag with {Items=bag.Items.Add(Stack(107,5))};
+        Check.True(!LocalQuestsRules.DailyShortages(bag,daily).Any());
+        Check.Equal(3,LocalQuestsRules.Materials(bag,daily).Length);
         return Task.CompletedTask;
     }
 }

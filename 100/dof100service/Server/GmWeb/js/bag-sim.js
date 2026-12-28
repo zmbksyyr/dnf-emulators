@@ -9,13 +9,30 @@
         const b=inventoryNode("button",text);
         b.type="button";b.onclick=action;return b;
     };
+    let desktopView="simulation";
     try{
         const saved=localStorage.getItem(preference);
-        if(["grid","list","simulation"].includes(saved))inventoryView.mode=saved;
+        if(["grid","list","simulation"].includes(saved))desktopView=saved;
     }catch{}
+    // 手机固定为列表，切换屏宽不覆盖桌面偏好。
+    function fitView(){
+        modes.hidden=inventoryPhone.matches;
+        inventoryView.mode=inventoryPhone.matches?"list":desktopView;
+        if(inventoryView.mode==="simulation"&&inventoryView.storage){
+            inventoryView.vault=inventoryView.storage==="vault"?12:2;
+            window.GmOverview.choose("all");
+        }
+    }
+    fitView();
+    inventoryPhone.addEventListener("change",()=>{
+        fitView();
+        if(inventoryView.owner!=null)renderInventory();
+    });
     modes.addEventListener("click",event=>{
         const choice=event.target.closest("[data-inventory-view]");
-        if(choice&&!inventoryView.storage)try{localStorage.setItem(preference,choice.dataset.inventoryView)}catch{}
+        if(!choice||inventoryPhone.matches)return;
+        desktopView=choice.dataset.inventoryView;
+        try{localStorage.setItem(preference,desktopView)}catch{}
     });
     const labels=["帽子","头发","脸部","上衣","下装","鞋子","胸部","腰部","皮肤","光环","武饰","外观",
         "武器","称号","上衣","头肩","下装","鞋子","腰带","项链","手镯","戒指","辅助","魔法","副手","耳环",
@@ -33,10 +50,9 @@
     const skin=document.createElement("link");
     skin.rel="stylesheet";
     skin.href="/client-inventory.css";
-    const cargo=document.querySelector('[data-panel="cargo"]');
     let skinRequested=false;
     function ensureSkin(){
-        if(skinRequested)return;
+        if(inventoryPhone.matches||skinRequested)return;
         skinRequested=true;
         if(window.GmLocalAssets?.skin?.())skin.remove();
         else if(!skin.isConnected)document.head.append(skin);
@@ -47,13 +63,6 @@
         if(!window.GmLocalAssets?.enabled)skin.href="/client-inventory.css?v="+Date.now();
         ensureSkin();
     });
-    if(cargo){
-        const observer=new MutationObserver(()=>{
-            if(!cargo.hidden){ensureSkin();observer.disconnect();}
-        });
-        if(!cargo.hidden)ensureSkin();
-        else observer.observe(cargo,{attributes:true,attributeFilter:["hidden"]});
-    }
     const route=key=>document.querySelector('.tool-navigation [data-tab="'+key+'"]')?.click();
     const iconButton=(id,label,action)=>{
         const b=button("",action);
@@ -124,7 +133,8 @@
         function resize(){
             grid.classList.toggle("bag-pinned",pinned);
             pin.setAttribute("aria-pressed",String(pinned));
-            frame.style.setProperty("--bag-scale",String(scale));
+            panel.style.setProperty("--bag-scale",String(scale));
+            panel.classList.toggle("bag-enlarged",scale>1);
         }
         resize();
         bar.append(inventoryNode("b",["装备栏(I)","装扮栏(Y)","宠物栏(V)","护石栏 (无)","勋章栏"][tab]),pin,iconButton("close","退出模拟，返回列表",showList));
@@ -147,7 +157,7 @@
             }else if(item&&extra&&item.listType===46){
                 tile=button("",()=>panel.querySelector(".talisman-open")?.click());
                 tile.className="sim-slot";
-                tile.append(createItemIcon(item.itemId,item.listType));
+                tile.append(createItemIcon(item.itemId,inventoryRarity(item)));
                 tile.setAttribute("aria-label",tile.title=place+"  ·  #"+item.itemId+"  ·  查看护石栏详情");
             }else{
                 tile=inventoryNode("span",item?"···":equipped?place:"","sim-slot is-empty");
@@ -241,6 +251,6 @@
         cells.onscroll=()=>{if(cells.isConnected)vaultScroll=cells.scrollTop;};
     }
     document.addEventListener("dnf100:character-selected",()=>{scroll=vaultScroll=0;});
-    window.GmBagSimulation={prepare,paint};
+    window.GmBagSimulation={prepare,paint,ensureSkin};
     if(inventoryView.owner!=null&&!inventoryView.loading)renderInventory();
 })();

@@ -22,6 +22,8 @@ public sealed partial record LocalGameplayProfile
     public ImmutableArray<byte>? CommandLocks {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public ImmutableDictionary<ushort,ImmutableArray<byte>>? SkillCommands {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public ImmutableDictionary<ushort,bool>? SkillSwitches {get;init;}
 }
 
 public sealed record LocalSkillCommandUpdate(ushort Id,ImmutableArray<byte> Keys);
@@ -77,6 +79,8 @@ public static class LocalSkillBuilds
         else if(profile.Initialized)throw new InvalidDataException("Initialized gameplay profile is missing progression");
         LocalSkillCommandLocks.Validate(profile.CommandLocks);
         LocalSkillCommands.Validate(profile.SkillCommands);
+        if(profile.SkillSwitches is {} toggles&&(toggles.Count>5||toggles.ContainsKey(0)))
+            throw new InvalidDataException("Invalid skill switches");
         if(profile.DuelSkills is {} duel){LocalSkillsRules.Validate(duel.Skills);LocalSkillCommandLocks.Validate(duel.CommandLocks);}
     }
     // PVF etc/pvpskillpoint.etc：决斗场固定 10770 SP，与普通技能、升级和任务得到的 SP 无关。
@@ -102,7 +106,7 @@ public static class LocalSkillBuilds
         LocalSkillsRules.Validate(build.Skills);
         // Ordinary custom command codes are owned by the ordinary skill pages; the
         // duel projection must not carry them into the duel pages or its N19 rows.
-        return profile with {Skills=build.Skills,CommandLocks=build.CommandLocks,ComboChains=build.ComboChains,Progression=profile.Progression with {Sp=build.Sp,Tp=build.Tp},DuelSkills=null,SkillStyles=null,SkillCommands=null};
+        return profile with {Skills=build.Skills,CommandLocks=build.CommandLocks,ComboChains=build.ComboChains,Progression=profile.Progression with {Sp=build.Sp,Tp=build.Tp},DuelSkills=null,SkillStyles=null,SkillCommands=null,SkillSwitches=null};
     }
     public static LocalCharacter Display(LocalCharacter character,bool duel)=>duel?character with {Gameplay=ForDuel(character.Gameplay)}:character;
     public static LocalGameplayProfile SaveDuel(LocalGameplayProfile original,LocalGameplayProfile planned)=>original with {DuelSkills=CaptureDuel(original.DuelSkills,planned)};

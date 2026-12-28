@@ -368,7 +368,9 @@ public sealed class TcpServer : IAsyncDisposable
                         Id,_channelId,direction,cls,op,outcome);
                     return;
                 }
-                if(!NeedsAttention(outcome,exception,expectedClose))return;
+                // 合成失败现场会随大包迅速轮转，仅保留带业务原因的拒绝记录。
+                bool craftingRejection=detail is not null&&outcome is "LocalAvatarCompoundRejected" or "LocalAbsoluteAvatarRejected" or "LocalUniqueAvatarRejected";
+                if(!craftingRejection&&!NeedsAttention(outcome,exception,expectedClose))return;
                 using var scope=_server._log.BeginScope(context);
                 _server._log.Log(exception is null || expectedClose ? LogLevel.Information : LogLevel.Error,exception,
                     "FrameOutcome {Connection} {Transport} {Direction} {Class} {Opcode} {Outcome} {Detail} {FrameLength}",

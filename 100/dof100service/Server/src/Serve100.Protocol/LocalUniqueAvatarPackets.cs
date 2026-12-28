@@ -22,7 +22,7 @@ public static class LocalUniqueAvatarPackets
         if(upgraded?value>254:value==0)throw new ProtocolException("Invalid unique avatar result choice or reward count");
         return new PacketWriter(10).U8(1).U8(upgraded?(byte)1:(byte)0).U32(product).U32(value).Bytes();
     }
-    public static byte[] Rejected()=>[0,0,0];
+    public static byte[] Rejected()=>LocalAvatarCompoundPackets.Rejected();
     // N1929/3433780 reads exactly one I32 and updates the native account energy bar.
     public static byte[] Gauge(int value)=>value is <0 or >1000?throw new ProtocolException("Invalid unique avatar gauge"):new PacketWriter(4).U32((uint)value).Bytes();
 }

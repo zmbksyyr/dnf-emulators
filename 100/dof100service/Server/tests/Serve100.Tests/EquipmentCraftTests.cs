@@ -51,6 +51,7 @@ internal static partial class EquipmentCraftTests
     }
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("Prey craft C1556 C1596 C1636 C1597 wire",PreyPackets);
         yield return ("Equipment crafting four methods preserve complete target identities and deterministic failure penalties",Methods);
         yield return ("Equipment protection tickets cover only destructive attempts and reset on failure",Protection);
         yield return ("Equipment crafting refuses locked opaque targets wrong materials and ineligible enchant sources",Rejections);

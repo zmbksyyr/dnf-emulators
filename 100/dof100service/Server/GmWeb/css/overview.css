@@ -8,42 +8,49 @@
     display:none;
 }
 .gm-overview #content .inventory-manager.gm-sim #inventory-grid {
-    display:flex; justify-content:center; align-items:flex-start; flex-wrap:wrap;
-    gap:12px; padding:10px 0;
+    display:flex; justify-content:flex-start; align-items:flex-start; flex-wrap:wrap;
+    gap:10px; padding:10px 3px;
 }
 .gm-overview #content .inventory-manager.gm-sim .vault-preview {
     flex:none; zoom:1; margin:0 7px; height:558px;
 }
 .gm-overview #content .vault-preview .sim-grid { height:482px; max-height:none; margin-top:4px; }
+/* 左侧保持原版窗口尺寸，在窄栏同步缩放两个容器，右侧使用腾出的宽度。 */
+@container role-overview (min-width:790px) {
+    .gm-overview #content .arad-overview-grid:has(.gm-sim) {
+        grid-template-columns:clamp(498px, 100cqi - 300px, 604px) minmax(0,1fr); gap:12px;
+    }
+    .gm-overview #content .arad-overview-grid:has(.gm-sim.bag-enlarged) {
+        grid-template-columns:clamp(498px, 100cqi - 300px, 756px) minmax(0,1fr);
+    }
+}
+@container (min-width:480px) {
+    .gm-overview #content .inventory-manager.gm-sim .bag-window {
+        zoom:min(var(--bag-scale),tan(atan2(100cqi - 300px,300px)));
+    }
+}
 @container (min-width:480px) and (max-width:600px) {
     .gm-overview #content .inventory-manager.gm-sim :is(.vault-preview,.bag-window) {
-        zoom:tan(atan2(100cqi - 14px,588px));
+        zoom:tan(atan2(100cqi - 20px,584px));
     }
 }
 .gm-overview #content .inventory-manager .inventory-heading {
-    min-height:57px; margin:0; padding-block:8px; flex:none;
+    min-height:38px; margin:0 0 6px; padding-bottom:6px; flex:none; flex-wrap:wrap;
     align-items:center; border-bottom:1px solid var(--border);
 }
 .gm-overview #content .inventory-manager .inventory-heading > div:has(#inventory-summary) {
-    flex:none; order:2; width:100%;
+    flex:1 1 auto; order:2; text-align:right;
 }
 .gm-overview #content .gm-sim .inventory-heading > div:has(#inventory-summary) {
     position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden;
 }
-.gm-overview #content .inventory-manager .overview-spaces {
-    display:flex; align-items:stretch; gap:clamp(3px,1cqi,16px); margin-right:auto;
+.gm-overview #content #inventory-groups { gap:4px; }
+.gm-overview #content #inventory-groups .inventory-group { padding:3px 7px; min-height:29px; font-size:13px; }
+.gm-overview #content #inventory-groups .inventory-group[aria-pressed=true] {
+    border-color:var(--accent-border); background:var(--surface-selected); color:var(--accent);
 }
-.gm-overview #content .overview-spaces button {
-    display:flex; gap:6px; padding:4px 5px; margin:0; height:40px;
-    align-items:center; background:transparent; border:0; border-radius:0;
-    font-size:clamp(14px,1.25cqi,18px); color:var(--text); font-weight:600;
-}
-.gm-overview #content .overview-spaces .ui-icon { width:19px; height:19px; }
-.gm-overview #content .overview-spaces button[data-count]:not([data-count=""])::after {
-    content:attr(data-count); font:500 13px/1.2 "Segoe UI",sans-serif; color:var(--text-muted);
-}
-.gm-overview #content .inventory-heading > .inventory-view-switch { flex:none; }
-.gm-overview #content .overview-storage :is(#inventory-groups,#inventory-wallet,.talisman-open,[data-inventory-view="simulation"]) { display:none; }
+.gm-overview #content .inventory-heading > .inventory-view-switch { flex:none; margin-left:0; }
+.gm-overview #content .overview-storage :is(#inventory-wallet,.talisman-open) { display:none; }
 .gm-overview #content .overview-storage .inventory-board { display:block; }
 .gm-overview #content .overview-storage #inventory-detail { display:none; }
 .gm-overview #content .overview-storage #inventory-grid:not(.is-list) {
@@ -60,13 +67,11 @@
 .gm-overview #content .overview-storage .item-manager-actions button:last-child { display:none; }
 .gm-overview #content .overview-storage .item-manager-actions { margin-bottom:12px; }
 .gm-overview #content .overview-storage .inventory-tile .item-number { display:none; }
-.gm-overview #content .overview-spaces button:is(:hover,[aria-current]) {
-    color:var(--accent); box-shadow:0 3px var(--accent);
-}
+
 .gm-overview #content .inventory-heading #inventory-refresh {
     color:var(--text-muted); background:transparent; padding-inline:7px;
 }
 @container role-overview (max-width:1000px) {
-    .gm-overview #content .overview-spaces .ui-icon { display:none; }
+
     .gm-overview #content .inventory-heading .inventory-view-switch button { padding-inline:6px; }
 }

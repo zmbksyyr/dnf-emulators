@@ -16,27 +16,24 @@ public static class LocalAbsoluteAvatarModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             LocalAbsoluteAvatarRequest dto;
-            try{dto=LocalAbsoluteAvatarPackets.Read(packet.Body);}
-            catch(ProtocolException ex)
-            {
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,1113,packet.Sequence,LocalAbsoluteAvatarPackets.Rejected()),token);
-                return new("LocalAbsoluteAvatarRejected",ex.Message);
-            }
-            var request=new LocalAbsoluteAvatarCompoundCommand(packet.Sequence,dto.Source,dto.Product,dto.Ability,dto.Inputs.Select(x=>new LocalAbsoluteAvatarInput(x.Slot,x.TemplateId)).ToImmutableArray());
+            LocalAbsoluteAvatarCompoundCommand request;
             try
             {
+                dto=LocalAbsoluteAvatarPackets.Read(packet.Body);
+                request=new LocalAbsoluteAvatarCompoundCommand(packet.Sequence,dto.Source,dto.Product,dto.Ability,dto.Inputs.Select(x=>new LocalAbsoluteAvatarInput(x.Slot,x.TemplateId)).ToImmutableArray());
                 var snapshot=context.Session.Snapshot;
                 var character=snapshot.Get<LocalAccountSnapshot>()?.Selected??throw new InvalidDataException("Absolute compound has no selected character");
                 var assets=snapshot.Get<LocalAssetsSnapshot>()??throw new InvalidDataException("Absolute compound has no source bag");
-                uint source=LocalItemRules.All(assets).SingleOrDefault(x=>x.Location==0&&x.Slot==dto.Source)?.Template.TemplateId
-                    ??throw new InvalidDataException("Absolute compound source is absent");
-                await Task.Run(()=>prepare(character.Job,source,dto.Inputs.Select(x=>x.TemplateId)),token);
+                var item=LocalItemRules.All(assets).SingleOrDefault(x=>x.Location==0&&x.Slot==dto.Source);
+                if(item is not null)
+                    await Task.Run(()=>prepare(character.Job,item.Template.TemplateId,dto.Inputs.Select(x=>x.TemplateId)),token);
+                // 最后一件已消耗时仅相同请求可以送到 owner 复核回执、租约和版本。
+                else if(snapshot.Get<LocalAbsoluteAvatarReplay>() is not {} replay||!LocalAbsoluteAvatarRules.SameRequest(replay.Request,request))
+                    throw new InvalidDataException("Avatar craft source is absent");
             }
-            catch(InvalidDataException ex)
+            catch(Exception ex)when(ex is ProtocolException or InvalidDataException)
             {
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,1113,packet.Sequence,LocalAbsoluteAvatarPackets.Rejected()),token);
-                await LocalAvatarCompoundModule.NoticeAsync(context,packet,token);
-                await context.RecordResultAsync("LocalAbsoluteAvatarRejected",ex.Message);return new("LocalAbsoluteAvatarRejected",ex.Message);
+                return await LocalAvatarCompoundModule.RejectAsync(context,packet,token,1113,"LocalAbsoluteAvatarRejected",ex.Message);
             }
             var effect=await context.Session.SubmitAsync(request,token);
             var result=effect.Outcome as LocalAbsoluteAvatarOutcome??throw new ProtocolException("Absolute compound omitted its owner result");
@@ -51,7 +48,7 @@ public static class LocalAbsoluteAvatarModule
             }
             var frames=bodies.Select(x=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,x.Class,x.Opcode,packet.Sequence,x.Body)).ToArray();
             foreach(var frame in frames)await context.SendAsync(frame,token);
-            if(result.Result is LocalAvatarCompoundStatus.Rejected or LocalAvatarCompoundStatus.PersistenceFailure)await LocalAvatarCompoundModule.NoticeAsync(context,packet,token);
+            if(result.Result is LocalAvatarCompoundStatus.Rejected or LocalAvatarCompoundStatus.PersistenceFailure)await LocalAvatarCompoundModule.NoticeAsync(context,packet,token,result.Reason);
             await context.RecordResultAsync("LocalAbsoluteAvatar"+result.Result,result.Reason??"Committed authoritative result; ClientUI NOT_OBSERVED");
             return new("LocalAbsoluteAvatar"+result.Result,result.Reason);
         }

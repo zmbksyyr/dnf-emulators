@@ -13,6 +13,7 @@ public sealed class LocalGuildMember
     public byte Level { get; set; }
     public byte Grade { get; set; } = LocalGuildRules.MemberGrade;
     public string Memo { get; set; } = "";
+    public bool Representative { get; set; }
     public long JoinedAt { get; set; }
     public long LastSeen { get; set; }
     /// <summary>守护石升级完成后，公会状态给该成员弹“公会晋阶”，直到客户端弹出后发来 C1761。</summary>
@@ -43,6 +44,7 @@ public sealed class LocalGuildMember
     public List<LocalGuildDelivery> Deliveries { get; set; } = [];
     public byte[] TrainerBuffStates { get; set; } = new byte[16];
 }
+public sealed record LocalGuildPointEntry(uint At,string Name,byte Action,int Delta,uint Balance);
 public sealed class LocalGuildApplication
 {
     public ushort Id { get; set; }
@@ -66,6 +68,16 @@ public sealed class LocalGuild
     public uint TodayExperience { get; set; }
     public long TodayExperienceDay { get; set; }
     public uint GuildPoints { get; set; }
+    public List<LocalGuildPointEntry> PointHistory { get; set; }=[];
+    public void ChangePoints(string name,byte action,long delta,long now)
+    {
+        long balance=Math.Clamp((long)GuildPoints+delta,0,uint.MaxValue);
+        long change=balance-GuildPoints;
+        if(change==0)return;
+        PointHistory.Insert(0,new(checked((uint)now),name,action,checked((int)change),(uint)balance));
+        GuildPoints=(uint)balance;
+        if(PointHistory.Count>100)PointHistory.RemoveRange(100,PointHistory.Count-100);
+    }
     public uint PublicFunds { get; set; }
     // 仅由本服公会管理配置，默认关闭。PVF 未说明 [guild public funds percentage] 的基数。
     public uint AttendanceFunds { get; set; }

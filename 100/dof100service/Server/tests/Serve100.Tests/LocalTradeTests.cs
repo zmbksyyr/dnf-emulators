@@ -12,6 +12,7 @@ internal static partial class LocalTradeTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Guild cargo C265 shared cubes, points, replay and durable recovery",CargoUpgrade);
         yield return("Guild cargo two accounts share atomic storage, reject stale revisions and reload",GuildCargo);
         yield return("Two account trade refuses, cancels, splits a stack, transfers gold and survives relogin",Exchange);
         yield return("Upgrade room C572 debits spectator gold and shared cubes once and clears unused gifts on close",()=>UpgradeRoomGift(false));
@@ -25,7 +26,7 @@ internal static partial class LocalTradeTests
         public LocalPlayerMailAttachmentPolicy? Attachment(uint id)=>id==110?new(id,new string('A',64),LocalMailAttachmentRule.Free,false):null;
     }
 
-    internal static async Task Seed(SqliteStateStore store,string name,bool seller,uint stackId=110,LocalItemTemplate? upgradeWeapon=null)
+    internal static async Task Seed(SqliteStateStore store,string name,bool seller,uint stackId=110,LocalItemTemplate? upgradeWeapon=null,uint quantity=10,long gold=1000)
     {
         using var scope=LocalAccountContext.Use(name);
         LocalAccountSnapshot account;
@@ -37,9 +38,9 @@ internal static partial class LocalTradeTests
         {w.Commit();account=w.Proposed;}
         using(var w=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=account.Characters.Single()},false,default))
         {w.Commit();account=w.Proposed;}
-        var stack=new LocalItemTemplate(stackId,LocalItemKind.Stackable,121,176,ushort.MaxValue,10,0,1,ushort.MaxValue,new string('A',64));
+        var stack=new LocalItemTemplate(stackId,LocalItemKind.Stackable,121,176,ushort.MaxValue,quantity,0,1,ushort.MaxValue,new string('A',64));
         var character=account.Selected!;
-        ImmutableArray<LocalAssetGrant> grants=seller?[new(stack,10,new(0,0))]:[];
+        ImmutableArray<LocalAssetGrant> grants=seller?[new(stack,quantity,new(0,0))]:[];
         if(upgradeWeapon!=null)
         {
             character=character with {Area=0,Revision=character.Revision+1};
@@ -49,7 +50,7 @@ internal static partial class LocalTradeTests
             grants=grants.Add(new(upgradeWeapon,1,new(123456,45)));
         }
         var before=await store.ReadAssetsAsync(account,default);
-        var next=LocalAssetsRules.PlanChange(account,before,[],grants,new(Gold:1000));
+        var next=LocalAssetsRules.PlanChange(account,before,[],grants,new(Gold:gold));
         using(var w=await store.PrepareGameplayChangeAsync(account,before,character,next,default))w.Commit();
         await store.ReleaseOwnerAsync(account.OwnerGuid,default);
     }
@@ -68,6 +69,58 @@ internal static partial class LocalTradeTests
         return account.Selected!;
     }
     private static LocalAssetsSnapshot Assets(GameSession session)=>session.Snapshot.Get<LocalAssetsSnapshot>()!;
+
+    private static async Task CargoUpgrade()
+    {
+        string root=Path.Combine(Program.Work,"guild-upgrade-"+Guid.NewGuid().ToString("N"));
+        var store=SqliteStateStore.OpenPlayers(Path.Combine(root,"players.sqlite3"),root,new Policy());
+        await store.InitializeLocalEntryAsync(default);
+        await Seed(store,"chestgold",true,3037,quantity:9000,gold:6_000_000);
+        await using var actor=new GameSession(8,new LocalGuildCargoExecutor(store,
+            new LocalAssetsExecutor(store,new LocalEntryExecutor(store,new LocalEntryTests.SyntheticTemplates())))){Account="chestgold"};
+        var hero=await Login(actor);
+        var file=new LocalGuildFileStore(root);
+        var reg=new LocalGuildRegistry(new());
+        var guild=reg.Create(new(hero.Id,hero.Name,actor.Account,0,0,100),"Vault","",null,123).Guild!;
+        guild.GuildPoints=10000;
+        file.Save(reg.State);
+        LocalGuildService Open()=>new(file,null,NullLogger.Instance){CargoStore=store,CargoTransfersEnabled=true};
+        var service=Open();
+        async Task Send(ushort opcode,ushort sequence,bool ok)
+        {
+            var frames=new List<WirePacket>();
+            var ctx=new RouteContext(actor,(raw,_)=>
+            {
+                frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));
+                return ValueTask.CompletedTask;
+            },(_,_)=>ValueTask.CompletedTask);
+            await service.HandleAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode,sequence,false,[],[]),ctx,default);
+            Check.Equal(ok,frames.Single(x=>x.Class==1&&x.Opcode==opcode).Body[0]==1);
+            if(ok&&opcode==265)Check.True(frames.Any(x=>x.Opcode==13)&&frames.Any(x=>x.Opcode==237));
+        }
+        void Verify(int capacity,uint points,long gold,uint cubes)
+        {
+            var saved=file.Load().Guilds.Single();
+            Check.Equal((capacity,points,gold,cubes),((int)saved.CargoCapacity,saved.GuildPoints,Assets(actor).Gold,
+                LocalUpgradeFunds.Crystal(Assets(actor))!.Count));
+        }
+        await Send(265,1,false);Verify(8,10000,6000000,9000);
+        await Send(261,2,true);
+        var before=file.Load();
+        await Send(265,3,true);Verify(16,8000,5000000,7200);
+        await Send(265,3,false);Verify(16,8000,5000000,7200);
+        // 模拟玩家库扣款已提交、公会文件仍是前一版。重新读仓库必须自动补记且不能再扣背包。
+        file.Save(before);service=Open();
+        await Send(261,4,true);Verify(16,8000,5000000,7200);
+        Check.True((await actor.SubmitAsync(new LocalGuildUpgradeCommand(hero.Id,
+            new(guild.Id,123,8,hero.Name,123)))).Outcome is LocalGuildCargoOutcome {Status:"Rejected"});
+        Verify(16,8000,5000000,7200);
+        await Send(265,5,true);Verify(32,5000,3500000,4500);
+        await Send(265,6,true);Verify(48,1000,1200000,500);
+        await Send(265,7,false);Verify(48,1000,1200000,500);
+        service=Open();await Send(261,8,true);Verify(48,1000,1200000,500);
+        Check.True(file.Load().Guilds.Single().PointHistory.Select(x=>x.Delta).SequenceEqual([-4000,-3000,-2000]));
+    }
 
     private static async Task GuildCargo()
     {
@@ -103,6 +156,7 @@ internal static partial class LocalTradeTests
         }
         var slot=Assets(seller).Items.Single().Slot;
         byte[] push=new PacketWriter().U8(0).U16(slot).U32(110).U32(3).U16(0).Bytes();
+        Check.Bytes([1,0,0,0,0],await Send(seller,262,[],1,true));
         await Send(seller,247,push,1,false);
         await Send(seller,261,[],2,true);
         await Send(seller,247,[..push,1],3,false);
@@ -115,6 +169,13 @@ internal static partial class LocalTradeTests
         Check.True(file.Load().Guilds.Single().Cargo.Count==0);
         Check.Equal(3u,(await store.ReadGuildStorageAsync(guild.Id,123,default))!.Items.Single().Count);
         service=new LocalGuildService(file,null,NullLogger.Instance){CargoStore=store,CargoTransfersEnabled=true};
+        var earlier=await Send(buyer,262,[],6,true);
+        Check.Equal(62,earlier.Length);
+        Check.Bytes([1,1,0,0,0],earlier[..5]);
+        Check.Equal(a.Name,LocalGuildPackets.Decode(earlier.AsSpan(5,30)));
+        Check.Equal((byte)1,earlier[35]);
+        Check.Bytes([110,0,0,0,3,0,0,0],earlier[40..48]);
+        Check.Equal(0,(await store.ReadGuildCargoHistoryAsync(guild.Id,124,default)).Count);
         await Send(buyer,261,[],6,true);
         await Send(buyer,249,new PacketWriter().U16(0).U32(110).U16(2).U32(0).Bytes(),7,true);
         Check.Equal((ushort)2,(await store.ReadGuildStorageAsync(guild.Id,123,default))!.Items.Single().Slot);
@@ -122,6 +183,13 @@ internal static partial class LocalTradeTests
         var received=await Send(buyer,248,pop,8,true);
         Check.Bytes(new PacketWriter().U8(1).U16(2).U8(0).U16(Assets(buyer).Items.Single().Slot).U32(3).Bytes(),received);
         await Send(buyer,248,pop,9,false);
+        service=new LocalGuildService(file,null,NullLogger.Instance){CargoStore=store,CargoTransfersEnabled=true};
+        var log=await Send(seller,262,[],10,true);
+        Check.Equal(119,log.Length);
+        Check.Bytes([1,2,0,0,0],log[..5]);
+        Check.Equal(b.Name,LocalGuildPackets.Decode(log.AsSpan(5,30)));
+        Check.Equal((byte)2,log[35]);
+        Check.Bytes(earlier[5..],log[62..]);
         Check.Equal(3u,Assets(buyer).Items.Single().Count);
         Check.True((await store.ReadGuildStorageAsync(guild.Id,123,default))!.Items.IsEmpty);
         using var scope=LocalAccountContext.Use(seller.Account);

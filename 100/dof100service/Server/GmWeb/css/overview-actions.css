@@ -8,7 +8,7 @@
     container-type:inline-size;
     background:var(--surface);
     border-radius:9px;
-    padding:clamp(12px,1.2vw,22px);
+    padding:clamp(10px,1vw,18px);
     font-variant-numeric:tabular-nums;
 }
 .gm-overview .oa-line, .gm-overview .oa-meta, .gm-overview .oa-fatigue {
@@ -19,7 +19,7 @@
 .gm-overview .oa-line h2 {
     margin:0 auto 0 0;
     color:var(--text);
-    font-size:clamp(21px,6.2cqi,28px);
+    font-size:clamp(19px,5cqi,24px);
     overflow-wrap:anywhere;
 }
 .gm-overview .oa-online {
@@ -38,7 +38,7 @@
     background:currentColor;
     vertical-align:2px;
 }
-.gm-overview .oa-online.is-online { color:var(--success); }
+.gm-overview .oa-online.is-online, .gm-overview .oa-line:has(.is-online) h2 { color:var(--online); }
 .gm-overview #content .oa-line button {
     background:transparent;
     color:var(--text-muted);
@@ -74,7 +74,7 @@
 .gm-overview #content .oa-meta .arad-metric strong { padding:0; font-size:inherit; color:inherit; white-space:nowrap; }
 .gm-overview #content .oa-meta .arad-glyph { display:none; }
 .gm-overview #content .arad-overview-side .arad-metrics {
-    grid-template-columns:repeat(3,minmax(0,1fr));
+    grid-template-columns:1fr 1fr 1.4fr;
     gap:0;
     border-top:1px solid var(--border);
     padding:12px 0 0;
@@ -82,7 +82,7 @@
 }
 .gm-overview #content .arad-metrics .arad-metric {
     display:grid;
-    grid-template-columns:auto minmax(0,1fr);
+    grid-template-columns:minmax(0,1fr);
     align-items:center;
     gap:4px 5px;
     min-width:0;
@@ -108,11 +108,11 @@
 .gm-overview #content .arad-metrics .arad-metric-value {
     color:var(--text);
     grid-column:1/-1;
-    font-size:clamp(13px,4.2cqi,19px);
+    font-size:clamp(12px,3.9cqi,18px);
 }
 .gm-overview .oa-fatigue {
-    padding:16px 0;
-    font-size:clamp(13px,3.6cqi,16px);
+    padding:10px 0;
+    font-size:13px;
     border-bottom:1px solid var(--border);
 }
 .gm-overview .oa-fatigue progress {
@@ -127,14 +127,14 @@
     border-radius:10px;
 }
 .gm-overview .oa-fatigue progress::-webkit-progress-bar { background:var(--border); }
-.gm-overview .oa-fatigue progress::-webkit-progress-value { background:var(--accent); border-radius:10px; }
-.gm-overview .oa-fatigue progress::-moz-progress-bar { background:var(--accent); }
+.gm-overview .oa-fatigue progress::-webkit-progress-value { background:var(--gm-link); border-radius:10px; }
+.gm-overview .oa-fatigue progress::-moz-progress-bar { background:var(--gm-link); }
 .gm-overview #content .arad-overview-side .gm-progression {
     display:grid;
     grid-template-columns:repeat(2,minmax(0,1fr));
-    gap:clamp(6px,.92vh,11px) clamp(7px,2.5cqi,13px);
+    gap:6px;
     padding:0;
-    margin:16px 0 0;
+    margin:10px 0 0;
     border:none;
     box-shadow:none;
     background:transparent;
@@ -142,20 +142,21 @@
 .gm-overview #content .gm-progression h3 {
     grid-area:1 / 1;
     align-self:start;
-    font-size:clamp(17px,5cqi,22px);
+    font-size:16px;
     margin:0;
 }
 .gm-overview #content .gm-progression h4 {
     grid-column:1/-1;
-    margin:clamp(5px,1vh,12px) 0 0;
+    margin:5px 0 0;
     font-size:clamp(13px,3.6cqi,16px);
     color:var(--text-muted);
     font-weight:500;
 }
-.gm-overview #content .oa-preferences { grid-area:1 / 2; align-self:center; }
+.gm-overview #content .oa-preferences { grid-area:1 / -2; align-self:center; }
 .gm-overview #content .oa-preferences[open] { grid-column:1/-1; }
 .gm-overview #content .oa-preferences summary {
     cursor:pointer;
+    list-style:none;
     text-align:right;
     color:var(--text-muted);
     font-size:13px;
@@ -183,13 +184,13 @@
     justify-content:flex-start;
     align-items:center;
     min-width:0;
-    min-height:clamp(34px,4.8vh,48px);
-    padding:6px clamp(7px,2.5cqi,14px);
-    gap:clamp(5px,2cqi,10px);
+    min-height:35px;
+    padding:5px 9px;
+    gap:5px;
     background:var(--surface-raised);
     border:1px solid var(--border);
     color:var(--text);
-    font-size:clamp(13px,3.9cqi,17px);
+    font-size:14px;
     line-height:1.35;
     border-radius:6px;
     box-shadow:none;
@@ -201,10 +202,20 @@
     border-color:var(--accent-border);
     background:var(--surface-hover);
 }
-.gm-overview #content .arad-overview-side .gm-progression button:not(.danger) .arad-glyph {
-    position:static;
-    color:var(--accent);
-}
-.gm-overview #content .gm-progression .ui-icon { width:clamp(16px,4.9cqi,22px); height:clamp(16px,4.9cqi,22px); }
 .gm-overview #content .gm-progression .arad-metric-label { padding:0; color:inherit; font:inherit; }
-.gm-overview #content .gm-progression .arad-metric-value { margin-left:auto; font-size:inherit; color:var(--accent); }
+.gm-overview #content .gm-progression .arad-metric-value { margin-left:auto; font-size:inherit; color:var(--gm-link); }
+
+.gm-overview #content .arad-overview-side .gm-progression:not(.oa-expanded) .progression-actions .oa-extra { display:none; }
+.gm-overview #content .arad-overview-side .gm-progression button.oa-more {
+    grid-column:1/-1; justify-content:center; background:transparent; color:var(--text-muted);
+}
+@container (min-width:390px) {
+    .gm-overview #content .arad-overview-side .gm-progression { grid-template-columns:repeat(3,minmax(0,1fr)); }
+}
+@container (min-width:550px) {
+    .gm-overview #content .arad-overview-side .gm-progression,
+    .gm-overview #content .oa-preferences div { grid-template-columns:repeat(4,minmax(0,1fr)); }
+}
+@container (min-width:850px) {
+    .gm-overview #content .arad-overview-side .gm-progression { grid-template-columns:repeat(6,minmax(0,1fr)); }
+}

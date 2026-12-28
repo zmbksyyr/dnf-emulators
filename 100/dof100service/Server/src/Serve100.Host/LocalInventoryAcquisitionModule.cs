@@ -17,7 +17,8 @@ public static class LocalInventoryAcquisitionModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var before=context.Session.Snapshot.Get<LocalAssetsSnapshot>();
-            if(before is null)return await inner.HandleAsync(packet,context,token);
+            // C862 是客户端主动要求纠正整份背包，不能用新增物品的增量替代。
+            if(before is null||packet.Opcode==862)return await inner.HandleAsync(packet,context,token);
             // This baseline belongs only to this serial request. No second
             // inventory owner or cross-request delivery cache is introduced.
             var projected=before;

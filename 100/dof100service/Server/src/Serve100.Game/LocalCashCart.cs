@@ -30,6 +30,8 @@ public static class LocalCashCartRules
         {var t=Template(id);return new(t,count,new(t.Kind==LocalItemKind.Stackable?0u:Seed(),t.MaximumDurability));}
         var ordinaryLines=cashLines.Where(row=>row.Ordinary).ToImmutableArray();
         var cashOffers=ordinaryLines.Select(row=>catalog.ResolveCash(character,row.Commodity)).ToImmutableArray();
+        LocalAvatarPresetRules.RequirePurchase(character,before,
+            cashOffers.Where(x=>x.TemplateId==LocalAvatarPresetRules.TicketId).Sum(x=>(long)x.Count));
         // Native basket validation admits at most one character-slot service per checkout.
         if(cashOffers.Count(offer=>offer.CharacterSlot is not null)>1)
             throw new InvalidDataException("Only one character slot expansion is allowed per checkout");

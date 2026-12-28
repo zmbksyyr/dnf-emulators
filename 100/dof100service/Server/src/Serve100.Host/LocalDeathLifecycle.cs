@@ -57,6 +57,27 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
                 if(now.ToUnixTimeSeconds()!=lastBagCheck)
                 {
                     lastBagCheck=now.ToUnixTimeSeconds();
+                    if(LocalTownStaminaModule.Pending(snapshot))
+                    {
+                        await LocalRevivalModule.ProjectionGate(context.Session).WaitAsync(token);
+                        try{await LocalTownStaminaModule.PulseAsync(context,token);}
+                        finally{LocalRevivalModule.ProjectionGate(context.Session).Release();}
+                        snapshot=context.Session.Snapshot;
+                    }
+                    if(LocalRaidTrophyModule.Changed(context.Session,now))
+                    {
+                        await LocalRevivalModule.ProjectionGate(context.Session).WaitAsync(token);
+                        try{await LocalRaidTrophyModule.RefreshAsync(context,0,token);}
+                        finally{LocalRevivalModule.ProjectionGate(context.Session).Release();}
+                        snapshot=context.Session.Snapshot;
+                    }
+                    if(LocalAdventureModule.ConquestDue(context.Session,lastBagCheck))
+                    {
+                        await LocalRevivalModule.ProjectionGate(context.Session).WaitAsync(token);
+                        try{await LocalAdventureModule.ConquestPulseAsync(context,token);}
+                        finally{LocalRevivalModule.ProjectionGate(context.Session).Release();}
+                        snapshot=context.Session.Snapshot;
+                    }
                     if(snapshot.Get<LocalAssetsSnapshot>() is {} bag && LocalInventoryExpiryRules.HasExpiredBag(bag,now))
                     {
                         await LocalRevivalModule.ProjectionGate(context.Session).WaitAsync(token);

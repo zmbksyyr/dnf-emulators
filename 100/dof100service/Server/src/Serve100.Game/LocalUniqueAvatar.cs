@@ -38,17 +38,7 @@ public static class LocalUniqueAvatarRules
             ||r.Ability is <0 or >=255||roll is <0 or >=10000||rewardRoll<0||d.Gauge<=0||before.UniqueAvatarGauge>d.Gauge
             ||d.Rates.Length!=4)throw new InvalidDataException("Invalid unique avatar state or request");
         var state=c.Gameplay.SpecialAssets;LocalSpecialAssetsRules.Validate(state);
-        LocalSpecialAsset Avatar(int slot,byte grade)
-        {
-            var row=state.Items.SingleOrDefault(x=>x.Location==1&&x.Slot==slot)??throw new InvalidDataException("Unique avatar material slot is absent");
-            var input=catalog.Input(row.Template.TemplateId)??throw new InvalidDataException("Unique avatar material resource is absent");
-            if(!input.Allowed||input.Grade!=grade||row.Template.Kind!=LocalSpecialItemKind.Avatar||row.Template.WornSlot>7||row.Template.WornSlot!=input.Template.WornSlot||row.Avatar is null
-                ||row.Attributes.Locked||row.Attributes.ExpiresAt is not null||row.Template.InitialSealed
-                ||row.Template.ResourceExpiration is not null||row.Template.RelativeLifetimeSeconds!=0||row.Template.DailyDeletion
-                ||row.Template.WeeklyDeletionDay is not null||(row.Template.UsableJobs&(1<<c.Job))==0)
-                throw new InvalidDataException("Unique avatar requires unlocked permanent PVF permitted materials");
-            return row;
-        }
+        LocalSpecialAsset Avatar(int slot,byte grade)=>LocalAvatarCraftMaterials.Avatar(c,slot,null,catalog.Input,time,grade);
         var removed=new HashSet<Guid>();LocalSpecialAsset primary;
         if(r.Mode==2)
         {
@@ -72,21 +62,15 @@ public static class LocalUniqueAvatarRules
             ??throw new InvalidDataException("Unique product is not in the selected PVF season");
         var rareInputs=r.Mode==2?state.Items.Where(x=>removed.Contains(x.InstanceId)).ToArray():[primary];
         if(product.Product.Template.WornSlot!=primary.Template.WornSlot||product.IsClone!=rareInputs.Any(x=>catalog.Clone(x.Template.TemplateId))
-            ||rareInputs.Any(x=>!product.Targets.IsEmpty&&!product.Targets.Contains(x.Template.TemplateId))
-            ||!product.Product.Abilities.TryGetValue((byte)r.Ability,out ushort jobs)||(jobs&(1<<c.Job))==0)
+            ||rareInputs.Any(x=>!product.Targets.IsEmpty&&!product.Targets.Contains(x.Template.TemplateId)))
             throw new InvalidDataException("Unique product part, clone type, season material or ability differs from PVF");
+        byte choice=LocalAvatarCraftMaterials.Ability(product.Product,c.Job,r.Ability);
         var debits=ImmutableArray.CreateBuilder<LocalAssetDebit>();
         if(r.Mode!=1)
         {
-            var source=LocalItemRules.All(before).SingleOrDefault(x=>x.Location==0&&x.Slot==r.Material)
-                ??throw new InvalidDataException("Unique crystal source is absent");
+            var source=LocalAvatarCraftMaterials.Source(before,r.Material);
             uint count=r.Mode==2?d.CompoundCount:d.UpgradeCount;
-            if(!LocalItemRules.SameBoxSourceTemplate(source.Template,d.Material)||source.Count<count||source.Attributes.Locked
-                ||c.Level<source.Template.MinimumLevel||(source.Template.UsableJobs&(1<<c.Job))==0
-                ||!LocalItemQuickSlots.OpenInventory(source,before)||!LocalItemRules.OrdinaryNew(source)||!source.Detail.IsEmpty
-                ||source.Attributes.ExpiresAt is {} expiry&&expiry<=time)
-                throw new InvalidDataException("Unique crystal quantity, identity or expiration changed");
-            debits.Add(new(source.InstanceId,count,source));
+            debits.Add(LocalAvatarCraftMaterials.Debit(c,before,source,d.Material,count,time));
         }
         int rate=r.Mode==2?100:d.Rates[r.Mode*2+(before.UniqueAvatarGauge==d.Gauge?1:0)];
         if(rate is <0 or >100)throw new InvalidDataException("Unique PVF probability exceeds percent bounds");
@@ -96,7 +80,7 @@ public static class LocalUniqueAvatarRules
         if(success)
         {
             if(r.Mode!=2)removed.Add(primary.InstanceId);
-            var grant=LocalGiftSpecialRewards.Avatar(product.Product,(byte)r.Ability,DateTimeOffset.FromUnixTimeSeconds(time),seed);
+            var grant=LocalGiftSpecialRewards.Avatar(product.Product,choice,DateTimeOffset.FromUnixTimeSeconds(time),seed);
             if(r.Mode!=2)grant=grant with {Avatar=grant.Avatar! with {Sockets=primary.Avatar!.Sockets,Colors=primary.Avatar.Colors,Option=primary.Avatar.Option}};
             profile=LocalSpecialAssetsRules.PlanGrant(profile with {SpecialAssets=state with {Items=state.Items.Where(x=>!removed.Contains(x.InstanceId)).ToImmutableArray()}},[grant]);
         }

@@ -1,76 +1,113 @@
-// 复用角色总览已加载的背包数据，在同一位置浏览个人仓库和账号金库。
+// 分类共用已加载的 inventory，背包、个人仓库、账号金库分别记住搜索条件。
 (() => {
     "use strict";
     if (window.GmCopy?.active) return;
     const panel = document.querySelector('[data-panel="overview"]');
     const inventory = panel.querySelector(".inventory-manager");
-    const heading = inventory.querySelector(".inventory-heading");
     const nav = document.querySelector(".tool-navigation");
-    function button(text, title, click, glyph) {
-        const el = document.createElement("button");
-        el.type = "button";
-        el.title = title;
-        el.setAttribute("aria-label", title);
-        if (glyph) el.innerHTML = uiIcon(glyph);
-        el.append(text);
-        el.onclick = click;
-        return el;
-    }
-    const spaces = document.createElement("nav");
-    spaces.className = "overview-spaces";
-    spaces.setAttribute("aria-label", "背包与仓库");
-    const filters = inventory.querySelector(".inventory-toolbar");
-    // 仓库和金库已随 inventory 返回。只切换已读物品的范围，不发第二轮请求。
-    const fields = [...filters.querySelectorAll("input,select")];
+    const fields = [...inventory.querySelectorAll(".inventory-toolbar :is(input,select)")];
     const views = new Map();
-    let scope = "bag";
-    function switchSpace(next) {
-        if (next === scope) return;
-        views.set(scope, {mode:inventoryView.mode, group:inventoryView.group, values:fields.map(el => el.value),
-            scroll:inventory.scrollTop});
-        scope = next;
-        const view = views.get(next);
-        const stored = next !== "bag";
-        inventoryView.storage = stored ? next : null;
-        inventoryView.chosen = null;
-        inventoryView.group = stored ? next : view?.group || "all";
-        inventoryView.mode = view?.mode || (stored ? "grid" : "simulation");
-        fields.forEach((el,i) => el.value = view?.values[i] || "");
-        inventory.classList.toggle("overview-storage",stored);
-        document.getElementById("inventory-refresh").textContent = stored ? "刷新" : "刷新背包";
-        for (const tab of spaces.children) {
-            if (tab.dataset.scope === next) tab.setAttribute("aria-current","page");
-            else tab.removeAttribute("aria-current");
-        }
+    const manage = inventoryNode("button","仓库管理","secondary");
+    manage.type = "button";
+    manage.hidden = true;
+    manage.title = "仓库扩容、金币存取及转移";
+    manage.onclick = () => nav.querySelector("[data-tab=cargo]").click();
+    inventory.querySelector(".inventory-heading").append(manage);
+
+    // 角色工作台和背包复用当前角色。只切换可见区，保留搜索、已读数据和原生槽位。
+    const grid = panel.querySelector(".arad-overview-grid");
+    const header = inventoryNode("header", undefined, "wb-inventory-head");
+    const back = inventoryNode("button", "返回角色总览", "wb-back");
+    back.type = "button";
+    const name = inventoryNode("strong");
+    const identity = inventoryNode("span");
+    const receiver = inventoryNode("div", undefined, "wb-inventory-owner");
+    receiver.append(name, identity);
+    header.append(back, inventoryNode("h2", "角色背包"), receiver);
+    inventory.prepend(header);
+    function updateOwner() {
+        const role = window.DNF100GMContext.getCharacter();
+        name.textContent = role?.name || "";
+        identity.textContent = role ? GmTarget.display(role) : "";
+    }
+    function showSection(section) {
+        grid.dataset.section = section;
+        document.getElementById("detail").scrollTop = 0;
         hideItemTooltip();
-        renderInventory();
-        inventory.scrollTop = view?.scroll || 0;
+        if (section === "items") {
+            updateOwner();
+            window.GmRoleData.open();
+            back.focus({preventScroll:true});
+        }
     }
-    for (const [key,name,label,glyph] of [["bag","背包","背包","inventory"],["cargo","仓库","个人仓库","cubes"],["vault","金库","账号金库","cash"]]) {
-        const tab = button(name,label,() => switchSpace(key),glyph);
-        tab.dataset.scope = key;
-        if (key === scope) tab.setAttribute("aria-current","page");
-        spaces.append(tab);
+    grid.dataset.section = "profile";
+    back.onclick = () => {
+        showSection("profile");
+        grid.querySelector(".wb-inventory-open")?.focus({preventScroll:true});
+    };
+    document.addEventListener("dnf100:characters-updated", updateOwner);
+
+    // 手机在原控件上展开筛选、批量工具，选择和检索条件仍归 inventory 管理。
+    const query = document.getElementById("inventory-query");
+    const controls = inventoryNode("div", undefined, "oa-list-controls");
+    query.after(controls);
+    function disclosure(name, label) {
+        const button = inventoryNode("button", label, "secondary");
+        button.type = "button";
+        button.setAttribute("aria-expanded", "false");
+        button.onclick = () => {
+            const open = button.getAttribute("aria-expanded") !== "true";
+            inventory.dataset.tools = open ? name : "";
+            for (const item of controls.children)
+                item.setAttribute("aria-expanded", String(open && item === button));
+        };
+        controls.append(button);
+        return button;
     }
-    heading.prepend(spaces);
+    const filter = disclosure("filter", "筛选");
+    disclosure("actions", "管理");
+    function refreshFilter() {
+        const category = inventoryView.group !== "all" && !inventoryView.storage;
+        const active = category || fields.some(field => field !== query && field.value);
+        filter.textContent = active ? "已筛选" : "筛选";
+    }
+    document.addEventListener("dnf100:inventory-rendered", refreshFilter);
+    refreshFilter();
+    window.GmOverview = {
+        showSection,
+        choose(group) {
+            const storage = group === "cargo" || group === "vault" ? group : null;
+            if (inventoryView.storage !== storage) {
+                views.set(inventoryView.storage, fields.map(el => el.value));
+                const next = views.get(storage);
+                fields.forEach((el,i) => el.value = next?.[i] ?? "");
+                inventoryView.storage = storage;
+                inventory.classList.toggle("overview-storage", !!storage);
+                manage.hidden = !storage;
+                document.getElementById("inventory-refresh").textContent = storage ? "刷新" : "刷新背包";
+            }
+            inventoryView.group = group;
+            inventoryView.chosen = null;
+            hideItemTooltip();
+        }
+    };
     let owner;
     document.addEventListener("dnf100:character-selected", () => {
+        updateOwner();
         const next = window.DNF100GMContext.getCharacter()?.id;
         if (owner === next) return;
         owner = next;
         views.clear();
         fields.forEach(el => el.value = "");
     });
-    document.addEventListener("dnf100:inventory-rendered", () => {
-        for (const tab of spaces.children) {
-            if (tab.dataset.scope === "bag") continue;
-            const count = inventoryView.rows.filter(row => inventoryGroup(row) === tab.dataset.scope).length;
-            tab.dataset.count = inventoryView.loading || inventoryView.error ? "" : count;
-        }
-    });
     function sync() {
         document.body.classList.toggle("gm-overview", !panel.hidden);
     }
-    nav.addEventListener("click", event => { if (event.target.closest("[data-tab]")) sync(); });
+    nav.addEventListener("click", event => {
+        const button = event.target.closest("[data-tab]");
+        if (!button) return;
+        if (grid.dataset.section === "items") showSection("profile");
+        sync();
+    });
     sync();
 })();

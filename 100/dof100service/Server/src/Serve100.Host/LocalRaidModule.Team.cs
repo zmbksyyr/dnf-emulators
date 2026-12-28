@@ -93,7 +93,7 @@ public static partial class LocalRaidModule
                 }
                 if(members.Any(p=>!p.Live))return false;
                 paid=await store.AdmitRaidAsync(team.State,inputs,token);
-                team.State=team.State with {Timer=LocalRaidTimer.Begin(time)};
+                team.State=team.State with {Timer=LocalRaidTimer.Begin(time),PaidEntry=LocalRaid.Ticket(team.State)};
                 return true;
             }
             catch(Exception e) when(e is InvalidDataException or LocalEntryPersistenceException or LocalEntryLeaseException)
@@ -168,6 +168,7 @@ public static partial class LocalRaidModule
                         await Area(p);
                     if(raid.Classic is not {Prey:true})
                         await LocalRaidCardsModule.StageAsync(p.Context,0,mail,CancellationToken.None);
+                    else if(raid.Finished)await LocalRaidTrophyModule.RefreshAsync(p.Context,0,CancellationToken.None);
                     if(raid.Classic!=null&&snapshot.Get<LocalAccountSnapshot>() is {} recipient)
                         await LocalCommerceModule.ProjectMailAlarmAsync(p.Context,0,recipient,CancellationToken.None);
                 }

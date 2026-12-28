@@ -57,7 +57,7 @@
                 const count = input("number", item.count, {min:"1", max:"1000000", required:true});
                 count.setAttribute("aria-label", item.name + "数量");
                 count.oninput = () => { item.count = count.valueAsNumber; };
-                line.append(createItemIcon(item.id, 0), name, count, button("×", () => { items.splice(index, 1); dirty = true; draw(); }));
+                line.append(createItemIcon(item.id, item.rarity, name), name, count, button("×", () => { items.splice(index, 1); dirty = true; draw(); }));
                 return line;
             }));
             if (!items.length) chosen.append(el("p", "gm-paged-empty", "还没有附件，在上面搜索物品添加"));
@@ -79,7 +79,7 @@
                     dirty = true;
                     draw();
                 }, "gm-gift-option");
-                add.append(createItemIcon(item.id, 0), el("span", "gm-row-name rarity-" + (item.rarity ?? 0), item.name), el("small", "", "#" + item.id));
+                add.append(createItemIcon(item.id, item.rarity), el("span", "gm-row-name rarity-" + (item.rarity ?? 0), item.name), el("small", "", "#" + item.id));
                 return add;
             }));
             if (!reply.length) found.append(el("p", "gm-paged-empty", "没有找到物品"));

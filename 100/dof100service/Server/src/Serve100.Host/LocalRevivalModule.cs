@@ -17,6 +17,12 @@ public static class LocalRevivalModule
         var registered=new HashSet<RouteKey>();
         foreach(var route in inner)yield return route.Key.Transport==TransportKind.Game
             ?Register(route.Key,new SerializedHandler(route.Key.Opcode==35?new RecoveryHandler(route.Value,quests):route.Value)):Register(route.Key,route.Value);
+        var rest=new RouteKey(TransportKind.Game,PacketDirection.ClientToServer,1,9);
+        if(registered.Add(rest))
+        {
+            BodyProbes.Register(9,new ParseBodyProbe(body=>LocalTownStaminaModule.Read(body)));
+            yield return new(rest,new SerializedHandler(new LocalTownStaminaModule()));
+        }
         foreach(ushort opcode in new ushort[]{40,41,42,132})
         {
             var key=new RouteKey(TransportKind.Game,PacketDirection.ClientToServer,1,opcode);
@@ -35,7 +41,18 @@ public static class LocalRevivalModule
     private sealed class SerializedHandler(IFrameHandler handler) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
-        {var gate=ProjectionGate(context.Session);await gate.WaitAsync(token);try{return await handler.HandleAsync(packet,context,token);}finally{gate.Release();}}
+        {
+            var gate=ProjectionGate(context.Session);
+            await gate.WaitAsync(token);
+            try
+            {
+                var result=await handler.HandleAsync(packet,context,token);
+                if(packet.Opcode is 120 or 143&&result.Outcome is "LocalEntryTownReady" or "LocalEntryOculusReady")
+                    await LocalTownStaminaModule.LoginAsync(context,packet.Sequence,token);
+                return result;
+            }
+            finally{gate.Release();}
+        }
     }
     private sealed class RecoveryHandler(IFrameHandler inner,ILocalQuestCatalog? quests) : IFrameHandler
     {

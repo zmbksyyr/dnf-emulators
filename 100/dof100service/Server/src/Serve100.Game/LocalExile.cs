@@ -71,6 +71,7 @@ public sealed record LocalExileState(Guid Owner,long Epoch,ushort CharacterId,lo
     public Guid ActiveRun {get;init;}
     public uint ActiveDungeon {get;init;}
     public uint SelectedDungeon {get;init;}
+    public bool SelectorPrepared {get;init;}
     // 从正式开打（倒计时结束）到终图清除的毫秒数，N1948 state3 带给结算界面。
     public int ClearMilliseconds {get;init;}
     // 终图奖励已处理（发放、次数用完或背包放不下都算），Rewards 是结算界面要展示的内容。
@@ -231,8 +232,12 @@ public sealed class LocalExileExecutor(LocalExileRules? rules,ICommandExecutor i
                 return current?Done("Ticked",state):Reject("NoParty");
             case LocalExileSelectCommand select:
                 if(!current)return Reject("NoParty");
-                if(dungeon.Phase!=LocalDungeonPhase.Idle||!state!.Selectable(select.Dungeon))return Reject("Node");
-                return Done("Selected",state with {SelectedDungeon=select.Dungeon});
+                // C15(0) 从等候区打开选图，随后可先确认目标，也可直接 C16。
+                // 选图状态由本场持有，不创建会阻塞节点入场的普通副本 Selecting。
+                if(dungeon.Phase!=LocalDungeonPhase.Idle||!(select.Dungeon==0
+                    ?state!.Nodes.Any(n=>state.Selectable(n.Dungeon)):state!.Selectable(select.Dungeon)))return Reject("Node");
+                return Done(select.Dungeon!=0&&state.SelectorPrepared?"SelectionAcknowledged":"Selected",
+                    state with {SelectedDungeon=select.Dungeon,SelectorPrepared=true});
             case LocalExileEnterCommand enter:
             {
                 if(!current)return Reject("NoParty");
@@ -276,7 +281,8 @@ public sealed class LocalExileExecutor(LocalExileRules? rules,ICommandExecutor i
                 if(dungeon.Phase!=LocalDungeonPhase.Idle)return Reject("Scene");
                 // 成品服通关回城即解散队伍；失败后仍留在队伍里，可以重新开始。
                 return Done("Closed",state with {Owner=state.Phase==LocalExilePhase.MovieClosed?Guid.Empty:state.Owner,Phase=LocalExilePhase.Recruiting,Nodes=state.Nodes.Select(n=>n with {Role=0,Cleared=false}).ToImmutableArray(),
-                    Challenge=Guid.Empty,StartedAtUnixMilliseconds=0,ClearMilliseconds=0,ActiveRun=Guid.Empty,ActiveDungeon=0,Rewarded=false,Rewards=[]});
+                    Challenge=Guid.Empty,StartedAtUnixMilliseconds=0,ClearMilliseconds=0,ActiveRun=Guid.Empty,ActiveDungeon=0,
+                    SelectedDungeon=0,SelectorPrepared=false,Rewarded=false,Rewards=[]});
         }
         return Reject("Command");
 
@@ -295,8 +301,8 @@ public sealed class LocalExileExecutor(LocalExileRules? rules,ICommandExecutor i
             if(party is not null)run=party.Share(run);
             // A direct C16 has not yet prepared the leader's loading scene via C15/N27.
             var entry=new LocalDungeonOutcome(LocalDungeonStatus.EntryStarted,account,run,true)
-                {ActorSpace=party is null?actors.Next:null,PrepareSelector=party is null&&before.SelectedDungeon!=target};
-            return Done("Entered",before with {ActiveRun=run.RunId,ActiveDungeon=definition.Id,SelectedDungeon=0},entry);
+                {ActorSpace=party is null?actors.Next:null,PrepareSelector=party is null&&!before.SelectorPrepared};
+            return Done("Entered",before with {ActiveRun=run.RunId,ActiveDungeon=definition.Id,SelectedDungeon=0,SelectorPrepared=false},entry);
         }
         string? Refusal(LocalAssetsSnapshot assets,LocalExileState candidate,out bool prepaid)
         {

@@ -99,7 +99,7 @@ internal sealed partial class GmRoleArchive(SqliteConnection db,SqliteTransactio
         "Quests" or "QuestTicketCooldowns"=>"quests",
         "Mailbox" or "MailSendQuota"=>"mail",
         "GoldExpansion"=>"wallet",
-        "AuraSkinUnlocked"=>"avatar","PetSkinUnlocked"=>"pet",
+        "AuraSkinUnlocked" or "AvatarPresets"=>"avatar","PetSkinUnlocked"=>"pet",
         "FatigueItemUses"=>"dungeon",
         "SharedMaterialImports"=>"extra",
         _=>"extra"

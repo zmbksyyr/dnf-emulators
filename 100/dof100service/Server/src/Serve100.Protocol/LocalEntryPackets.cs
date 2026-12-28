@@ -80,6 +80,7 @@ public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte L
     public uint AdventureLevel {get;init;}
     public string AdventureName {get;init;}="";
     public IReadOnlyList<LocalTalismanView> Talismans {get;init;}=[];
+    public uint CloneTitle {get;init;}
     // 九个符文孔依次对应护石槽 34..36，每枚护石三个；0 表示空孔。
     public IReadOnlyList<uint> SocketedRunes {get;init;}=[];
     // 100CN 20261218-022507 / conn9 N2 247,727 and N37 277..405.
@@ -630,7 +631,7 @@ public static partial class LocalEntryPackets
         // 装备行之后依次是 U32 克隆称号、U8 符文数量及各 U32 符文模板。
         int runes=character.SocketedRunes.Count;
         while(runes>0&&character.SocketedRunes[runes-1]==0)runes--;
-        writer.U32(0).U8(checked((byte)runes));
+        writer.U32(character.CloneTitle).U8(checked((byte)runes));
         for(int i=0;i<runes;i++)writer.U32(character.SocketedRunes[i]);
         writer.U8(0); // 0340B21F：符文之后的附加行数。
         // 0376AA50 → 03769BE0 仅在 Mode1 读取技能和登记行数。部位由 N1360/1361 按当前实例位置恢复。

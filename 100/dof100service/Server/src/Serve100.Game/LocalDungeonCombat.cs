@@ -166,6 +166,7 @@ public static partial class LocalDungeonCombatRules
     {
         ushort first=LocalDungeonNavigation.ActorBase(run with {Room=room});
         return room.Monsters.Select((m,i)=>(m,i)).All(row=>!row.m.BlocksRoom||run.DeadActors.Contains(checked((ushort)(first+row.i)))
+            ||LocalOperationHope.Controller(run.Definition,row.m)
             ||run.Gate==37&&LocalGuildDungeon.Removed(run,room,row.m.Code));
     }
     // 战斗提交和战令复核都从本次死亡前后的演员集合推导，不以收据里的结果作判断依据。
@@ -628,15 +629,13 @@ public static partial class LocalDungeonCombatRules
         if(run.Definition is not {} definition)throw new InvalidDataException("Uncredited cleanup is outside the boss room");
         if(room.X!=definition.BossX||room.Y!=definition.BossY)
         {
-            // 代号：希望的 QuestClearCheck 在目标清完后执行 GET OUT，不发奖励。
-            // 只提交本房生成的检查器退场，普通怪仍由 RoomCleared 逐一核对。
+            // 希望的控制器若上报 GET OUT，只提交本房生成位的无奖励退场。
             if(definition is {Id:LocalOperationHope.Dungeon,Hope:not null}
                 &&endingReport is {ReportedOwnerKey:ushort.MaxValue,CompleteBody.Length:74} hope
                 &&hope.ActorKey==cleanupActor&&BodyMatches(hope)&&hope.CompleteBody[68]==7)
             {
                 int index=cleanupActor-LocalDungeonNavigation.ActorBase(run with {Room=room});
-                if(index>=0&&index<room.Monsters.Length
-                    &&room.Monsters[index] is {Type:0,Code:109006519 or 109006520 or 109006521 or 109006522})
+                if(index>=0&&index<room.Monsters.Length&&LocalOperationHope.Controller(definition,room.Monsters[index]))
                     return cleanupActor;
             }
             // 第一次觉醒剧情副本(7123)：客户端切到剧情/过场层时，会用零行 owner=FFFF
@@ -1032,6 +1031,8 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         if(!LocalChaosStory.AllowDeath(run,room,index,report))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Actor does not belong to the current Aventus battle or ending");
         var monster=room.Monsters[index];
+        if(LocalOperationHope.Controller(run.Definition,monster)&&!LocalDungeonCombatRules.IsBossCleanupReport(report,monster))
+            return Result(LocalDungeonCombatStatus.Rejected,actor,"Operation Hope controller is not a combat target");
         bool controller=run.Gate==LocalSirocoRun.Gate&&LocalSirocoDamage.Removal(run.Definition!.Id,monster,report);
         if(controller&&run.SirocoDamage!=LocalSirocoDamage.Lethal)
         {

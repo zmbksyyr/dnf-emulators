@@ -10,7 +10,7 @@ if(!u.ok||d?.notImplemented===true||d?.success===false||d?.ok===false||d?.error)
 if(n&&(!d||typeof d!=="object"||!Object.keys(d).length))throw Error("服务端未返回操作结果。");
 if(n&&e.endsWith("/stackable-mail")&&d.queued!==true&&!["Granted","Replay","Queued"].includes(d.status))
     throw Error("物品邮件回执不完整。");
-return a&&window.GmOperationActivity.finish(a,d.queued===true||d.status==="Queued"?"queued":"success",d.message||"服务端已确认操作完成。"),d}catch(r){const u=n&&!r.notImplemented&&(!r.confirmed||r.httpStatus>=500||r.httpStatus===408);throw u?r.message="未能确认操作结果，请先刷新核对，再重试相同操作；不要重复创建新操作。"+(r.confirmed?r.message:""):r.name==="AbortError"?r.message="读取超时，请稍后刷新重试。":r.confirmed||(r.message="连接暂时中断，请检查本地服务后重试。"),a&&window.GmOperationActivity.finish(a,u?"unknown":"error",r.message),r}finally{clearTimeout(i),a&&lock()}}function message(e,t="success",o,n){t===!0&&(t="error"),typeof e=="string"&&e.startsWith("未能确认操作结果")&&(t="warning",o="结果未确认"),$("#message").textContent=e,notifyMessage(e,t,o,n)}function lock(){const e=busy||!!window.GmOperationActivity?.pending();document.querySelectorAll(".write").forEach(t=>t.disabled=!onlineAdminReady||e||!selected),document.querySelectorAll(".account-characters button").forEach(t=>t.disabled=e),window.updateEquipmentControls?.(),window.updateMailControls?.(),window.updateInventoryControls?.(),e&&document.querySelectorAll(".write").forEach(t=>t.disabled=!0),document.querySelectorAll("[data-admin-write]:not(#eo-save)").forEach(t=>{const issue=GmTarget.issue(selected);
+return a&&window.GmOperationActivity.finish(a,d.queued===true||d.status==="Queued"?"queued":"success",d.message||"服务端已确认操作完成。"),d}catch(r){const u=n&&!r.notImplemented&&(!r.confirmed||r.httpStatus>=500||r.httpStatus===408);throw u?r.message="未能确认操作结果，请先刷新核对，再重试相同操作；不要重复创建新操作。"+(r.confirmed?r.message:""):r.name==="AbortError"?r.message="读取超时，请稍后刷新重试。":r.confirmed||(r.message="连接暂时中断，请检查本地服务后重试。"),a&&window.GmOperationActivity.finish(a,u?"unknown":"error",r.message),r}finally{clearTimeout(i),a&&lock()}}function message(e,t="success",o,n){t===!0&&(t="error"),typeof e=="string"&&e.startsWith("未能确认操作结果")&&(t="warning",o="结果未确认"),$("#message").textContent=e,notifyMessage(e,t,o,n)}function lock(){const e=busy||!!window.GmOperationActivity?.pending();document.querySelectorAll(".write").forEach(t=>t.disabled=!onlineAdminReady||e||!selected),document.querySelectorAll(".account-characters button").forEach(t=>t.disabled=e),window.updateEquipmentControls?.(),window.updateMailControls?.(),window.updateInventoryControls?.(),window.GmSend?.syncLock?.(),e&&document.querySelectorAll(".write").forEach(t=>t.disabled=!0),document.querySelectorAll("[data-admin-write]:not(#eo-save)").forEach(t=>{const issue=GmTarget.issue(selected);
 if(issue){t.disabled=true;t.title=issue}else t.removeAttribute("title")}),document.dispatchEvent(new Event("dnf100:state-changed"))}
 // 新服务一次读取角色与账号；旧版本回退两条接口，不再为每个角色分别加载完整任务进度。
 let legacyRoster = !!window.GmCopy?.active;
@@ -65,9 +65,10 @@ window.GmRoleData = (() => {
             progressDirty = false;
             window.GmRoleData.loadProgress();
         }
-        if (overview || !$("[data-panel=wardrobe]").hidden) {
+        const bagOpen = overview && (window.GmCopy?.active || $(".arad-overview-grid")?.dataset.section === "items");
+        if (bagOpen || !$("[data-panel=wardrobe]").hidden) {
             if (inventoryView.dirty) return loadInventory(quiet);
-            if (overview && inventoryView.needsRender) renderInventory();
+            if (bagOpen && inventoryView.needsRender) renderInventory();
         }
     }
     function refreshAssets(quiet = true) {

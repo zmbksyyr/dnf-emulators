@@ -101,12 +101,13 @@ public static class LocalMercenaryCatalog
             try{granted.PrepareGm(id);}catch(InvalidDataException){}
             if(granted.GetGm(id) is {} box&&LocalItemRules.ValidTemplate(box))gabriel[id]=box;
         }
+        var challenges=ReadChallenges(Read("etc/adventurersystem/adventurechallenge.etc"));
         return new(pool.ToImmutable(),weights,Four(mercenary,"duplicate to grow capsule"),power,experience,
             levelPower,Positive(Section(data,"grow capsule"),"max stackable"),Positive(mercenary,"weekly gold pick count"),
             Price("gold_10",11),Price("ruby_1",1),Price("ruby_10",11),
             Positive(Section(data,"adventure token reward"),"connect"),Positive(matches[0],"max shop point"),ruby[0][2],ruby[0][3])
             {Ruby=template,Shop=shelf.ToImmutable(),GabrielItems=gabriel.ToImmutable(),Squad=squad,
-                Challenges=ReadChallenges(Read("etc/adventurersystem/adventurechallenge.etc"))};
+                Conquest=LocalConquestResources.Load(resources,data,granted,challenges),Challenges=challenges};
     }
     private static LocalSquadCatalog SquadCatalog(PvfResourceProvider resources,string data,string thresholds)
     {

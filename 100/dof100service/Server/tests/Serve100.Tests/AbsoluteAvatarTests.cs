@@ -55,14 +55,14 @@ internal static class AbsoluteAvatarTests
         Check.Throws<ProtocolException>(()=>LocalAbsoluteAvatarPackets.Read(raw[..^1]));
         changed=(byte[])raw.Clone();changed[22]=9;Check.Throws<ProtocolException>(()=>LocalAbsoluteAvatarPackets.Read(changed));
         changed=(byte[])raw.Clone();changed[30]=0;Check.Throws<ProtocolException>(()=>LocalAbsoluteAvatarPackets.Read(changed));
-        Check.Bytes([0,0,0],LocalAbsoluteAvatarPackets.Rejected());return Task.CompletedTask;
+        Check.Bytes([0,17,0],LocalAbsoluteAvatarPackets.Rejected());return Task.CompletedTask;
     }
-    private static async Task<(QuestCinematicTests.Fixture,Catalog)> Create(byte count=4,byte grade=2)
+    private static async Task<(QuestCinematicTests.Fixture,Catalog)> Create(byte count=4,byte grade=2,uint sourceCount=3)
     {
         var f=await QuestCinematicTests.Fixture.Create("absolute-avatar");var catalog=new Catalog(count,grade);var c=f.Account.Selected!;
         var grants=catalog.Inputs.Values.Select(x=>LocalGiftSpecialRewards.Avatar(Catalog.Product(x.Template),4,DateTimeOffset.UtcNow,1234567)).ToImmutableArray();
         var profile=LocalSpecialAssetsRules.PlanGrant(c.Gameplay,grants);
-        var assets=LocalAssetsRules.PlanGrant(f.Account,f.Assets,LocalGiftBoxRules.Grant(catalog.Source,3,DateTimeOffset.UtcNow));
+        var assets=LocalAssetsRules.PlanGrant(f.Account,f.Assets,LocalGiftBoxRules.Grant(catalog.Source,sourceCount,DateTimeOffset.UtcNow));
         // Exercise the inventory source used by the wire vector; acquisition now prefers quick slots.
         assets=assets with {Items=assets.Items.Select(x=>x with {Slot=65}).ToImmutableArray()};
         using var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,c with {Gameplay=profile},assets,default);
@@ -117,7 +117,7 @@ internal static class AbsoluteAvatarTests
     }
     private static async Task Tcp()
     {
-        var(f,c)=await Create();using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var(f,c)=await Create(sourceCount:1);using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var owner=new GameSession(8,new Bootstrap(f,new LocalAbsoluteAvatarExecutor(f.Store,c,new FoundationExecutor(),()=>1234569)));
         await f.Reconnect(owner.Id);await owner.SubmitAsync(new ObserveFrameCommand("AbsoluteBoot"));
         await using var server=new TcpServer(new(){ChannelPort=0,GamePort=0},new RouteRegistry(LocalAbsoluteAvatarModule.Routes((_,_,_)=>{})),new MemorySink(),NullLogger.Instance,()=>owner);
@@ -127,10 +127,16 @@ internal static class AbsoluteAvatarTests
         var ack=(await LocalEntryTests.ReadExpected(socket,1,1113,1113)).Body;Check.Equal(55,ack.Length);Check.Equal((byte)1,ack[0]);
         await LocalEntryTests.ReadExpected(socket,0,13,1113);var bag=(await LocalEntryTests.ReadExpected(socket,0,13,1113)).Body;
         Check.Equal(0,BinaryPrimitives.ReadInt32LittleEndian(bag.AsSpan(11)));string committed=f.Facts();
-        await LocalEntryTests.Send(socket,1113,body,1113);Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,1113,1113)).Body);
+        await LocalEntryTests.Send(socket,1113,body,1113);Check.Bytes([0,17,0],(await LocalEntryTests.ReadExpected(socket,1,1113,1113)).Body);
         await LocalEntryTests.ReadExpected(socket,0,13,1113);await LocalEntryTests.ReadExpected(socket,0,13,1113);Check.Equal(committed,f.Facts());
         f.Account=owner.Snapshot.Get<LocalAccountSnapshot>()!;f.Assets=owner.Snapshot.Get<LocalAssetsSnapshot>()!;
-        Check.Equal(2u,f.Assets.Items.Single().Count);await f.Reconnect(Guid.NewGuid());Check.Equal(300u,f.Account.Selected!.Gameplay.SpecialAssets.Items.Single().Template.TemplateId);
+        Check.True(f.Assets.Items.IsEmpty);
+        var changed=body.ToArray();changed[20]=3;
+        await LocalEntryTests.Send(socket,1113,changed,1113);
+        Check.Bytes([0,17,0],(await LocalEntryTests.ReadExpected(socket,1,1113,1113)).Body);
+        await LocalEntryTests.ReadExpected(socket,0,488,1113);
+        Check.Equal(committed,f.Facts());
+        await f.Reconnect(Guid.NewGuid());Check.Equal(300u,f.Account.Selected!.Gameplay.SpecialAssets.Items.Single().Template.TemplateId);
     }
     private static async Task PerfectSwordman()
     {

@@ -12,7 +12,7 @@
 #gm-batch .gm-batch-head { border-bottom: 1px solid var(--border); padding: 13px 20px; gap: 18px; }
 #gm-batch .gm-batch-head h2 { margin: 0; font-size: 18px; white-space: nowrap; }
 #gm-batch #batch-target { font-size: 14px; color: var(--text-muted); overflow-wrap: anywhere; }
-#gm-batch #batch-close { margin-left: auto; font-size: 20px; line-height: 18px; }
+#gm-batch #batch-close { margin-left: auto; font-size: 14px; line-height: 18px; }
 #gm-batch .gm-batch-body { display: grid; grid-template-columns: 245px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); flex: 1; min-height: 0; }
 #gm-batch section {
     display: flex; flex-direction: column; gap: 12px; overflow: auto;
@@ -35,7 +35,7 @@
 #batch-list .gm-preset-load { flex: 1; min-width: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; }
 #batch-list .gm-preset-load strong { font-weight: 550; }
 #batch-list .gm-preset-load small { display: block; margin-top: 5px; font-size: 13px; }
-#batch-list .gm-star { font-size: 19px; line-height: 1; color: var(--text-muted); }
+#batch-list .gm-star { font-size: 13px; line-height: 1; color: var(--text-muted); }
 #batch-list .gm-star[aria-pressed=true] { color: var(--accent); }
 #gm-batch .gm-batch-editor .gm-batch-line { flex-wrap: wrap; }
 #gm-batch .gm-batch-editor :is(#batch-code,#batch-name) { flex: 1 1 150px; width: auto; }

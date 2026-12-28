@@ -5,7 +5,7 @@ namespace Serve100.Game;
 
 // 活动 2615“每周任务”，规则来自 PVF chn_weeklymissionrenewal.etc。没有成品服抓包，推断见 Docs/Modules/WeeklyMission.md。
 public enum LocalWeeklyMissionStatus { Unchanged,Changed,Invalid }
-public sealed record LocalWeeklyMissionCommand(int Grade) : SessionCommand;
+public sealed record LocalWeeklyMissionCommand(int Grade,long? ShownWeek=null,ushort? ShownCharacter=null) : SessionCommand;
 public sealed record LocalWeeklyMissionQuery : SessionCommand;
 public sealed record LocalWeeklyMissionOutcome(LocalWeeklyMissionStatus Result,LocalAccountSnapshot Account,LocalWeeklyMissionState State,
     LocalAssetsSnapshot? Assets=null,string? Reason=null) : IModuleOutcome
@@ -152,6 +152,8 @@ public sealed class LocalWeeklyMissionExecutor(ILocalWeeklyMissionStore store,IL
             state=await store.ReadWeeklyMissionAsync(account,token);
             if(command is not LocalWeeklyMissionCommand request)
                 return new("LocalWeeklyMission",new LocalWeeklyMissionOutcome(LocalWeeklyMissionStatus.Unchanged,account,state));
+            if(request.ShownWeek is {} week&&week!=state.Week||request.ShownCharacter is {} id&&id!=character.Id)
+                return Invalid("Weekly mission view has changed");
             var plan=LocalWeeklyMissionPlan.Create(state,character,request.Grade);
             var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
             if(assets is null||!assets.Current(account))assets=await inventory.ReadAssetsAsync(account,token);

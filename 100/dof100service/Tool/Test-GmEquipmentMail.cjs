@@ -67,7 +67,7 @@ async function main() {
     assert.equal(env.GmSendEquipment.typeLabel('hat avatar'), '时装·帽子');
     assert.equal(env.GmSendEquipment.typeLabel('aurora avatar'), '时装·光环装扮');
     const give = env.GmSendEquipment.actions(weapon, () => 1).children[0];
-    assert.equal(give.textContent, '发放…');
+    assert.equal(give.textContent, '发送…');
     give.onclick();
     assert.equal(send.disabled, true, 'wait for template check');
     await flush();
@@ -208,6 +208,24 @@ async function main() {
     assert.equal(writes.at(-1).route,'characters/2/talisman');
     assert.equal(writes.at(-1).body.value,12);
     assert.equal(writes.length,expected + 8);
+    // 入包超时后取消勾选，也必须续发原入包请求，不能改走邮件造成重复。
+    env.window.GmSend = {autoBag: () => true, capacityError: () => false};
+    env.onlineMailReady = true;
+    template = {...detail, grant:'mail', maximumCount:9, amplifyRefusal:null};
+    await open({}, 1);
+    failOnce = true;
+    const beforePending = writes.length;
+    await submit();
+    assert.equal(writes.at(-1).route,'characters/2/manage-items');
+    const pendingBagId = writes.at(-1).body.requestId;
+    assert.ok(pendingBagId);
+    env.GmSend.autoBag = () => false;
+    env.updateEquipmentControls();
+    await submit();
+    assert.equal(writes.at(-1).route,'characters/2/manage-items');
+    assert.equal(writes.at(-1).body.requestId,pendingBagId);
+    assert.equal(writes.length,beforePending + 2);
+    assert(!writes.slice(beforePending).some(w => w.route.endsWith('equipment-mail')));
     console.log('GM equipment mail UI: PASS');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

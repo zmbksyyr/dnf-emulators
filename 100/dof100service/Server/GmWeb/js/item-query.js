@@ -63,7 +63,11 @@
         matchesEl.hidden = false;
         matchesEl.append(node("span", null, "匹配到多个物品，点击切换："));
         for (const match of list) {
-            const btn = node("button", "iq-match" + (Number(match.id) === Number(activeId) ? " active" : ""), match.name + " #" + match.id);
+            const btn = node("button", "iq-match" + (Number(match.id) === Number(activeId) ? " active" : ""));
+            const label = node("span", null, match.name);
+            const icon = createItemIcon(match.id, match.rarity, label);
+            icon.tabIndex = -1;
+            btn.append(icon, label, " #" + match.id);
             btn.type = "button";
             btn.onclick = () => { if (!busy) search(String(match.id), true); };
             matchesEl.append(btn);
@@ -76,7 +80,8 @@
         summaryEl.className = "iq-summary";
         summaryEl.replaceChildren();
         const head = node("span", "iq-sum-item");
-        head.append(node("strong", null, item.name || ("物品 #" + item.id)), node("span", "iq-sum-meta", "ID " + item.id));
+        const name = node("strong", null, item.name || ("物品 #" + item.id));
+        head.append(createItemIcon(item.id, item.rarity, name), name, node("span", "iq-sum-meta", "ID " + item.id));
         summaryEl.append(head);
         summaryEl.append(
             sumItem("持有角色", summary.characters),

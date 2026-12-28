@@ -44,10 +44,15 @@ async function check(browser){
         return file.startsWith(root+path.sep)&&fs.existsSync(file)?route.fulfill({path:file}):route.fulfill({status:404,body:""});
     });
     const el=sel=>page.locator(sel);
+    const openArt=async()=>{
+        await el(".vb-more button").click();
+        await page.getByRole("menuitem",{name:/本机贴图|选择客户端/}).click();
+    };
     await page.goto(base+"/#inventory");
+    await el(".wb-inventory-open").click();
     await page.waitForFunction(()=>inventoryView.rows.length>0&&!inventoryView.loading);
     await el("[data-inventory-view=simulation]").click();
-    await el("#gm-art-open").click();
+    await openArt();
     await el("#gm-art-files").setInputFiles(packs,{timeout:30000});
     await page.waitForFunction(()=>document.querySelector("#gm-art-open").dataset.state==="ok");
     await el("#gm-art-dialog header button").click();
@@ -58,7 +63,7 @@ async function check(browser){
             ["forest","cargo-title","cargo-lock"].every(name=>getComputedStyle(root).getPropertyValue("--dnf-"+name).includes("blob:"));
     });
     await verify();
-    await el("#gm-art-open").click();
+    await openArt();
     await page.waitForFunction(()=>document.querySelector("#gm-art-meter").value>0);
     const stats=async()=>el("#gm-art-usage").textContent();
     console.log("local PNG",await stats());
@@ -66,14 +71,14 @@ async function check(browser){
     await page.waitForFunction(()=>!document.querySelector("#gm-art-choose").disabled);
     await el("#gm-art-dialog header button").click();
     await verify();
-    await el("#gm-art-open").click();
+    await openArt();
     await page.waitForFunction(()=>/命中 [1-9]/.test(document.querySelector("#gm-art-usage").textContent));
     console.log("reopen",await stats());
     await el("#gm-art-reindex").click();
     await page.waitForFunction(()=>document.querySelector("#gm-art-info").textContent==="本机贴图索引已更新。");
     await el("#gm-art-dialog header button").click();
     await verify();
-    await el("#gm-art-open").click();
+    await openArt();
     await el("#gm-art-limit").selectOption("0");
     await page.waitForFunction(()=>document.querySelector("#gm-art-meter").value===0);
     assert.deepEqual(errors,[]);

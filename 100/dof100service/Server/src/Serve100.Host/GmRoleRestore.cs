@@ -248,7 +248,7 @@ internal sealed partial class GmRoleArchive
         if(node is JsonObject o)
         {
             foreach(string key in o.Select(p=>p.Key).ToArray())
-                if(key is "InstanceId" or "DetailId"&&o[key] is JsonValue v)o[key]=NewId(v.GetValue<string>());
+                if(key is "InstanceId" or "DetailId" or "AppearanceId"&&o[key] is JsonValue v)o[key]=NewId(v.GetValue<string>());
                 else if(o[key] is JsonObject or JsonArray)Rekey(o[key]!);
         }
         else if(node is JsonArray a)foreach(var child in a)if(child is JsonObject or JsonArray)Rekey(child);

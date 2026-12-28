@@ -84,7 +84,7 @@ async function check(browser) {
     await el('#send-type').selectOption('artifact red');
     const livePet=el('#stack-results tr[data-item-id="202"]');
     await livePet.locator('.stack-quantity').fill('2');
-    await livePet.getByRole('button',{name:'发放…'}).click();
+    await livePet.getByRole('button',{name:'发送…'}).click();
     await el('#equipment-send').filter({hasText:'确认放入宠物栏'}).waitFor();
     assert.equal(writes.length,0);
     assert(!reads.some(r => r.key === 'skin-cards'));
@@ -128,7 +128,7 @@ async function check(browser) {
     await el('#send-type').selectOption('hat avatar');
     const row = el('#stack-results tr[data-item-id="254"]');
     await row.locator('.stack-quantity').fill('2');
-    await row.getByRole('button',{name:'发放…'}).click();
+    await row.getByRole('button',{name:'发送…'}).click();
     assert.equal(await el('#skin-card-ticket').isVisible(),false);
     await send(copy,'/api/characters/7/grant');
     assert(reads.some(r => r.origin === copy && r.key === 'server-items/browse' && r.type === '[hat avatar]'));

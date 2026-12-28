@@ -1,10 +1,10 @@
-.arad-app #gm-favorites-open { color: var(--accent); white-space: nowrap; }
-.arad-app #gm-favorites-open[aria-expanded=true] {
-    background: var(--surface-selected); border-color: var(--accent-border);
+.arad-app #gm-favorites-open { color: var(--gm-link); white-space: nowrap; }
+.arad-app #gm-favorites-open:is([aria-expanded=true],:hover) {
+    color: var(--accent); background: var(--surface-selected); border-color: var(--accent-border);
 }
 .arad-app button.gm-item-star, #gm-favorites button.gf-star {
-    flex: none; width: 30px; min-width: 0; min-height: 30px; padding: 0;
-    font: 20px/1 system-ui, sans-serif; color: var(--text-muted);
+    flex: none; width: auto; min-width: 0; min-height: 30px; padding: 0;
+    font-size: 13px; color: var(--text-muted);
     background: transparent; border: 0; box-shadow: none;
 }
 .arad-app button.gm-item-star[aria-pressed=true], #gm-favorites button.gf-star[aria-pressed=true] {
@@ -29,7 +29,7 @@
     overflow: hidden; text-overflow: ellipsis;
 }
 #gm-favorites button { font-size: 14px; min-height: 31px; padding: 4px 10px; white-space: nowrap; }
-#gm-favorites button.gf-close { font-size: 21px; padding-block: 0; line-height: 1; }
+#gm-favorites button.gf-close { padding-block: 0; line-height: 1; }
 #gm-favorites .gf-tools { padding: 0 14px 12px; border-bottom: 1px solid var(--border); }
 #gm-favorites input { min-width: 0; padding: 5px 8px; font-size: 14px; }
 #gm-favorites input[type=search] { flex: 1; width: auto; }
@@ -38,7 +38,13 @@
 #gm-favorites h3 { color: var(--text-muted); font-weight: 600; font-size: 13px; margin: 15px 0 5px; }
 #gm-favorites .gf-row { padding: 5px 0; min-height: 48px; }
 #gm-favorites .gf-row + .gf-row { border-top: 1px solid var(--border); }
-#gm-favorites button.gm-item-star { padding: 0; font-size: 20px; }
+#gm-favorites button.gm-item-star, #gm-favorites button.gf-star { padding: 0; font-size: 13px; }
+#gm-favorite-menu {
+    position: fixed; inset: auto; margin: 0; padding: 4px;
+    color: var(--text); background: var(--surface-raised);
+    border: 1px solid var(--text-muted); border-radius: 5px; box-shadow: 0 6px 22px #0005;
+}
+#gm-favorite-menu .gm-item-star { padding: 4px 14px; color: var(--text); }
 #gm-favorites .gf-pick {
     flex: 1; display: block; min-width: 0; padding: 2px; color: var(--text); text-align: left;
     border: 0; box-shadow: none; background: transparent; white-space: normal; overflow-wrap: anywhere;

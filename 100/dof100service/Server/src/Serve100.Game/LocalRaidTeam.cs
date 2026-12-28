@@ -79,7 +79,7 @@ public static class LocalRaidTeam
         {
             var (recipient,bag,award)=LocalClassicRewards.Credit(classic,credit.Dungeon,credit.ClassicReward,
                 character,before,credit.At,credit.Elapsed,prior.Key,credit.Winner,
-                classic.Finished?await inventory.ReadAbaddonHistoryAsync(account,token):[]);
+                classic.Finished?await inventory.ReadAbaddonHistoryAsync(account,token):[],credit.Team.PaidEntry);
             var prepared=await inventory.PrepareGameplayChangeAsync(account,before,recipient,bag,token);
             try
             {
@@ -114,6 +114,8 @@ public static class LocalRaidTeam
             receipts=receipts.Add(day,new(day,input,output));
         }
         var next=before with {Receipts=receipts};
+        if(mail!=0&&credit.Team.Finished&&credit.Rewards?.TrophyPool is {} pool)
+            next=pool.Credit(next,credit.Team.PaidEntry,credit.Dungeon,run,key,credit.At);
         actor=LocalTitleDungeon.RaidCleared(actor,credit.Team,credit.Dungeon);
         actor=LocalQuestsRules.AdvanceRaid(actor,credit.Team,credit.Dungeon);
         var write=await inventory.PrepareGameplayChangeAsync(account,before,actor,next,token);

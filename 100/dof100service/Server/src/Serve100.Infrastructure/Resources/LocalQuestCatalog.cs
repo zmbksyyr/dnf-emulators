@@ -131,7 +131,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         string Tag(string name)=>LocalGameplayResourceText.Tag(LocalGameplayResourceText.Section(text,name));
         ImmutableArray<int> Data(string name)=>LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,name));
         bool meet=id is 3100 or 3101;
-        if(Tag("grade")!="side"||Tag("job")!="all"||Data("grow type") is not [-1]
+        if(Data("account quest") is not [1]||Tag("grade")!="side"||Tag("job")!="all"||Data("grow type") is not [-1]
             ||Data("level") is not [>=1 and <=100,10000]||Data("sub type") is not [-1]
             ||Tag("reward type")!="item"||Data("reward int data") is not [0,0]
             ||(meet?Tag("type")!="meet npc"||Data("int data") is not [2]||Data("complete npc index") is not [2]

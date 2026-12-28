@@ -6,6 +6,7 @@ namespace Serve100.Game;
 public sealed record LocalClassicPrize(bool Prey,bool Single,string Hash,
     ImmutableArray<LocalRaidRewards.Booster> Boxes,LocalItemTemplate Song)
 {
+    public LocalRaidTrophyPool? TrophyPool {get;init;}
     // 同队共用通关号，按收件人独立抽取。重放同一笔结算时仍是同一份奖励。
     public ImmutableArray<LocalAssetGrant> Draw(Guid run,uint dungeon,ushort recipient,DateTimeOffset now)
         =>LocalRaidRewards.Draw(Boxes,FormattableString.Invariant($"Classic/{recipient}"),run,dungeon,Hash,now);
@@ -51,13 +52,13 @@ public static class LocalClassicRewards
             ||current.LastRun!=Guid.Empty&&!assets.Receipts.ContainsKey(Key(current.LastRun)))
             throw new InvalidDataException("Classic raid progress does not match the previous committed clear");
         var next=current.Clear(map.Id,run.RunId,elapsed);
-        (actor,assets,long mail)=Credit(next,map.Id,map.ClassicReward,actor,assets,now,elapsed,raid.Key,actor.Id,history);
+        (actor,assets,long mail)=Credit(next,map.Id,map.ClassicReward,actor,assets,now,elapsed,raid.Key,actor.Id,history,raid.PaidEntry);
         return (raid with {Classic=next},actor,assets,mail);
     }
 
     internal static (LocalCharacter,LocalAssetsSnapshot,long) Credit(LocalClassicRaidRun next,uint dungeon,
         LocalClassicPrize? reward,LocalCharacter actor,LocalAssetsSnapshot assets,DateTimeOffset now,int elapsed,uint team,ushort winner,
-        ImmutableArray<LocalAbaddonHistory> history)
+        ImmutableArray<LocalAbaddonHistory> history,uint paidEntry=0)
     {
         long mail=0;
         long week=LocalOculusEntryRules.Periods(now).Week;
@@ -85,6 +86,8 @@ public static class LocalClassicRewards
             var slot=Weekly(next,now,assets.Receipts.ContainsKey(Weekly(next,now,1))?2:1);
             assets=LocalReceiptAdditions.Append(assets,new(slot,input,result));
             assets=LocalReceiptAdditions.Append(assets,new(Daily(next,now),input,result));
+            if(!next.Single&&reward?.TrophyPool is {} pool)
+                assets=pool.Credit(assets,paidEntry,dungeon,next.LastRun,key,now);
         }
         return (actor,assets,mail);
     }

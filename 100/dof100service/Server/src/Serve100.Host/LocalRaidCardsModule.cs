@@ -171,6 +171,7 @@ public static class LocalRaidCardsModule
             if(screen.Shown)return true;
             var raid=snapshot.Get<LocalRaidState>()!;
             if(Committed(snapshot,raid) is not {} award||award.Id!=id)return false;
+            if(raid.Finished)await LocalRaidTrophyModule.RefreshAsync(context,sequence,token);
             if(raid.Classic is {Prey:false})
             {
                 // 100CN 的漩涡终局仍是阶段 0。只在回到本团基地后展示本人的已投递奖励。

@@ -152,9 +152,17 @@ public static class LocalLostLandModule
                     LocalPotionUseCommand=>LocalPotionPackets.Rejected(LocalPotionPackets.Read(packet.Body)),
                     LocalDungeonPickupCommand=>LocalDungeonDropPackets.PickupRejected(22),
                     LocalQuestTriggerCommand=>LocalQuestsPackets.Rejected(),
+                    LocalLostLandAssembleCommand=>LocalEntryPackets.Failure(1),
                     LocalNpcBuyCommand=>LocalCommercePackets.Rejected(4),
                     _=>LocalEntryPackets.Failure(20)
                 });
+                if(action is LocalLostLandAssembleCommand)
+                {
+                    var reason=state.Reason is {} message&&message.Any(ch=>ch>127)
+                        ?message:"请检查图纸、材料、金币、道具锁和背包空间。";
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
+                        "制作未执行，图纸和材料未扣除。"+reason));
+                }
                 return new(status,state.Reason);
             }
             var c=state.Account.Selected!;
@@ -192,6 +200,26 @@ public static class LocalLostLandModule
                 case LocalDungeonPlayResultCommand:
                     await Notice(34,LocalDungeonSettlementPackets.PlayResult(c.Id,(uint)LocalLostLandTime.Duration,0));
                     await Notice(261,[1]);break;
+                case LocalLostLandAssembleCommand:
+                {
+                    var spent=state.EquipmentAssembly?.Spent??state.DrawingAssembly!.Spent;
+                    var products=LocalDrawingCraft.Products(state.Before!,state.Assets!,spent);
+                    var all=LocalItemRules.All(state.Assets!).ToDictionary(row=>row.InstanceId);
+                    var views=products.Select(product=>
+                    {
+                        var row=all[product.InstanceId];
+                        return new LocalCommerceItemView(row.Slot,row.Template.TemplateId,
+                            row.Template.Kind==LocalItemKind.Stackable?product.Granted:row.Attributes.QualitySeed,
+                            row.Attributes.Durability,LocalAssetsPackets.ItemRow(LocalAssetsModule.ItemView(row)));
+                    }).ToArray();
+                    await Reply(LocalLostLandShopPackets.CraftResults(spent,views));
+                    if(state.Status=="Assembled")
+                        drawingNotice=announcements?.DrawingNotice(c.Id,state.Before!,spent.Select(p=>p.Slot).ToArray(),all[products[0].InstanceId]);
+                    else
+                        await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(products.IsEmpty
+                            ?"制作失败，图纸和材料已消耗。":"制作失败，图纸和材料已消耗，返还物品已放入背包。"));
+                    break;
+                }
                 case LocalPotionUseCommand:
                     await Reply(LocalPotionPackets.Accepted(LocalPotionPackets.Read(packet.Body)));break;
                 case LocalDungeonPickupCommand:
@@ -204,7 +232,7 @@ public static class LocalLostLandModule
                         Math.Max(first.Slot,LocalItemRules.BagFirstSlot(item.Template))));
                     break;
                 }
-                case LocalNpcBuyCommand or LocalLostLandAssembleCommand:
+                case LocalNpcBuyCommand:
                 {
                     var assets=state.Assets!;
                     var first=LocalAssetMutations.Granted(state.Before!,assets).First();
@@ -213,18 +241,8 @@ public static class LocalLostLandModule
                     var product=new LocalCommerceItemView(first.Slot,first.TemplateId,
                         row.Template.Kind==LocalItemKind.Stackable?first.Granted:row.Attributes.QualitySeed,
                         row.Attributes.Durability,LocalAssetsPackets.ItemRow(LocalAssetsModule.ItemView(row)));
-                    if(action is LocalLostLandAssembleCommand asm)
-                    {
-                        var spent=LocalLostLandShop.AssemblySlots(state.Before!,assets,asm.Slot);
-                        await Reply(LocalLostLandShopPackets.Assembled(spent,product));
-                        if(state.Status=="Assembled")
-                            drawingNotice=announcements?.DrawingNotice(c.Id,state.Before!,spent,row);
-                    }
-                    else
-                    {
-                        uint medal=all.FirstOrDefault(r=>r.Location==0&&r.Slot==2&&r.Template.TemplateId==2)?.Count??0;
-                        await Reply(LocalCommercePackets.Bought((uint)assets.Gold,medal,(uint)assets.Cera,product));
-                    }
+                    uint medal=all.FirstOrDefault(r=>r.Location==0&&r.Slot==2&&r.Template.TemplateId==2)?.Count??0;
+                    await Reply(LocalCommercePackets.Bought((uint)assets.Gold,medal,(uint)assets.Cera,product));
                     break;
                 }
                 case LocalQuestTriggerCommand talk:

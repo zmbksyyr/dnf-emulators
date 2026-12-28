@@ -86,13 +86,17 @@
     margin-left: 0; background: none; padding-inline: 0; border: 0; box-shadow: none; font-weight: 600;
     color: var(--text); font-size: 14px;
 }
-#gm-targets .gm-section-toggle::before { content: "▾"; margin-right: 5px; color: var(--text-muted); }
-#gm-targets .gm-section-toggle[aria-expanded=false]::before { content: "▸"; }
+#gm-targets .gm-section-toggle[aria-expanded=false]::after { content:"  展开"; font-weight:400; color:var(--text-muted); }
 #gm-targets .gm-target-bar button.gm-section-toggle:hover { color: var(--accent); }
 #gm-target-online[aria-pressed=true] { color: var(--accent); background: var(--surface-selected); border-color: var(--accent-border); }
 /* 共用账号管理表头、行状态和在线标记，保留整行点击与右键菜单。 */
 #gm-targets #characters { container:targets / inline-size; }
-#gm-targets #characters section { --cols:52px minmax(0,1fr) clamp(45px,18cqi,78px) 54px; }
+#gm-targets #characters section {
+    --first:52px; --id:clamp(45px,18cqi,78px); --meta:54px; --job:0px;
+    --cols:var(--first) minmax(0,1fr) var(--id) var(--meta);
+    --row:34px;
+}
+#gm-targets #characters section:last-child { --row:44px; }
 #gm-targets #characters :is(.gm-target-head,ul) {
     margin:0; padding:0; overflow-y:auto; scrollbar-gutter:stable;
     scrollbar-width:thin; scrollbar-color:var(--border) transparent;
@@ -103,14 +107,32 @@
     width:100%; margin:0; padding:0; text-align:left;
 }
 #gm-targets #characters .gm-target-head { flex:none; line-height:32px; }
-#gm-targets #characters ul { display:block; min-height:0; list-style:none; overscroll-behavior:contain; }
-#gm-targets #characters .account-empty { text-align:center; padding:16px 0; color:var(--text-muted); }
+#gm-targets #characters ul {
+    display:flex; flex-direction:column; flex:1; min-height:0; list-style:none; overscroll-behavior:contain;
+    --rule:color-mix(in srgb,var(--border) 68%,transparent);
+    --cell:linear-gradient(var(--rule),var(--rule));
+}
+#gm-targets #characters ul li { flex:none; border-bottom:1px solid var(--border); }
+/* 余下高度只绘制格线，不额外创建行，也不影响选角和键盘焦点。 */
+#gm-targets #characters ul::after {
+    content:""; flex:1 0 0; pointer-events:none;
+    background:
+        var(--cell) var(--first) 0/1px 100% no-repeat,
+        var(--cell) right calc(var(--id) + var(--meta) + var(--job)) top /1px 100% no-repeat,
+        var(--cell) right calc(var(--meta) + var(--job)) top /1px 100% no-repeat,
+        var(--cell) right var(--job) top /1px 100% no-repeat,
+        repeating-linear-gradient(transparent 0 calc(var(--row) - 1px),var(--rule) 0 var(--row)),
+        repeating-linear-gradient(transparent 0 var(--row),color-mix(in srgb,var(--surface-raised) 35%,transparent) 0 calc(2 * var(--row)));
+}
+#gm-targets #characters .account-empty { text-align:center; line-height:calc(var(--row) - 1px); color:var(--text-muted); }
 #gm-targets #characters ul button {
-    position:relative; height:35px; min-height:0; font-size:13px;
+    position:relative; height:calc(var(--row) - 1px); min-height:0; font-size:13px;
     border:0; border-radius:0; color:var(--text); background:none;
     transform:none; box-shadow:none; outline:none;
 }
-#gm-targets #characters ul li + li { border-top:1px solid var(--border); }
+#gm-targets #characters ul button.active { box-shadow:inset 0 0 0 1px var(--accent-border); }
+#gm-targets #characters ul .online + .gm-target-name .gm-target-name-text { color:var(--table-online-text); }
+#gm-targets #characters ul .gm-target-account:has(.online) { box-shadow:inset 0 0 0 1px var(--table-online); }
 #gm-targets #characters ul button:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 #gm-targets #characters .gm-target-head > span,
 #gm-targets #characters ul button > :is(.gm-target-name,.gm-target-id,.gm-target-meta) {
@@ -125,25 +147,28 @@
 #gm-targets #characters .gm-target-caption:empty, #gm-target-caption, #gm-accounts .gm-target-no { display:none; }
 #gm-targets #gm-accounts .am-state { padding-left:5px; }
 #gm-targets #gm-accounts .am-state::after { content:attr(aria-label); }
-#gm-targets #characters #gm-target-roles button { height:46px; }
 #gm-targets #gm-target-roles .gm-target-no {
     justify-self:center; width:38px; height:38px; margin:0; font-size:0;
     border:1px solid var(--border); border-radius:4px;
     background:#100f10 url("../assets/class-portraits.png") no-repeat; background-size:800% 800%;
 }
-#gm-targets #gm-target-roles .active .gm-target-no { border-color:var(--accent-border); }
+#gm-targets #gm-target-roles .gm-target-no:not(:has(+ .online)) { filter:grayscale(1); opacity:.7; }
+#gm-targets #gm-target-roles .gm-target-no:has(+ .online) { border:2px solid var(--table-online); }
 #gm-targets #gm-target-roles .am-state {
     position:absolute; left:37px; bottom:4px; border-radius:50%; box-shadow:0 0 0 2px var(--surface);
 }
 @container targets (min-width:345px) {
-    #gm-targets #characters section:last-child { --cols:52px minmax(0,1fr) 45px 55px 22%; }
+    #gm-targets #characters section:last-child {
+        --id:45px; --meta:55px; --job:22%;
+        --cols:var(--first) minmax(0,1fr) var(--id) var(--meta) var(--job);
+    }
     #gm-targets #gm-target-caption { display:block; }
     #gm-targets #characters #gm-target-roles .gm-target-name { display:contents; }
     #gm-targets #gm-target-roles .gm-target-name > * { padding-inline:5px; }
     #gm-targets #gm-target-roles .gm-target-caption { grid-column:5; grid-row:1; font-size:13px; color:var(--text); }
 }
 @container targets (max-width:255px) {
-    #gm-targets #characters section { --cols:46px minmax(0,1fr) 38px 46px; }
+    #gm-targets #characters section { --first:46px; --id:38px; --meta:46px; }
     #gm-targets #characters .gm-target-head > span, #gm-targets #characters ul button > :is(.gm-target-name,.gm-target-id,.gm-target-meta) { padding-inline:2px; }
     #gm-targets #gm-target-roles .am-state { left:34px; }
 }
@@ -168,29 +193,36 @@
     overflow-wrap: anywhere;
 }
 #gm-target-menu {
-    position: fixed; z-index: 10000; width: 202px;
+    position: fixed; z-index: 10000; width: 184px;
     overflow: auto; max-height: calc(100dvh - 12px);
-    padding: 6px; border-radius: 10px;
-    border: 1px solid var(--border); background: var(--surface);
-    box-shadow: 0 7px 26px #0004;
+    padding: 6px; border-radius: 7px;
+    border: 1px solid var(--text-faint); background: var(--surface-raised);
+    box-shadow: 0 8px 30px #0007;
 }
+#gm-target-menu.role-menu {
+    display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:4px;
+    width:min(314px,100vw - 12px); scrollbar-width:thin;
+}
+#gm-target-menu :is(hr,strong,small) { grid-column:1/-1; }
+#gm-target-menu small { padding:0 10px 7px; color:var(--text-muted); overflow-wrap:anywhere; }
+#gm-target-menu.role-menu button:nth-of-type(-n+4) { font-weight:600; }
 #gm-target-menu strong {
-    display: block; padding: 6px 10px; font-size: 13px; color: var(--accent);
+    display: block; padding: 6px 10px; font-size: 14px; color: var(--text);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 #gm-target-menu button {
     display: block; width: 100%; min-height: 31px; padding: 4px 10px; text-align: left;
-    color: var(--text); background: transparent; border: none; box-shadow: none; font-size: 14px;
+    color: var(--text); background: transparent; border: none; box-shadow: none; font-size: 13px;
 }
-#gm-target-menu button:hover, #gm-target-menu button:focus-visible { background: var(--surface-hover); }
-#gm-target-menu hr { border: 0; border-top: 1px solid var(--border); margin: 4px; }
+#gm-target-menu button:hover, #gm-target-menu button:focus-visible { background: var(--surface-selected); color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent-border); }
+#gm-target-menu hr { border: 0; border-top: 1px solid var(--border); margin: 4px; width:auto; }
 
 /* 玩家列表继续使用同一个可拖动的账号区与角色区，不改变收件人。 */
 body.arad-app #workspace > #gm-targets { border-right:1px solid var(--border); }
-body.arad-app #gm-targets .side-card { padding:12px; gap:10px; }
-body.arad-app #gm-targets .gm-target-tools strong { font-size:17px; }
-body.arad-app #gm-targets #search { height:38px; background:var(--canvas); }
+body.arad-app #gm-targets .side-card { padding:8px; gap:6px; }
+body.arad-app #gm-targets .gm-target-tools strong { font-size:14px; }
+body.arad-app #gm-targets #search { height:33px; background:var(--canvas); }
 body.arad-app #gm-targets #characters section:first-child:not(.is-folded) {
     height:var(--account-height,34%); max-height:calc(100% - 140px);
 }
-body.arad-app #gm-targets #characters .gm-target-bar { padding-block:5px 8px; }
+body.arad-app #gm-targets #characters .gm-target-bar { padding-block:2px 4px; }

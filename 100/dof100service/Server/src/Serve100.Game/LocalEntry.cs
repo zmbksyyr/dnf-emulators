@@ -72,6 +72,7 @@ public sealed record LocalAccountSnapshot(string Account, Guid OwnerGuid, long E
     LocalSceneTransition? LastSceneTransition=null, long AssetRevision=0) : IModuleState
 {
     public const string LocalAccount="local";
+    public ImmutableDictionary<ushort,bool> AccountStoryBooks { get; init; }=ImmutableDictionary<ushort,bool>.Empty;
     public long AccountCargoGold { get; init; }
     public long EventCera { get; init; }
     public LocalAccountPremium Premium { get; init; } = LocalAccountPremium.Empty;

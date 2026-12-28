@@ -602,11 +602,17 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
 
     public async ValueTask InviteAsync(GameSession session,LocalPartyWorldPackets.PeerRequest request,ushort sequence,CancellationToken token)
     {
-        // 菜单不受影响；组队和交易邀请被对方屏蔽时按拒绝处理。
+        // 菜单不受影响；组队、决斗与交易邀请被对方屏蔽时按拒绝处理。
         var blockers=request.Mode==15?[]:await BlockersAsync(session,token);
         await _gate.WaitAsync(token);
         try
         {
+            if(request.Mode==2)
+            {
+                if(_peers.TryGetValue(session.Id,out var inviter))
+                    await RequestDuelInvitation(inviter,request,sequence,blockers,token);
+                return;
+            }
             if(!_peers.TryGetValue(session.Id,out var source)||!Usable(source)
                 &&!(request.Mode==15&&DuelChannel(source.ChannelId)&&Online(source)&&source.Located))
             {
@@ -616,7 +622,8 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
             }
             var target=FindActor(request.Target);
             bool eligibleTarget=target is not null&&target!=source&&(Usable(target)
-                ||request.Mode==15&&DuelChannel(source.ChannelId)&&SameScene(source,target)&&source.Duel==target.Duel&&Online(target));
+                ||request.Mode==15&&DuelChannel(source.ChannelId)&&SameScene(source,target)&&Online(target)
+                    &&(source.Duel==target.Duel||CanInviteToDuel(source,target)));
             if(eligibleTarget&&blockers.Contains(target!.Actor)){eligibleTarget=false;target=null;}
             if(request.Mode==15)
             {
@@ -644,7 +651,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
             }
             if(request.Mode!=0)
             {
-                // 决斗(2,3)/附魔邀请(6,7)等其他种类：尚未接入时按该种类回失败，
+                // 尚未确认的场景种类 3、附魔邀请等仍按原种类回失败，
                 // 不能套组队种类，否则客户端提示“对方无法加入队伍”。目标不在时回 3（对方已离开）。
                 await ReplyAsync(source,LocalPartyWorldPackets.InviteRequestOpcode,sequence,
                     LocalPartyWorldPackets.PeerRejected(eligibleTarget?(ushort)0x13:(ushort)3,request.Mode),token);
@@ -712,11 +719,17 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
     public async ValueTask AnswerAsync(GameSession session,LocalPartyWorldPackets.PeerAnswer answer,ushort sequence,CancellationToken token)
     {
         // 发起到应答期间名单可能已经变化。仅复核接收方对发起人的单向屏蔽。
-        var blockers=answer.Mode==0&&!answer.Refused&&BlockedBy is {} query
+        var blockers=answer.Mode is 0 or 2&&!answer.Refused&&BlockedBy is {} query
             ?await query(answer.Source,token):Array.Empty<ushort>();
         await _gate.WaitAsync(token);
         try
         {
+            if(answer.Mode==2)
+            {
+                if(_peers.TryGetValue(session.Id,out var invited))
+                    await AnswerDuelInvitation(invited,answer,sequence,blockers.Contains(invited.Actor),token);
+                return;
+            }
             if(!_peers.TryGetValue(session.Id,out var target)||!Usable(target))
             {
                 if(_peers.TryGetValue(session.Id,out var invalid))
@@ -725,7 +738,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
             }
             if(answer.Mode!=0)
             {
-                // 非组队种类的应答（尚未接入的交易/决斗等）：按种类回失败，不断开连接。
+                // 未支持的应答按种类回失败，不断开连接。
                 await ReplyAsync(target,LocalPartyWorldPackets.InviteAnswerOpcode,sequence,LocalPartyWorldPackets.AnswerRejected(answer.Mode),token);
                 return;
             }
@@ -1288,6 +1301,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
     }
     private void RetirePendingFor(Peer peer)
     {
+        RetireDuelInvitations(peer);
         foreach(var key in _pending.Where(r=>r.Value.Source.Id==peer.Id||r.Value.Target.Id==peer.Id).Select(r=>r.Key).ToArray())
             if(_pending.Remove(key,out var pending)&&pending.Anchor!=peer)CleanupImplicitAfterDecline(pending);
     }

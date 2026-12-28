@@ -16,7 +16,7 @@ public static class LocalExpertJobPackets
 {
     public const ushort DetailsOpcode=205,RepairOpcode=236,ProduceOpcode=238,GiveUpOpcode=239,UpgradeOpcode=240,EnchantOpcode=593,
         EnchanterRepairOpcode=603,SelfDisassemblyOpcode=235,StallOpenOpcode=590,StallVisitOpcode=591,StallCloseOpcode=592,
-        StallNoticeOpcode=525,StallRemoveOpcode=526;
+        StallNoticeOpcode=525,StallRemoveOpcode=526,ExtractOpcode=408;
     public const byte DisassemblyStall=0,EnchantStall=3;
 
     public static void ReadEmpty(ReadOnlySpan<byte> body){if(body.IndexOfAnyExcept((byte)0)>=0)throw new ProtocolException("Expert machine request carries unexpected data");}
@@ -28,6 +28,25 @@ public static class LocalExpertJobPackets
         return request;
     }
     public static LocalEquipmentExpertEnchantRequest ReadEnchant(ReadOnlySpan<byte> body)=>LocalEquipmentCraftPackets.ReadExpertEnchant(Padded(body,13));
+    // 04A09778..04A097B3 首字节由工具种类映射为副职业 1、2 或 4，03B479CB 写六个有效字节。
+    public static (byte Job,ushort Tool,ushort Source) ReadExtract(ReadOnlySpan<byte> body)
+    {
+        if(body.Length is not (6 or 16))throw new ProtocolException("C408 requires a single extraction target");
+        var r=new PacketReader(Padded(body,6));
+        byte job=r.U8();ushort tool=r.U16();byte space=r.U8();ushort source=r.U16();
+        if(job is not (1 or 2 or 4)||tool is not (>=3 and <=8 or >=65 and <=120)||space!=0||source is <9 or >64)
+            throw new ProtocolException("Invalid C408 job, tool or equipment position");
+        return (job,tool,source);
+    }
+    // 033C5D30 成功后逐条读取奖励的实际格、物品号和本次增量，最后只移除一件源装备。
+    public static byte[] Extracted(ushort source,IReadOnlyList<(ushort Slot,uint Template,uint Granted)> grants)
+    {
+        if(grants.Count is <1 or >255||grants.Any(g=>g.Template==0||g.Granted==0))
+            throw new ProtocolException("Invalid extraction rewards");
+        var writer=new PacketWriter().U8(1).U8(0).U16(source).U8((byte)grants.Count);
+        foreach(var grant in grants)writer.U16(grant.Slot).U32(grant.Template).U32(grant.Granted);
+        return writer.Bytes();
+    }
     public static (ushort Owner,ushort[] Slots) ReadSelfDisassembly(ReadOnlySpan<byte> body)
     {
         if(body.Length<4||body[2]!=0||body[3] is <1 or >56)throw new ProtocolException("Self disassembly length/count/list mismatch");

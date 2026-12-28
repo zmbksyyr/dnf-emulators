@@ -260,8 +260,18 @@ internal static partial class LocalGameplayRulesTests
         LocalCharacter Chapter(ushort actor,ushort chapter)=>reader with {Id=actor,Gameplay=reader.Gameplay with
             {Quests=reader.Gameplay.Quests with {Cleared=reader.Gameplay.Quests.Cleared.SetItem(chapter,1)}}};
         var shelf=LocalAccountSnapshot.Empty(Guid.Empty) with {Characters=[Chapter(1,2905),Chapter(2,2906),Chapter(3,3145)]};
-        Check.Bytes(LocalQuestsPackets.StoryBooks([2906,2907]),
-            Serve100.Host.LocalQuestsModule.StoryBooks(shelf,Chapter(1,2907),[2905,2906,2907]));
+        var chapters=LocalStoryBooks.Read(shelf,Chapter(1,2907),[2905,2906,2907]);
+        var storyPackets=Serve100.Host.LocalQuestsModule.StoryPackets(chapters,reader.Name);
+        Check.True(storyPackets.Select(p=>p.Opcode).SequenceEqual(new ushort[]{690,810}));
+        Check.Bytes(LocalQuestsPackets.StoryReading([(2906,true),(2907,true)],reader.Name),storyPackets[0].Body);
+        Check.Bytes([114,101,97,100,101,114,0],storyPackets[0].Body[20..27]);
+        Check.Bytes([2,0,0,0,0x5A,0x0B,0,0,0x5B,0x0B,0,0],storyPackets[1].Body);
+        Check.Bytes([1,0,0,0,0,0,0,0,0x59,0x0B,..new byte[42]],LocalQuestsPackets.StoryReading([(2905,false)]));
+        Check.Bytes(new byte[4],LocalQuestsPackets.StoryUnlocks([]));
+        var sibling=reader with {Id=4,Gameplay=reader.Gameplay with {StoryVolumes=[2905,2906]}};
+        var shared=LocalStoryBooks.Read(shelf with {Characters=[..shelf.Characters,sibling]},reader,[2905,2906]);
+        Check.True(LocalStoryBooks.ForOffers(reader,shared).Gameplay.StoryVolumes.SetEquals([2905]));
+        Check.True(reader.Gameplay.StoryVolumes.IsEmpty);
         Check.Throws<ProtocolException>(()=>LocalQuestsPackets.ReadComplete(new byte[9]));
         byte[] clear=Compression.Expand(LocalQuestsPackets.Cleared(ImmutableDictionary<ushort,byte>.Empty.Add(3145,1)));
         Check.Equal(30000U,BinaryPrimitives.ReadUInt32LittleEndian(clear));Check.Equal((byte)1,clear[3145+4]);Check.Equal(30004,clear.Length);

@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace Serve100.Game;
 
-public enum LocalEquipmentCraftMethod { Reinforce,Amplify,Forge,Enchant,Ticket,Remodel,Inherit,TextureChange,BlackCrowRemodel,Fuse,Separate,Residue,BlackCrowSelect,BlackCrowTransfer,MedalGem,MedalUpgrade,GuildCompoundGem,GuildCompoundMedal,Purify }
+public enum LocalEquipmentCraftMethod { Reinforce,Amplify,Forge,Enchant,Ticket,Remodel,Inherit,TextureChange,BlackCrowRemodel,Fuse,Separate,Residue,BlackCrowSelect,BlackCrowTransfer,MedalGem,MedalUpgrade,GuildCompoundGem,GuildCompoundMedal,Purify,Carve,Convert,ChronicleBreath,PreyUpgrade,PreyImprint,PreyFusion,DarkRevelation }
 public enum LocalEquipmentTicketKind { Reinforce,Amplify,Book,Forge,PortableReinforce,PortableAmplify,PortableForge,PortableInherit,PortableTextureChange,ProtectReinforce,ProtectAmplify }
 public sealed record LocalEquipmentTicketDefinition(uint TemplateId,LocalEquipmentTicketKind Kind,byte Level,
     ImmutableArray<(int Value,int Weight)> RandomValues,string ResourceHash)
@@ -121,6 +121,10 @@ public sealed record LocalEquipmentCraftCommand(ushort Sequence,LocalEquipmentCr
     public ImmutableArray<ushort> CompoundSlots {get;init;}=[];
     public byte CompoundGrade {get;init;}
     public byte CompoundCount {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public LocalPreySelection? PreySelection {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public LocalTownPoint? ForgeLobby {get;init;}
 }
 public sealed record LocalEquipmentBookLevel(int Required,int Actual);
 public sealed record LocalEquipmentCraftInput(LocalEquipmentCraftCommand Command,Guid InstanceId,int Draw,
@@ -133,6 +137,8 @@ public sealed record LocalEquipmentCraftInput(LocalEquipmentCraftCommand Command
     public LocalEquipmentInheritanceInput? Inheritance {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public LocalTextureChangeInput? TextureChange {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public ImmutableArray<LocalTexturePayment> Payments {get;init;}
 }
 public sealed record LocalEquipmentInheritanceInput(Guid Target,Guid Device,string TargetHash);
 public sealed record LocalEquipmentCraftResult(bool Succeeded,byte PreviousLevel,byte NewLevel,byte ResultCode,
@@ -218,6 +224,13 @@ public static partial class LocalEquipmentCraftRules
         if(command.Method is LocalEquipmentCraftMethod.Fuse or LocalEquipmentCraftMethod.Separate or LocalEquipmentCraftMethod.Residue)
             return PlanFusion(account,before,command,catalog,rewardSeed);
         var inventory=LocalItemRules.All(before);
+        if(IsPreyCraft(command.Method))return PlanPrey(account,before,command,catalog,inventory);
+        if(command.Method==LocalEquipmentCraftMethod.Carve || command.Method==LocalEquipmentCraftMethod.Inherit && command.InheritDeviceId==uint.MaxValue)
+            return PlanEquipmentTransfer(account,before,command,catalog,inventory);
+        if(command.Method==LocalEquipmentCraftMethod.Convert)
+            return PlanConversion(account,before,command,catalog,inventory,draw);
+        if(command.Method==LocalEquipmentCraftMethod.ChronicleBreath)
+            return PlanBreath(account,before,command,catalog,inventory);
         if(command.Method==LocalEquipmentCraftMethod.TextureChange)
             return PlanTextureChange(account,before,command,catalog,inventory);
         if(command.TextureType!=0 || command.TextureDeviceId!=0)

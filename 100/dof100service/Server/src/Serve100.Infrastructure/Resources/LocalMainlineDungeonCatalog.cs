@@ -260,7 +260,7 @@ internal sealed class LocalMainlineDungeonCatalog
     // use one selector ID and are outside the epic dependency closure.
     private const uint SoldorosTower=100000004;
     private const uint WatcherStory=100002576;
-    private const ushort WatcherQuest=12483;
+    private const ushort WatcherQuest=LocalWisdomRules.WatcherQuest;
     private static void IncludeSoldorosEpisode(ILocalQuestCatalog quests,ISet<uint> destinations,ISet<ushort> connections)
     {
         for(ushort id=6062;id<=6065;id++)

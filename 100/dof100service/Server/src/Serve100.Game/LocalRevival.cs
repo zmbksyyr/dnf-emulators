@@ -88,10 +88,12 @@ public static class LocalRevivalRules
 // Self-reported player death is an explicit local forfeiture policy. It never
 // proves a monster death, completes a task or grants a drop/clear reward.
 public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecutor inner,
-    Func<long>? clock=null) : ICommandExecutor
+    Func<long>? clock=null,TimeProvider? staminaTime=null) : ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
+        if(command is LocalStaminaCommand stamina)
+            return await LocalTownStamina.Execute(store,context,stamina,staminaTime??TimeProvider.System,token);
         if(command is LocalTownRecoveryConfirmedCommand confirmation)
         {
             var current=context.Snapshot.Get<LocalAccountSnapshot>();
@@ -293,6 +295,8 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
                 // refused/replayed revive, or an unproved town/floor event.
                 PotionCooldowns=status==LocalRevivalStatus.Revived
                     ?LocalExperienceItemRules.RevivalCooldowns(character.Gameplay):character.Gameplay.PotionCooldowns}};
+        if(status==LocalRevivalStatus.Returned&&run.Death!=null&&!run.DungeonCleared)
+            nextCharacter=nextCharacter with {Gameplay=nextCharacter.Gameplay with {Weakness=LocalTownWeakness.Begin()}};
         if(status==LocalRevivalStatus.Returned&&run.Phase==LocalDungeonPhase.Ready)
             nextCharacter=LocalTitleQuestRules.ReturnToTown(nextCharacter);
         if(status==LocalRevivalStatus.Dead||status==LocalRevivalStatus.Revived&&nextAssets.Coin<assets.Coin)

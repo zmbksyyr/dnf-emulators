@@ -218,6 +218,10 @@ public sealed partial class GmWebService
             var filtered=SearchCatalog(catalog.Where(item=>item.Kind=="equipment"),query);
             if(label is not null)
                 filtered=filtered.Where(item=>EquipmentType(item.Path)==label);
+            // 时装也是 equipment 目录中的记录。先按同一套部位分类，再计算页数。
+            string? group=context.Request.Query["group"].FirstOrDefault();
+            if(group is "avatar" or "equipment")
+                filtered=filtered.Where(item=>EquipmentType(item.Path).EndsWith("avatar",StringComparison.Ordinal)==(group=="avatar"));
             if(minimumLevel>0)filtered=filtered.Where(item=>item.Level>=minimumLevel);
             if(maximumLevel>0)filtered=filtered.Where(item=>item.Level<=maximumLevel);
             if(rarity>=0)filtered=filtered.Where(item=>item.Rarity==rarity);

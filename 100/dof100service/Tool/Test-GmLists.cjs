@@ -48,12 +48,16 @@ async function check(browser){
     const color=s=>loc(s).evaluate(node=>getComputedStyle(node).backgroundColor);
     await page.goto("http://127.0.0.1/");
     await page.waitForFunction(()=>window.DNF100GMContext?.getCharacter()?.id===7);
+    await page.keyboard.press("Alt+k");
+    await click("#gm-role-picker[open] #gm-target-pin");
+    await loc("#workspace > #gm-targets").waitFor();
 
     // 离线角色也能批量删除。身份来自本次角色列表，邮件版本由邮箱接口返回。
     const onlineMails=mails;
     mails=Array.from({length:70},(_,i)=>mail(i+101,{revision:"11",deleted:i>=12,deletable:i<12}));
     assert.equal(await page.evaluate(()=>DNF100GMContext.getCharacter().online),false);
-    await click('.tool-navigation [data-tab="mail"]');
+    await loc('.gm-target-role.active').click({button:'right'});
+    await loc('#gm-target-menu').getByText('邮件管理',{exact:true}).click();
     await page.waitForFunction(()=>document.querySelector("#mail-total-count").textContent==="12");
     await click(".mail-select-label");
     assert.match(await loc("#mail-selection").textContent(),/已选 12 封/);
@@ -83,7 +87,7 @@ async function check(browser){
     assert.equal(writes.length,1);
     role.online=true;
     mails=onlineMails;
-    await click("#refresh");
+    await page.locator('.vb-bar').getByRole('button',{name:'刷新',exact:true}).click();
     await page.waitForFunction(()=>DNF100GMContext.getCharacter()?.online===true);
     await page.waitForFunction(()=>document.querySelector("#mail-total-count").textContent==="32");
     assert.match(await loc("#mail-selection").textContent(),/已选 31 封/);
@@ -116,7 +120,8 @@ async function check(browser){
     assert.equal(new Set(removal.mailIds).size,30);
 
     // 装备：换职业立刻重新搜索；没有结果就显示没有，不再混入别的职业。
-    await click('.tool-navigation [data-tab="stackables"]');
+    await loc('.vb-navigation').getByRole('menuitem',{name:'物品发送',exact:true}).click();
+    await loc('[data-panel="stackables"]').waitFor();
     await click('#send-filter');
     await loc("#send-equipment").check();
     const settled=()=>loc("#stack-results:not([aria-busy]) tr[data-kind=equipment]").first().waitFor();

@@ -448,7 +448,7 @@ public sealed partial class LocalOculusExecutor(ILocalEntryStore store,ILocalOcu
             if(proof.Expired)return await EndRun(context,account,party,token);
             // Reuse the existing death-return HP/MP policy, but preserve the
             // admitted Oculus challenge instead of abandoning its run owner.
-            var restored=character with {State=0,Gameplay=character.Gameplay with {Progression=character.Gameplay.Progression with
+            var restored=character with {State=0,Gameplay=character.Gameplay with {Weakness=LocalTownWeakness.Begin(),Progression=character.Gameplay.Progression with
                 {Hp=checked((uint)character.Stats.Get("hp_max")),Mp=checked((uint)character.Stats.Get("mp_max"))}}};
             var write=await assetsStore.PrepareGameplayChangeAsync(account,assets,restored,assets,token);
             try

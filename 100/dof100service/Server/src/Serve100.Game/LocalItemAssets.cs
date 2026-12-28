@@ -28,6 +28,9 @@ public sealed record LocalItemTemplate(uint TemplateId,LocalItemKind Kind,ushort
     // PVF monster-card stackables use the ordinary material-expert-job bag
     // core, but their acquisition is driven by independent-drop-card.etc.
     public bool MonsterCard { get; init; }
+    // 仅在从已校验的卡片附魔表生成有等级的卡片或宝珠时记录。普通物品和旧模板保持原样。
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public byte EnchantStageLimit { get; init; }
     public bool InitialSealed { get; init; }
     // 魔改：无视 PVF 写死的截止日期（礼包/限时道具过期后仍可买、可用）。保留“有期限”的语义，
     // 截止时间统一推到客户端能表示的上限 int.MaxValue（2038-01-19）。
@@ -207,6 +210,7 @@ public static class LocalItemRules
         && a.Count==b.Count && a.Location==b.Location && a.Slot==b.Slot && a.Attributes==b.Attributes
         && Bytes(a.Raw119,b.Raw119) && Bytes(a.Detail,b.Detail);
     public static bool Stack(LocalItemAsset a,LocalItemAsset b)=>a.Template.Kind==LocalItemKind.Stackable && a.Attributes==b.Attributes
+        && a.Attributes.EnchantUpgradeCount==0
         && (LocalSharedMaterialRules.TrySlot(a.Template.TemplateId,out _)?LocalSharedMaterialRules.Stack(a,b)
             :a.Template==b.Template && a.Raw119.Length==119 && b.Raw119.Length==119
                 && a.Raw119.AsSpan()[10..].SequenceEqual(b.Raw119.AsSpan()[10..]) && Bytes(a.Detail,b.Detail));
@@ -363,7 +367,7 @@ public static class LocalItemRules
     public static bool SupportedNew(LocalItemAsset row)=>row.Attributes is
         {Amalgamation:0,FusionGrades:0,FusionSource:null,ChangeAbility:0,PendingChangeAbility:0}
         // 新生成的可堆叠道具不允许带来源不明的附加数据；已有道具的使用走 OrdinaryNew。
-        &&(row.Template.Kind==LocalItemKind.Stackable?PlainCore(row):OrdinaryNew(row)||ReinforcedOrdinaryNew(row)||ForgedOrdinaryNew(row)
+        &&(row.Template.Kind==LocalItemKind.Stackable?PlainCore(row)||LocalMonsterCardRules.RankedNew(row):OrdinaryNew(row)||ReinforcedOrdinaryNew(row)||ForgedOrdinaryNew(row)
             ||AmplifiedOrdinaryNew(row)||LocalMythologyRules.SupportedNew(row)||LocalOzmaCompound.SupportedNew(row));
     private static bool AmplifiedOrdinaryNew(LocalItemAsset row)
     {

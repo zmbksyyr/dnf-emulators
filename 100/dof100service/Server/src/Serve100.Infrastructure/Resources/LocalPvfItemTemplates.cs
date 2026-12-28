@@ -54,6 +54,7 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
             // 命运硬币也是 [waste] 1，但没有普通恢复行。与 GM、礼盒使用同一种消耗品模板。
             bool eventConsumable=!equipment&&(id==1047||LocalRaidPotions.Dungeons(id) is not null||LocalWisdomPotionCatalog.IsCandidate(definition)
                 ||definition.Contains("[exp bonus rate]",StringComparison.Ordinal)
+                ||definition.Contains("[add watcher gauge]",StringComparison.Ordinal)
                 ||definition.Contains("`[quest_growth_drug]`",StringComparison.Ordinal)
                 ||definition.Contains("`[item upgrad buff ",StringComparison.Ordinal)
                 ||definition.Contains("`[event action]`",StringComparison.Ordinal));

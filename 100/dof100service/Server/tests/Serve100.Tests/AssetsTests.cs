@@ -20,6 +20,7 @@ internal static partial class AssetsTests
     private static readonly Guid Instance=Guid.Parse("11223344-5566-7788-99aa-bbccddeeff00");
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Inventory C862 FF reloads full bags and equipment before ACK without writing",SpaceSync);
         foreach(var test in ItemProtectionCases())yield return test;
         foreach(var test in SealingOnWearCases())yield return test;
         yield return("Inventory sort slot compaction preserves locks shortcuts full identities and unrelated categories",InventorySortRules);
@@ -412,6 +413,37 @@ internal static partial class AssetsTests
         async Task<Exception> Capture()
         {try{await owner.SubmitAsync(new LocalAssetsMoveCommand(Move()));}catch(Exception ex){return ex;}throw new InvalidOperationException("Unknown commit did not fault");}
     }
+    private static async Task SpaceSync()
+    {
+        var store=new CorruptStore(0);
+        await using var session=new GameSession(8,new LocalAssetsExecutor(store,new InitialExecutor()));
+        var route=LocalInventoryAcquisitionModule.Routes(LocalAssetsModule.Routes([])).Single(x=>x.Key.Opcode==862).Value;
+        var frames=new List<WirePacket>();
+        var context=new RouteContext(session,(raw,_)=>
+        {
+            frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));
+            return ValueTask.CompletedTask;
+        },(_,_)=>ValueTask.CompletedTask);
+        async Task Send(byte[] body,bool success)
+        {
+            frames.Clear();
+            await route.HandleAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,862,211,false,body,[]),context,default);
+            var ack=frames[^1];
+            Check.Equal((1,862,211),((int)ack.Class,(int)ack.Opcode,(int)ack.Sequence));
+            if(!success){Check.Equal(1,frames.Count);Check.Bytes([0,1,0,0],ack.Body);return;}
+            Check.Bytes([1],ack.Body);
+            Check.True(frames.Take(3).Select(p=>((int)p.Opcode,(int)p.Body[0])).SequenceEqual([(13,0),(13,1),(13,7)]));
+            Check.True(frames.Any(p=>p.Opcode==14));
+            Check.Bytes(LocalAssetsModule.BagPacket(session.Snapshot.Get<LocalAssetsSnapshot>()!),frames[0].Body);
+        }
+        await Send([255],false);
+        await session.SubmitAsync(new LocalLoginCommand());
+        foreach(byte[] bad in new byte[][]{[],[0],[255,1],[255,..new byte[16]]})await Send(bad,false);
+        await Send([255],true);await Send([255,..new byte[15]],true);
+        Check.Equal(0,store.Commits);
+        Check.Equal(0,store.Disposals);
+    }
+
     private sealed class InitialExecutor : ICommandExecutor
     {
         public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)

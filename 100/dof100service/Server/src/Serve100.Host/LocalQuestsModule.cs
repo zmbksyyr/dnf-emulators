@@ -5,8 +5,9 @@ namespace Serve100.Host;
 
 public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
     Func<RouteContext,ushort,LocalAccountSnapshot,LocalAssetsSnapshot,CancellationToken,ValueTask> assetsProjection,
-    ILocalTownRoutes? towns=null)
+    ILocalTownRoutes? towns=null,Func<uint,string?>? itemName=null)
 {
+    private readonly Func<uint,string?>? _itemName=itemName;
     private readonly ILocalTownRoutes? _towns=towns;
     private readonly ILocalQuestCatalog _quests=quests;
     private readonly Func<RouteContext,ushort,LocalAccountSnapshot,LocalAssetsSnapshot,CancellationToken,ValueTask> _assetsProjection=assetsProjection;
@@ -35,7 +36,7 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
                 ?new(route.Key,new Handler(this)):route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:120 or 143}
                 ?new(route.Key,new Projection(this,route.Value)):route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:35 or 623 or 36 or 1418}
                 ?new(route.Key,new ArrivalProjection(this,route.Value)):route;
-        foreach(ushort op in new ushort[]{1409,1411,1412})
+        foreach(ushort op in new ushort[]{1409,1410,1411,1412,1413})
         {
             BodyProbes.Register(op,new ParseBodyProbe(body=>ReadProduction(op,0,body)));
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),new ProductionHandler(this));
@@ -289,6 +290,18 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
             }
             bool cappedReward=await BeginCappedRewardAsync(context,packet.Sequence,outcome,token);
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,body),token);
+            if(packet.Opcode==34&&outcome.Result==LocalGameplayStatus.Rejected&&outcome.Assets is {} bag
+                &&outcome.Account.Selected is {} owner&&owner.Gameplay.Quests.Active.ContainsKey(outcome.QuestId)
+                &&module._quests.Get(outcome.QuestId) is {} daily)
+            {
+                foreach(var (id,missing,locked) in LocalQuestsRules.DailyShortages(bag,daily))
+                {
+                    var name=module._itemName?.Invoke(id)??$"物品 {id}";
+                    string hint=$"日常任务还缺{name} ×{missing}。"+(locked>0?$"背包中有 {locked} 个已锁定。":"");
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,
+                        packet.Sequence,LocalServerNoticePackets.SystemLine(hint)),token);
+                }
+            }
             if(outcome.QuestReply==LocalQuestReply.FullProjection && outcome.Assets is {} assets&&outcome.Result is not (LocalGameplayStatus.Rejected or LocalGameplayStatus.PersistenceFailure))
             {
                 await module.ProjectAsync(context,packet.Sequence,outcome.Account.Selected!,assets,token);
@@ -359,16 +372,18 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
     {
         bool inDungeon=context.Session.Snapshot.Get<LocalDungeonState>() is {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready};
         var channel=context.Session.Snapshot.Get<LocalChannelState>();
-        foreach(var packet in ProjectWithNpcRefresh(character,assets,_quests,inDungeon,channel))
+        var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
+        LocalStoryChapter[] chapters=account is null?[]:LocalStoryBooks.Read(account,character,_quests.StoryBookIds);
+        var offered=account is null?character:LocalStoryBooks.ForOffers(character,chapters);
+        foreach(var packet in ProjectWithNpcRefresh(offered,assets,_quests,inDungeon,channel))
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,packet.Opcode,sequence,packet.Body,compressed:packet.Opcode==356),token);
-        if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {} account)
-            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,703,sequence,
-                StoryBooks(account,character,_quests.StoryBookIds)),token);
+        if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&account is not null)
+            foreach(var packet in StoryPackets(chapters,character.Name))
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,packet.Opcode,sequence,packet.Body),token);
     }
-    // The selected character has the latest commit; its roster row can be stale.
-    internal static byte[] StoryBooks(LocalAccountSnapshot account,LocalCharacter selected,IEnumerable<ushort> storyIds)
-        =>LocalQuestsPackets.StoryBooks(storyIds.Where(id=>selected.Gameplay.Quests.Cleared.GetValueOrDefault(id)!=0
-            ||account.Characters.Any(c=>c.Id!=selected.Id&&c.Gameplay.Quests.Cleared.GetValueOrDefault(id)!=0)));
+    internal static (ushort Opcode,byte[] Body)[] StoryPackets(LocalStoryChapter[] chapters,string reader)
+        =>[(690,LocalQuestsPackets.StoryReading(chapters.Select(c=>(c.Quest,c.Completed)),reader)),
+            (810,LocalQuestsPackets.StoryUnlocks(chapters.Select(c=>c.Quest)))];
     public static byte[] NativeCleared(LocalCharacter character,LocalChannelState? channel=null,ILocalQuestCatalog? quests=null)
     {
         var flags=LocalQuestDuelTraining.LobbyFlags(character,channel,LocalRaid.EntryFlags(character,forQuestBook:true));

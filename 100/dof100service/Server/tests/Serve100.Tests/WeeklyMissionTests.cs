@@ -17,12 +17,16 @@ internal static class WeeklyMissionTests
     {
         yield return("WeeklyMission EV2615 goals, points cap, Thursday reset and three-character limit",Rules);
         yield return("WeeklyMission EV2615 clear facts carry one dungeon per run",Facts);
+        yield return("EV387 C46 committed bonus, replay, N1761 threshold, weekly reset and signed hold",PeriodPush);
+        yield return("EV387 Thursday cutover separates online and dungeon time from cumulative claims",PeriodRollover);
         yield return("Return dungeon real settlement ten clears separate from attendance welcome and tier claim",ReturnDungeon);
         yield return("WeeklyMission EV2615 C1917 length selection leaves fate C1919 untouched",Lengths);
         yield return("WeeklyMission EV2615 N2110 fixed layout",Layout);
         yield return("WeeklyMission EV2615 progress, mailed reward, duplicate claim and next week",Flow);
         yield return("WeeklyMission EV2615 damaged document and full mailbox keep the save unchanged",Failures);
         yield return("WeeklyMission EV2615 refresh follows dungeon exit only when the state changed",Refresh);
+        yield return("WeeklyMission EV2615 online Thursday rollover, free card and stale claim",OnlineRefresh);
+        yield return("Weekly semi-raid channel counters refresh once at day and week boundaries",EntryRefresh);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
@@ -117,6 +121,98 @@ internal static class WeeklyMissionTests
         public LocalMileageOffer? Find(uint sku)=>null;
         public uint BagAmount(uint templateId)=>0;
     }
+    private sealed class PeriodEcho:IFrameHandler
+    {
+        public string Status="LocalDungeonSettlementCompleted";
+        public ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+            =>ValueTask.FromResult(new RouteResult(packet.Opcode==1715?"LocalPing":Status));
+    }
+    private static async Task PeriodPush()
+    {
+        await using var f=await ActivityFixture.New("period-push",(store,inner,clock)=>
+            new LocalPeriodConnectionExecutor(store,store,new ActivityFixture.Templates(_=>false),inner,clock.GetUtcNow));
+        f.Store.BindActivityCatalog(new RecommendedCatalog());
+        var echo=new PeriodEcho();
+        KeyValuePair<RouteKey,IFrameHandler> Inner(ushort opcode)=>new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),echo);
+        var routes=LocalPeriodConnectionModule.Routes([Inner(46),Inner(1715)],f.Time).ToDictionary(x=>x.Key.Opcode,x=>x.Value);
+        async Task Send(ushort op,int? seconds=null,uint mask=0,string request="8301000001000000")
+        {
+            f.Frames.Clear();
+            await routes[op].HandleAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,op,17,false,
+                op==680?Convert.FromHexString(request):[],[]),f.Context,default);
+            if(seconds==null){Check.Equal(0,f.Frames.Count);return;}
+            Check.True(f.Frames.Select(p=>p.Opcode).SequenceEqual(op==680?new ushort[]{680,1761}:new ushort[]{1761}));
+            var frame=f.Frames[^1];
+            Check.Equal(24,frame.Body.Length);
+            Check.Equal(mask,BinaryPrimitives.ReadUInt32LittleEndian(frame.Body));
+            Check.Equal(seconds.Value,BinaryPrimitives.ReadInt32LittleEndian(frame.Body.AsSpan(5)));
+        }
+        await Send(680,0);
+        await Play(f,("dungeon-settlement:v1:unrelated:result",new{Dungeon=100u},new{}));
+        await Send(46);
+        await Play(f,("dungeon-settlement:v1:proper:result",new{Dungeon=100000151u},new{}));
+        await Send(46,60);
+        await Send(46);
+        echo.Status="LocalDungeonSettlementResultReplay";await Send(46);
+        echo.Status="LocalDungeonSettlementCompleted";
+        f.Time.Now=f.Time.Now.AddSeconds(5339);
+        await Send(1715);
+        f.Time.Now=f.Time.Now.AddSeconds(1);
+        await Send(1715,5400,2);await Send(1715);
+        var before=f.Document("period_connection");
+        await Play(f,("dungeon-settlement:v1:capped:result",new{Dungeon=100000151u},new{}));
+        Check.Equal(before,f.Document("period_connection"));await Send(46);
+        f.Time.Now=At(24,6);
+        await Send(1715,0);await Send(1715);
+        f.Time.Now=f.Time.Now.AddSeconds(5399);
+        await Play(f,("dungeon-settlement:v1:last-second:result",new{Dungeon=100000151u},new{}));
+        await Send(46,5400,2);
+        await Send(680,0,2,"83010000020000000100000000000000");
+        before=f.Document("period_connection");
+        await Play(f,("dungeon-settlement:v1:signed:result",new{Dungeon=100000151u},new{}));
+        Check.Equal(before,f.Document("period_connection"));await Send(46);
+        f.Time.Now=At(31,6);
+        await Send(1715,0,2);
+    }
+
+    private static async Task PeriodRollover()
+    {
+        await using var f=await ActivityFixture.New("period-rollover",(_,inner,_)=>inner);
+        f.Store.BindActivityCatalog(new RecommendedCatalog());
+        f.Time.Now=At(24,5,59).AddSeconds(50);
+        var doc=JsonNode.Parse(f.Document("period_connection")!)!.AsObject();
+        doc["OnlineSeconds"]=5399;
+        doc["SignedCount"]=2;
+        doc["ReachedMask"]=7;
+        doc["ClaimedMask"]=2;
+        doc["ObservedAt"]=789;
+        doc["S9Online"]!["From"]=f.Time.GetTimestamp();
+        f.Write("period_connection",doc.ToJsonString());
+        Task<LocalPeriodConnectionState> Read()=>f.Store.ReadPeriodConnectionAsync(f.Account,default);
+        Check.Equal(5399L,(await Read()).OnlineSeconds);
+        f.Time.Now=f.Time.Now.AddSeconds(20);
+        var projected=await Read();
+        Check.Equal(10L,projected.OnlineSeconds);
+        Check.Equal(3u,projected.ReachedMask);
+        Check.True(!LocalPeriodConnectionRules.CanSign(projected));
+        await Play(f,("dungeon-settlement:v1:week-cross:result",new{Dungeon=100000151u},new{}));
+        var added=await Read();
+        Check.Equal(70L,added.OnlineSeconds);
+        Check.Equal(2u,added.SignedCount);Check.Equal(2u,added.ClaimedMask);Check.Equal(789L,added.ObservedAt);
+        f.Time.Now=f.Time.Now.AddSeconds(2);
+        Check.Equal(72L,(await Read()).OnlineSeconds);
+        using(var exit=await f.Store.PrepareSaveAsync(f.Account,f.Account with {Selected=null,Phase=LocalEntryPhase.CharacterList},false,default))
+        {
+            exit.Commit();
+            f.Time.Now=f.Time.Now.AddMinutes(5);
+            using var enter=await f.Store.PrepareSaveAsync(exit.Proposed,exit.Proposed with
+                {Selected=exit.Proposed.Characters.Single(),Phase=LocalEntryPhase.TownReady},false,default);
+            enter.Commit();await f.Reseed(enter.Proposed);
+            Check.Equal(72L,(await Read()).OnlineSeconds);
+        }
+        Check.Equal(72L,JsonNode.Parse(f.Document("period_connection")!)!["OnlineSeconds"]!.GetValue<long>());
+    }
+
     private static async Task ReturnDungeon()
     {
         var rewards=Enumerable.Range(490023294,14).Select(n=>(uint)n).ToImmutableArray();
@@ -146,7 +242,9 @@ internal static class WeeklyMissionTests
         await Click(4,false);
         await Play(f,("dungeon-settlement:v1:unrelated:result",new{Dungeon=10u},new{}));
         await Click(4,false);
+        Check.Equal(0L,(await f.Store.ReadPeriodConnectionAsync(f.Account,default)).OnlineSeconds);
         await Play(f,("dungeon-settlement:v1:recommended:result",new{Dungeon=100000151u},new{}));
+        Check.Equal(60L,(await f.Store.ReadPeriodConnectionAsync(f.Account,default)).OnlineSeconds);
         var counters=await f.Store.ReadMileageProgressAsync(f.Account,default);
         Check.Equal(80,counters[7]);
         Check.Equal(1,counters[2]);
@@ -305,7 +403,7 @@ internal static class WeeklyMissionTests
             Check.Equal((20261217L,20261222L,1),(doc["Week"]!.GetValue<long>(),doc["LoginDay"]!.GetValue<long>(),doc["Claimers"]!.AsArray().Count));
 
             f.Time.Now=At(24);await Claim(0,1917,2110);
-            Check.Equal((0,0,0),(I32(0),I32(13+12*4),I32(109)));
+            Check.Equal((0,0,0,0),(I32(0),I32(13+12*4),I32(109),I32(13+12*7)));
             await Play(f,Enumerable.Range(10,10).Select(Challenge).ToArray());
             await Claim(0,1917,97,99,2110);
             Check.Equal(2,f.Account.Selected!.Gameplay.Mailbox.Mails.Length);
@@ -337,7 +435,47 @@ internal static class WeeklyMissionTests
     }
     private sealed class Echo:IFrameHandler
     {
-        public ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)=>ValueTask.FromResult(new RouteResult("Echo"));
+        public ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+            =>ValueTask.FromResult(new RouteResult(packet.Opcode==1715?"LocalPing":"Echo"));
+    }
+
+    private static async Task OnlineRefresh()
+    {
+        await using var f=await New("weekly-online");
+        KeyValuePair<RouteKey,IFrameHandler> Inner(ushort opcode)=>new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Echo());
+        var routes=LocalWeeklyMissionModule.Routes([Inner(1715),Inner(71),Inner(42)],f.Time).ToDictionary(row=>row.Key.Opcode,row=>row.Value);
+        async Task Send(ushort op,params ushort[] expected)
+        {
+            f.Frames.Clear();
+            var packet=op==1917?Packet(0):new WirePacket(TransportKind.Game,PacketDirection.ClientToServer,1,op,1,false,[],[]);
+            await routes[op].HandleAsync(packet,f.Context,default);
+            Check.True(f.Frames.Select(row=>row.Opcode).SequenceEqual(expected));
+        }
+        int Field(int offset)=>BinaryPrimitives.ReadInt32LittleEndian(f.Frames[^1].Body.AsSpan(offset));
+        await Send(1715,2110);
+        Check.Equal(1,Field(13+12*7));
+        await Play(f,(LocalDungeonSpecialRewardRules.Key(20261222,1,100000180),new{},new{}));
+        await Send(71,2110);Check.Equal(1,Field(13));
+        await Send(71);await Send(42);
+        await Play(f,Enumerable.Range(0,10).Select(Challenge).ToArray());
+        await Send(42,2110);await Send(1917,1917,97,99,2110);
+        Check.Equal((30,(int)f.Account.Selected!.Id),(Field(0),Field(109)));
+        f.Time.Now=At(24,5,59);
+        await Send(1715);
+        f.Time.Now=At(24,6);
+        await Send(1715,2110);
+        Check.Equal((0,0,0,0,0),(Field(0),Field(13),Field(13+12*4),Field(13+12*7),Field(109)));
+        await Send(1715);
+        f.Time.Now=At(23);
+        await Send(1715);
+        // 下一周已达标，但窗口仍是上一周。第一次点击只更新界面，不能直接领取。
+        f.Time.Now=At(31,6);
+        await Play(f,Enumerable.Range(10,10).Select(Challenge).ToArray());
+        await Send(1917,1917,2110);Check.Equal(30,Field(0));
+        Check.Equal(1,f.Account.Selected!.Gameplay.Mailbox.Mails.Length);
+        await Send(1917,1917,97,99,2110);
+        await Send(1917,1917,2110);
+        Check.Equal(2,f.Account.Selected!.Gameplay.Mailbox.Mails.Length);
     }
     private static async Task Refresh()
     {
@@ -355,6 +493,52 @@ internal static class WeeklyMissionTests
         // 没有接活动存档的宿主只是不推送。
         await using var bare=await ActivityFixture.New("weekly-bare",(_,inner,_)=>inner);
         Check.True(!await LocalWeeklyMissionModule.PushAsync(bare.Context,1,true,default));Check.Equal(0,bare.Frames.Count);
+    }
+
+    private sealed class NoSpecial:ILocalDungeonSpecialRewardCatalog
+    {
+        public byte GhentDailyLimit=>0;
+        public LocalDungeonSpecialRewardPlan? Plan(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run,DateTimeOffset now)=>null;
+    }
+    private static async Task EntryRefresh()
+    {
+        var entry=new LocalExileEntryRule(3600,30,1,2);
+        var exile=new LocalExileRules(new LocalExileMode[]{new(0,4,1,100000381,[],entry),new(2,1,1,100000386,[],entry),
+            new(6,1,1,100000381,[],entry)}.ToImmutableDictionary(m=>m.Mode));
+        var room=new LocalDungeonRoom(0,0,900,[new(11,100,3)]);
+        var crow=new LocalBlackCrowRules(new(LocalBlackCrowRules.DungeonId,1,0,0,0,room),2,[],[],0,0,0,[]);
+        await using var f=await ActivityFixture.New("weekly-channel",(store,inner,clock)=>
+            new LocalDungeonSpecialRewardCountExecutor(store,new NoSpecial(),inner,clock,exile:exile,blackCrow:crow));
+        await Play(f,(LocalExileCounts.Key(Guid.NewGuid(),f.Time.Now),new{},new{}),
+            (LocalBlackCrowCounts.EntryKey(Guid.NewGuid(),f.Time.Now),new{},new{}),
+            ("evildom-entry:20261217:20261222:"+Guid.NewGuid().ToString("N"),new{},new{}));
+        async Task Project(int channel,int daily,int weekly,int count)
+        {
+            f.Frames.Clear();
+            await LocalDungeonSpecialRewardsModule.ProjectAsync(f.Context with {ChannelId=channel},7,default,refreshEntries:true);
+            var rows=f.Frames.Where(p=>p.Opcode==537).ToArray();
+            Check.Equal(count,rows.Select(p=>BinaryPrimitives.ReadUInt32LittleEndian(p.Body)).Distinct().Count());
+            Check.Equal(count,rows.Length);
+            Check.True(rows.All(p=>p.Body[4]==daily&&p.Body[5]==weekly));
+            if(channel==LocalChannelCatalog.ExileId)
+                Check.Bytes([(byte)(1-daily),(byte)(2-weekly),0],f.Frames.Single(p=>p.Opcode==1947).Body);
+            else Check.True(f.Frames.All(p=>p.Opcode!=1947));
+        }
+        await Project(LocalChannelCatalog.TownId,0,0,0);
+        await Project(LocalChannelCatalog.ExileId,0,1,2);
+        await Project(LocalChannelCatalog.BlackCrowId,0,1,4);
+        await Project(LocalChannelCatalog.EvildomWarId,0,0,1);
+        f.Time.Now=At(24,5,59);
+        await Project(LocalChannelCatalog.ExileId,1,1,2);
+        await Project(LocalChannelCatalog.BlackCrowId,1,1,4);
+        await Project(LocalChannelCatalog.EvildomWarId,1,0,1);
+        f.Time.Now=At(24,6);
+        await Project(LocalChannelCatalog.ExileId,1,2,2);
+        await Project(LocalChannelCatalog.BlackCrowId,1,2,4);
+        await Project(LocalChannelCatalog.EvildomWarId,1,1,1);
+        f.Frames.Clear();
+        await LocalDungeonSpecialRewardsModule.ProjectAsync(f.Context with {ChannelId=LocalChannelCatalog.ExileId},7,default);
+        Check.True(f.Frames.All(p=>p.Opcode is not (537 or 1947)));
     }
 
     private static async Task Resources()

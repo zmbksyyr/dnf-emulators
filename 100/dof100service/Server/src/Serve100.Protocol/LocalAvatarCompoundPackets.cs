@@ -30,5 +30,6 @@ public static class LocalAvatarCompoundPackets
         if(products.Count==1)w.U16(ushort.MaxValue).U32(0).U32(0).U16(0);
         return w.Bytes();
     }
-    public static byte[] Rejected()=>[0,0,0];
+    // Native material rejection. A zero error code opens a second “Error 0” dialog.
+    public static byte[] Rejected()=>[0,17,0];
 }

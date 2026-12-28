@@ -4,14 +4,14 @@ using static Serve100.Protocol.LocalAdventurePackets;
 
 namespace Serve100.Host;
 
-public static class LocalAdventureModule
+public static partial class LocalAdventureModule
 {
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(LocalMercenaryRules? rules)
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(LocalMercenaryRules? rules,LocalPartyWorld? world=null)
     {
-        foreach(ushort op in new ushort[]{QueryOpcode,CandidatesOpcode,1800,1801,1805,1406,TraitsOpcode,1798,1799,1793,1794,1491,1802,1803,1804,1836,NameCheckOpcode,NameConfirmOpcode})
+        foreach(ushort op in new ushort[]{QueryOpcode,CandidatesOpcode,1800,1801,1805,1406,TraitsOpcode,1798,1799,1793,1794,1491,1802,1803,1804,1833,1834,1835,1836,NameCheckOpcode,NameConfirmOpcode})
         {
             BodyProbes.Register(op,new ParseBodyProbe(body=>Parse(op,body)));
-            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),new Handler(rules));
+            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),new Handler(rules,world));
         }
     }
 
@@ -31,7 +31,7 @@ public static class LocalAdventureModule
         foreach(var c in account.Characters)
         {
             byte grow=c.Gameplay.Progression.GrowType;
-            byte branch=(byte)(grow&15);
+            byte branch=LocalAdventureBook.Branch(c.Job,grow);
             if(branch==0||!CanList(c.Name))continue;
             uint id=profile.Characters.GetValueOrDefault(c.Id,(uint)c.Id);
             yield return new(id,c.Name,c.Job,branch,(byte)(grow>>4),c.Level,
@@ -167,6 +167,8 @@ public static class LocalAdventureModule
         var effect=await session.SubmitAsync(new LocalAdventureCommand(ProfileOpcode),token);
         var profile=effect.Outcome is LocalAdventureOutcome {Accepted:true,Profile:{} saved}?saved:LocalAdventureProfile.Default(account);
         var state=profile.Mercenary;
+        if(effect.Outcome is LocalAdventureOutcome {ConquestRules:{} rules})
+            PlanConquest(session,state,rules,login:true);
         var challenges=effect.Outcome is LocalAdventureOutcome {Accepted:true,Challenges.Length:>0} loaded
             ?ChallengeBody(account,profile,loaded.Challenges):null;
         return (Profile(View(account,profile,context.Proficiency)),LocalMercenaryPackets.Counters(state.Capsules,state.GoldRecruits,state.FreeRecruit),challenges);
@@ -194,25 +196,32 @@ public static class LocalAdventureModule
         {
             var stats=rules.Project(role);
             return new LocalMercenaryPackets.Member(role.Id,role.Grade,role.Job,role.Branch,stats.Level,stats.Power,
-                checked((int)role.Experience),role.ClaimedLevel);
+                checked((int)role.Experience),role.ClaimedLevel,ReadyAt:RestUntil(role,now));
         });
         var characters=Members(account,profile,null).Where(c=>c.Level>=100&&c.Id<=int.MaxValue)
             .Select(c=>
             {
                 var hero=profile.Hero(c.Id);
-                return new LocalMercenaryPackets.Member((int)c.Id,4,c.Job,c.Grow,hero is null?1:rules.LevelOf(hero),0,
-                    checked((int)(hero?.Experience??0)),hero?.ClaimedLevel??0,c.Name);
+                int level=hero is null?1:rules.LevelOf(hero);
+                var actor=account.Characters.First(a=>profile.Characters.GetValueOrDefault(a.Id,(uint)a.Id)==c.Id);
+                int power=rules.Conquest?.HeroPower(actor,level,rules.LevelPower,now.ToUnixTimeSeconds())??0;
+                return new LocalMercenaryPackets.Member((int)c.Id,4,c.Job,c.Grow,level,power,
+                    checked((int)(hero?.Experience??0)),hero?.ClaimedLevel??0,c.Name,RestUntil(hero,now));
             });
         var parties=squad.Parties.Where(p=>p.Slot is >=0 and <LocalMercenary.PartyCount).GroupBy(p=>p.Slot)
             .ToDictionary(g=>g.Key,g=>LocalMercenary.WriteParty(g.Last()));
         return LocalMercenaryPackets.State(roles,squad.Capsules,squad.GoldRecruits,squad.FreeRecruit,
-            characters,now.ToUnixTimeSeconds(),Daily(now),parties);
+            characters,now.ToUnixTimeSeconds(),Daily(now),parties,ConquestView(squad,rules));
     }
 
     /// <summary>账号材料列表 44。佣兵红宝石的余额存在佣兵存档里，客户端从这个列表读数量。</summary>
     internal static byte[] Materials(LocalAssetsSnapshot assets,int rubies)
     {
         var rows=assets.Items.Where(row=>row.Location==44).Select(LocalAssetsModule.ItemView).ToList();
+        uint songs=LocalRaidTrophyModule.Songs(assets);
+        if(songs>0)
+            rows.Add(new((ushort)Enumerable.Range(0,rows.Count+1).First(slot=>rows.All(row=>row.Slot!=slot)),
+                LocalNormalFiend.Song,songs,0,new byte[119]));
         if(rubies>0)
             rows.Add(new((ushort)Enumerable.Range(0,rows.Count+1).First(slot=>rows.All(row=>row.Slot!=slot)),
                 LocalAdventureShop.Ruby,(uint)rubies,0,new byte[119]));
@@ -230,7 +239,7 @@ public static class LocalAdventureModule
         await Notice(TraitsStateOpcode,LocalMercenaryPackets.TraitState(profile.RemainingTraitPoints,profile.Arad.Traits));
     }
 
-    private sealed class Handler(LocalMercenaryRules? rules):IFrameHandler
+    private sealed class Handler(LocalMercenaryRules? rules,LocalPartyWorld? world):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -247,10 +256,19 @@ public static class LocalAdventureModule
                 return new("LocalAdventureNameAccepted");
             }
             var command=new LocalAdventureCommand(op,arg,packet.Sequence);
-            if(op is 1798 or 1799 or 1793 or 1794 or 1406 or 1802 or 1803 or 1836)command=command with {Payload=packet.Body.ToArray()};
+            if(op==QueryOpcode&&world!=null&&context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected?.Id!=arg)
+            {
+                if(await world.VisitAdventureAsync(context.Session,(ushort)arg,context.Proficiency,token) is not {} visible)
+                    return await Reject("Actor");
+                // 访客只打开目标资料。N1331 会覆盖本人的团名、余额等常驻数据。
+                await Ack(QueryReply(visible));
+                return new("LocalAdventureVisited");
+            }
+            if(op is 1798 or 1799 or 1793 or 1794 or 1406 or 1802 or 1803 or 1833 or 1834 or 1835 or 1836)command=command with {Payload=packet.Body.ToArray()};
             var effect=await context.Session.SubmitAsync(command,token);
             if(effect.Outcome is not LocalAdventureOutcome outcome)throw new ProtocolException("Missing adventure outcome");
             if(!outcome.Accepted||outcome.Profile is not {} profile)return await Reject(outcome.Reason,outcome.ErrorCode);
+            if(rules!=null)PlanConquest(context.Session,profile.Mercenary,rules);
             switch(op)
             {
                 case QueryOpcode:
@@ -264,7 +282,9 @@ public static class LocalAdventureModule
                 case CandidatesOpcode:
                     var selector=ReadCandidates(packet.Body);
                     await Ack(CandidatesReply(Members(outcome.Account,profile,context.Proficiency)
-                        .Where(c=>c.Job==selector.Job&&c.Grow==selector.Grow).ToArray(),LocalChannelInformationPackets.ServerGroup));
+                        .Where(c=>c.Job==selector.Job&&c.Grow==LocalAdventureBook.Branch(selector.Job,selector.Grow)
+                            &&c.Awakening>=Math.Max(2,(int)selector.Awakening))
+                        .OrderBy(c=>c.Id).ToArray(),LocalChannelInformationPackets.ServerGroup));
                     break;
                 case 1491:
                     var recipient=outcome.Account.Selected!;
@@ -283,6 +303,17 @@ public static class LocalAdventureModule
                     await Ack(TraitsReply(LocalAdventureAradRules.Index(arg)));
                     break;
                 case 1793:
+                    await Ack([1]);
+                    break;
+                case 1833 or 1834 or 1835:
+                    if(op==1835)
+                    {
+                        await Notice(13,LocalAssetsModule.BagPacket(outcome.Assets!));
+                        await Notice(13,Materials(outcome.Assets!,profile.Mercenary.Rubies));
+                        if(rules is {Challenges.Length:>0})
+                            await Notice(1763,ChallengeBody(outcome.Account,profile,rules.Challenges));
+                    }
+                    await SquadState(1880,1882,1969,1970);
                     await Ack([1]);
                     break;
                 case 1798:

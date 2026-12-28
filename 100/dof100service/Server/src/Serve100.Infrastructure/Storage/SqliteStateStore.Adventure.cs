@@ -113,7 +113,7 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
     }
 
     private sealed record Purchase(int Shop,uint Template,uint Count);
-    private sealed record Selection(byte Job,byte Branch,long CharacterId);
+    private sealed record Selection(byte Job,byte Branch,long CharacterId,string? Creation=null);
     private sealed record Expedition(uint Honor,uint Valor,uint ConsecutiveLoginDays,Purchase[]? Purchases,Selection[]? BookSelections,JsonElement Month,
         long CountedExperience=0,long ValorRemainder=0);
     private static long AdventureUid(Db sql,string account)=>
@@ -173,8 +173,14 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
         var characters=roster.ToImmutableDictionary(r=>r.Local,r=>r.Native);
         var choices=ImmutableDictionary.CreateBuilder<(byte,byte),uint>();
         foreach(var entry in expedition.BookSelections??[])
-            if(entry is {CharacterId:>0 and <=uint.MaxValue}&&characters.ContainsValue((uint)entry.CharacterId))
-                choices[(entry.Job,entry.Branch)]=(uint)entry.CharacterId;
+        {
+            if(entry is not {CharacterId:>0 and <=uint.MaxValue})continue;
+            var owner=roster.FirstOrDefault(r=>r.Native==entry.CharacterId);
+            if(owner.Native==0||entry.Creation!=null&&entry.Creation!=owner.Creation)continue;
+            if(account.Characters.FirstOrDefault(c=>c.Id==owner.Local) is {} actor
+                &&LocalAdventureBook.Matches(actor,entry.Job,entry.Branch,2))
+                choices[(entry.Job,entry.Branch)]=owner.Native;
+        }
         var purchases=ImmutableDictionary.CreateBuilder<uint,uint>();
         foreach(var entry in expedition.Purchases??[])
         {
@@ -208,6 +214,19 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
 
     private static System.Text.Json.Nodes.JsonObject AradDocument(string? arad,string? mercenary)=>
         AdventureDocument.Effective(AdventureDocument.Parse(arad),mercenary==null?null:AdventureDocument.Parse(mercenary));
+
+    private static void ChangeConquestSession(Db sql,long uid,LocalAccountSnapshot account,bool start,long now)
+    {
+        const string key="S9A1Conquest";
+        var raw=AdventureDoc(sql,uid,AradDomain);
+        if(raw is null||!raw.Contains(key,StringComparison.Ordinal))return;
+        var doc=AdventureDocument.Parse(raw);
+        if(doc[key]?.Deserialize<LocalConquestState>() is not {} book||!book.Runs.Any(r=>!r.Ready))return;
+        var owner=account.OwnerGuid;
+        var runs=book.Runs.Select(r=>r.Ready?r:r.Move(now,owner) with {Owner=start?owner:Guid.Empty}).ToArray();
+        doc[key]!["Runs"]=JsonSerializer.SerializeToNode(runs);
+        WriteAdventureDoc(sql,uid,AradDomain,doc.ToJsonString());
+    }
 
     private static void WriteAdventureDoc(Db sql,long uid,string domain,string json)
     {
@@ -275,9 +294,10 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
     }
 
     // 角色收藏簿：每个 (职业,转职) 最多登记一名本账号角色，写在远征文档的 BookSelections，其他字段原样保留。
-    public async Task<bool> WriteAdventureBookSelectionAsync(LocalAccountSnapshot account,byte job,byte branch,uint? character,
-        CancellationToken token)
+    public async Task<bool> WriteAdventureBookSelectionAsync(LocalAccountSnapshot account,byte job,byte branch,byte awakening,
+        uint? character,Func<string,bool> canList,CancellationToken token)
     {
+        if(job>15||branch is 0 or >5||awakening is not (2 or 3)||character==0)return false;
         try
         {
             using var db=await OpenLocal(token);
@@ -287,16 +307,29 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
             FenceAssets(current,account);
             var sql=new Db(db,tx);
             long uid=AdventureUid(sql,current.Account);
-            if(character is {} id&&sql.Value("SELECT count(*) FROM character WHERE id=@p0 AND account_id=@p1",(long)id,uid) is not >0L)
-                return false;
+            string? creation=null;
+            if(character is {} id)
+            {
+                // 在同一写事务复核账号、原生角色号、建角标识和实时成长，不能由同格另一名角色代替校验。
+                var owner=sql.Read("""
+                    SELECT r.local_id,c.creation_id FROM s9a1_roster r JOIN character c
+                      ON c.id=r.native_id AND c.creation_id=r.creation_id
+                    WHERE c.id=@p0 AND c.account_id=@p1
+                    """,r=>new {Local=checked((ushort)r.GetInt64(0)),Creation=r.GetString(1)},(long)id,uid).SingleOrDefault();
+                if(owner==null||current.Characters.FirstOrDefault(c=>c.Id==owner.Local) is not {} actor
+                    ||!LocalAdventureBook.Matches(actor,job,branch,awakening)||!canList(actor.Name))return false;
+                creation=owner.Creation;
+            }
             var doc=System.Text.Json.Nodes.JsonNode.Parse(AdventureDoc(sql,uid,ExpeditionDomain)??"{}") as System.Text.Json.Nodes.JsonObject
                 ??throw new InvalidDataException("Invalid expedition save");
             var rows=new System.Text.Json.Nodes.JsonArray();
             if(doc["BookSelections"] is System.Text.Json.Nodes.JsonArray old)
                 foreach(var row in old)
-                    if(row is System.Text.Json.Nodes.JsonObject o&&!(o["Job"]?.GetValue<int>()==job&&o["Branch"]?.GetValue<int>()==branch))
+                    if(row is System.Text.Json.Nodes.JsonObject o&&!(o["Job"]?.GetValue<int>()==job&&o["Branch"]?.GetValue<int>()==branch)
+                        &&(character==null||o["CharacterId"]?.GetValue<long>()!=character))
                         rows.Add(o.DeepClone());
-            if(character is {} add)rows.Add(new System.Text.Json.Nodes.JsonObject{["Job"]=job,["Branch"]=branch,["CharacterId"]=(long)add});
+            if(character is {} add)rows.Add(new System.Text.Json.Nodes.JsonObject
+                {["Job"]=job,["Branch"]=branch,["CharacterId"]=(long)add,["Creation"]=creation});
             doc["BookSelections"]=rows.Count==0?null:rows;
             WriteAdventureDoc(sql,uid,ExpeditionDomain,doc.ToJsonString());
             token.ThrowIfCancellationRequested();
@@ -356,6 +389,17 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
             foreach(var (key,value) in JsonSerializer.SerializeToNode(plan.Result.State)!.AsObject())
                 if(key!="Traits")document[key]=value?.DeepClone();
         WriteAdventureDoc(sql,uid,AradDomain,document.ToJsonString());
+        if(!plan.Challenges.IsEmpty)
+        {
+            if(!Challenges(sql,uid).SequenceEqual(plan.Before.Challenges))throw new LocalEntryLeaseException();
+            foreach(var row in plan.Challenges)
+                sql.Execute("""
+                    INSERT INTO native_adventure_challenge(account_id,challenge_id,progress,completed,completed_order,completed_utc)
+                    VALUES(@p0,@p1,@p2,@p3,@p4,CASE WHEN @p3=1 THEN @p5 END)
+                    ON CONFLICT(account_id,challenge_id) DO UPDATE SET progress=excluded.progress,completed=excluded.completed,
+                        completed_order=excluded.completed_order,completed_utc=excluded.completed_utc
+                    """,uid,row.Id,row.Progress,row.Completed?1:0,row.Order,DateTimeOffset.UtcNow.ToString("O"));
+        }
         if(plan.CapsuleSpent is {} spent)
             sql.Execute("UPDATE native_adventure_growth_capsule SET experience=MAX(0,experience-@p0) WHERE account_id=@p1",
                 checked((long)spent),uid);

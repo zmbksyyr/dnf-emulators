@@ -374,6 +374,7 @@ public static class LocalDungeonCombatModule
                         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,
                             sequence,LocalServerNoticePackets.Announcement(message)),token);
                         if(raid.Classic is not {Prey:true})await LocalRaidCardsModule.StageAsync(context,sequence,outcome.OzmaMailId,token);
+                        else if(raid.Finished)await LocalRaidTrophyModule.RefreshAsync(context,sequence,token);
                     }
                     if(outcome.Run is {Gate:LocalSirocoRun.Gate or LocalClassicRaidRun.FiendGate or LocalClassicRaidRun.PreyGate,DungeonCleared:true})
                     {

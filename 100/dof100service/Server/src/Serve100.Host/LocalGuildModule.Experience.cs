@@ -25,7 +25,7 @@ public sealed partial class LocalGuildService
             if(guild.Member(actor) is not {} member)return 0;
             var now=_clock.GetUtcNow();
             guild.AddExperience(reward.Experience,now);
-            guild.GuildPoints=(uint)Math.Min(uint.MaxValue,(ulong)guild.GuildPoints+reward.Points);
+            guild.ChangePoints(member.Name,2,reward.Points,now.ToUnixTimeSeconds());
             member.Contribute(reward.Contribution,now);
             return 0;
         },token);

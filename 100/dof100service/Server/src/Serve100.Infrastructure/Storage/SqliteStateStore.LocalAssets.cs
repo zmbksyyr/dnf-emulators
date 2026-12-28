@@ -184,6 +184,9 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareSevenBuffAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalSevenBuffPlan plan,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,sevenBuff:plan);
+    public async ValueTask<IPreparedLocalAssetsWrite> PrepareStaminaAsync(LocalAccountSnapshot expected,
+        LocalAssetsSnapshot before,LocalStaminaPlan plan,CancellationToken token)
+        =>await PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,stamina:plan);
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarDyeAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalAvatarDyePlan plan,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,dye:plan);
@@ -226,6 +229,9 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         return PrepareGameplayChangeCore(expected,before,nextCharacter,next,null,token,contractGrant:contracts,
             talismanChange:talismans,compassImport:compasses);
     }
+    public ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarPresetAsync(LocalAccountSnapshot expected,
+        LocalAssetsSnapshot before,LocalAvatarPresetPlan plan,CancellationToken token)
+        =>PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,avatarPreset:plan);
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarCloneMoveAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalAvatarCloneMovePlan plan,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,plan.Character,before,null,token,cloneMove:plan);
@@ -270,6 +276,9 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         LocalAutumnTitleUpgradePlan plan,ILocalItemTemplates templates,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,expected.Selected!,plan.Assets,null,token,
             autumnTitle:plan,autumnTemplates:templates);
+    public ValueTask<IPreparedLocalAssetsWrite> PrepareEquipmentAssemblyAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalAssetsSnapshot next,LocalEquipmentAssemblyProof proof,CancellationToken token)
+        =>PrepareGameplayChangeCore(expected,before,expected.Selected!,next,null,token,drawingRecipe:proof);
     private static LocalItemAsset VerifyAutumnTitle(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         LocalAutumnTitleUpgradePlan plan,ILocalItemTemplates templates)
     {
@@ -343,6 +352,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         LocalAncientHeroLuckyBoxPlan? luckyBox=null,ILocalTownRoutes? luckyBoxTowns=null,bool? accountCargoOpen=null,ILocalCommerceCatalog? accountCargoCatalog=null,
         ILocalSkillCatalog? skillCatalog=null,LocalSkillMasterExpiry? skillMasterExpiry=null,LocalAwakeningRecovery? awakeningRecovery=null,
         LocalAutomaticRepairPlan? automaticRepair=null,LocalSevenBuffPlan? sevenBuff=null,LocalHpMpRecoveryPlan? hpMpRecovery=null,
+        LocalStaminaPlan? stamina=null,
         LocalCrystalSelectionPlan? crystalSelection=null,LocalEquipmentDurabilityPlan? durability=null,LocalSkillStylePurchase? skillStyle=null,LocalTeleportPlan? teleport=null,LocalAvatarAbilityChangePlan? avatarAbility=null,
         LocalAvatarCompoundPlan? compound=null,LocalAbsoluteAvatarPlan? absoluteCompound=null,LocalUniqueAvatarPlan? uniqueAvatar=null,
         LocalAvatarDrillPlan? drill=null,LocalAvatarConversionPlan? conversion=null,LocalAvatarDisassemblyPlan? avatarDisassembly=null,LocalEmblemCompoundPlan? emblemCompound=null,LocalAuraSkinPlan? auraSkin=null,
@@ -356,12 +366,16 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         LocalTalismanChange? talismanChange=null,Guid expertEnchanted=default,LocalExpertDisassembly? expertDisassembly=null,
         LocalEquipmentDisassemblyPlan? disassembly=null,LocalWiseDnfLifePlan? wise=null,LocalFissureWatcherPlan? fissure=null,
         LocalWeeklyMissionPlan? weekly=null,LocalPrivilegePlan? privilege=null,ILocalItemTemplates? privilegeTemplates=null,
-        LocalCollectBoxPlan? collectBox=null,LocalAutumnTitleUpgradePlan? autumnTitle=null,ILocalItemTemplates? autumnTemplates=null,
+        LocalFavorPlan? favor=null,LocalCollectBoxPlan? collectBox=null,LocalAutumnTitleUpgradePlan? autumnTitle=null,ILocalItemTemplates? autumnTemplates=null,
+        LocalEquipmentAssemblyProof? drawingRecipe=null,LocalAvatarPresetPlan? avatarPreset=null,
         LocalGiftMailCommand? cdkMail=null,LocalInventoryActionPlan? inventoryAction=null,
         Guid evolved=default,Action<NativeSaveExport.Database>? onWrite=null,IReadOnlyList<LocalMail>? inbox=null,
         (LocalDungeonState Run,LocalDungeonRoom Room,ushort Actor)? partyKill=null,bool dungeonFatigue=false,bool dungeonGold=false)
     {
         LocalAssetsRules.Validate(before,expected);
+        Guid? upgradedEquipment=null;
+        if(drawingRecipe is not null)
+            (upgradedEquipment,nextCharacter)=drawingRecipe.Verify(expected,before,next);
         if(disassembly is not null)LocalEquipmentDisassemblyRules.ValidatePlan(expected,before,disassembly);
         if(inventoryAction is not null)LocalInventoryActionRules.Validate(expected,before,inventoryAction);
         if(itemProtection is not null)LocalItemProtectionRules.ValidatePlan(before,itemProtection);
@@ -386,6 +400,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         if(communicator is not null)LocalCommunicatorRules.ValidatePlan(expected,before,communicator);
         if(automaticRepair is not null)LocalAutomaticRepairRules.ValidatePlan(expected,before,automaticRepair);
         if(sevenBuff is not null)LocalSevenBuffRules.ValidatePlan(expected,before,sevenBuff);
+        if(stamina is not null)LocalTownStamina.ValidatePlan(expected,before,stamina);
         if(hpMpRecovery is not null)LocalHpMpRecoveryRules.ValidatePlan(expected,before,hpMpRecovery);
         if(containerCoupon is not null)LocalContainerCouponRules.ValidatePlan(expected,before,containerCoupon);
         if(cargoStageGift is not null)LocalCargoStageGiftRules.ValidatePlan(expected,before,cargoStageGift);
@@ -427,6 +442,12 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         }
         if(crystalSelection is not null)verifiedCharacter=LocalCrystalContractRules.RestoreSelection(verifiedCharacter,expected.Selected!);
         if(dye is not null)verifiedCharacter=LocalAvatarDyeRules.RestoreDetails(verifiedCharacter,expected.Selected!);
+        if(avatarPreset is not null)
+        {
+            LocalAvatarPresetRules.ValidatePlan(expected,before,avatarPreset);
+            verifiedCharacter=verifiedCharacter with {Gameplay=verifiedCharacter.Gameplay with
+                {SpecialAssets=expected.Selected!.Gameplay.SpecialAssets,AvatarPresets=expected.Selected.Gameplay.AvatarPresets}};
+        }
         if(cloneMove is not null)verifiedCharacter=LocalAvatarDyeRules.RestoreDetails(verifiedCharacter,expected.Selected!);
         if(hatch is not null||petChange is not null)verifiedCharacter=LocalPetHatchRules.RestoreDetails(verifiedCharacter,expected.Selected!);
         if(skillMasterExpiry is not null)verifiedCharacter=verifiedCharacter with {Gameplay=expected.Selected!.Gameplay};
@@ -437,6 +458,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         }
         if(automaticRepair is not null)verifiedCharacter=LocalCharacterServiceRules.RestoreUsage(verifiedCharacter,expected.Selected!);
         if(sevenBuff is not null)verifiedCharacter=LocalCharacterServiceRules.RestoreUsage(verifiedCharacter,expected.Selected!);
+        if(stamina is not null)verifiedCharacter=LocalCharacterServiceRules.RestoreUsage(verifiedCharacter,expected.Selected!);
         if(teleport is not null)verifiedCharacter=LocalTeleportRules.RestoreOrigin(nextCharacter,expected.Selected!);
         if(avatarAbility is not null)verifiedCharacter=LocalAvatarAbilityChangeRules.RestoreDetails(verifiedCharacter,expected.Selected!);
         if(characterRename is not null)verifiedCharacter=LocalCharacterRenameRules.Restore(verifiedCharacter,expected.Selected!);
@@ -464,6 +486,13 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         if(containerCoupon is not null)verifiedAssets=LocalContainerCouponRules.RestoreCapacity(before,verifiedAssets);
         if(cargoStageGift is not null)verifiedAssets=verifiedAssets with {PersonalCargoCapacity=before.PersonalCargoCapacity};
         if(qualityBox is not null)verifiedAssets=LocalQualityBoxRules.RestoreTarget(before,verifiedAssets,qualityBox);
+        if(upgradedEquipment is {} upgradedId)
+        {
+            // C25 已逐项重算原装备、制作熟练度和扣款。通用校验只排除这一件已证明的同槽转换。
+            var original=LocalItemRules.All(before).Single(i=>i.InstanceId==upgradedId);
+            verifiedAssets=LocalItemRules.WithItems(verifiedAssets,LocalItemRules.All(verifiedAssets)
+                .Select(i=>i.InstanceId==upgradedId?original:i));
+        }
         if(autumnTitle is not null)
         {
             // Only this title's verified replacement is exempt from the normal
@@ -527,7 +556,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         SqliteConnection? db=null;SqliteTransaction? transaction=null;
         try
         {
-            bool readOnly=unchanged&&adventure is null&&mining is null&&weiyangChange is null&&talismanChange is null&&collectBox is null;
+            bool readOnly=unchanged&&favor is null&&adventure is null&&mining is null&&weiyangChange is null&&talismanChange is null&&collectBox is null;
             db=await OpenLocal(token,writer:!readOnly,readOnly:readOnly);
             transaction=readOnly?db.BeginTransaction(deferred:true):await db.BeginWriteAsync(token);
             if(!readOnly)BeginPlayersWrite(db,transaction);
@@ -565,12 +594,20 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(communicator is not null)LocalCommunicatorRules.ValidatePlan(current,actual,communicator);
             if(automaticRepair is not null)LocalAutomaticRepairRules.ValidatePlan(current,actual,automaticRepair);
             if(sevenBuff is not null)LocalSevenBuffRules.ValidatePlan(current,actual,sevenBuff);
+            if(stamina is not null)LocalTownStamina.ValidatePlan(current,actual,stamina);
             if(hpMpRecovery is not null)LocalHpMpRecoveryRules.ValidatePlan(current,actual,hpMpRecovery);
             if(containerCoupon is not null)LocalContainerCouponRules.ValidatePlan(current,actual,containerCoupon);
             if(cargoStageGift is not null)LocalCargoStageGiftRules.ValidatePlan(current,actual,cargoStageGift);
             if(qualityBox is not null)LocalQualityBoxRules.ValidatePlan(current,actual,qualityBox);
             if(autumnTitle is not null)VerifyAutumnTitle(current,actual,autumnTitle,autumnTemplates!);
+            if(drawingRecipe is not null)
+            {
+                var verified=drawingRecipe.Verify(current,actual,next);
+                if(verified.Upgraded!=upgradedEquipment||!LocalItemRules.SameProfile(verified.Character.Gameplay,nextCharacter.Gameplay))
+                    throw new InvalidDataException("Drawing source or mastery changed during preparation");
+            }
             if(teleport is not null)LocalTeleportRules.Validate(current,actual,teleport);
+            if(avatarPreset is not null)LocalAvatarPresetRules.ValidatePlan(current,actual,avatarPreset);
             if(avatarAbility is not null)LocalAvatarAbilityChangeRules.ValidatePlan(current,actual,avatarAbility);
             if(durability is not null)LocalEquipmentDurabilityRules.ValidatePlan(current,actual,durability);
             if(dye is not null)LocalAvatarDyeRules.ValidatePlan(current,actual,dye);
@@ -628,6 +665,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(mining is not null)SaveMining(db,transaction,current,mining);
             if(weiyangChange is not null)WriteWeiyangRows(db,transaction,current,weiyangChange);
             if(talismanChange is not null)WriteTalismanRows(db,transaction,current,talismanChange);
+            if(favor is not null)SaveFavor(db,transaction,current,favor);
             if(collectBox is not null)SaveCollectBox(db,transaction,current,collectBox);
             UpdateEpicPieces(db,transaction,current,disassembly?.EpicPieces??expertDisassembly?.Pieces,inventoryAction?.Epic);
             if(!compassImport.IsDefaultOrEmpty)InsertCompasses(db,transaction,current,compassImport);
@@ -639,7 +677,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(unchanged)
             {
                 token.ThrowIfCancellationRequested();
-                if(adventure is not null||mining is not null||weiyangChange is not null||talismanChange is not null||collectBox is not null)FlushPlayers(db,transaction,token);
+                if(adventure is not null||mining is not null||weiyangChange is not null||talismanChange is not null||collectBox is not null||favor is not null)FlushPlayers(db,transaction,token);
                 return new AssetsWrite(db,transaction,expected,before);
             }
             if(webTarget is not null)identityIndex=await ReadAccountAssetIdentities(db,transaction,current,token);
@@ -843,7 +881,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(!LocalAssetsRules.SameAccountFacts(facts,proposed)||!LocalItemRules.SameAssets(savedAssets,expectedAssets))
                 throw new InvalidDataException("Stored gameplay facts differ from the authorized complete mutation");
             if(itemProtection is not null)materialized=savedAssets;
-            token.ThrowIfCancellationRequested();FlushPlayers(db,transaction,token);return Prepared(savedHead);
+            token.ThrowIfCancellationRequested();FlushPlayers(db,transaction,token,upgradedEquipment);return Prepared(savedHead);
 
             AssetsWrite Prepared(ReceiptHead head)=>new(db,transaction,proposed,materialized,progressProof,
                 newReceiptKeys.IsEmpty?null:()=>_receiptSnapshots[character.Id]=new(head,new(materialized.Receipts)));

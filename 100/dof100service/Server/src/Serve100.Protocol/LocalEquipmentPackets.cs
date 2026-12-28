@@ -118,8 +118,10 @@ public static class LocalEquipmentPackets
             // N2 Mode1/3 会重建佩戴勋章。0x14340A5C0 读第二个变长块，
             // 0x14340A7CC 将四孔复制到物品核心 +0x65，随后还有标记和神话等字段。
             bool medal=row.Slot==32;
-            if(!medal&&raw[60]==0&&raw[0x47]==0)return r;
-            var equipped=new PacketWriter(NativeActorRowWidth+2*4+3*3+6+8).Raw(r.AsSpan(0,35));
+            if(!medal&&raw[60]==0&&raw[0x47]==0&&raw[39]==0)return r;
+            var equipped=new PacketWriter(NativeActorRowWidth+2*4+3*3+6+8+16).Raw(r.AsSpan(0,30));
+            WriteChronicle(equipped,raw);
+            equipped.Raw(r.AsSpan(31,4));
             WriteSocketsAndOptions(equipped,raw);
             if(medal)return equipped.Raw(r.AsSpan(39,14)).Block(raw.AsSpan(101,8)).Raw(r.AsSpan(57)).Bytes();
             return equipped.Raw(r.AsSpan(39)).Bytes();
@@ -166,13 +168,18 @@ public static class LocalEquipmentPackets
         w.U32(U32(14)).U8(raw[18]).U8(row.AmplificationType).U16(row.AmplificationValue);
         if(creatureRemainingSeconds is {} seconds)w.U32(seconds);
         if(row.Slot<=11)w.Block(row.AvatarSockets).Block(row.AvatarColors);
-        w.U8(raw[0x27]);
-        for(int i=0;i<raw[0x27];i++)w.U32(U32(0x28+i*4)).U8(raw[0x30+i]).U8(raw[0x32+i]).U8(raw[0x34+i]).U8(raw[0x36+i]);
+        WriteChronicle(w,raw);
         w.U32(U32(0x38));
         WriteSocketsAndOptions(w,raw);
         w.U8(row.Forge).U8(raw[0x58]).U8(raw[0x59]).U16(U16(0x5a)).Raw(raw.AsSpan(0x5c,5));
         Late(0x61,4);Late(0x65,8);w.U8(raw[0x6d]);Late(0x72,5);return w.Bytes();
         void Late(int at,int width)
         {var data=raw.AsSpan(at,width);w.Block(data.IndexOfAnyExcept((byte)0)>=0?data:ReadOnlySpan<byte>.Empty);}
+    }
+    // 库存按列存放，人物行按每条选项连续发送。期限、徽章、魔封与锻造块随条数后移。
+    private static void WriteChronicle(PacketWriter writer,byte[] raw)
+    {
+        writer.U8(raw[39]);
+        for(int i=0;i<raw[39];i++)writer.Raw(raw.AsSpan(40+4*i,4)).U8(raw[48+i]).U8(raw[50+i]).U8(raw[52+i]).U8(raw[54+i]);
     }
 }

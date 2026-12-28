@@ -20,6 +20,9 @@ public static class LocalSkillsModule
         BodyProbes.Register(260,new ParseBodyProbe(body=>LocalSkillStylePackets.ReadSwitch(body)));
         BodyProbes.Register(439,new ParseBodyProbe(body=>LocalSkillsPackets.ReadCommandLocks(body)));
         BodyProbes.Register(331,new ParseBodyProbe(body=>LocalSkillsPackets.ReadCommands(body)));
+        BodyProbes.Register(332,new ParseBodyProbe(body=>{if(!body.IsEmpty)throw new ProtocolException("C332 expects no data");}));
+        BodyProbes.Register(778,new ParseBodyProbe(body=>LocalSkillsPackets.ReadQuickSlotSort(body)));
+        BodyProbes.Register(1904,new ParseBodyProbe(body=>LocalSkillsPackets.ReadSwitches(body)));
         BodyProbes.Register(500,new ParseBodyProbe(body=>LocalComboPackets.ReadUpload(body)));
         BodyProbes.Register(502,new ParseBodyProbe(body=>LocalComboPackets.ReadAuto(body)));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,500),new ComboHandler());
@@ -30,6 +33,47 @@ public static class LocalSkillsModule
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,260),new SkillHandler(quests));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,439),new CommandLocksHandler());
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,331),new CommandSaveHandler());
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,332),new CommandSaveHandler());
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,778),new QuickSlotSortHandler());
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,1904),new SwitchesHandler());
+    }
+
+    // C1904 没有应答注册。保存失败时下次完整同步仍使用旧状态。
+    private sealed class SwitchesHandler:IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            ImmutableDictionary<ushort,bool> switches;
+            try{switches=LocalSkillsPackets.ReadSwitches(packet.Body);}
+            catch(ProtocolException){return new("LocalSkillSwitchesRejected","Malformed");}
+            var effect=await context.Session.SubmitAsync(new LocalSkillSwitchSaveCommand(switches),token);
+            if(effect.Outcome is not LocalGameplayOutcome outcome||outcome.Result==LocalGameplayStatus.LeaseLost)
+                throw new ProtocolException("Skill switches lost their owner");
+            return new("LocalSkillSwitches"+outcome.Result,outcome.Reason);
+        }
+    }
+
+    // C778 可独立由技能窗口触发，也会随 C29 自动加点发出。快捷键变化已经由 C28/C439 提交。
+    private sealed class QuickSlotSortHandler:IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            bool accepted;
+            try
+            {
+                var (job,branch)=LocalSkillsPackets.ReadQuickSlotSort(packet.Body);
+                var session=context.Session;
+                accepted=session.Snapshot.Get<LocalAccountSnapshot>() is
+                    {Phase:LocalEntryPhase.Selected or LocalEntryPhase.TownLoading or LocalEntryPhase.TownReady,
+                     Selected:{Gameplay.Initialized:true} current} account
+                    &&LocalEntryRules.Owns(account,session.Id,session.Account)
+                    &&job==current.Job&&branch==(current.Gameplay.Progression.GrowType&15);
+            }
+            catch(ProtocolException){accepted=false;}
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,778,packet.Sequence,
+                accepted?[1,0,0,0,0]:LocalSkillsPackets.Rejected(19)),token);
+            return new(accepted?"LocalSkillQuickSlotSortAccepted":"LocalSkillQuickSlotSortRejected");
+        }
     }
     private sealed class ComboHandler:IFrameHandler
     {
@@ -189,7 +233,13 @@ public static class LocalSkillsModule
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
-            var entries=LocalSkillsPackets.ReadCommands(packet.Body);
+            bool reset=packet.Opcode==332;
+            if(reset&&packet.Body.Length!=0)
+            {
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,332,packet.Sequence,[0]),token);
+                return new("LocalSkillCommandResetRejected","Malformed");
+            }
+            LocalSkillCommandEntry[] entries=reset?[]:LocalSkillsPackets.ReadCommands(packet.Body);
             var updates=entries.Select(e=>new LocalSkillCommandUpdate(e.Id,e.Keys.ToImmutableArray())).ToImmutableArray();
             var result=await context.Session.SubmitAsync(new LocalSkillCommandSaveCommand(updates),token);
             var outcome=result.Outcome as LocalGameplayOutcome??throw new ProtocolException("Skill command executor returned an unexpected result");
@@ -202,7 +252,8 @@ public static class LocalSkillsModule
             // save replies with the native failure byte only.
             bool accepted=outcome.Result is LocalGameplayStatus.SkillCommandsSaved or LocalGameplayStatus.Unchanged;
             byte[] reply;
-            if(accepted)
+            if(reset)reply=accepted?[1]:[0];
+            else if(accepted)
             {
                 var committed=outcome.Account.Selected?.Gameplay.SkillCommands;
                 byte[] body=committed is {Count:>0}
@@ -211,7 +262,7 @@ public static class LocalSkillsModule
                 reply=new byte[body.Length+1];reply[0]=1;body.CopyTo(reply.AsSpan(1));
             }
             else reply=[0];
-            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,331,packet.Sequence,reply),token);
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,reply),token);
             return new("LocalSkillCommands"+outcome.Result,outcome.Reason);
         }
     }
@@ -296,6 +347,15 @@ public static class LocalSkillsModule
                 context.Session.Snapshot.Get<LocalDungeonState>(),context.Session.Snapshot.Get<LocalTownRecovery>()))
             character=character with {Gameplay=training.Profile};
         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,19,sequence,SkillsBody(character)),token);
+        if(character.Gameplay.SkillSwitches is {Count:>0} switches
+            &&!LocalSkillBuilds.IsDuel(context.Session.Snapshot.Get<LocalChannelState>()))
+        {
+            var available=switches.Where(s=>context.Skills?.Get(character.Job,s.Key)!=null
+                ||context.Skills==null&&character.Gameplay.Skills.Any(row=>row.Id==s.Key)).ToDictionary(s=>s.Key,s=>s.Value);
+            if(available.Count!=0)
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2079,sequence,
+                    LocalSkillsPackets.Switches(available)),token);
+        }
         foreach(var (opcode,body) in ComboProjection(character,context.Skills,rebuild))
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,sequence,body),token);
     }

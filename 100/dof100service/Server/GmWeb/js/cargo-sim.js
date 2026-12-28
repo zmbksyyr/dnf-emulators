@@ -19,10 +19,10 @@
         el.onclick=click;
         return el;
     }
-    let simulation=false,space=2,info=null,owner=null;
-    try{simulation=localStorage.getItem(key)==="1";}catch{}
+    let simulation=false,desktopSimulation=false,space=2,info=null,owner=null;
+    try{desktopSimulation=localStorage.getItem(key)==="1";}catch{}
     function mode(value) {
-        simulation=value;
+        desktopSimulation=value;
         try{localStorage.setItem(key,value?"1":"0");}catch{}
         GmCargo.renderSimulation();
     }
@@ -163,7 +163,9 @@
                     describe();
                 },label);
                 const block=row.locked?"已锁定":row.expired?"已过期":!row.manageable||!inventoryHasInstance(row)||put&&row.shared?row.refusal||"不可转移":"";
-                item.append(createItemIcon(row.itemId,row.listType),node("span","",label),node("small","",block||"格 "+row.slot));
+                const name=node("span","",inventoryName(row)),text=node("span");
+                text.append(name," ×"+row.count);
+                item.append(createItemIcon(row.itemId,row.rarity,name),text,node("small","",block||"格 "+row.slot));
                 item.disabled=!!block;
                 if(!block&&!put&&keys.has(inventoryKey(row)))picks.add(row);
                 item.setAttribute("aria-pressed",String(picks.has(row)));
@@ -237,6 +239,9 @@
         grid.prepend(fragment);
     }
     function render(data,id){
+        controls.hidden=inventoryPhone.matches;
+        simulation=desktopSimulation&&!inventoryPhone.matches;
+        if(simulation&&!panel.hidden)GmBagSimulation.ensureSkin();
         const next=data&&id===window.DNF100GMContext.getCharacter()?.id?data:null;
         const restore=frame.classList.contains("vault-sim")&&!simulation;
         if(info!==next||!simulation){chooser.close();closeTools();}
@@ -258,5 +263,6 @@
     });
     columns.addEventListener("pointerleave",()=>readout.textContent="");
     window.GmCargoSim={render,vaultWindow};
+    inventoryPhone.addEventListener("change",()=>GmCargo.renderSimulation());
     GmCargo.renderSimulation();
 })();

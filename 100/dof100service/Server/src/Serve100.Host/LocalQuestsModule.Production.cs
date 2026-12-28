@@ -10,12 +10,14 @@ public sealed partial class LocalQuestsModule
     public static LocalEpicProductionCommand ReadProduction(ushort opcode,ushort sequence,ReadOnlySpan<byte> body)
     {
         if(opcode==1409&&body.Length==4)return new(opcode,sequence,BinaryPrimitives.ReadUInt32LittleEndian(body),[]);
+        if(opcode==1413&&body.Length==4)
+            return new(opcode,sequence,0,[]){Option=new(BinaryPrimitives.ReadUInt16LittleEndian(body),body[2],body[3])};
         bool craft=opcode==1412;
-        int offset=craft?4:0,width=craft?12:8;
-        if(opcode is not (1411 or 1412)||body.Length<offset+2)throw new ProtocolException("Malformed production request");
-        uint target=craft?BinaryPrimitives.ReadUInt32LittleEndian(body):0;
+        int offset=opcode is 1410 or 1412?4:0,width=craft?12:8;
+        if(opcode is not (1410 or 1411 or 1412)||body.Length<offset+2)throw new ProtocolException("Malformed production request");
+        uint target=offset==4?BinaryPrimitives.ReadUInt32LittleEndian(body):0;
         int count=BinaryPrimitives.ReadUInt16LittleEndian(body[offset..]);offset+=2;
-        if(count<1||count>(craft?64:3)||body.Length!=offset+count*width)
+        if(count<1||count>(craft?64:opcode==1410?2:3)||body.Length!=offset+count*width)
             throw new ProtocolException("Invalid production material count");
         var parts=ImmutableArray.CreateBuilder<LocalEpicInput>(count);
         var slots=new HashSet<ushort>();
@@ -44,10 +46,12 @@ public sealed partial class LocalQuestsModule
 
     public static byte[] ProductionAck(LocalEpicProductionCommand cmd,LocalEpicProductionReply reply)
     {
+        if(cmd.Opcode==1413)return [1];
         var writer=new PacketWriter().U8(1).U32((uint)reply.Value);
         return cmd.Opcode switch
         {
             1409=>writer.U32(0).Bytes(),
+            1410=>writer.Bytes(),
             1411=>writer.U8((byte)reply.State.Used).U8(reply.Bonus?(byte)1:(byte)0).Bytes(),
             1412 when cmd.Target==10163133=>writer.U8(1).U32((uint)reply.State.SpecialMade).Bytes(),
             1412=>writer.U8(0).U32(0).Bytes(),
@@ -73,7 +77,7 @@ public sealed partial class LocalQuestsModule
             if(cmd.Opcode==1411&&reply.Value==LocalEpicProduction.MaxPoints)
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,1346,packet.Sequence,
                     ProductionInfo(c.Id,reply.State)),token);
-            if(cmd.Opcode!=1409&&c.Gameplay.Quests.Active.Keys.Any(id=>id is >=10023 and <=10026))
+            if(cmd.Opcode is 1411 or 1412&&c.Gameplay.Quests.Active.Keys.Any(id=>id is >=10023 and <=10026))
                 await module.ProjectAsync(context,packet.Sequence,c,assets,token);
             await context.RecordResultAsync("LocalEpicProduction",$"opcode={cmd.Opcode} used={reply.State.Used} charge={reply.State.Charge}");
             return new("LocalEpicProduction");

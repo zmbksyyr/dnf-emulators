@@ -10,21 +10,15 @@ public sealed class LocalUniqueAvatarCatalog(PvfResourceProvider provider,LocalA
     private readonly CommerceResourceTexts _resources=new(provider);
     private readonly object _gate=new();
     private readonly Dictionary<byte,LocalUniqueAvatarDefinition> _definitions=[];
-    private readonly HashSet<uint> _clones=[];
     private static readonly (string Name,ushort Slot)[] Parts=[("hat",0),("hair",1),("face",2),("coat",3),("pants",4),("shoes",5),("neck",6),("belt",7)];
     public LocalUniqueAvatarDefinition? Definition(byte job){lock(_gate)return _definitions.GetValueOrDefault(job);}
     public LocalAvatarCompoundInput? Input(uint id)=>inputs.Input(id);
-    public bool Clone(uint id){lock(_gate)return _clones.Contains(id);}
+    public bool Clone(uint id)=>Input(id)?.IsClone==true;
     public void Prepare(byte job,IEnumerable<uint> materialIds)
     {
-        var ids=materialIds.Distinct().ToArray();inputs.Prepare(job,ids);
+        inputs.PrepareInputs(materialIds);
         lock(_gate)
         {
-            foreach(uint id in ids)
-            {
-                var text=_resources.Text(_resources.Resolve("equipment",id));
-                if(new GiftResourceScript(text).Section("item category").Contains("`clear avatar`",StringComparison.Ordinal))_clones.Add(id);
-            }
             if(_definitions.ContainsKey(job))return;
             if(job>15||_definitions.Count>=16)throw new InvalidDataException("Unique avatar job exceeds catalog bound");
             string textRules=_resources.Text("etc/chn_compounduniqueavatar.etc");var script=new GiftResourceScript(textRules);
