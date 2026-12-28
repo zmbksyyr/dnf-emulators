@@ -186,3 +186,7 @@ $id = '31570003-' + ([guid]::NewGuid().ToString().Substring(9))
 ## 频道管理（全服管理）
 
 网页 GM 侧栏“全服管理 → 频道管理”列出当前发布目录中的全部频道（频道 ID、名称、类型、端口），勾选要开放的频道并保存，立即生效，无需重启。主入口频道 19 始终开放，不能关闭。数据保存在玩家库同目录的 `channel-settings.json`（仅记录启用的频道编号），接口 `GET /api/channels`（返回频道列表、端口与开关状态）和 `POST /api/channels`（请求体 `{"enabled":[19,30,...]}`，未知频道编号会被拒绝）。目录包（opcode 18）及重连目录只包含已开放频道，频道脚本（op10）与客户端缓存的频道名称表保持完整，因此新开启的频道无需重新登录即可出现在切换列表；服务端同时拒绝为已关闭频道建立新的游戏连接（已在线角色不受影响）。实现见 `LocalChannelSettings`、`GmWebChannels`、`LocalChannelCatalog.Directory/ReconnectDirectory` 与 `TcpServer` 的频道准入。
+
+## 邮件记录查阅范围与收件人身份
+
+网页 GM「邮件记录」页支持按范围查看：**当前角色**（默认，与页头显示的角色一致）、**全服记录**（所有账号角色）、**指定账号**（下拉选择账号，查看该账号下全部角色的邮件记录）。全服与账号记录按发送时间倒序（同时间按邮件编号倒序），最多返回最近 1000 封。全服/账号记录同样支持勾选删除：前端按邮件所属角色分组，逐角色调用既有 `POST /api/characters/{id}/delete-mail`（使用该行自带版本号与独立请求号），服务端仍按原规则校验收件角色状态、附件作废与版本冲突。接口 `GET /api/mail-records?scope=all` 与 `GET /api/mail-records?scope=account&account=账号名`（`GmWebMailDelete.cs`），返回 `rows`、`total`、`truncated`；`/api/characters/{id}/mail` 同步补充 `recipientAccount`、`recipientUid`。收件人列第一行显示角色名与 CID（如 `测试1 · CID 1`），第二行显示账号与 UID（如 `账号 1111 · UID 2`）；搜索支持发件人、收件人、账号、UID、CID。
