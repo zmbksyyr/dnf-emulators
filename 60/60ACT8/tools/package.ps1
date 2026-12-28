@@ -7,7 +7,7 @@
 #   Client-Base.7z.* : 两版字节完全一致的公共文件（Client/ 相对路径，含根目录运行库与 start/、fonts/ 等）
 #   V-Overlay.7z     : V 版差异文件（DNF.exe、Script.pvf、version.dll 与差异 NPK）
 #   V1.0-Overlay.7z  : V1.0 差异文件（同上的 V1.0 版本 + 105度游戏管家 / evt_art 等 QoL 素材）
-# 基础包按 2000 MB 分卷（< GitHub Release 单附件 2 GiB 上限）；解压 .001 即可自动拼接后续分卷。
+# 基础包按 480 MB 分卷（远小于 GitHub Release 单附件 2 GiB 上限，也便于断点重下）；解压 .001 即可自动拼接后续分卷。
 
 param(
   [string]$SevenZip = 'C:\Program Files\7-Zip\7z.exe',
@@ -125,8 +125,8 @@ function Invoke-7z([string]$workDir, [string[]]$arguments) {
   }
 }
 
-Write-Host '== 2/4 基础包 Client-Base.7z（2000 MB 分卷）==' -ForegroundColor Cyan
-Invoke-7z $StageBase @('a', '-t7z', '-mx=9', '-m0=lzma2', '-mmt=on', '-v2000m', (Join-Path $Out 'Client-Base.7z'), 'Client')
+Write-Host '== 2/4 基础包 Client-Base.7z（480 MB 分卷）==' -ForegroundColor Cyan
+Invoke-7z $StageBase @('a', '-t7z', '-mx=9', '-m0=lzma2', '-mmt=on', '-v480m', (Join-Path $Out 'Client-Base.7z'), 'Client')
 
 Write-Host '== 3/4 两版覆盖包 ==' -ForegroundColor Cyan
 Invoke-7z $StageV   @('a', '-t7z', '-mx=9', '-m0=lzma2', '-mmt=on', (Join-Path $Out 'V-Overlay.7z'), 'Client')
