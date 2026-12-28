@@ -34,6 +34,7 @@ public sealed class TcpServer : IAsyncDisposable
     public int GamePort { get; private set; }
     private readonly ConcurrentDictionary<int,int> _gameChannelPorts=new();
     private readonly LocalTcpRelay _tcpRelay;
+    private readonly Func<int,bool>? _gameChannelAllowed;
     public int GameChannelPort(int channelId)=>_gameChannelPorts.TryGetValue(channelId,out int port)
         ?port:throw new InvalidOperationException("Game channel is not listening: "+channelId);
     public int ActiveConnections => _connections.Count;
@@ -55,7 +56,8 @@ public sealed class TcpServer : IAsyncDisposable
     private ILocalProficiencyCatalog? Proficiency { get; }
     public TcpServer(ServerOptions options, RouteRegistry routes, IDiagnosticSink diagnostics, ILogger log,
         Func<GameSession>? sessionFactory = null, IConnectionLifecycle? lifecycle = null, string? runId = null,bool nativePartyNotices=false,bool nativeChannelInformation=false,
-        ILocalPetNameCatalog? petNames=null,bool nativeTownProfile140=false,ILocalProficiencyCatalog? proficiency=null,LocalRelayDirectory? relayDirectory=null)
+        ILocalPetNameCatalog? petNames=null,bool nativeTownProfile140=false,ILocalProficiencyCatalog? proficiency=null,LocalRelayDirectory? relayDirectory=null,
+        Func<int,bool>? gameChannelAllowed=null)
     {
         options.Validate(); _options=options;_remoteFilter=new(options.AllowedRemoteAddresses); _routes=routes;_diagnostics=diagnostics;_log=log;
         _tcpRelay=new LocalTcpRelay(log,relayDirectory);
@@ -68,6 +70,7 @@ public sealed class TcpServer : IAsyncDisposable
         NativeTownProfile140=nativeTownProfile140;
         PetNames=petNames;
         Proficiency=proficiency;
+        _gameChannelAllowed=gameChannelAllowed;
         _slots=new(options.MaximumConnections,options.MaximumConnections);
     }
     public async Task StartAsync(CancellationToken cancellationToken = default)
@@ -133,6 +136,12 @@ public sealed class TcpServer : IAsyncDisposable
                             var relaySocket=socket;socket=null;
                             _=_tcpRelay.RunAsync(relaySocket,_stop.Token);
                             continue;
+                        }
+                        // GM 频道管理关闭的频道不再接受新的游戏连接；已建立的连接不受影响。
+                        if(_gameChannelAllowed is {} channelAllowed&&!channelAllowed(channelId))
+                        {
+                            _log.LogInformation("GameChannelClosed {Channel} {Remote}",channelId,socket.RemoteEndPoint);
+                            socket.Dispose();socket=null;continue;
                         }
                     }
                     Interlocked.Increment(ref _waitingForSlot);

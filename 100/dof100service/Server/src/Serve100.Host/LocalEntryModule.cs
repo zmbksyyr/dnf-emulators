@@ -10,7 +10,7 @@ namespace Serve100.Host;
 public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScript, Func<int> gamePort,
     LocalChannelCatalog? channels=null,Func<int,int>? channelPort=null,RemoteAccounts? remoteAccounts=null,
     LocalPartyWorld? world=null,ServerOptions? serverOptions=null,LocalPartyOptions? partyOptions=null,
-    LocalDuelLobby? duelLobby=null,LocalGuildService? guilds=null) : IConnectionLifecycle, IDisposable
+    LocalDuelLobby? duelLobby=null,LocalGuildService? guilds=null,LocalChannelSettings? channelSettings=null) : IConnectionLifecycle, IDisposable
 {
     private readonly SemaphoreSlim _admission=new(1,1);
     private readonly LocalGuildService? _guilds=guilds;
@@ -21,6 +21,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
     private readonly byte[] _channelScript=channelScript;
     private readonly Func<int> _gamePort=gamePort;
     private readonly LocalChannelCatalog? _channels=channels;
+    private readonly LocalChannelSettings? _channelSettings=channelSettings;
     internal static byte[]? SeriaSign(LocalCharacter? character,byte channelType)
         =>channelType==22&&character is {Town:38,Area:1}
             ?LocalEntryPackets.SeriaSign(character.RoomReturnPoint?.Town??38):null;
@@ -952,11 +953,12 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 bool local=module._remoteAccounts is null&&Serve100.Protocol.Native.NativeGameCodec.Enabled;
                 bool startup=local&&outcome.State.Stage==3;
                 byte[] directory;
+                Func<ushort,bool>? allow=module._channelSettings is {} limits?(id=>limits.IsEnabled(id)):null;
                 if(module._channels is not {} catalog)
                     directory=ChannelDirectoryPackets.Directory([new(19,checked((uint)module._gamePort()))]);
                 else if(local&&!startup&&!await module.HasActiveLocalGameAsync(token))
-                    directory=catalog.ReconnectDirectory(id=>module._channelPort(id));
-                else directory=catalog.Directory(id=>module._channelPort(id),localStartup:startup);
+                    directory=catalog.ReconnectDirectory(id=>module._channelPort(id),allow);
+                else directory=catalog.Directory(id=>module._channelPort(id),localStartup:startup,allow:allow);
                 body=ChannelProtection.Protect(directory,outcome.State.Key);
             }
             await context.SendAsync(PacketCodec.EncodeChannel(PacketDirection.ServerToClient,opcode,body),token);

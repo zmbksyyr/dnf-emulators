@@ -180,3 +180,7 @@ $id = '31570003-' + ([guid]::NewGuid().ToString().Substring(9))
 ## 全服道具查询（全服管理）
 
 网页 GM 侧栏“全服管理 → 道具查询”只读查询玩家库中全服角色持有的某件道具：输入物品 ID 或名称后，按 `native_item` 的 list 0/2/3 统计每个角色的背包、角色仓库、穿戴装备数量，另计 `native_account_vault_item` 与 `native_account_common_item` 的账号金库数量和 `native_mail` 未领取未过期邮件附件数量，并给出合计；显示每个角色的槽位与在线状态。名称搜索走物品目录，匹配多个物品时可点击切换。另提供“查询金币”：按账号汇总角色背包金币（`native_inventory.gold`）、账号金库金币（`native_account_vault.money`）与未领取未过期邮件金币（`native_mail.gold`），并列出角色背包金币明细。接口：`GET /api/item-query?q=`、`GET /api/item-query/gold`，仅在 `players.sqlite3` 原生模式与本地 GM 已授权时可用。
+
+## 频道管理（全服管理）
+
+网页 GM 侧栏“全服管理 → 频道管理”列出当前发布目录中的全部频道（频道 ID、名称、类型、端口），勾选要开放的频道并保存，立即生效，无需重启。主入口频道 19 始终开放，不能关闭。数据保存在玩家库同目录的 `channel-settings.json`（仅记录启用的频道编号），接口 `GET /api/channels`（返回频道列表、端口与开关状态）和 `POST /api/channels`（请求体 `{"enabled":[19,30,...]}`，未知频道编号会被拒绝）。目录包（opcode 18）及重连目录只包含已开放频道，频道脚本（op10）与客户端缓存的频道名称表保持完整，因此新开启的频道无需重新登录即可出现在切换列表；服务端同时拒绝为已关闭频道建立新的游戏连接（已在线角色不受影响）。实现见 `LocalChannelSettings`、`GmWebChannels`、`LocalChannelCatalog.Directory/ReconnectDirectory` 与 `TcpServer` 的频道准入。
