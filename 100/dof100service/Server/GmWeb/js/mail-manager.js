@@ -235,8 +235,13 @@ async function loadMail(quiet=false){
             rows=Array.isArray(reply?.rows)?reply.rows:[];
         }
         if(selected?.id!==id||sequence!==mailView.sequence||mailView.key!==key)return;
+        const current=()=>selected?.id===id&&sequence===mailView.sequence&&mailView.key===key;
+        const ready=()=>{if(current()){mailView.rows=rows;mailView.error="";mailView.loading=false;renderMail()}};
+        // 与背包页一致：名称批量首读较慢，先列出邮件，名称到齐后再补。
+        const timer=setTimeout(ready,120);
         await Promise.allSettled(rows.filter(row=>row.itemId&&!row.itemName).map(async row=>{row.display=await getItemDisplay(row.itemId)}));
-        if(selected?.id!==id||sequence!==mailView.sequence||mailView.key!==key)return;
+        clearTimeout(timer);
+        if(!current())return;
         mailView.rows=rows;mailView.error="";
     }catch(error){
         if(selected?.id!==id||sequence!==mailView.sequence||mailView.key!==key)return;

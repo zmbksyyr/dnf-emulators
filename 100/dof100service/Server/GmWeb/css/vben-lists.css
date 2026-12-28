@@ -116,6 +116,7 @@
     #gm-vben #content .vb-list #mail-records td:nth-child(4)::before { content:"发件人  "; color:var(--vb-muted) }
     #gm-vben #content .vb-list #mail-records td:nth-child(5) { grid-area:to }
     #gm-vben #content .vb-list #mail-records td:nth-child(5)::before { content:"收件人  "; color:var(--vb-muted) }
+    #gm-vben #content .vb-list #mail-records .mail-party-recipient :is(strong,small) { display:inline; font-size:12px; line-height:16px; margin-right:6px }
     #gm-vben #content .vb-list #mail-records td:nth-child(6) { grid-area:date; color:var(--vb-muted) }
     #gm-vben #content .vb-list #mail-records td:nth-child(7) { grid-area:status }
     #gm-vben #content .vb-list #mail-records td:nth-child(8) { grid-area:action; justify-self:end }
