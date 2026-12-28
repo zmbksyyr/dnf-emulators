@@ -47,7 +47,7 @@ public sealed partial class GameServer
             await SendAsync(stream,s,0,707,Array.Empty<byte>(),"adventure-weekly-reset707");
             if(_store.WeeklyDungeons(s.Selected!) is {} weekly)
                 await SendAsync(stream,s,0,708,weekly,"adventure-weekly-login");
-            if(!string.IsNullOrEmpty(_store.GetAdventureGroup(s.Account)))
+            if(s.Account!=null && !string.IsNullOrEmpty(_store.GetAdventureGroup(s.Account)))
                 await PublishOptionsAsync(stream,s,_store.AdventureSnapshot(s.Account),1800);
             await RestoreCollectBoxesAsync(stream,s);
         }

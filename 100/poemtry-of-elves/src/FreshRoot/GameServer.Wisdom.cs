@@ -37,7 +37,7 @@ public sealed partial class GameServer {
   ApplyTicketRow(s,row);s.AcceptedQuests.Remove(quest);
   if(quest==12483)await SendCraftChangesAsync(stream,s,before);
   uint grantedExp=await GrantQuestRewardsAsync(stream,s,quest,rewardChoice,skipItems:quest==12483);
-  if(quest==2674)await SendAsync(stream,s,0,19,Packets.SkillInfoTown(AvailableSp(s,s.Selected.Level),SkillList(s),AvailableTp(s)),"practice-tp19");
+  if(quest==2674)await SendAsync(stream,s,0,19,SkillInfoFor(s,true),"practice-tp19");
   await OfferNextEpicAsync(stream,s,quest);
   if(ClassQuestRules.Stage(quest)!=0) {
    await ProjectCompletionTicketsAsync(stream,s,[],finishedQuest:(ushort)quest,earnedExp:grantedExp);

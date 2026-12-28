@@ -217,6 +217,8 @@ public static class Program
 			AuthPending pending = AuthPending.Load(root, log);
 			GameServer game = new GameServer(cfg, charStore, log, pending, channelTable, new ChannelHandoff(log));
 			_ = game.MonitorDispatchAsync(cts.Token);
+            game.LoadTownRobots(root);
+            _ = game.RunTownRobotsAsync(cts.Token);
 			_ = Task.Run(() => ServerUpdates.Monitor(root, log, cts.Token));
 			game.StartAuctionBot();
 			AuthHttpHost authHost = new AuthHttpHost(charStore, log, pending, game);

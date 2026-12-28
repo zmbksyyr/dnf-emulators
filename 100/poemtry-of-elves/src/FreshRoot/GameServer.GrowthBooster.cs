@@ -174,7 +174,7 @@ public sealed partial class GameServer
                     {
                         string title = "升级加速作战角色专享礼盒";
                         string body = "欢迎参加升级加速作战，活动角色专享礼盒已通过邮件发放，请在邮箱领取。";
-                        await GrantGrowthBoosterMailAsync(s, s.Selected.Id, title, body, cat.FirstLoginItem, cat.FirstLoginCount);
+                        if (!await GrantGrowthBoosterMailAsync(s, s.Selected.Id, title, body, cat.FirstLoginItem, cat.FirstLoginCount)) return;
                         state.FirstLoginRewardSent = true;
                         bool saved = _store.SaveGrowthBooster(state);
                         _log.Write($"DIAG growth-booster first-login-reward account={s.Account} char={s.Selected.Id} item={cat.FirstLoginItem}x{cat.FirstLoginCount} saved={saved}");
@@ -207,21 +207,24 @@ public sealed partial class GameServer
     // 升级加速作战奖励走邮件（PVF [levelup reward] 自带 event_368_mail_* 模板）：
     // 按收件角色 + 确定性标题去重，发信后由调用方推进账号状态；进程内索引用
     // _growthBoosterClaimGate 串行化。
-    private async Task GrantGrowthBoosterMailAsync(GameSession s, int charId, string title, string body, long item, int count)
+    private async Task<bool> GrantGrowthBoosterMailAsync(GameSession s, int charId, string title, string body, long item, int count)
     {
         var auction = await EnsureAuctionStateAsync();
         bool mailExists;
         await _auctionLock.WaitAsync();
         try
         {
-            mailExists = auction.Mails.Any(m => m.ToCharId == charId && m.Title == title);
+            if(!CurrentPlayer(s) || s.Selected.Id!=charId || !MailboxAvailable())return false;
+            mailExists = auction.Mails.Any(m => m.ToCharId == charId && m.ToAccount==s.Account && m.Sender=="升级加速作战" && m.Title == title);
             if (!mailExists)
                 AppendAuctionMail(auction, charId, s.Account!, "升级加速作战", title, body, 0, 0,
                     new List<(long, long)> { (item, count) });
         }
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException) {return false;}
         finally { _auctionLock.Release(); }
         if (mailExists)
             _log.Write($"DIAG growth-booster mail-dedup account={s.Account} char={charId} title={title}");
+        return true;
     }
 
     // C2S 680 活动奖励：升级加速作战(368) [368,1] 领取下一个已达成的等级里程碑奖励。
@@ -275,7 +278,7 @@ public sealed partial class GameServer
                 string period = mission.ResetType switch { 1 => state.Day, 2 => state.Week, _ => "" };
                 string title = $"升级加速作战任务奖励（任务{missionId}）{period}";
                 string bodyText = $"恭喜完成升级加速作战任务「{(string.IsNullOrEmpty(mission.Text) ? missionId.ToString() : mission.Text)}」，奖励已通过邮件发放，请在邮箱领取。";
-                await GrantGrowthBoosterMailAsync(s, s.Selected!.Id, title, bodyText, mission.RewardItem, mission.RewardCount);
+                if(!await GrantGrowthBoosterMailAsync(s, s.Selected!.Id, title, bodyText, mission.RewardItem, mission.RewardCount)) { await SendBladeSongReplyAsync(stream,s,680,false,eventId:replyEvent);return true; }
                 row.Claimed = true;
                 bool saved = _store.SaveGrowthBooster(state);
                 if (!saved) _log.Write($"DIAG growth-booster claim-mark-failed account={s.Account} char={s.Selected.Id} mission={missionId}");
@@ -303,7 +306,7 @@ public sealed partial class GameServer
             {
                 string title = $"升级加速作战达成Lv{item.Level}奖励";
                 string bodyText = $"恭喜活动角色达成Lv{item.Level}，达成奖励已通过邮件发放，请在邮箱领取。";
-                await GrantGrowthBoosterMailAsync(s, s.Selected!.Id, title, bodyText, item.Item, item.Count);
+                if(!await GrantGrowthBoosterMailAsync(s, s.Selected!.Id, title, bodyText, item.Item, item.Count)) { await SendBladeSongReplyAsync(stream,s,680,false,eventId:replyEvent);return true; }
             }
             state.ClaimedLevelReward = reward!.Level;
             if (participating) RefreshGrowthBoosterProgress(state, s.Selected!);

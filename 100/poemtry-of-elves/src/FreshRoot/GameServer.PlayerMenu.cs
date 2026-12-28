@@ -30,7 +30,10 @@ public sealed partial class GameServer
         // cannot satisfy the pending inspection window and replays login events.
         ushort id = body.Length >= 2 ? BitConverter.ToUInt16(body, 0) : (ushort)0;
         int mode = body.Length >= 3 ? body[2] : -1;
-        if (body.Length != 3 || mode != 3 || !TryPlayerMenuTarget(viewer, id, out var target) ||
+        GameSession target=null;
+        if (body.Length==3 && mode==3 && !TryPlayerMenuTarget(viewer,id,out target))
+            target=await VisibleRobotAsync(viewer,id);
+        if (target==null ||
             target.Selected is not { } row || row.Id != id)
         {
             await SendAsync(stream, viewer, 1, 8, Packets.Fail(20),
@@ -61,12 +64,21 @@ public sealed partial class GameServer
         // kind15 then calls469F420 ->4696BA0 to open the pending player menu.
         if (body.Length == 11 && body[2] == 1) { await HandleTradeInviteAsync(stream, session, body); return; }
         if (body.Length != 13 || session.Selected == null || session.Phase != "Town") return;
-        if(body[2]==0){await HandlePartyInviteAsync(session,body);return;}
+        if(body[2]==0)
+        {
+            if (IsPartyInvitePayload(body) && await VisibleRobotAsync(session,BitConverter.ToUInt16(body),invite:true)!=null) return;
+            await HandlePartyInviteAsync(session,body);
+            return;
+        }
         if(body[2]==10){await HandleRaidInviteAsync(session,body);return;}
         if(body[2]!=15)return;
         for (int i = 3; i < body.Length; i++) if (body[i] != 0) return;
         ushort targetId = BitConverter.ToUInt16(body, 0);
-        if (!TryPlayerMenuTarget(session, targetId, out var target)) return;
+        if (!TryPlayerMenuTarget(session, targetId, out var target))
+        {
+            target=await VisibleRobotAsync(session,targetId);
+            if(target==null) return;
+        }
         bool partyMember = SameActiveParty(session,target);
         if (target.PartyId >= ushort.MaxValue) return;
         // N2 appearance refresh can rebuild actors and drop their party pointer.

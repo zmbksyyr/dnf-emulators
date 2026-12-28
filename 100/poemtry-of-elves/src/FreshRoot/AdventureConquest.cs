@@ -204,7 +204,9 @@ public sealed partial class GameServer
         (CharRow Row,ConquestBook Book) result=default;
         if(s.Selected!=null&&s.Selected.AccountId==s.Account&&s.Phase=="Town"&&CurrentPlayer(s)){
             try{
-                if(!string.IsNullOrEmpty(_store.GetAdventureGroup(s.Account)))
+                bool busy=op==1833 && body.Length==104 && s.AdventureBattle is {Difficulty:0 or 1} run &&
+                    AdventureRun.Overlap(run.TeamRequest,body[8..]);
+                if(!busy && !string.IsNullOrEmpty(_store.GetAdventureGroup(s.Account)))
                     result=_store.ConquestAction(s.Selected,op,body,now);
             }catch(Exception e) when(e is JsonException or InvalidDataException or NpgsqlException or IOException){
                 _log.Write($"adventure-conquest-store char={s.Selected.Id} {e.GetType().Name}");

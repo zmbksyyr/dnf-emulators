@@ -105,7 +105,7 @@ internal sealed partial class AdventureLedger
 public sealed partial class CharStore
 {
     // Account balance and actor inventory are saved in a single commit.
-    private string AdventureRead(string account)
+    private string? AdventureRead(string account)
     {
         if(!PostgresUp){lock(_gate)return _file.AdventureLedgers.GetValueOrDefault(account);}
         using var db=new NpgsqlConnection(_cfg.ConnectionString); db.Open();
@@ -113,7 +113,7 @@ public sealed partial class CharStore
         query.Parameters.AddWithValue("a",account);
         return query.ExecuteScalar() is byte[] bytes?Encoding.UTF8.GetString(bytes):null;
     }
-    private static AdventureLedger Ledger(string raw)
+    private static AdventureLedger Ledger(string? raw)
     {
         var data=raw==null?new AdventureLedger():JsonSerializer.Deserialize<AdventureLedger>(raw);
         if(data?.Campaign?.Valid!=true||data.Conquest?.Trips==null||data.Conquest.Cleared==null||data.Level is <1 or >40||data.Points?.Length!=4||data.Bought==null||data.Bought.Count>256||data.Hires==null||data.Hires.Count>1024)
@@ -122,8 +122,9 @@ public sealed partial class CharStore
         return data;
     }
     internal AdventureLedger AdventureSnapshot(string account)=>Ledger(AdventureRead(account));
-    private CharRow AdventureSave(CharRow actor,CharRow next,string before,AdventureLedger data)
+    private CharRow? AdventureSave(CharRow actor,CharRow next,string? before,AdventureLedger data)
     {
+        if(_startedOnPostgres!=PostgresUp)return null;
         next=next with {StateJson=EnsureMythOptions(next.StateJson)};
         string key=actor.AccountId, after=JsonSerializer.Serialize(data);
         if(!PostgresUp){
@@ -172,7 +173,7 @@ public sealed partial class CharStore
         case 1805:
             if(body.Length!=0)return Fail(3);
             int today=AdventureLedger.Day(DateTimeOffset.UtcNow);
-            int add=data.LastReward<today?Math.Min(100,10000-data.Points[3]):0;
+            int add=data.LastReward<today?Math.Clamp(10000-Math.Max(0,data.Points[3]),0,100):0;
             data.Points[3]+=add;data.LastReward=Math.Max(today,data.LastReward);
             ack=[1,..BitConverter.GetBytes(add)];break;
         case 1803:

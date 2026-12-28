@@ -26,6 +26,33 @@ public sealed class Guild
     public int CargoCapacity {get;set;}=8;
     public Dictionary<int,GuildCargoItem> CargoItems {get;set;}=new();
     public long CargoRevision {get;set;}
+    public sealed record CargoSeal(byte[] Ids, byte[] W1, byte[] W2)
+    {
+        internal byte Count => Ids is { Length: >= 1 and <= 3 } && W1?.Length == Ids.Length &&
+            W2?.Length == Ids.Length ? (byte)Ids.Length : (byte)0;
+
+        internal byte[] HistoryOptions()
+        {
+            // C262 interleaves id and the two weights, whereas C261 stores
+            // three consecutive columns. Unused option fields stay zero.
+            var options = new byte[14];
+            for (int i = 0; i < Count; i++)
+            {
+                options[3 * i] = Ids[i];
+                options[3 * i + 1] = W1[i];
+                options[3 * i + 2] = W2[i];
+            }
+            return options;
+        }
+    }
+    public sealed record CargoLog(long Timestamp, byte Kind, string Name, uint Item, uint Count, byte[]? Options = null);
+    public List<CargoLog> CargoHistory { get; set; } = new();
+    public void RecordCargo(byte kind, string name, uint item, uint count, CargoSeal? seal = null)
+    {
+        CargoHistory ??= new();
+        CargoHistory.Insert(0, new(DateTimeOffset.UtcNow.ToUnixTimeSeconds(), kind, name, item, count, seal?.HistoryOptions()));
+        if(CargoHistory.Count > 50) CargoHistory.RemoveRange(50, CargoHistory.Count - 50);
+    }
     public long ServicesRevision {get;set;}
     public long GuildPoints {get;set;}
     public ulong Experience {get;set;}
@@ -66,6 +93,7 @@ public sealed class Guild
         public long Count {get;set;}
         public int Durability {get;set;}=-1;
         public string? Craft {get;set;}
+        public CargoSeal? Seal {get;set;}
     }
     // Grade 等字段必须作为主构造参数，System.Text.Json 才能稳定往返；
     // 放 record 正文时旧数据可能只剩默认值 0。

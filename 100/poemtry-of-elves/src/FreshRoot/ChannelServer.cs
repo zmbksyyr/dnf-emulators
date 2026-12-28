@@ -50,21 +50,9 @@ public sealed class ChannelServer
 		return Wire.AesEcbDecryptZeroPadded(Wire.ZlibDecompress(blob), key);
 	}
 
-	public async Task RunAsync(TcpListener listener, CancellationToken ct)
+	public Task RunAsync(TcpListener listener, CancellationToken ct)
 	{
-		while (!ct.IsCancellationRequested)
-		{
-			TcpClient client;
-			try
-			{
-				client = await listener.AcceptTcpClientAsync(ct);
-			}
-			catch (OperationCanceledException)
-			{
-				break;
-			}
-			HandleAsync(client, ct);
-		}
+		return new ConnectionTasks(_log.Write, "channel").AcceptAsync(listener, HandleAsync, ct);
 	}
 
 	private async Task HandleAsync(TcpClient client, CancellationToken ct)
