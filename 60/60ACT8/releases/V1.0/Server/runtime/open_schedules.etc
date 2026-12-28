@@ -1,0 +1,3 @@
+// Optional schedule overrides. Leave [always open] empty to follow native PVF schedules.
+[always open]
+[/always open]

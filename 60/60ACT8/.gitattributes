@@ -1,0 +1,4 @@
+# Git LFS：发布产物中的大文件（>50MB）走大文件存储，避免撑爆仓库
+releases/**/Script.pvf filter=lfs diff=lfs merge=lfs -text
+releases/**/60ACT8.Server.exe filter=lfs diff=lfs merge=lfs -text
+releases/**/DNF.exe filter=lfs diff=lfs merge=lfs -text

@@ -1,0 +1,706 @@
+:root {
+  --bg: #0a0f1e;
+  --bg-2: #0e1526;
+  --panel: #121b30;
+  --panel-2: #16223b;
+  --line: #24304d;
+  --line-soft: #1b2740;
+  --text: #e7edfb;
+  --text-dim: #93a1bf;
+  --text-faint: #64708c;
+  --accent: #6f9bff;
+  --accent-2: #9b7bff;
+  --ok: #35d39a;
+  --warn: #fbbe5b;
+  --danger: #ff6b7a;
+  --radius: 12px;
+  --mono: "Cascadia Mono", Consolas, "Courier New", monospace;
+  --sans: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 14px; }
+code { font-family: var(--mono); font-size: 12.5px; background: #1b2742; color: #bcd0ff; padding: 1px 6px; border-radius: 5px; border: 1px solid #263556; }
+button { font-family: inherit; }
+a { color: var(--accent); }
+
+.app { display: flex; min-height: 100vh; }
+
+/* Sidebar */
+.sidebar { width: 224px; flex: 0 0 224px; background: linear-gradient(180deg, #0c1224 0%, #0a0f1e 100%); border-right: 1px solid var(--line-soft); display: flex; flex-direction: column; position: sticky; top: 0; height: 100vh; }
+.brand { display: flex; gap: 12px; align-items: center; padding: 20px 18px 16px; }
+.brand-logo { width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; font-weight: 800; font-size: 13px; letter-spacing: 0.5px; color: #fff; background: linear-gradient(135deg, #5577ff, #9b6bff); box-shadow: 0 6px 18px rgba(110, 130, 255, .35); }
+.brand-logo img { width: 100%; height: 100%; object-fit: cover; border-radius: 12px; display: block; }
+.brand-title { font-size: 17px; font-weight: 700; letter-spacing: .3px; }
+.brand-sub { font-size: 11px; color: var(--text-faint); margin-top: 3px; }
+.nav { display: flex; flex-direction: column; gap: 4px; padding: 8px 12px; flex: 1; }
+.nav-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; background: transparent; border: 1px solid transparent; color: var(--text-dim); border-radius: 10px; font-size: 13.5px; cursor: pointer; text-align: left; transition: all .15s; }
+.nav-item:hover { background: #131e35; color: var(--text); }
+.nav-item.active { background: linear-gradient(90deg, rgba(111,155,255,.16), rgba(155,123,255,.10)); border-color: #2b3d68; color: #fff; font-weight: 600; }
+.nav-dot { width: 7px; height: 7px; border-radius: 2px; background: #3d4d70; transform: rotate(45deg); }
+.nav-item.active .nav-dot { background: linear-gradient(135deg, #6f9bff, #b388ff); box-shadow: 0 0 8px rgba(140,150,255,.7); }
+.sidebar-foot { padding: 14px 18px 18px; border-top: 1px solid var(--line-soft); }
+.side-note { font-size: 11px; color: var(--text-faint); line-height: 1.6; }
+.side-note.dim { color: #4c5773; }
+
+/* Main */
+.main { flex: 1; min-width: 0; padding: 20px 24px 40px; }
+.topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 18px; flex-wrap: wrap; }
+.topbar h1 { margin: 0; font-size: 21px; font-weight: 700; letter-spacing: .3px; }
+.crumb { color: var(--text-faint); font-size: 12px; margin-top: 4px; }
+.pills { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.pill { display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); font-size: 12px; color: var(--text-dim); white-space: nowrap; }
+.pill .dot { width: 7px; height: 7px; border-radius: 50%; background: #55617d; display: inline-block; }
+.pill.ok { color: #b9f4dd; border-color: #1f5545; background: rgba(53,211,154,.08); }
+.pill.ok .dot { background: var(--ok); box-shadow: 0 0 8px rgba(53,211,154,.7); }
+.pill.warn { color: #ffe1ad; border-color: #5a4620; background: rgba(251,190,91,.08); }
+.pill.warn .dot { background: var(--warn); }
+.pill.bad { color: #ffc2c8; border-color: #5c2830; background: rgba(255,107,122,.08); }
+.pill.bad .dot { background: var(--danger); }
+
+.view { display: none; }
+.view.active { display: block; animation: fade .18s ease; }
+@keyframes fade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+.panel { background: linear-gradient(180deg, rgba(24,35,60,.9), rgba(18,27,48,.92)); border: 1px solid var(--line-soft); border-radius: var(--radius); padding: 16px 18px; margin-bottom: 16px; box-shadow: 0 8px 26px rgba(0,0,0,.18); }
+.panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+.panel-head h2 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: .2px; }
+.head-tools { display: flex; gap: 8px; align-items: center; }
+.head-tools.wrap { flex-wrap: wrap; }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.card { background: linear-gradient(160deg, #16223d, #111a30); border: 1px solid var(--line-soft); border-radius: var(--radius); padding: 14px 16px; }
+.card .label { color: var(--text-faint); font-size: 12px; }
+.card .value { font-size: 26px; font-weight: 750; margin-top: 6px; letter-spacing: .5px; color: #fff; }
+.card .value small { font-size: 12px; font-weight: 500; color: var(--text-dim); margin-left: 4px; }
+.card.accent { border-color: #2c4274; background: linear-gradient(160deg, rgba(65,98,190,.28), rgba(21,31,58,.9)); }
+
+.kv-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 8px 18px; }
+.kv { display: flex; gap: 10px; align-items: baseline; padding: 7px 10px; background: rgba(9,14,28,.45); border: 1px solid var(--line-soft); border-radius: 8px; min-width: 0; }
+.kv .k { color: var(--text-faint); font-size: 12px; flex: 0 0 116px; }
+.kv .v { color: var(--text); font-size: 12.5px; word-break: break-all; font-family: var(--mono); }
+.kv .v.normal { font-family: var(--sans); }
+
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; }
+.split { display: grid; grid-template-columns: minmax(360px, 1fr) minmax(420px, 1.25fr); gap: 16px; }
+@media (max-width: 1180px) { .split { grid-template-columns: 1fr; } }
+@media (max-width: 900px) { .sidebar { display: none; } .main { padding: 16px; } }
+
+/* Buttons & inputs */
+.btn { border: 1px solid #32466f; background: linear-gradient(180deg, #22335a, #1a2947); color: #e8efff; padding: 8px 14px; border-radius: 9px; cursor: pointer; font-size: 13px; transition: all .12s; white-space: nowrap; }
+.btn:hover { border-color: #4d6cb1; background: linear-gradient(180deg, #29406e, #1f3257); }
+.btn:active { transform: translateY(1px); }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.btn.small { padding: 5px 10px; font-size: 12px; border-radius: 7px; }
+.btn.ghost { background: transparent; border-color: var(--line); color: var(--text-dim); }
+.btn.ghost:hover { color: #fff; border-color: #3d5488; background: rgba(40,60,100,.25); }
+.btn.primary { background: linear-gradient(135deg, #5178ff, #7c62ff); border-color: #738bff; color: #fff; font-weight: 600; }
+.btn.primary:hover { filter: brightness(1.08); }
+.btn.danger { border-color: #63303b; color: #ffb9c2; background: rgba(255,107,122,.08); }
+.btn.danger:hover { background: rgba(255,107,122,.18); border-color: #a24352; }
+.btn-row { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+.btn-row.wrap { flex-wrap: wrap; }
+.inp, select.inp { background: #0c1426; border: 1px solid var(--line); color: var(--text); border-radius: 8px; padding: 7px 10px; font-size: 13px; outline: none; min-width: 0; font-family: inherit; }
+.inp:focus { border-color: #5678c9; box-shadow: 0 0 0 3px rgba(86,120,201,.18); }
+.inp.small { padding: 5px 8px; font-size: 12px; }
+input[type="number"].inp, .inline-inputs input[type="number"] { width: 100%; }
+.inline-inputs { display: flex; align-items: flex-end; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.inline-inputs label { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: var(--text-faint); min-width: 86px; flex: 1; }
+.inline-inputs label.grow { flex: 2; }
+.inline-inputs label input, .inline-inputs label select { background: #0c1426; border: 1px solid var(--line); color: var(--text); border-radius: 8px; padding: 7px 9px; font-size: 13px; outline: none; width: 100%; font-family: inherit; }
+.inline-inputs label input:focus, .inline-inputs label select:focus { border-color: #5678c9; }
+.chk { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-dim); margin-top: 10px; cursor: pointer; }
+
+/* Tables */
+.table-wrap { overflow: auto; border: 1px solid var(--line-soft); border-radius: 10px; max-height: 360px; }
+.table-wrap.tall { max-height: 520px; }
+#grantWrap { max-height: min(72vh, 760px); } /* 发放物品列表：加高滚动区，配合滚动分页浏览全部目录 */
+.tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.tbl th { position: sticky; top: 0; background: #172440; color: var(--text-dim); font-weight: 600; text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; z-index: 1; }
+.tbl td { padding: 7px 10px; border-bottom: 1px solid var(--line-soft); color: var(--text); white-space: nowrap; }
+.tbl tr:last-child td { border-bottom: none; }
+.tbl tbody tr:hover td { background: rgba(70,100,170,.10); }
+.tbl.selectable tbody tr { cursor: pointer; }
+.tbl.selectable tbody tr.sel td { background: rgba(96,132,255,.18); }
+.tbl td.num, .tbl th.num { text-align: right; font-family: var(--mono); }
+.tbl td.wrap { white-space: normal; }
+.tag { display: inline-block; padding: 1px 7px; border-radius: 5px; font-size: 11px; border: 1px solid var(--line); color: var(--text-dim); background: rgba(20,30,54,.6); }
+.tag.equip { color: #a9c3ff; border-color: #33487a; }
+.tag.item { color: #9fe7cb; border-color: #275a4a; }
+.tag.on { color: #b9f4dd; border-color: #1f5545; background: rgba(53,211,154,.1); }
+.tag.off { color: #ffc2c8; border-color: #5c2830; background: rgba(255,107,122,.08); }
+.tag.lv { color: #ffd68a; border-color: #6b5326; background: rgba(255,196,84,.08); font-family: var(--mono); }
+.tag.job { color: #a9d6ff; border-color: #2f4f74; background: rgba(84,160,255,.08); }
+
+.empty { color: var(--text-faint); padding: 18px 6px; text-align: center; font-size: 12.5px; }
+.empty.small { padding: 10px; text-align: left; }
+.muted { color: var(--text-faint); font-weight: 400; font-size: 12px; }
+.hint { color: var(--text-faint); font-size: 12px; line-height: 1.65; margin-top: 10px; }
+.hint code { font-size: 11.5px; }
+.tips { margin: 4px 0 0; padding-left: 18px; color: var(--text-dim); font-size: 12.5px; line-height: 1.85; }
+.tips li::marker { color: #5b75b8; }
+.dim { color: var(--text-faint); }
+
+/* Online */
+.target-tag { font-size: 12px; color: #b9cbff; background: rgba(111,155,255,.12); border: 1px solid #31487a; border-radius: 6px; padding: 2px 8px; margin-left: 6px; font-weight: 500; }
+.badge { font-size: 11.5px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); color: var(--text-dim); }
+.badge.on { color: #b9f4dd; border-color: #1f5545; background: rgba(53,211,154,.1); }
+.badge.off { color: var(--text-dim); }
+.op-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+.op-card { background: rgba(9,14,28,.42); border: 1px solid var(--line-soft); border-radius: 10px; padding: 12px; }
+.op-title { font-size: 12px; font-weight: 650; color: #c3d2f5; margin-bottom: 8px; letter-spacing: .3px; }
+.cmd-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.cmd-log { margin-top: 12px; background: #0a1122; border: 1px solid var(--line-soft); border-radius: 10px; padding: 10px 12px; max-height: 220px; overflow: auto; font-family: var(--mono); font-size: 12px; }
+.cmd-log .line { display: flex; gap: 10px; padding: 3px 0; border-bottom: 1px dashed rgba(50,65,100,.35); }
+.cmd-log .line:last-child { border-bottom: none; }
+.cmd-log .t { color: var(--text-faint); flex: 0 0 62px; }
+.cmd-log .c { color: #a9c3ff; flex: 1; word-break: break-all; }
+.cmd-log .r.ok { color: var(--ok); }
+.cmd-log .r.err { color: var(--danger); }
+
+/* Accounts detail */
+.detail { margin-top: 14px; border-top: 1px solid var(--line-soft); padding-top: 14px; }
+.detail-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.detail-head h3 { margin: 0; font-size: 15px; }
+.edit-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-top: 12px; }
+.edit-card { background: rgba(9,14,28,.42); border: 1px solid var(--line-soft); border-radius: 10px; padding: 12px; }
+.error-box { color: #ffc2c8; background: rgba(255,107,122,.08); border: 1px solid #5c2830; border-radius: 10px; padding: 10px 12px; font-size: 12.5px; line-height: 1.6; }
+.warn-box { color: #ffe1ad; background: rgba(251,190,91,.07); border: 1px solid #5a4620; border-radius: 10px; padding: 10px 12px; font-size: 12.5px; line-height: 1.6; margin-bottom: 12px; }
+
+/* Grant */
+.pick { padding: 12px; border-radius: 10px; background: rgba(9,14,28,.45); border: 1px dashed var(--line); font-size: 13px; line-height: 1.7; }
+.pick.has { border-style: solid; border-color: #36508a; background: rgba(70,100,180,.12); }
+.pick .pname { font-weight: 700; font-size: 15px; }
+.pick .pid { font-family: var(--mono); color: #a9c3ff; margin-left: 6px; }
+.pick .pmeta { color: var(--text-dim); font-size: 12px; margin-top: 4px; }
+
+/* Catalog pager */
+.pager { display: flex; align-items: center; justify-content: center; gap: 14px; margin-top: 12px; color: var(--text-dim); font-size: 12.5px; }
+
+/* Code / pre */
+pre.code { background: #0a1122; border: 1px solid var(--line-soft); border-radius: 10px; padding: 14px; overflow: auto; font-family: var(--mono); font-size: 12px; line-height: 1.7; color: #bcd0ff; margin: 0; }
+
+.about-body p { line-height: 1.8; color: var(--text-dim); margin: 4px 0 10px; }
+.about-body b { color: var(--text); }
+
+/* Toast */
+.toast { position: fixed; right: 22px; top: 18px; z-index: 99; max-width: 460px; padding: 11px 16px; border-radius: 10px; font-size: 13px; line-height: 1.55; box-shadow: 0 10px 30px rgba(0,0,0,.45); border: 1px solid #3a548c; background: #172645; color: #e8efff; }
+.toast.ok { border-color: #23634f; background: #10302a; color: #c8f6e3; }
+.toast.err { border-color: #6a2e37; background: #33181e; color: #ffcdd3; }
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: #263653; border-radius: 6px; border: 2px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-track { background: transparent; }
+
+/* Bots config */
+.tabbar { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.tab { border: 1px solid var(--line); background: #0e1730; color: var(--text-dim); padding: 7px 13px; border-radius: 999px; font-size: 12.5px; cursor: pointer; font-family: inherit; white-space: nowrap; transition: all .12s; }
+.tab:hover { color: var(--text); border-color: #3a5285; }
+.tab.active { color: #fff; background: linear-gradient(135deg, rgba(111,155,255,.28), rgba(155,123,255,.22)); border-color: #3f5c9c; font-weight: 600; }
+.tab .tab-dirty { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--warn); margin-left: 6px; vertical-align: 1px; }
+.bot-sec { margin-top: 16px; }
+.bot-sec:first-of-type { margin-top: 0; }
+.bot-sec-title { font-size: 12px; font-weight: 650; color: #c3d2f5; letter-spacing: .3px; margin-bottom: 8px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bot-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 10px; }
+.bot-row { background: rgba(9,14,28,.42); border: 1px solid var(--line-soft); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; transition: border-color .15s, background .15s; }
+.bot-row.dirty { border-color: #4c6ab0; background: rgba(70,100,180,.16); }
+.bot-row-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.bot-row-head code { font-size: 12px; overflow-wrap: anywhere; }
+.bot-row-ctl { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.bot-desc { color: var(--text-dim); font-size: 12px; line-height: 1.65; word-break: break-word; }
+.bot-desc .meta { color: var(--text-faint); font-size: 11.5px; margin-left: 6px; white-space: nowrap; }
+.bot-num { width: 112px; text-align: right; padding: 5px 8px; font-family: var(--mono); font-size: 12.5px; }
+.bot-txt { width: 190px; padding: 5px 8px; font-size: 12.5px; }
+.switch { position: relative; display: inline-flex; align-items: center; gap: 7px; cursor: pointer; user-select: none; font-size: 12px; color: var(--text-dim); }
+.switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+.switch .track { width: 36px; height: 20px; border-radius: 999px; background: #2a3550; border: 1px solid var(--line); position: relative; transition: background .15s, border-color .15s; flex: 0 0 auto; }
+.switch .track::after { content: ''; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: #8a98b8; transition: transform .15s, background .15s; }
+.switch input:checked + .track { background: rgba(53,211,154,.35); border-color: #2a7a63; }
+.switch input:checked + .track::after { transform: translateX(16px); background: #d9fff1; }
+.switch .state { min-width: 16px; }
+.bot-file .panel-head h2 .muted { font-weight: 400; margin-left: 6px; }
+.badge.dirty { color: #ffe1ad; border-color: #5a4620; background: rgba(251,190,91,.1); }
+.bot-raw { margin-top: 12px; max-height: 420px; }
+.bot-status-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px; }
+.bot-status-card { background: rgba(9,14,28,.42); border: 1px solid var(--line-soft); border-radius: 10px; padding: 12px 14px; min-width: 0; }
+.bot-status-card h3 { margin: 0 0 6px; font-size: 13px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bot-status-card .kv-grid { grid-template-columns: 1fr; gap: 6px; }
+.bot-status-card .kv .k { flex: 0 0 148px; }
+.bot-status-card .kv .v { font-size: 12px; }
+
+/* 品质 / Rarity（PVF [rarity]：0 普通 / 1 高级 / 2 稀有 / 3 神器 / 4 史诗 / 5 勇者；未标注=装扮等） */
+.rname.rar-0 { color: #e3eaf8; }
+.rname.rar-1 { color: #66b2ff; }
+.rname.rar-2 { color: #c690ff; }
+.rname.rar-3 { color: #ff86d0; }
+.rname.rar-4 { color: #ffa23c; }
+.rname.rar-5 { color: #ff6464; }
+.rname.rar-none { color: var(--text-dim); }
+.rarity { display: inline-block; padding: 1px 7px; border-radius: 5px; font-size: 11px; line-height: 1.5; border: 1px solid currentColor; background: rgba(255,255,255,.03); white-space: nowrap; }
+.rarity.rar-0 { color: #dfe7f7; }
+.rarity.rar-1 { color: #66b2ff; }
+.rarity.rar-2 { color: #c690ff; }
+.rarity.rar-3 { color: #ff86d0; }
+.rarity.rar-4 { color: #ffa23c; }
+.rarity.rar-5 { color: #ff6464; }
+.rarity.rar-none { color: #7c88a6; border-color: var(--line); }
+
+/* 物品搜索框：给品质/职业/等级下拉留出固定宽度 */
+#catSearch, #grantSearch { width: 225px; max-width: 100%; }
+.head-tools select.inp.small { max-width: 134px; text-overflow: ellipsis; }
+
+/* 装备投放选项 / 角色邮箱 */
+.equip-opts { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line-soft); }
+.equip-opts .op-title { font-size: 12px; font-weight: 650; color: #c3d2f5; margin-bottom: 6px; }
+.equip-opts .inline-inputs { margin-top: 0; }
+.equip-opts .inline-inputs label { flex: 1 1 150px; min-width: 132px; }
+.equip-opts select:disabled { opacity: .45; cursor: not-allowed; }
+#mailSearch { width: 250px; max-width: 100%; }
+#mailTable td .btn.danger { padding: 3px 9px; font-size: 11.5px; }
+select.inp:disabled { opacity: .45; cursor: not-allowed; }
+
+/* 图鉴总览 / 套装图鉴（原物品目录页重构） */
+.stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+.stat-card { background: rgba(9,14,28,.45); border: 1px solid var(--line-soft); border-radius: 10px; padding: 10px 12px; min-width: 0; }
+.stat-title { font-size: 12px; font-weight: 650; color: #c3d2f5; margin-bottom: 8px; display: flex; justify-content: space-between; gap: 6px; align-items: baseline; }
+.stat-title .muted { font-weight: 400; font-size: 11px; }
+.stat-row { display: grid; grid-template-columns: 96px 1fr 64px; align-items: center; gap: 8px; font-size: 11.5px; padding: 2px 0; }
+.stat-label { color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stat-bar { height: 6px; background: rgba(255,255,255,.06); border-radius: 4px; overflow: hidden; }
+.stat-bar i { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, #5678c9, #7fb0ff); }
+.stat-num { text-align: right; font-family: var(--mono); color: var(--text); }
+.atlas-grid { align-items: start; }
+#setSearch { width: 240px; max-width: 100%; }
+#setTable td, #setTable th { vertical-align: top; }
+#setDetail .kv-grid { grid-template-columns: 1fr; }
+#setDetail .equip-opts .inline-inputs { align-items: flex-end; }
+/* 套装图鉴：表格列宽与换行优化 */
+.atlas-grid { grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr); }
+#setTable { table-layout: auto; }
+/* 活动列表：固定列宽 + 自动换行，参数输入框永远在屏幕内可见 */
+#eventsTable { table-layout: fixed; width: 100%; }
+#eventsTable th, #eventsTable td { white-space: normal; vertical-align: top; word-break: break-word; }
+#eventsTable td.wrap { white-space: normal; line-height: 1.6; color: var(--text-dim); }
+#eventsTable .ev-name b { display: block; line-height: 1.45; }
+#eventsTable .ev-state { margin-top: 6px; line-height: 1.5; }
+#eventsTable .ev-param-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+#eventsTable input.ev-param { width: 98px; text-align: center; font-weight: 600; font-family: var(--mono); }
+#eventsTable button.ev-apply { padding: 4px 10px; font-size: 12px; }
+#eventsTable .ev-hint { margin-top: 5px; font-size: 11.5px; color: var(--text-faint); line-height: 1.5; }
+/* 活动 5（s195）：3 格「物品名称 + 数量」自选 */
+#eventsTable .ev-gift-box { display: flex; flex-direction: column; gap: 5px; }
+#eventsTable .ev-gift-row { display: flex; align-items: center; gap: 5px; }
+#eventsTable .ev-gift-row input.ev-gift-name { flex: 1; min-width: 0; font-size: 12px; padding: 4px 6px; }
+#eventsTable .ev-gift-row input.ev-gift-count { width: 58px; flex: none; text-align: center; font-size: 12px; padding: 4px 4px; font-family: var(--mono); }
+#eventsTable .ev-gift-box + .ev-param-row { margin-top: 6px; }
+/* 活动 6（s196）：引导频道 —— 经验% + 固定指定频道（1 个或多个） */
+#eventsTable .ev-guide-box { display: flex; flex-direction: column; gap: 5px; }
+#eventsTable .ev-guide-box input.ev-guide-pct { width: 80px; }
+#eventsTable .ev-guide-box input.ev-guide-channels { width: 100%; box-sizing: border-box; font-size: 12px; padding: 4px 6px; font-family: var(--mono); }
+#eventsTable button.ev-guide-apply { padding: 4px 10px; font-size: 12px; }
+/* 活动 12（s197）：土罐改版 —— 多抽次数 + 自选罐类消耗品（可填多个，逗号分隔） */
+#eventsTable .ev-pot-box input.ev-pot-rolls { width: 80px; }
+#eventsTable .ev-pot-box input.ev-pot-items { width: 100%; box-sizing: border-box; font-size: 12px; padding: 4px 6px; }
+#eventsTable button.ev-pot-apply { padding: 4px 10px; font-size: 12px; }
+/* 活动 12（s208 / s208b）：单独时间段开关 —— 放在中间「效果 / 来源说明」列，横排：开关 + 状态 + 起止时间 + 按时段启用 / 清空时段 */
+#eventsTable .ev-pot-win { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line-soft); }
+#eventsTable .ev-pot-win-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+#eventsTable .ev-pot-win label { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-dim); white-space: nowrap; }
+#eventsTable .ev-pot-win label.ev-pot-win-lbl { font-weight: 600; color: #ffd76a; cursor: pointer; }
+#eventsTable .ev-pot-win input.ev-pot-win-toggle { accent-color: #f0b429; margin: 0; cursor: pointer; }
+#eventsTable .ev-pot-win input[type="datetime-local"] { background: #0c1426; border: 1px solid var(--line); color: var(--text); border-radius: 6px; padding: 3px 4px; font-size: 11.5px; font-family: inherit; color-scheme: dark; outline: none; width: 140px; }
+#eventsTable .ev-pot-win input[type="datetime-local"]:focus { border-color: #5678c9; box-shadow: 0 0 0 2px rgba(86,120,201,.18); }
+#eventsTable button.ev-pot-win-save, #eventsTable button.ev-pot-win-clear { padding: 4px 10px; font-size: 12px; }
+#eventsTable .ev-pot-win .ev-hint { margin-top: 4px; }
+/* 活动 29（s253）：累计在线有奖活动 —— 累计分钟数 + 六套奖励（物品名称 + 数量） */
+#eventsTable .ev-online { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line-soft); display: flex; flex-direction: column; gap: 6px; }
+#eventsTable .ev-online .ev-param-row { gap: 6px 8px; }
+#eventsTable .ev-online-lbl { font-size: 12px; color: var(--text-dim); white-space: nowrap; }
+#eventsTable input.ev-online-min { width: 82px; text-align: center; font-family: var(--mono); font-weight: 600; }
+#eventsTable .ev-online-box { display: flex; flex-direction: column; gap: 5px; }
+#eventsTable .ev-online-row { display: flex; align-items: center; gap: 5px; }
+#eventsTable .ev-online-slot { flex: none; width: 16px; height: 16px; line-height: 16px; text-align: center; border-radius: 3px; background: #22304f; color: var(--text-dim); font-size: 10px; font-family: var(--mono); }
+#eventsTable .ev-online-row input.ev-online-item { flex: 1; min-width: 0; font-size: 12px; padding: 4px 6px; }
+#eventsTable .ev-online-row input.ev-online-count { width: 58px; flex: none; text-align: center; font-size: 12px; padding: 4px 4px; font-family: var(--mono); }
+/* 活动 30（s254）：升级成长有礼活动 —— 职业过滤（填入灯亮生效）+ 6 组升至等级奖励 + 每升 N 级 + 初次转职 / 一次觉醒奖励 */
+#eventsTable .ev-growth { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line-soft); display: flex; flex-direction: column; gap: 6px; }
+#eventsTable .ev-growth .ev-param-row { gap: 6px 8px; }
+#eventsTable .ev-growth-classrow, #eventsTable .ev-growth-row { display: flex; align-items: center; gap: 5px; min-width: 0; }
+#eventsTable .ev-growth-classrow { flex-wrap: wrap; }
+#eventsTable input.ev-growth-classes { flex: 1 1 210px; min-width: 150px; font-size: 12px; padding: 4px 6px; }
+#eventsTable input.ev-growth-classes.bad { border-color: #e5534b; }
+#eventsTable .ev-growth-lamp { flex: none; font-size: 11.5px; line-height: 1.2; padding: 3px 8px; border-radius: 10px; white-space: nowrap; border: 1px solid #3a4354; color: #9aa4b2; background: rgba(255,255,255,.04); }
+#eventsTable .ev-growth-lamp.on { color: #a8f5b9; border-color: rgba(69,214,106,.65); background: rgba(69,214,106,.14); box-shadow: 0 0 7px rgba(69,214,106,.25); }
+#eventsTable .ev-growth-lamp.bad { color: #ffaaa4; border-color: rgba(229,83,75,.65); background: rgba(229,83,75,.14); }
+#eventsTable .ev-growth-msbox { display: flex; flex-direction: column; gap: 5px; }
+#eventsTable .ev-growth-slot { flex: none; width: 16px; height: 16px; line-height: 16px; text-align: center; border-radius: 3px; background: #22304f; color: var(--text-dim); font-size: 10px; font-family: var(--mono); }
+#eventsTable .ev-growth-lbl { font-size: 12px; color: var(--text-dim); white-space: nowrap; }
+#eventsTable .ev-growth-lbl-wide { flex: none; min-width: 112px; }
+#eventsTable .ev-growth-plus { flex: none; width: 16px; height: 16px; line-height: 15px; text-align: center; border-radius: 3px; background: #263a2e; color: #8fe3a4; font-size: 12px; font-weight: 700; }
+#eventsTable input.ev-growth-ms-level, #eventsTable input.ev-growth-rec-step { width: 52px; flex: none; text-align: center; font-family: var(--mono); font-weight: 600; font-size: 12px; padding: 4px 2px; }
+#eventsTable input.ev-growth-ms-item, #eventsTable input.ev-growth-rec-item, #eventsTable input.ev-growth-job-item, #eventsTable input.ev-growth-awk-item { flex: 1; min-width: 0; font-size: 12px; padding: 4px 6px; }
+#eventsTable input.ev-growth-ms-count, #eventsTable input.ev-growth-rec-count, #eventsTable input.ev-growth-job-count, #eventsTable input.ev-growth-awk-count { width: 58px; flex: none; text-align: center; font-size: 12px; padding: 4px 4px; font-family: var(--mono); }
+
+/* s255：活动 57「消费陷阱与拍卖行的保护费」配置面板（拍卖行押金/手续费 + 商城折扣或上涨） */
+#eventsTable .ev-protection { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line-soft); display: flex; flex-direction: column; gap: 6px; }
+#eventsTable .ev-protection .ev-param-row { gap: 6px 8px; }
+#eventsTable .ev-prot-row { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; min-width: 0; }
+#eventsTable .ev-prot-lbl { font-size: 12px; color: var(--text-dim); white-space: nowrap; }
+#eventsTable .ev-prot-unit { font-size: 12px; color: var(--text-dim); white-space: nowrap; }
+#eventsTable .ev-prot-or { font-size: 12px; color: #ffd76a; white-space: nowrap; margin: 0 3px; }
+#eventsTable .ev-prot-sep { flex: none; width: 1px; height: 16px; background: var(--line-soft); margin: 0 6px; }
+#eventsTable input.ev-prot-deposit { width: 96px; text-align: center; font-family: var(--mono); font-weight: 600; font-size: 12px; padding: 4px 4px; }
+#eventsTable input.ev-prot-fee { width: 62px; text-align: center; font-family: var(--mono); font-weight: 600; font-size: 12px; padding: 4px 4px; }
+#eventsTable input.ev-prot-discount { width: 68px; text-align: center; font-family: var(--mono); font-weight: 600; font-size: 12px; padding: 4px 4px; }
+#eventsTable input.ev-prot-increase { width: 68px; text-align: center; font-family: var(--mono); font-weight: 600; font-size: 12px; padding: 4px 4px; }
+/* s256：活动 16「一个人怕孤单」配置区（复用 ev-prot-row/lbl/unit/sep 排版） */
+#eventsTable .ev-party-clear { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line-soft); display: flex; flex-direction: column; gap: 6px; }
+#eventsTable .ev-party-clear .ev-param-row { gap: 6px 8px; }
+#eventsTable input.ev-pc-min, #eventsTable input.ev-pc-target, #eventsTable input.ev-pc-count, #eventsTable input.ev-pc-gold, #eventsTable input.ev-pc-cera { width: 62px; text-align: center; font-family: var(--mono); font-weight: 600; font-size: 12px; padding: 4px 4px; }
+#eventsTable input.ev-pc-regions { flex: 1 1 240px; min-width: 200px; font-size: 12px; padding: 4px 6px; }
+#eventsTable input.ev-pc-item { flex: 1 1 220px; min-width: 180px; font-size: 12px; padding: 4px 6px; }
+#eventsTable input.ev-pc-count { width: 54px; }
+/* s257：活动 24「师徒情深与恩断义绝」配置区 */
+#eventsTable .ev-mentor { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line-soft); display: flex; flex-direction: column; gap: 6px; }
+#eventsTable .ev-mentor .ev-param-row { gap: 6px 8px; }
+#eventsTable input.ev-mt-item { flex: 1 1 260px; min-width: 220px; font-size: 12px; padding: 4px 6px; }
+#eventsTable input.ev-mt-mgold, #eventsTable input.ev-mt-mcera, #eventsTable input.ev-mt-dgold { width: 86px; text-align: center; font-family: var(--mono); font-weight: 600; font-size: 12px; padding: 4px 4px; }
+/* 活动 66（s209）：骑士源助力活动 —— 中间列专属配置面板（时段 / 8 骑士×2 据点频道）+ 右侧列击杀排行 / 胜率 / 快照 / 发奖 */
+#eventsTable .ev-knight { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line-soft); }
+#eventsTable .ev-knight-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+#eventsTable .ev-knight-bar label { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-dim); white-space: nowrap; }
+#eventsTable .ev-knight-bar input[type="datetime-local"] { background: #0c1426; border: 1px solid var(--line); color: var(--text); border-radius: 6px; padding: 3px 4px; font-size: 11.5px; font-family: inherit; color-scheme: dark; outline: none; width: 140px; }
+#eventsTable .ev-knight-bar input[type="datetime-local"]:focus { border-color: #5678c9; box-shadow: 0 0 0 2px rgba(86,120,201,.18); }
+#eventsTable button.ev-knight-save, #eventsTable button.ev-knight-off { padding: 4px 10px; font-size: 12px; }
+#eventsTable .ev-knight-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(296px, 1fr)); gap: 5px 12px; margin-top: 8px; }
+#eventsTable .ev-knight-chrow { display: flex; align-items: center; gap: 4px; min-width: 0; }
+#eventsTable .ev-knight-chname { flex: none; width: 108px; font-size: 11.5px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* s237：骑士名带外号（冷门之王·理查德 等 9~10 字）加宽 */
+#eventsTable .ev-knight-chrow input.ev-knight-ch { flex: 1; min-width: 0; width: 100%; box-sizing: border-box; font-size: 11.5px; padding: 3px 5px; font-family: var(--mono); }
+#eventsTable .ev-knight .ev-hint { margin-top: 6px; }
+#eventsTable .ev-knight-rank-box { display: flex; flex-direction: column; gap: 2px; }
+#eventsTable .ev-knight-rank-head { font-size: 11.5px; color: var(--text-faint); margin-bottom: 3px; }
+#eventsTable .ev-knight-rank { display: flex; align-items: center; gap: 5px; font-size: 11.5px; line-height: 1.65; white-space: nowrap; }
+#eventsTable .ev-knight-rank .rk { flex: none; width: 14px; height: 14px; line-height: 14px; text-align: center; border-radius: 3px; background: #22304f; color: var(--text-dim); font-size: 10px; font-family: var(--mono); }
+#eventsTable .ev-knight-rank .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+#eventsTable .ev-knight-rank .kl { flex: none; width: 44px; text-align: right; font-family: var(--mono); color: var(--text-dim); }   /* s237：击杀数定宽右对齐，右侧统计栏更整齐 */
+#eventsTable .ev-knight-rank .rt { flex: none; width: 40px; text-align: right; font-family: var(--mono); font-weight: 600; color: #ffd76a; }
+#eventsTable .ev-knight-rank .hd { flex: none; font-family: var(--mono); color: var(--text-faint); }
+/* 活动 64 副本夺宝 / 65 深渊燃魂（s211）：六品质装备爆率 —— 六个品质名横排，每个品质名正下方一个输入框填 %（合计必须 = 100%） */
+#eventsTable .ev-qrate { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line-soft); }
+#eventsTable .ev-qrate-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px 8px; }
+#eventsTable .ev-qrate-cell { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; }
+#eventsTable .ev-qrate-name { font-size: 12px; font-weight: 600; color: #ffd76a; white-space: nowrap; }
+#eventsTable .ev-qrate-sub { font-size: 12px; color: var(--text-faint); }
+#eventsTable .ev-qrate-inpwrap { display: flex; align-items: center; gap: 2px; width: 100%; }
+#eventsTable input.ev-qrate-inp { width: 100%; min-width: 0; box-sizing: border-box; text-align: center; font-family: var(--mono); font-weight: 600; font-size: 12px; padding: 4px 2px; }
+#eventsTable .ev-qrate-pct { flex: none; font-size: 11.5px; color: var(--text-faint); }
+#eventsTable .ev-qrate-row { margin-top: 7px; }
+#eventsTable button.ev-qrate-apply { padding: 4px 10px; font-size: 12px; }
+#eventsTable .ev-qrate-sum { font-size: 12px; color: var(--text-dim); }
+/* s228：未配置（关闭）时六框回填 PVF 原版默认值 → 默认值用浅色区分，保存后恢复正常色 */
+#eventsTable input.ev-qrate-inp.is-default { color: var(--text-faint); }
+#eventsTable .ev-qrate-defnote { margin-top: 2px; }
+/* 活动 60 装备强化乐翻天（s229）：指针（滑块）+ 方框（数值框）—— 最左 = 系统强化率，0 = 必定失败，100 = 必定成功 */
+#eventsTable .ev-enh { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line-soft); max-width: 540px; }
+#eventsTable .ev-enh-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+#eventsTable .ev-enh-title { font-size: 12px; font-weight: 600; color: #ffd76a; white-space: nowrap; }
+#eventsTable input.ev-enh-num { width: 74px; text-align: center; font-family: var(--mono); font-weight: 600; font-size: 12px; padding: 4px 4px; }
+#eventsTable input.ev-enh-num.is-default { color: var(--text-faint); }
+#eventsTable .ev-enh-pct { font-size: 11.5px; color: var(--text-faint); }
+#eventsTable .ev-enh-state { font-size: 12px; color: var(--text-dim); margin-left: 4px; white-space: nowrap; }
+#eventsTable .ev-enh-state b { color: #ffd76a; }
+#eventsTable .ev-enh-sliderwrap { position: relative; padding-bottom: 15px; margin-top: 2px; }
+#eventsTable input.ev-enh-slider { width: 100%; margin: 8px 0 0; accent-color: #f0b429; cursor: pointer; }
+#eventsTable .ev-enh-ticks { position: relative; height: 13px; margin-top: 2px; }
+#eventsTable .ev-enh-ticks span { position: absolute; top: 0; transform: translateX(-50%); font-size: 10.5px; font-family: var(--mono); color: var(--text-faint); white-space: nowrap; }
+#eventsTable .ev-enh-ticks span:first-child { transform: none; }
+#eventsTable .ev-enh-ticks span:last-child { transform: translateX(-100%); }
+#eventsTable button.ev-enh-apply { padding: 4px 10px; font-size: 12px; }
+/* s238：活动 59/60「免金币免材料」复选框 */
+#eventsTable .ev-enh-free-wrap { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: #ffd76a; white-space: nowrap; cursor: pointer; padding: 2px 8px; border: 1px solid rgba(240, 180, 41, 0.45); border-radius: 4px; background: rgba(240, 180, 41, 0.08); }
+#eventsTable .ev-enh-free-wrap:hover { background: rgba(240, 180, 41, 0.16); }
+#eventsTable input.ev-enh-free { width: 14px; height: 14px; margin: 0; accent-color: #f0b429; cursor: pointer; }
+/* s244：活动 58「105度的宝库」—— 全频道/全地下城勾选 + 指定频道/地区/物品/概率/怪物筛选 */
+#eventsTable .ev-vault { margin-top: 8px; padding: 10px 12px; border: 1px solid rgba(240, 180, 41, 0.28); border-radius: 6px; background: rgba(0, 0, 0, 0.18); display: flex; flex-direction: column; gap: 8px; }
+#eventsTable .ev-vault-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+#eventsTable .ev-vault-row1 { gap: 6px 8px; }
+#eventsTable .ev-vault-check { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border: 1px solid rgba(240, 180, 41, 0.35); border-radius: 4px; background: rgba(240, 180, 41, 0.07); font-size: 12px; color: #e9e2cf; white-space: nowrap; cursor: pointer; }
+#eventsTable .ev-vault-check:hover { background: rgba(240, 180, 41, 0.15); }
+#eventsTable .ev-vault-check input { width: 14px; height: 14px; margin: 0; accent-color: #f0b429; cursor: pointer; }
+#eventsTable .ev-vault-lamp { display: inline-block; width: 9px; height: 9px; flex: 0 0 9px; border-radius: 50%; background: #343a44; border: 1px solid rgba(255, 255, 255, 0.16); box-shadow: inset 0 0 3px rgba(0, 0, 0, 0.65); transition: background 0.15s, box-shadow 0.15s; }
+#eventsTable .ev-vault-lamp.on { background: #45d66a; border-color: #a8f5b9; box-shadow: 0 0 7px rgba(69, 214, 106, 0.9); }
+#eventsTable .ev-vault-lamp.bad { background: #e5534b; border-color: #ffaaa4; box-shadow: 0 0 7px rgba(229, 83, 75, 0.8); }
+#eventsTable .ev-vault-chwrap { flex: 1 1 260px; min-width: 210px; display: flex; align-items: center; gap: 6px; }
+#eventsTable input.ev-vault-channels { flex: 1; min-width: 0; }
+#eventsTable .ev-vault-label { flex: 0 0 50px; width: 50px; font-size: 12px; font-weight: 600; color: #ffd76a; white-space: nowrap; }
+#eventsTable .ev-vault-regions { flex-wrap: nowrap; align-items: center; }
+#eventsTable .ev-vault-regionwrap, #eventsTable .ev-vault-itemwrap { display: flex; align-items: center; gap: 4px; min-width: 0; }
+#eventsTable .ev-vault-regions .ev-vault-regionwrap { flex: 1 1 0; }
+#eventsTable input.ev-vault-region { flex: 1 1 auto; width: 100%; min-width: 0; }
+#eventsTable .ev-vault-items-row { flex-wrap: nowrap; align-items: center; }
+#eventsTable .ev-vault-items { flex: 1 1 auto; min-width: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
+#eventsTable input.ev-vault-item { width: 100%; min-width: 0; }
+#eventsTable .ev-vault-prob { margin-top: 2px; padding-top: 8px; border-top: 1px dashed var(--line-soft); max-width: 560px; }
+#eventsTable .ev-vault-prob .ev-enh-head { gap: 5px; }
+#eventsTable input.ev-vault-prob-num { width: 62px; text-align: center; font-family: var(--mono); font-weight: 600; font-size: 12px; padding: 4px 3px; }
+#eventsTable button.ev-vault-step { padding: 2px 8px; font-size: 13px; line-height: 1.2; font-weight: 700; }
+#eventsTable .ev-vault-prob .ev-enh-sliderwrap { margin-top: 4px; }
+#eventsTable input.ev-vault-prob-slider { width: 100%; margin: 8px 0 0; accent-color: #f0b429; cursor: pointer; }
+#eventsTable .ev-vault-kill-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; align-items: center; }
+#eventsTable .ev-vault-killgrp { display: flex; align-items: center; gap: 5px; min-width: 0; }
+#eventsTable .ev-vault-killtxt { flex: 0 0 auto; font-size: 12px; font-weight: 600; color: #ffd76a; white-space: nowrap; }
+#eventsTable .ev-vault-killgrp input { flex: 1 1 auto; min-width: 0; }
+#eventsTable .ev-vault-actions { gap: 8px; margin-top: 0; flex-wrap: wrap; align-items: center; }
+#eventsTable button.ev-vault-apply { padding: 4px 12px; font-size: 12px; }
+#eventsTable .ev-vault .ev-hint { line-height: 1.5; }
+/* s252：活动 67「天界的神力」—— 14 项属性赋能（左列 7 项 / 右列 7 项，顺序同内辅上帝模式），每项数值框下方一个「可生效频道」输入框 */
+#eventsTable .ev-god { margin-top: 8px; padding: 10px 12px; border: 1px solid rgba(240, 180, 41, 0.28); border-radius: 6px; background: rgba(0, 0, 0, 0.18); }
+#eventsTable .ev-god-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(7, auto); grid-auto-flow: column; gap: 7px 14px; }
+#eventsTable .ev-god-cell { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 4px 6px 5px; border: 1px solid rgba(255, 255, 255, 0.07); border-radius: 5px; background: rgba(255, 255, 255, 0.025); }
+#eventsTable .ev-god-top { display: flex; align-items: center; gap: 5px; min-width: 0; }
+#eventsTable .ev-god-name { flex: 1 1 auto; min-width: 0; font-size: 12px; font-weight: 600; color: #ffd76a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#eventsTable .ev-god-unit { font-style: normal; font-weight: 400; color: var(--text-faint); margin-left: 2px; font-size: 11px; }
+#eventsTable input.ev-god-val { flex: 0 0 86px; width: 86px; text-align: center; font-family: var(--mono); font-weight: 600; font-size: 12px; padding: 3px 4px; }
+#eventsTable .ev-god-range { flex: 0 0 auto; font-size: 10.5px; font-family: var(--mono); color: var(--text-faint); white-space: nowrap; }
+#eventsTable input.ev-god-ch { width: 100%; box-sizing: border-box; font-size: 11.5px; padding: 3px 6px; font-family: var(--mono); }
+#eventsTable .ev-god-actions { margin-top: 9px; padding-top: 8px; border-top: 1px dashed var(--line-soft); gap: 8px; align-items: center; }
+#eventsTable button.ev-god-apply, #eventsTable button.ev-god-off { padding: 4px 12px; font-size: 12px; }
+#eventsTable .ev-god-actions .ev-hint { flex: 1 1 260px; margin-top: 0; }
+#setTable td, #setTable th { padding: 7px 8px; }
+#setTable td:nth-child(1), #setTable th:nth-child(1) { min-width: 128px; white-space: normal; line-height: 1.45; }
+#setTable td:nth-child(3), #setTable th:nth-child(3) { min-width: 150px; white-space: normal; line-height: 1.45; }
+#setTable td:nth-child(4), #setTable th:nth-child(4) { min-width: 78px; white-space: normal; line-height: 1.45; }
+#setDetail .table-wrap { max-height: 360px !important; }
+
+/* 2026-12-21 phase12 账号与角色改版：账号列收窄贴合内容（高度自适应），角色区放大左移，角色表新增「OP·105度游戏管家」开关列 */
+.split-accounts { grid-template-columns: minmax(300px, 380px) minmax(0, 1fr); align-items: start; }
+.split-accounts .acc-panel { padding: 14px 14px 12px; }
+.split-accounts .acc-panel .panel-head { margin-bottom: 10px; gap: 8px; }
+.split-accounts .acc-panel .head-tools { gap: 6px; }
+.split-accounts .acc-panel #accSearch { width: 122px; padding: 6px 8px; font-size: 12.5px; }
+.split-accounts .acc-wrap { max-height: 320px; }
+.split-accounts .acc-panel .tbl th, .split-accounts .acc-panel .tbl td { padding: 7px 8px; }
+.split-accounts .char-panel { padding: 18px 22px 20px; }
+.split-accounts .char-panel .table-wrap { max-height: 560px; }
+.split-accounts .char-panel #charTable { font-size: 13.5px; }
+.split-accounts .char-panel #charTable th, .split-accounts .char-panel #charTable td { padding: 9px 12px; }
+.split-accounts .char-panel .kv-grid { grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 9px 18px; }
+.split-accounts .char-panel .kv .k { font-size: 12.5px; }
+.split-accounts .char-panel .kv .v { font-size: 13px; }
+.split-accounts .char-panel .detail-head h3 { font-size: 17px; }
+.qol-sw { display: inline-flex; align-items: center; gap: 7px; border: 1px solid #32466f; background: rgba(20,32,60,.6); color: var(--text-dim); border-radius: 999px; padding: 3px 10px 3px 7px; font-size: 12px; cursor: pointer; font-family: inherit; transition: all .12s; white-space: nowrap; }
+.qol-sw:hover { border-color: #4d6cb1; color: #fff; }
+.qol-sw .led { width: 8px; height: 8px; border-radius: 50%; background: #5c6b8c; }
+.qol-sw.on { border-color: #2a7a63; background: rgba(53,211,154,.12); color: #b9f4dd; }
+.qol-sw.on .led { background: #35d39a; box-shadow: 0 0 6px rgba(53,211,154,.8); }
+.qol-sw:disabled { opacity: .5; cursor: wait; }
+#charTable .qol-col { text-align: center; }
+@media (max-width: 1180px) { .split-accounts { grid-template-columns: 1fr; } }
+
+/* s177：活动总开关 + 时间段启用 */
+.ev-master { background: rgba(9,14,28,.55); border: 1px solid #33487a; border-radius: 10px; padding: 12px 14px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 10px; }
+.ev-master-main { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.ev-master-switch { font-size: 13px; font-weight: 600; }
+.ev-master-switch .track { width: 46px; height: 24px; }
+.ev-master-switch .track::after { width: 18px; height: 18px; }
+.ev-master-switch input:checked + .track::after { transform: translateX(22px); }
+.ev-master-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13.5px; }
+.ev-master-win { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12.5px; color: var(--text-dim); padding-top: 8px; border-top: 1px dashed var(--line-soft); }
+.ev-master-win-title { color: #c3d2f5; font-weight: 600; }
+.ev-master-win label { display: inline-flex; align-items: center; gap: 5px; }
+.ev-master-win input[type="datetime-local"] { background: #0c1426; border: 1px solid var(--line); color: var(--text); border-radius: 8px; padding: 5px 8px; font-size: 12.5px; font-family: inherit; color-scheme: dark; outline: none; }
+.ev-master-win input[type="datetime-local"]:focus { border-color: #5678c9; box-shadow: 0 0 0 3px rgba(86,120,201,.18); }
+.ev-master-tip { font-size: 12px; color: var(--text-faint); line-height: 1.65; }
+.ev-master-tip b { color: var(--text-dim); }
+
+/* s258：活动 29「层层阻力，寸步难行」—— 7 项属性减号框 + 2 项手续费加号框 */
+.ev-stubborn { margin-top: 8px; padding: 10px 12px; border: 1px dashed #3a4f82; border-radius: 8px; background: rgba(10,16,32,.45); }
+.ev-stub-title { font-size: 12.5px; color: #c3d2f5; margin-bottom: 8px; }
+.ev-stub-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px 12px; }
+.ev-stub-stat, .ev-stub-fee { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-dim); }
+.ev-stub-lbl { white-space: nowrap; }
+.ev-stub-minus { width: 14px; text-align: center; color: #ff8a8a; font-weight: 700; font-size: 14px; }
+.ev-stub-plus { width: 14px; text-align: center; color: #ffb86b; font-weight: 700; font-size: 14px; }
+.ev-stub-inp { width: 72px; text-align: center; padding: 3px 4px; }
+.ev-stub-unit { color: var(--text-faint); }
+.ev-stub-fees { display: flex; flex-direction: column; gap: 7px; margin-top: 9px; padding-top: 8px; border-top: 1px dashed var(--line-soft); }
+@media (max-width: 1280px) { .ev-stub-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+/* s258：活动 43「暗夜使者升级活动 / 越战越勇」—— 每升 N 级 + 金币 / 点券 / 装备品质 */
+.ev-thief { margin-top: 8px; padding: 10px 12px; border: 1px dashed #3a4f82; border-radius: 8px; background: rgba(10,16,32,.45); }
+.ev-thief-lbl { font-size: 12.5px; color: var(--text-dim); white-space: nowrap; }
+.ev-thief-step, .ev-thief-gold, .ev-thief-cera { width: 86px; text-align: center; }
+.ev-thief-qual { width: 180px; }
+
+/* s259：活动 69「谁是幸运儿？」—— 每隔 N 分钟抽全服在线幸运儿发金币 / 点券 */
+.ev-lucky { margin-top: 8px; padding: 10px 12px; border: 1px dashed #3a4f82; border-radius: 8px; background: rgba(10,16,32,.45); }
+.ev-lucky-lbl { font-size: 12.5px; color: var(--text-dim); white-space: nowrap; }
+.ev-lucky-interval, .ev-lucky-winners, .ev-lucky-gold, .ev-lucky-cera { width: 86px; text-align: center; }
+
+/* s259：活动 70「来自阿拉德的先辈们」—— 每隔 N 分钟给全服在线玩家发 APC 人偶（1~10 种，各自数量） */
+.ev-apc { margin-top: 8px; padding: 10px 12px; border: 1px dashed #3a4f82; border-radius: 8px; background: rgba(10,16,32,.45); }
+.ev-apc-lbl { font-size: 12.5px; color: var(--text-dim); }
+.ev-apc-interval { width: 86px; text-align: center; }
+.ev-apc-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px 14px; margin: 8px 0; }
+.ev-apc-row { display: flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--text-dim); }
+.ev-apc-slot { width: 16px; text-align: right; color: var(--text-faint); font-size: 12px; }
+.ev-apc-item { width: 168px; }
+.ev-apc-x { color: var(--text-faint); }
+.ev-apc-count { width: 66px; text-align: center; }
+.ev-apc-unit { color: var(--text-faint); white-space: nowrap; }
+@media (max-width: 1280px) { .ev-apc-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* s260：活动 71「COS装扮狂欢节」—— 累计在线 N 分钟随机发 K 种 COS 消耗品 */
+.ev-cos { margin-top: 8px; padding: 10px 12px; border: 1px dashed #3a4f82; border-radius: 8px; background: rgba(10,16,32,.45); }
+.ev-cos-lbl { font-size: 12.5px; color: var(--text-dim); white-space: nowrap; }
+.ev-cos-minutes, .ev-cos-kinds { width: 86px; text-align: center; }
+.ev-cos-counts { display: flex; flex-wrap: wrap; gap: 7px 12px; margin: 8px 0; }
+.ev-cos-cw { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--text-dim); }
+.ev-cos-count { width: 66px; text-align: center; }
+.ev-cos-cw.hidden { display: none; }
+
+/* s260：活动 72「五罐朝贺」—— 每消耗 N 疲劳值发五色袖珍罐各 K 个 */
+.ev-five { margin-top: 8px; padding: 10px 12px; border: 1px dashed #3a4f82; border-radius: 8px; background: rgba(10,16,32,.45); }
+.ev-five-fatigue, .ev-five-count { width: 86px; text-align: center; }
+
+/* s261：活动 73「勤劳的你」—— 累计完成指定类型任务 N 个发金币 + 点券 */
+.ev-diligent { margin-top: 8px; padding: 10px 12px; border: 1px dashed #3a4f82; border-radius: 8px; background: rgba(10,16,32,.45); }
+.ev-dil-need, .ev-dil-gold, .ev-dil-cera { width: 86px; text-align: center; }
+.ev-dil-bits { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ev-dil-bit-lbl { display: inline-flex; align-items: center; gap: 3px; font-size: 12.5px; color: var(--text-dim); white-space: nowrap; cursor: pointer; }
+
+/* s262：活动 76「赛丽亚的呵护」—— 在赛丽亚房间累计在线 N 分钟发六色小晶块 */
+.ev-seria { margin-top: 8px; padding: 10px 12px; border: 1px dashed #3a4f82; border-radius: 8px; background: rgba(10,16,32,.45); }
+.ev-seria-minutes { width: 86px; text-align: center; }
+.ev-seria-counts { display: flex; flex-wrap: wrap; gap: 7px 12px; margin: 8px 0; }
+.ev-seria-cw { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--text-dim); }
+.ev-seria-count { width: 66px; text-align: center; }
+
+/* s263：活动 49「开始注重打扮」/ 活动 56「为了变强」—— 多项概率并排手动填写，实时合计 */
+.ev-dress, .ev-power { margin-top: 8px; padding: 10px 12px; border: 1px dashed #3a4f82; border-radius: 8px; background: rgba(10,16,32,.45); }
+.ev-rate-grid { display: grid; gap: 7px 8px; margin-bottom: 8px; }
+.ev-rate-grid-7 { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.ev-rate-grid-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.ev-rate-cell { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ev-rate-lbl { font-size: 11.5px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; }
+.ev-rate-cell .inp { width: 100%; min-width: 0; text-align: center; }
+.ev-power .ev-param-row .ev-cos-lbl { white-space: nowrap; }
+.ev-pw-max { width: 78px; text-align: center; }
+.ev-sum { font-size: 12.5px; color: var(--text-dim); white-space: nowrap; }
+.ev-sum.ok { color: #7ee787; font-weight: 600; }
+.ev-sum.bad { color: #ff8a8a; font-weight: 600; }
+@media (max-width: 1280px) { .ev-rate-grid-7 { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
+/* s264：活动 52「炽星魔盒的挑衅」—— 每消耗 N 个魔锤获得 M 个炽星魔盒 */
+.ev-amazing { margin-top: 8px; padding: 10px 12px; border: 1px dashed #3a4f82; border-radius: 8px; background: rgba(10,16,32,.45); }
+.ev-amz-hammer, .ev-amz-count { width: 82px; text-align: center; }
+
+/* ===== s265 / EV2：GM 活动开关台（暗金浮雕 + 蓝紫符文；所有类名 ev2- 前缀，不改旧样式） ===== */
+.ev2-shell{position:relative;margin:0 0 16px;padding:16px 18px 18px;border:1px solid #5c4a24;border-radius:14px;color:#f2e7ce;background:radial-gradient(900px 320px at 50% -20%,rgba(240,195,107,.10),rgba(10,14,26,0) 65%),linear-gradient(180deg,#0e1424,#0a0e1a);}
+.ev2-shell:before{content:"";position:absolute;inset:5px;border:1px solid rgba(240,195,107,.16);border-radius:10px;pointer-events:none;}
+.ev2-shell>*{position:relative;z-index:1;}
+.ev2-corner{position:absolute;width:14px;height:14px;border:0 solid #c79a4a;z-index:2;pointer-events:none;}
+.ev2-corner.tl{left:5px;top:5px;border-left-width:2px;border-top-width:2px;}
+.ev2-corner.tr{right:5px;top:5px;border-right-width:2px;border-top-width:2px;}
+.ev2-corner.bl{left:5px;bottom:5px;border-left-width:2px;border-bottom-width:2px;}
+.ev2-corner.br{right:5px;bottom:5px;border-right-width:2px;border-bottom-width:2px;}
+.ev2-hd{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:2px 4px 12px;}
+.ev2-brand{display:flex;align-items:center;gap:12px;min-width:0;}
+.ev2-crest{width:44px;height:44px;border-radius:10px;border:1px solid #6b5729;background:linear-gradient(160deg,#1a2440,#0d1424);display:grid;place-items:center;color:#f0c36b;font-weight:800;font-size:15px;letter-spacing:1px;flex:0 0 44px;}
+.ev2-h1{margin:0;font-size:23px;letter-spacing:2px;color:#f0c36b;font-weight:800;line-height:1.15;}
+.ev2-sub{font-size:12px;color:#9aa7c0;margin-top:4px;letter-spacing:.2px;}
+.ev2-master{margin-left:auto;display:flex;align-items:center;gap:13px;padding:9px 16px;border:1px solid #6b5729;border-radius:12px;background:linear-gradient(180deg,rgba(240,195,107,.16),rgba(240,195,107,.03));}
+.ev2-master .lab{font-size:11px;color:#b79a62;letter-spacing:1px;}
+.ev2-master .val{font-size:14px;font-weight:800;color:#f0c36b;letter-spacing:.3px;margin-top:2px;}
+.ev2-lever{width:58px;height:28px;flex:0 0 58px;position:relative;display:inline-block;cursor:pointer;}
+.ev2-lever input{position:absolute;opacity:0;width:0;height:0;}
+.ev2-lever .bar{position:absolute;inset:0;border-radius:999px;background:linear-gradient(180deg,#1b2540,#0e1526);border:1px solid #6b5729;transition:background .15s;}
+.ev2-lever .knob{position:absolute;left:3px;top:3px;width:20px;height:20px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff3d0,#f0c36b 45%,#8a6230);box-shadow:0 0 10px rgba(240,195,107,.6);transition:left .15s;}
+.ev2-lever input:checked + .bar{background:linear-gradient(180deg,#2b3f69,#16233d);}
+.ev2-lever input:checked ~ .knob{left:33px;}
+.ev2-stats{display:flex;gap:18px;align-items:center;flex-wrap:wrap;padding:0 4px 12px;font-size:12px;color:#9aa7c0;}
+.ev2-stat b{font-family:Consolas,var(--mono),monospace;font-size:18px;color:#f0c36b;margin-right:5px;}
+.ev2-stat.red b{color:#ff6b7a;} .ev2-stat.green b{color:#46d39c;} .ev2-stat.amber b{color:#f5b75a;}
+.ev2-sync{margin-left:auto;color:#75819a;font-size:12px;}
+.ev2-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:0 4px 12px;}
+.ev2-tools input[type=search],.ev2-tools select{height:30px;border-radius:7px;border:1px solid #3c4a69;background:#0e172a;color:#e7edfb;padding:0 9px;font-size:12px;outline:none;}
+.ev2-tools input[type=search]{width:230px;}
+.ev2-tools input[type=search]:focus{border-color:#c79a4a;}
+.ev2-tools .ev2-tool-note{font-size:11.5px;color:#7f8ca6;margin-left:auto;}
+.ev2-cols{columns:2;column-gap:14px;}
+.ev2-panel{break-inside:avoid;-webkit-column-break-inside:avoid;margin:0 0 14px;background:linear-gradient(180deg,#141c30,#0e1322);border:1px solid #66532a;border-radius:12px;padding:12px 14px 8px;position:relative;}
+.ev2-panel:before{content:"";position:absolute;inset:3px;border:1px solid rgba(240,195,107,.13);border-radius:9px;pointer-events:none;}
+.ev2-panel>*{position:relative;z-index:1;}
+.ev2-ph{display:flex;align-items:center;gap:10px;padding:0 1px 9px;border-bottom:1px solid rgba(240,195,107,.16);}
+.ev2-ph img{width:38px;height:38px;border-radius:8px;border:1px solid #6b5729;object-fit:cover;flex:0 0 38px;}
+.ev2-ph .nm{font-size:16px;font-weight:800;color:#f0c36b;letter-spacing:1px;}
+.ev2-ph .ct{font-size:11.5px;color:#9aa7c0;margin-top:2px;}
+.ev2-ph .rt{margin-left:auto;font-size:11.5px;color:#9aa7c0;white-space:nowrap;}
+.ev2-ph .rt i{display:inline-block;width:6px;height:6px;border-radius:50%;background:#46d39c;box-shadow:0 0 7px rgba(70,211,156,.85);margin-right:4px;vertical-align:1px;}
+.ev2-ph .rt.idle i{background:#7f8ca6;box-shadow:none;}
+.ev2-row{display:flex;align-items:center;gap:8px;padding:7px 1px;border-bottom:1px dashed rgba(240,195,107,.12);min-height:36px;}
+.ev2-row:last-child{border-bottom:0;}
+.ev2-lamp{width:7px;height:7px;border-radius:50%;flex:0 0 7px;background:#7f8ca6;}
+.ev2-lamp.on{background:#46d39c;box-shadow:0 0 8px rgba(70,211,156,.9);}
+.ev2-lamp.wait{background:#f5b75a;box-shadow:0 0 8px rgba(245,183,90,.8);}
+.ev2-lamp.red{background:#ff6b7a;box-shadow:0 0 8px rgba(255,107,122,.85);}
+.ev2-lamp.off{background:#7f8ca6;}
+.ev2-name{font-size:13px;font-weight:700;color:#f6ecd6;width:124px;flex:0 0 124px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;}
+.ev2-name:hover{color:#f0c36b;}
+.ev2-name .id{font-family:Consolas,monospace;font-weight:400;font-size:10.5px;color:#6e7a93;margin-right:4px;}
+.ev2-one{font-size:11.5px;color:#a3b0c8;flex:1;line-height:1.35;min-width:0;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;}
+.ev2-chip{font-family:Consolas,var(--mono),monospace;font-size:11px;color:#f0c36b;border:1px solid rgba(240,195,107,.35);background:rgba(240,195,107,.08);padding:2px 6px;border-radius:5px;white-space:nowrap;max-width:112px;overflow:hidden;text-overflow:ellipsis;}
+.ev2-chip.warn{color:#f5b75a;border-color:rgba(245,183,90,.4);background:rgba(245,183,90,.08);}
+.ev2-chip.off{color:#8c97ae;border-color:rgba(127,140,166,.35);background:rgba(127,140,166,.08);}
+.ev2-chip.red{color:#ff8f9b;border-color:rgba(255,107,122,.42);background:rgba(255,107,122,.08);}
+.ev2-tg{width:36px;height:19px;flex:0 0 36px;position:relative;display:inline-block;cursor:pointer;vertical-align:middle;}
+.ev2-tg input{position:absolute;opacity:0;width:0;height:0;}
+.ev2-tg .track2{position:absolute;inset:0;border-radius:999px;background:#1c2740;border:1px solid #36456a;transition:background .15s;}
+.ev2-tg .knob2{position:absolute;top:2px;left:2px;width:13px;height:13px;border-radius:50%;background:#c7d2e6;transition:left .15s,background .15s;}
+.ev2-tg input:checked + .track2{background:linear-gradient(90deg,#23795c,#46d39c);border-color:#46d39c;}
+.ev2-tg input:checked ~ .knob2{left:19px;background:#fff;}
+.ev2-tg input:disabled + .track2{opacity:.55;}
+.ev2-more{border:0;background:transparent;color:#7f8ca6;font-size:11.5px;cursor:pointer;padding:2px 4px;flex:0 0 auto;}
+.ev2-more:hover{color:#f0c36b;}
+.ev2-detail{margin:0 0 6px;padding:9px 10px 10px;border-left:2px solid #6b5729;background:#0c1324;border-radius:0 7px 7px 0;font-size:12px;color:#b9c5dc;line-height:1.65;}
+.ev2-detail .raw{white-space:pre-wrap;word-break:break-word;color:#c9d4ea;}
+.ev2-detail .meta2{font-size:11.5px;color:#8c97ae;margin-top:6px;}
+.ev2-detail .meta2 b{color:#f0c36b;font-weight:600;}
+.ev2-detail .win{color:#f5b75a;}
+.ev2-detail .ev2-param-edit{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px;padding-top:8px;border-top:1px dashed rgba(240,195,107,.16);}
+.ev2-detail .ev2-param-edit input{width:96px;height:26px;border-radius:6px;border:1px solid #3c4a69;background:#0e172a;color:#f2e7ce;padding:0 7px;font-size:12px;}
+.ev2-detail .ev2-mini-btn{border:1px solid #6b5729;background:rgba(240,195,107,.1);color:#f0c36b;border-radius:6px;padding:3px 9px;font-size:11.5px;cursor:pointer;}
+.ev2-detail .ev2-mini-btn:hover{background:rgba(240,195,107,.2);}
+.ev2-detail .ev2-goto{border:0;background:transparent;color:#6f9bff;font-size:11.5px;cursor:pointer;padding:2px 4px;text-decoration:underline;}
+.ev2-empty{padding:16px;text-align:center;color:#8c97ae;font-size:12px;}
+.ev2-legacy{margin-top:4px;border:1px dashed #33405e;border-radius:10px;padding:0 12px;background:rgba(13,20,35,.5);}
+.ev2-legacy>summary{cursor:pointer;padding:10px 2px;font-size:13px;color:#9aa7c0;font-weight:600;user-select:none;}
+.ev2-legacy>summary:hover{color:#f0c36b;}
+.ev2-legacy>summary .hint2{font-weight:400;color:#6e7a93;font-size:11.5px;margin-left:8px;}
+.ev2-legacy[open]{padding-bottom:12px;}
+@media (max-width:1100px){.ev2-cols{columns:1;}}
+@media (max-width:860px){.ev2-name{width:100px;flex-basis:100px;}.ev2-master{margin-left:0;}.ev2-sync{margin-left:0;}}
+
+/* s284: WebGM MOD 开关页 */
+.mod-list { display: grid; gap: 12px; }
+.mod-item { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 16px; border: 1px solid var(--line-soft); border-radius: 12px; background: linear-gradient(160deg, #16223d, #111a30); }
+.mod-item.on { border-color: #2a7a63; box-shadow: inset 0 0 0 1px rgba(53,211,154,.12); }
+.mod-main { min-width: 0; flex: 1; }
+.mod-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 15px; font-weight: 700; color: #eef4ff; }
+.mod-desc { margin-top: 6px; color: var(--text-dim); font-size: 12.5px; line-height: 1.65; }
+.mod-key { margin-top: 5px; color: var(--text-faint); font-size: 11px; font-family: ui-monospace, Consolas, monospace; }
+.mod-side { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; }
+
+/* 2026-12-25 分类重构：装扮标签 / 品质默认（脚本未写 rarity）虚线框 / 装扮品级副行 / 过滤提示 */
+.tag.avatar { color: #ffb3e0; border-color: #7a3560; background: rgba(255,120,200,.08); }
+.rarity.rar-default { border-style: dashed; }
+.qcell { white-space: nowrap; }
+.qsub { margin-top: 3px; font-size: 11px; line-height: 1.3; color: #9fb0cf; white-space: nowrap; }
+.grant-hint { line-height: 1.75; }
+.grant-hint code { font-size: 11px; }
+
+/* 活动列表模块分组行（一行一个开关：成长经验 / 商城消费 / 掉落装备 / 社交组队 / 全服事件 / 副本玩法 / PVP 竞技） */
+#eventsTable tr.ev-mod-row td { padding: 11px 12px 9px; background: linear-gradient(90deg, rgba(240,195,107,.16), rgba(240,195,107,.05) 55%, rgba(240,195,107,.02)); border-top: 1px solid rgba(240,195,107,.30); border-bottom: 1px solid rgba(240,195,107,.14); }
+#eventsTable tr.ev-mod-row + tr td { border-top: 0; }
+#eventsTable .ev-mod-name { font-size: 15px; font-weight: 700; color: #f0c36b; letter-spacing: .6px; }
+#eventsTable .ev-mod-cnt { margin-left: 8px; font-size: 11.5px; color: #ffe1a6; border: 1px solid rgba(240,195,107,.38); border-radius: 999px; padding: 1px 8px; }
+#eventsTable .ev-mod-desc { margin-left: 10px; font-size: 12px; color: var(--text-dim); }

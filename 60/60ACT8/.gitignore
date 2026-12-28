@@ -1,0 +1,36 @@
+# 构建产物
+bin/
+obj/
+Release_*/
+Release_new/
+*.pdb
+*.user
+
+# 运行时日志与临时文件
+*.log
+server_log.txt
+webgm_log.txt
+launcher.log
+stop.request
+DNF.trc
+*.sqlite-wal
+*.sqlite-shm
+
+# 备份与临时
+*.bak
+*.orig
+*.moved
+*.7z
+*.zip.tmp
+
+# 客户端大型游戏资源（通过 Release Assets 分发，不入库）
+Client/ImagePacks2/
+Client/SoundPacks/
+Client/Music/
+Client/Video/
+Client/fonts/
+Client/start/
+
+# 网页GM缓存
+GM/cache/
+GM/**/cache/

@@ -1,0 +1,7 @@
+{
+  "client_dir": "..\\Client",
+  "client_pvf": "..\\Client\\Script.pvf",
+  "server_pvf": "..\\Server\\runtime\\Script.pvf",
+  "npk_dir": "..\\Client\\ImagePacks2",
+  "db_path": "..\\Server\\runtime\\dnf_60act8.sqlite"
+}

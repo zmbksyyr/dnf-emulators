@@ -1,0 +1,1110 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>ACT8 商店工坊</title>
+<style>
+:root{
+  --bg:#0b1220; --panel:#111b2e; --panel2:#16233a; --line:#22314d; --text:#dbe6f7; --dim:#8296b5;
+  --gold:#e8b64c; --gold2:#f6d27a; --accent:#3b82f6; --danger:#ef4444; --ok:#22c55e;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.5 "Microsoft YaHei",system-ui,sans-serif}
+#app{display:flex;flex-direction:column;height:100%}
+header{display:flex;align-items:center;gap:14px;padding:10px 16px;background:linear-gradient(180deg,#13213a,#0f1929);border-bottom:1px solid var(--line)}
+header h1{font-size:17px;margin:0;color:var(--gold2);letter-spacing:1px}
+header .sub{color:var(--dim);font-size:12px}
+header .spacer{flex:1}
+button{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:6px 12px;cursor:pointer;font:inherit}
+button:hover{border-color:var(--gold)}
+button.primary{background:linear-gradient(180deg,#d9a441,#b8842a);color:#1a1206;border-color:#8a6418;font-weight:bold}
+button.primary:disabled{opacity:.4;cursor:not-allowed}
+.badge{padding:2px 8px;border-radius:10px;background:#1d2c45;color:var(--gold);font-size:12px}
+main{flex:1;display:flex;min-height:0}
+aside{width:270px;border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:var(--panel)}
+aside .search{padding:8px}
+aside input{width:100%;background:#0d1728;border:1px solid var(--line);color:var(--text);border-radius:6px;padding:6px 8px}
+#shops{flex:1;overflow:auto}
+.shop{padding:7px 10px;border-bottom:1px solid #16233a;cursor:pointer}
+.shop:hover{background:#17263e}
+.shop.over{background:#16342a;border-color:var(--ok);outline:1px dashed var(--ok)}
+.shop.active{background:#1d3050;border-left:3px solid var(--gold)}
+.shop b{color:var(--gold2)}
+.shop small{display:block;color:var(--dim)}
+section#center{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
+.shopbar{padding:8px 14px;border-bottom:1px solid var(--line);display:flex;gap:16px;align-items:center;font-size:13px;color:var(--dim)}
+.shopbar b{color:var(--text)}
+#gridwrap{flex:1;overflow:auto;padding:14px}
+#grid{display:grid;grid-template-columns:repeat(7,138px);gap:6px;justify-content:center}
+.cell{height:96px;border:1px dashed #25364f;border-radius:6px;background:#0e1828;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:4px;text-align:center;font-size:12px;overflow:hidden;user-select:none}
+.cell.empty:hover{border-color:var(--accent);cursor:copy}
+.cell.item{background:linear-gradient(180deg,#17294a,#101d33);border:1px solid #2a4670;cursor:grab}
+.cell.item:hover{border-color:var(--gold)}
+.cell.item.sel{outline:2px solid var(--gold);outline-offset:1px}
+.cell.drag{opacity:.35}
+.cell.over{border-color:var(--ok) !important;background:#16342a}
+.cell img.ico{width:40px;height:40px;image-rendering:pixelated;object-fit:contain}
+.cell .nm{color:var(--text);line-height:1.15;max-height:30px;overflow:hidden}
+.cell .id{color:var(--dim);font-size:11px}
+.cell .n{color:#3d5373;font-size:11px}
+#editor{width:390px;border-left:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;min-height:0}
+#editor.hidden{display:none}
+#editor .head{padding:10px 12px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px}
+#editor .head b{color:var(--gold2);flex:1}
+#editor .body{padding:10px 12px;overflow:auto;display:flex;flex-direction:column;gap:10px}
+label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--dim)}
+label input,label textarea{background:#0d1728;border:1px solid var(--line);color:var(--text);border-radius:6px;padding:6px 8px;font:inherit;resize:vertical}
+label textarea{min-height:72px}
+.meta{font-size:12px;color:var(--dim);line-height:1.8;word-break:break-all}
+.meta code{color:#9fc3ff}
+.imgrow{display:flex;gap:10px;align-items:center}
+.imgrow img{width:64px;height:64px;image-rendering:pixelated;background:#0a1220;border:1px solid var(--line);border-radius:6px}
+.imgrow .ops{flex:1;display:flex;flex-direction:column;gap:6px}
+.imgrow input[type=file]{color:var(--dim);font-size:12px;max-width:100%}
+
+.modal{position:fixed;inset:0;background:rgba(4,8,16,.8);display:flex;align-items:center;justify-content:center;z-index:50}
+.modal.hidden{display:none}
+.mbox{background:var(--panel);border:1px solid var(--line);border-radius:10px;width:1080px;max-width:96vw;max-height:94vh;display:flex;flex-direction:column}
+.mhead{padding:10px 14px;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center}
+.mhead b{color:var(--gold2);flex:1}
+.mbody{padding:12px;display:flex;gap:14px;min-height:440px}
+.mleft{flex:1;display:flex;flex-direction:column;gap:8px;min-width:0}
+.mright{width:240px;display:flex;flex-direction:column;gap:10px}
+#cropWrap{position:relative;background:#0a1220;border:1px solid var(--line);border-radius:8px;flex:1;display:flex;align-items:center;justify-content:center;overflow:hidden;min-height:380px}
+#cropCanvas{max-width:100%;max-height:100%;cursor:crosshair;display:block}
+#cropPrev{width:140px;height:140px;image-rendering:pixelated;background:#0a1220;border:1px solid var(--line);border-radius:8px;align-self:center}
+.ctl{display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--dim)}
+.ctl label{flex-direction:row;align-items:center;gap:6px}
+.ctl input[type=range]{width:100%}
+#dropHint{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--dim);font-size:13px;pointer-events:none;text-align:center;padding:20px}
+.hidden{display:none !important}
+a.dl{color:var(--gold2);font-size:12px;text-decoration:underline}
+
+
+.prow{display:flex;gap:4px;align-items:center;margin-bottom:3px}
+.prow input,.pooldef input{background:#0d1728;border:1px solid var(--line);color:var(--text);border-radius:5px;padding:3px 5px;font:inherit;font-size:12px}
+.prow .pid{width:72px}.prow .pw{width:56px}.prow .pc{width:44px}
+.prow .pname{width:118px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--dim)}
+.prow .pdel{padding:1px 7px;font-size:12px}
+#poolRows{max-height:190px;overflow:auto;border:1px solid var(--line);border-radius:6px;padding:5px;background:#0b1422}
+.pooldef{display:flex;gap:4px;align-items:center;margin-bottom:5px}
+.pooldef input{width:72px}
+
+
+.libtab{background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:6px;padding:5px 10px;cursor:pointer;font-size:12px}
+.libtab.active{border-color:var(--gold);color:var(--gold2);background:#1f2f4c}
+#libGrid{display:grid;grid-template-columns:repeat(auto-fill,104px);gap:8px;max-height:460px;overflow:auto;padding-right:4px}
+.libcard{border:1px solid var(--line);border-radius:8px;padding:5px;background:#0d1728;cursor:pointer;text-align:center;font-size:11px;color:var(--dim);overflow:hidden}
+.libcard:hover{border-color:var(--gold)}
+.libcard.sel{outline:2px solid var(--gold);outline-offset:1px}
+.libcard img{width:64px;height:64px;image-rendering:pixelated;object-fit:contain;background:#0a1220;display:block;margin:0 auto 4px}
+.libcard .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text)}
+.libcard .s{font-size:10px}
+
+
+.invtabs button{border-radius:6px}
+.invtabs button.active{border-color:var(--gold);color:var(--gold2)}
+.invtbl{width:100%;border-collapse:collapse;font-size:12px}
+.invtbl th{position:sticky;top:0;background:#111b2e;color:var(--dim);font-weight:normal;text-align:left;padding:4px 3px;border-bottom:1px solid var(--line);z-index:1}
+.invtbl td{padding:2px 3px;border-bottom:1px solid #182743;white-space:nowrap}
+.invtbl input[type=text],.invtbl input[type=number]{background:#0d1728;border:1px solid var(--line);color:var(--text);border-radius:4px;padding:2px 4px;font:inherit;font-size:12px}
+.invtbl .w40{width:40px}.invtbl .w52{width:52px}.invtbl .w80{width:80px}
+.invtbl .iname{max-width:230px;overflow:hidden;text-overflow:ellipsis;display:inline-block;vertical-align:bottom}
+.invtbl .sub{color:var(--dim);font-size:11px}
+#invChars .invc{padding:6px 8px;border:1px solid var(--line);border-radius:6px;margin-bottom:6px;cursor:pointer;font-size:12px}
+#invChars .invc.active{border-color:var(--gold);background:#1d3050}
+#invChars .invc small{display:block;color:var(--dim)}
+#scriptRows .prow{margin-bottom:3px}
+#scriptRows .sv{width:130px}
+
+
+#gmResults{max-height:430px;overflow:auto;border:1px solid var(--line);border-radius:8px;background:#0b1422;padding:4px}
+.gmrow{display:flex;gap:8px;align-items:center;padding:4px 6px;border-bottom:1px solid #182743;cursor:pointer;font-size:12px}
+.gmrow:hover{background:#16243c}
+.gmrow.sel{background:#1d3050;outline:1px solid var(--gold)}
+.gmrow img{width:28px;height:28px;image-rendering:pixelated;background:#0a1220;flex:none}
+.gmrow .gname{color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gmrow .gsub{color:var(--dim);font-size:11px}
+.gmrow .gtag{flex:none;font-size:10px;border:1px solid var(--line);border-radius:4px;padding:0 4px;color:var(--dim)}
+.gmrow .gtag.on{border-color:var(--ok);color:var(--ok)}
+#gmModal select,#gmModal input:not([type=checkbox]){background:#0d1728;border:1px solid var(--line);color:var(--text);border-radius:6px;padding:4px 6px;font:inherit;font-size:12px}
+#gmModal .mright label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--dim)}
+#gmModal .mright label:has(input[type=checkbox]){flex-direction:row;align-items:center;gap:6px}
+#gmIcon{width:84px;height:84px;image-rendering:pixelated;background:#0a1220;border:1px solid var(--line);border-radius:8px;align-self:center}
+
+#toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#1b2c48;border:1px solid var(--gold);color:var(--gold2);padding:8px 18px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:80vw}
+#toast.show{opacity:1}
+.hint{color:var(--dim);font-size:12px;padding:0 14px 10px}
+.warn{color:#f0a0a0;font-size:12px}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>ACT8 商店工坊</h1>
+    <span class="sub">7 列商店网格 · 拖动陈列 · 改名/描述 · 图标与地面贴图</span>
+    <span class="badge" id="pending">未保存 0 处</span>
+    <div class="spacer"></div>
+    <button id="btnGmUp" title="检索全量道具（名字/关键词/ID）并直接上架到任意商店格位">GM 检索上架</button>
+    <button id="btnInv">背包/金库</button>
+    <button id="btnExtractShop">提取本店图标→贴图库</button>
+    <button id="btnLib">素材库</button>
+    <button id="btnReload">重新载入 PVF</button>
+    <button class="primary" id="btnSave">保存到双端 PVF</button>
+  </header>
+  <main>
+    <aside>
+      <div class="search"><input id="q" placeholder="搜索商店：赛丽亚 / 凯莉 / NPC 号 / 文件"></div>
+      <div id="shops"></div>
+    </aside>
+    <section id="center">
+      <div class="shopbar" id="shopbar">左侧选一家商店</div>
+      <div id="gridwrap"><div id="grid"></div></div>
+      <div class="hint">拖动商品到另一格 = 互换；拖到空位 = 移动；<b>拖到左侧某家商店 = 移到那家店的第一个空位</b>；点空位 = 填入道具 ID；点商品 = 编辑名字/描述/图标。<br>
+      <span class="warn">改 PVF/NPK 前先退出 DNF、停服务端；保存后重启服务端 + 重进客户端才生效。</span></div>
+    </section>
+    <aside id="editor" class="hidden">
+      <div class="head"><b id="edTitle">道具</b><button id="edClose">关闭</button></div>
+      <div class="body">
+        <label>名字 [name] <input id="edName"></label>
+        <label>英文名 [name2] <span style="display:flex;gap:6px"><input id="edName2" style="flex:1"><button id="btnEnSync" title="按当前中文名重新生成英文名">按中文名同步</button></span></label>
+        <div class="meta" id="enHint">改中文名会自动同步英文名；手动改过英文名后不再覆盖（点「按中文名同步」可强制覆盖）。</div>
+        <label>描述 [explain]（换行写 \n，百分号写 %%）<textarea id="edExplain"></textarea></label>
+        <label>说明 [flavor text] <textarea id="edFlavor"></textarea></label>
+        <button class="primary" id="edApply">应用到内存</button>
+        <button id="btnClone" title="以本道具为模板复制出一件全新道具（新 id、新 .stk、新词条、登记 lst，可放进当前商店空位）">复制为新道具（克隆）…</button>
+        <div style="display:flex;gap:6px"><button id="btnMoveShop" style="flex:1">移到其他商店…</button><button id="btnCopyShop" style="flex:1">复制到其他商店…</button></div>
+        <button id="btnDelSlot" class="danger">从本店下架（此格清空为 -1）</button>
+        <div class="meta" id="edMeta"></div>
+        <hr style="border-color:#22314d;width:100%">
+        <div class="meta">图标 <code id="edIconRef"></code></div>
+        <div class="imgrow">
+          <img id="edIconImg" alt="">
+          <div class="ops">
+            <button id="btnIconGen">从截图/图片生成 28×28 图标…</button>
+            <button id="btnIconExtract">把当前图标存入贴图库</button>
+            <input type="file" id="iconFile" accept=".png">
+            <button id="btnIconUpload">上传现成 28×28 PNG 替换图标</button>
+          </div>
+        </div>
+        <div class="meta">地面贴图 <code id="edFieldRef"></code></div>
+        <div class="imgrow">
+          <img id="edFieldImg" alt="">
+          <div class="ops">
+            <button id="btnFieldGen">从截图/图片生成 28×28 地面贴图…</button>
+            <button id="btnField3D" title="用当前图标做 2.5D 立体化（厚度+光照+阴影），预览后同长度原位写进地面帧">当前图标 → 2.5D 立体化地面贴图…</button>
+            <button id="btnFieldExtract">把当前地面贴图存入贴图库</button>
+            <input type="file" id="fieldFile" accept=".png">
+            <button id="btnFieldUpload">上传现成 28×28 PNG 替换地面贴图</button>
+          </div>
+        </div>
+        <div class="meta">PNG 须为 28×28 RGBA（其它尺寸自动 LANCZOS 缩到 28×28）；压缩后必须 ≤ 原帧槽，否则拒绝写入。</div>
+        <hr style="border-color:#22314d;width:100%">
+        <div id="poolSection" class="hidden">
+          <div class="meta">奖池 [int data] · <span id="poolStyle"></span> · 权重合计 <b id="poolTotal"></b></div>
+          <div class="pooldef"><span>默认</span><input id="poolDefId"><span class="pname" id="poolDefName"></span><input id="poolDefCnt" style="width:56px"></div>
+          <div id="poolRows"></div>
+          <div style="display:flex;gap:6px;margin-top:6px"><button id="poolAdd">+ 添加一行</button><button class="primary" id="poolApply">应用奖池到内存</button></div>
+          <div class="meta" id="poolHint"></div>
+        </div>
+        <hr style="border-color:#22314d;width:100%">
+        <div id="scriptSec" class="hidden">
+          <div class="meta">脚本数值字段（改的是<b>物品定义</b>，所有同名物品都会变；例如装备 <code>[HP MAX] 300</code> → <code>500</code>）</div>
+          <div id="scriptRows"></div>
+          <button class="primary" id="scriptApply">应用字段修改到内存</button>
+          <div class="meta" id="scriptHint"></div>
+        </div>
+      </div>
+    </aside>
+  </main>
+</div>
+
+<div id="cropModal" class="modal hidden">
+  <div class="mbox">
+    <div class="mhead"><b id="cropTitle">图片生成图标</b>
+      <input type="file" id="cropFile" accept="image/*">
+      <button id="cropClose">关闭</button></div>
+    <div class="mbody">
+      <div class="mleft">
+        <div id="cropWrap">
+          <canvas id="cropCanvas"></canvas>
+          <div id="dropHint">把截图 / PNG 拖到这里，或点右上角选择文件，或直接 Ctrl+V 粘贴截图<br>图会显示在这里，拖动鼠标框选图标区域（自动按正方形取景）</div>
+        </div>
+        <div class="ctl">
+          <label><input type="checkbox" id="chkTrim"> 自动裁切（按四角背景色去边框，自动包围盒）</label>
+          <label><input type="checkbox" id="chkKeybg" checked> 背景变透明（把接近四角背景色的像素设为透明）</label>
+          <label>背景容差 <input type="range" id="rngTol" min="4" max="80" value="20"> <span id="tolVal">20</span></label>
+          <label><input type="checkbox" id="chkStrip"> 去背景 / 去白边（从边缘连通抠掉背景色；容差够大时白色描边整圈被吃掉）</label>
+          <label><input type="checkbox" id="chkDefringe" checked> 去白边残色（白边像素专杀 + 边缘颜色补回内部色）</label>
+          <label><input type="checkbox" id="chkKeep" checked> 只保留主体（去掉零散的白边弧线/噪点）</label>
+          <label>再收缩边缘 <input type="range" id="rngErode" min="0" max="8" value="0"> <span id="erodeVal">0</span> px（白边比容差更“白”时用）</label>
+          <div style="display:flex;gap:8px"><button id="btnStripPreset">一键：去白边（Strip+残色+主体，容差 32）</button></div>
+          <div style="border-top:1px dashed #22314d;padding-top:6px;margin-top:2px">
+            <label><input type="checkbox" id="chk3d"> 立体化 2.5D（挤出厚度 + 顶光渐变 + 棱边高光 + 落地软阴影）</label>
+            <div id="d3dCtl" class="hidden">
+              <label>厚度 depth <input type="range" id="rngDepth" min="0" max="4" step="0.5" value="2"> <span id="depthVal">2</span> px</label>
+              <label>落地阴影 <input type="range" id="rngShadow" min="0" max="100" value="55"> <span id="shadowVal">55</span>%</label>
+              <label>棱边高光 <input type="range" id="rngBevel" min="0" max="100" value="55"> <span id="bevelVal">55</span>%</label>
+              <div class="meta">立牌/贴纸式立体：主体略缩（留出厚度）→ 下方逐层挤出侧壁 → 顶面自上而下受光 + 左上高光/右下暗边 → 脚下椭圆软阴影。建议用于<b>地面贴图</b>（BGRA 支持 8bit 半透明阴影）；图标帧是 ARGB1555 1 位透明，阴影会变硬。</div>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px"><button id="btnCropReset">重置选区</button><button id="btnCropReload">重新载入图片</button></div>
+        </div>
+      </div>
+      <div class="mright">
+        <div class="meta">28×28 生成结果（4×放大预览，已是客户端最终量化效果）</div>
+        <img id="cropPrev" alt="">
+        <a id="lnkCropDl" class="dl hidden" download="icon_28.png">下载这张 28×28 PNG</a>
+        <button class="primary" id="btnCropApply" disabled>应用这张 → 同长度原位替换</button>
+        <div class="meta" id="cropInfo">未选择图片</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+
+<div id="libModal" class="modal hidden">
+  <div class="mbox" style="width:1020px">
+    <div class="mhead">
+      <b>素材库</b>
+      <button class="libtab active" data-lib="sprite">贴图库（游戏提取）</button>
+      <button class="libtab" data-lib="png">PNG 库（自己的图）</button>
+      <span style="flex:1"></span>
+      <input type="file" id="libFile" accept="image/*" multiple>
+      <button id="libClose">关闭</button>
+    </div>
+    <div class="mbody" style="min-height:440px">
+      <div class="mleft">
+        <div class="meta" id="libHint"></div>
+        <div id="libGrid"></div>
+      </div>
+      <div class="mright">
+        <img id="libPrev" alt="">
+        <div class="meta" id="libMeta">点一张图看详情</div>
+        <button class="primary" id="libToIcon" disabled>设为当前道具的图标</button>
+        <button id="libToField" disabled>设为当前道具的地面贴图</button>
+        <a id="libDl" class="dl hidden">下载这张 PNG</a>
+        <button id="libDel" class="danger" disabled>从库中删除</button>
+        <div class="meta">「设为图标/地面」= 同长度原位替换当前选中道具的帧（先退出 DNF / 停服务端）。PNG 库的图会自动缩到 28×28 并按帧类型量化；贴图库的图已是 28×28。</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+
+<div id="invModal" class="modal hidden">
+  <div class="mbox" style="width:1200px">
+    <div class="mhead"><b>角色背包 / 金库</b><span class="meta" id="invWarn"></span><span style="flex:1"></span><button id="invClose">关闭</button></div>
+    <div class="mbody" style="min-height:470px">
+      <div style="width:190px;overflow:auto;padding-right:8px;border-right:1px solid var(--line)" id="invChars"></div>
+      <div class="mleft">
+        <div class="invtabs" id="invTabs" style="display:flex;gap:6px"></div>
+        <div style="overflow:auto;max-height:400px" id="invTableWrap"></div>
+        <div class="meta">添加：当前栏 格位 <input id="invAddSlot" class="w40" style="width:52px"> 道具ID <input id="invAddId" style="width:84px"> 数量 <input id="invAddCnt" style="width:52px" value="1"> <button id="invAddBtn">添加</button></div>
+        <div class="meta">强化等级=item_attr 低5位(0~31)；重封次数=item_attr 高3位(0~7)；附魔卡=宝珠/卡片道具id(0=无)；改完点行尾「保存」。<br>改库前请先停 serve/WebGM（在线角色背包有内存缓存，可能回写覆盖），改完重启并重进角色。</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+
+<div id="gmModal" class="modal hidden">
+  <div class="mbox" style="width:1100px">
+    <div class="mhead"><b>GM 检索 · 物品上架商店</b><span class="meta" id="gmHeadMeta"></span><span style="flex:1"></span><button id="gmClose">关闭</button></div>
+    <div class="mbody" style="min-height:470px">
+      <div class="mleft">
+        <div style="display:flex;gap:6px">
+          <input id="gmQ" placeholder="搜物品名 / 关键词 / 道具ID（例：劳动节、礼包、7742）" style="flex:1">
+          <select id="gmCat"><option value="all">全部</option><option value="stackable">道具 stackable</option><option value="equipment">装备 equipment</option></select>
+          <button class="primary" id="gmSearch">检索</button>
+        </div>
+        <div class="meta" id="gmInfo">输入关键词后回车或点「检索」；检索范围为全量道具索引（stackable + equipment）。</div>
+        <div id="gmResults"></div>
+      </div>
+      <div class="mright" style="width:296px">
+        <img id="gmIcon" alt="">
+        <div class="meta" id="gmSel">未选择物品</div>
+        <label>目标商店 <select id="gmShop"></select></label>
+        <div class="meta">或直接填商店号：<input id="gmShopNo" style="width:74px" placeholder="如 15">（填了就优先用它）</div>
+        <label>格位（1 起）<input id="gmSlot" placeholder="留空 = 该店第一个空位"></label>
+        <label><input type="checkbox" id="gmOver"> 目标格已有商品时覆盖它</label>
+        <button class="primary" id="gmPlace" disabled>上架到商店</button>
+        <label><input type="checkbox" id="gmStay" checked> 上架后保留面板（可连续上架）</label>
+        <label><input type="checkbox" id="gmOpen" checked> 上架后打开那家商店看结果</label>
+        <div class="meta" id="gmMsg"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+<script>
+const $ = id => document.getElementById(id);
+let state = {shops:[], shop:null, selIdx:-1, selId:-1, pending:0, item:null, pool:null, name2Manual:false, nameCache:{}};
+let dragSrc=null;
+
+function toast(msg){ const t=$('toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove('show'),2600); }
+async function api(path, opt){
+  const r = await fetch(path, opt);
+  const ct = r.headers.get('content-type')||'';
+  if(!ct.includes('json')){ if(!r.ok) throw new Error('HTTP '+r.status); return r; }
+  const j = await r.json();
+  if(!r.ok || j.error) throw new Error(j.error||('HTTP '+r.status));
+  return j;
+}
+function fmtPending(n){ $('pending').textContent = '未保存 '+n+' 处'; $('btnSave').disabled = false; }
+function esc(s){ return String(s).replace(/[&<>"]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m])); }
+
+async function loadShops(){ state.shops = await api('/api/shops'); renderShops(); }
+function renderShops(){
+  const q = $('q').value.trim(), box=$('shops'); box.innerHTML='';
+  for(const s of state.shops){
+    const text = `${s.no} ${s.file} ${s.type} npc=${s.npc}`;
+    if(q && !text.includes(q)) continue;
+    const d=document.createElement('div');
+    d.className='shop'+(state.shop&&state.shop.no===s.no?' active':'');
+    d.innerHTML=`<b>商店 ${s.no}</b> <span>${s.type} · npc ${s.npc}</span><small>${s.file} · 商品 ${s.count}</small>`;
+    d.onclick=()=>openShop(s.no);
+    d.addEventListener('dragover', e=>{ if(dragSrc && dragSrc.shop!==s.no){ e.preventDefault(); d.classList.add('over'); } });
+    d.addEventListener('dragleave', ()=>d.classList.remove('over'));
+    d.addEventListener('drop', async e=>{
+      e.preventDefault(); d.classList.remove('over');
+      if(!dragSrc || dragSrc.shop===s.no) return;
+      await moveToOtherShop(s.no);
+    });
+    box.appendChild(d);
+  }
+}
+async function openShop(no){
+  state.shop = await api('/api/shop?no='+no);
+  state.selIdx=-1; state.selId=-1; $('editor').classList.add('hidden');
+  renderShops(); renderShop();
+}
+function renderShop(){
+  const s=state.shop; if(!s) return;
+  $('shopbar').innerHTML = `<span>商店 <b>${s.no}</b></span><span>NPC <b>${s.npc}</b></span><span>类型 <b>${esc(s.type)}</b></span><span>文件 <b>${esc(s.file)}</b></span><span>共 <b>${s.items.length}</b> 格 / 商品 <b>${s.items.filter(x=>x.id>=0).length}</b></span>`;
+  const g=$('grid'); g.style.gridTemplateColumns = `repeat(${s.cols||7}, 138px)`; g.innerHTML='';
+  for(const it of s.items){
+    const c=document.createElement('div');
+    c.className='cell '+(it.id>=0?'item':'empty')+(state.selIdx===it.idx?' sel':'');
+    if(it.id>=0){
+      c.draggable=true;
+      c.innerHTML=`<img class="ico" loading="lazy" src="/api/icon?id=${it.id}" onerror="this.style.visibility='hidden'"><div class="nm">${esc(it.name||'（未命名）')}</div><div class="id">#${it.id}</div>`;
+      c.addEventListener('dragstart',e=>{ dragSrc={shop:state.shop.no, idx:it.idx}; e.dataTransfer.setData('text/plain', String(it.idx)); e.dataTransfer.effectAllowed='move'; c.classList.add('drag'); });
+      c.addEventListener('dragend',()=>{ setTimeout(()=>{ dragSrc=null; }, 50); c.classList.remove('drag'); });
+      c.onclick=()=>selectItem(it.idx, it.id);
+    }else{
+      c.innerHTML=`<div class="n">空位 ${it.idx}</div>`;
+      c.onclick=async()=>{
+        const v = prompt('往这个空格放入道具 ID（输入 -1 取消）：');
+        if(!v) return; const id=parseInt(v); if(!(id>=0)) return;
+        await setSlot(it.idx, id);
+      };
+    }
+    c.addEventListener('dragover',e=>{ e.preventDefault(); c.classList.add('over'); });
+    c.addEventListener('dragleave',()=>c.classList.remove('over'));
+    c.addEventListener('drop',async e=>{
+      e.preventDefault(); c.classList.remove('over');
+      const from=parseInt(e.dataTransfer.getData('text/plain'));
+      if(isNaN(from)||from===it.idx) return;
+      await moveSlot(from, it.idx);
+    });
+    g.appendChild(c);
+  }
+}
+async function pushItems(items){
+  const r = await api('/api/shop',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({no:state.shop.no, items})});
+  state.shop = r.shop;
+  const st = await api('/api/status'); state.pending=st.pending; fmtPending(state.pending);
+  renderShop();
+}
+async function moveSlot(from,to){
+  const items = state.shop.items.map(x=>x.id);
+  const a=items[from], b=items[to];
+  if(b<0){ items[to]=a; items[from]=-1; } else { items[from]=b; items[to]=a; }
+  await pushItems(items);
+  toast(b<0?'已移动':'已互换');
+}
+async function setSlot(idx,id){
+  const items = state.shop.items.map(x=>x.id); items[idx]=id;
+  await pushItems(items); toast('已写入格位');
+}
+
+async function selectItem(idx,id){
+  state.selIdx=idx; state.selId=id; renderShop();
+  const r = await api('/api/item?id='+id);
+  if(!r.found){ toast('找不到道具脚本'); return; }
+  state.item=r; state.name2Manual=false; state.nameCache={};
+  $('editor').classList.remove('hidden');
+  $('enHint').textContent='改中文名会自动同步英文名；手动改过英文名后不再覆盖（点「按中文名同步」可强制覆盖）。';
+  loadPool(id); loadScriptFields(id);
+  $('edTitle').textContent = `#${id}  ·  ${r.name||'(无名)'}`;
+  $('edName').value=r.name||''; $('edName2').value=r.name2||'';
+  $('edExplain').value=r.explain||''; $('edFlavor').value=r.flavor||'';
+  $('edMeta').innerHTML = `类别 <code>${esc(r.category)}</code><br>脚本 <code>${esc(r.script)}</code><br>词条 <code>${esc(r.name_key)}</code> / <code>${esc(r.name2_key)}</code> / <code>${esc(r.explain_key)}</code> / <code>${esc(r.flavor_key)}</code>`;
+  $('edIconRef').textContent = `${r.icon} 帧 ${r.icon_frame}`;
+  $('edFieldRef').textContent = `${r.field} 帧 ${r.field_frame}`;
+  $('edIconImg').src = `/api/icon?id=${id}&t=${Date.now()}`;
+  $('edFieldImg').src = `/api/icon?id=${id}&kind=field&t=${Date.now()}`;
+}
+$('edClose').onclick=()=>{ $('editor').classList.add('hidden'); state.selIdx=-1; state.selId=-1; renderShop(); };
+$('edApply').onclick=async()=>{
+  if(state.selId<0) return;
+  try{
+    const r = await api('/api/item',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+      id:state.selId, name:$('edName').value, name2:$('edName2').value, explain:$('edExplain').value, flavor:$('edFlavor').value})});
+    state.pending=r.pending; fmtPending(state.pending);
+    toast('已应用到内存（还没保存到 PVF）');
+    const no=state.shop.no; const sid=state.selId;
+    await openShop(no); await selectItem(state.shop.items.findIndex(x=>x.id===sid), sid);
+  }catch(e){ toast('应用失败: '+e.message); }
+};
+async function uploadImage(kind, inputId){
+  const f=$(inputId).files[0]; if(!f){ toast('先选一个 PNG'); return; }
+  if(!confirm('同长度原位替换该帧：会改 ImagePacks2 里的 NPK（自动备份 .bak_shopstudio）。\n请确认已退出 DNF / 停服务端。继续？')) return;
+  try{
+    const buf = await f.arrayBuffer();
+    const j = await api(`/api/image/upload?id=${state.selId}&kind=${kind}`,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:buf});
+    toast(`已替换 ${j.npk} ${j.entry} 帧${j.frame}（zlib ${j.zlen} B ≤ 槽 ${j.slot} B${j.resized?'，已缩放到28×28':''}${j.compacted?'，自动压色 '+j.compacted.colors+' 色':''}）重进客户端生效`);
+    $('edIconImg').src = `/api/icon?id=${state.selId}&t=${Date.now()}`;
+    $('edFieldImg').src = `/api/icon?id=${state.selId}&kind=field&t=${Date.now()}`;
+  }catch(e){ alert('贴图替换失败: '+e.message); }
+}
+$('btnClone').onclick=async()=>{
+  if(state.selId<0||!state.item) return;
+  const nidStr = prompt('新道具 ID（必须未被占用；可先点空位填 ID 试占用，例 7762）', '');
+  if(!nidStr) return;
+  const nid = parseInt(nidStr); if(!(nid>0)) return;
+  const name = prompt('新道具名字（词条 name_' + nid + '）', (state.item.name||'') + '·副本');
+  if(name===null) return;
+  const empties = (state.shop?state.shop.items:[]).filter(x=>x.id<0);
+  let shopNo=null, slot=null;
+  if(empties.length && confirm('复制后放进当前商店的第一个空位（第 '+(empties[0].idx+1)+' 格）？')){ shopNo=state.shop.no; slot=empties[0].idx+1; }
+  try{
+    const r = await api('/api/item/clone',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+      src:state.selId, newId:nid, name:name, name2:(state.item.name2||'')+' Copy',
+      explain:state.item.explain, flavor:state.item.flavor, shop:shopNo, slot:slot})});
+    state.pending=r.pending; fmtPending(state.pending);
+    toast('已复制为新道具 #'+nid+'（'+r.result.script+'）未保存，记得点「保存到双端 PVF」');
+    if(shopNo){ await openShop(shopNo); }
+    const nidx = state.shop.items.findIndex(x=>x.id===nid);
+    if(nidx>=0) await selectItem(nidx, nid);
+  }catch(e){ alert('复制失败: '+e.message); }
+};
+$('btnIconUpload').onclick=()=>uploadImage('icon','iconFile');
+$('btnFieldUpload').onclick=()=>uploadImage('field','fieldFile');
+
+$('btnSave').onclick=async()=>{
+  if(!(Number(state.pending)>0)){ toast('PVF 已是最新，没有未保存的改动（按钮可随时再点）'); return; }
+  if(!confirm('写入客户端与服务端两份 Script.pvf（首次自动备份 .bak_shopstudio）。\n请确认已退出 DNF / 停服务端。继续？')) return;
+  const btn=$('btnSave'), oldTxt=btn.textContent||'保存到双端 PVF';
+  let ok=false;
+  try{
+    btn.disabled=true; btn.textContent='保存中…';
+    await api('/api/save',{method:'POST',body:'{}'});
+    ok=true; toast('已保存到双端 PVF');
+  }catch(e){
+    alert('保存失败: '+(e&&e.message||e)+'\n\n未保存的改动仍留在工坊内存里。\n若服务端(7001/6061)或 DNF 正在运行，请先停掉再点一次「保存到双端 PVF」重试。');
+  }finally{
+    btn.textContent=oldTxt;
+  }
+  // 失败后一律保持按钮可再次点击（即使 pending 被部分清零或查询失败），便于直接重试
+  try{
+    const st = await api('/api/status');
+    state.pending = ok ? st.pending : Math.max(1, Number(st.pending)||0, Number(state.pending)||0);
+    fmtPending(state.pending);
+    if(!ok){ $('pending').textContent='保存失败 · 可重试（未保存 '+state.pending+' 处）'; btn.disabled=false; }
+  }catch(_e){
+    if(!ok){ $('pending').textContent='保存失败 · 可重试'; btn.disabled=false; }
+  }
+};
+$('btnReload').onclick=async()=>{
+  if(!confirm('丢弃内存里的未保存改动，重新从磁盘载入 PVF？')) return;
+  await api('/api/reload',{method:'POST',body:'{}'});
+  state.pending=0; fmtPending(0); await loadShops(); state.shop=null; $('shopbar').textContent='左侧选一家商店'; $('grid').innerHTML=''; $('editor').classList.add('hidden'); toast('已重新载入');
+};
+$('q').addEventListener('input',renderShops);
+
+
+// ===== 截图 / PNG -> 28x28 图标生成器 =====
+const crop = {kind:'icon', img:null, bytes:null, sel:null, trim:false, keybg:true, tol:20, pngUrl:null, blob:null,
+              strip:false, defringe:true, keep:true, erode:0,
+              d3d:false, depth:2, shadow:55, bevel:55};
+const cm = $('cropModal'), cv = $('cropCanvas'), cctx = cv.getContext('2d');
+
+function openCropper(kind){
+  if(state.selId<0){ toast('先点一个道具'); return; }
+  crop.kind=kind; crop.img=null; crop.bytes=null; crop.sel=null; crop.trim=false; crop.blob=null; crop.pngUrl=null;
+  $('chkTrim').checked=false; $('chkKeybg').checked=true; $('rngTol').value=20; $('tolVal').textContent='20'; crop.tol=20;
+  $('chkStrip').checked=false; $('chkDefringe').checked=true; $('chkKeep').checked=true; $('rngErode').value=0; $('erodeVal').textContent='0';
+  crop.strip=false; crop.defringe=true; crop.keep=true; crop.erode=0;
+  $('chk3d').checked=false; crop.d3d=false; crop.depth=2; crop.shadow=55; crop.bevel=55;
+  $('rngDepth').value=2; $('depthVal').textContent='2'; $('rngShadow').value=55; $('shadowVal').textContent='55';
+  $('rngBevel').value=55; $('bevelVal').textContent='55'; $('d3dCtl').classList.add('hidden');
+  $('cropTitle').textContent = (kind==='icon'?'图标':'地面贴图') + '生成器 · 道具 #' + state.selId;
+  $('cropPrev').removeAttribute('src'); $('btnCropApply').disabled=true; $('lnkCropDl').classList.add('hidden');
+  $('cropInfo').textContent='未选择图片'; $('cropFile').value='';
+  $('dropHint').style.display='flex'; cctx.clearRect(0,0,cv.width,cv.height);
+  cm.classList.remove('hidden');
+}
+function closeCropper(){ cm.classList.add('hidden'); }
+function fitCanvas(){
+  const im=crop.img; const s=Math.min(640/im.width, 420/im.height, 4);
+  return {s, dw:Math.max(1,Math.round(im.width*s)), dh:Math.max(1,Math.round(im.height*s))};
+}
+function defaultSel(){
+  const im=crop.img; const side=Math.min(im.width, im.height); const pad=Math.round(side*0.05);
+  crop.sel={x:Math.round((im.width-side)/2)+pad, y:Math.round((im.height-side)/2)+pad, w:Math.max(4,side-2*pad), h:Math.max(4,side-2*pad)};
+}
+function drawCrop(){
+  const im=crop.img; if(!im) return;
+  const {s,dw,dh}=fitCanvas(); cv.width=dw; cv.height=dh;
+  cctx.imageSmoothingEnabled = s<1; cctx.clearRect(0,0,dw,dh); cctx.drawImage(im,0,0,dw,dh);
+  if(!crop.trim && crop.sel){
+    const x=crop.sel.x*s, y=crop.sel.y*s, w=crop.sel.w*s, h=crop.sel.h*s;
+    cctx.fillStyle='rgba(4,10,20,.6)';
+    cctx.fillRect(0,0,dw,y); cctx.fillRect(0,y,x,h); cctx.fillRect(x+w,y,dw-x-w,h); cctx.fillRect(x,y+h,w,dh-y-h);
+    cctx.strokeStyle='#f6d27a'; cctx.lineWidth=2; cctx.strokeRect(x+1,y+1,w-2,h-2);
+    cctx.fillStyle='rgba(0,0,0,.55)'; cctx.fillRect(x, Math.max(0,y-20), 92, 18);
+    cctx.fillStyle='#f6d27a'; cctx.font='12px sans-serif'; cctx.fillText(crop.sel.w+'×'+crop.sel.h+' px', x+4, Math.max(12,y-6));
+  }
+}
+function loadCropImage(buf, mime, full){
+  crop.bytes=buf;
+  const url=URL.createObjectURL(new Blob([buf],{type:mime||'image/png'}));
+  const im=new Image();
+  im.onload=()=>{ crop.img=im; $('dropHint').style.display='none';
+                  if(full){ crop.sel={x:0,y:0,w:im.width,h:im.height}; } else { defaultSel(); }
+                  drawCrop(); requestPreview();
+                  $('cropInfo').textContent='原图 '+im.width+'×'+im.height+' px'; };
+  im.onerror=()=>{ toast('图片无法解码'); };
+  im.src=url;
+}
+let cropDrag=null, prevTimer=null;
+cv.addEventListener('pointerdown',e=>{
+  if(!crop.img||crop.trim) return;
+  const r=cv.getBoundingClientRect(), {s}=fitCanvas();
+  cropDrag={sx:(e.clientX-r.left)*(cv.width/r.width)/s, sy:(e.clientY-r.top)*(cv.height/r.height)/s};
+  try{cv.setPointerCapture(e.pointerId);}catch(_){}
+});
+cv.addEventListener('pointermove',e=>{
+  if(!cropDrag||!crop.img) return;
+  const r=cv.getBoundingClientRect(), {s}=fitCanvas();
+  const x=(e.clientX-r.left)*(cv.width/r.width)/s, y=(e.clientY-r.top)*(cv.height/r.height)/s;
+  let side=Math.max(Math.abs(x-cropDrag.sx), Math.abs(y-cropDrag.sy));
+  side=Math.max(4, Math.min(side, crop.img.width, crop.img.height));
+  let x0 = x>=cropDrag.sx ? cropDrag.sx : cropDrag.sx-side;
+  let y0 = y>=cropDrag.sy ? cropDrag.sy : cropDrag.sy-side;
+  x0=Math.max(0, Math.min(x0, crop.img.width-side)); y0=Math.max(0, Math.min(y0, crop.img.height-side));
+  crop.sel={x:Math.round(x0), y:Math.round(y0), w:Math.round(side), h:Math.round(side)};
+  drawCrop();
+});
+cv.addEventListener('pointerup',()=>{ if(cropDrag){ cropDrag=null; requestPreview(); } });
+
+function requestPreview(){ clearTimeout(prevTimer); prevTimer=setTimeout(doPreview, 220); }
+async function doPreview(){
+  if(!crop.img||!crop.bytes) return;
+  const p=new URLSearchParams({id:state.selId, kind:crop.kind, keybg:crop.keybg?'1':'0', tol:String(crop.tol),
+      strip:crop.strip?'1':'0', erode:String(crop.erode), defringe:crop.defringe?'1':'0', keep:crop.keep?'1':'0',
+      d3d:crop.d3d?'1':'0', depth:String(crop.depth), shadow:String(crop.shadow), bevel:String(crop.bevel)});
+  if(crop.trim) p.set('trim','1');
+  else if(crop.sel){ p.set('x',crop.sel.x); p.set('y',crop.sel.y); p.set('w',crop.sel.w); p.set('h',crop.sel.h); }
+  try{
+    const r=await fetch('/api/icon/make?'+p.toString(), {method:'POST', headers:{'Content-Type':'application/octet-stream'}, body:crop.bytes});
+    if(!r.ok){ let msg='HTTP '+r.status; try{ msg=(await r.json()).error||msg; }catch(_){} throw new Error(msg); }
+    const blob=await r.blob();
+    if(crop.pngUrl) URL.revokeObjectURL(crop.pngUrl);
+    crop.pngUrl=URL.createObjectURL(blob); crop.blob=blob;
+    $('cropPrev').src=crop.pngUrl; $('btnCropApply').disabled=false;
+    $('lnkCropDl').classList.remove('hidden'); $('lnkCropDl').href=crop.pngUrl;
+    const cnote=r.headers.get('X-Act8-Compacted')||'';
+    $('cropInfo').textContent='已生成 28×28 '+(crop.d3d?'2.5D 立体化 ':'')+'PNG（'+blob.size+' B）'+(cnote?(' · 已压色塞进帧槽：'+cnote):'');
+  }catch(e){ toast('生成失败: '+e.message); }
+}
+$('cropFile').addEventListener('change', async e=>{ const f=e.target.files[0]; if(f) loadCropImage(await f.arrayBuffer(), f.type); });
+$('chkTrim').addEventListener('change', ()=>{ crop.trim=$('chkTrim').checked; drawCrop(); requestPreview(); });
+$('chkKeybg').addEventListener('change', ()=>{ crop.keybg=$('chkKeybg').checked; requestPreview(); });
+$('chkStrip').addEventListener('change', ()=>{ crop.strip=$('chkStrip').checked; requestPreview(); });
+$('chkDefringe').addEventListener('change', ()=>{ crop.defringe=$('chkDefringe').checked; requestPreview(); });
+$('chkKeep').addEventListener('change', ()=>{ crop.keep=$('chkKeep').checked; requestPreview(); });
+$('rngErode').addEventListener('input', ()=>{ crop.erode=parseInt($('rngErode').value); $('erodeVal').textContent=String(crop.erode); requestPreview(); });
+$('chk3d').addEventListener('change', ()=>{ crop.d3d=$('chk3d').checked; $('d3dCtl').classList.toggle('hidden', !crop.d3d); requestPreview(); });
+$('rngDepth').addEventListener('input', ()=>{ crop.depth=parseFloat($('rngDepth').value); $('depthVal').textContent=String(crop.depth); requestPreview(); });
+$('rngShadow').addEventListener('input', ()=>{ crop.shadow=parseInt($('rngShadow').value); $('shadowVal').textContent=String(crop.shadow); requestPreview(); });
+$('rngBevel').addEventListener('input', ()=>{ crop.bevel=parseInt($('rngBevel').value); $('bevelVal').textContent=String(crop.bevel); requestPreview(); });
+$('btnStripPreset').addEventListener('click', ()=>{
+  $('chkStrip').checked=true; crop.strip=true;
+  $('chkDefringe').checked=true; crop.defringe=true;
+  $('chkKeep').checked=true; crop.keep=true;
+  $('chkKeybg').checked=false; crop.keybg=false;
+  $('rngTol').value=32; crop.tol=32; $('tolVal').textContent='32';
+  $('rngErode').value=0; crop.erode=0; $('erodeVal').textContent='0';
+  requestPreview();
+});
+$('rngTol').addEventListener('input', ()=>{ crop.tol=parseInt($('rngTol').value); $('tolVal').textContent=String(crop.tol); requestPreview(); });
+$('btnCropReset').addEventListener('click', ()=>{ if(crop.img){ defaultSel(); drawCrop(); requestPreview(); } });
+$('btnCropReload').addEventListener('click', ()=>{ $('cropFile').click(); });
+$('cropClose').addEventListener('click', closeCropper);
+$('btnCropApply').addEventListener('click', async ()=>{
+  if(!crop.blob) return;
+  if(!confirm('同长度原位替换这一帧：将写 ImagePacks2 里的 NPK（自动备份 .bak_shopstudio）。\n请确认已退出 DNF / 停服务端。继续？')) return;
+  try{
+    const j=await api('/api/image/upload?id='+state.selId+'&kind='+crop.kind, {method:'POST', headers:{'Content-Type':'application/octet-stream'}, body:crop.blob});
+    const cmp3=j.compacted?('，自动压色 '+j.compacted.colors+' 色/阴影α'+j.compacted.shadowAlpha):'';
+    toast('已替换 '+j.npk+' 帧'+j.frame+'（zlib '+j.zlen+' ≤ 槽 '+j.slot+cmp3+'）重进客户端生效');
+    closeCropper();
+    $('edIconImg').src='/api/icon?id='+state.selId+'&t='+Date.now();
+    $('edFieldImg').src='/api/icon?id='+state.selId+'&kind=field&t='+Date.now();
+  }catch(e){ alert('替换失败: '+e.message); }
+});
+$('btnIconGen').onclick=()=>openCropper('icon');
+$('btnFieldGen').onclick=()=>openCropper('field');
+$('btnField3D').onclick=async()=>{
+  if(state.selId<0){ toast('先点一个道具'); return; }
+  openCropper('field');
+  $('cropTitle').textContent='2.5D 立体化地面贴图 · 道具 #'+state.selId+'（源 = 当前图标 28×28）';
+  try{
+    const blob=await (await fetch('/api/icon?id='+state.selId+'&t='+Date.now())).blob();
+    const buf=await blob.arrayBuffer();
+    $('chk3d').checked=true; crop.d3d=true; $('d3dCtl').classList.remove('hidden');
+    loadCropImage(buf,'image/png', true);
+  }catch(e){ toast('读取当前图标失败: '+e.message); }
+};
+const cropWrap=$('cropWrap');
+cropWrap.addEventListener('dragover', e=>e.preventDefault());
+cropWrap.addEventListener('drop', async e=>{
+  e.preventDefault();
+  const f=[...(e.dataTransfer.files||[])].find(x=>x.type.startsWith('image/'));
+  if(f) loadCropImage(await f.arrayBuffer(), f.type);
+});
+document.addEventListener('paste', async e=>{
+  if(cm.classList.contains('hidden')) return;
+  const items=[...(e.clipboardData?.items||[])].filter(x=>x.type.startsWith('image/'));
+  if(items.length){ const f=items[0].getAsFile(); if(f){ loadCropImage(await f.arrayBuffer(), f.type); e.preventDefault(); } }
+});
+
+
+// ===== 英文名自动同步 =====
+let enTimer=null;
+async function syncEnName(force){
+  if(state.selId<0) return;
+  if(state.name2Manual && !force) return;
+  const zh=($('edName').value||'').trim(); if(!zh) return;
+  try{
+    const r=await api('/api/name/en?zh='+encodeURIComponent(zh));
+    if(!state.name2Manual || force){
+      $('edName2').value=r.en||'';
+      const src={corpus:'语料精确匹配（同名词条官方英文名）',rule:'按词典/音译生成，可手动修改',same:'生成失败，请手动填写',empty:'中文名为空'}[r.source]||r.source;
+      $('enHint').textContent='英文名来源：'+src;
+    }
+  }catch(e){}
+}
+$('edName').addEventListener('input', ()=>{ if(state.name2Manual) return; clearTimeout(enTimer); enTimer=setTimeout(()=>syncEnName(false), 380); });
+$('edName2').addEventListener('input', ()=>{ state.name2Manual=true; $('enHint').textContent='英文名已手动修改：改中文名不再自动覆盖（点「按中文名同步」可强制覆盖）。'; });
+$('btnEnSync').addEventListener('click', ()=>{ state.name2Manual=false; syncEnName(true); });
+
+// ===== 奖池 [int data] 编辑器 =====
+function _poolTotals(){
+  const p=state.pool; if(!p) return;
+  let t=0; document.querySelectorAll('#poolRows .prow .pw').forEach(i=>{ const v=parseInt(i.value)||0; t+=v; });
+  if(p.style===3){
+    $('poolTotal').textContent=String(t)+(t===100000?'（正常）':(t>100000?'（超过 100000，规则会失效）':'（应为 100000）'));
+    $('poolTotal').style.color = t===100000? 'var(--ok)' : '#f0a0a0';
+  } else {
+    $('poolTotal').textContent=String(t)+(t<=100000?'（≤100000 正常）':'（超过 100000，规则会失效）');
+    $('poolTotal').style.color = t<=100000? 'var(--ok)' : '#f0a0a0';
+  }
+}
+function _poolRowHtml(r){
+  const p=state.pool;
+  const c = p.style===3 ? `<input class="pc" value="${r.count!==undefined?r.count:1}" title="数量">` : '';
+  return `<div class="prow"><input class="pid" value="${r.id}"><span class="pname" data-pid="${r.id}"></span><input class="pw" value="${r.weight!==undefined?r.weight:''}" title="权重 weight">${c}<button class="pdel" title="删除这一行">删</button></div>`;
+}
+async function _fillPoolNames(){
+  const ids=new Set();
+  document.querySelectorAll('#poolRows .prow .pid').forEach(i=>{ const v=parseInt(i.value); if(v>0) ids.add(v); });
+  const defId=parseInt($('poolDefId').value); if(defId>0) ids.add(defId);
+  for(const id of ids){
+    let nm=state.nameCache[id];
+    if(nm===undefined){ try{ const r=await api('/api/item?id='+id); nm=r.found? (r.name||'（无名）') : '（无此道具）'; }catch(e){ nm='?'; } state.nameCache[id]=nm; }
+  }
+  document.querySelectorAll('#poolRows .prow .pname').forEach(sp=>{ sp.textContent=state.nameCache[parseInt(sp.dataset.pid)]||''; });
+  const dn=state.nameCache[defId]; $('poolDefName').textContent = dn||'';
+}
+function renderPool(){
+  const p=state.pool; if(!p){ $('poolSection').classList.add('hidden'); return; }
+  $('poolSection').classList.remove('hidden');
+  $('poolStyle').textContent = p.style===3 ? '三列式 itemId/weight/count（citris legacy count 布局）' : '两列式 itemId/weight（旧式，count 恒为 1）';
+  $('poolDefId').value = Array.isArray(p.default) ? p.default[0] : p.default;
+  $('poolDefCnt').value = Array.isArray(p.default) ? p.default[1] : 1;
+  $('poolDefCnt').style.display = p.style===3 ? '' : 'none';
+  $('poolRows').innerHTML = p.rows.map(_poolRowHtml).join('');
+  $('poolHint').textContent = p.style===3 ? '三列：每行 道具ID + 权重(weight) + 数量(count)；权重合计应为 100000；count 必须 ≥1；权重 0 的行不参与抽取。' : '两列：每行 道具ID + 权重(weight)；权重合计必须 ≤100000；count 恒为 1（不显示）；前缀只有默认物品 id。';
+  _poolTotals(); _fillPoolNames();
+}
+async function loadPool(id){ try{ const p=await api('/api/pool?id='+id); state.pool=p.found? p : null; }catch(e){ state.pool=null; } renderPool(); }
+$('poolRows').addEventListener('input', e=>{ if(e.target.classList.contains('pw')) _poolTotals(); if(e.target.classList.contains('pid')) setTimeout(_fillPoolNames, 500); });
+$('poolDefId').addEventListener('change', ()=>_fillPoolNames());
+$('poolRows').addEventListener('click', e=>{ if(e.target.classList.contains('pdel')){ e.target.closest('.prow').remove(); _poolTotals(); } });
+$('poolAdd').addEventListener('click', ()=>{ const p=state.pool; if(!p) return; const tmp=document.createElement('div'); tmp.innerHTML=_poolRowHtml({id:0, weight:0, count:1}); const row=tmp.firstElementChild; $('poolRows').appendChild(row); row.querySelector('.pid').focus(); _poolTotals(); });
+$('poolApply').addEventListener('click', async ()=>{
+  const p=state.pool; if(!p) return;
+  const rows=[...document.querySelectorAll('#poolRows .prow')].map(d=>{
+    const id=parseInt(d.querySelector('.pid').value)||0, w=parseInt(d.querySelector('.pw').value)||0;
+    if(p.style===3){ const c=parseInt(d.querySelector('.pc').value); return {id,weight:w,count:c}; }
+    return {id,weight:w};
+  }).filter(r=>r.id>0 && (p.style!==3 || Number.isFinite(r.count)));
+  let def = p.style===3 ? [parseInt($('poolDefId').value)||0, parseInt($('poolDefCnt').value)||1] : (parseInt($('poolDefId').value)||0);
+  try{
+    const r=await api('/api/pool',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:p.id,style:p.style,default:def,rows})});
+    state.pool=r.pool; state.pending=r.pending; fmtPending(r.pending); renderPool();
+    toast('奖池已写入内存（未保存到 PVF）' + (r.pool.style===3 ? '，权重合计 '+r.pool.weight_total : ''));
+  }catch(e){ alert('奖池保存失败: '+e.message); }
+});
+
+// ===== 素材库（贴图库 sprite / PNG 库 png 分开）=====
+const libState={lib:'sprite', sel:null, list:[]};
+function openLib(lib){ $('libModal').classList.remove('hidden'); switchLib(lib||libState.lib||'sprite'); }
+function closeLib(){ $('libModal').classList.add('hidden'); }
+function switchLib(lib){
+  libState.lib=lib; libState.sel=null;
+  document.querySelectorAll('.libtab').forEach(b=>b.classList.toggle('active', b.dataset.lib===lib));
+  $('libHint').textContent = lib==='sprite'
+    ? '贴图库：从游戏已有道具提取的 28×28 PNG（assets/sprite_lib），点一张可设为当前道具的图标/地面贴图。'
+    : 'PNG 库：你自己放进来/粘贴的 PNG 或截图原图（assets/png_lib），点一张可在 28×28 量化后设为当前道具的图标/地面贴图。';
+  libSel(null); reloadLib();
+}
+async function reloadLib(){
+  try{ libState.list=await api('/api/lib/list?lib='+libState.lib); }catch(e){ libState.list=[]; }
+  renderLib();
+}
+function renderLib(){
+  const g=$('libGrid'); g.innerHTML='';
+  if(!libState.list.length){ g.innerHTML='<div class="meta">（空）'+(libState.lib==='png'?' 点右上角选文件，或 Ctrl+V 粘贴图片':' 先在道具编辑面板点「存入贴图库」，或点顶部「提取本店图标→贴图库」')+'</div>'; return; }
+  for(const e of libState.list){
+    const d=document.createElement('div'); d.className='libcard'+(libState.sel===e.file?' sel':'');
+    const src='/api/lib/file?lib='+libState.lib+'&file='+encodeURIComponent(e.file);
+    if(libState.lib==='sprite'){
+      d.innerHTML=`<img loading="lazy" src="${src}"><div class="t">#${e.itemId} ${esc(e.itemName||'')}</div><div class="s">${e.kind==='field'?'地面':'图标'} · 帧${e.frame}</div>`;
+    }else{
+      d.innerHTML=`<img loading="lazy" src="${src}"><div class="t">${esc(e.origName||e.file)}</div><div class="s">${e.w}×${e.h}</div>`;
+    }
+    d.onclick=()=>{ libState.sel=e.file; document.querySelectorAll('.libcard').forEach(c=>c.classList.remove('sel')); d.classList.add('sel'); libSel(e); };
+    g.appendChild(d);
+  }
+}
+function libSel(e){
+  const on=!!e;
+  $('libPrev').src = on ? ('/api/lib/file?lib='+libState.lib+'&file='+encodeURIComponent(e.file)) : '';
+  $('libToIcon').disabled=!on; $('libToField').disabled=!on; $('libDel').disabled=!on;
+  $('libDl').classList.toggle('hidden', !on);
+  if(!on){ $('libMeta').textContent='点一张图看详情'; return; }
+  if(libState.lib==='sprite'){
+    $('libMeta').innerHTML=`<b>${esc(e.itemName||'')}</b><br>来源：#${e.itemId} ${esc(e.kind)} 帧${e.frame}<br><code>${esc(e.img)}</code><br>${esc(e.file)}<br>${esc(e.createdAt||'')}`;
+  }else{
+    $('libMeta').innerHTML=`<b>${esc(e.origName||'')}</b><br>${e.w}×${e.h} · ${esc(e.createdAt||'')}<br><code>${esc(e.file)}</code>`;
+  }
+  $('libDl').href='/api/lib/file?lib='+libState.lib+'&file='+encodeURIComponent(e.file);
+  $('libDl').download=e.file;
+}
+async function libApply(kind){
+  if(!libState.sel){ toast('先点一张图'); return; }
+  if(state.selId<0){ alert('先在商店里点一个道具（当前没选中道具）'); return; }
+  if(!confirm(`把这张图同长度原位写为 #${state.selId} 的${kind==='field'?'地面贴图':'图标'}？\n会改 ImagePacks2 的 NPK（自动备份 .bak_shopstudio），请确认已退出 DNF / 停服务端。`)) return;
+  try{
+    const r=await api('/api/lib/apply',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lib:libState.lib,file:libState.sel,id:state.selId,kind})});
+    toast(`已写入 #${state.selId} 的${kind==='field'?'地面贴图':'图标'}：${r.npk} 帧${r.frame}（zlib ${r.zlen} ≤ 槽 ${r.slot}${r.compacted?'，自动压色 '+r.compacted.colors+' 色':''}）重进客户端生效`);
+    $('edIconImg').src='/api/icon?id='+state.selId+'&t='+Date.now();
+    $('edFieldImg').src='/api/icon?id='+state.selId+'&kind=field&t='+Date.now();
+  }catch(e){ alert('写入失败: '+e.message); }
+}
+$('btnLib').onclick=()=>openLib();
+$('libClose').onclick=closeLib;
+document.querySelectorAll('.libtab').forEach(b=>b.onclick=()=>switchLib(b.dataset.lib));
+$('libToIcon').onclick=()=>libApply('icon');
+$('libToField').onclick=()=>libApply('field');
+$('libDel').onclick=async()=>{
+  if(!libState.sel) return;
+  if(!confirm('从库里删除这张图（只删库文件，不影响游戏）？')) return;
+  await api('/api/lib/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lib:libState.lib,file:libState.sel})});
+  toast('已删除'); switchLib(libState.lib);
+};
+async function libUploadFiles(files){
+  let n=0;
+  for(const f of files){
+    if(!f.type.startsWith('image/')) continue;
+    const buf=await f.arrayBuffer();
+    await api('/api/lib/png-upload?name='+encodeURIComponent(f.name||'paste.png'),{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:buf});
+    n++;
+  }
+  toast('已放入 PNG 库 '+n+' 张');
+  libState.lib='png'; document.querySelectorAll('.libtab').forEach(b=>b.classList.toggle('active', b.dataset.lib==='png'));
+  await reloadLib();
+}
+$('libFile').addEventListener('change', async e=>{ await libUploadFiles([...e.target.files]); e.target.value=''; });
+document.addEventListener('paste', async e=>{
+  if($('libModal').classList.contains('hidden')) return;
+  if(libState.lib!=='png') switchLib('png');
+  const f=[...(e.clipboardData?.items||[])].filter(x=>x.type.startsWith('image/')).map(x=>x.getAsFile()).filter(Boolean);
+  if(f.length){ await libUploadFiles(f); e.preventDefault(); }
+});
+async function extractToLib(kind){
+  if(state.selId<0){ toast('先点一个道具'); return; }
+  try{ const r=await api('/api/lib/extract',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:state.selId,kind})});
+    toast(`已存入贴图库：${r.entry.file}`+(r.entry.dup?'（同图已存在）':'')); }catch(e){ alert('存入失败: '+e.message); }
+}
+$('btnIconExtract').onclick=()=>extractToLib('icon');
+$('btnFieldExtract').onclick=()=>extractToLib('field');
+$('btnExtractShop').onclick=async()=>{
+  if(!state.shop){ toast('先在左侧选一家商店'); return; }
+  if(!confirm(`把商店 ${state.shop.no} 全部商品的图标提取到贴图库？`)) return;
+  try{ const r=await api('/api/lib/extract-shop',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({shop:state.shop.no,kind:'icon'})});
+    toast('已提取 '+r.count+' 张到贴图库'); if(!$('libModal').classList.contains('hidden')) switchLib('sprite'); }catch(e){ alert('提取失败: '+e.message); }
+};
+
+// ===== 跨商店移动 / 复制 =====
+async function moveToOtherShop(toShop){
+  if(!dragSrc) return;
+  const body={fromShop:dragSrc.shop, fromIdx:dragSrc.idx, toShop};
+  try{
+    const r=await api('/api/shop/move',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const res=r.result;
+    state.pending=(await api('/api/status')).pending; fmtPending(state.pending);
+    toast(`已移动 #${res.item} → 商店${toShop} 第${res.slot}格`+(res.swapped?`（与 #${res.swapped} 互换）`:''));
+    dragSrc=null;
+    state.shops=await api('/api/shops'); renderShops();
+    await openShop(state.shop.no);
+  }catch(e){ alert('跨店移动失败: '+e.message); dragSrc=null; }
+}
+async function moveViaPrompt(copy){
+  if(state.selId<0){ toast('先点一个道具'); return; }
+  const ns=prompt('目标商店号（1~40 / 1000..）：',''); if(!ns) return;
+  const toShop=parseInt(ns); if(!(toShop>0)) return;
+  const sl=prompt('目标格位（1 起；留空 = 该店第一个空位）：','');
+  const body={fromShop:state.shop.no, fromIdx:state.selIdx, toShop};
+  const slot1=sl?parseInt(sl):0;
+  if(slot1>0) body.toIdx=slot1-1;
+  if(copy) body.copy=true;
+  if(!confirm(`把 #${state.selId} ${copy?'复制到':'移动到'} 商店 ${toShop}${slot1>0?(' 第'+slot1+'格'):'（第一个空位）'}？`)) return;
+  try{
+    const r=await api('/api/shop/move',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    state.pending=(await api('/api/status')).pending; fmtPending(state.pending);
+    toast(`已${copy?'复制':'移动'}到商店 ${toShop} 第${r.result.slot}格`+(r.result.swapped?`（与 #${r.result.swapped} 互换）`:''));
+    state.shops=await api('/api/shops'); renderShops(); await openShop(state.shop.no);
+  }catch(e){ alert('失败: '+e.message); }
+}
+$('btnMoveShop').onclick=()=>moveViaPrompt(false);
+$('btnCopyShop').onclick=()=>moveViaPrompt(true);
+
+// ===== 角色背包 / 金库 =====
+const inv={char:null, space:0, items:[], chars:[]};
+const INV_SPACES=[[0,'背包'],[1,'装扮栏'],[2,'金库'],[3,'穿戴装备'],[7,'宠物栏']];
+async function openInv(){
+  $('invModal').classList.remove('hidden');
+  try{
+    const r=await api('/api/inv/chars');
+    inv.chars=r.chars;
+    $('invWarn').textContent = r.serverRunning ? '⚠ 服务端在运行(7001)：在线角色背包有内存缓存，建议先停 serve/WebGM 再改' : '服务端未运行，可安全改库（改完重启）';
+    if(!inv.char || !inv.chars.some(c=>c.id===inv.char)) inv.char = inv.chars.length? inv.chars[0].id : null;
+    renderInvChars(); renderInvTabs(); await loadInvItems();
+  }catch(e){ toast('读取失败: '+e.message); }
+}
+function renderInvChars(){
+  $('invChars').innerHTML='';
+  for(const c of inv.chars){
+    const d=document.createElement('div'); d.className='invc'+(inv.char===c.id?' active':'');
+    d.innerHTML=`<b>${esc(c.name)}</b> <small>#${c.id} · job ${c.job} · Lv${c.level} · 金库容量 ${c.cargo_capacity}</small>`;
+    d.onclick=()=>{ inv.char=c.id; renderInvChars(); loadInvItems(); };
+    $('invChars').appendChild(d);
+  }
+}
+function renderInvTabs(){
+  $('invTabs').innerHTML='';
+  for(const [sp,nm] of INV_SPACES){
+    const b=document.createElement('button'); b.textContent=nm+'('+sp+')'; b.className='libtab'+(inv.space===sp?' active':'');
+    b.onclick=()=>{ inv.space=sp; renderInvTabs(); loadInvItems(); };
+    $('invTabs').appendChild(b);
+  }
+}
+async function loadInvItems(){
+  if(inv.char==null) return;
+  try{ const r=await api('/api/inv/items?char='+inv.char+'&space='+inv.space); inv.items=r.items; renderInvTable(); }
+  catch(e){ $('invTableWrap').innerHTML='<div class="meta">读取代库失败: '+esc(e.message)+'</div>'; }
+}
+function renderInvTable(){
+  const w=$('invTableWrap');
+  if(!inv.items.length){ w.innerHTML='<div class="meta">（这一栏是空的）</div>'; return; }
+  let html='<table class="invtbl"><thead><tr><th>格位</th><th>物品</th><th>数量</th><th>耐久</th><th>强化类型</th><th>强化值</th><th>强化等级</th><th>重封</th><th>附魔卡</th><th>封装</th><th>操作</th></tr></thead><tbody>';
+  for(const it of inv.items){
+    html+=`<tr data-slot="${it.slot}">
+      <td>${it.slot}</td>
+      <td><span class="iname" title="#${it.itemKey} ${esc(it.name||'')}">#${it.itemKey} ${esc(it.name||'（未知道具）')}</span></td>
+      <td><input class="w52 ic" value="${it.count}"></td>
+      <td><input class="w40 idur" value="${it.durability}"></td>
+      <td><input class="w40 iet" value="${it.enhanceType}"></td>
+      <td><input class="w40 iev" value="${it.enhanceValue}"></td>
+      <td><input class="w40 iup" value="${it.upgrade}" title="item_attr 低5位 0~31"></td>
+      <td><input class="w40 irs" value="${it.reseal}" title="item_attr 高3位 0~7"></td>
+      <td><input class="w80 iec" value="${it.enchantCard}"> <span class="sub">${esc(it.enchantName||'')}</span></td>
+      <td><input class="w40 isd" value="${it.sealed}"></td>
+      <td><button class="isave">保存</button> <button class="idel danger">删</button></td>
+    </tr>`;
+  }
+  html+='</tbody></table>';
+  w.innerHTML=html;
+}
+$('invTableWrap').addEventListener('click', async e=>{
+  const tr=e.target.closest('tr'); if(!tr) return;
+  const slot=parseInt(tr.dataset.slot);
+  if(e.target.classList.contains('isave')){
+    const g=c=>tr.querySelector('.'+c).value.trim();
+    const up=parseInt(g('iup'))||0, rs=parseInt(g('irs'))||0;
+    if(up<0||up>31||rs<0||rs>7){ alert('强化等级 0~31，重封次数 0~7'); return; }
+    const fields={item_count:parseInt(g('ic')),durability:parseInt(g('idur')),enhance_type:parseInt(g('iet')),enhance_value:parseInt(g('iev')),item_attr:(up|(rs<<5)),enchant_card:parseInt(g('iec')),sealed:parseInt(g('isd'))};
+    for(const k in fields){ if(!Number.isFinite(fields[k])){ alert('字段 '+k+' 不是数字'); return; } }
+    try{ const r=await api('/api/inv/update',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({char:inv.char,space:inv.space,slot,fields})}); inv.items=r.items; renderInvTable(); toast('已保存格 '+slot); }
+    catch(err){ alert('保存失败: '+err.message); }
+  }else if(e.target.classList.contains('idel')){
+    if(!confirm('删除格 '+slot+' 的这件物品？（改库，不可撤销；写库前会自动备份 sqlite）')) return;
+    try{ const r=await api('/api/inv/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({char:inv.char,space:inv.space,slot})}); inv.items=r.items; renderInvTable(); toast('已删除'); }
+    catch(err){ alert('删除失败: '+err.message); }
+  }
+});
+$('invAddBtn').onclick=async()=>{
+  if(inv.char==null){ toast('先选角色'); return; }
+  const slot=parseInt($('invAddSlot').value), id=parseInt($('invAddId').value), cnt=parseInt($('invAddCnt').value)||1;
+  if(!(slot>=0)||!(id>0)){ alert('填格位和道具ID'); return; }
+  if(!confirm(`往 角色#${inv.char} ${INV_SPACES.find(x=>x[0]===inv.space)[1]} 第${slot}格 添加 #${id} ×${cnt}？`)) return;
+  try{ const r=await api('/api/inv/add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({char:inv.char,space:inv.space,slot,itemKey:id,count:cnt})}); inv.items=r.items; renderInvTable(); toast('已添加'); }
+  catch(err){ alert('添加失败: '+err.message); }
+};
+$('btnInv').onclick=openInv;
+$('invClose').onclick=()=>$('invModal').classList.add('hidden');
+
+// ===== 编辑面板：下架按钮 / 脚本数值字段 =====
+$('btnDelSlot').onclick=async()=>{
+  if(state.selIdx<0||!state.shop) return;
+  const it=state.shop.items[state.selIdx]; if(!it||it.id<0) return;
+  if(!confirm(`把商店 ${state.shop.no} 第 ${state.selIdx+1} 格的 #${it.id} ${it.name||''} 清空为 -1（下架）？`)) return;
+  const items=state.shop.items.map(x=>x.id); items[state.selIdx]=-1;
+  await pushItems(items);
+  state.selIdx=-1; state.selId=-1; $('editor').classList.add('hidden');
+  toast('已下架（该格变成空位 -1）');
+};
+state.scriptFields=[];
+async function loadScriptFields(id){
+  try{
+    const r=await api('/api/script/fields?id='+id);
+    state.scriptFields=r.fields||[];
+    if(!state.scriptFields.length){ $('scriptSec').classList.add('hidden'); return; }
+    $('scriptSec').classList.remove('hidden');
+    $('scriptRows').innerHTML=state.scriptFields.map((f,i)=>`<div class="prow"><span style="width:268px;color:var(--dim);font-size:12px">[${esc(f.tag)}]${f.zh?' <span style="color:var(--gold2)">'+esc(f.zh)+'</span>':''}</span><input class="sv" data-i="${i}" value="${esc(f.value)}"></div>`).join('');
+    $('scriptHint').textContent='共 '+state.scriptFields.length+' 个可改数值字段；改完点「应用字段修改到内存」再保存到双端 PVF';
+  }catch(e){ $('scriptSec').classList.add('hidden'); }
+}
+$('scriptApply').onclick=async()=>{
+  if(state.selId<0) return;
+  const changed=[];
+  document.querySelectorAll('#scriptRows .sv').forEach(inp=>{ const f=state.scriptFields[parseInt(inp.dataset.i)]; const v=inp.value.trim(); if(f && v!==f.value) changed.push([f.tag,v]); });
+  if(!changed.length){ toast('没有改动'); return; }
+  try{
+    for(const [tag,val] of changed){
+      const r=await api('/api/script/field',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:state.selId,tag,value:val})});
+      state.pending=r.pending; fmtPending(r.pending);
+    }
+    toast('已改 '+changed.length+' 个字段（内存），记得保存到双端 PVF');
+    await loadScriptFields(state.selId);
+  }catch(e){ alert('改字段失败: '+e.message); }
+};
+
+// ===== GM 检索 · 物品上架商店 =====
+const gm={results:[], sel:null, searching:false};
+function gmFillShops(){
+  const sel=$('gmShop'), cur=sel.value;
+  sel.innerHTML=state.shops.map(s=>`<option value="${s.no}">商店 ${s.no} · ${esc(s.type)} · npc${s.npc} · ${esc(s.file)} · ${s.count}件</option>`).join('');
+  if(cur && state.shops.some(s=>String(s.no)===cur)) sel.value=cur;
+  else if(state.shop) sel.value=String(state.shop.no);
+  else if(state.shops.length) sel.value=String(state.shops[0].no);
+}
+function openGm(){
+  $('gmModal').classList.remove('hidden');
+  gmFillShops();
+  $('gmHeadMeta').textContent='上架后记得点右上角「保存到双端 PVF」';
+  setTimeout(()=>$('gmQ').focus(), 50);
+}
+function closeGm(){ $('gmModal').classList.add('hidden'); }
+function gmRender(){
+  const box=$('gmResults'); box.innerHTML='';
+  const q=$('gmQ').value.trim();
+  if(!gm.results.length){
+    box.innerHTML = '<div class="meta" style="padding:10px">'+(q?'没有命中任何物品。可换个关键词，或只输入道具 ID 数字。':'输入关键词开始检索。')+'</div>';
+    return;
+  }
+  for(const it of gm.results){
+    const d=document.createElement('div');
+    d.className='gmrow'+(gm.sel && gm.sel.id===it.id?' sel':'');
+    const shops=(it.shops||[]).length?`已在商店 ${it.shops.join(',')}`:'';
+    d.innerHTML=`<img loading="lazy" src="/api/icon?id=${it.id}" onerror="this.style.visibility='hidden'">`+
+      `<div style="flex:1;min-width:0"><div class="gname">${esc(it.name||'（无名）')}</div>`+
+      `<div class="gsub">#${it.id} · ${esc(it.cat)} · ${esc(it.name2||'')}${shops?' · '+esc(shops):''}</div></div>`+
+      `<span class="gtag${(it.shops||[]).length?' on':''}">${(it.shops||[]).length?'在售':'未上架'}</span>`;
+    d.onclick=()=>gmSelect(it);
+    box.appendChild(d);
+  }
+}
+async function gmSearch(){
+  const q=$('gmQ').value.trim();
+  if(!q){ $('gmInfo').textContent='请输入关键词或道具 ID'; return; }
+  if(gm.searching) return;
+  gm.searching=true; $('gmInfo').textContent='检索中…（首次会构建/载入全量索引，约 1~2 秒）'; $('gmSearch').disabled=true;
+  try{
+    const r=await api('/api/search?q='+encodeURIComponent(q)+'&cat='+encodeURIComponent($('gmCat').value)+'&limit=120');
+    gm.results=r.items||[];
+    $('gmInfo').textContent=`「${q}」命中 ${r.total} 件（索引共 ${r.total_indexed} 件），显示前 ${gm.results.length} 件`;
+    gmRender();
+  }catch(e){ $('gmInfo').textContent='检索失败: '+e.message; }
+  finally{ gm.searching=false; $('gmSearch').disabled=false; }
+}
+function gmSelect(it){
+  gm.sel=it;
+  $('gmPlace').disabled=false;
+  $('gmIcon').src='/api/icon?id='+it.id;
+  $('gmSel').innerHTML=`<b>#${it.id} ${esc(it.name||'（无名）')}</b><br>${esc(it.name2||'')}<br>类别 ${esc(it.cat)} · ${(it.shops||[]).length?('已在商店 '+it.shops.join(',')):'当前没有商店在卖'}<br><code>${esc(it.script||'')}</code>`;
+  gmRender();
+}
+async function gmPlace(){
+  if(!gm.sel) return;
+  const noStr=$('gmShopNo').value.trim();
+  const shopNo = noStr ? parseInt(noStr) : parseInt($('gmShop').value);
+  if(!(shopNo>0)){ alert('请选择或填写目标商店号'); return; }
+  const body={id:gm.sel.id, shop:shopNo, overwrite:$('gmOver').checked};
+  const slotRaw=$('gmSlot').value.trim();
+  if(slotRaw){ const sn=parseInt(slotRaw); if(!(sn>0)){ alert('格位是从 1 开始的整数'); return; } body.slot=sn; }
+  $('gmPlace').disabled=true;
+  try{
+    const r=await api('/api/shop/place',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    state.pending=r.pending; fmtPending(r.pending);
+    const res=r.result;
+    const rep=res.replaced?`（替换了 #${res.replaced} ${esc(res.replacedName||'')}）`:'';
+    $('gmMsg').innerHTML=`✔ 已上架 <b>#${res.item}</b> ${esc(res.name||'')} → 商店 ${shopNo} 第 <b>${res.slot}</b> 格${rep}<br><span class="warn">还在内存里：记得点「保存到双端 PVF」</span>`;
+    toast(`已上架 #${res.item} → 商店 ${shopNo} 第 ${res.slot} 格（未保存）`);
+    if(gm.sel && !(gm.sel.shops||[]).includes(shopNo)){ gm.sel.shops=[...(gm.sel.shops||[]), shopNo]; gmRender(); }
+    state.shops=await api('/api/shops'); renderShops();
+    if(state.shop && state.shop.no===shopNo){ state.shop=r.shop; renderShop(); }
+    if($('gmOpen').checked && (!state.shop || state.shop.no!==shopNo)){ await openShop(shopNo); }
+    $('gmSlot').value=''; $('gmOver').checked=false;
+    if(!$('gmStay').checked) closeGm();
+  }catch(e){ $('gmMsg').innerHTML='<span class="warn">上架失败: '+esc(e.message)+'</span>'; alert('上架失败: '+e.message); }
+  finally{ $('gmPlace').disabled=false; }
+}
+$('btnGmUp').onclick=openGm;
+$('gmClose').onclick=closeGm;
+$('gmSearch').onclick=gmSearch;
+$('gmQ').addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); gmSearch(); } });
+$('gmCat').addEventListener('change', ()=>{ if($('gmQ').value.trim()) gmSearch(); });
+$('gmPlace').onclick=gmPlace;
+$('gmSlot').addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); gmPlace(); } });
+loadShops(); api('/api/status').then(s=>{state.pending=s.pending;fmtPending(state.pending);});
+</script>
+</body>
+</html>

@@ -1,0 +1,60 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <RootNamespace>Citris60.Server</RootNamespace>
+    <AssemblyName>60ACT8.Server</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <LangVersion>latest</LangVersion>
+    <Deterministic>true</Deterministic>
+    <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
+    <PathMap>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..'))=/_</PathMap>
+    <NoWarn>$(NoWarn);CA1416;NU1903;CA2014;CS0649</NoWarn>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(VanillaEdition)' == 'true'">
+    <DefineConstants>$(DefineConstants);VANILLA</DefineConstants>
+  </PropertyGroup>
+
+  <!-- 发布版 V（原版无魔改）：管家/内辅、MOD 开关、隐藏副本入口、105度骑士币等非原版子系统整体不参与编译 -->
+  <ItemGroup Condition="'$(VanillaEdition)' == 'true'">
+    <Compile Remove="Core/ModSwitches.cs" />
+    <Compile Remove="Data/CharacterStore.ModSwitches.cs" />
+    <Compile Remove="Rules/Qol/QolSettings.cs" />
+    <Compile Remove="Rules/Qol/QolGodStats.cs" />
+    <Compile Remove="Rules/Qol/QolCosmoBoxRules.cs" />
+    <Compile Remove="Rules/Qol/QolBlessPotRules.cs" />
+    <Compile Remove="Rules/Qol/EventGodStatsRules.cs" />
+    <Compile Remove="Handlers/Core/QolInternalHandlers.cs" />
+    <Compile Remove="Handlers/Core/QolInternalHandlers.Peak.cs" />
+    <Compile Remove="Handlers/Core/QolInternalHandlers.Cosmo.cs" />
+    <Compile Remove="Handlers/Core/QolInternalHandlers.AvatarDisjoint.cs" />
+    <Compile Remove="Handlers/Core/QolInternalHandlers.PetConvert.cs" />
+    <Compile Remove="Handlers/Core/QolInternalHandlers.Rare.cs" />
+    <Compile Remove="Handlers/Core/QolInternalHandlers.SerikaDraw.cs" />
+    <Compile Remove="Rules/Dungeon/AbyssSettings.cs" />
+    <Compile Remove="Rules/Events/KnightDuelRules.cs" />
+    <Compile Remove="Services/GameServices.KnightDuel.cs" />
+    <Compile Remove="Data/Character/CharacterStore.KnightDuel.cs" />
+  </ItemGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained>true</SelfContained>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.5" />
+    <EmbeddedResource Include="..\..\config\*" LogicalName="DefaultConfig/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\..\config\script\*" LogicalName="DefaultConfig/script/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>
